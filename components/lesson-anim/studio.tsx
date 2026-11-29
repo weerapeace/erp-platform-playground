@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { kelvinRgb } from "@/lib/studio-light";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 
 export type StudioState = { d: number; a: number; soft: number; k: number; flag: boolean };
 export type StudioFocus = "dist" | "angle" | "soft" | "k";
@@ -17,11 +19,13 @@ export type StudioChip = { label: string; set: Partial<StudioState>; tip: string
 export type StudioConfig = { focus: StudioFocus; init?: Partial<StudioState>; chips?: StudioChip[]; exposure?: "auto" | "fixed" };
 
 const DEFAULT: StudioState = { d: 1.2, a: 40, soft: 15, k: 3200, flag: false };
+/** หน่วยเมตร */
+const M = () => tr("ม.", "m");
 const FOCUS: Record<StudioFocus, { label: string; key: "d" | "a" | "soft" | "k"; min: number; max: number; step: number; lo: string; hi: string; fmt: (v: number) => string }> = {
-  dist: { label: "ระยะไฟ", key: "d", min: 0.5, max: 3, step: 0.1, lo: "ใกล้", hi: "ไกล", fmt: (v) => `${v.toFixed(1)} ม.` },
-  angle: { label: "องศาไฟ", key: "a", min: -180, max: 180, step: 1, lo: "ซ้าย", hi: "ขวา", fmt: (v) => `${Math.round(v)}°` },
-  soft: { label: "ความนุ่ม", key: "soft", min: 0, max: 100, step: 1, lo: "แข็ง", hi: "นุ่ม", fmt: (v) => `${Math.round(v)}%` },
-  k: { label: "สีแสง", key: "k", min: 2700, max: 6500, step: 100, lo: "ส้ม", hi: "ฟ้า", fmt: (v) => `${Math.round(v)}K` },
+  dist: { get label() { return tr("ระยะไฟ", "Distance"); }, key: "d", min: 0.5, max: 3, step: 0.1, get lo() { return tr("ใกล้", "Near"); }, get hi() { return tr("ไกล", "Far"); }, fmt: (v) => `${v.toFixed(1)} ${M()}` },
+  angle: { get label() { return tr("องศาไฟ", "Angle"); }, key: "a", min: -180, max: 180, step: 1, get lo() { return tr("ซ้าย", "Left"); }, get hi() { return tr("ขวา", "Right"); }, fmt: (v) => `${Math.round(v)}°` },
+  soft: { get label() { return tr("ความนุ่ม", "Softness"); }, key: "soft", min: 0, max: 100, step: 1, get lo() { return tr("แข็ง", "Hard"); }, get hi() { return tr("นุ่ม", "Soft"); }, fmt: (v) => `${Math.round(v)}%` },
+  k: { get label() { return tr("สีแสง", "Color temp"); }, key: "k", min: 2700, max: 6500, step: 100, get lo() { return tr("ส้ม", "Warm"); }, get hi() { return tr("ฟ้า", "Cool"); }, fmt: (v) => `${Math.round(v)}K` },
 };
 
 const cl = (x: number) => Math.max(0, Math.min(1, x));
@@ -32,22 +36,24 @@ const SUBJ = { x: 150, y: 130 };
 const lampPos = (s: StudioState) => { const R = 30 + s.d * 36, r = (s.a * Math.PI) / 180; return [SUBJ.x + R * Math.sin(r), SUBJ.y + R * Math.cos(r)] as const; };
 
 function focusTip(f: StudioFocus, s: StudioState, I: number): string {
-  if (f === "dist") return s.d < 0.9 ? "ไฟชิดสินค้า: สินค้าสว่าง ฉากหลังมืดลงชัด เหมาะทำภาพหรู ดราม่า"
-    : s.d > 2.2 ? `ไฟอยู่ไกล ${s.d.toFixed(1)} ม.: แสงถึงสินค้าเหลือ ${Math.round(I * 100)}% แต่ฉากหลังกับสินค้าสว่างใกล้กัน ภาพเรียบ`
-      : `ถอยไฟออก 2 เท่า แสงเหลือ 1 ใน 4 — ตอนนี้แสงถึงสินค้า ${Math.round(I * 100)}%`;
+  const pct = Math.round(I * 100);
+  if (f === "dist") return s.d < 0.9 ? tr("ไฟชิดสินค้า: สินค้าสว่าง ฉากหลังมืดลงชัด เหมาะทำภาพหรู ดราม่า", "Light close to the product: product is bright, background falls off clearly — great for luxury, dramatic shots")
+    : s.d > 2.2 ? tr(`ไฟอยู่ไกล ${s.d.toFixed(1)} ม.: แสงถึงสินค้าเหลือ ${pct}% แต่ฉากหลังกับสินค้าสว่างใกล้กัน ภาพเรียบ`, `Light far away (${s.d.toFixed(1)} m): only ${pct}% reaches the product, but product and background are lit evenly — a flat look`)
+      : tr(`ถอยไฟออก 2 เท่า แสงเหลือ 1 ใน 4 — ตอนนี้แสงถึงสินค้า ${pct}%`, `Double the distance and only 1/4 of the light is left — now ${pct}% reaches the product`);
   if (f === "angle") { const a = Math.abs(s.a);
-    return a < 25 ? "ไฟตรงหน้ากล้อง: สว่างทั่ว แต่ภาพแบน ไม่มีมิติ"
-      : a < 70 ? "ไฟเฉียง 30–60°: ด้านหนึ่งสว่าง อีกด้านมีเงา ภาพดูมีมิติ — มุมมาตรฐานถ่ายสินค้า"
-        : a < 130 ? "ไฟด้านข้าง 90°: ครึ่งมืดครึ่งสว่าง เห็นผิวสัมผัสชัด ดราม่า"
-          : "ไฟอยู่หลังสินค้า: ตัวสินค้ามืด เหลือขอบสว่าง (rim light) ใช้แยกสินค้าออกจากฉากหลัง"; }
-  if (f === "soft") return s.soft < 30 ? "แสงแข็ง: เงาคม ขอบชัด สินค้าผิวมันจะมีจุดแสงแรง"
-    : s.soft > 70 ? "แสงนุ่ม (ซอฟต์บ็อกซ์ใหญ่): เงาฟุ้ง ไล่แสงเนียน — เหมาะถ่ายสินค้าเกือบทุกแบบ" : "แสงกึ่งนุ่ม: เงายังเห็นทรง แต่ขอบไม่คม";
-  return s.k < 3800 ? "ไฟส้ม (ทังสเตน ~3200K): ถ้ากล้องตั้งแสงกลางวัน สีสินค้าจะเพี้ยนเป็นส้ม"
-    : s.k > 5200 ? "แสงกลางวัน (~5600K): สีขาวสะอาด — ไฟทุกดวงในฉากควรเป็นค่านี้เหมือนกัน"
-      : "สีกลาง ๆ: ถ้าผสมไฟสองสีในฉากเดียว ด้านหนึ่งจะส้ม อีกด้านจะฟ้า";
+    return a < 25 ? tr("ไฟตรงหน้ากล้อง: สว่างทั่ว แต่ภาพแบน ไม่มีมิติ", "Front light: evenly bright, but flat with no depth")
+      : a < 70 ? tr("ไฟเฉียง 30–60°: ด้านหนึ่งสว่าง อีกด้านมีเงา ภาพดูมีมิติ — มุมมาตรฐานถ่ายสินค้า", "Key light at 30–60°: one side lit, the other in shadow, giving depth — the standard product angle")
+        : a < 130 ? tr("ไฟด้านข้าง 90°: ครึ่งมืดครึ่งสว่าง เห็นผิวสัมผัสชัด ดราม่า", "Side light at 90°: half dark, half lit, texture stands out — dramatic")
+          : tr("ไฟอยู่หลังสินค้า: ตัวสินค้ามืด เหลือขอบสว่าง (rim light) ใช้แยกสินค้าออกจากฉากหลัง", "Back light: the product goes dark with a bright edge (rim light) that separates it from the background"); }
+  if (f === "soft") return s.soft < 30 ? tr("แสงแข็ง: เงาคม ขอบชัด สินค้าผิวมันจะมีจุดแสงแรง", "Hard light: crisp shadows, sharp edges, strong highlights on glossy products")
+    : s.soft > 70 ? tr("แสงนุ่ม (ซอฟต์บ็อกซ์ใหญ่): เงาฟุ้ง ไล่แสงเนียน — เหมาะถ่ายสินค้าเกือบทุกแบบ", "Soft light (large softbox): diffused shadows, smooth gradients — suits almost any product") : tr("แสงกึ่งนุ่ม: เงายังเห็นทรง แต่ขอบไม่คม", "Medium-soft light: shadows keep their shape, but edges aren't sharp");
+  return s.k < 3800 ? tr("ไฟส้ม (ทังสเตน ~3200K): ถ้ากล้องตั้งแสงกลางวัน สีสินค้าจะเพี้ยนเป็นส้ม", "Warm light (tungsten ~3200K): with the camera set to daylight, product colors turn orange")
+    : s.k > 5200 ? tr("แสงกลางวัน (~5600K): สีขาวสะอาด — ไฟทุกดวงในฉากควรเป็นค่านี้เหมือนกัน", "Daylight (~5600K): clean white — every light in the scene should match this")
+      : tr("สีกลาง ๆ: ถ้าผสมไฟสองสีในฉากเดียว ด้านหนึ่งจะส้ม อีกด้านจะฟ้า", "In-between color: mix two color temperatures in one scene and one side turns orange, the other blue");
 }
 
 export function StudioSim({ config }: { config: StudioConfig }) {
+  const t = useT();
   const uid = useId().replace(/:/g, "");
   const init = { ...DEFAULT, ...config.init };
   const [s, setS] = useState<StudioState>(init);
@@ -114,21 +120,21 @@ export function StudioSim({ config }: { config: StudioConfig }) {
       )}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <figure className="m-0">
-          <figcaption className="mb-1 text-[11px] text-slate-500">ผังสตูดิโอ (มองจากด้านบน) · ลากไฟได้</figcaption>
+          <figcaption className="mb-1 text-[11px] text-slate-500">{t("ผังสตูดิโอ (มองจากด้านบน) · ลากไฟได้", "Studio plan (top view) · drag the light")}</figcaption>
           <svg ref={planRef} viewBox="0 0 300 240" className="block h-auto w-full cursor-grab touch-none rounded-lg bg-slate-50 active:cursor-grabbing"
-            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} role="img" aria-label={`ผังไฟ: ไฟห่าง ${s.d.toFixed(1)} เมตร มุม ${Math.round(s.a)} องศา`}>
+            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} role="img" aria-label={t(`ผังไฟ: ไฟห่าง ${s.d.toFixed(1)} เมตร มุม ${Math.round(s.a)} องศา`, `Lighting plan: light ${s.d.toFixed(1)} meters away at ${Math.round(s.a)} degrees`)}>
             <defs><pattern id={g("grid")} width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern></defs>
             <rect width="300" height="240" fill={`url(#${g("grid")})`} />
             <line x1="20" y1="34" x2="280" y2="34" stroke="#94A3B8" strokeWidth="3" />
-            <text x="24" y="28" fontSize="10" fill="#94A3B8">ฉากหลัง</text>
+            <text x="24" y="28" fontSize="10" fill="#94A3B8">{t("ฉากหลัง", "Background")}</text>
             {s.flag && <g><rect x={SUBJ.x + 26} y={44} width={70} height={6} rx={1} fill="#334155" /><text x={SUBJ.x + 30} y={62} fontSize="9" fill="#475569">Flag</text></g>}
             <polygon points="150,212 118,150 182,150" fill="#94A3B8" opacity="0.15" />
             <g transform="translate(150,214)"><rect x="-14" y="-7" width="28" height="16" rx="3" fill="#475569" /><rect x="-6" y="-13" width="12" height="7" rx="1.5" fill="#475569" /></g>
-            <text x="172" y="222" fontSize="10" fill="#94A3B8">กล้อง</text>
+            <text x="172" y="222" fontSize="10" fill="#94A3B8">{t("กล้อง", "Camera")}</text>
             <polygon points={`${lx + px * w},${ly + py * w} ${lx - px * w},${ly - py * w} ${SUBJ.x - px * sp},${SUBJ.y - py * sp} ${SUBJ.x + px * sp},${SUBJ.y + py * sp}`} fill={rgb(c, 1)} opacity="0.3" />
             <line x1={lx} y1={ly} x2={SUBJ.x} y2={SUBJ.y} stroke="#64748B" strokeWidth="1" strokeDasharray="3 3" />
             <rect x={mx - 22} y={my - 20} width="44" height="16" rx="4" fill="#fff" stroke="#E2E8F0" />
-            <text x={mx} y={my - 8} fontSize="11" fontWeight="600" fill="#1E293B" textAnchor="middle">{s.d.toFixed(1)} ม.</text>
+            <text x={mx} y={my - 8} fontSize="11" fontWeight="600" fill="#1E293B" textAnchor="middle">{s.d.toFixed(1)} {t("ม.", "m")}</text>
             <circle cx={SUBJ.x} cy={SUBJ.y} r="15" fill="#F3F1EC" stroke="#64748B" />
             <rect x={SUBJ.x + 13} y={SUBJ.y - 5} width="7" height="10" rx="3" fill="none" stroke="#64748B" strokeWidth="1.5" />
             <g transform={`translate(${lx.toFixed(1)},${ly.toFixed(1)}) rotate(${ang.toFixed(1)})`}>
@@ -138,7 +144,7 @@ export function StudioSim({ config }: { config: StudioConfig }) {
           </svg>
         </figure>
         <figure className="m-0">
-          <figcaption className="mb-1 text-[11px] text-slate-500">จอกล้อง (ภาพที่ถ่ายได้)</figcaption>
+          <figcaption className="mb-1 text-[11px] text-slate-500">{t("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot you get)")}</figcaption>
           <svg viewBox="0 0 300 240" className="block h-auto w-full rounded-lg bg-[#141518]" role="img" aria-label={tip}>
             <defs>
               <linearGradient id={g("mug")} x1="0" x2="1" y1="0" y2="0">
@@ -155,7 +161,7 @@ export function StudioSim({ config }: { config: StudioConfig }) {
             <path d="M184 112 q26 0 26 22 q0 22 -26 22" fill="none" strokeWidth="9" strokeLinecap="round" stroke={rgb(base, right * 0.9)} />
             <rect x="116" y="96" width="70" height="84" rx="7" fill={`url(#${g("mug")})`} />
             <rect x="116" y="96" width="70" height="84" rx="7" fill="none" strokeWidth="2.5" stroke={rgb(c, 1)} opacity={f < -0.2 ? cl(-f) * Math.min(1, Is * 1.4) : 0} />
-            <text x="18" y="26" fontSize="11" fill="#E8E6E1">{`${fixed ? `แสงถึงสินค้า ${Math.round(I * 100)}%` : `ไฟห่าง ${s.d.toFixed(1)} ม.`}  ·  ${s.k}K  ·  ${Math.round(s.a)}°`}</text>
+            <text x="18" y="26" fontSize="11" fill="#E8E6E1">{`${fixed ? t(`แสงถึงสินค้า ${Math.round(I * 100)}%`, `Light on subject ${Math.round(I * 100)}%`) : t(`ไฟห่าง ${s.d.toFixed(1)} ม.`, `Light at ${s.d.toFixed(1)} m`)}  ·  ${s.k}K  ·  ${Math.round(s.a)}°`}</text>
             <circle cx="272" cy="20" r="4" fill="#E24B4A" />
           </svg>
         </figure>
@@ -169,10 +175,10 @@ export function StudioSim({ config }: { config: StudioConfig }) {
         <span className="text-[11px] text-slate-400">{F.hi}</span>
         <span className="w-14 text-right text-[12px] font-medium text-slate-700">{F.fmt(s[F.key])}</span>
         <button type="button" onClick={play} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[12px] text-slate-700 hover:bg-slate-50">
-          <Icon name="player-play" /> ดูตัวอย่าง
+          <Icon name="player-play" /> {t("ดูตัวอย่าง", "Play demo")}
         </button>
         <button type="button" onClick={() => { setS(init); setChip(null); }} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-slate-500 hover:bg-slate-50">
-          <Icon name="refresh" /> เริ่มใหม่
+          <Icon name="refresh" /> {t("เริ่มใหม่", "Reset")}
         </button>
       </div>
     </div>

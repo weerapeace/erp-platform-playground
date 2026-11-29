@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/components/toast";
+import { tr } from "@/lib/lang";
 import type { VideoShot, VideoShotList } from "@/lib/video-shot";
 import { call } from "../use-learn";
 
@@ -55,20 +56,20 @@ export function useShotWrite(after: () => void | Promise<void>) {
     if (r.error) { toast.error(r.error); return null; }
     const s = r.data as VideoShot;
     await after();
-    toast.action(`เพิ่มช็อต "${s.title}" แล้ว`, "ย้อนกลับ", async () => {
+    toast.action(tr(`เพิ่มช็อต "${s.title}" แล้ว`, `Added shot "${s.title}"`), tr("ย้อนกลับ", "Undo"), async () => {
       const u = await call(`/api/learn/shots/${s.id}`, "DELETE");
-      if (u.error) toast.error(u.error); else { await after(); toast.info("ย้ายเข้าถังขยะแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("ย้ายเข้าถังขยะแล้ว", "Moved to trash")); }
     });
     return s;
   }, [toast, after]);
 
-  const update = useCallback(async (before: VideoShot, patch: ShotDraft, msg = "บันทึกช็อตแล้ว"): Promise<VideoShot | null> => {
+  const update = useCallback(async (before: VideoShot, patch: ShotDraft, msg = tr("บันทึกช็อตแล้ว", "Shot saved")): Promise<VideoShot | null> => {
     const r = await call(`/api/learn/shots/${before.id}`, "PATCH", patch);
     if (r.error) { toast.error(r.error); return null; }
     await after();
-    toast.action(msg, "ย้อนกลับ", async () => {
+    toast.action(msg, tr("ย้อนกลับ", "Undo"), async () => {
       const u = await call(`/api/learn/shots/${before.id}`, "PATCH", snapshot(before));
-      if (u.error) toast.error(u.error); else { await after(); toast.info("คืนค่าเดิมแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("คืนค่าเดิมแล้ว", "Changes reverted")); }
     });
     return r.data as VideoShot;
   }, [toast, after]);
@@ -77,9 +78,9 @@ export function useShotWrite(after: () => void | Promise<void>) {
     const r = await call(`/api/learn/shots/${s.id}`, "DELETE");
     if (r.error) { toast.error(r.error); return false; }
     await after();
-    toast.undo(`ลบ "${s.title}" แล้ว (อยู่ในถังขยะ)`, async () => {
+    toast.undo(tr(`ลบ "${s.title}" แล้ว (อยู่ในถังขยะ)`, `Deleted "${s.title}" (in trash)`), async () => {
       const u = await call(`/api/learn/shots/${s.id}`, "PATCH", { is_active: true });
-      if (u.error) toast.error(u.error); else { await after(); toast.info("กู้คืนแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("กู้คืนแล้ว", "Restored")); }
     });
     return true;
   }, [toast, after]);
@@ -87,13 +88,13 @@ export function useShotWrite(after: () => void | Promise<void>) {
   const restore = useCallback(async (s: VideoShot) => {
     const r = await call(`/api/learn/shots/${s.id}`, "PATCH", { is_active: true });
     if (r.error) { toast.error(r.error); return false; }
-    await after(); toast.success(`กู้คืน "${s.title}" แล้ว`); return true;
+    await after(); toast.success(tr(`กู้คืน "${s.title}" แล้ว`, `Restored "${s.title}"`)); return true;
   }, [toast, after]);
 
   const purge = useCallback(async (s: VideoShot) => {
     const r = await call(`/api/learn/shots/${s.id}?hard=1`, "DELETE");
     if (r.error) { toast.error(r.error); return false; }
-    await after(); toast.success(`ลบ "${s.title}" ถาวรแล้ว`); return true;
+    await after(); toast.success(tr(`ลบ "${s.title}" ถาวรแล้ว`, `Permanently deleted "${s.title}"`)); return true;
   }, [toast, after]);
 
   /** จัดลำดับใหม่ · ย้อนกลับ = ส่งลำดับเดิม */
@@ -101,9 +102,9 @@ export function useShotWrite(after: () => void | Promise<void>) {
     const r = await call("/api/learn/shots/reorder", "POST", { ids });
     if (r.error) { toast.error(r.error); return false; }
     await after();
-    toast.undo("จัดลำดับแล้ว", async () => {
+    toast.undo(tr("จัดลำดับแล้ว", "Order updated"), async () => {
       const u = await call("/api/learn/shots/reorder", "POST", { ids: prev });
-      if (u.error) toast.error(u.error); else { await after(); toast.info("คืนลำดับเดิมแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("คืนลำดับเดิมแล้ว", "Order restored")); }
     });
     return true;
   }, [toast, after]);
@@ -114,9 +115,9 @@ export function useShotWrite(after: () => void | Promise<void>) {
     if (r.error) { toast.error(r.error); return null; }
     const l = r.data as VideoShotList;
     await after();
-    toast.action(`สร้างชุด "${l.name}" แล้ว`, "ย้อนกลับ", async () => {
+    toast.action(tr(`สร้างชุด "${l.name}" แล้ว`, `Created list "${l.name}"`), tr("ย้อนกลับ", "Undo"), async () => {
       const u = await call(`/api/learn/shots/lists/${l.id}`, "DELETE");
-      if (u.error) toast.error(u.error); else { await after(); toast.info("ย้ายชุดเข้าถังขยะแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("ย้ายชุดเข้าถังขยะแล้ว", "List moved to trash")); }
     });
     return l;
   }, [toast, after]);
@@ -125,9 +126,9 @@ export function useShotWrite(after: () => void | Promise<void>) {
     const r = await call(`/api/learn/shots/lists/${before.id}`, "PATCH", patch);
     if (r.error) { toast.error(r.error); return false; }
     await after();
-    toast.action("บันทึกชุดช็อตแล้ว", "ย้อนกลับ", async () => {
+    toast.action(tr("บันทึกชุดช็อตแล้ว", "Shot list saved"), tr("ย้อนกลับ", "Undo"), async () => {
       const u = await call(`/api/learn/shots/lists/${before.id}`, "PATCH", { name: before.name, description: before.description });
-      if (u.error) toast.error(u.error); else { await after(); toast.info("คืนค่าเดิมแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("คืนค่าเดิมแล้ว", "Changes reverted")); }
     });
     return true;
   }, [toast, after]);
@@ -136,9 +137,9 @@ export function useShotWrite(after: () => void | Promise<void>) {
     const r = await call(`/api/learn/shots/lists/${l.id}`, "DELETE");
     if (r.error) { toast.error(r.error); return false; }
     await after();
-    toast.undo(`ลบชุด "${l.name}" แล้ว (ช็อตในชุดยังอยู่)`, async () => {
+    toast.undo(tr(`ลบชุด "${l.name}" แล้ว (ช็อตในชุดยังอยู่)`, `Deleted list "${l.name}" (its shots are kept)`), async () => {
       const u = await call(`/api/learn/shots/lists/${l.id}`, "PATCH", { is_active: true });
-      if (u.error) toast.error(u.error); else { await after(); toast.info("กู้คืนชุดแล้ว"); }
+      if (u.error) toast.error(u.error); else { await after(); toast.info(tr("กู้คืนชุดแล้ว", "List restored")); }
     });
     return true;
   }, [toast, after]);
@@ -146,13 +147,13 @@ export function useShotWrite(after: () => void | Promise<void>) {
   const restoreList = useCallback(async (l: VideoShotList) => {
     const r = await call(`/api/learn/shots/lists/${l.id}`, "PATCH", { is_active: true });
     if (r.error) { toast.error(r.error); return false; }
-    await after(); toast.success(`กู้คืนชุด "${l.name}" แล้ว`); return true;
+    await after(); toast.success(tr(`กู้คืนชุด "${l.name}" แล้ว`, `Restored list "${l.name}"`)); return true;
   }, [toast, after]);
 
   const purgeList = useCallback(async (l: VideoShotList) => {
     const r = await call(`/api/learn/shots/lists/${l.id}?hard=1`, "DELETE");
     if (r.error) { toast.error(r.error); return false; }
-    await after(); toast.success(`ลบชุด "${l.name}" ถาวรแล้ว`); return true;
+    await after(); toast.success(tr(`ลบชุด "${l.name}" ถาวรแล้ว`, `Permanently deleted list "${l.name}"`)); return true;
   }, [toast, after]);
 
   return { create, update, remove, restore, purge, reorder, createList, updateList, removeList, restoreList, purgeList };

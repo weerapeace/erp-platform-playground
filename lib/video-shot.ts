@@ -9,39 +9,44 @@
  */
 import { formatTimeText, parseTimeText } from "@/lib/learn";
 import { parseSocialLink, socialEmbedSrc } from "@/lib/social-embed";
+import { tr } from "@/lib/lang";
 
 export type ShotPlatform = "youtube" | "tiktok" | "pinterest" | "instagram";
 export type SegmentSupport = "full" | "seek" | "none";
 
 export const SHOT_PLATFORMS: Record<ShotPlatform, { label: string; segment: SegmentSupport; note: string }> = {
-  youtube: { label: "YouTube", segment: "full", note: "เล่นเฉพาะช่วงที่ตัด แล้วหยุด/วนเอง · กดเปิดลิงก์ = เริ่มตรงเวลา (YouTube ไม่หยุดให้ตอนจบ)" },
-  tiktok: { label: "TikTok", segment: "seek", note: "เล่นในหน้า = เฉพาะช่วงที่ตัด หยุด/วนเองได้ · กดเปิดในแอป TikTok = ใส่เวลาไม่ได้ (เริ่มต้นคลิป)" },
-  pinterest: { label: "Pinterest", segment: "none", note: "Pinterest ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป แล้วดูช่วงตามป้าย" },
-  instagram: { label: "Instagram", segment: "none", note: "Instagram ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป แล้วดูช่วงตามป้าย" },
+  youtube: { label: "YouTube", segment: "full", get note() { return tr("เล่นเฉพาะช่วงที่ตัด แล้วหยุด/วนเอง · กดเปิดลิงก์ = เริ่มตรงเวลา (YouTube ไม่หยุดให้ตอนจบ)", "Plays only the trimmed range, then stops/loops · Open link = starts at the right time (YouTube won't stop at the end)"); } },
+  tiktok: { label: "TikTok", segment: "seek", get note() { return tr("เล่นในหน้า = เฉพาะช่วงที่ตัด หยุด/วนเองได้ · กดเปิดในแอป TikTok = ใส่เวลาไม่ได้ (เริ่มต้นคลิป)", "In-page player = trimmed range only, stops/loops · Opening in the TikTok app can't set a time (starts from the beginning)"); } },
+  pinterest: { label: "Pinterest", segment: "none", get note() { return tr("Pinterest ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป แล้วดูช่วงตามป้าย", "Pinterest can't set start/end times — plays the whole clip, watch the range shown on the label"); } },
+  instagram: { label: "Instagram", segment: "none", get note() { return tr("Instagram ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป แล้วดูช่วงตามป้าย", "Instagram can't set start/end times — plays the whole clip, watch the range shown on the label"); } },
 };
 
-export const SEGMENT_LABEL: Record<SegmentSupport, string> = { full: "ตัดช่วงได้ครบ", seek: "ตัดช่วงได้ (เล่นในหน้า)", none: "ตัดช่วงไม่ได้ (ดูตามป้าย)" };
+export const SEGMENT_LABEL: Record<SegmentSupport, string> = {
+  get full() { return tr("ตัดช่วงได้ครบ", "Full range trimming"); },
+  get seek() { return tr("ตัดช่วงได้ (เล่นในหน้า)", "Range trimming (in-page player)"); },
+  get none() { return tr("ตัดช่วงไม่ได้ (ดูตามป้าย)", "No range trimming (see label)"); },
+};
 
 /** ขนาดภาพ (เก็บ key · โชว์ label) */
 export const SHOT_SIZES = [
-  { key: "xwide", label: "กว้างมาก", en: "Extreme wide" },
-  { key: "wide", label: "กว้าง", en: "Wide" },
-  { key: "medium", label: "กลาง", en: "Medium" },
-  { key: "close", label: "ใกล้", en: "Close-up" },
-  { key: "macro", label: "ใกล้มาก", en: "Macro / detail" },
+  { key: "xwide", get label() { return tr("กว้างมาก", "Extreme wide"); }, th: "กว้างมาก", en: "Extreme wide" },
+  { key: "wide", get label() { return tr("กว้าง", "Wide"); }, th: "กว้าง", en: "Wide" },
+  { key: "medium", get label() { return tr("กลาง", "Medium"); }, th: "กลาง", en: "Medium" },
+  { key: "close", get label() { return tr("ใกล้", "Close-up"); }, th: "ใกล้", en: "Close-up" },
+  { key: "macro", get label() { return tr("ใกล้มาก", "Macro"); }, th: "ใกล้มาก", en: "Macro / detail" },
 ] as const;
 
 /** การเคลื่อนกล้อง */
 export const CAMERA_MOVES = [
-  { key: "static", label: "นิ่ง", en: "Static" },
-  { key: "pan", label: "แพน (หมุนซ้าย-ขวา)", en: "Pan" },
-  { key: "tilt", label: "ทิลต์ (ก้ม-เงย)", en: "Tilt" },
-  { key: "dolly", label: "ดอลลี่ (เข้า-ออก)", en: "Dolly" },
-  { key: "slide", label: "สไลด์ข้าง", en: "Truck / slide" },
-  { key: "orbit", label: "โคจรรอบสินค้า", en: "Orbit" },
-  { key: "zoom", label: "ซูม", en: "Zoom" },
-  { key: "handheld", label: "ถือมือ", en: "Handheld" },
-  { key: "topdown", label: "มุมบนลงล่าง", en: "Top-down" },
+  { key: "static", get label() { return tr("นิ่ง", "Static"); }, th: "นิ่ง", en: "Static" },
+  { key: "pan", get label() { return tr("แพน (หมุนซ้าย-ขวา)", "Pan (left-right)"); }, th: "แพน (หมุนซ้าย-ขวา)", en: "Pan" },
+  { key: "tilt", get label() { return tr("ทิลต์ (ก้ม-เงย)", "Tilt (up-down)"); }, th: "ทิลต์ (ก้ม-เงย)", en: "Tilt" },
+  { key: "dolly", get label() { return tr("ดอลลี่ (เข้า-ออก)", "Dolly (in-out)"); }, th: "ดอลลี่ (เข้า-ออก)", en: "Dolly" },
+  { key: "slide", get label() { return tr("สไลด์ข้าง", "Slide"); }, th: "สไลด์ข้าง", en: "Truck / slide" },
+  { key: "orbit", get label() { return tr("โคจรรอบสินค้า", "Orbit around product"); }, th: "โคจรรอบสินค้า", en: "Orbit" },
+  { key: "zoom", get label() { return tr("ซูม", "Zoom"); }, th: "ซูม", en: "Zoom" },
+  { key: "handheld", get label() { return tr("ถือมือ", "Handheld"); }, th: "ถือมือ", en: "Handheld" },
+  { key: "topdown", get label() { return tr("มุมบนลงล่าง", "Top-down"); }, th: "มุมบนลงล่าง", en: "Top-down" },
 ] as const;
 
 export const sizeLabel = (k: string | null | undefined) => SHOT_SIZES.find((s) => s.key === k)?.label ?? null;
@@ -115,7 +120,7 @@ export function rangeText(start: number | null | undefined, end: number | null |
   const b = end !== null && end !== undefined && end > 0 ? formatTimeText(end) : "";
   if (a && b) return `${a}–${b}`;
   if (b) return `0:00–${b}`;
-  if (a && start) return `ตั้งแต่ ${a}`;
+  if (a && start) return tr(`ตั้งแต่ ${a}`, `From ${a}`);
   return "";
 }
 
@@ -229,7 +234,8 @@ export function cleanShotListBody(body: Record<string, unknown>, partial: boolea
 export function shotMatches(s: VideoShot, q: string): boolean {
   const k = q.trim().toLowerCase();
   if (!k) return true;
-  const hay = [s.title, s.note ?? "", s.tags.join(" "), sizeLabel(s.shot_size) ?? "", moveLabel(s.camera_move) ?? "", SHOT_PLATFORMS[s.platform]?.label ?? ""].join(" ").toLowerCase();
+  const size = SHOT_SIZES.find((x) => x.key === s.shot_size), move = CAMERA_MOVES.find((x) => x.key === s.camera_move);
+  const hay = [s.title, s.note ?? "", s.tags.join(" "), size ? `${size.th} ${size.en}` : "", move ? `${move.th} ${move.en}` : "", SHOT_PLATFORMS[s.platform]?.label ?? ""].join(" ").toLowerCase();
   return k.split(/\s+/).every((w) => hay.includes(w));
 }
 

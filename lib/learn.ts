@@ -4,10 +4,12 @@
  *   ขั้นตอน = erp_help_guide_steps (ข้อความ · รูป · ลิงก์คลิป + นาทีเริ่ม · คลิปสั้นอัปเอง · เช็กลิสต์)
  *   สถานะ draft = "ร่าง รอตรวจ" (คนทั่วไปไม่เห็น) · published = เผยแพร่แล้ว
  *   ภาพเคลื่อนไหวสอนต่อขั้น = animation (คลังสำเร็จรูป / เฉพาะเรื่อง) — lib/lesson-anim.ts
+ *   2 ภาษา: ช่องเดิม = ไทย · <ช่อง>_en = อังกฤษ (ว่าง = ใช้ไทย) ตามกฎกลาง lib/content-i18n.ts · โหมดอ่าน th / en / both
  * เทสต์ lib/__tests__/learn.test.ts · คู่มือ docs/learning-center.md
  */
 
 import { cleanAnimation, type LessonAnimation } from "@/lib/lesson-anim";
+import { needsTranslation, pickList, pickText } from "@/lib/content-i18n";
 
 export const LEARN_VIEW = "learn.view";
 export const LEARN_MANAGE = "learn.manage";
@@ -17,7 +19,9 @@ export type LessonStatus = "draft" | "published";
 export type LessonStep = {
   id?: string;
   title: string;
+  title_en?: string | null;
   body: string | null;
+  body_en?: string | null;
   image_r2_key: string | null;
   link_url: string | null;
   video_url: string | null;
@@ -26,14 +30,18 @@ export type LessonStep = {
   video_end_sec: number | null;
   video_r2_key: string | null;
   checklist: string[];
+  /** เช็กลิสต์อังกฤษ เรียงตรงกับ checklist ทีละข้อ (ข้อที่ว่าง = ใช้ไทย) */
+  checklist_en?: string[] | null;
   animation: LessonAnimation | null;
 };
 
 export type Lesson = {
   id: string;
   title: string;
+  title_en?: string | null;
   icon: string | null;
   description: string | null;
+  description_en?: string | null;
   category: string | null;
   status: LessonStatus;
   source_url: string | null;
@@ -50,8 +58,28 @@ export type Lesson = {
 };
 
 /** คอลัมน์ที่อ่าน (บทเรียน / ขั้นตอน) */
-export const LESSON_COLS = "id, title, icon, description, category, status, source_url, source_title, drive_folder_url, sort_order, is_active, deleted_at, created_by, updated_by, created_at, updated_at";
-export const STEP_COLS = "id, guide_id, step_no, title, body, image_r2_key, link_url, video_url, video_start_sec, video_end_sec, video_r2_key, checklist, animation, sort_order";
+export const LESSON_COLS = "id, title, title_en, icon, description, description_en, category, status, source_url, source_title, drive_folder_url, sort_order, is_active, deleted_at, created_by, updated_by, created_at, updated_at";
+export const STEP_COLS = "id, guide_id, step_no, title, title_en, body, body_en, image_r2_key, link_url, video_url, video_start_sec, video_end_sec, video_r2_key, checklist, checklist_en, animation, sort_order";
+
+/** ภาษาที่อ่านบทเรียน: th · en · both (ไทยหลัก + อังกฤษใต้) */
+export type ReadLang = "th" | "en" | "both";
+
+/** ข้อความของช่อง (ไทย/อังกฤษ) — อังกฤษว่าง = ไทย · en = null ถ้าไม่มีอังกฤษจริง (ใช้โหมด both) */
+export function bi(obj: object, key: string): { th: string; en: string | null } {
+  const o = obj as Record<string, unknown>;
+  const th = pickText(o, key, "th");
+  const en = pickText(o, key, "en");
+  return { th, en: en && en !== th ? en : null };
+}
+
+/** เช็กลิสต์ 2 ภาษา ทีละข้อ (ข้อที่ไม่มีอังกฤษ = en null) */
+export function biList(step: Pick<LessonStep, "checklist" | "checklist_en">): { th: string; en: string | null }[] {
+  const en = pickList(step as unknown as Record<string, unknown>, "checklist", "en");
+  return step.checklist.map((th, i) => ({ th, en: en[i] && en[i] !== th ? en[i] : null }));
+}
+
+/** บทเรียนมีภาษาอังกฤษไหม — มีชื่ออังกฤษ หรือชื่อเดิมเป็นอังกฤษอยู่แล้ว (ไม่มีอักษรไทย) */
+export const hasEnglish = (l: Pick<Lesson, "title" | "title_en">): boolean => !!(l.title_en ?? "").trim() || !needsTranslation(l.title);
 
 export const UNCATEGORIZED = "ทั่วไป";
 
@@ -153,7 +181,9 @@ export function cleanSteps(v: unknown): LessonStep[] {
     const s = (raw ?? {}) as Record<string, unknown>;
     const step: LessonStep = {
       title: str(s.title, 300) ?? "",
+      title_en: str(s.title_en, 300),
       body: str(s.body, 8000),
+      body_en: str(s.body_en, 8000),
       image_r2_key: str(s.image_r2_key, 500),
       link_url: str(s.link_url, 1000),
       video_url: str(s.video_url, 1000),
@@ -161,8 +191,14 @@ export function cleanSteps(v: unknown): LessonStep[] {
       video_end_sec: parseTimeText(s.video_end_sec),
       video_r2_key: str(s.video_r2_key, 500),
       checklist: cleanChecklist(s.checklist),
+      checklist_en: null,
       animation: cleanAnimation(s.animation),
     };
+    // อังกฤษเรียงตรงกับไทยทีละข้อ (ไม่ตัดช่องว่างตรงกลาง ไม่งั้นลำดับเลื่อน)
+    if (Array.isArray(s.checklist_en)) {
+      const en = step.checklist.map((_, i) => String((s.checklist_en as unknown[])[i] ?? "").trim().slice(0, 300));
+      step.checklist_en = en.some(Boolean) ? en : null;
+    }
     if (step.video_end_sec !== null && step.video_start_sec !== null && step.video_end_sec <= step.video_start_sec) step.video_end_sec = null;
     const empty = !step.title && !step.body && !step.image_r2_key && !step.link_url && !step.video_url && !step.video_r2_key && !step.checklist.length && !step.animation;
     if (empty) continue;
@@ -172,7 +208,7 @@ export function cleanSteps(v: unknown): LessonStep[] {
   return out;
 }
 
-export type LessonPatch = Partial<Pick<Lesson, "title" | "icon" | "description" | "category" | "status" | "source_url" | "source_title" | "drive_folder_url" | "sort_order" | "is_active">>;
+export type LessonPatch = Partial<Pick<Lesson, "title" | "title_en" | "icon" | "description" | "description_en" | "category" | "status" | "source_url" | "source_title" | "drive_folder_url" | "sort_order" | "is_active">>;
 
 /** ตรวจช่องของบทเรียน · partial = แก้บางช่อง (ไม่บังคับชื่อ) */
 export function cleanLessonBody(b: Record<string, unknown>, partial = false): { ok: true; patch: LessonPatch } | { ok: false; error: string } {
@@ -184,6 +220,8 @@ export function cleanLessonBody(b: Record<string, unknown>, partial = false): { 
   }
   if ("icon" in b) p.icon = str(b.icon, 80);
   if ("description" in b) p.description = str(b.description, 2000);
+  if ("title_en" in b) p.title_en = str(b.title_en, 200);
+  if ("description_en" in b) p.description_en = str(b.description_en, 2000);
   if ("category" in b) p.category = str(b.category, 80);
   if ("status" in b || !partial) {
     const s = b.status ?? "draft";
@@ -218,7 +256,7 @@ export function groupLessons<T extends Pick<Lesson, "category" | "sort_order" | 
 export function lessonMatches(l: Lesson, q: string): boolean {
   const toks = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!toks.length) return true;
-  const hay = [l.title, l.category, l.description, l.source_title, ...l.steps.flatMap((s) => [s.title, s.body, ...s.checklist])]
+  const hay = [l.title, l.title_en, l.category, l.description, l.description_en, l.source_title, ...l.steps.flatMap((s) => [s.title, s.title_en, s.body, s.body_en, ...s.checklist, ...(s.checklist_en ?? [])])]
     .filter(Boolean).join(" ").toLowerCase();
   return toks.every((t) => hay.includes(t));
 }

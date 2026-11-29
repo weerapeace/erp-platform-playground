@@ -10,7 +10,9 @@
  * กติกาลิงก์/แพลตฟอร์ม = lib/video-shot · คู่มือ docs/learning-center.md
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
+import { formatTimeText } from "@/lib/learn";
 import { socialEmbedSize } from "@/lib/social-embed";
 import { parseShotLink, rangeText, SEGMENT_LABEL, SHOT_PLATFORMS, shotEmbedSrc, shotWatchUrl, youtubeThumb } from "@/lib/video-shot";
 
@@ -34,6 +36,7 @@ const parse = (d: unknown): Record<string, unknown> | null => {
 };
 
 export function VideoSegmentPlayer({ url, start = null, end = null, loop, thumb, title, autoLoad, className = "" }: Props) {
+  const t = useT();
   const link = useMemo(() => parseShotLink(url), [url]);
   const [play, setPlay] = useState(!!autoLoad);
   const [loopOn, setLoopOn] = useState(loop ?? !!end);
@@ -91,10 +94,10 @@ export function VideoSegmentPlayer({ url, start = null, end = null, loop, thumb,
         ttCmd("play");
       } else if (d.type === "onCurrentTime") {
         const v = (d.value ?? {}) as { currentTime?: number };
-        const t = Number(v.currentTime);
-        if (!Number.isFinite(t)) return;
-        if (tt !== "ok" && (!st || Math.abs(t - st) < 2.5 || t > st)) setTt("ok");
-        if (end && t >= end - 0.2) atEnd(t);
+        const cur = Number(v.currentTime);
+        if (!Number.isFinite(cur)) return;
+        if (tt !== "ok" && (!st || Math.abs(cur - st) < 2.5 || cur > st)) setTt("ok");
+        if (end && cur >= end - 0.2) atEnd(cur);
       } else if (d.type === "onError") setTt("fail");
     };
     window.addEventListener("message", onMsg);
@@ -113,7 +116,7 @@ export function VideoSegmentPlayer({ url, start = null, end = null, loop, thumb,
   if (!link) {
     return (
       <a href={url} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-indigo-700 hover:bg-indigo-50">
-        <Icon name="video" /> เปิดคลิป <Icon name="external-link" className="ml-auto" />
+        <Icon name="video" /> {t("เปิดคลิป", "Open clip")} <Icon name="external-link" className="ml-auto" />
       </a>
     );
   }
@@ -131,7 +134,7 @@ export function VideoSegmentPlayer({ url, start = null, end = null, loop, thumb,
     <div className={className}>
       <div className={`relative overflow-hidden rounded-xl bg-slate-900 ${box}`} style={size ? { maxWidth: size.width, height: size.height } : undefined}>
         {play && src ? (
-          <iframe ref={ref} key={src} src={src} onLoad={onLoad} title={title || `คลิป ${meta.label}`}
+          <iframe ref={ref} key={src} src={src} onLoad={onLoad} title={title || t(`คลิป ${meta.label}`, `${meta.label} clip`)}
             className="absolute inset-0 h-full w-full border-0" scrolling={size ? "no" : undefined} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
         ) : (
           <button type="button" onClick={() => setPlay(true)} disabled={!src}
@@ -142,31 +145,31 @@ export function VideoSegmentPlayer({ url, start = null, end = null, loop, thumb,
                 className="absolute inset-0 h-full w-full object-cover opacity-70" />
             )}
             <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-black/40 text-2xl"><Icon name="player-play" /></span>
-            <span className="relative rounded-full bg-black/40 px-2.5 py-0.5 text-xs">{src ? `เล่น${range ? `ช่วง ${range}` : "คลิป"} (${meta.label})` : "ลิงก์สั้นนี้ต้องบันทึกก่อนถึงเล่นได้"}</span>
+            <span className="relative rounded-full bg-black/40 px-2.5 py-0.5 text-xs">{src ? (range ? t(`เล่นช่วง ${range} (${meta.label})`, `Play range ${range} (${meta.label})`) : t(`เล่นคลิป (${meta.label})`, `Play clip (${meta.label})`)) : t("ลิงก์สั้นนี้ต้องบันทึกก่อนถึงเล่นได้", "Save this short link first to play it")}</span>
           </button>
         )}
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-        {range && <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700"><Icon name="cut" /> ช่วง {range}</span>}
+        {range && <span className="rounded-full bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700"><Icon name="cut" /> {t("ช่วง", "Range")} {range}</span>}
         <span className={`rounded-full px-2 py-0.5 ${meta.segment === "full" || (meta.segment === "seek" && tt === "ok") ? "bg-emerald-50 text-emerald-700" : meta.segment === "seek" && tt === "wait" ? "bg-slate-100 text-slate-500" : "bg-amber-50 text-amber-800"}`}>
-          {meta.segment === "seek" && tt === "fail" ? "ตัวเล่นไม่ตอบ — ดูช่วงตามป้าย" : SEGMENT_LABEL[meta.segment]}
+          {meta.segment === "seek" && tt === "fail" ? t("ตัวเล่นไม่ตอบ — ดูช่วงตามป้าย", "Player not responding — watch the range on the label") : SEGMENT_LABEL[meta.segment]}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {play && canLoop && (
             <>
-              <button type="button" onClick={replay} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"><Icon name="player-skip-back" /> เล่นช่วงนี้อีกครั้ง</button>
+              <button type="button" onClick={replay} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50"><Icon name="player-skip-back" /> {t("เล่นช่วงนี้อีกครั้ง", "Play range again")}</button>
               <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-slate-600">
-                <input type="checkbox" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} className="accent-indigo-600" /> วนช่วงนี้
+                <input type="checkbox" checked={loopOn} onChange={(e) => setLoopOn(e.target.checked)} className="accent-indigo-600" /> {t("วนช่วงนี้", "Loop this range")}
               </label>
             </>
           )}
           <a href={watch} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-indigo-700 hover:bg-indigo-50">
-            เปิดที่ {meta.label}{link.platform === "youtube" && st ? ` (เริ่ม ${rangeText(st, null).replace("ตั้งแต่ ", "")})` : ""} <Icon name="external-link" />
+            {t(`เปิดที่ ${meta.label}`, `Open on ${meta.label}`)}{link.platform === "youtube" && st ? t(` (เริ่ม ${formatTimeText(st)})`, ` (starts ${formatTimeText(st)})`) : ""} <Icon name="external-link" />
           </a>
         </span>
       </div>
-      {range && meta.segment === "none" && <p className="mt-1 text-[12px] text-amber-800">{meta.label} ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป ให้ดูช่วง {range}</p>}
+      {range && meta.segment === "none" && <p className="mt-1 text-[12px] text-amber-800">{t(`${meta.label} ตั้งเวลาเริ่ม/จบไม่ได้ — เล่นทั้งคลิป ให้ดูช่วง ${range}`, `${meta.label} can't set start/end times — plays the whole clip, watch ${range}`)}</p>}
     </div>
   );
 }

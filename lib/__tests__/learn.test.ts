@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanChecklist, cleanLessonBody, cleanSteps, formatTimeText, groupLessons, parseTimeText, parseVideoLink } from "../learn";
+import { bi, biList, cleanChecklist, cleanLessonBody, cleanSteps, formatTimeText, groupLessons, hasEnglish, parseTimeText, parseVideoLink } from "../learn";
 import { animLabel, cleanAnimation } from "../lesson-anim";
 
 describe("parseTimeText / formatTimeText", () => {
@@ -96,5 +96,33 @@ describe("ภาพเคลื่อนไหวสอน", () => {
     expect(s).toHaveLength(1);
     expect(s[0].title).toBe("ขั้นตอน 1");
     expect(animLabel(s[0].animation)).toBe("บังแสงด้วย Flag");
+  });
+});
+
+describe("2 ภาษา (รอบ 5)", () => {
+  it("bi: อังกฤษว่าง/ซ้ำไทย = null", () => {
+    expect(bi({ title: "แสง", title_en: "Light" }, "title")).toEqual({ th: "แสง", en: "Light" });
+    expect(bi({ title: "แสง", title_en: "" }, "title")).toEqual({ th: "แสง", en: null });
+    expect(bi({ title: "Log-C", title_en: null }, "title")).toEqual({ th: "Log-C", en: null });
+  });
+  it("biList: เช็กลิสต์อังกฤษคู่ไทยทีละข้อ", () => {
+    expect(biList({ checklist: ["ก", "ข"], checklist_en: ["A", ""] })).toEqual([{ th: "ก", en: "A" }, { th: "ข", en: null }]);
+    expect(biList({ checklist: ["ก"], checklist_en: null })).toEqual([{ th: "ก", en: null }]);
+  });
+  it("cleanSteps เก็บอังกฤษ + เช็กลิสต์อังกฤษยาวเท่าไทย", () => {
+    const [s] = cleanSteps([{ title: "ก", title_en: " A ", body_en: "B", checklist: ["x", "y"], checklist_en: ["X", "Y", "Z"] }]);
+    expect(s.title_en).toBe("A");
+    expect(s.body_en).toBe("B");
+    expect(s.checklist_en).toEqual(["X", "Y"]);
+    expect(cleanSteps([{ title: "ก", checklist: ["x"], checklist_en: [""] }])[0].checklist_en).toBeNull();
+  });
+  it("hasEnglish: ชื่ออังกฤษ หรือชื่อเดิมไม่มีอักษรไทย", () => {
+    expect(hasEnglish({ title: "แสง", title_en: null })).toBe(false);
+    expect(hasEnglish({ title: "แสง", title_en: "Light" })).toBe(true);
+    expect(hasEnglish({ title: "How to Set Log-C", title_en: null })).toBe(true);
+  });
+  it("cleanLessonBody รับ title_en/description_en", () => {
+    const v = cleanLessonBody({ title_en: "Light", description_en: "D" }, true);
+    expect(v).toMatchObject({ ok: true, patch: { title_en: "Light", description_en: "D" } });
   });
 });

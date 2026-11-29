@@ -7,7 +7,9 @@
  *   วาดเป็น SVG ล้วน (ไม่โหลดไลบรารี เบา เปิดบนมือถือได้)
  */
 import { useState, type ReactNode } from "react";
-import { StudioSim, type StudioConfig } from "./studio";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
+import { StudioSim, type StudioChip, type StudioConfig } from "./studio";
 import { StudioLab } from "./studio-lab";
 
 type Ctl =
@@ -24,12 +26,12 @@ type Preset = { ctl: Ctl; scene: (v: number) => SceneOut };
 
 const PRESETS: Record<string, Preset> = {
   "light-sources": {
-    ctl: { kind: "buttons", options: ["แดด", "ไฟในเฟรม", "ไฟที่มีอยู่แล้ว"] },
+    ctl: { kind: "buttons", get options() { return [tr("แดด", "Sun"), tr("ไฟในเฟรม", "Practical"), tr("ไฟที่มีอยู่แล้ว", "Ambient")]; } },
     scene: (v) => v === 0
-      ? { bg: "#85B7EB", lampX: null, extra: <circle cx={40} cy={44} r={14} fill="#FAC775" />, caption: "แสงธรรมชาติ — แดด จันทร์ ไฟ" }
+      ? { bg: "#85B7EB", lampX: null, extra: <circle cx={40} cy={44} r={14} fill="#FAC775" />, caption: tr("แสงธรรมชาติ — แดด จันทร์ ไฟ", "Natural light — sun, moon, fire") }
       : v === 1
-        ? { lampX: null, extra: <g><rect x={90} y={54} width={10} height={60} fill="#5F5E5A" /><circle cx={95} cy={50} r={10} fill="#FAC775" /></g>, caption: "ไฟที่เห็นในภาพ (Practical) — โคมไฟ หลอดไฟ" }
-        : { lampX: null, extra: <g><rect x={20} y={28} width={6} height={100} fill="#5F5E5A" /><circle cx={30} cy={30} r={7} fill="#FAC775" /></g>, caption: "ไฟที่มีอยู่แล้วในสถานที่ (Ambient) — ไฟถนน ป้ายไฟ" },
+        ? { lampX: null, extra: <g><rect x={90} y={54} width={10} height={60} fill="#5F5E5A" /><circle cx={95} cy={50} r={10} fill="#FAC775" /></g>, caption: tr("ไฟที่เห็นในภาพ (Practical) — โคมไฟ หลอดไฟ", "Practical light (visible in frame) — lamps, bulbs") }
+        : { lampX: null, extra: <g><rect x={20} y={28} width={6} height={100} fill="#5F5E5A" /><circle cx={30} cy={30} r={7} fill="#FAC775" /></g>, caption: tr("ไฟที่มีอยู่แล้วในสถานที่ (Ambient) — ไฟถนน ป้ายไฟ", "Ambient light (already on location) — street lights, signs") },
   },
   "iso-noise": {
     ctl: { kind: "range", label: "ISO", min: 100, max: 6400, step: 100, init: 400 },
@@ -38,12 +40,12 @@ const PRESETS: Record<string, Preset> = {
       return {
         productOpacity: Math.min(1, 0.3 + v / 2000),
         extra: <g>{Array.from({ length: n }, (_, j) => <circle key={j} cx={(j * 53) % 320} cy={24 + ((j * 37) % 116)} r={1.3} fill="#fff" opacity={0.55} />)}</g>,
-        caption: v > 2000 ? "สว่างขึ้น แต่ภาพเป็นเม็ดหยาบ — เพิ่มไฟดีกว่า" : "ภาพเนียน",
+        caption: v > 2000 ? tr("สว่างขึ้น แต่ภาพเป็นเม็ดหยาบ — เพิ่มไฟดีกว่า", "Brighter, but noisy — better to add light") : tr("ภาพเนียน", "Clean image"),
       };
     },
   },
   histogram: {
-    ctl: { kind: "range", label: "ค่าแสง", min: -3, max: 3, step: 0.5, init: 0, fmt: (v) => (v > 0 ? `+${v}` : `${v}`) },
+    ctl: { kind: "range", get label() { return tr("ค่าแสง", "Exposure"); }, min: -3, max: 3, step: 0.5, init: 0, fmt: (v) => (v > 0 ? `+${v}` : `${v}`) },
     scene: (v) => ({
       lampX: null, product: null,
       extra: (
@@ -53,7 +55,7 @@ const PRESETS: Record<string, Preset> = {
           <line x1={250} y1={130} x2={250} y2={34} stroke="#E24B4A" strokeWidth={2} />
         </g>
       ),
-      caption: v >= 2 ? "กราฟชนขอบขวา = ขาวโพลน" : v <= -2 ? "กราฟชนขอบซ้าย = ดำมืด" : "กราฟอยู่กลาง ค่าแสงพอดี",
+      caption: v >= 2 ? tr("กราฟชนขอบขวา = ขาวโพลน", "Graph hits the right edge = blown out") : v <= -2 ? tr("กราฟชนขอบซ้าย = ดำมืด", "Graph hits the left edge = crushed blacks") : tr("กราฟอยู่กลาง ค่าแสงพอดี", "Graph in the middle = good exposure"),
     }),
   },
 };
@@ -88,28 +90,33 @@ function Scene({ s }: { s: SceneOut }) {
   );
 }
 
+/** ปุ่มลัด: ข้อความเป็น getter → เปลี่ยนตามภาษา (set ไม่เปลี่ยน) */
+const chip = (label: [string, string], set: StudioChip["set"], tip: [string, string]): StudioChip => ({
+  get label() { return tr(label[0], label[1]); }, set, get tip() { return tr(tip[0], tip[1]); },
+});
+
 /** ฉากเรื่องไฟ = สตูดิโอจำลอง (ผังไฟ + จอกล้อง) · ฉากอื่น (ชนิดแหล่งแสง · ISO · Histogram) ใช้ฉากเดี่ยวด้านบน */
 const STUDIO: Record<string, StudioConfig> = {
   "light-mood": { focus: "angle", init: { d: 2.2, a: 20, soft: 85, k: 5600 }, chips: [
-    { label: "สดใส", set: { d: 2.2, a: 20, soft: 85, k: 5600 }, tip: "สดใส = ไฟนุ่ม อยู่ไกล เกือบตรงหน้า" },
-    { label: "ดราม่า", set: { d: 0.7, a: 100, soft: 10, k: 3200 }, tip: "ดราม่า = ไฟแข็ง ชิดสินค้า ส่องด้านข้าง" }] },
+    chip(["สดใส", "Bright"], { d: 2.2, a: 20, soft: 85, k: 5600 }, ["สดใส = ไฟนุ่ม อยู่ไกล เกือบตรงหน้า", "Bright = soft light, far away, almost head-on"]),
+    chip(["ดราม่า", "Dramatic"], { d: 0.7, a: 100, soft: 10, k: 3200 }, ["ดราม่า = ไฟแข็ง ชิดสินค้า ส่องด้านข้าง", "Dramatic = hard light, close to the product, from the side"])] },
   "light-falloff": { focus: "dist", init: { a: 35, d: 1 }, exposure: "fixed" },
   "color-temp": { focus: "k", init: { a: 35 } },
   "key-contrast": { focus: "dist", chips: [
-    { label: "High-key", set: { d: 2.6, a: 15, soft: 90, k: 5600 }, tip: "High-key = สว่างทั่ว เงาน้อย" },
-    { label: "Low-key", set: { d: 0.6, a: 85, soft: 20 }, tip: "Low-key = มืดเยอะ แสงเงาตัดกันแรง" }] },
+    chip(["High-key", "High-key"], { d: 2.6, a: 15, soft: 90, k: 5600 }, ["High-key = สว่างทั่ว เงาน้อย", "High-key = bright overall, few shadows"]),
+    chip(["Low-key", "Low-key"], { d: 0.6, a: 85, soft: 20 }, ["Low-key = มืดเยอะ แสงเงาตัดกันแรง", "Low-key = mostly dark, strong contrast"])] },
   "hard-soft": { focus: "soft", init: { soft: 0, a: 45 } },
   "light-position": { focus: "angle", init: { a: 0, soft: 30 } },
   "light-types": { focus: "k", chips: [
-    { label: "ทังสเตน", set: { k: 3200, soft: 20 }, tip: "ทังสเตน: แรง แสงอุ่นออกส้ม" },
-    { label: "HMI", set: { k: 5600, soft: 10, d: 2.5 }, tip: "HMI: แรงมาก แทนแสงแดด วางไกลได้" },
-    { label: "LED", set: { k: 4400, soft: 60 }, tip: "LED: ปรับสีและความแรงได้ละเอียด" }] },
+    chip(["ทังสเตน", "Tungsten"], { k: 3200, soft: 20 }, ["ทังสเตน: แรง แสงอุ่นออกส้ม", "Tungsten: strong, warm orange light"]),
+    chip(["HMI", "HMI"], { k: 5600, soft: 10, d: 2.5 }, ["HMI: แรงมาก แทนแสงแดด วางไกลได้", "HMI: very strong, stands in for sunlight, can sit far away"]),
+    chip(["LED", "LED"], { k: 4400, soft: 60 }, ["LED: ปรับสีและความแรงได้ละเอียด", "LED: fine control of color and intensity"])] },
   diffusion: { focus: "soft", init: { soft: 0, a: 45 }, chips: [
-    { label: "ไม่มีซอฟต์บ็อกซ์", set: { soft: 0 }, tip: "ไฟเปล่า" },
-    { label: "ใส่ซอฟต์บ็อกซ์", set: { soft: 90 }, tip: "ผ้า/กระดาษคั่นหน้าไฟ" }] },
+    chip(["ไม่มีซอฟต์บ็อกซ์", "No softbox"], { soft: 0 }, ["ไฟเปล่า", "Bare light"]),
+    chip(["ใส่ซอฟต์บ็อกซ์", "With softbox"], { soft: 90 }, ["ผ้า/กระดาษคั่นหน้าไฟ", "Fabric or paper diffuser in front of the light"])] },
   flag: { focus: "dist", init: { d: 1.6, a: 50 }, chips: [
-    { label: "ไม่บัง", set: { flag: false }, tip: "แสงหกโดนฉากหลัง" },
-    { label: "ใส่ Flag", set: { flag: true }, tip: "Flag บังแสงไม่ให้โดนฉากหลัง ฉากหลังมืดลง" }] },
+    chip(["ไม่บัง", "No flag"], { flag: false }, ["แสงหกโดนฉากหลัง", "Light spills onto the background"]),
+    chip(["ใส่ Flag", "Add flag"], { flag: true }, ["Flag บังแสงไม่ให้โดนฉากหลัง ฉากหลังมืดลง", "The flag keeps light off the background, so it gets darker"])] },
 };
 
 export function hasPreset(key: string) { return key in PRESETS || key in STUDIO || key === "studio-lab"; }
@@ -121,10 +128,11 @@ export function PresetAnim({ animKey }: { animKey: string }) {
 }
 
 function ScenePreset({ animKey }: { animKey: string }) {
+  const t = useT();
   const p = PRESETS[animKey];
   const init = p ? (p.ctl.kind === "range" ? p.ctl.init : (p.ctl.init ?? 0)) : 0;
   const [v, setV] = useState(init);
-  if (!p) return <p className="text-[12px] text-slate-400">ไม่พบภาพเคลื่อนไหว “{animKey}”</p>;
+  if (!p) return <p className="text-[12px] text-slate-400">{t("ไม่พบภาพเคลื่อนไหว", "Animation not found:")} “{animKey}”</p>;
   const ctl = p.ctl;
   const scene = p.scene(v);
   return (
