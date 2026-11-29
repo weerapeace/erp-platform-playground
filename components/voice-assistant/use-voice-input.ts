@@ -3,6 +3,7 @@
 /**
  * useVoiceInput — กดค้างแล้วพูด → ได้ข้อความ (ใช้ร่วม: ปุ่มไมค์มุมจอ + "ลองพูดทดสอบ" ในหน้าตั้งค่าผู้ช่วยเสียง)
  *
+ * กดได้ 2 แบบ: กดค้างแล้วปล่อย (เหมือนวิทยุ) · หรือแตะครั้งเดียวเริ่มฟัง แตะอีกครั้งส่ง (มือถือพูดยาวสะดวก · หยุดเองเมื่อครบ 60 วิ)
  * ตัวฟัง: OpenAI (/api/voice-assistant/transcribe · แม่น) → ถ้าปิด/เกินงบ/เบราว์เซอร์อัดเสียงไม่ได้ ใช้ตัวฟังฟรีของเบราว์เซอร์ → ไม่มีเลย = พิมพ์
  *   const v = useVoiceInput({ listenAvailable, onText: setDraft, onInterim: setDraft });
  *   <button onPointerDown={v.start} onPointerUp={v.stop}>…</button>
@@ -13,6 +14,8 @@ import { apiFetch } from "@/lib/api";
 
 export type ListenMode = "openai" | "browser" | "none";
 export type VoiceInputPhase = "idle" | "recording" | "transcribing";
+const TAP_MS = 400;            // กดสั้นกว่านี้ = แตะ (ฟังค้าง)
+const LATCH_MAX_MS = 60_000;   // ฟังค้างนานสุด
 
 // ตัวฟังฟรีของเบราว์เซอร์ (Chrome/Edge/Safari) — ชนิดขั้นต่ำที่ใช้
 type SpeechRec = { lang: string; interimResults: boolean; continuous: boolean; start: () => void; stop: () => void;
@@ -41,6 +44,9 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
   const srRef = useRef<SpeechRec | null>(null);
   const pressing = useRef(false);
   const startedAt = useRef(0);
+  const downAt = useRef(0);
+  const [latched, setLatched] = useState(false);   // แตะครั้งเดียว = ฟังค้างจนแตะอีกครั้ง
+  const latchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cb = useRef({ onText, onInterim });
   cb.current = { onText, onInterim };
 
@@ -73,6 +79,8 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
 
   const stop = () => {
     pressing.current = false;
+    setLatched(false);
+    if (latchTimer.current) { clearTimeout(latchTimer.current); latchTimer.current = null; }
     if (recRef.current && recRef.current.state === "recording") { recRef.current.stop(); recRef.current = null; return; }
     if (srRef.current) srRef.current.stop();
   };
@@ -91,7 +99,7 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
         mr.onstop = () => {
           stream.getTracks().forEach((t) => t.stop());
           const secs = (Date.now() - startedAt.current) / 1000;
-          if (secs < 0.5 || !chunks.length) { setPhase("idle"); toast.info("กดค้างไว้ระหว่างพูด แล้วค่อยปล่อย"); return; }
+          if (secs < 0.5 || !chunks.length) { setPhase("idle"); toast.info("พูดสั้นเกินไป ลองใหม่อีกครั้ง"); return; }
           void upload(new Blob(chunks, { type: mr.mimeType || mime || "audio/webm" }), secs);
         };
         recRef.current = mr;
@@ -121,14 +129,27 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
     pressing.current = false;
   };
 
-  /** props ปุ่มกดค้าง (เมาส์/นิ้ว) */
+  /** props ปุ่มไมค์ (เมาส์/นิ้ว): กดค้าง-ปล่อย = ส่ง · แตะสั้น = ฟังค้าง แตะอีกครั้ง = ส่ง */
   const holdProps = {
-    onPointerDown: (e: React.PointerEvent) => { e.preventDefault(); void start(); },
-    onPointerUp: stop,
-    onPointerLeave: () => { if (phase === "recording") stop(); },
-    onPointerCancel: stop,
+    onPointerDown: (e: React.PointerEvent) => {
+      e.preventDefault();
+      if (pressing.current || phase === "recording") { stop(); return; }   // แตะครั้งที่ 2 = ส่ง
+      downAt.current = Date.now();
+      void start();
+    },
+    onPointerUp: () => {
+      if (!pressing.current) return;
+      if (Date.now() - downAt.current < TAP_MS) {   // แตะสั้น → ฟังต่อจนแตะอีกครั้ง
+        setLatched(true);
+        latchTimer.current = setTimeout(stop, LATCH_MAX_MS);
+        return;
+      }
+      stop();
+    },
+    onPointerLeave: () => { if (!latched && Date.now() - downAt.current >= TAP_MS && phase === "recording") stop(); },
+    onPointerCancel: () => { if (!latched) stop(); },
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   };
 
-  return { phase, listenMode, start, stop, holdProps };
+  return { phase, listenMode, latched, start, stop, holdProps };
 }

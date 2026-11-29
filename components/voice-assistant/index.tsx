@@ -348,15 +348,16 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
 
   const phase = thinking ? "thinking" : voice.phase;
   const busy = phase === "transcribing" || phase === "thinking";
-  const micLabel = phase === "recording" ? "กำลังฟัง… ปล่อยเพื่อหยุด" : phase === "transcribing" ? "กำลังแปลงเสียง…" : phase === "thinking" ? "กำลังคิด…"
-    : voice.listenMode === "none" ? "เบราว์เซอร์นี้ฟังเสียงไม่ได้ — พิมพ์แทน" : "กดค้างแล้วพูด";
+  const micLabel = phase === "recording" ? (voice.latched ? "กำลังฟัง… แตะอีกครั้งเพื่อส่ง" : "กำลังฟัง… ปล่อยเพื่อส่ง") : phase === "transcribing" ? "กำลังแปลงเสียง…" : phase === "thinking" ? "กำลังคิด…"
+    : voice.listenMode === "none" ? "เบราว์เซอร์นี้ฟังเสียงไม่ได้ — พิมพ์แทน" : "แตะเพื่อพูด (หรือกดค้าง)";
   const FIELD_LABEL: Record<string, string> = { code: "รหัส", name_th: "ชื่อ", color: "สี", standard_price: "ราคาซื้อ", rmb_cost: "ราคาหยวน" };
 
   return (
     <>
       {!open && !wizard && !platformWizard && (
         <button type="button" onClick={() => setOpen(true)} title="ผู้ช่วยเสียง" aria-label="เปิดผู้ช่วยเสียง"
-          className="fixed bottom-4 right-4 z-[55] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center print:hidden">
+          style={{ bottom: "calc(env(safe-area-inset-bottom) + var(--voice-fab-gap, 1rem))" }}
+          className="fixed right-4 z-[55] [--voice-fab-gap:4.25rem] xl:[--voice-fab-gap:1rem] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center print:hidden">
           <Icon name="microphone" size={22} />
         </button>
       )}
@@ -450,7 +451,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
             )}
           </div>
 
-          <div className="border-t border-slate-100 px-3 pt-2.5 pb-3 flex flex-col gap-2">
+          <div className="border-t border-slate-100 px-3 pt-2.5 pb-3 flex flex-col gap-2" style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}>
             <div className="flex items-end gap-2">
               <textarea ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={VOICE_LIMITS.textChars}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }}
@@ -461,8 +462,16 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
                 <Icon name="send" size={15} /> ส่ง
               </button>
             </div>
+            {/* มือถือ: ปุ่มกลมใหญ่กลางแผง (นิ้วกดง่าย) · คอม: แถบปุ่มเหมือนเดิม */}
+            <div className="sm:hidden flex flex-col items-center gap-1.5 pt-1">
+              <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps} aria-label={micLabel}
+                className={`select-none touch-none h-[72px] w-[72px] rounded-full flex items-center justify-center text-white shadow-lg transition-all disabled:opacity-50 ${phase === "recording" ? "bg-red-500 ring-[10px] ring-red-100" : "bg-blue-600 active:bg-blue-700"}`}>
+                <Icon name={phase === "recording" ? "square" : "microphone"} size={30} />
+              </button>
+              <span className={`text-[12px] ${phase === "recording" ? "text-red-600" : "text-slate-500"}`}>{micLabel}</span>
+            </div>
             <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps}
-              className={`select-none touch-none h-11 rounded-xl text-sm flex items-center justify-center gap-2 border transition-colors disabled:opacity-60 ${phase === "recording" ? "bg-red-50 border-red-300 text-red-700" : "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100"}`}>
+              className={`hidden sm:flex select-none touch-none h-11 rounded-xl text-sm items-center justify-center gap-2 border transition-colors disabled:opacity-60 ${phase === "recording" ? "bg-red-50 border-red-300 text-red-700" : "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100"}`}>
               <Icon name="microphone" size={18} /> {micLabel}
             </button>
             {voice.listenMode === "browser" && <div className="text-[11px] text-slate-400 text-center">ใช้ตัวฟังฟรีของเบราว์เซอร์อยู่ (แม่นน้อยกว่า)</div>}

@@ -65,7 +65,7 @@ export function VoiceTestBox() {
       <div className="flex gap-2 mt-2">
         <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps}
           className={`select-none touch-none flex-1 h-9 rounded-lg text-[13px] flex items-center justify-center gap-1.5 border disabled:opacity-50 ${phase === "recording" ? "bg-red-50 border-red-300 text-red-700" : "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100"}`}>
-          <Icon name="microphone" size={15} /> {phase === "recording" ? "กำลังฟัง…" : phase === "transcribing" ? "กำลังแปลงเสียง…" : voice.listenMode === "none" ? "พิมพ์แทน" : "กดค้างแล้วพูด"}
+          <Icon name="microphone" size={15} /> {phase === "recording" ? (voice.latched ? "กำลังฟัง… แตะอีกครั้งเพื่อส่ง" : "กำลังฟัง…") : phase === "transcribing" ? "กำลังแปลงเสียง…" : voice.listenMode === "none" ? "พิมพ์แทน" : "แตะเพื่อพูด (หรือกดค้าง)"}
         </button>
         <button type="button" onClick={() => void run()} disabled={!text.trim() || busy}
           className="h-9 px-4 rounded-lg bg-blue-600 text-white text-[13px] hover:bg-blue-700 disabled:opacity-40">{busy ? "กำลังคิด…" : "ลองส่ง"}</button>
