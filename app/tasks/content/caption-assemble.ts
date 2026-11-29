@@ -13,12 +13,20 @@ import { platformLabel } from "../use-options";
 import { multiProductVars, activeChildren, extrasFromDetail, type ExtraProduct } from "./content-products-editor";
 import { replaceWithShortLinks, extractUrls } from "@/lib/short-links";
 import { ensureShortLinks, readAutoShortLinks } from "@/lib/short-links-client";
+import { linkItems, linkVars, tplLinkPlatforms, normalizeTplLinks, CAPTION_TPL_LINKS_KEY, type LinkItem, type ProductLinkEntry, type ShopLinkLite } from "@/lib/caption-links";
+import { apiFetch } from "@/lib/api";
 
 /** ตัวแปรสินค้าที่ใช้ร่วมทุกแพลตฟอร์ม (ไม่รวม caption/hashtags ที่ต่างกันต่อแพลตฟอร์ม) */
 export type SharedVars = {
-  shop: ShopChannel[]; fake_price: number | string | null; real_price: number | string | null; price: number | string | null; color: string | null; sku: string | null; product: string | null; link: string | null;
+  shop: ShopChannel[]; fake_price: number | string | null; real_price: number | string | null; price: number | string | null; color: string | null; sku: string | null; product: string | null; link?: string | null;
+  link_shopee?: string | null; link_lazada?: string | null; link_tiktok?: string | null; link_line?: string | null; link_website?: string | null;
   /** 🔗 ลิงก์ยาว → ลิงก์สั้น (ย่ออัตโนมัติ · lib/short-links) — แทนในข้อความสุดท้าย ไม่ใช่ตัวแปรแม่แบบ */
   short_links?: Record<string, string> | null;
+  /** ลิงก์ทุกร้านของโพสต์ (lib/caption-links) — ตอนประกอบจะกรองตามค่าเริ่มของแม่แบบที่เลือก */
+  link_items?: LinkItem[];
+  /** ค่าเริ่มของแม่แบบ: ร้านไหนโชว์ใน {link} (ui_config CAPTION_TPL_LINKS_KEY) + แบรนด์ของโพสต์ */
+  link_tpl?: Record<string, Record<string, string[]>> | null;
+  brand_id?: string | null;
 };
 
 export type CaptionVarsInput = {
@@ -30,7 +38,9 @@ export type CaptionVarsInput = {
   skuIds: string[];                  // เลือกหลายสี (ว่าง = ทุกสี)
   priceSkuId: string;                // ราคาจาก SKU ลูกตัวไหน ("" = ตัวแรก)
   colorSource: "th" | "en";
-  links: { platform: string; url: string }[];
+  links: ProductLinkEntry[];
+  /** ลิงก์ร้านที่สินค้าลงขายอยู่ (ชิปร้าน · /api/creative-content/shop-links) — เติมร้านที่ไม่ได้พิมพ์เอง */
+  shopLinks?: ShopLinkLite[] | null;
   extras: ExtraProduct[];
   shopChannels: ShopChannel[];
 };
@@ -46,13 +56,15 @@ export function buildCaptionVars(i: CaptionVarsInput) {
   const priceChild = usedChildren.find((c) => c.id === i.priceSkuId) ?? usedChildren[0] ?? null;
   const realSelling = i.sku?.list_price ?? priceChild?.list_price ?? null;   // ราคาขายจริง
   const fakeVal = i.sku?.fake_price ?? priceChild?.fake_price ?? null;        // ราคาขีดฆ่า
-  const liveLinks = i.links.filter((l) => l.url.trim());
+  const items = linkItems(i.links, i.shopLinks);
+  const liveLinks = items.map((l) => ({ platform: l.platform, url: l.url }));
   const multiVars = multiProductVars({ code: i.sku?.code ?? i.parent?.code ?? null, name: i.sku?.name ?? i.parent?.name ?? i.productName ?? null, color: colorText, price: realSelling, fake: fakeVal, links: liveLinks }, i.extras, i.colorSource);
   const vars: SharedVars = {
     shop: i.shopChannels, fake_price: fakeVal, real_price: realSelling,
     price: realSelling, color: colorText, sku: i.sku?.code ?? null, product: i.sku?.name ?? i.productName ?? null,
-    // {link} = ลิงก์สินค้าทุกแพลตฟอร์มเป็นบล็อก (เช่น "Shopee: TEST1\nLazada: TEST2")
-    link: liveLinks.map((l) => `${platformLabel(l.platform)}: ${l.url.trim()}`).join("\n") || null,
+    // {link} = ลิงก์ทุกร้านเป็นบล็อก (Shopee: … ต่อบรรทัด · เว็บไซต์ = ลิงก์อย่างเดียว) — ตอนประกอบกรองตามแม่แบบอีกรอบ
+    ...linkVars(items, null, (pf) => platformLabel(pf) || ""),
+    link_items: multiVars ? undefined : items,   // หลายสินค้า = ใช้บล็อกลิงก์ต่อสินค้าของ multiProductVars
     ...(multiVars ?? {}),
   };
   return { vars, usedChildren, colorText, realSelling, fakeVal };
@@ -69,10 +81,14 @@ export function assembleCaption(cap: ContentCaption, setting: PlatformSetting | 
   const { short_links, ...vars } = allVars;
   return replaceWithShortLinks(assembleRaw(cap, setting, templates, vars), short_links);
 }
-function assembleRaw(cap: ContentCaption, setting: PlatformSetting | undefined, templates: CaptionTemplate[], vars: SharedVars): string {
+function assembleRaw(cap: ContentCaption, setting: PlatformSetting | undefined, templates: CaptionTemplate[], allVars: SharedVars): string {
   const useCaption = setting?.use_caption !== false;
   const useHashtags = setting?.use_hashtags !== false;
   const tpl = captionTemplateFor(cap, setting, templates);
+  // ร้านใน {link} ตามค่าเริ่มของแม่แบบนี้ (ร้านที่เปิดเองต่อโพสต์ยังโชว์) — ไม่มีลิงก์รายการ = ใช้ link เดิม
+  const { link_items, link_tpl, brand_id, ...base } = allVars;
+  const vars = link_items && tpl
+    ? { ...base, ...linkVars(link_items, tplLinkPlatforms(link_tpl, brand_id, tpl.key), (pf) => platformLabel(pf) || "") } : base;
   return tpl
     ? renderCaption(tpl.body, { caption: useCaption ? cap.caption : "", hashtags: useHashtags ? cap.hashtags : "", ...vars })
     : `${useCaption ? (cap.caption ?? "") : ""}\n\n${useHashtags ? (cap.hashtags ?? "") : ""}`.trim();
@@ -94,8 +110,26 @@ export function varsInputFromDetail(detail: ContentDetail): Omit<CaptionVarsInpu
     skuColorTh: (detail.sku_color_th as string | null | undefined) ?? null, skuColorEn: (detail.sku_color_en as string | null | undefined) ?? null,
     skuIds: detail.sku_id ? [] : (prim?.sku_ids ?? []),
     colorSource: detail.color_source === "en" ? "en" : "th",
-    links: Array.isArray(detail.product_links) && detail.product_links.length ? detail.product_links : ((detail.parent_links as { platform: string; url: string }[] | undefined) ?? []),
+    // ลิงก์ของโพสต์ (พิมพ์เอง + เปิด/ปิดรายร้าน) ก่อน · ร้านที่ไม่ได้ระบุ ใช้ลิงก์ที่เก็บไว้กับ Parent SKU (ร้านที่เหลือเติมจากชิปร้านตอนประกอบ)
+    links: (() => {
+      const own = (Array.isArray(detail.product_links) ? detail.product_links : []) as ProductLinkEntry[];
+      const par = ((detail.parent_links as { platform: string; url: string }[] | undefined) ?? []).filter((p) => !own.some((o) => o.platform === p.platform));
+      return [...own, ...par];
+    })(),
   };
+}
+
+/** ลิงก์ร้านของ Parent SKU (ชิปร้าน) — ไม่มี parent / โหลดไม่ได้ = ว่าง */
+export async function loadShopLinks(parentId: string | null, brandId: string | null): Promise<ShopLinkLite[]> {
+  if (!parentId) return [];
+  try {
+    const j = await apiFetch(`/api/creative-content/shop-links?parent_id=${parentId}${brandId ? `&brand_id=${brandId}` : ""}`).then((r) => r.json());
+    return Array.isArray(j?.data) ? (j.data as ShopLinkLite[]) : [];
+  } catch { return []; }
+}
+/** ค่าเริ่มของแม่แบบ: ร้านไหนโชว์ใน {link} */
+export async function loadTplLinks(): Promise<Record<string, Record<string, string[]>>> {
+  try { const j = await apiFetch(`/api/ui-config?key=${CAPTION_TPL_LINKS_KEY}`).then((r) => r.json()); return normalizeTplLinks(j?.value); } catch { return {}; }
 }
 
 /**
@@ -116,7 +150,9 @@ export async function loadCaptionTexts(contentId: string, pset?: PlatformSetting
       return { ...e, children: cs, childrenLoaded: true, sku: e.sku ? (cs.find((c) => c.id === e.sku!.id) ?? e.sku) : null };
     })),
   ]);
-  const { vars } = buildCaptionVars({ ...varsInputFromDetail(detail), children, extras, shopChannels: tpl.shop_channels, priceSkuId: "" });
+  const [shopLinks, linkTpl] = await Promise.all([loadShopLinks(detail.parent_sku_id ?? null, detail.brand_id ?? null), loadTplLinks()]);
+  const { vars: v0 } = buildCaptionVars({ ...varsInputFromDetail(detail), shopLinks, children, extras, shopChannels: tpl.shop_channels, priceSkuId: "" });
+  const vars: SharedVars = { ...v0, link_tpl: linkTpl, brand_id: detail.brand_id ?? null };
   const out: Record<string, string> = {};
   for (const cap of captionsForDetail(detail, cfg)) out[cap.platform] = settings[cap.platform]?.use_caption === false ? "" : assembleCaption(cap, settings[cap.platform], tpl.templates, vars).trim();
   // 🔗 ย่อลิงก์ร้านอัตโนมัติ (ตัวเดียวกับใน drawer — ใช้ลิงก์เดิมซ้ำ ไม่สร้างใหม่)

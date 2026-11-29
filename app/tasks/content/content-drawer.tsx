@@ -18,7 +18,7 @@ import { useCreativeOptions, platformLabel, platformMeta } from "../use-options"
 import { PlatformChip } from "../platform-chip";
 import { PostConfirmModal, loadPostFit, type PostImage } from "./post-confirm-modal";
 import { AddPathForm, isLocalPath, type PathItem } from "@/components/copy-path-button";
-import { buildCaptionVars, captionsForDetail, assembleCaption } from "./caption-assemble";
+import { buildCaptionVars, captionsForDetail, assembleCaption, loadTplLinks } from "./caption-assemble";
 import { extractUrls, SHORT_LINK_DISPLAY } from "@/lib/short-links";
 import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { PublishQueueBox, QueueAllModal, type QueuePlatformOption } from "./publish-queue";
@@ -47,6 +47,7 @@ import { AiCaptionStudio } from "./ai-caption-studio";
 import { ContentAttachments } from "./content-attachments";
 import { ContentBriefCard } from "./content-brief";
 import { ShopLinkChips, useShopLinks } from "./shop-link-chips";
+import { LINK_ORDER, LINK_LABEL } from "@/lib/caption-links";
 import { AddToPlanModal } from "@/components/team-plan/add-to-plan";
 import { PlanLinkedBadge } from "@/components/team-plan/linked-badge";
 
@@ -74,7 +75,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [touchedCaps, setTouchedCaps] = useState<Set<string>>(new Set());   // ช่องที่ผู้ใช้ "แก้เอง" (platform|caption / platform|hashtags)
   const [pullTo, setPullTo] = useState<string | null>(null);                // ป๊อป "ดึงแคปชั่นจากแพลตฟอร์มอื่น" — แพลตฟอร์มปลายทาง
   const [applyFrom, setApplyFrom] = useState<string | null>(null);          // ป๊อป "ใช้ทั้งหมด" — แพลตฟอร์มต้นทาง
-  const [links, setLinks] = useState<{ platform: string; url: string }[]>([]);
+  const [links, setLinks] = useState<{ platform: string; url: string; off?: boolean; on?: boolean }[]>([]);   // ลิงก์ที่พิมพ์เอง + เปิด/ปิดรายร้าน (lib/caption-links)
   const [status, setStatus] = useState<ContentStatus>("draft");
   const [scheduledAt, setScheduledAt] = useState("");
   const [publishedUrl, setPublishedUrl] = useState("");
@@ -303,18 +304,11 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     });
   };
   // media ที่เลือกลงโพสต์ได้ (รูป/วิดีโอแนบ + รูปจากงาน · ตัดซ้ำ) + ชนิดต่อ key
-  // ลิงก์สินค้าบนร้าน (Shopee/Lazada/TikTok/LINE/เว็บ) — ชิปในการ์ดสินค้า + เติมช่อง "ลิงก์สินค้า" ให้เองถ้ายังว่าง (ใช้กับ {link} ในแคปชั่น · แก้/ลบได้ · บันทึกตอนกดบันทึก)
+  // ลิงก์สินค้าบนร้าน (Shopee/Lazada/TikTok/LINE/เว็บ) — ชิปในการ์ดสินค้า + {link} ในแคปชั่นเติมทุกร้านที่ลงขายให้เอง (พิมพ์เองใช้ก่อน · ปิดรายร้านได้ · เจ้าของสั่ง 2026-11-29)
   const shopLinks = useShopLinks(parent?.id ?? sku?.parent_sku_id ?? null, brandId);
-  const filledFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!shopLinks || !d) return;
-    const key = `${d.id}|${parent?.id ?? sku?.parent_sku_id ?? ""}`;
-    if (filledFor.current === key) return;
-    filledFor.current = key;
-    const known = new Set(platforms.map((p) => p.value));
-    const auto = shopLinks.filter((l) => l.url && known.has(l.platform)).map((l) => ({ platform: l.platform, url: l.url as string }));
-    if (auto.length) setLinks((cur) => (cur.some((l) => l.url.trim()) ? cur : auto));
-  }, [shopLinks, d, parent?.id, sku?.parent_sku_id, platforms]);
+  // ค่าเริ่มของแม่แบบ: ร้านไหนโชว์ใน {link} (ตั้งในตัวแก้แม่แบบ)
+  const [linkTpl, setLinkTpl] = useState<Record<string, Record<string, string[]>>>({});
+  useEffect(() => { void loadTplLinks().then(setLinkTpl); }, []);
   const postImages: PostImage[] = (() => {
     const seen = new Set<string>(); const out: PostImage[] = [];
     // รูปที่อัปเอง: r2_key = รูปย่อ (โชว์เร็ว) · original = ต้นฉบับเต็มบน Drive (ถ้าระบบส่งขึ้นแล้ว) — ตอนโพสต์ใช้ต้นฉบับได้
@@ -574,10 +568,11 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   // สี: Parent → รวมสีลูก (เลือกภาษาไทย/อังกฤษได้) · SKU เดี่ยว → สีของตัวเอง (ตามภาษาที่มี)
   // ราคา/สี/ลิงก์ → ตัวแปรแม่แบบแคปชั่น — ของกลาง caption-assemble (การ์ดลอยในปฏิทินใช้ตัวเดียวกัน → คัดลอกที่ไหนก็ได้ข้อความเดียวกัน)
   // หลายสินค้าในโพสต์ → {product}/{color}/{price}/{link} แยกเป็นบรรทัดต่อสินค้า (สินค้าเดียว = ค่าเดิม)
-  const { vars: sharedVars, usedChildren, colorText, realSelling, fakeVal } = useMemo(() => buildCaptionVars({
+  const { vars: sharedVars0, usedChildren, colorText, realSelling, fakeVal } = useMemo(() => buildCaptionVars({
     sku, parent, productName: d?.product_name ?? null, skuColorTh: d?.sku_color_th ?? null, skuColorEn: d?.sku_color_en ?? null,
-    children, skuIds, priceSkuId, colorSource, links, extras, shopChannels,
-  }), [sku, parent, d?.product_name, d?.sku_color_th, d?.sku_color_en, children, skuIds, priceSkuId, colorSource, links, extras, shopChannels]);
+    children, skuIds, priceSkuId, colorSource, links, shopLinks: shopLinks ?? [], extras, shopChannels,
+  }), [sku, parent, d?.product_name, d?.sku_color_th, d?.sku_color_en, children, skuIds, priceSkuId, colorSource, links, shopLinks, extras, shopChannels]);
+  const sharedVars = useMemo(() => ({ ...sharedVars0, link_tpl: linkTpl, brand_id: brandId }), [sharedVars0, linkTpl, brandId]);
   // 📤 แคปชั่นที่ประกอบแล้ว "ตอนนี้" ต่อแพลตฟอร์ม (ต้องอยู่หลัง sharedVars — กัน TDZ) (ข้อความเดียวกับพรีวิวในการ์ด) — ใช้ตั้งคิวทีเดียว + เตือนว่าคิวใช้ข้อความเก่า
   // 🔗 ย่อลิงก์ร้านอัตโนมัติ (ของกลาง lib/short-links) — ลิงก์ร้านในข้อความที่จะโพสต์ → ${SHORT_LINK_DISPLAY}xxxxx · ปิดสวิตช์ = ลิงก์ยาวเหมือนเดิม
   const [autoShort, setAutoShort] = useAutoShortLinks();
@@ -681,7 +676,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         // สินค้าทุกตัวในโพสต์ — ตัวหลักขึ้นก่อน (API ทับ sku_id/parent_sku_id จากแถวแรกให้ตรงกัน)
         products: [...((parent || sku) ? [{ parent_sku_id: parent?.id ?? sku?.parent_sku_id ?? null, sku_id: sku?.id ?? null, sku_ids: sku ? [] : skuIds }] : []), ...extras.map(extraToPayload)],
         discount_value: discountValue === "" ? null : Number(discountValue), discount_is_percent: discountPct,
-        product_links: links.filter((l) => l.url.trim()), captions: caps.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags, caption_type: c.caption_type ?? "short" })),
+        product_links: links.filter((l) => l.url.trim() || l.off || l.on), captions: caps.map((c) => ({ platform: c.platform, caption: c.caption, hashtags: c.hashtags, caption_type: c.caption_type ?? "short" })),
       });
       pushToast("success", t("บันทึกแล้ว", "Saved")); await load(); onChanged();
     } catch (e) { pushToast("error", (e as Error).message); }
@@ -1158,9 +1153,33 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
             {/* ลิงก์สินค้า (ปลายทางขาย) */}
             {!isHidden(dth, "links") && (
             <CSection title={cLabelOf("links")} order={cOrderOf("links")} collapsed={coll("links")} onToggle={() => toggleColl("links")}
-              right={links.length > 0 ? <span className="text-[11px] text-slate-400">{links.length}</span> : undefined}>
-              <div className="space-y-2">
-                {links.map((l, i) => (
+              right={(sharedVars0.link_items?.length ?? 0) > 0 ? <span className="text-[11px] text-slate-400">{sharedVars0.link_items?.length}</span> : undefined}>
+              <div className="space-y-1.5">
+                {/* ร้านหลัก: สวิตช์ = โชว์ในแคปชั่นโพสต์นี้ · ช่องลิงก์ว่าง = ใช้ลิงก์จากร้านให้เอง · ร้านที่ไม่ได้ลงขาย = เทา */}
+                {LINK_ORDER.map((pf) => {
+                  const e = links.find((x) => x.platform === pf);
+                  const auto = shopLinks?.find((x) => x.platform === pf)?.url ?? null;
+                  const has = !!(auto || (e?.url ?? "").trim());
+                  const onNow = has && !e?.off;
+                  const patch = (p: Partial<{ url: string; off: boolean }>) => setLinks((ls) => {
+                    const i = ls.findIndex((x) => x.platform === pf);
+                    const next = { platform: pf, url: "", ...(i >= 0 ? ls[i] : {}), ...p };
+                    if (!next.url.trim() && !next.off) return ls.filter((_, j) => j !== i);
+                    return i >= 0 ? ls.map((x, j) => (j === i ? next : x)) : [...ls, next];
+                  });
+                  return (
+                    <div key={pf} className={`flex items-center gap-2 ${has ? "" : "opacity-50"}`}>
+                      <button type="button" role="switch" aria-checked={onNow} disabled={!has} onClick={() => patch({ off: onNow })} title={has ? (onNow ? t("โชว์ในแคปชั่นโพสต์นี้ — กดเพื่อซ่อน", "Shown in this post — click to hide") : t("ซ่อนในโพสต์นี้ — กดเพื่อโชว์", "Hidden in this post — click to show")) : t("สินค้านี้ยังไม่ลงร้านนี้", "Not listed on this shop")}
+                        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${onNow ? "bg-violet-600" : "bg-slate-300"} disabled:cursor-not-allowed`}>
+                        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${onNow ? "left-[18px]" : "left-0.5"}`} />
+                      </button>
+                      <span className="w-24 shrink-0 text-xs font-medium text-slate-600">{pf === "website" ? t("เว็บไซต์", "Website") : LINK_LABEL[pf]}</span>
+                      <ERPInput value={e?.url ?? ""} onChange={(ev) => patch({ url: ev.target.value })} placeholder={auto ? t(`อัตโนมัติ: ${auto}`, `Auto: ${auto}`) : t("ยังไม่ลงร้านนี้ — วางลิงก์เองได้", "Not listed — paste a link")} />
+                    </div>
+                  );
+                })}
+                {/* ลิงก์อื่นที่พิมพ์เอง (แพลตฟอร์มนอกรายการหลัก) */}
+                {links.map((l, i) => (LINK_ORDER as readonly string[]).includes(l.platform) ? null : (
                   <div key={i} className="flex gap-2">
                     <select value={l.platform} onChange={(e) => setLinks((ls) => ls.map((x, j) => j === i ? { ...x, platform: e.target.value } : x))} className="h-9 border border-slate-200 rounded-lg px-2 text-sm w-32">
                       {platforms.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
@@ -1169,7 +1188,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                     <button onClick={() => setLinks((ls) => ls.filter((_, j) => j !== i))} className="h-9 px-2 text-slate-400 hover:text-red-500">✕</button>
                   </div>
                 ))}
-                <button onClick={() => setLinks((ls) => [...ls, { platform: "shopee", url: "" }])} className="text-sm text-violet-700 hover:underline">＋ {t("เพิ่มลิงก์", "Add Link")}</button>
+                <button onClick={() => setLinks((ls) => [...ls, { platform: platforms.find((p) => !(LINK_ORDER as readonly string[]).includes(p.value))?.value ?? "instagram", url: "" }])} className="text-sm text-violet-700 hover:underline">＋ {t("เพิ่มลิงก์อื่น", "Add another link")}</button>
+                <p className="text-[11px] text-slate-400">{t("ใช้ใน {link} ของแคปชั่น · แม่แบบตั้งค่าเริ่มได้ว่าโชว์ร้านไหน · ย่อลิงก์ตามสวิตช์ “ย่อลิงก์ร้านอัตโนมัติ”", "Used in {link} · templates set default shops · shortened by the auto-shorten switch")}</p>
                 {parent && <p className="text-[11px] text-slate-400"><Icon value="i:link" className="mr-1" />{t(`ลิงก์ Shopee / Lazada / TikTok จะบันทึกกลับไปที่ Parent ${parent.code} ด้วย — คอนเทนต์ครั้งหน้าของสินค้านี้มีลิงก์ให้ทันที`, `Shopee / Lazada / TikTok links are saved back to Parent ${parent.code} — future content gets them automatically`)}</p>}
               </div>
             </CSection>)}
@@ -1211,7 +1231,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         </span>} />
       {planOpen && <AddToPlanModal open defaultTitle={t(`โพสต์: ${d.title}`, `Post: ${d.title}`)} source={{ label: d.title || t("โพสต์", "Post"), href: `/tasks/content-calendar?content=${encodeURIComponent(contentId)}` }} onClose={() => setPlanOpen(false)} />}
       {cfgOpen && <CaptionConfigModal cfg={capCfg} brandId={brandId} brandLabel={brandLabel} platforms={platforms} onClose={() => setCfgOpen(false)} onSaved={(v) => { setCapCfg(v); setCfgOpen(false); }} pushToast={pushToast} />}
-      {tplSettingsOpen && <CaptionTemplateSettings brandId={brandId} brandLabel={brandLabel} onClose={() => setTplSettingsOpen(false)} onSaved={() => { setTplSettingsOpen(false); loadTemplates(); }} pushToast={pushToast} />}
+      {tplSettingsOpen && <CaptionTemplateSettings brandId={brandId} brandLabel={brandLabel} liveVars={sharedVars0} onClose={() => setTplSettingsOpen(false)} onSaved={() => { setTplSettingsOpen(false); loadTemplates(); }} pushToast={pushToast} />}
       {psOpen && <PlatformSettingsModal platforms={platforms} templates={templates} settings={pset} onClose={() => setPsOpen(false)} onSaved={(v) => { setPset(v); mutateSWR(PLATFORM_SETTINGS_SWR_KEY, v); setPsOpen(false); }} pushToast={pushToast} />}
       {recOpen && <RecommendedTimesModal initial={recTimes} onClose={() => setRecOpen(false)} onSaved={(v) => { setRecTimes(v); setRecOpen(false); }} pushToast={pushToast} />}
       {hashOpen && <HashtagLibraryModal brandId={brandId} onClose={() => setHashOpen(false)} pushToast={pushToast} />}

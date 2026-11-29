@@ -16,7 +16,12 @@ export const CAPTION_VARS: { key: string; label: string; hint: string }[] = [
   { key: "color",      label: "{color}",      hint: "สีสินค้า" },
   { key: "sku",        label: "{sku}",        hint: "รหัส SKU" },
   { key: "product",    label: "{product}",    hint: "ชื่อสินค้า" },
-  { key: "link",       label: "{link}",       hint: "ลิงก์สินค้าทุกแพลตฟอร์ม (แพลตฟอร์ม: ลิงก์ ต่อบรรทัด)" },
+  { key: "link",       label: "{link}",       hint: "ลิงก์สินค้าทุกร้านที่ลงขาย (Shopee: ลิงก์ ต่อบรรทัด · เว็บไซต์ = ลิงก์อย่างเดียว · เปิด/ปิดรายร้านได้)" },
+  { key: "link_shopee",  label: "{link_shopee}",  hint: "ลิงก์ Shopee อย่างเดียว" },
+  { key: "link_lazada",  label: "{link_lazada}",  hint: "ลิงก์ Lazada อย่างเดียว" },
+  { key: "link_tiktok",  label: "{link_tiktok}",  hint: "ลิงก์ TikTok อย่างเดียว" },
+  { key: "link_line",    label: "{link_line}",    hint: "ลิงก์ LINE SHOPPING อย่างเดียว" },
+  { key: "link_website", label: "{link_website}", hint: "ลิงก์เว็บไซต์อย่างเดียว" },
 ];
 
 export type CaptionVars = {
@@ -30,6 +35,8 @@ export type CaptionVars = {
   sku?: string | null;
   product?: string | null;
   link?: string | null;
+  /** ลิงก์รายร้าน (lib/caption-links) */
+  link_shopee?: string | null; link_lazada?: string | null; link_tiktok?: string | null; link_line?: string | null; link_website?: string | null;
 };
 
 const money = (n: number | string | null | undefined) => (n == null ? "" : typeof n === "string" ? n : Number(n).toLocaleString("th-TH"));
@@ -48,6 +55,8 @@ function toMap(v: CaptionVars): Record<string, string> {
     sku: (v.sku ?? "").trim(),
     product: (v.product ?? "").trim(),
     link: (v.link ?? "").trim(),
+    link_shopee: (v.link_shopee ?? "").trim(), link_lazada: (v.link_lazada ?? "").trim(), link_tiktok: (v.link_tiktok ?? "").trim(),
+    link_line: (v.link_line ?? "").trim(), link_website: (v.link_website ?? "").trim(),
   };
 }
 

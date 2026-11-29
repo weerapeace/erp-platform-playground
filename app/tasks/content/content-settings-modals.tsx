@@ -1,9 +1,12 @@
 "use client";
 // ป๊อปตั้งค่าของคอนเทนต์: คลังแฮชแท็ก · เวลาโพสต์แนะนำ · ตั้งค่าแพลตฟอร์ม · แม่แบบแคปชัน · ตั้งค่าแคปชัน (แยกจาก content.tsx — Y1)
 import { useCallback, useEffect, useState } from "react";
-import { renderCaption, CAPTION_VARS, type ShopChannel } from "@/lib/caption-template";
+import { renderCaption, CAPTION_VARS, type ShopChannel, type CaptionVars } from "@/lib/caption-template";
 import { ERPModal } from "@/components/modal";
 import { ERPInput, ERPTextarea } from "@/components/form";
+import { LINK_ORDER, LINK_LABEL, linkVars, tplLinkPlatforms, CAPTION_TPL_LINKS_KEY, type LinkItem } from "@/lib/caption-links";
+import { loadTplLinks } from "./caption-assemble";
+import { apiFetch } from "@/lib/api";
 import { listHashtags, createHashtag, updateHashtag, deleteHashtag, getCaptionTemplates, saveCaptionTemplates, saveRecommendedTimes, type RecommendedTimes, savePlatformSettings, saveCaptionConfig, type Hashtag, type CaptionTemplate, type CaptionConfig, type PlatformSettings, type PlatformSetting } from "../data";
 import { useT } from "@/components/i18n";
 import { askConfirm } from "@/components/modal/ask-dialog";
@@ -193,8 +196,15 @@ export function PlatformSettingsModal({ platforms, templates, settings, onClose,
 }
 
 // ตั้งค่าแม่แบบแคปชั่น + ช่องทางร้าน (ต่อแบรนด์ หรือ ค่ากลาง)
-export function CaptionTemplateSettings({ brandId, brandLabel, onClose, onSaved, pushToast }: { brandId: string | null; brandLabel: string | null; onClose: () => void; onSaved: () => void; pushToast: (type: ToastVariant, m: string) => void }) {
+export function CaptionTemplateSettings({ brandId, brandLabel, onClose, onSaved, pushToast, liveVars }: { brandId: string | null; brandLabel: string | null; onClose: () => void; onSaved: () => void; pushToast: (type: ToastVariant, m: string) => void;
+  /** ตัวแปรจริงของโพสต์ที่เปิดอยู่ (เปิดจาก drawer) → ตัวอย่างใช้ลิงก์/ราคา/สีจริง แทนข้อมูลสมมติ */
+  liveVars?: (CaptionVars & { link_items?: LinkItem[] }) | null }) {
   const t = useT();
+  // ร้านที่โชว์ใน {link} ต่อแม่แบบ (ค่าเริ่ม · โพสต์ปิดเองได้) — ui_config CAPTION_TPL_LINKS_KEY · scope = แบรนด์นี้ หรือ "*" ค่ากลาง
+  const scope = brandId ?? "*";
+  const [tplLinks, setTplLinks] = useState<Record<string, Record<string, string[]>>>({});
+  const [tplLinksDirty, setTplLinksDirty] = useState(false);
+  useEffect(() => { void loadTplLinks().then(setTplLinks); }, []);
   const [templates, setTemplates] = useState<CaptionTemplate[]>([]);
   const [channels, setChannels] = useState<ShopChannel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -210,12 +220,30 @@ export function CaptionTemplateSettings({ brandId, brandLabel, onClose, onSaved,
   const addTemplate = () => { setTemplates((ts) => [...ts, { key: `custom_${ts.length + 1}`, label: t("แม่แบบใหม่", "New Template"), body: "{caption}\n\n{hashtags}" }]); setActiveIdx(templates.length); };
   const removeActive = async () => { if (!active || !(await askConfirm({ title: t(`ลบแม่แบบ "${active.label}" ?`, `Delete template "${active.label}"?`), variant: "danger" }))) return; setTemplates((ts) => ts.filter((_, i) => i !== activeIdx)); setActiveIdx(0); };
 
-  // preview ตัวอย่าง (ใช้ข้อมูลสมมติ)
+  const activeShops = active ? tplLinkPlatforms(tplLinks, brandId, active.key) : null;
+  const toggleShop = (pf: string) => {
+    if (!active) return;
+    const cur = activeShops ?? [...LINK_ORDER];
+    const next = cur.includes(pf) ? cur.filter((x) => x !== pf) : [...cur, pf];
+    setTplLinks((m) => ({ ...m, [scope]: { ...(m[scope] ?? {}), [active.key]: next } }));
+    setTplLinksDirty(true);
+  };
+  // preview: เปิดจาก drawer = ข้อมูลจริงของโพสต์ (ลิงก์กรองตามร้านที่ติ๊ก) · ไม่งั้นข้อมูลสมมติ
+  const liveSample = liveVars ? { ...liveVars, caption: t("ข้อความตัวอย่างที่พิมพ์เอง", "Sample text you typed"), hashtags: "#LouisMontini",
+    ...(liveVars.link_items ? linkVars(liveVars.link_items, activeShops) : {}) } : null;
   const sampleVars = { caption: t("ข้อความตัวอย่างที่พิมพ์เอง", "Sample text you typed"), hashtags: "#LouisMontini #กระเป๋าหนัง", shop: channels, fake_price: 1290, real_price: 990, price: 1290, color: t("ดำ", "Black"), sku: "TTM061-04", product: t("กระเป๋าสตางค์หนังแท้", "Genuine leather wallet"), link: "Shopee: https://shp.ee/xxx\nLazada: https://lzd.co/yyy" };
 
   const save = async () => {
     setSaving(true);
-    try { await saveCaptionTemplates(brandId, templates, channels); pushToast("success", t("บันทึกแม่แบบแล้ว", "Template saved")); onSaved(); }
+    try {
+      await saveCaptionTemplates(brandId, templates, channels);
+      if (tplLinksDirty) {
+        const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: CAPTION_TPL_LINKS_KEY, value: tplLinks }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error || t("บันทึกร้านที่โชว์ในลิงก์ไม่สำเร็จ", "Couldn't save the link shops"));
+        setTplLinksDirty(false);
+      }
+      pushToast("success", t("บันทึกแม่แบบแล้ว", "Template saved")); onSaved();
+    }
     catch (e) { pushToast("error", (e as Error).message); } finally { setSaving(false); }
   };
 
@@ -260,11 +288,22 @@ export function CaptionTemplateSettings({ brandId, brandLabel, onClose, onSaved,
                 <div className="flex flex-wrap gap-1">
                   {CAPTION_VARS.map((v) => <button key={v.key} onClick={() => insertVar(v.label)} title={v.hint} className="text-[11px] bg-slate-100 hover:bg-violet-100 text-slate-600 rounded px-1.5 py-0.5">{v.label}</button>)}
                 </div>
+                <div>
+                  <label className="text-xs text-slate-400">{t("ร้านที่โชว์ใน {link} (ค่าเริ่มของแม่แบบนี้ · โพสต์ปิดเองได้ · ร้านที่สินค้าไม่ได้ลงขาย ข้ามเอง)", "Shops shown in {link} (this template's default · posts can hide · unlisted shops are skipped)")}</label>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                    {LINK_ORDER.map((pf) => (
+                      <label key={pf} className="flex items-center gap-1 text-xs text-slate-600">
+                        <input type="checkbox" checked={!activeShops || activeShops.includes(pf)} onChange={() => toggleShop(pf)} className="h-3.5 w-3.5 accent-violet-600" />
+                        {pf === "website" ? t("เว็บไซต์ (ลิงก์อย่างเดียว)", "Website (link only)") : LINK_LABEL[pf]}
+                      </label>
+                    ))}
+                  </div>
+                </div>
                 <button onClick={removeActive} className="text-xs text-red-500 hover:underline">{t("ลบแม่แบบนี้", "Delete this template")}</button>
               </div>
               <div>
-                <label className="text-xs text-slate-400">{t("ตัวอย่าง (ใช้ข้อมูลสมมติ)", "Preview (sample data)")}</label>
-                <pre className="mt-0.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5 whitespace-pre-wrap font-sans leading-relaxed h-[280px] overflow-y-auto">{renderCaption(active.body, sampleVars) || "—"}</pre>
+                <label className="text-xs text-slate-400">{liveSample ? t("ตัวอย่าง (ข้อมูลจริงของโพสต์นี้ · ลิงก์ก่อนย่อ)", "Preview (this post's real data · links before shortening)") : t("ตัวอย่าง (ใช้ข้อมูลสมมติ)", "Preview (sample data)")}</label>
+                <pre className="mt-0.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5 whitespace-pre-wrap font-sans leading-relaxed h-[280px] overflow-y-auto">{renderCaption(active.body, liveSample ?? sampleVars) || "—"}</pre>
               </div>
             </div>
           )}
