@@ -66,6 +66,12 @@ export function engraveTextError(text: string, specials: readonly string[]): str
   return null;
 }
 
+/** ตรวจตอนบันทึก — ชื่อว่าง = บันทึกได้ (ลูกค้ายังไม่บอกชื่อ ใส่ทีหลัง) · บล็อกเฉพาะตัวที่เครื่องสลักทำไม่ได้/ยาวเกิน
+ *  (บั๊ก 2026-11-29: ชื่อว่างถูกนับเป็น "มีตัวที่สลักไม่ได้" → กดบันทึกคำสั่ง/การ์ดไม่ได้) */
+export function engraveSaveError(text: string, specials: readonly string[]): string | null {
+  return (text || "").trim() ? engraveTextError(text, specials) : null;
+}
+
 /**
  * เดาชื่อสลัก/รูปแบบ/ตำแหน่ง จากหมายเหตุที่ลูกค้าเขียน (ให้คนกดรับเอง ไม่บันทึกอัตโนมัติ)
  * เช่น "สลักชื่อ Thaninnut ฟอยทอง ห่อของขวัญด้วยค่ะ" → { text: "Thaninnut", type: "ฟอยทอง" }

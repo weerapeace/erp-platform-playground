@@ -19,7 +19,7 @@ import {
   cleanCommandDetails,
   cleanOrderNo,
   defaultCaseStatus,
-  engraveTextError,
+  engraveSaveError,
   ENGRAVE_POSITIONS,
   ENGRAVE_TYPES,
   isValidCaseStatus,
@@ -341,7 +341,7 @@ export async function POST(request: Request) {
   const err = normalize(t, row, null);
   if (err) return bad(err);
   if (t === "instructions" && row.engrave === true) {
-    const e2 = engraveTextError(String(row.engrave_text ?? ""), await loadEngraveSpecials(admin));
+    const e2 = engraveSaveError(String(row.engrave_text ?? ""), await loadEngraveSpecials(admin));
     if (e2) return bad(e2);
   }
   if (t === "instructions" && row.status === "done") row.done_at = new Date().toISOString();
@@ -413,7 +413,7 @@ export async function PATCH(request: Request) {
     let err = normalize(t, p, before);
     if (!err && t === "instructions" && ("engrave_text" in p || "engrave" in p)) {
       const on = "engrave" in p ? p.engrave === true : before.engrave === true;
-      if (on) err = engraveTextError(String(("engrave_text" in p ? p.engrave_text : before.engrave_text) ?? ""), specials);
+      if (on) err = engraveSaveError(String(("engrave_text" in p ? p.engrave_text : before.engrave_text) ?? ""), specials);
     }
     if (err) { results.push({ id: String(before.id), ok: false, error: err }); continue; }
     if (t === "instructions" && "status" in p && p.status !== before.status) { p.done_at = p.status === "done" ? now : null; p.done_by_name = p.status === "done" ? me.name : null; }

@@ -126,6 +126,11 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
         {kinds.map(([k, l, n]) => (
           <button key={k || "all"} type="button" onClick={() => onKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-sky-300 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}{n != null && k ? ` ${n}` : ""}</button>
         ))}
+        {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
+        <span className="flex-1" />
+        {tab === "hidden"
+          ? <button type="button" onClick={() => onTab("no_ins")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> กลับรายการงานพิเศษ</button>
+          : <button type="button" onClick={() => onTab("hidden")} title="ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้" className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> ที่กดไม่ใช่งานพิเศษ{counts.hidden != null ? ` (${counts.hidden})` : ""}</button>}
       </div>
       <NotesList tab={tab} kind={kind} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
@@ -274,6 +279,12 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const setNotSpecial = async (list: NoteRow[], value: boolean) => {
     const ids = list.filter(isOrderRow).map((r) => r.id);
     if (!ids.length) { toast.warning("คำสั่งที่ไม่ผูกศูนย์ออเดอร์ซ่อนไม่ได้ — ลบคำสั่งแทน"); return; }
+    // ยืนยันก่อนซ่อน (เจ้าของสั่ง 2026-11-29 กันกดผิด) · ย้อนได้จากแจ้งผล / หน้า "ไม่ใช่งานพิเศษ"
+    if (value && !(await askConfirm({
+      title: ids.length > 1 ? `ตั้ง ${ids.length} ออเดอร์ว่า "ไม่ใช่งานพิเศษ"?` : `ออเดอร์ ${list[0]?.order_no ?? ""} ไม่ใช่งานพิเศษ?`,
+      message: "ซ่อนจากรายการงานพิเศษ — ดูคืน/กลับเป็นงานพิเศษได้ที่ลิงก์ “ที่กดไม่ใช่งานพิเศษ” ใต้ตัวเลข",
+      confirmText: "ใช่ ไม่ใช่งานพิเศษ",
+    }))) return;
     try {
       await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "not_special", order_ids: ids, value }) });
       setSel(new Set());

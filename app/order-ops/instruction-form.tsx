@@ -30,7 +30,7 @@ import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, us
 import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_TYPES, INSTRUCTION_STATUS,
   commandBoxOf, commandHint, commandIconOf, type CommandDetail,
-  decodeEngraveSku, engraveSkuMaps, engraveTextError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
+  decodeEngraveSku, engraveSkuMaps, engraveSaveError, engraveTextError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
 } from "@/lib/order-ops";
 import { Field, HistoryList, OrderNoField, SkuField, inputCls, opsJson, type OptionRow, type OrderHit } from "./shared";
 
@@ -227,7 +227,12 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     if (multi && !lines.length) { toast.error("ออเดอร์นี้มีหลายชิ้น — ติ๊กสินค้าที่ต้องทำคำสั่งก่อน"); return; }
     const texts = multi ? lines.map((l) => l.text) : [f.engrave_text];
     if (f.engrave) {
-      for (const t of texts) { const e = engraveTextError(t, specials); if (e) { toast.error(e); return; } }
+      for (const t of texts) { const e = engraveSaveError(t, specials); if (e) { toast.error(e); return; } }
+      // ชื่อว่าง = บันทึกได้ (ใส่ทีหลัง) · แต่พิมพ์ใบสลักยังไม่ได้
+      if (print && texts.some((t) => !t.trim())) {
+        if (!cardCmds.length) { toast.error("ยังไม่มีชื่อสลัก — บันทึกได้ แต่พิมพ์ใบสลักยังไม่ได้"); return; }
+        toast.warning("ยังไม่มีชื่อสลัก — พิมพ์เฉพาะการ์ดก่อน");
+      }
     }
     if (print && row && !dirty) { const u = printUrl([row.id], existingCardIds); if (u) window.open(u, "_blank"); else toast.error("การ์ดยังไม่ได้บันทึก — พิมพ์ข้อความการ์ดแล้วกดบันทึกก่อน"); return; }
     const win = print ? window.open("about:blank", "_blank") : null;
@@ -271,7 +276,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   };
 
   const activeCmds = commands.filter((c) => c.is_active || f.commands.includes(c.label)).map((c) => c.label);
-  const hasBad = f.engrave && (multi ? lines.some((l) => !!engraveTextError(l.text, specials)) : !!engraveTextError(f.engrave_text, specials));
+  const hasBad = f.engrave && (multi ? lines.some((l) => !!engraveSaveError(l.text, specials)) : !!engraveSaveError(f.engrave_text, specials));
+  const noName = f.engrave && (multi ? lines.some((l) => !l.text.trim()) : !f.engrave_text.trim());
 
   const tileCls = (on: boolean) => `group flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2.5 text-center text-[12px] leading-tight transition-colors ${on ? "border-sky-400 bg-sky-50 font-medium text-sky-800" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"}`;
   // ไอคอนขยับตอนชี้/กด (เจ้าของเลือกแบบ B) — ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว"
@@ -332,7 +338,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         <div className="flex w-full items-center gap-2">
           {row && canDelete && <button onClick={del} className="rounded-lg border border-rose-200 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">ลบ</button>}
           <span className="flex-1" />
-          {hasBad && <span className="hidden text-xs text-rose-600 sm:inline">มีตัวที่สลักไม่ได้</span>}
+          {hasBad ? <span className="hidden text-xs text-rose-600 sm:inline">มีตัวที่สลักไม่ได้</span>
+            : noName && <span className="hidden text-xs text-amber-600 sm:inline" title="ลูกค้ายังไม่บอกชื่อ — บันทึกคำสั่ง/การ์ดไว้ก่อน แล้วค่อยใส่ชื่อ">ยังไม่มีชื่อสลัก · บันทึกได้ ใส่ทีหลัง</span>}
           {(f.engrave || cardCmds.length > 0) && <button onClick={() => save(true)} disabled={saving || hasBad} title={dirty ? "บันทึกก่อนแล้วเปิดหน้าพิมพ์" : "เปิดหน้าพิมพ์"} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"><Icon name="printer" className="h-4 w-4" /> พิมพ์<span className="hidden sm:inline">{f.engrave && cardCmds.length ? "ใบสลัก + การ์ด" : f.engrave ? "ใบสลัก" : "การ์ด"}</span></button>}
           <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">ยกเลิก</button>
           <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? "แก้ชื่อสลักก่อน — มีตัวที่เครื่องสลักทำไม่ได้" : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? "กำลังบันทึก…" : "บันทึก"}</button>

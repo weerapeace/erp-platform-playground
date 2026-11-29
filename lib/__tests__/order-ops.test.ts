@@ -190,3 +190,13 @@ describe("commandIconOf", () => {
     expect(commandIconOf("อะไรก็ได้")).toBe("tag");
   });
 });
+
+describe("engraveSaveError — ชื่อว่างบันทึกได้ (บั๊ก 2026-11-29)", () => {
+  it("ว่าง = ผ่าน · ตัวที่สลักไม่ได้ = ไม่ผ่าน", async () => {
+    const { engraveSaveError } = await import("@/lib/order-ops");
+    expect(engraveSaveError("", [])).toBeNull();
+    expect(engraveSaveError("   ", [])).toBeNull();
+    expect(engraveSaveError("Nann", [])).toBeNull();
+    expect(engraveSaveError("ชื่อไทย", [])).toMatch(/สลักทำไม่ได้/);
+  });
+});
