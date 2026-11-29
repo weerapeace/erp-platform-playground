@@ -110,12 +110,13 @@ export function needsPhysicalReturn(o: OrderForReturn): boolean {
 export const cancelledBeforeShip = (o: OrderForReturn) => o.status === "cancelled" && !needsPhysicalReturn(o);
 
 /** เหตุที่ขึ้นในรายการ (ภาษาคน) */
-export function returnCause(o: OrderForReturn, refundRef?: string | null): string {
+export function returnCause(o: OrderForReturn, refundRef?: string | null, shopReason?: string | null): string {
   const ps = String(o.platform_status ?? "");
+  const why = String(shopReason ?? "");   // เหตุยกเลิกจากร้าน (Shopee/TikTok cancel_reason)
   if (/TO_RETURN/i.test(ps)) return "ร้านแจ้งคืนสินค้า (รอคืน)";
   if (/SHIPPED_BACK|RETURNED/i.test(ps)) return "ร้านแจ้งว่าส่งคืนแล้ว";
-  if (/FAILED_DELIVERY/i.test(ps)) return "ส่งไม่สำเร็จ ตีกลับ";
-  if (/LOST_BY|DAMAGED_BY/i.test(ps)) return "ขนส่งทำหาย/เสียหาย";
+  if (/FAILED_DELIVERY/i.test(ps) || /failed delivery|จัดส่ง(พัสดุ)?ไม่สำเร็จ/i.test(why)) return "ส่งไม่สำเร็จ ตีกลับ";
+  if (/LOST_BY|DAMAGED_BY/i.test(ps) || /lost|สูญหาย|หาย/i.test(why)) return "พัสดุหาย/เสียหาย (ขนส่ง)";
   if (/REFUND/i.test(ps)) return "คืนเงิน";
   if (o.status === "cancelled") return refundRef ? "ยกเลิก · มีคำขอคืนเงิน" : "ยกเลิกหลังได้เลขพัสดุ";
   if (refundRef) return "คำขอคืนเงิน/คืนสินค้า";
@@ -150,8 +151,8 @@ export const isOverdue = (bucket: ReturnBucket, days: number | null, alertDays: 
 
 // ───────── เลขคำขอคืนเงินจากเมล Shopee (ข้อเสนอ 3) ─────────
 
-/** เลขคำขอคืนเงิน Shopee = ตัวเลข 15 หลัก (เลขออเดอร์ = 14 ตัวมีตัวอักษร) */
-export const isRefundRef = (v: unknown) => /^\d{15}$/.test(String(v ?? "").trim());
+/** เลขคำขอคืนเงิน Shopee = 15 ตัว (ตัวเลข+อักษร เช่น 2611280GSTQC3KM) · เลขออเดอร์ = 14 ตัว */
+export const isRefundRef = (v: unknown) => /^[0-9A-Z]{15}$/i.test(String(v ?? "").trim());
 
 // ───────── รายงานสินค้าถูกคืนบ่อย + เหตุผล (ข้อเสนอ 7) ─────────
 

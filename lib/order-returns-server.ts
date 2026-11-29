@@ -8,7 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { cleanOrderNo } from "@/lib/order-ops";
 import { attachItemImages } from "@/lib/order-ops-server";
 import {
-  cancelledBeforeShip, cleanAlertDays, daysSince, isOverdue, needsPhysicalReturn, returnCause, returnSummary,
+  cancelledBeforeShip, cleanAlertDays, daysSince, isOverdue, isRefundRef, needsPhysicalReturn, returnCause, returnSummary,
   type ReportCase, type ReturnBucket, type ReturnLine,
 } from "@/lib/order-returns";
 
@@ -62,7 +62,7 @@ async function platformNames(admin: Admin, ids: string[]): Promise<Map<string, s
 
 const unixIso = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 1e9 ? new Date(n * 1000).toISOString() : null; };
 
-/** คำขอคืนเงินจากเมล Shopee → ผูกกับออเดอร์ได้ (order_id / เลขออเดอร์ตรง) · เลขคำขอ 15 หลัก */
+/** คำขอคืนเงินจากเมล Shopee → ผูกกับออเดอร์ได้ (order_id / เลขออเดอร์ตรง) · เลขคำขอ 15 ตัว */
 async function emailRefunds(admin: Admin): Promise<{ id: string; ref: string | null; order_id: string | null; external_order_id: string | null; received_at: string | null; shop: string | null }[]> {
   const { data } = await admin.from("platform_email_inbox").select("id, ref_no, order_id, external_order_id, received_at, shop_name").eq("kind", "return_requested").order("received_at", { ascending: false }).limit(2000);
   return ((data ?? []) as Row[]).map((r) => ({ id: String(r.id), ref: str(r.ref_no), order_id: str(r.order_id), external_order_id: str(r.external_order_id), received_at: str(r.received_at), shop: str(r.shop_name) }));
@@ -93,12 +93,13 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
     for (const o of (data ?? []) as Row[]) { if (o.order_no) extMap.set(String(o.order_no), String(o.id)); if (o.external_order_id) extMap.set(String(o.external_order_id), String(o.id)); }
   }
   const caseRefs = new Set(cases.map((c) => str(c.refund_ref)).filter(Boolean) as string[]);
-  let emailUnlinked = 0;
+  const unlinked = new Set<string>();   // นับแบบเดียวกับแท็บ "คำขอคืนเงินจากเมล" (listUnlinkedRefunds) — 1 คำขอ = 1 แม้มีหลายเมล
   for (const x of refunds) {
     const oid = x.order_id ?? (x.external_order_id ? extMap.get(x.external_order_id) ?? null : null);
     if (oid) { if (!refundByOrder.get(oid)) refundByOrder.set(oid, x.ref); }
-    else if (!x.ref || !caseRefs.has(x.ref)) emailUnlinked += 1;
+    else if (!x.external_order_id && !(x.ref && caseRefs.has(x.ref))) unlinked.add(x.ref ?? x.id);
   }
+  const emailUnlinked = unlinked.size;
   // ออเดอร์ที่ต้องโหลดเพิ่ม: มีงานคืนแล้ว / มีคำขอคืนเงิน แต่ไม่อยู่ในชุดข้างบน
   const extra = [...new Set([...cases.map((c) => str(c.platform_order_id)), ...refundByOrder.keys()].filter((x): x is string => !!x && !orders.has(x)))];
   for (let i = 0; i < extra.length; i += 200) {
@@ -132,7 +133,8 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
     rows.push({
       key: `order:${id}`, order_id: id, order_no: String(o.order_no ?? o.external_order_id ?? ""), platform: o.platform_id ? plat.get(String(o.platform_id)) ?? null : null,
       customer_name: str(o.customer_name), tracking_no: str(o.tracking_no), carrier: str(o.carrier), bucket,
-      cause: returnCause({ status: str(o.status), platform_status: str(o.platform_status), tracking_no: str(o.tracking_no) }, ref),
+      // มาจากเมลคำขอคืนเงิน (บางฉบับไม่มีเลขคำขอ) → นับเป็น "คำขอคืนเงิน" ไม่ใช่ "เปิดเอง"
+      cause: returnCause({ status: str(o.status), platform_status: str(o.platform_status), tracking_no: str(o.tracking_no) }, ref ?? (refundByOrder.has(id) ? "email" : null), str(o.sp_reason) ?? str(o.tt_reason)),
       shop_reason: str(o.sp_reason) ?? str(o.tt_reason), since, days, overdue: isOverdue(bucket, days, alertDays), ...cf, refund_ref: ref,
     });
   }
@@ -151,7 +153,7 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
   return { rows, before_ship: beforeShip.count ?? 0, alert_days: alertDays, email_unlinked: emailUnlinked };
 }
 
-/** คำขอคืนเงินจากเมลที่ยังไม่รู้ออเดอร์ (เมล Shopee บอกแค่เลขคำขอ 15 หลัก) — ให้คนผูกเอง */
+/** คำขอคืนเงินจากเมลที่ยังไม่รู้ออเดอร์ (เมล Shopee บอกแค่เลขคำขอ 15 ตัว) — ให้คนผูกเอง */
 export async function listUnlinkedRefunds(admin: Admin): Promise<{ id: string; ref: string | null; received_at: string | null; shop: string | null }[]> {
   const [refunds, { data: cases }] = await Promise.all([
     emailRefunds(admin),
@@ -177,8 +179,8 @@ export type ReturnLookup = {
 export async function lookupReturn(admin: Admin, raw: string): Promise<ReturnLookup | null> {
   const code = cleanOrderNo(raw);
   if (!code || code.length < 4) return null;
-  // เลขคำขอคืนเงิน 15 หลัก → งานคืนที่ผูกไว้
-  if (/^\d{15}$/.test(code)) {
+  // เลขคำขอคืนเงิน 15 ตัว → งานคืนที่ผูกไว้
+  if (isRefundRef(code)) {
     const { data: c } = await admin.from("after_sales_cases").select(CASE_COLS).eq("kind", "return").eq("refund_ref", code).is("deleted_at", null).maybeSingle();
     const cr = c as Row | null;
     if (cr?.platform_order_id) return lookupByOrderId(admin, String(cr.platform_order_id));
@@ -217,7 +219,7 @@ export async function lookupByOrderId(admin: Admin, id: string): Promise<ReturnL
     order: {
       id, order_no: String(r.order_no ?? r.external_order_id ?? ""), platform: r.platform_id ? plat.get(String(r.platform_id)) ?? null : null,
       customer_name: str(r.customer_name), status: str(r.status), platform_status: str(r.platform_status), tracking_no: str(r.tracking_no), source: str(r.source),
-      ordered_at: str(r.ordered_at), shop_reason: str(r.sp_reason) ?? str(r.tt_reason), cause: returnCause(ofo, ref), needs_return: needsPhysicalReturn(ofo), before_ship: cancelledBeforeShip(ofo),
+      ordered_at: str(r.ordered_at), shop_reason: str(r.sp_reason) ?? str(r.tt_reason), cause: returnCause(ofo, ref, str(r.sp_reason) ?? str(r.tt_reason)), needs_return: needsPhysicalReturn(ofo), before_ship: cancelledBeforeShip(ofo),
     },
     lines: lines.length ? lines : saved,
     case: cr,

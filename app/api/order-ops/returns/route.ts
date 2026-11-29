@@ -219,7 +219,7 @@ export async function POST(request: Request) {
   // ── ผูกคำขอคืนเงินจากเมลกับออเดอร์ (ข้อเสนอ 3) ──
   if (action === "link_refund") {
     const ref = String(body.ref ?? "").trim();
-    if (!isRefundRef(ref)) return bad("เลขคำขอคืนเงินต้องเป็นตัวเลข 15 หลัก");
+    if (!isRefundRef(ref)) return bad("เลขคำขอคืนเงินต้องเป็นตัวเลข+อักษร 15 ตัว");
     const code = cleanOrderNo(String(body.order_no ?? ""));
     if (!code) return bad("กรุณาใส่เลขออเดอร์");
     const { data: dup } = await admin.from(ENTITY).select("id, order_no").eq("kind", "return").eq("refund_ref", ref).is("deleted_at", null).maybeSingle();

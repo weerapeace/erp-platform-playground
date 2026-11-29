@@ -25,6 +25,8 @@ describe("needsPhysicalReturn — ออเดอร์ไหนต้องร�
   it("เหตุภาษาคน", () => {
     expect(returnCause({ status: "shipped", platform_status: "TO_RETURN", tracking_no: "x" })).toContain("รอคืน");
     expect(returnCause({ status: "cancelled", platform_status: "CANCELLED", tracking_no: "x" }, "261127000000001")).toContain("คำขอคืนเงิน");
+    expect(returnCause({ status: "cancelled", platform_status: "CANCELLED", tracking_no: "x" }, null, "Failed Delivery")).toBe("ส่งไม่สำเร็จ ตีกลับ");
+    expect(returnCause({ status: "cancelled", platform_status: "CANCELLED", tracking_no: "x" }, null, "Parcel lost in transit.")).toContain("พัสดุหาย");
   });
 });
 
@@ -77,7 +79,8 @@ describe("เตือนของยังไม่กลับ + เลขค�
   });
   it("เลขคำขอ 15 หลัก ≠ เลขออเดอร์", () => {
     expect(isRefundRef("261127123456789")).toBe(true);
-    expect(isRefundRef("2611270KX4P9QD")).toBe(false);
+    expect(isRefundRef("2611280GSTQC3KM")).toBe(true);
+    expect(isRefundRef("2611270KX4P9QD")).toBe(false);   // เลขออเดอร์ 14 ตัว
   });
 });
 
