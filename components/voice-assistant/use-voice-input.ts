@@ -13,7 +13,8 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 
 export type ListenMode = "openai" | "browser" | "none";
-export type VoiceInputPhase = "idle" | "recording" | "transcribing";
+/** starting = กำลังเปิดไมค์ (ยังไม่อัด — พูดตอนนี้คำแรกจะหาย) */
+export type VoiceInputPhase = "idle" | "starting" | "recording" | "transcribing";
 const TAP_MS = 400;            // กดสั้นกว่านี้ = แตะ (ฟังค้าง)
 const LATCH_MAX_MS = 60_000;   // ฟังค้างนานสุด
 
@@ -90,10 +91,12 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
     pressing.current = true;
     window.speechSynthesis?.cancel();
     if (listenMode === "openai") {
+      setPhase("starting");
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        // ตัดเสียงก้อง/เสียงรบกวน + ปรับความดังอัตโนมัติ (มือถือถือห่างปากก็ยังได้ยิน)
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
         const mime = pickMime();
-        const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        const mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 64_000 });
         const chunks: Blob[] = [];
         mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
         mr.onstop = () => {
@@ -133,7 +136,7 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
   const holdProps = {
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
-      if (pressing.current || phase === "recording") { stop(); return; }   // แตะครั้งที่ 2 = ส่ง
+      if (pressing.current || phase === "recording" || phase === "starting") { stop(); return; }   // แตะครั้งที่ 2 = ส่ง
       downAt.current = Date.now();
       void start();
     },

@@ -348,7 +348,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
 
   const phase = thinking ? "thinking" : voice.phase;
   const busy = phase === "transcribing" || phase === "thinking";
-  const micLabel = phase === "recording" ? (voice.latched ? "กำลังฟัง… แตะอีกครั้งเพื่อส่ง" : "กำลังฟัง… ปล่อยเพื่อส่ง") : phase === "transcribing" ? "กำลังแปลงเสียง…" : phase === "thinking" ? "กำลังคิด…"
+  const micLabel = phase === "starting" ? "กำลังเปิดไมค์… รอสีแดงแล้วค่อยพูด" : phase === "recording" ? (voice.latched ? "กำลังฟัง… แตะอีกครั้งเพื่อส่ง" : "กำลังฟัง… ปล่อยเพื่อส่ง") : phase === "transcribing" ? "กำลังแปลงเสียง…" : phase === "thinking" ? "กำลังคิด…"
     : voice.listenMode === "none" ? "เบราว์เซอร์นี้ฟังเสียงไม่ได้ — พิมพ์แทน" : "แตะเพื่อพูด (หรือกดค้าง)";
   const FIELD_LABEL: Record<string, string> = { code: "รหัส", name_th: "ชื่อ", color: "สี", standard_price: "ราคาซื้อ", rmb_cost: "ราคาหยวน" };
 

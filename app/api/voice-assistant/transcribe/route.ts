@@ -7,7 +7,9 @@
  * คืน: { text, seconds, model }
  *
  * - ผ่านด่านกลาง paid-services key "ai.voice_listen" (เปิด/ปิด · ใครใช้ได้ · งบ · บันทึกค่าใช้จ่าย) · รุ่นถอดเสียงเลือกได้ในศูนย์ (providerChoices)
- * - ส่ง "คำศัพท์ช่วยสะกด" (ชื่อแบรนด์ + ประเภทสินค้าจริงในระบบ) ไปด้วย → ฟังชื่อเฉพาะถูกขึ้น
+ * - ส่ง "บริบท" สั้น ๆ: ตัวอย่างประโยคคำสั่ง (ไทยปนชื่อ/รหัสอังกฤษ) + ชื่อแบรนด์จริง → ฟังชื่อเฉพาะถูกขึ้น
+ *   ⚠️ ห้ามยัดรายชื่อยาว ๆ (เคยส่งชื่อประเภทสินค้า 300 ชื่อ → ตัวถอดเสียงเดาเป็นชื่อในรายการ แปลผิดทั้งประโยค)
+ * - ไม่บังคับภาษา = พูดไทยปนอังกฤษได้ (บังคับ "th" ทำให้ "Ma tote" กลายเป็น "มาโทท" / "PO" เป็น "พีโอ")
  * - ต้องล็อกอิน · ปิด/เกินงบ/ไม่ได้รับสิทธิ์ = 409 { fallback: true } → หน้าจอสลับไปใช้ตัวฟังฟรีของเบราว์เซอร์
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -21,20 +23,18 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const MAX_BYTES = 2 * 1024 * 1024;
+/** ตัวอย่างประโยคจริง (ไทยปนอังกฤษ) — บอกตัวถอดเสียงว่าเขียนชื่อ/รหัสอังกฤษเป็นตัวอังกฤษ ตัวเลขเป็นเลขอารบิก */
+const VOICE_STT_CONTEXT = "ผู้ใช้พูดคำสั่งงานในระบบหลังร้านเป็นภาษาไทย ปนชื่อสินค้าและรหัสภาษาอังกฤษ เช่น: เปิด PO-2026-0018. ลงสินค้า Ma tote ทุกร้าน. Ma tote ลงร้านไหนแล้ว. ก๊อปไปร้าน Lazada. หาสินค้าที่ชื่อมีคำว่า tote. สร้างลูกค้าใหม่ ชื่อร้านเจริญผล เบอร์ 081 234 5678. เพิ่ม SKU กระเป๋าผ้า สีดำ ราคา 120 บาท. ทำรายละเอียดสินค้า. เปิดหน้าใบสั่งซื้อ. Shopee, TikTok, LINE.";
 const EXT_BY_TYPE: [RegExp, string][] = [[/webm/i, "webm"], [/ogg|opus/i, "ogg"], [/mp4|m4a|aac/i, "m4a"], [/wav/i, "wav"], [/mpeg|mp3/i, "mp3"]];
 
-// คำศัพท์ช่วยสะกด (แบรนด์ + ประเภทสินค้า) — แคช 5 นาที
+// บริบทช่วยฟัง (ตัวอย่างประโยค + ชื่อแบรนด์) — แคช 5 นาที
 let vocabCache: { at: number; text: string } | null = null;
 async function vocabulary(): Promise<string> {
   if (vocabCache && Date.now() - vocabCache.at < 300_000) return vocabCache.text;
   const admin = supabaseAdmin();
-  const [brands, fams] = await Promise.all([
-    admin.from("brands").select("name").limit(80),
-    admin.from("product_families").select("name").not("is_active", "is", false).limit(300),
-  ]);
-  const names = [...((brands.data ?? []) as { name?: string }[]), ...((fams.data ?? []) as { name?: string }[])]
-    .map((r) => String(r.name ?? "").trim()).filter(Boolean);
-  const text = `คำสั่งงานระบบ ERP ภาษาไทย เช่น เปิดหน้าใบสั่งซื้อ, เพิ่ม SKU ใหม่. คำเฉพาะ: ${[...new Set(names)].join(", ")}`.slice(0, 800);
+  const brands = await admin.from("brands").select("name").limit(40);
+  const names = [...new Set(((brands.data ?? []) as { name?: string }[]).map((r) => String(r.name ?? "").trim()).filter(Boolean))];
+  const text = (VOICE_STT_CONTEXT + (names.length ? ` ชื่อแบรนด์: ${names.join(", ")}.` : "")).slice(0, 600);
   vocabCache = { at: Date.now(), text };
   return text;
 }
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const [model, prompt] = await Promise.all([pickedProvider("ai.voice_listen"), vocabulary().catch(() => "")]);
-    const r = await aiTranscribe("ai.voice_listen", audio, `voice.${ext}`, { language: "th", prompt, model: model ?? "gpt-4o-transcribe", secondsHint: seconds }, { request, userId: auth.user.id });
+    const r = await aiTranscribe("ai.voice_listen", audio, `voice.${ext}`, { prompt, model: model ?? "gpt-4o-transcribe", secondsHint: seconds }, { request, userId: auth.user.id });
     return NextResponse.json({ text: r.text.trim(), seconds: Math.round(r.duration * 10) / 10, model: r.model }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return NextResponse.json({ error: e.message, fallback: true }, { status: 409 });
