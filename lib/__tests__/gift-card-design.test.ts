@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSpecialTemplate, newFoldedDoc as nfdSpecial, sampleView, CARD_SAMPLES, newTextEl,
+import { isSpecialTemplate, newFoldedDoc as nfdSpecial, fitImageBox, sampleView, CARD_SAMPLES, newTextEl,
   acceptsMessage, buyerNoteOf, faceDoc, foldLine, groupTemplates, isFolded, newFoldedDoc, withFace, builtinTemplates, cardHtml, cardStatus, cardsPrintHtml, classifyNote, cleanDoc, docFonts, extractEngraveText,
   fillTexts, fontStack, googleFontsHref, resizeDoc, resolveSrc, roleTexts, suggestMessage, suggestMessages, uploadFontFaces, type CardDoc,
 } from "@/lib/gift-card-design";
@@ -286,5 +286,21 @@ describe("ข้อความตัวอย่าง (sampleView)", () => {
     const msg = { ...newTextEl(d, "ข้อความจริง"), role: "message" as const };
     expect(sampleView(msg, { on: true, len: "long" })).toEqual({ text: CARD_SAMPLES.long.message, faint: false });
     expect(sampleView(newTextEl(d, ""), { on: true, len: "short" })).toBeNull();
+  });
+});
+
+describe("fitImageBox — รูปไม่ทะลุการ์ด (บั๊ก 2026-11-29 รูปริบบิ้นผอมสูง 1:6)", () => {
+  it("รูปผอมสูงบนการ์ดแนวนอน 148×105 → สูงไม่เกิน 80% และคงสัดส่วน", () => {
+    const b = fitImageBox({ w: 148, h: 105 }, 180 / 1044);
+    expect(b.h).toBeLessThanOrEqual(84);
+    expect(b.w / b.h).toBeCloseTo(180 / 1044, 1);
+  });
+  it("รูปแบนยาว → กว้างไม่เกิน 80%", () => {
+    const b = fitImageBox({ w: 148, h: 105 }, 20);
+    expect(b.w).toBeLessThanOrEqual(118.4);
+    expect(b.h).toBeGreaterThanOrEqual(1);
+  });
+  it("รูปสี่เหลี่ยมจัตุรัส = ขนาดเดิม 35% ของด้านสั้น", () => {
+    expect(fitImageBox({ w: 148, h: 105 }, 1)).toEqual({ w: 36.8, h: 36.8 });
   });
 });

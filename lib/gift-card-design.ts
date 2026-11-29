@@ -377,9 +377,18 @@ export function newTextEl(doc: CardDoc, text = "พิมพ์ข้อคว�
   const w = Math.round(doc.w * 0.7), h = Math.round(Math.max(12, doc.h * 0.18));
   return { id: newElId(), kind: "text", x: Math.round((doc.w - w) / 2), y: Math.round((doc.h - h) / 2), w, h, rot: 0, opacity: 1, text, role: null, style: { ...DEFAULT_TEXT_STYLE, size: 16, font: "Sarabun", ...style } };
 }
+/** ขนาดรูปบนการ์ดตามสัดส่วนรูป (กว้าง/สูง) — ไม่เกิน 80% ของการ์ดทั้งกว้างและสูง
+ *  (เดิมตั้งกว้าง 35% แล้วคิดสูงตามสัดส่วน → รูปผอมสูง 1:6 สูงทะลุการ์ด 2 เท่า มุมจับย่อหลุดจอ · บั๊ก 2026-11-29) */
+export function fitImageBox(doc: Pick<CardDoc, "w" | "h">, ratio = 1): { w: number; h: number } {
+  const r = ratio > 0 && Number.isFinite(ratio) ? ratio : 1;
+  const r1 = (n: number) => Math.max(1, Math.round(n * 10) / 10);
+  let w = Math.min(doc.w, doc.h) * 0.35, h = w / r;
+  if (h > doc.h * 0.8) { h = doc.h * 0.8; w = h * r; }
+  if (w > doc.w * 0.8) { w = doc.w * 0.8; h = w / r; }
+  return { w: r1(w), h: r1(h) };
+}
 export function newImageEl(doc: CardDoc, src: string, ratio = 1): CardEl {
-  const w = Math.round(Math.min(doc.w, doc.h) * 0.35);
-  const h = Math.max(1, Math.round(w / (ratio > 0 ? ratio : 1)));
+  const { w, h } = fitImageBox(doc, ratio);
   return { id: newElId(), kind: "image", x: Math.round((doc.w - w) / 2), y: Math.round((doc.h - h) / 2), w, h, rot: 0, opacity: 1, src, fit: "contain" };
 }
 export function newShapeEl(doc: CardDoc, shape: CardShape): CardEl {

@@ -22,7 +22,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import type { TextFontOption, TextStyle } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, STICKERS, elBox, fontStack, googleFontsHref,
-  newElId, newImageEl, newShapeEl, newTextEl, resizeDoc, resolveSrc, stickerDataUrl, textCss, uploadFontFaces,
+  newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, stickerDataUrl, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
 } from "@/lib/gift-card-design";
@@ -261,6 +261,13 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const el = newImageEl(docRef.current, `r2:${key}`, ratio);
     addEl(vec ? { ...el, vec } : el);   // 🎨 ชิ้นเวกเตอร์ = เปลี่ยนสีบนการ์ดได้
   };
+  /** กรอบรูปเท่าสัดส่วนรูปจริง ไม่เกินการ์ด ศูนย์กลางเดิม (ดันเข้าในการ์ด) — ย้อนได้ด้วย ย้อน/Ctrl+Z */
+  const fitSelectedImage = async (e: CardEl) => {
+    const url = resolveSrc(e.src, r2Url); if (!url) return;
+    const d = docRef.current, { w, h } = fitImageBox(d, await ratioOf(url));
+    const cx = Math.min(Math.max(e.x + e.w / 2, w / 2), d.w - w / 2), cy = Math.min(Math.max(e.y + e.h / 2, h / 2), d.h - h / 2);
+    patchEl(e.id, { w, h, x: r2d(cx - w / 2), y: r2d(cy - h / 2) });
+  };
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error("ใช้รูป PNG / JPG / WEBP"); return; }
@@ -375,6 +382,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fit: selected.fit === "cover" ? "contain" : "cover" })}>{selected.fit === "cover" ? "ตัดให้เต็มกรอบ" : "พอดีกรอบ"}</button>
           <button type="button" className={btn(!!selected.flipX)} onClick={() => patchEl(selected.id, { flipX: !selected.flipX })}>กลับด้าน</button>
+          <button type="button" className={btn()} title="กรอบเท่าสัดส่วนรูปจริง ขนาดไม่เกินการ์ด วางกลางที่เดิม — ใช้ตอนกรอบล้นการ์ดหรือมุมจับย่อหลุดจอ" onClick={() => void fitSelectedImage(selected)}>
+            <Icon value="i:maximize" /> พอดีการ์ด
+          </button>
           {selected.vec && <VectorColors vec={selected.vec} recolor={selected.recolor} onChange={(rc, key) => patchEl(selected.id, { recolor: rc }, key)} />}
         </div>
       )}
