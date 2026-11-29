@@ -780,7 +780,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Sidebar */}
-      <aside
+      <aside data-shell-chrome=""
         onMouseEnter={() => navCollapsed && setNavHover(true)}
         onMouseLeave={() => setNavHover(false)}
         className={`
@@ -911,7 +911,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
 
       {/* แถบเมนูล่าง (< xl: มือถือ/แท็บเล็ต) — เมนูของแอปปัจจุบันเป็นแท็บล่าง แทน side rail (เลือกหน้าได้ง่าย) */}
       {!focus && bottomItems.length > 0 && (
-        <nav className="xl:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 flex" style={{ paddingBottom: "env(safe-area-inset-bottom)" }} aria-label="เมนูล่าง">
+        <nav data-shell-chrome="" className="xl:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 flex" style={{ paddingBottom: "env(safe-area-inset-bottom)" }} aria-label="เมนูล่าง">
           {bottomItems.map((it) => {
             const on = pathname === it.href || pathname.startsWith(it.href + "/");
             return (

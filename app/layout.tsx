@@ -46,9 +46,16 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+const EMBED_BOOT = "try{var f=window.self!==window.top,u=/[?&]embed=1(&|$)/.test(location.search);if(f&&u)sessionStorage.setItem('erp_shell_embed','1');if(u||(f&&sessionStorage.getItem('erp_shell_embed')==='1'))document.documentElement.setAttribute('data-erp-embed','')}catch(e){}";
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th">
+    <html lang="th" suppressHydrationWarning>
+      <head>
+        {/* อยู่ในกรอบแอปเดี่ยว (/app/<key> → iframe ?embed=1) → ซ่อนเมนูซ้าย/แถบบนของเชลล์ตั้งแต่ก่อนหน้าวาด
+            (เดิมเชลล์รู้ตัวหลังวาดเสร็จ → เปลี่ยนหน้าในแอปแล้วเมนูซ้ายแว็บขึ้นมา) · กฎเดียวกับ embed ใน playground-shell */}
+        <script dangerouslySetInnerHTML={{ __html: EMBED_BOOT }} />
+      </head>
       <body className="bg-slate-50 text-slate-900 antialiased">
         <NavProgress />
         <NavTrailRecorder />

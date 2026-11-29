@@ -421,3 +421,8 @@ html[data-tm-wbtn] :is(button, a).bg-blue-600, html[data-tm-wbtn] :is(button, a)
 html[data-tm-wth] table[data-erp-table] thead th, html[data-tm-wth] table[data-erp-table] thead th :is(span, div, button) { font-weight: var(--tm-w-th); }
 html[data-tm-wmenu] aside[aria-label="เมนูหลัก"] :is(a, button), html[data-tm-wmenu] aside[aria-label="เมนูหลัก"] :is(a, button) span { font-weight: var(--tm-w-menu); }
 @media (prefers-reduced-motion: reduce) { html [data-tm-pop] { animation: none !important; } }
+
+/* อยู่ในกรอบแอปเดี่ยว (html[data-erp-embed] ตั้งจากสคริปต์ใน app/layout.tsx ก่อนหน้าวาด) → ซ่อนเมนูซ้าย/แถบบน/แถบล่างของเชลล์
+   กันเมนูแว็บตอนเปลี่ยนหน้าในแอป (เชลล์สลับเป็นโหมด embed ทีหลังเอง) */
+html[data-erp-embed] :is([data-shell-chrome], [data-shell-topbar]) { display: none !important; }
+html[data-erp-embed] [data-shell-root] > main { padding-top: 0 !important; padding-bottom: 0 !important; }
