@@ -21,6 +21,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
   const { data } = await supabaseAdmin().from("ui_config").select("value").eq("key", KEY).maybeSingle();
   const value = (data as { value?: Record<string, unknown> } | null)?.value ?? {};
+  // ?pages=1 → เพจ FB ที่แต่ละแบรนด์เชื่อมไว้ { brand_id: page_id } (ปุ่มไปหน้าโพสต์เปิด Business Suite ตรงเพจแบรนด์ · page id ไม่ใช่ความลับ)
+  if (request.nextUrl.searchParams.get("pages") === "1") {
+    const admin = supabaseAdmin();
+    const { data: pf } = await admin.from("erp_platforms").select("id").eq("code", "facebook").maybeSingle();
+    const fb_pages: Record<string, string> = {};
+    if (pf) {
+      const { data: rows } = await admin.from("platform_credentials").select("brand_id, meta").eq("platform_id", (pf as { id: string }).id);
+      for (const r of (rows ?? []) as { brand_id: string | null; meta: { page_id?: string; stage?: string } | null }[])
+        if (r.brand_id && r.meta?.page_id) fb_pages[r.brand_id] = String(r.meta.page_id);
+    }
+    return NextResponse.json({ settings: value, fb_pages, error: null });
+  }
   return NextResponse.json({ settings: value, error: null });
 }
 

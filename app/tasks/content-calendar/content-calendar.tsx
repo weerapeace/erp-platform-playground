@@ -22,12 +22,13 @@ import {
   listContent, listBrands, listCampaigns, listBrandCalStyles, updateContent, getRecommendedTimes, type RecommendedTimes,
   CONTENT_STATUS_META, contentStatusLabel, type BrandCalStyle, type ContentStatus,
   listTasks, updateTask, deleteTask, isOverdue, type CreativeTask,
-  getPlatformSettings, PLATFORM_SETTINGS_SWR_KEY, type PlatformSettings,
+  getPlatformSettings, PLATFORM_SETTINGS_SWR_KEY, type PlatformSettings, getFbPageIds, FB_PAGES_SWR_KEY,
   listPublishJobs, PUBLISH_JOBS_SWR_KEY,
 } from "../data";
 import { platformReadiness, type PlatReady } from "@/lib/content-readiness";
 import { loadCaptionTexts } from "../content/caption-assemble";
 import { copyText } from "@/components/copy-button";
+import { postPageTarget } from "@/lib/platform-post-pages";
 import type { ContentCreatePreset } from "../content/content-create-modal";
 import { StoryQuickModal } from "./story-quick-modal";
 import { applyTaskTransition } from "../task-actions";
@@ -78,6 +79,7 @@ type CalEntry = {
   // ความพร้อมต่อแพลตฟอร์ม (เฉพาะคอนเทนต์) — ไว้ทำไอคอนสี + quick view
   captionPlatforms: string[];                 // แพลตฟอร์มที่มีแคปชั่นแล้ว
   platformImages: Record<string, string[]>;   // รูปที่เลือกต่อแพลตฟอร์ม (r2_key) — ว่าง = ใช้รูปทั้งหมด
+  postedLinks?: Record<string, string>;        // ลิงก์โพสต์ที่ลงแล้วต่อแพลตฟอร์ม (กดไอคอน = เปิดโพสต์จริง)
   imageKeys: string[]; imageCount: number;    // รูปแนบทั้งหมด (ตัวอย่าง ≤6) + จำนวน
   postStatus: Record<string, string>;         // posted / scheduled / skip ต่อแพลตฟอร์ม
   isStory: boolean;                           // โพสต์แบบ Story (platform_formats มี "story") — โหมด Story ของปฏิทิน
@@ -129,14 +131,17 @@ const MISSING_LABEL: Record<"caption" | "image", string> = {
 };
 
 /** แถวไอคอนแพลตฟอร์มเล็ก ๆ บนการ์ด — วงสีบอกความพร้อม (เขียว=พร้อม/โพสต์แล้ว · เหลือง=ยังขาดแคปชั่นหรือรูป · เทา=ข้าม) */
-function PlatIcons({ list, size = 12 }: { list: PlatReady[]; size?: number }) {
-  useT(); // re-render ตอนสลับภาษา
+function PlatIcons({ list, size = 12, onGo, postedLinks }: { list: PlatReady[]; size?: number;
+  /** กดไอคอน = ไปหน้าโพสต์ของแอปนั้น (โพสต์แล้ว = เปิดโพสต์จริง) — ไม่ใส่ = แค่ป้าย */
+  onGo?: (code: string) => void; postedLinks?: Record<string, string> }) {
+  const t = useT(); // re-render ตอนสลับภาษา
   if (!list.length) return null;
   return (
     <span className="inline-flex items-center gap-0.5 shrink-0">
       {list.slice(0, 6).map((p) => (
-        <span key={p.code} title={`${platformLabel(p.code)}: ${READY_LABEL[p.state]}${p.missing.length ? ` ${p.missing.map((m) => MISSING_LABEL[m]).join("+")}` : ""}`}
-          className={`inline-flex items-center justify-center rounded-full ring-1 ${READY_RING[p.state]}`} style={{ width: size + 4, height: size + 4 }}>
+        <span key={p.code} title={`${platformLabel(p.code)}: ${READY_LABEL[p.state]}${p.missing.length ? ` ${p.missing.map((m) => MISSING_LABEL[m]).join("+")}` : ""}${onGo ? (p.state === "posted" && postedLinks?.[p.code] ? t(" · กดเพื่อเปิดโพสต์", " · click to open the post") : t(" · กดเพื่อคัดลอกแคปชั่น + ไปหน้าโพสต์", " · click to copy caption + open the post page")) : ""}`}
+          {...(onGo ? { role: "button", tabIndex: 0, onClick: (ev: { stopPropagation(): void; preventDefault(): void }) => { ev.stopPropagation(); ev.preventDefault(); onGo(p.code); }, onKeyDown: (ev: { key: string; stopPropagation(): void; preventDefault(): void }) => { if (ev.key === "Enter" || ev.key === " ") { ev.stopPropagation(); ev.preventDefault(); onGo(p.code); } } } : {})}
+          className={`inline-flex items-center justify-center rounded-full ring-1 ${READY_RING[p.state]} ${onGo ? "cursor-pointer hover:ring-2 hover:ring-violet-400" : ""}`} style={{ width: size + 4, height: size + 4 }}>
           <PlatformIcon code={p.code} iconKey={platformMeta(p.code)?.icon_key ?? null} size={size} />
         </span>
       ))}
@@ -150,7 +155,9 @@ function PlatIcons({ list, size = 12 }: { list: PlatReady[]; size?: number }) {
  * วางแบบ fixed ผ่าน portal (ไม่โดนช่องวันตัด) — แบบเดียวกับ Popover ของกลาง แต่เปิดด้วย hover
  */
 /** ปุ่มในการ์ดลอย (ต่อแพลตฟอร์ม): 📋 คัดลอกแคปชั่น · ☐ โพสต์แล้ว — texts = ข้อความที่ประกอบแล้ว (undefined = กำลังโหลด) */
-type QvActions = { texts: Record<string, string> | "error" | undefined; busy: string | null; onCopy: (code: string) => void; onTogglePosted: (code: string) => void };
+type QvActions = { texts: Record<string, string> | "error" | undefined; busy: string | null; onCopy: (code: string) => void; onTogglePosted: (code: string) => void;
+  /** ไปหน้าโพสต์ของแอป (โพสต์แล้ว = เปิดโพสต์จริง) */
+  onGo?: (code: string) => void; canGo?: (code: string) => boolean };
 function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onFull }: { e: CalEntry; plats: PlatReady[]; open: boolean; anchor: HTMLElement | null; rect?: DOMRect | null; actions?: QvActions; onClose: () => void; onOpen: () => void; onFull?: () => void }) {
   const t = useT();
   if (!open || !anchor || typeof document === "undefined") return null;
@@ -228,6 +235,15 @@ function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onF
               {p.captionOff && p.state !== "skip" && <span className="text-[10px] text-slate-400" title={p.isStory ? t("ลงเป็น Story — ไม่ต้องมีแคปชั่น", "Posted as a story — no caption needed") : t("ตั้งไว้ที่ปุ่มตั้งค่าแพลตฟอร์ม — แพลตฟอร์มนี้ลงแค่รูป", "Set in platform settings — this platform posts images only")}>{p.isStory ? "Story" : t("ไม่ใช้แคปชั่น", "No caption")}</span>}
               <span className="ml-auto flex items-center gap-1 shrink-0">
                 {p.images.length > 0 && e.platformImages[p.code]?.length ? <span className="text-[10px] text-slate-400"><Icon value="i:photo" className="mr-1" />{e.platformImages[p.code].length}</span> : null}
+                {/* ↗ ไปหน้าโพสต์ / เปิดโพสต์ที่ลงแล้ว (lib/platform-post-pages) */}
+                {actions?.onGo && p.state !== "skip" && (actions.canGo?.(p.code) ?? true) && (() => {
+                  const open = p.state === "posted" && !!e.postedLinks?.[p.code];
+                  return (
+                    <button type="button" onClick={() => actions.onGo?.(p.code)}
+                      title={open ? t("เปิดโพสต์ที่ลงแล้ว", "Open the published post") : t(`คัดลอกแคปชั่น + เปิดหน้าโพสต์ ${platformLabel(p.code)}`, `Copy caption + open ${platformLabel(p.code)}`)}
+                      className="h-5 inline-flex items-center rounded border border-slate-200 px-1.5 text-[10px] text-slate-600 hover:bg-violet-50 hover:text-violet-700 hover:border-violet-200">{open ? t("เปิดโพสต์ ↗", "Open ↗") : t("ไปหน้าโพสต์ ↗", "Post page ↗")}</button>
+                  );
+                })()}
                 {/* 📋 คัดลอกแคปชั่นที่จะโพสต์ (ข้อความเดียวกับปุ่ม 📋 ใน drawer) */}
                 {actions && !p.captionOff && p.state !== "skip" && (() => {
                   const tx = actions.texts; const text = tx && tx !== "error" ? (tx[p.code] ?? "") : "";
@@ -378,7 +394,7 @@ export function ContentCalendarView() {
           thumb: c.task_cover_url ?? null, sub: c.task_label ? c.task_label : null,
           meta: [c.parent_sku_code || c.sku_code || null, c.brand_label].filter(Boolean).join(" · ") || null,
           platforms: c.platforms ?? [], overdue: false, hideInBacklog: c.status === "cancelled",
-          captionPlatforms: c.caption_platforms ?? [], platformImages: c.platform_images ?? {}, imageKeys: c.image_keys ?? [], imageCount: c.image_count ?? 0, postStatus: c.post_status ?? {},
+          captionPlatforms: c.caption_platforms ?? [], platformImages: c.platform_images ?? {}, postedLinks: c.posted_links ?? {}, imageKeys: c.image_keys ?? [], imageCount: c.image_count ?? 0, postStatus: c.post_status ?? {},
           isStory: Object.values(c.platform_formats ?? {}).includes("story"),
           fileCount: c.file_count ?? c.image_count ?? 0, formats: c.platform_formats ?? {},
           albumId: c.album_id ?? null,
@@ -488,6 +504,37 @@ export function ContentCalendarView() {
     const ok = await copyText(text);
     pushToast(ok ? "success" : "error", ok ? t(`คัดลอกแคปชั่น ${platformLabel(code)} แล้ว`, `Copied ${platformLabel(code)} caption`) : t("คัดลอกไม่สำเร็จ", "Copy failed"));
   }, [textKeyOf, qvTexts, pushToast, t]);
+  // ↗ ไปหน้าโพสต์ของแอป (เจ้าของสั่ง 2026-11-29): โพสต์แล้ว = เปิดโพสต์จริง · ยังไม่โพสต์ = คัดลอกแคปชั่นก่อน แล้วเปิดหน้าโพสต์
+  //   ลิงก์: รายแบรนด์ → กลาง → เพจ FB ที่แบรนด์เชื่อม → หน้ามาตรฐานของแอป (lib/platform-post-pages) · เปิดหลังคัดลอก (ถ้าเบราว์เซอร์กันป๊อปอัป = กดอีกครั้ง แคปชั่นโหลดไว้แล้ว)
+  const fbPagesSWR = useSWRLite(FB_PAGES_SWR_KEY, () => getFbPageIds());
+  const goPost = useCallback(async (id: string, code: string) => {
+    const it = items.find((c) => c.id === id); if (!it) return;
+    const posted = (it.post_status ?? {})[code] === "posted";
+    const setting = pset?.[code];
+    const base = { platform: code, posted, postedUrl: it.posted_links?.[code] ?? null, setting, brandId: it.brand_id ?? null, fbPageId: it.brand_id ? fbPagesSWR.data?.[it.brand_id] ?? null : null };
+    const first = postPageTarget(base);
+    if (!first) { pushToast("info", t(`ยังไม่ได้ตั้งลิงก์หน้าโพสต์ของ ${platformLabel(code)} (⚙️ ตั้งค่าแพลตฟอร์ม ในการ์ดโพสต์)`, `No post page set for ${platformLabel(code)} (⚙️ Platform settings)`)); return; }
+    if (first.kind === "posted") { window.open(first.url, "_blank", "noopener,noreferrer"); return; }
+    // แคปชั่น (ใช้ที่โหลดไว้ · ไม่มี = โหลดตอนนี้) — แพลตฟอร์มที่ไม่ใช้แคปชั่นข้าม
+    const noCaption = setting?.use_caption === false;
+    let text = "";
+    if (!noCaption) {
+      const k = textKeyOf(id);
+      let tx = k ? qvTexts[k] : undefined;
+      if (!tx && k) {
+        try { tx = await loadCaptionTexts(id, pset); setQvTexts((m) => ({ ...m, [k]: tx as Record<string, string> })); } catch { tx = "error"; }
+      }
+      text = tx && tx !== "error" ? tx[code] ?? "" : "";
+    }
+    const target = postPageTarget({ ...base, captionText: text }) ?? first;
+    const copied = text ? await copyText(text) : false;
+    window.open(target.url, "_blank", "noopener,noreferrer");
+    const label = platformLabel(code);
+    pushToast(copied ? "success" : "info",
+      copied ? t(`คัดลอกแคปชั่น ${label} แล้ว — วางในหน้าโพสต์ได้เลย`, `Copied the ${label} caption — paste it in the post page`)
+        : noCaption ? t(`เปิดหน้าโพสต์ ${label} แล้ว (แพลตฟอร์มนี้ไม่ใช้แคปชั่น)`, `Opened ${label} (no caption for this platform)`)
+        : t(`เปิดหน้าโพสต์ ${label} แล้ว · ยังไม่มีแคปชั่นให้คัดลอก`, `Opened ${label} · no caption to copy yet`));
+  }, [items, pset, fbPagesSWR.data, textKeyOf, qvTexts, pushToast, t]);
   // ☐ โพสต์แล้ว จากการ์ดลอย — บันทึกทันที (เหมือนปุ่มใน drawer: เปลี่ยนเฉพาะ post_status) · โชว์ผลก่อนแล้วค่อยยิง (พลาด = ย้อนกลับ)
   const [qvBusy, setQvBusy] = useState<string | null>(null);   // "contentId|platform" ที่กำลังบันทึก
   const togglePosted = useCallback(async (id: string, code: string) => {
@@ -649,7 +696,7 @@ export function ContentCalendarView() {
               <span className="truncate flex-1 min-w-0">{e.time ? `${e.time} ` : ""}{e.title}</span>
               {e.albumId && <span className="shrink-0 opacity-60" title={t("สร้างจากอัลบั้ม Contents", "Made from a Contents album")}><Icon name="library" size={10} /></span>}
               {/* ไอคอนแพลตฟอร์ม วงสี = พร้อม/ขาด/โพสต์แล้ว */}
-              <PlatIcons list={plats} />
+              <PlatIcons list={plats} onGo={(code) => void goPost(e.id, code)} postedLinks={e.postedLinks} />
               {/* สรุปผลลง: ✓ลงแล้ว/ทั้งหมด · ! = โพสต์อัตโนมัติล้ม */}
               {(() => { const live = plats.filter((p) => p.state !== "skip"); const done = live.filter((p) => p.state === "posted").length; const fail = live.some((p) => p.state === "failed");
                 return live.length > 0 ? <span title={t(`ลงแล้ว ${done} จาก ${live.length} แพลตฟอร์ม`, `Posted ${done} of ${live.length} platforms`) + (fail ? t(" · มีที่โพสต์อัตโนมัติไม่สำเร็จ", " · some auto-posts failed") : "")} className={`shrink-0 rounded px-1 text-[9px] font-semibold tabular-nums ${fail ? "bg-rose-100 text-rose-700" : done === live.length ? "bg-emerald-100 text-emerald-700" : done ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-500"}`}>{fail ? "!" : "✓"}{done}/{live.length}</span> : null; })()}
@@ -665,7 +712,7 @@ export function ContentCalendarView() {
           actions={e.kind === "content" && !story ? {
             texts: (() => { const k = textKeyOf(e.id); return k ? qvTexts[k] : undefined; })(),
             busy: qvBusy?.startsWith(`${e.id}|`) ? qvBusy.slice(e.id.length + 1) : null,
-            onCopy: (code) => void qvCopy(e.id, code), onTogglePosted: (code) => void togglePosted(e.id, code),
+            onCopy: (code) => void qvCopy(e.id, code), onTogglePosted: (code) => void togglePosted(e.id, code), onGo: (code) => void goPost(e.id, code),
           } : undefined} onOpen={() => { if (qvTimer.current) clearTimeout(qvTimer.current); }} />
       </div>
     );
@@ -979,7 +1026,7 @@ export function ContentCalendarView() {
               actions={{
                 texts: (() => { const k = textKeyOf(qe.id); return k ? qvTexts[k] : undefined; })(),
                 busy: qvBusy?.startsWith(`${qe.id}|`) ? qvBusy.slice(qe.id.length + 1) : null,
-                onCopy: (code) => void qvCopy(qe.id, code), onTogglePosted: (code) => void togglePosted(qe.id, code),
+                onCopy: (code) => void qvCopy(qe.id, code), onTogglePosted: (code) => void togglePosted(qe.id, code), onGo: (code) => void goPost(qe.id, code),
               }}
               onFull={() => { setQuickView(null); setDetail({ kind: qe.kind, id: qe.id }); }} />;
           })()}

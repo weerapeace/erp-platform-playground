@@ -48,6 +48,7 @@ import { ContentAttachments } from "./content-attachments";
 import { ContentBriefCard } from "./content-brief";
 import { ShopLinkChips, useShopLinks } from "./shop-link-chips";
 import { LINK_ORDER, LINK_LABEL } from "@/lib/caption-links";
+import { postPageTarget } from "@/lib/platform-post-pages";
 import { AddToPlanModal } from "@/components/team-plan/add-to-plan";
 import { PlanLinkedBadge } from "@/components/team-plan/linked-badge";
 
@@ -404,7 +405,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
       pushToast("success", t("เปิด X พร้อมเติมข้อความแล้ว — แนบรูปแล้วโพสต์ได้เลย", "Opened X with text prefilled — attach images & post"));
       setPostModal(null); return;
     }
-    const u = (pset[platform]?.post_url ?? "").trim();
+    const u = postPageTarget({ platform, setting: pset[platform], brandId })?.url ?? "";   // ลิงก์รายแบรนด์ → กลาง → หน้ามาตรฐานของแอป (lib/platform-post-pages)
     if (u) { window.open(u, "_blank", "noopener,noreferrer"); pushToast("success", t("คัดลอกแคปชั่น + เปิดหน้าโพสต์แล้ว", "Caption copied + post page opened")); }
     else pushToast("info", t("คัดลอกแคปชั่นแล้ว · ยังไม่ได้ตั้งลิงก์หน้าโพสต์ (⚙️ ตั้งค่าแพลตฟอร์ม)", "Caption copied · no post link set (⚙️ Platform settings)"));
     setPostModal(null);
@@ -1265,7 +1266,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
       {planOpen && <AddToPlanModal open defaultTitle={t(`โพสต์: ${d.title}`, `Post: ${d.title}`)} source={{ label: d.title || t("โพสต์", "Post"), href: `/tasks/content-calendar?content=${encodeURIComponent(contentId)}` }} onClose={() => setPlanOpen(false)} />}
       {cfgOpen && <CaptionConfigModal cfg={capCfg} brandId={brandId} brandLabel={brandLabel} platforms={platforms} onClose={() => setCfgOpen(false)} onSaved={(v) => { setCapCfg(v); setCfgOpen(false); }} pushToast={pushToast} />}
       {tplSettingsOpen && <CaptionTemplateSettings brandId={brandId} brandLabel={brandLabel} liveVars={sharedVars0} onClose={() => setTplSettingsOpen(false)} onSaved={() => { setTplSettingsOpen(false); loadTemplates(); }} pushToast={pushToast} />}
-      {psOpen && <PlatformSettingsModal platforms={platforms} templates={templates} settings={pset} onClose={() => setPsOpen(false)} onSaved={(v) => { setPset(v); mutateSWR(PLATFORM_SETTINGS_SWR_KEY, v); setPsOpen(false); }} pushToast={pushToast} />}
+      {psOpen && <PlatformSettingsModal platforms={platforms} templates={templates} settings={pset} brands={brands} onClose={() => setPsOpen(false)} onSaved={(v) => { setPset(v); mutateSWR(PLATFORM_SETTINGS_SWR_KEY, v); setPsOpen(false); }} pushToast={pushToast} />}
       {recOpen && <RecommendedTimesModal initial={recTimes} onClose={() => setRecOpen(false)} onSaved={(v) => { setRecTimes(v); setRecOpen(false); }} pushToast={pushToast} />}
       {hashOpen && <HashtagLibraryModal brandId={brandId} onClose={() => setHashOpen(false)} pushToast={pushToast} />}
       {/* ป๊อป AI เขียนแคปชั่น (ใส่คำสั่งเพิ่มได้) — เปิดจากปุ่มหัวคอลัมน์ หรือปุ่ม ✨ ของช่องใดช่องหนึ่ง */}

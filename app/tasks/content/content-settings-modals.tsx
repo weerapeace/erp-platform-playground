@@ -6,6 +6,7 @@ import { ERPModal } from "@/components/modal";
 import { ERPInput, ERPTextarea } from "@/components/form";
 import { LINK_ORDER, LINK_LABEL, linkVars, tplLinkPlatforms, CAPTION_TPL_LINKS_KEY, type LinkItem } from "@/lib/caption-links";
 import { loadTplLinks } from "./caption-assemble";
+import { DEFAULT_POST_PAGE } from "@/lib/platform-post-pages";
 import { apiFetch } from "@/lib/api";
 import { listHashtags, createHashtag, updateHashtag, deleteHashtag, getCaptionTemplates, saveCaptionTemplates, saveRecommendedTimes, type RecommendedTimes, savePlatformSettings, saveCaptionConfig, type Hashtag, type CaptionTemplate, type CaptionConfig, type PlatformSettings, type PlatformSetting } from "../data";
 import { useT } from "@/components/i18n";
@@ -148,11 +149,18 @@ export function RecommendedTimesModal({ initial, onClose, onSaved, pushToast }: 
   );
 }
 
-export function PlatformSettingsModal({ platforms, templates, settings, onClose, onSaved, pushToast }: { platforms: { value: string; label: string }[]; templates: CaptionTemplate[]; settings: PlatformSettings; onClose: () => void; onSaved: (v: PlatformSettings) => void; pushToast: (type: ToastVariant, m: string) => void }) {
+export function PlatformSettingsModal({ platforms, templates, settings, onClose, onSaved, pushToast, brands = [] }: { platforms: { value: string; label: string }[]; templates: CaptionTemplate[]; settings: PlatformSettings; onClose: () => void; onSaved: (v: PlatformSettings) => void; pushToast: (type: ToastVariant, m: string) => void;
+  /** แบรนด์ → ตั้งลิงก์หน้าโพสต์รายแบรนด์ได้ (แต่ละแบรนด์มีเพจ/บัญชีของตัวเอง) */
+  brands?: { id: string; name: string }[] }) {
   const t = useT();
   const [val, setVal] = useState<PlatformSettings>(settings);
   const [saving, setSaving] = useState(false);
   const setP = (p: string, patch: Partial<PlatformSetting>) => setVal((v) => ({ ...v, [p]: { ...v[p], ...patch } }));
+  const setBrandUrl = (p: string, brandId: string, url: string) => setVal((v) => {
+    const cur = { ...(v[p]?.brand_post_urls ?? {}) };
+    if (url.trim()) cur[brandId] = url; else delete cur[brandId];
+    return { ...v, [p]: { ...v[p], brand_post_urls: cur } };
+  });
   const save = async () => {
     setSaving(true);
     try { await savePlatformSettings(val); pushToast("success", t("บันทึกแล้ว", "Saved")); onSaved(val); }
@@ -177,9 +185,22 @@ export function PlatformSettingsModal({ platforms, templates, settings, onClose,
                 </select>
               </label>
               <label className="text-xs text-slate-500">{t("ลิงก์ไปโพสต์", "Post URL")}
-                <input value={s.post_url ?? ""} onChange={(e) => setP(p.value, { post_url: e.target.value })} placeholder="https://..." className="mt-0.5 w-full h-8 border border-slate-200 rounded-md px-2 text-sm" />
+                <input value={s.post_url ?? ""} onChange={(e) => setP(p.value, { post_url: e.target.value })} placeholder={DEFAULT_POST_PAGE[p.value] ? t(`ว่าง = ${DEFAULT_POST_PAGE[p.value]}`, `Empty = ${DEFAULT_POST_PAGE[p.value]}`) : "https://..."} className="mt-0.5 w-full h-8 border border-slate-200 rounded-md px-2 text-sm" />
               </label>
             </div>
+            {brands.length > 0 && (() => { const n = Object.values(s.brand_post_urls ?? {}).filter((u) => u.trim()).length; return (
+              <details className="mt-2">
+                <summary className="cursor-pointer text-xs text-violet-700">{t("ลิงก์หน้าโพสต์รายแบรนด์", "Post URL per brand")}{n ? ` (${n})` : ""} <span className="text-slate-400">{t("— ว่าง = ใช้ลิงก์ด้านบน", "— empty = use the one above")}{p.value === "facebook" || p.value === "instagram" ? t(" · แบรนด์ที่เชื่อม FB แล้ว เปิดตรงเพจแบรนด์ให้เอง", " · connected brands open their own page") : ""}</span></summary>
+                <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {brands.map((b) => (
+                    <label key={b.id} className="flex items-center gap-2 text-xs text-slate-500">
+                      <span className="w-28 shrink-0 truncate">{b.name}</span>
+                      <input value={s.brand_post_urls?.[b.id] ?? ""} onChange={(e) => setBrandUrl(p.value, b.id, e.target.value)} placeholder="https://..." className="w-full h-7 border border-slate-200 rounded-md px-2 text-xs" />
+                    </label>
+                  ))}
+                </div>
+              </details>
+            ); })()}
             <div className="flex items-center gap-4 mt-2">
               <label className="inline-flex items-center gap-1.5 text-sm text-slate-600 cursor-pointer"><input type="checkbox" checked={s.use_caption !== false} onChange={(e) => setP(p.value, { use_caption: e.target.checked })} className="h-4 w-4 rounded border-slate-300 text-violet-600" />{t("ใช้แคปชั่น", "Use caption")}</label>
               <label className="inline-flex items-center gap-1.5 text-sm text-slate-600 cursor-pointer"><input type="checkbox" checked={s.use_hashtags !== false} onChange={(e) => setP(p.value, { use_hashtags: e.target.checked })} className="h-4 w-4 rounded border-slate-300 text-violet-600" />{t("ใช้แฮชแท็ก", "Use hashtags")}</label>
