@@ -18,7 +18,7 @@ export type AppMenuPlace = "bar" | "more" | "hidden";
 export type AppMenuOverride = { section?: string; label?: string; sort?: number; place?: "more" | "hidden"; label_en?: string; section_en?: string; counter?: string };
 export type AppOverrides = Record<string, AppMenuOverride>;
 /** ค่าที่หน้าตั้งค่าส่งมาเปลี่ยน — place "bar" = ล้างออก (กลับไปอยู่บนแถบ) */
-export type AppMenuOverrideSet = { sort?: number; place?: AppMenuPlace };
+export type AppMenuOverrideSet = { sort?: number | null; place?: AppMenuPlace; section?: string | null };
 
 type MenuLike = { sort_order: number; label: string; section?: string | null; app_overrides?: unknown };
 
@@ -73,6 +73,12 @@ export function mergeAppOverride(raw: unknown, appKey: string, set: AppMenuOverr
   if ("place" in set) {
     if (set.place === "more" || set.place === "hidden") next.place = set.place;
     else delete next.place;
+  }
+  // หมวดในแอปนี้ (หน้าจัดเมนูแบบลากวาง — lib/menu-builder) · ว่าง/null = ใช้หมวดกลางของเมนู
+  if ("section" in set) {
+    const sec = typeof set.section === "string" ? set.section.trim().slice(0, 60) : "";
+    if (sec) next.section = sec;
+    else delete next.section;
   }
   if (Object.keys(next).length) all[appKey] = next;
   else delete all[appKey];

@@ -30,10 +30,10 @@ import type { AdminUser } from "@/app/api/admin/users/route";
 import type { AppSettingsMenuItem } from "./index";
 import { saveMenuAudiences, sameAudience } from "./audience-save";
 
-type Role = { key: string; label: string; active?: boolean };
+export type Role = { key: string; label: string; active?: boolean };
 type Person = { id: string; name: string; role: string };
 type PermDef = { key: string; label: string; is_dangerous?: boolean };
-type Grant =
+export type Grant =
   | { kind: "user"; userId: string; name: string; perm: string; menu: string }
   | { kind: "roles"; roles: string[]; perm: string; menu: string };
 /** แถวเมนูเต็มจาก GET /api/menu?all=1 (รวมที่ปิดอยู่ / อยู่แอปอื่น) */
@@ -702,7 +702,7 @@ function RemovePanel({ item, others, kids, isHome, homeOptions, onSetHome, onApp
 }
 
 /** ตัวตั้ง "ใครเห็น" ของเมนูหนึ่ง (กางใต้แถว) — แยกเป็น component ระดับไฟล์ กันกล่องรีเซ็ตทุกครั้งที่ร่างเปลี่ยน */
-function WhoEditor({ item, a, setAud, roles, editRoles, rolePerms, permName, nameOf, canRoles, onGrant, onClose }: {
+export function WhoEditor({ item, a, setAud, roles, editRoles, rolePerms, permName, nameOf, canRoles, onGrant, onClose }: {
   item: AppSettingsMenuItem;
   a: MenuAudience | null;
   setAud: (id: string, a: MenuAudience | null) => void;

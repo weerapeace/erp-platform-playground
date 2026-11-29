@@ -60,9 +60,13 @@ export async function PATCH(request: NextRequest) {
   if (body.kind === "reorder") {
     const app_key = (body.app_key ?? "").trim();
     if (!app_key || !Array.isArray(body.order)) return NextResponse.json({ error: "ต้องมี app_key + order[]" }, { status: 400 });
+    const { data: prevRows } = await admin.from("erp_menu_sections").select("name, sort_order").eq("app_key", app_key).order("sort_order");
     const rows = body.order.map((name, i) => ({ app_key, name, sort_order: (i + 1) * 10, updated_at: now }));
     const { error } = await admin.from("erp_menu_sections").upsert(rows, { onConflict: "app_key,name" });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // ประวัติ: ลำดับหมวดเปลี่ยน (ก่อน → หลัง) — หน้าจัดเมนูแบบลากวาง (components/menu-builder)
+    const changes = auditDiff({ order: ((prevRows ?? []) as { name: string }[]).map((r) => r.name) }, { order: body.order });
+    if (changes.length) await writeAuditFor(request, admin, { action: "menu_section.reorder", entityType: "erp_menu_sections", entityId: null, metadata: { app_key, changes } });
     return NextResponse.json({ ok: true, error: null });
   }
 

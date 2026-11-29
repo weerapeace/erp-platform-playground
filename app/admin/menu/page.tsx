@@ -22,6 +22,7 @@ import { canHardDelete } from "@/lib/app-menu-membership";
 import { Icon } from "@/components/icon";
 import { IconField } from "@/components/icon/icon-field";
 import { isLegacyIconValue } from "@/lib/icon-registry";
+import { MenuBuilder } from "@/components/menu-builder";
 
 type AppGroup = BaseAppGroup & { icon_url?: string | null; theme_color?: string | null; theme_color2?: string | null; header_image?: string | null; header_style?: string | null; default_href?: string | null };
 const ALL = "__all__";
@@ -37,7 +38,21 @@ function Ico({ icon, iconUrl, size = 18 }: { icon?: string | null; iconUrl?: str
   return <span className="shrink-0 leading-none inline-flex" style={{ fontSize: size }}><Icon value={icon || "i:file-text"} /></span>;
 }
 
+/**
+ * หน้า /admin/menu — ค่าเริ่มต้น = จัดเมนูแบบลากวาง (components/menu-builder · เจ้าของเลือก 2026-11-29)
+ * ?classic=1 = หน้าแบบเดิม (เก็บไว้ก่อน — ฟีเจอร์ที่ยังไม่ย้าย เช่น ตั้งค่า PWA/ลิงก์/สิทธิ์ของเมนู)
+ */
 export default function MenuManagerPage() {
+  const allowed = usePermission("admin.users");
+  const [view, setView] = useState<"new" | "classic" | null>(null);
+  useEffect(() => { setView(new URLSearchParams(window.location.search).get("classic") === "1" ? "classic" : "new"); }, []);
+  if (view === null) return <PlaygroundShell><LoadingState /></PlaygroundShell>;
+  if (view === "classic") return <ClassicMenuManager />;
+  if (!allowed) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
+  return <PlaygroundShell><MenuBuilder /></PlaygroundShell>;
+}
+
+function ClassicMenuManager() {
   const allowed = usePermission("admin.users");
   const canRoles = usePermission("admin.roles");
   const { user } = useAuth();
@@ -467,6 +482,7 @@ export default function MenuManagerPage() {
         <div className="flex items-center justify-between mb-1">
           <h1 className="text-2xl font-semibold text-slate-800">จัดการเมนู</h1>
           <div className="flex items-center gap-2">
+            <a href="/admin/menu" className="h-9 px-3 inline-flex items-center gap-1.5 text-sm bg-violet-600 text-white rounded-lg hover:bg-violet-700">แบบลากวาง (ใหม่)</a>
             <a href="/admin/app-manager" className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-violet-200 bg-violet-50 rounded-lg text-violet-700 hover:bg-violet-100" title="จัดการทุกแอปจากหน้าเดียว: เพิ่ม/เอาออกเมนู · ใครเห็น · ดูแบบคนนี้ · ถังขยะเมนู">จัดการแอป · ถังขยะ</a>
             <a href="/admin/icons" className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50" title="เปลี่ยนอีโมจิเป็นไอคอน / เปลี่ยนไอคอนทั้งระบบ">🔣 ไอคอนทั้งระบบ</a>
             {msg && <span className="text-xs text-emerald-600">✓ {msg}</span>}
