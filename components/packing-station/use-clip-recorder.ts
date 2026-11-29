@@ -13,7 +13,8 @@ import { getBarcodeDetector, type BarcodeDetectorLike } from "@/components/scan-
 import { CLIP_MAX_SEC } from "@/lib/packing";
 
 export type CamStatus = "off" | "starting" | "on" | "error";
-export type Overlay = { order: string; tracking: string; packer: string; station: string };
+/** label = คำนำหน้าชื่อคน (ค่าเดิม "แพ็คโดย") · title = คำนำหน้าเลขออเดอร์ (ค่าเดิม "ออเดอร์") — หน้ารับคืนใช้ "รับคืนโดย" / "คืน" */
+export type Overlay = { order: string; tracking: string; packer: string; station: string; label?: string; title?: string };
 export type RecordedClip = { blob: Blob; mime: string; duration_sec: number; snapshot: Blob | null };
 
 const FPS = 15;
@@ -25,7 +26,7 @@ const pickMime = (): string => {
 
 const thaiNow = (): string => new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok", hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; readBarcodes?: boolean; onBarcode?: (code: string) => void; onAutoStop?: () => void }) {
+export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; readBarcodes?: boolean; onBarcode?: (code: string) => void; onAutoStop?: () => void; /** อัดได้นานสุดกี่วิ (ค่าเดิม CLIP_MAX_SEC = 60 · หน้ารับคืนใช้ยาวกว่า) */ maxSec?: number }) {
   const { deviceId, enabled, readBarcodes = false } = opts;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -60,8 +61,8 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
     ctx.drawImage(v, 0, 0, w, h);
     const o = overlayRef.current;
     const fs = Math.max(16, Math.round(h / 26));
-    const lines = [thaiNow(), ...(o ? [`ออเดอร์ ${o.order}${o.tracking ? `  ·  พัสดุ ${o.tracking}` : ""}`, `แพ็คโดย ${o.packer || "-"}${o.station ? `  ·  ${o.station}` : ""}`] : [])];
-    if (recRef.current?.state === "recording") lines.push(`● REC ${Math.floor((performance.now() - startedAtRef.current) / 1000)}s / ${CLIP_MAX_SEC}s`);
+    const lines = [thaiNow(), ...(o ? [`${o.title ?? "ออเดอร์"} ${o.order}${o.tracking ? `  ·  พัสดุ ${o.tracking}` : ""}`, `${o.label ?? "แพ็คโดย"} ${o.packer || "-"}${o.station ? `  ·  ${o.station}` : ""}`] : [])];
+    if (recRef.current?.state === "recording") lines.push(`● REC ${Math.floor((performance.now() - startedAtRef.current) / 1000)}s / ${cbRef.current.maxSec ?? CLIP_MAX_SEC}s`);
     ctx.font = `600 ${fs}px system-ui, sans-serif`;
     const pad = Math.round(fs * 0.4);
     const boxW = Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2;
@@ -141,7 +142,7 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
         const type = rec.mimeType || mime.current || "video/webm";
         const blob = new Blob(chunksRef.current, { type });
         chunksRef.current = [];
-        resolve(blob.size ? { blob, mime: type.split(";")[0], duration_sec: Math.min(duration, CLIP_MAX_SEC), snapshot } : null);
+        resolve(blob.size ? { blob, mime: type.split(";")[0], duration_sec: Math.min(duration, cbRef.current.maxSec ?? CLIP_MAX_SEC), snapshot } : null);
       };
       try { rec.stop(); } catch { recRef.current = null; setRecording(false); resolve(null); }
     });
@@ -163,7 +164,7 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
       startedAtRef.current = performance.now();
       setRecording(true); setElapsed(0);
       clearAuto();
-      autoTimer.current = window.setTimeout(() => { cbRef.current.onAutoStop?.(); }, CLIP_MAX_SEC * 1000);
+      autoTimer.current = window.setTimeout(() => { cbRef.current.onAutoStop?.(); }, (cbRef.current.maxSec ?? CLIP_MAX_SEC) * 1000);
       return true;
     } catch { return false; }
   }, [status]);

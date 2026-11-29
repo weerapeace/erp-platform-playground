@@ -27,33 +27,59 @@ export type LocalClip = {
 };
 export type LocalClipInfo = Omit<LocalClip, "video" | "snapshot"> & { has_snapshot: boolean };
 
-const DB = "erp-packing";
 const STORE = "clips";
-let dbPromise: Promise<IDBDatabase> | null = null;
 
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") { reject(new Error("เบราว์เซอร์นี้เก็บคลิปในเครื่องไม่ได้")); return; }
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => {
-      const s = req.result.createObjectStore(STORE, { keyPath: "id" });
-      s.createIndex("created_at", "created_at");
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => { dbPromise = null; reject(req.error ?? new Error("เปิดที่เก็บคลิปไม่สำเร็จ")); };
-  });
-  return dbPromise;
+/**
+ * ที่เก็บคลิปในเครื่องแยกตามงาน — สถานีแพ็ค = "erp-packing" (ค่าเดิม) · หน้ารับของคืน = "erp-returns" (2026-11-29)
+ * แยกฐานข้อมูลกัน → ลบคลิปเก่าตามวันของงานหนึ่งไม่ลบคลิปของอีกงาน
+ */
+export function createClipStore(dbName: string) {
+  let dbPromise: Promise<IDBDatabase> | null = null;
+  const openDb = (): Promise<IDBDatabase> => {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") { reject(new Error("เบราว์เซอร์นี้เก็บคลิปในเครื่องไม่ได้")); return; }
+      const req = indexedDB.open(dbName, 1);
+      req.onupgradeneeded = () => {
+        const st = req.result.createObjectStore(STORE, { keyPath: "id" });
+        st.createIndex("created_at", "created_at");
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { dbPromise = null; reject(req.error ?? new Error("เปิดที่เก็บคลิปไม่สำเร็จ")); };
+    });
+    return dbPromise;
+  };
+  const tx = <T,>(mode: IDBTransactionMode, run: (st: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+    openDb().then((db) => new Promise<T>((resolve, reject) => {
+      const t = db.transaction(STORE, mode);
+      const req = run(t.objectStore(STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error("ที่เก็บคลิปมีปัญหา"));
+    }));
+  const saveClip = (c: LocalClip): Promise<IDBValidKey> => tx("readwrite", (st) => st.put(c));
+  const getClip = (id: string): Promise<LocalClip | undefined> => tx("readonly", (st) => st.get(id) as IDBRequest<LocalClip | undefined>);
+  const deleteClip = (id: string): Promise<undefined> => tx("readwrite", (st) => st.delete(id) as IDBRequest<undefined>);
+  /** รายการคลิป (ไม่โหลดตัววิดีโอ) ใหม่สุดก่อน */
+  const listClips = async (): Promise<LocalClipInfo[]> => {
+    const all = await tx("readonly", (st) => st.getAll() as IDBRequest<LocalClip[]>);
+    return all
+      .map(({ video: _v, snapshot, ...rest }) => ({ ...rest, has_snapshot: !!snapshot }))
+      .sort((x, y) => y.created_at.localeCompare(x.created_at));
+  };
+  /** ลบคลิปเก่ากว่า N วัน — คืนจำนวนที่ลบ */
+  const pruneClips = async (keepDays: number): Promise<number> => {
+    const cutoff = new Date(Date.now() - keepDays * 86400000).toISOString();
+    const old = (await listClips()).filter((c) => c.created_at < cutoff);
+    for (const c of old) await deleteClip(c.id);
+    return old.length;
+  };
+  return { saveClip, getClip, deleteClip, listClips, pruneClips };
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return openDb().then((db) => new Promise<T>((resolve, reject) => {
-    const t = db.transaction(STORE, mode);
-    const req = run(t.objectStore(STORE));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("ที่เก็บคลิปมีปัญหา"));
-  }));
-}
+export type ClipStore = Pick<ReturnType<typeof createClipStore>, "listClips" | "getClip" | "deleteClip">;
+
+const packingStore = createClipStore("erp-packing");
+export const { saveClip, getClip, deleteClip, listClips, pruneClips } = packingStore;
 
 /** ลายนิ้วมือไฟล์ SHA-256 (ไว้พิสูจน์ว่าคลิปไม่ถูกตัดต่อ) */
 export async function sha256Hex(blob: Blob): Promise<string | null> {
@@ -61,26 +87,6 @@ export async function sha256Hex(blob: Blob): Promise<string | null> {
     const buf = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
     return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
   } catch { return null; }
-}
-
-export const saveClip = (c: LocalClip): Promise<IDBValidKey> => tx("readwrite", (s) => s.put(c));
-export const getClip = (id: string): Promise<LocalClip | undefined> => tx("readonly", (s) => s.get(id) as IDBRequest<LocalClip | undefined>);
-export const deleteClip = (id: string): Promise<undefined> => tx("readwrite", (s) => s.delete(id) as IDBRequest<undefined>);
-
-/** รายการคลิป (ไม่โหลดตัววิดีโอ) ใหม่สุดก่อน */
-export async function listClips(): Promise<LocalClipInfo[]> {
-  const all = await tx("readonly", (s) => s.getAll() as IDBRequest<LocalClip[]>);
-  return all
-    .map(({ video: _v, snapshot, ...rest }) => ({ ...rest, has_snapshot: !!snapshot }))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
-}
-
-/** ลบคลิปเก่ากว่า N วัน — คืนจำนวนที่ลบ */
-export async function pruneClips(keepDays: number): Promise<number> {
-  const cutoff = new Date(Date.now() - keepDays * 86400000).toISOString();
-  const old = (await listClips()).filter((c) => c.created_at < cutoff);
-  for (const c of old) await deleteClip(c.id);
-  return old.length;
 }
 
 /** พื้นที่ที่ใช้/เหลือ (ถ้าเบราว์เซอร์บอกได้) */
@@ -97,5 +103,5 @@ export async function requestPersist(): Promise<boolean> {
 }
 
 export const clipExt = (mime: string): string => (mime.includes("mp4") ? "mp4" : "webm");
-export const clipFileName = (c: Pick<LocalClipInfo, "order_no" | "created_at" | "mime">): string =>
-  `pack_${(c.order_no ?? "order").replace(/[^A-Za-z0-9_-]/g, "")}_${c.created_at.slice(0, 19).replace(/[:T]/g, "-")}.${clipExt(c.mime)}`;
+export const clipFileName = (c: Pick<LocalClipInfo, "order_no" | "created_at" | "mime">, prefix = "pack"): string =>
+  `${prefix}_${(c.order_no ?? "order").replace(/[^A-Za-z0-9_-]/g, "")}_${c.created_at.slice(0, 19).replace(/[:T]/g, "-")}.${clipExt(c.mime)}`;

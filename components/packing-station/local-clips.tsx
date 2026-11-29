@@ -9,7 +9,9 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
-import { clipFileName, deleteClip, getClip, listClips, storageInfo, type LocalClipInfo } from "./clip-store";
+import { clipFileName, deleteClip, getClip, listClips, storageInfo, type LocalClipInfo, type ClipStore } from "./clip-store";
+
+const PACKING_STORE: ClipStore = { listClips, getClip, deleteClip };
 
 const mb = (n: number): string => `${(n / 1048576).toFixed(n > 10485760 ? 0 : 1)} MB`;
 const when = (iso: string): string => new Date(iso).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -21,7 +23,8 @@ function download(blob: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function LocalClipsPanel({ keepDays }: { keepDays: number }) {
+/** store = ที่เก็บคลิปของงานอื่น (createClipStore) · ไม่ส่ง = คลิปแพ็ค · filePrefix = คำนำหน้าชื่อไฟล์ตอนดาวน์โหลด */
+export function LocalClipsPanel({ keepDays, store = PACKING_STORE, filePrefix = "pack" }: { keepDays: number; store?: ClipStore; filePrefix?: string }) {
   const toast = useToast();
   const [clips, setClips] = useState<LocalClipInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,9 +35,9 @@ export function LocalClipsPanel({ keepDays }: { keepDays: number }) {
 
   const load = useCallback(async () => {
     setError(null);
-    try { setClips(await listClips()); setSpace(await storageInfo()); }
+    try { setClips(await store.listClips()); setSpace(await storageInfo()); }
     catch (e) { setError((e as Error).message || "เปิดที่เก็บคลิปไม่สำเร็จ"); }
-  }, []);
+  }, [store]);
   useEffect(() => { void load(); }, [load]);
 
   const shown = useMemo(() => {
@@ -43,7 +46,7 @@ export function LocalClipsPanel({ keepDays }: { keepDays: number }) {
   }, [clips, q]);
 
   const open = async (c: LocalClipInfo) => {
-    const full = await getClip(c.id).catch(() => undefined);
+    const full = await store.getClip(c.id).catch(() => undefined);
     if (!full) { toast.error("ไม่พบคลิปนี้ในเครื่องแล้ว"); return; }
     setView({ info: c, video: URL.createObjectURL(full.video), snap: full.snapshot ? URL.createObjectURL(full.snapshot) : null });
   };
@@ -52,9 +55,9 @@ export function LocalClipsPanel({ keepDays }: { keepDays: number }) {
     setView(null);
   };
   const save = async (c: LocalClipInfo) => {
-    const full = await getClip(c.id).catch(() => undefined);
+    const full = await store.getClip(c.id).catch(() => undefined);
     if (!full) { toast.error("ไม่พบคลิปนี้ในเครื่องแล้ว"); return; }
-    download(full.video, clipFileName(c));
+    download(full.video, clipFileName(c, filePrefix));
   };
 
   if (error) return <ErrorState title="เปิดคลิปในเครื่องไม่ได้" hint={error} onRetry={() => void load()} />;
@@ -102,7 +105,7 @@ export function LocalClipsPanel({ keepDays }: { keepDays: number }) {
 
       <ConfirmDialog open={!!del} onClose={() => setDel(null)} variant="danger" title="ลบคลิปนี้?" confirmText="ลบคลิป"
         message={`คลิปออเดอร์ ${del?.order_no ?? ""} จะหายจากเครื่องนี้ถาวร (บันทึกการแพ็คในระบบยังอยู่)`}
-        onConfirm={async () => { if (del) { await deleteClip(del.id).catch(() => {}); setDel(null); void load(); toast.success("ลบคลิปแล้ว"); } }} />
+        onConfirm={async () => { if (del) { await store.deleteClip(del.id).catch(() => {}); setDel(null); void load(); toast.success("ลบคลิปแล้ว"); } }} />
     </div>
   );
 }

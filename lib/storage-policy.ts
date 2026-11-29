@@ -95,6 +95,7 @@ export const STORAGE_WIRING: Record<string, StorageProvider | "rule"> = {
   customer_review_return: "r2",  // lib/website-reviews-server + website-returns-server
   work_logs: "rule",             // รูปใบจดผลงาน /master/work-logs → ตัวอัปกลาง lib/file-upload
   learning_videos: "drive",      // คลิปยาวของบทเรียน → โฟลเดอร์ Drive ต่อบท (/api/learn/[id]/drive · DriveUploadBox) · คลิปสั้นในขั้นตอน = MediaUploadField (คลังกลาง R2)
+  return_evidence: "rule",      // รูปหลักฐานรับของคืน /order-ops/returns → ตัวอัปกลาง lib/file-upload (คลิปอยู่ในเครื่องโต๊ะรับคืน)
   china_pay: "rule",            // สลิปโอน/รูปบิลจีน/บิล CTW ในแอปโอนเงินจีน /app/china-pay → ตัวอัปกลาง lib/file-upload
 };
 
@@ -109,6 +110,8 @@ export const STORAGE_CATEGORY_PERMISSIONS: Record<string, { upload: string; view
   work_logs: { upload: "products.edit", view: "products.view" },   // เหมือนบอร์ดจ่ายงาน
   // แอปโอนเงินจีน · รูปบิลถูกแนบต่อไปใบสำคัญจ่าย (purchase_delivery_bills) → ฝั่งจัดซื้อ (products.view) เปิดดูได้ด้วย
   china_pay: { upload: "app.china_pay", view: ["app.china_pay", "products.view"] },
+  // หน้ารับของคืน (งานหลังขาย /order-ops/returns) · รูปกล่องเห็นชื่อ/ที่อยู่ลูกค้า
+  return_evidence: { upload: "order_ops.edit", view: "order_ops.view" },
 };
 
 /** สิทธิ์ดูของหมวด เป็นรายการเสมอ (มีตัวใดตัวหนึ่ง = ดูได้) · หมวดไม่รู้จัก = [] */

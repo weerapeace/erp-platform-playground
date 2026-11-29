@@ -312,7 +312,7 @@ export function splitLegacyCommand(cmd: string | null | undefined): string[] {
 export type CaseKind = "repair" | "return";
 
 export type RepairStatus = "waiting_customer" | "repairing" | "remake" | "ready_to_ship" | "shipped_back" | "cancelled";
-export type ReturnStatus = "received" | "checked" | "closed" | "cancelled";
+export type ReturnStatus = "waiting" | "received" | "checked" | "closed" | "cancelled";
 export type CaseStatus = RepairStatus | ReturnStatus;
 
 type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
@@ -327,6 +327,7 @@ export const REPAIR_STATUS: Record<RepairStatus, { label: string; tone: Tone }> 
 };
 
 export const RETURN_STATUS: Record<ReturnStatus, { label: string; tone: Tone }> = {
+  waiting: { label: "รอของกลับ", tone: "warning" },   // หน้ารับคืน /order-ops/returns (2026-11-29) — ของยังไม่ถึงร้าน
   received: { label: "รอตรวจของ", tone: "warning" },
   checked: { label: "ตรวจแล้ว", tone: "accent" },
   closed: { label: "ปิดงาน", tone: "success" },
@@ -344,10 +345,11 @@ const REPAIR_FLOW: Record<RepairStatus, RepairStatus[]> = {
 };
 
 const RETURN_FLOW: Record<ReturnStatus, ReturnStatus[]> = {
-  received: ["checked", "closed", "cancelled"],
+  waiting: ["received", "checked", "closed", "cancelled"],
+  received: ["waiting", "checked", "closed", "cancelled"],
   checked: ["received", "closed", "cancelled"],
   closed: ["checked"],
-  cancelled: ["received"],
+  cancelled: ["received", "waiting"],
 };
 
 export function caseStatusList(kind: CaseKind): CaseStatus[] {
