@@ -21,7 +21,9 @@ import { MultiUserPicker } from "@/app/tasks/multi-user-picker";
 import { MenuLayoutTab } from "./menu-layout";
 import { MenuByUserTab } from "./by-user";
 import { MenusAudienceTab } from "./menus-tab";
-import { AppIconCard } from "./app-icon-card";
+import dynamic from "next/dynamic";
+// การ์ดไอคอนแอปดึงช่องเลือกไอคอน + ป๊อปอัปโหลดรูป (หนัก) → โหลดแยก ไม่ให้หน้าจัดการแอปโตทั้งก้อน
+const AppIconCard = dynamic(() => import("./app-icon-card").then((m) => m.AppIconCard), { ssr: false });
 import { saveMenuAudiences, sameAudience as same } from "./audience-save";
 import { MenuPermissionMatrix } from "@/components/menu-permissions";
 import { Icon } from "@/components/icon";

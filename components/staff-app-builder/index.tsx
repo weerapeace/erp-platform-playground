@@ -13,8 +13,7 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { IconPicker } from "@/components/icon-picker";
-import { AppIconEditButton, useAppBranding } from "@/components/app-icon-editor";
-import { brandIconUrl } from "@/lib/app-branding";
+import dynamic from "next/dynamic";
 import { InstallAppModal } from "@/components/install-app";
 import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 import { StaffAppHome, type StaffHomeItem } from "@/components/staff-app-home";
@@ -27,6 +26,8 @@ import { LockStep, ViewAsStep, type AppGroupLite } from "./lock-steps";
 import { UsageStep } from "./usage-step";
 import { AppAnnouncements } from "@/components/staff-app-home/announcements";
 import { BADGE_COUNTERS } from "@/lib/staff-app-counters";
+// รูปบนหน้าจอโฮม: ป๊อปกลาง (หนัก) โหลดแยกเฉพาะตอนเปิดส่วนนี้
+const StaffHomeIcon = dynamic(() => import("@/components/app-settings-panel/app-icon-card").then((m) => m.HomeIconRow), { ssr: false });
 
 export type StaffAppRow = {
   id: string; key: string; label: string; label_en: string | null; icon: string | null; theme_color: string | null;
@@ -238,7 +239,7 @@ function InfoStep({ appKey, draft, patch }: { appKey: string; draft: StaffAppDra
         <span className="mb-1 block text-slate-600">ไอคอน</span>
         <IconPicker value={draft.icon ?? ""} onChange={(v) => patch({ icon: v })} suggestFrom={draft.label} />
       </div>
-      <StaffHomeIcon appKey={appKey} />
+      <StaffHomeIcon appKey={appKey} note="มีผลทันที ไม่ต้องกดเผยแพร่" />
       <div className="text-sm">
         <span className="mb-1 block text-slate-600">สีหัวแอป</span>
         <div className="flex flex-wrap items-center gap-2">
@@ -483,18 +484,3 @@ function HistoryStep({ app, onLoaded }: { app: StaffAppRow; onLoaded: () => void
   );
 }
 
-/** รูปบนหน้าจอโฮมตอนติดตั้ง (erp_app_groups.icon_url) — ป๊อปกลาง AppIconEditButton · บันทึกทันที (ไม่ผ่านร่าง/เผยแพร่) */
-function StaffHomeIcon({ appKey }: { appKey: string }) {
-  const branding = useAppBranding(appKey);
-  return (
-    <div className="text-sm">
-      <span className="mb-1 block text-slate-600">รูปบนหน้าจอโฮม (ตอนติดตั้งแอป)</span>
-      <div className="flex items-center gap-2">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={brandIconUrl(appKey, 96, branding.version)} alt="" className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-cover" />
-        <AppIconEditButton appKey={appKey} branding={branding} label="เปลี่ยนรูป" />
-        <span className="text-xs text-slate-400">มีผลทันที ไม่ต้องกดเผยแพร่</span>
-      </div>
-    </div>
-  );
-}

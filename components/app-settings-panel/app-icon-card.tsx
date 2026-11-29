@@ -47,3 +47,19 @@ export function AppIconCard({ appKey, appId, appIcon, appLabel, onSaved }: {
     </div>
   );
 }
+
+/** รูปบนหน้าจอโฮมอย่างเดียว (หน้าสร้างแอปพนักงาน / หน้าจัดเมนู) — ป๊อปกลาง · บันทึกทันที */
+export function HomeIconRow({ appKey, label = "รูปบนหน้าจอโฮม (ตอนติดตั้งแอป)", note = "มีผลทันที" }: { appKey: string; label?: string; note?: string }) {
+  const branding = useAppBranding(appKey);
+  return (
+    <div className="text-sm">
+      <span className="mb-1 block text-xs font-medium text-slate-500">{label}</span>
+      <div className="flex items-center gap-2">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={brandIconUrl(appKey, 96, branding.version)} alt="" className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-cover" />
+        <AppIconEditButton appKey={appKey} branding={branding} label="เปลี่ยนรูป" />
+        <span className="text-[11px] text-slate-400">{note}</span>
+      </div>
+    </div>
+  );
+}
