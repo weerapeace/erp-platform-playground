@@ -25,6 +25,7 @@ import { taskCardSkeleton } from "@/components/canvas-cards/skeletons";
 import { ToolMenu } from "@/components/canvas-cards/drawers";
 import { useCardKit } from "@/components/canvas-cards/use-card-kit";
 import { Icon } from "@/components/icon";
+import { OpenOnPhoneButton } from "../../shoot/open-on-phone";
 
 // โหลดของกลาง Excalidraw แบบ dynamic -- ไม่ดึงเข้า server bundle (กัน Worker เกินขนาด)
 const CanvasSketch = dynamic(() => import("@/components/canvas-sketch").then((m) => m.CanvasSketch), {
@@ -124,6 +125,8 @@ export default function CampaignCanvasPage() {
         { icon: <Icon value="i:books" />, label: t("ความรู้", "Knowledge"), hint: t("คลังความรู้ของทีม", "Team knowledge base"), onClick: () => setKnowledgeOpen(true) },
         { icon: <Icon value="i:clipboard-list" />, label: t("รายละเอียดแคมเปญ", "Campaign details"), hint: t("แก้ข้อมูล/งานในแคมเปญ", "Edit campaign info"), onClick: () => setDrawerOpen(true) },
       ]} />
+      {/* 📱 อ้างอิงถ่ายงาน — คลิป/รูปบนกระดานเป็นอัลบัมตามกรอบบนมือถือ (app/tasks/shoot) */}
+      <OpenOnPhoneButton campaignId={id} campaignName={name} />
       <button onClick={refreshBoard} disabled={refreshing} title={t("โหลดกระดานล่าสุด (ดึงงานคนอื่นมาด้วย)", "Reload latest board")} className="h-9 w-9 inline-flex items-center justify-center text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50"><Icon value={refreshing ? "i:hourglass" : "i:refresh"} /></button>
     </>
   );

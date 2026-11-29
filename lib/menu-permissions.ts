@@ -16,6 +16,7 @@ type CatalogPerm = { key: string; category?: string | null; sort_order?: number 
 export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/tasks", prefixes: ["tasks.", "task_subtask.", "task_template."], keys: ["ai.caption", "product_media.sync", "sku_description.sync"] },
   { href: "/tasks/campaigns", sameAs: "/tasks" },
+  { href: "/tasks/shoot", sameAs: "/tasks" },   // อ้างอิงถ่ายงาน (คลิป/รูปบนกระดานแคมเปญเป็นอัลบัม · ติ๊กถ่ายแล้ว = tasks.view · ซ่อนอัลบัม = tasks.edit)
   { href: "/tasks/content-calendar", sameAs: "/tasks" },
   { href: "/tasks/plan", sameAs: "/tasks" },   // แผนงานทีม — ใช้สิทธิ์ tasks.view/create/edit/delete
   { href: "/marketing/content-plan", sameAs: "/tasks" },
