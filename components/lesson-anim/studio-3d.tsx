@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef } from "react";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
-import { BACKDROPS, CONTROLS, MODIFIERS, SKIN, kelvinRgb, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
+import { BACKDROPS, CONTROLS, SKIN, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -58,12 +58,44 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   const camera = new T.PerspectiveCamera(30, 4 / 3, 0.05, 60);
   const PI = Math.PI;
 
-  // ── ฉาก: พื้น + ผนังฉากหลัง (สีตามฉากที่เลือก)
-  const sweepMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
+  // ── ฉาก: พื้น + ผนังฉากหลัง · ฉากกระดาษ/ผ้า = โค้งต่อพื้นไร้รอยต่อ (cyc) · ผนังลาย (อิฐ/ไม้/ปูน) = ผนังตั้งฉาก + พื้นปูน
+  const sweepMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0, side: T.DoubleSide });   // สองหน้า: ด้านในของโค้งต้องรับแสง
+  const wallMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0 });
   const floor = new T.Mesh(new T.PlaneGeometry(14, 14), sweepMat);
   floor.rotation.x = -PI / 2; floor.receiveShadow = true; scene.add(floor);
-  const wall = new T.Mesh(new T.PlaneGeometry(14, 7), sweepMat);
+  const CYC_R = 0.6;
+  const cove = new T.Mesh(new T.CylinderGeometry(CYC_R, CYC_R, 14, 24, 1, true, PI, PI / 2), sweepMat);   // โค้งพื้น→ผนัง
+  cove.rotation.z = PI / 2; cove.receiveShadow = true; scene.add(cove);
+  const wall = new T.Mesh(new T.PlaneGeometry(14, 7), wallMat);
   wall.position.y = 3.5; wall.receiveShadow = true; scene.add(wall);
+  let wallCyc = false;
+  const texCache = new Map<string, any>();
+  /** ลายผนัง วาดด้วย canvas ครั้งเดียว (สีจริงของลาย · ใช้ซ้ำทุกครั้ง) */
+  function wallTexture(kind: "grad" | "brick" | "wood" | "concrete") {
+    const hit = texCache.get(kind); if (hit) return hit;
+    const c = document.createElement("canvas"); c.width = 512; c.height = 256; const g = c.getContext("2d")!;
+    let rnd = 7; const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+    if (kind === "brick") {
+      g.fillStyle = "#d8cbbb"; g.fillRect(0, 0, 512, 256);
+      const bw = 64, bh = 24;
+      for (let y = 0; y < 256; y += bh) for (let x = -(y / bh % 2) * bw / 2; x < 512; x += bw) {
+        const v = 0.82 + rand() * 0.3; g.fillStyle = `rgb(${Math.round(158 * v)},${Math.round(78 * v)},${Math.round(56 * v)})`; g.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+      }
+    } else if (kind === "wood") {
+      for (let x = 0; x < 512; x += 64) { const v = 0.85 + rand() * 0.25; g.fillStyle = `rgb(${Math.round(146 * v)},${Math.round(98 * v)},${Math.round(60 * v)})`; g.fillRect(x, 0, 64, 256);
+        g.strokeStyle = "rgba(60,35,18,0.35)"; for (let i = 0; i < 6; i++) { g.beginPath(); const xx = x + 6 + rand() * 52; g.moveTo(xx, 0); g.bezierCurveTo(xx + 8, 80, xx - 8, 170, xx + 4, 256); g.stroke(); }
+        g.fillStyle = "rgba(40,24,12,0.6)"; g.fillRect(x, 0, 2, 256); }
+    } else if (kind === "concrete") {
+      g.fillStyle = "#98948e"; g.fillRect(0, 0, 512, 256);
+      for (let i = 0; i < 2600; i++) { const v = rand(); g.fillStyle = v > 0.5 ? `rgba(255,255,255,${(v - 0.5) * 0.18})` : `rgba(0,0,0,${v * 0.16})`; const r0 = 2 + rand() * 9; g.fillRect(rand() * 512, rand() * 256, r0, r0); }
+      g.strokeStyle = "rgba(0,0,0,0.12)"; for (const x of [170, 340]) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 256); g.stroke(); }
+    } else {
+      const gr = g.createRadialGradient(256, 150, 20, 256, 150, 330); gr.addColorStop(0, "#b4b4b4"); gr.addColorStop(1, "#3a3a3a"); g.fillStyle = gr; g.fillRect(0, 0, 512, 256);
+    }
+    const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 4;
+    if (kind !== "grad") { t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(kind === "concrete" ? 3 : 8, kind === "concrete" ? 1.5 : 8); }   // ผนัง 14×7 ม. · อิฐก้อนละ ~22×8 ซม.
+    texCache.set(kind, t); return t;
+  }
 
   // ── ภาพสะท้อนรอบตัวแบบ (สำหรับแววตา + ผิวเงา) — กล้อง 6 ทิศมองเห็นตัวปรับแสง (เลเยอร์ 1) ที่กล้องหลักมองไม่เห็น
   const cubeRT = new T.WebGLCubeRenderTarget(mobile ? 64 : 128, { generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter });
@@ -265,8 +297,8 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   const panelMatCache: any[] = [];
 
   function panelGeometry(l: StudioLight) {
-    const key = l.type === "window" && l.mod !== "diff" ? "window" : l.mod;
-    const M = MODIFIERS[key]; const sz = M.size;
+    const key = l.type === "window" && l.mod !== "diff" ? "window" : fitMod(l.type, l.mod);
+    const M = modSpec(l); const sz = M.size;
     if (M.shape === "rect") return new T.PlaneGeometry(sz * 0.75, sz * 1.1);
     if (M.shape === "strip") return new T.PlaneGeometry(sz * 0.45, sz * 2);
     if (M.shape === "round") return new T.CircleGeometry(sz / 2, key === "octa" ? 8 : 20);
@@ -305,8 +337,22 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const aim = fr.aim;
     const wb = r.wbRgb, ex = r.exposure;
     // ฉาก
-    sweepMat.color.copy(rgbColor(BACKDROPS[s.backdrop].rgb));
+    const BD = BACKDROPS[s.backdrop];
+    if (BD.cyc && !BD.pattern) {
+      sweepMat.color.copy(rgbColor(BD.rgb)); wallMat.color.copy(sweepMat.color); wallMat.map = null;
+    } else if (BD.cyc) {                                   // ไล่เทา: ผนังมีลาย พื้นสีกลาง
+      sweepMat.color.copy(rgbColor([70, 70, 70])); wallMat.color.setRGB(1, 1, 1); wallMat.map = wallTexture(BD.pattern!);
+    } else {                                               // ผนังลาย + พื้นปูน
+      sweepMat.color.copy(rgbColor([118, 115, 110])); wallMat.color.setRGB(1, 1, 1); wallMat.map = wallTexture(BD.pattern!);
+    }
+    wallMat.needsUpdate = true;
+    cove.visible = BD.cyc;
+    cove.position.set(0, CYC_R, -s.bgDist + CYC_R);
     wall.position.z = -s.bgDist;
+    if (wallCyc !== BD.cyc) {                              // ฉากโค้ง: ผนังเริ่มเหนือโค้ง
+      wallCyc = BD.cyc; wall.geometry.dispose(); wall.geometry = new T.PlaneGeometry(14, BD.cyc ? 7 - CYC_R : 7);
+      wall.position.y = BD.cyc ? CYC_R + (7 - CYC_R) / 2 : 3.5;
+    }
     // ตัวแบบ
     const person = s.subject !== "bag";
     if (person) loadWoman();
@@ -344,10 +390,10 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     }
     for (const l of lights) {
       const lr = res.get(l.id); if (!lr) continue;
-      const key = l.type === "window" && l.mod !== "diff" ? "window" : l.mod;
-      const M = MODIFIERS[key];
+      const key = l.type === "window" && l.mod !== "diff" ? "window" : fitMod(l.type, l.mod);
+      const M = modSpec(l);
       let rg = rigs.get(l.id);
-      const shapeKey = `${key}`;
+      const shapeKey = `${l.type}:${key}`;
       if (!rg) {
         const spot = new T.SpotLight(0xffffff, 1, 0, PI / 4, 0.5, 2);
         spot.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024);
@@ -365,13 +411,16 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       const d = Math.max(0.3, l.d);
       const pos = posAround(aim, l.a, l.h, d);
       const tint = lightTint(lr.rgb, wb);
-      const eU = lr.blocked ? lr.e / 0.06 : lr.e;          // flag บังด้วยรูปทรงจริงในภาพ 3D (ไม่หักซ้ำ)
+      // flag บังด้วยรูปทรงจริงในภาพ 3D (ไม่หักซ้ำ) · เอียงหัวไฟ: ลำแสงของสปอตไลต์จางที่ขอบเอง (ไม่หัก beam ซ้ำ)
+      const eU = (lr.blocked ? lr.e / 0.06 : lr.e) / Math.max(0.05, lr.beam ?? 1);
       const I = eU * ex * d * d * PI;                       // ความแรงที่ทำให้ ณ ตัวแบบ = ค่าเดียวกับจอ 2D
       const softSplit = lr.soft > 0.22 ? Math.min(0.6, lr.soft * 0.7) : 0;
       rg.spot.color.setRGB(tint[0], tint[1], tint[2]);
       rg.spot.intensity = I * (1 - softSplit);
       rg.spot.position.set(...pos);
-      rg.spot.target.position.set(aim[0], aim[1], aim[2]);
+      // เอียงหัวไฟ: เลื่อนจุดเล็งขึ้น/ลงจากตัวแบบ
+      const tiltOff = Math.hypot(aim[0] - pos[0], aim[1] - pos[1], aim[2] - pos[2]) * Math.tan(rad(l.tilt ?? 0));
+      rg.spot.target.position.set(aim[0], aim[1] + tiltOff, aim[2]);
       rg.spot.angle = Math.min(rad(80), rad(M.spread));
       rg.spot.penumbra = key === "snoot" ? 0.25 : key === "grid" || key === "barn" ? 0.45 : 0.8;
       const shadowOn = rank.indexOf(l.id) < MAX_SHADOWS;
@@ -388,10 +437,10 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
         const sg = i ? 1 : -1;
         p.position.set(pos[0] + axis.x * half * sg, pos[1] + axis.y * half * sg, pos[2] + axis.z * half * sg);
         p.color.setRGB(tint[0], tint[1], tint[2]);
-        p.intensity = (I * softSplit) / 2;
+        p.intensity = ((I * softSplit) / 2) * (lr.beam ?? 1);   // จุดข้าง (ไม่มีทิศ) ใช้แสงที่ถึงตัวแบบจริง
       });
       // ตัวปรับแสง (เห็นในแววตา/ผิวเงา): หันหน้าเข้าหาตัวแบบ · สว่างตามความแรง
-      rg.panel.position.set(...pos); rg.panel.lookAt(aim[0], aim[1], aim[2]);
+      rg.panel.position.set(...pos); rg.panel.lookAt(aim[0], aim[1] + tiltOff, aim[2]);
       const glow = Math.min(1, 0.35 + eU * ex * 0.9) * (lr.blocked ? 0.5 : 1);
       const mx = Math.max(...tint);
       rg.panel.material.color.setRGB((tint[0] / mx) * glow, (tint[1] / mx) * glow, (tint[2] / mx) * glow);
@@ -442,6 +491,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     for (const rg of rigs.values()) { rg.spot.shadow.map?.dispose?.(); rg.panel.geometry.dispose(); }
     panelMatCache.forEach((m) => m.dispose());
     disposeTree(scene);
+    texCache.forEach((t) => t.dispose());
     cubeRT.dispose();
     renderer.dispose();
     renderer.forceContextLoss?.();

@@ -13,10 +13,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerE
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { Studio3D, webglAvailable } from "./studio-3d";
+import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
-  BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, LIGHT_TYPES, MAX_ITEMS, MODIFIERS, RECIPES, SKIN, SUBJECTS,
-  applyRecipe, cleanSetup, computeStudio, defaultSetup, explain, gearList, kelvinRgb, newControl, newLight, planXZ, ratioText, shadeAt,
-  type Backdrop, type BagMaterial, type BagShape, type ControlKind, type LightType, type ModifierKey, type StudioControl, type StudioItem,
+  BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, LIGHT_TYPES, MAX_ITEMS, RECIPES, SKIN, SUBJECTS,
+  applyRecipe, cleanSetup, computeStudio, defaultSetup, explain, fitMod, gearList, kelvinRgb, modSpec, newControl, newLight, planXZ, ratioText, shadeAt,
+  type BagMaterial, type BagShape, type ControlKind, type LightType, type ModifierKey, type StudioControl, type StudioItem,
   type StudioLight, type StudioRecipe, type StudioResult, type StudioSetup, type SubjectKind, type V3,
 } from "@/lib/studio-light";
 
@@ -82,7 +83,7 @@ const sel = "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[1
 
 // ───────── ผังบน ─────────
 const PX = 42, CX = 150, CY = 128, CAM_D = 2.5;
-function itemLabel(it: StudioItem) { return isLight(it) ? `${LIGHT_TYPES[it.type].label} · ${MODIFIERS[it.mod].label}` : CONTROLS[it.kind].label; }
+function itemLabel(it: StudioItem) { return isLight(it) ? `${LIGHT_TYPES[it.type].label} · ${modSpec(it).label}` : CONTROLS[it.kind].label; }
 
 function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r: StudioResult; selId: string | null; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -104,9 +105,9 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
   return (
     <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
       role="img" aria-label="ผังสตูดิโอมองจากด้านบน ลากไฟ ตัวคุมแสง และกล้องได้">
-      <defs><pattern id="sl-grid" width={PX / 2} height={PX / 2} patternUnits="userSpaceOnUse"><path d={`M${PX / 2} 0H0V${PX / 2}`} fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern></defs>
+      <defs><pattern id="sl-grid" width={PX / 2} height={PX / 2} patternUnits="userSpaceOnUse"><path d={`M${PX / 2} 0H0V${PX / 2}`} fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern><BackdropDefs prefix="plbd" /></defs>
       <rect width="300" height="260" fill="url(#sl-grid)" />
-      <line x1="16" y1={bgY} x2="284" y2={bgY} stroke={css(BACKDROPS[s.backdrop].rgb.map((v) => Math.min(200, v)))} strokeWidth="4" />
+      <rect x="16" y={bgY - 3} width="268" height="6" fill={backdropFill(s.backdrop, "plbd", css(BACKDROPS[s.backdrop].rgb.map((v) => Math.min(200, v))))} stroke="#94A3B8" strokeWidth="0.5" />
       <text x="18" y={bgY - 5} fontSize="10" fill="#94A3B8">{BACKDROPS[s.backdrop].label} · ห่าง {s.bgDist.toFixed(1)} ม.</text>
       {/* มุมรับภาพกล้อง */}
       <g transform={`translate(${camX},${camY}) rotate(${-s.camA})`}>
@@ -115,7 +116,7 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
       {/* ลำแสง */}
       {s.items.filter(isLight).map((l) => {
         const [x, y] = xy(l.a, l.d); const res = r.lights.find((q) => q.id === l.id);
-        const sp = Math.min(70, MODIFIERS[l.mod].spread) * (Math.PI / 180); const ang = Math.atan2(CY - y, CX - x); const len = Math.hypot(CX - x, CY - y) + 40;
+        const sp = Math.min(70, modSpec(l).spread) * (Math.PI / 180); const ang = Math.atan2(CY - y, CX - x); const len = Math.hypot(CX - x, CY - y) + 40;
         const p1 = [x + Math.cos(ang - sp) * len, y + Math.sin(ang - sp) * len], p2 = [x + Math.cos(ang + sp) * len, y + Math.sin(ang + sp) * len];
         return <polygon key={`b${l.id}`} points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={css(kelvinRgb(l.k))} opacity={res?.blocked ? 0.06 : 0.1 + (l.power / 100) * 0.12} />;
       })}
@@ -133,14 +134,12 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
       {s.items.map((it) => {
         const [x, y] = xy(it.a, it.d); const rot = (Math.atan2(CY - y, CX - x) * 180) / Math.PI; const on = it.id === selId;
         if (isLight(it)) {
-          const w = 5 + MODIFIERS[it.mod].size * 9;
           return (
             <g key={it.id} onPointerDown={start(it.id)} className="cursor-grab">
               <g transform={`translate(${x},${y}) rotate(${rot})`}>
-                <rect x="-5" y={-w} width="10" height={w * 2} rx="2" fill={css(kelvinRgb(it.k))} stroke={on ? "#4F46E5" : "#854F0B"} strokeWidth={on ? 2.2 : 1} />
-                {it.mod === "grid" && <path d={`M5 ${-w} V${w}`} stroke="#334155" strokeWidth="2" strokeDasharray="2 2" />}
+                <LightGlyph type={it.type} mod={it.mod} color={css(kelvinRgb(it.k))} sel={on} view="top" s={30} />
               </g>
-              <text x={x} y={y - w - 4} fontSize="9" fill={on ? "#4F46E5" : "#64748B"} textAnchor="middle">{it.power}%</text>
+              <text x={x} y={y - 22} fontSize="9" fill={on ? "#4F46E5" : "#64748B"} textAnchor="middle">{it.power}%</text>
               <circle cx={x} cy={y} r="18" fill="transparent" />
             </g>
           );
@@ -159,40 +158,91 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
   );
 }
 
-// ───────── มองด้านข้าง (ข้อ 1) ─────────
-function SideView({ s, selId, onHeight }: { s: StudioSetup; selId: string | null; onHeight: (id: string, h: number, d: number) => void }) {
+// ───────── มองด้านข้าง (ข้อ 1 · แบบใหม่ 2026-11-29) ─────────
+// ฉากหลังอยู่ซ้าย · กล้องอยู่ขวา (หน้าตัวแบบ) · ไฟด้านหน้าตัวแบบอยู่ฝั่งกล้อง ไฟหลังตัวแบบอยู่ฝั่งฉาก
+// ลากตัวไฟขึ้น/ลง = มุมสูง · ลากปุ่มกลมหน้าไฟ = เอียงหัวไฟ (feathering)
+function SideView({ s, selId, onHeight, onTilt }: { s: StudioSetup; selId: string | null; onHeight: (id: string, h: number) => void; onTilt: (id: string, t: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
-  const drag = useRef<string | null>(null);
-  const SX = 205, SY = 92, P = 42;
+  const drag = useRef<{ id: string; mode: "h" | "t" } | null>(null);
+  const SX = 150, SY = 76, FL = 150, P = 40;
   const person = SUBJECTS[s.subject].person;
-  const pos = (h: number, d: number) => [SX - d * Math.cos((h * Math.PI) / 180) * P, SY - d * Math.sin((h * Math.PI) / 180) * P] as const;
-  const move = (e: RPointerEvent<SVGSVGElement>) => {
-    if (!drag.current) return;
-    const b = ref.current!.getBoundingClientRect(); const x = ((e.clientX - b.left) * 300) / b.width - SX, y = ((e.clientY - b.top) * 170) / b.height - SY;
-    const h = Math.round(clamp((Math.atan2(-y, -x) * 180) / Math.PI, -40, 85)); const d = Math.round(clamp(Math.hypot(x, y) / P, 0.4, 2.8) * 10) / 10;
-    onHeight(drag.current, h, d);
-  };
+  const aimY = person ? SY : FL - 0.5 * P;
+  const BD = BACKDROPS[s.backdrop];
   const lights = s.items.filter(isLight);
+  const place = (l: { a: number; d: number; h: number }) => {
+    const z = l.d * Math.cos((l.h * Math.PI) / 180) * Math.cos((l.a * Math.PI) / 180);
+    return [SX + z * P, aimY - l.d * Math.sin((l.h * Math.PI) / 180) * P] as const;
+  };
+  const aimRot = (x: number, y: number, tilt: number) => {
+    const base = (Math.atan2(aimY - y, SX - x) * 180) / Math.PI;
+    return base + (Math.cos((base * Math.PI) / 180) >= 0 ? -tilt : tilt);
+  };
+  const local = (e: RPointerEvent) => { const b = ref.current!.getBoundingClientRect(); return [((e.clientX - b.left) * 300) / b.width, ((e.clientY - b.top) * 170) / b.height] as const; };
+  const move = (e: RPointerEvent<SVGSVGElement>) => {
+    const dg = drag.current; if (!dg) return;
+    const l = lights.find((q) => q.id === dg.id); if (!l) return;
+    const [px, py] = local(e);
+    if (dg.mode === "h") {
+      const up = (aimY - py) / P;
+      onHeight(l.id, Math.round(clamp((Math.asin(clamp(up / Math.max(0.3, l.d), -1, 1)) * 180) / Math.PI, -40, 85)));
+    } else {
+      const [x, y] = place(l);
+      const base = (Math.atan2(aimY - y, SX - x) * 180) / Math.PI, now = (Math.atan2(py - y, px - x) * 180) / Math.PI;
+      let diff = ((now - base + 540) % 360) - 180;
+      if (Math.cos((base * Math.PI) / 180) >= 0) diff = -diff;
+      onTilt(l.id, Math.round(clamp(diff, -30, 30)));
+    }
+  };
+  const bx = Math.max(10, SX - Math.min(s.bgDist, 3.4) * P), R = 14;
+  const [camX, camY] = [Math.min(286, SX + 2.5 * Math.cos((s.camA * Math.PI) / 180) * P), clamp(SY + 8 - Math.sin((s.camH * Math.PI) / 180) * 40, 20, FL - 10)];
+  const fill = backdropFill(s.backdrop, "sdbd", css(BD.rgb));
   return (
     <svg ref={ref} viewBox="0 0 300 170" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
-      role="img" aria-label="มองจากด้านข้าง ลากไฟขึ้นลงเพื่อเปลี่ยนความสูง">
-      <line x1="0" y1="150" x2="300" y2="150" stroke="#CBD5E1" strokeWidth="2" />
-      <text x="6" y="164" fontSize="9" fill="#94A3B8">พื้น · ลากไฟขึ้น/ลง = มุมสูง</text>
+      role="img" aria-label="มองจากด้านข้าง ฉากหลังซ้าย กล้องขวา ลากไฟขึ้นลงเพื่อเปลี่ยนความสูง ลากปุ่มหน้าไฟเพื่อเอียงหัวไฟ">
+      <defs><BackdropDefs prefix="sdbd" /></defs>
+      {/* ฉากหลัง: ฉากกระดาษ = โค้งต่อพื้น · ผนังลาย = ตั้งฉาก */}
+      {BD.cyc
+        ? <path d={`M0 6 H${bx} V${FL - R} Q${bx} ${FL} ${bx + R} ${FL} H${bx + R + 46} V${FL + 4} H0 Z`} fill={fill} stroke="#94A3B8" strokeWidth="0.6" />
+        : <rect x="0" y="6" width={bx} height={FL - 6} fill={fill} stroke="#94A3B8" strokeWidth="0.6" />}
+      <text x="6" y="18" fontSize="9" fill={BD.rgb[0] + BD.rgb[1] > 300 ? "#475569" : "#F8FAFC"}>{BD.label}</text>
+      <line x1="0" y1={FL} x2="300" y2={FL} stroke="#CBD5E1" strokeWidth="2" />
+      <text x={bx + 4} y="164" fontSize="9" fill="#94A3B8">ห่างฉาก {s.bgDist.toFixed(1)} ม.</text>
+      {/* ตัวแบบ (หันหน้าไปทางกล้อง = ขวา) */}
       {person ? (
-        <g fill="#CBD5E1" stroke="#64748B"><circle cx={SX} cy={SY} r="10" /><path d={`M${SX - 9} ${SY + 12} q9 -4 18 0 l2 46 h-22z`} /><path d={`M${SX + 9} ${SY - 2} l5 3 -5 2`} fill="#94A3B8" /></g>
+        <g fill="#CBD5E1" stroke="#64748B"><circle cx={SX} cy={SY} r="10" /><path d={`M${SX - 9} ${SY + 12} q9 -4 18 0 l2 ${FL - SY - 12} h-22z`} /><path d={`M${SX + 9} ${SY - 2} l5 3 -5 2`} fill="#94A3B8" /></g>
       ) : (
-        <g><rect x={SX - 26} y={SY + 14} width="52" height="5" fill="#94A3B8" /><path d={`M${SX - 4} ${SY + 14} V150 M${SX + 20} ${SY + 14} V150`} stroke="#94A3B8" strokeWidth="2" /><rect x={SX - 8} y={SY - 8} width="16" height="22" rx="2" fill={s.bag.color} /></g>
+        <g><rect x={SX - 26} y={FL - 0.38 * P} width="52" height="4" fill="#94A3B8" /><path d={`M${SX - 20} ${FL - 0.38 * P} V${FL} M${SX + 20} ${FL - 0.38 * P} V${FL}`} stroke="#94A3B8" strokeWidth="2" /><rect x={SX - 10} y={FL - 0.38 * P - 24} width="20" height="24" rx="2" fill={s.bag.color} /></g>
       )}
-      <g transform={`translate(${SX + 70},${SY + 4 - Math.sin((s.camH * Math.PI) / 180) * 30})`}><rect x="-10" y="-6" width="20" height="12" rx="2" fill="#475569" /><path d="M-10 0 h-8" stroke="#475569" strokeWidth="5" /></g>
+      {/* ตัวคุมแสง (รีเฟล็ก/V-flat/flag) — ดูตำแหน่งหน้า-หลัง */}
+      {s.items.filter((i): i is StudioControl => !isLight(i)).map((c) => {
+        const x = SX + c.d * Math.cos((c.a * Math.PI) / 180) * P;
+        return <rect key={c.id} x={x - 1.5} y={FL - (c.kind === "flag" ? 1.3 : 1) * P} width="3" height={(c.kind === "flag" ? 0.9 : 1) * P} fill={c.kind === "vflat" || c.kind === "flag" ? "#1F2937" : c.kind === "refl-gold" ? "#E7B65A" : "#F8FAFC"} stroke="#94A3B8" strokeWidth="0.5" opacity="0.8" />;
+      })}
+      {/* กล้อง (หน้าตัวแบบ ฝั่งขวา) */}
+      <g transform={`translate(${camX},${camY})`}><rect x="-4" y="-7" width="20" height="14" rx="2" fill="#475569" /><path d="M-4 0 h-9" stroke="#475569" strokeWidth="6" /><path d={`M6 7 L-2 ${FL - camY} M6 7 L14 ${FL - camY}`} stroke="#94A3B8" /></g>
+      <text x={camX - 30} y={camY - 11} fontSize="9" fill="#94A3B8">กล้อง</text>
       {lights.map((l) => {
-        const [x, y] = pos(l.h, l.d); const on = l.id === selId;
+        const [x, y] = place(l); const on = l.id === selId;
+        const rot = aimRot(x, y, l.tilt ?? 0); const rr = (rot * Math.PI) / 180;
+        const sp = (Math.min(60, modSpec(l).spread) * Math.PI) / 180; const len = Math.hypot(SX - x, aimY - y) + 30;
+        const p1 = [x + Math.cos(rr - sp) * len, y + Math.sin(rr - sp) * len], p2 = [x + Math.cos(rr + sp) * len, y + Math.sin(rr + sp) * len];
+        const hx = x + Math.cos(rr) * 34, hy = y + Math.sin(rr) * 34;
+        const startDrag = (mode: "h" | "t") => (e: RPointerEvent) => { e.stopPropagation(); drag.current = { id: l.id, mode }; ref.current?.setPointerCapture(e.pointerId); };
         return (
-          <g key={l.id} opacity={on ? 1 : 0.4} onPointerDown={(e) => { e.stopPropagation(); drag.current = l.id; ref.current?.setPointerCapture(e.pointerId); }} className="cursor-grab">
-            <line x1={x} y1={y} x2={SX} y2={SY} stroke={css(kelvinRgb(l.k))} strokeWidth={on ? 8 : 4} opacity="0.35" />
-            <line x1={x} y1={y} x2={x} y2="150" stroke="#94A3B8" strokeDasharray="2 3" />
-            <g transform={`translate(${x},${y}) rotate(${-l.h})`}><rect x="-4" y={-6 - MODIFIERS[l.mod].size * 6} width="8" height={12 + MODIFIERS[l.mod].size * 12} rx="2" fill={css(kelvinRgb(l.k))} stroke={on ? "#4F46E5" : "#854F0B"} strokeWidth={on ? 2 : 1} /></g>
-            {on && <text x={x} y={y - 14 - MODIFIERS[l.mod].size * 6} fontSize="10" fontWeight="600" fill="#4F46E5" textAnchor="middle">{l.h > 0 ? `สูง ${l.h}°` : l.h < 0 ? `ต่ำ ${-l.h}°` : "ระดับเดียวกัน"}</text>}
-            <circle cx={x} cy={y} r="16" fill="transparent" />
+          <g key={l.id} opacity={on ? 1 : 0.45}>
+            <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={css(kelvinRgb(l.k))} opacity={on ? 0.22 : 0.12} />
+            <line x1={x} y1={y} x2={x} y2={FL} stroke="#94A3B8" strokeDasharray="2 3" />
+            <g onPointerDown={startDrag("h")} className="cursor-ns-resize">
+              <g transform={`translate(${x},${y}) rotate(${rot})`}><LightGlyph type={l.type} mod={l.mod} color={css(kelvinRgb(l.k))} sel={on} view="side" s={24} /></g>
+              <circle cx={x} cy={y} r="16" fill="transparent" />
+            </g>
+            {on && l.type !== "window" && (
+              <g onPointerDown={startDrag("t")} className="cursor-grab">
+                <line x1={x} y1={y} x2={hx} y2={hy} stroke="#4F46E5" strokeWidth="1" strokeDasharray="2 2" />
+                <circle cx={hx} cy={hy} r="5" fill="#fff" stroke="#4F46E5" strokeWidth="1.5" /><circle cx={hx} cy={hy} r="13" fill="transparent" />
+              </g>
+            )}
+            {on && <text x={x} y={y - 22} fontSize="10" fontWeight="600" fill="#4F46E5" textAnchor="middle">{l.h > 0 ? `สูง ${l.h}°` : l.h < 0 ? `ต่ำ ${-l.h}°` : "ระดับเดียวกัน"}{l.tilt ? ` · ${l.tilt > 0 ? "เงย" : "ก้ม"} ${Math.abs(l.tilt)}°` : ""}</text>}
           </g>
         );
       })}
@@ -366,6 +416,7 @@ function CameraView({ s, r }: { s: StudioSetup; r: StudioResult }) {
         <filter id={g("fs")} x="-50%" y="-200%" width="200%" height="500%"><feGaussianBlur stdDeviation={1.5 + soft * 10} /></filter>
       </defs>
       <rect width="400" height="300" fill={`url(#${g("bg")})`} />
+      {BACKDROPS[s.backdrop].pattern && <><defs><BackdropDefs prefix={g("bd")} /></defs><rect width="400" height="300" fill={backdropFill(s.backdrop, g("bd"), "none")} opacity="0.75" style={{ mixBlendMode: "overlay" }} /></>}
       {floorY && <rect x="0" y={floorY - 14} width="400" height={300 - floorY + 14} fill="#000" opacity="0.12" />}
       {/* เงาบนฉากหลัง: ชิดฉาก = เงาเข้มชัด · ห่างฉาก = จาง/หลุดเฟรม */}
       {wallShadow > 0.02 && <ellipse cx={200 + sdx} cy={person ? 150 + sdy : 160 + sdy} rx={subjW * 0.9} ry={person ? 110 * zoom : 60 * zoom} fill="#000" opacity={wallShadow} filter={`url(#${g("ws")})`} />}
@@ -531,7 +582,8 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
       ) : (
         <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">สีผิว</span>{(["light", "tan", "deep"] as const).map((k) => <button key={k} type="button" onClick={() => set("skin", k)} aria-label={`สีผิว ${k}`} className={`h-6 w-6 rounded-full border-2 ${s.skin === k ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: css(SKIN[k]) }} />)}</div>
       )}
-      <Chips value={s.backdrop} options={Object.entries(BACKDROPS).map(([k, v]) => [k as Backdrop, v.label])} onPick={(v) => set("backdrop", v)} />
+      <p className="text-[11px] font-medium text-slate-500">ฉากหลัง</p>
+      <BackdropPicker value={s.backdrop} onPick={(v) => set("backdrop", v)} />
       <Slider label="ห่างฉาก" k="bgDist" value={s.bgDist} min={0.3} max={2.6} step={0.1} fmt={(v) => `${v.toFixed(1)} ม.`} onChange={(v, k) => set("bgDist", v, k)} />
       <Slider label="ไฟห้อง" k="amb" value={Math.round(s.ambient * 100)} min={0} max={100} step={5} fmt={(v) => (v === 0 ? "ปิด" : `${v}%`)} onChange={(v, k) => set("ambient", v / 100, k)} />
     </Section>
@@ -573,20 +625,17 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
       </div>
       {selItem && isLight(selItem) && (
         <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
-          <div className="grid grid-cols-2 gap-1.5">
-            <select className={sel} value={selItem.type} aria-label="ประเภทไฟ" onChange={(e) => { const t = e.target.value as LightType; setItem(selItem.id, { type: t, k: LIGHT_TYPES[t].k, mod: t === "window" ? "window" : selItem.mod === "window" ? "softbox" : selItem.mod }); }}>
-              {Object.entries(LIGHT_TYPES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-            </select>
-            <select className={sel} value={selItem.mod} aria-label="ตัวปรับแสง" onChange={(e) => setItem(selItem.id, { mod: e.target.value as ModifierKey })}>
-              {(Object.keys(MODIFIERS) as ModifierKey[]).filter((k) => (selItem.type === "window" ? k === "window" || k === "diff" : k !== "window")).map((k) => <option key={k} value={k}>{MODIFIERS[k].label}</option>)}
-            </select>
-          </div>
-          <p className="text-[11px] leading-snug text-slate-500">{LIGHT_TYPES[selItem.type].note} · {MODIFIERS[selItem.mod].note}</p>
+          <p className="text-[11px] font-medium text-slate-500">ชนิดไฟ</p>
+          <TypePicker value={selItem.type} mod={selItem.mod} onPick={(t: LightType) => setItem(selItem.id, { type: t, k: LIGHT_TYPES[t].k, mod: fitMod(t, selItem.mod) })} />
+          <p className="pt-1 text-[11px] font-medium text-slate-500">ตัวปรับแสง</p>
+          <ModPicker type={selItem.type} value={selItem.mod} onPick={(m: ModifierKey) => setItem(selItem.id, { mod: m })} />
+          <p className="text-[11px] leading-snug text-slate-500">{LIGHT_TYPES[selItem.type].note} · {modSpec(selItem).note}</p>
           <Slider label="ความแรง" k={`p${selItem.id}`} value={selItem.power} min={5} max={100} step={5} fmt={(v) => `${v}%`} onChange={(v, k) => setItem(selItem.id, { power: v }, k)} />
           <Slider label="สีแสง" k={`k${selItem.id}`} value={selItem.k} min={2700} max={7500} step={100} fmt={(v) => `${v}K`} onChange={(v, k) => setItem(selItem.id, { k: v }, k)} />
           <Slider label="ระยะ" k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ม.`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
           <Slider label="มุมรอบ" k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
           <Slider label="มุมสูง" k={`h${selItem.id}`} value={selItem.h} min={-40} max={85} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { h: v }, k)} />
+          {selItem.type !== "window" && <Slider label="เอียงหัวไฟ" k={`t${selItem.id}`} value={selItem.tilt ?? 0} min={-30} max={30} step={1} fmt={(v) => (v === 0 ? "ตรงตัวแบบ" : `${v > 0 ? "เงย" : "ก้ม"} ${Math.abs(v)}°`)} onChange={(v, k) => setItem(selItem.id, { tilt: v }, k)} />}
         </div>
       )}
       {selItem && !isLight(selItem) && (
@@ -605,14 +654,14 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const views = (
     <div>
       <div className="mb-1 flex items-center gap-1 text-[12px]">
-        {([["plan", "ผังบน"], ["side", "ด้านข้าง (ความสูงไฟ)"]] as const).map(([k, l]) => (
+        {([["plan", "ผังบน"], ["side", "ด้านข้าง (สูง/เอียง)"]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setView2(k)} className={`rounded-md px-2 py-0.5 ${view2 === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-100"}`}>{l}</button>
         ))}
-        <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? "ลากไฟ/กล้องได้" : "ลากไฟขึ้น-ลง"}</span>
+        <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? "ลากไฟ/กล้องได้" : "ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง"}</span>
       </div>
       {view2 === "plan"
         ? <PlanView s={s} r={r} selId={selKey} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} />
-        : <SideView s={s} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h, d) => { setSelId(id); setItem(id, { h, d }, `h${id}`); }} />}
+        : <SideView s={s} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}
     </div>
   );
 

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { RECIPES, applyRecipe, cleanSetup, computeStudio, defaultSetup, gearList, kelvinRgb, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
+import { RECIPES, applyRecipe, beamAt, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
 const one = (patch: Partial<StudioLight>, extra: Partial<StudioSetup> = {}): StudioSetup => ({
   ...defaultSetup(), ambient: 0, ...extra,
-  items: [{ id: "k", kind: "light", type: "cob", mod: "bare", a: 45, d: 1, h: 0, power: 100, k: 5600, ...patch }],
+  items: [{ id: "k", kind: "light", type: "cob", mod: "bare", a: 45, d: 1, h: 0, power: 100, k: 5600, tilt: 0, ...patch }],
 });
 
 describe("studio-light", () => {
@@ -60,6 +60,25 @@ describe("studio-light", () => {
     expect(s.lens).toBe(200);
     expect(s.items.length).toBe(10);
     expect(s.items[0].a).toBe(180);
+  });
+
+  it("ไฟแต่ละชนิดใส่ได้เฉพาะตัวปรับแสงที่ใส่ได้จริง (ค่าผิดถูกซ่อม)", () => {
+    expect(canUseMod("tube", "octa")).toBe(false);
+    expect(fitMod("tube", "octa")).toBe("bare");
+    expect(fitMod("window", "softbox")).toBe("window");
+    const s = cleanSetup({ items: [{ kind: "light", type: "tube", mod: "octa" }, { kind: "light", type: "panel", mod: "dish" }] });
+    expect(s.items.map((i) => (i as StudioLight).mod)).toEqual(["bare", "bare"]);
+    expect(modSpec({ type: "tube", mod: "bare" }).shape).toBe("strip");
+  });
+
+  it("เอียงหัวไฟออก (feathering): ตัวแบบได้แสงน้อยลงแต่นุ่มขึ้น · เงยขึ้น = ฉากหลังได้แสงมากขึ้น", () => {
+    const base = computeStudio(one({ mod: "softbox", a: 30, h: 30 })).lights[0];
+    const up = computeStudio(one({ mod: "softbox", a: 30, h: 30, tilt: 30 })).lights[0];
+    const down = computeStudio(one({ mod: "softbox", a: 30, h: 30, tilt: -30 })).lights[0];
+    expect(up.e).toBeLessThan(base.e);
+    expect(up.soft).toBeGreaterThan(base.soft);
+    expect(up.bgE).toBeGreaterThan(down.bgE);
+    expect(beamAt(0, 50)).toBe(1);
   });
 
   it("ทุกสูตรไฟใช้ได้ (ผ่านการตรวจค่า + มีไฟ + มีรายการอุปกรณ์)", () => {
