@@ -14,30 +14,15 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { openAiKey } from "@/lib/ai-caption";
-import { aiTranscribe, pickedProvider, AccessDeniedError, BudgetExceededError, ServiceOffError } from "@/lib/paid-services-server";
+import { AccessDeniedError, BudgetExceededError, ServiceOffError } from "@/lib/paid-services-server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { supabaseAdmin } from "@/lib/supabase-admin";
-import { voiceAllowed } from "@/lib/voice-assistant-server";
+import { transcribeVoiceAudio, voiceAllowed } from "@/lib/voice-assistant-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const MAX_BYTES = 2 * 1024 * 1024;
-/** ตัวอย่างประโยคจริง (ไทยปนอังกฤษ) — บอกตัวถอดเสียงว่าเขียนชื่อ/รหัสอังกฤษเป็นตัวอังกฤษ ตัวเลขเป็นเลขอารบิก */
-const VOICE_STT_CONTEXT = "ผู้ใช้พูดคำสั่งงานในระบบหลังร้านเป็นภาษาไทย ปนชื่อสินค้าและรหัสภาษาอังกฤษ เช่น: เปิด PO-2026-0018. ลงสินค้า Ma tote ทุกร้าน. Ma tote ลงร้านไหนแล้ว. ก๊อปไปร้าน Lazada. หาสินค้าที่ชื่อมีคำว่า tote. สร้างลูกค้าใหม่ ชื่อร้านเจริญผล เบอร์ 081 234 5678. เพิ่ม SKU กระเป๋าผ้า สีดำ ราคา 120 บาท. ทำรายละเอียดสินค้า. เปิดหน้าใบสั่งซื้อ. เปิดหน้าปฏิทินคอนเทนต์. ไปหน้าสต็อก. Shopee, TikTok, LINE.";
 const EXT_BY_TYPE: [RegExp, string][] = [[/webm/i, "webm"], [/ogg|opus/i, "ogg"], [/mp4|m4a|aac/i, "m4a"], [/wav/i, "wav"], [/mpeg|mp3/i, "mp3"]];
-
-// บริบทช่วยฟัง (ตัวอย่างประโยค + ชื่อแบรนด์) — แคช 5 นาที
-let vocabCache: { at: number; text: string } | null = null;
-async function vocabulary(): Promise<string> {
-  if (vocabCache && Date.now() - vocabCache.at < 300_000) return vocabCache.text;
-  const admin = supabaseAdmin();
-  const brands = await admin.from("brands").select("name").limit(40);
-  const names = [...new Set(((brands.data ?? []) as { name?: string }[]).map((r) => String(r.name ?? "").trim()).filter(Boolean))];
-  const text = (VOICE_STT_CONTEXT + (names.length ? ` ชื่อแบรนด์: ${names.join(", ")}.` : "")).slice(0, 600);
-  vocabCache = { at: Date.now(), text };
-  return text;
-}
 
 export async function POST(request: NextRequest) {
   const { data: auth } = await supabaseFromRequest(request).auth.getUser().catch(() => ({ data: { user: null } }));
@@ -54,8 +39,7 @@ export async function POST(request: NextRequest) {
   const seconds = Number(form.get("seconds") ?? 0) || 0;
 
   try {
-    const [model, prompt] = await Promise.all([pickedProvider("ai.voice_listen"), vocabulary().catch(() => "")]);
-    const r = await aiTranscribe("ai.voice_listen", audio, `voice.${ext}`, { prompt, model: model ?? "gpt-4o-transcribe", secondsHint: seconds }, { request, userId: auth.user.id });
+    const r = await transcribeVoiceAudio(audio, `voice.${ext}`, seconds, { request, userId: auth.user.id });
     return NextResponse.json({ text: r.text.trim(), seconds: Math.round(r.duration * 10) / 10, model: r.model }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return NextResponse.json({ error: e.message, fallback: true }, { status: 409 });

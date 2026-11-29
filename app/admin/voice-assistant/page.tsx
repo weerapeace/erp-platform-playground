@@ -6,6 +6,7 @@
  * - แต่ละคำสั่ง: เปิด/ปิด · ทำได้แค่ไหน (เปิดฟอร์มให้คนกดบันทึก / บันทึกหลังกดยืนยัน) · ตัวอย่างคำพูด (สอน AI · แก้/ลบได้)
  * - ลองพูดทดสอบ (ไม่ทำจริง · ใช้ค่าที่บันทึกแล้ว) · แท็บประวัติคำสั่ง (ใครพูดอะไร ระบบทำอะไร) · ประวัติการตั้งค่า
  * - บันทึกแล้วมีปุ่ม "ย้อนกลับ" (คืนค่าก่อนหน้า) · ทุกการเปลี่ยนลงประวัติ (audit)
+ * - แท็บ LINE (2026-11-29): สั่งงานผ่านแชตบอทบริษัท — เปิด/ปิดช่องทาง · รายคำสั่ง · คนที่ผูก · ลองพิมพ์แบบ LINE (line-tab.tsx)
  * - เปิด-ปิดทั้งระบบ / ใครใช้ได้ / งบ / รุ่น AI = ศูนย์ AI (/admin/paid-services) — หน้านี้ลิงก์ไป ไม่ทำซ้ำ
  * API: /api/voice-assistant/settings · คู่มือ docs/voice-assistant.md
  */
@@ -23,6 +24,7 @@ import {
   type VoiceCmdMode, type VoiceCommandKey, type VoiceSettings,
 } from "@/lib/voice-assistant";
 import { VoiceTestBox } from "./test-box";
+import { VoiceLineTab } from "./line-tab";
 import { VoiceCommandLog, VoiceSettingsHistory, type SettingsHistoryRow } from "./history";
 
 export default function Page() {
@@ -38,7 +40,7 @@ function VoiceSettingsView() {
   const [hist, setHist] = useState<SettingsHistoryRow[]>([]);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<"cmds" | "log">("cmds");
+  const [tab, setTab] = useState<"cmds" | "line" | "log">("cmds");
   const [openCmd, setOpenCmd] = useState<VoiceCommandKey | null>("product_detail");
 
   const load = async () => {
@@ -86,7 +88,7 @@ function VoiceSettingsView() {
   if (!draft || !saved) return <LoadingState />;
 
   const setCmd = (k: VoiceCommandKey, patch: Partial<VoiceSettings["commands"][VoiceCommandKey]>) =>
-    setDraft((d) => (d ? { commands: { ...d.commands, [k]: { ...d.commands[k], ...patch } } } : d));
+    setDraft((d) => (d ? { ...d, commands: { ...d.commands, [k]: { ...d.commands[k], ...patch } } } : d));
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-5">
@@ -103,7 +105,7 @@ function VoiceSettingsView() {
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0">
           <div className="flex gap-1 mb-3">
-            {([["cmds", `คำสั่ง (${VOICE_COMMANDS.length})`], ["log", "ประวัติคำสั่ง"]] as const).map(([k, l]) => (
+            {([["cmds", `คำสั่ง (${VOICE_COMMANDS.length})`], ["line", "LINE"], ["log", "ประวัติคำสั่ง"]] as const).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setTab(k)}
                 className={`h-8 px-3 rounded-lg text-[13px] ${tab === k ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>{l}</button>
             ))}
@@ -166,6 +168,8 @@ function VoiceSettingsView() {
                 หน้าอื่นเพิ่มคำสั่งของตัวเองได้ (ทะเบียน lib/voice-assistant + useVoiceHandler) — คำสั่งใหม่จะโผล่ที่นี่ให้เปิด/ปิดเอง · บอกได้ว่าอยากได้คำสั่งของหน้าไหนต่อ
               </div>
             </div>
+          ) : tab === "line" ? (
+            <VoiceLineTab draft={draft} setDraft={setDraft} />
           ) : (
             <VoiceCommandLog />
           )}

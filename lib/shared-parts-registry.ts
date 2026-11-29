@@ -954,6 +954,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "chat-inbox.md",
   },
   {
+    key: "voice-assistant-brain", label: "สมองผู้ช่วยสั่งงาน (ปุ่มไมค์ + LINE)", code: "lib/voice-assistant-brain-server", category: "notify",
+    source: { path: "lib/voice-assistant-brain-server" },
+    what: "ข้อความ/คำพูด → จะทำอะไร (เปิดหน้า · เปิดเอกสาร · เพิ่ม SKU · สถานะร้าน ฯลฯ) ผ่านด่าน AI กลาง · เห็นเฉพาะหน้าที่คนนั้นมีสิทธิ์ · ลงประวัติ voice_command ทุกครั้ง",
+    when: "ทุกช่องทางที่ให้คนสั่งงานด้วยภาษาคน — ปุ่มไมค์บนเว็บ (/api/voice-assistant/command) · แชต LINE บอทบริษัท (lib/voice-line-server) · คำสั่งใหม่เพิ่มที่ lib/voice-assistant ที่เดียว",
+    notWhen: "ห้ามทำตัวเข้าใจคำสั่งตัวที่ 2 ต่อช่องทาง · ห้ามให้ผู้ช่วยบันทึกเองโดยไม่มีคนกด (LINE = ส่งลิงก์ฟอร์มที่กรอกไว้ lib/voice-link-token)",
+    doc: "voice-assistant.md",
+  },
+  {
     key: "line-identity", label: "ตัวแยกคนในไลน์ (พนักงาน/ลูกค้า)", code: "lib/line-identity", category: "notify",
     source: { path: "lib/line-identity" },
     what: "บอกว่าคนไลน์คนนี้เป็นแอดมิน (บัญชี ERP + สิทธิ์ admin.users) พนักงานคนไหน ลูกค้าร้านไหน ถูกระงับ หรือไม่รู้จัก — อ่าน user_profiles + line_memberships + line_customer_links",

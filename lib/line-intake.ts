@@ -82,6 +82,36 @@ export async function fetchLineImage(token: string, messageId: string): Promise<
   } catch { return null; }
 }
 
+/** ดึงไฟล์เสียงของข้อความเสียง (m4a) — ใช้กับผู้ช่วยสั่งงานผ่าน LINE · ไม่เกิน 5 MB (~5 นาที) · ไม่ใช่เสียง/ดึงไม่ได้ = null */
+export async function fetchLineAudio(token: string, messageId: string): Promise<{ bytes: Uint8Array; type: string } | null> {
+  if (!isLineMessageId(messageId)) return null;
+  try {
+    const r = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(messageId)}/content`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const type = (r.headers.get("content-type") || "audio/m4a").split(";")[0].trim();
+    if (!type.startsWith("audio/")) return null;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (buf.byteLength === 0 || buf.byteLength > 5 * 1024 * 1024) return null;
+    return { bytes: buf, type };
+  } catch { return null; }
+}
+
+/**
+ * ขึ้นจุด "กำลังพิมพ์…" ในแชต 1:1 ระหว่างรอคำตอบ (ฟรี ไม่นับโควตา · หายเองเมื่อบอทตอบหรือครบเวลา)
+ * seconds = 5-60 ทีละ 5 · ใช้ได้เฉพาะแชตกับคน (ไม่ใช่กลุ่ม) · ล้มเหลวเงียบ
+ */
+export async function lineShowLoading(token: string, userId: string | undefined, seconds = 20): Promise<void> {
+  if (!token || !userId) return;
+  const s = Math.min(60, Math.max(5, Math.round(seconds / 5) * 5));
+  try {
+    await fetch("https://api.line.me/v2/bot/chat/loading/start", {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ chatId: userId, loadingSeconds: s }), signal: AbortSignal.timeout(4000),
+    });
+  } catch { /* ขึ้นจุดไม่ได้ก็ไม่เป็นไร */ }
+}
+
 export const LINE_IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
 
 /** อัปรูปขึ้น R2 ใต้โฟลเดอร์ที่กำหนด — ชื่อไฟล์สุ่ม เดาไม่ได้ · คืน key */

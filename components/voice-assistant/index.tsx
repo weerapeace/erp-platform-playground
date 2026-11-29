@@ -34,6 +34,7 @@ import { cornerStyle, useCornerDrag } from "@/lib/use-corner-drag";
 import { runVoiceHandler, stashVoicePrefill, useVoiceHandlerKeys } from "./page-handlers";
 import { loadShopInfo, matchShop, type VoiceShopInfo } from "./platform-actions";
 import type { SkuWizardResult } from "@/app/master/skus/sku-wizard";
+import type { VoiceLinkPayload } from "@/lib/voice-link-token";
 import type { AddWizardParent, CopySourceRef } from "@/components/platform-listing/add-to-platform-wizard";
 
 // ตัวเพิ่ม SKU / ตัวช่วยลงสินค้า หนัก → โหลดเมื่อใช้จริงเท่านั้น (ไม่ถ่วงทุกหน้า)
@@ -57,16 +58,20 @@ const PARENT_SKU_PAGE = "/master/parent-skus";
 export function VoiceAssistant() {
   const status = useVoiceStatus();
   const [fab] = useVoiceFabPref();
-  // ซ่อนปุ่มในโปรไฟล์ (หรือปุ่มตาในหัวแผง) = ไม่โชว์ทั้งปุ่มและแผง
-  if (!status?.enabled || !fab.enabled) return null;
-  return <VoiceAssistantPanel listenAvailable={status.listen} commands={status.commands} canManage={status.canManage} />;
+  const pathname = usePathname();
+  // ลิงก์ "ทำต่อใน ERP" จากแชต LINE (?va=<โทเคน>) — อ่านจาก URL ตรง ๆ (ไม่ใช้ useSearchParams กันหน้า static ต้องมี Suspense)
+  const [linkToken, setLinkToken] = useState<string | null>(null);
+  useEffect(() => { try { setLinkToken(new URLSearchParams(window.location.search).get("va")); } catch { setLinkToken(null); } }, [pathname]);
+  // ซ่อนปุ่มในโปรไฟล์ (หรือปุ่มตาในหัวแผง) = ไม่โชว์ทั้งปุ่มและแผง · ยกเว้นเปิดจากลิงก์ LINE (ยังเปิดฟอร์มให้ได้)
+  if (!status?.enabled || (!fab.enabled && !linkToken)) return null;
+  return <VoiceAssistantPanel listenAvailable={status.listen} commands={status.commands} canManage={status.canManage} linkToken={linkToken} />;
 }
 
 /** ความสูงสัมพัทธ์ของแท่งคลื่น (ตรงกลางสูง) */
 const VOICE_BARS = [0.35, 0.55, 0.8, 1, 0.7, 0.95, 0.6, 0.9, 1, 0.75, 0.5, 0.3];
 const VOICE_KEYFRAMES = "@keyframes voiceRipple{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.7);opacity:0}}@keyframes voiceBar{0%,100%{height:4px}50%{height:20px}}";
 
-function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenAvailable: boolean; commands: Commands; canManage: boolean }) {
+function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }: { listenAvailable: boolean; commands: Commands; canManage: boolean; linkToken?: string | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const toast = useToast();
@@ -296,6 +301,30 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
     if (Object.keys(values).length) stashVoicePrefill(path, values);
     goHref(`${href}${href.includes("?") ? "&" : "?"}new=1`);
   };
+
+  // ── ลิงก์จากแชต LINE (?va=) → เปิดฟอร์ม/ตัวช่วยเดิมพร้อมค่า (ไม่บันทึกเอง · โทเคนผูกกับคนสั่ง ตรวจที่เซิร์ฟเวอร์) ──
+  const linkDone = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkToken || linkDone.current === linkToken) return;
+    linkDone.current = linkToken;
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete("va"); u.searchParams.delete("openExternalBrowser");
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    } catch { /* แก้ URL ไม่ได้ก็ไม่เป็นไร */ }
+    void (async () => {
+      try {
+        const r = await apiFetch(`/api/voice-assistant/link?t=${encodeURIComponent(linkToken)}`);
+        const j = (await r.json().catch(() => ({}))) as { data?: VoiceLinkPayload; error?: string };
+        if (!r.ok || !j.data) { toast.error(j.error || "เปิดลิงก์จากไลน์ไม่สำเร็จ"); return; }
+        const p = j.data;
+        if (p.k === "sku") { pendingSku.current = p.sku ?? {}; openWizard(p.tagId); toast.success("เปิดฟอร์ม SKU ที่กรอกไว้จากไลน์ — ตรวจแล้วกดบันทึก"); }
+        else if (p.k === "new") createNew(p.href, p.values ?? {});
+        else if (p.k === "shops") setPlatformWizard({ parents: [{ id: p.parent.id, code: p.parent.code, name: p.parent.name }], brandId: p.parent.brandId, codes: p.codes, sources: p.source ? { [p.parent.id]: p.source } : undefined });
+      } catch { toast.error("เปิดลิงก์จากไลน์ไม่สำเร็จ ลองใหม่อีกครั้ง"); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkToken]);
 
   const pick = (c: VoiceChoice | null) => {
     if (choiceKind === "parent") { if (c) void onParent(c); else { setChoices([]); say("ยกเลิกแล้วครับ"); } return; }

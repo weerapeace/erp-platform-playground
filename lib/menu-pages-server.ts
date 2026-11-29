@@ -39,6 +39,26 @@ export async function loadMyAccess(sb: ReturnType<typeof supabaseFromRequest>, u
   return { can: (key) => !key || isAdmin || set.has(key) };
 }
 
+/**
+ * สิทธิ์ของผู้ใช้คนหนึ่งตาม id — ใช้เมื่อไม่มีการล็อกอินผ่านเบราว์เซอร์ (เช่น ข้อความจาก LINE)
+ * กฎเดียวกับ loadMyAccess (rpc erp_permissions_of_user = erp_my_permissions แต่รับ id · service role เท่านั้น)
+ * อ่านไม่ได้ = โยน error (ผู้เรียกต้องไม่เดาสิทธิ์) · บัญชีปิดใช้ = ไม่มีสิทธิ์อะไรเลย
+ */
+export async function loadUserAccess(userId: string): Promise<{ can: CanFn; isAdmin: boolean; active: boolean }> {
+  const admin = supabaseAdmin();
+  const [perms, prof] = await Promise.all([
+    admin.rpc("erp_permissions_of_user", { p_user: userId }),
+    admin.from("user_profiles").select("role, active").eq("id", userId).maybeSingle(),
+  ]);
+  if (perms.error) throw new Error(`erp_permissions_of_user: ${perms.error.message}`);
+  if (prof.error) throw new Error(`user_profiles: ${prof.error.message}`);
+  const p = prof.data as { role?: string; active?: boolean } | null;
+  if (!p || p.active !== true) return { can: () => false, isAdmin: false, active: false };
+  const isAdmin = p.role === "admin";
+  const set = new Set<string>(Array.isArray(perms.data) ? (perms.data as string[]) : []);
+  return { can: (key) => !key || isAdmin || set.has(key), isAdmin, active: true };
+}
+
 /** แอปที่เมนูนี้สังกัด + คนนี้เข้าได้ · null = คนนี้ไม่เห็นเมนูนี้ (ไม่สังกัดแอปไหน = เห็นได้ถ้าสิทธิ์เมนูผ่าน → คืน []) */
 export function menuAppsFor(r: MenuRowLite, can: CanFn, appByKey: Map<string, AppGroupLite>): AppGroupLite[] | null {
   if (!r.is_active || !r.href || !r.label) return null;

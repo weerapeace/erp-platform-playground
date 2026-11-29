@@ -58,7 +58,12 @@ export type VoiceCommandKey = (typeof VOICE_COMMANDS)[number];
 /** form = เปิดฟอร์ม/ตัวช่วยของเดิมให้คนทำต่อแล้วกดบันทึกเอง · confirm = ผู้ช่วยเตรียมให้ครบ แล้วโชว์สรุปให้กดยืนยันครั้งเดียว */
 export type VoiceCmdMode = "form" | "confirm";
 export type VoiceCommandSetting = { enabled: boolean; mode: VoiceCmdMode; examples: string[] };
-export type VoiceSettings = { commands: Record<VoiceCommandKey, VoiceCommandSetting> };
+/**
+ * ช่องทาง LINE (เจ้าของเลือก 2026-11-29) — สมองตัวเดียวกับปุ่มไมค์ · enabled = เปิดให้สั่งงานในแชตบอทบริษัท
+ * off = คำสั่งที่ปิดเฉพาะใน LINE (บนเว็บยังใช้ได้) · ใน LINE ไม่มีโหมดบันทึกเอง — ทุกคำสั่งที่บันทึก = ส่งลิงก์ฟอร์มที่กรอกไว้ให้คนกดบันทึก
+ */
+export type VoiceLineSettings = { enabled: boolean; off: VoiceCommandKey[] };
+export type VoiceSettings = { commands: Record<VoiceCommandKey, VoiceCommandSetting>; line?: VoiceLineSettings };
 export type VoiceGroup = "base" | "platform" | "product";
 
 export const VOICE_SETTINGS_KEY = "voice_assistant_settings";
@@ -132,7 +137,10 @@ export const VOICE_COMMAND_INFO: Record<VoiceCommandKey, VoiceCommandInfo> = {
   },
 };
 
+export const DEFAULT_VOICE_LINE: VoiceLineSettings = { enabled: true, off: [] };
+
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  line: DEFAULT_VOICE_LINE,
   commands: Object.fromEntries(VOICE_COMMANDS.map((k) => [k, { enabled: true, mode: "form", examples: [...VOICE_COMMAND_INFO[k].examples] }])) as Record<VoiceCommandKey, VoiceCommandSetting>,
 };
 
@@ -163,7 +171,39 @@ export function normalizeVoiceSettings(raw: unknown): VoiceSettings {
       examples,
     };
   }
-  return { commands: out };
+  const lr = (raw as { line?: Partial<VoiceLineSettings> } | null)?.line;
+  const line: VoiceLineSettings = {
+    enabled: typeof lr?.enabled === "boolean" ? lr.enabled : DEFAULT_VOICE_LINE.enabled,
+    off: Array.isArray(lr?.off) ? VOICE_COMMANDS.filter((k) => (lr.off as unknown[]).includes(k)) : [],
+  };
+  return { commands: out, line };
+}
+
+/** คำสั่งที่ทำใน LINE ไม่ได้เลย (ต้องมีตารางของหน้าที่เปิดอยู่) */
+export const VOICE_LINE_UNSUPPORTED: readonly VoiceCommandKey[] = VOICE_COMMANDS.filter((k) => VOICE_COMMAND_INFO[k].needsHandler);
+/** ใน LINE ทำแบบไหน (หน้าตั้งค่าแท็บ LINE) — แบบ A: ดูข้อมูลตอบในแชตเลย · งานที่บันทึก = ลิงก์ฟอร์มที่กรอกไว้ */
+export const VOICE_LINE_HOW: Record<VoiceCommandKey, string> = {
+  open_record: "ตอบเป็นการ์ดในแชต (เจอหลายรายการ = รายการให้แตะ) + ปุ่มเปิดใน ERP",
+  search_here: "ใช้ไม่ได้ใน LINE (ต้องมีตารางของหน้าที่เปิดอยู่) — ใช้ \"เปิดเอกสาร\" แทน",
+  create_new: "ส่งลิงก์เปิดฟอร์มเพิ่มใหม่ที่กรอกค่าไว้ · คนกดบันทึกใน ERP",
+  list_all_shops: "บอกร้านที่จะลง + ลิงก์เปิดตัวช่วยลงสินค้า · คนกดลงเอง",
+  shop_status: "ตอบในแชตเลย (การ์ดสถานะร้าน)",
+  copy_to_shop: "บอกต้นแบบ/ปลายทาง + ลิงก์เปิดตัวช่วยลงสินค้า · คนกดลงเอง",
+  cross_check: "ลิงก์เปิดหน้าตรวจข้ามร้าน",
+  open_page: "ลิงก์เปิดหน้า (ไม่แน่ใจ = รายการหน้าให้แตะ)",
+  add_sku: "ถามประเภท (ปุ่มให้แตะ) → การ์ดร่าง SKU + ลิงก์ฟอร์มที่กรอกไว้ · ไม่บันทึกในแชต",
+  product_detail: "ลิงก์เปิดหน้าสินค้าที่ตัวช่วยเขียนรายละเอียด",
+};
+
+/** ค่าตั้งช่องทาง LINE ของชุดนี้ (ชุดเก่าที่ยังไม่มีช่อง line = ค่าเริ่มต้น) */
+export const voiceLineOf = (s: VoiceSettings): VoiceLineSettings => s.line ?? DEFAULT_VOICE_LINE;
+/** คำสั่งนี้ใช้ใน LINE ได้ไหม — เปิดบนเว็บ + ไม่ได้ปิดเฉพาะ LINE + ทำใน LINE ได้ */
+export const voiceLineCommandOn = (s: VoiceSettings, k: VoiceCommandKey): boolean =>
+  s.commands[k].enabled && !voiceLineOf(s).off.includes(k) && !VOICE_LINE_UNSUPPORTED.includes(k);
+/** ค่าตั้งที่ส่งให้สมองเมื่อสั่งจาก LINE — คำสั่งที่ใช้ใน LINE ไม่ได้ = ปิด · ทุกคำสั่งเป็นโหมดเปิดฟอร์ม (ไม่บันทึกในแชต) */
+export function voiceSettingsForLine(s: VoiceSettings): VoiceSettings {
+  const commands = Object.fromEntries(VOICE_COMMANDS.map((k) => [k, { ...s.commands[k], enabled: voiceLineCommandOn(s, k), mode: "form" as VoiceCmdMode }])) as Record<VoiceCommandKey, VoiceCommandSetting>;
+  return { commands, line: voiceLineOf(s) };
 }
 
 /** เพดานต่าง ๆ — กันข้อความยาวเกิน (ค่าใช้จ่าย) */

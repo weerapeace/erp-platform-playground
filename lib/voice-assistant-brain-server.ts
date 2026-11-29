@@ -1,0 +1,92 @@
+/**
+ * สมองผู้ช่วยสั่งงาน (ของกลาง · server เท่านั้น) — "ข้อความ → จะทำอะไร" ตัวเดียวสำหรับทุกช่องทาง
+ *   - ปุ่มไมค์บนเว็บ: POST /api/voice-assistant/command (can = สิทธิ์จากการล็อกอิน)
+ *   - แชต LINE บอทบริษัท: lib/voice-line-server (can = สิทธิ์ตาม id ผู้ใช้ที่ผูก LINE · ค่าตั้งผ่าน voiceSettingsForLine)
+ * ห้ามทำตัวเข้าใจคำสั่งตัวที่ 2 — คำสั่งใหม่เพิ่มที่ lib/voice-assistant ที่เดียว (คู่มือ docs/voice-assistant.md)
+ *
+ * - ผ่านด่านกลาง paid-services key "ai.voice_assistant" (ค่าเริ่ม gpt-6-luna คิดน้อย · ล้ม = รุ่นสำรอง gpt-4o-mini)
+ * - หน้า = เฉพาะที่คนนี้เห็นได้ (lib/menu-pages-server) · คำตอบ AI ผ่าน normalizeVoiceReply ทุกครั้ง
+ * - หาหน้าไม่เจอแต่ประโยคเป็น "เปิดหน้า…" → รอบสองเทียบเสียงอ่าน (ห้ามจับตัวอักษรในโค้ด — เคยชนมั่ว)
+ * - ลง audit action voice_command ทุกครั้ง (channel = web | line)
+ */
+import { aiChat, AccessDeniedError, BudgetExceededError, ServiceOffError } from "@/lib/paid-services-server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { listVisiblePages, type CanFn } from "@/lib/menu-pages-server";
+import { writeAudit } from "@/lib/audit";
+import {
+  buildPageGuessPrompt, buildVoiceSystemPrompt, buildVoiceUserPayload, looksLikeOpenPage, normalizePageGuess, normalizeVoiceReply,
+  spokenPageName, voiceSettingsForLine, type VoiceChoice, type VoiceCommandKey, type VoiceReply, type VoiceSettings, type VoiceTurn,
+} from "@/lib/voice-assistant";
+
+export const VOICE_DEFAULT_MODEL = "gpt-6-luna";
+/** รุ่นสำรองเมื่อรุ่นหลักเรียกไม่สำเร็จ (ถูก · รองรับตอบ JSON แน่นอน) */
+export const VOICE_FALLBACK_MODEL = "gpt-4o-mini";
+
+export type VoiceChannel = "web" | "line";
+
+/** ด่านกลางปิด/เกินงบ/ไม่มีสิทธิ์ — ผู้เรียกแสดงข้อความภาษาคนของ error นั้นตรง ๆ */
+export const isVoiceGateError = (e: unknown) => e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError;
+
+export type RunVoiceInput = {
+  userId: string;
+  actorName: string | null;
+  can: CanFn;
+  settings: VoiceSettings;
+  text: string;
+  history?: VoiceTurn[];
+  choices?: VoiceChoice[];
+  path?: string;
+  pageCaps?: VoiceCommandKey[];
+  dry?: boolean;
+  channel: VoiceChannel;
+  request?: Request | null;
+  /** ข้อมูลเพิ่มใน audit (เช่น line_user_id · heard = ถอดจากเสียง) */
+  auditExtra?: Record<string, unknown>;
+};
+
+export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply> {
+  const { userId, can, text, channel } = input;
+  const history = input.history ?? [];
+  const choices = input.choices ?? [];
+  const path = input.path ?? "";
+  const pageCaps = channel === "line" ? [] : (input.pageCaps ?? []);
+  const settings = channel === "line" ? voiceSettingsForLine(input.settings) : input.settings;
+
+  const pages = await listVisiblePages(can);
+  const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view") };
+  const system = buildVoiceSystemPrompt(pages, perms, settings);
+  const content = [{ type: "text", text: buildVoiceUserPayload({ text, history, choices, path, pageCaps }) }];
+  const ctx = { request: input.request ?? null, userId, effort: "low" as const };
+  let raw: Record<string, unknown>;
+  try {
+    raw = await aiChat("ai.voice_assistant", system, content, 400, VOICE_DEFAULT_MODEL, ctx);
+  } catch (e) {
+    // ด่านกลางปิด/เกินงบ/ไม่มีสิทธิ์ = ส่งต่อ · อย่างอื่น (เช่น รุ่นใหม่ไม่รับพารามิเตอร์) = ลองรุ่นสำรองที่เสถียรอีกครั้งเดียว
+    if (isVoiceGateError(e)) throw e;
+    console.error("[voice-assistant] รุ่นหลักตอบไม่ได้ ลองรุ่นสำรอง:", e instanceof Error ? e.message : e);
+    raw = await aiChat("ai.voice_assistant", system, content, 400, VOICE_FALLBACK_MODEL, ctx);
+  }
+  let reply = normalizeVoiceReply(raw, { pages, choices, ...perms, settings, pageCaps, text });
+  // รอบสอง: รอบแรกหาหน้าไม่เจอ แต่ประโยคเป็น "เปิดหน้า…" → ให้ AI เทียบตามเสียงอ่านอย่างเดียว (ถอดเสียงมักสะกดเพี้ยน)
+  // เสียค่า AI เพิ่มเฉพาะตอนหาไม่เจอ · ผลต้องเป็นหน้าในรายการที่คนนี้เห็นได้เท่านั้น
+  if (reply.action === "none" && !reply.pageChoices && settings.commands.open_page.enabled && looksLikeOpenPage(text)) {
+    try {
+      const guess = await aiChat("ai.voice_assistant", buildPageGuessPrompt(pages),
+        [{ type: "text", text: JSON.stringify({ heard: spokenPageName(text) || text }) }], 200, VOICE_DEFAULT_MODEL, { ...ctx, effort: "medium" });
+      reply = normalizePageGuess(guess, pages) ?? reply;
+    } catch (e) {
+      if (isVoiceGateError(e)) throw e;
+      console.error("[voice-assistant] เดาหน้าตามเสียงไม่สำเร็จ:", e instanceof Error ? e.message : e);
+    }
+  }
+
+  await writeAudit(supabaseAdmin(), {
+    action: "voice_command", entityType: "voice_assistant", actorId: userId, actorName: input.actorName,
+    metadata: {
+      said: text, path, action: reply.action, page: reply.page?.href ?? null, sku: reply.sku ?? null, query: reply.query ?? null, values: reply.values ?? null,
+      target: reply.target ?? null, choice: reply.choiceId ?? null, page_choices: reply.pageChoices?.map((p) => p.href) ?? null, reply: reply.say,
+      ...(channel !== "web" ? { channel } : {}), ...(input.dry ? { dry: true } : {}), ...(input.auditExtra ?? {}),
+    },
+  });
+  return reply;
+}

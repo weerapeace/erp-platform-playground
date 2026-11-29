@@ -10,7 +10,7 @@ import { announceParams } from "@/lib/open-param";
 import { matchCommands } from "@/lib/search-commands";
 import { getSearchScope } from "@/lib/search-scopes";
 import { HelpGuideModal } from "@/components/help-guides";
-import type { SearchHit, GlobalSearchResponse } from "@/app/api/global-search/route";
+import type { SearchHit, GlobalSearchResponse } from "@/lib/global-search-server";
 
 // ---- Entity icon/label config ----
 

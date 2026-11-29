@@ -10,6 +10,8 @@
  * พนักงาน / แอดมิน: บอทตอบเอง ไม่ส่งเข้าห้องแชทรวม (ห้องแชทรวมเป็นของลูกค้า)
  * ลูกค้า / ไม่รู้จัก: ข้อความเข้าห้องแชทรวมให้คนตอบ (บอทไม่แย่งตอบ — โทเคนตอบกลับฟรีเก็บไว้ให้พนักงาน)
  */
+import { handleVoiceLineEvent } from "@/lib/voice-line-server";
+import { isVoicePostback } from "@/lib/voice-line";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { lineReplyMessages } from "@/lib/line-intake";
 import { lineBot, lineText, loadLineConfig, type LineBotView, type LineConfig } from "@/lib/line-send";
@@ -172,6 +174,13 @@ export async function handleCompanyEvents(admin: Admin, cfg: LineConfig, bot: Li
     if (e.type === "unfollow") {
       if (id.who !== "employee" && id.who !== "admin") forChat.push(e);
       continue;
+    }
+    // ผู้ช่วยสั่งงาน (คนที่ผูกบัญชี ERP · lib/voice-line-server): ข้อความ/เสียง/แตะตัวเลือกของผู้ช่วย → ผู้ช่วยตอบ
+    //   ไม่ใช่งานของผู้ช่วย (ไม่ได้ผูก/ปิดช่องทาง/ศูนย์ AI ไม่ให้ใช้) = ทางเดิมด้านล่าง
+    if ((e.type === "message" || (e.type === "postback" && isVoicePostback(e.postback?.data))) && (id.who === "admin" || id.who === "employee" || id.who === "unknown")) {
+      const handled = await handleVoiceLineEvent(admin, bot.token, e, id).catch((err) => { console.error("[line-company] voice", err instanceof Error ? err.message : err); return false; });
+      if (handled) continue;
+      if (e.type === "postback") continue;
     }
     if (e.type === "postback") {
       const act = parseCompanyPostback(e.postback?.data);
