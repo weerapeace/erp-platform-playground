@@ -504,7 +504,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ตัดสติกเกอร์/ไอคอน/ลายเส้นจากไฟล์ชุด .ai .pdf .svg เป็นรูปแยก (ปุ่ม ✂️ ในคลังไฟล์ · ลากไฟล์ออกแบบวางหน้าคลัง)",
     notWhen: "รูป JPG/PNG ธรรมดา → ImageCropPicker · ต้องการเส้นตัด/ขนาดบล็อกพิมพ์ → block-print",
     doc: "vector-splitter.md",
-    note: "เจ้าของเลือกจาก widget 2026-11-27 (ข้อเสนอ 1 ตั้งชื่ออัตโนมัติ · 2 ลบพื้นขาว · 3 มาจากไฟล์ไหน · 6 ลากรูปลงอัลบั้มย่อย) · ไฟล์ต้นฉบับ >4MB เก็บเป็นภาพรวมแผ่นแทน (Vercel รับ ≤4.5MB) · .eps แปลงด้วย Ghostscript wasm ใน public/vendor (AGPL · โหลดตอนใช้ ~16MB) เจ้าของสั่ง 2026-11-27",
+    note: "📄 .psd (2026-11-29 เจ้าของเลือกข้อ 1,2,3,5) = ตัวนี้เปิด components/psd-splitter เอง: เลือกเลเยอร์ · กลุ่มรวม/แยก · PNG ตัดขอบเข้าอัลบั้มย่อยชื่อไฟล์ · AssetPicker ส่ง onPlaceLayout = วางลงงานตามตำแหน่งเดิม + เลเยอร์ล่างเป็นพื้น (ตัวออกแบบการ์ด) · ตัวอ่าน ag-psd ใน public/vendor (MIT ~1MB) · ตรรกะ lib/psd-layers · เจ้าของเลือกจาก widget 2026-11-27 (ข้อเสนอ 1 ตั้งชื่ออัตโนมัติ · 2 ลบพื้นขาว · 3 มาจากไฟล์ไหน · 6 ลากรูปลงอัลบั้มย่อย) · ไฟล์ต้นฉบับ >4MB เก็บเป็นภาพรวมแผ่นแทน (Vercel รับ ≤4.5MB) · .eps แปลงด้วย Ghostscript wasm ใน public/vendor (AGPL · โหลดตอนใช้ ~16MB) เจ้าของสั่ง 2026-11-27",
   },
   {
     key: "asset-recolor", label: "เปลี่ยนสีรูปในคลัง → สำเนาใหม่ (ทีละสีจากเวกเตอร์ / สีเดียวทั้งชิ้น)", code: "AssetRecolorModal · lib/svg-recolor · /api/assets/vector · lib/brand-swatches", category: "file",

@@ -14,6 +14,11 @@ export const VECTOR_ACCEPT = ".ai,.pdf,.svg,.eps,application/pdf,application/pos
 export function isVectorFile(f: { name: string; type?: string }): boolean {
   return /\.(ai|pdf|svg|eps)$/i.test(f.name) || f.type === "application/pdf" || f.type === "image/svg+xml" || f.type === "application/postscript";
 }
+/** ✂️ ตัวแยกชิ้นรับ: เวกเตอร์ + Photoshop (.psd → แยกเลเยอร์ components/psd-splitter) */
+export const DESIGN_ACCEPT = `${VECTOR_ACCEPT},.psd,image/vnd.adobe.photoshop`;
+export function isDesignFile(f: { name: string; type?: string }): boolean {
+  return isVectorFile(f) || /.psd$/i.test(f.name) || f.type === "image/vnd.adobe.photoshop";
+}
 export const isSvgName = (name: string, type?: string) => /\.svg$/i.test(name) || type === "image/svg+xml";
 
 /**

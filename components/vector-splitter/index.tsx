@@ -8,8 +8,10 @@
  * ห้ามใช้เมื่อ: ไฟล์รูป (JPG/PNG) ธรรมดา → ใช้ครอปรูป (ImageCropPicker) · ไฟล์บล็อกพิมพ์ที่ต้องการเส้นตัด → BlockPrint
  * .eps / .ai รุ่นเก่า (PostScript) → แปลงเป็น PDF ในเครื่องผู้ใช้ด้วย Ghostscript (lib/eps-convert · ครั้งแรกโหลด ~16MB)
  * ตรรกะหาชิ้น/ตั้งชื่อ/สเกล = lib/vector-split (มีเทสต์) · ตัววาด = ./render
+ * .psd → เปิดตัวแยกเลเยอร์ Photoshop (components/psd-splitter) แทนเอง — ที่ใช้ตัวนี้อยู่รับ PSD ได้เลยโดยไม่ต้องแก้ (2026-11-29)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
@@ -19,13 +21,34 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { SMALL_UPLOAD_BYTES } from "@/lib/media-upload-limits";
 import {
-  type Box, type SizeMode, type PieceMap, type WhiteMode, VECTOR_ACCEPT, isVectorFile, inkMask, detectPieceMap, unionBox, pieceNames,
+  type Box, type SizeMode, type PieceMap, type WhiteMode, DESIGN_ACCEPT, isVectorFile, inkMask, detectPieceMap, unionBox, pieceNames,
   safeFileName, exportScale, boxFromDrag, readingOrder, clearOtherPieces, clearAllWhite, clearBackgroundSealed, ownerAt,
 } from "@/lib/vector-split";
 import { openVectorFile, canvasToPng, type VectorSource } from "./render";
 import { prepareSheet, cropPiece, svgToCanvas, hasRaster, type PreparedSheet } from "./svg-crop";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import type { AssetRow } from "@/app/api/assets/shared";
+import { isPsdFile, type PsdLayout } from "@/lib/psd-layers";
+
+const PsdSplitterModal = dynamic(() => import("@/components/psd-splitter").then((m) => m.PsdSplitterModal), { ssr: false });
+
+type SplitterProps = {
+  initialFile?: File | null; collections: AssetCollection[]; defaultCollectionId?: string | null; actor?: string | null;
+  onClose: () => void;
+  /** กด "เสร็จ" · saved = PNG ชิ้นที่บันทึกสำเร็จ (ไม่รวมไฟล์ต้นฉบับ) — ตัวเลือกรูป (AssetPicker) ใช้ติ๊กชิ้นให้เลย
+   *  layout = (เฉพาะ .psd + canPlace + เลือก "วางลงงาน") ผังวางตามตำแหน่งเดิม */
+  onDone: (saved: AssetRow[], layout?: PsdLayout) => void;
+  /** ที่เปิดมารับ "วางตามตำแหน่งเดิม" ได้ (ตัวออกแบบการ์ด) — ใช้กับ .psd */
+  canPlace?: boolean;
+};
+
+/** ตัวแยกชิ้นจากไฟล์ออกแบบ — .psd = แยกเลเยอร์ · .ai/.eps/.pdf/.svg = หาชิ้นจากช่องว่าง (สลับกันได้ตอนเปลี่ยนไฟล์) */
+export function VectorSplitterModal(props: SplitterProps) {
+  const [cur, setCur] = useState<{ file: File | null; n: number }>({ file: props.initialFile ?? null, n: 0 });
+  const swap = (f: File) => setCur((c) => ({ file: f, n: c.n + 1 }));
+  if (cur.file && isPsdFile(cur.file)) return <PsdSplitterModal key={cur.n} {...props} initialFile={cur.file} onOtherFile={swap} />;
+  return <VectorSplitterInner key={cur.n} {...props} initialFile={cur.file} onPsd={swap} />;
+}
 
 /** own = พิกเซลไหนเป็นของชิ้นนี้ (ตอนบันทึกตัดชิ้นอื่นที่อยู่ในกรอบเดียวกันออก) · ลากกรอบเอง = ไม่มี (เอาทั้งกรอบ) */
 type Piece = { id: number; box: Box; selected: boolean; name?: string; own?: { map: PieceMap; ids: number[] } };
@@ -49,12 +72,7 @@ function looksWhiteBacked(d: ImageData): boolean {
   return at(0, 0) && at(w, 0) && at(0, h) && at(w, h);
 }
 
-export function VectorSplitterModal({ initialFile, collections, defaultCollectionId, actor, onClose, onDone }: {
-  initialFile?: File | null; collections: AssetCollection[]; defaultCollectionId?: string | null; actor?: string | null;
-  onClose: () => void;
-  /** กด "เสร็จ" · saved = PNG ชิ้นที่บันทึกสำเร็จ (ไม่รวมไฟล์ต้นฉบับ) — ตัวเลือกรูป (AssetPicker) ใช้ติ๊กชิ้นให้เลย */
-  onDone: (saved: AssetRow[]) => void;
-}) {
+function VectorSplitterInner({ initialFile, collections, defaultCollectionId, actor, onClose, onDone, onPsd }: SplitterProps & { onPsd: (f: File) => void }) {
   const t = useT();
   const toast = useToast();
   const [file, setFile] = useState<File | null>(initialFile ?? null);
@@ -123,7 +141,8 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
 
   const pickFile = (f: File | undefined) => {
     if (!f) return;
-    if (!isVectorFile(f)) { toast.error(t("รับไฟล์ .ai / .eps / .pdf / .svg", "Accepts .ai / .eps / .pdf / .svg files")); return; }
+    if (isPsdFile(f)) { onPsd(f); return; }
+    if (!isVectorFile(f)) { toast.error(t("รับไฟล์ .ai / .eps / .pdf / .svg / .psd", "Accepts .ai / .eps / .pdf / .svg / .psd files")); return; }
     src?.destroy(); setSrc(null); setFile(f); setResult(null); void loadFile(f);
   };
   const { over, zone } = useFileDrop((fs) => pickFile(fs[0]), { disabled: !!progress });
@@ -336,9 +355,9 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
           className="relative cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-10 text-center">
           <FileDropHint show={over === "pick"} label={t("วางไฟล์ออกแบบ", "Drop design file")} />
           <div className="text-4xl mb-2">✂️</div>
-          <p className="text-sm font-medium text-slate-700">{t("ลากไฟล์ .ai / .eps / .pdf / .svg มาวาง หรือคลิกเลือก", "Drop an .ai / .eps / .pdf / .svg file or click to choose")}</p>
+          <p className="text-sm font-medium text-slate-700">{t("ลากไฟล์ .ai / .eps / .pdf / .svg / .psd มาวาง หรือคลิกเลือก", "Drop an .ai / .eps / .pdf / .svg / .psd file or click to choose")}</p>
           <p className="text-[12px] text-slate-400 mt-1">{t("ไฟล์ .eps ครั้งแรกต้องโหลดตัวแปลงสักครู่ (~16MB) ครั้งต่อไปเร็ว", "First .eps loads a converter (~16MB) once")}</p>
-          <input ref={inputRef} type="file" accept={VECTOR_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+          <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
         </div>
       ) : (
         <div className="flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_280px] gap-4">
@@ -352,7 +371,7 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
                 </select>
               )}
               <button onClick={() => inputRef.current?.click()} className="text-[12px] text-indigo-600 hover:underline">{t("เปลี่ยนไฟล์", "Change file")}</button>
-              <input ref={inputRef} type="file" accept={VECTOR_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+              <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
             </div>
             {preview && (
               <div className="flex flex-wrap items-center gap-1.5 mb-2">

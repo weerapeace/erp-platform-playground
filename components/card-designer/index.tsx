@@ -28,6 +28,8 @@ import {
 } from "@/lib/gift-card-design";
 
 import { useBrandSwatches } from "@/lib/brand-swatches";
+import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
+import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
 import { CardElView as ElView, CardPreview, InlineTextEditor, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
@@ -260,6 +262,19 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const ratio = await ratioOf(r2ImageUrl(key) ?? "");
     const el = newImageEl(docRef.current, `r2:${key}`, ratio);
     addEl(vec ? { ...el, vec } : el);   // 🎨 ชิ้นเวกเตอร์ = เปลี่ยนสีบนการ์ดได้
+  };
+  /** 🖼 เลเยอร์จาก .psd → วางตามตำแหน่งเดิม (ย่อทั้งแผ่นให้พอดีการ์ด) + พื้นการ์ด · ย้อนได้ทีเดียวทั้งชุด */
+  const placeLayout = (assets: AssetRow[], layout: PsdLayout) => {
+    const d = docRef.current;
+    const keyOf = new Map(assets.map((a) => [a.id, a.r2_key]));
+    const room = Math.max(0, CARD_MAX_ELS - d.els.length);
+    const pos = layoutToCard(layout, d.w, d.h).filter((p) => keyOf.get(p.assetId));
+    const els: CardEl[] = pos.slice(0, room).map((p) => ({ ...newImageEl(d, `r2:${keyOf.get(p.assetId)}`), x: p.x, y: p.y, w: p.w, h: p.h }));
+    const bgKey = layout.bgAssetId ? keyOf.get(layout.bgAssetId) : null;
+    commit({ ...d, ...(bgKey ? { bg: { ...d.bg, image: `r2:${bgKey}`, fit: "cover" as const } } : {}), els: [...d.els, ...els] });
+    if (els.length) setSel(els[els.length - 1].id);
+    if (pos.length > room) toast.error(`การ์ดใส่ได้ ${CARD_MAX_ELS} ชิ้น — วางได้ ${room} จาก ${pos.length} ชิ้น (ที่เหลืออยู่ในคลังแล้ว)`);
+    else toast.success(`วาง ${els.length} เลเยอร์ตามตำแหน่งเดิม${bgKey ? " + ตั้งพื้นการ์ด" : ""} · กดย้อนเพื่อเอาออกทั้งชุด`);
   };
   /** กรอบรูปเท่าสัดส่วนรูปจริง ไม่เกินการ์ด ศูนย์กลางเดิม (ดันเข้าในการ์ด) — ย้อนได้ด้วย ย้อน/Ctrl+Z */
   const fitSelectedImage = async (e: CardEl) => {
@@ -520,7 +535,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
       <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? "เลือกรูปพื้นการ์ด" : "เลือกรูปใส่การ์ด"}
-        onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }} />
+        onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }}
+        onPlaceLayout={picker === "el" ? (assets, layout) => { setPicker(null); placeLayout(assets, layout); } : undefined} />
     </div>
   );
 }

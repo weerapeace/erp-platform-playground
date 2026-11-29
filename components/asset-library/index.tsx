@@ -44,7 +44,7 @@ import { AssetCard } from "./asset-card";
 import { Icon } from "@/components/icon";
 import { AlbumTree, albumFullName, buildAlbumOptions } from "@/components/album-picker";
 import { AlbumRowMenu, AlbumMoveModal, AlbumTrashModal, ASSET_DRAG_TYPE, InlineSubAlbum, BulkNewAlbumModal, type AlbumAction } from "./album-tree-actions";
-import { isVectorFile } from "@/lib/vector-split";
+import { isDesignFile } from "@/lib/vector-split";
 import { useSelectMode } from "@/components/select-mode";
 import { useUserPref } from "@/lib/use-user-pref";
 import { FolderPath, FolderStrip, type FolderMode } from "./folder-view";
@@ -417,9 +417,9 @@ export function AssetLibrary() {
     setPageDrag(false);
     if (anyModalOpen || contentsView) return;   // แถบ Contents มีตัวรับลากวางของมันเอง (ถามว่าลงอัลบั้มไหน)
     // ไฟล์ออกแบบ (.ai/.pdf/.svg/.eps) → เปิดหน้าแยกชิ้นเป็น PNG
-    const vector = Array.from(e.dataTransfer.files).find((f) => isVectorFile(f));
+    const vector = Array.from(e.dataTransfer.files).find((f) => isDesignFile(f));
     if (vector) { e.preventDefault(); setSplitter({ file: vector }); return; }
-    const imgs = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/") && !isVectorFile(f));
+    const imgs = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/") && !isDesignFile(f));
     if (!imgs.length) return;
     e.preventDefault();
     // อยู่ในมุมมองโฟลเดอร์เดียวกัน → เพิ่มเข้าโฟลเดอร์นั้นเลย (Artwork ผูกโฟลเดอร์ Drive เดิม)

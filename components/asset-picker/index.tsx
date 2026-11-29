@@ -50,7 +50,8 @@ import type { SamplePhoto } from "@/lib/sample-images";
 import { RECENT_KEYS, loadRecent, pushRecent } from "@/lib/recent-picks";
 import { useUserPref } from "@/lib/use-user-pref";
 import { albumDescendantIds } from "@/lib/album-options";
-import { VECTOR_ACCEPT } from "@/lib/vector-split";
+import { DESIGN_ACCEPT } from "@/lib/vector-split";
+import type { PsdLayout } from "@/lib/psd-layers";
 
 const RECENT_ASSET_LIMIT = 30;
 
@@ -99,6 +100,8 @@ export type AssetPickerProps = {
   defaultCollectionId?: string;    // เปิดมาที่อัลบั้มนี้ก่อน (ยังเปลี่ยนอัลบั้ม/ล้างตัวกรองได้) เช่น อัลบั้มปกโปรของชุด
   /** ชื่อกลุ่มของ "อัลบั้มโปรด" (ไม่ใส่ = ใช้ title) — ที่ใช้คนละงานแต่ title ซ้ำ ให้ตั้งต่างกัน */
   favoriteKey?: string;
+  /** แยกเลเยอร์ .psd แล้ว "วางลงงานตามตำแหน่งเดิม" ได้ (เช่น ตัวออกแบบการ์ด) — เรียกแทน onSelect แล้วปิดป๊อป */
+  onPlaceLayout?: (assets: AssetRow[], layout: PsdLayout) => void;
 };
 
 /** อัลบั้มโปรด (เก็บต่อคน) → รายการ id · ผิดรูป = null */
@@ -106,7 +109,7 @@ const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter(
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
 
-export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey }: AssetPickerProps) {
+export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout }: AssetPickerProps) {
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
   const toast = useToast();
@@ -319,9 +322,10 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     onClose();
   };
   // ✂️ แยกชิ้นเสร็จ → ติ๊กชิ้นที่บันทึกให้เลย (ช่องรูปเดียว = ชิ้นแรก) แล้วกลับแท็บคลัง
-  const onSplitDone = (saved: AssetRow[]) => {
+  const onSplitDone = (saved: AssetRow[], layout?: PsdLayout) => {
     setSplitter(null);
     if (!saved.length) return;
+    if (layout && onPlaceLayout) { onPlaceLayout(saved, layout); onClose(); return; }
     setSelected((m) => {
       const n = new Map(multiple ? m : []);
       for (const a of multiple ? saved : saved.slice(0, 1)) n.set(a.id, a);
@@ -516,7 +520,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
       {splitter && (
         <VectorSplitterModal initialFile={splitter.file} actor={actor} defaultCollectionId={collectionId || null}
           collections={collections.map((c) => ({ ...c, description: null }))}
-          onClose={() => setSplitter(null)} onDone={onSplitDone} />
+          canPlace={!!onPlaceLayout} onClose={() => setSplitter(null)} onDone={onSplitDone} />
       )}
     </ERPModal>
   );
@@ -534,9 +538,9 @@ function SplitTab({ onFile }: { onFile: (f: File) => void }) {
       onClick={() => inputRef.current?.click()}
       className={`cursor-pointer rounded-xl border-2 border-dashed p-10 text-center ${over ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-slate-50"}`}>
       <div className="mb-2 flex justify-center text-3xl text-slate-500"><Icon name="scissors" /></div>
-      <p className="text-sm font-medium text-slate-700">ลากไฟล์ .ai · .eps · .pdf · .svg มาวาง หรือ คลิกเลือก</p>
-      <p className="text-[12px] text-slate-400 mt-1">ระบบหาชิ้นให้อัตโนมัติ · ติ๊ก/ลากกรอบ/รวม/แยก · แปลงเป็น PNG พื้นใสเข้าคลัง → ชิ้นที่แปลงถูกเลือกให้เลย</p>
-      <input ref={inputRef} type="file" accept={VECTOR_ACCEPT} className="hidden"
+      <p className="text-sm font-medium text-slate-700">ลากไฟล์ .ai · .eps · .pdf · .svg · .psd มาวาง หรือ คลิกเลือก</p>
+      <p className="text-[12px] text-slate-400 mt-1">.psd = เลือกเลเยอร์ · ไฟล์อื่น ระบบหาชิ้นให้อัตโนมัติ · ติ๊ก/ลากกรอบ/รวม/แยก · แปลงเป็น PNG พื้นใสเข้าคลัง → ชิ้นที่แปลงถูกเลือกให้เลย</p>
+      <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }} />
     </div>
   );
@@ -656,7 +660,7 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
   const [pct, setPct] = useState<{ name: string; pct: number | null } | null>(null);
   const allowed: AssetType[] | null = typeFilter ? [typeFilter] : kinds ?? null;
   const baseAccept = allowed ? allowed.map((k) => (k === "image" ? "image/*" : k === "video" ? "video/mp4,video/webm,video/quicktime,.mp4,.m4v,.webm,.mov" : "")).filter(Boolean).join(",") || undefined : undefined;
-  const accept = baseAccept && onVectorFile ? `${baseAccept},.ai,.eps` : baseAccept;
+  const accept = baseAccept && onVectorFile ? `${baseAccept},.ai,.eps,.psd` : baseAccept;
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -673,7 +677,7 @@ function UploadTab({ actor, typeFilter, kinds, onUploaded, albums, viewingAlbumI
     let files = Array.from(input);
     // ✂️ .ai / .eps = ไฟล์ออกแบบหลายชิ้น → เปิดตัวแยกชิ้น (ทีละไฟล์) · ไฟล์อื่นอัปตามปกติ
     if (onVectorFile) {
-      const vec = files.filter((f) => /\.(ai|eps)$/i.test(f.name));
+      const vec = files.filter((f) => /\.(ai|eps|psd)$/i.test(f.name));
       if (vec.length) {
         files = files.filter((f) => !vec.includes(f));
         if (vec.length > 1) toast.info(`เปิดตัวแยกชิ้นกับ ${vec[0].name} ก่อน — ไฟล์ออกแบบอื่นโยนต่อได้ทีหลัง`);
