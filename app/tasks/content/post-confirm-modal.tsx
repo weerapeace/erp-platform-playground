@@ -45,7 +45,7 @@ const videoUrl = (k: string) => (k.startsWith("drive:") ? `/api/drive-video/${en
 
 export function PostConfirmModal({
   platform, connected, pageName, avatarUrl, captionText, images, defaultSelected, scheduledAtLocal, busy,
-  format, onClose, onPublish, onQueue, onManual, onAddDriveImages, pushToast,
+  format, onClose, onPublish, onQueue, onManual, onAddDriveImages, pushToast, also,
 }: {
   platform: string;
   connected: boolean;              // เชื่อมแล้ว → โพสต์จริง · false → โหมดมือ
@@ -58,8 +58,11 @@ export function PostConfirmModal({
   format?: string;                 // รูปแบบโพสต์ที่ตั้งไว้ในการ์ด (แก้ตรงนี้ก่อนโพสต์ได้)
   busy: boolean;
   onClose: () => void;
-  onPublish: (imageKeys: string[], scheduledUnix: number | null, format: string, fit: FitSpec | null, useOriginal: boolean) => void;
-  onQueue?: (imageKeys: string[], runAtLocal: string, format: string, fit: FitSpec | null, useOriginal: boolean) => void;   // ตั้งคิวให้ระบบโพสต์ (ค่าเวลา YYYY-MM-DDTHH:mm เวลาเครื่อง)
+  /** alsoPlatform = โพสต์แพลตฟอร์มคู่ (FB ↔ IG) พร้อมกันด้วย (null = เฉพาะแพลตฟอร์มนี้) */
+  onPublish: (imageKeys: string[], scheduledUnix: number | null, format: string, fit: FitSpec | null, useOriginal: boolean, alsoPlatform: string | null) => void;
+  onQueue?: (imageKeys: string[], runAtLocal: string, format: string, fit: FitSpec | null, useOriginal: boolean, alsoPlatform: string | null) => void;
+  /** แพลตฟอร์มคู่ที่ติ๊กโพสต์พร้อมกันได้ (blocked = เหตุผลที่ติ๊กไม่ได้) */
+  also?: { platform: string; label: string; blocked: string | null } | null;   // ตั้งคิวให้ระบบโพสต์ (ค่าเวลา YYYY-MM-DDTHH:mm เวลาเครื่อง)
   onManual: () => void;
   onAddDriveImages?: (files: DriveFileRef[]) => Promise<void>;   // ＋ ต้นฉบับจาก Google Drive (แนบเข้าคอนเทนต์ แล้วเลือกให้เลย)
   pushToast?: (type: ToastVariant, m: string) => void;
@@ -68,6 +71,7 @@ export function PostConfirmModal({
   // ลำดับที่เลือก = ลำดับในโพสต์ (รูปแรก = รูปหลัก/ปก)
   const [sel, setSel] = useState<string[]>(() => defaultSelected.filter((k) => images.some((im) => im.key === k)));
   const [mode, setMode] = useState<"now" | "queue">("now");
+  const [alsoOn, setAlsoOn] = useState(false);
   // เวลาคิว: ตั้งต้นจากเวลาโพสต์ของคอนเทนต์ (ถ้ายังไม่ผ่าน)
   const [runAt, setRunAt] = useState(() => (scheduledAtLocal && new Date(scheduledAtLocal).getTime() > Date.now() + 60_000 ? scheduledAtLocal : ""));
   const [fmt, setFmt] = useState(format ?? "");   // ประเภทโพสต์ (ว่าง = อัตโนมัติจากสื่อที่เลือก)
@@ -105,7 +109,8 @@ export function PostConfirmModal({
   const r0 = previewImages[0] ? ratios[previewImages[0].key] : undefined;
   const firstRatio = r0 != null ? (effFit ? fitTargetRatio(r0, effFit) ?? r0 : r0) : null;
 
-  const doPublish = () => (mode === "queue" ? onQueue?.(sel, runAt, fmt, effFit, useOriginal) : onPublish(sel, null, fmt, effFit, useOriginal));
+  const alsoP = also && alsoOn && !also.blocked ? also.platform : null;
+  const doPublish = () => (mode === "queue" ? onQueue?.(sel, runAt, fmt, effFit, useOriginal, alsoP) : onPublish(sel, null, fmt, effFit, useOriginal, alsoP));
   const origOf = (k: string) => images.find((im) => im.key === k)?.original;
   const selWithOrig = sel.filter((k) => origOf(k)).length;
   // ขนาดที่จะขึ้นจริง: ต้นฉบับ (ถ้าเลือกใช้และมี) ไม่งั้นรูปในระบบ
@@ -143,7 +148,7 @@ export function PostConfirmModal({
         <button onClick={onClose} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
         {connected ? (
           <button onClick={doPublish} disabled={busy || storyNoMedia || (mode === "queue" && !runAtOk)} className="h-9 px-5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">
-            {busy ? t("กำลังส่ง...", "Sending...") : mode === "queue" ? <><Icon value="i:alarm" className="mr-1" />{t("ตั้งคิวโพสต์", "Queue post")}</> : <><Icon value="i:rocket" className="mr-1" />{t("โพสต์เลย", "Post now")}</>}
+            {busy ? t("กำลังส่งอยู่ (ดูมุมขวาล่าง)", "Sending (see bottom-right)") : mode === "queue" ? <><Icon value="i:alarm" className="mr-1" />{alsoP ? t("ตั้งคิว 2 แพลตฟอร์ม", "Queue both") : t("ตั้งคิวโพสต์", "Queue post")}</> : <><Icon value="i:rocket" className="mr-1" />{alsoP ? t("โพสต์ทั้ง 2 แพลตฟอร์ม", "Post to both") : t("โพสต์เลย", "Post now")}</>}
           </button>
         ) : (
           <button onClick={onManual} className="h-9 px-5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700"><Icon value="i:package-export" className="mr-1" />{t("คัดลอก + เปิดเพจ", "Copy + open")}</button>
@@ -305,6 +310,17 @@ export function PostConfirmModal({
                 </>
               )}
             </div>
+          )}
+
+          {/* โพสต์แพลตฟอร์มคู่พร้อมกัน (FB ↔ IG) — รูปชุดนี้ + แคปชั่น/รูปแบบของการ์ดแพลตฟอร์มนั้น */}
+          {connected && also && !isStory && (
+            <label className={`flex items-start gap-2 text-sm ${also.blocked ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`}>
+              <input type="checkbox" className="mt-0.5 accent-blue-600" checked={alsoOn && !also.blocked} disabled={!!also.blocked} onChange={(e) => setAlsoOn(e.target.checked)} />
+              <span>
+                {t(`โพสต์ขึ้น ${also.label} ด้วย`, `Also post to ${also.label}`)}
+                <span className="block text-[11px] text-slate-400">{also.blocked ?? t(`ใช้รูปชุดนี้ + แคปชั่นของการ์ด ${also.label} · ส่งพร้อมกัน ดูความคืบหน้าที่มุมขวาล่าง`, `Same media + the ${also.label} card's caption · sent together`)}</span>
+              </span>
+            </label>
           )}
 
           {/* เวลา: โพสต์เลย / ตั้งคิวให้ระบบโพสต์ (ทุกแพลตฟอร์มที่ยิงอัตโนมัติได้ · รวม Story) */}

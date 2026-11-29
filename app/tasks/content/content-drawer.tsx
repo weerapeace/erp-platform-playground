@@ -335,33 +335,66 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const contentImageKeys = attachments.filter((a) => a.kind === "image" && (a.r2_key || (a.url ?? "").startsWith("drive:"))).map((a) => (a.r2_key || a.url) as string);
 
   // ยิงโพสต์จริง (Facebook/Instagram) จากป๊อปยืนยัน · รูป/วิดีโอ/อัลบั้ม + ตั้งเวลา(FB) · IG Reels = ตามเช็กสถานะ
-  const runPublish = async (platform: string, captionText: string, selectedKeys: string[], scheduledUnix: number | null, fmtOverride?: string, fit?: FitSpec | null, useOriginal = true) => {
+  // ยิงโพสต์จริง = งานเบื้องหลัง (ของกลาง lib/background-tasks · เจ้าของสั่ง 2026-11-29): ป๊อปปิดทันที · กล่องมุมขวาล่างบอกขั้น + เวลา
+  //   ส่งไปเซิร์ฟเวอร์เป็นก้อนเดียว (ไม่รู้ % จริง) → ขั้น 1 เตรียมรูป → ขั้น 2 ส่งขึ้นแพลตฟอร์ม (เลื่อนตามเวลา) → IG Reels มีขั้นรอประมวลผล
+  //   เสร็จ = ปุ่ม "เปิดโพสต์" + การ์ดเปลี่ยนสถานะเอง · พลาด = กล่องค้าง + เหตุผล + ปุ่ม "ลองใหม่" · ปิดแท็บระหว่างส่ง = เตือนก่อน (host)
+  const [publishing, setPublishing] = useState<string[]>([]);
+  const runPublish = (platform: string, captionText: string, selectedKeys: string[], scheduledUnix: number | null, fmtOverride?: string, fit?: FitSpec | null, useOriginal = true) => {
     const label = platform === "facebook" ? "Facebook" : "Instagram";
     // เลือกวิดีโอ → โพสต์เป็นวิดีโอ (ตัวแรก) · ไม่งั้น = รูปทั้งหมด (+ ค่าปรับขอบ + ต้นฉบับ Drive ที่เลือกในป๊อป)
     const media = toPostMedia(selectedKeys, fit, useOriginal);
-    setPosting(platform);
-    try {
-      const res = await publishToPlatform(contentId, platform, captionText, media, scheduledUnix ?? undefined, fmtOverride ?? platformFormats[platform]);
-      setPostModal(null);
-      if (res.processing && res.creationId) {
-        // IG Reels: ตามเช็กสถานะจนพร้อม (สูงสุด ~2.5 นาที)
-        const cid = res.creationId;
-        pushToast("info", t("Instagram กำลังประมวลผลวิดีโอ… รอสักครู่", "Instagram is processing the video…"));
-        let done = false;
-        for (let i = 0; i < 30 && !done; i++) {
-          await new Promise((r) => setTimeout(r, 5000));
-          const f = await igFinalize(contentId, cid);
-          if (f.url) { setPostStatus((p) => ({ ...p, [platform]: "posted" })); setPostedLinks((p) => ({ ...p, [platform]: f.url as string })); pushToast("success", t("โพสต์ Reels ขึ้น Instagram แล้ว 🎉", "Reel posted to Instagram 🎉")); done = true; }
+    const fmt = fmtOverride ?? platformFormats[platform];
+    const isVideo = media[0]?.type === "video";
+    const who = d?.parent_sku_code ?? d?.sku_code ?? d?.title ?? "";
+    setPublishing((p) => [...p, platform]);
+    runBackgroundTask({
+      label: t(`โพสต์ขึ้น ${label}${who ? ` · ${who}` : ""}`, `Post to ${label}${who ? ` · ${who}` : ""}`),
+      icon: "i:send", total: 3, showElapsed: true, keepOnError: true,
+      errorAction: { label: t("ลองใหม่", "Try again"), run: () => runPublish(platform, captionText, selectedKeys, scheduledUnix, fmtOverride, fit, useOriginal) },
+      run: async (report) => {
+        report(1, 3, isVideo ? t("เตรียมวิดีโอ", "Preparing video") : t(`เตรียมรูป ${media.length} รูป`, `Preparing ${media.length} image(s)`));
+        const stepTimer = setTimeout(() => report(2, 3, t(`ส่งขึ้น ${label}`, `Sending to ${label}`)), 3000);
+        try {
+          const res = await publishToPlatform(contentId, platform, captionText, media, scheduledUnix ?? undefined, fmt);
+          clearTimeout(stepTimer);
+          if (res.processing && res.creationId) {
+            // IG Reels: ตามเช็กสถานะจนพร้อม (สูงสุด ~2.5 นาที) — ในกล่องเดียวกัน
+            const cid = res.creationId;
+            for (let i = 0; i < 30; i++) {
+              report(3, 3, t("Instagram กำลังประมวลผลวิดีโอ", "Instagram is processing the video"));
+              await new Promise((r) => setTimeout(r, 5000));
+              const f = await igFinalize(contentId, cid);
+              if (f.url) {
+                const url = f.url as string;
+                setPostStatus((p) => ({ ...p, [platform]: "posted" })); setPostedLinks((p) => ({ ...p, [platform]: url }));
+                return { ok: 1, message: t("โพสต์ Reels ขึ้น Instagram แล้ว", "Reel posted to Instagram"), action: { label: t("เปิดโพสต์", "Open post"), run: () => window.open(url, "_blank", "noopener,noreferrer") } };
+              }
+            }
+            return { ok: 1, message: t("วิดีโอยังประมวลผลอยู่ — IG จะโพสต์ให้เมื่อพร้อม (เช็กที่ IG ภายหลัง)", "Still processing — IG will post it once ready") };
+          }
+          setPostStatus((prev) => ({ ...prev, [platform]: res.scheduled ? "scheduled" : "posted" }));
+          setPostedLinks((prev) => ({ ...prev, [platform]: res.url }));
+          return {
+            ok: 1,
+            message: res.scheduled ? t(`ตั้งเวลาโพสต์บน ${label} แล้ว`, `Scheduled on ${label}`) : t(`โพสต์ขึ้น ${label} แล้ว`, `Posted to ${label}`),
+            action: res.url ? { label: t("เปิดโพสต์", "Open post"), run: () => window.open(res.url, "_blank", "noopener,noreferrer") } : undefined,
+          };
+        } finally {
+          clearTimeout(stepTimer);
+          setPublishing((p) => { const i = p.indexOf(platform); return i < 0 ? p : [...p.slice(0, i), ...p.slice(i + 1)]; });
         }
-        if (!done) pushToast("info", t("วิดีโอยังประมวลผลอยู่ — IG จะโพสต์ให้เมื่อพร้อม (เช็กที่ IG ภายหลัง)", "Still processing — IG will post it once ready"));
-      } else {
-        setPostStatus((prev) => ({ ...prev, [platform]: res.scheduled ? "scheduled" : "posted" }));
-        setPostedLinks((prev) => ({ ...prev, [platform]: res.url }));
-        pushToast("success", res.scheduled ? t(`ตั้งเวลาโพสต์บน ${label} แล้ว ⏰`, `Scheduled on ${label} ⏰`) : t(`โพสต์ขึ้น ${label} แล้ว 🎉`, `Posted to ${label} 🎉`));
-      }
-    } catch (e) { pushToast("error", (e as Error).message); }
-    finally { setPosting(null); }
+      },
+    });
   };
+  // โพสต์แพลตฟอร์มคู่ (FB ↔ IG) พร้อมกันจากป๊อปเดียว: รูปชุดเดียวกัน · แคปชั่น/รูปแบบของการ์ดแพลตฟอร์มนั้น · IG ใช้ค่าปรับขอบล่าสุด
+  const otherPlatform = (p: string) => (p === "facebook" ? "instagram" : p === "instagram" ? "facebook" : null);
+  const alsoBlocked = (p: string): string | null => {
+    if (!caps.some((c) => c.platform === p)) return t("โพสต์นี้ยังไม่มีการ์ดแคปชั่นของแพลตฟอร์มนี้", "No caption card for this platform");
+    if (!autoConnected(p)) return t("แบรนด์นี้ยังไม่ได้เชื่อมต่อ", "Not connected for this brand");
+    if (!(latestCaptions[p] ?? "").trim()) return t("แคปชั่นของแพลตฟอร์มนี้ยังว่าง", "This platform's caption is empty");
+    return null;
+  };
+  const alsoFit = (p: string): FitSpec | null => (p === "instagram" ? loadPostFit("instagram") : null);
   // โหมดมือ (ยังไม่เชื่อม): คัดลอกแคปชั่น + เปิดหน้าโพสต์ให้
   // X (Twitter): ใช้ web intent เติมข้อความให้เลย (ฟรี ไม่ใช้ API) → พี่แค่แนบรูป+โพสต์
   const manualPost = (platform: string, captionText: string) => {
@@ -1267,10 +1300,25 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
           defaultSelected={selectedFor(postModal.platform)}
           scheduledAtLocal={scheduledAt}
           format={platformFormats[postModal.platform]}
-          busy={posting === postModal.platform || posting === "queue"}
+          busy={publishing.includes(postModal.platform) || posting === "queue"}
+          also={(() => { const o = otherPlatform(postModal.platform); return o ? { platform: o, label: o === "facebook" ? "Facebook" : "Instagram", blocked: alsoBlocked(o) ?? (publishing.includes(o) ? t("กำลังโพสต์อยู่", "Already posting") : null) } : null; })()}
           onClose={() => setPostModal(null)}
-          onPublish={(keys, sched, fmt, fit, useOriginal) => { setPlatformFormats((m) => { const n = { ...m }; if (fmt) n[postModal.platform] = fmt; else delete n[postModal.platform]; return n; }); runPublish(postModal.platform, postModal.captionText, keys, sched, fmt, fit, useOriginal); }}
-          onQueue={(keys, runAtLocal, fmt, fit, useOriginal) => { setPlatformFormats((m) => { const n = { ...m }; if (fmt) n[postModal.platform] = fmt; else delete n[postModal.platform]; return n; }); void runQueue(postModal.platform, postModal.captionText, keys, runAtLocal, fmt, fit, useOriginal); }}
+          onPublish={(keys, sched, fmt, fit, useOriginal, alsoP) => {
+            setPlatformFormats((m) => { const n = { ...m }; if (fmt) n[postModal.platform] = fmt; else delete n[postModal.platform]; return n; });
+            runPublish(postModal.platform, postModal.captionText, keys, sched, fmt, fit, useOriginal);
+            if (alsoP) runPublish(alsoP, latestCaptions[alsoP] ?? "", keys, null, platformFormats[alsoP], alsoFit(alsoP), useOriginal);
+            setPostModal(null);   // ปิดทันที — ดูความคืบหน้าที่กล่องมุมขวาล่าง
+          }}
+          onQueue={(keys, runAtLocal, fmt, fit, useOriginal, alsoP) => {
+            setPlatformFormats((m) => { const n = { ...m }; if (fmt) n[postModal.platform] = fmt; else delete n[postModal.platform]; return n; });
+            if (alsoP) {
+              const runAt = new Date(runAtLocal).toISOString();
+              void queuePosts([
+                { platform: postModal.platform, format: fmt || null, caption_text: postModal.captionText, media: toPostMedia(keys, fit, useOriginal), run_at: runAt },
+                { platform: alsoP, format: platformFormats[alsoP] || null, caption_text: latestCaptions[alsoP] ?? "", media: toPostMedia(keys, alsoFit(alsoP), useOriginal), run_at: runAt },
+              ]).then((ok) => { if (ok) setPostModal(null); });
+            } else void runQueue(postModal.platform, postModal.captionText, keys, runAtLocal, fmt, fit, useOriginal);
+          }}
           onAddDriveImages={onAddDriveImages} pushToast={pushToast}
           onManual={() => manualPost(postModal.platform, postModal.captionText)}
         />
