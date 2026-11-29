@@ -179,7 +179,7 @@ export default function AppManagerPage() {
           ) : staffApp ? (
             <StaffAppBuilder key={staffApp.id} app={staffApp} menus={rows} appLabels={appLabels} appGroups={apps} onChanged={() => setRev((n) => n + 1)} />
           ) : app ? (
-            <AppSettingsPanel key={app.key} appKey={app.key} appLabel={app.label} appId={app.id ?? null} moreLabel={app.menu_more_label ?? null}
+            <AppSettingsPanel key={app.key} appKey={app.key} appLabel={app.label} appId={app.id ?? null} appIcon={app.icon} moreLabel={app.menu_more_label ?? null}
               defaultHref={app.default_href ?? null} items={items} inHub onSaved={() => setRev((n) => n + 1)} />
           ) : (
             <div className="p-6 text-center text-sm text-slate-500">ไม่พบแอปนี้ — เลือกแอปจากรายการ</div>

@@ -462,7 +462,7 @@ export default function StandaloneApp() {
       <main className="flex-1 min-w-0 flex flex-col min-h-0">
         {showSettings ? (
           <AppSettingsPanel appKey={appKey} appLabel={app?.label ?? appKey} items={allItems}
-            appId={app?.id} moreLabel={app?.menu_more_label} defaultHref={app?.default_href}
+            appId={app?.id} appIcon={app?.icon} moreLabel={app?.menu_more_label} defaultHref={app?.default_href}
             onSaved={() => setMenuRev((n) => n + 1)} />
         ) : (() => {
           const content = (<>

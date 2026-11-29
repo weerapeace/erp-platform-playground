@@ -21,6 +21,7 @@ import { MultiUserPicker } from "@/app/tasks/multi-user-picker";
 import { MenuLayoutTab } from "./menu-layout";
 import { MenuByUserTab } from "./by-user";
 import { MenusAudienceTab } from "./menus-tab";
+import { AppIconCard } from "./app-icon-card";
 import { saveMenuAudiences, sameAudience as same } from "./audience-save";
 import { MenuPermissionMatrix } from "@/components/menu-permissions";
 import { Icon } from "@/components/icon";
@@ -39,8 +40,10 @@ export const APP_SETTINGS_PAGES: Record<string, AppSettingsPage[]> = {
   payroll: [{ href: "/payroll/settings", label: "ตั้งค่าเงินเดือน" }],
 };
 
-export function AppSettingsPanel({ appKey, appLabel, appId, moreLabel, defaultHref, items, onSaved, inHub }: {
+export function AppSettingsPanel({ appKey, appLabel, appId, appIcon, moreLabel, defaultHref, items, onSaved, inHub }: {
   appKey: string; appLabel: string;
+  /** ไอคอนบนแถบของแอป (erp_app_groups.icon) — การ์ด "ไอคอนแอป" บนสุด */
+  appIcon?: string | null;
   /** erp_app_groups.id / menu_more_label / default_href — ใช้ในแท็บจัดเรียง/ซ่อนเมนู */
   appId?: string | null; moreLabel?: string | null; defaultHref?: string | null;
   /** เมนูทั้งหมดของแอปนี้ (ไม่กรองตามคนดู) เรียงตามลำดับของแอป */
@@ -59,6 +62,7 @@ export function AppSettingsPanel({ appKey, appLabel, appId, moreLabel, defaultHr
     <div className="flex-1 min-h-0 flex flex-col bg-slate-50">
       <div className="flex-shrink-0 border-b border-slate-200 bg-white px-4 pt-3">
         <h1 className="text-lg font-semibold text-slate-800">⚙️ ตั้งค่า {appLabel}</h1>
+        <AppIconCard appKey={appKey} appId={appId} appIcon={appIcon} appLabel={appLabel} onSaved={onSaved} />
         <div className="mt-2 flex flex-wrap items-end gap-1">
           <button type="button" onClick={() => setTab("menus")} className={tabCls(tab === "menus")}><Icon name="list" /> เมนูและคนเห็น</button>
           <button type="button" onClick={() => setTab("who")} className={tabCls(tab === "who")}>👁 ใครเห็นเมนูไหน</button>

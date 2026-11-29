@@ -13,6 +13,8 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { IconPicker } from "@/components/icon-picker";
+import { AppIconEditButton, useAppBranding } from "@/components/app-icon-editor";
+import { brandIconUrl } from "@/lib/app-branding";
 import { InstallAppModal } from "@/components/install-app";
 import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 import { StaffAppHome, type StaffHomeItem } from "@/components/staff-app-home";
@@ -159,7 +161,7 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
           {problems.length > 0 && step !== "history" && (
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">ก่อนเผยแพร่: {problems.join(" · ")}</div>
           )}
-          {step === "info" && <InfoStep draft={draft} patch={patch} />}
+          {step === "info" && <InfoStep appKey={app.key} draft={draft} patch={patch} />}
           {step === "menus" && <MenusStep draft={draft} setDraft={setDraft} menus={menus} menuById={menuById} appLabels={appLabels} />}
           {step === "who" && <WhoStep audience={draft.audience ?? null} onChange={(a) => patch({ audience: a })} />}
           {step === "lock" && <LockStep draft={draft} setDraft={setDraft} menus={menus} appGroups={appGroups} />}
@@ -220,7 +222,7 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
 }
 
 // ── ขั้น 1 ──
-function InfoStep({ draft, patch }: { draft: StaffAppDraft; patch: (p: Partial<StaffAppDraft>) => void }) {
+function InfoStep({ appKey, draft, patch }: { appKey: string; draft: StaffAppDraft; patch: (p: Partial<StaffAppDraft>) => void }) {
   const field = "h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-violet-400";
   return (
     <div className="max-w-xl space-y-4">
@@ -236,6 +238,7 @@ function InfoStep({ draft, patch }: { draft: StaffAppDraft; patch: (p: Partial<S
         <span className="mb-1 block text-slate-600">ไอคอน</span>
         <IconPicker value={draft.icon ?? ""} onChange={(v) => patch({ icon: v })} suggestFrom={draft.label} />
       </div>
+      <StaffHomeIcon appKey={appKey} />
       <div className="text-sm">
         <span className="mb-1 block text-slate-600">สีหัวแอป</span>
         <div className="flex flex-wrap items-center gap-2">
@@ -476,6 +479,22 @@ function HistoryStep({ app, onLoaded }: { app: StaffAppRow; onLoaded: () => void
       <ConfirmDialog open={!!ask} onClose={() => setAsk(null)} onConfirm={() => ask && void load(ask)}
         title={`ใช้เวอร์ชัน ${ask?.version_no ?? ""} เป็นร่าง?`} confirmText="ใช้เป็นร่าง"
         message="ร่างที่แก้อยู่จะถูกแทนที่ (กดย้อนกลับได้ทันที) · พนักงานยังเห็นแบบเดิมจนกว่าจะกดเผยแพร่" />
+    </div>
+  );
+}
+
+/** รูปบนหน้าจอโฮมตอนติดตั้ง (erp_app_groups.icon_url) — ป๊อปกลาง AppIconEditButton · บันทึกทันที (ไม่ผ่านร่าง/เผยแพร่) */
+function StaffHomeIcon({ appKey }: { appKey: string }) {
+  const branding = useAppBranding(appKey);
+  return (
+    <div className="text-sm">
+      <span className="mb-1 block text-slate-600">รูปบนหน้าจอโฮม (ตอนติดตั้งแอป)</span>
+      <div className="flex items-center gap-2">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={brandIconUrl(appKey, 96, branding.version)} alt="" className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-cover" />
+        <AppIconEditButton appKey={appKey} branding={branding} label="เปลี่ยนรูป" />
+        <span className="text-xs text-slate-400">มีผลทันที ไม่ต้องกดเผยแพร่</span>
+      </div>
     </div>
   );
 }

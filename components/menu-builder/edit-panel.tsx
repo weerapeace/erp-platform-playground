@@ -7,6 +7,8 @@
 import { useState } from "react";
 import { Icon } from "@/components/icon";
 import { IconField } from "@/components/icon/icon-field";
+import { AppIconEditButton, useAppBranding } from "@/components/app-icon-editor";
+import { brandIconUrl } from "@/lib/app-branding";
 import { WhoEditor, type Role } from "@/components/app-settings-panel/menus-tab";
 import { describeAudience, type MenuAudience } from "@/lib/menu-audience";
 import { menuPlace, type AppMenuPlace } from "@/lib/app-menu-layout";
@@ -160,6 +162,7 @@ export function AppEditPanel({ app, count, onLabel, onIcon }: { app: MBApp; coun
         <span className={lbl}>ไอคอน</span>
         <IconField value={app.icon} onChange={onIcon} suggestFrom={app.label} undo={false} />
       </div>
+      <HomeIcon appKey={app.key} />
       <p className="text-xs text-slate-500">ลากหูจับ ⠿ หน้าชื่อแอปในต้นไม้เพื่อเรียงลำดับบนแถบ</p>
       <a href={`/admin/app-manager?app=${encodeURIComponent(app.key)}`} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">
         <Icon value="i:settings" /> ตั้งค่าแอปเพิ่ม (หน้าแรก · ล็อกแอป · สิทธิ์ · ติดตั้งเป็นแอป)
@@ -175,6 +178,22 @@ function Head({ icon, title, sub }: { icon: string | null; title: string; sub: s
       <div className="min-w-0">
         <div className="truncate text-sm font-medium text-slate-800">{title || "(ไม่มีชื่อ)"}</div>
         <div className="truncate text-[11px] text-slate-400">{sub}</div>
+      </div>
+    </div>
+  );
+}
+
+/** รูปบนหน้าจอโฮมตอนติดตั้ง — ป๊อปกลาง (บันทึกทันที ไม่ผ่านร่างของหน้านี้) */
+function HomeIcon({ appKey }: { appKey: string }) {
+  const branding = useAppBranding(appKey);
+  return (
+    <div>
+      <span className={lbl}>รูปบนหน้าจอโฮม (ตอนติดตั้งแอป)</span>
+      <div className="flex items-center gap-2">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={brandIconUrl(appKey, 96, branding.version)} alt="" className="h-10 w-10 rounded-xl border border-slate-200 bg-white object-cover" />
+        <AppIconEditButton appKey={appKey} branding={branding} label="เปลี่ยนรูป" />
+        <span className="text-[11px] text-slate-400">มีผลทันที</span>
       </div>
     </div>
   );
