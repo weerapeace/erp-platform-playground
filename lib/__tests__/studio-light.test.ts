@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECIPES, SUN_ID, applyRecipe, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
+import { RECIPES, SUN_ID, applyRecipe, cameraResult, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
 const one = (patch: Partial<StudioLight>, extra: Partial<StudioSetup> = {}): StudioSetup => ({
   ...defaultSetup(), ambient: 0, ...extra,
@@ -111,5 +111,33 @@ describe("studio-light", () => {
     const withRefl = computeStudio({ ...base, sun: { time: 15, az: 70, sky: "clear" }, items: [{ id: "r", kind: "refl-white", a: -60, d: 0.8 }] });
     const noRefl = computeStudio({ ...base, sun: { time: 15, az: 70, sky: "clear" } });
     expect(withRefl.ratio!).toBeLessThan(noRefl.ratio!);
+  });
+  it("ค่ากล้อง: อัตโนมัติพอดี · หรี่รูรับแสง 2 สต็อป = มืดลง 2 · ISO สูงมีน้อยส์ · f กว้าง+เลนส์ยาว = ฉากหลังเบลอกว่า", () => {
+    const base = one({ mod: "softbox", a: 40, d: 1.2 }, { subject: "face" });
+    const auto = cameraResult(base, computeStudio(base));
+    expect(Math.abs(auto.ev)).toBeLessThan(0.6);
+    const m = { ...base, cam: { mode: "manual" as const, f: auto.f, shutter: auto.shutter, iso: auto.iso } };
+    const m2 = { ...m, cam: { ...m.cam, f: auto.f * 2 } };
+    const e1 = cameraResult(m, computeStudio(m)).ev, e2 = cameraResult(m2, computeStudio(m2)).ev;
+    expect(e1 - e2).toBeCloseTo(2, 0);
+    expect(cameraResult({ ...m, cam: { ...m.cam, iso: 6400 } }, computeStudio(m)).noise).toBeGreaterThan(0.5);
+    const wide = { ...m, lens: 135, cam: { ...m.cam, f: 1.4 } }, deep = { ...m, lens: 35, cam: { ...m.cam, f: 11 } };
+    expect(cameraResult(wide, computeStudio(wide)).blur).toBeGreaterThan(cameraResult(deep, computeStudio(deep)).blur * 5);
+  });
+
+  it("วิดีโอ: แฟลชถูกพัก · ชัตเตอร์ล็อก 1/50 · ไฟต่อเนื่องยังใช้ได้", () => {
+    const s = { ...one({ type: "flash", mod: "softbox" }), media: "video" as const };
+    s.items.push({ id: "c", kind: "light", type: "cob", mod: "softbox", a: -40, d: 1.5, h: 20, power: 60, k: 5600, tilt: 0 });
+    const r = computeStudio(s);
+    expect(r.paused).toEqual(["k"]);
+    expect(r.lights.map((l) => l.id)).toEqual(["c"]);
+    expect(cameraResult(s, r).shutter).toBe(50);
+  });
+
+  it("cleanSetup ซ่อมท่าตัวแบบ/ค่ากล้อง", () => {
+    const s = cleanSetup({ pose: { turn: 400, head: -90, nod: 3 }, cam: { mode: "manual", f: 3, shutter: 100, iso: 900 }, media: "x" });
+    expect(s.pose).toEqual({ turn: 180, head: -45, nod: 3 });
+    expect(s.cam).toEqual({ mode: "manual", f: 2.8, shutter: 125, iso: 800 });
+    expect(s.media).toBe("photo");
   });
 });

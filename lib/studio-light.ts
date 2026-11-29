@@ -43,8 +43,26 @@ export type StudioSetup = {
   /** กลางแจ้ง (เจ้าของเลือก 2026-11-29): มีแดด + แสงฟ้า แทนฉากหลังและไฟห้อง */
   location: "studio" | "outdoor";
   sun: { time: number; az: number; sky: SkyKind };   // เวลา 6-18 น. · ทิศแดด (มุมรอบตัวแบบแบบเดียวกับไฟ) · สภาพฟ้า
+  /** ท่าตัวแบบ (เจ้าของเลือก 2026-11-29): turn = หันตัวในฉาก (องศา · 0 = หันหน้าทิศ 0 ของผัง · + = หันไปทางขวาของผัง) · head = หันหน้า · nod = เงย(+)/ก้ม(−) */
+  pose: { turn: number; head: number; nod: number };
+  /** ค่ากล้อง: auto = กล้องวัดแสงให้ · manual = ตั้งรูรับแสง/ชัตเตอร์/ISO เอง (ภาพสว่าง-มืดตามจริง) */
+  cam: { mode: "auto" | "manual"; f: number; shutter: number; iso: number };
+  /** ภาพนิ่ง / วิดีโอ — วิดีโอใช้แฟลชไม่ได้ · ชัตเตอร์ล็อก 1/50 (กฎ 180° ที่ 25fps) */
+  media: "photo" | "video";
   items: StudioItem[];
 };
+
+export const F_LIST = [1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22] as const;
+export const SHUTTER_LIST = [15, 30, 60, 125, 250, 500, 1000, 2000] as const;   // ตัวหาร (1/x วินาที)
+export const ISO_LIST = [100, 200, 400, 800, 1600, 3200, 6400] as const;
+export const VIDEO_SHUTTER = 50;
+/** ท่าสำเร็จ (เทียบกับทิศกล้อง) */
+export const POSES: { key: string; label: string; turn: number; head: number; nod: number; note: string }[] = [
+  { key: "front", label: "ตรง", turn: 0, head: 0, nod: 0, note: "หันตรงกล้อง" },
+  { key: "q34", label: "เฉียง 3/4", turn: 35, head: -12, nod: 0, note: "หันตัวเฉียง หน้ากลับมาหากล้องนิดหน่อย — ท่าถ่ายบุคคลยอดนิยม" },
+  { key: "profile", label: "ด้านข้าง", turn: 90, head: 0, nod: 0, note: "เห็นหน้าครึ่งเดียว (profile)" },
+  { key: "chin", label: "เชิดคาง", turn: 15, head: 0, nod: 10, note: "เงยหน้านิด ๆ ไฟสูงเข้าตาง่ายขึ้น" },
+];
 
 // ───────── ตารางอุปกรณ์ ─────────
 
@@ -174,6 +192,7 @@ export function defaultSetup(): StudioSetup {
     subject: "bag", bag: { shape: "tote", material: "gloss", color: "#7a3b16" }, skin: "tan",
     backdrop: "gray", bgDist: 1.2, lens: 85, camA: 0, camH: 5, wb: "auto", ambient: 0.1,
     location: "studio", sun: { time: 16.5, az: -120, sky: "clear" },
+    pose: { turn: 0, head: 0, nod: 0 }, cam: { mode: "auto", f: 4, shutter: 125, iso: 400 }, media: "photo",
     items: [
       { id: "k1", kind: "light", type: "cob", mod: "softbox", a: 45, d: 1.4, h: 30, power: 100, k: 5600, tilt: 0 },
       { id: "f1", kind: "light", type: "cob", mod: "umbrella", a: -50, d: 2, h: 10, power: 40, k: 5600, tilt: 0 },
@@ -215,6 +234,13 @@ export function cleanSetup(v: unknown): StudioSetup {
     wb: o.wb === "auto" ? "auto" : num(o.wb, 2700, 7500, 5600), ambient: num(o.ambient, 0, 1, d.ambient),
     location: o.location === "outdoor" ? "outdoor" : "studio",
     sun: (() => { const su = (o.sun ?? {}) as Record<string, unknown>; return { time: Math.round(num(su.time, 6, 18, d.sun.time) * 2) / 2, az: Math.round(num(su.az, -180, 180, d.sun.az)), sky: pick(su.sky, Object.keys(SKIES) as SkyKind[], d.sun.sky) }; })(),
+    pose: (() => { const p = (o.pose ?? {}) as Record<string, unknown>; return { turn: Math.round(num(p.turn, -180, 180, 0)), head: Math.round(num(p.head, -45, 45, 0)), nod: Math.round(num(p.nod, -20, 20, 0)) }; })(),
+    cam: (() => {
+      const c = (o.cam ?? {}) as Record<string, unknown>;
+      const snap = (v: unknown, list: readonly number[], dflt: number) => { const n = Number(v); return Number.isFinite(n) ? list.reduce((a, b) => (Math.abs(Math.log(b / n)) < Math.abs(Math.log(a / n)) ? b : a)) : dflt; };
+      return { mode: c.mode === "manual" ? "manual" as const : "auto" as const, f: snap(c.f, F_LIST, d.cam.f), shutter: snap(c.shutter, SHUTTER_LIST, d.cam.shutter), iso: snap(c.iso, ISO_LIST, d.cam.iso) };
+    })(),
+    media: o.media === "video" ? "video" : "photo",
     items,
   };
 }
@@ -263,6 +289,7 @@ export type LightResult = {
   apparent: number;                        // ขนาดที่เห็น (เรเดียนโดยประมาณ)
   rgb: [number, number, number]; blocked: boolean; bgE: number; shape: (typeof MODIFIERS)[ModifierKey]["shape"]; front: boolean;
   beam: number;                            // ตัวแบบอยู่ตรงไหนของลำแสง (1 = กลางลำ · น้อยลง = เอียงหัวไฟออก/feathering)
+  flash?: boolean;                         // แฟลช (ความสว่างไม่ขึ้นกับชัตเตอร์)
 };
 
 export type StudioResult = {
@@ -279,6 +306,8 @@ export type StudioResult = {
   /** กลางแจ้ง: แสงจากฟ้า (นุ่มมาก มาจากด้านบน/ฝั่งฟ้าเปิด) · แดดอยู่ใน lights (id = SUN_ID) */
   sky?: { dir: V3; e: number; rgb: [number, number, number] };
   sun?: { el: number; az: number; scrim: boolean };
+  /** วิดีโอ: แฟลชที่ถูกพักไว้ (id) */
+  paused: string[];
 };
 
 /** ความสว่างที่ผิวหนึ่งจุด (normal n) ได้รับ — ไฟนุ่ม "ห่อ" รอบตัวแบบได้มากกว่า (wrap lighting) */
@@ -304,8 +333,10 @@ export function computeStudio(s: StudioSetup): StudioResult {
   const scrims = s.items.filter((i): i is StudioControl => i.kind === "scrim");
   const bgPt: [number, number] = [0, -s.bgDist];
   const outdoor = s.location === "outdoor";
+  const paused: string[] = [];
   for (const it of s.items) {
     if (it.kind !== "light") continue;
+    if (s.media === "video" && it.type === "flash") { paused.push(it.id); continue; }   // วิดีโอ: แฟลชวาบเดียว ใช้ไม่ได้
     const T = LIGHT_TYPES[it.type], M = modSpec(it);
     const d = Math.max(0.3, it.d);
     const out = T.output * M.eff * (it.power / 100);
@@ -329,7 +360,7 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const apparent = M.size / d;
     const dir = lightDir(it, s.camA);
     // ขอบลำของตัวปรับแสงนุ่มกว่ากลางลำ (เทคนิค feathering) → นุ่มขึ้นนิดหน่อย
-    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1) * (scrimmed ? 0.45 : 1), soft: scrimmed ? Math.max(0.75, clamp01(apparent / 1.1)) : clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent: scrimmed ? Math.max(apparent, 1.2) : apparent, rgb: kelvinRgb(it.k), blocked, bgE: outdoor ? 0 : bgE, shape: scrimmed ? "rect" : M.shape, front: dir[2] > 0.1, beam });
+    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1) * (scrimmed ? 0.45 : 1), soft: scrimmed ? Math.max(0.75, clamp01(apparent / 1.1)) : clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent: scrimmed ? Math.max(apparent, 1.2) : apparent, rgb: kelvinRgb(it.k), blocked, bgE: outdoor ? 0 : bgE, shape: scrimmed ? "rect" : M.shape, front: dir[2] > 0.1, beam, flash: it.type === "flash" });
   }
   // ── กลางแจ้ง: แดด (แหล่งแสงไกล ไม่ลดตามระยะ) + แสงฟ้า
   let sky: StudioResult["sky"]; let sunInfo: StudioResult["sun"];
@@ -375,7 +406,8 @@ export function computeStudio(s: StudioSetup): StudioResult {
         got += l.e * Math.max(0, cos + 0.25) * 0.4;
         continue;
       }
-      const src = s.items.find((x) => x.id === l.id) as StudioLight;
+      const src = s.items.find((x) => x.id === l.id) as StudioLight | undefined;
+      if (!src) continue;
       const lp = planXZ(src.a, src.d);
       const toL = [lp[0] - rp[0], lp[1] - rp[1]], face = [-rp[0], -rp[1]];
       const cos = (toL[0] * face[0] + toL[1] * face[1]) / ((Math.hypot(toL[0], toL[1]) * Math.hypot(face[0], face[1])) || 1);
@@ -411,7 +443,68 @@ export function computeStudio(s: StudioSetup): StudioResult {
     fstop = { f, label: `f/${f}` };
   }
   const softness = totalE > 0 ? lights.reduce((a, l) => a + l.soft * l.e, 0) / totalE : 0;
-  return { lights, bounce, fillFloor, bgE: bgE * exposure, bgRgb, keyId: key?.id ?? null, exposure, wbRgb, ratio, fstop, softness, sky, sun: sunInfo };
+  return { lights, bounce, fillFloor, bgE: bgE * exposure, bgRgb, keyId: key?.id ?? null, exposure, wbRgb, ratio, fstop, softness, sky, sun: sunInfo, paused };
+}
+
+// ───────── กล้อง: รูรับแสง / ชัตเตอร์ / ISO ─────────
+
+/** กรอบภาพสูงกี่เมตร (เท่ากับจอ 3D) */
+export function frameHeight(s: StudioSetup): number {
+  if (s.subject === "bag") return (s.bag.shape === "tote" ? 0.3 : s.bag.shape === "cross" ? 0.2 : 0.26) * 2.3;
+  return s.subject === "face" ? 0.42 : s.subject === "half" ? 0.95 : 2.05;
+}
+/** ระยะกล้อง→ตัวแบบ (ม.) — เลนส์ยาวต้องถอยไกลเพื่อให้ตัวแบบเต็มกรอบเท่าเดิม (เซนเซอร์ฟูลเฟรม สูง 24 มม.) */
+export const subjectDistance = (s: StudioSetup) => (frameHeight(s) * s.lens) / 24;
+
+export type CameraResult = {
+  f: number; shutter: number; iso: number;
+  ev: number;            // + = สว่างเกิน · − = มืด (สต็อป)
+  mult: number;          // ตัวคูณความสว่างของภาพ (2^ev)
+  blur: number;          // ฉากหลังเบลอ = สัดส่วนของความสูงภาพ (วงกลมพร่ามัว)
+  noise: number;         // เม็ดน้อยส์ 0-1
+  notes: string[];
+};
+
+/** ค่ากล้องที่ใช้จริง + ภาพสว่าง/มืดกี่สต็อป · อ้างอิง: ค่ารูรับแสงแนะนำของ computeStudio = ISO 400 · 1/125 */
+export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
+  const video = s.media === "video";
+  const peak = 0.9 / Math.max(1e-6, r.exposure);
+  const raw = 4 * Math.sqrt(peak / 0.35);                 // รูรับแสงที่พอดีที่ ISO 400 · 1/125
+  const tot = r.lights.reduce((a, l) => a + l.e, 0) + (r.sky?.e ?? 0) + r.fillFloor;
+  const cont = tot > 0 ? (tot - r.lights.filter((l) => l.flash).reduce((a, l) => a + l.e, 0)) / tot : 1;   // ส่วนที่เป็นไฟต่อเนื่อง
+  const shutTerm = (sh: number) => Math.log2(cont * (125 / sh) + (1 - cont));   // แฟลช: ชัตเตอร์ไม่มีผล (คุมแค่แสงห้อง)
+  const nearest = (list: readonly number[], v: number) => list.reduce((a, b) => (Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a));
+  let f: number, shutter: number, iso: number;
+  if (s.cam.mode === "auto") {
+    shutter = video ? VIDEO_SHUTTER : 125;
+    const need = raw * Math.pow(2, shutTerm(shutter) / 2);   // รูรับแสงที่พอดีที่ ISO 400 + ชัตเตอร์นี้
+    iso = 400;
+    if (need < 2.8) iso = nearest(ISO_LIST, Math.min(6400, 400 * (2.8 / need) ** 2));
+    else if (need > 11) iso = nearest(ISO_LIST, Math.max(100, 400 * (11 / need) ** 2));
+    f = nearest(F_LIST, Math.min(22, Math.max(1.4, need * Math.sqrt(iso / 400))));
+  } else {
+    f = s.cam.f; shutter = video ? VIDEO_SHUTTER : s.cam.shutter; iso = s.cam.iso;
+  }
+  const ev = r.lights.length || r.sky ? Math.log2((raw * raw) / (f * f)) + shutTerm(shutter) + Math.log2(iso / 400) : -6;
+  const evR = Math.round(ev * 10) / 10;
+  // ฉากหลังเบลอ: วงกลมพร่ามัวบนเซนเซอร์ = F² / (N·(u−F)) × ระยะฉาก/(u+ระยะฉาก) → เทียบความสูงเซนเซอร์ 24 มม.
+  const F = s.lens / 1000, u = Math.max(F * 2, subjectDistance(s)), bg = s.location === "outdoor" ? 8 : s.bgDist;
+  const blur = ((F * F) / (f * (u - F))) * (bg / (u + bg)) / 0.024;
+  const noise = Math.max(0, Math.min(1, Math.log2(iso / 800) / 3));
+  const notes: string[] = [];
+  if (evR > 0.4) notes.push(`ภาพสว่างเกิน ${evR.toFixed(1)} สต็อป — หรี่รูรับแสง (เลข f มากขึ้น) เร่งชัตเตอร์ หรือลด ISO`);
+  else if (evR < -0.4) notes.push(`ภาพมืดไป ${Math.abs(evR).toFixed(1)} สต็อป — เปิดรูรับแสงกว้างขึ้น (เลข f น้อยลง) ชัตเตอร์ช้าลง หรือเพิ่ม ISO`);
+  if (blur > 0.03) notes.push("ฉากหลังเบลอมาก (ระยะชัดตื้น) — รูรับแสงกว้าง + เลนส์ยาว + ตัวแบบห่างฉาก");
+  if (iso >= 1600) notes.push(`ISO ${iso} มีเม็ดน้อยส์ — เพิ่มไฟหรือเปิดรูรับแสงแทนจะได้ภาพเนียนกว่า`);
+  if (!video && cont > 0.5 && shutter < Math.min(125, s.lens)) notes.push(`ชัตเตอร์ 1/${shutter} ช้ากว่า 1/${Math.round(s.lens)} — ถือกล้องมือเปล่าภาพอาจสั่น ใช้ขาตั้งกล้อง`);
+  if (!video && cont < 0.95 && shutter > 250) notes.push(`แฟลชใช้ชัตเตอร์เร็วสุดราว 1/250 — 1/${shutter} ภาพจะมีแถบดำ (เกิน sync speed)`);
+  if (video) notes.push("วิดีโอ 25fps: ชัตเตอร์ล็อก 1/50 (กฎ 180°) การเคลื่อนไหวดูเป็นธรรมชาติ — คุมความสว่างด้วยรูรับแสง ISO หรือ ND");
+  return { f, shutter, iso, ev: evR, mult: Math.pow(2, Math.max(-4, Math.min(4, ev))), blur: Math.max(0, blur), noise, notes };
+}
+
+/** ผลแสงหลังใส่ค่ากล้อง (ภาพสว่าง/มืดตามจริง) — ใช้วาดจอกล้อง */
+export function withCamera(r: StudioResult, c: CameraResult): StudioResult {
+  return c.mult === 1 ? r : { ...r, exposure: r.exposure * c.mult, bgE: r.bgE * c.mult };
 }
 
 /** อ่านอัตราส่วนไฟเป็นภาษาคน · ต่างกันกี่สต็อป */
@@ -530,5 +623,5 @@ export const RECIPES: (() => StudioRecipe)[] = [
 /** สร้างชุดไฟจากสูตร (ได้ id ใหม่ทุกครั้ง) */
 export function applyRecipe(r: StudioRecipe, base: StudioSetup): StudioSetup {
   const d = defaultSetup();
-  return cleanSetup({ ...base, camA: 0, camH: d.camH, wb: "auto", ambient: d.ambient, bgDist: d.bgDist, location: d.location, sun: d.sun, ...r.setup, bag: r.setup.bag ?? base.bag, items: r.setup.items.map((i) => ({ ...i, id: newId() })) });
+  return cleanSetup({ ...base, camA: 0, camH: d.camH, wb: "auto", ambient: d.ambient, bgDist: d.bgDist, location: d.location, sun: d.sun, pose: d.pose, ...r.setup, bag: r.setup.bag ?? base.bag, items: r.setup.items.map((i) => ({ ...i, id: newId() })) });
 }

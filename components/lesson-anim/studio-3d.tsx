@@ -39,10 +39,22 @@ function framing(s: StudioSetup): { target: [number, number, number]; aim: [numb
 const posAround = (aim: number[], a: number, h: number, d: number): [number, number, number] =>
   [aim[0] + d * Math.sin(rad(a)) * Math.cos(rad(h)), aim[1] + d * Math.sin(rad(h)), aim[2] + d * Math.cos(rad(a)) * Math.cos(rad(h))];
 
-type Stage = { update: (s: StudioSetup, r: StudioResult) => void; resize: () => void; dispose: () => void };
+type Stage = { update: (s: StudioSetup, r: StudioResult, blur?: number) => void; resize: () => void; dispose: () => void };
+/** เลเยอร์ของตัวแบบ — แยกวาดเพื่อทำฉากหลังเบลอ (ระยะชัดตื้น) โดยตัวแบบยังคม */
+const SUBJ_L = 4;
+const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, onLost: () => void): Stage {
-  const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
+  renderer.setClearColor(0x000000, 1);
+  // จอซ้อนสำหรับฉากหลังเบลอ: วาดฉากหลัง (เบลอ) แล้ววางตัวแบบ (คม) ทับ
+  const over = document.createElement("canvas");
+  over.className = "pointer-events-none absolute inset-0 h-full w-full"; over.style.display = "none";
+  box.appendChild(over);
+  const octx = over.getContext("2d");
+  const canBlur = !!octx && "filter" in octx;
+  const buf = document.createElement("canvas"); const bctx = buf.getContext("2d");
+  let blurFrac = 0;
   renderer.physicallyCorrectLights = true;
   renderer.outputEncoding = T.sRGBEncoding;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -213,7 +225,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const sclera = new T.MeshPhysicalMaterial({ color: srgb("#cfc8bd"), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.03, envMap: cubeRT.texture, envMapIntensity: 0.9 });
     const iris = new T.MeshPhysicalMaterial({ color: srgb("#24170f"), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.02, envMap: cubeRT.texture, envMapIntensity: 1.6 });
     const browMat = new T.MeshStandardMaterial({ color: srgb("#2a1d16"), roughness: 0.8 });
-    const head = new T.Group(); head.position.set(0, 1.62, 0); grp.add(head);
+    const head = new T.Group(); head.position.set(0, 1.62, 0); grp.add(head); grp.userData.head = head;
     // กะโหลก: ทรงไข่ คางแคบ
     const skull = new T.SphereGeometry(1, 56, 40);
     const p = skull.attributes.position;
@@ -256,6 +268,26 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   //   โหลดครั้งแรกที่เลือก "คน" · ระหว่างโหลด / โหลดไม่ได้ = ใช้หุ่นประกอบเดิม (buildPerson) · ใช้ตัวเดียวทั้ง หน้า / ครึ่งตัว / เต็มตัว
   let woman: any = null; let womanState: "idle" | "loading" | "ready" | "failed" = "idle";
   let skinMat: any = null;
+  let womanMeshes: any[] = []; let headKey = "0,0";
+  /** หันหน้า/เงย-ก้ม: หมุนจุดรอบคอ ตามน้ำหนัก (คอล่าง 0 → คาง 1) — ตัวไม่ขยับ */
+  function poseHead(yaw: number, nod: number) {
+    const k = `${yaw},${nod}`; if (k === headKey) return; headKey = k;
+    const N = [0, 1.5, -0.01], Y = rad(yaw), X = -rad(nod);
+    for (const o of womanMeshes) {
+      const g = o.geometry, p0 = g.userData.p0 as Float32Array, n0 = g.userData.n0 as Float32Array | undefined, w = g.userData.w as Float32Array;
+      const P = g.attributes.position.array as Float32Array, Nn = g.attributes.normal?.array as Float32Array | undefined;
+      for (let i = 0; i < w.length; i++) {
+        const j = i * 3, ww = w[i];
+        if (ww === 0) { P[j] = p0[j]; P[j + 1] = p0[j + 1]; P[j + 2] = p0[j + 2]; if (Nn && n0) { Nn[j] = n0[j]; Nn[j + 1] = n0[j + 1]; Nn[j + 2] = n0[j + 2]; } continue; }
+        const cy = Math.cos(Y * ww), sy = Math.sin(Y * ww), cx = Math.cos(X * ww), sx = Math.sin(X * ww);
+        const rot = (x: number, y: number, z: number): [number, number, number] => { const y1 = y * cx - z * sx, z1 = y * sx + z * cx; return [x * cy + z1 * sy, y1, -x * sy + z1 * cy]; };
+        const [x, y, z] = rot(p0[j] - N[0], p0[j + 1] - N[1], p0[j + 2] - N[2]);
+        P[j] = x + N[0]; P[j + 1] = y + N[1]; P[j + 2] = z + N[2];
+        if (Nn && n0) { const n = rot(n0[j], n0[j + 1], n0[j + 2]); Nn[j] = n[0]; Nn[j + 1] = n[1]; Nn[j + 2] = n[2]; }
+      }
+      g.attributes.position.needsUpdate = true; if (g.attributes.normal) g.attributes.normal.needsUpdate = true;
+    }
+  }
   const HAIR_TINT = new T.Color(0.1, 0.07, 0.055);
   let last: [StudioSetup, StudioResult] | null = null;
   let disposed = false;
@@ -287,8 +319,38 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
         if (/eyes_inner/.test(n)) { m.envMap = cubeRT.texture; m.envMapIntensity = 0.4; }
         m.needsUpdate = true;
       });
-      woman = g; womanState = "ready";
-      if (last) update(last[0], last[1]);
+      // ทำให้หันหน้าแยกจากตัวได้: แปลงจุดของหุ่นเป็นพิกัดจริง (เมตร) แล้วหมุนเฉพาะช่วงคอขึ้นไป (หุ่นไม่มีโครงกระดูก)
+      g.updateMatrixWorld(true);
+      const pivot = new T.Group(); const meshes: any[] = [];
+      g.traverse((o: any) => { if (o.isMesh) meshes.push(o); });
+      const seen = new Set<any>();
+      const toFloat = (a: any) => {
+        if (!a) return null;
+        const arr = (a.isInterleavedBufferAttribute ? a.data.array : a.array) as ArrayLike<number>;
+        const div = arr instanceof Int16Array ? 32767 : arr instanceof Int8Array ? 127 : arr instanceof Uint16Array ? 65535 : arr instanceof Uint8Array ? 255 : 1;
+        const out = new Float32Array(a.count * 3);
+        for (let i = 0; i < a.count; i++) {
+          const v = [a.getX(i), a.getY(i), a.getZ(i)];
+          for (let c = 0; c < 3; c++) out[i * 3 + c] = a.normalized ? Math.max(-1, v[c] / div) : v[c];
+        }
+        return new T.BufferAttribute(out, 3);
+      };
+      for (const o of meshes) {
+        let geo = o.geometry; if (seen.has(geo)) geo = geo.clone(); seen.add(geo);
+        geo.setAttribute("position", toFloat(geo.attributes.position));
+        if (geo.attributes.normal) geo.setAttribute("normal", toFloat(geo.attributes.normal));
+        if (geo.attributes.tangent) { geo.deleteAttribute("tangent"); if (o.material.vertexTangents) { o.material.vertexTangents = false; o.material.needsUpdate = true; } }   // จุดหมุนได้ = ใช้ทิศผิวคำนวณเอง
+        geo.applyMatrix4(o.matrixWorld); o.geometry = geo;
+        o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1); o.frustumCulled = false;
+        pivot.add(o);
+        const P = geo.attributes.position.array as Float32Array;
+        const w = new Float32Array(geo.attributes.position.count);
+        for (let i = 0; i < w.length; i++) w[i] = smooth(1.42, 1.53, P[i * 3 + 1]);
+        geo.userData.p0 = P.slice(); geo.userData.n0 = (geo.attributes.normal?.array as Float32Array | undefined)?.slice(); geo.userData.w = w;
+      }
+      womanMeshes = meshes;
+      woman = pivot; womanState = "ready";
+      if (last) update(last[0], last[1], blurFrac);
     }, undefined, () => { womanState = "failed"; })).catch(() => { womanState = "failed"; });
   }
   /** สีผิว: คูณสีจากภาพผิวต้นฉบับ (ผิวขาว) ด้วยอัตราส่วนเทียบผิวขาว */
@@ -330,17 +392,42 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   }
 
   let raf = 0;
+  const bgObjs = new Set<any>([floor, cove, wall]);
   const draw = () => {
     raf = 0;
     if (subject) subject.visible = false;
     cubeCam.update(renderer, scene);
     if (subject) subject.visible = true;
-    renderer.render(scene, camera);
+    // ไฟทุกดวง + ของที่ทำเงา (flag/สกริม/ขาไฟ) ต้องอยู่เลเยอร์ตัวแบบด้วย ตัวแบบจะได้รับแสง/เงาครบตอนแยกวาด
+    scene.traverse((o: any) => { if (o.isLight || (o.isMesh && o.castShadow && !bgObjs.has(o) && !o.layers.test(subjMask))) o.layers.enable(SUBJ_L); });
+    const px = blurFrac * canvas.height;
+    if (!canBlur || px < 0.6) {
+      over.style.display = "none";
+      camera.layers.set(0); camera.layers.enable(SUBJ_L);
+      renderer.render(scene, camera);
+      return;
+    }
+    // 1) ตัวแบบอย่างเดียว (พื้นโปร่ง) → เก็บไว้ · เงาคิดจากตัวแบบ + ของที่บังแสง
+    const bgCol = scene.background; scene.background = null; renderer.setClearColor(0x000000, 0);
+    camera.layers.set(SUBJ_L); renderer.render(scene, camera);
+    if (buf.width !== canvas.width || buf.height !== canvas.height) { buf.width = canvas.width; buf.height = canvas.height; }
+    bctx!.clearRect(0, 0, buf.width, buf.height); bctx!.drawImage(canvas, 0, 0);
+    // 2) ฉากหลังอย่างเดียว (ใช้เงาชุดเดิม → เงาตัวแบบยังตกบนฉาก)
+    scene.background = bgCol; renderer.setClearColor(0x000000, 1);
+    camera.layers.set(0); renderer.shadowMap.autoUpdate = false; renderer.render(scene, camera); renderer.shadowMap.autoUpdate = true;
+    if (over.width !== canvas.width || over.height !== canvas.height) { over.width = canvas.width; over.height = canvas.height; }
+    const c = octx!;
+    c.filter = "none"; c.drawImage(canvas, 0, 0);
+    c.filter = `blur(${px.toFixed(1)}px)`; c.drawImage(canvas, 0, 0);
+    c.filter = "none"; c.drawImage(buf, 0, 0);
+    over.style.display = "block";
+    camera.layers.set(0); camera.layers.enable(SUBJ_L);
   };
+  const subjMask = (() => { const l = new T.Layers(); l.set(SUBJ_L); return l; })();
   const schedule = () => { if (!raf) raf = requestAnimationFrame(draw); };
 
-  function update(s: StudioSetup, r: StudioResult) {
-    last = [s, r];
+  function update(s: StudioSetup, r: StudioResult, blur = 0) {
+    last = [s, r]; blurFrac = blur;
     const fr = framing(s);
     const aim = fr.aim;
     const wb = r.wbRgb, ex = r.exposure;
@@ -374,9 +461,14 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     if (sk !== subjectKey) {
       if (subject) { scene.remove(subject); if (subject !== woman) disposeTree(subject); }
       subject = useWoman ? woman : person ? buildPerson(s) : buildBag(s);
-      scene.add(subject); subjectKey = sk;
+      subject.traverse((o: any) => o.layers.set(SUBJ_L));
+      scene.add(subject); subjectKey = sk; headKey = "";
     }
     if (useWoman) tintSkin(s.skin);
+    // ท่าตัวแบบ: หันทั้งตัว + หันหน้า/เงย-ก้ม
+    subject.rotation.y = rad(s.pose.turn);
+    if (useWoman) poseHead(s.pose.head, s.pose.nod);
+    else if (subject.userData.head) { subject.userData.head.rotation.set(-rad(s.pose.nod), rad(s.pose.head), 0, "YXZ"); }
     cubeCam.position.set(aim[0], aim[1], aim[2] + (s.subject === "bag" ? 0.02 : 0.08));
     // กล้อง: เลนส์ (ฟูลเฟรม สูง 24 มม.) → มุมรับภาพ · ระยะถอยให้ตัวแบบเต็มกรอบเท่าเดิม (เลนส์ยาว = ถอยไกล ฉากหลังแคบลง)
     const fov = 2 * Math.atan(12 / s.lens);
@@ -410,7 +502,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const lights = s.items.filter((i): i is StudioLight => i.kind === "light");
     const res = new Map(r.lights.map((l) => [l.id, l]));
     const rank = [...lights].sort((a, b) => (res.get(b.id)?.e ?? 0) - (res.get(a.id)?.e ?? 0)).map((l) => l.id);
-    const alive = new Set(lights.map((l) => l.id));
+    const alive = new Set(lights.filter((l) => res.has(l.id)).map((l) => l.id));   // แฟลชที่พักไว้ (วิดีโอ) = ถอดไฟออก
     for (const [id, rg] of rigs) if (!alive.has(id)) {
       scene.remove(rg.spot, rg.spot.target, rg.panel, ...rg.subs); rg.spot.shadow.map?.dispose?.(); rg.panel.geometry.dispose(); rg.panel.material.dispose(); rigs.delete(id);
     }
@@ -521,6 +613,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   function dispose() {
     if (raf) cancelAnimationFrame(raf);
     disposed = true;
+    over.remove();
     if (woman && subject !== woman) disposeTree(woman);
     canvas.removeEventListener("webglcontextlost", onCtxLost);
     for (const rg of rigs.values()) { rg.spot.shadow.map?.dispose?.(); rg.panel.geometry.dispose(); }
@@ -544,12 +637,12 @@ export function webglAvailable(): boolean {
   } catch { return false; }
 }
 
-export function Studio3D({ s, r, onReady, onFail }: { s: StudioSetup; r: StudioResult; onReady?: () => void; onFail: () => void }) {
+export function Studio3D({ s, r, blur = 0, onReady, onFail }: { s: StudioSetup; r: StudioResult; blur?: number; onReady?: () => void; onFail: () => void }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<Stage | null>(null);
-  const latest = useRef({ s, r });
-  latest.current = { s, r };
+  const latest = useRef({ s, r, blur });
+  latest.current = { s, r, blur };
   const cbs = useRef({ onReady, onFail });
   cbs.current = { onReady, onFail };
 
@@ -561,21 +654,21 @@ export function Studio3D({ s, r, onReady, onFail }: { s: StudioSetup; r: StudioR
       try { st = createStage(T, canvasRef.current, boxRef.current, () => cbs.current.onFail()); }
       catch { cbs.current.onFail(); return; }
       stageRef.current = st;
-      st.update(latest.current.s, latest.current.r);
+      st.update(latest.current.s, latest.current.r, latest.current.blur);
       ro = new ResizeObserver(() => st.resize()); ro.observe(boxRef.current);
       requestAnimationFrame(() => alive && cbs.current.onReady?.());
     }).catch(() => alive && cbs.current.onFail());
     return () => { alive = false; ro?.disconnect(); stageRef.current?.dispose(); stageRef.current = null; };
   }, []);
 
-  useEffect(() => { stageRef.current?.update(s, r); }, [s, r]);
+  useEffect(() => { stageRef.current?.update(s, r, blur); }, [s, r, blur]);
 
   return (
     <div ref={boxRef} className="relative w-full overflow-hidden rounded-lg bg-slate-900">
       <canvas ref={canvasRef} className="block h-auto w-full" style={{ aspectRatio: "4 / 3" }} role="img" aria-label="ภาพจากกล้องแบบ 3 มิติ" />
       {s.subject !== "bag" && (
         <a href="https://sketchfab.com/3d-models/scifi-girl-v01-96340701c2ed4d37851c7d9109eee9c0" target="_blank" rel="noopener noreferrer"
-          className="absolute bottom-1 left-1.5 rounded bg-black/40 px-1.5 py-0.5 text-[10px] leading-tight text-white/75 hover:text-white">
+          className="absolute bottom-1 left-1.5 z-10 rounded bg-black/40 px-1.5 py-0.5 text-[10px] leading-tight text-white/75 hover:text-white">
           หุ่น: Scifi Girl v.01 โดย patrix · CC BY-NC-SA 4.0 (ดัดแปลง)
         </a>
       )}
