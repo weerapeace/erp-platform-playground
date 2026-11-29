@@ -26,6 +26,16 @@ const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x
 const css = (c: readonly number[]) => `rgb(${c.map((v) => Math.round(clamp(v, 0, 255))).join(",")})`;
 const hex = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const isLight = (i: StudioItem): i is StudioLight => i.kind === "light";
+/** สีลำแสงในผัง: ตามสีไฟแต่เข้มพอเห็นบนพื้นสว่าง (3200K ส้ม · 5600K เหลืองเข้ม · 6500K ฟ้า) — สีจริงของไฟเกือบขาวจนกลืนพื้น */
+const BEAM_STOPS: [number, [number, number, number]][] = [[2700, [234, 88, 12]], [3200, [249, 115, 22]], [4300, [245, 158, 11]], [5600, [234, 179, 8]], [6500, [56, 189, 248]], [7500, [59, 130, 246]]];
+function beamColor(k: number): string {
+  for (let i = 1; i < BEAM_STOPS.length; i++) {
+    const [k1, c1] = BEAM_STOPS[i];
+    if (k <= k1) { const [k0, c0] = BEAM_STOPS[i - 1]; const t = Math.max(0, (k - k0) / (k1 - k0)); return css(c0.map((v, j) => v + (c1[j] - v) * t)); }
+  }
+  return css(BEAM_STOPS[BEAM_STOPS.length - 1][1]);
+}
+const BEAMS_KEY = "erp.studioLab.beams.v1";
 const fmtTime = (t: number) => `${Math.floor(t)}:${t % 1 ? "30" : "00"}`;
 
 // ───────── ย้อนกลับ/ทำซ้ำ ─────────
@@ -86,7 +96,7 @@ const sel = "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[1
 const PX = 42, CX = 150, CY = 128, CAM_D = 2.5;
 function itemLabel(it: StudioItem) { return isLight(it) ? `${LIGHT_TYPES[it.type].label} · ${modSpec(it).label}` : CONTROLS[it.kind].label; }
 
-function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r: StudioResult; selId: string | null; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void }) {
+function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSetup; r: StudioResult; selId: string | null; beams: boolean; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
   const drag = useRef<string | null>(null);
   const pt = (e: RPointerEvent) => { const b = ref.current!.getBoundingClientRect(); return [((e.clientX - b.left) * 300) / b.width - CX, ((e.clientY - b.top) * 260) / b.height - CY] as const; };
@@ -121,12 +131,20 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
       <g transform={`translate(${camX},${camY}) rotate(${-s.camA})`}>
         <polygon points={`0,0 ${-Math.tan((fov * Math.PI) / 180) * 120},-120 ${Math.tan((fov * Math.PI) / 180) * 120},-120`} fill="#94A3B8" opacity="0.13" />
       </g>
-      {/* ลำแสง */}
-      {s.items.filter(isLight).map((l) => {
+      {/* ลำแสง (แบบ B · เจ้าของเลือก 2026-11-29): ใกล้ไฟเข้ม ไกลจาง = แสงจางตามระยะ · ไฟที่เลือกเด่น ดวงอื่นจาง */}
+      {beams && s.items.filter(isLight).map((l) => {
         const [x, y] = xy(l.a, l.d); const res = r.lights.find((q) => q.id === l.id);
-        const sp = Math.min(70, modSpec(l).spread) * (Math.PI / 180); const ang = Math.atan2(CY - y, CX - x); const len = Math.hypot(CX - x, CY - y) + 40;
+        const sp = Math.min(70, modSpec(l).spread) * (Math.PI / 180); const ang = Math.atan2(CY - y, CX - x); const len = Math.hypot(CX - x, CY - y) + 70;
         const p1 = [x + Math.cos(ang - sp) * len, y + Math.sin(ang - sp) * len], p2 = [x + Math.cos(ang + sp) * len, y + Math.sin(ang + sp) * len];
-        return <polygon key={`b${l.id}`} points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={css(kelvinRgb(l.k))} opacity={res?.blocked ? 0.06 : 0.1 + (l.power / 100) * 0.12} />;
+        const on = l.id === selId, col = beamColor(l.k), gid = `plb${l.id}`;
+        const a0 = res?.blocked ? 0.12 : 0.28 + (l.power / 100) * 0.32;
+        return (
+          <g key={`b${l.id}`} opacity={on ? 1 : 0.4}>
+            <defs><radialGradient id={gid} cx={x} cy={y} r={len} gradientUnits="userSpaceOnUse"><stop offset="0" stopColor={col} stopOpacity={a0} /><stop offset="0.55" stopColor={col} stopOpacity={a0 * 0.35} /><stop offset="1" stopColor={col} stopOpacity="0" /></radialGradient></defs>
+            <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={`url(#${gid})`} />
+            <path d={`M${x} ${y} L${p1.join(" ")} M${x} ${y} L${p2.join(" ")}`} stroke={col} strokeOpacity={on ? 0.75 : 0.35} strokeWidth="1" strokeDasharray="3 2" fill="none" />
+          </g>
+        );
       })}
       {/* ตัวแบบ */}
       {subjPerson
@@ -164,6 +182,28 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
           </g>
         );
       })}
+      {/* ป้ายบนลำแสงของไฟที่เลือก: แสงถึงตัวแบบเทียบไฟหลัก · แสงถึงฉากเทียบที่ตัวแบบ */}
+      {beams && (() => {
+        const l = s.items.find((i): i is StudioLight => i.id === selId && isLight(i)); if (!l) return null;
+        const res = r.lights.find((q) => q.id === l.id); if (!res) return null;
+        const keyE = Math.max(...r.lights.map((q) => q.e), 0.0001);
+        const [x, y] = xy(l.a, l.d); const ang = Math.atan2(CY - y, CX - x);
+        const subjTxt = r.keyId === l.id ? "ถึงตัวแบบ 100% (ไฟหลัก)" : `ถึงตัวแบบ ${Math.round((res.e / keyE) * 100)}% ของไฟหลัก`;
+        const bgPct = res.e > 0 ? Math.round((res.bgE / res.e) * 100) : 0;
+        const midX = CX + (x - CX) * 0.62, midY = CY + (y - CY) * 0.62;   // ค่อนไปทางไฟ ไม่ทับตัวแบบ
+        // จุดที่แกนลำแสงชนฉากหลัง (ถ้าส่องไปทางฉาก)
+        const dy = Math.sin(ang), hitT = dy < -0.05 ? (bgY - y) / dy : null;
+        const hx = hitT !== null ? x + Math.cos(ang) * hitT : 0;
+        const tag = (tx: number, ty: number, t: string, k: string) => (
+          <g key={k}><rect x={tx - t.length * 2.3 - 4} y={ty - 9} width={t.length * 4.6 + 8} height="13" rx="3" fill="#FFFFFF" fillOpacity="0.9" stroke="#F59E0B" strokeWidth="0.6" /><text x={tx} y={ty} fontSize="9" fill="#B45309" textAnchor="middle">{t}</text></g>
+        );
+        return (
+          <g pointerEvents="none">
+            {tag(clamp(midX, 60, 240), clamp(midY - 10, 14, 250), subjTxt, "s")}
+            {!outdoor && hitT !== null && hx > 16 && hx < 284 && tag(clamp(hx, 50, 250), bgY + 16, `ถึงฉาก ${bgPct}% ของที่ตัวแบบ`, "b")}
+          </g>
+        );
+      })()}
     </svg>
   );
 }
@@ -171,7 +211,7 @@ function PlanView({ s, r, selId, onSelect, onMove, onCam }: { s: StudioSetup; r:
 // ───────── มองด้านข้าง (ข้อ 1 · แบบใหม่ 2026-11-29) ─────────
 // ฉากหลังอยู่ซ้าย · กล้องอยู่ขวา (หน้าตัวแบบ) · ไฟด้านหน้าตัวแบบอยู่ฝั่งกล้อง ไฟหลังตัวแบบอยู่ฝั่งฉาก
 // ลากตัวไฟขึ้น/ลง = มุมสูง · ลากปุ่มกลมหน้าไฟ = เอียงหัวไฟ (feathering)
-function SideView({ s, selId, onHeight, onTilt }: { s: StudioSetup; selId: string | null; onHeight: (id: string, h: number) => void; onTilt: (id: string, t: number) => void }) {
+function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId: string | null; beams: boolean; onHeight: (id: string, h: number) => void; onTilt: (id: string, t: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
   const drag = useRef<{ id: string; mode: "h" | "t" } | null>(null);
   const SX = 150, SY = 76, FL = 150, P = 40;
@@ -248,7 +288,7 @@ function SideView({ s, selId, onHeight, onTilt }: { s: StudioSetup; selId: strin
         const startDrag = (mode: "h" | "t") => (e: RPointerEvent) => { e.stopPropagation(); drag.current = { id: l.id, mode }; ref.current?.setPointerCapture(e.pointerId); };
         return (
           <g key={l.id} opacity={on ? 1 : 0.45}>
-            <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={css(kelvinRgb(l.k))} opacity={on ? 0.22 : 0.12} />
+            {beams && <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={beamColor(l.k)} opacity={on ? 0.28 : 0.12} />}
             <line x1={x} y1={y} x2={x} y2={FL} stroke="#94A3B8" strokeDasharray="2 3" />
             <g onPointerDown={startDrag("h")} className="cursor-ns-resize">
               <g transform={`translate(${x},${y}) rotate(${rot})`}><LightGlyph type={l.type} mod={l.mod} color={css(kelvinRgb(l.k))} sel={on} view="side" s={24} /></g>
@@ -508,6 +548,8 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const [selId, setSelId] = useState<string | null>(s.items[0]?.id ?? null);
   const [recipe, setRecipe] = useState<StudioRecipe | null>(null);
   const [view2, setView2] = useState<"plan" | "side">("plan");
+  const [beams, setBeams] = useState(() => { try { return localStorage.getItem(BEAMS_KEY) !== "0"; } catch { return true; } });
+  const toggleBeams = () => setBeams((b) => { try { localStorage.setItem(BEAMS_KEY, b ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !b; });
   const [copied, setCopied] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const r = useMemo(() => computeStudio(s), [s]);
@@ -694,11 +736,12 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {([["plan", "ผังบน"], ["side", "ด้านข้าง (สูง/เอียง)"]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setView2(k)} className={`rounded-md px-2 py-0.5 ${view2 === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-100"}`}>{l}</button>
         ))}
+        <button type="button" onClick={toggleBeams} aria-pressed={beams} title={beams ? "ซ่อนลำแสง" : "โชว์ลำแสง"} className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${beams ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}><Icon name={beams ? "eye" : "eye-off"} /> ลำแสง</button>
         <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? "ลากไฟ/กล้องได้" : "ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง"}</span>
       </div>
       {view2 === "plan"
-        ? <PlanView s={s} r={r} selId={selKey} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} />
-        : <SideView s={s} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}
+        ? <PlanView s={s} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} />
+        : <SideView s={s} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}
     </div>
   );
 
