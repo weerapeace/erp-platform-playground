@@ -102,3 +102,13 @@ ref.current?.insert([
 - ชี้การ์ด/กล่อง (rectangle/ellipse/diamond) → จุด 4 ด้าน → ลากไปปล่อยบนการ์ด/กล่องอื่น = ลูกศรหักฉากผูกสองฝั่ง (`startBinding/endBinding` + `fixedPoint`) ย้ายการ์ดเส้นตาม
 - เส้นใหม่จากเครื่องมือลูกศรเป็นหักฉากเป็นค่าเริ่ม (`initialData.appState.currentItemArrowType = "elbow"`)
 - ปุ่มทุกปุ่มอ่านกระดาน "ตอนกด" (`api.getSceneElements()`) ไม่ใช่ค่าตอน render — กดติดกันเร็ว ๆ แล้วไม่ทับกัน (เคยพลาดตอนทดสอบ)
+
+## โซน pre-production วิดีโอแฟชั่น (เพิ่ม 2026-11-29 · ข้อ 1-4 + 7-8 · ช็อตใหม่เก็บแบบ A)
+
+- ชนิดโซนใหม่ใน `lib/board-section-templates` (ตั้งที่ /tasks/settings แท็บเทมเพลตโซน หรือป๊อป Section บนกระดาน):
+  - **pick = เลือกรายการ** 3 แบบ: ชิปกดเลือก (ตัวเลือกตั้งต้นในเทมเพลต + เพิ่ม/แก้/ลบเฉพาะกระดานได้ — ลบ = ซ่อนในกระดานนี้ ย้อนกลับได้) · พิมพ์ข้อความ · โทนสี (สูงสุด 8)
+  - **product = สินค้า**: เลือกกรอบ → ปุ่ม ＋ SKU / ＋ Parent SKU (ตั้งว่ารับแบบไหน) → การ์ดสินค้าเดิมเรียงในกรอบเอง
+  - **shots = Shot list**: เลือกจากคลัง Video Shot (`ShotPickerModal`) หรือวางลิงก์ IG/TikTok/Pinterest/YouTube → ป๊อปตัดช่วงของคลัง (`ShotEditor`) → เก็บเข้าคลังด้วย (ไม่มีสิทธิ์เขียนคลัง = ใส่แค่กระดาน) · ติ๊กถ่ายแล้ว · ลากสลับ · ลบย้อนได้ · เล่นเฉพาะช่วง (`VideoSegmentPlayer`)
+- ค่าบนกระดานเก็บที่ `customData.zoneValue` ของกรอบ (`cleanZoneValue`) + วาดสรุปในกรอบใหม่ทุกครั้ง (ข้อความ / แถบสี · `customData.zoneView` = id กรอบ) → พิมพ์/บันทึกรูปออกด้วย
+- แผง: `components/canvas-cards/zone-panel.tsx` (PC = ลอยขวา · มือถือ = แผ่นล่างจอ) · ต่อสายใน `use-card-kit` (`writeZoneValue`, `placeCardsInZone`)
+- เทมเพลตสำเร็จรูป `fashionPreProductionTemplate()` 10 โซน — ปุ่ม "＋ สำเร็จรูป: Fashion Video" ในตัวแก้เทมเพลต

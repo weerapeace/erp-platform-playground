@@ -4,6 +4,8 @@
  *   • เก็บที่ ui_config key BOARD_SECTION_TEMPLATES_KEY = { templates: BoardSectionTemplate[] }
  *   • กระดานที่ใช้: กระดานบรีฟของงาน (brief) · กระดานแคมเปญ (campaign) — ผ่านชุดการ์ดกลาง components/canvas-cards/use-card-kit
  *   • โซนชนิด task / content มีปุ่ม ＋ งาน / ＋ คอนเทนต์ ตอนกดเลือกกรอบบนกระดาน (การ์ดใหม่วางในกรอบนั้น)
+ *   • (2026-11-29 · pre-production วิดีโอแฟชั่น) pick = เลือกรายการ (ชิป / พิมพ์ข้อความ / โทนสี) · product = ＋ สินค้า (SKU / Parent)
+ *     · shots = Shot list ดึงจากคลัง Video Shot (lib/video-shot) หรือวางลิงก์ใหม่แล้วตัดช่วง → ค่าที่เลือกบนกระดานเก็บใน customData.zoneValue ของกรอบ
  * pure (ไม่ยิง DB) · เทสต์ lib/__tests__/board-section-templates.test.ts
  */
 export const BOARD_SECTION_TEMPLATES_KEY = "board_section_templates";
@@ -11,8 +13,12 @@ export const BENTO_COLS = 4;
 export const BENTO_MAX_ROWS = 8;
 
 export type BoardKind = "brief" | "campaign";
-export type SectionKind = "none" | "task" | "content";
-export type SectionBlock = { id: string; name: string; x: number; y: number; w: number; h: number; kind: SectionKind };
+export type SectionKind = "none" | "task" | "content" | "pick" | "product" | "shots";
+export type PickMode = "chips" | "text" | "tone";
+export type ProductAccept = "sku" | "parent";
+/** pick = โซนเลือกรายการ: แบบ + ตัวเลือกตั้งต้น (ชิป = คำ · โทนสี = #rrggbb) · accept = โซนสินค้ารับ SKU / Parent */
+export type SectionPick = { mode: PickMode; options: string[] };
+export type SectionBlock = { id: string; name: string; x: number; y: number; w: number; h: number; kind: SectionKind; pick?: SectionPick; accept?: ProductAccept[] };
 export type BoardSectionTemplate = { id: string; name: string; boards: BoardKind[]; blocks: SectionBlock[] };
 /** presets = ชื่อโซนเดี่ยวสำเร็จรูปในป๊อป Section ต่อชนิดกระดาน (เพิ่ม/แก้/ลบได้ในป๊อป) */
 export type BoardSectionConfig = { templates: BoardSectionTemplate[]; presets: Record<BoardKind, string[]> };
@@ -34,7 +40,35 @@ export const SECTION_KIND_OPTIONS: { value: SectionKind; th: string; en: string 
   { value: "none", th: "โซนทั่วไป", en: "Plain zone" },
   { value: "task", th: "โซนงาน (มีปุ่ม ＋ งาน)", en: "Tasks zone (＋ Task button)" },
   { value: "content", th: "โซนคอนเทนต์ (มีปุ่ม ＋ คอนเทนต์)", en: "Content zone (＋ Content button)" },
+  { value: "pick", th: "โซนเลือกรายการ (ชิป / ข้อความ / โทนสี)", en: "Pick zone (chips / text / colour tones)" },
+  { value: "product", th: "โซนสินค้า (มีปุ่ม ＋ สินค้า)", en: "Products zone (＋ Product button)" },
+  { value: "shots", th: "โซน Shot list (คลัง Video Shot + ตัดคลิป)", en: "Shot list zone (Video Shot library + trimmed clips)" },
 ];
+export const PICK_MODE_OPTIONS: { value: PickMode; th: string; en: string }[] = [
+  { value: "chips", th: "ชิปให้กดเลือก", en: "Chips to tap" },
+  { value: "text", th: "พิมพ์ข้อความ", en: "Free text" },
+  { value: "tone", th: "เลือกโทนสี", en: "Colour tones" },
+];
+/** โทนสีตั้งต้น (โหมดโทนสี) — โทนดิน/ธรรมชาติที่ใช้บ่อยกับงานแฟชั่น */
+export const DEFAULT_TONES = ["#2b2420", "#5a4335", "#8a6a4f", "#b99b7b", "#e3d5c1", "#f4efe7", "#4f6355", "#7d8f74", "#2f4858", "#6b8a9a", "#a3472f", "#d08c60"];
+export const MAX_TONES = 8;
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+/** ตัวเลือกของโซนเลือกรายการ: ชิป = คำไม่ซ้ำ ≤40 ตัว (≤40 ข้อ) · โทนสี = #rrggbb ตัวเล็ก */
+export function cleanPickOptions(mode: PickMode, v: unknown): string[] {
+  const arr = (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string").map((x) => x.trim());
+  if (mode === "tone") return [...new Set(arr.filter((x) => HEX_RE.test(x)).map((x) => x.toLowerCase()))].slice(0, 40);
+  return [...new Set(arr.map((x) => x.slice(0, 40)).filter(Boolean))].slice(0, 40);
+}
+function cleanPick(v: unknown): SectionPick {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const mode: PickMode = o.mode === "text" || o.mode === "tone" ? o.mode : "chips";
+  const options = cleanPickOptions(mode, o.options);
+  return { mode, options: mode === "tone" && !Array.isArray(o.options) ? [...DEFAULT_TONES] : options };
+}
+const cleanAccept = (v: unknown): ProductAccept[] => {
+  const a = [...new Set((Array.isArray(v) ? v : []).filter((x): x is ProductAccept => x === "sku" || x === "parent"))];
+  return a.length ? a : ["sku", "parent"];
+};
 export const BOARD_KIND_OPTIONS: { value: BoardKind; th: string; en: string }[] = [
   { value: "brief", th: "กระดานบรีฟของงาน", en: "Task brief board" },
   { value: "campaign", th: "กระดานแคมเปญ", en: "Campaign board" },
@@ -54,8 +88,11 @@ export function cleanBlock(raw: unknown): SectionBlock | null {
   const h = clampInt(o.h, 1, 4, 1);
   const x = clampInt(o.x, 0, BENTO_COLS - w, 0);
   const y = clampInt(o.y, 0, BENTO_MAX_ROWS - h, 0);
-  const kind: SectionKind = o.kind === "task" || o.kind === "content" ? o.kind : "none";
-  return { id: typeof o.id === "string" && o.id ? o.id : newId(), name, x, y, w, h, kind };
+  const kind: SectionKind = o.kind === "task" || o.kind === "content" || o.kind === "pick" || o.kind === "product" || o.kind === "shots" ? o.kind : "none";
+  const out: SectionBlock = { id: typeof o.id === "string" && o.id ? o.id : newId(), name, x, y, w, h, kind };
+  if (kind === "pick") out.pick = cleanPick(o.pick);
+  if (kind === "product") out.accept = cleanAccept(o.accept);
+  return out;
 }
 
 export function cleanSectionConfig(raw: unknown): BoardSectionConfig {
@@ -97,6 +134,23 @@ export function defaultSectionConfig(): BoardSectionConfig {
   };
 }
 
+/** เทมเพลตสำเร็จรูป "Fashion Video Pre-Production" 10 โซน (เจ้าของเลือก 2026-11-29) — ปุ่มในตัวแก้เทมเพลตใส่ให้ (id ใหม่ทุกครั้ง) */
+export function fashionPreProductionTemplate(id = newId()): BoardSectionTemplate {
+  const b = (name: string, x: number, y: number, w: number, h: number, kind: SectionKind, extra: Partial<SectionBlock> = {}): SectionBlock => ({ id: newId(), name, x, y, w, h, kind, ...extra });
+  return { id, name: "Fashion Video Pre-Production", boards: ["campaign", "brief"], blocks: [
+    b("Concept / Story", 0, 0, 2, 1, "pick", { pick: { mode: "text", options: [] } }),
+    b("Mood & Tone", 2, 0, 1, 1, "pick", { pick: { mode: "chips", options: ["Minimal", "Luxury", "Raw / Natural", "Dreamy", "Street", "Editorial", "Romantic", "Bold"] } }),
+    b("Color tone", 3, 0, 1, 1, "pick", { pick: { mode: "tone", options: [...DEFAULT_TONES] } }),
+    b("Look / Styling", 0, 1, 2, 1, "product", { accept: ["sku", "parent"] }),
+    b("Model / Casting", 2, 1, 1, 1, "none"),
+    b("Location", 3, 1, 1, 1, "none"),
+    b("Shot list", 0, 2, 2, 2, "shots"),
+    b("กล้อง & แสง", 2, 2, 1, 1, "pick", { pick: { mode: "chips", options: ["24mm", "35mm", "50mm", "85mm", "Handheld", "Gimbal", "Dolly", "Drone", "Slow-motion", "Golden hour", "Overcast", "Studio light"] } }),
+    b("เพลง / เสียง", 3, 2, 1, 1, "pick", { pick: { mode: "text", options: [] } }),
+    b("Reference", 2, 3, 2, 1, "none"),
+  ] };
+}
+
 export const templatesFor = (cfg: BoardSectionConfig, board: BoardKind) => cfg.templates.filter((t) => t.boards.includes(board) && t.blocks.length > 0);
 
 /** กล่องสองกล่องทับกันไหม */
@@ -130,14 +184,14 @@ export function templateFrames(tpl: BoardSectionTemplate): Record<string, unknow
     type: "frame", children: [], name: b.name,
     x: b.x * (cw + gap), y: b.y * (ch + gap),
     width: b.w * cw + (b.w - 1) * gap, height: b.h * ch + (b.h - 1) * gap,
-    customData: { sectionKind: b.kind, sectionTemplate: tpl.id },
+    customData: { sectionKind: b.kind, sectionTemplate: tpl.id, ...(b.pick ? { sectionPick: b.pick } : {}), ...(b.accept ? { sectionAccept: b.accept } : {}) },
   }));
 }
 
 /** ชนิดโซนของกรอบบนกระดาน — ดู customData ก่อน · ไม่มี (กรอบเก่า/วางเอง) = เดาจากชื่อที่ตรงกับเทมเพลต */
 export function frameSectionKind(frame: { name?: unknown; customData?: unknown }, cfg: BoardSectionConfig | null): SectionKind {
   const d = (frame.customData ?? {}) as Record<string, unknown>;
-  if (d.sectionKind === "task" || d.sectionKind === "content") return d.sectionKind;
+  if (d.sectionKind === "task" || d.sectionKind === "content" || d.sectionKind === "pick" || d.sectionKind === "product" || d.sectionKind === "shots") return d.sectionKind;
   if (d.sectionKind === "none") return "none";
   const name = typeof frame.name === "string" ? frame.name.trim() : "";
   if (!name || !cfg) return "none";
@@ -150,4 +204,74 @@ export function slotInFrame(frame: { x: number; y: number; width: number }, n: n
   const perRow = Math.max(1, Math.floor((frame.width - card.pad * 2 + card.gap) / (card.w + card.gap)));
   const col = n % perRow, row = Math.floor(n / perRow);
   return { x: frame.x + card.pad + col * (card.w + card.gap), y: frame.y + card.top + row * (card.h + card.gap) };
+}
+
+// ─────────────────────────────────────────────────────────────
+// ค่าในโซนบนกระดาน (2026-11-29) — เก็บที่ customData.zoneValue ของกรอบ · วาดสรุปเป็นข้อความ/แถบสีในกรอบ
+// ─────────────────────────────────────────────────────────────
+
+/** ช็อตในโซน Shot list — คัดลอกค่าจากคลัง (แก้ในคลังทีหลัง โซนไม่เปลี่ยนตาม) · shotId = ช็อตในคลัง (ถ้ามี) */
+export type ZoneShot = { id: string; url: string; title: string; start: number | null; end: number | null; size?: string | null; move?: string | null; done?: boolean; shotId?: string | null };
+/** chosen = ชิปที่เลือก · extra = ตัวเลือกที่เพิ่มบนกระดานนี้ · hidden = ตัวเลือกตั้งต้นที่ลบออกในกระดานนี้ · text = ข้อความ · tones = โทนที่เลือก */
+export type ZoneValue = { chosen?: string[]; extra?: string[]; hidden?: string[]; text?: string; tones?: string[]; shots?: ZoneShot[] };
+export const ZONE_SHOTS_MAX = 60;
+
+const strList = (v: unknown, max = 40, len = 40) => [...new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string").map((x) => x.trim().slice(0, len)).filter(Boolean))].slice(0, max);
+const secOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v * 10) / 10 : null);
+
+export function cleanZoneValue(raw: unknown): ZoneValue {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: ZoneValue = {};
+  const chosen = strList(o.chosen); if (chosen.length) out.chosen = chosen;
+  const extra = strList(o.extra); if (extra.length) out.extra = extra;
+  const hidden = strList(o.hidden); if (hidden.length) out.hidden = hidden;
+  if (typeof o.text === "string" && o.text.trim()) out.text = o.text.slice(0, 2000);
+  const tones = strList(o.tones, MAX_TONES, 7).filter((x) => HEX_RE.test(x)).map((x) => x.toLowerCase()); if (tones.length) out.tones = tones;
+  const shots: ZoneShot[] = [];
+  const seen = new Set<string>();
+  for (const s of Array.isArray(o.shots) ? o.shots : []) {
+    const r = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+    const id = typeof r.id === "string" ? r.id.slice(0, 40) : "";
+    const url = typeof r.url === "string" ? r.url.trim().slice(0, 500) : "";
+    if (!id || seen.has(id) || !/^https?:\/\//i.test(url)) continue;
+    seen.add(id);
+    let start = secOrNull(r.start), end = secOrNull(r.end);
+    if (start !== null && end !== null && end <= start) end = null;
+    shots.push({ id, url, title: typeof r.title === "string" && r.title.trim() ? r.title.trim().slice(0, 120) : "ช็อต", start, end,
+      ...(typeof r.size === "string" && r.size ? { size: r.size.slice(0, 20) } : {}), ...(typeof r.move === "string" && r.move ? { move: r.move.slice(0, 20) } : {}),
+      ...(r.done === true ? { done: true } : {}), ...(typeof r.shotId === "string" && r.shotId ? { shotId: r.shotId.slice(0, 40) } : {}) });
+    if (shots.length >= ZONE_SHOTS_MAX) break;
+  }
+  if (shots.length) out.shots = shots;
+  return out;
+}
+
+/** ตัวเลือกที่โชว์ในโซนเลือกรายการ = ตัวตั้งต้น (เว้นที่ลบในกระดานนี้) + ที่เพิ่มบนกระดาน */
+export function zonePickOptions(pick: SectionPick, v: ZoneValue): string[] {
+  const hidden = new Set(v.hidden ?? []);
+  return [...new Set([...pick.options.filter((o) => !hidden.has(o)), ...(v.extra ?? [])])];
+}
+
+/** ตั้งค่าของกรอบบนกระดาน: customData ก่อน · กรอบเก่า/วางเอง = เดาจากชื่อที่ตรงกับเทมเพลต */
+export function frameZoneConfig(frame: { name?: unknown; customData?: unknown }, cfg: BoardSectionConfig | null): { kind: SectionKind; pick: SectionPick | null; accept: ProductAccept[] } {
+  const kind = frameSectionKind(frame, cfg);
+  const d = (frame.customData ?? {}) as Record<string, unknown>;
+  const name = typeof frame.name === "string" ? frame.name.trim() : "";
+  const fromTpl = cfg && name ? cfg.templates.flatMap((t) => t.blocks).find((b) => b.name === name && b.kind === kind) : undefined;
+  const pick = kind === "pick" ? (d.sectionPick ? cleanPick(d.sectionPick) : fromTpl?.pick ?? { mode: "chips" as const, options: [] }) : null;
+  const accept = kind === "product" ? (d.sectionAccept ? cleanAccept(d.sectionAccept) : fromTpl?.accept ?? ["sku", "parent"]) : [];
+  return { kind, pick, accept };
+}
+
+/** เวลา วินาที → m:ss */
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+export const zoneShotRange = (s: Pick<ZoneShot, "start" | "end">) => (s.start === null && s.end === null ? "" : `${mmss(s.start ?? 0)}–${s.end !== null ? mmss(s.end) : "จบ"}`);
+
+/** ข้อความสรุปที่วาดในกรอบ (พิมพ์/บันทึกรูปออกด้วย) · ว่าง = ไม่วาด */
+export function zoneValueText(kind: SectionKind, pick: SectionPick | null, v: ZoneValue): string {
+  if (kind === "pick" && pick?.mode === "chips") return [...(v.chosen ?? []).map((c) => `● ${c}`), ...(v.text ? [v.text] : [])].join("\n");
+  if (kind === "pick" && pick?.mode === "text") return v.text ?? "";
+  if (kind === "pick" && pick?.mode === "tone") return (v.tones ?? []).join("  ");
+  if (kind === "shots") return (v.shots ?? []).map((s, i) => `${s.done ? "☑" : "☐"} ${i + 1}. ${s.title}${zoneShotRange(s) ? ` (${zoneShotRange(s)})` : ""}`).join("\n");
+  return "";
 }

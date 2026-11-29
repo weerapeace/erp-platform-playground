@@ -56,3 +56,54 @@ describe("โซนสำเร็จรูป (แก้ได้ในป๊�
     expect(c.presets.brief).toEqual([]);
   });
 });
+
+import { cleanZoneValue, fashionPreProductionTemplate, frameZoneConfig, zonePickOptions, zoneValueText, DEFAULT_TONES, ZONE_SHOTS_MAX } from "@/lib/board-section-templates";
+describe("โซน pre-production แฟชั่น (2026-11-29)", () => {
+  it("เก็บชนิดใหม่ + ตั้งค่าย่อย · ค่าเพี้ยนทิ้ง", () => {
+    const c = cleanSectionConfig({ templates: [{ name: "x", boards: ["brief"], blocks: [
+      { name: "Mood", x: 0, y: 0, w: 1, h: 1, kind: "pick", pick: { mode: "chips", options: [" A ", "A", "", "B"] } },
+      { name: "Tone", x: 1, y: 0, w: 1, h: 1, kind: "pick", pick: { mode: "tone", options: ["#ABCDEF", "red", "#abcdef"] } },
+      { name: "Tone2", x: 2, y: 0, w: 1, h: 1, kind: "pick", pick: { mode: "tone" } },
+      { name: "Look", x: 3, y: 0, w: 1, h: 1, kind: "product", accept: ["parent", "bad"] },
+      { name: "Shots", x: 0, y: 1, w: 2, h: 1, kind: "shots", pick: { mode: "chips", options: ["x"] } },
+    ] }] });
+    const [mood, tone, tone2, look, shots] = c.templates[0].blocks;
+    expect(mood.pick).toEqual({ mode: "chips", options: ["A", "B"] });
+    expect(tone.pick).toEqual({ mode: "tone", options: ["#abcdef"] });
+    expect(tone2.pick!.options).toEqual(DEFAULT_TONES);
+    expect(look.accept).toEqual(["parent"]);
+    expect(shots.pick).toBeUndefined();
+  });
+  it("เทมเพลตสำเร็จรูป 10 โซน ไม่ทับกัน ผ่านตัวล้างข้อมูลครบ", () => {
+    const tpl = fashionPreProductionTemplate("f1");
+    expect(tpl.blocks).toHaveLength(10);
+    for (const b of tpl.blocks) expect(canPlace(tpl.blocks, b.id, b)).toBe(true);
+    const back = cleanSectionConfig({ templates: [tpl] }).templates[0];
+    expect(back.blocks.map((b) => b.kind)).toEqual(tpl.blocks.map((b) => b.kind));
+    expect(templateFrames(tpl)[1].customData).toMatchObject({ sectionKind: "pick", sectionPick: { mode: "chips" } });
+  });
+  it("ค่าในโซน: ช็อตลิงก์ผิด/id ซ้ำทิ้ง · จบก่อนเริ่ม = ไม่มีจบ · โทนสูงสุด 8", () => {
+    const v = cleanZoneValue({ chosen: ["A", "A"], tones: Array.from({ length: 12 }, (_, i) => `#00000${i % 10}`), shots: [
+      { id: "s1", url: "https://youtu.be/abc", title: "Wide", start: 12, end: 5, done: true },
+      { id: "s1", url: "https://youtu.be/x", title: "dup" },
+      { id: "s2", url: "javascript:alert(1)", title: "bad" },
+    ] });
+    expect(v.chosen).toEqual(["A"]);
+    expect(v.tones!.length).toBe(8);
+    expect(v.shots).toEqual([{ id: "s1", url: "https://youtu.be/abc", title: "Wide", start: 12, end: null, done: true }]);
+    expect(ZONE_SHOTS_MAX).toBe(60);
+  });
+  it("ตัวเลือกบนกระดาน = ตั้งต้น − ที่ลบ + ที่เพิ่ม · ข้อความสรุปในกรอบ", () => {
+    const pick = { mode: "chips" as const, options: ["A", "B"] };
+    expect(zonePickOptions(pick, { hidden: ["A"], extra: ["C"] })).toEqual(["B", "C"]);
+    expect(zoneValueText("pick", pick, { chosen: ["B"], text: "ลมแรง" })).toBe("● B\nลมแรง");
+    expect(zoneValueText("shots", null, { shots: [{ id: "a", url: "https://x.co", title: "Wide", start: 12, end: 18, done: true }, { id: "b", url: "https://x.co", title: "Close", start: null, end: null }] }))
+      .toBe("☑ 1. Wide (0:12–0:18)\n☐ 2. Close");
+  });
+  it("กรอบบนกระดาน: อ่านจาก customData ก่อน · กรอบเก่าเดาจากชื่อในเทมเพลต", () => {
+    const cfg = cleanSectionConfig({ templates: [fashionPreProductionTemplate("f1")] });
+    expect(frameZoneConfig({ name: "Mood & Tone" }, cfg)).toMatchObject({ kind: "pick", pick: { mode: "chips" } });
+    expect(frameZoneConfig({ name: "อะไรก็ได้", customData: { sectionKind: "product", sectionAccept: ["sku"] } }, cfg)).toMatchObject({ kind: "product", accept: ["sku"] });
+    expect(frameZoneConfig({ name: "Shot list" }, cfg).kind).toBe("shots");
+  });
+});

@@ -5,6 +5,7 @@
  *  • หลายเทมเพลต · แต่ละอันเลือกได้ว่าใช้กับกระดานบรีฟของงาน / กระดานแคมเปญ
  *  • ตาราง 4 ช่อง: ลากกล่องเพื่อย้าย · ลากมุมขวาล่างเพื่อปรับขนาด · มือถือปรับขนาดด้วยปุ่ม − / +
  *  • ชนิดโซน: ทั่วไป / งาน / คอนเทนต์ (โซนงาน/คอนเทนต์ มีปุ่ม ＋ ที่กรอบบนกระดาน)
+ *    + (2026-11-29) เลือกรายการ (ชิป/ข้อความ/โทนสี + ตัวเลือกตั้งต้น) · สินค้า (รับ SKU/Parent) · Shot list · ปุ่มเทมเพลตสำเร็จรูป Fashion Video
  *  • แก้ในร่างก่อน → กด "บันทึก" · ↶ ย้อนทีละขั้น · ลบเทมเพลต = ย้อนกลับได้จากแจ้งผล
  *  • เก็บ ui_config board_section_templates (ประวัติการแก้ลง audit ที่ /api/ui-config) · ตรรกะ = lib/board-section-templates
  */
@@ -13,9 +14,9 @@ import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import {
-  BENTO_COLS, BENTO_MAX_ROWS, BOARD_KIND_OPTIONS, BOARD_SECTION_TEMPLATES_KEY, SECTION_KIND_OPTIONS,
-  canPlace, cleanSectionConfig, firstFreeSpot, newId, usedRows,
-  type BoardKind, type BoardSectionConfig, type SectionBlock, type SectionKind,
+  BENTO_COLS, BENTO_MAX_ROWS, BOARD_KIND_OPTIONS, BOARD_SECTION_TEMPLATES_KEY, SECTION_KIND_OPTIONS, PICK_MODE_OPTIONS, DEFAULT_TONES,
+  canPlace, cleanSectionConfig, cleanPickOptions, fashionPreProductionTemplate, firstFreeSpot, newId, usedRows,
+  type BoardKind, type BoardSectionConfig, type PickMode, type ProductAccept, type SectionBlock, type SectionKind,
 } from "@/lib/board-section-templates";
 import { clearSectionTemplatesCache } from "@/components/canvas-cards/section-templates-cache";
 
@@ -23,7 +24,50 @@ const KIND_CLS: Record<SectionKind, string> = {
   none: "border-violet-300 bg-violet-50 text-violet-800",
   task: "border-sky-300 bg-sky-50 text-sky-800",
   content: "border-emerald-300 bg-emerald-50 text-emerald-800",
+  pick: "border-amber-300 bg-amber-50 text-amber-800",
+  product: "border-rose-300 bg-rose-50 text-rose-800",
+  shots: "border-slate-400 bg-slate-100 text-slate-800",
 };
+const PICK_TH: Record<PickMode, string> = { chips: "ชิป", text: "ข้อความ", tone: "โทนสี" };
+const PICK_EN: Record<PickMode, string> = { chips: "Chips", text: "Text", tone: "Tones" };
+const KIND_BADGE: Record<Exclude<SectionKind, "none">, [string, string]> = {
+  task: ["＋ งาน", "＋ Task"], content: ["＋ คอนเทนต์", "＋ Content"], pick: ["เลือกรายการ", "Pick"], product: ["＋ สินค้า", "＋ Product"], shots: ["Shot list", "Shot list"],
+};
+
+/** ตัวเลือกตั้งต้นของโซนเลือกรายการ — เพิ่ม/แก้/ลบ (ชิป = คำ · โทนสี = สี) */
+function PickOptionsEditor({ mode, options, onChange }: { mode: PickMode; options: string[]; onChange: (o: string[]) => void }) {
+  const t = useT();
+  const [val, setVal] = useState(mode === "tone" ? "#8a6a4f" : "");
+  const [editIdx, setEditIdx] = useState<number | null>(null);
+  const add = () => { const next = cleanPickOptions(mode, [...options, val]); if (next.length !== options.length) { onChange(next); if (mode !== "tone") setVal(""); } };
+  if (mode === "text") return <p className="text-[11px] text-slate-400">{t("โซนนี้ให้พิมพ์ข้อความอิสระบนกระดาน — ไม่ต้องตั้งตัวเลือก", "This zone takes free text on the board — no options needed")}</p>;
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[11px] text-slate-500">{mode === "tone" ? t("โทนสีตั้งต้น (กดสี = ลบ)", "Starting tones (click to remove)") : t("ตัวเลือกตั้งต้น (กดคำ = แก้ · × = ลบ)", "Starting options (click to edit · × to remove)")}</p>
+      <div className="flex flex-wrap gap-1">
+        {options.map((o, i) => mode === "tone" ? (
+          <button key={o} type="button" onClick={() => onChange(options.filter((x) => x !== o))} title={t("ลบ " + o, "Remove " + o)} className="h-6 w-6 rounded-md border border-white shadow-[0_0_0_1px_#cbd5e1]" style={{ background: o }} />
+        ) : editIdx === i ? (
+          <input key={o} autoFocus defaultValue={o} className="h-6 w-28 rounded-full border border-violet-300 px-2 text-[11px]"
+            onBlur={(e) => { const v = e.target.value.trim(); setEditIdx(null); if (v && v !== o) onChange(cleanPickOptions(mode, options.map((x, j) => (j === i ? v : x)))); }}
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") setEditIdx(null); }} />
+        ) : (
+          <span key={o} className="inline-flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700">
+            <button type="button" onClick={() => setEditIdx(i)} title={t("แก้", "Edit")}>{o}</button>
+            <button type="button" onClick={() => onChange(options.filter((_, j) => j !== i))} className="text-slate-400 hover:text-rose-600" aria-label={t("ลบ", "Remove")}>×</button>
+          </span>
+        ))}
+      </div>
+      <div className="flex gap-1">
+        {mode === "tone"
+          ? <input type="color" value={val} onChange={(e) => setVal(e.target.value)} className="h-7 w-10 cursor-pointer rounded border border-slate-200" aria-label={t("สี", "Colour")} />
+          : <input value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") add(); }} placeholder={t("เพิ่มตัวเลือก", "Add an option")} className="h-7 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-xs" />}
+        <button type="button" onClick={add} className="h-7 rounded-lg border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50">＋ {t("เพิ่ม", "Add")}</button>
+        {mode === "tone" && <button type="button" onClick={() => onChange([...DEFAULT_TONES])} className="h-7 rounded-lg px-2 text-[11px] text-slate-500 hover:underline">{t("ชุดตั้งต้น", "Defaults")}</button>}
+      </div>
+    </div>
+  );
+}
 
 /** initialTplId = เปิดมาที่เทมเพลตนี้ ("new" = สร้างเทมเพลตใหม่ทันที) · ใช้ทั้งหน้าตั้งค่า และป๊อป Section บนกระดาน */
 export function BoardSectionTemplatesManager({ showToast, initialTplId, defaultBoard }: { showToast: (m: string) => void; initialTplId?: string; defaultBoard?: BoardKind }) {
@@ -82,6 +126,18 @@ export function BoardSectionTemplatesManager({ showToast, initialTplId, defaultB
     change((c) => ({ ...c, templates: [...c.templates, { id, name: t("เทมเพลตใหม่", "New template"), boards: defaultBoard ? [defaultBoard] : ["brief", "campaign"], blocks: [{ id: newId(), name: t("ไอเดีย", "Ideas"), x: 0, y: 0, w: 2, h: 1, kind: "none" }] }] }));
     setTplId(id); setSelId(null);
   };
+  // เทมเพลตสำเร็จรูป Fashion Video Pre-Production (10 โซน) → ใส่เป็นร่าง แก้/ลบโซนได้ก่อนบันทึก
+  const addFashionTemplate = () => {
+    const tplNew = fashionPreProductionTemplate();
+    change((c) => ({ ...c, templates: [...c.templates, tplNew] }));
+    setTplId(tplNew.id); setSelId(null);
+  };
+  const setKind = (b: SectionBlock, kind: SectionKind) => {
+    const p: Partial<SectionBlock> = { kind, pick: undefined, accept: undefined };
+    if (kind === "pick") p.pick = b.pick ?? { mode: "chips", options: [] };
+    if (kind === "product") p.accept = b.accept ?? ["sku", "parent"];
+    patchBlock(b.id, p);
+  };
   const dupTemplate = () => {
     if (!tpl) return;
     const id = newId();
@@ -122,6 +178,8 @@ export function BoardSectionTemplatesManager({ showToast, initialTplId, defaultB
             className={`h-8 rounded-lg border px-3 text-sm ${x.id === tpl?.id ? "border-violet-500 bg-violet-600 text-white" : "border-slate-200 text-slate-600 hover:border-violet-300"}`}>{x.name}</button>
         ))}
         <button type="button" onClick={addTemplate} className="h-8 rounded-lg border border-dashed border-slate-300 px-3 text-sm text-slate-500 hover:border-violet-300">＋ {t("เทมเพลต", "Template")}</button>
+        <button type="button" onClick={addFashionTemplate} title={t("เทมเพลตสำเร็จรูป 10 โซน: Concept · Mood & Tone · โทนสี · Look · Model · Location · Shot list · กล้อง & แสง · เพลง · Reference", "Ready-made 10-zone template")}
+          className="h-8 rounded-lg border border-dashed border-amber-300 px-3 text-sm text-amber-700 hover:bg-amber-50">＋ {t("สำเร็จรูป: Fashion Video", "Ready-made: Fashion Video")}</button>
       </div>
 
       {tpl ? (
@@ -146,9 +204,33 @@ export function BoardSectionTemplatesManager({ showToast, initialTplId, defaultB
                 <div className="rounded-lg border border-slate-200 p-2.5 space-y-2">
                   <p className="text-xs font-semibold text-slate-500">{t("โซนที่เลือก", "Selected zone")}</p>
                   <input value={sel.name} onChange={(e) => patchBlock(sel.id, { name: e.target.value })} className="h-8 w-full rounded-lg border border-slate-200 px-2 text-sm" aria-label={t("ชื่อโซน", "Zone name")} />
-                  <select value={sel.kind} onChange={(e) => patchBlock(sel.id, { kind: e.target.value as SectionKind })} className="h-8 w-full rounded-lg border border-slate-200 px-1 text-sm">
+                  <select value={sel.kind} onChange={(e) => setKind(sel, e.target.value as SectionKind)} className="h-8 w-full rounded-lg border border-slate-200 px-1 text-sm">
                     {SECTION_KIND_OPTIONS.map((o) => <option key={o.value} value={o.value}>{t(o.th, o.en)}</option>)}
                   </select>
+                  {sel.kind === "pick" && sel.pick && (
+                    <div className="space-y-1.5 rounded-lg bg-amber-50/60 p-2">
+                      <div className="flex flex-wrap gap-1">
+                        {PICK_MODE_OPTIONS.map((m) => (
+                          <button key={m.value} type="button" onClick={() => patchBlock(sel.id, { pick: { mode: m.value, options: m.value === "tone" ? [...DEFAULT_TONES] : m.value === "text" ? [] : (sel.pick!.mode === "chips" ? sel.pick!.options : []) } })}
+                            className={`h-7 rounded-full border px-2 text-[11px] ${sel.pick!.mode === m.value ? "border-amber-400 bg-amber-100 font-medium text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}>{t(m.th, m.en)}</button>
+                        ))}
+                      </div>
+                      <PickOptionsEditor mode={sel.pick.mode} options={sel.pick.options} onChange={(options) => patchBlock(sel.id, { pick: { ...sel.pick!, options } })} />
+                    </div>
+                  )}
+                  {sel.kind === "product" && (
+                    <div className="flex items-center gap-3 rounded-lg bg-rose-50/60 p-2 text-xs text-slate-700">
+                      <span className="text-[11px] text-slate-500">{t("รับ", "Accepts")}</span>
+                      {(["sku", "parent"] as ProductAccept[]).map((a) => (
+                        <label key={a} className="flex items-center gap-1">
+                          <input type="checkbox" className="accent-rose-600" checked={(sel.accept ?? ["sku", "parent"]).includes(a)}
+                            onChange={(e) => { const cur = sel.accept ?? ["sku", "parent"]; const next = e.target.checked ? [...new Set([...cur, a])] : cur.filter((x) => x !== a); if (next.length) patchBlock(sel.id, { accept: next }); }} />
+                          {a === "sku" ? "SKU" : "Parent SKU"}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {sel.kind === "shots" && <p className="rounded-lg bg-slate-50 p-2 text-[11px] text-slate-500">{t("บนกระดาน: เลือกช็อตจากคลัง Video Shot หรือวางลิงก์ Instagram / TikTok / Pinterest / YouTube แล้วตัดช่วง · ติ๊กช็อตที่ถ่ายแล้ว", "On the board: pick shots from the Video Shot library or paste an Instagram / TikTok / Pinterest / YouTube link and trim · tick shots once filmed")}</p>}
                   <div className="flex items-center gap-3 text-xs text-slate-600">
                     <span className="flex items-center gap-1">{t("กว้าง", "W")}
                       <button type="button" onClick={() => resize(sel, -1, 0)} className="h-6 w-6 rounded border border-slate-200">−</button>{sel.w}
@@ -230,7 +312,7 @@ function BentoGrid({ blocks, selId, onSelect, onMove }: {
               className={`relative z-10 cursor-grab rounded-lg border-2 p-1.5 text-xs font-medium ${KIND_CLS[b.kind]} ${b.id === selId ? "ring-2 ring-violet-400" : ""} ${drag?.id === b.id ? "opacity-80 shadow-lg" : ""}`}
               style={{ gridColumn: `${pos.x + 1} / span ${pos.w}`, gridRow: `${pos.y + 1} / span ${pos.h}` }}>
               <span className="line-clamp-2">{b.name}</span>
-              {b.kind !== "none" && <span className="absolute left-1.5 bottom-1 rounded bg-white/80 px-1 text-[10px]">＋ {b.kind === "task" ? t("งาน", "Task") : t("คอนเทนต์", "Content")}</span>}
+              {b.kind !== "none" && <span className="absolute left-1.5 bottom-1 rounded bg-white/80 px-1 text-[10px]">{t(...KIND_BADGE[b.kind])}{b.kind === "pick" && b.pick ? " · " + t(PICK_TH[b.pick.mode], PICK_EN[b.pick.mode]) : ""}</span>}
               <span onPointerDown={(e) => start(e, b, "resize")} title={t("ลากเพื่อปรับขนาด", "Drag to resize")}
                 className="absolute bottom-0.5 right-0.5 h-4 w-4 cursor-se-resize rounded-sm border-b-2 border-r-2 border-current opacity-60" />
             </div>

@@ -40,7 +40,8 @@ import type { AssetRow } from "@/app/api/assets/shared";
 import { withImageWidth, r2ImageUrl } from "@/lib/r2-image";
 import { TableDrawer } from "@/app/tasks/table-drawer";
 import { usePushToast, useToast } from "@/components/toast";
-import { frameSectionKind, slotInFrame, templateFrames, templatesFor, type BoardKind, type BoardSectionConfig, type BoardSectionTemplate, type SectionKind } from "@/lib/board-section-templates";
+import { cleanZoneValue, frameZoneConfig, slotInFrame, templateFrames, templatesFor, zoneValueText, type BoardKind, type BoardSectionConfig, type BoardSectionTemplate, type ProductAccept, type SectionKind, type SectionPick, type ZoneValue } from "@/lib/board-section-templates";
+import { ZonePanel } from "./zone-panel";
 import { loadSectionTemplates, saveSectionTemplates } from "./section-templates-cache";
 import { BoardSectionTemplatesManager } from "@/app/tasks/board-section-templates-settings";
 import { skuCardSkeleton, parentSkuCardSkeleton, marketingSkuCardSkeleton, designSheetCardSkeleton, trendCardSkeleton, assetCardSkeleton, contentCardSkeleton, perPlatformCardSkeleton, tableCardSkeleton, taskCardSkeleton, type ParentSkuVal, type MktSkuVal, type MktFieldKey, MKT_FIELDS_ALL, tt, type DsCardInfo, dsCardText, DS_CARD_STROKE, type TrendCardInfo, trendCardText, type AssetFieldKey, contentCardText, perPlatformCardText, MKT_FIELD_OPTS, postStatusStyle } from "./skeletons";
@@ -142,7 +143,8 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
   const [tplEditor, setTplEditor] = useState<string | null>(null); // เปิดตัวแก้เทมเพลต bento (id หรือ "new")
   const [presetDraft, setPresetDraft] = useState<Record<number, string>>({});
   // กรอบโซนที่เลือกอยู่ (โซนงาน/คอนเทนต์) + กรอบเป้าหมายของการ์ดใบถัดไป
-  const [zone, setZone] = useState<{ id: string; name: string; kind: Exclude<SectionKind, "none"> } | null>(null);
+  // pick/shots = แผงขวา (ค่าเก็บใน customData.zoneValue ของกรอบ) · product = ปุ่ม ＋ SKU / ＋ Parent (2026-11-29)
+  const [zone, setZone] = useState<{ id: string; name: string; kind: Exclude<SectionKind, "none">; pick: SectionPick | null; accept: ProductAccept[]; value: ZoneValue } | null>(null);
   const zoneTargetRef = useRef<string | null>(null);
   const undoToast = useToast();
   // บันทึกเทมเพลต/โซนสำเร็จรูป (ui_config ผ่าน API กลาง · ลงประวัติ) — undoPrev = ค่าก่อนแก้ ให้ปุ่มย้อนกลับในแจ้งผล
@@ -286,16 +288,56 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
     await sk.insert(skeletons.map((s) => ({ ...s, x: (Number(s.x) || 0) + slot.x, y: (Number(s.y) || 0) + slot.y })), { scene: true });
     sk.patchElements((el) => ((el.customData as Record<string, unknown> | undefined)?.id === cardId && !el.frameId ? { ...el, frameId: frame.id } : null));
   };
+  // หลายการ์ดพร้อมกัน (สินค้า) → วางเรียงในกรอบเป้าหมายต่อจากของเดิม · ไม่มีเป้าหมาย = เรียงข้างกันกลางจอเหมือนเดิม
+  const placeCardsInZone = async (cards: { sk: Record<string, unknown>[]; id: string }[]): Promise<boolean> => {
+    const sk = sketchRef.current; const fid = zoneTargetRef.current;
+    if (!sk || !fid) return false;
+    zoneTargetRef.current = null;
+    const els = sk.getElements();
+    const frame = els.find((e) => e.id === fid && !e.isDeleted) as { id: string; x: number; y: number; width: number } | undefined;
+    if (!frame) return false;
+    const n0 = new Set(els.filter((e) => !e.isDeleted && e.frameId === frame.id && (e.customData as Record<string, unknown> | undefined)?.kind).map((e) => String((e.groupIds as string[] | undefined)?.[0] ?? e.id))).size;
+    const all: Record<string, unknown>[] = [];
+    cards.forEach((c, i) => { const slot = slotInFrame(frame, n0 + i, { w: 230, h: 290, gap: 16, pad: 24, top: 48 }); for (const s of c.sk) all.push({ ...s, x: (Number(s.x) || 0) + slot.x, y: (Number(s.y) || 0) + slot.y }); });
+    const gids = new Set(all.map((s) => (s.groupIds as string[] | undefined)?.[0]).filter(Boolean));
+    await sk.insert(all, { scene: true });
+    sk.patchElements((el) => (!el.frameId && gids.has((el.groupIds as string[] | undefined)?.[0]) ? { ...el, frameId: frame.id } : null));
+    return true;
+  };
+  // ค่าในโซนเลือกรายการ / Shot list → เก็บที่กรอบ + วาดสรุปในกรอบใหม่ (ข้อความ หรือแถบสี) — พิมพ์/บันทึกรูปออกด้วย
+  const writeZoneValue = async (frameId: string, kind: SectionKind, pick: SectionPick | null, v: ZoneValue) => {
+    const sk = sketchRef.current; if (!sk) return;
+    sk.patchElements((el) => {
+      if (el.id === frameId) return { ...el, customData: { ...((el.customData as Record<string, unknown> | undefined) ?? {}), zoneValue: v } };
+      return (el.customData as Record<string, unknown> | undefined)?.zoneView === frameId ? { ...el, isDeleted: true } : null;
+    });
+    setZone((z) => (z && z.id === frameId ? { ...z, value: v } : z));
+    const frame = sk.getElements().find((e) => e.id === frameId && !e.isDeleted) as { x: number; y: number; width: number } | undefined;
+    if (!frame) return;
+    const cd = { zoneView: frameId };
+    const x0 = frame.x + 24, y0 = frame.y + 52;
+    const skel: Record<string, unknown>[] = [];
+    if (kind === "pick" && pick?.mode === "tone") {
+      (v.tones ?? []).forEach((c, i) => skel.push({ type: "rectangle", x: x0 + i * 52, y: y0, width: 44, height: 44, backgroundColor: c, strokeColor: "#ffffff", fillStyle: "solid", strokeWidth: 2, roundness: { type: 3 }, customData: cd }));
+    } else {
+      const text = zoneValueText(kind, pick, v);
+      if (text) skel.push({ type: "text", x: x0, y: y0, text, fontSize: 20, strokeColor: "#334155", customData: cd });
+    }
+    if (!skel.length) return;
+    await sk.insert(skel, { scene: true });
+    sk.patchElements((el) => ((el.customData as Record<string, unknown> | undefined)?.zoneView === frameId && !el.frameId ? { ...el, frameId } : null));
+  };
   const onSelection = useCallback((ids: string[]) => {
     refsOnSelection(ids);
     if (ids.length !== 1 || !sketchRef.current) { setZone(null); return; }
     const el = sketchRef.current.getElements().find((e) => e.id === ids[0]);
     if (!el || el.type !== "frame") { setZone(null); return; }
-    const kind = frameSectionKind(el, sectionCfg);
-    setZone(kind === "none" ? null : { id: String(el.id), name: String(el.name ?? ""), kind });
+    const zc = frameZoneConfig(el, sectionCfg);
+    setZone(zc.kind === "none" ? null : { id: String(el.id), name: String(el.name ?? ""), kind: zc.kind, pick: zc.pick, accept: zc.accept, value: cleanZoneValue((el.customData as Record<string, unknown> | undefined)?.zoneValue) });
   }, [sectionCfg, sketchRef, refsOnSelection]);
   const confirmSku = () => {
     if (!skuSel.length || !sketchRef.current) return;
+    if (zoneTargetRef.current) { const sel = skuSel; void placeCardsInZone(sel.map((s) => ({ sk: skuCardSkeleton(s), id: s.id }))); setSkuOpen(false); setSkuSel([]); return; }
     // วางหลายใบเรียงข้างกันในครั้งเดียว (เลื่อน x ต่อใบ)
     const all: Record<string, unknown>[] = [];
     skuSel.forEach((s, i) => { const dx = i * 270; for (const el of skuCardSkeleton(s)) all.push({ ...el, x: (Number(el.x) || 0) + dx }); });
@@ -304,6 +346,7 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
   };
   const confirmParent = () => {
     if (!parentSel.length || !sketchRef.current) return;
+    if (zoneTargetRef.current) { const sel = parentSel; void placeCardsInZone(sel.map((s) => ({ sk: parentSkuCardSkeleton(s), id: s.id }))); setParentOpen(false); setParentSel([]); return; }
     const all: Record<string, unknown>[] = [];
     parentSel.forEach((s, i) => { const dx = i * 270; for (const el of parentSkuCardSkeleton(s)) all.push({ ...el, x: (Number(el.x) || 0) + dx }); });
     void sketchRef.current.insert(all);
@@ -628,8 +671,8 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
   useEffect(() => { if (!langMountRef.current) { langMountRef.current = true; return; } void syncTaskCards(); void syncContentCards(); void syncDesignSheetCards(); }, [lang, syncTaskCards, syncContentCards, syncDesignSheetCards]);
 
   const items: Record<CardKitItemKey, ToolMenuItem> = {
-    sku: { icon: "📦", label: "SKU Card", hint: t("สินค้าราย SKU", "Product SKUs"), onClick: () => { setSkuSel([]); setSkuOpen(true); } },
-    parent: { icon: "🧬", label: "Parent SKU", hint: t("สินค้าหลัก", "Parent products"), onClick: () => { setParentSel([]); setParentOpen(true); } },
+    sku: { icon: "📦", label: "SKU Card", hint: t("สินค้าราย SKU", "Product SKUs"), onClick: () => { zoneTargetRef.current = null; setSkuSel([]); setSkuOpen(true); } },
+    parent: { icon: "🧬", label: "Parent SKU", hint: t("สินค้าหลัก", "Parent products"), onClick: () => { zoneTargetRef.current = null; setParentSel([]); setParentOpen(true); } },
     marketing: { icon: "🎯", label: t("SKU การตลาด", "Marketing SKU"), hint: t("รุ่น + ป้าย + สีที่เหลือ (จากหน้า SKU การตลาด)", "Model + labels + colors left"), onClick: () => { setMktSel([]); setMktOpen(true); } },
     task: { icon: "✅", label: "Task Card", hint: t("สร้างงานใหม่ + วางการ์ด", "New task + card"), onClick: () => { zoneTargetRef.current = null; setTaskOpen(true); } },
     content: { icon: "📱", label: "Content Card", hint: t("คอนเทนต์ที่จะโพสต์", "Content to post"), onClick: () => { zoneTargetRef.current = null; setCSeed(null); setContentOpen(true); } },
@@ -902,11 +945,20 @@ export function useCardKit({ sketchRef, campaign = null, sectionPresets: presets
   }, []);
 
   // แถบปุ่มของกรอบโซนที่เลือก (ลอยล่างกลางจอ) — ＋ งาน / ＋ คอนเทนต์ วางการ์ดในกรอบนั้น
-  const zoneBar = zone ? (
+  const zoneBar = zone && (zone.kind === "pick" || zone.kind === "shots") ? (
+    <ZonePanel key={zone.id} name={zone.name} kind={zone.kind} pick={zone.pick} value={zone.value}
+      onChange={(v) => void writeZoneValue(zone.id, zone.kind, zone.pick, v)} onClose={() => setZone(null)} />
+  ) : zone ? (
     <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 shadow-lg">
       <span className="max-w-[40vw] truncate text-xs text-slate-500">🧱 {zone.name}</span>
       {zone.kind === "task"
         ? <button type="button" onClick={() => { zoneTargetRef.current = zone.id; setTaskOpen(true); }} className="h-8 rounded-full bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">＋ {t("งาน", "Task")}</button>
+        : zone.kind === "product" ? (
+          <>
+            {zone.accept.includes("sku") && <button type="button" onClick={() => { zoneTargetRef.current = zone.id; setSkuSel([]); setSkuOpen(true); }} className="h-8 rounded-full bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700">＋ SKU</button>}
+            {zone.accept.includes("parent") && <button type="button" onClick={() => { zoneTargetRef.current = zone.id; setParentSel([]); setParentOpen(true); }} className="h-8 rounded-full bg-teal-600 px-3 text-sm font-medium text-white hover:bg-teal-700">＋ Parent SKU</button>}
+          </>
+        )
         : <button type="button" onClick={() => { zoneTargetRef.current = zone.id; setCSeed(null); setContentOpen(true); }} className="h-8 rounded-full bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700">＋ {t("คอนเทนต์", "Content")}</button>}
     </div>
   ) : null;
