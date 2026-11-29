@@ -16,6 +16,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
 import { PlatformBadge } from "@/components/platform-icon";
+import { BulkActionBar } from "@/components/bulk-action-bar";
 import { Popover } from "@/components/popover";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { ERPModal } from "@/components/modal";
@@ -375,29 +376,28 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
       )}
     </Popover>
   );
+  // ปุ่มท้ายแถว = ไอคอนแถวเดียว ชี้ดูชื่อ (เจ้าของเลือกแบบ A 2026-11-29 · ตารางพอดีจอไม่ต้องเลื่อนซ้าย-ขวา)
   const actions = (r: NoteRow) => (
-    <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-      {canEdit && r.work === "none" && !r.not_special && <button type="button" onClick={() => openRow(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 text-[12px] font-medium text-sky-700 hover:bg-sky-100"><Icon value="i:plus" /> สร้างคำสั่ง</button>}
+    <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+      {canEdit && r.work === "none" && !r.not_special && <button type="button" onClick={() => openRow(r)} title="สร้างคำสั่ง" aria-label="สร้างคำสั่ง" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"><Icon value="i:plus" /></button>}
       {canEdit && isOrderRow(r) && (r.not_special
-        ? <button type="button" onClick={() => void setNotSpecial([r], false)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /> กลับเป็นงานพิเศษ</button>
-        : r.work === "none" && <button type="button" onClick={() => void setNotSpecial([r], true)} title="ไม่ต้องทำอะไรพิเศษ — ซ่อนจากรายการ (ย้อนกลับได้)" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-600 hover:bg-slate-50"><Icon value="i:eye-off" /> ไม่ใช่งานพิเศษ</button>)}
-      {r.engrave.needs_name && <button type="button" onClick={() => setChatFor(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-200 bg-white px-2 text-[12px] font-medium text-rose-700 hover:bg-rose-50"><Icon value="i:message-circle" /> ทักแชทลูกค้า</button>}
-      {r.kind.card && canEdit && isOrderRow(r) && <Link href={writeHref(r)} className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 text-[12px] font-medium text-violet-700 hover:bg-violet-100"><Icon value="i:pencil" /> {r.cards.length ? "การ์ด" : "เขียนการ์ด"}</Link>}
+        ? <button type="button" onClick={() => void setNotSpecial([r], false)} title="กลับเป็นงานพิเศษ" aria-label="กลับเป็นงานพิเศษ" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /></button>
+        : r.work === "none" && <button type="button" onClick={() => void setNotSpecial([r], true)} title="ไม่ใช่งานพิเศษ — ซ่อนจากรายการ (ย้อนกลับได้)" aria-label="ไม่ใช่งานพิเศษ" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:eye-off" /></button>)}
+      {r.engrave.needs_name && <button type="button" onClick={() => setChatFor(r)} title="ทักแชทลูกค้า (ยังไม่บอกชื่อที่จะสลัก)" aria-label="ทักแชทลูกค้า" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"><Icon value="i:message-circle" /></button>}
+      {r.kind.card && canEdit && isOrderRow(r) && <Link href={writeHref(r)} title={r.cards.length ? "เปิดการ์ด (เขียนแล้ว)" : "เขียนการ์ด"} aria-label={r.cards.length ? "เปิดการ์ด" : "เขียนการ์ด"} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border relative border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"><Icon value="i:pencil" />{r.cards.length > 0 && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-white" />}</Link>}
       {opening && r.instructions.some((i) => i.id === opening) && <span className="text-[11px] text-slate-400">กำลังเปิด…</span>}
       {kindMenu(r)}
     </div>
   );
 
   const cols: MiniColumn<NoteRow>[] = [
-    { key: "platform", header: "ร้าน", width: "6.5rem", cell: (r) => <div className="flex flex-col items-start gap-0.5"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="text-[11px] text-slate-400">{r.brand_name}</span>}</div>, sortValue: (r) => r.platform ?? "" },
-    { key: "order", header: "ออเดอร์", width: "10.5rem", cell: (r) => <div><span className="font-mono text-[12px] text-slate-800">{r.order_no}</span><div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{r.packed_at ? " · แพ็กแล้ว" : ""}{!isOrderRow(r) ? " · ไม่ผูกศูนย์ออเดอร์" : ""}</div></div>, sortValue: (r) => r.ordered_at ?? "" },
+    // รวมคอลัมน์ให้ตารางพอดีจอ (เจ้าของเลือกข้อ 1-3 · 2026-11-29): ร้าน+ออเดอร์ · สถานะ+พิมพ์ · แพ็ก+ส่ง
+    { key: "order", header: "ร้าน / ออเดอร์", width: "9.5rem", cell: (r) => <div className="min-w-0"><div className="flex min-w-0 items-center gap-1"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="truncate text-[10px] text-slate-400" title={r.brand_name}>{r.brand_name}</span>}</div><div className="mt-0.5 truncate font-mono text-[12px] text-slate-800" title={r.order_no ?? ""}>{r.order_no}</div><div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{!isOrderRow(r) ? " · ไม่ผูกศูนย์ออเดอร์" : ""}</div></div>, sortValue: (r) => r.ordered_at ?? "" },
     { key: "work", header: "งาน (สินค้า / คำสั่ง)", width: "minmax(12rem,1.4fr)", cell: (r) => <WorkCell r={r} /> },
     { key: "note", header: "ข้อความลูกค้า", width: "minmax(11rem,1.3fr)", cell: (r) => <NoteCell r={r} />, sortValue: (r) => (r.engrave.needs_name ? "0" : "1") },
-    { key: "state", header: "สถานะงาน", width: "7.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><WorkPill r={r} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}</div>, sortValue: (r) => r.work },
-    { key: "pack", header: "แพ็ก", width: "7rem", cell: (r) => <PackPill r={r} />, sortValue: (r) => r.packed_at ?? "" },
-    { key: "ship", header: "ส่ง", width: "8rem", cell: (r) => <ShipPill r={r} />, sortValue: (r) => (r.ship_by_at && !r.closed ? r.ship_by_at : "9999") },
-    { key: "print", header: "พิมพ์", width: "7.5rem", cell: (r) => <PrintCell r={r} />, sortValue: (r) => r.print.state },
-    { key: "act", header: "", width: "12rem", align: "right", cell: actions, noExport: true },
+    { key: "state", header: "สถานะ / พิมพ์", width: "8.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><WorkPill r={r} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}{r.print.state !== "none" && <PrintCell r={r} />}</div>, sortValue: (r) => r.work },
+    { key: "ship", header: "แพ็ก / ส่ง", width: "7.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><PackPill r={r} /><ShipPill r={r} /></div>, sortValue: (r) => (r.ship_by_at && !r.closed ? r.ship_by_at : "9999") },
+    { key: "act", header: "", width: "8.75rem", align: "right", cell: actions, noExport: true },
   ];
 
   if (err) return <ErrorState title={err} onRetry={load} />;
@@ -412,21 +412,17 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
           </div>
         </div>
       )}
-      {sel.size > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-800">
-          <span>เลือก {sel.size} แถว · คำสั่ง {selIns.length}</span>
-          <span className="flex-1" />
-          <button type="button" onClick={printEngrave} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs"><Icon value="i:printer" /> พิมพ์ใบสลัก</button>
-          <button type="button" onClick={printCards} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs"><Icon value="i:printer" /> พิมพ์การ์ด</button>
-          {canEdit && <button type="button" onClick={() => void bulkStatus("done")} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs">เสร็จ</button>}
-          {canEdit && <button type="button" onClick={() => void bulkStatus("todo")} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs">ยังไม่ทำ</button>}
-          {canDeleteIns && <button type="button" onClick={() => void bulkDelete()} className="rounded-md border border-rose-200 bg-white px-2 py-1 text-xs text-rose-600">ลบคำสั่ง</button>}
-          {canEdit && (tab === "hidden"
-            ? <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), false)} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs">กลับเป็นงานพิเศษ</button>
-            : <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), true)} className="rounded-md border border-sky-200 bg-white px-2 py-1 text-xs">ไม่ใช่งานพิเศษ</button>)}
-          <button type="button" onClick={() => setSel(new Set())} className="text-xs text-sky-700 underline">ยกเลิกเลือก</button>
-        </div>
-      )}
+      {/* คำสั่งหลายรายการ = แถบลอยติดขอบล่างจอ (ของกลาง BulkActionBar · เจ้าของสั่ง 2026-11-29) — เลื่อนลงไปไกลก็ยังกดได้ */}
+      <BulkActionBar count={sel.size} unit="แถว" onClear={() => setSel(new Set())} extra={`คำสั่ง ${selIns.length}`}>
+        <button type="button" onClick={printEngrave} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> พิมพ์ใบสลัก</button>
+        <button type="button" onClick={printCards} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> พิมพ์การ์ด</button>
+        {canEdit && <button type="button" onClick={() => void bulkStatus("done")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">เสร็จ</button>}
+        {canEdit && <button type="button" onClick={() => void bulkStatus("todo")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">ยังไม่ทำ</button>}
+        {canEdit && (tab === "hidden"
+          ? <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), false)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">กลับเป็นงานพิเศษ</button>
+          : <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), true)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">ไม่ใช่งานพิเศษ</button>)}
+        {canDeleteIns && <button type="button" onClick={() => void bulkDelete()} className="rounded-lg bg-rose-500/90 px-2.5 py-1.5 text-xs text-white hover:bg-rose-500">ลบคำสั่ง</button>}
+      </BulkActionBar>
       <MiniTable
         rows={rows}
         rowKey={(r) => r.id}
