@@ -48,6 +48,43 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
   const downAt = useRef(0);
   const [latched, setLatched] = useState(false);   // แตะครั้งเดียว = ฟังค้างจนแตะอีกครั้ง
   const latchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // ระดับเสียงสด (0-1 · แท่งคลื่นขยับตามเสียงจริง) + เวลาที่พูด (วินาที)
+  const [level, setLevel] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const meterRef = useRef<{ ctx: AudioContext | null; raf: number; tick: ReturnType<typeof setInterval> } | null>(null);
+  const stopMeter = () => {
+    const m = meterRef.current;
+    if (!m) return;
+    clearInterval(m.tick); cancelAnimationFrame(m.raf); m.ctx?.close().catch(() => {});
+    meterRef.current = null; setLevel(0); setElapsed(0);
+  };
+  const startMeter = (stream?: MediaStream) => {
+    stopMeter();
+    const t0 = Date.now();
+    const m = { ctx: null as AudioContext | null, raf: 0, tick: setInterval(() => setElapsed(Math.floor((Date.now() - t0) / 1000)), 250) };
+    meterRef.current = m;
+    if (!stream) return;
+    try {
+      const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const an = ctx.createAnalyser();
+      an.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(an);
+      m.ctx = ctx;
+      const buf = new Uint8Array(an.fftSize);
+      let last = 0;
+      const loop = (ts: number) => {
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const d = (buf[i] - 128) / 128; sum += d * d; }
+        if (ts - last > 90) { last = ts; setLevel(Math.min(1, Math.sqrt(sum / buf.length) * 5)); }
+        m.raf = requestAnimationFrame(loop);
+      };
+      m.raf = requestAnimationFrame(loop);
+    } catch { /* เบราว์เซอร์วัดระดับเสียงไม่ได้ = แท่งคลื่นขยับเอง */ }
+  };
+  useEffect(() => () => stopMeter(), []);
   const cb = useRef({ onText, onInterim });
   cb.current = { onText, onInterim };
 
@@ -100,6 +137,7 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
         const chunks: Blob[] = [];
         mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
         mr.onstop = () => {
+          stopMeter();
           stream.getTracks().forEach((t) => t.stop());
           const secs = (Date.now() - startedAt.current) / 1000;
           if (secs < 0.5 || !chunks.length) { setPhase("idle"); toast.info("พูดสั้นเกินไป ลองใหม่อีกครั้ง"); return; }
@@ -108,9 +146,11 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
         recRef.current = mr;
         startedAt.current = Date.now();
         mr.start();
+        startMeter(stream);
         setPhase("recording");
         if (!pressing.current) stop();   // ปล่อยนิ้วก่อนไมค์พร้อม
       } catch {
+        stopMeter();
         pressing.current = false;
         setPhase("idle");
         toast.error("เปิดไมค์ไม่ได้ — อนุญาตให้เว็บนี้ใช้ไมโครโฟนก่อน (ไอคอนแม่กุญแจข้างชื่อเว็บ)");
@@ -124,9 +164,9 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
       let last = "";
       sr.onresult = (e) => { last = Array.from(e.results).map((r) => r[0]?.transcript ?? "").join(""); cb.current.onInterim?.(last); };
       sr.onerror = (e) => { if (e.error === "not-allowed") toast.error("เปิดไมค์ไม่ได้ — อนุญาตให้เว็บนี้ใช้ไมโครโฟนก่อน"); };
-      sr.onend = () => { srRef.current = null; setPhase("idle"); if (last.trim()) cb.current.onText(last.trim()); };
+      sr.onend = () => { stopMeter(); srRef.current = null; setPhase("idle"); if (last.trim()) cb.current.onText(last.trim()); };
       srRef.current = sr;
-      try { sr.start(); setPhase("recording"); } catch { setPhase("idle"); }
+      try { sr.start(); startMeter(); setPhase("recording"); } catch { setPhase("idle"); }
       return;
     }
     pressing.current = false;
@@ -154,5 +194,6 @@ export function useVoiceInput({ listenAvailable, onText, onInterim, disabled }: 
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   };
 
-  return { phase, listenMode, latched, start, stop, holdProps };
+  /** level = ระดับเสียงสด 0-1 (null = วัดไม่ได้ เช่นตัวฟังของเบราว์เซอร์) · elapsed = วินาทีที่พูด · maxSeconds = โหมดแตะหยุดเองที่ */
+  return { phase, listenMode, latched, level: listenMode === "openai" ? level : null, elapsed, maxSeconds: LATCH_MAX_MS / 1000, start, stop, holdProps };
 }

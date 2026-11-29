@@ -74,6 +74,10 @@ export function VoiceAssistant() {
   return <VoiceAssistantPanel listenAvailable={status.listen} commands={status.commands} canManage={status.canManage} />;
 }
 
+/** ความสูงสัมพัทธ์ของแท่งคลื่น (ตรงกลางสูง) */
+const VOICE_BARS = [0.35, 0.55, 0.8, 1, 0.7, 0.95, 0.6, 0.9, 1, 0.75, 0.5, 0.3];
+const VOICE_KEYFRAMES = "@keyframes voiceRipple{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.7);opacity:0}}@keyframes voiceBar{0%,100%{height:4px}50%{height:20px}}";
+
 function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenAvailable: boolean; commands: Commands; canManage: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -81,6 +85,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
+  const [showHelp, setShowHelp] = useState(false);   // ปุ่ม ? = ตัวอย่างคำสั่ง (ไม่โชว์ค้างตลอด)
   const [thinking, setThinking] = useState(false);
   const [choices, setChoices] = useState<VoiceChoice[]>([]);
   const [choiceKind, setChoiceKind] = useState<ChoiceKind>("tag");
@@ -350,6 +355,9 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
   const busy = phase === "transcribing" || phase === "thinking";
   const micLabel = phase === "starting" ? "กำลังเปิดไมค์… รอสีแดงแล้วค่อยพูด" : phase === "recording" ? (voice.latched ? "กำลังฟัง… แตะอีกครั้งเพื่อส่ง" : "กำลังฟัง… ปล่อยเพื่อส่ง") : phase === "transcribing" ? "กำลังแปลงเสียง…" : phase === "thinking" ? "กำลังคิด…"
     : voice.listenMode === "none" ? "เบราว์เซอร์นี้ฟังเสียงไม่ได้ — พิมพ์แทน" : "แตะเพื่อพูด (หรือกดค้าง)";
+  const listening = phase === "recording";
+  const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const hasFeed = msgs.length > 0 || choices.length > 0 || !!shopCard || !!confirm || phase === "thinking" || showHelp;
   const FIELD_LABEL: Record<string, string> = { code: "รหัส", name_th: "ชื่อ", color: "สี", standard_price: "ราคาซื้อ", rmb_cost: "ราคาหยวน" };
 
   return (
@@ -365,10 +373,13 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
       {open && !wizard && !platformWizard && (
         <div role="dialog" aria-label="ผู้ช่วยเสียง"
           className="fixed z-[56] inset-x-0 bottom-0 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-[360px] max-h-[75vh] sm:max-h-[70vh] flex flex-col bg-white border border-slate-200 shadow-2xl rounded-t-2xl sm:rounded-2xl print:hidden">
+          <style>{VOICE_KEYFRAMES}</style>
           <div className="sm:hidden mx-auto mt-2 h-1 w-10 rounded-full bg-slate-300" />
           <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-100">
             <Icon name="sparkles" size={16} className="text-blue-600" />
             <span className="text-sm font-medium text-slate-800 flex-1">ผู้ช่วยเสียง</span>
+            <button type="button" onClick={() => setShowHelp((v) => !v)} title="ตัวอย่างคำสั่ง" aria-label="ตัวอย่างคำสั่ง" aria-pressed={showHelp}
+              className={`h-8 w-8 rounded-lg flex items-center justify-center hover:bg-slate-100 ${showHelp ? "text-blue-600 bg-blue-50" : "text-slate-500"}`}><Icon name="help-circle" size={16} /></button>
             {canManage && (
               <Link href="/admin/voice-assistant" onClick={() => setOpen(false)} title="ตั้งค่าผู้ช่วยเสียง" aria-label="ตั้งค่าผู้ช่วยเสียง"
                 className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"><Icon name="settings" size={16} /></Link>
@@ -382,8 +393,8 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
             </button>
           </div>
 
-          <div ref={listRef} className="flex-1 min-h-[140px] overflow-y-auto px-3 py-3 flex flex-col gap-2">
-            {pageCmds.length > 0 && (
+          {hasFeed && <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2 border-b border-slate-100">
+            {showHelp && pageCmds.length > 0 && (
               <div>
                 <p className="text-[11px] text-slate-400 mb-1">คำสั่งของหน้านี้</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -394,14 +405,14 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
                 </div>
               </div>
             )}
-            {msgs.length === 0 && (
+            {showHelp && (
               <div className="text-[13px] text-slate-500 leading-relaxed">
                 {enabledCmds.length
                   ? <>ตอนนี้ช่วยได้: {enabledCmds.map((k, i) => <span key={k}>{i ? " · " : ""}<b className="font-medium text-slate-700">{VOICE_COMMAND_INFO[k].label}</b></span>)} — ลองพูดหรือกดตัวอย่าง</>
                   : "ผู้ดูแลยังไม่ได้เปิดคำสั่งไหนไว้"}
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   {examples.map((x) => (
-                    <button key={x} type="button" onClick={() => setDraft(x)} className="text-xs px-2.5 py-1 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>
+                    <button key={x} type="button" onClick={() => { setDraft(x); setShowHelp(false); }} className="text-xs px-2.5 py-1 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{x}</button>
                   ))}
                 </div>
               </div>
@@ -449,32 +460,42 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
                 </div>
               </div>
             )}
+          </div>}
+
+          {/* ปุ่มไมค์กลมใหญ่ (คอม + มือถือ) · กำลังฟัง = วงกระเพื่อม + แท่งคลื่นตามเสียงจริง + ตัวนับเวลา */}
+          <div className="shrink-0 flex flex-col items-center pt-5 pb-2 px-4">
+            <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps} aria-label={micLabel}
+              className={`relative select-none touch-none h-24 w-24 rounded-full flex items-center justify-center text-white shadow-lg transition-colors disabled:opacity-50 ${listening ? "bg-red-500" : phase === "starting" ? "bg-slate-400" : "bg-blue-600 hover:bg-blue-700 active:bg-blue-700"}`}>
+              {listening && <>
+                <span aria-hidden className="absolute inset-0 rounded-full border-2 border-red-400 animate-[voiceRipple_1.6s_ease-out_infinite]" />
+                <span aria-hidden className="absolute inset-0 rounded-full border-2 border-red-400 animate-[voiceRipple_1.6s_ease-out_0.8s_infinite]" />
+              </>}
+              <Icon name={listening ? "square" : "microphone"} size={listening ? 32 : 40} />
+            </button>
+            <div aria-hidden className="flex items-center justify-center gap-[3px] h-6 mt-3">
+              {VOICE_BARS.map((w, i) => {
+                const lv = voice.level;
+                const h = !listening ? 4 : lv == null ? undefined : 4 + Math.round(lv * 20 * w);
+                return <span key={i} style={h != null ? { height: h } : { animationDelay: `${i * 70}ms` }}
+                  className={`w-1 rounded-full transition-[height] duration-100 ${listening ? "bg-red-400" : "bg-slate-200"} ${listening && lv == null ? "h-3 animate-[voiceBar_0.9s_ease-in-out_infinite]" : ""}`} />;
+              })}
+            </div>
+            <span className={`text-[13px] mt-1 text-center ${listening ? "text-red-600" : "text-slate-500"}`}>{micLabel}</span>
+            <span className="text-[12px] text-slate-400 h-[18px] tabular-nums">
+              {listening ? (voice.latched ? `${mmss(voice.elapsed)} / ${mmss(voice.maxSeconds)}` : mmss(voice.elapsed)) : ""}
+            </span>
+            {voice.listenMode === "browser" && <span className="text-[11px] text-slate-400">ใช้ตัวฟังฟรีของเบราว์เซอร์อยู่ (แม่นน้อยกว่า)</span>}
           </div>
 
-          <div className="border-t border-slate-100 px-3 pt-2.5 pb-3 flex flex-col gap-2" style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}>
-            <div className="flex items-end gap-2">
-              <textarea ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} rows={1} maxLength={VOICE_LIMITS.textChars}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }}
-                placeholder={phase === "recording" ? "กำลังฟัง…" : "คำที่ฟังได้จะขึ้นตรงนี้ แก้ได้ก่อนส่ง"}
-                className="flex-1 resize-none max-h-24 rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200" />
-              <button type="button" onClick={() => void send(draft)} disabled={!draft.trim() || busy} aria-label="ส่งคำสั่ง"
-                className="h-9 px-3 rounded-lg bg-blue-600 text-white text-sm hover:bg-blue-700 disabled:opacity-40 flex items-center gap-1">
-                <Icon name="send" size={15} /> ส่ง
-              </button>
-            </div>
-            {/* มือถือ: ปุ่มกลมใหญ่กลางแผง (นิ้วกดง่าย) · คอม: แถบปุ่มเหมือนเดิม */}
-            <div className="sm:hidden flex flex-col items-center gap-1.5 pt-1">
-              <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps} aria-label={micLabel}
-                className={`select-none touch-none h-[72px] w-[72px] rounded-full flex items-center justify-center text-white shadow-lg transition-all disabled:opacity-50 ${phase === "recording" ? "bg-red-500 ring-[10px] ring-red-100" : "bg-blue-600 active:bg-blue-700"}`}>
-                <Icon name={phase === "recording" ? "square" : "microphone"} size={30} />
-              </button>
-              <span className={`text-[12px] ${phase === "recording" ? "text-red-600" : "text-slate-500"}`}>{micLabel}</span>
-            </div>
-            <button type="button" disabled={busy || voice.listenMode === "none"} {...voice.holdProps}
-              className={`hidden sm:flex select-none touch-none h-11 rounded-xl text-sm items-center justify-center gap-2 border transition-colors disabled:opacity-60 ${phase === "recording" ? "bg-red-50 border-red-300 text-red-700" : "bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100"}`}>
-              <Icon name="microphone" size={18} /> {micLabel}
+          <div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-2" style={{ paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" }}>
+            <textarea ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} maxLength={VOICE_LIMITS.textChars}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }}
+              placeholder={listening ? "กำลังฟัง…" : "คำที่ฟังได้จะขึ้นตรงนี้ แก้ได้ก่อนส่ง"}
+              className="w-full resize-none min-h-[88px] max-h-40 rounded-xl border border-slate-200 px-3 py-2.5 text-[15px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-200" />
+            <button type="button" onClick={() => void send(draft)} disabled={!draft.trim() || busy} aria-label="ส่งคำสั่ง"
+              className="h-11 w-full rounded-xl bg-blue-600 text-white text-[15px] hover:bg-blue-700 disabled:opacity-40 flex items-center justify-center gap-1.5">
+              <Icon name="send" size={16} /> ส่ง
             </button>
-            {voice.listenMode === "browser" && <div className="text-[11px] text-slate-400 text-center">ใช้ตัวฟังฟรีของเบราว์เซอร์อยู่ (แม่นน้อยกว่า)</div>}
           </div>
         </div>
       )}
