@@ -1601,7 +1601,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "video-segment", label: "เล่นคลิปเฉพาะช่วง (ตัดเริ่ม-จบ)", code: "VideoSegmentPlayer", category: "file",
     source: { path: "components/video-segment" },
-    what: "ฝังเล่นคลิปจากลิงก์ YouTube / TikTok เฉพาะช่วงเริ่ม-จบ แล้ววน/หยุดเอง · Pinterest / Instagram เล่นทั้งคลิป + ป้ายบอกช่วง · ไม่ดาวน์โหลดไฟล์ · กติกาลิงก์ lib/video-shot",
+    what: "ฝังเล่นคลิปจากลิงก์ YouTube / TikTok เฉพาะช่วงเริ่ม-จบ แล้ววน/หยุดเอง · Pinterest / Instagram เล่นทั้งคลิป + ป้ายบอกช่วง · ไม่ดาวน์โหลดไฟล์ · กติกาลิงก์ lib/video-shot · ตัวตัดคลิป (ตั้งเริ่ม/จบจากจุดที่หยุด · ½ วิ · ปุ่มลัด I/O/Space) = VideoTrimmer ในโฟลเดอร์เดียวกัน (components/video-segment/trimmer.tsx)",
     when: "โชว์คลิปตัวอย่างเฉพาะบางช่วง — คลัง Video Shot และคลิปของขั้นตอนบทเรียน (/misc/learn)",
     notWhen: "ไฟล์วิดีโอที่อัปขึ้นระบบเอง ใช้ <video> / VideoThumb · ฝังลิงก์ Pinterest/TikTok บนกระดานวาด ใช้ social-embed-frame ของ CanvasSketch",
   },

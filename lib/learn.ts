@@ -89,26 +89,31 @@ const str = (v: unknown, max = 4000): string | null => {
 };
 
 /** "1:20" / "01:02:03" / "80" / "1m20s" → วินาที · อ่านไม่ออก/ว่าง = null */
-export function parseTimeText(v: unknown): number | null {
+export function parseTimeText(v: unknown, opt: { tenths?: boolean } = {}): number | null {
   if (v === null || v === undefined) return null;
-  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
+  /** tenths = เก็บทศนิยม 1 ตำแหน่ง (ตัวตัดคลิป Video Shot) · ปกติ = ปัดลงเป็นวินาทีเต็ม */
+  const fix = (n: number) => (opt.tenths ? Math.round(n * 10) / 10 : Math.floor(n));
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? fix(v) : null;
   const s = String(v).trim().toLowerCase();
   if (!s) return null;
   if (/^\d+$/.test(s)) return Number(s);
-  const hms = s.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})$/);
-  if (hms) return Number(hms[1] ?? 0) * 3600 + Number(hms[2]) * 60 + Number(hms[3]);
+  if (opt.tenths && /^\d+\.\d+$/.test(s)) return fix(Number(s));
+  const hms = opt.tenths ? s.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/) : s.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2})$/);
+  if (hms) return fix(Number(hms[1] ?? 0) * 3600 + Number(hms[2]) * 60 + Number(hms[3]));
   const unit = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
   if (unit && (unit[1] || unit[2] || unit[3])) return Number(unit[1] ?? 0) * 3600 + Number(unit[2] ?? 0) * 60 + Number(unit[3] ?? 0);
   return null;
 }
 
-/** วินาที → "1:20" / "1:02:03" */
-export function formatTimeText(sec: number | null | undefined): string {
+/** วินาที → "1:20" / "1:02:03" · tenths = มีทศนิยม 1 ตำแหน่งถ้าไม่ลงตัว "1:20.5" */
+export function formatTimeText(sec: number | null | undefined, opt: { tenths?: boolean } = {}): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return "";
-  const s = Math.floor(sec);
+  const v = opt.tenths ? Math.round(sec * 10) / 10 : Math.floor(sec);
+  const s = Math.floor(v), frac = Math.round((v - s) * 10);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   const pad = (n: number) => String(n).padStart(2, "0");
-  return h ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+  const tail = frac ? `.${frac}` : "";
+  return h ? `${h}:${pad(m)}:${pad(r)}${tail}` : `${m}:${pad(r)}${tail}`;
 }
 
 export type VideoLink = {

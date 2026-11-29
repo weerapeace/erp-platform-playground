@@ -116,8 +116,8 @@ export function shotEmbedSrc(platform: ShotPlatform, id: string, opt: { start?: 
 
 /** "0:03–0:07" · มีแค่เริ่ม = "ตั้งแต่ 0:03" · ไม่มีเลย = "" */
 export function rangeText(start: number | null | undefined, end: number | null | undefined): string {
-  const a = start !== null && start !== undefined && start >= 0 ? formatTimeText(start) : "";
-  const b = end !== null && end !== undefined && end > 0 ? formatTimeText(end) : "";
+  const a = start !== null && start !== undefined && start >= 0 ? formatTimeText(start, { tenths: true }) : "";
+  const b = end !== null && end !== undefined && end > 0 ? formatTimeText(end, { tenths: true }) : "";
   if (a && b) return `${a}–${b}`;
   if (b) return `0:00–${b}`;
   if (a && start) return tr(`ตั้งแต่ ${a}`, `From ${a}`);
@@ -199,7 +199,7 @@ export function cleanShotBody(body: Record<string, unknown>, partial: boolean, b
   for (const k of ["start_sec", "end_sec"] as const) {
     if (!partial || has(k)) {
       const raw = body[k];
-      const v = raw === null || raw === undefined || raw === "" ? null : parseTimeText(raw);
+      const v = raw === null || raw === undefined || raw === "" ? null : parseTimeText(raw, { tenths: true });
       if (raw !== null && raw !== undefined && raw !== "" && v === null) return { ok: false, error: `${k === "start_sec" ? "เวลาเริ่ม" : "เวลาจบ"}ต้องเป็นแบบ 1:20 หรือ 80` };
       p[k] = v;
     }

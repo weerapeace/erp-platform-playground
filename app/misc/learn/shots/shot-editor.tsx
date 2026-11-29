@@ -2,14 +2,15 @@
 
 /**
  * 🎬 Video Shot — ป๊อปเพิ่ม/แก้ช็อต (ERPModal กลาง · เตือนก่อนปิดถ้ายังไม่บันทึก)
- *   วางลิงก์ → รู้แพลตฟอร์ม + ดึงชื่อคลิป/ภาพปก/เวลาที่ติดมากับลิงก์ให้เอง · ตั้งเริ่ม-จบ แล้วดูตัวอย่างช่วงก่อนบันทึก
+ *   วางลิงก์ → รู้แพลตฟอร์ม + ดึงชื่อคลิป/ภาพปก/เวลาที่ติดมากับลิงก์ให้เอง
+ *   2 ฝั่ง: ฟอร์มซ้าย (เลื่อนได้) · ตัวตัดคลิปขวา (ล็อกอยู่กับที่ · มือถือ = ติดด้านบน) — ของกลาง VideoTrimmer
  *   ป้าย: ขนาดภาพ · การเคลื่อนกล้อง · แท็ก · ชุดช็อต · โน้ต
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
-import { VideoSegmentPlayer } from "@/components/video-segment";
+import { VideoTrimmer } from "@/components/video-segment/trimmer";
 import { tr } from "@/lib/lang";
 import { formatTimeText, parseTimeText } from "@/lib/learn";
 import { CAMERA_MOVES, parseShotLink, SEGMENT_LABEL, SHOT_PLATFORMS, SHOT_SIZES, type VideoShot, type VideoShotList } from "@/lib/video-shot";
@@ -17,11 +18,12 @@ import { fetchShotMeta, type ShotDraft } from "./use-shots";
 
 const inp = "w-full h-9 px-3 text-[13px] border border-slate-200 rounded-lg bg-white";
 const lbl = "mb-0.5 block text-[11px] text-slate-500";
+const TENTHS = { tenths: true } as const;
 const chip = (on: boolean) => `rounded-full border px-2.5 py-1 text-[12px] ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 
 function toForm(s: VideoShot | null, initialUrl?: string, listId?: string | null) {
   return {
-    url: s?.url ?? initialUrl ?? "", title: s?.title ?? "", start: formatTimeText(s?.start_sec), end: formatTimeText(s?.end_sec),
+    url: s?.url ?? initialUrl ?? "", title: s?.title ?? "", start: formatTimeText(s?.start_sec, TENTHS), end: formatTimeText(s?.end_sec, TENTHS),
     shot_size: s?.shot_size ?? "", camera_move: s?.camera_move ?? "", tags: (s?.tags ?? []).join(", "),
     list_id: s ? (s.list_id ?? "") : (listId ?? ""), note: s?.note ?? "", thumb_url: s?.thumb_url ?? "",
   };
@@ -47,7 +49,7 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
 
   const link = parseShotLink(f.url);
-  const startSec = parseTimeText(f.start), endSec = parseTimeText(f.end);
+  const startSec = parseTimeText(f.start, TENTHS), endSec = parseTimeText(f.end, TENTHS);
 
   // วางลิงก์ใหม่ → ถามชื่อคลิป/ภาพปก/เวลาเริ่มจากลิงก์ (ไม่ทับช่องที่พิมพ์ไว้แล้ว)
   useEffect(() => {
@@ -63,7 +65,7 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
       setF((x) => ({
         ...x, url: m.url, thumb_url: m.thumb_url ?? "",
         title: x.title.trim() ? x.title : (m.title ?? ""),
-        start: x.start.trim() ? x.start : formatTimeText(m.startHint),
+        start: x.start.trim() ? x.start : formatTimeText(m.startHint, TENTHS),
       }));
       asked.current = m.url;
     }, 400);
@@ -88,7 +90,7 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
   const meta = link ? SHOT_PLATFORMS[link.platform] : null;
 
   return (
-    <ERPModal open onClose={onClose} size="lg" storageKey="learn-shot-editor" hasUnsavedChanges={dirty && !busy}
+    <ERPModal open onClose={onClose} size="xl" storageKey="learn-shot-editor-2col" hasUnsavedChanges={dirty && !busy}
       title={shot ? t(`แก้ช็อต: ${shot.title}`, `Edit shot: ${shot.title}`) : t("เพิ่มช็อต", "Add shot")}
       footer={
         <div className="flex w-full flex-wrap items-center justify-end gap-2">
@@ -99,7 +101,13 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
           </button>
         </div>
       }>
-      <div className="space-y-3">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] lg:gap-5">
+        {/* ขวา (มือถือ = บนสุด): ตัวตัดคลิป ล็อกอยู่กับที่ตอนเลื่อนฟอร์ม */}
+        <div className="sticky -top-5 z-10 -mx-1 -mt-5 border-b border-slate-100 bg-white px-1 pb-3 pt-5 lg:order-2 lg:mx-0 lg:self-start lg:border-0 lg:px-0 lg:pb-0">
+          <VideoTrimmer url={link ? f.url : ""} start={startSec} end={endSec} thumb={f.thumb_url || null} title={f.title}
+            onChange={(r) => setF((x) => ({ ...x, start: formatTimeText(r.start, TENTHS), end: formatTimeText(r.end, TENTHS) }))} />
+        </div>
+      <div className="space-y-3 lg:order-1">
         <div>
           <label className={lbl}>{t("ลิงก์คลิป (copy link จาก YouTube / TikTok / Pinterest / Instagram) *", "Clip link (copy link from YouTube / TikTok / Pinterest / Instagram) *")}</label>
           <input value={f.url} onChange={(e) => set("url", e.target.value)} placeholder="https://www.youtube.com/watch?v=…" className={inp} autoFocus={!shot} />
@@ -117,24 +125,6 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
           <label className={lbl}>{t("ชื่อช็อต (ว่าง = ใช้ชื่อคลิป)", "Shot name (blank = use clip title)")}</label>
           <input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder={t("เช่น แพนตามกระเป๋าบนโต๊ะ ไฟข้าง", "e.g. Pan following a bag on the table, side light")} className={inp} />
         </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className={lbl}>{t("เริ่มที่ (เช่น 1:02)", "Start at (e.g. 1:02)")}</label>
-            <input value={f.start} onChange={(e) => set("start", e.target.value)} placeholder="0:00" inputMode="numeric" className={inp} />
-          </div>
-          <div>
-            <label className={lbl}>{t("จบที่ (ว่าง = เล่นถึงจบคลิป)", "End at (blank = play to the end)")}</label>
-            <input value={f.end} onChange={(e) => set("end", e.target.value)} placeholder="1:08" inputMode="numeric" className={inp} />
-          </div>
-        </div>
-
-        {link?.id && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-2">
-            <p className="mb-1 text-[11px] font-medium text-slate-500">{t("ดูตัวอย่างช่วงที่ตัด", "Preview the trimmed range")}</p>
-            <VideoSegmentPlayer key={`${f.url}|${startSec}|${endSec}`} url={f.url} start={startSec} end={endSec} thumb={f.thumb_url || null} title={f.title} />
-          </div>
-        )}
 
         <div>
           <label className={lbl}>{t("ขนาดภาพ", "Shot size")}</label>
@@ -170,6 +160,7 @@ export function ShotEditor({ shot, lists, initialUrl, defaultListId, onClose, on
           <label className={lbl}>{t("โน้ต (ทำไมช็อตนี้ดี · ตั้งกล้องยังไง)", "Note (why this shot works · camera setup)")}</label>
           <textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={3} placeholder={t("เช่น ไฟ key ด้านซ้าย 45° ซอฟต์บ็อกซ์ · เลนส์ 50mm · 60fps", "e.g. Key light left 45° softbox · 50mm lens · 60fps")} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-[13px]" />
         </div>
+      </div>
       </div>
     </ERPModal>
   );

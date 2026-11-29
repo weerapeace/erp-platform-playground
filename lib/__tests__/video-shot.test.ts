@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanShotBody, cleanTags, moveInOrder, parseShotLink, rangeText, shotEmbedSrc, shotWatchUrl } from "@/lib/video-shot";
+import { formatTimeText, parseTimeText } from "@/lib/learn";
 
 describe("parseShotLink", () => {
   it("อ่านลิงก์ YouTube ทุกแบบ + เวลาที่ติดมา", () => {
@@ -62,5 +63,24 @@ describe("ตัวช่วยอื่น", () => {
   it("moveInOrder", () => {
     expect(moveInOrder(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
     expect(moveInOrder(["a", "b"], "a", -1)).toBeNull();
+  });
+});
+
+describe("ตัวตัดคลิป — เวลาทศนิยม ½ วิ", () => {
+  it("parse/format แบบ tenths · ค่าเดิม (ไม่ใส่) ยังปัดลงเหมือนเดิม", () => {
+    expect(parseTimeText("1:02.5", { tenths: true })).toBe(62.5);
+    expect(parseTimeText("12.5", { tenths: true })).toBe(12.5);
+    expect(parseTimeText(12.34, { tenths: true })).toBe(12.3);
+    expect(parseTimeText("1:02.5")).toBeNull();
+    expect(parseTimeText(12.9)).toBe(12);
+    expect(formatTimeText(62.5, { tenths: true })).toBe("1:02.5");
+    expect(formatTimeText(62, { tenths: true })).toBe("1:02");
+    expect(formatTimeText(62.5)).toBe("1:02");
+  });
+  it("rangeText + cleanShotBody เก็บครึ่งวินาที", () => {
+    expect(rangeText(12.5, 20)).toBe("0:12.5–0:20");
+    const r = cleanShotBody({ url: "https://youtu.be/r2nD_knsNrc", title: "a", start_sec: "0:12.5", end_sec: 20.5 }, false);
+    expect(r.ok && r.patch.start_sec).toBe(12.5);
+    expect(r.ok && r.patch.end_sec).toBe(20.5);
   });
 });
