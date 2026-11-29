@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECIPES, applyRecipe, beamAt, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
+import { RECIPES, SUN_ID, applyRecipe, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
 const one = (patch: Partial<StudioLight>, extra: Partial<StudioSetup> = {}): StudioSetup => ({
   ...defaultSetup(), ambient: 0, ...extra,
@@ -85,9 +85,31 @@ describe("studio-light", () => {
     for (const f of RECIPES) {
       const rc = f();
       const s = applyRecipe(rc, defaultSetup());
-      expect(s.items.some((i) => i.kind === "light"), rc.key).toBe(true);
+      expect(s.items.some((i) => i.kind === "light") || s.location === "outdoor", rc.key).toBe(true);
       expect(computeStudio(s).fstop, rc.key).not.toBeNull();
       expect(gearList(s).length, rc.key).toBeGreaterThan(1);
+      expect(explain(s, computeStudio(s)).length, rc.key).toBeGreaterThan(1);
     }
+  });
+
+  it("กลางแจ้ง: แดดจัดเงาแข็ง · สกริมทำให้นุ่มและอ่อนลง · แดดเย็นสีส้มกว่าเที่ยง", () => {
+    const base = { ...defaultSetup(), location: "outdoor" as const, items: [] as StudioSetup["items"] };
+    const clear = computeStudio({ ...base, sun: { time: 12, az: 30, sky: "clear" } });
+    const sun = clear.lights.find((l) => l.id === SUN_ID)!;
+    expect(sun.soft).toBeLessThan(0.1);
+    const scr = computeStudio({ ...base, sun: { time: 12, az: 30, sky: "clear" }, items: [{ id: "s", kind: "scrim", a: 15, d: 0.7 }] });
+    const sun2 = scr.lights.find((l) => l.id === SUN_ID)!;
+    expect(sun2.soft).toBeGreaterThan(0.6);
+    expect(sun2.e).toBeLessThan(sun.e);
+    const eve = computeStudio({ ...base, sun: { time: 17.5, az: 30, sky: "clear" } }).lights.find((l) => l.id === SUN_ID)!;
+    expect(eve.rgb[2]).toBeLessThan(sun.rgb[2]);
+    // ฟ้าครึ้ม: ไม่มีแดดตรง แต่ยังถ่ายได้ (มีแสงฟ้า)
+    const oc = computeStudio({ ...base, sun: { time: 10, az: 0, sky: "overcast" } });
+    expect(oc.lights.some((l) => l.id === SUN_ID)).toBe(false);
+    expect(oc.fstop).not.toBeNull();
+    // รีเฟล็กหันรับแดดได้ → เปิดเงา (อัตราส่วนไฟลดลง)
+    const withRefl = computeStudio({ ...base, sun: { time: 15, az: 70, sky: "clear" }, items: [{ id: "r", kind: "refl-white", a: -60, d: 0.8 }] });
+    const noRefl = computeStudio({ ...base, sun: { time: 15, az: 70, sky: "clear" } });
+    expect(withRefl.ratio!).toBeLessThan(noRefl.ratio!);
   });
 });

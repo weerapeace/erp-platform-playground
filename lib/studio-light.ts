@@ -15,7 +15,8 @@
 
 export type LightType = "cob" | "panel" | "tube" | "flash" | "window";
 export type ModifierKey = "bare" | "softbox" | "strip" | "octa" | "umbrella" | "dish" | "grid" | "snoot" | "barn" | "diff" | "window";
-export type ControlKind = "refl-white" | "refl-silver" | "refl-gold" | "vflat" | "flag";
+export type ControlKind = "refl-white" | "refl-silver" | "refl-gold" | "vflat" | "flag" | "scrim";
+export type SkyKind = "clear" | "thin" | "overcast" | "shade";
 export type SubjectKind = "bag" | "face" | "half" | "full";
 export type BagShape = "tote" | "cross" | "round";
 export type BagMaterial = "gloss" | "matte" | "fabric";
@@ -39,6 +40,9 @@ export type StudioSetup = {
   camH: number;          // มุมกล้องสูง/ต่ำ (องศา)
   wb: "auto" | number;   // ไวต์บาลานซ์กล้อง
   ambient: number;       // แสงในห้อง 0-1 (ปิดไฟห้อง = 0)
+  /** กลางแจ้ง (เจ้าของเลือก 2026-11-29): มีแดด + แสงฟ้า แทนฉากหลังและไฟห้อง */
+  location: "studio" | "outdoor";
+  sun: { time: number; az: number; sky: SkyKind };   // เวลา 6-18 น. · ทิศแดด (มุมรอบตัวแบบแบบเดียวกับไฟ) · สภาพฟ้า
   items: StudioItem[];
 };
 
@@ -74,7 +78,21 @@ export const CONTROLS: Record<ControlKind, { label: string; albedo: number; k: n
   "refl-gold": { label: "รีเฟล็กทอง", albedo: 0.4, k: 3000, note: "สะท้อนแสงอุ่นออกทอง ผิวดูสุขภาพดี — ใช้น้อย ๆ", gear: "รีเฟล็กทอง" },
   vflat: { label: "V-flat ดำ", albedo: -0.1, k: null, note: "แผ่นดำ (negative fill) ดูดแสงสะท้อนในห้อง ด้านเงาเข้มขึ้น ภาพมีมิติ", gear: "V-flat ดำ (โฟมบอร์ดดำพับ)" },
   flag: { label: "Flag", albedo: 0, k: null, note: "แผ่นทึบบังแสงเฉพาะทาง — กันแสงหกโดนฉากหลัง/เลนส์", gear: "Flag ผ้าดำ + ขาตั้ง C-stand" },
+  scrim: { label: "สกริม (ผ้ากรองแสง)", albedo: 0, k: null, note: "ผ้าขาวบางขึงระหว่างแสงกับตัวแบบ — แดดจัดกลายเป็นแสงนุ่ม เงาจาง (มืดลง ~1.5 สต็อป)", gear: "สกริม/ผ้ากรองแสง 1.8×1.8 ม. + ขาตั้ง" },
 };
+
+/** สภาพฟ้า: direct = แดดตรง (เทียบ COB) · soft = ความนุ่มของแดด · sky = แสงจากฟ้า (นุ่มมาก) · k = สีแสงฟ้า */
+export const SKIES: Record<SkyKind, { label: string; direct: number; soft: number; sky: number; k: number; note: string }> = {
+  clear: { label: "แดดจัด", direct: 4, soft: 0.03, sky: 0.45, k: 7500, note: "ดวงอาทิตย์ = แหล่งแสงเล็กมาก (อยู่ไกล) เงาคมเข้ม" },
+  thin: { label: "เมฆบาง", direct: 2, soft: 0.45, sky: 0.6, k: 7000, note: "เมฆเป็นผ้ากรองธรรมชาติ แดดนุ่มลง เงายังเห็นทิศ" },
+  overcast: { label: "ครึ้มฟ้า", direct: 0, soft: 1, sky: 1.3, k: 6500, note: "ทั้งฟ้าเป็นซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่ว ภาพแบน สีออกฟ้า" },
+  shade: { label: "ใต้ร่มไม้", direct: 0, soft: 1, sky: 0.7, k: 7000, note: "แสงมาจากฝั่งฟ้าเปิด นุ่ม สีออกฟ้า" },
+};
+export const SUN_ID = "__sun";
+/** มุมสูงดวงอาทิตย์ตามเวลา (ประเทศไทย เที่ยงสูง ~78°) */
+export const sunElevation = (time: number) => Math.max(2, 78 * Math.sin((Math.PI * (time - 6)) / 12));
+/** สีแดดตามมุมสูง: ใกล้ขอบฟ้า = ส้ม (golden hour) */
+export const sunKelvin = (el: number) => (el < 8 ? 3000 : el < 18 ? 3800 : el < 30 ? 4800 : 5600);
 
 /** rgb = สีเฉลี่ยของฉาก (ใช้คำนวณความสว่าง) · pattern = ลายที่วาด (ไม่มี = สีพื้น) · cyc = ฉากโค้งไร้รอยต่อพื้น-ผนัง (กระดาษ/ผ้า) */
 export const BACKDROPS: Record<Backdrop, { label: string; rgb: [number, number, number]; pattern?: "grad" | "brick" | "wood" | "concrete"; cyc: boolean; gear: string }> = {
@@ -155,6 +173,7 @@ export function defaultSetup(): StudioSetup {
   return {
     subject: "bag", bag: { shape: "tote", material: "gloss", color: "#7a3b16" }, skin: "tan",
     backdrop: "gray", bgDist: 1.2, lens: 85, camA: 0, camH: 5, wb: "auto", ambient: 0.1,
+    location: "studio", sun: { time: 16.5, az: -120, sky: "clear" },
     items: [
       { id: "k1", kind: "light", type: "cob", mod: "softbox", a: 45, d: 1.4, h: 30, power: 100, k: 5600, tilt: 0 },
       { id: "f1", kind: "light", type: "cob", mod: "umbrella", a: -50, d: 2, h: 10, power: 40, k: 5600, tilt: 0 },
@@ -163,7 +182,7 @@ export function defaultSetup(): StudioSetup {
 }
 
 export const newLight = (a = -60): StudioLight => ({ id: newId(), kind: "light", type: "panel", mod: "softbox", a, d: 1.6, h: 20, power: 60, k: 5600, tilt: 0 });
-export const newControl = (kind: ControlKind, a = -70): StudioControl => ({ id: newId(), kind, a, d: kind === "flag" ? 0.9 : 0.8 });
+export const newControl = (kind: ControlKind, a = -70): StudioControl => ({ id: newId(), kind, a, d: kind === "flag" ? 0.9 : kind === "scrim" ? 0.7 : 0.8 });
 
 const num = (v: unknown, lo: number, hi: number, dflt: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt; };
 const pick = <T extends string>(v: unknown, keys: readonly T[], dflt: T): T => (keys.includes(v as T) ? (v as T) : dflt);
@@ -194,6 +213,8 @@ export function cleanSetup(v: unknown): StudioSetup {
     backdrop: pick(o.backdrop, Object.keys(BACKDROPS) as Backdrop[], d.backdrop),
     bgDist: num(o.bgDist, 0.3, 4, d.bgDist), lens: num(o.lens, 24, 200, d.lens), camA: num(o.camA, -90, 90, 0), camH: num(o.camH, -30, 45, d.camH),
     wb: o.wb === "auto" ? "auto" : num(o.wb, 2700, 7500, 5600), ambient: num(o.ambient, 0, 1, d.ambient),
+    location: o.location === "outdoor" ? "outdoor" : "studio",
+    sun: (() => { const su = (o.sun ?? {}) as Record<string, unknown>; return { time: Math.round(num(su.time, 6, 18, d.sun.time) * 2) / 2, az: Math.round(num(su.az, -180, 180, d.sun.az)), sky: pick(su.sky, Object.keys(SKIES) as SkyKind[], d.sun.sky) }; })(),
     items,
   };
 }
@@ -229,9 +250,10 @@ function segCross(p1: [number, number], p2: [number, number], q1: [number, numbe
   const o = (a: [number, number], b: [number, number], c: [number, number]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   return o(p1, p2, q1) * o(p1, p2, q2) < 0 && o(q1, q2, p1) * o(q1, q2, p2) < 0;
 }
-/** แผ่น flag ในผังบน = เส้นยาว 0.6 ม. ตั้งฉากกับทิศไปหาตัวแบบ */
+/** แผ่น flag (0.6 ม.) / สกริม (1.2 ม.) ในผังบน = เส้นตั้งฉากกับทิศไปหาตัวแบบ */
 function flagSeg(c: StudioControl): [[number, number], [number, number]] {
-  const [x, z] = planXZ(c.a, c.d); const r = rad(c.a); const px = Math.cos(r) * 0.3, pz = -Math.sin(r) * 0.3;
+  const half = c.kind === "scrim" ? 0.6 : 0.3;
+  const [x, z] = planXZ(c.a, c.d); const r = rad(c.a); const px = Math.cos(r) * half, pz = -Math.sin(r) * half;
   return [[x - px, z - pz], [x + px, z + pz]];
 }
 
@@ -254,6 +276,9 @@ export type StudioResult = {
   ratio: number | null;                     // อัตราส่วนด้านสว่าง : ด้านมืด
   fstop: { f: number; label: string } | null;
   softness: number;                         // ความนุ่มรวม (ถ่วงตามความแรง)
+  /** กลางแจ้ง: แสงจากฟ้า (นุ่มมาก มาจากด้านบน/ฝั่งฟ้าเปิด) · แดดอยู่ใน lights (id = SUN_ID) */
+  sky?: { dir: V3; e: number; rgb: [number, number, number] };
+  sun?: { el: number; az: number; scrim: boolean };
 };
 
 /** ความสว่างที่ผิวหนึ่งจุด (normal n) ได้รับ — ไฟนุ่ม "ห่อ" รอบตัวแบบได้มากกว่า (wrap lighting) */
@@ -266,6 +291,7 @@ export function shadeAt(r: StudioResult, n: V3, opts?: { skipBlocked?: boolean }
   };
   for (const l of r.lights) if (!(opts?.skipBlocked && l.blocked)) add(l.dir, l.e, l.rgb, l.soft * 0.45);
   for (const b of r.bounce) add(b.dir, b.e, b.rgb, 0.6);
+  if (r.sky) add(r.sky.dir, r.sky.e, r.sky.rgb, 0.85);
   for (let j = 0; j < 3; j++) out[j] += r.fillFloor;
   return out;
 }
@@ -275,7 +301,9 @@ const F_STOPS = [1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22];
 export function computeStudio(s: StudioSetup): StudioResult {
   const lights: LightResult[] = [];
   const flags = s.items.filter((i): i is StudioControl => i.kind === "flag");
+  const scrims = s.items.filter((i): i is StudioControl => i.kind === "scrim");
   const bgPt: [number, number] = [0, -s.bgDist];
+  const outdoor = s.location === "outdoor";
   for (const it of s.items) {
     if (it.kind !== "light") continue;
     const T = LIGHT_TYPES[it.type], M = modSpec(it);
@@ -286,6 +314,7 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const e0 = (out / (d * d)) * beam;
     const pos = planXZ(it.a, d);
     const blocked = flags.some((f) => { const [q1, q2] = flagSeg(f); return segCross(pos, [0, 0], q1, q2); });
+    const scrimmed = scrims.some((f) => { const [q1, q2] = flagSeg(f); return segCross(pos, [0, 0], q1, q2); });
     // ฉากหลัง: ระยะไฟ→ฉาก + มุมระหว่างทิศเล็ง (เล็งที่ตัวแบบ) กับทิศไปฉาก เทียบความกว้างลำแสง
     const toS = [-pos[0], -pos[1]], toB = [bgPt[0] - pos[0], bgPt[1] - pos[1]];
     const dB = Math.hypot(toB[0], toB[1]);
@@ -300,20 +329,39 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const apparent = M.size / d;
     const dir = lightDir(it, s.camA);
     // ขอบลำของตัวปรับแสงนุ่มกว่ากลางลำ (เทคนิค feathering) → นุ่มขึ้นนิดหน่อย
-    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1), soft: clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent, rgb: kelvinRgb(it.k), blocked, bgE, shape: M.shape, front: dir[2] > 0.1, beam });
+    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1) * (scrimmed ? 0.45 : 1), soft: scrimmed ? Math.max(0.75, clamp01(apparent / 1.1)) : clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent: scrimmed ? Math.max(apparent, 1.2) : apparent, rgb: kelvinRgb(it.k), blocked, bgE: outdoor ? 0 : bgE, shape: scrimmed ? "rect" : M.shape, front: dir[2] > 0.1, beam });
+  }
+  // ── กลางแจ้ง: แดด (แหล่งแสงไกล ไม่ลดตามระยะ) + แสงฟ้า
+  let sky: StudioResult["sky"]; let sunInfo: StudioResult["sun"];
+  if (outdoor) {
+    const SK = SKIES[s.sun.sky], el = sunElevation(s.sun.time), az = s.sun.az;
+    const far = planXZ(az, 40) as [number, number];
+    // สกริม: แดดสูง (>50°) = สกริมที่ขึงเหนือหัวใกล้ตัวแบบ (≤1.2 ม.) บังได้ · แดดต่ำ = ต้องอยู่ในทิศแดด
+    const scrim = scrims.some((f) => (el > 50 ? f.d <= 1.2 : (() => { const [q1, q2] = flagSeg(f); return segCross(far, [0, 0], q1, q2); })()));
+    const flagged = flags.some((f) => { const [q1, q2] = flagSeg(f); return segCross(far, [0, 0], q1, q2); });
+    const strength = 0.35 + 0.65 * Math.sin(rad(el));
+    if (SK.direct > 0) {
+      const dir = lightDir({ a: az, h: el }, s.camA);
+      const soft = scrim ? 0.8 : SK.soft;
+      lights.push({ id: SUN_ID, dir, e: SK.direct * strength * (flagged ? 0.06 : 1) * (scrim ? 0.35 : 1), soft, apparent: scrim ? 1.2 : SK.soft > 0.3 ? 0.3 : 0.01, rgb: kelvinRgb(scrim ? 5600 : sunKelvin(el)), blocked: flagged, bgE: 0, shape: scrim ? "rect" : SK.soft > 0.3 ? "round" : "dot", front: dir[2] > 0.1, beam: 1 });
+    }
+    const skyDir = s.sun.sky === "shade" ? lightDir({ a: az, h: 15 }, s.camA) : lightDir({ a: s.camA, h: s.sun.sky === "overcast" ? 65 : 70 }, s.camA);
+    sky = { dir: skyDir, e: SK.sky * (0.3 + 0.7 * Math.sin(rad(el))) * (s.sun.sky === "overcast" || s.sun.sky === "shade" ? 1 : 0.6), rgb: kelvinRgb(SK.k) };
+    sunInfo = { el, az, scrim };
   }
   const totalE = lights.reduce((a, l) => a + l.e, 0);
+  const aOf = (id: string) => (id === SUN_ID ? s.sun.az : (s.items.find((x) => x.id === id) as StudioLight | undefined)?.a ?? 0);
   const avgRgb: [number, number, number] = totalE > 0 ? [0, 1, 2].map((j) => lights.reduce((a, l) => a + l.e * l.rgb[j], 0) / totalE) as [number, number, number] : [255, 255, 255];
   // รีเฟล็ก: รับแสงจากไฟทุกดวงตามมุม แล้วสะท้อนเข้าตัวแบบจากตำแหน่งของมัน
   const bounce: StudioResult["bounce"] = [];
   let vflat = 0;
   for (const it of s.items) {
-    if (it.kind === "light" || it.kind === "flag") continue;
+    if (it.kind === "light" || it.kind === "flag" || it.kind === "scrim") continue;
     const C = CONTROLS[it.kind];
     if (it.kind === "vflat") {
       // ได้ผลเต็มที่เมื่ออยู่ฝั่งตรงข้ามไฟหลัก (ด้านเงา) · อยู่ข้างไฟหลัก = แทบไม่มีผล
       const key = lights.length ? lights.reduce((a, b) => (b.e > a.e ? b : a)) : null;
-      const keyA = key ? (s.items.find((x) => x.id === key.id) as StudioLight).a : 0;
+      const keyA = key ? aOf(key.id) : 0;
       const opp = (1 - Math.cos(((it.a - keyA) * Math.PI) / 180)) / 2;
       vflat += Math.max(0, 1 - Math.abs(it.d - 0.8) / 2) * opp;
       continue;
@@ -321,6 +369,12 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const rp = planXZ(it.a, it.d);
     let got = 0;
     for (const l of lights) {
+      if (l.id === SUN_ID) {                          // แดด: แสงขนาน รีเฟล็กรับได้เต็มเมื่อหันเข้าหาแดด
+        const sp = planXZ(s.sun.az, 1), face = [-rp[0], -rp[1]];
+        const cos = (sp[0] * face[0] + sp[1] * face[1]) / (Math.hypot(face[0], face[1]) || 1);
+        got += l.e * Math.max(0, cos + 0.25) * 0.4;
+        continue;
+      }
       const src = s.items.find((x) => x.id === l.id) as StudioLight;
       const lp = planXZ(src.a, src.d);
       const toL = [lp[0] - rp[0], lp[1] - rp[1]], face = [-rp[0], -rp[1]];
@@ -330,10 +384,10 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const e = (got * C.albedo) / Math.max(0.35, it.d * it.d) * 0.6;
     bounce.push({ dir: lightDir({ a: it.a, h: -5 }, s.camA), e, rgb: C.k ? kelvinRgb(C.k) : avgRgb });
   }
-  const fillFloor = Math.max(0, (s.ambient * 0.06 + totalE * 0.03) * (1 - Math.min(0.85, vflat * 0.7)));
-  const wbRgb = s.wb === "auto" ? avgRgb : kelvinRgb(s.wb);
+  const fillFloor = Math.max(0, ((outdoor ? (sky?.e ?? 0) * 0.05 : s.ambient * 0.06) + totalE * 0.03) * (1 - Math.min(0.85, vflat * 0.7)));
+  const wbRgb = s.wb === "auto" ? (outdoor && sky ? ([0, 1, 2].map((j) => (avgRgb[j] * totalE + sky.rgb[j] * sky.e * 0.6) / (totalE + sky.e * 0.6 || 1)) as [number, number, number]) : avgRgb) : kelvinRgb(s.wb);
   // กล้องวัดแสง: ให้ด้านที่สว่างที่สุดของตัวแบบ ≈ 0.9
-  const probe = (n: V3) => { const c = shadeAt({ lights, bounce, fillFloor } as StudioResult, n); return (c[0] + c[1] + c[2]) / 3; };
+  const probe = (n: V3) => { const c = shadeAt({ lights, bounce, fillFloor, sky } as StudioResult, n); return (c[0] + c[1] + c[2]) / 3; };
   const normals: V3[] = [-60, -30, 0, 30, 60].map((t) => [Math.sin(rad(t)), 0.15, Math.cos(rad(t))]);
   const peak = Math.max(0.0001, ...normals.map(probe));
   const exposure = 0.9 / peak;
@@ -342,6 +396,11 @@ export function computeStudio(s: StudioSetup): StudioResult {
   let bgE = s.ambient * 0.05;
   const bgC: [number, number, number] = [0, 0, 0];
   for (const l of lights) { bgE += l.bgE; for (let j = 0; j < 3; j++) bgC[j] += l.bgE * l.rgb[j]; }
+  if (outdoor) {                                     // ฉากกลางแจ้ง: ต้นไม้/หญ้าโดนแดด + ฟ้า
+    const sunE = lights.find((l) => l.id === SUN_ID)?.e ?? 0, skyE = sky?.e ?? 0;
+    bgE = sunE * 0.18 + skyE * 0.4;
+    for (let j = 0; j < 3; j++) bgC[j] = sunE * 0.18 * 255 + skyE * 0.4 * (sky?.rgb[j] ?? 255);
+  }
   const bgRgb: [number, number, number] = bgE > 0 ? bgC.map((v) => (v || 255 * s.ambient * 0.05) / bgE) as [number, number, number] : [255, 255, 255];
   const key = lights.length ? lights.reduce((a, b) => (b.e > a.e ? b : a)) : null;
   // ค่ารูรับแสงแนะนำ (ISO 400 · 1/125 · ไฟต่อเนื่อง) — แฟลชแรงกว่า ~3 สต็อป
@@ -352,7 +411,7 @@ export function computeStudio(s: StudioSetup): StudioResult {
     fstop = { f, label: `f/${f}` };
   }
   const softness = totalE > 0 ? lights.reduce((a, l) => a + l.soft * l.e, 0) / totalE : 0;
-  return { lights, bounce, fillFloor, bgE: bgE * exposure, bgRgb, keyId: key?.id ?? null, exposure, wbRgb, ratio, fstop, softness };
+  return { lights, bounce, fillFloor, bgE: bgE * exposure, bgRgb, keyId: key?.id ?? null, exposure, wbRgb, ratio, fstop, softness, sky, sun: sunInfo };
 }
 
 /** อ่านอัตราส่วนไฟเป็นภาษาคน · ต่างกันกี่สต็อป */
@@ -369,6 +428,7 @@ export function ratioText(ratio: number | null): string {
 export function explain(s: StudioSetup, r: StudioResult): string[] {
   const out: string[] = [];
   const key = r.lights.find((l) => l.id === r.keyId);
+  if (s.location === "outdoor") return explainOutdoor(s, r);
   const keyItem = s.items.find((i) => i.id === r.keyId) as StudioLight | undefined;
   if (!key || !keyItem) return ["ยังไม่มีไฟในฉาก — กด “+ ไฟ” หรือเลือกสูตรไฟด้านบน"];
   const rel = ((keyItem.a - s.camA + 540) % 360) - 180, ar = Math.abs(rel);
@@ -387,6 +447,26 @@ export function explain(s: StudioSetup, r: StudioResult): string[] {
   const bgRel = r.bgE;
   if (s.backdrop !== "black" && bgRel < 0.15) out.push(`ฉากหลังมืดลงมาก: ตัวแบบห่างฉาก ${s.bgDist.toFixed(1)} ม. แสงไปไม่ถึง (ยิ่งห่างฉากยิ่งมืด) — อยากให้ฉากสว่าง เพิ่มไฟส่องฉาก`);
   if (s.subject === "bag" && s.bag.material === "gloss") out.push("หนังเงาสะท้อน “รูปทรงไฟ” ออกมาตรง ๆ — ตัวปรับแสงใหญ่ = แถบไล่แสงสวย · ไฟเปล่า = จุดจ้าเล็ก ๆ");
+  return out;
+}
+
+function explainOutdoor(s: StudioSetup, r: StudioResult): string[] {
+  const out: string[] = [];
+  const SK = SKIES[s.sun.sky], el = r.sun?.el ?? sunElevation(s.sun.time);
+  const rel = ((s.sun.az - s.camA + 540) % 360) - 180, ar = Math.abs(rel);
+  const sunR = r.lights.find((l) => l.id === SUN_ID);
+  out.push(`${SK.label}: ${SK.note}`);
+  if (sunR) {
+    if (r.sun?.scrim) out.push("สกริมกรองแดดอยู่: แดดจัดกลายเป็นแสงนุ่ม เงาจาง แต่มืดลง ~1.5 สต็อป (เปิดรูรับแสงกว้างขึ้น)");
+    else if (sunR.blocked) out.push("Flag บังแดดอยู่ ตัวแบบอยู่ในเงา ได้แต่แสงฟ้า (นุ่ม สีออกฟ้า)");
+    if (el > 60) out.push("แดดเที่ยงส่องจากบนหัว: เงาใต้ตา/ใต้จมูกเข้ม (ตาโบ๋) — ขึงสกริมเหนือหัว หรือพาเข้าร่ม");
+    else if (el < 20) out.push(`แดด${s.sun.time < 12 ? "เช้า" : "เย็น"} (golden hour): มุมต่ำ แสงอุ่นส้ม เงายาว ผิวดูสวย — ช่วงเวลาทองของช่างภาพ`);
+    out.push(ar > 120 ? "ย้อนแสง: ขอบผม/ไหล่เรืองแสง หน้าอยู่ในเงา — ใช้รีเฟล็กด้านหน้าเปิดหน้า และระวังแสงแฟลร์เข้าเลนส์"
+      : ar < 45 ? "ตามแสง (แดดอยู่ข้างหลังกล้อง): สว่างทั่ว สีสด แต่ภาพแบน และตัวแบบมักหยีตา" : "แดดเฉียงข้าง: มีมิติ เงาด้านหนึ่งเข้ม — รีเฟล็กฝั่งเงาช่วยเปิดเงา");
+  } else if (s.sun.sky === "shade") out.push("ไม่มีแดดตรง แสงมาจากฝั่งฟ้าเปิด — หันหน้าตัวแบบเข้าหาฝั่งฟ้าเปิด · ตั้ง WB ~7000K หรือรีเฟล็กทองเติมความอุ่น");
+  else out.push("แสงมาจากทั้งฟ้าด้านบน: เงาใต้ตาจาง ๆ · ภาพแบน เพิ่มมิติด้วย V-flat ข้างหนึ่ง หรือรีเฟล็กใต้คาง");
+  if (r.ratio !== null) out.push(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`);
+  if (s.wb !== "auto") { const k = sunR ? sunKelvin(el) : SK.k; if (Math.abs(k - s.wb) > 1000) out.push(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีแสง (~${k}K) ภาพจึง${s.wb > k ? "ออกส้ม" : "ออกฟ้า"}`); }
   return out;
 }
 
@@ -411,7 +491,7 @@ export function gearList(s: StudioSetup): { item: string; qty: number }[] {
   if (stands) add("ขาตั้งไฟ", stands);
   if (booms) add("บูมอาร์ม / C-stand (ไฟเหนือหัว)", booms);
   if (stands + booms) add("ถุงทราย (กันขาล้ม)", stands + booms);
-  add(BACKDROPS[s.backdrop].gear);
+  if (s.location === "outdoor") add("ร่มกันแดดให้ตัวแบบ (ระหว่างพัก)"); else add(BACKDROPS[s.backdrop].gear);
   if (s.subject === "bag") add("โต๊ะถ่ายสินค้า");
   if (s.items.some((i) => i.kind === "light" && i.type === "flash")) add("ทริกเกอร์แฟลช (ใส่บนกล้อง)");
   return [...m.entries()].map(([item, qty]) => ({ item, qty }));
@@ -419,7 +499,7 @@ export function gearList(s: StudioSetup): { item: string; qty: number }[] {
 
 // ───────── สูตรไฟ Master Class ─────────
 
-export type StudioRecipe = { key: string; label: string; group: "คน" | "สินค้า" | "อารมณ์ภาพ"; why: string; look: string; setup: Partial<StudioSetup> & { items: StudioItem[] } };
+export type StudioRecipe = { key: string; label: string; group: "คน" | "สินค้า" | "อารมณ์ภาพ" | "กลางแจ้ง"; why: string; look: string; setup: Partial<StudioSetup> & { items: StudioItem[] } };
 
 const L = (o: Partial<StudioLight> & Pick<StudioLight, "a" | "d">): StudioLight => ({ id: newId(), kind: "light", type: "cob", mod: "softbox", h: 30, power: 100, k: 5600, tilt: 0, ...o });
 const C = (kind: ControlKind, a: number, d = 0.8): StudioControl => ({ id: newId(), kind, a, d });
@@ -440,11 +520,15 @@ export const RECIPES: (() => StudioRecipe)[] = [
   () => ({ key: "teal-orange", label: "สองสี (ลุคหนัง)", group: "อารมณ์ภาพ", why: "ไฟหลักอุ่น 3200K + ไฟขอบเย็น 6500K แล้วตั้งไวต์บาลานซ์ 4300K — ผิวอุ่นตัดกับเงาเย็น แบบภาพยนตร์", look: "ฝั่งหน้าอุ่นส้ม · ขอบหลังฟ้า", setup: { subject: "half", backdrop: "black", ambient: 0, wb: 4300, items: [L({ a: 40, d: 1.3, h: 25, k: 3200 }), L({ type: "tube", mod: "bare", a: -145, d: 1.3, h: 20, k: 6500, power: 80 })] } }),
   () => ({ key: "gloss-gradient", label: "สินค้าเงา · ไล่แสง", group: "สินค้า", why: "ผ้า diffuser ใหญ่สองข้าง สินค้าเงาสะท้อนเป็นแถบไล่ระดับ (gradient) บอกทรงโค้ง · ไม่มีไฟด้านหน้า กลางสินค้าจึงดำสะอาด ไม่มีจุดจ้า + Flag ด้านหลังกันแสงหกโดนฉาก — หลักถ่ายหนังเงา/ขวด/โลหะ", look: "แถบสะท้อนยาวนุ่มที่ขอบสองข้าง · กลางสินค้าไม่มีจุดจ้า", setup: { subject: "bag", bag: { shape: "tote", material: "gloss", color: "#1c1c1c" }, backdrop: "gray", items: [L({ type: "panel", mod: "diff", a: -75, d: 1, h: 20, power: 90 }), L({ type: "panel", mod: "diff", a: 75, d: 1, h: 20, power: 70 }), C("flag", 150, 0.9)] } }),
   () => ({ key: "white-product", label: "สินค้าบนฉากขาว", group: "สินค้า", why: "ไฟนุ่มด้านบนเฉียงส่องสินค้า + ไฟสองดวงยิงฉากขาวให้ขาวสนิท (ตัดพื้นหลังง่าย) — ภาพหน้าร้านออนไลน์", look: "ฉากขาวไม่มีเทา · เงาใต้สินค้านุ่มบาง ๆ", setup: { subject: "bag", bag: { shape: "cross", material: "matte", color: "#7a3b16" }, backdrop: "white", bgDist: 1, items: [L({ mod: "octa", a: 25, d: 1.2, h: 45 }), C("refl-white", -60, 0.7), L({ mod: "bare", a: 165, d: 1, h: 10, power: 70 }), L({ mod: "bare", a: -165, d: 1, h: 10, power: 70 })] } }),
+  () => ({ key: "golden-back", label: "ย้อนแสงยามเย็น", group: "กลางแจ้ง", why: "แดดเย็น (golden hour) อยู่หลังตัวแบบ ขอบผม/ไหล่เรืองแสงสีทอง + รีเฟล็กขาวด้านหน้าเปิดหน้าไม่ให้มืด — ภาพพรีเวดดิ้ง/ไลฟ์สไตล์ยอดนิยม", look: "ขอบผมเป็นเส้นทอง · หน้ายังสว่างพอจากรีเฟล็ก", setup: { subject: "half", location: "outdoor", sun: { time: 17.5, az: 160, sky: "clear" }, items: [C("refl-white", -15, 0.9)] } }),
+  () => ({ key: "noon-scrim", label: "แดดเที่ยง + สกริม", group: "กลางแจ้ง", why: "แดดเที่ยงอยู่บนหัว เงาใต้ตาเข้ม (ตาโบ๋) → ขึงสกริมเหนือหัวกรองแดดให้นุ่ม แล้วใช้รีเฟล็กเติมหน้า — แก้ปัญหาถ่ายกลางแจ้งตอนเที่ยง", look: "เงาใต้ตาจางลงมาก ผิวเนียน · ลองเอาสกริมออกเทียบ", setup: { subject: "face", location: "outdoor", sun: { time: 12, az: 30, sky: "clear" }, items: [C("scrim", 15, 0.7), C("refl-white", -35, 0.8)] } }),
+  () => ({ key: "shade-refl", label: "ใต้ร่มไม้ + รีเฟล็ก", group: "กลางแจ้ง", why: "หลบแดดเข้าร่ม แสงนุ่มจากฝั่งฟ้าเปิด + รีเฟล็กเงินดึงแสงแดดข้างนอกเข้ามาทำแววตาและมิติ — วิธีง่ายสุดเวลาแดดแรง", look: "แสงนุ่ม มีแววตาจากรีเฟล็ก · สีออกฟ้านิด ๆ", setup: { subject: "half", location: "outdoor", sun: { time: 14, az: 60, sky: "shade" }, items: [C("refl-silver", 40, 0.9)] } }),
+  () => ({ key: "overcast", label: "ฟ้าครึ้ม", group: "กลางแจ้ง", why: "เมฆหนาทั้งฟ้า = ซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่วตัว ไม่มีเงาแข็ง — แต่ภาพแบน จึงวาง V-flat ดำข้างหนึ่งดึงเงากลับมาให้มีมิติ", look: "แสงนุ่มทั่ว · ข้างที่มี V-flat เข้มกว่า", setup: { subject: "face", location: "outdoor", sun: { time: 10, az: 0, sky: "overcast" }, items: [C("vflat", -80, 0.8)] } }),
   () => ({ key: "texture", label: "โชว์ผิวสัมผัส", group: "สินค้า", why: "ไฟแข็งเฉียงต่ำเลียผิว (grazing light) เงาเม็ดหนัง/ลายผ้าเด่น — ใช้โชว์วัสดุ งานคราฟต์", look: "เห็นลาย/รอยตะเข็บชัด ด้านหนึ่งมืด", setup: { subject: "bag", bag: { shape: "cross", material: "fabric", color: "#2f4a6b" }, backdrop: "black", ambient: 0, items: [L({ mod: "barn", a: 85, d: 1.2, h: 10 }), C("refl-white", -60, 0.7)] } }),
 ];
 
 /** สร้างชุดไฟจากสูตร (ได้ id ใหม่ทุกครั้ง) */
 export function applyRecipe(r: StudioRecipe, base: StudioSetup): StudioSetup {
   const d = defaultSetup();
-  return cleanSetup({ ...base, camA: 0, camH: d.camH, wb: "auto", ambient: d.ambient, bgDist: d.bgDist, ...r.setup, bag: r.setup.bag ?? base.bag, items: r.setup.items.map((i) => ({ ...i, id: newId() })) });
+  return cleanSetup({ ...base, camA: 0, camH: d.camH, wb: "auto", ambient: d.ambient, bgDist: d.bgDist, location: d.location, sun: d.sun, ...r.setup, bag: r.setup.bag ?? base.bag, items: r.setup.items.map((i) => ({ ...i, id: newId() })) });
 }

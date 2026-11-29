@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef } from "react";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
-import { BACKDROPS, CONTROLS, SKIN, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
+import { BACKDROPS, CONTROLS, SKIN, SUN_ID, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -105,6 +105,14 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
 
   const ambient = new T.AmbientLight(0xffffff, 0);
   scene.add(ambient);
+  // ── กลางแจ้ง: แดด = แสงขนาน (มีเงา) · ฟ้า = แสงครึ่งทรงกลม (ฟ้าด้านบน/หญ้าด้านล่าง)
+  const sunDL = new T.DirectionalLight(0xffffff, 0);
+  sunDL.castShadow = true; sunDL.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
+  Object.assign(sunDL.shadow.camera, { left: -2.5, right: 2.5, top: 2.5, bottom: -2.5, near: 0.5, far: 30 });
+  sunDL.shadow.bias = -0.0006; sunDL.shadow.normalBias = 0.02;
+  scene.add(sunDL, sunDL.target);
+  const skyHemi = new T.HemisphereLight(0xffffff, 0x4d6b2a, 0);
+  scene.add(skyHemi);
 
   // ── ตัวแบบ (สร้างใหม่เมื่อเปลี่ยนชนิด/ทรง/วัสดุ/สี)
   let subject: any = null; let subjectKey = "";
@@ -338,7 +346,12 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const wb = r.wbRgb, ex = r.exposure;
     // ฉาก
     const BD = BACKDROPS[s.backdrop];
-    if (BD.cyc && !BD.pattern) {
+    const outdoor = s.location === "outdoor";
+    wall.visible = !outdoor;
+    scene.background = outdoor ? rgbColor(s.sun.sky === "overcast" ? [196, 204, 212] : [168, 206, 238]).multiplyScalar(Math.max(0.75, Math.min(1.2, 0.7 + r.bgE * 0.5))) : null;
+    if (outdoor) {
+      sweepMat.color.copy(rgbColor([88, 122, 58])); wallMat.map = null;
+    } else if (BD.cyc && !BD.pattern) {
       sweepMat.color.copy(rgbColor(BD.rgb)); wallMat.color.copy(sweepMat.color); wallMat.map = null;
     } else if (BD.cyc) {                                   // ไล่เทา: ผนังมีลาย พื้นสีกลาง
       sweepMat.color.copy(rgbColor([70, 70, 70])); wallMat.color.setRGB(1, 1, 1); wallMat.map = wallTexture(BD.pattern!);
@@ -346,7 +359,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       sweepMat.color.copy(rgbColor([118, 115, 110])); wallMat.color.setRGB(1, 1, 1); wallMat.map = wallTexture(BD.pattern!);
     }
     wallMat.needsUpdate = true;
-    cove.visible = BD.cyc;
+    cove.visible = BD.cyc && !outdoor;
     cove.position.set(0, CYC_R, -s.bgDist + CYC_R);
     wall.position.z = -s.bgDist;
     if (wallCyc !== BD.cyc) {                              // ฉากโค้ง: ผนังเริ่มเหนือโค้ง
@@ -379,6 +392,19 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const amb = [0, 1, 2].map((j) => 1 / Math.max(0.02, lin(wb[j])) * lin(255));
     ambient.color.setRGB(amb[0], amb[1], amb[2]);
     ambient.intensity = r.fillFloor * ex * PI;
+    // แดด + ฟ้า (กลางแจ้ง)
+    const sunR = r.lights.find((l) => l.id === SUN_ID);
+    if (sunR && r.sun) {
+      const sp = posAround(aim, r.sun.az, r.sun.el, 12);
+      sunDL.position.set(...sp); sunDL.target.position.set(aim[0], aim[1], aim[2]);
+      const tt = lightTint(sunR.rgb, wb); sunDL.color.setRGB(tt[0], tt[1], tt[2]);
+      sunDL.intensity = (sunR.blocked ? sunR.e / 0.06 : sunR.e) * ex * PI;   // flag บังด้วยรูปทรงจริง
+      sunDL.shadow.radius = 1 + sunR.soft * 16;
+    } else sunDL.intensity = 0;
+    if (r.sky) {
+      const tt = lightTint(r.sky.rgb, wb); skyHemi.color.setRGB(tt[0], tt[1], tt[2]);
+      skyHemi.intensity = r.sky.e * ex * PI * 0.9;
+    } else skyHemi.intensity = 0;
 
     // ไฟ: เรียงตามความแรง → 4 ดวงแรงสุดมีเงา (กันการ์ดจอมือถือเกินขีด)
     const lights = s.items.filter((i): i is StudioLight => i.kind === "light");
@@ -452,6 +478,15 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     for (const it of s.items) {
       if (it.kind === "light") continue;
       const p = posAround(aim, it.a, it.kind === "flag" ? 0 : -5, it.d);
+      if (it.kind === "scrim") {
+        // สกริม: ผ้าขาวโปร่ง (แดดสูง = ขึงเหนือหัว) · ความนุ่มของเงาคิดไว้แล้วในตัวคำนวณ → วาดให้เห็นในแววตาเท่านั้น
+        const sc = new T.Mesh(new T.PlaneGeometry(1.2, 1.2), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: T.DoubleSide }));
+        const over = (r.sun?.el ?? 0) > 50;
+        sc.position.set(over ? aim[0] : p[0], over ? aim[1] + 0.75 : p[1] + 0.3, over ? aim[2] : p[2]);
+        if (over) sc.rotation.x = -PI / 2; else sc.lookAt(aim[0], sc.position.y, aim[2]);
+        sc.layers.set(1); extras.add(sc);
+        continue;
+      }
       if (it.kind === "flag") {
         // แผ่นบัง: กล้องมองไม่เห็น (ไม่วาดสี) แต่บังแสงจริง
         const f = new T.Mesh(new T.PlaneGeometry(0.6, s.subject === "bag" ? 0.9 : 1.6), new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: T.DoubleSide }));
