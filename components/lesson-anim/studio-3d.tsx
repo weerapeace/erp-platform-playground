@@ -12,8 +12,8 @@
  * คู่มือ docs/studio-sim.md
  */
 import { useEffect, useRef } from "react";
-import { loadThree, type Three } from "@/lib/three-loader";
-import { BACKDROPS, CONTROLS, MODIFIERS, SKIN, SUBJECTS, kelvinRgb, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
+import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
+import { BACKDROPS, CONTROLS, MODIFIERS, SKIN, kelvinRgb, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -21,6 +21,7 @@ const lin = (v: number) => Math.pow(Math.max(0, v) / 255, 2.2);
 /** สีของแสงหลังหักไวต์บาลานซ์กล้อง (ค่าแบบเชิงเส้น · เกิน 1 ได้) */
 const lightTint = (rgb: RGB, wb: RGB): [number, number, number] => [0, 1, 2].map((j) => lin(rgb[j]) / Math.max(0.02, lin(wb[j]))) as [number, number, number];
 const MAX_SHADOWS = 4;
+const WOMAN_SRC = "/models/studio-woman.glb";
 
 /** จุดเล็งไฟ + กรอบภาพตามชนิดตัวแบบ (เมตร) */
 function framing(s: StudioSetup): { target: [number, number, number]; aim: [number, number, number]; frameH: number } {
@@ -211,6 +212,52 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     return grp;
   }
 
+  // ── หุ่นผู้หญิงหน้าสมจริง (เจ้าของเลือก 2026-11-29) — ไฟล์ public/models/studio-woman.glb (CC BY-NC-SA · ดู LICENSE ข้างไฟล์)
+  //   โหลดครั้งแรกที่เลือก "คน" · ระหว่างโหลด / โหลดไม่ได้ = ใช้หุ่นประกอบเดิม (buildPerson) · ใช้ตัวเดียวทั้ง หน้า / ครึ่งตัว / เต็มตัว
+  let woman: any = null; let womanState: "idle" | "loading" | "ready" | "failed" = "idle";
+  let skinMat: any = null;
+  const HAIR_TINT = new T.Color(0.1, 0.07, 0.055);
+  let last: [StudioSetup, StudioResult] | null = null;
+  let disposed = false;
+  function loadWoman() {
+    if (womanState !== "idle") return;
+    womanState = "loading";
+    loadGltfLoader().then((TT) => new TT.GLTFLoader().load(WOMAN_SRC, (gltf: any) => {
+      if (disposed) return;
+      const root = gltf.scene;
+      root.rotation.y = -PI / 2;                        // ต้นฉบับหันไปทางแกน X → หันหน้าเข้ากล้อง (+Z)
+      root.updateMatrixWorld(true);
+      const eyeBox = new T.Box3();
+      root.traverse((o: any) => { if (o.isMesh && /eyes_inner/.test(o.material?.name)) eyeBox.expandByObject(o); });
+      if (eyeBox.isEmpty()) eyeBox.setFromObject(root);
+      const e = eyeBox.getCenter(new T.Vector3());
+      const k = 1.632 / e.y;                            // ตาอยู่ระดับเดียวกับหุ่นเดิม (กรอบภาพ/จุดเล็งไฟเดิมใช้ได้เลย)
+      const g = new T.Group(); g.add(root);
+      g.scale.setScalar(k);
+      g.position.set(-e.x * k, 0, -e.z * k + 0.07);
+      root.traverse((o: any) => {
+        if (!o.isMesh) return;
+        const m = o.material; const n = String(m?.name ?? "");
+        o.castShadow = !/hair_outer|eyelash|tear|eyes_outer/.test(n); o.receiveShadow = true;
+        if (/hair_inner/.test(n)) { m.alphaTest = 0.4; m.transparent = false; }
+        if (/hair|eyelash/.test(n)) m.color.multiply(HAIR_TINT);         // ต้นฉบับผมบลอนด์ → ผมดำอมน้ำตาล
+        if (n === "cloth") m.emissiveIntensity = 0;                        // ปิดไฟเรืองแสงบนคอเสื้อ (จะได้เห็นผลของไฟสตูดิโออย่างเดียว)
+        if (n === "body") { skinMat = m; m.envMap = cubeRT.texture; m.envMapIntensity = 0.15; m.userData.base = m.color.clone(); }
+        if (/eyes_outer|tear/.test(n)) { m.envMap = cubeRT.texture; m.envMapIntensity = 1.6; m.roughness = Math.min(m.roughness, 0.05); }
+        if (/eyes_inner/.test(n)) { m.envMap = cubeRT.texture; m.envMapIntensity = 0.4; }
+        m.needsUpdate = true;
+      });
+      woman = g; womanState = "ready";
+      if (last) update(last[0], last[1]);
+    }, undefined, () => { womanState = "failed"; })).catch(() => { womanState = "failed"; });
+  }
+  /** สีผิว: คูณสีจากภาพผิวต้นฉบับ (ผิวขาว) ด้วยอัตราส่วนเทียบผิวขาว */
+  function tintSkin(skin: StudioSetup["skin"]) {
+    if (!skinMat?.userData.base) return;
+    const L = SKIN.light, S = SKIN[skin];
+    skinMat.color.copy(skinMat.userData.base).multiply(new T.Color(lin(S[0]) / lin(L[0]), lin(S[1]) / lin(L[1]), lin(S[2]) / lin(L[2])));
+  }
+
   // ── ไฟ (เก็บไว้ตาม id เพื่อไม่สร้างเงาใหม่ทุกครั้งที่ลาก)
   type Rig = { spot: any; subs: any[]; panel: any; shapeKey: string };
   const rigs = new Map<string, Rig>();
@@ -253,6 +300,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
   const schedule = () => { if (!raf) raf = requestAnimationFrame(draw); };
 
   function update(s: StudioSetup, r: StudioResult) {
+    last = [s, r];
     const fr = framing(s);
     const aim = fr.aim;
     const wb = r.wbRgb, ex = r.exposure;
@@ -260,12 +308,16 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     sweepMat.color.copy(rgbColor(BACKDROPS[s.backdrop].rgb));
     wall.position.z = -s.bgDist;
     // ตัวแบบ
-    const sk = JSON.stringify([s.subject === "bag" ? s.bag : SUBJECTS[s.subject].person, s.skin]);
+    const person = s.subject !== "bag";
+    if (person) loadWoman();
+    const useWoman = person && womanState === "ready";
+    const sk = useWoman ? "woman" : JSON.stringify([person || s.bag, s.skin]);
     if (sk !== subjectKey) {
-      if (subject) { scene.remove(subject); disposeTree(subject); }
-      subject = s.subject === "bag" ? buildBag(s) : buildPerson(s);
+      if (subject) { scene.remove(subject); if (subject !== woman) disposeTree(subject); }
+      subject = useWoman ? woman : person ? buildPerson(s) : buildBag(s);
       scene.add(subject); subjectKey = sk;
     }
+    if (useWoman) tintSkin(s.skin);
     cubeCam.position.set(aim[0], aim[1], aim[2] + (s.subject === "bag" ? 0.02 : 0.08));
     // กล้อง: เลนส์ (ฟูลเฟรม สูง 24 มม.) → มุมรับภาพ · ระยะถอยให้ตัวแบบเต็มกรอบเท่าเดิม (เลนส์ยาว = ถอยไกล ฉากหลังแคบลง)
     const fov = 2 * Math.atan(12 / s.lens);
@@ -384,6 +436,8 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
 
   function dispose() {
     if (raf) cancelAnimationFrame(raf);
+    disposed = true;
+    if (woman && subject !== woman) disposeTree(woman);
     canvas.removeEventListener("webglcontextlost", onCtxLost);
     for (const rg of rigs.values()) { rg.spot.shadow.map?.dispose?.(); rg.panel.geometry.dispose(); }
     panelMatCache.forEach((m) => m.dispose());
@@ -432,8 +486,14 @@ export function Studio3D({ s, r, onReady, onFail }: { s: StudioSetup; r: StudioR
   useEffect(() => { stageRef.current?.update(s, r); }, [s, r]);
 
   return (
-    <div ref={boxRef} className="w-full overflow-hidden rounded-lg bg-slate-900">
+    <div ref={boxRef} className="relative w-full overflow-hidden rounded-lg bg-slate-900">
       <canvas ref={canvasRef} className="block h-auto w-full" style={{ aspectRatio: "4 / 3" }} role="img" aria-label="ภาพจากกล้องแบบ 3 มิติ" />
+      {s.subject !== "bag" && (
+        <a href="https://sketchfab.com/3d-models/scifi-girl-v01-96340701c2ed4d37851c7d9109eee9c0" target="_blank" rel="noopener noreferrer"
+          className="absolute bottom-1 left-1.5 rounded bg-black/40 px-1.5 py-0.5 text-[10px] leading-tight text-white/75 hover:text-white">
+          หุ่น: Scifi Girl v.01 โดย patrix · CC BY-NC-SA 4.0 (ดัดแปลง)
+        </a>
+      )}
     </div>
   );
 }

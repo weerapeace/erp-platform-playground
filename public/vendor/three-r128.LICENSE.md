@@ -24,3 +24,6 @@ THE SOFTWARE.
 
 Source file: https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js
 sha512: dLxUelApnYxpLt6K2iomGngnHO83iUvZytA3YjDUCjT0HDOHKXnVYdf3hU4JjM8uEhxf9nD1/ey98U3t2vZ0qQ==
+
+---
+three-r128-gltfloader.js = examples/js/loaders/GLTFLoader.js จาก three.js r128 (MIT · ลิขสิทธิ์เดียวกับข้างบน) — ใช้โดย lib/three-loader → loadGltfLoader()

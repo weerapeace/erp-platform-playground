@@ -4,7 +4,7 @@
  *   โหลดครั้งเดียวตอนมีคนเปิดภาพ 3D จริง → หน้าอื่นไม่หนักขึ้น
  *   ไฟล์: public/vendor/three-r128.min.js (จาก cdnjs · ตรวจ sha512 ตรงกับที่ cdnjs ประกาศแล้ว 2026-11-10)
  *
- * ใช้ที่: components/pattern-3d · คู่มือ: docs/pattern-studio.md
+ * ใช้ที่: components/pattern-3d · components/lesson-anim/studio-3d (+ loadGltfLoader อ่านไฟล์ .glb) · คู่มือ: docs/pattern-studio.md
  */
 // three.js ไม่มีไฟล์ชนิดข้อมูลในโปรเจกต์ (ไม่ได้ลงเป็นแพ็กเกจ) → ใช้ any เฉพาะจุดนี้
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,4 +25,23 @@ export function loadThree(): Promise<Three> {
     document.head.appendChild(s);
   }).catch((e) => { loader = null; throw e; });   // โหลดพลาด = ครั้งหน้าลองใหม่
   return loader;
+}
+
+const GLTF_SRC = "/vendor/three-r128-gltfloader.js";
+let gltfLoader: Promise<Three> | null = null;
+
+/** ตัวอ่านไฟล์โมเดล .glb (GLTFLoader ของ three r128) — โหลดเฉพาะตอนต้องใช้โมเดลสำเร็จรูป · คืน THREE ที่มี THREE.GLTFLoader แล้ว */
+export function loadGltfLoader(): Promise<Three> {
+  gltfLoader ??= loadThree().then((T) => {
+    if (T.GLTFLoader) return T;
+    return new Promise<Three>((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = GLTF_SRC;
+      s.async = true;
+      s.onload = () => (T.GLTFLoader ? resolve(T) : reject(new Error("GLTFLoader not found")));
+      s.onerror = () => reject(new Error("load GLTFLoader failed"));
+      document.head.appendChild(s);
+    });
+  }).catch((e) => { gltfLoader = null; throw e; });
+  return gltfLoader;
 }
