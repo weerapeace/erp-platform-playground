@@ -37,7 +37,9 @@ export function ContentPageView() {
   const [view, setView] = useState<"list" | "table" | "calendar" | "templates">(() => {
     if (typeof window === "undefined") return "table";
     const v = new URLSearchParams(window.location.search).get("view");
-    return v === "templates" || v === "calendar" || v === "list" ? v : "table";   // default = ตาราง
+    // แท็บ "รายการ" + "ปฏิทิน" เลิกใช้แล้ว (เจ้าของสั่ง 2026-11-29 · ซ้ำกับหน้าปฏิทินคอนเทนต์ /tasks/content-calendar) — ลิงก์เก่า ?view=calendar พาไปหน้าใหม่ · ?view=list = ตาราง
+    if (v === "calendar") { window.location.replace("/tasks/content-calendar"); return "table"; }
+    return v === "templates" ? v : "table";   // default = ตาราง
   });
   const [detailId, setDetailId] = useState<string | null>(null);
   const [delTarget, setDelTarget] = useState<ContentItem | null>(null);
@@ -138,9 +140,7 @@ export function ContentPageView() {
           </div>
         </div>
         <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-1 w-fit mt-4">
-          <button onClick={() => setView("list")} className={`h-8 px-3 rounded-md text-sm font-medium ${view === "list" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`}><Icon value="i:clipboard-list" className="mr-1" />{t("รายการ", "List")}</button>
           <button onClick={() => setView("table")} className={`h-8 px-3 rounded-md text-sm font-medium ${view === "table" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`}><Icon value="i:table" className="mr-1" />{t("ตาราง", "Table")}</button>
-          <button onClick={() => setView("calendar")} className={`h-8 px-3 rounded-md text-sm font-medium ${view === "calendar" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`}><Icon value="i:calendar" className="mr-1" />{t("ปฏิทิน", "Calendar")}</button>
           <button onClick={() => setView("templates")} className={`h-8 px-3 rounded-md text-sm font-medium ${view === "templates" ? "bg-white text-violet-700 shadow-sm" : "text-slate-500"}`}><Icon value="i:puzzle" className="mr-1" />{t("แม่แบบ", "Templates")}</button>
         </div>
         {brandOnly && <div className="mt-3"><BrandFilterChip brandId={brandOnly} brands={brands} onClear={clearBrandOnly} count={items.length} /></div>}
