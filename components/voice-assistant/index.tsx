@@ -344,6 +344,11 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
       else if (j.action === "search_here" && j.query) { if (!runVoiceHandler("search_here", j.query)) push("assistant", "หน้านี้ไม่มีตารางให้ค้นแล้ว ลองเปิดหน้ารายการก่อนครับ"); }
       else if (j.action === "create_new" && j.page) createNew(j.page.href, j.values ?? {});
       else if (j.action === "choose" && j.choiceId) { const c = choices.find((x) => x.id === j.choiceId); if (c) pick(c); }
+      else if (j.pageChoices?.length) {
+        // หาหน้าไม่เจอแต่มีหน้าที่เสียงคล้าย → ให้กดเลือก (ใช้ทางเดียวกับเลือกเอกสาร: กดแล้วเปิดลิงก์)
+        recordLinks.current = Object.fromEntries(j.pageChoices.map((p) => [`page:${p.id}`, p.href]));
+        offer(j.pageChoices.map((p) => ({ id: `page:${p.id}`, label: p.label })), "record");
+      }
     } catch {
       push("assistant", "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง");
     } finally {

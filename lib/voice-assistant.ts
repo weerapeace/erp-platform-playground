@@ -39,6 +39,8 @@ export type VoiceReply = {
   values?: Record<string, string>;
   /** ลงร้านอื่น: ชื่อร้านปลายทางที่พูด (ว่าง = ทุกร้านที่ยังไม่ลง) */
   target?: string;
+  /** AI ไม่แน่ใจว่าหน้าไหน → ให้ผู้ใช้กดเลือก (ทุกตัวผ่านการตรวจว่าอยู่ในหน้าที่คนนี้เห็นได้) */
+  pageChoices?: { id: string; label: string; href: string }[];
 };
 
 /** ลิงก์มุมมองตรวจข้ามร้าน (หน้าสินค้าบนแพลตฟอร์ม) */
@@ -218,7 +220,9 @@ const PLATFORM_ACTIONS: VoiceAction[] = ["list_all_shops", "shop_status", "copy_
  */
 export function normalizeVoiceReply(
   raw: Record<string, unknown> | null | undefined,
-  opts: VoicePerms & { pages: VoicePageLite[]; choices: VoiceChoice[]; settings?: VoiceSettings; pageCaps?: readonly string[] },
+  opts: VoicePerms & { pages: VoicePageLite[]; choices: VoiceChoice[]; settings?: VoiceSettings; pageCaps?: readonly string[];
+    /** ข้อความที่ผู้ใช้พูด — ใช้จับชื่อหน้าตามเสียงเมื่อ AI หาไม่เจอ */
+    text?: string },
 ): VoiceReply {
   const r = raw ?? {};
   let say = str(r.say, VOICE_LIMITS.sayChars);
@@ -232,7 +236,7 @@ export function normalizeVoiceReply(
   if (action === "open_page") {
     const id = str(r.page_id, 80);
     const p = opts.pages.find((x) => x.id === id);
-    if (!p) return { say: "ไม่เจอหน้านี้ในเมนูที่คุณเข้าได้ ลองพูดชื่อหน้าอีกครั้ง", action: "none" };
+    if (!p) return pageChoicesReply(r.page_ids, opts.pages) ?? { say: "ไม่เจอหน้านี้ในเมนูที่คุณเข้าได้ ลองพูดชื่อหน้าอีกครั้ง", action: "none" };
     return { say: say || `เปิดหน้า ${p.label} ให้แล้ว`, action, page: { id: p.id, label: p.label, href: p.href } };
   }
   if (action === "add_sku") {
@@ -282,6 +286,47 @@ export function normalizeVoiceReply(
 
 const normTh = (s: string) => s.toLowerCase().replace(/[\s.,!?'"()\-–—]/g, "");
 
+/** คำนำหน้า/ลงท้ายของคำสั่งเปิดหน้า — ตัดออกก่อนเทียบชื่อหน้า */
+const NAV_LEAD = /^(ช่วย)?(เปิด|ไป(ที่)?|ขอดู|ดู|เข้า(ไป)?)?\s*(หน้า|เมนู)?\s*/;
+const NAV_TAIL = /\s*(หน่อย|ให้หน่อย|ให้ที|ที|ครับ|ค่ะ|คะ|นะ|จ้า|เลย)+$/;
+/** ข้อความนี้น่าจะเป็นคำสั่ง "เปิดหน้า" ไหม (ใช้ตอน AI หาหน้าไม่เจอ) */
+export const looksLikeOpenPage = (text: string) => /^(ช่วย)?(เปิด|ไป|ขอดู|เข้า)\s*(ที่)?\s*(หน้า|เมนู)|^หน้า/.test(text.trim());
+/** ชื่อหน้าที่พูด (ตัดคำสั่ง/คำลงท้าย) */
+export const spokenPageName = (text: string) => text.trim().replace(NAV_LEAD, "").replace(NAV_TAIL, "").trim();
+
+/** AI ไม่แน่ใจ → ส่ง page_ids มาหลายตัว · เก็บเฉพาะ id ที่อยู่ในรายการหน้าจริง (ไม่เกิน 3) → ให้ผู้ใช้กดเลือก · ไม่มีตัวที่ใช้ได้ = null */
+function pageChoicesReply(ids: unknown, pages: VoicePageLite[], openIfOne = true): VoiceReply | null {
+  if (!Array.isArray(ids)) return null;
+  const picked = [...new Set(ids.map((x) => str(x, 80)))].map((id) => pages.find((p) => p.id === id)).filter((p): p is VoicePageLite => !!p).slice(0, 3);
+  if (!picked.length) return null;
+  if (picked.length === 1 && openIfOne) return { say: `เปิดหน้า ${picked[0].label} ให้แล้วครับ`, action: "open_page", page: { id: picked[0].id, label: picked[0].label, href: picked[0].href } };
+  return { say: picked.length === 1 ? `หมายถึงหน้า ${picked[0].label} ใช่ไหมครับ กดเพื่อเปิดได้เลย` : "ไม่แน่ใจว่าหมายถึงหน้าไหน เลือกได้เลยครับ", action: "none", pageChoices: picked.map((p) => ({ id: p.id, label: p.label, href: p.href })) };
+}
+
+/**
+ * รอบสอง (เฉพาะตอน AI รอบแรกหาหน้าไม่เจอ แต่ประโยคเป็นคำสั่งเปิดหน้า) — ให้ AI เทียบ "ตามเสียงอ่าน" อย่างเดียว
+ * เหตุ: ตัวถอดเสียงสะกดเพี้ยนบ่อย (เคสจริง 2026-11-29 "ปฏิทิน Content" → "ประทินคน") · เทียบตัวอักษรตรง ๆ ไม่ได้ผล (ลองแล้ว ชนชื่ออื่นมั่ว)
+ */
+export function buildPageGuessPrompt(pages: VoicePageLite[]): string {
+  const list = pages.slice(0, VOICE_LIMITS.pages).map((p) => [p.id, p.label, ...(p.keywords ?? [])].join(" | ")).join("\n");
+  return [
+    "ผู้ใช้สั่งเปิดหน้าในระบบด้วยเสียงภาษาไทย ข้อความมาจากตัวถอดเสียงซึ่งมักสะกดผิดตามเสียง และคำอังกฤษมักถูกเขียนเป็นไทยหรือกลับกัน",
+    "เช่น \"ประทินคน\" = \"ปฏิทินคอนเทนต์\" (ปฏิทิน Content) · \"สะต๊อก\" = \"สต็อก\" · \"แดชบอด\" = \"แดชบอร์ด\" · \"เอสเคยู\" = \"SKU\"",
+    "หน้าที่: ลองอ่านออกเสียงชื่อที่ได้ยิน แล้วเลือกหน้าที่ \"เสียงอ่าน\" ใกล้ที่สุดจากรายการด้านล่างเท่านั้น",
+    'ตอบเป็น JSON: {"page_ids":["id ที่ใกล้ที่สุด", ...],"sure":true|false}',
+    "- มั่นใจตัวเดียว = page_ids มี 1 ตัว และ sure true · ไม่แน่ใจ = ใส่ 2-3 ตัวที่ใกล้ที่สุด sure false · ไม่มีหน้าที่เสียงใกล้เลย = page_ids []",
+    "- ห้ามแต่ง id ที่ไม่มีในรายการ",
+    "",
+    "รายการหน้า (id | ชื่อ | คำพ้อง):",
+    list || "(ไม่มี)",
+  ].join("\n");
+}
+/** ผลรอบสอง → คำตอบ: มั่นใจ = เปิดตัวแรกเลย · ไม่มั่นใจ = ให้กดเลือก (แม้มีตัวเดียว) · ไม่มี id ที่ใช้ได้ = null */
+export function normalizePageGuess(raw: Record<string, unknown> | null | undefined, pages: VoicePageLite[]): VoiceReply | null {
+  const ids = Array.isArray(raw?.page_ids) ? (raw!.page_ids as unknown[]) : [];
+  return raw?.sure === true ? pageChoicesReply(ids.slice(0, 1), pages, true) : pageChoicesReply(ids, pages, false);
+}
+
 /** คำที่แปลว่า "ข้าม/เลือกเองในฟอร์ม" ตอนมีตัวเลือกค้าง */
 export const SKIP_WORDS = ["ข้าม", "เลือกเอง", "ไม่เลือก", "ไม่มี", "ไม่ใช่สักอัน", "skip"];
 
@@ -305,7 +350,7 @@ export function matchChoiceLocally(text: string, choices: VoiceChoice[]): VoiceC
 
 /** กติกาต่อคำสั่ง (ส่วนที่ AI ต้องรู้ · ข้อความเดิมของรอบ 1-2 คงไว้) */
 const RULES: Record<VoiceCommandKey, string> = {
-  open_page: "open_page = ผู้ใช้อยากเปิด/ไปหน้าใดหน้าหนึ่ง → page_id ต้องเป็น id จากรายการหน้าด้านล่างเท่านั้น เลือกตัวที่ชื่อ/หมวด/คำพ้องใกล้ที่สุด ถ้าไม่มีหน้าที่ตรง ให้ action none แล้วบอกว่าไม่เจอ",
+  open_page: "open_page = ผู้ใช้อยากเปิด/ไปหน้าใดหน้าหนึ่ง → page_id ต้องเป็น id จากรายการหน้าด้านล่างเท่านั้น เลือกตัวที่ชื่อ/หมวด/คำพ้องใกล้ที่สุด · ข้อความถอดเสียงมักสะกดเพี้ยนตามเสียง และคำอังกฤษอาจถูกเขียนเป็นไทย (เช่น \"ประทินคน\" = \"ปฏิทินคอนเทนต์\", \"สะต๊อก\" = \"สต็อก\") ให้เทียบตามเสียงอ่าน · ถ้าไม่แน่ใจระหว่างหลายหน้า ให้ใส่ page_ids (2-3 id ที่ใกล้ที่สุด) แทน page_id ระบบจะให้ผู้ใช้กดเลือก · ถ้าไม่มีหน้าที่เสียงใกล้เลย ให้ action none แล้วบอกว่าไม่เจอ",
   add_sku: "add_sku = ผู้ใช้อยากเพิ่ม/สร้างสินค้าหรือ SKU ใหม่ → ใส่ค่าใน sku เฉพาะที่ผู้ใช้พูดจริง (name_th = ชื่อสินค้าภาษาไทย ไม่ต้องใส่คำว่า SKU · color = สี · code = รหัสถ้าพูด · standard_price = ราคาซื้อเป็นบาท · rmb_cost = ราคาหยวน) ห้ามเดาค่าที่ไม่ได้พูด",
   product_detail: "product_detail = ผู้ใช้อยากทำ/เขียน/แก้รายละเอียด คำอธิบาย หรือจุดเด่นของสินค้า → query = ชื่อหรือรหัสสินค้าที่พูด (ตัดคำว่า ทำรายละเอียด/สินค้า ออก) ห้ามเดา",
   open_record: "open_record = ผู้ใช้อยากเปิดเอกสาร/รายการตัวใดตัวหนึ่ง (เลขเอกสาร เช่น PO-…, QT-…, ชื่อลูกค้า/ร้าน/สินค้า/พนักงาน) → query = เลขหรือชื่อที่พูด (ถ้าแค่อยากไปหน้ารวม ใช้ open_page)",
@@ -345,7 +390,7 @@ export function buildVoiceSystemPrompt(
   return [
     "คุณคือผู้ช่วยเสียงในระบบ ERP ของบริษัท (ผู้ใช้เป็นพนักงานไทย พูดภาษาไทยปนอังกฤษ ข้อความมาจากการถอดเสียง อาจสะกดเพี้ยน)",
     "หน้าที่: ฟังคำสั่งแล้วเลือกการกระทำ 1 อย่าง ตอบเป็น JSON เท่านั้น รูปแบบ:",
-    `{"say":"ข้อความพูดตอบสั้น ๆ ไม่เกิน 2 ประโยค สุภาพ ลงท้ายครับ","action":"${VOICE_ACTIONS.join("|")}","page_id":"...","sku":{"name_th":"...","color":"...","code":"...","standard_price":0,"rmb_cost":0},"query":"...","values":{},"target":"...","choice_id":"..."}`,
+    `{"say":"ข้อความพูดตอบสั้น ๆ ไม่เกิน 2 ประโยค สุภาพ ลงท้ายครับ","action":"${VOICE_ACTIONS.join("|")}","page_id":"...","page_ids":[],"sku":{"name_th":"...","color":"...","code":"...","standard_price":0,"rmb_cost":0},"query":"...","values":{},"target":"...","choice_id":"..."}`,
     "กติกา (เลือก action ตามความหมาย):",
     ...rules,
     `${VOICE_COMMANDS.length + 1}) choose = มี "ตัวเลือกที่ค้างอยู่" และผู้ใช้พูดเลือกตัวใดตัวหนึ่ง → choice_id ต้องเป็น id จากตัวเลือกที่ค้างอยู่เท่านั้น`,

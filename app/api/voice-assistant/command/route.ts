@@ -21,7 +21,7 @@ import { apiCan } from "@/lib/api-auth";
 import { listVisiblePages, loadMyAccess } from "@/lib/menu-pages-server";
 import { writeAudit } from "@/lib/audit";
 import { loadVoiceSettings, voiceAllowed } from "@/lib/voice-assistant-server";
-import { buildVoiceSystemPrompt, buildVoiceUserPayload, cleanChoices, cleanHistory, cleanPageCaps, normalizeVoiceReply, VOICE_LIMITS } from "@/lib/voice-assistant";
+import { buildPageGuessPrompt, buildVoiceSystemPrompt, buildVoiceUserPayload, cleanChoices, cleanHistory, cleanPageCaps, looksLikeOpenPage, normalizePageGuess, normalizeVoiceReply, spokenPageName, VOICE_LIMITS } from "@/lib/voice-assistant";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -84,11 +84,23 @@ export async function POST(request: NextRequest) {
       console.error("[voice-assistant] รุ่นหลักตอบไม่ได้ ลองรุ่นสำรอง:", e instanceof Error ? e.message : e);
       raw = await aiChat("ai.voice_assistant", system, content, 400, FALLBACK_MODEL, ctx);
     }
-    const reply = normalizeVoiceReply(raw, { pages, choices, ...perms, settings, pageCaps });
+    let reply = normalizeVoiceReply(raw, { pages, choices, ...perms, settings, pageCaps, text });
+    // รอบสอง: รอบแรกหาหน้าไม่เจอ แต่ประโยคเป็น "เปิดหน้า…" → ให้ AI เทียบตามเสียงอ่านอย่างเดียว (ถอดเสียงมักสะกดเพี้ยน)
+    // เสียค่า AI เพิ่มเฉพาะตอนหาไม่เจอ · ผลต้องเป็นหน้าในรายการที่คนนี้เห็นได้เท่านั้น
+    if (reply.action === "none" && !reply.pageChoices && settings.commands.open_page.enabled && looksLikeOpenPage(text)) {
+      try {
+        const guess = await aiChat("ai.voice_assistant", buildPageGuessPrompt(pages),
+          [{ type: "text", text: JSON.stringify({ heard: spokenPageName(text) || text }) }], 200, DEFAULT_MODEL, { ...ctx, effort: "medium" });
+        reply = normalizePageGuess(guess, pages) ?? reply;
+      } catch (e) {
+        if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) throw e;
+        console.error("[voice-assistant] เดาหน้าตามเสียงไม่สำเร็จ:", e instanceof Error ? e.message : e);
+      }
+    }
 
     await writeAudit(supabaseAdmin(), {
       action: "voice_command", entityType: "voice_assistant", actorId: user.id, actorName: user.email ?? null,
-      metadata: { said: text, path, action: reply.action, page: reply.page?.href ?? null, sku: reply.sku ?? null, query: reply.query ?? null, values: reply.values ?? null, target: reply.target ?? null, choice: reply.choiceId ?? null, reply: reply.say, ...(dry ? { dry: true } : {}) },
+      metadata: { said: text, path, action: reply.action, page: reply.page?.href ?? null, sku: reply.sku ?? null, query: reply.query ?? null, values: reply.values ?? null, target: reply.target ?? null, choice: reply.choiceId ?? null, page_choices: reply.pageChoices?.map((p) => p.href) ?? null, reply: reply.say, ...(dry ? { dry: true } : {}) },
     });
     return NextResponse.json(reply, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
