@@ -19,19 +19,25 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { SMALL_UPLOAD_BYTES } from "@/lib/media-upload-limits";
 import {
-  type Box, type SizeMode, VECTOR_ACCEPT, isVectorFile, inkMask, detectPieces, unionBox, pieceNames,
-  safeFileName, exportScale, boxFromDrag, clearEdgeWhite, readingOrder,
+  type Box, type SizeMode, type PieceMap, type WhiteMode, VECTOR_ACCEPT, isVectorFile, inkMask, detectPieceMap, unionBox, pieceNames,
+  safeFileName, exportScale, boxFromDrag, readingOrder, clearOtherPieces, clearAllWhite, clearBackgroundSealed, ownerAt,
 } from "@/lib/vector-split";
 import { openVectorFile, canvasToPng, type VectorSource } from "./render";
-import { prepareSheet, cropPiece, type PreparedSheet } from "./svg-crop";
+import { prepareSheet, cropPiece, svgToCanvas, hasRaster, type PreparedSheet } from "./svg-crop";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import type { AssetRow } from "@/app/api/assets/shared";
 
-type Piece = { id: number; box: Box; selected: boolean; name?: string };
+/** own = พิกเซลไหนเป็นของชิ้นนี้ (ตอนบันทึกตัดชิ้นอื่นที่อยู่ในกรอบเดียวกันออก) · ลากกรอบเอง = ไม่มี (เอาทั้งกรอบ) */
+type Piece = { id: number; box: Box; selected: boolean; name?: string; own?: { map: PieceMap; ids: number[] } };
 type Preview = { url: string; scale: number; data: ImageData };
 type Result = { ok: number; failed: { name: string; error: string }[]; album: string | null };
 
 const PREVIEW_LONG = 1600;
+const WHITE_OPTS: { v: WhiteMode; th: string; en: string; hint: string }[] = [
+  { v: "all", th: "ขาวทุกจุดโปร่งใส", en: "All white → clear", hint: "ข้างในชิ้นที่เป็นสีขาวก็ใส เหลือแต่เส้นและสี" },
+  { v: "bg", th: "เฉพาะพื้นหลัง", en: "Background only", hint: "สีขาวในตัวชิ้น (เช่น ตัวเค้ก กล่อง) ยังขาวอยู่" },
+  { v: "none", th: "ไม่ลบ", en: "Keep", hint: "เก็บพื้นตามไฟล์" },
+];
 const SIZE_OPTS: { v: SizeMode; label: string }[] = [{ v: 512, label: "512" }, { v: 1024, label: "1024" }, { v: 2048, label: "2048" }, { v: "actual", label: "เท่าจริง" }];
 const CHECKER = { backgroundImage: "linear-gradient(45deg,#eef0f3 25%,transparent 25%),linear-gradient(-45deg,#eef0f3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eef0f3 75%),linear-gradient(-45deg,transparent 75%,#eef0f3 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0,0 8px,8px -8px,-8px 0" };
 let pid = 0;
@@ -57,7 +63,7 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
   const [loading, setLoading] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState<string | null>(null);   // เช่น "กำลังแปลงไฟล์ .eps…"
   const [error, setError] = useState<string | null>(null);
-  const [removeWhite, setRemoveWhite] = useState(false);
+  const [whiteMode, setWhiteMode] = useState<WhiteMode>("none");   // ไฟล์มีแผ่นขาวรองพื้น → ตั้ง "ขาวทุกจุด" ให้เอง (เจ้าของเลือกแบบ B)
   const [gapPct, setGapPct] = useState(2.5);   // % ของด้านยาว — ขีดประดับรอบชิ้น (เช่น ขีดรอบหัวใจ) นับรวมเป็นชิ้นเดียว
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [history, setHistory] = useState<Piece[][]>([]);
@@ -79,11 +85,11 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
   const cols = useMemo(() => [...collections, ...extraCols.filter((x) => !collections.some((c) => c.id === x.id))], [collections, extraCols]);
 
   // ── เปิดไฟล์ → วาดภาพรวม → หาชิ้น ──
-  const detect = useCallback((pv: Preview, rw: boolean, gp: number) => {
+  const detect = useCallback((pv: Preview, wm: WhiteMode, gp: number): Piece[] => {
     const d = pv.data;
-    const mask = inkMask(d.data, d.width, d.height, rw);
-    const boxes = detectPieces(mask, d.width, d.height, { gap: Math.max(1, (Math.max(d.width, d.height) * gp) / 100) });
-    return boxes.map((b) => ({ id: ++pid, selected: true, box: { x: b.x / pv.scale, y: b.y / pv.scale, w: b.w / pv.scale, h: b.h / pv.scale } }));
+    const mask = inkMask(d.data, d.width, d.height, wm);
+    const { pieces: found, map } = detectPieceMap(mask, d.width, d.height, { gap: Math.max(1, (Math.max(d.width, d.height) * gp) / 100) });
+    return found.map((b) => ({ id: ++pid, selected: true, own: { map, ids: b.ids }, box: { x: b.x / pv.scale, y: b.y / pv.scale, w: b.w / pv.scale, h: b.h / pv.scale } }));
   }, []);
 
   const loadFile = useCallback(async (f: File, page = 1) => {
@@ -98,9 +104,9 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const pv: Preview = { url: canvas.toDataURL("image/png"), scale, data };
       setPreview(pv);
-      const rw = looksWhiteBacked(data);
-      setRemoveWhite(rw);
-      setPieces(detect(pv, rw, gapPct));
+      const wm: WhiteMode = looksWhiteBacked(data) ? "all" : "none";
+      setWhiteMode(wm);
+      setPieces(detect(pv, wm, gapPct));
       const base = f.name.replace(/\.[^.]+$/, "").replace(/[\s-]+/g, "_").replace(/_?\d+$/, "").slice(0, 30);
       setPrefix(`${base || "piece"}_`);
     } catch (e) {
@@ -145,7 +151,10 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
   const removePiece = (id: number) => commit(pieces.filter((p) => p.id !== id));
   const mergeSelected = () => {
     if (selected.length < 2) { toast.info(t("ติ๊กอย่างน้อย 2 ชิ้นก่อนรวม", "Tick at least 2 pieces to merge")); return; }
-    const merged: Piece = { id: ++pid, selected: true, box: unionBox(selected.map((p) => p.box)) };
+    // ชิ้นจากแผนที่เดียวกัน = รวมพิกเซลเจ้าของ · มีกรอบที่ลากเอง/คนละแผนที่ = เอาทั้งกรอบ
+    const sameMap = selected.every((p) => p.own && p.own.map === selected[0].own?.map);
+    const merged: Piece = { id: ++pid, selected: true, box: unionBox(selected.map((p) => p.box)),
+      own: sameMap && selected[0].own ? { map: selected[0].own.map, ids: selected.flatMap((p) => p.own!.ids) } : undefined };
     const rest = pieces.filter((p) => !p.selected);
     commit(orderPieces([...rest, merged]));
   };
@@ -155,15 +164,29 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
     const d = preview.data, s = preview.scale;
     const x0 = Math.max(0, Math.floor(target.box.x * s)), y0 = Math.max(0, Math.floor(target.box.y * s));
     const w = Math.min(d.width - x0, Math.ceil(target.box.w * s)), h = Math.min(d.height - y0, Math.ceil(target.box.h * s));
-    const full = inkMask(d.data, d.width, d.height, removeWhite);
+    const full = inkMask(d.data, d.width, d.height, whiteMode);
     const sub = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) sub.set(full.subarray((y0 + y) * d.width + x0, (y0 + y) * d.width + x0 + w), y * w);
-    const boxes = detectPieces(sub, w, h, { gap: Math.max(1, (Math.max(d.width, d.height) * gapPct) / 400), minFrac: 0.002 });
+    const { pieces: boxes, map } = detectPieceMap(sub, w, h, { gap: Math.max(1, (Math.max(d.width, d.height) * gapPct) / 400), minFrac: 0.002, ox: x0, oy: y0 });
     if (boxes.length < 2) { toast.info(t("แยกต่อไม่ได้ — ชิ้นนี้ติดกันอยู่ (ลากกรอบเองได้)", "Can't split further — draw boxes manually")); return; }
-    const parts: Piece[] = boxes.map((b) => ({ id: ++pid, selected: true, box: { x: (b.x + x0) / s, y: (b.y + y0) / s, w: b.w / s, h: b.h / s } }));
+    const parts: Piece[] = boxes.map((b) => ({ id: ++pid, selected: true, own: { map, ids: b.ids }, box: { x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s } }));
     commit(orderPieces([...pieces.filter((p) => p.id !== target.id), ...parts]));
   };
-  const redetect = (rw: boolean, gp: number) => { if (preview) commit(detect(preview, rw, gp)); };
+  const redetect = (wm: WhiteMode, gp: number) => { if (preview) commit(detect(preview, wm, gp)); };
+
+  // ภาพรวมบนพื้นตารางหมากรุก ตามโหมดพื้นขาว — เห็นก่อนบันทึกว่าตรงไหนจะใส ตรงไหนยังขาว
+  const [shownUrl, setShownUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!preview) { setShownUrl(null); return; }
+    if (whiteMode === "none") { setShownUrl(preview.url); return; }
+    const d = preview.data;
+    const c = document.createElement("canvas");
+    c.width = d.width; c.height = d.height;
+    const img = new ImageData(new Uint8ClampedArray(d.data), d.width, d.height);
+    if (whiteMode === "all") clearAllWhite(img.data); else clearBackgroundSealed(img.data, d.width, d.height, 1);
+    c.getContext("2d")!.putImageData(img, 0, 0);
+    setShownUrl(c.toDataURL("image/png"));
+  }, [preview, whiteMode]);
 
   // ── ลากกรอบเอง ──
   const toUnits = (e: React.PointerEvent) => {
@@ -225,7 +248,7 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
       }
       // 🎨 เตรียมแผ่นเวกเตอร์ครั้งเดียว (.ai/.pdf/.eps = แปลงด้วย MuPDF ครั้งแรก ~10MB) · ไม่สำเร็จ = เก็บ PNG อย่างเดียว ไม่ล้มทั้งงาน
       let vecSheet: PreparedSheet | null = null;
-      if (keepVector) {
+      if (keepVector || whiteMode === "bg") {   // "เฉพาะพื้นหลัง" = ทำ PNG จากเวกเตอร์ที่เอาแผ่นรองพื้นออก (ขาวในชิ้นอยู่ครบ)
         setProgress({ name: file.name, pct: null, label: t("เตรียมไฟล์เวกเตอร์ (ครั้งแรกโหลดตัวแปลง ~10MB)", "Preparing vectors (first time loads ~10MB)"), count: { current: step, total } });
         try { vecSheet = prepareSheet(await src.vectorSheet()); }
         catch (e) { failed.push({ name: t("ไฟล์เวกเตอร์ (เปลี่ยนสี)", "Vector (recolor)"), error: `${e instanceof Error ? e.message : String(e)} — ${t("เก็บเป็น PNG อย่างเดียว", "saved PNG only")}` }); }
@@ -235,20 +258,31 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
         step++;
         setProgress({ name: `${name}.png`, pct: Math.round(((step - 1) / total) * 100), label: t("แปลงเป็น PNG + อัปโหลด", "Converting to PNG + uploading"), count: { current: step, total } });
         try {
-          const canvas = await src.renderRegion(p.box, exportScale(p.box, size, src.unitsPerInch), pad);
-          if (removeWhite) {
-            const ctx = canvas.getContext("2d")!;
-            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            clearEdgeWhite(img.data, canvas.width, canvas.height);
-            ctx.putImageData(img, 0, 0);
-          }
-          const blob = await canvasToPng(canvas);
           const scale = exportScale(p.box, size, src.unitsPerInch);
+          let canvas = await src.renderRegion(p.box, scale, pad);
+          // รูปทรงเป็นของชิ้นนี้ไหม (จุดกลางตกช่องของชิ้นนี้ · ตกช่องว่าง = ต้องอยู่ในกรอบทั้งตัว)
+          const own = p.own;
+          const belongs = own ? (b: Box) => {
+            const o = ownerAt(own.map, preview.scale, b);
+            return o >= 0 ? own.ids.includes(o) : b.x >= p.box.x - 1 && b.y >= p.box.y - 1 && b.x + b.w <= p.box.x + p.box.w + 1 && b.y + b.h <= p.box.y + p.box.h + 1;
+          } : undefined;
           let vector: string | null = null;
           if (vecSheet) {
-            try { vector = cropPiece(vecSheet, p.box, pad / scale, canvas.width, canvas.height, removeWhite); } catch { vector = null; }
-            if (vector && vector.length > 1.8 * 1024 * 1024) vector = null;   // เวกเตอร์ใหญ่เกินที่เว็บรับคู่กับ PNG → PNG อย่างเดียว
+            try { vector = cropPiece(vecSheet, p.box, pad / scale, canvas.width, canvas.height, whiteMode, belongs); } catch { vector = null; }
           }
+          let fromVector = false;
+          if (whiteMode === "bg" && vector && !hasRaster(vector)) {
+            try { canvas = await svgToCanvas(vector, canvas.width, canvas.height); fromVector = true; } catch { /* วาดไม่ได้ → ใช้วิธีอุดรูรั่ว */ }
+          }
+          const ctx = canvas.getContext("2d")!;
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          if (own) clearOtherPieces(img.data, canvas.width, canvas.height, { box: p.box, pad, scale, pvScale: preview.scale, map: own.map, ids: own.ids });
+          if (whiteMode === "all") clearAllWhite(img.data);
+          else if (whiteMode === "bg" && !fromVector) clearBackgroundSealed(img.data, canvas.width, canvas.height, Math.max(1, Math.round(Math.max(canvas.width, canvas.height) / 400)));
+          ctx.putImageData(img, 0, 0);
+          const blob = await canvasToPng(canvas);
+          if (!keepVector) vector = null;
+          if (vector && vector.length > 1.8 * 1024 * 1024) vector = null;   // เวกเตอร์ใหญ่เกินที่เว็บรับคู่กับ PNG → PNG อย่างเดียว
           if (blob.size > SMALL_UPLOAD_BYTES) throw new Error(t("PNG ใหญ่เกิน 4MB — เลือกขนาดเล็กลง", "PNG over 4MB — pick a smaller size"));
           const row = await postAsset(new File([blob], `${name}.png`, { type: "image/png" }), {
             title: name, width: String(canvas.width), height: String(canvas.height), tags: "แยกจากไฟล์ออกแบบ",
@@ -342,7 +376,7 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
                 style={{ ...CHECKER, aspectRatio: `${src.width} / ${src.height}` }}
                 onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => setDrag(null)}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- ภาพจาก canvas ในเครื่อง */}
-                <img src={preview.url} alt="" draggable={false} className="absolute inset-0 w-full h-full pointer-events-none" />
+                <img src={shownUrl ?? preview.url} alt="" draggable={false} className="absolute inset-0 w-full h-full pointer-events-none" />
                 {pieces.map((p, i) => {
                   const s = { left: `${(p.box.x / src.width) * 100}%`, top: `${(p.box.y / src.height) * 100}%`, width: `${(p.box.w / src.width) * 100}%`, height: `${(p.box.h / src.height) * 100}%` };
                   return (
@@ -364,14 +398,20 @@ export function VectorSplitterModal({ initialFile, collections, defaultCollectio
             )}
             {preview && (
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px] text-slate-600">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={removeWhite} onChange={(e) => { setRemoveWhite(e.target.checked); redetect(e.target.checked, gapPct); }} />
-                  {t("ลบพื้นขาว (ไฟล์ที่มีแผ่นขาวรองพื้น)", "Remove white background")}
-                </label>
+                <div>
+                  <span className="block mb-1">{t("พื้นขาว", "White")}</span>
+                  <div className="flex gap-1">
+                    {WHITE_OPTS.map((o) => (
+                      <button key={o.v} type="button" title={o.hint} onClick={() => { setWhiteMode(o.v); redetect(o.v, gapPct); }}
+                        className={`flex-1 h-8 px-1.5 rounded-lg border text-[12px] ${whiteMode === o.v ? "border-indigo-500 bg-indigo-50 text-indigo-700" : "border-slate-200 hover:bg-slate-50"}`}>{t(o.th, o.en)}</button>
+                    ))}
+                  </div>
+                  <span className="block text-[11px] text-slate-400 mt-0.5">{WHITE_OPTS.find((o) => o.v === whiteMode)?.hint} · {t("ดูผลบนพื้นตารางหมากรุกด้านบน", "preview on the checkerboard above")}</span>
+                </div>
                 <label className="flex items-center gap-2">
                   <span className="shrink-0">{t("ความห่างของชิ้น", "Piece gap")}</span>
                   <input type="range" min={0.3} max={5} step={0.1} value={gapPct} className="flex-1"
-                    onChange={(e) => setGapPct(Number(e.target.value))} onPointerUp={() => redetect(removeWhite, gapPct)} onKeyUp={() => redetect(removeWhite, gapPct)} />
+                    onChange={(e) => setGapPct(Number(e.target.value))} onPointerUp={() => redetect(whiteMode, gapPct)} onKeyUp={() => redetect(whiteMode, gapPct)} />
                 </label>
               </div>
             )}

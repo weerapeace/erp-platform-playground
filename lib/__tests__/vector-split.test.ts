@@ -79,3 +79,47 @@ describe("helpers", () => {
     expect(isVectorFile({ name: "x.png", type: "image/png" })).toBe(false);
   });
 });
+
+describe("detectPieceMap — กรอบทับกันไม่รวม (ธงราวกินเค้ก)", () => {
+  /** ธงราว = เส้นบางรูปตัว U กว้างทั้งแผ่น · เค้ก = ก้อนทึบอยู่ใต้เส้น (ในกรอบธงราว แต่ไม่แตะ) */
+  const bunting = () => canvasOf(120, 100, [[5, 5, 110, 2], [5, 5, 2, 90], [113, 5, 2, 90], [40, 40, 30, 30]]);
+  it("เส้นบาง ๆ ที่กรอบครอบของอื่น → ยังแยกเป็นคนละชิ้น", async () => {
+    const { detectPieceMap } = await import("../vector-split");
+    const r = detectPieceMap(inkMask(bunting(), 120, 100, false), 120, 100, { gap: 5 });
+    expect(r.pieces).toHaveLength(2);
+  });
+  it("ของข้างในชิ้นทึบ (จุดกลางหัวใจ) = ชิ้นเดียวกัน", async () => {
+    const { detectPieceMap } = await import("../vector-split");
+    // วงหนา (ทึบ ≥ 25%) + จุดตรงกลางที่ไม่แตะวง
+    const img = canvasOf(100, 100, [[10, 10, 60, 12], [10, 58, 60, 12], [10, 10, 12, 60], [58, 10, 12, 60], [38, 38, 4, 4]]);
+    expect(detectPieceMap(inkMask(img, 100, 100, false), 100, 100, { gap: 5 }).pieces).toHaveLength(1);
+  });
+  it("ตัดชิ้นอื่นออกจากภาพที่ตัดมา (clearOtherPieces)", async () => {
+    const { detectPieceMap, clearOtherPieces } = await import("../vector-split");
+    const img = bunting();
+    const r = detectPieceMap(inkMask(img, 120, 100, false), 120, 100, { gap: 5 });
+    const line = r.pieces.find((p) => p.w > 100)!;
+    const crop = img.slice();   // ภาพตัดทั้งแผ่น สเกล 1 ไม่มีขอบ
+    clearOtherPieces(crop, 120, 100, { box: { x: 0, y: 0, w: 120, h: 100 }, pad: 0, scale: 1, pvScale: 1, map: r.map, ids: line.ids });
+    expect(crop[(50 * 120 + 50) * 4 + 3]).toBe(0);     // เค้กหาย
+    expect(crop[(6 * 120 + 50) * 4 + 3]).toBe(255);    // เส้นธงยังอยู่
+  });
+});
+
+describe("พื้นขาว", () => {
+  it("โหมดขาวทุกจุด: ขาวในชิ้นก็ใส · สีไม่โดน", async () => {
+    const { clearAllWhite } = await import("../vector-split");
+    const a = new Uint8ClampedArray([255, 255, 255, 255, 230, 60, 60, 255]);
+    clearAllWhite(a);
+    expect(a[3]).toBe(0); expect(a[7]).toBe(255);
+  });
+  it("ลบเฉพาะพื้นหลัง + อุดรูรั่ว: กล่องที่เส้นขอบมีช่อง 1px ขาวข้างในไม่ทะลุ", async () => {
+    const { clearBackgroundSealed } = await import("../vector-split");
+    const w = 40, h = 40;
+    const img = canvasOf(w, h, [[10, 10, 20, 2], [10, 28, 20, 2], [10, 10, 2, 20], [28, 10, 2, 9], [28, 20, 2, 10]], [255, 255, 255]);   // ขอบขวามีช่อง y=19
+    clearBackgroundSealed(img, w, h, 2);
+    expect(img[(2 * w + 2) * 4 + 3]).toBe(0);        // พื้นหลังใส
+    expect(img[(20 * w + 20) * 4 + 3]).toBe(255);    // ข้างในกล่องยังขาว
+    expect(img[(11 * w + 13) * 4 + 3]).toBe(255);
+  });
+});
