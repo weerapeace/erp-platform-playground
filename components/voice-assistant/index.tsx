@@ -20,16 +20,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useAuthOptional } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { announceParams } from "@/lib/open-param";
 import {
-  DEFAULT_VOICE_SETTINGS, matchChoiceLocally, pageCommandsFor, VOICE_COMMAND_INFO, VOICE_COMMANDS, VOICE_LIMITS,
-  type VoiceAction, type VoiceChoice, type VoiceCommandSetting, type VoiceCommandKey, type VoiceReply, type VoiceSkuDraft, type VoiceTurn,
+  matchChoiceLocally, pageCommandsFor, VOICE_COMMAND_INFO, VOICE_COMMANDS, VOICE_LIMITS,
+  type VoiceAction, type VoiceChoice, type VoiceCommandKey, type VoiceReply, type VoiceSkuDraft, type VoiceTurn,
 } from "@/lib/voice-assistant";
 import { useVoiceInput } from "./use-voice-input";
+import { snapVoiceFab, useVoiceFabDevice, useVoiceFabPref, useVoiceStatus, type VoiceCommands } from "./fab";
+import { cornerStyle, useCornerDrag } from "@/lib/use-corner-drag";
 import { runVoiceHandler, stashVoicePrefill, useVoiceHandlerKeys } from "./page-handlers";
 import { loadShopInfo, matchShop, type VoiceShopInfo } from "./platform-actions";
 import type { SkuWizardResult } from "@/app/master/skus/sku-wizard";
@@ -39,8 +40,7 @@ import type { AddWizardParent, CopySourceRef } from "@/components/platform-listi
 const SkuWizard = dynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });
 const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
 
-type Commands = Record<VoiceCommandKey, VoiceCommandSetting>;
-type Status = { enabled: boolean; listen: boolean; commands: Commands; canManage: boolean };
+type Commands = VoiceCommands;
 type Msg = { id: number; role: "user" | "assistant"; text: string };
 /** ตัวเลือกที่ค้าง: ประเภทสินค้า (เพิ่ม SKU) · สินค้าแม่ (ทำรายละเอียด/คำสั่งร้าน) · เอกสาร (เปิดเอกสาร) */
 type ChoiceKind = "tag" | "parent" | "record";
@@ -54,23 +54,11 @@ type SkuConfirm = { tagId: string; tagLabel: string; values: Record<string, stri
 const MUTE_KEY = "voice-assistant-muted";
 /** หน้าที่ทำรายละเอียดสินค้า (MasterCRUD moduleKey parent-skus-v2 — มีแท็บ AI ดูรูปในป๊อปแทรก) */
 const PARENT_SKU_PAGE = "/master/parent-skus";
-let statusCache: Status | null = null;   // ต่อแท็บ — ไม่ถามซ้ำทุกหน้า
-
 export function VoiceAssistant() {
-  const auth = useAuthOptional();
-  const userId = auth?.user?.id ?? null;
-  const [status, setStatus] = useState<Status | null>(statusCache);
-  useEffect(() => {
-    if (!userId || statusCache) return;
-    let alive = true;
-    apiFetch("/api/voice-assistant/command").then((r) => (r.ok ? r.json() : null)).then((j) => {
-      const s: Status = { enabled: !!j?.enabled, listen: !!j?.listen, commands: (j?.commands as Commands) ?? DEFAULT_VOICE_SETTINGS.commands, canManage: !!j?.can_manage };
-      statusCache = s;
-      if (alive) setStatus(s);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [userId]);
-  if (!userId || !status?.enabled) return null;
+  const status = useVoiceStatus();
+  const [fab] = useVoiceFabPref();
+  // ซ่อนปุ่มในโปรไฟล์ (หรือปุ่มตาในหัวแผง) = ไม่โชว์ทั้งปุ่มและแผง
+  if (!status?.enabled || !fab.enabled) return null;
   return <VoiceAssistantPanel listenAvailable={status.listen} commands={status.commands} canManage={status.canManage} />;
 }
 
@@ -83,6 +71,17 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
   const pathname = usePathname();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  // ปุ่มลอยลากย้ายได้ → จำต่อคน แยกคอม/มือถือ · ปล่อยแล้วเกาะขอบ (fab.tsx)
+  const [fabPref, setFabPref] = useVoiceFabPref();
+  const fabDevice = useVoiceFabDevice();
+  const fabAnchor = fabPref[fabDevice];
+  const fabDrag = useCornerDrag((a) => setFabPref({ ...fabPref, [fabDevice]: snapVoiceFab(a, fabDevice) }));
+  const hideFab = () => {
+    const before = fabPref;
+    setOpen(false);
+    setFabPref({ ...fabPref, enabled: false });
+    toast.undo("ซ่อนปุ่มผู้ช่วยเสียงแล้ว — เปิดคืนได้ที่เมนูโปรไฟล์", () => setFabPref(before));
+  };
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const [showHelp, setShowHelp] = useState(false);   // ปุ่ม ? = ตัวอย่างคำสั่ง (ไม่โชว์ค้างตลอด)
@@ -368,9 +367,10 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
   return (
     <>
       {!open && !wizard && !platformWizard && (
-        <button type="button" onClick={() => setOpen(true)} title="ผู้ช่วยเสียง" aria-label="เปิดผู้ช่วยเสียง"
-          style={{ bottom: "calc(env(safe-area-inset-bottom) + var(--voice-fab-gap, 1rem))" }}
-          className="fixed right-4 z-[55] [--voice-fab-gap:4.25rem] xl:[--voice-fab-gap:1rem] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center print:hidden">
+        <button type="button" onClick={() => { if (!fabDrag.consumeClick()) setOpen(true); }} onPointerDown={fabDrag.onPointerDown}
+          title="ผู้ช่วยเสียง (ลากเพื่อย้ายที่)" aria-label="เปิดผู้ช่วยเสียง"
+          style={{ touchAction: "none", ...(fabDrag.liveStyle ?? (fabAnchor ? cornerStyle(fabAnchor, { w: 48, h: 48 }) : { right: "1rem", bottom: "calc(env(safe-area-inset-bottom) + var(--voice-fab-gap, 1rem))" })) }}
+          className={`fixed z-[55] [--voice-fab-gap:4.25rem] xl:[--voice-fab-gap:1rem] h-12 w-12 rounded-full bg-blue-600 text-white shadow-lg hover:bg-blue-700 flex items-center justify-center select-none print:hidden ${fabDrag.dragging ? "cursor-grabbing" : "cursor-grab"}`}>
           <Icon name="microphone" size={22} />
         </button>
       )}
@@ -385,6 +385,8 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage }: { listenA
             <span className="text-sm font-medium text-slate-800 flex-1">ผู้ช่วยเสียง</span>
             <button type="button" onClick={() => setShowHelp((v) => !v)} title="ตัวอย่างคำสั่ง" aria-label="ตัวอย่างคำสั่ง" aria-pressed={showHelp}
               className={`h-8 w-8 rounded-lg flex items-center justify-center hover:bg-slate-100 ${showHelp ? "text-blue-600 bg-blue-50" : "text-slate-500"}`}><Icon name="help-circle" size={16} /></button>
+            <button type="button" onClick={hideFab} title="ซ่อนปุ่มผู้ช่วยเสียง (เปิดคืนที่เมนูโปรไฟล์)" aria-label="ซ่อนปุ่มผู้ช่วยเสียง"
+              className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"><Icon name="eye-off" size={16} /></button>
             {canManage && (
               <Link href="/admin/voice-assistant" onClick={() => setOpen(false)} title="ตั้งค่าผู้ช่วยเสียง" aria-label="ตั้งค่าผู้ช่วยเสียง"
                 className="h-8 w-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100"><Icon name="settings" size={16} /></Link>

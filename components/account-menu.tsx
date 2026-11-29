@@ -33,6 +33,8 @@ import dynamic from "next/dynamic";
 // หน้าแก้โปรไฟล์อยู่ในป๊อปที่กดเปิด → โหลดตอนเปิด
 const ProfileEditor = dynamic(() => import("@/components/profile-editor").then((m) => m.ProfileEditor), { ssr: false });
 const WorkPopupFloatToggle = dynamic(() => import("@/components/work-popup/float").then((m) => m.WorkPopupFloatToggle), { ssr: false });
+// สวิตช์ปุ่มผู้ช่วยเสียง (เปิด/ซ่อน + วางกลับที่เดิม) — ไฟล์เล็ก ไม่ลากแผงผู้ช่วยมาด้วย
+const VoiceFabToggle = dynamic(() => import("@/components/voice-assistant/fab").then((m) => m.VoiceFabToggle), { ssr: false });
 // เปิดหน้าใหม่ให้เช็กหลังส่งขึ้นร้าน (ค่าตั้งต่อคน · components/push-open) — โหลดเมื่อเปิดหน้าตั้งค่า
 const PushOpenSettingsModal = dynamic(() => import("@/components/push-open").then((m) => m.PushOpenSettingsModal), { ssr: false });
 import { BrowserPushToggle } from "@/components/web-push";
@@ -269,6 +271,8 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
       <WorkPopupFloatToggle />
       {/* ป๊อปเตือนงานเด้งเป็นแจ้งเตือนของเบราว์เซอร์ (มุมจอ) — ตั้งรายเครื่อง */}
       <BrowserPushToggle />
+      {/* ปุ่มไมค์ผู้ช่วยเสียง — เปิด/ซ่อน · ลากย้ายได้ (โชว์เฉพาะคนที่ศูนย์ AI ให้ใช้) */}
+      <VoiceFabToggle />
 
       <MenuSection label={t("ลงสินค้า", "Listing")} />
       <button type="button" onClick={() => { close(); setPushOpenOpen(true); }} className={ROW}>
