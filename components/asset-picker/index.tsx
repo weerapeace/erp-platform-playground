@@ -14,6 +14,8 @@
  *    (components/sample-images/picker · โหลดแยกชิ้นตอนกดแท็บ) · เลือกข้ามอัลบั้ม/ข้ามแท็บได้ · ตอนกดใช้ → ดึงแถวคลังจริง (/api/assets?ids=)
  *    ซ่อนเมื่อ: ช่องวิดีโอ/เอกสารอย่างเดียว · ล็อกอัลบั้ม · ต้องมีโฟลเดอร์ Drive
  *
+ * ⭐ อัลบั้มโปรด (2026-11-29) = ปักได้หลายอัลบั้ม ต่อคน ต่อ "ที่ใช้" (favoriteKey ?? title) · อันแรก = เปิดมาเจอ · ตามไปทุกเครื่อง (user_ui_prefs)
+ *    defaultCollectionId / lockCollectionName ชนะอัลบั้มโปรด
  * ⏱ แท็บ "ใช้ล่าสุด" (2026-11-17) = รูปที่ฉันกด "ใช้" ล่าสุด 30 รูป (จำในเครื่อง · lib/recent-picks RECENT_KEYS.assets) · ไม่มีประวัติ = ไม่โชว์แท็บ
  * ✂️ แท็บ "แยกชิ้นจากไฟล์ออกแบบ" (2026-11-27) = โยน .ai/.eps/.pdf/.svg → ตัวแยกชิ้นกลาง (components/vector-splitter) → ชิ้นที่บันทึกถูกติ๊กให้เลย
  *    โยน .ai/.eps ในแท็บอัปโหลด = เปิดตัวแยกชิ้นให้เอง · ช่องรูปเท่านั้น (เงื่อนไขเดียวกับแท็บ SAMPLE)
@@ -25,7 +27,7 @@
  *     contextLabel="ใบเสนอสินค้า OS-2026-0012"
  *     onSelect={(assets) => { ...เก็บ asset.id/asset.url... }} />
  */
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
@@ -95,11 +97,16 @@ export type AssetPickerProps = {
   designSheets?: PickerDesignSheet[];
   lockCollectionName?: string;     // ล็อกให้เลือกได้เฉพาะอัลบั้มชื่อนี้ (ซ่อนตัวกรอง+แท็บอัปโหลด) เช่น "งานพิมพ์ DFT UV (Printed)"
   defaultCollectionId?: string;    // เปิดมาที่อัลบั้มนี้ก่อน (ยังเปลี่ยนอัลบั้ม/ล้างตัวกรองได้) เช่น อัลบั้มปกโปรของชุด
+  /** ชื่อกลุ่มของ "อัลบั้มโปรด" (ไม่ใส่ = ใช้ title) — ที่ใช้คนละงานแต่ title ซ้ำ ให้ตั้งต่างกัน */
+  favoriteKey?: string;
 };
+
+/** อัลบั้มโปรด (เก็บต่อคน) → รายการ id · ผิดรูป = null */
+const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter((x): x is string => typeof x === "string" && !!x).slice(0, 12) : null);
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
 
-export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId }: AssetPickerProps) {
+export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey }: AssetPickerProps) {
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
   const toast = useToast();
@@ -126,7 +133,10 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   const [parentGroup, setParentGroup] = useState<"" | ParentImageGroup>("");
   const parentSeq = useRef(0);
   const [confirming, setConfirming] = useState(false);
-  const [collectionId, setCollectionId] = useState(""); // อัลบั้ม
+  const [collectionId, setCollectionIdRaw] = useState(""); // อัลบั้ม
+  const albumTouched = useRef(false);   // เลือกอัลบั้มเองแล้ว (ในรอบที่เปิดนี้) = อัลบั้มโปรดที่โหลดมาทีหลังไม่ทับ
+  const setCollectionId = (v: string) => { albumTouched.current = true; setCollectionIdRaw(v); };
+  const [favsRaw, setFavs] = useUserPref<string[]>(`asset_fav_albums:${favoriteKey ?? title ?? typeFilter ?? "library"}`, [], parseFavs);
   const [tagId, setTagId] = useState("");            // แท็ก
   const [withSub, setWithSub] = useState(true);      // 📁 รวมอัลบั้มย่อยของอัลบั้มที่เลือก
   const [collections, setCollections] = useState<{ id: string; name: string; count: number; parent_id?: string | null; group?: string | null }[]>([]);
@@ -135,7 +145,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   const [actor, setActor] = useState<string | null>(null);
 
   useEffect(() => { supabaseBrowser.auth.getUser().then(({ data }) => setActor(data.user?.email ?? null)).catch(() => {}); }, []);
-  useEffect(() => { if (open) { setSelected(new Map()); fromSample.current = new Set(); setTab(designSheets?.length ? "sheet" : "library"); setSearch(defaultSearch ?? ""); setQuery(defaultSearch ?? ""); setType(firstKind); setSource(defaultSource ?? ""); setCollectionId(defaultCollectionId ?? ""); setTagId(""); setParentGroup(""); } }, [open, firstKind, defaultSource, defaultSearch, defaultCollectionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setSelected(new Map()); fromSample.current = new Set(); setTab(designSheets?.length ? "sheet" : "library"); setSearch(defaultSearch ?? ""); setQuery(defaultSearch ?? ""); setType(firstKind); setSource(defaultSource ?? ""); setCollectionIdRaw(defaultCollectionId ?? ""); albumTouched.current = false; setTagId(""); setParentGroup(""); } }, [open, firstKind, defaultSource, defaultSearch, defaultCollectionId]); // eslint-disable-line react-hooks/exhaustive-deps
   // พิมพ์ค้น → รอหยุดพิมพ์ 0.3 วิ ค่อยค้นจริง (ไม่ยิงทุกตัวอักษร)
   useEffect(() => {
     if (search === query) return;
@@ -154,8 +164,29 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   useEffect(() => {
     if (!open || !lockCollectionName) return;
     const c = collections.find((x) => x.name === lockCollectionName);
-    if (c && c.id !== collectionId) setCollectionId(c.id);
+    if (c && c.id !== collectionId) setCollectionIdRaw(c.id);
   }, [open, lockCollectionName, collections]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ⭐ อัลบั้มโปรด — ตัดอัลบั้มที่ไม่มีแล้วทิ้ง · เปิดมา = อัลบั้มโปรดอันแรก (ถ้ายังไม่ได้เลือกเอง และไม่มีอัลบั้มที่ผู้เรียกกำหนด)
+  const favs = useMemo(() => (collections.length ? favsRaw.filter((id) => collections.some((c) => c.id === id)) : []), [favsRaw, collections]);
+  useEffect(() => {
+    if (!open || lockCollectionName || defaultCollectionId || albumTouched.current || !favs.length) return;
+    setCollectionIdRaw(favs[0]);
+  }, [open, favs, lockCollectionName, defaultCollectionId]);
+  const isFav = !!collectionId && favs.includes(collectionId);
+  const albumName = (id: string) => collections.find((c) => c.id === id)?.name ?? "";
+  const toggleFav = () => {
+    if (!collectionId) return;
+    const before = favs;
+    if (isFav) {
+      setFavs(favs.filter((x) => x !== collectionId));
+      toast.undo(`เอา "${albumName(collectionId)}" ออกจากอัลบั้มโปรดแล้ว`, () => setFavs(before));
+    } else {
+      setFavs([...favs, collectionId]);
+      toast.success(favs.length ? `ปัก "${albumName(collectionId)}" เป็นอัลบั้มโปรดแล้ว` : `ตั้ง "${albumName(collectionId)}" เป็นอัลบั้มโปรด — เปิดครั้งหน้าเจอเลย`);
+    }
+  };
+  const makeFirstFav = (id: string) => { const before = favs; setFavs([id, ...favs.filter((x) => x !== id)]); toast.undo(`เปิดมาจะเจอ "${albumName(id)}" แล้ว`, () => setFavs(before)); };
 
   // อัลบั้มย่อยทั้งต้นของอัลบั้มที่เลือก (string = ค่าคงที่ ไม่โหลดซ้ำทุก render)
   const subIds = collectionId ? albumDescendantIds(collections, collectionId) : [];
@@ -390,6 +421,12 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
             </select>
             <AlbumSelect albums={collections} value={collectionId} onChange={setCollectionId} compact showCount noneLabel="ทุกอัลบั้ม" className="w-48 max-w-full"
               onCreated={(a) => setCollections((cs) => [...cs, { id: a.id, name: a.name, count: 0, parent_id: a.parent_id ?? null }])} />
+            {collectionId && (
+              <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากอัลบั้มโปรด" : "ตั้งเป็นอัลบั้มโปรด — เปิดหน้านี้ครั้งหน้าเจออัลบั้มนี้เลย"} aria-pressed={isFav}
+                className={`inline-flex items-center gap-1 h-8 px-2.5 text-[12px] rounded-lg border ${isFav ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                <Icon value={isFav ? "i:star#f59e0b" : "i:star"} /> {isFav ? "อัลบั้มโปรด" : "ตั้งเป็นอัลบั้มโปรด"}
+              </button>
+            )}
             {subIds.length > 0 && (
               <label className="inline-flex items-center gap-1 h-8 px-2 text-[12px] rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer" title="โชว์รูปในอัลบั้มย่อยของอัลบั้มนี้ด้วย">
                 <input type="checkbox" checked={withSub} onChange={(e) => setWithSub(e.target.checked)} /> รวมอัลบั้มย่อย ({subIds.length})
@@ -405,6 +442,20 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
                 className="h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">ล้างตัวกรอง</button>
             )}
           </div>
+          )}
+          {!lockCollectionName && favs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2 text-[12px] text-slate-500">
+              <span className="inline-flex items-center gap-1"><Icon value="i:star#f59e0b" /> อัลบั้มโปรด:</span>
+              {favs.map((id, i) => (
+                <button key={id} type="button" onClick={() => setCollectionId(id)}
+                  className={`h-7 px-2.5 rounded-full border ${collectionId === id ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                  {albumName(id)}{i === 0 && <span className="text-slate-400"> · เปิดมาเจอ</span>}
+                </button>
+              ))}
+              {isFav && favs[0] !== collectionId && (
+                <button type="button" onClick={() => makeFirstFav(collectionId)} className="text-indigo-600 hover:underline">ให้เปิดมาเจออันนี้</button>
+              )}
+            </div>
           )}
           {parentEnabled && (
             <ParentImagesSection hits={parentHits} loading={parentLoading} query={query.trim()} only={source === "parent"}
