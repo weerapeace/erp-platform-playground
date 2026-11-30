@@ -223,20 +223,31 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       brandIds = ((b ?? []) as { id: string }[]).map((x) => x.id);
       if (!brandIds.length) return json({ scope, tasks: [], note: "No brand matched that name." });
     }
-    // ตัวเลขทุกสถานะที่ยังไม่ปิด (ภาพรวม "งานทั้งหมดมีอะไร")
-    let cq = ctx.admin.from("erp_creative_tasks").select("status").eq("is_active", true).in("status", Object.keys(STATUS_TH)).limit(2000);
-    if (ids) cq = cq.in("id", ids);
-    if (brandIds) cq = cq.in("brand_id", brandIds);
-    const statuses = scope === "in_progress" ? ["in_progress"] : WIP;
-    let q = ctx.admin.from("erp_creative_tasks")
-      .select("id, task_no, title, task_type, status, due_date, brand_id, priority, readiness_done, readiness_total")
-      .eq("is_active", true).in("status", statuses).order("due_date", { ascending: true, nullsFirst: false }).limit(300);
-    if (ids) q = q.in("id", ids);
-    if (brandIds) q = q.in("brand_id", brandIds);
-    const [{ data: counts }, { data, error }] = await Promise.all([cq, q]);
-    if (error) return err("Couldn't load tasks, try again.");
     type T = { id: string; task_no: string | null; title: string | null; task_type: string | null; status: string; due_date: string | null; brand_id: string | null; priority: string | null; readiness_done: number | null; readiness_total: number | null };
-    const rows = (data ?? []) as T[];
+    const load = async (only: string[] | null) => {
+      // ตัวเลขทุกสถานะที่ยังไม่ปิด (ภาพรวม "งานทั้งหมดมีอะไร")
+      let cq = ctx.admin.from("erp_creative_tasks").select("status").eq("is_active", true).in("status", Object.keys(STATUS_TH)).limit(2000);
+      if (only) cq = cq.in("id", only);
+      if (brandIds) cq = cq.in("brand_id", brandIds);
+      const statuses = scope === "in_progress" ? ["in_progress"] : WIP;
+      let q = ctx.admin.from("erp_creative_tasks")
+        .select("id, task_no, title, task_type, status, due_date, brand_id, priority, readiness_done, readiness_total")
+        .eq("is_active", true).in("status", statuses).order("due_date", { ascending: true, nullsFirst: false }).limit(300);
+      if (only) q = q.in("id", only);
+      if (brandIds) q = q.in("brand_id", brandIds);
+      const [{ data: c }, { data: d, error: e }] = await Promise.all([cq, q]);
+      return { counts: c, rows: (d ?? []) as T[], error: e };
+    };
+    let got = await load(ids);
+    // งานของฉันมี แต่ไม่มีงานที่ยังเปิดอยู่ในบอร์ด → โชว์ทั้งบอร์ดแทน (รายงาน Patty: scope mine ได้ 0)
+    if (!got.error && ids && !got.rows.length) {
+      scope = "wip"; ids = null;
+      scopeNote = `${ctx.user.name} has no open tasks on the WIP board right now — showing the whole board instead. Tell the user this in one line.`;
+      got = await load(null);
+    }
+    if (got.error) return err("Couldn't load tasks, try again.");
+    const counts = got.counts;
+    const rows = got.rows;
     const byStatus: Record<string, number> = {};
     for (const r of (counts ?? []) as { status: string }[]) byStatus[STATUS_TH[r.status] ?? r.status] = (byStatus[STATUS_TH[r.status] ?? r.status] ?? 0) + 1;
     const top = rows.slice(0, limit);
