@@ -175,6 +175,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       "กลุ่มลูกค้าคิด ณ วันนี้ · ความถี่และยอดสะสมคิดจากประวัติทั้งหมดถึงวันสุดท้ายของช่วง · จังหวัดคิดจากออเดอร์ในช่วง (เก็บแค่ชื่อจังหวัด ไม่เก็บที่อยู่)",
     ];
     if (!namesVisible) notes.push("คุณไม่มีสิทธิ์ดูออเดอร์ — ชื่อลูกค้าแสดงเป็นรหัสแทน");
+    // Shopee ปิดบังที่อยู่ผู้รับทั้งหมด (รวมจังหวัด/รหัสไปรษณีย์) — เจอจริง 2026-11-30 แม้ใบรอส่ง → บอกตรง ๆ กันอ่านแผนที่จังหวัดผิด
+    const shopeeHidden = inRange.filter((o) => o.platform === "shopee" && provOfOrder.get(o.id) === "").length;
+    if (shopeeHidden > 0) notes.push(`Shopee ปิดบังที่อยู่ผู้ซื้อทั้งหมด (รวมจังหวัดและรหัสไปรษณีย์) ${shopeeHidden.toLocaleString("th-TH")} ใบในช่วงนี้ — ยอดตามจังหวัดตอนนี้มาจาก Lazada / TikTok เป็นหลัก`);
 
     return NextResponse.json({
       range: { from, to }, dataStart, namesVisible,
