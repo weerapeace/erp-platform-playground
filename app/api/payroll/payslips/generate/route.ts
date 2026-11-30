@@ -76,10 +76,25 @@ export async function POST(req: NextRequest) {
       else if (exId) updated++; else created++;
     }
 
-    await writeAudit(a, { action: "generate_payslips", entityType: "payroll_periods", entityId: periodId, actorId: userId, actorName: body.actor ?? null,
-      metadata: { period_name: period.period_name, run_no: run.run_no, created, updated, failed: failed.length } });
+    // สลิปค้างของคนที่ไม่อยู่ในรอบคำนวณล่าสุดแล้ว (เช่น อนุมัติลาออกหลังคำนวณรอบก่อน — เจ้าของเจอ 2026-11-30)
+    //   ร่าง + ยังไม่เข้าชุดจ่าย = ลบทิ้ง (เป็นแค่ผลคำนวณเก่า ออกใหม่ได้เสมอ) · ออกแล้ว/จ่ายแล้ว = ไม่แตะ แค่แจ้งกลับ
+    const inRun = new Set(empIds);
+    const { data: staleRows } = await a.from("payroll_payslips").select("id, employee_id, payslip_no, status, payment_batch_id").eq("payroll_period_id", periodId);
+    const stale = ((staleRows ?? []) as { id: string; employee_id: string; payslip_no: string; status: string; payment_batch_id: string | null }[])
+      .filter((s) => !inRun.has(String(s.employee_id)));
+    const removable = stale.filter((s) => s.status === "draft" && !s.payment_batch_id);
+    const keptStale = stale.filter((s) => !removable.includes(s)).map((s) => s.payslip_no);
+    let removed = 0;
+    if (removable.length) {
+      const { error: delErr } = await a.from("payroll_payslips").delete().in("id", removable.map((s) => s.id));
+      if (delErr) failed.push(`ลบสลิปค้างไม่ได้: ${delErr.message}`); else removed = removable.length;
+    }
 
-    return NextResponse.json({ data: { created, updated, failed, total: lines.length, run_no: run.run_no }, error: null }, { status: 201 });
+    await writeAudit(a, { action: "generate_payslips", entityType: "payroll_periods", entityId: periodId, actorId: userId, actorName: body.actor ?? null,
+      metadata: { period_name: period.period_name, run_no: run.run_no, created, updated, failed: failed.length,
+        removed_stale: removable.map((s) => s.payslip_no), kept_stale: keptStale } });
+
+    return NextResponse.json({ data: { created, updated, removed, kept_stale: keptStale, failed, total: lines.length, run_no: run.run_no }, error: null }, { status: 201 });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "ออกสลิปไม่สำเร็จ" }, { status: 500 });
   }

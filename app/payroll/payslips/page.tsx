@@ -195,7 +195,7 @@ export default function PayrollPayslipsPage() {
       }).then((r) => r.json());
       if (j.error) setErr(j.error);
       else {
-        setGenMsg(`ออกสลิปสำเร็จ - ใหม่ ${j.data.created} ใบ, อัปเดต ${j.data.updated} ใบ${j.data.failed?.length ? `, พลาด ${j.data.failed.length} ใบ` : ""} (รอบที่ ${j.data.run_no})`);
+        setGenMsg(`ออกสลิปสำเร็จ - ใหม่ ${j.data.created} ใบ, อัปเดต ${j.data.updated} ใบ${j.data.removed ? `, เอาใบค้างของคนที่ไม่อยู่ในรอบล่าสุดออก ${j.data.removed} ใบ` : ""}${j.data.kept_stale?.length ? `, ⚠️ มีใบที่ออก/จ่ายแล้วของคนที่ไม่อยู่ในรอบล่าสุด ${j.data.kept_stale.length} ใบ (${j.data.kept_stale.join(", ")}) ตรวจเอง` : ""}${j.data.failed?.length ? `, พลาด ${j.data.failed.length} ใบ` : ""} (รอบที่ ${j.data.run_no})`);
         await load(periodId);
       }
     } catch {
