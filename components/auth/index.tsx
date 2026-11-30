@@ -46,6 +46,7 @@ export type Permission =
   | "so.view" | "so.create" | "so.edit" | "so.confirm" | "so.ship" | "so.complete" | "so.cancel" | "so.delete"
   | "qt.view" | "qt.create" | "qt.edit" | "qt.send" | "qt.accept" | "qt.reject" | "qt.cancel"
   | "cn.view" | "cn.create" | "cn.cancel"
+  | "dealers.manage" | "pos.sell"   // ตัวแทนจำหน่าย /sales/dealers · POS /sales/pos (docs/dealer-portal-pos.md)
   | "stock.view" | "stock.create" | "stock.adjust"
   | "po.view" | "po.create" | "po.edit" | "po.confirm" | "po.receive" | "po.complete" | "po.cancel" | "po.receive_backfill" | "pv.edit_confirmed"
   | "attachments.view" | "attachments.upload" | "attachments.delete"

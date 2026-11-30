@@ -1,6 +1,6 @@
 "use client";
 
-// Endpoint ของ LIFF (/a) — ?me= = หน้าเล็กพนักงาน (payslip/warning/piecework) หรือลูกค้า (orders/schedule) · ?cq= = สแกน QR ไลน์บริษัท · ?join= = สมัครรับสลิปด้วยบัตร QR · นอกนั้น = หน้าอนุมัติเล็ก (อ่าน token จาก ?token= หรือ liff.state)
+// Endpoint ของ LIFF (/a) — ?me= = หน้าเล็กพนักงาน (payslip/warning/piecework) หรือลูกค้า (orders/schedule) หรือตัวแทนสั่งซื้อ (dealer) · ?cq= = สแกน QR ไลน์บริษัท · ?join= = สมัครรับสลิปด้วยบัตร QR · นอกนั้น = หน้าอนุมัติเล็ก (อ่าน token จาก ?token= หรือ liff.state)
 import { useEffect, useState } from "react";
 import { liffParam } from "@/lib/liff-client";
 import { isLineSelfPage } from "@/lib/line-self-view";
@@ -8,6 +8,7 @@ import { isLineCustomerPage } from "@/lib/line-customer-view";
 import { ApproveView } from "./approve-view";
 import { CompanyQrView } from "./company-qr-view";
 import { CustomerView } from "./customer-view";
+import { DealerView } from "./dealer-view";
 import { JoinView } from "./join-view";
 import { SelfView } from "./self-view";
 
@@ -17,6 +18,7 @@ export default function ApprovePage() {
   if (p === null) return null;
   if (isLineSelfPage(p.me)) return <SelfView initial={p.me} />;
   if (isLineCustomerPage(p.me)) return <CustomerView initial={p.me} />;
+  if (p.me === "dealer") return <DealerView />;
   if (p.cq) return <CompanyQrView code={p.cq} />;
   return p.join ? <JoinView token={p.join} /> : <ApproveView />;
 }

@@ -64,7 +64,7 @@ async function pageData(admin: Admin, partnerId: string, shop: string, page: Lin
     : { gate: "ok", page, shop, today, ...buildSchedule(orders, today), count: orders.length };
 }
 
-async function shopOf(admin: Admin, lineUserId: string): Promise<{ gate: Exclude<LineCustomerGate, "ok"> } | { gate: "ok"; partnerId: string; shop: string; linkId: string }> {
+export async function shopOf(admin: Admin, lineUserId: string): Promise<{ gate: Exclude<LineCustomerGate, "ok"> } | { gate: "ok"; partnerId: string; shop: string; linkId: string }> {
   const { data, error } = await admin.from("line_customer_links")
     .select("id,status,partner_id,partners_v2(display_name,code,is_active)")
     .eq("line_user_id", lineUserId).in("status", ["linked", "blocked", "pending"]).order("created_at", { ascending: false }).limit(5);

@@ -38,15 +38,23 @@ export function mergeSkuStock(ledger: LedgerRow[], legacy: LegacyRow[], out = ne
 const LEDGER_COLS = "product_id, qty_on_hand, qty_reserved, last_movement_at";
 const LEGACY_COLS = "sku_id, qty_on_hand, last_movement_at";
 
-/** ยอดของ SKU ที่ระบุ */
-export async function loadSkuStock(admin: Admin, skuIds: string[]): Promise<Map<string, SkuStock>> {
+/**
+ * ยอดของ SKU ที่ระบุ
+ * opts.warehouseIds = นับเฉพาะคลังเหล่านี้ (เช่น ยอดพร้อมขายในคลังสำเร็จรูป) — ไม่เติมจากตารางเก่า (ตารางเก่าไม่มีคลัง)
+ */
+export async function loadSkuStock(admin: Admin, skuIds: string[], opts: { warehouseIds?: string[] } = {}): Promise<Map<string, SkuStock>> {
   const ids = [...new Set(skuIds.filter(Boolean))];
   const out = new Map<string, SkuStock>();
+  const whs = opts.warehouseIds?.filter(Boolean);
   for (let i = 0; i < ids.length; i += CHUNK) {
     const part = ids.slice(i, i + CHUNK);
     const [ledger, legacy] = await Promise.all([
-      fetchAllPages<LedgerRow>((from, to) => admin.from("erp_playground_stock_balances").select(LEDGER_COLS).in("product_id", part).order("product_id").order("warehouse_id").order("location_code").range(from, to)),
-      fetchAllPages<LegacyRow>((from, to) => admin.from("sku_stock_balances").select(LEGACY_COLS).in("sku_id", part).order("sku_id").range(from, to)),
+      fetchAllPages<LedgerRow>((from, to) => {
+        let q = admin.from("erp_playground_stock_balances").select(LEDGER_COLS).in("product_id", part);
+        if (whs?.length) q = q.in("warehouse_id", whs);
+        return q.order("product_id").order("warehouse_id").order("location_code").range(from, to);
+      }),
+      whs?.length ? Promise.resolve([] as LegacyRow[]) : fetchAllPages<LegacyRow>((from, to) => admin.from("sku_stock_balances").select(LEGACY_COLS).in("sku_id", part).order("sku_id").range(from, to)),
     ]);
     mergeSkuStock(ledger, legacy, out);
   }
