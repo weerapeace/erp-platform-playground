@@ -23,12 +23,13 @@ function download(blob: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-/** store = ที่เก็บคลิปของงานอื่น (createClipStore) · ไม่ส่ง = คลิปแพ็ค · filePrefix = คำนำหน้าชื่อไฟล์ตอนดาวน์โหลด */
-export function LocalClipsPanel({ keepDays, store = PACKING_STORE, filePrefix = "pack" }: { keepDays: number; store?: ClipStore; filePrefix?: string }) {
+/** store = ที่เก็บคลิปของงานอื่น (createClipStore) · ไม่ส่ง = คลิปแพ็ค · filePrefix = คำนำหน้าชื่อไฟล์ตอนดาวน์โหลด
+ *  initialQuery = เปิดมาพร้อมคำค้น (เช่น เลขออเดอร์ จากรายงานส่งผิดหน้าปัญหา) */
+export function LocalClipsPanel({ keepDays, store = PACKING_STORE, filePrefix = "pack", initialQuery = "" }: { keepDays: number; store?: ClipStore; filePrefix?: string; initialQuery?: string }) {
   const toast = useToast();
   const [clips, setClips] = useState<LocalClipInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [space, setSpace] = useState<{ used: number; quota: number } | null>(null);
   const [view, setView] = useState<{ info: LocalClipInfo; video: string; snap: string | null } | null>(null);
   const [del, setDel] = useState<LocalClipInfo | null>(null);

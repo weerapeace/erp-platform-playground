@@ -24,6 +24,7 @@ import {
   type ReturnLine, type ReturnLineState,
 } from "@/lib/order-returns";
 import { caseStatusInfo } from "@/lib/order-ops";
+import { problemTypeLabel } from "@/lib/order-problems";
 
 export const returnClipStore = createClipStore("erp-returns");
 const MAX_SEC = 180;
@@ -31,7 +32,9 @@ const CAM_KEY = "erp-returns-cam";
 
 type LookupOrder = { id: string; order_no: string; platform: string | null; customer_name: string | null; status: string | null; platform_status: string | null; tracking_no: string | null; source: string | null; ordered_at: string | null; shop_reason: string | null; cause: string; needs_return: boolean; before_ship: boolean };
 type CaseRow = { id: string; status: string; note: string | null; return_reason: string | null; received_at: string | null; received_by_name: string | null; evidence: { photos?: string[]; clips?: unknown[] } | null };
-type Lookup = { order: LookupOrder | null; lines: ReturnLine[]; case: CaseRow | null; refund_ref: string | null };
+/** เรื่องปัญหาที่รอลูกค้าส่งของกลับ (หน้าปัญหา ข้อเสนอ 4) — บันทึกรับคืนแล้วเรื่องเลื่อนเป็น "ได้ของกลับ" */
+type ProblemHit = { id: string; status: string; problem_type: string | null; return_tracking_no: string | null };
+type Lookup = { order: LookupOrder | null; lines: ReturnLine[]; case: CaseRow | null; refund_ref: string | null; problem?: ProblemHit | null };
 
 const jpost = (body: Record<string, unknown>) => apiFetch("/api/order-ops/returns", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
@@ -95,11 +98,12 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
       const d = j as Lookup;
       setData(d);
       setLines(d.lines);
-      setNote(d.case?.note ?? ""); setReason(d.case?.return_reason ?? null);
+      setNote(d.case?.note ?? ""); setReason(d.case?.return_reason ?? (d.problem ? `เรื่องปัญหา: ${problemTypeLabel(d.problem.problem_type)}` : null));
       setCode("");
       const started = camOn ? recRef.current.start(overlayOf(d)) : false;
       wantRec.current = camOn && !started ? d : null;   // กล้องยังเปิดไม่เสร็จ → เริ่มอัดเองเมื่อพร้อม
-      const warn = d.order?.before_ship ? "ออเดอร์นี้ยกเลิกก่อนส่ง ปกติไม่มีของกลับ — ตรวจให้แน่ใจว่าเป็นกล่องนี้"
+      const warn = d.problem ? `ออเดอร์นี้มีเรื่องปัญหา (${problemTypeLabel(d.problem.problem_type)}) รอลูกค้าส่งกลับ — บันทึกแล้วเรื่องจะเลื่อนเป็น "ได้ของกลับ" ให้เอง`
+        : d.order?.before_ship ? "ออเดอร์นี้ยกเลิกก่อนส่ง ปกติไม่มีของกลับ — ตรวจให้แน่ใจว่าเป็นกล่องนี้"
         : d.case && ["checked", "closed"].includes(d.case.status) ? `ใบนี้บันทึกรับคืนไปแล้ว (${caseStatusInfo("return", d.case.status).label}) — แก้ผลแล้วบันทึกทับได้`
         : d.order && !d.order.needs_return && d.order.status !== "cancelled" ? "ออเดอร์นี้ร้านยังไม่ได้แจ้งยกเลิก/คืน — ถ้าลูกค้าส่งคืนเอง บันทึกได้ตามปกติ" : null;
       setMsg(warn ? { tone: "warn", text: warn } : { tone: "ok", text: `เปิดออเดอร์ ${d.order?.order_no ?? ""}${camOn && !started ? " · กล้องไม่พร้อม (ไม่มีคลิป)" : ""}` });
@@ -154,13 +158,13 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
     } catch { toast.error("เก็บคลิปในเครื่องไม่สำเร็จ (ที่เก็บเต็ม?) — ผลรับคืนยังบันทึกต่อ"); }
     clip = null;
     try {
-      const res = await jpost({ action: "receive", order_id: data.order?.id ?? null, case_id: data.order ? null : data.case?.id ?? null, lines, note, return_reason: reason, photos, clip: clipMeta });
+      const res = await jpost({ action: "receive", order_id: data.order?.id ?? null, case_id: data.order ? null : data.case?.id ?? null, lines, note, return_reason: reason, photos, clip: clipMeta, problem_id: data.problem?.id ?? null });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { toast.error(j.error || "บันทึกรับคืนไม่สำเร็จ"); setSaving(false); return; }
       const caseId = String(j.case?.id ?? "");
-      const label = `บันทึกรับคืนแล้ว · ${data.order?.order_no ?? ""} · ${sum.text}`;
+      const label = `บันทึกรับคืนแล้ว · ${data.order?.order_no ?? ""} · ${sum.text}${j.problem ? " · เรื่องปัญหา → ได้ของกลับ" : ""}`;
       toast.action(label, "ย้อนกลับ", async () => {
-        const u = await jpost({ action: "undo", case_id: caseId, created: j.created === true, before: j.before });
+        const u = await jpost({ action: "undo", case_id: caseId, created: j.created === true, before: j.before, problem: j.problem ?? null });
         if (u.ok) { toast.success("ย้อนการบันทึกแล้ว"); onSaved(); } else toast.error("ย้อนกลับไม่สำเร็จ");
       }, { variant: sum.complete ? "success" : "warning", ms: 12_000, more: [{ label: "พิมพ์ใบรับคืน", onClick: () => window.open(`/print/return-receipt?ids=${caseId}`, "_blank") }] });
       await reset(false);

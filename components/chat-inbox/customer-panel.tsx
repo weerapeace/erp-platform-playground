@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { UserPicker, type UserPickerValue } from "@/components/pickers";
 import { useToast } from "@/components/toast";
+import { usePermission } from "@/components/auth";
 import { CHAT_CHANNEL_INFO, isUnanswered, waitingText } from "@/lib/chat/rules";
 import { ChannelIcon, CustomerAvatar, customerLabel, timeShort, type ChatDetail } from "./shared";
 import { LineShopSection } from "./line-shop-section";
@@ -23,6 +24,7 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
 }) {
   const c = detail.conversation;
   const toast = useToast();
+  const canProblem = usePermission("order_ops.edit");
   const [busy, setBusy] = useState(false);
 
   const patch = async (body: Record<string, unknown>, ok: string) => {
@@ -102,7 +104,16 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
       </section>
 
       <section className="space-y-2 p-4">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">ออเดอร์ของลูกค้า</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">ออเดอร์ของลูกค้า</h3>
+          {/* ⚠️ เปิดเรื่องปัญหา (ส่งผิด/สินค้ามีปัญหา) — ดึงข้อความ+รูปห้องนี้ไปหน้า /order-ops/returns?tab=problems (2026-11-30) */}
+          {canProblem && (
+            <a href={`/order-ops/returns?tab=problems&chat=${c.id}${(detail.orders ?? []).length === 1 ? `&order=${detail.orders![0].id}` : ""}`} target="_blank" rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100">
+              <Icon value="i:alert-triangle" /> สร้างเรื่องปัญหา
+            </a>
+          )}
+        </div>
         {(detail.orders ?? []).length === 0
           ? <p className="text-xs text-slate-400">
             {c.channel === "line" ? "LINE ยังผูกแชทกับออเดอร์ไม่ได้ (เฟส 3)"
@@ -121,6 +132,9 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
                   {o.ordered_at && <span>{timeShort(o.ordered_at)}</span>}
                   {o.tracking_no && <span className="truncate">พัสดุ {o.tracking_no}</span>}
                   {o.via === "message" && <span className="text-indigo-600">แนบในแชท</span>}
+                  {canProblem && (detail.orders ?? []).length > 1 && (
+                    <a href={`/order-ops/returns?tab=problems&chat=${c.id}&order=${o.id}`} target="_blank" rel="noreferrer" className="ml-auto text-amber-700 underline">มีปัญหา</a>
+                  )}
                 </div>
               </li>
             ))}

@@ -21,6 +21,8 @@ import { whoAmI } from "@/lib/order-ops-server";
 import { isRefForCategory } from "@/lib/file-ref";
 import { buildReturnReport, cleanAlertDays, cleanReturnLines, isRefundRef, linesUnchecked, returnSummary, type ReturnLine } from "@/lib/order-returns";
 import { CASE_COLS, listReturns, listUnlinkedRefunds, loadAlertDays, loadReportCases, lookupByOrderId, lookupReturn } from "@/lib/order-returns-server";
+import { awaitingProblemForOrder, problemById, problemByReturnTracking } from "@/lib/order-problems-server";
+import { AWAITS_RETURN } from "@/lib/order-problems";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +41,14 @@ export async function GET(request: Request) {
   try {
     const code = sp.get("lookup");
     if (code != null) {
-      const hit = await lookupReturn(admin, code);
-      return hit ? NextResponse.json(hit) : NextResponse.json({ error: `ไม่พบออเดอร์ "${code}" — ลองยิงเลขออเดอร์ หรือเลขพัสดุ`, not_found: true }, { status: 404 });
+      let hit = await lookupReturn(admin, code);
+      // เลขพัสดุที่ลูกค้าส่งกลับ (เรื่องปัญหา) ไม่อยู่ในออเดอร์ → ค้นจากเรื่องปัญหา (ข้อเสนอ 4 หน้าปัญหา)
+      const byTrack = hit ? null : await problemByReturnTracking(admin, code);
+      if (!hit && byTrack?.platform_order_id) hit = await lookupByOrderId(admin, String(byTrack.platform_order_id));
+      if (!hit) return NextResponse.json({ error: `ไม่พบออเดอร์ "${code}" — ลองยิงเลขออเดอร์ หรือเลขพัสดุ`, not_found: true }, { status: 404 });
+      const pr = byTrack ?? (hit.order ? await awaitingProblemForOrder(admin, hit.order.id) : null);
+      const problem = pr ? { id: String(pr.id), status: String(pr.status), problem_type: pr.problem_type ?? null, return_tracking_no: pr.return_tracking_no ?? null } : null;
+      return NextResponse.json({ ...hit, problem });
     }
     const oid = sp.get("order_id");
     if (oid) {
@@ -162,7 +170,19 @@ export async function POST(request: Request) {
       order_no: row!.order_no, summary: sum.text, photos: photos.length, clip: !!clipMeta,
       ...auditChangeMeta(before, patch, { opaque: ["return_items", "evidence"] }),
     });
-    return NextResponse.json({ ok: true, case: row, created, before: before ? { status: before.status, return_items: before.return_items, evidence: before.evidence, received_at: before.received_at, received_by_name: before.received_by_name, checked_at: before.checked_at, note: before.note, return_reason: before.return_reason } : null });
+    // เรื่องปัญหาที่รอของจากลูกค้า → เลื่อนเป็น "ได้ของกลับ" + ผูกใบรับคืน (ข้อเสนอ 4 หน้าปัญหา · ย้อนได้พร้อมกัน)
+    let problem: Row | null = null;
+    const pid = typeof body.problem_id === "string" && uuidRe.test(body.problem_id) ? body.problem_id : null;
+    const pr = pid ? await problemById(admin, pid) : null;
+    if (pr && pr.kind === "problem" && !pr.deleted_at && (AWAITS_RETURN as string[]).includes(String(pr.status))) {
+      const pPatch: Row = { status: "received", received_at: pr.received_at ?? now, received_by_name: pr.received_by_name ?? me.name, return_case_id: row!.id };
+      const { error: pe } = await admin.from(ENTITY).update({ ...pPatch, updated_at: now }).eq("id", pid!);
+      if (!pe) {
+        await audit("order_problems.received", pid!, { order_no: pr.order_no, via: "return_station", return_case_id: row!.id, ...auditChangeMeta(pr, pPatch) });
+        problem = { id: pid, before: { status: pr.status, received_at: pr.received_at ?? null, received_by_name: pr.received_by_name ?? null, return_case_id: pr.return_case_id ?? null } };
+      }
+    }
+    return NextResponse.json({ ok: true, case: row, created, problem, before: before ? { status: before.status, return_items: before.return_items, evidence: before.evidence, received_at: before.received_at, received_by_name: before.received_by_name, checked_at: before.checked_at, note: before.note, return_reason: before.return_reason } : null });
   }
 
   // ── เปลี่ยนสถานะจากรายการ (ได้รับคืนแล้ว / ไม่มีของกลับ / ปิดเรื่อง / กลับไปรอ) ──
@@ -197,6 +217,18 @@ export async function POST(request: Request) {
     const cur = await caseById(admin, caseId);
     if (!cur || cur.kind !== "return") return bad("ไม่พบใบงานคืน", 404);
     const now = new Date().toISOString();
+    // ย้อนเรื่องปัญหาที่เลื่อนไปพร้อมการรับคืน (ข้อเสนอ 4 หน้าปัญหา)
+    const pu = body.problem && typeof body.problem === "object" ? body.problem as Row : null;
+    const puId = pu && typeof pu.id === "string" && uuidRe.test(pu.id) ? pu.id : null;
+    const puBefore = pu?.before && typeof pu.before === "object" ? pu.before as Row : null;
+    if (puId && puBefore && (AWAITS_RETURN as string[]).includes(String(puBefore.status))) {
+      const pr = await problemById(admin, puId);
+      if (pr && pr.kind === "problem" && String(pr.return_case_id ?? "") === caseId) {
+        const pPatch: Row = { status: puBefore.status, received_at: puBefore.received_at ?? null, received_by_name: puBefore.received_by_name ?? null, return_case_id: puBefore.return_case_id ?? null };
+        await admin.from(ENTITY).update({ ...pPatch, updated_at: now }).eq("id", puId);
+        await audit("order_problems.undo", puId, { order_no: pr.order_no, via: "return_station", ...auditChangeMeta(pr, pPatch) });
+      }
+    }
     if (body.created === true) {
       const { error } = await admin.from(ENTITY).update({ deleted_at: now }).eq("id", caseId);
       if (error) return bad("ย้อนกลับไม่สำเร็จ", 500);
