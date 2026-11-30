@@ -13,7 +13,7 @@ import { money } from "@/lib/payroll-calc";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const LINE_COLS = "id, employee_id, payroll_run_id, base_salary, gross_pay, total_deduction, social_security_employee, withholding_tax, net_pay, attendance_days, attendance_hours, recurring_earning_amount, recurring_deduction_amount, late_deduction, absence_deduction, unpaid_leave_deduction, overtime_amount, other_deduction, allowance_amount, bonus_amount, commission_amount, status";
+const LINE_COLS = "id, employee_id, payroll_run_id, base_salary, daily_wage_amount, hourly_wage_amount, piece_rate_amount, contract_type, gross_pay, total_deduction, social_security_employee, withholding_tax, net_pay, attendance_days, attendance_hours, recurring_earning_amount, recurring_deduction_amount, late_deduction, absence_deduction, unpaid_leave_deduction, overtime_amount, other_deduction, allowance_amount, bonus_amount, commission_amount, status";
 
 export async function GET(req: NextRequest) {
   const denied = await guardPayroll(req); if (denied) return denied;
@@ -93,6 +93,10 @@ export async function GET(req: NextRequest) {
         employee_code: codeBy[String(l.employee_id)] ?? "",
         employee_name: nameBy[String(l.employee_id)] ?? "",
         base_salary: money(l.base_salary),
+        daily_wage_amount: money(l.daily_wage_amount),
+        hourly_wage_amount: money(l.hourly_wage_amount),
+        piece_rate_amount: money(l.piece_rate_amount),
+        contract_type: l.contract_type ?? null,
         gross_pay: money(l.gross_pay),
         total_deduction: money(l.total_deduction),
         social_security_employee: money(l.social_security_employee),

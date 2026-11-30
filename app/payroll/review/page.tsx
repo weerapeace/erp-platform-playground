@@ -19,10 +19,33 @@ type Line = {
   attendance_days: number; attendance_hours: number; recurring_earning_amount: number; recurring_deduction_amount: number;
   late_deduction: number; absence_deduction: number; unpaid_leave_deduction: number; overtime_amount: number; other_deduction: number;
   allowance_amount?: number; bonus_amount?: number; commission_amount?: number; paid_minutes?: number | null;
+  daily_wage_amount?: number; hourly_wage_amount?: number; piece_rate_amount?: number; contract_type?: string | null;
   status: string; issue_flags?: string[];
 };
-// เงินเพิ่มพิเศษ (ครั้งเดียว) = ค่าเบี้ยเลี้ยง/โบนัส/คอมมิชชั่น
-const specialAmt = (l: Line) => Number(l.allowance_amount ?? 0) + Number(l.bonus_amount ?? 0) + Number(l.commission_amount ?? 0);
+// เงินประจำเพิ่ม/หัก ถูกเครื่องคำนวณรวมไว้ใน allowance_amount / other_deduction แล้ว (lib/payroll-calc-engine)
+//   → ช่อง "พิเศษ" / "หักอื่น" ต้องลบส่วนประจำออก ไม่งั้นโชว์ซ้ำ 2 ช่อง (เจ้าของถาม 2026-11-30)
+const oneTimeAllowance = (l: Line) => Math.max(Number(l.allowance_amount ?? 0) - Number(l.recurring_earning_amount ?? 0), 0);
+const otherDedOnly = (l: Line) => Math.max(Number(l.other_deduction ?? 0) - Number(l.recurring_deduction_amount ?? 0), 0);
+// เงินเพิ่มพิเศษ (ครั้งเดียว) = เบี้ยเลี้ยงครั้งเดียว/โบนัส/คอมมิชชั่น (ไม่รวมเงินประจำ)
+const specialAmt = (l: Line) => oneTimeAllowance(l) + Number(l.bonus_amount ?? 0) + Number(l.commission_amount ?? 0);
+// ค่าจ้างหลักของงวด: รายเดือน = เงินเดือน · รายวัน = วัน × ค่าแรง · รายชม. · ชิ้นงาน
+const wageAmt = (l: Line) => Number(l.base_salary ?? 0) + Number(l.daily_wage_amount ?? 0) + Number(l.hourly_wage_amount ?? 0) + Number(l.piece_rate_amount ?? 0);
+const wageKind = (l: Line): string => {
+  if (Number(l.base_salary) > 0) return "";
+  if (Number(l.daily_wage_amount) > 0) return "รายวัน";
+  if (Number(l.hourly_wage_amount) > 0) return "รายชม.";
+  if (Number(l.piece_rate_amount) > 0) return "ชิ้นงาน";
+  return l.contract_type === "contractor" ? "ผู้รับเหมา" : "";
+};
+const wageLabel = (l: Line) => { const k = wageKind(l); return k && k !== "ผู้รับเหมา" ? `ค่าจ้าง${k}` : "เงินเดือน"; };
+const wageTip = (l: Line) => {
+  const k = wageKind(l);
+  if (k === "รายวัน") return `ค่าจ้างรายวัน = ${l.attendance_days} วัน × ค่าแรงต่อวัน = ${baht(l.daily_wage_amount)}`;
+  if (k === "รายชม.") return `ค่าจ้างรายชั่วโมง = ${l.attendance_hours} ชม. × ค่าแรงต่อชม. = ${baht(l.hourly_wage_amount)}`;
+  if (k === "ชิ้นงาน") return `ค่าจ้างตามชิ้นงาน ${baht(l.piece_rate_amount)}`;
+  if (k === "ผู้รับเหมา") return "ผู้รับเหมา — ไม่มีเงินเดือน/ค่าจ้างรายวัน";
+  return "เงินเดือนตามสัญญา (เข้า/ออกกลางงวด = ตัดตามสัดส่วนวัน)";
+};
 // สุทธิก่อนปัดเศษ = รายได้รวม − หักรวม (ค่าก่อนเครื่องปัดให้เหลือ 2 ตำแหน่ง)
 const netBeforeRound = (l: Line) => Number(l.gross_pay) - Number(l.total_deduction);
 type FilterMode = "all" | "negative" | "high_deduction" | "missing_base" | "zero_days" | "recurring";
@@ -45,7 +68,7 @@ function paidDuration(totalMinutes?: number | null, hoursPerDay = 8): string {
 }
 // tooltip ที่มาของยอดแต่ละช่อง
 const specialTip = (l: Line) => [
-  Number(l.allowance_amount) ? `เบี้ยเลี้ยง ${baht(l.allowance_amount)}` : "",
+  oneTimeAllowance(l) ? `เบี้ยเลี้ยง ${baht(oneTimeAllowance(l))}` : "",
   Number(l.bonus_amount) ? `โบนัส ${baht(l.bonus_amount)}` : "",
   Number(l.commission_amount) ? `คอมมิชชั่น ${baht(l.commission_amount)}` : "",
 ].filter(Boolean).join(" + ") || "ไม่มีเงินเพิ่มพิเศษ";
@@ -54,8 +77,8 @@ const deductTip = (l: Line) => [
   Number(l.absence_deduction) ? `ขาดงาน ${baht(l.absence_deduction)}` : "",
   Number(l.unpaid_leave_deduction) ? `ลาไม่รับเงิน ${baht(l.unpaid_leave_deduction)}` : "",
 ].filter(Boolean).join(" + ") || "ไม่มีหักสาย/ขาด/ลา";
-const grossTip = (l: Line) => `เงินเดือน/ค่าจ้าง + พิเศษ ${baht(specialAmt(l))} + OT ${baht(l.overtime_amount)} + ประจำเพิ่ม ${baht(l.recurring_earning_amount)}`;
-const totalDedTip = (l: Line) => `สาย/ขาด/ลา ${baht(Number(l.late_deduction)+Number(l.absence_deduction)+Number(l.unpaid_leave_deduction))} + ปกส. ${baht(l.social_security_employee)} + หักอื่น ${baht(l.other_deduction)} + ประจำหัก ${baht(l.recurring_deduction_amount)}`;
+const grossTip = (l: Line) => `${wageLabel(l)} ${baht(wageAmt(l))} + ประจำเพิ่ม ${baht(l.recurring_earning_amount)} + พิเศษ ${baht(specialAmt(l))} + OT ${baht(l.overtime_amount)} = ${baht(l.gross_pay)}`;
+const totalDedTip = (l: Line) => `สาย/ขาด/ลา ${baht(Number(l.late_deduction)+Number(l.absence_deduction)+Number(l.unpaid_leave_deduction))} + ปกส. ${baht(l.social_security_employee)} + หักอื่น ${baht(otherDedOnly(l))} + ประจำหัก ${baht(l.recurring_deduction_amount)}`;
 const recurringTip = (l: Line) => `เพิ่มประจำ ${baht(l.recurring_earning_amount)} − หักประจำ ${baht(l.recurring_deduction_amount)}`;
 const STATUS_TH: Record<string, { th: string; cls: string }> = {
   draft: { th: "ร่าง", cls: "bg-slate-100 text-slate-600" },
@@ -108,7 +131,7 @@ const badge = (s: string) => {
 const COLS: { key: string; label: string; title: string; align: "left" | "right" | "center"; w: number }[] = [
   { key: "code",   label: "รหัส",          title: "รหัสพนักงาน", align: "left", w: 70 },
   { key: "name",   label: "พนักงาน",       title: "ชื่อ-นามสกุล (ชื่อเล่น)", align: "left", w: 180 },
-  { key: "salary", label: "เงินเดือน",     title: "เงินเดือนตามสัญญา (ฐานคำนวณ)", align: "right", w: 105 },
+  { key: "salary", label: "เงินเดือน",     title: "รายเดือน = เงินเดือนตามสัญญา · รายวัน = วันทำงาน × ค่าแรงต่อวัน (มีป้าย ‘รายวัน’) — ชี้ที่ตัวเลขเพื่อดูที่มา", align: "right", w: 105 },
   { key: "days",   label: "วันจ่ายจริง",   title: "เวลาทำงานที่จ่ายจริง (วัน/ชม./นาที) = วันทำงานฐาน − ขาด/ลา/สาย — เท่ากับหน้า ‘ข้อมูลคำนวณ’", align: "right", w: 140 },
   { key: "recur",  label: "ประจำ +/-",     title: "เงินเพิ่ม/หักประจำ (รายการประจำ) สุทธิ — ชี้ที่ตัวเลขเพื่อดูที่มา", align: "right", w: 100 },
   { key: "special",label: "พิเศษ",         title: "เงินเพิ่มพิเศษครั้งเดียว (เบี้ยเลี้ยง/โบนัส/คอมมิชชั่น) — ชี้ที่ตัวเลขเพื่อดูที่มา", align: "right", w: 95 },
@@ -177,8 +200,8 @@ export default function PayrollReviewPage() {
     });
 
   function exportCsv() {
-    const head = ["รหัส", "พนักงาน", "เงินเดือน", "วันจ่ายจริง", "พิเศษ", "รายได้รวม", "หักรวม", "ปกส.", "ภาษี", "สุทธิ", "สุทธิก่อนปัดเศษ", "สถานะ"];
-    const rows = shown.map((l) => [l.employee_code, l.employee_name, l.base_salary, l.attendance_days, specialAmt(l), l.gross_pay, l.total_deduction, l.social_security_employee, l.withholding_tax, l.net_pay, netBeforeRound(l), l.status]);
+    const head = ["รหัส", "พนักงาน", "เงินเดือน/ค่าจ้าง", "วันจ่ายจริง", "พิเศษ", "รายได้รวม", "หักรวม", "ปกส.", "ภาษี", "สุทธิ", "สุทธิก่อนปัดเศษ", "สถานะ"];
+    const rows = shown.map((l) => [l.employee_code, l.employee_name, wageAmt(l), l.attendance_days, specialAmt(l), l.gross_pay, l.total_deduction, l.social_security_employee, l.withholding_tax, l.net_pay, netBeforeRound(l), l.status]);
     const csv = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
@@ -350,7 +373,10 @@ export default function PayrollReviewPage() {
                       return <><div className="truncate">{name}</div>{nick && <div className="truncate text-xs text-slate-400">({nick})</div>}</>;
                     })()}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">{baht(l.base_salary)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums" title={wageTip(l)}>
+                    {wageKind(l) === "ผู้รับเหมา" ? <span className="text-slate-400">—</span> : baht(wageAmt(l))}
+                    {wageKind(l) && <span className="block text-[10px] leading-tight text-slate-400">{wageKind(l)}</span>}
+                  </td>
                   <td className="px-3 py-2 text-right text-xs tabular-nums text-slate-600" title="เวลาทำงานที่จ่ายจริง = วันทำงานฐาน − ขาด/ลา/สาย (เท่าหน้าข้อมูลคำนวณ)">
                     {l.paid_minutes != null ? paidDuration(l.paid_minutes) : (l.attendance_days ? `${l.attendance_days} วัน` : "—")}
                     <sup className="ml-0.5 text-[9px] text-slate-300">?</sup>
