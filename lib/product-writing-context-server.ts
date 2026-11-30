@@ -14,7 +14,7 @@ import { loadPromptRows, pickJobPrompt, PRODUCT_DETAIL_KEY, PRODUCT_FIELD_KEYS, 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 export const PRODUCT_WRITING_COLS =
-  "id, code, name_th, name_en, introduction, introduction_en, description, english_description, brand_id, collection_id, platform_category_id, cover_image_r2_key, size_length_cm, size_height_cm, size_thickness_cm, custom_size, weight_g, warranty, is_active";
+  "id, code, name_th, name_en, introduction, introduction_en, description, english_description, brand_id, collection_id, platform_category_id, cover_image_r2_key, size_length_cm, size_height_cm, size_thickness_cm, custom_size, weight_g, warranty, is_active, category_id, handle_drop_cm, strap_drop_cm, strap_drop_max_cm, show_weight, engrave_mode, parcel_size_id, size_description_id, special_description_id";
 
 export type ProductWritingFacts = {
   p: Record<string, unknown> & { id: string; code: string | null; name_th: string | null; brand_id: string | null; cover_image_r2_key: string | null };
@@ -30,6 +30,8 @@ export type ProductWritingFacts = {
   ruleHints: string;
   colors: string[];
   variants: string[];
+  /** SKU ลูกทุกตัว (ส่งเสมอแม้ยังไม่มีสี — AI จะได้รู้ว่ามีกี่ตัว รหัสอะไร) */
+  skus: { code: string; color_th: string | null; color: string | null; variant: string | null }[];
   priceText: string;
   sizeText: string;
   brandCard: string;
@@ -44,12 +46,13 @@ export async function loadProductWritingFacts(admin: Admin, parentId: string): P
   const brandId = (p.brand_id as string | null) ?? null;
   const [{ data: brand }, { data: cat }, { data: tagLinks }, { data: allRules }, { data: coll }, { data: kids }, brandCard] = await Promise.all([
     brandId ? admin.from("brands").select("name").eq("id", brandId).maybeSingle() : Promise.resolve({ data: null }),
-    p.platform_category_id ? admin.from("platform_categories").select("name").eq("id", p.platform_category_id).maybeSingle() : Promise.resolve({ data: null }),
+    // หมวดกลางสำหรับลงขาย → platform_central_categories (FK จริง · เดิมอ่าน platform_categories ผิดตาราง ชื่อหมวดเลยว่างทุกตัว — แก้ 2026-11-30)
+    p.platform_category_id ? admin.from("platform_central_categories").select("name").eq("id", p.platform_category_id).maybeSingle() : Promise.resolve({ data: null }),
     admin.from("parent_skus_v2_product_family_m2m").select("tgt_id, product_families!inner(id, name, name_en)").eq("src_id", parentId),
     admin.from("erp_ai_product_rules").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
     // Collection (คอลเลกชัน) — คำสั่งของเจ้าของอ้างถึงช่องนี้ตรง ๆ ("ถ้าไม่มี Collection ก็ไม่ต้องใส่")
     p.collection_id ? admin.from("collections").select("name").eq("id", p.collection_id).maybeSingle() : Promise.resolve({ data: null }),
-    admin.from("skus_v2").select("color_th, list_price, attribute_values").eq("parent_sku_id", parentId).limit(200),
+    admin.from("skus_v2").select("code, color_th, color, list_price, attribute_values").eq("parent_sku_id", parentId).not("is_active", "is", false).order("code").limit(200),
     brandProfileBlock(admin, brandId, { forProduct: true }),   // การ์ดรู้จักแบรนด์ (ของกลาง) — ว่าง = ยังไม่ได้ทำการ์ด
   ]);
 
@@ -74,7 +77,11 @@ export async function loadProductWritingFacts(admin: Admin, parentId: string): P
   });
 
   // ── ข้อมูลจาก SKU ลูก: สี/ลาย + ไซซ์ที่มีจริง + ช่วงราคา ──
-  const kidRows = (kids ?? []) as { color_th: string | null; list_price: number | string | null; attribute_values: Record<string, unknown> | null }[];
+  const kidRows = (kids ?? []) as { code: string | null; color_th: string | null; color: string | null; list_price: number | string | null; attribute_values: Record<string, unknown> | null }[];
+  const skus = kidRows.filter((k) => !!k.code).map((k) => ({
+    code: String(k.code), color_th: k.color_th?.trim() || null, color: k.color?.trim() || null,
+    variant: ((k.attribute_values?.variant_option as { value?: string } | undefined)?.value ?? "").trim() || null,
+  }));
   const colors = [...new Set(kidRows.map((k) => String(k.color_th ?? "").split("/")[0].trim()).filter(Boolean))].slice(0, 20);
   const variants = [...new Set(kidRows
     .map((k) => (k.attribute_values?.variant_option as { value?: string } | undefined)?.value)
@@ -104,7 +111,7 @@ export async function loadProductWritingFacts(admin: Admin, parentId: string): P
     ruleNames: rules.map((r) => r.name),
     ruleTopics: [...new Set(rules.flatMap((r) => r.required_topics ?? []).filter(Boolean))],
     ruleHints: rules.map((r) => r.hint).filter(Boolean).join(" · "),
-    colors, variants, priceText, sizeText, brandCard,
+    colors, variants, skus, priceText, sizeText, brandCard,
   };
 }
 

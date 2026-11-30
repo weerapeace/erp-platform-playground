@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
-import { AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, parseSkuKey, staleFields } from "@/lib/ai-connect";
+import { AI_PARENT_EXTRA_FIELDS, OPTION_ID_TABLES, AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, parseSkuKey, staleFields } from "@/lib/ai-connect";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,14 +46,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const current: Record<string, string | null> = Object.fromEntries(pCols.map((k) => [k, p[k] == null ? null : String(p[k])]));
   for (const k of allKeys) { const s = parseSkuKey(k); if (s) { const v = skuById.get(s.skuId)?.[s.col]; current[k] = v == null ? null : String(v); } }
   // ป้ายอ่านง่าย: รหัส SKU · ชื่อหมวดหมู่ (ร่าง/ของเดิมเก็บเป็นรหัส)
-  const catIds = [...new Set(rows.flatMap((d) => [d.fields.category_id, d.base.category_id]).concat([current.category_id]).filter((x): x is string => !!x))];
-  const { data: cats } = catIds.length ? await admin.from("product_categories").select("id, name, display_name").in("id", catIds) : { data: [] };
+  // ช่องรายการที่เก็บเป็นรหัส (หมวด · Parcel Size · Size/Special Description) → ชื่อ
+  const optionLabels: Record<string, string> = {};
+  await Promise.all(Object.entries(OPTION_ID_TABLES).map(async ([k, table]) => {
+    const ids = [...new Set(rows.flatMap((d) => [d.fields[k], d.base[k]]).concat([current[k]]).filter((x): x is string => typeof x === "string" && !!x))];
+    if (!ids.length) return;
+    const { data } = await admin.from(table).select(k === "category_id" ? "id, name, display_name" : "id, name").in("id", ids);
+    for (const r of (data ?? []) as unknown as { id: string; name: string; display_name?: string | null }[]) optionLabels[r.id] = r.display_name || r.name;
+  }));
   return NextResponse.json({
     data: rows.map((d) => ({ ...d, stale: staleFields(d.base, current, Object.keys(d.fields)) })),
     current,
     labels: {
       skus: Object.fromEntries(skuRows.map((s) => [s.id, s.code])),
-      categories: Object.fromEntries(((cats ?? []) as { id: string; name: string; display_name: string | null }[]).map((c) => [c.id, c.display_name || c.name])),
+      categories: optionLabels,   // ชื่อเดิม (รอบ 3) — ตอนนี้รวมทุกช่องรายการที่เก็บเป็นรหัส
     },
     error: null,
   });

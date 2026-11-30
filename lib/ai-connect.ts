@@ -135,7 +135,35 @@ export const AI_PARENT_EXTRA_FIELDS = [
   { key: "size_height_cm", th: "สูง (ซม.)", en: "Height (cm)", kind: "number", max: 500 },
   { key: "size_thickness_cm", th: "หนา/ลึก (ซม.)", en: "Thickness/depth (cm)", kind: "number", max: 500 },
   { key: "weight_g", th: "น้ำหนัก (กรัม)", en: "Weight (g)", kind: "number", max: 200000 },
+  // รอบ 4 (เจ้าของสั่ง 2026-11-30 จากรายงานปัญหา KCPB018): ช่องสเปกที่เหลือ — ตัวเลข/ตัวเลือกอ่านจากรูปสเปคหรือถามคน ห้ามเดา
+  { key: "platform_category_id", th: "หมวดกลางสำหรับลงขาย", en: "Central listing category", kind: "option", max: 0 },
+  { key: "custom_size", th: "Custom Size", en: "Custom size (free text)", kind: "text", max: 120 },
+  { key: "handle_drop_cm", th: "ความสูงหูหิ้ว (ซม.)", en: "Handle drop (cm)", kind: "number", max: 200 },
+  { key: "strap_drop_cm", th: "ความยาวสายสะพาย (ซม.)", en: "Strap drop (cm)", kind: "number", max: 300 },
+  { key: "strap_drop_max_cm", th: "สายปรับยาวได้ถึง (ซม.)", en: "Strap adjustable up to (cm)", kind: "number", max: 300 },
+  { key: "show_weight", th: "Show น้ำหนัก", en: "Show weight on listings", kind: "bool", max: 0 },
+  { key: "engrave_mode", th: "สินค้าสลักชื่อ", en: "Name engraving", kind: "option", max: 0 },
+  { key: "parcel_size_id", th: "Parcel Size", en: "Parcel size", kind: "option", max: 0 },
+  { key: "size_description_id", th: "Size Description", en: "Size description", kind: "option", max: 0 },
+  { key: "special_description_id", th: "Special Description", en: "Special description", kind: "option", max: 0 },
 ] as const;
+/** ช่องตัวเลือกที่เก็บเป็นรหัส (uuid) → ตารางรายการจริง (ไว้ตรวจค่า + ทำป้ายชื่อในประวัติ/กล่องตรวจร่าง) */
+export const OPTION_ID_TABLES: Record<string, string> = {
+  category_id: "product_categories", platform_category_id: "platform_central_categories", parcel_size_id: "parcel_sizes", size_description_id: "size_descriptions", special_description_id: "special_descriptions",
+};
+/** ค่าที่ใช้ได้ของ "สินค้าสลักชื่อ" (none = ไม่สลัก · เก็บเป็นค่าว่าง) */
+export const ENGRAVE_OPTIONS = [
+  { value: "none", th: "ไม่สลัก", en: "No engraving" },
+  { value: "optional", th: "สลักได้ (ไม่บังคับ)", en: "Engraving optional" },
+  { value: "required", th: "ต้องสลักชื่อ", en: "Engraving required" },
+] as const;
+/** ป้ายอ่านง่ายของค่าช่องเพิ่ม (สลักชื่อ / Show น้ำหนัก) — ช่องอื่นคืนค่าเดิม */
+export function extraValueLabel(key: string, value: string | null | undefined, lang: AiConnectLang = "th"): string {
+  const v = value ?? "";
+  if (key === "engrave_mode") { const o = ENGRAVE_OPTIONS.find((x) => x.value === (v || "none")); return o ? (lang === "th" ? o.th : o.en) : v; }
+  if (key === "show_weight" && v) return v === "true" ? (lang === "th" ? "แสดง" : "Show") : (lang === "th" ? "ไม่แสดง" : "Hide");
+  return v;
+}
 export type AiParentExtraField = (typeof AI_PARENT_EXTRA_FIELDS)[number]["key"];
 const EXTRA_BY_KEY = new Map(AI_PARENT_EXTRA_FIELDS.map((f) => [f.key as string, f]));
 /** ชื่อสีของ SKU (ช่องต้นทาง — color_platform_th/en ระบบคำนวณเองจากช่องนี้) */
@@ -170,6 +198,11 @@ export function cleanFieldsPatch(parent: unknown, skus: unknown): { patch: Recor
         const n = Number(String(v).replace(/,/g, "").trim());
         if (!Number.isFinite(n) || n <= 0 || n > f.max) { rejected.push(`${k} (ตัวเลขไม่ถูกต้อง)`); continue; }
         patch[k] = String(Math.round(n * 100) / 100);
+      } else if (f.kind === "bool") {
+        const b = String(v).trim().toLowerCase();
+        if (["true", "1", "yes", "แสดง"].includes(b)) patch[k] = "true";
+        else if (["false", "0", "no", "ไม่แสดง"].includes(b)) patch[k] = "false";
+        else rejected.push(`${k} (ต้องเป็น true/false)`);
       } else patch[k] = String(v).trim().slice(0, 120);
     }
   }

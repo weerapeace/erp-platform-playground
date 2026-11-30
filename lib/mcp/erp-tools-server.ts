@@ -8,14 +8,14 @@ import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { r2GetObject } from "@/lib/r2";
-import { parentImageKeyGroups, type ImageGroup } from "@/lib/product-image-keys";
+import { loadParentImages, type ImageKind } from "@/lib/product-image-keys";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { FIELD_SHAPE, loadProductWritingFacts, loadWritingPrompts } from "@/lib/product-writing-context-server";
 import { DESC_AI_MEMORY_KEY, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
 import { saveProductText } from "@/lib/product-text-save-server";
 import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
-import { AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
+import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -54,7 +54,7 @@ export const ERP_TOOLS = [
   {
     name: "get_product",
     title: "Get product writing context",
-    description: "Everything needed to write the product text: current name/intro/description (TH+EN), brand + brand card, collection, category, tags, colors/sizes/price range, measured sizes, the owner's writing rules (general + per field + output shape), product-type rules, liked/disliked examples, and open drafts with reviewer notes.",
+    description: "Everything needed to write the product text: current name/intro/description (TH+EN), brand + brand card, collection, category, tags, colors/sizes/price range, child SKUs (code + colours), measured sizes, every spec field with its value or null = EMPTY in the ERP (empty_in_erp lists them — not a read error), the owner's writing rules (general + per field + output shape), product-type rules, liked/disliked examples, and open drafts with reviewer notes.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "Parent SKU id (uuid) from find_products" }, code: { type: "string", description: "Or the exact product code" } },
@@ -65,12 +65,14 @@ export const ERP_TOOLS = [
   {
     name: "get_product_images",
     title: "Get product photos",
-    description: "Returns the product photos (cover → gallery → description/spec images → child SKU photos) as images so you can look at them. Read sizes only from numbers written in the photos — never guess.",
+    description: "Returns the product photos as images so you can look at them, in this order: cover → gallery (additional images — size/spec photos are often here) → description/spec images → child SKU photos. The first text block says how many photos exist in total per kind and which ones are shown; ask for more with offset, or only some kinds with kinds. Read sizes only from numbers written in the photos — never guess.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "Parent SKU id (uuid)" },
-        max: { type: "integer", minimum: 1, maximum: 8, description: "How many photos (default 6)" },
+        max: { type: "integer", minimum: 1, maximum: 10, description: "How many photos (default 8)" },
+        offset: { type: "integer", minimum: 0, description: "Skip this many photos (next page = previous offset + shown)" },
+        kinds: { type: "array", items: { type: "string", enum: ["cover", "gallery", "desc", "sku"] }, description: "Only these kinds (default all). desc = description/spec images" },
       },
       required: ["id"],
       additionalProperties: false,
@@ -123,6 +125,31 @@ const MODE_MEANING: Record<string, string> = {
   read: "Read only — this account/token cannot save. Show the text to the user so they can paste it themselves.",
 };
 
+/** ช่องสเปกของ Parent สำหรับ get_product — null = ว่างใน ERP · ช่องรายการแปลงเป็นชื่อ */
+async function specFields(ctx: AiConnectCtx, p: Record<string, unknown>, hidden: Set<string>): Promise<Record<string, unknown>> {
+  const num = (k: string) => { const n = Number(p[k]); return p[k] != null && Number.isFinite(n) && n > 0 ? n : null; };
+  const txt = (k: string) => { const t = String(p[k] ?? "").trim(); return t || null; };
+  const name = async (k: string) => {
+    const id = txt(k); const table = OPTION_ID_TABLES[k];
+    if (!id || !table) return null;
+    const { data } = await ctx.admin.from(table).select(k === "category_id" ? "name, display_name" : "name").eq("id", id).maybeSingle();
+    const r = data as { name?: string; display_name?: string | null } | null;
+    return r ? r.display_name || r.name || id : id;
+  };
+  const [category, parcel, sizeDesc, special] = await Promise.all(["category_id", "parcel_size_id", "size_description_id", "special_description_id"].map(name));
+  const all: [string, string, unknown][] = [
+    ["category_id", "product_category", category],
+    ["size_length_cm", "size_length_cm", num("size_length_cm")], ["size_height_cm", "size_height_cm", num("size_height_cm")],
+    ["size_thickness_cm", "size_thickness_cm", num("size_thickness_cm")], ["weight_g", "weight_g", num("weight_g")],
+    ["handle_drop_cm", "handle_drop_cm", num("handle_drop_cm")], ["strap_drop_cm", "strap_drop_cm", num("strap_drop_cm")],
+    ["strap_drop_max_cm", "strap_drop_max_cm", num("strap_drop_max_cm")], ["custom_size", "custom_size", txt("custom_size")],
+    ["warranty", "warranty", txt("warranty")], ["show_weight", "show_weight", typeof p.show_weight === "boolean" ? p.show_weight : null],
+    ["engrave_mode", "engrave_mode", txt("engrave_mode") ?? null],
+    ["parcel_size_id", "parcel_size", parcel], ["size_description_id", "size_description", sizeDesc], ["special_description_id", "special_description", special],
+  ];
+  return Object.fromEntries(all.filter(([col]) => !hidden.has(col)).map(([, label, v]) => [label, v]));
+}
+
 async function resolveParent(ctx: AiConnectCtx, a: { id?: unknown; code?: unknown }): Promise<string | null> {
   const id = typeof a.id === "string" ? a.id.trim() : "";
   if (UUID.test(id)) return id;
@@ -132,7 +159,8 @@ async function resolveParent(ctx: AiConnectCtx, a: { id?: unknown; code?: unknow
   return ((data ?? []) as { id: string }[])[0]?.id ?? null;
 }
 
-const GROUP_LABEL: Record<ImageGroup, string> = { parent: "product photo", desc: "description/spec image", sku: "child SKU photo" };
+const KIND_LABEL: Record<ImageKind, string> = { cover: "cover", gallery: "gallery (additional image)", desc: "description/spec image", sku: "child SKU photo" };
+const IMAGE_KINDS: ImageKind[] = ["cover", "gallery", "desc", "sku"];
 
 /** อ่านรูปจาก R2 → ย่อเป็น JPEG กว้างไม่เกิน width (ประหยัดขนาดที่ส่งให้ AI) · รูปไหนอ่าน/ย่อไม่ได้ก็ข้าม */
 async function imageForAi(key: string, width: number): Promise<{ data: string; mimeType: string } | null> {
@@ -214,14 +242,25 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     const mem = memoryFor(normalizeMemory((memRow as { value?: unknown } | null)?.value ?? null), wf.brandId);
     const current = Object.fromEntries(AI_TEXT_FIELDS.filter((f) => !hidden.has(f.key)).map((f) => [f.key, (wf.p[f.key] as string | null) ?? ""]));
     const showPrice = !skuAccess.hiddenCols.includes("list_price");
+    // ช่องสเปก: ค่าจริง หรือ null = "ว่างใน ERP" (อ่านได้ปกติ ไม่ใช่ดึงไม่ได้) · ช่องที่ตำแหน่งนี้ไม่มีสิทธิ์เห็นไม่ส่ง
+    const spec = await specFields(ctx, wf.p, hidden);
+    const emptyInErp = Object.entries(spec).filter(([, x]) => x === null).map(([k]) => k);
     return json({
       id, code: wf.p.code, erp_link: productLink(id), save_mode: ctx.mode,
       current_text: current,
       facts: {
-        brand: wf.brandName, collection: wf.collectionName ?? "none (do not invent a collection)", category: wf.categoryName,
+        brand: wf.brandName, collection: wf.collectionName ?? "none (do not invent a collection)",
+        category: wf.categoryName ?? "EMPTY in the ERP — central listing category not chosen yet (data read fine). Pick from get_field_options field=platform_category; save with save_product_fields.platform_category_id",
         tags: wf.tagNames, colors: wf.colors, sizes_or_variants: wf.variants,
+        child_skus: wf.skus.length
+          ? wf.skus.map((k) => ({ code: k.code, color_th: k.color_th ?? "EMPTY", color_en: k.color ?? "EMPTY", variant: k.variant ?? undefined }))
+          : "no child SKUs",
         price_range: showPrice && wf.priceText ? `${wf.priceText} (context only — never write the price in the text)` : undefined,
-        measured: wf.sizeText || "no measurements in the system — read numbers from spec photos only",
+        measured: wf.sizeText || "EMPTY in the ERP — no width/height/thickness/weight saved yet (data read fine). Read numbers from spec photos only (get_product_images — the gallery often has them) or ask the user",
+        spec_fields: spec,
+        empty_in_erp: emptyInErp.length
+          ? { fields: emptyInErp, note: "These fields are EMPTY in the ERP (not a read error). Fill from spec photos / ask the user, preview, then save with save_product_fields (get_field_options for pick lists)." }
+          : undefined,
         product_type_hints: wf.ruleHints || undefined,
       },
       brand_card: wf.brandCard || undefined,
@@ -247,21 +286,35 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
   if (name === "get_product_images") {
     const id = await resolveParent(ctx, args);
     if (!id) return err("Product not found. Use find_products first.");
-    const max = Math.min(Math.max(Number(args.max) || 6, 1), 8);
+    const max = Math.min(Math.max(Number(args.max) || 8, 1), 10);
+    const offset = Math.max(Math.floor(Number(args.offset) || 0), 0);
+    const want = Array.isArray(args.kinds) ? (args.kinds as unknown[]).map(String).filter((k): k is ImageKind => (IMAGE_KINDS as string[]).includes(k)) : [];
     const { data: p } = await ctx.admin.from("parent_skus_v2").select("code, cover_image_r2_key").eq("id", id).maybeSingle();
     if (!p) return err("Product not found.");
-    const list = await parentImageKeyGroups(ctx.admin, id, (p.cover_image_r2_key as string | null) ?? null, max);
-    if (!list.length) return { content: [{ type: "text", text: `${p.code ?? id}: no photos in the ERP. Write only from the text facts and say so to the user.` }] };
-    const imgs = await Promise.all(list.map((x) => imageForAi(x.key, 1024)));   // 1024px พอให้อ่านตัวเลขในรูปสเปคได้ (~40-70KB/รูป)
+    const all = await loadParentImages(ctx.admin, id, (p.cover_image_r2_key as string | null) ?? null);
+    const code = p.code ?? id;
+    if (!all.length) return { content: [{ type: "text", text: `${code}: no photos in the ERP. Write only from the text facts and say so to the user.` }] };
+    const count = (k: ImageKind) => all.filter((x) => x.kind === k).length;
+    const totals = `cover ${count("cover")} · gallery ${count("gallery")} · description/spec ${count("desc")} · child SKU ${count("sku")}`;
+    const pool = want.length ? all.filter((x) => want.includes(x.kind)) : all;
+    const page = pool.slice(offset, offset + max);
+    if (!page.length) return { content: [{ type: "text", text: `${code}: no more photos (offset ${offset} of ${pool.length}). All photos: ${totals}.` }] };
+    const imgs = await Promise.all(page.map((x) => imageForAi(x.key, 1024)));   // 1024px พอให้อ่านตัวเลขในรูปสเปคได้ (~40-70KB/รูป)
     const content: ToolContent[] = [];
     const lines: string[] = [];
+    const nth: Partial<Record<ImageKind, number>> = {};
+    for (const x of pool.slice(0, offset)) nth[x.kind] = (nth[x.kind] ?? 0) + 1;   // นับต่อจากหน้าก่อน (gallery 3/7 …)
     imgs.forEach((img, i) => {
-      if (!img) return;
+      const x = page[i];
+      nth[x.kind] = (nth[x.kind] ?? 0) + 1;
+      if (!img) { lines.push(`(skipped: ${KIND_LABEL[x.kind]} ${nth[x.kind]}/${count(x.kind)} could not be read)`); return; }
       content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-      lines.push(`${content.length}. ${GROUP_LABEL[list[i].group]}`);
+      lines.push(`${content.length}. ${KIND_LABEL[x.kind]}${x.kind === "cover" ? "" : ` ${nth[x.kind]}/${count(x.kind)}`}${x.sku ? ` — ${x.sku}` : ""}`);
     });
     if (!content.length) return err("Could not read the photos right now. Try again.");
-    return { content: [{ type: "text", text: `${p.code ?? id}: ${content.length} photo(s) in order:\n${lines.join("\n")}` }, ...content] };
+    const end = offset + page.length;
+    const more = end < pool.length ? `\nMore photos: call again with offset=${end}${want.length ? " and the same kinds" : ""} (${pool.length - end} left).` : "\nThat is all the photos.";
+    return { content: [{ type: "text", text: `${code}: showing ${offset + 1}-${end} of ${pool.length} photo(s)${want.length ? ` (kinds: ${want.join(", ")})` : ""}. All photos: ${totals}.\n${lines.join("\n")}${more}` }, ...content] };
   }
 
   if (name === "save_product_text") {

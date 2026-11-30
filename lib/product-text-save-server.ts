@@ -14,12 +14,20 @@ import { auditDiff, auditRecordLabel, writeAudit } from "@/lib/audit";
 import { getFieldAccessForRole, stripReadonly } from "@/lib/field-permissions";
 import { captureFieldVersions, type FieldChange, type VersionSource } from "@/lib/record-versions";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
-import { AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
+import { AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const TABLE = "parent_skus_v2";
 const SKU_TABLE = "skus_v2";
 const NUMBER_KEYS = new Set<string>(AI_PARENT_EXTRA_FIELDS.filter((f) => f.kind === "number").map((f) => f.key));
+const BOOL_KEYS = new Set<string>(AI_PARENT_EXTRA_FIELDS.filter((f) => f.kind === "bool").map((f) => f.key));
+/** ค่าในร่าง (ข้อความ) → ค่าที่เก็บจริงในคอลัมน์ */
+function toColumnValue(k: string, v: string): unknown {
+  if (NUMBER_KEYS.has(k)) return Number(v);
+  if (BOOL_KEYS.has(k)) return v === "true";
+  if (k === "engrave_mode") return v === "none" ? null : v;
+  return v;
+}
 
 type Actor = { id: string; name: string; role: string };
 type Src = Extract<VersionSource, "ai_connect" | "ai_draft">;
@@ -40,10 +48,15 @@ export async function warrantyOptions(admin: Admin): Promise<string[]> {
 
 /** หมวดหมู่/รับประกัน ต้องเป็นค่าในรายการของระบบ — คืนข้อความผิดพลาด หรือ null = ผ่าน (ใช้ทั้งบันทึกตรงและตอนสร้างร่าง) */
 export async function checkOptionValues(admin: Admin, patch: Record<string, string>): Promise<string | null> {
-  if ("category_id" in patch) {
-    const { data: cat } = await admin.from("product_categories").select("id").eq("id", String(patch.category_id)).maybeSingle();
-    if (!cat) return "หมวดหมู่นี้ไม่มีในระบบ — เลือกจากรายการ (get_field_options)";
+  // ช่องที่เก็บเป็นรหัสรายการ (หมวด · Parcel Size · Size/Special Description) ต้องมีอยู่จริง
+  for (const [k, table] of Object.entries(OPTION_ID_TABLES)) {
+    if (!(k in patch)) continue;
+    const id = String(patch[k]);
+    const { data } = /^[0-9a-f-]{36}$/i.test(id) ? await admin.from(table).select("id").eq("id", id).maybeSingle() : { data: null };
+    if (!data) return `ค่า ${k} ไม่มีในระบบ — เลือกจากรายการ (get_field_options)`;
   }
+  if ("engrave_mode" in patch && !ENGRAVE_OPTIONS.some((o) => o.value === patch.engrave_mode))
+    return "สินค้าสลักชื่อต้องเป็น none / optional / required";
   if ("warranty" in patch && !(await warrantyOptions(admin)).includes(String(patch.warranty)))
     return "ค่ารับประกันต้องเป็นตัวเลือกในระบบเท่านั้น (get_field_options)";
   return null;
@@ -62,7 +75,7 @@ export async function saveProductFields(
   const parentIn: Record<string, unknown> = {};
   const skuIn = new Map<string, Record<string, unknown>>();
   for (const [k, v] of Object.entries(args.patch)) {
-    if (isParentKey(k)) parentIn[k] = NUMBER_KEYS.has(k) ? Number(v) : v;
+    if (isParentKey(k)) parentIn[k] = toColumnValue(k, v);
     else { const s = parseSkuKey(k); if (s) skuIn.set(s.skuId, { ...(skuIn.get(s.skuId) ?? {}), [s.col]: v }); }
   }
   if (!Object.keys(parentIn).length && !skuIn.size) return { ok: false, status: 400, error: "ไม่มีช่องที่บันทึกได้" };
@@ -106,17 +119,18 @@ export async function saveProductFields(
   if (Object.keys(changed).length) {
     const { error } = await admin.from(TABLE).update(changed).eq("id", args.parentId);
     if (error) return { ok: false, status: 400, error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" };
-    // ป้ายอ่านง่ายของหมวด (เก็บรหัสไว้ย้อน · โชว์ชื่อในประวัติ)
-    let catLabels: Record<string, string> = {};
-    if ("category_id" in changed) {
-      const ids = [before.category_id, changed.category_id].filter(Boolean).map(String);
-      const { data: cats } = await admin.from("product_categories").select("id, name, display_name").in("id", ids);
-      catLabels = Object.fromEntries(((cats ?? []) as { id: string; name: string; display_name: string | null }[]).map((c) => [c.id, c.display_name || c.name]));
+    // ป้ายอ่านง่ายของช่องรายการ (เก็บรหัสไว้ย้อน · โชว์ชื่อในประวัติ) — หมวด · Parcel Size · Size/Special Description
+    const catLabels: Record<string, string> = {};
+    for (const [k, table] of Object.entries(OPTION_ID_TABLES)) {
+      if (!(k in changed)) continue;
+      const ids = [before[k], changed[k]].filter(Boolean).map(String);
+      const { data: rows } = await admin.from(table).select(k === "category_id" ? "id, name, display_name" : "id, name").in("id", ids);
+      for (const r of (rows ?? []) as unknown as { id: string; name: string; display_name?: string | null }[]) catLabels[r.id] = r.display_name || r.name;
     }
     const norm = (v: unknown) => (v == null || String(v).trim() === "" ? null : String(v));
     const changes: FieldChange[] = Object.keys(changed).map((k) => ({
       kind: "field", field_key: k, old_value: norm(before[k]), new_value: norm(changed[k]),
-      ...(k === "category_id" ? { old_label: catLabels[String(before[k])] ?? null, new_label: catLabels[String(changed[k])] ?? null } : {}),
+      ...(k in OPTION_ID_TABLES ? { old_label: catLabels[String(before[k])] ?? null, new_label: catLabels[String(changed[k])] ?? null } : {}),
     }));
     await captureFieldVersions(admin, { table: TABLE, id: args.parentId, changes, source: args.source, actorId: args.actor.id, actorName: args.actor.name, meta });
     saved.push(...Object.keys(changed));

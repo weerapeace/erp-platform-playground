@@ -14,7 +14,7 @@ import { loadReadinessParents, loadReadinessRules, saveTaskReadiness } from "@/l
 import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-readiness";
 import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/product-text-save-server";
 import { createDraft } from "@/lib/ai-drafts-server";
-import { AI_PARENT_EXTRA_FIELDS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
+import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -65,10 +65,10 @@ export const TASK_TOOLS = [
   {
     name: "get_field_options",
     title: "Dropdown options",
-    description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); field='warranty' → warranty choices. Save only values from these lists.",
+    description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); 'warranty' → warranty choices; 'parcel_size' → parcel sizes (id + name + box size); 'size_description' / 'special_description' → id + name + text; 'engrave_mode' → none / optional / required; 'platform_category' → central listing categories (หมวดกลางสำหรับลงขาย · used for listings + photo checklist — different from 'category'). Save only values from these lists.",
     inputSchema: {
       type: "object",
-      properties: { field: { type: "string", enum: ["category", "warranty"] }, query: { type: "string" } },
+      properties: { field: { type: "string", enum: ["category", "platform_category", "warranty", "parcel_size", "size_description", "special_description", "engrave_mode"] }, query: { type: "string" } },
       required: ["field"],
       additionalProperties: false,
     },
@@ -77,7 +77,7 @@ export const TASK_TOOLS = [
   {
     name: "save_product_fields",
     title: "Save product fields (category, warranty, size, weight, SKU colours)",
-    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g (numbers > 0, never guessed). skus: [{sku: code, color_th?, color?}] — color = English colour name. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
+    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g, handle_drop_cm, strap_drop_cm, strap_drop_max_cm (numbers > 0, read from spec photos or asked — never guessed), custom_size (free text), show_weight (true/false), engrave_mode (none/optional/required), parcel_size_id, size_description_id, special_description_id , platform_category_id (central listing category) (ids from get_field_options). skus: [{sku: code, color_th?, color?}] — color = English colour name. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
     inputSchema: {
       type: "object",
       properties: {
@@ -88,6 +88,14 @@ export const TASK_TOOLS = [
           properties: {
             category_id: { type: "string" }, category_name: { type: "string" }, warranty: { type: "string" },
             size_length_cm: { type: "number" }, size_height_cm: { type: "number" }, size_thickness_cm: { type: "number" }, weight_g: { type: "number" },
+            handle_drop_cm: { type: "number", description: "Handle drop / handle height (cm)" },
+            strap_drop_cm: { type: "number", description: "Shoulder strap length (cm)" },
+            strap_drop_max_cm: { type: "number", description: "Adjustable strap max length (cm)" },
+            custom_size: { type: "string", description: "Free-text size note shown on listings" },
+            show_weight: { type: "boolean", description: "Show the weight on listings" },
+            engrave_mode: { type: "string", enum: ["none", "optional", "required"], description: "Name engraving" },
+            platform_category_id: { type: "string", description: "Central listing category id (get_field_options field=platform_category)" },
+            parcel_size_id: { type: "string" }, size_description_id: { type: "string" }, special_description_id: { type: "string" },
           },
           additionalProperties: false,
         },
@@ -297,7 +305,24 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       const list = await loadCategories(ctx, typeof args.query === "string" ? args.query : "");
       return json({ field: "category", note: "Names are mostly Thai (e.g. เข็มขัด = belt, กระเป๋า = bag). Sorted by how many products use each.", options: list.slice(0, 120).map(catOut) });
     }
-    return err("field must be 'category' or 'warranty'.");
+    if (args.field === "engrave_mode") return json({ field: "engrave_mode", options: ENGRAVE_OPTIONS.map((o) => ({ value: o.value, label: readsThai(ctx.lang) ? o.th : o.en })) });
+    const LOOKUP: Record<string, { table: string; cols: string; out: (r: Record<string, unknown>) => Record<string, unknown> }> = {
+      platform_category: { table: "platform_central_categories", cols: "id, name", out: (r) => ({ id: r.id, name: r.name }) },
+      parcel_size: { table: "parcel_sizes", cols: "id, name, size_text, width_cm, length_cm, height_cm",
+        out: (r) => ({ id: r.id, name: r.name, box_cm: r.size_text || [r.width_cm, r.length_cm, r.height_cm].filter((x) => x != null).join(" x ") || undefined }) },
+      size_description: { table: "size_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
+      special_description: { table: "special_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
+    };
+    const lk = LOOKUP[String(args.field)];
+    if (lk) {
+      let q = ctx.admin.from(lk.table).select(lk.cols).not("is_active", "is", false).order("name").limit(200);
+      const qs = typeof args.query === "string" ? args.query.trim().replace(/[%_,()]/g, "") : "";
+      if (qs) q = q.ilike("name", `%${qs}%`);
+      const { data, error } = await q;
+      if (error) return err("Could not load the options, try again.");
+      return json({ field: args.field, options: ((data ?? []) as unknown as Record<string, unknown>[]).map(lk.out) });
+    }
+    return err("field must be one of: category, platform_category, warranty, parcel_size, size_description, special_description, engrave_mode.");
   }
 
   // save_product_fields

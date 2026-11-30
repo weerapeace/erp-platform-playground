@@ -13,7 +13,7 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
-import { AI_CONNECT_LANGS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, parseSkuKey, type AiConnectLang, type DraftStatus } from "@/lib/ai-connect";
+import { AI_CONNECT_LANGS, AI_PARENT_EXTRA_FIELDS, OPTION_ID_TABLES, extraValueLabel, AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, parseSkuKey, type AiConnectLang, type DraftStatus } from "@/lib/ai-connect";
 
 type Draft = {
   id: string; entity_id: string; fields: Record<string, string>; base: Record<string, string | null>; meanings: Record<string, string>;
@@ -33,7 +33,7 @@ const ago = (iso: string, en: boolean) => {
 const ORDER = [...AI_TEXT_FIELDS.map((f) => f.key as string), ...AI_PARENT_EXTRA_FIELDS.map((f) => f.key as string)];
 const orderOf = (k: string) => { const i = ORDER.indexOf(k); return i >= 0 ? i : ORDER.length; };
 /** ช่องที่แก้ก่อนใช้ในกล่องนี้ไม่ได้ (ต้องเลือกจากรายการ) — ไม่ชอบก็เอาติ๊กออก แล้วไปเลือกในฟอร์มสินค้า */
-const PICK_ONLY = new Set(["category_id", "warranty"]);
+const PICK_ONLY = new Set(AI_PARENT_EXTRA_FIELDS.filter((f) => f.kind === "option" || f.kind === "bool").map((f) => f.key as string));
 
 export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
   entityId: string;
@@ -136,7 +136,7 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
       {open.map((d) => {
         const skuCode = (k: string) => { const s = parseSkuKey(k); return s ? labels.skus[s.skuId] ?? "SKU" : ""; };
         const keys = Object.keys(d.fields).sort((a, b) => orderOf(a) - orderOf(b) || skuCode(a).localeCompare(skuCode(b)) || a.localeCompare(b));
-        const show = (k: string, v: string | null | undefined) => (k === "category_id" && v ? labels.categories[v] ?? v : v ?? "");
+        const show = (k: string, v: string | null | undefined) => (k in OPTION_ID_TABLES && v ? labels.categories[v] ?? v : extraValueLabel(k, v, en ? "en" : "th"));
         const label = (k: string) => `${aiFieldLabel(k, en ? "en" : "th")}${skuCode(k) ? ` · ${skuCode(k)}` : ""}`;
         const sel = picked[d.id] ?? new Set<string>();
         const isEditing = editing === d.id;
