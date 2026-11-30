@@ -25,9 +25,15 @@ import {
 } from "@/lib/online-stock";
 import { OnlineStockDrawer } from "./sku-drawer";
 import { FlagBadges } from "./flag-badges";
+import { OnlineStockMatchView } from "./match-view";
 import { RefreshShops } from "./refresh-shops";
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
+type OnlineStockTab = "stock" | "match";
+const TABS: { key: OnlineStockTab; label: string }[] = [
+  { key: "stock", label: "สต็อก" },
+  { key: "match", label: "จับคู่รหัสร้าน" },
+];
 
 type ApiResult = {
   rows: OnlineStockRow[]; unmatched: Partial<Record<StockShop, number>>; variants: Partial<Record<StockShop, number>>;
@@ -65,6 +71,13 @@ export function OnlineStockView() {
   const [open, setOpen] = useState<TableRow | null>(null);
   const [prItems, setPrItems] = useState<PrCreateItem[] | null>(null);
   const [resetKey, setResetKey] = useState(0);
+  // แท็บ: สต็อก / จับคู่รหัสร้าน — จำใน URL (?tab=match) ให้ลิงก์ตรงเข้าแท็บได้
+  const [tab, setTabState] = useState<OnlineStockTab>("stock");
+  useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (TABS.some((x) => x.key === t)) setTabState(t as OnlineStockTab); }, []);
+  const setTab = (t: OnlineStockTab) => {
+    setTabState(t);
+    try { const u = new URL(window.location.href); if (t === "stock") u.searchParams.delete("tab"); else u.searchParams.set("tab", t); window.history.replaceState(null, "", u.toString()); } catch { /* ไม่เป็นไร */ }
+  };
 
   const load = useCallback(async (fresh = false) => {
     setLoading(true); setError(null);
@@ -175,6 +188,16 @@ export function OnlineStockView() {
         </div>
       </div>
 
+      <div className="flex gap-1 border-b border-slate-200">
+        {TABS.map((t) => (
+          <button key={t.key} type="button" onClick={() => setTab(t.key)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t.key ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+            {t.label}{t.key === "match" && data && unmatchedTotal > 0 ? <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{n0(unmatchedTotal)}</span> : null}
+          </button>
+        ))}
+      </div>
+
+      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : (<>
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-7">
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
@@ -194,7 +217,7 @@ export function OnlineStockView() {
             <div>
               <Icon value="i:alert-triangle" className="mr-1" />
               ตัวเลือกบนร้าน {n0(unmatchedTotal)} ตัว หา SKU ในระบบด้วยรหัสไม่เจอ (ไม่อยู่ในตาราง) — {ONLINE_STOCK_SHOPS.filter((s) => data.unmatched[s]).map((s) => `${STOCK_SHOP_LABEL[s]} ${n0(data.unmatched[s]!)}`).join(" · ")}
-              {" · "}<Link href="/master/platform-catalog" className="underline">ไปหน้าจับคู่สินค้า</Link>
+              {" · "}<button type="button" onClick={() => setTab("match")} className="underline">ไปจับคู่รหัสร้าน</button>
             </div>
           )}
           {stale.length > 0 && <div><Icon value="i:clock" className="mr-1" />ยอดจาก {stale.map((s) => STOCK_SHOP_LABEL[s]).join(", ")} เก่าเกิน 2 วัน — กด &quot;ดึงยอดจากร้าน&quot; เพื่ออัปเดต</div>}
@@ -224,6 +247,7 @@ export function OnlineStockView() {
         enableCards
         cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["sold", "pending", ...ONLINE_STOCK_SHOPS], lines: ["flags_text"] }}
       />
+      </>)}
 
       {open && (
         <OnlineStockDrawer row={open} windowDays={data?.window_days ?? 30} canEdit={canEdit} onClose={() => setOpen(null)} onLowAt={applyLowAt}

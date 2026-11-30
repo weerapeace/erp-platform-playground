@@ -18,6 +18,7 @@ import {
   ONLINE_STOCK_SHOPS, SALES_WINDOW_DAYS, PENDING_MAX_DAYS, LOW_RULES_KEY, normalizeLowRules, lowAtFor, isStockShop, sortEvents, STOCK_SHOP_LABEL,
   type StockShop, type OnlineStockRow, type LowRules, type StockEvent,
 } from "@/lib/online-stock";
+import { resolveSku, mapKey, type StoredMapping } from "@/lib/online-stock-match";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -64,6 +65,14 @@ async function loadShopListings(admin: Admin, shop: StockShop, platformId: strin
     .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: ListingSlim[] | null; error: unknown }>, { page: 500 });
 }
 
+/** คู่ "รหัสบนร้าน → SKU" ที่ยืนยันแล้ว (ตารางกลาง marketplace_sku_mappings · เฉพาะแถวของร้าน×แบรนด์ = มี channel_id) */
+export async function loadStockMappings(admin: Admin): Promise<Map<string, StoredMapping>> {
+  const rows = await fetchAllPages<StoredMapping>((from, to) => admin.from("marketplace_sku_mappings")
+    .select("platform, marketplace_sku, sku_id, is_active, match_method, updated_at").in("platform", [...ONLINE_STOCK_SHOPS]).not("channel_id", "is", null)
+    .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: StoredMapping[] | null; error: unknown }>);
+  return new Map(rows.map((m) => [mapKey(m.platform, m.marketplace_sku), m]));
+}
+
 export async function loadLowRules(admin: Admin): Promise<LowRules> {
   const { data } = await admin.from("ui_config").select("value").eq("key", LOW_RULES_KEY).maybeSingle();
   return normalizeLowRules((data as { value?: unknown } | null)?.value);
@@ -107,7 +116,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const pendingSince = new Date(now - PENDING_MAX_DAYS * 86400_000).toISOString();
   const pids = await platformIds(admin);
 
-  const [listingSets, rules, wh, recentOrders, pendingOrders, freshRows] = await Promise.all([
+  const [listingSets, rules, wh, recentOrders, pendingOrders, freshRows, maps] = await Promise.all([
     Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => [s, pids.get(s) ? await loadShopListings(admin, s, pids.get(s)!) : []] as const)),
     loadLowRules(admin),
     admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle(),
@@ -120,11 +129,12 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
       const { data } = await admin.from("platform_catalog_listings").select("last_imported_at").eq("platform_id", pid).not("last_imported_at", "is", null).order("last_imported_at", { ascending: false }).limit(1).maybeSingle();
       return [s, (data as { last_imported_at?: string } | null)?.last_imported_at ?? null] as const;
     })),
+    loadStockMappings(admin),
   ]);
 
   // ── ยอดบนร้านต่อรหัส ──
-  const perCode = new Map<string, Partial<Record<StockShop, { stock: number | null; listings: number }>>>();
-  const brandOfCode = new Map<string, string>();
+  // คีย์ = ร้าน|รหัส (รหัสเดียวกันต่างร้านจับคู่คนละแบบได้) · รหัสเดียวลงหลายรายการ = ค่ามากสุด
+  const perCode = new Map<string, { shop: StockShop; code: string; stock: number | null; listings: number; brand: string | null }>();
   const variants: Partial<Record<StockShop, number>> = {};
   for (const [shop, listings] of listingSets) {
     let n = 0;
@@ -134,11 +144,10 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
       for (const v of shopVariantsOf(shop, rawFromSlim(shop, l))) {
         n++;
         const code = v.sku?.trim(); if (!code) continue;
-        const m = perCode.get(code) ?? perCode.set(code, {}).get(code)!;
-        const cell = m[shop] ?? (m[shop] = { stock: null, listings: 0 });
+        const k = mapKey(shop, code);
+        const cell = perCode.get(k) ?? perCode.set(k, { shop, code, stock: null, listings: 0, brand: l.brand_id }).get(k)!;
         if (!seen.has(code)) { cell.listings++; seen.add(code); }
         if (v.stock != null) cell.stock = cell.stock == null ? v.stock : Math.max(cell.stock, v.stock);
-        if (l.brand_id && !brandOfCode.has(code)) brandOfCode.set(code, l.brand_id);
       }
     }
     variants[shop] = n;
@@ -150,9 +159,9 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const recentIds = new Set(recentOrders.map((o) => o.id));
   const items = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part)).data ?? []) as ItemLite[]);
 
-  const skuCodeMap = await skusByCode(admin, [...perCode.keys(), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
+  const skuCodeMap = await skusByCode(admin, [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
   const byId = new Map<string, SkuInfo>([...skuCodeMap.values()].map((s) => [s.id, s]));
-  const extraIds = items.map((i) => i.matched_sku_id).filter((x): x is string => !!x && !byId.has(x));
+  const extraIds = [...items.map((i) => i.matched_sku_id), ...[...maps.values()].map((m) => m.sku_id)].filter((x): x is string => !!x && !byId.has(x));
   for (const [id, s] of await skusById(admin, extraIds)) byId.set(id, s);
 
   const sold = new Map<string, number>(); const pending = new Map<string, number>(); const pendingOrd = new Map<string, Set<string>>();
@@ -183,16 +192,20 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     const cur = rowsById.get(s.id); if (cur) return cur;
     const lo = lowAtFor(rules, s.parent_sku_id);
     const r: OnlineStockRow = {
-      sku_id: s.id, code: s.code, name: s.name_th && s.name_th !== s.code ? s.name_th : null, color: s.color_th, parent_id: s.parent_sku_id, parent_code: null, brand_id: brandOfCode.get(s.code) ?? null,
+      sku_id: s.id, code: s.code, name: s.name_th && s.name_th !== s.code ? s.name_th : null, color: s.color_th, parent_id: s.parent_sku_id, parent_code: null, brand_id: null,
       image_key: s.cover_image_r2_key, shops: {}, sold: 0, pending: 0, pending_orders: 0, erp: erp.has(s.id) ? erp.get(s.id)! : null, low_at: lo.lowAt, low_at_custom: lo.custom,
     };
     rowsById.set(s.id, r); return r;
   };
-  for (const [code, cells] of perCode) {
-    const s = skuCodeMap.get(code);
-    if (!s) { for (const sh of Object.keys(cells) as StockShop[]) unmatched[sh] = (unmatched[sh] ?? 0) + 1; continue; }
+  for (const c of perCode.values()) {
+    const res = resolveSku(c.shop, c.code, maps, skuCodeMap);
+    const s = res.skuId ? byId.get(res.skuId) : undefined;
+    if (!s) { if (res.via !== "ignored") unmatched[c.shop] = (unmatched[c.shop] ?? 0) + 1; continue; }
     const r = ensure(s);
-    for (const [sh, c] of Object.entries(cells) as [StockShop, { stock: number | null; listings: number }][]) r.shops[sh] = c;
+    if (!r.brand_id && c.brand) r.brand_id = c.brand;
+    // หลายรหัสบนร้านชี้ SKU เดียว (เช่น ไซซ์ต่างกันของสีเดียว) = รวมยอด
+    const cur = r.shops[c.shop];
+    r.shops[c.shop] = cur ? { stock: cur.stock == null ? c.stock : c.stock == null ? cur.stock : cur.stock + c.stock, listings: Math.max(cur.listings, c.listings) } : { stock: c.stock, listings: c.listings };
   }
   for (const id of new Set([...sold.keys(), ...pending.keys()])) {
     const s = byId.get(id); if (!s) continue;
