@@ -40,7 +40,7 @@ function framing(s: StudioSetup): { target: [number, number, number]; aim: [numb
 const posAround = (aim: number[], a: number, h: number, d: number): [number, number, number] =>
   [aim[0] + d * Math.sin(rad(a)) * Math.cos(rad(h)), aim[1] + d * Math.sin(rad(h)), aim[2] + d * Math.cos(rad(a)) * Math.cos(rad(h))];
 
-type Stage = { update: (s: StudioSetup, r: StudioResult, blur?: number) => void; resize: () => void; dispose: () => void };
+type Stage = { update: (s: StudioSetup, r: StudioResult, blur?: number) => void; resize: () => void; dispose: () => void; capture: () => HTMLCanvasElement };
 /** เลเยอร์ของตัวแบบ — แยกวาดเพื่อทำฉากหลังเบลอ (ระยะชัดตื้น) โดยตัวแบบยังคม */
 const SUBJ_L = 4;
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -630,8 +630,17 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     renderer.forceContextLoss?.();
   }
 
+  /** วาดเดี๋ยวนี้แล้วคัดลอกภาพ (เครื่องมือจำภาพ/เตือนแสง/วัดแสง) — ต้องอ่านทันทีหลังวาด ไม่งั้นภาพ WebGL ถูกล้าง */
+  function capture(): HTMLCanvasElement {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    draw();
+    const src = over.style.display === "block" ? over : canvas;
+    const c = document.createElement("canvas"); c.width = src.width; c.height = src.height;
+    c.getContext("2d")!.drawImage(src, 0, 0);
+    return c;
+  }
   resize();
-  return { update, resize, dispose };
+  return { update, resize, dispose, capture };
 }
 
 /** มีการ์ดจอ 3D ไหม (ไม่ได้ = ใช้จอ 2D) */
@@ -642,7 +651,7 @@ export function webglAvailable(): boolean {
   } catch { return false; }
 }
 
-export function Studio3D({ s, r, blur = 0, onReady, onFail }: { s: StudioSetup; r: StudioResult; blur?: number; onReady?: () => void; onFail: () => void }) {
+export function Studio3D({ s, r, blur = 0, onReady, onFail, captureRef }: { s: StudioSetup; r: StudioResult; blur?: number; onReady?: () => void; onFail: () => void; captureRef?: { current: (() => HTMLCanvasElement | null) | null } }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<Stage | null>(null);
@@ -667,6 +676,11 @@ export function Studio3D({ s, r, blur = 0, onReady, onFail }: { s: StudioSetup; 
   }, []);
 
   useEffect(() => { stageRef.current?.update(s, r, blur); }, [s, r, blur]);
+  useEffect(() => {
+    if (!captureRef) return;
+    captureRef.current = () => { const st = stageRef.current; if (!st) return null; st.update(latest.current.s, latest.current.r, latest.current.blur); return st.capture(); };
+    return () => { captureRef.current = null; };
+  }, [captureRef]);
 
   return (
     <div ref={boxRef} className="relative w-full overflow-hidden rounded-lg bg-slate-900">

@@ -15,6 +15,8 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { tr } from "@/lib/lang";
 import { useToast } from "@/components/toast";
 import { buildStudioPrintBody } from "./studio-print";
+import { StudioSetupsMenu } from "./studio-setups";
+import { soloResult, svgToCanvas, useCameraTools } from "./studio-tools";
 import { Studio3D, webglAvailable } from "./studio-3d";
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
@@ -608,13 +610,23 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
   const pick = (m: "3d" | "2d") => { setMode(m); try { localStorage.setItem(CAM_KEY, m); } catch { /* ไม่เป็นไร */ } };
   const show3d = mode === "3d" && !failed;
   const dof = cam.blur * 0.4;   // วงพร่ามัว → ความฟุ้งของภาพ
+  // เครื่องมือใต้จอ: จำภาพ/เทียบ · เตือนแสง · ไฟเดี่ยว · วัดแสง (อ่านพิกเซลจากภาพที่วาดจริง)
+  const cap3d = useRef<(() => HTMLCanvasElement | null) | null>(null);
+  const capture = async () => {
+    if (show3d && ready3d && cap3d.current) return cap3d.current();
+    const svg = wrapRef.current?.querySelector<SVGSVGElement>('svg[viewBox="0 0 400 300"]');
+    return svg ? svgToCanvas(svg) : null;
+  };
+  const tools = useCameraTools({ s, r, cam, capture, watch: [s, r, cam.blur, mode, ready3d] });
+  const rv = tools.soloId ? soloResult(r, tools.soloId) : r;
   return (
+    <div>
     <div ref={wrapRef} className={`relative ${turnDrag.current ? "cursor-grabbing" : ""}`} onPointerDown={pDown} onPointerMove={pMove} onPointerUp={pUp} onPointerCancel={pUp}
       onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => e.preventDefault()}>
-      {(!show3d || !ready3d) && <CameraView s={s} r={r} dof={dof} />}
+      {(!show3d || !ready3d) && <CameraView s={s} r={rv} dof={dof} />}
       {show3d && (
         <div className={ready3d ? "" : "pointer-events-none absolute inset-0 opacity-0"}>
-          <Studio3D s={s} r={r} blur={dof} onReady={() => setReady3d(true)} onFail={() => { setFailed(true); setReady3d(false); }} />
+          <Studio3D s={s} r={rv} blur={dof} captureRef={cap3d} onReady={() => setReady3d(true)} onFail={() => { setFailed(true); setReady3d(false); }} />
         </div>
       )}
       {show3d && !ready3d && <span className="absolute bottom-2 left-2 rounded bg-black/55 px-2 py-0.5 text-[11px] text-white">{tr("กำลังโหลดภาพ 3D…", "Loading 3D view…")}</span>}
@@ -624,6 +636,7 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
           <rect width="100%" height="100%" filter="url(#sl-grain)" />
         </svg>
       )}
+      {tools.overlay}
       <div className="absolute right-2 top-9 z-10">{video}</div>
       <div className="absolute right-2 top-2 flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label={tr("แบบจอกล้อง", "Camera view type")}>
         {(["3d", "2d"] as const).map((m) => (
@@ -634,6 +647,8 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
           </button>
         ))}
       </div>
+    </div>
+    {tools.bar}
     </div>
   );
 }
@@ -656,6 +671,12 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const toggleBeams = () => setBeams((b) => { try { localStorage.setItem(BEAMS_KEY, b ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !b; });
   const [copied, setCopied] = useState(false);
   const toast = useToast();
+  // ชุดไฟจากลิงก์ ?setup=<id> (หน้าเต็มเท่านั้น)
+  const linkSetup = useMemo(() => { if (variant !== "page") return null; try { return new URLSearchParams(location.search).get("setup"); } catch { return null; } }, [variant]);
+  const loadSetup = (n: StudioSetup, label: string) => {
+    change(() => n); setRecipe(null); setSelId(n.items[0]?.id ?? null);
+    toast.undo(tr(`เปิดชุดไฟ "${label}" แล้ว`, `Opened setup "${label}"`), () => undo(), { label: tr("ย้อนกลับ", "Undo") });
+  };
   // กล้องคู่ผัง (เจ้าของเลือก 2026-11-30): สัดส่วนความกว้างจอกล้อง ลากเส้นแบ่งปรับได้
   const [split, setSplit] = useState(() => { try { const v = Number(localStorage.getItem(SPLIT_KEY)); return v >= 0.35 && v <= 0.72 ? v : 0.56; } catch { return 0.56; } });
   const rowRef = useRef<HTMLDivElement>(null);
@@ -1034,7 +1055,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   //   มือถือ: จอกล้องติดบนจอ → ผัง → คำอธิบาย → เครื่องมือ
   return (
     <div ref={rootRef} className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">{toolbar}{recipeSelect}<div className="ml-auto flex items-center gap-1.5">{printBtn}
+      <div className="flex flex-wrap items-center gap-2">{toolbar}<StudioSetupsMenu s={s} onLoad={loadSetup} openId={linkSetup} />{recipeSelect}<div className="ml-auto flex items-center gap-1.5">{printBtn}
         <button type="button" onClick={togglePanel} aria-expanded={panelOpen} className="hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 lg:inline-flex">
           <Icon name="layout-sidebar-right" /> {panelOpen ? tr("พับเครื่องมือ", "Hide tools") : tr("เครื่องมือ", "Tools")}
         </button></div>
