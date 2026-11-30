@@ -13,7 +13,7 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { UserPicker } from "@/components/pickers";
-import { AI_CONNECT_CLIENTS, AI_CONNECT_MODES, FALLBACK_MODE, type AiConnectLang, type AiConnectMode, type AiConnectSettings } from "@/lib/ai-connect";
+import { AI_CONNECT_CLIENTS, AI_CONNECT_LANGS, AI_CONNECT_MODES, FALLBACK_MODE, type AiConnectLang, type AiConnectMode, type AiConnectSettings } from "@/lib/ai-connect";
 
 type Person = { id: string; display_name: string | null; username: string | null; role: string | null };
 type Tok = { id: string; user_id: string; name: string; client: string; scope: string; token_hint: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null; refresh_expires_at?: string | null };
@@ -128,7 +128,7 @@ export function AiConnectAdminPanel() {
           </div>
         </div>
         {Object.keys(draft.users).length === 0 ? (
-          <p className="text-[11px] text-slate-500">ยังไม่มี — ทุกคนใช้ตามตำแหน่ง · พนักงานต่างชาติให้เพิ่มที่นี่แล้วตั้งภาษาเป็น English (หรือให้เขาตั้งเองด้านบน)</p>
+          <p className="text-[11px] text-slate-500">ยังไม่มี — ทุกคนใช้ตามตำแหน่ง · พนักงานต่างชาติให้เพิ่มที่นี่แล้วตั้งภาษาเป็น English หรือ พม่า (หรือให้เขาตั้งเองด้านบน)</p>
         ) : (
           <ul className="rounded-lg border border-slate-200 bg-white">
             {Object.entries(draft.users).map(([id, u]) => (
@@ -137,8 +137,7 @@ export function AiConnectAdminPanel() {
                 <ModeSeg value={u.mode ?? draft.roles[roleOf(id)] ?? FALLBACK_MODE} onChange={(m) => setUser(id, { mode: m })} />
                 <select value={u.lang ?? "th"} onChange={(e) => setUser(id, { lang: e.target.value === "th" ? null : (e.target.value as AiConnectLang) })}
                   className="h-7 rounded-md border border-slate-300 px-1.5 text-[11px]">
-                  <option value="th">คุยไทย</option>
-                  <option value="en">English</option>
+                  {AI_CONNECT_LANGS.map((l) => <option key={l.key} value={l.key}>{l.key === "th" ? "คุยไทย" : l.label}</option>)}
                 </select>
                 <button type="button" onClick={() => setUser(id, { mode: null, lang: null })} className="text-[11px] text-rose-600 hover:underline">เอาออก</button>
               </li>

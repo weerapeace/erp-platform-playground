@@ -15,7 +15,7 @@ import { DESC_AI_MEMORY_KEY, memoryFor, normalizeMemory } from "@/lib/desc-ai-me
 import { saveProductText } from "@/lib/product-text-save-server";
 import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
-import { AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch } from "@/lib/ai-connect";
+import { AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PARENT_PAGE = "/master/parent-skus";
@@ -79,13 +79,13 @@ export const ERP_TOOLS = [
   {
     name: "save_product_text",
     title: "Save product text (direct or draft)",
-    description: "Save the text after the user has seen the preview and agreed. The ERP decides the mode: 'direct' writes into the product (old values kept in version history, undoable), 'draft' creates a draft for a reviewer. Only send fields the user approved. For lang='en' users, include meanings = English back-translations of the Thai fields.",
+    description: "Save the text after the user has seen the preview and agreed. The ERP decides the mode: 'direct' writes into the product (old values kept in version history, undoable), 'draft' creates a draft for a reviewer. Only send fields the user approved. For lang='en' or 'my' users, include meanings = back-translations of the Thai fields (in the language the user is using).",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "Parent SKU id (uuid)" },
         fields: { type: "object", properties: textFieldProps, additionalProperties: false, description: "Only the fields to save" },
-        meanings: { type: "object", properties: Object.fromEntries(AI_TEXT_FIELDS.filter((f) => f.lang === "th").map((f) => [f.key, { type: "string" }])), additionalProperties: false, description: "English back-translation of each Thai field (for reviewers / non-Thai readers)" },
+        meanings: { type: "object", properties: Object.fromEntries(AI_TEXT_FIELDS.filter((f) => f.lang === "th").map((f) => [f.key, { type: "string" }])), additionalProperties: false, description: "Back-translation of each Thai field for users who cannot read Thai (English or Burmese)" },
         note: { type: "string", description: "Short note for the reviewer (what the user asked / anything uncertain)" },
         user_confirmed: { type: "boolean", description: "Must be true: the user saw the preview in this chat and agreed to save" },
       },
@@ -148,7 +148,10 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
   const lang = ctx.lang;
   if (name === "whoami") {
     return json({
-      name: ctx.user.name, role: ctx.user.role, lang, talk_in: lang === "en" ? "English (show 'Meaning:' back-translation under every Thai field)" : "Thai",
+      name: ctx.user.name, role: ctx.user.role, lang,
+      talk_in: lang === "en" ? "English (show 'Meaning:' back-translation under every Thai field)"
+        : lang === "my" ? "Burmese (Myanmar) — the user may switch to English; reply in the language they write. Show 'Meaning:' back-translation under every Thai field in that language"
+        : "Thai",
       save_mode: ctx.mode, save_mode_meaning: MODE_MEANING[ctx.mode], token: ctx.token.name, via: viaLabel(ctx.token.client),
       erp: appBaseUrl(),
     });
@@ -277,7 +280,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       if (!r.ok) return err(r.error);
       return json({
         result: "saved_as_draft", draft_id: r.draft.id, product: r.code, fields: fieldsTxt, replaced_older_drafts: r.replaced || undefined,
-        tell_user: ctx.lang === "en"
+        tell_user: !readsThai(ctx.lang)
           ? "Saved as a draft. A Thai reviewer will check it in the ERP before it goes live."
           : "บันทึกเป็นร่างแล้ว รอหัวหน้าตรวจใน ERP ก่อนขึ้นสินค้าจริง",
         not_saved: rejected.length ? rejected : undefined,
@@ -291,7 +294,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       result: r.saved.length ? "saved" : "nothing_changed", product: r.code, erp_link: productLink(id),
       saved: r.saved.map((k) => aiFieldLabel(k, ctx.lang)), unchanged: r.unchanged.length ? r.unchanged : undefined,
       no_permission: r.skipped.length ? r.skipped : undefined, not_allowed: rejected.length ? rejected : undefined,
-      tell_user: ctx.lang === "en"
+      tell_user: !readsThai(ctx.lang)
         ? "Saved. The old text is kept in the product's version history and can be undone in the ERP."
         : "บันทึกแล้ว ค่าเดิมเก็บในประวัติเวอร์ชันของสินค้า ย้อนกลับได้ใน ERP",
     });
@@ -304,7 +307,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     return json({
       drafts: rows.map((d) => ({
         draft_id: d.id, product_id: d.entity_id, product: labels[d.entity_id]?.code ?? null,
-        status: d.status, status_label: DRAFT_STATUS_LABEL[d.status][ctx.lang === "en" ? "en" : "th"],
+        status: d.status, status_label: DRAFT_STATUS_LABEL[d.status][uiLang(ctx.lang)],
         fields: Object.keys(d.fields), review_note: d.review_note, reviewed_by: d.reviewed_by_name, at: d.created_at,
         draft_text: d.status === "returned" ? d.fields : undefined,
       })),

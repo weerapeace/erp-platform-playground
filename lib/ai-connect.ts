@@ -9,7 +9,17 @@
  */
 
 export type AiConnectMode = "off" | "read" | "draft" | "direct";
-export type AiConnectLang = "th" | "en";
+/** ภาษาที่ผู้ใช้คุยกับ AI · en/my = อ่านไทยไม่ออก → AI แปลช่องไทยกลับให้ดู (Meaning:) · my = พม่า (เจ้าของขอ 2026-11-30) */
+export type AiConnectLang = "th" | "en" | "my";
+export const AI_CONNECT_LANGS: { key: AiConnectLang; label: string; hint: string }[] = [
+  { key: "th", label: "ไทย", hint: "คุยภาษาไทย" },
+  { key: "en", label: "English", hint: "คุยอังกฤษ · แปลไทยกลับเป็นอังกฤษให้ดู" },
+  { key: "my", label: "မြန်မာ (พม่า)", hint: "คุยพม่า สลับอังกฤษได้ · แปลไทยกลับเป็นภาษาที่พิมพ์มา" },
+];
+/** คนนี้อ่านไทยไม่ออก (ต้องมีบรรทัด Meaning: ใต้ช่องไทย) */
+export const readsThai = (lang: AiConnectLang): boolean => lang === "th";
+/** ภาษาหน้าจอ/ข้อความระบบที่ใช้กับคนนี้ (พม่า → ใช้อังกฤษในข้อความระบบ) */
+export const uiLang = (lang: AiConnectLang): "th" | "en" => (lang === "th" ? "th" : "en");
 export type AiConnectClient = "claude_code" | "codex" | "claude_app" | "other";
 export type AiConnectScope = "read" | "write";
 
@@ -40,7 +50,7 @@ export const FALLBACK_MODE: AiConnectMode = "draft";
 
 const MODE_SET = new Set<AiConnectMode>(["off", "read", "draft", "direct"]);
 export const isMode = (v: unknown): v is AiConnectMode => typeof v === "string" && MODE_SET.has(v as AiConnectMode);
-export const isLang = (v: unknown): v is AiConnectLang => v === "th" || v === "en";
+export const isLang = (v: unknown): v is AiConnectLang => v === "th" || v === "en" || v === "my";
 
 export function normalizeSettings(raw: unknown): AiConnectSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as { roles?: unknown; users?: unknown };
@@ -108,7 +118,7 @@ export const AI_TEXT_KEYS: readonly AiTextField[] = AI_TEXT_FIELDS.map((f) => f.
 const FIELD_BY_KEY = new Map(AI_TEXT_FIELDS.map((f) => [f.key as string, f]));
 export const aiFieldLabel = (key: string, lang: AiConnectLang = "th"): string => {
   const f = FIELD_BY_KEY.get(key);
-  return f ? (lang === "en" ? f.en : f.th) : key;
+  return f ? (lang === "th" ? f.th : f.en) : key;
 };
 
 /**
@@ -166,7 +176,8 @@ export function serverInstructions(): string {
     "Writing product details: find_products → get_product (facts, brand card, owner writing rules) → get_product_images (look at the photos yourself) → write → show the user a preview → save_product_text only after the user clearly agrees.",
     "Preview format: one block per field, showing the old value → the new value. Let the user pick which fields to save.",
     "Thai is the main language of product text. Always write the Thai fields (name_th, introduction, description) and their English pairs (name_en, introduction_en, english_description) unless the user asks for fewer fields.",
-    "If whoami.lang is 'en' (the user cannot read Thai): talk to the user in English, and under every Thai field show a line 'Meaning: <faithful English back-translation of the Thai>'. Send those back-translations in save_product_text.meanings so the reviewer can see them.",
+    "Language: reply in the language the user writes in — they may switch languages within one chat (e.g. Burmese and English). If unclear, use whoami.lang (th = Thai, en = English, my = Burmese/Myanmar).",
+    "If whoami.lang is 'en' or 'my' (the user cannot read Thai): under every Thai field show a line 'Meaning: <faithful back-translation of the Thai>' written in the language the user is currently using (English or Burmese). Send those back-translations in save_product_text.meanings.",
     "Never invent facts you cannot see in the photos or data (materials, sizes, weight). Ask the user instead.",
     "Never write platform_description or size_summary: the ERP computes them from the fields above.",
     "Save modes: 'direct' saves into the product (old values are kept in version history and can be undone in the ERP); 'draft' only creates a draft that a reviewer must approve; 'read' cannot save. The ERP decides the mode — tell the user which one applies after saving.",

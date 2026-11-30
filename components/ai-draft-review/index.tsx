@@ -13,11 +13,11 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
-import { AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, type DraftStatus } from "@/lib/ai-connect";
+import { AI_CONNECT_LANGS, AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, type AiConnectLang, type DraftStatus } from "@/lib/ai-connect";
 
 type Draft = {
   id: string; entity_id: string; fields: Record<string, string>; base: Record<string, string | null>; meanings: Record<string, string>;
-  note: string | null; lang: "th" | "en"; source: string; created_by: string | null; created_by_name: string | null;
+  note: string | null; lang: AiConnectLang; source: string; created_by: string | null; created_by_name: string | null;
   status: DraftStatus; review_note: string | null; reviewed_by_name: string | null; created_at: string; updated_at: string; stale: string[];
 };
 
@@ -145,7 +145,7 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
                   {tt("ส่งโดย", "By")} {d.created_by_name ?? "-"} · {tt("ผ่าน", "via")} {VIA[d.source] ?? d.source}
-                  {d.lang === "en" && <> · <span className="text-slate-600">{tt("สั่งเป็นภาษาอังกฤษ", "requested in English")}</span></>} · {ago(d.created_at, en)}
+                  {d.lang !== "th" && <> · <span className="text-slate-600">{tt("คนสั่งคุยกับ AI เป็น", "requester talks in")} {AI_CONNECT_LANGS.find((l) => l.key === d.lang)?.label ?? d.lang}</span></>} · {ago(d.created_at, en)}
                 </div>
                 {d.note && <div className="mt-1 text-[11px] text-slate-600">{tt("หมายเหตุ", "Note")}: {d.note}</div>}
                 {d.status === "returned" && d.review_note && (

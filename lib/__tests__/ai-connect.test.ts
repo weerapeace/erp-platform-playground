@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AI_TEXT_KEYS, DEFAULT_ROLE_MODES, cleanMeanings, cleanTextPatch, effectiveMode, isTokenShape, normalizeSettings,
+  AI_TEXT_KEYS, DEFAULT_ROLE_MODES, aiFieldLabel, readsThai, uiLang, cleanMeanings, cleanTextPatch, effectiveMode, isTokenShape, normalizeSettings,
   serverInstructions, staleFields, tokenHint, userLang,
 } from "@/lib/ai-connect";
 
@@ -80,5 +80,25 @@ describe("ai-connect · ข้อความที่ AI ส่งมาบั�
     expect(s).toContain("preview");
     expect(s).toContain("Meaning:");
     expect(s).toContain("platform_description");
+  });
+});
+
+describe("ai-connect · ภาษาพม่า (พนักงานพม่า สลับอังกฤษได้)", () => {
+  it("ตั้งภาษาพม่ารายคนได้ · ค่าแปลก ๆ ถูกทิ้ง", () => {
+    const s = normalizeSettings({ users: { m1: { lang: "my" }, x: { lang: "jp" } } });
+    expect(userLang(s, "m1")).toBe("my");
+    expect(s.users.x).toBeUndefined();
+  });
+  it("คนพม่า/อังกฤษ = อ่านไทยไม่ออก (ต้องมี Meaning) · ข้อความระบบเป็นอังกฤษ", () => {
+    expect(readsThai("my")).toBe(false);
+    expect(readsThai("th")).toBe(true);
+    expect(uiLang("my")).toBe("en");
+    expect(aiFieldLabel("name_th", "my")).toBe("Name (TH)");
+  });
+  it("คำสั่งให้ AI: ตอบตามภาษาที่พิมพ์ · รู้จักพม่า · Meaning ในภาษาที่ผู้ใช้ใช้", () => {
+    const s = serverInstructions();
+    expect(s).toContain("Burmese");
+    expect(s).toContain("reply in the language the user writes in");
+    expect(s).toContain("my");
   });
 });

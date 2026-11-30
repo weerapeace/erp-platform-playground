@@ -20,7 +20,7 @@ import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ClaudeConnections } from "./claude-connections";
 import {
-  AI_CONNECT_CLIENTS, AI_CONNECT_MODES, DEFAULT_TOKEN_DAYS, DRAFT_STATUS_LABEL, TOKEN_DAYS_CHOICES, aiFieldLabel,
+  AI_CONNECT_CLIENTS, AI_CONNECT_LANGS, AI_CONNECT_MODES, DEFAULT_TOKEN_DAYS, DRAFT_STATUS_LABEL, TOKEN_DAYS_CHOICES, aiFieldLabel,
   type AiConnectClient, type AiConnectLang, type AiConnectMode, type DraftStatus,
 } from "@/lib/ai-connect";
 
@@ -139,7 +139,7 @@ export function AiConnectPage() {
       const r = await apiFetch("/api/ai-connect", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang }) });
       if (!r.ok) throw new Error("บันทึกภาษาไม่สำเร็จ");
       setSt((s) => (s ? { ...s, lang } : s));
-      toast.success(lang === "en" ? "AI will talk to you in English" : "AI จะคุยกับคุณเป็นภาษาไทย");
+      toast.success(lang === "en" ? "AI will talk to you in English" : lang === "my" ? "AI will talk to you in Burmese (you can switch to English anytime)" : "AI จะคุยกับคุณเป็นภาษาไทย");
     } catch (e) { toast.error((e as Error).message); }
   };
 
@@ -167,14 +167,19 @@ export function AiConnectPage() {
           <label className="flex items-center gap-2 text-xs text-slate-600">
             <span>ภาษาที่คุยกับ AI</span>
             <select value={st.lang} onChange={(e) => void setLang(e.target.value as AiConnectLang)} className="h-8 rounded-md border border-slate-300 px-2 text-xs">
-              <option value="th">ไทย</option>
-              <option value="en">English (แปลไทยกลับให้ดู)</option>
+              {AI_CONNECT_LANGS.map((l) => <option key={l.key} value={l.key}>{l.label}{l.key === "th" ? "" : " (แปลไทยกลับให้ดู)"}</option>)}
             </select>
           </label>
         </div>
         {st.lang === "en" && (
           <p className="mt-2 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-800">
             English mode: the AI talks to you in English, still writes the Thai text, and shows a &quot;Meaning:&quot; line under every Thai field so you can check it. A Thai reviewer checks drafts before they go live.
+          </p>
+        )}
+        {st.lang === "my" && (
+          <p className="mt-2 rounded-md bg-sky-50 px-3 py-2 text-xs leading-relaxed text-sky-800">
+            Burmese mode: write to the AI in Burmese or English (you can switch anytime) — it answers in the language you write. It still writes the Thai product text and shows a &quot;Meaning:&quot; line under every Thai field in your language. A Thai reviewer checks drafts before they go live.
+            <br />မြန်မာ သို့မဟုတ် အင်္ဂလိပ်ဖြင့် AI ကို ရေးနိုင်သည် — သင်ရေးသည့် ဘာသာဖြင့် ပြန်ဖြေမည်။ ထိုင်းစာ အကွက်တိုင်းအောက်တွင် &quot;Meaning:&quot; ဖြင့် အဓိပ္ပာယ်ကို ပြပေးမည်။
           </p>
         )}
       </section>

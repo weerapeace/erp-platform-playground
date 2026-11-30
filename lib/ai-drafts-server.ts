@@ -147,7 +147,7 @@ export async function returnDraft(admin: Admin, id: string, reviewer: Person, no
   if (d.created_by && d.created_by !== reviewer.id) {
     const { data: p } = await admin.from(ENTITY).select("code").eq("id", d.entity_id).maybeSingle();
     const code = (p as { code?: string } | null)?.code ?? "";
-    const en = d.lang === "en";
+    const en = d.lang !== "th";   // พม่า/อังกฤษ → ข้อความกระดิ่งเป็นอังกฤษ (AI ของคนร่างแปลข้อความหัวหน้าให้เอง)
     try {
       await admin.rpc("erp_notify", {
         p_user_ids: [d.created_by], p_event_type: "ai_draft.returned",
