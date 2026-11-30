@@ -14,7 +14,7 @@
 import { useEffect, useRef } from "react";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
 import { tr } from "@/lib/lang";
-import { BACKDROPS, CONTROLS, SKIN, SUN_ID, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
+import { CONTROLS, SKIN, SUN_ID, backdropOf, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -433,7 +433,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const aim = fr.aim;
     const wb = r.wbRgb, ex = r.exposure;
     // ฉาก
-    const BD = BACKDROPS[s.backdrop];
+    const BD = backdropOf(s);
     const outdoor = s.location === "outdoor";
     wall.visible = !outdoor;
     scene.background = outdoor ? rgbColor(s.sun.sky === "overcast" ? [196, 204, 212] : [168, 206, 238]).multiplyScalar(Math.max(0.75, Math.min(1.2, 0.7 + r.bgE * 0.5))) : null;
@@ -531,22 +531,26 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       const pos = posAround(aim, l.a, l.h, d);
       const tint = lightTint(lr.rgb, wb);
       // flag บังด้วยรูปทรงจริงในภาพ 3D (ไม่หักซ้ำ) · เอียงหัวไฟ: ลำแสงของสปอตไลต์จางที่ขอบเอง (ไม่หัก beam ซ้ำ)
+      // ไฟส่องฉาก: หันไปที่ฉากหลัง · ความแรงตั้งให้แสงบนฉาก = ค่าเดียวกับตัวคำนวณ (ตัวแบบอยู่นอกลำเอง)
+      const bgAim = l.aim === "bg" && s.location !== "outdoor";
+      const tgt: [number, number, number] = bgAim ? [0, Math.max(0.3, aim[1] * 0.85), -s.bgDist] : [aim[0], aim[1], aim[2]];
       const eU = (lr.blocked ? lr.e / 0.06 : lr.e) / Math.max(0.05, lr.beam ?? 1);
-      const I = eU * ex * d * d * PI;                       // ความแรงที่ทำให้ ณ ตัวแบบ = ค่าเดียวกับจอ 2D
+      const dT = Math.hypot(tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2]);
+      const I = bgAim ? lr.bgE * ex * dT * dT * PI : eU * ex * d * d * PI;   // ความแรงที่ทำให้ ณ ตัวแบบ = ค่าเดียวกับจอ 2D
       const softSplit = lr.soft > 0.22 ? Math.min(0.6, lr.soft * 0.7) : 0;
       rg.spot.color.setRGB(tint[0], tint[1], tint[2]);
       rg.spot.intensity = I * (1 - softSplit);
       rg.spot.position.set(...pos);
       // เอียงหัวไฟ: เลื่อนจุดเล็งขึ้น/ลงจากตัวแบบ
-      const tiltOff = Math.hypot(aim[0] - pos[0], aim[1] - pos[1], aim[2] - pos[2]) * Math.tan(rad(l.tilt ?? 0));
-      rg.spot.target.position.set(aim[0], aim[1] + tiltOff, aim[2]);
+      const tiltOff = bgAim ? 0 : Math.hypot(aim[0] - pos[0], aim[1] - pos[1], aim[2] - pos[2]) * Math.tan(rad(l.tilt ?? 0));
+      rg.spot.target.position.set(tgt[0], tgt[1] + tiltOff, tgt[2]);
       rg.spot.angle = Math.min(rad(80), rad(M.spread));
       rg.spot.penumbra = key === "snoot" ? 0.25 : key === "grid" || key === "barn" ? 0.45 : 0.8;
       const shadowOn = rank.indexOf(l.id) < MAX_SHADOWS;
       rg.spot.castShadow = shadowOn;
       rg.spot.shadow.radius = 1 + lr.soft * 14;
       // แหล่งแสงใหญ่: แบ่งแสงไป 2 จุดที่ขอบตัวปรับแสง → เงาไล่นุ่ม แสงห่อรอบตัวแบบ
-      const to = new T.Vector3(aim[0] - pos[0], aim[1] - pos[1], aim[2] - pos[2]).normalize();
+      const to = new T.Vector3(tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2]).normalize();
       const vertical = M.shape === "rect" || M.shape === "strip" || M.shape === "window";
       const up = new T.Vector3(0, 1, 0);
       const side = new T.Vector3().crossVectors(to, up).normalize();
@@ -556,10 +560,10 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
         const sg = i ? 1 : -1;
         p.position.set(pos[0] + axis.x * half * sg, pos[1] + axis.y * half * sg, pos[2] + axis.z * half * sg);
         p.color.setRGB(tint[0], tint[1], tint[2]);
-        p.intensity = ((I * softSplit) / 2) * (lr.beam ?? 1);   // จุดข้าง (ไม่มีทิศ) ใช้แสงที่ถึงตัวแบบจริง
+        p.intensity = bgAim ? 0 : ((I * softSplit) / 2) * (lr.beam ?? 1);   // จุดข้างไม่มีทิศ — ไฟส่องฉากไม่ใช้ (กันโดนตัวแบบ)   // จุดข้าง (ไม่มีทิศ) ใช้แสงที่ถึงตัวแบบจริง
       });
       // ตัวปรับแสง (เห็นในแววตา/ผิวเงา): หันหน้าเข้าหาตัวแบบ · สว่างตามความแรง
-      rg.panel.position.set(...pos); rg.panel.lookAt(aim[0], aim[1] + tiltOff, aim[2]);
+      rg.panel.position.set(...pos); rg.panel.lookAt(tgt[0], tgt[1] + tiltOff, tgt[2]);
       const glow = Math.min(1, 0.35 + eU * ex * 0.9) * (lr.blocked ? 0.5 : 1);
       const mx = Math.max(...tint);
       rg.panel.material.color.setRGB((tint[0] / mx) * glow, (tint[1] / mx) * glow, (tint[2] / mx) * glow);

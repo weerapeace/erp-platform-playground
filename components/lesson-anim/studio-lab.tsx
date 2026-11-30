@@ -13,11 +13,13 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerE
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { tr } from "@/lib/lang";
+import { useToast } from "@/components/toast";
+import { buildStudioPrintBody } from "./studio-print";
 import { Studio3D, webglAvailable } from "./studio-3d";
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
   BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, F_LIST, ISO_LIST, LIGHT_TYPES, MAX_ITEMS, POSES, RECIPES, SHUTTER_LIST, SKIES, SKIN, SUBJECTS, sunElevation,
-  applyRecipe, cameraResult, withCamera, type CameraResult, cleanSetup, computeStudio, defaultSetup, explain, fitMod, gearList, kelvinRgb, modSpec, newControl, newLight, planXZ, ratioText, shadeAt,
+  applyRecipe, backdropOf, cameraResult, lightRgb, withCamera, RGB_PRESETS, type CameraResult, cleanSetup, computeStudio, defaultSetup, explain, fitMod, gearList, kelvinRgb, modSpec, newControl, newLight, planXZ, ratioText, shadeAt,
   type BagMaterial, type BagShape, type ControlKind, type LightType, type ModifierKey, type StudioControl, type StudioItem,
   type SkyKind, type StudioLight, type StudioRecipe, type StudioResult, type StudioSetup, type SubjectKind, type V3,
 } from "@/lib/studio-light";
@@ -36,7 +38,10 @@ function beamColor(k: number): string {
   }
   return css(BEAM_STOPS[BEAM_STOPS.length - 1][1]);
 }
+/** สีลำแสงของไฟดวงนี้ (RGB = สีจริง) */
+const beamCol = (l: StudioLight) => (l.color ? l.color : beamColor(l.k));
 const BEAMS_KEY = "erp.studioLab.beams.v1";
+const PANEL_KEY = "erp.studioLab.panel.v1";
 /** มุม → −180…180 */
 const norm180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 /** ท่ากล้องวิดีโอ (เล่นตัวอย่าง 5 วิ — ไม่บันทึกลงชุดไฟ) */
@@ -110,12 +115,31 @@ const sel = "h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-[1
 const PX = 42, CX = 150, CY = 128, CAM_D = 2.5;
 function itemLabel(it: StudioItem) { return isLight(it) ? `${LIGHT_TYPES[it.type].label} · ${modSpec(it).label}` : CONTROLS[it.kind].label; }
 
-function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSetup; r: StudioResult; selId: string | null; beams: boolean; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void }) {
+function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower }: { s: StudioSetup; r: StudioResult; selId: string | null; beams: boolean; onSelect: (id: string) => void; onMove: (id: string, a: number, d: number) => void; onCam: (a: number) => void; onPower?: (id: string, p: number) => void }) {
   const ref = useRef<SVGSVGElement>(null);
   const drag = useRef<string | null>(null);
+  // ปรับ % ที่ตัวไฟ (เจ้าของเลือก 2026-11-30): ลากวงแหวนขึ้น-ลง หรือหมุนล้อเมาส์บนไฟ
+  const powDrag = useRef<{ id: string; y: number; p: number } | null>(null);
+  const live = useRef({ s, onPower });
+  live.current = { s, onPower };
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      const g = (e.target as Element | null)?.closest?.("[data-light]"); if (!g || !live.current.onPower) return;
+      const id = g.getAttribute("data-light")!; const l = live.current.s.items.find((i) => i.id === id);
+      if (!l || l.kind !== "light") return;
+      e.preventDefault();
+      live.current.onPower(id, clamp(Math.round((l.power - Math.sign(e.deltaY) * 5) / 5) * 5, 5, 100));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+  const aimPt = (l: StudioLight, x: number, y: number): [number, number] => (l.aim === "bg" && s.location !== "outdoor" ? [x + (CX - x) * 0.15, CY - Math.min(s.bgDist, 2.6) * PX] : [CX, CY]);
   const pt = (e: RPointerEvent) => { const b = ref.current!.getBoundingClientRect(); return [((e.clientX - b.left) * 300) / b.width - CX, ((e.clientY - b.top) * 260) / b.height - CY] as const; };
   const xy = (a: number, d: number) => { const [x, z] = planXZ(a, d); return [CX + x * PX, CY + z * PX] as const; };
   const move = (e: RPointerEvent<SVGSVGElement>) => {
+    const pd = powDrag.current;
+    if (pd) { const b = ref.current!.getBoundingClientRect(); const dy = ((pd.y - e.clientY) * 260) / b.height; onPower?.(pd.id, clamp(Math.round((pd.p + dy) / 5) * 5, 5, 100)); return; }
     if (!drag.current) return;
     const [x, y] = pt(e);
     const a = Math.round((Math.atan2(x, y) * 180) / Math.PI);
@@ -129,12 +153,12 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
   const subjPerson = SUBJECTS[s.subject].person;
   const outdoor = s.location === "outdoor";
   return (
-    <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
+    <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => { drag.current = null; powDrag.current = null; }} onPointerCancel={() => { drag.current = null; powDrag.current = null; }}
       role="img" aria-label={tr("ผังสตูดิโอมองจากด้านบน ลากไฟ ตัวคุมแสง และกล้องได้", "Studio plan from above — drag lights, controls and the camera")}>
       <defs><pattern id="sl-grid" width={PX / 2} height={PX / 2} patternUnits="userSpaceOnUse"><path d={`M${PX / 2} 0H0V${PX / 2}`} fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern><BackdropDefs prefix="plbd" /></defs>
       <rect width="300" height="260" fill="url(#sl-grid)" />
       {outdoor ? <text x="18" y="16" fontSize="10" fill="#4D7C0F">{tr("กลางแจ้ง", "Outdoor")} · {SKIES[s.sun.sky].label} · {fmtTime(s.sun.time)}{tr(" น.", "")}</text> : <>
-        <rect x="16" y={bgY - 3} width="268" height="6" fill={backdropFill(s.backdrop, "plbd", css(BACKDROPS[s.backdrop].rgb.map((v) => Math.min(200, v))))} stroke="#94A3B8" strokeWidth="0.5" />
+        <rect x="16" y={bgY - 3} width="268" height="6" fill={backdropFill(s.backdrop, "plbd", css(backdropOf(s).rgb.map((v) => Math.min(200, v))))} stroke="#94A3B8" strokeWidth="0.5" />
         <text x="18" y={bgY - 5} fontSize="10" fill="#94A3B8">{BACKDROPS[s.backdrop].label} · {tr(`ห่าง ${s.bgDist.toFixed(1)} ม.`, `${s.bgDist.toFixed(1)} m away`)}</text>
       </>}
       {outdoor && s.sun.sky !== "overcast" && (() => {
@@ -148,9 +172,10 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
       {/* ลำแสง (แบบ B · เจ้าของเลือก 2026-11-29): ใกล้ไฟเข้ม ไกลจาง = แสงจางตามระยะ · ไฟที่เลือกเด่น ดวงอื่นจาง */}
       {beams && s.items.filter(isLight).map((l) => {
         const [x, y] = xy(l.a, l.d); const res = r.lights.find((q) => q.id === l.id);
-        const sp = Math.min(70, modSpec(l).spread) * (Math.PI / 180); const ang = Math.atan2(CY - y, CX - x); const len = Math.hypot(CX - x, CY - y) + 70;
+        const [tx, ty] = aimPt(l, x, y);
+        const sp = Math.min(70, modSpec(l).spread) * (Math.PI / 180); const ang = Math.atan2(ty - y, tx - x); const len = Math.hypot(tx - x, ty - y) + (l.aim === "bg" ? 20 : 70);
         const p1 = [x + Math.cos(ang - sp) * len, y + Math.sin(ang - sp) * len], p2 = [x + Math.cos(ang + sp) * len, y + Math.sin(ang + sp) * len];
-        const on = l.id === selId, col = beamColor(l.k), gid = `plb${l.id}`;
+        const on = l.id === selId, col = beamCol(l), gid = `plb${l.id}`;
         const a0 = res?.blocked ? 0.12 : 0.28 + (l.power / 100) * 0.32;
         return (
           <g key={`b${l.id}`} opacity={on ? 1 : 0.4}>
@@ -172,18 +197,28 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
       <text x={camX + 16} y={camY + 14} fontSize="10" fill="#94A3B8">{tr("กล้อง", "Camera")} {s.lens}mm</text>
       {/* ไฟ + ตัวคุม */}
       {s.items.map((it) => {
-        const [x, y] = xy(it.a, it.d); const rot = (Math.atan2(CY - y, CX - x) * 180) / Math.PI; const on = it.id === selId;
+        const [x, y] = xy(it.a, it.d); const on = it.id === selId;
         if (isLight(it)) {
+          const [tx, ty] = aimPt(it, x, y); const lrot = (Math.atan2(ty - y, tx - x) * 180) / Math.PI;
+          const C = 2 * Math.PI * 19, col = css(lightRgb(it));
           return (
-            <g key={it.id} onPointerDown={start(it.id)} className="cursor-grab">
-              <g transform={`translate(${x},${y}) rotate(${rot})`}>
-                <LightGlyph type={it.type} mod={it.mod} color={css(kelvinRgb(it.k))} sel={on} view="top" s={30} />
+            <g key={it.id} data-light={it.id}>
+              {/* วงแหวน % ความแรง: ลากขึ้น-ลง = ปรับ */}
+              <circle cx={x} cy={y} r="19" fill="none" stroke="#E2E8F0" strokeWidth="4" />
+              <circle cx={x} cy={y} r="19" fill="none" stroke={it.color ?? "#F59E0B"} strokeWidth="4" strokeDasharray={`${(C * it.power) / 100} ${C}`} transform={`rotate(-90 ${x} ${y})`} />
+              <circle cx={x} cy={y} r="19" fill="none" stroke="transparent" strokeWidth="9" className="cursor-ns-resize"
+                onPointerDown={(e) => { e.stopPropagation(); onSelect(it.id); powDrag.current = { id: it.id, y: e.clientY, p: it.power }; ref.current?.setPointerCapture(e.pointerId); }} />
+              <g onPointerDown={start(it.id)} className="cursor-grab">
+                <g transform={`translate(${x},${y}) rotate(${lrot})`}>
+                  <LightGlyph type={it.type} mod={it.mod} color={col} sel={on} view="top" s={30} />
+                </g>
+                <circle cx={x} cy={y} r="15" fill="transparent" />
               </g>
-              <text x={x} y={y - 22} fontSize="9" fill={on ? "#4F46E5" : "#64748B"} textAnchor="middle">{it.power}%</text>
-              <circle cx={x} cy={y} r="18" fill="transparent" />
+              <text x={x} y={y - 25} fontSize="9" fontWeight={on ? 600 : 400} fill={on ? "#4F46E5" : "#64748B"} textAnchor="middle" pointerEvents="none">{it.power}%{it.aim === "bg" ? tr(" · ส่องฉาก", " · bg") : ""}</text>
             </g>
           );
         }
+        const rot = (Math.atan2(CY - y, CX - x) * 180) / Math.PI;
         const fill = it.kind === "refl-gold" ? "#E7B65A" : it.kind === "refl-silver" ? "#CBD5E1" : it.kind === "refl-white" || it.kind === "scrim" ? "#FFFFFF" : "#1F2937";
         return (
           <g key={it.id} onPointerDown={start(it.id)} className="cursor-grab">
@@ -202,6 +237,11 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
         const res = r.lights.find((q) => q.id === l.id); if (!res) return null;
         const keyE = Math.max(...r.lights.map((q) => q.e), 0.0001);
         const [x, y] = xy(l.a, l.d); const ang = Math.atan2(CY - y, CX - x);
+        if (l.aim === "bg" && !outdoor) {
+          const [tx, ty] = aimPt(l, x, y);
+          const t = tr("ไฟส่องฉาก (ไม่โดนตัวแบบ)", "Background light (misses subject)");
+          return <g pointerEvents="none"><rect x={clamp(tx, 70, 230) - t.length * 2.3 - 4} y={ty + 7} width={t.length * 4.6 + 8} height="13" rx="3" fill="#FFFFFF" fillOpacity="0.9" stroke="#F59E0B" strokeWidth="0.6" /><text x={clamp(tx, 70, 230)} y={ty + 16} fontSize="9" fill="#B45309" textAnchor="middle">{t}</text></g>;
+        }
         const subjTxt = r.keyId === l.id ? tr("ถึงตัวแบบ 100% (ไฟหลัก)", "Reaches subject 100% (key)") : tr(`ถึงตัวแบบ ${Math.round((res.e / keyE) * 100)}% ของไฟหลัก`, `Reaches subject ${Math.round((res.e / keyE) * 100)}% of key`);
         const bgPct = res.e > 0 ? Math.round((res.bgE / res.e) * 100) : 0;
         const midX = CX + (x - CX) * 0.62, midY = CY + (y - CY) * 0.62;   // ค่อนไปทางไฟ ไม่ทับตัวแบบ
@@ -231,7 +271,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
   const SX = 150, SY = 76, FL = 150, P = 40;
   const person = SUBJECTS[s.subject].person;
   const aimY = person ? SY : FL - 0.5 * P;
-  const BD = BACKDROPS[s.backdrop];
+  const BD = backdropOf(s);
   const outdoor = s.location === "outdoor";
   const lights = s.items.filter(isLight);
   const place = (l: { a: number; d: number; h: number }) => {
@@ -302,10 +342,10 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
         const startDrag = (mode: "h" | "t") => (e: RPointerEvent) => { e.stopPropagation(); drag.current = { id: l.id, mode }; ref.current?.setPointerCapture(e.pointerId); };
         return (
           <g key={l.id} opacity={on ? 1 : 0.45}>
-            {beams && <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={beamColor(l.k)} opacity={on ? 0.28 : 0.12} />}
+            {beams && <polygon points={`${x},${y} ${p1.join(",")} ${p2.join(",")}`} fill={beamCol(l)} opacity={on ? 0.28 : 0.12} />}
             <line x1={x} y1={y} x2={x} y2={FL} stroke="#94A3B8" strokeDasharray="2 3" />
             <g onPointerDown={startDrag("h")} className="cursor-ns-resize">
-              <g transform={`translate(${x},${y}) rotate(${rot})`}><LightGlyph type={l.type} mod={l.mod} color={css(kelvinRgb(l.k))} sel={on} view="side" s={24} /></g>
+              <g transform={`translate(${x},${y}) rotate(${rot})`}><LightGlyph type={l.type} mod={l.mod} color={css(lightRgb(l))} sel={on} view="side" s={24} /></g>
               <circle cx={x} cy={y} r="16" fill="transparent" />
             </g>
             {on && l.type !== "window" && (
@@ -351,7 +391,7 @@ function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: 
   );
 
   // ฉากหลัง
-  const bd = BACKDROPS[s.backdrop].rgb;
+  const bd = backdropOf(s).rgb;
   const bgL = (ch: number) => bd[ch] * (r.bgE * (r.bgRgb[ch] / 255) + s.ambient * 0.05) * (255 / wb[ch]);
   const bgCss = css([0, 1, 2].map(bgL)), bgEdge = css([0, 1, 2].map((ch) => bgL(ch) * 0.55));
   const hot = r.lights.reduce((a, l) => a + l.bgE * l.dir[0], 0) / Math.max(0.0001, r.lights.reduce((a, l) => a + l.bgE, 0));
@@ -608,6 +648,17 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const [beams, setBeams] = useState(() => { try { return localStorage.getItem(BEAMS_KEY) !== "0"; } catch { return true; } });
   const toggleBeams = () => setBeams((b) => { try { localStorage.setItem(BEAMS_KEY, b ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !b; });
   const [copied, setCopied] = useState(false);
+  const toast = useToast();
+  // แผงเครื่องมือขวา พับได้ (จำในเครื่อง)
+  const [panelOpen, setPanelOpen] = useState(() => { try { return localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; } });
+  const togglePanel = () => setPanelOpen((v) => { try { localStorage.setItem(PANEL_KEY, v ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !v; });
+  /** กลางแจ้ง = เอาไฟออกทั้งหมด (เหลือรีเฟล็ก/สกริม/V-flat/Flag) · ย้อนกลับได้ (เจ้าของเลือก 2026-11-30) */
+  const setLocation = (v: StudioSetup["location"]) => {
+    if (v === s.location) return;
+    const n = v === "outdoor" ? s.items.filter(isLight).length : 0;
+    change((o) => ({ ...o, location: v, items: v === "outdoor" ? o.items.filter((i) => i.kind !== "light") : o.items }));
+    if (n) toast.undo(tr(`กลางแจ้ง: เอาไฟออก ${n} ดวง (เหลือรีเฟล็ก/สกริม)`, `Outdoor: removed ${n} light${n > 1 ? "s" : ""} (reflectors/scrims kept)`), () => undo(), { label: tr("ย้อนกลับ", "Undo") });
+  };
   const rootRef = useRef<HTMLDivElement>(null);
   // วิดีโอ: เล่นท่ากล้องตัวอย่าง (ชั่วคราว ไม่ลงประวัติ/ไม่บันทึก)
   const [move, setMove] = useState<MoveKey>("orbit");
@@ -656,6 +707,20 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* คัดลอกไม่ได้ */ }
   };
 
+  const recipeSelect = (
+    <label className="flex min-w-0 items-center gap-1.5 text-[12px] text-slate-600">
+      <span className="shrink-0">{tr("สูตรไฟ", "Recipe")}</span>
+      <select className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2 text-[12px] sm:w-64 sm:flex-none" value={recipe?.key ?? ""}
+        onChange={(e) => { const x = recipes.find((q) => q.key === e.target.value); if (x) pickRecipe(x); }} aria-label={tr("เลือกสูตรไฟ", "Pick a lighting recipe")}>
+        <option value="" disabled>{tr("— เลือกสูตรไฟสำเร็จรูป —", "— pick a ready-made setup —")}</option>
+        {(["คน", "อารมณ์ภาพ", "สินค้า", "กลางแจ้ง"] as const).map((grp) => (
+          <optgroup key={grp} label={GROUP_EN[grp] ? tr(grp, GROUP_EN[grp]) : grp}>
+            {recipes.filter((x) => x.group === grp).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
   const recipeBar = (
     <div className="flex gap-1.5 overflow-x-auto pb-1">
       {(["คน", "อารมณ์ภาพ", "สินค้า", "กลางแจ้ง"] as const).map((grp) => (
@@ -723,7 +788,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
       ) : (
         <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">{tr("สีผิว", "Skin")}</span>{(["light", "tan", "deep"] as const).map((k) => <button key={k} type="button" onClick={() => set("skin", k)} aria-label={tr(`สีผิว ${k}`, `Skin ${k}`)} className={`h-6 w-6 rounded-full border-2 ${s.skin === k ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: css(SKIN[k]) }} />)}</div>
       )}
-      <Chips value={s.location} options={[["studio", tr("ในสตูดิโอ", "Studio")], ["outdoor", tr("กลางแจ้ง (แดด)", "Outdoor (sun)")]]} onPick={(v) => set("location", v)} />
+      <Chips value={s.location} options={[["studio", tr("ในสตูดิโอ", "Studio")], ["outdoor", tr("กลางแจ้ง (แดด)", "Outdoor (sun)")]]} onPick={setLocation} />
       {s.location === "outdoor" ? (
         <div className="space-y-1.5 rounded-lg bg-amber-50/60 p-2">
           <Slider label={tr("เวลา", "Time")} k="sunT" value={s.sun.time} min={6} max={18} step={0.5} fmt={(v) => tr(`${fmtTime(v)} น.`, fmtTime(v))} onChange={(v, k) => set("sun", { ...s.sun, time: v }, k)} />
@@ -734,7 +799,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
       ) : (
         <>
           <p className="text-[11px] font-medium text-slate-500">{tr("ฉากหลัง", "Backdrop")}</p>
-          <BackdropPicker value={s.backdrop} onPick={(v) => set("backdrop", v)} />
+          <BackdropPicker value={s.backdrop} color={s.bgColor} onPick={(v, c) => change((o) => ({ ...o, backdrop: v, ...(c ? { bgColor: c } : {}) }), c ? "bgc" : undefined)} />
           <Slider label={tr("ห่างฉาก", "To backdrop")} k="bgDist" value={s.bgDist} min={0.3} max={2.6} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => set("bgDist", v, k)} />
           <Slider label={tr("ไฟห้อง", "Room light")} k="amb" value={Math.round(s.ambient * 100)} min={0} max={100} step={5} fmt={(v) => (v === 0 ? tr("ปิด", "Off") : `${v}%`)} onChange={(v, k) => set("ambient", v / 100, k)} />
         </>
@@ -756,6 +821,33 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     </Section>
   );
 
+  // พิมพ์ผังไฟ (A4 แนวนอน): วาดผังบน/ด้านข้าง/ภาพจากกล้องแบบซ่อนไว้ แล้วส่งเข้าระบบพิมพ์กลาง
+  const [printing, setPrinting] = useState(false);
+  const printRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!printing) return;
+    const t = setTimeout(async () => {
+      try {
+        const svgs = [...(printRef.current?.querySelectorAll(":scope > div > svg") ?? [])].map((el) => el.outerHTML);
+        const [{ printReportHtmlInNewWindow }, { buildReportHtmlMulti }] = await Promise.all([import("@/components/report"), import("@/lib/template")]);
+        const { template, row } = buildStudioPrintBody({ s, r, cam, gear, tips, recipe, plan: svgs[0] ?? "", side: svgs[1] ?? "", shot: svgs[2] ?? "" });
+        printReportHtmlInNewWindow(buildReportHtmlMulti(template, [row], row.title));
+      } catch { toast.error(tr("เปิดหน้าพิมพ์ไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't open the print page — try again")); }
+      setPrinting(false);
+    }, 60);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [printing]);
+  const printBtn = (
+    <button type="button" onClick={() => setPrinting(true)} disabled={printing} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="print" /> {tr("พิมพ์ผังไฟ", "Print setup")}</button>
+  );
+  const printStage = printing && (
+    <div ref={printRef} aria-hidden="true" style={{ position: "fixed", left: -10000, top: 0, width: 620 }}>
+      <div><PlanView s={s} r={r} selId={null} beams onSelect={() => {}} onMove={() => {}} onCam={() => {}} /></div>
+      <div><SideView s={s} beams selId={null} onHeight={() => {}} onTilt={() => {}} /></div>
+      <div><CameraView s={s} r={rShot} dof={cam.blur * 0.4} /></div>
+    </div>
+  );
   const setPose = (p: Partial<StudioSetup["pose"]>, key?: string) => change((o) => ({ ...o, pose: { ...o.pose, ...p } }), key);
   const setCam = (p: Partial<StudioSetup["cam"]>, key?: string) => change((o) => ({ ...o, cam: { ...o.cam, ...p } }), key);
   const person = SUBJECTS[s.subject].person;
@@ -829,7 +921,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {s.items.map((it) => (
           <div key={it.id} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] ${it.id === selKey ? "border-indigo-300 bg-indigo-50" : "border-transparent hover:bg-slate-50"}`}>
             <button type="button" onClick={() => setSelId(it.id)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-              <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ background: isLight(it) ? css(kelvinRgb(it.k)) : it.kind === "vflat" || it.kind === "flag" ? "#1F2937" : it.kind === "refl-gold" ? "#E7B65A" : it.kind === "refl-silver" ? "#CBD5E1" : "#fff" }} />
+              <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ background: isLight(it) ? css(lightRgb(it)) : it.kind === "vflat" || it.kind === "flag" ? "#1F2937" : it.kind === "refl-gold" ? "#E7B65A" : it.kind === "refl-silver" ? "#CBD5E1" : "#fff" }} />
               <span className="truncate">{itemLabel(it)}{r.keyId === it.id && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-700">{tr("ไฟหลัก", "Key")}</span>}{isLight(it) && r.lights.find((l) => l.id === it.id)?.blocked && <span className="ml-1 rounded bg-rose-100 px-1 text-[10px] text-rose-700">{tr("โดนบัง", "Blocked")}</span>}</span>
             </button>
             <button type="button" onClick={() => dupItem(it)} disabled={s.items.length >= MAX_ITEMS} aria-label={tr("ทำซ้ำชิ้นนี้", "Duplicate")} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="copy" /></button>
@@ -851,7 +943,24 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
           <ModPicker type={selItem.type} value={selItem.mod} onPick={(m: ModifierKey) => setItem(selItem.id, { mod: m })} />
           <p className="text-[11px] leading-snug text-slate-500">{LIGHT_TYPES[selItem.type].note} · {modSpec(selItem).note}</p>
           <Slider label={tr("ความแรง", "Power")} k={`p${selItem.id}`} value={selItem.power} min={5} max={100} step={5} fmt={(v) => `${v}%`} onChange={(v, k) => setItem(selItem.id, { power: v }, k)} />
-          <Slider label={tr("สีแสง", "Color temp")} k={`k${selItem.id}`} value={selItem.k} min={2700} max={7500} step={100} fmt={(v) => `${v}K`} onChange={(v, k) => setItem(selItem.id, { k: v }, k)} />
+          <div className="flex items-center gap-2 text-[12px] text-slate-600">
+            <span className="w-[68px] shrink-0">{tr("สีไฟ", "Light color")}</span>
+            <Chips value={selItem.color ? "rgb" : "k"} options={[["k", tr("เคลวิน", "Kelvin")], ["rgb", "RGB"]]} onPick={(v) => setItem(selItem.id, { color: v === "rgb" ? selItem.color ?? RGB_PRESETS[0] : undefined })} />
+          </div>
+          {selItem.color ? (
+            <div className="flex flex-wrap items-center gap-1.5 pl-[76px]">
+              {RGB_PRESETS.map((c) => <button key={c} type="button" onClick={() => setItem(selItem.id, { color: c })} aria-label={tr(`สีไฟ ${c}`, `Light color ${c}`)} className={`h-6 w-6 rounded-full border-2 ${selItem.color === c ? "border-slate-800" : "border-white ring-1 ring-slate-200"}`} style={{ background: c }} />)}
+              <label className="relative h-6 w-6 overflow-hidden rounded-full border-2 border-white ring-1 ring-slate-200" title={tr("เลือกสีเอง", "Pick any color")} style={{ background: "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+                <input type="color" value={selItem.color} onChange={(e) => setItem(selItem.id, { color: e.target.value }, `c${selItem.id}`)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label={tr("เลือกสีไฟเอง", "Pick a light color")} />
+              </label>
+            </div>
+          ) : <Slider label={tr("สีแสง", "Color temp")} k={`k${selItem.id}`} value={selItem.k} min={2700} max={7500} step={100} fmt={(v) => `${v}K`} onChange={(v, k) => setItem(selItem.id, { k: v }, k)} />}
+          {s.location !== "outdoor" && (
+            <div className="flex items-center gap-2 text-[12px] text-slate-600">
+              <span className="w-[68px] shrink-0">{tr("ส่องที่", "Aim at")}</span>
+              <Chips value={selItem.aim === "bg" ? "bg" : "subj"} options={[["subj", tr("ตัวแบบ", "Subject")], ["bg", tr("ฉากหลังอย่างเดียว", "Backdrop only")]]} onPick={(v) => setItem(selItem.id, { aim: v === "bg" ? "bg" : undefined })} />
+            </div>
+          )}
           <Slider label={tr("ระยะ", "Distance")} k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
           <Slider label={tr("มุมรอบ", "Angle")} k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
           <Slider label={tr("มุมสูง", "Height")} k={`h${selItem.id}`} value={selItem.h} min={-40} max={85} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { h: v }, k)} />
@@ -881,7 +990,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? tr("ลากไฟ/กล้องได้", "Drag lights/camera") : tr("ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง", "Drag lights up/down · drag the dot to tilt")}</span>
       </div>
       {view2 === "plan"
-        ? <PlanView s={sv} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} />
+        ? <PlanView s={sv} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} onPower={(id, p) => setItem(id, { power: p }, `p${id}`)} />
         : <SideView s={sv} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}
     </div>
   );
@@ -903,20 +1012,37 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     );
   }
 
+  // แบบ A (เจ้าของเลือก 2026-11-30): ซ้าย = จอกล้อง (ล็อกอยู่กับที่) + ผัง + คำอธิบาย · ขวา = แผงเครื่องมือลอย พับได้ทั้งแผง/ทีละหมวด
+  //   มือถือ: จอกล้องติดบนจอ → ผัง → คำอธิบาย → เครื่องมือ
   return (
     <div ref={rootRef} className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">{toolbar}<div className="min-w-0 flex-1">{recipeBar}</div></div>
-      {/* มือถือ: จอกล้องติดบนจอ (ลากไฟในผังแล้วเห็นผลทันที) → ผัง → คำอธิบาย → ตัวตั้งค่า
-          PC: ซ้าย = ตั้งค่า · กลาง = ผัง · ขวา = จอกล้อง + คำอธิบาย */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[300px_minmax(0,1fr)_minmax(0,1.25fr)] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'ctl_plan_cam'_'ctl_plan_info']">
-        <div className="sticky top-0 z-20 bg-white pb-1 lg:top-2 lg:self-start lg:[grid-area:cam]">
-          <p className="mb-1 text-[12px] text-slate-500">{tr("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot)")}</p>
-          <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
-        </div>
-        <div className="order-1 space-y-2 lg:[grid-area:plan]">{views}{gearBox}</div>
-        <div className="order-2 space-y-2 lg:[grid-area:info]">{readout}{shotBox}{explainBox}</div>
-        <div className="order-3 space-y-2 lg:[grid-area:ctl]">{itemsBox}{subjectBox}{cameraBox}</div>
+      <div className="flex flex-wrap items-center gap-2">{toolbar}{recipeSelect}<div className="ml-auto flex items-center gap-1.5">{printBtn}
+        <button type="button" onClick={togglePanel} aria-expanded={panelOpen} className="hidden h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 lg:inline-flex">
+          <Icon name="layout-sidebar-right" /> {panelOpen ? tr("พับเครื่องมือ", "Hide tools") : tr("เครื่องมือ", "Tools")}
+        </button></div>
       </div>
+      <div className={`grid grid-cols-1 gap-3 ${panelOpen ? "lg:grid-cols-[minmax(0,1fr)_380px]" : "lg:grid-cols-[minmax(0,1fr)]"}`}>
+        <div className="min-w-0 space-y-3">
+          <div className="sticky top-0 z-20 bg-white pb-1">
+            <div className="mx-auto lg:max-w-[calc(55vh*4/3)]">
+              <p className="mb-1 flex items-center gap-1 text-[12px] text-slate-500"><Icon name="lock" /> {tr("จอกล้อง (ภาพที่ถ่ายได้) — ล็อกอยู่กับที่", "Camera view (the shot) — stays in place")}</p>
+              <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
+              <div className="mt-1.5">{readout}</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            <div>{views}</div>
+            <div className="space-y-2">{explainBox}{gearBox}</div>
+          </div>
+        </div>
+        {panelOpen && (
+          <aside className="space-y-2 lg:sticky lg:top-2 lg:max-h-[calc(100vh-1rem)] lg:self-start lg:overflow-y-auto lg:pr-1" aria-label={tr("เครื่องมือ", "Tools")}>
+            {itemsBox}{shotBox}{subjectBox}{cameraBox}
+          </aside>
+        )}
+        {!panelOpen && <div className="space-y-2 lg:hidden">{itemsBox}{shotBox}{subjectBox}{cameraBox}</div>}
+      </div>
+      {printStage}
     </div>
   );
 }

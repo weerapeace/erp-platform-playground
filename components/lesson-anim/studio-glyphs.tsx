@@ -9,7 +9,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { tr } from "@/lib/lang";
-import { ALLOWED_MODS, BACKDROPS, LIGHT_TYPES, MODIFIERS, MOD_REASON, canUseMod, type Backdrop, type LightType, type ModifierKey } from "@/lib/studio-light";
+import { ALLOWED_MODS, BACKDROPS, BACKDROP_SWATCHES, LIGHT_TYPES, MODIFIERS, MOD_REASON, canUseMod, type Backdrop, type LightType, type ModifierKey } from "@/lib/studio-light";
 
 const BODY = "#475569", FABRIC = "#E2E8F0", EDGE = "#64748B";
 
@@ -162,19 +162,33 @@ export function BackdropDefs({ prefix }: { prefix: string }) {
 }
 export const backdropFill = (b: Backdrop, prefix: string, rgbCss: string) => (BACKDROPS[b].pattern ? `url(#${prefix}${BACKDROPS[b].pattern})` : rgbCss);
 
-export function BackdropPicker({ value, onPick }: { value: Backdrop; onPick: (b: Backdrop) => void }) {
+/** ฉากหลัง: แบบสำเร็จ + สีเอง (สีสำเร็จ / เลือกสีได้ทุกสี) — เจ้าของเลือก 2026-11-30 */
+export function BackdropPicker({ value, color, onPick }: { value: Backdrop; color: string; onPick: (b: Backdrop, color?: string) => void }) {
+  const ring = (on: boolean) => `h-6 w-6 rounded-full border-2 ${on ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`;
   return (
-    <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label={tr("ฉากหลัง", "Backdrop")}>
-      {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
-        <button key={b} type="button" role="radio" aria-checked={b === value} onClick={() => onPick(b)} className={pickCls(b === value)}>
-          <svg viewBox="0 0 40 26" className="h-auto w-full rounded" aria-hidden="true">
-            <defs><BackdropDefs prefix={`bp${b}`} /></defs>
-            <rect width="40" height="26" fill={backdropFill(b, `bp${b}`, `rgb(${BACKDROPS[b].rgb.join(",")})`)} />
-            {BACKDROPS[b].cyc && <path d="M0 20 Q0 26 6 26 H0Z M40 20 Q40 26 34 26 H40Z" fill="#000" opacity="0.15" />}
-          </svg>
-          {BACKDROPS[b].label}
-        </button>
-      ))}
+    <div className="space-y-1.5">
+      <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label={tr("ฉากหลัง", "Backdrop")}>
+        {(Object.keys(BACKDROPS) as Backdrop[]).filter((b) => b !== "custom").map((b) => (
+          <button key={b} type="button" role="radio" aria-checked={b === value} onClick={() => onPick(b)} className={pickCls(b === value)}>
+            <svg viewBox="0 0 40 26" className="h-auto w-full rounded" aria-hidden="true">
+              <defs><BackdropDefs prefix={`bp${b}`} /></defs>
+              <rect width="40" height="26" fill={backdropFill(b, `bp${b}`, `rgb(${BACKDROPS[b].rgb.join(",")})`)} />
+              <path d="M0 20 Q0 26 6 26 H0Z M40 20 Q40 26 34 26 H40Z" fill="#000" opacity="0.15" />
+            </svg>
+            {BACKDROPS[b].label}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] text-slate-500">{tr("สีเอง", "Custom")}</span>
+        {BACKDROP_SWATCHES.map((c) => (
+          <button key={c} type="button" onClick={() => onPick("custom", c)} aria-label={tr(`ฉากสี ${c}`, `Backdrop ${c}`)} className={ring(value === "custom" && color === c)} style={{ background: c }} />
+        ))}
+        <label className={`relative overflow-hidden ${ring(value === "custom" && !BACKDROP_SWATCHES.includes(color))}`} title={tr("เลือกสีเอง", "Pick any color")}
+          style={{ background: value === "custom" && !BACKDROP_SWATCHES.includes(color) ? color : "conic-gradient(red, yellow, lime, cyan, blue, magenta, red)" }}>
+          <input type="color" value={color} onChange={(e) => onPick("custom", e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label={tr("เลือกสีฉากเอง", "Pick a backdrop color")} />
+        </label>
+      </div>
     </div>
   );
 }

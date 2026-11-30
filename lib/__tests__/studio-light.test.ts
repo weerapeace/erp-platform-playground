@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RECIPES, SUN_ID, applyRecipe, cameraResult, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
+import { RECIPES, SUN_ID, applyRecipe, backdropOf, cameraResult, beamAt, explain, canUseMod, cleanSetup, computeStudio, defaultSetup, fitMod, gearList, kelvinRgb, modSpec, shadeAt, type StudioLight, type StudioSetup } from "../studio-light";
 
 const one = (patch: Partial<StudioLight>, extra: Partial<StudioSetup> = {}): StudioSetup => ({
   ...defaultSetup(), ambient: 0, ...extra,
@@ -139,5 +139,25 @@ describe("studio-light", () => {
     expect(s.pose).toEqual({ turn: 180, head: -45, nod: 3 });
     expect(s.cam).toEqual({ mode: "manual", f: 2.8, shutter: 125, iso: 800 });
     expect(s.media).toBe("photo");
+  });
+  it("ไฟส่องฉาก: ฉากสว่างแต่ตัวแบบแทบไม่โดน · ไฟ RGB ไม่ถูกไวต์บาลานซ์อัตโนมัติหักสี", () => {
+    const base = { ...defaultSetup(), ambient: 0, bgDist: 1.4 };
+    const behind: StudioLight = { id: "b", kind: "light", type: "cob", mod: "grid", a: 180, d: 0.6, h: -10, power: 70, k: 5600, tilt: 0 };
+    const atSubj = computeStudio({ ...base, items: [behind] }).lights[0];
+    const atBg = computeStudio({ ...base, items: [{ ...behind, aim: "bg" }] }).lights[0];
+    expect(atBg.bgE).toBeGreaterThan(atSubj.bgE * 3);
+    expect(atBg.e).toBeLessThan(0.05);
+    const key: StudioLight = { id: "k", kind: "light", type: "cob", mod: "softbox", a: 40, d: 1.2, h: 30, power: 100, k: 5600, tilt: 0 };
+    const pink = computeStudio({ ...base, items: [key, { ...key, id: "p", a: -140, color: "#ff2f92" }] });
+    expect(pink.wbRgb).toEqual(computeStudio({ ...base, items: [key] }).wbRgb);
+    expect(pink.lights[1].rgb).toEqual([255, 47, 146]);
+  });
+
+  it("ฉากสีเอง + ฉากเก่า (อิฐ/ไม้/ปูน) กลายเป็นเทา", () => {
+    const s = cleanSetup({ backdrop: "custom", bgColor: "#123456" });
+    expect(backdropOf(s).rgb).toEqual([18, 52, 86]);
+    expect(cleanSetup({ backdrop: "brick" }).backdrop).toBe("gray");
+    const l = cleanSetup({ items: [{ kind: "light", color: "#ABCDEF", aim: "bg" }, { kind: "light", color: "red", aim: "x" }] }).items as StudioLight[];
+    expect([l[0].color, l[0].aim, l[1].color, l[1].aim]).toEqual(["#abcdef", "bg", undefined, undefined]);
   });
 });

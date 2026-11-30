@@ -22,11 +22,23 @@ export type SkyKind = "clear" | "thin" | "overcast" | "shade";
 export type SubjectKind = "bag" | "face" | "half" | "full";
 export type BagShape = "tote" | "cross" | "round";
 export type BagMaterial = "gloss" | "matte" | "fabric";
-export type Backdrop = "white" | "gray" | "black" | "blue" | "grad" | "brick" | "wood" | "concrete";
+/** ฉากหลัง (เจ้าของเลือก 2026-11-30: เอาอิฐ/ไม้/ปูนออก · เพิ่มสีเอง "custom" ใช้สีจาก bgColor) */
+export type Backdrop = "white" | "gray" | "black" | "blue" | "grad" | "custom";
 
 /** ไฟหนึ่งดวง · a = มุมรอบตัวแบบ (0 = ข้างกล้อง · + = ขวาของภาพ · ±180 = หลังตัวแบบ) · d = ระยะ (ม.) · h = มุมสูง (องศา, + = สูงกว่าตัวแบบ)
  *  tilt = เอียงหัวไฟขึ้น/ลงจากจุดเล็งตัวแบบ (องศา · + = เงยขึ้น) → ตัวแบบไปอยู่ขอบลำแสง (feathering) แสงอ่อนลง/นุ่มขึ้น ฉากหลังได้แสงต่างไป */
-export type StudioLight = { id: string; kind: "light"; type: LightType; mod: ModifierKey; a: number; d: number; h: number; power: number; k: number; tilt: number };
+export type StudioLight = { id: string; kind: "light"; type: LightType; mod: ModifierKey; a: number; d: number; h: number; power: number; k: number; tilt: number;
+  /** ไฟ RGB: มีค่า = ใช้สีนี้ (#rrggbb) แทนเคลวิน */
+  color?: string;
+  /** ส่องที่: ไม่มี = ตัวแบบ · "bg" = ฉากหลังอย่างเดียว (ไฟส่องฉาก) */
+  aim?: "bg";
+};
+const HEX = /^#[0-9a-f]{6}$/i;
+export const hexRgb = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+/** สีของไฟ: RGB ถ้าตั้งไว้ · ไม่งั้นตามเคลวิน */
+export const lightRgb = (l: { k: number; color?: string }): [number, number, number] => (l.color && HEX.test(l.color) ? hexRgb(l.color) : kelvinRgb(l.k));
+/** สีไฟ RGB สำเร็จรูป */
+export const RGB_PRESETS = ["#ff2f92", "#ef4444", "#f97316", "#facc15", "#22c55e", "#06b6d4", "#3b82f6", "#8b5cf6"];
 /** ตัวคุมแสง (รีเฟล็ก / V-flat / Flag) · วางด้วย a, d แบบเดียวกับไฟ */
 export type StudioControl = { id: string; kind: ControlKind; a: number; d: number };
 export type StudioItem = StudioLight | StudioControl;
@@ -41,6 +53,8 @@ export type StudioSetup = {
   camA: number;          // ตำแหน่งกล้องรอบตัวแบบ (องศา) · 0 = ตรงหน้า
   camH: number;          // มุมกล้องสูง/ต่ำ (องศา)
   wb: "auto" | number;   // ไวต์บาลานซ์กล้อง
+  /** สีฉากหลังเมื่อ backdrop = "custom" (#rrggbb) */
+  bgColor: string;
   ambient: number;       // แสงในห้อง 0-1 (ปิดไฟห้อง = 0)
   /** กลางแจ้ง (เจ้าของเลือก 2026-11-29): มีแดด + แสงฟ้า แทนฉากหลังและไฟห้อง */
   location: "studio" | "outdoor";
@@ -121,10 +135,16 @@ export const BACKDROPS: Record<Backdrop, { label: string; rgb: [number, number, 
   black: { get label() { return tr("ฉากดำ", "Black"); }, rgb: [22, 22, 22], cyc: true, get gear() { return tr("ฉากกระดาษ/ผ้าดำ + ขาฉาก", "Black paper/cloth backdrop + stand"); } },
   blue: { get label() { return tr("ฉากน้ำเงิน", "Blue"); }, rgb: [52, 88, 140], cyc: true, get gear() { return tr("ฉากกระดาษน้ำเงิน + ขาฉาก", "Blue paper backdrop + stand"); } },
   grad: { get label() { return tr("ไล่เทา", "Gray gradient"); }, rgb: [112, 112, 112], pattern: "grad", cyc: true, get gear() { return tr("ฉากผ้าไล่เฉด (หรือฉากเทา + ไฟส่องฉากเฉพาะกลาง)", "Painted gradient backdrop (or gray + a background light in the middle)"); } },
-  brick: { get label() { return tr("ผนังอิฐ", "Brick wall"); }, rgb: [150, 80, 60], pattern: "brick", cyc: false, get gear() { return tr("ฉากพิมพ์ลายอิฐ / ผนังอิฐจริง", "Printed brick backdrop / real brick wall"); } },
-  wood: { get label() { return tr("ไม้", "Wood"); }, rgb: [136, 92, 58], pattern: "wood", cyc: false, get gear() { return tr("ฉากพิมพ์ลายไม้ / แผ่นไม้", "Printed wood backdrop / wood boards"); } },
-  concrete: { get label() { return tr("ปูนเปลือย", "Concrete"); }, rgb: [152, 148, 142], pattern: "concrete", cyc: false, get gear() { return tr("ฉากพิมพ์ลายปูน / ผนังปูน", "Printed concrete backdrop / concrete wall"); } },
+  custom: { get label() { return tr("สีเอง", "Custom color"); }, rgb: [128, 128, 126], cyc: true, get gear() { return tr("ฉากกระดาษ/ผ้าตามสีที่เลือก + ขาฉาก", "Paper/cloth backdrop in the chosen color + stand"); } },
 };
+
+/** ฉากหลังของชุดนี้ (สีเอง = ใช้ bgColor) */
+export function backdropOf(s: Pick<StudioSetup, "backdrop" | "bgColor">) {
+  const b = BACKDROPS[s.backdrop] ?? BACKDROPS.gray;
+  return s.backdrop === "custom" ? { ...b, rgb: HEX.test(s.bgColor) ? hexRgb(s.bgColor) : b.rgb } : b;
+}
+/** สีฉากสำเร็จ (กดแล้วเป็น "สีเอง") */
+export const BACKDROP_SWATCHES = ["#b9483a", "#e8c547", "#2f6b4f", "#d9c3a9", "#6b4f8a", "#1f3a5f"];
 
 export const SUBJECTS: Record<SubjectKind, { label: string; person: boolean }> = {
   bag: { get label() { return tr("สินค้า (กระเป๋า)", "Product (bag)"); }, person: false },
@@ -192,7 +212,7 @@ export const newId = () => `i${Date.now().toString(36)}${(seq++).toString(36)}`;
 export function defaultSetup(): StudioSetup {
   return {
     subject: "bag", bag: { shape: "tote", material: "gloss", color: "#7a3b16" }, skin: "tan",
-    backdrop: "gray", bgDist: 1.2, lens: 85, camA: 0, camH: 5, wb: "auto", ambient: 0.1,
+    backdrop: "gray", bgColor: "#b9483a", bgDist: 1.2, lens: 85, camA: 0, camH: 5, wb: "auto", ambient: 0.1,
     location: "studio", sun: { time: 16.5, az: -120, sky: "clear" },
     pose: { turn: 0, head: 0, nod: 0 }, cam: { mode: "auto", f: 4, shutter: 125, iso: 400 }, media: "photo",
     items: [
@@ -222,7 +242,7 @@ export function cleanSetup(v: unknown): StudioSetup {
     const a = num(it.a, -180, 180, 0), dd = num(it.d, 0.3, 4, 1.5);
     if (it.kind === "light") {
       const type = pick(it.type, Object.keys(LIGHT_TYPES) as LightType[], "cob");
-      return [{ id, kind: "light", type, mod: fitMod(type, pick(it.mod, Object.keys(MODIFIERS) as ModifierKey[], "softbox")), a, d: dd, h: num(it.h, -40, 85, 20), power: num(it.power, 5, 100, 80), k: num(it.k, 2700, 7500, 5600), tilt: Math.round(num(it.tilt, -30, 30, 0)) }];
+      return [{ id, kind: "light", type, mod: fitMod(type, pick(it.mod, Object.keys(MODIFIERS) as ModifierKey[], "softbox")), a, d: dd, h: num(it.h, -40, 85, 20), power: num(it.power, 5, 100, 80), k: num(it.k, 2700, 7500, 5600), tilt: Math.round(num(it.tilt, -30, 30, 0)), ...(typeof it.color === "string" && HEX.test(it.color) ? { color: it.color.toLowerCase() } : {}), ...(it.aim === "bg" ? { aim: "bg" as const } : {}) }];
     }
     const kind = pick(it.kind, Object.keys(CONTROLS) as ControlKind[], "refl-white");
     return [{ id, kind, a, d: dd }];
@@ -231,7 +251,8 @@ export function cleanSetup(v: unknown): StudioSetup {
     subject: pick(o.subject, Object.keys(SUBJECTS) as SubjectKind[], d.subject),
     bag: { shape: pick(bag.shape, Object.keys(BAG_SHAPES) as BagShape[], d.bag.shape), material: pick(bag.material, Object.keys(BAG_MATERIALS) as BagMaterial[], d.bag.material), color: typeof bag.color === "string" && /^#[0-9a-f]{6}$/i.test(bag.color) ? bag.color : d.bag.color },
     skin: pick(o.skin, ["light", "tan", "deep"] as const, d.skin),
-    backdrop: pick(o.backdrop, Object.keys(BACKDROPS) as Backdrop[], d.backdrop),
+    backdrop: pick(o.backdrop, Object.keys(BACKDROPS) as Backdrop[], d.backdrop),   // อิฐ/ไม้/ปูน (เลิกแล้ว) → เทา
+    bgColor: typeof o.bgColor === "string" && HEX.test(o.bgColor) ? o.bgColor.toLowerCase() : d.bgColor,
     bgDist: num(o.bgDist, 0.3, 4, d.bgDist), lens: num(o.lens, 24, 200, d.lens), camA: num(o.camA, -90, 90, 0), camH: num(o.camH, -30, 45, d.camH),
     wb: o.wb === "auto" ? "auto" : num(o.wb, 2700, 7500, 5600), ambient: num(o.ambient, 0, 1, d.ambient),
     location: o.location === "outdoor" ? "outdoor" : "studio",
@@ -292,6 +313,7 @@ export type LightResult = {
   rgb: [number, number, number]; blocked: boolean; bgE: number; shape: (typeof MODIFIERS)[ModifierKey]["shape"]; front: boolean;
   beam: number;                            // ตัวแบบอยู่ตรงไหนของลำแสง (1 = กลางลำ · น้อยลง = เอียงหัวไฟออก/feathering)
   flash?: boolean;                         // แฟลช (ความสว่างไม่ขึ้นกับชัตเตอร์)
+  colored?: boolean;                       // ไฟ RGB (ไม่นับตอนกล้องตั้งไวต์บาลานซ์อัตโนมัติ)
 };
 
 export type StudioResult = {
@@ -343,8 +365,7 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const d = Math.max(0.3, it.d);
     const out = T.output * M.eff * (it.power / 100);
     const tilt = it.tilt ?? 0;
-    const beam = beamAt(tilt, M.spread);              // เอียงหัวไฟ → ตัวแบบไปอยู่ขอบลำ
-    const e0 = (out / (d * d)) * beam;
+    const bgAim = it.aim === "bg" && !outdoor;        // ไฟส่องฉาก: หันหัวไปที่ฉากหลัง
     const pos = planXZ(it.a, d);
     const blocked = flags.some((f) => { const [q1, q2] = flagSeg(f); return segCross(pos, [0, 0], q1, q2); });
     const scrimmed = scrims.some((f) => { const [q1, q2] = flagSeg(f); return segCross(pos, [0, 0], q1, q2); });
@@ -356,13 +377,16 @@ export function computeStudio(s: StudioSetup): StudioResult {
     // แนวตั้ง: หัวไฟก้มลงหาตัวแบบ (h − tilt) · ฉากอยู่ระดับเดียวกับตัวแบบแต่ไกลกว่า → ก้มน้อยกว่า
     const lightY = d * Math.sin(rad(it.h));
     const offV = (it.h - tilt) - (Math.atan2(lightY, Math.max(0.05, dB)) * 180) / Math.PI;
-    const bgBeam = beamAt(Math.hypot(offPlan, offV), M.spread);
+    // ตัวแบบได้แสงตามว่าอยู่ตรงไหนของลำ (ไฟส่องฉาก = ตัวแบบอยู่นอกลำ แทบไม่โดน)
+    const beam = bgAim ? beamAt(offPlan, M.spread) : beamAt(tilt, M.spread);
+    const e0 = (out / (d * d)) * beam;
+    const bgBeam = bgAim ? 1 : beamAt(Math.hypot(offPlan, offV), M.spread);
     const bgBlocked = flags.some((f) => { const [q1, q2] = flagSeg(f); return segCross(pos, bgPt, q1, q2); });
     const bgE = (out / Math.max(0.25, dB * dB)) * bgBeam * (bgBlocked ? 0.12 : 1);
     const apparent = M.size / d;
     const dir = lightDir(it, s.camA);
     // ขอบลำของตัวปรับแสงนุ่มกว่ากลางลำ (เทคนิค feathering) → นุ่มขึ้นนิดหน่อย
-    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1) * (scrimmed ? 0.45 : 1), soft: scrimmed ? Math.max(0.75, clamp01(apparent / 1.1)) : clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent: scrimmed ? Math.max(apparent, 1.2) : apparent, rgb: kelvinRgb(it.k), blocked, bgE: outdoor ? 0 : bgE, shape: scrimmed ? "rect" : M.shape, front: dir[2] > 0.1, beam, flash: it.type === "flash" });
+    lights.push({ id: it.id, dir, e: e0 * (blocked ? 0.06 : 1) * (scrimmed ? 0.45 : 1), soft: scrimmed ? Math.max(0.75, clamp01(apparent / 1.1)) : clamp01(apparent / 1.1 + (1 - beam) * 0.18), apparent: scrimmed ? Math.max(apparent, 1.2) : apparent, rgb: lightRgb(it), blocked, bgE: outdoor ? 0 : bgE, shape: scrimmed ? "rect" : M.shape, front: dir[2] > 0.1, beam, flash: it.type === "flash", colored: !!it.color });
   }
   // ── กลางแจ้ง: แดด (แหล่งแสงไกล ไม่ลดตามระยะ) + แสงฟ้า
   let sky: StudioResult["sky"]; let sunInfo: StudioResult["sun"];
@@ -418,8 +442,11 @@ export function computeStudio(s: StudioSetup): StudioResult {
     const e = (got * C.albedo) / Math.max(0.35, it.d * it.d) * 0.6;
     bounce.push({ dir: lightDir({ a: it.a, h: -5 }, s.camA), e, rgb: C.k ? kelvinRgb(C.k) : avgRgb });
   }
+  // ไวต์บาลานซ์อัตโนมัติ: ดูเฉพาะไฟสีขาว (เคลวิน) — ไฟ RGB ตั้งใจให้มีสี ไม่ถูกหักสีทิ้ง
+  const wl = lights.filter((l) => !l.colored), wE = wl.reduce((a, l) => a + l.e, 0);
+  const wAvg: [number, number, number] = wE > 0 ? [0, 1, 2].map((j) => wl.reduce((a, l) => a + l.e * l.rgb[j], 0) / wE) as [number, number, number] : [255, 255, 255];
   const fillFloor = Math.max(0, ((outdoor ? (sky?.e ?? 0) * 0.05 : s.ambient * 0.06) + totalE * 0.03) * (1 - Math.min(0.85, vflat * 0.7)));
-  const wbRgb = s.wb === "auto" ? (outdoor && sky ? ([0, 1, 2].map((j) => (avgRgb[j] * totalE + sky.rgb[j] * sky.e * 0.6) / (totalE + sky.e * 0.6 || 1)) as [number, number, number]) : avgRgb) : kelvinRgb(s.wb);
+  const wbRgb = s.wb === "auto" ? (outdoor && sky ? ([0, 1, 2].map((j) => (wAvg[j] * wE + sky.rgb[j] * sky.e * 0.6) / (wE + sky.e * 0.6 || 1)) as [number, number, number]) : wAvg) : kelvinRgb(s.wb);
   // กล้องวัดแสง: ให้ด้านที่สว่างที่สุดของตัวแบบ ≈ 0.9
   const probe = (n: V3) => { const c = shadeAt({ lights, bounce, fillFloor, sky } as StudioResult, n); return (c[0] + c[1] + c[2]) / 3; };
   const normals: V3[] = [-60, -30, 0, 30, 60].map((t) => [Math.sin(rad(t)), 0.15, Math.cos(rad(t))]);
@@ -536,11 +563,14 @@ export function explain(s: StudioSetup, r: StudioResult): string[] {
   if (r.ratio !== null && r.lights.length) out.push(tr(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`, `Light-to-shadow ratio ${ratioText(r.ratio)}`));
   if (key.beam < 0.97) out.push(tr(`เอียงหัวไฟหลัก${keyItem.tilt > 0 ? "เงยขึ้น" : "ก้มลง"} ${Math.abs(keyItem.tilt)}° (feathering): ตัวแบบอยู่ขอบลำแสง ได้แสง ${Math.round(key.beam * 100)}% ของกลางลำ แต่นุ่มขึ้น${keyItem.tilt > 0 ? " และแสงไปโดนฉากหลังมากขึ้น" : " และฉากหลังมืดลง"}`, `Key light tilted ${keyItem.tilt > 0 ? "up" : "down"} ${Math.abs(keyItem.tilt)}° (feathering): the subject sits at the beam edge and gets ${Math.round(key.beam * 100)}% of the center, but softer${keyItem.tilt > 0 ? ", and more light hits the background" : ", and the background gets darker"}`));
   if (key.blocked) out.push(tr("Flag บังทางไฟหลักอยู่ ตัวแบบจึงมืด — เลื่อน Flag ออกจากเส้นทางไฟ", "A flag is blocking the key light, so the subject is dark — move the flag out of the light path"));
-  const ks = s.items.filter((i): i is StudioLight => i.kind === "light").map((l) => l.k);
+  const ks = s.items.filter((i): i is StudioLight => i.kind === "light" && !i.color).map((l) => l.k);
   if (ks.length > 1 && Math.max(...ks) - Math.min(...ks) > 1200) out.push(tr("ไฟในฉากคนละสี: ฝั่งหนึ่งอุ่นอีกฝั่งเย็น — ตั้งใจทำได้ (ลุคหนัง) แต่ถ่ายสินค้าควรให้ทุกดวงสีเดียวกัน", "Lights have different colors: one side warm, the other cool — fine on purpose (film look), but for products keep all lights the same color"));
   if (s.wb !== "auto" && r.lights.length) { const avg = ks.reduce((a, b) => a + b, 0) / ks.length; if (Math.abs(avg - s.wb) > 1000) out.push(tr(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีไฟ (~${Math.round(avg / 100) * 100}K) ภาพจึง${s.wb > avg ? "ออกส้ม" : "ออกฟ้า"}`, `Camera white balance ${s.wb}K doesn't match the lights (~${Math.round(avg / 100) * 100}K), so the image looks ${s.wb > avg ? "orange" : "blue"}`)); }
   const bgRel = r.bgE;
   if (s.backdrop !== "black" && bgRel < 0.15) out.push(tr(`ฉากหลังมืดลงมาก: ตัวแบบห่างฉาก ${s.bgDist.toFixed(1)} ม. แสงไปไม่ถึง (ยิ่งห่างฉากยิ่งมืด) — อยากให้ฉากสว่าง เพิ่มไฟส่องฉาก`, `Background is very dark: the subject is ${s.bgDist.toFixed(1)} m from it and light doesn't reach (further = darker) — add a background light to brighten it`));
+  const bgLights = s.items.filter((i): i is StudioLight => i.kind === "light" && i.aim === "bg");
+  if (bgLights.length) out.push(tr(`ไฟส่องฉาก ${bgLights.length} ดวง: ทำให้ฉากหลังสว่าง/มีวงแสงหลังตัวแบบ แยกตัวแบบออกจากฉาก โดยไม่โดนตัวแบบ`, `${bgLights.length} background light${bgLights.length > 1 ? "s" : ""}: brightens the backdrop / adds a glow behind the subject to separate it, without hitting the subject`));
+  if (s.items.some((i) => i.kind === "light" && i.color)) out.push(tr("ไฟ RGB: สีไฟไม่ถูกหักด้วยไวต์บาลานซ์อัตโนมัติ (ตั้งใจให้มีสี) — ใช้เป็นไฟขอบ/ไฟฉากให้ภาพมีอารมณ์", "RGB light: auto white balance leaves its color alone (it's meant to be colored) — use it as a rim or background light for mood"));
   if (s.subject === "bag" && s.bag.material === "gloss") out.push(tr("หนังเงาสะท้อน “รูปทรงไฟ” ออกมาตรง ๆ — ตัวปรับแสงใหญ่ = แถบไล่แสงสวย · ไฟเปล่า = จุดจ้าเล็ก ๆ", "Glossy leather reflects the light's shape directly — a big modifier gives a nice gradient band, a bare light gives a small hot spot"));
   return out;
 }
@@ -612,6 +642,7 @@ export const RECIPES: (() => StudioRecipe)[] = [
   () => ({ key: "low-key", label: "Low-key", group: "อารมณ์ภาพ", why: tr("ไฟดวงเดียวลำแคบ (grid) ปิดไฟห้อง ฉากดำ + V-flat ดำด้านเงา — ส่วนใหญ่ของภาพมืด ดึงสายตาไปจุดเดียว หรู ลึกลับ", "One narrow-beam light (grid), room lights off, black background + black V-flat on the shadow side — most of the frame is dark, leading the eye to one spot; luxurious, mysterious"), look: tr("ด้านเงาดำสนิท · ฉากหลังไม่มีแสงหก", "Shadow side pure black · no spill on the background"), setup: { subject: "half", backdrop: "black", bgDist: 2.5, ambient: 0, items: [L({ mod: "grid", a: 70, d: 1, h: 35 }), C("vflat", -70, 0.7)] } }),
   () => ({ key: "rim", label: tr("Rim / ขอบสว่าง", "Rim light"), group: "อารมณ์ภาพ", why: tr("Strip box สองดวงหลังตัวแบบซ้าย-ขวา เกิดเส้นสว่างตามขอบ ตัดจากฉากมืด — ภาพกีฬา/รถ/สินค้าโชว์ทรง", "Two strip lights behind the subject left and right create bright edges against a dark background — sports, cars, product shapes"), look: tr("เส้นขอบสว่างสองข้าง กลางตัวมืด", "Bright edges on both sides, dark middle"), setup: { subject: "half", backdrop: "black", ambient: 0, items: [L({ type: "tube", mod: "bare", a: 140, d: 1.2, h: 20 }), L({ type: "tube", mod: "bare", a: -140, d: 1.2, h: 20 })] } }),
   () => ({ key: "window", label: tr("แสงหน้าต่าง", "Window light"), group: "อารมณ์ภาพ", why: tr("หน้าต่างด้านข้างคือซอฟต์บ็อกซ์ใหญ่ฟรี + รีเฟล็กขาวเปิดเงาฝั่งตรงข้าม — ภาพไลฟ์สไตล์ อบอุ่น เป็นธรรมชาติ", "A side window is a big free softbox + a white reflector to open the opposite shadow — warm, natural lifestyle pictures"), look: tr("แสงไล่จากฝั่งหน้าต่างไปเงานุ่ม · แววตาเป็นกรอบหน้าต่าง", "Light falls off from the window side into soft shadow · the catchlight shows a window frame"), setup: { subject: "half", backdrop: "white", ambient: 0.25, items: [L({ type: "window", mod: "window", a: 75, d: 1.2, h: 15, k: 6000 }), C("refl-white", -70, 0.9)] } }),
+  () => ({ key: "bg-light", label: tr("ไฟส่องฉาก", "Background light"), group: "อารมณ์ภาพ", why: tr("ไฟดวงเล็กวางหลังตัวแบบ หันหัวไปที่ฉาก ทำวงแสงหลังศีรษะ — ฉากเทากลายเป็นไล่แสงสวย ตัวแบบแยกจากฉากชัด ไม่โดนตัวแบบ", "A small light behind the subject aimed at the backdrop makes a glow behind the head — a gray backdrop becomes a nice gradient and the subject separates clearly, without the light hitting them"), look: tr("วงแสงบนฉากหลังหลังศีรษะ · ตัวแบบไม่สว่างขึ้น", "A pool of light on the backdrop behind the head · the subject doesn't get brighter"), setup: { subject: "half", backdrop: "gray", bgDist: 1.4, items: [L({ mod: "octa", a: 35, d: 1.3, h: 30 }), C("refl-white", -55, 0.9), L({ mod: "grid", a: 180, d: 0.6, h: -10, power: 70, aim: "bg" })] } }),
   () => ({ key: "teal-orange", label: tr("สองสี (ลุคหนัง)", "Two-color (film look)"), group: "อารมณ์ภาพ", why: tr("ไฟหลักอุ่น 3200K + ไฟขอบเย็น 6500K แล้วตั้งไวต์บาลานซ์ 4300K — ผิวอุ่นตัดกับเงาเย็น แบบภาพยนตร์", "Warm 3200K key + cool 6500K rim with white balance at 4300K — warm skin against cool shadows, the movie look"), look: tr("ฝั่งหน้าอุ่นส้ม · ขอบหลังฟ้า", "Warm orange front · blue edge at the back"), setup: { subject: "half", backdrop: "black", ambient: 0, wb: 4300, items: [L({ a: 40, d: 1.3, h: 25, k: 3200 }), L({ type: "tube", mod: "bare", a: -145, d: 1.3, h: 20, k: 6500, power: 80 })] } }),
   () => ({ key: "gloss-gradient", label: tr("สินค้าเงา · ไล่แสง", "Glossy product · gradient"), group: "สินค้า", why: tr("ผ้า diffuser ใหญ่สองข้าง สินค้าเงาสะท้อนเป็นแถบไล่ระดับ (gradient) บอกทรงโค้ง · ไม่มีไฟด้านหน้า กลางสินค้าจึงดำสะอาด ไม่มีจุดจ้า + Flag ด้านหลังกันแสงหกโดนฉาก — หลักถ่ายหนังเงา/ขวด/โลหะ", "Two big diffusers at the sides: a glossy product reflects them as gradient bands that show its curves · no front light, so the middle stays clean black with no hot spot + a flag behind stops spill on the background — the method for glossy leather/bottles/metal"), look: tr("แถบสะท้อนยาวนุ่มที่ขอบสองข้าง · กลางสินค้าไม่มีจุดจ้า", "Long soft reflections on both edges · no hot spot in the middle"), setup: { subject: "bag", bag: { shape: "tote", material: "gloss", color: "#1c1c1c" }, backdrop: "gray", items: [L({ type: "panel", mod: "diff", a: -75, d: 1, h: 20, power: 90 }), L({ type: "panel", mod: "diff", a: 75, d: 1, h: 20, power: 70 }), C("flag", 150, 0.9)] } }),
   () => ({ key: "white-product", label: tr("สินค้าบนฉากขาว", "Product on white"), group: "สินค้า", why: tr("ไฟนุ่มด้านบนเฉียงส่องสินค้า + ไฟสองดวงยิงฉากขาวให้ขาวสนิท (ตัดพื้นหลังง่าย) — ภาพหน้าร้านออนไลน์", "Soft light from above at an angle on the product + two lights on the white background to make it pure white (easy to cut out) — online store pictures"), look: tr("ฉากขาวไม่มีเทา · เงาใต้สินค้านุ่มบาง ๆ", "White background with no gray · thin soft shadow under the product"), setup: { subject: "bag", bag: { shape: "cross", material: "matte", color: "#7a3b16" }, backdrop: "white", bgDist: 1, items: [L({ mod: "octa", a: 25, d: 1.2, h: 45 }), C("refl-white", -60, 0.7), L({ mod: "bare", a: 165, d: 1, h: 10, power: 70 }), L({ mod: "bare", a: -165, d: 1, h: 10, power: 70 })] } }),
