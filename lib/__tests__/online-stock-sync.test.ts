@@ -1,0 +1,36 @@
+import { describe, it, expect } from "vitest";
+import { buildSyncPlan, summarizePlan, linesToSend, normalizeFloatRules, setParentFloat, type PlanInputCode, type PlanInputSku } from "@/lib/online-stock-sync";
+
+const ch = { brand_id: "b1", shop: "shopee" as const, buffer_qty: 2 };
+const sku = (id: string, erp: number | null, pending = 0, parent: string | null = "p-" + id): PlanInputSku => ({ sku_id: id, code: id.toUpperCase(), parent_id: parent, erp, pending });
+const code = (c: string, sku_id: string | null, stock: number | null, via: PlanInputCode["via"] = sku_id ? "code" : "none", shop: PlanInputCode["shop"] = "shopee", brand = "b1"): PlanInputCode => ({ shop, code: c, brand_id: brand, stock, sku_id, via });
+
+describe("buildSyncPlan", () => {
+  const skus = new Map([["a", sku("a", 40)], ["b", sku("b", 3, 1)], ["c", sku("c", null)], ["d", sku("d", 10, 0, "p-float")]]);
+  const lines = buildSyncPlan([
+    code("A", "a", 458), code("B", "b", 0), code("C", "c", 25), code("X", null, 7), code("IG", null, 5, "ignored"),
+    code("D", "d", 0), code("A-L", "a", 1), code("A", "a", 9, "code", "lazada"), code("A", "a", 9, "code", "shopee", "b2"),
+  ], skus, ch, { parents: { "p-float": 20 } });
+  const by = (c: string) => lines.find((l) => l.code === c)!;
+  it("เฉพาะร้าน+แบรนด์ของช่องนี้", () => expect(lines).toHaveLength(7));
+  it("ยอดส่ง = ในระบบ − รอส่ง − เผื่อ", () => { expect(by("A")).toMatchObject({ send: 38, status: "down" }); expect(by("B")).toMatchObject({ send: 0, status: "same" }); });
+  it("ยังไม่มียอดในระบบ = ไม่ส่ง (กันขึ้น 0 ทั้งร้าน)", () => expect(by("C")).toMatchObject({ send: null, status: "skip_no_erp" }));
+  it("ยังไม่จับคู่ / ไม่ต้องจับคู่ = ไม่ส่ง", () => { expect(by("X").status).toBe("skip_unmatched"); expect(by("IG").status).toBe("skip_ignored"); });
+  it("ยอดลอยรายรุ่น = ส่งยอดลอย", () => expect(by("D")).toMatchObject({ send: 20, floating: true, status: "up" }));
+  it("หลายรหัสชี้ SKU เดียว = แชร์ยอด", () => { expect(by("A").shared).toBe(2); expect(by("A-L").shared).toBe(2); expect(by("B").shared).toBe(1); });
+  it("ไม่ติดลบ", () => expect(buildSyncPlan([code("Z", "z", 5)], new Map([["z", sku("z", 1, 3)]]), ch, { parents: {} })[0].send).toBe(0));
+  it("สรุป + รายการที่จะส่ง", () => {
+    const s = summarizePlan(lines);
+    expect(s).toMatchObject({ total: 7, skip_no_erp: 1, skip_unmatched: 1, skip_ignored: 1, floating: 1, shared: 2 });
+    expect(linesToSend(lines).map((l) => l.code).sort()).toEqual(["A", "A-L", "D"]);
+  });
+  it("ร้านไม่บอกยอด (null) = ถือว่าเพิ่มขึ้น", () => expect(buildSyncPlan([code("Q", "a", null)], skus, ch, { parents: {} })[0].status).toBe("up"));
+});
+
+describe("ยอดลอย", () => {
+  it("ค่าผิดรูปถูกทิ้ง · ตั้ง/ล้างได้", () => {
+    expect(normalizeFloatRules({ parents: { p1: 20, p2: -1, p3: "x" } })).toEqual({ parents: { p1: 20 } });
+    expect(setParentFloat({ parents: { p1: 20 } }, "p1", null)).toEqual({ parents: {} });
+    expect(setParentFloat({ parents: {} }, "p2", 5.7)).toEqual({ parents: { p2: 5 } });
+  });
+});

@@ -19,10 +19,10 @@ export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
   const fresh = request.nextUrl.searchParams.get("fresh") === "1";
   try {
-    if (!fresh && cache && Date.now() - cache.at < TTL_MS) return NextResponse.json({ ...cache.data, cached: true });
+    if (!fresh && cache && Date.now() - cache.at < TTL_MS) return NextResponse.json({ ...cache.data, codes: undefined, cached: true });
     const data = await loadOnlineStock(supabaseAdmin());
     cache = { at: Date.now(), data };
-    return NextResponse.json({ ...data, cached: false });
+    return NextResponse.json({ ...data, codes: undefined, cached: false });
   } catch (e) {
     console.error("[online-stock]", e);
     return NextResponse.json({ error: "โหลดสต็อกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });

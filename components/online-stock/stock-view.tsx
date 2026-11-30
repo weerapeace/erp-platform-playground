@@ -26,13 +26,15 @@ import {
 import { OnlineStockDrawer } from "./sku-drawer";
 import { FlagBadges } from "./flag-badges";
 import { OnlineStockMatchView } from "./match-view";
+import { OnlineStockSyncView } from "./sync-view";
 import { RefreshShops } from "./refresh-shops";
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
-type OnlineStockTab = "stock" | "match";
+type OnlineStockTab = "stock" | "match" | "sync";
 const TABS: { key: OnlineStockTab; label: string }[] = [
   { key: "stock", label: "สต็อก" },
   { key: "match", label: "จับคู่รหัสร้าน" },
+  { key: "sync", label: "ส่งยอดขึ้นร้าน" },
 ];
 
 type ApiResult = {
@@ -109,6 +111,11 @@ export function OnlineStockView() {
     if (!parentId) return;
     setData((d) => d && { ...d, rows: d.rows.map((r) => (r.parent_id === parentId ? { ...r, low_at: lowAt, low_at_custom: custom } : r)) });
     setOpen((o) => (o && o.parent_id === parentId ? { ...o, low_at: lowAt, low_at_custom: custom } : o));
+  };
+  const applyFloat = (parentId: string | null, qty: number | null) => {
+    if (!parentId) return;
+    setData((d) => d && { ...d, rows: d.rows.map((r) => (r.parent_id === parentId ? { ...r, float_qty: qty } : r)) });
+    setOpen((o) => (o && o.parent_id === parentId ? { ...o, float_qty: qty } : o));
   };
 
   const shopCol = (s: StockShop): ColumnDef<TableRow> => ({
@@ -197,7 +204,7 @@ export function OnlineStockView() {
         ))}
       </div>
 
-      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : (<>
+      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} /> : (<>
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-7">
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
@@ -250,7 +257,7 @@ export function OnlineStockView() {
       </>)}
 
       {open && (
-        <OnlineStockDrawer row={open} windowDays={data?.window_days ?? 30} canEdit={canEdit} onClose={() => setOpen(null)} onLowAt={applyLowAt}
+        <OnlineStockDrawer row={open} windowDays={data?.window_days ?? 30} canEdit={canEdit} onClose={() => setOpen(null)} onLowAt={applyLowAt} onFloat={applyFloat}
           onRefill={can("pr.create") ? () => setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key }]) : undefined}
           suggestQty={suggestRefillQty(open)} />
       )}

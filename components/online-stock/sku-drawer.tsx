@@ -29,9 +29,10 @@ const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("th-TH", 
 const NORMAL_STATUS = new Set(["normal", "active", "activate", "live", "approved"]);
 const shopLabel = (c: string | null) => (c && isStockShop(c) ? STOCK_SHOP_LABEL[c] : c ?? "—");
 
-export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, onRefill, suggestQty }: {
+export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, onFloat, onRefill, suggestQty }: {
   row: OnlineStockRow; windowDays: number; canEdit: boolean; onClose: () => void;
   onLowAt: (parentId: string | null, lowAt: number, custom: boolean) => void;
+  onFloat: (parentId: string | null, qty: number | null) => void;
   onRefill?: () => void; suggestQty: number;
 }) {
   const toast = useToast();
@@ -71,6 +72,23 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
     finally { setSaving(false); }
   };
   const lowValid = /^\d+$/.test(lowInput.trim()) && Number(lowInput) <= LOW_AT_MAX;
+  const [floatInput, setFloatInput] = useState(row.float_qty == null ? "" : String(row.float_qty));
+  useEffect(() => { setFloatInput(row.float_qty == null ? "" : String(row.float_qty)); }, [row.float_qty]);
+  /** ยอดลอย (สินค้าสั่งผลิต) — ตอนส่งยอดขึ้นร้านใช้ค่านี้แทนยอดจริง · null = เลิกใช้ */
+  const saveFloat = async (value: number | null, opts: { undo?: boolean } = {}) => {
+    if (!row.parent_id) return;
+    setSaving(true);
+    try {
+      const r = await apiFetch("/api/online-stock/rules", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_id: row.parent_id, float_qty: value }) });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      onFloat(row.parent_id, j.float_qty ?? null);
+      const prev = (j.previous as { float_qty: number | null }).float_qty;
+      if (!opts.undo) toast.undo(value == null ? "เลิกใช้ยอดลอยแล้ว" : `ตั้งยอดลอยรุ่นนี้เป็น ${value} ชิ้นแล้ว`, () => saveFloat(prev, { undo: true }));
+      else toast.success("ย้อนกลับแล้ว");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    finally { setSaving(false); }
+  };
 
   return (
     <Drawer open onClose={onClose} title={row.code} description={[row.name, row.color].filter(Boolean).join(" · ") || undefined} size="lg" storageKey="online-stock-sku">
@@ -133,6 +151,21 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
               {!canEdit && <span className="text-[11px] text-slate-400">(ต้องมีสิทธิ์แก้สินค้าบนแพลตฟอร์ม)</span>}
             </div>
           ) : <p className="mt-1 text-xs text-slate-400">SKU นี้ยังไม่ผูกกับรุ่น — ตั้งจุดเตือนเองไม่ได้ (ใช้ค่าเริ่ม)</p>}
+          {row.parent_id && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+              <span className="text-xs font-semibold text-slate-600">ยอดลอย (สินค้าสั่งผลิต)</span>
+              <input value={floatInput} onChange={(e) => setFloatInput(e.target.value.replace(/[^\d]/g, ""))} inputMode="numeric" disabled={!canEdit || saving} placeholder="ไม่ใช้"
+                className="h-8 w-20 rounded-md border border-slate-300 px-2 text-right tabular-nums disabled:bg-slate-50" aria-label="ยอดลอย (ชิ้น)" />
+              <span className="text-xs text-slate-500">ชิ้น · ตอนส่งยอดขึ้นร้านจะส่งเลขนี้แทนยอดจริง (ไม่ขึ้นหมด)</span>
+              {canEdit && (
+                <>
+                  <button type="button" disabled={saving || floatInput === "" || Number(floatInput) === row.float_qty} onClick={() => void saveFloat(Number(floatInput))}
+                    className="h-8 rounded-md border border-slate-300 bg-white px-3 text-xs hover:bg-slate-50 disabled:opacity-50">บันทึก</button>
+                  {row.float_qty != null && <button type="button" disabled={saving} onClick={() => void saveFloat(null)} className="h-8 rounded-md border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">เลิกใช้ยอดลอย</button>}
+                </>
+              )}
+            </div>
+          )}
           {onRefill && (
             <button type="button" onClick={onRefill} className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs hover:bg-slate-50">
               <Icon value="i:shopping-cart-plus" />เปิดใบขอซื้อ / สั่งเติม

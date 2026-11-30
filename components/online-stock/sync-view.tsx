@@ -1,0 +1,159 @@
+"use client";
+
+/**
+ * แท็บ "ส่งยอดขึ้นร้าน" ในหน้าสต็อกขายออนไลน์ (ข้อ 4+5 รอบซิงก์ · 2026-11-30)
+ *   การ์ดร้าน×แบรนด์: โหมด ปิด / ทดลอง / ส่งจริง (ล็อก) + เผื่อยอด → ตารางทดลอง "ถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นอะไร"
+ *   ยอดลอยรายรุ่น (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก
+ * ⚠️ หน้านี้ไม่ส่งอะไรขึ้นร้าน — ส่งจริงล็อกจนปิดซิงก์ใน BigSeller + เจ้าของสั่ง
+ * ของกลาง: DataTable · useToast · ข้อมูล /api/online-stock/sync · กติกา lib/online-stock-sync
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import type { ColumnDef } from "@tanstack/react-table";
+import { DataTable } from "@/components/data-table";
+import { Icon } from "@/components/icon";
+import { useAuth } from "@/components/auth";
+import { useToast } from "@/components/toast";
+import { apiFetch } from "@/lib/api";
+import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
+import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, type SyncMode, type PlanLine, type PlanSummary, type PlanStatus } from "@/lib/online-stock-sync";
+
+type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; summary: PlanSummary };
+type Row = PlanLine & Record<string, unknown> & { status_label: string; note: string };
+const n0 = (n: number) => n.toLocaleString("th-TH");
+const STATUS_CLS: Record<PlanStatus, string> = {
+  up: "bg-emerald-50 text-emerald-700", down: "bg-amber-50 text-amber-800", same: "bg-slate-100 text-slate-500",
+  skip_no_erp: "bg-slate-100 text-slate-500", skip_unmatched: "bg-slate-100 text-slate-500", skip_ignored: "bg-slate-100 text-slate-400",
+};
+
+export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
+  const canEdit = can("products.platforms.edit");
+  const [channels, setChannels] = useState<Channel[] | null>(null);
+  const [erpCounted, setErpCounted] = useState(0);
+  const [liveAllowed, setLiveAllowed] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [lines, setLines] = useState<PlanLine[] | null>(null);
+  const [filter, setFilter] = useState<"change" | "all" | "skip">("change");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async (fresh = false) => {
+    setError(null);
+    try {
+      const q = new URLSearchParams(); if (fresh) q.set("fresh", "1"); if (sel) q.set("channel", sel);
+      const r = await apiFetch(`/api/online-stock/sync?${q}`);
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
+      const chs = j.channels as Channel[];
+      setChannels(chs); setErpCounted(Number(j.erp_counted) || 0); setLiveAllowed(!!j.live_allowed);
+      if (!sel && chs.length) setSel(chs[0].id);
+      setLines((j.lines as PlanLine[] | undefined) ?? null);
+    } catch (e) { setError(e instanceof Error ? e.message : "โหลดไม่สำเร็จ กรุณาลองใหม่"); }
+  }, [sel]);
+  useEffect(() => { void load(); }, [load]);
+
+  const patch = async (ch: Channel, body: { mode?: SyncMode; buffer_qty?: number }, undo = false) => {
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/online-stock/sync", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel_id: ch.id, ...body }) });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      if (undo) toast.success("ย้อนกลับแล้ว");
+      else toast.undo(`${ch.label}: ${body.mode ? `โหมด${SYNC_MODE_LABEL[body.mode]}` : `เผื่อ ${body.buffer_qty} ชิ้น`}`, () => patch(ch, body.mode ? { mode: j.previous.mode } : { buffer_qty: j.previous.buffer_qty }, true));
+      await load(true);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    finally { setBusy(false); }
+  };
+
+  const rows: Row[] = useMemo(() => (lines ?? [])
+    .filter((l) => filter === "all" || (filter === "change" ? l.status === "up" || l.status === "down" : l.status.startsWith("skip")))
+    .map((l) => ({
+      ...l, status_label: PLAN_STATUS_LABEL[l.status],
+      note: [l.floating ? "ยอดลอย" : "", l.shared > 1 ? `แชร์ยอด ${l.shared} รหัส` : "", l.send === 0 && (l.shop_now ?? 0) > 0 ? "จะขึ้นหมด" : ""].filter(Boolean).join(" · "),
+    })), [lines, filter]);
+  const cur = channels?.find((c) => c.id === sel) ?? null;
+
+  const cols: ColumnDef<Row>[] = [
+    { id: "code", accessorKey: "code", header: "รหัสบนร้าน", size: 170, cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span> },
+    { id: "sku_code", accessorKey: "sku_code", header: "SKU ในระบบ", size: 140, cell: ({ row }) => <span className="font-mono text-xs text-slate-600">{row.original.sku_code ?? "—"}</span> },
+    { id: "erp", accessorKey: "erp", header: "ในระบบ", size: 70, cell: ({ row }) => row.original.erp == null ? <span className="text-slate-300">–</span> : n0(row.original.erp) },
+    { id: "pending", accessorKey: "pending", header: "รอส่ง", size: 60, cell: ({ row }) => row.original.pending ? n0(row.original.pending) : "" },
+    { id: "buffer", accessorKey: "buffer", header: "เผื่อ", size: 55 },
+    { id: "send", accessorKey: "send", header: "จะส่ง", size: 70, cell: ({ row }) => row.original.send == null ? <span className="text-slate-300">–</span> : <b className="tabular-nums">{n0(row.original.send)}</b> },
+    { id: "shop_now", accessorKey: "shop_now", header: "ร้านตอนนี้", size: 80, cell: ({ row }) => row.original.shop_now == null ? "?" : n0(row.original.shop_now) },
+    { id: "status_label", accessorKey: "status_label", header: "ผล", size: 170, cell: ({ row }) => <span className={`rounded px-1.5 py-px text-[11px] ${STATUS_CLS[row.original.status]}`}>{row.original.status_label}</span> },
+    { id: "note", accessorKey: "note", header: "หมายเหตุ", size: 160, cell: ({ row }) => <span className="text-[11px] text-amber-700">{row.original.note}</span> },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <Icon value="i:alert-triangle" className="mr-1" />
+        ตอนนี้ BigSeller ยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ทดลองดูอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; {liveAllowed ? "เปิดได้แล้ว" : "ล็อกไว้"} จนกว่าจะปิดซิงก์ใน BigSeller และคุณสั่งเปิด
+      </div>
+      {erpCounted === 0 && channels && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          คลังออนไลน์ในระบบ (WH-ONLINE) ยังไม่มียอด → ทุกรหัสจะขึ้น &quot;ไม่ส่ง: ยังไม่มียอดในระบบ&quot; · ขั้นแรก: <Link href="/inventory/count" className="underline">เปิดรอบนับคลังออนไลน์</Link> แล้วสแกนนับ · และ <button type="button" onClick={onGoMatch} className="underline">จับคู่รหัสร้าน</button> ให้ครบ
+        </div>
+      )}
+      {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error} <button type="button" onClick={() => void load(true)} className="ml-2 underline">ลองใหม่</button></div>}
+
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        {(channels ?? []).map((c) => {
+          const on = c.id === sel;
+          const s = c.summary;
+          return (
+            <div key={c.id} role="button" tabIndex={0} onClick={() => { setSel(c.id); setLines(null); }} onKeyDown={(e) => { if (e.key === "Enter") { setSel(c.id); setLines(null); } }}
+              className={`cursor-pointer rounded-xl border p-3 text-sm ${on ? "border-blue-400 bg-blue-50/60" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+              <div className="flex items-center justify-between gap-2"><span className="font-medium text-slate-800">{STOCK_SHOP_LABEL[c.shop]}</span><span className="truncate text-xs text-slate-500">{c.brand_name ?? ""}</span></div>
+              <div className="mt-2 flex gap-1" onClick={(e) => e.stopPropagation()}>
+                {SYNC_MODES.map((m) => {
+                  const locked = m === "live" && !liveAllowed;
+                  return (
+                    <button key={m} type="button" disabled={!canEdit || busy || (locked && c.mode !== "live")} title={locked ? "ล็อกไว้จนกว่าจะปิดซิงก์ใน BigSeller + เจ้าของสั่ง" : undefined}
+                      onClick={() => c.mode !== m && void patch(c, { mode: m })}
+                      className={`rounded-md border px-2 py-0.5 text-xs ${c.mode === m ? (m === "live" ? "border-rose-400 bg-rose-50 text-rose-700" : "border-blue-400 bg-blue-100 text-blue-800") : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"} disabled:opacity-50`}>
+                      {locked && <Icon value="i:lock" className="mr-0.5" />}{SYNC_MODE_LABEL[m]}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-slate-500" onClick={(e) => e.stopPropagation()}>
+                เผื่อ
+                <input type="number" min={0} defaultValue={c.buffer_qty} disabled={!canEdit || busy} key={`${c.id}-${c.buffer_qty}`}
+                  onBlur={(e) => { const v = Math.floor(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v !== c.buffer_qty) void patch(c, { buffer_qty: v }); }}
+                  className="h-7 w-14 rounded border border-slate-200 px-1.5 text-right tabular-nums" aria-label={`เผื่อยอด ${c.label}`} />
+                ชิ้น/รหัส
+              </div>
+              <div className="mt-2 text-[11px] text-slate-500">
+                จะเปลี่ยน {n0(s.up + s.down)} · ขึ้นหมด {n0(s.to_zero)} · ไม่ส่ง {n0(s.skip_no_erp + s.skip_unmatched + s.skip_ignored)}{s.shared ? ` · แชร์ยอด ${n0(s.shared)}` : ""}
+              </div>
+            </div>
+          );
+        })}
+        {channels && !channels.length && <p className="text-sm text-slate-500">ยังไม่มีร้านที่มีรายการสินค้า</p>}
+      </div>
+
+      {cur && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <b className="text-slate-800">ทดลอง: ถ้าส่งตอนนี้ {cur.label} จะเปลี่ยนเป็น</b>
+            {(["change", "all", "skip"] as const).map((f) => (
+              <button key={f} type="button" onClick={() => setFilter(f)} className={`rounded-full border px-3 py-1 text-xs ${filter === f ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>
+                {f === "change" ? `จะเปลี่ยน ${n0(cur.summary.up + cur.summary.down)}` : f === "all" ? `ทั้งหมด ${n0(cur.summary.total)}` : `ไม่ส่ง ${n0(cur.summary.skip_no_erp + cur.summary.skip_unmatched + cur.summary.skip_ignored)}`}
+              </button>
+            ))}
+            <button type="button" onClick={() => void load(true)} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs hover:bg-slate-50"><Icon value="i:refresh" />คิดใหม่</button>
+          </div>
+          <DataTable<Row> data={rows} columns={cols} loading={lines == null} emptyMessage={filter === "change" ? "ไม่มีรหัสที่ยอดจะเปลี่ยน" : "ไม่มีรายการ"}
+            searchPlaceholder="ค้นรหัสบนร้าน / SKU" searchableKeys={["code", "sku_code"]} tableId="online-stock-sync" pageSize={50}
+            exportFilename={`stock-sync-plan-${cur.shop}`} exportEntityType="online_stock_sync_plan" canCheck={(p) => can(p as Parameters<typeof can>[0])}
+            enableCards cardConfig={{ primary: "code", subtitle: "status_label", metrics: ["erp", "send", "shop_now"], lines: ["sku_code", "note"] }} />
+          <p className="text-[11px] text-slate-400">จะส่ง = ในระบบ − รอส่ง − เผื่อ · ยอดลอย (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก · &quot;แชร์ยอด&quot; = หลายรหัสบนร้าน (เช่นไซซ์) ใช้ SKU เดียว ระบบส่งยอดเต็มให้ทุกรหัส — ต้องตัดสินใจก่อนเปิดส่งจริง</p>
+        </>
+      )}
+    </div>
+  );
+}

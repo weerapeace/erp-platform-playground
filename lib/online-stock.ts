@@ -56,6 +56,8 @@ export type OnlineStockRow = {
   /** จุดเตือนใกล้หมดของรุ่นนี้ (ตั้งเองหรือค่าเริ่ม) */
   low_at: number;
   low_at_custom: boolean;
+  /** ยอดลอยของรุ่น (สินค้าสั่งผลิต — ตอนส่งขึ้นร้านใช้ยอดนี้แทนยอดจริง) · null = ไม่ได้ตั้ง */
+  float_qty?: number | null;
 };
 
 export type StockFlag = "out_all" | "out_some" | "mismatch" | "low" | "refill" | "sold_out" | "not_listed" | "placeholder";
