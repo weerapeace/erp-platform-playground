@@ -4410,8 +4410,12 @@ export function MasterRecordDrawer({
         ? {
             // Parent SKU (มี id แล้ว) → ใต้ช่องมีกล่อง 🌐 หมวดบนเว็บ (แก้หมวดเว็บแต่ละร้านได้ตรงนี้)
             platform_category_id: ({ value, onChange, disabled, recordId }) => (
-              <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder={tr("— เลือกหมวดกลาง —", "— select central category —")}
-                webParentId={moduleKey === "parent-skus-v2" ? recordId : null} />
+              <>
+                <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder={tr("— เลือกหมวดกลาง —", "— select central category —")}
+                  webParentId={moduleKey === "parent-skus-v2" ? recordId : null} />
+                {/* Parent ใหม่ต้องเลือก (lib/create-required · API กลางตรวจซ้ำ) */}
+                {moduleKey === "parent-skus-v2" && !recordId && !value && <p className="text-[11px] text-red-500 mt-0.5">{tr("* ต้องเลือกก่อนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน)", "* Required to create (used for the photo checklist and shop categories)")}</p>}
+              </>
             ),
             ...(moduleKey === "parent-skus-v2"
               ? {

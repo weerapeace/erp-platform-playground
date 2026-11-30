@@ -42,6 +42,7 @@ import { taskTypeLabel, useCreativeOptions } from "./use-options";
 import { PlatformChip } from "./platform-chip";
 import { TaskPlatformListing, usePlatformListedStatus } from "./task-platform-listing";
 import { TaskReadinessBar } from "./task-readiness-bar";
+import { TaskPhotoShots } from "./task-photo-shots";
 
 import { TaskBriefBoard } from "./task-reference-board";
 import { copyText } from "@/components/copy-button";
@@ -367,6 +368,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
               </>)}
               {d.blocker_status === "blocked" && d.blocker_reason && <p className="text-xs text-red-600 mt-1">⚠ {t("ติดปัญหา", "Blocked")}: {d.blocker_reason}</p>}
             </div>
+            {/* เช็กลิสต์รูปถ่ายตามหมวดกลางของ Parent (เจ้าของเลือก 2026-11-30) */}
+            {parentList.length > 0 && <TaskPhotoShots taskId={d.id} parentKey={parentList.map((x) => x.id).join(",")} />}
           </div>
 
           {/* แท็บ งาน/คอนเทนต์ เลิกใช้ 2026-11-22 (เจ้าของเลือก) — รายการคอนเทนต์อยู่ในกล่องบนแล้ว (เพิ่ม/จากบรีฟ/แนบที่มี/เปลี่ยนสถานะ/เปิดดู) */}

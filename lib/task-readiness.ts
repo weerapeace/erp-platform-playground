@@ -11,7 +11,7 @@ import { listingChecks, type QuickCheckParent } from "@/lib/product-listing-chec
 
 export const READINESS_RULES_KEY = "task_readiness_rules";
 
-export type ReadinessKey = "desc" | "warranty" | "price" | "sku" | "img" | "size" | "color" | "platform" | "category";
+export type ReadinessKey = "desc" | "warranty" | "price" | "sku" | "img" | "size" | "color" | "platform" | "category" | "shots";
 export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: string; hint: string }[] = [
   { key: "desc", label: "รายละเอียดสินค้า", label_en: "Description", hint: "Description ไทย+อังกฤษ ครบ ไม่ซ้ำ ตัวเลขตรงกัน (กฎเดียวกับปุ่มตรวจเร็ว)" },
   { key: "warranty", label: "ข้อมูลรับประกัน", label_en: "Warranty", hint: "ช่องรับประกันของ Parent (ใส่ \"ไม่มีรับประกัน\" ก็นับว่าตั้งแล้ว)" },
@@ -21,12 +21,14 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   { key: "size", label: "ขนาด / น้ำหนัก", label_en: "Size / weight", hint: "ใส่ขนาด (กว้าง×สูง×หนา) และน้ำหนัก" },
   { key: "color", label: "ชื่อสีไทย/อังกฤษ", label_en: "Color names", hint: "ทุก SKU มีชื่อสีไทยและอังกฤษ ถูกภาษา" },
   { key: "platform", label: "ลงครบทุก Platform", label_en: "All platforms listed", hint: "ทุกร้านที่เลือกในงานลงสินค้าแล้ว" },
-  // หมวดหมู่ร้านบนแต่ละ Platform เลือกตอนลงสินค้า (ตัวช่วยลงร้าน) ไม่ได้เก็บที่ Parent — ช่อง platform_category_id ใช้แค่ 1/1,472 รุ่น
-  // จึงเช็ก "หมวดหมู่สินค้า" ของ Parent (category_id · มีข้อมูล 1,442/1,472) แทน — แก้หลังตรวจข้อมูลจริง 2026-11-21
-  { key: "category", label: "หมวดหมู่สินค้า", label_en: "Product category", hint: "ตั้งหมวดหมู่สินค้าของ Parent แล้ว (หมวดบนร้านเลือกตอนลงสินค้า)" },
+  // เดิม (11-21) เช็กหมวด Odoo (category_id) เพราะตอนนั้นหมวดกลางยังว่างเกือบหมด · 2026-11-30 หมวดกลางมี 1,269/1,516 แล้ว
+  // เจ้าของเลือก (ข้อ 12) เปลี่ยนเป็น "หมวดกลางสำหรับลงขาย" (platform_category_id) = หมวดที่ระบบใช้จับคู่หมวดของแต่ละร้านจริง
+  { key: "category", label: "หมวดกลางสำหรับลงขาย", label_en: "Central listing category", hint: "ตั้งหมวดกลางสำหรับลงขายของ Parent แล้ว (ระบบใช้จับคู่หมวดของแต่ละร้าน)" },
+  // เช็กลิสต์รูปถ่ายต่อหมวดกลาง (lib/photo-shots) — นับเฉพาะช็อตบังคับ · หมวดที่ยังไม่ตั้งเช็กลิสต์ = ไม่นับข้อนี้
+  { key: "shots", label: "ถ่ายรูปครบ", label_en: "Photo shots done", hint: "ช็อตบังคับในเช็กลิสต์รูปถ่ายของหมวดติ๊กครบ (ตั้งรายการที่แท็บ เช็กลิสต์รูปถ่าย)" },
 ];
-/** ค่าเริ่มต้น (ยังไม่ตั้ง) = ชุดที่เจ้าของเลือก 2026-11-21 */
-export const DEFAULT_READINESS: ReadinessKey[] = ["desc", "warranty", "price", "sku", "img", "size", "color", "platform", "category"];
+/** ค่าเริ่มต้น (ยังไม่ตั้ง) = ชุดที่เจ้าของเลือก 2026-11-21 + ถ่ายรูปครบ (2026-11-30) */
+export const DEFAULT_READINESS: ReadinessKey[] = ["desc", "warranty", "price", "sku", "img", "size", "color", "platform", "category", "shots"];
 
 export type ReadinessRules = { default: ReadinessKey[] | null; byType: Record<string, ReadinessKey[]> };
 const KEYS = new Set<string>(READINESS_DEFS.map((d) => d.key));
@@ -45,7 +47,10 @@ export function readinessKeysFor(rules: ReadinessRules | null, taskType: string 
 }
 
 /** ข้อมูล Parent ที่ใช้เช็ก = ข้อมูลตรวจเร็ว + ช่องเพิ่ม (รับประกัน/น้ำหนัก/หมวดสินค้า) */
-export type ReadinessParent = QuickCheckParent & { warranty?: string | null; weight_g?: number | null; category_id?: string | null; category_name?: string | null };
+export type ReadinessParent = QuickCheckParent & { warranty?: string | null; weight_g?: number | null; category_id?: string | null; category_name?: string | null;
+  platform_category_id?: string | null;
+  /** ช็อตบังคับของ Parent ในงานนี้ (lib/photo-shots) · null/ไม่มี = หมวดยังไม่ตั้งเช็กลิสต์ */
+  shots?: { required: number; requiredDone: number } | null };
 /** สถานะลงร้าน: code ร้าน → ลงครบทุกรุ่นไหม (ร้านที่ระบบลงสินค้าไม่ได้ = ไม่อยู่ใน map) · null = ยังโหลดไม่เสร็จ */
 export type PlatformListed = Record<string, boolean> | null;
 
@@ -85,6 +90,12 @@ export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], 
       }
       out.push(item); continue;
     }
+    if (def.key === "shots") {
+      const withShots = parents.filter((p) => p.shots && p.shots.required > 0);
+      if (!withShots.length) continue;   // หมวดยังไม่ตั้งเช็กลิสต์ / ไม่มีช็อตบังคับ = ไม่นับข้อนี้
+      for (const p of withShots) if (p.shots!.requiredDone < p.shots!.required) fail(p, `ถ่ายช็อตบังคับแล้ว ${p.shots!.requiredDone}/${p.shots!.required}`);
+      out.push(item); continue;
+    }
     if (!parents.length) { fail(null, "ยังไม่ผูก Parent SKU"); out.push(item); continue; }
     for (const p of parents) {
       const lk = LISTING_KEYS[def.key];
@@ -92,7 +103,7 @@ export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], 
       if (def.key === "size" && !(Number(p.weight_g) > 0)) fail(p, "ยังไม่ใส่น้ำหนัก");
       if (def.key === "warranty" && !String(p.warranty ?? "").trim()) fail(p, "ยังไม่ตั้งข้อมูลรับประกัน");
       if (def.key === "sku" && !p.skus.length) fail(p, "ยังไม่มี SKU");
-      if (def.key === "category" && !p.category_id) fail(p, "ยังไม่ตั้งหมวดหมู่สินค้า");
+      if (def.key === "category" && !p.platform_category_id) fail(p, "ยังไม่ตั้งหมวดกลางสำหรับลงขาย");
     }
     out.push(item);
   }

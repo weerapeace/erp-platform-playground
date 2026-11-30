@@ -220,7 +220,11 @@ export default function ParentSKUsV2Page() {
       ...(CONFIG.formRenderers ?? {}),
       // มี id แล้ว → ใต้ช่องมีกล่อง 🌐 หมวดบนเว็บ (แก้หมวดเว็บแต่ละร้านได้ตรงนี้ · ต้องตั้งคู่กับ master-crud)
       platform_category_id: ({ value, onChange, disabled, recordId }) => (
-        <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder="— เลือกหมวดกลาง —" webParentId={recordId} />
+        <>
+          <CentralCategoryPicker value={(value as string) || null} onChange={(id) => onChange(id)} disabled={disabled} placeholder="— เลือกหมวดกลาง —" webParentId={recordId} />
+          {/* บังคับตอนสร้างใหม่ (lib/create-required · API กลางตรวจซ้ำ) — Parent เดิมที่ยังว่างแก้/บันทึกได้ตามเดิม */}
+          {!recordId && !value && <p className="text-[11px] text-red-500 mt-0.5">* ต้องเลือกก่อนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน)</p>}
+        </>
       ),
       // "ใส่อะไรได้บ้าง" — ชิปจากรายการกลาง (ต้องตั้งคู่กับ MasterRecordDrawer ใน master-crud ด้วย)
       fits: ({ value, onChange, disabled }) => <ParentFitField mode="edit" value={value} onChange={onChange} canEdit={!disabled} />,

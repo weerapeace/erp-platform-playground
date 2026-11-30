@@ -224,6 +224,7 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
     if (!codeUp) { toast.error(L("กรอกรหัส Parent SKU", "Enter the Parent SKU code")); return; }
     if (codeExists) { toast.error(L(`รหัส ${codeUp} มีแล้ว`, `${codeUp} already exists`)); return; }
     if (!nameTh.trim()) { toast.error(L("กรอกชื่อสินค้า (ไทย)", "Enter the Thai product name")); return; }
+    if (!catId) { toast.error(L("เลือกหมวดกลางสำหรับลงขายก่อน", "Pick a central listing category first")); return; }
     setSaving(true);
     try {
       const res = await apiFetch("/api/master-v2/parent-skus", {
@@ -291,9 +292,10 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
             )}
           </span>
         </label>
-        {/* หมวดกลาง */}
-        <div><span className={label}>{L("หมวดกลางสำหรับลงขาย", "Central listing category")}</span>
+        {/* หมวดกลาง — บังคับตอนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน · lib/create-required) */}
+        <div><span className={catId ? label : `${label} !text-red-600`}>{L("หมวดกลางสำหรับลงขาย *", "Central listing category *")}</span>
           <div className="mt-0.5"><CentralCategoryPicker value={catId} onChange={setCatId} showMap={false} placeholder={L("— เลือกหมวดกลาง —", "— Pick a category —")} /></div>
+          {!catId && <p className="text-[11px] text-red-500 mt-0.5">{L("เลือกก่อนบันทึก · ใช้เลือกเช็กลิสต์รูปถ่ายและหมวดตอนลงร้าน", "Pick before saving · used for the photo checklist and shop categories")}</p>}
         </div>
         {/* แบรนด์ */}
         <div className="sm:col-span-2"><span className={label}>{L("แบรนด์", "Brand")}</span>

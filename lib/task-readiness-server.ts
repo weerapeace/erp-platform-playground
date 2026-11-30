@@ -9,6 +9,8 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadTaskImages } from "@/lib/task-images-server";
 import { plainColor } from "@/lib/product-listing-checks";
+import { shotsFor, shotSummary } from "@/lib/photo-shots";
+import { loadShotLists, loadShotState } from "@/lib/photo-shots-server";
 import { cleanReadinessRules, readinessKeysFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessParent } from "@/lib/task-readiness";
 
 type Db = ReturnType<typeof supabaseAdmin>;
@@ -19,10 +21,12 @@ export type ReadinessParentsLoad = { ok: true; parents: ReadinessParent[] } | { 
 
 export async function loadReadinessParents(admin: Db, taskId: string): Promise<ReadinessParentsLoad> {
   const r = await loadTaskImages(admin, taskId, {
-    parentCols: ", introduction, description, english_description, size_length_cm, size_height_cm, size_thickness_cm, size_not_needed, custom_size, warranty, weight_g, category_id",
+    parentCols: ", introduction, description, english_description, size_length_cm, size_height_cm, size_thickness_cm, size_not_needed, custom_size, warranty, weight_g, category_id, platform_category_id",
     skuCols: ", color_platform_th, color_platform_en, list_price, fake_price",
   });
   if (!r.ok) return { ok: false, status: r.status, error: r.error };
+  // เช็กลิสต์รูปถ่าย (ข้อ "ถ่ายรูปครบ") — รายการช็อตต่อหมวดกลาง + ช็อตที่ติ๊กแล้วของงานนี้
+  const [shotLists, shotState] = r.data.parents.length ? await Promise.all([loadShotLists(admin), loadShotState(admin, taskId)]) : [null, {}];
   const pRow = new Map(r.parentRows.map((x) => [String(x.id), x]));
   const sRow = new Map(r.skuRows.map((x) => [String(x.id), x]));
   const parents: ReadinessParent[] = r.data.parents.map((p) => {
@@ -34,6 +38,13 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
       size: l || h || t ? { length: l, height: h, thickness: t } : null,
       size_not_needed: row.size_not_needed === true, custom_size: str(row.custom_size),
       warranty: str(row.warranty), weight_g: num(row.weight_g), category_id: row.category_id != null ? String(row.category_id) : null,
+      platform_category_id: row.platform_category_id != null ? String(row.platform_category_id) : null,
+      shots: (() => {
+        const list = shotsFor(shotLists, row.platform_category_id != null ? String(row.platform_category_id) : null);
+        if (!list.length) return null;
+        const s = shotSummary(list, p.id, shotState);
+        return { required: s.required, requiredDone: s.requiredDone };
+      })(),
       parent_images: p.images.length, description_images: p.description.length, thumbs: p.images.slice(0, 6).map((x) => x.key),
       skus: p.skus.map((s) => {
         const sr = sRow.get(s.id) ?? {};

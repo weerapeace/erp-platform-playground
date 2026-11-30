@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
+import { missingOnCreate } from "@/lib/create-required";
 import { guardApi } from "@/lib/api-auth";
 import { timeRoute } from "@/lib/api-timing";
 import { getFieldAccess, stripHidden, stripReadonly } from "@/lib/field-permissions";
@@ -827,6 +828,9 @@ async function _POST(
   const requiredCols = await requiredColumnsFor(admin, cfg.table);
   const missing = requiredCols.filter((k) => payload[k] === undefined || payload[k] === null || payload[k] === "");
   if (missing.length) return NextResponse.json({ error: `กรอกข้อมูลไม่ครบ: ${missing.join(", ")}` }, { status: 400 });
+  // ช่องที่บังคับเฉพาะตอนสร้างใหม่ (เช่น หมวดกลางสำหรับลงขายของ Parent) — lib/create-required
+  const createMiss = missingOnCreate(cfg.table, payload);
+  if (createMiss) return NextResponse.json({ error: createMiss }, { status: 400 });
 
   // สิทธิ์ระดับฟิลด์ (ของกลาง) — ตัดคอลัมน์ที่ role นี้แก้ไม่ได้ออกก่อนเขียน
   const access = await getFieldAccess(request, admin, cfg.table);

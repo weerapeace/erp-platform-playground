@@ -40,6 +40,7 @@ import { IconField } from "@/components/icon/icon-field";
 import { cleanLabelStyle, labelTextStyle, labelToTextStyle, textStyleToLabel, LABEL_DEFAULT_PX } from "@/lib/task-type-label-style";
 import { TextStyleControl } from "@/components/text-style-control";
 import { Popover } from "@/components/popover";
+const PhotoShotSettings = dynamic(() => import("../photo-shot-settings").then((m) => m.PhotoShotSettings), { ssr: false });
 
 // ประวัติไฟล์ = ตัวเดียวกับมุมมอง "ประวัติไฟล์" ใน Task Manager (โหลดเมื่อเปิดแท็บ — ไม่ถ่วงหน้าตั้งค่า) · เจ้าของขอ 2026-11-12 ให้หาง่ายจากปุ่มตั้งค่า
 // เทมเพลต + Prompt ต่อแบรนด์ ย้ายจาก /tasks/templates (เจ้าของขอ 2026-11-22) · คลังความรู้เข้าจากที่นี่ (ปุ่มลัดซ่อนไว้)
@@ -48,8 +49,8 @@ const BrandPromptsTab = dynamic(() => import("../templates/brand-prompts").then(
 const KnowledgeDrawer = dynamic(() => import("../knowledge-drawer").then((m) => m.KnowledgeDrawer), { ssr: false });
 const FileHistoryView = dynamic(() => import("../file-history-view").then((m) => m.FileHistoryView), { ssr: false, loading: () => <LoadingState /> });
 
-type Tab = "perm" | "task_type" | "platform" | "campaign_category" | "subtype" | "status" | "transition" | "team" | "mysub" | "submit" | "readiness" | "board_sections" | "line" | "drive" | "brand_drive" | "ai_prompt" | "file_history" | "templates" | "brand_prompts" | "knowledge";
-const ALL_TABS: Tab[] = ["perm", "task_type", "platform", "campaign_category", "subtype", "status", "transition", "team", "mysub", "submit", "readiness", "board_sections", "line", "drive", "brand_drive", "ai_prompt", "file_history", "templates", "brand_prompts", "knowledge"];
+type Tab = "perm" | "task_type" | "platform" | "campaign_category" | "subtype" | "status" | "transition" | "team" | "mysub" | "submit" | "readiness" | "photo_shots" | "board_sections" | "line" | "drive" | "brand_drive" | "ai_prompt" | "file_history" | "templates" | "brand_prompts" | "knowledge";
+const ALL_TABS: Tab[] = ["perm", "task_type", "platform", "campaign_category", "subtype", "status", "transition", "team", "mysub", "submit", "readiness", "photo_shots", "board_sections", "line", "drive", "brand_drive", "ai_prompt", "file_history", "templates", "brand_prompts", "knowledge"];
 
 export default function TaskSettingsPage() {
   const t = useT();
@@ -90,6 +91,7 @@ export default function TaskSettingsPage() {
       { key: "status", icon: <Icon value="i:route" />, label: t("สถานะ + เส้นทาง", "Statuses + transitions"), desc: t("ชื่อ สี % ทางไปต่อ และเงื่อนไขก่อนเข้าแต่ละสถานะ", "Names, colors, %, next steps and entry rules per status") },
       { key: "submit", icon: <Icon value="i:package-export" />, label: t("ส่งงาน", "Submitting work"), desc: t("ต้องกรอก/แนบอะไรก่อนส่งงาน", "What must be filled in before submitting") },
       { key: "readiness", icon: <Icon value="i:circle-check" />, label: t("ความพร้อมสินค้า", "Product readiness"), desc: t("เช็กอะไรบ้างใต้ความคืบหน้าในลิ้นชักงาน", "What the task drawer checks under progress") },
+      { key: "photo_shots", icon: <Icon value="i:camera" />, label: t("เช็กลิสต์รูปถ่าย", "Photo shot checklist"), desc: t("ช็อตที่ต้องถ่าย + รูปตัวอย่าง ต่อหมวดกลาง", "Shots to take + reference photos per category") },
       { key: "board_sections", icon: <Icon value="i:wall" />, label: t("เทมเพลตโซนกระดาน", "Board section templates"), desc: t("ชุดโซน bento ของกระดานบรีฟ/แคมเปญ", "Bento zone sets for brief/campaign boards") },
     ] },
     { label: t("แม่แบบงาน", "Task templates"), items: [
@@ -135,6 +137,7 @@ export default function TaskSettingsPage() {
           : tab === "ai_prompt" ? <CaptionPromptsManager showToast={showToast} />
           : tab === "submit" ? <><ProductModeManager showToast={showToast} /><SubmitRequiredManager showToast={showToast} /></>
           : tab === "readiness" ? <ReadinessRulesManager showToast={showToast} />
+          : tab === "photo_shots" ? <PhotoShotSettings />
           : tab === "board_sections" ? <BoardSectionTemplatesManager showToast={showToast} />
           : tab === "subtype" ? (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden max-w-3xl mx-auto">

@@ -20,6 +20,8 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ImageThumbnail } from "@/components/image-manager/thumbnail";   // รูปย่อแบบเบา (ไม่ดึงตัวจัดการรูปทั้งก้อน)
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
+import dynamic from "next/dynamic";
+const CentralCategoryPicker = dynamic(() => import("@/components/central-category-picker").then((m) => m.CentralCategoryPicker), { ssr: false });
 import { FloatingDropdown } from "@/components/floating-dropdown";
 import { MoneyInput } from "@/components/money-input";
 import { usePermission, useAuth } from "@/components/auth";
@@ -135,6 +137,7 @@ export function SkuWizard({
   const [pName, setPName] = useState("");
   const [pNameEn, setPNameEn] = useState("");
   const [family, setFamily] = useState("general");
+  const [catId, setCatId] = useState<string | null>(null);   // หมวดกลางสำหรับลงขาย (บังคับเมื่อสร้าง Parent ใหม่)
   const [rows, setRows] = useState<SkuRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [brands, setBrands] = useState<{ id: string; name: string; color: string | null }[]>([]);
@@ -213,7 +216,7 @@ export function SkuWizard({
     if (!open) return;
     setPCode(parentCodeDefault || "");
     setPName(sheetName || "");
-    setPNameEn(""); setFamily("general");
+    setPNameEn(""); setFamily("general"); setCatId(null);
     setBId(brandId ?? ""); setCheck(null); setCodeOpen(false); setPImgs([]); setPickOpen(null);
     setPicked(null); setShowKids(false); prefilledRef.current = null;
     setKidEdits({}); setKidSaving(null);
@@ -463,6 +466,7 @@ export function SkuWizard({
   const save = async () => {
     if (!pCode.trim()) { toast.error(tr("กรอกรหัส Parent SKU", "Enter a Parent SKU code")); return; }
     if (!pName.trim()) { toast.error(tr("กรอกชื่อสินค้า", "Enter a product name")); return; }
+    if (!parentInfo && !catId) { toast.error(tr("เลือกหมวดกลางสำหรับลงขายก่อน", "Pick a central listing category first")); return; }
     const valid = rows.filter((r) => r.code.trim());
     if (valid.length === 0) { toast.error(tr("กรอกรหัส SKU ลูกอย่างน้อย 1 ตัว", "Enter at least 1 child SKU code")); return; }
     const dupKid = valid.find((r) => kids.some((k) => k.code.toUpperCase() === r.code.trim().toUpperCase()));
@@ -474,7 +478,7 @@ export function SkuWizard({
       const res = await apiFetch(`/api/design-sheets/${sheetId}/create-skus`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          parent: { code: pCode.trim(), name_th: pName.trim(), name_en: pNameEn.trim() || null, product_family: family, brand_id: bId || null, image_keys: pImgs },
+          parent: { code: pCode.trim(), name_th: pName.trim(), name_en: pNameEn.trim() || null, product_family: family, brand_id: bId || null, image_keys: pImgs, platform_category_id: parentInfo ? undefined : catId },
           skus: valid.map((r) => ({
             code: r.code.trim(), color: r.color.trim() || null, name_th: r.name.trim() || pName.trim(),
             standard_price: r.price === "" ? null : Number(r.price),
@@ -678,6 +682,14 @@ export function SkuWizard({
 
           {/* ใช้ Parent เดิม = ช่องเหล่านี้เป็นข้อมูลของ Parent ตัวจริง (โชว์อย่างเดียว ระบบไม่แก้ของเดิม) */}
           <div className="grid grid-cols-2 gap-2">
+            {/* Parent ใหม่ต้องเลือกหมวดกลางสำหรับลงขาย (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน · lib/create-required) — Parent เดิมไม่ต้อง */}
+            {!parentInfo && (
+              <div className="col-span-2">
+                <span className={`text-xs ${catId ? "text-slate-500" : "text-red-600"}`}>{t("หมวดกลางสำหรับลงขาย *", "Central listing category *")}</span>
+                <div className="mt-0.5"><CentralCategoryPicker value={catId} onChange={setCatId} showMap={false} placeholder={t("— เลือกหมวดกลาง —", "— Pick a category —")} /></div>
+                {!catId && <p className="text-[11px] text-red-500 mt-0.5">{t("เลือกก่อนสร้าง · ใช้เลือกเช็กลิสต์รูปถ่ายและหมวดตอนลงร้าน", "Pick before creating · used for the photo checklist and shop categories")}</p>}
+              </div>
+            )}
             <label className="block">
               <span className="text-xs text-slate-500">{t("แบรนด์", "Brand")}</span>
               <select value={bId} onChange={(e) => setBId(e.target.value)} disabled={!!parentInfo}

@@ -3,7 +3,7 @@
  *
  * POST /api/design-sheets/[id]/create-skus
  *   body {
- *     parent: { code, name_th, name_en?, product_family?, brand_id? },
+ *     parent: { code, name_th, name_en?, product_family?, brand_id?, platform_category_id (บังคับเมื่อสร้าง Parent ใหม่) },
  *     skus:  [{ code, name_th, color?, standard_price?, list_price? }, ...]
  *   }
  *
@@ -16,6 +16,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { missingOnCreate } from "@/lib/create-required";
 import { friendlyDbError } from "../../../master-v2/[entity]/route";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export const revalidate = 0;
 
 type SkuInput = { code?: string; name_th?: string; color?: string; standard_price?: number | null; list_price?: number | null; cover_image_r2_key?: string | null; image_keys?: string[] };
 type Body = {
-  parent?: { code?: string; name_th?: string; name_en?: string; product_family?: string; brand_id?: string | null; cover_image_r2_key?: string | null; image_keys?: string[] };
+  parent?: { code?: string; name_th?: string; name_en?: string; product_family?: string; brand_id?: string | null; cover_image_r2_key?: string | null; image_keys?: string[]; platform_category_id?: string | null };
   skus?: SkuInput[];
 };
 
@@ -75,10 +76,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (existPar?.id) {
     parentId = existPar.id as string;
   } else {
+    // Parent ใหม่ต้องมีหมวดกลางสำหรับลงขาย (lib/create-required · ตัวช่วยสร้าง SKU ส่งมาจากช่องเลือกหมวด) — Parent เดิมไม่บังคับ
+    const createMiss = missingOnCreate("parent_skus_v2", { platform_category_id: body.parent?.platform_category_id });
+    if (createMiss) return NextResponse.json({ error: createMiss }, { status: 400 });
     const { data: newPar, error: pErr } = await admin.from("parent_skus_v2").insert({
       code: pCode, name_th: pName, name_en: body.parent?.name_en?.trim() || null,
       product_family: body.parent?.product_family || "general",
       brand_id: body.parent?.brand_id || null, is_active: true,
+      platform_category_id: body.parent?.platform_category_id,
       cover_image_r2_key: body.parent?.image_keys?.[0] ?? body.parent?.cover_image_r2_key ?? null,
     }).select("id").single();
     if (pErr || !newPar) return NextResponse.json({ error: friendlyDbError(pErr?.message ?? "สร้าง Parent SKU ไม่สำเร็จ") }, { status: 400 });
