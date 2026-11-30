@@ -189,6 +189,14 @@
 - **`update_task`**: ชื่อ · รายละเอียด · วันส่ง · ผูก/เอาสินค้าออก (products_add/products_remove · รหัส SKU ลูกได้) — ผ่านของกลาง **`lib/creative-task-update-server` `updateCreativeTask`** (ย้ายมาจาก PATCH /api/creative-tasks/[id] — หน้าเว็บใช้ตัวเดียวกัน) · audit `ai_connect.task_update` {before} → `undo_last` คืนค่าเดิม
 - **`change_task_status`**: เส้นทางกลาง (`findTransition` · `listCreativeWorkflow`) · ตัดสินผลงาน/ข้ามขั้น = ต้องมี tasks.approve (เหมือนหน้าเว็บ) · คำพูดใช้บ่อย จบงาน/ปิดงาน→เสร็จ · ผ่าน→อนุมัติแล้ว · ตีกลับ→ต้องแก้ · ไปตรงไม่ได้ = บอกทาง 2 ขั้น · งานย่อยค้าง = ถามก่อน (close_open_subtasks) · audit `ai_connect.task_status` → `undo_last` ย้ายกลับ (ไม่มีทางกลับ = ต้องเป็นผู้อนุมัติ)
 
+## รอบ 9 — ร่างสินค้าใหม่ให้คนตรวจ (เจ้าของเลือก 2026-11-30 แบบ A + ข้อ 1-5)
+
+- **`create_product_draft`** (Claude): รหัส (พูดได้) · ชื่อไทย/อังกฤษ · แบรนด์ · หมวดกลางสำหรับลงขาย (บังคับตอนสร้าง — lib/create-required) · SKU สี (รหัสเริ่ม `<code>-01…`) · งานที่จะผูก · เช็กรหัสซ้ำ (Parent + SKU) + เตือนรหัสใกล้เคียง (`nearestCodes` ต่าง 1 ตัว) · พรีวิวก่อน confirm
+- ที่เก็บ = **ai_drafts เดิม** (`entity_type = "parent_skus_v2:new"` · `entity_id` = id ร่างเอง · ไม่เพิ่มตาราง) · ร่างเดิมรหัสเดียวกันของคนเดิม = superseded · กติกา `lib/ai-new-product-drafts-server.ts`
+- **คนตรวจ**: กระดิ่งกฎ `ai_draft.new_product` (แอดมิน/ผู้จัดการ · migration 202612301800 · แก้คนรับที่หน้ากฎแจ้งเตือน) → `/master/parent-skus?new=1&ai_draft=<id>` = ฟอร์มเพิ่ม Parent เดิม (components/master-crud) เติมค่าจากร่าง + แถบ `AiNewProductDraftBanner` (components/ai-draft-review/new-product-banner) โชว์ SKU สี/งาน/โน้ต/รหัสใกล้เคียง/ปัญหา · **กดบันทึก = อนุมัติ** → `POST /api/ai-drafts/[id]/new-product {parent_id}` สร้าง SKU ลูก (ข้ามรหัสที่มีแล้ว) + ผูกงาน (updateCreativeTask) + ปิดร่าง (applied · base.parent_id) + กระดิ่งถึงคนร่าง
+- ส่งกลับให้แก้ / ไม่ใช้ร่างนี้ (ทิ้ง กู้ได้ 30 วัน + ปุ่มย้อนกลับ) = `POST /api/ai-drafts/[id]` ของเดิม · คนร่างพูด "ย้อนเมื่อกี้" = ทิ้งร่าง
+- ร่างของฉัน (หน้าเชื่อม AI) / list_my_drafts แสดง "สินค้าใหม่ <รหัส>" · อนุมัติแล้วลิงก์ไปสินค้าที่สร้าง
+
 ## แก้ไข · ย้อนกลับ · ลบ
 
 - **บันทึกตรง** → ประวัติเวอร์ชัน (ป้าย "แก้โดย …") → ปุ่ม **ย้อนทั้งรอบ** (ทุกช่องที่ AI แก้ครั้งเดียวกัน) หรือย้อนทีละช่อง

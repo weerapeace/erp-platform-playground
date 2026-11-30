@@ -16,11 +16,12 @@ import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/pro
 import { createDraft } from "@/lib/ai-drafts-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
+import { checkNewParent, cleanNewParent, createNewParentDraft } from "@/lib/ai-new-product-drafts-server";
 import { findTransition, listCreativeWorkflow, REVIEW_KINDS } from "@/lib/creative-statuses-server";
 import { bodyFromTemplate, loadTemplateContext, matchTemplate, templatesFor } from "@/lib/task-template-apply";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { writeAudit } from "@/lib/audit";
-import { docCodeFromSpeech } from "@/lib/voice-code";
+import { docCodeFromSpeech, looksSpoken, spokenToCode } from "@/lib/voice-code";
 import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
 
 type Content = { type: "text"; text: string };
@@ -171,6 +172,26 @@ export const TASK_TOOLS = [
     annotations: { readOnlyHint: false },
   },
   {
+    name: "create_product_draft",
+    title: "Draft a NEW product (Parent SKU + colour SKUs) for review",
+    description: "When a product doesn't exist yet: draft a new Parent SKU (code, Thai + English name, brand, central listing category) plus its colour SKUs (code + Thai/English colour). It is NOT created yet — a reviewer gets a bell, opens the ERP's normal 'add Parent SKU' form pre-filled from this draft, and saving it creates the product + colour SKUs and links it to the task you name. Call WITHOUT confirm first: it checks the code isn't taken (and warns about similar codes) and lists central categories if missing; then confirm=true after a yes. undo_last discards it; if the reviewer sends it back, revise and call again (replaces the old draft).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        code: { type: "string", description: "New Parent SKU code (spoken is fine)" },
+        name_th: { type: "string" }, name_en: { type: "string" },
+        brand: { type: "string" },
+        central_category: { type: "string", description: "Central listing category (หมวดกลางสำหรับลงขาย) — name or id; get_field_options field=platform_category lists them" },
+        skus: { type: "array", items: { type: "object", properties: { code: { type: "string", description: "Optional — default <code>-01, -02 …" }, color_th: { type: "string" }, color: { type: "string", description: "English colour" } }, additionalProperties: false } },
+        task: { type: "string", description: "Task CT-… to link the product to after approval (optional)" },
+        note: { type: "string", description: "Note for the reviewer" },
+        confirm: { type: "boolean" },
+      },
+      required: ["code", "name_th"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
     name: "undo_create_task",
     title: "Undo a task you just created",
     description: "Remove (soft delete — an admin can restore it) a task that THIS user created within the last 24 hours, e.g. when create_task made a mistake. Ask the user first.",
@@ -242,6 +263,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
   if (name === "create_task") return createTaskTool(ctx, args);
   if (name === "undo_create_task") return undoCreateTask(ctx, args);
   if (name === "update_task") return updateTaskTool(ctx, args);
+  if (name === "create_product_draft") return createProductDraftTool(ctx, args);
   if (name === "change_task_status") return changeTaskStatus(ctx, args);
 
   if (name === "list_tasks") {
@@ -761,4 +783,59 @@ export async function undoTaskChange(ctx: AiConnectCtx, kind: "update" | "status
   if (force && !ctx.can("tasks.approve")) return { ok: false, note: "the workflow has no path back and this account can't skip steps — move it back in the ERP" };
   const r = await updateCreativeTask(ctx.admin, taskId, { action: "transition", to: from, force }, actorOf(ctx), taskCan(ctx));
   return r.ok ? { ok: true, note: `moved back to ${from}` } : { ok: false, note: r.error };
+}
+
+// ── ร่างสินค้าใหม่ (Parent + SKU สี) ให้คนตรวจ — งาน Eva ข้อ 2 · lib/ai-new-product-drafts-server ──
+async function createProductDraftTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("products.view")) return err("This account has no permission to view products (products.view).");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const rawCode = clean(args.code, 60);
+  const code = ((looksSpoken(rawCode) ? spokenToCode(rawCode) : null) ?? rawCode).toUpperCase().replace(/\s+/g, "");
+  const unmatched: string[] = [];
+  let brandId: string | null = null; let brandName: string | null = null;
+  const bq = clean(args.brand, 80);
+  if (bq) {
+    const { data } = await ctx.admin.from("brands").select("id, name").ilike("name", `%${like(bq)}%`).limit(5);
+    const list = (data ?? []) as { id: string; name: string }[];
+    const hit = list.find((b) => b.name.toLowerCase() === bq.toLowerCase()) ?? (list.length === 1 ? list[0] : null);
+    if (hit) { brandId = hit.id; brandName = hit.name; } else unmatched.push(list.length ? `brand "${bq}" matches several: ${list.map((b) => b.name).join(", ")}` : `brand "${bq}" not found`);
+  }
+  const { data: cats } = await ctx.admin.from("platform_central_categories").select("id, name").not("is_active", "is", false).order("sort_order").limit(100);
+  const catList = (cats ?? []) as { id: string; name: string }[];
+  const cq = clean(args.central_category, 80).toLowerCase();
+  const cat = cq ? catList.find((c) => c.id === cq || c.name.toLowerCase() === cq) ?? (() => { const m = catList.filter((c) => c.name.toLowerCase().includes(cq) || cq.includes(c.name.toLowerCase())); return m.length === 1 ? m[0] : null; })() : null;
+  if (cq && !cat) unmatched.push(`central category "${args.central_category}" not found`);
+  let task: { id: string; task_no: string } | null = null;
+  const tq = clean(args.task, 60);
+  if (tq) {
+    const t = await resolveTask(ctx, tq);
+    if (t) task = { id: t.id, task_no: t.task_no ?? tq }; else unmatched.push(`task "${tq}" not found`);
+  }
+  const fields = cleanNewParent({ code, name_th: args.name_th, name_en: args.name_en, brand_id: brandId, platform_category_id: cat?.id ?? null, skus: args.skus, task_id: task?.id ?? null });
+  const check = await checkNewParent(ctx.admin, fields);
+  const problems = [...unmatched, ...check.errors.filter((e) => !(e.includes("หมวดกลาง") && !cq))];
+  const preview = {
+    code: fields.code, name_th: fields.name_th, name_en: fields.name_en, brand: brandName, central_category: cat?.name ?? null,
+    skus: fields.skus.map((k) => `${k.code}${k.color_th || k.color ? ` — ${[k.color_th, k.color].filter(Boolean).join(" / ")}` : ""}`),
+    link_to_task: task?.task_no ?? null,
+  };
+  if (args.confirm !== true || problems.length || !cat) {
+    return json({
+      say: problems.length
+        ? (ctx.lang === "th" ? `ยังส่งร่างไม่ได้ครับ: ${problems.join(" · ")}` : `Can't draft yet: ${problems.join(" · ")}`)
+        : !cat ? (ctx.lang === "th" ? "ต้องเลือกหมวดกลางสำหรับลงขายก่อนครับ" : "Pick a central listing category first.")
+        : (ctx.lang === "th" ? `ร่างสินค้าใหม่ ${fields.code} ${fields.name_th}${fields.skus.length ? ` กับ SKU สี ${fields.skus.length} ตัว` : ""}${task ? ` แล้วผูกงาน ${task.task_no}` : ""} ส่งให้หัวหน้าตรวจไหมครับ` : `Draft new product ${fields.code}${fields.skus.length ? ` with ${fields.skus.length} colour SKUs` : ""} for review. Send?`),
+      preview, problems: problems.length ? problems : undefined,
+      similar_codes: check.near.length ? check.near : undefined,
+      central_category_choices: cat ? undefined : catList.map((c) => c.name),
+      next: "Fix problems / pick a category with the user, then call again with confirm=true after a yes. It's only a draft — a reviewer approves it in the ERP.",
+    });
+  }
+  const r = await createNewParentDraft(ctx.admin, { fields, note: clean(args.note, 1000) || null, lang: ctx.lang, source: ctx.token.client, via: viaLabel(ctx.token.client), tokenId: ctx.token.id, user: ctx.user });
+  if (!r.ok) return err(r.error);
+  return json({
+    say: ctx.lang === "th" ? `ส่งร่างสินค้าใหม่ ${fields.code} ให้หัวหน้าตรวจแล้วครับ อนุมัติแล้วจะแจ้งกลับ` : `Sent the new product draft ${fields.code} for review — you'll get a notice when it's approved.`,
+    result: "draft_sent", draft_id: r.draft.id, ...preview, similar_codes: check.near.length ? check.near : undefined,
+    undo: "undo_last discards this draft.",
+  });
 }

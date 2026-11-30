@@ -35,7 +35,7 @@ type Token = {
   oauth_client_id: string | null; refresh_expires_at: string | null;
 };
 type MyDraft = {
-  id: string; entity_id: string; fields: Record<string, string>; status: DraftStatus; review_note: string | null;
+  id: string; entity_id: string; entity_type?: string; base?: Record<string, unknown>; fields: Record<string, string>; status: DraftStatus; review_note: string | null;
   reviewed_by_name: string | null; created_at: string; product: { code: string | null; name: string | null } | null;
 };
 type State = { mode: AiConnectMode; lang: AiConnectLang; role: string; canManage: boolean; me: { id: string; name: string }; tokens: Token[]; drafts: MyDraft[] };
@@ -319,11 +319,15 @@ export function AiConnectPage() {
                 <li key={d.id} className="py-2 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`rounded-full px-2 py-px text-[11px] font-medium ${tone}`}>{s.th}</span>
-                    <Link href={`/master/parent-skus?open=${d.entity_id}`} className="font-medium text-violet-700 hover:underline">{d.product?.code ?? "สินค้า"}</Link>
+                    {d.entity_type === "parent_skus_v2:new"   // ร่างสินค้าใหม่ (ยังไม่มีสินค้า) — อนุมัติแล้วเปิดสินค้าที่สร้าง
+                      ? (d.base?.parent_id
+                        ? <Link href={`/master/parent-skus?open=${String(d.base.parent_id)}`} className="font-medium text-violet-700 hover:underline">{String(d.fields?.code ?? "สินค้าใหม่")}</Link>
+                        : <span className="font-medium text-violet-700">สินค้าใหม่ {String(d.fields?.code ?? "")}</span>)
+                      : <Link href={`/master/parent-skus?open=${d.entity_id}`} className="font-medium text-violet-700 hover:underline">{d.product?.code ?? "สินค้า"}</Link>}
                     <span className="min-w-0 truncate text-xs text-slate-500">{d.product?.name}</span>
                     <span className="ml-auto text-[11px] text-slate-400">{fmt(d.created_at)}</span>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">{Object.keys(d.fields).map((k) => aiFieldLabel(k, st.lang)).join(", ")}</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">{d.entity_type === "parent_skus_v2:new" ? `${String(d.fields?.name_th ?? "")} · SKU สี ${Array.isArray(d.fields?.skus) ? d.fields.skus.length : 0} ตัว` : Object.keys(d.fields).map((k) => aiFieldLabel(k, st.lang)).join(", ")}</div>
                   {d.review_note && <div className="mt-1 rounded-md bg-sky-50 px-2 py-1 text-xs text-sky-800">{d.reviewed_by_name}: {d.review_note}</div>}
                 </li>
               );

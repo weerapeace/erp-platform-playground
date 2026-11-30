@@ -34,6 +34,7 @@ import { formatDate } from "@/lib/date";
 import { useAuth, usePermission, AccessDenied, type Permission } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { useNewParam, useOpenParam } from "@/lib/open-param";
+import { AiNewProductDraftBanner, type AiNewDraftBanner } from "@/components/ai-draft-review/new-product-banner";
 import { CopyFromRecordButton } from "./copy-from-record";
 import { pushDrawerHistory, type DrawerHistoryHandle } from "@/lib/drawer-history";
 import { useRefresh } from "@/lib/refresh-bus";
@@ -1531,8 +1532,26 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
     setModalOpen(true);
   };
   // ?new=1 → เปิดฟอร์มเพิ่มใหม่ · มาจากผู้ช่วยเสียง "สร้างใหม่พร้อมค่า" = เติมค่าที่พูดลงช่องที่ชื่อตรงกัน (ยังไม่บันทึก · คนกดเอง)
+  // 🆕 ร่างสินค้าใหม่จาก Claude (?new=1&ai_draft=<id>) → เติมค่าจากร่าง + แถบร่าง · บันทึก = อนุมัติ (lib/ai-new-product-drafts-server)
+  const [aiNewDraft, setAiNewDraft] = useState<AiNewDraftBanner | null>(null);
+  const clearAiDraftParam = () => {
+    if (typeof window === "undefined") return;
+    const u = new URL(window.location.href);
+    if (!u.searchParams.has("ai_draft")) return;
+    u.searchParams.delete("ai_draft"); u.searchParams.delete("new");
+    window.history.replaceState(window.history.state, "", u.toString());
+  };
   useNewParam(canCreate, () => {
     openCreate();
+    const draftId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ai_draft") : null;
+    if (draftId && /^[0-9a-f-]{36}$/i.test(draftId)) {
+      void apiFetch(`/api/ai-drafts/${draftId}/new-product`).then((r) => r.json()).then((j) => {
+        if (!j?.data) { if (j?.error) notify.error(j.error); return; }
+        setForm((p) => ({ ...p, ...(j.data.values as Record<string, unknown>) })); setDirty(true);
+        setAiNewDraft(j.data.banner as AiNewDraftBanner);
+      }).catch(() => notify.error(tr("โหลดร่างไม่สำเร็จ", "Couldn't load the draft")));
+      return;
+    }
     const said = typeof window !== "undefined" ? takeVoicePrefill(window.location.pathname) : null;
     if (!said) return;
     const editable = effectiveFields.filter((f) => !f.readonly).map((f) => ({ key: f.key, label: String(f.label ?? f.key) }));
@@ -1964,6 +1983,18 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
       const srcId = String((json.data as Record<string, unknown> | undefined)?.id ?? editingId ?? "");
       // แก้ไข = เฉพาะ m2m ที่เปลี่ยนจริง (โหลดลิงก์พลาด → ไม่แตะ กันลบแท็กจริงทิ้ง) · สร้างใหม่ = ทุก m2m ที่เลือก
       if (srcId) await syncM2mLinks(srcId, editingId ? m2mChangedKeys() : undefined);
+      // ร่างสินค้าใหม่จาก Claude: สร้าง Parent แล้ว → สร้าง SKU ลูก + ผูกงาน + ปิดร่าง
+      if (srcId && !editingId && aiNewDraft) {
+        try {
+          const ar = await apiFetch(`/api/ai-drafts/${aiNewDraft.id}/new-product`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_id: srcId }) });
+          const aj = await ar.json().catch(() => ({}));
+          if (!ar.ok) notify.error(aj.error || tr("ปิดร่างไม่สำเร็จ", "Couldn't finish the draft"));
+          else {
+            const d = aj.data as { created_skus: string[]; skipped_skus: string[]; linked_task: string | null };
+            flash(tr(`อนุมัติร่างแล้ว${d.created_skus.length ? ` · สร้าง SKU ${d.created_skus.length} ตัว` : ""}${d.linked_task ? ` · ผูกงาน ${d.linked_task}` : ""}${d.skipped_skus.length ? ` · ข้าม ${d.skipped_skus.join(", ")} (มีแล้ว)` : ""}`, "Draft approved"));
+          }
+        } finally { setAiNewDraft(null); clearAiDraftParam(); }
+      }
       if (srcId && config.afterSave) {
         await config.afterSave({
           id: srcId,
@@ -3837,6 +3868,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 )}
                 {/* Layout คุมทุก field (รวม core) */}
                 {draftBannerEl}
+                {!editingId && aiNewDraft && <AiNewProductDraftBanner banner={aiNewDraft} onClosed={() => { setAiNewDraft(null); clearAiDraftParam(); setDirty(false); setModalOpen(false); }} />}
                 {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
@@ -3855,6 +3887,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center gap-2 flex-wrap"><span className="flex-1 min-w-0">⚠ {formErr}</span>{dupBtn}</div>
                 )}
                 {draftBannerEl}
+                {!editingId && aiNewDraft && <AiNewProductDraftBanner banner={aiNewDraft} onClosed={() => { setAiNewDraft(null); clearAiDraftParam(); setDirty(false); setModalOpen(false); }} />}
                 {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
@@ -4037,6 +4070,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center gap-2 flex-wrap"><span className="flex-1 min-w-0">⚠ {formErr}</span>{dupBtn}</div>
                 )}
                 {draftBannerEl}
+                {!editingId && aiNewDraft && <AiNewProductDraftBanner banner={aiNewDraft} onClosed={() => { setAiNewDraft(null); clearAiDraftParam(); setDirty(false); setModalOpen(false); }} />}
                 {aiDraftEl}
                 {createHeaderEl}
                 {visibleFields.length > 0 ? (

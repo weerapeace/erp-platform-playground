@@ -416,7 +416,8 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     const labels = await draftProductLabels(ctx.admin, rows.map((r) => r.entity_id));
     return json({
       drafts: rows.map((d) => ({
-        draft_id: d.id, product_id: d.entity_id, product: labels[d.entity_id]?.code ?? null,
+        draft_id: d.id, product_id: d.entity_type === "parent_skus_v2:new" ? undefined : d.entity_id,
+        product: d.entity_type === "parent_skus_v2:new" ? `NEW product draft ${String((d.fields as Record<string, unknown>).code ?? "")}` : labels[d.entity_id]?.code ?? null,
         status: d.status, status_label: DRAFT_STATUS_LABEL[d.status][uiLang(ctx.lang)],
         fields: Object.keys(d.fields), review_note: d.review_note, reviewed_by: d.reviewed_by_name, at: d.created_at,
         draft_text: d.status === "returned" ? d.fields : undefined,
