@@ -41,6 +41,13 @@ function beamColor(k: number): string {
 /** สีลำแสงของไฟดวงนี้ (RGB = สีจริง) */
 const beamCol = (l: StudioLight) => (l.color ? l.color : beamColor(l.k));
 const BEAMS_KEY = "erp.studioLab.beams.v1";
+const SPLIT_KEY = "erp.studioLab.split.v1";
+/** จุดบนจอ → พิกัด viewBox ของ svg (ใช้ CTM — ถูกต้องเมื่อผังยืดเต็มกรอบแบบมีขอบว่าง) */
+function svgPt(svg: SVGSVGElement, x: number, y: number): [number, number] {
+  const m = svg.getScreenCTM(); if (!m) return [0, 0];
+  const p = new DOMPoint(x, y).matrixTransform(m.inverse());
+  return [p.x, p.y];
+}
 const PANEL_KEY = "erp.studioLab.panel.v1";
 /** มุม → −180…180 */
 const norm180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -135,11 +142,11 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower }: { s:
     return () => el.removeEventListener("wheel", wheel);
   }, []);
   const aimPt = (l: StudioLight, x: number, y: number): [number, number] => (l.aim === "bg" && s.location !== "outdoor" ? [x + (CX - x) * 0.15, CY - Math.min(s.bgDist, 2.6) * PX] : [CX, CY]);
-  const pt = (e: RPointerEvent) => { const b = ref.current!.getBoundingClientRect(); return [((e.clientX - b.left) * 300) / b.width - CX, ((e.clientY - b.top) * 260) / b.height - CY] as const; };
+  const pt = (e: RPointerEvent) => { const [x, y] = svgPt(ref.current!, e.clientX, e.clientY); return [x - CX, y - CY] as const; };
   const xy = (a: number, d: number) => { const [x, z] = planXZ(a, d); return [CX + x * PX, CY + z * PX] as const; };
   const move = (e: RPointerEvent<SVGSVGElement>) => {
     const pd = powDrag.current;
-    if (pd) { const b = ref.current!.getBoundingClientRect(); const dy = ((pd.y - e.clientY) * 260) / b.height; onPower?.(pd.id, clamp(Math.round((pd.p + dy) / 5) * 5, 5, 100)); return; }
+    if (pd) { const dy = svgPt(ref.current!, 0, pd.y)[1] - svgPt(ref.current!, 0, e.clientY)[1]; onPower?.(pd.id, clamp(Math.round((pd.p + dy) / 5) * 5, 5, 100)); return; }
     if (!drag.current) return;
     const [x, y] = pt(e);
     const a = Math.round((Math.atan2(x, y) * 180) / Math.PI);
@@ -153,7 +160,7 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam, onPower }: { s:
   const subjPerson = SUBJECTS[s.subject].person;
   const outdoor = s.location === "outdoor";
   return (
-    <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => { drag.current = null; powDrag.current = null; }} onPointerCancel={() => { drag.current = null; powDrag.current = null; }}
+    <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full lg:h-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => { drag.current = null; powDrag.current = null; }} onPointerCancel={() => { drag.current = null; powDrag.current = null; }}
       role="img" aria-label={tr("ผังสตูดิโอมองจากด้านบน ลากไฟ ตัวคุมแสง และกล้องได้", "Studio plan from above — drag lights, controls and the camera")}>
       <defs><pattern id="sl-grid" width={PX / 2} height={PX / 2} patternUnits="userSpaceOnUse"><path d={`M${PX / 2} 0H0V${PX / 2}`} fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern><BackdropDefs prefix="plbd" /></defs>
       <rect width="300" height="260" fill="url(#sl-grid)" />
@@ -282,7 +289,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
     const base = (Math.atan2(aimY - y, SX - x) * 180) / Math.PI;
     return base + (Math.cos((base * Math.PI) / 180) >= 0 ? -tilt : tilt);
   };
-  const local = (e: RPointerEvent) => { const b = ref.current!.getBoundingClientRect(); return [((e.clientX - b.left) * 300) / b.width, ((e.clientY - b.top) * 170) / b.height] as const; };
+  const local = (e: RPointerEvent) => svgPt(ref.current!, e.clientX, e.clientY) as readonly [number, number];
   const move = (e: RPointerEvent<SVGSVGElement>) => {
     const dg = drag.current; if (!dg) return;
     const l = lights.find((q) => q.id === dg.id); if (!l) return;
@@ -302,7 +309,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
   const [camX, camY] = [Math.min(286, SX + 2.5 * Math.cos((s.camA * Math.PI) / 180) * P), clamp(SY + 8 - Math.sin((s.camH * Math.PI) / 180) * 40, 20, FL - 10)];
   const fill = backdropFill(s.backdrop, "sdbd", css(BD.rgb));
   return (
-    <svg ref={ref} viewBox="0 0 300 170" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
+    <svg ref={ref} viewBox="0 0 300 170" className="block h-auto w-full lg:h-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
       role="img" aria-label={tr("มองจากด้านข้าง ฉากหลังซ้าย กล้องขวา ลากไฟขึ้นลงเพื่อเปลี่ยนความสูง ลากปุ่มหน้าไฟเพื่อเอียงหัวไฟ", "Side view — background left, camera right. Drag a light up/down to change height, drag the handle to tilt it")}>
       <defs><BackdropDefs prefix="sdbd" /></defs>
       {outdoor && <><rect x="0" y="0" width="300" height={FL} fill={s.sun.sky === "overcast" ? "#CBD5E1" : "#DBEAFE"} />{s.sun.sky === "shade" && <path d={`M0 ${FL} V40 Q30 10 70 24 Q110 6 130 34 V${FL}Z`} fill="#4D7C0F" opacity="0.55" />}</>}
@@ -649,6 +656,17 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const toggleBeams = () => setBeams((b) => { try { localStorage.setItem(BEAMS_KEY, b ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !b; });
   const [copied, setCopied] = useState(false);
   const toast = useToast();
+  // กล้องคู่ผัง (เจ้าของเลือก 2026-11-30): สัดส่วนความกว้างจอกล้อง ลากเส้นแบ่งปรับได้
+  const [split, setSplit] = useState(() => { try { const v = Number(localStorage.getItem(SPLIT_KEY)); return v >= 0.35 && v <= 0.72 ? v : 0.56; } catch { return 0.56; } });
+  const rowRef = useRef<HTMLDivElement>(null);
+  const splitDrag = (e: RPointerEvent<HTMLDivElement>) => {
+    const row = rowRef.current; if (!row) return;
+    e.preventDefault(); 
+    const el = window; let last = split;
+    const mv = (ev: PointerEvent) => { const b = row.getBoundingClientRect(); last = clamp((ev.clientX - b.left) / b.width, 0.35, 0.72); setSplit(last); };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); try { localStorage.setItem(SPLIT_KEY, String(Math.round(last * 1000) / 1000)); } catch { /* ไม่เป็นไร */ } };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
+  };
   // แผงเครื่องมือขวา พับได้ (จำในเครื่อง)
   const [panelOpen, setPanelOpen] = useState(() => { try { return localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; } });
   const togglePanel = () => setPanelOpen((v) => { try { localStorage.setItem(PANEL_KEY, v ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !v; });
@@ -981,17 +999,17 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   );
 
   const views = (
-    <div>
-      <div className="mb-1 flex items-center gap-1 text-[12px]">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mb-1 flex flex-wrap items-center gap-1 text-[12px]">
         {([["plan", tr("ผังบน", "Top view")], ["side", tr("ด้านข้าง (สูง/เอียง)", "Side (height/tilt)")]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setView2(k)} className={`rounded-md px-2 py-0.5 ${view2 === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-100"}`}>{l}</button>
         ))}
         <button type="button" onClick={toggleBeams} aria-pressed={beams} title={beams ? tr("ซ่อนลำแสง", "Hide beams") : tr("โชว์ลำแสง", "Show beams")} className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${beams ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}><Icon name={beams ? "eye" : "eye-off"} /> {tr("ลำแสง", "Beams")}</button>
         <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? tr("ลากไฟ/กล้องได้", "Drag lights/camera") : tr("ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง", "Drag lights up/down · drag the dot to tilt")}</span>
       </div>
-      {view2 === "plan"
+      <div className="min-h-0 lg:flex-1">{view2 === "plan"
         ? <PlanView s={sv} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} onPower={(id, p) => setItem(id, { power: p }, `p${id}`)} />
-        : <SideView s={sv} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}
+        : <SideView s={sv} beams={beams} selId={selItem && isLight(selItem) ? selItem.id : s.items.find(isLight)?.id ?? null} onHeight={(id, h) => { setSelId(id); setItem(id, { h }, `h${id}`); }} onTilt={(id, t) => { setSelId(id); setItem(id, { tilt: t }, `t${id}`); }} />}</div>
     </div>
   );
 
@@ -1023,16 +1041,24 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
       </div>
       <div className={`grid grid-cols-1 gap-3 ${panelOpen ? "lg:grid-cols-[minmax(0,1fr)_380px]" : "lg:grid-cols-[minmax(0,1fr)]"}`}>
         <div className="min-w-0 space-y-3">
-          <div className="sticky top-0 z-20 bg-white pb-1">
-            <div className="mx-auto lg:max-w-[calc(55vh*4/3)]">
-              <p className="mb-1 flex items-center gap-1 text-[12px] text-slate-500"><Icon name="lock" /> {tr("จอกล้อง (ภาพที่ถ่ายได้) — ล็อกอยู่กับที่", "Camera view (the shot) — stays in place")}</p>
-              <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
+          {/* PC: จอกล้อง | ผัง คู่กัน ล็อกอยู่กับที่ (ลากเส้นแบ่งปรับขนาด) · มือถือ: จอกล้องติดบนจอ ผังอยู่ล่าง */}
+          <div className="z-20 bg-white pb-1 lg:sticky lg:top-0">
+            <div className="mx-auto" style={{ maxWidth: `calc(55vh * 4 / 3 / ${split})` }}>
+              <div ref={rowRef} className="flex flex-col gap-2 lg:flex-row lg:gap-0">
+                <div className="sticky top-0 z-20 bg-white lg:static lg:shrink-0" style={{ flexBasis: `${split * 100}%` }}>
+                  <p className="mb-1 flex items-center gap-1 text-[12px] text-slate-500"><Icon name="lock" /> {tr("จอกล้อง (ภาพที่ถ่ายได้) — ล็อกอยู่กับที่", "Camera view (the shot) — stays in place")}</p>
+                  <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
+                </div>
+                <div onPointerDown={splitDrag} role="separator" aria-orientation="vertical" aria-label={tr("ลากปรับขนาดจอกล้อง/ผัง", "Drag to resize camera/plan")}
+                  className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center lg:flex"><span className="h-10 w-1 rounded-full bg-slate-200 group-hover:bg-indigo-400" /></div>
+                <div className="min-w-0 lg:relative lg:flex-1"><div className="lg:absolute lg:inset-0">{views}</div></div>
+              </div>
               <div className="mt-1.5">{readout}</div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-            <div>{views}</div>
-            <div className="space-y-2">{explainBox}{gearBox}</div>
+            <div>{explainBox}</div>
+            <div className="space-y-2">{gearBox}</div>
           </div>
         </div>
         {panelOpen && (
