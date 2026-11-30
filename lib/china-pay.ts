@@ -85,3 +85,33 @@ export function billInFilter(b: Record<string, unknown>, filter: string): boolea
   if (filter === "ค้างโอน") return s === "รอโอน" || s === "โอนแล้วบางส่วน";
   return s === filter;
 }
+
+// ค่าโอน (¥) ตามชั้นยอด — ร้านรับโอนคิดต่อการโอน 1 ครั้ง (ย้ายมาจาก page.tsx 2026-11-30)
+export const FEE_TABLE = [
+  { label: "¥1 – 4,999", fee: 3 }, { label: "¥5,000 – 9,999", fee: 5 },
+  { label: "¥10,000 – 29,999", fee: 10 }, { label: "¥30,000 – 49,999", fee: 30 },
+  { label: "¥50,000 ขึ้นไป", fee: 50 },
+];
+export function feeFor(amt: number): number {
+  if (amt <= 0) return 0;
+  if (amt <= 4999) return 3;
+  if (amt <= 9999) return 5;
+  if (amt <= 29999) return 10;
+  if (amt <= 49999) return 30;
+  return 50;
+}
+
+/**
+ * ตัดบิลจีนบางส่วน: ผู้ใช้พิมพ์ "ยอดที่จะโอน (ยังไม่รวมค่าโอน)" → บวกค่าโอนตามชั้นของยอดที่พิมพ์ (ไม่ใช่ชั้นของยอดเต็มบิล)
+ *   เช่น บิลคงเหลือ ¥9,983 (มีค่าโอน) พิมพ์ 2,000 → ตัด ¥2,003 (ค่าโอน ¥3 ตามชั้น ¥1–4,999)
+ *   - บิลไม่มีค่าโอน (fee_rmb = 0) → ใช้ยอดที่พิมพ์ตรง ๆ
+ *   - พิมพ์เท่ายอดคงเหลือหรือมากกว่า → ถือว่าจ่ายเต็ม ไม่บวกเพิ่ม (ค่าโอนรวมอยู่ในยอดคงเหลือแล้ว / เกินยอดให้หน้าเตือน)
+ *   - บวกแล้วเกินยอดคงเหลือ → ตัดแค่เท่ายอดคงเหลือ (= จ่ายเต็ม)
+ */
+export function partialPayWithFee(typedRmb: number, remainRmb: number, billFeeRmb: number): { fee: number; total: number } {
+  const typed = Math.max(0, typedRmb || 0);
+  if (typed <= 0) return { fee: 0, total: 0 };
+  if (!(billFeeRmb > 0) || typed >= remainRmb - 0.001) return { fee: 0, total: typed };
+  const total = +Math.min(remainRmb, typed + feeFor(typed)).toFixed(2);
+  return { fee: +(total - typed).toFixed(2), total };
+}

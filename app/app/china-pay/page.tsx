@@ -21,7 +21,7 @@ import { GlobalSearch } from "@/components/global-search";
 import { useSearchHotkey } from "@/lib/search-hotkey";
 import {
   ALL_FILTERS, RATE_OFFSET, RATE_TABLE, TIER_NAMES, billDisplayName, billInFilter, billNeedsSlip, billRemainRmb, billSlips, billStatus3, billTotalRmb, billTypeLabel,
-  buyRmbWithThb, isThbBill, rateForRmb, slipSumRmb, tierIdxForRmb, type Slip,
+  buyRmbWithThb, FEE_TABLE, feeFor, isThbBill, partialPayWithFee, rateForRmb, slipSumRmb, tierIdxForRmb, type Slip,
 } from "@/lib/china-pay";
 import { CHINA_BILLS_PRINT_PICK_KEY } from "@/lib/china-bills-print";
 import { BillPoPicker, BillLinkedPos, type BillPoSummary } from "./bill-po-picker";
@@ -229,20 +229,6 @@ function balanceOnlyRows(t: Record<string, unknown>, bal: ReceiptBalance | null)
 // วันที่ "วันนี้" อิงเวลาเครื่อง (ไทย) — ห้ามใช้ toISOString (UTC) เพราะช่วงเช้าไทยจะกลายเป็นเมื่อวาน
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-// ค่าโอน (¥) ตามชั้นยอด
-const FEE_TABLE = [
-  { label: "¥1 – 4,999", fee: 3 }, { label: "¥5,000 – 9,999", fee: 5 },
-  { label: "¥10,000 – 29,999", fee: 10 }, { label: "¥30,000 – 49,999", fee: 30 },
-  { label: "¥50,000 ขึ้นไป", fee: 50 },
-];
-function feeFor(amt: number): number {
-  if (amt <= 0) return 0;
-  if (amt <= 4999) return 3;
-  if (amt <= 9999) return 5;
-  if (amt <= 29999) return 10;
-  if (amt <= 49999) return 30;
-  return 50;
-}
 // ชั้นเรท R1–R4 (นับเป็นหยวน) + สถานะบิล = สูตรกลาง lib/china-pay (ใช้ร่วมกับหน้าพิมพ์สรุปบิล)
 
 type Tab = "dashboard" | "bill" | "transfer" | "wechat" | "transfers" | "all" | "rate" | "ctw" | "suppliers" | "automation" | "menusettings";
@@ -3536,7 +3522,8 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
   const [sendingTxLine, setSendingTxLine] = useState(false);
   const [pending, setPending] = useState<Record<string, unknown>[]>([]);
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [pay, setPay] = useState<Record<string, string>>({});   // จำนวนที่โอนต่อบิล (¥) รอบนี้
+  const [pay, setPay] = useState<Record<string, string>>({});   // จำนวนที่โอนต่อบิล (¥) รอบนี้ — รวมค่าโอนแล้ว (ตัวนี้ใช้คำนวณ/บันทึก)
+  const [payTyped, setPayTyped] = useState<Record<string, string>>({});   // ยอดที่ผู้ใช้แก้เอง (ยังไม่รวมค่าโอน) — มีเฉพาะบิลที่แก้
   const [thbSel, setThbSel] = useState<Set<string>>(new Set());  // บิลค่าส่ง/VAT (บาท) ที่เลือกตัดรอบนี้
   const thbToggle = (id: string) => setThbSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const [showBills, setShowBills] = useState(true);   // ย่อ/ขยายการ์ด "ยอดที่ต้องโอนรอบนี้" (default ขยาย)
@@ -3602,6 +3589,7 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
       if (typeof d.wxShip === "string") setWxShip(d.wxShip);
       if (Array.isArray(d.sel) && d.sel.length) setSel(new Set(d.sel.map(String)));
       if (d.pay && typeof d.pay === "object") setPay(d.pay as Record<string, string>);
+      if (d.payTyped && typeof d.payTyped === "object") setPayTyped(d.payTyped as Record<string, string>);
       if (Array.isArray(d.thbSel) && d.thbSel.length) setThbSel(new Set(d.thbSel.map(String)));
       if (typeof d.amount === "string") setAmount(d.amount);
       if (typeof d.refNo === "string") setRefNo(d.refNo);
@@ -3618,13 +3606,13 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
     const hasData = sel.size > 0 || thbSel.size > 0 || txSlips.length > 0 || num(amount) > 0 || wxFiles.length > 0 || num(wxThb) > 0 || num(wxShip) > 0;
     try {
       if (hasData) localStorage.setItem(draftKey, JSON.stringify({
-        sel: [...sel], pay, thbSel: [...thbSel],
+        sel: [...sel], pay, payTyped, thbSel: [...thbSel],
         amount, refNo, note, useBalance, balanceUse, txSlips, step,
         ...(wx ? { wxThb, wxFiles, wxShip } : {}),
       }));
       else localStorage.removeItem(draftKey);
     } catch { /* noop */ }
-  }, [sel, pay, thbSel, amount, refNo, note, useBalance, balanceUse, txSlips, step, wx, wxThb, wxFiles, wxShip, draftKey]);
+  }, [sel, pay, payTyped, thbSel, amount, refNo, note, useBalance, balanceUse, txSlips, step, wx, wxThb, wxFiles, wxShip, draftKey]);
 
   // โหลดเรท R1 ตาม "วันที่โอน" (ถ้าไม่มีเรทวันนั้น → ว่าง = รอเรทเงิน)
   useEffect(() => {
@@ -3649,6 +3637,7 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
     const vChina = valid.filter(r => !isThbBill(r)), vThb = valid.filter(r => isThbBill(r));
     if (vChina.length) {
       setSel(new Set(vChina.map(r => String(r.id))));
+      setPayTyped({});
       setPay(Object.fromEntries(vChina.map(r => [String(r.id), String(Math.max(0, num(r.amount_rmb) + num(r.fee_rmb) - num(r.paid_rmb)))])));
     }
     if (vThb.length) setThbSel(new Set(vThb.map(r => String(r.id))));
@@ -3658,11 +3647,19 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
 
   const toggle = (id: string, remainRmb: number) => setSel(s => {
     const n = new Set(s);
+    setPayTyped(p => { if (!(id in p)) return p; const q = { ...p }; delete q[id]; return q; });
     if (n.has(id)) { n.delete(id); setPay(p => { const q = { ...p }; delete q[id]; return q; }); }
     else { n.add(id); setPay(p => ({ ...p, [id]: String(remainRmb) })); }   // default = ยอดคงเหลือของบิล (¥) แก้ตัดบางส่วนได้
     return n;
   });
-  // ยอด ¥ ที่จะตัดรอบนี้ (จากช่องต่อบิล)
+  // แก้ยอดบิลเอง = ยอดก่อนค่าโอน → บวกค่าโอนตามชั้นของ "ยอดที่พิมพ์" (ไม่ใช่ชั้นยอดเต็มบิล) — เจ้าของสั่ง 2026-11-30
+  const editPay = (r: Record<string, unknown>, v: string) => {
+    const id = String(r.id);
+    const { total } = partialPayWithFee(num(v), billRemainRmb(r), num(r.fee_rmb));
+    setPayTyped(p => ({ ...p, [id]: v }));
+    setPay(p => ({ ...p, [id]: v.trim() === "" ? "" : String(total) }));
+  };
+  // ยอด ¥ ที่จะตัดรอบนี้ (จากช่องต่อบิล · รวมค่าโอนแล้ว)
   const selectedRmb = useMemo(() => [...sel].reduce((a, id) => a + num(pay[id]), 0), [sel, pay]);
 
   // ---- บิลค่าส่ง / VAT (บาท) ----
@@ -3995,7 +3992,7 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
           ? { thb: 0, chinaRemainThb: 0, billsThb: sBillsThb, tier: TIER_NAMES[0], chinaYuanBought: 0, shortfallRmb: selectedRmb, surplusRmb: 0 }
           : { thb: thbSelTotal, chinaRemainThb, billsThb: selectedSum, tier: activeTier, chinaYuanBought, shortfallRmb, surplusRmb },
       });
-      setSel(new Set()); setPay({}); setThbSel(new Set()); setUseBalance(true); setBalanceUse(""); setBalanceEdit(false); setNoThb(true);
+      setSel(new Set()); setPay({}); setPayTyped({}); setThbSel(new Set()); setUseBalance(true); setBalanceUse(""); setBalanceEdit(false); setNoThb(true);
       setAmount(""); setRefNo(""); setTxSlips([]); setNote(""); setStep(1); setWxThb(""); setWxFiles([]); setWxShip("");
       try { localStorage.removeItem(draftKey); } catch { /* noop */ }
       loadAll();
@@ -4189,12 +4186,14 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
                     </button>
                     {on
                       ? (() => { const over = num(pay[id]) > remain + 0.001; return (
-                          <Money value={pay[id] ?? ""} onChange={(v) => setPay(p => ({ ...p, [id]: v }))}
+                          <Money value={payTyped[id] ?? pay[id] ?? ""} onChange={(v) => editPay(r, v)}
                             className={`w-24 flex-shrink-0 h-9 px-2 text-base text-right font-bold border rounded-lg ${over ? "border-red-500 bg-red-50 text-red-600" : "border-emerald-400 bg-white"}`} />
                         ); })()
                       : <span className="font-bold text-slate-800 flex-shrink-0">¥{fmt(remain)}</span>}
                   </div>
-                  {on && <div className={`px-2 pb-1.5 text-[10px] text-right ${num(pay[id]) > remain + 0.001 ? "text-red-500 font-medium" : "text-slate-400"}`}>{num(pay[id]) > remain + 0.001 ? `เกินยอด! สูงสุด ¥${fmt(remain)}` : `สูงสุด ¥${fmt(remain)}`}</div>}
+                  {on && (() => { const over = num(pay[id]) > remain + 0.001; const addFee = id in payTyped ? +(num(pay[id]) - num(payTyped[id])).toFixed(2) : 0; return (
+                    <div className={`px-2 pb-1.5 text-[10px] text-right ${over ? "text-red-500 font-medium" : "text-slate-400"}`}>{over ? `เกินยอด! สูงสุด ¥${fmt(remain)}` : addFee > 0 ? <><span className="text-emerald-700 font-medium">+ ค่าโอน ¥{fmt(addFee)} = ตัด ¥{fmt(num(pay[id]))}</span> · สูงสุด ¥{fmt(remain)}</> : `สูงสุด ¥${fmt(remain)}`}</div>
+                  ); })()}
                 </div>
               );
             })}
