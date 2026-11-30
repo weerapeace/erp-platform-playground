@@ -568,11 +568,14 @@ function AddBagModal({ open, onClose, onPick }: { open: boolean; onClose: () => 
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / Parent SKU" className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
           {!shown.length && <p className="text-sm text-slate-500">ยังไม่มีแบบตัด — สร้างที่แท็บ “แบบตัด”</p>}
           {lines.map(({ row: r, k, label }) => (
-            <div key={k} className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-sm">
+            <div key={k} role="button" tabIndex={0} title={r.piece_count ? "คลิกเพื่อเพิ่ม 1 ใบ" : "แบบตัดนี้ยังไม่มีชิ้น"}
+              onClick={() => { if (r.piece_count) setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) })); }}
+              onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && r.piece_count) { e.preventDefault(); setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) })); } }}
+              className={`flex select-none items-center gap-2 rounded-lg border p-2 text-sm ${r.piece_count ? "cursor-pointer hover:bg-indigo-50/50" : "opacity-60"} ${(qty[k] ?? 0) > 0 ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {r.bag_image ? <img src={bagImgUrl(r.bag_image, 100) ?? ""} alt="" className="h-10 w-10 rounded object-cover" /> : <span className="h-10 w-10 rounded bg-slate-100" />}
               <div className="min-w-0 flex-1"><div className="truncate font-medium">{r.name}{label && <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">ไซส์ {label}</span>}</div><div className="text-xs text-slate-500">{r.parent_code ?? (r.design_sheet_code ? `ใบงาน ${r.design_sheet_code}` : r.code)} · {label ? `ทุกไซส์ ${r.piece_count} ชิ้น` : `${r.piece_count} ชิ้น`}</div></div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                 <button type="button" onClick={() => setQty((m) => ({ ...m, [k]: Math.max(0, (m[k] ?? 0) - 1) }))} className="h-7 w-7 rounded border border-slate-200">−</button>
                 <span className="w-6 text-center tabular-nums">{qty[k] ?? 0}</span>
                 <button type="button" disabled={!r.piece_count} onClick={() => setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) }))} className="h-7 w-7 rounded border border-slate-200 disabled:opacity-40">+</button>
