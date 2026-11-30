@@ -106,12 +106,24 @@ export function feeFor(amt: number): number {
  *   เช่น บิลคงเหลือ ¥9,983 (มีค่าโอน) พิมพ์ 2,000 → ตัด ¥2,003 (ค่าโอน ¥3 ตามชั้น ¥1–4,999)
  *   - บิลไม่มีค่าโอน (fee_rmb = 0) → ใช้ยอดที่พิมพ์ตรง ๆ
  *   - พิมพ์เท่ายอดคงเหลือหรือมากกว่า → ถือว่าจ่ายเต็ม ไม่บวกเพิ่ม (ค่าโอนรวมอยู่ในยอดคงเหลือแล้ว / เกินยอดให้หน้าเตือน)
- *   - บวกแล้วเกินยอดคงเหลือ → ตัดแค่เท่ายอดคงเหลือ (= จ่ายเต็ม)
+ *   - บวกแล้วถึง/เกินยอดคงเหลือ → ตัดเท่ายอดคงเหลือ = จ่ายเต็มบิล (fee 0 — ค่าโอนของบิลรวมในยอดคงเหลือแล้ว)
  */
 export function partialPayWithFee(typedRmb: number, remainRmb: number, billFeeRmb: number): { fee: number; total: number } {
   const typed = Math.max(0, typedRmb || 0);
   if (typed <= 0) return { fee: 0, total: 0 };
   if (!(billFeeRmb > 0) || typed >= remainRmb - 0.001) return { fee: 0, total: typed };
-  const total = +Math.min(remainRmb, typed + feeFor(typed)).toFixed(2);
-  return { fee: +(total - typed).toFixed(2), total };
+  const fee = feeFor(typed);
+  if (typed + fee >= remainRmb - 0.001) return { fee: 0, total: remainRmb };   // บวกค่าโอนแล้วถึงยอดคงเหลือ = จ่ายเต็มบิล (ค่าโอนของบิลรวมอยู่แล้ว)
+  return { fee, total: +(typed + fee).toFixed(2) };
 }
+
+/**
+ * บรรทัดบิลจีนในรายการโอน (china_transfers.lines):
+ *   paid_rmb = เงินที่ส่งออกไปจริงรอบนี้ (รวมค่าโอน) — ใช้คิดเงินบาท
+ *   transfer_fee_rmb = ค่าโอนของ "การตัดบางส่วน" (มีเฉพาะตอนแก้ยอดเอง) — เป็นค่าธรรมเนียม ไม่ใช่ยอดที่จ่ายให้บิล
+ * → ยอดที่นับเป็น "จ่ายแล้ว" ของบิล = paid_rmb − transfer_fee_rmb (เจ้าของสั่ง 2026-11-30: ตัด 1,500+3 → จ่ายแล้ว 1,500)
+ */
+export const lineBillCreditRmb = (l: Record<string, unknown>): number => Math.max(0, num(l.paid_rmb) - num(l.transfer_fee_rmb));
+/** ค่าโอนที่จะโชว์ในใบสรุปต่อบรรทัด — บรรทัดตัดบางส่วนใช้ค่าโอนของบรรทัด · บรรทัดเก่า/จ่ายเต็มใช้ค่าโอนของบิล */
+export const lineFeeRmb = (l: Record<string, unknown>, billFeeRmb: number): number =>
+  l.transfer_fee_rmb != null ? num(l.transfer_fee_rmb) : billFeeRmb;

@@ -21,7 +21,7 @@ import { GlobalSearch } from "@/components/global-search";
 import { useSearchHotkey } from "@/lib/search-hotkey";
 import {
   ALL_FILTERS, RATE_OFFSET, RATE_TABLE, TIER_NAMES, billDisplayName, billInFilter, billNeedsSlip, billRemainRmb, billSlips, billStatus3, billTotalRmb, billTypeLabel,
-  buyRmbWithThb, FEE_TABLE, feeFor, isThbBill, partialPayWithFee, rateForRmb, slipSumRmb, tierIdxForRmb, type Slip,
+  buyRmbWithThb, FEE_TABLE, feeFor, isThbBill, lineBillCreditRmb, lineFeeRmb, partialPayWithFee, rateForRmb, slipSumRmb, tierIdxForRmb, type Slip,
 } from "@/lib/china-pay";
 import { CHINA_BILLS_PRINT_PICK_KEY } from "@/lib/china-bills-print";
 import { BillPoPicker, BillLinkedPos, type BillPoSummary } from "./bill-po-picker";
@@ -3254,7 +3254,7 @@ async function pushTransferLine(t: Record<string, unknown>, toast: { success: (m
   }
   if (cn.length) text += `\n\nบิลจีน:\n` + cn.map(l => {
     const sp = (l.sup ?? {}) as Record<string, unknown>;
-    const fee = feeByBill[String(l.bill_id)] ?? 0; const base = num(l.paid_rmb) - fee;
+    const fee = lineFeeRmb(l, feeByBill[String(l.bill_id)] ?? 0); const base = num(l.paid_rmb) - fee;
     let s = `• ${String(l.label)} ¥${fmt(fee > 0 ? +base.toFixed(2) : num(l.paid_rmb))}${fee > 0 ? ` + ค่าโอน ¥${fmt(fee)} = รวม ¥${fmt(num(l.paid_rmb))}` : ""}`;
     if (sp.bank_account_name) s += `\n   ชื่อบัญชี: ${String(sp.bank_account_name)}`;
     if (sp.account_number) s += `\n   เลขบัญชี: ${String(sp.account_number)}`;
@@ -3309,7 +3309,7 @@ function TransferList({ canDelete, onGo }: { canDelete?: boolean; onGo?: (tab: T
       const ctwIds = [...new Set(tl.filter(l => l.kind === "ctw").map(l => String(l.bill_id)).filter(Boolean))];
 
       for (const bid of chinaIds) {
-        const paid = remaining.reduce((s, t) => s + linesOf(t).filter(l => l.kind === "china" && String(l.bill_id) === bid).reduce((a, l) => a + num(l.paid_rmb), 0), 0);
+        const paid = remaining.reduce((s, t) => s + linesOf(t).filter(l => l.kind === "china" && String(l.bill_id) === bid).reduce((a, l) => a + lineBillCreditRmb(l), 0), 0);   // ค่าโอนตัดบางส่วนไม่นับเป็นยอดจ่ายบิล
         const b = (await apiFetch(`/api/master-v2/china-bills/${bid}`).then(r => r.json()).catch(() => ({}))).data;
         const total = b ? num(b.amount_rmb) + num(b.fee_rmb) : 0;
         const body: Record<string, unknown> = { paid_rmb: +paid.toFixed(2), actor: "china-app" };
@@ -3330,6 +3330,7 @@ function TransferList({ canDelete, onGo }: { canDelete?: boolean; onGo?: (tab: T
         const draft = {
           sel: china.map(l => String(l.bill_id)),
           pay: Object.fromEntries(china.map(l => [String(l.bill_id), String(num(l.paid_rmb))])),
+          payTyped: Object.fromEntries(china.filter(l => num(l.transfer_fee_rmb) > 0).map(l => [String(l.bill_id), String(lineBillCreditRmb(l))])),
           thbSel: [], amount: "", refNo: String(target.ref_no ?? ""), note: String(target.note ?? ""),
           useBalance: true, txSlips: [], step: 2,
           wxThb: num(target.amount_transferred_thb) > 0 ? String(num(target.amount_transferred_thb)) : "",
@@ -3360,6 +3361,7 @@ function TransferList({ canDelete, onGo }: { canDelete?: boolean; onGo?: (tab: T
         const draft = {
           sel: china.map(l => String(l.bill_id)),
           pay: Object.fromEntries(china.map(l => [String(l.bill_id), String(num(l.paid_rmb))])),
+          payTyped: Object.fromEntries(china.filter(l => num(l.transfer_fee_rmb) > 0).map(l => [String(l.bill_id), String(lineBillCreditRmb(l))])),
           thbSel: thb.map(l => String(l.bill_id)),
           amount: String(num(target.amount_transferred_thb)),
           refNo: String(target.ref_no ?? ""), note: String(target.note ?? ""),
@@ -3659,6 +3661,11 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
     setPayTyped(p => ({ ...p, [id]: v }));
     setPay(p => ({ ...p, [id]: v.trim() === "" ? "" : String(total) }));
   };
+  const partFeeOf = (id: string): number => {
+    if (!(id in payTyped)) return 0;
+    const r = pending.find(p => String(p.id) === id);
+    return r ? partialPayWithFee(num(payTyped[id]), billRemainRmb(r), num(r.fee_rmb)).fee : 0;
+  };
   // ยอด ¥ ที่จะตัดรอบนี้ (จากช่องต่อบิล · รวมค่าโอนแล้ว)
   const selectedRmb = useMemo(() => [...sel].reduce((a, id) => a + num(pay[id]), 0), [sel, pay]);
 
@@ -3915,7 +3922,8 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
         ...chinaIds.map(id => {
           const b = pending.find(p => String(p.id) === id);
           const paidRmb = num(pay[id]);
-          return { kind: "china", bill_id: id, label: String(b?.supplier_label ?? b?.supplier_id ?? ""), paid_rmb: paidRmb, paid_thb: +(paidRmb * sRate).toFixed(2) };
+          const feeRmb = partFeeOf(id);   // ค่าโอนของการตัดบางส่วน (ไม่นับเป็นยอดจ่ายบิล)
+          return { kind: "china", bill_id: id, label: String(b?.supplier_label ?? b?.supplier_id ?? ""), paid_rmb: paidRmb, paid_thb: +(paidRmb * sRate).toFixed(2), ...(feeRmb > 0 ? { transfer_fee_rmb: feeRmb } : {}) };
         }),
         ...thbIds.map(id => {
           const b = pending.find(p => String(p.id) === id);
@@ -3946,7 +3954,7 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
       await Promise.all(chinaIds.map(id => {
         const b = pending.find(p => String(p.id) === id);
         const total = num(b?.amount_rmb) + num(b?.fee_rmb);
-        const newPaid = +(num(b?.paid_rmb) + num(pay[id])).toFixed(2);
+        const newPaid = +(num(b?.paid_rmb) + num(pay[id]) - partFeeOf(id)).toFixed(2);   // จ่ายแล้ว = ยอดไม่รวมค่าโอนตัดบางส่วน
         const done = newPaid >= total - 0.001;
         return apiFetch(`/api/master-v2/china-bills/${id}`, {
           method: "PATCH", headers: { "Content-Type": "application/json" },
@@ -4191,7 +4199,7 @@ function TransferPage({ preselect = [], onConsumePreselect, mode = "bank" }: { p
                         ); })()
                       : <span className="font-bold text-slate-800 flex-shrink-0">¥{fmt(remain)}</span>}
                   </div>
-                  {on && (() => { const over = num(pay[id]) > remain + 0.001; const addFee = id in payTyped ? +(num(pay[id]) - num(payTyped[id])).toFixed(2) : 0; return (
+                  {on && (() => { const over = num(pay[id]) > remain + 0.001; const addFee = partFeeOf(id); return (
                     <div className={`px-2 pb-1.5 text-[10px] text-right ${over ? "text-red-500 font-medium" : "text-slate-400"}`}>{over ? `เกินยอด! สูงสุด ¥${fmt(remain)}` : addFee > 0 ? <><span className="text-emerald-700 font-medium">+ ค่าโอน ¥{fmt(addFee)} = ตัด ¥{fmt(num(pay[id]))}</span> · สูงสุด ¥{fmt(remain)}</> : `สูงสุด ¥${fmt(remain)}`}</div>
                   ); })()}
                 </div>
@@ -4818,7 +4826,7 @@ function TransferReceiptPopup({ t, onClose, autoSendLine, onDelete, onEdit, onLi
     return () => { cancel = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const feeOf = (l: Record<string, unknown>) => extras?.feeByBill[String(l.bill_id)] ?? 0;
+  const feeOf = (l: Record<string, unknown>) => lineFeeRmb(l, extras?.feeByBill[String(l.bill_id)] ?? 0);
 
   // ---- แถวข้อมูลของใบสรุป (ใช้ร่วมกันทั้ง "รวมบิล" และ "แยกบิล") ----
   const summaryRows = (): ReceiptRow[] => {
