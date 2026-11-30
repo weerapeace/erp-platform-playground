@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
+import { tr } from "@/lib/lang";
 import { Studio3D, webglAvailable } from "./studio-3d";
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
@@ -40,13 +41,15 @@ const BEAMS_KEY = "erp.studioLab.beams.v1";
 const norm180 = (a: number) => ((((a + 180) % 360) + 360) % 360) - 180;
 /** ท่ากล้องวิดีโอ (เล่นตัวอย่าง 5 วิ — ไม่บันทึกลงชุดไฟ) */
 type MoveKey = "orbit" | "push" | "slide" | "turn";
-const MOVES: [MoveKey, string][] = [["orbit", "หมุนรอบตัว"], ["push", "ดันเข้า"], ["slide", "เลื่อนข้าง"], ["turn", "ตัวแบบหันหน้า"]];
+const MOVES = (): [MoveKey, string][] => [["orbit", tr("หมุนรอบตัว", "Orbit")], ["push", tr("ดันเข้า", "Push in")], ["slide", tr("เลื่อนข้าง", "Slide")], ["turn", tr("ตัวแบบหันหน้า", "Subject turns")]];
 function moveAt(s: StudioSetup, m: MoveKey, t: number): StudioSetup {
   if (m === "orbit") return { ...s, camA: clamp(Math.round(s.camA - 45 + 90 * t), -90, 90) };
   if (m === "slide") return { ...s, camA: clamp(Math.round(s.camA - 15 + 30 * t), -90, 90) };
   if (m === "push") return { ...s, lens: clamp(Math.round(s.lens * (0.6 + t)), 24, 200) };
   return { ...s, pose: { ...s.pose, turn: Math.round(norm180(s.pose.turn - 60 + 120 * t)) } };
 }
+/** ชื่อกลุ่มสูตร (key ภาษาไทย) → อังกฤษ */
+const GROUP_EN: Record<string, string> = { คน: "People", อารมณ์ภาพ: "Mood", สินค้า: "Product", กลางแจ้ง: "Outdoor" };
 const fmtTime = (t: number) => `${Math.floor(t)}:${t % 1 ? "30" : "00"}`;
 
 // ───────── ย้อนกลับ/ทำซ้ำ ─────────
@@ -127,16 +130,16 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
   const outdoor = s.location === "outdoor";
   return (
     <svg ref={ref} viewBox="0 0 300 260" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
-      role="img" aria-label="ผังสตูดิโอมองจากด้านบน ลากไฟ ตัวคุมแสง และกล้องได้">
+      role="img" aria-label={tr("ผังสตูดิโอมองจากด้านบน ลากไฟ ตัวคุมแสง และกล้องได้", "Studio plan from above — drag lights, controls and the camera")}>
       <defs><pattern id="sl-grid" width={PX / 2} height={PX / 2} patternUnits="userSpaceOnUse"><path d={`M${PX / 2} 0H0V${PX / 2}`} fill="none" stroke="#E2E8F0" strokeWidth="0.6" /></pattern><BackdropDefs prefix="plbd" /></defs>
       <rect width="300" height="260" fill="url(#sl-grid)" />
-      {outdoor ? <text x="18" y="16" fontSize="10" fill="#4D7C0F">กลางแจ้ง · {SKIES[s.sun.sky].label} · {fmtTime(s.sun.time)} น.</text> : <>
+      {outdoor ? <text x="18" y="16" fontSize="10" fill="#4D7C0F">{tr("กลางแจ้ง", "Outdoor")} · {SKIES[s.sun.sky].label} · {fmtTime(s.sun.time)}{tr(" น.", "")}</text> : <>
         <rect x="16" y={bgY - 3} width="268" height="6" fill={backdropFill(s.backdrop, "plbd", css(BACKDROPS[s.backdrop].rgb.map((v) => Math.min(200, v))))} stroke="#94A3B8" strokeWidth="0.5" />
-        <text x="18" y={bgY - 5} fontSize="10" fill="#94A3B8">{BACKDROPS[s.backdrop].label} · ห่าง {s.bgDist.toFixed(1)} ม.</text>
+        <text x="18" y={bgY - 5} fontSize="10" fill="#94A3B8">{BACKDROPS[s.backdrop].label} · {tr(`ห่าง ${s.bgDist.toFixed(1)} ม.`, `${s.bgDist.toFixed(1)} m away`)}</text>
       </>}
       {outdoor && s.sun.sky !== "overcast" && (() => {
         const [sx, sy] = xy(s.sun.az, 2.9); const shade = s.sun.sky === "shade";
-        return <g opacity={shade ? 0.45 : 1}><line x1={sx} y1={sy} x2={CX} y2={CY} stroke="#F59E0B" strokeWidth="1.2" strokeDasharray="4 3" /><circle cx={sx} cy={sy} r="9" fill="#FBBF24" stroke="#F59E0B" />{[0, 45, 90, 135, 180, 225, 270, 315].map((d) => <line key={d} x1={sx + Math.cos((d * Math.PI) / 180) * 12} y1={sy + Math.sin((d * Math.PI) / 180) * 12} x2={sx + Math.cos((d * Math.PI) / 180) * 15} y2={sy + Math.sin((d * Math.PI) / 180) * 15} stroke="#F59E0B" strokeWidth="1.5" />)}<text x={sx} y={sy + 26} fontSize="9" fill="#B45309" textAnchor="middle">{shade ? "ฝั่งฟ้าเปิด" : "แดด"}</text></g>;
+        return <g opacity={shade ? 0.45 : 1}><line x1={sx} y1={sy} x2={CX} y2={CY} stroke="#F59E0B" strokeWidth="1.2" strokeDasharray="4 3" /><circle cx={sx} cy={sy} r="9" fill="#FBBF24" stroke="#F59E0B" />{[0, 45, 90, 135, 180, 225, 270, 315].map((d) => <line key={d} x1={sx + Math.cos((d * Math.PI) / 180) * 12} y1={sy + Math.sin((d * Math.PI) / 180) * 12} x2={sx + Math.cos((d * Math.PI) / 180) * 15} y2={sy + Math.sin((d * Math.PI) / 180) * 15} stroke="#F59E0B" strokeWidth="1.5" />)}<text x={sx} y={sy + 26} fontSize="9" fill="#B45309" textAnchor="middle">{shade ? tr("ฝั่งฟ้าเปิด", "Open sky") : tr("แดด", "Sun")}</text></g>;
       })()}
       {/* มุมรับภาพกล้อง */}
       <g transform={`translate(${camX},${camY}) rotate(${-s.camA})`}>
@@ -166,7 +169,7 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
         <rect x="-13" y="-6" width="26" height="15" rx="3" fill="#475569" /><rect x="-5" y="-12" width="10" height="7" rx="1.5" fill="#475569" />
         <circle r="20" fill="transparent" />
       </g>
-      <text x={camX + 16} y={camY + 14} fontSize="10" fill="#94A3B8">กล้อง {s.lens}mm</text>
+      <text x={camX + 16} y={camY + 14} fontSize="10" fill="#94A3B8">{tr("กล้อง", "Camera")} {s.lens}mm</text>
       {/* ไฟ + ตัวคุม */}
       {s.items.map((it) => {
         const [x, y] = xy(it.a, it.d); const rot = (Math.atan2(CY - y, CX - x) * 180) / Math.PI; const on = it.id === selId;
@@ -199,7 +202,7 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
         const res = r.lights.find((q) => q.id === l.id); if (!res) return null;
         const keyE = Math.max(...r.lights.map((q) => q.e), 0.0001);
         const [x, y] = xy(l.a, l.d); const ang = Math.atan2(CY - y, CX - x);
-        const subjTxt = r.keyId === l.id ? "ถึงตัวแบบ 100% (ไฟหลัก)" : `ถึงตัวแบบ ${Math.round((res.e / keyE) * 100)}% ของไฟหลัก`;
+        const subjTxt = r.keyId === l.id ? tr("ถึงตัวแบบ 100% (ไฟหลัก)", "Reaches subject 100% (key)") : tr(`ถึงตัวแบบ ${Math.round((res.e / keyE) * 100)}% ของไฟหลัก`, `Reaches subject ${Math.round((res.e / keyE) * 100)}% of key`);
         const bgPct = res.e > 0 ? Math.round((res.bgE / res.e) * 100) : 0;
         const midX = CX + (x - CX) * 0.62, midY = CY + (y - CY) * 0.62;   // ค่อนไปทางไฟ ไม่ทับตัวแบบ
         // จุดที่แกนลำแสงชนฉากหลัง (ถ้าส่องไปทางฉาก)
@@ -211,7 +214,7 @@ function PlanView({ s, r, selId, beams, onSelect, onMove, onCam }: { s: StudioSe
         return (
           <g pointerEvents="none">
             {tag(clamp(midX, 60, 240), clamp(midY - 10, 14, 250), subjTxt, "s")}
-            {!outdoor && hitT !== null && hx > 16 && hx < 284 && tag(clamp(hx, 50, 250), bgY + 16, `ถึงฉาก ${bgPct}% ของที่ตัวแบบ`, "b")}
+            {!outdoor && hitT !== null && hx > 16 && hx < 284 && tag(clamp(hx, 50, 250), bgY + 16, tr(`ถึงฉาก ${bgPct}% ของที่ตัวแบบ`, `Backdrop gets ${bgPct}% of subject`), "b")}
           </g>
         );
       })()}
@@ -260,13 +263,13 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
   const fill = backdropFill(s.backdrop, "sdbd", css(BD.rgb));
   return (
     <svg ref={ref} viewBox="0 0 300 170" className="block h-auto w-full touch-none select-none rounded-lg bg-slate-50" onPointerMove={move} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}
-      role="img" aria-label="มองจากด้านข้าง ฉากหลังซ้าย กล้องขวา ลากไฟขึ้นลงเพื่อเปลี่ยนความสูง ลากปุ่มหน้าไฟเพื่อเอียงหัวไฟ">
+      role="img" aria-label={tr("มองจากด้านข้าง ฉากหลังซ้าย กล้องขวา ลากไฟขึ้นลงเพื่อเปลี่ยนความสูง ลากปุ่มหน้าไฟเพื่อเอียงหัวไฟ", "Side view — background left, camera right. Drag a light up/down to change height, drag the handle to tilt it")}>
       <defs><BackdropDefs prefix="sdbd" /></defs>
       {outdoor && <><rect x="0" y="0" width="300" height={FL} fill={s.sun.sky === "overcast" ? "#CBD5E1" : "#DBEAFE"} />{s.sun.sky === "shade" && <path d={`M0 ${FL} V40 Q30 10 70 24 Q110 6 130 34 V${FL}Z`} fill="#4D7C0F" opacity="0.55" />}</>}
       {outdoor && s.sun.sky !== "overcast" && (() => {
         const el = sunElevation(s.sun.time), z = Math.cos((el * Math.PI) / 180) * Math.cos((s.sun.az * Math.PI) / 180);
         const x = clamp(SX + z * 120, 14, 286), y = clamp(aimY - Math.sin((el * Math.PI) / 180) * 120, 12, FL - 8);
-        return <g opacity={s.sun.sky === "shade" ? 0.4 : 1}><line x1={x} y1={y} x2={SX} y2={aimY} stroke="#F59E0B" strokeDasharray="4 3" /><circle cx={x} cy={y} r="8" fill="#FBBF24" stroke="#F59E0B" /><text x={x} y={y - 12} fontSize="9" fill="#B45309" textAnchor="middle">แดด {Math.round(el)}°</text></g>;
+        return <g opacity={s.sun.sky === "shade" ? 0.4 : 1}><line x1={x} y1={y} x2={SX} y2={aimY} stroke="#F59E0B" strokeDasharray="4 3" /><circle cx={x} cy={y} r="8" fill="#FBBF24" stroke="#F59E0B" /><text x={x} y={y - 12} fontSize="9" fill="#B45309" textAnchor="middle">{tr("แดด", "Sun")} {Math.round(el)}°</text></g>;
       })()}
       {/* ฉากหลัง: ฉากกระดาษ = โค้งต่อพื้น · ผนังลาย = ตั้งฉาก */}
       {!outdoor && (BD.cyc
@@ -274,7 +277,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
         : <rect x="0" y="6" width={bx} height={FL - 6} fill={fill} stroke="#94A3B8" strokeWidth="0.6" />)}
       {!outdoor && <text x="6" y="18" fontSize="9" fill={BD.rgb[0] + BD.rgb[1] > 300 ? "#475569" : "#F8FAFC"}>{BD.label}</text>}
       <line x1="0" y1={FL} x2="300" y2={FL} stroke={outdoor ? "#65A30D" : "#CBD5E1"} strokeWidth={outdoor ? 4 : 2} />
-      {!outdoor && <text x={bx + 4} y="164" fontSize="9" fill="#94A3B8">ห่างฉาก {s.bgDist.toFixed(1)} ม.</text>}
+      {!outdoor && <text x={bx + 4} y="164" fontSize="9" fill="#94A3B8">{tr(`ห่างฉาก ${s.bgDist.toFixed(1)} ม.`, `${s.bgDist.toFixed(1)} m to backdrop`)}</text>}
       {/* ตัวแบบ (หันหน้าไปทางกล้อง = ขวา) */}
       {person ? (
         <g fill="#CBD5E1" stroke="#64748B"><circle cx={SX} cy={SY} r="10" /><path d={`M${SX - 9} ${SY + 12} q9 -4 18 0 l2 ${FL - SY - 12} h-22z`} /><path d={`M${SX + 9} ${SY - 2} l5 3 -5 2`} fill="#94A3B8" /></g>
@@ -289,7 +292,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
       })}
       {/* กล้อง (หน้าตัวแบบ ฝั่งขวา) */}
       <g transform={`translate(${camX},${camY})`}><rect x="-4" y="-7" width="20" height="14" rx="2" fill="#475569" /><path d="M-4 0 h-9" stroke="#475569" strokeWidth="6" /><path d={`M6 7 L-2 ${FL - camY} M6 7 L14 ${FL - camY}`} stroke="#94A3B8" /></g>
-      <text x={camX - 30} y={camY - 11} fontSize="9" fill="#94A3B8">กล้อง</text>
+      <text x={camX - 30} y={camY - 11} fontSize="9" fill="#94A3B8">{tr("กล้อง", "Camera")}</text>
       {lights.map((l) => {
         const [x, y] = place(l); const on = l.id === selId;
         const rot = aimRot(x, y, l.tilt ?? 0); const rr = (rot * Math.PI) / 180;
@@ -311,7 +314,7 @@ function SideView({ s, selId, beams, onHeight, onTilt }: { s: StudioSetup; selId
                 <circle cx={hx} cy={hy} r="5" fill="#fff" stroke="#4F46E5" strokeWidth="1.5" /><circle cx={hx} cy={hy} r="13" fill="transparent" />
               </g>
             )}
-            {on && <text x={x} y={y - 22} fontSize="10" fontWeight="600" fill="#4F46E5" textAnchor="middle">{l.h > 0 ? `สูง ${l.h}°` : l.h < 0 ? `ต่ำ ${-l.h}°` : "ระดับเดียวกัน"}{l.tilt ? ` · ${l.tilt > 0 ? "เงย" : "ก้ม"} ${Math.abs(l.tilt)}°` : ""}</text>}
+            {on && <text x={x} y={y - 22} fontSize="10" fontWeight="600" fill="#4F46E5" textAnchor="middle">{l.h > 0 ? tr(`สูง ${l.h}°`, `${l.h}° up`) : l.h < 0 ? tr(`ต่ำ ${-l.h}°`, `${-l.h}° down`) : tr("ระดับเดียวกัน", "Level")}{l.tilt ? ` · ${l.tilt > 0 ? tr("เงย", "up") : tr("ก้ม", "down")} ${Math.abs(l.tilt)}°` : ""}</text>}
           </g>
         );
       })}
@@ -485,9 +488,9 @@ function CameraView({ s, r, dof = 0 }: { s: StudioSetup; r: StudioResult; dof?: 
 
   const floorY = person ? (s.subject === "full" ? 232 : null) : 222;
   const subjW = person ? 70 * zoom : 80 * zoom;
-  const hintTop = `${r.lights.length} ไฟ · ${s.wb === "auto" ? "WB อัตโนมัติ" : `WB ${s.wb}K`} · ${r.fstop?.label ?? "-"} · ${s.lens}mm`;
+  const hintTop = `${r.lights.length} ${tr("ไฟ", r.lights.length === 1 ? "light" : "lights")} · ${s.wb === "auto" ? tr("WB อัตโนมัติ", "Auto WB") : `WB ${s.wb}K`} · ${r.fstop?.label ?? "-"} · ${s.lens}mm`;
   return (
-    <svg viewBox="0 0 400 300" className="block h-auto w-full rounded-lg bg-black" role="img" aria-label="จอกล้อง ภาพที่ถ่ายได้จากการจัดไฟตอนนี้">
+    <svg viewBox="0 0 400 300" className="block h-auto w-full rounded-lg bg-black" role="img" aria-label={tr("จอกล้อง ภาพที่ถ่ายได้จากการจัดไฟตอนนี้", "Camera view — the picture this lighting produces")}>
       <defs>
         <radialGradient id={g("bg")} cx={0.5 + hot * 0.25} cy="0.45" r="0.8"><stop offset="0" stopColor={bgCss} /><stop offset="1" stopColor={bgEdge} /></radialGradient>
         <filter id={g("ws")} x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation={blur} /></filter>
@@ -567,7 +570,7 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
           <Studio3D s={s} r={r} blur={dof} onReady={() => setReady3d(true)} onFail={() => { setFailed(true); setReady3d(false); }} />
         </div>
       )}
-      {show3d && !ready3d && <span className="absolute bottom-2 left-2 rounded bg-black/55 px-2 py-0.5 text-[11px] text-white">กำลังโหลดภาพ 3D…</span>}
+      {show3d && !ready3d && <span className="absolute bottom-2 left-2 rounded bg-black/55 px-2 py-0.5 text-[11px] text-white">{tr("กำลังโหลดภาพ 3D…", "Loading 3D view…")}</span>}
       {cam.noise > 0 && (
         <svg className="pointer-events-none absolute inset-0 h-full w-full rounded-lg" style={{ mixBlendMode: "overlay", opacity: 0.25 + cam.noise * 0.5 }} aria-hidden="true">
           <filter id="sl-grain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" /><feColorMatrix type="saturate" values="0" /></filter>
@@ -575,11 +578,11 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
         </svg>
       )}
       <div className="absolute right-2 top-9 z-10">{video}</div>
-      <div className="absolute right-2 top-2 flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label="แบบจอกล้อง">
+      <div className="absolute right-2 top-2 flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label={tr("แบบจอกล้อง", "Camera view type")}>
         {(["3d", "2d"] as const).map((m) => (
           <button key={m} type="button" onClick={() => pick(m)} disabled={m === "3d" && failed}
             className={`px-2 py-0.5 ${mode === m && !(m === "3d" && failed) || (m === "2d" && failed) ? "bg-white text-slate-900" : "hover:bg-white/20 disabled:opacity-40"}`}
-            title={m === "3d" ? (failed ? "เครื่องนี้แสดง 3D ไม่ได้" : "ภาพ 3 มิติ — เงาเกิดจากรูปทรงจริง") : "ภาพลายเส้น — เบา เหมาะกับมือถือเครื่องเก่า"}>
+            title={m === "3d" ? (failed ? tr("เครื่องนี้แสดง 3D ไม่ได้", "This device can't show 3D") : tr("ภาพ 3 มิติ — เงาเกิดจากรูปทรงจริง", "3D view — shadows come from real shapes")) : tr("ภาพลายเส้น — เบา เหมาะกับมือถือเครื่องเก่า", "Drawing view — light, good for older phones")}>
             {m.toUpperCase()}
           </button>
         ))}
@@ -592,7 +595,7 @@ function CameraBox({ s, r, cam, onTurn, video }: { s: StudioSetup; r: StudioResu
 export function StudioLab(props: { initial?: StudioSetup; variant?: "page" | "embed" }) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
-  if (!ready) return <div className="h-[420px] animate-pulse rounded-xl bg-slate-100" aria-label="กำลังเปิดสตูดิโอจำลอง" />;
+  if (!ready) return <div className="h-[420px] animate-pulse rounded-xl bg-slate-100" aria-label={tr("กำลังเปิดสตูดิโอจำลอง", "Opening the studio simulator")} />;
   return <StudioLabInner {...props} />;
 }
 
@@ -657,7 +660,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     <div className="flex gap-1.5 overflow-x-auto pb-1">
       {(["คน", "อารมณ์ภาพ", "สินค้า", "กลางแจ้ง"] as const).map((grp) => (
         <div key={grp} className="flex shrink-0 items-center gap-1">
-          <span className="shrink-0 text-[11px] text-slate-400">{grp}</span>
+          <span className="shrink-0 text-[11px] text-slate-400">{GROUP_EN[grp] ? tr(grp, GROUP_EN[grp]) : grp}</span>
           {recipes.filter((x) => x.group === grp).map((x) => (
             <button key={x.key} type="button" onClick={() => pickRecipe(x)}
               className={`shrink-0 rounded-full border px-2.5 py-1 text-[12px] ${recipe?.key === x.key ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{x.label}</button>
@@ -669,17 +672,17 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
 
   const toolbar = (
     <div className="flex flex-wrap items-center gap-1.5">
-      <button type="button" onClick={undo} disabled={!canUndo} title="ย้อนกลับ (Ctrl+Z)" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-back-up" /> ย้อน</button>
-      <button type="button" onClick={redo} disabled={!canRedo} title="ทำซ้ำ (Ctrl+Y)" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-forward-up" /> ทำซ้ำ</button>
-      <button type="button" onClick={() => { const d = defaultSetup(); change(() => d); setRecipe(null); setSelId(d.items[0].id); }} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-slate-500 hover:bg-slate-50"><Icon name="refresh" /> เริ่มใหม่</button>
+      <button type="button" onClick={undo} disabled={!canUndo} title={tr("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-back-up" /> {tr("ย้อน", "Undo")}</button>
+      <button type="button" onClick={redo} disabled={!canRedo} title={tr("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Icon name="arrow-forward-up" /> {tr("ทำซ้ำ", "Redo")}</button>
+      <button type="button" onClick={() => { const d = defaultSetup(); change(() => d); setRecipe(null); setSelId(d.items[0].id); }} className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-slate-500 hover:bg-slate-50"><Icon name="refresh" /> {tr("เริ่มใหม่", "Reset")}</button>
     </div>
   );
 
   const readout = (
     <div className="grid grid-cols-3 gap-1.5 text-center">
-      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">อัตราส่วนไฟ</div><div className="text-[13px] font-semibold text-slate-800">{r.ratio === null ? "-" : r.ratio < 1.25 ? "1:1" : `${r.ratio >= 10 ? Math.round(r.ratio) : r.ratio.toFixed(1)}:1`}</div></div>
-      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">{s.cam.mode === "auto" ? "กล้องตั้งให้" : "ค่ากล้อง"}</div><div className="text-[13px] font-semibold text-slate-800">f/{cam.f} · 1/{cam.shutter}</div></div>
-      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">ความนุ่มแสง</div><div className="text-[13px] font-semibold text-slate-800">{r.softness > 0.6 ? "นุ่ม" : r.softness < 0.25 ? "แข็ง" : "กลาง"} {Math.round(r.softness * 100)}%</div></div>
+      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">{tr("อัตราส่วนไฟ", "Light ratio")}</div><div className="text-[13px] font-semibold text-slate-800">{r.ratio === null ? "-" : r.ratio < 1.25 ? "1:1" : `${r.ratio >= 10 ? Math.round(r.ratio) : r.ratio.toFixed(1)}:1`}</div></div>
+      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">{s.cam.mode === "auto" ? tr("กล้องตั้งให้", "Auto camera") : tr("ค่ากล้อง", "Camera")}</div><div className="text-[13px] font-semibold text-slate-800">f/{cam.f} · 1/{cam.shutter}</div></div>
+      <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10px] text-slate-400">{tr("ความนุ่มแสง", "Softness")}</div><div className="text-[13px] font-semibold text-slate-800">{r.softness > 0.6 ? tr("นุ่ม", "Soft") : r.softness < 0.25 ? tr("แข็ง", "Hard") : tr("กลาง", "Medium")} {Math.round(r.softness * 100)}%</div></div>
     </div>
   );
 
@@ -687,69 +690,69 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     <div className="space-y-2">
       {recipe && (
         <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-2.5 text-[13px] leading-relaxed text-slate-700">
-          <div className="mb-0.5 font-semibold text-indigo-700">สูตร {recipe.label}</div>
+          <div className="mb-0.5 font-semibold text-indigo-700">{tr("สูตร", "Recipe:")} {recipe.label}</div>
           <p>{recipe.why}</p>
-          <p className="mt-1 text-[12px] text-indigo-600"><b>ดูในภาพ:</b> {recipe.look}</p>
+          <p className="mt-1 text-[12px] text-indigo-600"><b>{tr("ดูในภาพ:", "Look for:")}</b> {recipe.look}</p>
         </div>
       )}
       <ul className="space-y-1 text-[13px] leading-relaxed text-slate-700" aria-live="polite">
         {tips.map((t, i) => <li key={i} className="flex gap-1.5"><span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />{t}</li>)}
       </ul>
-      {r.ratio !== null && <p className="text-[11px] text-slate-400">อัตราส่วน {ratioText(r.ratio)} · ค่ากล้องเป็นค่าประมาณ — วัดจริงด้วยเครื่องวัดแสง/ฮิสโตแกรม</p>}
+      {r.ratio !== null && <p className="text-[11px] text-slate-400">{tr("อัตราส่วน", "Ratio")} {ratioText(r.ratio)} · {tr("ค่ากล้องเป็นค่าประมาณ — วัดจริงด้วยเครื่องวัดแสง/ฮิสโตแกรม", "camera values are estimates — check with a light meter/histogram")}</p>}
     </div>
   );
 
   const gearBox = (
-    <Section title={`รายการอุปกรณ์ (${gear.reduce((a, g) => a + g.qty, 0)} ชิ้น)`} open={false}>
+    <Section title={tr(`รายการอุปกรณ์ (${gear.reduce((a, g) => a + g.qty, 0)} ชิ้น)`, `Gear list (${gear.reduce((a, g) => a + g.qty, 0)} items)`)} open={false}>
       <ul className="space-y-0.5 text-[12px] text-slate-700">{gear.map((g) => <li key={g.item} className="flex justify-between gap-2"><span>☐ {g.item}</span>{g.qty > 1 && <span className="text-slate-400">× {g.qty}</span>}</li>)}</ul>
-      <button type="button" onClick={() => void copyGear()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50"><Icon name="copy" /> {copied ? "คัดลอกแล้ว" : "คัดลอกรายการ"}</button>
+      <button type="button" onClick={() => void copyGear()} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50"><Icon name="copy" /> {copied ? tr("คัดลอกแล้ว", "Copied") : tr("คัดลอกรายการ", "Copy list")}</button>
     </Section>
   );
 
   const subjectBox = (
-    <Section title="วัตถุและฉาก">
+    <Section title={tr("วัตถุและฉาก", "Subject and set")}>
       <Chips value={s.subject} options={Object.entries(SUBJECTS).map(([k, v]) => [k as SubjectKind, v.label])} onPick={(v) => set("subject", v)} />
       {s.subject === "bag" ? (
         <>
           <div className="grid grid-cols-2 gap-1.5">
-            <select className={sel} value={s.bag.shape} onChange={(e) => set("bag", { ...s.bag, shape: e.target.value as BagShape })} aria-label="ทรงกระเป๋า">{Object.entries(BAG_SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-            <select className={sel} value={s.bag.material} onChange={(e) => set("bag", { ...s.bag, material: e.target.value as BagMaterial })} aria-label="วัสดุ">{Object.entries(BAG_MATERIALS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+            <select className={sel} value={s.bag.shape} onChange={(e) => set("bag", { ...s.bag, shape: e.target.value as BagShape })} aria-label={tr("ทรงกระเป๋า", "Bag shape")}>{Object.entries(BAG_SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <select className={sel} value={s.bag.material} onChange={(e) => set("bag", { ...s.bag, material: e.target.value as BagMaterial })} aria-label={tr("วัสดุ", "Material")}>{Object.entries(BAG_MATERIALS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
           </div>
-          <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">สี</span>{BAG_COLORS.map((c) => <button key={c} type="button" onClick={() => set("bag", { ...s.bag, color: c })} aria-label={`สี ${c}`} className={`h-6 w-6 rounded-full border-2 ${s.bag.color === c ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: c }} />)}</div>
+          <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">{tr("สี", "Color")}</span>{BAG_COLORS.map((c) => <button key={c} type="button" onClick={() => set("bag", { ...s.bag, color: c })} aria-label={tr(`สี ${c}`, `Color ${c}`)} className={`h-6 w-6 rounded-full border-2 ${s.bag.color === c ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: c }} />)}</div>
         </>
       ) : (
-        <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">สีผิว</span>{(["light", "tan", "deep"] as const).map((k) => <button key={k} type="button" onClick={() => set("skin", k)} aria-label={`สีผิว ${k}`} className={`h-6 w-6 rounded-full border-2 ${s.skin === k ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: css(SKIN[k]) }} />)}</div>
+        <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">{tr("สีผิว", "Skin")}</span>{(["light", "tan", "deep"] as const).map((k) => <button key={k} type="button" onClick={() => set("skin", k)} aria-label={tr(`สีผิว ${k}`, `Skin ${k}`)} className={`h-6 w-6 rounded-full border-2 ${s.skin === k ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: css(SKIN[k]) }} />)}</div>
       )}
-      <Chips value={s.location} options={[["studio", "ในสตูดิโอ"], ["outdoor", "กลางแจ้ง (แดด)"]]} onPick={(v) => set("location", v)} />
+      <Chips value={s.location} options={[["studio", tr("ในสตูดิโอ", "Studio")], ["outdoor", tr("กลางแจ้ง (แดด)", "Outdoor (sun)")]]} onPick={(v) => set("location", v)} />
       {s.location === "outdoor" ? (
         <div className="space-y-1.5 rounded-lg bg-amber-50/60 p-2">
-          <Slider label="เวลา" k="sunT" value={s.sun.time} min={6} max={18} step={0.5} fmt={(v) => `${fmtTime(v)} น.`} onChange={(v, k) => set("sun", { ...s.sun, time: v }, k)} />
-          <Slider label="ทิศแดด" k="sunA" value={s.sun.az} min={-180} max={180} step={1} fmt={(v) => (Math.abs(v) > 120 ? "ย้อนแสง" : Math.abs(v) < 45 ? "ตามแสง" : v > 0 ? "ข้างขวา" : "ข้างซ้าย")} onChange={(v, k) => set("sun", { ...s.sun, az: v }, k)} />
+          <Slider label={tr("เวลา", "Time")} k="sunT" value={s.sun.time} min={6} max={18} step={0.5} fmt={(v) => tr(`${fmtTime(v)} น.`, fmtTime(v))} onChange={(v, k) => set("sun", { ...s.sun, time: v }, k)} />
+          <Slider label={tr("ทิศแดด", "Sun direction")} k="sunA" value={s.sun.az} min={-180} max={180} step={1} fmt={(v) => (Math.abs(v) > 120 ? tr("ย้อนแสง", "Backlit") : Math.abs(v) < 45 ? tr("ตามแสง", "Front sun") : v > 0 ? tr("ข้างขวา", "From right") : tr("ข้างซ้าย", "From left"))} onChange={(v, k) => set("sun", { ...s.sun, az: v }, k)} />
           <Chips value={s.sun.sky} options={Object.entries(SKIES).map(([k, v]) => [k as SkyKind, v.label])} onPick={(v) => set("sun", { ...s.sun, sky: v })} />
-          <p className="text-[11px] leading-snug text-slate-500">แดดสูง {Math.round(sunElevation(s.sun.time))}° · {SKIES[s.sun.sky].note} · ใช้รีเฟล็ก/สกริม/V-flat ได้เหมือนในสตูดิโอ</p>
+          <p className="text-[11px] leading-snug text-slate-500">{tr("แดดสูง", "Sun height")} {Math.round(sunElevation(s.sun.time))}° · {SKIES[s.sun.sky].note} · {tr("ใช้รีเฟล็ก/สกริม/V-flat ได้เหมือนในสตูดิโอ", "reflectors, scrims and V-flats work just like in the studio")}</p>
         </div>
       ) : (
         <>
-          <p className="text-[11px] font-medium text-slate-500">ฉากหลัง</p>
+          <p className="text-[11px] font-medium text-slate-500">{tr("ฉากหลัง", "Backdrop")}</p>
           <BackdropPicker value={s.backdrop} onPick={(v) => set("backdrop", v)} />
-          <Slider label="ห่างฉาก" k="bgDist" value={s.bgDist} min={0.3} max={2.6} step={0.1} fmt={(v) => `${v.toFixed(1)} ม.`} onChange={(v, k) => set("bgDist", v, k)} />
-          <Slider label="ไฟห้อง" k="amb" value={Math.round(s.ambient * 100)} min={0} max={100} step={5} fmt={(v) => (v === 0 ? "ปิด" : `${v}%`)} onChange={(v, k) => set("ambient", v / 100, k)} />
+          <Slider label={tr("ห่างฉาก", "To backdrop")} k="bgDist" value={s.bgDist} min={0.3} max={2.6} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => set("bgDist", v, k)} />
+          <Slider label={tr("ไฟห้อง", "Room light")} k="amb" value={Math.round(s.ambient * 100)} min={0} max={100} step={5} fmt={(v) => (v === 0 ? tr("ปิด", "Off") : `${v}%`)} onChange={(v, k) => set("ambient", v / 100, k)} />
         </>
       )}
     </Section>
   );
 
   const cameraBox = (
-    <Section title="กล้อง" open={variant === "page"}>
-      <Slider label="เลนส์" k="lens" value={s.lens} min={24} max={135} step={1} fmt={(v) => `${v}mm`} onChange={(v, k) => set("lens", v, k)} />
-      <Slider label="มุมกล้อง" k="camA" value={s.camA} min={-90} max={90} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camA", v, k)} />
-      <Slider label="ความสูงกล้อง" k="camH" value={s.camH} min={-30} max={45} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camH", v, k)} />
-      <label className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">ไวต์บาลานซ์</span>
+    <Section title={tr("กล้อง", "Camera")} open={variant === "page"}>
+      <Slider label={tr("เลนส์", "Lens")} k="lens" value={s.lens} min={24} max={135} step={1} fmt={(v) => `${v}mm`} onChange={(v, k) => set("lens", v, k)} />
+      <Slider label={tr("มุมกล้อง", "Camera angle")} k="camA" value={s.camA} min={-90} max={90} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camA", v, k)} />
+      <Slider label={tr("ความสูงกล้อง", "Camera height")} k="camH" value={s.camH} min={-30} max={45} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => set("camH", v, k)} />
+      <label className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("ไวต์บาลานซ์", "White balance")}</span>
         <select className={sel} value={String(s.wb)} onChange={(e) => set("wb", e.target.value === "auto" ? "auto" : Number(e.target.value))}>
-          <option value="auto">อัตโนมัติ (ตามไฟ)</option>{[3200, 4300, 5600, 6500].map((k) => <option key={k} value={k}>{k}K</option>)}
+          <option value="auto">{tr("อัตโนมัติ (ตามไฟ)", "Auto (match lights)")}</option>{[3200, 4300, 5600, 6500].map((k) => <option key={k} value={k}>{k}K</option>)}
         </select>
       </label>
-      <p className="text-[11px] text-slate-400">เลนส์ยาว = ตัวแบบใหญ่ขึ้น เห็นฉากหลังน้อยลง · ลากกล้องในผังเพื่อเปลี่ยนมุมถ่าย (ทิศไฟเทียบกับกล้องจะเปลี่ยนตาม)</p>
+      <p className="text-[11px] text-slate-400">{tr("เลนส์ยาว = ตัวแบบใหญ่ขึ้น เห็นฉากหลังน้อยลง · ลากกล้องในผังเพื่อเปลี่ยนมุมถ่าย (ทิศไฟเทียบกับกล้องจะเปลี่ยนตาม)", "Longer lens = bigger subject, less background · drag the camera in the plan to change the shooting angle (light direction relative to camera changes too)")}</p>
     </Section>
   );
 
@@ -761,32 +764,32 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const evPos = clamp(50 + (cam.ev / 3) * 45, 3, 97);
   const shotBox = (
     <div className="space-y-2">
-      <Section title={person ? "ท่าตัวแบบ" : "หันสินค้า"}>
-        <Slider label="หันตัว" k="pT" value={s.pose.turn} min={-180} max={180} step={5} fmt={(v) => (v === 0 ? "ตรง" : `${v}°`)} onChange={(v, k) => setPose({ turn: v }, k)} />
-        {person && <Slider label="หันหน้า" k="pH" value={s.pose.head} min={-45} max={45} step={5} fmt={(v) => (v === 0 ? "ตามตัว" : `${v}°`)} onChange={(v, k) => setPose({ head: v }, k)} />}
-        {person && <Slider label="เงย/ก้ม" k="pN" value={s.pose.nod} min={-20} max={20} step={5} fmt={(v) => (v === 0 ? "ตรง" : `${v > 0 ? "เงย" : "ก้ม"} ${Math.abs(v)}°`)} onChange={(v, k) => setPose({ nod: v }, k)} />}
+      <Section title={person ? tr("ท่าตัวแบบ", "Subject pose") : tr("หันสินค้า", "Turn product")}>
+        <Slider label={tr("หันตัว", "Body turn")} k="pT" value={s.pose.turn} min={-180} max={180} step={5} fmt={(v) => (v === 0 ? tr("ตรง", "Straight") : `${v}°`)} onChange={(v, k) => setPose({ turn: v }, k)} />
+        {person && <Slider label={tr("หันหน้า", "Head turn")} k="pH" value={s.pose.head} min={-45} max={45} step={5} fmt={(v) => (v === 0 ? tr("ตามตัว", "With body") : `${v}°`)} onChange={(v, k) => setPose({ head: v }, k)} />}
+        {person && <Slider label={tr("เงย/ก้ม", "Chin up/down")} k="pN" value={s.pose.nod} min={-20} max={20} step={5} fmt={(v) => (v === 0 ? tr("ตรง", "Straight") : `${v > 0 ? tr("เงย", "up") : tr("ก้ม", "down")} ${Math.abs(v)}°`)} onChange={(v, k) => setPose({ nod: v }, k)} />}
         <div className="flex flex-wrap gap-1">
           {(person ? POSES : POSES.filter((p) => p.head === 0 && p.nod === 0)).map((p) => (
             <button key={p.key} type="button" title={p.note} onClick={() => setPose({ turn: Math.round(norm180(s.camA + p.turn)), head: person ? p.head : 0, nod: person ? p.nod : 0 })}
               className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[12px] text-slate-600 hover:bg-slate-50">{p.label}</button>
           ))}
-          {keyLight && <button type="button" title="หันตัวแบบเข้าหาไฟหลัก" onClick={() => setPose({ turn: Math.round(norm180(keyLight.a)), head: 0 })} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[12px] text-slate-600 hover:bg-slate-50">หันหาไฟ</button>}
+          {keyLight && <button type="button" title={tr("หันตัวแบบเข้าหาไฟหลัก", "Turn the subject toward the key light")} onClick={() => setPose({ turn: Math.round(norm180(keyLight.a)), head: 0 })} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[12px] text-slate-600 hover:bg-slate-50">{tr("หันหาไฟ", "Face the key")}</button>}
         </div>
-        <p className="text-[11px] text-slate-400">บนจอกล้อง: กดปุ่มกลางเมาส์ค้างแล้วลาก (มือถือ: ลาก 2 นิ้ว) = หมุนตัวแบบรอบตัว</p>
+        <p className="text-[11px] text-slate-400">{tr("บนจอกล้อง: กดปุ่มกลางเมาส์ค้างแล้วลาก (มือถือ: ลาก 2 นิ้ว) = หมุนตัวแบบรอบตัว", "On the camera view: hold the middle mouse button and drag (phone: two-finger drag) to spin the subject")}</p>
       </Section>
-      <Section title="ค่ากล้อง (รูรับแสง · ชัตเตอร์ · ISO)">
-        <Chips value={s.cam.mode} options={[["auto", "อัตโนมัติ"], ["manual", "ตั้งเอง"]]} onPick={(v) => setCam(v === "manual" ? { mode: v, f: cam.f, shutter: s.media === "video" ? s.cam.shutter : cam.shutter, iso: cam.iso } : { mode: v })} />
+      <Section title={tr("ค่ากล้อง (รูรับแสง · ชัตเตอร์ · ISO)", "Camera settings (aperture · shutter · ISO)")}>
+        <Chips value={s.cam.mode} options={[["auto", tr("อัตโนมัติ", "Auto")], ["manual", tr("ตั้งเอง", "Manual")]]} onPick={(v) => setCam(v === "manual" ? { mode: v, f: cam.f, shutter: s.media === "video" ? s.cam.shutter : cam.shutter, iso: cam.iso } : { mode: v })} />
         {s.cam.mode === "manual" ? (
           <>
-            <Slider label="รูรับแสง" k="cF" value={idx(F_LIST, s.cam.f)} min={0} max={F_LIST.length - 1} step={1} fmt={(i) => `f/${F_LIST[i]}`} onChange={(i, k) => setCam({ f: F_LIST[i] }, k)} />
+            <Slider label={tr("รูรับแสง", "Aperture")} k="cF" value={idx(F_LIST, s.cam.f)} min={0} max={F_LIST.length - 1} step={1} fmt={(i) => `f/${F_LIST[i]}`} onChange={(i, k) => setCam({ f: F_LIST[i] }, k)} />
             {s.media === "video"
-              ? <p className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">ชัตเตอร์</span><span className="font-medium text-slate-700">1/50 (ล็อกในโหมดวิดีโอ)</span></p>
-              : <Slider label="ชัตเตอร์" k="cS" value={idx(SHUTTER_LIST, s.cam.shutter)} min={0} max={SHUTTER_LIST.length - 1} step={1} fmt={(i) => `1/${SHUTTER_LIST[i]}`} onChange={(i, k) => setCam({ shutter: SHUTTER_LIST[i] }, k)} />}
+              ? <p className="flex items-center gap-2 text-[12px] text-slate-600"><span className="w-[68px] shrink-0">{tr("ชัตเตอร์", "Shutter")}</span><span className="font-medium text-slate-700">{tr("1/50 (ล็อกในโหมดวิดีโอ)", "1/50 (locked in video)")}</span></p>
+              : <Slider label={tr("ชัตเตอร์", "Shutter")} k="cS" value={idx(SHUTTER_LIST, s.cam.shutter)} min={0} max={SHUTTER_LIST.length - 1} step={1} fmt={(i) => `1/${SHUTTER_LIST[i]}`} onChange={(i, k) => setCam({ shutter: SHUTTER_LIST[i] }, k)} />}
             <Slider label="ISO" k="cI" value={idx(ISO_LIST, s.cam.iso)} min={0} max={ISO_LIST.length - 1} step={1} fmt={(i) => String(ISO_LIST[i])} onChange={(i, k) => setCam({ iso: ISO_LIST[i] }, k)} />
           </>
-        ) : <p className="text-[12px] text-slate-600">กล้องเลือกให้: <b>f/{cam.f}</b> · <b>1/{cam.shutter}</b> · <b>ISO {cam.iso}</b></p>}
+        ) : <p className="text-[12px] text-slate-600">{tr("กล้องเลือกให้:", "Camera chose:")} <b>f/{cam.f}</b> · <b>1/{cam.shutter}</b> · <b>ISO {cam.iso}</b></p>}
         <div>
-          <div className="flex justify-between text-[11px] text-slate-500"><span>วัดแสง</span><span className={`font-medium ${Math.abs(cam.ev) < 0.4 ? "text-emerald-600" : "text-amber-600"}`}>{Math.abs(cam.ev) < 0.4 ? "พอดี (0 EV)" : `${cam.ev > 0 ? "สว่างเกิน +" : "มืดไป "}${cam.ev.toFixed(1)} EV`}</span></div>
+          <div className="flex justify-between text-[11px] text-slate-500"><span>{tr("วัดแสง", "Meter")}</span><span className={`font-medium ${Math.abs(cam.ev) < 0.4 ? "text-emerald-600" : "text-amber-600"}`}>{Math.abs(cam.ev) < 0.4 ? tr("พอดี (0 EV)", "Correct (0 EV)") : `${cam.ev > 0 ? tr("สว่างเกิน +", "Over +") : tr("มืดไป ", "Under ")}${cam.ev.toFixed(1)} EV`}</span></div>
           <div className="relative mt-1 h-1.5 rounded-full bg-gradient-to-r from-slate-800 via-slate-400 to-slate-50 ring-1 ring-slate-200"><span className="absolute -top-1 h-3.5 w-0.5 rounded bg-rose-500" style={{ left: `${evPos}%` }} /></div>
           <div className="mt-0.5 flex justify-between text-[10px] text-slate-400"><span>−3</span><span>0</span><span>+3</span></div>
         </div>
@@ -795,8 +798,8 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
     </div>
   );
   const videoToggle = (
-    <div className="flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label="ภาพนิ่งหรือวิดีโอ">
-      {([["photo", "camera", "ภาพนิ่ง"], ["video", "video", "วิดีโอ"]] as const).map(([k, ic, l]) => (
+    <div className="flex overflow-hidden rounded-md border border-white/40 bg-black/45 text-[11px] font-medium text-white backdrop-blur-sm" role="group" aria-label={tr("ภาพนิ่งหรือวิดีโอ", "Photo or video")}>
+      {([["photo", "camera", tr("ภาพนิ่ง", "Photo")], ["video", "video", tr("วิดีโอ", "Video")]] as const).map(([k, ic, l]) => (
         <button key={k} type="button" onClick={() => set("media", k)} className={`inline-flex items-center gap-1 px-2 py-0.5 ${s.media === k ? "bg-white text-slate-900" : "hover:bg-white/20"}`}><Icon name={ic} /> {l}</button>
       ))}
     </div>
@@ -805,64 +808,64 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const videoBar = s.media === "video" && (
     <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200 bg-white p-2">
       <div className="flex flex-wrap items-center gap-1">
-        <span className="text-[11px] text-slate-500">ท่ากล้อง</span>
-        {MOVES.map(([k, l]) => (
+        <span className="text-[11px] text-slate-500">{tr("ท่ากล้อง", "Camera move")}</span>
+        {MOVES().map(([k, l]) => (
           <button key={k} type="button" onClick={() => { setMove(k); setPlayT(null); setPlaying(false); }} className={`rounded-full border px-2 py-0.5 text-[11px] ${move === k ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{l}</button>
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <button type="button" onClick={() => { if (playing) setPlaying(false); else { if ((playT ?? 0) >= 1) setPlayT(0); setPlaying(true); } }} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[12px] text-slate-700 hover:bg-slate-50" aria-label={playing ? "หยุด" : "เล่น"}><Icon name={playing ? "player-pause" : "player-play"} /> {playing ? "หยุด" : "เล่น"}</button>
-        <input type="range" min={0} max={100} step={1} value={Math.round((playT ?? 0) * 100)} onChange={(e) => { setPlaying(false); setPlayT(Number(e.target.value) / 100); }} className="min-w-0 flex-1 accent-indigo-600" aria-label="ตำแหน่งวิดีโอ" />
-        <span className="w-12 text-right text-[11px] text-slate-500">{((playT ?? 0) * 5).toFixed(1)}/5 วิ</span>
-        {playT !== null && <button type="button" onClick={() => { setPlaying(false); setPlayT(null); }} className="text-[11px] text-slate-400 hover:text-slate-700">กลับท่าเดิม</button>}
+        <button type="button" onClick={() => { if (playing) setPlaying(false); else { if ((playT ?? 0) >= 1) setPlayT(0); setPlaying(true); } }} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[12px] text-slate-700 hover:bg-slate-50" aria-label={playing ? tr("หยุด", "Pause") : tr("เล่น", "Play")}><Icon name={playing ? "player-pause" : "player-play"} /> {playing ? tr("หยุด", "Pause") : tr("เล่น", "Play")}</button>
+        <input type="range" min={0} max={100} step={1} value={Math.round((playT ?? 0) * 100)} onChange={(e) => { setPlaying(false); setPlayT(Number(e.target.value) / 100); }} className="min-w-0 flex-1 accent-indigo-600" aria-label={tr("ตำแหน่งวิดีโอ", "Video position")} />
+        <span className="w-12 text-right text-[11px] text-slate-500">{((playT ?? 0) * 5).toFixed(1)}/5{tr(" วิ", "s")}</span>
+        {playT !== null && <button type="button" onClick={() => { setPlaying(false); setPlayT(null); }} className="text-[11px] text-slate-400 hover:text-slate-700">{tr("กลับท่าเดิม", "Reset move")}</button>}
       </div>
-      {pausedN > 0 && <p className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-700"><Icon name="alert-triangle" /> วิดีโอใช้แฟลชไม่ได้ — พักแฟลช {pausedN} ดวงไว้ (ใช้ไฟต่อเนื่อง COB / แผง / แท่ง แทน)</p>}
+      {pausedN > 0 && <p className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-700"><Icon name="alert-triangle" /> {tr(`วิดีโอใช้แฟลชไม่ได้ — พักแฟลช ${pausedN} ดวงไว้ (ใช้ไฟต่อเนื่อง COB / แผง / แท่ง แทน)`, `Flash can't be used for video — ${pausedN} flash ${pausedN === 1 ? "is" : "are"} paused (use continuous COB / panel / tube lights instead)`)}</p>}
     </div>
   );
 
   const itemsBox = (
-    <Section title={`ไฟและตัวคุมแสง (${s.items.length}/${MAX_ITEMS})`}>
+    <Section title={tr(`ไฟและตัวคุมแสง (${s.items.length}/${MAX_ITEMS})`, `Lights and controls (${s.items.length}/${MAX_ITEMS})`)}>
       <div className="space-y-1">
         {s.items.map((it) => (
           <div key={it.id} className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[12px] ${it.id === selKey ? "border-indigo-300 bg-indigo-50" : "border-transparent hover:bg-slate-50"}`}>
             <button type="button" onClick={() => setSelId(it.id)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
               <span className="h-3 w-3 shrink-0 rounded-sm border border-slate-300" style={{ background: isLight(it) ? css(kelvinRgb(it.k)) : it.kind === "vflat" || it.kind === "flag" ? "#1F2937" : it.kind === "refl-gold" ? "#E7B65A" : it.kind === "refl-silver" ? "#CBD5E1" : "#fff" }} />
-              <span className="truncate">{itemLabel(it)}{r.keyId === it.id && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-700">ไฟหลัก</span>}{isLight(it) && r.lights.find((l) => l.id === it.id)?.blocked && <span className="ml-1 rounded bg-rose-100 px-1 text-[10px] text-rose-700">โดนบัง</span>}</span>
+              <span className="truncate">{itemLabel(it)}{r.keyId === it.id && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-700">{tr("ไฟหลัก", "Key")}</span>}{isLight(it) && r.lights.find((l) => l.id === it.id)?.blocked && <span className="ml-1 rounded bg-rose-100 px-1 text-[10px] text-rose-700">{tr("โดนบัง", "Blocked")}</span>}</span>
             </button>
-            <button type="button" onClick={() => dupItem(it)} disabled={s.items.length >= MAX_ITEMS} aria-label="ทำซ้ำชิ้นนี้" className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="copy" /></button>
-            <button type="button" onClick={() => removeItem(it.id)} aria-label="ลบชิ้นนี้" className="text-slate-400 hover:text-rose-600"><Icon name="trash" /></button>
+            <button type="button" onClick={() => dupItem(it)} disabled={s.items.length >= MAX_ITEMS} aria-label={tr("ทำซ้ำชิ้นนี้", "Duplicate")} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon name="copy" /></button>
+            <button type="button" onClick={() => removeItem(it.id)} aria-label={tr("ลบชิ้นนี้", "Delete")} className="text-slate-400 hover:text-rose-600"><Icon name="trash" /></button>
           </div>
         ))}
-        {!s.items.length && <p className="py-2 text-center text-[12px] text-slate-400">ยังไม่มีไฟ — เพิ่มไฟ หรือเลือกสูตรไฟด้านบน</p>}
+        {!s.items.length && <p className="py-2 text-center text-[12px] text-slate-400">{tr("ยังไม่มีไฟ — เพิ่มไฟ หรือเลือกสูตรไฟด้านบน", "No lights yet — add a light or pick a recipe above")}</p>}
       </div>
       <div className="flex flex-wrap gap-1">
-        {([["+ ไฟ", () => addItem(newLight())], ["+ รีเฟล็ก", () => addItem(newControl("refl-white"))], ["+ V-flat ดำ", () => addItem(newControl("vflat"))], ["+ Flag", () => addItem(newControl("flag", 30))], ["+ สกริม", () => addItem(newControl("scrim", s.location === "outdoor" ? s.sun.az : 40))]] as [string, () => void][]).map(([l, f]) => (
+        {([[tr("+ ไฟ", "+ Light"), () => addItem(newLight())], [tr("+ รีเฟล็ก", "+ Reflector"), () => addItem(newControl("refl-white"))], [tr("+ V-flat ดำ", "+ Black V-flat"), () => addItem(newControl("vflat"))], ["+ Flag", () => addItem(newControl("flag", 30))], [tr("+ สกริม", "+ Scrim"), () => addItem(newControl("scrim", s.location === "outdoor" ? s.sun.az : 40))]] as [string, () => void][]).map(([l, f]) => (
           <button key={l} type="button" onClick={f} disabled={s.items.length >= MAX_ITEMS} className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40">{l}</button>
         ))}
       </div>
       {selItem && isLight(selItem) && (
         <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
-          <p className="text-[11px] font-medium text-slate-500">ชนิดไฟ</p>
+          <p className="text-[11px] font-medium text-slate-500">{tr("ชนิดไฟ", "Light type")}</p>
           <TypePicker value={selItem.type} mod={selItem.mod} onPick={(t: LightType) => setItem(selItem.id, { type: t, k: LIGHT_TYPES[t].k, mod: fitMod(t, selItem.mod) })} />
-          <p className="pt-1 text-[11px] font-medium text-slate-500">ตัวปรับแสง</p>
+          <p className="pt-1 text-[11px] font-medium text-slate-500">{tr("ตัวปรับแสง", "Modifier")}</p>
           <ModPicker type={selItem.type} value={selItem.mod} onPick={(m: ModifierKey) => setItem(selItem.id, { mod: m })} />
           <p className="text-[11px] leading-snug text-slate-500">{LIGHT_TYPES[selItem.type].note} · {modSpec(selItem).note}</p>
-          <Slider label="ความแรง" k={`p${selItem.id}`} value={selItem.power} min={5} max={100} step={5} fmt={(v) => `${v}%`} onChange={(v, k) => setItem(selItem.id, { power: v }, k)} />
-          <Slider label="สีแสง" k={`k${selItem.id}`} value={selItem.k} min={2700} max={7500} step={100} fmt={(v) => `${v}K`} onChange={(v, k) => setItem(selItem.id, { k: v }, k)} />
-          <Slider label="ระยะ" k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ม.`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
-          <Slider label="มุมรอบ" k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
-          <Slider label="มุมสูง" k={`h${selItem.id}`} value={selItem.h} min={-40} max={85} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { h: v }, k)} />
-          {selItem.type !== "window" && <Slider label="เอียงหัวไฟ" k={`t${selItem.id}`} value={selItem.tilt ?? 0} min={-30} max={30} step={1} fmt={(v) => (v === 0 ? "ตรงตัวแบบ" : `${v > 0 ? "เงย" : "ก้ม"} ${Math.abs(v)}°`)} onChange={(v, k) => setItem(selItem.id, { tilt: v }, k)} />}
+          <Slider label={tr("ความแรง", "Power")} k={`p${selItem.id}`} value={selItem.power} min={5} max={100} step={5} fmt={(v) => `${v}%`} onChange={(v, k) => setItem(selItem.id, { power: v }, k)} />
+          <Slider label={tr("สีแสง", "Color temp")} k={`k${selItem.id}`} value={selItem.k} min={2700} max={7500} step={100} fmt={(v) => `${v}K`} onChange={(v, k) => setItem(selItem.id, { k: v }, k)} />
+          <Slider label={tr("ระยะ", "Distance")} k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
+          <Slider label={tr("มุมรอบ", "Angle")} k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
+          <Slider label={tr("มุมสูง", "Height")} k={`h${selItem.id}`} value={selItem.h} min={-40} max={85} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { h: v }, k)} />
+          {selItem.type !== "window" && <Slider label={tr("เอียงหัวไฟ", "Tilt head")} k={`t${selItem.id}`} value={selItem.tilt ?? 0} min={-30} max={30} step={1} fmt={(v) => (v === 0 ? tr("ตรงตัวแบบ", "At subject") : `${v > 0 ? tr("เงย", "up") : tr("ก้ม", "down")} ${Math.abs(v)}°`)} onChange={(v, k) => setItem(selItem.id, { tilt: v }, k)} />}
         </div>
       )}
       {selItem && !isLight(selItem) && (
         <div className="space-y-1.5 rounded-lg bg-slate-50 p-2">
-          <select className={sel} value={selItem.kind} aria-label="ชนิดตัวคุมแสง" onChange={(e) => setItem(selItem.id, { kind: e.target.value as ControlKind })}>
+          <select className={sel} value={selItem.kind} aria-label={tr("ชนิดตัวคุมแสง", "Control type")} onChange={(e) => setItem(selItem.id, { kind: e.target.value as ControlKind })}>
             {Object.entries(CONTROLS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </select>
           <p className="text-[11px] leading-snug text-slate-500">{CONTROLS[selItem.kind].note}</p>
-          <Slider label="ระยะ" k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ม.`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
-          <Slider label="มุมรอบ" k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
+          <Slider label={tr("ระยะ", "Distance")} k={`d${selItem.id}`} value={selItem.d} min={0.4} max={2.8} step={0.1} fmt={(v) => `${v.toFixed(1)} ${tr("ม.", "m")}`} onChange={(v, k) => setItem(selItem.id, { d: v }, k)} />
+          <Slider label={tr("มุมรอบ", "Angle")} k={`a${selItem.id}`} value={selItem.a} min={-180} max={180} step={1} fmt={(v) => `${v}°`} onChange={(v, k) => setItem(selItem.id, { a: v }, k)} />
         </div>
       )}
     </Section>
@@ -871,11 +874,11 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
   const views = (
     <div>
       <div className="mb-1 flex items-center gap-1 text-[12px]">
-        {([["plan", "ผังบน"], ["side", "ด้านข้าง (สูง/เอียง)"]] as const).map(([k, l]) => (
+        {([["plan", tr("ผังบน", "Top view")], ["side", tr("ด้านข้าง (สูง/เอียง)", "Side (height/tilt)")]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setView2(k)} className={`rounded-md px-2 py-0.5 ${view2 === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-100"}`}>{l}</button>
         ))}
-        <button type="button" onClick={toggleBeams} aria-pressed={beams} title={beams ? "ซ่อนลำแสง" : "โชว์ลำแสง"} className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${beams ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}><Icon name={beams ? "eye" : "eye-off"} /> ลำแสง</button>
-        <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? "ลากไฟ/กล้องได้" : "ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง"}</span>
+        <button type="button" onClick={toggleBeams} aria-pressed={beams} title={beams ? tr("ซ่อนลำแสง", "Hide beams") : tr("โชว์ลำแสง", "Show beams")} className={`ml-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${beams ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}><Icon name={beams ? "eye" : "eye-off"} /> {tr("ลำแสง", "Beams")}</button>
+        <span className="ml-auto text-[11px] text-slate-400">{view2 === "plan" ? tr("ลากไฟ/กล้องได้", "Drag lights/camera") : tr("ลากไฟขึ้น-ลง · ลากปุ่มกลม = เอียง", "Drag lights up/down · drag the dot to tilt")}</span>
       </div>
       {view2 === "plan"
         ? <PlanView s={sv} r={r} selId={selKey} beams={beams} onSelect={setSelId} onMove={(id, a, d) => setItem(id, { a, d }, `mv${id}`)} onCam={(a) => set("camA", a, "cam")} />
@@ -889,7 +892,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {recipeBar}
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {views}
-          <div><p className="mb-1 text-[12px] text-slate-500">จอกล้อง (ภาพที่ถ่ายได้)</p><CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}</div>
+          <div><p className="mb-1 text-[12px] text-slate-500">{tr("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot)")}</p><CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}</div>
         </div>
         {readout}
         {shotBox}
@@ -907,7 +910,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
           PC: ซ้าย = ตั้งค่า · กลาง = ผัง · ขวา = จอกล้อง + คำอธิบาย */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[300px_minmax(0,1fr)_minmax(0,1.25fr)] lg:grid-rows-[auto_1fr] lg:[grid-template-areas:'ctl_plan_cam'_'ctl_plan_info']">
         <div className="sticky top-0 z-20 bg-white pb-1 lg:top-2 lg:self-start lg:[grid-area:cam]">
-          <p className="mb-1 text-[12px] text-slate-500">จอกล้อง (ภาพที่ถ่ายได้)</p>
+          <p className="mb-1 text-[12px] text-slate-500">{tr("จอกล้อง (ภาพที่ถ่ายได้)", "Camera view (the shot)")}</p>
           <CameraBox s={sv} r={rShot} cam={cam} onTurn={(t) => setPose({ turn: t }, "pT")} video={videoToggle} />{videoBar}
         </div>
         <div className="order-1 space-y-2 lg:[grid-area:plan]">{views}{gearBox}</div>

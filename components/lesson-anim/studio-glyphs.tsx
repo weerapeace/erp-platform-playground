@@ -8,6 +8,7 @@
  * กติกา lib/studio-light.ts · คู่มือ docs/studio-sim.md
  */
 import { useState, type ReactNode } from "react";
+import { tr } from "@/lib/lang";
 import { ALLOWED_MODS, BACKDROPS, LIGHT_TYPES, MODIFIERS, MOD_REASON, canUseMod, type Backdrop, type LightType, type ModifierKey } from "@/lib/studio-light";
 
 const BODY = "#475569", FABRIC = "#E2E8F0", EDGE = "#64748B";
@@ -105,12 +106,12 @@ function GlyphIcon({ type, mod, color = "#FDE68A", w = 46 }: { type: LightType; 
 const pickCls = (on: boolean, dis = false) =>
   `flex flex-col items-center gap-0.5 rounded-lg border px-1 py-1 text-center text-[11px] leading-tight ${on ? "border-indigo-400 bg-indigo-50 font-medium text-indigo-700" : dis ? "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 
-const TYPE_SHORT: Record<LightType, string> = { cob: "COB", panel: "LED panel", tube: "ไฟแท่ง", flash: "แฟลช", window: "หน้าต่าง" };
-const MOD_SHORT: Partial<Record<ModifierKey, string>> = { bare: "ไฟเปล่า", softbox: "Softbox", strip: "Strip", octa: "Octa", umbrella: "ร่ม", dish: "Beauty dish", grid: "Grid", snoot: "Snoot", barn: "Barn doors", diff: "ผ้า Diffuser", window: "เปิดโล่ง" };
+const TYPE_SHORT: Record<LightType, string> = { cob: "COB", panel: "LED panel", get tube() { return tr("ไฟแท่ง", "Tube"); }, get flash() { return tr("แฟลช", "Flash"); }, get window() { return tr("หน้าต่าง", "Window"); } };
+const MOD_SHORT: Partial<Record<ModifierKey, string>> = { get bare() { return tr("ไฟเปล่า", "Bare"); }, softbox: "Softbox", strip: "Strip", octa: "Octa", get umbrella() { return tr("ร่ม", "Umbrella"); }, dish: "Beauty dish", grid: "Grid", snoot: "Snoot", barn: "Barn doors", get diff() { return tr("ผ้า Diffuser", "Diffuser"); }, get window() { return tr("เปิดโล่ง", "Open") ; } };
 
 export function TypePicker({ value, mod, onPick }: { value: LightType; mod: ModifierKey; onPick: (t: LightType) => void }) {
   return (
-    <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label="ชนิดไฟ">
+    <div className="grid grid-cols-5 gap-1" role="radiogroup" aria-label={tr("ชนิดไฟ", "Light type")}>
       {(Object.keys(LIGHT_TYPES) as LightType[]).map((t) => (
         <button key={t} type="button" role="radio" aria-checked={t === value} onClick={() => onPick(t)} className={pickCls(t === value)} title={LIGHT_TYPES[t].note}>
           <GlyphIcon type={t} mod={t === value && canUseMod(t, mod) ? mod : t === "window" ? "window" : "bare"} w={40} />
@@ -127,10 +128,10 @@ export function ModPicker({ type, value, onPick }: { type: LightType; value: Mod
   const list: ModifierKey[] = type === "window" ? ["window", "diff"] : (Object.keys(MODIFIERS) as ModifierKey[]).filter((k) => k !== "window");
   return (
     <div>
-      <div className="grid grid-cols-4 gap-1 sm:grid-cols-5" role="radiogroup" aria-label="ตัวปรับแสง">
+      <div className="grid grid-cols-4 gap-1 sm:grid-cols-5" role="radiogroup" aria-label={tr("ตัวปรับแสง", "Modifier")}>
         {list.map((k) => {
           const ok = canUseMod(type, k);
-          const label = type === "window" && k === "diff" ? "ผ้าม่าน" : MOD_SHORT[k] ?? MODIFIERS[k].label;
+          const label = type === "window" && k === "diff" ? tr("ผ้าม่าน", "Curtain") : MOD_SHORT[k] ?? MODIFIERS[k].label;
           return (
             <button key={k} type="button" role="radio" aria-checked={k === value} aria-disabled={!ok}
               onClick={() => { if (ok) { setWhy(null); onPick(k); } else setWhy(`${label}: ${MOD_REASON[type]}`); }}
@@ -163,7 +164,7 @@ export const backdropFill = (b: Backdrop, prefix: string, rgbCss: string) => (BA
 
 export function BackdropPicker({ value, onPick }: { value: Backdrop; onPick: (b: Backdrop) => void }) {
   return (
-    <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label="ฉากหลัง">
+    <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label={tr("ฉากหลัง", "Backdrop")}>
       {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
         <button key={b} type="button" role="radio" aria-checked={b === value} onClick={() => onPick(b)} className={pickCls(b === value)}>
           <svg viewBox="0 0 40 26" className="h-auto w-full rounded" aria-hidden="true">

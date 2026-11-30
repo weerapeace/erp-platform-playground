@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef } from "react";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
+import { tr } from "@/lib/lang";
 import { BACKDROPS, CONTROLS, SKIN, SUN_ID, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
@@ -665,11 +666,11 @@ export function Studio3D({ s, r, blur = 0, onReady, onFail }: { s: StudioSetup; 
 
   return (
     <div ref={boxRef} className="relative w-full overflow-hidden rounded-lg bg-slate-900">
-      <canvas ref={canvasRef} className="block h-auto w-full" style={{ aspectRatio: "4 / 3" }} role="img" aria-label="ภาพจากกล้องแบบ 3 มิติ" />
+      <canvas ref={canvasRef} className="block h-auto w-full" style={{ aspectRatio: "4 / 3" }} role="img" aria-label={tr("ภาพจากกล้องแบบ 3 มิติ", "3D camera view")} />
       {s.subject !== "bag" && (
         <a href="https://sketchfab.com/3d-models/scifi-girl-v01-96340701c2ed4d37851c7d9109eee9c0" target="_blank" rel="noopener noreferrer"
           className="absolute bottom-1 left-1.5 z-10 rounded bg-black/40 px-1.5 py-0.5 text-[10px] leading-tight text-white/75 hover:text-white">
-          หุ่น: Scifi Girl v.01 โดย patrix · CC BY-NC-SA 4.0 (ดัดแปลง)
+          {tr("หุ่น: Scifi Girl v.01 โดย patrix · CC BY-NC-SA 4.0 (ดัดแปลง)", "Model: Scifi Girl v.01 by patrix · CC BY-NC-SA 4.0 (modified)")}
         </a>
       )}
     </div>

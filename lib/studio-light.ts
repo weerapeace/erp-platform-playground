@@ -11,7 +11,9 @@
  *   - ฉากหลังได้แสงตามระยะไฟ→ฉาก + มุมลำแสง (grid/snoot ลำแคบ แทบไม่หกโดนฉาก)
  *   - เงาสะท้อนบนของเงา (กระเป๋าหนังเงา) = รูปทรงของตัวปรับแสง · แววตา (catchlight) ก็เช่นกัน
  * คู่มือ docs/studio-sim.md
+ * โหมด English (2026-11-30): ข้อความโชว์ผู้ใช้ = tr("ไทย","English") · ป้ายในตารางเป็น getter (อ่านตอนใช้ ไม่ใช่ตอนโหลดไฟล์ — ภาษาตั้งหลังเปิดหน้า)
  */
+import { tr } from "@/lib/lang";
 
 export type LightType = "cob" | "panel" | "tube" | "flash" | "window";
 export type ModifierKey = "bare" | "softbox" | "strip" | "octa" | "umbrella" | "dish" | "grid" | "snoot" | "barn" | "diff" | "window";
@@ -58,53 +60,53 @@ export const ISO_LIST = [100, 200, 400, 800, 1600, 3200, 6400] as const;
 export const VIDEO_SHUTTER = 50;
 /** ท่าสำเร็จ (เทียบกับทิศกล้อง) */
 export const POSES: { key: string; label: string; turn: number; head: number; nod: number; note: string }[] = [
-  { key: "front", label: "ตรง", turn: 0, head: 0, nod: 0, note: "หันตรงกล้อง" },
-  { key: "q34", label: "เฉียง 3/4", turn: 35, head: -12, nod: 0, note: "หันตัวเฉียง หน้ากลับมาหากล้องนิดหน่อย — ท่าถ่ายบุคคลยอดนิยม" },
-  { key: "profile", label: "ด้านข้าง", turn: 90, head: 0, nod: 0, note: "เห็นหน้าครึ่งเดียว (profile)" },
-  { key: "chin", label: "เชิดคาง", turn: 15, head: 0, nod: 10, note: "เงยหน้านิด ๆ ไฟสูงเข้าตาง่ายขึ้น" },
+  { key: "front", get label() { return tr("ตรง", "Straight"); }, turn: 0, head: 0, nod: 0, get note() { return tr("หันตรงกล้อง", "Facing the camera"); } },
+  { key: "q34", get label() { return tr("เฉียง 3/4", "3/4 turn"); }, turn: 35, head: -12, nod: 0, get note() { return tr("หันตัวเฉียง หน้ากลับมาหากล้องนิดหน่อย — ท่าถ่ายบุคคลยอดนิยม", "Body turned, face turned slightly back to camera — the most popular portrait pose"); } },
+  { key: "profile", get label() { return tr("ด้านข้าง", "Profile"); }, turn: 90, head: 0, nod: 0, get note() { return tr("เห็นหน้าครึ่งเดียว (profile)", "Only half the face is visible (profile)"); } },
+  { key: "chin", get label() { return tr("เชิดคาง", "Chin up"); }, turn: 15, head: 0, nod: 10, get note() { return tr("เงยหน้านิด ๆ ไฟสูงเข้าตาง่ายขึ้น", "Face tilted up a little — a high light reaches the eyes more easily"); } },
 ];
 
 // ───────── ตารางอุปกรณ์ ─────────
 
 /** output = ความแรงเทียบ COB 100% ไฟเปล่า ที่ 1 ม. */
 export const LIGHT_TYPES: Record<LightType, { label: string; output: number; k: number; note: string; gear: string }> = {
-  cob: { label: "ไฟ COB", output: 1, k: 5600, note: "ไฟ LED ดวงเดียวแรง ๆ ใส่ตัวปรับแสงได้ทุกแบบ — ไฟหลักยอดนิยม", gear: "ไฟ COB (หัว Bowens)" },
-  panel: { label: "LED panel", output: 0.45, k: 5600, note: "แผงไฟแบน แสงกึ่งนุ่มในตัว ไม่ค่อยแรง เหมาะเป็นไฟเสริม", gear: "ไฟ LED panel" },
-  tube: { label: "ไฟแท่ง (Tube)", output: 0.25, k: 5600, note: "ไฟแท่งยาว ใช้ทำแสงขอบ/แถบสะท้อนยาวบนสินค้าเงา หรือเป็นไฟในเฟรม", gear: "ไฟแท่ง LED tube" },
-  flash: { label: "แฟลชสตูดิโอ", output: 2.5, k: 5500, note: "แรงมากแต่วาบเดียว หยุดการเคลื่อนไหวได้ — ดูผลจริงต้องกดถ่าย (ไฟนำทางช่วยเล็ง)", gear: "แฟลชสตูดิโอ + ทริกเกอร์" },
-  window: { label: "แสงหน้าต่าง", output: 1.3, k: 5600, note: "แสงธรรมชาติจากหน้าต่าง ใหญ่และนุ่ม แต่ความแรง/สีเปลี่ยนตามเวลาและอากาศ", gear: "หน้าต่าง (+ ผ้าม่านขาวถ้าแดดแรง)" },
+  cob: { get label() { return tr("ไฟ COB", "COB light"); }, output: 1, k: 5600, get note() { return tr("ไฟ LED ดวงเดียวแรง ๆ ใส่ตัวปรับแสงได้ทุกแบบ — ไฟหลักยอดนิยม", "A single powerful LED that takes any modifier — the most popular key light"); }, get gear() { return tr("ไฟ COB (หัว Bowens)", "COB light (Bowens mount)"); } },
+  panel: { get label() { return tr("LED panel", "LED panel"); }, output: 0.45, k: 5600, get note() { return tr("แผงไฟแบน แสงกึ่งนุ่มในตัว ไม่ค่อยแรง เหมาะเป็นไฟเสริม", "Flat panel with built-in semi-soft light, not very strong — good as a fill"); }, get gear() { return tr("ไฟ LED panel", "LED panel light"); } },
+  tube: { get label() { return tr("ไฟแท่ง (Tube)", "Tube light"); }, output: 0.25, k: 5600, get note() { return tr("ไฟแท่งยาว ใช้ทำแสงขอบ/แถบสะท้อนยาวบนสินค้าเงา หรือเป็นไฟในเฟรม", "Long tube for rim light, long reflections on glossy products, or as a light in frame"); }, get gear() { return tr("ไฟแท่ง LED tube", "LED tube light"); } },
+  flash: { get label() { return tr("แฟลชสตูดิโอ", "Studio flash"); }, output: 2.5, k: 5500, get note() { return tr("แรงมากแต่วาบเดียว หยุดการเคลื่อนไหวได้ — ดูผลจริงต้องกดถ่าย (ไฟนำทางช่วยเล็ง)", "Very strong but only a burst, freezes motion — you see the result only after the shot (modeling light helps aim)"); }, get gear() { return tr("แฟลชสตูดิโอ + ทริกเกอร์", "Studio flash + trigger"); } },
+  window: { get label() { return tr("แสงหน้าต่าง", "Window light"); }, output: 1.3, k: 5600, get note() { return tr("แสงธรรมชาติจากหน้าต่าง ใหญ่และนุ่ม แต่ความแรง/สีเปลี่ยนตามเวลาและอากาศ", "Natural light from a window, big and soft, but strength/color change with time and weather"); }, get gear() { return tr("หน้าต่าง (+ ผ้าม่านขาวถ้าแดดแรง)", "Window (+ white curtain if the sun is strong)"); } },
 };
 
 /** size = ขนาดหน้าแสง (ม.) · eff = แสงที่เหลือหลังผ่านตัวปรับแสง · spread = ครึ่งมุมลำแสง (องศา) · shape = ทรงจุดสะท้อน/แววตา */
 export const MODIFIERS: Record<ModifierKey, { label: string; size: number; eff: number; spread: number; shape: "dot" | "rect" | "strip" | "round" | "ring" | "window"; note: string }> = {
-  bare: { label: "ไฟเปล่า", size: 0.1, eff: 1, spread: 60, shape: "dot", note: "แสงแข็งสุด เงาคม จุดสะท้อนเล็กจ้า" },
-  softbox: { label: "Softbox 60×90", size: 0.8, eff: 0.5, spread: 50, shape: "rect", note: "กล่องผ้า แสงนุ่ม คุมทิศได้ดี แววตาเป็นสี่เหลี่ยม" },
-  strip: { label: "Strip box 30×120", size: 0.6, eff: 0.45, spread: 45, shape: "strip", note: "ซอฟต์บ็อกซ์ยาวแคบ — ทำแสงขอบ (rim) และแถบสะท้อนยาวบนของเงา" },
-  octa: { label: "Octa 120", size: 1.2, eff: 0.45, spread: 55, shape: "round", note: "ซอฟต์บ็อกซ์แปดเหลี่ยมใหญ่ นุ่มมาก แววตากลมเป็นธรรมชาติ — ถ่ายคนยอดนิยม" },
-  umbrella: { label: "ร่มทะลุ", size: 1, eff: 0.55, spread: 75, shape: "round", note: "ราคาถูก นุ่ม แต่แสงกระจายทั่วห้อง คุมยาก" },
-  dish: { label: "Beauty dish", size: 0.55, eff: 0.7, spread: 40, shape: "ring", note: "จานสะท้อน แสงกึ่งแข็ง คมชัดแต่ไม่กระด้าง — งานบิวตี้/แฟชั่น" },
-  grid: { label: "Softbox + Grid", size: 0.7, eff: 0.4, spread: 22, shape: "rect", note: "ตาข่ายหน้าซอฟต์บ็อกซ์ แสงยังนุ่มแต่ลำแคบ ไม่หกโดนฉากหลัง" },
-  snoot: { label: "Snoot", size: 0.05, eff: 0.3, spread: 8, shape: "dot", note: "กรวยบีบลำแสงเป็นวงเล็ก ส่องเฉพาะจุด" },
-  barn: { label: "Barn doors", size: 0.15, eff: 0.9, spread: 30, shape: "dot", note: "บานพับ 4 ด้าน ตัดขอบลำแสงไม่ให้โดนที่ไม่ต้องการ" },
-  diff: { label: "ผ้า Diffuser 1.5 ม.", size: 1.5, eff: 0.4, spread: 70, shape: "rect", note: "ผ้าขาวขึงหน้าไฟ ทำแหล่งแสงใหญ่มาก — ไล่แสงเนียนบนสินค้าเงา" },
-  window: { label: "บานหน้าต่าง", size: 1.6, eff: 1, spread: 80, shape: "window", note: "หน้าต่างคือซอฟต์บ็อกซ์ธรรมชาติ แววตาเห็นเป็นกรอบหน้าต่าง" },
+  bare: { get label() { return tr("ไฟเปล่า", "Bare"); }, size: 0.1, eff: 1, spread: 60, shape: "dot", get note() { return tr("แสงแข็งสุด เงาคม จุดสะท้อนเล็กจ้า", "Hardest light, crisp shadows, tiny bright highlight"); } },
+  softbox: { get label() { return tr("Softbox 60×90", "Softbox 60×90"); }, size: 0.8, eff: 0.5, spread: 50, shape: "rect", get note() { return tr("กล่องผ้า แสงนุ่ม คุมทิศได้ดี แววตาเป็นสี่เหลี่ยม", "Fabric box, soft light with good control, rectangular catchlight"); } },
+  strip: { get label() { return tr("Strip box 30×120", "Strip box 30×120"); }, size: 0.6, eff: 0.45, spread: 45, shape: "strip", get note() { return tr("ซอฟต์บ็อกซ์ยาวแคบ — ทำแสงขอบ (rim) และแถบสะท้อนยาวบนของเงา", "Long narrow softbox — for rim light and long reflections on glossy items"); } },
+  octa: { get label() { return tr("Octa 120", "Octa 120"); }, size: 1.2, eff: 0.45, spread: 55, shape: "round", get note() { return tr("ซอฟต์บ็อกซ์แปดเหลี่ยมใหญ่ นุ่มมาก แววตากลมเป็นธรรมชาติ — ถ่ายคนยอดนิยม", "Large octagonal softbox, very soft, natural round catchlight — a portrait favorite"); } },
+  umbrella: { get label() { return tr("ร่มทะลุ", "Shoot-through umbrella"); }, size: 1, eff: 0.55, spread: 75, shape: "round", get note() { return tr("ราคาถูก นุ่ม แต่แสงกระจายทั่วห้อง คุมยาก", "Cheap and soft, but light spills everywhere — hard to control"); } },
+  dish: { get label() { return tr("Beauty dish", "Beauty dish"); }, size: 0.55, eff: 0.7, spread: 40, shape: "ring", get note() { return tr("จานสะท้อน แสงกึ่งแข็ง คมชัดแต่ไม่กระด้าง — งานบิวตี้/แฟชั่น", "Reflector dish, semi-hard light, crisp but not harsh — beauty/fashion work"); } },
+  grid: { get label() { return tr("Softbox + Grid", "Softbox + Grid"); }, size: 0.7, eff: 0.4, spread: 22, shape: "rect", get note() { return tr("ตาข่ายหน้าซอฟต์บ็อกซ์ แสงยังนุ่มแต่ลำแคบ ไม่หกโดนฉากหลัง", "Grid on a softbox: still soft but a narrow beam that doesn't spill onto the background"); } },
+  snoot: { get label() { return tr("Snoot", "Snoot"); }, size: 0.05, eff: 0.3, spread: 8, shape: "dot", get note() { return tr("กรวยบีบลำแสงเป็นวงเล็ก ส่องเฉพาะจุด", "A cone that squeezes the beam into a small spot"); } },
+  barn: { get label() { return tr("Barn doors", "Barn doors"); }, size: 0.15, eff: 0.9, spread: 30, shape: "dot", get note() { return tr("บานพับ 4 ด้าน ตัดขอบลำแสงไม่ให้โดนที่ไม่ต้องการ", "Four flaps that cut the beam edges off where you don't want light"); } },
+  diff: { get label() { return tr("ผ้า Diffuser 1.5 ม.", "Diffuser 1.5 m"); }, size: 1.5, eff: 0.4, spread: 70, shape: "rect", get note() { return tr("ผ้าขาวขึงหน้าไฟ ทำแหล่งแสงใหญ่มาก — ไล่แสงเนียนบนสินค้าเงา", "White fabric stretched in front of the light makes a huge source — smooth gradients on glossy products"); } },
+  window: { get label() { return tr("บานหน้าต่าง", "Window frame"); }, size: 1.6, eff: 1, spread: 80, shape: "window", get note() { return tr("หน้าต่างคือซอฟต์บ็อกซ์ธรรมชาติ แววตาเห็นเป็นกรอบหน้าต่าง", "A window is a natural softbox; the catchlight shows the window frame"); } },
 };
 
 export const CONTROLS: Record<ControlKind, { label: string; albedo: number; k: number | null; note: string; gear: string }> = {
-  "refl-white": { label: "รีเฟล็กขาว", albedo: 0.28, k: null, note: "สะท้อนแสงนุ่ม ๆ กลับเข้าด้านเงา เปิดเงาให้อ่อนลงแบบธรรมชาติ", gear: "รีเฟล็กขาว (หรือโฟมบอร์ดขาว)" },
-  "refl-silver": { label: "รีเฟล็กเงิน", albedo: 0.45, k: null, note: "สะท้อนแรงและคมกว่าขาว เพิ่มประกาย", gear: "รีเฟล็กเงิน" },
-  "refl-gold": { label: "รีเฟล็กทอง", albedo: 0.4, k: 3000, note: "สะท้อนแสงอุ่นออกทอง ผิวดูสุขภาพดี — ใช้น้อย ๆ", gear: "รีเฟล็กทอง" },
-  vflat: { label: "V-flat ดำ", albedo: -0.1, k: null, note: "แผ่นดำ (negative fill) ดูดแสงสะท้อนในห้อง ด้านเงาเข้มขึ้น ภาพมีมิติ", gear: "V-flat ดำ (โฟมบอร์ดดำพับ)" },
-  flag: { label: "Flag", albedo: 0, k: null, note: "แผ่นทึบบังแสงเฉพาะทาง — กันแสงหกโดนฉากหลัง/เลนส์", gear: "Flag ผ้าดำ + ขาตั้ง C-stand" },
-  scrim: { label: "สกริม (ผ้ากรองแสง)", albedo: 0, k: null, note: "ผ้าขาวบางขึงระหว่างแสงกับตัวแบบ — แดดจัดกลายเป็นแสงนุ่ม เงาจาง (มืดลง ~1.5 สต็อป)", gear: "สกริม/ผ้ากรองแสง 1.8×1.8 ม. + ขาตั้ง" },
+  "refl-white": { get label() { return tr("รีเฟล็กขาว", "White reflector"); }, albedo: 0.28, k: null, get note() { return tr("สะท้อนแสงนุ่ม ๆ กลับเข้าด้านเงา เปิดเงาให้อ่อนลงแบบธรรมชาติ", "Bounces soft light back into the shadow side, opening shadows naturally"); }, get gear() { return tr("รีเฟล็กขาว (หรือโฟมบอร์ดขาว)", "White reflector (or white foam board)"); } },
+  "refl-silver": { get label() { return tr("รีเฟล็กเงิน", "Silver reflector"); }, albedo: 0.45, k: null, get note() { return tr("สะท้อนแรงและคมกว่าขาว เพิ่มประกาย", "Stronger and crisper than white, adds sparkle"); }, get gear() { return tr("รีเฟล็กเงิน", "Silver reflector"); } },
+  "refl-gold": { get label() { return tr("รีเฟล็กทอง", "Gold reflector"); }, albedo: 0.4, k: 3000, get note() { return tr("สะท้อนแสงอุ่นออกทอง ผิวดูสุขภาพดี — ใช้น้อย ๆ", "Warm golden bounce, skin looks healthy — use sparingly"); }, get gear() { return tr("รีเฟล็กทอง", "Gold reflector"); } },
+  vflat: { get label() { return tr("V-flat ดำ", "Black V-flat"); }, albedo: -0.1, k: null, get note() { return tr("แผ่นดำ (negative fill) ดูดแสงสะท้อนในห้อง ด้านเงาเข้มขึ้น ภาพมีมิติ", "Black board (negative fill) absorbs room bounce, deeper shadows, more depth"); }, get gear() { return tr("V-flat ดำ (โฟมบอร์ดดำพับ)", "Black V-flat (folded black foam board)"); } },
+  flag: { get label() { return tr("Flag", "Flag"); }, albedo: 0, k: null, get note() { return tr("แผ่นทึบบังแสงเฉพาะทาง — กันแสงหกโดนฉากหลัง/เลนส์", "An opaque board that blocks light on one path — stops spill on the background/lens"); }, get gear() { return tr("Flag ผ้าดำ + ขาตั้ง C-stand", "Black flag + C-stand"); } },
+  scrim: { get label() { return tr("สกริม (ผ้ากรองแสง)", "Scrim"); }, albedo: 0, k: null, get note() { return tr("ผ้าขาวบางขึงระหว่างแสงกับตัวแบบ — แดดจัดกลายเป็นแสงนุ่ม เงาจาง (มืดลง ~1.5 สต็อป)", "Thin white fabric between the light and subject — harsh sun becomes soft, shadows fade (about 1.5 stops darker)"); }, get gear() { return tr("สกริม/ผ้ากรองแสง 1.8×1.8 ม. + ขาตั้ง", "Scrim 1.8×1.8 m + stand"); } },
 };
 
 /** สภาพฟ้า: direct = แดดตรง (เทียบ COB) · soft = ความนุ่มของแดด · sky = แสงจากฟ้า (นุ่มมาก) · k = สีแสงฟ้า */
 export const SKIES: Record<SkyKind, { label: string; direct: number; soft: number; sky: number; k: number; note: string }> = {
-  clear: { label: "แดดจัด", direct: 4, soft: 0.03, sky: 0.45, k: 7500, note: "ดวงอาทิตย์ = แหล่งแสงเล็กมาก (อยู่ไกล) เงาคมเข้ม" },
-  thin: { label: "เมฆบาง", direct: 2, soft: 0.45, sky: 0.6, k: 7000, note: "เมฆเป็นผ้ากรองธรรมชาติ แดดนุ่มลง เงายังเห็นทิศ" },
-  overcast: { label: "ครึ้มฟ้า", direct: 0, soft: 1, sky: 1.3, k: 6500, note: "ทั้งฟ้าเป็นซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่ว ภาพแบน สีออกฟ้า" },
-  shade: { label: "ใต้ร่มไม้", direct: 0, soft: 1, sky: 0.7, k: 7000, note: "แสงมาจากฝั่งฟ้าเปิด นุ่ม สีออกฟ้า" },
+  clear: { get label() { return tr("แดดจัด", "Clear sun"); }, direct: 4, soft: 0.03, sky: 0.45, k: 7500, get note() { return tr("ดวงอาทิตย์ = แหล่งแสงเล็กมาก (อยู่ไกล) เงาคมเข้ม", "The sun is a tiny (far away) source — crisp, dark shadows"); } },
+  thin: { get label() { return tr("เมฆบาง", "Thin clouds"); }, direct: 2, soft: 0.45, sky: 0.6, k: 7000, get note() { return tr("เมฆเป็นผ้ากรองธรรมชาติ แดดนุ่มลง เงายังเห็นทิศ", "Clouds act as a natural diffuser; softer sun, shadows still show direction"); } },
+  overcast: { get label() { return tr("ครึ้มฟ้า", "Overcast"); }, direct: 0, soft: 1, sky: 1.3, k: 6500, get note() { return tr("ทั้งฟ้าเป็นซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่ว ภาพแบน สีออกฟ้า", "The whole sky is a giant softbox — soft everywhere, flat, a bit blue"); } },
+  shade: { get label() { return tr("ใต้ร่มไม้", "Open shade"); }, direct: 0, soft: 1, sky: 0.7, k: 7000, get note() { return tr("แสงมาจากฝั่งฟ้าเปิด นุ่ม สีออกฟ้า", "Light comes from the open sky side — soft and a bit blue"); } },
 };
 export const SUN_ID = "__sun";
 /** มุมสูงดวงอาทิตย์ตามเวลา (ประเทศไทย เที่ยงสูง ~78°) */
@@ -114,25 +116,25 @@ export const sunKelvin = (el: number) => (el < 8 ? 3000 : el < 18 ? 3800 : el < 
 
 /** rgb = สีเฉลี่ยของฉาก (ใช้คำนวณความสว่าง) · pattern = ลายที่วาด (ไม่มี = สีพื้น) · cyc = ฉากโค้งไร้รอยต่อพื้น-ผนัง (กระดาษ/ผ้า) */
 export const BACKDROPS: Record<Backdrop, { label: string; rgb: [number, number, number]; pattern?: "grad" | "brick" | "wood" | "concrete"; cyc: boolean; gear: string }> = {
-  white: { label: "ฉากขาว", rgb: [242, 242, 240], cyc: true, gear: "ฉากกระดาษขาว + ขาฉาก" },
-  gray: { label: "ฉากเทา", rgb: [128, 128, 126], cyc: true, gear: "ฉากกระดาษเทา + ขาฉาก" },
-  black: { label: "ฉากดำ", rgb: [22, 22, 22], cyc: true, gear: "ฉากกระดาษ/ผ้าดำ + ขาฉาก" },
-  blue: { label: "ฉากน้ำเงิน", rgb: [52, 88, 140], cyc: true, gear: "ฉากกระดาษน้ำเงิน + ขาฉาก" },
-  grad: { label: "ไล่เทา", rgb: [112, 112, 112], pattern: "grad", cyc: true, gear: "ฉากผ้าไล่เฉด (หรือฉากเทา + ไฟส่องฉากเฉพาะกลาง)" },
-  brick: { label: "ผนังอิฐ", rgb: [150, 80, 60], pattern: "brick", cyc: false, gear: "ฉากพิมพ์ลายอิฐ / ผนังอิฐจริง" },
-  wood: { label: "ไม้", rgb: [136, 92, 58], pattern: "wood", cyc: false, gear: "ฉากพิมพ์ลายไม้ / แผ่นไม้" },
-  concrete: { label: "ปูนเปลือย", rgb: [152, 148, 142], pattern: "concrete", cyc: false, gear: "ฉากพิมพ์ลายปูน / ผนังปูน" },
+  white: { get label() { return tr("ฉากขาว", "White"); }, rgb: [242, 242, 240], cyc: true, get gear() { return tr("ฉากกระดาษขาว + ขาฉาก", "White paper backdrop + stand"); } },
+  gray: { get label() { return tr("ฉากเทา", "Gray"); }, rgb: [128, 128, 126], cyc: true, get gear() { return tr("ฉากกระดาษเทา + ขาฉาก", "Gray paper backdrop + stand"); } },
+  black: { get label() { return tr("ฉากดำ", "Black"); }, rgb: [22, 22, 22], cyc: true, get gear() { return tr("ฉากกระดาษ/ผ้าดำ + ขาฉาก", "Black paper/cloth backdrop + stand"); } },
+  blue: { get label() { return tr("ฉากน้ำเงิน", "Blue"); }, rgb: [52, 88, 140], cyc: true, get gear() { return tr("ฉากกระดาษน้ำเงิน + ขาฉาก", "Blue paper backdrop + stand"); } },
+  grad: { get label() { return tr("ไล่เทา", "Gray gradient"); }, rgb: [112, 112, 112], pattern: "grad", cyc: true, get gear() { return tr("ฉากผ้าไล่เฉด (หรือฉากเทา + ไฟส่องฉากเฉพาะกลาง)", "Painted gradient backdrop (or gray + a background light in the middle)"); } },
+  brick: { get label() { return tr("ผนังอิฐ", "Brick wall"); }, rgb: [150, 80, 60], pattern: "brick", cyc: false, get gear() { return tr("ฉากพิมพ์ลายอิฐ / ผนังอิฐจริง", "Printed brick backdrop / real brick wall"); } },
+  wood: { get label() { return tr("ไม้", "Wood"); }, rgb: [136, 92, 58], pattern: "wood", cyc: false, get gear() { return tr("ฉากพิมพ์ลายไม้ / แผ่นไม้", "Printed wood backdrop / wood boards"); } },
+  concrete: { get label() { return tr("ปูนเปลือย", "Concrete"); }, rgb: [152, 148, 142], pattern: "concrete", cyc: false, get gear() { return tr("ฉากพิมพ์ลายปูน / ผนังปูน", "Printed concrete backdrop / concrete wall"); } },
 };
 
 export const SUBJECTS: Record<SubjectKind, { label: string; person: boolean }> = {
-  bag: { label: "สินค้า (กระเป๋า)", person: false },
-  face: { label: "คน · ใกล้ (หน้า)", person: true },
-  half: { label: "คน · ครึ่งตัว", person: true },
-  full: { label: "คน · เต็มตัว", person: true },
+  bag: { get label() { return tr("สินค้า (กระเป๋า)", "Product (bag)"); }, person: false },
+  face: { get label() { return tr("คน · ใกล้ (หน้า)", "Person · close (face)"); }, person: true },
+  half: { get label() { return tr("คน · ครึ่งตัว", "Person · half body"); }, person: true },
+  full: { get label() { return tr("คน · เต็มตัว", "Person · full body"); }, person: true },
 };
-export const BAG_SHAPES: Record<BagShape, string> = { tote: "ทรงโท้ท (หูหิ้ว)", cross: "สะพายข้าง (ฝาพับ)", round: "ทรงกลม" };
+export const BAG_SHAPES: Record<BagShape, string> = { get tote() { return tr("ทรงโท้ท (หูหิ้ว)", "Tote (handles)"); }, get cross() { return tr("สะพายข้าง (ฝาพับ)", "Crossbody (flap)"); }, get round() { return tr("ทรงกลม", "Round"); } };
 export const BAG_MATERIALS: Record<BagMaterial, { label: string; gloss: number }> = {
-  gloss: { label: "หนังเงา", gloss: 1 }, matte: { label: "หนังด้าน", gloss: 0.25 }, fabric: { label: "ผ้า", gloss: 0 },
+  gloss: { get label() { return tr("หนังเงา", "Glossy leather"); }, gloss: 1 }, matte: { get label() { return tr("หนังด้าน", "Matte leather"); }, gloss: 0.25 }, fabric: { get label() { return tr("ผ้า", "Fabric"); }, gloss: 0 },
 };
 export const BAG_COLORS = ["#1c1c1c", "#7a3b16", "#b5262b", "#e9e4da", "#2f4a6b"];
 export const SKIN: Record<StudioSetup["skin"], [number, number, number]> = { light: [236, 196, 170], tan: [205, 152, 116], deep: [140, 94, 66] };
@@ -149,11 +151,11 @@ export const ALLOWED_MODS: Record<LightType, ModifierKey[]> = {
 };
 /** เหตุผลที่ใส่ไม่ได้ (โชว์ตอนชี้/แตะตัวที่เป็นสีเทา) */
 export const MOD_REASON: Record<LightType, string> = {
-  cob: "ไฟ COB ไม่มีบานหน้าต่าง",
-  flash: "แฟลชไม่มีบานหน้าต่าง",
-  panel: "แผงไฟ LED ไม่มีเมาท์ Bowens — ใส่ได้แค่โดมผ้า ตาข่าย บานพับ หรือผ้ากรองข้างหน้า",
-  tube: "ไฟแท่งไม่มีเมาท์ Bowens — ใส่ได้แค่ตาข่าย (grid) หรือผ้ากรองข้างหน้า",
-  window: "หน้าต่างใส่ตัวปรับแสงไม่ได้ — ปรับได้แค่ผ้าม่าน/ผ้ากรองแสง",
+  get cob() { return tr("ไฟ COB ไม่มีบานหน้าต่าง", "A COB light has no window frame"); },
+  get flash() { return tr("แฟลชไม่มีบานหน้าต่าง", "A flash has no window frame"); },
+  get panel() { return tr("แผงไฟ LED ไม่มีเมาท์ Bowens — ใส่ได้แค่โดมผ้า ตาข่าย บานพับ หรือผ้ากรองข้างหน้า", "An LED panel has no Bowens mount — only a fabric dome, grid, barn doors or a diffuser in front"); },
+  get tube() { return tr("ไฟแท่งไม่มีเมาท์ Bowens — ใส่ได้แค่ตาข่าย (grid) หรือผ้ากรองข้างหน้า", "A tube light has no Bowens mount — only a grid or a diffuser in front"); },
+  get window() { return tr("หน้าต่างใส่ตัวปรับแสงไม่ได้ — ปรับได้แค่ผ้าม่าน/ผ้ากรองแสง", "A window can't take modifiers — only curtains / a diffuser"); },
 };
 export const canUseMod = (type: LightType, mod: ModifierKey) => ALLOWED_MODS[type].includes(mod);
 export const fitMod = (type: LightType, mod: ModifierKey): ModifierKey => (canUseMod(type, mod) ? mod : ALLOWED_MODS[type][0]);
@@ -162,14 +164,14 @@ type ModSpec = (typeof MODIFIERS)[ModifierKey];
 /** สเปกตัวปรับแสงที่ใช้จริง (บางชนิดไฟ "ไฟเปล่า" หน้าตาไม่เหมือนกัน เช่น ไฟแท่ง = แถบยาว · แผงไฟ = แผ่นสี่เหลี่ยม) */
 export function modSpec(l: { type: LightType; mod: ModifierKey }): ModSpec {
   const mod = fitMod(l.type, l.mod);
-  if (l.type === "window") return mod === "diff" ? { ...MODIFIERS.diff, label: "ผ้าม่านขาว/ผ้ากรอง", size: 1.6 } : MODIFIERS.window;
+  if (l.type === "window") return mod === "diff" ? { ...MODIFIERS.diff, label: tr("ผ้าม่านขาว/ผ้ากรอง", "White curtain / diffuser"), size: 1.6 } : MODIFIERS.window;
   if (l.type === "tube") {
-    if (mod === "bare") return { ...MODIFIERS.bare, label: "ไฟแท่งเปล่า", size: 0.45, spread: 65, shape: "strip", note: "แท่งยาว 1.2 ม. — แสงยาวแคบ จุดสะท้อนเป็นเส้น" };
-    if (mod === "grid") return { ...MODIFIERS.grid, label: "ไฟแท่ง + Grid", size: 0.4, spread: 25, shape: "strip" };
+    if (mod === "bare") return { ...MODIFIERS.bare, label: tr("ไฟแท่งเปล่า", "Bare tube"), size: 0.45, spread: 65, shape: "strip", note: tr("แท่งยาว 1.2 ม. — แสงยาวแคบ จุดสะท้อนเป็นเส้น", "A 1.2 m tube — long narrow light, line-shaped reflection") };
+    if (mod === "grid") return { ...MODIFIERS.grid, label: tr("ไฟแท่ง + Grid", "Tube + grid"), size: 0.4, spread: 25, shape: "strip" };
   }
   if (l.type === "panel") {
-    if (mod === "bare") return { ...MODIFIERS.bare, label: "แผงไฟเปล่า", size: 0.3, spread: 55, shape: "rect", note: "หน้าแผงกว้าง ~30 ซม. แสงกึ่งนุ่มในตัว" };
-    if (mod === "softbox") return { ...MODIFIERS.softbox, label: "โดมผ้า (Softbox แผง)", size: 0.6 };
+    if (mod === "bare") return { ...MODIFIERS.bare, label: tr("แผงไฟเปล่า", "Bare panel"), size: 0.3, spread: 55, shape: "rect", note: tr("หน้าแผงกว้าง ~30 ซม. แสงกึ่งนุ่มในตัว", "Panel face ~30 cm, semi-soft light built in") };
+    if (mod === "softbox") return { ...MODIFIERS.softbox, label: tr("โดมผ้า (Softbox แผง)", "Panel softbox dome"), size: 0.6 };
   }
   return MODIFIERS[mod];
 }
@@ -492,13 +494,13 @@ export function cameraResult(s: StudioSetup, r: StudioResult): CameraResult {
   const blur = ((F * F) / (f * (u - F))) * (bg / (u + bg)) / 0.024;
   const noise = Math.max(0, Math.min(1, Math.log2(iso / 800) / 3));
   const notes: string[] = [];
-  if (evR > 0.4) notes.push(`ภาพสว่างเกิน ${evR.toFixed(1)} สต็อป — หรี่รูรับแสง (เลข f มากขึ้น) เร่งชัตเตอร์ หรือลด ISO`);
-  else if (evR < -0.4) notes.push(`ภาพมืดไป ${Math.abs(evR).toFixed(1)} สต็อป — เปิดรูรับแสงกว้างขึ้น (เลข f น้อยลง) ชัตเตอร์ช้าลง หรือเพิ่ม ISO`);
-  if (blur > 0.03) notes.push("ฉากหลังเบลอมาก (ระยะชัดตื้น) — รูรับแสงกว้าง + เลนส์ยาว + ตัวแบบห่างฉาก");
-  if (iso >= 1600) notes.push(`ISO ${iso} มีเม็ดน้อยส์ — เพิ่มไฟหรือเปิดรูรับแสงแทนจะได้ภาพเนียนกว่า`);
-  if (!video && cont > 0.5 && shutter < Math.min(125, s.lens)) notes.push(`ชัตเตอร์ 1/${shutter} ช้ากว่า 1/${Math.round(s.lens)} — ถือกล้องมือเปล่าภาพอาจสั่น ใช้ขาตั้งกล้อง`);
-  if (!video && cont < 0.95 && shutter > 250) notes.push(`แฟลชใช้ชัตเตอร์เร็วสุดราว 1/250 — 1/${shutter} ภาพจะมีแถบดำ (เกิน sync speed)`);
-  if (video) notes.push("วิดีโอ 25fps: ชัตเตอร์ล็อก 1/50 (กฎ 180°) การเคลื่อนไหวดูเป็นธรรมชาติ — คุมความสว่างด้วยรูรับแสง ISO หรือ ND");
+  if (evR > 0.4) notes.push(tr(`ภาพสว่างเกิน ${evR.toFixed(1)} สต็อป — หรี่รูรับแสง (เลข f มากขึ้น) เร่งชัตเตอร์ หรือลด ISO`, `Overexposed by ${evR.toFixed(1)} stops — close the aperture (higher f-number), use a faster shutter, or lower the ISO`));
+  else if (evR < -0.4) notes.push(tr(`ภาพมืดไป ${Math.abs(evR).toFixed(1)} สต็อป — เปิดรูรับแสงกว้างขึ้น (เลข f น้อยลง) ชัตเตอร์ช้าลง หรือเพิ่ม ISO`, `Underexposed by ${Math.abs(evR).toFixed(1)} stops — open the aperture (lower f-number), use a slower shutter, or raise the ISO`));
+  if (blur > 0.03) notes.push(tr("ฉากหลังเบลอมาก (ระยะชัดตื้น) — รูรับแสงกว้าง + เลนส์ยาว + ตัวแบบห่างฉาก", "Background strongly blurred (shallow depth of field) — wide aperture + long lens + subject far from the background"));
+  if (iso >= 1600) notes.push(tr(`ISO ${iso} มีเม็ดน้อยส์ — เพิ่มไฟหรือเปิดรูรับแสงแทนจะได้ภาพเนียนกว่า`, `ISO ${iso} adds noise — add light or open the aperture instead for a cleaner image`));
+  if (!video && cont > 0.5 && shutter < Math.min(125, s.lens)) notes.push(tr(`ชัตเตอร์ 1/${shutter} ช้ากว่า 1/${Math.round(s.lens)} — ถือกล้องมือเปล่าภาพอาจสั่น ใช้ขาตั้งกล้อง`, `Shutter 1/${shutter} is slower than 1/${Math.round(s.lens)} — handheld shots may blur; use a tripod`));
+  if (!video && cont < 0.95 && shutter > 250) notes.push(tr(`แฟลชใช้ชัตเตอร์เร็วสุดราว 1/250 — 1/${shutter} ภาพจะมีแถบดำ (เกิน sync speed)`, `Flash syncs up to about 1/250 — at 1/${shutter} you'll get a black band (beyond sync speed)`));
+  if (video) notes.push(tr("วิดีโอ 25fps: ชัตเตอร์ล็อก 1/50 (กฎ 180°) การเคลื่อนไหวดูเป็นธรรมชาติ — คุมความสว่างด้วยรูรับแสง ISO หรือ ND", "Video 25fps: shutter locked at 1/50 (180° rule) for natural motion — control brightness with aperture, ISO or ND"));
   return { f, shutter, iso, ev: evR, mult: Math.pow(2, Math.max(-4, Math.min(4, ev))), blur: Math.max(0, blur), noise, notes };
 }
 
@@ -509,11 +511,11 @@ export function withCamera(r: StudioResult, c: CameraResult): StudioResult {
 
 /** อ่านอัตราส่วนไฟเป็นภาษาคน · ต่างกันกี่สต็อป */
 export function ratioText(ratio: number | null): string {
-  if (ratio === null) return "ยังไม่มีไฟ";
+  if (ratio === null) return tr("ยังไม่มีไฟ", "No lights yet");
   const stops = Math.log2(Math.max(1, ratio));
   const r = ratio < 1.25 ? "1:1" : `${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}:1`;
-  const mood = ratio < 1.6 ? "แบนเรียบ (high-key/บิวตี้)" : ratio < 3 ? "นุ่มนวล ดูเป็นธรรมชาติ" : ratio < 6 ? "มีมิติ ดูหนักแน่น" : "ดราม่า (low-key)";
-  return `${r} · ต่าง ${stops.toFixed(1)} สต็อป · ${mood}`;
+  const mood = ratio < 1.6 ? tr("แบนเรียบ (high-key/บิวตี้)", "flat (high-key/beauty)") : ratio < 3 ? tr("นุ่มนวล ดูเป็นธรรมชาติ", "gentle, natural") : ratio < 6 ? tr("มีมิติ ดูหนักแน่น", "sculpted, solid") : tr("ดราม่า (low-key)", "dramatic (low-key)");
+  return tr(`${r} · ต่าง ${stops.toFixed(1)} สต็อป · ${mood}`, `${r} · ${stops.toFixed(1)} stops apart · ${mood}`);
 }
 
 // ───────── คำอธิบายผลอัตโนมัติ ─────────
@@ -523,23 +525,23 @@ export function explain(s: StudioSetup, r: StudioResult): string[] {
   const key = r.lights.find((l) => l.id === r.keyId);
   if (s.location === "outdoor") return explainOutdoor(s, r);
   const keyItem = s.items.find((i) => i.id === r.keyId) as StudioLight | undefined;
-  if (!key || !keyItem) return ["ยังไม่มีไฟในฉาก — กด “+ ไฟ” หรือเลือกสูตรไฟด้านบน"];
+  if (!key || !keyItem) return [tr("ยังไม่มีไฟในฉาก — กด “+ ไฟ” หรือเลือกสูตรไฟด้านบน", "No lights in the scene — press “+ Light” or pick a recipe above")];
   const rel = ((keyItem.a - s.camA + 540) % 360) - 180, ar = Math.abs(rel);
-  out.push(key.soft > 0.6 ? `ไฟหลักนุ่ม: ${modSpec(keyItem).label} ห่าง ${keyItem.d.toFixed(1)} ม. ดูใหญ่เมื่อเทียบตัวแบบ เงาจึงฟุ้ง ขอบไล่เนียน`
-    : key.soft < 0.25 ? `ไฟหลักแข็ง: แหล่งแสงเล็กเมื่อเทียบระยะ เงาคม เห็นผิวสัมผัสชัด — อยากนุ่มขึ้น ใช้ตัวปรับแสงใหญ่ขึ้น หรือลากไฟเข้าใกล้`
-      : "ไฟหลักกึ่งนุ่ม: เงายังเห็นทรงชัด แต่ขอบไม่คม");
-  out.push(ar < 20 ? "ไฟหลักเกือบตรงกล้อง: สว่างทั่วแต่ภาพแบน มิติน้อย" : ar < 70 ? "ไฟหลักเฉียง: ด้านหนึ่งสว่าง อีกด้านมีเงา ภาพมีมิติ" : ar < 120 ? "ไฟหลักด้านข้าง: ครึ่งมืดครึ่งสว่าง เห็นผิวสัมผัสชัด" : "ไฟหลักอยู่หลังตัวแบบ: เหลือแต่ขอบสว่าง (rim) — ต้องมีไฟเสริมด้านหน้าถ้าอยากเห็นรายละเอียด");
-  if (keyItem.h > 50) out.push("ไฟสูงมาก: เงาตกใต้คิ้ว/ใต้จมูกยาว ตาอาจดูลึก");
-  else if (keyItem.h < -5) out.push("ไฟต่ำกว่าตัวแบบ: เงาย้อนขึ้นบน ดูน่ากลัวผิดธรรมชาติ (ไฟผี) — ปกติใช้แค่เป็นไฟเสริม");
-  if (r.ratio !== null && r.lights.length) out.push(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`);
-  if (key.beam < 0.97) out.push(`เอียงหัวไฟหลัก${keyItem.tilt > 0 ? "เงยขึ้น" : "ก้มลง"} ${Math.abs(keyItem.tilt)}° (feathering): ตัวแบบอยู่ขอบลำแสง ได้แสง ${Math.round(key.beam * 100)}% ของกลางลำ แต่นุ่มขึ้น${keyItem.tilt > 0 ? " และแสงไปโดนฉากหลังมากขึ้น" : " และฉากหลังมืดลง"}`);
-  if (key.blocked) out.push("Flag บังทางไฟหลักอยู่ ตัวแบบจึงมืด — เลื่อน Flag ออกจากเส้นทางไฟ");
+  out.push(key.soft > 0.6 ? tr(`ไฟหลักนุ่ม: ${modSpec(keyItem).label} ห่าง ${keyItem.d.toFixed(1)} ม. ดูใหญ่เมื่อเทียบตัวแบบ เงาจึงฟุ้ง ขอบไล่เนียน`, `Soft key light: the ${modSpec(keyItem).label} at ${keyItem.d.toFixed(1)} m looks big next to the subject, so shadows are diffused with smooth edges`)
+    : key.soft < 0.25 ? tr(`ไฟหลักแข็ง: แหล่งแสงเล็กเมื่อเทียบระยะ เงาคม เห็นผิวสัมผัสชัด — อยากนุ่มขึ้น ใช้ตัวปรับแสงใหญ่ขึ้น หรือลากไฟเข้าใกล้`, `Hard key light: the source is small for its distance — crisp shadows, visible texture. For softer light use a bigger modifier or move the light closer`)
+      : tr("ไฟหลักกึ่งนุ่ม: เงายังเห็นทรงชัด แต่ขอบไม่คม", "Medium-soft key light: shadows keep their shape but edges aren't sharp"));
+  out.push(ar < 20 ? tr("ไฟหลักเกือบตรงกล้อง: สว่างทั่วแต่ภาพแบน มิติน้อย", "Key light almost on-axis: evenly bright but flat, little depth") : ar < 70 ? tr("ไฟหลักเฉียง: ด้านหนึ่งสว่าง อีกด้านมีเงา ภาพมีมิติ", "Key light at an angle: one side lit, the other shaded — the image has depth") : ar < 120 ? tr("ไฟหลักด้านข้าง: ครึ่งมืดครึ่งสว่าง เห็นผิวสัมผัสชัด", "Key light from the side: half dark, half lit, texture stands out") : tr("ไฟหลักอยู่หลังตัวแบบ: เหลือแต่ขอบสว่าง (rim) — ต้องมีไฟเสริมด้านหน้าถ้าอยากเห็นรายละเอียด", "Key light behind the subject: only a bright edge (rim) remains — add a front fill to see detail"));
+  if (keyItem.h > 50) out.push(tr("ไฟสูงมาก: เงาตกใต้คิ้ว/ใต้จมูกยาว ตาอาจดูลึก", "Very high light: long shadows under brows/nose, eyes may look sunken"));
+  else if (keyItem.h < -5) out.push(tr("ไฟต่ำกว่าตัวแบบ: เงาย้อนขึ้นบน ดูน่ากลัวผิดธรรมชาติ (ไฟผี) — ปกติใช้แค่เป็นไฟเสริม", "Light below the subject: shadows go upward and look unnatural (\"horror\" light) — normally only used as fill"));
+  if (r.ratio !== null && r.lights.length) out.push(tr(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`, `Light-to-shadow ratio ${ratioText(r.ratio)}`));
+  if (key.beam < 0.97) out.push(tr(`เอียงหัวไฟหลัก${keyItem.tilt > 0 ? "เงยขึ้น" : "ก้มลง"} ${Math.abs(keyItem.tilt)}° (feathering): ตัวแบบอยู่ขอบลำแสง ได้แสง ${Math.round(key.beam * 100)}% ของกลางลำ แต่นุ่มขึ้น${keyItem.tilt > 0 ? " และแสงไปโดนฉากหลังมากขึ้น" : " และฉากหลังมืดลง"}`, `Key light tilted ${keyItem.tilt > 0 ? "up" : "down"} ${Math.abs(keyItem.tilt)}° (feathering): the subject sits at the beam edge and gets ${Math.round(key.beam * 100)}% of the center, but softer${keyItem.tilt > 0 ? ", and more light hits the background" : ", and the background gets darker"}`));
+  if (key.blocked) out.push(tr("Flag บังทางไฟหลักอยู่ ตัวแบบจึงมืด — เลื่อน Flag ออกจากเส้นทางไฟ", "A flag is blocking the key light, so the subject is dark — move the flag out of the light path"));
   const ks = s.items.filter((i): i is StudioLight => i.kind === "light").map((l) => l.k);
-  if (ks.length > 1 && Math.max(...ks) - Math.min(...ks) > 1200) out.push("ไฟในฉากคนละสี: ฝั่งหนึ่งอุ่นอีกฝั่งเย็น — ตั้งใจทำได้ (ลุคหนัง) แต่ถ่ายสินค้าควรให้ทุกดวงสีเดียวกัน");
-  if (s.wb !== "auto" && r.lights.length) { const avg = ks.reduce((a, b) => a + b, 0) / ks.length; if (Math.abs(avg - s.wb) > 1000) out.push(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีไฟ (~${Math.round(avg / 100) * 100}K) ภาพจึง${s.wb > avg ? "ออกส้ม" : "ออกฟ้า"}`); }
+  if (ks.length > 1 && Math.max(...ks) - Math.min(...ks) > 1200) out.push(tr("ไฟในฉากคนละสี: ฝั่งหนึ่งอุ่นอีกฝั่งเย็น — ตั้งใจทำได้ (ลุคหนัง) แต่ถ่ายสินค้าควรให้ทุกดวงสีเดียวกัน", "Lights have different colors: one side warm, the other cool — fine on purpose (film look), but for products keep all lights the same color"));
+  if (s.wb !== "auto" && r.lights.length) { const avg = ks.reduce((a, b) => a + b, 0) / ks.length; if (Math.abs(avg - s.wb) > 1000) out.push(tr(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีไฟ (~${Math.round(avg / 100) * 100}K) ภาพจึง${s.wb > avg ? "ออกส้ม" : "ออกฟ้า"}`, `Camera white balance ${s.wb}K doesn't match the lights (~${Math.round(avg / 100) * 100}K), so the image looks ${s.wb > avg ? "orange" : "blue"}`)); }
   const bgRel = r.bgE;
-  if (s.backdrop !== "black" && bgRel < 0.15) out.push(`ฉากหลังมืดลงมาก: ตัวแบบห่างฉาก ${s.bgDist.toFixed(1)} ม. แสงไปไม่ถึง (ยิ่งห่างฉากยิ่งมืด) — อยากให้ฉากสว่าง เพิ่มไฟส่องฉาก`);
-  if (s.subject === "bag" && s.bag.material === "gloss") out.push("หนังเงาสะท้อน “รูปทรงไฟ” ออกมาตรง ๆ — ตัวปรับแสงใหญ่ = แถบไล่แสงสวย · ไฟเปล่า = จุดจ้าเล็ก ๆ");
+  if (s.backdrop !== "black" && bgRel < 0.15) out.push(tr(`ฉากหลังมืดลงมาก: ตัวแบบห่างฉาก ${s.bgDist.toFixed(1)} ม. แสงไปไม่ถึง (ยิ่งห่างฉากยิ่งมืด) — อยากให้ฉากสว่าง เพิ่มไฟส่องฉาก`, `Background is very dark: the subject is ${s.bgDist.toFixed(1)} m from it and light doesn't reach (further = darker) — add a background light to brighten it`));
+  if (s.subject === "bag" && s.bag.material === "gloss") out.push(tr("หนังเงาสะท้อน “รูปทรงไฟ” ออกมาตรง ๆ — ตัวปรับแสงใหญ่ = แถบไล่แสงสวย · ไฟเปล่า = จุดจ้าเล็ก ๆ", "Glossy leather reflects the light's shape directly — a big modifier gives a nice gradient band, a bare light gives a small hot spot"));
   return out;
 }
 
@@ -550,16 +552,16 @@ function explainOutdoor(s: StudioSetup, r: StudioResult): string[] {
   const sunR = r.lights.find((l) => l.id === SUN_ID);
   out.push(`${SK.label}: ${SK.note}`);
   if (sunR) {
-    if (r.sun?.scrim) out.push("สกริมกรองแดดอยู่: แดดจัดกลายเป็นแสงนุ่ม เงาจาง แต่มืดลง ~1.5 สต็อป (เปิดรูรับแสงกว้างขึ้น)");
-    else if (sunR.blocked) out.push("Flag บังแดดอยู่ ตัวแบบอยู่ในเงา ได้แต่แสงฟ้า (นุ่ม สีออกฟ้า)");
-    if (el > 60) out.push("แดดเที่ยงส่องจากบนหัว: เงาใต้ตา/ใต้จมูกเข้ม (ตาโบ๋) — ขึงสกริมเหนือหัว หรือพาเข้าร่ม");
-    else if (el < 20) out.push(`แดด${s.sun.time < 12 ? "เช้า" : "เย็น"} (golden hour): มุมต่ำ แสงอุ่นส้ม เงายาว ผิวดูสวย — ช่วงเวลาทองของช่างภาพ`);
-    out.push(ar > 120 ? "ย้อนแสง: ขอบผม/ไหล่เรืองแสง หน้าอยู่ในเงา — ใช้รีเฟล็กด้านหน้าเปิดหน้า และระวังแสงแฟลร์เข้าเลนส์"
-      : ar < 45 ? "ตามแสง (แดดอยู่ข้างหลังกล้อง): สว่างทั่ว สีสด แต่ภาพแบน และตัวแบบมักหยีตา" : "แดดเฉียงข้าง: มีมิติ เงาด้านหนึ่งเข้ม — รีเฟล็กฝั่งเงาช่วยเปิดเงา");
-  } else if (s.sun.sky === "shade") out.push("ไม่มีแดดตรง แสงมาจากฝั่งฟ้าเปิด — หันหน้าตัวแบบเข้าหาฝั่งฟ้าเปิด · ตั้ง WB ~7000K หรือรีเฟล็กทองเติมความอุ่น");
-  else out.push("แสงมาจากทั้งฟ้าด้านบน: เงาใต้ตาจาง ๆ · ภาพแบน เพิ่มมิติด้วย V-flat ข้างหนึ่ง หรือรีเฟล็กใต้คาง");
-  if (r.ratio !== null) out.push(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`);
-  if (s.wb !== "auto") { const k = sunR ? sunKelvin(el) : SK.k; if (Math.abs(k - s.wb) > 1000) out.push(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีแสง (~${k}K) ภาพจึง${s.wb > k ? "ออกส้ม" : "ออกฟ้า"}`); }
+    if (r.sun?.scrim) out.push(tr("สกริมกรองแดดอยู่: แดดจัดกลายเป็นแสงนุ่ม เงาจาง แต่มืดลง ~1.5 สต็อป (เปิดรูรับแสงกว้างขึ้น)", "A scrim is filtering the sun: harsh sun becomes soft, shadows fade, but it's ~1.5 stops darker (open the aperture)"));
+    else if (sunR.blocked) out.push(tr("Flag บังแดดอยู่ ตัวแบบอยู่ในเงา ได้แต่แสงฟ้า (นุ่ม สีออกฟ้า)", "A flag blocks the sun — the subject is in shade, lit only by the sky (soft, a bit blue)"));
+    if (el > 60) out.push(tr("แดดเที่ยงส่องจากบนหัว: เงาใต้ตา/ใต้จมูกเข้ม (ตาโบ๋) — ขึงสกริมเหนือหัว หรือพาเข้าร่ม", "Noon sun from overhead: dark shadows under eyes/nose (raccoon eyes) — put a scrim overhead or move into shade"));
+    else if (el < 20) out.push(tr(`แดด${s.sun.time < 12 ? "เช้า" : "เย็น"} (golden hour): มุมต่ำ แสงอุ่นส้ม เงายาว ผิวดูสวย — ช่วงเวลาทองของช่างภาพ`, `${s.sun.time < 12 ? "Morning" : "Evening"} sun (golden hour): low angle, warm orange light, long shadows, flattering skin — the photographer's golden time`));
+    out.push(ar > 120 ? tr("ย้อนแสง: ขอบผม/ไหล่เรืองแสง หน้าอยู่ในเงา — ใช้รีเฟล็กด้านหน้าเปิดหน้า และระวังแสงแฟลร์เข้าเลนส์", "Backlit: hair/shoulders glow, face in shadow — use a reflector in front to open the face, and watch for lens flare")
+      : ar < 45 ? tr("ตามแสง (แดดอยู่ข้างหลังกล้อง): สว่างทั่ว สีสด แต่ภาพแบน และตัวแบบมักหยีตา", "Front sun (sun behind the camera): bright, vivid colors, but flat, and the subject often squints") : tr("แดดเฉียงข้าง: มีมิติ เงาด้านหนึ่งเข้ม — รีเฟล็กฝั่งเงาช่วยเปิดเงา", "Side sun: good depth, one side in dark shadow — a reflector on the shadow side opens it up"));
+  } else if (s.sun.sky === "shade") out.push(tr("ไม่มีแดดตรง แสงมาจากฝั่งฟ้าเปิด — หันหน้าตัวแบบเข้าหาฝั่งฟ้าเปิด · ตั้ง WB ~7000K หรือรีเฟล็กทองเติมความอุ่น", "No direct sun; light comes from the open sky — turn the subject toward the open sky · set WB ~7000K or add warmth with a gold reflector"));
+  else out.push(tr("แสงมาจากทั้งฟ้าด้านบน: เงาใต้ตาจาง ๆ · ภาพแบน เพิ่มมิติด้วย V-flat ข้างหนึ่ง หรือรีเฟล็กใต้คาง", "Light comes from the whole sky above: faint shadows under the eyes · flat image; add depth with a V-flat on one side or a reflector under the chin"));
+  if (r.ratio !== null) out.push(tr(`อัตราส่วนด้านสว่าง:ด้านเงา ${ratioText(r.ratio)}`, `Light-to-shadow ratio ${ratioText(r.ratio)}`));
+  if (s.wb !== "auto") { const k = sunR ? sunKelvin(el) : SK.k; if (Math.abs(k - s.wb) > 1000) out.push(tr(`ไวต์บาลานซ์กล้อง ${s.wb}K ไม่ตรงสีแสง (~${k}K) ภาพจึง${s.wb > k ? "ออกส้ม" : "ออกฟ้า"}`, `Camera white balance ${s.wb}K doesn't match the light (~${k}K), so the image looks ${s.wb > k ? "orange" : "blue"}`)); }
   return out;
 }
 
@@ -574,19 +576,19 @@ export function gearList(s: StudioSetup): { item: string; qty: number }[] {
       add(LIGHT_TYPES[it.type].gear);
       if (it.type !== "window" && it.mod !== "bare") add(modSpec(it).label);
       if (it.type !== "window") { if (it.h > 45 || (it.a === 0 && it.h > 35)) booms++; else stands++; }
-      if (it.type === "window" && it.mod === "diff") add("ผ้าม่านขาว/ผ้า Diffuser");
+      if (it.type === "window" && it.mod === "diff") add(tr("ผ้าม่านขาว/ผ้า Diffuser", "White curtain / diffuser"));
     } else {
       add(CONTROLS[it.kind].gear);
       if (it.kind === "flag") stands++;
       else if (it.kind !== "vflat") stands++;
     }
   }
-  if (stands) add("ขาตั้งไฟ", stands);
-  if (booms) add("บูมอาร์ม / C-stand (ไฟเหนือหัว)", booms);
-  if (stands + booms) add("ถุงทราย (กันขาล้ม)", stands + booms);
-  if (s.location === "outdoor") add("ร่มกันแดดให้ตัวแบบ (ระหว่างพัก)"); else add(BACKDROPS[s.backdrop].gear);
-  if (s.subject === "bag") add("โต๊ะถ่ายสินค้า");
-  if (s.items.some((i) => i.kind === "light" && i.type === "flash")) add("ทริกเกอร์แฟลช (ใส่บนกล้อง)");
+  if (stands) add(tr("ขาตั้งไฟ", "Light stand"), stands);
+  if (booms) add(tr("บูมอาร์ม / C-stand (ไฟเหนือหัว)", "Boom arm / C-stand (overhead light)"), booms);
+  if (stands + booms) add(tr("ถุงทราย (กันขาล้ม)", "Sandbags (keep stands from tipping)"), stands + booms);
+  if (s.location === "outdoor") add(tr("ร่มกันแดดให้ตัวแบบ (ระหว่างพัก)", "Sun umbrella for the subject (between shots)")); else add(BACKDROPS[s.backdrop].gear);
+  if (s.subject === "bag") add(tr("โต๊ะถ่ายสินค้า", "Product shooting table"));
+  if (s.items.some((i) => i.kind === "light" && i.type === "flash")) add(tr("ทริกเกอร์แฟลช (ใส่บนกล้อง)", "Flash trigger (on camera)"));
   return [...m.entries()].map(([item, qty]) => ({ item, qty }));
 }
 
@@ -598,26 +600,26 @@ const L = (o: Partial<StudioLight> & Pick<StudioLight, "a" | "d">): StudioLight 
 const C = (kind: ControlKind, a: number, d = 0.8): StudioControl => ({ id: newId(), kind, a, d });
 
 export const RECIPES: (() => StudioRecipe)[] = [
-  () => ({ key: "rembrandt", label: "Rembrandt", group: "คน", why: "ไฟหลักเฉียง ~45° และสูงกว่าหัว ~40° เงาจมูกไปบรรจบเงาแก้ม เกิด “สามเหลี่ยมแสง” ใต้ตาด้านมืด — ดูขรึม มีมิติ แบบภาพเขียนของ Rembrandt", look: "ดูสามเหลี่ยมแสงใต้ตาข้างที่มืด · ตาข้างนั้นต้องยังมีแววตา", setup: { subject: "face", backdrop: "gray", items: [L({ a: 45, d: 1.2, h: 40 }), C("vflat", -75, 0.8)] } }),
-  () => ({ key: "loop", label: "Loop", group: "คน", why: "ไฟหลักเฉียงน้อยกว่า Rembrandt (~30°) เงาจมูกเป็นวงเล็ก ๆ ชี้ลงมุมปาก ไม่แตะเงาแก้ม — สวยเป็นธรรมชาติ ใช้ได้กับเกือบทุกหน้า", look: "เงาจมูกเป็นติ่งเล็ก ๆ เฉียงลง ไม่เชื่อมเงาแก้ม", setup: { subject: "face", backdrop: "gray", items: [L({ mod: "octa", a: 30, d: 1.3, h: 30 }), C("refl-white", -55, 0.9)] } }),
-  () => ({ key: "butterfly", label: "Butterfly (Paramount)", group: "คน", why: "Beauty dish ตรงหน้า สูงเหนือหัว เงาใต้จมูกเป็นรูปผีเสื้อ โหนกแก้มเด่น — งานบิวตี้/แฟชั่นคลาสสิก", look: "เงาผีเสื้อใต้จมูกตรงกลาง · เงาใต้คางชัด", setup: { subject: "face", backdrop: "gray", items: [L({ mod: "dish", a: 0, d: 1, h: 50 })] } }),
-  () => ({ key: "clamshell", label: "Clamshell", group: "คน", why: "Butterfly + รีเฟล็ก/ไฟอ่อนใต้คาง ประกบเหมือนเปลือกหอย เปิดเงาใต้ตาและคาง ผิวเนียน แววตาสองจุด — บิวตี้ โฆษณาเครื่องสำอาง", look: "เงาใต้คางจางลง · แววตามีทั้งบนและล่าง", setup: { subject: "face", backdrop: "white", items: [L({ mod: "octa", a: 0, d: 1, h: 45 }), C("refl-silver", 0, 0.6)] } }),
-  () => ({ key: "split", label: "Split", group: "คน", why: "ไฟข้าง 90° พอดี หน้าแบ่งครึ่งสว่าง-มืด — ดราม่า ลึกลับ ใช้กับภาพบุคลิกแข็ง", look: "เส้นแบ่งแสงผ่านกลางจมูก", setup: { subject: "face", backdrop: "black", ambient: 0, items: [L({ mod: "grid", a: 90, d: 1, h: 10 }), C("vflat", -90, 0.7)] } }),
-  () => ({ key: "broad", label: "Broad light", group: "คน", why: "หันหน้าเฉียง แล้วส่องไฟฝั่งแก้มที่หันเข้ากล้อง (ด้านกว้าง) — หน้าดูกว้าง สว่าง เปิดเผย", look: "แก้มฝั่งใกล้กล้องสว่าง", setup: { subject: "face", camA: 25, backdrop: "gray", items: [L({ a: 60, d: 1.3, h: 30 })] } }),
-  () => ({ key: "short", label: "Short light", group: "คน", why: "หันหน้าเฉียง ส่องไฟฝั่งแก้มที่หันออกจากกล้อง (ด้านแคบ) — หน้าดูเรียว มีมิติ ช่างภาพบุคคลใช้บ่อยที่สุด", look: "แก้มฝั่งใกล้กล้องอยู่ในเงา", setup: { subject: "face", camA: 25, backdrop: "gray", items: [L({ a: -15, d: 1.3, h: 30 })] } }),
-  () => ({ key: "three-point", label: "3 จุด (สัมภาษณ์)", group: "คน", why: "ไฟหลัก (key) + ไฟเสริมเบา ๆ ฝั่งตรงข้าม (fill ~1/3) + ไฟหลังส่องขอบ (rim) แยกคนออกจากฉาก — สูตรพื้นฐานงานสัมภาษณ์/วิดีโอ", look: "ขอบผม/ไหล่มีเส้นสว่าง แยกจากฉากหลัง", setup: { subject: "half", backdrop: "gray", items: [L({ a: 40, d: 1.5, h: 30 }), L({ type: "panel", mod: "umbrella", a: -45, d: 2, h: 10, power: 45 }), L({ type: "tube", mod: "bare", a: 150, d: 1.4, h: 30, power: 80 })] } }),
-  () => ({ key: "high-key", label: "High-key", group: "อารมณ์ภาพ", why: "ไฟนุ่มหน้าใหญ่ + ไฟยิงฉากขาวให้สว่างกว่าตัวแบบ ~1 สต็อป เงาน้อยมาก — สดใส สะอาด โฆษณา/อีคอมเมิร์ซ", look: "ฉากหลังขาวสนิทไม่เป็นเทา · เงาบนตัวแบบจาง", setup: { subject: "half", backdrop: "white", bgDist: 1, ambient: 0.3, items: [L({ mod: "octa", a: 15, d: 1.6, h: 25 }), L({ type: "panel", mod: "umbrella", a: -30, d: 1.8, h: 10, power: 70 }), L({ mod: "bare", a: 160, d: 1.3, h: 10, power: 80 }), L({ mod: "bare", a: -160, d: 1.3, h: 10, power: 80 })] } }),
-  () => ({ key: "low-key", label: "Low-key", group: "อารมณ์ภาพ", why: "ไฟดวงเดียวลำแคบ (grid) ปิดไฟห้อง ฉากดำ + V-flat ดำด้านเงา — ส่วนใหญ่ของภาพมืด ดึงสายตาไปจุดเดียว หรู ลึกลับ", look: "ด้านเงาดำสนิท · ฉากหลังไม่มีแสงหก", setup: { subject: "half", backdrop: "black", bgDist: 2.5, ambient: 0, items: [L({ mod: "grid", a: 70, d: 1, h: 35 }), C("vflat", -70, 0.7)] } }),
-  () => ({ key: "rim", label: "Rim / ขอบสว่าง", group: "อารมณ์ภาพ", why: "Strip box สองดวงหลังตัวแบบซ้าย-ขวา เกิดเส้นสว่างตามขอบ ตัดจากฉากมืด — ภาพกีฬา/รถ/สินค้าโชว์ทรง", look: "เส้นขอบสว่างสองข้าง กลางตัวมืด", setup: { subject: "half", backdrop: "black", ambient: 0, items: [L({ type: "tube", mod: "bare", a: 140, d: 1.2, h: 20 }), L({ type: "tube", mod: "bare", a: -140, d: 1.2, h: 20 })] } }),
-  () => ({ key: "window", label: "แสงหน้าต่าง", group: "อารมณ์ภาพ", why: "หน้าต่างด้านข้างคือซอฟต์บ็อกซ์ใหญ่ฟรี + รีเฟล็กขาวเปิดเงาฝั่งตรงข้าม — ภาพไลฟ์สไตล์ อบอุ่น เป็นธรรมชาติ", look: "แสงไล่จากฝั่งหน้าต่างไปเงานุ่ม · แววตาเป็นกรอบหน้าต่าง", setup: { subject: "half", backdrop: "white", ambient: 0.25, items: [L({ type: "window", mod: "window", a: 75, d: 1.2, h: 15, k: 6000 }), C("refl-white", -70, 0.9)] } }),
-  () => ({ key: "teal-orange", label: "สองสี (ลุคหนัง)", group: "อารมณ์ภาพ", why: "ไฟหลักอุ่น 3200K + ไฟขอบเย็น 6500K แล้วตั้งไวต์บาลานซ์ 4300K — ผิวอุ่นตัดกับเงาเย็น แบบภาพยนตร์", look: "ฝั่งหน้าอุ่นส้ม · ขอบหลังฟ้า", setup: { subject: "half", backdrop: "black", ambient: 0, wb: 4300, items: [L({ a: 40, d: 1.3, h: 25, k: 3200 }), L({ type: "tube", mod: "bare", a: -145, d: 1.3, h: 20, k: 6500, power: 80 })] } }),
-  () => ({ key: "gloss-gradient", label: "สินค้าเงา · ไล่แสง", group: "สินค้า", why: "ผ้า diffuser ใหญ่สองข้าง สินค้าเงาสะท้อนเป็นแถบไล่ระดับ (gradient) บอกทรงโค้ง · ไม่มีไฟด้านหน้า กลางสินค้าจึงดำสะอาด ไม่มีจุดจ้า + Flag ด้านหลังกันแสงหกโดนฉาก — หลักถ่ายหนังเงา/ขวด/โลหะ", look: "แถบสะท้อนยาวนุ่มที่ขอบสองข้าง · กลางสินค้าไม่มีจุดจ้า", setup: { subject: "bag", bag: { shape: "tote", material: "gloss", color: "#1c1c1c" }, backdrop: "gray", items: [L({ type: "panel", mod: "diff", a: -75, d: 1, h: 20, power: 90 }), L({ type: "panel", mod: "diff", a: 75, d: 1, h: 20, power: 70 }), C("flag", 150, 0.9)] } }),
-  () => ({ key: "white-product", label: "สินค้าบนฉากขาว", group: "สินค้า", why: "ไฟนุ่มด้านบนเฉียงส่องสินค้า + ไฟสองดวงยิงฉากขาวให้ขาวสนิท (ตัดพื้นหลังง่าย) — ภาพหน้าร้านออนไลน์", look: "ฉากขาวไม่มีเทา · เงาใต้สินค้านุ่มบาง ๆ", setup: { subject: "bag", bag: { shape: "cross", material: "matte", color: "#7a3b16" }, backdrop: "white", bgDist: 1, items: [L({ mod: "octa", a: 25, d: 1.2, h: 45 }), C("refl-white", -60, 0.7), L({ mod: "bare", a: 165, d: 1, h: 10, power: 70 }), L({ mod: "bare", a: -165, d: 1, h: 10, power: 70 })] } }),
-  () => ({ key: "golden-back", label: "ย้อนแสงยามเย็น", group: "กลางแจ้ง", why: "แดดเย็น (golden hour) อยู่หลังตัวแบบ ขอบผม/ไหล่เรืองแสงสีทอง + รีเฟล็กขาวด้านหน้าเปิดหน้าไม่ให้มืด — ภาพพรีเวดดิ้ง/ไลฟ์สไตล์ยอดนิยม", look: "ขอบผมเป็นเส้นทอง · หน้ายังสว่างพอจากรีเฟล็ก", setup: { subject: "half", location: "outdoor", sun: { time: 17.5, az: 160, sky: "clear" }, items: [C("refl-white", -15, 0.9)] } }),
-  () => ({ key: "noon-scrim", label: "แดดเที่ยง + สกริม", group: "กลางแจ้ง", why: "แดดเที่ยงอยู่บนหัว เงาใต้ตาเข้ม (ตาโบ๋) → ขึงสกริมเหนือหัวกรองแดดให้นุ่ม แล้วใช้รีเฟล็กเติมหน้า — แก้ปัญหาถ่ายกลางแจ้งตอนเที่ยง", look: "เงาใต้ตาจางลงมาก ผิวเนียน · ลองเอาสกริมออกเทียบ", setup: { subject: "face", location: "outdoor", sun: { time: 12, az: 30, sky: "clear" }, items: [C("scrim", 15, 0.7), C("refl-white", -35, 0.8)] } }),
-  () => ({ key: "shade-refl", label: "ใต้ร่มไม้ + รีเฟล็ก", group: "กลางแจ้ง", why: "หลบแดดเข้าร่ม แสงนุ่มจากฝั่งฟ้าเปิด + รีเฟล็กเงินดึงแสงแดดข้างนอกเข้ามาทำแววตาและมิติ — วิธีง่ายสุดเวลาแดดแรง", look: "แสงนุ่ม มีแววตาจากรีเฟล็ก · สีออกฟ้านิด ๆ", setup: { subject: "half", location: "outdoor", sun: { time: 14, az: 60, sky: "shade" }, items: [C("refl-silver", 40, 0.9)] } }),
-  () => ({ key: "overcast", label: "ฟ้าครึ้ม", group: "กลางแจ้ง", why: "เมฆหนาทั้งฟ้า = ซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่วตัว ไม่มีเงาแข็ง — แต่ภาพแบน จึงวาง V-flat ดำข้างหนึ่งดึงเงากลับมาให้มีมิติ", look: "แสงนุ่มทั่ว · ข้างที่มี V-flat เข้มกว่า", setup: { subject: "face", location: "outdoor", sun: { time: 10, az: 0, sky: "overcast" }, items: [C("vflat", -80, 0.8)] } }),
-  () => ({ key: "texture", label: "โชว์ผิวสัมผัส", group: "สินค้า", why: "ไฟแข็งเฉียงต่ำเลียผิว (grazing light) เงาเม็ดหนัง/ลายผ้าเด่น — ใช้โชว์วัสดุ งานคราฟต์", look: "เห็นลาย/รอยตะเข็บชัด ด้านหนึ่งมืด", setup: { subject: "bag", bag: { shape: "cross", material: "fabric", color: "#2f4a6b" }, backdrop: "black", ambient: 0, items: [L({ mod: "barn", a: 85, d: 1.2, h: 10 }), C("refl-white", -60, 0.7)] } }),
+  () => ({ key: "rembrandt", label: "Rembrandt", group: "คน", why: tr("ไฟหลักเฉียง ~45° และสูงกว่าหัว ~40° เงาจมูกไปบรรจบเงาแก้ม เกิด “สามเหลี่ยมแสง” ใต้ตาด้านมืด — ดูขรึม มีมิติ แบบภาพเขียนของ Rembrandt", "Key light ~45° to the side and ~40° above the head; the nose shadow meets the cheek shadow and leaves a “triangle of light” under the far eye — serious and sculpted, like Rembrandt's paintings"), look: tr("ดูสามเหลี่ยมแสงใต้ตาข้างที่มืด · ตาข้างนั้นต้องยังมีแววตา", "Look for the light triangle under the dark-side eye · that eye must still have a catchlight"), setup: { subject: "face", backdrop: "gray", items: [L({ a: 45, d: 1.2, h: 40 }), C("vflat", -75, 0.8)] } }),
+  () => ({ key: "loop", label: "Loop", group: "คน", why: tr("ไฟหลักเฉียงน้อยกว่า Rembrandt (~30°) เงาจมูกเป็นวงเล็ก ๆ ชี้ลงมุมปาก ไม่แตะเงาแก้ม — สวยเป็นธรรมชาติ ใช้ได้กับเกือบทุกหน้า", "Key light less to the side than Rembrandt (~30°); the nose shadow is a small loop pointing to the mouth corner and doesn't touch the cheek shadow — natural and flattering on almost any face"), look: tr("เงาจมูกเป็นติ่งเล็ก ๆ เฉียงลง ไม่เชื่อมเงาแก้ม", "Small nose shadow angled down, not joined to the cheek shadow"), setup: { subject: "face", backdrop: "gray", items: [L({ mod: "octa", a: 30, d: 1.3, h: 30 }), C("refl-white", -55, 0.9)] } }),
+  () => ({ key: "butterfly", label: "Butterfly (Paramount)", group: "คน", why: tr("Beauty dish ตรงหน้า สูงเหนือหัว เงาใต้จมูกเป็นรูปผีเสื้อ โหนกแก้มเด่น — งานบิวตี้/แฟชั่นคลาสสิก", "Beauty dish straight in front, above the head; a butterfly-shaped shadow under the nose and prominent cheekbones — classic beauty/fashion"), look: tr("เงาผีเสื้อใต้จมูกตรงกลาง · เงาใต้คางชัด", "Butterfly shadow centered under the nose · clear shadow under the chin"), setup: { subject: "face", backdrop: "gray", items: [L({ mod: "dish", a: 0, d: 1, h: 50 })] } }),
+  () => ({ key: "clamshell", label: "Clamshell", group: "คน", why: tr("Butterfly + รีเฟล็ก/ไฟอ่อนใต้คาง ประกบเหมือนเปลือกหอย เปิดเงาใต้ตาและคาง ผิวเนียน แววตาสองจุด — บิวตี้ โฆษณาเครื่องสำอาง", "Butterfly plus a reflector/soft light under the chin like a clamshell; opens shadows under the eyes and chin, smooth skin, two catchlights — beauty and cosmetics ads"), look: tr("เงาใต้คางจางลง · แววตามีทั้งบนและล่าง", "Shadow under the chin fades · catchlights both top and bottom"), setup: { subject: "face", backdrop: "white", items: [L({ mod: "octa", a: 0, d: 1, h: 45 }), C("refl-silver", 0, 0.6)] } }),
+  () => ({ key: "split", label: "Split", group: "คน", why: tr("ไฟข้าง 90° พอดี หน้าแบ่งครึ่งสว่าง-มืด — ดราม่า ลึกลับ ใช้กับภาพบุคลิกแข็ง", "Side light at exactly 90° splits the face into lit and dark halves — dramatic, mysterious, for strong characters"), look: tr("เส้นแบ่งแสงผ่านกลางจมูก", "The light/shadow line runs down the middle of the nose"), setup: { subject: "face", backdrop: "black", ambient: 0, items: [L({ mod: "grid", a: 90, d: 1, h: 10 }), C("vflat", -90, 0.7)] } }),
+  () => ({ key: "broad", label: "Broad light", group: "คน", why: tr("หันหน้าเฉียง แล้วส่องไฟฝั่งแก้มที่หันเข้ากล้อง (ด้านกว้าง) — หน้าดูกว้าง สว่าง เปิดเผย", "Face turned at an angle, light on the cheek facing the camera (broad side) — the face looks wider, brighter, open"), look: tr("แก้มฝั่งใกล้กล้องสว่าง", "The cheek nearest the camera is lit"), setup: { subject: "face", camA: 25, backdrop: "gray", items: [L({ a: 60, d: 1.3, h: 30 })] } }),
+  () => ({ key: "short", label: "Short light", group: "คน", why: tr("หันหน้าเฉียง ส่องไฟฝั่งแก้มที่หันออกจากกล้อง (ด้านแคบ) — หน้าดูเรียว มีมิติ ช่างภาพบุคคลใช้บ่อยที่สุด", "Face turned at an angle, light on the cheek turned away from the camera (short side) — slimmer face with depth; the most used portrait setup"), look: tr("แก้มฝั่งใกล้กล้องอยู่ในเงา", "The cheek nearest the camera is in shadow"), setup: { subject: "face", camA: 25, backdrop: "gray", items: [L({ a: -15, d: 1.3, h: 30 })] } }),
+  () => ({ key: "three-point", label: tr("3 จุด (สัมภาษณ์)", "3-point (interview)"), group: "คน", why: tr("ไฟหลัก (key) + ไฟเสริมเบา ๆ ฝั่งตรงข้าม (fill ~1/3) + ไฟหลังส่องขอบ (rim) แยกคนออกจากฉาก — สูตรพื้นฐานงานสัมภาษณ์/วิดีโอ", "Key light + a weak fill on the opposite side (~1/3) + a back light for a rim that separates the person from the background — the basic interview/video setup"), look: tr("ขอบผม/ไหล่มีเส้นสว่าง แยกจากฉากหลัง", "A bright line on the hair/shoulders separates the subject from the background"), setup: { subject: "half", backdrop: "gray", items: [L({ a: 40, d: 1.5, h: 30 }), L({ type: "panel", mod: "umbrella", a: -45, d: 2, h: 10, power: 45 }), L({ type: "tube", mod: "bare", a: 150, d: 1.4, h: 30, power: 80 })] } }),
+  () => ({ key: "high-key", label: "High-key", group: "อารมณ์ภาพ", why: tr("ไฟนุ่มหน้าใหญ่ + ไฟยิงฉากขาวให้สว่างกว่าตัวแบบ ~1 สต็อป เงาน้อยมาก — สดใส สะอาด โฆษณา/อีคอมเมิร์ซ", "Large soft front light + lights on the white background ~1 stop brighter than the subject, very few shadows — bright, clean ads and e-commerce"), look: tr("ฉากหลังขาวสนิทไม่เป็นเทา · เงาบนตัวแบบจาง", "Pure white background (not gray) · faint shadows on the subject"), setup: { subject: "half", backdrop: "white", bgDist: 1, ambient: 0.3, items: [L({ mod: "octa", a: 15, d: 1.6, h: 25 }), L({ type: "panel", mod: "umbrella", a: -30, d: 1.8, h: 10, power: 70 }), L({ mod: "bare", a: 160, d: 1.3, h: 10, power: 80 }), L({ mod: "bare", a: -160, d: 1.3, h: 10, power: 80 })] } }),
+  () => ({ key: "low-key", label: "Low-key", group: "อารมณ์ภาพ", why: tr("ไฟดวงเดียวลำแคบ (grid) ปิดไฟห้อง ฉากดำ + V-flat ดำด้านเงา — ส่วนใหญ่ของภาพมืด ดึงสายตาไปจุดเดียว หรู ลึกลับ", "One narrow-beam light (grid), room lights off, black background + black V-flat on the shadow side — most of the frame is dark, leading the eye to one spot; luxurious, mysterious"), look: tr("ด้านเงาดำสนิท · ฉากหลังไม่มีแสงหก", "Shadow side pure black · no spill on the background"), setup: { subject: "half", backdrop: "black", bgDist: 2.5, ambient: 0, items: [L({ mod: "grid", a: 70, d: 1, h: 35 }), C("vflat", -70, 0.7)] } }),
+  () => ({ key: "rim", label: tr("Rim / ขอบสว่าง", "Rim light"), group: "อารมณ์ภาพ", why: tr("Strip box สองดวงหลังตัวแบบซ้าย-ขวา เกิดเส้นสว่างตามขอบ ตัดจากฉากมืด — ภาพกีฬา/รถ/สินค้าโชว์ทรง", "Two strip lights behind the subject left and right create bright edges against a dark background — sports, cars, product shapes"), look: tr("เส้นขอบสว่างสองข้าง กลางตัวมืด", "Bright edges on both sides, dark middle"), setup: { subject: "half", backdrop: "black", ambient: 0, items: [L({ type: "tube", mod: "bare", a: 140, d: 1.2, h: 20 }), L({ type: "tube", mod: "bare", a: -140, d: 1.2, h: 20 })] } }),
+  () => ({ key: "window", label: tr("แสงหน้าต่าง", "Window light"), group: "อารมณ์ภาพ", why: tr("หน้าต่างด้านข้างคือซอฟต์บ็อกซ์ใหญ่ฟรี + รีเฟล็กขาวเปิดเงาฝั่งตรงข้าม — ภาพไลฟ์สไตล์ อบอุ่น เป็นธรรมชาติ", "A side window is a big free softbox + a white reflector to open the opposite shadow — warm, natural lifestyle pictures"), look: tr("แสงไล่จากฝั่งหน้าต่างไปเงานุ่ม · แววตาเป็นกรอบหน้าต่าง", "Light falls off from the window side into soft shadow · the catchlight shows a window frame"), setup: { subject: "half", backdrop: "white", ambient: 0.25, items: [L({ type: "window", mod: "window", a: 75, d: 1.2, h: 15, k: 6000 }), C("refl-white", -70, 0.9)] } }),
+  () => ({ key: "teal-orange", label: tr("สองสี (ลุคหนัง)", "Two-color (film look)"), group: "อารมณ์ภาพ", why: tr("ไฟหลักอุ่น 3200K + ไฟขอบเย็น 6500K แล้วตั้งไวต์บาลานซ์ 4300K — ผิวอุ่นตัดกับเงาเย็น แบบภาพยนตร์", "Warm 3200K key + cool 6500K rim with white balance at 4300K — warm skin against cool shadows, the movie look"), look: tr("ฝั่งหน้าอุ่นส้ม · ขอบหลังฟ้า", "Warm orange front · blue edge at the back"), setup: { subject: "half", backdrop: "black", ambient: 0, wb: 4300, items: [L({ a: 40, d: 1.3, h: 25, k: 3200 }), L({ type: "tube", mod: "bare", a: -145, d: 1.3, h: 20, k: 6500, power: 80 })] } }),
+  () => ({ key: "gloss-gradient", label: tr("สินค้าเงา · ไล่แสง", "Glossy product · gradient"), group: "สินค้า", why: tr("ผ้า diffuser ใหญ่สองข้าง สินค้าเงาสะท้อนเป็นแถบไล่ระดับ (gradient) บอกทรงโค้ง · ไม่มีไฟด้านหน้า กลางสินค้าจึงดำสะอาด ไม่มีจุดจ้า + Flag ด้านหลังกันแสงหกโดนฉาก — หลักถ่ายหนังเงา/ขวด/โลหะ", "Two big diffusers at the sides: a glossy product reflects them as gradient bands that show its curves · no front light, so the middle stays clean black with no hot spot + a flag behind stops spill on the background — the method for glossy leather/bottles/metal"), look: tr("แถบสะท้อนยาวนุ่มที่ขอบสองข้าง · กลางสินค้าไม่มีจุดจ้า", "Long soft reflections on both edges · no hot spot in the middle"), setup: { subject: "bag", bag: { shape: "tote", material: "gloss", color: "#1c1c1c" }, backdrop: "gray", items: [L({ type: "panel", mod: "diff", a: -75, d: 1, h: 20, power: 90 }), L({ type: "panel", mod: "diff", a: 75, d: 1, h: 20, power: 70 }), C("flag", 150, 0.9)] } }),
+  () => ({ key: "white-product", label: tr("สินค้าบนฉากขาว", "Product on white"), group: "สินค้า", why: tr("ไฟนุ่มด้านบนเฉียงส่องสินค้า + ไฟสองดวงยิงฉากขาวให้ขาวสนิท (ตัดพื้นหลังง่าย) — ภาพหน้าร้านออนไลน์", "Soft light from above at an angle on the product + two lights on the white background to make it pure white (easy to cut out) — online store pictures"), look: tr("ฉากขาวไม่มีเทา · เงาใต้สินค้านุ่มบาง ๆ", "White background with no gray · thin soft shadow under the product"), setup: { subject: "bag", bag: { shape: "cross", material: "matte", color: "#7a3b16" }, backdrop: "white", bgDist: 1, items: [L({ mod: "octa", a: 25, d: 1.2, h: 45 }), C("refl-white", -60, 0.7), L({ mod: "bare", a: 165, d: 1, h: 10, power: 70 }), L({ mod: "bare", a: -165, d: 1, h: 10, power: 70 })] } }),
+  () => ({ key: "golden-back", label: tr("ย้อนแสงยามเย็น", "Golden-hour backlight"), group: "กลางแจ้ง", why: tr("แดดเย็น (golden hour) อยู่หลังตัวแบบ ขอบผม/ไหล่เรืองแสงสีทอง + รีเฟล็กขาวด้านหน้าเปิดหน้าไม่ให้มืด — ภาพพรีเวดดิ้ง/ไลฟ์สไตล์ยอดนิยม", "Evening sun (golden hour) behind the subject makes hair/shoulders glow gold + a white reflector in front keeps the face from going dark — a favorite for pre-wedding/lifestyle"), look: tr("ขอบผมเป็นเส้นทอง · หน้ายังสว่างพอจากรีเฟล็ก", "Gold line on the hair · face still bright from the reflector"), setup: { subject: "half", location: "outdoor", sun: { time: 17.5, az: 160, sky: "clear" }, items: [C("refl-white", -15, 0.9)] } }),
+  () => ({ key: "noon-scrim", label: tr("แดดเที่ยง + สกริม", "Noon sun + scrim"), group: "กลางแจ้ง", why: tr("แดดเที่ยงอยู่บนหัว เงาใต้ตาเข้ม (ตาโบ๋) → ขึงสกริมเหนือหัวกรองแดดให้นุ่ม แล้วใช้รีเฟล็กเติมหน้า — แก้ปัญหาถ่ายกลางแจ้งตอนเที่ยง", "Noon sun overhead gives dark eye shadows (raccoon eyes) → stretch a scrim overhead to soften the sun, then fill the face with a reflector — the fix for shooting outdoors at noon"), look: tr("เงาใต้ตาจางลงมาก ผิวเนียน · ลองเอาสกริมออกเทียบ", "Eye shadows fade a lot, smooth skin · try removing the scrim to compare"), setup: { subject: "face", location: "outdoor", sun: { time: 12, az: 30, sky: "clear" }, items: [C("scrim", 15, 0.7), C("refl-white", -35, 0.8)] } }),
+  () => ({ key: "shade-refl", label: tr("ใต้ร่มไม้ + รีเฟล็ก", "Open shade + reflector"), group: "กลางแจ้ง", why: tr("หลบแดดเข้าร่ม แสงนุ่มจากฝั่งฟ้าเปิด + รีเฟล็กเงินดึงแสงแดดข้างนอกเข้ามาทำแววตาและมิติ — วิธีง่ายสุดเวลาแดดแรง", "Step into the shade for soft light from the open sky + a silver reflector bounces the sun in for catchlights and depth — the easiest trick when the sun is strong"), look: tr("แสงนุ่ม มีแววตาจากรีเฟล็ก · สีออกฟ้านิด ๆ", "Soft light with a catchlight from the reflector · slightly blue"), setup: { subject: "half", location: "outdoor", sun: { time: 14, az: 60, sky: "shade" }, items: [C("refl-silver", 40, 0.9)] } }),
+  () => ({ key: "overcast", label: tr("ฟ้าครึ้ม", "Overcast"), group: "กลางแจ้ง", why: tr("เมฆหนาทั้งฟ้า = ซอฟต์บ็อกซ์ยักษ์ แสงนุ่มทั่วตัว ไม่มีเงาแข็ง — แต่ภาพแบน จึงวาง V-flat ดำข้างหนึ่งดึงเงากลับมาให้มีมิติ", "Thick cloud over the whole sky = a giant softbox, soft everywhere with no hard shadows — but flat, so a black V-flat on one side brings the shadow back for depth"), look: tr("แสงนุ่มทั่ว · ข้างที่มี V-flat เข้มกว่า", "Soft overall · the V-flat side is darker"), setup: { subject: "face", location: "outdoor", sun: { time: 10, az: 0, sky: "overcast" }, items: [C("vflat", -80, 0.8)] } }),
+  () => ({ key: "texture", label: tr("โชว์ผิวสัมผัส", "Show texture"), group: "สินค้า", why: tr("ไฟแข็งเฉียงต่ำเลียผิว (grazing light) เงาเม็ดหนัง/ลายผ้าเด่น — ใช้โชว์วัสดุ งานคราฟต์", "Hard light at a low grazing angle skims the surface so leather grain / fabric weave stands out — for showing materials and craft"), look: tr("เห็นลาย/รอยตะเข็บชัด ด้านหนึ่งมืด", "Texture and stitching clearly visible, one side dark"), setup: { subject: "bag", bag: { shape: "cross", material: "fabric", color: "#2f4a6b" }, backdrop: "black", ambient: 0, items: [L({ mod: "barn", a: 85, d: 1.2, h: 10 }), C("refl-white", -60, 0.7)] } }),
 ];
 
 /** สร้างชุดไฟจากสูตร (ได้ id ใหม่ทุกครั้ง) */
