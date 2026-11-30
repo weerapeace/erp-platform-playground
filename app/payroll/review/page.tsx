@@ -20,6 +20,7 @@ type Line = {
   late_deduction: number; absence_deduction: number; unpaid_leave_deduction: number; overtime_amount: number; other_deduction: number;
   allowance_amount?: number; bonus_amount?: number; commission_amount?: number; paid_minutes?: number | null;
   daily_wage_amount?: number; hourly_wage_amount?: number; piece_rate_amount?: number; contract_type?: string | null;
+  daily_rate?: number | null; hourly_rate?: number | null;
   status: string; issue_flags?: string[];
 };
 // เงินประจำเพิ่ม/หัก ถูกเครื่องคำนวณรวมไว้ใน allowance_amount / other_deduction แล้ว (lib/payroll-calc-engine)
@@ -37,11 +38,18 @@ const wageKind = (l: Line): string => {
   if (Number(l.piece_rate_amount) > 0) return "ชิ้นงาน";
   return l.contract_type === "contractor" ? "ผู้รับเหมา" : "";
 };
+// ป้ายใต้ค่าจ้าง: "รายวัน · ฿400/วัน"
+const wageBadge = (l: Line): string => {
+  const k = wageKind(l);
+  if (k === "รายวัน" && Number(l.daily_rate) > 0) return `รายวัน · ฿${Number(l.daily_rate).toLocaleString("th-TH")}/วัน`;
+  if (k === "รายชม." && Number(l.hourly_rate) > 0) return `รายชม. · ฿${Number(l.hourly_rate).toLocaleString("th-TH")}/ชม.`;
+  return k;
+};
 const wageLabel = (l: Line) => { const k = wageKind(l); return k && k !== "ผู้รับเหมา" ? `ค่าจ้าง${k}` : "เงินเดือน"; };
 const wageTip = (l: Line) => {
   const k = wageKind(l);
-  if (k === "รายวัน") return `ค่าจ้างรายวัน = ${l.attendance_days} วัน × ค่าแรงต่อวัน = ${baht(l.daily_wage_amount)}`;
-  if (k === "รายชม.") return `ค่าจ้างรายชั่วโมง = ${l.attendance_hours} ชม. × ค่าแรงต่อชม. = ${baht(l.hourly_wage_amount)}`;
+  if (k === "รายวัน") return `ค่าจ้างรายวัน = ${l.attendance_days} วัน × ${Number(l.daily_rate) > 0 ? baht(l.daily_rate) : "ค่าแรง"}/วัน = ${baht(l.daily_wage_amount)}`;
+  if (k === "รายชม.") return `ค่าจ้างรายชั่วโมง = ${l.attendance_hours} ชม. × ${Number(l.hourly_rate) > 0 ? baht(l.hourly_rate) : "ค่าแรง"}/ชม. = ${baht(l.hourly_wage_amount)}`;
   if (k === "ชิ้นงาน") return `ค่าจ้างตามชิ้นงาน ${baht(l.piece_rate_amount)}`;
   if (k === "ผู้รับเหมา") return "ผู้รับเหมา — ไม่มีเงินเดือน/ค่าจ้างรายวัน";
   return "เงินเดือนตามสัญญา (เข้า/ออกกลางงวด = ตัดตามสัดส่วนวัน)";
@@ -375,7 +383,7 @@ export default function PayrollReviewPage() {
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums" title={wageTip(l)}>
                     {wageKind(l) === "ผู้รับเหมา" ? <span className="text-slate-400">—</span> : baht(wageAmt(l))}
-                    {wageKind(l) && <span className="block text-[10px] leading-tight text-slate-400">{wageKind(l)}</span>}
+                    {wageKind(l) && <span className="block text-[10px] leading-tight text-slate-400 whitespace-nowrap">{wageBadge(l)}</span>}
                   </td>
                   <td className="px-3 py-2 text-right text-xs tabular-nums text-slate-600" title="เวลาทำงานที่จ่ายจริง = วันทำงานฐาน − ขาด/ลา/สาย (เท่าหน้าข้อมูลคำนวณ)">
                     {l.paid_minutes != null ? paidDuration(l.paid_minutes) : (l.attendance_days ? `${l.attendance_days} วัน` : "—")}

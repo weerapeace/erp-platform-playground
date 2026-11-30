@@ -13,7 +13,7 @@ import { money } from "@/lib/payroll-calc";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const LINE_COLS = "id, employee_id, payroll_run_id, base_salary, daily_wage_amount, hourly_wage_amount, piece_rate_amount, contract_type, gross_pay, total_deduction, social_security_employee, withholding_tax, net_pay, attendance_days, attendance_hours, recurring_earning_amount, recurring_deduction_amount, late_deduction, absence_deduction, unpaid_leave_deduction, overtime_amount, other_deduction, allowance_amount, bonus_amount, commission_amount, status";
+const LINE_COLS = "id, employee_id, payroll_run_id, base_salary, daily_wage_amount, hourly_wage_amount, piece_rate_amount, contract_type, contract_id, gross_pay, total_deduction, social_security_employee, withholding_tax, net_pay, attendance_days, attendance_hours, recurring_earning_amount, recurring_deduction_amount, late_deduction, absence_deduction, unpaid_leave_deduction, overtime_amount, other_deduction, allowance_amount, bonus_amount, commission_amount, status";
 
 export async function GET(req: NextRequest) {
   const denied = await guardPayroll(req); if (denied) return denied;
@@ -49,6 +49,14 @@ export async function GET(req: NextRequest) {
         codeBy[r.id] = r.employee_code;
         nameBy[r.id] = `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() + (r.nickname ? ` (${r.nickname})` : "");
       });
+    }
+
+    // ค่าแรงต่อวัน/ต่อชม. จากสัญญาของบรรทัดนั้น — โชว์ใต้ค่าจ้างคนรายวัน (เจ้าของขอ 2026-11-30)
+    const rateBy: Record<string, { daily: number; hourly: number }> = {};
+    const contractIds = [...new Set(lines.map((l) => l.contract_id).filter(Boolean).map(String))];
+    if (contractIds.length) {
+      const { data: cons } = await a.from("employee_contracts").select("id, daily_wage, hourly_wage").in("id", contractIds);
+      (cons ?? []).forEach((c) => { const r = c as { id: string; daily_wage: unknown; hourly_wage: unknown }; rateBy[r.id] = { daily: money(r.daily_wage), hourly: money(r.hourly_wage) }; });
     }
 
     // วันจ่ายจริงแบบ "วัน/ชม./นาที" (paid_minutes) — คิดเหมือนหน้าข้อมูลคำนวณ: ฐานวันทำงาน − (ขาด+ลา+สาย)
@@ -97,6 +105,8 @@ export async function GET(req: NextRequest) {
         hourly_wage_amount: money(l.hourly_wage_amount),
         piece_rate_amount: money(l.piece_rate_amount),
         contract_type: l.contract_type ?? null,
+        daily_rate: rateBy[String(l.contract_id)]?.daily ?? null,
+        hourly_rate: rateBy[String(l.contract_id)]?.hourly ?? null,
         gross_pay: money(l.gross_pay),
         total_deduction: money(l.total_deduction),
         social_security_employee: money(l.social_security_employee),
