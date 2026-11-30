@@ -20,6 +20,7 @@ import { whoAmI } from "@/lib/order-ops-server";
 import { isRefForCategory } from "@/lib/file-ref";
 import { lookupByOrderId } from "@/lib/order-returns-server";
 import { buildProblemReport, canMoveProblem, cleanProblemItems, cleanThaiPhone, isProblemStatus, isProblemType } from "@/lib/order-problems";
+import { claimProblemInbox, finishProblemInbox, releaseProblemInbox, reopenInboxOfCase } from "@/lib/order-problem-line";
 import { PROBLEM_COLS, chatContext, findOrderByCodes, listProblems, loadProblemReportCases, problemById, toProblemRow } from "@/lib/order-problems-server";
 
 export const dynamic = "force-dynamic";
@@ -115,7 +116,8 @@ export async function POST(request: Request) {
     const items = cleanProblemItems(body.items);
     const oldEv = (before?.evidence ?? {}) as { photos?: string[]; chat_images?: string[] };
     const photos = (Array.isArray(body.photos) ? body.photos : oldEv.photos ?? []).map(String).filter((r) => isRefForCategory(r, "return_evidence")).slice(0, 30);
-    const chatImages = (Array.isArray(body.chat_images) ? body.chat_images : oldEv.chat_images ?? []).map(String).filter((k) => /^chat\/[\w./-]+$/.test(k)).slice(0, 20);
+    // รูปจากแชท (chat/…) หรือจากกลุ่มไลน์แจ้งปัญหา (problem-inbox/…) = คีย์ R2 เดิม ไม่อัปซ้ำ
+    const chatImages = (Array.isArray(body.chat_images) ? body.chat_images : oldEv.chat_images ?? []).map(String).filter((k) => /^(chat|problem-inbox)\/[\w./-]+$/.test(k)).slice(0, 30);
     const phoneRaw = str(body.customer_phone, 40);
     const patch: Row = {
       problem_type: type, problem_items: items, status,
@@ -145,12 +147,22 @@ export async function POST(request: Request) {
       base = { order_no: no, platform: str(body.platform, 60), customer_name: str(body.customer_name, 200) };
     }
     const convId = uuid(body.chat_conversation_id);
-    const source = ["paste", "chat", "manual"].includes(String(body.source)) ? String(body.source) : convId ? "chat" : "manual";
+    // เปิดเรื่องจากร่างในกล่อง "จากไลน์" → จองร่างก่อน (กันสองคนกดพร้อมกัน) · สร้างไม่สำเร็จ = คืนร่าง
+    const inboxId = uuid(body.line_inbox_id);
+    if (inboxId) {
+      const claim = await claimProblemInbox(admin, inboxId, me);
+      if (!claim.ok) return bad(claim.error, 409);
+    }
+    const source = inboxId ? "line" : ["paste", "chat", "manual"].includes(String(body.source)) ? String(body.source) : convId ? "chat" : "manual";
     const ins = { kind: "problem", ...base, ...patch, chat_conversation_id: convId, source, created_by: me.id, created_by_name: me.name };
     const { data, error } = await admin.from(ENTITY).insert(ins).select(PROBLEM_COLS).single();
-    if (error) { console.error("[problems create]", error); return bad("บันทึกไม่สำเร็จ ลองใหม่", 500); }
+    if (error) {
+      if (inboxId) await releaseProblemInbox(admin, inboxId);
+      console.error("[problems create]", error); return bad("บันทึกไม่สำเร็จ ลองใหม่", 500);
+    }
     const row = data as unknown as Row;
-    await audit("order_problems.create", String(row.id), { order_no: base.order_no, problem_type: type, source, ...auditChangeMeta(null, patch) });
+    if (inboxId) await finishProblemInbox(admin, inboxId, String(row.id), me, "create");
+    await audit("order_problems.create", String(row.id), { order_no: base.order_no, problem_type: type, source, ...(inboxId ? { line_inbox_id: inboxId } : {}), ...auditChangeMeta(null, patch) });
     return NextResponse.json({ ok: true, row: toProblemRow(row), created: true, before: null });
   }
 
@@ -178,6 +190,7 @@ export async function POST(request: Request) {
       const { error } = await admin.from(ENTITY).update({ deleted_at: now }).eq("id", id!);
       if (error) return bad("ย้อนกลับไม่สำเร็จ", 500);
       await audit("order_problems.undo", id!, { order_no: cur.order_no, undo: "created", changes: [{ field: "deleted_at", old: null, new: now, label: "ย้อนการสร้างเรื่อง (ลงถังขยะ)" }] });
+      await reopenInboxOfCase(admin, id!, me);   // เปิดจากร่างไลน์ → ร่างกลับเข้ากล่อง
       return NextResponse.json({ ok: true });
     }
     const prev = body.before && typeof body.before === "object" ? body.before as Row : null;

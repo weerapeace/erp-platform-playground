@@ -32,6 +32,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { handleOrderImageEvents, pickOrderImageEvents, type LineEvent } from "@/lib/order-capture";
 import { handleDesignEvents, pickDesignEvents } from "@/lib/design-line-inbox";
 import { DESIGN_IDEA_SLOT, handleIdeaEvents, pickIdeaEvents } from "@/lib/design-idea-line";
+import { PROBLEM_INTAKE_SLOT, handleProblemEvents, pickProblemEvents } from "@/lib/order-problem-line";
 import { MAIN_BOT, isLineBotKey, lineBot, lineBotKeyFor, lineConfigForBot, type LineBotView, type LineConfig } from "@/lib/line-send";
 import { pickLineChatEvents } from "@/lib/chat/line";
 import { ingestLineChatEvents } from "@/lib/chat/line-server";
@@ -119,6 +120,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const ideaEvents = lineBotKeyFor(cur, DESIGN_IDEA_SLOT) === bot.key ? pickIdeaEvents(botCfg, events) : [];
     if (ideaEvents.length > 0) {
       after(() => handleIdeaEvents(admin, botCfg, ideaEvents).catch((e) => console.error("[line-webhook] idea inbox", e)));
+    }
+
+    // งานที่ 7 "เรื่องปัญหาจากไลน์": กลุ่ม slot problem_intake → กล่อง "จากไลน์" แท็บปัญหา หน้ารับคืน (lib/order-problem-line)
+    const problemEvents = lineBotKeyFor(cur, PROBLEM_INTAKE_SLOT) === bot.key ? pickProblemEvents(botCfg, events) : [];
+    if (problemEvents.length > 0) {
+      after(() => handleProblemEvents(admin, botCfg, problemEvents).catch((e) => console.error("[line-webhook] problem inbox", e)));
     }
 
     // งานที่ 6 "ไลน์บริษัท": บอทที่ตั้งเป็นไลน์บริษัท → แยกคน (พนักงาน/ลูกค้า/ไม่รู้จัก) ตอบปุ่มเมนู สลับเมนูล่างจอ

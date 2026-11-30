@@ -84,3 +84,25 @@ describe("buildProblemReport — ส่งผิดบ่อย + ใครแ�
     expect(r.byPacker.map((p) => [p.packer, p.count])).toEqual([["น้อง A", 2], ["ไม่มีข้อมูลแพ็ก", 1]]);
   });
 });
+
+describe("เรื่องจากไลน์", () => {
+  it("คำนำ เรื่องใหม่ = ร่างใหม่", async () => {
+    const { splitNewProblemKeyword } = await import("../order-problems");
+    expect(splitNewProblemKeyword("เรื่องใหม่: ออเดอร์ 2611214HB0T2MC")).toEqual({ forceNew: true, text: "ออเดอร์ 2611214HB0T2MC" });
+    expect(splitNewProblemKeyword("ออเดอร์ X")).toEqual({ forceNew: false, text: "ออเดอร์ X" });
+  });
+  it("คุยเล่น = ไม่มีรูป ไม่มีเลข ไม่มีคำบอกปัญหา", async () => {
+    const { isProblemChitChat } = await import("../order-problems");
+    expect(isProblemChitChat("ขอบคุณค่ะ", 0)).toBe(true);
+    expect(isProblemChitChat("ขอบคุณค่ะ", 1)).toBe(false);
+    expect(isProblemChitChat("หัวเข็มขัดหลุด", 0)).toBe(false);
+    expect(isProblemChitChat("2611214HB0T2MC", 0)).toBe(false);
+  });
+  it("ข้อความตอบกลับบอกเลขออเดอร์ + ประเภท", async () => {
+    const { buildProblemLineReply } = await import("../order-problems");
+    const m = buildProblemLineReply({ first: true, added: 2, images: 2, order_no: "2611214HB0T2MC", platform: "Shopee", type: "wrong_item", codes: 1, windowMin: 5, link: "https://x/y" });
+    expect(m).toContain("2611214HB0T2MC (Shopee)");
+    expect(m).toContain("ส่งผิดสี/รุ่น/ไซส์");
+    expect(m).toContain("เรื่องใหม่");
+  });
+});

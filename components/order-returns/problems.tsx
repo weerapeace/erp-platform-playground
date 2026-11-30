@@ -35,6 +35,9 @@ import {
 } from "@/lib/order-problems";
 import type { ReturnLine } from "@/lib/order-returns";
 import type { ProblemRow } from "@/lib/order-problems-server";
+import type { ProblemInboxItem } from "@/lib/order-problem-line";
+import { usePermission } from "@/components/auth";
+import { ProblemLineInbox, useProblemInboxCount } from "./problem-line-inbox";
 
 const API = "/api/order-ops/problems";
 const jpost = (body: Record<string, unknown>) => apiFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -45,7 +48,8 @@ const STATUS_TONE: Record<ProblemStatus, string> = {
 };
 const tone = (s: string) => STATUS_TONE[s as ProblemStatus] ?? "bg-slate-100 text-slate-600";
 
-export type EditorInit = { row?: ProblemRow | null; chat?: string | null; order?: string | null };
+/** inbox = ร่างจากกลุ่มไลน์แจ้งปัญหา (กล่อง "จากไลน์") · openInbox = เปิดลิ้นชักให้เอง (ลิงก์จากบอท ?inbox=1) */
+export type EditorInit = { row?: ProblemRow | null; chat?: string | null; order?: string | null; inbox?: ProblemInboxItem | null; openInbox?: boolean };
 
 /* ═════════════════════════ รายการเรื่องปัญหา ═════════════════════════ */
 
@@ -63,6 +67,11 @@ export function ProblemsTab({ canEdit, canDelete, initial, onCount }: {
   const [editor, setEditor] = useState<EditorInit | null>(null);
   const [msgRow, setMsgRow] = useState<ProblemRow | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // กล่อง "เรื่องจากไลน์" (แบบ A ลิ้นชัก เหมือนงาน design)
+  const isAdmin = usePermission("admin.users");
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxKey, setInboxKey] = useState(0);
+  const inbox = useProblemInboxCount(inboxKey);
 
   const load = useCallback(async () => {
     setError(null);
@@ -76,7 +85,12 @@ export function ProblemsTab({ canEdit, canDelete, initial, onCount }: {
   }, [onCount]);
   useEffect(() => { void load(); }, [load]);
   const opened = useRef(false);
-  useEffect(() => { if (initial && !opened.current && canEdit) { opened.current = true; setEditor(initial); } }, [initial, canEdit]);
+  useEffect(() => {
+    if (!initial || opened.current) return;
+    opened.current = true;
+    if (initial.openInbox) setInboxOpen(true);
+    else if (canEdit) setEditor(initial);
+  }, [initial, canEdit]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: rows?.length ?? 0, active: 0 };
@@ -203,13 +217,22 @@ export function ProblemsTab({ canEdit, canDelete, initial, onCount }: {
                 {actions(r)}
               </div>
             )}
-            actions={canEdit ? (
-              <button type="button" onClick={() => setEditor({})} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"><Icon name="plus" /> เปิดเรื่องปัญหา</button>
-            ) : undefined}
+            actions={(
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => setInboxOpen(true)} title={inbox.ready ? "เรื่องที่ส่งต่อเข้ากลุ่มไลน์แจ้งปัญหาออเดอร์ รอเปิดเรื่อง" : "ยังไม่ได้ตั้งกลุ่มไลน์แจ้งปัญหา — แอดมินตั้งได้ในลิ้นชักนี้"}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${inbox.pending ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                  <Icon name="brand-line" /> จากไลน์{inbox.pending > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[11px] text-white">{inbox.pending}</span>}
+                  {!inbox.ready && <span className="text-[10px] text-slate-400">(ยังไม่ตั้งกลุ่ม)</span>}
+                </button>
+                {canEdit && <button type="button" onClick={() => setEditor({})} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"><Icon name="plus" /> เปิดเรื่องปัญหา</button>}
+              </div>
+            )}
           />
         </>
       )}
-      <ProblemEditor open={!!editor} init={editor} onClose={() => setEditor(null)} onSaved={() => void load()} />
+      <ProblemLineInbox open={inboxOpen} onClose={() => setInboxOpen(false)} canEdit={canEdit} isAdmin={isAdmin} problems={rows ?? []}
+        onConvert={(it) => setEditor({ inbox: it })} onChanged={() => { setInboxKey((k) => k + 1); void load(); }} />
+      <ProblemEditor open={!!editor} init={editor} onClose={() => setEditor(null)} onSaved={() => { void load(); setInboxKey((k) => k + 1); }} />
       <CustomerMessageModal row={msgRow} onClose={() => setMsgRow(null)} />
     </div>
   );
@@ -255,6 +278,8 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
   const [manualNo, setManualNo] = useState("");
   const [chat, setChat] = useState<ChatCtx | null>(null);
   const [chatPick, setChatPick] = useState<string[]>([]);
+  const [pool, setPool] = useState<string[]>([]);   // รูปจากแชท/ไลน์ที่ให้ติ๊กเลือกแนบ
+  const lastFind = useRef("");   // เลขชุดล่าสุดที่ค้นออเดอร์ไปแล้ว (กันค้นซ้ำ)
   const [type, setType] = useState<ProblemType | null>(null);
   const [items, setItems] = useState<Record<string, ProblemItem>>({});
   const [extra, setExtra] = useState<ProblemItem[]>([]);
@@ -288,7 +313,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
   useEffect(() => {
     if (!open || !init) return;
     const r = init.row ?? null;
-    setText(""); setFound(null); setFindMsg(null); setManualNo(r && !r.platform_order_id ? r.order_no : ""); setChat(null); setChatPick(r?.evidence?.chat_images ?? []);
+    setText(""); setFound(null); setFindMsg(null); setManualNo(r && !r.platform_order_id ? r.order_no : ""); setChat(null); setChatPick(r?.evidence?.chat_images ?? []); setPool(r?.evidence?.chat_images ?? []);
     setType((r?.problem_type as ProblemType) ?? null); setDetail(r?.detail ?? ""); setPhoneNo(r?.customer_phone ?? ""); setRetTrack(r?.return_tracking_no ?? ""); setReTrack(r?.reship_tracking_no ?? "");
     setStatus((r?.status as ProblemStatus) ?? "open"); setNote(r?.note ?? ""); setPhotos(r?.evidence?.photos ?? []); setDirty(false); setUploading(0);
     const its = r?.problem_items ?? [];
@@ -299,7 +324,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
       void (async () => {
         const c = await apiFetch(`${API}?chat=${init.chat}`).then((x) => x.json().then((j) => (x.ok ? j as ChatCtx : null))).catch(() => null);
         if (!c) { setFindMsg("เปิดข้อความจากแชทไม่ได้ (ต้องมีสิทธิ์ดูแชท) — คัดลอกข้อความมาวางเองได้"); return; }
-        setChat(c); setText(c.text); setChatPick(c.images);
+        setChat(c); setText(c.text); setChatPick(c.images); setPool(c.images);
         const g = parsePastedProblem(c.text);
         if (g.type) setType(g.type);
         if (g.phones[0]) setPhoneNo(g.phones[0]);
@@ -307,6 +332,15 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
         if (oid) void loadOrder(`order_id=${oid}`);
         else if (g.codes.length) void loadOrder(`find=${encodeURIComponent(g.codes.join(","))}`);
       })();
+    } else if (init.inbox) {
+      // ร่างจากกลุ่มไลน์แจ้งปัญหา → ข้อความ + รูป + ออเดอร์ที่ระบบจับคู่ได้ กรอกให้แล้ว
+      const it = init.inbox;
+      setText(it.text ?? ""); setChatPick(it.image_keys); setPool(it.image_keys);
+      if (it.parsed?.type) setType(it.parsed.type as ProblemType);
+      if (it.parsed?.phones?.[0]) setPhoneNo(it.parsed.phones[0]);
+      lastFind.current = parsePastedProblem(it.text ?? "").codes.join(",");
+      if (it.order_id) void loadOrder(`order_id=${it.order_id}`);
+      else if (lastFind.current) void loadOrder(`find=${encodeURIComponent(lastFind.current)}`);
     } else if (init.order) void loadOrder(`order_id=${init.order}`);
   }, [open, init, loadOrder]);
 
@@ -318,7 +352,6 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
     if (!phoneNo && g.phones[0]) setPhoneNo(g.phones[0]);
     if (!retTrack && g.trackings.length && found?.order && !g.trackings.includes(String(found.order.tracking_no ?? ""))) setRetTrack(g.trackings[0]);
   };
-  const lastFind = useRef("");
   useEffect(() => {
     if (!open || found?.order || row || !parsed.codes.length) return;
     const key = parsed.codes.join(",");
@@ -370,7 +403,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
         action: "save", id: row?.id ?? null, order_id: found?.order?.id ?? null, order_no: manualNo.trim() || null,
         problem_type: type, items: pickedItems, detail, customer_phone: phoneNo, return_tracking_no: retTrack, reship_tracking_no: reTrack,
         status, note, photos, chat_images: chatPick, chat_conversation_id: chat?.conversation.id ?? row?.chat_conversation_id ?? null,
-        source: chat ? "chat" : text.trim() ? "paste" : "manual",
+        source: chat ? "chat" : text.trim() ? "paste" : "manual", line_inbox_id: !row && init?.inbox ? init.inbox.id : null,
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { toast.error(j.error || "บันทึกไม่สำเร็จ"); return; }
@@ -403,7 +436,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
         <div {...drop.zone("paste")} className={`relative rounded-xl border bg-white p-3 ${drop.over === "paste" ? "border-sky-400 ring-2 ring-sky-200" : "border-slate-200"}`}>
           <FileDropHint show={drop.over === "paste"} label="วางรูปที่นี่" />
           <div className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-slate-800">
-            <Icon name={chat ? "messages" : "brand-line"} /> {chat ? `จากแชท ${chat.conversation.channel === "line" ? "LINE" : chat.conversation.channel} · ${chat.conversation.customer_name ?? "ลูกค้า"}` : "วางจาก LINE"}
+            <Icon name={chat ? "messages" : "brand-line"} /> {init?.inbox && !chat ? `จากกลุ่มไลน์ · ${init.inbox.sender_name ?? "ไลน์"}` : chat ? `จากแชท ${chat.conversation.channel === "line" ? "LINE" : chat.conversation.channel} · ${chat.conversation.customer_name ?? "ลูกค้า"}` : "วางจาก LINE"}
           </div>
           <textarea value={text} onChange={(e) => onText(e.target.value)} rows={5} placeholder="คัดลอกข้อความลูกค้าจาก LINE แล้ววางที่นี่ — ระบบหาเลขออเดอร์ · เบอร์ · เลขพัสดุ ให้เอง"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -411,7 +444,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
             <Icon name="photo" /> วางรูป (Ctrl+V) / ลากรูปมาวาง{uploading ? ` · กำลังอัป ${uploading}` : ""}
             <CameraButton onFiles={(fs) => void upload(fs)} label="ถ่ายรูป" multiple className="ml-auto inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-0.5 text-xs text-slate-700" />
           </div>
-          {(photos.length > 0 || chatPick.length > 0 || (chat?.images.length ?? 0) > 0) && (
+          {(photos.length > 0 || chatPick.length > 0 || pool.length > 0) && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {photos.map((p) => (
                 <div key={p} className="relative">
@@ -419,7 +452,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
                   <button type="button" onClick={() => { setPhotos((xs) => xs.filter((x) => x !== p)); touch(); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-slate-500 shadow" aria-label="เอารูปออก">×</button>
                 </div>
               ))}
-              {[...new Set([...(chat?.images ?? []), ...chatPick])].map((k) => {
+              {[...new Set([...pool, ...chatPick])].map((k) => {
                 const on = chatPick.includes(k);
                 return (
                   <button key={k} type="button" onClick={() => { setChatPick((xs) => (on ? xs.filter((x) => x !== k) : [...xs, k])); touch(); }}

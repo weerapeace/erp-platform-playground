@@ -15,7 +15,7 @@
 export type LineSlotKey =
   | "production" | "qc"
   | "purchase_request" | "purchase_order" | "goods_receipt" | "purchase_capture"
-  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats";
+  | "creative" | "design_intake" | "design_idea" | "bills" | "transfers" | "webshop" | "cats" | "problem_intake";
 
 export type LineSlotDef = { key: LineSlotKey; label: string; icon: string };
 
@@ -44,6 +44,7 @@ export const LINE_SLOTS: Record<LineSlotKey, LineSlotDef> = {
   transfers:        { key: "transfers",        label: "กลุ่มโอนเงิน/เรต",         icon: "💱" },
   webshop:          { key: "webshop",          label: "กลุ่มเว็บร้าน (ออเดอร์ออนไลน์)", icon: "🛍" },
   cats:             { key: "cats",             label: "กลุ่มแมว (ทะเบียนแมว)",        icon: "🐾" },
+  problem_intake:   { key: "problem_intake",   label: "กลุ่มแจ้งปัญหาออเดอร์ (เข้ากล่อง \"จากไลน์\" แท็บปัญหา หน้ารับคืน)", icon: "⚠️" },
 };
 
 /** ระบบ → กลุ่ม + เหตุการณ์ (เรียงตามที่ผู้บริหารเข้าใจง่าย) */
@@ -98,6 +99,11 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
       { key: "webshop_slip",   label: "ลูกค้าแนบสลิป รอตรวจเงิน",  slot: "webshop", icon: "💳" },
       { key: "webshop_return", label: "ลูกค้าขอคืน/เปลี่ยนสินค้า", slot: "webshop", icon: "↩️" },
     ],
+  },
+  {
+    // ⚠️ งานหลังขาย: กลุ่ม "แจ้งปัญหาออเดอร์" = กลุ่มรับเข้า (ส่งต่อแชทลูกค้า รูป+ข้อความ → กล่อง "จากไลน์" แท็บปัญหา · lib/order-problem-line) ไม่มีแจ้งเตือน
+    key: "after_sales", label: "งานหลังขาย (ปัญหาออเดอร์)", icon: "⚠️", slots: ["problem_intake"],
+    events: [],
   },
   {
     // 🐾 แอปทะเบียนแมว (งานอื่นๆ) — ไม่ตั้งกลุ่ม = ไม่ส่ง (ไม่ตกไปกลุ่มหลักของบริษัท) · ตัวส่ง app/api/cron/cat-reminders

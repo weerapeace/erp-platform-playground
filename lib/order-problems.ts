@@ -249,3 +249,38 @@ export function buildProblemReport(cases: ProblemReportCase[]): ProblemReport {
     byPacker: [...packer.values()].sort((a, b) => b.count - a.count),
   };
 }
+
+/* ───────────── เรื่องจากไลน์ (กลุ่ม "แจ้งปัญหาออเดอร์" · slot problem_intake · เจ้าของเลือก 2026-11-30 แบบ A + ข้อเสนอ 1-5) ───────────── */
+
+/** ขึ้นต้น "เรื่องใหม่" (หรือ "#เรื่องใหม่" / "new case") = เปิดร่างใหม่ทันที ไม่รวมกับของเดิมใน 5 นาที */
+export function splitNewProblemKeyword(text: string | null | undefined): { forceNew: boolean; text: string } {
+  const raw = String(text ?? "");
+  const m = /^\s*[#＃]?\s*(?:เรื่องใหม่|new\s+case\b)\s*[:：\-–—.,]?\s*/i.exec(raw);
+  return m ? { forceNew: true, text: raw.slice(m[0].length).trim() } : { forceNew: false, text: raw.trim() };
+}
+
+/**
+ * ข้อเสนอ 5: ข้อความคุยเล่น = ไม่มีรูป · ไม่มีเลขออเดอร์/พัสดุ/เบอร์ · ไม่มีคำบอกปัญหา → ระบบย้ายไป "ไม่ใช่เรื่อง" เอง (กู้คืนได้)
+ * ไม่ใช้ AI (ไม่เสียค่า) — ถ้ามีรูป/ข้อความตามมาใน 5 นาที ร่างกลับเข้ากล่องเอง
+ */
+export function isProblemChitChat(text: string | null | undefined, imageCount: number): boolean {
+  if (imageCount > 0) return false;
+  const t = String(text ?? "").trim();
+  if (!t) return true;
+  const p = parsePastedProblem(t);
+  return !p.codes.length && !p.phones.length && !p.type;
+}
+
+/** ข้อความที่บอทตอบในกลุ่ม (ข้อเสนอ 1 · reply = ไม่เสียโควตา) */
+export function buildProblemLineReply(s: {
+  first: boolean; added: number; images: number; order_no: string | null; platform: string | null;
+  type: string | null; codes: number; windowMin: number; link: string;
+}): string {
+  const lines = [s.first ? "📥 รับเรื่องแล้ว (รอเปิดเรื่องในระบบ)" : `📥 อัปเดตเรื่องแล้ว${s.added > 0 ? ` · รูปเพิ่ม +${s.added}` : ""}`];
+  lines.push(s.order_no ? `ออเดอร์ ${s.order_no}${s.platform ? ` (${s.platform})` : ""}` : s.codes ? "เจอเลขแต่ยังไม่พบออเดอร์ในระบบ — เช็กเลขอีกครั้ง" : "ยังไม่เจอเลขออเดอร์ — พิมพ์เลขออเดอร์ตามมาได้");
+  if (s.type) lines.push(`น่าจะ: ${problemTypeLabel(s.type)}`);
+  lines.push(`รูป ${s.images} · ส่งรูป/ข้อความเพิ่มได้ภายใน ${s.windowMin} นาที`);
+  if (s.first) lines.push(`เรื่องอื่นต่อเลย พิมพ์ "เรื่องใหม่" นำหน้า`);
+  lines.push(`ดูในระบบ 👉 ${s.link}`);
+  return lines.join("\n");
+}

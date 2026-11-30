@@ -78,7 +78,7 @@ function Body() {
   const [reportKind, setReportKind] = useState<"returns" | "problems">("returns");
   const [problemInit] = useState<EditorInit | null>(() => {
     const chat = sp.get("chat"); const order = sp.get("order");
-    return chat || order ? { chat, order } : null;
+    return chat || order ? { chat, order } : sp.get("inbox") ? { openInbox: true } : null;   // ?inbox=1 = ลิงก์จากบอทไลน์ → เปิดกล่อง "จากไลน์"
   });
   useEffect(() => {
     apiFetch("/api/order-ops/problems?count=1").then((r) => r.json()).then((j: { open?: number }) => setProblemOpen(j.open ?? 0)).catch(() => {});

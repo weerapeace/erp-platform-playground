@@ -10,7 +10,7 @@
 // ============================================================
 
 /** กลุ่ม LINE ที่เป็นกลุ่ม "รับเข้า" (ส่งของเข้าระบบ) ไม่ใช่ที่ส่งเอกสารออก */
-export const LINE_INTAKE_SLOTS = ["purchase_capture", "design_intake", "design_idea"];
+export const LINE_INTAKE_SLOTS = ["purchase_capture", "design_intake", "design_idea", "problem_intake"];
 
 export const PRINT_SEND_MAX_BYTES = 4_000_000;   // Vercel รับ body ~4.5MB
 
