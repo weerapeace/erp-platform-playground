@@ -403,6 +403,7 @@ export function PlanEditor({ id }: { id: string }) {
                       <g key={p.item.id} onPointerDown={onPieceDown(p.item.id)} style={{ cursor: editable ? "move" : "pointer" }}>
                         <path d={polyD(p.cut) + p.holes.map((h) => polyD(h)).join("")} fillRule="evenodd" fill={`${c}${on ? "55" : "30"}`} stroke="#fff" strokeWidth={sw * (on ? 5 : 3.5)} />
                         <path d={polyD(p.cut)} fill="none" stroke={isBad ? "#ef4444" : c} strokeWidth={sw * (on ? 3 : 2)} />
+                        {p.inner.map((L, i) => <polyline key={i} points={L.map((q) => q.join(",")).join(" ")} fill="none" stroke="#fff" strokeWidth={sw * 1.4} strokeDasharray={`${sw * 6} ${sw * 2} ${sw * 1.5} ${sw * 2}`} pointerEvents="none" />)}
                         {showAllow && p.piece.allow > 0 && <path d={polyD(p.sew)} fill="none" stroke="#fff" strokeWidth={sw * 1.2} strokeDasharray={`${sw * 4} ${sw * 3}`} pointerEvents="none" />}
                         <text x={b.x + b.w / 2} y={b.y + b.h / 2} fontSize={fs} textAnchor="middle" dominantBaseline="middle" fill="#fff" stroke={c} strokeWidth={fs / 8} paintOrder="stroke" pointerEvents="none" fontWeight={700}>{L}</text>
                         <text x={b.x + b.w / 2} y={b.y + b.h / 2 + fs * 0.95} fontSize={fs * 0.42} textAnchor="middle" dominantBaseline="middle" fill="#fff" stroke="#0f172a" strokeWidth={fs / 25} paintOrder="stroke" pointerEvents="none">{p.piece.name}</text>

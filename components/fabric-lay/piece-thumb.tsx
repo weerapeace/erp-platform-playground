@@ -19,6 +19,7 @@ export function PieceThumb({ piece, size = 56, color = "#4f46e5" }: { piece: Lay
       <path d={polyD(L.cut)} fill={ref ? "none" : `${color}14`} stroke="#94a3b8" strokeWidth={sw} strokeDasharray={piece.allow ? `${sw * 3} ${sw * 2}` : undefined} />
       <path d={polyD(L.sew)} fill="none" stroke={color} strokeWidth={sw * 1.4} />
       {L.holes.map((h, i) => <path key={i} d={polyD(h)} fill="#fff" stroke={color} strokeWidth={sw} />)}
+      {L.inner.map((ln, i) => <polyline key={`i${i}`} points={ln.map((q) => q.join(",")).join(" ")} fill="none" stroke="#dc2626" strokeWidth={sw} />)}
     </svg>
   );
 }

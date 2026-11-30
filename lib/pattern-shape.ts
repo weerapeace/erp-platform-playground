@@ -443,7 +443,8 @@ function roundRectNodes(x: number, y: number, w: number, h: number, rx: number, 
 }
 
 /** path d → รูปปิดหลายเส้น (หน่วยเดิมของไฟล์) */
-export function parsePathData(d: string): PNode[][] {
+/** minNodes = จำนวนจุดขั้นต่ำของเส้นย่อย (ค่าเดิม 3 = รูปปิด · 2 = เก็บเส้นตรงด้วย ใช้หาเส้นพับ) */
+export function parsePathData(d: string, minNodes = 3): PNode[][] {
   const tk = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi) ?? [];
   const subs: PNode[][] = [];
   let cur: PNode[] | null = null;
@@ -485,7 +486,7 @@ export function parsePathData(d: string): PNode[][] {
       lastC = lastQ = null;
     } else i++;
   }
-  return subs.map((s) => { closeSub(s); return s; }).filter((s) => s.length >= 3);
+  return subs.map((s) => { closeSub(s); return s; }).filter((s) => s.length >= minNodes);
 
   // จุดสุดท้ายทับจุดแรก (Illustrator ชอบปิดรูปแบบนี้) → รวมเป็นจุดเดียว เก็บหูจับเข้าไว้
   function closeSub(s: PNode[]) {
@@ -537,7 +538,8 @@ function txNodes(nodes: PNode[], m: M6): PNode[] {
   });
 }
 
-export type SvgImport = { pieces: { shape: Shape; holes: Shape[] }[]; cmPerUnit: number; unitNote: string };
+/** lines = เส้นเปิด (เส้นพับ / เส้นกลาง / เส้นใน ที่ไม่ได้ปิดเป็นรูป) หน่วย ซม. เลื่อนพร้อมชิ้น — ผู้เรียกที่ไม่ใช้ข้ามได้ */
+export type SvgImport = { pieces: { shape: Shape; holes: Shape[] }[]; cmPerUnit: number; unitNote: string; lines?: Pt[][] };
 
 /**
  * ข้อความ SVG (ก๊อปจาก Illustrator / ไฟล์ .svg) → รูปทรงหน่วย ซม. (เลื่อนให้กลุ่มเริ่มที่ 0,0) · ไม่ใช่ SVG / ไม่มีรูปปิด = null
@@ -551,6 +553,7 @@ export function parseSvgShapes(text: string): SvgImport | null {
   let skip = 0, cmPerUnit = ILLUSTRATOR_CM_PER_UNIT, unitNote = "72 จุดต่อนิ้ว (แบบ Illustrator)", root = false;
   const raw: Shape[] = [];
   const rawHoles = new Map<number, Shape[]>();   // ดัชนีชิ้นใน raw → รูเจาะ (จาก path หลายเส้นที่อยู่ในกันและกัน)
+  const rawLines: Pt[][] = [];                   // เส้นเปิด (<line> · path ที่ไม่มีพื้นที่ เช่น เส้นพับ)
   const curM = () => (stack.length ? stack[stack.length - 1].m : I6);
   let g: RegExpExecArray | null;
   while ((g = tagRe.exec(text))) {
@@ -593,6 +596,8 @@ export function parseSvgShapes(text: string): SvgImport | null {
       if (!(rx > 0) || !(ry > 0)) continue;
       if (pure) { const [px, py] = apP(m, cx, cy); const w = Math.abs(2 * rx * m[0]), h = Math.abs(2 * ry * m[3]); raw.push({ k: "ellipse", x: px - w / 2, y: py - h / 2, w, h }); }
       else raw.push({ k: "path", nodes: txNodes(ellipseNodes(cx, cy, rx, ry), m) });
+    } else if (tag === "line") {
+      rawLines.push([apP(m, n("x1"), n("y1")), apP(m, n("x2"), n("y2"))]);
     } else if (tag === "polygon" || tag === "polyline") {
       const v = (a.points ?? "").trim().split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x));
       const nodes: PNode[] = [];
@@ -600,7 +605,10 @@ export function parseSvgShapes(text: string): SvgImport | null {
       if (nodes.length >= 3) raw.push({ k: "path", nodes: txNodes(nodes, m) });
     } else if (tag === "path") {
       // path หลายเส้น (compound path) — เส้นที่อยู่ในอีกเส้น = รูเจาะของเส้นนั้น (เช่น ช่องหูหิ้ว)
-      const subs = parsePathData(a.d ?? "").map((sub): Shape => ({ k: "path", nodes: txNodes(sub, m) }));
+      const all = parsePathData(a.d ?? "", 2).map((sub): Shape => ({ k: "path", nodes: txNodes(sub, m) }));
+      const flat = (s: Shape) => { const A = shapeArea(s), b = shapeBox(s); return A < 1e-9 || A < b.w * b.h * 0.001; };   // ไม่มีพื้นที่ = เส้นเปิด
+      for (const s of all) if (s.k === "path" && s.nodes.length >= 2 && flat(s)) rawLines.push(s.nodes.map((q) => [q.x, q.y] as Pt));
+      const subs = all.filter((s) => !flat(s));
       const holeOf = subs.map((s, j) => subs.findIndex((o, i) => i !== j && shapeInside(s, o)));
       const base = raw.length;
       const idx = new Map<number, number>();
@@ -614,7 +622,9 @@ export function parseSvgShapes(text: string): SvgImport | null {
   // เลื่อนทั้งกลุ่มให้เริ่มที่ 0,0 (ตำแหน่งระหว่างชิ้นเหมือนใน Illustrator)
   let x0 = Infinity, y0 = Infinity;
   for (const p of pieces) { const b = shapeBox(p.shape); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); }
-  return { pieces: pieces.map((p) => movePiece(p, -x0, -y0)), cmPerUnit, unitNote };
+  const lines = rawLines.map((L) => L.map(([x, y]) => [x * cmPerUnit - x0, y * cmPerUnit - y0] as Pt))
+    .filter((L) => L.slice(1).reduce((t, p, i) => t + Math.hypot(p[0] - L[i][0], p[1] - L[i][1]), 0) > 0.05);
+  return { pieces: pieces.map((p) => movePiece(p, -x0, -y0)), cmPerUnit, unitNote, lines };
 }
 
 function scaleShape(s: Shape, k: number): Shape {

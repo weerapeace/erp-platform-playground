@@ -284,7 +284,8 @@ function PieceRow({ p, ro, first, last, onChange, onRemove, onMove, onDup }: { p
     if (!(nw > 0 && nh > 0 && nw <= 500 && nh <= 500)) { setW(String(r1(b.w))); setH(String(r1(b.h))); return; }
     if (Math.abs(nw - b.w) < 0.01 && Math.abs(nh - b.h) < 0.01) return;
     const sx = nw / b.w, sy = nh / b.h;
-    onChange({ shape: fitShape(p.shape, 0, 0, nw, nh), holes: p.holes?.map((hs) => { const hb = shapeBox(hs); return fitShape(hs, (hb.x - b.x) * sx, (hb.y - b.y) * sy, hb.w * sx, hb.h * sy); }) });
+    onChange({ shape: fitShape(p.shape, 0, 0, nw, nh), holes: p.holes?.map((hs) => { const hb = shapeBox(hs); return fitShape(hs, (hb.x - b.x) * sx, (hb.y - b.y) * sy, hb.w * sx, hb.h * sy); }),
+      ...(p.inner?.length ? { inner: p.inner.map((L) => L.map(([x, y]) => [(x - b.x) * sx, (y - b.y) * sy] as [number, number])) } : {}) });
   };
   const inp = "h-8 rounded-md border border-slate-200 px-2 text-sm disabled:bg-slate-50";
   return (

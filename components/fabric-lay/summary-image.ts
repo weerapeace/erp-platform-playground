@@ -149,6 +149,10 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
     ctx.restore();
     const map = (q: Pt): Pt => { const [u, v] = shape(q); return [ox + u * pieceS, oy + v * pieceS]; };
     pathOf(ctx, c.p.local.cut, map); ctx.strokeStyle = bag.color; ctx.lineWidth = 3; ctx.stroke();
+    for (const L of c.p.local.inner) {   // เส้นพับ / เส้นใน
+      ctx.beginPath(); L.forEach((q, i) => { const [x, y] = map(q); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      ctx.setLineDash([14, 5, 3, 5]); ctx.strokeStyle = "rgba(255,255,255,0.95)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+    }
     if (c.p.piece.allow) { pathOf(ctx, c.p.local.sew, map); ctx.setLineDash([10, 6]); ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]); }
     const L = letters.get(c.p.item.id) ?? "";
     ctx.fillStyle = "#0f172a"; ctx.font = `bold 28px ${FONT}`;

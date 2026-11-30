@@ -1,96 +1,145 @@
 "use client";
 /**
- * ✂️ โยนไฟล์แพทเทิร์น → เลือกชิ้น + เช็กขนาด ก่อนเพิ่มเข้าแบบตัด (เจ้าของขอ 2026-11-30)
+ * ✂️ โยนไฟล์แพทเทิร์น → เลือกชิ้นบนภาพไฟล์ + เช็กขนาด ก่อนเพิ่มเข้าแบบตัด (เจ้าของขอ 2026-11-30 · รอบ 2 "เลือกเองบนภาพ")
  *   อ่านได้: .ai (บันทึกแบบ PDF Compatible) · .pdf (ทุกหน้า สูงสุด 10) · .dxf (AAMA/ASTM จาก CLO3D หรือเส้นล้วน) · .svg
- *     .ai/.pdf → lib/pdf-to-svg (MuPDF · โหลดตอนใช้) → lib/pattern-shape parseSvgShapes · .dxf → lib/pattern-dxf-import
- *   ขนาดอ่านจากไฟล์ (1:1) · ปรับทั้งไฟล์เป็น % · หรือ "วัดเส้นจริง 1 ชิ้น" ให้ระบบคิด % · แก้ทีละชิ้นได้ (ย่อ/ขยายตามสัดส่วน)
- *   ชื่อชิ้น: พิมพ์เองหรือเลือก (PIECE_NAMES) · ส่วนของกระเป๋า: เดาจากชื่อในไฟล์ก่อน ไม่รู้ = เดาจากรูปทรง (guessPieceTypes) · แก้ได้
- *   ชิ้นเล็กมาก (ตัวหนังสือ/รอยบาก) และกรอบหน้ากระดาษ = ไม่ติ๊กไว้ให้
+ *     .ai/.pdf → lib/pdf-to-svg (MuPDF · โหลดตอนใช้) → lib/pattern-shape parseSvgShapes (ได้รูปปิด + เส้นเปิด) · .dxf → lib/pattern-dxf-import
+ *   ภาพไฟล์ทั้งแผ่น: กดที่ชิ้นเพื่อเลือก/เอาออก · ลากกรอบ (เมาส์) = เลือก/เอาออกหลายชิ้น · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว/ปุ่ม = ซูม (useCanvasZoom)
+ *   รูปที่อยู่ในชิ้นที่เลือก (ช่องสอดหู · รูหมุด) = รูเจาะของชิ้นนั้นให้เอง · เส้นเปิดในชิ้น (เส้นพับ/เส้นกลาง) = เส้นใน (piece.inner)
+ *   ขนาดอ่านจากไฟล์ (1:1) · ปรับ % ทั้งไฟล์ · "วัดเส้นจริง 1 ชิ้น" · แก้ทีละชิ้น · ชื่อชิ้นเลือก/พิมพ์ · ส่วนของกระเป๋าเดาจากชื่อแล้วจากรูปทรง
  * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่ม "โยนไฟล์")
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { Icon } from "@/components/icon";
+import { useCanvasZoom } from "@/components/block-print/use-zoom";
 import {
-  LAY_PARTS, MAX_COUNT, PIECE_NAMES, guessPartFromName, newId, partFromShapeType, partLabel, scalePctFromMeasure, scalePiece,
+  LAY_PARTS, MAX_COUNT, PIECE_NAMES, guessPartFromName, newId, partFromShapeType, partLabel, pointInPoly, scalePctFromMeasure, scalePiece,
   type LayPart, type LayPiece,
 } from "@/lib/fabric-lay";
-import { moveShape, normalizeShape, parseSvgShapes, shapeBox, type Shape } from "@/lib/pattern-shape";
+import { flattenShape, moveShape, normalizeShape, parseSvgShapes, polyD, shapeArea, shapeBox, shapeInside, type Pt, type Shape } from "@/lib/pattern-shape";
 import { parseDxfPattern, type DxfUnit } from "@/lib/pattern-dxf-import";
 import { guessPieceTypes } from "@/lib/pattern-import-assist";
-import { PieceThumb } from "./piece-thumb";
 
-type Raw = { shape: Shape; holes: Shape[]; name?: string; count?: number; allow?: number; page: number };
-type Row = {
-  id: string; src: string; shape: Shape; holes: Shape[]; w: number; h: number;
-  name: string; part: LayPart; count: number; allow: number | null; on: boolean;
-  /** เท่าที่ปรับเฉพาะชิ้นนี้ (ไม่ตั้ง = ใช้ % ทั้งไฟล์) */ k: number | null;
-  flag: "small" | "frame" | null;
+type Item = {
+  id: string; src: string; shape: Shape; holes: Shape[]; poly: Pt[]; box: { x: number; y: number; w: number; h: number }; area: number;
+  page: number; small: boolean; frame: boolean; parent: string | null;
+  name: string; part: LayPart; count: number; allow: number | null;
 };
+type Data = { items: Item[]; lines: Pt[][]; W: number; H: number; pages: number; dxf: { unit: DxfUnit; detected: DxfUnit | null } | null };
+type Meta = { name: string; part: LayPart; count: number; k: number | null };
+
 const r1 = (n: number) => Math.round(n * 10) / 10;
-const SMALL = 3;          // ด้านยาวไม่ถึง 3 ซม. = น่าจะเป็นตัวหนังสือ / รอยบาก
+const SMALL = 3;          // ด้านยาวไม่ถึง 3 ซม. = น่าจะเป็นตัวหนังสือ / รอยบาก / รู
+const PAGE_GAP = 6;       // ซม. ระหว่างหน้า (PDF หลายหน้า วางเรียงลงล่าง)
 const DXF_UNITS: { key: DxfUnit; th: string }[] = [{ key: "mm", th: "มิลลิเมตร" }, { key: "cm", th: "เซนติเมตร" }, { key: "inch", th: "นิ้ว" }];
 const extOf = (f: File) => f.name.split(".").pop()?.toLowerCase() ?? "";
 export const IMPORT_EXTS = ["ai", "pdf", "dxf", "svg"];
 
-async function readRaw(file: File, unit: DxfUnit | null): Promise<{ raws: Raw[]; dxf: { unit: DxfUnit; detected: DxfUnit | null } | null; pages: number }> {
+type RawPage = { pieces: { shape: Shape; holes: Shape[]; name?: string; count?: number; allow?: number }[]; lines: Pt[][] };
+
+async function readPages(file: File, unit: DxfUnit | null): Promise<{ pages: RawPage[]; dxf: Data["dxf"] }> {
   const ext = extOf(file);
   if (ext === "dxf") {
     const r = parseDxfPattern(await file.text(), unit ?? undefined);
     if (!r) throw new Error("อ่านไฟล์ DXF ไม่ได้ — ต้องเป็น DXF แบบข้อความ (ASCII) เช่น ส่งออกจาก CLO3D เป็น DXF (AAMA/ASTM)");
-    return { raws: r.pieces.map((p) => ({ shape: p.shape, holes: p.holes, name: p.name, count: p.count, allow: p.allow, page: 1 })), dxf: { unit: r.unit, detected: r.detected }, pages: 1 };
+    const lines: Pt[][] = [];
+    const pieces = r.pieces.map((p) => {
+      const b = shapeBox(p.shape), dx = p.at[0] - b.x, dy = p.at[1] - b.y;   // ชิ้น DXF เก็บแยกกรอบ → วางตามตำแหน่งในไฟล์
+      for (const L of p.inner) lines.push(L.pts.map(([x, y]) => [x + dx, y + dy] as Pt));
+      return { shape: moveShape(p.shape, dx, dy), holes: p.holes.map((h) => moveShape(h, dx, dy)), name: p.name, count: p.count, allow: p.allow };
+    });
+    return { pages: [{ pieces, lines }], dxf: { unit: r.unit, detected: r.detected } };
   }
   if (ext === "svg") {
     const r = parseSvgShapes(await file.text());
-    return { raws: (r?.pieces ?? []).map((p) => ({ ...p, page: 1 })), dxf: null, pages: 1 };
+    return { pages: [{ pieces: r?.pieces ?? [], lines: r?.lines ?? [] }], dxf: null };
   }
   if (ext === "ai" || ext === "pdf") {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const { pdfPagesToSvg } = await import("@/lib/pdf-to-svg");
-    let pages;
-    try { pages = await pdfPagesToSvg(bytes, 10); }
+    let svgs;
+    try { svgs = await pdfPagesToSvg(bytes, 10); }
     catch (e) {
       const m = e instanceof Error ? e.message : "";
       throw new Error(m.startsWith("โหลดตัวแปลง") ? m : ext === "ai" ? "เปิดไฟล์ .ai นี้ไม่ได้ — ใน Illustrator ให้ Save As แล้วติ๊ก \"Create PDF Compatible File\" หรือส่งออกเป็น PDF/SVG" : "เปิดไฟล์ PDF นี้ไม่ได้ — ไฟล์อาจเสียหรือมีรหัสผ่าน");
     }
-    const raws: Raw[] = [];
-    pages.forEach((pg, i) => { const r = parseSvgShapes(pg.svg); for (const p of r?.pieces ?? []) raws.push({ ...p, page: i + 1 }); });
-    return { raws, dxf: null, pages: pages.length };
+    return { pages: svgs.map((pg) => { const r = parseSvgShapes(pg.svg); return { pieces: r?.pieces ?? [], lines: r?.lines ?? [] }; }), dxf: null };
   }
   throw new Error("รองรับไฟล์ AI · PDF · DXF · SVG");
 }
 
-/** ติดธง: ชิ้นเล็กมาก · กรอบที่ล้อมชิ้นอื่นตั้งแต่ 2 ชิ้น (กรอบหน้ากระดาษ / artboard) */
-function flagsOf(raws: Raw[]): Row["flag"][] {
-  const boxes = raws.map((r) => ({ ...shapeBox(r.shape), page: r.page }));
-  return boxes.map((b, i) => {
-    if (Math.max(b.w, b.h) < SMALL) return "small";
-    const inside = boxes.filter((o, j) => j !== i && o.page === b.page && Math.max(o.w, o.h) >= SMALL && o.x >= b.x - 0.01 && o.y >= b.y - 0.01 && o.x + o.w <= b.x + b.w + 0.01 && o.y + o.h <= b.y + b.h + 0.01).length;
-    return inside >= 2 ? "frame" : null;
+/** รวมทุกหน้าเป็นแผ่นเดียว (เรียงลงล่าง) + หาว่ารูปไหนอยู่ในรูปไหน + เดาชื่อ/ส่วน */
+function buildData(pages: RawPage[], file: File, takenBodies: number, dxf: Data["dxf"]): Data {
+  const items: Item[] = [], lines: Pt[][] = [];
+  let y0 = 0, W = 0;
+  pages.forEach((pg, pi) => {
+    const boxes = pg.pieces.map((p) => shapeBox(p.shape));
+    const ph = Math.max(0, ...boxes.map((b) => b.y + b.h), ...pg.lines.flat().map((p) => p[1]));
+    W = Math.max(W, ...boxes.map((b) => b.x + b.w), ...pg.lines.flat().map((p) => p[0]));
+    pg.pieces.forEach((p, i) => {
+      const shape = moveShape(p.shape, 0, y0), holes = p.holes.map((h) => moveShape(h, 0, y0));
+      const box = shapeBox(shape);
+      items.push({
+        id: `s${pi}_${i}`, src: p.name || `${pages.length > 1 ? `หน้า ${pi + 1} · ` : ""}รูปที่ ${i + 1}`, shape, holes, poly: flattenShape(shape, 12), box, area: shapeArea(shape),
+        page: pi, small: Math.max(box.w, box.h) < SMALL, frame: false, parent: null,
+        name: "", part: "other", count: Math.max(1, Math.min(MAX_COUNT, p.count ?? 1)), allow: p.allow ?? null,
+      });
+    });
+    for (const L of pg.lines) lines.push(L.map(([x, y]) => [x, y + y0] as Pt));
+    y0 += ph + PAGE_GAP;
   });
-}
-
-function buildRows(raws: Raw[], file: File, takenBodies: number): Row[] {
-  const flags = flagsOf(raws);
-  const types = guessPieceTypes(raws.map((r, i) => (flags[i] ? { shape: { k: "rect", x: 0, y: 0, w: 1, h: 1 } as Shape } : { shape: r.shape, holes: r.holes })));
+  // พ่อ = รูปที่เล็กที่สุดที่ล้อมรูปนี้ไว้ (หน้าเดียวกัน)
+  const bySize = [...items].sort((a, b) => a.area - b.area);
+  for (const it of items) {
+    const host = bySize.find((o) => o !== it && o.page === it.page && o.area > it.area && shapeInside(it.shape, o.shape));
+    it.parent = host?.id ?? null;
+  }
+  // กรอบหน้า = ล้อมรูปขนาดปกติไว้ตั้งแต่ 2 รูป
+  for (const it of items) it.frame = items.filter((o) => o.parent === it.id && !o.small).length >= 2;
+  // ชื่อ + ส่วน: เฉพาะรูปชั้นบน (ไม่อยู่ในชิ้นอื่น)
+  const top = items.filter((it) => isTop(it, items));
+  const types = guessPieceTypes(top.map((t) => ({ shape: t.shape, holes: t.holes })));
   const base = file.name.replace(/\.[a-z0-9]+$/i, "");
   let body = takenBodies, n = 0;
-  return raws.map((r, i) => {
-    const shape = normalizeShape(r.shape), b = shapeBox(r.shape);
-    const fileName = (r.name ?? "").trim();
-    const meaningful = fileName && !/^(pattern|piece|shape|path)?[\s_-]*\d+$/i.test(fileName);
+  top.forEach((it, i) => {
+    const fileName = it.src.trim();
+    const meaningful = !!fileName && !/^(หน้า \d+ · )?รูปที่ \d+$/.test(fileName) && !/^(pattern|piece|shape|path)?[\s_-]*\d+$/i.test(fileName);
     let part = meaningful ? guessPartFromName(fileName) : null;
-    if (!part && !flags[i]) { part = partFromShapeType(types[i], body); }
+    if (!part) part = partFromShapeType(types[i], body);
     if (part === "front" || part === "back") body++;
-    if (!flags[i]) n++;
-    const name = meaningful ? fileName.slice(0, 80) : part && part !== "other" ? partLabel(part) : `${base} ${n}`;
-    const holes = r.holes.map((h) => moveShape(h, -b.x, -b.y));   // รูปเจาะเลื่อนตามชิ้น (normalizeShape เลื่อนชิ้นมาเริ่มที่ 0,0)
-    return {
-      id: newId("r"), src: r.name || `${r.page > 1 ? `หน้า ${r.page} · ` : ""}รูปที่ ${i + 1}`, shape, holes, w: b.w, h: b.h,
-      name, part: part ?? "other", count: Math.max(1, Math.min(MAX_COUNT, r.count ?? 1)), allow: r.allow ?? null,
-      on: !flags[i], k: null, flag: flags[i],
-    };
+    n++;
+    it.part = part;
+    it.name = meaningful ? fileName.slice(0, 80) : part !== "other" ? partLabel(part) : `${base} ${n}`;
   });
+  for (const it of items) if (!it.name) it.name = `${base} ${++n}`;
+  return { items, lines, W, H: Math.max(1, y0 - PAGE_GAP), pages: pages.length, dxf };
+}
+const isTop = (it: Item, items: Item[]) => {
+  if (it.small || it.frame) return false;
+  const p = it.parent ? items.find((o) => o.id === it.parent) : null;
+  return !p || p.frame;
+};
+/** ชิ้นที่เลือก → รูเจาะ (รูปข้างในที่ไม่ได้เลือก) + เส้นใน (เส้นเปิดที่อยู่ในชิ้น · ให้ชิ้นเล็กสุดที่ล้อมไว้) */
+function piecesOf(data: Data, sel: Set<string>) {
+  const chosen = data.items.filter((it) => sel.has(it.id));
+  const holes = new Map<string, Shape[]>(), inner = new Map<string, Pt[][]>();
+  for (const it of data.items) {
+    if (sel.has(it.id) || it.frame || !it.parent || !sel.has(it.parent)) continue;
+    (holes.get(it.parent) ?? holes.set(it.parent, []).get(it.parent)!).push(it.shape);
+  }
+  const small = [...chosen].sort((a, b) => a.area - b.area);
+  for (const L of data.lines) {
+    const mid: Pt = L.length === 2 ? [(L[0][0] + L[1][0]) / 2, (L[0][1] + L[1][1]) / 2] : L[Math.floor(L.length / 2)];
+    const host = small.find((c) => {
+      const b = c.box, t = 0.2;
+      return pointInPoly(mid, c.poly) && L.every(([x, y]) => x >= b.x - t && y >= b.y - t && x <= b.x + b.w + t && y <= b.y + b.h + t);
+    });
+    if (host) (inner.get(host.id) ?? inner.set(host.id, []).get(host.id)!).push(L);
+  }
+  // เรียงอ่าน: บนลงล่าง ซ้ายไปขวา (แถวละ ~ความสูงชิ้นเล็กสุด)
+  const order = [...chosen].sort((a, b) => (Math.abs(a.box.y - b.box.y) > Math.min(a.box.h, b.box.h) / 2 ? a.box.y - b.box.y : a.box.x - b.box.x));
+  return order.map((it) => ({ it, holes: [...it.holes, ...(holes.get(it.id) ?? [])], inner: inner.get(it.id) ?? [] }));
 }
 
 export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose, onImport }: {
@@ -98,161 +147,245 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   /** เพิ่มได้อีกกี่ชิ้น (เพดานต่อแบบตัด) */ room: number;
   onClose: () => void; onImport: (ps: LayPiece[]) => void;
 }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [meta, setMeta] = useState<Record<string, Meta>>({});
   const [pct, setPct] = useState("100");
   const [allow, setAllow] = useState("1");
-  const [dxf, setDxf] = useState<{ unit: DxfUnit; detected: DxfUnit | null } | null>(null);
-  const [pages, setPages] = useState(1);
-  const [showSmall, setShowSmall] = useState(false);
   const [refRow, setRefRow] = useState("");
   const [realW, setRealW] = useState("");
+  const [hover, setHover] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !!data);
+  const drag = useRef<{ x: number; y: number; sx: number; sy: number; id: string | null } | null>(null);
+  const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
   const load = async (f: File, unit: DxfUnit | null) => {
-    setRows(null); setErr(null);
+    setData(null); setErr(null);
     try {
-      const r = await readRaw(f, unit);
-      if (!r.raws.length) throw new Error("ไม่พบรูปปิดในไฟล์นี้ — ชิ้นต้องเป็นเส้นปิด (ไม่ใช่รูปภาพ หรือเส้นที่ต่อไม่ครบวง)");
-      const built = buildRows(r.raws, f, takenBodies);
-      setRows(built); setDxf(r.dxf); setPages(r.pages);
-      setRefRow(built.find((x) => !x.flag)?.id ?? "");
+      const r = await readPages(f, unit);
+      if (!r.pages.some((p) => p.pieces.length)) throw new Error("ไม่พบรูปปิดในไฟล์นี้ — ชิ้นต้องเป็นเส้นปิด (ไม่ใช่รูปภาพ หรือเส้นที่ต่อไม่ครบวง)");
+      const d = buildData(r.pages, f, takenBodies, r.dxf);
+      setData(d);
+      setSel(new Set(d.items.filter((it) => isTop(it, d.items)).map((it) => it.id)));
+      setMeta(Object.fromEntries(d.items.map((it) => [it.id, { name: it.name, part: it.part, count: it.count, k: null }])));
     } catch (e) { setErr(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); }
   };
   useEffect(() => {
     if (!file) return;
-    setPct("100"); setAllow("1"); setShowSmall(false); setRealW("");
+    setPct("100"); setAllow("1"); setRealW(""); zoomTo(1);
     void load(file, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
 
+  const rows = useMemo(() => (data ? piecesOf(data, sel) : []), [data, sel]);
+  useEffect(() => { if (rows.length && !rows.some((r) => r.it.id === refRow)) setRefRow(rows[0].it.id); }, [rows, refRow]);
   const k = Math.max(0.01, (Number(pct) || 100) / 100);
-  const isDxf = !!dxf;
-  const setRow = (id: string, patch: Partial<Row>) => setRows((rs) => rs && rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  const main = (rows ?? []).filter((r) => !r.flag);
-  const extra = (rows ?? []).filter((r) => r.flag);
-  const picked = (rows ?? []).filter((r) => r.on);
-  const over = picked.length > room;
+  const isDxf = !!data?.dxf;
+  const over = rows.length > room;
+  const num = new Map(rows.map((r, i) => [r.it.id, i + 1]));
+  const setM = (id: string, p: Partial<Meta>) => setMeta((m) => ({ ...m, [id]: { ...m[id], ...p } }));
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+
+  // ── กด / ลากกรอบบนภาพ ──
+  const toWorld = (cx: number, cy: number): Pt => {
+    const svg = svgRef.current, m = svg?.getScreenCTM();
+    if (!svg || !m) return [0, 0];
+    const p = new DOMPoint(cx, cy).matrixTransform(m.inverse());
+    return [p.x, p.y];
+  };
+  const onDown = (e: RPointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return;
+    const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id") ?? null;
+    const [x, y] = toWorld(e.clientX, e.clientY);
+    drag.current = { x, y, sx: e.clientX, sy: e.clientY, id };
+    if (e.pointerType === "mouse") (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: RPointerEvent<SVGSVGElement>) => {
+    const d = drag.current;
+    if (!d || e.pointerType !== "mouse") return;
+    if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5 && !rect) return;
+    const [x, y] = toWorld(e.clientX, e.clientY);
+    setRect({ x: Math.min(x, d.x), y: Math.min(y, d.y), w: Math.abs(x - d.x), h: Math.abs(y - d.y) });
+  };
+  const onUp = () => {
+    const d = drag.current; drag.current = null;
+    if (!data || !d) return;
+    if (rect) {
+      const inside = data.items.filter((it) => !it.frame && it.box.x >= rect.x && it.box.y >= rect.y && it.box.x + it.box.w <= rect.x + rect.w && it.box.y + it.box.h <= rect.y + rect.h);
+      // ในกรอบ: เอาเฉพาะชั้นบนสุดของสิ่งที่อยู่ในกรอบ (รูในชิ้นยังเป็นรู)
+      const tops = inside.filter((it) => !inside.some((o) => o.id === it.parent));
+      if (tops.length) setSel((s) => { const n = new Set(s); const allOn = tops.every((t) => n.has(t.id)); for (const t of tops) { if (allOn) n.delete(t.id); else n.add(t.id); } return n; });
+      setRect(null);
+    } else if (d.id) toggle(d.id);
+  };
+
   const measure = () => {
-    const r = rows?.find((x) => x.id === refRow);
-    const p = r ? scalePctFromMeasure(r.w, Number(realW)) : null;
+    const r = rows.find((x) => x.it.id === refRow);
+    const p = r ? scalePctFromMeasure(r.it.box.w, Number(realW)) : null;
     if (!p || p < 1 || p > 10000) return;
-    setPct(String(p)); setRows((rs) => rs && rs.map((x) => ({ ...x, k: null })));
+    setPct(String(p)); setMeta((m) => Object.fromEntries(Object.entries(m).map(([id, v]) => [id, { ...v, k: null }])));
   };
   const confirm = () => {
-    if (!rows || !picked.length || over) return;
+    if (!data || !rows.length || over) return;
     const a = Math.max(0, Math.min(5, Number(allow) || 0));
-    onImport(picked.map((r) => {
-      const f = r.k ?? k;
-      const sc = scalePiece({ shape: r.shape, holes: r.holes }, f);
+    onImport(rows.map(({ it, holes, inner }) => {
+      const mt = meta[it.id], f = mt.k ?? k, b = it.box;
+      const base = { shape: normalizeShape(it.shape), holes: holes.map((h) => moveShape(h, -b.x, -b.y)), inner: inner.map((L) => L.map(([x, y]) => [x - b.x, y - b.y] as Pt)) };
+      const sc = scalePiece(base, f);
       const p: LayPiece = {
-        id: newId("p"), part: r.part, name: r.name.trim() || partLabel(r.part), shape: normalizeShape(sc.shape), count: r.count, mirror: false,
-        allow: isDxf && r.allow != null ? Math.min(5, r.allow) : a, src: isDxf ? "dxf" : "svg",
+        id: newId("p"), part: mt.part, name: mt.name.trim() || partLabel(mt.part), shape: sc.shape, count: mt.count, mirror: false,
+        allow: isDxf && it.allow != null ? Math.min(5, it.allow) : a, src: isDxf ? "dxf" : "svg",
       };
       if (sc.holes?.length) p.holes = sc.holes;
+      if (sc.inner?.length) p.inner = sc.inner;
       return p;
     }));
   };
 
   const title = file ? `เลือกชิ้นจาก ${file.name}` : "เลือกชิ้น";
+  const sw = data ? Math.max(data.W, data.H) / 500 : 0.1;
+  const drawOrder = data ? [...data.items].sort((a, b) => b.area - a.area) : [];
+  const holeIds = new Set(data ? data.items.filter((it) => !sel.has(it.id) && !it.frame && it.parent && sel.has(it.parent)).map((it) => it.id) : []);
   return (
     <ERPModal open={!!file} onClose={onClose} title={title} size="xl"
-      description={`เพิ่มเข้าไซส์ ${sizeLabel} · ติ๊กชิ้นที่จะเอา · ขนาดอ่านจากไฟล์ (1:1) ปกติตรงอยู่แล้ว ปรับได้ถ้าไฟล์ถูกย่อไว้`}
+      description={`เพิ่มเข้าไซส์ ${sizeLabel} · กดที่ชิ้นบนภาพเพื่อเลือก/เอาออก · รูข้างในชิ้น = รูเจาะของชิ้นนั้นให้เอง · เส้นแดง = เส้นพับ/เส้นใน`}
       footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
-        <span className={`text-xs ${over ? "text-rose-600" : "text-slate-500"}`}>{over ? `แบบตัดนี้เพิ่มได้อีก ${room} ชิ้น — เอาติ๊กออกบ้าง` : `เลือก ${picked.length} ชิ้น`}</span>
+        <span className={`text-xs ${over ? "text-rose-600" : "text-slate-500"}`}>{over ? `แบบตัดนี้เพิ่มได้อีก ${room} ชิ้น — เอาออกบ้าง` : `เลือก ${rows.length} ชิ้น`}</span>
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
-          <button type="button" disabled={!picked.length || over} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">เพิ่ม {picked.length} ชิ้นเข้าไซส์ {sizeLabel}</button>
+          <button type="button" disabled={!rows.length || over} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">เพิ่ม {rows.length} ชิ้นเข้าไซส์ {sizeLabel}</button>
         </div>
       </div>}>
-      {err ? <ErrorState title={err} onRetry={file ? () => void load(file, dxf?.unit ?? null) : undefined} /> : !rows ? <LoadingState label={file && ["ai", "pdf"].includes(extOf(file)) ? "กำลังอ่านเส้นจากไฟล์ (ครั้งแรกโหลดตัวแปลง ~10MB)…" : "กำลังอ่านไฟล์…"} /> : (
+      {err ? <ErrorState title={err} onRetry={file ? () => void load(file, data?.dxf?.unit ?? null) : undefined} /> : !data ? <LoadingState label={file && ["ai", "pdf"].includes(extOf(file)) ? "กำลังอ่านเส้นจากไฟล์ (ครั้งแรกโหลดตัวแปลง ~10MB)…" : "กำลังอ่านไฟล์…"} /> : (
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-slate-50 p-2 text-xs">
-            <span className="text-slate-500">เจอ {main.length} ชิ้น{pages > 1 ? ` จาก ${pages} หน้า` : ""}{extra.length ? ` · ชิ้นเล็ก/กรอบ ${extra.length}` : ""}</span>
-            {isDxf && dxf && (
+            <span className="text-slate-500">ในไฟล์มี {data.items.length} รูป{data.pages > 1 ? ` · ${data.pages} หน้า` : ""} · เส้นใน {data.lines.length} เส้น</span>
+            {data.dxf && (
               <label className="flex items-center gap-1">หน่วยในไฟล์
-                <select value={dxf.unit} onChange={(e) => file && void load(file, e.target.value as DxfUnit)} className="h-7 rounded border border-slate-200 bg-white px-1">
-                  {DXF_UNITS.map((u) => <option key={u.key} value={u.key}>{u.th}{dxf.detected === u.key ? " (ตามไฟล์)" : ""}</option>)}
+                <select value={data.dxf.unit} onChange={(e) => file && void load(file, e.target.value as DxfUnit)} className="h-7 rounded border border-slate-200 bg-white px-1">
+                  {DXF_UNITS.map((u) => <option key={u.key} value={u.key}>{u.th}{data.dxf?.detected === u.key ? " (ตามไฟล์)" : ""}</option>)}
                 </select>
               </label>
             )}
             <label className="flex items-center gap-1">ปรับทั้งไฟล์
-              <input type="number" min={1} max={10000} step={0.1} value={pct} onChange={(e) => { setPct(e.target.value); setRows((rs) => rs && rs.map((x) => ({ ...x, k: null }))); }} className="h-7 w-20 rounded border border-slate-200 bg-white px-1 text-right tabular-nums" />%
+              <input type="number" min={1} max={10000} step={0.1} value={pct} onChange={(e) => { setPct(e.target.value); setMeta((m) => Object.fromEntries(Object.entries(m).map(([id, v]) => [id, { ...v, k: null }]))); }} className="h-7 w-20 rounded border border-slate-200 bg-white px-1 text-right tabular-nums" />%
             </label>
             {!isDxf && (
               <label className="flex items-center gap-1" title="เส้นในไฟล์ = เส้นเย็บ (ขนาดสำเร็จ) · ใส่ 0 ถ้าเส้นในไฟล์เป็นเส้นตัดที่รวมเผื่อแล้ว">เผื่อเย็บรอบชิ้น
                 <input type="number" min={0} max={5} step={0.1} value={allow} onChange={(e) => setAllow(e.target.value)} className="h-7 w-14 rounded border border-slate-200 bg-white px-1 text-right" /> ซม.
               </label>
             )}
+            {rows.length > 0 && (
+              <span className="flex flex-wrap items-center gap-1">
+                <span className="font-medium text-slate-600">วัดเส้นจริง:</span>
+                <select value={refRow} onChange={(e) => setRefRow(e.target.value)} className="h-7 max-w-[11rem] rounded border border-slate-200 bg-white px-1">
+                  {rows.map((r, i) => <option key={r.it.id} value={r.it.id}>{i + 1}. {meta[r.it.id]?.name} (ไฟล์ {r1(r.it.box.w)} ซม.)</option>)}
+                </select>
+                <input type="number" min={0.1} step={0.1} value={realW} onChange={(e) => setRealW(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") measure(); }} className="h-7 w-20 rounded border border-slate-200 bg-white px-1 text-right" placeholder="กว้างจริง" aria-label="กว้างจริง ซม." />
+                <button type="button" onClick={measure} disabled={!(Number(realW) > 0)} className="h-7 rounded border border-indigo-200 bg-white px-2 text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">คำนวณ %</button>
+              </span>
+            )}
           </div>
-          {main.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-300 p-2 text-xs">
-              <span className="font-medium text-slate-600">วัดเส้นจริง 1 ชิ้น:</span>
-              <select value={refRow} onChange={(e) => setRefRow(e.target.value)} className="h-7 max-w-[12rem] rounded border border-slate-200 bg-white px-1">
-                {main.map((r) => <option key={r.id} value={r.id}>{r.name} (ไฟล์ {r1(r.w)} ซม.)</option>)}
-              </select>
-              <span>กว้างจริง</span>
-              <input type="number" min={0.1} step={0.1} value={realW} onChange={(e) => setRealW(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") measure(); }} className="h-7 w-20 rounded border border-slate-200 bg-white px-1 text-right" placeholder="ซม." />
-              <button type="button" onClick={measure} disabled={!(Number(realW) > 0)} className="h-7 rounded border border-indigo-200 bg-white px-2 text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">คำนวณ %</button>
-              <span className="text-slate-400">ระบบย่อ/ขยายทุกชิ้นตามนี้</span>
-            </div>
-          )}
 
-          <datalist id="fl-piece-names">{PIECE_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
-          <div className="hidden grid-cols-[24px_52px_minmax(0,1.3fr)_minmax(0,1fr)_170px_64px] gap-2 px-1 text-xs text-slate-500 md:grid">
-            <span /><span /><span>ชื่อชิ้น (พิมพ์หรือเลือก)</span><span>ส่วนของกระเป๋า</span><span>กว้าง × สูง (ซม.)</span><span>จำนวน</span>
-          </div>
-          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-            {main.map((r) => <RowView key={r.id} r={r} k={k} onChange={(p) => setRow(r.id, p)} />)}
-            {!main.length && <p className="p-3 text-xs text-slate-500">ไม่เจอชิ้นขนาดปกติ — ดูในชิ้นเล็ก/กรอบด้านล่าง</p>}
-          </div>
-          {extra.length > 0 && (
-            <div>
-              <button type="button" onClick={() => setShowSmall((v) => !v)} className="text-xs text-slate-500 hover:underline">
-                {showSmall ? "ซ่อน" : "ดู"}ชิ้นเล็ก / ตัวหนังสือ / กรอบหน้า {extra.length} รายการ (ไม่ได้ติ๊กไว้)
-              </button>
-              {showSmall && <div className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">{extra.map((r) => <RowView key={r.id} r={r} k={k} onChange={(p) => setRow(r.id, p)} />)}</div>}
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+            {/* ภาพไฟล์ */}
+            <div className="relative">
+              <div ref={boxRef} className="h-[44vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 lg:h-[58vh]">
+                <svg ref={svgRef} viewBox={`${-1} ${-1} ${data.W + 2} ${data.H + 2}`} style={{ width: `${zoom * 100}%`, height: zoom === 1 ? "100%" : "auto", touchAction: "pan-x pan-y pinch-zoom" }}
+                  className="block select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setRect(null); }} role="img" aria-label="ภาพแพทเทิร์นในไฟล์">
+                  {drawOrder.map((it) => {
+                    const on = sel.has(it.id), hole = holeIds.has(it.id), hv = hover === it.id;
+                    if (it.frame) return <path key={it.id} d={polyD(it.poly)} fill="none" stroke="#cbd5e1" strokeWidth={sw} strokeDasharray={`${sw * 4} ${sw * 3}`} pointerEvents="none" />;
+                    return (
+                      <path key={it.id} data-id={hole ? undefined : it.id} d={polyD(it.poly) + it.holes.map((h) => polyD(flattenShape(h, 12))).join("")} fillRule="evenodd"
+                        fill={hole ? "#ffffff" : on ? (hv ? "#c7d2fe" : "#e0e7ff") : hv ? "#f1f5f9" : "#ffffff"}
+                        stroke={on || hole ? "#4f46e5" : "#64748b"} strokeWidth={sw * (on ? 2 : 1)} strokeDasharray={hole ? `${sw * 2} ${sw * 1.5}` : undefined}
+                        pointerEvents={hole ? "none" : "visiblePainted"} className={hole ? "" : "cursor-pointer"}
+                        onPointerEnter={() => setHover(it.id)} onPointerLeave={() => setHover((h) => (h === it.id ? null : h))} />
+                    );
+                  })}
+                  {data.lines.map((L, i) => <polyline key={i} points={L.map((p) => p.join(",")).join(" ")} fill="none" stroke="#dc2626" strokeWidth={sw} pointerEvents="none" />)}
+                  {rows.map((r, i) => {
+                    const fs = Math.max(sw * 9, Math.min(r.it.box.w, r.it.box.h) * 0.35, 1);
+                    return <text key={r.it.id} x={r.it.box.x + r.it.box.w / 2} y={r.it.box.y + r.it.box.h / 2} fontSize={Math.min(fs, Math.max(data.W, data.H) / 18)} textAnchor="middle" dominantBaseline="central" fill="#3730a3" fontWeight={600} pointerEvents="none">{i + 1}</text>;
+                  })}
+                  {rect && <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="#6366f122" stroke="#6366f1" strokeWidth={sw} strokeDasharray={`${sw * 3} ${sw * 2}`} pointerEvents="none" />}
+                </svg>
+              </div>
+              <div className="absolute right-2 top-2 flex flex-col gap-1">
+                <button type="button" onClick={() => step(1)} aria-label="ซูมเข้า" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="plus" /></button>
+                <button type="button" onClick={() => step(-1)} aria-label="ซูมออก" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="minus" /></button>
+                <button type="button" onClick={() => zoomTo(1)} title="พอดีกรอบ" aria-label="พอดีกรอบ" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-600 shadow-sm hover:bg-slate-50">{Math.round(zoom * 100)}%</button>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>กดที่ชิ้น = เลือก/เอาออก · ลากกรอบ = หลายชิ้น · Ctrl+ลูกกลิ้ง / ถ่างนิ้ว = ซูม</span>
+                <span className="flex gap-2">
+                  <button type="button" onClick={() => setSel(new Set(data.items.filter((it) => isTop(it, data.items)).map((it) => it.id)))} className="text-indigo-700 hover:underline">เลือกชิ้นหลักทั้งหมด</button>
+                  <button type="button" onClick={() => setSel(new Set())} className="hover:underline">ล้าง</button>
+                </span>
+              </div>
             </div>
-          )}
+
+            {/* รายการชิ้นที่เลือก */}
+            <div className="min-w-0">
+              <datalist id="fl-piece-names">{PIECE_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
+              <div className="flex items-center justify-between px-1 pb-1 text-xs text-slate-500"><span>ชิ้นที่เลือก {rows.length}</span><span>ชื่อ · ส่วนของกระเป๋า · ขนาด</span></div>
+              <div className="max-h-[58vh] divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200">
+                {!rows.length && <p className="p-4 text-center text-xs text-slate-500">ยังไม่ได้เลือก — กดที่ชิ้นบนภาพ</p>}
+                {rows.map((r) => (
+                  <RowView key={r.it.id} n={num.get(r.it.id) ?? 0} it={r.it} holes={r.holes.length} inner={r.inner.length} m={meta[r.it.id]} k={k} hl={hover === r.it.id}
+                    onHover={(on) => setHover(on ? r.it.id : null)} onChange={(p) => setM(r.it.id, p)} onRemove={() => toggle(r.it.id)} />
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </ERPModal>
   );
 }
 
-function RowView({ r, k, onChange }: { r: Row; k: number; onChange: (p: Partial<Row>) => void }) {
-  const f = r.k ?? k;
-  const W = r1(r.w * f), H = r1(r.h * f);
+function RowView({ n, it, holes, inner, m, k, hl, onHover, onChange, onRemove }: {
+  n: number; it: Item; holes: number; inner: number; m: Meta; k: number; hl: boolean;
+  onHover: (on: boolean) => void; onChange: (p: Partial<Meta>) => void; onRemove: () => void;
+}) {
+  const f = m.k ?? k;
+  const W = r1(it.box.w * f), H = r1(it.box.h * f);
   const [w, setW] = useState(String(W)), [h, setH] = useState(String(H));
   useEffect(() => { setW(String(W)); setH(String(H)); }, [W, H]);
   const commit = (v: string, side: "w" | "h") => {
-    const n = Number(v), base = side === "w" ? r.w : r.h;
-    if (n > 0 && n <= 500 && base > 0) onChange({ k: n / base }); else { setW(String(W)); setH(String(H)); }
+    const x = Number(v), base = side === "w" ? it.box.w : it.box.h;
+    if (x > 0 && x <= 500 && base > 0) onChange({ k: x / base }); else { setW(String(W)); setH(String(H)); }
   };
-  const thumb = useMemo<LayPiece>(() => ({ id: r.id, part: r.part, name: r.name, shape: r.shape, holes: r.holes, count: 1, mirror: false, allow: 0, src: "svg" }), [r.id, r.part, r.name, r.shape, r.holes]);
   const inp = "h-8 w-full rounded border border-slate-200 bg-white px-1.5 text-sm";
+  const extra = [holes ? `รูเจาะ ${holes} รู` : "", inner ? `เส้นใน ${inner} เส้น` : ""].filter(Boolean).join(" · ");
   return (
-    <div className={`grid grid-cols-[24px_52px_minmax(0,1fr)] items-start gap-2 p-2 md:grid-cols-[24px_52px_minmax(0,1.3fr)_minmax(0,1fr)_170px_64px] md:items-center ${r.on ? "" : "bg-slate-50/60"}`}>
-      <input type="checkbox" checked={r.on} onChange={(e) => onChange({ on: e.target.checked })} className="mt-2 h-4 w-4 md:mt-0" aria-label={`เลือก ${r.name}`} />
-      <PieceThumb piece={thumb} size={48} />
-      <div className="min-w-0 space-y-1 md:contents">
-        <div className="min-w-0">
-          <div className="truncate text-[11px] text-slate-400">{r.src}{r.flag === "small" ? " · เล็กมาก อาจเป็นตัวหนังสือ/รอยบาก" : r.flag === "frame" ? " · น่าจะเป็นกรอบหน้า" : ""}</div>
-          <input list="fl-piece-names" value={r.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder="ชื่อชิ้น" className={inp} />
-        </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1 md:contents">
-          <select value={r.part} onChange={(e) => onChange({ part: e.target.value as LayPart })} className={inp} aria-label="ส่วนของกระเป๋า">
+    <div onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} className={`grid grid-cols-[24px_minmax(0,1fr)_28px] gap-2 p-2 ${hl ? "bg-indigo-50/60" : ""}`}>
+      <span className="mt-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-800">{n}</span>
+      <div className="min-w-0 space-y-1">
+        <div className="grid grid-cols-2 gap-1">
+          <input list="fl-piece-names" value={m.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder="ชื่อชิ้น" className={inp} aria-label="ชื่อชิ้น" />
+          <select value={m.part} onChange={(e) => onChange({ part: e.target.value as LayPart })} className={inp} aria-label="ส่วนของกระเป๋า">
             {LAY_PARTS.map((x) => <option key={x.key} value={x.key}>{x.th}</option>)}
           </select>
-          <span className="contents md:hidden"><input type="number" min={1} max={MAX_COUNT} value={r.count} onChange={(e) => onChange({ count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} className={inp} aria-label="จำนวน" /></span>
         </div>
         <div className="flex items-center gap-1">
-          <input value={w} onChange={(e) => setW(e.target.value)} onBlur={() => commit(w, "w")} onKeyDown={(e) => { if (e.key === "Enter") commit(w, "w"); }} className={`${inp} w-16 text-right tabular-nums`} aria-label="กว้าง ซม." />
-          <span className="text-slate-400">×</span>
-          <input value={h} onChange={(e) => setH(e.target.value)} onBlur={() => commit(h, "h")} onKeyDown={(e) => { if (e.key === "Enter") commit(h, "h"); }} className={`${inp} w-16 text-right tabular-nums`} aria-label="สูง ซม." />
-          {r.k != null && <button type="button" onClick={() => onChange({ k: null })} title="กลับไปใช้ % ทั้งไฟล์" className="text-[11px] text-indigo-600 hover:underline">คืน</button>}
+          <span className="flex items-center gap-0.5">
+            <input value={w} onChange={(e) => setW(e.target.value)} onBlur={() => commit(w, "w")} onKeyDown={(e) => { if (e.key === "Enter") commit(w, "w"); }} className={`${inp} w-16 text-right tabular-nums`} aria-label="กว้าง ซม." />
+            <span className="text-slate-400">×</span>
+            <input value={h} onChange={(e) => setH(e.target.value)} onBlur={() => commit(h, "h")} onKeyDown={(e) => { if (e.key === "Enter") commit(h, "h"); }} className={`${inp} w-16 text-right tabular-nums`} aria-label="สูง ซม." />
+          </span>
+          <span className="ml-1 whitespace-nowrap text-xs text-slate-400">ซม. · จำนวน</span>
+          <input type="number" min={1} max={MAX_COUNT} value={m.count} onChange={(e) => onChange({ count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} className={`${inp} w-14`} aria-label="จำนวน" />
         </div>
-        <input type="number" min={1} max={MAX_COUNT} value={r.count} onChange={(e) => onChange({ count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} className={`${inp} hidden md:block`} aria-label="จำนวน" />
+        {(extra || m.k != null) && (
+          <div className="flex gap-2 text-[11px] text-slate-500">{extra}{m.k != null && <button type="button" onClick={() => onChange({ k: null })} className="text-indigo-600 hover:underline">คืนขนาดตาม % ทั้งไฟล์</button>}</div>
+        )}
       </div>
+      <button type="button" onClick={onRemove} aria-label={`เอา ${m.name} ออก`} className="h-7 w-7 rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="x" /></button>
     </div>
   );
 }

@@ -111,6 +111,8 @@ export type LayPiece = {
   ref?: string | null;
   /** ไซส์ (key ใน pattern.sizes) · ไม่มี = ไซส์แรก/ไซส์เดียว */
   size?: string;
+  /** เส้นพับ / เส้นใน (พิกัดเดียวกับ shape · ซม.) — โชว์บนชิ้น ไม่ใช่เส้นตัด */
+  inner?: Pt[][];
 };
 /** size = ไซส์ของแบบตัดที่กระเป๋าใบนี้ใช้ · ไม่มี = ไซส์แรก/ไซส์เดียว */
 export type LayBag = { key: string; pattern_id: string; label: string; color: string; size?: string };
@@ -158,6 +160,7 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     if (holes.length) p.holes = holes;
     const note = str(o.note, 300); if (note) p.note = note;
     const ref = str(o.ref, 500); if (ref) p.ref = ref;
+    const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
     const size = String(o.size ?? "");
     if (size) {
       if (!ID.test(size) || (sizes && !sizeTabs(sizes).some((s) => s.key === size))) return { ok: false, error: `ชิ้นที่ ${i + 1} อ้างไซส์ที่ไม่มีในแบบตัด` };
@@ -166,6 +169,18 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     out.push(p);
   }
   return { ok: true, value: out };
+}
+
+/** เส้นใน: สูงสุด 40 เส้น · เส้นละ 2–200 จุด · ตัวเลขจริงในช่วง ±1000 ซม. · ผิดรูปแบบ = ทิ้งเส้นนั้น */
+export function cleanInnerPolylines(raw: unknown): Pt[][] {
+  if (!Array.isArray(raw)) return [];
+  const out: Pt[][] = [];
+  for (const L of raw.slice(0, 40)) {
+    if (!Array.isArray(L) || L.length < 2) continue;
+    const pts = L.slice(0, 200).map((p) => (Array.isArray(p) ? [Number(p[0]), Number(p[1])] : [NaN, NaN]));
+    if (pts.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 1000 && Math.abs(y) <= 1000)) out.push(pts.map(([x, y]) => [r2(x), r2(y)] as Pt));
+  }
+  return out;
 }
 
 export function cleanBags(raw: unknown): Clean<LayBag[]> {
@@ -224,14 +239,14 @@ export function cleanChecks(raw: unknown): LayCheck[] {
 export const normRot = (d: number): number => { const v = ((d % 360) + 360) % 360; return Math.round(v * 10) / 10; };
 
 // ─── รูปชิ้น ──────────────────────────────────────────────────────────────────
-export type PieceLocal = { cut: Pt[]; sew: Pt[]; holes: Pt[][]; w: number; h: number; area: number };
+export type PieceLocal = { cut: Pt[]; sew: Pt[]; holes: Pt[][]; inner: Pt[][]; w: number; h: number; area: number };
 
 /** รูปชิ้นในกรอบของตัวเอง (มุมซ้ายบนของกรอบเส้นตัด = 0,0) · withAllow=false = ใช้เส้นเย็บเป็นเส้นตัด */
-export function pieceLocal(p: Pick<LayPiece, "shape" | "holes" | "allow">, withAllow = true): PieceLocal {
+export function pieceLocal(p: Pick<LayPiece, "shape" | "holes" | "allow"> & { inner?: Pt[][] }, withAllow = true): PieceLocal {
   const g = pieceGeometry({ shape: p.shape, holes: p.holes ?? [], allow: withAllow ? p.allow : 0 });
   const box = g.cutBox;
   const sh = (P: Pt[]): Pt[] => P.map(([x, y]) => [x - box.x, y - box.y] as Pt);
-  return { cut: sh(g.cut), sew: sh(g.sew), holes: g.holesCut.map(sh), w: box.w, h: box.h, area: g.cutArea };
+  return { cut: sh(g.cut), sew: sh(g.sew), holes: g.holesCut.map(sh), inner: (p.inner ?? []).map(sh), w: box.w, h: box.h, area: g.cutArea };
 }
 
 /** เมทริกซ์ [a,b,c,d,e,f]: x' = a·u + c·v + e · y' = b·u + d·v + f */
@@ -252,7 +267,7 @@ export function itemMatrix(it: Pick<LayItem, "x" | "y" | "rot" | "flip">, w: num
   return [a, b, c, d, e, f];
 }
 
-export type Placed = { item: LayItem; piece: LayPiece; bag: LayBag; m: M6; cut: Pt[]; sew: Pt[]; holes: Pt[][]; local: PieceLocal; box: { x: number; y: number; w: number; h: number }; area: number };
+export type Placed = { item: LayItem; piece: LayPiece; bag: LayBag; m: M6; cut: Pt[]; sew: Pt[]; holes: Pt[][]; inner: Pt[][]; local: PieceLocal; box: { x: number; y: number; w: number; h: number }; area: number };
 
 export function polyBoxOf(P: Pt[]) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -278,7 +293,7 @@ export function placeAll(items: LayItem[], bags: LayBag[], patterns: Record<stri
     if (!local) { local = pieceLocal(piece, withAllow); cache.set(ck, local); }
     const m = itemMatrix(it, local.w, local.h);
     const cut = local.cut.map((p) => applyM(m, p));
-    out.push({ item: it, piece, bag, m, cut, sew: local.sew.map((p) => applyM(m, p)), holes: local.holes.map((h) => h.map((p) => applyM(m, p))), local, box: polyBoxOf(cut), area: local.area });
+    out.push({ item: it, piece, bag, m, cut, sew: local.sew.map((p) => applyM(m, p)), holes: local.holes.map((h) => h.map((p) => applyM(m, p))), inner: local.inner.map((h) => h.map((p) => applyM(m, p))), local, box: polyBoxOf(cut), area: local.area });
   }
   return out;
 }
@@ -432,9 +447,10 @@ export function scaleShapeBy(s: Shape, sx: number, sy: number): Shape {
   const b = shapeBox(s);
   return fitShape(s, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
 }
-export function scalePiece<T extends Pick<LayPiece, "shape" | "holes">>(p: T, sx: number, sy = sx): T {
+export function scalePiece<T extends Pick<LayPiece, "shape" | "holes" | "inner">>(p: T, sx: number, sy = sx): T {
   const out = { ...p, shape: scaleShapeBy(p.shape, sx, sy) };
   if (p.holes?.length) out.holes = p.holes.map((h) => scaleShapeBy(h, sx, sy));
+  if (p.inner?.length) out.inner = p.inner.map((L) => L.map(([x, y]) => [r2(x * sx), r2(y * sy)] as Pt));
   return out;
 }
 /** "วัดเส้นจริง 1 ชิ้น": ความกว้างที่อ่านจากไฟล์ vs ที่วัดจริง → % ที่ต้องปรับทั้งไฟล์ (ทศนิยม 1 ตำแหน่ง) */

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyM, bagLetters, bagPieces, bagStatus, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  applyM, bagLetters, bagPieces, bagStatus, cleanInnerPolylines, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
-import { shapeBox } from "@/lib/pattern-shape";
+import { parseSvgShapes, shapeBox } from "@/lib/pattern-shape";
 
 const PID = "11111111-1111-1111-1111-111111111111";
 const front: LayPiece = { id: "pf", part: "front", name: "ด้านหน้า", shape: rectShape(32, 24), count: 1, mirror: false, allow: 1, src: "rect" };
@@ -186,5 +186,20 @@ describe("ไซส์ + นำเข้าไฟล์", () => {
     expect(guessPartFromName("ฐานกระเป๋า")).toBe("bottom");
     expect(guessPartFromName("Pattern_31621")).toBe(null);
     expect(partFromShapeType("body", 1)).toBe("back");
+  });
+});
+
+describe("เส้นพับ / เส้นใน", () => {
+  it("อ่านเส้นเปิดจาก SVG (path 2 จุด · <line>) แยกจากชิ้น", () => {
+    const r = parseSvgShapes(`<svg xmlns="http://www.w3.org/2000/svg" width="20cm" height="20cm" viewBox="0 0 20 20"><path d="M0 0H10V10H0Z"/><path stroke="#f00" d="M5 0V10"/><line x1="0" y1="5" x2="10" y2="5"/></svg>`);
+    expect(r?.pieces.length).toBe(1);
+    expect(r?.lines?.length).toBe(2);
+  });
+  it("ตรวจเส้นใน: ทิ้งเส้นผิดรูปแบบ · ย่อ/ขยายตามชิ้น · ย้ายตามชิ้นบนผ้า", () => {
+    expect(cleanInnerPolylines([[[0, 0], [1, 1]], [[0, 0]], "x", [[0, NaN], [1, 1]]])).toEqual([[[0, 0], [1, 1]]]);
+    expect(scalePiece({ shape: rectShape(10, 10), inner: [[[5, 0], [5, 10]]] }, 2).inner).toEqual([[[10, 0], [10, 20]]]);
+    const p: LayPiece = { ...front, allow: 0, inner: [[[16, 0], [16, 24]]] };
+    const [pl] = placeAll([{ id: "a", bag: "b1", piece: "pf", copy: 0, x: 50, y: 40, rot: 0, flip: false }], [bag], { [PID]: { pieces: [p] } });
+    expect(pl.inner[0][0][0]).toBeCloseTo(50, 5);   // เส้นกลางชิ้นอยู่กลางชิ้นบนผ้า
   });
 });
