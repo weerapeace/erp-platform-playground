@@ -13,6 +13,8 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "@/components/i18n";
+import { ensureSaveShortcutListener, setSaveShortcutNotice } from "@/lib/save-shortcut";
 
 type Variant = "success" | "error" | "warning" | "info";
 type ToastAction = { label: string; onClick: () => void };
@@ -124,6 +126,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     action:  (m, label, onClick, o) => show(m, o?.variant ?? "success", { label, onClick }, o?.ms, o?.more),
     undo:    (m, onUndo, o) => show(m, "success", { label: o?.label ?? "ย้อนกลับ", onClick: () => { void onUndo(); } }, o?.ms ?? UNDO_MS),
   }), [show]);
+
+  // Ctrl+S ทั้งระบบ (lib/save-shortcut): ติดตัวฟังครั้งเดียว → ป๊อปกลางที่มีปุ่ม "บันทึก" กด Ctrl+S ได้เลย
+  // กดตอนยังไม่มีอะไรให้บันทึก / ป๊อปมีปุ่มบันทึกหลายปุ่ม → แจ้งมุมจอ (ไม่เงียบ)
+  const t = useT();
+  useEffect(() => {
+    ensureSaveShortcutListener();
+    setSaveShortcutNotice((kind) => show(kind === "nothing"
+      ? t("ยังไม่มีอะไรให้บันทึก", "Nothing to save yet")
+      : t("ป๊อปนี้มีปุ่มบันทึกหลายปุ่ม — กดปุ่มที่ต้องการเอง", "This popup has several save buttons — click the one you want"), "info", undefined, 2500));
+    return () => setSaveShortcutNotice(null);
+  }, [show, t]);
 
   return (
     <ToastCtx.Provider value={api}>

@@ -293,6 +293,22 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "save-bar.md",
   },
   {
+    key: "save-button", label: "ปุ่มบันทึกกลาง (Ctrl+S ในตัว)", code: "SaveButton", category: "input",
+    source: { path: "components/save-button" },
+    what: "ปุ่ม \"บันทึก\" ตัวเดียวใช้ทุกหน้า/ทุกป๊อป · Ctrl+S (⌘S) กดปุ่มนี้ แป้นไทยได้ · ขึ้น \"กำลังบันทึก…\" และกดซ้ำไม่ได้จนเสร็จ (onSave คืน Promise) · ยังไม่มีอะไรให้บันทึก = แจ้งมุมจอ",
+    when: "ป๊อป/หน้าที่มีปุ่มบันทึกเดี่ยว ๆ ที่ยังเขียนปุ่มเอง — หน้าใหม่ใช้ตัวนี้ หน้าเก่าค่อยย้าย",
+    notWhen: "ฟอร์มที่ใช้ ERPForm / SaveBar / SaveAllBar / FooterSave อยู่แล้ว (มีปุ่ม + Ctrl+S ในตัว) · ปุ่มที่ทำอย่างอื่น เช่น ส่งอนุมัติ/ยืนยันลบ",
+    doc: "save-shortcut.md",
+  },
+  {
+    key: "save-shortcut", label: "Ctrl+S = บันทึก ทั้งระบบ", code: "useSaveShortcut · lib/save-shortcut", category: "system",
+    source: { path: "lib/save-shortcut" },
+    what: "กด Ctrl+S (⌘S) แล้วระบบหาตัวบันทึกบนสุดให้เอง: ตัวที่ลงทะเบียน (useSaveShortcut) → ถ้าป๊อปกลางที่เปิดทับไม่ได้ลงทะเบียน จะกดปุ่ม \"บันทึก\" ในป๊อปให้อัตโนมัติ (ปุ่มบันทึกหลายปุ่ม = ไม่กด กันกดผิด) → ยังไม่มีอะไรให้บันทึก = แจ้งมุมจอ · แป้นไทยได้",
+    when: "ฟอร์ม/กระดานที่บันทึกด้วยปุ่มของตัวเอง → เรียก useSaveShortcut(save, { enabled: dirty && !saving }) · ปุ่มที่ไม่อยากให้ Ctrl+S กด → ใส่ data-no-save-shortcut",
+    notWhen: "เขียน keydown เช็ก Ctrl+S เอง (ห้าม — ป๊อปซ้อนจะบันทึกผิดตัว) · หน้าที่บันทึกอัตโนมัติทุกการแก้",
+    doc: "save-shortcut.md",
+  },
+  {
     key: "save-all", label: "บันทึกทั้งหมด (แก้หลายแถว)", code: "useSaveAll / SaveAllBar", category: "input",
     source: { path: "components/save-bar/save-all" },
     what: "แก้หลายแถวแล้วกด \"บันทึกทั้งหมด (N)\" ครั้งเดียว · แถวที่แก้ค้างมีแถบส้ม · บอกผลสำเร็จ/พลาด · ย้อนกลับได้ · Ctrl+S",

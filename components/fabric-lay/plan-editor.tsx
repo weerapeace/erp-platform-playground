@@ -7,6 +7,7 @@
  *   ชุดกระดานกลาง board-kit (ล็อก · กล่องเครื่องมือ · เต็มจอ) · ซูม useCanvasZoom · ย้อนกลับ/ทำซ้ำ · บันทึก Ctrl+S
  *   JPEG สรุป (components/fabric-lay/summary-image) · คำสั่ง ChatGPT · พิมพ์ใบตัดผ้า · กด "ตัดแล้ว" = หักพื้นที่ออกจากผ้า (ยกเลิกได้)
  */
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
@@ -250,8 +251,7 @@ export function PlanEditor({ id }: { id: string }) {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       const k = keyRef.current, c = e.code;
       if (e.ctrlKey || e.metaKey) {
-        if (c === "KeyS") { e.preventDefault(); void k.save(); }
-        else if (c === "KeyZ" && !e.shiftKey) { e.preventDefault(); k.undo(); }
+        if (c === "KeyZ" && !e.shiftKey) { e.preventDefault(); k.undo(); }
         else if (c === "KeyY" || (c === "KeyZ" && e.shiftKey)) { e.preventDefault(); k.redo(); }
         return;
       }
@@ -268,6 +268,8 @@ export function PlanEditor({ id }: { id: string }) {
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
+  // Ctrl+S = บันทึก (ของกลาง useSaveShortcut · พิมพ์อยู่ในช่องก็กดได้ · มีป๊อปเปิดทับ = ป๊อปได้บันทึกก่อน)
+  useSaveShortcut(() => { void keyRef.current.save(); }, { enabled: dirty && !busy, active: canEdit });
 
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
   if (!plan || !doc) return <div className="p-6"><LoadingState /></div>;

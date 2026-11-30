@@ -19,6 +19,7 @@ import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { shortcutKey } from "@/lib/shortcut-key";
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { downloadBlob } from "@/lib/pdf-merge-engine";
 import { buildBlockPdf } from "@/lib/block-print-pdf";
 import {
@@ -216,7 +217,7 @@ export function BlockPrintEditor({ id }: { id: string }) {
     toast.success(`ส่งออก SVG ${on.length} ชิ้นแล้ว`);
   };
 
-  // คีย์ลัด (ไม่ยุ่งตอนพิมพ์ในช่อง — ให้ช่องย้อนเองได้)
+  // คีย์ลัด Ctrl+Z / Ctrl+Y (ไม่ยุ่งตอนพิมพ์ในช่อง — ให้ช่องย้อนเองได้) · Ctrl+S อยู่ด้านล่าง (ของกลาง)
   const keyRef = useRef({ undo, redo, save, step });
   keyRef.current = { undo, redo, save, step };
   useEffect(() => {
@@ -224,7 +225,6 @@ export function BlockPrintEditor({ id }: { id: string }) {
       if (keyRef.current.step === "group") return;   // หน้าเลือกชิ้นมีคีย์ลัดของตัวเอง
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = shortcutKey(e).toLowerCase();
-      if (k === "s") { e.preventDefault(); void keyRef.current.save(); return; }
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       if (k === "z" && !e.shiftKey) { e.preventDefault(); keyRef.current.undo(); }
@@ -233,6 +233,8 @@ export function BlockPrintEditor({ id }: { id: string }) {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
+  // Ctrl+S = บันทึก (ของกลาง useSaveShortcut · มีป๊อปเปิดทับ = ป๊อปได้บันทึกก่อน · ยังไม่ได้แก้ = แจ้ง "ยังไม่มีอะไรให้บันทึก")
+  useSaveShortcut(() => keyRef.current.save(), { enabled: dirty && !saving, active: canEdit && step !== "group" });
 
   const pick = (pid: string, multi: boolean) =>
     setSel((cur) => (multi ? (cur.includes(pid) ? cur.filter((x) => x !== pid) : [...cur, pid]) : [pid]));

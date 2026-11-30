@@ -6,6 +6,7 @@
  *            · ดึงจากสตูดิโอแพทเทิร์น (/api/pattern-projects — ชิ้น/จำนวน/เผื่อเย็บตามแพทเทิร์น)
  *   แก้ได้ทุกช่อง · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) · บันทึก (Ctrl+S) · ออกโดยไม่บันทึก = เตือน
  */
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
@@ -153,13 +154,14 @@ export function PatternEditor({ id }: { id: string }) {
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA");
       const k = e.code;
-      if (k === "KeyS") { e.preventDefault(); void keyRef.current.save(); }
-      else if (!typing && k === "KeyZ" && !e.shiftKey) { e.preventDefault(); keyRef.current.undo(); force((n) => n + 1); }
+      if (!typing && k === "KeyZ" && !e.shiftKey) { e.preventDefault(); keyRef.current.undo(); force((n) => n + 1); }
       else if (!typing && (k === "KeyY" || (k === "KeyZ" && e.shiftKey))) { e.preventDefault(); keyRef.current.redo(); force((n) => n + 1); }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
+  // Ctrl+S = บันทึก (ของกลาง useSaveShortcut · มีป๊อปเปิดทับ = ป๊อปได้บันทึกก่อน)
+  useSaveShortcut(() => keyRef.current.save(), { enabled: dirty && !busy, active: canEdit });
 
   // ── เพิ่มชิ้น ──
   const addRect = () => {
