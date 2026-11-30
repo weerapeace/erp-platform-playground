@@ -5,12 +5,13 @@
  * นับสต๊อก (/inventory/count) — เปิดรอบนับ → ถ่ายยอดปัจจุบัน → กรอกจำนวนจริง → เทียบส่วนต่าง → ปรับอัตโนมัติ
  */
 import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
 import { WarehousePicker, SkuPicker } from "@/components/pickers";
 import type { WarehousePickerValue } from "@/components/pickers";
 import { usePermission, AccessDenied } from "@/components/auth";
+import { ScanInput } from "@/components/scan-input";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine } from "@/app/api/inventory/count/route";
 
@@ -41,13 +42,12 @@ export default function CountPage() {
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [confirmApply, setConfirmApply] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [scanCode, setScanCode] = useState("");
+  const [lastLineId, setLastLineId] = useState<string | null>(null);   // ตัวที่สแกนล่าสุด — โชว์ตัวใหญ่ + ปุ่ม −1/+1 (มือถือ)
   const [addKey, setAddKey] = useState(0);
   const [addingNeeded, setAddingNeeded] = useState(false);
   // ยกเลิกรอบนับ / เปิดกลับ
   const [cancelTarget, setCancelTarget] = useState<CountSession | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
-  const scanRef = useRef<HTMLInputElement>(null);
 
   const loadSessions = useCallback(async () => {
     setLoading(true); setError(null);
@@ -78,11 +78,11 @@ export default function CountPage() {
     if (id) void openSession(id);
   }, [canView, openSession]);
 
-  const openNew = async () => {
-    if (!openWh) { setError("เลือกคลังก่อน"); return; }
+  const openNew = async (warehouseCode?: string) => {
+    if (!openWh && !warehouseCode) { setError("เลือกคลังก่อน"); return; }
     setOpening(true); setError(null);
     try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open", warehouse_id: openWh.id }) });
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: openWh!.id }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
       flash("เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
@@ -136,19 +136,24 @@ export default function CountPage() {
     });
     setCounted((m) => ({ ...m, [line.id]: line.counted_qty == null ? "" : String(line.counted_qty) }));
   };
-  const doScan = async () => {
-    const code = scanCode.trim();
+  const doScan = async (raw: string) => {
+    const code = raw.trim();
     if (!code || !active) return;
-    setScanCode("");
     try {
       const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "scan", count_id: active.session.id, code }) });
       const j = await res.json();
       if (j.error) { setError(j.error); return; }
       if (!j.found) { setError(`ไม่พบบาร์โค้ด/รหัส: ${code}`); return; }
-      upsertLine(j.line); setError(null);
+      upsertLine(j.line); setError(null); setLastLineId(j.line.id);
       flash(`✓ ${j.line.product_sku} — นับแล้ว ${fmt(j.line.counted_qty)}`);
     } catch { setError("สแกนไม่สำเร็จ"); }
-    finally { scanRef.current?.focus(); }
+  };
+  /** ปรับจำนวนของตัวล่าสุด ±1 (สแกนเกิน/พลาด แก้ได้ทันที) */
+  const bumpLine = async (line: CountLine, next: number) => {
+    const v = Math.max(0, next);
+    setCounted((m) => ({ ...m, [line.id]: String(v) }));
+    setActive((a) => (a ? { ...a, lines: a.lines.map((l) => (l.id === line.id ? { ...l, counted_qty: v } : l)) } : a));
+    await saveLine(line, String(v));
   };
   const addLine = async (productId: string) => {
     if (!active) return;
@@ -194,7 +199,7 @@ export default function CountPage() {
 
   return (
     <PlaygroundShell>
-      <div className="max-w-5xl mx-auto px-6 py-6">
+      <div className="max-w-5xl mx-auto px-3 py-4 sm:px-6 sm:py-6">
         <div className="flex items-center justify-between mb-4">
           <div>
             <h1 className="text-2xl font-semibold text-slate-800">🔢 นับสต๊อก</h1>
@@ -215,12 +220,19 @@ export default function CountPage() {
                   <span className="text-xs text-slate-500">เลือกคลังที่จะนับ</span>
                   <div className="mt-1"><WarehousePicker value={openWh} onChange={setOpenWh} /></div>
                 </div>
-                <button onClick={openNew} disabled={opening || !openWh}
+                <button onClick={() => void openNew()} disabled={opening || !openWh}
                   className="h-9 px-4 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
                   {opening ? "กำลังเปิด…" : "เปิดรอบนับ"}
                 </button>
               </div>
               <p className="text-[11px] text-slate-400 mt-2">💡 ระบบจะ &ldquo;ถ่ายยอดปัจจุบัน&rdquo; ของคลังไว้ แล้วให้เดินนับกรอกจำนวนจริง</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                <button onClick={() => void openNew("WH-ONLINE")} disabled={opening}
+                  className="h-9 px-3 text-sm font-medium rounded-lg border border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">
+                  ＋ เปิดรอบนับคลังออนไลน์ (WH-ONLINE)
+                </button>
+                <span className="text-[11px] text-slate-400">ตั้งยอดตั้งต้นของที่ขายออนไลน์ก่อนเปิดซิงก์สต็อกขึ้นร้าน · สแกนด้วยกล้องมือถือ/เครื่องยิงได้</span>
+              </div>
             </div>
 
             {/* ลิสต์รอบนับ */}
@@ -300,12 +312,8 @@ export default function CountPage() {
             {!isApplied && (
               <div className="mb-3 p-3 bg-blue-50/60 border border-blue-200 rounded-xl flex items-end gap-3 flex-wrap">
                 <div className="flex-1 min-w-[240px]">
-                  <span className="text-xs font-medium text-slate-600">📷 สแกนบาร์โค้ด (นับ +1 อัตโนมัติ)</span>
-                  <input ref={scanRef} value={scanCode} autoFocus
-                    onChange={(e) => setScanCode(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void doScan(); } }}
-                    placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter"
-                    className="mt-1 w-full h-10 px-3 border border-blue-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-200" />
+                  <span className="text-xs font-medium text-slate-600">📷 สแกนบาร์โค้ด (นับ +1 อัตโนมัติ) — กล้องมือถือ / เครื่องยิง / พิมพ์รหัส</span>
+                  <div className="mt-1"><ScanInput onScan={(c) => void doScan(c)} allowTypedRepeat placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter" /></div>
                 </div>
                 <div className="w-60">
                   <span className="text-xs font-medium text-slate-600">➕ หรือค้นหาเพิ่มสินค้า</span>
@@ -323,8 +331,29 @@ export default function CountPage() {
               </div>
             )}
 
+            {/* ตัวที่สแกนล่าสุด — ตัวใหญ่ + แก้ ±1 (สแกนเกิน/พลาด) */}
+            {!isApplied && (() => {
+              const last = active.lines.find((l) => l.id === lastLineId);
+              if (!last) return null;
+              const cur = Number(counted[last.id] || 0);
+              return (
+                <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] text-slate-500">สแกนล่าสุด</div>
+                    <div className="font-mono text-sm text-slate-800">{last.product_sku}</div>
+                    <div className="truncate text-xs text-slate-500">{last.product_name}</div>
+                  </div>
+                  <div className="text-right"><div className="text-[11px] text-slate-500">นับแล้ว</div><div className="text-3xl font-semibold tabular-nums text-emerald-700">{fmt(cur)}</div></div>
+                  <div className="flex gap-2">
+                    <button onClick={() => void bumpLine(last, cur - 1)} className="h-11 w-14 rounded-lg border border-slate-300 bg-white text-lg hover:bg-slate-50" aria-label="ลบ 1">−1</button>
+                    <button onClick={() => void bumpLine(last, cur + 1)} className="h-11 w-14 rounded-lg border border-emerald-300 bg-white text-lg text-emerald-700 hover:bg-emerald-50" aria-label="เพิ่ม 1">+1</button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* ตารางนับ */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
               <table className="w-full text-sm">
                 <thead><tr className="text-[11px] text-slate-400 border-b border-slate-100 bg-slate-50/50">
                   <th className="text-left font-medium px-3 py-2">SKU</th>
@@ -342,7 +371,7 @@ export default function CountPage() {
                     const has = c !== "" && c != null;
                     const diff = has ? Number(c) - l.system_qty : 0;
                     return (
-                      <tr key={l.id} className="border-b border-slate-50">
+                      <tr key={l.id} className={`border-b border-slate-50 ${l.id === lastLineId ? "bg-emerald-50/60" : ""}`}>
                         <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{l.product_sku}</td>
                         <td className="px-3 py-1.5">{l.product_name}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums font-mono text-slate-600">{fmt(l.system_qty)}</td>

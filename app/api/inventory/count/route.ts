@@ -83,8 +83,14 @@ export async function POST(request: NextRequest) {
 
   if (action === "open") {
     const denied = await guardApi(request, "stock.view"); if (denied) return denied;
-    if (!body.warehouse_id) return NextResponse.json({ error: "เลือกคลังก่อน" }, { status: 400 });
-    const { data, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: body.warehouse_id, p_actor: actor });
+    // warehouse_code = ปุ่มลัด "นับคลังออนไลน์" (หน้าสต็อกขายออนไลน์) — หา id จากรหัสคลัง
+    let whId = body.warehouse_id as string | undefined;
+    if (!whId && typeof body.warehouse_code === "string" && body.warehouse_code) {
+      const { data: w } = await admin.from("erp_playground_warehouses").select("id").eq("code", body.warehouse_code).maybeSingle();
+      whId = (w as { id?: string } | null)?.id;
+    }
+    if (!whId) return NextResponse.json({ error: "เลือกคลังก่อน" }, { status: 400 });
+    const { data, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: whId, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ id: data, error: null });
   }

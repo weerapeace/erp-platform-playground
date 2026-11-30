@@ -20,6 +20,8 @@ type Props = {
   paused?: boolean;
   autoFocus?: boolean;
   placeholder?: string;
+  /** true = ยิง/พิมพ์รหัสเดิมซ้ำติดกันได้ (นับของชิ้นเหมือนกันทีละชิ้น เช่น หน้านับสต๊อก) · กล้องยังกันอ่านซ้ำ 2.5 วิเหมือนเดิม */
+  allowTypedRepeat?: boolean;
 };
 
 type CamState = "off" | "starting" | "on" | "error";
@@ -36,7 +38,7 @@ export const getBarcodeDetector = (): BarcodeDetectorCtor | undefined =>
 /** กันอ่านซ้ำรัว ๆ — รหัสเดิมภายใน 2.5 วิ ถือว่าเป็นการอ่านครั้งเดิม */
 const REPEAT_MS = 2500;
 
-export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter" }: Props) {
+export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false }: Props) {
   const [text, setText] = useState("");
   const [cam, setCam] = useState<CamState>("off");
   const [camNote, setCamNote] = useState<string | null>(null);
@@ -50,15 +52,15 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
   const pausedRef = useRef(paused);
   useEffect(() => { pausedRef.current = paused; }, [paused]);
 
-  const emit = useCallback((code: string) => {
+  const emit = useCallback((code: string, typed = false) => {
     const v = code.trim();
     if (!v) return;
     const now = Date.now();
-    if (lastRef.current.code === v && now - lastRef.current.at < REPEAT_MS) return;
+    if (!(typed && allowTypedRepeat) && lastRef.current.code === v && now - lastRef.current.at < REPEAT_MS) return;
     lastRef.current = { code: v, at: now };
     if (navigator.vibrate) navigator.vibrate(60);
     onScan(v);
-  }, [onScan]);
+  }, [onScan, allowTypedRepeat]);
 
   const stopCam = useCallback(() => {
     if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
@@ -152,7 +154,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
     <div className="space-y-3">
       {/* ช่องกรอก — เครื่องยิง USB ยิงลงตรงนี้ (ทำตัวเหมือนคีย์บอร์ด) */}
       <form
-        onSubmit={(e) => { e.preventDefault(); emit(text); setText(""); }}
+        onSubmit={(e) => { e.preventDefault(); emit(text, true); setText(""); }}
         className="flex gap-2"
       >
         <input
