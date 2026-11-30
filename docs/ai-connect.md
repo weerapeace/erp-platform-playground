@@ -142,6 +142,28 @@
 | `components/ai-connect/jobs-panel.tsx` | แท็บหน้าตั้งค่า |
 | `supabase/migrations/202612301700_ai_connect_jobs.sql` | ตาราง `erp_ai_connect_jobs` + งานตั้งต้น 3 งาน |
 
+## รอบ 6 — รายงาน Patty (2026-11-30 · เจ้าของสั่ง "ทำ A แล้วต่อ B")
+
+**A แก้ของเดิม**
+- `find_products`: ทุกแถวมี `erp_link` · ค้นรหัส SKU ลูกได้ (คำเดียวที่มีตัวเลข → ค้น `skus_v2.code` → คืนสินค้าแม่ + `matched_child_sku`) — แก้ที่ของกลาง `lib/parent-sku-search-server` (ผู้ช่วย LINE ได้ด้วย)
+- `list_tasks`: เช็กความพร้อมสดของงานที่โชว์ (ตัวเดียวกับการ์ด · จดผลกลับลงงาน ทีละ 5) → จัดกลุ่ม เกือบเสร็จ / ครึ่งทาง / ขาดเยอะ / ยังไม่เช็ก เรียงใกล้เสร็จก่อน · แต่ละแถวมี "ขาดอะไร" 1 บรรทัด · `scope=mine` ไม่มีงาน → แสดงทั้งบอร์ด + บอกเหตุผล
+- **กล่องแกลเลอรีรูปในแชต** (MCP Apps `ui://erp/photo-gallery` · `lib/mcp/photo-gallery-view.ts` · เจ้าของเลือกข้อ 1 2 3 5): แท็บแยกชนิดรูป · กดขยาย + เลื่อนซ้าย/ขวา (ปุ่ม/ลูกศร) · ปุ่ม "เปิดในหน้า ERP" + "เปิดรูปเต็ม" (ui/open-link) · โชว์เองทุกครั้งที่เรียก `get_product_images` / `get_design_sheet` / `get_content_album_images` (ข้อมูล `structuredContent.gallery`)
+  - รูปโหลดจาก `/api/r2-image` → ต้องประกาศโดเมน ERP + ตัวเสิร์ฟรูป (erp-img) ใน `csp.resourceDomains` (`lib/mcp/app-resources`)
+  - แอปที่โชว์กล่องไม่ได้: ข้อความบอก Claude ให้ส่งลิงก์หน้าสินค้า/ลิงก์รูปให้ผู้ใช้ · คุยด้วยเสียงโชว์รูปไม่ได้
+
+**B โมดูลใหม่**
+- `create_task` / `undo_create_task`: สร้างงานบนบอร์ด WIP — เรียกครั้งแรก = พรีวิว (จับชื่อแบรนด์/คน/สินค้า/ชนิดงานกับของจริง + บอกตัวที่ไม่เจอ) · `confirm=true` หลังผู้ใช้ตกลง · ใช้ของกลาง **`lib/creative-task-create-server` `createCreativeTask`** (ย้ายมาจาก POST /api/creative-tasks — ปุ่มสร้างงานในหน้าเว็บใช้ตัวเดียวกัน: เลขงาน · ผู้รับผิดชอบ · กระดิ่ง · กลุ่ม LINE · audit) · ย้อน = ลบแบบซ่อน (กู้ได้) เฉพาะงานที่ตัวเองสร้างภายใน 24 ชม. · สิทธิ์ `tasks.create` · โหมดอ่านอย่างเดียวสร้างไม่ได้
+- `list_design_sheets` / `get_design_sheet` (Design Dashboard · `design_sheets` · สิทธิ์ products.view): สถานะจาก `erp_workflow_states` (entity design_sheet) · รออะไรอยู่ (`loadChecklistSummaries`) · คอมเมนต์ล่าสุด · รอบเสนอราคา (ราคาเห็นเฉพาะ products.cost.view/แอดมิน) · รูปแนบ (`erp_playground_attachments` entity `design_sheet`)
+- `list_content_calendar` (Content Calendar · `erp_creative_content` · tasks.view · อ่านอย่างเดียว): ช่วงวันไทย (ค่าเริ่ม วันนี้ +14 วัน) · ช่องทาง · สถานะ · สินค้า · แคปชันเขียนแล้ว/ยังขาดช่องไหน · อัลบั้ม
+- `list_content_albums` / `get_content_album_images` (เมนู Contents · `lib/content-albums-server` · assets.view): สถานะคิดสด · ไฟล์ · รูปที่เลือกใช้ · ลิงก์รูปต่อไฟล์
+- ยังไม่ทำ: สร้าง/แก้โพสต์ในปฏิทินจากแชต (ขั้นถัดไป) · โมดูลออเดอร์/สต็อก/Marketplace
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `lib/mcp/erp-content-tools-server.ts` | Design Dashboard + Content Calendar + Contents (อ่าน) · `imageUrl` |
+| `lib/mcp/photo-gallery-view.ts` | กล่องแกลเลอรีในแชต |
+| `lib/creative-task-create-server.ts` | สร้างงานหลัก (ของกลาง · หน้าเว็บ + Claude) |
+
 ## แก้ไข · ย้อนกลับ · ลบ
 
 - **บันทึกตรง** → ประวัติเวอร์ชัน (ป้าย "แก้โดย …") → ปุ่ม **ย้อนทั้งรอบ** (ทุกช่องที่ AI แก้ครั้งเดียวกัน) หรือย้อนทีละช่อง

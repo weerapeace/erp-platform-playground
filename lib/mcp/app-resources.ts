@@ -1,13 +1,18 @@
 /**
  * 🪟 หน้าจอเล็กที่โชว์ในแชต Claude (MCP Apps · resources/list + resources/read ของประตู /api/mcp)
- *   ตอนนี้มี 1 ตัว: กล่องติ๊กช่องของ start_job (lib/mcp/job-checklist-view)
+ *   กล่องติ๊กช่องของ start_job (lib/mcp/job-checklist-view) · กล่องแกลเลอรีรูป (lib/mcp/photo-gallery-view)
  *   domain = กล่องแยกของเราใน Claude: sha256(ลิงก์ประตู) 32 ตัวแรก + .claudemcpcontent.com (ตามคู่มือ claude.com/docs/connectors/building/mcp-apps)
  */
 import { createHash } from "node:crypto";
 import { JOB_CHECKLIST_HTML, JOB_CHECKLIST_URI, MCP_APP_MIME } from "@/lib/mcp/job-checklist-view";
+import { PHOTO_GALLERY_HTML, PHOTO_GALLERY_URI } from "@/lib/mcp/photo-gallery-view";
+
+/** ตัวเสิร์ฟรูป (redirect ของ /api/r2-image — next.config) · กล่องแกลเลอรีต้องโหลดรูปจากทั้งสองโดเมน */
+const IMG_WORKER = (process.env.IMG_WORKER_URL ?? "https://erp-img.weerapeace.workers.dev").trim().replace(/\/+$/, "");
 
 const APPS = [
-  { uri: JOB_CHECKLIST_URI, name: "job-checklist", title: "ERP job checklist", description: "Tick which fields Claude should fill for an ERP job (start_job).", html: JOB_CHECKLIST_HTML },
+  { uri: JOB_CHECKLIST_URI, name: "job-checklist", title: "ERP job checklist", description: "Tick which fields Claude should fill for an ERP job (start_job).", html: JOB_CHECKLIST_HTML, images: false },
+  { uri: PHOTO_GALLERY_URI, name: "photo-gallery", title: "ERP photo gallery", description: "Photos of a product / design sheet / Content album, grouped by kind, tap to enlarge.", html: PHOTO_GALLERY_HTML, images: true },
 ];
 
 export function mcpAppResources() {
@@ -24,7 +29,7 @@ export function readMcpAppResource(uri: string, origin: string) {
   return {
     contents: [{
       uri: app.uri, mimeType: MCP_APP_MIME, text: app.html,
-      _meta: { ui: { prefersBorder: true, domain: claudeSandboxDomain(origin), csp: { connectDomains: [], resourceDomains: [] } } },
+      _meta: { ui: { prefersBorder: true, domain: claudeSandboxDomain(origin), csp: { connectDomains: [], resourceDomains: app.images ? [origin, IMG_WORKER] : [] } } },
     }],
   };
 }

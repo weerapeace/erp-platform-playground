@@ -14,6 +14,9 @@ import { loadReadinessParents, loadReadinessRules, saveTaskReadiness } from "@/l
 import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-readiness";
 import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/product-text-save-server";
 import { createDraft } from "@/lib/ai-drafts-server";
+import { createCreativeTask } from "@/lib/creative-task-create-server";
+import { searchParentSkus } from "@/lib/parent-sku-search-server";
+import { writeAudit } from "@/lib/audit";
 import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
 
 type Content = { type: "text"; text: string };
@@ -38,7 +41,7 @@ export const TASK_TOOLS = [
   {
     name: "list_tasks",
     title: "List work in progress (WIP)",
-    description: "Creative/product tasks like the WIP board, overdue first. scope: 'mine' = tasks assigned to this user (default for non-admins), 'wip' = queue + ready + in progress (default for admins), 'in_progress' = only in progress. Each row has readiness like '4/8' (product data completeness). Use get_task_readiness to see what is missing.",
+    description: "Creative/product tasks like the WIP board. Readiness (product data completeness) is checked fresh for the shown tasks, and tasks come grouped: nearly_done / halfway / needs_a_lot / not_checked (no product linked), nearest-to-done first. Each row: task_no, title, readiness like '6/8', one line on what is missing, due text, erp_link. scope: 'mine' = tasks assigned to this user (if none, falls back to the whole board), 'wip' = queue + ready + in progress (default for admins), 'in_progress' = only in progress. Use get_task_readiness for the full plan of one task.",
     inputSchema: {
       type: "object",
       properties: {
@@ -48,7 +51,7 @@ export const TASK_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: false },
   },
   {
     name: "get_task_readiness",
@@ -110,6 +113,40 @@ export const TASK_TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
+  {
+    name: "create_task",
+    title: "Create a task on the WIP board",
+    description: "Create a new creative/product task (same as the ERP's New task button: task number, assignees, LINE/bell notices, audit). Call first WITHOUT confirm to get a preview (names resolved to real brands/people/products, plus anything that did not match); show it to the user; call again with confirm=true only after a clear yes. Afterwards give the user erp_link. If it was a mistake, undo_create_task removes it (within 24 h).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Task title" },
+        brand: { type: "string", description: "Brand name (optional)" },
+        assignees: { type: "array", items: { type: "string" }, description: "People's names or usernames (optional)" },
+        due_date: { type: "string", description: "YYYY-MM-DD (optional)" },
+        products: { type: "array", items: { type: "string" }, description: "Product (Parent SKU) or child SKU codes to link (optional)" },
+        task_type: { type: "string", description: "Task type name or code (optional — preview lists the choices)" },
+        priority: { type: "string", enum: ["low", "normal", "high", "urgent"] },
+        description: { type: "string" },
+        confirm: { type: "boolean", description: "true = create now (only after the user agreed to the preview)" },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "undo_create_task",
+    title: "Undo a task you just created",
+    description: "Remove (soft delete — an admin can restore it) a task that THIS user created within the last 24 hours, e.g. when create_task made a mistake. Ask the user first.",
+    inputSchema: {
+      type: "object",
+      properties: { task: { type: "string", description: "Task number like CT-202611-0008, or task id" } },
+      required: ["task"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
 ] as const;
 export type TaskToolName = (typeof TASK_TOOLS)[number]["name"];
 export const isTaskTool = (n: string): n is TaskToolName => TASK_TOOLS.some((t) => t.name === n);
@@ -167,12 +204,19 @@ const hasThai = (s: string | null | undefined) => /[฀-๿]/.test(s ?? "");
 export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: Record<string, unknown>): Promise<Result> {
   if (!ctx.can("tasks.view") && name !== "get_field_options" && name !== "save_product_fields")
     return err("This account has no permission to view tasks (tasks.view).");
+  if (name === "create_task") return createTaskTool(ctx, args);
+  if (name === "undo_create_task") return undoCreateTask(ctx, args);
 
   if (name === "list_tasks") {
-    const scope = args.scope === "wip" || args.scope === "in_progress" || args.scope === "mine" ? args.scope : (ctx.isAdmin ? "wip" : "mine");
+    const scopeAsked = args.scope === "wip" || args.scope === "in_progress" || args.scope === "mine" ? args.scope : (ctx.isAdmin ? "wip" : "mine");
     const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 50);
+    let scope: string = scopeAsked;
     let ids: string[] | null = null;
-    if (scope === "mine") { ids = await taskIdsForUser(ctx.admin, ctx.user.id); if (!ids.length) return json({ scope, tasks: [], note: "No tasks assigned to you. Use scope='wip' to see everyone's work." }); }
+    let scopeNote: string | undefined;
+    if (scope === "mine") {
+      ids = await taskIdsForUser(ctx.admin, ctx.user.id);
+      if (!ids.length) { ids = null; scope = "wip"; scopeNote = `No tasks are assigned to ${ctx.user.name} on the WIP board — showing the whole board instead. Tell the user this in one line.`; }
+    }
     let brandIds: string[] | null = null;
     if (typeof args.brand === "string" && args.brand.trim()) {
       const { data: b } = await ctx.admin.from("brands").select("id").ilike("name", `%${args.brand.trim().replace(/[%_,()]/g, "")}%`).limit(10);
@@ -185,13 +229,13 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     if (brandIds) cq = cq.in("brand_id", brandIds);
     const statuses = scope === "in_progress" ? ["in_progress"] : WIP;
     let q = ctx.admin.from("erp_creative_tasks")
-      .select("id, task_no, title, status, due_date, brand_id, priority, readiness_done, readiness_total")
+      .select("id, task_no, title, task_type, status, due_date, brand_id, priority, readiness_done, readiness_total")
       .eq("is_active", true).in("status", statuses).order("due_date", { ascending: true, nullsFirst: false }).limit(300);
     if (ids) q = q.in("id", ids);
     if (brandIds) q = q.in("brand_id", brandIds);
     const [{ data: counts }, { data, error }] = await Promise.all([cq, q]);
     if (error) return err("Couldn't load tasks, try again.");
-    type T = { id: string; task_no: string | null; title: string | null; status: string; due_date: string | null; brand_id: string | null; priority: string | null; readiness_done: number | null; readiness_total: number | null };
+    type T = { id: string; task_no: string | null; title: string | null; task_type: string | null; status: string; due_date: string | null; brand_id: string | null; priority: string | null; readiness_done: number | null; readiness_total: number | null };
     const rows = (data ?? []) as T[];
     const byStatus: Record<string, number> = {};
     for (const r of (counts ?? []) as { status: string }[]) byStatus[STATUS_TH[r.status] ?? r.status] = (byStatus[STATUS_TH[r.status] ?? r.status] ?? 0) + 1;
@@ -203,20 +247,45 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     ]);
     const bName = new Map(((brands ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
     const overdue = rows.filter((r) => (overdueDays(r.due_date) ?? -1) > 0).length;
+    // เช็กความพร้อมสดของงานที่โชว์ (ตัวเดียวกับการ์ด · จดผลกลับลงงาน) — ทีละ 5 งาน · สูงสุด 30
+    const fresh = new Map<string, { done: number; total: number; missing: string[]; noProduct: boolean }>();
+    const lang = ctx.lang === "th" ? "th" : "en";
+    for (let k = 0; k < top.length; k += 5) {
+      await Promise.all(top.slice(k, k + 5).map(async (t) => {
+        try {
+          const fr = await freshReadiness(ctx, t);
+          if (!fr.ok) return;
+          if (!fr.parents.length) { fresh.set(t.id, { done: 0, total: 0, missing: [], noProduct: true }); return; }
+          const miss = fr.items.filter((it) => !it.ok && !it.pending).map((it) => (lang === "th" ? it.label : it.label_en));
+          fresh.set(t.id, { done: fr.sum.done, total: fr.sum.total, missing: miss, noProduct: false });
+        } catch { /* งานไหนเช็กไม่ได้ ใช้ค่าเดิมบนการ์ด */ }
+      }));
+    }
+    type Row = { task_no: string | null; task_id: string; title: string | null; status: string; brand: string | null; people: string[]; due_text: string; readiness: string; missing: string; erp_link: string; ratio: number; group: string };
+    const out: Row[] = top.map((r) => {
+      const od = overdueDays(r.due_date);
+      const f = fresh.get(r.id);
+      const done = f ? f.done : r.readiness_done ?? 0;
+      const total = f ? f.total : r.readiness_total ?? 0;
+      const ratio = total ? done / total : -1;
+      const group = f?.noProduct || !total ? "not_checked" : ratio >= 0.8 || total - done <= 1 ? "nearly_done" : ratio >= 0.5 ? "halfway" : "needs_a_lot";
+      return {
+        task_no: r.task_no, task_id: r.id, title: r.title, status: STATUS_TH[r.status] ?? r.status,
+        brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
+        people: (asg.get(r.id) ?? []).map((a) => a.label),
+        due_text: od == null ? "no due date" : od > 0 ? `${od} days overdue` : od === 0 ? "due today" : `in ${-od} days`,
+        readiness: total ? `${done}/${total}` : "not checked yet",
+        missing: f?.noProduct ? "no product (Parent SKU) linked to this task yet" : f ? (f.missing.length ? f.missing.join(", ") : "nothing — ready") : "not checked",
+        erp_link: taskUrl(r.id), ratio, group,
+      };
+    });
+    const ORDER = ["nearly_done", "halfway", "needs_a_lot", "not_checked"];
+    out.sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group) || b.ratio - a.ratio);
+    const groups = Object.fromEntries(ORDER.map((g) => [g, out.filter((x) => x.group === g).map(({ ratio: _r, group: _g, ...x }) => x)]));
     return json({
-      scope, shown: top.length, total_in_scope: rows.length, overdue, all_open_by_status: byStatus,
-      tasks: top.map((r, i) => {
-        const od = overdueDays(r.due_date);
-        return {
-          n: i + 1, task_no: r.task_no, task_id: r.id, title: r.title, status: STATUS_TH[r.status] ?? r.status,
-          brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
-          people: (asg.get(r.id) ?? []).map((a) => a.label),
-          due: r.due_date, due_text: od == null ? "no due date" : od > 0 ? `${od} days overdue` : od === 0 ? "due today" : `in ${-od} days`,
-          readiness: r.readiness_total ? `${r.readiness_done}/${r.readiness_total}` : "not checked yet",
-          erp_link: taskUrl(r.id),
-        };
-      }),
-      hint: "Show as a numbered list (overdue first). The user can reply with a number or task_no → get_task_readiness.",
+      scope, scope_note: scopeNote, shown: top.length, total_in_scope: rows.length, overdue, all_open_by_status: byStatus,
+      groups,
+      format_hint: "Keep it short and easy to scan. Four headings in this order: nearly done / halfway / needs a lot / not checked yet (skip empty ones). Under each, one line per task: task_no · title · readiness · what is missing (one line) — make task_no a link (erp_link). Already sorted nearest-to-done first. The user can reply with a task_no → get_task_readiness.",
     });
   }
 
@@ -380,4 +449,103 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
   }
   if (rejected.length) result.not_accepted = rejected;
   return json(result);
+}
+
+// ── สร้างงานจากแชต (รายงาน Patty ข้อ 6) — ใช้ของกลาง createCreativeTask ตัวเดียวกับปุ่มสร้างงานในหน้าเว็บ ──
+const clean = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const like = (v: string) => v.replace(/[%_,()]/g, "");
+
+async function createTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.create")) return err("This account has no permission to create tasks (tasks.create).");
+  if (ctx.mode === "read") return err("This connection is read-only — it cannot create tasks.");
+  const title = clean(args.title, 300);
+  if (!title) return err("Give a task title.");
+  const unmatched: string[] = [];
+
+  let brand: { id: string; name: string } | null = null;
+  const brandQ = clean(args.brand, 80);
+  if (brandQ) {
+    const { data } = await ctx.admin.from("brands").select("id, name").ilike("name", `%${like(brandQ)}%`).limit(5);
+    const list = (data ?? []) as { id: string; name: string }[];
+    brand = list.find((b) => b.name.toLowerCase() === brandQ.toLowerCase()) ?? (list.length === 1 ? list[0] : null);
+    if (!brand) unmatched.push(list.length ? `brand "${brandQ}" matches several: ${list.map((b) => b.name).join(", ")}` : `brand "${brandQ}" not found`);
+  }
+
+  const people: { id: string; name: string }[] = [];
+  for (const n of (Array.isArray(args.assignees) ? args.assignees : []).map((x) => clean(x, 60)).filter(Boolean).slice(0, 10)) {
+    const { data } = await ctx.admin.from("user_profiles").select("id, display_name, username").eq("active", true)
+      .or(`display_name.ilike.%${like(n)}%,username.ilike.%${like(n)}%`).limit(5);
+    const list = (data ?? []) as { id: string; display_name: string | null; username: string | null }[];
+    const exact = list.find((p) => [p.display_name, p.username].some((v) => (v ?? "").toLowerCase() === n.toLowerCase()));
+    const hit = exact ?? (list.length === 1 ? list[0] : null);
+    if (hit) people.push({ id: hit.id, name: hit.display_name || hit.username || n });
+    else unmatched.push(list.length ? `person "${n}" matches several: ${list.map((p) => p.display_name || p.username).join(", ")}` : `person "${n}" not found`);
+  }
+
+  const products: { id: string; code: string | null; via?: string }[] = [];
+  for (const c of (Array.isArray(args.products) ? args.products : []).map((x) => clean(x, 60)).filter(Boolean).slice(0, 20)) {
+    const hits = await searchParentSkus(ctx.admin, c, 3);
+    const hit = hits.find((h) => (h.code ?? "").toLowerCase() === c.toLowerCase()) ?? hits.find((h) => h.matched_sku?.toLowerCase() === c.toLowerCase()) ?? (hits.length === 1 ? hits[0] : null);
+    if (hit && !products.some((p) => p.id === hit.id)) products.push({ id: hit.id, code: hit.code, via: hit.matched_sku });
+    else if (!hit) unmatched.push(`product "${c}" not found`);
+  }
+
+  const { data: types } = await ctx.admin.from("erp_task_types").select("code, name_th, name_en").eq("is_active", true).order("sort_order").limit(50);
+  const typeList = (types ?? []) as { code: string; name_th: string | null; name_en: string | null }[];
+  const typeQ = clean(args.task_type, 60).toLowerCase();
+  const type = typeQ ? typeList.find((t) => [t.code, t.name_th, t.name_en].some((v) => (v ?? "").toLowerCase() === typeQ)) ?? null : null;
+  if (typeQ && !type) unmatched.push(`task type "${String(args.task_type)}" not found`);
+
+  const due = clean(args.due_date, 10);
+  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return err("due_date must be YYYY-MM-DD.");
+  const priority = ["low", "normal", "high", "urgent"].includes(String(args.priority)) ? String(args.priority) : "normal";
+
+  const preview = {
+    title, brand: brand?.name ?? null, assignees: people.map((p) => p.name), due_date: due || null,
+    products: products.map((p) => (p.via ? `${p.code} (from child SKU ${p.via})` : p.code)),
+    task_type: type ? (ctx.lang === "th" ? type.name_th : type.name_en) || type.code : null, priority,
+    description: clean(args.description, 2000) || null,
+  };
+  if (args.confirm !== true) {
+    return json({
+      preview, unmatched: unmatched.length ? unmatched : undefined,
+      task_type_choices: type ? undefined : typeList.map((t) => `${t.code} — ${(ctx.lang === "th" ? t.name_th : t.name_en) || t.name_th}`),
+      next: "Show this preview (and anything unmatched — ask the user to pick). Call create_task again with confirm=true only after a clear yes.",
+    });
+  }
+  if (unmatched.length) return err(`Fix these first (ask the user): ${unmatched.join(" · ")}`);
+  const r = await createCreativeTask(ctx.admin, {
+    title, brand_id: brand?.id ?? null, assignee_ids: people.map((p) => p.id), due_date: due || null,
+    parent_sku_ids: products.map((p) => p.id), parent_sku_id: products[0]?.id ?? null,
+    task_type: type?.code ?? null, priority, description: preview.description,
+  }, { id: ctx.user.id, name: ctx.user.name });
+  if (!r.ok) return err(`The ERP couldn't create the task: ${r.error}`);
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.task_create", entityType: "creative_task", entityId: r.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { task_no: r.task_no, via: viaLabel(ctx.token.client), changes: { title: { old: null, new: title } } },
+  });
+  return json({ result: "created", task_no: r.task_no, task_id: r.id, ...preview, erp_link: taskUrl(r.id), undo: "If this was a mistake: undo_create_task (within 24 h)." });
+}
+
+async function undoCreateTask(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.create")) return err("This account has no permission to create tasks (tasks.create).");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const ref = clean(args.task, 60);
+  if (!ref) return err("Give the task number.");
+  const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title, created_by, created_at, is_active");
+  const { data } = await (UUID.test(ref) ? q.eq("id", ref) : q.ilike("task_no", like(ref))).maybeSingle();
+  const t = data as { id: string; task_no: string; title: string; created_by: string | null; created_at: string; is_active: boolean } | null;
+  if (!t) return err("Task not found.");
+  if (!t.is_active) return json({ result: "already removed", task_no: t.task_no });
+  if (t.created_by !== ctx.user.id) return err("You can only undo tasks you created yourself. Delete others in the ERP (needs tasks.delete).");
+  if (Date.now() - Date.parse(t.created_at) > 24 * 3600_000) return err("Older than 24 hours — delete it in the ERP instead.");
+  const now = new Date().toISOString();
+  const { error } = await ctx.admin.from("erp_creative_tasks").update({ is_active: false, updated_at: now }).eq("id", t.id);
+  if (error) return err("Couldn't remove the task, try again.");
+  await ctx.admin.from("erp_creative_content").update({ is_active: false, updated_at: now }).eq("task_id", t.id).eq("is_active", true);
+  await writeAudit(ctx.admin, {
+    action: "delete", entityType: "creative_task", entityId: t.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { task_no: t.task_no, via: `ai_connect · ${viaLabel(ctx.token.client)}`, undo_create: true, changes: { is_active: { old: true, new: false } } },
+  });
+  return json({ result: "removed", task_no: t.task_no, title: t.title, note: "Soft delete — an admin can restore it in the ERP." });
 }

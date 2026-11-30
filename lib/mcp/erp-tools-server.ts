@@ -17,6 +17,8 @@ import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-ser
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
+import { CONTENT_TOOLS, imageUrl, isContentTool, runContentTool } from "@/lib/mcp/erp-content-tools-server";
+import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
@@ -68,7 +70,7 @@ export const ERP_TOOLS = [
   {
     name: "get_product_images",
     title: "Get product photos",
-    description: "Returns the product photos as images so you can look at them, in this order: cover → gallery (additional images — size/spec photos are often here) → description/spec images → child SKU photos. The first text block says how many photos exist in total per kind and which ones are shown; ask for more with offset, or only some kinds with kinds. Read sizes only from numbers written in the photos — never guess.",
+    description: "Returns the product photos as images so you can look at them, in this order: cover → gallery (additional images — size/spec photos are often here) → description/spec images → child SKU photos. The first text block says how many photos exist in total per kind and which ones are shown; ask for more with offset, or only some kinds with kinds. Read sizes only from numbers written in the photos — never guess. The user also sees all the photos in a gallery box in apps that support it (or gets erp_link + per-photo links to tap).",
     inputSchema: {
       type: "object",
       properties: {
@@ -81,6 +83,7 @@ export const ERP_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
+    _meta: { ui: { resourceUri: PHOTO_GALLERY_URI }, "ui/resourceUri": PHOTO_GALLERY_URI },
   },
   {
     name: "save_product_text",
@@ -116,7 +119,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -162,11 +165,30 @@ async function resolveParent(ctx: AiConnectCtx, a: { id?: unknown; code?: unknow
   return ((data ?? []) as { id: string }[])[0]?.id ?? null;
 }
 
+/** กล่องแกลเลอรีในแชต (ui://erp/photo-gallery) — รูปทั้งหมดของสินค้า แยกชนิด */
+const GALLERY_KIND: Record<ImageKind, { th: string; en: string }> = {
+  cover: { th: "ปก", en: "Cover" }, gallery: { th: "รูปเพิ่มเติม", en: "Gallery" }, desc: { th: "รายละเอียด", en: "Description" }, sku: { th: "SKU ลูก", en: "Child SKUs" },
+};
+function productGallery(ctx: AiConnectCtx, code: string, id: string, all: { key: string; kind: ImageKind; sku?: string }[]): GalleryData {
+  const lang = ctx.lang === "th" ? "th" : "en";
+  const n: Partial<Record<ImageKind, number>> = {};
+  return {
+    title: code, lang, erp_link: productLink(id),
+    subtitle: (Object.keys(GALLERY_KIND) as ImageKind[]).map((k) => [k, all.filter((x) => x.kind === k).length] as const).filter(([, c]) => c).map(([k, c]) => `${GALLERY_KIND[k][lang]} ${c}`).join(" · "),
+    kinds: (Object.keys(GALLERY_KIND) as ImageKind[]).map((k) => ({ key: k, label: GALLERY_KIND[k][lang] })),
+    images: all.map((x) => {
+      n[x.kind] = (n[x.kind] ?? 0) + 1;
+      const label = x.sku ?? (x.kind === "cover" ? GALLERY_KIND.cover[lang] : `${GALLERY_KIND[x.kind][lang]} ${n[x.kind]}`);
+      return { kind: x.kind, label, thumb: imageUrl(x.key, 400) ?? "", full: imageUrl(x.key, 1600) ?? "" };
+    }).filter((x) => x.thumb),
+  };
+}
+
 const KIND_LABEL: Record<ImageKind, string> = { cover: "cover", gallery: "gallery (additional image)", desc: "description/spec image", sku: "child SKU photo" };
 const IMAGE_KINDS: ImageKind[] = ["cover", "gallery", "desc", "sku"];
 
 /** อ่านรูปจาก R2 → ย่อเป็น JPEG กว้างไม่เกิน width (ประหยัดขนาดที่ส่งให้ AI) · รูปไหนอ่าน/ย่อไม่ได้ก็ข้าม */
-async function imageForAi(key: string, width: number): Promise<{ data: string; mimeType: string } | null> {
+export async function imageForAi(key: string, width: number): Promise<{ data: string; mimeType: string } | null> {
   try {
     const obj = await r2GetObject(key);
     if (!obj) return null;
@@ -206,7 +228,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       brandIds = ((b ?? []) as { id: string }[]).map((x) => x.id);
       if (!brandIds.length) return json({ products: [], note: "No brand matched that name." });
     }
-    type Row = { id: string; code: string | null; name_th: string | null; name_en: string | null; brand_id: string | null; description: string | null; english_description: string | null };
+    type Row = { id: string; code: string | null; name_th: string | null; name_en: string | null; brand_id: string | null; description: string | null; english_description: string | null; matched_sku?: string };
     let rows: Row[];
     if (query) {
       rows = (await searchParentSkus(ctx.admin, query, missing || brandIds ? 50 : limit, "brand_id, description, english_description")) as unknown as Row[];
@@ -228,7 +250,11 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       products: rows.map((r) => ({
         id: r.id, code: r.code, name_th: r.name_th, name_en: r.name_en, brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
         has_thai_description: !!String(r.description ?? "").trim(), has_english_description: !!String(r.english_description ?? "").trim(),
+        matched_child_sku: r.matched_sku || undefined,
+        erp_link: productLink(r.id),
       })),
+      note: rows.some((r) => r.matched_sku) ? "matched_child_sku = the code you searched is a child SKU of this product (parent)." : undefined,
+      link_hint: "Give the user erp_link as a clickable link when you mention a product.",
     });
   }
 
@@ -299,12 +325,13 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     if (!p) return err("Product not found.");
     const all = await loadParentImages(ctx.admin, id, (p.cover_image_r2_key as string | null) ?? null);
     const code = p.code ?? id;
-    if (!all.length) return { content: [{ type: "text", text: `${code}: no photos in the ERP. Write only from the text facts and say so to the user.` }] };
+    const gallery = productGallery(ctx, code, id, all);
+    if (!all.length) return { content: [{ type: "text", text: `${code}: no photos in the ERP. Write only from the text facts and say so to the user.` }], structuredContent: { gallery } };
     const count = (k: ImageKind) => all.filter((x) => x.kind === k).length;
     const totals = `cover ${count("cover")} · gallery ${count("gallery")} · description/spec ${count("desc")} · child SKU ${count("sku")}`;
     const pool = want.length ? all.filter((x) => want.includes(x.kind)) : all;
     const page = pool.slice(offset, offset + max);
-    if (!page.length) return { content: [{ type: "text", text: `${code}: no more photos (offset ${offset} of ${pool.length}). All photos: ${totals}.` }] };
+    if (!page.length) return { content: [{ type: "text", text: `${code}: no more photos (offset ${offset} of ${pool.length}). All photos: ${totals}.` }], structuredContent: { gallery } };
     const imgs = await Promise.all(page.map((x) => imageForAi(x.key, 1024)));   // 1024px พอให้อ่านตัวเลขในรูปสเปคได้ (~40-70KB/รูป)
     const content: ToolContent[] = [];
     const lines: string[] = [];
@@ -320,7 +347,8 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     if (!content.length) return err("Could not read the photos right now. Try again.");
     const end = offset + page.length;
     const more = end < pool.length ? `\nMore photos: call again with offset=${end}${want.length ? " and the same kinds" : ""} (${pool.length - end} left).` : "\nThat is all the photos.";
-    return { content: [{ type: "text", text: `${code}: showing ${offset + 1}-${end} of ${pool.length} photo(s)${want.length ? ` (kinds: ${want.join(", ")})` : ""}. All photos: ${totals}.\n${lines.join("\n")}${more}` }, ...content] };
+    const forUser = `\nThe user sees all these photos in a gallery box only in apps that support it — otherwise give them this link to see them: ${productLink(id)}`;
+    return { content: [{ type: "text", text: `${code}: showing ${offset + 1}-${end} of ${pool.length} photo(s)${want.length ? ` (kinds: ${want.join(", ")})` : ""}. All photos: ${totals}.\n${lines.join("\n")}${more}${forUser}` }, ...content], structuredContent: { gallery } };
   }
 
   if (name === "save_product_text") {
@@ -381,11 +409,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
-    res = isJobTool(name) ? await runJobTool(ctx, name, args)
+    res = isContentTool(name) ? await runContentTool(ctx, name, args, imageForAi)
+      : isJobTool(name) ? await runJobTool(ctx, name, args)
       : isTaskTool(name) ? await runTaskTool(ctx, name, args)
       : await runToolInner(ctx, name as ToolName, args);
   }
@@ -394,7 +423,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
     res = err("The ERP had a problem running this tool. Try again in a moment.");
   }
   const brief: Record<string, unknown> = {};
-  for (const k of ["job", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "sheet", "album", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {
