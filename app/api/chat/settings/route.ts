@@ -15,12 +15,15 @@ import { cleanChatSettings } from "@/lib/chat/rules";
 import { loadChatSettings, saveChatSettings } from "@/lib/chat/settings";
 import { lineWebhookEndpoint } from "@/lib/chat/line-server";
 import { listShopChatStatus } from "@/lib/chat/shop-sync";
-import { CHAT_CHANNEL_INFO } from "@/lib/chat/rules";
-import { CHAT_CHANNELS } from "@/lib/chat/types";
+import { CHAT_CHANNEL_INFO, EMPTY_CHAT_SETTINGS } from "@/lib/chat/rules";
+import { CHAT_CHANNELS, type ChatSettings } from "@/lib/chat/types";
 
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };
+const AUTO_MODE_LABEL: Record<ChatSettings["auto_reply"]["mode"], string> = { off: "ปิด", trial: "ทดลอง (ไม่ส่งจริง)", on: "เปิดส่งจริง" };
+const metaList = (s: ChatSettings) => Object.entries(s.meta_pages)
+  .flatMap(([b, v]) => [v.facebook ? `facebook:${b}` : "", v.instagram ? `instagram:${b}` : ""]).filter(Boolean).sort().join(", ");
 
 function appOrigin(request: NextRequest): string {
   const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || new URL(request.url).host;
@@ -61,21 +64,25 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   const shop_status = await listShopChatStatus(admin).catch(() => []);
   return NextResponse.json({
-    settings: canManage ? settings : { line_bots: {}, quick_replies: settings.quick_replies, shops: settings.shops, notify: settings.notify },
+    // คนที่ไม่ได้ตั้งค่า: ไม่ส่งบอท/กฎตอบอัตโนมัติ/เพจ (ส่งเฉพาะที่หน้าแชทต้องใช้ — ข้อความสำเร็จรูป · ป้าย · ข้อความแจ้งเลขพัสดุ)
+    settings: canManage ? settings : {
+      ...EMPTY_CHAT_SETTINGS, quick_replies: settings.quick_replies, shops: settings.shops, notify: settings.notify,
+      tags: settings.tags, tracking_template: settings.tracking_template,
+    },
     bots, shop_status, can_manage: canManage, error: null,
   }, { headers: NO_STORE });
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "chat.settings"); if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { line_bots?: unknown; quick_replies?: unknown; shops?: unknown; notify?: unknown };
+  const body = (await request.json().catch(() => ({}))) as Partial<Record<keyof ChatSettings, unknown>>;
   const admin = supabaseAdmin();
   const cur = await loadChatSettings(admin);
+  // ช่องที่ไม่ได้ส่งมา = คงค่าเดิม
+  const pick = <K extends keyof ChatSettings>(k: K) => (body[k] !== undefined ? body[k] : cur[k]);
   const next = cleanChatSettings({
-    line_bots: body.line_bots !== undefined ? body.line_bots : cur.line_bots,
-    quick_replies: body.quick_replies !== undefined ? body.quick_replies : cur.quick_replies,
-    shops: body.shops !== undefined ? body.shops : cur.shops,
-    notify: body.notify !== undefined ? body.notify : cur.notify,
+    line_bots: pick("line_bots"), quick_replies: pick("quick_replies"), shops: pick("shops"), notify: pick("notify"),
+    tags: pick("tags"), auto_reply: pick("auto_reply"), tracking_template: pick("tracking_template"), meta_pages: pick("meta_pages"),
   });
   const err = await saveChatSettings(admin, next);
   if (err) return NextResponse.json({ error: err }, { status: 500 });
@@ -88,6 +95,12 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     ...(muted(cur) !== muted(next) ? [{ field: "notify", label: "ช่องทางที่ปิดกระดิ่ง", old: muted(cur) || "—", new: muted(next) || "—" }] : []),
     ...(onList(cur) !== onList(next) ? [{ field: "line_bots", label: "บอทที่รับแชท", old: onList(cur) || "—", new: onList(next) || "—" }] : []),
     ...(JSON.stringify(cur.quick_replies) !== JSON.stringify(next.quick_replies) ? [{ field: "quick_replies", label: "ข้อความสำเร็จรูป", old: `${cur.quick_replies.length} ข้อความ`, new: `${next.quick_replies.length} ข้อความ` }] : []),
+    ...(JSON.stringify(cur.tags) !== JSON.stringify(next.tags) ? [{ field: "tags", label: "ป้ายลูกค้า", old: cur.tags.map((t) => t.label).join(", ") || "—", new: next.tags.map((t) => t.label).join(", ") || "—" }] : []),
+    ...(cur.auto_reply.mode !== next.auto_reply.mode ? [{ field: "auto_reply.mode", label: "ตอบอัตโนมัติ", old: AUTO_MODE_LABEL[cur.auto_reply.mode], new: AUTO_MODE_LABEL[next.auto_reply.mode] }] : []),
+    ...(JSON.stringify({ ...cur.auto_reply, mode: 0 }) !== JSON.stringify({ ...next.auto_reply, mode: 0 })
+      ? [{ field: "auto_reply.rules", label: "กฎตอบอัตโนมัติ", old: `${cur.auto_reply.rules.length} กฎ`, new: `${next.auto_reply.rules.length} กฎ` }] : []),
+    ...(cur.tracking_template !== next.tracking_template ? [{ field: "tracking_template", label: "ข้อความแจ้งเลขพัสดุ", old: cur.tracking_template || "(มาตรฐาน)", new: next.tracking_template || "(มาตรฐาน)" }] : []),
+    ...(JSON.stringify(cur.meta_pages) !== JSON.stringify(next.meta_pages) ? [{ field: "meta_pages", label: "เพจ Facebook/IG ที่รับแชท", old: metaList(cur) || "—", new: metaList(next) || "—" }] : []),
   ];
   if (changes.length) await writeAuditFor(request, admin, { action: "chat.settings", entityType: "chat_settings", entityId: null, metadata: { name: "ตั้งค่าห้องแชท", changes } });
   return NextResponse.json({ settings: next, error: null });

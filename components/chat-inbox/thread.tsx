@@ -63,23 +63,34 @@ function Attachment({ a, onImage }: { a: ChatAttachment; onImage: (key: string) 
 
 function Bubble({ m, onImage }: { m: ChatMessage; onImage: (key: string) => void }) {
   if (m.sender_type === "system") {
+    // ทดลองตอบอัตโนมัติ (ยังไม่ส่งถึงลูกค้า) = กล่องเส้นประ เห็นชัดว่าบอทจะตอบอะไร
+    if (m.send_via === "auto_trial") {
+      return (
+        <div className="my-2 flex justify-end">
+          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl border border-dashed border-emerald-300 bg-emerald-50/60 px-3 py-2 text-xs text-emerald-900">
+            <Icon value="i:robot" /> {m.text} <span className="text-emerald-700/70">· {timeShort(m.sent_at)}</span>
+          </div>
+        </div>
+      );
+    }
     return <div className="my-2 text-center text-[11px] text-slate-400">{m.text} · {timeShort(m.sent_at)}</div>;
   }
   const out = m.direction === "out";
+  const auto = out && (m.send_via ?? "").startsWith("auto");
   return (
     <div className={`flex ${out ? "justify-end" : "justify-start"}`}>
       <div className={`flex max-w-[85%] flex-col gap-1 ${out ? "items-end" : "items-start"}`}>
         {m.text && (
           <div className={`whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${out
-            ? m.send_status === "failed" ? "border border-rose-200 bg-rose-50 text-rose-900" : "bg-indigo-600 text-white"
-            : "border border-slate-200 bg-white text-slate-800"}`}>{m.text}</div>
+            ? m.send_status === "failed" ? "border border-rose-200 bg-rose-50 text-rose-900" : auto ? "bg-emerald-600 text-white" : "bg-indigo-600 text-white"
+            : "border border-slate-200 bg-white text-slate-800"}`}>{auto && <Icon value="i:robot" />} {m.text}</div>
         )}
         {m.attachments.map((a, i) => <Attachment key={i} a={a} onImage={onImage} />)}
         <div className="text-[10px] text-slate-400">
           {timeShort(m.sent_at)}
           {out && m.sent_by_name ? ` · ${m.sent_by_name}` : ""}
-          {out && m.send_via === "push" ? " · นับโควตา" : ""}
-          {out && m.send_via === "reply" ? " · ตอบฟรี" : ""}
+          {out && (m.send_via === "push" || m.send_via === "auto_push") ? " · นับโควตา" : ""}
+          {out && (m.send_via === "reply" || m.send_via === "auto_reply") ? " · ตอบฟรี" : ""}
         </div>
         {out && m.send_status === "failed" && (
           <div className="text-[11px] text-rose-700"><Icon value="i:alert-triangle" /> ส่งไม่สำเร็จ{m.send_error ? `: ${m.send_error}` : ""}</div>

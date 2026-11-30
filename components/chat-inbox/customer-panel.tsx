@@ -5,26 +5,43 @@
  * ของกลาง: UserPicker · Icon · useToast
  */
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { UserPicker, type UserPickerValue } from "@/components/pickers";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
-import { CHAT_CHANNEL_INFO, isUnanswered, waitingText } from "@/lib/chat/rules";
+import { CHAT_CHANNEL_INFO, CHAT_TO_ORDER_CHANNEL, isUnanswered, replyWindowState, waitingText } from "@/lib/chat/rules";
+import type { ChatTagDef } from "@/lib/chat/types";
 import { ChannelIcon, CustomerAvatar, customerLabel, timeShort, type ChatDetail } from "./shared";
 import { LineShopSection } from "./line-shop-section";
+import { TagEditor } from "./tags";
+import { TrackingNoticeActions, trackingMessageOf } from "./tracking";
 
-export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, onClose }: {
+// ฟอร์มสร้างออเดอร์ตัวเดียวกับศูนย์ออเดอร์ (โหลดเมื่อกดเท่านั้น)
+const ManualOrderModal = dynamic(() => import("@/app/master/platform-orders/manual-order-modal").then((m) => m.ManualOrderModal), { ssr: false });
+
+export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, onClose, tagDefs = [], trackingTemplate = "", brands = [] }: {
   detail: ChatDetail;
   canAssign: boolean;
-  /** ตอบแชตได้ = ยืนยันร้านให้ลูกค้าไลน์บริษัทได้ */
+  /** ตอบแชตได้ = ยืนยันร้านให้ลูกค้าไลน์บริษัทได้ · ติดป้าย · ส่งเลขพัสดุ */
   canReply?: boolean;
   onChanged: () => void;
   onClose?: () => void;
+  /** ป้ายที่ตั้งเอง (ค่าตั้งแชท) */
+  tagDefs?: ChatTagDef[];
+  /** ข้อความแจ้งเลขพัสดุที่ตั้งไว้ (ว่าง = มาตรฐาน) */
+  trackingTemplate?: string;
+  /** แบรนด์ (ฟอร์มสร้างออเดอร์) */
+  brands?: { id: string; name: string }[];
 }) {
   const c = detail.conversation;
   const toast = useToast();
   const canProblem = usePermission("order_ops.edit");
+  const canCreateOrder = usePermission("platform_orders.manage");
+  const orderChannel = CHAT_TO_ORDER_CHANNEL[c.channel];
+  const [orderOpen, setOrderOpen] = useState(false);
+  const windowClosed = replyWindowState(c.reply_until).state === "closed";
   const [busy, setBusy] = useState(false);
 
   const patch = async (body: Record<string, unknown>, ok: string) => {
@@ -53,6 +70,11 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
           <button type="button" onClick={onClose} className="rounded-md p-1 text-slate-400 hover:bg-slate-100 xl:hidden" title="ปิด"><Icon value="i:x" /></button>
         )}
       </div>
+
+      <section className="space-y-1.5 border-b border-slate-100 px-4 py-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">ป้ายลูกค้า</h3>
+        <TagEditor conversationId={c.id} tags={c.tags ?? []} defs={tagDefs} canEdit={canReply} onChanged={onChanged} />
+      </section>
 
       {c.channel === "line" && <LineShopSection conversationId={c.id} canDecide={canReply} />}
 
@@ -114,9 +136,15 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
             </a>
           )}
         </div>
+        {canCreateOrder && orderChannel && (
+          <button type="button" onClick={() => setOrderOpen(true)}
+            className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-800 hover:bg-indigo-100">
+            <Icon value="i:plus" /> สร้างออเดอร์จากแชทนี้
+          </button>
+        )}
         {(detail.orders ?? []).length === 0
           ? <p className="text-xs text-slate-400">
-            {c.channel === "line" ? "LINE ยังผูกแชทกับออเดอร์ไม่ได้ (เฟส 3)"
+            {orderChannel ? "ยังไม่มีออเดอร์จากแชทนี้ — สร้างแล้วจะผูกกับห้องนี้ พอได้เลขพัสดุจะขึ้นปุ่มส่งเลขให้ลูกค้า"
               : c.channel === "shopee" ? "ยังไม่พบออเดอร์ของลูกค้าคนนี้ในร้านนี้ (ดูจากชื่อผู้ใช้ Shopee + ออเดอร์ที่แนบในแชท)"
                 : "Lazada / TikTok ปิดบังชื่อผู้ซื้อ — จะเห็นเฉพาะออเดอร์ที่ลูกค้าแนบในแชท"}
           </p>
@@ -132,14 +160,25 @@ export function CustomerPanel({ detail, canAssign, canReply = false, onChanged, 
                   {o.ordered_at && <span>{timeShort(o.ordered_at)}</span>}
                   {o.tracking_no && <span className="truncate">พัสดุ {o.tracking_no}</span>}
                   {o.via === "message" && <span className="text-indigo-600">แนบในแชท</span>}
+                  {o.via === "chat" && <span className="text-indigo-600">สร้างจากแชทนี้</span>}
                   {canProblem && (detail.orders ?? []).length > 1 && (
                     <a href={`/order-ops/returns?tab=problems&chat=${c.id}&order=${o.id}`} target="_blank" rel="noreferrer" className="ml-auto text-amber-700 underline">มีปัญหา</a>
                   )}
                 </div>
+                {o.via === "chat" && o.tracking_notice && (
+                  <TrackingNoticeActions orderId={o.id} notice={o.tracking_notice} channel={c.channel} windowClosed={windowClosed && c.channel !== "line"}
+                    message={trackingMessageOf(trackingTemplate, o, c.customer_name)} canSend={canReply} onDone={onChanged} />
+                )}
               </li>
             ))}
           </ul>}
       </section>
+
+      {orderOpen && orderChannel && (
+        <ManualOrderModal brands={brands} defaultBrandId={c.brand_id ?? ""} onClose={() => setOrderOpen(false)}
+          fromChat={{ conversationId: c.id, channel: orderChannel, customerName: c.customer_name }}
+          onCreated={() => { setOrderOpen(false); onChanged(); }} />
+      )}
     </div>
   );
 }

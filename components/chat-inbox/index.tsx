@@ -21,11 +21,15 @@ import { BrandFilterChip, useBrandParam } from "@/components/brand-hub/brand-fil
 import type { BrandSelectOption } from "@/components/brand-select";
 import { CHAT_CHANNEL_INFO, quickRepliesFor } from "@/lib/chat/rules";
 import { CHAT_CHANNELS, type ChatChannel, type ChatConversation, type ChatMessage, type ChatSettings, type ShopChatStatus } from "@/lib/chat/types";
+import { useSelectMode } from "@/components/select-mode";
 import { ConversationList } from "./conversation-list";
 import { ChatThread } from "./thread";
 import { CustomerPanel } from "./customer-panel";
 import { ChatSettingsModal } from "./settings-modal";
 import { ShopStateBadge, type ChatDetail } from "./shared";
+import { TagFilterSelect } from "./tags";
+import { ChatBulkBar } from "./bulk-bar";
+import { TrackingQueueModal } from "./tracking";
 
 const LIST_POLL_MS = 20_000;
 const DETAIL_POLL_MS = 10_000;
@@ -63,6 +67,10 @@ export function ChatInbox() {
   const [status, setStatus] = useState<"open" | "done" | "all">("open");
   const [unanswered, setUnanswered] = useState(false);
   const [mine, setMine] = useState(false);
+  const [tagFilter, setTagFilter] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [trackingOpen, setTrackingOpen] = useState(false);
+  const [trackingPending, setTrackingPending] = useState(0);
   const [q, setQ] = useState("");
   const [qDebounced, setQDebounced] = useState("");
   useEffect(() => { const t = setTimeout(() => setQDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
@@ -113,8 +121,9 @@ export function ChatInbox() {
     if (unanswered) p.set("unanswered", "1");
     if (mine) p.set("mine", "1");
     if (qDebounced) p.set("q", qDebounced);
+    if (tagFilter) p.set("tag", tagFilter);
     return `/api/chat/conversations?${p.toString()}`;
-  }, [channel, brandId, status, unanswered, mine, qDebounced]);
+  }, [channel, brandId, status, unanswered, mine, qDebounced, tagFilter]);
 
   const loadList = useCallback(async (quiet = false) => {
     if (!quiet) setListLoading(true);
@@ -129,6 +138,22 @@ export function ChatInbox() {
 
   useEffect(() => { if (permsReady && can("chat.view")) void loadList(); }, [loadList, permsReady, can]);
   usePoll(() => void loadList(true), LIST_POLL_MS, permsReady && can("chat.view"));
+
+  // ติ๊กหลายห้อง (ตัวเลือกหลายรายการกลาง) — ห้องที่หายจากรายการ (เปลี่ยนตัวกรอง) ไม่ค้างอยู่ในที่ติ๊ก
+  const rowIds = useMemo(() => (rows ?? []).map((r) => r.id), [rows]);
+  useEffect(() => { setPicked((s) => { const n = new Set([...s].filter((id) => rowIds.includes(id))); return n.size === s.size ? s : n; }); }, [rowIds]);
+  const sm = useSelectMode({ order: rowIds, selected: picked, onChange: setPicked, enabled: canReply || canAssign });
+
+  // เลขพัสดุรอส่งให้ลูกค้า (ออเดอร์ที่สร้างจากแชท) — ตัวเลขบนปุ่มคิว
+  const loadTracking = useCallback(async () => {
+    try {
+      const r = await apiFetch("/api/chat/tracking?status=open");
+      const j = (await r.json()) as { pending?: number };
+      setTrackingPending(j.pending ?? 0);
+    } catch { /* ไม่มีตัวเลขก็ยังใช้ได้ */ }
+  }, []);
+  useEffect(() => { if (permsReady && can("chat.view")) void loadTracking(); }, [loadTracking, permsReady, can]);
+  usePoll(() => void loadTracking(), 60_000, permsReady && can("chat.view"));
 
   const markRead = useCallback((id: string) => {
     void apiFetch(`/api/chat/conversations/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "read" }) })
@@ -198,7 +223,7 @@ export function ChatInbox() {
     void loadList(true);
   };
 
-  const onChanged = () => { if (selectedId) void loadDetail(selectedId, true); void loadList(true); };
+  const onChanged = () => { if (selectedId) void loadDetail(selectedId, true); void loadList(true); void loadTracking(); };
 
   const back = () => {
     setSelectedId(null); setPanelOpen(false);
@@ -222,6 +247,11 @@ export function ChatInbox() {
           <div className="flex items-center gap-2">
             <h1 className="flex-1 text-lg font-semibold text-slate-800"><Icon name="chat" /> แชทลูกค้า</h1>
             {waiting > 0 && <span className="rounded-full bg-amber-100 px-2 text-xs text-amber-800">ยังไม่ตอบ {waiting}</span>}
+            <button type="button" onClick={() => setTrackingOpen(true)} title="เลขพัสดุรอส่งให้ลูกค้า"
+              className="relative rounded-md p-1.5 text-slate-500 hover:bg-slate-100">
+              <Icon value="i:truck-delivery" />
+              {trackingPending > 0 && <span className="absolute -right-0.5 -top-0.5 rounded-full bg-amber-500 px-1 text-[9px] font-semibold leading-3 text-white">{trackingPending}</span>}
+            </button>
             <button type="button" onClick={() => void loadList()} title="โหลดใหม่" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><Icon value="i:refresh" /></button>
             {canSettings && <button type="button" onClick={() => setSettingsOpen(true)} title="ตั้งค่าห้องแชท" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><Icon value="i:settings" /></button>}
           </div>
@@ -247,8 +277,11 @@ export function ChatInbox() {
               ))}
             </div>
           )}
-          <ERPSelect value={status} onChange={(e) => setStatus(e.target.value as "open" | "done" | "all")}
-            options={[{ value: "open", label: "ยังเปิดอยู่" }, { value: "done", label: "จบแล้ว" }, { value: "all", label: "ทั้งหมด" }]} />
+          <div className="grid grid-cols-2 gap-2">
+            <ERPSelect value={status} onChange={(e) => setStatus(e.target.value as "open" | "done" | "all")}
+              options={[{ value: "open", label: "ยังเปิดอยู่" }, { value: "done", label: "จบแล้ว" }, { value: "all", label: "ทั้งหมด" }]} />
+            <TagFilterSelect value={tagFilter} onChange={setTagFilter} defs={settings?.tags ?? []} />
+          </div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             <ToggleSwitch on={unanswered} onChange={setUnanswered} label="ยังไม่ตอบเท่านั้น" size="sm" />
             <ToggleSwitch on={mine} onChange={setMine} label="ของฉัน" size="sm" />
@@ -256,8 +289,11 @@ export function ChatInbox() {
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <ConversationList rows={rows} selectedId={selectedId} onSelect={(id) => { setSelectedId(id); setPanelOpen(false); }}
-            loading={listLoading} error={listError} onRetry={() => void loadList()} emptyHint={emptyHint} />
+            loading={listLoading} error={listError} onRetry={() => void loadList()} emptyHint={emptyHint}
+            tagDefs={settings?.tags ?? []} picked={canReply || canAssign ? picked : undefined} sm={canReply || canAssign ? sm : undefined} />
         </div>
+        <ChatBulkBar ids={[...picked]} total={rowIds.length} defs={settings?.tags ?? []} canTag={canReply} canAssign={canAssign}
+          onAll={sm.selectAll} onClear={sm.exit} onDone={() => { void loadList(true); if (selectedId) void loadDetail(selectedId, true); }} />
       </aside>
 
       {/* ── กลาง: ข้อความ ── */}
@@ -278,16 +314,23 @@ export function ChatInbox() {
       {detail && selectedId && (
         <>
           <aside className="hidden w-72 shrink-0 border-l border-slate-200 xl:block">
-            <CustomerPanel detail={detail} canAssign={canAssign} canReply={canReply} onChanged={onChanged} />
+            <CustomerPanel detail={detail} canAssign={canAssign} canReply={canReply} onChanged={onChanged}
+              tagDefs={settings?.tags ?? []} trackingTemplate={settings?.tracking_template ?? ""} brands={brands} />
           </aside>
           {panelOpen && (
             <div className="fixed inset-0 z-40 flex justify-end bg-black/30 xl:hidden" onClick={() => setPanelOpen(false)}>
               <div className="h-full w-[min(20rem,90vw)] shadow-xl" onClick={(e) => e.stopPropagation()}>
-                <CustomerPanel detail={detail} canAssign={canAssign} canReply={canReply} onChanged={onChanged} onClose={() => setPanelOpen(false)} />
+                <CustomerPanel detail={detail} canAssign={canAssign} canReply={canReply} onChanged={onChanged} onClose={() => setPanelOpen(false)}
+                  tagDefs={settings?.tags ?? []} trackingTemplate={settings?.tracking_template ?? ""} brands={brands} />
               </div>
             </div>
           )}
         </>
+      )}
+
+      {trackingOpen && (
+        <TrackingQueueModal open={trackingOpen} onClose={() => { setTrackingOpen(false); void loadTracking(); }} canSend={canReply}
+          onOpenChat={(id) => { setTrackingOpen(false); setSelectedId(id); setPanelOpen(true); }} onChanged={() => { void loadTracking(); onChanged(); }} />
       )}
 
       {settingsOpen && (

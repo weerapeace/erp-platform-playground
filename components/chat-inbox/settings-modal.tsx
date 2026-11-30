@@ -20,6 +20,7 @@ import { useToast } from "@/components/toast";
 import { CHAT_CHANNEL_INFO, CHAT_VARS, chatNotifyOn } from "@/lib/chat/rules";
 import type { ChatChannel, ChatQuickReply, ChatSettings, ShopChatStatus } from "@/lib/chat/types";
 import { ShopStateBadge, timeShort } from "./shared";
+import { AutoReplySection, TagDefsSection, TrackingTemplateSection } from "./settings-extra";
 
 type BotRow = { key: string; label: string; is_main: boolean; bot_name: string; basic_id: string; has_token: boolean; has_secret: boolean; webhook: string; groups: number };
 type SettingsRes = { settings: ChatSettings; bots: BotRow[]; shop_status?: ShopChatStatus[]; can_manage: boolean; error: string | null };
@@ -245,6 +246,10 @@ export function ChatSettingsModal({ open, onClose, brands, onSaved }: { open: bo
                     ))}
                   </div>
                 </section>
+
+                <AutoReplySection draft={draft} setDraft={setDraft} brands={brands} />
+                <TagDefsSection draft={draft} setDraft={setDraft} />
+                <TrackingTemplateSection draft={draft} setDraft={setDraft} />
               </div>
             )}
       {consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); void load(); }} />}
