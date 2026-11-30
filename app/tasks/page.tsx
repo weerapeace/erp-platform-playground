@@ -47,7 +47,13 @@ import { DEFAULT_THEME, mergeTheme, type OverviewTheme } from "./overview-custom
 import { type MetricDef } from "./metrics";
 import { taskTypeLabel } from "./use-options";
 import { TaskTypeChip } from "./task-type-chip";
-import { useCreativeStatuses, transitionsFrom, isTerminal } from "./use-statuses";
+import { useCreativeStatuses, transitionsFrom, isTerminal, canTransitionTo, statusLabel } from "./use-statuses";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
+import { BottomSheet } from "@/components/modal/bottom-sheet";
+import type { MobileTab } from "./mobile-task-board";
+// 📱 บอร์ดงานแบบแอปมือถือ — โหลดเฉพาะจอมือถือ (PC ไม่ต้องโหลดโค้ดนี้)
+const MobileTaskBoard = dynamic(() => import("./mobile-task-board").then((m) => m.MobileTaskBoard), { ssr: false });
 import { usePushToast, useToast } from "@/components/toast";
 import { subStatusDot, subStatusLabel } from "./subtask-status";
 import { EmptyState } from "@/components/state-views";
@@ -273,13 +279,31 @@ export default function TasksPage() {
   }, [allTasks, tasksSWR, reload, pushToast, toastApi, t]);
   const shiftYmd = (s: string, n: number) => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); const x = new Date(y, m - 1, d + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
 
+  // 📱 มือถือ: ภาพรวม / บอร์ด / คิวของฉัน → บอร์ดแบบแอป (ชิปสถานะ + รายการ + แถบล่าง) · มุมมองอื่นใช้หน้าเดิม · PC ไม่เปลี่ยน
+  const isPhone = useMediaQuery("(max-width: 767px)");
+  const phoneBoard = isPhone && (view === "overview" || view === "kanban" || view === "queue");
+  usePageOwnsBottomBar(phoneBoard);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("all");
+  const [viewsSheet, setViewsSheet] = useState(false);
+  // ปัดการ์ดย้ายสถานะ → แจ้งผลมีปุ่มย้อนกลับ (ย้อนตามเส้นทาง ถ้าไม่มีทางกลับ = ส่งแบบ force ให้ server เช็กสิทธิ์)
+  const mobileMove = useCallback(async (task: CreativeTask, to: string, force?: boolean) => {
+    const prev = task.status;
+    const ok = await applyTaskTransition(task, to, { pushToast, force });
+    if (!ok) return false;
+    await reload();
+    toastApi.undo(t(`${task.task_no ?? ""} → ${statusLabel(to)}`, `${task.task_no ?? ""} → ${statusLabel(to)}`), async () => {
+      if (await applyTaskTransition({ ...task, status: to as CreativeTask["status"] }, prev, { pushToast, force: !canTransitionTo(to, prev), comment: t("ย้อนกลับจากการปัดการ์ด", "Undo from swipe") })) await reload();
+    });
+    return true;
+  }, [pushToast, reload, toastApi, t]);
+
   const onDelete = async (id: string) => { try { await deleteTask(id); pushToast("info", t("ลบงานแล้ว", "Task deleted")); setDetailId(null); await reload(); } catch (e) { pushToast("error", (e as Error).message); } };
 
   return (
     <StandaloneShell title={t("งาน Creative (Task Manager)", "Creative Tasks")} icon="i:palette" accent="violet">
       {/* Header */}
       {/* แถบหัว — ซ่อนทั้งแถบบนหน้าภาพรวม (ปุ่มทั้งหมดมีใน Hero + ทางลัด ของภาพรวมแล้ว) */}
-      {view !== "overview" && (
+      {view !== "overview" && !phoneBoard && (
       <div className="bg-white border-b border-slate-200 px-8 py-6">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -308,13 +332,18 @@ export default function TasksPage() {
 
       <div className="px-8 py-6 space-y-5">
         {/* เมนูมุมมอง — บนภาพรวมย้ายเข้า Hero แล้ว (ส่งเป็น viewSwitcher) · มุมมองอื่นโชว์ตรงนี้ */}
-        {view !== "overview" && <ViewSwitcher view={view} setView={setView} t={t} />}
+        {view !== "overview" && !phoneBoard && <ViewSwitcher view={view} setView={setView} t={t} />}
         <BrandFilterChip brandId={brandOnly} brands={brands} onClear={clearBrandOnly} count={tasks.length} />
 
         {loadFailed ? (
           <ConnectionError onRetry={() => void reload()} retrying={loading} />
         ) : loading ? (
           <div className="py-20 text-center text-slate-400">{t("กำลังโหลดข้อมูล...", "Loading data...")}</div>
+        ) : phoneBoard ? (
+          <MobileTaskBoard tasks={tasks} myTasks={myTasks} statuses={statuses} reviewCount={counts.review}
+            tab={view === "queue" ? "mine" : mobileTab} onTab={(tb) => { setMobileTab(tb); if (view === "queue") setView("overview"); }}
+            onOpen={(id) => setDetailId(id)} onMove={mobileMove} onCreate={openCreate}
+            onCalendar={() => setView("calendar")} onReview={() => { window.location.href = "/tasks/review"; }} onOtherViews={() => setViewsSheet(true)} />
         ) : (
           <>
             {view === "overview" && (
@@ -394,6 +423,18 @@ export default function TasksPage() {
         )}
       </div>
 
+      {/* 📱 มุมมองอื่น (จากปุ่ม ⋯ บนบอร์ดมือถือ) */}
+      <BottomSheet open={viewsSheet} onClose={() => setViewsSheet(false)} title={t("มุมมองอื่น", "Other views")}>
+        <div className="space-y-1.5 pb-2">
+          {viewList(t).map((v) => (
+            <button key={v.k} type="button" onClick={() => { setViewsSheet(false); setView(v.k); }}
+              className={`flex h-12 w-full items-center gap-2 rounded-xl border px-3 text-left text-sm ${view === v.k ? "border-violet-300 bg-violet-50 font-medium text-violet-700" : "border-slate-200 bg-white text-slate-700"}`}>
+              {v.icon}{v.label}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
       {/* Create modal (ของกลาง — ใช้ร่วมกับ Campaign Canvas) */}
       {/* เปิดครั้งแรกค่อยโหลดโค้ดป๊อป (หลังจากนั้นค้างไว้ — ปิดแล้วเปิดใหม่ไม่ต้องโหลดซ้ำ) */}
       {createSeen && <CreateTaskModal open={createOpen} onClose={() => setCreateOpen(false)} pushToast={pushToast} presetCampaign={createCampaign}
@@ -446,15 +487,9 @@ function StatChip({ label, value, tone = "slate", onClick, active }: { label: st
   return <button onClick={onClick} className={`px-3 py-1.5 rounded-lg border text-sm transition-all ${cls} ${active ? "ring-2 ring-violet-400" : "hover:brightness-95"}`}><span className="font-bold">{value}</span> <span className="opacity-70">{label}</span></button>;
 }
 
-// เมนูเลือกมุมมอง (☰ ดรอปดาวน์) — โชว์ในแถบบน (มุมมองอื่น) หรือฝังใน Hero (onHero) ของหน้าภาพรวม
-function ViewSwitcher({ view, setView, t, onHero }: {
-  view: string;
-  setView: (v: TaskView) => void;
-  t: Tfn;
-  onHero?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const VIEWS: { k: TaskView; icon: ReactNode; label: string }[] = [
+// รายการมุมมอง — ใช้ร่วมกันระหว่างเมนู ☰ (PC) กับแผ่นล่าง "มุมมองอื่น" (มือถือ)
+function viewList(t: Tfn): { k: TaskView; icon: ReactNode; label: string }[] {
+  return [
     { k: "overview", icon: <Icon value="i:home" size={15} />, label: t("ภาพรวม", "Overview") },
     { k: "queue", icon: <Icon value="i:user" size={15} />, label: t("คิวงานของฉัน", "My queue") },
     { k: "calendar", icon: <Icon value="i:calendar" size={15} />, label: t("ปฏิทิน", "Calendar") },
@@ -464,6 +499,17 @@ function ViewSwitcher({ view, setView, t, onHero }: {
     { k: "canvas", icon: <Icon value="i:layout-dashboard" size={15} />, label: "Canvas" },
     { k: "files", icon: <Icon name="folder" size={15} />, label: t("ประวัติไฟล์", "File history") },
   ];
+}
+
+// เมนูเลือกมุมมอง (☰ ดรอปดาวน์) — โชว์ในแถบบน (มุมมองอื่น) หรือฝังใน Hero (onHero) ของหน้าภาพรวม
+function ViewSwitcher({ view, setView, t, onHero }: {
+  view: string;
+  setView: (v: TaskView) => void;
+  t: Tfn;
+  onHero?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const VIEWS = viewList(t);
   const cur = VIEWS.find((v) => v.k === view) ?? VIEWS[0];
   const btnCls = onHero
     ? "inline-flex items-center gap-2 h-9 px-3.5 bg-white/20 hover:bg-white/30 text-white rounded-lg text-sm font-semibold backdrop-blur-sm"
