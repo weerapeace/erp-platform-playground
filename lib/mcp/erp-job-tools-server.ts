@@ -9,6 +9,8 @@ import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { loadJobs, planJobForProduct } from "@/lib/ai-connect-jobs-server";
 import { JOB_GROUPS, JOB_OVERWRITES, jobBrief, matchJob } from "@/lib/ai-connect-jobs";
 import { JOB_CHECKLIST_URI } from "@/lib/mcp/job-checklist-view";
+import { looksSpoken, spokenToCode } from "@/lib/voice-code";
+import { searchParentSkus } from "@/lib/parent-sku-search-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; structuredContent?: Record<string, unknown>; isError?: boolean };
@@ -40,10 +42,13 @@ export const isJobTool = (v: string): v is JobToolName => JOB_TOOLS.some((t) => 
 async function resolveParent(ctx: AiConnectCtx, a: Record<string, unknown>): Promise<string | null> {
   const id = typeof a.id === "string" ? a.id.trim() : "";
   if (UUID.test(id)) return id;
-  const code = (typeof a.code === "string" ? a.code : id).trim().replace(/[%_]/g, "");
+  const raw = (typeof a.code === "string" ? a.code : id).trim();
+  const code = ((looksSpoken(raw) ? spokenToCode(raw) : null) ?? raw).replace(/[%_]/g, "");   // พูดรหัสด้วยเสียงได้
   if (!code) return null;
   const { data } = await ctx.admin.from("parent_skus_v2").select("id").ilike("code", code).not("is_active", "is", false).limit(1);
-  return ((data ?? []) as { id: string }[])[0]?.id ?? null;
+  const hit = ((data ?? []) as { id: string }[])[0]?.id;
+  if (hit) return hit;
+  return (await searchParentSkus(ctx.admin, code, 3)).find((h) => (h.matched_sku ?? "").toLowerCase() === code.toLowerCase())?.id ?? null;   // รหัส SKU ลูก
 }
 
 export async function runJobTool(ctx: AiConnectCtx, _name: JobToolName, args: Record<string, unknown>): Promise<Result> {

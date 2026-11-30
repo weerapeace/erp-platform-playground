@@ -9,7 +9,8 @@ import { writeAudit } from "@/lib/audit";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { r2GetObject } from "@/lib/r2";
 import { loadParentImages, type ImageKind } from "@/lib/product-image-keys";
-import { searchParentSkus } from "@/lib/parent-sku-search-server";
+import { searchParentSkus, suggestParentCodes } from "@/lib/parent-sku-search-server";
+import { looksSpoken, spokenToCode } from "@/lib/voice-code";
 import { FIELD_SHAPE, loadProductWritingFacts, loadWritingPrompts } from "@/lib/product-writing-context-server";
 import { DESC_AI_MEMORY_KEY, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
 import { saveProductText } from "@/lib/product-text-save-server";
@@ -18,6 +19,7 @@ import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
 import { CONTENT_TOOLS, imageUrl, isContentTool, runContentTool } from "@/lib/mcp/erp-content-tools-server";
+import { VOICE_TOOLS, isVoiceTool, runVoiceTool } from "@/lib/mcp/erp-voice-tools-server";
 import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
@@ -119,7 +121,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -159,10 +161,24 @@ async function specFields(ctx: AiConnectCtx, p: Record<string, unknown>, hidden:
 async function resolveParent(ctx: AiConnectCtx, a: { id?: unknown; code?: unknown }): Promise<string | null> {
   const id = typeof a.id === "string" ? a.id.trim() : "";
   if (UUID.test(id)) return id;
-  const code = typeof a.code === "string" ? a.code.trim() : typeof a.id === "string" ? a.id.trim() : "";
-  if (!code) return null;
+  const raw = typeof a.code === "string" ? a.code.trim() : typeof a.id === "string" ? a.id.trim() : "";
+  if (!raw) return null;
+  // พูดรหัสด้วยเสียง → แปลงก่อน · รหัส SKU ลูก → สินค้าแม่ (ของกลาง searchParentSkus)
+  const code = (looksSpoken(raw) ? spokenToCode(raw) : null) ?? raw;
   const { data } = await ctx.admin.from("parent_skus_v2").select("id").ilike("code", code.replace(/[%_]/g, "")).not("is_active", "is", false).limit(1);
-  return ((data ?? []) as { id: string }[])[0]?.id ?? null;
+  const hit = ((data ?? []) as { id: string }[])[0]?.id;
+  if (hit) return hit;
+  const viaKid = (await searchParentSkus(ctx.admin, code, 3)).find((h) => (h.matched_sku ?? "").toLowerCase() === code.toLowerCase());
+  return viaKid?.id ?? null;
+}
+
+/** ค้นไม่เจอ → ข้อความบอก AI พร้อมรหัสใกล้เคียง (ฟังเสียงพลาดบ่อย) */
+async function notFoundWithSuggestions(ctx: AiConnectCtx, args: Record<string, unknown>, base: string): Promise<ToolResult> {
+  const heard = String(args.code ?? args.query ?? args.id ?? "");
+  const near = heard ? await suggestParentCodes(ctx.admin, heard).catch(() => [] as string[]) : [];
+  return near.length
+    ? { content: [{ type: "text", text: `${base} Did you mean: ${near.join(", ")}? Read these back to the user and let them pick (they may have said the code by voice).` }], isError: true }
+    : err(base);
 }
 
 /** กล่องแกลเลอรีในแชต (ui://erp/photo-gallery) — รูปทั้งหมดของสินค้า แยกชนิด */
@@ -246,6 +262,10 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     const bIds = [...new Set(rows.map((r) => r.brand_id).filter((x): x is string => !!x))];
     const { data: brands } = bIds.length ? await ctx.admin.from("brands").select("id, name").in("id", bIds) : { data: [] };
     const bName = new Map(((brands ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
+    if (!rows.length && query) {
+      const near = await suggestParentCodes(ctx.admin, query).catch(() => [] as string[]);
+      if (near.length) return json({ products: [], did_you_mean: near, note: "Nothing matched exactly. Read did_you_mean back to the user (they may have said the code by voice) and search again with the one they pick." });
+    }
     return json({
       products: rows.map((r) => ({
         id: r.id, code: r.code, name_th: r.name_th, name_en: r.name_en, brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
@@ -260,7 +280,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
   if (name === "get_product") {
     const id = await resolveParent(ctx, args);
-    if (!id) return err("Product not found. Use find_products first.");
+    if (!id) return notFoundWithSuggestions(ctx, args, "Product not found. Use find_products first.");
     const [wf, access, skuAccess, { data: memRow }, drafts] = await Promise.all([
       loadProductWritingFacts(ctx.admin, id),
       getFieldAccessForRole(ctx.admin, "parent_skus_v2", ctx.user.role),
@@ -317,7 +337,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
   if (name === "get_product_images") {
     const id = await resolveParent(ctx, args);
-    if (!id) return err("Product not found. Use find_products first.");
+    if (!id) return notFoundWithSuggestions(ctx, args, "Product not found. Use find_products first.");
     const max = Math.min(Math.max(Number(args.max) || 8, 1), 10);
     const offset = Math.max(Math.floor(Number(args.offset) || 0), 0);
     const want = Array.isArray(args.kinds) ? (args.kinds as unknown[]).map(String).filter((k): k is ImageKind => (IMAGE_KINDS as string[]).includes(k)) : [];
@@ -355,7 +375,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     if (args.user_confirmed !== true) return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
     if (ctx.mode === "read") return err("This account/token is read-only. Give the text to the user to paste, or ask an admin to change the mode in the ERP (Connect Claude/Codex page).");
     const id = await resolveParent(ctx, args);
-    if (!id) return err("Product not found. Use find_products first.");
+    if (!id) return notFoundWithSuggestions(ctx, args, "Product not found. Use find_products first.");
     const { patch, rejected } = cleanTextPatch(args.fields);
     if (!Object.keys(patch).length) return err(`Nothing to save. Allowed fields: ${AI_TEXT_FIELDS.map((f) => f.key).join(", ")}${rejected.length ? ` (not allowed: ${rejected.join(", ")})` : ""}`);
     const meanings = cleanMeanings(args.meanings, patch);
@@ -409,11 +429,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
-    res = isContentTool(name) ? await runContentTool(ctx, name, args, imageForAi)
+    res = isVoiceTool(name) ? await runVoiceTool(ctx, name, args)
+      : isContentTool(name) ? await runContentTool(ctx, name, args, imageForAi)
       : isJobTool(name) ? await runJobTool(ctx, name, args)
       : isTaskTool(name) ? await runTaskTool(ctx, name, args)
       : await runToolInner(ctx, name as ToolName, args);
@@ -426,7 +447,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   // ⚠️ Claude Code/Codex เอา structuredContent ไปแทนข้อความ+รูปที่ AI อ่าน → AI ไม่เห็นรูป/คำแนะนำ (เจอจริง 2026-11-30)
   if (res.structuredContent && ctx.token.client !== "claude_app") delete res.structuredContent;
   const brief: Record<string, unknown> = {};
-  for (const k of ["job", "sheet", "album", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "target", "confirm", "sheet", "album", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {

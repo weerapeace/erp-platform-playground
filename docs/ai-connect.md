@@ -164,6 +164,23 @@
 | `lib/mcp/photo-gallery-view.ts` | กล่องแกลเลอรีในแชต |
 | `lib/creative-task-create-server.ts` | สร้างงานหลัก (ของกลาง · หน้าเว็บ + Claude) |
 
+## รอบ 7 — สั่งงานด้วยเสียง (เจ้าของเลือก 2026-11-30 ข้อ 1-7)
+
+ใช้โหมดเสียงของแอป Claude + ประตูนี้ (ไม่กินเครดิต AI ของ ERP) · ปุ่มไมค์ใน ERP / ผู้ช่วย LINE เดิมยังอยู่
+1. **ตอบแบบพูด**: คำสั่ง AI (serverInstructions "VOICE: …") + เครื่องมือเสียงคืน `say` (ประโยคสั้นไว้พูด) · ห้ามอ่านลิงก์/JSON · รายการทีละ 5
+2. **ฟังรหัสจากเสียง** `lib/voice-code.ts`: `spokenToCode` ("ทีทีเอ็มศูนย์ศูนย์สี่" → TTM004 · "T T M zero zero four") · `docCodeFromSpeech` (ซีที 202611 0008 → CT-202611-0008 · DS-YYYY-NNNN) · ใช้ใน `searchParentSkus` (ของกลาง — LINE ได้ด้วย) · `resolveParent` · หางาน/ใบงาน · ไม่เจอ → `suggestParentCodes` คืน `did_you_mean` (ต่างไม่เกิน 2 ตัว รวม SKU ลูก)
+3. **ยืนยันด้วยเสียง + `undo_last`** ("ย้อนเมื่อกี้"): หาสิ่งล่าสุดที่คนนี้ทำผ่าน Claude ใน 3 ชม. จาก audit_logs — บันทึกสินค้า (ย้อนทั้งรอบ = ของกลาง `lib/record-version-round-server` ย้ายมาจาก /api/record-versions) · ร่าง (discardDraft) · สร้างงาน (undoCreateTask) · โน้ต (ลบ คอมเมนต์ · ข้อความเก็บใน audit) · งานย่อย · จด `ai_connect.undo` {undo_of} กันย้อนซ้ำ · เรียกครั้งแรก = บอกว่าจะย้อนอะไร · confirm=true ค่อยย้อน
+4. **`send_to_me`** ("ส่งให้ทางไลน์"): LINE ของบัญชี (user_profiles.line_user_id · ผูกที่ /account/line) ผ่าน linePush · ไม่ผูก/ส่งไม่ได้ = กระดิ่ง ERP (event `ai_connect.send_to_me` · สวิตช์กระดิ่งกลาง) · ส่งได้เฉพาะตัวเอง · ⚠️ ณ 2026-11-30 ผูก LINE แล้ว 1/14 บัญชี
+5. **`daily_briefing`** ("สรุปงานวันนี้"): งานของฉัน (ไม่มี = ทั้งบอร์ด) เกินกำหนด/วันนี้/ใกล้เสร็จ · โพสต์วันนี้ + แคปชันที่ขาด · ใบงานออกแบบเกิน/ใกล้กำหนด 3 วัน · ร่างที่ถูกส่งกลับ
+6. **`search_erp`** ("หา…"): ของกลาง `globalSearch` (lib/global-search-server) · เคารพสิทธิ์ · อ่านอย่างเดียว + ลิงก์
+7. **`add_note`** (คอมเมนต์งาน CT- / ใบงาน DS- · สิทธิ์ tasks.edit / products.edit) · **`add_subtask`** (งานย่อย + ผู้รับผิดชอบ) — พรีวิวก่อน confirm=true · audit `ai_connect.note` / `ai_connect.subtask`
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `lib/voice-code.ts` | ฟังรหัสจากเสียง (pure · เทสต์ `lib/__tests__/voice-code.test.ts`) |
+| `lib/mcp/erp-voice-tools-server.ts` | daily_briefing · search_erp · add_note · add_subtask · undo_last · send_to_me |
+| `lib/record-version-round-server.ts` | ย้อนทั้งรอบ (ของกลาง · หน้าประวัติเวอร์ชัน + undo_last) |
+
 ## แก้ไข · ย้อนกลับ · ลบ
 
 - **บันทึกตรง** → ประวัติเวอร์ชัน (ป้าย "แก้โดย …") → ปุ่ม **ย้อนทั้งรอบ** (ทุกช่องที่ AI แก้ครั้งเดียวกัน) หรือย้อนทีละช่อง

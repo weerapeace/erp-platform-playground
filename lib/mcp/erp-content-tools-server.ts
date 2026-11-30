@@ -13,6 +13,7 @@ import { loadChecklistSummaries } from "@/lib/record-tasks-server";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { loadAlbumFiles, loadContentAlbums } from "@/lib/content-albums-server";
 import { ALBUM_STAGE_META } from "@/lib/content-album-status";
+import { docCodeFromSpeech } from "@/lib/voice-code";
 import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 
 const GALLERY_META = { ui: { resourceUri: PHOTO_GALLERY_URI }, "ui/resourceUri": PHOTO_GALLERY_URI };
@@ -175,7 +176,7 @@ export async function runContentTool(
       });
     }
 
-    const ref = str(args.sheet, 60);
+    const ref = docCodeFromSpeech(str(args.sheet, 60));   // พูดรหัสด้วยเสียงได้ (ดีเอส 2026 012 → DS-2026-0012)
     if (!ref) return err("Give the sheet code.");
     const q0 = ctx.admin.from("design_sheets").select("id, code, name, detail, note, status, order_date, deadline, appointment_date, drive_link, parent_sku_codes, order_qty, is_active, brand:brands!brand_id(name)");
     const { data: d0 } = await (UUID.test(ref) ? q0.eq("id", ref) : q0.ilike("code", like(ref))).maybeSingle();

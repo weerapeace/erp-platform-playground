@@ -17,6 +17,7 @@ import { createDraft } from "@/lib/ai-drafts-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { writeAudit } from "@/lib/audit";
+import { docCodeFromSpeech } from "@/lib/voice-code";
 import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
 
 type Content = { type: "text"; text: string };
@@ -152,7 +153,7 @@ export type TaskToolName = (typeof TASK_TOOLS)[number]["name"];
 export const isTaskTool = (n: string): n is TaskToolName => TASK_TOOLS.some((t) => t.name === n);
 
 async function resolveTask(ctx: AiConnectCtx, ref: unknown): Promise<{ id: string; task_no: string | null; title: string | null; task_type: string | null; status: string } | null> {
-  const s = typeof ref === "string" ? ref.trim() : "";
+  const s = typeof ref === "string" ? (UUID.test(ref.trim()) ? ref.trim() : docCodeFromSpeech(ref)) : "";   // พูดรหัสงานด้วยเสียงได้
   if (!s) return null;
   const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title, task_type, status").eq("is_active", true);
   const { data } = UUID.test(s) ? await q.eq("id", s).maybeSingle() : await q.ilike("task_no", s.replace(/[%_]/g, "")).maybeSingle();
@@ -538,10 +539,10 @@ async function createTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>):
   return json({ result: "created", task_no: r.task_no, task_id: r.id, ...preview, erp_link: taskUrl(r.id), undo: "If this was a mistake: undo_create_task (within 24 h)." });
 }
 
-async function undoCreateTask(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+export async function undoCreateTask(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
   if (!ctx.can("tasks.create")) return err("This account has no permission to create tasks (tasks.create).");
   if (ctx.mode === "read") return err("This connection is read-only.");
-  const ref = clean(args.task, 60);
+  const ref = docCodeFromSpeech(clean(args.task, 60));
   if (!ref) return err("Give the task number.");
   const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title, created_by, created_at, is_active");
   const { data } = await (UUID.test(ref) ? q.eq("id", ref) : q.ilike("task_no", like(ref))).maybeSingle();

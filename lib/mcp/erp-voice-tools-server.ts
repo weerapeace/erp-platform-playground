@@ -1,0 +1,315 @@
+/**
+ * 🎙 เครื่องมือสั่งงานด้วยเสียง (ประตู ERP · เจ้าของเลือก 2026-11-30 ข้อ 1-7)
+ *   daily_briefing = "สรุปงานวันนี้" (งานของฉัน/บอร์ด · โพสต์วันนี้ · ใบงานออกแบบใกล้ถึงกำหนด · ร่างที่ถูกส่งกลับ)
+ *   search_erp     = "หา..." ทุกโมดูล (ของกลาง lib/global-search-server · เคารพสิทธิ์)
+ *   add_note       = จดด้วยเสียง → คอมเมนต์ในงาน (CT-) หรือใบงานออกแบบ (DS-)
+ *   add_subtask    = เพิ่มงานย่อยในงาน
+ *   undo_last      = "ย้อนเมื่อกี้" — ย้อนสิ่งที่ผู้ใช้คนนี้เพิ่งทำผ่าน Claude (บันทึกสินค้า · ร่าง · สร้างงาน · จด · งานย่อย) ภายใน 3 ชม.
+ *   send_to_me     = "ส่งให้ทางไลน์" — ลิงก์/ข้อความที่เสียงโชว์ไม่ได้ → LINE ที่ผูกบัญชีไว้ · ไม่ได้ผูก = กระดิ่ง ERP
+ *   ทุกเครื่องมือคืน say = ประโยคสั้นไว้พูด (โหมดเสียง)
+ * ถูกเรียกจาก runTool (lib/mcp/erp-tools-server · audit เดียว) · เอกสาร docs/ai-connect.md
+ */
+import { appBaseUrl } from "@/lib/app-url";
+import { writeAudit } from "@/lib/audit";
+import type { AiConnectCtx } from "@/lib/ai-connect-server";
+import { getFieldAccessForRole } from "@/lib/field-permissions";
+import { globalSearch } from "@/lib/global-search-server";
+import { taskIdsForUser, setSubtaskAssignees } from "@/lib/creative-tasks-server";
+import { listDrafts, discardDraft } from "@/lib/ai-drafts-server";
+import { restoreVersionRound } from "@/lib/record-version-round-server";
+import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
+import { bellAllowed } from "@/lib/bell-switch";
+import { docCodeFromSpeech } from "@/lib/voice-code";
+import { undoCreateTask } from "@/lib/mcp/erp-task-tools-server";
+
+type Content = { type: "text"; text: string };
+type Result = { content: Content[]; isError?: boolean };
+const json = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
+const err = (msg: string): Result => ({ content: [{ type: "text", text: msg }], isError: true });
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const like = (v: string) => v.replace(/[%_,()]/g, "");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const link = (p: string) => (p.startsWith("http") ? p : `${appBaseUrl()}${p}`);
+const bkkToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+const T = (ctx: AiConnectCtx, th: string, en: string) => (ctx.lang === "th" ? th : en);
+const UNDO_WINDOW_MS = 3 * 3600_000;
+
+export const VOICE_TOOLS = [
+  {
+    name: "daily_briefing",
+    title: "Today's briefing",
+    description: "One call for 'what do I need to do today' (e.g. 'สรุปงานวันนี้'): my open tasks (or the whole WIP board if none are mine) — overdue, due today, nearest to done · content posts scheduled today and which miss captions · design sheets overdue or due within 3 days · my drafts sent back. Returns say = a ~30-second spoken summary, plus details with links.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "search_erp",
+    title: "Search the whole ERP",
+    description: "Search everything the user may see — products/SKUs, customers & suppliers, purchase orders, invoices, quotations, delivery notes, tasks, employees, pages and help guides — like the ERP's global search box. Read only; each hit has a link. Use for 'หา…' / 'find …' when it isn't clearly a product.",
+    inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "add_note",
+    title: "Add a note / comment",
+    description: "Write a comment on a task (CT-…) or a design sheet (DS-…) — e.g. 'จดในงาน CT-202611-0008 ว่า รอรูปจากโรงงาน'. Read the note back and save only after the user agrees (confirm=true). undo_last removes it.",
+    inputSchema: {
+      type: "object",
+      properties: { target: { type: "string", description: "Task number CT-… or design sheet code DS-… (spoken codes are fine)" }, text: { type: "string" }, confirm: { type: "boolean" } },
+      required: ["target", "text"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "add_subtask",
+    title: "Add a sub-task to a task",
+    description: "Add a sub-task (step) to a task — e.g. 'เพิ่มงานย่อยในงาน CT-… ว่า ถ่ายรูปสี Pink ให้มิ้นท์'. Preview first, confirm=true after a yes. undo_last removes it.",
+    inputSchema: {
+      type: "object",
+      properties: { task: { type: "string" }, title: { type: "string" }, assignee: { type: "string", description: "Person's name (optional)" }, confirm: { type: "boolean" } },
+      required: ["task", "title"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "undo_last",
+    title: "Undo what I just did ('ย้อนเมื่อกี้')",
+    description: "Undo the most recent change THIS user made through Claude in the last 3 hours: a product save (all fields of that save), a draft, a created task, a note or a sub-task. Call without confirm first — it says what would be undone; read that to the user; call again with confirm=true after a yes.",
+    inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: "send_to_me",
+    title: "Send to my LINE (or ERP bell)",
+    description: "Send the user something they can't see in a voice chat — links, a list, a draft text — to their own LINE (if their ERP account is linked to LINE) or else to their ERP notification bell. Only to the user themself. Keep it short; include erp links.",
+    inputSchema: {
+      type: "object",
+      properties: { title: { type: "string" }, text: { type: "string" }, links: { type: "array", items: { type: "string" }, description: "URLs (ERP links)" } },
+      required: ["title"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+] as const;
+export type VoiceToolName = (typeof VOICE_TOOLS)[number]["name"];
+export const isVoiceTool = (v: string): v is VoiceToolName => VOICE_TOOLS.some((t) => t.name === v);
+
+export async function runVoiceTool(ctx: AiConnectCtx, name: VoiceToolName, args: Record<string, unknown>): Promise<Result> {
+  if (name === "daily_briefing") return briefing(ctx);
+  if (name === "search_erp") {
+    const q = str(args.query, 120);
+    if (!q) return err("Give something to search for.");
+    const hits = (await globalSearch(q, ctx.can, null)).filter((h) => h.entity_type !== "command").slice(0, 10);
+    return json({
+      say: hits.length ? T(ctx, `เจอ ${hits.length} รายการ อันแรกคือ ${hits[0].label}`, `Found ${hits.length}. First: ${hits[0].label}`) : T(ctx, "ไม่เจอเลยครับ ลองพูดคำอื่น", "Nothing found — try other words."),
+      results: hits.map((h, i) => ({ n: i + 1, type: h.entity_type, label: h.label, detail: h.sublabel ?? undefined, link: link(h.link_url) })),
+    });
+  }
+  if (name === "add_note") return addNote(ctx, args);
+  if (name === "add_subtask") return addSubtask(ctx, args);
+  if (name === "undo_last") return undoLast(ctx, args.confirm === true);
+  return sendToMe(ctx, args);
+}
+
+// ── สรุปงานวันนี้ ──
+async function briefing(ctx: AiConnectCtx): Promise<Result> {
+  const today = bkkToday();
+  const out: Record<string, unknown> = { date: today };
+  const lines: string[] = [];
+  if (ctx.can("tasks.view")) {
+    const mine = await taskIdsForUser(ctx.admin, ctx.user.id);
+    const base = () => ctx.admin.from("erp_creative_tasks").select("id, task_no, title, due_date, readiness_done, readiness_total").eq("is_active", true).in("status", ["backlog", "ready", "in_progress"]).limit(300);
+    let { data } = mine.length ? await base().in("id", mine) : { data: [] as unknown[] };
+    let scope = "mine";
+    if (!(data ?? []).length) { ({ data } = await base()); scope = "board"; }
+    type R = { id: string; task_no: string | null; title: string | null; due_date: string | null; readiness_done: number | null; readiness_total: number | null };
+    const rows = (data ?? []) as R[];
+    const overdue = rows.filter((r) => r.due_date && r.due_date.slice(0, 10) < today);
+    const dueToday = rows.filter((r) => r.due_date && r.due_date.slice(0, 10) === today);
+    const near = rows.filter((r) => r.readiness_total).map((r) => ({ r, gap: (r.readiness_total ?? 0) - (r.readiness_done ?? 0) }))
+      .sort((a, b) => a.gap - b.gap).slice(0, 3).map(({ r }) => ({ task_no: r.task_no, title: r.title, readiness: `${r.readiness_done}/${r.readiness_total}`, link: link(`/tasks?task=${r.id}`) }));
+    out.tasks = { scope, open: rows.length, overdue: overdue.length, due_today: dueToday.map((r) => ({ task_no: r.task_no, title: r.title, link: link(`/tasks?task=${r.id}`) })), nearest_to_done: near };
+    lines.push(T(ctx,
+      `${scope === "mine" ? "งานของคุณ" : "งานทั้งบอร์ด"}เปิดอยู่ ${rows.length} งาน เกินกำหนด ${overdue.length}${dueToday.length ? ` ครบกำหนดวันนี้ ${dueToday.length}` : ""}${near[0] ? ` ใกล้เสร็จสุดคือ ${near[0].title} (${near[0].readiness})` : ""}`,
+      `${scope === "mine" ? "Your" : "Board"} open tasks: ${rows.length}, overdue ${overdue.length}${dueToday.length ? `, due today ${dueToday.length}` : ""}${near[0] ? `. Nearest to done: ${near[0].title} (${near[0].readiness})` : ""}`));
+
+    const start = new Date(Date.parse(`${today}T00:00:00+07:00`)).toISOString(), end = new Date(Date.parse(`${today}T23:59:59+07:00`)).toISOString();
+    const { data: posts } = await ctx.admin.from("erp_creative_content").select("id, content_no, title, platforms, scheduled_at").eq("is_active", true).eq("is_template", false).gte("scheduled_at", start).lte("scheduled_at", end).order("scheduled_at").limit(50);
+    const pRows = (posts ?? []) as { id: string; content_no: string | null; title: string | null; platforms: string[] | null; scheduled_at: string }[];
+    const { data: caps } = pRows.length ? await ctx.admin.from("erp_creative_content_captions").select("content_id, platform, caption").in("content_id", pRows.map((p) => p.id)) : { data: [] as unknown[] };
+    const has = new Set(((caps ?? []) as { content_id: string; platform: string; caption: string | null }[]).filter((c) => (c.caption ?? "").trim()).map((c) => `${c.content_id}:${c.platform}`));
+    const missing = pRows.filter((p) => (p.platforms ?? []).some((pl) => !has.has(`${p.id}:${pl}`)));
+    out.posts_today = pRows.map((p) => ({ content_no: p.content_no, title: p.title, time: new Date(Date.parse(p.scheduled_at) + 7 * 3600_000).toISOString().slice(11, 16), channels: p.platforms, caption_missing_for: (p.platforms ?? []).filter((pl) => !has.has(`${p.id}:${pl}`)), link: link(`/tasks/content-calendar?content=${p.id}`) }));
+    lines.push(T(ctx, `วันนี้มีโพสต์ ${pRows.length} โพสต์${missing.length ? ` ยังไม่มีแคปชัน ${missing.length}` : ""}`, `${pRows.length} posts today${missing.length ? `, ${missing.length} missing captions` : ""}`));
+  }
+  if (ctx.can("products.view")) {
+    const { data: st } = await ctx.admin.from("erp_workflow_states").select("state_key, is_terminal").eq("entity_type", "design_sheet");
+    const done = ((st ?? []) as { state_key: string; is_terminal: boolean | null }[]).filter((s) => s.is_terminal).map((s) => s.state_key);
+    const soon = new Date(Date.parse(today) + 3 * 86_400_000).toISOString().slice(0, 10);
+    const { data: ds } = await ctx.admin.from("design_sheets").select("id, code, name, deadline, status").eq("is_active", true).not("deadline", "is", null).lte("deadline", soon).order("deadline").limit(200);
+    const dRows = ((ds ?? []) as { id: string; code: string | null; name: string | null; deadline: string; status: string | null }[]).filter((d) => !done.includes(d.status ?? ""));
+    const late = dRows.filter((d) => d.deadline < today);
+    out.design_sheets = { overdue: late.length, due_within_3_days: dRows.length - late.length, top: dRows.slice(0, 5).map((d) => ({ code: d.code, name: d.name, deadline: d.deadline, link: link(`/master/design-sheets?open=${d.id}`) })) };
+    if (dRows.length) lines.push(T(ctx, `ใบงานออกแบบเกินกำหนด ${late.length} ใกล้ถึงกำหนด ${dRows.length - late.length}`, `Design sheets: ${late.length} overdue, ${dRows.length - late.length} due within 3 days`));
+  }
+  const returned = await listDrafts(ctx.admin, { createdBy: ctx.user.id, statuses: ["returned"], limit: 10 });
+  if (returned.length) { out.drafts_sent_back = returned.length; lines.push(T(ctx, `ร่างถูกส่งกลับให้แก้ ${returned.length} ใบ`, `${returned.length} drafts sent back to you`)); }
+  return json({ say: lines.join(" · ") + T(ctx, " — อยากเริ่มอันไหนก่อนครับ", " — where do you want to start?"), ...out, hint: "In voice: read say only. Offer send_to_me for the links." });
+}
+
+// ── จดด้วยเสียง ──
+async function findTarget(ctx: AiConnectCtx, raw: string): Promise<{ kind: "task" | "sheet"; id: string; code: string; title: string } | null> {
+  const code = docCodeFromSpeech(raw);
+  if (/^DS-/i.test(code)) {
+    const { data } = await ctx.admin.from("design_sheets").select("id, code, name").ilike("code", like(code)).maybeSingle();
+    const d = data as { id: string; code: string; name: string | null } | null;
+    return d ? { kind: "sheet", id: d.id, code: d.code, title: d.name ?? "" } : null;
+  }
+  const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title").eq("is_active", true);
+  const { data } = await (UUID.test(code) ? q.eq("id", code) : q.ilike("task_no", like(code))).maybeSingle();
+  const t = data as { id: string; task_no: string; title: string | null } | null;
+  return t ? { kind: "task", id: t.id, code: t.task_no, title: t.title ?? "" } : null;
+}
+
+async function addNote(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const text = str(args.text, 2000);
+  if (!text) return err("Say what to note.");
+  const tg = await findTarget(ctx, str(args.target, 60));
+  if (!tg) return err("Task or design sheet not found — ask the user to repeat the code (CT-… or DS-…).");
+  if (tg.kind === "task" && !ctx.can("tasks.edit")) return err("No permission to comment on tasks (tasks.edit).");
+  if (tg.kind === "sheet" && !ctx.can("products.edit")) return err("No permission to comment on design sheets (products.edit).");
+  if (args.confirm !== true) return json({ say: T(ctx, `จดใน ${tg.code} ว่า "${text}" ยืนยันไหมครับ`, `Note on ${tg.code}: "${text}". Confirm?`), target: tg.code, title: tg.title, text, next: "Call again with confirm=true after a yes." });
+  let commentId: string | null = null;
+  if (tg.kind === "task") {
+    const { data, error } = await ctx.admin.from("erp_creative_comments").insert({ task_id: tg.id, author_id: ctx.user.id, author_name: ctx.user.name, body: text, mentions: [] }).select("id").single();
+    if (error) return err("Couldn't save the note, try again.");
+    commentId = (data as { id: string }).id;
+  } else {
+    const { data, error } = await ctx.admin.from("design_sheet_comments").insert({ sheet_id: tg.id, comment_date: bkkToday(), body: text, created_by: ctx.user.id }).select("id").single();
+    if (error) return err("Couldn't save the note, try again.");
+    commentId = (data as { id: string }).id;
+  }
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.note", entityType: tg.kind === "task" ? "creative_task" : "design_sheet", entityId: tg.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { kind: tg.kind, comment_id: commentId, target: tg.code, body: text.slice(0, 200), changes: { comment: { old: null, new: text.slice(0, 200) } } },
+  });
+  const url = tg.kind === "task" ? link(`/tasks?task=${tg.id}`) : link(`/master/design-sheets?open=${tg.id}`);
+  return json({ say: T(ctx, `จดใน ${tg.code} แล้วครับ`, `Noted on ${tg.code}.`), result: "saved", target: tg.code, erp_link: url, undo: "undo_last removes it." });
+}
+
+async function addSubtask(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  if (!ctx.can("tasks.edit")) return err("No permission to edit tasks (tasks.edit).");
+  const title = str(args.title, 300);
+  if (!title) return err("Say the sub-task title.");
+  const tg = await findTarget(ctx, str(args.task, 60));
+  if (!tg || tg.kind !== "task") return err("Task not found — ask the user to repeat the task number (CT-…).");
+  let person: { id: string; name: string } | null = null;
+  const who = str(args.assignee, 60);
+  if (who) {
+    const { data } = await ctx.admin.from("user_profiles").select("id, display_name, username").eq("active", true).or(`display_name.ilike.%${like(who)}%,username.ilike.%${like(who)}%`).limit(5);
+    const list = (data ?? []) as { id: string; display_name: string | null; username: string | null }[];
+    const hit = list.find((p) => [p.display_name, p.username].some((v) => (v ?? "").toLowerCase() === who.toLowerCase())) ?? (list.length === 1 ? list[0] : null);
+    if (!hit) return json({ say: T(ctx, `หาคนชื่อ ${who} ไม่เจอ${list.length ? " มีหลายคนคล้ายกัน" : ""} ช่วยพูดชื่ออีกครั้งครับ`, `Couldn't match "${who}"${list.length ? " — several are similar" : ""}. Please say the name again.`), choices: list.map((p) => p.display_name || p.username) });
+    person = { id: hit.id, name: hit.display_name || hit.username || who };
+  }
+  if (args.confirm !== true) return json({ say: T(ctx, `เพิ่มงานย่อย "${title}" ใน ${tg.code}${person ? ` ให้ ${person.name}` : ""} ยืนยันไหมครับ`, `Add sub-task "${title}" to ${tg.code}${person ? ` for ${person.name}` : ""}. Confirm?`), task: tg.code, title, assignee: person?.name ?? null, next: "Call again with confirm=true after a yes." });
+  const { data: last } = await ctx.admin.from("erp_creative_subtasks").select("sort_order").eq("task_id", tg.id).order("sort_order", { ascending: false }).limit(1);
+  const sort = (((last ?? []) as { sort_order: number | null }[])[0]?.sort_order ?? -1) + 1;
+  const { data, error } = await ctx.admin.from("erp_creative_subtasks").insert({ task_id: tg.id, title, assignee_id: person?.id ?? null, sort_order: sort, subtask_type: "custom", config: {} }).select("id").single();
+  if (error || !data) return err("Couldn't add the sub-task, try again.");
+  const sid = (data as { id: string }).id;
+  if (person) await setSubtaskAssignees(ctx.admin, sid, [person.id]);
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.subtask", entityType: "creative_task", entityId: tg.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { subtask_id: sid, target: tg.code, title, changes: { subtask: { old: null, new: title } } },
+  });
+  return json({ say: T(ctx, `เพิ่มงานย่อยใน ${tg.code} แล้วครับ`, `Sub-task added to ${tg.code}.`), result: "saved", erp_link: link(`/tasks?task=${tg.id}`), undo: "undo_last removes it." });
+}
+
+// ── ย้อนเมื่อกี้ ──
+type AuditRow = { id: string; action: string; entity_type: string | null; entity_id: string | null; metadata: Record<string, unknown> | null; created_at: string };
+async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
+  const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
+    .eq("actor_user_id", ctx.user.id).gte("created_at", since)
+    .in("action", ["update", "ai_draft.create", "ai_connect.task_create", "ai_connect.note", "ai_connect.subtask", "ai_connect.undo", "version_restore", "delete"])
+    .order("created_at", { ascending: false }).limit(60);
+  const rows = (data ?? []) as AuditRow[];
+  const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
+  const restoredRounds = new Set(rows.filter((r) => r.action === "version_restore").map((r) => String(r.metadata?.round_id ?? "")));
+  const pick = rows.find((r) => {
+    if (undone.has(r.id)) return false;
+    if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
+    return ["ai_draft.create", "ai_connect.task_create", "ai_connect.note", "ai_connect.subtask"].includes(r.action);
+  });
+  if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
+  const m = pick.metadata ?? {};
+  const label = (code: unknown) => String(code ?? m.code ?? m.target ?? m.task_no ?? "");
+  const what: Record<string, string> = {
+    update: T(ctx, `การบันทึก ${(m.changed_fields as string[] | undefined)?.length ?? ""} ช่องของสินค้า ${label(m.code ?? m.record_label)}`, `the save of ${(m.changed_fields as string[] | undefined)?.length ?? ""} field(s) on product ${label(m.code ?? m.record_label)}`),
+    "ai_draft.create": T(ctx, `ร่างของสินค้า ${label(m.code)}`, `the draft for product ${label(m.code)}`),
+    "ai_connect.task_create": T(ctx, `งาน ${label(m.task_no)} ที่เพิ่งสร้าง`, `the task ${label(m.task_no)} you created`),
+    "ai_connect.note": T(ctx, `โน้ตใน ${label(m.target)}`, `the note on ${label(m.target)}`),
+    "ai_connect.subtask": T(ctx, `งานย่อย "${String(m.title ?? "")}" ใน ${label(m.target)}`, `the sub-task "${String(m.title ?? "")}" on ${label(m.target)}`),
+  };
+  const desc = what[pick.action] ?? pick.action;
+  if (!confirm) return json({ say: T(ctx, `จะย้อน${desc} ยืนยันไหมครับ`, `I'll undo ${desc}. Confirm?`), would_undo: desc, at: pick.created_at, next: "Call again with confirm=true after a yes." });
+
+  let ok = false; let note = "";
+  if (pick.action === "update" && pick.entity_id) {
+    const r = await restoreVersionRound(ctx.admin, String(m.round), pick.entity_id, { id: ctx.user.id, name: ctx.user.name }, (t) => getFieldAccessForRole(ctx.admin, t, ctx.user.role), { via: "ai_connect undo_last" });
+    ok = r.ok && r.failed.length === 0; note = r.ok ? `restored ${r.restored.length} field(s)${r.skipped.length ? `, skipped ${r.skipped.length} (no permission)` : ""}` : r.error;
+  } else if (pick.action === "ai_draft.create") {
+    const r = await discardDraft(ctx.admin, String(m.draft_id ?? ""), ctx.user);
+    ok = r.ok; note = r.ok ? "draft discarded (restorable for 30 days)" : r.error;
+  } else if (pick.action === "ai_connect.task_create") {
+    const r = await undoCreateTask(ctx, { task: String(m.task_no ?? pick.entity_id ?? "") });
+    ok = !r.isError; note = r.content[0]?.text ?? "";
+  } else if (pick.action === "ai_connect.note") {
+    const table = m.kind === "sheet" ? "design_sheet_comments" : "erp_creative_comments";
+    const { error } = await ctx.admin.from(table).delete().eq("id", String(m.comment_id ?? ""));
+    ok = !error; note = ok ? "note removed (text kept in the audit log)" : "couldn't remove the note";
+  } else if (pick.action === "ai_connect.subtask") {
+    const { error } = await ctx.admin.from("erp_creative_subtasks").delete().eq("id", String(m.subtask_id ?? ""));
+    ok = !error; note = ok ? "sub-task removed" : "couldn't remove the sub-task (it may already have work on it — remove it in the ERP)";
+  }
+  if (ok) await writeAudit(ctx.admin, {
+    action: "ai_connect.undo", entityType: pick.entity_type ?? "ai_connect", entityId: pick.entity_id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { undo_of: pick.id, undone_action: pick.action, note, changes: { undone: { old: pick.action, new: null } } },
+  });
+  return ok ? json({ say: T(ctx, `ย้อน${desc}แล้วครับ`, `Undone: ${desc}.`), result: "undone", note }) : err(`Couldn't undo: ${note}`);
+}
+
+// ── ส่งให้ทางไลน์ / กระดิ่ง ──
+async function sendToMe(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  const title = str(args.title, 120);
+  if (!title) return err("Give a title.");
+  const links = (Array.isArray(args.links) ? args.links : []).map((x) => str(x, 600)).filter((u) => /^https?:\/\//.test(u)).slice(0, 15);
+  const text = [title, str(args.text, 3500), ...links].filter(Boolean).join("\n").slice(0, 4800);
+  const { data: me } = await ctx.admin.from("user_profiles").select("line_user_id").eq("id", ctx.user.id).maybeSingle();
+  const lineId = (me as { line_user_id?: string | null } | null)?.line_user_id;
+  let via: "line" | "bell" = "bell"; let ok = false;
+  if (lineId) {
+    try {
+      const cfg = await loadLineConfig(ctx.admin);
+      if (cfg.token) { const r = await linePush(cfg, { to: lineId, messages: [lineText(text)] }); ok = r.ok; if (ok) via = "line"; }
+    } catch { /* ตกไปกระดิ่ง */ }
+  }
+  if (!ok) {
+    if (await bellAllowed(ctx.admin, "ai_connect.send_to_me")) {
+      const { error } = await ctx.admin.from("erp_notifications").insert({
+        user_id: ctx.user.id, event_type: "ai_connect.send_to_me", title: `Claude: ${title}`, body: text.slice(0, 1000),
+        link_url: links[0]?.startsWith(appBaseUrl()) ? links[0].slice(appBaseUrl().length) : "/account/ai-connect", entity_type: "ai_connect", priority: "normal",
+      });
+      ok = !error;
+    }
+  }
+  await writeAudit(ctx.admin, { action: "ai_connect.send_to_me", entityType: "ai_connect", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via, ok, title, links: links.length } });
+  if (!ok) return err("Couldn't send it. Tell the user to open the ERP instead.");
+  return json({
+    say: via === "line" ? T(ctx, "ส่งเข้าไลน์แล้วครับ", "Sent to your LINE.") : T(ctx, "ส่งเข้ากระดิ่งใน ERP แล้วครับ (บัญชียังไม่ได้ผูกไลน์)", "Sent to your ERP bell (your account isn't linked to LINE yet)."),
+    via, link_line_hint: via === "bell" ? `${appBaseUrl()}/account/line` : undefined,
+  });
+}
