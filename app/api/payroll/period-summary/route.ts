@@ -71,7 +71,11 @@ export async function GET(req: NextRequest) {
       ]);
       (attRes.data ?? []).forEach((r) => { const id = String((r as Record<string, unknown>).employee_id); lateMinBy[id] = (lateMinBy[id] ?? 0) + money((r as Record<string, unknown>).late_minutes); absHrBy[id] = (absHrBy[id] ?? 0) + money((r as Record<string, unknown>).absence_hours); });
       (lvRes.data ?? []).forEach((r) => { const id = String((r as Record<string, unknown>).employee_id); const h = money((r as Record<string, unknown>).hours) || money((r as Record<string, unknown>).days) * hoursPerDay; lvHrBy[id] = (lvHrBy[id] ?? 0) + h; });
+      // คนรายวัน: เครื่องคำนวณจ่ายตาม attendance_days (ขาด = จ่ายน้อยลงแล้ว · ไม่ได้ใช้ฐาน 26 วัน) → วันจ่ายจริง = วันที่จ่าย − สาย
+      const dailyDaysBy: Record<string, number> = {};
+      lines.forEach((l) => { if (money(l.daily_wage_amount) > 0 && !(money(l.base_salary) > 0)) dailyDaysBy[String(l.employee_id)] = money(l.attendance_days); });
       empIds.forEach((id) => {
+        if (id in dailyDaysBy) { paidMinBy[id] = Math.max(Math.round(dailyDaysBy[id] * hoursPerDay * 60 - (lateMinBy[id] ?? 0)), 0); return; }
         const deducted = Math.round(((absHrBy[id] ?? 0) + (lvHrBy[id] ?? 0)) * 60 + (lateMinBy[id] ?? 0));
         paidMinBy[id] = Math.max(basePayMinutes - deducted, 0);
       });
