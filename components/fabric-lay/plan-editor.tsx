@@ -399,16 +399,17 @@ export function PlanEditor({ id }: { id: string }) {
               <BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} />
             </span>
           </div>
-          {(issues.outside.length > 0 || issues.overlaps.length > 0 || issues.onCut.length > 0) && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
-              {issues.outside.length > 0 && <div>มี {issues.outside.length} ชิ้นล้นขอบผ้า (เส้นแดง)</div>}
-              {issues.overlaps.length > 0 && <div>มี {issues.overlaps.length} คู่ที่ชิ้นทับกัน (เส้นแดง) — ตัดจริงไม่ได้</div>}
-              {issues.onCut.length > 0 && <div>มี {issues.onCut.length} ชิ้นทับส่วนผ้าที่ตัดไปแล้ว (ลายขีด)</div>}
-            </div>
-          )}
           <FullscreenStage fs={fsStage} className="">
             {fsStage.on && <div className="flex justify-end gap-1 pb-1"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>}
             <div className="relative">
+              {/* ป้ายเตือนลอยบนกระดาน (ไม่ดันกระดานขึ้นลง = ไม่กระตุกตอนลากชิ้น) · กดทะลุได้ */}
+              {(issues.outside.length > 0 || issues.overlaps.length > 0 || issues.onCut.length > 0) && (
+                <div className="pointer-events-none absolute left-1/2 top-3 z-20 w-max max-w-[calc(100%-7rem)] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-1 text-center text-xs text-amber-900 shadow-md" role="status">
+                  {issues.outside.length > 0 && <div>มี {issues.outside.length} ชิ้นล้นขอบผ้า (เส้นแดง)</div>}
+                  {issues.overlaps.length > 0 && <div>มี {issues.overlaps.length} คู่ที่ชิ้นทับกัน (เส้นแดง) — ตัดจริงไม่ได้</div>}
+                  {issues.onCut.length > 0 && <div>มี {issues.onCut.length} ชิ้นทับส่วนผ้าที่ตัดไปแล้ว (ลายขีด)</div>}
+                </div>
+              )}
               <div ref={boxRef} className={`${fsStage.on ? "max-h-[calc(100dvh-5rem)]" : "max-h-[75vh]"} overflow-auto rounded-xl bg-slate-800 p-2`}>
                 <svg ref={svgRef} viewBox={`-2 -2 ${W + 4} ${H + 4}`} className="mx-auto block select-none" style={{ width: `${zoom * 100}%`, touchAction: editable && sel ? "none" : "pan-x pan-y" }}
                   onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerDown={() => setSel(null)} role="img" aria-label={`ผ้า ${fabric.name} ${W}×${H} ซม.`}>
