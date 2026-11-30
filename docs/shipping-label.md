@@ -39,4 +39,5 @@
 - ✅ 2026-11-30: หน้าโน้ตต่อท้ายใบ (SKU×จำนวน + ข้อความลูกค้า · เฉพาะใบหลายชิ้น/มีข้อความ · ติ๊กเปิด/ปิดได้) · นัดส่งจาก ERP (docs/ship-arrange.md) · เพิ่งนัด = ถามเลขพัสดุซ้ำ ≤3 ครั้ง
 - เฟส 3: พิมพ์ซ้ำ 1 ใบที่หน้าแพ็ก `/packing` + ป้าย/ตัวกรองในหน้าคำสั่งพิเศษ
 - ✅ 2026-11-30: TikTok (app/api/tiktok-shop/shipping-label.ts · SHIPPING_LABEL A6)
-- ภายหลัง: Lazada (เพิ่มตัวดึงใน adapters.ts + LABEL_SOURCES) · คำสั่งพิเศษ/สลักในหน้าโน้ต
+- ✅ 2026-11-30: Lazada (app/api/lazada/shipping-label.ts · /order/package/document/get PDF)
+- ภายหลัง: คำสั่งพิเศษ/สลักในหน้าโน้ต

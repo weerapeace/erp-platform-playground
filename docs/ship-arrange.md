@@ -9,7 +9,7 @@
 |---|---|
 | Shopee (shopee_api) | ✅ เปิดแล้ว (รอบนี้) |
 | TikTok (tiktok_api) | ✅ เปิดแล้ว (2026-11-30 รอบ 2) — นัดรับ/ไปส่งเอง · TikTok เลือกรอบรับให้เอง (ดูหมายเหตุ) |
-| Lazada (lazada_api) | ⏳ หลัง TikTok — ต้องเชื่อมร้านใหม่ก่อน (IG หมด 10 ธ.ค. · LM หมด 13 ธ.ค.) |
+| Lazada (lazada_api) | ✅ เปิดแล้ว (2026-11-30 รอบ 3) — แพ็ก → พร้อมส่ง · วิธีส่งตามที่ตั้งใน Seller Center · ⚠️ เชื่อมร้านใหม่ก่อน IG 10 ธ.ค. / LM 13 ธ.ค. |
 | ออเดอร์จากเมล (email) | 🚫 ห้ามเด็ดขาด — ร้านส่งไปแล้วนอกระบบ |
 
 ## วิธีใช้ (พนักงาน)
@@ -37,6 +37,14 @@
 - 1 ออเดอร์ = 1 กล่อง (ข้อมูลจริง 167/167) · หลายกล่อง = ให้กดที่ Seller Center
 - ใบปะหน้าจริง = `GET .../shipping_documents` (SHIPPING_LABEL A6 → ดาวน์โหลดลิงก์ทันที) · พิมพ์ไม่ได้หลังขนส่งรับแล้ว · ได้เลขพัสดุเติมลงออเดอร์
 - ตัวนัด `app/api/tiktok-shop/ship-arrange.ts` · ตัวดึงใบ `app/api/tiktok-shop/shipping-label.ts` · ฟังก์ชัน `lib/tiktok-shop.ts` (ttsShipPackage / ttsGetHandoverSlots / ttsGetShippingDocument)
+
+## Lazada (รอบ 3 · 2026-11-30)
+- นัดส่ง 2 ขั้น: แพ็ก `/order/fulfill/pack` (Lazada เลือกขนส่งให้ · TFS) → พร้อมส่ง `/order/package/rts` · ถามรายการสดก่อนทุกครั้ง
+- Lazada ไม่ให้เลือกนัดรับ/ไปส่งเอง/รอบรับผ่าน API → ใช้ตามที่ตั้งใน Seller Center (ป๊อปขึ้นวิธีเดียว + หมายเหตุ)
+- แพ็กแล้วแต่พร้อมส่งพลาด → กดพร้อมส่งใหม่ได้ (ระบบเห็นสถานะ packed ใช้กล่องเดิม ไม่แพ็กซ้ำ)
+- สำเร็จ = เติมเลขกล่อง (package_no) + เลขพัสดุ + ขนส่ง ลงออเดอร์ → พิมพ์ใบปะหน้าต่อได้ทันที
+- ใบปะหน้าจริง `/order/package/document/get` (PDF) · ตัวนัด `app/api/lazada/ship-arrange.ts` · ตัวดึงใบ `app/api/lazada/shipping-label.ts` · ฟังก์ชัน `lib/lazada.ts` (lazPackOrder / lazReadyToShip / lazGetShippingLabel)
+- กุญแจ Lazada หมดอายุทุก ~30 วัน (ต่ออายุไม่ยืด) → ถ้าป๊อปขึ้น "เชื่อมต่อ Lazada ใหม่" ให้กดเชื่อมที่หน้าบัญชีแพลตฟอร์ม
 
 ## ทำงานยังไง
 - กติกากลาง `lib/ship-arrange.ts` (เทสต์ `lib/__tests__/ship-arrange.test.ts`): ใครกดได้ · เหตุผลภาษาคน · เลือกรอบ/ที่อยู่ค่าเริ่ม · ชนิดข้อมูลร่วม

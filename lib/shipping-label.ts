@@ -13,6 +13,7 @@
 export const LABEL_SOURCES: Record<string, { name: string; sellerCenter: string }> = {
   shopee_api: { name: "Shopee", sellerCenter: "https://seller.shopee.co.th/portal/sale/order" },
   tiktok_api: { name: "TikTok", sellerCenter: "https://seller-th.tiktok.com/order" },   // 2026-11-30
+  lazada_api: { name: "Lazada", sellerCenter: "https://sellercenter.lazada.co.th/apps/order/list" },   // 2026-11-30
 };
 export const labelSourceSupported = (source: string | null | undefined): boolean => !!source && source in LABEL_SOURCES;
 

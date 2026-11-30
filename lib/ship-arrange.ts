@@ -15,7 +15,7 @@ export type ArrangeMethod = "pickup" | "dropoff";
 export type ArrangeSourceMeta = {
   name: string;
   /** นัดส่งจากระบบได้แล้วหรือยัง (ทำทีละร้าน — เจ้าของเลือก 2026-11-30: Shopee ก่อน แล้ว TikTok → Lazada) */
-  enabled: boolean;   // 2026-11-30: Shopee + TikTok เปิดแล้ว · Lazada รอเชื่อมร้านใหม่
+  enabled: boolean;   // 2026-11-30: Shopee + TikTok + Lazada เปิดแล้ว
   /** สถานะบนร้านที่ "รอนัดส่ง" */
   need: string[];
   /** สถานะบนร้านที่ "นัดส่งแล้ว ยังไม่ส่งมอบ" (พิมพ์ใบปะหน้าได้) */
@@ -26,7 +26,7 @@ export type ArrangeSourceMeta = {
 export const ARRANGE_SOURCES: Record<string, ArrangeSourceMeta> = {
   shopee_api: { name: "Shopee", enabled: true, need: ["READY_TO_SHIP"], done: ["PROCESSED", "RETRY_SHIP"], sellerCenter: "https://seller.shopee.co.th/portal/sale/order" },
   tiktok_api: { name: "TikTok", enabled: true, need: ["AWAITING_SHIPMENT"], done: ["AWAITING_COLLECTION"], sellerCenter: "https://seller-th.tiktok.com/order" },
-  lazada_api: { name: "Lazada", enabled: false, need: ["pending", "packed"], done: ["ready_to_ship"], sellerCenter: "https://sellercenter.lazada.co.th/apps/order/list" },
+  lazada_api: { name: "Lazada", enabled: true, need: ["pending", "topack", "repacked", "packed"], done: ["ready_to_ship", "ready_to_ship_pending", "toship"], sellerCenter: "https://sellercenter.lazada.co.th/apps/order/list" },
 };
 /** สถานะบนร้านทั้งหมดที่ "รอนัดส่ง" / "นัดแล้ว" (ใช้กรองแท็บในศูนย์ออเดอร์) */
 export const ARRANGE_NEED_PS: string[] = [...new Set(Object.values(ARRANGE_SOURCES).flatMap((m) => m.need))];
@@ -85,6 +85,12 @@ export function arrangeBlockReason(r: ArrangeRowLite): string | null {
 export function arrangeFailureText(code: string | null | undefined, message?: string | null): string {
   const both = `${code ?? ""} ${message ?? ""}`;
   if (/being allocated|allocate/i.test(both)) return "Shopee กำลังจัดขนส่งให้ออเดอร์นี้ — รอ 1–2 นาทีแล้วลองใหม่";
+  // Lazada (Fulfillment V2 · pack / rts)
+  if (/E1003_3PL_ALLOCATION_FAIL|\b1003\b|NOT_AVAILABLE_NTFS_3PL|700016/.test(both)) return "Lazada หาขนส่งให้ออเดอร์นี้ไม่ได้ — ลองใหม่อีกครั้ง หรือกดที่ Seller Center";
+  if (/700026|FO_ITEM_NOT_ALLOW_TO_PACK|700000|PACKAGE_STATUS_NOT_ALLOW/.test(both)) return "สถานะออเดอร์บน Lazada นัดส่งไม่ได้แล้ว (อาจกดไปแล้วใน Seller Center) — กดดึงออเดอร์ใหม่";
+  if (/600002|already cancel/i.test(both)) return "ออเดอร์/กล่องถูกยกเลิกแล้ว";
+  if (/700031|ITEM_NOT_READY_TO_FULFILL/.test(both)) return "สินค้ายังไม่พร้อมจัดส่ง (ลูกค้ายังไม่ชำระ/รอตรวจ) — รอก่อน";
+  if (code === "rts_after_pack") return message || "แพ็กแล้วแต่กดพร้อมส่งไม่สำเร็จ — กดพร้อมส่งอีกครั้ง (ระบบไม่แพ็กซ้ำ)";
   // TikTok (รหัสตัวเลข · เอกสาร Ship Package 202309)
   if (/11006021|21023046/.test(both)) return "ออเดอร์นี้นัดส่ง/ส่งไปแล้ว — กดดึงออเดอร์ใหม่";
   if (/11021009/.test(both)) return "TikTok ไม่มีขนส่งรับออเดอร์นี้ (น้ำหนัก/ที่อยู่) — จัดการที่ TikTok Seller Center";
@@ -133,7 +139,7 @@ export type ArrangeGroup = {
 };
 export type ArrangeChoice = { method: ArrangeMethod; address_id?: string; date?: string; branch_id?: string };
 export type ArrangeBlocked = { id: string; order_no: string | null; reason: string };
-export type ArrangeResult = { id: string; order_no: string | null; ok: boolean; reason?: string; code?: string; tracking_no?: string | null; method?: ArrangeMethod; slot?: string | null; demo?: boolean };
+export type ArrangeResult = { id: string; order_no: string | null; ok: boolean; reason?: string; code?: string; tracking_no?: string | null; method?: ArrangeMethod; slot?: string | null; package_no?: string | null; carrier?: string | null; demo?: boolean };
 
 /** กลุ่มร้าน = แหล่ง × แบรนด์ × แพลตฟอร์ม (ตัวเลือกวิธีส่ง/ที่อยู่รับเป็นของร้าน) */
 export const groupKeyOf = (r: { source?: string | null; brand_id?: string | null; platform_id?: string | null }) =>

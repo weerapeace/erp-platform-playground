@@ -128,6 +128,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const before = list.find((x) => x.id === r.id)!;
       const after: Record<string, unknown> = { platform_status: ad.arrangedStatus, status: ad.toInternal(ad.arrangedStatus) ?? before.status };
       if (r.tracking_no && !before.tracking_no) after.tracking_no = r.tracking_no;
+      if (r.package_no && !before.package_no) after.package_no = r.package_no;   // Lazada: เลขกล่องเกิดตอนแพ็ก (ใช้ดึงใบปะหน้าต่อทันที)
+      if (r.carrier) after.carrier = r.carrier;
       const { error } = await admin.from("platform_orders").update({ ...after, updated_at: new Date().toISOString() }).eq("id", r.id).eq("platform_status", before.platform_status ?? "");
       await writeAudit(admin, {
         action: "update", entityType: "platform_orders", entityId: r.id, actorId: user?.id ?? null, actorName: user?.email ?? null,

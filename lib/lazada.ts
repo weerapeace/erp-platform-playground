@@ -405,3 +405,55 @@ export function lazProductToCatalogItem(p: Record<string, unknown>): LazCatalogI
     raw: { lazada: { item_id: id, primary_category: s0(p.primary_category), status, brand: s0(attrs.brand), created_time: s0(p.created_time), updated_time: s0(p.updated_time), image: cover, skus } },
   };
 }
+
+// ───────── นัดส่ง (แพ็ก → พร้อมส่ง) + ใบปะหน้า · 2026-11-30 ─────────
+// เอกสาร open.lazada.com (อ่าน 2026-11-30): Fulfillment V2
+//   /order/fulfill/pack (POST · packReq JSON) → ต่อชิ้น item_err_code "0" + package_id + tracking_number + shipment_provider
+//   /order/package/rts (POST · readyToShipReq {packages:[{package_id}]}) → ต่อกล่อง item_err_code
+//   /order/package/document/get (GET/POST · getDocumentReq {doc_type:"PDF", packages}) → data.pdf_url (หรือ file base64)
+//   ⚠️ แพ็ก + พร้อมส่ง = เปลี่ยนสถานะบนร้าน ย้อนจากระบบไม่ได้ · คำตอบระดับบนเป็น code "0" แม้รายชิ้นพลาด → ต้องอ่านรายชิ้นเสมอ
+//   วิธีส่ง (นัดรับ/ไปส่งเอง) Lazada ใช้ตามที่ตั้งใน Seller Center — API ไม่ให้เลือก
+type LazObj = Record<string, unknown>;
+const lzObj = (v: unknown): LazObj => (v && typeof v === "object" && !Array.isArray(v) ? v as LazObj : {});
+const lzArr = (v: unknown): LazObj[] => (Array.isArray(v) ? v.map(lzObj) : []);
+const lzStr = (v: unknown): string | null => { const s = v == null ? "" : String(v).trim(); return s || null; };
+const lzFalse = (v: unknown) => v === false || String(v).toLowerCase() === "false";
+
+export type LazPackItem = { order_item_id: string; ok: boolean; code: string | null; msg: string | null; package_id: string | null; tracking: string | null; provider: string | null };
+/** อ่านคำตอบ /order/fulfill/pack */
+export function lazPackResultOf(j: LazObj): { ok: boolean; error: string | null; items: LazPackItem[] } {
+  const res = lzObj(j.result);
+  const items = lzArr(lzObj(res.data).pack_order_list).flatMap((o) => lzArr(o.order_item_list)).map((i) => {
+    const code = lzStr(i.item_err_code);
+    return { order_item_id: String(i.order_item_id ?? ""), code, msg: lzStr(i.msg), package_id: lzStr(i.package_id), tracking: lzStr(i.tracking_number), provider: lzStr(i.shipment_provider),
+      ok: (code == null || code === "0") && !!lzStr(i.package_id) };
+  });
+  const failedTop = lzFalse(res.success);
+  return { ok: !failedTop && items.length > 0 && items.every((i) => i.ok), error: failedTop ? (lzStr(res.error_msg) ?? lzStr(res.error_code) ?? "แพ็กไม่สำเร็จ") : (items.find((i) => !i.ok)?.msg ?? (items.length ? null : "Lazada ไม่ตอบผลการแพ็ก")), items };
+}
+/** ตัวคำขอแพ็ก — Lazada เลือกขนส่งให้ (TFS) */
+export const lazPackReq = (orderId: string, itemIds: string[]) =>
+  JSON.stringify({ pack_order_list: [{ order_item_list: itemIds, order_id: orderId }], delivery_type: "dropship", shipping_allocate_type: "TFS" });
+export async function lazPackOrder(gateway: LazGateway, accessToken: string, orderId: string, itemIds: string[]) {
+  return lazPackResultOf(await lazApiPost(gateway, "/order/fulfill/pack", accessToken, { packReq: lazPackReq(orderId, itemIds) }));
+}
+
+/** อ่านคำตอบ /order/package/rts */
+export function lazRtsResultOf(j: LazObj): { ok: boolean; error: string | null } {
+  const res = lzObj(j.result);
+  const pk = lzArr(lzObj(res.data).packages);
+  const bad = pk.find((p) => { const c = lzStr(p.item_err_code); return c != null && c !== "0"; });
+  if (lzFalse(res.success)) return { ok: false, error: lzStr(res.error_msg) ?? lzStr(res.error_code) ?? "พร้อมส่งไม่สำเร็จ" };
+  if (bad) return { ok: false, error: `${lzStr(bad.msg) ?? "พร้อมส่งไม่สำเร็จ"} (${lzStr(bad.item_err_code)})` };
+  return { ok: true, error: null };
+}
+export async function lazReadyToShip(gateway: LazGateway, accessToken: string, packageIds: string[]) {
+  return lazRtsResultOf(await lazApiPost(gateway, "/order/package/rts", accessToken, { readyToShipReq: JSON.stringify({ packages: packageIds.map((package_id) => ({ package_id })) }) }));
+}
+
+/** ใบปะหน้า 1 กล่อง → ลิงก์ PDF หรือไฟล์ base64 · error = LazApiError */
+export async function lazGetShippingLabel(gateway: LazGateway, accessToken: string, packageId: string): Promise<{ pdfUrl: string | null; file: string | null; error: string | null }> {
+  const j = await lazApiGet(gateway, "/order/package/document/get", accessToken, { getDocumentReq: JSON.stringify({ doc_type: "PDF", packages: [{ package_id: packageId }] }) });
+  const res = lzObj(j.result), d = lzObj(res.data);
+  return { pdfUrl: lzStr(d.pdf_url), file: lzStr(d.file), error: lzFalse(res.success) ? (lzStr(res.error_msg) ?? "ขอใบปะหน้าไม่สำเร็จ") : null };
+}

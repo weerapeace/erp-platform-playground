@@ -29,11 +29,11 @@ describe("ใครกดพร้อมส่งได้", () => {
     expect(arrangeBlockReason({ id: "1", source: "shopee_api", status: "shipped", platform_status: "SHIPPED" })).toMatch(/นัดส่งไม่ได้แล้ว/);
     expect(arrangedNotShipped({ id: "1", source: "shopee_api", status: "packed", platform_status: "PROCESSED" })).toBe(true);
   });
-  it("Lazada ยังไม่เปิด → บอกให้กดที่ Seller Center (แต่นับในแท็บรอนัดส่ง)", () => {
+  it("Lazada เปิดแล้ว (แพ็ก/แพ็กแล้ว = รอนัดส่ง)", () => {
     const t = { id: "1", source: "lazada_api", status: "new", platform_status: "packed" };
-    expect(arrangeBlockReason(t)).toMatch(/Lazada ยังกดพร้อมส่งจากระบบไม่ได้/);
+    expect(arrangeBlockReason(t)).toBeNull();
     expect(awaitingArrange(t)).toBe(true);
-    expect(canArrangeNow(t)).toBe(false);
+    expect(canArrangeNow(t)).toBe(true);
     expect(awaitingArrange({ id: "1", source: "lazada_api", status: "new", platform_status: "pending" })).toBe(true);
   });
   it("ช่องทางของเราเอง → ใช้ปุ่มจัดส่ง", () => {
@@ -186,6 +186,32 @@ describe("TikTok: รอบรับ + คำขอนัดส่ง", () => {
     expect(arrangeFailureText("11006021", "Package has been shipped")).toMatch(/ส่งไปแล้ว/);
     expect(arrangeFailureText("11021010", "invalid postal code")).toMatch(/ที่อยู่ลูกค้า/);
     expect(arrangeFailureText("105005", "access scope")).toMatch(/สิทธิ์จัดส่ง/);
-    expect(arrangeBlockReason({ id: "1", source: "lazada_api", status: "new", platform_status: "pending" })).toMatch(/Lazada ยังกดพร้อมส่ง/);
+    expect(arrangeBlockReason({ id: "1", source: "lazada_api", status: "new", platform_status: "pending" })).toBeNull();
+    expect(arrangeBlockReason({ id: "1", source: "lazada_api", status: "packed", platform_status: "ready_to_ship" })).toMatch(/นัดส่งแล้ว/);
+  });
+});
+
+describe("Lazada: แพ็ก → พร้อมส่ง", () => {
+  it("วางแผนจากรายการสด", async () => {
+    const { lazadaArrangePlan } = await import("@/app/api/lazada/ship-arrange");
+    expect(lazadaArrangePlan([{ order_item_id: 1, status: "pending" }, { order_item_id: 2, status: "canceled" }])).toEqual({ step: "pack", itemIds: ["1"] });
+    expect(lazadaArrangePlan([{ order_item_id: 1, status: "packed", package_id: "FP1" }, { order_item_id: 2, status: "packed", package_id: "FP1" }])).toEqual({ step: "rts", packageIds: ["FP1"] });
+    expect(lazadaArrangePlan([{ order_item_id: 1, status: "canceled" }])).toMatchObject({ step: "none" });
+    expect(lazadaArrangePlan([{ order_item_id: 1, status: "ready_to_ship", package_id: "FP1" }])).toMatchObject({ step: "none" });
+  });
+  it("อ่านผลแพ็ก/พร้อมส่ง (code 0 ระดับบน แต่รายชิ้นพลาดได้)", async () => {
+    const { lazPackResultOf, lazRtsResultOf, lazPackReq } = await import("@/lib/lazada");
+    const ok = lazPackResultOf({ code: "0", result: { success: "true", data: { pack_order_list: [{ order_id: "9", order_item_list: [{ order_item_id: "1", item_err_code: "0", msg: "success", package_id: "FP1", tracking_number: "TH1", shipment_provider: "Flash Express" }] }] } } });
+    expect(ok).toMatchObject({ ok: true, error: null, items: [{ package_id: "FP1", tracking: "TH1", provider: "Flash Express" }] });
+    const bad = lazPackResultOf({ code: "0", result: { success: "true", data: { pack_order_list: [{ order_item_list: [{ order_item_id: "1", item_err_code: "700026", msg: "item current status not allow to pack" }] }] } } });
+    expect(bad).toMatchObject({ ok: false, error: "item current status not allow to pack" });
+    expect(lazPackResultOf({ result: { success: "false", error_msg: "order not found" } })).toMatchObject({ ok: false, error: "order not found" });
+    expect(lazRtsResultOf({ result: { success: "true", data: { packages: [{ package_id: "FP1", item_err_code: "0" }] } } })).toEqual({ ok: true, error: null });
+    expect(lazRtsResultOf({ result: { success: "true", data: { packages: [{ package_id: "FP1", item_err_code: "600002", msg: "package already cancelled" }] } } }).ok).toBe(false);
+    expect(JSON.parse(lazPackReq("9", ["1", "2"]))).toEqual({ pack_order_list: [{ order_item_list: ["1", "2"], order_id: "9" }], delivery_type: "dropship", shipping_allocate_type: "TFS" });
+  });
+  it("แปล error Lazada", () => {
+    expect(arrangeFailureText("700026", "item current status not allow to pack")).toMatch(/นัดส่งไม่ได้แล้ว/);
+    expect(arrangeFailureText("1003", "E1003_3PL_ALLOCATION_FAIL")).toMatch(/หาขนส่ง/);
   });
 });
