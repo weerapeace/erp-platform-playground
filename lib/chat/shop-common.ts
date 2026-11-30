@@ -7,7 +7,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { putLineImage } from "@/lib/line-intake";
 import { r2GetObject } from "@/lib/r2";
-import type { ShopChatChannel } from "./types";
+import type { ChatChannel, ShopChatChannel } from "./types";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -15,7 +15,7 @@ const MAX_IMAGE = 8 * 1024 * 1024;
 const OK_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 /** ดึงรูปจากลิงก์ของแพลตฟอร์มลง R2 → กุญแจ R2 · ไม่ได้ = null (ข้อความยังบันทึกได้ บอกให้เปิดดูในแอป) */
-export async function storeRemoteImage(channel: ShopChatChannel, url: string): Promise<string | null> {
+export async function storeRemoteImage(channel: ChatChannel, url: string): Promise<string | null> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000), cache: "no-store" });
     if (!res.ok) return null;

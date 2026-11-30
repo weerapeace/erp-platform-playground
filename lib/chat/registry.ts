@@ -10,6 +10,7 @@ import { lineMarkRead, lineQuotaCached, sendLineChat } from "./line-server";
 import { shopeeChatAdapter } from "./shopee-chat";
 import { lazadaChatAdapter } from "./lazada-chat";
 import { tiktokChatAdapter } from "./tiktok-chat";
+import { metaChatAdapter } from "./meta-chat";
 import type { ConvServerRow } from "./store";
 import type { ChatChannel, ChatSendRequest, ChatSendResult } from "./types";
 
@@ -54,6 +55,9 @@ export const CHAT_ADAPTERS: Partial<Record<ChatChannel, ChatChannelAdapter>> = {
   shopee: shopeeChatAdapter,
   lazada: lazadaChatAdapter,
   tiktok: tiktokChatAdapter,
+  // Facebook Messenger + Instagram DM — ฝั่งรับ = webhook /api/meta/webhook (lib/chat/meta-chat)
+  facebook: metaChatAdapter,
+  instagram: metaChatAdapter,
 };
 
 export const chatAdapter = (ch: ChatChannel): ChatChannelAdapter | null => CHAT_ADAPTERS[ch] ?? null;

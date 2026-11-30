@@ -232,7 +232,8 @@ export function ChatInbox() {
 
   // แท็บช่องทาง: LINE เสมอ + ช่องทางที่มีร้านเปิดรับ / มีห้องรออยู่ / กำลังเลือก
   const channelTabs = useMemo(() => CHAT_CHANNELS.filter((c) =>
-    c === "line" || c === channel || (byChannel[c] ?? 0) > 0 || shopStatus.some((x) => x.channel === c && x.enabled)), [channel, byChannel, shopStatus]);
+    c === "line" || c === channel || (byChannel[c] ?? 0) > 0 || shopStatus.some((x) => x.channel === c && x.enabled)
+    || ((c === "facebook" || c === "instagram") && Object.values(settings?.meta_pages ?? {}).some((v) => v[c]))), [channel, byChannel, shopStatus, settings]);
 
   const quickReplies = useMemo(() => quickRepliesFor(settings?.quick_replies ?? [], detail?.conversation.brand_id ?? null), [settings, detail?.conversation.brand_id]);
 

@@ -21,12 +21,13 @@ import { CHAT_CHANNEL_INFO, CHAT_VARS, chatNotifyOn } from "@/lib/chat/rules";
 import type { ChatChannel, ChatQuickReply, ChatSettings, ShopChatStatus } from "@/lib/chat/types";
 import { ShopStateBadge, timeShort } from "./shared";
 import { AutoReplySection, TagDefsSection, TrackingTemplateSection } from "./settings-extra";
+import { MetaPagesSection } from "./meta-pages";
 
 type BotRow = { key: string; label: string; is_main: boolean; bot_name: string; basic_id: string; has_token: boolean; has_secret: boolean; webhook: string; groups: number };
 type SettingsRes = { settings: ChatSettings; bots: BotRow[]; shop_status?: ShopChatStatus[]; can_manage: boolean; error: string | null };
 
 /** ช่องทางที่ตั้งกระดิ่งได้ (ที่มีตัวต่อแล้ว) */
-const NOTIFY_CHANNELS: ChatChannel[] = ["line", "shopee", "lazada", "tiktok"];
+const NOTIFY_CHANNELS: ChatChannel[] = ["line", "shopee", "lazada", "tiktok", "facebook", "instagram"];
 type CheckRes = { endpoint: string | null; active: boolean | null; points_here: boolean; ours: string; error: string | null };
 
 const newId = () => `qr${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -247,6 +248,7 @@ export function ChatSettingsModal({ open, onClose, brands, onSaved }: { open: bo
                   </div>
                 </section>
 
+                <MetaPagesSection draft={draft} setDraft={setDraft} />
                 <AutoReplySection draft={draft} setDraft={setDraft} brands={brands} />
                 <TagDefsSection draft={draft} setDraft={setDraft} />
                 <TrackingTemplateSection draft={draft} setDraft={setDraft} />

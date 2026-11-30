@@ -233,6 +233,22 @@ developers.facebook.com/documentation/business-messaging/messenger-platform/{sen
 
 ---
 
+## งาน 5+6 — ป้ายลูกค้า · ตอบอัตโนมัติ · สร้างออเดอร์จากแชท · แจ้งเลขพัสดุ · Facebook/IG (เจ้าของเลือก widget 2026-11-30: เลขพัสดุแบบ A + ข้อ 1–4)
+
+ฐานข้อมูล (เจ้าของอนุมัติ · migration `202612301800`): `chat_conversations.tags` · `platform_orders.chat_conversation_id` · `platform_orders.tracking_notice` + trigger เข้าคิว
+
+| เรื่อง | ทำงานยังไง | ไฟล์ |
+|---|---|---|
+| ป้ายลูกค้า | `@new`/`@returning` ระบบติดเอง (ห้องใหม่ = ใหม่ · เจอออเดอร์ = เก่า · ห้อง Shopee เดิมติดจากชื่อผู้ซื้อ) · ป้ายตั้งเองที่ ⚙️ (ชื่อ+สี) · ติด/เอาออกในแผงลูกค้า (ย้อนกลับได้) · กรองรายการด้วย `?tag=` | `lib/chat/rules` (applyTagOp/markReturning) · `components/chat-inbox/tags.tsx` · PATCH `action:"tags"` |
+| ติ๊กหลายห้อง | ตัวเลือกหลายรายการกลาง `select-mode` (ติ๊กห้องแรก = เข้าโหมด · Shift เลือกช่วง · มือถือกดค้าง) → ติด/เอาป้าย · มอบหมาย · จบ/เปิดกลับ · ย้อนกลับในแจ้งผลมุมจอ | `components/chat-inbox/bulk-bar.tsx` · `POST /api/chat/conversations/bulk` |
+| ตอบอัตโนมัติ | กฎ คำที่จับ → ข้อความ · ปิด / ทดลอง (กล่องเส้นประในห้อง ไม่ส่ง) / เปิดส่งจริง (ถามยืนยัน) · เฉพาะนอกเวลาทำการ (เวลาไทย) · ห้องเดิมไม่ตอบรัว · ไม่ตอบข้อความเก่า >10 นาที · บอทตอบแล้วห้องยัง "รอคำตอบ" · LINE ตอบทันที = ฟรี | `lib/chat/auto-reply.ts` (เรียกจาก `ingestInbound`) · `autoReplyDecision` |
+| สร้างออเดอร์จากแชท | ปุ่มในแผงลูกค้า (LINE/FB/IG · สิทธิ์ `platform_orders.manage`) → ฟอร์มเดิมของศูนย์ออเดอร์ (`ManualOrderModal fromChat`) → ออเดอร์ผูกห้อง + ห้องเป็นลูกค้าเก่า | `app/master/platform-orders/manual-order-modal.tsx` · `POST /api/platform-orders` (`chat_conversation_id`) |
+| แจ้งเลขพัสดุ (แบบ A) | ออเดอร์จากแชทได้เลขพัสดุ → trigger ใส่ "รอส่ง" → ปุ่มในแผงลูกค้า + คิวรวม (ไอคอนรถบนหัวรายการ) → ถามยืนยันก่อนส่ง · ไม่ส่ง/กลับไปรอส่งได้ · คัดลอกข้อความไปส่งเองได้ · แม่แบบข้อความตั้งที่ ⚙️ · ระบบไม่ส่งเอง | `GET/POST /api/chat/tracking` · `components/chat-inbox/tracking.tsx` · `renderTrackingMessage` |
+| Facebook + Instagram | webhook `/api/meta/webhook` (ตรวจลายเซ็น X-Hub-Signature-256 · ตอบ 200 แล้วบันทึกใน after()) · ส่งผ่านเพจ (IG = เพจที่ผูก IG) · 24 ชม. · echo จาก Business Suite = "ตอบจากแอป" · echo ของ ERP เอง (app_id แอปเรา) ข้าม | `lib/chat/meta.ts` (pure · เทสต์) · `lib/chat/meta-chat.ts` · `lib/meta-graph` (MESSAGING_SCOPES ฯลฯ) · `/api/chat/meta` · `components/chat-inbox/meta-pages.tsx` |
+
+- ข้อ 3 ที่เจ้าของเลือก (ถ่ายรูปจากกล้องมือถือในกล่องตอบ) มีอยู่แล้ว (`usePhotoCapture` ใน composer ตั้งแต่ 2026-11-21)
+- ⚠️ ส่งข้อความถึงลูกค้าแล้วดึงกลับไม่ได้ → ทุกจุดที่ส่งจริง (เลขพัสดุ · เปิดตอบอัตโนมัติจริง) ถามยืนยันก่อน · ค่าเริ่มตอบอัตโนมัติ = ปิด
+
 ## เช็กลิสต์ให้เจ้าของ (สิ่งที่ระบบทำแทนไม่ได้ — ต้องล็อกอินบัญชีของแพลตฟอร์มเอง)
 
 > ห้ามส่งรหัสลับ/โทเคนทางแชท — ใส่เองในหน้าตั้งค่า ERP หรือ Vercel เท่านั้น
@@ -294,6 +310,18 @@ developers.facebook.com/documentation/business-messaging/messenger-platform/{sen
 5. เลือกว่าเป็นแอป **ผู้ขายใช้เอง (TikTok Shop Seller / own-dev)** — มีข้อยกเว้นเรื่องจำนวนร้าน 1,000 ร้าน
 6. รออนุมัติ → แจ้งผม
 
-### E. Facebook / Instagram (เฟส 4 — ยังไม่ต้องทำ)
+### E. Facebook Messenger + Instagram DM (งาน 5 · ทำแล้ว 2026-11-30 — เจ้าของต้องทำ 4 ขั้นนี้เอง)
 
-ต้องยื่น App Review ขอ `pages_messaging` + `instagram_business_manage_messages` (ต้องมีคลิปสาธิต + นโยบายความเป็นส่วนตัว) · ตอบได้ใน 24 ชม. หลังลูกค้าทักล่าสุด · รายละเอียดตอนถึงเฟส 4
+ระบบใช้แอป Meta เดิม "Louis Montini ERP Posts" (ที่ใช้โพสต์) + เพจที่เชื่อมไว้แล้ว (Louis Montini มี IG · IG International ไม่มี IG)
+
+1. **ตั้ง webhook ของแอป (ครั้งเดียว):** https://developers.facebook.com/apps → แอป → **Webhooks** (ถ้าไม่มี กด Add product › Webhooks)
+   - เลือก **Page** → **Subscribe to this object** → วาง Callback URL + Verify token (คัดลอกจาก ERP › แชท › ⚙️ › Facebook Messenger + Instagram DM) → **Verify and save** → ติ๊ก `messages` `message_echoes` `message_reads` `messaging_postbacks`
+   - เลือก **Instagram** → ทำเหมือนกัน → ติ๊ก `messages` `messaging_postbacks`
+2. **ขอสิทธิ์แชท:** ERP › แชท › ⚙️ › แถวเพจ → **ขอสิทธิ์แชท (เชื่อมเพจใหม่)** → ล็อกอิน Facebook → เลือกเพจเดิม (+ บัญชี IG) → อนุญาตทุกข้อ → กลับมาที่ ⚙️ จะขึ้น "ได้สิทธิ์แชทแล้ว"
+3. **ให้เพจส่งแชทเข้า ERP:** กด **ให้เพจส่งแชทเข้า ERP** → ติ๊ก **รับแชท Facebook / รับแชท IG** → **บันทึก**
+   - ทดสอบ: ใช้บัญชี Facebook ที่เป็นผู้ดูแลแอปทักเพจ → ข้อความต้องขึ้นใน /chat (แอปยังเป็นโหมดพัฒนา = คนอื่นทักยังไม่เข้า)
+4. **App Review (ให้ลูกค้าทั่วไปทักเข้า):** developers.facebook.com › แอป › **App Review › Permissions and Features** → ขอ **Advanced Access** ของ `pages_messaging` `pages_manage_metadata` `instagram_manage_messages` (+ Business Verification ถ้า Meta ขอ)
+   - แนบคลิป: เปิด /chat → ลูกค้าทัก → ตอบจาก ERP → ส่งรูป/การ์ดสินค้า · อธิบาย "ใช้ตอบแชทลูกค้าของร้านเราเอง"
+   - ผ่านแล้วกดสลับแอปเป็น **Live** → ลูกค้าทั่วไปทักเข้า ERP ได้
+- ⚠️ ตอบได้แค่ภายใน **24 ชม.** หลังลูกค้าทักล่าสุด (Meta ยกเลิกแท็กแจ้งหลังการขายตั้งแต่ เม.ย. 2026) — เกินนั้นหน้าแชทบอกให้คัดลอกไปตอบเองใน Business Suite
+- คำตอบที่พิมพ์ใน Business Suite/แอป Messenger จะเข้า ERP เป็น "ตอบจากแอป" (ห้องนับว่าตอบแล้ว)

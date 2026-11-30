@@ -259,3 +259,74 @@ export async function igPublishStory(igId: string, token: string, mediaUrl: stri
   await igWaitReady(token, cid);
   return igPublish(igId, token, cid);
 }
+
+// ============================================================
+// แชทลูกค้า (Messenger + Instagram DM) — ห้องแชทรวม /chat (lib/chat/meta-chat) · docs/chat-inbox.md
+//   ต้องขอสิทธิ์เพิ่มตอนเชื่อมเพจ (MESSAGING_SCOPES) + ผ่าน App Review ของ Meta ถึงจะใช้กับลูกค้าทั่วไปได้
+//   ระหว่างแอปยังเป็นโหมดพัฒนา = ใช้ได้เฉพาะบัญชีที่มีบทบาทในแอป (ผู้ดูแล/ผู้ทดสอบ)
+// ============================================================
+
+/** สิทธิ์ที่ขอเพิ่มเมื่อเปิดรับแชท (ขอพร้อมสิทธิ์โพสต์เดิม) */
+export const MESSAGING_SCOPES = ["pages_messaging", "pages_manage_metadata", "instagram_manage_messages"];
+
+/** ช่องที่สมัครรับจาก webhook ของเพจ (ข้อความ · สำเนาที่เพจตอบเอง · อ่านแล้ว · กดปุ่ม) */
+export const PAGE_WEBHOOK_FIELDS = ["messages", "message_echoes", "message_reads", "messaging_postbacks"];
+
+/** รหัสยืนยัน webhook (ใส่ในหน้า Meta App Dashboard) — คิดจาก META_APP_SECRET จึงไม่ต้องตั้ง env เพิ่ม · ไม่มีแอป = "" */
+export async function metaWebhookVerifyToken(): Promise<string> {
+  const secret = APP_SECRET();
+  if (!secret) return "";
+  const { createHmac } = await import("crypto");
+  return createHmac("sha256", secret).update("erp-chat-webhook-verify").digest("hex").slice(0, 32);
+}
+
+/** ลายเซ็น webhook ถูกต้องไหม (หัว X-Hub-Signature-256 = "sha256=" + HMAC-SHA256(app secret, body ดิบ)) */
+export async function metaVerifySignature(raw: string, header: string | null): Promise<boolean> {
+  const secret = APP_SECRET();
+  if (!secret || !header?.startsWith("sha256=")) return false;
+  const { createHmac, timingSafeEqual } = await import("crypto");
+  const expected = createHmac("sha256", secret).update(raw).digest();
+  const got = Buffer.from(header.slice(7), "hex");
+  return got.length === expected.length && timingSafeEqual(got, expected);
+}
+
+/** ส่งข้อความถึงลูกค้า (Messenger: PSID · Instagram: IGSID — ส่งผ่านเพจที่ผูก IG ไว้) · คืนรหัสข้อความ */
+export async function metaSendMessage(pageId: string, pageToken: string, recipientId: string, message: Record<string, unknown>): Promise<{ id: string | null }> {
+  const j = await graph(`${META_API}/${encodeURIComponent(pageId)}/messages?access_token=${encodeURIComponent(pageToken)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ recipient: { id: recipientId }, messaging_type: "RESPONSE", message }),
+  });
+  return { id: typeof j.message_id === "string" ? j.message_id : null };
+}
+
+/** บอก Messenger ว่าเพจอ่านแล้ว (mark_seen) — ไม่สำเร็จไม่เป็นไร */
+export async function metaMarkSeen(pageId: string, pageToken: string, recipientId: string): Promise<boolean> {
+  try {
+    await graph(`${META_API}/${encodeURIComponent(pageId)}/messages?access_token=${encodeURIComponent(pageToken)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ recipient: { id: recipientId }, sender_action: "mark_seen" }),
+    });
+    return true;
+  } catch { return false; }
+}
+
+/** สมัครให้เพจส่งข้อความเข้า webhook ของแอปนี้ (ต้องมีสิทธิ์ pages_manage_metadata) */
+export async function metaSubscribePage(pageId: string, pageToken: string): Promise<void> {
+  await graph(`${META_API}/${encodeURIComponent(pageId)}/subscribed_apps?subscribed_fields=${encodeURIComponent(PAGE_WEBHOOK_FIELDS.join(","))}&access_token=${encodeURIComponent(pageToken)}`, { method: "POST" });
+}
+
+/** เพจสมัครรับ webhook ของแอปนี้แล้วหรือยัง (อ่านอย่างเดียว) */
+export async function metaPageSubscribed(pageId: string, pageToken: string): Promise<{ subscribed: boolean; fields: string[] }> {
+  const j = await graph(`${META_API}/${encodeURIComponent(pageId)}/subscribed_apps?access_token=${encodeURIComponent(pageToken)}`);
+  const list = (Array.isArray(j.data) ? j.data : []) as { id?: string; subscribed_fields?: string[] }[];
+  const mine = list.find((a) => String(a.id ?? "") === APP_ID());
+  return { subscribed: !!mine, fields: mine?.subscribed_fields ?? [] };
+}
+
+/** สิทธิ์ที่ token นี้ได้รับจริง (debug_token ด้วย app token) — ใช้บอกว่า "ยังไม่ได้ขอสิทธิ์แชท" */
+export async function metaTokenScopes(token: string): Promise<string[]> {
+  const appToken = `${APP_ID()}|${APP_SECRET()}`;
+  const j = await graph(`${META_API}/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(appToken)}`);
+  const d = (j.data ?? {}) as { scopes?: string[] };
+  return Array.isArray(d.scopes) ? d.scopes : [];
+}
