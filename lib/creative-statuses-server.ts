@@ -53,3 +53,8 @@ export async function approvedStatusKeys(admin: Admin): Promise<Set<string>> {
   const { transitions } = await load(admin);
   return new Set(transitions.filter((t) => t.kind === "approve").map((t) => t.to_key));
 }
+
+/** สถานะที่เปิดใช้ + เส้นทางทั้งหมด (ประตู Claude change_task_status ใช้บอกผู้ใช้ว่าย้ายไปไหนได้) */
+export async function listCreativeWorkflow(admin: Admin): Promise<{ statuses: StatusRow[]; allStatuses: StatusRow[]; transitions: TransitionRow[] }> {
+  return load(admin);
+}

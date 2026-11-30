@@ -181,6 +181,14 @@
 | `lib/mcp/erp-voice-tools-server.ts` | daily_briefing · search_erp · add_note · add_subtask · undo_last · send_to_me |
 | `lib/record-version-round-server.ts` | ย้อนทั้งรอบ (ของกลาง · หน้าประวัติเวอร์ชัน + undo_last) |
 
+## รอบ 8 — งานของ Eva (เจ้าของเลือก 2026-11-30: ข้อ 1 2 3 5 6 · สถานะตามสิทธิ์เดิม · Parent ใหม่ = ร่างให้คนตรวจ [ยังไม่ทำ รอ widget หน้าตรวจ])
+
+- **`create_task` + Template**: `template` = ชื่อแม่แบบ → `lib/task-template-apply` (กติกาเดียวกับ `create-task-modal` applyTemplate: ประเภท/ความสำคัญ/ร้าน/แบรนด์/ผู้ตรวจ/วันส่ง+due_offset/งานย่อยข้ามชนิดตามโหมดใหม่/งานย่อยว่างใส่ผู้รับผิดชอบงานหลัก/คอนเทนต์พ่วง/บังคับ Parent) · แม่แบบที่โชว์ตามแบรนด์ (`templateShownInWizard`) · ไม่มีแม่แบบ = ผู้ตรวจเริ่มต้นกลาง (`creative_default_reviewers`) · งานเรียงพิมพ์ไม่รองรับ (ต้องเลือกรูปในหน้าเว็บ) · ส่วน pure ของ `app/tasks/product-edit-mode` ย้ายมาที่ lib นี้ (หน้าเว็บ re-export)
+- **รายละเอียดไทย + อังกฤษ**: คำสั่งในเครื่องมือ (ไทย · บรรทัดว่าง · อังกฤษ) ในช่อง description เดิม
+- **ถามต่อเอง**: สร้างงานเสร็จ → say + next ชวนเช็กความพร้อม (มีสินค้า) หรือผูกสินค้า (ยังไม่มี)
+- **`update_task`**: ชื่อ · รายละเอียด · วันส่ง · ผูก/เอาสินค้าออก (products_add/products_remove · รหัส SKU ลูกได้) — ผ่านของกลาง **`lib/creative-task-update-server` `updateCreativeTask`** (ย้ายมาจาก PATCH /api/creative-tasks/[id] — หน้าเว็บใช้ตัวเดียวกัน) · audit `ai_connect.task_update` {before} → `undo_last` คืนค่าเดิม
+- **`change_task_status`**: เส้นทางกลาง (`findTransition` · `listCreativeWorkflow`) · ตัดสินผลงาน/ข้ามขั้น = ต้องมี tasks.approve (เหมือนหน้าเว็บ) · คำพูดใช้บ่อย จบงาน/ปิดงาน→เสร็จ · ผ่าน→อนุมัติแล้ว · ตีกลับ→ต้องแก้ · ไปตรงไม่ได้ = บอกทาง 2 ขั้น · งานย่อยค้าง = ถามก่อน (close_open_subtasks) · audit `ai_connect.task_status` → `undo_last` ย้ายกลับ (ไม่มีทางกลับ = ต้องเป็นผู้อนุมัติ)
+
 ## แก้ไข · ย้อนกลับ · ลบ
 
 - **บันทึกตรง** → ประวัติเวอร์ชัน (ป้าย "แก้โดย …") → ปุ่ม **ย้อนทั้งรอบ** (ทุกช่องที่ AI แก้ครั้งเดียวกัน) หรือย้อนทีละช่อง

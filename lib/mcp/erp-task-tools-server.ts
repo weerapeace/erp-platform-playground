@@ -15,6 +15,9 @@ import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-re
 import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/product-text-save-server";
 import { createDraft } from "@/lib/ai-drafts-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
+import { updateCreativeTask } from "@/lib/creative-task-update-server";
+import { findTransition, listCreativeWorkflow, REVIEW_KINDS } from "@/lib/creative-statuses-server";
+import { bodyFromTemplate, loadTemplateContext, matchTemplate, templatesFor } from "@/lib/task-template-apply";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { writeAudit } from "@/lib/audit";
 import { docCodeFromSpeech } from "@/lib/voice-code";
@@ -117,7 +120,7 @@ export const TASK_TOOLS = [
   {
     name: "create_task",
     title: "Create a task on the WIP board",
-    description: "Create a new creative/product task (same as the ERP's New task button: task number, assignees, LINE/bell notices, audit). Call first WITHOUT confirm to get a preview (names resolved to real brands/people/products, plus anything that did not match); show it to the user; call again with confirm=true only after a clear yes. Afterwards give the user erp_link. If it was a mistake, undo_create_task removes it (within 24 h).",
+    description: "Create a new creative/product task (same as the ERP's New task button: task number, assignees, LINE/bell notices, audit). template = a task template name (its sub-tasks, linked content, reviewers, due offset, type and channels come with it — the preview lists the templates for the brand). Call first WITHOUT confirm to get a preview (names resolved to real brands/people/products/template, plus anything that did not match); show it to the user; call again with confirm=true only after a clear yes. description: write what the user wants in Thai, then a blank line and the same in English. Afterwards give the user erp_link. If it was a mistake, undo_create_task / undo_last removes it (within 24 h).",
     inputSchema: {
       type: "object",
       properties: {
@@ -128,13 +131,44 @@ export const TASK_TOOLS = [
         products: { type: "array", items: { type: "string" }, description: "Product (Parent SKU) or child SKU codes to link (optional)" },
         task_type: { type: "string", description: "Task type name or code (optional — preview lists the choices)" },
         priority: { type: "string", enum: ["low", "normal", "high", "urgent"] },
-        description: { type: "string" },
+        template: { type: "string", description: "Task template name (optional — preview lists the choices)" },
+        description: { type: "string", description: "What the user wants — Thai, blank line, then English" },
         confirm: { type: "boolean", description: "true = create now (only after the user agreed to the preview)" },
       },
       required: ["title"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "update_task",
+    title: "Edit a task after it was created",
+    description: "Change a task's title, description (Thai, blank line, English), due date, or its linked products (products_add / products_remove — Parent SKU or child SKU codes). Call WITHOUT confirm first: it shows old → new; call again with confirm=true after a yes. Same rules as editing in the ERP (closed tasks are locked). undo_last puts the old values back.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "Task number CT-… (spoken is fine) or id" },
+        title: { type: "string" }, description: { type: "string" }, due_date: { type: "string", description: "YYYY-MM-DD" },
+        products_add: { type: "array", items: { type: "string" } }, products_remove: { type: "array", items: { type: "string" } },
+        confirm: { type: "boolean" },
+      },
+      required: ["task"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "change_task_status",
+    title: "Move a task to another status",
+    description: "Move a task along the ERP's status workflow (e.g. รอตรวจ → จบงาน). Uses the same rules as the ERP: only allowed paths; approving/sending back needs the 'approve tasks' permission; jumping past steps only for approvers. Call WITHOUT confirm first — it says from → to and whether it's allowed (and lists where the task can go); then confirm=true after a yes. If sub-tasks are still open when closing, it asks first (close_open_subtasks=true cancels them). undo_last moves it back.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" }, to: { type: "string", description: "Status name (e.g. จบงาน) or key" },
+        comment: { type: "string" }, close_open_subtasks: { type: "boolean" }, confirm: { type: "boolean" },
+      },
+      required: ["task", "to"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
   },
   {
     name: "undo_create_task",
@@ -207,6 +241,8 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     return err("This account has no permission to view tasks (tasks.view).");
   if (name === "create_task") return createTaskTool(ctx, args);
   if (name === "undo_create_task") return undoCreateTask(ctx, args);
+  if (name === "update_task") return updateTaskTool(ctx, args);
+  if (name === "change_task_status") return changeTaskStatus(ctx, args);
 
   if (name === "list_tasks") {
     const scopeAsked = args.scope === "wip" || args.scope === "in_progress" || args.scope === "mine" ? args.scope : (ctx.isAdmin ? "wip" : "mine");
@@ -512,31 +548,55 @@ async function createTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>):
   if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return err("due_date must be YYYY-MM-DD.");
   const priority = ["low", "normal", "high", "urgent"].includes(String(args.priority)) ? String(args.priority) : "normal";
 
+  // แม่แบบงาน (กติกาเดียวกับหน้าสร้างงาน — lib/task-template-apply)
+  const tctx = await loadTemplateContext(ctx.admin);
+  const shown = templatesFor(tctx.templates, brand?.id ?? null);
+  const tplQ = clean(args.template, 80);
+  const tm = tplQ ? matchTemplate(shown, tplQ) : { hit: null, similar: [] };
+  if (tplQ && !tm.hit) unmatched.push(tm.similar.length ? `template "${tplQ}" matches several: ${tm.similar.map((t) => t.name).join(", ")}` : `template "${tplQ}" not found for this brand`);
+  const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  const built = bodyFromTemplate(tm.hit, {
+    title, brand_id: brand?.id ?? null, assignee_ids: people.map((p) => p.id), due_date: due || null,
+    parent_sku_ids: products.map((p) => p.id), task_type: type?.code ?? null, priority, description: clean(args.description, 4000) || null,
+  }, { modeCfg: tctx.modeCfg, defaultReviewers: tctx.defaultReviewers, today });
+  if (built.error) unmatched.push(built.error);
+  const typeName = (code: string | null | undefined) => { const t = typeList.find((x) => x.code === code); return t ? (ctx.lang === "th" ? t.name_th : t.name_en) || t.code : code ?? null; };
+  const { data: revRows } = built.body.reviewer_ids?.length ? await ctx.admin.from("user_profiles").select("id, display_name, username").in("id", built.body.reviewer_ids) : { data: [] as unknown[] };
   const preview = {
-    title, brand: brand?.name ?? null, assignees: people.map((p) => p.name), due_date: due || null,
+    title, brand: brand?.name ?? null, template: tm.hit?.name ?? null, assignees: people.map((p) => p.name),
+    reviewers: ((revRows ?? []) as { display_name: string | null; username: string | null }[]).map((r) => r.display_name || r.username),
+    due_date: built.body.due_date ?? null,
     products: products.map((p) => (p.via ? `${p.code} (from child SKU ${p.via})` : p.code)),
-    task_type: type ? (ctx.lang === "th" ? type.name_th : type.name_en) || type.code : null, priority,
-    description: clean(args.description, 2000) || null,
+    task_type: typeName(built.body.task_type), priority: built.body.priority,
+    description: built.body.description ?? null,
+    subtasks: built.subtasks.length ? built.subtasks : undefined, linked_content: built.content.length ? built.content : undefined,
   };
   if (args.confirm !== true) {
     return json({
+      say: ctx.lang === "th"
+        ? `สร้างงาน "${title}"${brand ? ` แบรนด์ ${brand.name}` : ""}${tm.hit ? ` ใช้แม่แบบ ${tm.hit.name} (งานย่อย ${built.subtasks.length})` : ""}${people.length ? ` ให้ ${people.map((p) => p.name).join(", ")}` : ""}${preview.due_date ? ` ส่ง ${preview.due_date}` : ""} ยืนยันไหมครับ`
+        : `Create "${title}"${brand ? ` for ${brand.name}` : ""}${tm.hit ? ` from template ${tm.hit.name} (${built.subtasks.length} sub-tasks)` : ""}${preview.due_date ? `, due ${preview.due_date}` : ""}. Confirm?`,
       preview, unmatched: unmatched.length ? unmatched : undefined,
-      task_type_choices: type ? undefined : typeList.map((t) => `${t.code} — ${(ctx.lang === "th" ? t.name_th : t.name_en) || t.name_th}`),
-      next: "Show this preview (and anything unmatched — ask the user to pick). Call create_task again with confirm=true only after a clear yes.",
+      template_choices: tm.hit ? undefined : shown.map((t) => t.name),
+      task_type_choices: built.body.task_type ? undefined : typeList.map((t) => `${t.code} — ${(ctx.lang === "th" ? t.name_th : t.name_en) || t.name_th}`),
+      next: "Show this preview (and anything unmatched — ask the user to pick; offer template_choices if they didn't name one). Call create_task again with confirm=true only after a clear yes.",
     });
   }
   if (unmatched.length) return err(`Fix these first (ask the user): ${unmatched.join(" · ")}`);
-  const r = await createCreativeTask(ctx.admin, {
-    title, brand_id: brand?.id ?? null, assignee_ids: people.map((p) => p.id), due_date: due || null,
-    parent_sku_ids: products.map((p) => p.id), parent_sku_id: products[0]?.id ?? null,
-    task_type: type?.code ?? null, priority, description: preview.description,
-  }, { id: ctx.user.id, name: ctx.user.name });
+  const r = await createCreativeTask(ctx.admin, built.body, { id: ctx.user.id, name: ctx.user.name });
   if (!r.ok) return err(`The ERP couldn't create the task: ${r.error}`);
   await writeAudit(ctx.admin, {
     action: "ai_connect.task_create", entityType: "creative_task", entityId: r.id, actorId: ctx.user.id, actorName: ctx.user.name,
     metadata: { task_no: r.task_no, via: viaLabel(ctx.token.client), changes: { title: { old: null, new: title } } },
   });
-  return json({ result: "created", task_no: r.task_no, task_id: r.id, ...preview, erp_link: taskUrl(r.id), undo: "If this was a mistake: undo_create_task (within 24 h)." });
+  return json({
+    say: ctx.lang === "th" ? `สร้างแล้ว ${r.task_no} ครับ${products.length ? " เช็กความพร้อมของสินค้าเลยไหม" : " จะผูกสินค้าเข้างานนี้ไหม"}` : `Created ${r.task_no}.${products.length ? " Check what the product still needs now?" : " Link a product to it?"}`,
+    result: "created", task_no: r.task_no, task_id: r.id, ...preview, erp_link: taskUrl(r.id),
+    next: products.length
+      ? "Ask the user if they want to check readiness now; on yes call get_task_readiness with this task_no and offer to fill what you can."
+      : "Ask if they want to link a product (update_task products_add) — if the product doesn't exist yet, offer create_product_draft.",
+    undo: "If this was a mistake: undo_last (or undo_create_task) within 24 h.",
+  });
 }
 
 export async function undoCreateTask(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
@@ -560,4 +620,145 @@ export async function undoCreateTask(ctx: AiConnectCtx, args: Record<string, unk
     metadata: { task_no: t.task_no, via: `ai_connect · ${viaLabel(ctx.token.client)}`, undo_create: true, changes: { is_active: { old: true, new: false } } },
   });
   return json({ result: "removed", task_no: t.task_no, title: t.title, note: "Soft delete — an admin can restore it in the ERP." });
+}
+
+// ── แก้งานหลังสร้าง / เปลี่ยนสถานะ (งาน Eva ข้อ 2 3 5) — ของกลาง updateCreativeTask ตัวเดียวกับหน้าเว็บ ──
+type TaskCore = { id: string; task_no: string; title: string | null; description: string | null; due_date: string | null; status: string; created_by: string | null };
+async function loadTaskCore(ctx: AiConnectCtx, ref: unknown): Promise<TaskCore | null> {
+  const s = typeof ref === "string" ? (UUID.test(ref.trim()) ? ref.trim() : docCodeFromSpeech(ref)) : "";
+  if (!s) return null;
+  const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title, description, due_date, status, created_by").eq("is_active", true);
+  const { data } = await (UUID.test(s) ? q.eq("id", s) : q.ilike("task_no", like(s))).maybeSingle();
+  return (data as TaskCore | null) ?? null;
+}
+const taskCan = (ctx: AiConnectCtx) => (perm: string) => ctx.can(perm);
+const actorOf = (ctx: AiConnectCtx) => ({ id: ctx.user.id, email: ctx.user.name });
+
+async function updateTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.edit")) return err("This account has no permission to edit tasks (tasks.edit).");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const t = await loadTaskCore(ctx, args.task);
+  if (!t) return err("Task not found — ask the user to repeat the task number (CT-…).");
+  const { data: links } = await ctx.admin.from("erp_creative_task_parent_skus").select("parent_sku_id").eq("task_id", t.id);
+  const curIds = ((links ?? []) as { parent_sku_id: string }[]).map((l) => l.parent_sku_id);
+  const body: Record<string, unknown> = {};
+  const before: Record<string, unknown> = {};
+  const changes: Record<string, { old: unknown; new: unknown }> = {};
+  const unmatched: string[] = [];
+  const title = clean(args.title, 300);
+  if (title && title !== t.title) { body.title = title; before.title = t.title; changes.title = { old: t.title, new: title }; }
+  if (typeof args.description === "string") {
+    const d = clean(args.description, 4000);
+    if (d !== (t.description ?? "")) { body.description = d || null; before.description = t.description; changes.description = { old: t.description, new: d }; }
+  }
+  const due = clean(args.due_date, 10);
+  if (due) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return err("due_date must be YYYY-MM-DD.");
+    if (due !== (t.due_date ?? "").slice(0, 10)) { body.due_date = due; before.due_date = t.due_date; changes.due_date = { old: t.due_date, new: due }; }
+  }
+  const resolve = async (codes: unknown) => {
+    const out: { id: string; code: string | null }[] = [];
+    for (const c of (Array.isArray(codes) ? codes : []).map((x) => clean(x, 60)).filter(Boolean).slice(0, 20)) {
+      const hits = await searchParentSkus(ctx.admin, c, 3);
+      const hit = hits.find((h) => (h.code ?? "").toLowerCase() === c.toLowerCase()) ?? hits.find((h) => h.matched_sku?.toLowerCase() === c.toLowerCase()) ?? (hits.length === 1 ? hits[0] : null);
+      if (hit) out.push({ id: hit.id, code: hit.code }); else unmatched.push(`product "${c}" not found`);
+    }
+    return out;
+  };
+  const add = await resolve(args.products_add);
+  const del = await resolve(args.products_remove);
+  if (add.length || del.length) {
+    const next = [...new Set([...curIds.filter((id) => !del.some((d) => d.id === id)), ...add.map((a) => a.id)])];
+    if (next.join() !== curIds.join()) { body.parent_sku_ids = next; before.parent_sku_ids = curIds; changes.products = { old: curIds.length, new: next.length }; }
+  }
+  if (unmatched.length) return err(`Fix these first (ask the user): ${unmatched.join(" · ")}`);
+  if (!Object.keys(body).length) return json({ say: ctx.lang === "th" ? "ไม่มีอะไรเปลี่ยนครับ" : "Nothing to change.", task_no: t.task_no });
+  const view = {
+    task_no: t.task_no, title: t.title,
+    changes: {
+      ...(body.title ? { title: { old: t.title, new: body.title } } : {}),
+      ...("description" in body ? { description: { old: t.description, new: body.description } } : {}),
+      ...(body.due_date ? { due_date: { old: t.due_date, new: body.due_date } } : {}),
+      ...(add.length ? { add_products: add.map((a) => a.code) } : {}),
+      ...(del.length ? { remove_products: del.map((d) => d.code) } : {}),
+    },
+  };
+  if (args.confirm !== true) return json({ say: ctx.lang === "th" ? `แก้งาน ${t.task_no} ตามนี้ ยืนยันไหมครับ` : `Update ${t.task_no} like this. Confirm?`, preview: view, next: "Show old → new, then call again with confirm=true after a yes." });
+  const r = await updateCreativeTask(ctx.admin, t.id, body, actorOf(ctx), taskCan(ctx));
+  if (!r.ok) return err(`The ERP couldn't update the task: ${r.error}`);
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.task_update", entityType: "creative_task", entityId: t.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { task_no: t.task_no, before, via: viaLabel(ctx.token.client), changes },
+  });
+  return json({ say: ctx.lang === "th" ? `แก้งาน ${t.task_no} แล้วครับ${add.length ? " เช็กความพร้อมของสินค้าเลยไหม" : ""}` : `Updated ${t.task_no}.${add.length ? " Check what the product still needs?" : ""}`, result: "updated", ...view, erp_link: taskUrl(t.id), undo: "undo_last puts the old values back." });
+}
+
+async function changeTaskStatus(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.edit")) return err("This account has no permission to edit tasks (tasks.edit).");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const t = await loadTaskCore(ctx, args.task);
+  if (!t) return err("Task not found — ask the user to repeat the task number (CT-…).");
+  const wf = await listCreativeWorkflow(ctx.admin);
+  const label = (k: string) => wf.allStatuses.find((x) => x.key === k)?.label ?? k;
+  let q = clean(args.to, 60).toLowerCase();
+  // คำพูดที่ใช้บ่อย → สถานะจริง (เช่น "จบงาน" = เสร็จ · "ผ่าน" = อนุมัติแล้ว · "ตีกลับ" = ต้องแก้)
+  const SAY: [RegExp, (x: { key: string; label: string; is_terminal: boolean; is_approval_gate: boolean }) => boolean][] = [
+    [/^(จบงาน|จบ|ปิดงาน|เสร็จงาน|done|finish(ed)?|complete(d)?)$/, (x) => x.is_terminal && !/ยกเลิก|cancel/i.test(x.label + x.key)],
+    [/^(ผ่าน|อนุมัติ|approve(d)?)$/, (x) => /อนุมัติ|approved/i.test(x.label + x.key)],
+    [/^(ตีกลับ|แก้|ให้แก้|revise|revision)$/, (x) => /ต้องแก้|revision/i.test(x.label + x.key)],
+    [/^(ส่งตรวจ|รอตรวจ|review)$/, (x) => x.is_approval_gate],
+  ];
+  const alias = SAY.find(([re]) => re.test(q));
+  if (alias) { const hit = wf.statuses.find(alias[1]); if (hit) q = hit.key.toLowerCase(); }
+  const target = wf.statuses.find((x) => x.key.toLowerCase() === q || x.label.toLowerCase() === q) ?? (() => {
+    const m = wf.statuses.filter((x) => x.label.toLowerCase().includes(q) || q.includes(x.label.toLowerCase()));
+    return m.length === 1 ? m[0] : null;
+  })();
+  const paths = wf.transitions.filter((x) => x.from_key === t.status).map((x) => label(x.to_key));
+  if (!target) return json({ say: ctx.lang === "th" ? `ไม่รู้จักสถานะ "${args.to}" ครับ จาก ${label(t.status)} ย้ายไปได้ที่ ${paths.join(", ") || "-"}` : `Unknown status. From ${label(t.status)} it can go to: ${paths.join(", ") || "-"}`, current: label(t.status), can_go_to: paths, all_statuses: wf.statuses.map((x) => x.label) });
+  if (target.key === t.status) return json({ say: ctx.lang === "th" ? `งานนี้อยู่ที่ ${target.label} อยู่แล้วครับ` : `It's already ${target.label}.`, task_no: t.task_no });
+  const tr = await findTransition(ctx.admin, t.status, target.key);
+  // ไปตรง ๆ ไม่ได้ → หาทาง 2 ขั้น (เช่น รอตรวจ → อนุมัติแล้ว → เสร็จ)
+  const mid = tr ? null : wf.transitions.find((a) => a.from_key === t.status && wf.transitions.some((b) => b.from_key === a.to_key && b.to_key === target.key));
+  const twoStep = mid ? `${label(t.status)} → ${label(mid.to_key)} → ${target.label}` : null;
+  const approver = ctx.can("tasks.approve");
+  const needApprove = !tr || REVIEW_KINDS.has(tr.kind);
+  if (needApprove && !approver) {
+    return json({ say: ctx.lang === "th"
+      ? (tr ? `ย้ายไป ${target.label} ต้องเป็นคนที่มีสิทธิ์ตรวจงานครับ บัญชีคุณยังไม่มี` : `จาก ${label(t.status)} ย้ายไป ${target.label} ตรง ๆ ไม่ได้ครับ${twoStep ? ` ต้องไปทีละขั้น: ${twoStep}` : ` ไปได้ที่ ${paths.join(", ") || "-"}`}`)
+      : (tr ? `Moving to ${target.label} needs the approve-tasks permission, which this account doesn't have.` : `Can't go straight from ${label(t.status)} to ${target.label}. Allowed: ${paths.join(", ") || "-"}`),
+      allowed: false, can_go_to: paths, step_by_step: twoStep ?? undefined });
+  }
+  const force = !tr;   // ข้ามขั้นตอน — เฉพาะผู้มีสิทธิ์อนุมัติ (เหมือนลากข้ามบนกระดาน)
+  if (args.confirm !== true) return json({
+    say: ctx.lang === "th" ? `ย้าย ${t.task_no} จาก "${label(t.status)}" เป็น "${target.label}"${force ? " (ข้ามขั้นตอน)" : ""} ยืนยันไหมครับ` : `Move ${t.task_no} from "${label(t.status)}" to "${target.label}"${force ? " (skipping steps)" : ""}. Confirm?`,
+    task_no: t.task_no, from: label(t.status), to: target.label, allowed: true, skipping_steps: force || undefined, step_by_step_instead: force && twoStep ? twoStep : undefined, closes_task: target.is_terminal || undefined,
+    next: "Call again with confirm=true after a yes.",
+  });
+  const r = await updateCreativeTask(ctx.admin, t.id, { action: "transition", to: target.key, force, comment: clean(args.comment, 500) || null, close_open_subtasks: args.close_open_subtasks === true }, actorOf(ctx), taskCan(ctx));
+  if (!r.ok) {
+    if (r.extra?.code === "open_subtasks") return json({ say: ctx.lang === "th" ? `ยังมีงานย่อยค้าง ${r.extra.open} ชิ้น ถ้าปิดงาน งานย่อยพวกนี้จะถูกยกเลิก ปิดเลยไหมครับ` : `${r.extra.open} sub-tasks are still open — closing will cancel them. Close anyway?`, open_subtasks: r.extra.open, next: "If the user agrees, call again with confirm=true and close_open_subtasks=true." });
+    return err(`The ERP couldn't change the status: ${r.error}`);
+  }
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.task_status", entityType: "creative_task", entityId: t.id, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { task_no: t.task_no, from: t.status, to: target.key, forced: force, via: viaLabel(ctx.token.client), changes: { status: { old: t.status, new: target.key } } },
+  });
+  return json({ say: ctx.lang === "th" ? `ย้ายเป็น "${target.label}" แล้วครับ` : `Moved to "${target.label}".`, result: "moved", task_no: t.task_no, from: label(t.status), to: target.label, erp_link: taskUrl(t.id), undo: "undo_last moves it back." });
+}
+
+/** ย้อนการแก้/ย้ายสถานะที่ Claude ทำ (เรียกจาก undo_last · lib/mcp/erp-voice-tools-server) */
+export async function undoTaskChange(ctx: AiConnectCtx, kind: "update" | "status", taskId: string, meta: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
+  if (kind === "update") {
+    const before = (meta.before ?? {}) as Record<string, unknown>;
+    if (!Object.keys(before).length) return { ok: false, note: "nothing recorded to restore" };
+    const r = await updateCreativeTask(ctx.admin, taskId, before, actorOf(ctx), taskCan(ctx));
+    return r.ok ? { ok: true, note: "task restored to the old values" } : { ok: false, note: r.error };
+  }
+  const from = String(meta.from ?? ""), to = String(meta.to ?? "");
+  const back = await findTransition(ctx.admin, to, from);
+  const force = !back;
+  if (force && !ctx.can("tasks.approve")) return { ok: false, note: "the workflow has no path back and this account can't skip steps — move it back in the ERP" };
+  const r = await updateCreativeTask(ctx.admin, taskId, { action: "transition", to: from, force }, actorOf(ctx), taskCan(ctx));
+  return r.ok ? { ok: true, note: `moved back to ${from}` } : { ok: false, note: r.error };
 }
