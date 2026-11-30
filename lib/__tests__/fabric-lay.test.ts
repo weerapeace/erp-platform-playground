@@ -255,6 +255,8 @@ describe("ชิ้นสีพื้น + วัตถุดิบ + อะไ�
     expect(fillOf(bag, plainSide).kind).toBe("plain");
     expect(fillOf({ fills: { ps: { kind: "fabric" } } }, plainSide).kind).toBe("fabric");
     expect(bagStatus([bag], [], p2)[0].need).toBe(1);
+    expect(bagStatus([bag], [], { [PID]: { pieces: [{ ...front, skip: true }, side] } })[0].need).toBe(2);   // ติ๊ก "ไม่ต้องวาง" = ไม่นับ
+    expect(cleanLayPieces([{ ...front, skip: true }])).toMatchObject({ ok: true, value: [{ skip: true }] });
     expect(hardwareOf(null, { hardware: { color: "#c0c4c8", th: "เงิน", en: "silver" } })?.en).toBe("silver");
   });
   it("ตัวอักษรชิ้นสีพื้นต่อจากชิ้นที่วาง · คำสั่ง AI บอกสี+วัตถุดิบ+อะไหล่", () => {

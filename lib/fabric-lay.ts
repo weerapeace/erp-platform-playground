@@ -116,6 +116,8 @@ export type LayPiece = {
   inner?: Pt[][];
   /** ค่าเริ่มต้นของชิ้น: ผ้าลาย (วางบนผ้า) หรือ สีพื้น + วัตถุดิบ — กระเป๋าแต่ละใบเปลี่ยนได้ (bag.fills) */
   fill?: LayFill;
+  /** ไม่ต้องวางบนผ้า (เช่น หูหิ้วหนังสำเร็จ · ชิ้นที่ตัดจากผ้าอื่น) — ไม่นับว่าขาดในแผนวาง (เจ้าของขอ 2026-11-30) */
+  skip?: boolean;
 };
 /** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
 export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
@@ -188,6 +190,7 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     const ref = str(o.ref, 500); if (ref) p.ref = ref;
     const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
     const fill = cleanFill(o.fill); if (fill?.kind === "plain") p.fill = fill;
+    if (o.skip === true) p.skip = true;
     const size = String(o.size ?? "");
     if (size) {
       if (!ID.test(size) || (sizes && !sizeTabs(sizes).some((s) => s.key === size))) return { ok: false, error: `ชิ้นที่ ${i + 1} อ้างไซส์ที่ไม่มีในแบบตัด` };
@@ -408,7 +411,7 @@ export function layIssues(placed: Placed[], W: number, H: number, cutZones: Pt[]
 export type BagStatus = { bag: LayBag; need: number; placed: number; missing: { piece: LayPiece; copy: number }[] };
 export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, PatternLike | undefined>): BagStatus[] {
   return bags.map((bag) => {
-    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p));   // ชิ้นสีพื้นไม่ต้องวางบนผ้า
+    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p) && !p.skip);   // ชิ้นสีพื้น / ติ๊ก "ไม่ต้องวาง" ไม่ต้องวางบนผ้า
     const have = new Set(items.filter((i) => i.bag === bag.key).map((i) => `${i.piece}#${i.copy}`));
     const missing: { piece: LayPiece; copy: number }[] = [];
     let need = 0;

@@ -346,7 +346,9 @@ function PieceRow({ p, ro, first, last, onChange, onRemove, onMove, onDup }: { p
         <div className="col-span-full flex items-center gap-2 sm:col-span-2 lg:col-span-full lg:pl-[72px]">
           <span className="shrink-0 text-[11px] text-slate-500">ทำจาก</span>
           <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact onChange={(f) => onChange({ fill: f.kind === "plain" ? f : undefined })} />
-          {p.fill?.kind === "plain" && <span className="text-[11px] text-slate-400">ไม่ต้องวางบนผ้า</span>}
+          <label className={`ml-1 flex items-center gap-1 text-[11px] ${p.fill?.kind === "plain" || p.skip ? "text-amber-700" : "text-slate-500"}`} title="ไม่ต้องโชว์ในรายการวางบนผ้า (ไม่นับว่าขาด) — เช่น หูหิ้วหนังสำเร็จ หรือชิ้นที่ตัดจากผ้าอื่น">
+            <input type="checkbox" disabled={ro || p.fill?.kind === "plain"} checked={p.fill?.kind === "plain" || !!p.skip} onChange={(e) => onChange({ skip: e.target.checked || undefined })} /> ไม่ต้องวางบนผ้า
+          </label>
         </div>
       </div>
     </div>
