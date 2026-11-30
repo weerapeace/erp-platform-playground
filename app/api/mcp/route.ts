@@ -4,7 +4,7 @@
  *   POST /api/mcp   Authorization: Bearer erp_pat_…   (รหัสส่วนตัวจากหน้า /account/ai-connect)
  *                   หรือ Bearer erp_oat_…              (ล็อกอินด้วยบัญชี ERP — แอป Claude/Claude Code/Codex · lib/ai-connect-oauth)
  *   ไม่มี/หมดอายุ → 401 + WWW-Authenticate resource_metadata (RFC 9728) → แอปพาไปล็อกอิน/ต่ออายุเอง
- *   body = JSON-RPC 2.0: initialize · notifications/* · ping · tools/list · tools/call
+ *   body = JSON-RPC 2.0: initialize · notifications/* · ping · tools/list · tools/call · resources/list|read (กล่อง MCP Apps ui://erp/* — lib/mcp/app-resources)
  *   ตอบเป็น application/json ทีละข้อความ (ไม่ใช้ SSE · ไม่ออก session id)
  *   GET/DELETE = 405 (ไม่มีช่องรับข้อความจากเซิร์ฟเวอร์)
  *
@@ -16,6 +16,7 @@ import { authenticateAiConnect } from "@/lib/ai-connect-server";
 import { serverInstructions } from "@/lib/ai-connect";
 import { requestOrigin, resourceMetadataUrl } from "@/lib/ai-connect-oauth";
 import { ALL_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
+import { mcpAppResources, readMcpAppResource } from "@/lib/mcp/app-resources";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const asked = String((m.params?.protocolVersion as string) ?? "");
         replies.push(ok(m.id, {
           protocolVersion: SUPPORTED.includes(asked) ? asked : LATEST,
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
           serverInfo: { name: "erp", title: "ERP", version: "1.0.0" },
           instructions: serverInstructions(),
         }));
@@ -82,7 +83,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         replies.push(ok(m.id, await runTool(ctx, name, m.params?.arguments)));
         break;
       }
-      case "resources/list": replies.push(ok(m.id, { resources: [] })); break;
+      case "resources/list": replies.push(ok(m.id, { resources: mcpAppResources() })); break;
+      case "resources/templates/list": replies.push(ok(m.id, { resourceTemplates: [] })); break;
+      case "resources/read": {
+        const res = readMcpAppResource(String(m.params?.uri ?? ""), requestOrigin(request));
+        replies.push(res ? ok(m.id, res) : fail(m.id, -32002, "Resource not found"));
+        break;
+      }
       case "prompts/list": replies.push(ok(m.id, { prompts: [] })); break;
       default:
         replies.push(fail(m.id, -32601, `Method not found: ${m.method}`));

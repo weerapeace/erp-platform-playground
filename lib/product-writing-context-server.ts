@@ -26,6 +26,8 @@ export type ProductWritingFacts = {
   ruleInstruction: string;
   /** ชื่อกฎตามประเภทสินค้าที่เข้าเงื่อนไข (โชว์ว่า AI ใช้กฎไหน) */
   ruleNames: string[];
+  /** id กฎประเภทสินค้าที่เข้าเงื่อนไข (งานที่ Claude ทำได้ใช้ตั้งต่างตามประเภทสินค้า) */
+  ruleIds: string[];
   ruleTopics: string[];
   ruleHints: string;
   colors: string[];
@@ -109,6 +111,7 @@ export async function loadProductWritingFacts(admin: Admin, parentId: string): P
     tagNames,
     ruleInstruction: rules.map((r) => r.instruction).filter(Boolean).join("\n"),
     ruleNames: rules.map((r) => r.name),
+    ruleIds: rules.map((r) => r.id),
     ruleTopics: [...new Set(rules.flatMap((r) => r.required_topics ?? []).filter(Boolean))],
     ruleHints: rules.map((r) => r.hint).filter(Boolean).join(" · "),
     colors, variants, skus, priceText, sizeText, brandCard,

@@ -17,12 +17,15 @@ import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-ser
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
+import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
+import { loadJobs } from "@/lib/ai-connect-jobs-server";
+import { jobBrief } from "@/lib/ai-connect-jobs";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PARENT_PAGE = "/master/parent-skus";
 
 export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
-export type ToolResult = { content: ToolContent[]; isError?: boolean };
+export type ToolResult = { content: ToolContent[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
 const textFieldProps = Object.fromEntries(AI_TEXT_FIELDS.map((f) => [f.key, { type: "string", description: `${f.en} — ${f.th}` }]));
 
@@ -31,7 +34,7 @@ export const ERP_TOOLS = [
   {
     name: "whoami",
     title: "Who am I in the ERP",
-    description: "Call first. Returns the ERP user behind this token: name, role, language to talk in (th/en), and save mode (direct / draft / read).",
+    description: "Call first. Returns the ERP user behind this token: name, role, language to talk in (th/en/my), save mode (direct / draft / read), and the jobs the owner configured (name + shortcuts — when the user asks for one, call start_job).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -113,7 +116,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -178,6 +181,7 @@ async function imageForAi(key: string, width: number): Promise<{ data: string; m
 async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<string, unknown>): Promise<ToolResult> {
   const lang = ctx.lang;
   if (name === "whoami") {
+    const jobs = await loadJobs(ctx.admin).catch(() => []);
     return json({
       name: ctx.user.name, role: ctx.user.role, lang,
       talk_in: lang === "en" ? "English (show 'Meaning:' back-translation under every Thai field)"
@@ -185,6 +189,8 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
         : "Thai",
       save_mode: ctx.mode, save_mode_meaning: MODE_MEANING[ctx.mode], token: ctx.token.name, via: viaLabel(ctx.token.client),
       erp: appBaseUrl(),
+      jobs: jobs.length ? jobs.map(jobBrief) : undefined,
+      jobs_hint: jobs.length ? "If the user asks for one of these jobs (by name or shortcut, e.g. 'ทำรายละเอียด KCPB018'), call start_job first and follow its field plan." : undefined,
     });
   }
 
@@ -375,16 +381,20 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
-  try { res = isTaskTool(name) ? await runTaskTool(ctx, name, args) : await runToolInner(ctx, name as ToolName, args); }
+  try {
+    res = isJobTool(name) ? await runJobTool(ctx, name, args)
+      : isTaskTool(name) ? await runTaskTool(ctx, name, args)
+      : await runToolInner(ctx, name as ToolName, args);
+  }
   catch (e) {
     console.error("[mcp] tool", name, e);
     res = err("The ERP had a problem running this tool. Try again in a moment.");
   }
   const brief: Record<string, unknown> = {};
-  for (const k of ["id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {

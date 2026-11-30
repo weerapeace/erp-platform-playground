@@ -118,6 +118,30 @@
 - ช่องหมวด/รับประกัน/ขนาด/น้ำหนัก/สี จดเวอร์ชัน "เฉพาะตอน AI แก้" (`AI_VERSIONED_EXTRA` ใน lib/record-versions) — ปุ่มบันทึกปกติยังไม่จด
 - ร่าง: คีย์ช่อง Parent หรือ `sku:<id>:color` (`skuKey` / `parseSkuKey`) · กล่องตรวจร่างโชว์รหัส SKU + ชื่อหมวดเต็ม · หมวด/รับประกันแก้ก่อนใช้ในกล่องไม่ได้ (เอาติ๊กออกแล้วไปเลือกในฟอร์ม)
 
+## งานที่ Claude ทำได้ (รอบ 5 · เจ้าของเลือก 2026-11-30: แบบ A + ข้อเสนอ 1 2 3 4 6)
+
+หน้า `/account/ai-connect` แท็บ **งานที่ Claude ทำได้** (`?tab=jobs`) — ดูได้ทุกคน · แก้ได้เฉพาะ `ai_connect.manage`
+
+- 1 งาน = ชื่อ + **คำสั่งลัด** (เช่น "ทำรายละเอียด") + คำอธิบาย + **ชุดแม่แบบ (Theme)** ตัวเดียวกับปุ่ม AI ใน ERP (`ui_config` `ai_desc_templates` · ว่าง = ตามแบรนด์)
+- ทุกช่องที่ประตูเขียนได้ (ข้อความ 6 · สเปก/ตัวเลือก 16 · สี SKU ลูก 2) ตั้ง 3 แบบ: **เขียนให้** / **ถามก่อน** / **ไม่แตะ** (กดป้ายสลับ · ตั้งทั้งกลุ่มได้)
+- **ช่องที่มีค่าอยู่แล้ว**: เติมเฉพาะช่องว่าง (ค่าเริ่ม) / ถามก่อนทับ / เขียนทับได้
+- **ตั้งต่างตามแบรนด์ / ประเภทสินค้า** (`erp_ai_product_rules`) — ช่องที่ไม่ตั้ง = ตามงานหลัก · ประเภทสินค้าชนะแบรนด์
+- งานตั้งต้น 3 งาน: ทำรายละเอียดสินค้า · เติมสเปกจากรูป · แปลเป็นอังกฤษ (แก้/ลบได้)
+- ฝั่ง Claude: `whoami.jobs` บอกรายชื่องาน + คำสั่งลัด → ผู้ใช้พิมพ์ "ทำรายละเอียด KCPB018" → Claude เรียก **`start_job`** → ได้แผนช่อง (write / ask_user_first / do_not_touch) + Theme + ลำดับการทำ
+- **กล่องติ๊กในแชต** (MCP Apps · `ui://erp/job-checklist` · `lib/mcp/job-checklist-view.ts`): แอป Claude เว็บ/Desktop โชว์กล่องให้ติ๊กช่อง → กด "เริ่มทำ N ช่อง" = ส่งข้อความเข้าแชตแทนผู้ใช้ (ลงท้าย `[fields: …]`) · แอปที่ไม่รองรับ Claude ถามเป็นรายการเลขแทน
+- แก้ได้ทุกช่อง · บันทึกแล้วมี "ย้อนกลับ" มุมจอ + **ประวัติ** 20 ครั้ง (ย้อนไปค่าไหนก็ได้) · ลบ = ถังขยะ กู้คืนได้ · ลบถาวรเฉพาะจากถังขยะ (มีหน้ายืนยัน) · ทุกการแก้ลง audit `ai_connect.job_*` (changes)
+- ⚠️ "ไม่แตะ" เป็นคำสั่งให้ AI (ผ่านแผน) — ทางบันทึกยังไม่บล็อกตามงาน (สิทธิ์ช่อง/ระดับบันทึกยังบังคับที่เซิร์ฟเวอร์เหมือนเดิม)
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `lib/ai-connect-jobs.ts` | กติกา pure: ช่อง · สถานะ · ตั้งต่าง · แผนช่อง · หางานจากคำสั่งลัด |
+| `lib/ai-connect-jobs-server.ts` | โหลดงาน · Theme · แผนช่องของสินค้าชิ้นหนึ่ง |
+| `lib/mcp/erp-job-tools-server.ts` | เครื่องมือ `start_job` |
+| `lib/mcp/app-resources.ts` · `lib/mcp/job-checklist-view.ts` | กล่องในแชต (resources/list · resources/read) |
+| `app/api/ai-connect/jobs/route.ts` | API หน้าตั้งค่า (GET/POST/PUT/PATCH archive·restore·revert·move/DELETE) |
+| `components/ai-connect/jobs-panel.tsx` | แท็บหน้าตั้งค่า |
+| `supabase/migrations/202612301700_ai_connect_jobs.sql` | ตาราง `erp_ai_connect_jobs` + งานตั้งต้น 3 งาน |
+
 ## แก้ไข · ย้อนกลับ · ลบ
 
 - **บันทึกตรง** → ประวัติเวอร์ชัน (ป้าย "แก้โดย …") → ปุ่ม **ย้อนทั้งรอบ** (ทุกช่องที่ AI แก้ครั้งเดียวกัน) หรือย้อนทีละช่อง
@@ -139,7 +163,7 @@
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| `app/api/mcp/route.ts` | ประตู MCP (Streamable HTTP แบบไม่จำสถานะ · JSON-RPC: initialize / ping / tools/list / tools/call) |
+| `app/api/mcp/route.ts` | ประตู MCP (Streamable HTTP แบบไม่จำสถานะ · JSON-RPC: initialize / ping / tools/list / tools/call / resources/list·read) |
 | `lib/mcp/erp-tools-server.ts` | เครื่องมือ + audit ทุกครั้ง |
 | `lib/ai-connect.ts` | กติกา pure (ระดับ · ภาษา · ช่องที่เขียนได้ · คำสั่งให้ AI) |
 | `lib/ai-connect-server.ts` | รหัส (สร้าง/ตรวจ) · การตั้งค่า (`ui_config` key `ai_connect_settings`) |

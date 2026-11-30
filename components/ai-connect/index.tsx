@@ -6,6 +6,7 @@
  *   • สถานะของฉัน: ระดับที่ใช้ได้ (บันทึกตรง / ร่าง / อ่าน / ปิด) + ภาษาที่คุยกับ AI (ไทย / English)
  *   • รหัสส่วนตัว: สร้าง (ตั้งชื่อ · ใช้กับอะไร · ทำได้แค่ไหน · อายุ) → โชว์รหัส + คำสั่งคัดลอกครั้งเดียว · แก้ชื่อ · เพิกถอน
  *   • ร่างของฉัน: สถานะ + ข้อความหัวหน้าที่ส่งกลับ + ลิงก์เปิดสินค้า
+ *   • แท็บ "งานที่ Claude ทำได้" (./jobs-panel): ตั้งงาน + ช่องที่ Claude เขียน/ถาม/ไม่แตะ (ดูได้ทุกคน · แก้ = ai_connect.manage) · ?tab=jobs
  *   • แอดมิน (ai_connect.manage): ตั้งระดับตามตำแหน่ง + ยกเว้นรายคน + ดู/เพิกถอนรหัสทุกคน (components/ai-connect/admin-panel)
  * API: /api/ai-connect · /api/ai-connect/settings · เอกสาร docs/ai-connect.md
  */
@@ -19,11 +20,13 @@ import { CopyButton } from "@/components/copy-button";
 import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ClaudeConnections } from "./claude-connections";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import {
   AI_CONNECT_CLIENTS, AI_CONNECT_LANGS, AI_CONNECT_MODES, DEFAULT_TOKEN_DAYS, DRAFT_STATUS_LABEL, TOKEN_DAYS_CHOICES, aiFieldLabel,
   type AiConnectClient, type AiConnectLang, type AiConnectMode, type DraftStatus,
 } from "@/lib/ai-connect";
 
+const JobsPanel = dynamic(() => import("./jobs-panel").then((m) => m.AiConnectJobsPanel), { ssr: false, loading: () => <LoadingState rows={6} /> });
 const AdminPanel = dynamic(() => import("./admin-panel").then((m) => m.AiConnectAdminPanel), { ssr: false });
 
 type Token = {
@@ -77,6 +80,14 @@ export function AiConnectPage() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; client: AiConnectClient } | null>(null);
   const [tab, setTab] = useState<string>("claude_code");
+  const [pageTab, setPageTabState] = useState<"connect" | "jobs">("connect");
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "jobs") setPageTabState("jobs"); }, []);
+  const setPageTab = (t: "connect" | "jobs") => {
+    setPageTabState(t);
+    const u = new URL(window.location.href);
+    if (t === "jobs") u.searchParams.set("tab", "jobs"); else u.searchParams.delete("tab");
+    window.history.replaceState(null, "", u.toString());
+  };
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [revoke, setRevoke] = useState<Token | null>(null);
   const [busy, setBusy] = useState(false);
@@ -154,6 +165,16 @@ export function AiConnectPage() {
 
   return (
     <div className="space-y-4">
+      <ScrollTabs activeKey={pageTab} className="border-b border-slate-200">
+        {([["connect", "การเชื่อมต่อของฉัน", "i:plugin"], ["jobs", "งานที่ Claude ทำได้", "i:sparkles"]] as const).map(([k, label, icon]) => (
+          <button key={k} type="button" data-tab-key={k} onClick={() => setPageTab(k)}
+            className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${pageTab === k ? "border-violet-600 font-medium text-violet-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+            <Icon value={icon} /> {label}
+          </button>
+        ))}
+      </ScrollTabs>
+
+      {pageTab === "jobs" ? <JobsPanel /> : (<>
       {/* สถานะของฉัน */}
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,6 +333,7 @@ export function AiConnectPage() {
       </section>
 
       {st.canManage && <AdminPanel />}
+      </>)}
 
       <ConfirmDialog
         open={!!revoke}

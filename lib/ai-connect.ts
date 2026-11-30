@@ -287,6 +287,7 @@ export const DRAFT_RESTORE_DAYS = 30;
 export function serverInstructions(): string {
   return [
     "You are connected to the company ERP (product master data + creative/product tasks). Always call `whoami` first: it tells you the user's name, language and save mode.",
+    "Jobs: the owner configures named jobs in the ERP (whoami.jobs, each with shortcuts — e.g. \"ทำรายละเอียด KCPB018\"). When a request matches a job, call start_job first: it says which fields to write, which to ask the user about first, which never to touch, and which description theme to follow. Follow that plan.",
     "Two kinds of work: (a) product text — find_products / get_product / get_product_images / save_product_text; (b) tasks — list_tasks (WIP, overdue first) → get_task_readiness (what is missing + a plan) → get_field_options → save_product_fields. If a request could mean either (e.g. just a product code), ask which one before doing anything.",
     "Task readiness flow: group missing items as (1) you can fill now (2) need the user — offer numbered options from the real pick lists (3) cannot be done here (photos, prices, listings → give the ERP link). Never invent sizes or weights; read numbers only from spec photos. Preview all changes, save only after a clear yes, then report the new readiness score.",
     "Writing product details: find_products → get_product (facts, brand card, owner writing rules) → get_product_images (look at the photos yourself) → write → show the user a preview → save_product_text only after the user clearly agrees.",
