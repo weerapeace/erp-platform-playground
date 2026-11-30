@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyM, bagLetters, bagPieces, bagStatus, cleanInnerPolylines, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  aiPrompt, applyM, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
@@ -201,5 +201,28 @@ describe("เส้นพับ / เส้นใน", () => {
     const p: LayPiece = { ...front, allow: 0, inner: [[[16, 0], [16, 24]]] };
     const [pl] = placeAll([{ id: "a", bag: "b1", piece: "pf", copy: 0, x: 50, y: 40, rot: 0, flip: false }], [bag], { [PID]: { pieces: [p] } });
     expect(pl.inner[0][0][0]).toBeCloseTo(50, 5);   // เส้นกลางชิ้นอยู่กลางชิ้นบนผ้า
+  });
+});
+
+describe("รูปกระเป๋าแต่ละด้าน + หมุด + คำสั่ง AI", () => {
+  it("ตรวจรูปด้าน: หมุดนอกกรอบ/รหัสผิด = ทิ้ง · รูปผิด = ไม่ผ่าน", () => {
+    const r = cleanBagViews([{ key: "v1", label: "ด้านหน้า", image: "fabric-lay/a.jpg", pins: [{ piece: "pf", name: "ด้านหน้า", part: "front", x: 0.5, y: 0.4 }, { piece: "pf", x: 2, y: 0 }, { piece: "!!", x: 0.1, y: 0.1 }] }]);
+    expect(r).toMatchObject({ ok: true, value: [{ pins: [{ piece: "pf", x: 0.5, y: 0.4 }] }] });
+    expect(cleanBagViews([{ key: "v1", label: "x", image: "<script>" }]).ok).toBe(false);
+  });
+  it("ยังไม่ตั้งรูปด้าน = รูปกระเป๋าเดิมเป็นด้านหน้า", () => {
+    expect(viewsOf({ bag_image: "a.jpg" })).toMatchObject([{ label: "ด้านหน้า", image: "a.jpg", pins: [] }]);
+    expect(viewsOf({})).toEqual([]);
+  });
+  it("หมุดใช้กับไซส์อื่นที่ชื่อ+ส่วนเดียวกันได้", () => {
+    const L = { ...front, id: "lf", size: "sL" };
+    const got = resolvePins([{ piece: "pf", name: "ด้านหน้า", part: "front", x: 0.3, y: 0.6 }], [L, side]);
+    expect(got.map((g) => g.piece.id)).toEqual(["lf"]);
+  });
+  it("คำสั่ง AI มีตัวอักษร = ส่วน (อังกฤษ) + คำสั่งตั้งต้นของผู้ใช้", () => {
+    const pr = aiPrompt({ bagName: "Kelly", fabricName: "Deer", views: ["ด้านหน้า", "ด้านข้าง"], lines: [{ letters: "A", part: "front", name: "หน้า", size: "" }, { letters: "B,C", part: "side", name: "ข้าง", size: "" }], style: "Black background." });
+    expect(pr.en).toContain("A = front panel, B,C = side gusset");
+    expect(pr.en).toContain("Black background.");
+    expect(pr.th).toContain("B,C = ด้านข้าง");
   });
 });

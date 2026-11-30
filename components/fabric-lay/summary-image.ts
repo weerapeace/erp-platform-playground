@@ -1,19 +1,25 @@
 /**
  * ✂️ ภาพสรุป JPEG ของกระเป๋า 1 ใบ — ใช้ทั้งปุ่ม "โหลด JPEG" และหน้าพิมพ์ใบตัดผ้า (ตัววาดตัวเดียว)
+ *   mode "ai" (ให้ ChatGPT สร้างรูป · 2026-11-30): กล่องคำสั่ง (อังกฤษ+ไทย) · รูปกระเป๋าแต่ละด้าน + หมุดตัวอักษรชี้ชิ้น · ชิ้นที่ตัด · ไม่ใส่ผ้าทั้งผืน
+ *   mode "full" (ใบตัด/หน้าพิมพ์): แบบเดิม — รูปกระเป๋าด้านแรก (มีหมุด) + ผ้าทั้งผืนพร้อมตำแหน่งชิ้น
  *   ส่วนบน: รูปกระเป๋า (ทรงที่จะตัดประกอบ) + ผ้าทั้งผืนพร้อมตำแหน่งชิ้น (ใบนี้มีสี+ป้าย A,B… · ใบอื่นเส้นประจาง)
  *   ส่วนกลาง: ชิ้นที่ตัดออกมาจากผ้าจริง (หมุนกลับตั้งตรงตามแบบ · สัดส่วนขนาดเท่ากันทุกชิ้น)
  *   ส่วนล่าง: คำอธิบายทีละชิ้น (ส่วนไหนของกระเป๋า · ขนาด · ตัดจากตรงไหนของผ้า) — lib/fabric-lay describePlaced
  *   รูป r2 ต้องโหลดแบบ crossOrigin (loadImageEl) ไม่งั้น toBlob พัง — docs/image-worker.md
  */
 import { loadImageEl } from "@/components/image-crop-picker";
-import { bagLetters, describePlaced, partLabel, polyBoxOf, sizeLabel, type LayPiece, type Placed, type M6 } from "@/lib/fabric-lay";
+import { bagLetters, describePlaced, partLabel, partLabelEn, polyBoxOf, sizeLabel, type LayPiece, type Placed, type M6 } from "@/lib/fabric-lay";
 import type { Pt } from "@/lib/pattern-shape";
 
 export type SummaryInput = {
   fabricUrl: string; W: number; H: number; fabricName: string; planName: string;
-  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[] };
+  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[]; views?: SummaryView[] };
   placed: Placed[];
+  mode?: "ai" | "full";
+  /** คำสั่งสร้างรูป (mode ai) */ prompt?: { en: string; th: string };
 };
+/** รูปกระเป๋า 1 ด้าน + หมุด (x,y = 0–1 ในกรอบจัตุรัส แบบเดียวกับหน้าแบบตัด) */
+export type SummaryView = { label: string; image: string | null; pins: { piece: LayPiece; x: number; y: number }[] };
 
 const FONT = `"Sarabun", "Noto Sans Thai", Tahoma, sans-serif`;
 const OUT_W = 2000, PAD = 48;
@@ -54,12 +60,26 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   const mine = inp.placed.filter((p) => p.bag.key === bag.key);
   const letters = bagLetters(inp.placed, bag.key, bag.pieces);
   const order = [...mine].sort((a, b) => (letters.get(a.item.id) ?? "").localeCompare(letters.get(b.item.id) ?? "", "en", { numeric: true }));
-  const [fab, bagImg] = await Promise.all([loadImageEl(inp.fabricUrl), bag.image ? loadImageEl(bag.image).catch(() => null) : Promise.resolve(null)]);
+  const ai = inp.mode === "ai";
+  const views: SummaryView[] = bag.views?.length ? bag.views : [{ label: "ด้านหน้า", image: bag.image, pins: [] }];
+  const [fab, ...viewImgs] = await Promise.all([loadImageEl(inp.fabricUrl), ...views.map((v) => (v.image ? loadImageEl(v.image).catch(() => null) : Promise.resolve(null)))]);
+  const bagImg = viewImgs[0] ?? null;
+  const lettersOf = (pieceId: string) => order.filter((p) => p.piece.id === pieceId).map((p) => letters.get(p.item.id) ?? "").filter(Boolean).join(",");
 
   // ── ขนาดส่วนต่าง ๆ ──
   const bagBox = 480;
   const fabW = OUT_W - PAD * 3 - bagBox, fabS = fabW / W, fabH = H * fabS;
-  const top = 150, row1 = Math.max(bagBox + 40, fabH + 40);
+  // mode ai: กล่องคำสั่ง + แถวรูปแต่ละด้าน แทนผ้าทั้งผืน
+  const m0 = document.createElement("canvas").getContext("2d")!;
+  m0.font = `bold 27px ${FONT}`;
+  const enLines = ai && inp.prompt ? wrap(m0, inp.prompt.en, OUT_W - PAD * 2 - 48) : [];
+  m0.font = `25px ${FONT}`;
+  const thLines = ai && inp.prompt ? wrap(m0, inp.prompt.th, OUT_W - PAD * 2 - 48) : [];
+  const cmdH = ai && inp.prompt ? 70 + enLines.length * 38 + 14 + thLines.length * 35 + 34 : 0;
+  const nV = views.length, perRow = Math.min(nV, 3), vGap = 32;
+  const vBox = Math.min(560, (OUT_W - PAD * 2 - vGap * (perRow - 1)) / perRow);
+  const viewsH = Math.ceil(nV / perRow) * (vBox + 56);
+  const top = 150 + cmdH, row1 = ai ? viewsH : Math.max(bagBox + 40, fabH + 40);
   // ชิ้นที่ตัด: สเกลเดียวกันทุกชิ้น ให้ชิ้นใหญ่สุดสูง/กว้างไม่เกิน 520
   const maxSide = Math.max(1, ...order.map((p) => Math.max(p.local.w, p.local.h)));
   const pieceS = Math.min(520 / maxSide, 24);
@@ -76,7 +96,12 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
 
   const meas = document.createElement("canvas").getContext("2d")!;
   meas.font = `26px ${FONT}`;
-  const descLines = order.flatMap((p) => wrap(meas, describePlaced(p, letters.get(p.item.id) ?? "", W, H), OUT_W - PAD * 2 - 20).map((t, i) => ({ t, first: i === 0 })));
+  const descOf = (p: Placed) => {
+    if (!ai) return describePlaced(p, letters.get(p.item.id) ?? "", W, H);
+    const s = polyBoxOf(p.local.sew);
+    return [`${letters.get(p.item.id) ?? ""} = ${partLabel(p.piece.part)} (${partLabelEn(p.piece.part)})`, p.piece.name, `ขนาดสำเร็จ ${sizeLabel(s.w, s.h)}`, p.piece.note, p.item.note].filter(Boolean).join(" · ");
+  };
+  const descLines = order.flatMap((p) => wrap(meas, descOf(p), OUT_W - PAD * 2 - 20).map((t, i) => ({ t, first: i === 0 })));
   const noteLines = bag.note ? wrap(meas, `หมายเหตุแบบตัด: ${bag.note}`, OUT_W - PAD * 2) : [];
   const descH = (descLines.length + noteLines.length) * 38 + 90;
 
@@ -94,14 +119,45 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   ctx.fillStyle = "#475569"; ctx.font = `28px ${FONT}`;
   ctx.fillText(`ผ้า: ${inp.fabricName} (${sizeLabel(W, H)}) · แผน: ${inp.planName} · ${mine.length} ชิ้น`, PAD, 94);
 
-  // ── รูปกระเป๋า ──
+  // ── กล่องคำสั่งให้ AI ──
+  if (cmdH) {
+    const y0 = 140;
+    ctx.fillStyle = "#eef2ff"; ctx.strokeStyle = "#4f46e5"; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(PAD, y0, OUT_W - PAD * 2, cmdH - 24, 18); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#3730a3"; ctx.font = `bold 26px ${FONT}`; ctx.fillText("INSTRUCTION FOR AI · คำสั่งสร้างรูป", PAD + 24, y0 + 20);
+    let yy = y0 + 64;
+    ctx.fillStyle = "#1e1b4b"; ctx.font = `bold 27px ${FONT}`;
+    for (const l of enLines) { ctx.fillText(l, PAD + 24, yy); yy += 38; }
+    yy += 14; ctx.fillStyle = "#4338ca"; ctx.font = `25px ${FONT}`;
+    for (const l of thLines) { ctx.fillText(l, PAD + 24, yy); yy += 35; }
+  }
+  // หมุดบนรูปกระเป๋า (กรอบจัตุรัส · ภาพพอดีกรอบ — แบบเดียวกับหน้าแบบตัด)
+  const drawView = (img: HTMLImageElement | null, v: SummaryView, x: number, y: number, box: number) => {
+    ctx.fillStyle = "#f1f5f9"; ctx.fillRect(x, y, box, box);
+    if (img) { const k = Math.min(box / img.naturalWidth, box / img.naturalHeight); const w = img.naturalWidth * k, h = img.naturalHeight * k; ctx.drawImage(img, x + (box - w) / 2, y + (box - h) / 2, w, h); }
+    else { ctx.fillStyle = "#94a3b8"; ctx.font = `26px ${FONT}`; ctx.fillText("(ไม่มีรูปกระเป๋า)", x + box / 2 - 100, y + box / 2 - 13); }
+    for (const pin of v.pins) {
+      const L = lettersOf(pin.piece.id); if (!L) continue;
+      const px = x + pin.x * box, py2 = y + pin.y * box;
+      ctx.font = `bold 30px ${FONT}`; const tw = ctx.measureText(L).width, r = Math.max(22, tw / 2 + 12);
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(px, py2, r + 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = bag.color; ctx.beginPath(); ctx.arc(px, py2, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(L, px, py2); ctx.textAlign = "left"; ctx.textBaseline = "top";
+    }
+  };
+  if (ai) {
+    views.forEach((v, i) => {
+      const x = PAD + (i % perRow) * (vBox + vGap), y = top + Math.floor(i / perRow) * (vBox + 56);
+      drawView(viewImgs[i] ?? null, v, x, y, vBox);
+      ctx.fillStyle = "#0f172a"; ctx.font = `bold 26px ${FONT}`;
+      ctx.fillText(`${v.label}${v.pins.length ? "" : " (ยังไม่ปักหมุด)"}`, x, y + vBox + 10);
+    });
+  }
+
+  // ── รูปกระเป๋า + ผ้าทั้งผืน (mode full) ──
   const by = top;
-  ctx.fillStyle = "#f1f5f9"; ctx.fillRect(PAD, by, bagBox, bagBox);
-  if (bagImg) {
-    const k = Math.min(bagBox / bagImg.naturalWidth, bagBox / bagImg.naturalHeight);
-    const w = bagImg.naturalWidth * k, h = bagImg.naturalHeight * k;
-    ctx.drawImage(bagImg, PAD + (bagBox - w) / 2, by + (bagBox - h) / 2, w, h);
-  } else { ctx.fillStyle = "#94a3b8"; ctx.font = `26px ${FONT}`; ctx.fillText("(ไม่มีรูปกระเป๋า)", PAD + 140, by + bagBox / 2 - 13); }
+  if (!ai) {
+  drawView(bagImg, views[0], PAD, by, bagBox);
   ctx.fillStyle = "#334155"; ctx.font = `24px ${FONT}`;
   ctx.fillText("ทรงกระเป๋าที่จะตัดประกอบ", PAD, by + bagBox + 8);
 
@@ -128,6 +184,7 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   }
   ctx.fillStyle = "#334155"; ctx.font = `24px ${FONT}`;
   ctx.fillText("ตำแหน่งชิ้นบนผ้า (เส้นตาราง = 10 ซม. · เส้นประขาว = ชิ้นของใบอื่น)", fx, fy + fabH + 8);
+  }
 
   // ── ชิ้นที่ตัดออกมา ──
   const py = top + row1 + 60;

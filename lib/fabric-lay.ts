@@ -12,20 +12,21 @@ import { cleanAllow, cleanShape, fitShape, pieceGeometry, shapeBox, type Pt, typ
 
 // ─── ส่วนของกระเป๋า ──────────────────────────────────────────────────────────
 export const LAY_PARTS = [
-  { key: "front", th: "ด้านหน้า" },
-  { key: "back", th: "ด้านหลัง" },
-  { key: "side", th: "ด้านข้าง" },
-  { key: "bottom", th: "ก้นกระเป๋า" },
-  { key: "top", th: "ด้านบน / ขอบซิป" },
-  { key: "flap", th: "ฝาปิด" },
-  { key: "pocket", th: "ช่องกระเป๋า" },
-  { key: "handle", th: "หูหิ้ว" },
-  { key: "strap", th: "สายสะพาย" },
-  { key: "lining", th: "ซับใน" },
-  { key: "other", th: "อื่น ๆ" },
+  { key: "front", th: "ด้านหน้า", en: "front panel" },
+  { key: "back", th: "ด้านหลัง", en: "back panel" },
+  { key: "side", th: "ด้านข้าง", en: "side gusset" },
+  { key: "bottom", th: "ก้นกระเป๋า", en: "bottom / base" },
+  { key: "top", th: "ด้านบน / ขอบซิป", en: "top / zip strip" },
+  { key: "flap", th: "ฝาปิด", en: "flap" },
+  { key: "pocket", th: "ช่องกระเป๋า", en: "pocket" },
+  { key: "handle", th: "หูหิ้ว", en: "handle" },
+  { key: "strap", th: "สายสะพาย", en: "shoulder strap" },
+  { key: "lining", th: "ซับใน", en: "lining" },
+  { key: "other", th: "อื่น ๆ", en: "other part" },
 ] as const;
 export type LayPart = (typeof LAY_PARTS)[number]["key"];
 export const partLabel = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.th ?? "อื่น ๆ";
+export const partLabelEn = (k: string): string => LAY_PARTS.find((p) => p.key === k)?.en ?? "other part";
 const isPart = (v: unknown): v is LayPart => LAY_PARTS.some((p) => p.key === v);
 
 /** สีแยกกระเป๋าแต่ละใบบนกระดาน (วนซ้ำเมื่อเกิน) */
@@ -456,3 +457,61 @@ export function scalePiece<T extends Pick<LayPiece, "shape" | "holes" | "inner">
 /** "วัดเส้นจริง 1 ชิ้น": ความกว้างที่อ่านจากไฟล์ vs ที่วัดจริง → % ที่ต้องปรับทั้งไฟล์ (ทศนิยม 1 ตำแหน่ง) */
 export const scalePctFromMeasure = (fileCm: number, realCm: number): number | null =>
   fileCm > 0 && realCm > 0 ? Math.round((realCm / fileCm) * 1000) / 10 : null;
+
+// ─── รูปกระเป๋าแต่ละด้าน + หมุดชี้ชิ้น (ภาพสรุปให้ AI · เพิ่ม 2026-11-30) ─────────────
+/** หมุด: ชิ้นนี้อยู่ตรงไหนบนรูปด้านนี้ (x,y = 0–1) · เก็บชื่อ+ส่วนไว้ด้วย ไซส์อื่นที่ชื่อเดียวกันใช้หมุดร่วมได้ */
+export type BagPin = { piece: string; name: string; part: LayPart; x: number; y: number };
+export type BagView = { key: string; label: string; image: string; pins: BagPin[] };
+export const VIEW_LABELS = ["ด้านหน้า", "ด้านหลัง", "ด้านข้าง", "ด้านล่าง", "ด้านบน", "ด้านใน"];
+export const MAX_VIEWS = 6;
+const IMG_KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
+export function cleanBagViews(raw: unknown): Clean<BagView[]> {
+  if (raw == null) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลรูปกระเป๋าไม่ถูกรูปแบบ" };
+  if (raw.length > MAX_VIEWS) return { ok: false, error: `รูปกระเป๋าได้ไม่เกิน ${MAX_VIEWS} ด้าน` };
+  const out: BagView[] = [], keys = new Set<string>();
+  for (const r of raw) {
+    const o = (r ?? {}) as Record<string, unknown>;
+    const key = String(o.key ?? ""), image = String(o.image ?? "").trim();
+    if (!ID.test(key) || keys.has(key) || !IMG_KEY.test(image)) return { ok: false, error: "รูปกระเป๋าด้านหนึ่งไม่ถูกต้อง" };
+    keys.add(key);
+    const pins: BagPin[] = [];
+    for (const p of Array.isArray(o.pins) ? o.pins.slice(0, 80) : []) {
+      const q = (p ?? {}) as Record<string, unknown>;
+      const x = fin(q.x), y = fin(q.y), piece = String(q.piece ?? "");
+      if (!ID.test(piece) || x == null || y == null || x < 0 || x > 1 || y < 0 || y > 1) continue;
+      pins.push({ piece, name: str(q.name, 80), part: isPart(q.part) ? q.part : "other", x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 });
+    }
+    out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins });
+  }
+  return { ok: true, value: out };
+}
+/** รูปด้านต่าง ๆ ของแบบตัด — ยังไม่ตั้ง = รูปกระเป๋าเดิม 1 รูป (ด้านหน้า ไม่มีหมุด) */
+export function viewsOf(p: { bag_views?: BagView[] | null; bag_image?: string | null } | null | undefined): BagView[] {
+  if (p?.bag_views?.length) return p.bag_views;
+  return p?.bag_image ? [{ key: "v_front", label: "ด้านหน้า", image: p.bag_image, pins: [] }] : [];
+}
+/** หมุดของรูปด้านนี้ → ชิ้นของกระเป๋าใบนี้ (ตามไซส์): ตรงรหัสก่อน ไม่ตรง = ชิ้นที่ส่วน+ชื่อเดียวกัน (ไซส์อื่นที่คัดลอกมา) */
+export function resolvePins(pins: BagPin[], pieces: LayPiece[]): { piece: LayPiece; x: number; y: number }[] {
+  const out: { piece: LayPiece; x: number; y: number }[] = [];
+  const used = new Set<string>();
+  for (const pin of pins) {
+    const hit = pieces.find((p) => p.id === pin.piece) ?? pieces.find((p) => !used.has(p.id) && p.part === pin.part && p.name === pin.name);
+    if (!hit || used.has(hit.id)) continue;
+    used.add(hit.id); out.push({ piece: hit, x: pin.x, y: pin.y });
+  }
+  return out;
+}
+/** คำสั่งสร้างรูปให้ AI (ฝังในหัว JPEG + ปุ่มคัดลอก) · style = ส่วนที่ผู้ใช้แก้เองได้ (พื้นหลัง/แสง/มุมกล้อง) */
+export const DEFAULT_AI_STYLE = "Studio lighting, plain white background, 3/4 front view, sharp detail.";
+export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: { letters: string; part: string; name: string; size: string }[]; style?: string }): { en: string; th: string } {
+  const pieces = o.lines.map((l) => `${l.letters} = ${partLabelEn(l.part)}`).join(", ");
+  const en = [
+    `Create a photorealistic product photo of the handbag "${o.bagName}". Copy the bag shape, hardware and handles from the reference photo${o.views.length > 1 ? "s" : ""} (${o.views.join(" / ")}).`,
+    `Sew it ONLY from the cut fabric pieces shown in this image: ${pieces}. The letters on the reference photos show where each piece goes on the bag.`,
+    `Keep every printed/woven motif exactly where it is on each cut piece (same position, scale and direction). Do not invent or repeat patterns.`,
+    o.style?.trim() || DEFAULT_AI_STYLE,
+  ].join(" ");
+  const th = `สร้างรูปกระเป๋าเหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ผ้าจากชิ้นที่ตัดในภาพนี้เท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}`).join(" · ")}) · ตัวอักษรบนรูปกระเป๋าบอกว่าชิ้นไหนอยู่ตรงไหน · ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
+  return { en, th };
+}

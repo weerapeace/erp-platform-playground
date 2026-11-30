@@ -15,16 +15,17 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  LAY_PARTS, MAX_COUNT, guessPartFromName, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
 import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
-import { API, HOME, api, bagImgUrl, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
+import { BagViewsEditor } from "./bag-views";
+import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
-type Doc = { name: string; note: string; bag_image: string | null; pieces: LayPiece[]; sizes: LaySize[] };
+type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[] };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const key = (d: Doc) => JSON.stringify(d);
 
@@ -37,7 +38,7 @@ export function PatternEditor({ id }: { id: string }) {
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const past = useRef<Doc[]>([]), future = useRef<Doc[]>([]);
-  const fileRef = useRef<HTMLInputElement>(null), bagRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [studio, setStudio] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
@@ -49,7 +50,7 @@ export function PatternEditor({ id }: { id: string }) {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = { name: p.name, note: p.note ?? "", bag_image: p.bag_image, pieces: p.pieces ?? [], sizes: p.sizes ?? [] };
+      const d: Doc = { name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [] };
       setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = [];
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
@@ -146,7 +147,7 @@ export function PatternEditor({ id }: { id: string }) {
     if (!doc.name.trim()) { toast.warning("ใส่ชื่อแบบตัด"); return; }
     setBusy("กำลังบันทึก…");
     try {
-      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_image, sizes: doc.sizes, pieces: doc.pieces } });
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces } });
       setRow(p); setSaved(key(doc)); toast.success("บันทึกแบบตัดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     setBusy(null);
@@ -204,17 +205,16 @@ export function PatternEditor({ id }: { id: string }) {
       } else toast.error("รองรับไฟล์ AI · PDF · DXF · SVG · PNG · JPG");
     } catch (e) { toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); setBusy(null); }
   };
-  const changeBag = async (file: File) => {
+  const uploadBag = async (file: File): Promise<string | null> => {
     setBusy("กำลังอัปรูปกระเป๋า…");
-    try { const s = await shrinkToJpeg(file, 1600); const k = await uploadImage(s.blob, "fabric-lay-bag.jpg"); apply((d) => ({ ...d, bag_image: k })); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "อัปรูปไม่สำเร็จ"); }
-    setBusy(null);
+    try { const s = await shrinkToJpeg(file, 1600); return await uploadImage(s.blob, "fabric-lay-bag.jpg"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "อัปรูปไม่สำเร็จ"); return null; }
+    finally { setBusy(null); }
   };
 
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
   if (!doc || !row) return <div className="p-6"><LoadingState /></div>;
   const ro = !canEdit;
-  const bagUrl = bagImgUrl(doc.bag_image, 400);
   const shown = piecesOfSize(doc.pieces, cur);
 
   return (
@@ -232,15 +232,11 @@ export function PatternEditor({ id }: { id: string }) {
         </>}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)]">
-        <div className="space-y-2">
-          <div className="aspect-square overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {bagUrl ? <img src={bagUrl} alt="" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center text-xs text-slate-400">ยังไม่มีรูปกระเป๋า</div>}
-          </div>
-          {canEdit && <button type="button" onClick={() => bagRef.current?.click()} className="h-8 w-full rounded-lg border border-slate-200 text-xs hover:bg-slate-50">เปลี่ยนรูปกระเป๋า</button>}
-          <p className="text-[11px] text-slate-500">รูปนี้ไปอยู่ใน JPEG สรุป เพื่อบอก ChatGPT ว่าตัดไปประกอบเป็นกระเป๋าทรงไหน</p>
-          <input ref={bagRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void changeBag(f); }} />
+      <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
+        <div className="space-y-1">
+          <BagViewsEditor views={doc.bag_views} pieces={shown} ro={ro} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
+            onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
+          <p className="text-[11px] text-slate-500">รูปแต่ละด้าน + หมุด ไปอยู่ใน JPEG ให้ AI — บอกว่าชิ้นไหนอยู่ตรงไหนของกระเป๋า (ไซส์ {curLabel})</p>
         </div>
         <div className="space-y-3">
           <label className="block"><span className="text-xs text-slate-500">ชื่อแบบตัด</span>

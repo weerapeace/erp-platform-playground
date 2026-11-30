@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ERPModal } from "@/components/modal";
 
 export type AskField = {
-  key: string; label: string; type: "number" | "text"; value: string | number;
+  key: string; label: string; type: "number" | "text" | "textarea"; value: string | number;
   min?: number; max?: number; step?: number; suffix?: string; placeholder?: string;
   /** ตัวเลือกให้กดเลือก (ช่องข้อความ) */ list?: string[];
   /** ความกว้างช่องในแถว (ช่องสั้น ๆ วางเรียงกัน) */ narrow?: boolean;
@@ -59,11 +59,16 @@ function AskModal({ spec, onDone }: { spec: AskSpec | null; onDone: (v: Record<s
           <label key={f.key} className={f.narrow ? "w-28" : "w-full"}>
             <span className="text-xs text-slate-500">{f.label}</span>
             <span className="mt-1 flex items-center gap-1">
+              {f.type === "textarea" ? (
+                <textarea value={vals[f.key] ?? ""} rows={4} placeholder={f.placeholder} onChange={(e) => { setVals((v) => ({ ...v, [f.key]: e.target.value })); setErr(null); }}
+                  className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+              ) : (
               <input ref={i === 0 ? first : undefined} type={f.type === "number" ? "number" : "text"} inputMode={f.type === "number" ? "decimal" : undefined}
                 min={f.min} max={f.max} step={f.step ?? (f.type === "number" ? "any" : undefined)} placeholder={f.placeholder}
                 value={vals[f.key] ?? ""}
                 onChange={(e) => { setVals((v) => ({ ...v, [f.key]: e.target.value })); setErr(null); }}
                 className={`h-9 w-full rounded-lg border border-slate-200 px-2 ${f.type === "number" ? "text-right tabular-nums" : ""}`} />
+              )}
               {f.suffix && <span className="whitespace-nowrap text-xs text-slate-500">{f.suffix}</span>}
             </span>
             {f.list && (

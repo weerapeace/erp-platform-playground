@@ -19,12 +19,14 @@ import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/comp
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, bagLetters, bagPieces, bagStatus, sizeName, sizeTabs, chatGptPrompt, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
 import { PieceThumb } from "./piece-thumb";
 import { canvasToJpeg, downloadBlob, renderBagSummary, stackCanvases } from "./summary-image";
+import { useAsk } from "./ask-modal";
+import { useUserPref } from "@/lib/use-user-pref";
 import { API, HOME, api, bagImgUrl, imgUrl, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
 
 type Doc = { name: string; note: string; bags: LayBag[]; items: LayItem[]; settings: LaySettings };
@@ -33,6 +35,9 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function PlanEditor({ id }: { id: string }) {
   const toast = useToast();
+  const [ask, askNode] = useAsk();
+  /** ส่วนท้ายคำสั่งให้ AI ที่แก้เองได้ (พื้นหลัง/แสง/มุมกล้อง) · จำต่อคน */
+  const [aiStyle, setAiStyle] = useUserPref<string>("fabric_lay_ai_style", DEFAULT_AI_STYLE, (r) => (typeof r === "string" ? r.slice(0, 600) : null));
   const canEdit = usePermission("fabric_lay.edit");
   const [plan, setPlan] = useState<PlanFull | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -188,24 +193,42 @@ export function PlanEditor({ id }: { id: string }) {
 
   // ── JPEG / ChatGPT ──
   const fabricFull = imgUrl(fabric?.image_key) ?? "";
-  const bagInfo = (b: LayBag) => { const p = patterns[b.pattern_id]; return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces: bagPieces(b, patterns) }; };
-  const makeJpeg = async (bags: LayBag[]) => {
+  const bagInfo = (b: LayBag) => {
+    const p = patterns[b.pattern_id], pieces = bagPieces(b, patterns);
+    const views = viewsOf(p).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 1200), pins: resolvePins(v.pins, pieces) }));
+    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views };
+  };
+  /** คำสั่งสร้างรูปของใบนี้ (ตัวอักษรตามชิ้นที่วางจริง) */
+  const promptOf = (b: LayBag) => {
+    const info = bagInfo(b);
+    const mine = placed.filter((p) => p.bag.key === b.key);
+    const lines = info.pieces.map((pc) => {
+      const its = mine.filter((p) => p.piece.id === pc.id);
+      const L = its.map((p) => letters.get(p.item.id) ?? "").filter(Boolean).sort().join(",");
+      const s = its[0] ? polyBoxOf(its[0].local.sew) : null;
+      return { letters: L, part: pc.part, name: pc.name, size: s ? sizeLabel(s.w, s.h) : "" };
+    }).filter((l) => l.letters).sort((x, y) => x.letters.localeCompare(y.letters));
+    return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines, style: aiStyle });
+  };
+  const editAiStyle = async () => {
+    const r = await ask({ title: "ตั้งคำสั่งตั้งต้นให้ AI", description: "ต่อท้ายคำสั่งทุกครั้ง — เช่น พื้นหลัง แสง มุมกล้อง (ภาษาอังกฤษได้ผลดีกว่า) · จำไว้ใช้ทุกแผน", okLabel: "บันทึก",
+      fields: [{ key: "style", label: "คำสั่งตั้งต้น", type: "textarea", value: aiStyle }] });
+    if (r) { setAiStyle(r.style.slice(0, 600)); toast.success("บันทึกคำสั่งตั้งต้นแล้ว"); }
+  };
+  const makeJpeg = async (bags: LayBag[], mode: "ai" | "full" = "ai") => {
     if (!plan || !fabric || !bags.length) return;
     setBusy("กำลังสร้างภาพ…");
     try {
       const cvs = [];
-      for (const b of bags) cvs.push(await renderBagSummary({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: bagInfo(b), placed }));
+      for (const b of bags) cvs.push(await renderBagSummary({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: bagInfo(b), placed, mode, prompt: mode === "ai" ? promptOf(b) : undefined }));
       const blob = await canvasToJpeg(cvs.length > 1 ? stackCanvases(cvs) : cvs[0]);
-      downloadBlob(blob, `${plan.code}-${bags.length > 1 ? "ทุกใบ" : bags[0].label}.jpg`);
+      downloadBlob(blob, `${plan.code}-${bags.length > 1 ? "ทุกใบ" : bags[0].label}${mode === "ai" ? "-AI" : "-ใบตัด"}.jpg`);
     } catch (e) { toast.error(e instanceof Error ? `สร้างภาพไม่สำเร็จ: ${e.message}` : "สร้างภาพไม่สำเร็จ"); }
     setBusy(null);
   };
   const copyPrompt = async (b: LayBag) => {
-    const info = bagInfo(b);
-    const lines = placed.filter((p) => p.bag.key === b.key)
-      .sort((x, y) => (letters.get(x.item.id) ?? "").localeCompare(letters.get(y.item.id) ?? ""))
-      .map((p) => { const s = polyBoxOf(p.local.sew); return { letter: letters.get(p.item.id) ?? "", part: partLabel(p.piece.part), name: p.piece.name, size: sizeLabel(s.w, s.h), note: [p.piece.note, p.item.note].filter(Boolean).join(" · ") || undefined }; });
-    try { await navigator.clipboard.writeText(chatGptPrompt(info.name, lines, fabric?.name ?? "")); toast.success("คัดลอกคำสั่งแล้ว — วางใน ChatGPT พร้อมแนบ JPEG ของใบนี้"); }
+    const pr = promptOf(b);
+    try { await navigator.clipboard.writeText(`${pr.en}\n\n(ไทย) ${pr.th}`); toast.success("คัดลอกคำสั่งแล้ว — วางใน ChatGPT พร้อมแนบ JPEG ให้ AI ของใบนี้"); }
     catch { toast.error("คัดลอกไม่ได้ — เบราว์เซอร์ไม่อนุญาต"); }
   };
 
@@ -441,13 +464,16 @@ export function PlanEditor({ id }: { id: string }) {
               <div key={b.key} className="flex items-center gap-1.5">
                 <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: b.color }} />
                 <span className="min-w-0 flex-1 truncate">{b.label}</span>
-                <button type="button" onClick={() => void makeJpeg([b])} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50" title="โหลด JPEG สรุปของใบนี้"><Icon name="download" /> JPEG</button>
+                <button type="button" onClick={() => void makeJpeg([b], "ai")} className="h-7 rounded-md border border-indigo-200 bg-indigo-50 px-2 text-xs text-indigo-700 hover:bg-indigo-100" title="JPEG ให้ AI: คำสั่ง + รูปกระเป๋าแต่ละด้านพร้อมหมุด + ชิ้นที่ตัด (ไม่มีผ้าทั้งผืน)"><Icon name="download" /> ให้ AI</button>
+                <button type="button" onClick={() => void makeJpeg([b], "full")} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50" title="JPEG เต็ม: มีผ้าทั้งผืนพร้อมตำแหน่งชิ้น (ใบตัด)">เต็ม</button>
                 <button type="button" onClick={() => void copyPrompt(b)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50" title="คัดลอกคำสั่งไปวางใน ChatGPT"><Icon name="copy" /> คำสั่ง</button>
               </div>
             ))}
-            {doc.bags.length > 1 && <button type="button" onClick={() => void makeJpeg(doc.bags)} className="h-8 w-full rounded-lg border border-slate-200 text-xs hover:bg-slate-50">JPEG ทุกใบ (รวมเป็นภาพเดียว)</button>}
+            {doc.bags.length > 1 && <button type="button" onClick={() => void makeJpeg(doc.bags, "ai")} className="h-8 w-full rounded-lg border border-slate-200 text-xs hover:bg-slate-50">JPEG ให้ AI ทุกใบ (รวมเป็นภาพเดียว)</button>}
             <Link href={printHref(plan.id)} onClick={(e) => { if (dirty) { e.preventDefault(); toast.warning("บันทึกแผนก่อนพิมพ์"); } }} className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs hover:bg-slate-50"><Icon name="printer" /> พิมพ์ใบตัดผ้า</Link>
-            <p className="text-[11px] text-slate-500">วิธีใช้กับ ChatGPT: โหลด JPEG ของใบนั้น → กด “คำสั่ง” → เปิด ChatGPT แนบรูปแล้ววางคำสั่ง</p>
+            <button type="button" onClick={() => void editAiStyle()} className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs hover:bg-slate-50"><Icon name="settings" /> ตั้งคำสั่งตั้งต้นให้ AI</button>
+            <p className="text-[11px] text-slate-500">วิธีใช้กับ ChatGPT: กด “ให้ AI” โหลดรูป → กด “คำสั่ง” → เปิด ChatGPT แนบรูปแล้ววางคำสั่ง · ปักหมุดชิ้นบนรูปกระเป๋าที่หน้าแบบตัด AI จะรู้ว่าชิ้นไหนอยู่ตรงไหน</p>
+            {askNode}
           </div>
 
           {canEdit && (
