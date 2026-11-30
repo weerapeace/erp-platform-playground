@@ -44,15 +44,3 @@ describe("rules", () => {
   });
 });
 
-describe("shots (เช็กลิสต์รูปถ่าย)", () => {
-  it("หมวดยังไม่ตั้งเช็กลิสต์ = ไม่นับข้อนี้", () => {
-    expect(taskReadiness([full], ["shots"], {})).toEqual([]);
-    expect(taskReadiness([{ ...full, shots: { required: 0, requiredDone: 0 } }], ["shots"], {})).toEqual([]);
-  });
-  it("ช็อตบังคับยังไม่ครบ = ขาด · ครบ = ผ่าน", () => {
-    const bad = taskReadiness([{ ...full, shots: { required: 4, requiredDone: 2 } }], ["shots"], {});
-    expect(bad[0].ok).toBe(false);
-    expect(bad[0].issues[0]).toContain("2/4");
-    expect(taskReadiness([{ ...full, shots: { required: 4, requiredDone: 4 } }], ["shots"], {})[0].ok).toBe(true);
-  });
-});

@@ -3,10 +3,11 @@
 // เช็กลิสต์รูปถ่ายในลิ้นชักงาน — ช็อตที่ต้องถ่ายตาม "หมวดกลางสำหรับลงขาย" ของ Parent ที่ผูกงาน (เจ้าของเลือก 2026-11-30)
 //  • แต่ละช็อต: รูปตัวอย่าง (ตั้งที่ /tasks/settings แท็บ เช็กลิสต์รูปถ่าย) คู่กับรูปที่ถ่ายจริง · กดแถว = ดูเทียบใหญ่ + แนบ/ถ่ายรูป
 //  • ติ๊กเอง หรือแนบรูปแรก = ติ๊กให้ · เอาติ๊กออก/ลบรูป ย้อนกลับได้ · ผลเก็บต่องาน (API /api/creative-tasks/[id]/photo-shots · ลงประวัติ)
-//  • ช็อตบังคับนับเข้า "ความพร้อมสินค้า" → แจ้งแถบความพร้อมให้โหลดใหม่ (event task-photo-shots-changed)
+//  • อยู่ในแท็บ "รูปที่ต้องถ่าย" ของลิ้นชักงาน · ไม่นับเข้าความพร้อมสินค้า · ไม่มีช็อตบังคับ (เจ้าของสั่ง 2026-11-30)
+//  • onSummary = ตัวเลข ถ่ายแล้ว/ทั้งหมด (รวมทุก Parent) ไว้โชว์บนแท็บ
 //  • กติกา lib/photo-shots · ช่องแนบรูป = ImageAttachKeys (ลากวาง/วาง/ถ่ายจากมือถือ)
 // ============================================================
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -22,7 +23,7 @@ export const PHOTO_SHOTS_CHANGED = "task-photo-shots-changed";
 
 const thumb = (k: string, w = 120) => r2ImageUrl(k, w) ?? "";
 
-export function TaskPhotoShots({ taskId, parentKey }: { taskId: string; parentKey: string }) {
+export function TaskPhotoShots({ taskId, parentKey, onSummary }: { taskId: string; parentKey: string; onSummary?: (s: { done: number; total: number } | null) => void }) {
   const t = useT();
   const [parents, setParents] = useState<ShotParent[] | null>(null);
   const [err, setErr] = useState(false);
@@ -33,6 +34,21 @@ export function TaskPhotoShots({ taskId, parentKey }: { taskId: string; parentKe
       .catch(() => { setErr(true); setParents([]); });
   }, [taskId]);
   useEffect(() => { load(); }, [load, parentKey]);
+  // ตัวเลขบนแท็บ — คำนวณจากผลที่โหลด + ฟังการติ๊กในลิ้นชัก (event PHOTO_SHOTS_CHANGED ส่ง state ล่าสุดมาด้วย)
+  const [live, setLive] = useState<Record<string, ShotStateMap>>({});
+  useEffect(() => { setLive({}); }, [taskId]);
+  useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<{ taskId?: string; parentId?: string; state?: ShotStateMap }>).detail; if (d?.taskId === taskId && d.parentId && d.state) setLive((m) => ({ ...m, [d.parentId!]: d.state! })); };
+    window.addEventListener(PHOTO_SHOTS_CHANGED, on);
+    return () => window.removeEventListener(PHOTO_SHOTS_CHANGED, on);
+  }, [taskId]);
+  const summaryRef = useRef(onSummary); summaryRef.current = onSummary;
+  useEffect(() => {
+    if (!parents) return;
+    let done = 0, total = 0;
+    for (const p of parents) { if (!p.shots.length) continue; const s = shotSummary(p.shots, p.id, live[p.id] ?? p.state); done += s.done; total += s.total; }
+    summaryRef.current?.(parents.some((p) => p.shots.length) ? { done, total } : null);
+  }, [parents, live]);
   if (err) return <p className="text-[11px] text-slate-400">{t("โหลดเช็กลิสต์รูปถ่ายไม่สำเร็จ — เปิดงานใหม่", "Couldn't load the photo checklist — reopen")} <button type="button" onClick={load} className="text-violet-600 underline">{t("ลองใหม่", "Retry")}</button></p>;
   if (!parents) return <div className="h-5 w-48 rounded bg-slate-100 animate-pulse" />;
   if (!parents.length) return null;
@@ -72,8 +88,9 @@ function ParentShots({ taskId, parent, multi }: { taskId: string; parent: ShotPa
       const r = await apiFetch(`/api/creative-tasks/${taskId}/photo-shots`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_id: parent.id, shot_id: shot.id, actor: user?.name, ...patch }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Save failed"));
+      const next: ShotStateMap = { ...state, [k]: j.state as ShotState };
       setState((s) => ({ ...s, [k]: j.state as ShotState }));
-      window.dispatchEvent(new CustomEvent(PHOTO_SHOTS_CHANGED, { detail: { taskId } }));
+      window.dispatchEvent(new CustomEvent(PHOTO_SHOTS_CHANGED, { detail: { taskId, parentId: parent.id, state: next } }));
       return true;
     } catch (e) {
       setState((s) => { const n = { ...s }; if (prev) n[k] = prev; else delete n[k]; return n; });
@@ -102,10 +119,7 @@ function ParentShots({ taskId, parent, multi }: { taskId: string; parent: ShotPa
       <div className="flex items-center gap-2 px-3 pt-2.5 text-xs">
         <Icon value="i:camera" className="text-slate-500" />
         <span className="font-medium text-slate-700 truncate">{t("รูปที่ต้องถ่าย", "Shots to take")} · {parent.code}{parent.category_name ? <span className="font-normal text-slate-400"> ({parent.category_name})</span> : null}</span>
-        <span className={`ml-auto shrink-0 ${sum.requiredDone < sum.required ? "text-slate-600" : "text-emerald-600"} font-medium`}>
-          {sum.required ? t(`บังคับ ${sum.requiredDone}/${sum.required}`, `Required ${sum.requiredDone}/${sum.required}`) : null}
-          <span className="font-normal text-slate-400"> · {t(`ทั้งหมด ${sum.done}/${sum.total}`, `All ${sum.done}/${sum.total}`)}</span>
-        </span>
+        <span className={`ml-auto shrink-0 font-medium ${sum.done < sum.total ? "text-slate-600" : "text-emerald-600"}`}>{t(`ถ่ายแล้ว ${sum.done}/${sum.total}`, `Done ${sum.done}/${sum.total}`)}</span>
       </div>
       <div className="mx-3 mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
       <div className="mt-1 divide-y divide-slate-100">
@@ -134,7 +148,6 @@ function ParentShots({ taskId, parent, multi }: { taskId: string; parent: ShotPa
                   <div className={`truncate text-sm ${done ? "text-slate-400 line-through" : "text-slate-800"}`}>{s.label}{imgs.length > 1 ? <span className="ml-1 text-[10px] text-slate-400 no-underline">+{imgs.length - 1}</span> : null}</div>
                   {s.hint && <div className="truncate text-[11px] text-slate-400">{s.hint}</div>}
                 </div>
-                {s.required && <span className="shrink-0 rounded bg-red-50 px-1.5 py-0.5 text-[10px] text-red-600">{t("บังคับ", "Required")}</span>}
                 <Icon value={isOpen ? "i:chevron-up" : "i:chevron-down"} className="shrink-0 text-slate-300" />
               </div>
               {isOpen && (

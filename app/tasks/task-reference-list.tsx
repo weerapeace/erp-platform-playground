@@ -8,7 +8,7 @@
  *  • ติ๊ก/ยกเลิก มีปุ่มย้อนกลับในแจ้งผล · เก็บที่ตัวคลิปบนกระดาน (API /api/creative-tasks/[id]/references · ลงประวัติ)
  * ของกลาง: VideoSegmentPlayer · ImageLightbox · BottomSheet · state-views · toast · lib/task-references
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -44,7 +44,9 @@ export function TaskReferenceList({ taskId, onCount }: { taskId: string; onCount
   const [link, setLink] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const apply = useCallback((d: RefData) => { setData((cur) => ({ ...d, can_edit: d.can_edit ?? cur?.can_edit })); onCount?.(d.done, d.total); }, [onCount]);
+  // onCount เก็บใน ref — ผู้เรียกส่งฟังก์ชันใหม่ทุกครั้งที่ render ถ้าผูกกับ deps จะโหลดซ้ำไม่หยุด
+  const onCountRef = useRef(onCount); onCountRef.current = onCount;
+  const apply = useCallback((d: RefData) => { setData((cur) => ({ ...d, can_edit: d.can_edit ?? cur?.can_edit })); onCountRef.current?.(d.done, d.total); }, []);
   const load = useCallback(() => {
     setErr(null);
     apiFetch(`/api/creative-tasks/${taskId}/references`).then((r) => r.json())

@@ -47,20 +47,13 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   const [parents, setParents] = useState<ReadinessParent[] | null>(null);
   const [rules, setRules] = useState<ReadinessRules | null>(null);
   const [err, setErr] = useState(false);
-  const [shotsTick, setShotsTick] = useState(0);
 
   useEffect(() => { let live = true; loadReadinessRules().then((r) => { if (live) setRules(r); }); return () => { live = false; }; }, []);
   useEffect(() => {
     let live = true; setErr(false);
     getTaskQuickCheck(taskId).then((ps) => { if (live) setParents(ps as ReadinessParent[]); }).catch(() => { if (live) { setErr(true); setParents([]); } });
     return () => { live = false; };
-  }, [taskId, parentKey, shotsTick]);
-  // ติ๊ก/แนบรูปในเช็กลิสต์รูปถ่าย (task-photo-shots) → โหลดใหม่ ข้อ "ถ่ายรูปครบ" อัปเดตทันที
-  useEffect(() => {
-    const on = (e: Event) => { if ((e as CustomEvent<{ taskId?: string }>).detail?.taskId === taskId) setShotsTick((n) => n + 1); };
-    window.addEventListener("task-photo-shots-changed", on);
-    return () => window.removeEventListener("task-photo-shots-changed", on);
-  }, [taskId]);
+  }, [taskId, parentKey]);
 
   const listed = useMemo(() => {
     if (!status.listed || !status.total) return status.list.length === 0 ? {} : null;

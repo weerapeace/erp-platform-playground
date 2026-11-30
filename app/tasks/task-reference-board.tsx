@@ -39,6 +39,35 @@ export const taskReferenceUrl = (taskId: string) => `/tasks/reference/${encodeUR
 export const TASK_BRIEF_ENTITY = "creative_task_brief";
 export const taskBriefUrl = (taskId: string) => `${taskReferenceUrl(taskId)}?board=brief`;
 
+/** ตัวเลขของกระดานบรีฟ (ไว้โชว์บนแท็บในลิ้นชักงาน · ไม่ต้องกางกระดาน): ของบนกระดานกี่ชิ้น · Reference ดูแล้ว/ทั้งหมด
+ *  null = ยังโหลดไม่เสร็จ/โหลดไม่ได้ · seeds = รูปบรีฟเดิมที่จะเติมขึ้นกระดานใหม่ตอนเปิดครั้งแรก */
+export function useTaskBriefCounts(taskId: string, seeds = 0) {
+  const [v, setV] = useState<{ items: number; refs: { done: number; total: number } } | null>(null);
+  useEffect(() => {
+    let live = true; setV(null);
+    apiFetch(`/api/canvas-sketch?entity_type=${TASK_BRIEF_ENTITY}&entity_id=${encodeURIComponent(taskId)}`)
+      .then((r) => r.json()).then((j) => {
+        if (!live) return;
+        const els = ((j?.data?.scene?.elements ?? []) as { isDeleted?: boolean }[]).filter((e) => !e.isDeleted).length;
+        const r = taskReferences(j?.data?.scene ?? null);
+        setV({ items: els || (!j?.data ? seeds : 0), refs: { done: r.done, total: r.total } });
+      }).catch(() => { /* ไม่มีตัวเลขก็ไม่เป็นไร */ });
+    return () => { live = false; };
+  }, [taskId, seeds]);
+  return [v, setV] as const;
+}
+
+/** เนื้อหากระดานบรีฟแบบไม่มีหัว (แท็บในลิ้นชักงานคุมเอง · เจ้าของสั่ง 2026-11-30 รวมเป็นแท็บเดียวกับรายละเอียดงาน)
+ *  view "board" = ตัวกระดาน · "refs" = รายการ Reference (ว่าง = ขึ้นว่ายังไม่มี) */
+export function TaskBriefPane({ taskId, view, brandId = null, taskTitle, seedImageUrls = [], height = "50vh", onRefCount }: {
+  taskId: string; view: "board" | "refs"; brandId?: string | null; taskTitle?: string; seedImageUrls?: string[]; height?: string;
+  onRefCount?: (done: number, total: number) => void;
+}) {
+  return view === "refs"
+    ? <TaskReferenceList taskId={taskId} onCount={onRefCount} />
+    : <TaskBriefCanvas taskId={taskId} brandId={brandId} taskTitle={taskTitle} height={height} seedImageUrls={seedImageUrls} />;
+}
+
 export function TaskBriefBoard({ taskId, brandId = null, taskTitle, seedImageUrls = [], height = "50vh", showOpenFull = true, foldable = true }: {
   taskId: string;
   /** แบรนด์ของงาน — คอนเทนต์ที่สร้างจากกระดานใช้แบรนด์นี้ */

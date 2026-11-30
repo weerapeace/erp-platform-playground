@@ -120,7 +120,7 @@ export function PhotoShotSettings() {
     <div className="space-y-4">
       <div>
         <h3 className="text-sm font-semibold text-slate-800">{t("เช็กลิสต์รูปถ่าย", "Photo shot checklist")}</h3>
-        <p className="text-xs text-slate-500">{t("ตั้งช็อตที่ต้องถ่ายต่อ \"หมวดกลางสำหรับลงขาย\" · งานที่ผูก Parent SKU จะขึ้นเช็กลิสต์ตามหมวดของ Parent ให้เอง · ช็อตบังคับนับเข้า \"ความพร้อมสินค้า\"", "Set the shots to take per central listing category · tasks linked to a Parent SKU show the checklist for its category · required shots count toward product readiness")}</p>
+        <p className="text-xs text-slate-500">{t("ตั้งช็อตที่ต้องถ่ายต่อ \"หมวดกลางสำหรับลงขาย\" · งานที่ผูก Parent SKU จะขึ้นเช็กลิสต์ตามหมวดของ Parent ให้เอง (แท็บ \"รูปที่ต้องถ่าย\" ในลิ้นชักงาน)", "Set the shots to take per central listing category · tasks linked to a Parent SKU show the checklist for its category (the \"Shots to take\" tab in the task drawer)")}</p>
       </div>
 
       <div className="grid gap-3 md:grid-cols-[220px_minmax(0,1fr)]">
@@ -161,7 +161,7 @@ export function PhotoShotSettings() {
             </div>
 
             {!shots.length ? (
-              <EmptyState title={t("หมวดนี้ยังไม่ตั้งเช็กลิสต์", "No checklist for this category yet")} hint={t("กด \"เพิ่มช็อต\" หรือคัดลอกจากหมวดอื่น · ยังไม่ตั้ง = งานของหมวดนี้ไม่ขึ้นเช็กลิสต์ และไม่นับข้อถ่ายรูปครบ", "Add a shot or copy from another category · until set, tasks in this category show no checklist")} />
+              <EmptyState title={t("หมวดนี้ยังไม่ตั้งเช็กลิสต์", "No checklist for this category yet")} hint={t("กด \"เพิ่มช็อต\" หรือคัดลอกจากหมวดอื่น · ยังไม่ตั้ง = งานของหมวดนี้ไม่ขึ้นเช็กลิสต์","Add a shot or copy from another category · until set, tasks in this category show no checklist")} />
             ) : (
               <div className="divide-y divide-slate-100">
                 {shots.map((s, i) => (
@@ -177,9 +177,6 @@ export function PhotoShotSettings() {
                         <div className="truncate text-sm text-slate-800">{s.label}</div>
                         {s.hint && <div className="truncate text-[11px] text-slate-400">{s.hint}</div>}
                       </button>
-                      <button type="button" disabled={saving} onClick={() => patchShot(s.id, { required: !s.required })}
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${s.required ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-500"}`}
-                        title={t("กดสลับ บังคับ / ไม่บังคับ", "Toggle required")}>{s.required ? t("บังคับ", "Required") : t("ไม่บังคับ", "Optional")}</button>
                       <button type="button" onClick={() => setEditId(editId === s.id ? null : s.id)} className="shrink-0 p-1 text-slate-400 hover:text-violet-600" aria-label={t("แก้", "Edit")}><Icon value="i:edit" /></button>
                       <button type="button" disabled={saving} onClick={() => delShot(s)} className="shrink-0 p-1 text-slate-400 hover:text-red-600" aria-label={t("ลบ", "Delete")}><Icon value="i:trash" /></button>
                     </div>

@@ -5,7 +5,7 @@
  *   → { data: { parents: [{ id, code, name, cover, category_id, category_name, shots: ShotDef[], state: ShotStateMap }] } }
  * PATCH /api/creative-tasks/[id]/photo-shots  body { parent_id, shot_id, done?, image_keys?, actor? }
  *   ติ๊ก/เอาติ๊กออก + แนบ/ลบรูปของช็อต → เก็บที่เช็กลิสต์กลาง erp_record_tasks (module creative_task_shots · issue_key shot:<parent>:<shot>)
- *   ลงประวัติ (changes: auditDiff) · คำนวณความพร้อมของงานใหม่ให้แถบบนการ์ดทันที
+ *   ลงประวัติ (changes: auditDiff) · ไม่นับเข้าความพร้อมสินค้า (เจ้าของสั่ง 2026-11-30)
  * สิทธิ์: ดู = tasks.view · แก้ = tasks.edit
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -16,7 +16,6 @@ import { auditDiff, writeAudit } from "@/lib/audit";
 import { orderTaskParentIds } from "@/lib/task-images";
 import { shotIssueKey, shotsFor, SHOT_MODULE_KEY } from "@/lib/photo-shots";
 import { loadShotLists, loadShotRows, shotStateFromRows } from "@/lib/photo-shots-server";
-import { computeTaskReadiness, saveTaskReadiness } from "@/lib/task-readiness-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -115,12 +114,6 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     action: "update", entityType: "creative_task", entityId: id, actorId: user?.id ?? null, actorName: actor,
     metadata: { what: "photo_shot", parent_id: parentId, parent_code: (par as { code?: string } | null)?.code ?? null, shot: shot.label, changes },
   });
-
-  // ความพร้อมของงาน (ข้อถ่ายรูปครบ) → อัปเดตแถบบนการ์ดทันที · พลาดไม่เป็นไร ลิ้นชักคำนวณซ้ำตอนเปิด
-  try {
-    const { data: t } = await admin.from("erp_creative_tasks").select("task_type").eq("id", id).maybeSingle();
-    await saveTaskReadiness(admin, id, await computeTaskReadiness(admin, { id, task_type: (t as { task_type: string | null } | null)?.task_type ?? null }));
-  } catch { /* ignore */ }
 
   return NextResponse.json({ ok: true, state: { done, image_keys: imageKeys, by: done ? actor : null, at: done ? now : null } });
 }

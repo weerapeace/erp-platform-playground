@@ -44,7 +44,9 @@ import { TaskPlatformListing, usePlatformListedStatus } from "./task-platform-li
 import { TaskReadinessBar } from "./task-readiness-bar";
 import { TaskPhotoShots } from "./task-photo-shots";
 
-import { TaskBriefBoard } from "./task-reference-board";
+import { TaskBriefPane, taskBriefUrl, useTaskBriefCounts } from "./task-reference-board";
+import { useUserPref } from "@/lib/use-user-pref";
+import Link from "next/link";
 import { copyText } from "@/components/copy-button";
 import { Popover } from "@/components/popover";
 import { sanitizeRichHtml } from "@/lib/sanitize-html";
@@ -145,6 +147,8 @@ function MultiAssigneeField({ list, canEdit, onSave }: { list: SubtaskAssignee[]
 }
 
 const NO_PARENTS: { id: string; code: string | null; name?: string | null }[] = [];
+const DESC_TABS = ["text", "board", "shots", "notes", "refs"] as const;
+type DescTab = (typeof DESC_TABS)[number];
 
 export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose, onChanged, onMove, onDelete, pushToast }: {
   taskId: string; brands?: BrandOption[]; campaigns?: Campaign[];
@@ -180,7 +184,11 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
   const [openParentId, setOpenParentId] = useState<string | null>(null); // เปิด drawer Parent SKU
   const [imagesOpen, setImagesOpen] = useState(false); // ป๊อปดูรูปอย่างเดียว (แบ่งกลุ่ม Parent/SKU/Description/คอนเทนต์)
   const [quickOpen, setQuickOpen] = useState(false);   // แผงตรวจสินค้าเร็ว (ดูอย่างเดียว + อนุมัติ/ตีกลับ)
-  const [descTab, setDescTab] = useState<"text" | "notes">("text"); // กล่องรายละเอียด: แท็บ ข้อความ / โน้ตอ้างอิง
+  // แท็บเนื้องาน: รายละเอียดงาน · กระดานบรีฟ · รูปที่ต้องถ่าย · โน้ตอ้างอิง · Reference (เจ้าของสั่ง 2026-11-30 รวมเป็นแถวเดียว · จำแท็บล่าสุดต่อคน)
+  const [descTabRaw, setDescTab] = useUserPref<DescTab>("task_drawer_tab", "text", (r) => (typeof r === "string" && (DESC_TABS as readonly string[]).includes(r) ? r as DescTab : null));
+  const [shotSum, setShotSum] = useState<{ done: number; total: number } | null>(null);
+  const [briefCounts, setBriefCounts] = useTaskBriefCounts(taskId, detail?.reference_images?.length ?? 0);
+  const onRefCount = useCallback((done: number, total: number) => setBriefCounts((v) => ({ items: v?.items ?? 0, refs: { done, total } })), [setBriefCounts]);
   const [filesOpen, setFilesOpen] = useState<boolean | null>(null);
   const pfStatus = usePlatformListedStatus(detail?.parent_skus ?? NO_PARENTS); // สถานะลงร้าน — ใช้ร่วมแถบ Platform + ความพร้อม // กล่องไฟล์/Drive (null = ตามว่ามีไฟล์ไหม)
   const productModeCfg = useProductModeCfg();   // โหมดแก้ที่สินค้า (กล่อง "สินค้า" ไม่ซ้ำปุ่มดูรูป)
@@ -294,6 +302,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
     finally { setBusy(false); }
   };
   const parentList = d.parent_skus ?? [];
+  // แท็บที่จำไว้แต่งานนี้ไม่มี (ไม่ผูก Parent / ซ่อนกระดาน) → กลับไปรายละเอียดงาน
+  const descTab: DescTab = (descTabRaw === "shots" && !parentList.length) || ((descTabRaw === "board" || descTabRaw === "refs") && isHidden(dth, "board")) ? "text" : descTabRaw;
   // รูปปก: Parent SKU มาก่อน (ถ้ามีรูป ใช้ทับรูปที่อัปเอง) · ไม่มีค่อยใช้รูปที่อัปเอง
   const parentImg = parentList.find((p) => p.image_key)?.image_key ?? null;
   const coverKey = parentImg || d.cover_image_r2_key;
@@ -368,8 +378,6 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
               </>)}
               {d.blocker_status === "blocked" && d.blocker_reason && <p className="text-xs text-red-600 mt-1">⚠ {t("ติดปัญหา", "Blocked")}: {d.blocker_reason}</p>}
             </div>
-            {/* เช็กลิสต์รูปถ่ายตามหมวดกลางของ Parent (เจ้าของเลือก 2026-11-30) */}
-            {parentList.length > 0 && <TaskPhotoShots taskId={d.id} parentKey={parentList.map((x) => x.id).join(",")} />}
           </div>
 
           {/* แท็บ งาน/คอนเทนต์ เลิกใช้ 2026-11-22 (เจ้าของเลือก) — รายการคอนเทนต์อยู่ในกล่องบนแล้ว (เพิ่ม/จากบรีฟ/แนบที่มี/เปลี่ยนสถานะ/เปิดดู) */}
@@ -408,17 +416,45 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
           <div className={`flex ${twoCol ? (dth.swap ? "flex-row-reverse" : "flex-row") : "flex-col"} items-stretch`}>
             {/* ===== ซ้าย: รายละเอียดงาน + งานย่อย + ไฟล์ ===== */}
             <div className={`flex-1 min-w-0 w-full flex flex-col ${densityPad(dth.density)} ${densityGap(dth.density)}`}>
-              {/* รายละเอียดงาน + โน้ตอ้างอิง = กล่องเดียว สลับด้วยแท็บเล็ก (เจ้าของเลือก 2026-11-21) */}
+              {/* แท็บเนื้องานแถวเดียว (เจ้าของสั่ง 2026-11-30): รายละเอียดงาน · กระดานบรีฟ · รูปที่ต้องถ่าย · โน้ตอ้างอิง · Reference
+                  ตัวเลขบนแท็บ · ไม่ผูก Parent = ไม่มีแท็บรูปที่ต้องถ่าย · มือถือเลื่อนแนวนอน · เปิดเต็มจอขวาสุด (กระดาน/Reference) · จำแท็บล่าสุดต่อคน */}
+              {(() => {
+                const boardOn = !isHidden(dth, "board");
+                const tabs: { k: DescTab; label: string; badge?: ReactNode }[] = [
+                  { k: "text", label: t("รายละเอียดงาน", "Details") },
+                  ...(boardOn ? [{ k: "board" as const, label: t("กระดานบรีฟ", "Brief board"), badge: briefCounts && briefCounts.items === 0 ? t("ว่าง", "empty") : null }] : []),
+                  ...(parentList.length > 0 ? [{ k: "shots" as const, label: t("รูปที่ต้องถ่าย", "Shots to take"), badge: shotSum ? `${shotSum.done}/${shotSum.total}` : null }] : []),
+                  { k: "notes", label: t("โน้ตอ้างอิง", "Reference notes"), badge: (d.reference_html ?? "").trim() ? <span className="inline-block h-1.5 w-1.5 rounded-full bg-violet-500 align-middle" /> : null },
+                  ...(boardOn ? [{ k: "refs" as const, label: "Reference", badge: briefCounts ? (briefCounts.refs.total ? `${briefCounts.refs.done}/${briefCounts.refs.total}` : t("ไม่มี", "none")) : null }] : []),
+                ];
+                return (
+                  <div style={{ order: tOrderOf("desc") }} className="flex items-end gap-0.5 border-b border-slate-200 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {tabs.map(({ k, label, badge }) => (
+                      <button key={k} type="button" onClick={() => setDescTab(k)}
+                        className={`shrink-0 whitespace-nowrap -mb-px border-b-2 px-3 py-1.5 text-xs ${descTab === k ? "border-violet-600 font-semibold text-violet-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+                        {label}
+                        {badge != null && badge !== "" && (typeof badge === "string"
+                          ? <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] ${k === "shots" && shotSum && shotSum.total > 0 && shotSum.done >= shotSum.total ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{badge}</span>
+                          : <span className="ml-1">{badge}</span>)}
+                      </button>
+                    ))}
+                    {(descTab === "board" || descTab === "refs") && (
+                      <Link href={taskBriefUrl(d.id)} target="_blank" className="ml-auto mb-1 shrink-0 inline-flex items-center h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50">
+                        ⛶ {t("เปิดเต็มจอ", "Open full screen")}
+                      </Link>
+                    )}
+                  </div>
+                );
+              })()}
               <div style={{ order: tOrderOf("desc") }} className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  {(["text", "notes"] as const).map((k) => (
-                    <button key={k} type="button" onClick={() => setDescTab(k)} className={`h-6 px-2 rounded-md text-[11px] font-medium ${descTab === k ? "bg-violet-100 text-violet-700" : "text-slate-500 hover:bg-slate-100"}`}>
-                      {k === "text" ? t("รายละเอียดงาน", "Details") : t("โน้ตอ้างอิง", "Reference notes")}
-                      {k === "notes" && !!(d.reference_html ?? "").trim() && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-violet-500 align-middle" />}
-                    </button>
-                  ))}
-                </div>
-              {descTab === "text" ? (<>
+              {/* รูปที่ต้องถ่าย — อยู่ในหน้าเสมอ (ซ่อนเมื่อไม่ได้เปิดแท็บ) เพื่อให้ตัวเลขบนแท็บขึ้นทันที */}
+              {parentList.length > 0 && <div className={descTab === "shots" ? "" : "hidden"}><TaskPhotoShots taskId={d.id} parentKey={parentList.map((x) => x.id).join(",")} onSummary={setShotSum} /></div>}
+              {(descTab === "board" || descTab === "refs") && (
+                /* กระดานบรีฟ — แทนช่องแนบรูปบรีฟเดิม (2026-11-21) · รูปบรีฟเดิม (reference_images) ย้ายขึ้นกระดานเองตอนเปิดครั้งแรก ไม่ลบของเดิม */
+                <TaskBriefPane key={`${d.id}:${descTab}`} taskId={d.id} view={descTab} brandId={d.brand_id} taskTitle={d.title} onRefCount={onRefCount}
+                  seedImageUrls={(d.reference_images ?? []).map((k) => r2ImageUrl(k)).filter((u): u is string => !!u)} />
+              )}
+              {descTab === "text" && (<>
               {/* รายละเอียดงาน — คลิกเพื่อแก้ได้ (เซฟทันที) */}
               {descEdit === null ? (
                 <button type="button" onClick={() => setDescEdit(d.description ?? "")}
@@ -440,7 +476,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                   </div>
                 </div>
               )}
-              </>) : (<>
+              </>)}
+              {descTab === "notes" && (<>
               {/* โน้ตอ้างอิง (reference_html) — ย้ายมาจากแท็บอ้างอิงที่เลิกใช้ (เจ้าของเลือก 2026-11-21) · มีโน้ต = โชว์ (คลิกแก้) · ไม่มี = ปุ่มเพิ่มเล็ก ๆ */}
               {refEdit ? (
                 <div className="bg-white rounded-lg p-3 border border-violet-200 space-y-2">
@@ -465,11 +502,6 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
               </>)}
               </div>
 
-              {!isHidden(dth, "board") && (<div style={{ order: tOrderOf("board") }}>
-              {/* กระดานบรีฟ — แทนช่องแนบรูปบรีฟเดิม (เจ้าของเลือก 2026-11-21) · รูปบรีฟเดิม (reference_images) ย้ายขึ้นกระดานเองตอนเปิดครั้งแรก ไม่ลบของเดิม */}
-              <TaskBriefBoard key={d.id} taskId={d.id} brandId={d.brand_id} taskTitle={d.title}
-                seedImageUrls={(d.reference_images ?? []).map((k) => r2ImageUrl(k)).filter((u): u is string => !!u)} />
-              </div>)}
 
               {/* งานย่อย + สินค้าที่ผูก (จัดลำดับเป็นชุดเดียว) */}
               <div style={{ order: tOrderOf("subtasks") }} className={`flex flex-col ${densityGap(dth.density)}`}>
