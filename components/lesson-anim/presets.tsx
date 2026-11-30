@@ -10,7 +10,12 @@ import { useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { StudioSim, type StudioChip, type StudioConfig } from "./studio";
-import { StudioLab } from "./studio-lab";
+import dynamic from "next/dynamic";
+// สตูดิโอตัวเต็มหนัก (ตัวคำนวณ + 3D + พิมพ์) — โหลดเมื่อบทเรียนเปิดภาพสอนนี้จริงเท่านั้น ไม่ให้หน้าศูนย์เรียนรู้หนักตาม
+const StudioLab = dynamic(() => import("./studio-lab").then((m) => m.StudioLab), {
+  ssr: false,
+  loading: () => <div className="h-[420px] animate-pulse rounded-xl bg-slate-100" />,
+});
 
 type Ctl =
   | { kind: "range"; label: string; min: number; max: number; step: number; init: number; fmt?: (v: number) => string }
