@@ -178,7 +178,7 @@ export function ReportEditor({ open, editing, channels = null, onClose, onSaved 
   const src = sourceDef(form.source_key);
   const isTable = src.layout === "table";
   // รายงาน "เดือนที่แล้ว" ส่งวันที่ 1 ของเดือน (ไม่ใช้วันในสัปดาห์ — lib/email-report/send isDue)
-  const monthly = src.filterUi.includes("day") && form.filters.day === "last_month";
+  const monthly = !!src.monthly || (src.filterUi.includes("day") && form.filters.day === "last_month");
   // ลากเรียง/เปลี่ยนชื่อคอลัมน์ (ของกลาง components/sortable-list)
   const colDrag = useDragReorder((from, to) => setOptions({ row_fields: moveItem(form.options.row_fields ?? [], from, to) }));
   const lineOn = form.line.enabled;

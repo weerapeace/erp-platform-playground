@@ -16,7 +16,7 @@ import { sendReportToDiscord, type DiscordResult } from "@/lib/email-report/disc
 import { sendReportToLine, type LineResult } from "@/lib/email-report/line";
 import { loadReportChannels } from "@/lib/email-report/channels";
 import { reportExcel, XLSX_TYPE } from "@/lib/email-report/excel";
-import { normalizeReportDiscord, normalizeReportLine, normalizeReportOptions, type EmailReport, type EmailReportRun } from "@/lib/email-report/shared";
+import { EMAIL_REPORT_SOURCES, normalizeReportDiscord, normalizeReportLine, normalizeReportOptions, type EmailReport, type EmailReportRun } from "@/lib/email-report/shared";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Actor = { id: string | null; name: string | null };
@@ -30,10 +30,10 @@ export function nowTH(d = new Date()) {
 
 const toMin = (hm: string) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };
 /** ถึงเวลาส่งไหม: วันตรง · ตั้งแต่เวลาที่ตั้ง ถึง +2 ชม. (cron พลาดรอบยังตามส่งได้ แต่ไม่ส่งเย็นถ้าตั้งไว้เช้า) · วันนี้ยังไม่ส่ง
- *  รายงาน "เดือนที่แล้ว" (filters.day = last_month) = ส่งวันที่ 1 ของเดือนเท่านั้น (ไม่ดูวันในสัปดาห์) */
-export function isDue(r: Pick<EmailReport, "is_enabled" | "days" | "send_time" | "last_sent_on"> & { filters?: { day?: string } | null }, d = new Date()): boolean {
+ *  รายงาน "เดือนที่แล้ว" (filters.day = last_month) หรือแหล่งรายเดือน (monthly ใน EMAIL_REPORT_SOURCES) = ส่งวันที่ 1 ของเดือนเท่านั้น (ไม่ดูวันในสัปดาห์) */
+export function isDue(r: Pick<EmailReport, "is_enabled" | "days" | "send_time" | "last_sent_on"> & { filters?: { day?: string } | null; source_key?: string | null }, d = new Date()): boolean {
   const n = nowTH(d);
-  const monthly = r.filters?.day === "last_month";
+  const monthly = r.filters?.day === "last_month" || (!!r.source_key && EMAIL_REPORT_SOURCES.some((s) => s.key === r.source_key && s.monthly));
   if (!r.is_enabled || r.last_sent_on === n.date) return false;
   if (monthly ? n.date.slice(8) !== "01" : !r.days.includes(n.dow)) return false;
   const diff = toMin(n.hm) - toMin(r.send_time);

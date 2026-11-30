@@ -294,6 +294,8 @@ export type EmailReportSourceDef = {
   /** รายงานใหม่ที่เลือกแหล่งนี้ → ตั้งวัน/เวลาส่งให้ก่อน (แก้ได้) */
   defaultDays?: number[];
   defaultTime?: string;
+  /** รายงานรายเดือน: ส่งวันที่ 1 ของทุกเดือนเสมอ (ไม่ดูวันในสัปดาห์ — lib/email-report/send isDue) */
+  monthly?: boolean;
 };
 
 export const EMAIL_REPORT_SOURCES: EmailReportSourceDef[] = [
@@ -377,6 +379,32 @@ export const EMAIL_REPORT_SOURCES: EmailReportSourceDef[] = [
     layout: "table",
     channels: ["email", "line", "discord"],
     defaultDays: [1, 2, 3, 4, 5, 6, 7], defaultTime: "09:00",
+  },
+  {
+    key: "dead_stock_monthly", label: "สินค้าจมทุน + ขายดีประจำเดือน (ส่งวันที่ 1)",
+    description: "ขายดี 10 อันดับของเดือนที่แล้ว + สินค้าที่มีของบนร้านแต่ไม่ขายเลย 1 เดือน (เรียงมูลค่าตามราคากลาง) · ไม่มีต้นทุนในรายงาน · ตัวนับเดียวกับหน้า /master/dead-stock · docs/dead-stock.md",
+    rowFields: [
+      { key: "img", label: "รูป" }, { key: "code", label: "รหัส" }, { key: "name", label: "สินค้า" },
+      { key: "qty", label: "ชิ้น (ขายได้ / คงเหลือ)" }, { key: "note", label: "หมายเหตุ (เทียบเดือนก่อน / ขายล่าสุด)" }, { key: "amt", label: "บาท (ยอดขาย / มูลค่าที่จม)" },
+    ],
+    defaultRowFields: ["img", "code", "name", "qty", "note", "amt"],
+    stats: [
+      { key: "dead_skus", label: "ไม่ขาย 1 เดือน (SKU)" }, { key: "dead_qty", label: "ชิ้นที่จม" }, { key: "dead_value", label: "มูลค่าที่จม (ราคากลาง)" },
+      { key: "best_sales", label: "ยอดขายเดือนที่แล้ว" }, { key: "best_qty", label: "ชิ้นที่ขายได้เดือนที่แล้ว" },
+    ],
+    defaultStats: ["dead_skus", "dead_value", "best_sales"],
+    groupBy: [{ key: "none", label: "แยก ขายดี / จมทุน" }],
+    sortBy: [{ key: "value", label: "มูลค่าที่จมมากสุดก่อน" }, { key: "qty", label: "ชิ้นที่จมมากสุดก่อน" }],
+    subjectTokens: [
+      { key: "จำนวน", label: "SKU ที่จม" }, { key: "มูลค่า", label: "มูลค่าที่จม (บาท)" },
+      { key: "เดือน", label: "เดือนของยอดขาย" }, { key: "ยอดขาย", label: "ยอดขายเดือนนั้น (บาท)" },
+    ],
+    defaultSubject: "สินค้าจมทุน {จำนวน} SKU · ฿{มูลค่า} · ขายดี {เดือน}",
+    filterUi: [],
+    layout: "table",
+    channels: ["email", "line", "discord"],
+    defaultDays: [1, 2, 3, 4, 5, 6, 7], defaultTime: "09:00",
+    monthly: true,
   },
 ];
 /** ช่องทางที่แหล่งข้อมูลนี้รองรับ (เรียงตาม REPORT_CHANNELS) */

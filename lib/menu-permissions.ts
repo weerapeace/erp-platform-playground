@@ -61,6 +61,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/channel-portal", keys: ["products.platforms.view", "platform_orders.view", "platform_orders.manage", "packing.pack"] },
   { href: "/master/promo-covers", keys: ["products.platforms.view", "products.platforms.publish"] },   // เปลี่ยนปกโปรทุกร้าน — ดู / ตั้งชุดโปร+ส่งขึ้นร้าน
   { href: "/master/online-stock", keys: ["products.platforms.view", "products.platforms.edit", "pr.create"] },   // สต็อกขายออนไลน์ — ดู / ตั้งจุดเตือน+ดึงยอดจากร้าน / เปิดใบขอซื้อ
+  { href: "/master/dead-stock", keys: ["products.platforms.view", "products.cost.view", "products.edit"] },   // สินค้าจมทุน + ขายดี — ดู / เห็นต้นทุน / กรอกต้นทุนเร็ว
   // สตูดิโอแพทเทิร์น (แอปหลัก) — ดู / สร้าง-แก้ / ลบแพทเทิร์น
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },
   // 📦 แพ็คสินค้า — แพ็ค / ดูคลิป / แดชบอร์ดคนแพ็ค / ตั้งค่า (docs/packing-station.md · 2026-11-17)
