@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AI_TEXT_KEYS, DEFAULT_ROLE_MODES, aiFieldLabel, readsThai, uiLang, cleanMeanings, cleanTextPatch, effectiveMode, isTokenShape, normalizeSettings,
+  AI_TEXT_KEYS, DEFAULT_ROLE_MODES, aiFieldLabel, readsThai, uiLang, cleanFieldsPatch, cleanDraftValues, parseSkuKey, skuKey, isParentKey, cleanMeanings, cleanTextPatch, effectiveMode, isTokenShape, normalizeSettings,
   serverInstructions, staleFields, tokenHint, userLang,
 } from "@/lib/ai-connect";
 
@@ -100,5 +100,38 @@ describe("ai-connect · ภาษาพม่า (พนักงานพม่
     expect(s).toContain("Burmese");
     expect(s).toContain("reply in the language the user writes in");
     expect(s).toContain("my");
+  });
+});
+
+describe("ai-connect · รอบ 3 ช่องเพิ่ม (หมวด/รับประกัน/ขนาด/น้ำหนัก/สี SKU)", () => {
+  const SKU = "11111111-2222-3333-4444-555555555555";
+  it("คีย์สี SKU เข้า-ออกได้ · ปฏิเสธคอลัมน์อื่น", () => {
+    expect(parseSkuKey(skuKey(SKU, "color"))).toEqual({ skuId: SKU, col: "color" });
+    expect(parseSkuKey(`sku:${SKU}:color_platform_en`)).toBeNull();
+    expect(isParentKey("category_id")).toBe(true);
+    expect(isParentKey("platform_description")).toBe(false);
+  });
+  it("ตัวเลขต้อง > 0 และไม่เกินเพดาน · ห้ามช่องคำนวณ", () => {
+    const { patch, rejected } = cleanFieldsPatch({ weight_g: "120", size_length_cm: -3, size_height_cm: 9999, warranty: " 1 ปี ", size_summary: "x" }, [{ sku_id: SKU, color: "Brown", color_th: "" }]);
+    expect(patch).toEqual({ weight_g: "120", warranty: "1 ปี", [skuKey(SKU, "color")]: "Brown" });
+    expect(rejected.join(" ")).toContain("size_length_cm");
+    expect(rejected.join(" ")).toContain("size_height_cm");
+    expect(rejected).toContain("size_summary");
+  });
+  it("SKU ต้องมี id จริง", () => {
+    expect(cleanFieldsPatch({}, [{ sku_id: "MGN407-08", color: "Brown" }]).rejected[0]).toContain("sku");
+  });
+  it("หัวหน้าแก้ร่างก่อนใช้: ทำความสะอาดทุกชนิดคีย์", () => {
+    const out = cleanDraftValues({ name_th: " ชื่อใหม่ ", weight_g: "abc", [skuKey(SKU, "color_th")]: "น้ำตาล", junk: "x" });
+    expect(out).toEqual({ name_th: "ชื่อใหม่", [skuKey(SKU, "color_th")]: "น้ำตาล" });
+  });
+  it("ป้ายช่องอ่านง่าย", () => {
+    expect(aiFieldLabel("weight_g")).toBe("น้ำหนัก (กรัม)");
+    expect(aiFieldLabel(skuKey(SKU, "color"), "en")).toBe("Color (EN)");
+  });
+  it("คำสั่งให้ AI รู้จักงาน WIP และถามกลับเมื่อกำกวม", () => {
+    const s = serverInstructions();
+    expect(s).toContain("list_tasks");
+    expect(s).toContain("ask which one");
   });
 });

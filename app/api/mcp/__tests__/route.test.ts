@@ -5,7 +5,7 @@ const authMock = vi.fn();
 const runToolMock = vi.fn();
 vi.mock("@/lib/ai-connect-server", () => ({ authenticateAiConnect: (r: Request) => authMock(r) }));
 vi.mock("@/lib/mcp/erp-tools-server", () => ({
-  ERP_TOOLS: [{ name: "whoami", inputSchema: { type: "object" } }],
+  ALL_TOOLS: [{ name: "whoami", inputSchema: { type: "object" } }],
   runTool: (...a: unknown[]) => runToolMock(...a),
 }));
 

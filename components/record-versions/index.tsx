@@ -22,6 +22,8 @@ type Version = {
   source: string | null; task_id: string | null; actor_name: string | null; changed_at: string; is_current: boolean;
   /** แก้รอบเดียวกัน (Claude/Codex บันทึกหลายช่องพร้อมกัน) · via = ช่องทาง */
   round?: string | null; via?: string | null;
+  /** ป้ายอ่านง่ายของค่าเดิม (เช่น ชื่อหมวดแทนรหัส) */
+  old_label?: string | null;
 };
 const isAiSource = (s: string | null) => s === "ai_connect" || s === "ai_draft";
 type Group = "all" | "text" | "cover" | "gallery" | "description_images";
@@ -185,7 +187,7 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
                 {shown.map((v) => {
                   const isOpen = expanded.has(v.id);
                   const flip = () => setExpanded((s) => { const n = new Set(s); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n; });
-                  const oldText = textOf(v.old_value);
+                  const oldText = v.old_label ?? textOf(v.old_value);
                   const newCover = v.field_key === "cover" ? keyOf(v.new_value) : null;
                   return (
                     <li key={v.id} className="rounded-lg border border-slate-100 p-2.5">

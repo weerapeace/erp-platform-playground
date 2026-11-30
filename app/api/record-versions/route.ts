@@ -109,26 +109,34 @@ async function restoreRound(request: NextRequest, roundId: string, entityId: str
   const admin = supabaseAdmin();
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   if (!user) return NextResponse.json({ error: "ต้อง login" }, { status: 401 });
-  const { data } = await admin.from("entity_field_history").select("id, entity_type, field_key, kind")
-    .eq("entity_id", entityId).eq("kind", "field").eq("meta->>round", roundId).order("changed_at", { ascending: true });
-  const rows = (data ?? []) as { id: string; entity_type: string; field_key: string; kind: string }[];
+  // รอบเดียวกันอาจมีทั้งช่องของสินค้าแม่ + สีของ SKU ลูก (lib/product-text-save-server) → ย้อนทุกแถวของรอบ
+  const { data } = await admin.from("entity_field_history").select("id, entity_type, entity_id, field_key, kind")
+    .eq("kind", "field").eq("meta->>round", roundId).order("changed_at", { ascending: true }).limit(400);
+  const all = (data ?? []) as { id: string; entity_type: string; entity_id: string; field_key: string; kind: string }[];
+  // ความปลอดภัย: เอาเฉพาะแถวของสินค้านี้ หรือ SKU ที่เป็นลูกของสินค้านี้
+  const skuIds = [...new Set(all.filter((r) => r.entity_type === "skus_v2").map((r) => r.entity_id))];
+  const { data: kids } = skuIds.length ? await admin.from("skus_v2").select("id").in("id", skuIds).eq("parent_sku_id", entityId) : { data: [] };
+  const myKids = new Set(((kids ?? []) as { id: string }[]).map((k) => k.id));
+  const rows = all.filter((r) => (r.entity_id === entityId) || (r.entity_type === "skus_v2" && myKids.has(r.entity_id)));
   if (!rows.length) return NextResponse.json({ error: "ไม่พบการแก้รอบนี้ (อาจเก่าเกินจำนวนที่เก็บ)" }, { status: 404 });
-  const table = rows[0].entity_type;
-  if (!VERSIONED_TABLES.includes(table)) return NextResponse.json({ error: "ข้อมูลนี้ไม่รองรับการย้อนเวอร์ชัน" }, { status: 400 });
-  const access = await getFieldAccess(request, admin, table);
+  if (rows.some((r) => !VERSIONED_TABLES.includes(r.entity_type))) return NextResponse.json({ error: "ข้อมูลนี้ไม่รองรับการย้อนเวอร์ชัน" }, { status: 400 });
+  const accessBy = new Map<string, Awaited<ReturnType<typeof getFieldAccess>>>();
+  for (const t of new Set(rows.map((r) => r.entity_type))) accessBy.set(t, await getFieldAccess(request, admin, t));
   const done: string[] = [], skipped: string[] = [], failed: string[] = [];
   for (const r of rows) {
-    if (access.readonlyCols.includes(r.field_key) || access.hiddenCols.includes(r.field_key)) { skipped.push(r.field_key); continue; }
+    const access = accessBy.get(r.entity_type)!;
+    const tag = r.entity_type === "skus_v2" ? `sku:${r.entity_id}:${r.field_key}` : r.field_key;
+    if (access.readonlyCols.includes(r.field_key) || access.hiddenCols.includes(r.field_key)) { skipped.push(tag); continue; }
     const res = await restoreVersion(admin, r.id, { actorId: user.id, actorName: user.email ?? null, ...editContextFromRequest(request) });
-    if (res.ok) { if (!res.already) done.push(r.field_key); } else failed.push(r.field_key);
+    if (res.ok) { if (!res.already) done.push(tag); } else failed.push(tag);
   }
   if (done.length) {
     await writeAudit(admin, {
-      action: "version_restore", entityType: table, entityId,
+      action: "version_restore", entityType: "parent_skus_v2", entityId,
       actorId: user.id, actorName: user.email ?? null,
       metadata: { round_id: roundId, fields: done, ...(skipped.length ? { skipped_no_permission: skipped } : {}), ...(failed.length ? { failed } : {}) },
     });
-    syncComputedAfterSave(table, [entityId], { actorId: user.id, actorName: user.email ?? null });
+    syncComputedAfterSave("parent_skus_v2", [entityId], { actorId: user.id, actorName: user.email ?? null });
   }
   return NextResponse.json({ ok: failed.length === 0, restored: done, skipped, failed, error: failed.length ? "บางช่องย้อนไม่สำเร็จ" : null });
 }

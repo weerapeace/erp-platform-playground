@@ -13,7 +13,7 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
-import { AI_CONNECT_LANGS, AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, type AiConnectLang, type DraftStatus } from "@/lib/ai-connect";
+import { AI_CONNECT_LANGS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, parseSkuKey, type AiConnectLang, type DraftStatus } from "@/lib/ai-connect";
 
 type Draft = {
   id: string; entity_id: string; fields: Record<string, string>; base: Record<string, string | null>; meanings: Record<string, string>;
@@ -29,7 +29,11 @@ const ago = (iso: string, en: boolean) => {
   if (h < 48) return en ? `${h} h ago` : `${h} ชม.ที่แล้ว`;
   return en ? `${Math.round(h / 24)} days ago` : `${Math.round(h / 24)} วันที่แล้ว`;
 };
-const ORDER = AI_TEXT_FIELDS.map((f) => f.key as string);
+// ลำดับในกล่อง: ข้อความ → หมวด/รับประกัน/ขนาด/น้ำหนัก → สีของแต่ละ SKU (เรียงตามรหัส SKU)
+const ORDER = [...AI_TEXT_FIELDS.map((f) => f.key as string), ...AI_PARENT_EXTRA_FIELDS.map((f) => f.key as string)];
+const orderOf = (k: string) => { const i = ORDER.indexOf(k); return i >= 0 ? i : ORDER.length; };
+/** ช่องที่แก้ก่อนใช้ในกล่องนี้ไม่ได้ (ต้องเลือกจากรายการ) — ไม่ชอบก็เอาติ๊กออก แล้วไปเลือกในฟอร์มสินค้า */
+const PICK_ONLY = new Set(["category_id", "warranty"]);
 
 export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
   entityId: string;
@@ -42,6 +46,7 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
   const toast = useToast();
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [current, setCurrent] = useState<Record<string, string | null>>({});
+  const [labels, setLabels] = useState<{ skus: Record<string, string>; categories: Record<string, string> }>({ skus: {}, categories: {} });
   const [en, setEn] = useState(false);
   const [picked, setPicked] = useState<Record<string, Set<string>>>({});
   const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
@@ -58,7 +63,7 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setDrafts([]); return; }
       const rows = (j.data ?? []) as Draft[];
-      setDrafts(rows); setCurrent(j.current ?? {});
+      setDrafts(rows); setCurrent(j.current ?? {}); setLabels({ skus: j.labels?.skus ?? {}, categories: j.labels?.categories ?? {} });
       setPicked(Object.fromEntries(rows.map((d) => [d.id, new Set(Object.keys(d.fields))])));
       setEdits({}); setEditing(null);
       if (rows.some((d) => d.lang === "en" && d.status !== "discarded") && !rows.some((d) => d.status === "pending" && d.lang === "th")) setEn(false);
@@ -129,7 +134,10 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
   return (
     <div className="mb-3 space-y-2">
       {open.map((d) => {
-        const keys = Object.keys(d.fields).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+        const skuCode = (k: string) => { const s = parseSkuKey(k); return s ? labels.skus[s.skuId] ?? "SKU" : ""; };
+        const keys = Object.keys(d.fields).sort((a, b) => orderOf(a) - orderOf(b) || skuCode(a).localeCompare(skuCode(b)) || a.localeCompare(b));
+        const show = (k: string, v: string | null | undefined) => (k === "category_id" && v ? labels.categories[v] ?? v : v ?? "");
+        const label = (k: string) => `${aiFieldLabel(k, en ? "en" : "th")}${skuCode(k) ? ` · ${skuCode(k)}` : ""}`;
         const sel = picked[d.id] ?? new Set<string>();
         const isEditing = editing === d.id;
         const st = DRAFT_STATUS_LABEL[d.status];
@@ -161,7 +169,7 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
             <ul className="mt-2 divide-y divide-amber-100 rounded-lg border border-amber-100 bg-white">
               {keys.map((k) => {
                 const val = edits[d.id]?.[k] ?? d.fields[k];
-                const before = current[k];
+                const before = show(k, current[k]);
                 return (
                   <li key={k} className="flex gap-2 px-2.5 py-2">
                     {canEdit && (
@@ -170,15 +178,15 @@ export function AiDraftReview({ entityId, canEdit, meId, onApplied }: {
                     )}
                     <div className="min-w-0 flex-1 text-xs leading-relaxed">
                       <div className="text-[11px] text-slate-500">
-                        {aiFieldLabel(k, en ? "en" : "th")} · {tt("เดิม", "was")}: <span className="text-slate-400 line-through">{(before ?? "").slice(0, 80) || tt("(ว่าง)", "(empty)")}{(before ?? "").length > 80 ? "…" : ""}</span>
+                        {label(k)} · {tt("เดิม", "was")}: <span className="text-slate-400 line-through">{(before ?? "").slice(0, 80) || tt("(ว่าง)", "(empty)")}{(before ?? "").length > 80 ? "…" : ""}</span>
                       </div>
                       {d.stale.includes(k) && <div className="text-[11px] text-rose-600">{tt("⚠ มีคนแก้ช่องนี้หลัง AI ร่าง — ใช้ร่างจะทับค่าล่าสุด", "⚠ Edited after the draft was written — applying overwrites the latest text")}</div>}
-                      {isEditing ? (
+                      {isEditing && !PICK_ONLY.has(k) ? (
                         <textarea value={val} rows={k.includes("description") ? 6 : k.startsWith("name") ? 2 : 4}
                           onChange={(e) => setEdits((x) => ({ ...x, [d.id]: { ...(x[d.id] ?? {}), [k]: e.target.value } }))}
                           className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
                       ) : (
-                        <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{val}</p>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800">{show(k, val)}{isEditing && PICK_ONLY.has(k) && <span className="ml-1 text-[10px] text-slate-400">{tt("(เลือกจากรายการ — ไม่ใช้ให้เอาติ๊กออก)", "(pick-list value — untick to skip)")}</span>}</p>
                       )}
                       {d.meanings?.[k] && <p className="mt-0.5 text-[11px] italic text-slate-500">Meaning: {d.meanings[k]}</p>}
                     </div>

@@ -1,0 +1,358 @@
+/**
+ * 🧰 เครื่องมือประตู ERP รอบ 3 — งาน WIP + ความพร้อมสินค้า (เจ้าของเลือก 2026-11-30: เกินกำหนดขึ้นก่อน + ข้อ 1-4)
+ *   list_tasks          = งาน WIP (รอคิว/พร้อมทำ/กำลังทำ) เรียงเกินกำหนดก่อน · พนักงานเห็น "งานของฉัน" ก่อน
+ *   get_task_readiness  = งานนี้ขาดอะไร (ตัวเช็กเดียวกับการ์ดบอร์ด lib/task-readiness) + แผน: AI เติมได้ / ต้องถาม+ตัวเลือก / ทำแทนไม่ได้
+ *   get_field_options   = ตัวเลือกจริงในระบบ (หมวดหมู่ · รับประกัน)
+ *   save_product_fields = บันทึกหมวด/รับประกัน/ขนาด/น้ำหนัก/สี SKU ตามระดับ (ตรง/ร่าง) · คะแนนความพร้อมบนการ์ดอัปเดตทันที
+ * ถูกเรียกจาก lib/mcp/erp-tools-server (runTool เดียว · audit เดียว) · เอกสาร docs/ai-connect.md
+ */
+import { appBaseUrl } from "@/lib/app-url";
+import type { AiConnectCtx } from "@/lib/ai-connect-server";
+import { viaLabel } from "@/lib/ai-connect-server";
+import { taskAssigneesMap, taskIdsForUser } from "@/lib/creative-tasks-server";
+import { loadReadinessParents, loadReadinessRules, saveTaskReadiness } from "@/lib/task-readiness-server";
+import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-readiness";
+import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/product-text-save-server";
+import { createDraft } from "@/lib/ai-drafts-server";
+import { AI_PARENT_EXTRA_FIELDS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
+
+type Content = { type: "text"; text: string };
+type Result = { content: Content[]; isError?: boolean };
+const json = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
+const err = (msg: string): Result => ({ content: [{ type: "text", text: msg }], isError: true });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** ช่องใหญ่ของบอร์ด WIP (app/tasks/overview-kanban WIP_ACTIVE_STATUSES) */
+const WIP = ["backlog", "ready", "in_progress"];
+const STATUS_TH: Record<string, string> = { backlog: "รอคิว", ready: "พร้อมทำ", in_progress: "กำลังทำ", need_review: "รอตรวจ", revision: "ต้องแก้", approved: "อนุมัติแล้ว", scheduled: "ตั้งเวลาโพสต์", blocked: "ติดปัญหา" };
+const taskUrl = (id: string) => `${appBaseUrl()}/tasks?task=${id}`;
+const productUrl = (id: string) => `${appBaseUrl()}/master/parent-skus?open=${encodeURIComponent(id)}`;
+/** เกินกำหนดกี่วัน (เทียบวันที่ไทย) · ลบ = อีกกี่วันถึงกำหนด · null = ไม่กำหนด */
+function overdueDays(due: string | null): number | null {
+  if (!due) return null;
+  const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  return Math.round((Date.parse(today) - Date.parse(due.slice(0, 10))) / 86_400_000);
+}
+
+export const TASK_TOOLS = [
+  {
+    name: "list_tasks",
+    title: "List work in progress (WIP)",
+    description: "Creative/product tasks like the WIP board, overdue first. scope: 'mine' = tasks assigned to this user (default for non-admins), 'wip' = queue + ready + in progress (default for admins), 'in_progress' = only in progress. Each row has readiness like '4/8' (product data completeness). Use get_task_readiness to see what is missing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["mine", "wip", "in_progress"] },
+        brand: { type: "string", description: "Optional brand name filter" },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Default 30" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_task_readiness",
+    title: "What is missing for a task",
+    description: "Readiness checklist of one task (same checks as the task card) plus a plan per missing item: 'ai_fill' (you can fill it, e.g. translate Thai colour name to English), 'ask_options' (ask the user and offer the listed options — use get_field_options for the full list), 'read_photos_or_ask' (sizes: only numbers written in spec photos, else ask), 'ask_number' (weight), 'write_text' (use get_product + save_product_text), 'cannot' (photos/prices/listing — give the ERP link). Never invent sizes or weights.",
+    inputSchema: {
+      type: "object",
+      properties: { task: { type: "string", description: "Task number like CT-202611-0008, or task id" } },
+      required: ["task"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_field_options",
+    title: "Dropdown options",
+    description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); field='warranty' → warranty choices. Save only values from these lists.",
+    inputSchema: {
+      type: "object",
+      properties: { field: { type: "string", enum: ["category", "warranty"] }, query: { type: "string" } },
+      required: ["field"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "save_product_fields",
+    title: "Save product fields (category, warranty, size, weight, SKU colours)",
+    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g (numbers > 0, never guessed). skus: [{sku: code, color_th?, color?}] — color = English colour name. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Parent SKU id (from get_task_readiness / find_products)" },
+        task: { type: "string", description: "Task number/id to refresh its readiness score" },
+        fields: {
+          type: "object",
+          properties: {
+            category_id: { type: "string" }, category_name: { type: "string" }, warranty: { type: "string" },
+            size_length_cm: { type: "number" }, size_height_cm: { type: "number" }, size_thickness_cm: { type: "number" }, weight_g: { type: "number" },
+          },
+          additionalProperties: false,
+        },
+        skus: {
+          type: "array",
+          items: { type: "object", properties: { sku: { type: "string", description: "SKU code" }, color_th: { type: "string" }, color: { type: "string", description: "English colour name" } }, required: ["sku"], additionalProperties: false },
+        },
+        user_confirmed: { type: "boolean", description: "Must be true: the user saw the preview and agreed" },
+      },
+      required: ["id", "user_confirmed"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+] as const;
+export type TaskToolName = (typeof TASK_TOOLS)[number]["name"];
+export const isTaskTool = (n: string): n is TaskToolName => TASK_TOOLS.some((t) => t.name === n);
+
+async function resolveTask(ctx: AiConnectCtx, ref: unknown): Promise<{ id: string; task_no: string | null; title: string | null; task_type: string | null; status: string } | null> {
+  const s = typeof ref === "string" ? ref.trim() : "";
+  if (!s) return null;
+  const q = ctx.admin.from("erp_creative_tasks").select("id, task_no, title, task_type, status").eq("is_active", true);
+  const { data } = UUID.test(s) ? await q.eq("id", s).maybeSingle() : await q.ilike("task_no", s.replace(/[%_]/g, "")).maybeSingle();
+  return (data as { id: string; task_no: string | null; title: string | null; task_type: string | null; status: string } | null) ?? null;
+}
+
+/** คะแนนความพร้อมสด (ไม่นับข้อลงร้าน — เหมือนตัวเติมเบื้องหลัง) + บันทึกลงการ์ดถ้าเปลี่ยน */
+async function freshReadiness(ctx: AiConnectCtx, task: { id: string; task_type: string | null }) {
+  const [r, rules] = await Promise.all([loadReadinessParents(ctx.admin, task.id), loadReadinessRules(ctx.admin)]);
+  if (!r.ok) return { ok: false as const, error: r.error };
+  const keys = readinessKeysFor(rules, task.task_type).filter((k) => k !== "platform");
+  const items = taskReadiness(r.parents, keys, {});
+  const sum = readinessSummary(items);
+  if (r.parents.length) await saveTaskReadiness(ctx.admin, task.id, { done: sum.done, total: sum.total });
+  return { ok: true as const, parents: r.parents, items, sum };
+}
+
+type Cat = { id: string; name: string; path: string; used: number };
+/**
+ * หมวดหมู่สินค้าที่ใช้ได้ + ชื่อเต็มแบบมีกลุ่ม (display_name จาก Odoo) + จำนวนสินค้าที่ใช้หมวดนั้น
+ * ⚠️ ชื่อซ้ำมีจริง (เช่น "เข็มขัด" 2 หมวดคนละกลุ่ม — ตัวที่ใช้จริง 134 สินค้า อีกตัว 0) → ต้องโชว์ชื่อเต็ม + จำนวนใช้ ให้คนเลือกถูก
+ */
+async function loadCategories(ctx: AiConnectCtx, query = ""): Promise<Cat[]> {
+  let q = ctx.admin.from("product_categories").select("id, name, display_name").not("is_active", "is", false).order("name").limit(500);
+  const qs = query.trim().replace(/[%_,()]/g, "");
+  if (qs) q = q.or(`name.ilike.%${qs}%,display_name.ilike.%${qs}%`);
+  const [{ data }, { data: used }] = await Promise.all([
+    q, ctx.admin.from("parent_skus_v2").select("category_id").not("category_id", "is", null).not("is_active", "is", false).limit(5000),
+  ]);
+  const count = new Map<string, number>();
+  for (const r of (used ?? []) as { category_id: string }[]) count.set(r.category_id, (count.get(r.category_id) ?? 0) + 1);
+  return ((data ?? []) as { id: string; name: string; display_name: string | null }[])
+    .map((c) => ({ id: c.id, name: c.name, path: c.display_name || c.name, used: count.get(c.id) ?? 0 }))
+    .sort((a, b) => b.used - a.used || a.path.localeCompare(b.path));
+}
+const catOut = (c: Cat) => ({ id: c.id, name: c.path, used_by_products: c.used });
+
+/** หมวดที่น่าจะใช่ จากชื่อสินค้า (คำที่ตรงกัน · หมวดที่ใช้บ่อยขึ้นก่อน) — แค่ "แนะนำ" ให้คนเลือก ไม่บันทึกเอง */
+function suggestCategories(cats: Cat[], text: string, n = 5): Cat[] {
+  const t = text.toLowerCase();
+  return cats.map((c) => {
+    const words = c.path.toLowerCase().split(/[\s/&,-]+/).filter((w) => w.length > 1);
+    const score = words.reduce((s, w) => s + (t.includes(w) ? 2 : t.includes(w.replace(/s$/, "")) ? 1 : 0), 0);
+    return { c, score };
+  }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score || b.c.used - a.c.used).slice(0, n).map((x) => x.c);
+}
+const hasThai = (s: string | null | undefined) => /[฀-๿]/.test(s ?? "");
+
+export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.view") && name !== "get_field_options" && name !== "save_product_fields")
+    return err("This account has no permission to view tasks (tasks.view).");
+
+  if (name === "list_tasks") {
+    const scope = args.scope === "wip" || args.scope === "in_progress" || args.scope === "mine" ? args.scope : (ctx.isAdmin ? "wip" : "mine");
+    const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 50);
+    let ids: string[] | null = null;
+    if (scope === "mine") { ids = await taskIdsForUser(ctx.admin, ctx.user.id); if (!ids.length) return json({ scope, tasks: [], note: "No tasks assigned to you. Use scope='wip' to see everyone's work." }); }
+    let brandIds: string[] | null = null;
+    if (typeof args.brand === "string" && args.brand.trim()) {
+      const { data: b } = await ctx.admin.from("brands").select("id").ilike("name", `%${args.brand.trim().replace(/[%_,()]/g, "")}%`).limit(10);
+      brandIds = ((b ?? []) as { id: string }[]).map((x) => x.id);
+      if (!brandIds.length) return json({ scope, tasks: [], note: "No brand matched that name." });
+    }
+    // ตัวเลขทุกสถานะที่ยังไม่ปิด (ภาพรวม "งานทั้งหมดมีอะไร")
+    let cq = ctx.admin.from("erp_creative_tasks").select("status").eq("is_active", true).in("status", Object.keys(STATUS_TH)).limit(2000);
+    if (ids) cq = cq.in("id", ids);
+    if (brandIds) cq = cq.in("brand_id", brandIds);
+    const statuses = scope === "in_progress" ? ["in_progress"] : WIP;
+    let q = ctx.admin.from("erp_creative_tasks")
+      .select("id, task_no, title, status, due_date, brand_id, priority, readiness_done, readiness_total")
+      .eq("is_active", true).in("status", statuses).order("due_date", { ascending: true, nullsFirst: false }).limit(300);
+    if (ids) q = q.in("id", ids);
+    if (brandIds) q = q.in("brand_id", brandIds);
+    const [{ data: counts }, { data, error }] = await Promise.all([cq, q]);
+    if (error) return err("Couldn't load tasks, try again.");
+    type T = { id: string; task_no: string | null; title: string | null; status: string; due_date: string | null; brand_id: string | null; priority: string | null; readiness_done: number | null; readiness_total: number | null };
+    const rows = (data ?? []) as T[];
+    const byStatus: Record<string, number> = {};
+    for (const r of (counts ?? []) as { status: string }[]) byStatus[STATUS_TH[r.status] ?? r.status] = (byStatus[STATUS_TH[r.status] ?? r.status] ?? 0) + 1;
+    const top = rows.slice(0, limit);
+    const bIds = [...new Set(top.map((r) => r.brand_id).filter((x): x is string => !!x))];
+    const [{ data: brands }, asg] = await Promise.all([
+      bIds.length ? ctx.admin.from("brands").select("id, name").in("id", bIds) : Promise.resolve({ data: [] as unknown[] }),
+      taskAssigneesMap(ctx.admin, top.map((r) => r.id)),
+    ]);
+    const bName = new Map(((brands ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
+    const overdue = rows.filter((r) => (overdueDays(r.due_date) ?? -1) > 0).length;
+    return json({
+      scope, shown: top.length, total_in_scope: rows.length, overdue, all_open_by_status: byStatus,
+      tasks: top.map((r, i) => {
+        const od = overdueDays(r.due_date);
+        return {
+          n: i + 1, task_no: r.task_no, task_id: r.id, title: r.title, status: STATUS_TH[r.status] ?? r.status,
+          brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
+          people: (asg.get(r.id) ?? []).map((a) => a.label),
+          due: r.due_date, due_text: od == null ? "no due date" : od > 0 ? `${od} days overdue` : od === 0 ? "due today" : `in ${-od} days`,
+          readiness: r.readiness_total ? `${r.readiness_done}/${r.readiness_total}` : "not checked yet",
+          erp_link: taskUrl(r.id),
+        };
+      }),
+      hint: "Show as a numbered list (overdue first). The user can reply with a number or task_no → get_task_readiness.",
+    });
+  }
+
+  if (name === "get_task_readiness") {
+    if (!ctx.can("products.view")) return err("This account has no permission to view products (products.view).");
+    const task = await resolveTask(ctx, args.task);
+    if (!task) return err("Task not found. Use list_tasks first.");
+    const fr = await freshReadiness(ctx, task);
+    if (!fr.ok) return err(fr.error);
+    if (!fr.parents.length) return json({ task_no: task.task_no, title: task.title, note: "This task has no product (Parent SKU) linked yet.", erp_link: taskUrl(task.id) });
+    const pIds = fr.parents.map((p) => p.id);
+    const [{ data: pRows }, { data: sRows }, cats, warranty] = await Promise.all([
+      ctx.admin.from("parent_skus_v2").select("id, code, name_th, name_en, category_id, warranty, size_length_cm, size_height_cm, size_thickness_cm, weight_g").in("id", pIds),
+      ctx.admin.from("skus_v2").select("id, code, parent_sku_id, color_th, color").in("parent_sku_id", pIds).not("is_active", "is", false).order("code"),
+      loadCategories(ctx),
+      warrantyOptions(ctx.admin),
+    ]);
+    const catList = cats;
+    const catName = new Map(catList.map((c) => [c.id, c.path]));
+    const skus = (sRows ?? []) as { id: string; code: string; parent_sku_id: string; color_th: string | null; color: string | null }[];
+    const items = fr.items;
+    const miss = new Set(items.filter((i) => !i.ok).map((i) => i.key));
+    const products = ((pRows ?? []) as Record<string, unknown>[]).map((p) => {
+      const id = String(p.id);
+      const mine = skus.filter((s) => s.parent_sku_id === id);
+      const plan: Record<string, unknown>[] = [];
+      if (miss.has("desc")) plan.push({ item: "รายละเอียดสินค้า / Description", action: "write_text", how: "get_product + get_product_images → preview → save_product_text" });
+      if (miss.has("color")) {
+        // ต้องแก้: ว่าง · ช่องอังกฤษเป็นภาษาไทย · ช่องไทยไม่มีตัวไทย (กฎเดียวกับข้อเช็ก color_* ของการ์ด)
+        const todoOf = (s: { color_th: string | null; color: string | null }): string | null => {
+          const th = String(s.color_th ?? "").trim(), en = String(s.color ?? "").trim();
+          if (!th && !en) return "both empty — ask the user (or read from photos)";
+          if (!en) return "English empty — translate the Thai colour name";
+          if (hasThai(en)) return `English field is written in Thai ("${en}") — replace with the English colour name`;
+          if (!th) return "Thai empty — translate the English colour name to Thai";
+          if (!hasThai(th)) return `Thai field has no Thai text ("${th}") — write the Thai colour name`;
+          return null;
+        };
+        const need = mine.map((s) => ({ s, todo: todoOf(s) })).filter((x) => x.todo);
+        if (need.length) plan.push({
+          item: "ชื่อสี / Colour names", action: need.some((x) => !x.s.color_th && !x.s.color) ? "ai_fill_or_ask" : "ai_fill",
+          note: "color_th like 'ดำ / L' = colour + size; the English field should be the colour only (e.g. 'Black'), sizes come from the SKU.",
+          skus: need.map(({ s, todo }) => ({ sku: s.code, color_th: s.color_th, color_en: s.color, todo })),
+          save_with: "save_product_fields.skus",
+        });
+        else plan.push({ item: "ชื่อสี / Colour names", action: "ai_fill", note: "Names exist but are in the wrong language/format — see issues; fix with save_product_fields.skus" });
+      }
+      if (miss.has("category") && !p.category_id) {
+        const text = [p.name_th, p.name_en, task.title].filter(Boolean).join(" ");
+        plan.push({ item: "หมวดหมู่สินค้า / Category", action: "ask_options", suggestions: suggestCategories(catList, text).map(catOut), options_total: catList.length,
+          note: "Show the full name (group / name) — some names repeat in different groups; the one used by more products is usually right.", more: "get_field_options field=category query=…", save_with: "save_product_fields.fields.category_id" });
+      }
+      if (miss.has("warranty") && !String(p.warranty ?? "").trim())
+        plan.push({ item: "รับประกัน / Warranty", action: "ask_options", options: warranty, save_with: "save_product_fields.fields.warranty" });
+      if (miss.has("size")) {
+        const noSize = !(Number(p.size_length_cm) > 0 || Number(p.size_height_cm) > 0 || Number(p.size_thickness_cm) > 0);
+        if (noSize) plan.push({ item: "ขนาด / Size", action: "read_photos_or_ask", how: "get_product_images — use only numbers written on spec photos; otherwise ask. Never guess.", save_with: "size_length_cm, size_height_cm, size_thickness_cm" });
+        if (!(Number(p.weight_g) > 0)) plan.push({ item: "น้ำหนัก / Weight", action: "ask_number", unit: "grams", save_with: "weight_g" });
+      }
+      if (miss.has("img")) plan.push({ item: "รูปสินค้า / Photos", action: "cannot", why: "needs real photos — upload in the ERP", erp_link: productUrl(id) });
+      if (miss.has("price")) plan.push({ item: "ราคา / Prices", action: "cannot", why: "prices are set by staff in the ERP", erp_link: productUrl(id) });
+      if (miss.has("sku")) plan.push({ item: "SKU", action: "cannot", why: "create SKUs in the ERP", erp_link: productUrl(id) });
+      return {
+        parent_id: id, code: p.code, name: p.name_th, erp_link: productUrl(id),
+        current: {
+          category: p.category_id ? catName.get(String(p.category_id)) ?? String(p.category_id) : null, warranty: p.warranty ?? null,
+          size_cm: [p.size_length_cm, p.size_height_cm, p.size_thickness_cm].map((v) => (Number(v) > 0 ? Number(v) : null)), weight_g: Number(p.weight_g) > 0 ? Number(p.weight_g) : null,
+          skus: mine.map((s) => ({ sku: s.code, color_th: s.color_th, color_en: s.color })),
+        },
+        plan,
+      };
+    });
+    return json({
+      task_no: task.task_no, title: task.title, status: STATUS_TH[task.status] ?? task.status, erp_link: taskUrl(task.id),
+      readiness: `${fr.sum.done}/${fr.sum.total}`,
+      passed: items.filter((i) => i.ok).map((i) => (readsThai(ctx.lang) ? i.label : i.label_en)),
+      missing: items.filter((i) => !i.ok).map((i) => ({ item: readsThai(ctx.lang) ? i.label : i.label_en, issues: i.issues })),
+      products,
+      hint: "Group your answer: (1) AI can fill now (2) need the user — offer numbered options (3) cannot do here (link). Then preview and save only after the user agrees.",
+    });
+  }
+
+  if (name === "get_field_options") {
+    if (args.field === "warranty") return json({ field: "warranty", options: await warrantyOptions(ctx.admin) });
+    if (args.field === "category") {
+      const list = await loadCategories(ctx, typeof args.query === "string" ? args.query : "");
+      return json({ field: "category", note: "Names are mostly Thai (e.g. เข็มขัด = belt, กระเป๋า = bag). Sorted by how many products use each.", options: list.slice(0, 120).map(catOut) });
+    }
+    return err("field must be 'category' or 'warranty'.");
+  }
+
+  // save_product_fields
+  if (args.user_confirmed !== true) return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
+  if (ctx.mode === "read") return err("This account/token is read-only. Ask an admin to change the mode in the ERP (Connect Claude/Codex page).");
+  const parentId = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
+  if (!parentId) return err("id must be the Parent SKU id (from get_task_readiness).");
+  const f = { ...((args.fields && typeof args.fields === "object" ? args.fields : {}) as Record<string, unknown>) };
+  if (typeof f.category_name === "string" && f.category_name.trim() && !f.category_id) {
+    const { data: c } = await ctx.admin.from("product_categories").select("id").ilike("name", f.category_name.trim().replace(/[%_]/g, "")).limit(1);
+    const cid = ((c ?? []) as { id: string }[])[0]?.id;
+    if (!cid) return err(`Category "${f.category_name}" not found. Use get_field_options field=category.`);
+    f.category_id = cid;
+  }
+  delete f.category_name;
+  // SKU รหัส → id (ต้องเป็นลูกของสินค้านี้)
+  const skuIn = Array.isArray(args.skus) ? (args.skus as Record<string, unknown>[]) : [];
+  let skuArg: Record<string, unknown>[] = [];
+  if (skuIn.length) {
+    const { data: kids } = await ctx.admin.from("skus_v2").select("id, code").eq("parent_sku_id", parentId).not("is_active", "is", false);
+    const byCode = new Map(((kids ?? []) as { id: string; code: string }[]).map((k) => [k.code.toLowerCase(), k.id]));
+    const unknown: string[] = [];
+    skuArg = skuIn.map((s) => {
+      const id = byCode.get(String(s.sku ?? "").trim().toLowerCase());
+      if (!id) unknown.push(String(s.sku ?? "?"));
+      return { sku_id: id ?? "", color_th: s.color_th, color: s.color };
+    });
+    if (unknown.length) return err(`SKU not in this product: ${unknown.join(", ")}`);
+  }
+  const { patch, rejected } = cleanFieldsPatch(f, skuArg);
+  if (!Object.keys(patch).length) return err(`Nothing to save.${rejected.length ? ` Not accepted: ${rejected.join(", ")}` : ""} Fields: ${AI_PARENT_EXTRA_FIELDS.map((x) => x.key).join(", ")} + skus[{sku, ${AI_SKU_FIELDS.map((x) => x.key).join(", ")}}]`);
+  const bad = await checkOptionValues(ctx.admin, patch);
+  if (bad) return err(bad);
+  const via = viaLabel(ctx.token.client);
+  const task = args.task ? await resolveTask(ctx, args.task) : null;
+  const before = task ? await ctx.admin.from("erp_creative_tasks").select("readiness_done, readiness_total").eq("id", task.id).maybeSingle() : null;
+
+  let result: Record<string, unknown>;
+  if (ctx.mode === "draft") {
+    const r = await createDraft(ctx.admin, { parentId, patch, meanings: {}, note: task ? `งาน ${task.task_no ?? ""}` : null, lang: ctx.lang, source: ctx.token.client, via, tokenId: ctx.token.id, user: ctx.user });
+    if (!r.ok) return err(r.error);
+    result = { result: "saved_as_draft", draft_id: r.draft.id, product: r.code, fields: Object.keys(patch).map((k) => aiFieldLabel(k, ctx.lang)),
+      tell_user: readsThai(ctx.lang) ? "บันทึกเป็นร่างแล้ว รอหัวหน้าตรวจใน ERP" : "Saved as a draft. A reviewer will check it in the ERP." };
+  } else {
+    const r = await saveProductFields(ctx.admin, { parentId, patch, actor: ctx.user, source: "ai_connect", via, auditMeta: { token_id: ctx.token.id, task: task?.task_no ?? undefined } });
+    if (!r.ok) return err(r.error);
+    result = { result: r.saved.length ? "saved" : "nothing_changed", product: r.code, erp_link: productUrl(parentId),
+      saved: r.saved.map((k) => aiFieldLabel(k, ctx.lang)), no_permission: r.skipped.length ? r.skipped : undefined,
+      tell_user: readsThai(ctx.lang) ? "บันทึกแล้ว ย้อนทั้งรอบได้ที่ประวัติเวอร์ชันของสินค้า" : "Saved. You can undo the whole round in the product's version history." };
+  }
+  if (task) {
+    const fr = await freshReadiness(ctx, task);
+    const b = before?.data as { readiness_done: number | null; readiness_total: number | null } | null | undefined;
+    if (fr.ok) result.readiness = `${b?.readiness_total ? `${b.readiness_done}/${b.readiness_total}` : "?"} → ${fr.sum.done}/${fr.sum.total}${ctx.mode === "draft" ? " (draft not applied yet)" : ""}`;
+  }
+  if (rejected.length) result.not_accepted = rejected;
+  return json(result);
+}

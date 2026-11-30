@@ -15,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateAiConnect } from "@/lib/ai-connect-server";
 import { serverInstructions } from "@/lib/ai-connect";
 import { requestOrigin, resourceMetadataUrl } from "@/lib/ai-connect-oauth";
-import { ERP_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
+import { ALL_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         replies.push(ok(m.id, {}));
         break;
       case "tools/list":
-        replies.push(ok(m.id, { tools: ERP_TOOLS }));
+        replies.push(ok(m.id, { tools: ALL_TOOLS }));
         break;
       case "tools/call": {
         const name = String(m.params?.name ?? "");

@@ -6,10 +6,10 @@
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
-import { saveProductText } from "@/lib/product-text-save-server";
+import { saveProductFields } from "@/lib/product-text-save-server";
 import {
-  AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, aiFieldLabel, cleanTextPatch,
-  type AiConnectLang, type AiTextField, type DraftStatus,
+  DRAFT_RESTORE_DAYS, aiFieldLabel, cleanDraftValues, isParentKey, parseSkuKey,
+  type AiConnectLang, type DraftStatus,
 } from "@/lib/ai-connect";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -29,16 +29,28 @@ type Person = { id: string; name: string; role: string };
 
 /** สร้างร่างใหม่ — ร่างที่ยังค้าง (รอตรวจ/ส่งกลับ) ของคนเดียวกันในสินค้าเดียวกัน = ถูกแทน (superseded) */
 export async function createDraft(admin: Admin, args: {
-  parentId: string; patch: Partial<Record<AiTextField, string>>; meanings: Record<string, string>;
+  /** คีย์ช่อง Parent (ข้อความ/หมวด/รับประกัน/ขนาด/น้ำหนัก) หรือ "sku:<id>:color_th|color" (lib/ai-connect) */
+  parentId: string; patch: Record<string, string>; meanings: Record<string, string>;
   note?: string | null; lang: AiConnectLang; source: string; via: string; tokenId: string | null; user: Person;
 }): Promise<{ ok: true; draft: DraftRow; replaced: number; code: string | null } | { ok: false; status: number; error: string }> {
   const keys = Object.keys(args.patch);
   if (!keys.length) return { ok: false, status: 400, error: "ไม่มีข้อความให้บันทึกเป็นร่าง" };
-  const { data: cur } = await admin.from(ENTITY).select(["id", "code", "name_th", "is_active", ...keys].join(",")).eq("id", args.parentId).maybeSingle();
+  const pKeys = keys.filter(isParentKey);
+  const skuIds = [...new Set(keys.map((k) => parseSkuKey(k)?.skuId).filter((x): x is string => !!x))];
+  const [{ data: cur }, { data: skuRows }] = await Promise.all([
+    admin.from(ENTITY).select(["id", "code", "name_th", "is_active", ...pKeys].join(",")).eq("id", args.parentId).maybeSingle(),
+    skuIds.length ? admin.from("skus_v2").select("id, parent_sku_id, color_th, color").in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
+  ]);
   const c = cur as unknown as (Record<string, unknown> & { code?: string | null; name_th?: string | null; is_active?: boolean | null }) | null;
   if (!c) return { ok: false, status: 404, error: "ไม่พบสินค้านี้" };
   if (c.is_active === false) return { ok: false, status: 409, error: "สินค้านี้ถูกลบ/เก็บเข้าคลังแล้ว" };
-  const base = Object.fromEntries(keys.map((k) => [k, (c[k] as string | null) ?? null]));
+  const skuById = new Map(((skuRows ?? []) as Record<string, unknown>[]).map((r) => [String(r.id), r]));
+  if (skuIds.some((id) => skuById.get(id)?.parent_sku_id !== args.parentId)) return { ok: false, status: 400, error: "มี SKU ที่ไม่ใช่ของสินค้านี้" };
+  const base = Object.fromEntries(keys.map((k) => {
+    const s = parseSkuKey(k);
+    const v = s ? skuById.get(s.skuId)?.[s.col] : c[k];
+    return [k, v == null ? null : String(v)];
+  }));
 
   const { data: old } = await admin.from("ai_drafts").select("id").eq("entity_type", ENTITY).eq("entity_id", args.parentId)
     .eq("created_by", args.user.id).in("status", ["pending", "returned"]);
@@ -103,14 +115,14 @@ export async function applyDraft(admin: Admin, id: string, reviewer: Person, opt
   const d = await getDraft(admin, id);
   if (!d) return fail(404, "ไม่พบร่างนี้");
   if (d.status !== "pending" && d.status !== "returned") return fail(409, "ร่างนี้ถูกใช้/ทิ้ง/แทนที่ไปแล้ว");
-  const want = (opt.fields?.length ? opt.fields : Object.keys(d.fields)).filter((k) => k in d.fields && (AI_TEXT_KEYS as readonly string[]).includes(k));
+  const want = (opt.fields?.length ? opt.fields : Object.keys(d.fields)).filter((k) => k in d.fields && (isParentKey(k) || !!parseSkuKey(k)));
   if (!want.length) return fail(400, "ยังไม่ได้เลือกช่องที่จะใช้");
   const merged: Record<string, unknown> = {};
   for (const k of want) merged[k] = typeof opt.edits?.[k] === "string" ? opt.edits[k] : d.fields[k];
-  const { patch } = cleanTextPatch(merged);
-  if (!Object.keys(patch).length) return fail(400, "ข้อความที่จะใช้ว่างทั้งหมด");
+  const patch = cleanDraftValues(merged);
+  if (!Object.keys(patch).length) return fail(400, "ค่าที่จะใช้ว่าง/ไม่ถูกต้องทั้งหมด");
 
-  const res = await saveProductText(admin, {
+  const res = await saveProductFields(admin, {
     parentId: d.entity_id, patch, actor: reviewer, source: "ai_draft", via: `ร่าง AI · ${d.created_by_name ?? "ไม่ทราบชื่อ"}`,
     auditMeta: { draft_id: d.id, drafted_by: d.created_by_name },
   });

@@ -118,8 +118,89 @@ export const AI_TEXT_KEYS: readonly AiTextField[] = AI_TEXT_FIELDS.map((f) => f.
 const FIELD_BY_KEY = new Map(AI_TEXT_FIELDS.map((f) => [f.key as string, f]));
 export const aiFieldLabel = (key: string, lang: AiConnectLang = "th"): string => {
   const f = FIELD_BY_KEY.get(key);
-  return f ? (lang === "th" ? f.th : f.en) : key;
+  if (f) return lang === "th" ? f.th : f.en;
+  const x = EXTRA_BY_KEY.get(key);
+  if (x) return lang === "th" ? x.th : x.en;
+  const s = parseSkuKey(key);
+  if (s) { const d = AI_SKU_FIELDS.find((v) => v.key === s.col); if (d) return lang === "th" ? d.th : d.en; }
+  return key;
 };
+
+// ── ช่องอื่นที่ AI เติมได้ (รอบ 3 · เจ้าของเลือก 2026-11-30: งาน WIP + ความพร้อม) ──
+//    option = ต้องเลือกจากรายการในระบบ (dropdown จริง) · number = ตัวเลข (ขนาด/น้ำหนัก ห้ามเดา — อ่านจากรูปสเปคหรือถามคน)
+export const AI_PARENT_EXTRA_FIELDS = [
+  { key: "category_id", th: "หมวดหมู่สินค้า", en: "Product category", kind: "option", max: 0 },
+  { key: "warranty", th: "รับประกัน", en: "Warranty", kind: "option", max: 0 },
+  { key: "size_length_cm", th: "กว้าง/ยาว (ซม.)", en: "Width/length (cm)", kind: "number", max: 500 },
+  { key: "size_height_cm", th: "สูง (ซม.)", en: "Height (cm)", kind: "number", max: 500 },
+  { key: "size_thickness_cm", th: "หนา/ลึก (ซม.)", en: "Thickness/depth (cm)", kind: "number", max: 500 },
+  { key: "weight_g", th: "น้ำหนัก (กรัม)", en: "Weight (g)", kind: "number", max: 200000 },
+] as const;
+export type AiParentExtraField = (typeof AI_PARENT_EXTRA_FIELDS)[number]["key"];
+const EXTRA_BY_KEY = new Map(AI_PARENT_EXTRA_FIELDS.map((f) => [f.key as string, f]));
+/** ชื่อสีของ SKU (ช่องต้นทาง — color_platform_th/en ระบบคำนวณเองจากช่องนี้) */
+export const AI_SKU_FIELDS = [
+  { key: "color_th", th: "สี (ไทย)", en: "Color (TH)" },
+  { key: "color", th: "สี (อังกฤษ)", en: "Color (EN)" },
+] as const;
+export type AiSkuField = (typeof AI_SKU_FIELDS)[number]["key"];
+/** คีย์ร่างของช่อง SKU: "sku:<sku id>:color" */
+export const skuKey = (skuId: string, col: AiSkuField): string => `sku:${skuId}:${col}`;
+export function parseSkuKey(key: string): { skuId: string; col: AiSkuField } | null {
+  const m = /^sku:([0-9a-f-]{36}):(color_th|color)$/i.exec(key);
+  return m ? { skuId: m[1], col: m[2] as AiSkuField } : null;
+}
+export const isParentKey = (k: string): boolean => FIELD_BY_KEY.has(k) || EXTRA_BY_KEY.has(k);
+/** ตัวเลือกรับประกันสำรอง (ของจริงอ่านจากทะเบียน field กลาง erp_module_fields.options) */
+export const WARRANTY_FALLBACK = ["1 ปี", "2 ปี", "3 ปี", "5 ปี", "1 เดือน", "2 เดือน", "3 เดือน", "6 เดือน", "7 วัน", "15 วัน", "45 วัน", "ไม่มีรับประกัน", "ตลอดอายุการใช้งาน"];
+
+/**
+ * ทำความสะอาดช่องที่ไม่ใช่ข้อความยาว (หมวด/รับประกัน/ขนาด/น้ำหนัก + สี SKU) — คืนเป็นข้อความทุกช่อง (เก็บในร่างได้เลย)
+ * ตัวเลขต้อง > 0 และไม่เกินเพดาน · ค่าว่าง = ไม่แตะ · ตรวจว่าอยู่ในรายการ (หมวด/รับประกัน) ทำที่เซิร์ฟเวอร์
+ */
+export function cleanFieldsPatch(parent: unknown, skus: unknown): { patch: Record<string, string>; rejected: string[] } {
+  const patch: Record<string, string> = {};
+  const rejected: string[] = [];
+  if (parent && typeof parent === "object") {
+    for (const [k, v] of Object.entries(parent as Record<string, unknown>)) {
+      const f = EXTRA_BY_KEY.get(k);
+      if (!f) { rejected.push(k); continue; }
+      if (v === null || v === undefined || String(v).trim() === "") continue;
+      if (f.kind === "number") {
+        const n = Number(String(v).replace(/,/g, "").trim());
+        if (!Number.isFinite(n) || n <= 0 || n > f.max) { rejected.push(`${k} (ตัวเลขไม่ถูกต้อง)`); continue; }
+        patch[k] = String(Math.round(n * 100) / 100);
+      } else patch[k] = String(v).trim().slice(0, 120);
+    }
+  }
+  if (Array.isArray(skus)) {
+    for (const s of skus.slice(0, 200)) {
+      if (!s || typeof s !== "object") continue;
+      const o = s as Record<string, unknown>;
+      const id = typeof o.sku_id === "string" ? o.sku_id.trim() : "";
+      if (!/^[0-9a-f-]{36}$/i.test(id)) { rejected.push(`sku ${String(o.sku_id ?? o.code ?? "?")}`); continue; }
+      for (const f of AI_SKU_FIELDS) {
+        const v = o[f.key];
+        if (typeof v === "string" && v.trim()) patch[skuKey(id, f.key)] = v.trim().slice(0, 60);
+      }
+    }
+  }
+  return { patch, rejected };
+}
+
+/** ทำความสะอาดร่างที่หัวหน้าแก้ก่อนใช้ — ทุกชนิดคีย์ (ข้อความ · ช่องเพิ่ม · สี SKU) */
+export function cleanDraftValues(raw: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const text: Record<string, unknown> = {}, extra: Record<string, unknown> = {};
+  const skus = new Map<string, Record<string, unknown>>();
+  for (const [k, v] of Object.entries(raw)) {
+    if (FIELD_BY_KEY.has(k)) text[k] = v;
+    else if (EXTRA_BY_KEY.has(k)) extra[k] = v;
+    else { const s = parseSkuKey(k); if (s) skus.set(s.skuId, { ...(skus.get(s.skuId) ?? { sku_id: s.skuId }), [s.col]: v }); }
+  }
+  Object.assign(out, cleanTextPatch(text).patch, cleanFieldsPatch(extra, [...skus.values()]).patch);
+  return out;
+}
 
 /**
  * ทำความสะอาดข้อความที่ AI ส่งมา: เอาเฉพาะช่องที่อนุญาต · ข้อความว่าง = ไม่แตะช่องนั้น · ตัดความยาวเกิน
@@ -172,7 +253,9 @@ export const DRAFT_RESTORE_DAYS = 30;
 /** คำสั่งที่ประตูส่งให้ AI ตอนเชื่อมต่อ (MCP initialize.instructions) — กติกาเดียวกันทุก AI */
 export function serverInstructions(): string {
   return [
-    "You are connected to the company ERP (product master data). Always call `whoami` first: it tells you the user's name, language and save mode.",
+    "You are connected to the company ERP (product master data + creative/product tasks). Always call `whoami` first: it tells you the user's name, language and save mode.",
+    "Two kinds of work: (a) product text — find_products / get_product / get_product_images / save_product_text; (b) tasks — list_tasks (WIP, overdue first) → get_task_readiness (what is missing + a plan) → get_field_options → save_product_fields. If a request could mean either (e.g. just a product code), ask which one before doing anything.",
+    "Task readiness flow: group missing items as (1) you can fill now (2) need the user — offer numbered options from the real pick lists (3) cannot be done here (photos, prices, listings → give the ERP link). Never invent sizes or weights; read numbers only from spec photos. Preview all changes, save only after a clear yes, then report the new readiness score.",
     "Writing product details: find_products → get_product (facts, brand card, owner writing rules) → get_product_images (look at the photos yourself) → write → show the user a preview → save_product_text only after the user clearly agrees.",
     "Preview format: one block per field, showing the old value → the new value. Let the user pick which fields to save.",
     "Thai is the main language of product text. Always write the Thai fields (name_th, introduction, description) and their English pairs (name_en, introduction_en, english_description) unless the user asks for fewer fields.",

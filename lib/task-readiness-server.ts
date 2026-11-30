@@ -50,16 +50,17 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
   return { ok: true, parents };
 }
 
-async function loadRules(admin: Db) {
+/** ข้อเช็กที่ตั้งไว้ต่อประเภทงาน (ui_config) — ใช้ร่วมกับประตู Claude/Codex (get_task_readiness) */
+export async function loadReadinessRules(admin: Db) {
   const { data } = await admin.from("ui_config").select("value").eq("key", READINESS_RULES_KEY).maybeSingle();
   return cleanReadinessRules((data as { value?: unknown } | null)?.value ?? null);
 }
 
 /** ผ่าน/ทั้งหมด (ไม่นับข้อลงร้าน) · งานยังไม่ผูกสินค้า = null */
-export async function computeTaskReadiness(admin: Db, task: { id: string; task_type: string | null }, rules?: Awaited<ReturnType<typeof loadRules>>): Promise<{ done: number; total: number } | null> {
+export async function computeTaskReadiness(admin: Db, task: { id: string; task_type: string | null }, rules?: Awaited<ReturnType<typeof loadReadinessRules>>): Promise<{ done: number; total: number } | null> {
   const r = await loadReadinessParents(admin, task.id);
   if (!r.ok || !r.parents.length) return null;
-  const keys = readinessKeysFor(rules ?? await loadRules(admin), task.task_type).filter((k) => k !== "platform");
+  const keys = readinessKeysFor(rules ?? await loadReadinessRules(admin), task.task_type).filter((k) => k !== "platform");
   const s = readinessSummary(taskReadiness(r.parents, keys, {}));
   return { done: s.done, total: s.total };
 }
@@ -76,7 +77,7 @@ export async function fillMissingReadiness(admin: Db, limit = 8): Promise<number
   const { data } = await q;
   const rows = ((data ?? []) as { id: string; task_type: string | null; status: string }[]).filter((x) => !closed.includes(x.status)).slice(0, limit);
   if (!rows.length) return 0;
-  const rules = await loadRules(admin);
+  const rules = await loadReadinessRules(admin);
   for (const row of rows) {
     try { await saveTaskReadiness(admin, row.id, await computeTaskReadiness(admin, row, rules)); } catch { /* ข้ามงานที่โหลดไม่ได้ รอบหน้าค่อยลองใหม่ */ }
   }

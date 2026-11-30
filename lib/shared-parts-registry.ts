@@ -981,7 +981,7 @@ export const SHARED_PARTS: SharedPart[] = [
     key: "ai-connect", label: "ประตู ERP ให้ Claude / Codex (MCP)", code: "app/api/mcp · lib/ai-connect · lib/ai-connect-server · lib/ai-connect-oauth · lib/mcp/erp-tools-server", category: "system",
     source: { path: "lib/ai-connect-server" },
     what: "ให้ AI ภายนอก (Claude Code · Codex · แอป Claude เว็บ/มือถือ) เรียกเครื่องมือ ERP ด้วยรหัสส่วนตัว erp_pat_ หรือล็อกอินด้วยบัญชี ERP (OAuth 2.1 · erp_oat_ · หน้าอนุญาต /auth/authorize) — ทั้งสองแบบอยู่ในตาราง erp_api_tokens จัดการที่ /account/ai-connect · ทำได้เท่าสิทธิ์เจ้าของรหัส · ระดับ บันทึกตรง/ร่าง/อ่าน/ปิด ตั้งตามตำแหน่ง+ยกเว้นรายคน · ภาษาที่คุยรายคน (EN = แปลไทยกลับให้ดู) · จำกัด 60 ครั้ง/นาที · ลง audit ai_connect.tool ทุกครั้ง · ไม่กินเครดิต AI ของ ERP",
-    when: "เพิ่มงานให้ Claude/Codex สั่งได้ → เพิ่มเครื่องมือใน ERP_TOOLS + runTool (lib/mcp/erp-tools-server) · ตรวจรหัสด้วย authenticateAiConnect",
+    when: "เพิ่มงานให้ Claude/Codex สั่งได้ → เพิ่มเครื่องมือใน ERP_TOOLS + runTool (lib/mcp/erp-tools-server) หรือแยกโมดูลแบบ lib/mcp/erp-task-tools-server (งาน WIP + ความพร้อม) · ตรวจรหัสด้วย authenticateAiConnect",
     notWhen: "ห้ามใช้ guardApi กับรหัสส่วนตัว (guardApi อ่าน Bearer เป็นการล็อกอินเบราว์เซอร์) · ห้ามให้ AI เขียนช่องคำนวณ (platform_description) · ห้ามทำประตู/ตัวตรวจรหัส/ประตูล็อกอิน OAuth ตัวที่ 2 (ต่อยอด lib/ai-connect-oauth-server)",
     doc: "ai-connect.md",
   },
@@ -994,7 +994,7 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "ai-connect.md",
   },
   {
-    key: "product-text-save", label: "ทางบันทึกข้อความสินค้าฝั่งเซิร์ฟเวอร์", code: "saveProductText", category: "system",
+    key: "product-text-save", label: "ทางบันทึกข้อมูลสินค้าฝั่งเซิร์ฟเวอร์ (ข้อความ · หมวด · รับประกัน · ขนาด · สี SKU)", code: "saveProductFields · saveProductText", category: "system",
     source: { path: "lib/product-text-save-server" },
     what: "บันทึกชื่อ/แนะนำ/รายละเอียด (ไทย+อังกฤษ) ของ Parent SKU เหมือนปุ่มบันทึก: สิทธิ์ระดับฟิลด์ตามตำแหน่ง · จดเวอร์ชันเก่าติดป้ายรอบ (ย้อนทั้งรอบได้) · audit จากอะไรเป็นอะไร · Platform Description คำนวณใหม่",
     when: "งานที่ไม่มีการล็อกอินผ่านเบราว์เซอร์แต่ต้องแก้ข้อความสินค้า (ประตู Claude/Codex · หัวหน้ากดใช้ร่าง AI)",

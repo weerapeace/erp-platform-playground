@@ -30,6 +30,15 @@ export const VERSIONED_TEXT_FIELDS: Record<string, readonly string[]> = {
 };
 /** รูปปก — จดเป็น kind=image field_key=cover */
 export const COVER_COLUMN = "cover_image_r2_key";
+/**
+ * ช่องที่ "จดเวอร์ชันเฉพาะตอน AI แก้" (ประตู Claude/Codex · ใช้ร่าง AI — lib/product-text-save-server) → ย้อนทั้งรอบได้
+ * ปุ่มบันทึกในหน้าจอปกติยังไม่จดช่องเหล่านี้ (ไม่เปลี่ยนพฤติกรรมเดิม) · ย้อนได้ผ่าน restoreVersion เหมือนช่องข้อความ
+ */
+export const AI_VERSIONED_EXTRA: Record<string, readonly string[]> = {
+  parent_skus_v2: ["category_id", "warranty", "size_length_cm", "size_height_cm", "size_thickness_cm", "weight_g"],
+  skus_v2: ["color_th", "color"],
+};
+const restorableFields = (table: string): readonly string[] => [...(VERSIONED_TEXT_FIELDS[table] ?? []), ...(AI_VERSIONED_EXTRA[table] ?? [])];
 export const VERSIONED_TABLES = Object.keys(VERSIONED_TEXT_FIELDS);
 
 export type ImageFieldKey = "cover" | "gallery" | "description_images";
@@ -54,7 +63,7 @@ export function editContextFromRequest(request: Request): { taskId: string | nul
 const ctxMeta = (a: VersionActor) => (a.subtaskId ? { subtask_id: a.subtaskId } : {});
 
 export type FieldChange =
-  | { kind: "field"; field_key: string; old_value: string | null; new_value: string | null }
+  | { kind: "field"; field_key: string; old_value: string | null; new_value: string | null; /** ป้ายอ่านง่าย (เช่น ชื่อหมวดแทนรหัส) */ old_label?: string | null; new_label?: string | null }
   | { kind: "image"; field_key: "cover"; old_key: string; new_key: string | null };
 
 const norm = (v: unknown): string | null => {
@@ -101,7 +110,7 @@ export async function captureFieldVersions(
     r2_key: c.kind === "image" ? c.old_key : null,
     source: args.source ?? "master_edit",
     changed_by: args.actorId ?? null, actor_name: args.actorName ?? null, task_id: args.taskId ?? null,
-    meta: { ...ctxMeta(args), ...(args.meta ?? {}) },   // meta.round = แก้รอบเดียวกัน (ย้อนทั้งรอบได้) · meta.via = Claude/Codex
+    meta: { ...ctxMeta(args), ...(args.meta ?? {}), ...(c.kind === "field" && (c.old_label || c.new_label) ? { old_label: c.old_label ?? null, new_label: c.new_label ?? null } : {}) },   // meta.round = แก้รอบเดียวกัน (ย้อนทั้งรอบได้) · meta.via = Claude/Codex
   }));
   try {
     const { error } = await admin.from(TABLE).insert(rows);
@@ -184,7 +193,7 @@ export type RecordVersion = {
   old_value: unknown; new_value: unknown; r2_key: string | null; image_url: string | null;
   source: string | null; task_id: string | null; actor_name: string | null; changed_at: string;
   /** แก้รอบเดียวกัน (เช่น Claude บันทึก 3 ช่องพร้อมกัน) → ปุ่ม "ย้อนทั้งรอบ" · via = ช่องทาง (Claude Code / Codex) */
-  round?: string | null; via?: string | null;
+  round?: string | null; via?: string | null; old_label?: string | null;
 };
 
 const GALLERY_MAX = 9;   // เท่ากับ maxItems ของแกลเลอรีสินค้าในตัวแก้สินค้ากลาง
@@ -199,7 +208,7 @@ const ctFromKey = (key: string): string => {
 export type CurrentState = { text: Record<string, string | null>; cover: string | null; gallery: Set<string>; description: Set<string> };
 
 export async function loadCurrentState(admin: Admin, table: string, id: string): Promise<CurrentState> {
-  const textCols = VERSIONED_TEXT_FIELDS[table] ?? [];
+  const textCols = restorableFields(table);
   const [{ data: row }, { data: att }, { data: use }] = await Promise.all([
     admin.from(table).select([...textCols, COVER_COLUMN].join(",")).eq("id", id).maybeSingle(),
     admin.from("erp_playground_attachments").select("file_path").eq("entity_type", table).eq("entity_id", id),
@@ -254,7 +263,7 @@ export async function restoreVersion(admin: Admin, versionId: string, actor: Ver
   if (isVersionCurrent({ kind: v.kind as "field" | "image", field_key: fk, old_value: v.old_value, r2_key: v.r2_key }, cur)) return done(true);
 
   if (v.kind === "field") {
-    if (!VERSIONED_TEXT_FIELDS[table].includes(fk)) return { ok: false, error: "ช่องนี้ไม่รองรับการย้อนเวอร์ชัน", status: 400 };
+    if (!restorableFields(table).includes(fk)) return { ok: false, error: "ช่องนี้ไม่รองรับการย้อนเวอร์ชัน", status: 400 };
     const target = norm(v.old_value);
     const { error } = await admin.from(table).update({ [fk]: target }).eq("id", id);
     if (error) return { ok: false, error: "ย้อนกลับไม่สำเร็จ กรุณาลองใหม่", status: 400 };
@@ -326,6 +335,7 @@ export async function listVersions(admin: Admin, table: string, id: string, opts
   return ((data ?? []) as (Omit<RecordVersion, "image_url" | "round" | "via"> & { meta?: Record<string, unknown> | null })[]).map(({ meta, ...r }) => ({
     ...r, image_url: r.r2_key ? r2ImageUrl(r.r2_key) : null,
     round: typeof meta?.round === "string" ? meta.round : null, via: typeof meta?.via === "string" ? meta.via : null,
+    old_label: typeof meta?.old_label === "string" ? meta.old_label : null,
   }));
 }
 

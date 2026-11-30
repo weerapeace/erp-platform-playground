@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
-import { AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, staleFields } from "@/lib/ai-connect";
+import { AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, parseSkuKey, staleFields } from "@/lib/ai-connect";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,11 +32,29 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const rows = (await listDrafts(admin, { entityId, statuses: ["pending", "returned", "discarded"], limit: 20 }))
     .filter((d) => d.status !== "discarded" || Date.now() - Date.parse(d.updated_at) < DRAFT_RESTORE_DAYS * 86_400_000);
   if (!rows.length) return NextResponse.json({ data: [], current: {}, error: null });
-  const { data: cur } = await admin.from("parent_skus_v2").select(["id", ...AI_TEXT_KEYS].join(",")).eq("id", entityId).maybeSingle();
-  const current = (cur ?? {}) as unknown as Record<string, unknown>;
+  const pCols = [...AI_TEXT_KEYS, ...AI_PARENT_EXTRA_FIELDS.map((f) => f.key)];
+  const allKeys = [...new Set(rows.flatMap((d) => Object.keys(d.fields)))];
+  const skuIds = [...new Set(allKeys.map((k) => parseSkuKey(k)?.skuId).filter((x): x is string => !!x))];
+  const [{ data: cur }, { data: skus }] = await Promise.all([
+    admin.from("parent_skus_v2").select(["id", ...pCols].join(",")).eq("id", entityId).maybeSingle(),
+    skuIds.length ? admin.from("skus_v2").select("id, code, color_th, color").in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
+  ]);
+  const p = (cur ?? {}) as unknown as Record<string, unknown>;
+  const skuRows = (skus ?? []) as { id: string; code: string; color_th: string | null; color: string | null }[];
+  const skuById = new Map(skuRows.map((s) => [s.id, s]));
+  // ค่าปัจจุบันตามคีย์ร่าง (ช่อง Parent + "sku:<id>:สี") — ไว้เทียบ "ของเดิม → ร่าง" + เตือนมีคนแก้หลังร่าง
+  const current: Record<string, string | null> = Object.fromEntries(pCols.map((k) => [k, p[k] == null ? null : String(p[k])]));
+  for (const k of allKeys) { const s = parseSkuKey(k); if (s) { const v = skuById.get(s.skuId)?.[s.col]; current[k] = v == null ? null : String(v); } }
+  // ป้ายอ่านง่าย: รหัส SKU · ชื่อหมวดหมู่ (ร่าง/ของเดิมเก็บเป็นรหัส)
+  const catIds = [...new Set(rows.flatMap((d) => [d.fields.category_id, d.base.category_id]).concat([current.category_id]).filter((x): x is string => !!x))];
+  const { data: cats } = catIds.length ? await admin.from("product_categories").select("id, name, display_name").in("id", catIds) : { data: [] };
   return NextResponse.json({
     data: rows.map((d) => ({ ...d, stale: staleFields(d.base, current, Object.keys(d.fields)) })),
-    current: Object.fromEntries(AI_TEXT_KEYS.map((k) => [k, (current[k] as string | null) ?? null])),
+    current,
+    labels: {
+      skus: Object.fromEntries(skuRows.map((s) => [s.id, s.code])),
+      categories: Object.fromEntries(((cats ?? []) as { id: string; name: string; display_name: string | null }[]).map((c) => [c.id, c.display_name || c.name])),
+    },
     error: null,
   });
 }

@@ -16,6 +16,7 @@ import { saveProductText } from "@/lib/product-text-save-server";
 import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { AI_TEXT_FIELDS, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
+import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PARENT_PAGE = "/master/parent-skus";
@@ -109,6 +110,8 @@ export const ERP_TOOLS = [
 
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
+/** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -319,17 +322,18 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
-  try { res = await runToolInner(ctx, name, args); }
+  try { res = isTaskTool(name) ? await runTaskTool(ctx, name, args) : await runToolInner(ctx, name as ToolName, args); }
   catch (e) {
     console.error("[mcp] tool", name, e);
     res = err("The ERP had a problem running this tool. Try again in a moment.");
   }
   const brief: Record<string, unknown> = {};
-  for (const k of ["id", "code", "query", "missing_description_only", "brand", "max", "status"]) if (k in args) brief[k] = args[k];
-  if (name === "save_product_text" && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
+  for (const k of ["id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
+  if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
+  if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {
     action: "ai_connect.tool", entityType: "erp_api_tokens", entityId: ctx.token.id, actorId: ctx.user.id, actorName: ctx.user.name,
     metadata: { tool: name, via: viaLabel(ctx.token.client), token: ctx.token.name, mode: ctx.mode, args: brief, ok: !res.isError },
