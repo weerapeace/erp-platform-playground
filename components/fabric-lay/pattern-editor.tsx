@@ -22,7 +22,7 @@ import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/li
 import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
-import { BagViewsEditor } from "./bag-views";
+import { BagViewsEditor, CalloutPreview } from "./bag-views";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
 type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[] };
@@ -43,7 +43,8 @@ export function PatternEditor({ id }: { id: string }) {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
-  const [ask, askNode] = useAsk();             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
+  const [ask, askNode] = useAsk();
+  const [viewKey, setViewKey] = useState("");   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
   const [, force] = useState(0);
 
   const load = useCallback(async () => {
@@ -234,7 +235,7 @@ export function PatternEditor({ id }: { id: string }) {
 
       <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
         <div className="space-y-1">
-          <BagViewsEditor views={doc.bag_views} pieces={shown} ro={ro} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
+          <BagViewsEditor views={doc.bag_views} pieces={shown} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
             onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
           <p className="text-[11px] text-slate-500">รูปแต่ละด้าน + หมุด ไปอยู่ใน JPEG ให้ AI — บอกว่าชิ้นไหนอยู่ตรงไหนของกระเป๋า (ไซส์ {curLabel})</p>
         </div>
@@ -253,6 +254,8 @@ export function PatternEditor({ id }: { id: string }) {
           )}
         </div>
       </div>
+
+      <CalloutPreview view={doc.bag_views.find((v) => v.key === viewKey) ?? doc.bag_views[0] ?? null} pieces={shown} />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs text-slate-500">ไซส์:</span>

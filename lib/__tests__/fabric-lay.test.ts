@@ -214,6 +214,17 @@ describe("รูปกระเป๋าแต่ละด้าน + หมุ�
     expect(viewsOf({ bag_image: "a.jpg" })).toMatchObject([{ label: "ด้านหน้า", image: "a.jpg", pins: [] }]);
     expect(viewsOf({})).toEqual([]);
   });
+  it("ชิ้นเดียวหลายจุด + ชื่อจุด + จุดบนชิ้น (ไม่มี = กลางชิ้น)", () => {
+    const r = cleanBagViews([{ key: "v1", label: "ด้านหน้า", image: "a.jpg", pins: [
+      { id: "q1", piece: "pf", name: "ด้านหน้า", part: "front", x: 0.5, y: 0.2, px: 0.5, py: 0.1, label: "ฝา" },
+      { id: "q2", piece: "pf", name: "ด้านหน้า", part: "front", x: 0.5, y: 0.7, px: 3, py: 0 },
+    ] }]);
+    const pins = r.ok ? r.value[0].pins : [];
+    expect(pins[0]).toMatchObject({ id: "q1", label: "ฝา", px: 0.5, py: 0.1 });
+    expect(pins[1].px).toBeUndefined();
+    const got = resolvePins(pins, [front]);
+    expect(got.map((g) => [g.piece.id, g.label, g.px])).toEqual([["pf", "ฝา", 0.5], ["pf", "", 0.5]]);
+  });
   it("หมุดใช้กับไซส์อื่นที่ชื่อ+ส่วนเดียวกันได้", () => {
     const L = { ...front, id: "lf", size: "sL" };
     const got = resolvePins([{ piece: "pf", name: "ด้านหน้า", part: "front", x: 0.3, y: 0.6 }], [L, side]);

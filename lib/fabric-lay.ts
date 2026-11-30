@@ -460,7 +460,11 @@ export const scalePctFromMeasure = (fileCm: number, realCm: number): number | nu
 
 // ─── รูปกระเป๋าแต่ละด้าน + หมุดชี้ชิ้น (ภาพสรุปให้ AI · เพิ่ม 2026-11-30) ─────────────
 /** หมุด: ชิ้นนี้อยู่ตรงไหนบนรูปด้านนี้ (x,y = 0–1) · เก็บชื่อ+ส่วนไว้ด้วย ไซส์อื่นที่ชื่อเดียวกันใช้หมุดร่วมได้ */
-export type BagPin = { piece: string; name: string; part: LayPart; x: number; y: number };
+export type BagPin = {
+  piece: string; name: string; part: LayPart; x: number; y: number;
+  /** รหัสจุด (ชิ้นเดียวมีได้หลายจุด) · ชื่อจุด เช่น "ฝา" · px,py = จุดต้นลูกศรบนชิ้น (0–1 ในกรอบเส้นเย็บ · ไม่มี = กลางชิ้น) */
+  id?: string; label?: string; px?: number; py?: number;
+};
 export type BagView = { key: string; label: string; image: string; pins: BagPin[] };
 export const VIEW_LABELS = ["ด้านหน้า", "ด้านหลัง", "ด้านข้าง", "ด้านล่าง", "ด้านบน", "ด้านใน"];
 export const MAX_VIEWS = 6;
@@ -480,7 +484,12 @@ export function cleanBagViews(raw: unknown): Clean<BagView[]> {
       const q = (p ?? {}) as Record<string, unknown>;
       const x = fin(q.x), y = fin(q.y), piece = String(q.piece ?? "");
       if (!ID.test(piece) || x == null || y == null || x < 0 || x > 1 || y < 0 || y > 1) continue;
-      pins.push({ piece, name: str(q.name, 80), part: isPart(q.part) ? q.part : "other", x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 });
+      const pin: BagPin = { piece, name: str(q.name, 80), part: isPart(q.part) ? q.part : "other", x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
+      const pid = String(q.id ?? ""); if (ID.test(pid)) pin.id = pid;
+      const label = str(q.label, 30); if (label) pin.label = label;
+      const px = fin(q.px), py = fin(q.py);
+      if (px != null && py != null && px >= 0 && px <= 1 && py >= 0 && py <= 1) { pin.px = Math.round(px * 10000) / 10000; pin.py = Math.round(py * 10000) / 10000; }
+      pins.push(pin);
     }
     out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins });
   }
@@ -492,14 +501,20 @@ export function viewsOf(p: { bag_views?: BagView[] | null; bag_image?: string | 
   return p?.bag_image ? [{ key: "v_front", label: "ด้านหน้า", image: p.bag_image, pins: [] }] : [];
 }
 /** หมุดของรูปด้านนี้ → ชิ้นของกระเป๋าใบนี้ (ตามไซส์): ตรงรหัสก่อน ไม่ตรง = ชิ้นที่ส่วน+ชื่อเดียวกัน (ไซส์อื่นที่คัดลอกมา) */
-export function resolvePins(pins: BagPin[], pieces: LayPiece[]): { piece: LayPiece; x: number; y: number }[] {
-  const out: { piece: LayPiece; x: number; y: number }[] = [];
-  const used = new Set<string>();
-  for (const pin of pins) {
-    const hit = pieces.find((p) => p.id === pin.piece) ?? pieces.find((p) => !used.has(p.id) && p.part === pin.part && p.name === pin.name);
-    if (!hit || used.has(hit.id)) continue;
-    used.add(hit.id); out.push({ piece: hit, x: pin.x, y: pin.y });
-  }
+export type ResolvedPin = { id: string; piece: LayPiece; x: number; y: number; px: number; py: number; label: string };
+export function resolvePins(pins: BagPin[], pieces: LayPiece[]): ResolvedPin[] {
+  const out: ResolvedPin[] = [];
+  const map = new Map<string, LayPiece | null>();   // รหัสชิ้นในหมุด → ชิ้นของใบนี้ (ชิ้นเดียวมีหลายจุดได้)
+  const taken = new Set<string>();
+  pins.forEach((pin, i) => {
+    let hit = map.get(pin.piece);
+    if (hit === undefined) {
+      hit = pieces.find((p) => p.id === pin.piece) ?? pieces.find((p) => !taken.has(p.id) && p.part === pin.part && p.name === pin.name) ?? null;
+      map.set(pin.piece, hit); if (hit) taken.add(hit.id);
+    }
+    if (!hit) return;
+    out.push({ id: pin.id ?? `p${i}`, piece: hit, x: pin.x, y: pin.y, px: pin.px ?? 0.5, py: pin.py ?? 0.5, label: pin.label ?? "" });
+  });
   return out;
 }
 /** คำสั่งสร้างรูปให้ AI (ฝังในหัว JPEG + ปุ่มคัดลอก) · style = ส่วนที่ผู้ใช้แก้เองได้ (พื้นหลัง/แสง/มุมกล้อง) */

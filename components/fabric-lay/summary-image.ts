@@ -10,6 +10,7 @@
 import { loadImageEl } from "@/components/image-crop-picker";
 import { bagLetters, describePlaced, partLabel, partLabelEn, polyBoxOf, sizeLabel, type LayPiece, type Placed, type M6 } from "@/lib/fabric-lay";
 import type { Pt } from "@/lib/pattern-shape";
+import { drawCallout, pinTitles, type CalloutPiece, type CalloutPin } from "./callout";
 
 export type SummaryInput = {
   fabricUrl: string; W: number; H: number; fabricName: string; planName: string;
@@ -246,4 +247,101 @@ export function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+// ─── JPEG ให้ AI แบบลูกศร: 1 หน้า ต่อ 1 ด้านกระเป๋า (2026-11-30 · ชิ้นรอบรูปกระเป๋า + ลูกศรชี้) ───────────
+/**
+ * ทุกหน้า: หัว · กล่องคำสั่ง · รูปกระเป๋าด้านนั้นกลางหน้า + ชิ้นที่มีจุดในด้านนั้นวางรอบ ๆ (ผ้าจริง) + ลูกศร
+ * หน้าสุดท้ายต่อท้าย: ชิ้นที่ยังไม่ได้ชี้ในด้านไหนเลย + คำอธิบายทุกชิ้น
+ * ไม่มีจุดเลยสักด้าน = ใช้ภาพแบบเดิม (renderBagSummary mode ai) 1 หน้า
+ */
+export async function renderAiPages(inp: SummaryInput & { viewPins: { label: string; image: string | null; pins: CalloutPin[] }[] }): Promise<HTMLCanvasElement[]> {
+  const pinned = inp.viewPins.filter((v) => v.pins.length);
+  if (!pinned.length) return [await renderBagSummary({ ...inp, mode: "ai" })];
+  const { W, H, bag } = inp;
+  const mine = inp.placed.filter((p) => p.bag.key === bag.key);
+  const letters = bagLetters(inp.placed, bag.key, bag.pieces);
+  const sortL = (a: Placed, b: Placed) => (letters.get(a.item.id) ?? "").localeCompare(letters.get(b.item.id) ?? "", "en", { numeric: true });
+  const fab = await loadImageEl(inp.fabricUrl);
+  const kx = W / fab.naturalWidth, ky = H / fab.naturalHeight;
+  // ชิ้นละ 1 รูป (ตัวแรกของชิ้นนั้น) · ตัวอักษรรวมทุกตัวที่วาง (B,C)
+  const cps: CalloutPiece[] = bag.pieces.flatMap((pc) => {
+    const its = mine.filter((p) => p.piece.id === pc.id).sort(sortL);
+    if (!its.length) return [];
+    const p0 = its[0];
+    return [{
+      id: pc.id, letters: its.map((p) => letters.get(p.item.id) ?? "").join(","), title: `${partLabel(pc.part)}${pc.name !== partLabel(pc.part) ? ` (${pc.name})` : ""}`,
+      local: p0.local, flip: p0.item.flip,
+      paint: (ctx: CanvasRenderingContext2D, ox: number, oy: number, s: number) => {
+        const { M } = showFrame(p0);
+        const T = mul([s, 0, 0, s, ox, oy], mul(inv(M), [kx, 0, 0, ky, 0, 0]));
+        ctx.setTransform(T[0], T[1], T[2], T[3], T[4], T[5]); ctx.drawImage(fab, 0, 0); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      },
+    }];
+  });
+  const imgs = await Promise.all(pinned.map((v) => (v.image ? loadImageEl(v.image).catch(() => null) : Promise.resolve(null))));
+  const meas = document.createElement("canvas").getContext("2d")!;
+  const cmdLines = (font: string, t: string) => { meas.font = font; return wrap(meas, t, OUT_W - PAD * 2 - 48); };
+  const enL = inp.prompt ? cmdLines(`bold 27px ${FONT}`, inp.prompt.en) : [], thL = inp.prompt ? cmdLines(`25px ${FONT}`, inp.prompt.th) : [];
+  const cmdH = inp.prompt ? 70 + enL.length * 38 + 14 + thL.length * 35 + 34 : 0;
+  const pinnedIds = new Set(pinned.flatMap((v) => v.pins.map((p) => p.piece)));
+  const loose = cps.filter((c) => !pinnedIds.has(c.id));
+  meas.font = `26px ${FONT}`;
+  const desc = mine.sort(sortL).flatMap((p) => {
+    const s = polyBoxOf(p.local.sew);
+    const t = [`${letters.get(p.item.id) ?? ""} = ${partLabel(p.piece.part)} (${partLabelEn(p.piece.part)})`, p.piece.name, `ขนาดสำเร็จ ${sizeLabel(s.w, s.h)}`, p.piece.note, p.item.note].filter(Boolean).join(" · ");
+    return wrap(meas, t, OUT_W - PAD * 2 - 20);
+  });
+  const pinNotes = pinned.flatMap((v) => { const tt = pinTitles(v.pins, cps); return v.pins.filter((p) => p.label).map((p) => `${v.label}: ${tt.get(p.id)}`); });
+  const calloutH = 1150;
+  return pinned.map((v, i) => {
+    const last = i === pinned.length - 1;
+    const looseS = loose.length ? Math.min(320 / Math.max(1, ...loose.map((c) => Math.max(c.local.w, c.local.h))), 20) : 0;
+    const looseH = last && loose.length ? 70 + Math.max(...loose.map((c) => c.local.h)) * looseS + 60 : 0;
+    const descH = last ? 70 + (desc.length + pinNotes.length) * 38 + 20 : 0;
+    const Hh = 150 + cmdH + calloutH + 60 + looseH + descH + PAD;
+    const cv = document.createElement("canvas"); cv.width = OUT_W; cv.height = Math.round(Hh);
+    const ctx = cv.getContext("2d")!;
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, OUT_W, Hh); ctx.textBaseline = "top";
+    ctx.fillStyle = bag.color; ctx.fillRect(0, 0, 14, Hh);
+    ctx.fillStyle = "#0f172a"; ctx.font = `bold 44px ${FONT}`;
+    ctx.fillText(`${bag.label} · ${bag.name}`.slice(0, 70), PAD, 36);
+    ctx.fillStyle = "#475569"; ctx.font = `28px ${FONT}`;
+    ctx.fillText(`รูปที่ ${i + 1}/${pinned.length} · ${v.label} · ผ้า ${inp.fabricName} · ลูกศร = ชิ้นนี้ไปอยู่ตรงนี้ของกระเป๋า`, PAD, 94);
+    if (cmdH) {
+      const y0 = 140;
+      ctx.fillStyle = "#eef2ff"; ctx.strokeStyle = "#4f46e5"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(PAD, y0, OUT_W - PAD * 2, cmdH - 24, 18); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#3730a3"; ctx.font = `bold 26px ${FONT}`; ctx.fillText("INSTRUCTION FOR AI · คำสั่งสร้างรูป", PAD + 24, y0 + 20);
+      let yy = y0 + 64;
+      ctx.fillStyle = "#1e1b4b"; ctx.font = `bold 27px ${FONT}`; for (const l of enL) { ctx.fillText(l, PAD + 24, yy); yy += 38; }
+      yy += 14; ctx.fillStyle = "#4338ca"; ctx.font = `25px ${FONT}`; for (const l of thL) { ctx.fillText(l, PAD + 24, yy); yy += 35; }
+    }
+    const top = 150 + cmdH;
+    drawCallout(ctx, { x: PAD, y: top, w: OUT_W - PAD * 2, h: calloutH }, imgs[i] ?? null, cps, v.pins, { font: 28 });
+    ctx.fillStyle = "#0f172a"; ctx.font = `bold 28px ${FONT}`; ctx.textAlign = "center";
+    ctx.fillText(`รูปกระเป๋า · ${v.label}`, OUT_W / 2, top + calloutH + 12); ctx.textAlign = "left";
+    let y = top + calloutH + 60;
+    if (last && loose.length) {
+      ctx.fillStyle = "#0f172a"; ctx.font = `bold 30px ${FONT}`; ctx.fillText("ชิ้นอื่นของกระเป๋าใบนี้ (ยังไม่ได้ชี้ตำแหน่ง)", PAD, y); y += 56;
+      let x = PAD;
+      for (const c of loose) {
+        const w = c.local.w * looseS, h = c.local.h * looseS;
+        const tf = (q: Pt): Pt => [x + (c.flip ? c.local.w - q[0] : q[0]) * looseS, y + q[1] * looseS];
+        ctx.save(); pathOf(ctx, c.local.cut, tf); ctx.clip(); c.paint?.(ctx, x, y, looseS); ctx.restore();
+        pathOf(ctx, c.local.cut, tf); ctx.strokeStyle = bag.color; ctx.lineWidth = 3; ctx.stroke();
+        ctx.fillStyle = "#0f172a"; ctx.font = `bold 24px ${FONT}`; ctx.fillText(`${c.letters} · ${c.title}`.slice(0, 30), x, y + h + 8);
+        x += Math.max(w, 240) + 40;
+      }
+      y += Math.max(...loose.map((c) => c.local.h)) * looseS + 60;
+    }
+    if (last) {
+      ctx.fillStyle = "#0f172a"; ctx.font = `bold 30px ${FONT}`; ctx.fillText("ชิ้นไหนคืออะไร", PAD, y); y += 50;
+      ctx.font = `26px ${FONT}`; ctx.fillStyle = "#0f172a";
+      for (const l of desc) { ctx.fillText(l, PAD, y); y += 38; }
+      ctx.fillStyle = "#4338ca";
+      for (const l of pinNotes) { ctx.fillText(l, PAD, y); y += 38; }
+    }
+    return cv;
+  });
 }

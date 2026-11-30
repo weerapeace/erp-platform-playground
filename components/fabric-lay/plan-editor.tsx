@@ -24,7 +24,7 @@ import {
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
 import { PieceThumb } from "./piece-thumb";
-import { canvasToJpeg, downloadBlob, renderBagSummary, stackCanvases } from "./summary-image";
+import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanvases } from "./summary-image";
 import { useAsk } from "./ask-modal";
 import { useUserPref } from "@/lib/use-user-pref";
 import { API, HOME, api, bagImgUrl, imgUrl, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
@@ -219,10 +219,27 @@ export function PlanEditor({ id }: { id: string }) {
     if (!plan || !fabric || !bags.length) return;
     setBusy("กำลังสร้างภาพ…");
     try {
+      if (mode === "ai") {
+        // ให้ AI: 1 รูป ต่อ 1 ด้านกระเป๋า (ชิ้นรอบกระเป๋า + ลูกศร) · โหลดแยกไฟล์ แนบหลายรูปใน ChatGPT ได้
+        let n = 0;
+        for (const b of bags) {
+          const info = bagInfo(b);
+          const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
+          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed, mode, prompt: promptOf(b), viewPins });
+          for (const [i, cv] of pages.entries()) {
+            const blob = await canvasToJpeg(cv);
+            downloadBlob(blob, `${plan.code}-${b.label}-AI${pages.length > 1 ? `-${i + 1}-${viewPins.filter((v) => v.pins.length)[i]?.label ?? ""}` : ""}.jpg`);
+            n++;
+            await new Promise((r) => setTimeout(r, 350));   // เบราว์เซอร์บางตัวกันโหลดหลายไฟล์พร้อมกัน
+          }
+        }
+        if (n > 1) toast.success(`โหลดแล้ว ${n} รูป (1 รูปต่อ 1 ด้านกระเป๋า) — ถ้าเบราว์เซอร์ถาม ให้กด "อนุญาต" ให้โหลดหลายไฟล์`);
+        setBusy(null); return;
+      }
       const cvs = [];
-      for (const b of bags) cvs.push(await renderBagSummary({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: bagInfo(b), placed, mode, prompt: mode === "ai" ? promptOf(b) : undefined }));
+      for (const b of bags) cvs.push(await renderBagSummary({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: bagInfo(b), placed, mode }));
       const blob = await canvasToJpeg(cvs.length > 1 ? stackCanvases(cvs) : cvs[0]);
-      downloadBlob(blob, `${plan.code}-${bags.length > 1 ? "ทุกใบ" : bags[0].label}${mode === "ai" ? "-AI" : "-ใบตัด"}.jpg`);
+      downloadBlob(blob, `${plan.code}-${bags.length > 1 ? "ทุกใบ" : bags[0].label}-ใบตัด.jpg`);
     } catch (e) { toast.error(e instanceof Error ? `สร้างภาพไม่สำเร็จ: ${e.message}` : "สร้างภาพไม่สำเร็จ"); }
     setBusy(null);
   };
