@@ -5,7 +5,7 @@
  *   ลบ = ย้ายเข้าถังขยะ (is_active=false) · ลบถาวรได้เฉพาะในถังขยะ
  */
 import { NextResponse } from "next/server";
-import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
+import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanGroups, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
 
 export const VIEW_PERM = "fabric_lay.view";
 export const EDIT_PERM = "fabric_lay.edit";
@@ -88,8 +88,8 @@ export const PATTERNS: Resource = {
     if ("bag_image" in body) patch.bag_image = text(body.bag_image, 600);
     if ("defaults" in body) {
       const d = (body.defaults ?? {}) as Record<string, unknown>;
-      const hw = cleanHardware(d.hardware);
-      patch.defaults = hw ? { hardware: hw } : {};
+      const hw = cleanHardware(d.hardware), groups = cleanGroups(d.groups);
+      patch.defaults = { ...(hw ? { hardware: hw } : {}), ...(groups.length ? { groups } : {}) };
     }
     if ("bag_views" in body) {
       const r = cleanBagViews(body.bag_views);

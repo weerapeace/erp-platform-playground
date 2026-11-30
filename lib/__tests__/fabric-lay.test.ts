@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aiPrompt, applyM, cleanFill, fillOf, hardwareOf, plainLetterMap, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  aiPrompt, applyM, cleanFill, cleanGroups, fillOf, hardwareOf, plainLetterMap, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
@@ -262,8 +262,30 @@ describe("ชิ้นสีพื้น + วัตถุดิบ + อะไ�
   it("ตัวอักษรชิ้นสีพื้นต่อจากชิ้นที่วาง · คำสั่ง AI บอกสี+วัตถุดิบ+อะไหล่", () => {
     expect(plainLetterMap(bag, [front, plainSide], 1).get("ps")).toBe("B,C");
     const pr = aiPrompt({ bagName: "K", fabricName: "D", views: [], lines: [{ letters: "A", part: "front", name: "", size: "" }, { letters: "B,C", part: "side", name: "", size: "", plain: { th: "ดำ", en: "black", hex: "#1f1f1f", material: "cowhide leather" } }], hardware: { color: "#d4a72c", th: "ทอง", en: "gold" } });
-    expect(pr.en).toContain("B,C = side gusset in plain black (#1f1f1f) cowhide leather");
+    expect(pr.en).toContain("B,C = plain black (#1f1f1f) cowhide leather (side gusset)");
     expect(pr.en).toContain("hardware (zip pulls, rings, buckles, lock) is gold");
     expect(pr.th).toContain("อะไหล่สีทอง");
+  });
+});
+
+describe("กลุ่มวัสดุ", () => {
+  const groups = [{ key: "g1", name: "หนังหลัก", color: "#1f1f1f", th: "ดำ", en: "black", material: { id: "11111111-2222-3333-4444-555555555555", code: "LT-001", name: "หนังวัว" } }];
+  const gSide: LayPiece = { ...side, fill: { kind: "group", group: "g1" } };
+  const gBottom: LayPiece = { ...front, id: "pb", part: "bottom", fill: { kind: "group", group: "g1" } };
+  it("ชิ้นชี้กลุ่ม = สีกลุ่ม · ใบเปลี่ยนทั้งกลุ่มได้ · กลุ่มถูกลบ = ผ้าลาย", () => {
+    expect(fillOf(bag, gSide, groups)).toMatchObject({ kind: "plain", color: "#1f1f1f", group: "g1" });
+    expect(fillOf({ groups: { g1: { color: "#7c4a1e", th: "น้ำตาล", en: "brown" } } }, gSide, groups)).toMatchObject({ color: "#7c4a1e", en: "brown", group: "g1" });
+    expect(fillOf(bag, gSide, []).kind).toBe("fabric");
+    expect(bagStatus([bag], [], { [PID]: { pieces: [front, gSide], defaults: { groups } } })[0].need).toBe(1);
+  });
+  it("ตรวจกลุ่ม + ค่าที่ใบเปลี่ยน", () => {
+    expect(cleanGroups([{ key: "g1", name: "หนัง", color: "#000000" }, { key: "g1", color: "#111111" }, { key: "x", color: "red" }])).toEqual([{ key: "g1", name: "หนัง", color: "#000000" }]);
+    expect(cleanBags([{ ...bag, groups: { g1: { color: "#7C4A1E" }, "!!": { color: "#000000" } } }])).toMatchObject({ ok: true, value: [{ groups: { g1: { color: "#7c4a1e" } } }] });
+    expect(cleanLayPieces([gSide])).toMatchObject({ ok: true, value: [{ fill: { kind: "group", group: "g1" } }] });
+  });
+  it("คำสั่ง AI รวมชิ้นกลุ่มเดียวกันเป็นบรรทัดเดียว", () => {
+    const plain = { th: "ดำ", en: "black", hex: "#1f1f1f", material: "หนังวัว", group: "g1" };
+    const pr = aiPrompt({ bagName: "K", fabricName: "D", views: [], lines: [{ letters: "A", part: "front", name: "", size: "" }, { letters: "B,C", part: "side", name: "", size: "", plain }, { letters: "D", part: "bottom", name: "", size: "", plain }] });
+    expect(pr.en).toContain("B,C,D = plain black (#1f1f1f) หนังวัว (side gusset, bottom / base)");
   });
 });

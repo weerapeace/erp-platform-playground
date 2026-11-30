@@ -66,7 +66,7 @@ export const sizeTabs = (sizes: LaySize[] | null | undefined): LaySize[] => (siz
 export const sizeName = (sizes: LaySize[] | null | undefined, key: string | null | undefined): string => sizeTabs(sizes).find((s) => s.key === (key ?? ""))?.label ?? "ไซส์ที่ถูกลบ";
 /** ชิ้นของไซส์นั้น */
 export const piecesOfSize = (pieces: LayPiece[], size: string | null | undefined): LayPiece[] => pieces.filter((p) => (p.size ?? "") === (size ?? ""));
-export type PatternLike = { pieces: LayPiece[]; sizes?: LaySize[] | null };
+export type PatternLike = { pieces: LayPiece[]; sizes?: LaySize[] | null; defaults?: { hardware?: LayHardware | null; groups?: LayGroup[] | null } | null };
 /** ชิ้นที่กระเป๋าใบนี้ต้องใช้ (ตามไซส์ที่เลือก) */
 export const bagPieces = (bag: Pick<LayBag, "pattern_id" | "size">, patterns: Record<string, PatternLike | undefined>): LayPiece[] =>
   piecesOfSize(patterns[bag.pattern_id]?.pieces ?? [], bag.size);
@@ -121,7 +121,11 @@ export type LayPiece = {
 };
 /** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
 export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
-export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial };
+export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial; group?: string } | { kind: "group"; group: string };
+/** กลุ่มวัสดุของแบบตัด (เจ้าของเลือก A+B 2026-11-30): ตั้งสี+วัตถุดิบครั้งเดียว ชิ้นเลือกกลุ่ม · แก้กลุ่ม = ทุกชิ้นตาม · ใบในแผนเปลี่ยนทั้งกลุ่มได้ */
+export type LayGroup = { key: string; name: string; color: string; th?: string; en?: string; material?: LayMaterial };
+export type PlainFill = Extract<LayFill, { kind: "plain" }>;
+export const MAX_GROUPS = 12;
 /** สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก) */
 export type LayHardware = { color: string; th: string; en: string };
 export const HARDWARE_PRESETS: LayHardware[] = [
@@ -143,6 +147,8 @@ export type LayBag = {
   hardware?: LayHardware;
   /** รูปที่ GPT สร้าง */
   results?: LayResult[];
+  /** เปลี่ยนสี/วัตถุดิบทั้งกลุ่มเฉพาะใบนี้ (รหัสกลุ่ม → ค่าใหม่) */
+  groups?: Record<string, Omit<LayGroup, "key" | "name">>;
 };
 export type LayItem = {
   id: string; bag: string; piece: string; copy: number;
@@ -189,7 +195,7 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     const note = str(o.note, 300); if (note) p.note = note;
     const ref = str(o.ref, 500); if (ref) p.ref = ref;
     const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
-    const fill = cleanFill(o.fill); if (fill?.kind === "plain") p.fill = fill;
+    const fill = cleanFill(o.fill); if (fill && fill.kind !== "fabric") p.fill = fill;
     if (o.skip === true) p.skip = true;
     const size = String(o.size ?? "");
     if (size) {
@@ -217,6 +223,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export function cleanFill(raw: unknown): LayFill | null {
   const o = (raw ?? {}) as Record<string, unknown>;
   if (o.kind === "fabric") return { kind: "fabric" };
+  if (o.kind === "group") return ID.test(String(o.group ?? "")) ? { kind: "group", group: String(o.group) } : null;
   if (o.kind !== "plain" || !HEX.test(String(o.color))) return null;
   const f: LayFill = { kind: "plain", color: String(o.color).toLowerCase() };
   const th = str(o.th, 40), en = str(o.en, 40);
@@ -233,9 +240,41 @@ export function cleanHardware(raw: unknown): LayHardware | null {
   if (!o || !HEX.test(String(o.color))) return null;
   return { color: String(o.color).toLowerCase(), th: str(o.th, 40) || "อะไหล่", en: str(o.en, 40) || "metal" };
 }
-/** ชิ้นนี้ของกระเป๋าใบนี้ทำจากอะไร (ใบ → แบบตัด → ผ้าลาย) */
-export const fillOf = (bag: Pick<LayBag, "fills"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">): LayFill => bag?.fills?.[piece.id] ?? piece.fill ?? { kind: "fabric" };
-export const isPlain = (bag: Pick<LayBag, "fills"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">) => fillOf(bag, piece).kind === "plain";
+export function cleanGroups(raw: unknown): LayGroup[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LayGroup[] = [];
+  for (const r of raw.slice(0, MAX_GROUPS)) {
+    const o = (r ?? {}) as Record<string, unknown>;
+    const key = String(o.key ?? ""), f = cleanFill({ ...o, kind: "plain" });
+    if (!ID.test(key) || out.some((g) => g.key === key) || !f || f.kind !== "plain") continue;
+    out.push({ key, name: str(o.name, 40) || "กลุ่ม", color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}) });
+  }
+  return out;
+}
+/** ค่าที่ใบเปลี่ยนทั้งกลุ่ม */
+export function cleanGroupOverrides(raw: unknown): Record<string, Omit<LayGroup, "key" | "name">> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, Omit<LayGroup, "key" | "name">> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, MAX_GROUPS)) {
+    const f = cleanFill({ ...(v as object), kind: "plain" });
+    if (ID.test(k) && f?.kind === "plain") out[k] = { color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}) };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+/** ชิ้นนี้ของกระเป๋าใบนี้ทำจากอะไร (ใบ → แบบตัด → ผ้าลาย) · ชิ้นที่ชี้กลุ่ม = ค่ากลุ่ม (ใบเปลี่ยนทั้งกลุ่มได้) · กลุ่มถูกลบ = ผ้าลาย */
+export function fillOf(bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">, groups?: LayGroup[] | null): LayFill {
+  const raw = bag?.fills?.[piece.id] ?? piece.fill ?? { kind: "fabric" as const };
+  if (raw.kind !== "group") return raw;
+  const g = groups?.find((x) => x.key === raw.group);
+  if (!g) return { kind: "fabric" };
+  const ov = bag?.groups?.[g.key];
+  const v = ov ?? g;
+  return { kind: "plain", color: v.color, ...(v.th ? { th: v.th } : {}), ...(v.en ? { en: v.en } : {}), ...(v.material ? { material: v.material } : {}), group: g.key };
+}
+export const isPlain = (bag: Pick<LayBag, "fills" | "groups"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">, groups?: LayGroup[] | null) => {
+  const f = bag?.fills?.[piece.id] ?? piece.fill;
+  return f?.kind === "plain" || f?.kind === "group" ? fillOf(bag, piece, groups).kind === "plain" : false;
+};
 /** สีอะไหล่ของใบนี้ (ใบ → แบบตัด → ไม่ระบุ) */
 export const hardwareOf = (bag: Pick<LayBag, "hardware"> | null | undefined, defaults: { hardware?: LayHardware | null } | null | undefined): LayHardware | null => bag?.hardware ?? defaults?.hardware ?? null;
 
@@ -258,6 +297,7 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
       if (Object.keys(fills).length) bag.fills = fills;
     }
     const hw = cleanHardware(o.hardware); if (hw) bag.hardware = hw;
+    const gov = cleanGroupOverrides(o.groups); if (gov) bag.groups = gov;
     if (Array.isArray(o.results)) {
       const res: LayResult[] = [];
       for (const r of o.results.slice(0, MAX_RESULTS)) {
@@ -411,7 +451,7 @@ export function layIssues(placed: Placed[], W: number, H: number, cutZones: Pt[]
 export type BagStatus = { bag: LayBag; need: number; placed: number; missing: { piece: LayPiece; copy: number }[] };
 export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, PatternLike | undefined>): BagStatus[] {
   return bags.map((bag) => {
-    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p) && !p.skip);   // ชิ้นสีพื้น / ติ๊ก "ไม่ต้องวาง" ไม่ต้องวางบนผ้า
+    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p, patterns[bag.pattern_id]?.defaults?.groups) && !p.skip);   // ชิ้นสีพื้น / ติ๊ก "ไม่ต้องวาง" ไม่ต้องวางบนผ้า
     const have = new Set(items.filter((i) => i.bag === bag.key).map((i) => `${i.piece}#${i.copy}`));
     const missing: { piece: LayPiece; copy: number }[] = [];
     let need = 0;
@@ -607,12 +647,25 @@ export function aiAngles(views: string[]): { en: string; th: string }[] {
   for (const v of views) { const a = VIEW_ANGLE[v]; if (a && !base.includes(a)) base.push(a); }
   return base;
 }
-export type AiLine = { letters: string; part: string; name: string; size: string; plain?: { th?: string; en?: string; hex: string; material?: string } };
+export type AiLine = { letters: string; part: string; name: string; size: string; plain?: { th?: string; en?: string; hex: string; material?: string; group?: string } };
+/** ชิ้นสีพื้นกลุ่มเดียวกัน (สี+วัตถุดิบเดียวกัน) รวมเป็นบรรทัดเดียว: "B,C,D,H = plain black … (side gusset, bottom, handle)" */
+function groupPlain(lines: AiLine[]): { letters: string; parts: string[]; plain: NonNullable<AiLine["plain"]> }[] {
+  const out: { letters: string; parts: string[]; plain: NonNullable<AiLine["plain"]> }[] = [];
+  for (const l of lines) {
+    if (!l.plain) continue;
+    const k = l.plain.group ?? `${l.plain.hex}|${l.plain.material ?? ""}`;
+    const hit = out.find((o) => (o.plain.group ?? `${o.plain.hex}|${o.plain.material ?? ""}`) === k);
+    if (hit) { hit.letters += `,${l.letters}`; if (!hit.parts.includes(l.part)) hit.parts.push(l.part); }
+    else out.push({ letters: l.letters, parts: [l.part], plain: l.plain });
+  }
+  return out;
+}
 /** ข้อความสีพื้น (อังกฤษ) เช่น "plain black (#1f2937) cowhide leather" */
 const plainEn = (p: NonNullable<AiLine["plain"]>) => `plain ${p.en || "solid-colour"} (${p.hex})${p.material ? ` ${p.material}` : " material"}`;
 const plainTh = (p: NonNullable<AiLine["plain"]>) => `สีพื้น${p.th ?? ""} (${p.hex})${p.material ? ` ${p.material}` : ""}`;
 export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: AiLine[]; style?: string; hardware?: LayHardware | null }): { en: string; th: string } {
-  const pieces = o.lines.map((l) => `${l.letters} = ${partLabelEn(l.part)}${l.plain ? ` in ${plainEn(l.plain)}` : ""}`).join(", ");
+  const gp = groupPlain(o.lines);
+  const pieces = [...o.lines.filter((l) => !l.plain).map((l) => `${l.letters} = ${partLabelEn(l.part)}`), ...gp.map((g) => `${g.letters} = ${plainEn(g.plain)} (${g.parts.map(partLabelEn).join(", ")})`)].join(", ");
   const hasPlain = o.lines.some((l) => l.plain), hasFabric = o.lines.some((l) => !l.plain);
   const angles = aiAngles(o.views);
   const en = [
@@ -624,17 +677,33 @@ export function aiPrompt(o: { bagName: string; fabricName: string; views: string
     `It must be the SAME bag in every photo: each piece stays in the same place with the same motif, position, scale and direction — only the camera angle changes. Do not invent or repeat patterns.`,
     o.style?.trim() || DEFAULT_AI_STYLE,
   ].join(" ");
-  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ชิ้นในภาพเท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}${l.plain ? ` ${plainTh(l.plain)}` : ""}`).join(" · ")})${o.hardware ? ` · อะไหล่สี${o.hardware.th}` : ""} · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
+  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ชิ้นในภาพเท่านั้น (${[...o.lines.filter((l) => !l.plain).map((l) => `${l.letters} = ${partLabel(l.part)}`), ...gp.map((g) => `${g.letters} = ${plainTh(g.plain)} (${g.parts.map(partLabel).join(", ")})`)].join(" · ")})${o.hardware ? ` · อะไหล่สี${o.hardware.th}` : ""} · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
   return { en, th };
 }
 
 /** ตัวอักษรของชิ้นสีพื้น (ไม่ได้วางบนผ้า) — ต่อจากชิ้นที่วางแล้ว เรียงตามลำดับชิ้นในแบบตัด · ชิ้นละ count ตัว เช่น "F,G" */
-export function plainLetterMap(bag: Pick<LayBag, "fills">, pieces: LayPiece[], placedCount: number): Map<string, string> {
+export function plainLetterMap(bag: Pick<LayBag, "fills" | "groups">, pieces: LayPiece[], placedCount: number, groups?: LayGroup[] | null): Map<string, string> {
   const out = new Map<string, string>();
   let i = placedCount;
   for (const p of pieces) {
-    if (!isPlain(bag, p)) continue;
+    if (!isPlain(bag, p, groups)) continue;
     out.set(p.id, Array.from({ length: p.count }, () => letterOf(i++)).join(","));
   }
   return out;
+}
+
+/** ข้อ 4: สรุปวัสดุต่อกลุ่มสำหรับใบตัด — "หนังหลัก · สีดำ · หนังวัว LT-001: 4 ชิ้น ≈ 1,250 ตร.ซม." (พื้นที่ = เส้นตัดรวมเผื่อเย็บ × จำนวน) */
+export function materialSummary(bag: Pick<LayBag, "fills" | "groups">, pieces: LayPiece[], groups?: LayGroup[] | null): string[] {
+  const rows: { k: string; title: string; n: number; area: number }[] = [];
+  for (const p of pieces) {
+    const f = fillOf(bag, p, groups);
+    if (f.kind !== "plain") continue;
+    const k = f.group ?? `${f.color}|${f.material?.id ?? ""}`;
+    const gName = f.group ? groups?.find((g) => g.key === f.group)?.name : null;
+    const title = [gName, `สี${f.th ?? ""} (${f.color})`, f.material ? `${f.material.name}${f.material.code ? ` ${f.material.code}` : ""}` : "ยังไม่เลือกวัตถุดิบ"].filter(Boolean).join(" · ");
+    const area = pieceLocal(p).area * p.count;
+    const hit = rows.find((r) => r.k === k);
+    if (hit) { hit.n += p.count; hit.area += area; } else rows.push({ k, title, n: p.count, area });
+  }
+  return rows.map((r) => `${r.title}: ${r.n} ชิ้น ≈ ${Math.round(r.area).toLocaleString("th-TH")} ตร.ซม.`);
 }

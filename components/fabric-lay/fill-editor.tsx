@@ -11,7 +11,7 @@ import { ComponentPicker } from "@/components/material-picker";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { apiFetch } from "@/lib/api";
 import { colorNamePalette, nearestColorName, rowToSwatchEntry } from "@/lib/color-swatch";
-import { HARDWARE_PRESETS, type LayFill, type LayHardware } from "@/lib/fabric-lay";
+import { HARDWARE_PRESETS, MAX_GROUPS, newId, type LayFill, type LayGroup, type LayHardware } from "@/lib/fabric-lay";
 import { imgUrl } from "./shared";
 
 type Palette = ReturnType<typeof colorNamePalette>;
@@ -61,13 +61,15 @@ export async function avgImageColor(src: string, box?: { x: number; y: number; w
 }
 
 /** ผ้าลาย ↔ สีพื้น (+ สี + วัตถุดิบ) · inherit = ข้อความ "ตามแบบตัด" (การ์ดกระเป๋า) */
-export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop }: {
+export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop, groups }: {
   value: LayFill; onChange: (f: LayFill) => void; ro?: boolean; compact?: boolean;
+  /** กลุ่มวัสดุของแบบตัด — โชว์เป็นปุ่มให้เลือก (เลือกกลุ่ม = สี/วัตถุดิบตามกลุ่ม) */ groups?: LayGroup[];
   /** true = ค่านี้มาจากแบบตัด (ยังไม่ได้เปลี่ยนเฉพาะใบ) */ inherited?: boolean;
   /** ดูดสีจากผ้าบนกระดาน (การ์ดกระเป๋า) */ onEyedrop?: () => void;
 }) {
   const { name, swatches } = useColorNames();
-  const plain = value.kind === "plain" ? value : null;
+  const plain = value.kind === "plain" && !value.group ? value : null;
+  const grp = value.kind === "group" ? groups?.find((g) => g.key === value.group) ?? null : value.kind === "plain" && value.group ? groups?.find((g) => g.key === value.group) ?? null : null;
   const setPlain = (patch: Partial<Extract<LayFill, { kind: "plain" }>>) => {
     const base = plain ?? { kind: "plain" as const, color: "#1f1f1f" };
     const next = { ...base, ...patch };
@@ -76,7 +78,7 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop 
   };
   const toggle = (k: "fabric" | "plain") => {
     if (k === "fabric") onChange({ kind: "fabric" });
-    else if (!plain) { const n = name("#1f1f1f"); onChange({ kind: "plain", color: "#1f1f1f", th: n.th || "ดำ", en: n.en || "black" }); }
+    else if (!plain || grp) { const n = name("#1f1f1f"); onChange({ kind: "plain", color: "#1f1f1f", th: n.th || "ดำ", en: n.en || "black" }); }
   };
   const pickMaterial = async (c: { id: string; code: string; name: string; image_key: string | null }) => {
     const material = { id: c.id, code: c.code, name: c.name, ...(c.image_key ? { image: c.image_key } : {}) };
@@ -87,11 +89,18 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop 
   return (
     <div className={`flex flex-wrap items-center gap-1.5 ${compact ? "text-[11px]" : "text-xs"}`}>
       <span className="inline-flex overflow-hidden rounded-md border border-slate-200">
-        {(["fabric", "plain"] as const).map((k) => (
-          <button key={k} type="button" disabled={ro} onClick={() => toggle(k)}
-            className={`px-2 py-0.5 ${value.kind === k ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>{k === "fabric" ? "ผ้าลาย" : "สีพื้น"}</button>
+        <button type="button" disabled={ro} onClick={() => toggle("fabric")}
+          className={`px-2 py-0.5 ${value.kind === "fabric" ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>ผ้าลาย</button>
+        {(groups ?? []).map((g) => (
+          <button key={g.key} type="button" disabled={ro} onClick={() => onChange({ kind: "group", group: g.key })} title={`กลุ่ม ${g.name}: สี${g.th ?? ""}${g.material ? ` · ${g.material.name}` : ""}`}
+            className={`inline-flex items-center gap-1 border-l border-slate-200 px-2 py-0.5 ${grp?.key === g.key ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
+            <span className="h-2.5 w-2.5 rounded-full border border-slate-300" style={{ background: g.color }} />{g.name}
+          </button>
         ))}
+        <button type="button" disabled={ro} onClick={() => toggle("plain")}
+          className={`border-l border-slate-200 px-2 py-0.5 ${plain ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>{groups?.length ? "สีพื้นเอง" : "สีพื้น"}</button>
       </span>
+      {grp && value.kind === "plain" && <span className="inline-flex items-center gap-1 text-slate-500"><span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: value.color }} />สี{value.th ?? ""}{value.material ? ` · ${value.material.name}` : ""}</span>}
       {inherited && <span className="text-slate-400">ตามแบบตัด</span>}
       {plain && (
         <>
@@ -126,6 +135,44 @@ export function HardwareEditor({ value, onChange, ro, inherited }: { value: LayH
         <span className="text-slate-500">{custom ? value!.th : "อื่น ๆ"}</span>
       </span>
       {inherited && value && <span className="text-slate-400">ตามแบบตัด</span>}
+    </div>
+  );
+}
+
+/** กลุ่มวัสดุของแบบตัด: ชื่อ · สี (ชื่อสีอัตโนมัติ) · วัตถุดิบ (เติมสีจากรูป) · กี่ชิ้น · ลบ */
+export function GroupManager({ groups, counts, ro, onChange, onRemove }: {
+  groups: LayGroup[]; counts: Record<string, number>; ro: boolean;
+  onChange: (g: LayGroup[]) => void; onRemove: (key: string) => void;
+}) {
+  const { name, swatches } = useColorNames();
+  const set = (key: string, patch: Partial<LayGroup>) => onChange(groups.map((g) => {
+    if (g.key !== key) return g;
+    const n = { ...g, ...patch };
+    if (patch.color && !patch.th) { const nm = name(patch.color); n.th = nm.th || undefined; n.en = nm.en || undefined; }
+    return n;
+  }));
+  const add = () => { const nm = name("#1f1f1f"); onChange([...groups, { key: newId("g"), name: groups.length ? `สีพื้น ${groups.length + 1}` : "หนังหลัก", color: "#1f1f1f", th: nm.th || "ดำ", en: nm.en || "black" }]); };
+  return (
+    <div className="space-y-1.5">
+      {groups.map((g) => (
+        <div key={g.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs">
+          <span className={ro ? "pointer-events-none" : ""}><ColorInput value={g.color} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && set(g.key, { color: v.toLowerCase() })} swatches={swatches} allowText={false} /></span>
+          <input disabled={ro} value={g.name} onChange={(e) => set(g.key, { name: e.target.value.slice(0, 40) })} className="h-7 w-28 rounded border border-slate-200 px-1.5 font-medium" aria-label="ชื่อกลุ่ม" />
+          <span className="text-slate-500">สี{g.th ?? ""}</span>
+          <span className={`min-w-[10rem] max-w-[16rem] flex-1 ${ro ? "pointer-events-none opacity-70" : ""}`}>
+            <ComponentPicker sku={g.material?.code ?? ""} name={g.material?.name ?? ""} imageKey={g.material?.image ?? null} placeholder="— วัตถุดิบของกลุ่ม —"
+              onPick={async (c) => {
+                const material = { id: c.id, code: c.code, name: c.name, ...(c.image_key ? { image: c.image_key } : {}) };
+                const src = c.image_key ? imgUrl(c.image_key, 200) : null;
+                const hex = src ? await avgImageColor(src) : null;
+                set(g.key, hex ? { material, color: hex } : { material });
+              }} />
+          </span>
+          <span className="text-slate-400">{counts[g.key] ?? 0} ชิ้น</span>
+          {!ro && <button type="button" onClick={() => onRemove(g.key)} aria-label={`ลบกลุ่ม ${g.name}`} className="h-7 w-7 rounded text-rose-500 hover:bg-rose-50">×</button>}
+        </div>
+      ))}
+      {!ro && groups.length < MAX_GROUPS && <button type="button" onClick={add} className="h-7 rounded-md border border-dashed border-slate-300 px-2 text-xs text-slate-600 hover:bg-slate-50">+ เพิ่มกลุ่ม</button>}
     </div>
   );
 }

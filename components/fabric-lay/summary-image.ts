@@ -14,7 +14,7 @@ import { drawCallout, pinTitles, type CalloutPiece, type CalloutPin } from "./ca
 
 export type SummaryInput = {
   fabricUrl: string; W: number; H: number; fabricName: string; planName: string;
-  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[]; views?: SummaryView[] };
+  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[]; views?: SummaryView[]; /** สรุปวัสดุสีพื้นต่อกลุ่ม (ใบตัด) */ materials?: string[] };
   placed: Placed[];
   mode?: "ai" | "full";
   /** คำสั่งสร้างรูป (mode ai) */ prompt?: { en: string; th: string };
@@ -103,7 +103,7 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
     return [`${letters.get(p.item.id) ?? ""} = ${partLabel(p.piece.part)} (${partLabelEn(p.piece.part)})`, p.piece.name, `ขนาดสำเร็จ ${sizeLabel(s.w, s.h)}`, p.piece.note, p.item.note].filter(Boolean).join(" · ");
   };
   const descLines = order.flatMap((p) => wrap(meas, descOf(p), OUT_W - PAD * 2 - 20).map((t, i) => ({ t, first: i === 0 })));
-  const noteLines = bag.note ? wrap(meas, `หมายเหตุแบบตัด: ${bag.note}`, OUT_W - PAD * 2) : [];
+  const noteLines = [...(bag.note ? wrap(meas, `หมายเหตุแบบตัด: ${bag.note}`, OUT_W - PAD * 2) : []), ...(!ai && bag.materials?.length ? ["วัสดุสีพื้น (ไม่ได้ตัดจากผ้านี้):", ...bag.materials.flatMap((m) => wrap(meas, `• ${m}`, OUT_W - PAD * 2))] : [])];
   const descH = (descLines.length + noteLines.length) * 38 + 90;
 
   const H_OUT = Math.round(top + row1 + 60 + piecesH + descH + PAD);

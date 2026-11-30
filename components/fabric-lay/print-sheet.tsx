@@ -9,7 +9,7 @@ import { PrintFrame, PrintDocLinkButton, printReportHtmlInNewWindow } from "@/co
 import { usePrintLog } from "@/components/report/use-print-log";
 import { Icon } from "@/components/icon";
 import { docFileName } from "@/lib/print-filename";
-import { bagPieces, placeAll, resolvePins, viewsOf } from "@/lib/fabric-lay";
+import { bagPieces, materialSummary, placeAll, resolvePins, viewsOf } from "@/lib/fabric-lay";
 import { renderBagSummary } from "./summary-image";
 import { API, api, bagImgUrl, imgUrl, type PlanFull } from "./shared";
 
@@ -36,7 +36,7 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
           const pt = pats[b.pattern_id];
           const cv = await renderBagSummary({
             fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
-            bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats),
+            bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats), materials: materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups),
               views: viewsOf(pt).slice(0, 1).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 900), pins: resolvePins(v.pins, bagPieces(b, pats)) })) },
             mode: "full",
           });

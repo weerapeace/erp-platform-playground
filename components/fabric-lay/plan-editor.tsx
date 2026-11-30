@@ -19,7 +19,7 @@ import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/comp
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -203,11 +203,13 @@ export function PlanEditor({ id }: { id: string }) {
   const bagInfo = (b: LayBag) => {
     const p = patterns[b.pattern_id], pieces = bagPieces(b, patterns);
     const views = viewsOf(p).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 1200), pins: resolvePins(v.pins, pieces) }));
-    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views };
+    return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views, materials: materialSummary(b, pieces, p?.defaults?.groups) };
   };
   /** คำสั่งสร้างรูปของใบนี้ (ตัวอักษรตามชิ้นที่วางจริง) */
   /** ชิ้นชื่อนี้ของใบนี้เป็นสีพื้นไหม (ชิ้นสีพื้นที่เคยวางไว้บนผ้า ไม่นับเป็นผ้าลาย) */
-  const isPlainOf = (b: LayBag, name: string) => bagPieces(b, patterns).some((pc) => pc.name === name && fillOf(b, pc).kind === "plain");
+  /** กลุ่มวัสดุของแบบตัดของใบนี้ */
+  const gOf = (b: LayBag) => patterns[b.pattern_id]?.defaults?.groups ?? [];
+  const isPlainOf = (b: LayBag, name: string) => bagPieces(b, patterns).some((pc) => pc.name === name && fillOf(b, pc, gOf(b)).kind === "plain");
   const updateBag = (key: string, patch: Partial<LayBag>, msg?: string) => {
     apply((d) => ({ ...d, bags: d.bags.map((x) => {
       if (x.key !== key) return x;
@@ -236,7 +238,7 @@ export function PlanEditor({ id }: { id: string }) {
     if (!hex) { toast.error("ดูดสีไม่ได้ — ลองใหม่"); setStyleKey(ed.bag); return; }
     const b = doc?.bags.find((x) => x.key === ed.bag); const pc = b ? bagPieces(b, patterns).find((x) => x.id === ed.piece) : null;
     if (b && pc) {
-      const cur = fillOf(b, pc);
+      const cur = fillOf(b, pc, gOf(b));
       const next: LayFill = { ...(cur.kind === "plain" ? cur : {}), kind: "plain", color: hex, th: colorNames.name(hex).th || undefined, en: colorNames.name(hex).en || undefined };
       updateBag(b.key, { fills: { ...(b.fills ?? {}), [pc.id]: next } }, `ได้สี ${hex} จากผ้าให้ ${pc.name}`);
     }
@@ -251,11 +253,11 @@ export function PlanEditor({ id }: { id: string }) {
       const s = its[0] ? polyBoxOf(its[0].local.sew) : null;
       return { letters: L, part: pc.part, name: pc.name, size: s ? sizeLabel(s.w, s.h) : "" };
     }).filter((l) => l.letters && !isPlainOf(b, l.name)).sort((x, y) => x.letters.localeCompare(y.letters));
-    const pl = plainLetterMap(b, info.pieces, mine.length);
+    const pl = plainLetterMap(b, info.pieces, mine.length, gOf(b));
     const plainLines = info.pieces.flatMap((pc) => {
-      const f = fillOf(b, pc); if (f.kind !== "plain") return [];
+      const f = fillOf(b, pc, gOf(b)); if (f.kind !== "plain") return [];
       const sb = polyBoxOf(pieceLocal(pc).sew);
-      return [{ letters: pl.get(pc.id) ?? "", part: pc.part, name: pc.name, size: sizeLabel(sb.w, sb.h), plain: { th: f.th, en: f.en, hex: f.color, material: f.material?.name } }];
+      return [{ letters: pl.get(pc.id) ?? "", part: pc.part, name: pc.name, size: sizeLabel(sb.w, sb.h), plain: { th: f.th, en: f.en, hex: f.color, material: f.material?.name, group: f.group } }];
     });
     return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines: [...lines, ...plainLines], style: aiStyle, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
   };
@@ -274,10 +276,10 @@ export function PlanEditor({ id }: { id: string }) {
         for (const b of bags) {
           const info = bagInfo(b);
           const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
-          const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece).kind !== "plain").length;
-          const pl = plainLetterMap(b, info.pieces, nPlaced);
-          const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
-          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece).kind === "plain")), mode, prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
+          const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind !== "plain").length;
+          const pl = plainLetterMap(b, info.pieces, nPlaced, gOf(b));
+          const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc, gOf(b)); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
+          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode, prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
           for (const [i, cv] of pages.entries()) {
             const blob = await canvasToJpeg(cv);
             downloadBlob(blob, `${plan.code}-${b.label}-AI${pages.length > 1 ? `-${i + 1}-${viewPins.filter((v) => v.pins.length)[i]?.label ?? ""}` : ""}.jpg`);
@@ -427,7 +429,7 @@ export function PlanEditor({ id }: { id: string }) {
                   {editable && <button type="button" onClick={() => removeBag(st.bag)} aria-label="เอาใบนี้ออก" className="h-7 w-7 rounded text-slate-400 hover:bg-red-50 hover:text-red-600"><Icon value="i:x" /></button>}
                 </div>
                 {(() => {
-                  const ps = bagPieces(st.bag, patterns), nPlain = ps.filter((pc) => fillOf(st.bag, pc).kind === "plain").length, hw = hardwareOf(st.bag, p?.defaults);
+                  const ps = bagPieces(st.bag, patterns), nPlain = ps.filter((pc) => fillOf(st.bag, pc, gOf(st.bag)).kind === "plain").length, hw = hardwareOf(st.bag, p?.defaults);
                   return (
                     <button type="button" onClick={() => setStyleKey(st.bag.key)} className="mt-1 flex w-full items-center gap-1.5 rounded-md border border-slate-200 px-1.5 py-0.5 text-left text-[11px] text-slate-600 hover:bg-slate-50">
                       <Icon name="palette" /> ผ้า · สี · อะไหล่
@@ -555,9 +557,9 @@ export function PlanEditor({ id }: { id: string }) {
             )).flatMap((row, i) => {
               const b = doc.bags[i];
               const ps = bagPieces(b, patterns);
-              const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece).kind !== "plain").length;
+              const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind !== "plain").length;
               return [row,
-                <BagColorSummary key={`c-${b.key}`} bag={b} pieces={ps} defaults={patterns[b.pattern_id]?.defaults} letters={plainLetterMap(b, ps, nPlaced)} />,
+                <BagColorSummary key={`c-${b.key}`} bag={b} pieces={ps} defaults={patterns[b.pattern_id]?.defaults} groups={gOf(b)} letters={plainLetterMap(b, ps, nPlaced, gOf(b))} />,
                 <GptResults key={`g-${b.key}`} bag={b} editable={editable} upload={uploadResult} onChange={(r, msg) => updateBag(b.key, { results: r }, msg)} />];
             })}
             {doc.bags.length > 1 && <button type="button" onClick={() => void makeJpeg(doc.bags, "ai")} className="h-8 w-full rounded-lg border border-slate-200 text-xs hover:bg-slate-50">JPEG ให้ AI ทุกใบ (รวมเป็นภาพเดียว)</button>}
@@ -568,6 +570,7 @@ export function PlanEditor({ id }: { id: string }) {
             <BagStyleModal bag={doc.bags.find((b) => b.key === styleKey) ?? null} open={!!styleKey && !eyedrop} ro={!editable}
               pieces={(() => { const b = doc.bags.find((x) => x.key === styleKey); return b ? bagPieces(b, patterns) : []; })()}
               defaults={(() => { const b = doc.bags.find((x) => x.key === styleKey); return b ? patterns[b.pattern_id]?.defaults : null; })()}
+              groups={(() => { const b = doc.bags.find((x) => x.key === styleKey); return b ? gOf(b) : []; })()}
               onClose={() => setStyleKey(null)} onChange={(patch) => styleKey && updateBag(styleKey, patch)}
               onEyedrop={(pid) => { if (styleKey) { setEyedrop({ bag: styleKey, piece: pid }); toast.info("กดบนผ้าตรงสีที่ต้องการ"); } }} />
           </div>

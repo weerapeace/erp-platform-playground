@@ -9,15 +9,23 @@ import { useRef } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
-import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
-import { FillEditor, HardwareEditor } from "./fill-editor";
+import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
+import { ColorInput } from "@/components/color-picker";
+import { FillEditor, HardwareEditor, useColorNames } from "./fill-editor";
 import { imgUrl } from "./shared";
 
-export function BagStyleModal({ bag, pieces, defaults, open, ro, onClose, onChange, onEyedrop }: {
-  bag: LayBag | null; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; open: boolean; ro: boolean;
+export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose, onChange, onEyedrop }: {
+  bag: LayBag | null; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; groups: LayGroup[]; open: boolean; ro: boolean;
   onClose: () => void; onChange: (patch: Partial<LayBag>) => void; onEyedrop: (pieceId: string) => void;
 }) {
+  const { name, swatches } = useColorNames();
   if (!bag) return null;
+  /** เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้ (ข้อ 2) */
+  const setGroup = (key: string, color: string | null) => {
+    const gs = { ...(bag.groups ?? {}) };
+    if (color) { const n = name(color); gs[key] = { ...(gs[key] ?? {}), color, th: n.th || undefined, en: n.en || undefined }; } else delete gs[key];
+    onChange({ groups: Object.keys(gs).length ? gs : undefined });
+  };
   const setFill = (pid: string, f: LayFill | null) => {
     const fills = { ...(bag.fills ?? {}) };
     if (f) fills[pid] = f; else delete fills[pid];
@@ -29,13 +37,31 @@ export function BagStyleModal({ bag, pieces, defaults, open, ro, onClose, onChan
       description="ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า"
       footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">เสร็จ</button></div>}>
       <div className="space-y-3 text-sm">
+        {groups.length > 0 && (
+          <div>
+            <div className="mb-1 text-xs font-medium text-slate-600">กลุ่มวัสดุ — เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้</div>
+            <div className="space-y-1">
+              {groups.map((g) => {
+                const ov = bag.groups?.[g.key], v = ov ?? g;
+                const n = pieces.filter((p) => { const f = bag.fills?.[p.id] ?? p.fill; return f?.kind === "group" && f.group === g.key; }).length;
+                return (
+                  <div key={g.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-2 py-1 text-xs">
+                    <span className={ro ? "pointer-events-none" : ""}><ColorInput value={v.color} onChange={(c) => /^#[0-9a-f]{6}$/i.test(c) && setGroup(g.key, c.toLowerCase())} swatches={swatches} allowText={false} /></span>
+                    <b>{g.name}</b><span className="text-slate-500">สี{v.th ?? ""}{v.material ? ` · ${v.material.name}` : ""} · {n} ชิ้น</span>
+                    {ov ? (!ro && <button type="button" onClick={() => setGroup(g.key, null)} className="text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>) : <span className="text-[11px] text-slate-400">ตามแบบตัด</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {pieces.map((p) => {
             const own = bag.fills?.[p.id];
             return (
               <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
                 <span className="w-28 shrink-0 truncate text-xs font-medium" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
-                <FillEditor value={fillOf(bag, p)} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} />
+                <FillEditor value={(() => { const raw = own ?? p.fill; return raw?.kind === "group" ? fillOf(bag, p, groups) : raw ?? { kind: "fabric" as const }; })()} groups={groups} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} />
                 {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
               </div>
             );
@@ -52,16 +78,23 @@ export function BagStyleModal({ bag, pieces, defaults, open, ro, onClose, onChan
 }
 
 /** แถบสีที่ส่งให้ AI (ชิ้นสีพื้น + อะไหล่) */
-export function BagColorSummary({ bag, pieces, defaults, letters }: { bag: LayBag; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; letters: Map<string, string> }) {
-  const plain = pieces.map((p) => ({ p, f: fillOf(bag, p) })).filter((x): x is { p: LayPiece; f: Extract<LayFill, { kind: "plain" }> } => x.f.kind === "plain");
+export function BagColorSummary({ bag, pieces, defaults, groups, letters }: { bag: LayBag; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; groups: LayGroup[]; letters: Map<string, string> }) {
+  const all = pieces.map((p) => ({ p, f: fillOf(bag, p, groups) })).filter((x): x is { p: LayPiece; f: Extract<LayFill, { kind: "plain" }> } => x.f.kind === "plain");
+  // ข้อ 1: กลุ่มเดียวกัน (หรือสี+วัตถุดิบเดียวกัน) รวมเป็นบรรทัดเดียว
+  const plain: { p: LayPiece; f: Extract<LayFill, { kind: "plain" }>; names: string[]; letters: string[] }[] = [];
+  for (const x of all) {
+    const k = x.f.group ?? `${x.f.color}|${x.f.material?.id ?? ""}`;
+    const hit = plain.find((y) => (y.f.group ?? `${y.f.color}|${y.f.material?.id ?? ""}`) === k);
+    if (hit) { hit.names.push(x.p.name); hit.letters.push(letters.get(x.p.id) ?? ""); } else plain.push({ ...x, names: [x.p.name], letters: [letters.get(x.p.id) ?? ""] });
+  }
   const hw = hardwareOf(bag, defaults);
   if (!plain.length && !hw) return null;
   return (
     <div className="space-y-0.5 pl-4 text-[11px] text-slate-600">
-      {plain.map(({ p, f }) => (
+      {plain.map(({ p, f, names, letters: ls }) => (
         <div key={p.id} className="flex items-center gap-1.5">
           <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: f.color }} />
-          <b className="text-indigo-700">{letters.get(p.id)}</b> {p.name} · สี{f.th ?? ""} <span className="text-slate-400">({f.en ?? ""} {f.color})</span>{f.material ? ` · ${f.material.name}` : ""}
+          <b className="text-indigo-700">{ls.filter(Boolean).join(",")}</b> {f.group ? `${groups.find((g) => g.key === f.group)?.name ?? ""} · ` : ""}{names.join(", ")} · สี{f.th ?? ""} <span className="text-slate-400">({f.en ?? ""} {f.color})</span>{f.material ? ` · ${f.material.name}` : ""}
         </div>
       ))}
       {hw && (

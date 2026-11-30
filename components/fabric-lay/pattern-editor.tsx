@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
@@ -23,10 +23,11 @@ import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
 import { BagViewsEditor, CalloutPreview } from "./bag-views";
-import { FillEditor, HardwareEditor } from "./fill-editor";
+import { FillEditor, GroupManager, HardwareEditor } from "./fill-editor";
+import { SelectModeBar, useSelectMode } from "@/components/select-mode";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
-type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null };
+type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const key = (d: Doc) => JSON.stringify(d);
 
@@ -45,14 +46,15 @@ export function PatternEditor({ id }: { id: string }) {
   const [copyOpen, setCopyOpen] = useState(false);
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
   const [ask, askNode] = useAsk();
-  const [viewKey, setViewKey] = useState("");   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
+  const [viewKey, setViewKey] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());   // ติ๊กหลายชิ้น (ตั้งพร้อมกัน)   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
   const [, force] = useState(0);
 
   const load = useCallback(async () => {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = { name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? null };
+      const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? null, groups: p.defaults?.groups ?? [] });
       setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = [];
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
@@ -149,7 +151,7 @@ export function PatternEditor({ id }: { id: string }) {
     if (!doc.name.trim()) { toast.warning("ใส่ชื่อแบบตัด"); return; }
     setBusy("กำลังบันทึก…");
     try {
-      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces, defaults: doc.hardware ? { hardware: doc.hardware } : {} } });
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces, defaults: { ...(doc.hardware ? { hardware: doc.hardware } : {}), ...(doc.groups.length ? { groups: doc.groups } : {}) } } });
       setRow(p); setSaved(key(doc)); toast.success("บันทึกแบบตัดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     setBusy(null);
@@ -214,10 +216,23 @@ export function PatternEditor({ id }: { id: string }) {
     finally { setBusy(null); }
   };
 
+  const sm = useSelectMode({ order: doc ? piecesOfSize(doc.pieces, cur).map((p) => p.id) : [], selected: picked, onChange: setPicked, enabled: canEdit });   // ติ๊กหลายชิ้น (ต้องอยู่ก่อน return)
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
   if (!doc || !row) return <div className="p-6"><LoadingState /></div>;
   const ro = !canEdit;
   const shown = piecesOfSize(doc.pieces, cur);
+  const groupCount = Object.fromEntries(doc.groups.map((g) => [g.key, doc.pieces.filter((p) => p.fill?.kind === "group" && p.fill.group === g.key).length]));
+  const removeGroup = (key: string) => {
+    const g = doc.groups.find((x) => x.key === key); if (!g) return;
+    apply((d) => ({ ...d, groups: d.groups.filter((x) => x.key !== key), pieces: d.pieces.map((p) => (p.fill?.kind === "group" && p.fill.group === key ? { ...p, fill: undefined } : p)) }));
+    toast.undo(`ลบกลุ่ม ${g.name} แล้ว — ชิ้นในกลุ่มกลับเป็นผ้าลาย`, () => keyRef.current.undo());
+  };
+  /** ตั้งหลายชิ้นพร้อมกัน (แบบ B) */
+  const bulk = (patch: (p: LayPiece) => Partial<LayPiece>, msg: string) => {
+    const ids = picked; if (!ids.size) return;
+    apply((d) => ({ ...d, pieces: d.pieces.map((p) => (ids.has(p.id) ? { ...p, ...patch(p) } : p)) }));
+    toast.action(`${msg} ${ids.size} ชิ้นแล้ว`, "ย้อนกลับ", () => keyRef.current.undo());
+  };
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 md:p-6">
@@ -264,6 +279,11 @@ export function PatternEditor({ id }: { id: string }) {
         <span className="text-[11px] text-slate-400">หัวซิป · ห่วง · ตัวล็อก — แต่ละใบในแผนเปลี่ยนได้</span>
       </div>
 
+      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+        <div className="flex flex-wrap items-baseline gap-2"><span className="text-xs font-medium text-slate-600">กลุ่มวัสดุ (สีพื้น)</span><span className="text-[11px] text-slate-400">ตั้งสี + วัตถุดิบครั้งเดียว แล้วให้ชิ้นเลือกกลุ่ม · แก้กลุ่ม = ทุกชิ้นในกลุ่มเปลี่ยนตาม · แต่ละใบในแผนเปลี่ยนทั้งกลุ่มได้</span></div>
+        <GroupManager groups={doc.groups} counts={groupCount} ro={ro} onChange={(g) => apply((d) => ({ ...d, groups: g }))} onRemove={removeGroup} />
+      </div>
+
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs text-slate-500">ไซส์:</span>
         {tabs.map((s) => {
@@ -284,7 +304,25 @@ export function PatternEditor({ id }: { id: string }) {
           <span /> <span>ส่วนของกระเป๋า</span><span>ชื่อชิ้น / โน้ต</span><span>ขนาดสำเร็จ (ซม.)</span><span>จำนวน</span><span>คู่ซ้าย-ขวา</span><span>เผื่อเย็บ</span><span />
         </div>
         {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
-        {shown.map((p, i) => <PieceRow key={p.id} p={p} ro={ro} first={i === 0} last={i === shown.length - 1}
+        {!ro && sm.mode && (
+          <div className="space-y-1.5 border-b border-slate-100 p-2">
+            <SelectModeBar count={picked.size} total={shown.length} onAll={sm.selectAll} onClear={sm.exit} />
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-slate-500">ตั้ง {picked.size} ชิ้นเป็น:</span>
+              <button type="button" onClick={() => bulk(() => ({ fill: undefined }), "ตั้งเป็นผ้าลาย")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ผ้าลาย</button>
+              {doc.groups.map((g) => (
+                <button key={g.key} type="button" onClick={() => bulk(() => ({ fill: { kind: "group", group: g.key } }), `ใส่กลุ่ม ${g.name}`)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">
+                  <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: g.color }} />{g.name}
+                </button>
+              ))}
+              <span className="mx-1 h-4 w-px bg-slate-200" />
+              <button type="button" onClick={() => bulk(() => ({ skip: true }), "ติ๊กไม่ต้องวาง")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ไม่ต้องวางบนผ้า</button>
+              <button type="button" onClick={() => bulk(() => ({ skip: undefined }), "เอาติ๊กไม่ต้องวางออก")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ต้องวาง</button>
+            </div>
+          </div>
+        )}
+        {shown.map((p, i) => <PieceRow key={p.id} p={p} ro={ro} first={i === 0} last={i === shown.length - 1} groups={doc.groups}
+          checked={picked.has(p.id)} onPick={(e) => sm.pick(p.id, e)}
           onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onMove={(d) => move(p.id, d)}
           onDup={() => addPieces([{ ...p, id: newId("p"), name: `${p.name} (สำเนา)` }])} />)}
       </div>
@@ -301,7 +339,7 @@ export function PatternEditor({ id }: { id: string }) {
   );
 }
 
-function PieceRow({ p, ro, first, last, onChange, onRemove, onMove, onDup }: { p: LayPiece; ro: boolean; first: boolean; last: boolean; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onMove: (d: -1 | 1) => void; onDup: () => void }) {
+function PieceRow({ p, ro, first, last, groups, checked, onPick, onChange, onRemove, onMove, onDup }: { p: LayPiece; ro: boolean; first: boolean; last: boolean; groups: LayGroup[]; checked: boolean; onPick: (e: React.MouseEvent) => void; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onMove: (d: -1 | 1) => void; onDup: () => void }) {
   const b = shapeBox(p.shape);
   const [w, setW] = useState(String(r1(b.w))), [h, setH] = useState(String(r1(b.h)));
   useEffect(() => { setW(String(r1(b.w))); setH(String(r1(b.h))); }, [b.w, b.h]);
@@ -345,9 +383,10 @@ function PieceRow({ p, ro, first, last, onChange, onRemove, onMove, onDup }: { p
         )}
         <div className="col-span-full flex items-center gap-2 sm:col-span-2 lg:col-span-full lg:pl-[72px]">
           <span className="shrink-0 text-[11px] text-slate-500">ทำจาก</span>
-          <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact onChange={(f) => onChange({ fill: f.kind === "plain" ? f : undefined })} />
-          <label className={`ml-1 flex items-center gap-1 text-[11px] ${p.fill?.kind === "plain" || p.skip ? "text-amber-700" : "text-slate-500"}`} title="ไม่ต้องโชว์ในรายการวางบนผ้า (ไม่นับว่าขาด) — เช่น หูหิ้วหนังสำเร็จ หรือชิ้นที่ตัดจากผ้าอื่น">
-            <input type="checkbox" disabled={ro || p.fill?.kind === "plain"} checked={p.fill?.kind === "plain" || !!p.skip} onChange={(e) => onChange({ skip: e.target.checked || undefined })} /> ไม่ต้องวางบนผ้า
+          {!ro && <span onClick={(e) => { e.stopPropagation(); onPick(e); }} className="flex cursor-pointer items-center" title="ติ๊กหลายชิ้นเพื่อตั้งพร้อมกัน (Shift = เลือกเป็นช่วง)"><input type="checkbox" checked={checked} readOnly aria-label={`เลือก ${p.name}`} /></span>}
+          <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact groups={groups} onChange={(f) => onChange({ fill: f.kind === "fabric" ? undefined : f })} />
+          <label className={`ml-1 flex items-center gap-1 text-[11px] ${p.fill?.kind === "plain" || p.fill?.kind === "group" || p.skip ? "text-amber-700" : "text-slate-500"}`} title="ไม่ต้องโชว์ในรายการวางบนผ้า (ไม่นับว่าขาด) — เช่น หูหิ้วหนังสำเร็จ หรือชิ้นที่ตัดจากผ้าอื่น">
+            <input type="checkbox" disabled={ro || p.fill?.kind === "plain" || p.fill?.kind === "group"} checked={p.fill?.kind === "plain" || p.fill?.kind === "group" || !!p.skip} onChange={(e) => onChange({ skip: e.target.checked || undefined })} /> ไม่ต้องวางบนผ้า
           </label>
         </div>
       </div>
@@ -466,4 +505,20 @@ function CopySizeModal({ open, sizes, counts, target, onClose, onCopy }: { open:
       </div>
     </ERPModal>
   );
+}
+
+/** ข้อ 3: ยังไม่มีกลุ่ม → สร้างให้เอง · ชิ้นสีพื้นเดิมย้ายเข้ากลุ่มตามสี+วัตถุดิบที่ตรงกัน (กลุ่มแรก = "หนังหลัก") · ไม่มีชิ้นสีพื้น = กลุ่มเริ่มต้น 1 กลุ่ม */
+function migrateGroups(d: Doc): Doc {
+  if (d.groups.length) return d;
+  const groups: LayGroup[] = [];
+  const keyOf = (f: { color: string; material?: { id: string } }) => `${f.color}|${f.material?.id ?? ""}`;
+  const pieces = d.pieces.map((p) => {
+    if (p.fill?.kind !== "plain") return p;
+    const f = p.fill;
+    let g = groups.find((x) => keyOf(x) === keyOf(f));
+    if (!g) { g = { key: newId("g"), name: groups.length ? `สีพื้น ${groups.length + 1}` : "หนังหลัก", color: f.color, ...(f.th ? { th: f.th } : {}), ...(f.en ? { en: f.en } : {}), ...(f.material ? { material: f.material } : {}) }; groups.push(g); }
+    return { ...p, fill: { kind: "group" as const, group: g.key } };
+  });
+  if (!groups.length) groups.push({ key: newId("g"), name: "หนังหลัก", color: "#1f1f1f", th: "ดำ", en: "black" });
+  return { ...d, groups, pieces };
 }
