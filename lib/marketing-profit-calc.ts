@@ -112,7 +112,13 @@ export function feeSpikes(recent: readonly FeePlatformSummary[], baseline: reado
   return out;
 }
 
-export type ProfitInput = { key: string; parentId: string | null; parentName: string; code: string; name: string; sales: number; qty: number; fee: number; unitCost: number | null };
+export type ProfitInput = {
+  key: string; parentId: string | null; parentName: string; code: string; name: string; sales: number; qty: number; fee: number; unitCost: number | null;
+  /** ที่มาของต้นทุน (lib/order-profit-server): sku = ราคาซื้อ · parent = ต้นทุนรุ่น · bom = ประมาณจากสูตรผลิต */
+  costSrc?: "sku" | "parent" | "bom" | null;
+  /** ต้นทุนจากสูตรผลิตที่สูงกว่าราคาขาย (สูตรน่าจะผิด — ไม่ใช้คิด) */
+  bomSuspect?: number | null;
+};
 export type ProfitRow = ProfitInput & { cost: number | null; profit: number | null; margin: number | null };
 
 /** กำไรต่อสินค้า = ยอด − ต้นทุน (จำนวน × ต้นทุนต่อชิ้น) − ค่าธรรมเนียมที่ปันส่วนแล้ว · ไม่มีต้นทุน = ไม่คิด (ไม่เดา) */
@@ -128,14 +134,16 @@ export function profitRows(rows: readonly ProfitInput[]): { rows: ProfitRow[]; s
   return { rows: out, sales, salesWithCost, coverage: sales > 0 ? salesWithCost / sales : 0, profit, cost, fee, margin: salesWithCost > 0 ? profit / salesWithCost : null };
 }
 
-/** ขายดีแต่ยังไม่มีต้นทุน — รวมตามรุ่น (parent) เรียงตามยอด */
-export function missingCostByParent(rows: readonly ProfitRow[], limit = 30): { parentId: string | null; parentName: string; sales: number; qty: number; skus: number; codes: string[] }[] {
-  const m = new Map<string, { parentId: string | null; parentName: string; sales: number; qty: number; skus: number; codes: string[] }>();
+/** ขายดีแต่ยังไม่มีต้นทุน — รวมตามรุ่น (parent) เรียงตามยอด · suspect = จำนวน SKU ที่สูตรผลิตคิดได้เกินราคาขาย (ต้องตรวจสูตร) */
+type MissingGroup = { parentId: string | null; parentName: string; sales: number; qty: number; skus: number; codes: string[]; suspect: number };
+export function missingCostByParent(rows: readonly ProfitRow[], limit = 30): MissingGroup[] {
+  const m = new Map<string, MissingGroup>();
   for (const r of rows) {
     if (r.cost != null) continue;
     const k = r.parentId ?? `sku:${r.key}`;
-    const g = m.get(k) ?? { parentId: r.parentId, parentName: r.parentName || r.name, sales: 0, qty: 0, skus: 0, codes: [] };
+    const g = m.get(k) ?? { parentId: r.parentId, parentName: r.parentName || r.name, sales: 0, qty: 0, skus: 0, codes: [], suspect: 0 };
     g.sales += r.sales; g.qty += r.qty; g.skus += 1; if (g.codes.length < 5 && r.code) g.codes.push(r.code);
+    if (r.bomSuspect != null) g.suspect += 1;
     m.set(k, g);
   }
   return [...m.values()].sort((a, b) => b.sales - a.sales).slice(0, limit);

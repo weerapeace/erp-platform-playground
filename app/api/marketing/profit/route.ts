@@ -5,7 +5,8 @@
  * GET ?from=&to=&platform_id=&brand_id=
  *   → fees: แยกช่องทาง (ยอด · ค่าธรรมเนียมจริง · % · แยกหมวด · เงินเข้าร้าน · ดึงแล้วกี่ใบ) + ค่าธรรมเนียมรายวัน
  *   → profit (เฉพาะคนมีสิทธิ์ products.cost.view · ไม่มี = restricted): กำไรต่อสินค้า + ความครอบคลุมต้นทุน + ขายดีแต่ยังไม่มีต้นทุน
- * ต้นทุนต่อชิ้น = skus_v2.standard_price (ราคาซื้อ) → ไม่มี = parent_skus_v2.product_cost · ไม่มีทั้งคู่ = ไม่คิดกำไร (ไม่เดา)
+ * ต้นทุนต่อชิ้น = lib/order-profit-server loadSkuCosts: ราคาซื้อ SKU → ต้นทุนรุ่น → ประมาณจากสูตรผลิต (costSrc "bom" · หน้าจอติดป้าย) · ไม่มีเลย = ไม่คิดกำไร (ไม่เดา)
+ *   2026-11-30 เจ้าของสั่งให้ใช้ตัวเดียวกับหน้า /master/platform-profit (เดิมมีแค่ 2 ชั้นแรก)
  * ค่าธรรมเนียมต่อสินค้า = มูลค่าบรรทัด × (ค่าธรรมเนียมจริงของใบนั้น ÷ มูลค่าใบ) · ใบที่ยังไม่รู้ = % เฉลี่ยของช่องทาง
  * ข้อมูลค่าธรรมเนียม = lib/marketing-fees-server (เติมโดย /api/cron/platform-fees) · สูตร = lib/marketing-profit-calc
  */
@@ -13,7 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { COST_PERM } from "@/lib/cost-access";
-import { r2ImageUrl } from "@/lib/r2-image";
+import { loadSkuCosts } from "@/lib/order-profit-server";
 import { bkkYmd, monthToDate, orderValue } from "@/lib/platform-dashboard-calc";
 import { FEE_PLATFORMS, loadFeeContext } from "@/lib/marketing-fees-server";
 import { FEE_CATS, incomeKnown, missingCostByParent, orderFees, profitRows, type ProfitInput } from "@/lib/marketing-profit-calc";
@@ -94,24 +95,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       g.sales += lv; g.qty += Number(it.qty) || 0; g.fee += lv * (ratioByOrder.get(it.order_id) ?? 0);
       agg.set(it.matched_sku_id, g);
     }
-    const ids = [...agg.keys()];
-    type Sku = { id: string; code: string | null; name_th: string | null; standard_price: number | null; cover_image_r2_key: string | null; parent_skus_v2: { id: string; code: string | null; name_th: string | null; product_cost: number | null; cover_image_r2_key: string | null } | { id: string; code: string | null; name_th: string | null; product_cost: number | null; cover_image_r2_key: string | null }[] | null };
-    const skuById = new Map<string, Sku>();
-    for (let i = 0; i < ids.length; i += 200) {
-      const { data, error } = await admin.from("skus_v2").select("id, code, name_th, standard_price, cover_image_r2_key, parent_skus_v2 ( id, code, name_th, product_cost, cover_image_r2_key )").in("id", ids.slice(i, i + 200));
-      if (error) throw new Error(error.message);
-      for (const r of (data ?? []) as unknown as Sku[]) skuById.set(r.id, r);
-    }
+    // ต้นทุน/ชิ้น = ของกลาง loadSkuCosts (ตัวเดียวกับหน้ากำไร-ขาดทุนร้านออนไลน์ · เจ้าของสั่ง 2026-11-30):
+    //   ราคาซื้อ SKU → ต้นทุนรุ่น → ประมาณจากสูตรผลิต (ต้นทุนประมาณที่เกินราคาขายเฉลี่ย = สูตรน่าจะผิด ไม่ใช้)
+    const sellPrice = new Map([...agg.values()].filter((g) => g.qty > 0 && g.sales > 0).map((g) => [g.key, g.sales / g.qty]));
+    const skuInfo = await loadSkuCosts(admin, [...agg.keys()], true, sellPrice);
     const images = new Map<string, string | null>();
     const inputs: ProfitInput[] = [...agg.values()].map((g) => {
-      const s = skuById.get(g.key);
-      const parent = Array.isArray(s?.parent_skus_v2) ? s?.parent_skus_v2[0] : s?.parent_skus_v2;
-      const std = Number(s?.standard_price) || 0, pc = Number(parent?.product_cost) || 0;
-      images.set(g.key, r2ImageUrl((s?.cover_image_r2_key || parent?.cover_image_r2_key) ?? null, 120));
+      const s = skuInfo.get(g.key);
+      images.set(g.key, s?.image ?? null);
       return {
-        key: g.key, parentId: parent?.id ?? null, parentName: [parent?.code, parent?.name_th].filter(Boolean).join(" · "),
-        code: s?.code ?? "", name: s?.name_th ?? s?.code ?? "—", sales: g.sales, qty: g.qty, fee: g.fee,
-        unitCost: std > 0 ? std : pc > 0 ? pc : null,
+        key: g.key, parentId: s?.parentId ?? null, parentName: s?.parentName ?? "",
+        code: s?.code ?? "", name: s?.name ?? "—", sales: g.sales, qty: g.qty, fee: g.fee,
+        unitCost: s?.unit ?? null, costSrc: s?.src ?? null, bomSuspect: s?.bomSuspect ?? null,
       };
     });
     const pr = profitRows(inputs);

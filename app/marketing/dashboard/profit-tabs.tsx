@@ -30,8 +30,8 @@ const shortDate = (ymd: string) => `${+ymd.slice(8, 10)} ${TH_MONTHS[+ymd.slice(
 const CAT_COLOR: Record<FeeCat, string> = { commission: "#7c3aed", service: "#0d9488", transaction: "#ea580c", shipping: "#64748b", ads: "#db2777", other: "#a8a29e" };
 
 type FeeRow = { platform: string; name_th: string; icon_key: string | null; supported: boolean; orders: number; covered: number; sales: number; salesCovered: number; fee: number; byCat: Record<FeeCat, number>; net: number; pct: number | null; estFeeAll: number | null };
-type ProfitRowT = { key: string; parentId: string | null; parentName: string; code: string; name: string; image: string | null; sales: number; qty: number; fee: number; unitCost: number | null; cost: number | null; profit: number | null; margin: number | null };
-type Missing = { parentId: string | null; parentName: string; sales: number; qty: number; skus: number; codes: string[]; href: string | null };
+type ProfitRowT = { key: string; parentId: string | null; parentName: string; code: string; name: string; image: string | null; sales: number; qty: number; fee: number; unitCost: number | null; costSrc?: "sku" | "parent" | "bom" | null; bomSuspect?: number | null; cost: number | null; profit: number | null; margin: number | null };
+type Missing = { parentId: string | null; parentName: string; sales: number; qty: number; skus: number; codes: string[]; suspect?: number; href: string | null };
 type ProfitResp = {
   range: { from: string; to: string };
   cats: { key: FeeCat; label: string }[];
@@ -166,7 +166,13 @@ export function ProfitTab(props: Props) {
     ) },
     { accessorKey: "sales", header: "ยอดขาย", cell: ({ getValue }) => baht(getValue() as number) },
     { accessorKey: "qty", header: "ชิ้น", cell: ({ getValue }) => num(getValue() as number) },
-    { accessorKey: "unitCost", header: "ต้นทุน/ชิ้น", cell: ({ getValue }) => (getValue() == null ? <span className="text-amber-600">ยังไม่มี</span> : baht(getValue() as number)) },
+    { accessorKey: "unitCost", header: "ต้นทุน/ชิ้น", cell: ({ row }) => {
+      const r = row.original;
+      if (r.unitCost == null) return r.bomSuspect != null
+        ? <span className="text-xs text-rose-600" title="ต้นทุนจากสูตรผลิตสูงกว่าราคาขาย — มักเป็นปริมาณ/หน่วยในสูตรผิด จึงยังไม่ใช้คิด">ตรวจสูตร ({baht(r.bomSuspect)})</span>
+        : <span className="text-amber-600">ยังไม่มี</span>;
+      return <span>{baht(r.unitCost)}{r.costSrc === "bom" && <span title="ประมาณจากสูตรผลิต (วัตถุดิบ + ค่าแรงกลาง + งานเหมา)" className="ml-1 rounded bg-amber-50 px-1 text-[10px] font-medium text-amber-700">ประมาณ</span>}</span>;
+    } },
     { accessorKey: "fee", header: "ค่าธรรมเนียม", cell: ({ getValue }) => <span className="text-rose-600">{baht(getValue() as number)}</span> },
     { accessorKey: "profit", header: "กำไร", cell: ({ getValue }) => { const v = getValue() as number | null; return v == null ? "—" : <span className={v >= 0 ? "text-emerald-600" : "text-rose-600"}>{baht(v)}</span>; } },
     { accessorKey: "margin", header: "% กำไร", cell: ({ getValue }) => pct(getValue() as number | null) },
@@ -188,7 +194,7 @@ export function ProfitTab(props: Props) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Card label="มีต้นทุนแล้ว" value={pct(p.coverage, 0)} sub={`${bahtShort(p.salesWithCost)} จาก ${bahtShort(p.sales)}`} subCls={p.coverage < 0.5 ? "text-amber-600" : "text-slate-500"} />
         <Card label="กำไรขั้นต้น (เฉพาะที่มีต้นทุน)" value={p.salesWithCost > 0 ? bahtShort(p.profit) : "—"} tone={p.salesWithCost > 0 ? (p.profit >= 0 ? "success" : "danger") : undefined} sub={p.salesWithCost > 0 ? `${pct(p.margin)} ของยอด` : "กรอกต้นทุนแล้วจะเห็นตัวเลข"} />
-        <Card label="ต้นทุนสินค้า" value={p.salesWithCost > 0 ? bahtShort(p.cost) : "—"} sub="จำนวน × ราคาซื้อ/ต้นทุนรุ่น" />
+        <Card label="ต้นทุนสินค้า" value={p.salesWithCost > 0 ? bahtShort(p.cost) : "—"} sub="จำนวน × ราคาซื้อ/ต้นทุนรุ่น/ประมาณจากสูตรผลิต" />
         <Card label="ค่าธรรมเนียมที่ปันส่วน" value={p.salesWithCost > 0 ? `-${bahtShort(p.fee)}` : "—"} sub="ใบที่ยังไม่รู้ ใช้ % เฉลี่ยของช่องทาง" />
       </div>
 
@@ -204,6 +210,7 @@ export function ProfitTab(props: Props) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium text-slate-800">{m.parentName || m.codes[0] || "—"}</span>
                   <span className="block truncate text-xs text-slate-500">{m.skus} SKU · {m.codes.join(", ")}</span>
+                  {(m.suspect ?? 0) > 0 && <span className="block text-xs text-rose-600" title="ต้นทุนจากสูตรผลิตสูงกว่าราคาขาย — มักเป็นปริมาณ/หน่วยในสูตรผิด"><Icon name="alert-triangle" /> สูตรผลิตคิดต้นทุนได้เกินราคาขาย {m.suspect} SKU — ตรวจสูตร</span>}
                 </span>
                 <span className="shrink-0 text-slate-700">{baht(m.sales)}</span>
                 {m.href ? (
@@ -214,7 +221,7 @@ export function ProfitTab(props: Props) {
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs text-amber-800/80">ระบบใช้ “ราคาซื้อ” ของ SKU ก่อน ถ้าไม่มีจะใช้ “ต้นทุน” ของรุ่น · กรอกแล้วกดโหลดใหม่ ตัวเลขกำไรจะขึ้นทันที</p>
+          <p className="mt-2 text-xs text-amber-800/80">ระบบใช้ “ราคาซื้อ” ของ SKU ก่อน → “ต้นทุน” ของรุ่น → ประมาณจากสูตรผลิต (ติดป้าย “ประมาณ”) · กรอกแล้วกดโหลดใหม่ ตัวเลขกำไรจะขึ้นทันที · กรอกเร็วได้ที่หน้า <a href="/master/platform-profit" className="underline">กำไร-ขาดทุนร้านออนไลน์</a></p>
         </div>
       )}
 
