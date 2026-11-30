@@ -778,6 +778,11 @@ export default function SalesOrdersPage() {
               <Info label="เซลส์" value={detail.sale_person_name} />
               <Info label="วันที่สั่ง" value={formatDate(detail.order_date)} />
             </div>
+            {(detail as unknown as { skip_stock?: boolean }).skip_stock && (
+              <div className="flex gap-2 text-xs">
+                <span className="px-2 py-1 bg-violet-50 text-violet-700 rounded" title="ใบนี้ไม่จอง/ไม่ตัดสต๊อก — สต๊อกตัดที่ศูนย์ออเดอร์ออนไลน์แล้ว (ใบกำกับของออเดอร์ออนไลน์)">ไม่ตัดสต๊อก · จากออเดอร์ออนไลน์</span>
+              </div>
+            )}
             {((detail as unknown as { stock_reserved?: boolean }).stock_reserved
               || (detail as unknown as { stock_shipped?: boolean }).stock_shipped) && (
               <div className="flex gap-2 text-xs">
