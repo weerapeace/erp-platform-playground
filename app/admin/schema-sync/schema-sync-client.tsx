@@ -926,7 +926,7 @@ export function SchemaSyncClient({ initialModule, lockModule, embedded }: {
         {/* สร้าง/แก้ไขกลุ่มฟิลด์ (ชื่อ + ไอคอน) */}
         {groupModal && (
           <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4" onClick={() => !groupSaving && setGroupModal(null)}>
-            <div className="w-full max-w-sm bg-white rounded-xl shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
+            <div data-tm-pop="modal" className="w-full max-w-sm bg-white rounded-xl shadow-xl p-5" onClick={(e) => e.stopPropagation()}>
               <h3 className="text-sm font-semibold text-slate-800 mb-3">{groupModal.mode === "create" ? "➕ เพิ่มกลุ่มฟิลด์" : "✏️ แก้ไขกลุ่ม"}</h3>
               <div className="flex items-end gap-3">
                 <div>
@@ -1431,7 +1431,7 @@ function ConditionEditorModal({
   const dismiss = useBackdropDismiss(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" {...dismiss}>
-      <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="bg-white rounded-xl shadow-xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
         <h3 className="text-lg font-semibold text-slate-900 mb-1">🎯 เงื่อนไขแสดง field</h3>
         <p className="text-xs text-slate-500 mb-4">
           field <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">{field.column_name ?? field.field_key}</code> จะแสดงในฟอร์มเมื่อ...

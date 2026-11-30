@@ -13,6 +13,7 @@ import nextDynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useToast } from "@/components/toast";
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { usePermission } from "@/components/auth";
 import { ConfirmDialog } from "@/components/modal";
 import { TagGroupFilter, type TagFilterValue } from "@/components/tag-filter";
@@ -240,6 +241,8 @@ export function SwatchViewer({ id, startEdit, canEdit, focusSpotId, onClose, onC
   const src = photo ? r2ImageUrl(photo.image_key, zoom > 1.5 ? 2400 : 1600) ?? "" : "";
   const codes = useMemo(() => previewCodes(draft.chips, draft.photos, data?.code ?? "SW", data?.next_chip_no ?? 1), [draft.chips, draft.photos, data]);
   const enterEdit = (chip?: { id: string; wizard: boolean }) => { if (!data) return; resetEdit(data); stopSelecting(); setMode("edit"); if (chip) setPendingChip(chip); };
+  // Ctrl+S = บันทึกแผ่นนี้ (โหมดแก้ไข) — หน้าเต็มจอ ไม่ใช่ป๊อปกลาง เลยลงทะเบียนเอง (ของกลาง useSaveShortcut)
+  useSaveShortcut(() => save(), { enabled: dirty && !saving, active: mode === "edit" });
   const chipTitle = (r: SwatchSpot) => [r.code, r.label ? `เลขบนแผง ${r.label}` : null].filter(Boolean).join(" · ");
 
   return createPortal(

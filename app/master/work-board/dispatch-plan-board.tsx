@@ -903,7 +903,7 @@ export function DispatchPlanBoard({
       {/* #3: เลือกช่างหลายคน (multi-pick) ให้ใบงานจริง */}
       {assignPopup && (
         <div className="fixed inset-0 z-[60] bg-black/30 flex items-center justify-center p-4" onClick={() => setAssignPopup(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-xs w-full p-4 max-h-[75vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+          <div data-tm-pop="modal" className="bg-white rounded-xl shadow-xl max-w-xs w-full p-4 max-h-[75vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-1">
               <h3 className="text-sm font-bold text-slate-800 truncate">👤 เลือกช่าง{assignPopup.line ? "" : " (เลือกได้หลายคน)"}</h3>
               <button onClick={() => setAssignPopup(null)} className="text-slate-400 hover:text-slate-600 shrink-0">✕</button>

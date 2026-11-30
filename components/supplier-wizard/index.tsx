@@ -15,6 +15,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiFetch } from "@/lib/api";
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { PurchaseCreditTermInput } from "@/components/purchase-credit-term-input";
 import { PurchaseLeadTimeInput } from "@/components/purchase-lead-time-input";
 import { BankPicker, useBanks } from "@/components/bank-picker";
@@ -151,9 +152,12 @@ export function SupplierWizard({ onClose, onCreated, role = "supplier", initialN
     </label>
   );
 
+  // Ctrl+S = บันทึกคู่ค้า ได้ทุกขั้น (ปุ่มขั้นสุดท้ายชื่อ "บันทึกคู่ค้า" โหมดอัตโนมัติไม่รู้จัก เลยลงทะเบียนเอง)
+  useSaveShortcut(() => save(), { enabled: !saving && !!displayName.trim() });
+
   return createPortal(
     <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-2xl w-[560px] max-w-[94vw] max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="bg-white rounded-xl shadow-2xl w-[560px] max-w-[94vw] max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between px-4 py-3 border-b border-slate-100">
           <div>
             <h3 className="font-semibold text-slate-800">➕ {role === "customer" ? "เพิ่มลูกค้า" : role === "both" ? "เพิ่มคู่ค้า" : "เพิ่มผู้จำหน่าย"}</h3>

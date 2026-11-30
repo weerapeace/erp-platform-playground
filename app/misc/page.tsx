@@ -219,7 +219,7 @@ export default function MiscPortalPage() {
       {form && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => setForm(null)}>
           <div className="absolute inset-0 bg-black/40" />
-          <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+          <div data-tm-pop="modal" className="relative bg-white rounded-2xl shadow-xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-bold text-rose-600 mb-4">{form.id ? "แก้ไขแอป" : "เพิ่มแอปใหม่"}</h3>
 
             <label className="block text-xs font-medium text-rose-400 mb-1">ชื่อแอป</label>

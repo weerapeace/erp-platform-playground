@@ -17,6 +17,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { FieldCreatorModal } from "@/components/field-creator";
 import { TableLayoutPanel, type SummaryMap, type LayoutPanelState } from "@/components/table-layout-panel";
@@ -703,6 +704,9 @@ export function StudioPanel({
     [sections, items, groupOf],
   );
   const sectionOptions = useMemo(() => sections.filter((s) => !s.extra).map((s) => ({ key: s.key, label: s.label })), [sections]);
+
+  // Ctrl+S = ปุ่ม "บันทึก" หัวหน้าออกแบบ (หน้าเต็มจอ ไม่ใช่ป๊อปกลาง เลยลงทะเบียนเอง · ปุ่ม "บันทึกเป็นมุมมอง" ไม่โดน)
+  useSaveShortcut(() => save(), { enabled: dirty && !saving && !translating });
 
   // preview data
   const visibleCols = items.filter((i) => i.isVisible);

@@ -1070,7 +1070,7 @@ function ChinaBalanceCard() {
         <Portal>
         <div className="fixed inset-0 z-[9999] bg-black/40 overflow-y-auto overscroll-contain" onClick={() => !busy && setOpen(false)}>
           <div className="min-h-full flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full max-w-md bg-white rounded-t-2xl sm:rounded-2xl" onClick={e => e.stopPropagation()}>
+          <div data-tm-pop="modal" className="w-full max-w-md bg-white rounded-t-2xl sm:rounded-2xl" onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 bg-white border-b border-slate-100 px-4 py-3 flex items-center justify-between">
               <span className="font-semibold text-slate-800">จัดการยอดเงินที่จีน</span>
               <button onClick={() => setOpen(false)} className="w-8 h-8 rounded-full text-slate-400 hover:bg-slate-100 text-xl leading-none">×</button>
@@ -1103,7 +1103,8 @@ function ChinaBalanceCard() {
                 <input value={note} onChange={e => setNote(e.target.value)} placeholder="เช่น เติมเงินเข้าบัญชีจีน"
                   className="w-full h-11 px-3 text-sm border border-slate-200 rounded-lg" />
               </div>
-              <button onClick={submit} disabled={busy}
+              {/* ลงยอดเงินในสมุดบัญชี แก้ย้อนหลังไม่ได้ → ไม่ให้ Ctrl+S กดแทน ต้องกดปุ่มเอง (ของกลาง lib/save-shortcut) */}
+              <button onClick={submit} disabled={busy} data-no-save-shortcut=""
                 className="w-full h-11 bg-emerald-600 text-white rounded-lg font-semibold disabled:opacity-50">
                 {busy ? "กำลังบันทึก…" : "บันทึก"}
               </button>

@@ -142,7 +142,7 @@ export function RecordFormModal({
   const dismiss = useBackdropDismiss(onClose);
   return createPortal(
     <div className="fixed inset-0 z-[150] bg-black/40 flex items-center justify-center p-4" {...dismiss}>
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <h3 className="text-lg font-semibold text-slate-800">{editId ? "✎ " : "＋ "}{title ?? (editId ? tr("แก้ไข", "Edit") : tr("สร้างใหม่", "Create new"))}</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl">✕</button>

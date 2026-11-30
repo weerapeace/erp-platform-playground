@@ -285,7 +285,7 @@ function BundleDrawer({ b, onClose, onChanged, onTrash }: { b: Bundle; onClose: 
   return createPortal(
     <>
       <div className={`fixed inset-0 flex justify-end ${behind ? "z-[40] pointer-events-none" : "z-[140] bg-black/30"}`} onClick={behind ? undefined : onClose}>
-        <div className="w-full max-w-2xl h-full bg-white shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div data-tm-pop="drawer" className="w-full max-w-2xl h-full bg-white shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
           {/* หัว */}
           <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-200">
             <span className="text-xl">📦</span>

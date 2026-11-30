@@ -860,7 +860,7 @@ function GroupManager({ groups, onClose, onChanged }: { groups: Grp[]; onClose: 
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4" onClick={() => !busy && onClose()}>
-      <div className="w-full max-w-md bg-white rounded-xl shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="w-full max-w-md bg-white rounded-xl shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-800">⚙️ จัดการกลุ่มแท็ก</h3>
           {!form && <button onClick={openNew} className="text-xs px-2.5 py-1 rounded-md bg-blue-600 text-white hover:bg-blue-700">➕ เพิ่มกลุ่ม</button>}

@@ -114,7 +114,7 @@ function TabManager({ initial, onClose, onSaved }: { initial: ExtraTab[]; onClos
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/40 p-4" onClick={() => !saving && onClose()}>
-      <div className="w-full max-w-md bg-white rounded-xl shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="w-full max-w-md bg-white rounded-xl shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-3 border-b border-slate-200">
           <h3 className="text-sm font-semibold text-slate-800">⚙️ จัดการแท็บ (เพิ่มตารางมาเป็นแท็บ)</h3>
         </div>

@@ -5422,7 +5422,7 @@ function BoardTable({ pending, workOrders, departments, craftsmen, canEdit, canS
       {groupFor && <AssignToGroupModal moNos={groupFor} onClose={() => setGroupFor(null)} onDone={() => { setGroupFor(null); void loadGroups(); onReload?.(); }} />}
       {dueOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => setDueOpen(false)}>
-          <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div data-tm-pop="modal" className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-base font-bold text-slate-800">📅 แก้วันกำหนด</h3>
             <p className="mt-0.5 mb-3 text-xs text-slate-500">ตั้งวันใหม่ให้ใบที่เลือก <b>{selMoNos.length}</b> ใบ</p>
             <div className="mb-3 flex gap-1.5">
@@ -5841,7 +5841,7 @@ function BoardTable({ pending, workOrders, departments, craftsmen, canEdit, canS
         const totalQty = selWos.reduce((n, w) => n + (w.qty || 0), 0);
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={() => setWoLaborOpen(false)}>
-            <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div data-tm-pop="modal" className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
               <h3 className="text-base font-bold text-slate-800">💰 ใส่ค่าแรงให้ใบจ่ายงาน</h3>
               <p className="mt-0.5 mb-3 text-xs text-slate-500">เลือกไว้ <b>{selWos.length}</b> ใบ · รวม {fmt(totalQty)} ชิ้น — แต่ละใบจะได้ (ค่าแรง/ชิ้น × จำนวนของใบนั้น)</p>
               <label className="block text-[11px] text-slate-500">ค่าแรง/ชิ้น (บาท)</label>

@@ -697,7 +697,7 @@ export function TagOrganizerModal({
 
   return createPortal(
     <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="relative bg-white rounded-xl shadow-2xl w-[760px] max-w-[95vw] max-h-[88vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="relative bg-white rounded-xl shadow-2xl w-[760px] max-w-[95vw] max-h-[88vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-slate-100">
           <div className="min-w-0">
             <h3 className="font-semibold text-slate-800">🗂️ จัดการแท็ก (ลากเพื่อย้าย/เรียง)</h3>

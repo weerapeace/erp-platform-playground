@@ -133,7 +133,7 @@ function TagsManagerModal({ moduleKey, labelField, onClose, onChanged }: {
 
   return createPortal(
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-2xl w-[440px] max-w-[92vw] max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="bg-white rounded-xl shadow-2xl w-[440px] max-w-[92vw] max-h-[80vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
           <h3 className="font-semibold text-slate-800">{t("🗂️ จัดการแท็ก (Product Family)", "🗂️ Manage tags (Product Family)")}</h3>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 text-lg">✕</button>
@@ -564,7 +564,7 @@ function ColorDictModal({ rows, suggest, onReload, onClose }: {
 
   const node = (
     <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
-      <div className="w-full max-w-lg bg-white rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
+      <div data-tm-pop="modal" className="w-full max-w-lg bg-white rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-800">{t("⚙ ตั้งค่าคำแปลสี / วัสดุ", "⚙ Color / material translations")}</h3>

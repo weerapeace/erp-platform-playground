@@ -26,6 +26,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } 
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
+import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -258,6 +259,8 @@ export function ExecDispatchView({ pending, workOrders, desks, craftsmen, canDis
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกเป้าไม่สำเร็จ"); }
     finally { setSavingTarget(false); }
   };
+  // Ctrl+S = บันทึกเป้ายอด เมื่อแผงข้างเปิดอยู่และแก้ตัวเลขแล้ว (แผงข้าง ไม่ใช่ป๊อปกลาง เลยลงทะเบียนเอง)
+  useSaveShortcut(() => saveTarget(), { enabled: (Number(targetDraft) || 0) !== (target[period] ?? 0) && !savingTarget, active: sideShown });
 
   const brands = useMemo(() => {
     const m = new Map<string, number>();
