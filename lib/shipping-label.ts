@@ -28,9 +28,29 @@ export type LabelFetchResult = { id: string; order_no: string | null; ok: boolea
 
 /** ประวัติพิมพ์ล่าสุดต่อออเดอร์ (เตือนพิมพ์ซ้ำ) */
 export type LabelPrinted = { n: number; last: string; by: string | null };
-export type LabelCheckRow = { id: string; order_no: string | null; supported: boolean; reason: string | null; printed: LabelPrinted | null };
+export type LabelCheckRow = { id: string; order_no: string | null; supported: boolean; reason: string | null; printed: LabelPrinted | null; note?: LabelNote | null };
 
-export const NO_TRACKING_REASON = "ยังไม่ได้นัดส่ง — กด “นัดส่ง” ใน Seller Centre ก่อน แล้วกลับมาพิมพ์";
+export const NO_TRACKING_REASON = "ยังไม่มีเลขพัสดุ — ยังไม่ได้นัดส่ง (กด “พร้อมส่ง” ในศูนย์ออเดอร์) หรือเพิ่งนัด รอ 1–2 นาทีแล้วกดลองใหม่";
+
+/* ───────── หน้าโน้ตต่อท้ายใบปะหน้า (เจ้าของเลือกข้อ 5 · 2026-11-30) ───────── */
+export type LabelNoteLine = { sku: string | null; name: string | null; qty: number };
+export type LabelNote = { order_no: string | null; lines: LabelNoteLine[]; qty: number; message: string | null };
+/** ใส่หน้าโน้ตเฉพาะใบที่ "มีข้อความลูกค้า" หรือ "หลายชิ้น" — ใบชิ้นเดียวไม่มีข้อความ = ไม่เปลืองกระดาษ */
+export function labelNoteOf(orderNo: string | null, items: LabelNoteLine[], message: string | null | undefined): LabelNote | null {
+  const lines = items.filter((i) => (Number(i.qty) || 0) > 0).map((i) => ({ sku: i.sku, name: i.name, qty: Number(i.qty) || 0 }));
+  const qty = lines.reduce((a, i) => a + i.qty, 0);
+  const msg = String(message ?? "").trim() || null;
+  if (!msg && qty <= 1) return null;
+  return { order_no: orderNo, lines, qty, message: msg };
+}
+/** ข้อความในหน้าโน้ต (บรรทัดละรายการ · ตัววาดตัดบรรทัดยาวเอง) */
+export function labelNoteText(n: LabelNote): { title: string; lines: string[]; message: string | null } {
+  return {
+    title: `ออเดอร์ ${n.order_no ?? "-"} · ${n.qty} ชิ้น`,
+    lines: n.lines.map((l) => `${l.sku ?? "-"}  ×${l.qty}${l.name ? `  ${l.name}` : ""}`),
+    message: n.message,
+  };
+}
 
 /** error ของแพลตฟอร์ม → ภาษาคน + บอกทางไปต่อ */
 export function labelFailureText(code: string | null | undefined, message?: string | null): string {

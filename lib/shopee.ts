@@ -477,9 +477,74 @@ export async function shopeeGetTrackingNumber(accessToken: string, shopId: strin
   }));
 }
 
+// ───────── นัดส่ง (arrange shipment · 2026-11-30) ─────────
+// ลำดับ: get_shipping_parameter (ต่อออเดอร์ — วิธีส่งที่ทำได้ + ที่อยู่รับ + รอบเวลา) → ship_order (⚠️ เปลี่ยนสถานะบนร้าน ย้อนจากระบบไม่ได้)
+// เอกสาร (อ่าน 2026-11-30): info_needed บอกว่าวิธีไหนใช้ได้ (มีคีย์ = ใช้ได้ แม้ค่าว่าง) · ส่ง pickup/dropoff ทั้งก้อนแม้ไม่มีค่าข้างใน
+//   pickup.time_slot_list อาจว่าง (ขนส่งบางเจ้า Shopee เลือกรอบให้เอง) · flags "recommended" = รอบที่ Shopee แนะนำ
+//   ผู้เรียกรวม = app/api/platform-orders/arrange (ยืนยันก่อนทุกครั้ง + ลง audit)
+export type ShopeePickupSlot = { id: string; date: number | null; text: string | null; recommended: boolean };
+export type ShopeePickupAddress = { id: string; text: string; flags: string[]; slots: ShopeePickupSlot[] };
+export type ShopeeDropoffBranch = { id: string; text: string };
+export type ShopeeShipParams = {
+  /** วิธีที่ใช้ได้ + ช่องที่ต้องกรอก (null = วิธีนี้ใช้ไม่ได้กับออเดอร์นี้) */
+  needs: { pickup: string[] | null; dropoff: string[] | null; non_integrated: string[] | null };
+  pickup: ShopeePickupAddress[];
+  dropoff: ShopeeDropoffBranch[];
+};
+const strList = (v: unknown): string[] | null => (Array.isArray(v) ? v.map((x) => String(x)) : null);
+const addrText = (a: Obj): string => [a.address, a.town, a.district, a.city, a.state, a.zipcode].map((x) => str(x)).filter(Boolean).join(" ");
+
+/** อ่านคำตอบ get_shipping_parameter → วิธีส่ง/ที่อยู่/รอบ (ไม่แตะเครือข่าย · มีเทสต์) */
+export function shopeeShipParamsOf(j: Obj): ShopeeShipParams {
+  const r = respOf(j);
+  const need = obj(r.info_needed) ?? {};
+  const pickupList = Array.isArray(obj(r.pickup)?.address_list) ? (obj(r.pickup)!.address_list as unknown[]) : [];
+  const branchList = Array.isArray(obj(r.dropoff)?.branch_list) ? (obj(r.dropoff)!.branch_list as unknown[]) : [];
+  return {
+    needs: { pickup: strList(need.pickup), dropoff: strList(need.dropoff), non_integrated: strList(need.non_integrated) },
+    pickup: pickupList.map((x) => obj(x)).filter((a): a is Obj => !!a && a.address_id != null).map((a) => ({
+      id: String(a.address_id),
+      text: addrText(a) || `ที่อยู่ #${a.address_id}`,
+      flags: strList(a.address_flag) ?? [],
+      slots: (Array.isArray(a.time_slot_list) ? a.time_slot_list : []).map((s) => obj(s)).filter((s): s is Obj => !!s && s.pickup_time_id != null).map((s) => ({
+        id: String(s.pickup_time_id), date: num(s.date), text: str(s.time_text), recommended: (strList(s.flags) ?? []).includes("recommended"),
+      })),
+    })),
+    dropoff: branchList.map((x) => obj(x)).filter((b): b is Obj => !!b && b.branch_id != null).map((b) => ({ id: String(b.branch_id), text: addrText(b) || `จุดรับ #${b.branch_id}` })),
+  };
+}
+
+/** v2.logistics.get_shipping_parameter — อ่านอย่างเดียว */
+export async function shopeeGetShippingParameter(accessToken: string, shopId: string | number, orderSn: string, packageNumber?: string | null): Promise<ShopeeShipParams> {
+  return shopeeShipParamsOf(await shopeeFetch("/api/v2/logistics/get_shipping_parameter", {
+    accessToken, shopId, query: { order_sn: orderSn, ...(packageNumber ? { package_number: packageNumber } : {}) },
+  }));
+}
+
+export type ShopeeShipBody = {
+  order_sn: string; package_number?: string | null;
+  pickup?: { address_id: number; pickup_time_id?: string };
+  dropoff?: { branch_id?: number; sender_real_name?: string };
+  non_integrated?: true;
+};
+/** ตัวคำขอ ship_order (ไม่ส่ง package_number ว่าง · เลข id เป็นตัวเลข) — แยกไว้ทดสอบได้ */
+export function shopeeShipOrderBody(b: ShopeeShipBody): Obj {
+  return {
+    order_sn: b.order_sn,
+    ...(b.package_number ? { package_number: b.package_number } : {}),
+    ...(b.pickup ? { pickup: { address_id: b.pickup.address_id, ...(b.pickup.pickup_time_id ? { pickup_time_id: b.pickup.pickup_time_id } : {}) } } : {}),
+    ...(b.dropoff ? { dropoff: { ...(b.dropoff.branch_id ? { branch_id: b.dropoff.branch_id } : {}), ...(b.dropoff.sender_real_name ? { sender_real_name: b.dropoff.sender_real_name } : {}) } } : {}),
+    ...(b.non_integrated ? { non_integrated: {} } : {}),
+  };
+}
+/** v2.logistics.ship_order — ⚠️ นัดส่งจริงบนร้าน (ย้อนจากระบบไม่ได้) · สำเร็จ = ไม่โยน */
+export async function shopeeShipOrder(accessToken: string, shopId: string | number, b: ShopeeShipBody): Promise<void> {
+  await shopeeFetch("/api/v2/logistics/ship_order", { accessToken, shopId, body: shopeeShipOrderBody(b) });
+}
+
 // ───────── ใบปะหน้า (shipping document · 2026-11-26) ─────────
 // ลำดับ: get_shipping_document_parameter → create_shipping_document → get_shipping_document_result (รอ READY) → download_shipping_document
-// ⚠️ ใช้ได้เฉพาะออเดอร์ที่ "นัดส่งแล้ว" (มีเลขพัสดุ) · ไม่เปลี่ยนสถานะออเดอร์ (ตัวที่เปลี่ยนคือ ship_order — ยังไม่ทำ)
+// ⚠️ ใช้ได้เฉพาะออเดอร์ที่ "นัดส่งแล้ว" (มีเลขพัสดุ) · ไม่เปลี่ยนสถานะออเดอร์ (ตัวที่นัดส่ง = shopeeShipOrder ข้างบน)
 // ทุกคำสั่งรับ order_list ≤ 50 · ดาวน์โหลด = ไฟล์ PDF (สำเร็จ) หรือ JSON error · ตัวเรียกรวม = lib/shipping-label + app/api/shipping-labels
 export type ShopeeDocOrder = { order_sn: string; package_number?: string | null; tracking_number?: string | null };
 export type ShopeeDocRow = { order_sn: string; package_number: string | null; fail_error: string | null; fail_message: string | null };

@@ -39,11 +39,12 @@ import { packAlertSound } from "@/lib/packing-sound";
 import { LocalClipsPanel } from "./local-clips";
 import { StationSettings, loadSettings, saveSettings, type StationSettingsValue } from "./settings";
 import { PackQueue, type QueueRow } from "./queue";
+import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
 
 // ── ข้อมูลจาก /api/packing ──
 type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null };
-type ApiOrder = { id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
+type ApiOrder = { id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; source?: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
 type ApiSession = { id: string; status: string; packer_id: string | null; packer_name: string | null; started_at: string };
 /** 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards (done = พิมพ์หรือเขียนมือแล้ว) */
 type PackGiftCard = { id: string; message: string | null; done: boolean };
@@ -174,6 +175,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
   // ── จบออเดอร์ (หยุดกล้องก่อน แล้วบันทึกเบื้องหลัง ไม่ให้ออเดอร์ถัดไปรอ) ──
   const reopenRef = useRef<(a: Active, sessionId: string) => void>(() => {});
+  // แพ็คเสร็จ → พร้อมส่ง (ตั้งค่าในเครื่อง · 2026-11-30): รอพ้นเวลาย้อนกลับ 10 วิ แล้วค่อยนัด · กดย้อนกลับ = ยกเลิกการนัด
+  const arrangeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const finish = useCallback(async (status: PackFinishStatus, method: FinishMethod | null, problem?: string, note?: string) => {
     const a = activeRef.current;
     if (!a) return;
@@ -219,13 +222,17 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             // ข้อเสนอ 1: ย้อนออเดอร์ที่เพิ่งจบได้ 10 วิ (เปิดกลับมาแพ็คต่อ พร้อมผลเช็กของเดิม)
             const sid = a.sessionId;
             toast.action(`${status === "done" ? "แพ็คเสร็จ" : "บันทึกมีปัญหา"} · ${a.data.order.order_no ?? ""}`, "ย้อนกลับ", () => reopenRef.current(a, sid), { variant: status === "done" ? "success" : "warning", ms: 10_000 });
+            if (status === "done" && settings.arrangeOnFinish && sid) {
+              const o = a.data.order;
+              arrangeTimers.current.set(sid, setTimeout(() => { arrangeTimers.current.delete(sid); void arrangeAfterPack({ id: o.id, order_no: o.order_no, source: o.source ?? null, status: o.status, platform_status: o.platform_status }, toast); }, 10_500));
+            }
           }
         } catch { toast.error(`เน็ตหลุด — บันทึกออเดอร์ ${a.data.order.order_no ?? ""} ไม่สำเร็จ`); }
       }
       setSavingCount((n) => Math.max(0, n - 1));
       bump();
     })();
-  }, [bump, packerName, setAct, settings.station, toast]);
+  }, [bump, packerName, setAct, settings.arrangeOnFinish, settings.station, toast]);
 
   // ── ตรวจก่อนเปิด: ห้ามแพ็ค / เตือน / มีคนอื่นกำลังแพ็คอยู่ (ข้อเสนอ 4) ──
   const openOrder = useCallback(async (d: Lookup, confirmed = false) => {
@@ -240,6 +247,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   // ย้อนกลับจากแจ้งเตือน: ยกเลิกบันทึกเดิม (voided · เก็บประวัติ) แล้วเปิดออเดอร์เดิมพร้อมผลเช็กของ
   reopenRef.current = (a: Active, sessionId: string) => {
     if (activeRef.current) { toast.warning("จบหรือปิดออเดอร์ที่กำลังแพ็คก่อน แล้วค่อยกดแพ็คใหม่จาก \"แพ็คแล้ววันนี้\""); return; }
+    const t = arrangeTimers.current.get(sessionId);
+    if (t) { clearTimeout(t); arrangeTimers.current.delete(sessionId); }   // ย้อนกลับก่อนครบ 10 วิ = ไม่นัดส่ง
     void (async () => {
       const r = await jpost({ action: "reopen", session_id: sessionId, reason: "ย้อนกลับจากแจ้งเตือน" });
       const j = await r.json().catch(() => ({}));

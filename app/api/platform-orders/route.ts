@@ -4,6 +4,7 @@
  * GET  ?platform_id=&brand_id=&view=&status=&q=&due=&invoice=&page=&page_size=
  *        view   todo (ค่าเริ่ม) = ออเดอร์ที่ต้องจัดการ (ไม่รวมออเดอร์จากเมล) · history = ยอดขายจากเมล (ส่งแล้วนอกระบบ) · all
  *        due    late = เลยกำหนดส่ง · today = ต้องส่งวันนี้ (เวลาไทย)  ·  invoice  requested = ขอใบกำกับแต่ยังไม่ออก · issued
+ *        arrange=need = รอนัดส่ง (พร้อมส่ง) · arrange=done = นัดแล้ว ยังไม่ส่งมอบ (+label=none = รอพิมพ์ใบปะหน้า) — lib/ship-arrange (2026-11-30)
  *        booked=1 = จองขนส่งแล้ว รอขนส่งรับ (ยังไม่ส่ง · การจองไม่ถูกยกเลิก) · q ค้นเลขออเดอร์/ลูกค้า + ชื่อสินค้า/รหัส SKU (2026-11-19)
  *        แต่ละออเดอร์มี products (3 รายการแรก + รูป) + item_count — คอลัมน์ "สินค้า" (lib/platform-order-items-server)
  *        → { orders (หน้าเดียว), total (ทั้งหมดตามตัวกรอง), summary (นับต่อสถานะ + การ์ด) }
@@ -23,6 +24,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { auditChangeMeta, writeAudit } from "@/lib/audit";
+import { ARRANGE_DONE_PS, ARRANGE_NEED_PS, arrangedNotShipped, awaitingArrange } from "@/lib/ship-arrange";
 import {
   PLATFORM_ORDER_STATUSES, bangkokDayRange, checkTransition, isPlatformOrderStatus, needsAction, shipDue,
   type PlatformOrderRow, type PlatformBrandCard,
@@ -60,6 +62,8 @@ type ListParams = {
   apiPairs?: { brand_id: string; platform_id: string }[];
   /** ใบปะหน้า (2026-11-26): none = ยังไม่พิมพ์ · done = พิมพ์แล้ว — นับจาก print_logs po_label ของออเดอร์ที่ยังไม่ส่ง (labelIds คำนวณก่อน query) */
   label?: string; labelIds?: string[];
+  /** พร้อมส่ง (2026-11-30): need = รอนัดส่ง (สถานะบนร้าน) · done = นัดแล้ว ยังไม่ส่งมอบ — กติกา lib/ship-arrange */
+  arrange?: string;
 };
 type OffPair = { brand: string; platform: string };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -106,6 +110,8 @@ function applyFilters(q: any, p: ListParams) {
   if (p.invoice === "requested") q = q.not("tax_invoice_request", "is", null).is("invoice_so_id", null).neq("status", "cancelled");
   if (p.invoice === "issued") q = q.not("invoice_so_id", "is", null);
   if (p.labelIds) q = q.in("id", p.labelIds.length ? p.labelIds : ["00000000-0000-0000-0000-000000000000"]);
+  if (p.arrange === "need") q = q.neq("status", "cancelled").in("platform_status", ARRANGE_NEED_PS);
+  if (p.arrange === "done") q = q.neq("status", "cancelled").in("platform_status", ARRANGE_DONE_PS);
   return q;
 }
 
@@ -151,6 +157,8 @@ function demoList(p: ListParams, page: number, size: number) {
     if (p.invoice === "issued" && !o.invoice_so_id) return false;
     if (p.active && !needsAction(o)) return false;
     if (p.booked && !(o.shipping_status && o.shipping_status !== "cancel" && o.status !== "shipped" && o.status !== "cancelled")) return false;
+    if (p.arrange === "need" && !awaitingArrange(o)) return false;
+    if (p.arrange === "done" && !arrangedNotShipped(o)) return false;
     return true;
   });
   const rows = p.status ? base.filter((o) => o.status === p.status) : base;
@@ -164,6 +172,8 @@ function demoList(p: ListParams, page: number, size: number) {
     invoice_requested: all.filter((o) => o.tax_invoice_requested && !o.invoice_so_id && o.status !== "cancelled").length,
     booked: all.filter((o) => o.shipping_status && o.shipping_status !== "cancel" && o.status !== "shipped" && o.status !== "cancelled").length,
     view_total: { todo: all.length, history: 0 },
+    arrange_need: all.filter((o) => awaitingArrange(o)).length,
+    to_print: all.filter((o) => arrangedNotShipped(o)).length,
   };
   const orders = rows.slice((page - 1) * size, page * size).map(({ items, recipient: _r, note: _n, tax_invoice_request: _t, ...row }) => ({
     ...row, ...productSummary(items.map((i) => ({ sku_code: i.sku_code, name: i.name, qty: Number(i.qty) || 0, image_key: null }))),
@@ -246,6 +256,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     view: (sp.get("view") ?? "todo").trim(), status: (sp.get("status") ?? "").trim(), q: (sp.get("q") ?? "").trim(),
     due: (sp.get("due") ?? "").trim(), invoice: (sp.get("invoice") ?? "").trim(), active: sp.get("active") === "1", booked: sp.get("booked") === "1", unpaid: sp.get("unpaid") === "1", urgent: sp.get("urgent") === "1",
     off: parseOff(sp.get("off") ?? ""), label: ["none", "done"].includes(sp.get("label") ?? "") ? String(sp.get("label")) : "",
+    arrange: ["need", "done"].includes(sp.get("arrange") ?? "") ? String(sp.get("arrange")) : "",
   };
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const size = Math.min(PAGE_MAX, Math.max(10, Number(sp.get("page_size")) || 50));
@@ -259,7 +270,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     applyFilters(admin.from("platform_orders").select("id", { count: "exact", head: true }), { ...p, ...extra })
       .then((r: { count: number | null }) => r.count ?? 0);
   // การ์ด = ทั้งร้าน/ทั้งมุมมอง ไม่ขึ้นกับตัวกรองย่อย (สถานะ/คำค้น/กำหนดส่ง/ใบกำกับ)
-  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, label: "", labelIds: undefined };
+  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, label: "", labelIds: undefined, arrange: "" };
 
   // เรียง: ออเดอร์ล่าสุดก่อน (เจ้าของขอ 2026-11-22) · การ์ด "เลยกำหนดส่ง/ต้องส่งวันนี้" หรือ ?sort=due = ใกล้กำหนดส่งก่อน
   const byDue = sp.get("sort") === "due" || p.due === "late" || p.due === "today";
@@ -268,7 +279,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ? listQ.order("ship_by_at", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false })
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
-  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN] = await Promise.all([
+  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
     count({ ...scope, view: "todo", active: true }),
@@ -281,6 +292,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     loadBrandCards(admin, { ...p, ...scope, brandId: "", platformId: "", off: [], view: "todo", active: true }).catch(() => []),
     count({ ...scope, view: "todo", unpaid: true }),
     count({ ...scope, view: "todo", urgent: true }),
+    count({ ...scope, view: "todo", arrange: "need" }),
+    labelFilterIds(admin, { ...p, ...scope, view: "todo", arrange: "done", label: "none" }).then((x) => x.length).catch(() => 0),
   ]);
   if (list.error) return NextResponse.json({ error: "โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   const by: Record<string, number> = {};
@@ -294,7 +307,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size,
-    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN },
+    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint },
     error: null,
   });
 }

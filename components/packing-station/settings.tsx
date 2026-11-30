@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { ConfirmDialog } from "@/components/modal";
 import { SoundSettings } from "./sound-settings";
 import type { usePackSoundBank } from "./sound-bank";
 import { ScannerTest } from "./scanner-test";
@@ -22,9 +24,10 @@ export type StationSettingsValue = {
   wakeLock: boolean;      // จอไม่ดับระหว่างอยู่หน้าสถานี (ข้อเสนอ 2 รอบมือถือ)
   keepDays: number;       // เก็บคลิปในเครื่องกี่วัน
   showPackaging: boolean; // โชว์บรรจุภัณฑ์ที่ต้องใส่ใต้สินค้า (รอบ 6 · สวิตช์ในหน้าเช็กของ)
+  arrangeOnFinish: boolean; // แพ็คเสร็จ → กด "พร้อมส่ง" ให้ร้านอัตโนมัติ (หลังพ้นเวลาย้อนกลับ 10 วิ) + ปุ่มพิมพ์ใบปะหน้า (2026-11-30 · ค่าเริ่ม ปิด)
 };
 
-export const DEFAULT_SETTINGS: StationSettingsValue = { station: "", deviceId: "", record: true, sound: true, soundVolume: 1, camScan: false, screenFlash: true, wakeLock: true, keepDays: 14, showPackaging: true };
+export const DEFAULT_SETTINGS: StationSettingsValue = { station: "", deviceId: "", record: true, sound: true, soundVolume: 1, camScan: false, screenFlash: true, wakeLock: true, keepDays: 14, showPackaging: true, arrangeOnFinish: false };
 
 export function loadSettings(): StationSettingsValue {
   try {
@@ -35,7 +38,7 @@ export function loadSettings(): StationSettingsValue {
       station: typeof v.station === "string" ? v.station.slice(0, 40) : "",
       deviceId: typeof v.deviceId === "string" ? v.deviceId : "",
       record: v.record !== false, sound: v.sound !== false, camScan: v.camScan === true,
-      screenFlash: v.screenFlash !== false, wakeLock: v.wakeLock !== false, showPackaging: v.showPackaging !== false,
+      screenFlash: v.screenFlash !== false, wakeLock: v.wakeLock !== false, showPackaging: v.showPackaging !== false, arrangeOnFinish: v.arrangeOnFinish === true,
       soundVolume: Number.isFinite(Number(v.soundVolume)) ? Math.min(1, Math.max(0, Number(v.soundVolume))) : 1,
       keepDays: [7, 14, 30, 60].includes(Number(v.keepDays)) ? Number(v.keepDays) : 14,
     };
@@ -57,6 +60,7 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
 
 export function StationSettings({ value, onChange, devices, canDetect, mime, soundBank }: { value: StationSettingsValue; onChange: (v: StationSettingsValue) => void; devices: MediaDeviceInfo[]; canDetect: boolean; mime: string; soundBank: ReturnType<typeof usePackSoundBank> }) {
   const set = (patch: Partial<StationSettingsValue>) => onChange({ ...value, ...patch });
+  const [askArrange, setAskArrange] = useState(false);
   return (
     <div className="grid max-w-3xl gap-3">
       <p className="text-sm text-slate-500">ค่าในหน้านี้จำในเครื่องนี้ — แต่ละโต๊ะตั้งต่างกันได้ (ยกเว้นชุดเสียง ใช้ร่วมทุกโต๊ะ)</p>
@@ -76,6 +80,10 @@ export function StationSettings({ value, onChange, devices, canDetect, mime, sou
       <Toggle label="อัดคลิปตอนแพ็ค" hint="ไม่เกิน 60 วิ ต่อออเดอร์ · ตัวหนังสือ (เลขออเดอร์/คนแพ็ค/เวลา) ฝังในคลิป" checked={value.record} onChange={(v) => set({ record: v })} />
       <Toggle label="ไฟเต็มจอ + สั่น" hint="ยิงถูก = ขอบจอเขียว · ผิด = แดง + สั่น · เตือน = เหลือง — เห็นจากไกล ๆ ไม่ต้องอ่าน (สั่นได้เฉพาะ Android)" checked={value.screenFlash} onChange={(v) => set({ screenFlash: v })} />
       <Toggle label="จอไม่ดับระหว่างแพ็ค" hint="เปิดหน้าสถานีแพ็คไว้ จอมือถือ/แท็บเล็ตจะไม่ล็อกเอง (กินแบตเพิ่มนิดหน่อย)" checked={value.wakeLock} onChange={(v) => set({ wakeLock: v })} />
+      <Toggle label="แพ็คเสร็จ → กด “พร้อมส่ง” ให้ร้านเลย" hint="เฉพาะออเดอร์ Shopee ที่รอนัดส่ง · รอ 10 วิ (ช่วงกดย้อนกลับได้) แล้วนัดส่งด้วยวิธีที่จำไว้ของร้าน (ตั้งจากศูนย์ออเดอร์ครั้งแรก · ไม่เคยตั้ง = นัดรับรอบที่ร้านแนะนำ) · ขึ้นปุ่มพิมพ์ใบปะหน้าให้ · นัดแล้วย้อนจากระบบไม่ได้" checked={value.arrangeOnFinish} onChange={(v) => (v ? setAskArrange(true) : set({ arrangeOnFinish: false }))} />
+      <ConfirmDialog open={askArrange} onClose={() => setAskArrange(false)} onConfirm={() => { setAskArrange(false); set({ arrangeOnFinish: true }); }} variant="danger"
+        title="เปิด “แพ็คเสร็จ → พร้อมส่ง” ในเครื่องนี้?" confirmText="เปิดใช้"
+        message="ทุกออเดอร์ที่จบด้วย “แพ็คเสร็จ” ในเครื่องนี้ ระบบจะกดพร้อมส่งกับร้านให้หลัง 10 วิ — ร้านแจ้งขนส่งทันทีและย้อนจากระบบไม่ได้ (ยกเลิกได้ที่ Seller Centre เท่านั้น) · กด “ย้อนกลับ” ภายใน 10 วิ = ไม่นัดส่ง" />
       <ScannerTest />
       <SoundSettings bank={soundBank} enabled={value.sound} volume={value.soundVolume} onEnabled={(v) => set({ sound: v })} onVolume={(v) => set({ soundVolume: v })} />
       <Toggle label="อ่านบาร์โค้ดจากกล้อง (มือถือ)" hint={canDetect ? "ใช้กล้องตัวที่อัดคลิปอ่านใบปะหน้า/สินค้า — เหมาะกับมือถือที่ไม่มีเครื่องยิง" : "เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิงหรือพิมพ์"} checked={value.camScan && canDetect} onChange={(v) => set({ camScan: v })} />

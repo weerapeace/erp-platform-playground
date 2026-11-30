@@ -1,0 +1,35 @@
+"use client";
+
+/**
+ * 🚚 แพ็คเสร็จ → พร้อมส่ง (สถานีแพ็ค · ตั้งค่าในเครื่อง "แพ็คเสร็จ → กด พร้อมส่ง ให้ร้านเลย" · 2026-11-30 เจ้าของเลือกข้อ 2)
+ *   ถามตัวเลือกของร้าน → ใช้วิธีส่งที่จำไว้ในเครื่องนี้ (ตั้งจากป๊อปพร้อมส่งในศูนย์ออเดอร์) ไม่เคยตั้ง = นัดรับรอบที่ร้านแนะนำ
+ *   → นัดส่ง (API เดียวกับศูนย์ออเดอร์ · via=packing ลง audit) → แจ้งผล + ปุ่มพิมพ์ใบปะหน้า
+ *   ⚠️ ไม่ใช่ทุกออเดอร์: เฉพาะร้านที่เปิดนัดจากระบบแล้ว + สถานะรอนัดส่ง (canArrangeNow) · ออเดอร์จากเมลไม่ถูกแตะ
+ */
+import { apiFetch } from "@/lib/api";
+import type { useToast } from "@/components/toast";
+import { ARRANGE_PREF_KEY, canArrangeNow, defaultChoice, labelPrintUrl, type ArrangeChoice, type ArrangeGroup, type ArrangeResult } from "@/lib/ship-arrange";
+
+type ToastApi = ReturnType<typeof useToast>;
+type OrderLite = { id: string; order_no: string | null; source: string | null; status: string; platform_status: string | null };
+
+const readPrefs = (): Record<string, Partial<ArrangeChoice>> => { try { const v = JSON.parse(localStorage.getItem(ARRANGE_PREF_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+
+export async function arrangeAfterPack(o: OrderLite, toast: ToastApi): Promise<void> {
+  if (!canArrangeNow(o)) return;
+  const no = o.order_no ?? "";
+  try {
+    const g = await apiFetch(`/api/platform-orders/arrange?ids=${encodeURIComponent(o.id)}`).then((r) => r.json()) as { groups?: ArrangeGroup[]; blocked?: { reason: string }[]; error?: string | null };
+    const grp = g.groups?.[0];
+    if (!grp) { const why = g.blocked?.[0]?.reason ?? g.error; if (why) toast.warning(`ไม่ได้กดพร้อมส่ง · ${no}: ${why}`); return; }
+    if (grp.error) { toast.error(`พร้อมส่งไม่สำเร็จ · ${no}: ${grp.error}`); return; }
+    const choice = defaultChoice(grp, readPrefs()[grp.key]);
+    if (!choice) { toast.error(`พร้อมส่งไม่สำเร็จ · ${no}: ร้านไม่มีวิธีส่งให้เลือก — กดที่ศูนย์ออเดอร์`); return; }
+    const j = await apiFetch("/api/platform-orders/arrange", { method: "POST", body: JSON.stringify({ ids: [o.id], choices: { [grp.key]: choice }, confirm: true, via: "packing" }) }).then((r) => r.json()) as { results?: ArrangeResult[]; error?: string | null };
+    const r = j.results?.[0];
+    if (r?.ok) toast.action(`พร้อมส่งแล้ว · ${no}`, "พิมพ์ใบปะหน้า", () => { window.open(labelPrintUrl([o.id]), "_blank", "noopener"); }, { variant: "success", ms: 20_000 });
+    else toast.error(`พร้อมส่งไม่สำเร็จ · ${no}: ${r?.reason ?? j.error ?? "ลองกดจากศูนย์ออเดอร์"}`);
+  } catch {
+    toast.error(`พร้อมส่งไม่สำเร็จ · ${no}: เน็ตหลุด — กดจากศูนย์ออเดอร์แทน`);
+  }
+}

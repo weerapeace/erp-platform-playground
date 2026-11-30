@@ -1,6 +1,7 @@
 /**
  * 🏷 ใบปะหน้าจริงจากแพลตฟอร์ม — /api/shipping-labels  (platform_orders.view · 2026-11-26)
  *   GET  ?ids=a,b,c   → ตรวจก่อนพิมพ์: ต่อออเดอร์ ดึงได้ไหม (แพลตฟอร์ม/สถานะ) + พิมพ์ไปแล้วกี่ครั้ง ล่าสุดเมื่อไร โดยใคร (เตือนพิมพ์ซ้ำ)
+ *                       + note = หน้าโน้ตต่อท้าย (SKU × จำนวน + ข้อความลูกค้า · เฉพาะใบหลายชิ้น/มีข้อความ — 2026-11-30)
  *   POST { ids: string[] (≤10) } → ขอไฟล์ใบปะหน้าจากแพลตฟอร์ม → { results: LabelFetchResult[] } (pdf = base64 ต่อใบ)
  *     - ไม่เปลี่ยนสถานะออเดอร์บนแพลตฟอร์ม · ไม่เก็บไฟล์ (มีข้อมูลลูกค้า) · ลงประวัติ audit "shipping_label_fetch"
  *     - "พิมพ์แล้ว" บันทึกที่หน้าพิมพ์ (usePrintLog po_label) ตอนเปิดไฟล์ — ไม่ใช่ตอนดึง
@@ -11,7 +12,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
-import { LABEL_FETCH_BATCH, labelFailureText, labelSourceSupported, type LabelCheckRow, type LabelFetchResult } from "@/lib/shipping-label";
+import { LABEL_FETCH_BATCH, labelFailureText, labelNoteOf, labelSourceSupported, type LabelCheckRow, type LabelFetchResult, type LabelNote } from "@/lib/shipping-label";
+import { buyerNoteOf } from "@/lib/order-buyer-note";
 import { LABEL_ADAPTERS, type LabelOrderRow } from "./adapters";
 
 export const dynamic = "force-dynamic";
@@ -30,10 +32,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const ids = idsOf(new URL(request.url).searchParams.get("ids"), 200);
   if (!ids.length) return bad("ไม่ได้เลือกออเดอร์");
   const admin = supabaseAdmin();
-  const [{ data: os, error }, { data: logs }] = await Promise.all([
+  const [{ data: os, error }, { data: logs }, { data: items }, { data: msgs }] = await Promise.all([
     admin.from("platform_orders").select(COLS).in("id", ids),
     admin.from("print_logs").select("doc_id, printed_at, printed_by_name").eq("doc_type", "po_label").in("doc_id", ids).order("printed_at", { ascending: false }),
+    // หน้าโน้ตต่อท้าย (2026-11-30 ข้อ 5): รายการสินค้า + ข้อความลูกค้า
+    admin.from("platform_order_items").select("order_id, sku_code, name, qty").in("order_id", ids),
+    admin.from("platform_orders").select("id, sp:raw->shopee->>message_to_seller, tt:raw->tiktok->>buyer_message, lzg:raw->lazada->>gift_message, lzr:raw->lazada->>remarks, ls:raw->line_shopping->>remarkBuyer").in("id", ids),
   ]);
+  const notes = new Map<string, LabelNote | null>();
+  {
+    const byOrder = new Map<string, { sku: string | null; name: string | null; qty: number }[]>();
+    for (const i of (items ?? []) as { order_id: string; sku_code: string | null; name: string | null; qty: number | null }[]) {
+      (byOrder.get(i.order_id) ?? byOrder.set(i.order_id, []).get(i.order_id)!).push({ sku: i.sku_code, name: i.name, qty: Number(i.qty) || 0 });
+    }
+    const msgOf = new Map<string, string | null>(((msgs ?? []) as { id: string; sp: string | null; tt: string | null; lzg: string | null; lzr: string | null; ls: string | null }[])
+      .map((m): [string, string | null] => [m.id, buyerNoteOf({ shopee: { message_to_seller: m.sp }, tiktok: { buyer_message: m.tt }, lazada: { gift_message: m.lzg, remarks: m.lzr }, line_shopping: { remarkBuyer: m.ls } })]));
+    for (const o of (os ?? []) as { id: string; order_no: string | null; external_order_id: string | null }[]) notes.set(o.id, labelNoteOf(o.order_no ?? o.external_order_id, byOrder.get(o.id) ?? [], msgOf.get(o.id)));
+  }
   if (error) return bad("โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่", 500);
   const printed = new Map<string, { n: number; last: string; by: string | null }>();
   for (const l of (logs ?? []) as { doc_id: string; printed_at: string; printed_by_name: string | null }[]) {
@@ -43,7 +58,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const rows: LabelCheckRow[] = ((os ?? []) as LabelOrderRow[]).map((o) => {
     const supported = labelSourceSupported(o.source);
     const reason = !supported ? labelFailureText("unsupported") : o.status === "cancelled" ? labelFailureText("cancelled") : null;
-    return { id: o.id, order_no: o.order_no ?? o.external_order_id, supported: supported && !reason, reason, printed: printed.get(o.id) ?? null };
+    return { id: o.id, order_no: o.order_no ?? o.external_order_id, supported: supported && !reason, reason, printed: printed.get(o.id) ?? null, note: notes.get(o.id) ?? null };
   });
   rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   return NextResponse.json({ orders: rows, error: null }, { headers: { "Cache-Control": "no-store" } });

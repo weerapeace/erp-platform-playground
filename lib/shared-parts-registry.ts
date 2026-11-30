@@ -756,6 +756,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ออเดอร์ Shopee/Lazada/TikTok — ต้องใช้ขนส่งของแพลตฟอร์ม (canShipViaShippop กันไว้) · เว็บร้านยังเรียก lib/shippop ตรง (ย้ายมาได้)",
   },
   {
+    key: "ship-arrange", label: "พร้อมส่ง (นัดส่งกับร้าน) + พิมพ์ใบปะหน้าจริง", code: "ArrangeModal · lib/ship-arrange · RealLabelPanel", category: "system",
+    source: { path: "components/ship-arrange/arrange-modal", names: ["ArrangeModal"] },
+    what: "กด “พร้อมส่ง” ให้ออเดอร์ Shopee (TikTok/Lazada ทยอยเปิด) จากระบบ: แยกตามร้าน เลือกนัดรับ (ที่อยู่ + วันรับ) / ไปส่งเอง · จำวิธีส่งต่อร้านในเครื่อง · ยืนยันก่อน (เกิน 20 ใบพิมพ์คำยืนยัน) · ลง audit ทีละใบ · เสร็จแล้วเปิดหน้าพิมพ์ใบปะหน้าจริง (+ หน้าโน้ตต่อท้าย SKU×จำนวน/ข้อความลูกค้า) · สถานีแพ็คตั้งให้ “แพ็คเสร็จ → พร้อมส่ง” ได้",
+    when: "ทุกปุ่มที่นัดส่งออเดอร์แพลตฟอร์ม (ศูนย์ออเดอร์ · สถานีแพ็ค) — เพิ่มร้านใหม่ = ตัวนัดใน app/api/platform-orders/arrange/adapters.ts + enabled ใน lib/ship-arrange",
+    notWhen: "ออเดอร์ช่องทางของเรา (แชต/โทร/เว็บ) → ปุ่ม “จัดส่ง” (SHIPPOP · shipping-provider) · ออเดอร์จากเมล = ห้าม",
+    doc: "ship-arrange.md",
+  },
+  {
     key: "order-pull-status", label: "สถานะการดึงออเดอร์ทุกร้าน (จดผลรอบ · เตือนกระดิ่ง)", code: "lib/order-pull-server · lib/order-pull-health", category: "system",
     source: { path: "lib/order-pull-server", names: ["recordShopPull", "loadPullBoard", "sendPullAlerts"] },
     what: "จดผลรอบดึงออเดอร์ของแต่ละร้าน (ui_config order_pull:*) · ตัดสินสถานะ ปกติ/ต้องดู/หยุดดึง/มีปัญหา/กุญแจใกล้หมด/ยังไม่ต่อ · เด้งกระดิ่ง orders.pull_problem วันละครั้งต่อเรื่อง · หน้า /master/platform-orders/pull-status (ภาพเคลื่อนไหว + ดึงตอนนี้)",

@@ -184,6 +184,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
       customer_name: str(order.customer_name),
       status: String(order.status ?? "new"),
       platform_status: str(order.platform_status),
+      source: str(order.source),   // แพ็คเสร็จ → พร้อมส่ง (2026-11-30) ใช้เช็กว่าร้านนี้นัดส่งจากระบบได้ไหม
       ship_by_at: str(order.ship_by_at),
       tracking_no: str(order.tracking_no) ?? str((order.shipping as Row | null)?.trackingCode),
       package_no: str(order.package_no),

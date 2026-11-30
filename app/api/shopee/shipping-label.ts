@@ -34,8 +34,14 @@ export async function fetchShopeeLabels(admin: SupabaseClient, rows: LabelOrderR
     if (r.status === "cancelled") return fail(r, "cancelled");
     let tn = (r.tracking_no ?? "").trim();
     if (!tn) {
-      try { tn = (await shopeeGetTrackingNumber(accessToken, shopId, sn, r.package_no)) ?? ""; }
-      catch (e) { return fail(r, "tracking", shopeeErrorText(e)); }
+      try {
+        tn = (await shopeeGetTrackingNumber(accessToken, shopId, sn, r.package_no)) ?? "";
+        // เพิ่งกด "พร้อมส่ง" (สถานะนัดแล้ว) — Shopee ออกเลขช้ากว่าการนัดไม่กี่วินาที → รอแล้วถามซ้ำ ≤ 3 ครั้ง (2026-11-30)
+        for (let k = 0; !tn && k < 3 && r.platform_status && r.platform_status !== "READY_TO_SHIP"; k++) {
+          await sleep(1500);
+          tn = (await shopeeGetTrackingNumber(accessToken, shopId, sn, r.package_no)) ?? "";
+        }
+      } catch (e) { return fail(r, "tracking", shopeeErrorText(e)); }
       if (!tn) return fail(r, "no_tracking");
       await admin.from("platform_orders").update({ tracking_no: tn }).eq("id", r.id).is("tracking_no", null);
     }

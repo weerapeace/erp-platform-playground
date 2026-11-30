@@ -5,6 +5,8 @@
 //   แท็บ "ต้องจัดการ" ไม่รวมออเดอร์จากเมล (ยอดขายที่ส่งแล้วนอกระบบ → แท็บ "ยอดขายจากเมล" ดูอย่างเดียว)
 //   โหมดทดลอง (?demo=1) = ออเดอร์ตัวอย่างหน้าตาแบบ Shopee ไม่บันทึกอะไร — ลองทุกปุ่มได้ระหว่างรอ Shopee อนุมัติ
 // ของกลาง: StatFilterCards · MiniTable · Pager · BulkActionBar · Drawer/ERPModal/ConfirmDialog · PlatformBadge · HoverImage · กติกา lib/platform-order-status
+//   2026-11-30 พร้อมส่ง (เจ้าของเลือก widget แบบ A + ข้อ 1–5): ปุ่ม "พร้อมส่ง + ใบปะหน้า" ในแถบเลือก / เมนู ⋮ / การ์ดมือถือ · แท็บ "รอนัดส่ง" "รอพิมพ์ใบปะหน้า"
+//     ป๊อป = components/ship-arrange (ของกลาง) · กติกา = lib/ship-arrange · API /api/platform-orders/arrange · คู่มือ docs/ship-arrange.md
 //   2026-11-19 (เจ้าของเลือกจาก widget): คอลัมน์ "สินค้า" มีรูป · การ์ด "จองขนส่งแล้ว รอรับ" + จองเสร็จพาไปการ์ดนั้นและติดป้าย "เพิ่งจอง" · ค้นชื่อสินค้า/SKU ได้ · มือถือ = การ์ด
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,21 +42,25 @@ import { BrandCards } from "./brand-cards";
 import { usePullAll } from "./use-pull-all";
 import { MenuBar, type MenuItem } from "@/components/menu-bar";
 import { PAYMENT_STATE_META, isUrgentCarrier, paymentState, shortOrderDate, type PlatformBrandCard } from "@/lib/platform-order-status";
+import { ArrangeModal } from "@/components/ship-arrange/arrange-modal";
+import { canArrangeNow } from "@/lib/ship-arrange";
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { unpaid?: number; urgent?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "all" | "todo" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "all" | "todo" | "arrange" | "toprint" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
   switch (k) {
     case "todo": return { active: "1" };
+    case "arrange": return { arrange: "need" };                    // พร้อมส่ง (2026-11-30): รอนัดส่ง
+    case "toprint": return { arrange: "done", label: "none" };     // นัดแล้ว ยังไม่พิมพ์ใบปะหน้า
     case "late": return { due: "late" };
     case "today": return { due: "today" };
     case "unpaid": return { unpaid: "1" };
@@ -114,7 +120,8 @@ function PayPill({ o }: { o: PlatformOrderRow }) {
 }
 
 /** มือถือ: 1 ออเดอร์ = 1 การ์ด */
-function OrderCard({ o, fresh, platform }: { o: PlatformOrderRow; fresh: boolean; platform: Platform | null }) {
+function OrderCard({ o, fresh, platform, onArrange }: { o: PlatformOrderRow; fresh: boolean; platform: Platform | null; onArrange?: (id: string) => void }) {
+  const arrangeOn = !!onArrange && canArrangeNow(o);
   return (
     <div className="space-y-1.5 text-xs">
       <div className="flex items-center justify-between gap-2">
@@ -128,6 +135,7 @@ function OrderCard({ o, fresh, platform }: { o: PlatformOrderRow; fresh: boolean
         <span className="truncate">{shortOrderDate(o.ordered_at ?? o.created_at)} · {o.customer_name || "—"}{o.total != null ? ` · ${o.total.toLocaleString("th-TH")} ฿` : ""}</span>
         <span className="flex items-center gap-1.5"><StatusChip s={o.status} />{o.shipping_status && o.shipping_status !== "cancel" && <span>{o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP"}</span>}</span>
       </div>
+      {arrangeOn && <button type="button" onClick={(e) => { e.stopPropagation(); onArrange!(o.id); }} className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800"><Icon value="i:truck-delivery" />พร้อมส่ง</button>}
     </div>
   );
 }
@@ -169,6 +177,7 @@ function PlatformOrdersInner() {
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const [askPacked, setAskPacked] = useState(false);
   const [shipIds, setShipIds] = useState<string[] | null>(null);
+  const [arrangeIds, setArrangeIds] = useState<string[] | null>(null);   // ป๊อปพร้อมส่ง (นัดส่ง) — components/ship-arrange
   const [showManual, setShowManual] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -199,7 +208,7 @@ function PlatformOrdersInner() {
       if (brandId) params.set("brand_id", brandId);
       if (off.length) params.set("off", off.join(","));
       if (q) params.set("q", q);
-      if (labelF && view === "todo") params.set("label", labelF);
+      if (labelF && view === "todo" && card !== "toprint") params.set("label", labelF);
       const j = await apiFetch(`/api/platform-orders?${params}`).then((r) => r.json());
       if (seq !== reqSeq.current) return;
       if (j.error) { setError(j.error); return; }
@@ -227,6 +236,8 @@ function PlatformOrdersInner() {
     : [
       { key: "all", label: "ทั้งหมด", n: summary?.view_total.todo },
       { key: "todo", label: "ต้องจัดส่ง", n: summary?.todo },
+      { key: "arrange", label: "รอนัดส่ง", n: summary?.arrange_need, tone: "text-sky-700" },
+      { key: "toprint", label: "รอพิมพ์ใบปะหน้า", n: summary?.to_print },
       { key: "unpaid", label: "รอชำระ", n: summary?.unpaid },
       { key: "urgent", label: "ส่งด่วน", n: summary?.urgent, tone: "text-rose-600" },
       { key: "late", label: "เลยกำหนดส่ง", n: summary?.late, tone: "text-rose-600" },
@@ -302,6 +313,7 @@ function PlatformOrdersInner() {
           { key: "full", label: "เปิดเต็มหน้า (แท็บใหม่)", icon: "external-link", onSelect: () => window.open(fullUrl(o.id), "_blank", "noopener") },
           { key: "copy", label: "คัดลอกเลขออเดอร์", icon: "copy", onSelect: () => { void navigator.clipboard?.writeText(o.order_no ?? o.external_order_id ?? "").then(() => toast.success("คัดลอกแล้ว"), () => toast.error("คัดลอกไม่ได้")); } },
           { type: "divider", key: "d" },
+          ...(canManage && canArrangeNow(o) ? [{ key: "arrange", label: "พร้อมส่ง (นัดส่ง)", icon: "truck-delivery", onSelect: () => setArrangeIds([o.id]) }] : []),
           { key: "pick", label: "พิมพ์ใบหยิบ", icon: "list-check", onSelect: () => window.open(`/print/platform-orders?kind=pick&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
           { key: "pack", label: "พิมพ์ใบแพ็ก", icon: "package", onSelect: () => window.open(`/print/platform-orders?kind=pack&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
           { key: "label", label: "พิมพ์ใบปะหน้า", icon: "printer", onSelect: () => window.open(`/print/platform-orders?kind=label&ids=${encodeURIComponent(o.id)}`, "_blank", "noopener") },
@@ -477,7 +489,7 @@ function PlatformOrdersInner() {
 
       {error ? <ErrorState title={error} onRetry={() => void load()} /> : (
         <MiniTable rows={rows} columns={cols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์"
-          layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} />}
+          layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} />}
           selectable={view === "todo"} selected={sel} onSelectedChange={setSel} onRowClick={(o) => openOrder(o.id)}
           emptyText={loading ? "กำลังโหลด…" : card === "todo" && view === "todo" && !demo ? "ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)" : "ไม่มีออเดอร์ในกลุ่มนี้"} />
       )}
@@ -486,6 +498,7 @@ function PlatformOrdersInner() {
 
       {sel.size > 0 && view === "todo" && (
         <BulkActionBar count={sel.size} unit="ออเดอร์" onClear={() => setSel(new Set())}>
+          {canManage && <button type="button" onClick={() => setArrangeIds(selIds)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="นัดส่งกับร้าน (Shopee) แล้วพิมพ์ใบปะหน้าจริงต่อเลย · ยืนยันก่อนทุกครั้ง"><Icon value="i:truck-delivery" />พร้อมส่ง + ใบปะหน้า</button>}
           <button type="button" onClick={() => openPrint("pick")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:list-check" />ใบหยิบรวม</button>
           <button type="button" onClick={() => openPrint("pack")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:package" />ใบแพ็ก</button>
           <button type="button" onClick={() => openPrint("label")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:printer" />ใบปะหน้า</button>
@@ -494,6 +507,7 @@ function PlatformOrdersInner() {
         </BulkActionBar>
       )}
 
+      {arrangeIds && <ArrangeModal ids={arrangeIds} onClose={() => setArrangeIds(null)} onDone={() => { setSel(new Set()); void load(); }} />}
       {shipIds && <ShipModal ids={shipIds} onClose={() => setShipIds(null)} onBooked={(ids) => { setSel(new Set()); setJustBooked(new Set(ids)); setView("todo"); if (card === "booked") void load(); else setCard("booked"); }} onOpenSettings={() => { setShipIds(null); setShowProfile(true); }} />}
       {showManual && <ManualOrderModal brands={brands} defaultBrandId={brandId} onClose={() => setShowManual(false)} onCreated={(id) => { setShowManual(false); openOrder(id); }} />}
       {showProfile && <ShippingProfileModal brands={brands} defaultBrandId={brandId} canManage={canManage} onClose={() => setShowProfile(false)} />}

@@ -24,6 +24,7 @@ import { b64ToBytes, buildLabelPdf } from "./build-label-pdf";
 type OrderLite = { id: string; order_no: string | null; source: string | null };
 type Fetched = { id: string; order_no: string | null; pdf: Uint8Array };
 const PAPER_KEY = "shipping-label.paper";
+const NOTE_KEY = "shipping-label.note";   // หน้าโน้ตต่อท้าย เปิด/ปิด (จำต่อเครื่อง · ค่าเริ่ม = เปิด)
 const safeGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const safeSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* เก็บไม่ได้ = ข้าม */ } };
 
@@ -33,6 +34,7 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
   const [checkErr, setCheckErr] = useState<string | null>(null);
   const [paperCode, setPaperCode] = useState<string>(() => (typeof window !== "undefined" ? safeGet(PAPER_KEY) : null) ?? DEFAULT_LABEL_PAPER);
   const paper = labelPaperOf(paperCode);
+  const [withNote, setWithNote] = useState<boolean>(() => (typeof window !== "undefined" ? safeGet(NOTE_KEY) !== "0" : true));
   const [askReprint, setAskReprint] = useState(false);
   const [includeReprint, setIncludeReprint] = useState(true);
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
@@ -57,18 +59,20 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
   const ready = useMemo(() => (check ?? []).filter((r) => r.supported), [check]);
   const blockedRows = useMemo(() => (check ?? []).filter((r) => !r.supported), [check]);
   const printedRows = useMemo(() => alreadyPrinted(check ?? []), [check]);
+  const noteOf = useMemo(() => new Map((check ?? []).filter((r) => r.note).map((r) => [r.id, r.note!])), [check]);
+  const noteCount = useMemo(() => ready.filter((r) => noteOf.has(r.id)).length, [ready, noteOf]);
 
   // ประกอบ PDF ใหม่เมื่อได้ไฟล์ / เปลี่ยนขนาดกระดาษ
   useEffect(() => {
     if (!fetched.length) { setPdf(null); return; }
     let live = true; let url = "";
-    buildLabelPdf(fetched, paper, `ใบปะหน้า ${fetched.length} ใบ`).then((r) => {
+    buildLabelPdf(fetched.map((f) => ({ pdf: f.pdf, note: withNote ? noteOf.get(f.id) ?? null : null })), paper, `ใบปะหน้า ${fetched.length} ใบ`).then((r) => {
       if (!live) return;
       url = URL.createObjectURL(r.blob);
       setPdf({ url, pages: r.pages, minScale: r.minScale });
     }).catch(() => live && setCheckErr("รวมไฟล์ใบปะหน้าไม่สำเร็จ — ลองกดใหม่ หรือเลือก “ขนาดเดิมจาก Shopee”"));
     return () => { live = false; if (url) URL.revokeObjectURL(url); };
-  }, [fetched, paper]);
+  }, [fetched, paper, withNote, noteOf]);
 
   // ได้ไฟล์ชุดใหม่ → บันทึกว่าพิมพ์แล้ว (ครั้งเดียวต่อชุด · ได้ไฟล์มาแสดง = นับว่าพิมพ์ กันพิมพ์ซ้ำ)
   useEffect(() => {
@@ -120,6 +124,7 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
     if (printedRows.length) setAskReprint(true); else void run(ready);
   }, [check, ready, printedRows, run]);
   const pickPaper = (code: string) => { setPaperCode(code); safeSet(PAPER_KEY, code); openedFor.current = fetched.map((f) => f.id).join(","); };
+  const pickNote = (on: boolean) => { setWithNote(on); safeSet(NOTE_KEY, on ? "1" : "0"); openedFor.current = fetched.map((f) => f.id).join(","); };
 
   if (checkErr && !check) return <div className="mx-auto mt-6 max-w-xl rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{checkErr}</div>;
   if (!check) return <LoadingState />;
@@ -144,7 +149,11 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
             {busy ? `กำลังดึง ${busy.done}/${busy.total}…` : fetched.length ? "ดึงใหม่อีกครั้ง" : `ดึงใบปะหน้า ${ready.length} ใบ`}
           </button>
         </div>
-        <p className="mt-2 text-xs text-slate-500">ดึงได้เฉพาะออเดอร์ที่กด “นัดส่ง” ใน Seller Centre แล้ว · การดึงไม่เปลี่ยนสถานะออเดอร์บน Shopee · ไฟล์ไม่ถูกเก็บในระบบ (มีข้อมูลลูกค้า)</p>
+        <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={withNote} onChange={(e) => pickNote(e.target.checked)} className="mt-0.5" />
+          <span>ต่อหน้าโน้ตท้ายใบ <span className="text-xs text-slate-500">(SKU × จำนวน + ข้อความลูกค้า · เฉพาะใบหลายชิ้น/มีข้อความ{noteCount ? ` — ชุดนี้ ${noteCount} ใบ` : " — ชุดนี้ไม่มี"})</span></span>
+        </label>
+        <p className="mt-2 text-xs text-slate-500">ดึงได้เฉพาะออเดอร์ที่นัดส่งแล้ว (ปุ่ม “พร้อมส่ง” ในศูนย์ออเดอร์ หรือ Seller Centre) · การดึงไม่เปลี่ยนสถานะออเดอร์บน Shopee · ไฟล์ไม่ถูกเก็บในระบบ (มีข้อมูลลูกค้า)</p>
       </div>
 
       {pdf && (
