@@ -98,7 +98,7 @@ type OrderLite = { id: string; status: string; source: string | null; order_no: 
 type ItemLite = { order_id: string; sku_code: string | null; matched_sku_id: string | null; qty: number | string | null };
 
 /** รหัสบนร้าน 1 ตัว + SKU ที่ชี้ (ใช้คิดแผนส่งยอดขึ้นร้าน · ไม่ส่งให้หน้าเว็บในตารางสต็อก) */
-export type ShopCodeStock = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none" };
+export type ShopCodeStock = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none"; listing_ids: string[] };
 
 export type OnlineStockResult = {
   rows: OnlineStockRow[];
@@ -142,7 +142,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
 
   // ── ยอดบนร้านต่อรหัส ──
   // คีย์ = ร้าน|รหัส (รหัสเดียวกันต่างร้านจับคู่คนละแบบได้) · รหัสเดียวลงหลายรายการ = ค่ามากสุด
-  const perCode = new Map<string, { shop: StockShop; code: string; stock: number | null; listings: number; brand: string | null }>();
+  const perCode = new Map<string, { shop: StockShop; code: string; stock: number | null; listings: number; brand: string | null; ids: string[] }>();
   const variants: Partial<Record<StockShop, number>> = {};
   for (const [shop, listings] of listingSets) {
     let n = 0;
@@ -153,8 +153,8 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
         n++;
         const code = v.sku?.trim(); if (!code) continue;
         const k = mapKey(shop, code);
-        const cell = perCode.get(k) ?? perCode.set(k, { shop, code, stock: null, listings: 0, brand: l.brand_id }).get(k)!;
-        if (!seen.has(code)) { cell.listings++; seen.add(code); }
+        const cell = perCode.get(k) ?? perCode.set(k, { shop, code, stock: null, listings: 0, brand: l.brand_id, ids: [] }).get(k)!;
+        if (!seen.has(code)) { cell.listings++; seen.add(code); cell.ids.push(l.id); }
         if (v.stock != null) cell.stock = cell.stock == null ? v.stock : Math.max(cell.stock, v.stock);
       }
     }
@@ -210,7 +210,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   for (const c of perCode.values()) {
     const res = resolveSku(c.shop, c.code, maps, skuCodeMap);
     const s = res.skuId ? byId.get(res.skuId) : undefined;
-    codes.push({ shop: c.shop, code: c.code, brand_id: c.brand, stock: c.stock, sku_id: s?.id ?? null, via: s ? res.via : res.via === "ignored" ? "ignored" : "none" });
+    codes.push({ shop: c.shop, code: c.code, brand_id: c.brand, stock: c.stock, sku_id: s?.id ?? null, via: s ? res.via : res.via === "ignored" ? "ignored" : "none", listing_ids: c.ids });
     if (!s) { if (res.via !== "ignored") unmatched[c.shop] = (unmatched[c.shop] ?? 0) + 1; continue; }
     const r = ensure(s);
     if (!r.brand_id && c.brand) r.brand_id = c.brand;

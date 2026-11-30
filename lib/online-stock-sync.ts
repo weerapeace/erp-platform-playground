@@ -24,7 +24,7 @@ export const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
   skip_no_erp: "ไม่ส่ง: ยังไม่มียอดในระบบ", skip_unmatched: "ไม่ส่ง: ยังไม่จับคู่", skip_ignored: "ไม่ส่ง: ตั้งไม่ต้องจับคู่",
 };
 
-export type PlanInputCode = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none" };
+export type PlanInputCode = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none"; listing_ids?: string[] };
 export type PlanInputSku = { sku_id: string; code: string; parent_id: string | null; erp: number | null; pending: number };
 export type FloatRules = { parents: Record<string, number> };
 
@@ -32,6 +32,8 @@ export type PlanLine = {
   shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; sku_code: string | null;
   shop_now: number | null; erp: number | null; pending: number; buffer: number;
   send: number | null; floating: boolean; shared: number; status: PlanStatus;
+  /** รายการบนร้านที่มีรหัสนี้ (ตอนส่งจริงต้องส่งทุกรายการ) */
+  listing_ids?: string[];
 };
 
 const toInt = (n: number) => Math.max(0, Math.floor(n));
@@ -45,7 +47,7 @@ export function buildSyncPlan(
   const buffer = toInt(channel.buffer_qty || 0);
   return mine.map((c): PlanLine => {
     const sku = c.sku_id ? skus.get(c.sku_id) : undefined;
-    const base = { shop: c.shop, code: c.code, brand_id: c.brand_id, sku_id: c.sku_id, sku_code: sku?.code ?? null, shop_now: c.stock, erp: sku?.erp ?? null, pending: sku?.pending ?? 0, buffer, floating: false, shared: c.sku_id ? sharedCount.get(c.sku_id) ?? 1 : 0 };
+    const base = { listing_ids: c.listing_ids ?? [], shop: c.shop, code: c.code, brand_id: c.brand_id, sku_id: c.sku_id, sku_code: sku?.code ?? null, shop_now: c.stock, erp: sku?.erp ?? null, pending: sku?.pending ?? 0, buffer, floating: false, shared: c.sku_id ? sharedCount.get(c.sku_id) ?? 1 : 0 };
     if (c.via === "ignored") return { ...base, send: null, status: "skip_ignored" };
     if (!c.sku_id || !sku) return { ...base, send: null, status: "skip_unmatched" };
     const fl = sku.parent_id != null ? floats.parents[sku.parent_id] : undefined;

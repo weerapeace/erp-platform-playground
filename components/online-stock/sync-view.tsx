@@ -10,7 +10,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DataTable } from "@/components/data-table";
+import { DataTable, type RowAction } from "@/components/data-table";
+import { ConfirmDialog } from "@/components/modal";
+import { LedgerCard } from "./ledger-card";
 import { Icon } from "@/components/icon";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -38,6 +40,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
   const [filter, setFilter] = useState<"change" | "all" | "skip">("change");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [testLine, setTestLine] = useState<Row | null>(null);
 
   const load = useCallback(async (fresh = false) => {
     setError(null);
@@ -74,6 +77,19 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
       note: [l.floating ? "ยอดลอย" : "", l.shared > 1 ? `แชร์ยอด ${l.shared} รหัส` : "", l.send === 0 && (l.shop_now ?? 0) > 0 ? "จะขึ้นหมด" : ""].filter(Boolean).join(" · "),
     })), [lines, filter]);
   const cur = channels?.find((c) => c.id === sel) ?? null;
+  // ส่งทดสอบ 1 รหัส (ร้านจริง) — เฉพาะร้านโหมดส่งจริง + ปลดล็อกแล้ว · ต้องยืนยันก่อนทุกครั้ง
+  const canPush = can("products.platforms.publish") && liveAllowed && cur?.mode === "live";
+  const testPush = async (l: Row) => {
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/online-stock/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel_id: cur!.id, code: l.code }) });
+      const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || "ส่งไม่สำเร็จ");
+      if (j.failed?.length) toast.error(`ส่งไม่สำเร็จ: ${j.failed[0].error}`); else toast.success(`ส่ง ${l.code} = ${l.send} ขึ้น ${cur!.label} แล้ว`);
+      await load(true);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งไม่สำเร็จ"); }
+    finally { setBusy(false); setTestLine(null); }
+  };
+  const rowActions: RowAction<Row>[] = canPush ? [{ id: "push1", label: "ส่งทดสอบรหัสนี้ขึ้นร้าน", onClick: (r) => setTestLine(r), show: (r) => r.send != null && (r.status === "up" || r.status === "down") }] : [];
 
   const cols: ColumnDef<Row>[] = [
     { id: "code", accessorKey: "code", header: "รหัสบนร้าน", size: 170, cell: ({ row }) => <span className="font-mono text-xs">{row.original.code}</span> },
@@ -98,6 +114,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
           คลังออนไลน์ในระบบ (WH-ONLINE) ยังไม่มียอด → ทุกรหัสจะขึ้น &quot;ไม่ส่ง: ยังไม่มียอดในระบบ&quot; · ขั้นแรก: <Link href="/inventory/count" className="underline">เปิดรอบนับคลังออนไลน์</Link> แล้วสแกนนับ · และ <button type="button" onClick={onGoMatch} className="underline">จับคู่รหัสร้าน</button> ให้ครบ
         </div>
       )}
+      <LedgerCard />
       {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error} <button type="button" onClick={() => void load(true)} className="ml-2 underline">ลองใหม่</button></div>}
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -148,9 +165,12 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
             <button type="button" onClick={() => void load(true)} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs hover:bg-slate-50"><Icon value="i:refresh" />คิดใหม่</button>
           </div>
           <DataTable<Row> data={rows} columns={cols} loading={lines == null} emptyMessage={filter === "change" ? "ไม่มีรหัสที่ยอดจะเปลี่ยน" : "ไม่มีรายการ"}
-            searchPlaceholder="ค้นรหัสบนร้าน / SKU" searchableKeys={["code", "sku_code"]} tableId="online-stock-sync" pageSize={50}
+            searchPlaceholder="ค้นรหัสบนร้าน / SKU" searchableKeys={["code", "sku_code"]} tableId="online-stock-sync" pageSize={50} rowActions={rowActions}
             exportFilename={`stock-sync-plan-${cur.shop}`} exportEntityType="online_stock_sync_plan" canCheck={(p) => can(p as Parameters<typeof can>[0])}
             enableCards cardConfig={{ primary: "code", subtitle: "status_label", metrics: ["erp", "send", "shop_now"], lines: ["sku_code", "note"] }} />
+          <ConfirmDialog open={!!testLine} onClose={() => setTestLine(null)} loading={busy} variant="danger" title="ส่งยอดขึ้นร้านจริง 1 รหัส?"
+            message={`${cur.label}: ${testLine?.code ?? ""} จาก ${testLine?.shop_now ?? "?"} → ${testLine?.send ?? "?"} ชิ้น · แก้บนร้านจริงทันที (ย้อนได้ด้วยการส่งยอดเดิมกลับหรือแก้ในร้าน) · ตรวจให้แน่ใจว่าปิดซิงก์ใน BigSeller แล้ว`}
+            confirmText="ส่งขึ้นร้าน" onConfirm={() => { if (testLine) void testPush(testLine); }} />
           <p className="text-[11px] text-slate-400">จะส่ง = ในระบบ − รอส่ง − เผื่อ · ยอดลอย (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก · &quot;แชร์ยอด&quot; = หลายรหัสบนร้าน (เช่นไซซ์) ใช้ SKU เดียว ระบบส่งยอดเต็มให้ทุกรหัส — ต้องตัดสินใจก่อนเปิดส่งจริง</p>
         </>
       )}
