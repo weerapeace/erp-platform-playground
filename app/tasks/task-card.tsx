@@ -15,6 +15,8 @@ import { AssigneeStack } from "./assignee-avatar";
 import { TaskTypeChip } from "./task-type-chip";
 import { statusMeta, isTerminal } from "./use-statuses";
 import { taskProgress } from "./task-progress";
+import { checklistProgress } from "@/lib/record-tasks";
+import { Icon } from "@/components/icon";
 import { PRIORITY_META, priorityLabel, isOverdue, type CreativeTask, type CreativePriority } from "./data";
 import type { KanbanTheme, CardLook } from "./overview-customizer";
 import { BrandStrip } from "@/components/brand-strip";
@@ -192,6 +194,10 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
             {/* ป้าย "ขาด N" = ความพร้อมสินค้ายังไม่ครบ (งานยังไม่ปิด) · ชี้การ์ดดูว่าขาดอะไร */}
             {cfg.progress && !isTerminal(task.status) && (() => { const p = taskProgress(task); return p.missing > 0 ? (
               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border border-rose-200 bg-rose-50 text-rose-700 whitespace-nowrap">{t(`ขาด ${p.missing}`, `${p.missing} missing`)}</span>
+            ) : null; })()}
+            {/* เช็กลิสต์ในรายละเอียดงาน "เสร็จ x/y" (เจ้าของเลือก 2026-11-30) */}
+            {task.checklist && (() => { const c = checklistProgress(task.checklist); return c.total > 0 ? (
+              <span title={t("เช็กลิสต์ในรายละเอียดงาน", "Checklist in task details")} className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium border whitespace-nowrap ${c.allDone ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:list-check" />{c.done}/{c.total}</span>
             ) : null; })()}
           </div>
           {showTaskNo && <span className="font-mono text-[10px] text-slate-400 shrink-0 ml-auto">{task.task_no}</span>}

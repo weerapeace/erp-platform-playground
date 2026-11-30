@@ -59,6 +59,11 @@
 - `<RecordChecklistChip variant="progress"/>` = ป้ายเล็ก "เสร็จ 2/4" + แถบ (การ์ดสั้นเท่าเดิม) กดแล้วเด้งกล่องติ๊ก/เพิ่ม · ค่าเริ่ม "waiting" = แถวสิ่งที่รอแบบเดิม (ใบงานออกแบบไม่เปลี่ยน) · `checklistProgress(summary)` = เสร็จ/ทั้งหมด/ครบ
 - ไม่ใส่ templateType / variant = หน้าตาเดิมทุกอย่าง
 
+## เช็กลิสต์ในรายละเอียดงาน /tasks (2026-11-30)
+- แท็บ "รายละเอียดงาน" ของลิ้นชักงาน สลับ ข้อความ | เช็กลิสต์ (`app/tasks/task-details-checklist.tsx` · ค่าคงที่ `lib/creative-task-checklist.ts` module `creative_task_check`) · variant focus + แม่แบบ `creative_task_check_tpl`
+- ตัวเลขบนแท็บ + ป้าย "x/y" บนการ์ดบอร์ดงาน (API `/api/creative-tasks` ส่ง `checklist` จาก `loadChecklistSummaries`) · กระดิ่งผู้รับผิดชอบเปิด `/tasks?task=<id>`
+- **วางหลายบรรทัด = หลายข้อ** (ทุกเช็กลิสต์ที่ใช้ RecordChecklist) — `splitPastedLines` (`lib/record-tasks.ts` · ตัดหัวข้อ - • 1. [ ] · ≤30 ข้อ · เทสต์ record-tasks-paste)
+
 ## ข้อมูล
 - `erp_record_tasks`: `module_key` (ชนิดเช็กลิสต์) · `record_type` · `record_id` (ข้อความ · ส่วนกลางของหน้า = `""` เพราะ NOT NULL) · `title` (≤300) · `status` · `created_by` / `resolved_by` (ชื่อคน) · `resolved_at`
 - `assigned_to` = ผู้รับผิดชอบ (มีหน้าจอแล้ว) · `due_at` / `priority` รองรับอยู่แล้ว (ยังไม่มีหน้าจอ — ถ้าจะเพิ่ม "ภายในวันไหน" ต่อยอดได้เลย)

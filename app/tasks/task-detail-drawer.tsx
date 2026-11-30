@@ -46,6 +46,7 @@ import { TaskPhotoShots } from "./task-photo-shots";
 
 import { TaskBriefPane, taskBriefUrl, useTaskBriefCounts } from "./task-reference-board";
 import { useUserPref } from "@/lib/use-user-pref";
+import { TaskDetailsChecklist, useTaskChecklistCount } from "./task-details-checklist";
 import Link from "next/link";
 import { copyText } from "@/components/copy-button";
 import { Popover } from "@/components/popover";
@@ -187,6 +188,10 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
   // แท็บเนื้องาน: รายละเอียดงาน · กระดานบรีฟ · รูปที่ต้องถ่าย · โน้ตอ้างอิง · Reference (เจ้าของสั่ง 2026-11-30 รวมเป็นแถวเดียว · จำแท็บล่าสุดต่อคน)
   const [descTabRaw, setDescTab] = useUserPref<DescTab>("task_drawer_tab", "text", (r) => (typeof r === "string" && (DESC_TABS as readonly string[]).includes(r) ? r as DescTab : null));
   const [shotSum, setShotSum] = useState<{ done: number; total: number } | null>(null);
+  // รายละเอียดงาน: สลับ ข้อความ | เช็กลิสต์ (เจ้าของเลือก 2026-11-30 แบบ A) · ยังไม่กดเลือก: มีเช็กลิสต์แต่ไม่มีข้อความ → เปิดที่เช็กลิสต์
+  const [checkCount, setCheckSummary] = useTaskChecklistCount(taskId);
+  const [detModePick, setDetMode] = useState<"text" | "list" | null>(null);
+  useEffect(() => { setDetMode(null); }, [taskId]);
   const [briefCounts, setBriefCounts] = useTaskBriefCounts(taskId, detail?.reference_images?.length ?? 0);
   const onRefCount = useCallback((done: number, total: number) => setBriefCounts((v) => ({ items: v?.items ?? 0, refs: { done, total } })), [setBriefCounts]);
   const [filesOpen, setFilesOpen] = useState<boolean | null>(null);
@@ -304,6 +309,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
   const parentList = d.parent_skus ?? [];
   // แท็บที่จำไว้แต่งานนี้ไม่มี (ไม่ผูก Parent / ซ่อนกระดาน) → กลับไปรายละเอียดงาน
   const descTab: DescTab = (descTabRaw === "shots" && !parentList.length) || ((descTabRaw === "board" || descTabRaw === "refs") && isHidden(dth, "board")) ? "text" : descTabRaw;
+  const detMode = detModePick ?? (checkCount && checkCount.total > 0 && !(d.description ?? "").trim() ? "list" : "text");
   // รูปปก: Parent SKU มาก่อน (ถ้ามีรูป ใช้ทับรูปที่อัปเอง) · ไม่มีค่อยใช้รูปที่อัปเอง
   const parentImg = parentList.find((p) => p.image_key)?.image_key ?? null;
   const coverKey = parentImg || d.cover_image_r2_key;
@@ -421,7 +427,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
               {(() => {
                 const boardOn = !isHidden(dth, "board");
                 const tabs: { k: DescTab; label: string; badge?: ReactNode }[] = [
-                  { k: "text", label: t("รายละเอียดงาน", "Details") },
+                  { k: "text", label: t("รายละเอียดงาน", "Details"), badge: checkCount && checkCount.total > 0 ? `${checkCount.done}/${checkCount.total}` : null },
                   ...(boardOn ? [{ k: "board" as const, label: t("กระดานบรีฟ", "Brief board"), badge: briefCounts && briefCounts.items === 0 ? t("ว่าง", "empty") : null }] : []),
                   ...(parentList.length > 0 ? [{ k: "shots" as const, label: t("รูปที่ต้องถ่าย", "Shots to take"), badge: shotSum ? `${shotSum.done}/${shotSum.total}` : null }] : []),
                   { k: "notes", label: t("โน้ตอ้างอิง", "Reference notes"), badge: (d.reference_html ?? "").trim() ? <span className="inline-block h-1.5 w-1.5 rounded-full bg-violet-500 align-middle" /> : null },
@@ -434,7 +440,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                         className={`shrink-0 whitespace-nowrap -mb-px border-b-2 px-3 py-1.5 text-xs ${descTab === k ? "border-violet-600 font-semibold text-violet-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
                         {label}
                         {badge != null && badge !== "" && (typeof badge === "string"
-                          ? <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] ${k === "shots" && shotSum && shotSum.total > 0 && shotSum.done >= shotSum.total ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{badge}</span>
+                          ? <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] ${(k === "shots" && shotSum && shotSum.total > 0 && shotSum.done >= shotSum.total) || (k === "text" && checkCount && checkCount.total > 0 && checkCount.done >= checkCount.total) ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{badge}</span>
                           : <span className="ml-1">{badge}</span>)}
                       </button>
                     ))}
@@ -455,18 +461,30 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                   seedImageUrls={(d.reference_images ?? []).map((k) => r2ImageUrl(k)).filter((u): u is string => !!u)} />
               )}
               {descTab === "text" && (<>
+              {/* สลับ ข้อความ | เช็กลิสต์ — ข้อมูลทั้งสองฝั่งเก็บไว้ครบ สลับแค่มุมที่ดู */}
+              <div className="flex items-center gap-2">
+                <span className="flex-1 text-xs text-slate-400">{t("รายละเอียดงาน", "Description")}</span>
+                <span className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
+                  {(["text", "list"] as const).map((m) => (
+                    <button key={m} type="button" onClick={() => setDetMode(m)} aria-pressed={detMode === m}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 ${detMode === m ? "bg-white font-medium text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+                      {m === "text" ? t("ข้อความ", "Text") : <><Icon value="i:list-check" />{t("เช็กลิสต์", "Checklist")}</>}
+                    </button>
+                  ))}
+                </span>
+              </div>
+              {detMode === "list" && <TaskDetailsChecklist taskId={d.id} canEdit={!isClosed && can("tasks.edit" as Parameters<typeof can>[0])} onChange={setCheckSummary} />}
               {/* รายละเอียดงาน — คลิกเพื่อแก้ได้ (เซฟทันที) */}
-              {descEdit === null ? (
+              {detMode === "list" ? null : descEdit === null ? (
                 <button type="button" onClick={() => setDescEdit(d.description ?? "")}
                   className="w-full text-left bg-slate-50 rounded-lg p-3 text-sm hover:bg-slate-100 transition-colors group">
-                  <p className="text-xs text-slate-400 mb-1">{t("รายละเอียดงาน", "Description")} <span className="opacity-0 group-hover:opacity-100 text-slate-300">✎</span></p>
+                  <span className="float-right text-xs opacity-0 group-hover:opacity-100 text-slate-300">✎</span>
                   {d.description
                     ? <span className="text-slate-600 whitespace-pre-wrap">{d.description}</span>
                     : <span className="text-slate-400 italic">{t("เพิ่มรายละเอียด...", "Add description...")}</span>}
                 </button>
               ) : (
                 <div className="bg-white rounded-lg p-3 border border-violet-200">
-                  <p className="text-xs text-slate-400 mb-1">{t("รายละเอียดงาน", "Description")}</p>
                   <textarea value={descEdit} onChange={(e) => setDescEdit(e.target.value)} rows={3} autoFocus
                     className="w-full text-sm border border-slate-200 rounded p-2 resize-none focus:outline-none focus:ring-2 focus:ring-violet-200" />
                   <div className="flex justify-end gap-2 mt-2">

@@ -13,7 +13,7 @@
  *   <ChecklistPresetsEditor .../> = ป๊อปตั้งค่าค่าที่ใช้บ่อย (ตัวเดียวกับ ⚙️) เปิดจากที่อื่นได้ เช่น เมนูตั้งค่า Design Dashboard → Checklist งานใหม่
  *   <ChecklistSeedPicker .../>    = เลือกข้อที่จะใส่ "ตอนสร้าง" (ยังไม่มีเลขเรคคอร์ด) — ตั้งต้น = ข้อที่เปิดสวิตช์ "ใบใหม่" · ส่งไปกับการสร้าง → seedChecklistOnCreate(..., explicit)
  */
-import { useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { FloatingDropdown } from "@/components/floating-dropdown";
 import { LookupValuesEditor, refreshLookup, useLookupRows, type LookupFlag, type LookupRow } from "@/components/lookup-values-editor";
 import { Icon } from "@/components/icon";
@@ -21,7 +21,7 @@ import { UserPicker, useRecentUsers } from "@/components/pickers";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { checklistProgress, isAutoNewPreset, isTaskDone, MAX_TASK_LINKS, parseTaskLinkUrl, PRESET_AUTO_NEW, summarizeTasks, taskTitleWithLinks, taskWithWho, TEMPLATE_MAX_ITEMS, templateItems, templateTitlesToAdd, type ChecklistSummary, type TaskLink } from "@/lib/record-tasks";
+import { checklistProgress, isAutoNewPreset, splitPastedLines, isTaskDone, MAX_TASK_LINKS, parseTaskLinkUrl, PRESET_AUTO_NEW, summarizeTasks, taskTitleWithLinks, taskWithWho, TEMPLATE_MAX_ITEMS, templateItems, templateTitlesToAdd, type ChecklistSummary, type TaskLink } from "@/lib/record-tasks";
 import type { RecordTask } from "@/app/api/record-tasks/route";
 import { relTime, useRecordTasks } from "./use-record-tasks";
 import { TaskLinkList, TaskLinksButton } from "./task-links";
@@ -204,6 +204,19 @@ export function RecordChecklist({ moduleKey, recordType = null, recordId, canEdi
     }
   };
   const commitEdit = () => { const e = editing; setEditing(null); if (e) { const it = items.find((x) => x.id === e.id); if (it) void rename(it, e.text); } };
+  // วางหลายบรรทัด (จาก LINE/Excel/โน้ต) = แยกเป็นหลายข้อให้เอง · บรรทัดเดียว = วางปกติ (2026-11-30)
+  const onPasteMany = (e: ClipboardEvent<HTMLInputElement>) => {
+    const lines = splitPastedLines(e.clipboardData.getData("text"));
+    if (lines.length < 2) return;
+    e.preventDefault();
+    void (async () => {
+      setBusy(true);
+      let n = 0;
+      for (const t of lines) { if (await add(t, newWho)) n++; }
+      setBusy(false);
+      if (n) toastT.success(`เพิ่ม ${n} ข้อแล้ว`);
+    })();
+  };
 
   const row = (it: RecordTask) => {
     const done = isTaskDone(it.status);
@@ -262,7 +275,7 @@ export function RecordChecklist({ moduleKey, recordType = null, recordId, canEdi
             <span className="text-sm text-slate-400" aria-hidden>＋</span>
             <input value={text} maxLength={300} placeholder={placeholder.replace(/^＋\s*/, "")} aria-label="เพิ่มรายการ"
               onChange={(e) => { setText(e.target.value); setErr(false); }}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(text); } }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(text); } }} onPaste={onPasteMany}
               className="h-7 min-w-0 flex-1 border-0 bg-transparent px-0 text-xs placeholder:text-slate-400 focus:outline-none focus:ring-0" />
             {text.trim() && <button type="button" onClick={() => void submit(text)} disabled={busy} className="h-6 shrink-0 rounded-md bg-slate-100 px-2 text-[11px] text-slate-700 hover:bg-slate-200 disabled:opacity-50">เพิ่ม</button>}
             {assignable && <span className="flex scale-90 items-center"><WhoChip name={newWho?.name} onClick={() => setPickFor(pickFor === "new" ? null : "new")} /></span>}
@@ -276,7 +289,7 @@ export function RecordChecklist({ moduleKey, recordType = null, recordId, canEdi
           <div className="flex gap-1.5 px-1 pt-1">
             <input value={text} maxLength={300} placeholder={placeholder} aria-label="เพิ่มรายการ"
               onChange={(e) => { setText(e.target.value); setErr(false); }}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(text); } }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void submit(text); } }} onPaste={onPasteMany}
               className="h-8 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
             {assignable && <span className="flex items-center"><WhoChip name={newWho?.name} onClick={() => setPickFor(pickFor === "new" ? null : "new")} /></span>}
             <button type="button" onClick={() => void submit(text)} disabled={busy} className="h-8 shrink-0 rounded-md border border-slate-300 px-3 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">เพิ่ม</button>

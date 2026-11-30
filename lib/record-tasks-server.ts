@@ -12,6 +12,7 @@ import { isAutoNewPreset, linksOf, summarizeTasks, type ChecklistSummary } from 
 import type { RecordTask } from "@/app/api/record-tasks/route";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { TEAM_PLAN_CHECK } from "@/lib/team-plan";
+import { CREATIVE_TASK_CHECK } from "@/lib/creative-task-checklist";
 import { writeAudit } from "@/lib/audit";
 import { bellAllowed } from "@/lib/bell-switch";
 
@@ -68,6 +69,16 @@ const TARGETS: Record<string, { entity: string; presetType: string | null; link:
       const { data } = await admin.from("design_sheets").select("code, name").eq("id", id).maybeSingle();
       const d = data as { code: string; name: string } | null;
       return d ? `${d.code} ${d.name}` : null;
+    },
+  },
+  // ✅ เช็กลิสต์ในรายละเอียดงาน (/tasks) — กดกระดิ่งแล้วเปิดลิ้นชักงานนั้น
+  [CREATIVE_TASK_CHECK.moduleKey]: {
+    entity: CREATIVE_TASK_CHECK.recordType, presetType: CREATIVE_TASK_CHECK.presetType,
+    link: (id) => `/tasks?task=${encodeURIComponent(id)}`,
+    label: async (admin, id) => {
+      const { data } = await admin.from("erp_creative_tasks").select("task_no, title").eq("id", id).maybeSingle();
+      const d = data as { task_no: string | null; title: string } | null;
+      return d ? [d.task_no, d.title].filter(Boolean).join(" ") : null;
     },
   },
   // ✅ เช็กลิสต์ในงานของแผนงานทีม — กดกระดิ่งแล้วเปิดงานนั้นบนกระดาน

@@ -24,6 +24,7 @@ import type { BrandProfile } from "@/lib/marketing/brand-profile";
 import type { BriefTemplate } from "@/lib/brief-templates";
 import type { FitSpec } from "@/lib/social-publish/fit";
 import type { TaskImagesPayload } from "@/lib/task-images";
+import type { ChecklistSummary } from "@/lib/record-tasks";
 import type { QuickCheckParent } from "@/lib/product-listing-checks";
 
 // ---- Types (ตรงกับ output ของ /api/creative-tasks) ----
@@ -44,6 +45,8 @@ export type CreativeTask = {
   reference_html?: string | null;   // โน้ต/อ้างอิง (rich text)
   reference_images?: string[];   // รูปประกอบ/บรีฟ (array ของ r2_key) — แสดงใต้รายละเอียด
   arrange_image_keys?: string[]; // งานเรียงพิมพ์: รูป Artwork ที่จะพิมพ์ (จาก subtask config) — โชว์เป็นรูปเล็กบนการ์ด
+  /** เช็กลิสต์ในรายละเอียดงาน (lib/creative-task-checklist) — ป้าย "เสร็จ x/y" บนการ์ด · ไม่มีข้อ = ไม่มีค่า */
+  checklist?: ChecklistSummary;
   priority: CreativePriority;
   status: CreativeStatus;
   progress_percent: number;

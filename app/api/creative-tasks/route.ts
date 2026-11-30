@@ -16,6 +16,8 @@ import { friendlyDbError } from "../master-v2/[entity]/route";
 import { employeeLabelMap, taskAssigneesMap, arrangeImagesMap, taskIdsForUser } from "@/lib/creative-tasks-server";
 import { createCreativeTask, type CreateTaskBody } from "@/lib/creative-task-create-server";
 import { SELECT, flattenTask } from "./shared";
+import { loadChecklistSummaries } from "@/lib/record-tasks-server";
+import { CREATIVE_TASK_CHECK } from "@/lib/creative-task-checklist";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -68,10 +70,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (error) return NextResponse.json({ data: [], total: 0, error: friendlyDbError(error.message) }, { status: 500 });
 
   const rows = (data ?? []) as Array<Record<string, unknown>>;
-  const [empMap, aMap, artMap] = await Promise.all([
+  const [empMap, aMap, artMap, checkMap] = await Promise.all([
     employeeLabelMap(admin, rows.flatMap((r) => [r.assignee_id as string, r.reviewer_id as string, r.approver_id as string, r.assigned_by_id as string])),
     taskAssigneesMap(admin, rows.map((r) => String(r.id))),
     arrangeImagesMap(admin, rows.map((r) => String(r.id))),   // งานเรียงพิมพ์ → รูป Artwork ที่จะพิมพ์ (ทำการ์ดโชว์รูป)
+    // เช็กลิสต์ในรายละเอียดงาน → ป้าย "เสร็จ x/y" บนการ์ด (ยิงครั้งเดียวทุกใบ · พลาด = ไม่มีป้าย)
+    loadChecklistSummaries(admin, CREATIVE_TASK_CHECK.moduleKey, rows.map((r) => String(r.id))).catch(() => new Map()),
   ]);
   const items = rows.map((r) => {
     const it = flattenTask(r, empMap);
@@ -80,6 +84,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (arr.length) it.assignee_label = arr.map((a) => a.label).filter(Boolean).join(", ");  // back-compat + ค้นหาได้
     const art = artMap.get(String(r.id));
     if (art?.length) it.arrange_image_keys = art;
+    const chk = checkMap.get(String(r.id));
+    if (chk) it.checklist = chk;
     return it;
   });
   // งานที่ยังไม่เคยเช็กความพร้อม → คำนวณเบื้องหลังหลังตอบแล้ว ทีละไม่กี่งาน (รอบ poll ถัดไปการ์ดได้ตัวเลข)

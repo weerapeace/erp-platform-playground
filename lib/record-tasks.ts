@@ -99,6 +99,17 @@ export function templateTitlesToAdd(existing: string[], items: string[]): string
   return out;
 }
 
+/** ข้อความที่วาง (หลายบรรทัดจาก LINE/Excel/โน้ต) → ข้อเช็กลิสต์ · ตัดหัวข้อ (- • * 1. 1) [ ] ☐ ✓) · ตัดว่าง/ซ้ำ · ≤300 ตัว · สูงสุด TEMPLATE_MAX_ITEMS ข้อ */
+export function splitPastedLines(text: string): string[] {
+  const out: string[] = [];
+  for (const line of String(text ?? "").split(/\r?\n|\r/)) {
+    const t = line.replace(/^\s*(?:[-*•·▪◦]|\d+[.)]|\[[ xX✓]?\]|[☐☑✓✔])\s*/, "").replace(/\t+/g, " ").trim().slice(0, 300);
+    if (t && !out.some((o) => sameTitle(o) === sameTitle(t))) out.push(t);
+    if (out.length >= TEMPLATE_MAX_ITEMS) break;
+  }
+  return out;
+}
+
 /** "รอหาผ้า · ฝน" — ข้อความ + ชื่อผู้รับผิดชอบ (ถ้ามี) */
 export const taskWithWho = (title: string, who: string | null | undefined, sep = " · ") => (who ? `${title}${sep}${who}` : title);
 
