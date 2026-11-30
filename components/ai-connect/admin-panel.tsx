@@ -1,0 +1,185 @@
+"use client";
+
+/**
+ * 🛡 ตั้งค่าเชื่อมต่อ Claude/Codex สำหรับแอดมิน (สิทธิ์ ai_connect.manage) — อยู่ท้ายหน้า /account/ai-connect
+ *   • ระดับตามตำแหน่ง: บันทึกตรง / ร่าง / อ่านอย่างเดียว / ปิด (ตำแหน่งใหม่ที่ไม่ได้ตั้ง = ร่าง)
+ *   • ยกเว้นรายคน: ระดับ + ภาษาที่คุยกับ AI (เพิ่ม/แก้/เอาออกได้)
+ *   • รหัสของทุกคน: ดูว่าใครใช้ล่าสุดเมื่อไร + เพิกถอนได้
+ * ระดับจริงยังถูกตัดลงตามสิทธิ์ของคนนั้นเสมอ (ไม่มีสิทธิ์แก้สินค้า = อ่านอย่างเดียว) · API /api/ai-connect/settings
+ */
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useToast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/modal";
+import { ErrorState, LoadingState } from "@/components/state-views";
+import { UserPicker } from "@/components/pickers";
+import { AI_CONNECT_CLIENTS, AI_CONNECT_MODES, FALLBACK_MODE, type AiConnectLang, type AiConnectMode, type AiConnectSettings } from "@/lib/ai-connect";
+
+type Person = { id: string; display_name: string | null; username: string | null; role: string | null };
+type Tok = { id: string; user_id: string; name: string; client: string; scope: string; token_hint: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null };
+type Data = { settings: AiConnectSettings; roles: { key: string; label: string }[]; people: Person[]; tokens: Tok[] };
+
+const fmt = (iso: string | null) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+function ModeSeg({ value, onChange }: { value: AiConnectMode; onChange: (m: AiConnectMode) => void }) {
+  return (
+    <div className="inline-flex flex-wrap overflow-hidden rounded-md border border-slate-300 text-[11px]">
+      {AI_CONNECT_MODES.map((m) => (
+        <button key={m.key} type="button" onClick={() => onChange(m.key)}
+          className={`px-2 py-1 ${value === m.key ? "bg-violet-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{m.th}</button>
+      ))}
+    </div>
+  );
+}
+
+export function AiConnectAdminPanel() {
+  const toast = useToast();
+  const [data, setData] = useState<Data | null>(null);
+  const [draft, setDraft] = useState<AiConnectSettings | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [revoke, setRevoke] = useState<Tok | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setErr(null);
+    try {
+      const r = await apiFetch("/api/ai-connect/settings");
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "โหลดการตั้งค่าไม่สำเร็จ");
+      setData(j.data as Data); setDraft((j.data as Data).settings);
+    } catch (e) { setErr((e as Error).message); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  if (err) return <ErrorState title="โหลดการตั้งค่าแอดมินไม่สำเร็จ" hint={err} onRetry={() => void load()} />;
+  if (!data || !draft) return <LoadingState rows={3} />;
+
+  const nameOf = (id: string) => { const p = data.people.find((x) => x.id === id); return p?.display_name || p?.username || id.slice(0, 8); };
+  const roleOf = (id: string) => data.people.find((x) => x.id === id)?.role ?? "";
+  const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
+  const setRole = (k: string, m: AiConnectMode) => setDraft({ ...draft, roles: { ...draft.roles, [k]: m } });
+  const setUser = (id: string, patch: { mode?: AiConnectMode | null; lang?: AiConnectLang | null }) => {
+    const cur = { ...(draft.users[id] ?? {}) };
+    if (patch.mode !== undefined) { if (patch.mode === null) delete cur.mode; else cur.mode = patch.mode; }
+    if (patch.lang !== undefined) { if (patch.lang === null) delete cur.lang; else cur.lang = patch.lang; }
+    const users = { ...draft.users };
+    if (cur.mode || cur.lang) users[id] = cur; else delete users[id];
+    setDraft({ ...draft, users });
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await apiFetch("/api/ai-connect/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      const before = data.settings;
+      await load();
+      toast.undo("บันทึกการตั้งค่าแล้ว — มีผลกับการเรียกครั้งถัดไปทันที", async () => {
+        const r2 = await apiFetch("/api/ai-connect/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(before) });
+        if (r2.ok) { toast.success("ย้อนการตั้งค่าแล้ว"); await load(); } else toast.error("ย้อนไม่สำเร็จ");
+      }, { ms: 8000 });
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setSaving(false); }
+  };
+
+  const doRevoke = async () => {
+    if (!revoke) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch(`/api/ai-connect/settings?token=${revoke.id}`, { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "เพิกถอนไม่สำเร็จ");
+      setRevoke(null); toast.success("เพิกถอนแล้ว"); await load();
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const activeTokens = data.tokens.filter((t) => !t.revoked_at);
+
+  return (
+    <section className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/30 p-4">
+      <div>
+        <h2 className="text-sm font-semibold text-slate-800">ตั้งค่าแอดมิน · ใครบันทึกจาก Claude/Codex ได้แค่ไหน</h2>
+        <p className="text-[11px] text-slate-500">ERP เป็นคนตัดสินจากบัญชีของเจ้าของรหัส · AI เปลี่ยนเองไม่ได้ · คนที่ไม่มีสิทธิ์แก้สินค้าจะได้แค่อ่านอย่างเดียวเสมอ</p>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-white">
+        {data.roles.map((r) => (
+          <div key={r.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 last:border-0">
+            <span className="text-sm text-slate-700">{r.label} <span className="text-[11px] text-slate-400">({r.key})</span></span>
+            <ModeSeg value={draft.roles[r.key] ?? FALLBACK_MODE} onChange={(m) => setRole(r.key, m)} />
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-slate-700">ยกเว้นรายคน ({Object.keys(draft.users).length})</h3>
+          <div className="w-full sm:w-72">
+            <UserPicker value={null} placeholder="＋ เพิ่มคนที่ต้องตั้งต่างจากตำแหน่ง…"
+              onChange={(u) => { if (u?.id && !draft.users[u.id]) setUser(u.id, { mode: draft.roles[roleOf(u.id)] ?? FALLBACK_MODE }); }} />
+          </div>
+        </div>
+        {Object.keys(draft.users).length === 0 ? (
+          <p className="text-[11px] text-slate-500">ยังไม่มี — ทุกคนใช้ตามตำแหน่ง · พนักงานต่างชาติให้เพิ่มที่นี่แล้วตั้งภาษาเป็น English (หรือให้เขาตั้งเองด้านบน)</p>
+        ) : (
+          <ul className="rounded-lg border border-slate-200 bg-white">
+            {Object.entries(draft.users).map(([id, u]) => (
+              <li key={id} className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 last:border-0">
+                <span className="min-w-[8rem] flex-1 text-sm text-slate-700">{nameOf(id)} <span className="text-[11px] text-slate-400">{roleOf(id)}</span></span>
+                <ModeSeg value={u.mode ?? draft.roles[roleOf(id)] ?? FALLBACK_MODE} onChange={(m) => setUser(id, { mode: m })} />
+                <select value={u.lang ?? "th"} onChange={(e) => setUser(id, { lang: e.target.value === "th" ? null : (e.target.value as AiConnectLang) })}
+                  className="h-7 rounded-md border border-slate-300 px-1.5 text-[11px]">
+                  <option value="th">คุยไทย</option>
+                  <option value="en">English</option>
+                </select>
+                <button type="button" onClick={() => setUser(id, { mode: null, lang: null })} className="text-[11px] text-rose-600 hover:underline">เอาออก</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex flex-wrap justify-end gap-2">
+        {dirty && <button type="button" onClick={() => setDraft(data.settings)} className="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">ยกเลิกที่แก้</button>}
+        <button type="button" disabled={!dirty || saving} onClick={() => void save()} className="h-9 rounded-md bg-violet-600 px-4 text-sm font-medium text-white disabled:opacity-50">
+          {saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}
+        </button>
+      </div>
+
+      <div>
+        <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
+        {activeTokens.length === 0 ? <p className="text-[11px] text-slate-500">ยังไม่มีใครสร้างรหัส</p> : (
+          <ul className="rounded-lg border border-slate-200 bg-white">
+            {activeTokens.map((t) => (
+              <li key={t.id} className="flex flex-col gap-1.5 border-b border-slate-100 px-3 py-2 text-sm last:border-0 sm:flex-row sm:items-center sm:gap-2">
+                <span className="min-w-0 sm:flex-1">{nameOf(t.user_id)} · {t.name}
+                  <span className="block text-[11px] text-slate-500">{AI_CONNECT_CLIENTS.find((c) => c.key === t.client)?.label ?? t.client} · {t.scope === "read" ? "อ่านอย่างเดียว" : "อ่าน + บันทึก"} · {t.token_hint}</span>
+                </span>
+                <span className="text-[11px] text-slate-500">ใช้ล่าสุด {fmt(t.last_used_at)}</span>
+                <button type="button" onClick={() => setRevoke(t)} className="h-7 self-start rounded-md border border-rose-200 px-2 text-[11px] text-rose-600 sm:self-auto">เพิกถอน</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={!!revoke}
+        onClose={() => { if (!busy) setRevoke(null); }}
+        onConfirm={() => void doRevoke()}
+        loading={busy}
+        variant="danger"
+        title={`เพิกถอนรหัสของ ${revoke ? nameOf(revoke.user_id) : ""}?`}
+        message="รหัสนี้จะใช้ไม่ได้ทันที (ย้อนไม่ได้ — เจ้าของต้องสร้างรหัสใหม่) · งานที่บันทึกไปแล้วไม่หาย"
+        confirmText="เพิกถอน"
+      />
+    </section>
+  );
+}

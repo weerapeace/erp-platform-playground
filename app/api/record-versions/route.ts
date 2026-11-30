@@ -14,6 +14,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { getFieldAccess } from "@/lib/field-permissions";
+import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
 import { COVER_COLUMN, editContextFromRequest, isVersionCurrent, listTaskVersions, listVersions, loadCurrentState, restoreVersion, VERSIONED_TABLES } from "@/lib/record-versions";
 
 export const dynamic = "force-dynamic";
@@ -68,8 +69,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.edit");
   if (denied) return denied;
-  let body: { version_id?: string };
+  let body: { version_id?: string; round_id?: string; entity_id?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  if (body.round_id) return restoreRound(request, String(body.round_id), String(body.entity_id ?? ""));
   const versionId = String(body.version_id ?? "").trim();
   if (!UUID.test(versionId)) return NextResponse.json({ error: "version_id ไม่ถูกต้อง" }, { status: 400 });
 
@@ -96,4 +98,37 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
   }
   return NextResponse.json({ ok: true, already: res.already, field_key: res.fieldKey, kind: res.kind, error: null });
+}
+
+/**
+ * ↩ ย้อนทั้งรอบ — ทุกช่องที่ถูกแก้ "รอบเดียวกัน" (meta.round · เช่น Claude/Codex บันทึก 3 ช่องพร้อมกัน) กลับเป็นค่าก่อนรอบนั้น
+ * แต่ละช่องผ่าน restoreVersion เดิม (ค่าปัจจุบันถูกจดเป็นเวอร์ชันใหม่ → ย้อนกลับได้อีก) · ช่องที่ไม่มีสิทธิ์แก้ = ข้าม
+ */
+async function restoreRound(request: NextRequest, roundId: string, entityId: string): Promise<NextResponse> {
+  if (!UUID.test(roundId) || !UUID.test(entityId)) return NextResponse.json({ error: "round_id / entity_id ไม่ถูกต้อง" }, { status: 400 });
+  const admin = supabaseAdmin();
+  const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+  if (!user) return NextResponse.json({ error: "ต้อง login" }, { status: 401 });
+  const { data } = await admin.from("entity_field_history").select("id, entity_type, field_key, kind")
+    .eq("entity_id", entityId).eq("kind", "field").eq("meta->>round", roundId).order("changed_at", { ascending: true });
+  const rows = (data ?? []) as { id: string; entity_type: string; field_key: string; kind: string }[];
+  if (!rows.length) return NextResponse.json({ error: "ไม่พบการแก้รอบนี้ (อาจเก่าเกินจำนวนที่เก็บ)" }, { status: 404 });
+  const table = rows[0].entity_type;
+  if (!VERSIONED_TABLES.includes(table)) return NextResponse.json({ error: "ข้อมูลนี้ไม่รองรับการย้อนเวอร์ชัน" }, { status: 400 });
+  const access = await getFieldAccess(request, admin, table);
+  const done: string[] = [], skipped: string[] = [], failed: string[] = [];
+  for (const r of rows) {
+    if (access.readonlyCols.includes(r.field_key) || access.hiddenCols.includes(r.field_key)) { skipped.push(r.field_key); continue; }
+    const res = await restoreVersion(admin, r.id, { actorId: user.id, actorName: user.email ?? null, ...editContextFromRequest(request) });
+    if (res.ok) { if (!res.already) done.push(r.field_key); } else failed.push(r.field_key);
+  }
+  if (done.length) {
+    await writeAudit(admin, {
+      action: "version_restore", entityType: table, entityId,
+      actorId: user.id, actorName: user.email ?? null,
+      metadata: { round_id: roundId, fields: done, ...(skipped.length ? { skipped_no_permission: skipped } : {}), ...(failed.length ? { failed } : {}) },
+    });
+    syncComputedAfterSave(table, [entityId], { actorId: user.id, actorName: user.email ?? null });
+  }
+  return NextResponse.json({ ok: failed.length === 0, restored: done, skipped, failed, error: failed.length ? "บางช่องย้อนไม่สำเร็จ" : null });
 }

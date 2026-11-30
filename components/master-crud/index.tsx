@@ -88,6 +88,8 @@ const ParentDescriptionImages = dynamic(() => import("@/components/parent-descri
 const ProductSampleImages = dynamic(() => import("@/components/sample-images/product-samples").then((m) => m.ProductSampleImages), { ssr: false });
 // 🕘 ประวัติเวอร์ชันของสินค้า (Parent/SKU) — ดู/เทียบ/ย้อนกลับ (ของกลาง components/record-versions · lib/record-versions)
 const RecordVersionsPanel = dynamic(() => import("@/components/record-versions").then((m) => m.RecordVersionsPanel), { ssr: false });
+// 📝 ร่างจาก AI (Claude/Codex) รอตรวจ — โหลดเฉพาะ Parent SKU ที่บันทึกแล้ว · ไม่มีร่าง = ไม่แสดงอะไร (components/ai-draft-review)
+const AiDraftReview = dynamic(() => import("@/components/ai-draft-review").then((m) => m.AiDraftReview), { ssr: false });
 const VERSIONED_ENTITIES = new Set(["parent_skus_v2", "skus_v2"]);
 // ตัวเลือกธนาคารกลาง — ใช้กับฟิลด์ข้อความที่ตั้ง options.picker = "bank" (โหลดเฉพาะโมดูลที่ใช้)
 const BankPicker = dynamic(() => import("@/components/bank-picker").then((m) => m.BankPicker), { ssr: false });
@@ -3777,6 +3779,10 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
               fieldLabel={(k) => effectiveFields.find((f) => f.key === k)?.label ?? k}
               onRestored={async (fk) => { if (fk === "gallery" || fk === "description_images" || fk === "cover") setMediaRev((n) => n + 1); await reloadRecord(); }} />
           ) : null;
+          // 📝 ร่างจาก AI รอตรวจ (พนักงานให้ Claude/Codex เขียนแล้วบันทึกเป็นร่าง) — โหมดดูของ Parent SKU เท่านั้น
+          const aiDraftEl = config.mediaGallery?.entityType === "parent_skus_v2" && editingId && drawerMode === "view" ? (
+            <AiDraftReview entityId={String(editingId)} canEdit={canEdit} meId={user?.id ?? null} onApplied={reloadRecord} />
+          ) : null;
           // แถบ custom เหนือฟอร์ม (เฉพาะตอนสร้างใหม่) เช่น แม่แบบสัญญา
           const createHeaderEl = (drawerMode === "edit" && !editingId && config.createFormHeader)
             ? <div className="mb-3">{config.createFormHeader({ form, updateForm })}</div>
@@ -3831,6 +3837,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 )}
                 {/* Layout คุมทุก field (รวม core) */}
                 {draftBannerEl}
+                {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
                   ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} />)
@@ -3848,6 +3855,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center gap-2 flex-wrap"><span className="flex-1 min-w-0">⚠ {formErr}</span>{dupBtn}</div>
                 )}
                 {draftBannerEl}
+                {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
                   ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} />)
@@ -4029,6 +4037,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 flex items-center gap-2 flex-wrap"><span className="flex-1 min-w-0">⚠ {formErr}</span>{dupBtn}</div>
                 )}
                 {draftBannerEl}
+                {aiDraftEl}
                 {createHeaderEl}
                 {visibleFields.length > 0 ? (
                   drawerMode === "view"

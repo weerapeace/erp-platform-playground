@@ -20,7 +20,10 @@ type Version = {
   id: string; kind: "field" | "image"; field_key: string;
   old_value: unknown; new_value: unknown; r2_key: string | null; image_url: string | null;
   source: string | null; task_id: string | null; actor_name: string | null; changed_at: string; is_current: boolean;
+  /** แก้รอบเดียวกัน (Claude/Codex บันทึกหลายช่องพร้อมกัน) · via = ช่องทาง */
+  round?: string | null; via?: string | null;
 };
+const isAiSource = (s: string | null) => s === "ai_connect" || s === "ai_draft";
 type Group = "all" | "text" | "cover" | "gallery" | "description_images";
 
 const isImageGroup = (fk: string) => fk === "cover" || fk === "gallery" || fk === "description_images";
@@ -53,6 +56,7 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
   const [group, setGroup] = useState<Group>("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState<Version | null>(null);
+  const [confirmRound, setConfirmRound] = useState<{ round: string; fields: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -78,6 +82,16 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
     return c;
   }, [versions]);
   const shown = useMemo(() => (versions ?? []).filter((v) => group === "all" || groupOf(v) === group), [versions, group]);
+  // ช่องที่ถูกแก้ "รอบเดียวกัน" โดย AI (ยังไม่ตรงกับตอนนี้) → ปุ่ม "ย้อนทั้งรอบ" โชว์ที่แถวแรกของรอบ
+  const rounds = useMemo(() => {
+    const m = new Map<string, { first: string; fields: string[] }>();
+    for (const v of versions ?? []) {
+      if (!v.round || !isAiSource(v.source) || v.kind !== "field" || v.is_current) continue;
+      const r = m.get(v.round);
+      if (r) r.fields.push(v.field_key); else m.set(v.round, { first: v.id, fields: [v.field_key] });
+    }
+    return m;
+  }, [versions]);
 
   const labelOf = (v: Version) =>
     v.field_key === "cover" ? t("รูปปก", "Cover image")
@@ -90,6 +104,8 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
       : v.source === "gallery_delete" ? t("ลบออก", "Removed")
       : v.source === "description_image_remove" ? t("เอาออก", "Removed")
       : v.source === "computed_sync" ? t("ระบบอัปเดตตามสูตร", "Updated from formula")
+      : v.source === "ai_connect" ? t(`แก้โดย ${v.via || "AI"}`, `Edited by ${v.via || "AI"}`)
+      : v.source === "ai_draft" ? t("ใช้ร่างจาก AI", "Applied AI draft")
       : t("แก้ไข", "Edited");
   const actionText = (v: Version) => (v.field_key === "gallery" || v.field_key === "description_images" ? t("＋ กู้รูปกลับ", "＋ Put back") : t("↩︎ ย้อนกลับ", "↩︎ Restore"));
 
@@ -104,6 +120,24 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
       const fk = confirm.field_key, kind = confirm.kind;
       setConfirm(null);
       await onRestored?.(fk, kind);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Restore failed"));
+    } finally { setBusy(false); }
+  };
+
+  const doRestoreRound = async () => {
+    if (!confirmRound) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/record-versions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ round_id: confirmRound.round, entity_id: entityId }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok && !(j.restored ?? []).length) throw new Error(j.error || t("ย้อนกลับไม่สำเร็จ", "Restore failed"));
+      const n = (j.restored ?? []).length;
+      if (j.error) toast.warning(t(`ย้อนแล้ว ${n} ช่อง — บางช่องไม่สำเร็จ`, `Restored ${n} field(s) — some failed`));
+      else toast.success(t(`ย้อนทั้งรอบแล้ว ${n} ช่อง — ค่าก่อนหน้าเก็บเป็นเวอร์ชันใหม่ ย้อนได้อีก`, `Restored ${n} field(s) — previous values kept as new versions`));
+      setConfirmRound(null);
+      await onRestored?.("text", "field");
       await load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Restore failed"));
@@ -156,7 +190,9 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
                   return (
                     <li key={v.id} className="rounded-lg border border-slate-100 p-2.5">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                        <span className="min-w-0 truncate"><span className="font-medium text-slate-600">{labelOf(v)}</span> · {sourceOf(v)}{v.actor_name ? ` · ${who(v.actor_name)}` : ""}</span>
+                        <span className="min-w-0 truncate"><span className="font-medium text-slate-600">{labelOf(v)}</span> · {isAiSource(v.source)
+                          ? <span className="inline-flex items-center rounded-full bg-violet-50 px-1.5 py-px text-[10px] font-medium text-violet-700">{sourceOf(v)}</span>
+                          : sourceOf(v)}{v.actor_name ? ` · ${who(v.actor_name)}` : ""}</span>
                         <span className="shrink-0">{when(v.changed_at)}</span>
                       </div>
 
@@ -180,7 +216,13 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
                         </div>
                       )}
 
-                      <div className="mt-2 flex justify-end">
+                      <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                        {canRestore && v.round && rounds.get(v.round)?.first === v.id && (rounds.get(v.round)?.fields.length ?? 0) > 1 && (
+                          <button type="button" onClick={() => setConfirmRound({ round: v.round!, fields: rounds.get(v.round!)!.fields })}
+                            className="h-7 px-2.5 rounded-md border border-violet-300 bg-violet-50 text-[11px] font-medium text-violet-700 hover:bg-violet-100">
+                            {t(`↩︎ ย้อนทั้งรอบ (${rounds.get(v.round)!.fields.length} ช่อง)`, `↩︎ Undo whole round (${rounds.get(v.round)!.fields.length})`)}
+                          </button>
+                        )}
                         {v.is_current ? (
                           <span className="text-[11px] text-emerald-600">✓ {isImageGroup(v.field_key) && v.field_key !== "cover" ? t("อยู่ในสินค้าแล้ว", "Already in product") : t("ตรงกับตอนนี้", "Same as now")}</span>
                         ) : v.source === "gallery_add" || v.source === "description_image_add" ? (
@@ -198,6 +240,20 @@ export function RecordVersionsPanel({ entityType, entityId, canRestore, fieldLab
         </div>
       )}
 
+      <ConfirmDialog
+        open={!!confirmRound}
+        onClose={() => { if (!busy) setConfirmRound(null); }}
+        onConfirm={() => void doRestoreRound()}
+        loading={busy}
+        title={t("ย้อนทุกช่องที่ AI แก้รอบนี้?", "Undo every field the AI changed in this round?")}
+        message={confirmRound ? (
+          <div className="space-y-1.5 text-sm">
+            <p>{confirmRound.fields.map((k) => fieldLabel(k)).join(" · ")}</p>
+            <p className="text-xs text-slate-500">{t("ค่าตอนนี้จะถูกเก็บเป็นเวอร์ชัน ย้อนกลับได้อีก · ถ้าสินค้านี้ขายบนเว็บอยู่ ลูกค้าจะเห็นการเปลี่ยนแปลงภายในไม่กี่นาที", "Current values are kept as versions you can restore · website customers will see the change within minutes")}</p>
+          </div>
+        ) : ""}
+        confirmText={t("ย้อนทั้งรอบ", "Undo round")}
+      />
       <ConfirmDialog
         open={!!confirm}
         onClose={() => { if (!busy) setConfirm(null); }}

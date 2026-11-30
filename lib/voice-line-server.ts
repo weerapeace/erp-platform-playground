@@ -15,6 +15,7 @@ import { openAiKey } from "@/lib/ai-caption";
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { aiAvailable } from "@/lib/paid-services-server";
+import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
 import { globalSearch } from "@/lib/global-search-server";
 import { loadListingContext } from "@/lib/product-listing-context";
@@ -104,17 +105,10 @@ async function openRecord(ctx: Ctx, query: string, said: string): Promise<Out> {
   return { messages: [listMsg({ title: text, items: hits.map((h) => ({ label: h.label, sub: h.sublabel, uri: link(ctx, h.link_url) })) })], say: text, pending: null };
 }
 
+// ค้นสินค้าแม่ = ของกลาง lib/parent-sku-search-server (ใช้ร่วมกับประตู Claude/Codex)
 async function searchParents(ctx: Ctx, query: string): Promise<VoiceChoice[]> {
-  const toks = query.split(/\s+/).map((x) => x.replace(/[,()*%]/g, "").trim()).filter(Boolean).slice(0, 6);
-  if (!toks.length) return [];
-  let q = ctx.admin.from("parent_skus_v2").select("id, code, name_th, name_en").not("is_active", "is", false);
-  for (const tok of toks) q = q.or(["code", "name_th", "name_en", "sku_name"].map((c) => `${c}.ilike.%${tok}%`).join(","));
-  const { data, error } = await q.limit(6);
-  if (error) throw new Error("ค้นหาสินค้าไม่สำเร็จ");
-  const exact = query.trim().toLowerCase();
-  return ((data ?? []) as { id: string; code?: string; name_th?: string; name_en?: string }[])
-    .sort((a, b) => Number(t(b.code).toLowerCase() === exact) - Number(t(a.code).toLowerCase() === exact))
-    .map((r) => ({ id: String(r.id), label: [r.code, r.name_th || r.name_en].filter(Boolean).join(" · ").slice(0, 80) }));
+  const rows = await searchParentSkus(ctx.admin, query, 6);
+  return rows.map((r) => ({ id: String(r.id), label: [r.code, r.name_th || r.name_en].filter(Boolean).join(" · ").slice(0, 80) }));
 }
 
 async function findParents(ctx: Ctx, query: string, action: ParentAction, target?: string): Promise<Out> {

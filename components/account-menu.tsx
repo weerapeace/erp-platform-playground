@@ -230,6 +230,9 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
       <button type="button" onClick={() => { close(); setSecurityOpen(true); }} className={ROW}>
         <Icon value="🔐" /> {t("ความปลอดภัย (อุปกรณ์ที่เข้าใช้)", "Security (devices)")}
       </button>
+      <button type="button" onClick={() => { close(); router.push("/account/ai-connect"); }} className={ROW}>
+        <Icon value="i:plugin" /> {t("เชื่อมต่อ Claude / Codex", "Connect Claude / Codex")}
+      </button>
       <button type="button" onClick={() => { close(); router.push("/account/discord"); }} className={ROW}>
         <Icon value="💬" /> {t("ผูกบัญชี Discord (ติ๊กงานในแชท)", "Link Discord (tick tasks in chat)")}
       </button>

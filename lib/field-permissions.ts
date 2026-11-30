@@ -60,8 +60,20 @@ export async function getUserRole(request: NextRequest): Promise<string> {
 export async function getFieldAccess(request: NextRequest, admin: Admin, tableName: string): Promise<FieldAccess> {
   const restricted = await loadRestrictedMeta(admin, tableName);
   if (restricted.length === 0) return EMPTY;
+  return accessFor(restricted, await getUserRole(request));
+}
 
-  const role = await getUserRole(request);
+/**
+ * แบบเดียวกับ getFieldAccess แต่รู้ตำแหน่ง (role) อยู่แล้ว — ใช้เมื่อไม่มีการล็อกอินผ่านเบราว์เซอร์
+ * (เช่น Claude/Codex เรียกผ่านประตู ERP ด้วยรหัสส่วนตัว — lib/ai-connect-server)
+ */
+export async function getFieldAccessForRole(admin: Admin, tableName: string, role: string | null | undefined): Promise<FieldAccess> {
+  const restricted = await loadRestrictedMeta(admin, tableName);
+  if (restricted.length === 0) return EMPTY;
+  return accessFor(restricted, role || "viewer");
+}
+
+function accessFor(restricted: RestrictedField[], role: string): FieldAccess {
   if (role === "admin") return EMPTY;
 
   const hiddenCols: string[] = [];

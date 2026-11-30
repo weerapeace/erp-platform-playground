@@ -38,7 +38,9 @@ const KEEP_TEXT = 10;
 const KEEP_IMAGE: Record<ImageFieldKey, number> = { cover: 10, gallery: 30, description_images: 30 };
 
 /** computed_sync = ระบบเขียนช่องคำนวณ (Platform Description) ให้ตรงสูตร — lib/parent-computed-sync-server */
-export type VersionSource = "master_edit" | "gallery_delete" | "description_image_remove" | "restore" | "gallery_add" | "description_image_add" | "computed_sync";
+export type VersionSource = "master_edit" | "gallery_delete" | "description_image_remove" | "restore" | "gallery_add" | "description_image_add" | "computed_sync"
+  /** ai_connect = Claude/Codex บันทึกตรงผ่านประตู ERP · ai_draft = หัวหน้ากดใช้ร่างที่ AI เขียน (lib/ai-drafts-server) */
+  | "ai_connect" | "ai_draft";
 /** ผู้แก้ + งานที่เป็นต้นเหตุ (แก้จากในงาน Creative โหมดใหม่ → การ์ดงานสรุปสิ่งที่แก้ได้เอง) */
 export type VersionActor = { actorId?: string | null; actorName?: string | null; taskId?: string | null; subtaskId?: string | null };
 
@@ -89,7 +91,7 @@ export function diffVersionedFields(table: string, before: Record<string, unknow
 /** จดเวอร์ชันจากการแก้ฟิลด์ (เรียกหลัง update สำเร็จ แต่ "ก่อน" เช็ก/ย้ายรูปปกเก่าเข้าถัง) */
 export async function captureFieldVersions(
   admin: Admin,
-  args: { table: string; id: string; changes: FieldChange[]; source?: VersionSource } & VersionActor,
+  args: { table: string; id: string; changes: FieldChange[]; source?: VersionSource; meta?: Record<string, unknown> } & VersionActor,
 ): Promise<number> {
   if (!args.changes.length) return 0;
   const rows = args.changes.map((c) => ({
@@ -99,7 +101,7 @@ export async function captureFieldVersions(
     r2_key: c.kind === "image" ? c.old_key : null,
     source: args.source ?? "master_edit",
     changed_by: args.actorId ?? null, actor_name: args.actorName ?? null, task_id: args.taskId ?? null,
-    meta: ctxMeta(args),
+    meta: { ...ctxMeta(args), ...(args.meta ?? {}) },   // meta.round = แก้รอบเดียวกัน (ย้อนทั้งรอบได้) · meta.via = Claude/Codex
   }));
   try {
     const { error } = await admin.from(TABLE).insert(rows);
@@ -181,6 +183,8 @@ export type RecordVersion = {
   id: string; kind: "field" | "image"; field_key: string;
   old_value: unknown; new_value: unknown; r2_key: string | null; image_url: string | null;
   source: string | null; task_id: string | null; actor_name: string | null; changed_at: string;
+  /** แก้รอบเดียวกัน (เช่น Claude บันทึก 3 ช่องพร้อมกัน) → ปุ่ม "ย้อนทั้งรอบ" · via = ช่องทาง (Claude Code / Codex) */
+  round?: string | null; via?: string | null;
 };
 
 const GALLERY_MAX = 9;   // เท่ากับ maxItems ของแกลเลอรีสินค้าในตัวแก้สินค้ากลาง
@@ -313,13 +317,16 @@ export async function restoreVersion(admin: Admin, versionId: string, actor: Ver
 /** รายการเวอร์ชันของสินค้า (ใหม่ → เก่า) — fieldKey ว่าง = ทุกช่อง */
 export async function listVersions(admin: Admin, table: string, id: string, opts?: { fieldKey?: string | null; limit?: number }): Promise<RecordVersion[]> {
   let q = admin.from(TABLE)
-    .select("id, kind, field_key, old_value, new_value, r2_key, source, task_id, actor_name, changed_at")
+    .select("id, kind, field_key, old_value, new_value, r2_key, source, task_id, actor_name, changed_at, meta")
     .eq("entity_type", table).eq("entity_id", id).not("field_key", "is", null)
     .order("changed_at", { ascending: false }).limit(Math.min(Math.max(opts?.limit ?? 100, 1), 300));
   if (opts?.fieldKey) q = q.eq("field_key", opts.fieldKey);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
-  return ((data ?? []) as Omit<RecordVersion, "image_url">[]).map((r) => ({ ...r, image_url: r.r2_key ? r2ImageUrl(r.r2_key) : null }));
+  return ((data ?? []) as (Omit<RecordVersion, "image_url" | "round" | "via"> & { meta?: Record<string, unknown> | null })[]).map(({ meta, ...r }) => ({
+    ...r, image_url: r.r2_key ? r2ImageUrl(r.r2_key) : null,
+    round: typeof meta?.round === "string" ? meta.round : null, via: typeof meta?.via === "string" ? meta.via : null,
+  }));
 }
 
 export type TaskChange = RecordVersion & {

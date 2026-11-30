@@ -15,9 +15,9 @@ import { apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { writeAudit } from "@/lib/audit";
-import { CAPTION_MODEL, productDetailModel, imageParts, imagesToDataUrls, loadPromptRows, openAiKey, pickJobPrompt, PRODUCT_DETAIL_KEY, PRODUCT_FIELD_KEYS, productFieldPromptKey } from "@/lib/ai-caption";
+import { CAPTION_MODEL, productDetailModel, imageParts, imagesToDataUrls, openAiKey, PRODUCT_FIELD_KEYS } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
-import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
+import { FIELD_SHAPE, loadProductWritingFacts, loadWritingPrompts } from "@/lib/product-writing-context-server";
 import { parentImageKeyGroups, parentImageKeys } from "@/lib/product-image-keys";
 import { POPUP_WRITING_RULES, cleanTemplate, templateInstruction } from "@/lib/ai-draft-setup";
 
@@ -96,48 +96,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const admin = supabaseAdmin();
 
-  // ── ข้อมูลสินค้าที่มีอยู่ (ใช้เป็นบริบท ไม่ใช่ให้ AI ลอก) ──
-  const { data: p } = await admin.from("parent_skus_v2")
-    .select("id, code, name_th, name_en, introduction, description, english_description, brand_id, collection_id, platform_category_id, cover_image_r2_key, size_length_cm, size_height_cm, size_thickness_cm, custom_size, weight_g, warranty")
-    .eq("id", parentId).maybeSingle();
-  if (!p) return NextResponse.json({ error: "ไม่พบสินค้า" }, { status: 404 });
-
-  const brandId = (p.brand_id as string | null) ?? null;
-  const [{ data: brand }, { data: cat }, { data: tagLinks }, { data: allRules }, { data: coll }] = await Promise.all([
-    brandId ? admin.from("brands").select("name").eq("id", brandId).maybeSingle() : Promise.resolve({ data: null }),
-    p.platform_category_id ? admin.from("platform_categories").select("name").eq("id", p.platform_category_id).maybeSingle() : Promise.resolve({ data: null }),
-    admin.from("parent_skus_v2_product_family_m2m").select("tgt_id, product_families!inner(id, name, name_en)").eq("src_id", parentId),
-    admin.from("erp_ai_product_rules").select("*").eq("is_active", true).order("sort_order", { ascending: true }),
-    // Collection (คอลเลกชัน) — คำสั่งของเจ้าของอ้างถึงช่องนี้ตรง ๆ ("ถ้าไม่มี Collection ก็ไม่ต้องใส่")
-    // แต่เดิมไม่เคยส่งค่าไปให้ AI เลย → AI เดาเอาจากชื่อเดิม ชื่อจึงไม่ตรงแม่แบบ
-    p.collection_id ? admin.from("collections").select("name").eq("id", p.collection_id).maybeSingle() : Promise.resolve({ data: null }),
-  ]);
-
-  // ── กฎตามประเภทสินค้า — เข้าเงื่อนไขเมื่อ "ติดแท็กไว้" หรือ "ชื่อสินค้ามีคำที่กำหนด" ──
-  //    (จับ 2 ทางเพราะของจริงแท็กประเภทสินค้ายังติดกันน้อยมาก) · กฎที่เข้าเงื่อนไขใช้ได้พร้อมกันหลายกฎ
-  const tagIds = ((tagLinks ?? []) as { tgt_id: string }[]).map((t) => t.tgt_id);
-  // ชื่อแท็ก 2 ภาษา — ส่งคำอังกฤษไปด้วย เพื่อให้ข้อความฝั่ง EN ใช้ศัพท์เดียวกับที่เราตั้งไว้ (Wallet/Belt)
-  const tagNames = ((tagLinks ?? []) as { product_families?: { name?: string; name_en?: string | null } }[])
-    .map((t) => {
-      const th = t.product_families?.name; if (!th) return null;
-      const en = (t.product_families?.name_en ?? "").trim();
-      return en ? `${th} (EN: ${en})` : th;
-    })
-    .filter((n): n is string => !!n);
-  const nameLower = String(p.name_th ?? "").toLowerCase();
-  type Rule = {
-    id: string; name: string; tag_ids: string[]; name_keywords: string[]; brand_id: string | null;
-    instruction: string; required_topics: string[]; hint: string | null;
-  };
-  const rules = ((allRules ?? []) as Rule[]).filter((r) => {
-    if (r.brand_id && r.brand_id !== brandId) return false;
-    const byTag = (r.tag_ids ?? []).some((t) => tagIds.includes(t));
-    const byName = (r.name_keywords ?? []).some((k) => k && nameLower.includes(k.toLowerCase()));
-    return byTag || byName;
-  });
-  const ruleInstruction = rules.map((r) => r.instruction).filter(Boolean).join("\n");
-  const ruleTopics = [...new Set(rules.flatMap((r) => r.required_topics ?? []).filter(Boolean))];
-  const ruleHints = rules.map((r) => r.hint).filter(Boolean).join(" · ");
+  // ── ข้อมูลสินค้าที่มีอยู่ (ใช้เป็นบริบท ไม่ใช่ให้ AI ลอก) — ของกลาง lib/product-writing-context-server
+  //    (ใช้ร่วมกับประตู Claude/Codex → ทั้งสองทางได้ข้อมูล/กฎชุดเดียวกัน) ──
+  const wf = await loadProductWritingFacts(admin, parentId);
+  if (!wf) return NextResponse.json({ error: "ไม่พบสินค้า" }, { status: 404 });
+  const p = wf.p;
+  const brandId = wf.brandId;
+  const brand = wf.brandName ? { name: wf.brandName } : null;
+  const cat = wf.categoryName ? { name: wf.categoryName } : null;
+  const coll = wf.collectionName ? { name: wf.collectionName } : null;
+  const tagNames = wf.tagNames;
+  const ruleInstruction = wf.ruleInstruction;
+  const ruleTopics = wf.ruleTopics;
+  const ruleHints = wf.ruleHints;
 
   // ── รูปให้ AI ดู — ไล่ 4 ชั้นจนครบเพดาน (ของจริงแกลเลอรี Parent มักมีแค่ 1 รูป
   //    ถ้าดึงชั้นเดียว AI จะไม่มีวันเห็นรูปสเปคที่เขียนขนาดไว้) ──
@@ -177,27 +148,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ data: { strap: strapAny ? strap : null, sizes: any ? sz : null, size_source: String(so.source ?? "").trim().slice(0, 200) || (any ? "" : "ไม่พบตัวเลขในรูป"), image_count: images.length }, error: null });
   }
 
-  // ── คำสั่ง (prompt) — เจาะจงรายแบรนด์ชนะค่ากลาง ──
-  const promptRows = await loadPromptRows();
-  const custom = pickJobPrompt(promptRows, brandId, PRODUCT_DETAIL_KEY);
+  // ── คำสั่ง (prompt) — เจาะจงรายแบรนด์ชนะค่ากลาง · คำสั่ง "รายช่อง" ตั้งแยกได้ทีละช่อง (lib/product-writing-context-server) ──
+  const { custom, fieldPrompts } = await loadWritingPrompts(brandId);
   const hasCustom = !!custom.trim();
-
-  // คำสั่ง "รายช่อง" — ตั้งแยกได้ทีละช่อง (เจาะจงกว่าคำสั่งรวม) · ช่องไหนตั้งไว้ ใช้ตัวนั้นเป็นหลัก
-  const fieldPrompt = (field: string) => pickJobPrompt(promptRows, brandId, productFieldPromptKey(field)).trim();
-  const fieldPrompts = Object.fromEntries(
-    PRODUCT_FIELD_KEYS.map(({ field }) => [field, fieldPrompt(field)]).filter(([, v]) => v),
-  ) as Record<string, string>;
   const hasFieldPrompts = Object.keys(fieldPrompts).length > 0;
-  /**
-   * รูปแบบผลลัพธ์ของแต่ละช่อง (โค้ดคุม ไม่ใช่ผู้ใช้คุม) — กันเคสจริงที่เจอ:
-   * คำสั่งของเจ้าของเขียนเป็น "รายการหัวข้อ" (ชื่อสินค้า, แบรนด์, วัสดุ, สีที่มี…)
-   * AI ไปพิมพ์ป้ายกำกับพวกนั้นลงใน Introduction ตรง ๆ แทนที่จะเขียนเป็นย่อหน้าขาย
-   */
-  const FIELD_SHAPE: Record<string, string> = {
-    name_th: "รูปแบบผลลัพธ์: ข้อความบรรทัดเดียว · ห้ามมีป้ายกำกับ (ห้ามขึ้นต้นด้วย 'ชื่อสินค้า:') · ห้ามใช้คำหรือวลีเดิมซ้ำในชื่อ · ถ้าตัวอย่างในคำสั่งมีรหัสสินค้าอยู่ท้ายชื่อ ให้ปิดท้ายด้วยรหัสสินค้าจริงของสินค้านี้",
-    introduction: "รูปแบบผลลัพธ์: ย่อหน้าร้อยแก้วที่อ่านลื่น · หัวข้อที่ระบุไว้ในคำสั่งคือ 'ข้อมูลที่ต้องกล่าวถึงในเนื้อความ' ไม่ใช่รูปแบบผลลัพธ์ — ห้ามพิมพ์ชื่อหัวข้อเป็นป้ายกำกับ (ห้ามมี 'ชื่อสินค้า:', 'แบรนด์:', 'วัสดุ:', 'สีที่มี:', 'กลุ่มลูกค้า:') และห้ามใช้ · หรือ - คั่นเป็นรายการ",
-    description: "รูปแบบผลลัพธ์: รายการ บรรทัดละ 1 ข้อ ขึ้นต้นด้วย '- ' เท่านั้น คั่นด้วยการขึ้นบรรทัดใหม่ (ห้ามใช้ '·' ห้ามใช้ '· -' ห้ามเอาทุกข้อมาต่อกันในบรรทัดเดียว)",
-  };
+  // รูปแบบผลลัพธ์ของแต่ละช่อง = FIELD_SHAPE (ของกลาง lib/product-writing-context-server)
   /** คำอธิบายในโครง JSON — ใช้คำกลาง ๆ เท่านั้น (เอาคำสั่งของเจ้าของยัดในนี้ทำให้รูปแบบเพี้ยน) */
   const fieldDesc = (_field: string, fallback: string) => fallback;
   const system = [
@@ -298,36 +253,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ] : []),
   ].join("\n");
 
-  const pos = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
-  const sizeTxt = [
-    pos(p.size_length_cm) && `กว้าง ${pos(p.size_length_cm)} ซม.`,
-    pos(p.size_height_cm) && `สูง ${pos(p.size_height_cm)} ซม.`,
-    pos(p.size_thickness_cm) && `หนา ${pos(p.size_thickness_cm)} ซม.`,
-    p.custom_size && `ขนาดพิเศษ: ${p.custom_size}`,
-    pos(p.weight_g) && `น้ำหนัก ${pos(p.weight_g)} กรัม`,
-    p.warranty && `ประกัน ${p.warranty}`,
-  ].filter(Boolean).join(" · ");
-
-  // ── ข้อมูลจาก SKU ลูก: สี/ลาย + ไซซ์ที่มีจริง + ช่วงราคา ──
-  //    AI เขียนได้แม่นขึ้นมาก (เดิมไม่รู้ว่าสินค้ามีสีอะไร ไซซ์อะไร ราคาเท่าไร → เขียนกว้าง ๆ)
-  const { data: kids } = await admin.from("skus_v2")
-    .select("color_th, list_price, attribute_values").eq("parent_sku_id", parentId).limit(200);
-  const kidRows = (kids ?? []) as { color_th: string | null; list_price: number | string | null; attribute_values: Record<string, unknown> | null }[];
-  const colorSet = [...new Set(kidRows.map((k) => String(k.color_th ?? "").split("/")[0].trim()).filter(Boolean))].slice(0, 20);
-  const variantSet = [...new Set(kidRows
-    .map((k) => (k.attribute_values?.variant_option as { value?: string } | undefined)?.value)
-    .filter((v): v is string => !!v))].slice(0, 20);
-  const prices = kidRows.map((k) => Number(k.list_price)).filter((n) => Number.isFinite(n) && n > 0);
-  const priceTxt = prices.length
-    ? (Math.min(...prices) === Math.max(...prices) ? `${Math.min(...prices).toLocaleString("th-TH")} บาท` : `${Math.min(...prices).toLocaleString("th-TH")}-${Math.max(...prices).toLocaleString("th-TH")} บาท`)
-    : "";
+  // ขนาดที่วัดไว้ + สี/ไซซ์/ช่วงราคาจาก SKU ลูก — คิดไว้แล้วในของกลาง (AI เขียนได้แม่นขึ้นมาก)
+  const sizeTxt = wf.sizeText;
+  const colorSet = wf.colors;
+  const variantSet = wf.variants;
+  const priceTxt = wf.priceText;
 
   // คำตอบที่ผู้ใช้ตอบคำถามของ AI รอบก่อน — เชื่อถือได้เท่าข้อมูลในระบบ
   const answerTxt = (body.answers ?? [])
     .filter((a) => a && a.q && a.a).slice(0, 20)
     .map((a) => `- ${String(a.q).slice(0, 200)} → ${String(a.a).slice(0, 300)}`).join("\n");
 
-  const brandCard = await brandProfileBlock(admin, brandId, { forProduct: true });
+  const brandCard = wf.brandCard;
   const facts = [
     `รหัสสินค้า: ${p.code ?? "-"}`,
     brand?.name ? `แบรนด์: ${brand.name}` : "",
@@ -432,7 +369,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     questions: list("questions"),
     questions_en: list("questions_en"),      // คำถามชุดเดียวกันฉบับอังกฤษ (โหมด EN ใช้ตัวนี้)
     suggestions: list("suggestions"),
-    rules_used: rules.map((r) => r.name),
+    rules_used: wf.ruleNames,
   };
   if (!data.name_th && !data.description && !data.introduction)
     return NextResponse.json({ error: "AI ไม่ได้ส่งข้อความกลับมา — ลองกดอีกครั้ง" }, { status: 502 });
