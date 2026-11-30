@@ -17,13 +17,15 @@ type Line = { sku: SkuPickerValue | null; name: string; qty: string; price: stri
 const NEW_LINE: Line = { sku: null, name: "", qty: "1", price: "" };
 const money = (n: number) => n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function ManualOrderModal({ brands, defaultBrandId, onClose, onCreated }: {
-  brands: { id: string; name: string }[]; defaultBrandId: string; onClose: () => void; onCreated: (id: string) => void;
+export function ManualOrderModal({ brands, defaultBrandId, onClose, onCreated, fromChat }: {
+  brands: { id: string; name: string }[]; defaultBrandId: string; onClose: () => void; onCreated: (id: string, orderNo?: string) => void;
+  /** สร้างจากห้องแชท (/chat ปุ่ม "สร้างออเดอร์จากแชทนี้") — ผูกออเดอร์กับห้อง + เติมช่องทาง/ชื่อลูกค้าให้ (ได้เลขพัสดุแล้วเข้าคิวแจ้งลูกค้าทางแชท) */
+  fromChat?: { conversationId: string; channel: string; customerName: string | null };
 }) {
   const toast = useToast();
-  const [channel, setChannel] = useState("line_oa");
+  const [channel, setChannel] = useState(fromChat?.channel || "line_oa");
   const [brandId, setBrandId] = useState(defaultBrandId || brands[0]?.id || "");
-  const [shipTo, setShipTo] = useState<ShipTo>(EMPTY_SHIP_TO);
+  const [shipTo, setShipTo] = useState<ShipTo>(fromChat?.customerName ? { ...EMPTY_SHIP_TO, name: fromChat.customerName } : EMPTY_SHIP_TO);
   const [lines, setLines] = useState<Line[]>([{ ...NEW_LINE }]);
   const [cod, setCod] = useState(false);
   const [codAmount, setCodAmount] = useState("");
@@ -46,11 +48,11 @@ export function ManualOrderModal({ brands, defaultBrandId, onClose, onCreated }:
     if (bad) return setErr(`รายการ "${bad.name || "?"}" ต้องมีชื่อและจำนวนมากกว่า 0`);
     setBusy(true); setErr(null);
     try {
-      const j = await apiFetch("/api/platform-orders", { method: "POST", body: JSON.stringify({ channel, brand_id: brandId, ship_to: st.value, items, cod_amount: cod ? Number(codAmount || total) || 0 : 0, note }) }).then((r) => r.json());
+      const j = await apiFetch("/api/platform-orders", { method: "POST", body: JSON.stringify({ channel, brand_id: brandId, ship_to: st.value, items, cod_amount: cod ? Number(codAmount || total) || 0 : 0, note, chat_conversation_id: fromChat?.conversationId ?? null }) }).then((r) => r.json());
       if (j.error) { setErr(j.error); return; }
       toast.success(`สร้างออเดอร์ ${j.order_no} แล้ว`);
       setDirty(false);
-      onCreated(String(j.id));
+      onCreated(String(j.id), j.order_no ? String(j.order_no) : undefined);
     } catch { setErr("สร้างออเดอร์ไม่สำเร็จ กรุณาลองใหม่"); } finally { setBusy(false); }
   };
 

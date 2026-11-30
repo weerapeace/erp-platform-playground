@@ -5,13 +5,14 @@
  *   PATCH { action:"read" }                     เปิดอ่านแล้ว (ล้างตัวนับ + บอกแพลตฟอร์มว่าอ่านแล้ว) · chat.view
  *         { action:"assign", user_id|null }     มอบหมายคนรับผิดชอบ · chat.assign · audit
  *         { action:"status", status:"open"|"done" }  จบห้อง / เปิดกลับ · chat.assign · audit
+ *         { action:"tags", tags:[] }            ตั้งป้ายลูกค้า (ทั้งชุด) · chat.reply · audit
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
-import { isUuid, lineCanReplyFree, lineFreeSecondsLeft } from "@/lib/chat/rules";
-import { CONV_SERVER_COLS, MSG_COLS, toPublicConv, type ConvServerRow } from "@/lib/chat/store";
+import { cleanConvTags, isUuid, lineCanReplyFree, lineFreeSecondsLeft } from "@/lib/chat/rules";
+import { CONV_SERVER_COLS, MSG_COLS, markConvReturning, toPublicConv, type ConvServerRow } from "@/lib/chat/store";
 import { chatAdapter } from "@/lib/chat/registry";
 import { productsInThread } from "@/lib/chat/products";
 import { ordersForConversation } from "@/lib/chat/orders";
@@ -60,6 +61,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         .then(({ data }) => ((data as { value?: PullState } | null)?.value ?? null), () => null)
       : Promise.resolve(null),
   ]);
+  // พบออเดอร์ของลูกค้าแล้ว → ป้าย "ลูกค้าใหม่" เป็น "ลูกค้าเก่า"
+  if (orders.length > 0) {
+    const tags = await markConvReturning(admin, conv).catch(() => null);
+    if (tags) conv.tags = tags;
+  }
   const isLine = conv.channel === "line";
   const free = isLine && lineCanReplyFree(conv.reply_token_at, !!conv.reply_token);
   const noPerm = shopState?.state === "no_permission";
@@ -85,8 +91,25 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ไม่พบห้องแชทนี้" }, { status: 404 });
-  const body = (await request.json().catch(() => ({}))) as { action?: string; user_id?: string | null; status?: string };
+  const body = (await request.json().catch(() => ({}))) as { action?: string; user_id?: string | null; status?: string; tags?: unknown };
   const admin = supabaseAdmin();
+
+  // ป้ายลูกค้า (ตั้งทั้งชุด) · คนที่ตอบแชทได้ก็ติดป้ายได้ · audit ค่าเดิม → ใหม่ (ย้อนกลับ = ส่งชุดเดิมกลับมา)
+  if (body.action === "tags") {
+    const denied = await guardApi(request, "chat.reply"); if (denied) return denied;
+    const conv = await loadConv(id);
+    if (!conv) return NextResponse.json({ error: "ไม่พบห้องแชทนี้" }, { status: 404 });
+    const tags = cleanConvTags(body.tags);
+    const before = Array.isArray(conv.tags) ? conv.tags : [];
+    if (JSON.stringify(tags) === JSON.stringify(before)) return NextResponse.json({ ok: true, tags, error: null });
+    const { error } = await admin.from("chat_conversations").update({ tags, updated_at: new Date().toISOString() }).eq("id", id);
+    if (error) return NextResponse.json({ error: "บันทึกป้ายไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    await writeAuditFor(request, admin, {
+      action: "chat.tags", entityType: "chat_conversation", entityId: id,
+      metadata: { name: conv.customer_name ?? "ลูกค้า", channel: conv.channel, changes: [{ field: "tags", label: "ป้าย", old: before.join(", ") || "—", new: tags.join(", ") || "—" }] },
+    });
+    return NextResponse.json({ ok: true, tags, error: null });
+  }
 
   if (body.action === "read") {
     const denied = await guardApi(request, "chat.view"); if (denied) return denied;

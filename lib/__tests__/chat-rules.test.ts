@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CHAT_CHANNEL_INFO, LINE_REPLY_TOKEN_MS, chatPreview, chatTextError, cleanChatSettings, inboundPatch, isUnanswered,
+  CHAT_CHANNEL_INFO, DEFAULT_AUTO_REPLY, LINE_REPLY_TOKEN_MS, chatPreview, chatTextError, cleanChatSettings, inboundPatch, isUnanswered,
   chatNotifyOn, parseShopChatKey, pulledOutboundPatch, isFreshForNotify, stickerImageUrl,
   lineCanReplyFree, lineFreeSecondsLeft, lineStickerUrl, outboundPatch, parseChatFilter, quickRepliesFor, renderQuickReply,
   replyUntilFor, replyWindowState, waitingText, type ConvState,
@@ -109,7 +109,7 @@ describe("สถานะห้องเมื่อมีข้อความ�
 
 describe("ตัวกรองรายการห้อง", () => {
   it("ค่าเริ่ม = ห้องที่ยังเปิด 60 ห้อง", () => {
-    expect(parseChatFilter(new URLSearchParams())).toEqual({ channel: null, brand: null, status: "open", unanswered: false, mine: false, q: "", limit: 60 });
+    expect(parseChatFilter(new URLSearchParams())).toEqual({ channel: null, brand: null, status: "open", unanswered: false, mine: false, q: "", limit: 60, tag: null });
   });
   it("ค่าแปลกตัดทิ้ง · คำค้นตัดอักขระพิเศษของตัวกรอง", () => {
     const f = parseChatFilter(new URLSearchParams("channel=xx&brand=abc&status=zzz&limit=999&q=a,b(c)*%25d&unanswered=1&mine=1"));
@@ -133,7 +133,7 @@ describe("ค่าตั้ง + ข้อความสำเร็จรู�
     });
     expect(s.line_bots).toEqual({ lm_oa: { enabled: true, brand_id: B }, ig: { enabled: false, brand_id: null } });
     expect(s.quick_replies.map((q) => q.id)).toEqual(["a", "a_"]);
-    expect(cleanChatSettings(null)).toEqual({ line_bots: {}, quick_replies: [], shops: {}, notify: {} });
+    expect(cleanChatSettings(null)).toEqual({ line_bots: {}, quick_replies: [], shops: {}, notify: {}, tags: [], auto_reply: DEFAULT_AUTO_REPLY, tracking_template: "", meta_pages: {} });
   });
   it("ร้านค้าออนไลน์ + กระดิ่งแยกช่องทาง: เก็บเฉพาะกุญแจที่ถูกรูปแบบ · กระดิ่งเก็บแค่ช่องที่ปิด", () => {
     const s = cleanChatSettings({

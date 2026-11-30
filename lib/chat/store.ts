@@ -6,14 +6,14 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { bellAllowed } from "@/lib/bell-switch";
 import { usersWithPerms } from "@/lib/perm-holders";
-import { CHAT_CHANNEL_INFO, chatNotifyOn, chatPreview, inboundPatch, outboundPatch, pulledOutboundPatch, type ConvState } from "./rules";
+import { AUTO_TAG_NEW, CHAT_CHANNEL_INFO, chatNotifyOn, chatPreview, inboundPatch, markReturning, outboundPatch, pulledOutboundPatch, type ConvState } from "./rules";
 import { loadChatSettings } from "./settings";
 import type { ChatAttachment, ChatConversation, ChatInbound, ChatSendResult } from "./types";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 /** คอลัมน์ห้องที่ส่งไปหน้าเว็บได้ (ไม่มีโทเคนลับ) */
-export const CONV_COLS = "id, channel, brand_id, account_ref, external_id, customer_name, customer_avatar, assigned_to, assigned_name, status, last_message_at, last_preview, last_direction, waiting_since, unread_count, reply_until, created_at";
+export const CONV_COLS = "id, channel, brand_id, account_ref, external_id, customer_name, customer_avatar, assigned_to, assigned_name, status, last_message_at, last_preview, last_direction, waiting_since, unread_count, reply_until, created_at, tags";
 /** คอลัมน์ห้องฝั่งเซิร์ฟเวอร์ (มีโทเคนไว้ส่ง/อ่านแล้ว) */
 export const CONV_SERVER_COLS = `${CONV_COLS}, reply_token, reply_token_at, read_token, meta`;
 export const MSG_COLS = "id, conversation_id, direction, sender_type, text, attachments, external_message_id, sent_by, sent_by_name, sent_at, send_status, send_error, send_via";
@@ -61,7 +61,7 @@ export async function ingestInbound(
 
   if (!conv) {
     const { data, error } = await admin.from("chat_conversations").insert({
-      ...key, brand_id: opts.brandId, status: "open",
+      ...key, brand_id: opts.brandId, status: "open", tags: [AUTO_TAG_NEW],   // ป้ายระบบ: ลูกค้าใหม่ (เจอออเดอร์แล้ว = ลูกค้าเก่า)
       customer_name: profile?.name ?? null, customer_avatar: profile?.avatar ?? null,
       meta: { ...(ev.convMeta ?? {}), ...(profile ? { profile_at: new Date().toISOString() } : {}) },
     }).select(CONV_SERVER_COLS).maybeSingle();
@@ -108,6 +108,12 @@ export async function ingestInbound(
   await admin.from("chat_conversations").update(patch).eq("id", conv.id);
 
   if (notify && opts.notify !== false) await notifyWaiting(admin, { ...conv, customer_name: (patch.customer_name as string) ?? conv.customer_name }, preview).catch(() => {});
+
+  // ตอบอัตโนมัติตามคีย์เวิร์ด (ข้อความลูกค้าเท่านั้น · import ตอนใช้ กันวงจร store ↔ ตัวต่อช่องทาง)
+  if (!out && ev.kind === "message" && ev.text) {
+    const { runAutoReply } = await import("./auto-reply");
+    await runAutoReply(admin, { ...conv, ...patch } as ConvServerRow, ev).catch((e) => console.warn("[chat] auto-reply", e instanceof Error ? e.message : e));
+  }
   return { conversationId: conv.id, inserted: true };
 }
 
@@ -143,6 +149,14 @@ export async function recordOutbound(
   return { id: (data as { id?: string } | null)?.id ?? null, sent_at: at };
 }
 
+/** พบออเดอร์ของลูกค้าในห้องนี้ → ป้าย "ลูกค้าใหม่" เป็น "ลูกค้าเก่า" (ไม่ต้องแก้ = ไม่เขียน) */
+export async function markConvReturning(admin: Admin, conv: { id: string; tags?: string[] | null }): Promise<string[] | null> {
+  const next = markReturning(conv.tags ?? []);
+  if (!next) return null;
+  await admin.from("chat_conversations").update({ tags: next }).eq("id", conv.id);
+  return next;
+}
+
 /** ห้องที่ลูกค้ายังรอคำตอบ (แท็บแชทในศูนย์แจ้งเตือน / ตัวนับหน้าแบรนด์) */
 export async function countWaiting(admin: Admin, brandId?: string | null): Promise<number> {
   let q = admin.from("chat_conversations").select("id", { count: "exact", head: true }).eq("status", "open").not("waiting_since", "is", null);
@@ -157,6 +171,7 @@ export function toPublicConv(r: Record<string, unknown>): ChatConversation {
   const out: Record<string, unknown> = {};
   for (const k of CONV_COLS.split(",").map((s) => s.trim())) out[k] = r[k] ?? null;
   out.unread_count = Number(r.unread_count) || 0;
+  out.tags = Array.isArray(r.tags) ? r.tags : [];
   out.brand_name = b?.name ?? null;
   return out as unknown as ChatConversation;
 }

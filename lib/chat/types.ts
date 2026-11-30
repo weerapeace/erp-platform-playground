@@ -41,6 +41,37 @@ export type ChatConversation = {
   unread_count: number;
   reply_until: string | null;
   created_at: string;
+  /** ป้ายลูกค้า: "@new"/"@returning" = ระบบติดเอง · อื่น ๆ = key ป้ายที่ตั้งเอง (ChatSettings.tags) */
+  tags: string[];
+};
+
+/** สีป้าย (ชุดเดียวทั้งระบบแชท — แผนที่สีอยู่ components/chat-inbox/shared) */
+export const CHAT_TAG_COLORS = ["slate", "blue", "green", "amber", "rose", "violet", "teal"] as const;
+export type ChatTagColor = (typeof CHAT_TAG_COLORS)[number];
+/** ป้ายที่ตั้งเอง (หน้าตั้งค่าแชท) */
+export type ChatTagDef = { key: string; label: string; color: ChatTagColor };
+
+/** กฎตอบอัตโนมัติ 1 ข้อ: ข้อความลูกค้ามีคำใดคำหนึ่ง → ตอบข้อความนี้ */
+export type ChatAutoRule = {
+  id: string;
+  keywords: string[];
+  reply: string;
+  /** ช่องทางที่ใช้กฎนี้ */
+  channels: ChatChannel[];
+  /** null = ทุกแบรนด์ */
+  brand_id: string | null;
+  enabled: boolean;
+};
+/** ตอบอัตโนมัติ: off = ปิด · trial = ทดลอง (โชว์ในห้องว่าจะตอบอะไร ไม่ส่งจริง) · on = ส่งจริง */
+export type ChatAutoReply = {
+  mode: "off" | "trial" | "on";
+  /** ตอบเฉพาะนอกเวลาทำการ (เวลาไทย) — นอกเวลา = ตั้งแต่ off_start ถึง off_end (ข้ามเที่ยงคืนได้) */
+  off_hours_only: boolean;
+  off_start: string;
+  off_end: string;
+  /** ห้องเดิมตอบซ้ำได้อีกเมื่อพ้นกี่นาที (กันบอทตอบรัว) */
+  cooldown_min: number;
+  rules: ChatAutoRule[];
 };
 
 export type ChatMessage = {
@@ -110,6 +141,14 @@ export type ChatSettings = {
   shops: Record<string, { enabled: boolean }>;
   /** แจ้งเตือนกระดิ่งแยกช่องทาง — false = ไม่เด้งกระดิ่ง (ห้องยังเข้าตามปกติ) · ไม่มีค่า = แจ้ง */
   notify: Partial<Record<ChatChannel, boolean>>;
+  /** ป้ายลูกค้าที่ตั้งเอง */
+  tags: ChatTagDef[];
+  /** ตอบอัตโนมัติตามคีย์เวิร์ด */
+  auto_reply: ChatAutoReply;
+  /** ข้อความแจ้งเลขพัสดุ ({customer} {order_no} {carrier} {tracking} {track_url}) — ว่าง = ข้อความมาตรฐาน */
+  tracking_template: string;
+  /** เพจ Facebook / Instagram ของแบรนด์ที่รับแชทเข้าห้อง (key = brand_id · ต้องเชื่อมเพจที่หน้าบัญชีแพลตฟอร์มก่อน) */
+  meta_pages: Record<string, { facebook: boolean; instagram: boolean }>;
 };
 
 /** ช่องทางร้านค้าออนไลน์ที่ระบบดึงแชทเอง (เรียงตามที่โชว์) */

@@ -33,6 +33,7 @@ import { demoOrder, demoOrders, isDemoId } from "@/lib/platform-order-demo";
 import { cleanShipTo, isManualChannel, isOpenManualChannel, isMarketplace, isShippingActive, manualOrderNo, manualShipBy, type OrderShipping } from "@/lib/order-shipping";
 import { orderIdsByProduct, orderItemsWithMedia, productSummary } from "@/lib/platform-order-items-server";
 import { printSummaryOf } from "@/lib/print-log-server";
+import { markConvReturning } from "@/lib/chat/store";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -471,7 +472,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "platform_orders.manage"); if (denied) return denied;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  const b = (await request.json().catch(() => null)) as { channel?: string; brand_id?: string; ship_to?: unknown; items?: ManualItem[]; cod_amount?: unknown; note?: string } | null;
+  const b = (await request.json().catch(() => null)) as { channel?: string; brand_id?: string; ship_to?: unknown; items?: ManualItem[]; cod_amount?: unknown; note?: string; chat_conversation_id?: unknown } | null;
   if (!isManualChannel(b?.channel)) return NextResponse.json({ error: "เลือกช่องทางที่ลูกค้าสั่ง" }, { status: 400 });
   if (!isOpenManualChannel(b?.channel)) return NextResponse.json({ error: "ช่องทางนี้ยังเปิดใช้ไม่ได้ — เลือกช่องทางอื่นไปก่อน" }, { status: 400 });
   const brandId = String(b?.brand_id ?? "").trim();
@@ -486,6 +487,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const cod = Math.max(0, Math.round((Number(b?.cod_amount) || 0) * 100) / 100);
 
   const admin = supabaseAdmin();
+  // สร้างจากห้องแชท (/chat) → ผูกออเดอร์กับห้อง (ได้เลขพัสดุแล้วเข้าคิวแจ้งลูกค้าทางแชท · ห้องเป็น "ลูกค้าเก่า")
+  let chatConv: { id: string; tags: string[] | null } | null = null;
+  if (b?.chat_conversation_id != null) {
+    if (!UUID.test(String(b.chat_conversation_id))) return NextResponse.json({ error: "ห้องแชทไม่ถูกต้อง" }, { status: 400 });
+    const { data: cv } = await admin.from("chat_conversations").select("id, tags").eq("id", String(b.chat_conversation_id)).maybeSingle();
+    if (!cv) return NextResponse.json({ error: "ไม่พบห้องแชทนี้" }, { status: 400 });
+    chatConv = cv as { id: string; tags: string[] | null };
+  }
   // phone = ไม่ผูกแพลตฟอร์ม (platform_id ว่างได้ตั้งแต่ migration 202612020200 · เลขซ้ำกันด้วย unique index เฉพาะใบที่ไม่มีแพลตฟอร์ม)
   let platformId: string | null = null;
   if (b!.channel !== "phone") {
@@ -507,6 +516,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       platform_id: platformId, brand_id: brandId, source: "manual", external_order_id: no, order_no: no, customer_name: st.value.name,
       status: "new", total, currency: "THB", ordered_at: now, ship_by_at: manualShipBy(), ship_to: st.value, cod_amount: cod,
       raw: { channel: b!.channel, note: String(b?.note ?? "").trim().slice(0, 500) || null }, created_by: user?.id ?? null,
+      chat_conversation_id: chatConv?.id ?? null,
     }).select("id, order_no").single();
     if (error && (error as { code?: string }).code === "23505") continue;   // เลขชน → สุ่มใหม่
     if (error || !ins) return NextResponse.json({ error: "สร้างออเดอร์ไม่สำเร็จ" }, { status: 500 });
@@ -523,7 +533,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
   await writeAudit(admin, {
     action: "create", entityType: "platform_order", entityId: order.id, actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { order_no: order.order_no, channel: b!.channel, items: items.length, total, cod, source: "manual" },
+    metadata: { order_no: order.order_no, channel: b!.channel, items: items.length, total, cod, source: "manual", ...(chatConv ? { chat_conversation_id: chatConv.id } : {}) },
   });
+  if (chatConv) await markConvReturning(admin, chatConv).catch(() => null);
   return NextResponse.json({ ok: true, id: order.id, order_no: order.order_no, error: null });
 }

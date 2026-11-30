@@ -30,6 +30,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (f.unanswered) q = q.eq("status", "open").not("waiting_since", "is", null);
   if (f.mine) q = me ? q.eq("assigned_to", me) : q.eq("id", "00000000-0000-0000-0000-000000000000");
   if (f.q) q = q.or(`customer_name.ilike.%${f.q}%,last_preview.ilike.%${f.q}%`);
+  if (f.tag) q = q.contains("tags", [f.tag]);
 
   let wq = admin.from("chat_conversations").select("channel").eq("status", "open").not("waiting_since", "is", null).limit(2000);
   if (f.brand) wq = wq.eq("brand_id", f.brand);

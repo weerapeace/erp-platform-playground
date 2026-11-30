@@ -6,7 +6,11 @@
  *   - ตัวกรองรายการห้อง · ค่าตั้ง · ข้อความสำเร็จรูป (ใช้ตัวแทนค่าตัวแปรกลาง renderCaption)
  */
 import { renderCaption, type CaptionVars } from "@/lib/caption-template";
-import { CHAT_CHANNELS, isShopChatChannel, type ChatAttachment, type ChatChannel, type ChatQuickReply, type ChatSettings, type ChatStatus, type ShopChatChannel } from "./types";
+import {
+  CHAT_CHANNELS, CHAT_TAG_COLORS, isShopChatChannel,
+  type ChatAttachment, type ChatAutoReply, type ChatAutoRule, type ChatChannel, type ChatQuickReply, type ChatSettings, type ChatStatus,
+  type ChatTagColor, type ChatTagDef, type ShopChatChannel,
+} from "./types";
 
 export type ChatChannelInfo = {
   label: string;
@@ -189,6 +193,8 @@ export type ChatListFilter = {
   mine: boolean;
   q: string;
   limit: number;
+  /** กรองตามป้าย (key) */
+  tag: string | null;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -208,13 +214,197 @@ export function parseChatFilter(sp: URLSearchParams): ChatListFilter {
     // ตัดอักขระที่มีความหมายพิเศษในตัวกรอง PostgREST (, ( ) * %) ออก
     q: (sp.get("q") ?? "").replace(/[,()*%\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60),
     limit: Number.isFinite(limit) && limit >= 1 ? Math.min(100, Math.floor(limit)) : 60,
+    tag: isTagKey(sp.get("tag")) ? sp.get("tag") : null,
   };
 }
+
+// ---------------------------------------------------------------- ป้ายลูกค้า
+
+/** ป้ายที่ระบบติดเอง: ใหม่ = ยังไม่พบออเดอร์ของลูกค้าคนนี้ · เก่า = พบออเดอร์แล้ว (สร้างจากแชท / ชื่อผู้ซื้อตรงกัน) */
+export const AUTO_TAG_NEW = "@new";
+export const AUTO_TAG_RETURNING = "@returning";
+export const AUTO_TAGS: Record<string, { label: string; color: ChatTagColor }> = {
+  [AUTO_TAG_NEW]: { label: "ลูกค้าใหม่", color: "blue" },
+  [AUTO_TAG_RETURNING]: { label: "ลูกค้าเก่า", color: "green" },
+};
+export const isAutoTag = (k: string) => k in AUTO_TAGS;
+
+/** key ป้าย: ป้ายระบบ (@new/@returning) หรือ ตัวอักษร/ตัวเลข/ขีด 1-30 ตัว */
+export const isTagKey = (v: unknown): v is string => typeof v === "string" && (isAutoTag(v) || /^[a-z0-9_-]{1,30}$/.test(v));
+
+/** ชื่อ + สีของป้าย (ป้ายที่ถูกลบออกจากค่าตั้งแล้ว = null ไม่โชว์) */
+export function tagView(key: string, defs: ChatTagDef[]): { label: string; color: ChatTagColor } | null {
+  if (AUTO_TAGS[key]) return AUTO_TAGS[key];
+  const d = defs.find((x) => x.key === key);
+  return d ? { label: d.label, color: d.color } : null;
+}
+
+/** ป้ายของห้องหลังเพิ่ม/เอาออก (ป้ายระบบมีได้ตัวเดียว · ไม่ซ้ำ · ไม่เกิน 20 ป้าย) */
+export function applyTagOp(tags: string[], op: { add?: string[]; remove?: string[] }): string[] {
+  const remove = new Set(op.remove ?? []);
+  let out = tags.filter((t) => !remove.has(t));
+  for (const t of op.add ?? []) {
+    if (!isTagKey(t) || out.includes(t)) continue;
+    if (isAutoTag(t)) out = out.filter((x) => !isAutoTag(x));   // ใหม่ ↔ เก่า สลับกัน
+    out.push(t);
+  }
+  const auto = out.filter(isAutoTag);
+  return [...auto, ...out.filter((t) => !isAutoTag(t))].slice(0, 20);
+}
+
+/** พบออเดอร์ของลูกค้าแล้ว → "ลูกค้าใหม่" เป็น "ลูกค้าเก่า" (ไม่มีป้ายระบบเลย = ใส่ลูกค้าเก่า) · ไม่เปลี่ยน = null */
+export function markReturning(tags: string[]): string[] | null {
+  if (tags.includes(AUTO_TAG_RETURNING)) return null;
+  return applyTagOp(tags, { add: [AUTO_TAG_RETURNING] });
+}
+
+/** ป้ายที่ส่งมาจากหน้าเว็บ (ตั้งทั้งชุด) — ตัดค่าแปลก */
+export const cleanConvTags = (raw: unknown): string[] => applyTagOp([], { add: Array.isArray(raw) ? raw.filter(isTagKey) : [] });
+
+// ---------------------------------------------------------------- ตอบอัตโนมัติตามคีย์เวิร์ด
+
+export const DEFAULT_AUTO_REPLY: ChatAutoReply = { mode: "off", off_hours_only: true, off_start: "18:00", off_end: "09:00", cooldown_min: 120, rules: [] };
+/** ช่องทางที่กฎใหม่ใช้เป็นค่าเริ่ม (ร้านค้าออนไลน์มีตอบอัตโนมัติของแพลตฟอร์มเองอยู่แล้ว — ติ๊กเพิ่มเองได้) */
+export const AUTO_REPLY_DEFAULT_CHANNELS: ChatChannel[] = ["line", "facebook", "instagram"];
+/** ตอบเฉพาะข้อความที่เพิ่งเข้า (ดึงข้อความเก่าย้อนหลังจากร้านค้า = ไม่ตอบ) */
+export const AUTO_REPLY_FRESH_MS = 10 * 60_000;
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** เวลาไทยตอนนี้อยู่ในช่วง "นอกเวลาทำการ" ไหม (start → end ข้ามเที่ยงคืนได้ · start = end = ทั้งวัน) */
+export function inOffHours(now: Date, start: string, end: string): boolean {
+  const th = new Date(now.getTime() + 7 * HOUR);   // เวลาไทย UTC+7 (ไม่มีเวลาออมแสง)
+  const m = th.getUTCHours() * 60 + th.getUTCMinutes();
+  const s = minutesOf(start), e = minutesOf(end);
+  if (s === e) return true;
+  return s < e ? m >= s && m < e : m >= s || m < e;
+}
+
+/** ทำข้อความให้เทียบง่าย (ตัวเล็ก · ช่องว่างเดียว) */
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** กฎที่ตรงกับข้อความนี้ (ข้อแรกที่ตรง) — กฎปิด/ช่องทางไม่ตรง/แบรนด์ไม่ตรง = ข้าม */
+export function matchAutoRule(text: string | null | undefined, rules: ChatAutoRule[], ctx: { channel: ChatChannel; brandId: string | null }): ChatAutoRule | null {
+  const t = norm(text ?? "");
+  if (!t) return null;
+  for (const r of rules) {
+    if (!r.enabled || !r.channels.includes(ctx.channel)) continue;
+    if (r.brand_id && r.brand_id !== ctx.brandId) continue;
+    if (r.keywords.some((k) => { const kk = norm(k); return kk && t.includes(kk); })) return r;
+  }
+  return null;
+}
+
+export type AutoReplyDecision =
+  | { act: false; why: "off" | "not_text" | "stale" | "office_hours" | "no_rule" | "cooldown" }
+  | { act: true; rule: ChatAutoRule; trial: boolean };
+
+/**
+ * ข้อความลูกค้าเข้ามา → ตอบอัตโนมัติไหม
+ * lastAutoAt = เวลาที่บอทตอบห้องนี้ครั้งล่าสุด (meta.auto_reply_at)
+ */
+export function autoReplyDecision(
+  cfg: ChatAutoReply,
+  msg: { text: string | null; sentAt: string; channel: ChatChannel; brandId: string | null },
+  lastAutoAt: string | null | undefined,
+  now = new Date(),
+): AutoReplyDecision {
+  if (cfg.mode === "off") return { act: false, why: "off" };
+  if (!msg.text?.trim()) return { act: false, why: "not_text" };
+  const at = Date.parse(msg.sentAt);
+  if (!Number.isFinite(at) || now.getTime() - at > AUTO_REPLY_FRESH_MS) return { act: false, why: "stale" };
+  if (cfg.off_hours_only && !inOffHours(now, cfg.off_start, cfg.off_end)) return { act: false, why: "office_hours" };
+  const rule = matchAutoRule(msg.text, cfg.rules, { channel: msg.channel, brandId: msg.brandId });
+  if (!rule) return { act: false, why: "no_rule" };
+  const last = Date.parse(lastAutoAt ?? "");
+  if (Number.isFinite(last) && now.getTime() - last < cfg.cooldown_min * 60_000) return { act: false, why: "cooldown" };
+  return { act: true, rule, trial: cfg.mode === "trial" };
+}
+
+function cleanAutoReply(raw: unknown): ChatAutoReply {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const rules: ChatAutoRule[] = [];
+  const seen = new Set<string>();
+  for (const [i, v] of (Array.isArray(r.rules) ? r.rules : []).slice(0, 100).entries()) {
+    if (!v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    const keywords = [...new Set((Array.isArray(o.keywords) ? o.keywords : String(o.keywords ?? "").split(","))
+      .map((k) => String(k).trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
+    const reply = String(o.reply ?? "").trim().slice(0, 1000);
+    if (!keywords.length || !reply) continue;
+    let id = /^[A-Za-z0-9_-]{1,40}$/.test(String(o.id ?? "")) ? String(o.id) : `ar${i + 1}`;
+    while (seen.has(id)) id = `${id}_`;
+    seen.add(id);
+    const channels = (Array.isArray(o.channels) ? o.channels : []).filter(isChatChannel);
+    rules.push({ id, keywords, reply, channels: channels.length ? [...new Set(channels)] : AUTO_REPLY_DEFAULT_CHANNELS, brand_id: isUuid(o.brand_id) ? o.brand_id : null, enabled: o.enabled !== false });
+  }
+  const cd = Number(r.cooldown_min);
+  return {
+    mode: r.mode === "trial" || r.mode === "on" ? r.mode : "off",
+    off_hours_only: r.off_hours_only !== false,
+    off_start: HHMM_RE.test(String(r.off_start)) ? String(r.off_start) : DEFAULT_AUTO_REPLY.off_start,
+    off_end: HHMM_RE.test(String(r.off_end)) ? String(r.off_end) : DEFAULT_AUTO_REPLY.off_end,
+    cooldown_min: Number.isFinite(cd) ? Math.min(24 * 60, Math.max(5, Math.round(cd))) : DEFAULT_AUTO_REPLY.cooldown_min,
+    rules,
+  };
+}
+
+// ---------------------------------------------------------------- แจ้งเลขพัสดุทางแชท
+
+export const TRACKING_TEMPLATE_DEFAULT = "แจ้งเลขพัสดุค่ะ {customer}\nออเดอร์ {order_no}\n{carrier} เลขพัสดุ {tracking}\nติดตามพัสดุ: {track_url}";
+export const TRACKING_VARS = [
+  { key: "customer", label: "ชื่อลูกค้า" }, { key: "order_no", label: "เลขออเดอร์" }, { key: "carrier", label: "ขนส่ง" },
+  { key: "tracking", label: "เลขพัสดุ" }, { key: "track_url", label: "ลิงก์ติดตาม" },
+] as const;
+
+/** ประกอบข้อความแจ้งเลขพัสดุ — บรรทัดที่ตัวแปรว่างหมดตัดทิ้ง (เช่น ไม่มีลิงก์ติดตาม) */
+export function renderTrackingMessage(template: string | null | undefined, v: { customer?: string | null; order_no?: string | null; carrier?: string | null; tracking?: string | null; track_url?: string | null }): string {
+  const map: Record<string, string> = {
+    customer: (v.customer ?? "").trim() || "คุณลูกค้า", order_no: (v.order_no ?? "").trim(), carrier: (v.carrier ?? "").trim(),
+    tracking: (v.tracking ?? "").trim(), track_url: (v.track_url ?? "").trim(),
+  };
+  const out: string[] = [];
+  for (const line of (template?.trim() || TRACKING_TEMPLATE_DEFAULT).split("\n")) {
+    const refs = [...line.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).filter((k) => k in map);
+    if (refs.length > 0 && refs.every((k) => !map[k])) continue;
+    out.push(line.replace(/\{(\w+)\}/g, (all, k: string) => (k in map ? map[k] : all)));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export type TrackingNoticeStatus = "pending" | "sent" | "failed" | "skipped";
+export type TrackingNotice = {
+  status: TrackingNoticeStatus; tracking_no?: string | null; carrier?: string | null; queued_at?: string | null;
+  done_at?: string | null; by?: string | null; error?: string | null; via?: string | null;
+};
+export const TRACKING_NOTICE_LABEL: Record<TrackingNoticeStatus, string> = {
+  pending: "รอส่งเลขพัสดุ", sent: "แจ้งเลขพัสดุแล้ว", failed: "ส่งเลขพัสดุไม่สำเร็จ", skipped: "ไม่ส่งเลขพัสดุ",
+};
+
+/** ชื่อขนส่งในออเดอร์ (ป้ายจากผู้ให้บริการขนส่ง) → key ขนส่งของ lib/parcel-tracking (ไว้สร้างลิงก์ติดตาม) */
+export function carrierKeyOf(label: string | null | undefined): string {
+  const s = (label ?? "").toLowerCase();
+  if (s.includes("flash")) return "flash";
+  if (/kerry|kex/.test(s)) return "kerry";
+  if (/j\s*&\s*t|jnt/.test(s)) return "jt";
+  if (/ไปรษณีย์|thailand ?post|thaipost|\bems\b/.test(s)) return "thaipost";
+  if (s.includes("ninja")) return "ninjavan";
+  if (/\bbest\b/.test(s)) return "best";
+  if (/\bscg\b/.test(s)) return "scg";
+  if (/\bdhl\b/.test(s)) return "dhl";
+  return "other";
+}
+
+/** ช่องทางแชท → ช่องทางสั่งซื้อในฟอร์มสร้างออเดอร์ (MANUAL_CHANNELS ใน lib/order-shipping) */
+export const CHAT_TO_ORDER_CHANNEL: Partial<Record<ChatChannel, string>> = { line: "line_oa", facebook: "facebook", instagram: "instagram" };
 
 // ---------------------------------------------------------------- ค่าตั้ง + ข้อความสำเร็จรูป
 
 export const CHAT_SETTINGS_KEY = "chat_settings";
-export const EMPTY_CHAT_SETTINGS: ChatSettings = { line_bots: {}, quick_replies: [], shops: {}, notify: {} };
+export const EMPTY_CHAT_SETTINGS: ChatSettings = {
+  line_bots: {}, quick_replies: [], shops: {}, notify: {}, tags: [], auto_reply: DEFAULT_AUTO_REPLY, tracking_template: "", meta_pages: {},
+};
 const BOT_KEY_RE = /^[a-z0-9_]{2,24}$/;
 
 /** กุญแจร้านในค่าตั้ง = "<ช่องทาง>:<brand_id>" */
@@ -261,7 +451,40 @@ export function cleanChatSettings(raw: unknown): ChatSettings {
   const notify: ChatSettings["notify"] = {};
   const nf = (r.notify && typeof r.notify === "object" ? r.notify : {}) as Record<string, unknown>;
   for (const c of CHAT_CHANNELS) if (nf[c] === false) notify[c] = false;   // เก็บเฉพาะช่องทางที่ปิด (ค่าเริ่ม = เปิด)
-  return { line_bots, quick_replies, shops, notify };
+
+  const tags: ChatTagDef[] = [];
+  for (const v of (Array.isArray(r.tags) ? r.tags : []).slice(0, 50)) {
+    if (!v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    const key = String(o.key ?? "").trim().toLowerCase();
+    const label = String(o.label ?? "").trim().slice(0, 24);
+    if (!/^[a-z0-9_-]{1,30}$/.test(key) || !label || tags.some((t) => t.key === key)) continue;
+    const color = (CHAT_TAG_COLORS as readonly string[]).includes(String(o.color)) ? (o.color as ChatTagColor) : "slate";
+    tags.push({ key, label, color });
+  }
+
+  const meta_pages: ChatSettings["meta_pages"] = {};
+  const mp = (r.meta_pages && typeof r.meta_pages === "object" ? r.meta_pages : {}) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(mp).slice(0, 50)) {
+    if (!isUuid(k) || !v || typeof v !== "object") continue;
+    const o = v as Record<string, unknown>;
+    meta_pages[k] = { facebook: o.facebook === true, instagram: o.instagram === true };
+  }
+
+  return {
+    line_bots, quick_replies, shops, notify, tags,
+    auto_reply: cleanAutoReply(r.auto_reply),
+    tracking_template: String(r.tracking_template ?? "").trim().slice(0, 1000),
+    meta_pages,
+  };
+}
+
+/** key ป้ายใหม่จากชื่อ (ไม่ซ้ำกับที่มี) */
+export function newTagKey(label: string, existing: string[]): string {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 20) || "tag";
+  let k = base, i = 2;
+  while (existing.includes(k)) k = `${base}-${i++}`.slice(0, 30);
+  return k;
 }
 
 /** ข้อความสำเร็จรูปที่ใช้กับแบรนด์นี้ได้ (ของแบรนด์ก่อน แล้วค่ากลาง) */
