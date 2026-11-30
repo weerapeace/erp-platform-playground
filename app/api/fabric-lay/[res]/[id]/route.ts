@@ -44,7 +44,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   // แบบตัดของทุกใบในแผนนี้ + แผนอื่นที่ตัดแล้ว (ไว้วาดส่วนผ้าที่ตัดไปแล้ว)
   const bagsOf = (rows: { bags?: unknown }[]) => rows.flatMap((r) => ((r.bags ?? []) as { pattern_id: string }[]).map((b) => b.pattern_id));
   const pids = [...new Set([...bagsOf([data]), ...bagsOf(others.data ?? [])])].filter((x) => UUID.test(x));
-  const pats = pids.length ? await admin.from("fabric_lay_patterns").select("id, code, name, parent_code, design_sheet_code, bag_image, pieces, note, is_active").in("id", pids) : { data: [] };
+  const pats = pids.length ? await admin.from("fabric_lay_patterns").select("id, code, name, parent_code, design_sheet_code, bag_image, pieces, sizes, note, is_active").in("id", pids) : { data: [] };
   return NextResponse.json({ data: { ...data, fabric: fab.data ?? null, patterns: pats.data ?? [], cut_plans: others.data ?? [] }, error: null });
 }
 

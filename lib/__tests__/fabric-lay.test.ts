@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyM, bagLetters, bagStatus, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  applyM, bagLetters, bagPieces, bagStatus, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
+import { shapeBox } from "@/lib/pattern-shape";
 
 const PID = "11111111-1111-1111-1111-111111111111";
 const front: LayPiece = { id: "pf", part: "front", name: "ด้านหน้า", shape: rectShape(32, 24), count: 1, mirror: false, allow: 1, src: "rect" };
@@ -145,4 +146,45 @@ describe("ผ้า", () => {
     expect(fabricLeftPct(100, 100, 2500)).toBe(75);
   });
   it("พื้นที่รูปหลายเหลี่ยม", () => { expect(polyArea([[0, 0], [10, 0], [10, 5], [0, 5]])).toBe(50); });
+});
+
+describe("ไซส์ + นำเข้าไฟล์", () => {
+  const sized: LayPiece[] = [{ ...front, id: "m1" }, { ...front, id: "l1", size: "sL" }, { ...side, id: "l2", size: "sL" }];
+  it("ชิ้นแยกตามไซส์ · ไม่ตั้งไซส์ = ไซส์แรก", () => {
+    expect(piecesOfSize(sized, "").map((p) => p.id)).toEqual(["m1"]);
+    expect(piecesOfSize(sized, "sL").map((p) => p.id)).toEqual(["l1", "l2"]);
+    expect(sizeTabs([])).toEqual([{ key: "", label: "ไซส์เดียว" }]);
+    expect(sizeName([{ key: "", label: "M" }, { key: "sL", label: "L" }], "sL")).toBe("L");
+  });
+  it("กระเป๋าไซส์ L ต้องใช้ชิ้นของไซส์ L เท่านั้น", () => {
+    const p = { [PID]: { pieces: sized, sizes: [{ key: "", label: "M" }, { key: "sL", label: "L" }] } };
+    expect(bagPieces({ pattern_id: PID, size: "sL" }, p).map((x) => x.id)).toEqual(["l1", "l2"]);
+    expect(bagStatus([{ ...bag, size: "sL" }], [], p)[0].need).toBe(3);   // หน้า 1 + ข้าง 2
+    expect(bagStatus([bag], [], p)[0].need).toBe(1);
+  });
+  it("ตรวจไซส์: ชื่อซ้าย/ว่าง = ไม่ผ่าน · ชิ้นอ้างไซส์ที่ไม่มี = ไม่ผ่าน", () => {
+    expect(cleanSizes([{ key: "", label: "M" }, { key: "a1", label: "m" }]).ok).toBe(false);
+    expect(cleanSizes([{ key: "a1", label: " " }]).ok).toBe(false);
+    expect(cleanSizes([{ key: "", label: "M" }, { key: "sL", label: "L" }]).ok).toBe(true);
+    expect(cleanLayPieces([{ ...front, size: "zz" }], [{ key: "", label: "M" }]).ok).toBe(false);
+    expect(cleanLayPieces([{ ...front, size: "sL" }], [{ key: "sL", label: "L" }])).toMatchObject({ ok: true, value: [{ size: "sL" }] });
+    expect(cleanBags([{ ...bag, size: "sL" }])).toMatchObject({ ok: true, value: [{ size: "sL" }] });
+  });
+  it("ย่อ/ขยายชิ้น + รูปเจาะตามไปด้วย", () => {
+    const p = scalePiece({ shape: rectShape(20, 10), holes: [{ k: "rect", x: 5, y: 2, w: 2, h: 2 }] }, 1.5);
+    expect(shapeBox(p.shape)).toMatchObject({ w: 30, h: 15 });
+    expect(shapeBox(p.holes![0])).toMatchObject({ x: 7.5, y: 3, w: 3, h: 3 });
+  });
+  it("วัดเส้นจริง → %", () => {
+    expect(scalePctFromMeasure(16, 32)).toBe(200);
+    expect(scalePctFromMeasure(0, 32)).toBe(null);
+  });
+  it("เดาส่วนจากชื่อชิ้น (CLO3D / ไทย)", () => {
+    expect(guessPartFromName("Front_Panel")).toBe("front");
+    expect(guessPartFromName("Gusset L")).toBe("side");
+    expect(guessPartFromName("ซับในหน้า")).toBe("lining");
+    expect(guessPartFromName("ฐานกระเป๋า")).toBe("bottom");
+    expect(guessPartFromName("Pattern_31621")).toBe(null);
+    expect(partFromShapeType("body", 1)).toBe("back");
+  });
 });

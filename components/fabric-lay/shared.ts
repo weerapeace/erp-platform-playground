@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
-import type { LayBag, LayCheck, LayItem, LayPiece, LaySettings } from "@/lib/fabric-lay";
+import type { LayBag, LayCheck, LayItem, LayPiece, LaySettings, LaySize } from "@/lib/fabric-lay";
 
 export const HOME = "/master/fabric-lay";
 export const planHref = (id: string) => `${HOME}/plans/${id}`;
@@ -24,7 +24,7 @@ export type Fabric = FabricRow & { quad: [number, number][] | null; checks: LayC
 export type PatternRow = {
   id: string; code: string; name: string; parent_sku_id: string | null; parent_code: string | null;
   design_sheet_id: string | null; design_sheet_code: string | null; bag_image: string | null;
-  piece_count: number; note: string | null; is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
+  piece_count: number; sizes?: LaySize[] | null; note: string | null; is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
 };
 export type Pattern = PatternRow & { pieces: LayPiece[]; pattern_project_id?: string | null };
 

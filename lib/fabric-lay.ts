@@ -8,7 +8,7 @@
  *   สูตรเรขาคณิต (เส้นตัด/เผื่อเย็บ/พลิก) ใช้ของกลาง lib/pattern-shape ทั้งหมด — ไม่เขียนซ้ำ
  *   หน้าจอ: components/fabric-lay · ภาพสรุป JPEG: components/fabric-lay/summary-image.ts
  */
-import { cleanAllow, cleanShape, pieceGeometry, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
+import { cleanAllow, cleanShape, fitShape, pieceGeometry, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
 
 // ─── ส่วนของกระเป๋า ──────────────────────────────────────────────────────────
 export const LAY_PARTS = [
@@ -31,7 +31,62 @@ const isPart = (v: unknown): v is LayPart => LAY_PARTS.some((p) => p.key === v);
 /** สีแยกกระเป๋าแต่ละใบบนกระดาน (วนซ้ำเมื่อเกิน) */
 export const BAG_COLORS = ["#2563eb", "#ea580c", "#7c3aed", "#059669", "#db2777", "#ca8a04", "#0891b2", "#dc2626"];
 
-export const MAX_PIECES = 40;
+/** เดาส่วนของกระเป๋าจากชื่อชิ้นในไฟล์ (ไทย/อังกฤษ · ชื่อจาก CLO3D/Illustrator) — ไม่รู้ = null ให้หน้าจอเดาจากรูปทรงต่อ */
+const PART_WORDS: [LayPart, RegExp][] = [
+  ["lining", /lining|ซับ/i],
+  ["front", /front|หน้า/i],
+  ["back", /back|rear|หลัง/i],
+  ["bottom", /bottom|base|ก้น|ฐาน/i],
+  ["flap", /flap|lid|ฝา/i],
+  ["pocket", /pocket|ช่อง|กระเป๋าใน/i],
+  ["handle", /handle|หูหิ้ว|หู/i],
+  ["strap", /strap|belt|สาย/i],
+  ["top", /zip|top|ซิป|ขอบบน|ด้านบน/i],
+  ["side", /side|gusset|ข้าง/i],
+];
+export function guessPartFromName(name: string): LayPart | null {
+  const n = name.replace(/[_.-]+/g, " ");
+  return PART_WORDS.find(([, re]) => re.test(n))?.[0] ?? null;
+}
+/** ชนิดชิ้นที่เดาจากรูปทรง (lib/pattern-import-assist · guessPieceTypes) → ส่วนของกระเป๋า · ตัวกระเป๋าชิ้นแรก = หน้า ชิ้นถัดไป = หลัง */
+export function partFromShapeType(t: string, bodyIndex: number): LayPart {
+  if (t === "body") return bodyIndex === 0 ? "front" : bodyIndex === 1 ? "back" : "other";
+  return ({ side: "side", base: "bottom", handle: "handle", zip: "top", pocket: "pocket" } as Record<string, LayPart>)[t] ?? "other";
+}
+/** ชื่อชิ้นที่ใช้บ่อย — ช่องชื่อชิ้นมีให้เลือก (พิมพ์เองได้) */
+export const PIECE_NAMES = ["ชิ้นหน้า", "ชิ้นหลัง", "ชิ้นข้าง", "ก้น", "ขอบซิป", "ฝาปิด", "ช่องใส่ของ", "หูหิ้ว", "สายสะพาย", "ซับในหน้า", "ซับในหลัง", "แถบเล็ก / ห่วง"];
+
+// ─── ไซส์ของแบบตัด (1 แบบตัดมีได้หลายไซส์ · key "" = ไซส์แรก/ไซส์เดียวของแบบตัดเดิม) ───
+export type LaySize = { key: string; label: string };
+export const MAX_SIZES = 8;
+export const DEFAULT_SIZE: LaySize = { key: "", label: "ไซส์เดียว" };
+/** แท็บไซส์ที่จะโชว์ — ยังไม่ตั้งไซส์ = 1 แท็บ "ไซส์เดียว" */
+export const sizeTabs = (sizes: LaySize[] | null | undefined): LaySize[] => (sizes?.length ? sizes : [DEFAULT_SIZE]);
+export const sizeName = (sizes: LaySize[] | null | undefined, key: string | null | undefined): string => sizeTabs(sizes).find((s) => s.key === (key ?? ""))?.label ?? "ไซส์ที่ถูกลบ";
+/** ชิ้นของไซส์นั้น */
+export const piecesOfSize = (pieces: LayPiece[], size: string | null | undefined): LayPiece[] => pieces.filter((p) => (p.size ?? "") === (size ?? ""));
+export type PatternLike = { pieces: LayPiece[]; sizes?: LaySize[] | null };
+/** ชิ้นที่กระเป๋าใบนี้ต้องใช้ (ตามไซส์ที่เลือก) */
+export const bagPieces = (bag: Pick<LayBag, "pattern_id" | "size">, patterns: Record<string, PatternLike | undefined>): LayPiece[] =>
+  piecesOfSize(patterns[bag.pattern_id]?.pieces ?? [], bag.size);
+export function cleanSizes(raw: unknown): Clean<LaySize[]> {
+  if (raw == null) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลไซส์ไม่ถูกรูปแบบ" };
+  if (raw.length > MAX_SIZES) return { ok: false, error: `แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_SIZES} ไซส์` };
+  const out: LaySize[] = [], keys = new Set<string>(), labels = new Set<string>();
+  for (const r of raw) {
+    const o = (r ?? {}) as Record<string, unknown>;
+    const key = String(o.key ?? ""), label = str(o.label, 30);
+    if ((key && !ID.test(key)) || keys.has(key)) return { ok: false, error: "รหัสไซส์ซ้ำหรือไม่ถูกต้อง" };
+    if (!label) return { ok: false, error: "ต้องตั้งชื่อไซส์" };
+    if (labels.has(label.toLowerCase())) return { ok: false, error: `ชื่อไซส์ "${label}" ซ้ำ` };
+    keys.add(key); labels.add(label.toLowerCase());
+    out.push({ key, label });
+  }
+  return { ok: true, value: out };
+}
+
+export const MAX_PIECES = 160;
 export const MAX_BAGS = 12;
 export const MAX_ITEMS = 300;
 export const MAX_COUNT = 20;
@@ -54,8 +109,11 @@ export type LayPiece = {
   src: LaySrc;
   /** รูปอ้างอิงของชิ้น (ไฟล์ PNG/JPG ที่โยนมา) — โชว์เป็นภาพย่อ */
   ref?: string | null;
+  /** ไซส์ (key ใน pattern.sizes) · ไม่มี = ไซส์แรก/ไซส์เดียว */
+  size?: string;
 };
-export type LayBag = { key: string; pattern_id: string; label: string; color: string };
+/** size = ไซส์ของแบบตัดที่กระเป๋าใบนี้ใช้ · ไม่มี = ไซส์แรก/ไซส์เดียว */
+export type LayBag = { key: string; pattern_id: string; label: string; color: string; size?: string };
 export type LayItem = {
   id: string; bag: string; piece: string; copy: number;
   /** ตรงกลางชิ้น (กรอบเส้นตัด) บนผ้า ซม. */
@@ -77,7 +135,8 @@ export const newId = (p = "p") => `${p}${Math.random().toString(36).slice(2, 8)}
 // ─── ตรวจค่าที่ส่งมา (ใช้ทั้ง API และหน้าเว็บ) ────────────────────────────────
 type Clean<T> = { ok: true; value: T } | { ok: false; error: string };
 
-export function cleanLayPieces(raw: unknown): Clean<LayPiece[]> {
+/** sizes = ไซส์ของแบบตัด (ถ้าส่งมา ชิ้นที่อ้างไซส์ที่ไม่มี = ไม่ผ่าน) */
+export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[]> {
   if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลชิ้นแบบไม่ถูกรูปแบบ" };
   if (raw.length > MAX_PIECES) return { ok: false, error: `ชิ้นแบบได้ไม่เกิน ${MAX_PIECES} ชิ้น` };
   const out: LayPiece[] = [], seen = new Set<string>();
@@ -99,6 +158,11 @@ export function cleanLayPieces(raw: unknown): Clean<LayPiece[]> {
     if (holes.length) p.holes = holes;
     const note = str(o.note, 300); if (note) p.note = note;
     const ref = str(o.ref, 500); if (ref) p.ref = ref;
+    const size = String(o.size ?? "");
+    if (size) {
+      if (!ID.test(size) || (sizes && !sizeTabs(sizes).some((s) => s.key === size))) return { ok: false, error: `ชิ้นที่ ${i + 1} อ้างไซส์ที่ไม่มีในแบบตัด` };
+      p.size = size;
+    }
     out.push(p);
   }
   return { ok: true, value: out };
@@ -114,7 +178,10 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
     if (!ID.test(key) || seen.has(key) || !/^[0-9a-f-]{36}$/i.test(pid)) return { ok: false, error: "ข้อมูลกระเป๋าในแผนไม่ถูกต้อง" };
     seen.add(key);
     const color = /^#[0-9a-f]{6}$/i.test(String(o.color)) ? String(o.color) : BAG_COLORS[out.length % BAG_COLORS.length];
-    out.push({ key, pattern_id: pid, label: str(o.label, 60) || `ใบที่ ${out.length + 1}`, color });
+    const bag: LayBag = { key, pattern_id: pid, label: str(o.label, 60) || `ใบที่ ${out.length + 1}`, color };
+    const size = String(o.size ?? "");
+    if (size) { if (!ID.test(size)) return { ok: false, error: "ไซส์ของกระเป๋าไม่ถูกต้อง" }; bag.size = size; }
+    out.push(bag);
   }
   return { ok: true, value: out };
 }
@@ -252,9 +319,9 @@ export function layIssues(placed: Placed[], W: number, H: number, cutZones: Pt[]
 
 // ─── ครบไหม: กระเป๋าแต่ละใบต้องมีชิ้นครบตามจำนวน ──────────────────────────────
 export type BagStatus = { bag: LayBag; need: number; placed: number; missing: { piece: LayPiece; copy: number }[] };
-export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, { pieces: LayPiece[] } | undefined>): BagStatus[] {
+export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, PatternLike | undefined>): BagStatus[] {
   return bags.map((bag) => {
-    const pieces = patterns[bag.pattern_id]?.pieces ?? [];
+    const pieces = bagPieces(bag, patterns);
     const have = new Set(items.filter((i) => i.bag === bag.key).map((i) => `${i.piece}#${i.copy}`));
     const missing: { piece: LayPiece; copy: number }[] = [];
     let need = 0;
@@ -358,3 +425,18 @@ export function fabricLeftPct(w: number | null | undefined, h: number | null | u
 
 /** สี่เหลี่ยมผืนผ้า (ชิ้นแบบเร็ว) ขนาด w×h ซม. */
 export const rectShape = (w: number, h: number): Shape => ({ k: "rect", x: 0, y: 0, w: r2(w), h: r2(h) });
+
+// ─── ย่อ/ขยายชิ้น (เช็กขนาดตอนนำเข้า · คัดลอกจากไซส์อื่น) ─────────────────────
+/** ย่อ/ขยายรูปจากจุด 0,0 (รูปเจาะย่อตามไปด้วย ตำแหน่งในชิ้นไม่เพี้ยน) · sx, sy = เท่า (1 = เท่าเดิม) */
+export function scaleShapeBy(s: Shape, sx: number, sy: number): Shape {
+  const b = shapeBox(s);
+  return fitShape(s, b.x * sx, b.y * sy, b.w * sx, b.h * sy);
+}
+export function scalePiece<T extends Pick<LayPiece, "shape" | "holes">>(p: T, sx: number, sy = sx): T {
+  const out = { ...p, shape: scaleShapeBy(p.shape, sx, sy) };
+  if (p.holes?.length) out.holes = p.holes.map((h) => scaleShapeBy(h, sx, sy));
+  return out;
+}
+/** "วัดเส้นจริง 1 ชิ้น": ความกว้างที่อ่านจากไฟล์ vs ที่วัดจริง → % ที่ต้องปรับทั้งไฟล์ (ทศนิยม 1 ตำแหน่ง) */
+export const scalePctFromMeasure = (fileCm: number, realCm: number): number | null =>
+  fileCm > 0 && realCm > 0 ? Math.round((realCm / fileCm) * 1000) / 10 : null;

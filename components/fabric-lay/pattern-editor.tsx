@@ -13,13 +13,16 @@ import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
-import { LAY_PARTS, MAX_COUNT, newId, rectShape, type LayPart, type LayPiece } from "@/lib/fabric-lay";
-import { cleanShape, fitShape, normalizeShape, parseSvgShapes, shapeBox, type Shape } from "@/lib/pattern-shape";
-import { parseDxfPattern } from "@/lib/pattern-dxf-import";
+import {
+  LAY_PARTS, MAX_COUNT, guessPartFromName, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  type LayPart, type LayPiece, type LaySize,
+} from "@/lib/fabric-lay";
+import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
 import { PieceThumb } from "./piece-thumb";
+import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { API, HOME, api, bagImgUrl, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
-type Doc = { name: string; note: string; bag_image: string | null; pieces: LayPiece[] };
+type Doc = { name: string; note: string; bag_image: string | null; pieces: LayPiece[]; sizes: LaySize[] };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const key = (d: Doc) => JSON.stringify(d);
 
@@ -34,14 +37,18 @@ export function PatternEditor({ id }: { id: string }) {
   const past = useRef<Doc[]>([]), future = useRef<Doc[]>([]);
   const fileRef = useRef<HTMLInputElement>(null), bagRef = useRef<HTMLInputElement>(null);
   const [studio, setStudio] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
   const [, force] = useState(0);
 
   const load = useCallback(async () => {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = { name: p.name, note: p.note ?? "", bag_image: p.bag_image, pieces: p.pieces ?? [] };
+      const d: Doc = { name: p.name, note: p.note ?? "", bag_image: p.bag_image, pieces: p.pieces ?? [], sizes: p.sizes ?? [] };
       setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = [];
+      setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
@@ -58,16 +65,81 @@ export function PatternEditor({ id }: { id: string }) {
   const undo = () => { const p = past.current.pop(); if (!p || !doc) return; future.current.push(doc); setDoc(p); };
   const redo = () => { const f = future.current.pop(); if (!f || !doc) return; past.current.push(doc); setDoc(f); };
   const setPiece = (pid: string, patch: Partial<LayPiece>) => apply((d) => ({ ...d, pieces: d.pieces.map((p) => (p.id === pid ? { ...p, ...patch } : p)) }));
-  const addPieces = (ps: LayPiece[]) => { if (!ps.length) return; apply((d) => ({ ...d, pieces: [...d.pieces, ...ps].slice(0, 40) })); toast.action(`เพิ่ม ${ps.length} ชิ้นแล้ว`, "ย้อนกลับ", () => keyRef.current.undo()); };
+  /** เพิ่มชิ้นเข้าไซส์ที่เปิดอยู่ */
+  const addPieces = (ps: LayPiece[]) => {
+    if (!ps.length || !doc) return;
+    const room = MAX_PIECES - doc.pieces.length;
+    if (room <= 0) { toast.warning(`แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_PIECES} ชิ้น (ทุกไซส์รวมกัน)`); return; }
+    const add = ps.slice(0, room).map((p) => { const q = { ...p }; if (cur) q.size = cur; else delete q.size; return q; });
+    apply((d) => ({ ...d, pieces: [...d.pieces, ...add] }));
+    toast.action(`เพิ่ม ${add.length} ชิ้นเข้าไซส์ ${curLabel} แล้ว${add.length < ps.length ? ` (เต็มเพดาน ตัด ${ps.length - add.length} ชิ้น)` : ""}`, "ย้อนกลับ", () => keyRef.current.undo());
+  };
   const removePiece = (p: LayPiece) => { apply((d) => ({ ...d, pieces: d.pieces.filter((x) => x.id !== p.id) })); toast.undo(`ลบชิ้น ${p.name} แล้ว`, () => keyRef.current.undo()); };
-  const move = (i: number, dir: -1 | 1) => apply((d) => { const ps = [...d.pieces]; const j = i + dir; if (j < 0 || j >= ps.length) return d; [ps[i], ps[j]] = [ps[j], ps[i]]; return { ...d, pieces: ps }; });
+  /** เลื่อนชิ้นขึ้น/ลง ภายในไซส์เดียวกัน */
+  const move = (pid: string, dir: -1 | 1) => apply((d) => {
+    const mine = piecesOfSize(d.pieces, cur);
+    const i = mine.findIndex((p) => p.id === pid), j = i + dir;
+    if (i < 0 || j < 0 || j >= mine.length) return d;
+    const ps = [...d.pieces], a = ps.indexOf(mine[i]), b = ps.indexOf(mine[j]);
+    [ps[a], ps[b]] = [ps[b], ps[a]];
+    return { ...d, pieces: ps };
+  });
+
+  // ── ไซส์ ──
+  const tabs = sizeTabs(doc?.sizes);
+  const curLabel = tabs.find((s) => s.key === cur)?.label ?? tabs[0].label;
+  const askLabel = (q: string, def: string, skip?: string): string | null => {
+    const v = window.prompt(q, def)?.trim().slice(0, 30);
+    if (!v) return null;
+    if (tabs.some((s) => s.key !== skip && s.label.toLowerCase() === v.toLowerCase())) { toast.warning(`มีไซส์ "${v}" อยู่แล้ว`); return null; }
+    return v;
+  };
+  const addSize = () => {
+    if (!doc) return;
+    if (tabs.length >= MAX_SIZES) { toast.warning(`แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_SIZES} ไซส์`); return; }
+    let sizes = doc.sizes;
+    if (!sizes.length) {   // ครั้งแรก: ตั้งชื่อไซส์ของชิ้นที่มีอยู่ก่อน
+      const first = window.prompt("ชิ้นที่มีอยู่ตอนนี้เป็นไซส์อะไร?", "M")?.trim().slice(0, 30);
+      if (!first) return;
+      sizes = [{ key: "", label: first }];
+    }
+    const v = window.prompt("ชื่อไซส์ใหม่ (เช่น S · L · 30 ซม.)", "")?.trim().slice(0, 30);
+    if (!v) return;
+    if (sizes.some((s) => s.label.toLowerCase() === v.toLowerCase())) { toast.warning(`มีไซส์ "${v}" อยู่แล้ว`); return; }
+    const k = newId("s");
+    apply((d) => ({ ...d, sizes: [...sizes, { key: k, label: v }] }));
+    setCur(k);
+    toast.action(`เพิ่มไซส์ ${v} แล้ว — โยนไฟล์ของไซส์นี้ หรือคัดลอกจากไซส์อื่น`, "ย้อนกลับ", () => keyRef.current.undo());
+  };
+  const renameSize = () => {
+    if (!doc) return;
+    const v = askLabel("ชื่อไซส์", curLabel, cur);
+    if (!v || v === curLabel) return;
+    const sizes = doc.sizes.length ? doc.sizes : [{ key: "", label: curLabel }];
+    apply((d) => ({ ...d, sizes: sizes.map((s) => (s.key === cur ? { ...s, label: v } : s)) }));
+  };
+  const removeSize = () => {
+    if (!doc || tabs.length < 2) return;
+    const n = piecesOfSize(doc.pieces, cur).length;
+    const left = doc.sizes.filter((s) => s.key !== cur);
+    apply((d) => ({ ...d, sizes: left, pieces: d.pieces.filter((p) => (p.size ?? "") !== cur) }));
+    setCur(left[0].key);
+    toast.undo(`ลบไซส์ ${curLabel}${n ? ` และชิ้น ${n} ชิ้น` : ""} แล้ว (ยังไม่บันทึก)`, () => { keyRef.current.undo(); setCur(cur); });
+  };
+  const copyFrom = (src: string, pct: number) => {
+    if (!doc) return;
+    const f = pct / 100;
+    const ps = piecesOfSize(doc.pieces, src).map((p) => { const s = scalePiece(p, f); return { ...s, id: newId("p"), shape: normalizeShape(s.shape) }; });
+    if (!ps.length) { toast.warning("ไซส์ต้นทางยังไม่มีชิ้น"); return; }
+    addPieces(ps);
+  };
 
   const save = async () => {
     if (!doc || !row) return;
     if (!doc.name.trim()) { toast.warning("ใส่ชื่อแบบตัด"); return; }
     setBusy("กำลังบันทึก…");
     try {
-      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_image, pieces: doc.pieces } });
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_image, sizes: doc.sizes, pieces: doc.pieces } });
       setRow(p); setSaved(key(doc)); toast.success("บันทึกแบบตัดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     setBusy(null);
@@ -93,26 +165,15 @@ export function PatternEditor({ id }: { id: string }) {
   const addRect = () => {
     const w = Number(window.prompt("ความกว้างชิ้น (ขนาดสำเร็จ) กี่ ซม.?", "30")), h = Number(window.prompt("ความสูงชิ้น กี่ ซม.?", "24"));
     if (!(w > 0 && h > 0 && w <= 500 && h <= 500)) return;
-    const part: LayPart = doc?.pieces.some((p) => p.part === "front") ? (doc.pieces.some((p) => p.part === "back") ? "side" : "back") : "front";
+    const mine = piecesOfSize(doc?.pieces ?? [], cur);
+    const part: LayPart = mine.some((p) => p.part === "front") ? (mine.some((p) => p.part === "back") ? "side" : "back") : "front";
     addPieces([{ id: newId("p"), part, name: LAY_PARTS.find((x) => x.key === part)!.th, shape: rectShape(w, h), count: 1, mirror: false, allow: 1, src: "rect" }]);
   };
   const openFile = async (file: File) => {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     try {
-      if (ext === "svg" || ext === "dxf") {
-        const text = await file.text();
-        const shapes: { shape: Shape; holes: Shape[]; name?: string; count?: number; allow?: number }[] = [];
-        if (ext === "svg") { const r = parseSvgShapes(text); if (r) shapes.push(...r.pieces); }
-        else { const r = parseDxfPattern(text); if (r) shapes.push(...r.pieces.map((p) => ({ shape: p.shape, holes: p.holes, name: p.name, count: p.count, allow: p.allow }))); }
-        if (!shapes.length) { toast.error("ไม่พบรูปปิดในไฟล์นี้ — ชิ้นต้องเป็นเส้นปิด"); return; }
-        const base = file.name.replace(/\.[a-z0-9]+$/i, "");
-        addPieces(shapes.slice(0, 40).map((s, i) => ({
-          id: newId("p"), part: "other" as LayPart, name: s.name || (shapes.length > 1 ? `${base} ${i + 1}` : base),
-          shape: normalizeShape(s.shape), holes: s.holes.length ? s.holes.map((h) => h) : undefined,
-          count: Math.max(1, Math.min(MAX_COUNT, s.count ?? 1)), mirror: false, allow: s.allow ?? 1, src: ext as "svg" | "dxf",
-        })));
-        toast.info("ตั้งว่าแต่ละชิ้นเป็นส่วนไหนของกระเป๋า และเช็กขนาดในตาราง");
-      } else if (file.type.startsWith("image/")) {
+      if (IMPORT_EXTS.includes(ext)) setImportFile(file);   // .ai .pdf .dxf .svg → หน้าต่างเลือกชิ้น + เช็กขนาด
+      else if (file.type.startsWith("image/")) {
         setBusy("กำลังอัปรูปชิ้น…");
         const s = await shrinkToJpeg(file, 1600);
         const ref = await uploadImage(s.blob, "fabric-lay-piece.jpg");
@@ -121,7 +182,7 @@ export function PatternEditor({ id }: { id: string }) {
         const h = r1((w * s.h) / s.w);
         addPieces([{ id: newId("p"), part: "other", name: file.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 80), shape: rectShape(w, h), count: 1, mirror: false, allow: 1, src: "image", ref }]);
         setBusy(null);
-      } else toast.error("รองรับไฟล์ SVG · DXF · PNG · JPG");
+      } else toast.error("รองรับไฟล์ AI · PDF · DXF · SVG · PNG · JPG");
     } catch (e) { toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); setBusy(null); }
   };
   const changeBag = async (file: File) => {
@@ -135,6 +196,7 @@ export function PatternEditor({ id }: { id: string }) {
   if (!doc || !row) return <div className="p-6"><LoadingState /></div>;
   const ro = !canEdit;
   const bagUrl = bagImgUrl(doc.bag_image, 400);
+  const shown = piecesOfSize(doc.pieces, cur);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 md:p-6">
@@ -169,25 +231,45 @@ export function PatternEditor({ id }: { id: string }) {
           {canEdit && (
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={addRect} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:square" /> ชิ้นสี่เหลี่ยม</button>
-              <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon name="upload" /> โยนไฟล์ชิ้น (SVG · DXF · PNG · JPG)</button>
+              <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon name="upload" /> โยนไฟล์ (AI · PDF · DXF/CLO3D · SVG · PNG)</button>
               <button type="button" onClick={() => setStudio(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Icon value="i:shopping-bag" /> ดึงจากสตูดิโอแพทเทิร์น</button>
-              <input ref={fileRef} type="file" accept=".svg,.dxf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openFile(f); }} />
+              <input ref={fileRef} type="file" accept=".ai,.pdf,.dxf,.svg,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openFile(f); }} />
             </div>
           )}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-xs text-slate-500">ไซส์:</span>
+        {tabs.map((s) => {
+          const n = piecesOfSize(doc.pieces, s.key).length, on = s.key === cur;
+          return <button key={s.key || "_"} type="button" onClick={() => setCur(s.key)} onDoubleClick={() => { if (canEdit && on) renameSize(); }}
+            className={`h-8 rounded-lg border px-3 text-xs ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{s.label} · {n} ชิ้น</button>;
+        })}
+        {canEdit && <>
+          <button type="button" onClick={addSize} className="inline-flex h-8 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 text-xs text-slate-600 hover:bg-slate-50"><Icon name="plus" /> เพิ่มไซส์</button>
+          {tabs.length > 1 && <button type="button" onClick={() => setCopyOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50"><Icon name="copy" /> คัดลอกจากไซส์อื่น</button>}
+          <button type="button" onClick={renameSize} title="เปลี่ยนชื่อไซส์ (หรือดับเบิลคลิกที่แท็บ)" aria-label="เปลี่ยนชื่อไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><Icon name="pencil" /></button>
+          {tabs.length > 1 && <button type="button" onClick={removeSize} title={`ลบไซส์ ${curLabel}`} aria-label="ลบไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>}
+        </>}
       </div>
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="hidden grid-cols-[64px_150px_minmax(0,1fr)_150px_70px_80px_80px_96px] gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-500 lg:grid">
           <span /> <span>ส่วนของกระเป๋า</span><span>ชื่อชิ้น / โน้ต</span><span>ขนาดสำเร็จ (ซม.)</span><span>จำนวน</span><span>คู่ซ้าย-ขวา</span><span>เผื่อเย็บ</span><span />
         </div>
-        {!doc.pieces.length && <div className="p-6 text-center text-sm text-slate-500">ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์ · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
-        {doc.pieces.map((p, i) => <PieceRow key={p.id} p={p} ro={ro} first={i === 0} last={i === doc.pieces.length - 1}
-          onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onMove={(d) => move(i, d)}
+        {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
+        {shown.map((p, i) => <PieceRow key={p.id} p={p} ro={ro} first={i === 0} last={i === shown.length - 1}
+          onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onMove={(d) => move(p.id, d)}
           onDup={() => addPieces([{ ...p, id: newId("p"), name: `${p.name} (สำเนา)` }])} />)}
       </div>
       <p className="text-xs text-slate-500">ขนาดสำเร็จ = ขนาดหลังเย็บ · เส้นตัดจริง = บวกเผื่อเย็บรอบชิ้น · คู่ซ้าย-ขวา = ชิ้นที่ 2, 4… ถูกพลิกกระจกให้อัตโนมัติตอนวางบนผ้า</p>
 
+      <PatternImportModal file={importFile} sizeLabel={curLabel} room={MAX_PIECES - doc.pieces.length}
+        takenBodies={shown.filter((p) => p.part === "front" || p.part === "back").length}
+        onClose={() => setImportFile(null)} onImport={(ps) => { setImportFile(null); addPieces(ps); }} />
+      <CopySizeModal open={copyOpen} sizes={tabs.filter((s) => s.key !== cur)} counts={Object.fromEntries(tabs.map((s) => [s.key, piecesOfSize(doc.pieces, s.key).length]))} target={curLabel}
+        onClose={() => setCopyOpen(false)} onCopy={(src, pct) => { setCopyOpen(false); copyFrom(src, pct); }} />
       <StudioImport open={studio} onClose={() => setStudio(false)} onImport={(ps) => { setStudio(false); addPieces(ps); }} />
     </div>
   );
@@ -263,11 +345,6 @@ function StudioImport({ open, onClose, onImport }: { open: boolean; onClose: () 
       setPick({ row: r, pieces: d.pieces ?? [] }); setSel(new Set((d.pieces ?? []).map((p) => p.pid)));
     } catch (e) { toast.error(e instanceof Error ? e.message : "เปิดแพทเทิร์นไม่สำเร็จ"); }
   };
-  const guessPart = (name: string): LayPart => {
-    const n = name.toLowerCase();
-    const map: [RegExp, LayPart][] = [[/หน้า|front/, "front"], [/หลัง|back/, "back"], [/ข้าง|side|gusset/, "side"], [/ก้น|ฐาน|bottom|base/, "bottom"], [/ฝา|flap/, "flap"], [/ซิป|บน|top|zip/, "top"], [/ช่อง|pocket/, "pocket"], [/หู|handle/, "handle"], [/สาย|strap/, "strap"], [/ซับ|lining/, "lining"]];
-    return map.find(([re]) => re.test(n))?.[1] ?? "other";
-  };
   const doImport = () => {
     if (!pick) return;
     const out: LayPiece[] = [];
@@ -276,7 +353,7 @@ function StudioImport({ open, onClose, onImport }: { open: boolean; onClose: () 
       const shape = cleanShape(p.shape); if (!shape) continue;
       const b = shapeBox(shape);
       const holes = (p.holes ?? []).map(cleanShape).filter((h): h is Shape => !!h).map((h) => { const hb = shapeBox(h); return fitShape(h, hb.x - b.x, hb.y - b.y, hb.w, hb.h); });
-      out.push({ id: newId("p"), part: guessPart(p.name), name: p.name.slice(0, 80) || "ชิ้น", shape: normalizeShape(shape), ...(holes.length ? { holes } : {}), count: Math.max(1, Math.min(MAX_COUNT, p.count || 1)), mirror: false, allow: Math.min(5, Math.max(0, p.allow || 0)), src: "pattern", note: `จากแพทเทิร์น ${pick.row.pattern_no}` });
+      out.push({ id: newId("p"), part: guessPartFromName(p.name) ?? "other", name: p.name.slice(0, 80) || "ชิ้น", shape: normalizeShape(shape), ...(holes.length ? { holes } : {}), count: Math.max(1, Math.min(MAX_COUNT, p.count || 1)), mirror: false, allow: Math.min(5, Math.max(0, p.allow || 0)), src: "pattern", note: `จากแพทเทิร์น ${pick.row.pattern_no}` });
     }
     if (!out.length) { toast.warning("ติ๊กชิ้นที่จะเอามาก่อน"); return; }
     onImport(out);
@@ -329,4 +406,30 @@ async function fetchJson<T>(url: string): Promise<T> {
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error) throw new Error(j.error || (res.status === 403 ? "คุณไม่มีสิทธิ์เปิดสตูดิโอแพทเทิร์น" : "โหลดไม่สำเร็จ"));
   return j.data as T;
+}
+
+/** คัดลอกชิ้นจากไซส์อื่น + ย่อ/ขยาย % (ขนาดเป็นค่าประมาณ — มีไฟล์จริงของไซส์นั้นแม่นกว่า) */
+function CopySizeModal({ open, sizes, counts, target, onClose, onCopy }: { open: boolean; sizes: LaySize[]; counts: Record<string, number>; target: string; onClose: () => void; onCopy: (src: string, pct: number) => void }) {
+  const [src, setSrc] = useState("");
+  const [pct, setPct] = useState("100");
+  useEffect(() => { if (open) { setSrc(sizes[0]?.key ?? ""); setPct("100"); } }, [open, sizes]);
+  const n = Number(pct);
+  const ok = sizes.some((s) => s.key === src) && n >= 10 && n <= 500 && (counts[src] ?? 0) > 0;
+  return (
+    <ERPModal open={open} onClose={onClose} title={`คัดลอกชิ้นเข้าไซส์ ${target}`} size="sm"
+      footer={<div className="flex w-full justify-end gap-2">
+        <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
+        <button type="button" disabled={!ok} onClick={() => onCopy(src, n)} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">คัดลอก {counts[src] ?? 0} ชิ้น</button>
+      </div>}>
+      <div className="space-y-3 text-sm">
+        <label className="block"><span className="text-xs text-slate-500">จากไซส์</span>
+          <select value={src} onChange={(e) => setSrc(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2">
+            {sizes.map((s) => <option key={s.key || "_"} value={s.key}>{s.label} · {counts[s.key] ?? 0} ชิ้น</option>)}
+          </select></label>
+        <label className="block"><span className="text-xs text-slate-500">ย่อ/ขยาย (%) — 100 = เท่าเดิม · 110 = ใหญ่ขึ้น 10%</span>
+          <input type="number" min={10} max={500} step={0.5} value={pct} onChange={(e) => setPct(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2 text-right" /></label>
+        <p className="text-xs text-slate-500">ย่อ/ขยายทุกด้านเท่ากัน — ขนาดเป็นค่าประมาณ เช็กและแก้ทีละชิ้นในตารางได้หลังคัดลอก</p>
+      </div>
+    </ERPModal>
+  );
 }

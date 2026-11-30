@@ -18,7 +18,7 @@ import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/comp
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, bagLetters, bagStatus, chatGptPrompt, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, bagLetters, bagPieces, bagStatus, sizeName, sizeTabs, chatGptPrompt, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -83,7 +83,7 @@ export function PlanEditor({ id }: { id: string }) {
   const status = useMemo(() => (doc ? bagStatus(doc.bags, doc.items, patterns) : []), [doc, patterns]);
   const letters = useMemo(() => {
     const m = new Map<string, string>();
-    for (const b of doc?.bags ?? []) for (const [k, v] of bagLetters(placed, b.key, patterns[b.pattern_id]?.pieces ?? [])) m.set(k, v);
+    for (const b of doc?.bags ?? []) for (const [k, v] of bagLetters(placed, b.key, bagPieces(b, patterns))) m.set(k, v);
     return m;
   }, [placed, doc?.bags, patterns]);
   const usedArea = placed.reduce((s, p) => s + p.area, 0);
@@ -117,21 +117,46 @@ export function PlanEditor({ id }: { id: string }) {
     setSel(add[add.length - 1]?.id ?? null);
   };
 
-  const addBags = async (rows: PatternRow[]) => {
+  const addBags = async (rows: { row: PatternRow; size: string }[]) => {
     if (!doc || !rows.length) return;
     try {
-      const need = rows.filter((r) => !patterns[r.id]).map((r) => r.id);
+      const need = [...new Set(rows.filter((r) => !patterns[r.row.id]).map((r) => r.row.id))];
       let more: Pattern[] = [];
       if (need.length) more = await api<Pattern[]>(`${API}/patterns?ids=${need.join(",")}&full=1`);
       const next = { ...patterns, ...Object.fromEntries(more.map((p) => [p.id, p])) };
       setPatterns(next);
       apply((d) => {
         const bags = [...d.bags];
-        for (const r of rows) { if (bags.length >= 12) break; bags.push({ key: newId("b"), pattern_id: r.id, label: `ใบที่ ${bags.length + 1}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] }); }
+        for (const r of rows) {
+          if (bags.length >= 12) break;
+          const multi = (r.row.sizes?.length ?? 0) > 1;
+          const bag: LayBag = { key: newId("b"), pattern_id: r.row.id, label: `ใบที่ ${bags.length + 1}${multi ? ` · ${sizeName(r.row.sizes, r.size)}` : ""}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] };
+          if (r.size) bag.size = r.size;
+          bags.push(bag);
+        }
         return { ...d, bags };
       });
       toast.success(`เพิ่ม ${rows.length} ใบแล้ว — กด "วางชิ้นที่ขาด" ให้ระบบวางลงที่ว่าง`);
     } catch (e) { toast.error(e instanceof Error ? e.message : "เพิ่มไม่สำเร็จ"); }
+  };
+  /** เปลี่ยนไซส์ของใบ → ชิ้นที่วางไว้ของไซส์เดิมเอาออก (ย้อนกลับได้) · ป้ายท้ายชื่อเปลี่ยนตาม */
+  const changeBagSize = (b: LayBag, size: string) => {
+    const p = patterns[b.pattern_id];
+    if (!p || (b.size ?? "") === size) return;
+    const oldName = sizeName(p.sizes, b.size), newName = sizeName(p.sizes, size);
+    const n = doc?.items.filter((i) => i.bag === b.key).length ?? 0;
+    apply((d) => ({
+      ...d,
+      bags: d.bags.map((x) => {
+        if (x.key !== b.key) return x;
+        const label = x.label.endsWith(` · ${oldName}`) ? `${x.label.slice(0, -oldName.length)}${newName}` : x.label;
+        const nx: LayBag = { ...x, label };
+        if (size) nx.size = size; else delete nx.size;
+        return nx;
+      }),
+      items: d.items.filter((i) => i.bag !== b.key),
+    }));
+    if (n) toast.undo(`เปลี่ยน ${b.label} เป็นไซส์ ${newName} — เอาชิ้นที่วางไว้ ${n} ชิ้นออกแล้ว`, () => keyRef.current.undo());
   };
   const removeBag = (b: LayBag) => {
     apply((d) => ({ ...d, bags: d.bags.filter((x) => x.key !== b.key), items: d.items.filter((i) => i.bag !== b.key) }));
@@ -162,7 +187,7 @@ export function PlanEditor({ id }: { id: string }) {
 
   // ── JPEG / ChatGPT ──
   const fabricFull = imgUrl(fabric?.image_key) ?? "";
-  const bagInfo = (b: LayBag) => { const p = patterns[b.pattern_id]; return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces: p?.pieces ?? [] }; };
+  const bagInfo = (b: LayBag) => { const p = patterns[b.pattern_id]; return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces: bagPieces(b, patterns) }; };
   const makeJpeg = async (bags: LayBag[]) => {
     if (!plan || !fabric || !bags.length) return;
     setBusy("กำลังสร้างภาพ…");
@@ -299,6 +324,12 @@ export function PlanEditor({ id }: { id: string }) {
                       className="h-6 w-full rounded border border-transparent px-1 font-medium hover:border-slate-200" aria-label="ชื่อใบ" style={{ color: st.bag.color }} />
                     <Link href={p ? patternHref(p.id) : "#"} className="block truncate px-1 text-[11px] text-slate-500 hover:underline">{p ? `${p.parent_code ?? p.code} · ${p.name}` : "แบบตัดถูกลบ"}</Link>
                   </div>
+                  {(p?.sizes?.length ?? 0) > 1 && (
+                    <select disabled={!editable} value={st.bag.size ?? ""} onChange={(e) => changeBagSize(st.bag, e.target.value)} aria-label="ไซส์ของใบนี้"
+                      className="h-7 max-w-[5.5rem] rounded border border-slate-200 bg-white px-1 text-xs">
+                      {sizeTabs(p?.sizes).map((sz) => <option key={sz.key || "_"} value={sz.key}>{sz.label}</option>)}
+                    </select>
+                  )}
                   {editable && <button type="button" onClick={() => removeBag(st.bag)} aria-label="เอาใบนี้ออก" className="h-7 w-7 rounded text-slate-400 hover:bg-red-50 hover:text-red-600"><Icon value="i:x" /></button>}
                 </div>
                 <div className={`mt-1 px-1 text-xs ${done ? "text-emerald-700" : st.need ? "text-amber-700" : "text-slate-500"}`}>
@@ -481,7 +512,7 @@ function SelectedPanel({ p, letter, editable, W, H, onRotate, onSetRot, onFlip, 
 }
 
 /** เลือกแบบตัด (กระเป๋า) เข้าแผน — ติ๊กได้หลายแบบ · แบบเดียวกันเพิ่มซ้ำได้ (ตัด 2 ใบจากผ้าผืนเดียว) */
-function AddBagModal({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (rows: PatternRow[]) => void }) {
+function AddBagModal({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (rows: { row: PatternRow; size: string }[]) => void }) {
   const [rows, setRows] = useState<PatternRow[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -493,7 +524,9 @@ function AddBagModal({ open, onClose, onPick }: { open: boolean; onClose: () => 
   }, [open]);
   const shown = (rows ?? []).filter((r) => !q || `${r.code} ${r.name} ${r.parent_code ?? ""} ${r.design_sheet_code ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   const total = Object.values(qty).reduce((s, n) => s + n, 0);
-  const confirm = () => onPick((rows ?? []).flatMap((r) => Array.from({ length: qty[r.id] ?? 0 }, () => r)));
+  /** 1 แบบตัด หลายไซส์ = 1 แถวต่อไซส์ */
+  const lines = shown.flatMap((r) => sizeTabs(r.sizes).map((s) => ({ row: r, size: s.key, k: `${r.id}|${s.key}`, label: (r.sizes?.length ?? 0) > 1 ? s.label : null })));
+  const confirm = () => onPick(lines.flatMap((l) => Array.from({ length: qty[l.k] ?? 0 }, () => ({ row: l.row, size: l.size }))));
   return (
     <ERPModal open={open} onClose={onClose} title="เพิ่มกระเป๋าเข้าแผน" size="lg"
       footer={<div className="flex w-full items-center justify-between gap-2">
@@ -504,15 +537,15 @@ function AddBagModal({ open, onClose, onPick }: { open: boolean; onClose: () => 
         <div className="space-y-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / Parent SKU" className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
           {!shown.length && <p className="text-sm text-slate-500">ยังไม่มีแบบตัด — สร้างที่แท็บ “แบบตัด”</p>}
-          {shown.map((r) => (
-            <div key={r.id} className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-sm">
+          {lines.map(({ row: r, k, label }) => (
+            <div key={k} className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-sm">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {r.bag_image ? <img src={bagImgUrl(r.bag_image, 100) ?? ""} alt="" className="h-10 w-10 rounded object-cover" /> : <span className="h-10 w-10 rounded bg-slate-100" />}
-              <div className="min-w-0 flex-1"><div className="truncate font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.parent_code ?? (r.design_sheet_code ? `ใบงาน ${r.design_sheet_code}` : r.code)} · {r.piece_count} ชิ้น</div></div>
+              <div className="min-w-0 flex-1"><div className="truncate font-medium">{r.name}{label && <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">ไซส์ {label}</span>}</div><div className="text-xs text-slate-500">{r.parent_code ?? (r.design_sheet_code ? `ใบงาน ${r.design_sheet_code}` : r.code)} · {label ? `ทุกไซส์ ${r.piece_count} ชิ้น` : `${r.piece_count} ชิ้น`}</div></div>
               <div className="flex items-center gap-1">
-                <button type="button" onClick={() => setQty((m) => ({ ...m, [r.id]: Math.max(0, (m[r.id] ?? 0) - 1) }))} className="h-7 w-7 rounded border border-slate-200">−</button>
-                <span className="w-6 text-center tabular-nums">{qty[r.id] ?? 0}</span>
-                <button type="button" disabled={!r.piece_count} onClick={() => setQty((m) => ({ ...m, [r.id]: Math.min(12, (m[r.id] ?? 0) + 1) }))} className="h-7 w-7 rounded border border-slate-200 disabled:opacity-40">+</button>
+                <button type="button" onClick={() => setQty((m) => ({ ...m, [k]: Math.max(0, (m[k] ?? 0) - 1) }))} className="h-7 w-7 rounded border border-slate-200">−</button>
+                <span className="w-6 text-center tabular-nums">{qty[k] ?? 0}</span>
+                <button type="button" disabled={!r.piece_count} onClick={() => setQty((m) => ({ ...m, [k]: Math.min(12, (m[k] ?? 0) + 1) }))} className="h-7 w-7 rounded border border-slate-200 disabled:opacity-40">+</button>
               </div>
             </div>
           ))}

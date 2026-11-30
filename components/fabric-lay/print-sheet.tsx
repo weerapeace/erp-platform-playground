@@ -9,7 +9,7 @@ import { PrintFrame, PrintDocLinkButton, printReportHtmlInNewWindow } from "@/co
 import { usePrintLog } from "@/components/report/use-print-log";
 import { Icon } from "@/components/icon";
 import { docFileName } from "@/lib/print-filename";
-import { placeAll } from "@/lib/fabric-lay";
+import { bagPieces, placeAll } from "@/lib/fabric-lay";
 import { renderBagSummary } from "./summary-image";
 import { API, api, bagImgUrl, imgUrl, type PlanFull } from "./shared";
 
@@ -36,7 +36,7 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
           const pt = pats[b.pattern_id];
           const cv = await renderBagSummary({
             fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
-            bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: pt?.pieces ?? [] },
+            bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats) },
           });
           out.push({ label: b.label, url: cv.toDataURL("image/jpeg", 0.85) });
         }
