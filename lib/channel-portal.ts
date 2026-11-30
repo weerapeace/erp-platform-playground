@@ -46,6 +46,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
     key: "sales", label: "ยอดขาย · ราคา · โปร", icon: "tag", links: [
       { key: "dashboard", label: "แดชบอร์ดช่องทางขาย", hint: "ยอดขาย เป้า ร้านไหนขายดี", href: "/master/platform-dashboard", icon: "chart", perm: "products.platforms.view" },
       { key: "sales", label: "สินค้าที่ขายได้", hint: "ขายตัวไหนได้เท่าไร", href: "/master/platform-sales", icon: "trend-up", perm: "platform_orders.view" },
+      { key: "customers", label: "รายงานลูกค้า", hint: "ลูกค้าเก่า/ใหม่ ซื้อซ้ำ จังหวัด ลูกค้าประจำ", href: "/marketing/dashboard?tab=customers", icon: "users", perm: "marketing.dashboard.view" },
       { key: "promo_covers", label: "เปลี่ยนปกโปรทุกร้าน", hint: "ตั้งปกโปร + ส่งขึ้นร้าน", href: "/master/promo-covers", icon: "image", perm: "products.platforms.view" },
       { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
     ],

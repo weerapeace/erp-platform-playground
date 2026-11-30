@@ -113,3 +113,81 @@ export function maskedName(key: string): string {
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
   return `ลูกค้า #${(h % 1_000_000).toString().padStart(6, "0")}`;
 }
+
+// ───────── รายงานลูกค้า (เจ้าของเลือก 2026-11-30 · แบบ A + ข้อ 1 จังหวัด · 2 ความถี่/ยอดสะสม/Top 10 · 3 ความแม่นการจับคู่) ─────────
+
+export type Bucket = { key: string; label: string; customers: number; spend: number; avgSpend: number };
+const bucketize = (customers: readonly Pick<Customer, "visits" | "spend">[], defs: readonly { key: string; label: string; test: (c: Pick<Customer, "visits" | "spend">) => boolean }[]): Bucket[] =>
+  defs.map((d) => {
+    const cs = customers.filter(d.test);
+    const spend = cs.reduce((a, c) => a + c.spend, 0);
+    return { key: d.key, label: d.label, customers: cs.length, spend, avgSpend: cs.length ? spend / cs.length : 0 };
+  });
+
+/** ความถี่การซื้อ (นับ "วันที่ซื้อ" — หลายใบวันเดียวกัน = 1 ครั้ง) */
+export function frequencyBuckets(customers: readonly Pick<Customer, "visits" | "spend">[]): Bucket[] {
+  return bucketize(customers, [
+    { key: "1", label: "1 ครั้ง", test: (c) => c.visits <= 1 },
+    { key: "2", label: "2 ครั้ง", test: (c) => c.visits === 2 },
+    { key: "3-4", label: "3–4 ครั้ง", test: (c) => c.visits >= 3 && c.visits <= 4 },
+    { key: "5+", label: "5 ครั้งขึ้นไป", test: (c) => c.visits >= 5 },
+  ]);
+}
+
+/** ยอดซื้อสะสมต่อคน เป็นช่วง */
+export function spendBuckets(customers: readonly Pick<Customer, "visits" | "spend">[]): Bucket[] {
+  return bucketize(customers, [
+    { key: "lt500", label: "ต่ำกว่า ฿500", test: (c) => c.spend < 500 },
+    { key: "500", label: "฿500–999", test: (c) => c.spend >= 500 && c.spend < 1000 },
+    { key: "1000", label: "฿1,000–1,999", test: (c) => c.spend >= 1000 && c.spend < 2000 },
+    { key: "2000", label: "฿2,000–4,999", test: (c) => c.spend >= 2000 && c.spend < 5000 },
+    { key: "5000", label: "฿5,000 ขึ้นไป", test: (c) => c.spend >= 5000 },
+  ]);
+}
+
+export type ProvinceOrder = { key: string | null; province: string | null; value: number };
+export type ProvinceRow = { province: string; customers: number; orders: number; sales: number; share: number };
+/**
+ * ยอดตามจังหวัด (ออเดอร์ในช่วงที่รู้จังหวัด) · province null = ยังไม่ได้ถามร้าน · '' = ร้านไม่ให้ข้อมูล
+ * coverage = สัดส่วนออเดอร์ที่รู้จังหวัด (ให้คนอ่านรู้ว่าตัวเลขครอบคลุมแค่ไหน)
+ */
+export function provinceBreakdown(orders: readonly ProvinceOrder[]): { rows: ProvinceRow[]; known: number; pending: number; hidden: number; total: number } {
+  const m = new Map<string, { customers: Set<string>; orders: number; sales: number }>();
+  let known = 0, pending = 0, hidden = 0;
+  for (const o of orders) {
+    if (o.province == null) { pending++; continue; }
+    if (!o.province) { hidden++; continue; }
+    known++;
+    const g = m.get(o.province) ?? { customers: new Set<string>(), orders: 0, sales: 0 };
+    g.orders++; g.sales += o.value; if (o.key) g.customers.add(o.key);
+    m.set(o.province, g);
+  }
+  const totalSales = [...m.values()].reduce((a, g) => a + g.sales, 0);
+  const rows = [...m.entries()].map(([province, g]) => ({ province, customers: g.customers.size, orders: g.orders, sales: g.sales, share: totalSales > 0 ? g.sales / totalSales : 0 }))
+    .sort((a, b) => b.sales - a.sales || b.orders - a.orders);
+  return { rows, known, pending, hidden, total: orders.length };
+}
+
+export type MatchLevel = "good" | "partial" | "masked" | "none";
+export const MATCH_LEVELS: Record<MatchLevel, { label: string; hint: string }> = {
+  good: { label: "แม่น", hint: "ร้านให้ชื่อบัญชีผู้ซื้อจริง นับลูกค้าเก่า/ซื้อซ้ำได้ตรง" },
+  partial: { label: "บางส่วน", hint: "บางออเดอร์ไม่มีชื่อผู้ซื้อ (เช่นมาทางอีเมล) ตัวเลขลูกค้านับได้ไม่ครบ" },
+  masked: { label: "ชื่อถูกปิดบัง", hint: "ร้านปิดชื่อผู้ซื้อ (เช่น s***a) คนละคนอาจถูกนับเป็นคนเดียวกัน — ตัวเลขซื้อซ้ำเชื่อไม่ได้" },
+  none: { label: "ไม่มีข้อมูลลูกค้า", hint: "ร้านนี้ไม่ส่งชื่อผู้ซื้อมาเลย" },
+};
+export type MatchOrder = { platform: string; name: string | null };
+/** ความแม่นของการจับคู่ลูกค้าต่อร้าน (จากออเดอร์ในช่วง) — เรียงร้านที่มีออเดอร์มากก่อน */
+export function matchQuality(orders: readonly MatchOrder[]): { platform: string; orders: number; named: number; masked: number; level: MatchLevel }[] {
+  const m = new Map<string, { orders: number; named: number; masked: number }>();
+  for (const o of orders) {
+    const g = m.get(o.platform) ?? { orders: 0, named: 0, masked: 0 };
+    g.orders++;
+    const n = (o.name ?? "").trim();
+    if (n) { g.named++; if (n.includes("*")) g.masked++; }
+    m.set(o.platform, g);
+  }
+  return [...m.entries()].map(([platform, g]) => {
+    const level: MatchLevel = g.named === 0 ? "none" : g.masked / g.named >= 0.5 ? "masked" : g.named / g.orders >= 0.9 ? "good" : "partial";
+    return { platform, ...g, level };
+  }).sort((a, b) => b.orders - a.orders);
+}

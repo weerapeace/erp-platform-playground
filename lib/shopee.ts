@@ -376,6 +376,23 @@ export async function shopeeGetOrderDetail(accessToken: string, shopId: string |
   return arr(respOf(j).order_list).map(obj).filter((x): x is Obj => !!x);
 }
 
+/**
+ * ที่อยู่ผู้รับของออเดอร์ ≤ 50 ใบ (ขอช่อง recipient_address อย่างเดียว) → order_sn → recipient_address · ⚠️ อ่านอย่างเดียว
+ * ใช้ที่: ตัวเติมจังหวัดผู้ซื้อ (lib/buyer-province-server) — ผู้เรียกต้องเก็บแค่ชื่อจังหวัด ห้ามเก็บที่อยู่เต็ม
+ * แยกจาก shopeeGetOrderDetail โดยตั้งใจ: ถ้า Shopee ไม่ยอมให้ช่องนี้ ตัวดึงออเดอร์หลักไม่พังตาม
+ */
+export async function shopeeGetOrderRecipients(accessToken: string, shopId: string | number, orderSns: string[]): Promise<Map<string, unknown>> {
+  const out = new Map<string, unknown>();
+  if (!orderSns.length) return out;
+  if (orderSns.length > 50) throw new ShopeeApiError("ขอรายละเอียดออเดอร์ได้ครั้งละไม่เกิน 50 ใบ", "error_param");
+  const j = await shopeeFetch("/api/v2/order/get_order_detail", { accessToken, shopId, query: { order_sn_list: orderSns.join(","), response_optional_fields: "recipient_address" } });
+  for (const o of arr(respOf(j).order_list).map(obj).filter((x): x is Obj => !!x)) {
+    const sn = str(o.order_sn);
+    if (sn) out.set(sn, o.recipient_address ?? null);
+  }
+  return out;
+}
+
 export type ShopeeOrderItem = { sku_code: string | null; name: string | null; variant: string | null; qty: number; price: number | null; original_price?: number | null; item_id: string | null; model_id: string | null };
 export type ShopeeOrderMapped = {
   external_order_id: string;

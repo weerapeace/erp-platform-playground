@@ -4,7 +4,8 @@
  * แท็บ "ลูกค้า" ของหน้าภาพรวมการตลาด — ข้อมูลจาก /api/marketing/customers (โหลดเมื่อเปิดแท็บ)
  * --------------------------------------------------------------------------
  * เจ้าของเลือก 2026-11-25 (แผนการตลาด รอบ 5 · แบบ A + ข้อ 1 กลุ่มลูกค้า · 2 ซื้อคู่กัน · 3 สินค้าที่ทำให้กลับมาซื้อ · 4 ตาราง+ส่งออกรายชื่อ)
- * อ่านอย่างเดียว (ไม่มีอะไรให้สร้าง/แก้) · ชื่อลูกค้าเห็นเฉพาะคนมีสิทธิ์ดูออเดอร์ (API ส่งรหัสแทนให้คนอื่น)
+ * + 2026-11-30 รายงานลูกค้า (แบบ A + ข้อ 1 จังหวัด · 2 ความถี่/ยอดสะสม/Top 10 · 3 ป้ายความแม่นการจับคู่ต่อร้าน · 6 ทางลัดในพอร์ทัลช่องทางขาย)
+ * อ่านอย่างเดียว (ไม่มีอะไรให้สร้าง/แก้) · ชื่อลูกค้าเห็นเฉพาะคนมีสิทธิ์ดูออเดอร์ (API ส่งรหัสแทนให้คนอื่น) · จังหวัด = ชื่อจังหวัดอย่างเดียว
  * ของกลาง: DataTable (มุมมองตามกลุ่ม/ส่งออก Excel) · HoverImage · PlatformIcon · Icon · Loading/Error/EmptyState
  */
 
@@ -17,7 +18,7 @@ import { HoverImage } from "@/components/hover-image";
 import { DataTable, type DataTableView } from "@/components/data-table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { TH_MONTHS } from "@/lib/date-range";
-import { SEGMENTS, type Segment } from "@/lib/marketing-customers-calc";
+import { MATCH_LEVELS, SEGMENTS, type MatchLevel, type Segment } from "@/lib/marketing-customers-calc";
 
 const baht = (n: number) => "฿" + Math.round(n).toLocaleString("th-TH");
 const num = (n: number) => Math.round(n).toLocaleString("th-TH");
@@ -31,7 +32,10 @@ const SEG_CLS: Record<Segment, string> = {
 };
 
 type Info = { code: string; name: string; image: string | null };
-type Row = { key: string; name: string; platform: string; platform_name: string; brand_name: string; orders: number; visits: number; spend: number; aov: number; first: string; last: string; daysSince: number; segment: Segment };
+type Row = { key: string; name: string; platform: string; platform_name: string; brand_name: string; orders: number; visits: number; spend: number; aov: number; first: string; last: string; daysSince: number; segment: Segment; province: string };
+type Bucket = { key: string; label: string; customers: number; spend: number; avgSpend: number };
+type ProvinceRow = { province: string; customers: number; orders: number; sales: number; share: number };
+type Match = { platform: string; platform_name: string; orders: number; named: number; masked: number; level: MatchLevel };
 type Resp = {
   range: { from: string; to: string }; dataStart: string; namesVisible: boolean;
   kpi: { customers: number; newCustomers: number; returning: number; sales: number; perCustomer: number; returningShare: number; repeatRate: number; medianGap: number | null };
@@ -41,8 +45,26 @@ type Resp = {
   pairs: { a: string; b: string; count: number; confAB: number; confBA: number; aInfo: Info; bInfo: Info }[];
   multiOrders: number; rangeOrders: number;
   firstProducts: { product: string; customers: number; repeated: number; rate: number; info: Info }[];
+  frequency: Bucket[]; spendDist: Bucket[];
+  provinces: { rows: ProvinceRow[]; known: number; pending: number; hidden: number; total: number };
+  match: Match[];
   notes: string[]; error: string | null;
 };
+
+const MATCH_CLS: Record<MatchLevel, string> = {
+  good: "text-emerald-700 bg-emerald-50", partial: "text-sky-700 bg-sky-50", masked: "text-amber-700 bg-amber-50", none: "text-slate-600 bg-slate-100",
+};
+
+/** แถบแนวนอน 1 แถว (ป้าย · แถบ · ตัวเลข) — ใช้ในการ์ดความถี่/ยอดสะสม/จังหวัด */
+function BarRow({ label, value, max, right, cls }: { label: React.ReactNode; value: number; max: number; right: React.ReactNode; cls: string }) {
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <span className="w-24 shrink-0 truncate text-slate-600">{label}</span>
+      <div className="h-4 min-w-0 flex-1 overflow-hidden rounded bg-slate-100"><span className={`block h-full ${cls}`} style={{ width: `${Math.max(1.5, (value / Math.max(1, max)) * 100)}%` }} /></div>
+      <span className="w-28 shrink-0 text-right text-slate-600">{right}</span>
+    </div>
+  );
+}
 
 function Card({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
   return (
@@ -89,7 +111,9 @@ export function CustomersTab({ from, to, platformId, brandId, reloadKey }: { fro
     { accessorKey: "aov", header: "ต่อครั้ง", cell: ({ getValue }) => baht(getValue() as number) },
     { accessorKey: "first", header: "ซื้อครั้งแรก", cell: ({ getValue }) => shortDate(getValue() as string) },
     { accessorKey: "last", header: "ซื้อล่าสุด", cell: ({ row }) => <span>{shortDate(row.original.last)} <span className="text-xs text-slate-400">({row.original.daysSince} วัน)</span></span> },
+    { accessorKey: "province", header: "จังหวัด", cell: ({ getValue }) => (getValue() as string) || <span className="text-slate-400">—</span> },
   ], []);
+  const [allProvinces, setAllProvinces] = useState(false);
   const views = useMemo<DataTableView[]>(() => [
     { id: "all", label: "ทั้งหมด" },
     ...(Object.keys(SEGMENTS) as Segment[]).map((s) => ({ id: s, label: SEGMENTS[s].label, filter: (r: unknown) => (r as Row).segment === s })),
@@ -108,6 +132,79 @@ export function CustomersTab({ from, to, platformId, brandId, reloadKey }: { fro
         <Card label="ซื้อซ้ำ (ทั้งหมดที่รู้จัก)" value={pct(k.repeatRate)} sub={k.medianGap != null ? `กลับมาซื้อครั้งที่ 2 ภายใน ~${k.medianGap} วัน` : "ยังไม่มีคนซื้อซ้ำ"} />
         <Card label="ยอดต่อลูกค้า" value={baht(k.perCustomer)} sub={`ยอดรวม ${bahtShort(k.sales)}`} />
         <Card label="ยอดจากลูกค้าเก่า" value={pct(k.returningShare)} />
+      </div>
+
+      {d.match.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700"><Icon name="inspect" /> ความแม่นของการจับคู่ลูกค้า</span>
+          {d.match.map((m) => (
+            <span key={m.platform} className="inline-flex items-center gap-1" title={`${MATCH_LEVELS[m.level].hint} · มีชื่อผู้ซื้อ ${num(m.named)} จาก ${num(m.orders)} ออเดอร์`}>
+              <PlatformIcon code={m.platform} size={14} /> {m.platform_name}
+              <span className={`rounded px-1.5 py-0.5 ${MATCH_CLS[m.level]}`}>{MATCH_LEVELS[m.level].label}</span>
+              <span className="text-slate-400">{pct(m.orders ? m.named / m.orders : 0, 0)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="text-sm font-medium text-slate-800">ความถี่การซื้อ</h2>
+          <p className="mb-2 text-xs text-slate-500">นับเป็น "วันที่ซื้อ" (หลายใบวันเดียวกัน = 1 ครั้ง) · ลูกค้าทั้งหมดที่รู้จัก · ตัวเลขขวา = ยอดเฉลี่ยต่อคน</p>
+          <div className="space-y-1.5">
+            {d.frequency.map((b) => <BarRow key={b.key} label={b.label} value={b.customers} max={Math.max(...d.frequency.map((x) => x.customers))} cls="bg-violet-400" right={<>{num(b.customers)} คน · {baht(b.avgSpend)}</>} />)}
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="text-sm font-medium text-slate-800">ยอดซื้อสะสมต่อคน</h2>
+          <p className="mb-2 text-xs text-slate-500">รวมทุกครั้งที่เคยซื้อ · ตัวเลขขวา = จำนวนคน · ยอดรวมของกลุ่ม</p>
+          <div className="space-y-1.5">
+            {d.spendDist.map((b) => <BarRow key={b.key} label={b.label} value={b.customers} max={Math.max(...d.spendDist.map((x) => x.customers))} cls="bg-emerald-500" right={<>{num(b.customers)} คน · {bahtShort(b.spend)}</>} />)}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-3">
+          <h2 className="text-sm font-medium text-slate-800">ลูกค้าประจำ Top 10</h2>
+          <p className="mb-2 text-xs text-slate-500">เรียงตามยอดซื้อสะสม{d.namesVisible ? "" : " · ชื่อจริงเห็นเฉพาะคนมีสิทธิ์ดูออเดอร์"}</p>
+          {d.customers.length ? (
+            <ol className="divide-y divide-slate-100 text-sm">
+              {d.customers.slice(0, 10).map((c, i) => (
+                <li key={c.key} className="flex items-center gap-2 py-1.5">
+                  <span className="w-5 shrink-0 text-right text-xs text-slate-400">{i + 1}</span>
+                  <PlatformIcon code={c.platform} size={14} />
+                  <span className="min-w-0 flex-1"><span className="block truncate font-medium text-slate-800">{c.name}</span><span className="block truncate text-xs text-slate-500">{[c.brand_name, c.province].filter(Boolean).join(" · ")}</span></span>
+                  <span className={`hidden shrink-0 rounded px-1.5 py-0.5 text-xs sm:inline ${SEG_CLS[c.segment]}`}>{SEGMENTS[c.segment].label}</span>
+                  <span className="w-14 shrink-0 text-right text-xs text-slate-500">{num(c.visits)} ครั้ง</span>
+                  <span className="w-20 shrink-0 text-right font-medium text-slate-900">{baht(c.spend)}</span>
+                </li>
+              ))}
+            </ol>
+          ) : <EmptyState title="ยังไม่มีลูกค้า" />}
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2">
+          <h2 className="text-sm font-medium text-slate-800">ยอดตามจังหวัด</h2>
+          <p className="mb-2 text-xs text-slate-500">
+            รู้จังหวัด {num(d.provinces.known)} จาก {num(d.provinces.total)} ออเดอร์ในช่วงนี้
+            {d.provinces.pending > 0 && <> · ระบบกำลังเติมย้อนหลังอีก {num(d.provinces.pending)} ใบ</>}
+            {d.provinces.hidden > 0 && <> · ร้านไม่ให้ข้อมูล {num(d.provinces.hidden)} ใบ</>}
+          </p>
+          {d.provinces.rows.length ? (
+            <>
+              <div className="space-y-1.5">
+                {(allProvinces ? d.provinces.rows : d.provinces.rows.slice(0, 10)).map((p) => (
+                  <BarRow key={p.province} label={p.province} value={p.sales} max={d.provinces.rows[0].sales} cls="bg-amber-400" right={<>{pct(p.share, 0)} · {num(p.customers)} คน</>} />
+                ))}
+              </div>
+              {d.provinces.rows.length > 10 && (
+                <button type="button" onClick={() => setAllProvinces((v) => !v)} className="mt-2 text-xs text-sky-700 hover:underline">
+                  {allProvinces ? "ย่อเหลือ 10 จังหวัด" : `ดูทั้งหมด ${num(d.provinces.rows.length)} จังหวัด`}
+                </button>
+              )}
+            </>
+          ) : <EmptyState title="ยังไม่มีข้อมูลจังหวัด" hint="ระบบเริ่มเก็บชื่อจังหวัดจากออเดอร์แล้ว (ทุก 30 นาที · ย้อนหลังถึง 15 ต.ค.) — กลับมาดูอีกสักพัก" />}
+        </div>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-5">
@@ -180,7 +277,7 @@ export function CustomersTab({ from, to, platformId, brandId, reloadKey }: { fro
 
       <div className="rounded-xl border border-slate-200 bg-white p-2 sm:p-4">
         <DataTable<Row> tableId="marketing-customers" data={d.customers} columns={cols} views={views} pageSize={25}
-          searchableKeys={["name", "brand_name", "platform_name"]} searchPlaceholder={d.namesVisible ? "ค้นหาชื่อลูกค้า…" : "ค้นหารหัสลูกค้า…"}
+          searchableKeys={["name", "brand_name", "platform_name", "province"]} searchPlaceholder={d.namesVisible ? "ค้นหาชื่อลูกค้า…" : "ค้นหารหัสลูกค้า…"}
           exportFilename="marketing-customers" exportEntityType="marketing_overview" emptyMessage="ยังไม่มีลูกค้า" />
       </div>
 

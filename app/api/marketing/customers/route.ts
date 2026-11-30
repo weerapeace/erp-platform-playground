@@ -16,7 +16,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { countsAsSale } from "@/lib/platform-order-status";
 import { loadPlatformOrders, type SalesOrderLite } from "@/lib/platform-sales-load";
 import { bkkYmd, monthToDate, shiftYmd } from "@/lib/platform-dashboard-calc";
-import { SEGMENTS, buildCustomers, customerKey, firstProductRepeat, maskedName, productPairs, rangeStats, segmentOf, type CustOrder, type Segment } from "@/lib/marketing-customers-calc";
+import { SEGMENTS, buildCustomers, customerKey, firstProductRepeat, frequencyBuckets, maskedName, matchQuality, productPairs, provinceBreakdown, rangeStats, segmentOf, spendBuckets, type CustOrder, type Segment } from "@/lib/marketing-customers-calc";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,7 +25,7 @@ export const maxDuration = 60;
 const isYmd = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Item = { order_id: string; qty: number | null; price: number | null; matched_parent_sku_id: string | null; sku_code: string | null; name: string | null };
-type NamedOrder = SalesOrderLite & { brand_id: string | null; customer_name: string | null };
+type NamedOrder = SalesOrderLite & { brand_id: string | null; customer_name: string | null; buyer_province: string | null };
 
 async function loadItems(admin: Admin, ids: readonly string[]): Promise<Item[]> {
   const out: Item[] = [];
@@ -76,7 +76,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     // ── ออเดอร์ที่มีชื่อผู้ซื้อ (ทั้งหมด · ต้องรู้ "ซื้อครั้งแรก" ของแต่ละคน) ──
     const named = (await fetchAllPages<NamedOrder>((a, b) => {
-      let q = admin.from("platform_orders").select("id, platform_id, brand_id, customer_name, status, platform_status, source, total, ordered_at").not("customer_name", "is", null).lte("ordered_at", new Date(Date.parse(`${shiftYmd(to, 1)}T00:00:00+07:00`)).toISOString());
+      let q = admin.from("platform_orders").select("id, platform_id, brand_id, customer_name, buyer_province, status, platform_status, source, total, ordered_at").not("customer_name", "is", null).lte("ordered_at", new Date(Date.parse(`${shiftYmd(to, 1)}T00:00:00+07:00`)).toISOString());
       if (platformId) q = q.eq("platform_id", platformId);
       if (brandId) q = q.eq("brand_id", brandId);
       return q.order("id", { ascending: true }).range(a, b);
@@ -90,6 +90,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return { id: o.id, key: customerKey(code, o.brand_id, name), platform: code, brand_id: o.brand_id, name, date: bkkYmd(o.ordered_at ?? null) ?? "", value: valByOrder.has(o.id) ? (valByOrder.get(o.id) as number) : Number(o.total) || 0 };
     }).filter((o) => o.date);
     const customers = buildCustomers(custOrders);
+    // จังหวัดล่าสุดของลูกค้าแต่ละคน (ออเดอร์ใหม่สุดที่รู้จังหวัด) · ออเดอร์ → จังหวัด
+    const provOfOrder = new Map(named.map((o) => [o.id, o.buyer_province]));
+    const provOfCust = new Map<string, { date: string; prov: string }>();
+    for (const o of custOrders) {
+      const p = provOfOrder.get(o.id);
+      if (!p) continue;
+      const cur = provOfCust.get(o.key);
+      if (!cur || o.date >= cur.date) provOfCust.set(o.key, { date: o.date, prov: p });
+    }
     // วันเริ่มข้อมูล = วันแรกที่มีออเดอร์ที่มีชื่อผู้ซื้อ ≥ 5 ใบ (กันออเดอร์เก่าโดด ๆ ใบเดียว)
     const perDay = new Map<string, number>(); for (const o of custOrders) perDay.set(o.date, (perDay.get(o.date) ?? 0) + 1);
     const dataStart = [...perDay.entries()].filter(([, n]) => n >= 5).map(([d]) => d).sort()[0] ?? custOrders.reduce((m, o) => (!m || o.date < m ? o.date : m), "");
@@ -131,6 +140,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
     const fpr = firstProductRepeat(customers, firstProducts, today).slice(0, 30);
 
+    // ── รายงานลูกค้า (2026-11-30): ความถี่ · ยอดสะสม · จังหวัด (ออเดอร์ในช่วงที่มีชื่อผู้ซื้อ) · ความแม่นการจับคู่ต่อร้าน ──
+    const frequency = frequencyBuckets(customers);
+    const spendDist = spendBuckets(customers);
+    const inRange = custOrders.filter((o) => o.date >= from && o.date <= to);
+    const provinces = provinceBreakdown(inRange.map((o) => ({ key: o.key, province: provOfOrder.get(o.id) ?? null, value: o.value })));
+    const nameOfOrder = new Map(named.map((o) => [o.id, o.customer_name]));
+    const codeOf = (pid: string | null) => pfById.get(pid ?? "")?.code ?? "other";
+    const match = matchQuality(rangeOrders.map((o) => ({ platform: codeOf(o.platform_id), name: nameOfOrder.get(o.id) ?? null })))
+      .map((m) => ({ ...m, platform_name: [...pfById.values()].find((p) => p.code === m.platform)?.name_th ?? m.platform }));
+
     const pairs = productPairs(rangeItems.map((it) => ({ order_id: it.order_id, product: productOf(it) })));
     const multiOrders = (() => { const m = new Map<string, Set<string>>(); for (const it of rangeItems) { const s = m.get(it.order_id) ?? new Set(); s.add(productOf(it)); m.set(it.order_id, s); } return [...m.values()].filter((s) => s.size >= 2).length; })();
 
@@ -147,12 +166,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       key: c.key, name: namesVisible ? c.name : maskedName(c.key), platform: c.platform, platform_name: [...pfById.values()].find((p) => p.code === c.platform)?.name_th ?? c.platform,
       brand_name: c.brand_id ? brandName.get(c.brand_id) ?? "" : "", orders: c.orders, visits: c.visits, spend: c.spend, aov: c.orders ? c.spend / c.orders : 0,
       first: c.first, last: c.last, daysSince: Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${c.last}T00:00:00Z`)) / 86_400_000), segment: segOf.get(c.key) as Segment,
+      province: provOfCust.get(c.key)?.prov ?? "",
     })).sort((a, b) => b.spend - a.spend);
 
     const notes = [
       `ข้อมูลลูกค้าเริ่ม ${dataStart || "—"} (ออเดอร์ที่ดึงผ่านระบบ) · ใบที่มาทางอีเมลไม่มีชื่อผู้ซื้อ จึงไม่นับเรื่องลูกค้า แต่นับใน "ซื้อคู่กัน"`,
       "ลูกค้าคนเดียวกันที่ซื้อคนละช่องทาง/คนละร้าน นับเป็นคนละคน (ไม่มีเบอร์/อีเมลให้จับคู่)",
-      "กลุ่มลูกค้าคิด ณ วันนี้ จากประวัติทั้งหมด (ไม่ขึ้นกับช่วงวันที่ที่เลือก)",
+      "กลุ่มลูกค้าคิด ณ วันนี้ · ความถี่และยอดสะสมคิดจากประวัติทั้งหมดถึงวันสุดท้ายของช่วง · จังหวัดคิดจากออเดอร์ในช่วง (เก็บแค่ชื่อจังหวัด ไม่เก็บที่อยู่)",
     ];
     if (!namesVisible) notes.push("คุณไม่มีสิทธิ์ดูออเดอร์ — ชื่อลูกค้าแสดงเป็นรหัสแทน");
 
@@ -160,7 +180,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       range: { from, to }, dataStart, namesVisible,
       kpi: stats, weekly, segments, customers: rows,
       pairs: pairs.map((p) => ({ ...p, aInfo: label(p.a), bInfo: label(p.b) })), multiOrders, rangeOrders: rangeOrders.length,
-      firstProducts: fpr.map((f) => ({ ...f, info: label(f.product) })), notes, error: null,
+      firstProducts: fpr.map((f) => ({ ...f, info: label(f.product) })), frequency, spendDist, provinces, match, notes, error: null,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[api/marketing/customers]", e);

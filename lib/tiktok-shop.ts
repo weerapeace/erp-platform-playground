@@ -10,6 +10,7 @@
  * env (ตั้งใน Vercel): TIKTOK_SHOP_APP_KEY · TIKTOK_SHOP_APP_SECRET · TIKTOK_SHOP_SERVICE_ID
  * กติกาที่ไม่แตะเครือข่าย (เซ็น/แปลงเวลา/อ่านรายชื่อร้าน) ทดสอบใน lib/__tests__/tiktok-shop.test.ts
  */
+import { tiktokProvinceOf } from "@/lib/buyer-province";
 
 export const TTS_API_BASE = "https://open-api.tiktokglobalshop.com";
 export const TTS_AUTH_BASE = "https://auth.tiktok-shops.com";
@@ -452,6 +453,21 @@ export async function ttsSearchOrders(accessToken: string, shopCipher: string, o
   return { orders, total: Number(d.total_count) || 0, nextPageToken: str(d.next_page_token) };
 }
 
+/**
+ * รายละเอียดออเดอร์ ≤ 50 ใบ (GET /order/202309/orders?ids=) → order id → recipient_address · ⚠️ อ่านอย่างเดียว
+ * ใช้ที่: ตัวเติมจังหวัดผู้ซื้อ (lib/buyer-province-server) — ผู้เรียกต้องเก็บแค่ชื่อจังหวัด ห้ามเก็บที่อยู่เต็ม
+ */
+export async function ttsGetOrderRecipients(accessToken: string, shopCipher: string, ids: string[]): Promise<Map<string, unknown>> {
+  const out = new Map<string, unknown>();
+  if (!ids.length) return out;
+  const d = await ttsApi("GET", "/order/202309/orders", accessToken, { query: { shop_cipher: shopCipher, ids: ids.slice(0, 50).join(",") }, scope: ORDER_SCOPE });
+  for (const o of (Array.isArray(d.orders) ? d.orders as Record<string, unknown>[] : [])) {
+    const id = str(o.id);
+    if (id) out.set(id, o.recipient_address ?? null);
+  }
+  return out;
+}
+
 export type TtsOrderItem = { sku_id: string | null; sku_code: string | null; name: string | null; variant: string | null; qty: number; price: number | null; original_price?: number | null };
 export type TtsOrderMapped = {
   external_order_id: string;
@@ -460,6 +476,8 @@ export type TtsOrderMapped = {
     total: number | null; currency: string; ordered_at: string | null; ship_by_at: string | null;
     tracking_no: string | null; carrier: string | null; package_no: string | null; cod_amount: number;
     raw: { tiktok: Record<string, unknown> };
+    /** จังหวัดผู้ซื้อ (ชื่อเท่านั้น · lib/buyer-province) — ใส่เฉพาะเมื่ออ่านออก (ไม่มี = ไม่ทับค่าเดิม) */
+    buyer_province?: string;
   };
   items: TtsOrderItem[];
 };
@@ -478,6 +496,7 @@ export function ttsOrderToPlatformOrder(o: Record<string, unknown>, toInternal: 
   const total = numOrNull(pay.total_amount);
   const isCod = o.is_cod === true;
   const pkgs = arrOf(o.packages);
+  const province = tiktokProvinceOf(o.recipient_address).province;   // เก็บแค่ชื่อจังหวัด (รายงานลูกค้า 2026-11-30)
   // รวมรายการตาม sku_id (1 แถว = 1 ชิ้น) · ของแถม (is_gift) แยกแถว ราคา 0
   const byKey = new Map<string, TtsOrderItem>();
   for (const li of arrOf(o.line_items)) {
@@ -505,6 +524,7 @@ export function ttsOrderToPlatformOrder(o: Record<string, unknown>, toInternal: 
       package_no: pkgs.length ? str(pkgs[0].id) : null,
       // ช่องนี้ในฐานข้อมูลห้ามว่าง (ค่าเริ่ม 0) — ไม่ใช่เก็บเงินปลายทาง = 0 (เจอจริง 2026-11-12: ส่ง null แล้วบันทึกไม่ผ่านทั้งหน้า)
       cod_amount: isCod ? (total ?? 0) : 0,
+      ...(province ? { buyer_province: province } : {}),
       raw: {
         tiktok: {
           status, update_time: numOrNull(o.update_time), paid_time: numOrNull(o.paid_time), rts_sla_time: numOrNull(o.rts_sla_time),

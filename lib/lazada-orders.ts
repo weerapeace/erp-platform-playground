@@ -1,10 +1,11 @@
 /**
  * 🛍 แปลงออเดอร์ Lazada (/orders/get + /orders/items/get) → แถว platform_orders — pure · มีเทสต์ · ไม่ import lib/lazada (ใช้ฝั่งไหนก็ได้)
  * ใช้ที่: app/api/lazada/orders-sync (ตัวดึงอัตโนมัติทุก 15 นาที + ปุ่ม "ดึงตอนนี้")
- * ไม่เก็บที่อยู่/เบอร์ผู้รับ (address_billing / address_shipping ตัดทิ้ง) · ชื่อผู้ซื้อเก็บแค่ชื่อต้น
+ * ไม่เก็บที่อยู่/เบอร์ผู้รับ (address_billing / address_shipping ตัดทิ้ง) · ชื่อผู้ซื้อเก็บแค่ชื่อต้น · จากที่อยู่เก็บแค่ชื่อจังหวัด (buyer_province · 2026-11-30)
  * Lazada 1 แถวรายการ = 1 ชิ้น → รวมตามรหัสร้าน (sku) ได้จำนวน
  */
 import { lazadaOrderStatus, lazadaToInternal, type PlatformOrderStatus } from "@/lib/platform-order-status";
+import { lazadaProvinceOf } from "@/lib/buyer-province";
 
 export type LazOrderItemMapped = { sku_code: string | null; name: string | null; qty: number; price: number | null; variant: string | null; shop_sku: string | null; order_item_ids: string[]; original_price?: number | null; paid_price?: number | null };
 export type LazOrderMapped = {
@@ -14,6 +15,8 @@ export type LazOrderMapped = {
     total: number | null; currency: string; ordered_at: string | null; cod_amount: number;
     tracking_no: string | null; carrier: string | null; package_no: string | null; ship_by_at: string | null;
     raw: Record<string, unknown>;
+    /** จังหวัดผู้ซื้อ (ชื่อเท่านั้น · lib/buyer-province) — ใส่เฉพาะเมื่ออ่านออก (ไม่มี = ไม่ทับค่าเดิม) */
+    buyer_province?: string;
   };
   items: LazOrderItemMapped[];
 };
@@ -73,6 +76,7 @@ export function lazOrderToPlatformOrder(o: Record<string, unknown>, items: Recor
   }
 
   const total = lazMoney(o.price);
+  const province = lazadaProvinceOf(o.address_shipping).province;
   const cod = String(o.payment_method ?? "").toUpperCase() === "COD" ? total ?? 0 : 0;
   return {
     external_order_id: oid,
@@ -86,6 +90,7 @@ export function lazOrderToPlatformOrder(o: Record<string, unknown>, items: Recor
       cod_amount: cod,
       tracking_no: tracking, carrier, package_no: pkg,
       ship_by_at: shipBy == null ? null : new Date(shipBy).toISOString(),
+      ...(province ? { buyer_province: province } : {}),
       raw: { lazada: { ...raw, ...(list[0] ? { item_keys: Object.keys(list[0]), shipping_provider_type: str(list[0].shipping_provider_type), shipping_type: str(list[0].shipping_type), sla: { sla_time_stamp: list[0].sla_time_stamp ?? null, promised_shipping_time: list[0].promised_shipping_time ?? null, fulfillment_sla: list[0].fulfillment_sla ?? null } } : {}) } },
     },
     items: [...by.values()],

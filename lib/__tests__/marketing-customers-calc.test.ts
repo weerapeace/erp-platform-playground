@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCustomers, customerKey, firstProductRepeat, maskedName, productPairs, rangeStats, segmentOf, type CustOrder } from "../marketing-customers-calc";
+import { buildCustomers, customerKey, firstProductRepeat, frequencyBuckets, maskedName, matchQuality, productPairs, provinceBreakdown, rangeStats, segmentOf, spendBuckets, type CustOrder } from "../marketing-customers-calc";
 
 const o = (id: string, name: string, date: string, value = 100): CustOrder => ({ id, key: customerKey("shopee", "b", name), platform: "shopee", brand_id: "b", name, date, value });
 
@@ -50,5 +50,37 @@ describe("สินค้าชิ้นแรก → กลับมาซื�
     const cs = buildCustomers([o("1", "a", "2026-10-01"), o("2", "a", "2026-10-20"), o("3", "b", "2026-10-02"), o("4", "c", "2026-11-20")]);
     const fp = new Map(cs.map((c) => [c.key, ["P1"]]));
     expect(firstProductRepeat(cs, fp, "2026-11-25", { minCustomers: 1 })).toEqual([{ product: "P1", customers: 2, repeated: 1, rate: 0.5 }]);
+  });
+});
+
+describe("รายงานลูกค้า 2026-11-30", () => {
+  it("ความถี่ + ยอดสะสม เป็นช่วง", () => {
+    const cs = [{ visits: 1, spend: 300 }, { visits: 1, spend: 700 }, { visits: 2, spend: 1500 }, { visits: 3, spend: 2500 }, { visits: 6, spend: 6000 }];
+    const f = frequencyBuckets(cs);
+    expect(f.map((b) => b.customers)).toEqual([2, 1, 1, 1]);
+    expect(f[0].avgSpend).toBe(500);
+    expect(spendBuckets(cs).map((b) => b.customers)).toEqual([1, 1, 1, 1, 1]);
+    expect(frequencyBuckets([])[0]).toMatchObject({ customers: 0, avgSpend: 0 });
+  });
+  it("ยอดตามจังหวัด แยก ยังไม่ถาม / ร้านไม่ให้", () => {
+    const r = provinceBreakdown([
+      { key: "a", province: "ชลบุรี", value: 100 }, { key: "a", province: "ชลบุรี", value: 100 }, { key: "b", province: "กรุงเทพมหานคร", value: 300 },
+      { key: "c", province: null, value: 50 }, { key: "d", province: "", value: 50 },
+    ]);
+    expect(r).toMatchObject({ known: 3, pending: 1, hidden: 1, total: 5 });
+    expect(r.rows[0]).toMatchObject({ province: "กรุงเทพมหานคร", customers: 1, orders: 1, sales: 300 });
+    expect(r.rows[1]).toMatchObject({ province: "ชลบุรี", customers: 1, orders: 2 });
+    expect(r.rows[0].share).toBeCloseTo(0.6);
+  });
+  it("ความแม่นการจับคู่ต่อร้าน", () => {
+    const q = matchQuality([
+      ...Array.from({ length: 10 }, (_, i) => ({ platform: "shopee", name: `u${i}` })),
+      ...Array.from({ length: 4 }, () => ({ platform: "lazada", name: "s***a" })), { platform: "lazada", name: null },
+      { platform: "line", name: null },
+      { platform: "web", name: "a" }, { platform: "web", name: null },
+    ]);
+    const lv = Object.fromEntries(q.map((x) => [x.platform, x.level]));
+    expect(lv).toEqual({ shopee: "good", lazada: "masked", line: "none", web: "partial" });
+    expect(q[0].platform).toBe("shopee");
   });
 });

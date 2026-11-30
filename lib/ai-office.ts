@@ -201,6 +201,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/platform-fees/route.ts", "lib/marketing-fees-server.ts", "lib/marketing-profit-calc.ts"],
   },
   {
+    id: "buyer-province", zone: "marketing", kind: "auto", icon: "📍",
+    title: "ผู้เติมจังหวัดลูกค้า", titleEn: "Buyer province filler",
+    does: "ทุก 30 นาทีถาม Shopee, TikTok และ Lazada ว่าออเดอร์ส่งไปจังหวัดไหน แล้วจดแค่ชื่อจังหวัดไว้ให้รายงานลูกค้า (ไม่เก็บชื่อ เบอร์ หรือที่อยู่เต็ม)",
+    trigger: "ทุก 30 นาที", cron: "/api/cron/buyer-province", everyHours: 1,
+    can: ["อ่านที่อยู่ผู้รับจากร้าน (เก็บแค่จังหวัด)", "จดจังหวัดในออเดอร์ของเรา"], cannot: ["แก้อะไรบนร้าน", "เก็บชื่อ เบอร์ หรือที่อยู่เต็มของลูกค้า"],
+    source: "บันทึกรอบล่าสุด", href: "/marketing/dashboard",
+    files: ["app/api/cron/buyer-province/route.ts", "app/api/cron/buyer-province/fill.ts", "lib/buyer-province.ts"],
+  },
+  {
     id: "platform-cross-daily", zone: "sales", kind: "auto", icon: "🧾",
     title: "ผู้สรุปเช็กข้ามร้าน", titleEn: "Cross-shop daily digest",
     does: "ทุกเช้าดูว่ามีรุ่นที่ยังไม่ลงบางร้าน หรือราคาบนร้านไม่ตรงระบบ เพิ่มขึ้นจากเมื่อวานไหม แล้วแจ้งกระดิ่ง",

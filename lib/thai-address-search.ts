@@ -78,5 +78,25 @@ export function searchThaiAddress(q: string, limit = 10): ThaiAddress[] {
   return scored.slice(0, limit).map((x) => x.a);
 }
 
+let byPostal: Map<string, string> | null = null;
+/**
+ * รหัสไปรษณีย์ 5 หลัก → จังหวัด (รหัสที่คร่อม 2 จังหวัด = จังหวัดที่มีตำบลมากกว่า) · ไม่รู้จัก = null
+ * ใช้ที่: lib/buyer-province-server (จังหวัดผู้ซื้อ เมื่อร้านปิดบังชื่อจังหวัดแต่ให้รหัสไปรษณีย์)
+ */
+export function provinceByPostal(postal: string | null | undefined): string | null {
+  const p = String(postal ?? "").trim();
+  if (!/^\d{5}$/.test(p)) return null;
+  if (!byPostal) {
+    const count = new Map<string, Map<string, number>>();
+    for (const a of expand()) {
+      const m = count.get(a.postal) ?? new Map<string, number>();
+      m.set(a.province, (m.get(a.province) ?? 0) + 1);
+      count.set(a.postal, m);
+    }
+    byPostal = new Map([...count].map(([z, m]) => [z, [...m].sort((x, y) => y[1] - x[1])[0][0]]));
+  }
+  return byPostal.get(p) ?? null;
+}
+
 /** จำนวนรายการทั้งหมด (ไว้เช็กว่าถอดรูปถูก) */
 export const thaiAddressCount = () => expand().length;
