@@ -22,6 +22,7 @@ type Row = { id: string; customer_name: string | null; channel: string; tags: st
 const MAX = 200;
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const gate = await guardApi(request, "chat.view"); if (gate) return gate;   // ต้องล็อกอิน + ดูแชทได้ก่อนทุกคำสั่ง (สิทธิ์เฉพาะคำสั่งเช็กต่อด้านล่าง)
   const body = (await request.json().catch(() => ({}))) as { ids?: unknown; action?: string; tag?: unknown; user_id?: unknown; status?: unknown; prev?: unknown };
   const admin = supabaseAdmin();
 
