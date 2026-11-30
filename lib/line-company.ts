@@ -26,7 +26,7 @@ export const COMPANY_MENU_LABEL: Record<CompanyMenuKind, string> = {
 /** คำสั่งที่ปุ่มเมนูส่งมาได้ (รายการปิด — ค่าอื่นไม่รับ) */
 export type CompanyAction =
   | "i_am_staff" | "i_am_customer" | "talk"
-  | "payslip" | "warning" | "piecework" | "upload" | "attendance" | "notify" | "help"
+  | "payslip" | "warning" | "piecework" | "upload" | "attendance" | "notify" | "help" | "tasks"
   | "orders" | "schedule" | "products" | "designs" | "quotes"
   | "overview" | "all_staff" | "all_orders" | "chat_queue";
 
@@ -41,6 +41,7 @@ export const COMPANY_ACTIONS: Record<CompanyAction, { label: string; hint: strin
   attendance: { label: "ลา/เข้างาน", hint: "ดูวันลาคงเหลือ", kinds: ["employee"] },
   notify: { label: "แจ้งเตือน", hint: "เรื่องที่ต้องรู้", kinds: ["employee"] },
   help: { label: "ติดต่อ HR", hint: "ถามเรื่องอื่น", kinds: ["employee"] },
+  tasks: { label: "งานของฉัน", hint: "งาน Task · อนุมัติ", kinds: ["employee", "admin"] },
   upload: { label: "ส่งไฟล์งาน", hint: "ส่งไฟล์เข้าระบบ", kinds: ["employee", "customer"] },
   orders: { label: "เช็คสถานะงาน", hint: "ผลิตถึงไหนแล้ว", kinds: ["customer"] },
   schedule: { label: "ตารางส่งงาน", hint: "ปฏิทินนัดส่ง", kinds: ["customer"] },
@@ -63,12 +64,12 @@ export const HINT_MAX = 30;
 
 const btn = (act: CompanyAction): CompanyMenuButton => ({ act, label: COMPANY_ACTIONS[act].label, hint: COMPANY_ACTIONS[act].hint });
 
-/** ค่าตั้งต้น = ตามผังที่เจ้าของเลือก (2026-11-21 · แบบ B 4 ปุ่ม) */
+/** ค่าตั้งต้น = ตามผังที่เจ้าของเลือก (2026-11-21 · แบบ B 4 ปุ่ม) + ปุ่ม "งานของฉัน" พนักงาน/แอดมิน (2026-11-30 ข้อ 1 · หน้าเล็ก ?me=tasks) */
 export const DEFAULT_COMPANY_LAYOUT: CompanyMenuLayout = {
   guest: [btn("i_am_staff"), btn("i_am_customer"), btn("talk")],
-  employee: [btn("payslip"), btn("warning"), btn("piecework"), btn("help")],
+  employee: [btn("payslip"), btn("warning"), btn("piecework"), btn("tasks"), btn("help")],
   customer: [btn("orders"), btn("schedule"), btn("talk"), btn("products")],
-  admin: [btn("overview"), btn("all_staff"), btn("all_orders"), btn("chat_queue")],
+  admin: [btn("overview"), btn("tasks"), btn("all_staff"), btn("all_orders"), btn("chat_queue")],
 };
 
 /** ปุ่มที่ใส่ในเมนูชุดนี้ได้ */
@@ -176,10 +177,10 @@ export const TAB_POSTBACK_PREFIX = "cmptab=";
 
 /** ตัวเมนูที่ส่งให้ LINE สร้าง (POST /v2/bot/richmenu) */
 /** ปุ่มที่เปิดหน้าเล็กในไลน์ได้ทันที (รอบ 3 พนักงาน · รอบ 4 ลูกค้า) — มีรหัส LIFF = ปุ่มเปิดลิงก์ ไม่ต้องรอบอทตอบ */
-export type LiffPageAction = "payslip" | "warning" | "piecework" | "orders" | "schedule";
-export const LIFF_PAGE_ACTIONS: readonly LiffPageAction[] = ["payslip", "warning", "piecework", "orders", "schedule"];
+export type LiffPageAction = "payslip" | "warning" | "piecework" | "orders" | "schedule" | "tasks";
+export const LIFF_PAGE_ACTIONS: readonly LiffPageAction[] = ["payslip", "warning", "piecework", "orders", "schedule", "tasks"];
 const isLiffPageAction = (a: CompanyAction): a is LiffPageAction => (LIFF_PAGE_ACTIONS as readonly string[]).includes(a);
-const LIFF_PAGE_NAME: Record<LiffPageAction, string> = { payslip: "สลิปเงินเดือน", warning: "ใบเตือน", piecework: "งานเหมา", orders: "สถานะงาน", schedule: "ตารางส่งงาน" };
+const LIFF_PAGE_NAME: Record<LiffPageAction, string> = { payslip: "สลิปเงินเดือน", warning: "ใบเตือน", piecework: "งานเหมา", orders: "สถานะงาน", schedule: "ตารางส่งงาน", tasks: "งานของฉัน (Task)" };
 export const liffPageLink = (liffId: string, act: LiffPageAction) => `https://liff.line.me/${liffId}?me=${act}`;
 
 /** ปุ่ม "ฉันเป็นพนักงาน/ลูกค้า" ของคนที่ยังไม่ผูก = เปิดหน้ายืนยันตัวตนทันที (cq=menu.staff|menu.customer · lib/line-company-qr) */
@@ -268,6 +269,7 @@ ${verifyPageLink(liffId, "customer")}`;
     case "piecework":
     case "orders":
     case "schedule":
+    case "tasks":
       // ข้อมูลส่วนตัว/ของร้านไม่พิมพ์ในแชต — ส่งลิงก์หน้าเล็ก (เช็กตัวตนใหม่ทุกครั้ง)
       return liffId ? `${hi}กดลิงก์นี้เพื่อเปิดดู${LIFF_PAGE_NAME[act]}${who === "customer" ? "ของร้าน" : "ของคุณ"}
 ${liffPageLink(liffId, act)}` : `${hi}${SOON}`;

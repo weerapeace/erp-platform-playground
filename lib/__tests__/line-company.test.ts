@@ -36,10 +36,11 @@ describe("ไลน์บริษัท — เมนูล่างจอ", ()
     expect(tabs[2].x + tabs[2].width).toBe(RICH_MENU_W);
   });
 
-  it("ค่าตั้งต้นตามผังเจ้าของ: พนักงาน เงินเดือน+ใบเตือน · ลูกค้า เช็คสถานะ+ตารางส่งงาน · 4 ปุ่ม", () => {
+  it("ค่าตั้งต้นตามผังเจ้าของ: พนักงาน เงินเดือน+ใบเตือน (+งานของฉัน 2026-11-30 = 5 ปุ่ม) · ลูกค้า เช็คสถานะ+ตารางส่งงาน · 4 ปุ่ม", () => {
     expect(DEFAULT_COMPANY_LAYOUT.employee.map((b) => b.act).slice(0, 2)).toEqual(["payslip", "warning"]);
     expect(DEFAULT_COMPANY_LAYOUT.customer.map((b) => b.act).slice(0, 2)).toEqual(["orders", "schedule"]);
-    expect(DEFAULT_COMPANY_LAYOUT.employee).toHaveLength(4);
+    expect(DEFAULT_COMPANY_LAYOUT.employee).toHaveLength(5);
+    expect(DEFAULT_COMPANY_LAYOUT.employee.some((b) => b.act === "tasks")).toBe(true);
     expect(DEFAULT_COMPANY_LAYOUT.customer).toHaveLength(4);
     expect(DEFAULT_COMPANY_LAYOUT.customer.some((b) => b.act === "talk")).toBe(true);
   });

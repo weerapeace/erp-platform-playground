@@ -5,6 +5,7 @@
  *   ผู้เรียกต้องเช็กสิทธิ์ tasks.create เอง
  */
 import { writeAudit } from "@/lib/audit";
+import { taskLiffLink } from "@/lib/line-task-view";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { approvedStatusKeys, defaultStatusKey, getStatusMeta } from "@/lib/creative-statuses-server";
 import { nextTaskNo, nextContentNo, notify, employeeLabelMap, employeeAuthId, setSubtaskAssignees, setTaskAssignees, setTaskReviewers, pushTasksLineTpl, taskLink, materializeContentSubtasks } from "@/lib/creative-tasks-server";
@@ -148,7 +149,7 @@ export async function createCreativeTask(
       const empMap = await employeeLabelMap(admin, [f.assignee_id, f.reviewer_id, f.approver_id, f.assigned_by_id, ...taskAssignees].filter(Boolean) as string[]);
       const flat = flattenTask(f, empMap);
       const names = taskAssignees.length ? taskAssignees.map((id) => empMap.get(id)).filter(Boolean).join(", ") : (flat.assignee_label as string) ?? "";
-      await pushTasksLineTpl(admin, "new_task", { ...flat, assignees: names, due: flat.due_date, task: `${taskNo} ${title}`.trim(), link: taskLink(String(row.id)) });
+      await pushTasksLineTpl(admin, "new_task", { ...flat, assignees: names, due: flat.due_date, task: `${taskNo} ${title}`.trim(), link: taskLiffLink(String(row.id)), link_full: taskLink(String(row.id)) });
     }
   } catch { /* noop */ }
 

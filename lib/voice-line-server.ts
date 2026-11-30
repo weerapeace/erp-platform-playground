@@ -20,8 +20,13 @@ import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
 import { globalSearch } from "@/lib/global-search-server";
 import { loadListingContext } from "@/lib/product-listing-context";
 import { suggestTagsForNewItemFromDb } from "@/lib/tag-suggest-server";
+import { loadTaskInbox } from "@/lib/task-inbox-server";
+import { dueLabel, overdueDays, todayBkk } from "@/lib/task-inbox";
+import { taskLiffLink } from "@/lib/line-task-view";
 import { fetchLineAudio, lineReplyMessages, lineShowLoading } from "@/lib/line-intake";
 import type { LineIdentity } from "@/lib/line-identity";
+import { lineErpUser, type LineErpUser } from "@/lib/line-erp-user-server";
+export { lineErpUser } from "@/lib/line-erp-user-server";
 import { loadVoiceSettings, transcribeVoiceAudio, voiceAllowedForUser } from "@/lib/voice-assistant-server";
 import { isVoiceGateError, runVoiceCommand } from "@/lib/voice-assistant-brain-server";
 import { signVoiceLink, type VoiceLinkPayload } from "@/lib/voice-link-token";
@@ -42,7 +47,7 @@ type Pending =
   | { kind: "parent"; action: ParentAction; target?: string; choices: VoiceChoice[] };
 type Session = { turns: VoiceTurn[]; pending: Pending | null };
 type Out = { messages: LineMsg[]; say: string; pending: Pending | null };
-export type VoiceLineUser = { userId: string; name: string };
+export type VoiceLineUser = LineErpUser;
 type Ctx = { admin: Admin; base: string; user: VoiceLineUser; can: CanFn; settings: VoiceSettings; dry: boolean; lineUserId: string | null };
 
 const RECORD_SKIP = new Set(["page", "guide", "command"]);
@@ -57,21 +62,6 @@ const say = (text: string, pending: Pending | null = null, quick?: LineMsg): Out
 
 /* ─────────── ใครคนนี้ในระบบ ─────────── */
 
-/** คนไลน์ → บัญชี ERP ที่ใช้สั่งงานได้ · ลูกค้า/ถูกระงับ/พนักงานที่ HR ยังไม่ยืนยัน/ไม่มีบัญชี = null */
-export async function lineErpUser(admin: Admin, id: LineIdentity): Promise<VoiceLineUser | null> {
-  if (id.who === "admin") return { userId: id.userId, name: id.name };
-  let q;
-  if (id.who === "employee") {
-    if (!id.hrConfirmed) return null;   // ผูกด้วยรหัส+เบอร์ที่ HR ยังไม่ยืนยัน = ยังไม่เชื่อว่าเป็นตัวจริง
-    q = admin.from("user_profiles").select("id, display_name, username").eq("employee_id", id.employeeId).eq("active", true).limit(1);
-  } else if (id.who === "unknown") {
-    q = admin.from("user_profiles").select("id, display_name, username").eq("line_user_id", id.lineUserId).eq("active", true).limit(1);
-  } else return null;
-  const { data, error } = await q;
-  if (error) throw new Error(`user_profiles: ${error.message}`);
-  const u = (data?.[0] ?? null) as { id?: string; display_name?: string; username?: string } | null;
-  return u?.id ? { userId: t(u.id), name: t(u.display_name) || t(u.username) || (id.who === "employee" ? id.name : "") } : null;
-}
 
 /* ─────────── ความจำบทสนทนา (10 นาที) ─────────── */
 
@@ -187,11 +177,30 @@ function createNewCard(ctx: Ctx, page: { label: string; href: string }, values: 
     buttons: [{ label: "เปิดฟอร์มที่กรอกไว้", uri: tokenLink(ctx, page.href.split("?")[0], { k: "new", href: page.href, values }), primary: true }] })], say: text, pending: null };
 }
 
+/** "เหลืองานอะไร" → การ์ดสรุป + รายการงานด่วน (แตะ = หน้าเล็กงานของฉัน · ล็อกอินด้วยไลน์) — ตัวโหลดเดียวกับแท็บ Task ในศูนย์แจ้งเตือน */
+async function myTasks(ctx: Ctx, said: string): Promise<Out> {
+  if (!ctx.can("tasks.view")) return say("บัญชีนี้ยังไม่มีสิทธิ์ดูงาน Task ขอสิทธิ์จากผู้ดูแลก่อนครับ");
+  const r = await loadTaskInbox(ctx.admin, ctx.user.userId, ctx.can("tasks.approve"));
+  if ("error" in r) return say("โหลดงานไม่สำเร็จ ลองใหม่อีกครั้งครับ");
+  const today = todayBkk();
+  const all = [...r.data.review, ...r.data.revision, ...r.data.assigned];
+  const overdue = all.filter((x) => (overdueDays(x.due_date, today) ?? -1) > 0).length;
+  if (!all.length) return { messages: [cardMsg({ title: "ไม่มีงานค้างครับ", sub: "ไม่มีงานรอคุณตรวจ ต้องแก้ หรือมอบให้คุณ", buttons: [{ label: "เปิดงานของฉัน", uri: taskLiffLink() }] })], say: "ไม่มีงานค้างครับ", pending: null };
+  const head = `รอคุณตรวจ ${r.data.review.length} · ต้องแก้ ${r.data.revision.length} · มอบให้คุณ ${r.data.assigned.length} · เกินกำหนด ${overdue}`;
+  const items = all.slice(0, 5).map((x) => ({
+    label: `${x.task_no ? `${x.task_no} · ` : ""}${x.title}`,
+    sub: [r.data.review.includes(x) ? "รอคุณตรวจ" : r.data.revision.includes(x) ? "ต้องแก้" : "มอบให้คุณ", dueLabel(x.due_date, today).text].join(" · "),
+    uri: taskLiffLink(x.id),
+  }));
+  return { messages: [listMsg({ title: `งานของคุณ (${all.length}) — ${head}`, items, footer: { label: "เปิดงานทั้งหมด", uri: taskLiffLink(), primary: true }, alt: `งานของคุณ ${all.length} งาน` })], say: said || `มีงาน ${all.length} งาน ${head}`, pending: null };
+}
+
 /** คำตอบจากสมอง → ข้อความ LINE */
 async function followUp(ctx: Ctx, r: VoiceReply, pending: Pending | null): Promise<Out> {
   if ((r.action === "open_page" || r.action === "cross_check") && r.page) {
     return { messages: [cardMsg({ title: r.page.label, sub: r.say, buttons: [{ label: "เปิดหน้านี้", uri: link(ctx, r.page.href), primary: true }] })], say: r.say, pending: null };
   }
+  if (r.action === "my_tasks") return myTasks(ctx, r.say);
   if (r.action === "open_record" && r.query) return openRecord(ctx, r.query, r.say);
   if (r.action === "add_sku") return offerCategories(ctx, r.sku ?? {}, "");
   if (PARENT_ACTIONS.includes(r.action as ParentAction) && r.query) return findParents(ctx, r.query, r.action as ParentAction, r.target);

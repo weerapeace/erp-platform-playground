@@ -365,7 +365,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
       if (!res.ok) { push("assistant", j.error || "ผู้ช่วยตอบไม่ได้ตอนนี้ ลองใหม่อีกครั้ง"); return; }
       say(j.say);
       setShopCard(null);
-      if ((j.action === "open_page" || j.action === "cross_check") && j.page) { setChoices([]); router.push(j.page.href); }
+      if ((j.action === "open_page" || j.action === "cross_check" || j.action === "my_tasks") && j.page) { setChoices([]); router.push(j.page.href); }
       else if (j.action === "add_sku") await offerCategories(j.sku ?? {});
       else if ((j.action === "product_detail" || j.action === "list_all_shops" || j.action === "shop_status" || j.action === "copy_to_shop") && j.query) await findParents(j.query, j.action, j.target);
       else if (j.action === "open_record" && j.query) await openRecord(j.query);

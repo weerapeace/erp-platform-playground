@@ -53,7 +53,7 @@ export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply>
   const settings = channel === "line" ? voiceSettingsForLine(input.settings) : input.settings;
 
   const pages = await listVisiblePages(can);
-  const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view") };
+  const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view"), canTasks: can("tasks.view") };
   const system = buildVoiceSystemPrompt(pages, perms, settings);
   const content = [{ type: "text", text: buildVoiceUserPayload({ text, history, choices, path, pageCaps }) }];
   const ctx = { request: input.request ?? null, userId, effort: "low" as const };

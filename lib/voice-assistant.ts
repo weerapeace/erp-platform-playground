@@ -14,7 +14,7 @@
 
 export const VOICE_ACTIONS = [
   "open_page", "add_sku", "product_detail",
-  "open_record", "search_here", "create_new",
+  "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
   "choose", "none",
 ] as const;
@@ -43,6 +43,8 @@ export type VoiceReply = {
   pageChoices?: { id: string; label: string; href: string }[];
 };
 
+/** หน้างาน Task ของฉัน (คำสั่ง my_tasks บนเว็บ) */
+export const MY_TASKS_HREF = "/tasks";
 /** ลิงก์มุมมองตรวจข้ามร้าน (หน้าสินค้าบนแพลตฟอร์ม) */
 export const CROSS_CHECK_HREF = "/master/platform-catalog?view=cross";
 
@@ -50,7 +52,7 @@ export const CROSS_CHECK_HREF = "/master/platform-catalog?view=cross";
 
 /** คำสั่งที่ตั้งค่าได้ (choose/none เป็นกลไก ไม่ใช่คำสั่ง) */
 export const VOICE_COMMANDS = [
-  "open_record", "search_here", "create_new",
+  "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
   "open_page", "add_sku", "product_detail",
 ] as const;
@@ -99,6 +101,10 @@ export const VOICE_COMMAND_INFO: Record<VoiceCommandKey, VoiceCommandInfo> = {
   create_new: {
     label: "สร้างใหม่พร้อมค่า", icon: "i:file-plus", group: "base", desc: "เปิดฟอร์ม \"เพิ่มใหม่\" ของหน้านั้น (ของเดิม) พร้อมเติมค่าที่พูดลงช่องที่ชื่อตรงกัน · คนกดบันทึกเอง",
     modes: ["form"], modeLabels: { form: "เปิดฟอร์มให้คนกดบันทึก" }, examples: ["สร้างลูกค้าใหม่ ชื่อร้านเจริญผล เบอร์ 0812345678"],
+  },
+  my_tasks: {
+    label: "งานที่เหลือของฉัน", icon: "i:list-check", group: "base", desc: "สรุปงาน Task ที่รอคุณตรวจ / ต้องแก้ / มอบให้คุณ / เกินกำหนด · ไม่แก้ข้อมูล · ในไลน์ = การ์ดสรุป + เปิดหน้าเล็ก \"งานของฉัน\"",
+    modes: ["form"], modeLabels: { form: "สรุป + เปิดงานของฉัน" }, examples: ["เหลืองานอะไรบ้าง", "มีงานรอฉันตรวจไหม"],
   },
   list_all_shops: {
     label: "ลงสินค้าทุกร้าน", icon: "i:cloud-upload", group: "platform", pages: PLATFORM_PAGES,
@@ -190,6 +196,7 @@ export const VOICE_LINE_HOW: Record<VoiceCommandKey, string> = {
   shop_status: "ตอบในแชตเลย (การ์ดสถานะร้าน)",
   copy_to_shop: "บอกต้นแบบ/ปลายทาง + ลิงก์เปิดตัวช่วยลงสินค้า · คนกดลงเอง",
   cross_check: "ลิงก์เปิดหน้าตรวจข้ามร้าน",
+  my_tasks: "การ์ดสรุปงาน (รอตรวจ/ต้องแก้/ทำอยู่/เกินกำหนด) + แตะงานเปิดหน้าเล็ก \"งานของฉัน\" (ล็อกอินด้วยไลน์ · อนุมัติ/เปลี่ยนสถานะได้)",
   open_page: "ลิงก์เปิดหน้า (ไม่แน่ใจ = รายการหน้าให้แตะ)",
   add_sku: "ถามประเภท (ปุ่มให้แตะ) → การ์ดร่าง SKU + ลิงก์ฟอร์มที่กรอกไว้ · ไม่บันทึกในแชต",
   product_detail: "ลิงก์เปิดหน้าสินค้าที่ตัวช่วยเขียนรายละเอียด",
@@ -250,7 +257,7 @@ function cleanValues(v: unknown): Record<string, string> {
 }
 
 /** สิทธิ์ที่ผู้ช่วยต้องรู้ (ฝั่งเซิร์ฟเวอร์เช็กจริงก่อนส่ง) */
-export type VoicePerms = { canAddSku: boolean; canEditProducts?: boolean; canPlatforms?: boolean };
+export type VoicePerms = { canAddSku: boolean; canEditProducts?: boolean; canPlatforms?: boolean; canTasks?: boolean };
 
 const PLATFORM_ACTIONS: VoiceAction[] = ["list_all_shops", "shop_status", "copy_to_shop", "cross_check"];
 
@@ -306,6 +313,10 @@ export function normalizeVoiceReply(
     const p = opts.pages.find((x) => x.id === id);
     if (!p) return { say: "ไม่เจอหน้าที่จะสร้างใบใหม่ในเมนูที่คุณเข้าได้ ลองพูดชื่อหน้าอีกครั้ง", action: "none" };
     return { say: say || `เปิดฟอร์มเพิ่มใหม่ของ ${p.label} ให้แล้ว ตรวจแล้วกดบันทึกครับ`, action, page: { id: p.id, label: p.label, href: p.href }, values: cleanValues(r.values) };
+  }
+  if (action === "my_tasks") {
+    if (opts.canTasks === false) return { say: "บัญชีนี้ยังไม่มีสิทธิ์ดูงาน Task ให้หัวหน้าหรือแอดมินเปิดสิทธิ์ให้ก่อน", action: "none" };
+    return { say: say || "สรุปงานของคุณให้แล้วครับ", action, page: { id: "my_tasks", label: "งานของฉัน", href: MY_TASKS_HREF } };
   }
   if (PLATFORM_ACTIONS.includes(action)) {
     if (opts.canPlatforms === false) return { say: "บัญชีนี้ยังไม่มีสิทธิ์ดูการลงสินค้าบนแพลตฟอร์ม ให้หัวหน้าหรือแอดมินเปิดสิทธิ์ให้ก่อน", action: "none" };
@@ -399,6 +410,7 @@ const RULES: Record<VoiceCommandKey, string> = {
   list_all_shops: "list_all_shops = ผู้ใช้อยากลง/เอาสินค้าขึ้นร้านออนไลน์ทุกร้าน (หรือร้านที่ยังไม่ลง) → query = ชื่อหรือรหัสสินค้า",
   shop_status: "shop_status = ผู้ใช้ถามว่าสินค้านี้ลงร้านไหนแล้ว/อยู่บนร้านไหน → query = ชื่อหรือรหัสสินค้า",
   copy_to_shop: "copy_to_shop = ผู้ใช้อยากก๊อป/ลงสินค้าไปร้านอื่นโดยใช้รายการบนร้านที่ลงแล้วเป็นต้นแบบ → query = ชื่อหรือรหัสสินค้า · target = ชื่อร้านปลายทางที่พูด (เช่น Lazada) ไม่พูด = เว้นว่าง",
+  my_tasks: "my_tasks = ผู้ใช้ถามว่าเหลืองานอะไร / มีงานอะไรค้าง / งานรอตรวจ / งานของฉัน (งาน Task) → ไม่ต้องใส่ค่าอื่น",
   cross_check: "cross_check = ผู้ใช้อยากดูหน้าตรวจข้ามร้าน / ดูว่าสินค้าแต่ละตัวลงร้านไหน ข้อมูลตรงกันไหม (ไม่ระบุสินค้าตัวเดียว)",
 };
 
@@ -417,6 +429,7 @@ export function buildVoiceSystemPrompt(
   const ex = (k: VoiceCommandKey) => (settings.commands[k].examples.length ? ` · ตัวอย่างคำพูด: ${settings.commands[k].examples.map((x) => `"${x}"`).join(", ")}` : "");
   const denied = (k: VoiceCommandKey): string | null => {
     if (k === "add_sku" && !perms.canAddSku) return "ผู้ใช้คนนี้ไม่มีสิทธิ์เพิ่มสินค้า → ถ้าขอเพิ่ม SKU ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
+    if (k === "my_tasks" && perms.canTasks === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์ดูงาน Task → ถ้าถามเรื่องงานที่เหลือ ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
     if (k === "product_detail" && perms.canEditProducts === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์แก้ข้อมูลสินค้า → ถ้าขอทำรายละเอียดสินค้า ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
     if (VOICE_COMMAND_INFO[k].group === "platform" && perms.canPlatforms === false) return `ผู้ใช้คนนี้ไม่มีสิทธิ์ดูการลงสินค้าบนแพลตฟอร์ม → ถ้าขอ "${VOICE_COMMAND_INFO[k].label}" ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน`;
     return null;
