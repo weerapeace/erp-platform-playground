@@ -498,7 +498,7 @@ function PlatformOrdersInner() {
 
       {sel.size > 0 && view === "todo" && (
         <BulkActionBar count={sel.size} unit="ออเดอร์" onClear={() => setSel(new Set())}>
-          {canManage && <button type="button" onClick={() => setArrangeIds(selIds)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="นัดส่งกับร้าน (Shopee) แล้วพิมพ์ใบปะหน้าจริงต่อเลย · ยืนยันก่อนทุกครั้ง"><Icon value="i:truck-delivery" />พร้อมส่ง + ใบปะหน้า</button>}
+          {canManage && <button type="button" onClick={() => setArrangeIds(selIds)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="นัดส่งกับร้าน (Shopee · TikTok) แล้วพิมพ์ใบปะหน้าจริงต่อเลย · ยืนยันก่อนทุกครั้ง"><Icon value="i:truck-delivery" />พร้อมส่ง + ใบปะหน้า</button>}
           <button type="button" onClick={() => openPrint("pick")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:list-check" />ใบหยิบรวม</button>
           <button type="button" onClick={() => openPrint("pack")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:package" />ใบแพ็ก</button>
           <button type="button" onClick={() => openPrint("label")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:printer" />ใบปะหน้า</button>

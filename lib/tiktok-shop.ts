@@ -576,3 +576,39 @@ export function ttsCategoryLeafPaths(cats: Record<string, unknown>[]): TtsCatego
 export async function ttsGetAuthorizedShops(accessToken: string): Promise<TtsShop[]> {
   return ttsShopsFromApi(await ttsApi("GET", "/authorization/202309/shops", accessToken, { scope: "Shop Authorized Information (seller.authorization.info)" }));
 }
+
+// ───────── นัดส่ง + ใบปะหน้า (fulfillment 202309 · 2026-11-30) ─────────
+// เอกสาร (อ่าน 2026-11-30 · partner.tiktokshop.com/docv2/page/<ship-package|get-package-handover-time-slots|get-package-shipping-document>-202309)
+//   Ship Package: POST /fulfillment/202309/packages/{id}/ship · สิทธิ์ seller.fulfillment.basic · handover_method PICKUP | DROP_OFF · pickup_slot ไม่บังคับ
+//     ⚠️ เปลี่ยนสถานะบนร้าน (AWAITING_SHIPMENT → AWAITING_COLLECTION) ย้อนจากระบบไม่ได้ · 11006021 = ส่งไปแล้ว
+//   รอบรับ: GET .../handover_time_slots · สิทธิ์ seller.fulfillment.package.write (ร้านเรายังไม่เปิด → ใช้ไม่ได้ = TikTok เลือกรอบให้เอง)
+//   ใบปะหน้า: GET .../shipping_documents?document_type=SHIPPING_LABEL&document_size=A6 → doc_url (PDF) + tracking_number · พิมพ์ไม่ได้หลังขนส่งรับแล้ว
+export const TTS_FULFILL_SCOPE = "Fulfillment Basic (seller.fulfillment.basic)";
+export const TTS_PACKAGE_WRITE_SCOPE = "Package Split And Combine (seller.fulfillment.package.write)";
+
+export type TtsHandover = { canPickup: boolean; canDropOff: boolean; dropOffUrl: string | null; slots: { start: number; end: number; available: boolean }[] };
+/** อ่านคำตอบรอบรับ (TikTok สะกด avaliable ผิดเอง — รับทั้งสองแบบ) */
+export function ttsHandoverOf(d: Record<string, unknown>): TtsHandover {
+  return {
+    canPickup: d.can_pickup === true, canDropOff: d.can_drop_off === true, dropOffUrl: str(d.drop_off_point_url),
+    slots: arrOf(d.pickup_slots).map((s) => ({ start: Number(s.start_time) || 0, end: Number(s.end_time) || 0, available: (s.available ?? s.avaliable) !== false }))
+      .filter((s) => s.start > 0),
+  };
+}
+export async function ttsGetHandoverSlots(accessToken: string, shopCipher: string, packageId: string): Promise<TtsHandover> {
+  return ttsHandoverOf(await ttsApi("GET", `/fulfillment/202309/packages/${encodeURIComponent(packageId)}/handover_time_slots`, accessToken, { query: { shop_cipher: shopCipher }, scope: TTS_PACKAGE_WRITE_SCOPE }));
+}
+
+export type TtsShipBody = { handover_method: "PICKUP" | "DROP_OFF"; pickup_slot?: { start_time: number; end_time: number } };
+/** ⚠️ นัดส่ง 1 กล่อง (ย้อนจากระบบไม่ได้) */
+export async function ttsShipPackage(accessToken: string, shopCipher: string, packageId: string, body: TtsShipBody): Promise<void> {
+  await ttsApi("POST", `/fulfillment/202309/packages/${encodeURIComponent(packageId)}/ship`, accessToken, { query: { shop_cipher: shopCipher }, body, scope: TTS_FULFILL_SCOPE });
+}
+
+/** ลิงก์ไฟล์ใบปะหน้า (อายุสั้น — ดาวน์โหลดทันที) + เลขพัสดุ */
+export async function ttsGetShippingDocument(accessToken: string, shopCipher: string, packageId: string, size: "A6" | "A5" = "A6"): Promise<{ docUrl: string | null; tracking: string | null }> {
+  const d = await ttsApi("GET", `/fulfillment/202309/packages/${encodeURIComponent(packageId)}/shipping_documents`, accessToken, {
+    query: { shop_cipher: shopCipher, document_type: "SHIPPING_LABEL", document_size: size }, scope: TTS_FULFILL_SCOPE,
+  });
+  return { docUrl: str(d.doc_url), tracking: str(d.tracking_number) };
+}

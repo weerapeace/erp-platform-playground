@@ -8,7 +8,7 @@
 | ร้าน | สถานะ |
 |---|---|
 | Shopee (shopee_api) | ✅ เปิดแล้ว (รอบนี้) |
-| TikTok (tiktok_api) | ⏳ รอบถัดไป — นับในแท็บ "รอนัดส่ง" แต่กดได้ที่ Seller Center ก่อน |
+| TikTok (tiktok_api) | ✅ เปิดแล้ว (2026-11-30 รอบ 2) — นัดรับ/ไปส่งเอง · TikTok เลือกรอบรับให้เอง (ดูหมายเหตุ) |
 | Lazada (lazada_api) | ⏳ หลัง TikTok — ต้องเชื่อมร้านใหม่ก่อน (IG หมด 10 ธ.ค. · LM หมด 13 ธ.ค.) |
 | ออเดอร์จากเมล (email) | 🚫 ห้ามเด็ดขาด — ร้านส่งไปแล้วนอกระบบ |
 
@@ -30,6 +30,13 @@
 หน้าพิมพ์ใบปะหน้า → ติ๊ก **ต่อหน้าโน้ตท้ายใบ** (จำต่อเครื่อง · ค่าเริ่มเปิด)
 - ใส่เฉพาะใบที่ **หลายชิ้น** หรือ **มีข้อความลูกค้า** · มี เลขออเดอร์ · จำนวนชิ้น · SKU × จำนวน + ชื่อ · ข้อความลูกค้า
 - วาดเป็นรูปในเครื่อง (ภาษาไทยขึ้นแน่นอน) ขนาด 4×6 นิ้ว · ไม่มีที่อยู่/เบอร์ลูกค้า
+
+## TikTok (รอบ 2 · 2026-11-30)
+- นัดส่ง = `POST /fulfillment/202309/packages/{id}/ship` (handover_method PICKUP / DROP_OFF) · สิทธิ์ seller.fulfillment.basic (ร้าน LM มีแล้ว)
+- เลือกวันรับเองได้ต่อเมื่อเปิดสิทธิ์ **Package Split And Combine (seller.fulfillment.package.write)** ใน Partner Center (ตอนนี้ยังไม่เปิด → ป๊อปขึ้น "ร้านเลือกรอบให้เอง")
+- 1 ออเดอร์ = 1 กล่อง (ข้อมูลจริง 167/167) · หลายกล่อง = ให้กดที่ Seller Center
+- ใบปะหน้าจริง = `GET .../shipping_documents` (SHIPPING_LABEL A6 → ดาวน์โหลดลิงก์ทันที) · พิมพ์ไม่ได้หลังขนส่งรับแล้ว · ได้เลขพัสดุเติมลงออเดอร์
+- ตัวนัด `app/api/tiktok-shop/ship-arrange.ts` · ตัวดึงใบ `app/api/tiktok-shop/shipping-label.ts` · ฟังก์ชัน `lib/tiktok-shop.ts` (ttsShipPackage / ttsGetHandoverSlots / ttsGetShippingDocument)
 
 ## ทำงานยังไง
 - กติกากลาง `lib/ship-arrange.ts` (เทสต์ `lib/__tests__/ship-arrange.test.ts`): ใครกดได้ · เหตุผลภาษาคน · เลือกรอบ/ที่อยู่ค่าเริ่ม · ชนิดข้อมูลร่วม

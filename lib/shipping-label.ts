@@ -12,6 +12,7 @@
 /** แหล่งออเดอร์ (platform_orders.source) ที่ดึงใบปะหน้าจริงได้ → ชื่อที่โชว์ */
 export const LABEL_SOURCES: Record<string, { name: string; sellerCenter: string }> = {
   shopee_api: { name: "Shopee", sellerCenter: "https://seller.shopee.co.th/portal/sale/order" },
+  tiktok_api: { name: "TikTok", sellerCenter: "https://seller-th.tiktok.com/order" },   // 2026-11-30
 };
 export const labelSourceSupported = (source: string | null | undefined): boolean => !!source && source in LABEL_SOURCES;
 
@@ -67,6 +68,12 @@ export function labelFailureText(code: string | null | undefined, message?: stri
   if (/download_later|processing|not_ready/i.test(both)) return "Shopee ยังทำไฟล์ไม่เสร็จ — ลองพิมพ์ใหม่อีกครั้ง";
   if (/order_not_exist/i.test(both)) return "Shopee ไม่พบออเดอร์นี้";
   if (/can_not_print|can not print|package_print_failed|should_print_first/i.test(both)) return "Shopee ยังไม่ให้พิมพ์ใบนี้ตอนนี้ — ลองใหม่ หรือพิมพ์ที่ Seller Centre";
+  // TikTok (Get Package Shipping Document 202309)
+  if (/21023035|21042104/.test(both)) return NO_TRACKING_REASON;
+  if (/21042102/.test(both)) return "ขนส่งรับพัสดุไปแล้ว — TikTok ไม่ให้พิมพ์ใบปะหน้าหลังรับ";
+  if (/11034037|11034023|21023022/.test(both)) return "TikTok ยังทำไฟล์ใบปะหน้าไม่เสร็จ — รอสักครู่แล้วลองใหม่";
+  if (/11034002|21008017/.test(both)) return "ออเดอร์นี้ร้านส่งเอง (ไม่ใช่ขนส่ง TikTok) — ใช้ใบปะหน้าของขนส่งที่ร้านเลือก";
+  if (/21023059/.test(both)) return "ออเดอร์ถูกยกเลิกแล้ว";
   if (c === "unsupported") return "ออเดอร์ช่องทางนี้ยังดึงใบปะหน้าจริงไม่ได้";
   if (c === "cancelled") return "ออเดอร์ถูกยกเลิกแล้ว";
   return m || "ดึงใบปะหน้าไม่สำเร็จ";

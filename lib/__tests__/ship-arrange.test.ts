@@ -29,9 +29,9 @@ describe("ใครกดพร้อมส่งได้", () => {
     expect(arrangeBlockReason({ id: "1", source: "shopee_api", status: "shipped", platform_status: "SHIPPED" })).toMatch(/นัดส่งไม่ได้แล้ว/);
     expect(arrangedNotShipped({ id: "1", source: "shopee_api", status: "packed", platform_status: "PROCESSED" })).toBe(true);
   });
-  it("TikTok/Lazada ยังไม่เปิด → บอกให้กดที่ Seller Center (แต่นับในแท็บรอนัดส่ง)", () => {
-    const t = { id: "1", source: "tiktok_api", status: "new", platform_status: "AWAITING_SHIPMENT" };
-    expect(arrangeBlockReason(t)).toMatch(/TikTok ยังกดพร้อมส่งจากระบบไม่ได้/);
+  it("Lazada ยังไม่เปิด → บอกให้กดที่ Seller Center (แต่นับในแท็บรอนัดส่ง)", () => {
+    const t = { id: "1", source: "lazada_api", status: "new", platform_status: "packed" };
+    expect(arrangeBlockReason(t)).toMatch(/Lazada ยังกดพร้อมส่งจากระบบไม่ได้/);
     expect(awaitingArrange(t)).toBe(true);
     expect(canArrangeNow(t)).toBe(false);
     expect(awaitingArrange({ id: "1", source: "lazada_api", status: "new", platform_status: "pending" })).toBe(true);
@@ -157,5 +157,35 @@ describe("หน้าโน้ตต่อท้ายใบปะหน้า"
   it("ข้อความในหน้าโน้ต", () => {
     const n = labelNoteOf("A1", [{ sku: "BT01", name: "เข็มขัด", qty: 1 }, { sku: "BCN32", name: null, qty: 2 }], "ขอการ์ด")!;
     expect(labelNoteText(n)).toEqual({ title: "ออเดอร์ A1 · 3 ชิ้น", lines: ["BT01  ×1  เข็มขัด", "BCN32  ×2"], message: "ขอการ์ด" });
+  });
+});
+
+describe("TikTok: รอบรับ + คำขอนัดส่ง", () => {
+  it("อ่านรอบรับ (TikTok สะกด avaliable)", async () => {
+    const { ttsHandoverOf } = await import("@/lib/tiktok-shop");
+    expect(ttsHandoverOf({ can_pickup: true, can_drop_off: false, drop_off_point_url: "", pickup_slots: [{ start_time: 100, end_time: 200, avaliable: true }, { start_time: 300, end_time: 400, avaliable: false }] }))
+      .toEqual({ canPickup: true, canDropOff: false, dropOffUrl: null, slots: [{ start: 100, end: 200, available: true }, { start: 300, end: 400, available: false }] });
+  });
+  it("ไปส่งเอง / นัดรับไม่รู้รอบ / นัดรับเลือกวัน", async () => {
+    const { tiktokShipBodyFor } = await import("@/app/api/tiktok-shop/ship-arrange");
+    expect(tiktokShipBodyFor({ method: "dropoff" }, null)).toEqual({ body: { handover_method: "DROP_OFF" }, slot: null });
+    expect(tiktokShipBodyFor({ method: "pickup", date: "" }, null)).toEqual({ body: { handover_method: "PICKUP" }, slot: null });
+    const h = { canPickup: true, canDropOff: true, dropOffUrl: null, slots: [
+      { start: sec("2026-12-01T03:00:00Z"), end: sec("2026-12-01T06:00:00Z"), available: true },
+      { start: sec("2026-12-02T03:00:00Z"), end: sec("2026-12-02T06:00:00Z"), available: true },
+      { start: sec("2026-12-03T03:00:00Z"), end: sec("2026-12-03T06:00:00Z"), available: false },
+    ] };
+    const r = tiktokShipBodyFor({ method: "pickup", date: "2026-12-02" }, h);
+    expect(r.body).toEqual({ handover_method: "PICKUP", pickup_slot: { start_time: sec("2026-12-02T03:00:00Z"), end_time: sec("2026-12-02T06:00:00Z") } });
+    expect(r.slot).toMatch(/10:00–13:00/);
+    // วันที่รอบเต็ม (ไม่ว่าง) → ใช้รอบแรกที่ว่าง
+    expect(tiktokShipBodyFor({ method: "pickup", date: "2026-12-03" }, h).body.pickup_slot?.start_time).toBe(sec("2026-12-01T03:00:00Z"));
+  });
+  it("TikTok เปิดแล้ว + แปล error", () => {
+    expect(canArrangeNow({ id: "1", source: "tiktok_api", status: "new", platform_status: "AWAITING_SHIPMENT" })).toBe(true);
+    expect(arrangeFailureText("11006021", "Package has been shipped")).toMatch(/ส่งไปแล้ว/);
+    expect(arrangeFailureText("11021010", "invalid postal code")).toMatch(/ที่อยู่ลูกค้า/);
+    expect(arrangeFailureText("105005", "access scope")).toMatch(/สิทธิ์จัดส่ง/);
+    expect(arrangeBlockReason({ id: "1", source: "lazada_api", status: "new", platform_status: "pending" })).toMatch(/Lazada ยังกดพร้อมส่ง/);
   });
 });

@@ -15,7 +15,7 @@ export type ArrangeMethod = "pickup" | "dropoff";
 export type ArrangeSourceMeta = {
   name: string;
   /** นัดส่งจากระบบได้แล้วหรือยัง (ทำทีละร้าน — เจ้าของเลือก 2026-11-30: Shopee ก่อน แล้ว TikTok → Lazada) */
-  enabled: boolean;
+  enabled: boolean;   // 2026-11-30: Shopee + TikTok เปิดแล้ว · Lazada รอเชื่อมร้านใหม่
   /** สถานะบนร้านที่ "รอนัดส่ง" */
   need: string[];
   /** สถานะบนร้านที่ "นัดส่งแล้ว ยังไม่ส่งมอบ" (พิมพ์ใบปะหน้าได้) */
@@ -25,7 +25,7 @@ export type ArrangeSourceMeta = {
 
 export const ARRANGE_SOURCES: Record<string, ArrangeSourceMeta> = {
   shopee_api: { name: "Shopee", enabled: true, need: ["READY_TO_SHIP"], done: ["PROCESSED", "RETRY_SHIP"], sellerCenter: "https://seller.shopee.co.th/portal/sale/order" },
-  tiktok_api: { name: "TikTok", enabled: false, need: ["AWAITING_SHIPMENT"], done: ["AWAITING_COLLECTION"], sellerCenter: "https://seller-th.tiktok.com/order" },
+  tiktok_api: { name: "TikTok", enabled: true, need: ["AWAITING_SHIPMENT"], done: ["AWAITING_COLLECTION"], sellerCenter: "https://seller-th.tiktok.com/order" },
   lazada_api: { name: "Lazada", enabled: false, need: ["pending", "packed"], done: ["ready_to_ship"], sellerCenter: "https://sellercenter.lazada.co.th/apps/order/list" },
 };
 /** สถานะบนร้านทั้งหมดที่ "รอนัดส่ง" / "นัดแล้ว" (ใช้กรองแท็บในศูนย์ออเดอร์) */
@@ -85,6 +85,13 @@ export function arrangeBlockReason(r: ArrangeRowLite): string | null {
 export function arrangeFailureText(code: string | null | undefined, message?: string | null): string {
   const both = `${code ?? ""} ${message ?? ""}`;
   if (/being allocated|allocate/i.test(both)) return "Shopee กำลังจัดขนส่งให้ออเดอร์นี้ — รอ 1–2 นาทีแล้วลองใหม่";
+  // TikTok (รหัสตัวเลข · เอกสาร Ship Package 202309)
+  if (/11006021|21023046/.test(both)) return "ออเดอร์นี้นัดส่ง/ส่งไปแล้ว — กดดึงออเดอร์ใหม่";
+  if (/11021009/.test(both)) return "TikTok ไม่มีขนส่งรับออเดอร์นี้ (น้ำหนัก/ที่อยู่) — จัดการที่ TikTok Seller Center";
+  if (/1102101[0-3]/.test(both)) return "ที่อยู่ลูกค้าไม่ถูกต้อง — ให้ลูกค้าแก้ที่อยู่ หรือยกเลิกที่ Seller Center (ไม่เสียค่าปรับ)";
+  if (/1102101[4-7]/.test(both)) return "สินค้าใหญ่/หนักเกินขนส่งรับ — จัดการที่ TikTok Seller Center";
+  if (/11006013|11006014/.test(both)) return "ต้องแยกกล่องก่อนส่ง (สินค้าหมวดโทรศัพท์) — จัดการที่ TikTok Seller Center";
+  if (/105005|access scope/i.test(both)) return "แอป TikTok ยังไม่ได้เปิดสิทธิ์จัดส่ง — เปิด Fulfillment Basic ใน Partner Center แล้วเชื่อมต่อใหม่";
   if (/error_cutoff_time|pickup time/i.test(both)) return "รอบรับที่เลือกหมดเวลาแล้ว — เลือกรอบใหม่แล้วลองอีกครั้ง";
   if (/address_not_found|ADDRESS_NOT_SUPPORT|address_not_supported|error_address|address is invalid/i.test(both)) return "ที่อยู่รับของไม่ถูกต้อง/ไม่รองรับ — ตรวจที่อยู่ร้านใน Seller Centre";
   if (/default_warehouse_not_set/i.test(both)) return "ร้านยังไม่ได้ตั้งคลังสินค้าใน Seller Centre";
@@ -94,6 +101,8 @@ export function arrangeFailureText(code: string | null | undefined, message?: st
   if (/error_expired|order is expired/i.test(both)) return "ออเดอร์หมดอายุแล้ว";
   if (/COD/i.test(both)) return "พื้นที่ปลายทางไม่รองรับเก็บเงินปลายทาง — จัดการที่ Seller Centre";
   if (/error_connection|error_core_server|error_other|system error|try again/i.test(both)) return "ระบบขนส่งของร้านขัดข้องชั่วคราว — ลองใหม่อีกครั้ง";
+  if (code === "no_package") return "ไม่พบเลขกล่อง (package) ของออเดอร์ — กดดึงออเดอร์ใหม่";
+  if (code === "multi_package") return "ออเดอร์นี้แยกหลายกล่อง — กดที่ Seller Center";
   if (code === "no_method") return "ออเดอร์นี้ไม่มีวิธีส่งที่เลือก — เปลี่ยนวิธี (นัดรับ/ไปส่งเอง) แล้วลองใหม่";
   if (code === "no_address") return "ไม่พบที่อยู่รับของของร้าน — ตั้งที่อยู่รับใน Seller Centre";
   if (code === "no_branch") return "ไม่พบจุดรับพัสดุให้เลือก — ใช้วิธีนัดรับ หรือกดที่ Seller Centre";
@@ -118,6 +127,8 @@ export type ArrangeGroup = {
   };
   /** ดึงตัวเลือกไม่ได้ (เช่น กุญแจหมด) — ทั้งกลุ่มกดไม่ได้ */
   error: string | null;
+  /** หมายเหตุใต้ร้าน (เช่น TikTok เลือกรอบรับให้เอง) */
+  note?: string | null;
   demo?: boolean;
 };
 export type ArrangeChoice = { method: ArrangeMethod; address_id?: string; date?: string; branch_id?: string };

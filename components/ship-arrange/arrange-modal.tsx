@@ -149,6 +149,7 @@ export function ArrangeModal({ ids, onClose, onDone }: { ids: string[]; onClose:
                     {g.shop && <span className="text-xs text-slate-500">{g.shop}</span>}
                     <span className="rounded-md bg-slate-100 px-1.5 text-xs text-slate-600">{g.order_ids.length} ใบ</span>
                   </div>
+                  {g.note && !g.error && <p className="mb-2 text-[11px] text-slate-500"><Icon value="i:info-circle" className="mr-1" />{g.note}</p>}
                   {g.error ? <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{g.error} {ARRANGE_SOURCES[g.source] && <a href={ARRANGE_SOURCES[g.source].sellerCenter} target="_blank" rel="noopener noreferrer" className="underline">เปิด Seller Centre</a>}</p> : c && (
                     <div className="space-y-2">
                       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="วิธีส่ง">
@@ -167,11 +168,11 @@ export function ArrangeModal({ ids, onClose, onDone }: { ids: string[]; onClose:
                           <label className="block text-xs text-slate-500">ที่อยู่รับของ
                             {pk.addresses.length > 1
                               ? <select value={c.address_id ?? ""} onChange={(e) => setChoice(g.key, { address_id: e.target.value })} disabled={!!busy} className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800">{pk.addresses.map((a) => <option key={a.id} value={a.id}>{a.text}</option>)}</select>
-                              : <span className="mt-1 block rounded-lg bg-slate-50 px-2 py-2 text-sm text-slate-700">{pk.addresses[0]?.text ?? "—"}</span>}
+                              : <span className="mt-1 block rounded-lg bg-slate-50 px-2 py-2 text-sm text-slate-700">{pk.addresses[0]?.text ?? "ที่อยู่รับของที่ตั้งไว้ในร้าน"}</span>}
                           </label>
                           <label className="block text-xs text-slate-500">วันรับ
                             <select value={c.date ?? ""} onChange={(e) => setChoice(g.key, { date: e.target.value })} disabled={!!busy} className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800">
-                              <option value="">รอบที่ร้านแนะนำ (เร็วสุด)</option>
+                              <option value="">{pk.dates.length ? "รอบที่ร้านแนะนำ (เร็วสุด)" : "ร้านเลือกรอบให้เอง"}</option>
                               {pk.dates.map((d) => <option key={d.date} value={d.date}>{d.label}{d.recommended ? " · แนะนำ" : ""}</option>)}
                             </select>
                           </label>

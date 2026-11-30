@@ -3,10 +3,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LabelFetchResult } from "@/lib/shipping-label";
 import { fetchShopeeLabels, type LabelOrderRow } from "../shopee/shipping-label";
+import { fetchTiktokLabels } from "../tiktok-shop/shipping-label";
 
 export type { LabelOrderRow };
 export type LabelAdapter = (admin: SupabaseClient, rows: LabelOrderRow[], userId: string | null) => Promise<LabelFetchResult[]>;
 
 export const LABEL_ADAPTERS: Record<string, LabelAdapter> = {
   shopee_api: fetchShopeeLabels,
+  tiktok_api: fetchTiktokLabels,
 };

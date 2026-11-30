@@ -129,12 +129,13 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
   if (checkErr && !check) return <div className="mx-auto mt-6 max-w-xl rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{checkErr}</div>;
   if (!check) return <LoadingState />;
   const sellerCenter = LABEL_SOURCES[orders.find((o) => o.source && LABEL_SOURCES[o.source])?.source ?? "shopee_api"]?.sellerCenter;
+  const shopNames = [...new Set(orders.map((o) => LABEL_SOURCES[o.source ?? ""]?.name).filter(Boolean))].join(" / ") || "ร้าน";
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-base font-semibold text-slate-900"><Icon value="i:printer" className="mr-1.5" />ใบปะหน้าจริงจาก Shopee</p>
+          <p className="text-base font-semibold text-slate-900"><Icon value="i:printer" className="mr-1.5" />ใบปะหน้าจริงจาก {shopNames}</p>
           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600">พร้อมดึง {ready.length} ใบ</span>
           {printedRows.length > 0 && <span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs text-amber-700">พิมพ์แล้ว {printedRows.length}</span>}
           {blockedRows.length > 0 && <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">ดึงไม่ได้ {blockedRows.length}</span>}
@@ -153,7 +154,7 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
           <input type="checkbox" checked={withNote} onChange={(e) => pickNote(e.target.checked)} className="mt-0.5" />
           <span>ต่อหน้าโน้ตท้ายใบ <span className="text-xs text-slate-500">(SKU × จำนวน + ข้อความลูกค้า · เฉพาะใบหลายชิ้น/มีข้อความ{noteCount ? ` — ชุดนี้ ${noteCount} ใบ` : " — ชุดนี้ไม่มี"})</span></span>
         </label>
-        <p className="mt-2 text-xs text-slate-500">ดึงได้เฉพาะออเดอร์ที่นัดส่งแล้ว (ปุ่ม “พร้อมส่ง” ในศูนย์ออเดอร์ หรือ Seller Centre) · การดึงไม่เปลี่ยนสถานะออเดอร์บน Shopee · ไฟล์ไม่ถูกเก็บในระบบ (มีข้อมูลลูกค้า)</p>
+        <p className="mt-2 text-xs text-slate-500">ดึงได้เฉพาะออเดอร์ที่นัดส่งแล้ว (ปุ่ม “พร้อมส่ง” ในศูนย์ออเดอร์ หรือ Seller Centre) · การดึงไม่เปลี่ยนสถานะออเดอร์บนร้าน · ไฟล์ไม่ถูกเก็บในระบบ (มีข้อมูลลูกค้า)</p>
       </div>
 
       {pdf && (
@@ -188,7 +189,7 @@ export function RealLabelPanel({ orders }: { orders: OrderLite[] }) {
         </div>
       )}
 
-      {busy && !pdf && <p className="text-center text-sm text-slate-500">กำลังขอใบปะหน้าจาก Shopee {busy.done}/{busy.total} ใบ… (ใบละไม่กี่วินาที)</p>}
+      {busy && !pdf && <p className="text-center text-sm text-slate-500">กำลังขอใบปะหน้าจาก {shopNames} {busy.done}/{busy.total} ใบ… (ใบละไม่กี่วินาที)</p>}
       {pdf && <iframe ref={frameRef} title="ตัวอย่างใบปะหน้า" src={pdf.url} className="h-[70vh] w-full rounded-xl border border-slate-200 bg-white" />}
 
       <ConfirmDialog
