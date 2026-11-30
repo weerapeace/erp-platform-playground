@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aiPrompt, applyM, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  aiPrompt, applyM, cleanFill, fillOf, hardwareOf, plainLetterMap, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
@@ -238,5 +238,30 @@ describe("รูปกระเป๋าแต่ละด้าน + หมุ�
     expect(pr.th).toContain("4 มุม");
     expect(pr.en).toContain("Black background.");
     expect(pr.th).toContain("B,C = ด้านข้าง");
+  });
+});
+
+describe("ชิ้นสีพื้น + วัตถุดิบ + อะไหล่", () => {
+  const plainSide: LayPiece = { ...side, fill: { kind: "plain", color: "#1f1f1f", th: "ดำ", en: "black", material: { id: "11111111-2222-3333-4444-555555555555", code: "LT-001", name: "หนังวัวดำ" } } };
+  it("ตรวจค่า: สีผิด = ทิ้ง · ใบเปลี่ยนเฉพาะใบได้ · อะไหล่", () => {
+    expect(cleanFill({ kind: "plain", color: "red" })).toBe(null);
+    expect(cleanFill({ kind: "plain", color: "#ABCDEF", material: { id: "x" } })).toEqual({ kind: "plain", color: "#abcdef" });
+    const r = cleanBags([{ ...bag, fills: { ps: { kind: "fabric" }, "!!": { kind: "fabric" } }, hardware: { color: "#d4a72c", th: "ทอง", en: "gold" }, results: [{ key: "r1", image: "a.jpg", star: true }, { key: "r1", image: "b.jpg" }] }]);
+    expect(r).toMatchObject({ ok: true, value: [{ fills: { ps: { kind: "fabric" } }, hardware: { en: "gold" }, results: [{ key: "r1", star: true }] }] });
+    expect(r.ok && Object.keys(r.value[0].fills!)).toEqual(["ps"]);
+  });
+  it("ใบ → แบบตัด → ผ้าลาย · ชิ้นสีพื้นไม่ต้องวางบนผ้า", () => {
+    const p2 = { [PID]: { pieces: [front, plainSide] } };
+    expect(fillOf(bag, plainSide).kind).toBe("plain");
+    expect(fillOf({ fills: { ps: { kind: "fabric" } } }, plainSide).kind).toBe("fabric");
+    expect(bagStatus([bag], [], p2)[0].need).toBe(1);
+    expect(hardwareOf(null, { hardware: { color: "#c0c4c8", th: "เงิน", en: "silver" } })?.en).toBe("silver");
+  });
+  it("ตัวอักษรชิ้นสีพื้นต่อจากชิ้นที่วาง · คำสั่ง AI บอกสี+วัตถุดิบ+อะไหล่", () => {
+    expect(plainLetterMap(bag, [front, plainSide], 1).get("ps")).toBe("B,C");
+    const pr = aiPrompt({ bagName: "K", fabricName: "D", views: [], lines: [{ letters: "A", part: "front", name: "", size: "" }, { letters: "B,C", part: "side", name: "", size: "", plain: { th: "ดำ", en: "black", hex: "#1f1f1f", material: "cowhide leather" } }], hardware: { color: "#d4a72c", th: "ทอง", en: "gold" } });
+    expect(pr.en).toContain("B,C = side gusset in plain black (#1f1f1f) cowhide leather");
+    expect(pr.en).toContain("hardware (zip pulls, rings, buckles, lock) is gold");
+    expect(pr.th).toContain("อะไหล่สีทอง");
   });
 });

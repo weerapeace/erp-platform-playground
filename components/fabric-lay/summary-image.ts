@@ -8,7 +8,7 @@
  *   รูป r2 ต้องโหลดแบบ crossOrigin (loadImageEl) ไม่งั้น toBlob พัง — docs/image-worker.md
  */
 import { loadImageEl } from "@/components/image-crop-picker";
-import { bagLetters, describePlaced, partLabel, partLabelEn, polyBoxOf, sizeLabel, type LayPiece, type Placed, type M6 } from "@/lib/fabric-lay";
+import { bagLetters, describePlaced, partLabel, partLabelEn, pieceLocal, polyBoxOf, sizeLabel, type LayPiece, type Placed, type M6 } from "@/lib/fabric-lay";
 import type { Pt } from "@/lib/pattern-shape";
 import { drawCallout, pinTitles, type CalloutPiece, type CalloutPin } from "./callout";
 
@@ -255,9 +255,13 @@ export function downloadBlob(blob: Blob, name: string) {
  * หน้าสุดท้ายต่อท้าย: ชิ้นที่ยังไม่ได้ชี้ในด้านไหนเลย + คำอธิบายทุกชิ้น
  * ไม่มีจุดเลยสักด้าน = ใช้ภาพแบบเดิม (renderBagSummary mode ai) 1 หน้า
  */
-export async function renderAiPages(inp: SummaryInput & { viewPins: { label: string; image: string | null; pins: CalloutPin[] }[] }): Promise<HTMLCanvasElement[]> {
+export type AiPlain = { piece: LayPiece; letters: string; color: string; th?: string; en?: string; material?: string; texture?: string | null };
+export async function renderAiPages(inp: SummaryInput & { viewPins: { label: string; image: string | null; pins: CalloutPin[] }[]; plain?: AiPlain[]; hardware?: { color: string; th: string; en: string } | null }): Promise<HTMLCanvasElement[]> {
   const pinned = inp.viewPins.filter((v) => v.pins.length);
   if (!pinned.length) return [await renderBagSummary({ ...inp, mode: "ai" })];
+  const plain = inp.plain ?? [];
+  const plainIds = new Set(plain.map((x) => x.piece.id));
+  const texImgs = await Promise.all(plain.map((x) => (x.texture ? loadImageEl(x.texture).catch(() => null) : Promise.resolve(null))));
   const { W, H, bag } = inp;
   const mine = inp.placed.filter((p) => p.bag.key === bag.key);
   const letters = bagLetters(inp.placed, bag.key, bag.pieces);
@@ -266,7 +270,18 @@ export async function renderAiPages(inp: SummaryInput & { viewPins: { label: str
   const kx = W / fab.naturalWidth, ky = H / fab.naturalHeight;
   // ชิ้นละ 1 รูป (ตัวแรกของชิ้นนั้น) · ตัวอักษรรวมทุกตัวที่วาง (B,C)
   const cps: CalloutPiece[] = bag.pieces.flatMap((pc) => {
-    const its = mine.filter((p) => p.piece.id === pc.id).sort(sortL);
+    const pi = plain.findIndex((x) => x.piece.id === pc.id);
+    if (pi >= 0) {   // ชิ้นสีพื้น: ไม่ได้ตัดจากผ้า → เนื้อชิ้น = รูปวัตถุดิบ (ถ้ามี) หรือสีพื้น
+      const x = plain[pi], tex = texImgs[pi], L = pieceLocal(pc);
+      return [{
+        id: pc.id, letters: x.letters, title: `${partLabel(pc.part)} · สีพื้น${x.th ?? ""}${x.material ? ` ${x.material}` : ""}`, local: L,
+        paint: (ctx: CanvasRenderingContext2D, ox: number, oy: number, s: number) => {
+          ctx.fillStyle = x.color; ctx.fillRect(ox, oy, L.w * s, L.h * s);
+          if (tex) { const w = L.w * s, h = L.h * s, k = Math.max(w / tex.naturalWidth, h / tex.naturalHeight); ctx.globalAlpha = 0.9; ctx.drawImage(tex, ox + (w - tex.naturalWidth * k) / 2, oy + (h - tex.naturalHeight * k) / 2, tex.naturalWidth * k, tex.naturalHeight * k); ctx.globalAlpha = 1; }
+        },
+      }];
+    }
+    const its = mine.filter((p) => p.piece.id === pc.id && !plainIds.has(p.piece.id)).sort(sortL);
     if (!its.length) return [];
     const p0 = its[0];
     return [{
@@ -287,11 +302,14 @@ export async function renderAiPages(inp: SummaryInput & { viewPins: { label: str
   const pinnedIds = new Set(pinned.flatMap((v) => v.pins.map((p) => p.piece)));
   const loose = cps.filter((c) => !pinnedIds.has(c.id));
   meas.font = `26px ${FONT}`;
-  const desc = mine.sort(sortL).flatMap((p) => {
+  const plainDesc = plain.flatMap((x) => wrap(meas, [`${x.letters} = ${partLabel(x.piece.part)} (${partLabelEn(x.piece.part)})`, x.piece.name, `สีพื้น${x.th ?? ""} (${x.en ?? ""} ${x.color})`, x.material, "ไม่ได้ตัดจากผ้าลาย"].filter(Boolean).join(" · "), OUT_W - PAD * 2 - 20));
+  const hwDesc = inp.hardware ? [`อะไหล่ทั้งหมด (หัวซิป · ห่วง · ตัวล็อก) = ${inp.hardware.th} (${inp.hardware.en} ${inp.hardware.color})`] : [];
+  const desc0 = mine.filter((p) => !plainIds.has(p.piece.id)).sort(sortL).flatMap((p) => {
     const s = polyBoxOf(p.local.sew);
     const t = [`${letters.get(p.item.id) ?? ""} = ${partLabel(p.piece.part)} (${partLabelEn(p.piece.part)})`, p.piece.name, `ขนาดสำเร็จ ${sizeLabel(s.w, s.h)}`, p.piece.note, p.item.note].filter(Boolean).join(" · ");
     return wrap(meas, t, OUT_W - PAD * 2 - 20);
   });
+  const desc = [...desc0, ...plainDesc, ...hwDesc];
   const pinNotes = pinned.flatMap((v) => { const tt = pinTitles(v.pins, cps); return v.pins.filter((p) => p.label).map((p) => `${v.label}: ${tt.get(p.id)}`); });
   const calloutH = 1150;
   return pinned.map((v, i) => {

@@ -5,7 +5,7 @@
  *   ลบ = ย้ายเข้าถังขยะ (is_active=false) · ลบถาวรได้เฉพาะในถังขยะ
  */
 import { NextResponse } from "next/server";
-import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
+import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
 
 export const VIEW_PERM = "fabric_lay.view";
 export const EDIT_PERM = "fabric_lay.edit";
@@ -75,7 +75,7 @@ export const FABRICS: Resource = {
 export const PATTERNS: Resource = {
   table: "fabric_lay_patterns", entity: "fabric_lay_patterns", noun: "แบบตัด",
   listCols: "id, code, name, parent_sku_id, parent_code, design_sheet_id, design_sheet_code, bag_image, piece_count, sizes, note, is_active, created_at, updated_at, deleted_at",
-  opaque: ["pieces", "sizes", "bag_views"],
+  opaque: ["pieces", "sizes", "bag_views", "defaults"],
   clean(body, partial, before) {
     const patch: Record<string, unknown> = {};
     const e = needName(body, partial, patch, "แบบตัด"); if (e) return { ok: false, error: e };
@@ -86,6 +86,11 @@ export const PATTERNS: Resource = {
     }
     for (const k of ["parent_code", "design_sheet_code"] as const) if (k in body) patch[k] = text(body[k], 80);
     if ("bag_image" in body) patch.bag_image = text(body.bag_image, 600);
+    if ("defaults" in body) {
+      const d = (body.defaults ?? {}) as Record<string, unknown>;
+      const hw = cleanHardware(d.hardware);
+      patch.defaults = hw ? { hardware: hw } : {};
+    }
     if ("bag_views" in body) {
       const r = cleanBagViews(body.bag_views);
       if (!r.ok) return { ok: false, error: r.error };

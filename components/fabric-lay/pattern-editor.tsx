@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
@@ -23,9 +23,10 @@ import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
 import { BagViewsEditor, CalloutPreview } from "./bag-views";
+import { FillEditor, HardwareEditor } from "./fill-editor";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
-type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[] };
+type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const key = (d: Doc) => JSON.stringify(d);
 
@@ -51,7 +52,7 @@ export function PatternEditor({ id }: { id: string }) {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = { name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [] };
+      const d: Doc = { name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? null };
       setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = [];
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
@@ -148,7 +149,7 @@ export function PatternEditor({ id }: { id: string }) {
     if (!doc.name.trim()) { toast.warning("ใส่ชื่อแบบตัด"); return; }
     setBusy("กำลังบันทึก…");
     try {
-      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces } });
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces, defaults: doc.hardware ? { hardware: doc.hardware } : {} } });
       setRow(p); setSaved(key(doc)); toast.success("บันทึกแบบตัดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     setBusy(null);
@@ -257,6 +258,12 @@ export function PatternEditor({ id }: { id: string }) {
 
       <CalloutPreview view={doc.bag_views.find((v) => v.key === viewKey) ?? doc.bag_views[0] ?? null} pieces={shown} />
 
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+        <span className="text-xs font-medium text-slate-600">สีอะไหล่ (ค่าเริ่มต้น)</span>
+        <HardwareEditor value={doc.hardware} ro={ro} onChange={(h) => apply((d) => ({ ...d, hardware: h }))} />
+        <span className="text-[11px] text-slate-400">หัวซิป · ห่วง · ตัวล็อก — แต่ละใบในแผนเปลี่ยนได้</span>
+      </div>
+
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs text-slate-500">ไซส์:</span>
         {tabs.map((s) => {
@@ -336,6 +343,11 @@ function PieceRow({ p, ro, first, last, onChange, onRemove, onMove, onDup }: { p
             <button type="button" onClick={onRemove} aria-label="ลบชิ้น" className="h-7 w-7 rounded text-red-500 hover:bg-red-50"><Icon name="trash" /></button>
           </div>
         )}
+        <div className="col-span-full flex items-center gap-2 sm:col-span-2 lg:col-span-full lg:pl-[72px]">
+          <span className="shrink-0 text-[11px] text-slate-500">ทำจาก</span>
+          <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact onChange={(f) => onChange({ fill: f.kind === "plain" ? f : undefined })} />
+          {p.fill?.kind === "plain" && <span className="text-[11px] text-slate-400">ไม่ต้องวางบนผ้า</span>}
+        </div>
       </div>
     </div>
   );

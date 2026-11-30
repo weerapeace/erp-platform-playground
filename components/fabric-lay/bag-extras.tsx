@@ -1,0 +1,115 @@
+"use client";
+/**
+ * ✂️ ของเสริมกระเป๋า 1 ใบในแผนวาง (เจ้าของขอ 2026-11-30 · ชิ้นสีพื้น รอบ 2: แบบ A + ข้อ 1–8)
+ *   BagStyleModal  = ป๊อปตั้งผ้า/สีพื้น/วัตถุดิบของแต่ละชิ้น + สีอะไหล่ เฉพาะใบนี้ (ค่าเริ่มมาจากแบบตัด · "ตามแบบตัด" = ล้างค่าเฉพาะใบ)
+ *   BagColorSummary = แถบสี + ชื่อสีของชิ้นสีพื้นและอะไหล่ (แผง ChatGPT — บอกว่าส่งสีอะไรให้ AI)
+ *   GptResults     = ช่องเก็บรูปที่ GPT สร้าง (วาง Ctrl+V · ลากไฟล์ · เลือกไฟล์ — useFileDrop ของกลาง) · ดาว = รูปหลัก · ลบ (ย้อนกลับได้ผ่านประวัติของแผน)
+ */
+import { useRef } from "react";
+import { ERPModal } from "@/components/modal";
+import { Icon } from "@/components/icon";
+import { useFileDrop } from "@/components/file-drop";
+import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
+import { FillEditor, HardwareEditor } from "./fill-editor";
+import { imgUrl } from "./shared";
+
+export function BagStyleModal({ bag, pieces, defaults, open, ro, onClose, onChange, onEyedrop }: {
+  bag: LayBag | null; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; open: boolean; ro: boolean;
+  onClose: () => void; onChange: (patch: Partial<LayBag>) => void; onEyedrop: (pieceId: string) => void;
+}) {
+  if (!bag) return null;
+  const setFill = (pid: string, f: LayFill | null) => {
+    const fills = { ...(bag.fills ?? {}) };
+    if (f) fills[pid] = f; else delete fills[pid];
+    onChange({ fills: Object.keys(fills).length ? fills : undefined });
+  };
+  const hw = hardwareOf(bag, defaults);
+  return (
+    <ERPModal open={open} onClose={onClose} title={`ผ้า · สี · อะไหล่ — ${bag.label}`} size="lg"
+      description="ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า"
+      footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">เสร็จ</button></div>}>
+      <div className="space-y-3 text-sm">
+        <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {pieces.map((p) => {
+            const own = bag.fills?.[p.id];
+            return (
+              <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
+                <span className="w-28 shrink-0 truncate text-xs font-medium" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
+                <FillEditor value={fillOf(bag, p)} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} />
+                {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
+              </div>
+            );
+          })}
+        </div>
+        <div>
+          <div className="mb-1 text-xs font-medium text-slate-600">สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก)</div>
+          <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />
+          {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
+        </div>
+      </div>
+    </ERPModal>
+  );
+}
+
+/** แถบสีที่ส่งให้ AI (ชิ้นสีพื้น + อะไหล่) */
+export function BagColorSummary({ bag, pieces, defaults, letters }: { bag: LayBag; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; letters: Map<string, string> }) {
+  const plain = pieces.map((p) => ({ p, f: fillOf(bag, p) })).filter((x): x is { p: LayPiece; f: Extract<LayFill, { kind: "plain" }> } => x.f.kind === "plain");
+  const hw = hardwareOf(bag, defaults);
+  if (!plain.length && !hw) return null;
+  return (
+    <div className="space-y-0.5 pl-4 text-[11px] text-slate-600">
+      {plain.map(({ p, f }) => (
+        <div key={p.id} className="flex items-center gap-1.5">
+          <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: f.color }} />
+          <b className="text-indigo-700">{letters.get(p.id)}</b> {p.name} · สี{f.th ?? ""} <span className="text-slate-400">({f.en ?? ""} {f.color})</span>{f.material ? ` · ${f.material.name}` : ""}
+        </div>
+      ))}
+      {hw && (
+        <div className="flex items-center gap-1.5">
+          <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: hw.color }} />
+          <b>อะไหล่</b> {hw.th} <span className="text-slate-400">({hw.en})</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** รูปที่ GPT สร้าง: วาง/ลาก/เลือกไฟล์ · ดาว = รูปหลัก · × ลบ */
+export function GptResults({ bag, editable, upload, onChange }: { bag: LayBag; editable: boolean; upload: (f: File) => Promise<string | null>; onChange: (r: LayResult[] | undefined, msg?: string) => void }) {
+  const list = bag.results ?? [];
+  const fileRef = useRef<HTMLInputElement>(null);
+  const add = async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith("image/")).slice(0, Math.max(0, MAX_RESULTS - list.length));
+    if (!imgs.length) return;
+    const next = [...list];
+    for (const f of imgs) { const k = await upload(f); if (k) next.push({ key: newId("r"), image: k, at: new Date().toISOString(), ...(next.length ? {} : { star: true }) }); }
+    onChange(next, `เพิ่มรูปจาก GPT ${next.length - list.length} รูปแล้ว (กดบันทึกแผน)`);
+  };
+  const drop = useFileDrop((fs) => void add(fs), { accept: "image/", disabled: !editable || list.length >= MAX_RESULTS, folders: false });
+  return (
+    <div {...drop.zone(`gpt-${bag.key}`)} className={`ml-4 rounded-lg border border-dashed p-1.5 ${drop.over === `gpt-${bag.key}` ? "border-indigo-400 bg-indigo-50" : "border-slate-200"}`}>
+      <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500"><span>รูปที่ GPT สร้าง {list.length ? `(${list.length})` : ""}</span>{editable && <span>วาง Ctrl+V · ลากมาวาง</span>}</div>
+      <div className="flex flex-wrap gap-1.5">
+        {list.map((r) => (
+          <div key={r.key} className="group relative h-14 w-14 overflow-hidden rounded-md border border-slate-200 bg-slate-50">
+            <a href={imgUrl(r.image) ?? "#"} target="_blank" rel="noreferrer" title="ดูรูปใหญ่">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={imgUrl(r.image, 160) ?? ""} alt="รูปจาก GPT" className="h-full w-full object-cover" />
+            </a>
+            {editable && <>
+              <button type="button" onClick={() => onChange(list.map((x) => ({ ...x, star: x.key === r.key ? true : undefined })))} title="ตั้งเป็นรูปหลัก"
+                className={`absolute left-0.5 top-0.5 h-5 w-5 rounded bg-white/90 text-[11px] ${r.star ? "text-amber-500" : "text-slate-400 opacity-0 group-hover:opacity-100"}`}><Icon name="star" /></button>
+              <button type="button" onClick={() => onChange(list.filter((x) => x.key !== r.key).length ? list.filter((x) => x.key !== r.key) : undefined, "ลบรูปแล้ว")} aria-label="ลบรูปนี้"
+                className="absolute right-0.5 top-0.5 h-5 w-5 rounded bg-white/90 text-[11px] text-rose-500 opacity-0 group-hover:opacity-100">×</button>
+            </>}
+            {!editable && r.star && <span className="absolute left-0.5 top-0.5 text-[11px] text-amber-500"><Icon name="star" /></span>}
+          </div>
+        ))}
+        {editable && list.length < MAX_RESULTS && (
+          <button type="button" onClick={() => fileRef.current?.click()} className="flex h-14 w-14 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400 hover:bg-slate-50" aria-label="เพิ่มรูปจาก GPT"><Icon name="plus" /></button>
+        )}
+        <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; void add(fs); }} />
+      </div>
+    </div>
+  );
+}

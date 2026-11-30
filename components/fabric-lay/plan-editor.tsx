@@ -19,7 +19,7 @@ import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/comp
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -27,7 +27,10 @@ import { PieceThumb } from "./piece-thumb";
 import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanvases } from "./summary-image";
 import { useAsk } from "./ask-modal";
 import { useUserPref } from "@/lib/use-user-pref";
-import { API, HOME, api, bagImgUrl, imgUrl, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
+import { BagColorSummary, BagStyleModal, GptResults } from "./bag-extras";
+import { avgImageColor, useColorNames } from "./fill-editor";
+import { loadImageEl } from "@/components/image-crop-picker";
+import { API, HOME, api, bagImgUrl, imgUrl, shrinkToJpeg, uploadImage, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
 
 type Doc = { name: string; note: string; bags: LayBag[]; items: LayItem[]; settings: LaySettings };
 const docKey = (d: Doc) => JSON.stringify(d);
@@ -35,6 +38,10 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export function PlanEditor({ id }: { id: string }) {
   const toast = useToast();
+  const colorNames = useColorNames();
+  const [styleKey, setStyleKey] = useState<string | null>(null);              // ป๊อป ผ้า·สี·อะไหล่ ของใบไหน
+  const [eyedrop, setEyedrop] = useState<{ bag: string; piece: string } | null>(null);   // กำลังจิ้มสีจากผ้า
+  useEffect(() => { if (!eyedrop) return; const on = (e: KeyboardEvent) => { if (e.key === "Escape") { setStyleKey(eyedrop.bag); setEyedrop(null); } }; window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on); }, [eyedrop]);
   const [ask, askNode] = useAsk();
   /** ส่วนท้ายคำสั่งให้ AI ที่แก้เองได้ (พื้นหลัง/แสง/มุมกล้อง) · จำต่อคน */
   const [aiStyle, setAiStyle] = useUserPref<string>("fabric_lay_ai_style", DEFAULT_AI_STYLE, (r) => (typeof r === "string" ? r.slice(0, 600) : null));
@@ -199,6 +206,42 @@ export function PlanEditor({ id }: { id: string }) {
     return { key: b.key, label: b.label, color: b.color, name: p?.name ?? "(แบบตัดถูกลบ)", image: bagImgUrl(p?.bag_image, 900), note: p?.note ?? null, pieces, views };
   };
   /** คำสั่งสร้างรูปของใบนี้ (ตัวอักษรตามชิ้นที่วางจริง) */
+  /** ชิ้นชื่อนี้ของใบนี้เป็นสีพื้นไหม (ชิ้นสีพื้นที่เคยวางไว้บนผ้า ไม่นับเป็นผ้าลาย) */
+  const isPlainOf = (b: LayBag, name: string) => bagPieces(b, patterns).some((pc) => pc.name === name && fillOf(b, pc).kind === "plain");
+  const updateBag = (key: string, patch: Partial<LayBag>, msg?: string) => {
+    apply((d) => ({ ...d, bags: d.bags.map((x) => {
+      if (x.key !== key) return x;
+      const n: LayBag = { ...x, ...patch };
+      for (const k of Object.keys(patch) as (keyof LayBag)[]) if (patch[k] === undefined) delete n[k];
+      return n;
+    }) }));
+    if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo());
+  };
+  const uploadResult = async (f: File) => {
+    try { const s = await shrinkToJpeg(f, 2000); return await uploadImage(s.blob, "fabric-lay-gpt.jpg"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "อัปรูปไม่สำเร็จ"); return null; }
+  };
+  /** จิ้มสีจากผ้า: กดบนกระดาน → สีเฉลี่ยวงเล็ก ๆ ~2 ซม. รอบจุด → เป็นสีพื้นของชิ้นนั้น (ใบนี้) */
+  const pickFabricColor = async (e: React.MouseEvent) => {
+    const ed = eyedrop; setEyedrop(null);
+    const svg = svgRef.current, m = svg?.getScreenCTM();
+    if (!ed || !svg || !m || !fabric?.image_key) return;
+    const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const src = imgUrl(fabric.image_key, 1600) ?? "";
+    const hex = await (async () => {
+      const el = await loadImageEl(src).catch(() => null); if (!el) return null;
+      const kx = el.naturalWidth / W, ky = el.naturalHeight / H, r = 1;   // วงกว้าง ~2 ซม.
+      return avgImageColor(src, { x: (q.x - r) * kx, y: (q.y - r) * ky, w: 2 * r * kx, h: 2 * r * ky });
+    })();
+    if (!hex) { toast.error("ดูดสีไม่ได้ — ลองใหม่"); setStyleKey(ed.bag); return; }
+    const b = doc?.bags.find((x) => x.key === ed.bag); const pc = b ? bagPieces(b, patterns).find((x) => x.id === ed.piece) : null;
+    if (b && pc) {
+      const cur = fillOf(b, pc);
+      const next: LayFill = { ...(cur.kind === "plain" ? cur : {}), kind: "plain", color: hex, th: colorNames.name(hex).th || undefined, en: colorNames.name(hex).en || undefined };
+      updateBag(b.key, { fills: { ...(b.fills ?? {}), [pc.id]: next } }, `ได้สี ${hex} จากผ้าให้ ${pc.name}`);
+    }
+    setStyleKey(ed.bag);
+  };
   const promptOf = (b: LayBag) => {
     const info = bagInfo(b);
     const mine = placed.filter((p) => p.bag.key === b.key);
@@ -207,8 +250,14 @@ export function PlanEditor({ id }: { id: string }) {
       const L = its.map((p) => letters.get(p.item.id) ?? "").filter(Boolean).sort().join(",");
       const s = its[0] ? polyBoxOf(its[0].local.sew) : null;
       return { letters: L, part: pc.part, name: pc.name, size: s ? sizeLabel(s.w, s.h) : "" };
-    }).filter((l) => l.letters).sort((x, y) => x.letters.localeCompare(y.letters));
-    return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines, style: aiStyle });
+    }).filter((l) => l.letters && !isPlainOf(b, l.name)).sort((x, y) => x.letters.localeCompare(y.letters));
+    const pl = plainLetterMap(b, info.pieces, mine.length);
+    const plainLines = info.pieces.flatMap((pc) => {
+      const f = fillOf(b, pc); if (f.kind !== "plain") return [];
+      const sb = polyBoxOf(pieceLocal(pc).sew);
+      return [{ letters: pl.get(pc.id) ?? "", part: pc.part, name: pc.name, size: sizeLabel(sb.w, sb.h), plain: { th: f.th, en: f.en, hex: f.color, material: f.material?.name } }];
+    });
+    return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines: [...lines, ...plainLines], style: aiStyle, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
   };
   const editAiStyle = async () => {
     const r = await ask({ title: "ตั้งคำสั่งตั้งต้นให้ AI", description: "ต่อท้ายคำสั่งทุกครั้ง — เช่น พื้นหลัง แสง มุมกล้อง (ภาษาอังกฤษได้ผลดีกว่า) · จำไว้ใช้ทุกแผน", okLabel: "บันทึก",
@@ -225,7 +274,10 @@ export function PlanEditor({ id }: { id: string }) {
         for (const b of bags) {
           const info = bagInfo(b);
           const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
-          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed, mode, prompt: promptOf(b), viewPins });
+          const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece).kind !== "plain").length;
+          const pl = plainLetterMap(b, info.pieces, nPlaced);
+          const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
+          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece).kind === "plain")), mode, prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
           for (const [i, cv] of pages.entries()) {
             const blob = await canvasToJpeg(cv);
             downloadBlob(blob, `${plan.code}-${b.label}-AI${pages.length > 1 ? `-${i + 1}-${viewPins.filter((v) => v.pins.length)[i]?.label ?? ""}` : ""}.jpg`);
@@ -374,8 +426,17 @@ export function PlanEditor({ id }: { id: string }) {
                   )}
                   {editable && <button type="button" onClick={() => removeBag(st.bag)} aria-label="เอาใบนี้ออก" className="h-7 w-7 rounded text-slate-400 hover:bg-red-50 hover:text-red-600"><Icon value="i:x" /></button>}
                 </div>
+                {(() => {
+                  const ps = bagPieces(st.bag, patterns), nPlain = ps.filter((pc) => fillOf(st.bag, pc).kind === "plain").length, hw = hardwareOf(st.bag, p?.defaults);
+                  return (
+                    <button type="button" onClick={() => setStyleKey(st.bag.key)} className="mt-1 flex w-full items-center gap-1.5 rounded-md border border-slate-200 px-1.5 py-0.5 text-left text-[11px] text-slate-600 hover:bg-slate-50">
+                      <Icon name="palette" /> ผ้า · สี · อะไหล่
+                      <span className="ml-auto text-slate-400">{nPlain ? `สีพื้น ${nPlain}` : "ผ้าลายทั้งหมด"}{hw ? ` · อะไหล่${hw.th}` : ""}</span>
+                    </button>
+                  );
+                })()}
                 <div className={`mt-1 px-1 text-xs ${done ? "text-emerald-700" : st.need ? "text-amber-700" : "text-slate-500"}`}>
-                  {!st.need ? "แบบตัดนี้ยังไม่มีชิ้น — เปิดแบบตัดแล้วเพิ่มชิ้น" : done ? `ครบ ${st.need} ชิ้น` : `วางแล้ว ${st.placed}/${st.need} ชิ้น`}
+                  {!st.need ? (bagPieces(st.bag, patterns).length ? "ทุกชิ้นเป็นสีพื้น — ไม่ต้องวางบนผ้า" : "แบบตัดนี้ยังไม่มีชิ้น — เปิดแบบตัดแล้วเพิ่มชิ้น") : done ? `ครบ ${st.need} ชิ้นผ้าลาย` : `วางแล้ว ${st.placed}/${st.need} ชิ้นผ้าลาย`}
                 </div>
                 {st.missing.length > 0 && editable && (
                   <div className="mt-1 space-y-1">
@@ -419,6 +480,11 @@ export function PlanEditor({ id }: { id: string }) {
           <FullscreenStage fs={fsStage} className="">
             {fsStage.on && <div className="flex justify-end gap-1 pb-1"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>}
             <div className="relative">
+              {eyedrop && (
+                <div className="absolute inset-0 z-30 cursor-crosshair rounded-xl ring-4 ring-rose-400/70" onClick={(e) => void pickFabricColor(e)} role="button" aria-label="กดบนผ้าเพื่อดูดสี">
+                  <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-rose-600 px-3 py-1 text-xs text-white shadow">กดบนผ้าตรงสีที่ต้องการ · Esc = ยกเลิก</div>
+                </div>
+              )}
               {/* ป้ายเตือนลอยบนกระดาน (ไม่ดันกระดานขึ้นลง = ไม่กระตุกตอนลากชิ้น) · กดทะลุได้ */}
               {(issues.outside.length > 0 || issues.overlaps.length > 0 || issues.onCut.length > 0) && (
                 <div className="pointer-events-none absolute left-1/2 top-3 z-20 w-max max-w-[calc(100%-7rem)] -translate-x-1/2 rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-1 text-center text-xs text-amber-900 shadow-md" role="status">
@@ -486,12 +552,24 @@ export function PlanEditor({ id }: { id: string }) {
                 <button type="button" onClick={() => void makeJpeg([b], "full")} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50" title="JPEG เต็ม: มีผ้าทั้งผืนพร้อมตำแหน่งชิ้น (ใบตัด)">เต็ม</button>
                 <button type="button" onClick={() => void copyPrompt(b)} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50" title="คัดลอกคำสั่งไปวางใน ChatGPT"><Icon name="copy" /> คำสั่ง</button>
               </div>
-            ))}
+            )).flatMap((row, i) => {
+              const b = doc.bags[i];
+              const ps = bagPieces(b, patterns);
+              const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece).kind !== "plain").length;
+              return [row,
+                <BagColorSummary key={`c-${b.key}`} bag={b} pieces={ps} defaults={patterns[b.pattern_id]?.defaults} letters={plainLetterMap(b, ps, nPlaced)} />,
+                <GptResults key={`g-${b.key}`} bag={b} editable={editable} upload={uploadResult} onChange={(r, msg) => updateBag(b.key, { results: r }, msg)} />];
+            })}
             {doc.bags.length > 1 && <button type="button" onClick={() => void makeJpeg(doc.bags, "ai")} className="h-8 w-full rounded-lg border border-slate-200 text-xs hover:bg-slate-50">JPEG ให้ AI ทุกใบ (รวมเป็นภาพเดียว)</button>}
             <Link href={printHref(plan.id)} onClick={(e) => { if (dirty) { e.preventDefault(); toast.warning("บันทึกแผนก่อนพิมพ์"); } }} className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs hover:bg-slate-50"><Icon name="printer" /> พิมพ์ใบตัดผ้า</Link>
             <button type="button" onClick={() => void editAiStyle()} className="flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs hover:bg-slate-50"><Icon name="settings" /> ตั้งคำสั่งตั้งต้นให้ AI</button>
             <p className="text-[11px] text-slate-500">วิธีใช้กับ ChatGPT: กด “ให้ AI” โหลดรูป → กด “คำสั่ง” → เปิด ChatGPT แนบรูปแล้ววางคำสั่ง · ปักหมุดชิ้นบนรูปกระเป๋าที่หน้าแบบตัด AI จะรู้ว่าชิ้นไหนอยู่ตรงไหน</p>
             {askNode}
+            <BagStyleModal bag={doc.bags.find((b) => b.key === styleKey) ?? null} open={!!styleKey && !eyedrop} ro={!editable}
+              pieces={(() => { const b = doc.bags.find((x) => x.key === styleKey); return b ? bagPieces(b, patterns) : []; })()}
+              defaults={(() => { const b = doc.bags.find((x) => x.key === styleKey); return b ? patterns[b.pattern_id]?.defaults : null; })()}
+              onClose={() => setStyleKey(null)} onChange={(patch) => styleKey && updateBag(styleKey, patch)}
+              onEyedrop={(pid) => { if (styleKey) { setEyedrop({ bag: styleKey, piece: pid }); toast.info("กดบนผ้าตรงสีที่ต้องการ"); } }} />
           </div>
 
           {canEdit && (

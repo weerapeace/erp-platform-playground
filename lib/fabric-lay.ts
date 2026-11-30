@@ -114,9 +114,34 @@ export type LayPiece = {
   size?: string;
   /** เส้นพับ / เส้นใน (พิกัดเดียวกับ shape · ซม.) — โชว์บนชิ้น ไม่ใช่เส้นตัด */
   inner?: Pt[][];
+  /** ค่าเริ่มต้นของชิ้น: ผ้าลาย (วางบนผ้า) หรือ สีพื้น + วัตถุดิบ — กระเป๋าแต่ละใบเปลี่ยนได้ (bag.fills) */
+  fill?: LayFill;
 };
+/** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
+export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
+export type LayFill = { kind: "fabric" } | { kind: "plain"; color: string; th?: string; en?: string; material?: LayMaterial };
+/** สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก) */
+export type LayHardware = { color: string; th: string; en: string };
+export const HARDWARE_PRESETS: LayHardware[] = [
+  { color: "#d4a72c", th: "ทอง", en: "gold" },
+  { color: "#c0c4c8", th: "เงิน", en: "silver" },
+  { color: "#222222", th: "ดำ", en: "black" },
+  { color: "#8a6d3b", th: "ทองเหลืองรมดำ", en: "antique brass" },
+  { color: "#d8a39d", th: "โรสโกลด์", en: "rose gold" },
+];
+/** รูปที่ AI สร้างแล้วเอามาเก็บ (ต่อกระเป๋า 1 ใบ) · star = รูปหลัก */
+export type LayResult = { key: string; image: string; star?: boolean; at?: string };
+export const MAX_RESULTS = 12;
 /** size = ไซส์ของแบบตัดที่กระเป๋าใบนี้ใช้ · ไม่มี = ไซส์แรก/ไซส์เดียว */
-export type LayBag = { key: string; pattern_id: string; label: string; color: string; size?: string };
+export type LayBag = {
+  key: string; pattern_id: string; label: string; color: string; size?: string;
+  /** เปลี่ยนผ้า/สีของชิ้นเฉพาะใบนี้ (รหัสชิ้น → ผ้าลาย/สีพื้น) · ไม่มี = ตามแบบตัด */
+  fills?: Record<string, LayFill>;
+  /** สีอะไหล่ของใบนี้ · ไม่มี = ตามแบบตัด */
+  hardware?: LayHardware;
+  /** รูปที่ GPT สร้าง */
+  results?: LayResult[];
+};
 export type LayItem = {
   id: string; bag: string; piece: string; copy: number;
   /** ตรงกลางชิ้น (กรอบเส้นตัด) บนผ้า ซม. */
@@ -162,6 +187,7 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     const note = str(o.note, 300); if (note) p.note = note;
     const ref = str(o.ref, 500); if (ref) p.ref = ref;
     const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
+    const fill = cleanFill(o.fill); if (fill?.kind === "plain") p.fill = fill;
     const size = String(o.size ?? "");
     if (size) {
       if (!ID.test(size) || (sizes && !sizeTabs(sizes).some((s) => s.key === size))) return { ok: false, error: `ชิ้นที่ ${i + 1} อ้างไซส์ที่ไม่มีในแบบตัด` };
@@ -184,6 +210,32 @@ export function cleanInnerPolylines(raw: unknown): Pt[][] {
   return out;
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+export function cleanFill(raw: unknown): LayFill | null {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  if (o.kind === "fabric") return { kind: "fabric" };
+  if (o.kind !== "plain" || !HEX.test(String(o.color))) return null;
+  const f: LayFill = { kind: "plain", color: String(o.color).toLowerCase() };
+  const th = str(o.th, 40), en = str(o.en, 40);
+  if (th) f.th = th; if (en) f.en = en;
+  const m = (o.material ?? null) as Record<string, unknown> | null;
+  if (m && /^[0-9a-f-]{36}$/i.test(String(m.id))) {
+    const img = str(m.image, 600);
+    f.material = { id: String(m.id), code: str(m.code, 60), name: str(m.name, 120), ...(img && IMG_KEY.test(img) ? { image: img } : {}) };
+  }
+  return f;
+}
+export function cleanHardware(raw: unknown): LayHardware | null {
+  const o = (raw ?? null) as Record<string, unknown> | null;
+  if (!o || !HEX.test(String(o.color))) return null;
+  return { color: String(o.color).toLowerCase(), th: str(o.th, 40) || "อะไหล่", en: str(o.en, 40) || "metal" };
+}
+/** ชิ้นนี้ของกระเป๋าใบนี้ทำจากอะไร (ใบ → แบบตัด → ผ้าลาย) */
+export const fillOf = (bag: Pick<LayBag, "fills"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">): LayFill => bag?.fills?.[piece.id] ?? piece.fill ?? { kind: "fabric" };
+export const isPlain = (bag: Pick<LayBag, "fills"> | null | undefined, piece: Pick<LayPiece, "id" | "fill">) => fillOf(bag, piece).kind === "plain";
+/** สีอะไหล่ของใบนี้ (ใบ → แบบตัด → ไม่ระบุ) */
+export const hardwareOf = (bag: Pick<LayBag, "hardware"> | null | undefined, defaults: { hardware?: LayHardware | null } | null | undefined): LayHardware | null => bag?.hardware ?? defaults?.hardware ?? null;
+
 export function cleanBags(raw: unknown): Clean<LayBag[]> {
   if (!Array.isArray(raw)) return { ok: false, error: "ข้อมูลกระเป๋าไม่ถูกรูปแบบ" };
   if (raw.length > MAX_BAGS) return { ok: false, error: `ผ้า 1 ผืนวางได้ไม่เกิน ${MAX_BAGS} ใบ` };
@@ -197,6 +249,25 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
     const bag: LayBag = { key, pattern_id: pid, label: str(o.label, 60) || `ใบที่ ${out.length + 1}`, color };
     const size = String(o.size ?? "");
     if (size) { if (!ID.test(size)) return { ok: false, error: "ไซส์ของกระเป๋าไม่ถูกต้อง" }; bag.size = size; }
+    if (o.fills && typeof o.fills === "object") {
+      const fills: Record<string, LayFill> = {};
+      for (const [k, v] of Object.entries(o.fills as Record<string, unknown>).slice(0, MAX_PIECES)) { const f = cleanFill(v); if (ID.test(k) && f) fills[k] = f; }
+      if (Object.keys(fills).length) bag.fills = fills;
+    }
+    const hw = cleanHardware(o.hardware); if (hw) bag.hardware = hw;
+    if (Array.isArray(o.results)) {
+      const res: LayResult[] = [];
+      for (const r of o.results.slice(0, MAX_RESULTS)) {
+        const q = (r ?? {}) as Record<string, unknown>;
+        const key = String(q.key ?? ""), image = String(q.image ?? "").trim();
+        if (!ID.test(key) || !IMG_KEY.test(image) || res.some((x) => x.key === key)) continue;
+        const it: LayResult = { key, image };
+        if (q.star === true) it.star = true;
+        const at = str(q.at, 40); if (at) it.at = at;
+        res.push(it);
+      }
+      if (res.length) bag.results = res;
+    }
     out.push(bag);
   }
   return { ok: true, value: out };
@@ -337,7 +408,7 @@ export function layIssues(placed: Placed[], W: number, H: number, cutZones: Pt[]
 export type BagStatus = { bag: LayBag; need: number; placed: number; missing: { piece: LayPiece; copy: number }[] };
 export function bagStatus(bags: LayBag[], items: LayItem[], patterns: Record<string, PatternLike | undefined>): BagStatus[] {
   return bags.map((bag) => {
-    const pieces = bagPieces(bag, patterns);
+    const pieces = bagPieces(bag, patterns).filter((p) => !isPlain(bag, p));   // ชิ้นสีพื้นไม่ต้องวางบนผ้า
     const have = new Set(items.filter((i) => i.bag === bag.key).map((i) => `${i.piece}#${i.copy}`));
     const missing: { piece: LayPiece; copy: number }[] = [];
     let need = 0;
@@ -533,16 +604,34 @@ export function aiAngles(views: string[]): { en: string; th: string }[] {
   for (const v of views) { const a = VIEW_ANGLE[v]; if (a && !base.includes(a)) base.push(a); }
   return base;
 }
-export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: { letters: string; part: string; name: string; size: string }[]; style?: string }): { en: string; th: string } {
-  const pieces = o.lines.map((l) => `${l.letters} = ${partLabelEn(l.part)}`).join(", ");
+export type AiLine = { letters: string; part: string; name: string; size: string; plain?: { th?: string; en?: string; hex: string; material?: string } };
+/** ข้อความสีพื้น (อังกฤษ) เช่น "plain black (#1f2937) cowhide leather" */
+const plainEn = (p: NonNullable<AiLine["plain"]>) => `plain ${p.en || "solid-colour"} (${p.hex})${p.material ? ` ${p.material}` : " material"}`;
+const plainTh = (p: NonNullable<AiLine["plain"]>) => `สีพื้น${p.th ?? ""} (${p.hex})${p.material ? ` ${p.material}` : ""}`;
+export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: AiLine[]; style?: string; hardware?: LayHardware | null }): { en: string; th: string } {
+  const pieces = o.lines.map((l) => `${l.letters} = ${partLabelEn(l.part)}${l.plain ? ` in ${plainEn(l.plain)}` : ""}`).join(", ");
+  const hasPlain = o.lines.some((l) => l.plain), hasFabric = o.lines.some((l) => !l.plain);
   const angles = aiAngles(o.views);
   const en = [
     `Create a set of ${angles.length} photorealistic product photos of ONE handbag "${o.bagName}", one photo per angle: ${angles.map((a, i) => `(${i + 1}) ${a.en}`).join(", ")}.`,
     `Copy the bag shape, size, hardware and handles from the reference photo${o.views.length > 1 ? "s" : ""} (${o.views.join(" / ")}).`,
-    `Sew it ONLY from the cut fabric pieces shown in the attached image${o.views.length > 1 ? "s" : ""}: ${pieces}. The arrows/letters show where each piece goes on the bag.`,
+    `Make it ONLY from the pieces shown in the attached image${o.views.length > 1 ? "s" : ""}: ${pieces}. The arrows/letters show where each piece goes on the bag.`,
+    ...(hasPlain && hasFabric ? [`Pieces marked "plain" are solid-colour material (no print) in exactly that colour; all other pieces use the printed fabric cut-outs.`] : []),
+    ...(o.hardware ? [`All metal hardware (zip pulls, rings, buckles, lock) is ${o.hardware.en} (${o.hardware.color}).`] : []),
     `It must be the SAME bag in every photo: each piece stays in the same place with the same motif, position, scale and direction — only the camera angle changes. Do not invent or repeat patterns.`,
     o.style?.trim() || DEFAULT_AI_STYLE,
   ].join(" ");
-  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ผ้าจากชิ้นที่ตัดเท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}`).join(" · ")}) · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
+  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ชิ้นในภาพเท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}${l.plain ? ` ${plainTh(l.plain)}` : ""}`).join(" · ")})${o.hardware ? ` · อะไหล่สี${o.hardware.th}` : ""} · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
   return { en, th };
+}
+
+/** ตัวอักษรของชิ้นสีพื้น (ไม่ได้วางบนผ้า) — ต่อจากชิ้นที่วางแล้ว เรียงตามลำดับชิ้นในแบบตัด · ชิ้นละ count ตัว เช่น "F,G" */
+export function plainLetterMap(bag: Pick<LayBag, "fills">, pieces: LayPiece[], placedCount: number): Map<string, string> {
+  const out = new Map<string, string>();
+  let i = placedCount;
+  for (const p of pieces) {
+    if (!isPlain(bag, p)) continue;
+    out.set(p.id, Array.from({ length: p.count }, () => letterOf(i++)).join(","));
+  }
+  return out;
 }
