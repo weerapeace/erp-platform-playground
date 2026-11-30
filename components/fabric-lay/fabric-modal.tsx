@@ -13,6 +13,7 @@ import { StraightenModal } from "@/components/photo-capture/straighten-modal";
 import type { Quad } from "@/lib/perspective-warp";
 import { checkResults, cleanChecks, type LayCheck } from "@/lib/fabric-lay";
 import type { Pt } from "@/lib/pattern-shape";
+import { useAsk } from "./ask-modal";
 import { API, FABRIC_KIND, api, imgUrl, shrinkToJpeg, uploadImage, type Fabric } from "./shared";
 
 type Img = { url: string; w: number; h: number; blob?: Blob; key?: string | null };
@@ -38,6 +39,7 @@ export function FabricModal({ open, fabric, onClose, onSaved }: {
   const [straighten, setStraighten] = useState(false);
   const [measure, setMeasure] = useState<Pt | null | "on">(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [ask, askNode] = useAsk();   // ป๊อปถามระยะจริง (ERPModal ของกลาง)
   const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
@@ -103,15 +105,17 @@ export function FabricModal({ open, fabric, onClose, onSaved }: {
 
   // ── ตรวจระยะ: คลิก 2 จุดบนรูปตรง แล้วใส่ระยะจริง ──
   const flatRef = useRef<HTMLDivElement>(null);
-  const clickFlat = (e: React.MouseEvent) => {
+  const clickFlat = async (e: React.MouseEvent) => {
     if (!measure || !flatRef.current || !sizeOk) return;
     const r = flatRef.current.getBoundingClientRect();
     const p: Pt = [Math.round(((e.clientX - r.left) / r.width) * wn * 100) / 100, Math.round(((e.clientY - r.top) / r.height) * hn * 100) / 100];
     if (measure === "on") { setMeasure(p); return; }
     const a = measure, got = Math.hypot(p[0] - a[0], p[1] - a[1]);
-    const real = Number(window.prompt(`ระยะจริงระหว่าง 2 จุดนี้กี่ ซม.? (ระบบวัดได้ ${got.toFixed(1)} ซม.)`, got.toFixed(1)));
     setMeasure(null);
-    if (real > 0) { setChecks((c) => [...c, { a, b: p, real }].slice(-10)); setDirty(true); }
+    const ans = await ask({ title: "ระยะจริงระหว่าง 2 จุด", description: `ระบบวัดได้ ${got.toFixed(1)} ซม. — ใส่ระยะที่วัดจริงด้วยตลับเมตร`, okLabel: "บันทึกระยะ",
+      fields: [{ key: "real", label: "ระยะจริง", type: "number", value: got.toFixed(1), min: 0.1, max: 2000, suffix: "ซม." }] });
+    const real = Number(ans?.real);
+    if (ans && real > 0) { setChecks((c) => [...c, { a, b: p, real }].slice(-10)); setDirty(true); }
   };
   const results = checkResults(checks);
 
@@ -164,7 +168,7 @@ export function FabricModal({ open, fabric, onClose, onSaved }: {
                 <button type="button" onClick={() => setMeasure(measure ? null : "on")} className={`h-7 rounded-md border px-2 ${measure ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white"}`}><Icon name="ruler" /> {measure ? (measure === "on" ? "คลิกจุดที่ 1" : "คลิกจุดที่ 2") : "ตรวจระยะ 2 จุด"}</button>
               </div>
               {aspectOff > 0.03 && <div className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-800">สัดส่วนรูปไม่ตรงกับขนาดที่ใส่ (ต่าง {(aspectOff * 100).toFixed(0)}%) — กด จิ้ม 4 มุมผ้า อีกครั้ง</div>}
-              <div ref={flatRef} onClick={clickFlat} className={`relative mx-auto ${measure ? "cursor-crosshair" : ""}`} style={{ aspectRatio: `${wn} / ${hn}`, maxWidth: `min(100%, calc(55vh * ${wn / hn}))` }}>
+              <div ref={flatRef} onClick={(e) => void clickFlat(e)} className={`relative mx-auto ${measure ? "cursor-crosshair" : ""}`} style={{ aspectRatio: `${wn} / ${hn}`, maxWidth: `min(100%, calc(55vh * ${wn / hn}))` }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={flat.url} alt="" className="absolute inset-0 h-full w-full rounded" draggable={false} />
                 <svg viewBox={`0 0 ${wn} ${hn}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
@@ -208,6 +212,7 @@ export function FabricModal({ open, fabric, onClose, onSaved }: {
           onClose={() => setStraighten(false)}
           onDone={({ blob, w: ow, h: oh, quad: q }) => { setFlat({ url: URL.createObjectURL(blob), w: ow, h: oh, blob }); setQuad(q); setChecks([]); setDirty(true); }} />
       )}
+      {askNode}
     </ERPModal>
   );
 }
