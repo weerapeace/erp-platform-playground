@@ -44,6 +44,15 @@ export function ProblemReportView() {
     { key: "qty", header: "ชิ้น", width: "4.5rem", align: "right", cell: (x) => x.qty, sortValue: (x) => x.qty },
     { key: "orders", header: "ออเดอร์", width: "minmax(10rem,1.5fr)", cell: (x) => <span className="truncate font-mono text-[11px] text-slate-500">{x.orders.slice(0, 4).join(", ")}{x.orders.length > 4 ? ` +${x.orders.length - 4}` : ""}</span> },
   ];
+  // ข้อเสนอ 11: รายรุ่น (เฉพาะสินค้ามีปัญหา) → กดชื่อรุ่น = เปิดหน้าสินค้า (แท็บผลิตมี "ปัญหาของสินค้า" ข้าง BOM)
+  type ParentRow = ProblemReport["byParent"][number];
+  const parentColumns: MiniColumn<ParentRow>[] = [
+    { key: "parent", header: "รุ่น", width: "minmax(11rem,1.6fr)", cell: (x) => <div className="min-w-0"><a href={`/master/parent-skus?open=${encodeURIComponent(x.parent_id)}`} target="_blank" rel="noreferrer" className="font-mono text-xs text-sky-700 hover:underline">{x.code}</a><div className="truncate text-[11px] text-slate-500">{x.name ?? ""}</div></div>, sortValue: (x) => x.code },
+    { key: "count", header: "เรื่อง", width: "4.5rem", align: "right", cell: (x) => <b className="font-medium">{x.count}</b>, sortValue: (x) => x.count },
+    { key: "qty", header: "ชิ้น", width: "4rem", align: "right", cell: (x) => x.qty, sortValue: (x) => x.qty },
+    { key: "sym", header: "อาการที่จด", width: "minmax(10rem,2fr)", cell: (x) => <span className="truncate text-[11px] text-slate-600">{x.symptoms.join(" · ") || "-"}</span> },
+    { key: "skus", header: "สี/รหัส", width: "minmax(8rem,1.2fr)", cell: (x) => <span className="truncate font-mono text-[11px] text-slate-500">{x.skus.slice(0, 3).join(", ")}{x.skus.length > 3 ? ` +${x.skus.length - 3}` : ""}</span> },
+  ];
 
   return (
     <div className="space-y-3">
@@ -89,7 +98,9 @@ export function ProblemReportView() {
               <p className="mt-2 text-[11px] text-slate-400">คนแพ็กมาจากสถานีแพ็ค (/packing) — ออเดอร์ที่ไม่ได้แพ็กผ่านสถานีจะขึ้น &quot;ไม่มีข้อมูลแพ็ก&quot;</p>
             </div>
           </div>
-          <MiniTable<SkuRow> rows={rep.bySku} columns={columns} rowKey={(x) => x.code} searchText={(x) => `${x.code} ${x.name ?? ""} ${x.orders.join(" ")}`} title="รหัสที่มีปัญหาบ่อย" countUnit="รหัส" emptyText="ยังไม่มีเรื่องในช่วงนี้" />
+          <MiniTable<ParentRow> rows={rep.byParent ?? []} columns={parentColumns} rowKey={(x) => x.parent_id} searchText={(x) => `${x.code} ${x.name ?? ""} ${x.skus.join(" ")} ${x.symptoms.join(" ")}`}
+            title="รุ่นที่ลูกค้าแจ้ง &quot;สินค้ามีปัญหา&quot; บ่อย" countUnit="รุ่น" emptyText="ยังไม่มีเรื่องสินค้ามีปัญหาในช่วงนี้ (หรือรหัสยังไม่ผูกรุ่น)" />
+          <MiniTable<SkuRow> rows={rep.bySku} columns={columns} rowKey={(x) => x.code} searchText={(x) => `${x.code} ${x.name ?? ""} ${x.orders.join(" ")}`} title="รหัสที่มีปัญหาบ่อย (ทุกแบบ)" countUnit="รหัส" emptyText="ยังไม่มีเรื่องในช่วงนี้" />
         </>
       )}
       <ERPModal open={!!clipOf} onClose={() => setClipOf(null)} title={`คลิปแพ็ค · ${clipOf ?? ""}`} size="lg">

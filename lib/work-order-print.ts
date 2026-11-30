@@ -78,7 +78,7 @@ export type MoDetail = {
   issues?: MoIssues | null;       // ปัญหาที่เคยเกิด (มีเมื่อหน้าพิมพ์ขอ ?issues=1)
 };
 /** ปัญหาที่เคยเกิด 1 รายการ — times/qty มีเฉพาะของเสียจาก QC ที่รวมเป็นรายสาเหตุ */
-export type MoIssue = { text: string; source: "QC" | "จดเอง"; times?: number; qty?: number; last_at?: string | null };
+export type MoIssue = { text: string; source: "QC" | "จดเอง" | "จากลูกค้า"; times?: number; qty?: number; last_at?: string | null };
 /** จาก /api/mo/[id]?issues=1 — model = ปัญหาทั้งรุ่น (ทุกสี) · sku = เฉพาะสีนี้ (จดเอง + ของเสีย QC) */
 export type MoIssues = { parent_code: string | null; siblings: number; model: MoIssue[]; sku: MoIssue[] };
 export type MoWorkOrder = {

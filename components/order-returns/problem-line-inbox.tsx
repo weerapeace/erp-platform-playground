@@ -6,6 +6,7 @@
  *   "รวมกับเรื่อง…" = ร่างอื่นที่รอ / เรื่องที่เปิดแล้ว (ย้อนได้) · "ไม่ใช่เรื่อง" = กู้คืนได้ · ระบบย้ายข้อความคุยเล่นให้เอง
  * API: /api/order-ops/problems/line-inbox · ของกลาง: Drawer · ERPModal · LineGroupSetup · toast ย้อนกลับ · HoverImage
  * แบบเดียวกับ components/design-dashboard/line-inbox.tsx (กล่องงานออกแบบจากไลน์)
+ * แท็บ "ตั้งค่าบอท" (แอดมิน · รอบ 3) = ข้อความที่บอทตอบ + ถามรหัสสินค้า → components/order-returns/problem-bot-settings
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -19,6 +20,7 @@ import { Icon } from "@/components/icon";
 import { isProblemOpen, maskPhone, problemStatusLabel, problemSummary, problemTypeLabel } from "@/lib/order-problems";
 import type { ProblemInboxItem, ProblemInboxTab } from "@/lib/order-problem-line";
 import type { ProblemRow } from "@/lib/order-problems-server";
+import { ProblemBotSettingsPanel } from "./problem-bot-settings";
 
 const API = "/api/order-ops/problems/line-inbox";
 const patch = (body: Record<string, unknown>) => apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -50,6 +52,7 @@ export function ProblemLineInbox({ open, onClose, canEdit, isAdmin, problems, on
   const [busy, setBusy] = useState<string | null>(null);
   const [mergeFrom, setMergeFrom] = useState<ProblemInboxItem | null>(null);
   const [setupKey, setSetupKey] = useState(0);
+  const [botOpen, setBotOpen] = useState(false);   // แท็บ "ตั้งค่าบอท" (แอดมิน · ข้อความที่บอทตอบในกลุ่ม)
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -90,19 +93,26 @@ export function ProblemLineInbox({ open, onClose, canEdit, isAdmin, problems, on
               onOpenConsole={() => window.open("/admin/line", "_blank")} onChanged={onChanged}
               text={{
                 purpose: "แจ้งปัญหาออเดอร์",
-                readyNote: "ส่งต่อแชทลูกค้า (ข้อความ + รูป) ในกลุ่มนี้ ของคนเดิมภายใน 5 นาทีรวมเป็นเรื่องเดียว บอทตอบครั้งเดียวพร้อมเลขออเดอร์ที่อ่านเจอ (ไม่เสียโควตา) · เรื่องถัดไปพิมพ์ \"เรื่องใหม่\" นำหน้า · ข้อความคุยเล่นระบบย้ายไป \"ไม่ใช่เรื่อง\" ให้เอง",
+                readyNote: "ส่งต่อแชทลูกค้า (ข้อความ + รูป) ในกลุ่มนี้ ของคนเดิมภายในเวลาที่ตั้ง (เริ่มต้น 5 นาที) รวมเป็นเรื่องเดียว บอทตอบเป็นการ์ดพร้อมปุ่มเปิดเรื่อง (ไม่เสียโควตา · แก้ข้อความที่แท็บ \"ตั้งค่าบอท\") · เรื่องถัดไปพิมพ์ \"เรื่องใหม่\" นำหน้า · ข้อความคุยเล่นระบบย้ายไป \"ไม่ใช่เรื่อง\" ให้เอง",
                 pickHint: "แนะนำกลุ่มที่ใช้แจ้งปัญหาออเดอร์อย่างเดียว — ทุกข้อความและรูปในกลุ่มที่เลือกจะเข้ากล่องนี้",
                 busyWarn: "กลุ่มนี้ใช้กับระบบอื่นอยู่ — ข้อความ/รูปเรื่องอื่นจะเข้ากล่องเรื่องปัญหาด้วย",
               }} />
           )}
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {TABS.map(([k, l]) => (
-              <button key={k} type="button" onClick={() => setTab(k)}
-                className={`h-8 rounded-full border px-3 text-xs font-medium ${tab === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+              <button key={k} type="button" onClick={() => { setTab(k); setBotOpen(false); }}
+                className={`h-8 rounded-full border px-3 text-xs font-medium ${tab === k && !botOpen ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
                 {l} <span className="ml-0.5 opacity-70">{counts[k]}</span>
               </button>
             ))}
+            {isAdmin && (
+              <button type="button" onClick={() => setBotOpen(true)}
+                className={`h-8 rounded-full border px-3 text-xs font-medium ${botOpen ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                <Icon name="settings" /> ตั้งค่าบอท
+              </button>
+            )}
           </div>
+          {botOpen ? <ProblemBotSettingsPanel /> : <>
           {tab !== "pending" && <p className="text-[11px] text-slate-400">แสดง 30 วันล่าสุด</p>}
           {loading && !items.length ? <LoadingState />
             : error ? <ErrorState title="โหลดกล่องไม่สำเร็จ" hint={error} onRetry={() => void load()} />
@@ -114,6 +124,7 @@ export function ProblemLineInbox({ open, onClose, canEdit, isAdmin, problems, on
                 {items.map((it) => <InboxCard key={it.id} it={it} canEdit={canEdit} busy={busy === it.id} onConvert={() => onConvert(it)} onAct={(a) => void act(it, a)} onMerge={() => setMergeFrom(it)} />)}
               </ul>
             )}
+          </>}
         </div>
       </Drawer>
       {mergeFrom && (
@@ -143,6 +154,7 @@ function InboxCard({ it, canEdit, busy, onConvert, onAct, onMerge }: {
         {it.order_no ? <span className={`${chip} bg-emerald-50 text-emerald-800`}>ออเดอร์ {it.order_no}</span>
           : <span className={`${chip} bg-amber-50 text-amber-800`}>{p.codes ? "เจอเลข แต่ไม่พบออเดอร์ในระบบ" : "ยังไม่เจอเลขออเดอร์"}</span>}
         {p.type && <span className={`${chip} bg-slate-100 text-slate-600`}>น่าจะ: {problemTypeLabel(p.type)}</span>}
+        {it.sku_code && <span className={`${chip} bg-sky-50 text-sky-800`} title={it.sku_name ?? undefined}>สินค้า {it.sku_code}</span>}
         {(p.phones ?? []).slice(0, 1).map((ph) => <span key={ph} className={`${chip} bg-slate-100 text-slate-600`}>เบอร์ {maskPhone(ph)}</span>)}
         {(p.trackings ?? []).slice(0, 1).map((t) => <span key={t} className={`${chip} bg-slate-100 text-slate-600`}>พัสดุ {t}</span>)}
         {it.dups.map((d, i) => <span key={i} className={`${chip} bg-amber-50 text-amber-800`}><Icon name="alert-triangle" /> อาจซ้ำ: {d.label}</span>)}

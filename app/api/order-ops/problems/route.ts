@@ -21,7 +21,8 @@ import { isRefForCategory } from "@/lib/file-ref";
 import { lookupByOrderId } from "@/lib/order-returns-server";
 import { buildProblemReport, canMoveProblem, cleanProblemItems, cleanThaiPhone, isProblemStatus, isProblemType } from "@/lib/order-problems";
 import { claimProblemInbox, finishProblemInbox, releaseProblemInbox, reopenInboxOfCase } from "@/lib/order-problem-line";
-import { PROBLEM_COLS, chatContext, findOrderByCodes, listProblems, loadProblemReportCases, problemById, toProblemRow } from "@/lib/order-problems-server";
+import { syncCaseProductIssues } from "@/lib/order-problem-issues";
+import { PROBLEM_COLS, chatContext, findOrderByCodes, listProblems, loadProblemParents, loadProblemReportCases, problemById, toProblemRow } from "@/lib/order-problems-server";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +74,8 @@ export async function GET(request: Request) {
       const to = isoDate(sp.get("to"), new Date());
       const toEnd = new Date(to.getTime() + (sp.get("to") ? 86_400_000 : 0));
       const from = isoDate(sp.get("from"), new Date(toEnd.getTime() - 90 * 86_400_000));
-      return NextResponse.json({ report: buildProblemReport(await loadProblemReportCases(admin, from.toISOString(), toEnd.toISOString())), from: from.toISOString(), to: toEnd.toISOString() });
+      const cases = await loadProblemReportCases(admin, from.toISOString(), toEnd.toISOString());
+      return NextResponse.json({ report: buildProblemReport(cases, await loadProblemParents(admin, cases)), from: from.toISOString(), to: toEnd.toISOString() });
     }
     return NextResponse.json({ rows: await listProblems(admin) });
   } catch (e) {
@@ -133,7 +135,8 @@ export async function POST(request: Request) {
       const { data, error } = await admin.from(ENTITY).update({ ...patch, updated_at: now }).eq("id", id!).select(PROBLEM_COLS).single();
       if (error) { console.error("[problems save]", error); return bad("บันทึกไม่สำเร็จ ลองใหม่", 500); }
       await audit("order_problems.update", id!, { order_no: before.order_no, ...auditChangeMeta(before, patch, { opaque: ["problem_items", "evidence"] }) });
-      return NextResponse.json({ ok: true, row: toProblemRow(data as unknown as Row), created: false, before: pickBefore(before) });
+      const issues = await syncCaseProductIssues(admin, id!, type, items, me).catch((e) => { console.error("[problems issues]", e); return null; });
+      return NextResponse.json({ ok: true, row: toProblemRow(data as unknown as Row), created: false, before: pickBefore(before), issues });
     }
     const orderId = uuid(body.order_id);
     let base: Row;
@@ -163,7 +166,8 @@ export async function POST(request: Request) {
     const row = data as unknown as Row;
     if (inboxId) await finishProblemInbox(admin, inboxId, String(row.id), me, "create");
     await audit("order_problems.create", String(row.id), { order_no: base.order_no, problem_type: type, source, ...(inboxId ? { line_inbox_id: inboxId } : {}), ...auditChangeMeta(null, patch) });
-    return NextResponse.json({ ok: true, row: toProblemRow(row), created: true, before: null });
+    const issues = await syncCaseProductIssues(admin, String(row.id), type, items, me).catch((e) => { console.error("[problems issues]", e); return null; });
+    return NextResponse.json({ ok: true, row: toProblemRow(row), created: true, before: null, issues });
   }
 
   // ── เลื่อนสถานะจากรายการ ──
@@ -191,6 +195,7 @@ export async function POST(request: Request) {
       if (error) return bad("ย้อนกลับไม่สำเร็จ", 500);
       await audit("order_problems.undo", id!, { order_no: cur.order_no, undo: "created", changes: [{ field: "deleted_at", old: null, new: now, label: "ย้อนการสร้างเรื่อง (ลงถังขยะ)" }] });
       await reopenInboxOfCase(admin, id!, me);   // เปิดจากร่างไลน์ → ร่างกลับเข้ากล่อง
+      await syncCaseProductIssues(admin, id!, null, null, me).catch(() => null);   // ถอนปัญหาของสินค้าที่จดจากเรื่องนี้
       return NextResponse.json({ ok: true });
     }
     const prev = body.before && typeof body.before === "object" ? body.before as Row : null;
@@ -203,6 +208,9 @@ export async function POST(request: Request) {
     const { error } = await admin.from(ENTITY).update({ ...patch, updated_at: now }).eq("id", id!);
     if (error) return bad("ย้อนกลับไม่สำเร็จ", 500);
     await audit("order_problems.undo", id!, { order_no: cur.order_no, ...auditChangeMeta(cur, patch, { opaque: ["problem_items", "evidence"] }) });
+    if ("problem_items" in prev || "problem_type" in prev) {
+      await syncCaseProductIssues(admin, id!, String(patch.problem_type ?? cur.problem_type ?? ""), cleanProblemItems(patch.problem_items ?? cur.problem_items), me).catch(() => null);
+    }
     return NextResponse.json({ ok: true });
   }
 
@@ -254,5 +262,7 @@ export async function DELETE(request: Request) {
   const { error } = await admin.from(ENTITY).update({ deleted_at: value }).eq("id", id);
   if (error) return bad(restore ? "กู้คืนไม่สำเร็จ" : "ลบไม่สำเร็จ", 500);
   await writeAudit(admin, { action: restore ? "restore" : "delete", entityType: ENTITY, entityId: id, actorId: me.id, actorName: me.name, metadata: { order_no: cur.order_no, kind: "problem", changes: [{ field: "deleted_at", old: cur.deleted_at ?? null, new: value, label: restore ? "กู้คืนจากถังขยะ" : "ย้ายลงถังขยะ" }] } });
+  // ลบเรื่อง = ถอนปัญหาของสินค้าที่จดจากเรื่องนี้ · กู้คืน = จดกลับ
+  await syncCaseProductIssues(admin, id, String(cur.problem_type ?? ""), restore ? cleanProblemItems(cur.problem_items) : null, me).catch(() => null);
   return NextResponse.json({ ok: true });
 }

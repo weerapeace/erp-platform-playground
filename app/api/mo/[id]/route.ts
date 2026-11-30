@@ -127,7 +127,7 @@ async function loadMoIssues(sku: string, parentId: string | null, parentCode: st
   const safeSku = sku.replace(/["(),]/g, "");
   const [issRes, defRes, sibRes] = await Promise.all([
     parentId
-      ? admin.from("parent_sku_issues").select("problem_text, source, sku, created_at").eq("parent_sku_id", parentId).eq("is_active", true)
+      ? admin.from("parent_sku_issues").select("problem_text, source, sku, created_at, case_ids").eq("parent_sku_id", parentId).eq("is_active", true)
         .or(`sku.is.null,sku.eq."${safeSku}"`).order("created_at", { ascending: false }).limit(50)
       : Promise.resolve({ data: [] as unknown[] }),
     admin.from("defect_logs").select("defect_type, cause, qty, created_at").eq("sku", sku).eq("is_active", true).order("created_at", { ascending: false }).limit(200),
@@ -135,9 +135,13 @@ async function loadMoIssues(sku: string, parentId: string | null, parentCode: st
       ? admin.from("skus_v2").select("id", { count: "exact", head: true }).eq("parent_sku_id", parentId).eq("is_active", true)
       : Promise.resolve({ count: 0 }),
   ]);
-  type IssueRow = { problem_text: string; source: string; sku: string | null; created_at: string };
+  type IssueRow = { problem_text: string; source: string; sku: string | null; created_at: string; case_ids: unknown };
   const rows = (issRes.data ?? []) as IssueRow[];
-  const item = (r: IssueRow): MoIssue => ({ text: r.problem_text, source: r.source === "qc" ? "QC" : "จดเอง", last_at: r.created_at });
+  // จากลูกค้า = เรื่องปัญหาหน้า /order-ops/returns (case_ids = กี่เรื่อง → "n ครั้ง")
+  const item = (r: IssueRow): MoIssue => {
+    const cases = Array.isArray(r.case_ids) ? r.case_ids.length : 0;
+    return { text: r.problem_text, source: r.source === "qc" ? "QC" : r.source === "customer" ? "จากลูกค้า" : "จดเอง", last_at: r.created_at, ...(cases ? { times: cases } : {}) };
+  };
   // ของเสียจาก QC รวมเป็นรายสาเหตุ: กี่ครั้ง · กี่ชิ้น · ล่าสุดเมื่อไร (ใหม่ก่อน)
   const byCause = new Map<string, MoIssue>();
   for (const d of (defRes.data ?? []) as { defect_type: string | null; cause: string | null; qty: number | null; created_at: string }[]) {

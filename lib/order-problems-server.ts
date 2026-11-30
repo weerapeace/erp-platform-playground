@@ -10,7 +10,7 @@ import { cleanOrderNo } from "@/lib/order-ops";
 import { lookupByOrderId, type ReturnLookup } from "@/lib/order-returns-server";
 import { ordersForConversation, type ChatOrder } from "@/lib/chat/orders";
 import type { ChatAttachment, ChatChannel } from "@/lib/chat/types";
-import { AWAITS_RETURN, cleanProblemItems, type ProblemItem, type ProblemReportCase } from "@/lib/order-problems";
+import { AWAITS_RETURN, cleanProblemItems, type ProblemItem, type ProblemParentMap, type ProblemReportCase } from "@/lib/order-problems";
 
 type Admin = SupabaseClient;
 type Row = Record<string, unknown>;
@@ -128,6 +128,26 @@ export async function chatContext(admin: Admin, convId: string): Promise<ChatCon
     .map((a) => a.key).slice(-12);
   const orders = await ordersForConversation(admin as Parameters<typeof ordersForConversation>[0], conv, lists).catch(() => [] as ChatOrder[]);
   return { conversation: { id: conv.id, channel: conv.channel, customer_name: conv.customer_name }, text, images, orders };
+}
+
+/** รหัสลูกของเรื่อง "สินค้ามีปัญหา" → รุ่น (Parent SKU) สำหรับรายงานรายรุ่น (ข้อเสนอ 11) */
+export async function loadProblemParents(admin: Admin, cases: ProblemReportCase[]): Promise<ProblemParentMap> {
+  const codes = [...new Set(cases.filter((c) => c.problem_type === "defect").flatMap((c) => c.items.map((i) => i.sku_code)).filter(Boolean) as string[])];
+  const out: ProblemParentMap = new Map();
+  if (!codes.length) return out;
+  const pid = new Map<string, string>();
+  for (let i = 0; i < codes.length; i += 200) {
+    const { data } = await admin.from("skus_v2").select("code, parent_sku_id").in("code", codes.slice(i, i + 200));
+    for (const r of (data ?? []) as Row[]) if (r.parent_sku_id) pid.set(String(r.code), String(r.parent_sku_id));
+  }
+  const ids = [...new Set(pid.values())];
+  const meta = new Map<string, { code: string; name: string | null }>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data } = await admin.from("parent_skus_v2").select("id, code, name_th").in("id", ids.slice(i, i + 200));
+    for (const r of (data ?? []) as Row[]) meta.set(String(r.id), { code: str(r.code) ?? "-", name: str(r.name_th) });
+  }
+  for (const [code, id] of pid) { const m = meta.get(id); if (m) out.set(code, { id, code: m.code, name: m.name }); }
+  return out;
 }
 
 /** เรื่องปัญหาในช่วงวันที่ + คนแพ็ก (รายงานส่งผิดบ่อย · ข้อเสนอ 7) */

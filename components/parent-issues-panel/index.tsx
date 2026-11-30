@@ -108,6 +108,13 @@ export function ParentIssuesPanel({ sku, parentSkuId, editable = false, bare = f
           ) : (
             <div key={it.id} className="text-[12px] flex items-center justify-between gap-2 rounded-md bg-amber-50/60 border border-amber-100 px-2 py-1">
               <span className="text-amber-800 truncate">⚠️ {it.problem_text}{it.source === "qc" ? <span className="text-[10px] text-amber-500"> · จาก QC</span> : null}
+                {/* จากลูกค้า = เรื่องปัญหาหน้ารับคืน (ไม่จดซ้ำ นับเป็นครั้ง) · ลิงก์เรื่องล่าสุด */}
+                {(it.case_ids?.length ?? 0) > 0 && (
+                  <a href={`/order-ops/returns?tab=problems&case=${encodeURIComponent(it.case_ids[it.case_ids.length - 1])}`} target="_blank" rel="noreferrer"
+                    title="เปิดเรื่องปัญหาล่าสุดจากลูกค้า" className="ml-1 text-[10px] px-1 rounded bg-rose-100 text-rose-700 hover:underline">
+                    จากลูกค้า{it.case_ids.length > 1 ? ` ×${it.case_ids.length}` : ""} · ดูเรื่อง
+                  </a>
+                )}
                 {/* ขอบเขต: ทุกสี / เฉพาะสีไหน */}
                 <span className={`ml-1 text-[10px] px-1 rounded ${it.sku ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-500"}`}>{it.sku ? `เฉพาะ ${it.sku}` : "ทุกสี"}</span>
               </span>

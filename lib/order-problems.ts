@@ -83,6 +83,8 @@ export type ProblemItem = {
   should_sku_code?: string | null;
   should_name?: string | null;
   should_image_key?: string | null;
+  /** สินค้าชำรุด: จดเป็น "ปัญหาของสินค้า" (parent_sku_issues) ด้วย — ข้อเสนอ 9 */
+  issue?: ProblemItemIssue;
 };
 
 const s = (v: unknown, max = 300): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
@@ -101,6 +103,10 @@ export function cleanProblemItems(raw: unknown): ProblemItem[] {
     };
     if (s(o.should_sku_id, 64) || s(o.should_sku_code, 120)) {
       it.should_sku_id = s(o.should_sku_id, 64); it.should_sku_code = s(o.should_sku_code, 120); it.should_name = s(o.should_name); it.should_image_key = s(o.should_image_key, 400);
+    }
+    if (o.issue && typeof o.issue === "object") {
+      const iss = o.issue as Record<string, unknown>;
+      it.issue = { on: iss.on === true, text: s(iss.text, 200) ?? "", scope: iss.scope === "sku" ? "sku" : "all" };
     }
     if (!it.sku_code && !it.name && !it.should_sku_code) continue;
     out.push(it);
@@ -218,14 +224,32 @@ export type ProblemReport = {
   byType: { key: string; label: string; count: number }[];
   bySku: { code: string; name: string | null; image_key: string | null; count: number; qty: number; orders: string[] }[];
   byPacker: { packer: string; count: number; cases: { id: string; order_no: string; type: string; has_clip: boolean }[] }[];
+  /** ข้อเสนอ 11 (รอบ 3): รุ่นที่ลูกค้าแจ้ง "สินค้ามีปัญหา" บ่อย — รวมทุกสีในรุ่น + อาการที่จด */
+  byParent: { parent_id: string; code: string; name: string | null; count: number; qty: number; skus: string[]; symptoms: string[] }[];
 };
+/** รหัสลูก → รุ่น (Parent SKU) — server หาให้จาก skus_v2/parent_skus_v2 */
+export type ProblemParentMap = Map<string, { id: string; code: string; name: string | null }>;
 
-export function buildProblemReport(cases: ProblemReportCase[]): ProblemReport {
+export function buildProblemReport(cases: ProblemReportCase[], parents: ProblemParentMap = new Map()): ProblemReport {
   const live = cases.filter((c) => c.status !== "cancelled");
   const byType = PROBLEM_TYPES.map((t) => ({ key: t.key, label: t.label, count: live.filter((c) => c.problem_type === t.key).length })).filter((x) => x.count > 0);
   const sku = new Map<string, ProblemReport["bySku"][number]>();
   const packer = new Map<string, ProblemReport["byPacker"][number]>();
+  const parent = new Map<string, ProblemReport["byParent"][number] & { cases: Set<string> }>();
   for (const c of live) {
+    if (c.problem_type === "defect") {
+      for (const it of c.items) {
+        const pm = it.sku_code ? parents.get(it.sku_code) : undefined;
+        if (!pm) continue;
+        const row = parent.get(pm.id) ?? { parent_id: pm.id, code: pm.code, name: pm.name, count: 0, qty: 0, skus: [], symptoms: [], cases: new Set<string>() };
+        if (!row.cases.has(c.id)) { row.cases.add(c.id); row.count += 1; }
+        row.qty += it.qty;
+        if (it.sku_code && !row.skus.includes(it.sku_code)) row.skus.push(it.sku_code);
+        const sym = it.issue?.text?.trim();
+        if (sym && !row.symptoms.some((x) => x.toLowerCase() === sym.toLowerCase())) row.symptoms.push(sym);
+        parent.set(pm.id, row);
+      }
+    }
     for (const it of c.items) {
       const k = it.sku_code || it.name || "?";
       const row = sku.get(k) ?? { code: k, name: it.name, image_key: it.image_key, count: 0, qty: 0, orders: [] };
@@ -247,6 +271,7 @@ export function buildProblemReport(cases: ProblemReportCase[]): ProblemReport {
     byType,
     bySku: [...sku.values()].sort((a, b) => b.count - a.count || b.qty - a.qty),
     byPacker: [...packer.values()].sort((a, b) => b.count - a.count),
+    byParent: [...parent.values()].map(({ cases: _c, ...r }) => r).sort((a, b) => b.count - a.count || b.qty - a.qty),
   };
 }
 
@@ -271,16 +296,120 @@ export function isProblemChitChat(text: string | null | undefined, imageCount: n
   return !p.codes.length && !p.phones.length && !p.type;
 }
 
-/** ข้อความที่บอทตอบในกลุ่ม (ข้อเสนอ 1 · reply = ไม่เสียโควตา) */
-export function buildProblemLineReply(s: {
+
+/* ───────────── บอทตอบในกลุ่ม — ตั้งค่าได้ (เจ้าของเลือก 2026-11-30 รอบ 3: ข้อความแบบ B เขียนเองทั้งก้อน + ข้อเสนอ 1,2,3,6,7,8) ─────────────
+ * เก็บใน china_app_settings skey "problem_line_bot" = { current, history[] } · แก้ที่ลิ้นชัก "จากไลน์" แท็บ "ตั้งค่าบอท" (แอดมิน)
+ * ข้อความ = แม่แบบอิสระ ใส่ {ตัวแปร} ได้ · บรรทัดที่ตัวแปรว่างทั้งหมด = ไม่ส่งบรรทัดนั้น (เช่น ยังไม่รู้ประเภท)
+ * ตอบเป็นการ์ด + ปุ่ม "เปิดเรื่องเลย" / "ดูทั้งหมด" (ข้อเสนอ 7) · สินค้าชำรุดที่ยังไม่รู้รหัส = ถามรหัส + ปุ่มลัดสินค้าในออเดอร์ (ข้อเสนอ 8)
+ */
+
+export type ProblemBotSettings = {
+  enabled: boolean;      // บอทตอบในกลุ่ม
+  first_only: boolean;   // ตอบแค่ครั้งแรกของเรื่อง (ส่งเพิ่มไม่ตอบ) — ข้อเสนอ 3
+  window_min: number;    // ส่งเพิ่มภายในกี่นาที = เรื่องเดียวกัน
+  ask_sku: boolean;      // สินค้าชำรุด + ยังไม่รู้รหัส → ถามรหัสสินค้า
+  tpl_first: string;     // ข้อความครั้งแรก
+  tpl_update: string;    // ข้อความตอนส่งเพิ่ม
+};
+
+export const PROBLEM_BOT_WINDOWS = [3, 5, 10, 15];
+
+/** ตัวแปรที่แทรกได้ (ปุ่มแทรกในหน้าตั้งค่า) */
+export const PROBLEM_BOT_VARS: { key: string; label: string }[] = [
+  { key: "order", label: "ออเดอร์" }, { key: "type", label: "ประเภทที่เดา" }, { key: "sku", label: "สินค้า" },
+  { key: "images", label: "จำนวนรูป" }, { key: "added", label: "รูปเพิ่ม" }, { key: "minutes", label: "นาที" }, { key: "sender", label: "คนส่ง" },
+];
+
+export const DEFAULT_PROBLEM_BOT: ProblemBotSettings = {
+  enabled: true, first_only: false, window_min: 5, ask_sku: true,
+  tpl_first: "📥 รับเรื่องแล้ว (รอเปิดเรื่องในระบบ)\nออเดอร์: {order}\nน่าจะ: {type}\nสินค้า: {sku}\nรูป {images} · ส่งรูป/ข้อความเพิ่มได้ภายใน {minutes} นาที\nเรื่องอื่นต่อเลย พิมพ์ \"เรื่องใหม่\" นำหน้า",
+  tpl_update: "📥 อัปเดตเรื่องแล้ว · รูปเพิ่ม +{added}\nออเดอร์: {order}\nสินค้า: {sku}\nรูปรวม {images}",
+};
+
+const tplStr = (v: unknown, fb: string) => (typeof v === "string" && v.trim() ? v.replace(/\r\n/g, "\n").slice(0, 1500) : fb);
+
+/** ล้างค่าตั้งที่ส่งมา/อ่านจากฐานข้อมูล (ไม่เชื่อค่าดิบ) */
+export function cleanProblemBotSettings(raw: unknown): ProblemBotSettings {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const d = DEFAULT_PROBLEM_BOT;
+  const w = Math.round(Number(o.window_min));
+  return {
+    enabled: typeof o.enabled === "boolean" ? o.enabled : d.enabled,
+    first_only: typeof o.first_only === "boolean" ? o.first_only : d.first_only,
+    window_min: PROBLEM_BOT_WINDOWS.includes(w) ? w : d.window_min,
+    ask_sku: typeof o.ask_sku === "boolean" ? o.ask_sku : d.ask_sku,
+    tpl_first: tplStr(o.tpl_first, d.tpl_first),
+    tpl_update: tplStr(o.tpl_update, d.tpl_update),
+  };
+}
+
+/** แทนค่า {ตัวแปร} · บรรทัดที่มีตัวแปรแต่ว่างทั้งหมด = ตัดทิ้ง · ตัวแปรที่ไม่รู้จัก = คงไว้ตามที่พิมพ์ */
+export function renderProblemBotText(tpl: string, vars: Record<string, string | number | null | undefined>): string {
+  const val = (k: string) => (k in vars ? String(vars[k] ?? "").trim() : null);
+  const out: string[] = [];
+  for (const line of String(tpl ?? "").replace(/\r\n/g, "\n").split("\n")) {
+    const keys = [...line.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).filter((k) => k in vars);
+    if (keys.length && keys.every((k) => !val(k))) continue;
+    out.push(line.replace(/\{(\w+)\}/g, (all, k: string) => { const v = val(k); return v === null ? all : v; }).replace(/[ \t]+$/, ""));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export type ProblemBotCase = {
   first: boolean; added: number; images: number; order_no: string | null; platform: string | null;
-  type: string | null; codes: number; windowMin: number; link: string;
-}): string {
-  const lines = [s.first ? "📥 รับเรื่องแล้ว (รอเปิดเรื่องในระบบ)" : `📥 อัปเดตเรื่องแล้ว${s.added > 0 ? ` · รูปเพิ่ม +${s.added}` : ""}`];
-  lines.push(s.order_no ? `ออเดอร์ ${s.order_no}${s.platform ? ` (${s.platform})` : ""}` : s.codes ? "เจอเลขแต่ยังไม่พบออเดอร์ในระบบ — เช็กเลขอีกครั้ง" : "ยังไม่เจอเลขออเดอร์ — พิมพ์เลขออเดอร์ตามมาได้");
-  if (s.type) lines.push(`น่าจะ: ${problemTypeLabel(s.type)}`);
-  lines.push(`รูป ${s.images} · ส่งรูป/ข้อความเพิ่มได้ภายใน ${s.windowMin} นาที`);
-  if (s.first) lines.push(`เรื่องอื่นต่อเลย พิมพ์ "เรื่องใหม่" นำหน้า`);
-  lines.push(`ดูในระบบ 👉 ${s.link}`);
-  return lines.join("\n");
+  type: string | null; codes: number; sku: string | null; sender: string | null; minutes: number;
+};
+
+/** ค่าตัวแปรจากเรื่องจริง · ออเดอร์ไม่เจอ = บอกให้พิมพ์เลขตามมา */
+export function problemBotVars(c: ProblemBotCase): Record<string, string> {
+  return {
+    order: c.order_no ? `${c.order_no}${c.platform ? ` (${c.platform})` : ""}` : c.codes ? "เจอเลขแต่ยังไม่พบในระบบ — เช็กเลขอีกครั้ง" : "ยังไม่เจอเลข — พิมพ์เลขออเดอร์ตามมาได้",
+    type: c.type ? problemTypeLabel(c.type) : "",
+    sku: c.sku ?? "",
+    images: String(c.images),
+    added: c.added > 0 ? String(c.added) : "",
+    minutes: String(c.minutes),
+    sender: c.sender ?? "",
+  };
+}
+
+/** บอทควรถามรหัสสินค้าไหม (ข้อเสนอ 8 · เจ้าของเลือก "เฉพาะสินค้าชำรุด" — ส่งผิด/ขาดไม่เกี่ยวการผลิต) */
+export const shouldAskProblemSku = (s: ProblemBotSettings, type: string | null, sku: string | null): boolean => s.ask_sku && type === "defect" && !sku;
+export const PROBLEM_SKU_ASK_TEXT = "สินค้ารหัสอะไร? แตะปุ่มด้านล่าง หรือพิมพ์ \"สินค้า: รหัส\"";
+
+/** ข้อความที่บอทจะตอบ (ใช้ทั้งตอนตอบจริงและตัวอย่างในหน้าตั้งค่า — ข้อเสนอ 2) · null = ไม่ตอบ */
+export function problemBotReplyText(s: ProblemBotSettings, c: ProblemBotCase): string | null {
+  if (!s.enabled || (!c.first && s.first_only)) return null;
+  const text = renderProblemBotText(c.first ? s.tpl_first : s.tpl_update, problemBotVars(c));
+  const ask = shouldAskProblemSku(s, c.type, c.sku) ? `\n${PROBLEM_SKU_ASK_TEXT}` : "";
+  return (text + ask).trim() || null;
+}
+
+/** คนพิมพ์ตอบรหัสสินค้า เช่น "สินค้า: JN-101-BK-M" / "รหัส JN-101" → รหัส · ไม่ใช่ = null */
+export function parseProblemSkuAnswer(text: string | null | undefined): string | null {
+  const m = /^\s*(?:สินค้า|รหัสสินค้า|รหัส|sku)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,60})\s*$/i.exec(String(text ?? ""));
+  return m ? m[1] : null;
+}
+
+/* ───────────── ปัญหาของสินค้า (ข้อเสนอ 9 + 12) — เรื่องลูกค้า → parent_sku_issues ตัวเดิม (ฝ่ายผลิตเห็นข้าง BOM / ใบสั่งผลิต / QC / ใบสั่งงานพิมพ์) ───────────── */
+
+export type ProblemItemIssue = { on: boolean; text: string; scope: "all" | "sku" };
+
+/** ค่าเริ่มของช่อง "จดเป็นปัญหาของสินค้า" — สินค้าชำรุดติ๊กไว้ให้ (เจ้าของเลือก "ติ๊กเอง") ข้อความ = บรรทัดแรกของอาการ */
+export function defaultItemIssue(type: string | null, detail: string | null | undefined): ProblemItemIssue {
+  const first = String(detail ?? "").split("\n").map((x) => x.trim()).find(Boolean) ?? "";
+  return { on: type === "defect", text: first.slice(0, 120), scope: "all" };
+}
+
+/** แถวที่จะจด: เรื่องสินค้าชำรุด + ติ๊กไว้ + มีรหัสสินค้า + มีข้อความ */
+export function wantedProductIssues(type: string | null, items: ProblemItem[]): { sku_code: string; text: string; scope: "all" | "sku" }[] {
+  if (type !== "defect") return [];
+  const out: { sku_code: string; text: string; scope: "all" | "sku" }[] = [];
+  for (const it of items) {
+    const iss = it.issue;
+    if (!iss?.on || !it.sku_code || !iss.text.trim()) continue;
+    const row = { sku_code: it.sku_code, text: iss.text.trim().slice(0, 200), scope: iss.scope };
+    if (!out.some((x) => x.sku_code === row.sku_code && x.text.toLowerCase() === row.text.toLowerCase() && x.scope === row.scope)) out.push(row);
+  }
+  return out;
 }

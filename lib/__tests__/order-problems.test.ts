@@ -98,11 +98,54 @@ describe("เรื่องจากไลน์", () => {
     expect(isProblemChitChat("หัวเข็มขัดหลุด", 0)).toBe(false);
     expect(isProblemChitChat("2611214HB0T2MC", 0)).toBe(false);
   });
-  it("ข้อความตอบกลับบอกเลขออเดอร์ + ประเภท", async () => {
-    const { buildProblemLineReply } = await import("../order-problems");
-    const m = buildProblemLineReply({ first: true, added: 2, images: 2, order_no: "2611214HB0T2MC", platform: "Shopee", type: "wrong_item", codes: 1, windowMin: 5, link: "https://x/y" });
+  const base = { first: true, added: 0, images: 2, order_no: "2611214HB0T2MC", platform: "Shopee", type: "wrong_item", codes: 1, sku: null, sender: "เอ", minutes: 5 };
+  it("ข้อความตอบกลับตามแม่แบบเริ่มต้น: เลขออเดอร์ + ประเภท · บรรทัดที่ว่างไม่ส่ง", async () => {
+    const { problemBotReplyText, DEFAULT_PROBLEM_BOT } = await import("../order-problems");
+    const m = problemBotReplyText(DEFAULT_PROBLEM_BOT, base)!;
     expect(m).toContain("2611214HB0T2MC (Shopee)");
     expect(m).toContain("ส่งผิดสี/รุ่น/ไซส์");
     expect(m).toContain("เรื่องใหม่");
+    expect(m).not.toContain("สินค้า:");          // ยังไม่รู้สินค้า → บรรทัดนั้นหาย
+    expect(m).not.toContain("{");
+    const none = problemBotReplyText(DEFAULT_PROBLEM_BOT, { ...base, order_no: null, codes: 0, type: null })!;
+    expect(none).toContain("พิมพ์เลขออเดอร์ตามมา");
+    expect(none).not.toContain("น่าจะ");
+  });
+  it("ตั้งค่าบอท: ปิดบอท / ตอบแค่ครั้งแรก / แม่แบบเขียนเอง / ถามรหัสเฉพาะสินค้าชำรุด", async () => {
+    const { problemBotReplyText, cleanProblemBotSettings, PROBLEM_SKU_ASK_TEXT } = await import("../order-problems");
+    const s = cleanProblemBotSettings({ tpl_first: "รับแล้วค่ะ คุณ{sender}\nออเดอร์ {order}", window_min: 99, enabled: true });
+    expect(s.window_min).toBe(5);
+    expect(problemBotReplyText(s, base)).toBe("รับแล้วค่ะ คุณเอ\nออเดอร์ 2611214HB0T2MC (Shopee)");
+    expect(problemBotReplyText({ ...s, enabled: false }, base)).toBeNull();
+    expect(problemBotReplyText({ ...s, first_only: true }, { ...base, first: false })).toBeNull();
+    expect(problemBotReplyText(s, { ...base, type: "defect" })).toContain(PROBLEM_SKU_ASK_TEXT);
+    expect(problemBotReplyText(s, { ...base, type: "defect", sku: "JN-101" })).not.toContain(PROBLEM_SKU_ASK_TEXT);
+    expect(problemBotReplyText(s, { ...base, type: "wrong_item" })).not.toContain(PROBLEM_SKU_ASK_TEXT);
+  });
+  it("อ่านคำตอบรหัสสินค้า", async () => {
+    const { parseProblemSkuAnswer } = await import("../order-problems");
+    expect(parseProblemSkuAnswer("สินค้า: JN-101-BK-M")).toBe("JN-101-BK-M");
+    expect(parseProblemSkuAnswer("รหัส JN-101")).toBe("JN-101");
+    expect(parseProblemSkuAnswer("สินค้าเสียหายค่ะ")).toBeNull();
+    expect(parseProblemSkuAnswer("ลูกค้าบอกสินค้า: JN-101 พัง")).toBeNull();
+  });
+  it("ปัญหาของสินค้า: จดเฉพาะสินค้าชำรุดที่ติ๊ก + มีรหัส + ข้อความ · ไม่ซ้ำ", async () => {
+    const { wantedProductIssues } = await import("../order-problems");
+    const it1 = { key: "a", sku_id: null, sku_code: "JN-101", name: null, image_key: null, qty: 1, issue: { on: true, text: "ซิปพัง", scope: "all" as const } };
+    expect(wantedProductIssues("defect", [it1, { ...it1, key: "b" }])).toEqual([{ sku_code: "JN-101", text: "ซิปพัง", scope: "all" }]);
+    expect(wantedProductIssues("wrong_item", [it1])).toEqual([]);
+    expect(wantedProductIssues("defect", [{ ...it1, issue: { ...it1.issue, on: false } }])).toEqual([]);
+    expect(wantedProductIssues("defect", [{ ...it1, issue: { ...it1.issue, text: " " } }])).toEqual([]);
+  });
+});
+
+describe("รายงานรายรุ่น (ข้อเสนอ 11)", () => {
+  it("รวมเรื่องสินค้ามีปัญหาตามรุ่น + อาการที่จด · ไม่นับส่งผิด", async () => {
+    const { buildProblemReport } = await import("../order-problems");
+    const item = (code: string, text?: string) => ({ key: code, sku_id: null, sku_code: code, name: null, image_key: null, qty: 1, ...(text ? { issue: { on: true, text, scope: "all" as const } } : {}) });
+    const c = (id: string, type: string, items: ReturnType<typeof item>[]) => ({ id, order_no: id, platform: null, problem_type: type, status: "open", created_at: "2026-11-30", items, packer: null, packed_at: null, has_clip: false });
+    const parents = new Map([["JN-101-BK", { id: "p1", code: "JN-101", name: "ยีนส์" }], ["JN-101-NV", { id: "p1", code: "JN-101", name: "ยีนส์" }]]);
+    const rep = buildProblemReport([c("a", "defect", [item("JN-101-BK", "ซิปพัง")]), c("b", "defect", [item("JN-101-NV", "ซิปพัง")]), c("d", "wrong_item", [item("JN-101-BK")])], parents);
+    expect(rep.byParent).toEqual([{ parent_id: "p1", code: "JN-101", name: "ยีนส์", count: 2, qty: 2, skus: ["JN-101-BK", "JN-101-NV"], symptoms: ["ซิปพัง"] }]);
   });
 });

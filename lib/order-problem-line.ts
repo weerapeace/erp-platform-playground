@@ -14,10 +14,15 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
-import { fetchLineImage, isLineMessageId, lineMemberName, lineReply, putLineImage, sha256Hex, type LineEvent } from "@/lib/line-intake";
+import { fetchLineImage, isLineMessageId, lineMemberName, lineReply, lineReplyMessages, putLineImage, sha256Hex, type LineEvent } from "@/lib/line-intake";
+import { erpUrl } from "@/lib/voice-line";
 import { decideDesignReply } from "@/lib/design-line-inbox-shared";
-import { buildProblemLineReply, isProblemChitChat, isProblemOpen, parsePastedProblem, problemStatusLabel, problemTypeLabel, splitNewProblemKeyword } from "@/lib/order-problems";
+import {
+  cleanProblemBotSettings, DEFAULT_PROBLEM_BOT, isProblemChitChat, isProblemOpen, parsePastedProblem, parseProblemSkuAnswer, problemBotReplyText,
+  problemStatusLabel, problemTypeLabel, shouldAskProblemSku, splitNewProblemKeyword, type ProblemBotSettings,
+} from "@/lib/order-problems";
 import { findOrderByCodes } from "@/lib/order-problems-server";
+import { lookupByOrderId } from "@/lib/order-returns-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Rec = Record<string, unknown>;
@@ -34,6 +39,47 @@ const str = (v: unknown) => String(v ?? "").trim();
 const arr = (v: unknown): string[] => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const problemInboxLink = () => `${appBaseUrl()}/order-ops/returns?tab=problems&inbox=1`;
+/** ปุ่ม "เปิดเรื่องเลย" บนการ์ดบอท → เปิดฟอร์มของร่างนี้ทันที (ข้อเสนอ 7) */
+const openDraftHref = (id: string) => `/order-ops/returns?tab=problems&inbox=${encodeURIComponent(id)}`;
+const SKU_POSTBACK = "pp=sku";
+const SKU_ANSWER_WINDOW_MS = 15 * 60000;   // พิมพ์ "สินค้า: …" ตามมาภายใน 15 นาทีหลังบอทถาม = ผูกเรื่องที่ถาม
+
+// ---------------------------------------------------------------- ตั้งค่าบอท (china_app_settings "problem_line_bot")
+
+export const PROBLEM_BOT_SKEY = "problem_line_bot";
+export type ProblemBotHistory = { at: string; by: string | null; settings: ProblemBotSettings };
+
+export async function loadProblemBot(admin: Admin): Promise<{ current: ProblemBotSettings; history: ProblemBotHistory[]; saved: boolean }> {
+  const { data } = await admin.from("china_app_settings").select("sval").eq("skey", PROBLEM_BOT_SKEY).maybeSingle();
+  const v = ((data as Rec | null)?.sval ?? null) as { current?: unknown; history?: unknown } | null;
+  const history = (Array.isArray(v?.history) ? (v?.history as unknown[]) : []).slice(0, 10).map((h) => {
+    const o = (h ?? {}) as Rec;
+    return { at: str(o.at), by: str(o.by) || null, settings: cleanProblemBotSettings(o.settings) };
+  }).filter((h) => h.at);
+  return { current: v?.current ? cleanProblemBotSettings(v.current) : { ...DEFAULT_PROBLEM_BOT }, history, saved: !!v?.current };
+}
+
+/** บันทึกค่าตั้ง · ค่าเดิมเก็บเข้าประวัติ (ย้อนได้ 10 รุ่น — ข้อเสนอ 1) */
+export async function saveProblemBot(admin: Admin, next: unknown, actor: Actor): Promise<{ before: ProblemBotSettings; current: ProblemBotSettings }> {
+  const cur = await loadProblemBot(admin);
+  const current = cleanProblemBotSettings(next);
+  const history = cur.saved ? [{ at: new Date().toISOString(), by: actor.name, settings: cur.current }, ...cur.history].slice(0, 10) : cur.history;
+  const sval = { current, history };
+  const { data: ex } = await admin.from("china_app_settings").select("id").eq("skey", PROBLEM_BOT_SKEY).maybeSingle();
+  const now = new Date().toISOString();
+  const { error } = ex
+    ? await admin.from("china_app_settings").update({ sval, updated_at: now }).eq("skey", PROBLEM_BOT_SKEY)
+    : await admin.from("china_app_settings").insert({ skey: PROBLEM_BOT_SKEY, sval, updated_at: now });
+  if (error) throw new Error(error.message);
+  const changes = (Object.keys(current) as (keyof ProblemBotSettings)[]).filter((k) => current[k] !== cur.current[k])
+    .map((k) => ({ field: k, old: cur.current[k], new: current[k], label: BOT_FIELD_LABEL[k] }));
+  await writeAudit(admin, { action: "update", entityType: "problem_line_bot", entityId: PROBLEM_BOT_SKEY, actorId: actor.id, actorName: actor.name, metadata: { changes } });
+  return { before: cur.current, current };
+}
+const BOT_FIELD_LABEL: Record<keyof ProblemBotSettings, string> = {
+  enabled: "บอทตอบในกลุ่ม", first_only: "ตอบแค่ครั้งแรก", window_min: "รวมเรื่องภายใน (นาที)", ask_sku: "ถามรหัสสินค้า (สินค้าชำรุด)",
+  tpl_first: "ข้อความครั้งแรก", tpl_update: "ข้อความตอนส่งเพิ่ม",
+};
 
 async function loadRaw(admin: Admin, id: string): Promise<Rec | null> {
   const { data } = await admin.from(PROBLEM_INBOX_TABLE).select("*").eq("id", id).maybeSingle();
@@ -46,30 +92,36 @@ async function loadRaw(admin: Admin, id: string): Promise<Rec | null> {
 export function pickProblemEvents(cfg: LineCfg, events: LineEvent[]): LineEvent[] {
   const gid = str(cfg.groups?.[PROBLEM_INTAKE_SLOT]);
   if (!gid || !str(cfg.token)) return [];
-  return events.filter((e) =>
-    e.type === "message" && e.source?.groupId === gid && isLineMessageId(e.message?.id) &&
-    (e.message?.type === "image" || (e.message?.type === "text" && !!str(e.message?.text))));
+  return events.filter((e) => e.source?.groupId === gid && (
+    (e.type === "postback" && postbackData(e).startsWith(SKU_POSTBACK)) ||
+    (e.type === "message" && isLineMessageId(e.message?.id) &&
+      (e.message?.type === "image" || (e.message?.type === "text" && !!str(e.message?.text))))));
 }
 
 type Candidate = { id: string; msgId: string; replyToken: string | undefined };
+const postbackData = (e: LineEvent) => str((e as LineEvent & { postback?: { data?: string } }).postback?.data);
 
 /** รับจาก webhook (ใน after() — ตอบ 200 ให้ไลน์ไปแล้ว) */
 export async function handleProblemEvents(admin: Admin, cfg: LineCfg, events: LineEvent[]): Promise<void> {
   const token = str(cfg.token);
   const names = new Map<string, string | null>();
   const candidates = new Map<string, Candidate>();
+  const bot = (await loadProblemBot(admin)).current;
   for (const ev of events) {
-    try { const c = await ingestOne(admin, token, ev, names); if (c) candidates.set(c.id, c); }
+    try {
+      if (ev.type === "postback") { await onSkuPostback(admin, token, ev); continue; }
+      const c = await ingestOne(admin, token, ev, names, bot); if (c) candidates.set(c.id, c);
+    }
     catch (e) { console.error("[problem-line] event", e); }
   }
   if (!candidates.size) return;
   await sleep(REPLY_QUIET_MS);
   for (const c of candidates.values()) {
-    try { await finishBatch(admin, token, c); } catch (e) { console.error("[problem-line] finish", e); }
+    try { await finishBatch(admin, token, c, bot); } catch (e) { console.error("[problem-line] finish", e); }
   }
 }
 
-async function ingestOne(admin: Admin, token: string, ev: LineEvent, names: Map<string, string | null>): Promise<Candidate | null> {
+async function ingestOne(admin: Admin, token: string, ev: LineEvent, names: Map<string, string | null>, bot: ProblemBotSettings): Promise<Candidate | null> {
   const msgId = str(ev.message?.id);
   const groupId = str(ev.source?.groupId);
   const userId = str(ev.source?.userId) || null;
@@ -91,10 +143,25 @@ async function ingestOne(admin: Admin, token: string, ev: LineEvent, names: Map<
   const senderName = names.get(nameKey) ?? null;
   if (isText && !senderName) return null;   // ข้อความต้องมาจากสมาชิกกลุ่มจริง
 
+  // ตอบรหัสสินค้าที่บอทถาม ("สินค้า: JN-101") — ใครพิมพ์ก็ได้ ผูกกับเรื่องล่าสุดในกลุ่มที่บอทถามไว้ ไม่เปิดร่างใหม่
+  const skuAns = isText && !kw.forceNew ? parseProblemSkuAnswer(kw.text) : null;
+  if (skuAns) {
+    const since = new Date(Date.now() - SKU_ANSWER_WINDOW_MS).toISOString();
+    const { data: asked } = await admin.from(PROBLEM_INBOX_TABLE).select("id").eq("line_group_id", groupId).eq("status", "pending")
+      .is("sku_code", null).gte("sku_asked_at", since).order("sku_asked_at", { ascending: false }).limit(1);
+    const target = ((asked ?? []) as Rec[])[0];
+    if (target) {
+      const r = await setProblemInboxSku(admin, String(target.id), skuAns, { id: null, name: senderName });
+      await lineReply(token, ev.replyToken, skuReplyText(r));
+      if (r.ok) await admin.from(PROBLEM_INBOX_TABLE).update({ line_message_ids: [...arr(r.row?.line_message_ids), msgId] }).eq("id", String(target.id));
+      return null;
+    }
+  }
+
   const { data, error } = await admin.rpc("problem_line_inbox_ingest", {
     p_group: groupId, p_sender: userId, p_sender_name: senderName, p_message_id: msgId,
     p_text: kw.text.slice(0, 4000) || null, p_image_key: key, p_image_hash: hash,
-    p_window_seconds: PROBLEM_INBOX_WINDOW_SECONDS, p_force_new: kw.forceNew,
+    p_window_seconds: bot.window_min * 60, p_force_new: kw.forceNew,
   });
   if (error) { console.error("[problem-line] ingest", error.message); return null; }
   const r = ((data ?? []) as Rec[])[0];
@@ -112,14 +179,24 @@ export async function parseDraft(admin: Admin, id: string): Promise<Rec | null> 
     const { hit } = await findOrderByCodes(admin, p.codes).catch(() => ({ hit: null }));
     if (hit?.order) { orderId = hit.order.id; orderNo = hit.order.order_no || null; }
   }
+  // บรรทัด "สินค้า: รหัส" ในชุดเดียวกัน → ผูกสินค้าให้ (ยังไม่เคยผูก · ต้องเป็นรหัสที่มีในระบบ)
+  let skuPatch: Rec = {};
+  if (!str(row.sku_code)) {
+    const ans = str(row.text_body).split("\n").map((l) => parseProblemSkuAnswer(l)).find(Boolean);
+    if (ans) {
+      const { data: sk } = await admin.from("skus_v2").select("id, code, name_th").ilike("code", ans.replace(/[%_\\]/g, "")).limit(1).maybeSingle();
+      const s = sk as Rec | null;
+      if (s) skuPatch = { sku_id: s.id, sku_code: str(s.code), sku_name: str(s.name_th) || null };
+    }
+  }
   const { data } = await admin.from(PROBLEM_INBOX_TABLE).update({
     parsed: { orders: p.orders, trackings: p.trackings, phones: p.phones, type: p.type, codes: p.codes.length },
-    order_id: orderId, order_no: orderNo, updated_at: new Date().toISOString(),
+    order_id: orderId, order_no: orderNo, ...skuPatch, updated_at: new Date().toISOString(),
   }).eq("id", id).select("*").maybeSingle();
   return (data as Rec | null) ?? row;
 }
 
-async function finishBatch(admin: Admin, token: string, c: Candidate): Promise<void> {
+async function finishBatch(admin: Admin, token: string, c: Candidate, bot: ProblemBotSettings): Promise<void> {
   let row = await loadRaw(admin, c.id);
   if (!row) return;
   const sysRejected = row.status === "rejected" && row.rejected_by === SYSTEM;
@@ -147,18 +224,79 @@ async function finishBatch(admin: Admin, token: string, c: Candidate): Promise<v
     replied_text: row.replied_text === true, image_count: n, has_text: hasText,
   });
   if (!d.reply) return;
-  let platform: string | null = null;
-  if (row.order_id) {
-    const { data: o } = await admin.from("platform_orders").select("platform_id").eq("id", String(row.order_id)).maybeSingle();
-    const pid = str((o as Rec | null)?.platform_id);
-    if (pid) { const { data: pf } = await admin.from("erp_platforms").select("name_th, code").eq("id", pid).maybeSingle(); platform = str((pf as Rec | null)?.name_th) || str((pf as Rec | null)?.code) || null; }
-  }
+  // ออเดอร์ที่จับคู่ได้ → ชื่อร้าน + รายการสินค้า (ปุ่มลัดเลือกสินค้า) · ของเดิม lookupByOrderId (อ่านอย่างเดียว)
+  const hit = row.order_id ? await lookupByOrderId(admin, String(row.order_id)).catch(() => null) : null;
+  const platform = hit?.order?.platform ?? null;
   const parsed = (row.parsed ?? {}) as { type?: string | null; codes?: number };
-  await lineReply(token, c.replyToken, buildProblemLineReply({
-    first: d.first, added: d.added, images: n, order_no: str(row.order_no) || null, platform,
-    type: parsed.type ?? null, codes: Number(parsed.codes) || 0, windowMin: Math.round(PROBLEM_INBOX_WINDOW_SECONDS / 60), link: problemInboxLink(),
-  }));
-  await admin.from(PROBLEM_INBOX_TABLE).update({ replied_at: new Date().toISOString(), replied_images: n, replied_text: hasText }).eq("id", c.id);
+  const type = parsed.type ?? null;
+  const sku = str(row.sku_code) || null;
+  const text = problemBotReplyText(bot, {
+    first: d.first, added: d.added, images: n, order_no: str(row.order_no) || null, platform, type,
+    codes: Number(parsed.codes) || 0, sku, sender: str(row.sender_name) || null, minutes: bot.window_min,
+  });
+  const stamp: Rec = { replied_at: new Date().toISOString(), replied_images: n, replied_text: hasText };
+  if (text) {
+    const ask = shouldAskProblemSku(bot, type, sku);
+    const codes = (hit?.lines ?? []).map((l) => l.sku_code).filter(Boolean) as string[];
+    const ok = await lineReplyMessages(token, c.replyToken, [problemBotCard(text, c.id, ask ? skuQuickReply(c.id, codes) : null)]);
+    if (!ok) await lineReply(token, c.replyToken, text);   // การ์ดไม่ผ่าน → ข้อความธรรมดาแทน
+    if (ask) stamp.sku_asked_at = new Date().toISOString();
+  }
+  await admin.from(PROBLEM_INBOX_TABLE).update(stamp).eq("id", c.id);
+}
+
+/** การ์ดตอบในกลุ่ม: ข้อความตามแม่แบบ + ปุ่ม "เปิดเรื่องเลย" / "ดูทั้งหมด" (reply = ฟรี · ข้อเสนอ 7) */
+function problemBotCard(text: string, inboxId: string, quick: Rec | null): Rec {
+  const base = appBaseUrl();
+  const [title, ...rest] = text.split("\n");
+  const body: Rec[] = [{ type: "text", text: title.trim() || "รับเรื่องแล้ว", weight: "bold", size: "md", wrap: true }];
+  for (const l of rest) if (l.trim()) body.push({ type: "text", text: l.trim().slice(0, 300), size: "sm", color: "#444444", wrap: true });
+  return {
+    type: "flex", altText: text.replace(/\s+/g, " ").slice(0, 300),
+    contents: {
+      type: "bubble",
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
+      footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
+        { type: "button", style: "primary", height: "sm", action: { type: "uri", label: "เปิดเรื่องเลย", uri: erpUrl(base, openDraftHref(inboxId)) } },
+        { type: "button", style: "link", height: "sm", action: { type: "uri", label: "ดูทั้งหมด", uri: erpUrl(base, "/order-ops/returns?tab=problems&inbox=1") } },
+      ] },
+    },
+    ...(quick ? { quickReply: quick } : {}),
+  };
+}
+
+/** ปุ่มลัดเลือกสินค้าในออเดอร์ (เห็นในไลน์มือถือ) → postback "pp=sku&i=<ร่าง>&c=<รหัส>" ไม่ขึ้นข้อความแปลกในกลุ่ม */
+function skuQuickReply(inboxId: string, codes: string[]): Rec | null {
+  const list = [...new Set(codes)].slice(0, 12);
+  if (!list.length) return null;
+  return { items: list.map((code) => ({ type: "action", action: { type: "postback", label: code.slice(0, 20), data: `${SKU_POSTBACK}&i=${inboxId}&c=${encodeURIComponent(code)}`.slice(0, 300), displayText: `สินค้า: ${code}` } })) };
+}
+
+type SkuSet = { ok: true; code: string; name: string | null; row: Rec | null } | { ok: false; error: string };
+const skuReplyText = (r: SkuSet) => (r.ok ? `✅ บันทึกสินค้า ${r.code}${r.name ? ` (${r.name})` : ""} กับเรื่องนี้แล้ว` : r.error);
+
+async function onSkuPostback(admin: Admin, token: string, ev: LineEvent): Promise<void> {
+  const q = new URLSearchParams(postbackData(ev));
+  const id = str(q.get("i")); const code = str(q.get("c"));
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !code) return;
+  const name = await lineMemberName(token, str(ev.source?.groupId), str(ev.source?.userId) || undefined);
+  if (!name) return;   // ต้องเป็นสมาชิกกลุ่มจริง
+  await lineReply(token, ev.replyToken, skuReplyText(await setProblemInboxSku(admin, id, code, { id: null, name })));
+}
+
+/** ผูกรหัสสินค้ากับร่าง (ข้อเสนอ 8) — ต้องเป็นรหัสที่มีในระบบ · เฉพาะร่างที่ยังรอเปิดเรื่อง · แก้ทีหลังได้ในฟอร์ม */
+export async function setProblemInboxSku(admin: Admin, id: string, code: string, actor: Actor): Promise<SkuSet> {
+  const clean = code.trim().slice(0, 80);
+  const { data: sk } = await admin.from("skus_v2").select("id, code, name_th").ilike("code", clean.replace(/[%_\\]/g, "")).limit(1).maybeSingle();
+  const sku = sk as Rec | null;
+  if (!sku) return { ok: false, error: `ไม่พบรหัสสินค้า "${clean}" — เช็กรหัสอีกครั้ง` };
+  const cur = await loadRaw(admin, id);
+  if (!cur || cur.status !== "pending") return { ok: false, error: "เรื่องนี้เปิดไปแล้ว — ใส่สินค้าในฟอร์มเรื่องแทน" };
+  const { data } = await admin.from(PROBLEM_INBOX_TABLE).update({ sku_id: sku.id, sku_code: str(sku.code), sku_name: str(sku.name_th) || null, updated_at: new Date().toISOString() })
+    .eq("id", id).eq("status", "pending").select("*").maybeSingle();
+  if (!data) return { ok: false, error: "บันทึกสินค้าไม่สำเร็จ" };
+  await writeAudit(admin, { action: "set_sku", entityType: PROBLEM_INBOX_TABLE, entityId: id, actorId: actor.id, actorName: actor.name, metadata: { changes: [{ field: "sku_code", old: cur.sku_code ?? null, new: str(sku.code), label: "สินค้า" }] } });
+  return { ok: true, code: str(sku.code), name: str(sku.name_th) || null, row: data as Rec };
 }
 
 // ---------------------------------------------------------------- รายการในกล่อง
@@ -171,6 +309,7 @@ export type ProblemInboxItem = {
   order_id: string | null; order_no: string | null; parsed: { orders?: string[]; trackings?: string[]; phones?: string[]; type?: string | null; codes?: number } | null;
   problem_case_id: string | null; converted_by_name: string | null; converted_at: string | null;
   rejected_by: string | null; reject_reason: string | null; dups: ProblemInboxDup[];
+  sku_id: string | null; sku_code: string | null; sku_name: string | null;
 };
 
 const toItem = (r: Rec): ProblemInboxItem => ({
@@ -179,6 +318,7 @@ const toItem = (r: Rec): ProblemInboxItem => ({
   order_id: str(r.order_id) || null, order_no: str(r.order_no) || null, parsed: (r.parsed as ProblemInboxItem["parsed"]) ?? null,
   problem_case_id: str(r.problem_case_id) || null, converted_by_name: str(r.converted_by_name) || null, converted_at: str(r.converted_at) || null,
   rejected_by: str(r.rejected_by) || null, reject_reason: str(r.reject_reason) || null, dups: [],
+  sku_id: str(r.sku_id) || null, sku_code: str(r.sku_code) || null, sku_name: str(r.sku_name) || null,
 });
 
 export async function countProblemInbox(admin: Admin): Promise<number> {
@@ -335,4 +475,10 @@ export async function undoAttachProblemInbox(admin: Admin, sourceId: string, cas
   await releaseProblemInbox(admin, sourceId);
   await writeAudit(admin, { action: "order_problems.undo", entityType: "after_sales_cases", entityId: caseId, actorId: actor.id, actorName: actor.name, metadata: { undo: "attach_line", inbox_id: sourceId, changes: [{ field: "evidence", old: "รวมจากไลน์", new: "ย้อนแล้ว", label: "ย้อนรวมจากไลน์" }] } });
   return true;
+}
+
+/** ร่างเดียว (ปุ่ม "เปิดเรื่องเลย" บนการ์ดบอท → ?inbox=<id>) */
+export async function getProblemInboxItem(admin: Admin, id: string): Promise<ProblemInboxItem | null> {
+  const row = await loadRaw(admin, id);
+  return row ? toItem(row) : null;
 }

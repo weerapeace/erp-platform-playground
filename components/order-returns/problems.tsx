@@ -31,7 +31,7 @@ import { Icon } from "@/components/icon";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
   PROBLEM_STATUS, PROBLEM_STEPS, PROBLEM_TYPES, canMoveProblem, isProblemOpen, maskPhone, nextProblemStep, parsePastedProblem,
-  problemCustomerMessage, problemStatusLabel, problemSummary, problemTypeLabel, type ProblemItem, type ProblemStatus, type ProblemType,
+  defaultItemIssue, problemCustomerMessage, problemStatusLabel, problemSummary, problemTypeLabel, type ProblemItem, type ProblemItemIssue, type ProblemStatus, type ProblemType,
 } from "@/lib/order-problems";
 import type { ReturnLine } from "@/lib/order-returns";
 import type { ProblemRow } from "@/lib/order-problems-server";
@@ -49,7 +49,13 @@ const STATUS_TONE: Record<ProblemStatus, string> = {
 const tone = (s: string) => STATUS_TONE[s as ProblemStatus] ?? "bg-slate-100 text-slate-600";
 
 /** inbox = ร่างจากกลุ่มไลน์แจ้งปัญหา (กล่อง "จากไลน์") · openInbox = เปิดลิ้นชักให้เอง (ลิงก์จากบอท ?inbox=1) */
-export type EditorInit = { row?: ProblemRow | null; chat?: string | null; order?: string | null; inbox?: ProblemInboxItem | null; openInbox?: boolean };
+export type EditorInit = {
+  row?: ProblemRow | null; chat?: string | null; order?: string | null; inbox?: ProblemInboxItem | null; openInbox?: boolean;
+  /** ปุ่ม "เปิดเรื่องเลย" บนการ์ดบอท (?inbox=<ร่าง>) → เปิดฟอร์มของร่างนั้นทันที */
+  draftId?: string | null;
+  /** ลิงก์ "ดูเรื่อง" จากแผงปัญหาของสินค้า (?case=<เรื่อง>) → เปิดเรื่องนั้น */
+  caseId?: string | null;
+};
 
 /* ═════════════════════════ รายการเรื่องปัญหา ═════════════════════════ */
 
@@ -87,10 +93,25 @@ export function ProblemsTab({ canEdit, canDelete, initial, onCount }: {
   const opened = useRef(false);
   useEffect(() => {
     if (!initial || opened.current) return;
+    if (initial.caseId) {   // รอรายการโหลดก่อน แล้วเปิดเรื่องนั้น
+      if (!rows) return;
+      opened.current = true;
+      const r = rows.find((x) => x.id === initial.caseId);
+      if (!r) toast.error("ไม่พบเรื่องนี้ (อาจถูกลบไปแล้ว)");
+      else if (canEdit) setEditor({ row: r });
+      else setMsgRow(r);
+      return;
+    }
     opened.current = true;
-    if (initial.openInbox) setInboxOpen(true);
+    if (initial.draftId) {
+      void apiFetch(`/api/order-ops/problems/line-inbox?id=${encodeURIComponent(initial.draftId)}`).then((x) => x.json()).then((j: { item?: ProblemInboxItem; error?: string }) => {
+        const it = j.item;
+        if (it && it.status === "pending" && canEdit) setEditor({ inbox: it });
+        else { if (it && it.status !== "pending") toast.info(it.status === "converted" ? "เรื่องนี้เปิดไปแล้ว" : "เรื่องนี้ไม่ได้รอเปิดเรื่องแล้ว"); setInboxOpen(true); }
+      }).catch(() => setInboxOpen(true));
+    } else if (initial.openInbox) setInboxOpen(true);
     else if (canEdit) setEditor(initial);
-  }, [initial, canEdit]);
+  }, [initial, canEdit, rows, toast]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { all: rows?.length ?? 0, active: 0 };
@@ -339,8 +360,17 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
       if (it.parsed?.type) setType(it.parsed.type as ProblemType);
       if (it.parsed?.phones?.[0]) setPhoneNo(it.parsed.phones[0]);
       lastFind.current = parsePastedProblem(it.text ?? "").codes.join(",");
-      if (it.order_id) void loadOrder(`order_id=${it.order_id}`);
-      else if (lastFind.current) void loadOrder(`find=${encodeURIComponent(lastFind.current)}`);
+      // สินค้าที่ทีมแตะเลือก/พิมพ์ในไลน์ → ติ๊กชิ้นนั้นในออเดอร์ให้ (ไม่อยู่ในออเดอร์ = เพิ่มเป็นสินค้าเพิ่มเอง)
+      const pre = it.sku_code ? { id: it.sku_id, code: it.sku_code, name: it.sku_name } : null;
+      const preselect = (f: Found | null) => {
+        if (!pre) return;
+        const l = f?.lines.find((x) => x.sku_code === pre.code);
+        if (l) setItems({ [l.key]: lineToItem(l, 1) });
+        else setExtra([{ key: `x-${Date.now()}`, sku_id: pre.id, sku_code: pre.code, name: pre.name, image_key: null, qty: 1 }]);
+      };
+      if (it.order_id) void loadOrder(`order_id=${it.order_id}`).then(preselect);
+      else if (lastFind.current) void loadOrder(`find=${encodeURIComponent(lastFind.current)}`).then(preselect);
+      else preselect(null);
     } else if (init.order) void loadOrder(`order_id=${init.order}`);
   }, [open, init, loadOrder]);
 
@@ -390,6 +420,8 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
     touch();
   };
 
+  // สินค้าชำรุด: "จดเป็นปัญหาของสินค้า" ต่อชิ้น (ข้อเสนอ 9 · ติ๊กไว้ให้ แก้คำ/ขอบเขตได้) — ยังไม่เคยตั้ง = ค่าเริ่มจากอาการบรรทัดแรก
+  const issueOf = (it: ProblemItem): ProblemItemIssue => it.issue ?? defaultItemIssue(type, detail);
   const startStatus = (row?.status as ProblemStatus) ?? null;
   const save = async () => {
     if (saving) return;
@@ -401,14 +433,16 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
     try {
       const res = await jpost({
         action: "save", id: row?.id ?? null, order_id: found?.order?.id ?? null, order_no: manualNo.trim() || null,
-        problem_type: type, items: pickedItems, detail, customer_phone: phoneNo, return_tracking_no: retTrack, reship_tracking_no: reTrack,
+        problem_type: type, items: type === "defect" ? pickedItems.map((i) => ({ ...i, issue: issueOf(i) })) : pickedItems, detail, customer_phone: phoneNo, return_tracking_no: retTrack, reship_tracking_no: reTrack,
         status, note, photos, chat_images: chatPick, chat_conversation_id: chat?.conversation.id ?? row?.chat_conversation_id ?? null,
         source: chat ? "chat" : text.trim() ? "paste" : "manual", line_inbox_id: !row && init?.inbox ? init.inbox.id : null,
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) { toast.error(j.error || "บันทึกไม่สำเร็จ"); return; }
       const saved = j.row as ProblemRow;
-      toast.action(j.created ? `เปิดเรื่องปัญหาแล้ว · ${saved.order_no}` : `บันทึกเรื่อง ${saved.order_no} แล้ว`, "ย้อนกลับ", async () => {
+      const linked = Number((j.issues as { linked?: number } | null)?.linked) || 0;
+      const msg = `${j.created ? `เปิดเรื่องปัญหาแล้ว · ${saved.order_no}` : `บันทึกเรื่อง ${saved.order_no} แล้ว`}${linked ? ` · จดเป็นปัญหาของสินค้า ${linked} รายการ (ฝ่ายผลิตเห็นที่ BOM/ใบสั่งผลิต)` : ""}`;
+      toast.action(msg, "ย้อนกลับ", async () => {
         const u = await jpost({ action: "undo", id: saved.id, created: j.created === true, before: j.before });
         if (u.ok) { toast.success("ย้อนแล้ว"); onSaved(); } else toast.error("ย้อนกลับไม่สำเร็จ");
       }, { ms: 12_000 });
@@ -533,7 +567,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
                         <span className="min-w-0 flex-1"><span className="font-mono">{l.sku_code ?? "-"}</span> <span className="text-slate-500">{l.name ?? ""}</span></span>
                         <span className="shrink-0 text-slate-400">สั่ง {l.qty}</span>
                       </label>
-                      {it && <ItemExtra it={it} max={l.qty} wrong={type === "wrong_item"} onQty={(q) => patchItem(l.key, { qty: q })} onShould={(v) => patchItem(l.key, should(v))} />}
+                      {it && <ItemExtra it={it} max={l.qty} wrong={type === "wrong_item"} onQty={(q) => patchItem(l.key, { qty: q })} onShould={(v) => patchItem(l.key, should(v))} issue={type === "defect" ? issueOf(it) : null} onIssue={(v) => patchItem(l.key, { issue: v })} />}
                     </div>
                   );
                 })}
@@ -544,7 +578,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
                       <span className="min-w-0 flex-1"><span className="font-mono">{x.sku_code ?? "-"}</span> <span className="text-slate-500">{x.name ?? ""}</span></span>
                       <button type="button" onClick={() => { setExtra((xs) => xs.filter((y) => y.key !== x.key)); touch(); }} className="text-slate-400 hover:text-rose-600" aria-label="เอาออก"><Icon name="x" /></button>
                     </div>
-                    <ItemExtra it={x} max={999} wrong={type === "wrong_item"} onQty={(q) => patchItem(x.key, { qty: q })} onShould={(v) => patchItem(x.key, should(v))} />
+                    <ItemExtra it={x} max={999} wrong={type === "wrong_item"} onQty={(q) => patchItem(x.key, { qty: q })} onShould={(v) => patchItem(x.key, should(v))} issue={type === "defect" ? issueOf(x) : null} onIssue={(v) => patchItem(x.key, { issue: v })} />
                   </div>
                 ))}
                 <div className="text-xs">
@@ -588,9 +622,14 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
   );
 }
 
-function ItemExtra({ it, max, wrong, onQty, onShould }: { it: ProblemItem; max: number; wrong: boolean; onQty: (q: number) => void; onShould: (v: SkuPickerValue | null) => void }) {
+function ItemExtra({ it, max, wrong, onQty, onShould, issue, onIssue }: {
+  it: ProblemItem; max: number; wrong: boolean; onQty: (q: number) => void; onShould: (v: SkuPickerValue | null) => void;
+  /** สินค้าชำรุด = โชว์ช่อง "จดเป็นปัญหาของสินค้า" (null = ไม่โชว์) */
+  issue: ProblemItemIssue | null; onIssue: (v: ProblemItemIssue) => void;
+}) {
   const val: SkuPickerValue | null = it.should_sku_id && it.should_sku_code ? { id: it.should_sku_id, code: it.should_sku_code, name: it.should_name ?? "", image_key: it.should_image_key ?? null, image_url: r2ImageUrl(it.should_image_key ?? null, 160) } as SkuPickerValue : null;
   return (
+    <>
     <div className="mt-1.5 flex flex-wrap items-center gap-2 pl-6 text-xs">
       {max > 1 && (
         <span className="inline-flex items-center gap-1">
@@ -607,5 +646,28 @@ function ItemExtra({ it, max, wrong, onQty, onShould }: { it: ProblemItem; max: 
         </span>
       )}
     </div>
+    {issue && it.sku_code && (
+      <div className={`mt-1.5 ml-6 rounded-lg border px-2 py-1.5 text-xs ${issue.on ? "border-amber-200 bg-amber-50/60" : "border-slate-200"}`}>
+        <label className="flex items-center gap-1.5 font-medium text-slate-700">
+          <input type="checkbox" checked={issue.on} onChange={(e) => onIssue({ ...issue, on: e.target.checked })} />
+          จดเป็น &quot;ปัญหาของสินค้า&quot; ด้วย <span className="font-normal text-slate-400">(ฝ่ายผลิตเห็นที่ BOM · ใบสั่งผลิต · QC)</span>
+        </label>
+        {issue.on && (
+          <div className="mt-1.5 space-y-1.5 pl-5">
+            <input value={issue.text} onChange={(e) => onIssue({ ...issue, text: e.target.value })} maxLength={200} placeholder="อาการสั้น ๆ เช่น ซิปพัง · สีตก"
+              className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs" />
+            <div className="flex flex-wrap gap-1">
+              {([["all", "ทุกสีในรุ่น"], ["sku", `เฉพาะ ${it.sku_code}`]] as const).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => onIssue({ ...issue, scope: k })}
+                  className={`rounded-md border px-2 py-0.5 ${issue.scope === k ? "border-amber-500 bg-amber-100 text-amber-900" : "border-slate-200 text-slate-500"}`}>{l}</button>
+              ))}
+            </div>
+            {!issue.text.trim() && <p className="text-[11px] text-amber-700">ใส่อาการก่อน ไม่งั้นจะไม่จด</p>}
+            <p className="text-[11px] text-slate-400">อาการเดิมที่จดไว้แล้ว = ไม่จดซ้ำ นับเพิ่มเป็นครั้ง · ลบเรื่อง/เลิกติ๊ก = ถอนให้เอง</p>
+          </div>
+        )}
+      </div>
+    )}
+    </>
   );
 }
