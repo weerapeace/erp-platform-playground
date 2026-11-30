@@ -978,11 +978,11 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "voice-assistant.md",
   },
   {
-    key: "ai-connect", label: "ประตู ERP ให้ Claude / Codex (MCP)", code: "app/api/mcp · lib/ai-connect · lib/ai-connect-server · lib/mcp/erp-tools-server", category: "system",
+    key: "ai-connect", label: "ประตู ERP ให้ Claude / Codex (MCP)", code: "app/api/mcp · lib/ai-connect · lib/ai-connect-server · lib/ai-connect-oauth · lib/mcp/erp-tools-server", category: "system",
     source: { path: "lib/ai-connect-server" },
-    what: "ให้ AI ภายนอก (Claude Code · Codex · แอป Claude รอบ 2) เรียกเครื่องมือ ERP ด้วยรหัสส่วนตัว erp_pat_ (หน้า /account/ai-connect) · ทำได้เท่าสิทธิ์เจ้าของรหัส · ระดับ บันทึกตรง/ร่าง/อ่าน/ปิด ตั้งตามตำแหน่ง+ยกเว้นรายคน · ภาษาที่คุยรายคน (EN = แปลไทยกลับให้ดู) · จำกัด 60 ครั้ง/นาที · ลง audit ai_connect.tool ทุกครั้ง · ไม่กินเครดิต AI ของ ERP",
+    what: "ให้ AI ภายนอก (Claude Code · Codex · แอป Claude เว็บ/มือถือ) เรียกเครื่องมือ ERP ด้วยรหัสส่วนตัว erp_pat_ หรือล็อกอินด้วยบัญชี ERP (OAuth 2.1 · erp_oat_ · หน้าอนุญาต /auth/authorize) — ทั้งสองแบบอยู่ในตาราง erp_api_tokens จัดการที่ /account/ai-connect · ทำได้เท่าสิทธิ์เจ้าของรหัส · ระดับ บันทึกตรง/ร่าง/อ่าน/ปิด ตั้งตามตำแหน่ง+ยกเว้นรายคน · ภาษาที่คุยรายคน (EN = แปลไทยกลับให้ดู) · จำกัด 60 ครั้ง/นาที · ลง audit ai_connect.tool ทุกครั้ง · ไม่กินเครดิต AI ของ ERP",
     when: "เพิ่มงานให้ Claude/Codex สั่งได้ → เพิ่มเครื่องมือใน ERP_TOOLS + runTool (lib/mcp/erp-tools-server) · ตรวจรหัสด้วย authenticateAiConnect",
-    notWhen: "ห้ามใช้ guardApi กับรหัสส่วนตัว (guardApi อ่าน Bearer เป็นการล็อกอินเบราว์เซอร์) · ห้ามให้ AI เขียนช่องคำนวณ (platform_description) · ห้ามทำประตู/ตัวตรวจรหัสตัวที่ 2",
+    notWhen: "ห้ามใช้ guardApi กับรหัสส่วนตัว (guardApi อ่าน Bearer เป็นการล็อกอินเบราว์เซอร์) · ห้ามให้ AI เขียนช่องคำนวณ (platform_description) · ห้ามทำประตู/ตัวตรวจรหัส/ประตูล็อกอิน OAuth ตัวที่ 2 (ต่อยอด lib/ai-connect-oauth-server)",
     doc: "ai-connect.md",
   },
   {

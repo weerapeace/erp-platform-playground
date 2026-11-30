@@ -15,6 +15,7 @@ import {
   effectiveMode, isTokenShape, normalizeSettings, tokenHint, userLang,
   type AiConnectClient, type AiConnectLang, type AiConnectMode, type AiConnectScope, type AiConnectSettings,
 } from "@/lib/ai-connect";
+import { isAccessTokenShape } from "@/lib/ai-connect-oauth";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -48,15 +49,17 @@ export const hashToken = (token: string): string => createHash("sha256").update(
 export type TokenRow = {
   id: string; user_id: string; name: string; client: AiConnectClient; scope: AiConnectScope; token_hint: string;
   expires_at: string | null; last_used_at: string | null; use_count: number; created_at: string; revoked_at: string | null;
+  /** มีค่า = การเชื่อมต่อแบบล็อกอิน (OAuth) · expires_at = อายุกุญแจใช้งาน 1 ชม. · refresh_expires_at = หลุดเองถ้าไม่ได้ใช้ 90 วัน */
+  oauth_client_id: string | null; refresh_expires_at: string | null;
 };
-export const TOKEN_COLS = "id, user_id, name, client, scope, token_hint, expires_at, last_used_at, use_count, created_at, revoked_at";
+export const TOKEN_COLS = "id, user_id, name, client, scope, token_hint, expires_at, last_used_at, use_count, created_at, revoked_at, oauth_client_id, refresh_expires_at";
 
 export async function createToken(
   admin: Admin, userId: string,
   opt: { name: string; client: AiConnectClient; scope: AiConnectScope; days?: number | null },
 ): Promise<{ token: string; row: TokenRow }> {
   const { count } = await admin.from("erp_api_tokens").select("id", { count: "exact", head: true })
-    .eq("user_id", userId).is("revoked_at", null);
+    .eq("user_id", userId).is("revoked_at", null).is("oauth_client_id", null);   // การเชื่อมต่อแบบล็อกอินนับแยก (lib/ai-connect-oauth-server)
   if ((count ?? 0) >= MAX_TOKENS_PER_USER) throw new Error(`มีรหัสใช้งานอยู่ ${MAX_TOKENS_PER_USER} ตัวแล้ว — เพิกถอนตัวที่ไม่ใช้ก่อน`);
   const token = generateToken();
   const days = opt.days === null ? null : Math.max(1, Math.min(365, Math.round(opt.days ?? DEFAULT_TOKEN_DAYS)));
@@ -82,18 +85,21 @@ export type AuthFail = { ok: false; status: 401 | 403 | 429 | 503; message: stri
 export async function authenticateAiConnect(request: Request): Promise<{ ok: true; ctx: AiConnectCtx } | AuthFail> {
   const h = request.headers.get("authorization") ?? "";
   const token = h.replace(/^Bearer\s+/i, "").trim();
-  if (!token || !isTokenShape(token))
-    return { ok: false, status: 401, message: "ต้องใส่รหัสส่วนตัว ERP (erp_pat_…) — สร้างได้ที่หน้า เชื่อมต่อ Claude/Codex (/account/ai-connect)" };
+  // รับ 2 แบบ: รหัสส่วนตัว erp_pat_ (รอบ 1) · กุญแจจากการล็อกอิน erp_oat_ (รอบ 2 — แอป Claude/Claude Code/Codex · lib/ai-connect-oauth-server)
+  const oauth = isAccessTokenShape(token);
+  if (!token || (!oauth && !isTokenShape(token)))
+    return { ok: false, status: 401, message: "ต้องเชื่อมต่อด้วยบัญชี ERP หรือใส่รหัสส่วนตัว (erp_pat_…) — ดูวิธีที่หน้า เชื่อมต่อ Claude/Codex (/account/ai-connect)" };
   const admin = supabaseAdmin();
   const { data: row, error } = await admin.from("erp_api_tokens")
     .select("id, user_id, name, client, scope, expires_at, revoked_at, last_used_at, use_count")
     .eq("token_hash", hashToken(token)).maybeSingle();
   if (error) return { ok: false, status: 503, message: "ระบบตรวจรหัสใช้ไม่ได้ชั่วคราว ลองใหม่อีกครั้ง" };
   const t = row as (TokenRow & { use_count: number }) | null;
-  if (!t) return { ok: false, status: 401, message: "รหัสนี้ไม่ถูกต้อง หรือถูกลบไปแล้ว" };
-  if (t.revoked_at) return { ok: false, status: 401, message: "รหัสนี้ถูกเพิกถอนแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
+  if (!t) return { ok: false, status: 401, message: oauth ? "กุญแจนี้ใช้ไม่ได้แล้ว — แอปจะต่ออายุเอง หรือกดเชื่อมต่อใหม่" : "รหัสนี้ไม่ถูกต้อง หรือถูกลบไปแล้ว" };
+  if (t.revoked_at) return { ok: false, status: 401, message: oauth ? "การเชื่อมต่อนี้ถูกเพิกถอนแล้ว — กดเชื่อมต่อใหม่ในแอป Claude" : "รหัสนี้ถูกเพิกถอนแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
+  // กุญแจล็อกอินหมดอายุทุก 1 ชม. → ตอบ 401 แล้วแอปต่ออายุเอง (ไม่ต้องให้ผู้ใช้ทำอะไร)
   if (t.expires_at && Date.parse(t.expires_at) < Date.now())
-    return { ok: false, status: 401, message: "รหัสนี้หมดอายุแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
+    return { ok: false, status: 401, message: oauth ? "กุญแจหมดอายุ — แอปจะต่ออายุเอง" : "รหัสนี้หมดอายุแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
 
   if (!(await hitRateLimit("ai_connect", t.id, RATE_PER_MIN, 60)))
     return { ok: false, status: 429, message: `เรียกถี่เกินไป (เกิน ${RATE_PER_MIN} ครั้ง/นาที) รอสักครู่แล้วลองใหม่` };

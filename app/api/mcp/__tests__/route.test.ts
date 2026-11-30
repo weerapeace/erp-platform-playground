@@ -29,6 +29,7 @@ describe("ประตู MCP /api/mcp", () => {
     const r = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
     expect(r.status).toBe(401);
     expect(r.headers.get("WWW-Authenticate")).toContain("Bearer");
+    expect(r.headers.get("WWW-Authenticate")).toContain('resource_metadata="https://erp.test/.well-known/oauth-protected-resource"');
   });
 
   it("initialize ตอบเวอร์ชันที่ขอ (ถ้ารองรับ) + ความสามารถ tools + คำสั่ง", async () => {

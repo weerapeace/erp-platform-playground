@@ -2,6 +2,7 @@
 
 /**
  * 🔌 เชื่อมต่อ Claude / Codex (หน้า /account/ai-connect) — ของกลางหน้าตั้งค่าส่วนตัว
+ *   • แอป Claude ที่เชื่อมต่อ (ล็อกอินด้วยบัญชี ERP · OAuth รอบ 2): วิธีเพิ่ม + รายการ แก้ชื่อ/ดูอย่างเดียว/เพิกถอน (./claude-connections)
  *   • สถานะของฉัน: ระดับที่ใช้ได้ (บันทึกตรง / ร่าง / อ่าน / ปิด) + ภาษาที่คุยกับ AI (ไทย / English)
  *   • รหัสส่วนตัว: สร้าง (ตั้งชื่อ · ใช้กับอะไร · ทำได้แค่ไหน · อายุ) → โชว์รหัส + คำสั่งคัดลอกครั้งเดียว · แก้ชื่อ · เพิกถอน
  *   • ร่างของฉัน: สถานะ + ข้อความหัวหน้าที่ส่งกลับ + ลิงก์เปิดสินค้า
@@ -17,6 +18,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { CopyButton } from "@/components/copy-button";
 import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
+import { ClaudeConnections } from "./claude-connections";
 import {
   AI_CONNECT_CLIENTS, AI_CONNECT_MODES, DEFAULT_TOKEN_DAYS, DRAFT_STATUS_LABEL, TOKEN_DAYS_CHOICES, aiFieldLabel,
   type AiConnectClient, type AiConnectLang, type AiConnectMode, type DraftStatus,
@@ -27,6 +29,7 @@ const AdminPanel = dynamic(() => import("./admin-panel").then((m) => m.AiConnect
 type Token = {
   id: string; name: string; client: AiConnectClient; scope: "read" | "write"; token_hint: string;
   expires_at: string | null; last_used_at: string | null; use_count: number; created_at: string; revoked_at: string | null;
+  oauth_client_id: string | null; refresh_expires_at: string | null;
 };
 type MyDraft = {
   id: string; entity_id: string; fields: Record<string, string>; status: DraftStatus; review_note: string | null;
@@ -144,8 +147,9 @@ export function AiConnectPage() {
   if (err) return <ErrorState title="โหลดหน้าไม่สำเร็จ" hint={err} onRetry={() => void load()} />;
   if (!st) return <LoadingState rows={5} />;
 
-  const active = st.tokens.filter((t) => !t.revoked_at);
-  const revoked = st.tokens.filter((t) => !!t.revoked_at);
+  const pats = st.tokens.filter((t) => !t.oauth_client_id);   // รหัสส่วนตัว (รอบ 1) · การเชื่อมต่อแบบล็อกอินอยู่ใน <ClaudeConnections>
+  const active = pats.filter((t) => !t.revoked_at);
+  const revoked = pats.filter((t) => !!t.revoked_at);
   const expired = (t: Token) => !!t.expires_at && Date.parse(t.expires_at) < Date.now();
 
   return (
@@ -175,10 +179,12 @@ export function AiConnectPage() {
         )}
       </section>
 
+      <ClaudeConnections rows={st.tokens.filter((t) => !!t.oauth_client_id)} mode={st.mode} reload={load} />
+
       {/* สร้างรหัส */}
       {st.mode !== "off" && (
         <section className="rounded-xl border border-slate-200 bg-white p-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:permission" /> สร้างรหัสใหม่</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:permission" /> สร้างรหัสส่วนตัว <span className="text-xs font-normal text-slate-500">(แบบเดิม — ใช้เมื่อโปรแกรมล็อกอินด้วยบัญชี ERP ไม่ได้)</span></h2>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.8fr)_auto]">
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} maxLength={60}
               placeholder="ชื่อรหัส เช่น คอมออฟฟิศ — Claude Code" className="h-9 rounded-md border border-slate-300 px-2.5 text-sm" />
@@ -230,7 +236,7 @@ export function AiConnectPage() {
 
       {/* รหัสของฉัน */}
       <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-sm font-semibold text-slate-800">รหัสของฉัน ({active.length})</h2>
+        <h2 className="text-sm font-semibold text-slate-800">รหัสส่วนตัวของฉัน ({active.length})</h2>
         {active.length === 0 ? (
           <EmptyState title="ยังไม่มีรหัส" hint={st.mode === "off" ? "ขอผู้ดูแลเปิดให้ก่อน" : "สร้างรหัสด้านบน แล้ววางคำสั่งใน Claude Code / Codex"} />
         ) : (

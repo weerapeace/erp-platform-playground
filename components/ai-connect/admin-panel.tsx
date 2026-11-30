@@ -16,7 +16,7 @@ import { UserPicker } from "@/components/pickers";
 import { AI_CONNECT_CLIENTS, AI_CONNECT_MODES, FALLBACK_MODE, type AiConnectLang, type AiConnectMode, type AiConnectSettings } from "@/lib/ai-connect";
 
 type Person = { id: string; display_name: string | null; username: string | null; role: string | null };
-type Tok = { id: string; user_id: string; name: string; client: string; scope: string; token_hint: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null };
+type Tok = { id: string; user_id: string; name: string; client: string; scope: string; token_hint: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null; refresh_expires_at?: string | null };
 type Data = { settings: AiConnectSettings; roles: { key: string; label: string }[]; people: Person[]; tokens: Tok[] };
 
 const fmt = (iso: string | null) => {
@@ -100,7 +100,8 @@ export function AiConnectAdminPanel() {
     finally { setBusy(false); }
   };
 
-  const activeTokens = data.tokens.filter((t) => !t.revoked_at);
+  // การเชื่อมต่อแบบล็อกอินที่ไม่ได้ใช้ 90 วัน = หลุดแล้ว ไม่นับ
+  const activeTokens = data.tokens.filter((t) => !t.revoked_at && !(t.refresh_expires_at && Date.parse(t.refresh_expires_at) < Date.now()));
 
   return (
     <section className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/30 p-4">
@@ -154,8 +155,8 @@ export function AiConnectAdminPanel() {
       </div>
 
       <div>
-        <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
-        {activeTokens.length === 0 ? <p className="text-[11px] text-slate-500">ยังไม่มีใครสร้างรหัส</p> : (
+        <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสและการเชื่อมต่อแอป Claude ของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
+        {activeTokens.length === 0 ? <p className="text-[11px] text-slate-500">ยังไม่มีใครสร้างรหัสหรือเชื่อมต่อ</p> : (
           <ul className="rounded-lg border border-slate-200 bg-white">
             {activeTokens.map((t) => (
               <li key={t.id} className="flex flex-col gap-1.5 border-b border-slate-100 px-3 py-2 text-sm last:border-0 sm:flex-row sm:items-center sm:gap-2">

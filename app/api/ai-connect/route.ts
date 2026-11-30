@@ -2,7 +2,8 @@
  * 🔌 เชื่อมต่อ Claude/Codex — ของฉัน (หน้า /account/ai-connect)
  *   GET            → { mode, lang, role, canManage, tokens[], drafts[] (ร่างของฉัน 20 ใบล่าสุด) }
  *   POST           { name, client, scope, days } → สร้างรหัสใหม่ (คืนตัวรหัสครั้งเดียว)
- *   PATCH          { id, name } → แก้ชื่อรหัส  |  { lang } → ภาษาที่คุยกับ AI ของฉัน
+ *   PATCH          { id, name } → แก้ชื่อรหัส/การเชื่อมต่อ  |  { id, scope: read|write } → สลับ "ดูอย่างเดียว"  |  { lang } → ภาษาที่คุยกับ AI ของฉัน
+ *   (tokens[] รวมการเชื่อมต่อแบบล็อกอินจากแอป Claude ด้วย — แถวที่ oauth_client_id มีค่า · lib/ai-connect-oauth-server)
  *   DELETE ?id=    → เพิกถอนรหัสของฉัน (ใช้ไม่ได้ทันที · ไม่ลบแถว เก็บประวัติ)
  * ทุกการแก้ลง audit · docs/ai-connect.md
  */
@@ -62,7 +63,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const me = await browserPerson(request);
   if (!me) return need();
-  let body: { id?: string; name?: string; lang?: string };
+  let body: { id?: string; name?: string; lang?: string; scope?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const admin = supabaseAdmin();
 
@@ -80,6 +81,21 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   }
 
   const id = String(body.id ?? "");
+  // สลับ "ดูอย่างเดียว" ↔ "อ่าน + บันทึกตามสิทธิ์" (แก้ได้หลังสร้าง ไม่ต้องเชื่อมต่อใหม่)
+  if (body.scope !== undefined) {
+    const scope = body.scope === "read" ? "read" : body.scope === "write" ? "write" : null;
+    if (!UUID.test(id) || !scope) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
+    const { data: cur } = await admin.from("erp_api_tokens").select("id, user_id, scope, revoked_at").eq("id", id).maybeSingle();
+    const c = cur as { user_id: string; scope: string; revoked_at: string | null } | null;
+    if (!c || c.user_id !== me.id || c.revoked_at) return NextResponse.json({ error: "ไม่พบรายการนี้" }, { status: 404 });
+    const { data, error } = await admin.from("erp_api_tokens").update({ scope }).eq("id", id).select(TOKEN_COLS).single();
+    if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ" }, { status: 500 });
+    await writeAudit(admin, {
+      action: "ai_connect.token_scope", entityType: "erp_api_tokens", entityId: id, actorId: me.id, actorName: me.name,
+      metadata: { changes: auditDiff({ scope: c.scope }, { scope }) },
+    });
+    return NextResponse.json({ data: data as unknown as TokenRow, error: null });
+  }
   const name = String(body.name ?? "").trim().slice(0, 60);
   if (!UUID.test(id) || !name) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
   const { data: cur } = await admin.from("erp_api_tokens").select("id, user_id, name").eq("id", id).maybeSingle();

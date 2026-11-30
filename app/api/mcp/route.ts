@@ -2,6 +2,8 @@
  * 🔌 ประตู ERP สำหรับ Claude Code / Codex / แอป Claude (MCP · Streamable HTTP แบบไม่จำสถานะ — เหมาะกับ Vercel)
  *
  *   POST /api/mcp   Authorization: Bearer erp_pat_…   (รหัสส่วนตัวจากหน้า /account/ai-connect)
+ *                   หรือ Bearer erp_oat_…              (ล็อกอินด้วยบัญชี ERP — แอป Claude/Claude Code/Codex · lib/ai-connect-oauth)
+ *   ไม่มี/หมดอายุ → 401 + WWW-Authenticate resource_metadata (RFC 9728) → แอปพาไปล็อกอิน/ต่ออายุเอง
  *   body = JSON-RPC 2.0: initialize · notifications/* · ping · tools/list · tools/call
  *   ตอบเป็น application/json ทีละข้อความ (ไม่ใช้ SSE · ไม่ออก session id)
  *   GET/DELETE = 405 (ไม่มีช่องรับข้อความจากเซิร์ฟเวอร์)
@@ -12,6 +14,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateAiConnect } from "@/lib/ai-connect-server";
 import { serverInstructions } from "@/lib/ai-connect";
+import { requestOrigin, resourceMetadataUrl } from "@/lib/ai-connect-oauth";
 import { ERP_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
 
 export const dynamic = "force-dynamic";
@@ -25,16 +28,20 @@ type Reply = { jsonrpc: "2.0"; id: string | number | null; result?: unknown; err
 const ok = (id: Msg["id"], result: unknown): Reply => ({ jsonrpc: "2.0", id: id ?? null, result });
 const fail = (id: Msg["id"], code: number, message: string): Reply => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 
-function unauthorized(status: number, message: string) {
+function unauthorized(request: Request, status: number, message: string) {
+  // resource_metadata = บอกแอป Claude ว่าประตูล็อกอินอยู่ไหน (ต้องเป็น 401 เท่านั้น แอปถึงจะพาไปล็อกอิน)
+  const meta = resourceMetadataUrl(requestOrigin(request));
   return NextResponse.json(fail(null, -32001, message), {
     status,
-    headers: status === 401 ? { "WWW-Authenticate": `Bearer realm="erp", error="invalid_token", error_description="${encodeURIComponent(message)}"` } : {},
+    headers: status === 401
+      ? { "WWW-Authenticate": `Bearer resource_metadata="${meta}", error="invalid_token", error_description="${encodeURIComponent(message)}"` }
+      : {},
   });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const auth = await authenticateAiConnect(request);
-  if (!auth.ok) return unauthorized(auth.status, auth.message);
+  if (!auth.ok) return unauthorized(request, auth.status, auth.message);
   const ctx = auth.ctx;
 
   let body: unknown;

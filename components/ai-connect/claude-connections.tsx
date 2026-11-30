@@ -1,0 +1,191 @@
+"use client";
+
+/**
+ * 🔑 แอป Claude ที่เชื่อมต่อ (ล็อกอินด้วยบัญชี ERP · OAuth) — ส่วนหนึ่งของหน้า /account/ai-connect
+ *   • วิธีเพิ่ม: แอป Claude (เว็บ/Desktop → ใช้บนมือถือได้) · Claude Code · Codex — ไม่ต้องคัดลอกรหัส
+ *   • รายการการเชื่อมต่อ: แก้ชื่อ · สลับ "ดูอย่างเดียว" (มีปุ่มย้อนกลับ) · เพิกถอน (ยืนยันก่อน · ย้อนไม่ได้ ต้องเชื่อมต่อใหม่)
+ *   • หลุดเองถ้าไม่ได้ใช้ 90 วัน (refresh_expires_at)
+ * API: /api/ai-connect (PATCH name/scope · DELETE) · เอกสาร docs/ai-connect.md
+ */
+import { useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useToast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/modal";
+import { CopyButton } from "@/components/copy-button";
+import { Icon } from "@/components/icon";
+import { AI_CONNECT_CLIENTS, type AiConnectClient, type AiConnectMode } from "@/lib/ai-connect";
+
+export type ConnRow = {
+  id: string; name: string; client: AiConnectClient; scope: "read" | "write";
+  last_used_at: string | null; created_at: string; revoked_at: string | null; refresh_expires_at: string | null;
+};
+
+const fmt = (iso: string | null) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+const lapsed = (c: ConnRow) => !!c.refresh_expires_at && Date.parse(c.refresh_expires_at) < Date.now();
+
+function howTo(url: string): { key: string; label: string; steps: { note: string; code?: string }[] }[] {
+  return [
+    { key: "app", label: "แอป Claude (เว็บ · มือถือ)", steps: [
+      { note: "1) เปิด claude.ai บนคอม (หรือแอป Claude Desktop) → Settings → Connectors → Add custom connector" },
+      { note: "2) ตั้งชื่อ ERP แล้ววางลิงก์นี้ → กด Add", code: url },
+      { note: "3) กด Connect → หน้า ERP เด้งขึ้น → ล็อกอิน (ถ้ายังไม่ได้ล็อกอิน) → กด อนุญาต" },
+      { note: "4) เพิ่มครั้งเดียว ใช้ในแอป Claude บนมือถือได้เลย (บัญชีเดียวกัน) · ในแชตกดปุ่ม + → เปิด ERP แล้วสั่ง \"ทำรายละเอียดสินค้า LY22\"" },
+    ] },
+    { key: "claude_code", label: "Claude Code", steps: [
+      { note: "1) วางใน PowerShell / Terminal ครั้งเดียว (ไม่ต้องมีรหัส)", code: `claude mcp add --transport http erp ${url} --scope user` },
+      { note: "2) เปิด Claude Code พิมพ์ /mcp → เลือก erp → Authenticate → เบราว์เซอร์เปิดหน้า ERP → กด อนุญาต", code: "/mcp" },
+    ] },
+    { key: "codex", label: "Codex", steps: [
+      { note: "1) เพิ่มท้ายไฟล์ ~/.codex/config.toml", code: `[mcp_servers.erp]\nurl = "${url}"` },
+      { note: "2) วางใน PowerShell → เบราว์เซอร์เปิดหน้า ERP → กด อนุญาต (Codex รุ่นเก่าที่ยังไม่รองรับ ใช้ \"รหัสส่วนตัว\" ด้านล่างแทน)", code: "codex mcp login erp" },
+    ] },
+  ];
+}
+
+export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mode: AiConnectMode; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const [tab, setTab] = useState("app");
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [revoke, setRevoke] = useState<ConnRow | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showOld, setShowOld] = useState(false);
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const url = `${origin}/api/mcp`;
+  const guides = howTo(url);
+  const live = rows.filter((c) => !c.revoked_at && !lapsed(c));
+  const old = rows.filter((c) => !!c.revoked_at || lapsed(c));
+
+  const patch = async (body: Record<string, unknown>): Promise<boolean> => {
+    const r = await apiFetch("/api/ai-connect", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) { toast.error(j.error || "บันทึกไม่สำเร็จ"); return false; }
+    return true;
+  };
+  const saveName = async () => {
+    if (!renaming?.name.trim()) return;
+    if (await patch(renaming)) { setRenaming(null); toast.success("แก้ชื่อแล้ว"); await reload(); }
+  };
+  const setScope = async (c: ConnRow, scope: "read" | "write") => {
+    if (!(await patch({ id: c.id, scope }))) return;
+    await reload();
+    toast.undo(scope === "read" ? `"${c.name}" ดูได้อย่างเดียวแล้ว` : `"${c.name}" บันทึกได้ตามระดับของคุณแล้ว`, async () => {
+      if (await patch({ id: c.id, scope: c.scope })) await reload();
+    });
+  };
+  const doRevoke = async () => {
+    if (!revoke) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch(`/api/ai-connect?id=${revoke.id}`, { method: "DELETE" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "เพิกถอนไม่สำเร็จ");
+      setRevoke(null); toast.success("เพิกถอนแล้ว — แอปนั้นเรียก ERP ไม่ได้ทันที"); await reload();
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex items-center gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:plug" /> แอป Claude ที่เชื่อมต่อ</h2>
+        <span className="rounded-full bg-violet-50 px-2 py-px text-[11px] text-violet-700">แนะนำ · ล็อกอินด้วยบัญชี ERP ไม่ต้องคัดลอกรหัส</span>
+        <span className="ml-auto text-xs text-slate-500">{live.length} รายการ</span>
+      </div>
+
+      {mode === "off" ? (
+        <p className="mt-2 text-xs text-slate-500">บัญชีนี้ยังไม่ได้เปิดให้ใช้ Claude/Codex — ขอผู้ดูแลเปิดให้ก่อน</p>
+      ) : (
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+          <div className="flex flex-wrap gap-1.5">
+            {guides.map((g) => (
+              <button key={g.key} type="button" onClick={() => setTab(g.key)}
+                className={`h-7 rounded-md border px-2.5 text-xs ${tab === g.key ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{g.label}</button>
+            ))}
+          </div>
+          <ol className="mt-2 space-y-2">
+            {guides.find((g) => g.key === tab)?.steps.map((s, i) => (
+              <li key={i} className="text-xs text-slate-700">
+                <div>{s.note}</div>
+                {s.code && (
+                  <div className="mt-1 flex items-start gap-2">
+                    <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-white px-2 py-1.5 font-mono text-[11px] text-slate-800">{s.code}</pre>
+                    <CopyButton value={s.code} label="คัดลอก" />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {live.length === 0 ? (
+        <p className="mt-3 text-xs text-slate-500">ยังไม่มีการเชื่อมต่อ — ทำตามขั้นตอนด้านบน แล้วกด อนุญาต ที่หน้า ERP ที่เด้งขึ้นมา</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-slate-100">
+          {live.map((c) => (
+            <li key={c.id} className="flex flex-col gap-1.5 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
+              <div className="min-w-0 sm:flex-1">
+                {renaming?.id === c.id ? (
+                  <div className="flex gap-1.5">
+                    <input autoFocus value={renaming.name} maxLength={60} onChange={(e) => setRenaming({ id: c.id, name: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === "Enter") void saveName(); if (e.key === "Escape") setRenaming(null); }}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-sm" />
+                    <button type="button" onClick={() => void saveName()} className="h-8 rounded-md bg-violet-600 px-3 text-xs text-white">บันทึก</button>
+                    <button type="button" onClick={() => setRenaming(null)} className="h-8 rounded-md border border-slate-200 px-3 text-xs">ยกเลิก</button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                    {c.name}
+                    <span className={`rounded-full px-2 py-px text-[11px] font-normal ${c.scope === "read" ? "bg-slate-100 text-slate-600" : "bg-violet-50 text-violet-700"}`}>
+                      {c.scope === "read" ? "ดูอย่างเดียว" : "บันทึกตามระดับ"}
+                    </span>
+                  </div>
+                )}
+                <div className="text-[11px] text-slate-500">
+                  {AI_CONNECT_CLIENTS.find((x) => x.key === c.client)?.label ?? "แอปภายนอก"} · เชื่อม {fmt(c.created_at)} · ใช้ล่าสุด {fmt(c.last_used_at)}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => setRenaming({ id: c.id, name: c.name })} className="h-8 rounded-md border border-slate-200 px-2.5 text-xs">แก้ชื่อ</button>
+                {mode !== "read" && (
+                  <button type="button" onClick={() => void setScope(c, c.scope === "read" ? "write" : "read")} className="h-8 rounded-md border border-slate-200 px-2.5 text-xs">
+                    {c.scope === "read" ? "ให้บันทึกได้" : "ดูอย่างเดียว"}
+                  </button>
+                )}
+                <button type="button" onClick={() => setRevoke(c)} className="h-8 rounded-md border border-rose-200 px-2.5 text-xs text-rose-600">เพิกถอน</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11px] text-slate-500">ทำได้ไม่เกินสิทธิ์ของคุณใน ERP เสมอ · ไม่ได้ใช้ 90 วัน หลุดเอง (กดเชื่อมต่อใหม่ในแอปได้) · เครื่องหาย/สงสัยว่ามีคนใช้แทน ให้เพิกถอนทันที</p>
+
+      {old.length > 0 && (
+        <div className="mt-2 text-[11px] text-slate-500">
+          <button type="button" onClick={() => setShowOld((v) => !v)} className="hover:underline">การเชื่อมต่อที่เลิกใช้แล้ว ({old.length}) {showOld ? "▲" : "▼"}</button>
+          {showOld && (
+            <ul className="mt-1 space-y-0.5">
+              {old.map((c) => <li key={c.id}>{c.name} · {c.revoked_at ? `เพิกถอน ${fmt(c.revoked_at)}` : "หลุดเพราะไม่ได้ใช้ 90 วัน"}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={!!revoke}
+        onClose={() => { if (!busy) setRevoke(null); }}
+        onConfirm={() => void doRevoke()}
+        loading={busy}
+        variant="danger"
+        title={`เพิกถอนการเชื่อมต่อ "${revoke?.name ?? ""}"?`}
+        message="แอปนั้นจะเรียก ERP ไม่ได้ทันที (ย้อนไม่ได้ — ถ้าจะใช้ต่อให้กด Connect ในแอปอีกครั้ง) · งานที่บันทึกไปแล้วไม่หาย"
+        confirmText="เพิกถอน"
+      />
+    </section>
+  );
+}

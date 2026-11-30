@@ -1,6 +1,7 @@
 # ประตู ERP ให้ Claude / Codex (MCP)
 
 > เจ้าของเลือก 2026-11-30: **แบบ ข** (ยืนยันในแชตแล้วบันทึกเลย) + ตั้งระดับตามตำแหน่ง/ยกเว้นรายคน + พนักงานต่างชาติ (ไทย+อังกฤษ+แปลกลับ) + ข้อเสนอ 1-10
+> รอบ 2 (2026-11-30): **ล็อกอินด้วยบัญชี ERP (OAuth)** ให้แอป Claude เว็บ/มือถือ/Desktop + Claude Code/Codex — ทาง ก (ประตูล็อกอินของ ERP เอง) + ข้อเสนอ 1,2,3,5,6
 
 ## ใช้ทำอะไร
 
@@ -9,7 +10,7 @@
 → ผู้ใช้ตอบว่าบันทึก → ERP บันทึกตาม **ระดับของบัญชีนั้น**
 
 - AI คิดเองด้วยแพ็กเกจ Claude/ChatGPT ของผู้ใช้ — **ไม่กินเครดิต AI (GPT) ของ ERP**
-- แอป Claude บนมือถือ/เว็บ (custom connector) = **รอบ 2** ต้องทำระบบล็อกอิน OAuth ก่อน
+- แอป Claude บนเว็บ/มือถือ/Desktop (custom connector) = ล็อกอินด้วยบัญชี ERP (รอบ 2 · ดูหัวข้อ "แอป Claude" ด้านล่าง)
 
 ## ระดับ (ใครบันทึกได้แค่ไหน)
 
@@ -31,6 +32,38 @@
 - AI คุยภาษาอังกฤษ · ยังเขียนช่องไทยเป็นหลัก + ช่องอังกฤษคู่กัน
 - ใต้ช่องไทยทุกช่อง AI แปลกลับเป็นอังกฤษ (`Meaning: …`) ให้พนักงานเช็กว่าพูดถูกเรื่อง → ส่งมากับร่าง (`meanings`) ให้หัวหน้าเห็นด้วย
 - ข้อจำกัด: คำแปลกลับเช็ก "ความหมาย" ได้ แต่เช็กว่าภาษาไทยสละสลวยไม่ได้ → ควรให้บัญชีพนักงานต่างชาติเป็น "ร่าง" ให้คนไทยตรวจ
+
+## แอป Claude (เว็บ · มือถือ · Desktop) — ล็อกอินด้วยบัญชี ERP (รอบ 2)
+
+**วิธีเพิ่ม (ทำครั้งเดียวต่อคน):**
+1. เปิด **claude.ai บนคอม** (หรือแอป Claude Desktop) → **Settings → Connectors → Add custom connector**
+2. ชื่อ: `ERP` · ลิงก์: `https://erp-platform-playground.vercel.app/api/mcp` → **Add**
+3. กด **Connect** → หน้า ERP เด้งขึ้น "ให้ แอป Claude เข้าถึง ERP ของคุณ" → ล็อกอิน (ถ้ายังไม่ได้ล็อกอิน) → กด **อนุญาต**
+   (ติ๊ก "ให้ดูอย่างเดียว" ได้ ถ้าไม่อยากให้บันทึก)
+4. แอปมือถือ: เพิ่มบนเว็บ/Desktop ครั้งเดียว แล้วใช้ในแอป Claude มือถือได้เลย (บัญชี Claude เดียวกัน · เอกสาร Anthropic ยังไม่ยืนยันว่าเพิ่มจากมือถือได้)
+5. ในแชต เปิดใช้ ERP จากเมนูเครื่องมือ แล้วสั่ง "ทำรายละเอียดสินค้า LY22"
+
+- แต่ละคนล็อกอินด้วยบัญชีตัวเอง → ระดับ/ภาษา/ร่าง/ประวัติ/จำกัด 60 ครั้ง/นาที **เหมือนรหัสส่วนตัวทุกอย่าง**
+- **Claude Code / Codex** ก็ล็อกอินแบบนี้ได้ (ไม่ต้องคัดลอกรหัส): `claude mcp add --transport http erp <ลิงก์> --scope user` → `/mcp` → Authenticate · Codex: ใส่ `[mcp_servers.erp] url = "<ลิงก์>"` แล้ว `codex mcp login erp` · รหัสส่วนตัวแบบเดิมยังใช้ได้
+- Team/Enterprise: เจ้าขององค์กร Claude เพิ่ม connector ให้ทั้งองค์กรได้ (Organization settings → Connectors) แล้วแต่ละคนกด Connect ล็อกอินเอง
+- จัดการ: `/account/ai-connect` ส่วน **แอป Claude ที่เชื่อมต่อ** → แก้ชื่อ · สลับ "ดูอย่างเดียว" (มีปุ่มย้อนกลับ) · เพิกถอน · แอดมินเห็น/เพิกถอนของทุกคนในส่วนแอดมิน
+- ไม่ได้ใช้ **90 วัน หลุดเอง** (กด Connect ใหม่ในแอป) · กุญแจใช้งานอายุ 1 ชม. แอปต่ออายุเองเงียบ ๆ
+
+**ทำงานยังไง (สำหรับคนดูแลระบบ):**
+
+| ขั้น | ที่อยู่ | หมายเหตุ |
+|---|---|---|
+| 1 | `POST /api/mcp` ไม่มีกุญแจ → **401** + `WWW-Authenticate: Bearer resource_metadata="<เว็บ>/.well-known/oauth-protected-resource"` | ต้อง 401 เท่านั้น แอปถึงพาไปล็อกอิน |
+| 2 | `/.well-known/oauth-protected-resource` (RFC 9728) · `/.well-known/oauth-authorization-server` (RFC 8414) | rewrite ใน `next.config.ts` → `app/api/oauth/well-known/*` |
+| 3 | `POST /api/oauth/register` (DCR · RFC 7591) | รับเฉพาะ `https://claude.ai/api/mcp/auth_callback` (+claude.com) และ `http://localhost|127.0.0.1` · ไม่ออก secret · 30 ครั้ง/ชม./IP |
+| 4 | `/auth/authorize` (หน้าอนุญาต) ↔ `/api/oauth/authorize` | ยังไม่ล็อกอิน → `/login?next=` · PKCE S256 บังคับ · โชว์ระดับ+ภาษา · ติ๊กดูอย่างเดียว · รหัสอนุญาต 10 นาที ใช้ครั้งเดียว |
+| 5 | `POST /api/oauth/token` (form-urlencoded) | `authorization_code` → กุญแจ `erp_oat_` (1 ชม.) + `erp_ort_` · `refresh_token` → คู่ใหม่ ตัวเก่าใช้ไม่ได้ทันที · ผิด = `invalid_grant` |
+
+- การเชื่อมต่อ 1 ครั้ง = **แถวหนึ่งใน `erp_api_tokens`** (`oauth_client_id` มีค่า · `client` = claude_app/claude_code/codex) → `authenticateAiConnect` ตัวเดิมตรวจ (รับทั้ง `erp_pat_` และ `erp_oat_`)
+- สูงสุด 10 การเชื่อมต่อ/คน (เกิน = ถอดอันที่ไม่ได้ใช้นานสุด) · นับแยกจากรหัสส่วนตัว 10 ตัว
+- audit: `ai_connect.oauth_grant` (อนุญาต) · `ai_connect.token_scope` (สลับดูอย่างเดียว) · `ai_connect.token_revoke` · `ai_connect.tool` (ทุกการเรียกเครื่องมือ เหมือนเดิม)
+- ข้อจำกัด: ถ้าแอปต่ออายุแล้วไม่ได้รับคำตอบ (เน็ตหลุดพอดี) กุญแจต่ออายุตัวเก่าจะใช้ไม่ได้ → ต้องกด Connect ใหม่ · ยังไม่รองรับ CIMD (แอปจะใช้การลงทะเบียนอัตโนมัติแทน)
+- โค้ด: `lib/ai-connect-oauth.ts` (กติกา pure + เทสต์ `lib/__tests__/ai-connect-oauth.test.ts`) · `lib/ai-connect-oauth-server.ts` · `app/api/oauth/*` · `app/auth/authorize/page.tsx` · `components/ai-connect/claude-connections.tsx` · migration `202612301500_ai_connect_oauth.sql`
 
 ## ตั้งค่า (เจ้าของ/พนักงานทำเอง)
 
@@ -103,6 +136,5 @@
 
 ## ข้อจำกัด / ยังไม่ทำ
 
-- แอปมือถือ/เว็บ Claude (custom connector) ต้อง OAuth = รอบ 2
 - Codex อ่านรูปที่ส่งผ่านประตูได้หรือไม่ ยังไม่ได้ทดสอบกับของจริง
 - Claude Code จำกัดผลจากเครื่องมือ ~25,000 token ต่อครั้ง (รวมรูป) — รูป 6-8 รูปขนาด 1024px อยู่ในเกณฑ์

@@ -28,6 +28,16 @@ export const BROWSER_ONLY_LIBS = [
 const nextConfig: NextConfig = {
   // หน้าเว็บรู้โดเมนตัวเสิร์ฟรูป ("" = ปิดอยู่) — ใช้ตอนต้อง "อ่านรูปกลับ" (lib/r2-image: r2ReadableUrl / fetchR2Blob)
   env: { NEXT_PUBLIC_IMG_WORKER_URL: IMG_WORKER && IMG_WORKER !== "off" ? IMG_WORKER : "" },
+  // 🔑 ประตูล็อกอินให้แอป Claude (OAuth · RFC 9728 / 8414) — ที่อยู่มาตรฐาน /.well-known/… ชี้เข้า API (docs/ai-connect.md)
+  //    แอปจะลอง /.well-known/oauth-protected-resource/api/mcp ด้วย จึงรับทั้งแบบมีและไม่มีท่อนท้าย
+  async rewrites() {
+    return [
+      { source: "/.well-known/oauth-protected-resource", destination: "/api/oauth/well-known/resource" },
+      { source: "/.well-known/oauth-protected-resource/:path*", destination: "/api/oauth/well-known/resource" },
+      { source: "/.well-known/oauth-authorization-server", destination: "/api/oauth/well-known/server" },
+      { source: "/.well-known/oauth-authorization-server/:path*", destination: "/api/oauth/well-known/server" },
+    ];
+  },
   async redirects() {
     if (!IMG_WORKER || IMG_WORKER === "off") return [];
     return [{
