@@ -233,6 +233,9 @@ describe("รูปกระเป๋าแต่ละด้าน + หมุ�
   it("คำสั่ง AI มีตัวอักษร = ส่วน (อังกฤษ) + คำสั่งตั้งต้นของผู้ใช้", () => {
     const pr = aiPrompt({ bagName: "Kelly", fabricName: "Deer", views: ["ด้านหน้า", "ด้านข้าง"], lines: [{ letters: "A", part: "front", name: "หน้า", size: "" }, { letters: "B,C", part: "side", name: "ข้าง", size: "" }], style: "Black background." });
     expect(pr.en).toContain("A = front panel, B,C = side gusset");
+    expect(pr.en).toContain("set of 4 photorealistic product photos");
+    expect(pr.en).toContain("3/4 front view");
+    expect(pr.th).toContain("4 มุม");
     expect(pr.en).toContain("Black background.");
     expect(pr.th).toContain("B,C = ด้านข้าง");
   });

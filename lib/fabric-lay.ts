@@ -518,15 +518,31 @@ export function resolvePins(pins: BagPin[], pieces: LayPiece[]): ResolvedPin[] {
   return out;
 }
 /** คำสั่งสร้างรูปให้ AI (ฝังในหัว JPEG + ปุ่มคัดลอก) · style = ส่วนที่ผู้ใช้แก้เองได้ (พื้นหลัง/แสง/มุมกล้อง) */
-export const DEFAULT_AI_STYLE = "Studio lighting, plain white background, 3/4 front view, sharp detail.";
+export const DEFAULT_AI_STYLE = "Studio lighting, plain white background, same camera distance and lighting in every photo, sharp detail.";
+/** มุมกล้องที่ขอ: หน้าตรง · เฉียง 3/4 · ข้าง · หลัง เสมอ + ด้านที่มีรูปตัวอย่างเพิ่ม (ล่าง/บน/ใน) — เจ้าของขอ "หลายมุม" 2026-11-30 */
+const VIEW_ANGLE: Record<string, { en: string; th: string }> = {
+  "ด้านหน้า": { en: "straight front view", th: "หน้าตรง" },
+  "ด้านหลัง": { en: "straight back view", th: "ด้านหลัง" },
+  "ด้านข้าง": { en: "side view", th: "ด้านข้าง" },
+  "ด้านล่าง": { en: "bottom view (bag tilted to show the base)", th: "ก้นกระเป๋า" },
+  "ด้านบน": { en: "top view (looking down at the top / flap)", th: "มุมบน" },
+  "ด้านใน": { en: "open bag showing the inside", th: "เปิดให้เห็นด้านใน" },
+};
+export function aiAngles(views: string[]): { en: string; th: string }[] {
+  const base = [VIEW_ANGLE["ด้านหน้า"], { en: "3/4 front view (45°)", th: "เฉียง 3/4 ด้านหน้า" }, VIEW_ANGLE["ด้านข้าง"], VIEW_ANGLE["ด้านหลัง"]];
+  for (const v of views) { const a = VIEW_ANGLE[v]; if (a && !base.includes(a)) base.push(a); }
+  return base;
+}
 export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: { letters: string; part: string; name: string; size: string }[]; style?: string }): { en: string; th: string } {
   const pieces = o.lines.map((l) => `${l.letters} = ${partLabelEn(l.part)}`).join(", ");
+  const angles = aiAngles(o.views);
   const en = [
-    `Create a photorealistic product photo of the handbag "${o.bagName}". Copy the bag shape, hardware and handles from the reference photo${o.views.length > 1 ? "s" : ""} (${o.views.join(" / ")}).`,
-    `Sew it ONLY from the cut fabric pieces shown in this image: ${pieces}. The letters on the reference photos show where each piece goes on the bag.`,
-    `Keep every printed/woven motif exactly where it is on each cut piece (same position, scale and direction). Do not invent or repeat patterns.`,
+    `Create a set of ${angles.length} photorealistic product photos of ONE handbag "${o.bagName}", one photo per angle: ${angles.map((a, i) => `(${i + 1}) ${a.en}`).join(", ")}.`,
+    `Copy the bag shape, size, hardware and handles from the reference photo${o.views.length > 1 ? "s" : ""} (${o.views.join(" / ")}).`,
+    `Sew it ONLY from the cut fabric pieces shown in the attached image${o.views.length > 1 ? "s" : ""}: ${pieces}. The arrows/letters show where each piece goes on the bag.`,
+    `It must be the SAME bag in every photo: each piece stays in the same place with the same motif, position, scale and direction — only the camera angle changes. Do not invent or repeat patterns.`,
     o.style?.trim() || DEFAULT_AI_STYLE,
   ].join(" ");
-  const th = `สร้างรูปกระเป๋าเหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ผ้าจากชิ้นที่ตัดในภาพนี้เท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}`).join(" · ")}) · ตัวอักษรบนรูปกระเป๋าบอกว่าชิ้นไหนอยู่ตรงไหน · ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
+  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ผ้าจากชิ้นที่ตัดเท่านั้น (${o.lines.map((l) => `${l.letters} = ${partLabel(l.part)}`).join(" · ")}) · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
   return { en, th };
 }
