@@ -1,0 +1,80 @@
+/**
+ * พิมพ์รายการสต็อกขายออนไลน์ (ข้อเสนอ 6) — ใบรายการใกล้หมด/หมด/ทั้งกลุ่ม · ตั้งค่าหน้าพิมพ์ด้วยของกลาง ListPrintPanel
+ * หน้าพิมพ์: app/print/online-stock · ข้อมูล = /api/online-stock (กรองกลุ่มด้วย lib/online-stock inView)
+ */
+import { buildReportHtml, type ReportTemplate } from "@/lib/template";
+import {
+  defaultListPrintSettings, escapeHtml as esc, fitListColumns, listPrintCss, renderListTable, resolveListColumns,
+  type ListPrintColumn, type ListPrintPreset, type ListPrintSettings,
+} from "@/lib/list-print";
+import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, FLAG_META, deriveStock, coverLabel, suggestRefillQty, type OnlineStockRow } from "@/lib/online-stock";
+
+export const OS_PRINT_TITLE = "รายการสต็อกขายออนไลน์";
+
+export function osPrintColumns(): ListPrintColumn[] {
+  return [
+    { key: "img", label: "รูป" },
+    { key: "sku", label: "รหัส", mono: true, widthMm: 30, minMm: 20 },
+    { key: "name", label: "สินค้า" },
+    { key: "sold", label: "ขาย 30 วัน", widthMm: 16, align: "right" },
+    { key: "pending", label: "รอส่ง", widthMm: 12, align: "right" },
+    ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, label: STOCK_SHOP_LABEL[s], widthMm: 14, align: "right" as const })),
+    { key: "cover", label: "พอขาย", widthMm: 16, align: "right" },
+    { key: "refill", label: "แนะนำเติม", widthMm: 16, align: "right" },
+    { key: "flags", label: "ป้ายเตือน", widthMm: 34, minMm: 20 },
+    { key: "note", label: "จดเพิ่ม", blank: "line", widthMm: 25 },
+  ];
+}
+export const OS_PRINT_SORTS = [{ value: "", label: "ขายมากก่อน" }, { value: "cover", label: "ใกล้หมดก่อน (พอขายน้อยสุด)" }, { value: "code", label: "รหัสสินค้า" }];
+export const OS_PRINT_GROUPS = [{ value: "", label: "ไม่จัดกลุ่ม" }];
+export const osPrintDefaults = (): ListPrintSettings => defaultListPrintSettings(osPrintColumns(), {
+  orientation: "landscape", image: "none", density: "normal", signature: false,
+  columns: osPrintColumns().map((c) => ({ key: c.key, on: c.key !== "img" && c.key !== "note" })),
+});
+export const OS_PRINT_PRESETS: ListPrintPreset[] = [
+  { id: "os-normal", name: "ปกติ (ค่าเริ่ม)", settings: { orientation: "landscape", density: "normal" } },
+  { id: "os-compact", name: "แน่น ประหยัดกระดาษ", settings: { orientation: "portrait", density: "compact" } },
+];
+
+export function buildOnlineStockPrint(input: { rows: OnlineStockRow[]; settings: ListPrintSettings; printedAt: string; subtitle: string; origin?: string; windowDays?: number }): { html: string; title: string; groupCounts: number[]; lines: number } {
+  const s = input.settings;
+  const title = s.title.trim() || OS_PRINT_TITLE;
+  const enriched = input.rows.map((r) => ({ r, d: deriveStock(r, input.windowDays) }));
+  const sorted = [...enriched].sort((a, b) =>
+    s.sortBy === "cover" ? (a.d.coverDays ?? Infinity) - (b.d.coverDays ?? Infinity) || b.r.sold - a.r.sold
+    : s.sortBy === "code" ? a.r.code.localeCompare(b.r.code)
+    : b.r.sold - a.r.sold || a.r.code.localeCompare(b.r.code));
+  const cols = fitListColumns(resolveListColumns(s, osPrintColumns()), s);
+  const num = (n: number | null | undefined) => (n == null ? `<span class="no-img">–</span>` : n.toLocaleString("th-TH"));
+  const table = renderListTable(cols, sorted.map(({ r, d }) => ({
+    img: r.image_key && input.origin ? `<img class="thumb" src="${esc(`${input.origin}/api/r2-image?key=${encodeURIComponent(r.image_key)}&w=200`)}" alt="" />` : `<span class="no-img">—</span>`,
+    sku: `<b class="mono">${esc(r.code)}</b>`,
+    name: esc([r.name, r.color].filter(Boolean).join(" · ") || r.parent_code || ""),
+    sold: num(r.sold), pending: r.pending ? num(r.pending) : "",
+    ...Object.fromEntries(ONLINE_STOCK_SHOPS.map((sh) => [sh, r.shops[sh] ? num(r.shops[sh]!.stock) : `<span class="no-img">ไม่ลง</span>`])),
+    cover: esc(coverLabel(d.coverDays)),
+    refill: d.perDay > 0 ? num(suggestRefillQty(r, d)) : "",
+    flags: `<span class="sub">${esc(d.flags.map((f) => FLAG_META[f].label).join(", "))}</span>`,
+    note: "",
+  })));
+  const body = sorted.length ? table : `<div class="wb-empty">ไม่มีรายการ</div>`;
+  const sub = `${input.subtitle} · ${sorted.length.toLocaleString("th-TH")} รายการ · ยอด = ที่แต่ละร้านแสดง ณ เวลาที่ดึงล่าสุด`;
+  const header = `<div class="wb-head"><div><div class="wb-title">${esc(title)}</div><div class="wb-sub">${esc(sub)}</div></div><div class="wb-no">พิมพ์ ${esc(input.printedAt)}</div></div>`;
+  const tpl: ReportTemplate = { paper_size: s.paper, orientation: s.orientation, header_html: "{{{header}}}", body_html: "{{{body}}}", footer_html: "", custom_css: OS_CSS + listPrintCss(s) };
+  return { html: buildReportHtml(tpl, { header, body }, `${title} ${input.printedAt.replace(/\//g, "-")}`), title, groupCounts: [sorted.length + 1], lines: sorted.length };
+}
+
+const OS_CSS = `
+.doc { color: #111827; }
+.wb-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 4mm; border-bottom: 2px solid #111827; padding-bottom: 3mm; margin-bottom: 3mm; }
+.wb-title { font-weight: 800; }
+.wb-sub { font-size: 10px; color: #6b7280; margin-top: 1mm; }
+.wb-no { text-align: right; font-size: 10px; color: #6b7280; white-space: nowrap; }
+.wb-t { width: 100%; border-collapse: collapse; }
+.wb-t th, .wb-t td { border: 1px solid #cbd5e1; vertical-align: top; }
+.wb-t th { background: #f1f5f9; font-weight: 700; text-align: left; }
+.wb-t .mono { font-family: ui-monospace, monospace; }
+.wb-t .sub { font-size: 0.85em; color: #64748b; }
+.no-img { color: #cbd5e1; }
+.wb-empty { padding: 10mm 0; text-align: center; color: #94a3b8; }
+`;

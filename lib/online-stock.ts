@@ -1,0 +1,213 @@
+/**
+ * สต็อกขายออนไลน์ (/master/online-stock) — กติกาล้วน (ใช้ทั้ง server/หน้าเว็บ/เทสต์ · เทสต์ lib/__tests__/online-stock.test.ts)
+ * เจ้าของเลือก 2026-11-30 (widget): แบบ A ราย SKU + ข้อเสนอ 1 ลิ้นชักประวัติ · 2 พอขายกี่วัน + ส่งไปขอซื้อ
+ *   · 3 จุดเตือนใกล้หมดรายรุ่น · 4 ปุ่มดึงยอดจากร้าน · 6 ส่งออก Excel / พิมพ์
+ *
+ * หลักคิด: ตอนนี้ BigSeller เป็นคนส่งยอดขึ้นร้าน → หน้านี้ "อ่านยอดที่แต่ละร้านแสดงอยู่" (ดูอย่างเดียว ไม่ส่งอะไรขึ้นร้าน)
+ *   ยอดบนร้าน = ตัวเลือกของรายการบนร้าน (lib/platform-variant-match shopVariantsOf — ตัวเดียวกับเช็กข้ามร้าน)
+ *   จับ SKU ด้วยรหัสตรงตัวเท่านั้น (ไม่ใช้รหัสสีฐาน — ไซซ์คนละตัวจะถูกรวมเป็นยอดเดียวผิด)
+ *   ยอด "ในระบบ" = คลังออนไลน์ WH-ONLINE ใน ledger กลาง (ตอนนี้ยังว่าง)
+ *   ออเดอร์จากเมล = นับเป็นยอดขาย แต่ไม่นับเป็น "รอส่ง" (ร้านส่งไปแล้ว · ห้ามตัดสต็อก)
+ */
+
+export const ONLINE_STOCK_SHOPS = ["shopee", "lazada", "tiktok", "line_shopping"] as const;
+export type StockShop = (typeof ONLINE_STOCK_SHOPS)[number];
+export const STOCK_SHOP_LABEL: Record<StockShop, string> = { shopee: "Shopee", lazada: "Lazada", tiktok: "TikTok", line_shopping: "LINE" };
+export const isStockShop = (c: unknown): c is StockShop => (ONLINE_STOCK_SHOPS as readonly string[]).includes(String(c));
+
+/** จุดเตือนใกล้หมดเริ่มต้น (ชิ้น) — ตั้งเองรายรุ่นได้ */
+export const DEFAULT_LOW_AT = 3;
+export const LOW_AT_MAX = 9999;
+/** ยอดร้านต่างกันเกินนี้ = "ร้านไม่ตรงกัน" (ต่างนิดหน่อยเกิดได้จากจังหวะออเดอร์เข้า) */
+export const MISMATCH_TOLERANCE = 5;
+/** ช่วงยอดขายที่ใช้คิดขายเฉลี่ย/วัน */
+export const SALES_WINDOW_DAYS = 30;
+/** เหลือขายได้น้อยกว่านี้ (วัน) = ควรเติม */
+export const COVER_WARN_DAYS = 14;
+/** ยอด 100 พอดี = มักเป็นยอดตั้งลอยของเก่า (เจ้าของยืนยัน 2026-10-26) — ติดป้ายเตือน ไม่ใช้คิดอะไร */
+export const PLACEHOLDER_QTY = 100;
+/** ออเดอร์รอส่งเก่ากว่านี้ไม่นับจอง (ค้างผิดปกติ) */
+export const PENDING_MAX_DAYS = 60;
+
+export type ShopCell = {
+  /** ยอดพร้อมขายที่ร้านแสดง (ลงหลายรายการ = ค่ามากสุด) · null = ร้านไม่ส่งตัวเลขมา */
+  stock: number | null;
+  /** จำนวนรายการบนร้านที่มีตัวเลือกนี้ */
+  listings: number;
+};
+
+export type OnlineStockRow = {
+  sku_id: string;
+  code: string;
+  name: string | null;
+  color: string | null;
+  parent_id: string | null;
+  parent_code: string | null;
+  brand_id: string | null;
+  image_key: string | null;
+  shops: Partial<Record<StockShop, ShopCell>>;
+  /** ขายใน SALES_WINDOW_DAYS วัน (ไม่นับยกเลิก · รวมออเดอร์จากเมล) */
+  sold: number;
+  /** ชิ้นที่รอส่ง (ออเดอร์ใหม่/ยืนยัน/แพ็กแล้ว · ไม่นับออเดอร์จากเมล) */
+  pending: number;
+  pending_orders: number;
+  /** คลังออนไลน์ในระบบ (WH-ONLINE) · null = ไม่มีแถว */
+  erp: number | null;
+  /** จุดเตือนใกล้หมดของรุ่นนี้ (ตั้งเองหรือค่าเริ่ม) */
+  low_at: number;
+  low_at_custom: boolean;
+};
+
+export type StockFlag = "out_all" | "out_some" | "mismatch" | "low" | "refill" | "sold_out" | "not_listed" | "placeholder";
+export const FLAG_META: Record<StockFlag, { label: string; tone: "danger" | "warning" | "muted" }> = {
+  out_all: { label: "หมดทุกร้าน", tone: "danger" },
+  out_some: { label: "หมดบางร้าน", tone: "danger" },
+  sold_out: { label: "ขายได้แต่หมด", tone: "danger" },
+  mismatch: { label: "ร้านไม่ตรงกัน", tone: "warning" },
+  low: { label: "ใกล้หมด", tone: "warning" },
+  refill: { label: "ควรเติม", tone: "warning" },
+  not_listed: { label: "ไม่อยู่บนร้าน", tone: "muted" },
+  placeholder: { label: "ยอด 100 พอดี (ยอดลอย?)", tone: "muted" },
+};
+
+export type StockDerived = {
+  /** ยอดอ้างอิง = มากสุดในบรรดาร้านที่ลงไว้ (ของน่าจะมีอยู่อย่างมาก) · null = ไม่อยู่บนร้าน/ร้านไม่ส่งตัวเลข */
+  ref: number | null;
+  /** น้อยสุดในบรรดาร้าน */
+  min: number | null;
+  perDay: number;
+  /** พอขายอีกกี่วัน (ตามยอดอ้างอิง − รอส่ง) · null = ไม่มียอดขาย/ไม่รู้ยอด */
+  coverDays: number | null;
+  flags: StockFlag[];
+};
+
+const shopValues = (r: Pick<OnlineStockRow, "shops">): number[] =>
+  ONLINE_STOCK_SHOPS.map((s) => r.shops[s]?.stock).filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+
+export function deriveStock(r: OnlineStockRow, windowDays = SALES_WINDOW_DAYS): StockDerived {
+  const vals = shopValues(r);
+  const ref = vals.length ? Math.max(...vals) : null;
+  const min = vals.length ? Math.min(...vals) : null;
+  const perDay = r.sold > 0 ? r.sold / windowDays : 0;
+  const left = ref == null ? null : Math.max(0, ref - r.pending);
+  const coverDays = perDay > 0 && left != null ? left / perDay : null;
+  const flags: StockFlag[] = [];
+  const listed = ONLINE_STOCK_SHOPS.some((s) => r.shops[s]);
+  if (!listed) { if (r.sold > 0 || r.pending > 0) flags.push("not_listed"); return { ref, min, perDay, coverDays, flags }; }
+  if (vals.length && vals.every((n) => n <= 0)) flags.push("out_all");
+  else if (vals.some((n) => n <= 0)) flags.push("out_some");
+  if (r.sold > 0 && vals.some((n) => n <= 0)) flags.push("sold_out");
+  if (ref != null && min != null && ref - min > MISMATCH_TOLERANCE) flags.push("mismatch");
+  if (ref != null && ref > 0 && ref <= r.low_at) flags.push("low");
+  if (coverDays != null && coverDays < COVER_WARN_DAYS && !flags.includes("out_all")) flags.push("refill");
+  if (vals.includes(PLACEHOLDER_QTY)) flags.push("placeholder");
+  return { ref, min, perDay, coverDays, flags };
+}
+
+/** กลุ่มที่กดการ์ดตัวเลขด้านบนเพื่อกรอง */
+export type StockView = "all" | "attention" | "mismatch" | "sold_out" | "low" | "not_listed" | "pending";
+export const STOCK_VIEWS: { key: StockView; label: string; hint: string }[] = [
+  { key: "all", label: "SKU ทั้งหมด", hint: "ทุกตัวที่อยู่บนร้าน หรือขาย/รอส่งใน 30 วัน" },
+  { key: "attention", label: "ต้องดู", hint: "มีป้ายเตือนอย่างน้อย 1 อย่าง" },
+  { key: "mismatch", label: "ร้านโชว์ไม่ตรงกัน", hint: `ยอดต่างกันเกิน ${MISMATCH_TOLERANCE} ชิ้น — เสี่ยงขายเกิน/เสียยอด` },
+  { key: "sold_out", label: "ขายได้แต่หมด", hint: "ขายใน 30 วัน แต่บางร้าน/ทุกร้านขึ้น 0" },
+  { key: "low", label: "ใกล้หมด / ควรเติม", hint: `เหลือ ≤ จุดเตือน หรือพอขาย < ${COVER_WARN_DAYS} วัน` },
+  { key: "not_listed", label: "ขายแต่ไม่อยู่บนร้าน", hint: "มีออเดอร์ แต่หารายการบนร้านด้วยรหัสนี้ไม่เจอ" },
+  { key: "pending", label: "มีออเดอร์รอส่ง", hint: "ออเดอร์ใหม่/ยืนยัน/แพ็กแล้ว ยังไม่ส่ง" },
+];
+
+const ATTENTION: StockFlag[] = ["out_all", "out_some", "sold_out", "mismatch", "low", "refill", "not_listed"];
+export function inView(view: StockView, r: OnlineStockRow, d: StockDerived = deriveStock(r)): boolean {
+  switch (view) {
+    case "all": return true;
+    case "attention": return d.flags.some((f) => ATTENTION.includes(f));
+    case "mismatch": return d.flags.includes("mismatch");
+    case "sold_out": return d.flags.includes("sold_out");
+    case "low": return d.flags.includes("low") || d.flags.includes("refill");
+    case "not_listed": return d.flags.includes("not_listed");
+    case "pending": return r.pending > 0;
+  }
+}
+
+export function countViews(rows: OnlineStockRow[]): Record<StockView, number> {
+  const out = Object.fromEntries(STOCK_VIEWS.map((v) => [v.key, 0])) as Record<StockView, number>;
+  for (const r of rows) { const d = deriveStock(r); for (const v of STOCK_VIEWS) if (inView(v.key, r, d)) out[v.key]++; }
+  return out;
+}
+
+/** ค้นด้วยรหัส/ชื่อ/รหัสรุ่น (ไม่สนตัวพิมพ์) */
+export function matchesSearch(r: Pick<OnlineStockRow, "code" | "name" | "parent_code" | "color">, q: string): boolean {
+  const s = q.trim().toLowerCase();
+  if (!s) return true;
+  return [r.code, r.name, r.parent_code, r.color].some((v) => (v ?? "").toLowerCase().includes(s));
+}
+
+/** "พอขายอีก" เป็นข้อความ */
+export function coverLabel(days: number | null): string {
+  if (days == null) return "—";
+  if (days < 1) return "< 1 วัน";
+  if (days >= 365) return "> 1 ปี";
+  return `${Math.floor(days)} วัน`;
+}
+
+/** จำนวนที่แนะนำให้เติม = พอขาย COVER_WARN_DAYS×2 วัน (ปัดขึ้น) − ของที่เหลือ · อย่างน้อย 1 */
+export function suggestRefillQty(r: OnlineStockRow, d: StockDerived = deriveStock(r)): number {
+  const target = Math.ceil(d.perDay * COVER_WARN_DAYS * 2);
+  const left = Math.max(0, (d.ref ?? 0) - r.pending);
+  return Math.max(1, target - left);
+}
+
+// ───────── จุดเตือนใกล้หมด (ui_config) ─────────
+
+export const LOW_RULES_KEY = "online_stock_low_rules";
+export type LowRules = { default: number; parents: Record<string, number> };
+
+const cleanQty = (v: unknown): number | null => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n >= 0 && n <= LOW_AT_MAX ? n : null;
+};
+
+/** ค่าที่อ่านจาก ui_config → กติกาที่ใช้ได้ (ผิดรูป = ค่าเริ่ม) */
+export function normalizeLowRules(raw: unknown): LowRules {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const parents: Record<string, number> = {};
+  const p = o.parents && typeof o.parents === "object" && !Array.isArray(o.parents) ? o.parents as Record<string, unknown> : {};
+  for (const [k, v] of Object.entries(p)) { const n = cleanQty(v); if (k && n != null) parents[k] = n; }
+  return { default: cleanQty(o.default) ?? DEFAULT_LOW_AT, parents };
+}
+
+export function lowAtFor(rules: LowRules, parentId: string | null): { lowAt: number; custom: boolean } {
+  const v = parentId ? rules.parents[parentId] : undefined;
+  return v != null ? { lowAt: v, custom: true } : { lowAt: rules.default, custom: false };
+}
+
+/** ตั้งจุดเตือนของรุ่น (null = กลับไปใช้ค่าเริ่ม) — คืนกติกาใหม่ ไม่แก้ของเดิม */
+export function setParentLowAt(rules: LowRules, parentId: string, value: number | null): LowRules {
+  const parents = { ...rules.parents };
+  const n = value == null ? null : cleanQty(value);
+  if (n == null) delete parents[parentId]; else parents[parentId] = n;
+  return { default: rules.default, parents };
+}
+
+export function setDefaultLowAt(rules: LowRules, value: number): LowRules {
+  return { default: cleanQty(value) ?? rules.default, parents: { ...rules.parents } };
+}
+
+// ───────── ประวัติเคลื่อนไหวในลิ้นชัก ─────────
+
+export type StockEventKind = "sale" | "cancel" | "return" | "move";
+export const EVENT_META: Record<StockEventKind, { label: string; icon: string }> = {
+  sale: { label: "ขายออก", icon: "i:shopping-cart" },
+  cancel: { label: "ยกเลิก", icon: "i:x" },
+  return: { label: "รับคืน", icon: "i:package-import" },
+  move: { label: "ปรับ/โอนคลัง", icon: "i:arrows-exchange" },
+};
+export type StockEvent = { at: string; kind: StockEventKind; qty: number; label: string; sub: string | null; href: string | null };
+
+/** เรียงใหม่สุดก่อน · รับคืน/ปรับคลังเก็บไว้ทุกรายการ · ขาย/ยกเลิก เติมจนครบ limit (ของขายดีมีออเดอร์เยอะ ไม่ให้ดันรายการอื่นหาย) */
+export function sortEvents(events: StockEvent[], limit = 150): StockEvent[] {
+  const byNew = (a: StockEvent, b: StockEvent) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0);
+  const keep = events.filter((e) => e.kind === "return" || e.kind === "move");
+  const sales = events.filter((e) => e.kind === "sale" || e.kind === "cancel").sort(byNew).slice(0, Math.max(0, limit - keep.length));
+  return [...keep, ...sales].sort(byNew);
+}

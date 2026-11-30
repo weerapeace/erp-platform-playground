@@ -1,0 +1,315 @@
+/**
+ * สต็อกขายออนไลน์ ฝั่ง server — อ่านอย่างเดียว ไม่แตะร้าน (กติกาอยู่ lib/online-stock)
+ * ใช้: GET /api/online-stock (ตาราง) · GET /api/online-stock/sku (ลิ้นชัก)
+ *
+ * ของกลางที่ใช้ (ไม่มีตัวอ่านตัวที่ 2):
+ *   ยอดบนร้านต่อตัวเลือก = shopVariantsOf (lib/platform-variant-match · ตัวเดียวกับเช็กข้ามร้าน/ปุ่มส่งราคา)
+ *     ดึงเฉพาะก้อนตัวเลือกใน raw (ไม่ดึงรูป/รายละเอียด) แล้วประกอบ raw ย่อส่งให้ shopVariantsOf
+ *   ตัวที่ไม่อยู่บนร้าน (ลบ/ฉบับร่าง/โดนแบน) = countsAsDuplicate (lib/platform-listing-health) ไม่นับ
+ *   ออเดอร์จากเมล = isReportOnly (lib/platform-order-status) ไม่นับรอส่ง
+ *   ยอดในระบบ = erp_playground_stock_balances คลัง WH-ONLINE (ledger กลางเดียวกับ lib/sku-stock)
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchAllPages } from "@/lib/fetch-all";
+import { shopVariantsOf } from "@/lib/platform-variant-match";
+import { countsAsDuplicate } from "@/lib/platform-listing-health";
+import { isReportOnly } from "@/lib/platform-order-status";
+import {
+  ONLINE_STOCK_SHOPS, SALES_WINDOW_DAYS, PENDING_MAX_DAYS, LOW_RULES_KEY, normalizeLowRules, lowAtFor, isStockShop, sortEvents, STOCK_SHOP_LABEL,
+  type StockShop, type OnlineStockRow, type LowRules, type StockEvent,
+} from "@/lib/online-stock";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = SupabaseClient<any, any, any>;
+const CHUNK = 200;
+const chunks = <T,>(xs: T[], n = CHUNK): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
+const num = (v: unknown) => Number(v) || 0;
+/** ถามเป็นชุดพร้อมกันทีละ conc ชุด (เร็วกว่าเรียงทีละชุด · ไม่ยิง DB พร้อมกันเยอะเกิน) */
+async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseLike<R[]>, conc = 6): Promise<R[]> {
+  const parts = chunks(xs, size); const out: R[] = [];
+  for (let i = 0; i < parts.length; i += conc) for (const r of await Promise.all(parts.slice(i, i + conc).map(fn))) out.push(...r);
+  return out;
+}
+export const ONLINE_WAREHOUSE_CODE = "WH-ONLINE";
+const PENDING_STATUSES = ["new", "confirmed", "packed"];
+
+/** ก้อนตัวเลือกใน raw ของแต่ละร้าน (เลือกเฉพาะที่ shopVariantsOf อ่าน) */
+const VARIANT_SELECT: Record<StockShop, string> = {
+  lazada: "lz:raw->lazada->skus",
+  tiktok: "tt:raw->tiktok->skus",
+  line_shopping: "ln:raw->line->variants",
+  shopee: "spm:raw->shopee->models, spsku:raw->shopee->item_sku, spid:raw->shopee->item_id, spst:raw->shopee->stock, spi:raw->sales_info->variations",
+};
+type ListingSlim = { id: string; brand_id: string | null; status: string | null; title?: string | null; lz?: unknown; tt?: unknown; ln?: unknown; spm?: unknown; spsku?: unknown; spid?: unknown; spst?: unknown; spi?: unknown };
+
+/** raw ย่อ → ให้ shopVariantsOf อ่านได้เหมือน raw เต็ม */
+export function rawFromSlim(shop: StockShop, r: ListingSlim): Record<string, unknown> {
+  if (shop === "lazada") return { lazada: { skus: r.lz ?? [] } };
+  if (shop === "tiktok") return { tiktok: { skus: r.tt ?? [] } };
+  if (shop === "line_shopping") return { line: { variants: r.ln ?? [] } };
+  if (r.spm != null || r.spsku != null || r.spid != null) return { shopee: { models: r.spm ?? [], item_sku: r.spsku ?? null, item_id: r.spid ?? null, stock: r.spst ?? null } };
+  return { sales_info: { variations: r.spi ?? [] } };
+}
+
+export async function platformIds(admin: Admin): Promise<Map<StockShop, string>> {
+  const { data } = await admin.from("erp_platforms").select("id, code").in("code", [...ONLINE_STOCK_SHOPS]);
+  const out = new Map<StockShop, string>();
+  for (const p of (data ?? []) as { id: string; code: string }[]) if (isStockShop(p.code)) out.set(p.code, p.id);
+  return out;
+}
+
+async function loadShopListings(admin: Admin, shop: StockShop, platformId: string, extra = ""): Promise<ListingSlim[]> {
+  return fetchAllPages<ListingSlim>((from, to) => admin.from("platform_catalog_listings")
+    .select(`id, brand_id, status${extra}, ${VARIANT_SELECT[shop]}`).eq("platform_id", platformId)
+    .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: ListingSlim[] | null; error: unknown }>, { page: 500 });
+}
+
+export async function loadLowRules(admin: Admin): Promise<LowRules> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", LOW_RULES_KEY).maybeSingle();
+  return normalizeLowRules((data as { value?: unknown } | null)?.value);
+}
+
+type SkuInfo = { id: string; code: string; name_th: string | null; color_th: string | null; parent_sku_id: string | null; cover_image_r2_key: string | null; is_active: boolean | null };
+async function skusByCode(admin: Admin, codes: string[]): Promise<Map<string, SkuInfo>> {
+  const out = new Map<string, SkuInfo>();
+  const rows = await inChunks([...new Set(codes)], 300, async (part) => ((await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("code", part)).data ?? []) as SkuInfo[]);
+  for (const s of rows) {
+    const cur = out.get(s.code);
+    if (!cur || (cur.is_active === false && s.is_active !== false)) out.set(s.code, s);   // รหัสซ้ำ = ใช้ตัวที่เปิดใช้งาน
+  }
+  return out;
+}
+async function skusById(admin: Admin, ids: string[]): Promise<Map<string, SkuInfo>> {
+  const rows = await inChunks([...new Set(ids)], 300, async (part) => ((await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key, is_active").in("id", part)).data ?? []) as SkuInfo[]);
+  return new Map(rows.map((s) => [s.id, s]));
+}
+
+type OrderLite = { id: string; status: string; source: string | null; order_no: string | null; ordered_at: string | null; platform_id: string | null };
+type ItemLite = { order_id: string; sku_code: string | null; matched_sku_id: string | null; qty: number | string | null };
+
+export type OnlineStockResult = {
+  rows: OnlineStockRow[];
+  /** ตัวเลือกบนร้านที่หา SKU ในระบบด้วยรหัสไม่เจอ (ต่อร้าน) */
+  unmatched: Partial<Record<StockShop, number>>;
+  /** ตัวเลือกบนร้านทั้งหมดที่อ่านได้ (ต่อร้าน) */
+  variants: Partial<Record<StockShop, number>>;
+  /** อัปเดตจากร้านล่าสุด (ต่อร้าน = last_imported_at ล่าสุดของรายการ) */
+  fresh: Partial<Record<StockShop, string | null>>;
+  rules: LowRules;
+  window_days: number;
+  erp_warehouse: string;
+  generated_at: string;
+};
+
+export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> {
+  const now = Date.now();
+  const since = new Date(now - SALES_WINDOW_DAYS * 86400_000).toISOString();
+  const pendingSince = new Date(now - PENDING_MAX_DAYS * 86400_000).toISOString();
+  const pids = await platformIds(admin);
+
+  const [listingSets, rules, wh, recentOrders, pendingOrders, freshRows] = await Promise.all([
+    Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => [s, pids.get(s) ? await loadShopListings(admin, s, pids.get(s)!) : []] as const)),
+    loadLowRules(admin),
+    admin.from("erp_playground_warehouses").select("id").eq("code", ONLINE_WAREHOUSE_CODE).maybeSingle(),
+    fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
+      .gte("ordered_at", since).neq("status", "cancelled").order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
+    fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
+      .in("status", PENDING_STATUSES).gte("ordered_at", pendingSince).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
+    Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => {
+      const pid = pids.get(s); if (!pid) return [s, null] as const;
+      const { data } = await admin.from("platform_catalog_listings").select("last_imported_at").eq("platform_id", pid).not("last_imported_at", "is", null).order("last_imported_at", { ascending: false }).limit(1).maybeSingle();
+      return [s, (data as { last_imported_at?: string } | null)?.last_imported_at ?? null] as const;
+    })),
+  ]);
+
+  // ── ยอดบนร้านต่อรหัส ──
+  const perCode = new Map<string, Partial<Record<StockShop, { stock: number | null; listings: number }>>>();
+  const brandOfCode = new Map<string, string>();
+  const variants: Partial<Record<StockShop, number>> = {};
+  for (const [shop, listings] of listingSets) {
+    let n = 0;
+    for (const l of listings) {
+      if (!countsAsDuplicate(l.status)) continue;   // ลบ/ฉบับร่าง/โดนแบน = ลูกค้าไม่เห็น
+      const seen = new Set<string>();
+      for (const v of shopVariantsOf(shop, rawFromSlim(shop, l))) {
+        n++;
+        const code = v.sku?.trim(); if (!code) continue;
+        const m = perCode.get(code) ?? perCode.set(code, {}).get(code)!;
+        const cell = m[shop] ?? (m[shop] = { stock: null, listings: 0 });
+        if (!seen.has(code)) { cell.listings++; seen.add(code); }
+        if (v.stock != null) cell.stock = cell.stock == null ? v.stock : Math.max(cell.stock, v.stock);
+        if (l.brand_id && !brandOfCode.has(code)) brandOfCode.set(code, l.brand_id);
+      }
+    }
+    variants[shop] = n;
+  }
+
+  // ── ยอดขาย / รอส่ง ──
+  const pendingIds = new Set(pendingOrders.filter((o) => !isReportOnly(o.source)).map((o) => o.id));
+  const orderIds = [...new Set([...recentOrders.map((o) => o.id), ...pendingIds])];
+  const recentIds = new Set(recentOrders.map((o) => o.id));
+  const items = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part)).data ?? []) as ItemLite[]);
+
+  const skuCodeMap = await skusByCode(admin, [...perCode.keys(), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
+  const byId = new Map<string, SkuInfo>([...skuCodeMap.values()].map((s) => [s.id, s]));
+  const extraIds = items.map((i) => i.matched_sku_id).filter((x): x is string => !!x && !byId.has(x));
+  for (const [id, s] of await skusById(admin, extraIds)) byId.set(id, s);
+
+  const sold = new Map<string, number>(); const pending = new Map<string, number>(); const pendingOrd = new Map<string, Set<string>>();
+  for (const it of items) {
+    const sku = it.matched_sku_id ? byId.get(it.matched_sku_id) : it.sku_code ? skuCodeMap.get(it.sku_code.trim()) : undefined;
+    if (!sku) continue;
+    const q = num(it.qty);
+    if (recentIds.has(it.order_id)) sold.set(sku.id, (sold.get(sku.id) ?? 0) + q);
+    if (pendingIds.has(it.order_id)) {
+      pending.set(sku.id, (pending.get(sku.id) ?? 0) + q);
+      (pendingOrd.get(sku.id) ?? pendingOrd.set(sku.id, new Set()).get(sku.id)!).add(it.order_id);
+    }
+  }
+
+  // ── คลังออนไลน์ในระบบ ──
+  const erp = new Map<string, number>();
+  const whId = (wh.data as { id?: string } | null)?.id;
+  if (whId) {
+    const bal = await fetchAllPages<{ product_id: string; qty_on_hand: number | string | null }>((from, to) => admin.from("erp_playground_stock_balances")
+      .select("product_id, qty_on_hand").eq("warehouse_id", whId).order("product_id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: { product_id: string; qty_on_hand: number | string | null }[] | null; error: unknown }>);
+    for (const b of bal) erp.set(b.product_id, num(b.qty_on_hand));
+  }
+
+  // ── ประกอบแถว ──
+  const unmatched: Partial<Record<StockShop, number>> = {};
+  const rowsById = new Map<string, OnlineStockRow>();
+  const ensure = (s: SkuInfo): OnlineStockRow => {
+    const cur = rowsById.get(s.id); if (cur) return cur;
+    const lo = lowAtFor(rules, s.parent_sku_id);
+    const r: OnlineStockRow = {
+      sku_id: s.id, code: s.code, name: s.name_th && s.name_th !== s.code ? s.name_th : null, color: s.color_th, parent_id: s.parent_sku_id, parent_code: null, brand_id: brandOfCode.get(s.code) ?? null,
+      image_key: s.cover_image_r2_key, shops: {}, sold: 0, pending: 0, pending_orders: 0, erp: erp.has(s.id) ? erp.get(s.id)! : null, low_at: lo.lowAt, low_at_custom: lo.custom,
+    };
+    rowsById.set(s.id, r); return r;
+  };
+  for (const [code, cells] of perCode) {
+    const s = skuCodeMap.get(code);
+    if (!s) { for (const sh of Object.keys(cells) as StockShop[]) unmatched[sh] = (unmatched[sh] ?? 0) + 1; continue; }
+    const r = ensure(s);
+    for (const [sh, c] of Object.entries(cells) as [StockShop, { stock: number | null; listings: number }][]) r.shops[sh] = c;
+  }
+  for (const id of new Set([...sold.keys(), ...pending.keys()])) {
+    const s = byId.get(id); if (!s) continue;
+    const r = ensure(s);
+    r.sold = sold.get(id) ?? 0; r.pending = pending.get(id) ?? 0; r.pending_orders = pendingOrd.get(id)?.size ?? 0;
+  }
+
+  // รหัสรุ่น + รูปรุ่น (SKU ไม่มีรูป) + แบรนด์จากรุ่น
+  const parentIds = [...new Set([...rowsById.values()].map((r) => r.parent_id).filter((x): x is string => !!x))];
+  type Par = { id: string; code: string | null; cover_image_r2_key: string | null; brand_id: string | null };
+  const parents = new Map((await inChunks(parentIds, 300, async (part) => ((await admin.from("parent_skus_v2").select("id, code, cover_image_r2_key, brand_id").in("id", part)).data ?? []) as Par[])).map((p) => [p.id, p]));
+  for (const r of rowsById.values()) {
+    const p = r.parent_id ? parents.get(r.parent_id) : undefined;
+    if (!p) continue;
+    r.parent_code = p.code;
+    if (!r.image_key) r.image_key = p.cover_image_r2_key;
+    if (p.brand_id) r.brand_id = p.brand_id;
+  }
+
+  const rows = [...rowsById.values()].sort((a, b) => b.sold - a.sold || a.code.localeCompare(b.code));
+  return {
+    rows, unmatched, variants, fresh: Object.fromEntries(freshRows) as Partial<Record<StockShop, string | null>>,
+    rules, window_days: SALES_WINDOW_DAYS, erp_warehouse: ONLINE_WAREHOUSE_CODE, generated_at: new Date().toISOString(),
+  };
+}
+
+// ───────── ลิ้นชัก: SKU เดียว ─────────
+
+export type SkuShopListing = { shop: StockShop; listing_id: string; title: string | null; status: string | null; label: string; stock: number | null };
+export type SkuPendingOrder = { id: string; order_no: string | null; shop: string | null; status: string; ordered_at: string | null; qty: number };
+export type OnlineStockSkuDetail = {
+  sku: { id: string; code: string; name: string | null; color: string | null; parent_id: string | null; image_key: string | null };
+  listings: SkuShopListing[];
+  pending: SkuPendingOrder[];
+  events: StockEvent[];
+  erp: { warehouse: string; qty: number }[];
+};
+
+export async function loadOnlineStockSku(admin: Admin, skuId: string): Promise<OnlineStockSkuDetail | null> {
+  const { data: s } = await admin.from("skus_v2").select("id, code, name_th, color_th, parent_sku_id, cover_image_r2_key").eq("id", skuId).maybeSingle();
+  if (!s) return null;
+  const sku = s as { id: string; code: string; name_th: string | null; color_th: string | null; parent_sku_id: string | null; cover_image_r2_key: string | null };
+  const code = sku.code;
+  const pids = await platformIds(admin);
+  const codeOfPid = new Map([...pids].map(([c, id]) => [id, c]));
+  const since = new Date(Date.now() - 90 * 86400_000).toISOString();
+
+  // รายการบนร้านที่มีรหัสนี้: รายการที่ sku_code ตรง + รายการของรุ่นเดียวกัน (ตัวเลือกอยู่ในรายการของรุ่น)
+  const listingIds = new Set<string>();
+  const [{ data: byCode }, { data: byParent }] = await Promise.all([
+    admin.from("platform_catalog_listings").select("id").eq("sku_code", code).limit(50),
+    sku.parent_sku_id ? admin.from("platform_catalog_listings").select("id").eq("matched_parent_sku_id", sku.parent_sku_id).limit(200) : Promise.resolve({ data: [] }),
+  ]);
+  for (const r of [...(byCode ?? []), ...(byParent ?? [])] as { id: string }[]) listingIds.add(r.id);
+  const listings: SkuShopListing[] = [];
+  for (const shop of ONLINE_STOCK_SHOPS) {
+    const pid = pids.get(shop); if (!pid || !listingIds.size) continue;
+    const { data } = await admin.from("platform_catalog_listings").select(`id, brand_id, status, title, ${VARIANT_SELECT[shop]}`).eq("platform_id", pid).in("id", [...listingIds]);
+    for (const l of (data ?? []) as unknown as ListingSlim[]) {
+      for (const v of shopVariantsOf(shop, rawFromSlim(shop, l))) {
+        if (v.sku?.trim() !== code) continue;
+        listings.push({ shop, listing_id: l.id, title: l.title ?? null, status: l.status, label: v.label, stock: v.stock });
+      }
+    }
+  }
+
+  // ออเดอร์ 90 วันที่มีรหัสนี้
+  const [{ data: itById }, { data: itByCode }] = await Promise.all([
+    admin.from("platform_order_items").select("order_id, qty").eq("matched_sku_id", skuId).limit(2000),
+    admin.from("platform_order_items").select("order_id, qty, matched_sku_id").eq("sku_code", code).is("matched_sku_id", null).limit(2000),
+  ]);
+  const qtyByOrder = new Map<string, number>();
+  for (const it of [...(itById ?? []), ...(itByCode ?? [])] as { order_id: string; qty: number | string | null }[]) qtyByOrder.set(it.order_id, (qtyByOrder.get(it.order_id) ?? 0) + num(it.qty));
+  const orders: OrderLite[] = [];
+  for (const part of chunks([...qtyByOrder.keys()], 150)) {
+    const { data } = await admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id").in("id", part).gte("ordered_at", since);
+    orders.push(...((data ?? []) as OrderLite[]));
+  }
+  const shopName = (pid: string | null) => { const c = pid ? codeOfPid.get(pid) : null; return c ? STOCK_SHOP_LABEL[c] : null; };
+  const events: StockEvent[] = [];
+  const pending: SkuPendingOrder[] = [];
+  for (const o of orders) {
+    const qty = qtyByOrder.get(o.id) ?? 0;
+    const shop = shopName(o.platform_id);
+    const href = null;   // ศูนย์ออเดอร์ยังไม่รับลิงก์ค้นเลขออเดอร์ → ลิ้นชักโชว์เลขให้คัดลอก
+    const at = o.ordered_at ?? "";
+    if (o.status === "cancelled") events.push({ at, kind: "cancel", qty: 0, label: `ออเดอร์ ${o.order_no ?? "-"} ยกเลิก`, sub: shop, href });
+    else events.push({ at, kind: "sale", qty: -qty, label: `ออเดอร์ ${o.order_no ?? "-"}`, sub: [shop, isReportOnly(o.source) ? "จากเมล" : null].filter(Boolean).join(" · ") || null, href });
+    if (PENDING_STATUSES.includes(o.status) && !isReportOnly(o.source)) pending.push({ id: o.id, order_no: o.order_no, shop, status: o.status, ordered_at: o.ordered_at, qty });
+  }
+
+  // รับคืน (หน้ารับคืน & ยกเลิก)
+  const { data: rets } = await admin.from("after_sales_cases").select("id, order_no, status, received_at, created_at, return_items")
+    .eq("kind", "return").is("deleted_at", null).contains("return_items", [{ sku_code: code }]).limit(100);
+  for (const c of (rets ?? []) as { id: string; order_no: string | null; status: string | null; received_at: string | null; created_at: string; return_items: { sku_code?: string; qty?: number; ok?: number; damaged?: number }[] | null }[]) {
+    const lines = (c.return_items ?? []).filter((x) => x.sku_code === code);
+    const qty = lines.reduce((a, x) => a + num(x.qty), 0);
+    const ok = lines.reduce((a, x) => a + num(x.ok), 0); const bad = lines.reduce((a, x) => a + num(x.damaged), 0);
+    events.push({ at: c.received_at ?? c.created_at, kind: "return", qty, label: `รับคืน ${c.order_no ?? ""}`.trim(), sub: c.received_at ? `ดี ${ok} · เสีย ${bad}` : "รอของกลับ", href: "/order-ops/returns" });
+  }
+
+  // ปรับ/โอน ใน ledger กลาง
+  const { data: moves } = await admin.from("erp_playground_stock_movements").select("movement_type, movement_date, created_at, qty, from_warehouse_code, to_warehouse_code, reference_label, note")
+    .eq("product_id", skuId).order("created_at", { ascending: false }).limit(50);
+  for (const m of (moves ?? []) as { movement_type: string; movement_date: string | null; created_at: string; qty: number | string; from_warehouse_code: string | null; to_warehouse_code: string | null; reference_label: string | null; note: string | null }[]) {
+    const q = num(m.qty);
+    const signed = m.movement_type === "out" ? -q : q;
+    events.push({ at: m.movement_date ?? m.created_at, kind: "move", qty: signed, label: [m.from_warehouse_code, m.to_warehouse_code].filter(Boolean).join(" → ") || m.movement_type, sub: m.reference_label ?? m.note ?? null, href: "/inventory" });
+  }
+
+  const { data: bal } = await admin.from("erp_playground_stock_balances").select("qty_on_hand, warehouse:erp_playground_warehouses(code)").eq("product_id", skuId);
+  const erp = ((bal ?? []) as unknown as { qty_on_hand: number | string | null; warehouse: { code: string } | { code: string }[] | null }[])
+    .map((b) => ({ warehouse: (Array.isArray(b.warehouse) ? b.warehouse[0]?.code : b.warehouse?.code) ?? "-", qty: num(b.qty_on_hand) }))
+    .filter((b) => b.qty !== 0);
+
+  return {
+    sku: { id: sku.id, code, name: sku.name_th, color: sku.color_th, parent_id: sku.parent_sku_id, image_key: sku.cover_image_r2_key },
+    listings, pending: pending.sort((a, b) => String(b.ordered_at).localeCompare(String(a.ordered_at))), events: sortEvents(events), erp,
+  };
+}
