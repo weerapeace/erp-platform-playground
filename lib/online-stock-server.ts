@@ -20,6 +20,7 @@ import {
 } from "@/lib/online-stock";
 import { resolveSku, mapKey, type StoredMapping } from "@/lib/online-stock-match";
 import { normalizeFloatRules, FLOAT_RULES_KEY } from "@/lib/online-stock-sync";
+import type { ParentStockData, ParentStockRow } from "@/lib/parent-stock";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -336,4 +337,98 @@ export async function loadOnlineStockSku(admin: Admin, skuId: string): Promise<O
     sku: { id: sku.id, code, name: sku.name_th, color: sku.color_th, parent_id: sku.parent_sku_id, image_key: sku.cover_image_r2_key },
     listings, pending: pending.sort((a, b) => String(b.ordered_at).localeCompare(String(a.ordered_at))), events: sortEvents(events), erp,
   };
+}
+
+// ───────── แท็บสต็อกของ Parent SKU (เจ้าของขอ 2026-12-01) ─────────
+
+/**
+ * ยอดสต็อกของ SKU ลูกทุกตัวในรุ่นเดียว: คลังในระบบ (แยกรหัสคลัง + จอง) · ยอดบนร้าน (รหัสตรง/คู่ที่จับไว้) · ขาย 30 วัน · รอส่ง
+ *   withCost = ใส่ต้นทุนเฉลี่ยต่อชิ้น (ผู้เรียกเช็กสิทธิ์ products.cost.view ก่อน)
+ *   คำนวณ/จัดกลุ่มไซซ์ฝั่งหน้าจอ = lib/parent-stock
+ */
+export async function loadParentStock(admin: Admin, parentId: string, opts: { withCost?: boolean } = {}): Promise<ParentStockData> {
+  const { data: skuData } = await admin.from("skus_v2").select("id, code, color_th, color, cover_image_r2_key, is_active").eq("parent_sku_id", parentId).limit(500);
+  const skus = ((skuData ?? []) as { id: string; code: string; color_th: string | null; color: string | null; cover_image_r2_key: string | null; is_active: boolean | null }[]).filter((s) => s.code?.trim());
+  const ids = skus.map((s) => s.id);
+  const byCode = new Map(skus.map((s) => [s.code.trim(), { id: s.id }]));
+  const idSet = new Set(ids);
+  if (!ids.length) return { rows: [], warehouses: [], shops: [], can_cost: !!opts.withCost, window_days: SALES_WINDOW_DAYS };
+
+  const since = new Date(Date.now() - SALES_WINDOW_DAYS * 86400_000).toISOString();
+  const pendingSince = new Date(Date.now() - PENDING_MAX_DAYS * 86400_000).toISOString();
+  const [pids, balRes, mapRes, itemsById, itemsByCode] = await Promise.all([
+    platformIds(admin),
+    admin.from("erp_playground_stock_balances").select("product_id, qty_on_hand, qty_reserved, avg_cost, warehouse:erp_playground_warehouses(code)").in("product_id", ids),
+    admin.from("marketplace_sku_mappings").select("platform, marketplace_sku, sku_id, is_active").in("sku_id", ids).limit(2000),
+    admin.from("platform_order_items").select("order_id, qty, matched_sku_id, sku_code").in("matched_sku_id", ids).limit(5000),
+    admin.from("platform_order_items").select("order_id, qty, matched_sku_id, sku_code").in("sku_code", [...byCode.keys()]).is("matched_sku_id", null).limit(5000),
+  ]);
+
+  // ── คลังในระบบ ──
+  const wh = new Map<string, Record<string, number>>(); const reserved = new Map<string, number>(); const cost = new Map<string, number[]>();
+  const whCodes = new Set<string>();
+  for (const b of (balRes.data ?? []) as unknown as { product_id: string; qty_on_hand: unknown; qty_reserved: unknown; avg_cost: unknown; warehouse: { code?: string } | { code?: string }[] | null }[]) {
+    const w = Array.isArray(b.warehouse) ? b.warehouse[0] : b.warehouse;
+    const code = w?.code ?? "—";
+    whCodes.add(code);
+    const cur = wh.get(b.product_id) ?? {}; cur[code] = (cur[code] ?? 0) + num(b.qty_on_hand); wh.set(b.product_id, cur);
+    reserved.set(b.product_id, (reserved.get(b.product_id) ?? 0) + num(b.qty_reserved));
+    if (b.avg_cost != null && num(b.avg_cost) > 0) (cost.get(b.product_id) ?? cost.set(b.product_id, []).get(b.product_id)!).push(num(b.avg_cost));
+  }
+
+  // ── ยอดบนร้าน: รายการของรุ่นนี้ + รายการที่ใช้รหัส/รหัสที่จับคู่ไว้ ──
+  const maps = new Map<string, StoredMapping>();
+  for (const m of (mapRes.data ?? []) as StoredMapping[]) maps.set(mapKey(m.platform, m.marketplace_sku), m);
+  const codes = [...new Set([...byCode.keys(), ...[...maps.values()].map((m) => m.marketplace_sku)])].slice(0, 300);
+  const shopStock = new Map<string, Partial<Record<StockShop, number | null>>>();
+  const shopsSeen = new Set<StockShop>();
+  await Promise.all(ONLINE_STOCK_SHOPS.map(async (shop) => {
+    const pid = pids.get(shop); if (!pid) return;
+    const sel = `id, brand_id, status, ${VARIANT_SELECT[shop]}`;
+    const [{ data: a }, { data: b }] = await Promise.all([
+      admin.from("platform_catalog_listings").select(sel).eq("platform_id", pid).eq("matched_parent_sku_id", parentId).limit(200),
+      codes.length ? admin.from("platform_catalog_listings").select(sel).eq("platform_id", pid).in("sku_code", codes).limit(200) : Promise.resolve({ data: [] }),
+    ]);
+    const seenListing = new Set<string>();
+    const best = new Map<string, number | null>();   // sku_id → ยอด (รหัสเดียวลงหลายรายการ = ค่ามากสุด)
+    for (const l of [...(a ?? []), ...(b ?? [])] as unknown as ListingSlim[]) {
+      if (seenListing.has(l.id) || !countsAsDuplicate(l.status)) continue;
+      seenListing.add(l.id);
+      for (const v of shopVariantsOf(shop, rawFromSlim(shop, l))) {
+        const code = v.sku?.trim(); if (!code) continue;
+        const res = resolveSku(shop, code, maps, byCode);
+        if (!res.skuId || !idSet.has(res.skuId)) continue;
+        const cur = best.get(res.skuId);
+        best.set(res.skuId, v.stock == null ? (cur ?? null) : cur == null ? v.stock : Math.max(cur, v.stock));
+      }
+    }
+    if (best.size) shopsSeen.add(shop);
+    for (const [sid, n] of best) { const cur = shopStock.get(sid) ?? {}; cur[shop] = n; shopStock.set(sid, cur); }
+  }));
+
+  // ── ขาย 30 วัน / รอส่ง ──
+  const items = [...(itemsById.data ?? []), ...(itemsByCode.data ?? [])] as { order_id: string; qty: unknown; matched_sku_id: string | null; sku_code: string | null }[];
+  const orderIds = [...new Set(items.map((i) => i.order_id))];
+  const orders = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_orders").select("id, status, source, ordered_at").in("id", part).gte("ordered_at", pendingSince)).data ?? []) as { id: string; status: string; source: string | null; ordered_at: string | null }[]);
+  const oMap = new Map(orders.map((o) => [o.id, o]));
+  const sold = new Map<string, number>(); const pend = new Map<string, number>();
+  for (const it of items) {
+    const sid = it.matched_sku_id ?? (it.sku_code ? byCode.get(it.sku_code.trim())?.id : undefined);
+    const o = oMap.get(it.order_id);
+    if (!sid || !o) continue;
+    const q = num(it.qty);
+    if (o.status !== "cancelled" && (o.ordered_at ?? "") >= since) sold.set(sid, (sold.get(sid) ?? 0) + q);
+    if (PENDING_STATUSES.includes(o.status) && !isReportOnly(o.source)) pend.set(sid, (pend.get(sid) ?? 0) + q);
+  }
+
+  const rows: ParentStockRow[] = skus.map((s) => {
+    const c = cost.get(s.id);
+    return {
+      sku_id: s.id, code: s.code, color: s.color_th ?? s.color ?? null, image_key: s.cover_image_r2_key, is_active: s.is_active !== false,
+      wh: wh.get(s.id) ?? {}, reserved: reserved.get(s.id) ?? 0, shops: shopStock.get(s.id) ?? {},
+      sold30: sold.get(s.id) ?? 0, pending: pend.get(s.id) ?? 0,
+      ...(opts.withCost ? { avg_cost: c?.length ? c.reduce((x, y) => x + y, 0) / c.length : null } : {}),
+    };
+  });
+  return { rows, warehouses: [...whCodes].sort(), shops: ONLINE_STOCK_SHOPS.filter((s) => shopsSeen.has(s)), can_cost: !!opts.withCost, window_days: SALES_WINDOW_DAYS };
 }
