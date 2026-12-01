@@ -1,6 +1,6 @@
 /**
  * 🔔 กติกาเตือน "งานส่งด่วน" ในแอปแพ็คกิ้ง (ไม่มี UI · ทดสอบได้) — เจ้าของเลือก 2026-12-01 แบบตัวอย่าง + ข้อเสนอ 1, 2, 3, 6
- *   งานส่งด่วน = ขนส่งด่วน (isUrgentCarrier: Instant / Express Delivery / Same day / ส่งด่วน — กติกาเดียวกับการ์ด "ส่งด่วน" หน้าออเดอร์)
+ *   งานส่งด่วน = ขนส่ง Instant (isAlarmCarrier · เจ้าของสั่ง 2026-12-01 เอาแค่ Instant — Express/Same day ไม่เด้ง)
  *     + ยังต้องแพ็ค (status new/confirmed · packed_at ว่าง) + จ่ายแล้ว + ไม่ใช่ยอดขายจากเมล + สั่งภายใน URGENT_LOOKBACK_HOURS
  *     + ยังไม่มีใครกดรับทราบ (platform_orders.urgent_ack_at ว่าง — กดเครื่องเดียว หายทุกเครื่อง)
  *   เสียง = ชุดเสียงสถานีแพ็ค key "urgent" (lib/packing-sound · หัวหน้าอัป/อัดเองได้) ดังซ้ำทุก repeatSec จนกว่าจะกดรับทราบ
@@ -8,6 +8,8 @@
  *   API: /api/packing/urgent · ป๊อป: components/packing-station/urgent-alarm.tsx (ติดที่เชลล์แอปเดี่ยว /app/<key>)
  */
 export const URGENT_ALERT_CONFIG_KEY = "packing_urgent_alert";
+/** เตือนเฉพาะ Instant (แพ็กใน 2 ชม.) — เจ้าของสั่ง 2026-12-01 "เอาแค่ Instant พอ" (Express/Same day ยังอยู่ในการ์ด "ส่งด่วน" หน้าออเดอร์ แต่ไม่เด้ง) */
+export const isAlarmCarrier = (carrier: string | null | undefined): boolean => /instant/i.test(String(carrier ?? ""));
 /** แอปแพ็คกิ้ง (แอปพนักงาน erp_app_groups.key) — ค่าเริ่มต้นของแอปที่เตือน */
 export const PACKING_APP_KEY = "staff-rp4n";
 export const URGENT_REPEAT_CHOICES = [3, 5, 10, 20] as const;

@@ -12,9 +12,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
-import { isUrgentCarrier } from "@/lib/platform-order-status";
 import {
-  cleanUrgentConfig, URGENT_ALERT_CONFIG_KEY, URGENT_LOOKBACK_HOURS, URGENT_OPEN_STATUSES, URGENT_SKIP_PLATFORM_STATUS,
+  cleanUrgentConfig, isAlarmCarrier, URGENT_ALERT_CONFIG_KEY, URGENT_LOOKBACK_HOURS, URGENT_OPEN_STATUSES, URGENT_SKIP_PLATFORM_STATUS,
 } from "@/lib/packing-urgent";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +41,7 @@ async function loadConfig(admin: Admin) {
   return cleanUrgentConfig((data as { value?: unknown } | null)?.value);
 }
 
-const URGENT_OR = "carrier.ilike.*instant*,carrier.ilike.*same*day*,carrier.ilike.*express*,carrier.ilike.*ส่งด่วน*,carrier.ilike.*ภายใน*";
+const URGENT_OR = "carrier.ilike.*instant*";   // เฉพาะ Instant (isAlarmCarrier)
 const SELECT = "id, order_no, external_order_id, carrier, ship_by_at, ordered_at, platform_id, brand_id, urgent_ack_at, urgent_ack_by";
 
 /** ใส่ชื่อแพลตฟอร์ม/แบรนด์/สินค้า/คนรับทราบ ให้ป๊อปอ่านง่าย */
@@ -94,7 +93,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     base().gte("urgent_ack_at", new Date(Date.now() - 12 * 3600_000).toISOString()).order("urgent_ack_at", { ascending: false }).limit(10),
   ]);
   if (open.error) return NextResponse.json({ orders: [], acked: [], config, error: "โหลดงานด่วนไม่สำเร็จ" }, { status: 500, headers: noStore });
-  const keep = (rows: unknown) => ((rows ?? []) as OrderRow[]).filter((r) => isUrgentCarrier(r.carrier));
+  const keep = (rows: unknown) => ((rows ?? []) as OrderRow[]).filter((r) => isAlarmCarrier(r.carrier));
   const [orders, ackedList] = await Promise.all([decorate(admin, keep(open.data)), decorate(admin, keep(acked.data))]);
   return NextResponse.json({ config, orders, acked: ackedList, can_manage: await apiCan(request, "packing.manage"), error: null }, { headers: noStore });
 }

@@ -413,7 +413,7 @@
 - สิทธิ์: Set = `packing.manage` · ตั้งต่อรุ่น = `packing.manage` หรือ `products.edit` · audit `packing.set_*` / `packing.parent_packaging` · migration `202612200400_packaging_sets`
 
 ### 13.8 ป๊อป + เสียงเตือนงานส่งด่วน (เจ้าของเลือก 2026-12-01 · แบบตามตัวอย่าง + ข้อเสนอ 1, 2, 3, 6)
-- **งานส่งด่วน** = ขนส่งด่วน (`isUrgentCarrier`: Instant / Express Delivery / Same day / ส่งด่วน — กติกาเดียวกับการ์ด "ส่งด่วน" หน้าออเดอร์) + status new/confirmed + `packed_at` ว่าง + จ่ายแล้ว + ไม่ใช่ยอดขายจากเมล + สั่งภายใน 48 ชม. + ยังไม่มีคนรับทราบ · กติกา `lib/packing-urgent.ts` (มีเทสต์)
+- **งานส่งด่วน** = ขนส่ง **Instant เท่านั้น** (`isAlarmCarrier` · เจ้าของสั่ง 2026-12-01 "เอาแค่ Instant พอ" — Express/Same day ยังอยู่ในการ์ด "ส่งด่วน" หน้าออเดอร์แต่ไม่เด้ง) + status new/confirmed + `packed_at` ว่าง + จ่ายแล้ว + ไม่ใช่ยอดขายจากเมล + สั่งภายใน 48 ชม. + ยังไม่มีคนรับทราบ · กติกา `lib/packing-urgent.ts` (มีเทสต์)
 - **เด้งที่ไหน:** เชลล์แอปเดี่ยว `/app/<key>` (ชั้นนอกกรอบ iframe) เฉพาะแอปที่ตั้งไว้ — ค่าเริ่ม = แพ็คกิ้ง (`staff-rp4n`) · เฉพาะคนมีสิทธิ์ `packing.pack` · ERP เต็มไม่เด้ง
 - **ป๊อป** `components/packing-station/urgent-alarm.tsx` (ERPModal ปิดไม่ได้จนกดรับทราบ) · ถามทุก 30 วิ · เสียง `urgent` ในชุดเสียงสถานีแพ็คดังซ้ำทุก N วิ + ขอบจอกะพริบแดง (ScreenFlash) · "ดูออเดอร์" = `/master/platform-orders?card=urgent` ในแอป
 - **รับทราบ (ข้อ 1)** = `platform_orders.urgent_ack_at/by` (migration 202612301700) → หายทุกเครื่อง · แจ้งผลมีปุ่มย้อนกลับ 10 วิ · ยกเลิกรับทราบภายหลังได้ที่ ⚙️ สถานีแพ็ค › เตือนงานส่งด่วน · audit `platform_order.urgent_ack` / `urgent_unack`

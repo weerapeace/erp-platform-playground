@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanUrgentConfig, dueLabel, PACKING_APP_KEY, URGENT_ALERT_DEFAULT, urgentAlertOn } from "@/lib/packing-urgent";
+import { cleanUrgentConfig, dueLabel, isAlarmCarrier, PACKING_APP_KEY, URGENT_ALERT_DEFAULT, urgentAlertOn } from "@/lib/packing-urgent";
 import { isPackSound, PACK_SOUND_INFO } from "@/lib/packing-sound";
 
 describe("packing-urgent", () => {
@@ -26,5 +26,11 @@ describe("packing-urgent", () => {
   it("มีเสียง urgent ในชุดเสียงสถานีแพ็ค", () => {
     expect(isPackSound("urgent")).toBe(true);
     expect(PACK_SOUND_INFO.urgent.label).toBeTruthy();
+  });
+  it("เตือนเฉพาะ Instant (เจ้าของสั่ง 2026-12-01)", () => {
+    expect(isAlarmCarrier("Instant Delivery - ส่งทันที (แพ็ก 2 ชั่วโมง)")).toBe(true);
+    expect(isAlarmCarrier("Express Delivery (SPX)")).toBe(false);
+    expect(isAlarmCarrier("Express Delivery - ส่งด่วน")).toBe(false);
+    expect(isAlarmCarrier(null)).toBe(false);
   });
 });

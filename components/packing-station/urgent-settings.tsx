@@ -65,7 +65,7 @@ export function UrgentAlertSettings() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><Icon value="i:bell-ringing" className="text-rose-600" /> เตือนงานส่งด่วน</p>
-          <p className="text-xs text-slate-500">ออเดอร์ Instant / Express ใหม่ → ป๊อปค้าง + เสียงดังซ้ำจนกดรับทราบ (กดเครื่องเดียว หายทุกเครื่อง) · ใช้ร่วมทุกเครื่อง{canManage ? "" : " · หัวหน้าเป็นคนตั้ง"}</p>
+          <p className="text-xs text-slate-500">ออเดอร์ Instant (แพ็กใน 2 ชม.) ใหม่ → ป๊อปค้าง + เสียงดังซ้ำจนกดรับทราบ (กดเครื่องเดียว หายทุกเครื่อง) · ใช้ร่วมทุกเครื่อง{canManage ? "" : " · หัวหน้าเป็นคนตั้ง"}</p>
         </div>
         <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
           <input type="checkbox" checked={cfg.enabled} disabled={!canManage} onChange={(e) => void save({ enabled: e.target.checked })} className="h-4 w-4" /> เปิดเตือน
