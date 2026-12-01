@@ -36,6 +36,7 @@ import type { FabricPlanMo } from "@/app/api/mo/fabric-plan/route";
 import type { FabricBuyCalcRow } from "@/app/api/fabric-buy-calcs/route";
 import { Card, Field, Group, Metric, Num, Seg, StepBar, fmt, inputCls, textCls, unitComparable, type FabricSettings } from "./buy-ui";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
 import { FamilyCalc, emptyFamily, type FamilyState, type FamilySummary, type OpenSingleArgs } from "./family-calc";
 import { SavedCalcsBar, type SavePack } from "./saved-calcs";
@@ -97,7 +98,20 @@ export function FabricBuyCalc() {
   const [help, setHelp] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   // แผงผลด้านขวา ลากปรับกว้างได้ · จำต่อคน (เจ้าของขอ 2026-12-01)
-  const sumPane = usePaneWidth("fabric_buy_summary_pane", 272, 220, 560);
+  const sumPane = usePaneWidth("fabric_buy_summary_pane", 380, 240, 900);   // คอลัมน์ขวา = ผังการวาง (เจ้าของขอ 2026-12-01 แบบ B)
+  const wide = useMediaQuery("(min-width: 1024px)");                         // ผังอยู่ขวา (จอกว้าง) หรือล่างสุด (จอแคบ) — วาดที่เดียว ไม่คิดซ้ำ
+  const sumRef = useRef<HTMLElement>(null);
+  const [sumH, setSumH] = useState(0);                                        // ความสูงแถบสรุปที่ติดด้านบน → ผังขวาติดต่อจากนั้น
+  const [winH, setWinH] = useState(900);
+  useEffect(() => {
+    const el = sumRef.current;
+    const onWin = () => setWinH(window.innerHeight);
+    onWin(); window.addEventListener("resize", onWin);
+    const ro = el ? new ResizeObserver(() => setSumH(el.offsetHeight)) : null;
+    if (el && ro) ro.observe(el);
+    return () => { window.removeEventListener("resize", onWin); ro?.disconnect(); };
+  }, [mode]);
+  const layoutMaxH = Math.max(320, winH - sumH - 110);
   const [calcCur, setCalcCur] = useState<{ id: string; name: string } | null>(null);   // ชุดที่บันทึก/เปิดอยู่ → QR ในใบพิมพ์
   const [nestRes, setNestRes] = useState<NestResult | null>(null);
   const [useNest, setUseNest] = useState(true);
@@ -455,7 +469,7 @@ export function FabricBuyCalc() {
     setQty(n(g.qty, 100)); setFabric((g.fabric as BomComponent | null) ?? null); setFace(n(g.face, 150)); setForm(g.form === "sheet" ? "sheet" : "roll");
     setSheetLen(n(g.sheetLen, 0)); setPrice(n(g.price, 0)); setSource((g.source as string | null) ?? null); setOrigin((g.origin as Origin | null) ?? null); setCurBom(null); setCurSheet(null);
     setWidths(Array.isArray(g.widths) ? (g.widths as { face: number; price: number }[]).map((w) => ({ key: `w${_k++}`, face: n(w.face, 0), price: n(w.price, 0) })) : []);
-    setStep(3);   // เปิดผลที่บันทึกไว้ = ไปหน้าผลเลย
+    setStep(2);   // เปิดผลที่บันทึกไว้ = ไปขั้นผ้า + ค่าตั้ง (ผลอยู่ด้านบน · ผังอยู่ขวา)
     setMode("single");
   };
 
@@ -496,12 +510,11 @@ export function FabricBuyCalc() {
 
   const hints = (res.layout?.fitHints ?? []).filter((h) => h.leftoverCm >= 3).slice(0, 2);
   const family = mode === "family";
-  usePageOwnsBottomBar(!family);   // มีแถบสรุปล่างจอของหน้าเอง (มือถือ/iPad แนวตั้ง)
+  usePageOwnsBottomBar(false);   // แถบสรุปย้ายขึ้นด้านบนแล้ว (2026-12-01) — ใช้แถบล่างของแอปตามปกติ
   const okPieces = pieces.filter((p) => p.width_cm > 0 && p.length_cm > 0 && p.per_unit > 0);
   const stepItems = [
     { t: "ชิ้นตัด", sub: okPieces.length ? `${okPieces.length} แบบ · ${fmt(okPieces.reduce((s, p) => s + p.per_unit, 0), 0)} ชิ้น/ใบ` : "ยังไม่มีชิ้น", done: okPieces.length > 0 },
     { t: "ผ้า + ค่าตั้ง", sub: `${fmt(qty, 0)} ใบ · หน้า ${fmt(face, 1)} ซม.${fabric ? ` · ${fabric.code}` : ""}`, done: qty > 0 && face > 0 },
-    { t: "ผล + ซื้อ", sub: res.ok ? `ซื้อ ${fmt(eff.need_rounded)} ${u}` : "ยังคิดไม่ได้", done: res.ok },
   ];
 
   // ค่าตั้งผ้าทั่วไป (ใช้ทั้งสองโหมด)
@@ -556,6 +569,51 @@ export function FabricBuyCalc() {
       </div>
 
       {!family && <>
+      <section ref={sumRef} className={`sticky top-0 z-20 rounded-2xl border-2 border-indigo-300 bg-white/95 p-3 shadow-sm backdrop-blur transition-opacity lg:p-4 ${stale ? "opacity-80" : ""}`}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="flex items-center gap-2 text-base font-bold text-indigo-700"><Icon name="calc" /> สรุป</h2>
+          <span className="hidden text-[12px] text-slate-500 sm:inline">{fabricLabel} · ผลิต {fmt(qty, 0)} ใบ · ชิ้นรวม {fmt(res.total_pieces, 0)} ชิ้น</span>
+          <span className="ml-auto flex flex-wrap gap-2">
+            <button type="button" onClick={addCart} className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-[12px] text-rose-700 hover:bg-rose-50"><Icon name="cart" /> ใส่ตะกร้าขอซื้อ</button>
+            <button type="button" onClick={doPrint} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white hover:bg-indigo-700"><Icon name="print" /> พิมพ์ / ส่งจัดซื้อ</button>
+          </span>
+        </div>
+        {!res.ok ? (
+          <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{res.error}</div>
+        ) : (
+          <>
+            {nestOn && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขด้านล่างคิดจาก <b>วางตามรูปจริง</b> (ยาว {fmt((nestRes?.length ?? 0) / 100)} ม.) — วางเป็นกรอบจะได้ {fmt(res.need)} {u}</div>}
+            {/* มือถือ: แถบเล็ก */}
+            <div className="flex items-baseline gap-3 text-[12px] text-slate-600 lg:hidden">
+              <span>ควรซื้อ <b className="text-base text-indigo-700">{fmt(eff.need_rounded)} {u}</b></span>
+              <span>ต้องซื้อ <b className={eff.to_buy > 0 ? "text-rose-700" : "text-emerald-700"}>{fmt(eff.to_buy)}</b></span>
+              {eff.cost_buy != null && <span>งบ <b className="text-slate-800">฿{fmt(eff.cost_buy, 0)}</b></span>}
+              <span className="ml-auto text-slate-400">คุ้ม {fmt(res.efficiency_pct, 1)}%</span>
+            </div>
+            <div className="hidden grid-cols-5 gap-2 lg:grid">
+              <Metric label="ต้องใช้จริง (รวมเผื่อเสีย)" value={`${fmt(eff.need)} ${u}`} sub={form === "sheet" ? `ใช้ต่อใบ ${fmt(eff.per_unit, 3)} ผืน` : `ใช้ต่อใบ ${fmt(eff.per_unit_cm, 1)} ซม. (${fmt(eff.per_unit, 3)} ${u})`} />
+              <Metric label="ควรซื้อ (ปัดแล้ว)" value={`${fmt(eff.need_rounded)} ${u}`} sub={eff.rolls ? `${eff.rolls} ม้วน (ม้วนละ ${fmt(rollLen)} ${u})` : undefined} />
+              <Metric label="ราคาผ้า" value={price > 0 ? `฿${fmt(price)}` : "—"} sub={price > 0 ? `ต่อ${u} · ค่าผ้าทั้งงาน ฿${fmt(eff.cost_total ?? 0, 0)}` : "ใส่ราคาที่ขั้น 2 (การซื้อ)"} />
+              <Metric label="ต้องซื้อเพิ่ม (หักสต็อก)" value={`${fmt(eff.to_buy)} ${u}`} tone={eff.to_buy > 0 ? "danger" : "success"}
+                sub={!fabric ? "ยังไม่ได้เลือกผ้า = ไม่หักสต็อก" : stockErr ? stockErr : stockRaw == null ? "กำลังโหลดสต็อก…" : !unitOk ? `สต็อกนับเป็น ${fabric.uom_name} (${fmt(stockRaw)}) เทียบกับ${u}ไม่ได้ — ไม่หักสต็อก` : `สต็อกมี ${fmt(stock)} ${u}`} />
+              <Metric label="งบซื้อเพิ่ม" value={eff.cost_buy != null ? `฿${fmt(eff.cost_buy, 0)}` : "—"} sub={eff.cost_per_unit != null ? `ค่าผ้าต่อใบ ฿${fmt(eff.cost_per_unit)}` : "ใส่ราคาเพื่อดูงบ"} />
+            </div>
+            <div className="mt-2 hidden text-[12px] text-slate-500 lg:block">
+              {form === "sheet" ? <>วางจริง {fmt(res.layout?.sheetsUsed ?? 0, 0)} ผืน (ก่อนเผื่อเสีย)</> : <>วางชิ้นจริงยาว {fmt(res.used_length_cm / 100)} ม. (ก่อนเผื่อเสีย)</>} · ใช้ผ้าคุ้ม <b className="text-slate-700">{fmt(res.efficiency_pct, 1)}%</b>
+              {form === "roll" && res.naive > 0 && <> · ถ้าคิดแบบเดิม (พื้นที่ ÷ หน้ากว้าง) = {fmt(res.naive)} {u}</>}
+              {repeat > 0 && pieces.some((p) => p.match) && <> · ชิ้นตรงลายปัดความยาวเป็นรอบลาย {fmt(repeat, 1)} ซม.</>}
+              {res.layout?.sampledFrom && <> · งานล็อตใหญ่: จำลอง {fmt(res.layout.sampledFrom.simulated, 0)} จาก {fmt(res.layout.sampledFrom.total, 0)} ชิ้น แล้วขยายผล</>}
+            </div>
+            {hints.length > 0 && (
+              <div className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+                <Icon name="tip" /> ทำไมเหลือเศษ:{" "}
+                {hints.map((h, i) => <span key={i}>{i > 0 && " · "}ชิ้น {h.label} กว้าง {fmt(h.w, 1)} วางได้ {h.perRow} ชิ้น/แถว เหลือขอบ {fmt(h.leftoverCm, 1)} ซม.{h.suggestFaceCm ? ` (ผ้าหน้า ${fmt(h.suggestFaceCm + trim, 1)} ซม. จะลงตัวกว่า)` : ""}</span>)}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_12px_var(--pane-w)] lg:gap-x-1" style={{ "--pane-w": sumPane.cssWidth } as CSSProperties}>
       <div className="min-w-0 space-y-4">
       <div ref={stepTop} className="scroll-mt-3"><StepBar step={step} onStep={goStep} items={stepItems} /></div>
@@ -646,64 +704,6 @@ export function FabricBuyCalc() {
             <Field label="เว้นระหว่างชิ้น (ซม.)" hint="ปกติ 0 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
           </div>
         </Group>
-      </div>
-
-      {/* ③ ผล + ซื้อ */}
-      <div className={step === 3 ? "space-y-4" : "hidden"}>
-
-      {/* ผล */}
-      <section className={`rounded-2xl border-2 border-indigo-300 bg-white p-4 shadow-sm transition-opacity ${stale ? "opacity-60" : ""}`}>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="flex items-center gap-2 text-base font-bold text-indigo-700"><Icon name="calc" /> ผลคำนวณ</h2>
-          <span className="text-[12px] text-slate-500">{fabricLabel} · ผลิต {fmt(qty, 0)} ใบ · ชิ้นรวม {fmt(res.total_pieces, 0)} ชิ้น</span>
-          <span className="ml-auto flex flex-wrap gap-2">
-            <button type="button" onClick={addCart} className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-[12px] text-rose-700 hover:bg-rose-50"><Icon name="cart" /> ใส่ตะกร้าขอซื้อ</button>
-            <button type="button" onClick={doPrint} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white hover:bg-indigo-700"><Icon name="print" /> พิมพ์ / ส่งจัดซื้อ</button>
-          </span>
-        </div>
-        {!res.ok ? (
-          <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{res.error}</div>
-        ) : (
-          <>
-            {nestOn && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขด้านล่างคิดจาก <b>วางตามรูปจริง</b> (ยาว {fmt((nestRes?.length ?? 0) / 100)} ม.) — วางเป็นกรอบจะได้ {fmt(res.need)} {u}</div>}
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-              <Metric label="ต้องใช้จริง (รวมเผื่อเสีย)" value={`${fmt(eff.need)} ${u}`} sub={form === "sheet" ? `ใช้ต่อใบ ${fmt(eff.per_unit, 3)} ผืน` : `ใช้ต่อใบ ${fmt(eff.per_unit_cm, 1)} ซม. (${fmt(eff.per_unit, 3)} ${u})`} />
-              <Metric label="ควรซื้อ (ปัดแล้ว)" value={`${fmt(eff.need_rounded)} ${u}`} sub={eff.rolls ? `${eff.rolls} ม้วน (ม้วนละ ${fmt(rollLen)} ${u})` : undefined} />
-              <Metric label="ราคาผ้า" value={price > 0 ? `฿${fmt(price)}` : "—"} sub={price > 0 ? `ต่อ${u} · ค่าผ้าทั้งงาน ฿${fmt(eff.cost_total ?? 0, 0)}` : "ใส่ราคาที่ขั้น 2 (การซื้อ)"} />
-              <Metric label="ต้องซื้อเพิ่ม (หักสต็อก)" value={`${fmt(eff.to_buy)} ${u}`} tone={eff.to_buy > 0 ? "danger" : "success"}
-                sub={!fabric ? "ยังไม่ได้เลือกผ้า = ไม่หักสต็อก" : stockErr ? stockErr : stockRaw == null ? "กำลังโหลดสต็อก…" : !unitOk ? `สต็อกนับเป็น ${fabric.uom_name} (${fmt(stockRaw)}) เทียบกับ${u}ไม่ได้ — ไม่หักสต็อก` : `สต็อกมี ${fmt(stock)} ${u}`} />
-              <Metric label="งบซื้อเพิ่ม" value={eff.cost_buy != null ? `฿${fmt(eff.cost_buy, 0)}` : "—"} sub={eff.cost_per_unit != null ? `ค่าผ้าต่อใบ ฿${fmt(eff.cost_per_unit)}` : "ใส่ราคาเพื่อดูงบ"} />
-            </div>
-            <div className="mt-2 text-[12px] text-slate-500">
-              {form === "sheet" ? <>วางจริง {fmt(res.layout?.sheetsUsed ?? 0, 0)} ผืน (ก่อนเผื่อเสีย)</> : <>วางชิ้นจริงยาว {fmt(res.used_length_cm / 100)} ม. (ก่อนเผื่อเสีย)</>} · ใช้ผ้าคุ้ม <b className="text-slate-700">{fmt(res.efficiency_pct, 1)}%</b>
-              {form === "roll" && res.naive > 0 && <> · ถ้าคิดแบบเดิม (พื้นที่ ÷ หน้ากว้าง) = {fmt(res.naive)} {u}</>}
-              {repeat > 0 && pieces.some((p) => p.match) && <> · ชิ้นตรงลายปัดความยาวเป็นรอบลาย {fmt(repeat, 1)} ซม.</>}
-              {res.layout?.sampledFrom && <> · งานล็อตใหญ่: จำลอง {fmt(res.layout.sampledFrom.simulated, 0)} จาก {fmt(res.layout.sampledFrom.total, 0)} ชิ้น แล้วขยายผล</>}
-            </div>
-            {hints.length > 0 && (
-              <div className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
-                <Icon name="tip" /> ทำไมเหลือเศษ:{" "}
-                {hints.map((h, i) => <span key={i}>{i > 0 && " · "}ชิ้น {h.label} กว้าง {fmt(h.w, 1)} วางได้ {h.perRow} ชิ้น/แถว เหลือขอบ {fmt(h.leftoverCm, 1)} ซม.{h.suggestFaceCm ? ` (ผ้าหน้า ${fmt(h.suggestFaceCm + trim, 1)} ซม. จะลงตัวกว่า)` : ""}</span>)}
-              </div>
-            )}
-            {res.layout && (
-              <div className="mt-3">
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} />
-                {shaped && form === "roll" && (
-                  <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
-                    <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
-                    <NestPanel pieces={nestPieces} faceWidth={face - trim} qty={qty} boxLength={res.used_length_cm} onResult={onNest} />
-                    {lb && nestBetter && <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-700"><input type="checkbox" checked={useNest} onChange={(e) => setUseNest(e.target.checked)} /> ใช้ผลวางตามรูปจริงคิดยอดซื้อ ({fmt(lb.need)} {u} · วางเป็นกรอบ {fmt(res.need)} {u})</label>}
-                    {lb && !nestBetter && <div className="mt-2 text-[12px] text-slate-500">วางตามรูปจริงไม่สั้นกว่าวางเป็นกรอบ ({fmt(lb.need)} vs {fmt(res.need)} {u}) — ใช้ตัวเลขแบบกรอบ</div>}
-                  </div>
-                )}
-                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามรูปจริงยังคิดได้เฉพาะผ้าม้วน — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
       {/* เทียบหน้ากว้าง */}
       <Card title="เทียบหน้ากว้าง — ผ้าหน้าไหนคุ้มสุด" tag="rec">
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -732,10 +732,11 @@ export function FabricBuyCalc() {
       </Card>
       </div>
 
+
       {/* ปุ่มย้อน / ถัดไป */}
       <div className="flex items-center justify-between gap-2">
         {step > 1 ? <button type="button" onClick={() => goStep((step - 1) as 1 | 2)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-600 hover:bg-slate-50">‹ ย้อน</button> : <span />}
-        {step < 3 && <button type="button" onClick={() => goStep((step + 1) as 2 | 3)} className="h-10 rounded-xl bg-indigo-600 px-5 text-sm font-medium text-white hover:bg-indigo-700">ถัดไป: {step === 1 ? "ผ้า + ค่าตั้ง" : "ผล + ซื้อ"} ›</button>}
+        {step < 2 && <button type="button" onClick={() => goStep(2)} className="h-10 rounded-xl bg-indigo-600 px-5 text-sm font-medium text-white hover:bg-indigo-700">ถัดไป: ผ้า + ค่าตั้ง ›</button>}
       </div>
       </div>
 
@@ -744,59 +745,58 @@ export function FabricBuyCalc() {
       {/* สรุปด้านขวา (จอกว้าง / iPad แนวนอน) — เห็นตลอดไม่ว่าอยู่ขั้นไหน */}
       <aside className="hidden min-w-0 lg:block">
         {sumPane.hidden ? (
-          <button type="button" onClick={() => sumPane.setHidden(false)} title="แสดงแผงผล" className="sticky top-3 flex h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white text-indigo-600 shadow-sm hover:bg-indigo-50">
-            <Icon name="arrow-left" /><span className="text-[11px] [writing-mode:vertical-rl]">ผล</span>
+          <button type="button" onClick={() => sumPane.setHidden(false)} title="แสดงผังการวาง" style={{ top: sumH + 12 }} className="sticky flex h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white text-indigo-600 shadow-sm hover:bg-indigo-50">
+            <Icon name="arrow-left" /><span className="text-[11px] [writing-mode:vertical-rl]">ผังการวาง</span>
           </button>
         ) : (
-        <div className={`sticky top-3 max-h-[calc(100vh-1.5rem)] space-y-3 overflow-y-auto rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm transition-opacity ${stale ? "opacity-60" : ""}`} data-buy-summary>
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-slate-500">สรุปตอนนี้
-            <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนแผงผล (พื้นที่ทำงานเต็มกว้าง)" className="ml-auto rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
+        <div className="sticky rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm" style={{ top: sumH + 12 }} data-buy-layout>
+          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง
+            {res.ok && <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span>}
+            <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนผัง (พื้นที่ทำงานเต็มกว้าง)" className="ml-auto rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
           </div>
-          {res.ok ? <>
-            <div>
-              <div className="text-[11.5px] text-slate-500">ควรซื้อ</div>
-              <div className="text-2xl font-bold text-indigo-700">{fmt(eff.need_rounded)} {u}</div>
-              <div className="text-[11px] text-slate-400">ต้องใช้จริง {fmt(eff.need)} {u}{eff.rolls ? ` · ${eff.rolls} ม้วน` : ""}</div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10.5px] text-slate-500">ต้องซื้อเพิ่ม</div><div className={`text-[15px] font-bold ${eff.to_buy > 0 ? "text-rose-700" : "text-emerald-700"}`}>{fmt(eff.to_buy)}</div></div>
-              <div className="rounded-lg bg-slate-50 px-2 py-1.5"><div className="text-[10.5px] text-slate-500">งบซื้อเพิ่ม</div><div className="text-[15px] font-bold text-slate-800">{eff.cost_buy != null ? `฿${fmt(eff.cost_buy, 0)}` : "—"}</div></div>
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] text-slate-500"><span>ใช้ผ้าคุ้ม</span><b className="text-slate-700">{fmt(res.efficiency_pct, 1)}%</b></div>
-              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${Math.min(100, Math.max(0, res.efficiency_pct))}%` }} /></div>
-            </div>
-          </> : <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] text-amber-800">{res.error}</div>}
-          <div className="border-t border-slate-100 pt-2 text-[12px] text-slate-600">
-            <div className="truncate">{fabricLabel}</div>
-            <div className="text-slate-400">ผลิต {fmt(qty, 0)} ใบ · ชิ้น {okPieces.length} แบบ · รวม {fmt(res.total_pieces, 0)} ชิ้น</div>
-          </div>
-          <CutStatusBadge st={cst} />
-          {/* ผังวางย่อ — แผงยิ่งกว้าง ยิ่งเห็นชัด (ขั้น 3 มีผังเต็มอยู่แล้ว) */}
-          {step !== 3 && res.ok && res.layout && (
-            <div className="border-t border-slate-100 pt-2">
-              <div className="mb-1 text-[11px] text-slate-500">ผังการวาง (ย่อ)</div>
-              <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} width={Math.max(160, sumPane.width - 40)} maxHeight={260} />
-            </div>
-          )}
-          {step !== 3 && <button type="button" onClick={() => goStep(3)} className="h-9 w-full rounded-lg border border-indigo-200 text-[12.5px] font-medium text-indigo-700 hover:bg-indigo-50">ดูผลเต็ม + ผังวาง ›</button>}
+          {!res.ok ? <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] text-amber-800">{res.error}</div>
+            : wide && (<>
+            {res.layout && (
+              <div>
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
+                {shaped && form === "roll" && (
+                  <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+                    <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
+                    <NestPanel pieces={nestPieces} faceWidth={face - trim} qty={qty} boxLength={res.used_length_cm} onResult={onNest} />
+                    {lb && nestBetter && <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-700"><input type="checkbox" checked={useNest} onChange={(e) => setUseNest(e.target.checked)} /> ใช้ผลวางตามรูปจริงคิดยอดซื้อ ({fmt(lb.need)} {u} · วางเป็นกรอบ {fmt(res.need)} {u})</label>}
+                    {lb && !nestBetter && <div className="mt-2 text-[12px] text-slate-500">วางตามรูปจริงไม่สั้นกว่าวางเป็นกรอบ ({fmt(lb.need)} vs {fmt(res.need)} {u}) — ใช้ตัวเลขแบบกรอบ</div>}
+                  </div>
+                )}
+                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามรูปจริงยังคิดได้เฉพาะผ้าม้วน — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
+              </div>
+            )}
+            </>)}
+          <div className="mt-2"><CutStatusBadge st={cst} /></div>
         </div>
         )}
       </aside>
       </div>
 
-      {/* แถบสรุปล่างจอ (จอแคบ / iPad แนวตั้ง) */}
-      <div className="sticky bottom-0 z-20 flex items-center gap-3 rounded-t-2xl border border-indigo-200 bg-white/95 px-4 py-2.5 shadow-[0_-4px_14px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden" data-buy-bottombar>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] text-slate-500">ควรซื้อ</div>
-          <div className="truncate text-lg font-bold text-indigo-700">{res.ok ? `${fmt(eff.need_rounded)} ${u}` : "—"}</div>
-        </div>
-        <div className="text-right text-[12px] text-slate-600">
-          {eff.ok && eff.cost_buy != null ? `งบ ฿${fmt(eff.cost_buy, 0)}` : ""}
-          <div className="text-[11px] text-slate-400">{res.ok ? `คุ้ม ${fmt(res.efficiency_pct, 1)}%` : "ยังคิดไม่ได้"}</div>
-        </div>
-        {step < 3 && <button type="button" onClick={() => goStep((step + 1) as 2 | 3)} className="h-10 shrink-0 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white">ถัดไป ›</button>}
-      </div>
+      {/* มือถือ / iPad แนวตั้ง: ผังการวางอยู่ล่างสุด */}
+      {!wide && res.ok && res.layout && (
+        <section className="rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm lg:hidden">
+          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span></div>
+            {res.layout && (
+              <div className="mt-3">
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} />
+                {shaped && form === "roll" && (
+                  <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+                    <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
+                    <NestPanel pieces={nestPieces} faceWidth={face - trim} qty={qty} boxLength={res.used_length_cm} onResult={onNest} />
+                    {lb && nestBetter && <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-700"><input type="checkbox" checked={useNest} onChange={(e) => setUseNest(e.target.checked)} /> ใช้ผลวางตามรูปจริงคิดยอดซื้อ ({fmt(lb.need)} {u} · วางเป็นกรอบ {fmt(res.need)} {u})</label>}
+                    {lb && !nestBetter && <div className="mt-2 text-[12px] text-slate-500">วางตามรูปจริงไม่สั้นกว่าวางเป็นกรอบ ({fmt(lb.need)} vs {fmt(res.need)} {u}) — ใช้ตัวเลขแบบกรอบ</div>}
+                  </div>
+                )}
+                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามรูปจริงยังคิดได้เฉพาะผ้าม้วน — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
+              </div>
+            )}
+        </section>
+      )}
       </>}
 
       <DesignSheetPickerModal open={dsPick} onClose={() => setDsPick(false)} title="ดึงชิ้นตัดจากใบงานไหน?" confirmText="ใช้ใบนี้" onConfirm={(sh) => void loadSheet(sh)} />

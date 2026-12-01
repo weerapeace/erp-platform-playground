@@ -34,7 +34,7 @@ export default function FabricCalcPage() {
   return (
     <PlaygroundShell>
       <div className="min-h-full bg-gradient-to-b from-indigo-50 to-slate-50">
-        <div className="mx-auto max-w-6xl p-4 sm:p-6">
+        <div className="mx-auto max-w-[1840px] p-3 sm:p-4 lg:px-6">
           <h1 className="mb-1 flex items-center gap-2 text-2xl font-bold text-indigo-700"><Icon name="calc" /> คำนวณผ้า</h1>
           <p className="mb-3 text-sm text-indigo-400">{cur.hint} — ไม่บันทึก</p>
           <ScrollTabs activeKey={tab} className="mb-4 border-b border-indigo-100">

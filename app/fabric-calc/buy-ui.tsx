@@ -72,7 +72,7 @@ export function Seg<T extends string>({ value, options, onChange }: { value: T; 
 /** แถบขั้นตอน ① ② ③ — กดหัวขั้นไหนก็ได้ (ไม่บังคับเรียง) */
 export function StepBar({ step, onStep, items }: { step: number; onStep: (n: 1 | 2 | 3) => void; items: { t: string; sub: string; done: boolean }[] }) {
   return (
-    <ol className="grid grid-cols-3 gap-1.5 rounded-2xl border border-indigo-100 bg-white p-1.5 shadow-sm" data-stepbar>
+    <ol className="grid gap-1.5 rounded-2xl border border-indigo-100 bg-white p-1.5 shadow-sm" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }} data-stepbar>
       {items.map((it, i) => {
         const n = (i + 1) as 1 | 2 | 3, cur = step === n;
         return (
