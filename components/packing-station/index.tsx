@@ -104,6 +104,23 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const manualRef = useRef<HTMLInputElement>(null);
   const [manualFor, setManualFor] = useState<string | null>(null);   // ป๊อปเลือกเหตุผลติ๊กมือ (รอบ 6) — key บรรทัด
   useEffect(() => { if (manualOpen) manualRef.current?.focus(); }, [manualOpen]);
+  // PC: เปิดหน้า/กลับมาแท็บสถานี = เคอร์เซอร์อยู่ช่องยิงบาร์โค้ดเลย (เจ้าของขอ 2026-12-01 "ไม่ต้องมากดแล้วค่อยยิง")
+  //   กดปุ่มอื่นเสร็จ/กลับมาที่หน้าต่าง → คืนเคอร์เซอร์ให้ช่องยิง · ไม่แย่งตอนพิมพ์ช่องอื่น (ค้นคิว/หมายเหตุ) หรือมีป๊อปเปิด · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง)
+  useEffect(() => {
+    if (isPhone || tab !== "station") return;
+    const refocus = () => {
+      const el = manualRef.current;
+      if (!el || el.offsetParent === null || document.querySelector("[data-erp-modal]")) return;
+      const a = document.activeElement as HTMLElement | null;
+      if (a && a !== document.body && a !== el && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+      if (a !== el) el.focus({ preventScroll: true });
+    };
+    const later = () => window.setTimeout(refocus, 0);
+    refocus();
+    window.addEventListener("focus", later);
+    document.addEventListener("click", later);
+    return () => { window.removeEventListener("focus", later); document.removeEventListener("click", later); };
+  }, [isPhone, tab]);
   const awake = useWakeLock(settings.wakeLock && tab === "station"); // จอไม่ดับระหว่างแพ็ค
   usePageOwnsBottomBar(isPhone && !!active && tab === "station");   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
 
@@ -389,7 +406,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const handleScanRef = useRef(handleScan);
   useEffect(() => { handleScanRef.current = handleScan; }, [handleScan]);
 
-  useScanGun((code) => { setLastScanAt(Date.now()); void handleScan(code); }, { enabled: tab === "station" });
+  useScanGun((code) => { setLastScanAt(Date.now()); setTyped(""); void handleScan(code); }, { enabled: tab === "station", allowIn: manualRef });   // allowIn: เคอร์เซอร์รออยู่ช่องยิงก็ยังอ่านแป้นไทยถูก
 
   // แป้นเหยียบ / Spacebar / F9 = จบ · Ctrl+Z = ย้อนการยิงล่าสุด (ไม่นับตอนพิมพ์ในช่อง หรือเป็นส่วนหนึ่งของการยิงรัว)
   useEffect(() => {
