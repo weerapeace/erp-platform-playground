@@ -20,10 +20,10 @@ import { BomEditorModal } from "@/components/bom-editor-modal";
 import { pieceLegend, pieceNumbers, planCutMarkers, renderCutSheetHtml, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
 import type { BomComponent } from "@/components/material-picker";
-import { adjustedPieces, calcFabricBuy, convertLength, cutCheckState, mergeFamilyFabrics, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
+import { layoutSheetLen, adjustedPieces, calcFabricBuy, convertLength, cutCheckState, mergeFamilyFabrics, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
 import type { FabricPrintItem } from "@/lib/fabric-buy-print";
 import { FabricPrintSetup } from "./print-setup";
-import { Card, Num, fmt, unitComparable, type FabricSettings } from "./buy-ui";
+import { Card, Num, fmt, panelOf, unitComparable, type FabricSettings } from "./buy-ui";
 import { CutStatusBadge, MeasureModal, useCutChecks, type MeasureTarget } from "./cut-check";
 import { DesignSheetPickerModal } from "@/components/design-sheet-picker";
 import { nameFromKey, sheetColorGroups, type SheetCostLine } from "@/lib/fabric-buy-sheet";
@@ -203,6 +203,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
         pieces, qty: f.qty, face_width_cm: face, trim_cm: sheet ? 0 : dSet.trim, form, sheet_length_cm: inf?.sheetL || Number(comp?.sheet_length_cm) || 0,
         allow_rotate: dSet.rotate, gap_cm: dSet.gap, waste_pct: dSet.waste, shrink_pct: dSet.shrink, repeat_cm: dSet.repeat,
         unit: dSet.unit, round: dSet.round, roll_length: dSet.rollLen, price: o.price ?? basePrice, stock: st,
+        panel: panelOf(dSet, form),
       };
       return { f, comp, input, res: calcFabricBuy(input), label: comp ? `[${comp.code}] ${comp.name}` : (f.name ? `[${f.sku}] ${f.name}` : f.sku) };
     });
@@ -261,9 +262,9 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
     const st = fabricState(r.f.sku);
     return {
       title: "ใบวิธีตัด", date, fabric_name: r.label, product_label: `${parentLabel} · สี ${r.f.colors.join(", ")}`,
-      face_full_cm: r.input.face_width_cm, usable_cm: usable, sheet_length_cm: r.input.form === "sheet" ? Number(r.input.sheet_length_cm) || null : null,
+      face_full_cm: r.input.face_width_cm, usable_cm: usable, sheet_length_cm: layoutSheetLen(r.input, r.res), panel: r.res.panel ? { length_cm: r.res.panel.length_cm, edge_cm: r.res.panel.edge_cm } : null,
       qty: r.f.qty, legend: pieceLegend(adj, r.f.qty),
-      plan: planCutMarkers({ pieces: adj, qty: r.f.qty, faceWidthCm: usable, sheetLengthCm: r.input.form === "sheet" ? Number(r.input.sheet_length_cm) || null : null, allowRotate: settings.rotate, gapCm: settings.gap }),
+      plan: planCutMarkers({ pieces: adj, qty: r.f.qty, faceWidthCm: usable, sheetLengthCm: layoutSheetLen(r.input, r.res), allowRotate: settings.rotate, gapCm: settings.gap }),
       waste_pct: settings.waste, unit_label: r.res.unit_label,
       status: { measured: st.all, text: st.all ? (st.total > 1 ? `วัดจริงครบ ${st.total} สี` : st.each[0]?.st.detail ?? "") : st.done > 0 ? `วัดแล้ว ${st.done}/${st.total} สี` : "" },
     };
@@ -345,7 +346,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
             ))}
           </div>
         )}
-        {r.res.ok && r.res.layout && <FabricLayoutPreview result={r.res.layout} faceWidthCm={r.res.usable_width_cm} sheetLengthCm={r.input.form === "sheet" ? Number(r.input.sheet_length_cm) || null : null} mode={r.input.form ?? "roll"} numbers={pieceNumbers(adjustedPieces(r.input))} />}
+        {r.res.ok && r.res.layout && <FabricLayoutPreview result={r.res.layout} faceWidthCm={r.res.usable_width_cm} sheetLengthCm={layoutSheetLen(r.input, r.res)} mode={r.res.panel ? "sheet" : r.input.form ?? "roll"} numbers={pieceNumbers(adjustedPieces(r.input))} />}
       </div>
     );
   };

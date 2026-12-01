@@ -168,6 +168,8 @@ export type CutSheetInput = {
   qty: number; legend: LegendRow[]; plan: CutPlan;
   waste_pct?: number; unit_label?: string;   // หลา / เมตร / ผืน — สรุปความยาวรวมเผื่อเสีย
   status?: CutStatus | null;
+  /** ตัดเป็นแผ่นก่อน (sheet_length_cm = ยาวที่วางได้ต่อแผ่น หักขอบแล้ว) — ใบพิมพ์เรียก "แผ่น" + บอกยาวแผ่นจริง/ขอบ */
+  panel?: { length_cm: number; edge_cm: number } | null;
 };
 
 /** 1 ผ้า = 1 ส่วน (ขึ้นหน้าใหม่) */
@@ -184,14 +186,15 @@ export function cutSheetSection(c: CutSheetInput): string {
   const p = c.plan;
   let summary = "";
   if (p.ok) {
-    if (sheetL) summary = `ผ้าผืน ${fmt(c.usable_cm, 1)} × ${fmt(sheetL, 1)} ซม. · ใช้ ${fmt(p.total_sheets ?? 0, 0)} ผืน${waste ? ` (+ เผื่อเสีย ${fmt(waste, 1)}% = ${fmt(Math.ceil((p.total_sheets ?? 0) * (1 + waste / 100)), 0)} ผืน)` : ""}`;
+    if (sheetL && c.panel) summary = `ตัดเป็นแผ่นก่อน: แผ่นยาว ${fmt(c.panel.length_cm, 1)} ซม. (เสียขอบบน/ล่าง ข้างละ ${fmt(c.panel.edge_cm, 1)} · วางได้ ${fmt(sheetL, 1)} ซม.) · ใช้ ${fmt(p.total_sheets ?? 0, 0)} แผ่น = ยาวรวม ${fmt(((p.total_sheets ?? 0) * c.panel.length_cm) / 100)} ม.${waste ? ` + เผื่อเสีย ${fmt(waste, 1)}%` : ""}`;
+    else if (sheetL) summary = `ผ้าผืน ${fmt(c.usable_cm, 1)} × ${fmt(sheetL, 1)} ซม. · ใช้ ${fmt(p.total_sheets ?? 0, 0)} ผืน${waste ? ` (+ เผื่อเสีย ${fmt(waste, 1)}% = ${fmt(Math.ceil((p.total_sheets ?? 0) * (1 + waste / 100)), 0)} ผืน)` : ""}`;
     else {
       const withWaste = p.total_length_cm * (1 + waste / 100);
       summary = `ยาวรวมตามแบบตัด ${fmt(p.total_length_cm / 100)} ม. (${fmt(p.total_length_cm / YARD_CM)} หลา)${waste ? ` + เผื่อเสีย ${fmt(waste, 1)}% = <b>${fmt(withWaste / YARD_CM)} หลา</b> (${fmt(withWaste / 100)} ม.)` : ""}`;
     }
   }
   const markers = p.ok ? p.markers.map((m) => `<div class="mk">
-      <div class="mh"><b>แบบตัด ${m.id}</b> — ได้ ${fmt(m.bags, 0)} ใบ/รอบ · <span class="rep">× ${fmt(m.repeats, 0)} ${sheetL ? "ผืน" : "รอบ"}</span>${sheetL ? "" : ` · ยาวรอบละ ${fmt(m.length_cm, 1)} ซม.`}${m.result.sampledFrom ? ` <span class="sm">(ล็อตใหญ่: ผังนี้จำลองบางส่วนแล้วขยายผล)</span>` : ""}</div>
+      <div class="mh"><b>แบบตัด ${m.id}</b> — ได้ ${fmt(m.bags, 0)} ใบ/รอบ · <span class="rep">× ${fmt(m.repeats, 0)} ${sheetL ? (c.panel ? "แผ่น" : "ผืน") : "รอบ"}</span>${sheetL ? "" : ` · ยาวรอบละ ${fmt(m.length_cm, 1)} ซม.`}${m.result.sampledFrom ? ` <span class="sm">(ล็อตใหญ่: ผังนี้จำลองบางส่วนแล้วขยายผล)</span>` : ""}</div>
       ${markerSvg(m, c.usable_cm, sheetL, nums, colorOf)}</div>`).join("")
     : `<p class="warn">${esc(p.error ?? "ทำแบบตัดไม่ได้")}</p>`;
   return `<section class="pg">

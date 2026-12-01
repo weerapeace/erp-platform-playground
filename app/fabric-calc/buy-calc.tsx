@@ -15,6 +15,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { ComponentPicker, type BomComponent } from "@/components/material-picker";
@@ -27,14 +28,15 @@ import type { NestResult } from "@/lib/pattern-nest";
 import type { PatternPiece } from "@/lib/pattern-sheet";
 import { pieceLegend, pieceNumbers, planCutMarkers, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
-import { adjustedPieces, buyFromLength, calcFabricBuy, compareWidths, convertLength, cutCheckState, piecesFingerprint, piecesFromMoBlocks, unitFromUomName, type BuyInput, type BuyPiece, type BuyRound, type BuyUnit, type WidthCompareRow } from "@/lib/fabric-buy";
+import { layoutSheetLen, adjustedPieces, buyFromLength, calcFabricBuy, compareWidths, convertLength, cutCheckState, piecesFingerprint, piecesFromMoBlocks, unitFromUomName, type BuyInput, type BuyPiece, type BuyRound, type BuyUnit, type WidthCompareRow } from "@/lib/fabric-buy";
 import type { FabricPrintItem } from "@/lib/fabric-buy-print";
 import { FabricPrintSetup } from "./print-setup";
 import { YARD_CM } from "@/lib/fabric-calc";
 import type { PlanGroupInput } from "@/lib/fabric-plan";
 import type { FabricPlanMo } from "@/app/api/mo/fabric-plan/route";
 import type { FabricBuyCalcRow } from "@/app/api/fabric-buy-calcs/route";
-import { Card, Field, Group, Metric, Num, Seg, StepBar, fmt, inputCls, textCls, unitComparable, type FabricSettings } from "./buy-ui";
+import { Card, Field, Group, Metric, Num, Seg, StepBar, fmt, inputCls, panelOf, textCls, unitComparable, type FabricSettings } from "./buy-ui";
+import { useUserPref } from "@/lib/use-user-pref";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
@@ -111,7 +113,9 @@ export function FabricBuyCalc() {
     if (el && ro) ro.observe(el);
     return () => { window.removeEventListener("resize", onWin); ro?.disconnect(); };
   }, [mode]);
-  const layoutMaxH = Math.max(320, winH - sumH - 110);
+  const layoutMaxH = Math.max(320, winH - 110);   // สรุปไม่ลอยแล้ว (เจ้าของขอ 2026-12-01) → ผังขวาสูงเกือบเต็มจอ
+  const [layoutFull, setLayoutFull] = useState(false);   // ผังการวางเต็มจอ
+  const [fullZoom, setFullZoom] = useState(1);
   const [calcCur, setCalcCur] = useState<{ id: string; name: string } | null>(null);   // ชุดที่บันทึก/เปิดอยู่ → QR ในใบพิมพ์
   const [nestRes, setNestRes] = useState<NestResult | null>(null);
   const [useNest, setUseNest] = useState(true);
@@ -138,6 +142,22 @@ export function FabricBuyCalc() {
   const [unit, setUnit] = useState<BuyUnit>("yd");
   const [round, setRound] = useState<BuyRound>("unit");
   const [rollLen, setRollLen] = useState(50);
+  // ── ตัดเป็นแผ่นก่อน (ใช้บล็อกตัด · เจ้าของขอ 2026-12-01) — ค่าเริ่มจำต่อคน ──
+  type PanelPref = { on: boolean; max: number; edge: number };
+  const [panelPref, savePanelPref] = useUserPref<PanelPref>("fabric_panel_defaults", { on: false, max: 100, edge: 1.5 }, (v) => {
+    const o = v as Partial<PanelPref> | null;
+    return o && typeof o.max === "number" ? { on: !!o.on, max: o.max, edge: Number(o.edge) || 0 } : null;
+  });
+  const [panelOn, setPanelOnS] = useState(false);
+  const [panelMax, setPanelMaxS] = useState(100);
+  const [panelEdge, setPanelEdgeS] = useState(1.5);
+  const [panelLen, setPanelLen] = useState<number | null>(null);   // ผู้ใช้เลือกความยาวแผ่นเอง (null = ระบบเลือกตัวคุ้มสุด)
+  const panelSynced = useRef(false);
+  useEffect(() => { if (panelSynced.current) return; panelSynced.current = true; setPanelOnS(panelPref.on); setPanelMaxS(panelPref.max); setPanelEdgeS(panelPref.edge); }, [panelPref]);
+  const setPanel = (p: Partial<PanelPref>) => {
+    const next = { on: p.on ?? panelOn, max: p.max ?? panelMax, edge: p.edge ?? panelEdge };
+    setPanelOnS(next.on); setPanelMaxS(next.max); setPanelEdgeS(next.edge); setPanelLen(null); savePanelPref(next);
+  };
   // ── สต็อก (หน่วยของ SKU) ──
   const [stockRaw, setStockRaw] = useState<number | null>(null);
   const [stockErr, setStockErr] = useState("");
@@ -151,7 +171,7 @@ export function FabricBuyCalc() {
   const onFamState = useCallback((s: FamilyState) => { famRef.current = s; }, []);
   const onFamSummary = useCallback((s: FamilySummary) => { famSumRef.current = s; }, []);
 
-  const settings: FabricSettings = useMemo(() => ({ trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen }), [trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen]);
+  const settings: FabricSettings = useMemo(() => ({ trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge }), [trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge]);
 
   const stockUnit = unitFromUomName(fabric?.uom_name);
   const unitOk = unitComparable(fabric?.uom_name, form);
@@ -315,7 +335,8 @@ export function FabricBuyCalc() {
   const input: BuyInput = useMemo(() => ({
     pieces, qty, face_width_cm: face, trim_cm: trim, form, sheet_length_cm: sheetLen, allow_rotate: rotate,
     gap_cm: gap, waste_pct: waste, shrink_pct: shrink, repeat_cm: repeat, unit, round, roll_length: rollLen, price, stock,
-  }), [pieces, qty, face, trim, form, sheetLen, rotate, gap, waste, shrink, repeat, unit, round, rollLen, price, stock]);
+    panel: panelOf({ panelOn, panelMax, panelEdge }, form, panelLen),
+  }), [pieces, qty, face, trim, form, sheetLen, rotate, gap, waste, shrink, repeat, unit, round, rollLen, price, stock, panelOn, panelMax, panelEdge, panelLen]);
   const dIn = useDeferredValue(input);
   const res = useMemo(() => calcFabricBuy(dIn), [dIn]);
   const dWidths = useDeferredValue(widths);
@@ -377,13 +398,14 @@ export function FabricBuyCalc() {
   // ── ใบวิธีตัด (แบบตัดซ้ำ ×รอบ · เลขชิ้น · ช่วง 90 ซม. · ตราสถานะ) — ประกอบเข้าหน้าปรับก่อนพิมพ์ ──
   const buildCut = useCallback((): CutSheetInput[] => {
     if (!adj.length || !(face - trim > 0)) return [];
-    const plan = planCutMarkers({ pieces: adj, qty, faceWidthCm: face - trim, sheetLengthCm: form === "sheet" ? sheetLen : null, allowRotate: rotate, gapCm: gap });
+    const sl = res.ok ? layoutSheetLen(input, res) : form === "sheet" ? sheetLen : null;
+    const plan = planCutMarkers({ pieces: adj, qty, faceWidthCm: face - trim, sheetLengthCm: sl, allowRotate: rotate, gapCm: gap });
     return [{
-      title: "ใบวิธีตัด", date: printDate, fabric_name: fabricLabel, product_label: source, face_full_cm: face, usable_cm: face - trim, sheet_length_cm: form === "sheet" ? sheetLen : null,
+      title: "ใบวิธีตัด", date: printDate, fabric_name: fabricLabel, product_label: source, face_full_cm: face, usable_cm: face - trim, sheet_length_cm: sl, panel: res.panel ? { length_cm: res.panel.length_cm, edge_cm: res.panel.edge_cm } : null,
       qty, legend: pieceLegend(adj, qty), plan, waste_pct: waste, unit_label: u,
       status: { measured: cst.state === "measured", text: cst.state === "measured" ? cst.detail : cst.state === "stale" ? "ขนาดชิ้นเปลี่ยนหลังวัด — ต้องวัดใหม่" : "" },
     }];
-  }, [adj, face, trim, qty, form, sheetLen, rotate, gap, printDate, fabricLabel, source, waste, u, cst.state, cst.detail]);
+  }, [adj, face, trim, qty, form, sheetLen, rotate, gap, printDate, fabricLabel, source, waste, u, cst.state, cst.detail, res, input]);
   // ── ชิ้นทรงพิเศษ (วาดเอง) → ชิ้นที่มีเส้นรอบรูป ──
   // ชิ้นจากตัววาด → แถวในตาราง (สี่เหลี่ยมล้วนไม่มีรู = แถวธรรมดา · ทรงอื่น = ทรงพิเศษมีเส้นรอบจริง)
   const fromEditor = (p: ShapeEditorResult["pieces"][number], base?: BuyPiece): BuyPiece => {
@@ -440,7 +462,7 @@ export function FabricBuyCalc() {
 
   // ── บันทึก / เปิดกลับ ──
   const pack = (): SavePack => {
-    const s = { trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen };
+    const s = { trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge, panelLen };
     if (mode === "family") {
       const f = famRef.current, sm = famSumRef.current;
       return { mode, payload: { v: 1, settings: s, family: f }, summary: { fabrics: sm.fabrics, qty: sm.qty, cost_buy: sm.cost_buy }, suggestName: autoName };
@@ -457,6 +479,7 @@ export function FabricBuyCalc() {
     const n = (v: unknown, d: number) => (typeof v === "number" && isFinite(v) ? v : d);
     setTrim(n(s.trim, 3)); setRotate(s.rotate !== false); setShrink(n(s.shrink, 0)); setRepeat(n(s.repeat, 0)); setGap(n(s.gap, 0)); setWaste(n(s.waste, 3));
     setUnit(s.unit === "m" ? "m" : "yd"); setRound(s.round === "roll" || s.round === "none" ? s.round : "unit"); setRollLen(n(s.rollLen, 50));
+    { const ps = s as Partial<FabricSettings> & { panelLen?: number | null }; setPanelOnS(!!ps.panelOn); setPanelMaxS(n(ps.panelMax, panelMax)); setPanelEdgeS(n(ps.panelEdge, panelEdge)); setPanelLen(typeof ps.panelLen === "number" ? ps.panelLen : null); }
     if (row.mode === "family") {
       const f = (p.family ?? emptyFamily()) as FamilyState;
       const init: FamilyState = { parent: f.parent ?? null, sheet: f.sheet ?? null, qty: f.qty ?? {}, over: f.over ?? {} };
@@ -528,6 +551,52 @@ export function FabricBuyCalc() {
       <Field label="ลายซ้ำ (ซม.)" hint={repeat > 0 ? (family ? "ติ๊ก “ตรงลาย” ที่ผ้าแต่ละตัว" : "ติ๊ก “ตรงลาย” ที่ชิ้นในตาราง") : "ผ้าลายที่ต้องตรงลาย · ไม่มี = 0"}><Num value={repeat} onChange={setRepeat} /></Field>
     </>
   );
+  // ── วิธีตัด: ต่อเนื่องทั้งม้วน / ตัดเป็นแผ่นก่อน (ใช้ทั้ง 2 โหมด) ──
+  const pRes = !family && res.ok ? res.panel ?? null : null;
+  const panelCard = (
+    <Card title={family ? "วิธีตัด (ใช้กับทุกผ้าม้วน)" : "วิธีตัด"} tag="rec">
+      {!family && form === "sheet" ? <div className="text-[12px] text-slate-400">ผ้าผืนตัดเป็นผืนอยู่แล้ว — ใช้กับผ้าม้วนเท่านั้น</div> : <>
+      <div className="mb-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[12px]">
+        {([[false, "ตัดต่อเนื่องทั้งม้วน"], [true, "ตัดเป็นแผ่นก่อน (ใช้บล็อกตัด)"]] as [boolean, string][]).map(([v, l]) => (
+          <button key={String(v)} type="button" onClick={() => setPanel({ on: v })} className={`rounded-md px-3 py-1 ${panelOn === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{l}</button>
+        ))}
+      </div>
+      {panelOn && <>
+        <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+          <Field label="แผ่นยาวไม่เกิน (ซม.)"><Num value={panelMax} onChange={(v) => setPanel({ max: v })} /></Field>
+          <Field label="เสียขอบบน + ล่าง ข้างละ (ซม.)" hint="ขอบที่ตัดทิ้งของแต่ละแผ่น"><Num value={panelEdge} onChange={(v) => setPanel({ edge: v })} /></Field>
+        </div>
+        <div className="mt-1 text-[11.5px] text-slate-400">ระบบลองความยาวแผ่นทีละ 1 ซม. (ไม่เกินที่ตั้ง) แล้วเลือกแบบที่ใช้ผ้ารวมน้อยสุด · ค่านี้จำไว้เป็นค่าเริ่มของคุณ</div>
+        {pRes && (
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[420px] text-[12px]">
+              <thead><tr className="border-b border-slate-200 text-slate-500"><th className="py-1 text-left font-normal">ยาวแผ่น</th><th className="py-1 text-right font-normal">กี่แผ่น</th><th className="py-1 text-right font-normal">ยาวรวม</th><th className="py-1 text-right font-normal">เทียบตัดต่อเนื่อง</th><th /></tr></thead>
+              <tbody>
+                {[...(pRes.options.some((o) => o.length_cm === pRes.length_cm) ? [] : [{ length_cm: pRes.length_cm, sheets: pRes.sheets, total_cm: pRes.length_cm * pRes.sheets }]), ...pRes.options].slice(0, 5).map((o, i) => {
+                  const cur = o.length_cm === pRes.length_cm, best = o.length_cm === pRes.options[0]?.length_cm;
+                  const unitCm = unit === "m" ? 100 : YARD_CM;
+                  return (
+                    <tr key={o.length_cm} className={`border-b border-slate-100 ${cur ? "bg-indigo-50" : ""}`}>
+                      <td className="py-1">{fmt(o.length_cm, 0)} ซม.{best && <span className="ml-1 rounded bg-emerald-50 px-1 text-[10.5px] text-emerald-700">คุ้มสุด</span>}{cur && <span className="ml-1 text-[10.5px] text-indigo-600">● ใช้อยู่</span>}</td>
+                      <td className="py-1 text-right tabular-nums">{fmt(o.sheets, 0)}</td>
+                      <td className="py-1 text-right tabular-nums">{fmt(o.total_cm / unitCm)} {u}</td>
+                      <td className="py-1 text-right tabular-nums text-slate-500">+{fmt(Math.max(0, o.total_cm - pRes.continuous_cm) / unitCm)} {u}</td>
+                      <td className="py-1 text-right">{!cur && <button type="button" onClick={() => setPanelLen(o.length_cm)} className="h-6 rounded border border-indigo-200 px-2 text-[11px] text-indigo-700 hover:bg-indigo-50">ใช้ยาวนี้</button>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11.5px] text-slate-500">
+              <span>ตัดต่อเนื่องทั้งม้วน = {fmt(pRes.continuous_cm / (unit === "m" ? 100 : YARD_CM))} {u} (ไม่รวมเผื่อเสีย)</span>
+              {pRes.picked && <button type="button" onClick={() => setPanelLen(null)} className="text-indigo-600 underline">กลับไปให้ระบบเลือกตัวคุ้มสุด</button>}
+            </div>
+          </div>
+        )}
+      </>}
+      </>}
+    </Card>
+  );
   const buyCard = (
     <Card title={family ? "3. เผื่อ + หน่วยซื้อ (ใช้กับทุกผ้า)" : "3. เผื่อ + หน่วยซื้อ"} tag="rec">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -566,10 +635,11 @@ export function FabricBuyCalc() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{generalFields}</div>
         </Card>
         {buyCard}
+        {panelCard}
       </div>
 
       {!family && <>
-      <section ref={sumRef} className={`sticky top-0 z-20 rounded-2xl border-2 border-indigo-300 bg-white/95 p-3 shadow-sm backdrop-blur transition-opacity lg:p-4 ${stale ? "opacity-80" : ""}`}>
+      <section ref={sumRef} className={`rounded-2xl border-2 border-indigo-300 bg-white p-3 shadow-sm transition-opacity lg:p-4 ${stale ? "opacity-60" : ""}`}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-2 text-base font-bold text-indigo-700"><Icon name="calc" /> สรุป</h2>
           <span className="hidden text-[12px] text-slate-500 sm:inline">{fabricLabel} · ผลิต {fmt(qty, 0)} ใบ · ชิ้นรวม {fmt(res.total_pieces, 0)} ชิ้น</span>
@@ -704,6 +774,7 @@ export function FabricBuyCalc() {
             <Field label="เว้นระหว่างชิ้น (ซม.)" hint="ปกติ 0 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
           </div>
         </Group>
+      {panelCard}
       {/* เทียบหน้ากว้าง */}
       <Card title="เทียบหน้ากว้าง — ผ้าหน้าไหนคุ้มสุด" tag="rec">
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
@@ -745,20 +816,21 @@ export function FabricBuyCalc() {
       {/* สรุปด้านขวา (จอกว้าง / iPad แนวนอน) — เห็นตลอดไม่ว่าอยู่ขั้นไหน */}
       <aside className="hidden min-w-0 lg:block">
         {sumPane.hidden ? (
-          <button type="button" onClick={() => sumPane.setHidden(false)} title="แสดงผังการวาง" style={{ top: sumH + 12 }} className="sticky flex h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white text-indigo-600 shadow-sm hover:bg-indigo-50">
+          <button type="button" onClick={() => sumPane.setHidden(false)} title="แสดงผังการวาง" style={{ top: 12 }} className="sticky flex h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white text-indigo-600 shadow-sm hover:bg-indigo-50">
             <Icon name="arrow-left" /><span className="text-[11px] [writing-mode:vertical-rl]">ผังการวาง</span>
           </button>
         ) : (
-        <div className="sticky rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm" style={{ top: sumH + 12 }} data-buy-layout>
+        <div className="sticky rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm" style={{ top: 12 }} data-buy-layout>
           <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง
             {res.ok && <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span>}
-            <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนผัง (พื้นที่ทำงานเต็มกว้าง)" className="ml-auto rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
+            {res.ok && res.layout && <button type="button" onClick={() => { setFullZoom(1); setLayoutFull(true); }} title="ขยายผังเต็มจอ" className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[11.5px] font-normal text-slate-600 hover:bg-slate-50"><Icon name="maximize" /> เต็มจอ</button>}
+            <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนผัง (พื้นที่ทำงานเต็มกว้าง)" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
           </div>
           {!res.ok ? <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] text-amber-800">{res.error}</div>
             : wide && (<>
             {res.layout && (
               <div>
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
                 {shaped && form === "roll" && (
                   <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
                     <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
@@ -783,7 +855,7 @@ export function FabricBuyCalc() {
           <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span></div>
             {res.layout && (
               <div className="mt-3">
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} />
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} />
                 {shaped && form === "roll" && (
                   <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
                     <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
@@ -799,6 +871,21 @@ export function FabricBuyCalc() {
       )}
       </>}
 
+      {layoutFull && res.ok && res.layout && (
+        <ERPModal open onClose={() => setLayoutFull(false)} size="xl" defaultExpanded title="ผังการวาง (เต็มจอ)"
+          description={`หน้าผ้า ${fmt(res.usable_width_cm, 1)} ซม.${res.panel ? ` · ตัดเป็นแผ่นยาว ${fmt(res.panel.length_cm, 0)} ซม. × ${fmt(res.panel.sheets, 0)} แผ่น (ขอบบน/ล่างข้างละ ${fmt(res.panel.edge_cm, 1)} ซม. ไม่แสดงในผัง)` : ""} · ปุ่ม − / + ย่อขยาย`}>
+          <div className="mb-2 flex items-center gap-1.5 text-[12px] text-slate-600">
+            <button type="button" onClick={() => setFullZoom((z) => Math.max(0.4, Math.round((z - 0.2) * 10) / 10))} className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50" aria-label="ย่อ">−</button>
+            <span className="w-12 text-center tabular-nums">{Math.round(fullZoom * 100)}%</span>
+            <button type="button" onClick={() => setFullZoom((z) => Math.min(4, Math.round((z + 0.2) * 10) / 10))} className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50" aria-label="ขยาย">+</button>
+            <button type="button" onClick={() => setFullZoom(1)} className="h-8 rounded-lg border border-slate-200 px-2 hover:bg-slate-50">พอดีจอ</button>
+          </div>
+          <div className="overflow-x-auto">
+            <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums}
+              width={Math.round(Math.min(1500, Math.max(320, (typeof window !== "undefined" ? window.innerWidth : 1200) - 160)) * fullZoom)} maxHeight={Math.max(400, winH - 230)} />
+          </div>
+        </ERPModal>
+      )}
       <DesignSheetPickerModal open={dsPick} onClose={() => setDsPick(false)} title="ดึงชิ้นตัดจากใบงานไหน?" confirmText="ใช้ใบนี้" onConfirm={(sh) => void loadSheet(sh)} />
       <QuickFabricCalc onSend={fromQuick} />
       <BomPickModal open={bomPick} onClose={() => setBomPick(false)} onUse={onBomPicked} onUseMo={(no) => { setBomPick(false); void loadMo(no); }} />

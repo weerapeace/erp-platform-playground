@@ -203,7 +203,7 @@ describe("ใบพิมพ์แบบเลือกได้ (renderFabricPr
     expect(one).toContain("สรุปคิดผ้าก่อนซื้อ");
     expect(one).not.toContain("ค่าที่ตั้ง");
     expect((one.match(/<figure class="th">/g) ?? []).length).toBe(1);
-    expect(one).toContain(`ช่วง 2/${segs.length}`);
+    expect(one).toContain(segs[1].label);
     const none = renderFabricPrintHtml([{ key: "A", input: big, res: r, fabric_name: "ผ้า A" }], { title: "t", date: "d" },
       { ...DEFAULT_FABRIC_PRINT, po: false, layoutPick: { A: [] } });
     expect(none).not.toContain("<figure");
@@ -241,5 +241,38 @@ describe("ใบงาน Design Dashboard → คิดผ้า (fabric-buy-sh
     expect(nextVersionName("TOTE-01 v2", ["TOTE-01", "TOTE-01 v2"])).toBe("TOTE-01 v3");
     expect(baseCalcName("DS-1 กระเป๋า v4")).toBe("DS-1 กระเป๋า");
     expect(versionOf("X")).toBe(1);
+  });
+});
+
+describe("ตัดเป็นแผ่นก่อน (panel · 2026-12-01)", () => {
+  const pc: BuyInput = { pieces: [{ key: "a", label: "ตัว", width_cm: 17.2, length_cm: 30.6, per_unit: 1 }], qty: 131, face_width_cm: 87, trim_cm: 3, allow_rotate: false, waste_pct: 0, unit: "yd", round: "none" };
+  it("เลือกความยาวแผ่นที่ใช้ผ้ารวมน้อยสุด ไม่เกินที่ตั้ง · เสียขอบทำให้ยาวกว่าตัดต่อเนื่อง", () => {
+    const cont = calcFabricBuy(pc);
+    const r = calcFabricBuy({ ...pc, panel: { max_cm: 100, edge_cm: 1.5 } });
+    expect(r.ok).toBe(true);
+    expect(r.panel).toBeTruthy();
+    expect(r.panel!.length_cm).toBeLessThanOrEqual(100);
+    // แผ่นละ 4 ชิ้น/แถว × 3 แถว (30.6×3 = 91.8 + ขอบ 3 = 94.8 → 95 ซม.)
+    expect(r.panel!.length_cm).toBe(95);
+    expect(r.panel!.sheets).toBe(Math.ceil(131 / 12));
+    expect(r.used_length_cm).toBe(r.panel!.sheets * 95);
+    expect(r.need).toBeGreaterThan(cont.need);
+    expect(r.panel!.options[0].total_cm).toBeLessThanOrEqual(r.panel!.options[1].total_cm);
+  });
+  it("เลือกยาวเองได้ · ชิ้นยาวเกินแผ่น = แจ้ง", () => {
+    const r = calcFabricBuy({ ...pc, panel: { max_cm: 100, edge_cm: 1.5, length_cm: 65 } });
+    expect(r.panel!.length_cm).toBe(65);
+    expect(r.panel!.picked).toBe(true);
+    const bad = calcFabricBuy({ ...pc, panel: { max_cm: 30, edge_cm: 1 } });
+    expect(bad.ok).toBe(false);
+  });
+  it("ใบพิมพ์: แผ่นที่วางเหมือนกันรวมเป็นแบบเดียว + จำนวน", async () => {
+    const { layoutSegments } = await import("../fabric-buy-print");
+    const { layoutSheetLen } = await import("../fabric-buy");
+    const r = calcFabricBuy({ ...pc, panel: { max_cm: 100, edge_cm: 1.5 } });
+    const segs = layoutSegments(r.layout, layoutSheetLen(pc, r), { word: "แผ่น", edge: 1.5 });
+    expect(segs.length).toBeLessThanOrEqual(2);
+    expect(segs.reduce((n, s) => n + s.count, 0)).toBe(r.panel!.sheets);
+    expect(segs[0].label).toContain("แผ่น");
   });
 });

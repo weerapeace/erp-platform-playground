@@ -46,6 +46,21 @@ export type BuyInput = {
   roll_length?: number | null;     // 1 ม้วนยาวกี่ "หน่วยซื้อ"
   price?: number | null;           // ราคาต่อหน่วยซื้อ (บาท)
   stock?: number | null;           // สต็อกคงเหลือ (หน่วยซื้อเดียวกัน)
+  /**
+   * ตัดเป็นแผ่นก่อน (ผ้าม้วน · ใช้บล็อกตัด — เจ้าของขอ 2026-12-01): ตัดม้วนเป็นแผ่นยาวไม่เกิน max_cm แล้วค่อยตัดชิ้นจากแผ่น
+   *   แต่ละแผ่นเสียขอบบน + ล่าง ข้างละ edge_cm · ระบบลองความยาวแผ่นทีละ 1 ซม. เลือกแบบที่ใช้ผ้ารวมน้อยสุด · length_cm = ผู้ใช้เลือกเอง
+   */
+  panel?: PanelInput | null;
+};
+export type PanelInput = { max_cm: number; edge_cm?: number; length_cm?: number | null };
+/** ผลตัดเป็นแผ่น */
+export type PanelOption = { length_cm: number; sheets: number; total_cm: number };
+export type PanelResult = {
+  length_cm: number; sheets: number; edge_cm: number;
+  usable_len_cm: number;          // ยาวที่วางชิ้นได้จริงต่อแผ่น (หักขอบบนล่าง)
+  picked: boolean;                // ผู้ใช้เลือกความยาวเอง
+  options: PanelOption[];         // ทุกความยาวที่ลอง เรียงใช้ผ้าน้อย → มาก
+  continuous_cm: number;          // ถ้าตัดต่อเนื่องทั้งม้วน ยาวเท่าไหร่ (เทียบ)
 };
 
 export type BuyResult = {
@@ -68,7 +83,15 @@ export type BuyResult = {
   cost_buy: number | null;         // งบซื้อเพิ่ม = to_buy × ราคา
   cost_per_unit: number | null;    // ค่าผ้าต่อ 1 ใบ
   layout: FabricResult | null;
+  /** ตัดเป็นแผ่นก่อน (มีเฉพาะตอนเปิดโหมดนี้) — layout เป็นแบบผืน ยาวผืนละ usable_len_cm */
+  panel?: PanelResult | null;
 };
+
+/** ความยาวผืนสำหรับวาดผัง: ตัดเป็นแผ่น = ยาวที่วางได้ต่อแผ่น · ผ้าผืน = ยาวผืน · ม้วน = null */
+export function layoutSheetLen(i: BuyInput, r: BuyResult): number | null {
+  if (r.panel) return r.panel.usable_len_cm;
+  return i.form === "sheet" ? Number(i.sheet_length_cm) || null : null;
+}
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const EPS = 1e-6;
@@ -139,6 +162,54 @@ export function calcFabricBuy(i: BuyInput): BuyResult {
       };
     });
   if (pieces.length === 0) return empty("ใส่ชิ้นตัด (กว้าง × ยาว × ชิ้นต่อใบ) อย่างน้อย 1 ชิ้น");
+
+  // ── ตัดเป็นแผ่นก่อน (ผ้าม้วน) ──
+  const pMax = !sheet && i.panel ? Number(i.panel.max_cm) || 0 : 0;
+  if (pMax > 0) {
+    const edge = Math.max(0, Number(i.panel!.edge_cm) || 0);
+    const rotateOk = i.allow_rotate !== false;
+    const gap = Math.max(0, Number(i.gap_cm) || 0);
+    // แผ่นต้องยาวพอให้ชิ้นที่ยาวสุด (ตามที่วางได้) ลงได้
+    const minLen = pieces.reduce((m, p) => {
+      const opts = [p.width_cm <= usable + EPS ? p.length_cm : Infinity, rotateOk && !p.noRotate && p.length_cm <= usable + EPS ? p.width_cm : Infinity];
+      const v = Math.min(...opts);
+      return Math.max(m, isFinite(v) ? v : p.length_cm);
+    }, 0);
+    const from = Math.ceil(minLen + 2 * edge - EPS), to = Math.floor(pMax + EPS);
+    if (from > to) return empty(`ชิ้นยาวสุด ${r2(minLen)} ซม. + ขอบ ${r2(edge * 2)} ซม. เกินแผ่นยาวไม่เกิน ${r2(pMax)} ซม.`);
+    const step = Math.max(1, Math.ceil((to - from + 1) / 160));   // ลองไม่เกิน ~160 ความยาว
+    const tryLen = (L: number) => packFabric({ pieces, faceWidthCm: usable, sheetLengthCm: L - 2 * edge, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
+    const options: PanelOption[] = [];
+    for (let L = from; L <= to; L += step) {
+      const r = tryLen(L);
+      if (!r.ok || !(r.sheetsUsed ?? 0)) continue;
+      options.push({ length_cm: L, sheets: r.sheetsUsed!, total_cm: r.sheetsUsed! * L });
+    }
+    if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
+    options.sort((a, b) => a.total_cm - b.total_cm || a.sheets - b.sheets || b.length_cm - a.length_cm);
+    const want = Number(i.panel!.length_cm) || 0;
+    let chosen = options[0], picked = false;
+    if (want >= from && want <= to) {
+      const hit = options.find((o) => o.length_cm === want);
+      if (hit) { chosen = hit; picked = true; }
+      else { const r = tryLen(want); if (r.ok && r.sheetsUsed) { chosen = { length_cm: want, sheets: r.sheetsUsed, total_cm: r.sheetsUsed * want }; picked = true; } }
+    }
+    const lay = tryLen(chosen.length_cm);
+    const cont = packFabric({ pieces, faceWidthCm: usable, sheetLengthCm: null, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
+    const usedCm = chosen.total_cm;
+    const need = (usedCm * (1 + waste / 100)) / unitCm;
+    const toBuy = roundBuy(Math.max(0, need - stock), round, rollLen);
+    return {
+      ok: true, usable_width_cm: usable, unit_label: unitLabel, total_pieces: lay.totalPieces, used_length_cm: usedCm,
+      need: r2(need), need_rounded: roundBuy(need, round, rollLen), rolls: rollLen ? Math.ceil(need / rollLen - EPS) : null,
+      per_unit: need / qty, per_unit_cm: (usedCm * (1 + waste / 100)) / qty,
+      efficiency_pct: r2(Math.min(100, (lay.pieceAreaCm2 / (usable * usedCm)) * 100)),
+      naive: r2((lay.naiveYards * YARD_CM) / unitCm), stock, to_buy: toBuy,
+      cost_total: price != null ? r2(need * price) : null, cost_buy: price != null ? r2(toBuy * price) : null, cost_per_unit: price != null ? r2((need / qty) * price) : null,
+      layout: lay,
+      panel: { length_cm: chosen.length_cm, sheets: chosen.sheets, edge_cm: edge, usable_len_cm: chosen.length_cm - 2 * edge, picked, options, continuous_cm: cont.ok ? cont.usedLengthCm : 0 },
+    };
+  }
 
   const res = packFabric({
     pieces, faceWidthCm: usable, sheetLengthCm: sheet ? sheetLen : null,

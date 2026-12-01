@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PrintSetupDialog, PrintSetupSection } from "@/components/print-setup-dialog";
 import { DEFAULT_FABRIC_PRINT, layoutSegPickThumbs, renderFabricPrintHtml, type FabricPrintItem, type FabricPrintMeta, type FabricPrintOpts, type FabricPrintSections } from "@/lib/fabric-buy-print";
+import { layoutSheetLen } from "@/lib/fabric-buy";
 import { CUT_SHEET_CSS, cutSheetSection, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { docFileName } from "@/lib/print-filename";
 import { scanQrHtml } from "@/lib/scan-code";
@@ -83,7 +84,7 @@ export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId,
 
   const sel = useMemo(() => items.filter((i) => picked.includes(i.key)), [items, picked]);
   const thumbs = useMemo(() => open && rem.summary && rem.sections.layout
-    ? Object.fromEntries(sel.map((i) => [i.key, layoutSegPickThumbs(i.res.layout, i.res.usable_width_cm, i.input.form === "sheet" ? Number(i.input.sheet_length_cm) || null : null)]))
+    ? Object.fromEntries(sel.map((i) => [i.key, layoutSegPickThumbs(i.res.layout, i.res.usable_width_cm, layoutSheetLen(i.input, i.res), 12, 60, i.res.panel ? { edge: i.res.panel.edge_cm, word: "แผ่น" } : {})]))
     : {}, [open, rem.summary, rem.sections.layout, sel]);
 
   const html = useMemo(() => {
@@ -169,7 +170,7 @@ export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId,
                       <button key={s.index} type="button" title={s.label} onClick={() => togglePage(i.key, s.index)}
                         className={`rounded border-2 bg-white p-0.5 text-center ${on ? "border-indigo-500" : "border-slate-200 opacity-60 hover:opacity-100"}`}>
                         <span className="block [&_svg]:h-auto [&_svg]:w-[42px]" dangerouslySetInnerHTML={{ __html: s.svg }} />
-                        <span className={`block text-[10px] ${on ? "text-indigo-700" : "text-slate-400"}`}>{s.index + 1}</span>
+                        <span className={`block max-w-[64px] truncate text-[10px] ${on ? "text-indigo-700" : "text-slate-400"}`} title={s.label}>{/×/.test(s.label) ? s.label.replace(/^แบบ /, "") : s.index + 1}</span>
                       </button>
                     );
                   })}

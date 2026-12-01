@@ -15,7 +15,12 @@ export const textCls = `${boxCls} text-left`;     // ช่องข้อคว
 export type FabricSettings = {
   trim: number; rotate: boolean; shrink: number; repeat: number;
   gap: number; waste: number; unit: BuyUnit; round: BuyRound; rollLen: number;
+  /** ตัดเป็นแผ่นก่อน (ผ้าม้วน · ใช้บล็อกตัด) — ยาวแผ่นไม่เกิน · เสียขอบบน/ล่าง ข้างละ (ซม.) */
+  panelOn?: boolean; panelMax?: number; panelEdge?: number;
 };
+/** แปลงค่าตั้งเป็น panel ของ BuyInput (ผ้าม้วนเท่านั้น) */
+export const panelOf = (s: Pick<FabricSettings, "panelOn" | "panelMax" | "panelEdge">, form: "roll" | "sheet" | undefined, lengthCm?: number | null) =>
+  s.panelOn && form !== "sheet" && Number(s.panelMax) > 0 ? { max_cm: Number(s.panelMax), edge_cm: Number(s.panelEdge) || 0, length_cm: lengthCm ?? null } : null;
 
 /** หน่วยของวัตถุดิบเทียบกับหน่วยซื้อได้ไหม — ม้วน: ต้องเป็นหลา/เมตร · ผืน: ไม่ใช่หน่วยพื้นที่/น้ำหนัก · ไม่มีหน่วย = ถือว่าได้
  *  (ข้อมูลจริง 2026-11-13: วัตถุดิบตัดชิ้น 96 ตัวนับเป็น cm² · บางตัว kg → เทียบไม่ได้ = ไม่หักสต็อก/ไม่เติมราคา) */
