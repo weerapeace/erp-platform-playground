@@ -88,23 +88,39 @@ function detectCurrency(s: string): string | null {
   return null;
 }
 
+// ตัวเลขที่ "ไม่ใช่ยอดเงิน" — จำนวน/โควตาในตารางราคา เช่น "First 1,000 are included" · "$0.30 per 1,000,000"
+// (บิล Cloudflare เคยถูกอ่านเป็น $1,000 เพราะตัวเลขพวกนี้ — 2026-12-01)
+const NOT_MONEY_BEFORE = /\b(first|per|up to|over)\s*$/i;
+const NOT_MONEY_AFTER = /^\s*(per|included|are included|is included|requests?|units?|gb|mb|ms|minutes?|rows?|ops|operations)\b/i;
+// "$5.00 USD due September 8" / "$20.00 paid on …" — หัวใบแจ้งหนี้/ใบเสร็จแบบ Stripe (Cloudflare, OpenAI, Anthropic, Vercel ฯลฯ)
+const DUE_AFTER = /^\s*(USD|THB|EUR)?\s*(due|paid)\b/i;
+// คำว่ายอดรวมอยู่ "ติด" หน้าตัวเลข (ไม่ใช่แค่อยู่แถว ๆ นั้น เช่นหัวคอลัมน์ "Amount")
+const TOTAL_RIGHT_BEFORE = /(amount due|total due|grand total|amount paid|total|ยอดรวม|รวมทั้งสิ้น|ยอดชำระ|ยอดสุทธิ|รวมเงิน|จำนวนเงินรวม)\s*[:：]?\s*(\(?(USD|THB|EUR)\)?)?\s*$/i;
+
 function findAmount(text: string): { amount: number | null; currency: string | null } {
-  type A = { value: number; currency: string | null; nearTotal: boolean };
+  type A = { value: number; currency: string | null; score: number };
   const list: A[] = [];
   // ตัวเลขเงิน: มีสัญลักษณ์สกุลเงิน หรือ มีทศนิยม/คอมมา
   const re = /(฿|\$|€|USD|THB|EUR|บาท)?\s*([0-9][0-9,]*\.[0-9]{2}|[0-9]{1,3}(?:,[0-9]{3})+)\s*(฿|\$|€|USD|THB|EUR|บาท)?/gi;
   for (const m of text.matchAll(re)) {
     const num = parseFloat(m[2].replace(/,/g, ""));
     if (!isFinite(num) || num <= 0) continue;
-    const ctx = text.slice(Math.max(0, (m.index ?? 0) - 40), (m.index ?? 0) + m[0].length);
-    const currency = detectCurrency(m[1] || m[3] || ctx);
-    list.push({ value: num, currency, nearTotal: TOTAL_KW.test(ctx) });
+    const start = m.index ?? 0, end = start + m[0].length;
+    const before = text.slice(Math.max(0, start - 40), start);
+    const after = text.slice(end, end + 24);
+    if (NOT_MONEY_BEFORE.test(before) || NOT_MONEY_AFTER.test(after)) continue;
+    const hasSymbol = !!(m[1] || m[3]);
+    const ctx = before + m[0];
+    let score = 0;
+    if (DUE_AFTER.test(after)) score += 4;               // "$5.00 USD due …" = ยอดที่ต้องจ่ายจริง
+    if (TOTAL_RIGHT_BEFORE.test(before)) score += 3;     // "Total $5.00" / "ยอดรวม 1,070.00"
+    else if (TOTAL_KW.test(ctx)) score += 1;             // มีคำยอดรวมอยู่แถว ๆ นั้น (สัญญาณอ่อน)
+    if (hasSymbol) score += 2;                           // มี $ / ฿ / USD ติดตัวเลข = เงินแน่ ๆ (ตัวเลขเปล่า ๆ อาจเป็นจำนวน)
+    list.push({ value: num, currency: detectCurrency(m[1] || m[3] || ctx), score });
   }
   if (list.length === 0) return { amount: null, currency: null };
-  // เลือกตัวที่อยู่ใกล้คำว่า total; ในนั้นเอาค่ามากสุด; ถ้าไม่มีเลย เอาค่ามากสุดทั้งหมด
-  const near = list.filter((a) => a.nearTotal);
-  const pool = near.length ? near : list;
-  const best = pool.reduce((mx, a) => (a.value > mx.value ? a : mx), pool[0]);
+  // คะแนนสูงสุดชนะ · คะแนนเท่ากันเอาค่ามากสุด (ยอดรวม ≥ ยอดย่อย)
+  const best = list.reduce((b, a) => (a.score > b.score || (a.score === b.score && a.value > b.value) ? a : b), list[0]);
   return { amount: best.value, currency: best.currency };
 }
 
