@@ -9,7 +9,8 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { COST_PERM } from "@/lib/cost-access";
 import { loadCrossShop, loadCrossShopMaybe } from "@/lib/platform-cross-shop-server";
 import type { CrossShopResponse } from "@/lib/platform-cross-shop";
 
@@ -36,7 +37,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     }
   }
   try {
-    const data = await loadCrossShop(supabaseAdmin(), brandId, { suggest: sp.get("suggest") !== "0" });
+    // "ต่ำกว่าทุน" เฉพาะคนมีสิทธิ์ดูต้นทุน (ทุนไม่ออกไปกับข้อมูล มีแค่ป้ายเตือน)
+    const cost = await apiCan(request, COST_PERM).catch(() => false);
+    const data = await loadCrossShop(supabaseAdmin(), brandId, { suggest: sp.get("suggest") !== "0", cost });
     const body: CrossShopResponse = { ...data, error: null };
     return NextResponse.json(body, { headers: { ...NO_STORE, "Server-Timing": `load;dur=${Date.now() - t0}` } });
   } catch (e) {

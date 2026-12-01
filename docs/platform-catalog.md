@@ -469,3 +469,16 @@
   - ทำก่อนส่งเรื่องอื่น (ไม่แตะร้าน) · ย้อนได้ (`adopt_options_undo` คืน color_th + ร่างเดิม) · ประวัติ auditDiff ทุกช่อง (`drift_adopt_options`)
 - **ข้อ 3 ชุดรูปหลัก**: ตัวช่วยลงสินค้าเติมรูปปกตัวสีจนครบที่ร้านรับ (เช่น 8 → 9) → ยังไม่เคยส่งรูป + บนร้านมีเท่า "ชุดรูปหลัก" (รูปในร่าง + แกลเลอรี · `images.core` ของ preview Shopee/Lazada/TikTok → `SystemValues.imageCoreCount`) = บอกไม่ได้ (ไม่นับว่าไม่ตรง) · ยังติ๊กส่งได้ถ้าอยากให้ครบ · LINE ยังไม่มี (ชุดรูปรวมรูปในรายละเอียด)
 - **ข้อ 4 ใช้ของร้าน** (ชื่อ/รายละเอียด/ข้อมูลจำเพาะ Shopee) ในหน้าอัปเดตให้ตรง = ตัวเดียวกับ "ให้ระบบใช้ค่านี้" ในลิ้นชัก (adopt → ร่างของร้านนี้ · ย้อนได้)
+
+## ราคาผิดปกติ + คำต้องห้าม (เช็กข้ามร้าน · 2026-12-01)
+
+เจ้าของเลือกข้อ 1-4, 6-10 (ไม่เอา LINE แจ้งเตือน)
+- มิติใหม่ใน CROSS_DIMS: `price_alert` (ราคาผิดปกติ) · `words` (คำต้องห้าม) — คิดตอนประกอบช่อง `buildCell` (CellCtx.rules/costOf/words/sysDesc) + ข้ามร้านใน `loadCrossShop` (`spreadAlerts`)
+- กติกา pure: `lib/platform-price-alert.ts` (ขั้นต่ำ ฿ · ต่ำกว่าระบบ % · ถูกกว่าร้านอื่น % · ต่ำกว่าทุน) · `lib/banned-words.ts` (ค้น/แทนคำ · ชุดคำเริ่มต้น STARTER_WORDS)
+- ต่ำกว่าทุน: route cross-shop ส่ง `cost: true` เฉพาะคนมี `products.cost.view` — ทุนไม่ออกไปกับข้อมูล มีแค่ป้าย · cron สรุปเช้าไม่นับข้อนี้
+- เกณฑ์ = ui_config `platform_price_alert_rules` (API `/api/platform-catalog/price-rules`) · คลังคำ = ตาราง `platform_banned_words` ลบแบบถังขยะ (API `/api/platform-catalog/banned-words` add/update/delete/restore/scan)
+- ป๊อป: `components/platform-catalog/guard-rules-modals.tsx` · เช็กก่อนส่ง (ของกลาง): `components/platform-catalog/banned-words-check.tsx` (useBannedWords + WordHitsBanner)
+  - หน้าอัปเดตให้ตรง: ชื่อ/รายละเอียดที่ติ๊กส่ง → เจอคำร้านแบน = ConfirmDialog ก่อนส่ง · ปุ่มแทนคำ = drift action `replace_words` (เขียนร่างของร้านนี้ · ย้อนด้วย `adopt_undo`)
+  - ตัวลงสินค้า: ขั้นยืนยัน scan ชื่อแพลตฟอร์ม/รายละเอียดของระบบ → คำร้านแบน ต้องติ๊กยอมรับก่อนลง
+- สรุปทุกเช้า `/api/cron/platform-cross-daily`: นับรุ่นราคาผิดปกติ + มีคำร้านแบน → มีของใหม่ = กระดิ่ง
+- ระบบแค่เตือน ไม่แก้ราคาบนร้านเอง · คำต้องห้ามสแกนชื่อบนร้าน (ที่ดึงมาเก็บ) + รายละเอียดของระบบ (รายละเอียดบนร้านจริงไม่ได้เก็บไว้ — เช็กสดในหน้าอัปเดตให้ตรง)

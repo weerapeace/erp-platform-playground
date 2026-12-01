@@ -37,6 +37,8 @@ const ListingDrawer = dynamic(() => import("./listing-drawer").then((m) => m.Lis
 const FakePriceDialog = dynamic(() => import("@/components/fake-price-dialog").then((m) => m.FakePriceDialog), { ssr: false });
 // หน้าเทียบ "บนร้าน → ตามระบบ" แล้วส่งให้ตรง (ของกลาง · ตัวเดียวกับแท็บแพลตฟอร์มของ Parent SKU)
 const MasterRecordDrawer = dynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
+const PriceRulesModal = dynamic(() => import("./guard-rules-modals").then((m) => m.PriceRulesModal), { ssr: false });
+const BannedWordsModal = dynamic(() => import("./guard-rules-modals").then((m) => m.BannedWordsModal), { ssr: false });
 const MatchSystemDialog = dynamic(() => import("./match-system-dialog").then((m) => m.MatchSystemDialog), { ssr: false });
 /** ร้านที่เทียบกับระบบได้ (= DRIFT_PLATFORMS ฝั่งเซิร์ฟเวอร์) */
 const DRIFT_CODES = ["shopee", "lazada", "tiktok", "line_shopping"];
@@ -192,6 +194,16 @@ function CellView({ dim, row, code, brandName, shopCodes }: { dim: CrossDim; row
       </div>
     );
   }
+  if (dim === "price_alert" || dim === "words") {
+    const pay = c.low ?? c.sale ?? c.price;
+    return (
+      <div className="leading-tight">
+        {dim === "price_alert" && <div className={`text-xs ${issues.length ? "font-medium text-rose-700" : "text-slate-700"}`}>{baht(pay)}</div>}
+        {lines(issues)}
+        {!issues.length && <div className="text-[11px] text-emerald-600">{dim === "words" ? "ไม่เจอคำต้องห้าม" : "ปกติ"}</div>}
+      </div>
+    );
+  }
   if (dim === "price") {
     return (
       <div className="leading-tight">
@@ -282,7 +294,9 @@ export function CrossShopView({ brandId, brandName }: { brandId: string; brandNa
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [addFor, setAddFor] = useState<{ parents: AddWizardParent[]; codes: string[] } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [parentOpen, setParentOpen] = useState<string | null>(null);   // กดช่องสินค้า → ลิ้นชัก Parent SKU แท็บแพลตฟอร์ม
+  const [parentOpen, setParentOpen] = useState<string | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);   // ราคาผิดปกติ › ตั้งเกณฑ์
+  const [wordsOpen, setWordsOpen] = useState(false);   // คำต้องห้าม › คลังคำ   // กดช่องสินค้า → ลิ้นชัก Parent SKU แท็บแพลตฟอร์ม
   const [matchQ, setMatchQ] = useState<{ items: MatchItem[]; i: number; changed: boolean } | null>(null);   // ตรงกับระบบ: ไล่อัปเดตทีละรายการ
   const [exporting, setExporting] = useState(false);
   const canEditProducts = can("products.edit");
@@ -517,6 +531,18 @@ export function CrossShopView({ brandId, brandName }: { brandId: string; brandNa
               มีปัญหาเท่านั้น <span className="tabular-nums text-slate-400">{issueCount.toLocaleString()}</span>
             </label>
           )}
+          {dim === "price_alert" && (
+            <button type="button" onClick={() => setRulesOpen(true)} title="ขั้นต่ำ ฿ · ต่ำกว่าระบบ % · ถูกกว่าร้านอื่น %"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50">
+              <Icon name="settings" />ตั้งเกณฑ์
+            </button>
+          )}
+          {dim === "words" && (
+            <button type="button" onClick={() => setWordsOpen(true)} title="เพิ่ม/แก้/ลบคำ · เลือกร้าน · คำแนะนำแทน"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50">
+              <Icon value="i:ban" />คลังคำต้องห้าม
+            </button>
+          )}
           {dim === "sync" && driftQueueOf(filtered, on).length > 0 && (
             <button type="button" onClick={() => startMatchQueue(filtered)} title="เปิดหน้าเทียบก่อน/หลังทีละรายการที่ไม่ตรงกับระบบ — กดยืนยันส่งเองทีละรายการ"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-300 px-3 text-sm text-violet-800 hover:bg-violet-50">
@@ -741,6 +767,8 @@ export function CrossShopView({ brandId, brandName }: { brandId: string; brandNa
         <AddToPlatformWizard open parents={addFor.parents} brandId={brandId} initialPlatformCodes={addFor.codes}
           onClose={() => { setAddFor(null); setSelected(new Set()); }} onDone={() => void swr.revalidate(true)} />
       )}
+      {rulesOpen && <PriceRulesModal open onClose={() => setRulesOpen(false)} onSaved={() => void swr.revalidate(true)} />}
+      {wordsOpen && <BannedWordsModal open onClose={() => setWordsOpen(false)} onChanged={() => void swr.revalidate(true)} />}
       {parentOpen && (
         <MasterRecordDrawer moduleKey="parent-skus-v2" apiPath="parent-skus" recordId={parentOpen} initialTab="platforms"
           navIds={pageRows.map((x) => x.id)} onClose={() => setParentOpen(null)} onChanged={() => void swr.revalidate(true)} />

@@ -13,7 +13,9 @@
  * การส่งขึ้นร้านย้อนอัตโนมัติไม่ได้ → หน้านี้คือหน้ายืนยันก่อนส่ง (ต้องกดยืนยันเอง) · ไม่แตะสต๊อก
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ERPModal } from "@/components/modal";
+import { ERPModal, ConfirmDialog } from "@/components/modal";
+import { useBannedWords, WordHitsBanner } from "./banned-words-check";
+import { findBannedWords, type WordHit } from "@/lib/banned-words";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ImageLightbox, type LightboxImage } from "@/components/image-lightbox";
@@ -73,6 +75,9 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   /** ข้อ 5: ใช้ชื่อร้านกับทุกร้าน (แก้ Color Th ของ SKU กลาง) — ค่าเริ่มต้นเปิด (ต้องมีสิทธิ์แก้สินค้า) */
   const [optCentral, setOptCentral] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  // คำต้องห้าม (2026-12-01 ข้อ 8, 10): เช็กชื่อ/รายละเอียดที่จะส่ง · คำที่ร้านแบน = ถามก่อนส่ง
+  const words = useBannedWords(open);
+  const [askWords, setAskWords] = useState(false);
 
   // 🐛 2026-11-21: เดิม apply/load ขึ้นกับ onChanged (หน้าที่เรียกส่งฟังก์ชันใหม่ทุกครั้งที่วาด) → ผลออก → หน้าที่เรียกอัปเดตป้าย → วาดใหม่
   //    → load ตัวใหม่ → useEffect โหลดซ้ำวนไม่จบ (ปุ่มยืนยันจางเพราะ "กำลังโหลด" ตลอด · ติ๊กแล้วถูกรีเซ็ต · ถามร้านซ้ำ ๆ)
@@ -113,6 +118,18 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const sysCodes = Object.entries(optPick).filter(([, v]) => v === "sys").map(([k]) => k);
   const sendKeys = [...picked].filter((k) => k !== "options" || sysCodes.length > 0);
   const tickN = sendKeys.length;
+  const wordHits = useMemo<WordHit[]>(() => {
+    if (!check || !words.length) return [];
+    const out: WordHit[] = [];
+    for (const k of ["title", "description"] as const) {
+      if (!sendKeys.includes(k)) continue;
+      const it = (check.items ?? []).find((i) => i.key === k);
+      if (!it) continue;
+      out.push(...findBannedWords(k === "title" ? it.after : (it.text?.after ?? it.after), words, check.platform_code, k === "title" ? "ชื่อ" : "รายละเอียด"));
+    }
+    return out;
+  }, [check, words, sendKeys.join("|")]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const banHits = wordHits.filter((h) => h.kind === "ban");
   const optCentralOn = optCentral && canProd;
 
   const postDrift = async (body: Record<string, unknown>) => {
@@ -152,8 +169,26 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     setPicked((p) => { const n = new Set(p); if (anySys) n.add("options"); else n.delete("options"); return n; });
   };
 
-  const send = async () => {
+  /** แทนคำต้องห้ามด้วยคำแนะนำ — เขียนลงร่างของร้านนี้ (ร้านอื่นไม่เปลี่ยน) · ย้อนได้ */
+  const replaceWords = async () => {
+    const keys = [...new Set(wordHits.filter((h) => h.suggestion).map((h) => (h.where === "ชื่อ" ? "title" : "description")))] as DriftKey[];
+    setBusyKey("words");
+    try {
+      for (const key of keys) {
+        const j = await postDrift({ action: "replace_words", key }) as { check?: Check | null; before?: unknown; replaced?: string[] };
+        if (j.check) apply(j.check);
+        const before = j.before;
+        toast.undo(`แทนคำใน${DRIFT_LABEL[key]}แล้ว: ${(j.replaced ?? []).join(", ")} (ร่างของร้านนี้)`, () => {
+          void postDrift({ action: "adopt_undo", key, before }).then((u) => { if (u.check) apply(u.check); toast.success("ย้อนกลับแล้ว"); }).catch((e) => toast.error((e as Error).message));
+        }, { ms: 10000 });
+      }
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setBusyKey(null); }
+  };
+
+  const send = async (wordsConfirmed = false) => {
     if (!listingId || (!tickN && !shopCodes.length) || !check) return;
+    if (banHits.length && !wordsConfirmed) { setAskWords(true); return; }
     // เปิดหน้าให้เช็กหลังส่ง (ของกลาง push-open · ตั้งค่าต่อคน ค่าเริ่มต้นปิด) — ต้องเรียกก่อน await (ยังอยู่ในจังหวะกด)
     const session = pushOpen.prepare(tickN ? [{ code: check.platform_code }] : []);
     let opened = false;
@@ -217,6 +252,12 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const sorted = useMemo(() => [...items].sort((a, b) => (a.state === "diff" ? 0 : 1) - (b.state === "diff" ? 0 : 1)), [items]);
 
   return (
+    <>
+    <ConfirmDialog open={askWords} onClose={() => setAskWords(false)} variant="danger"
+      onConfirm={() => { setAskWords(false); void send(true); }}
+      title="ส่งทั้งที่มีคำที่ร้านแบน?"
+      message={`เจอ ${banHits.map((h) => `"${h.word}" (${h.where})`).join(", ")} — ร้านอาจซ่อน/ลดอันดับ/แบนสินค้า · แนะนำกด "แทนด้วยคำแนะนำ" หรือแก้ข้อความก่อน`}
+      confirmText="ส่งต่อทั้งที่มีคำนี้" cancelText="กลับไปแก้" />
     <ERPModal open={open} onClose={() => { if (!sending) onClose(); }} size="xl" closeOnBackdrop={!sending}
       title={`อัปเดต ${shopName} ให้ตรงกับระบบ`}
       description={check ? (diffN ? `ไม่ตรงกับระบบ ${diffN} เรื่อง — ติ๊กเรื่องที่จะส่ง แล้วกดยืนยัน (ยังไม่ส่งจนกว่าจะกด)` : "ทุกเรื่องตรงกับระบบแล้ว") : "กำลังเทียบข้อมูลบนร้านกับระบบ…"}
@@ -258,6 +299,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
             {tickN ? <>จะส่ง: <b className="font-medium text-slate-800">{DRIFT_KEYS.filter((k) => sendKeys.includes(k)).map((k) => DRIFT_LABEL[k]).join(" · ")}</b> — เรื่องอื่นบนร้านคงเดิม</> : shopCodes.length ? null : "ยังไม่ได้ติ๊กเรื่องที่จะส่ง — ติ๊กช่องหน้าเรื่องที่อยากให้ร้านเหมือนระบบ"}
             {shopCodes.length > 0 && <span className="ml-1">{tickN ? "· " : ""}ระบบใช้ชื่อตัวเลือกของร้าน {shopCodes.length} ชื่อ{optCentralOn ? " (แก้ที่ SKU กลาง)" : " (ร่างของร้านนี้)"} — ไม่ส่งขึ้นร้าน</span>}
           </div>
+          <WordHitsBanner hits={wordHits} busy={busyKey === "words"} onReplace={canEdit ? () => void replaceWords() : undefined} />
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full min-w-[34rem] text-left">
               <thead className="bg-slate-50 text-xs text-slate-500">
@@ -365,6 +407,7 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
         </div>
       ) : null}
     </ERPModal>
+    </>
   );
 }
 

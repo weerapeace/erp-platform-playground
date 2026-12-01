@@ -55,6 +55,8 @@ import {
   type AddDecision, type AddReadinessRow, type AfterDisplay,
 } from "@/lib/platform-add-plan";
 import { CategoryFix, patchProductPlatforms, type FixSaved } from "./category-fix";
+import { WordHitsBanner } from "@/components/platform-catalog/banned-words-check";
+import type { WordHit } from "@/lib/banned-words";
 
 const ProductPlatformManager = dynamic(() => import("@/components/product-platform-manager").then((m) => m.ProductPlatformManager), { ssr: false });
 const CreateTaskModal = dynamic(() => import("@/app/tasks/create-task-modal").then((m) => m.CreateTaskModal), { ssr: false });
@@ -276,6 +278,21 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   // เปิดขายทันที (ร้านที่ลงจริงได้ + เลือกเปิดขาย) — เกิน 5 ตัวต้องพิมพ์ยืนยัน (ข้อ 4)
   const onsaleCount = plan.filter((x) => x.decision === "publish" && hasDisplayChoice(x.pf.code) && displayOf(x.pf.code) === "onsale").length;
   const needTyped = needsTypedConfirm(summary.publish, onsaleCount);
+  // คำต้องห้าม (2026-12-01 ข้อ 8): ขั้นยืนยัน → ตรวจชื่อ/รายละเอียดของตัวที่จะลง · คำที่ร้านแบน = ต้องติ๊กยอมรับก่อนลง
+  const [wordHits, setWordHits] = useState<Record<string, WordHit[]>>({});
+  const [wordsOk, setWordsOk] = useState(false);
+  const scanKey = step === STEPS.length ? plan.filter((x) => x.decision === "publish" || x.decision === "prepare").map((x) => `${x.row.id}|${x.pf.code}`).join(",") : "";
+  useEffect(() => {
+    setWordsOk(false);
+    if (!scanKey) { setWordHits({}); return; }
+    const pairs = scanKey.split(",").map((k) => { const [parent_sku_id, platform_code] = k.split("|"); return { parent_sku_id, platform_code }; });
+    let alive = true;
+    void apiFetch("/api/platform-catalog/banned-words", { method: "POST", body: JSON.stringify({ action: "scan", pairs }) })
+      .then((r) => r.json()).then((j) => { if (alive) setWordHits((j.hits ?? {}) as Record<string, WordHit[]>); }).catch(() => { if (alive) setWordHits({}); });
+    return () => { alive = false; };
+  }, [scanKey]);
+  const wordRows = Object.entries(wordHits);
+  const banWordCount = wordRows.filter(([, h]) => h.some((x) => x.kind === "ban")).length;
   const problemParents = useMemo(() => {
     const m = new Map<string, { row: AddReadinessRow; pfs: { pf: Pf; missing: string[]; row: AddReadinessRow }[] }>();
     for (const x of plan) {
@@ -341,6 +358,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   // ---------- ขั้น 3: ลง ----------
   const run = async () => {
     if (needTyped && typed.trim() !== ADD_CONFIRM_WORD) { toast.warning(`พิมพ์ "${ADD_CONFIRM_WORD}" ก่อนลงจริง`); return; }
+    if (banWordCount && !wordsOk) { toast.warning("มีคำที่ร้านแบน — แก้ข้อความก่อน หรือติ๊ก \"ลงต่อทั้งที่มีคำนี้\""); return; }
     // ⚠️ ต้องอยู่ก่อน await แรก (ยังอยู่ในจังหวะกด) — เปิดแท็บรอไว้ ส่งเสร็จพาไปหน้าที่เลือก (ปิดฟีเจอร์ = ไม่เปิดอะไร)
     const pushSession = pushOpen.prepare(plan.filter((x) => x.decision === "publish" && liveCreateEndpoint(x.pf.code)).map((x) => ({ code: x.pf.code })));
     setRunning(true); stopRef.current = false;
@@ -809,6 +827,29 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                   );
                 })()}
                 <p className="text-xs text-slate-500">ตัวที่มีบนร้านแล้ว/กำลังลงอยู่ ระบบข้ามให้เอง · ทุกตัวบันทึกประวัติว่าใครลงอะไร{summary.publish > 0 ? " · ลงจริงทีละตัว (ร้านใหญ่อาจใช้เวลาหลายนาที)" : ""}</p>
+                {wordRows.length > 0 && (
+                  <div className="space-y-1.5">
+                    {wordRows.slice(0, 20).map(([k, h]) => {
+                      const [id, code] = k.split("|");
+                      const row = list.find((x) => x.id === id);
+                      const pfName = pfs?.find((x) => x.code === code)?.name_th ?? code;
+                      return (
+                        <div key={k}>
+                          <div className="mb-0.5 text-xs text-slate-600">{row ? `${row.code}${row.name ? ` · ${row.name}` : ""}` : id} · {pfName}</div>
+                          <WordHitsBanner hits={h} compact />
+                        </div>
+                      );
+                    })}
+                    {wordRows.length > 20 && <div className="text-xs text-slate-500">และอีก {(wordRows.length - 20).toLocaleString()} รายการ</div>}
+                    <div className="text-[11px] text-slate-500">แก้ข้อความได้ที่ขั้น &quot;ดูและแก้รายละเอียด&quot; หรือแท็บแพลตฟอร์มของสินค้า · คลังคำ: เช็กข้ามร้าน › คำต้องห้าม</div>
+                    {banWordCount > 0 && (
+                      <label className="flex items-center gap-2 text-sm text-rose-700">
+                        <input type="checkbox" checked={wordsOk} onChange={(e) => setWordsOk(e.target.checked)} />
+                        ลงต่อทั้งที่มีคำที่ร้านแบน ({banWordCount.toLocaleString()} รายการ)
+                      </label>
+                    )}
+                  </div>
+                )}
                 {needTyped && (
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-rose-700">ลงจริง {summary.publish.toLocaleString()} ตัว{onsaleCount > 0 ? ` · เปิดขายทันที ${onsaleCount.toLocaleString()} ตัว` : ""} — พิมพ์ &quot;{ADD_CONFIRM_WORD}&quot; เพื่อเริ่ม</span>

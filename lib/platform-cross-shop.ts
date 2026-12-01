@@ -19,6 +19,8 @@ import { shopeeTextLength } from "@/lib/shopee-listing-edit";
 import { TTS_TITLE_MAX, ttsTitleLength } from "@/lib/tiktok-listing-edit";
 import { LAZADA_NAME_MAX } from "@/lib/lazada-listing-edit";
 import { DRIFT_LABEL, type DriftKey } from "@/lib/platform-listing-drift";
+import { cellPriceAlerts, lowestPay, type PriceAlert, type PriceRules, type PricedVariant } from "@/lib/platform-price-alert";
+import { findBannedWords, type BannedWord, type WordHit } from "@/lib/banned-words";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? v as Obj : null);
@@ -26,7 +28,7 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const num = (v: unknown): number | null => { if (v == null || v === "") return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 
 // ───────── เรื่องที่ตรวจ ─────────
-export type CrossDim = "status" | "price" | "title" | "details" | "stock" | "variants" | "sync";
+export type CrossDim = "status" | "price" | "title" | "details" | "stock" | "variants" | "sync" | "price_alert" | "words";
 export const CROSS_DIMS: { key: CrossDim; label: string; icon: string; why: string }[] = [
   { key: "status", label: "ลงร้านไหนแล้ว", icon: "layout-grid", why: "สินค้ารุ่นนี้อยู่บนร้านไหนแล้ว ร้านไหนยังไม่ลง" },
   { key: "price", label: "ราคา", icon: "cash", why: "ราคาบนร้าน เทียบราคาที่ระบบจะส่ง (ราคาขาย/ราคาเต็มของ SKU)" },
@@ -34,6 +36,8 @@ export const CROSS_DIMS: { key: CrossDim; label: string; icon: string; why: stri
   { key: "details", label: "รายละเอียด", icon: "list-details", why: "รูป · หมวด · น้ำหนัก บนร้าน (ร้านที่ไม่ส่งข้อมูลมา = ขีด)" },
   { key: "stock", label: "สต๊อก", icon: "packages", why: "สต๊อกบนแต่ละร้าน เทียบกันเอง + เทียบระบบ (ดูอย่างเดียว BigSeller ยังคุมสต๊อก)" },
   { key: "variants", label: "ตัวเลือก", icon: "palette", why: "สี/ไซซ์บนร้าน เทียบ SKU ที่เปิดขายในระบบ" },
+  { key: "price_alert", label: "ราคาผิดปกติ", icon: "alert-triangle", why: "ราคาที่ลูกค้าจ่ายบนร้าน ต่ำกว่าขั้นต่ำ · ต่ำกว่าราคาระบบเกินเกณฑ์ · ถูกกว่าร้านอื่นเกินเกณฑ์ · ต่ำกว่าทุน (เห็นเฉพาะคนมีสิทธิ์ดูต้นทุน) — ตั้งเกณฑ์ได้ · ระบบแค่เตือน ไม่แก้ราคาบนร้านให้" },
+  { key: "words", label: "คำต้องห้าม", icon: "ban", why: "คำในคลังคำต้องห้าม ที่เจอในชื่อบนร้าน หรือในรายละเอียดของระบบ (ที่จะส่งขึ้นร้าน) · ร้านแบน = แดง · ไม่อยากใช้ = เหลือง" },
   { key: "sync", label: "ตรงกับระบบ", icon: "refresh", why: "รูป · รายละเอียด · ชื่อตัวเลือก · ราคา บนร้าน เทียบกับที่ระบบจะส่ง (ตรวจทุกคืน + ตอนเปิดแท็บแพลตฟอร์มของสินค้า) · กดช่อง = เทียบสดแล้วเลือกส่งให้ตรง" },
 ];
 
@@ -77,6 +81,11 @@ export type CrossCell = {
   dups: { id: string; title: string | null; status: string | null; price: number | null }[];
   /** Website: ชื่อหน้าร้านเว็บที่มีสินค้านี้ */
   web_shops?: string[];
+  /** ราคาผิดปกติ (lib/platform-price-alert) · ราคาต่ำสุดที่ลูกค้าจ่าย (เทียบข้ามร้าน) */
+  alerts?: PriceAlert[];
+  low?: number | null;
+  /** คำต้องห้ามที่เจอ (lib/banned-words) */
+  words?: WordHit[];
 };
 /** ผล "พร้อมลง" ที่ตรวจไว้ล่วงหน้า (cron ทุกคืน / ตรวจสดล่าสุด · ตาราง platform_create_readiness) */
 export type CrossReady = { ready: boolean; on_shop: string | null; missing: string[]; at: string };
@@ -166,6 +175,12 @@ export type CellCtx = {
   saleOf: Map<string, number>;
   /** รหัส SKU ที่เปิดขายของรุ่นนี้ */
   ourCodes: string[];
+  /** ราคาผิดปกติ: เกณฑ์ + ทุนต่อรหัส SKU (ส่งมาเฉพาะคนมีสิทธิ์ดูต้นทุน) */
+  rules?: PriceRules;
+  costOf?: Map<string, number>;
+  /** คำต้องห้าม + รายละเอียดของระบบ (ข้อความที่จะส่งขึ้นร้าน) */
+  words?: readonly BannedWord[];
+  sysDesc?: string;
 };
 
 /** สรุปช่องจากรายการบนร้านที่จับคู่กับรุ่นนี้ (ไม่รวมตัวที่ไม่อยู่บนร้านแล้ว) · ไม่มีรายการ = none */
@@ -197,6 +212,26 @@ export function buildCell(code: string, listings: CellListing[], ctx: CellCtx): 
   }
   // ตัวเลือกที่ขาด: เทียบได้เฉพาะร้านที่ส่งรายการตัวเลือกมา
   if (vs.length) cell.v_missing = ctx.ourCodes.filter((c) => !covered.has(c)).length;
+  // ราคาผิดปกติ: ราคาที่ลูกค้าจ่ายรายตัวเลือก เทียบเกณฑ์ / ราคาขายระบบของ SKU นั้น / ทุน (ถ้ามีสิทธิ์)
+  if (ctx.rules) {
+    const minOf = (m: Map<string, number> | undefined) => { const xs = ctx.ourCodes.map((c) => m?.get(c)).filter((x): x is number => x != null && x > 0); return xs.length ? Math.min(...xs) : null; };
+    const priced: PricedVariant[] = vs.length
+      ? vs.map((v) => {
+        const pay = v.sale_price != null && v.sale_price > 0 && (v.price == null || v.sale_price < v.price) ? v.sale_price : v.price;
+        const erp = matchVariantSku(v.sku, ctx.byCode).erp?.code ?? null;
+        return { pay, sys: erp ? ctx.saleOf.get(erp) ?? null : null, cost: erp ? ctx.costOf?.get(erp) ?? null : null };
+      })
+      : [{ pay: s.salePrice ?? s.price, sys: minOf(ctx.saleOf), cost: minOf(ctx.costOf) }];
+    cell.alerts = cellPriceAlerts(priced, ctx.rules);
+    cell.low = lowestPay(priced);
+  }
+  // คำต้องห้าม: ชื่อบนร้าน + รายละเอียดของระบบ (ตามร้านที่คำนั้นใช้)
+  if (ctx.words?.length) {
+    cell.words = [
+      ...findBannedWords(l.title, ctx.words, code, "ชื่อบนร้าน"),
+      ...findBannedWords(ctx.sysDesc, ctx.words, code, "รายละเอียดระบบ"),
+    ];
+  }
   return cell;
 }
 
@@ -224,6 +259,8 @@ export function cellIssues(dim: CrossDim, row: CrossRow, code: string, brandName
   }
   if (c.st === "none" || c.st === "maybe") return [];
   if (code === WEBSITE) return [];   // หน้าร้านเว็บ: ตรวจได้แค่ "ลงแล้วหรือยัง" (ราคา/ชื่อ ใช้ข้อมูลระบบตรง ๆ อยู่แล้ว)
+  if (dim === "price_alert") return (c.alerts ?? []).map((a) => ({ tone: a.tone, text: a.text }));
+  if (dim === "words") return (c.words ?? []).map((w) => ({ tone: w.kind === "ban" ? "danger" as const : "warning" as const, text: `"${w.word}" ใน${w.where}${w.count > 1 ? ` ×${w.count}` : ""}` }));
   if (dim === "sync") {
     const d = row.drift?.[code];
     if (!d) return [{ tone: "info", text: "ยังไม่ได้เทียบ" }];

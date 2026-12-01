@@ -18,6 +18,8 @@ import {
   type AttrValues, type DriftItem, type DriftKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
 } from "@/lib/platform-listing-drift";
 import { auditDiff, writeAudit } from "@/lib/audit";
+import { findBannedWords, replaceBannedWords } from "@/lib/banned-words";
+import { loadBannedWords } from "@/lib/banned-words-server";
 import { buildLineCreate } from "@/lib/line-create-payload";
 import { loadLazadaCreate } from "@/app/api/lazada/create-product/load";
 import { loadTiktokCreate } from "@/app/api/tiktok-shop/create-product/load";
@@ -710,6 +712,25 @@ export async function adoptShopValue(admin: Admin, listingId: string, key: Drift
   const w = await writeDraftField(admin, c.parentId!, r.row.platform_id, c.code, key, value, userId, { listing_id: listingId, direction: "shop_to_draft" });
   if ("error" in w) return { ok: false, error: w.error, status: 400 };
   return { ok: true, before: w.before, after: value, label: key === "attrs" ? "ข้อมูลจำเพาะ" : key === "title" ? "ชื่อสินค้า" : "รายละเอียด", check: await checkListingDrift(admin, listingId, userId) };
+}
+
+/**
+ * แทนคำต้องห้ามในชื่อ/รายละเอียดที่ระบบจะส่ง ด้วยคำแนะนำ (คลังคำ platform_banned_words · เจ้าของเลือก 2026-12-01 ข้อ 10)
+ * เขียนลงร่างของร้านนี้ (ร้านอื่นไม่เปลี่ยน) → ระบบกับร้านตรงกันหลังส่ง · ย้อนด้วย adopt_undo (before) ได้
+ */
+export async function replaceWordsInDraft(admin: Admin, listingId: string, key: DriftKey, userId: string | null): Promise<AdoptResult & { replaced?: string[] }> {
+  if (key !== "title" && key !== "description") return { ok: false, error: "แทนคำได้เฉพาะชื่อและรายละเอียด", status: 400 };
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const words = await loadBannedWords(admin);
+  const current = key === "title" ? (c.sys.title ?? "") : c.sys.description;
+  const hits = findBannedWords(current, words, c.code, key === "title" ? "ชื่อ" : "รายละเอียด");
+  const { text, replaced } = replaceBannedWords(current, hits);
+  if (!replaced.length) return { ok: false, error: hits.length ? "คำที่เจอยังไม่มีคำแนะนำแทน — ไปใส่คำแนะนำในคลังคำต้องห้ามก่อน หรือแก้เองในแท็บแพลตฟอร์ม" : "ไม่เจอคำต้องห้ามแล้ว", status: 400 };
+  const w = await writeDraftField(admin, c.parentId!, r.row.platform_id, c.code, key, text, userId, { listing_id: listingId, direction: "replace_banned_words", replaced });
+  if ("error" in w) return { ok: false, error: w.error, status: 400 };
+  return { ok: true, before: w.before, after: text, label: key === "title" ? "ชื่อสินค้า" : "รายละเอียด", replaced, check: await checkListingDrift(admin, listingId, userId) };
 }
 
 /** ย้อน "ให้ระบบใช้ค่านี้" — คืนค่าเดิมในร่าง (null = ลบค่าที่ร่างเคยไม่มี) */

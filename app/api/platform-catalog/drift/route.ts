@@ -10,6 +10,7 @@
  *  POST { action:"mark", listing_id, keys }  → หลังส่งสำเร็จ: จำชุดรูปที่ส่ง + ตรวจใหม่ { check }
  *     build/mark = products.platforms.publish (นำไปสู่การแก้ร้านจริง · route ปลายทางตรวจสิทธิ์/ชนกัน/ลงประวัติเองอีกชั้น)
  *  POST { action:"adopt", listing_id, key }               → "ให้ระบบใช้ค่านี้": ค่าบนร้านตอนนี้ → ร่างของร้านนี้ (ชื่อ/รายละเอียด/ข้อมูลจำเพาะ) { before, after, label, check }
+ *  POST { action:"replace_words", listing_id, key } → แทนคำต้องห้ามในชื่อ/รายละเอียดด้วยคำแนะนำ (ร่างของร้านนี้ · ย้อนด้วย adopt_undo) { before, after, replaced, check }
  *  POST { action:"adopt_undo", listing_id, key, before }  → ย้อนกลับค่าเดิมในร่าง { check }
  *     adopt/adopt_undo = products.platforms.edit (แก้ร่างในระบบ · ไม่แตะร้าน · ประวัติ auditDiff) — เจ้าของเลือก 2026-11-23 ข้อ 1
  *  POST { action:"ignore"|"unignore", listing_id, key }   → "ข้าม (ถือว่าตรง)" / เลิกข้าม (จำใน raw.sys_sync.ignore · ฝั่งใดเปลี่ยน = เตือนใหม่) { check }
@@ -22,7 +23,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { DRIFT_KEYS, type DriftKey } from "@/lib/platform-listing-drift";
-import { adoptShopOptions, adoptShopValue, buildDriftCalls, checkListingDrift, driftListingsOfParent, listingSysVariants, loadStoredDrift, markDriftSent, setDriftIgnore, undoAdopt, undoAdoptShopOptions, type OptAdoptBefore } from "@/lib/platform-listing-drift-server";
+import { adoptShopOptions, adoptShopValue, buildDriftCalls, checkListingDrift, driftListingsOfParent, listingSysVariants, loadStoredDrift, markDriftSent, replaceWordsInDraft, setDriftIgnore, undoAdopt, undoAdoptShopOptions, type OptAdoptBefore } from "@/lib/platform-listing-drift-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown };
   try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const action = String(body.action ?? "");
-  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo"];
+  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words"];
   const perm = action === "recheck" ? "products.platforms.view" : EDIT_ACTIONS.includes(action) ? "products.platforms.edit" : "products.platforms.publish";
   const denied = await guardApi(request, perm); if (denied) return denied;
   // แก้ชื่อสีที่ SKU กลาง (ทุกร้านเปลี่ยนตาม) = ต้องมีสิทธิ์แก้สินค้าด้วย
@@ -80,6 +81,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const key = cleanKeys([body.key])[0];
     if (!key) return json({ error: "ไม่รู้ว่าเรื่องไหน" }, 400);
     const r = action === "adopt" ? await adoptShopValue(admin, listingId, key, userId) : await undoAdopt(admin, listingId, key, body.before ?? null, userId);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    const { check, ...rest } = r;
+    return json({ ...rest, check: check.ok ? check : null, error: null });
+  }
+  if (action === "replace_words") {
+    const key = cleanKeys([body.key])[0];
+    if (!key) return json({ error: "ไม่รู้ว่าเรื่องไหน" }, 400);
+    const r = await replaceWordsInDraft(admin, listingId, key, userId);
     if (!r.ok) return json({ error: r.error }, r.status);
     const { check, ...rest } = r;
     return json({ ...rest, check: check.ok ? check : null, error: null });

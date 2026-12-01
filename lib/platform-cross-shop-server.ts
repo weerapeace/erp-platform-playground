@@ -20,6 +20,8 @@ import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap } from "@/lib/lis
 import { loadSkuStock } from "@/lib/sku-stock";
 import { loadReadiness } from "@/lib/platform-readiness-store";
 import { loadStoredDrift } from "@/lib/platform-listing-drift-server";
+import { loadBannedWords, loadPriceRules } from "@/lib/banned-words-server";
+import { spreadAlerts } from "@/lib/platform-price-alert";
 import { WEBSITE, buildCell, emptyCell, listableMissing, type CellListing, type CrossRow, type CrossMaybe, type CrossShop, type CrossShopResponse } from "@/lib/platform-cross-shop";
 import type { SkuLite } from "@/lib/platform-variant-match";
 
@@ -31,7 +33,7 @@ type ParentRow = {
   id: string; code: string | null; name_th: string | null; name_platform: string | null; cover_image_r2_key: string | null;
   weight_g: number | null; size_length_cm: number | null; size_height_cm: number | null; platform_description: string | null; description: string | null;
 };
-type SkuRow = { id: string; code: string; parent_sku_id: string | null; is_active: boolean | null; sale_ok: boolean | null; list_price: number | null; fake_price: number | null };
+type SkuRow = { id: string; code: string; parent_sku_id: string | null; is_active: boolean | null; sale_ok: boolean | null; list_price: number | null; fake_price: number | null; standard_price?: number | null };
 
 /** ทำงานทีละกลุ่ม (กันยิง DB พร้อมกันเยอะเกิน) */
 async function inBatches<T, R>(items: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -40,8 +42,10 @@ async function inBatches<T, R>(items: T[], size: number, fn: (x: T) => Promise<R
   return out;
 }
 
-/** opts.suggest=false = ไม่เดาคู่ (cron ไม่ต้องใช้ช่องเหลือง) · opts.stock=false = ไม่อ่านสต๊อก */
-export async function loadCrossShop(admin: Admin, brandId: string, opts: { suggest?: boolean; stock?: boolean } = {}): Promise<Omit<CrossShopResponse, "error">> {
+/** opts.suggest=false = ไม่เดาคู่ (cron ไม่ต้องใช้ช่องเหลือง) · opts.stock=false = ไม่อ่านสต๊อก
+ *  opts.cost=true = เตือน "ต่ำกว่าทุน" ด้วย (ส่งเฉพาะคนมีสิทธิ์ products.cost.view — ทุนไม่ออกไปกับข้อมูล มีแค่ป้ายเตือน) */
+export async function loadCrossShop(admin: Admin, brandId: string, opts: { suggest?: boolean; stock?: boolean; cost?: boolean } = {}): Promise<Omit<CrossShopResponse, "error">> {
+  const [rules, words] = await Promise.all([loadPriceRules(admin), loadBannedWords(admin)]);
   const [{ data: brand }, { data: pfs }, { data: accounts }, { data: hiddenCfg }, parents] = await Promise.all([
     admin.from("brands").select("id, name").eq("id", brandId).maybeSingle(),
     admin.from("erp_platforms").select("id, code, name_th, sort_order").in("code", [...SELLING_PLATFORMS]).order("sort_order", { ascending: true }),
@@ -59,9 +63,10 @@ export async function loadCrossShop(admin: Admin, brandId: string, opts: { sugge
 
   // SKU ของแบรนด์ (ใช้จับตัวเลือกบนร้าน + ราคาที่ระบบจะส่ง) · รหัสซ้ำ = ใช้ตัวที่เปิดใช้งาน (เหมือน loadSkuLookup)
   const skus = (await inBatches(chunks(parentIds), 4, (part) => fetchAllPages<SkuRow>((from, to) => admin.from("skus_v2")
-    .select("id, code, parent_sku_id, is_active, sale_ok, list_price, fake_price").in("parent_sku_id", part)
+    .select(`id, code, parent_sku_id, is_active, sale_ok, list_price, fake_price${opts.cost ? ", standard_price" : ""}`).in("parent_sku_id", part)
     .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: SkuRow[] | null; error: unknown }>))).flat();
   const byCode = new Map<string, SkuLite>(); const fakeOf = new Map<string, number>(); const saleOf = new Map<string, number>();
+  const costOf = new Map<string, number>();
   const activeCodes = new Set<string>();
   const sellable = new Map<string, SkuRow[]>();   // parent → SKU เปิดขาย
   for (const s of skus) {
@@ -71,6 +76,7 @@ export async function loadCrossShop(admin: Admin, brandId: string, opts: { sugge
     byCode.set(s.code, { code: s.code, parent_sku_id: s.parent_sku_id, name: null });
     const f = Number(s.fake_price); if (Number.isFinite(f) && f > 0) fakeOf.set(s.code, f); else fakeOf.delete(s.code);
     const l = Number(s.list_price); if (Number.isFinite(l) && l > 0) saleOf.set(s.code, l); else saleOf.delete(s.code);
+    const cst = Number(s.standard_price); if (opts.cost && Number.isFinite(cst) && cst > 0) costOf.set(s.code, cst); else costOf.delete(s.code);
     if (active) activeCodes.add(s.code);
   }
 
@@ -121,7 +127,7 @@ export async function loadCrossShop(admin: Admin, brandId: string, opts: { sugge
     const sales = sell.map((s) => Number(s.list_price)).filter((n) => Number.isFinite(n) && n > 0);
     const fulls = sell.map((s) => Number(s.fake_price)).filter((n) => Number.isFinite(n) && n > 0);
     const stocks = sell.map((s) => stockOf.get(s.id)).filter((n): n is number => n != null);
-    const ctx = { byCode, fakeOf, saleOf, ourCodes: sell.map((s) => s.code) };
+    const ctx = { byCode, fakeOf, saleOf, ourCodes: sell.map((s) => s.code), rules, words, sysDesc: p.platform_description || p.description || "", ...(opts.cost ? { costOf } : {}) };
     const cells: CrossRow["cells"] = {};
     pfRows.forEach((pf, i) => {
       if (shops[i].state !== "on") { cells[pf.code] = emptyCell("off"); return; }
@@ -135,6 +141,9 @@ export async function loadCrossShop(admin: Admin, brandId: string, opts: { sugge
       if (c.st === "none") { const mb = maybeBy[i].get(p.id); if (mb) { c.st = "maybe"; c.maybe = mb; } }
       cells[pf.code] = c;
     });
+    // ราคาผิดปกติข้ามร้าน: ร้านที่ถูกกว่าร้านแพงสุดเกินเกณฑ์ (เทียบราคาต่ำสุดที่ลูกค้าจ่าย)
+    const spread = spreadAlerts(Object.fromEntries(Object.entries(cells).filter(([k, c]) => k !== WEBSITE && c.low != null).map(([k, c]) => [k, c.low ?? null])), rules);
+    for (const [k, a] of Object.entries(spread)) cells[k].alerts = [...(cells[k].alerts ?? []), a];
     const desc = (p.platform_description || p.description || "").trim();
     const stored = readyMap.get(p.id);
     const row: CrossRow = {
