@@ -67,6 +67,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/sku-match", keys: ["products.platforms.view", "products.platforms.edit", "products.create", "platform_orders.view"] },   // จับคู่รหัส SKU — ดู / จับคู่ / สร้าง SKU ใหม่ / แท็บรายการในออเดอร์
   { href: "/master/online-stock", keys: ["products.platforms.view", "products.platforms.edit", "pr.create"] },   // สต็อกขายออนไลน์ — ดู / ตั้งจุดเตือน+ดึงยอดจากร้าน / เปิดใบขอซื้อ
   { href: "/master/dead-stock", keys: ["products.platforms.view", "products.cost.view", "products.edit"] },   // สินค้าจมทุน + ขายดี — ดู / เห็นต้นทุน / กรอกต้นทุนเร็ว
+  { href: "/master/reorder", keys: ["products.platforms.view", "products.platforms.edit", "pr.create", "products.edit"] },   // แนะนำสั่งซื้อ/สั่งผลิต — ดู / ตั้งค่ารายรุ่น / ขอซื้อ / สั่งผลิต
   // สตูดิโอแพทเทิร์น (แอปหลัก) — ดู / สร้าง-แก้ / ลบแพทเทิร์น
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },
   // 📦 แพ็คสินค้า — แพ็ค / ดูคลิป / แดชบอร์ดคนแพ็ค / ตั้งค่า (docs/packing-station.md · 2026-11-17)

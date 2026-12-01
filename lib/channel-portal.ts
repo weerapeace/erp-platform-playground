@@ -51,6 +51,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "promo_covers", label: "เปลี่ยนปกโปรทุกร้าน", hint: "ตั้งปกโปร + ส่งขึ้นร้าน", href: "/master/promo-covers", icon: "image", perm: "products.platforms.view" },
       { key: "online_stock", label: "สต็อกขายออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
       { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },
+      { key: "reorder", label: "แนะนำสั่งซื้อ / สั่งผลิต", hint: "ของจะหมดเมื่อไหร่ · ควรสั่งเท่าไร · เปิดใบขอซื้อ/สั่งผลิต", href: "/master/reorder", icon: "shopping-cart", perm: "products.platforms.view" },
       { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
     ],
   },

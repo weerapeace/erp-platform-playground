@@ -15,6 +15,7 @@
  * ของกลางที่ใช้: ERPModal · useToast · apiFetch · ComponentPicker · WorkInstructionPanel · lib/paste-table · /api/skus/lookup
  * ใบสั่งขาย (2026-11-05): สินค้าแบรนด์ลูกค้าต้องผูกใบสั่งขาย — ส่วน MoSoLinkSection (components/mo-so-link)
  *    กติกา lib/mo-so-rule.ts · โหมดหลายรายการ: งานลูกค้าทุกบรรทัดผูกใบเดียวกัน (สร้างใหม่ = ใบแรกสร้าง ที่เหลือผูกตาม)
+ * defaultLines (2026-12-01 หน้าแนะนำสั่งผลิต /master/reorder): ส่งหลายรายการมา = เปิดในโหมดหลายรายการ เติมรหัส/จำนวนให้ (แก้/ลบบรรทัดได้ก่อนสร้าง)
  */
 import { useCallback, useEffect, useState } from "react";
 import dynamicImport from "next/dynamic";
@@ -60,8 +61,10 @@ function multiPlan(codes: string[], needs: MultiNeeds, strict: boolean) {
 }
 const inCls = "w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500";
 
-export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, defaultProductName, defaultProductImage }: {
+export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, defaultProductName, defaultProductImage, defaultLines }: {
   open: boolean;
+  /** เปิดมาในโหมด "เพิ่มหลายรายการ" พร้อมบรรทัดเหล่านี้ (image = R2 key) — ไม่ใส่ = ฟอร์มใบเดียวเหมือนเดิม */
+  defaultLines?: { code: string; qty: number; name?: string | null; image?: string | null; note?: string | null }[] | null;
   onClose: () => void;
   /** เรียกหลังสร้างสำเร็จ — หน้าที่เรียกใช้ควรรีเฟรชรายการของตัวเอง */
   onCreated?: (id: string, moNo: string) => void;
@@ -110,7 +113,11 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
     setQty(1); setDue(""); setStatus("draft"); setNote("");
     setVersions([]); setVerId(""); setBomCode(null); setBomVersion(null); setSizes([]); setSizeQty({}); setErr(null);
     setOrderDate(todayLocal()); setMulti(false); setRows([emptyRow(), emptyRow(), emptyRow()]); setProgress(""); setPasteOpen(false); setPasteText("");
-  }, [open, defaultProductSku, defaultProductName, defaultProductImage]);
+    if (defaultLines && defaultLines.length > 0) {
+      setMulti(true);
+      setRows([...defaultLines.map((l) => ({ code: l.code, qty: String(Math.max(1, Math.round(l.qty))), due: "", note: l.note ?? "", name: l.name ?? null, image: l.image ?? null })), emptyRow()]);
+    }
+  }, [open, defaultProductSku, defaultProductName, defaultProductImage, defaultLines]);
 
   /** โหลดไซส์ของสูตร (ถ้าสูตรนั้นมีไซส์ → จำนวนรวมคิดจากผลบวกต่อไซส์) */
   const loadSizes = useCallback(async (bomId: string): Promise<SizeRow[]> => {

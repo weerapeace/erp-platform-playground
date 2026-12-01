@@ -27,6 +27,8 @@ export type PrCreateItem = {
   image?: string | null;       // URL รูปย่อ (ไว้โชว์)
   image_key?: string | null;   // R2 key (เก็บลงใบขอซื้อ)
   uom?: string | null;
+  /** จำนวนตั้งต้น (ไม่ใส่ = 1) — เช่น หน้าแนะนำสั่งซื้อส่งจำนวนที่ควรสั่งมาให้ */
+  qty?: number | null;
 };
 // ownReason = เปิดช่อง "เหตุผลเฉพาะรายการนี้" · ไม่ได้ตั้ง = ใช้เหตุผลรวมของใบ
 type Row = PrCreateItem & { qty: number; ownReason?: boolean; reasonId?: string | null; reasonText?: string };
@@ -41,7 +43,7 @@ export function PrCreateModal({ items, sourceNote, onClose, onCreated }: {
   const toast = useToast();
   const { user, can } = useAuth();
   const canCreate = can("pr.create");
-  const [rows, setRows] = useState<Row[]>(() => items.map((i) => ({ ...i, qty: 1 })));
+  const [rows, setRows] = useState<Row[]>(() => items.map((i) => ({ ...i, qty: i.qty != null && i.qty > 0 ? Math.round(i.qty) : 1 })));
   const [reasonId, setReasonId] = useState<string | null>(null);
   const [reasonText, setReasonText] = useState("");
   const [note, setNote] = useState("");
