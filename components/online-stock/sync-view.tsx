@@ -2,7 +2,7 @@
 
 /**
  * แท็บ "ส่งยอดขึ้นร้าน" ในหน้าสต็อกขายออนไลน์ (ข้อ 4+5 รอบซิงก์ · 2026-11-30)
- *   การ์ดร้าน×แบรนด์: โหมด ปิด / ทดลอง / ส่งจริง (ล็อก) + เผื่อยอด → ตารางทดลอง "ถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นอะไร"
+ *   การ์ดร้าน×แบรนด์: โหมด ปิด / ดูตัวอย่าง / ส่งจริง (ล็อก) + เผื่อยอด → ตารางทดลอง "ถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นอะไร"
  *   ยอดลอยรายรุ่น (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก
  * ⚠️ หน้านี้ไม่ส่งอะไรขึ้นร้าน — ส่งจริงล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) + เจ้าของสั่งสวิตช์ใหญ่
  * ของกลาง: DataTable · useToast · ข้อมูล /api/online-stock/sync · กติกา lib/online-stock-sync
@@ -18,7 +18,7 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
-import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, EXTERNAL_TOOLS, EXTERNAL_TOOL_LABEL, externalLabel, externalStillSyncing, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus, type ExternalSync, type ExternalTool } from "@/lib/online-stock-sync";
+import { SYNC_MODES, SYNC_MODE_LABEL, SYNC_MODE_HINT, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, EXTERNAL_TOOLS, EXTERNAL_TOOL_LABEL, externalLabel, externalStillSyncing, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus, type ExternalSync, type ExternalTool } from "@/lib/online-stock-sync";
 
 type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary; live_allowed?: boolean };
 type Row = PlanLine & Record<string, unknown> & { status_label: string; note: string };
@@ -125,7 +125,8 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
     <div className="space-y-3">
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
         <Icon value="i:alert-triangle" className="mr-1" />
-        ตอนนี้โปรแกรมเดิมยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ทดลองดูอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; ล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม{masterLive ? "" : " และคุณสั่งเปิดสวิตช์ใหญ่"}
+        ตอนนี้โปรแกรมเดิมยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ดูตัวอย่างอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; ล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม{masterLive ? "" : " และคุณสั่งเปิดสวิตช์ใหญ่"}
+        <div className="mt-1 text-[11px] text-amber-800">โหมดของแต่ละร้าน: <b>ปิด</b> = ไม่คิด ไม่ส่ง · <b>ดูตัวอย่าง</b> = คิดให้ดูว่าถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นเท่าไร แต่ไม่ส่ง · <b>ส่งจริง</b> = ส่งยอดขึ้นร้านอัตโนมัติ</div>
         <div className="mt-1.5 flex flex-col gap-1">
           {brands.map(([bid, name]) => {
             const e = external[bid]; const still = externalStillSyncing(external, bid);
@@ -175,7 +176,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
                 {SYNC_MODES.map((m) => {
                   const locked = m === "live" && !c.live_allowed;
                   return (
-                    <button key={m} type="button" disabled={!canEdit || busy || (locked && c.mode !== "live")} title={locked ? `ล็อกไว้: ${externalLabel(external, c.brand_id)}${masterLive ? "" : " · สวิตช์ใหญ่ยังปิด"}` : undefined}
+                    <button key={m} type="button" disabled={!canEdit || busy || (locked && c.mode !== "live")} title={locked ? `ล็อกไว้: ${externalLabel(external, c.brand_id)}${masterLive ? "" : " · สวิตช์ใหญ่ยังปิด"}` : SYNC_MODE_HINT[m]}
                       onClick={() => c.mode !== m && void patch(c, { mode: m })}
                       className={`rounded-md border px-2 py-0.5 text-xs ${c.mode === m ? (m === "live" ? "border-rose-400 bg-rose-50 text-rose-700" : "border-blue-400 bg-blue-100 text-blue-800") : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"} disabled:opacity-50`}>
                       {locked && <Icon value="i:lock" className="mr-0.5" />}{SYNC_MODE_LABEL[m]}
@@ -198,7 +199,9 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
                 </select>
               </div>
               <div className="mt-2 text-[11px] text-slate-500">
-                จะเปลี่ยน {n0(s.up + s.down)} · ขึ้นหมด {n0(s.to_zero)} · ไม่ส่ง {n0(s.skip_no_erp + s.skip_unmatched + s.skip_ignored)}{s.shared ? ` · แชร์ยอด ${n0(s.shared)}` : ""}
+                <b className="font-medium text-slate-600">ถ้าส่งตอนนี้:</b> ยอดเปลี่ยน {n0(s.up + s.down)} รหัส · กลายเป็นหมด {n0(s.to_zero)} · ข้าม {n0(s.skip_no_erp + s.skip_unmatched + s.skip_ignored)}
+                {(s.skip_no_erp + s.skip_unmatched + s.skip_ignored) > 0 && <span className="text-slate-400"> (ยังไม่นับ {n0(s.skip_no_erp)} · ยังไม่จับคู่ {n0(s.skip_unmatched)}{s.skip_ignored ? ` · ไม่ต้องจับคู่ ${n0(s.skip_ignored)}` : ""})</span>}
+                {s.shared ? <span> · ไซซ์ใช้ยอดร่วม {n0(s.shared)}</span> : null}
               </div>
             </div>
           );
@@ -209,10 +212,10 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
       {cur && (
         <>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <b className="text-slate-800">ทดลอง: ถ้าส่งตอนนี้ {cur.label} จะเปลี่ยนเป็น</b>
+            <b className="text-slate-800">ดูตัวอย่าง: ถ้าส่งตอนนี้ {cur.label} จะเปลี่ยนเป็น</b>
             {(["change", "all", "skip"] as const).map((f) => (
               <button key={f} type="button" onClick={() => setFilter(f)} className={`rounded-full border px-3 py-1 text-xs ${filter === f ? "border-blue-400 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600"}`}>
-                {f === "change" ? `จะเปลี่ยน ${n0(cur.summary.up + cur.summary.down)}` : f === "all" ? `ทั้งหมด ${n0(cur.summary.total)}` : `ไม่ส่ง ${n0(cur.summary.skip_no_erp + cur.summary.skip_unmatched + cur.summary.skip_ignored)}`}
+                {f === "change" ? `ยอดเปลี่ยน ${n0(cur.summary.up + cur.summary.down)}` : f === "all" ? `ทั้งหมด ${n0(cur.summary.total)}` : `ข้าม ${n0(cur.summary.skip_no_erp + cur.summary.skip_unmatched + cur.summary.skip_ignored)}`}
               </button>
             ))}
             <button type="button" onClick={() => void load(true)} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs hover:bg-slate-50"><Icon value="i:refresh" />คิดใหม่</button>

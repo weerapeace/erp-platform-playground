@@ -15,7 +15,13 @@ import { ONLINE_STOCK_SHOPS, type StockShop } from "@/lib/online-stock";
 
 export const SYNC_MODES = ["off", "dry_run", "live"] as const;
 export type SyncMode = (typeof SYNC_MODES)[number];
-export const SYNC_MODE_LABEL: Record<SyncMode, string> = { off: "ปิด", dry_run: "ทดลอง", live: "ส่งจริง" };
+/** เจ้าของถาม "ทดลองคืออะไร" (2026-12-01) → เปลี่ยนเป็น "ดูตัวอย่าง" + คำอธิบายต่อโหมด */
+export const SYNC_MODE_LABEL: Record<SyncMode, string> = { off: "ปิด", dry_run: "ดูตัวอย่าง", live: "ส่งจริง" };
+export const SYNC_MODE_HINT: Record<SyncMode, string> = {
+  off: "ไม่คิด ไม่ส่ง",
+  dry_run: "ระบบคิดให้ดูว่าถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นเท่าไร แต่ไม่ส่งจริง (ไว้เทียบกับโปรแกรมเดิม)",
+  live: "ส่งยอดขึ้นร้านจริงอัตโนมัติ",
+};
 export const isSyncMode = (m: unknown): m is SyncMode => (SYNC_MODES as readonly string[]).includes(String(m));
 
 export const SHARE_MODES = ["split", "full"] as const;
@@ -34,7 +40,7 @@ export type SyncChannel = { id: string; brand_id: string; shop: StockShop; label
 export type PlanStatus = "up" | "down" | "same" | "skip_no_erp" | "skip_unmatched" | "skip_ignored";
 export const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
   up: "เพิ่มขึ้น", down: "ลดลง", same: "เท่าเดิม",
-  skip_no_erp: "ไม่ส่ง: ยังไม่มียอดในระบบ", skip_unmatched: "ไม่ส่ง: ยังไม่จับคู่", skip_ignored: "ไม่ส่ง: ตั้งไม่ต้องจับคู่",
+  skip_no_erp: "ข้าม: ยังไม่ได้นับยอดในระบบ", skip_unmatched: "ข้าม: ยังไม่จับคู่รหัส", skip_ignored: "ข้าม: ตั้งไม่ต้องจับคู่",
 };
 
 export type PlanInputCode = { shop: StockShop; code: string; brand_id: string | null; stock: number | null; sku_id: string | null; via: "mapping" | "code" | "ignored" | "none"; listing_ids?: string[] };

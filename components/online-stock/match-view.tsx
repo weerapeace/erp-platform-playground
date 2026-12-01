@@ -4,7 +4,9 @@
  * แท็บ "จับคู่รหัสร้าน" ในหน้าสต็อกขายออนไลน์ (ข้อเสนอ 1 รอบซิงก์ · 2026-11-30)
  *   รหัสตัวเลือกบนร้านที่หา SKU ไม่เจอ + ตัวเดา (มั่นใจ / น่าจะใช่ / เดา) → ยืนยันทีละแถว / ติ๊กหลายแถว / เลือก SKU เอง / ไม่ต้องจับคู่
  *   แท็บย่อย "จับคู่แล้ว" = ดู/เปลี่ยน/ยกเลิกคู่ · ทุกการบันทึกย้อนกลับได้จากแจ้งผลมุมจอ
- * ของกลาง: DataTable · ERPModal · SkuPicker · useToast · ข้อมูล /api/online-stock/match · กติกา lib/online-stock-match
+ *   2026-12-01: ป๊อปจับคู่ = ของกลาง SkuMatchDialog (ยืนยัน / สร้าง SKU ใหม่ / สร้างครบทุกไซซ์ / เลือกเอง / ไม่ต้องจับคู่)
+ *     + ติ๊กหลายแถว "สร้าง SKU ไซซ์ตามที่เดา" (ตัวสร้าง SKU กลาง /api/skus/variant-matrix) แล้วจับคู่ให้
+ * ของกลาง: DataTable · ERPModal · SkuPicker · SkuMatchDialog · useToast · ข้อมูล /api/online-stock/match · กติกา lib/online-stock-match
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -12,6 +14,8 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
+import { SkuMatchDialog } from "@/components/sku-matcher";
+import { sizeOfCode, sizeSiblings, nameWithSize } from "@/lib/sku-matcher";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
@@ -40,6 +44,8 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const [saving, setSaving] = useState(false);
   const [resetKey, setResetKey] = useState(0);
   const [bulkAsk, setBulkAsk] = useState<Row[] | null>(null);
+  const [matchFor, setMatchFor] = useState<Row | MRow | null>(null);
+  const [sizeAsk, setSizeAsk] = useState<Row[] | null>(null);
   const BULK_MAX = 2000;
 
   const load = useCallback(async (fresh = false) => {
@@ -55,8 +61,8 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   }, [shop]);
   useEffect(() => { void load(); }, [load]);
 
-  const post = async (items: Save[], opts: { undo?: boolean; msg?: string } = {}) => {
-    if (!items.length) return;
+  const post = async (items: Save[], opts: { undo?: boolean; msg?: string } = {}): Promise<boolean> => {
+    if (!items.length) return false;
     setSaving(true);
     try {
       const r = await apiFetch("/api/online-stock/match", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) });
@@ -66,11 +72,40 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
       const skipped = (j.skipped ?? []) as string[];
       if (opts.undo) toast.success("ย้อนกลับแล้ว");
       else toast.undo(`${opts.msg ?? "บันทึกแล้ว"} ${n0(j.saved)} รายการ${skipped.length ? ` · ข้าม ${skipped.length}` : ""}`,
-        () => post(prev.map((p) => ({ shop: p.shop, code: p.code, brand_id: p.brand_id, sku_id: p.sku_id, ignore: p.ignore })), { undo: true }), { ms: 10000 });
+        async () => { await post(prev.map((p) => ({ shop: p.shop, code: p.code, brand_id: p.brand_id, sku_id: p.sku_id, ignore: p.ignore })), { undo: true }); }, { ms: 10000 });
       setResetKey((k) => k + 1);
       await load(true); onChanged();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+      return true;
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); return false; }
     finally { setSaving(false); }
+  };
+  const mustPost = async (items: Save[], msg: string) => { if (!(await post(items, { msg }))) throw new Error("บันทึกการจับคู่ไม่สำเร็จ"); };
+
+  /** ติ๊กหลายแถว → สร้าง SKU ไซซ์ตามที่ระบบเดา (ตัดไซซ์ท้ายรหัส) ใต้รุ่นเดียวกับสีที่เดา แล้วจับคู่ให้ */
+  const createSizes = async (rows: Row[]) => {
+    const groups = new Map<string, Row[]>();
+    for (const r of rows) {
+      if (!r.suggestion || !sizeOfCode(r.code, r.suggestion.code, r.label)) continue;
+      if (r.code.toUpperCase() === r.suggestion.code.toUpperCase()) continue;
+      (groups.get(r.suggestion.sku_id) ?? groups.set(r.suggestion.sku_id, []).get(r.suggestion.sku_id)!).push(r);
+    }
+    if (!groups.size) { toast.error("ไม่มีแถวที่เดาจากการตัดไซซ์ — สร้างทีละตัวในป๊อปจับคู่แทน"); return; }
+    setSaving(true);
+    const pairs: Save[] = []; const fails: string[] = [];
+    try {
+      for (const [baseId, list] of [...groups].slice(0, 60)) {
+        const b = await apiFetch(`/api/master-v2/skus/${baseId}`).then((x) => x.json()).catch(() => null);
+        const d = (b?.data ?? null) as Record<string, unknown> | null;
+        if (!d?.parent_sku_id) { fails.push(`${list[0].suggestion?.code}: ไม่อยู่ในรุ่น`); continue; }
+        const rowsIn = list.map((r) => { const sz = sizeOfCode(r.code, String(d.code), r.label); return { code: r.code, color: (d.color_th as string) ?? (d.color as string) ?? "", dim2_value: sz ?? "", dim2_code: sz ?? "", list_price: d.list_price ?? null, name_th: nameWithSize((d.name_th as string) ?? String(d.code), sz) }; });
+        const res = await apiFetch("/api/skus/variant-matrix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: d.parent_sku_id, dimension2_name: "ไซซ์", rows: rowsIn }) });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || j.error) { fails.push(`${String(d.code)}: ${j.error ?? "สร้างไม่สำเร็จ"}`); continue; }
+        for (const s of (j.skus ?? []) as { id: string; code: string }[]) { const r = list.find((x) => x.code === s.code); if (r) pairs.push({ shop: r.shop, code: r.code, brand_id: r.brand_id, sku_id: s.id }); }
+      }
+    } finally { setSaving(false); }
+    if (fails.length) toast.error(`สร้างไม่ได้ ${fails.length} สี: ${fails.slice(0, 3).join(" · ")}`);
+    if (pairs.length) await post(pairs, { msg: `สร้าง SKU ไซซ์ + จับคู่แล้ว` });
   };
 
   const queue: Row[] = useMemo(() => (data?.items ?? [])
@@ -100,12 +135,13 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   ];
   const qActions: RowAction<Row>[] = canEdit ? [
     { id: "accept", label: "ยืนยันตามที่เดา", variant: "success", showLabel: true, defaultPlacement: "inline", onClick: (r) => void accept([r]), show: (r) => !!r.suggestion },
-    { id: "pick", label: "เลือก SKU เอง", onClick: (r) => setPick({ rows: [r], value: null }) },
+    { id: "pick", label: "จับคู่ / สร้าง SKU ใหม่", showLabel: true, onClick: (r) => setMatchFor(r) },
     { id: "ignore", label: "ไม่ต้องจับคู่ (ไม่มีในระบบ)", onClick: (r) => void ignore([r]) },
   ] : [];
   const qBulk: BulkAction<Row>[] = canEdit ? [
     { label: "ยืนยันตามที่เดา", onClick: (rows) => void accept(rows) },
     { label: "เลือก SKU เดียวกันให้ทั้งหมด", keepSelection: true, onClick: (rows) => setPick({ rows, value: null }) },
+    ...(can("products.create") ? [{ label: "สร้าง SKU ไซซ์ตามที่เดา + จับคู่", keepSelection: true, onClick: (rows: Row[]) => setSizeAsk(rows) }] : []),
     { label: "ไม่ต้องจับคู่", onClick: (rows) => void ignore(rows) },
   ] : [];
 
@@ -116,7 +152,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     { id: "updated_at", accessorKey: "updated_at", header: "แก้ล่าสุด", size: 120, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.updated_at ? new Date(row.original.updated_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) : "—"}</span> },
   ];
   const mActions: RowAction<MRow>[] = canEdit ? [
-    { id: "change", label: "เปลี่ยน SKU", onClick: (r) => setPick({ rows: [r], value: null }) },
+    { id: "change", label: "เปลี่ยน SKU / สร้าง SKU ใหม่", onClick: (r) => setMatchFor(r) },
     { id: "unlink", label: "ยกเลิกคู่", variant: "danger", onClick: (r) => void unlink([r]) },
   ] : [];
 
@@ -172,6 +208,21 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
       <ConfirmDialog open={!!bulkAsk} onClose={() => setBulkAsk(null)} title={`ยืนยันจับคู่ ${n0(bulkAsk?.length ?? 0)} รหัสตามที่ระบบเดา`}
         message={`ระบบจะจับคู่ตามคอลัมน์ "ระบบเดาว่าเป็น" ทุกแถวที่เห็นในกลุ่มนี้ (ร้าน/คำค้นที่กรองอยู่) · ย้อนกลับได้ทันทีจากแจ้งผลมุมจอ หรือยกเลิกทีละคู่ในแท็บ "จับคู่แล้ว" · ไม่แตะอะไรบนร้าน`}
         confirmText="ยืนยันจับคู่" loading={saving} onConfirm={() => { const rows = bulkAsk ?? []; setBulkAsk(null); void accept(rows); }} />
+
+      <ConfirmDialog open={!!sizeAsk} onClose={() => setSizeAsk(null)} loading={saving} title={`สร้าง SKU ไซซ์ให้ ${n0(sizeAsk?.length ?? 0)} รหัส?`}
+        message="ระบบจะสร้าง SKU ใหม่ตามรหัสบนร้าน (เช่น MGN188-03L) ใต้รุ่นเดียวกับสีที่เดา คัดลอกสี/ราคา ใส่ไซซ์ในชื่อ แล้วจับคู่ให้ · เฉพาะแถวที่เดาจากการตัดไซซ์ · รหัสที่มีอยู่แล้วไม่สร้างซ้ำ · SKU ใหม่ต้องนับสต็อกแยก · แก้/ปิด SKU ภายหลังได้ที่หน้า SKU"
+        confirmText="สร้าง + จับคู่" onConfirm={() => { const rows = sizeAsk ?? []; setSizeAsk(null); void createSizes(rows); }} />
+
+      <SkuMatchDialog item={matchFor ? {
+          code: matchFor.code, label: (matchFor as Row).label ?? null, source: `${STOCK_SHOP_LABEL[matchFor.shop]}`,
+          suggestion: (matchFor as Row).suggestion ? { sku_id: (matchFor as Row).suggestion!.sku_id, code: (matchFor as Row).suggestion!.code, color: (matchFor as Row).suggestion!.color, confidence: CONFIDENCE_LABEL[(matchFor as Row).suggestion!.confidence], why: (matchFor as Row).suggestion!.why } : null,
+          current: (matchFor as MRow).sku_id ? { sku_id: (matchFor as MRow).sku_id!, code: (matchFor as MRow).sku_code ?? "" } : null,
+        } : null}
+        siblings={matchFor && (matchFor as Row).suggestion ? sizeSiblings(matchFor.code, queue).filter((x) => x.suggestion?.sku_id === (matchFor as Row).suggestion!.sku_id).map((x) => ({ code: x.code, label: x.label })) : []}
+        onClose={() => setMatchFor(null)}
+        onMatch={(skuId, skuCode) => mustPost([{ shop: matchFor!.shop, code: matchFor!.code, brand_id: (matchFor as Row).brand_id ?? null, sku_id: skuId }], `จับคู่กับ ${skuCode} แล้ว`)}
+        onMatchMany={(pairs) => mustPost(pairs.map((p) => { const r = queue.find((x) => x.code === p.code); return { shop: r?.shop ?? matchFor!.shop, code: p.code, brand_id: r?.brand_id ?? (matchFor as Row).brand_id ?? null, sku_id: p.sku_id }; }), "สร้าง SKU + จับคู่แล้ว")}
+        onIgnore={() => mustPost([{ shop: matchFor!.shop, code: matchFor!.code, brand_id: (matchFor as Row).brand_id ?? null, sku_id: null, ignore: true }], "ตั้งเป็นไม่ต้องจับคู่")} />
 
       {pick && (
         <ERPModal open onClose={() => !saving && setPick(null)} title={`เลือก SKU ให้ ${pick.rows.length} รหัส`} size="sm"

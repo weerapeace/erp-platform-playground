@@ -74,11 +74,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (dupInList) return NextResponse.json({ error: `รหัส "${dupInList}" ซ้ำกันในรายการ` }, { status: 400 });
 
   // รหัสที่มีอยู่แล้วในระบบ → ข้าม (ทำให้กดซ้ำได้ปลอดภัย)
-  const { data: clash } = await admin.from("skus_v2").select("code").in("code", codes);
+  const { data: clash } = await admin.from("skus_v2").select("id, code").in("code", codes);
   const existing = new Set(((clash ?? []) as { code: string }[]).map((c) => c.code));
+  // skus = id ของทุกรหัสในรายการ (สร้างใหม่ + มีอยู่แล้ว) — ตัวจับคู่สินค้า (components/sku-matcher) ใช้จับคู่ต่อทันที
+  const existingSkus = ((clash ?? []) as { id: string; code: string }[]);
   const skipped = codes.filter((c) => existing.has(c));
   const toCreate = inRows.filter((r) => !existing.has(String(r.code).trim()));
-  if (toCreate.length === 0) return NextResponse.json({ ok: true, created: 0, skipped, error: null });
+  if (toCreate.length === 0) return NextResponse.json({ ok: true, created: 0, skipped, skus: existingSkus, error: null });
 
   const payload = toCreate.map((r) => {
     const code = String(r.code).trim();
@@ -104,5 +106,5 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { data: inserted, error } = await admin.from("skus_v2").insert(payload).select("id, code");
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   await writeAudit(admin, { action: "create", entityType: "skus_v2", entityId: parent_sku_id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { via: "variant_matrix", dimension2: dim2Name, created: (inserted ?? []).length, skipped: skipped.length, codes: (inserted ?? []).map((s) => s.code) } });
-  return NextResponse.json({ ok: true, created: (inserted ?? []).length, skipped, error: null });
+  return NextResponse.json({ ok: true, created: (inserted ?? []).length, skipped, skus: [...((inserted ?? []) as { id: string; code: string }[]), ...existingSkus], error: null });
 }

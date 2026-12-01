@@ -373,6 +373,14 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "ตัวที่ใช้จริงทั้งระบบ — ProductPicker ตัวเก่า (สินค้าชุดทดลอง) ลบแล้ว 2026-11-07",
   },
   {
+    key: "sku-matcher", label: "ตัวจับคู่สินค้า (รหัสจากที่อื่น ↔ SKU)", code: "SkuMatchDialog · lib/sku-matcher", category: "pick",
+    source: { path: "components/sku-matcher", names: ["SkuMatchDialog"] },
+    what: "ป๊อปจับคู่รหัสจากที่อื่น (รหัสบนร้าน / ไฟล์ BigSeller / รายการออเดอร์) กับ SKU ในระบบ — ยืนยันตามที่ระบบเดา · เลือก SKU เอง (SkuPicker) · ＋ สร้าง SKU ใหม่ด้วยฟอร์ม SKU กลาง (SkuFormModal คัดลอกจาก SKU ที่ใกล้สุด · ไซซ์ใส่ในชื่อ) แล้วจับคู่ทันที · สร้างครบทุกไซซ์ของสีนั้นผ่าน /api/skus/variant-matrix · ไม่ต้องจับคู่ / ยกเลิกจับคู่ (ถ้าหน้าส่ง callback มา)",
+    when: "ทุกงานที่ต้องบอกว่า \"รหัสนี้คือ SKU ไหน\" — แท็บจับคู่รหัสร้าน (หน้าสต็อกขายออนไลน์) · หน้าซิงค์สต๊อก BigSeller · (ต่อไป) รายการออเดอร์/ออเดอร์จากเมล/รับคืนที่จับคู่ไม่ได้",
+    notWhen: "เลือกสินค้าเฉย ๆ ในฟอร์ม ใช้ SkuPicker · ป๊อปนี้ไม่บันทึกเอง — หน้าที่เรียกต้องส่ง onMatch ที่บันทึกลงที่ของตัวเอง",
+    doc: "online-stock.md",
+  },
+  {
     key: "sku-multi-picker", label: "เลือกสินค้าหลายตัว", code: "SkuMultiPickerModal", category: "pick",
     source: { path: "components/sku-multi-picker" },
     what: "ป๊อปเลือกสินค้าหลายตัวพร้อมกัน กรองตามแท็ก/แบรนด์ · วางรหัสหลายตัวจาก Excel ในช่องค้น → ติ๊กให้ + บอกรหัสที่ไม่พบ (POST /api/pickers/skus { codes }) · วางรหัสหลายตัวจาก Excel ในช่องค้น → ติ๊กให้ + บอกรหัสที่ไม่พบ (POST /api/pickers/skus { codes }) · วางรหัสหลายตัวจาก Excel ในช่องค้น → ติ๊กให้ + บอกรหัสที่ไม่พบ (POST /api/pickers/skus { codes })",
