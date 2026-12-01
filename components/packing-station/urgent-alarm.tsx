@@ -32,7 +32,6 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
   const [busy, setBusy] = useState(false);
   const [pulse, setPulse] = useState<FlashPulse | null>(null);
   const [, setTick] = useState(0);                 // อัปเดต "เหลือกี่นาที"
-  const soundLoaded = useRef(false);
   const on = allowed && urgentAlertOn(cfg, appKey);
 
   const activeRef = useRef(false);   // แอปนี้ต้องเตือนไหม (ตามค่าตั้งล่าสุด) — ไม่ต้อง = ถามห่าง ๆ แค่เช็กค่าตั้ง
@@ -42,6 +41,11 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
     if (j === null) { setAllowed(false); return; }
     if (!j) return;   // เน็ตหลุด — รอบหน้าลองใหม่
     activeRef.current = urgentAlertOn(j.config, appKey);
+    if (activeRef.current) {
+      // เสียงล่าสุดทุกรอบ (หัวหน้าเพิ่งอัด/อัปเสียงใหม่ในหน้าตั้งค่า = คนละกรอบกับป๊อปนี้) · ถอดใหม่เฉพาะตอนเปลี่ยน
+      setPackMasterVolume(loadSettings().soundVolume || 1);
+      await loadOnePackSound("urgent");
+    }
     setCfg(j.config); setOrders(activeRef.current ? j.orders ?? [] : []);
   }, [appKey]);
 
@@ -57,14 +61,6 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
     document.addEventListener("visibilitychange", vis);
     return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", vis); };
   }, [allowed, refresh]);
-
-  // เสียง: โหลดไฟล์ "งานส่งด่วนเข้า" ครั้งเดียว + ความดังรวมของเครื่องนี้ (ตั้งที่สถานีแพ็ค)
-  useEffect(() => {
-    if (!on || soundLoaded.current) return;
-    soundLoaded.current = true;
-    setPackMasterVolume(loadSettings().soundVolume || 1);
-    void loadOnePackSound("urgent");
-  }, [on]);
 
   // เช็กว่าเบราว์เซอร์ยอมให้มีเสียงหรือยัง (ต้องแตะจอชั้นนอก 1 ครั้ง)
   useEffect(() => {

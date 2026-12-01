@@ -30,16 +30,22 @@ async function audioFor(m: SoundMeta): Promise<string | null> {
   return j.audio as string;
 }
 
-/** โหลดเสียงกลางตัวเดียว + ตั้งให้ตัวเล่น (ป๊อปเตือนงานด่วนในเชลล์แอป ไม่ต้องโหลดทั้งชุด) · ไม่มีไฟล์ = ใช้เสียงเดิมของระบบ */
+/** โหลดเสียงกลางตัวเดียว + ตั้งให้ตัวเล่น (ป๊อปเตือนงานด่วนในเชลล์แอป ไม่ต้องโหลดทั้งชุด) · ไม่มีไฟล์ = ใช้เสียงเดิมของระบบ
+ *  เรียกซ้ำได้ทุกรอบ: ถอดไฟล์ใหม่เฉพาะตอนเสียง/ความดังเปลี่ยน (หัวหน้าเพิ่งอัด/อัปทับ → ป๊อปได้เสียงใหม่โดยไม่ต้องรีเฟรช · พบ 2026-12-01) */
+const loadedSig: Partial<Record<PackSound, string>> = {};
 export async function loadOnePackSound(key: PackSound): Promise<void> {
   try {
     const r = await apiFetch("/api/packing/sounds");
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return;
-    const m = ((j.sounds ?? []) as SoundMeta[]).find((s) => s.key === key);
-    if (!m) return;
+    const m = ((j.sounds ?? []) as SoundMeta[]).find((s) => s.key === key) ?? blank(key);
+    const sig = `${m.updated_at ?? ""}|${m.volume}|${m.has_audio}`;
+    if (loadedSig[key] === sig) return;
     const audio = await audioFor(m).catch(() => null);
-    setPackSoundEntry(key, { buffer: audio ? await decodeSound(audio) : null, volume: m.volume });
+    const buffer = audio ? await decodeSound(audio) : null;
+    if (audio && !buffer) return;   // ถอดไม่ได้ (เช่น เครื่องยังไม่พร้อม) — รอบหน้าลองใหม่
+    setPackSoundEntry(key, { buffer, volume: m.volume });
+    loadedSig[key] = sig;
   } catch { /* เน็ตหลุด — ใช้เสียงเดิม */ }
 }
 
