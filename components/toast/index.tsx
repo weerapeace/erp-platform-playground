@@ -143,25 +143,35 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       {mounted && createPortal(
         <div data-tm-toasts="" className="fixed top-4 right-4 z-[300] flex flex-col gap-2 max-w-[90vw]">
-          {items.map((t) => (
-            <div key={t.id} onClick={() => remove(t.id)} data-tm-toast={t.variant}
-              className={`${STYLE[t.variant].bg} text-white text-sm px-4 py-2.5 rounded-lg shadow-lg flex flex-wrap items-start gap-2 cursor-pointer animate-[slideIn_0.15s_ease-out] max-w-md`}>
-              <span className="font-bold flex-shrink-0">{STYLE[t.variant].icon}</span>
-              <span className="flex-1 min-w-0 break-words">{t.msg}</span>
-              {t.action && (
-                <button type="button" onClick={(e) => { e.stopPropagation(); remove(t.id); t.action!.onClick(); }}
-                  className="-my-1 flex-shrink-0 rounded-md bg-white/20 px-2.5 py-1 text-[13px] font-semibold hover:bg-white/30">
-                  {t.action.label}{t.until ? <Countdown until={t.until} /> : null}
-                </button>
-              )}
-              {t.variant === "error" && <CopyDetailsButton text={buildErrorReport(t.msg, t.details)} />}
-              {t.more?.map((a) => (
-                <button key={a.label} type="button" onClick={(e) => { e.stopPropagation(); remove(t.id); a.onClick(); }}
-                  className="-my-1 flex-shrink-0 rounded-md bg-white/20 px-2.5 py-1 text-[13px] font-semibold hover:bg-white/30">{a.label}</button>
-              ))}
-              <span className="opacity-60 flex-shrink-0">✕</span>
-            </div>
-          ))}
+          {items.map((t) => {
+            // ปุ่ม 2 ปุ่มขึ้นไป → วางแถวใหม่ใต้ข้อความ (วางข้าง ๆ แล้วข้อความถูกบีบเหลือคำละบรรทัด — 2026-12-01)
+            const stacked = !!t.action && (t.more?.length ?? 0) > 0;
+            const btnCls = `${stacked ? "" : "-my-1 "}flex-shrink-0 rounded-md bg-white/20 px-2.5 py-1 text-[13px] font-semibold hover:bg-white/30`;
+            const buttons = (
+              <>
+                {t.action && (
+                  <button type="button" onClick={(e) => { e.stopPropagation(); remove(t.id); t.action!.onClick(); }} className={btnCls}>
+                    {t.action.label}{t.until ? <Countdown until={t.until} /> : null}
+                  </button>
+                )}
+                {t.more?.map((a) => (
+                  <button key={a.label} type="button" onClick={(e) => { e.stopPropagation(); remove(t.id); a.onClick(); }} className={btnCls}>{a.label}</button>
+                ))}
+              </>
+            );
+            return (
+              <div key={t.id} onClick={() => remove(t.id)} data-tm-toast={t.variant}
+                className={`${STYLE[t.variant].bg} text-white text-sm px-4 py-2.5 rounded-lg shadow-lg flex flex-wrap items-start gap-2 cursor-pointer animate-[slideIn_0.15s_ease-out] max-w-md`}>
+                <span className="font-bold flex-shrink-0">{STYLE[t.variant].icon}</span>
+                <span className="flex-1 min-w-0 break-words">{t.msg}</span>
+                {!stacked && t.action && buttons}
+                {t.variant === "error" && <CopyDetailsButton text={buildErrorReport(t.msg, t.details)} />}
+                {!stacked && !t.action && buttons}
+                <span className="opacity-60 flex-shrink-0">✕</span>
+                {stacked && <div className="basis-full flex flex-wrap gap-2 pl-6">{buttons}</div>}
+              </div>
+            );
+          })}
         </div>,
         document.body,
       )}
