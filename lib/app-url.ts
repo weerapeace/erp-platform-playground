@@ -18,11 +18,11 @@ export function appBaseUrl(): string {
 
 /**
  * ที่อยู่ "พากลับหลังกดเชื่อมร้าน" ของ Shopee / Lazada / TikTok / Meta — ต้องตรงกับที่ลงทะเบียนไว้ในหน้าแอปของแต่ละเจ้า
- * แยกจาก appBaseUrl เพื่อย้ายโดเมนได้โดยปุ่มเชื่อมร้านไม่พัง: ค่าเริ่ม = ที่อยู่เดิม จนกว่าจะแก้ในหน้าแอปครบทุกเจ้า
- * แล้วค่อยตั้ง env PLATFORM_OAUTH_BASE_URL=https://isgtrading.com (หรือเปลี่ยนค่าเริ่มตรงนี้)
+ * แยกจาก appBaseUrl เพื่อย้ายโดเมนได้โดยปุ่มเชื่อมร้านไม่พัง · 2026-12-01 เจ้าของแก้หน้าแอปครบ 4 เจ้าแล้ว → ค่าเริ่ม = โดเมนหลัก
+ * ย้อนกลับฉุกเฉิน (ถ้าเชื่อมร้านไม่ผ่าน): ตั้ง env PLATFORM_OAUTH_BASE_URL = APP_URL_LEGACY แล้ว redeploy
  */
 export function platformOAuthBaseUrl(): string {
-  return trimUrl(process.env.PLATFORM_OAUTH_BASE_URL || APP_URL_LEGACY);
+  return trimUrl(process.env.PLATFORM_OAUTH_BASE_URL || APP_URL_DEFAULT);
 }
 
 /** แปลงลิงก์ในระบบ ("/api/…", "/master/…") เป็นลิงก์เต็ม · ลิงก์เต็มอยู่แล้ว = คืนเดิม */

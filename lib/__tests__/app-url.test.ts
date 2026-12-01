@@ -24,8 +24,12 @@ describe("appBaseUrl", () => {
 });
 
 describe("platformOAuthBaseUrl (ปุ่มเชื่อมร้าน)", () => {
-  it("ค่าเริ่ม = ที่อยู่เดิม (ตรงกับที่ลงทะเบียนในหน้าแอป Shopee/Lazada/Meta) แม้ appBaseUrl ย้ายแล้ว", () => {
-    vi.stubEnv("PLATFORM_OAUTH_BASE_URL", ""); vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://isgtrading.com");
+  it("ค่าเริ่ม = โดเมนหลัก (เจ้าของแก้หน้าแอป Shopee/Lazada/TikTok/Meta ครบแล้ว 2026-12-01)", () => {
+    vi.stubEnv("PLATFORM_OAUTH_BASE_URL", "");
+    expect(platformOAuthBaseUrl()).toBe(APP_URL_DEFAULT);
+  });
+  it("ย้อนกลับได้ด้วย env = ที่อยู่เดิม", () => {
+    vi.stubEnv("PLATFORM_OAUTH_BASE_URL", APP_URL_LEGACY);
     expect(platformOAuthBaseUrl()).toBe(APP_URL_LEGACY);
   });
   it("ตั้ง PLATFORM_OAUTH_BASE_URL = ใช้ค่านั้น", () => {
