@@ -204,13 +204,15 @@ function NumField({ value, onCommit, min, max, label, step = 0.1, className = "w
 }
 
 export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis = "box", title, multiNote, materials = [], defaultMats = [], onMaterialCreated,
-  embedded = false, readonly = false, onChange, initialRefs = [], refPicker, initialSel = null, footerNote, inject, onSelChange, selectPid, onLive, seams, onSeamsChange, initialTool, pieceInfoFields, matProps, onMatPropsChange, innerLines = false, hidePids = null, pieceLinks = false, unit: unitProp, seamTol, lockPids = null, flagged = null, focusEdge = null, onToolChange, level = 3, toolReq = null, ghosts = null, initialEdit = false }: {
+  embedded = false, readonly = false, onChange, initialRefs = [], refPicker, initialSel = null, footerNote, inject, onSelChange, selectPid, onLive, seams, onSeamsChange, initialTool, pieceInfoFields, matProps, onMatPropsChange, innerLines = false, hidePids = null, pieceLinks = false, unit: unitProp, seamTol, lockPids = null, flagged = null, focusEdge = null, onToolChange, level = 3, toolReq = null, ghosts = null, initialEdit = false, fabricRef = null }: {
   /** รูปชิ้นของรุ่นเทียบ (Bag CAD รอบ H) — วาดเส้นประชมพูใต้ชิ้น กดไม่ได้ · null = ไม่วาด */
   ghosts?: { shape: Shape; holes?: Shape[]; color?: string }[] | null;
   /** โหมดของสตูดิโอ (Bag CAD รอบ D): 1 เริ่มต้น = เครื่องมือหลัก + ชื่อบนปุ่ม + แผงขวาแบบย่อ · 2 มาตรฐาน · 3 ขั้นสูง (ค่าเริ่ม = ทุกอย่างแบบเดิม) — เปลี่ยนแค่สิ่งที่โชว์ ข้อมูลไม่เปลี่ยน */
   level?: 1 | 2 | 3;
   /** เปิดมาแล้วเข้าแก้จุดชิ้นแรกทันที (ถือลูกศรขาว) — ปุ่ม "ปรับทรง" ในหน้าคิดผ้า */
   initialEdit?: boolean;
+  /** ผ้าอ้างอิงตั้งต้น (กรอบ หน้ากว้าง × ยาว บนกระดาน · เจ้าของขอ 2026-12-01) — เช่น หน้าคำนวณผ้าส่งหน้ากว้างผ้าที่ใช้ได้มา */
+  fabricRef?: { width_cm: number; length_cm?: number | null } | null;
   /** สั่งถือเครื่องมือจากภายนอก (ช่องค้นหาเครื่องมือ) — nonce เปลี่ยน = 1 ครั้ง */
   toolReq?: { nonce: number; tool: Tool } | null;
   /** แจ้งเมื่อเปลี่ยนเครื่องมือ (บทเรียนนับว่าเปิดไม้บรรทัดแล้ว ฯลฯ) */
@@ -1359,6 +1361,18 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
 
   const rows = useMemo(() => pieces.map((p, i) => ({ p, i, g: geo.get(p.id) ?? pieceGeometry(p) })), [pieces, geo]);
   const total = rows.reduce((s, r) => s + (basis === "box" ? r.g.cutBox.w * r.g.cutBox.h : r.g.cutArea) * r.p.count, 0);
+  // ── ผ้าอ้างอิง: กรอบ หน้ากว้าง × ยาว ที่มุม (0,0) — ตัวช่วยดู ไม่ใช่ชิ้น · ชิ้นล้นขอบ = กรอบแดง ──
+  const [fab, setFab] = useState<{ w: number; l: number; show: boolean }>(() => ({ w: Math.round((fabricRef?.width_cm ?? 0) * 10) / 10, l: Math.round((fabricRef?.length_cm ?? (fabricRef?.width_cm ? 100 : 0)) * 10) / 10, show: !!fabricRef?.width_cm }));
+  const fabOn = fab.show && fab.w > 0 && fab.l > 0;
+  const fabStat = useMemo(() => {
+    if (!fabOn) return null;
+    let inArea = 0; const out: string[] = [];
+    for (const r of rows) {
+      const b = r.g.cutBox, inside = b.x >= -1e-6 && b.y >= -1e-6 && b.x + b.w <= fab.w + 1e-6 && b.y + b.h <= fab.l + 1e-6;
+      if (inside) inArea += r.g.cutArea; else out.push(r.p.id);
+    }
+    return { pct: (inArea / (fab.w * fab.l)) * 100, left: Math.max(0, fab.w * fab.l - inArea), out };
+  }, [fabOn, fab.w, fab.l, rows]);
   const lineCount = rows.reduce((s, r) => s + Math.max(1, r.p.mats.length), 0);
   const noMat = rows.filter((r) => !r.p.mats.length).length;
 
@@ -2404,6 +2418,12 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
                 ))}
                 {ticks(view.x, view.w, gridStep).map((x) => <line key={`gx${x}`} x1={x} x2={x} y1={view.y} y2={view.y + vh} stroke={isMajor(x, rs.major) ? COLORS.gridMajor : COLORS.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
                 {ticks(view.y, vh, gridStep).map((y) => <line key={`gy${y}`} y1={y} y2={y} x1={view.x} x2={view.x + view.w} stroke={isMajor(y, rs.major) ? COLORS.gridMajor : COLORS.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
+                {fabOn && (
+                  <g data-fabric-ref style={{ pointerEvents: "none" }}>
+                    <rect x={0} y={0} width={fab.w} height={fab.l} fill="rgba(29,158,117,0.05)" stroke="#1D9E75" strokeWidth={2} strokeDasharray="8 5" vectorEffect="non-scaling-stroke" />
+                    <text x={0.4} y={-0.5} fontSize={12 / Math.max(0.01, ppc)} fill="#0F6E56">{t(`ผ้า ${fmtN(fab.w)} × ${fmtN(fab.l)} ${uL}`, `Fabric ${fmtN(fab.w)} × ${fmtN(fab.l)} ${uL}`)}</text>
+                  </g>
+                )}
                 {ghosts && ghosts.length > 0 && <g data-ghosts style={{ pointerEvents: "none" }}>{ghosts.map((gh, gi) => <path key={`gh${gi}`} d={shapePathD(gh.shape) + (gh.holes ?? []).map((h) => shapePathD(h)).join("")} fill="none" stroke={gh.color ?? "#db2777"} strokeWidth={1.6} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />)}</g>}
                 {rows.map(({ p, i, g }) => {
                   const on = p.id === sel || multi.has(p.id), single = p.id === sel && multi.size < 2, b = g.finished, cb = g.cutBox;
@@ -2474,6 +2494,8 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
                     </g>
                   );
                 })}
+                {/* ชิ้นที่ล้นขอบผ้าอ้างอิง = กรอบแดง */}
+                {fabStat && fabStat.out.length > 0 && <g style={{ pointerEvents: "none" }}>{rows.filter((r) => fabStat.out.includes(r.p.id)).map((r) => { const b = r.g.cutBox; return <rect key={`fo${r.p.id}`} x={b.x} y={b.y} width={b.w} height={b.h} fill="rgba(226,75,74,0.10)" stroke="#E24B4A" strokeWidth={2} vectorEffect="non-scaling-stroke" />; })}</g>}
                 {finishLayer}
                 {seamLayer}
                 {flagLayer}
@@ -3168,6 +3190,29 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
             </aside>
           )}
           </div>
+          </FoldSection>
+          )}
+          {panelOpen && (
+          <FoldSection title={t("ผ้าอ้างอิง", "Fabric reference")} open={foldOpen("fab")} onToggle={() => toggleFold("fab")}
+            right={fabStat && fabStat.out.length > 0 ? <span className="shrink-0 rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700">{t(`ล้น ${fabStat.out.length} ชิ้น`, `${fabStat.out.length} over`)}</span> : undefined}>
+            <div className="space-y-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-slate-500">{t("หน้ากว้าง", "Width")}</span>
+                <input type="number" step="0.1" min={0} value={fab.w || ""} placeholder="0" onChange={(e) => setFab((f) => ({ ...f, w: Math.max(0, Number(e.target.value) || 0), show: true }))} aria-label={t("หน้ากว้างผ้า ซม.", "Fabric width cm")} className="h-8 w-16 rounded-md border border-slate-200 px-1.5 text-right text-sm tabular-nums" />
+                <span className="text-slate-400">×</span>
+                <span className="text-slate-500">{t("ยาว", "Length")}</span>
+                <input type="number" step="0.1" min={0} value={fab.l || ""} placeholder="0" onChange={(e) => setFab((f) => ({ ...f, l: Math.max(0, Number(e.target.value) || 0), show: true }))} aria-label={t("ความยาวผ้า ซม.", "Fabric length cm")} className="h-8 w-16 rounded-md border border-slate-200 px-1.5 text-right text-sm tabular-nums" />
+                <span className="text-slate-400">{t("ซม.", "cm")}</span>
+              </div>
+              <label className="flex items-center gap-1.5 text-slate-600"><input type="checkbox" checked={fab.show} onChange={(e) => setFab((f) => ({ ...f, show: e.target.checked }))} /> {t("แสดงกรอบผ้าบนกระดาน", "Show the fabric frame")}</label>
+              {fabStat ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div className="rounded-md bg-slate-50 px-2 py-1"><div className="text-[10.5px] text-slate-500">{t("ใช้ผ้า", "Used")}</div><b className="tabular-nums text-slate-800">{fabStat.pct.toFixed(1)}%</b></div>
+                  <div className="rounded-md bg-slate-50 px-2 py-1"><div className="text-[10.5px] text-slate-500">{t("พื้นที่เหลือ", "Left")}</div><b className="tabular-nums text-slate-800">{Math.round(fabStat.left).toLocaleString("th-TH")} {t("ตร.ซม.", "cm²")}</b></div>
+                </div>
+              ) : <div className="text-[11px] text-slate-400">{t("ใส่หน้ากว้าง × ยาว แล้วกรอบผ้าเส้นประเขียวขึ้นที่มุมซ้ายบน (0, 0)", "Enter width × length — a green dashed frame appears at (0, 0)")}</div>}
+              <div className="text-[11px] text-slate-400">{t("กรอบนี้เป็นตัวช่วยดูเท่านั้น ไม่ใช่ชิ้น · นับเฉพาะชิ้นที่อยู่ในกรอบทั้งชิ้น (ขนาดตัดรวมเผื่อพับ) · ชิ้นที่ล้นขอบเป็นกรอบแดง", "Guide only, not a piece · counts pieces fully inside (cut size) · overflow pieces are outlined red")}</div>
+            </div>
           </FoldSection>
           )}
           {panelOpen && (

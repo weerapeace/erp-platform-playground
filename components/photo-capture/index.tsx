@@ -29,6 +29,7 @@ import { prepareResizedImage } from "@/components/image-attach";
 const ImageFreeCropModal = dynamic(() => import("@/components/image-crop-picker").then((m) => m.ImageFreeCropModal), { ssr: false });
 const StraightenModal = dynamic(() => import("./straighten-modal").then((m) => m.StraightenModal), { ssr: false });
 const WebCameraModal = dynamic(() => import("./web-camera").then((m) => m.WebCameraModal), { ssr: false });
+const PhoneRelayModal = dynamic(() => import("./phone-relay").then((m) => m.PhoneRelayModal), { ssr: false });
 
 export type PhotoCaptureOptions = {
   onFiles: (files: File[]) => void | Promise<void>;
@@ -71,6 +72,7 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
   const [tray, setTray] = useState<TrayItem[]>([]);
   const [trayOpen, setTrayOpen] = useState(false);
   const [webOpen, setWebOpen] = useState(false);
+  const [relayOpen, setRelayOpen] = useState(false);   // ถ่ายจากมือถือ → เด้งมาจอ PC (QR)
   const [lastSrc, setLastSrc] = useState<"native" | "web">("native");
   const [cropId, setCropId] = useState<string | null>(null);
   const [straightId, setStraightId] = useState<string | null>(null);
@@ -136,6 +138,7 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
   const openCamera = () => { if (!disabled) camRef.current?.click(); };
   const openLibrary = () => { if (!disabled) libRef.current?.click(); };
   const openWebCamera = () => { if (!disabled) setWebOpen(true); };
+  const openPhoneRelay = () => { if (!disabled) setRelayOpen(true); };
   const again = () => (lastSrc === "web" ? openWebCamera() : openCamera());
 
   const cropItem = tray.find((t) => t.id === cropId) ?? null;
@@ -147,6 +150,7 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
         onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; addToTray(f, "native"); }} />
       <input ref={libRef} type="file" accept={libraryAccept} multiple={multiple} className="hidden"
         onChange={async (e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) await onFilesRef.current(await shrink(f, maxSide)); }} />
+      {relayOpen && <PhoneRelayModal open onClose={() => setRelayOpen(false)} zIndex={zIndex} onFiles={(fs) => { setRelayOpen(false); addToTray(fs, "web"); }} />}
       <WebCameraModal open={webOpen} onClose={() => setWebOpen(false)} multiple={multiple} initialFacing={facing} zIndex={zIndex} onShots={(fs) => addToTray(fs, "web")} />
       <ERPModal open={trayOpen} onClose={closeTray} title={`ตรวจรูปก่อนใส่ (${tray.length})`} size="lg" loading={sending} zIndex={zIndex}
         hasUnsavedChanges={tray.length > 0} closeOnBackdrop={false}
@@ -200,8 +204,10 @@ export function usePhotoCapture(o: PhotoCaptureOptions) {
     /** PC ที่มีเว็บแคม */
     hasWebcam,
     openCamera, openLibrary, openWebCamera,
+    /** PC: เปิด QR ให้ถ่ายจากมือถือแล้วรูปเด้งมาจอนี้ */
+    openPhoneRelay,
     /** มีหน้าต่างของตัวนี้เปิดอยู่ (หน้าที่เป็น overlay เต็มจอเองต้องถอยลงให้ — เช่น Swatch viewer) */
-    overlayOpen: trayOpen || webOpen || !!cropId || !!straightId,
+    overlayOpen: trayOpen || webOpen || relayOpen || !!cropId || !!straightId,
     /** ต้อง render ไว้ในหน้า (ช่องเลือกไฟล์ที่ซ่อน + หน้าต่างถาด/กล้อง/ครอป) */
     ui,
   };
@@ -261,12 +267,30 @@ export function PhotoCapture(props: PhotoCaptureOptions & { size?: "sm" | "md"; 
 }
 
 /**
- * ปุ่ม "ถ่ายรูป" ปุ่มเดียว (เฉพาะจอสัมผัส · PC ไม่โชว์อะไร) — วางข้างปุ่มเลือกรูปเดิมของหน้าได้ในบรรทัดเดียว
+ * ปุ่ม "ถ่ายรูป" ปุ่มเดียว (ค่าเริ่ม: เฉพาะจอสัมผัส · PC ไม่โชว์อะไร) — วางข้างปุ่มเลือกรูปเดิมของหน้าได้ในบรรทัดเดียว
  * กด = เปิดกล้องของเครื่อง → ถาดตรวจรูป (ครอป/ดัดให้ตรง/ถ่ายต่อ) → onFiles
+ * pc = โชว์บน PC ด้วย (2026-12-01): "เปิดกล้อง" = เว็บแคม (ไม่มีกล้อง → เปิด QR ถ่ายจากมือถือแทน) + ปุ่ม "ถ่ายจากมือถือ"
  */
-export function CameraButton({ className = "", label = "ถ่ายรูป", ...o }: PhotoCaptureOptions & { className?: string; label?: string }) {
+export function CameraButton({ className = "", label = "ถ่ายรูป", pc = false, ...o }: PhotoCaptureOptions & { className?: string; label?: string; pc?: boolean }) {
   const cap = usePhotoCapture(o);
-  if (!cap.touch) return null;
+  const toast = useToast();
+  if (!cap.touch) {
+    if (!pc) return null;
+    const cls = className || "inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 text-sm font-medium text-blue-700 disabled:opacity-50";
+    return (
+      <>
+        <button type="button" disabled={o.disabled} className={cls}
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (cap.hasWebcam) cap.openWebCamera(); else { toast.info("ไม่พบกล้องในเครื่องนี้ — สแกน QR ถ่ายจากมือถือแทน"); cap.openPhoneRelay(); } }}>
+          <Icon name="camera" /> เปิดกล้อง
+        </button>
+        <button type="button" disabled={o.disabled} title="สแกน QR ด้วยมือถือ ถ่ายแล้วรูปเด้งมาจอนี้" className={cls}
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); cap.openPhoneRelay(); }}>
+          <Icon name="qrcode" /> ถ่ายจากมือถือ
+        </button>
+        {cap.ui}
+      </>
+    );
+  }
   return (
     <>
       <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); cap.openCamera(); }} disabled={o.disabled}

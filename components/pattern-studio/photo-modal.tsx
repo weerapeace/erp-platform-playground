@@ -502,7 +502,7 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
   // มือถือ: ข้างปุ่มเลือกรูปมีปุ่มถ่ายรูป (ของกลาง photo-capture · ดัดรูปเอียงให้ตรง 4 มุมได้ · ไม่ย่อรูป คงความละเอียดไว้แกะเส้น)
   const fileBtn = (label: string, onFile: (f: File | undefined) => void) => (
     <>
-    <CameraButton onFiles={(fs) => onFile(fs[0])} multiple={false} maxSide={0} label={t("ถ่ายรูป", "Camera")}
+    <CameraButton pc onFiles={(fs) => onFile(fs[0])} multiple={false} maxSide={0} label={t("ถ่ายรูป", "Camera")}
       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 text-sm text-blue-700" />
     <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 text-sm text-blue-700 hover:bg-blue-50">
       <Icon value="i:photo" className="text-base" />{label}
