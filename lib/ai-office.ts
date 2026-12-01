@@ -89,6 +89,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/print-uploads-purge/route.ts"],
   },
   {
+    id: "photo-relay-purge", zone: "control", kind: "auto", icon: "🧹",
+    title: "ผู้ล้างรูปถ่ายจากมือถือที่ค้าง", titleEn: "Phone photo relay cleanup",
+    does: "ลบรูปที่ส่งจากมือถือมาจอ PC แต่ไม่มีใครรับ (ปิดหน้าต่าง QR ก่อน) เมื่อค้างเกิน 1 วัน",
+    trigger: `${DAILY} 10:25`, cron: "/api/cron/photo-relay-purge", everyHours: 24,
+    can: ["ลบไฟล์ในโฟลเดอร์พักรูปชั่วคราว tmp/photo-relay"], cannot: ["ลบรูปสินค้าหรือไฟล์อื่นนอกโฟลเดอร์พัก"],
+    source: "บันทึกรอบล่าสุด (จำนวนไฟล์ที่ลบ)",
+    files: ["app/api/cron/photo-relay-purge/route.ts", "lib/photo-relay.ts", "app/api/photo-relay/route.ts"],
+  },
+  {
     id: "perf-watch", zone: "control", kind: "auto", icon: "⚡",
     title: "ผู้ตรวจความเร็ว", titleEn: "Speed watcher",
     does: "วัดความเร็วหน้าหลักและคำสั่งฐานข้อมูลทุกคืน แล้วเตือนเมื่อช้าลงหรือหนักขึ้นผิดปกติ",

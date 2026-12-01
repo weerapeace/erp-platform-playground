@@ -27,6 +27,10 @@
       "schedule": "15 3 * * *"
     },
     {
+      "path": "/api/cron/photo-relay-purge",
+      "schedule": "25 3 * * *"
+    },
+    {
       "path": "/api/cron/asset-look-hash",
       "schedule": "45 3 * * *"
     },
