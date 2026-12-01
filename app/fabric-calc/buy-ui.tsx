@@ -43,10 +43,10 @@ export function Card({ title, tag, right, children }: { title: string; tag?: "ne
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({ label, hint, children, dot }: { label: string; hint?: string; children: ReactNode; /** ต่างจากค่าเริ่มต้น → จุดส้ม */ dot?: boolean }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-0.5 block truncate text-[11px] font-medium text-slate-500" title={hint ? `${label} — ${hint}` : label}>{label}</span>
+      <span className="mb-0.5 block truncate text-[11px] font-medium text-slate-500" title={hint ? `${label} — ${hint}` : label}>{label}{dot && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" title="ต่างจากค่าเริ่มต้น" />}</span>
       {children}
       {hint && <span className="mt-0.5 block truncate text-[10.5px] text-slate-400">{hint}</span>}
     </label>

@@ -15,7 +15,8 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
-import { ERPModal } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { useAuth } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { ComponentPicker, type BomComponent } from "@/components/material-picker";
@@ -140,7 +141,7 @@ export function FabricBuyCalc() {
   const [rotate, setRotate] = useState(true);
   const [shrink, setShrink] = useState(0);
   const [repeat, setRepeat] = useState(0);
-  const [gap, setGap] = useState(0);
+  const [gap, setGap] = useState(1);   // ค่าเริ่ม 1 ซม. (เจ้าของสั่ง 2026-12-01)
   const [waste, setWaste] = useState(3);
   const [unit, setUnit] = useState<BuyUnit>("yd");
   const [round, setRound] = useState<BuyRound>("unit");
@@ -155,11 +156,10 @@ export function FabricBuyCalc() {
   const [panelMax, setPanelMaxS] = useState(100);
   const [panelEdge, setPanelEdgeS] = useState(1.5);
   const [panelLen, setPanelLen] = useState<number | null>(null);   // ผู้ใช้เลือกความยาวแผ่นเอง (null = ระบบเลือกตัวคุ้มสุด)
-  const panelSynced = useRef(false);
-  useEffect(() => { if (panelSynced.current) return; panelSynced.current = true; setPanelOnS(panelPref.on); setPanelMaxS(panelPref.max); setPanelEdgeS(panelPref.edge); }, [panelPref]);
+  void savePanelPref;   // ค่าเดิม (ก่อนมีชุดค่าเริ่มต้น) — อ่านอย่างเดียวเป็นชั้นล่างสุด
   const setPanel = (p: Partial<PanelPref>) => {
     const next = { on: p.on ?? panelOn, max: p.max ?? panelMax, edge: p.edge ?? panelEdge };
-    setPanelOnS(next.on); setPanelMaxS(next.max); setPanelEdgeS(next.edge); setPanelLen(null); savePanelPref(next);
+    setPanelOnS(next.on); setPanelMaxS(next.max); setPanelEdgeS(next.edge); setPanelLen(null);
   };
   // ── สต็อก (หน่วยของ SKU) ──
   const [stockRaw, setStockRaw] = useState<number | null>(null);
@@ -173,6 +173,67 @@ export function FabricBuyCalc() {
   const [famKey, setFamKey] = useState(0);
   const onFamState = useCallback((s: FamilyState) => { famRef.current = s; }, []);
   const onFamSummary = useCallback((s: FamilySummary) => { famSumRef.current = s; }, []);
+
+  // ── ชุดค่าเริ่มต้นของค่าตั้งผ้า (เจ้าของขอ 2026-12-01): ของระบบ ← ของบริษัท (ui_config fabric_calc_defaults · ต้องสิทธิ์แก้) ← ของฉัน (user pref) ──
+  const { can } = useAuth();
+  const canCompany = can("products.edit");
+  type CalcDefaults = { trim: number; rotate: boolean; shrink: number; gap: number; waste: number; unit: BuyUnit; round: BuyRound; rollLen: number; panelOn: boolean; panelMax: number; panelEdge: number; shapeMode: ShapeMode };
+  const BUILTIN: CalcDefaults = { trim: 3, rotate: true, shrink: 0, gap: 1, waste: 3, unit: "yd", round: "unit", rollLen: 50, panelOn: false, panelMax: 100, panelEdge: 1.5, shapeMode: "both" };
+  const cleanDef = (v: unknown): Partial<CalcDefaults> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Partial<CalcDefaults>) : null);
+  const [myDef, saveMyDef] = useUserPref<Partial<CalcDefaults>>("fabric_calc_defaults_mine", {}, cleanDef);
+  const [coDef, setCoDef] = useState<Partial<CalcDefaults> | null>(null);   // null = ยังโหลดไม่เสร็จ
+  useEffect(() => {
+    let alive = true;
+    apiFetch("/api/ui-config?key=fabric_calc_defaults", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (alive) setCoDef(cleanDef(j.value) ?? {}); }).catch(() => { if (alive) setCoDef({}); });
+    return () => { alive = false; };
+  }, []);
+  const effDef: CalcDefaults = { ...BUILTIN, panelOn: panelPref.on, panelMax: panelPref.max, panelEdge: panelPref.edge, ...(coDef ?? {}), ...myDef };
+  const curDef: CalcDefaults = { trim, rotate, shrink, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge, shapeMode };
+  const chg = (k: keyof CalcDefaults) => curDef[k] !== effDef[k];
+  const applyDef = (d: CalcDefaults) => {
+    setTrim(d.trim); setRotate(d.rotate); setShrink(d.shrink); setGap(d.gap); setWaste(d.waste); setUnit(d.unit); setRound(d.round); setRollLen(d.rollLen);
+    setPanelOnS(d.panelOn); setPanelMaxS(d.panelMax); setPanelEdgeS(d.panelEdge); setPanelLen(null);
+    if (d.shapeMode !== shapeMode) setShapeMode(d.shapeMode);
+  };
+  // ใช้ค่าเริ่มต้นตอนเปิดหน้า · ค่าที่มาทีหลัง (จากเซิร์ฟเวอร์) ใช้ต่อเมื่อผู้ใช้ยังไม่ได้แก้อะไร และยังไม่ได้เปิดชุดที่บันทึกไว้
+  const appliedDef = useRef<string | null>(null);
+  const effKey = JSON.stringify(effDef);
+  useEffect(() => {
+    if (coDef === null || calcCur) return;
+    const untouched = appliedDef.current === null || appliedDef.current === JSON.stringify(curDef);
+    if (untouched && appliedDef.current !== effKey) { applyDef(effDef); appliedDef.current = effKey; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effKey, coDef === null, calcCur]);
+  const [coConfirm, setCoConfirm] = useState(false);
+  const saveMine = () => {
+    const prev = myDef;
+    saveMyDef(curDef); appliedDef.current = JSON.stringify(curDef);
+    toast.undo("บันทึกเป็นค่าเริ่มต้นของคุณแล้ว — เปิดหน้าใหม่จะได้ค่านี้", () => saveMyDef(prev));
+  };
+  const clearMine = () => { const prev = myDef; saveMyDef({}); toast.undo("ล้างค่าของคุณแล้ว — ใช้ค่าของบริษัท", () => saveMyDef(prev)); };
+  const putCompany = async (v: Partial<CalcDefaults>) => {
+    const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "fabric_calc_defaults", value: v }) }).then((x) => x.json()).catch(() => ({ error: "บันทึกไม่สำเร็จ" }));
+    if (r.error) { toast.error(r.error === "forbidden" ? "ไม่มีสิทธิ์ตั้งค่าของบริษัท" : r.error); return false; }
+    setCoDef(v); return true;
+  };
+  const saveCompany = async () => {
+    setCoConfirm(false);
+    const prev = coDef ?? {};
+    if (await putCompany(curDef)) toast.undo("ตั้งเป็นค่าเริ่มต้นของบริษัทแล้ว (ทุกคนที่ยังไม่ได้ตั้งค่าของตัวเอง)", () => void putCompany(prev));
+  };
+  const nChg = (Object.keys(BUILTIN) as (keyof CalcDefaults)[]).filter(chg).length;
+  const defaultsBar = (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-[12px]">
+      <b className="font-semibold text-slate-600">ค่าตั้งผ้า</b>
+      <span className="text-slate-400">{nChg ? <>แก้จากค่าเริ่มต้น {nChg} ช่อง <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" /></> : Object.keys(myDef).length ? "ใช้ค่าเริ่มต้นของคุณ" : Object.keys(coDef ?? {}).length ? "ใช้ค่าเริ่มต้นของบริษัท" : "ใช้ค่าเริ่มต้นของระบบ"}</span>
+      <span className="ml-auto flex flex-wrap gap-1.5">
+        {nChg > 0 && <button type="button" onClick={() => applyDef(effDef)} className="h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-600 hover:bg-slate-50">กลับค่าเริ่มต้น</button>}
+        <button type="button" onClick={saveMine} className="inline-flex h-7 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-indigo-700 hover:bg-indigo-100"><Icon name="save" /> บันทึกเป็นค่าเริ่มต้นของฉัน</button>
+        {Object.keys(myDef).length > 0 && <button type="button" onClick={clearMine} className="h-7 rounded-lg px-2 text-slate-500 hover:bg-slate-100" title="เลิกใช้ค่าของฉัน กลับไปใช้ค่าของบริษัท">ล้างค่าของฉัน</button>}
+        {canCompany && <button type="button" onClick={() => setCoConfirm(true)} className="h-7 rounded-lg border border-slate-200 bg-white px-2.5 text-slate-600 hover:bg-slate-50">ตั้งเป็นค่าของบริษัท</button>}
+      </span>
+    </div>
+  );
 
   const settings: FabricSettings = useMemo(() => ({ trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge }), [trim, rotate, shrink, repeat, gap, waste, unit, round, rollLen, panelOn, panelMax, panelEdge]);
 
@@ -247,7 +308,7 @@ export function FabricBuyCalc() {
   // ── คิดเร็ว → ส่งเข้าคิดละเอียด ──
   const fromQuick = (q: QuickSend) => {
     setPieces(q.pieces.map((x) => newPiece(x))); setFace(q.face); setForm("roll"); setQty(q.qty); setSource("คิดเร็ว"); setOrigin(null); setCurBom(null); setCurSheet(null);
-    setMode("single"); goStep(2);
+    setMode("single"); goStep(1);
     toast.success("ยกชิ้นจากคิดเร็วมาแล้ว — เลือกผ้า/ราคาต่อที่ขั้น 2");
   };
 
@@ -484,6 +545,7 @@ export function FabricBuyCalc() {
     };
   };
   const onLoad = (row: FabricBuyCalcRow) => {
+    appliedDef.current = "loaded";   // เปิดชุดที่บันทึกไว้ = ใช้ค่าของชุดนั้น ไม่ให้ค่าเริ่มต้นที่โหลดมาทีหลังทับ
     const p = (row.payload ?? {}) as Record<string, unknown>;
     const s = (p.settings ?? {}) as Partial<FabricSettings>;
     const n = (v: unknown, d: number) => (typeof v === "number" && isFinite(v) ? v : d);
@@ -502,7 +564,7 @@ export function FabricBuyCalc() {
     setQty(n(g.qty, 100)); setFabric((g.fabric as BomComponent | null) ?? null); setFace(n(g.face, 150)); setForm(g.form === "sheet" ? "sheet" : "roll");
     setSheetLen(n(g.sheetLen, 0)); setPrice(n(g.price, 0)); setSource((g.source as string | null) ?? null); setOrigin((g.origin as Origin | null) ?? null); setCurBom(null); setCurSheet(null);
     setWidths(Array.isArray(g.widths) ? (g.widths as { face: number; price: number }[]).map((w) => ({ key: `w${_k++}`, face: n(w.face, 0), price: n(w.price, 0) })) : []);
-    setStep(2);   // เปิดผลที่บันทึกไว้ = ไปขั้นผ้า + ค่าตั้ง (ผลอยู่ด้านบน · ผังอยู่ขวา)
+    setStep(1);   // เปิดผลที่บันทึกไว้ = ไปขั้นผ้า + ค่าตั้ง (ผลอยู่ด้านบน · ผังอยู่ขวา)
     setMode("single");
   };
 
@@ -545,19 +607,19 @@ export function FabricBuyCalc() {
   const family = mode === "family";
   usePageOwnsBottomBar(false);   // แถบสรุปย้ายขึ้นด้านบนแล้ว (2026-12-01) — ใช้แถบล่างของแอปตามปกติ
   const okPieces = pieces.filter((p) => p.width_cm > 0 && p.length_cm > 0 && p.per_unit > 0);
-  const stepItems = [
-    { t: "ชิ้นตัด", sub: okPieces.length ? `${okPieces.length} แบบ · ${fmt(okPieces.reduce((s, p) => s + p.per_unit, 0), 0)} ชิ้น/ใบ` : "ยังไม่มีชิ้น", done: okPieces.length > 0 },
+  const stepItems = [   // ขั้น ① ผ้า + ค่าตั้ง → ② ชิ้นตัด (เจ้าของสลับ 2026-12-01)
     { t: "ผ้า + ค่าตั้ง", sub: `${fmt(qty, 0)} ใบ · หน้า ${fmt(face, 1)} ซม.${fabric ? ` · ${fabric.code}` : ""}`, done: qty > 0 && face > 0 },
+    { t: "ชิ้นตัด", sub: okPieces.length ? `${okPieces.length} แบบ · ${fmt(okPieces.reduce((s, p) => s + p.per_unit, 0), 0)} ชิ้น/ใบ` : "ยังไม่มีชิ้น", done: okPieces.length > 0 },
   ];
 
   // ค่าตั้งผ้าทั่วไป (ใช้ทั้งสองโหมด)
   const generalFields = (
     <>
-      <Field label="หักริม รวม 2 ข้าง (ซม.)" hint={family ? "ผ้าม้วน · ผ้าผืนไม่หักริม" : "ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4 ซม."}><Num value={trim} onChange={setTrim} /></Field>
-      <Field label="ทางผ้า">
+      <Field dot={chg("trim")} label="หักริม รวม 2 ข้าง (ซม.)" hint={family ? "ผ้าม้วน · ผ้าผืนไม่หักริม" : "ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4 ซม."}><Num value={trim} onChange={setTrim} /></Field>
+      <Field dot={chg("rotate")} label="ทางผ้า">
         <select value={rotate ? "1" : "0"} onChange={(e) => setRotate(e.target.value === "1")} className={textCls}><option value="1">หมุนชิ้นได้ (ผ้าเรียบ)</option><option value="0">ห้ามหมุน (ลาย/ขน/เงา)</option></select>
       </Field>
-      <Field label="ผ้าหดตัว %" hint="ขยายชิ้นตัดเผื่อหด · ไม่หด = 0"><Num value={shrink} onChange={setShrink} /></Field>
+      <Field dot={chg("shrink")} label="ผ้าหดตัว %" hint="ขยายชิ้นตัดเผื่อหด · ไม่หด = 0"><Num value={shrink} onChange={setShrink} /></Field>
       <Field label="ลายซ้ำ (ซม.)" hint={repeat > 0 ? (family ? "ติ๊ก “ตรงลาย” ที่ผ้าแต่ละตัว" : "ติ๊ก “ตรงลาย” ที่ชิ้นในตาราง") : "ผ้าลายที่ต้องตรงลาย · ไม่มี = 0"}><Num value={repeat} onChange={setRepeat} /></Field>
     </>
   );
@@ -573,8 +635,8 @@ export function FabricBuyCalc() {
       </div>
       {panelOn && <>
         <div className="grid grid-cols-2 gap-2 sm:max-w-md">
-          <Field label="แผ่นยาวไม่เกิน (ซม.)"><Num value={panelMax} onChange={(v) => setPanel({ max: v })} /></Field>
-          <Field label="เสียขอบบน + ล่าง ข้างละ (ซม.)" hint="ขอบที่ตัดทิ้งของแต่ละแผ่น"><Num value={panelEdge} onChange={(v) => setPanel({ edge: v })} /></Field>
+          <Field dot={chg("panelMax")} label="แผ่นยาวไม่เกิน (ซม.)"><Num value={panelMax} onChange={(v) => setPanel({ max: v })} /></Field>
+          <Field dot={chg("panelEdge")} label="เสียขอบบน + ล่าง ข้างละ (ซม.)" hint="ขอบที่ตัดทิ้งของแต่ละแผ่น"><Num value={panelEdge} onChange={(v) => setPanel({ edge: v })} /></Field>
         </div>
         <div className="mt-1 text-[11.5px] text-slate-400">ระบบลองความยาวแผ่นทีละ 1 ซม. (ไม่เกินที่ตั้ง) แล้วเลือกแบบที่ใช้ผ้ารวมน้อยสุด · ค่านี้จำไว้เป็นค่าเริ่มของคุณ</div>
         {pRes && (
@@ -610,19 +672,19 @@ export function FabricBuyCalc() {
   const buyCard = (
     <Card title={family ? "3. เผื่อ + หน่วยซื้อ (ใช้กับทุกผ้า)" : "3. เผื่อ + หน่วยซื้อ"} tag="rec">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Field label="เว้นระหว่างชิ้น (ซม.)" hint="ปกติ 0 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
-        <Field label="เผื่อเสีย %" hint="หัว-ท้ายม้วน/ตำหนิ · แนะนำ 3"><Num value={waste} onChange={setWaste} /></Field>
+        <Field dot={chg("gap")} label="เว้นระหว่างชิ้น (ซม.)" hint="ค่าเริ่ม 1 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
+        <Field dot={chg("waste")} label="เผื่อเสีย %" hint="หัว-ท้ายม้วน/ตำหนิ · แนะนำ 3"><Num value={waste} onChange={setWaste} /></Field>
         {(family || form === "roll") && (
-          <Field label="ซื้อเป็น (ผ้าม้วน)">
+          <Field dot={chg("unit")} label="ซื้อเป็น (ผ้าม้วน)">
             <select value={unit} onChange={(e) => changeUnit(e.target.value as BuyUnit)} className={textCls}><option value="yd">หลา</option><option value="m">เมตร</option></select>
           </Field>
         )}
         {(family || form === "roll") && (
-          <Field label="ปัดขึ้น">
+          <Field dot={chg("round")} label="ปัดขึ้น">
             <select value={round} onChange={(e) => setRound(e.target.value as BuyRound)} className={textCls}><option value="unit">{unit === "m" ? "เมตร" : "หลา"}เต็ม</option><option value="roll">ม้วนเต็ม</option><option value="none">ไม่ปัด</option></select>
           </Field>
         )}
-        {(family || form === "roll") && <Field label={`1 ม้วนยาว (${unit === "m" ? "เมตร" : "หลา"})`}><Num value={rollLen} onChange={setRollLen} /></Field>}
+        {(family || form === "roll") && <Field dot={chg("rollLen")} label={`1 ม้วนยาว (${unit === "m" ? "เมตร" : "หลา"})`}><Num value={rollLen} onChange={setRollLen} /></Field>}
         {!family && <Field label={`ราคา / ${u} (บาท)`} hint={!fabric?.standard_price ? undefined : unitOk ? "ดึงต้นทุนจากรหัสผ้า แก้ได้" : `ต้นทุนในระบบเป็นต่อ ${fabric.uom_name} — กรอกราคาต่อ${u}เอง`}><Num value={price} onChange={setPrice} /></Field>}
       </div>
     </Card>
@@ -641,6 +703,7 @@ export function FabricBuyCalc() {
       {/* ทั้งตระกูล (คงไว้ใน DOM ตอนสลับไปผ้าเดียว เพื่อไม่ต้องโหลดใหม่) */}
       <div className={family ? "space-y-4" : "hidden"}>
         <FamilyCalc key={famKey} settings={settings} initial={famInit} onState={onFamState} onSummary={onFamSummary} onOpenSingle={openSingle} calcId={calcCur?.id ?? null} onLabel={setFamLabel} />
+        {defaultsBar}
         <Card title="2. ค่าตั้งผ้า (ใช้กับทุกผ้า)" tag="rec">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{generalFields}</div>
         </Card>
@@ -699,7 +762,7 @@ export function FabricBuyCalc() {
       <div ref={stepTop} className="scroll-mt-3"><StepBar step={step} onStep={goStep} items={stepItems} /></div>
 
       {/* ① ชิ้นตัด */}
-      <div className={step === 1 ? "space-y-4" : "hidden"}>
+      <div className={step === 2 ? "space-y-4" : "hidden"}>
       <Card title="ชิ้นตัด" tag="need" right={source && <span className="truncate text-[12px] text-slate-500">จาก {source}</span>}>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setBomPick(true)} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-[12px] ${srcPanel === "bom" ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"}`}><Icon name="measure" /> ดึงจากสูตร BOM</button>
@@ -746,7 +809,8 @@ export function FabricBuyCalc() {
       </div>
 
       {/* ② ผ้า + ค่าตั้ง — 3 ระดับ: กล่องหลัก (ต้องกรอก) → กลุ่มเทา (ปรับบ้าง) → ขั้นสูง (ยุบไว้) */}
-      <div className={step === 2 ? "space-y-3" : "hidden"}>
+      <div className={step === 1 ? "space-y-3" : "hidden"}>
+      {defaultsBar}
         <section className="rounded-2xl border-2 border-indigo-200 bg-white p-4 shadow-sm">
           <div className="mb-2 flex items-center gap-2"><h3 className="text-sm font-bold text-slate-800">ผลิตกี่ใบ · ผ้าอะไร</h3><span className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700">จำเป็น</span></div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -763,25 +827,25 @@ export function FabricBuyCalc() {
         <div className="grid gap-3 lg:grid-cols-2">
           <Group title="การตัด" chips={[`หักริม ${fmt(trim, 1)} ซม.`, rotate ? "หมุนชิ้นได้" : "ห้ามหมุน"]}>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="หักริม รวม 2 ข้าง (ซม.)" hint="ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4"><Num value={trim} onChange={setTrim} /></Field>
-              <Field label="ทางผ้า" hint={rotate ? "ผ้าเรียบ" : "ผ้าลาย/ขน/เงา"}><Seg value={rotate ? "1" : "0"} onChange={(v) => setRotate(v === "1")} options={[["1", "หมุนได้"], ["0", "ห้ามหมุน"]]} /></Field>
+              <Field dot={chg("trim")} label="หักริม รวม 2 ข้าง (ซม.)" hint="ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4"><Num value={trim} onChange={setTrim} /></Field>
+              <Field dot={chg("rotate")} label="ทางผ้า" hint={rotate ? "ผ้าเรียบ" : "ผ้าลาย/ขน/เงา"}><Seg value={rotate ? "1" : "0"} onChange={(v) => setRotate(v === "1")} options={[["1", "หมุนได้"], ["0", "ห้ามหมุน"]]} /></Field>
             </div>
           </Group>
           <Group title="การซื้อ" chips={[...(form === "roll" ? [unit === "m" ? "เมตร" : "หลา", round === "roll" ? "ปัดม้วนเต็ม" : round === "none" ? "ไม่ปัด" : `ปัด${u}เต็ม`] : []), price > 0 ? `฿${fmt(price)}/${u}` : "ยังไม่ใส่ราคา"]}>
             <div className="grid grid-cols-2 gap-2">
-              {form === "roll" && <Field label="ซื้อเป็น"><Seg value={unit} onChange={changeUnit} options={[["yd", "หลา"], ["m", "เมตร"]]} /></Field>}
-              {form === "roll" && <Field label="ปัดขึ้น"><Seg value={round} onChange={setRound} options={[["unit", `${unit === "m" ? "เมตร" : "หลา"}เต็ม`], ["roll", "ม้วนเต็ม"], ["none", "ไม่ปัด"]]} /></Field>}
+              {form === "roll" && <Field dot={chg("unit")} label="ซื้อเป็น"><Seg value={unit} onChange={changeUnit} options={[["yd", "หลา"], ["m", "เมตร"]]} /></Field>}
+              {form === "roll" && <Field dot={chg("round")} label="ปัดขึ้น"><Seg value={round} onChange={setRound} options={[["unit", `${unit === "m" ? "เมตร" : "หลา"}เต็ม`], ["roll", "ม้วนเต็ม"], ["none", "ไม่ปัด"]]} /></Field>}
               <Field label={`ราคา / ${u} (บาท)`} hint={!fabric?.standard_price ? "ใส่เพื่อดูงบ" : unitOk ? "ดึงต้นทุนจากรหัสผ้า แก้ได้" : `ต้นทุนในระบบเป็นต่อ ${fabric.uom_name} — กรอกเอง`}><Num value={price} onChange={setPrice} /></Field>
-              {form === "roll" && <Field label={`1 ม้วนยาว (${unit === "m" ? "เมตร" : "หลา"})`}><Num value={rollLen} onChange={setRollLen} /></Field>}
+              {form === "roll" && <Field dot={chg("rollLen")} label={`1 ม้วนยาว (${unit === "m" ? "เมตร" : "หลา"})`}><Num value={rollLen} onChange={setRollLen} /></Field>}
             </div>
           </Group>
         </div>
         <Group title="ขั้นสูง" tone="plain" defaultOpen={waste !== 3 || shrink > 0 || repeat > 0 || gap > 0} chips={[`เผื่อเสีย ${fmt(waste, 1)}%`, `หด ${fmt(shrink, 1)}%`, repeat > 0 ? `ลายซ้ำ ${fmt(repeat, 1)} ซม.` : "ไม่มีลายซ้ำ", `เว้น ${fmt(gap, 1)} ซม.`]}>
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <Field label="เผื่อเสีย %" hint="หัว-ท้ายม้วน/ตำหนิ · แนะนำ 3"><Num value={waste} onChange={setWaste} /></Field>
-            <Field label="ผ้าหดตัว %" hint="ขยายชิ้นเผื่อหด · ไม่หด = 0"><Num value={shrink} onChange={setShrink} /></Field>
+            <Field dot={chg("waste")} label="เผื่อเสีย %" hint="หัว-ท้ายม้วน/ตำหนิ · แนะนำ 3"><Num value={waste} onChange={setWaste} /></Field>
+            <Field dot={chg("shrink")} label="ผ้าหดตัว %" hint="ขยายชิ้นเผื่อหด · ไม่หด = 0"><Num value={shrink} onChange={setShrink} /></Field>
             <Field label="ลายซ้ำ (ซม.)" hint={repeat > 0 ? "ติ๊ก “ตรงลาย” ที่ชิ้นในขั้น 1" : "ผ้าลายต้องตรงลาย · ไม่มี = 0"}><Num value={repeat} onChange={setRepeat} /></Field>
-            <Field label="เว้นระหว่างชิ้น (ซม.)" hint="ปกติ 0 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
+            <Field dot={chg("gap")} label="เว้นระหว่างชิ้น (ซม.)" hint="ค่าเริ่ม 1 (ตรงกับใบสั่งผลิต)"><Num value={gap} onChange={setGap} /></Field>
           </div>
         </Group>
       {panelCard}
@@ -817,7 +881,7 @@ export function FabricBuyCalc() {
       {/* ปุ่มย้อน / ถัดไป */}
       <div className="flex items-center justify-between gap-2">
         {step > 1 ? <button type="button" onClick={() => goStep((step - 1) as 1 | 2)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm text-slate-600 hover:bg-slate-50">‹ ย้อน</button> : <span />}
-        {step < 2 && <button type="button" onClick={() => goStep(2)} className="h-10 rounded-xl bg-indigo-600 px-5 text-sm font-medium text-white hover:bg-indigo-700">ถัดไป: ผ้า + ค่าตั้ง ›</button>}
+        {step < 2 && <button type="button" onClick={() => goStep(2)} className="h-10 rounded-xl bg-indigo-600 px-5 text-sm font-medium text-white hover:bg-indigo-700">ถัดไป: ชิ้นตัด ›</button>}
       </div>
       </div>
 
@@ -898,6 +962,8 @@ export function FabricBuyCalc() {
           </div>
         </ERPModal>
       )}
+      <ConfirmDialog open={coConfirm} onClose={() => setCoConfirm(false)} onConfirm={() => void saveCompany()} confirmText="ตั้งเป็นค่าของบริษัท"
+        title="ตั้งเป็นค่าเริ่มต้นของบริษัท?" message="ทุกคนที่ยังไม่ได้บันทึกค่าของตัวเองจะได้ค่าตั้งผ้าชุดนี้ตอนเปิดหน้า (กดย้อนกลับได้ในแถบแจ้งผล)" />
       <DesignSheetPickerModal open={dsPick} onClose={() => setDsPick(false)} title="ดึงชิ้นตัดจากใบงานไหน?" confirmText="ใช้ใบนี้" onConfirm={(sh) => void loadSheet(sh)} />
       <QuickFabricCalc onSend={fromQuick} />
       <BomPickModal open={bomPick} onClose={() => setBomPick(false)} onUse={onBomPicked} onUseMo={(no) => { setBomPick(false); void loadMo(no); }} />
