@@ -37,6 +37,7 @@ import type { FabricPlanMo } from "@/app/api/mo/fabric-plan/route";
 import type { FabricBuyCalcRow } from "@/app/api/fabric-buy-calcs/route";
 import { Card, Field, Group, Metric, Num, Seg, StepBar, fmt, inputCls, panelOf, textCls, unitComparable, type FabricSettings } from "./buy-ui";
 import { useUserPref } from "@/lib/use-user-pref";
+import { SHAPE_MODES, parseShapeMode, type Pt, type ShapeMode } from "@/lib/piece-outline";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
@@ -115,6 +116,8 @@ export function FabricBuyCalc() {
   }, [mode]);
   const layoutMaxH = Math.max(320, winH - 110);   // สรุปไม่ลอยแล้ว (เจ้าของขอ 2026-12-01) → ผังขวาสูงเกือบเต็มจอ
   const [layoutFull, setLayoutFull] = useState(false);   // ผังการวางเต็มจอ
+  // ผังโชว์ทรง: สี่เหลี่ยม / ทรงจริง / ทั้งคู่ (ค่าเริ่มทั้งคู่ · จำต่อคน · เจ้าของขอ 2026-12-01)
+  const [shapeMode, setShapeMode] = useUserPref<ShapeMode>("fabric_layout_shape_mode", "both", parseShapeMode);
   const [fullZoom, setFullZoom] = useState(1);
   const [calcCur, setCalcCur] = useState<{ id: string; name: string } | null>(null);   // ชุดที่บันทึก/เปิดอยู่ → QR ในใบพิมพ์
   const [nestRes, setNestRes] = useState<NestResult | null>(null);
@@ -353,6 +356,13 @@ export function FabricBuyCalc() {
   const adj = useMemo(() => adjustedPieces(input), [input]);
   const nums = useMemo(() => pieceNumbers(adj), [adj]);
   const fp = useMemo(() => piecesFingerprint(pieces), [pieces]);
+  const outlines = useMemo(() => Object.fromEntries(pieces.filter((p) => (p.outline?.length ?? 0) >= 3).map((p) => [p.key, p.outline as Pt[]])), [pieces]);
+  const hasShapes = Object.keys(outlines).length > 0;
+  const shapeSwitch = hasShapes ? (
+    <span className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-normal">
+      {SHAPE_MODES.map((m) => <button key={m.key} type="button" onClick={() => setShapeMode(m.key)} className={`rounded px-1.5 py-0.5 ${shapeMode === m.key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{m.label}</button>)}
+    </span>
+  ) : null;
   const pairKey = origin ? `${origin.product_sku}|${origin.component_sku}` : "";
   const { checks, reload: reloadChecks } = useCutChecks(pairKey ? [pairKey] : []);
   const cst = cutCheckState(pairKey ? checks[pairKey] : null, fp);
@@ -401,11 +411,11 @@ export function FabricBuyCalc() {
     const sl = res.ok ? layoutSheetLen(input, res) : form === "sheet" ? sheetLen : null;
     const plan = planCutMarkers({ pieces: adj, qty, faceWidthCm: face - trim, sheetLengthCm: sl, allowRotate: rotate, gapCm: gap });
     return [{
-      title: "ใบวิธีตัด", date: printDate, fabric_name: fabricLabel, product_label: source, face_full_cm: face, usable_cm: face - trim, sheet_length_cm: sl, panel: res.panel ? { length_cm: res.panel.length_cm, edge_cm: res.panel.edge_cm } : null,
+      title: "ใบวิธีตัด", date: printDate, fabric_name: fabricLabel, product_label: source, face_full_cm: face, usable_cm: face - trim, sheet_length_cm: sl, panel: res.panel ? { length_cm: res.panel.length_cm, edge_cm: res.panel.edge_cm } : null, outlines, shape_mode: shapeMode,
       qty, legend: pieceLegend(adj, qty), plan, waste_pct: waste, unit_label: u,
       status: { measured: cst.state === "measured", text: cst.state === "measured" ? cst.detail : cst.state === "stale" ? "ขนาดชิ้นเปลี่ยนหลังวัด — ต้องวัดใหม่" : "" },
     }];
-  }, [adj, face, trim, qty, form, sheetLen, rotate, gap, printDate, fabricLabel, source, waste, u, cst.state, cst.detail, res, input]);
+  }, [adj, face, trim, qty, form, sheetLen, rotate, gap, printDate, fabricLabel, source, waste, u, cst.state, cst.detail, res, input, outlines, shapeMode]);
   // ── ชิ้นทรงพิเศษ (วาดเอง) → ชิ้นที่มีเส้นรอบรูป ──
   // ชิ้นจากตัววาด → แถวในตาราง (สี่เหลี่ยมล้วนไม่มีรู = แถวธรรมดา · ทรงอื่น = ทรงพิเศษมีเส้นรอบจริง)
   const fromEditor = (p: ShapeEditorResult["pieces"][number], base?: BuyPiece): BuyPiece => {
@@ -702,7 +712,7 @@ export function FabricBuyCalc() {
           <span className="text-[12px] text-slate-400">หรือพิมพ์ขนาดชิ้นเองในตารางด้านล่าง</span>
         </div>
         {help && <HowTo onClose={() => setHelp(false)} />}
-        {mode === "single" && <FabricPrintSetup open={printOpen} onClose={() => setPrintOpen(false)} items={printItems} meta={printMeta} buildCut={buildCut} calcId={calcCur?.id ?? null} docNo={fabric?.code ?? calcCur?.name ?? null} />}
+        {mode === "single" && <FabricPrintSetup open={printOpen} onClose={() => setPrintOpen(false)} items={printItems} meta={printMeta} buildCut={buildCut} calcId={calcCur?.id ?? null} docNo={fabric?.code ?? calcCur?.name ?? null} shapeMode={shapeMode} />}
         {srcPanel !== "" && (
           <div className="mb-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
             {srcPanel === "bom" && <div className="mb-1 text-[12px] text-slate-600">บันทึกสูตร {curBom?.bom_code ?? ""} แล้ว → เลือกผ้าเพื่อดึงชิ้นใหม่ <button type="button" onClick={() => setBomPick(true)} className="ml-1 text-indigo-600 underline">เลือกสินค้าอื่น</button></div>}
@@ -823,6 +833,7 @@ export function FabricBuyCalc() {
         <div className="sticky rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm" style={{ top: 12 }} data-buy-layout>
           <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง
             {res.ok && <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span>}
+            {shapeSwitch}
             {res.ok && res.layout && <button type="button" onClick={() => { setFullZoom(1); setLayoutFull(true); }} title="ขยายผังเต็มจอ" className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[11.5px] font-normal text-slate-600 hover:bg-slate-50"><Icon name="maximize" /> เต็มจอ</button>}
             <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนผัง (พื้นที่ทำงานเต็มกว้าง)" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
           </div>
@@ -830,7 +841,7 @@ export function FabricBuyCalc() {
             : wide && (<>
             {res.layout && (
               <div>
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
                 {shaped && form === "roll" && (
                   <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
                     <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
@@ -852,10 +863,10 @@ export function FabricBuyCalc() {
       {/* มือถือ / iPad แนวตั้ง: ผังการวางอยู่ล่างสุด */}
       {!wide && res.ok && res.layout && (
         <section className="rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm lg:hidden">
-          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span></div>
+          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span><span className="ml-auto">{shapeSwitch}</span></div>
             {res.layout && (
               <div className="mt-3">
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} />
+                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} />
                 {shaped && form === "roll" && (
                   <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
                     <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
@@ -879,9 +890,10 @@ export function FabricBuyCalc() {
             <span className="w-12 text-center tabular-nums">{Math.round(fullZoom * 100)}%</span>
             <button type="button" onClick={() => setFullZoom((z) => Math.min(4, Math.round((z + 0.2) * 10) / 10))} className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50" aria-label="ขยาย">+</button>
             <button type="button" onClick={() => setFullZoom(1)} className="h-8 rounded-lg border border-slate-200 px-2 hover:bg-slate-50">พอดีจอ</button>
+            {shapeSwitch && <span className="ml-auto">{shapeSwitch}</span>}
           </div>
           <div className="overflow-x-auto">
-            <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums}
+            <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode}
               width={Math.round(Math.min(1500, Math.max(320, (typeof window !== "undefined" ? window.innerWidth : 1200) - 160)) * fullZoom)} maxHeight={Math.max(400, winH - 230)} />
           </div>
         </ERPModal>

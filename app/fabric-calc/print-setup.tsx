@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PrintSetupDialog, PrintSetupSection } from "@/components/print-setup-dialog";
 import { DEFAULT_FABRIC_PRINT, layoutSegPickThumbs, renderFabricPrintHtml, type FabricPrintItem, type FabricPrintMeta, type FabricPrintOpts, type FabricPrintSections } from "@/lib/fabric-buy-print";
 import { layoutSheetLen } from "@/lib/fabric-buy";
+import type { ShapeMode } from "@/lib/piece-outline";
 import { CUT_SHEET_CSS, cutSheetSection, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { docFileName } from "@/lib/print-filename";
 import { scanQrHtml } from "@/lib/scan-code";
@@ -41,7 +42,7 @@ function Check({ checked, onChange, children, disabled }: { checked: boolean; on
   );
 }
 
-export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId, docNo }: {
+export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId, docNo, shapeMode }: {
   open: boolean;
   onClose: () => void;
   /** ผ้าทั้งหมดที่พิมพ์ได้ (ผ้าเดียว = 1 ตัว) */
@@ -53,6 +54,8 @@ export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId,
   calcId?: string | null;
   /** ใช้ตั้งชื่อไฟล์ PDF */
   docNo?: string | null;
+  /** ผังโชว์ทรงแบบเดียวกับบนจอ */
+  shapeMode?: ShapeMode;
 }) {
   const [rem, setRem] = useState<Remember>(DEF);
   const [picked, setPicked] = useState<string[]>([]);
@@ -89,10 +92,10 @@ export function FabricPrintSetup({ open, onClose, items, meta, buildCut, calcId,
 
   const html = useMemo(() => {
     if (!open) return "";
-    const opts: FabricPrintOpts = { po: rem.po, summary: rem.summary, sections: rem.sections, layoutPick: pages, thumbCols: rem.thumbCols };
+    const opts: FabricPrintOpts = { po: rem.po, summary: rem.summary, sections: rem.sections, layoutPick: pages, thumbCols: rem.thumbCols, shapeMode };
     const cut = rem.cut && sel.length ? { html: cutRef.current(sel.map((i) => i.key)).map(cutSheetSection).join(""), css: CUT_SHEET_CSS } : undefined;
     return renderFabricPrintHtml(sel, { ...meta, qr_html: rem.qr ? qrHtml : "" }, opts, cut);
-  }, [open, rem, pages, sel, meta, qrHtml]);
+  }, [open, rem, pages, sel, meta, qrHtml, shapeMode]);
 
   const togglePage = (key: string, idx: number) => setPages((p) => {
     const cur = p[key] ?? [0, 1, 2];

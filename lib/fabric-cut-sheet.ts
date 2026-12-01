@@ -10,6 +10,7 @@
  *
  * ใช้ที่: app/fabric-calc (ผ้าเดียว · ทั้งตระกูล) · components/design-sheet-detail/fabric-calc-modal · เทสต์ lib/__tests__/fabric-cut-sheet.test.ts
  */
+import { pieceBoxSvg, type Pt, type ShapeMode } from "./piece-outline";
 import { packFabric, YARD_CM, type FabricItem, type FabricPiece, type FabricResult } from "./fabric-calc";
 
 export type CutPiece = { key: string; label: string; width_cm: number; length_cm: number; per_unit: number; no_rotate?: boolean };
@@ -109,10 +110,10 @@ const SEG_CM = 90;   // ม้วนยาว → ตัดช่วงละ 90
 const MAX_SEGS = 12; // แบบเดียวยาวมาก (วางทั้งงาน) → พิมพ์ไม่เกิน 12 ช่วง
 
 /** ป้ายในกล่องชิ้น: เลข (วงกลม) + ชื่อ/ขนาด ย่อให้พอดี · ชิ้นสูงแคบเขียนแนวตั้ง · ไม่พอ = เลขอย่างเดียว (หน่วย = ซม. ของ viewBox) */
-function pieceSvg(it: FabricItem, no: number | undefined, k: number, color: string[], dashedTop: boolean, dashedBottom: boolean): string {
+function pieceSvg(it: FabricItem, no: number | undefined, k: number, color: string[], dashedTop: boolean, dashedBottom: boolean, sh?: { outlines?: Record<string, Pt[]>; mode?: ShapeMode } | null): string {
   const [fill, stroke] = color;
   const sw = 0.35 / k;
-  let s = `<rect x="${it.x.toFixed(2)}" y="${it.y.toFixed(2)}" width="${it.w.toFixed(2)}" height="${it.h.toFixed(2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  let s = pieceBoxSvg(it, fill, stroke, sw, sh);
   if (dashedTop) s += `<line x1="${it.x}" y1="${it.y}" x2="${it.x + it.w}" y2="${it.y}" stroke="#fff" stroke-width="${sw * 2}" /><line x1="${it.x}" y1="${it.y}" x2="${it.x + it.w}" y2="${it.y}" stroke="${stroke}" stroke-width="${sw}" stroke-dasharray="${2 / k} ${1.2 / k}"/>`;
   if (dashedBottom) s += `<line x1="${it.x}" y1="${it.y + it.h}" x2="${it.x + it.w}" y2="${it.y + it.h}" stroke="#fff" stroke-width="${sw * 2}" /><line x1="${it.x}" y1="${it.y + it.h}" x2="${it.x + it.w}" y2="${it.y + it.h}" stroke="${stroke}" stroke-width="${sw}" stroke-dasharray="${2 / k} ${1.2 / k}"/>`;
   const minMm = Math.min(it.w, it.h) * k;
@@ -134,7 +135,7 @@ function pieceSvg(it: FabricItem, no: number | undefined, k: number, color: stri
 }
 
 /** วาดแบบตัด 1 แบบ — ม้วนยาว: แบ่งช่วงละ 90 ซม. มี "▼ ต่อ" / "▲ ต่อจาก" · ผืน: ผืนแรกของแบบ */
-function markerSvg(m: CutMarker, face: number, sheetL: number | null, nums: Record<string, number>, colorOf: (k: string) => string[]): string {
+function markerSvg(m: CutMarker, face: number, sheetL: number | null, nums: Record<string, number>, colorOf: (k: string) => string[], sh?: { outlines?: Record<string, Pt[]>; mode?: ShapeMode } | null): string {
   const W = 176;           // มม. ความกว้างบนกระดาษ = หน้าผ้า
   const k = W / face;      // มม. ต่อ ซม.
   const items = m.result.rows.flatMap((r) => (sheetL ? r.items.filter(() => (r.sheetIndex ?? 0) === 0).map((it) => ({ ...it, y: it.y - r.y + (r.yInSheet ?? r.y) })) : r.items));
@@ -149,7 +150,7 @@ function markerSvg(m: CutMarker, face: number, sheetL: number | null, nums: Reco
     const clipId = `c${m.id}${si}`;
     const body = inSeg.map((it) => {
       const top = it.y < sg.from - 1e-6, bottom = it.y + it.h > sg.to + 1e-6;
-      return pieceSvg({ ...it, y: it.y - sg.from }, nums[it.key], k, colorOf(it.key), top, bottom);
+      return pieceSvg({ ...it, y: it.y - sg.from }, nums[it.key], k, colorOf(it.key), top, bottom, sh);
     }).join("");
     const ticks = Array.from({ length: Math.floor(len / 10) + 1 }, (_, t) => t * 10).map((y) => `<line x1="${-2.5 / k}" y1="${y}" x2="0" y2="${y}" stroke="#94a3b8" stroke-width="${0.2 / k}"/>${y % 30 === 0 ? `<text x="${-3 / k}" y="${y}" font-size="${2 / k}" text-anchor="end" dominant-baseline="central" fill="#64748b">${fmt(sg.from + y, 0)}</text>` : ""}`).join("");
     const head = si > 0 ? `<div class="cont">▲ ต่อจากช่วง ${si} (${fmt(sg.from, 0)} ซม.)</div>` : "";
@@ -170,6 +171,9 @@ export type CutSheetInput = {
   status?: CutStatus | null;
   /** ตัดเป็นแผ่นก่อน (sheet_length_cm = ยาวที่วางได้ต่อแผ่น หักขอบแล้ว) — ใบพิมพ์เรียก "แผ่น" + บอกยาวแผ่นจริง/ขอบ */
   panel?: { length_cm: number; edge_cm: number } | null;
+  /** ผังโชว์ทรง (2026-12-01): ทรงจริงของชิ้น + วิธีแสดง */
+  outlines?: Record<string, Pt[]>;
+  shape_mode?: ShapeMode;
 };
 
 /** 1 ผ้า = 1 ส่วน (ขึ้นหน้าใหม่) */
@@ -195,7 +199,7 @@ export function cutSheetSection(c: CutSheetInput): string {
   }
   const markers = p.ok ? p.markers.map((m) => `<div class="mk">
       <div class="mh"><b>แบบตัด ${m.id}</b> — ได้ ${fmt(m.bags, 0)} ใบ/รอบ · <span class="rep">× ${fmt(m.repeats, 0)} ${sheetL ? (c.panel ? "แผ่น" : "ผืน") : "รอบ"}</span>${sheetL ? "" : ` · ยาวรอบละ ${fmt(m.length_cm, 1)} ซม.`}${m.result.sampledFrom ? ` <span class="sm">(ล็อตใหญ่: ผังนี้จำลองบางส่วนแล้วขยายผล)</span>` : ""}</div>
-      ${markerSvg(m, c.usable_cm, sheetL, nums, colorOf)}</div>`).join("")
+      ${markerSvg(m, c.usable_cm, sheetL, nums, colorOf, { outlines: c.outlines, mode: c.shape_mode })}</div>`).join("")
     : `<p class="warn">${esc(p.error ?? "ทำแบบตัดไม่ได้")}</p>`;
   return `<section class="pg">
     <header><div><div class="t">ใบวิธีตัด</div><div class="sub">${esc(c.fabric_name)}</div><div class="sm">${c.product_label ? `${esc(c.product_label)} · ` : ""}ผลิต ${fmt(c.qty, 0)} ใบ · หน้าผ้าเต็ม ${fmt(c.face_full_cm, 1)} / ใช้ได้ ${fmt(c.usable_cm, 1)} ซม.</div></div>

@@ -8,6 +8,7 @@
  *   ผังภาพย่อ: ผ้าม้วนแบ่งช่วงละ 90 ซม. (เท่าใบวิธีตัด) · ผ้าผืน = ผืนละภาพ · เลือกช่วงที่จะพิมพ์ได้ (layoutPick) · 2–4 ภาพต่อแถว
  *   ใช้ที่: app/fabric-calc/print-setup.tsx (หน้าปรับก่อนพิมพ์ = PrintSetupDialog ของกลาง) · เทสต์ lib/__tests__/fabric-buy.test.ts
  */
+import { pieceBoxSvg, type Pt, type ShapeMode } from "./piece-outline";
 import { layoutSheetLen, type BuyInput, type BuyPiece, type BuyResult, type WidthCompareRow } from "./fabric-buy";
 import type { FabricItem, FabricResult } from "./fabric-calc";
 import { signoffHtml, SIGNOFF_CSS, BLANK_DATE } from "./print-signoff";
@@ -19,7 +20,7 @@ export const LAYOUT_SEG_CM = 90;
 
 // ── ผังการวาง → ช่วง (ภาพย่อ) ─────────────────────────────────────────────
 export type LayoutSeg = { index: number; label: string; len: number; items: FabricItem[]; count: number };
-export type SegOpts = { edge?: number; word?: string };
+export type SegOpts = { edge?: number; word?: string; outlines?: Record<string, Pt[]>; shapeMode?: ShapeMode };
 
 /** ผังที่วางเหมือนกันทุกชิ้น (ตำแหน่งปัด 0.1 ซม.) = แบบเดียวกัน → รวมเป็น 1 ภาพ + จำนวน (เจ้าของขอ 2026-12-01) */
 function groupSegs(segs: Omit<LayoutSeg, "count">[], extra = 0, word = "ผืน"): LayoutSeg[] {
@@ -61,18 +62,18 @@ export function layoutSegments(res: FabricResult | null | undefined, sheetL: num
 
 let clipSeq = 0;
 /** ภาพย่อ 1 ช่วง — viewBox หน่วย ซม. · กว้างบนกระดาษ widthMm */
-function segThumb(seg: LayoutSeg, face: number, widthMm: number, colorOf: (k: string) => string[], edge = 0): string {
+function segThumb(seg: LayoutSeg, face: number, widthMm: number, colorOf: (k: string) => string[], edge = 0, sh?: SegOpts): string {
   const k = widthMm / face;   // มม. ต่อ ซม.
   const sw = 0.25 / k;
   if (edge > 0) {
     // แผ่นจริง = ขอบบน + พื้นที่วาง + ขอบล่าง → เลื่อนชิ้นลงเท่าขอบ แล้วระบายขอบที่เสีย
-    const inner = segThumb({ ...seg, items: seg.items.map((i) => ({ ...i, y: i.y + edge })), len: seg.len + 2 * edge }, face, widthMm, colorOf);
+    const inner = segThumb({ ...seg, items: seg.items.map((i) => ({ ...i, y: i.y + edge })), len: seg.len + 2 * edge }, face, widthMm, colorOf, 0, sh);
     const band = (y: number) => `<rect x="0" y="${y}" width="${face}" height="${edge}" fill="rgba(226,75,74,0.22)"/>`;
     return inner.replace(/<\/svg>$/, `${band(0)}${band(seg.len + edge)}</svg>`);
   }
   const body = seg.items.map((it) => {
     const [fill, stroke] = colorOf(it.key);
-    let s = `<rect x="${it.x.toFixed(2)}" y="${it.y.toFixed(2)}" width="${it.w.toFixed(2)}" height="${it.h.toFixed(2)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw.toFixed(3)}"/>`;
+    let s = pieceBoxSvg(it, fill, stroke, sw, sh ? { outlines: sh.outlines, mode: sh.shapeMode } : null);
     const fsMm = Math.min(2.4, (it.w * k) / Math.max(1, it.label.length * 0.62 + 1), it.h * k * 0.45);
     if (fsMm >= 1.3) s += `<text x="${(it.x + it.w / 2).toFixed(2)}" y="${(it.y + it.h / 2).toFixed(2)}" font-size="${(fsMm / k).toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="#0f172a">${esc(it.label)}</text>`;
     return s;
@@ -87,7 +88,7 @@ export function layoutSegPickThumbs(res: FabricResult | null | undefined, face: 
   if (!(face > 0)) return [];
   const keys = [...new Set(segs.flatMap((s) => s.items.map((i) => i.key)))];
   const colorOf = (key: string) => COLORS[Math.max(0, keys.indexOf(key)) % COLORS.length];
-  return segs.slice(0, max).map((s) => ({ index: s.index, label: s.label, svg: segThumb({ ...s, items: s.items.map((i) => ({ ...i, label: "" })) }, face, widthMm, colorOf, o.edge) }));
+  return segs.slice(0, max).map((s) => ({ index: s.index, label: s.label, svg: segThumb({ ...s, items: s.items.map((i) => ({ ...i, label: "" })) }, face, widthMm, colorOf, o.edge, o) }));
 }
 
 /** ผังเป็นภาพย่อหลายช่วงต่อแถว · pick = เลขช่วงที่จะพิมพ์ (null = 3 ช่วงแรก) */
@@ -100,7 +101,7 @@ export function layoutThumbsHtml(res: FabricResult | null | undefined, face: num
   const widthMm = (186 - (c - 1) * 4) / c;
   const keys = [...new Set(segs.flatMap((s) => s.items.map((i) => i.key)))];
   const colorOf = (key: string) => COLORS[Math.max(0, keys.indexOf(key)) % COLORS.length];
-  const cells = want.map((s) => `<figure class="th">${segThumb(s, face, widthMm, colorOf, o.edge)}<figcaption>${esc(s.label)}${s.count > 1 && !/×/.test(s.label) ? ` × ${s.count}` : ""}</figcaption></figure>`).join("");
+  const cells = want.map((s) => `<figure class="th">${segThumb(s, face, widthMm, colorOf, o.edge, o)}<figcaption>${esc(s.label)}${s.count > 1 && !/×/.test(s.label) ? ` × ${s.count}` : ""}</figcaption></figure>`).join("");
   const note = [
     want.length < segs.length ? `แสดง ${want.length} จาก ${segs.length} แบบ` : "",
     o.edge ? `แถบแดง = ขอบบน/ล่างที่เสียแผ่นละ ${fmt(o.edge, 1)} ซม.` : "",
@@ -117,6 +118,8 @@ export type FabricPrintOpts = {
   sections: FabricPrintSections;
   layoutPick: Record<string, number[]>;       // key ผ้า → ช่วงที่เลือก (ไม่มี = 3 ช่วงแรก)
   thumbCols: number;                          // ภาพย่อต่อแถว 2–4
+  /** ผังโชว์ทรง: สี่เหลี่ยม / ทรงจริง / ทั้งคู่ (ตามที่เลือกบนจอ) */
+  shapeMode?: ShapeMode;
 };
 export const DEFAULT_FABRIC_PRINT: FabricPrintOpts = {
   po: true, summary: true,
@@ -227,7 +230,7 @@ function summarySheet(it: FabricPrintItem, meta: FabricPrintMeta, o: FabricPrint
     ? `<tr${c.best ? ' class="best"' : ""}><td>${fmt(c.face_width_cm, 1)} ซม.${c.best ? " ★ คุ้มสุด" : ""}</td><td class="n">${c.price != null ? fmt(c.price) : "-"}</td><td class="n">${fmt(c.result.need)}</td><td class="n">${fmt(c.result.need_rounded)}</td><td class="n">${fmt(c.result.efficiency_pct, 1)}</td><td class="n">${c.price != null ? `฿${fmt(c.result.need_rounded * c.price, 0)}` : "-"}</td></tr>`
     : `<tr><td>${fmt(c.face_width_cm, 1)} ซม.</td><td colspan="5">${esc(c.result.error ?? "วางไม่ได้")}</td></tr>`).join("")}</tbody></table>` : "";
 
-  const thumbs = s.layout ? layoutThumbsHtml(res.layout, res.usable_width_cm, layoutSheetLen(input, res), o.layoutPick[it.key] ?? null, o.thumbCols, res.panel ? { edge: res.panel.edge_cm, word: "แผ่น" } : {}) : "";
+  const thumbs = s.layout ? layoutThumbsHtml(res.layout, res.usable_width_cm, layoutSheetLen(input, res), o.layoutPick[it.key] ?? null, o.thumbCols, { ...(res.panel ? { edge: res.panel.edge_cm, word: "แผ่น" } : {}), shapeMode: o.shapeMode, outlines: Object.fromEntries(input.pieces.filter((p) => (p.outline?.length ?? 0) >= 3).map((p) => [p.key, p.outline as Pt[]])) }) : "";
   const lay = thumbs ? `<h3>ผังการวาง <span class="sm">(ด้านกว้างของภาพ = หน้าผ้า ${fmt(res.usable_width_cm, 1)} ซม. · ความยาวผ้าไล่ลง)</span></h3>${thumbs}` : "";
 
   return `<section class="pg">
