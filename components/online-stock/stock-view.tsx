@@ -5,7 +5,7 @@
  *   การ์ดตัวเลขด้านบน = ตัวกรองกลุ่ม (กดซ้ำ = กลับไปทั้งหมด) · ตารางกลาง DataTable (ค้น · ส่งออก Excel · มือถือเป็นการ์ด · ติ๊กหลายแถว)
  *   กดแถว = ลิ้นชัก SKU (ข้อเสนอ 1) · ติ๊กแล้ว "ขอซื้อ/สั่งเติม" = PrCreateModal กลาง (ข้อเสนอ 2) · "พิมพ์" = /print/online-stock (ข้อเสนอ 6)
  *   ปุ่ม "ดึงยอดจากร้าน" = RefreshShops (ข้อเสนอ 4) · จุดเตือนใกล้หมด ตั้งในลิ้นชัก (ข้อเสนอ 3)
- * ⚠️ ดูอย่างเดียว — BigSeller ยังเป็นคนส่งยอดขึ้นร้าน หน้านี้ไม่ส่งอะไรขึ้นร้าน
+ * ⚠️ ดูอย่างเดียว — โปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) ยังเป็นคนส่งยอดขึ้นร้าน หน้านี้ไม่ส่งอะไรขึ้นร้าน
  * กติกา lib/online-stock · ข้อมูล GET /api/online-stock
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -179,7 +179,7 @@ export function OnlineStockView() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold text-slate-900">สต็อกขายออนไลน์</h1>
-          <p className="text-xs text-slate-500">ยอดที่แต่ละร้านแสดงอยู่ (ตอนนี้ BigSeller เป็นคนส่งยอด) · หน้านี้ดูอย่างเดียว ไม่ส่งอะไรขึ้นร้าน</p>
+          <p className="text-xs text-slate-500">ยอดที่แต่ละร้านแสดงอยู่ (ตอนนี้ Zort ส่งยอดให้ Louis Montini · BigSeller ส่งยอดให้ IG International) · หน้านี้ดูอย่างเดียว ไม่ส่งอะไรขึ้นร้าน</p>
           {data && (
             <p className="mt-0.5 text-[11px] text-slate-400">
               อัปเดตจากร้าน: {ONLINE_STOCK_SHOPS.map((s) => `${STOCK_SHOP_LABEL[s]} ${sinceLabel(data.fresh[s])}`).join(" · ")}

@@ -9,7 +9,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAuditFor, auditDiff } from "@/lib/audit";
-import { loadSyncOverview, liveAllowed, type SyncOverview } from "@/lib/online-stock-sync-server";
+import { loadSyncOverview, liveAllowed, brandLiveAllowed, loadExternalSync, type SyncOverview } from "@/lib/online-stock-sync-server";
+import { apiCan } from "@/lib/api-auth";
+import { EXTERNAL_SYNC_KEY, EXTERNAL_TOOLS, type ExternalTool } from "@/lib/online-stock-sync";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { isSyncMode, isShareMode, shareModeOf, SHARE_MODE_KEY } from "@/lib/online-stock-sync";
 
 export const dynamic = "force-dynamic";
@@ -25,9 +28,9 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   try {
     if (sp.get("fresh") === "1" || !cache || Date.now() - cache.at >= TTL_MS) cache = { at: Date.now(), data: await loadSyncOverview(supabaseAdmin()) };
-    const { channels, lines, erp_counted, generated_at } = cache.data;
+    const { channels, lines, erp_counted, generated_at, external } = cache.data;
     const ch = sp.get("channel");
-    return NextResponse.json({ channels, erp_counted, generated_at, live_allowed: liveAllowed(), lines: ch && lines[ch] ? lines[ch] : undefined });
+    return NextResponse.json({ channels, external, erp_counted, generated_at, master_live: liveAllowed(), lines: ch && lines[ch] ? lines[ch] : undefined });
   } catch (e) {
     console.error("[online-stock/sync]", e);
     return NextResponse.json({ error: "โหลดแผนส่งยอดไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
@@ -36,12 +39,30 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
-  let body: { channel_id?: string; mode?: string; buffer_qty?: number; share_mode?: string };
+  let body: { channel_id?: string; mode?: string; buffer_qty?: number; share_mode?: string; brand_id?: string; external?: { tool?: string; off?: boolean } };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
+  // โปรแกรมซิงก์ภายนอกของแบรนด์ (Zort / BigSeller / ไม่มี) + "ยืนยันว่าปิดซิงก์ในโปรแกรมนั้นแล้ว" — สิทธิ์จัดการบัญชีร้าน
+  if (body.external !== undefined) {
+    if (!(await apiCan(request, "products.platforms.manage_accounts"))) return NextResponse.json({ error: "ต้องมีสิทธิ์จัดการบัญชีร้าน" }, { status: 403 });
+    if (!body.brand_id || !UUID_RE.test(body.brand_id)) return NextResponse.json({ error: "ไม่พบแบรนด์" }, { status: 400 });
+    const adminX = supabaseAdmin();
+    const all = await loadExternalSync(adminX);
+    const prev = all[body.brand_id] ?? null;
+    const tool = (body.external.tool ?? prev?.tool ?? "zort") as ExternalTool;
+    if (!(EXTERNAL_TOOLS as readonly string[]).includes(tool)) return NextResponse.json({ error: "โปรแกรมไม่ถูกต้อง" }, { status: 400 });
+    const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+    const off = body.external.off === undefined ? !!prev?.off_at : body.external.off;
+    const next = { tool, off_at: tool !== "none" && off ? (prev?.off_at ?? new Date().toISOString()) : null, off_by: tool !== "none" && off ? (prev?.off_by ?? user?.email ?? null) : null };
+    const { error: xe } = await adminX.from("ui_config").upsert({ key: EXTERNAL_SYNC_KEY, value: { ...all, [body.brand_id]: next }, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    if (xe) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    cache = null;
+    await writeAuditFor(request, adminX, { action: "update", entityType: "brands", entityId: body.brand_id, metadata: { what: "online_stock.external_sync", changes: auditDiff({ tool: prev?.tool ?? null, synced_off: !!prev?.off_at }, { tool: next.tool, synced_off: !!next.off_at }) } });
+    return NextResponse.json({ ok: true, external: next, previous: prev ? { tool: prev.tool, off: !!prev.off_at } : null });
+  }
   if (!body.channel_id || !UUID_RE.test(body.channel_id)) return NextResponse.json({ error: "ไม่พบร้าน" }, { status: 400 });
   const admin = supabaseAdmin();
-  const { data: cur } = await admin.from("stock_sync_channels").select("id, provider, mode, buffer_qty, label").eq("id", body.channel_id).maybeSingle();
-  const row = cur as { id: string; provider: string; mode: string; buffer_qty: number | string | null; label: string | null } | null;
+  const { data: cur } = await admin.from("stock_sync_channels").select("id, brand_id, provider, mode, buffer_qty, label").eq("id", body.channel_id).maybeSingle();
+  const row = cur as { id: string; brand_id: string; provider: string; mode: string; buffer_qty: number | string | null; label: string | null } | null;
   if (!row || row.provider === "bigseller") return NextResponse.json({ error: "ไม่พบร้าน" }, { status: 404 });
   if (body.share_mode !== undefined) {
     if (!isShareMode(body.share_mode)) return NextResponse.json({ error: "ค่าแชร์ยอดไม่ถูกต้อง" }, { status: 400 });
@@ -58,7 +79,7 @@ export async function PATCH(request: NextRequest) {
   const patch: Record<string, unknown> = {};
   if (body.mode !== undefined) {
     if (!isSyncMode(body.mode)) return NextResponse.json({ error: "โหมดไม่ถูกต้อง" }, { status: 400 });
-    if (body.mode === "live" && !liveAllowed()) return NextResponse.json({ error: "โหมดส่งจริงยังล็อกอยู่ — ต้องปิดซิงก์สต็อกใน BigSeller ก่อน แล้วเจ้าของสั่งเปิด (กันสองระบบส่งยอดทับกัน)" }, { status: 403 });
+    if (body.mode === "live" && !(await brandLiveAllowed(admin, row.brand_id))) return NextResponse.json({ error: "โหมดส่งจริงของแบรนด์นี้ยังล็อกอยู่ — ต้องปิดซิงก์สต็อกในโปรแกรมเดิม (Zort / BigSeller) แล้วกดยืนยันที่หน้านี้ + เจ้าของสั่งเปิดสวิตช์ใหญ่ (กันสองระบบส่งยอดทับกัน)" }, { status: 403 });
     patch.mode = body.mode;
   }
   if (body.buffer_qty !== undefined) {

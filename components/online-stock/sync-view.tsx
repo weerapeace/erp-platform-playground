@@ -4,7 +4,7 @@
  * แท็บ "ส่งยอดขึ้นร้าน" ในหน้าสต็อกขายออนไลน์ (ข้อ 4+5 รอบซิงก์ · 2026-11-30)
  *   การ์ดร้าน×แบรนด์: โหมด ปิด / ทดลอง / ส่งจริง (ล็อก) + เผื่อยอด → ตารางทดลอง "ถ้าส่งตอนนี้ร้านจะเปลี่ยนเป็นอะไร"
  *   ยอดลอยรายรุ่น (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก
- * ⚠️ หน้านี้ไม่ส่งอะไรขึ้นร้าน — ส่งจริงล็อกจนปิดซิงก์ใน BigSeller + เจ้าของสั่ง
+ * ⚠️ หน้านี้ไม่ส่งอะไรขึ้นร้าน — ส่งจริงล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) + เจ้าของสั่งสวิตช์ใหญ่
  * ของกลาง: DataTable · useToast · ข้อมูล /api/online-stock/sync · กติกา lib/online-stock-sync
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -18,9 +18,9 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
-import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus } from "@/lib/online-stock-sync";
+import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, EXTERNAL_TOOLS, EXTERNAL_TOOL_LABEL, externalLabel, externalStillSyncing, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus, type ExternalSync, type ExternalTool } from "@/lib/online-stock-sync";
 
-type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary };
+type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary; live_allowed?: boolean };
 type Row = PlanLine & Record<string, unknown> & { status_label: string; note: string };
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const STATUS_CLS: Record<PlanStatus, string> = {
@@ -34,7 +34,9 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
   const canEdit = can("products.platforms.edit");
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [erpCounted, setErpCounted] = useState(0);
-  const [liveAllowed, setLiveAllowed] = useState(false);
+  const [masterLive, setMasterLive] = useState(false);
+  const [external, setExternal] = useState<Record<string, ExternalSync>>({});
+  const [offAsk, setOffAsk] = useState<{ brand_id: string; name: string; tool: ExternalTool; off: boolean } | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [lines, setLines] = useState<PlanLine[] | null>(null);
   const [filter, setFilter] = useState<"change" | "all" | "skip">("change");
@@ -50,7 +52,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
       const chs = j.channels as Channel[];
-      setChannels(chs); setErpCounted(Number(j.erp_counted) || 0); setLiveAllowed(!!j.live_allowed);
+      setChannels(chs); setErpCounted(Number(j.erp_counted) || 0); setMasterLive(!!j.master_live); setExternal((j.external ?? {}) as Record<string, ExternalSync>);
       if (!sel && chs.length) setSel(chs[0].id);
       setLines((j.lines as PlanLine[] | undefined) ?? null);
     } catch (e) { setError(e instanceof Error ? e.message : "โหลดไม่สำเร็จ กรุณาลองใหม่"); }
@@ -79,7 +81,22 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
     })), [lines, filter]);
   const cur = channels?.find((c) => c.id === sel) ?? null;
   // ส่งทดสอบ 1 รหัส (ร้านจริง) — เฉพาะร้านโหมดส่งจริง + ปลดล็อกแล้ว · ต้องยืนยันก่อนทุกครั้ง
-  const canPush = can("products.platforms.publish") && liveAllowed && cur?.mode === "live";
+  const canPush = can("products.platforms.publish") && !!cur?.live_allowed && cur?.mode === "live";
+  const canAccounts = can("products.platforms.manage_accounts");
+  const brands = [...new Map((channels ?? []).map((c) => [c.brand_id, c.brand_name ?? "แบรนด์"])).entries()];
+  /** ตั้งโปรแกรมซิงก์ภายนอก / ยืนยันว่าปิดแล้ว (ย้อนได้) */
+  const setExt = async (brandId: string, ext: { tool?: ExternalTool; off?: boolean }, undo = false) => {
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/online-stock/sync", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brand_id: brandId, external: ext }) });
+      const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      const prev = j.previous as { tool: ExternalTool; off: boolean } | null;
+      if (undo) toast.success("ย้อนกลับแล้ว");
+      else toast.undo("บันทึกโปรแกรมซิงก์ของแบรนด์แล้ว", () => setExt(brandId, prev ? { tool: prev.tool, off: prev.off } : { tool: "zort", off: false }, true));
+      await load(true);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    finally { setBusy(false); setOffAsk(null); }
+  };
   const testPush = async (l: Row) => {
     setBusy(true);
     try {
@@ -108,8 +125,36 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
     <div className="space-y-3">
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
         <Icon value="i:alert-triangle" className="mr-1" />
-        ตอนนี้ BigSeller ยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ทดลองดูอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; {liveAllowed ? "เปิดได้แล้ว" : "ล็อกไว้"} จนกว่าจะปิดซิงก์ใน BigSeller และคุณสั่งเปิด
+        ตอนนี้โปรแกรมเดิมยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ทดลองดูอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; ล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม{masterLive ? "" : " และคุณสั่งเปิดสวิตช์ใหญ่"}
+        <div className="mt-1.5 flex flex-col gap-1">
+          {brands.map(([bid, name]) => {
+            const e = external[bid]; const still = externalStillSyncing(external, bid);
+            return (
+              <div key={bid} className="flex flex-wrap items-center gap-2">
+                <b>{name}</b>
+                <span className={`rounded px-1.5 py-px ${still ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-800"}`}>{externalLabel(external, bid)}</span>
+                {canAccounts && (
+                  <>
+                    <select value={e?.tool ?? ""} disabled={busy} onChange={(ev) => ev.target.value && void setExt(bid, { tool: ev.target.value as ExternalTool })}
+                      className="h-6 rounded border border-amber-200 bg-white px-1 text-[11px]" aria-label={`โปรแกรมซิงก์ของ ${name}`}>
+                      {!e && <option value="">— เลือกโปรแกรม —</option>}
+                      {EXTERNAL_TOOLS.map((t) => <option key={t} value={t}>{EXTERNAL_TOOL_LABEL[t]}</option>)}
+                    </select>
+                    {e && e.tool !== "none" && (still
+                      ? <button type="button" disabled={busy} onClick={() => setOffAsk({ brand_id: bid, name, tool: e.tool, off: true })} className="rounded border border-amber-300 bg-white px-2 py-px text-[11px] hover:bg-amber-100">ยืนยันว่าปิดซิงก์ใน {EXTERNAL_TOOL_LABEL[e.tool]} แล้ว</button>
+                      : <button type="button" disabled={busy} onClick={() => setOffAsk({ brand_id: bid, name, tool: e.tool, off: false })} className="rounded border border-slate-300 bg-white px-2 py-px text-[11px] hover:bg-slate-50">{EXTERNAL_TOOL_LABEL[e.tool]} กลับมาซิงก์อีก</button>)}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
+      <ConfirmDialog open={!!offAsk} onClose={() => setOffAsk(null)} loading={busy} variant={offAsk?.off ? "danger" : "default"}
+        title={offAsk?.off ? `ปิดซิงก์สต็อกใน ${EXTERNAL_TOOL_LABEL[offAsk.tool]} แล้วจริงไหม?` : "บันทึกว่ากลับมาใช้โปรแกรมเดิมซิงก์"}
+        message={offAsk?.off ? `${offAsk.name}: ยืนยันว่าปิดการซิงก์สต็อกใน ${EXTERNAL_TOOL_LABEL[offAsk.tool]} ทุกร้านแล้ว — ถ้ายังไม่ปิด แล้วเปิดส่งจริงที่นี่ สองระบบจะส่งยอดทับกันไปมา · ยืนยันแล้วยังต้องตั้งร้านเป็น "ส่งจริง" เองอีกขั้น · ย้อนได้` : `${offAsk?.name ?? ""}: ร้านที่ตั้ง "ส่งจริง" ของแบรนด์นี้จะหยุดส่งทันที (ล็อกกลับ)`}
+        requireTyped={offAsk?.off ? "ปิดแล้ว" : undefined}
+        confirmText={offAsk?.off ? "ยืนยัน" : "บันทึก"} onConfirm={() => { if (offAsk) void setExt(offAsk.brand_id, { off: offAsk.off }); }} />
       {erpCounted === 0 && channels && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
           คลังออนไลน์ในระบบ (WH-ONLINE) ยังไม่มียอด → ทุกรหัสจะขึ้น &quot;ไม่ส่ง: ยังไม่มียอดในระบบ&quot; · ขั้นแรก: <Link href="/inventory/count" className="underline">เปิดรอบนับคลังออนไลน์</Link> แล้วสแกนนับ · และ <button type="button" onClick={onGoMatch} className="underline">จับคู่รหัสร้าน</button> ให้ครบ
@@ -128,9 +173,9 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
               <div className="flex items-center justify-between gap-2"><span className="font-medium text-slate-800">{STOCK_SHOP_LABEL[c.shop]}</span><span className="truncate text-xs text-slate-500">{c.brand_name ?? ""}</span></div>
               <div className="mt-2 flex gap-1" onClick={(e) => e.stopPropagation()}>
                 {SYNC_MODES.map((m) => {
-                  const locked = m === "live" && !liveAllowed;
+                  const locked = m === "live" && !c.live_allowed;
                   return (
-                    <button key={m} type="button" disabled={!canEdit || busy || (locked && c.mode !== "live")} title={locked ? "ล็อกไว้จนกว่าจะปิดซิงก์ใน BigSeller + เจ้าของสั่ง" : undefined}
+                    <button key={m} type="button" disabled={!canEdit || busy || (locked && c.mode !== "live")} title={locked ? `ล็อกไว้: ${externalLabel(external, c.brand_id)}${masterLive ? "" : " · สวิตช์ใหญ่ยังปิด"}` : undefined}
                       onClick={() => c.mode !== m && void patch(c, { mode: m })}
                       className={`rounded-md border px-2 py-0.5 text-xs ${c.mode === m ? (m === "live" ? "border-rose-400 bg-rose-50 text-rose-700" : "border-blue-400 bg-blue-100 text-blue-800") : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"} disabled:opacity-50`}>
                       {locked && <Icon value="i:lock" className="mr-0.5" />}{SYNC_MODE_LABEL[m]}
@@ -177,7 +222,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
             exportFilename={`stock-sync-plan-${cur.shop}`} exportEntityType="online_stock_sync_plan" canCheck={(p) => can(p as Parameters<typeof can>[0])}
             enableCards cardConfig={{ primary: "code", subtitle: "status_label", metrics: ["erp", "send", "shop_now"], lines: ["sku_code", "note"] }} />
           <ConfirmDialog open={!!testLine} onClose={() => setTestLine(null)} loading={busy} variant="danger" title="ส่งยอดขึ้นร้านจริง 1 รหัส?"
-            message={`${cur.label}: ${testLine?.code ?? ""} จาก ${testLine?.shop_now ?? "?"} → ${testLine?.send ?? "?"} ชิ้น · แก้บนร้านจริงทันที (ย้อนได้ด้วยการส่งยอดเดิมกลับหรือแก้ในร้าน) · ตรวจให้แน่ใจว่าปิดซิงก์ใน BigSeller แล้ว`}
+            message={`${cur.label}: ${testLine?.code ?? ""} จาก ${testLine?.shop_now ?? "?"} → ${testLine?.send ?? "?"} ชิ้น · แก้บนร้านจริงทันที (ย้อนได้ด้วยการส่งยอดเดิมกลับหรือแก้ในร้าน) · ตรวจให้แน่ใจว่าปิดซิงก์ในโปรแกรมเดิม (Zort / BigSeller) แล้ว`}
             confirmText="ส่งขึ้นร้าน" onConfirm={() => { if (testLine) void testPush(testLine); }} />
           <p className="text-[11px] text-slate-400">จะส่ง = ในระบบ − รอส่ง − เผื่อ · ยอดลอย (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก · &quot;แชร์ยอด&quot; = หลายรหัสบนร้าน (เช่นไซซ์) ใช้ SKU เดียว · ค่าเริ่ม &quot;แบ่งเท่ากัน&quot; (กันขายเกิน) เปลี่ยนเป็น &quot;ส่งเต็มทุกรหัส&quot; ได้ที่การ์ดร้าน</p>
         </>

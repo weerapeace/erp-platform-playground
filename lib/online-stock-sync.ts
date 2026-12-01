@@ -115,4 +115,41 @@ export function setParentFloat(rules: FloatRules, parentId: string, qty: number 
   return { parents };
 }
 
+// ───────── โปรแกรมซิงก์สต็อกภายนอกรายแบรนด์ (เจ้าของบอก 2026-12-01: Louis Montini = Zort · IG International = BigSeller) ─────────
+// ส่งจริงของแบรนด์ไหน = ต้องยืนยันว่า "ปิดซิงก์สต็อกในโปรแกรมนั้นแล้ว" ก่อน (กันสองระบบส่งยอดทับกัน) + สวิตช์ใหญ่ ONLINE_STOCK_LIVE=1
+export const EXTERNAL_SYNC_KEY = "online_stock_external_sync";
+export const EXTERNAL_TOOLS = ["zort", "bigseller", "none"] as const;
+export type ExternalTool = (typeof EXTERNAL_TOOLS)[number];
+export const EXTERNAL_TOOL_LABEL: Record<ExternalTool, string> = { zort: "Zort", bigseller: "BigSeller", none: "ไม่มี" };
+export type ExternalSync = { tool: ExternalTool; off_at: string | null; off_by: string | null };
+const isTool = (t: unknown): t is ExternalTool => (EXTERNAL_TOOLS as readonly string[]).includes(String(t));
+
+/** ค่าที่เก็บ { brandId: { tool, off_at, off_by } } → ตารางที่ใช้ได้ (ผิดรูป = ทิ้ง) */
+export function normalizeExternalSync(raw: unknown): Record<string, ExternalSync> {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const out: Record<string, ExternalSync> = {};
+  for (const [k, v] of Object.entries(o)) {
+    const x = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+    if (!k || !x || !isTool(x.tool)) continue;
+    const off = typeof x.off_at === "string" && !Number.isNaN(Date.parse(x.off_at)) ? x.off_at : null;
+    out[k] = { tool: x.tool, off_at: x.tool === "none" ? null : off, off_by: typeof x.off_by === "string" ? x.off_by : null };
+  }
+  return out;
+}
+/** แบรนด์นี้ยังมีโปรแกรมภายนอกซิงก์อยู่ไหม (ไม่รู้ = ถือว่ายังซิงก์อยู่ ปลอดภัยไว้ก่อน) */
+export function externalStillSyncing(ext: Record<string, ExternalSync>, brandId: string): boolean {
+  const e = ext[brandId];
+  if (!e) return true;
+  return e.tool !== "none" && !e.off_at;
+}
+/** ส่งจริงของแบรนด์นี้เปิดได้ไหม: สวิตช์ใหญ่เปิด + ไม่มีโปรแกรมภายนอกซิงก์อยู่ */
+export const liveAllowedFor = (masterOn: boolean, ext: Record<string, ExternalSync>, brandId: string) => masterOn && !externalStillSyncing(ext, brandId);
+/** ข้อความสั้น "ซิงก์ด้วยอะไร" ของแบรนด์ */
+export function externalLabel(ext: Record<string, ExternalSync>, brandId: string): string {
+  const e = ext[brandId];
+  if (!e) return "ยังไม่ระบุโปรแกรมซิงก์";
+  if (e.tool === "none") return "ไม่มีโปรแกรมอื่นซิงก์";
+  return e.off_at ? `ปิดซิงก์ใน ${EXTERNAL_TOOL_LABEL[e.tool]} แล้ว` : `${EXTERNAL_TOOL_LABEL[e.tool]} ยังซิงก์อยู่`;
+}
+
 export const isSyncShop = (s: string): s is StockShop => (ONLINE_STOCK_SHOPS as readonly string[]).includes(s);

@@ -9,14 +9,25 @@ import { ensureChannels } from "@/lib/online-stock-match-server";
 import { STOCK_SHOP_LABEL, isStockShop, ONLINE_STOCK_SHOPS, type StockShop } from "@/lib/online-stock";
 import {
   buildSyncPlan, summarizePlan, normalizeFloatRules, FLOAT_RULES_KEY, isSyncMode, SHARE_MODE_KEY, shareModeOf,
+  EXTERNAL_SYNC_KEY, normalizeExternalSync, liveAllowedFor, type ExternalSync,
   type SyncChannel, type PlanLine, type PlanSummary, type FloatRules, type PlanInputSku,
 } from "@/lib/online-stock-sync";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
 
-/** โหมดส่งจริงเปิดได้ไหม — ล็อกไว้จนเจ้าของสั่ง (ตั้ง ONLINE_STOCK_LIVE=1 หลังปิดซิงก์ใน BigSeller) */
+/** สวิตช์ใหญ่ส่งจริง — ล็อกไว้จนเจ้าของสั่ง (ตั้ง ONLINE_STOCK_LIVE=1) · แต่ละแบรนด์ยังต้องยืนยันว่าปิดซิงก์ใน Zort/BigSeller แล้วด้วย */
 export const liveAllowed = () => process.env.ONLINE_STOCK_LIVE === "1";
+
+/** โปรแกรมซิงก์ภายนอกรายแบรนด์ (ui_config online_stock_external_sync) */
+export async function loadExternalSync(admin: Admin): Promise<Record<string, ExternalSync>> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", EXTERNAL_SYNC_KEY).maybeSingle();
+  return normalizeExternalSync((data as { value?: unknown } | null)?.value);
+}
+/** ส่งจริงของแบรนด์นี้เปิดได้ไหม (สวิตช์ใหญ่ + ปิดซิงก์ภายนอกแล้ว) */
+export async function brandLiveAllowed(admin: Admin, brandId: string): Promise<boolean> {
+  return liveAllowedFor(liveAllowed(), await loadExternalSync(admin), brandId);
+}
 
 export async function loadFloatRules(admin: Admin): Promise<FloatRules> {
   const { data } = await admin.from("ui_config").select("value").eq("key", FLOAT_RULES_KEY).maybeSingle();
@@ -40,7 +51,8 @@ export async function loadSyncChannels(admin: Admin): Promise<(SyncChannel & { b
 }
 
 export type SyncOverview = {
-  channels: (SyncChannel & { brand_name: string | null; updated_at: string | null; summary: PlanSummary })[];
+  channels: (SyncChannel & { brand_name: string | null; updated_at: string | null; summary: PlanSummary; live_allowed: boolean })[];
+  external: Record<string, ExternalSync>;
   lines: Record<string, PlanLine[]>;
   erp_counted: number;
   generated_at: string;
@@ -48,7 +60,7 @@ export type SyncOverview = {
 
 /** แผนทุกร้าน×แบรนด์ (สร้างแถวร้าน×แบรนด์ที่ยังไม่มี = โหมดปิด) */
 export async function loadSyncOverview(admin: Admin, opts: { ensure?: boolean } = {}): Promise<SyncOverview> {
-  const [stock, floats] = await Promise.all([loadOnlineStock(admin), loadFloatRules(admin)]);
+  const [stock, floats, external] = await Promise.all([loadOnlineStock(admin), loadFloatRules(admin), loadExternalSync(admin)]);
   const codes = stock.codes ?? [];
   // ร้าน×แบรนด์ที่มีรายการบนร้านแต่ยังไม่มีแถว → สร้าง (โหมดปิด ไม่ส่งอะไร)
   if (opts.ensure !== false) await ensureChannels(admin, [...new Map(codes.filter((c) => c.brand_id).map((c) => [`${c.brand_id}|${c.shop}`, { shop: c.shop, brand_id: c.brand_id! }])).values()]);
@@ -58,7 +70,7 @@ export async function loadSyncOverview(admin: Admin, opts: { ensure?: boolean } 
   const out = channels.map((ch) => {
     const plan = buildSyncPlan(codes, skus, ch, floats);
     lines[ch.id] = plan;
-    return { ...ch, summary: summarizePlan(plan) };
+    return { ...ch, summary: summarizePlan(plan), live_allowed: liveAllowedFor(liveAllowed(), external, ch.brand_id) };
   });
-  return { channels: out, lines, erp_counted: stock.rows.filter((r) => r.erp != null).length, generated_at: new Date().toISOString() };
+  return { channels: out, external, lines, erp_counted: stock.rows.filter((r) => r.erp != null).length, generated_at: new Date().toISOString() };
 }

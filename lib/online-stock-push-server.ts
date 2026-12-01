@@ -1,7 +1,8 @@
 /**
  * ส่งยอดสต็อกขึ้นร้านจริง (ข้อ 6 รอบซิงก์) — ⚠️ แตะร้านจริง · ทำงานเฉพาะเมื่อ:
- *   1) ONLINE_STOCK_LIVE=1 บนเซิร์ฟเวอร์ (เจ้าของสั่งหลังปิดซิงก์สต็อกใน BigSeller — กันสองระบบส่งทับกัน)
- *   2) ร้าน×แบรนด์นั้นตั้งโหมด "ส่งจริง" (stock_sync_channels.mode = live)
+ *   1) ONLINE_STOCK_LIVE=1 บนเซิร์ฟเวอร์ (สวิตช์ใหญ่ — เจ้าของสั่ง)
+ *   2) แบรนด์นั้นยืนยันแล้วว่าปิดซิงก์สต็อกในโปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) — กันสองระบบส่งทับกัน
+ *   3) ร้าน×แบรนด์นั้นตั้งโหมด "ส่งจริง" (stock_sync_channels.mode = live)
  * ยังไม่เคยรันกับร้านจริง — ครั้งแรกต้องทดสอบ 1 รหัสต่อร้านต่อหน้าเจ้าของก่อนเปิดอัตโนมัติ
  *
  * ใช้ตัวเชื่อมร้านเดิมทั้งหมด (ดึงสินค้าสด → หา id ตัวเลือกจากรหัส → ส่งเฉพาะสต็อก):
@@ -118,8 +119,8 @@ export async function runAutoSend(admin: Admin, actor: string, only?: { channel_
   const res: AutoSendResult = { ran: false, channels: 0, sent: 0, failed: [], skipped_recent: 0 };
   if (!liveAllowed()) return { ...res, reason: "โหมดส่งจริงยังล็อกอยู่ (ONLINE_STOCK_LIVE)" };
   const ov = await loadSyncOverview(admin, { ensure: false });
-  const live = ov.channels.filter((c) => c.mode === "live" && (!only || c.id === only.channel_id));
-  if (!live.length) return { ...res, reason: "ไม่มีร้านที่ตั้งโหมดส่งจริง" };
+  const live = ov.channels.filter((c) => c.mode === "live" && c.live_allowed && (!only || c.id === only.channel_id));
+  if (!live.length) return { ...res, reason: "ไม่มีร้านที่ตั้งโหมดส่งจริง (หรือแบรนด์ยังไม่ยืนยันว่าปิดซิงก์ใน Zort/BigSeller)" };
   const last = await loadLastSent(admin);
   const now = Date.now();
   for (const ch of live) {

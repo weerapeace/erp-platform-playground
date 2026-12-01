@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSyncPlan, summarizePlan, linesToSend, normalizeFloatRules, setParentFloat, type PlanInputCode, type PlanInputSku } from "@/lib/online-stock-sync";
+import { buildSyncPlan, summarizePlan, linesToSend, normalizeFloatRules, setParentFloat, normalizeExternalSync, externalStillSyncing, liveAllowedFor, externalLabel, type PlanInputCode, type PlanInputSku } from "@/lib/online-stock-sync";
 
 const ch = { brand_id: "b1", shop: "shopee" as const, buffer_qty: 2 };
 const sku = (id: string, erp: number | null, pending = 0, parent: string | null = "p-" + id): PlanInputSku => ({ sku_id: id, code: id.toUpperCase(), parent_id: parent, erp, pending });
@@ -43,6 +43,22 @@ describe("แชร์ยอดไซซ์", () => {
     const l = buildSyncPlan(codes, new Map([["m", sku("m", 7, 0, "pf")]]), ch, { parents: { pf: 9 } });
     expect(l.every((x) => x.send === 9)).toBe(true);
   });
+});
+
+describe("โปรแกรมซิงก์ภายนอกรายแบรนด์", () => {
+  const ext = normalizeExternalSync({
+    lm: { tool: "zort", off_at: null }, ig: { tool: "bigseller", off_at: "2026-12-05T00:00:00Z", off_by: "x" },
+    nn: { tool: "none", off_at: "2026-12-05T00:00:00Z" }, bad: { tool: "shopify" },
+  });
+  it("ผิดรูปถูกทิ้ง · ไม่มี = ไม่มี off_at", () => { expect(ext.bad).toBeUndefined(); expect(ext.nn.off_at).toBeNull(); });
+  it("ยังซิงก์อยู่ = ล็อก · ไม่รู้ = ถือว่ายังซิงก์ (ปลอดภัยไว้ก่อน)", () => {
+    expect(externalStillSyncing(ext, "lm")).toBe(true); expect(externalStillSyncing(ext, "unknown")).toBe(true);
+    expect(externalStillSyncing(ext, "ig")).toBe(false); expect(externalStillSyncing(ext, "nn")).toBe(false);
+  });
+  it("ส่งจริงต้องสวิตช์ใหญ่ + ปิดซิงก์ภายนอกแล้ว", () => {
+    expect(liveAllowedFor(true, ext, "ig")).toBe(true); expect(liveAllowedFor(false, ext, "ig")).toBe(false); expect(liveAllowedFor(true, ext, "lm")).toBe(false);
+  });
+  it("ข้อความ", () => { expect(externalLabel(ext, "lm")).toBe("Zort ยังซิงก์อยู่"); expect(externalLabel(ext, "ig")).toBe("ปิดซิงก์ใน BigSeller แล้ว"); });
 });
 
 describe("ยอดลอย", () => {
