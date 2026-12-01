@@ -116,7 +116,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
 
 // ───────── บันทึก ─────────
 
-export type MatchSave = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore?: boolean };
+export type MatchSave = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore?: boolean; /** วิธีจับคู่ (ค่าเริ่ม manual · จับคู่อัตโนมัติ = auto) */ method?: string };
 export type MatchPrev = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore: boolean; existed: boolean };
 
 /** หา/สร้างแถวร้าน×แบรนด์ใน stock_sync_channels (สร้างใหม่ = โหมด "ปิด" · คลังออนไลน์) */
@@ -138,7 +138,7 @@ export async function ensureChannels(admin: Admin, pairs: { shop: StockShop; bra
 }
 
 /** บันทึกหลายคู่ — คืนค่าก่อนแก้ (ไว้ย้อนกลับ) · ข้ามแถวของหน้าการตลาด (ไม่มี channel_id) */
-export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[]; order_items: number }> {
+export async function saveMatches(admin: Admin, list: MatchSave[], opts?: { /** เก็บ [id รายการออเดอร์, sku] ที่เติมให้ (ไว้ย้อนกลับ) */ collectOrderItems?: [string, string][] }): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[]; order_items: number }> {
   type Ex = { marketplace_sku: string; channel_id: string | null; brand_id: string | null; sku_id: string | null; is_active: boolean | null; internal_sku: string | null };
   const inShop = list.filter((x) => x.code && (ONLINE_STOCK_SHOPS as readonly string[]).includes(x.shop));
   // ค่าเดิม (ไว้ย้อนกลับ + ใช้แบรนด์เดิมเมื่อหน้าจอไม่ได้ส่งมา เช่น เปลี่ยน/ยกเลิกคู่ที่บันทึกไว้)
@@ -168,7 +168,7 @@ export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ sa
     const newSku = x.ignore ? null : x.sku_id;
     rows.push({
       platform: x.shop, marketplace_sku: x.code, channel_id: channels.get(`${x.brand_id}|${x.shop}`) ?? null, brand_id: x.brand_id,
-      sku_id: newSku, internal_sku: newSku ? codeOf.get(newSku) ?? null : null, match_method: newSku ? "manual" : null,
+      sku_id: newSku, internal_sku: newSku ? codeOf.get(newSku) ?? null : null, match_method: newSku ? (x.method ?? "manual") : null,
       is_active: !x.ignore, source: "online-stock", updated_at: now,
     });
     changes.push({ field: `${x.shop}:${x.code}`, old: ex ? (ex.is_active === false ? "ไม่ต้องจับคู่" : ex.internal_sku) : null, new: x.ignore ? "ไม่ต้องจับคู่" : newSku ? codeOf.get(newSku) : null });
@@ -181,6 +181,6 @@ export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ sa
   }
   // เติม SKU ให้รายการออเดอร์ที่ยังว่างของรหัสเดียวกัน (ร้านเดียวกัน · ไม่แตะออเดอร์จากเมล)
   const pairs = rows.filter((r) => r.sku_id && r.is_active).map((r) => ({ shop: r.platform as StockShop, code: String(r.marketplace_sku), sku_id: String(r.sku_id) }));
-  const order_items = pairs.length ? await applyMappingsToOrderItems(admin, { pairs }).catch(() => 0) : 0;
+  const order_items = pairs.length ? await applyMappingsToOrderItems(admin, { pairs, collect: opts?.collectOrderItems }).catch(() => 0) : 0;
   return { saved, skipped, previous, changes, order_items };
 }

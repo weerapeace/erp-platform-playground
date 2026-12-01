@@ -15,6 +15,7 @@ import { DataTable, type BulkAction, type RowAction } from "@/components/data-ta
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { SkuMatchDialog } from "@/components/sku-matcher";
+import { SkuAutoMatchButton } from "@/components/sku-matcher/auto-match";
 import { sizeOfCode, sizeSiblings, nameWithSize } from "@/lib/sku-matcher";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -114,7 +115,14 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const matched: MRow[] = useMemo(() => (data?.matched ?? []).filter((x) => !mShop || x.shop === mShop)
     .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], status: x.ignored ? "ไม่ต้องจับคู่" : x.sku_code ?? "—" })), [data, mShop]);
 
-  const accept = (rows: Row[]) => post(rows.filter((r) => r.suggestion).map((r) => ({ shop: r.shop, code: r.code, brand_id: r.brand_id, sku_id: r.suggestion!.sku_id })), { msg: "จับคู่แล้ว" });
+  // รหัสไซซ์ (เดาจากการตัดไซซ์) ไม่รวมเข้า SKU สี — ไซซ์ต้องมี SKU ของตัวเอง (เจ้าของสั่ง 2026-12-01) → ใช้ "สร้าง SKU ไซซ์" / "จับคู่อัตโนมัติ"
+  const isSizeGuess = (r: Row) => !!r.suggestion?.why.startsWith("ตัดไซซ์");
+  const accept = async (rows: Row[]) => {
+    const sized = rows.filter(isSizeGuess).length;
+    const ok = rows.filter((r) => r.suggestion && !isSizeGuess(r));
+    if (sized) toast.info(`ข้าม ${n0(sized)} รหัสที่เป็นไซซ์ — ไซซ์ต้องมี SKU ของตัวเอง ใช้ "สร้าง SKU ไซซ์" หรือ "จับคู่อัตโนมัติ" แทน`);
+    if (ok.length) await post(ok.map((r) => ({ shop: r.shop, code: r.code, brand_id: r.brand_id, sku_id: r.suggestion!.sku_id })), { msg: "จับคู่แล้ว" });
+  };
   const ignore = (rows: (Row | MRow)[]) => post(rows.map((r) => ({ shop: r.shop, code: r.code, brand_id: (r as Row).brand_id ?? null, sku_id: null, ignore: true })), { msg: "ตั้งเป็นไม่ต้องจับคู่" });
   const unlink = (rows: MRow[]) => post(rows.map((r) => ({ shop: r.shop, code: r.code, brand_id: null, sku_id: null })), { msg: "ยกเลิกคู่แล้ว" });
 
@@ -134,7 +142,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     { id: "sug_conf", accessorKey: "sug_conf", header: "ความมั่นใจ", size: 80 },
   ];
   const qActions: RowAction<Row>[] = canEdit ? [
-    { id: "accept", label: "ยืนยันตามที่เดา", variant: "success", showLabel: true, defaultPlacement: "inline", onClick: (r) => void accept([r]), show: (r) => !!r.suggestion },
+    { id: "accept", label: "ยืนยันตามที่เดา", variant: "success", showLabel: true, defaultPlacement: "inline", onClick: (r) => isSizeGuess(r) ? setMatchFor(r) : void accept([r]), show: (r) => !!r.suggestion },
     { id: "pick", label: "จับคู่ / สร้าง SKU ใหม่", showLabel: true, onClick: (r) => setMatchFor(r) },
     { id: "ignore", label: "ไม่ต้องจับคู่ (ไม่มีในระบบ)", onClick: (r) => void ignore([r]) },
   ] : [];
@@ -174,6 +182,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
         {ONLINE_STOCK_SHOPS.map((s) => sub === "queue"
           ? <button key={s} type="button" className={chip(shop === s)} onClick={() => { setShop(s); setResetKey((k) => k + 1); }}>{STOCK_SHOP_LABEL[s]}{st ? ` ${n0(st[s].unmatched)}` : ""}</button>
           : <button key={s} type="button" className={chip(mShop === s)} onClick={() => setMShop(mShop === s ? "" : s)}>{STOCK_SHOP_LABEL[s]}</button>)}
+        <span className="ml-auto"><SkuAutoMatchButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /></span>
       </div>
       {sub === "queue" && (
         <div className="flex flex-wrap items-center gap-2">
@@ -203,7 +212,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
           rowActions={mActions} selectable={canEdit} selectionResetKey={resetKey} bulkActions={canEdit ? [{ label: "ยกเลิกคู่", variant: "danger", onClick: (rows: MRow[]) => void unlink(rows) }] : []}
           bulkUnit="รหัส" tableId="online-stock-matched" pageSize={50} enableCards cardConfig={{ primary: "code", subtitle: "status", lines: ["shop_label"] }} />
       )}
-      <p className="text-[11px] text-slate-400">&quot;ตัดไซซ์ท้ายรหัส&quot; = ทุกไซซ์ของสีนั้นใช้ยอด SKU สีเดียวกัน (ในระบบแยก SKU ตามสี ไม่แยกไซซ์) · สินค้าที่ยังไม่มีในระบบ (เช่น IG-P001) ต้องสร้าง SKU ก่อนที่ <Link href="/master/skus" className="underline">หน้า SKU</Link> แล้วกลับมาจับคู่ · หรือกด &quot;ไม่ต้องจับคู่&quot; ถ้าไม่ต้องการซิงก์ตัวนั้น</p>
+      <p className="text-[11px] text-slate-400">&quot;ตัดไซซ์ท้ายรหัส&quot; = ระบบเห็นว่าเป็นไซซ์ของสีนั้น — ไซซ์ต้องมี SKU ของตัวเอง กด &quot;จับคู่อัตโนมัติ&quot; หรือติ๊กแล้ว &quot;สร้าง SKU ไซซ์&quot; (ยืนยันตามที่เดาจะข้ามแถวไซซ์) · สินค้าที่ยังไม่มีในระบบ (เช่น IG-P001) ต้องสร้าง SKU ก่อนที่ <Link href="/master/skus" className="underline">หน้า SKU</Link> แล้วกลับมาจับคู่ · หรือกด &quot;ไม่ต้องจับคู่&quot; ถ้าไม่ต้องการซิงก์ตัวนั้น</p>
 
       <ConfirmDialog open={!!bulkAsk} onClose={() => setBulkAsk(null)} title={`ยืนยันจับคู่ ${n0(bulkAsk?.length ?? 0)} รหัสตามที่ระบบเดา`}
         message={`ระบบจะจับคู่ตามคอลัมน์ "ระบบเดาว่าเป็น" ทุกแถวที่เห็นในกลุ่มนี้ (ร้าน/คำค้นที่กรองอยู่) · ย้อนกลับได้ทันทีจากแจ้งผลมุมจอ หรือยกเลิกทีละคู่ในแท็บ "จับคู่แล้ว" · ไม่แตะอะไรบนร้าน`}

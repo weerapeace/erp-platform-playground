@@ -77,7 +77,7 @@ export async function loadOrderMatchQueue(admin: Admin): Promise<{ items: OrderM
  * เติม SKU ให้รายการออเดอร์ที่ยังว่าง ตามคู่ (ร้าน+รหัส → SKU) · ไม่แตะออเดอร์จากเมล · ไม่ทับรายการที่จับไว้แล้ว
  * pairs ว่าง = ใช้คู่ทั้งหมดที่บันทึกไว้ (ตัวตั้งเวลา) กับรายการตั้งแต่ sinceIso
  */
-export async function applyMappingsToOrderItems(admin: Admin, opts: { pairs?: { shop: StockShop; code: string; sku_id: string }[]; sinceIso?: string; actor?: string }): Promise<number> {
+export async function applyMappingsToOrderItems(admin: Admin, opts: { pairs?: { shop: StockShop; code: string; sku_id: string }[]; sinceIso?: string; actor?: string; collect?: [string, string][] }): Promise<number> {
   let pairs = opts.pairs;
   if (!pairs) {
     const maps = await loadStockMappings(admin);
@@ -94,7 +94,7 @@ export async function applyMappingsToOrderItems(admin: Admin, opts: { pairs?: { 
   let n = 0;
   for (const [sku, ids] of bySku) for (const part of chunks(ids, 200)) {
     const { error } = await admin.from("platform_order_items").update({ matched_sku_id: sku, matched_parent_sku_id: parentOf.get(sku) ?? null }).in("id", part).is("matched_sku_id", null);
-    if (!error) n += part.length;
+    if (!error) { n += part.length; if (opts.collect) for (const id of part) opts.collect.push([id, sku]); }
   }
   if (n) await writeAudit(admin, { action: "update", entityType: "platform_order_items", entityId: null, actorName: opts.actor ?? "ระบบ (จับคู่สินค้า)", metadata: { what: "sku_match.backfill_order_items", items: n, skus: bySku.size } });
   return n;

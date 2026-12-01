@@ -382,7 +382,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "sku-matcher", label: "ตัวจับคู่สินค้า (รหัสจากที่อื่น ↔ SKU)", code: "SkuMatchDialog · lib/sku-matcher", category: "pick",
     source: { path: "components/sku-matcher", names: ["SkuMatchDialog"] },
-    what: "ป๊อปจับคู่รหัสจากที่อื่น (รหัสบนร้าน / ไฟล์ BigSeller / รายการออเดอร์) กับ SKU ในระบบ — ยืนยันตามที่ระบบเดา · เลือก SKU เอง (SkuPicker) · ＋ สร้าง SKU ใหม่ด้วยฟอร์ม SKU กลาง (SkuFormModal คัดลอกจาก SKU ที่ใกล้สุด · ไซซ์ใส่ในชื่อ) แล้วจับคู่ทันที · สร้างครบทุกไซซ์ของสีนั้นผ่าน /api/skus/variant-matrix · ไม่ต้องจับคู่ / ยกเลิกจับคู่ (ถ้าหน้าส่ง callback มา)",
+    what: "ป๊อปจับคู่รหัสจากที่อื่น (รหัสบนร้าน / ไฟล์ BigSeller / รายการออเดอร์) กับ SKU ในระบบ — ยืนยันตามที่ระบบเดา · เลือก SKU เอง (SkuPicker) · ＋ สร้าง SKU ใหม่ด้วยฟอร์ม SKU กลาง (SkuFormModal คัดลอกจาก SKU ที่ใกล้สุด · ไซซ์ใส่ในชื่อ) แล้วจับคู่ทันที · สร้างครบทุกไซซ์ของสีนั้นผ่าน /api/skus/variant-matrix (แกน = lib/sku-variant-create ตัวเดียวกับจับคู่อัตโนมัติ) · ไม่ต้องจับคู่ / ยกเลิกจับคู่ (ถ้าหน้าส่ง callback มา) · ปุ่ม \"จับคู่อัตโนมัติ\" (components/sku-matcher/auto-match · กติกา lib/sku-auto-match) จับคู่ทั้งก้อน + สร้าง SKU ไซซ์ทีละส่วน ย้อนทั้งชุดได้",
     when: "ทุกงานที่ต้องบอกว่า \"รหัสนี้คือ SKU ไหน\" — แท็บจับคู่รหัสร้าน (หน้าสต็อกขายออนไลน์) · หน้าซิงค์สต๊อก BigSeller · (ต่อไป) รายการออเดอร์/ออเดอร์จากเมล/รับคืนที่จับคู่ไม่ได้",
     notWhen: "เลือกสินค้าเฉย ๆ ในฟอร์ม ใช้ SkuPicker · ป๊อปนี้ไม่บันทึกเอง — หน้าที่เรียกต้องส่ง onMatch ที่บันทึกลงที่ของตัวเอง",
     doc: "online-stock.md",
