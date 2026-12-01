@@ -10,8 +10,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { canMakeBat, downloadSubBat, subInvoiceUrl } from "@/lib/subs-bat";
-import { canSearchMail, extractEmail, openGmailSearch } from "@/lib/gmail-search";
+import { canSearchMail, openGmailSearch } from "@/lib/gmail-search";
 import { MailBillsModal, type MailBillsTarget } from "./mail-bills-modal";
+import { useGmailConnections } from "./use-gmail-connections";
 import { INVOICE_ACCEPT_ATTR, invoiceFileKind } from "@/lib/subscriptions";
 import type { MissingInvoice } from "@/app/api/subscriptions/missing-invoices/route";
 
@@ -80,17 +81,9 @@ export function MissingInvoicesPanel({ canEdit, refreshKey, monthFilter, onAttac
   };
 
   // ── 📥 ดึงจากเมล: ต้องเชื่อม Gmail ของกล่องนั้นแล้ว (ทะเบียน 🖥️ โปรไฟล์ Chrome) ──
-  const [gmail, setGmail] = useState<{ configured: boolean; connected: Set<string> } | null>(null);
+  const { gmail, isConnected } = useGmailConnections(canEdit, refreshKey);
   const [mailTarget, setMailTarget] = useState<MailBillsTarget | null>(null);
-  useEffect(() => {
-    if (!canEdit) return;
-    apiFetch("/api/gmail/connections").then((r) => r.json()).then((j) => {
-      if (j.error) return;
-      const ok = ((j.data ?? []) as { email: string; last_error: string }[]).filter((c) => !c.last_error).map((c) => c.email);
-      setGmail({ configured: !!j.configured, connected: new Set(ok) });
-    }).catch(() => { /* สถานะ Gmail โหลดไม่ได้ = ซ่อนปุ่มดึงจากเมล */ });
-  }, [canEdit, refreshKey]);
-  const mailConnected = (it: MissingInvoice) => !!gmail?.connected.has(extractEmail(it.account_email)?.toLowerCase() ?? "");
+  const mailConnected = (it: MissingInvoice) => isConnected(it.account_email);
   const pullFromMail = (it: MissingInvoice) => {
     if (!gmail?.configured) { toast.warning("ผู้ดูแลยังไม่ได้ตั้งค่าการเชื่อม Gmail"); return; }
     if (!canSearchMail(it)) { toast.warning("รายการนี้ยังไม่ได้ใส่อีเมลบัญชี"); return; }

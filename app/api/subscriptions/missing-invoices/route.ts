@@ -12,11 +12,10 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { bangkokToday, missingBillMonths, windowMonths } from "@/lib/subscription-bills";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-const ym = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
 export type MissingInvoice = {
   subscription_id: string;
@@ -38,34 +37,28 @@ export async function GET(request: NextRequest) {
     .eq("active", true).eq("type", "work").eq("billing_cycle", "monthly");
   if (error) return NextResponse.json({ data: [], months: [], error: error.message }, { status: 500 });
 
-  const now = new Date();
-  const curMonth = ym(now);
-  const today = now.getDate();
-  const months = [0, 1, 2].map((i) => ym(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+  // วันนี้ตามเวลาไทย · กติกาเดือนที่ขาด = ของกลาง lib/subscription-bills (แผงบิลในฟอร์มใช้ตัวเดียวกัน)
+  const today = bangkokToday();
+  const months = windowMonths(today);
   const subIds = (subs ?? []).map((s) => s.id as string);
 
-  // ใบเสร็จ + รายการที่ข้าม ในหน้าต่างเดือน
-  const have = new Set<string>();
-  const skipped = new Set<string>();
+  // ใบเสร็จ + รายการที่ข้าม ในหน้าต่างเดือน (แยกตามรายการ)
+  const have = new Map<string, string[]>();
+  const skipped = new Map<string, string[]>();
+  const push = (m: Map<string, string[]>, id: string, month: string) => m.set(id, [...(m.get(id) ?? []), month]);
   if (subIds.length) {
     const [{ data: invs }, { data: skips }] = await Promise.all([
       db.from("subscription_invoices").select("subscription_id, month").in("subscription_id", subIds).in("month", months),
       db.from("subscription_invoice_skips").select("subscription_id, month").in("subscription_id", subIds).in("month", months),
     ]);
-    (invs ?? []).forEach((r) => have.add(`${r.subscription_id}|${r.month}`));
-    (skips ?? []).forEach((r) => skipped.add(`${r.subscription_id}|${r.month}`));
+    (invs ?? []).forEach((r) => push(have, r.subscription_id as string, r.month as string));
+    (skips ?? []).forEach((r) => push(skipped, r.subscription_id as string, r.month as string));
   }
 
   const missing: MissingInvoice[] = [];
   for (const s of subs ?? []) {
-    const billingDay = s.billing_date ? Number(String(s.billing_date).slice(8, 10)) : null;
-    for (const month of months) {
-      // เดือนปัจจุบัน: ควรมีบิลก็ต่อเมื่อเลยวันเรียกเก็บแล้ว (ไม่มีวันเรียกเก็บ → ข้ามเดือนปัจจุบัน)
-      if (month === curMonth) {
-        if (billingDay == null || today < billingDay) continue;
-      }
-      const key = `${s.id}|${month}`;
-      if (have.has(key) || skipped.has(key)) continue;
+    const id = s.id as string;
+    for (const month of missingBillMonths(s.billing_date as string | null, have.get(id) ?? [], skipped.get(id) ?? [], today)) {
       missing.push({
         subscription_id: s.id as string,
         name: (s.name as string) ?? "",

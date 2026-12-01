@@ -384,10 +384,10 @@ export default function PersonalSubscriptionsPage() {
 
       {/* ป๊อปอัป */}
       <SubscriptionFormModal open={formOpen} editing={editing} categories={categories} saving={saving} defaults={PERSONAL_DEFAULTS}
-        streamingServices={services} onQuickAddStreaming={addStreaming}
+        streamingServices={services} onQuickAddStreaming={addStreaming} settings={settings}
         onClose={() => !saving && setFormOpen(false)} onSave={handleSave} />
 
-      <InvoicesModal sub={invTarget?.sub ?? null} canEdit={invTarget?.canEdit ?? false} onClose={() => setInvTarget(null)} />
+      <InvoicesModal sub={invTarget?.sub ?? null} canEdit={invTarget?.canEdit ?? false} settings={settings} onClose={() => setInvTarget(null)} />
 
       <DownloadInvoiceModal sub={dlTarget?.sub ?? null} canEdit={dlTarget?.canEdit ?? false}
         onClose={() => setDlTarget(null)}

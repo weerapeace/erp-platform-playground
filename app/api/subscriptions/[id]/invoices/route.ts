@@ -22,9 +22,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params;
 
   const db = supabaseAdmin();
-  const { data, error } = await db.from("subscription_invoices")
-    .select("*").eq("subscription_id", id).order("month", { ascending: false });
-  if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
+  const [{ data, error }, { data: skips }] = await Promise.all([
+    db.from("subscription_invoices").select("*").eq("subscription_id", id).order("month", { ascending: false }),
+    db.from("subscription_invoice_skips").select("month").eq("subscription_id", id),
+  ]);
+  if (error) return NextResponse.json({ data: [], skipped: [], error: error.message }, { status: 500 });
+  // เดือนที่กด "ข้ามบิล" ไว้ (แผงบิลในฟอร์มใช้ซ่อนแถว "ยังไม่มีบิล")
+  const skipped = ((skips ?? []) as { month: string }[]).map((s) => s.month);
 
   const rows = (data ?? []) as SubInvoice[];
   // เซ็นลิงก์เปิดไฟล์เป็นชุด (ปลอดภัยแม้ bucket จะ private)
@@ -35,7 +39,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     (signed ?? []).forEach((s) => { if (s.path && s.signedUrl) urlByPath[s.path] = s.signedUrl; });
   }
   const out = rows.map((r) => ({ ...r, url: urlByPath[r.file_path] ?? null }));
-  return NextResponse.json({ data: out, error: null });
+  return NextResponse.json({ data: out, skipped, error: null });
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

@@ -549,13 +549,13 @@ export default function SubscriptionsPage() {
 
       {/* ป๊อปอัป */}
       <SubscriptionFormModal open={formOpen} editing={editing} categories={categories} groups={groups} saving={saving} defaults={createDefaults}
-        chromeProfiles={chromeProfiles} onChromeProfilesChanged={reloadChromeProfiles}
+        chromeProfiles={chromeProfiles} onChromeProfilesChanged={reloadChromeProfiles} settings={settings}
         onClose={() => !saving && setFormOpen(false)} onSave={handleSave} />
 
       <ChromeProfilesModal open={profilesOpen} profiles={chromeProfiles ?? []} canEdit={canEdit}
         onClose={() => setProfilesOpen(false)} onChanged={reloadChromeProfiles} />
 
-      <InvoicesModal sub={invTarget} canEdit={canEdit} onClose={() => setInvTarget(null)} />
+      <InvoicesModal sub={invTarget} canEdit={canEdit} settings={settings} onClose={() => setInvTarget(null)} />
 
       <DownloadInvoiceModal sub={dlTarget} canEdit={canEdit}
         onClose={() => setDlTarget(null)}

@@ -16,12 +16,13 @@ import { FloatingDropdown } from "@/components/floating-dropdown";
 import { findCatalogApp, searchCatalog, type CatalogApp, type CatalogPlan } from "@/lib/subscription-catalog";
 import { useSubscriptionCatalog } from "./use-subscription-catalog";
 import { PlanPicker, planPrice, type LookupState } from "./plan-picker";
+import { SubBillsPanel } from "./sub-bills-panel";
 import {
   CYCLE_LABEL, TYPE_LABEL, PRICE_MODE_LABEL, CURRENCY_SYMBOL, SUB_STATUSES, SUB_STATUS_BADGE,
   validateSubInput, subStatusLabel, nextRenewal, daysUntil,
   memberFromSub, normalizeMembers, membersTotal, memberLabel, newMemberId,
   type BillingCycle, type Currency, type SubInput, type SubType, type Subscription, type StreamingService,
-  type SubMember, type PriceMode,
+  type SubMember, type PriceMode, type SubSettings,
 } from "@/lib/subscriptions";
 import { chromeProfileFields, findChromeProfile, type ChromeProfile } from "@/lib/chrome-profiles";
 import { Icon } from "@/components/icon";
@@ -66,7 +67,7 @@ function thaiShortDate(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" });
 }
 
-export function SubscriptionFormModal({ open, editing, categories, groups, saving, defaults, streamingServices, onQuickAddStreaming, chromeProfiles, onChromeProfilesChanged, onClose, onSave }: {
+export function SubscriptionFormModal({ open, editing, categories, groups, saving, defaults, streamingServices, onQuickAddStreaming, chromeProfiles, onChromeProfilesChanged, settings, billsCanEdit = true, onClose, onSave }: {
   open: boolean;
   editing: Subscription | null;
   categories: string[];
@@ -82,10 +83,17 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
   chromeProfiles?: ChromeProfile[] | null;
   /** ทะเบียน/รายการเปลี่ยน (เพิ่ม/แก้/ลบโปรไฟล์จากในฟอร์ม) → ให้หน้าโหลดใหม่ */
   onChromeProfilesChanged?: () => void | Promise<void>;
+  /** อัตราแลกเงิน — แผงบิลใช้สรุปยอดเป็นบาท */
+  settings?: SubSettings | null;
+  /** แนบ/แก้/ลบบิลในแผงบิลได้ไหม (ค่าเริ่ม ได้) */
+  billsCanEdit?: boolean;
   onClose: () => void;
   onSave: (input: SubInput) => void;
 }) {
   const [form, setForm] = useState<SubInput>(EMPTY);
+  // แผงบิล (เฉพาะรายการที่บันทึกแล้ว): PC = คอลัมน์ขวา · มือถือ = แท็บ "บิล"
+  const [mobileTab, setMobileTab] = useState<"form" | "bills">("form");
+  const [billInfo, setBillInfo] = useState({ count: 0, missing: 0 });
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [newStreaming, setNewStreaming] = useState("");
@@ -244,6 +252,7 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
       setForm(f); setUsers(us); setOpenUsers(new Set(us.length === 1 ? [us[0].id] : [])); setFocusUserId(null);
       setShowLogo(false); setShowMore(false); setProfOpen(false); setProfForUser(null);
       setSuggestOpen(false); setLookup({ busy: false, error: null, info: null });
+      setMobileTab("form"); setBillInfo({ count: 0, missing: 0 });
       setDirty(false); setErr(null); setNewStreaming("");
     }
   }, [open, editing, defaults]);
@@ -279,10 +288,16 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
   const suggestions = searchCatalog(catalog, nameQuery);
   const firstActive = users.find((u) => u.active) ?? users[0];
   const planCurrent = { cost: perMember ? Number(firstActive?.price) || 0 : Number(form.cost) || 0, currency: form.currency, billing_cycle: form.billing_cycle };
+  // แผงบิลเทียบกับราคา/รอบบิลในฟอร์มตอนนี้ (แก้ราคาแล้วเห็นผลทันที ก่อนกดบันทึก)
+  const showBills = !!editing;
+  const billSub = useMemo<Subscription | null>(() => (editing ? {
+    ...editing, name: form.name || editing.name, cost: perMember ? membersTotal(users) : Number(form.cost) || 0,
+    currency: form.currency, billing_cycle: form.billing_cycle, billing_date: form.billing_date, active: form.active,
+  } : null), [editing, form.name, form.cost, form.currency, form.billing_cycle, form.billing_date, form.active, perMember, users]);
 
   return (
     <>
-    <ERPModal open={open} onClose={onClose} size="lg" storageKey="subs-form"
+    <ERPModal open={open} onClose={onClose} size={showBills ? "xl" : "lg"} storageKey={showBills ? "subs-form-bills" : "subs-form"}
       hasUnsavedChanges={dirty && !saving}
       title={editing ? "แก้ไขรายการ" : "เพิ่มรายการใหม่"}
       description="Subscription / บริการที่สมัครใช้งาน"
@@ -294,7 +309,21 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
           </button>
         </>
       }>
-      <div className="space-y-4">
+      {/* มือถือ: แท็บ รายละเอียด / บิล (PC เห็นทั้งสองข้างพร้อมกัน) */}
+      {showBills && (
+        <div className="md:hidden -mt-1 mb-3 flex border-b border-slate-200" role="tablist">
+          {([["form", "รายละเอียด"], ["bills", "บิล"]] as const).map(([k, l]) => (
+            <button key={k} type="button" role="tab" aria-selected={mobileTab === k} onClick={() => setMobileTab(k)}
+              className={`flex-1 h-10 text-sm border-b-2 -mb-px transition ${mobileTab === k ? "border-indigo-500 text-indigo-700 font-medium" : "border-transparent text-slate-500"}`}>
+              {l}
+              {k === "bills" && <span className="ml-1 text-xs text-slate-400">({billInfo.count})</span>}
+              {k === "bills" && billInfo.missing > 0 && <span className="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700">ขาด {billInfo.missing}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={showBills ? "md:grid md:grid-cols-[minmax(0,1fr)_minmax(300px,360px)] md:gap-5 md:items-start" : ""}>
+      <div className={`space-y-4 min-w-0 ${showBills && mobileTab === "bills" ? "hidden md:block" : ""}`}>
         {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠ {err}</div>}
 
         {/* ── 1) หัว: โลโก้ + ชื่อ + หมวด/ประเภท + สถานะ ── */}
@@ -640,6 +669,13 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
             </div>
           )}
         </div>
+      </div>
+      {/* ── บิล · ประวัติการจ่าย (คอลัมน์ขวา / แท็บบิลในมือถือ) ── */}
+      {showBills && billSub && (
+        <aside className={`min-w-0 md:sticky md:top-0 ${mobileTab === "form" ? "hidden md:block" : ""}`}>
+          <SubBillsPanel sub={billSub} canEdit={billsCanEdit} settings={settings} onSummary={setBillInfo} />
+        </aside>
+      )}
       </div>
     </ERPModal>
 
