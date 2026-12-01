@@ -65,6 +65,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
   {
     key: "settings", label: "ตั้งค่า", icon: "settings", links: [
       { key: "accounts", label: "บัญชีร้าน + เชื่อมต่อ", hint: "เชื่อมร้าน / ต่ออายุ", href: "/admin/platform-accounts", icon: "plugin", perm: "products.platforms.manage_accounts" },
+      { key: "sku_match", label: "จับคู่รหัส SKU", hint: "รหัสบนร้าน/ในออเดอร์ ↔ SKU · สร้าง SKU ใหม่", href: "/master/sku-match", icon: "link", perm: "products.platforms.view" },
       { key: "email_orders", label: "ดึงออเดอร์จากเมล", hint: "ร้านที่ยังไม่มี API", href: "/admin/platform-email", icon: "mail", perm: "platform_orders.manage" },
       { key: "email_reports", label: "ส่งอีเมลรายงาน", hint: "รายงานยอดขายทางเมล", href: "/admin/email-reports", icon: "notify", perm: "admin.email_reports" },
       { key: "website", label: "สินค้าบนเว็บ", hint: "เว็บร้านของเราเอง", href: "/website", icon: "web", perm: "website.access" },

@@ -8,7 +8,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
-import { ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
+import { ONLINE_WAREHOUSE_CODE, loadStockMappings } from "@/lib/online-stock-server";
 import {
   LEDGER_SETTINGS_KEY, REF_SHIP, REF_RETURN, REF_LEGACY, normalizeLedgerSettings, planShipDeductions, planReturns, isInflightAtEnable,
   type LedgerSettings, type ShipOrder, type ShipItem, type ShipPlan, type ReturnCase, type ReturnPlanLine,
@@ -73,7 +73,9 @@ export async function previewLedger(admin: Admin, opts: { from?: string } = {}):
   }));
   const codes = [...new Set(rc.flatMap((c) => c.items.filter((i) => !i.sku_id && i.sku_code).map((i) => i.sku_code!)))];
   const codeMap = new Map<string, string>();
-  for (const part of chunks(codes, 300)) { const { data } = await admin.from("skus_v2").select("id, code").in("code", part); for (const s of (data ?? []) as { id: string; code: string }[]) codeMap.set(s.code, s.id); }
+  // คู่รหัสร้านที่จับไว้ (ตัวจับคู่สินค้า) ก่อน → แล้วค่อยรหัสตรง
+  for (const m of (await loadStockMappings(admin)).values()) if (m.sku_id && m.is_active !== false && !codeMap.has(m.marketplace_sku)) codeMap.set(m.marketplace_sku, m.sku_id);
+  for (const part of chunks(codes, 300)) { const { data } = await admin.from("skus_v2").select("id, code").in("code", part); for (const s of (data ?? []) as { id: string; code: string }[]) { if (!codeMap.has(s.code)) codeMap.set(s.code, s.id); } }
   const retDone = await doneRefs(admin, [REF_RETURN], rc.map((c) => c.id));
   const returns = settings.returns ? planReturns(rc, retDone, from, (code) => (code ? codeMap.get(code) ?? null : null)) : [];
   return { settings, ship, returns, counted: counted.length, inflight_now: orders.filter(isInflightAtEnable).length };

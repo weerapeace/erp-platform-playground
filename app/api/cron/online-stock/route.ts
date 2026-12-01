@@ -1,5 +1,6 @@
 /**
  * /api/cron/online-stock — ตัวตั้งเวลาของระบบสต็อกขายออนไลน์ (vercel.json ทุก 30 นาที)
+ *   0) เติม SKU ให้รายการออเดอร์ใหม่ตามคู่รหัสที่จับไว้ (ทำเสมอ · lib/sku-match-orders-server)
  *   1) ตัด/คืนคลังออนไลน์อัตโนมัติ — ทำเฉพาะเมื่อเปิดที่แท็บส่งยอดขึ้นร้าน (ปิดเป็นค่าเริ่ม) · lib/online-stock-ledger-server
  *   2) ส่งยอดขึ้นร้าน — ทำเฉพาะเมื่อ ONLINE_STOCK_LIVE=1 และร้านตั้งโหมด "ส่งจริง" · lib/online-stock-push-server · ส่งไม่สำเร็จ = แจ้งกระดิ่งแอดมิน
  *   ปิดทั้งคู่ = ไม่ทำอะไร (เช็กค่าตั้งแล้วจบ) · บันทึกผลรอบ recordWorkerRun "online-stock" (ออฟฟิศทีม AI)
@@ -12,6 +13,7 @@ import { recordWorkerRun } from "@/lib/ai-office-runs";
 import { loadLedgerSettings, runLedger } from "@/lib/online-stock-ledger-server";
 import { runAutoSend, notifyPushFailures } from "@/lib/online-stock-push-server";
 import { liveAllowed } from "@/lib/online-stock-sync-server";
+import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,13 +25,15 @@ export async function GET(request: NextRequest) {
   const settings = await loadLedgerSettings(admin);
   const out: Record<string, unknown> = {};
   try {
+    // 0) เติม SKU ให้รายการออเดอร์ใหม่ (2 วันล่าสุด) ตามคู่รหัสที่จับไว้ — ทำเสมอ (จับคู่ข้อมูล ไม่แตะสต็อก/ร้าน)
+    out.order_items = await applyMappingsToOrderItems(admin, { sinceIso: new Date(Date.now() - 2 * 86400_000).toISOString(), actor: "ระบบ (เติม SKU รายการออเดอร์)" }).catch(() => 0);
     if (settings.enabled) out.ledger = await runLedger(admin, "ระบบ (ตัดคลังออนไลน์อัตโนมัติ)");
     if (liveAllowed()) {
       const r = await runAutoSend(admin, "ระบบ (ส่งยอดขึ้นร้านอัตโนมัติ)");
       out.push = r;
       await notifyPushFailures(admin, r);
     }
-    const summary = !settings.enabled && !liveAllowed() ? "ปิดอยู่ทั้งคู่ — ไม่ทำอะไร" : JSON.stringify(out).slice(0, 300);
+    const summary = !settings.enabled && !liveAllowed() ? `ตัด/ส่งปิดอยู่ · เติม SKU รายการออเดอร์ ${out.order_items ?? 0}` : JSON.stringify(out).slice(0, 300);
     await recordWorkerRun(admin, "online-stock", { ok: true, summary });
     return NextResponse.json({ ok: true, ...out });
   } catch (e) {

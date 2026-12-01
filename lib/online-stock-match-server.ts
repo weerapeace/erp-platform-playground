@@ -12,6 +12,7 @@ import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, type StockShop } from "@/lib/onli
 import { suggestSku, mapKey, normalizeShopCode, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
 import { baseOfCode } from "@/lib/product-listing-context";
 import { platformIds, rawFromSlim, loadStockMappings, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
+import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -137,7 +138,7 @@ export async function ensureChannels(admin: Admin, pairs: { shop: StockShop; bra
 }
 
 /** บันทึกหลายคู่ — คืนค่าก่อนแก้ (ไว้ย้อนกลับ) · ข้ามแถวของหน้าการตลาด (ไม่มี channel_id) */
-export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[] }> {
+export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[]; order_items: number }> {
   type Ex = { marketplace_sku: string; channel_id: string | null; brand_id: string | null; sku_id: string | null; is_active: boolean | null; internal_sku: string | null };
   const inShop = list.filter((x) => x.code && (ONLINE_STOCK_SHOPS as readonly string[]).includes(x.shop));
   // ค่าเดิม (ไว้ย้อนกลับ + ใช้แบรนด์เดิมเมื่อหน้าจอไม่ได้ส่งมา เช่น เปลี่ยน/ยกเลิกคู่ที่บันทึกไว้)
@@ -151,7 +152,7 @@ export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ sa
   }
   const valid = inShop.map((x) => ({ ...x, brand_id: x.brand_id ?? existing.get(mapKey(x.shop, x.code))?.brand_id ?? null })).filter((x) => x.brand_id);
   const skipped = list.filter((x) => !valid.some((v) => v.shop === x.shop && v.code === x.code)).map((x) => `${x.shop}:${x.code} (ไม่รู้แบรนด์/ร้าน)`);
-  if (!valid.length) return { saved: 0, skipped, previous: [], changes: [] };
+  if (!valid.length) return { saved: 0, skipped, previous: [], changes: [], order_items: 0 };
   const channels = await ensureChannels(admin, valid.map((x) => ({ shop: x.shop, brand_id: x.brand_id! })));
   const skuIds = [...new Set(valid.map((x) => x.sku_id).filter((x): x is string => !!x))];
   const { data: skus } = skuIds.length ? await admin.from("skus_v2").select("id, code").in("id", skuIds) : { data: [] };
@@ -178,5 +179,8 @@ export async function saveMatches(admin: Admin, list: MatchSave[]): Promise<{ sa
     if (error) throw new Error(error.message);
     saved += part.length;
   }
-  return { saved, skipped, previous, changes };
+  // เติม SKU ให้รายการออเดอร์ที่ยังว่างของรหัสเดียวกัน (ร้านเดียวกัน · ไม่แตะออเดอร์จากเมล)
+  const pairs = rows.filter((r) => r.sku_id && r.is_active).map((r) => ({ shop: r.platform as StockShop, code: String(r.marketplace_sku), sku_id: String(r.sku_id) }));
+  const order_items = pairs.length ? await applyMappingsToOrderItems(admin, { pairs }).catch(() => 0) : 0;
+  return { saved, skipped, previous, changes, order_items };
 }

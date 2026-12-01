@@ -64,6 +64,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   // 💰 กำไร-ขาดทุนร้านออนไลน์ — เข้าหน้า = ดูออเดอร์ · ต้นทุน/กำไร = ดูต้นทุน · กรอกต้นทุน/ตั้งค่าค่าแพ็ก = แก้สินค้า (docs/platform-profit.md)
   { href: "/master/platform-profit", keys: ["platform_orders.view", "products.cost.view", "products.edit"] },
   { href: "/master/promo-covers", keys: ["products.platforms.view", "products.platforms.publish"] },   // เปลี่ยนปกโปรทุกร้าน — ดู / ตั้งชุดโปร+ส่งขึ้นร้าน
+  { href: "/master/sku-match", keys: ["products.platforms.view", "products.platforms.edit", "products.create", "platform_orders.view"] },   // จับคู่รหัส SKU — ดู / จับคู่ / สร้าง SKU ใหม่ / แท็บรายการในออเดอร์
   { href: "/master/online-stock", keys: ["products.platforms.view", "products.platforms.edit", "pr.create"] },   // สต็อกขายออนไลน์ — ดู / ตั้งจุดเตือน+ดึงยอดจากร้าน / เปิดใบขอซื้อ
   { href: "/master/dead-stock", keys: ["products.platforms.view", "products.cost.view", "products.edit"] },   // สินค้าจมทุน + ขายดี — ดู / เห็นต้นทุน / กรอกต้นทุนเร็ว
   // สตูดิโอแพทเทิร์น (แอปหลัก) — ดู / สร้าง-แก้ / ลบแพทเทิร์น
