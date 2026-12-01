@@ -6,7 +6,9 @@
  * ⚠️ กันพัง:
  *   - SKU ที่ยังไม่มียอดในระบบ (ไม่เคยนับ) = ไม่ส่ง (ส่งไปจะกลายเป็น 0 ทั้งร้าน ขายไม่ได้)
  *   - รหัสที่ยังไม่จับคู่ / ตั้งไม่ต้องจับคู่ = ไม่ส่ง
- *   - หลายรหัสบนร้านชี้ SKU เดียว (เช่น ไซซ์ S/M/L ของสีเดียว) = ติดป้าย "แชร์ยอด" — ส่งยอดเต็มทุกรหัส (ขายรวมกันอาจเกิน) ให้เจ้าของตัดสินใจ
+ *   - หลายรหัสบนร้านชี้ SKU เดียว (เช่น ไซซ์ S/M/L ของสีเดียว) = "แชร์ยอด" — ตั้งต่อร้านได้ (SHARE_MODES):
+ *       split (ค่าเริ่ม · กันขายเกิน) = แบ่งยอดเท่า ๆ กัน เศษให้รหัสแรกตามลำดับรหัส · full = ส่งยอดเต็มทุกรหัส (ขายรวมกันอาจเกิน)
+ *       ยอดลอย (สินค้าสั่งผลิต) ไม่แบ่ง — ส่งเต็มทุกรหัส
  *   - โหมดของร้าน: off ไม่ทำอะไร · dry_run คิดแผนให้ดูอย่างเดียว · live ส่งจริง (เปิดได้เมื่อปิดซิงก์ใน BigSeller แล้ว + เจ้าของอนุญาต)
  */
 import { ONLINE_STOCK_SHOPS, type StockShop } from "@/lib/online-stock";
@@ -16,7 +18,18 @@ export type SyncMode = (typeof SYNC_MODES)[number];
 export const SYNC_MODE_LABEL: Record<SyncMode, string> = { off: "ปิด", dry_run: "ทดลอง", live: "ส่งจริง" };
 export const isSyncMode = (m: unknown): m is SyncMode => (SYNC_MODES as readonly string[]).includes(String(m));
 
-export type SyncChannel = { id: string; brand_id: string; shop: StockShop; label: string; mode: SyncMode; buffer_qty: number };
+export const SHARE_MODES = ["split", "full"] as const;
+export type ShareMode = (typeof SHARE_MODES)[number];
+export const SHARE_MODE_LABEL: Record<ShareMode, string> = { split: "แบ่งเท่ากัน", full: "ส่งเต็มทุกรหัส" };
+export const isShareMode = (m: unknown): m is ShareMode => (SHARE_MODES as readonly string[]).includes(String(m));
+export const SHARE_MODE_KEY = "online_stock_share_mode";
+/** ค่าที่เก็บ { channelId: mode } → mode ของร้านนี้ (ไม่ได้ตั้ง = split) */
+export function shareModeOf(raw: unknown, channelId: string): ShareMode {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  return isShareMode(o[channelId]) ? o[channelId] as ShareMode : "split";
+}
+
+export type SyncChannel = { id: string; brand_id: string; shop: StockShop; label: string; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode };
 
 export type PlanStatus = "up" | "down" | "same" | "skip_no_erp" | "skip_unmatched" | "skip_ignored";
 export const PLAN_STATUS_LABEL: Record<PlanStatus, string> = {
@@ -39,11 +52,17 @@ export type PlanLine = {
 const toInt = (n: number) => Math.max(0, Math.floor(n));
 
 export function buildSyncPlan(
-  codes: PlanInputCode[], skus: Map<string, PlanInputSku>, channel: Pick<SyncChannel, "brand_id" | "shop" | "buffer_qty">, floats: FloatRules,
+  codes: PlanInputCode[], skus: Map<string, PlanInputSku>, channel: Pick<SyncChannel, "brand_id" | "shop" | "buffer_qty" | "share_mode">, floats: FloatRules,
 ): PlanLine[] {
   const mine = codes.filter((c) => c.shop === channel.shop && c.brand_id === channel.brand_id);
   const sharedCount = new Map<string, number>();
   for (const c of mine) if (c.sku_id) sharedCount.set(c.sku_id, (sharedCount.get(c.sku_id) ?? 0) + 1);
+  // ลำดับของรหัสใน SKU เดียวกัน (เรียงตามรหัส) — ใช้แบ่งเศษ
+  const rankOf = new Map<string, number>();
+  const bySku = new Map<string, string[]>();
+  for (const c of mine) if (c.sku_id) (bySku.get(c.sku_id) ?? bySku.set(c.sku_id, []).get(c.sku_id)!).push(c.code);
+  for (const list of bySku.values()) [...list].sort((a, b) => a.localeCompare(b)).forEach((code, i) => rankOf.set(code, i));
+  const split = (channel.share_mode ?? "split") === "split";
   const buffer = toInt(channel.buffer_qty || 0);
   return mine.map((c): PlanLine => {
     const sku = c.sku_id ? skus.get(c.sku_id) : undefined;
@@ -54,7 +73,11 @@ export function buildSyncPlan(
     let send: number;
     if (fl != null) send = toInt(fl);
     else if (sku.erp == null) return { ...base, send: null, status: "skip_no_erp" };
-    else send = toInt(sku.erp - sku.pending - buffer);
+    else {
+      send = toInt(sku.erp - sku.pending - buffer);
+      const k = sharedCount.get(c.sku_id) ?? 1;
+      if (split && k > 1) { const r = rankOf.get(c.code) ?? 0; send = Math.floor(send / k) + (r < send % k ? 1 : 0); }
+    }
     const now = c.stock;
     const status: PlanStatus = now == null || send > now ? "up" : send < now ? "down" : "same";
     return { ...base, send, floating: fl != null, status };

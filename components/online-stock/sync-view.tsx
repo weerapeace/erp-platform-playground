@@ -18,9 +18,9 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
-import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, type SyncMode, type PlanLine, type PlanSummary, type PlanStatus } from "@/lib/online-stock-sync";
+import { SYNC_MODES, SYNC_MODE_LABEL, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus } from "@/lib/online-stock-sync";
 
-type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; summary: PlanSummary };
+type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary };
 type Row = PlanLine & Record<string, unknown> & { status_label: string; note: string };
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const STATUS_CLS: Record<PlanStatus, string> = {
@@ -57,14 +57,15 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
   }, [sel]);
   useEffect(() => { void load(); }, [load]);
 
-  const patch = async (ch: Channel, body: { mode?: SyncMode; buffer_qty?: number }, undo = false) => {
+  const patch = async (ch: Channel, body: { mode?: SyncMode; buffer_qty?: number; share_mode?: ShareMode }, undo = false) => {
     setBusy(true);
     try {
       const r = await apiFetch("/api/online-stock/sync", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel_id: ch.id, ...body }) });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
       if (undo) toast.success("ย้อนกลับแล้ว");
-      else toast.undo(`${ch.label}: ${body.mode ? `โหมด${SYNC_MODE_LABEL[body.mode]}` : `เผื่อ ${body.buffer_qty} ชิ้น`}`, () => patch(ch, body.mode ? { mode: j.previous.mode } : { buffer_qty: j.previous.buffer_qty }, true));
+      else toast.undo(`${ch.label}: ${body.mode ? `โหมด${SYNC_MODE_LABEL[body.mode]}` : body.share_mode ? `ไซซ์ที่ใช้ยอดร่วม = ${SHARE_MODE_LABEL[body.share_mode]}` : `เผื่อ ${body.buffer_qty} ชิ้น`}`,
+        () => patch(ch, body.mode ? { mode: j.previous.mode } : body.share_mode ? { share_mode: j.previous.share_mode } : { buffer_qty: j.previous.buffer_qty }, true));
       await load(true);
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     finally { setBusy(false); }
@@ -144,6 +145,13 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
                   className="h-7 w-14 rounded border border-slate-200 px-1.5 text-right tabular-nums" aria-label={`เผื่อยอด ${c.label}`} />
                 ชิ้น/รหัส
               </div>
+              <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500" onClick={(e) => e.stopPropagation()} title="หลายรหัสบนร้าน (เช่น ไซซ์ S/M/L) ชี้ SKU เดียวในระบบ">
+                ไซซ์ใช้ยอดร่วม
+                <select value={c.share_mode ?? "split"} disabled={!canEdit || busy} onChange={(e) => void patch(c, { share_mode: e.target.value as ShareMode })}
+                  className="h-7 rounded border border-slate-200 bg-white px-1 text-xs" aria-label={`ไซซ์ใช้ยอดร่วม ${c.label}`}>
+                  {SHARE_MODES.map((m) => <option key={m} value={m}>{SHARE_MODE_LABEL[m]}</option>)}
+                </select>
+              </div>
               <div className="mt-2 text-[11px] text-slate-500">
                 จะเปลี่ยน {n0(s.up + s.down)} · ขึ้นหมด {n0(s.to_zero)} · ไม่ส่ง {n0(s.skip_no_erp + s.skip_unmatched + s.skip_ignored)}{s.shared ? ` · แชร์ยอด ${n0(s.shared)}` : ""}
               </div>
@@ -171,7 +179,7 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
           <ConfirmDialog open={!!testLine} onClose={() => setTestLine(null)} loading={busy} variant="danger" title="ส่งยอดขึ้นร้านจริง 1 รหัส?"
             message={`${cur.label}: ${testLine?.code ?? ""} จาก ${testLine?.shop_now ?? "?"} → ${testLine?.send ?? "?"} ชิ้น · แก้บนร้านจริงทันที (ย้อนได้ด้วยการส่งยอดเดิมกลับหรือแก้ในร้าน) · ตรวจให้แน่ใจว่าปิดซิงก์ใน BigSeller แล้ว`}
             confirmText="ส่งขึ้นร้าน" onConfirm={() => { if (testLine) void testPush(testLine); }} />
-          <p className="text-[11px] text-slate-400">จะส่ง = ในระบบ − รอส่ง − เผื่อ · ยอดลอย (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก · &quot;แชร์ยอด&quot; = หลายรหัสบนร้าน (เช่นไซซ์) ใช้ SKU เดียว ระบบส่งยอดเต็มให้ทุกรหัส — ต้องตัดสินใจก่อนเปิดส่งจริง</p>
+          <p className="text-[11px] text-slate-400">จะส่ง = ในระบบ − รอส่ง − เผื่อ · ยอดลอย (สินค้าสั่งผลิต) ตั้งในลิ้นชัก SKU แท็บสต็อก · &quot;แชร์ยอด&quot; = หลายรหัสบนร้าน (เช่นไซซ์) ใช้ SKU เดียว · ค่าเริ่ม &quot;แบ่งเท่ากัน&quot; (กันขายเกิน) เปลี่ยนเป็น &quot;ส่งเต็มทุกรหัส&quot; ได้ที่การ์ดร้าน</p>
         </>
       )}
     </div>

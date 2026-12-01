@@ -13,7 +13,7 @@ describe("buildSyncPlan", () => {
   ], skus, ch, { parents: { "p-float": 20 } });
   const by = (c: string) => lines.find((l) => l.code === c)!;
   it("เฉพาะร้าน+แบรนด์ของช่องนี้", () => expect(lines).toHaveLength(7));
-  it("ยอดส่ง = ในระบบ − รอส่ง − เผื่อ", () => { expect(by("A")).toMatchObject({ send: 38, status: "down" }); expect(by("B")).toMatchObject({ send: 0, status: "same" }); });
+  it("ยอดส่ง = ในระบบ − รอส่ง − เผื่อ (A แชร์กับ A-L แบ่งครึ่ง 38 → 19)", () => { expect(by("A")).toMatchObject({ send: 19, status: "down" }); expect(by("B")).toMatchObject({ send: 0, status: "same" }); });
   it("ยังไม่มียอดในระบบ = ไม่ส่ง (กันขึ้น 0 ทั้งร้าน)", () => expect(by("C")).toMatchObject({ send: null, status: "skip_no_erp" }));
   it("ยังไม่จับคู่ / ไม่ต้องจับคู่ = ไม่ส่ง", () => { expect(by("X").status).toBe("skip_unmatched"); expect(by("IG").status).toBe("skip_ignored"); });
   it("ยอดลอยรายรุ่น = ส่งยอดลอย", () => expect(by("D")).toMatchObject({ send: 20, floating: true, status: "up" }));
@@ -23,8 +23,26 @@ describe("buildSyncPlan", () => {
     const s = summarizePlan(lines);
     expect(s).toMatchObject({ total: 7, skip_no_erp: 1, skip_unmatched: 1, skip_ignored: 1, floating: 1, shared: 2 });
     expect(linesToSend(lines).map((l) => l.code).sort()).toEqual(["A", "A-L", "D"]);
+    expect(by("A-L").send).toBe(19);
   });
   it("ร้านไม่บอกยอด (null) = ถือว่าเพิ่มขึ้น", () => expect(buildSyncPlan([code("Q", "a", null)], skus, ch, { parents: {} })[0].status).toBe("up"));
+});
+
+describe("แชร์ยอดไซซ์", () => {
+  const skus = new Map([["m", sku("m", 7)]]);
+  const codes = [code("M-L", "m", 0), code("M-M", "m", 0), code("M-S", "m", 0)];
+  it("ค่าเริ่ม = แบ่งเท่ากัน เศษให้รหัสแรกตามลำดับ (7−เผื่อ 2 = 5 → 2/2/1)", () => {
+    const l = buildSyncPlan(codes, skus, ch, { parents: {} });
+    expect(l.map((x) => [x.code, x.send])).toEqual([["M-L", 2], ["M-M", 2], ["M-S", 1]]);
+  });
+  it("ส่งเต็มทุกรหัส", () => {
+    const l = buildSyncPlan(codes, skus, { ...ch, share_mode: "full" }, { parents: {} });
+    expect(l.every((x) => x.send === 5)).toBe(true);
+  });
+  it("ยอดลอยไม่แบ่ง", () => {
+    const l = buildSyncPlan(codes, new Map([["m", sku("m", 7, 0, "pf")]]), ch, { parents: { pf: 9 } });
+    expect(l.every((x) => x.send === 9)).toBe(true);
+  });
 });
 
 describe("ยอดลอย", () => {

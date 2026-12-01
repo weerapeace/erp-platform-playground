@@ -8,7 +8,7 @@ import { loadOnlineStock } from "@/lib/online-stock-server";
 import { ensureChannels } from "@/lib/online-stock-match-server";
 import { STOCK_SHOP_LABEL, isStockShop, ONLINE_STOCK_SHOPS, type StockShop } from "@/lib/online-stock";
 import {
-  buildSyncPlan, summarizePlan, normalizeFloatRules, FLOAT_RULES_KEY, isSyncMode,
+  buildSyncPlan, summarizePlan, normalizeFloatRules, FLOAT_RULES_KEY, isSyncMode, SHARE_MODE_KEY, shareModeOf,
   type SyncChannel, type PlanLine, type PlanSummary, type FloatRules, type PlanInputSku,
 } from "@/lib/online-stock-sync";
 
@@ -28,12 +28,14 @@ type ChRow = { id: string; brand_id: string; provider: string; label: string | n
 export async function loadSyncChannels(admin: Admin): Promise<(SyncChannel & { brand_name: string | null; updated_at: string | null })[]> {
   const { data } = await admin.from("stock_sync_channels").select("id, brand_id, provider, label, mode, buffer_qty, updated_at").in("provider", [...ONLINE_STOCK_SHOPS]).eq("is_active", true);
   const rows = (data ?? []) as ChRow[];
+  const { data: sm } = await admin.from("ui_config").select("value").eq("key", SHARE_MODE_KEY).maybeSingle();
+  const shareRaw = (sm as { value?: unknown } | null)?.value;
   const { data: brands } = rows.length ? await admin.from("brands").select("id, name").in("id", [...new Set(rows.map((r) => r.brand_id))]) : { data: [] };
   const nameOf = new Map(((brands ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
   return rows.filter((r) => isStockShop(r.provider)).map((r) => ({
     id: r.id, brand_id: r.brand_id, shop: r.provider as StockShop, brand_name: nameOf.get(r.brand_id) ?? null,
     label: r.label ?? `${nameOf.get(r.brand_id) ?? "แบรนด์"} · ${STOCK_SHOP_LABEL[r.provider as StockShop]}`,
-    mode: isSyncMode(r.mode) ? r.mode : "off", buffer_qty: Number(r.buffer_qty) || 0, updated_at: r.updated_at,
+    mode: isSyncMode(r.mode) ? r.mode : "off", buffer_qty: Number(r.buffer_qty) || 0, updated_at: r.updated_at, share_mode: shareModeOf(shareRaw, r.id),
   })).sort((a, b) => (a.brand_name ?? "").localeCompare(b.brand_name ?? "") || ONLINE_STOCK_SHOPS.indexOf(a.shop) - ONLINE_STOCK_SHOPS.indexOf(b.shop));
 }
 
