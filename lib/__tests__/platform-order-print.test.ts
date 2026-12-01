@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildPickPrint, demoLabelsHtml, packSlipsHtml, pickDefaults, pickRows, shippingSimLabelsHtml, type PrintOrder } from "../platform-order-print";
+import { DEMO_LABEL_STYLES, buildPickPrint, demoLabelsHtml, demoSortCode, demoTrackingOf, packSlipsHtml, pickDefaults, pickRows, shippingSimLabelsHtml, type PrintOrder } from "../platform-order-print";
 import { demoOrders } from "../platform-order-demo";
 
 /** 🖨 งานพิมพ์ศูนย์ออเดอร์ (เฟส A3 · 2026-11-10) */
@@ -59,5 +59,28 @@ describe("🚚 ใบปะหน้าขนส่ง (จำลอง ขั�
     expect(html).not.toContain("<b>x</b>");
     expect(html.match(/เก็บเงินปลายทาง/g)?.length).toBe(1);
     expect(html).toContain("SIM456");
+  });
+});
+
+describe("🏷 ใบตัวอย่างหน้าตาตามร้าน (2026-12-01)", () => {
+  const orders = demoOrders(Date.parse("2026-11-10T05:00:00Z"));
+  it("ทุกแบบมีลายน้ำ · บาร์โค้ดเลขพัสดุ + QR ที่ส่งมาถูกใส่ · รายการสินค้า + ไม่ต้องเก็บเงิน", () => {
+    for (const st of DEMO_LABEL_STYLES) {
+      const o = orders[2];
+      const trk = demoTrackingOf(o, 0);
+      const html = demoLabelsHtml([o], { shop: "ร้าน", style: st.value, barcodes: { [trk]: "<svg id=\"BC\"></svg>" }, qrs: { [o.order_no!]: "<svg id=\"QR\"></svg>" } });
+      expect(html.match(/ห้ามใช้ส่งจริง/g)?.length).toBe(1);
+      expect(html).toContain("id=\"BC\"");
+      expect(html).toContain("id=\"QR\"");
+      expect(html).toContain(st.brand);
+      expect(html).toContain("IG-EQ008");
+      expect(html).toContain("ไม่ต้องเก็บเงิน");
+    }
+  });
+  it("COD > 0 = กล่องเก็บเงินปลายทางพร้อมยอด · รหัสคัดแยกจากรหัสไปรษณีย์", () => {
+    const cod = orders.find((o) => (o.cod_amount ?? 0) > 0)!;
+    expect(demoLabelsHtml([cod], { shop: "ร้าน" })).toContain("เก็บเงินปลายทาง<b>฿900");
+    expect(demoSortCode("เขตบางรัก กรุงเทพมหานคร 10500", 0)).toBe("BKK-10 00");
+    expect(demoSortCode("ไม่มีรหัส", 4)).toBe("TH-05");
   });
 });

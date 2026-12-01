@@ -4,7 +4,7 @@
  *   ใบหยิบรวม (pick)  = รวมสินค้าทุกออเดอร์ที่เลือกเป็นรหัสละบรรทัด → หยิบทีเดียว · ตั้งค่าหน้าพิมพ์ด้วยของกลาง lib/list-print (ListPrintPanel)
  *   ใบแพ็ก (pack)      = ออเดอร์ละกล่อง 2 ใบ/แผ่น A4 · ช่องติ๊กต่อรายการ · บาร์โค้ดเลขออเดอร์ (หน้าเว็บสร้าง SVG ส่งมา)
  *   ใบปะหน้า (label)   = ของจริงต้องใช้ไฟล์ของ Shopee (มีเลขพัสดุ/บาร์โค้ดขนส่ง) — ดึงได้หลังเชื่อม Shopee (เฟส B)
- *                        ตอนนี้มีแค่ใบตัวอย่าง 100×150 มม. ลายน้ำ "จำลอง ห้ามใช้ส่งจริง" สำหรับโหมดทดลอง
+ *                        โหมดทดลอง = ใบตัวอย่าง 100×150 มม. จัดวางตามใบจริงของ Shopee/TikTok/Lazada + ลายน้ำ "จำลอง ห้ามใช้ส่งจริง" (2026-12-01)
  * หน้าพิมพ์: app/print/platform-orders
  */
 import { buildReportHtml, type ReportTemplate } from "@/lib/template";
@@ -18,6 +18,8 @@ export type PrintOrder = {
   id: string; order_no: string | null; customer_name: string | null; ordered_at: string | null; ship_by_at: string | null;
   carrier: string | null; tracking_no: string | null; note?: string | null; items: PrintOrderItem[];
   recipient?: { name: string; phone: string; address: string } | null;
+  /** ยอดเก็บเงินปลายทาง (ใบตัวอย่างโชว์กล่อง COD) */
+  cod_amount?: number | null;
 };
 export type PickRow = { key: string; sku: string; name: string; variant: string; qty: number; orders: string[]; image_key: string | null };
 
@@ -165,27 +167,63 @@ export function shippingSimLabelsHtml(list: ShipSimLabel[], opts: { sender: stri
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ใบปะหน้า (จองจำลอง)</title><style>${css}</style></head><body>${list.map(label).join("") || "<p>ไม่มีออเดอร์ที่จองขนส่ง</p>"}</body></html>`;
 }
 
-/** ใบปะหน้าตัวอย่าง (โหมดทดลอง) 100×150 มม. — ลายน้ำชัด ห้ามใช้ส่งจริง */
-export function demoLabelsHtml(orders: PrintOrder[], opts: { shop: string; barcodes?: Record<string, string> }): string {
+/** หน้าตาใบตัวอย่าง (โหมดทดลอง) — จัดวางตามใบจริงของแต่ละร้าน (เจ้าของ 2026-12-01 ข้อ 4) · ใบจริงใช้ไฟล์ PDF ของร้านเสมอ */
+export type DemoLabelStyle = "shopee" | "tiktok" | "lazada";
+export const DEMO_LABEL_STYLES: { value: DemoLabelStyle; label: string; brand: string; color: string; carrier: string }[] = [
+  { value: "shopee", label: "Shopee", brand: "Shopee", color: "#ee4d2d", carrier: "SPX Express" },
+  { value: "tiktok", label: "TikTok", brand: "TikTok Shop", color: "#111111", carrier: "J&T Express" },
+  { value: "lazada", label: "Lazada", brand: "Lazada", color: "#0f146d", carrier: "LEX TH" },
+];
+/** เลขพัสดุของใบตัวอย่าง (ใช้ทั้งในใบ และให้หน้าเว็บสร้างบาร์โค้ด) */
+export const demoTrackingOf = (o: Pick<PrintOrder, "tracking_no">, i: number) => o.tracking_no ?? `TH24DEMO${String(i + 1).padStart(4, "0")}`;
+/** รหัสคัดแยกตัวอย่าง (ใบจริงร้านพิมพ์ให้) — เอาจากรหัสไปรษณีย์ในที่อยู่ */
+export function demoSortCode(address: string, i: number): string {
+  const zip = address.match(/\b(\d{5})\b/)?.[1];
+  if (!zip) return `TH-${String(i + 1).padStart(2, "0")}`;
+  return `${zip.startsWith("10") || zip.startsWith("11") || zip.startsWith("12") ? "BKK" : "UPC"}-${zip.slice(0, 2)} ${zip.slice(3)}`;
+}
+
+/** ใบปะหน้าตัวอย่าง (โหมดทดลอง) 100×150 มม. — จัดวางเหมือนใบจริงของร้าน แต่ลายน้ำชัด ห้ามใช้ส่งจริง
+ *  barcodes = SVG บาร์โค้ดต่อเลขพัสดุ/เลขออเดอร์ · qrs = SVG QR ต่อเลขออเดอร์ (หน้าเว็บสร้างให้ สแกนได้จริง) */
+export function demoLabelsHtml(orders: PrintOrder[], opts: { shop: string; barcodes?: Record<string, string>; qrs?: Record<string, string>; style?: DemoLabelStyle }): string {
   const bc = opts.barcodes ?? {};
+  const qr = opts.qrs ?? {};
+  const st = DEMO_LABEL_STYLES.find((s) => s.value === opts.style) ?? DEMO_LABEL_STYLES[0];
+  const MAX_ITEMS = 5;
   const label = (o: PrintOrder, i: number) => {
     const no = o.order_no ?? o.id;
-    const trk = o.tracking_no ?? `TH24DEMO${String(i + 1).padStart(4, "0")}`;
+    const trk = demoTrackingOf(o, i);
     const r = o.recipient ?? { name: o.customer_name ?? "—", phone: "", address: "" };
-    return `<section class="lb"><div class="wm">จำลอง · ห้ามใช้ส่งจริง</div>
-      <div class="c">${esc(o.carrier ?? "SPX Express")}</div>
-      <div class="tr">${esc(trk)}</div>
-      <div class="to"><b>ผู้รับ</b> ${esc(r.name)}${r.phone ? ` · ${esc(r.phone)}` : ""}<br>${esc(r.address)}</div>
-      <div class="from"><b>ผู้ส่ง</b> ${esc(opts.shop)}</div>
-      <div class="ref">${bc[no] ?? ""}<div>ออเดอร์ ${esc(no)} · ${o.items.reduce((a, it) => a + (Number(it.qty) || 0), 0)} ชิ้น</div></div>
-    </section>`;
+    const pcs = o.items.reduce((a, it) => a + (Number(it.qty) || 0), 0);
+    const cod = Number(o.cod_amount) || 0;
+    const carrier = st.value === "shopee" ? o.carrier ?? st.carrier : st.carrier;
+    const codBox = `<div class="cod${cod > 0 ? " on" : ""}">${cod > 0 ? `เก็บเงินปลายทาง<b>฿${esc(cod.toLocaleString("th-TH"))}</b>` : `<b>ไม่ต้องเก็บเงิน</b>`}</div>`;
+    const items = `<div class="it"><b>รายการสินค้า</b> (${pcs} ชิ้น)${o.items.slice(0, MAX_ITEMS).map((it) =>
+      `<div class="il"><span class="mono">${esc(it.sku_code ?? "")}</span> ${esc(it.name ?? "")}${it.variant ? ` (${esc(it.variant)})` : ""} <b>× ${Number(it.qty) || 0}</b></div>`).join("")}${o.items.length > MAX_ITEMS ? `<div class="il">และอีก ${o.items.length - MAX_ITEMS} รายการ</div>` : ""}</div>`;
+    const to = `<div class="row to"><b>ผู้รับ</b> ${esc(r.name)}${r.phone ? ` · ${esc(r.phone)}` : ""}<br>${esc(r.address)}</div>`;
+    const from = `<div class="row from"><b>ผู้ส่ง</b> ${esc(opts.shop)}<br><span class="mut">ที่อยู่ร้านตามที่ตั้งใน Seller Centre</span></div>`;
+    const trkRow = `<div class="row trk"><div class="bcd">${bc[trk] ?? ""}</div><div class="tn">${esc(trk)}</div></div>`;
+    const ord = `<div class="row ord"><div class="qr">${qr[no] ?? ""}</div><div>ออเดอร์ <b>${esc(no)}</b>${o.ship_by_at ? `<br>ส่งภายใน ${esc(dateTh(o.ship_by_at))}` : ""}</div></div>`;
+    const head = `<div class="row hd"><b class="br" style="color:${st.color}">${esc(st.brand)}</b><b>${esc(carrier)}</b></div>`;
+    const sort = `<div class="row sc"><div class="sort">${esc(demoSortCode(r.address, i))}</div>${codBox}</div>`;
+    const body = st.value === "tiktok"
+      ? `${head}${trkRow}${to}${sort}${items}${from}${ord}`
+      : st.value === "lazada"
+        ? `${head}${trkRow}${to}${from}${sort}${items}${ord}`
+        : `${head}${trkRow}${sort}${to}${from}${ord}${items}`;
+    return `<section class="lb"><div class="wm">จำลอง · ห้ามใช้ส่งจริง</div>${body}</section>`;
   };
   const css = `${PAGE_CSS}@page{size:100mm 150mm;margin:0}
-.lb{position:relative;width:100mm;height:150mm;padding:6mm;border:1px dashed #999;page-break-after:always;break-after:page;overflow:hidden;display:flex;flex-direction:column;gap:3mm}
+.lb{position:relative;width:100mm;height:150mm;padding:3mm;page-break-after:always;break-after:page;overflow:hidden;display:flex;flex-direction:column}
 .lb:last-child{page-break-after:auto;break-after:auto}
-.wm{position:absolute;top:62mm;left:-12mm;right:-12mm;transform:rotate(-25deg);text-align:center;font-size:22px;font-weight:700;color:rgba(220,38,38,.38)}
-.c{font-size:15px;font-weight:700}.tr{font-family:monospace;font-size:19px;letter-spacing:1px;border:2px solid #111;padding:2mm;text-align:center}
-.to{font-size:13.5px;line-height:1.5;flex:1}.from{font-size:11px;color:#444;border-top:1px dashed #999;padding-top:2mm}
-.ref{font-size:11px;color:#444}.ref svg{height:10mm;max-width:80mm;display:block}`;
-  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ใบปะหน้า (ตัวอย่าง)</title><style>${css}</style></head><body>${orders.map(label).join("") || "<p>ไม่มีออเดอร์</p>"}</body></html>`;
+.lb>.row,.lb>.it{border:1px solid #111;border-top:none;padding:1.6mm 2mm}.lb>.hd{border-top:1px solid #111}
+.wm{position:absolute;top:66mm;left:-12mm;right:-12mm;transform:rotate(-25deg);text-align:center;font-size:22px;font-weight:700;color:rgba(220,38,38,.38);z-index:2;pointer-events:none}
+.hd{display:flex;justify-content:space-between;align-items:center;font-size:13px}.br{font-size:16px}
+.trk{text-align:center}.bcd svg{height:13mm;width:100%;max-width:86mm;display:block;margin:0 auto}.tn{font-family:monospace;font-size:16px;letter-spacing:1px;margin-top:.5mm}
+.sc{display:flex;gap:2mm}.sort{flex:1;border:2px solid #111;text-align:center;font-size:22px;font-weight:800;line-height:1.3}
+.cod{flex:1;border:2px solid #111;text-align:center;font-size:11px;display:flex;flex-direction:column;justify-content:center}.cod b{font-size:13px}.cod.on b{font-size:17px}
+.to{font-size:14px;line-height:1.45}.from{font-size:11px;line-height:1.4}.mut{color:#666}
+.ord{display:flex;gap:2.5mm;align-items:center;font-size:11px}.qr{width:17mm;height:17mm;flex:none}.qr svg{width:17mm;height:17mm;display:block}
+.it{font-size:12px;line-height:1.4;flex:1;overflow:hidden}.il{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mono{font-family:monospace}`;
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ใบปะหน้า (ตัวอย่าง ${esc(st.label)})</title><style>${css}</style></head><body>${orders.map(label).join("") || "<p>ไม่มีออเดอร์</p>"}</body></html>`;
 }

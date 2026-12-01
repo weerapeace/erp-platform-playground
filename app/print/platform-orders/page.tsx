@@ -22,8 +22,8 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { estimateListPages } from "@/lib/list-print";
 import {
-  PICK_GROUPS, PICK_PRESETS, PICK_SORTS, PICK_TITLE, buildPickPrint, demoLabelsHtml, packSlipsHtml, pickColumns, pickDefaults, shippingSimLabelsHtml,
-  type PrintOrder, type ShipSimLabel,
+  DEMO_LABEL_STYLES, PICK_GROUPS, PICK_PRESETS, PICK_SORTS, PICK_TITLE, buildPickPrint, demoLabelsHtml, demoTrackingOf, packSlipsHtml, pickColumns, pickDefaults, shippingSimLabelsHtml,
+  type DemoLabelStyle, type PrintOrder, type ShipSimLabel,
 } from "@/lib/platform-order-print";
 import { LABEL_SIZES, labelSizeOf, type LabelSize } from "@/lib/shippop";
 import { labelSourceSupported } from "@/lib/shipping-label";
@@ -34,6 +34,7 @@ type ApiOrder = PrintOrder & { source: string | null; platform_id: string | null
 type Company = { id: string; name: string; logo_key: string | null };
 const KIND_LABEL: Record<Kind, string> = { pick: "ใบหยิบรวม", pack: "ใบแพ็ก", label: "ใบปะหน้า" };
 const LABEL_SIZE_KEY = "platform-orders.label-size";
+const DEMO_STYLE_KEY = "platform-orders.demo-label-style";
 const safeGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const safeSet = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* เก็บไม่ได้ = ข้าม */ } };
 
@@ -97,17 +98,35 @@ function Inner() {
     if (typeof document !== "undefined") {
       for (const o of orders ?? []) { const no = o.order_no ?? o.id; m[no] = barcodeSvg(no); }
       for (const s of ship?.sims ?? []) m[s.tracking] = barcodeSvg(s.tracking);
+      // ใบตัวอย่าง: บาร์โค้ดเลขพัสดุสแกนได้จริง (2026-12-01)
+      if (isDemo) (orders ?? []).forEach((o, i) => { const t = demoTrackingOf(o, i); m[t] = barcodeSvg(t); });
     }
     return m;
-  }, [orders, ship]);
+  }, [orders, ship, isDemo]);
+  // ใบตัวอย่าง: หน้าตาตามร้าน (จำต่อเครื่อง) + QR เลขออเดอร์ (โหลดตัวสร้าง QR เฉพาะตอนใช้)
+  const [demoStyle, setDemoStyle] = useState<DemoLabelStyle>(() => {
+    const v = typeof window !== "undefined" ? safeGet(DEMO_STYLE_KEY) : null;
+    return DEMO_LABEL_STYLES.some((s) => s.value === v) ? (v as DemoLabelStyle) : "shopee";
+  });
+  const [qrs, setQrs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (kind !== "label" || !isDemo || !orders?.length) return;
+    let live = true;
+    import("qrcode").then(async ({ default: QR }) => {
+      const m: Record<string, string> = {};
+      for (const o of orders) { const no = o.order_no ?? o.id; try { m[no] = await QR.toString(no, { type: "svg", margin: 0 }); } catch { /* สร้างไม่ได้ = เว้นว่าง */ } }
+      if (live) setQrs(m);
+    }).catch(() => { /* โหลดไม่ได้ = ใบไม่มี QR */ });
+    return () => { live = false; };
+  }, [kind, isDemo, orders]);
   const simpleHtml = useMemo(() => {
     if (!orders?.length) return "";
     if (kind === "pack") return packSlipsHtml(orders, { shop, barcodes });
-    if (kind === "label" && isDemo) return demoLabelsHtml(orders, { shop, barcodes });
+    if (kind === "label" && isDemo) return demoLabelsHtml(orders, { shop: `${DEMO_LABEL_STYLES.find((s) => s.value === demoStyle)?.label ?? "Shopee"} · ร้านตัวอย่าง`, barcodes, qrs, style: demoStyle });
     if (kind === "label" && ship?.html) return ship.html;
     if (kind === "label" && ship?.sims.length) return shippingSimLabelsHtml(ship.sims, { sender: shop, barcodes });
     return "";
-  }, [orders, kind, shop, barcodes, isDemo, ship]);
+  }, [orders, kind, shop, barcodes, isDemo, ship, qrs, demoStyle]);
   const notBooked = kind === "label" && ship ? orders?.filter((o) => !ship.booked.includes(o.id) && !ship.sims.some((s) => s.orderNo === (o.order_no ?? o.id))) ?? [] : [];
 
   const tabs = (
@@ -152,6 +171,14 @@ function Inner() {
             </select>
           </label>
         )}
+        {kind === "label" && isDemo && (
+          <span className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-sm" title="หน้าตาใบตัวอย่าง">
+            {DEMO_LABEL_STYLES.map((s) => (
+              <button key={s.value} onClick={() => { setDemoStyle(s.value); safeSet(DEMO_STYLE_KEY, s.value); }}
+                className={`h-9 px-3 ${demoStyle === s.value ? "bg-sky-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{s.label}</button>
+            ))}
+          </span>
+        )}
         <div className="flex-1" />
         {simpleHtml && <button onClick={() => printReportHtmlInNewWindow(simpleHtml)} className="h-9 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700">พิมพ์ / บันทึก PDF</button>}
       </div>
@@ -164,6 +191,11 @@ function Inner() {
       )}
       {kind === "label" && !isDemo && !simpleHtml ? null : (
         <>
+          {kind === "label" && isDemo && (
+            <p className="no-print mx-6 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <Icon value="i:info-circle" className="mr-1.5" />นี่คือใบตัวอย่าง (โหมดทดลอง) จัดวางเหมือนใบจริงไว้ให้ลองดู/ลองยิงบาร์โค้ด · ออเดอร์จริงจะพิมพ์ไฟล์ PDF ของ Shopee / TikTok / Lazada ตรง ๆ เหมือนกดใน Seller Centre
+            </p>
+          )}
           <p className="no-print px-6 pt-3 text-xs text-slate-500">ตอนพิมพ์ให้ตั้ง “ขนาดจริง (100%)”{kind === "label" ? ` · กระดาษ ${ship?.html ? LABEL_SIZES.find((s) => s.code === size)?.label ?? size : "สติกเกอร์ 100×150 มม. (4×6 นิ้ว)"}` : " · กระดาษ A4 ตัดครึ่ง"}</p>
           <div className="p-6"><PrintFrame html={simpleHtml} maxWidth={kind === "label" ? 420 : 860} /></div>
         </>
