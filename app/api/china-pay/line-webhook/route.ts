@@ -37,6 +37,7 @@ import { MAIN_BOT, isLineBotKey, lineBot, lineBotKeyFor, lineConfigForBot, type 
 import { pickLineChatEvents } from "@/lib/chat/line";
 import { ingestLineChatEvents } from "@/lib/chat/line-server";
 import { companyBot, companyBotKeyOf, handleCompanyEvents, pickCompanyEvents } from "@/lib/line-company-server";
+import { handleTaskGroupAsks, pickTaskGroupAsks } from "@/lib/line-task-group-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -126,6 +127,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const problemEvents = lineBotKeyFor(cur, PROBLEM_INTAKE_SLOT) === bot.key ? pickProblemEvents(botCfg, events) : [];
     if (problemEvents.length > 0) {
       after(() => handleProblemEvents(admin, botCfg, problemEvents).catch((e) => console.error("[line-webhook] problem inbox", e)));
+    }
+
+    // ถามงานในกลุ่ม: "เหลืองานอะไรบ้าง" ในกลุ่มงาน Creative → การ์ดยอดรวม + ลิงก์หน้าเล็กทั้งทีม (lib/line-task-group-server)
+    //   เฉพาะบอทที่ดูแลกลุ่มงาน + ต้องตรวจลายเซ็นผ่าน · ตอบด้วย reply (ฟรี)
+    const taskAsks = secret && bot.token && lineBotKeyFor(cur, "creative") === bot.key ? pickTaskGroupAsks(cur.groups?.creative, events) : [];
+    if (taskAsks.length > 0) {
+      after(() => handleTaskGroupAsks(admin, String(bot.token), taskAsks).catch((e) => console.error("[line-webhook] task group ask", e)));
     }
 
     // งานที่ 6 "ไลน์บริษัท": บอทที่ตั้งเป็นไลน์บริษัท → แยกคน (พนักงาน/ลูกค้า/ไม่รู้จัก) ตอบปุ่มเมนู สลับเมนูล่างจอ

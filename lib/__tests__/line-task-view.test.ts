@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cleanReason, subtaskActionsFor, taskActionsFor, taskLiffLink, type TaskTransition } from "@/lib/line-task-view";
+import { cleanReason, isLineTaskTab, isTaskGroupAsk, subtaskActionsFor, taskActionsFor, taskLiffLink, teamTaskCard, type TaskTransition } from "@/lib/line-task-view";
+import { pickTaskGroupAsks } from "@/lib/line-task-group-server";
 import { COMPANY_ACTIONS, DEFAULT_COMPANY_LAYOUT, LIFF_PAGE_ACTIONS, richMenuBody } from "@/lib/line-company";
 import { normalizeVoiceReply, normalizeVoiceSettings, voiceLineCommandOn } from "@/lib/voice-assistant";
 
@@ -75,5 +76,33 @@ describe("คำสั่ง \"เหลืองานอะไร\"", () => {
   });
   it("ใช้ได้ใน LINE ตั้งแต่ค่าเริ่ม", () => {
     expect(voiceLineCommandOn(normalizeVoiceSettings(null), "my_tasks")).toBe(true);
+  });
+});
+
+describe("ถามงานในกลุ่มไลน์ (แบบ A + ข้อ 1-3)", () => {
+  it("ตอบเฉพาะคำถามเรื่องงาน (ข้อ 2)", () => {
+    for (const q of ["เหลืองานอะไรบ้าง", "เหลืองานอะไรบ้างคะ?", "งานค้าง", "@ISG ERP มีงานค้างไหม", "งานที่เหลือมีอะไร", "เหลือ งาน อะไร บ้าง"]) expect(isTaskGroupAsk(q), q).toBe(true);
+    for (const q of ["สวัสดี", "ส่งรูปให้แล้วนะ", "เดี๋ยวกินข้าวก่อน", "", 5, null, "เมื่อวานคุยกับลูกค้าแล้วเขาบอกว่าเหลืองานอีกนิดหน่อยที่ต้องแก้ให้เสร็จก่อนวันศุกร์"]) expect(isTaskGroupAsk(q), String(q)).toBe(false);
+  });
+  it("เฉพาะกลุ่มงาน Creative · ไม่ตอบข้อความส่งซ้ำ · ตอบครั้งเดียวต่อรอบ (ข้อ 3)", () => {
+    const ev = (groupId: string, text: string, extra: Record<string, unknown> = {}) => ({ type: "message", replyToken: "r", source: { type: "group", groupId, userId: "U1" }, message: { type: "text", text }, ...extra });
+    expect(pickTaskGroupAsks("Cwork", [ev("Cwork", "เหลืองานอะไรบ้าง")])).toHaveLength(1);
+    expect(pickTaskGroupAsks("Cwork", [ev("Cother", "เหลืองานอะไรบ้าง")])).toHaveLength(0);
+    expect(pickTaskGroupAsks(undefined, [ev("Cwork", "เหลืองานอะไรบ้าง")])).toHaveLength(0);
+    expect(pickTaskGroupAsks("Cwork", [ev("Cwork", "เหลืองานอะไรบ้าง", { deliveryContext: { isRedelivery: true } })])).toHaveLength(0);
+    expect(pickTaskGroupAsks("Cwork", [ev("Cwork", "งานค้าง"), ev("Cwork", "เหลืองานอะไร")])).toHaveLength(1);
+    expect(pickTaskGroupAsks("Cwork", [{ ...ev("Cwork", "งานค้าง"), source: { type: "user", userId: "U1" } }])).toHaveLength(0);
+  });
+  it("การ์ดในกลุ่มมีแค่ตัวเลข + ลิงก์แท็บทั้งทีม", () => {
+    const link = taskLiffLink(null, "team");
+    const card = teamTaskCard({ total: 34, overdue: 5, review: 24, unassigned: 0 }, link);
+    const json = JSON.stringify(card);
+    expect(json).toContain("ทั้งหมด 34");
+    expect(json).toContain("เกินกำหนด 5");
+    expect(json).not.toContain("ยังไม่มีคนรับ");
+    expect(json).toContain(link);
+    expect(JSON.stringify(teamTaskCard({ total: 0, overdue: 0, review: 0, unassigned: 0 }, link))).toContain("ไม่มีงานค้าง");
+    expect(isLineTaskTab("team")).toBe(true);
+    expect(isLineTaskTab("x")).toBe(false);
   });
 });

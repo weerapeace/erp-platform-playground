@@ -3,7 +3,7 @@
 // ============================================================
 // TasksView — หน้าเล็ก "งานของฉัน" ในไลน์ (LIFF /a?me=tasks[&task=<id>]) · เจ้าของเลือก 2026-11-30 แบบ A + ข้อ 1-4
 //   ล็อกอินด้วยไลน์ (id_token ทุกคำขอ) → บัญชี ERP ที่ผูกไลน์ · สิทธิ์เท่าบัญชีนั้น · ไม่ต้องกรอกรหัส
-//   รายการ (รอฉันตรวจ / ฉันทำอยู่ / เกินกำหนด) → รายละเอียด: รูป · สินค้า · ความพร้อม · งานย่อย · ความเห็น
+//   รายการ (ทั้งทีม / รอฉันตรวจ / ฉันทำอยู่ / เกินกำหนด · ลิงก์จากกลุ่มไลน์เปิดแท็บทั้งทีม ?tab=team) → รายละเอียด: รูป · สินค้า · ความพร้อม · งานย่อย · ความเห็น
 //   ปุ่มเปลี่ยนสถานะ = เฉพาะเส้นทางที่ระบบอนุญาต · ต้องยืนยันก่อน · ตีกลับต้องพิมพ์เหตุผล (+แนบรูปได้) · ย้อนกลับได้ 10 นาที
 //   มือถือ = ทีละหน้า · จอกว้าง (เปิดลิงก์บนคอม) = รายการซ้าย รายละเอียดขวา
 //   API: /api/line-tasks (+ /photo) · กติกา lib/line-task-view · ตัวแก้กลางเดียวกับหน้าเว็บ (lib/line-task-view-server)
@@ -18,7 +18,7 @@ import { initLiffIdToken, liffParam, type LiffSdk } from "@/lib/liff-client";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { dueLabel, todayBkk, overdueDays } from "@/lib/task-inbox";
 import {
-  LINE_TASK_GATE_TEXT, LINE_TASK_MAX_PHOTOS, LINE_TASK_TABS, LINE_TASK_UNDO_MIN,
+  isLineTaskTab, LINE_TASK_GATE_TEXT, LINE_TASK_MAX_PHOTOS, LINE_TASK_TABS, LINE_TASK_UNDO_MIN,
   type LineTaskGate, type LineTaskItem, type LineTaskTab, type SubtaskAction, type TaskAction,
 } from "@/lib/line-task-view";
 import type { LineTaskDetail } from "@/lib/line-task-view-server";
@@ -59,10 +59,13 @@ export function TasksView() {
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [last, setLast] = useState<LastChange | null>(null);
+  const [tabFromLink, setTabFromLink] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setTaskId(liffParam("task"));
+    const t0 = liffParam("tab");
+    if (isLineTaskTab(t0)) { setTab(t0); setTabFromLink(true); }
     initLiffIdToken()
       .then((r) => { if (r && alive) { setLiff(r.liff); setIdToken(r.idToken); } })
       .catch((e: Error) => { if (alive) { setErr(e.message); setLoading(false); } });
@@ -75,10 +78,10 @@ export function TasksView() {
     try {
       const d = await call<ListData>({ id_token: idToken, op: "list" });
       setList(d);
-      if (d.gate === "ok" && !d.counts.review && d.counts.mine) setTab((t) => (t === "review" ? "mine" : t));
+      if (!tabFromLink && d.gate === "ok" && !d.counts.review && d.counts.mine) setTab((t) => (t === "review" ? "mine" : t));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
     finally { setLoading(false); }
-  }, [idToken]);
+  }, [idToken, tabFromLink]);
   useEffect(() => { void loadList(); }, [loadList]);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -113,9 +116,10 @@ export function TasksView() {
   const today = todayBkk();
   const shown = useMemo(() => {
     if (!list || list.gate !== "ok") return [];
+    if (tab === "team") return list.items.filter((x) => x.group === "team");
     if (tab === "review") return list.items.filter((x) => x.group === "review");
-    if (tab === "mine") return list.items.filter((x) => x.group !== "review");
-    return list.items.filter((x) => (overdueDays(x.due_date, today) ?? -1) > 0);
+    if (tab === "mine") return list.items.filter((x) => x.group === "revision" || x.group === "assigned");
+    return list.items.filter((x) => x.group !== "team" && (overdueDays(x.due_date, today) ?? -1) > 0);
   }, [list, tab, today]);
 
   const gate = list && list.gate !== "ok" ? list.gate : null;
@@ -126,7 +130,7 @@ export function TasksView() {
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur flex items-center gap-2">
         {taskId && <button type="button" onClick={back} aria-label="กลับไปรายการ" className="md:hidden h-9 w-9 -ml-1 rounded-lg flex items-center justify-center text-slate-600"><Icon name="chevron-left" size={20} /></button>}
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-bold text-slate-900">งานของฉัน</h1>
+          <h1 className="text-lg font-bold text-slate-900">{tab === "team" ? "งานของทีม" : "งานของฉัน"}</h1>
           {me && <p className="truncate text-xs text-slate-500">{me.name} · ล็อกอินด้วยไลน์</p>}
         </div>
         <button type="button" onClick={() => void (taskId ? refreshAll(taskId) : loadList())} aria-label="โหลดใหม่" className="h-9 w-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600"><Icon name="refresh" size={16} /></button>
@@ -141,16 +145,16 @@ export function TasksView() {
         <div className="md:grid md:grid-cols-[minmax(0,360px)_minmax(0,1fr)] md:gap-4 md:p-4">
           {/* รายการ */}
           <section className={`${taskId ? "hidden md:block" : ""} md:rounded-2xl md:border md:border-slate-200 bg-white md:self-start`}>
-            <nav className="grid grid-cols-3 gap-1 border-b border-slate-100 px-2">
+            <nav className="grid grid-cols-4 gap-1 border-b border-slate-100 px-2">
               {LINE_TASK_TABS.map((t) => (
                 <button key={t.key} type="button" onClick={() => setTab(t.key)}
-                  className={`h-11 border-b-2 text-sm ${t.key === tab ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-500"}`}>
+                  className={`h-11 border-b-2 text-[13px] leading-tight ${t.key === tab ? "border-emerald-600 font-semibold text-emerald-700" : "border-transparent text-slate-500"}`}>
                   {t.label}{list && list.gate === "ok" ? ` ${list.counts[t.key] ?? 0}` : ""}
                 </button>
               ))}
             </nav>
             {loading && !list ? <div className="p-3"><Skeleton /></div> : !shown.length ? (
-              <p className="p-6 text-center text-sm text-slate-500">{tab === "review" ? "ไม่มีงานรอคุณตรวจ" : tab === "mine" ? "ไม่มีงานที่คุณทำค้าง" : "ไม่มีงานเกินกำหนด"}</p>
+              <p className="p-6 text-center text-sm text-slate-500">{tab === "team" ? "ทีมไม่มีงานค้าง" : tab === "review" ? "ไม่มีงานรอคุณตรวจ" : tab === "mine" ? "ไม่มีงานที่คุณทำค้าง" : "ไม่มีงานเกินกำหนด"}</p>
             ) : (
               <ul className="divide-y divide-slate-100">
                 {shown.map((it) => {
@@ -163,7 +167,7 @@ export function TasksView() {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-slate-800">{it.task_no ? `${it.task_no} · ` : ""}{it.title}</span>
                           <span className={`block truncate text-xs ${due.tone === "danger" ? "text-rose-600" : due.tone === "warn" ? "text-amber-700" : "text-slate-500"}`}>
-                            {it.task_type ? `${it.task_type} · ` : ""}{due.text}{it.checks ? ` · เช็กสินค้า ${it.checks} จุด` : ""}
+                            {it.task_type ? `${it.task_type} · ` : ""}{it.group === "team" ? `${it.assignees?.length ? it.assignees.slice(0, 2).join(", ") : "ยังไม่มีคนรับ"} · ` : ""}{due.text}{it.checks ? ` · เช็กสินค้า ${it.checks} จุด` : ""}
                           </span>
                         </span>
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${pill(it.status)}`}>{it.status_label}</span>

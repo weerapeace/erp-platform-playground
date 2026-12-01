@@ -16,7 +16,7 @@ import { resolveLineErpUser, type LineErpUser } from "@/lib/line-erp-user-server
 import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
 import { loadTaskInbox } from "@/lib/task-inbox-server";
 import { todayBkk, overdueDays } from "@/lib/task-inbox";
-import { listCreativeWorkflow, findTransition } from "@/lib/creative-statuses-server";
+import { listCreativeWorkflow, findTransition, terminalStatusKeys } from "@/lib/creative-statuses-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
 import { updateCreativeSubtask } from "@/lib/creative-subtask-update-server";
 import { subtaskAssigneesMap, taskAssigneesMap, userIdsReviewers } from "@/lib/creative-tasks-server";
@@ -26,7 +26,7 @@ import { readinessKeysFor, taskReadiness } from "@/lib/task-readiness";
 import { putLineImage } from "@/lib/line-intake";
 import {
   cleanReason, LINE_TASK_MAX_PHOTOS, LINE_TASK_UNDO_MIN, subtaskActionsFor, SUBTASK_STATUS_TEXT, taskActionsFor,
-  type LineTaskGate, type LineTaskItem, type SubtaskAction, type TaskAction,
+  type LineTaskGate, type LineTaskItem, type SubtaskAction, type TaskAction, type TeamTaskCounts,
 } from "@/lib/line-task-view";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -53,11 +53,79 @@ export async function lineTaskAuth(admin: Admin, idToken: unknown): Promise<Line
 const actor = (c: LineTaskCtx) => ({ id: c.user.userId, email: c.user.name || null });
 const canAsync = (c: LineTaskCtx) => async (perm: string) => c.can(perm);
 
+/* ─────────── งานค้างทั้งทีม (แท็บ "ทั้งทีม" + การ์ดตอบในกลุ่ม) ─────────── */
+
+const TEAM_LIMIT = 100;
+const REVIEW_STATUS = "need_review";   // ตรงกับตัวโหลดงานรอฉัน (lib/task-inbox-server)
+
+/** งานที่ยังไม่จบทั้งหมด (ไม่ลบ · สถานะไม่ใช่ปลายทาง) — เรียงเกินกำหนดก่อน แล้วกำหนดส่งใกล้สุด */
+async function teamOpenRows(admin: Admin): Promise<Row[]> {
+  const terminal = await terminalStatusKeys(admin);
+  const { data, error } = await admin.from("erp_creative_tasks")
+    .select("id, task_no, title, status, due_date, task_type, parent_sku_id, cover_image_r2_key, assignee_id")
+    .not("is_active", "is", false).limit(2000);
+  if (error) throw new Error("โหลดงานของทีมไม่สำเร็จ ลองใหม่อีกครั้ง");
+  const today = todayBkk();
+  const due = (r: Row) => s(r.due_date).slice(0, 10);
+  return ((data ?? []) as Row[]).filter((r) => !terminal.has(s(r.status))).sort((a, b) => {
+    const oa = (overdueDays(due(a) || null, today) ?? -1) > 0 ? 0 : 1, ob = (overdueDays(due(b) || null, today) ?? -1) > 0 ? 0 : 1;
+    if (oa !== ob) return oa - ob;
+    return (due(a) || "9999") < (due(b) || "9999") ? -1 : (due(a) || "9999") > (due(b) || "9999") ? 1 : 0;
+  });
+}
+
+/** ยอดรวมของทีม (การ์ดในกลุ่ม — ไม่มีชื่องาน/ชื่อคน) */
+export async function loadTeamTaskCounts(admin: Admin): Promise<TeamTaskCounts> {
+  const rows = await teamOpenRows(admin);
+  const ids = rows.map((r) => s(r.id));
+  const asg = await taskAssigneesMap(admin, ids);
+  const today = todayBkk();
+  return {
+    total: rows.length,
+    overdue: rows.filter((r) => (overdueDays(s(r.due_date).slice(0, 10) || null, today) ?? -1) > 0).length,
+    review: rows.filter((r) => s(r.status) === REVIEW_STATUS).length,
+    unassigned: rows.filter((r) => !(asg.get(s(r.id)) ?? []).length && !r.assignee_id).length,
+  };
+}
+
+/** รายการงานค้างทั้งทีม (≤100 งาน) — รูปปก = รูปปกสินค้าที่ผูก (เหมือนงานรอฉัน) ไม่มีก็รูปปกงาน */
+async function loadTeamItems(admin: Admin, label: Map<string, string>): Promise<{ items: LineTaskItem[]; total: number }> {
+  const rows = await teamOpenRows(admin);
+  const top = rows.slice(0, TEAM_LIMIT);
+  const ids = top.map((r) => s(r.id));
+  if (!ids.length) return { items: [], total: 0 };
+  const typeCodes = [...new Set(top.map((r) => s(r.task_type)).filter(Boolean))];
+  const [asg, links, types] = await Promise.all([
+    taskAssigneesMap(admin, ids),
+    admin.from("erp_creative_task_parent_skus").select("task_id, parent_sku_id").in("task_id", ids),
+    typeCodes.length ? admin.from("erp_task_types").select("code, name_th").in("code", typeCodes) : Promise.resolve({ data: [] as Row[] }),
+  ]);
+  const linkParent = new Map<string, string>();
+  for (const r of (links.data ?? []) as Row[]) if (!linkParent.has(s(r.task_id)) && r.parent_sku_id) linkParent.set(s(r.task_id), s(r.parent_sku_id));
+  const parentOf = (r: Row) => s(r.parent_sku_id) || linkParent.get(s(r.id)) || "";
+  const parentIds = [...new Set(top.map(parentOf).filter(Boolean))];
+  const { data: pData } = parentIds.length
+    ? await admin.from("parent_skus_v2").select("id, cover_image_r2_key").in("id", parentIds)
+    : { data: [] as Row[] };
+  const cover = new Map(((pData ?? []) as Row[]).map((p) => [s(p.id), s(p.cover_image_r2_key)]));
+  const typeName = new Map(((types.data ?? []) as Row[]).map((r) => [s(r.code), s(r.name_th)]));
+  const items: LineTaskItem[] = top.map((r) => ({
+    id: s(r.id), task_no: s(r.task_no) || null, title: s(r.title), status: s(r.status), status_label: label.get(s(r.status)) ?? s(r.status),
+    due_date: s(r.due_date).slice(0, 10) || null, task_type: typeName.get(s(r.task_type)) || null,
+    cover_key: cover.get(parentOf(r)) || s(r.cover_image_r2_key) || null, checks: null, group: "team",
+    assignees: (asg.get(s(r.id)) ?? []).map((a) => a.label).filter(Boolean),
+  }));
+  return { items, total: rows.length };
+}
+
 /* ─────────── รายการ ─────────── */
 
 export async function lineTaskList(c: LineTaskCtx): Promise<{ me: { name: string }; items: LineTaskItem[]; counts: Record<string, number> } | { error: string }> {
   const [inbox, wf] = await Promise.all([loadTaskInbox(c.admin, c.user.userId, c.can("tasks.approve")), listCreativeWorkflow(c.admin)]);
   if ("error" in inbox) return { error: inbox.error };
+  const label0 = new Map(wf.allStatuses.map((x) => [x.key, x.label]));
+  let team: { items: LineTaskItem[]; total: number };
+  try { team = await loadTeamItems(c.admin, label0); } catch (e) { return { error: e instanceof Error ? e.message : "โหลดงานของทีมไม่สำเร็จ" }; }
   const label = new Map(wf.allStatuses.map((x) => [x.key, x.label]));
   const items: LineTaskItem[] = [];
   for (const g of ["review", "revision", "assigned"] as const) {
@@ -70,8 +138,8 @@ export async function lineTaskList(c: LineTaskCtx): Promise<{ me: { name: string
   const overdue = items.filter((x) => (overdueDays(x.due_date, today) ?? -1) > 0).length;
   return {
     me: { name: c.user.name },
-    items,
-    counts: { review: inbox.data.review.length, mine: inbox.data.revision.length + inbox.data.assigned.length, overdue },
+    items: [...items, ...team.items],
+    counts: { team: team.total, review: inbox.data.review.length, mine: inbox.data.revision.length + inbox.data.assigned.length, overdue },
   };
 }
 
