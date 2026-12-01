@@ -130,8 +130,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     // ถามงานในกลุ่ม: "เหลืองานอะไรบ้าง" ในกลุ่มงาน Creative → การ์ดยอดรวม + ลิงก์หน้าเล็กทั้งทีม (lib/line-task-group-server)
-    //   เฉพาะบอทที่ดูแลกลุ่มงาน + ต้องตรวจลายเซ็นผ่าน · ตอบด้วย reply (ฟรี)
-    const taskAsks = secret && bot.token && lineBotKeyFor(cur, "creative") === bot.key ? pickTaskGroupAsks(cur.groups?.creative, events) : [];
+    //   เฉพาะบอทที่ดูแลกลุ่มงาน · ตอบด้วย reply (ฟรี) — ไม่บังคับ Channel secret (บอทหลักยังไม่ได้ตั้ง):
+    //   โทเคนตอบกลับปลอมไม่ได้ ข้อความปลอมจึงตอบไม่ออก และการ์ดมีแค่ตัวเลข (ตั้ง secret แล้ว ลายเซ็นถูกตรวจด้านบนอยู่แล้ว)
+    const taskAsks = bot.token && lineBotKeyFor(cur, "creative") === bot.key ? pickTaskGroupAsks(cur.groups?.creative, events) : [];
     if (taskAsks.length > 0) {
       after(() => handleTaskGroupAsks(admin, String(bot.token), taskAsks).catch((e) => console.error("[line-webhook] task group ask", e)));
     }
