@@ -8,10 +8,11 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { lineEventEnabled } from "@/lib/line-registry";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
+import { appBaseUrl } from "@/lib/app-url";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
-const appBase = () => (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const appBase = () => appBaseUrl();
 export const boardLink = (path: string): string => `${appBase()}${path}`;
 
 // แทนตัวแปร {key} ด้วย vars[key] (ว่าง = ลบทิ้ง) — array→join, ตัดบรรทัดว่างซ้อน

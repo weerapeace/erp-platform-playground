@@ -2,7 +2,7 @@
  * เริ่มเชื่อมต่อ Shopee — /api/shopee/oauth/start?brand_id=...
  * เรียกผ่าน apiFetch (แนบ Bearer token) → คืน { auth_url } ให้ client พาไปหน้าอนุญาตของ Shopee
  * state เข้ารหัสพา brand_id ไปด้วย (ติดไปกับ redirect) · Shopee พากลับที่ /api/shopee/callback
- * โดเมนของ redirect ต้องตรงกับ Redirect URL Domain ในหน้าแอป Shopee (ตั้งเป็น https://erp-platform-playground.vercel.app)
+ * โดเมนของ redirect ต้องตรงกับ Redirect URL Domain ในหน้าแอป Shopee — มาจาก platformOAuthBaseUrl (lib/app-url · ค่าเริ่ม = ที่อยู่เดิมบน Vercel จนกว่าจะแก้ในหน้าแอปแล้วตั้ง PLATFORM_OAUTH_BASE_URL)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";

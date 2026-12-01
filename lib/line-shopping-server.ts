@@ -5,12 +5,13 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { decryptSecret } from "@/lib/secret-box";
+import { appBaseUrl } from "@/lib/app-url";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 /** ลิงก์สาธารณะของรูปในคลังรูประบบ (R2) — ให้ LINE ดึงรูปไปเอง (แบบเดียวกับตอนสร้างสินค้า create-product) */
 export function publicImageUrl(key: string): string {
-  const base = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+  const base = appBaseUrl();
   return `${base}/api/r2-image?key=${encodeURIComponent(key)}`;
 }
 

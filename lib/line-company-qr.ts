@@ -14,9 +14,10 @@
  */
 import crypto from "crypto";
 import { APPROVE_LIFF_ID } from "@/lib/approval-token";
+import { appBaseUrl } from "@/lib/app-url";
 
 const SECRET = process.env.APPROVAL_TOKEN_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "dev-approval-secret";
-const APP_BASE = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const APP_BASE = appBaseUrl();
 
 // ชื่อ/ชนิด QR อยู่ไฟล์แยก (หน้าเว็บ import ได้โดยไม่ติด crypto) — ส่งต่อจากที่นี่ให้ฝั่งเซิร์ฟเวอร์ใช้เหมือนเดิม
 import { QR_KINDS, type CompanyQrKind } from "@/lib/line-company-qr-labels";

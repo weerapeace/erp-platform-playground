@@ -3,9 +3,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { encryptSecret, decryptSecret } from "@/lib/secret-box";
 import { lazRefreshToken, lazGateway, lazTarget, lazConnHealth, lazErrorText, lazGetCategoryAttributes, lazGetItem, lazProductToCatalogItem, type LazAttribute, type LazCredRow, type LazApp, type LazGateway } from "@/lib/lazada";
 import { isGoneStatus } from "@/lib/platform-listing-health";
+import { platformOAuthBaseUrl } from "@/lib/app-url";
 
 export function baseUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+  return platformOAuthBaseUrl();
 }
 export function lazRedirectUri(): string { return `${baseUrl()}/api/lazada/callback`; }
 

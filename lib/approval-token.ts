@@ -3,9 +3,10 @@
 // รูปแบบ: base64url("<subtaskId>.<exp>") + "." + sig  · มีวันหมดอายุในตัว
 // ============================================================
 import crypto from "crypto";
+import { appBaseUrl } from "@/lib/app-url";
 
 const SECRET = process.env.APPROVAL_TOKEN_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || "dev-approval-secret";
-const APP_BASE = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const APP_BASE = appBaseUrl();
 
 function sigOf(payload: string): string {
   return crypto.createHmac("sha256", SECRET).update(payload).digest("base64url").slice(0, 32);

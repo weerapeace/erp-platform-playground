@@ -16,12 +16,13 @@ import { storeRemoteImage } from "./shop-common";
 import { lineImageUrl } from "./line-server";
 import type { ChatChannelAdapter } from "./registry";
 import type { ChatAttachment, ChatSendRequest, ChatSendResult } from "./types";
+import { appBaseUrl } from "@/lib/app-url";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 export type MetaConn = { brandId: string; pageId: string; pageName: string | null; igId: string | null; token: string };
 
-const DEFAULT_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const DEFAULT_ORIGIN = appBaseUrl();
 let connCache: { at: number; list: MetaConn[] } | null = null;
 
 /** เพจ Facebook ที่เชื่อมไว้ทุกแบรนด์ (token ถอดรหัสแล้ว · จำไว้ 60 วิ) */

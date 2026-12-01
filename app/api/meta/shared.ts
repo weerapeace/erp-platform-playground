@@ -1,10 +1,11 @@
 // ของใช้ร่วมของ Meta API (แยกจาก route.ts — route ต้อง export แค่ handler)
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { encryptSecret, decryptSecret } from "@/lib/secret-box";
+import { platformOAuthBaseUrl } from "@/lib/app-url";
 
 // URL เว็บจริง (ใช้ทำ redirect_uri ให้ตรงกับที่ลงทะเบียนใน Meta + ทำ URL รูป public ให้ Facebook ดึง)
 export function baseUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+  return platformOAuthBaseUrl();
 }
 export function metaRedirectUri(): string { return `${baseUrl()}/api/meta/oauth/callback`; }
 

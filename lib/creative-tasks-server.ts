@@ -10,6 +10,7 @@ import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { bellAllowed } from "@/lib/bell-switch";
 import { driveConfigured, driveCreateFolder, driveGetFolder, driveUploadFile, driveEnsureFolder, driveFindFolder, driveListImages, driveListChildFolders, driveMoveFile, driveTrashFile, DRIVE_ROOT_FOLDER_ID } from "@/lib/google-drive";
 import { r2GetObject } from "@/lib/r2";
+import { appBaseUrl } from "@/lib/app-url";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -343,10 +344,8 @@ export async function pushTasksLineTpl(admin: Admin, eventKey: string, vars: Rec
   } catch { /* เงียบ — LINE ล้มไม่กระทบการบันทึก */ }
 }
 
-/** โดเมนแอปหลัก (ตัด / ท้าย) — จาก env, fallback prod บน Vercel · ใช้ทำลิงก์ในแจ้งเตือน/LINE */
-export function appBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_BASE_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
-}
+/** โดเมนแอปหลัก — ตัวกลาง lib/app-url (ส่งต่อไว้ให้ไฟล์ที่ import จากที่นี่อยู่แล้ว) */
+export { appBaseUrl };
 
 /** ลิงก์เปิดหน้ารายละเอียดงาน (deep link /tasks?task=<id>) — ใช้เป็นตัวแปร {link} ในแม่แบบ LINE */
 export function taskLink(taskId: string | null | undefined): string {

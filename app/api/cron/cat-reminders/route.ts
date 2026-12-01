@@ -18,11 +18,12 @@ import { asNotify } from "@/lib/cats-supplies";
 import { digestLines, digestText } from "@/lib/cats-notify";
 import { lineEventEnabled } from "@/lib/line-registry";
 import { lineErrorText, linePush, lineText, loadLineConfig } from "@/lib/line-send";
+import { appBaseUrl } from "@/lib/app-url";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const APP_URL = appBaseUrl();
 
 export async function GET(request: NextRequest) {
   const test = new URL(request.url).searchParams.get("test") === "1";

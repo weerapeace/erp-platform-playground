@@ -42,7 +42,7 @@ export function buildFlowPrompt(items: FlowRequestItem[], health: Health, opts: 
     groups.set(k, g);
   }
   const L: string[] = [];
-  L.push("อ่าน CLAUDE.md ก่อน · โค้ดเว็บจริงอยู่สาขา feat/host-portable (เว็บจริง https://erp-platform-playground.vercel.app)");
+  L.push("อ่าน CLAUDE.md ก่อน · โค้ดเว็บจริงอยู่สาขา feat/host-portable (เว็บจริง https://isgtrading.com)");
   L.push(`งาน: แก้ระบบตามรายการด้านล่าง ${groups.size > 1 ? `(${groups.size} ส่วน) ` : ""}— มาจากหน้า "แผนผังการทำงาน" /master/flow-map (ทะเบียน lib/flow-map.ts)`);
   const wf = new Set<string>();
   let n = 0;

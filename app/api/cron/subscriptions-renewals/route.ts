@@ -21,11 +21,12 @@ import { recordWorkerRun } from "@/lib/ai-office-runs";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import { lineEventEnabled } from "@/lib/line-registry";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
+import { appBaseUrl } from "@/lib/app-url";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://erp-platform-playground.vercel.app").replace(/\/$/, "");
+const APP_URL = appBaseUrl();
 
 type Due = { id: string; name: string; days: number; date: string; cost: string };
 

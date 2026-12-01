@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { apiFetch } from "@/lib/api";
+import { APP_URL_DEFAULT } from "@/lib/app-url";
 
 const Code = ({ children }: { children: string }) => (
   <span className="inline-flex items-center gap-1 break-all rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] text-slate-800">
@@ -25,7 +26,7 @@ export function DiscordSetupGuide() {
   const [meta, setMeta] = useState<Meta | null>(null);
   // API ตอบ error (ไม่มี ready/channels) = ไม่โชว์สถานะ แทนที่จะทำทั้งหน้าพัง
   useEffect(() => { apiFetch("/api/admin/email-reports/discord").then((r) => r.json()).then((j) => { if (j?.ready && Array.isArray(j.channels)) setMeta(j as Meta); }).catch(() => {}); }, []);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://erp-platform-playground.vercel.app";
+  const origin = typeof window !== "undefined" ? window.location.origin : APP_URL_DEFAULT;
   const allReady = !!meta && meta.ready.bot && meta.ready.buttons && meta.ready.link && meta.channels.length > 0;
   const tick = (ok: boolean | undefined) => (ok ? <span className="text-emerald-600">✓</span> : <span className="text-slate-300">○</span>);
 

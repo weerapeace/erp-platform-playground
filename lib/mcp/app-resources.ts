@@ -4,6 +4,7 @@
  *   domain = กล่องแยกของเราใน Claude: sha256(ลิงก์ประตู) 32 ตัวแรก + .claudemcpcontent.com (ตามคู่มือ claude.com/docs/connectors/building/mcp-apps)
  */
 import { createHash } from "node:crypto";
+import { appBaseUrl } from "@/lib/app-url";
 import { JOB_CHECKLIST_HTML, JOB_CHECKLIST_URI, MCP_APP_MIME } from "@/lib/mcp/job-checklist-view";
 import { PHOTO_GALLERY_HTML, PHOTO_GALLERY_URI } from "@/lib/mcp/photo-gallery-view";
 
@@ -29,7 +30,8 @@ export function readMcpAppResource(uri: string, origin: string) {
   return {
     contents: [{
       uri: app.uri, mimeType: MCP_APP_MIME, text: app.html,
-      _meta: { ui: { prefersBorder: true, domain: claudeSandboxDomain(origin), csp: { connectDomains: [], resourceDomains: app.images ? [origin, IMG_WORKER] : [] } } },
+      // ลิงก์รูปในผลเครื่องมือใช้ appBaseUrl (โดเมนหลัก) ซึ่งอาจไม่ใช่โดเมนที่ Claude ต่อเข้ามา (เช่น ยังต่อที่อยู่เดิมบน Vercel) → อนุญาตทั้งคู่
+      _meta: { ui: { prefersBorder: true, domain: claudeSandboxDomain(origin), csp: { connectDomains: [], resourceDomains: app.images ? [...new Set([origin, appBaseUrl(), IMG_WORKER])] : [] } } },
     }],
   };
 }
