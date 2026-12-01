@@ -1323,6 +1323,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "brand-hub.md",
   },
   {
+    key: "ticker-banner", label: "ป้ายเลื่อน / ป้ายประกาศขยับ (วิ่ง · เลื่อนขึ้น · กระพริบ)", code: "TickerBanner · lib/announce-ticker", category: "layout",
+    source: { path: "components/ticker-banner", names: ["TickerBanner"] },
+    what: "แถบข้อความสีตามระดับ (ทั่วไป/สำคัญ/ด่วน) มีแอนิเมชัน 8 แบบ (นิ่ง · เลื่อนขึ้นทีละข้อ · วิ่งซ้าย · วิ่ง+กระพริบ · แสงวิ่ง · ป้ายกระพริบ · ขอบเต้น · สั่น) · ปรับขนาด/สี/ตัวหนา/เอียง/ขีดเส้นใต้/ไฮไลต์ · ชี้/แตะค้าง = หยุด · เครื่องตั้งลดการเคลื่อนไหว = นิ่งเอง · CSS ล้วน",
+    when: "ข้อความแจ้งเตือนที่ต้องเด่นบนหน้า เช่น ประกาศหน้าแรกแอปพนักงาน · ค่าที่ใช้ได้/ตรวจค่า = lib/announce-ticker",
+    notWhen: "แจ้งผลหลังกดปุ่ม (toast) · ป๊อปต้องกดรับทราบ (ERPModal) · แจ้งเตือนส่วนตัว (ศูนย์แจ้งเตือน)",
+    doc: "staff-apps.md",
+  },
+  {
     key: "swipe-nav", label: "ปัดซ้าย-ขวาเปลี่ยนแท็บ (มือถือ)", code: "useSwipeNav", category: "layout",
     source: { path: "lib/use-swipe-nav", names: ["useSwipeNav"] },
     what: "ปัดตรงรายการเพื่อไปแท็บถัดไป/ก่อนหน้า (ปัดซ้าย = ถัดไป แบบ LINE/IG) · เลื่อนตามนิ้ว · กันปัดพลาด (ต้องแนวนอนชัด เกิน 60px · ขอบจอไม่นับ · ปัดแล้วไม่เปิดการ์ด)",

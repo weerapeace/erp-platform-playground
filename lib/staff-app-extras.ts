@@ -8,15 +8,19 @@
  * สถิติ = page_view_daily (บันทึกการเปิดหน้าที่มีอยู่แล้ว) จับคู่ path กับลิงก์ของเมนูในแอป
  */
 
+import { cleanAnnounceStyle, type AnnounceStyle } from "./announce-ticker";
+
 export const ANNOUNCE_PERM = "staff_apps.announce";
 
 // ── ประกาศ ──
 export type Announcement = {
   id: string; app_key: string; title: string; body: string | null; level: "info" | "warn" | "urgent";
   starts_at: string | null; expires_at: string | null; pinned: boolean;
+  /** หน้าตาป้ายเลื่อนต่อประกาศ (lib/announce-ticker) — ว่าง = ตามค่าของแอป */
+  style: AnnounceStyle | null;
   created_by_name: string | null; created_at: string; updated_at: string | null; deleted_at: string | null;
 };
-export type AnnouncementInput = { title: string; body: string | null; level: Announcement["level"]; starts_at: string | null; expires_at: string | null; pinned: boolean };
+export type AnnouncementInput = { title: string; body: string | null; level: Announcement["level"]; starts_at: string | null; expires_at: string | null; pinned: boolean; style: AnnounceStyle };
 
 const iso = (v: unknown): string | null => {
   if (v == null || v === "") return null;
@@ -34,7 +38,7 @@ export function cleanAnnouncement(raw: unknown): { ok: true; value: Announcement
   const starts_at = iso(r.starts_at);
   const expires_at = iso(r.expires_at);
   if (starts_at && expires_at && expires_at <= starts_at) return { ok: false, error: "วันหมดอายุต้องหลังวันเริ่มแสดง" };
-  return { ok: true, value: { title, body, level, starts_at, expires_at, pinned: !!r.pinned } };
+  return { ok: true, value: { title, body, level, starts_at, expires_at, pinned: !!r.pinned, style: cleanAnnounceStyle(r.style) } };
 }
 
 /** ประกาศนี้ต้องโชว์ตอนนี้ไหม (ไม่ถูกลบ · ถึงวันเริ่ม · ยังไม่หมดอายุ) */
