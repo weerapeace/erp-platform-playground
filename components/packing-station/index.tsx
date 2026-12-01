@@ -15,6 +15,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
+import { useScanFocus, ScanReadyBadge } from "@/components/scan-input/scan-focus";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { decodeEngraveSku } from "@/lib/order-ops";
@@ -105,22 +106,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const [manualFor, setManualFor] = useState<string | null>(null);   // ป๊อปเลือกเหตุผลติ๊กมือ (รอบ 6) — key บรรทัด
   useEffect(() => { if (manualOpen) manualRef.current?.focus(); }, [manualOpen]);
   // PC: เปิดหน้า/กลับมาแท็บสถานี = เคอร์เซอร์อยู่ช่องยิงบาร์โค้ดเลย (เจ้าของขอ 2026-12-01 "ไม่ต้องมากดแล้วค่อยยิง")
-  //   กดปุ่มอื่นเสร็จ/กลับมาที่หน้าต่าง → คืนเคอร์เซอร์ให้ช่องยิง · ไม่แย่งตอนพิมพ์ช่องอื่น (ค้นคิว/หมายเหตุ) หรือมีป๊อปเปิด · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง)
-  useEffect(() => {
-    if (isPhone || tab !== "station") return;
-    const refocus = () => {
-      const el = manualRef.current;
-      if (!el || el.offsetParent === null || document.querySelector("[data-erp-modal]")) return;
-      const a = document.activeElement as HTMLElement | null;
-      if (a && a !== document.body && a !== el && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
-      if (a !== el) el.focus({ preventScroll: true });
-    };
-    const later = () => window.setTimeout(refocus, 0);
-    refocus();
-    window.addEventListener("focus", later);
-    document.addEventListener("click", later);
-    return () => { window.removeEventListener("focus", later); document.removeEventListener("click", later); };
-  }, [isPhone, tab]);
+  //   ย้ายไปของกลาง useScanFocus (ใช้ร่วมกับสแกนรับคืน/นับสต๊อก/POS/หน้าสแกน) · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง) · Esc = ล้างช่อง
+  const scanFocus = useScanFocus(manualRef, { enabled: !isPhone && tab === "station", phoneQuery: "(max-width: 1023px)", onEscape: () => setTyped("") });
   const awake = useWakeLock(settings.wakeLock && tab === "station"); // จอไม่ดับระหว่างแพ็ค
   usePageOwnsBottomBar(isPhone && !!active && tab === "station");   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
 
@@ -531,6 +518,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
               <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50">{busy ? "กำลังค้น…" : "ค้น"}</button>
               {isPhone && <button type="button" onClick={() => { setManualOpen(false); setTyped(""); }} aria-label="ปิดช่องพิมพ์" className="rounded-lg border border-slate-200 px-3 text-sm text-slate-500">×</button>}
             </form>
+            {(show("queue") || show("pack")) && <ScanReadyBadge state={scanFocus} className="-mt-2 self-start" />}
             {isPhone && !manualOpen && show("queue") && (
               <button type="button" onClick={() => setManualOpen(true)} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2 text-sm text-slate-600"><Icon name="edit" /> พิมพ์เลขออเดอร์ / เลขพัสดุเอง</button>
             )}

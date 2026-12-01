@@ -74,7 +74,7 @@ export default function ScanStationPage() {
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4">
-          <ScanInput onScan={(c) => void handleScan(c)} paused={status.s === "busy"} />
+          <ScanInput onScan={(c) => void handleScan(c)} paused={status.s === "busy"} scanGun />
         </div>
 
         {status.s === "busy" && (

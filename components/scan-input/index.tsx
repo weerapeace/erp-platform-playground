@@ -13,6 +13,9 @@
  *    แอปเดี่ยว /app/<key> เปิดหน้าในกรอบ → หน้าสแกนจึงต้องเปิดเป็นหน้าเต็มเสมอ
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useScanFocus, ScanReadyBadge } from "./scan-focus";
+import { useScanGun } from "./use-scan-gun";
+import { useScanInBox } from "./use-scan-in-box";
 
 type Props = {
   onScan: (code: string) => void;
@@ -22,6 +25,10 @@ type Props = {
   placeholder?: string;
   /** true = ยิง/พิมพ์รหัสเดิมซ้ำติดกันได้ (นับของชิ้นเหมือนกันทีละชิ้น เช่น หน้านับสต๊อก) · กล้องยังกันอ่านซ้ำ 2.5 วิเหมือนเดิม */
   allowTypedRepeat?: boolean;
+  /** PC: เคอร์เซอร์รอในช่องเสมอ (เปิดหน้า/กดปุ่มอื่นเสร็จ = กลับมาเอง) + ป้ายพร้อมยิง · มือถือไม่ทำ (ค่าเริ่ม = ตาม autoFocus) */
+  keepFocus?: boolean;
+  /** ยิงเครื่องยิงได้แม้เคอร์เซอร์ไม่อยู่ในช่อง (useScanGun) — อย่าเปิดถ้าหน้าเรียก useScanGun เองอยู่แล้ว */
+  scanGun?: boolean;
 };
 
 type CamState = "off" | "starting" | "on" | "error";
@@ -38,8 +45,11 @@ export const getBarcodeDetector = (): BarcodeDetectorCtor | undefined =>
 /** กันอ่านซ้ำรัว ๆ — รหัสเดิมภายใน 2.5 วิ ถือว่าเป็นการอ่านครั้งเดิม */
 const REPEAT_MS = 2500;
 
-export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false }: Props) {
+export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false, keepFocus = autoFocus, scanGun = false }: Props) {
   const [text, setText] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  // เคอร์เซอร์รอในช่องยิง (ของกลาง useScanFocus · PC เท่านั้น — มือถือไม่เด้งคีย์บอร์ดเอง) · Esc = ล้างช่อง
+  const focusState = useScanFocus(inputRef, { enabled: keepFocus && !paused, onEscape: () => setText("") });
   const [cam, setCam] = useState<CamState>("off");
   const [camNote, setCamNote] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
@@ -61,6 +71,10 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
     if (navigator.vibrate) navigator.vibrate(60);
     onScan(v);
   }, [onScan, allowTypedRepeat]);
+
+  // เครื่องยิงที่ยิงเข้าช่อง: อ่านตามปุ่มจริง (แป้นไทยเปิดอยู่ก็ได้รหัสอังกฤษ) · ยิงตอนเคอร์เซอร์หลุด = useScanGun (เปิดเมื่อหน้าขอ)
+  const inBox = useScanInBox((code) => { setText(""); emit(code, true); });
+  useScanGun((code) => emit(code, true), { enabled: scanGun && !paused });
 
   const stopCam = useCallback(() => {
     if (rafRef.current !== null) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
@@ -158,9 +172,10 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
         className="flex gap-2"
       >
         <input
+          ref={inputRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          autoFocus={autoFocus}
+          onKeyDown={inBox.onKeyDown}
           placeholder={placeholder}
           inputMode="text"
           autoComplete="off"
@@ -172,6 +187,7 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
           ค้นหา
         </button>
       </form>
+      <ScanReadyBadge state={focusState} className="-mt-1" />
 
       {/* กล้อง */}
       {cam === "off" ? (

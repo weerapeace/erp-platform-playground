@@ -313,7 +313,7 @@ export default function CountPage() {
               <div className="mb-3 p-3 bg-blue-50/60 border border-blue-200 rounded-xl flex items-end gap-3 flex-wrap">
                 <div className="flex-1 min-w-[240px]">
                   <span className="text-xs font-medium text-slate-600">📷 สแกนบาร์โค้ด (นับ +1 อัตโนมัติ) — กล้องมือถือ / เครื่องยิง / พิมพ์รหัส</span>
-                  <div className="mt-1"><ScanInput onScan={(c) => void doScan(c)} allowTypedRepeat placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter" /></div>
+                  <div className="mt-1"><ScanInput onScan={(c) => void doScan(c)} allowTypedRepeat scanGun placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter" /></div>
                 </div>
                 <div className="w-60">
                   <span className="text-xs font-medium text-slate-600">➕ หรือค้นหาเพิ่มสินค้า</span>

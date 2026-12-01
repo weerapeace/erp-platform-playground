@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { uploadFileByRule } from "@/lib/file-upload";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
+import { useScanFocus, ScanReadyBadge } from "@/components/scan-input/scan-focus";
 import { useClipRecorder } from "@/components/packing-station/use-clip-recorder";
 import { createClipStore, sha256Hex, requestPersist } from "@/components/packing-station/clip-store";
 import { loadSettings } from "@/components/packing-station/settings";
@@ -111,7 +112,9 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
     finally { setBusy(false); }
   }, [camOn, data, dirty, overlayOf, reset]);
 
-  useScanGun((c) => { void open(c); }, { enabled: active && !saving });
+  // เครื่องยิง: เคอร์เซอร์อยู่ในช่องก็อ่านแป้นไทยถูก (allowIn) · PC เปิดแท็บ = เคอร์เซอร์รอในช่องยิงเอง (ของกลาง useScanFocus · เจ้าของสั่ง 2026-12-01)
+  useScanGun((c) => { setCode(""); void open(c); }, { enabled: active && !saving, allowIn: inputRef });
+  const scanFocus = useScanFocus(inputRef, { enabled: active, onEscape: () => setCode("") });
   const lastPending = useRef(0);
   useEffect(() => { if (pending && pending.at !== lastPending.current) { lastPending.current = pending.at; void open(pending.code); } }, [pending, open]);
 
@@ -171,7 +174,7 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
       setMsg({ tone: "ok", text: "พร้อมรับกล่องถัดไป — ยิงเลขออเดอร์/เลขพัสดุ" });
       onSaved();
     } catch { toast.error("เน็ตหลุด — บันทึกไม่สำเร็จ ลองกดบันทึกอีกครั้ง"); }
-    finally { setSaving(false); inputRef.current?.blur(); }
+    finally { setSaving(false); }
   }, [data, left, lines, note, onSaved, photos, reason, reset, saving, sum.complete, sum.text, toast, userName]);
 
   const o = data?.order;
@@ -180,12 +183,13 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
       {/* ช่องสแกน */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
         <Icon name="scan" className="text-xl text-sky-600" />
-        <form className="flex min-w-0 flex-1 gap-2" onSubmit={(e) => { e.preventDefault(); void open(code); inputRef.current?.blur(); }}>
+        <form className="flex min-w-0 flex-1 gap-2" onSubmit={(e) => { e.preventDefault(); void open(code); }}>
           <input ref={inputRef} value={code} onChange={(e) => setCode(e.target.value)} placeholder="ยิง/พิมพ์ เลขออเดอร์ · เลขพัสดุ · เลขคำขอคืนเงิน"
             className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm" inputMode="text" autoComplete="off" />
           <button type="submit" disabled={busy} className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-50">{busy ? "กำลังค้น…" : "เปิด"}</button>
         </form>
         <label className="flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" checked={camOn} onChange={(e) => setCamOn(e.target.checked)} /> กล้องอัดคลิป</label>
+        <ScanReadyBadge state={scanFocus} className="basis-full sm:basis-auto" />
       </div>
       {msg && <div className={`rounded-lg px-3 py-2 text-sm ${msg.tone === "ok" ? "bg-emerald-50 text-emerald-800" : msg.tone === "warn" ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-700"}`}>{msg.text}</div>}
 
