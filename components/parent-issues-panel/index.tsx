@@ -115,6 +115,13 @@ export function ParentIssuesPanel({ sku, parentSkuId, editable = false, bare = f
                     จากลูกค้า{it.case_ids.length > 1 ? ` ×${it.case_ids.length}` : ""} · ดูเรื่อง
                   </a>
                 )}
+                {/* จากรีวิว = จดจากหน้ารีวิวสินค้า (ไม่จดซ้ำ นับเป็นครั้ง) */}
+                {(it.review_ids?.length ?? 0) > 0 && (
+                  <a href={`/order-ops/reviews?tab=issues&issue=${encodeURIComponent(it.id)}`} target="_blank" rel="noreferrer"
+                    title="ดูรีวิวที่ลูกค้าบ่นเรื่องนี้" className="ml-1 text-[10px] px-1 rounded bg-amber-100 text-amber-800 hover:underline">
+                    จากรีวิว{it.review_ids.length > 1 ? ` ×${it.review_ids.length}` : ""} · ดูรีวิว
+                  </a>
+                )}
                 {/* ขอบเขต: ทุกสี / เฉพาะสีไหน */}
                 <span className={`ml-1 text-[10px] px-1 rounded ${it.sku ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-500"}`}>{it.sku ? `เฉพาะ ${it.sku}` : "ทุกสี"}</span>
               </span>

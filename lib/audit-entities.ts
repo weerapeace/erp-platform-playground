@@ -83,6 +83,8 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   order_not_special:             E("sales", "ไม่ใช่งานพิเศษ (ซ่อนจากคำสั่งพิเศษ)", () => "/order-ops/instructions"),
   chat_conversation:             E("sales", "ห้องแชทลูกค้า", (id) => `/chat?c=${id}`),
   chat_settings:                 E("sales", "ตั้งค่าห้องแชท"),
+  marketing_review:              E("sales", "รีวิวสินค้า", () => "/order-ops/reviews"),
+  review_settings:               E("sales", "ตั้งค่าตอบรีวิวอัตโนมัติ", () => "/order-ops/reviews?tab=auto"),
   packing_sounds:                E("sales", "เสียงสถานีแพ็ค", () => "/packing"),
   packaging_items:               E("sales", "บรรจุภัณฑ์ตอนแพ็ค", () => "/packing"),
   packaging_sets:                E("sales", "Set บรรจุภัณฑ์", () => "/packing"),

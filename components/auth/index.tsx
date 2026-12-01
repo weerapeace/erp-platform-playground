@@ -91,6 +91,8 @@ export type Permission =
   | "admin.users" | "admin.audit_log"
   // 💬 ห้องแชทรวม /chat (lib/chat · docs/chat-inbox.md) — สิทธิ์จริงอ่านจาก DB
   | "chat.view" | "chat.reply" | "chat.assign" | "chat.settings"
+  // ⭐ หน้ารีวิวสินค้า /order-ops/reviews (lib/review-center · docs/review-center.md)
+  | "reviews.view" | "reviews.reply" | "reviews.settings"
   // 🎨 ธีมกลาง ERP (/admin/themes · lib/erp-theme-config · docs/erp-theme.md)
   | "theme.view" | "theme.edit" | "theme.publish" | "theme.assign"
   // 🔐 สิทธิ์เว็บไซต์ (lib/website-access): website.access / website.<กลุ่ม>.view|edit / website.shop.<slug>
@@ -141,6 +143,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ],
   manager: [
     "chat.view", "chat.reply", "chat.assign", "chat.settings",   // ห้องแชทรวม (ตรงกับ DB migration 202612180200)
+    "reviews.view", "reviews.reply", "reviews.settings",   // หน้ารีวิวสินค้า (ตรงกับ DB migration 202612311000)
     "products.view", "products.create", "products.edit", "products.cost.view", "products.images.delete",
     "pr.view", "pr.create", "pr.edit", "pr.submit", "pr.approve", "pr.reject", "pr.cancel",
     "suppliers.view", "suppliers.create", "suppliers.edit",

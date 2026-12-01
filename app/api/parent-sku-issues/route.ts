@@ -27,6 +27,8 @@ export type ParentIssue = {
   sku: string | null;
   /** เรื่องปัญหาจากลูกค้า (after_sales_cases) ที่ชี้มาปัญหานี้ — ป้าย "จากลูกค้า ×n" + ลิงก์ "ดูเรื่อง" (หน้า /order-ops/returns) */
   case_ids: string[];
+  /** รีวิวที่จดเป็นปัญหานี้ (หน้ารีวิวสินค้า · นับ "จากรีวิว ×n") */
+  review_ids: string[];
 };
 
 // ค่า sku ใช้ในตัวกรอง .or() ของ PostgREST — ตัดอักขระที่ทำให้ตัวกรองเพี้ยน (รหัสจริงเป็นตัวอักษร/ตัวเลข/ขีด)
@@ -50,7 +52,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!parentId) return NextResponse.json({ data: [], parent_sku_id: null, error: null });
 
   let query = admin.from("parent_sku_issues")
-    .select("id, parent_sku_id, reason_id, problem_text, source, note, created_by_name, created_at, sku, case_ids")
+    .select("id, parent_sku_id, reason_id, problem_text, source, note, created_by_name, created_at, sku, case_ids, review_ids")
     .eq("parent_sku_id", parentId).eq("is_active", true);
   // ดูจากสีใดสีหนึ่ง → เห็นปัญหาทั้งรุ่น + ของสีนี้ (ปัญหาเฉพาะสีอื่นไม่เกี่ยว)
   if (!byParent && sku) query = query.or(`sku.is.null,sku.eq."${skuForFilter(sku)}"`);

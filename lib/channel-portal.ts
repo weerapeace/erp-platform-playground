@@ -40,6 +40,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "returns", label: "รับคืน & ยกเลิก", hint: "สแกนกล่องคืน · ออเดอร์ยกเลิก/คืน", href: "/order-ops/returns", icon: "package-import", perm: "order_ops.view" },
       { key: "gift_cards", label: "คำสั่งพิเศษ & การ์ด", hint: "การ์ด · ห่อ · สลักชื่อ · รอของ", href: "/order-ops/instructions", icon: "gift", perm: "order_ops.view" },
       { key: "chat", label: "แชทลูกค้า", hint: "รวมแชททุกช่องทาง", href: "/chat", icon: "chat", perm: "chat.view" },
+      { key: "reviews", label: "รีวิวสินค้า", hint: "รีวิวทุกร้าน · ตอบ · ลูกค้าบ่นอะไร", href: "/order-ops/reviews", icon: "star", perm: "reviews.view" },
     ],
   },
   {
