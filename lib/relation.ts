@@ -53,6 +53,8 @@ export type RelationConfig = {
    * แปลว่า "โชว์เฉพาะ location ที่ warehouse_id = ค่าที่เลือกในช่อง warehouse_id"
    */
   depends_on?:            RelationDependency;
+  /** คอลัมน์รูป (r2 key) ของตารางปลายทาง → โชว์รูปย่อของตัวที่เลือกใต้ช่อง เช่น รูปตารางไซส์ของคำอธิบายขนาด (ต้องมี target_module_key) */
+  image_field?:           string;
 };
 
 export type RelationFilter = {

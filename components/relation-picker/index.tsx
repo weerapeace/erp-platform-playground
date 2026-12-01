@@ -225,6 +225,18 @@ export function RelationPicker({
   const [createErr, setCreateErr] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState<string | null>(null);  // เปิดฟอร์มเต็ม (popup) สร้างใหม่
   const [showEdit, setShowEdit] = useState<string | null>(null);      // เปิดฟอร์มแก้ไขเรคคอร์ดที่เลือก (id)
+  // รูปย่อของตัวที่เลือก (config.image_field เช่น รูปตารางไซส์) — โหลดใหม่หลังแก้ในป๊อปอัป
+  const [imgKey, setImgKey] = useState<string | null>(null);
+  const [imgRev, setImgRev] = useState(0);
+  useEffect(() => {
+    const f = config.image_field, mk = config.target_module_key;
+    if (!value || !f || !mk) { setImgKey(null); return; }
+    let cancelled = false;
+    apiFetch(`/api/master-v2/${mk}/${value}`).then((r) => r.json())
+      .then((j) => { if (!cancelled) { const k = (j?.data as Record<string, unknown> | null)?.[f]; setImgKey(typeof k === "string" && k.trim() ? k : null); } })
+      .catch(() => { if (!cancelled) setImgKey(null); });
+    return () => { cancelled = true; };
+  }, [value, config.image_field, config.target_module_key, imgRev]);
 
   // สร้างใหม่ได้เมื่อ relation ชี้ไป module/lookup จริง — เป็นของกลาง (ไม่ต้องตั้ง allow_create)
   const canCreate = !!config.lookup_type || !!config.target_module_key;
@@ -357,6 +369,12 @@ export function RelationPicker({
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
+      {imgKey && (
+        <a href={`/api/r2-image?key=${encodeURIComponent(imgKey)}`} target="_blank" rel="noreferrer" title="ดูรูปเต็ม"
+          className="mt-1.5 inline-block rounded-md border border-slate-200 bg-white p-0.5 hover:border-blue-300">
+          <img src={`/api/r2-image?key=${encodeURIComponent(imgKey)}&w=240`} alt="" className="h-20 w-auto max-w-[10rem] object-contain rounded" loading="lazy" />
+        </a>
+      )}
 
       {open && (mounted && isMobile
         ? createPortal(
@@ -414,7 +432,7 @@ export function RelationPicker({
           onSaved={(id, label) => {
             setShowEdit(null);
             // ถ้าแก้ตัวที่เลือกอยู่ → อัปเดต label ที่โชว์
-            if (value === id) setCurrent({ id, label });
+            if (value === id) { setCurrent({ id, label }); setImgRev((n) => n + 1); }
             // โหลดรายการใหม่ให้ป้ายอัปเดต
             if (open) loadOptions(search, value);
           }}

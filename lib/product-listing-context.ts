@@ -53,7 +53,7 @@ export type ListingContext = {
   hiddenPlatformCodes: string[];
 };
 
-const PARENT_COLS = "id, code, name_th, name_en, name_platform, introduction, description, platform_description, english_description, cover_image_r2_key, category_id, platform_category_id, brand_id, weight_g, parcel_size_id";
+const PARENT_COLS = "id, code, name_th, name_en, name_platform, introduction, description, platform_description, english_description, cover_image_r2_key, category_id, platform_category_id, brand_id, weight_g, parcel_size_id, hide_size_image, size_descriptions(image_r2_key)";
 const SKU_COLS = "id, parent_sku_id, code, name_th, color, color_th, list_price, fake_price, cover_image_r2_key, is_active, sale_ok, attribute_values";
 const DRAFT_COLS = "platform_id, title, description, category_path, status, image_keys, description_image_keys, extra, platform_product_id, review_link, last_sync_status, last_synced_at, last_error, validation";
 
@@ -109,6 +109,9 @@ export function buildImagePool(parent: Row, galleryAtts: Row[], slots: Row[], sk
   addImg(parent.cover_image_r2_key as string, "ปก");
   for (const a of galleryAtts) addImg(a.file_path as string, a.is_primary ? "รูปหลัก" : "แกลเลอรี");
   for (const s of slots) addImg(s.r2_key as string, "แกลเลอรี");
+  // 📏 รูปตารางไซส์จากคำอธิบายขนาด ต่อท้ายรูปสินค้าอัตโนมัติ (ซ่อนรายสินค้าได้ · เจ้าของเลือก 2026-12-01)
+  const sd = parent.size_descriptions as { image_r2_key?: string | null } | null | undefined;
+  if (parent.hide_size_image !== true) addImg(sd?.image_r2_key ?? null, "ตารางไซส์");
   for (const s of skuRows) if (masterCodes.has(String(s.code ?? ""))) addImg((s.cover_image_r2_key as string) ?? null, `สี ${(s.color_th as string) || (s.color as string) || String(s.code)}`);
   for (const v of variants) addImg(v.image_key, `SKU ${v.code}`);
   return images;

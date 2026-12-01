@@ -122,8 +122,8 @@ const CONFIG: MasterCRUDConfig = {
   mediaGallery: {
     entityType: "parent_skus_v2",
     title: "รูปสินค้า",
-    description: "รูปหลักโชว์ใหญ่ด้านบน · กด ⭐ ตั้งเป็นรูปหลัก · เพิ่มได้สูงสุด 9 รูป",
-    maxItems: 9,
+    description: "รูปหลักโชว์ใหญ่ด้านบน · กด ⭐ ตั้งเป็นรูปหลัก · เพิ่มได้สูงสุด 10 รูป · รูปตารางไซส์ต่อท้ายให้เอง",
+    maxItems: 10,   // เจ้าของขอ 2026-12-01 (เดิม 9) — บางร้านรับ 9 รูป ตอนส่งขึ้นร้านตัดส่วนเกินตามกติการ้าน
     maxSizeBytes: 2 * 1024 * 1024,
     imageOnly: true,
     layout: "gallery",   // รูปหลักใหญ่บน + รูปย่อยล่าง (แบบ Design Sheet) ตามที่เจ้าของขอ

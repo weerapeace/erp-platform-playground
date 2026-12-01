@@ -31,6 +31,8 @@ import {
   DEFAULT_TEMPLATE,
   DEST_LABEL,
   GALLERY_MAX,
+  PARENT_GALLERY_MAX,
+  galleryMaxFor,
   RESIZE_FIXED_OPTIONS,
   RESIZE_HINT,
   ROW_MODE_LABEL,
@@ -563,7 +565,7 @@ export function ProductImageRouter({
         fd.append("entity_id", entityId);
         fd.append("attachment_kind", "image_gallery");
         fd.append("image_only", "1");
-        fd.append("max_items", String(GALLERY_MAX));
+        fd.append("max_items", String(galleryMaxFor(entityType)));
         if (actor) fd.append("actor", actor);
         const j = await jsonOf(await apiFetch("/api/attachments", { method: "POST", body: fd }));
         attId = (j.data as { id?: string } | null)?.id ?? null;
@@ -1177,7 +1179,7 @@ function GroupCard({ g, parents, itemById, plan, warnOf, seenOf, similarOf, onCo
             {sku
               ? t(`${sku.gallery}/${GALLERY_MAX} รูป · ขอบเหลือง = ปกตอนนี้`, `${sku.gallery}/${GALLERY_MAX} images · yellow border = current cover`)
               : p
-                ? t(`แกลเลอรี Parent ${p.gallery}/${GALLERY_MAX} · Description ${p.desc} · PNG ${p.png ? "มีแล้ว" : "ยังไม่มี"}`, `Parent gallery ${p.gallery}/${GALLERY_MAX} · Description ${p.desc} · PNG ${p.png ? "yes" : "none yet"}`)
+                ? t(`แกลเลอรี Parent ${p.gallery}/${PARENT_GALLERY_MAX} · Description ${p.desc} · PNG ${p.png ? "มีแล้ว" : "ยังไม่มี"}`, `Parent gallery ${p.gallery}/${PARENT_GALLERY_MAX} · Description ${p.desc} · PNG ${p.png ? "yes" : "none yet"}`)
                 : ""}
           </span>
         </div>

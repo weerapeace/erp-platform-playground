@@ -16,6 +16,7 @@
 import {
   DEFAULT_TEMPLATE,
   GALLERY_MAX,
+  PARENT_GALLERY_MAX,
   RESIZE_AUTO,
   applyRowMode,
   codeOfTarget,
@@ -367,7 +368,7 @@ export function planProductSort(files: ProductFileIn[], parents: CatalogParent[]
     const cur = existingOf(key).length;
     const sm = slotModeOf(key);
     const kept = sm === "replace" ? (keepOf.get(key)?.size ?? 0) : sm === "pick" ? cur - (pickRemove.get(key)?.size ?? 0) : cur;
-    slots.push(buildSlot({ key, kind: kind as SlotKind, parentId: pid, skuId, ids: [], existing: kept, total: kept, limit: kind === "desc" ? null : GALLERY_MAX, replaces: sm === "replace" && cur > 0 }));
+    slots.push(buildSlot({ key, kind: kind as SlotKind, parentId: pid, skuId, ids: [], existing: kept, total: kept, limit: kind === "desc" ? null : kind === "parentGallery" ? PARENT_GALLERY_MAX : GALLERY_MAX, replaces: sm === "replace" && cur > 0 }));
   }
   // เรียงช่องตามลำดับเดิม (ช่องที่ข้ามหมดไม่ไปกองท้าย)
   if (naturalOrder.size) {

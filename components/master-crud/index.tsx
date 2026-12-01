@@ -1382,6 +1382,35 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   const flash = (m: string) => notify.success(m);
   const fail = (m: string) => notify.error(m);
 
+  // 📏 รูปตารางไซส์ของ Parent (จากคำอธิบายขนาด) ต่อท้ายแกลเลอรีอัตโนมัติ · ซ่อน/แสดงรายสินค้า (hide_size_image) ย้อนกลับได้ (เจ้าของเลือก 2026-12-01)
+  const [sizeChart, setSizeChart] = useState<{ r2_key: string; name: string | null; hidden: boolean } | null>(null);
+  const sizeDescId = (form as Record<string, unknown>).size_description_id ?? null;
+  useEffect(() => {
+    if (config.mediaGallery?.entityType !== "parent_skus_v2" || !editingId) { setSizeChart(null); return; }
+    let cancelled = false;
+    apiFetch(`/api/parent-skus/${editingId}/size-chart-image`).then((r) => r.json())
+      .then((j) => { if (!cancelled) setSizeChart(j?.r2_key ? { r2_key: String(j.r2_key), name: (j.name as string) ?? null, hidden: j.hidden === true } : null); })
+      .catch(() => { if (!cancelled) setSizeChart(null); });
+    return () => { cancelled = true; };
+  }, [editingId, config.mediaGallery?.entityType, sizeDescId, mediaRev]);
+  const setSizeChartHidden = useCallback(async (hide: boolean, withUndo = true) => {
+    if (!editingId) return;
+    const res = await apiFetch(`/api/master-v2/${config.apiPath}/${editingId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hide_size_image: hide }) }).catch(() => null);
+    if (!res?.ok) { fail(tr("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not save. Try again")); return; }
+    setSizeChart((s) => (s ? { ...s, hidden: hide } : s));
+    const msg = hide ? tr("ซ่อนรูปตารางไซส์ของสินค้านี้แล้ว", "Size chart hidden for this product") : tr("แสดงรูปตารางไซส์แล้ว", "Size chart shown");
+    if (withUndo) notify.undo(msg, () => setSizeChartHidden(!hide, false), { label: tr("ย้อนกลับ", "Undo") });
+    else flash(msg);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId, config.apiPath]);
+  const sizeChartTiles = sizeChart ? [{
+    key: "size-chart", r2Key: sizeChart.r2_key, muted: sizeChart.hidden,
+    label: sizeChart.hidden ? tr("ไซส์ (ซ่อนอยู่)", "Size (hidden)") : tr("ตารางไซส์ · อัตโนมัติ", "Size chart · auto"),
+    hint: tr(`รูปตารางไซส์จาก "${sizeChart.name ?? ""}" — ต่อท้ายรูปสินค้าให้เอง ไม่นับในจำนวนสูงสุด · แก้รูปที่คำอธิบายขนาด`, `Size chart from "${sizeChart.name ?? ""}" — added automatically, not counted in the limit`),
+    actionLabel: sizeChart.hidden ? tr("แสดง", "Show") : tr("ซ่อน", "Hide"),
+    onAction: () => { void setSizeChartHidden(!sizeChart.hidden); },
+  }] : undefined;
+
   // F19: refresh trigger สำหรับ server mode (เพิ่มค่า → DataTable โหลดหน้าใหม่)
   const [serverRefresh, setServerRefresh] = useState(0);
 
@@ -3947,6 +3976,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                     fallbackImageUrl={parentFallbackImg}
                     fallbackLabel={tr("รูปตัวอย่างจาก SKU ลูก", "Sample image from a child SKU")}
                     onCountChange={setGalleryCount}
+                    extraTiles={sizeChartTiles}
                   />
                 ) : (
                   <div className="relative group rounded-xl border border-slate-200 overflow-hidden bg-slate-50 aspect-square flex items-center justify-center">
@@ -4024,6 +4054,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                       fallbackImageUrl={parentFallbackImg}
                       fallbackLabel={tr("รูปตัวอย่างจาก SKU ลูก", "Sample image from a child SKU")}
                       onCountChange={setGalleryCount}
+                      extraTiles={sizeChartTiles}
                     />
                   ) : (
                     <div className="text-xs text-slate-400 text-center py-3">

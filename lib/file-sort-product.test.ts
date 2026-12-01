@@ -91,8 +91,8 @@ describe("planProductSort — รูปเดิม / โหมด", () => {
     expect(p.slots.find((s) => s.kind === "png")!.prev).toEqual({ primaryId: null, pngKey: null });
   });
 
-  it("ต่อท้าย: ไม่เอาอะไรออก · เกินเพดาน 9 = ไม่ลง + เตือน", () => {
-    const full = parents({ gallery: 8, galleryItems: Array.from({ length: 8 }, (_, i) => ({ id: `g${i}`, key: `k${i}`, primary: i === 0 })) });
+  it("ต่อท้าย: ไม่เอาอะไรออก · เกินเพดาน 10 (แกลเลอรี Parent) = ไม่ลง + เตือน", () => {
+    const full = parents({ gallery: 9, galleryItems: Array.from({ length: 9 }, (_, i) => ({ id: `g${i}`, key: `k${i}`, primary: i === 0 })) });
     const p = plan(BSD15, full, "append");
     const g = p.slots.find((s) => s.kind === "parentGallery")!;
     expect(g.replaces).toBe(false);

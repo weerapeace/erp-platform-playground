@@ -46,6 +46,10 @@ export const WEB_DESTS: RealDest[] = ["webColor", "heroD", "heroM"];
 export const NEED_COLOR: RouteDest[] = ["skuMain", "sku", "webColor"];
 /** แกลเลอรีรูปสินค้า (SKU ลูก / Parent) มีได้สูงสุด */
 export const GALLERY_MAX = 9;
+/** แกลเลอรี Parent มีได้ 10 รูป (เจ้าของขอ 2026-12-01 · SKU ลูกยัง 9) */
+export const PARENT_GALLERY_MAX = 10;
+/** เพดานแกลเลอรีตามชนิดเจ้าของรูป — Parent 10 · อื่น ๆ 9 */
+export const galleryMaxFor = (entityType: string) => (entityType === "parent_skus_v2" ? PARENT_GALLERY_MAX : GALLERY_MAX);
 
 export interface RouteSku {
   id: string;
@@ -544,7 +548,7 @@ export function planRoute(groups: PlanGroupIn[], parents: RouteParent[], opts: {
       limit = GALLERY_MAX;
     } else if (s.kind === "parentGallery") {
       current = p.gallery;
-      limit = GALLERY_MAX;
+      limit = PARENT_GALLERY_MAX;
     } else if (s.kind === "desc") {
       current = p.desc;
     } else if (s.kind === "webColor") {

@@ -73,6 +73,7 @@ export function ImageManager({
   fallbackImageUrl = null,
   fallbackLabel,
   onCountChange,
+  extraTiles,
 }: {
   entityType: string;
   entityId:   string;
@@ -90,6 +91,11 @@ export function ImageManager({
   fallbackLabel?: string;
   /** แจ้งจำนวนรูปทุกครั้งที่โหลด/เพิ่ม/ลบ (เช่น โหมดลงรายละเอียดเช็ก "อย่างน้อย N รูป") */
   onCountChange?: (imageCount: number) => void;
+  /**
+   * รูปที่ระบบต่อท้ายให้เอง (ไม่ใช่ไฟล์ของแกลเลอรีนี้ · ไม่นับในจำนวนสูงสุด) เช่น รูปตารางไซส์จากคำอธิบายขนาด
+   * muted = ซ่อนอยู่ (โชว์จาง) · onAction = ปุ่มเล็กบนรูป เช่น ซ่อน / แสดง
+   */
+  extraTiles?: { key: string; r2Key: string; label: string; hint?: string; muted?: boolean; actionLabel?: string; onAction?: () => void }[];
 }) {
   const [items,   setItems]   = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -342,6 +348,25 @@ export function ImageManager({
     </div>
   );
 
+  // รูปที่ระบบต่อท้ายให้ (เช่น ตารางไซส์) — กรอบเส้นประ + ป้าย · กดรูป = เปิดรูปเต็ม
+  const extrasRow = extraTiles && extraTiles.length > 0 ? (
+    <div className="grid grid-cols-4 gap-1.5">
+      {extraTiles.map((t) => (
+        <div key={t.key} title={t.hint ?? t.label}
+          className={`relative aspect-square rounded-lg border border-dashed border-blue-300 bg-blue-50/40 overflow-hidden ${t.muted ? "opacity-45" : ""}`}>
+          <a href={`/api/r2-image?key=${encodeURIComponent(t.r2Key)}`} target="_blank" rel="noreferrer" className="block w-full h-full">
+            <img src={`/api/r2-image?key=${encodeURIComponent(t.r2Key)}&w=240`} alt={t.label} className="w-full h-full object-contain" loading="lazy" />
+          </a>
+          <span className="absolute left-1 bottom-1 max-w-[calc(100%-0.5rem)] truncate rounded bg-blue-600/90 px-1 text-[10px] text-white">{t.label}</span>
+          {!readonly && t.onAction && t.actionLabel && (
+            <button type="button" onClick={t.onAction}
+              className="absolute right-1 top-1 rounded bg-white/90 px-1.5 py-0.5 text-[10px] text-slate-600 shadow-sm hover:bg-white hover:text-blue-700">{t.actionLabel}</button>
+          )}
+        </div>
+      ))}
+    </div>
+  ) : null;
+
   const libraryBtn = !readonly && !atMaxItems && (
     <button type="button" onClick={() => setPickerOpen(true)} disabled={uploading}
       className="mt-2 h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">📁 เลือกจากคลังไฟล์กลาง</button>
@@ -419,6 +444,7 @@ export function ImageManager({
               ))}
             </div>
           )}
+          {extrasRow}
           {!readonly && items.length > 1 && <p className="text-[10px] text-slate-400 -mt-1">ลากรูปย่อยเพื่อจัดลำดับ · กด ⭐ ตั้งรูปหลัก</p>}
           {renderUpload(false)}
           {libraryBtn}
@@ -429,6 +455,7 @@ export function ImageManager({
           {items.length > 0 && (
             <div className="grid grid-cols-3 gap-2 mb-3">{items.map(a => renderTile(a, false))}</div>
           )}
+          {extrasRow && <div className="mb-3">{extrasRow}</div>}
           {renderUpload(false)}
           {libraryBtn}
         </>

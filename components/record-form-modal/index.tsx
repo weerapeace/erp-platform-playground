@@ -27,6 +27,7 @@ type RF = {
   options: { options?: string[] } | null;
   relation_config: RelationConfig | null;
   display_order: number;
+  form_column_span?: number | null;
 };
 
 export function RecordFormModal({
@@ -115,6 +116,16 @@ export function RecordFormModal({
         </div>
       );
     }
+    if (fd.ui_field_type === "textarea") {
+      // ข้อความยาว (คำอธิบาย/วิธีวัด ฯลฯ) = กล่องใหญ่เต็มความกว้าง พิมพ์หลายบรรทัดได้ (เจ้าของขอ 2026-12-01)
+      return (
+        <div>
+          <label className="text-xs font-medium text-slate-600">{lbl}{fd.is_required && " *"}</label>
+          <textarea value={(v as string) ?? ""} rows={7} onChange={(e) => set(fd.field_key, e.target.value)}
+            className="mt-0.5 w-full min-h-[9rem] px-3 py-2 text-sm leading-relaxed border border-slate-200 rounded-md resize-y" />
+        </div>
+      );
+    }
     if (fd.ui_field_type === "image") {
       return <div><label className="text-xs font-medium text-slate-600">{lbl}</label><div className="mt-0.5"><ImageInput value={(v as string) || null} onChange={(k) => set(fd.field_key, k)} folder={moduleKey} /></div></div>;
     }
@@ -149,7 +160,7 @@ export function RecordFormModal({
         </div>
         <div className="p-5 overflow-auto flex-1">
           {loading ? <div className="py-10 text-center text-slate-400 text-sm">{tr("กำลังโหลดฟอร์ม…", "Loading form…")}</div> : (
-            <div className="grid grid-cols-2 gap-3">{fields.map((fd) => <div key={fd.field_key}>{renderField(fd)}</div>)}</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{fields.map((fd) => <div key={fd.field_key} className={fd.ui_field_type === "textarea" || Number(fd.form_column_span) >= 2 ? "sm:col-span-2" : ""}>{renderField(fd)}</div>)}</div>
           )}
           {err && <div className="mt-3 px-3 py-2 bg-red-50 border border-red-200 rounded-md text-sm text-red-700">⚠ {err}</div>}
         </div>

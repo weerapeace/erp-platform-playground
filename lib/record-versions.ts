@@ -196,7 +196,8 @@ export type RecordVersion = {
   round?: string | null; via?: string | null; old_label?: string | null;
 };
 
-const GALLERY_MAX = 9;   // เท่ากับ maxItems ของแกลเลอรีสินค้าในตัวแก้สินค้ากลาง
+// เท่ากับ maxItems ของแกลเลอรีสินค้าในตัวแก้สินค้ากลาง — Parent 10 รูป (2026-12-01) · SKU 9 รูป
+const galleryMaxOf = (table: string) => (table === "parent_skus_v2" ? 10 : 9);
 const DESC_MODULE = "parent_sku_description";
 
 const ctFromKey = (key: string): string => {
@@ -282,7 +283,7 @@ export async function restoreVersion(admin: Admin, versionId: string, actor: Ver
   }
 
   if (fk === "gallery") {
-    if (cur.gallery.size >= GALLERY_MAX) return { ok: false, error: `แกลเลอรีเต็มแล้ว (${GALLERY_MAX} รูป) — ลบรูปที่ไม่ใช้ก่อน แล้วค่อยกู้รูปนี้กลับ`, status: 409 };
+    if (cur.gallery.size >= galleryMaxOf(table)) return { ok: false, error: `แกลเลอรีเต็มแล้ว (${galleryMaxOf(table)} รูป) — ลบรูปที่ไม่ใช้ก่อน แล้วค่อยกู้รูปนี้กลับ`, status: 409 };
     const meta = v.meta ?? {};
     const sortOrder = await restoreSortOrder(admin, "erp_playground_attachments", { entity_type: table, entity_id: id }, meta.sort_order);
     const { error } = await admin.from("erp_playground_attachments").insert({
