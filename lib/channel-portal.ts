@@ -49,6 +49,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "sales", label: "สินค้าที่ขายได้", hint: "ขายตัวไหนได้เท่าไร", href: "/master/platform-sales", icon: "trend-up", perm: "platform_orders.view" },
       { key: "profit", label: "กำไร-ขาดทุน", hint: "กำไรต่อออเดอร์ · ต่อวัน · ต่อร้าน", href: "/master/platform-profit", icon: "calc", perm: "platform_orders.view" },
       { key: "customers", label: "รายงานลูกค้า", hint: "ลูกค้าเก่า/ใหม่ ซื้อซ้ำ จังหวัด ลูกค้าประจำ", href: "/marketing/dashboard?tab=customers", icon: "users", perm: "marketing.dashboard.view" },
+      { key: "promotions", label: "โปรโมชันทุกร้าน", hint: "ปฏิทินโปร · คูปอง Flash Sale Bundle · เตือนทับ/ต่ำกว่าทุน", href: "/master/promotions", icon: "tag", perm: "products.platforms.view" },
       { key: "promo_covers", label: "เปลี่ยนปกโปรทุกร้าน", hint: "ตั้งปกโปร + ส่งขึ้นร้าน", href: "/master/promo-covers", icon: "image", perm: "products.platforms.view" },
       { key: "online_stock", label: "สต็อกขายออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
       { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },

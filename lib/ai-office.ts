@@ -176,11 +176,11 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
   {
     id: "marketing-promos", zone: "marketing", kind: "auto", icon: "🏷️",
     title: "ผู้เก็บรายการโปร", titleEn: "Promotions collector",
-    does: "ทุกเช้าดึงรายการโค้ดส่วนลด โปรลดราคา และแฟลชเซลจาก Shopee (ใช้ไปกี่ครั้ง ช่วงเวลา คนกดเตือน) มาไว้ในแท็บโปรโมชั่น เพื่อดูว่าโปรไหนได้ผล",
+    does: "ทุกเช้าดึงโปรของทุกร้าน (Shopee คูปอง/ลดราคา/แฟลชเซล/Bundle/Add-on · Lazada คูปอง/Flexi Combo/Flash Sale · TikTok) + ราคาโปรรายสินค้า มาไว้ที่ศูนย์โปรโมชันและแท็บโปรโมชั่น แล้วเตือนโปรที่จะเริ่ม/จะจบใน 24 ชม. และคูปองใกล้หมด",
     trigger: `${DAILY} 08:50`, cron: "/api/cron/marketing-promos", everyHours: 24,
-    can: ["อ่านรายการโปรจากร้าน", "จดรายการโปรในระบบ"], cannot: ["สร้าง/แก้/ปิดโปร", "แก้ราคา"],
-    source: "บันทึกรอบล่าสุด + ตาราง marketing_promotions", href: "/marketing/dashboard",
-    files: ["app/api/cron/marketing-promos/route.ts", "lib/marketing-promos-server.ts", "lib/shopee-promos.ts"],
+    can: ["อ่านรายการโปรจากร้าน", "จดรายการโปรในระบบ", "แจ้งเตือนโปรใกล้เริ่ม/ใกล้จบ"], cannot: ["สร้าง/แก้/ปิดโปร", "แก้ราคา"],
+    source: "บันทึกรอบล่าสุด + ตาราง marketing_promotions / marketing_promotion_items", href: "/master/promotions",
+    files: ["app/api/cron/marketing-promos/route.ts", "lib/promo-center-server.ts", "lib/marketing-promos-server.ts", "lib/shopee-promos.ts", "lib/promo-center.ts"],
   },
   {
     id: "marketing-traffic", zone: "marketing", kind: "auto", icon: "👀",

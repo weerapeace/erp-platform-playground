@@ -32,6 +32,9 @@ const KIND: Record<string, { label: string; cls: string }> = {
   voucher: { label: "โค้ดส่วนลด", cls: "bg-violet-50 text-violet-700" },
   discount: { label: "ลดราคา", cls: "bg-sky-50 text-sky-700" },
   flash_sale: { label: "แฟลชเซล", cls: "bg-orange-50 text-orange-700" },
+  bundle: { label: "Bundle", cls: "bg-emerald-50 text-emerald-700" },
+  add_on: { label: "Add-on", cls: "bg-pink-50 text-pink-700" },
+  shipping: { label: "ลดค่าส่ง", cls: "bg-slate-100 text-slate-600" },
 };
 const EFF_CLS: Record<PromoEffect, string> = {
   worked: "bg-emerald-50 text-emerald-700", flat: "bg-slate-100 text-slate-600", failed: "bg-rose-50 text-rose-700",
