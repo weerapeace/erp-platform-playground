@@ -91,6 +91,7 @@ describe("skuFlags / priceSummary / groupSkusByBase", () => {
 describe("ข้อขนาด — ไม่ต้องใส่ไซส์ / ขนาดพิมพ์เอง (2026-11-22)", () => {
   it("ไม่มีขนาด = เตือน", () => { expect(keys(parent({ size: null }))).toContain("size_missing"); });
   it("ติ๊กไม่ต้องใส่ไซส์ = ไม่เตือน", () => { expect(keys(parent({ size: null, size_not_needed: true }))).not.toContain("size_missing"); });
+  it("เลือกคำอธิบายขนาด (เช่น เข็มขัด) = นับว่ามีขนาดแล้ว", () => { expect(keys(parent({ size: null, size_description_id: "sd-1" }))).not.toContain("size_missing"); });
   it("ขนาดพิมพ์เองจริง = นับว่าใส่แล้ว", () => { expect(keys(parent({ size: null, custom_size: "ยาว 120 ซม." }))).not.toContain("size_missing"); });
   it("ค่าขยะ None / - ไม่นับ", () => {
     expect(keys(parent({ size: null, custom_size: "None" }))).toContain("size_missing");

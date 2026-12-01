@@ -31,6 +31,8 @@ export type ListingParent = {
   size_not_needed?: boolean;
   /** ขนาดแบบพิมพ์เอง (custom_size) — มีข้อความจริง = นับว่าใส่ขนาดแล้ว ("None" ที่ค้างจากระบบเก่าไม่นับ) */
   custom_size?: string | null;
+  /** เลือก "คำอธิบายขนาด" ไว้ (parent_skus_v2.size_description_id) = นับว่ามีขนาดแล้ว — สินค้าอย่างเข็มขัดใช้ตารางไซส์แทน กว้าง×สูง×หนา (เจ้าของสั่ง 2026-12-01) */
+  size_description_id?: string | null;
   parent_images: number;
   description_images: number;
   skus: ListingSku[];
@@ -86,9 +88,10 @@ export function realCustomSize(v: string | null | undefined): string | null {
   const t = (v ?? "").trim();
   return t && !/^(none|null|undefined|n\/a|-+|0)$/i.test(t) ? t : null;
 }
-/** ข้อขนาดผ่านไหม: ใส่ กว้าง/สูง/หนา อย่างน้อย 1 ช่อง · หรือมีขนาดพิมพ์เอง · หรือติ๊ก "ไม่ต้องใส่ไซส์" */
-export function sizeFilled(p: Pick<ListingParent, "size" | "size_not_needed" | "custom_size">): boolean {
+/** ข้อขนาดผ่านไหม: ใส่ กว้าง/สูง/หนา อย่างน้อย 1 ช่อง · หรือมีขนาดพิมพ์เอง · หรือติ๊ก "ไม่ต้องใส่ไซส์" · หรือเลือกคำอธิบายขนาดไว้ */
+export function sizeFilled(p: Pick<ListingParent, "size" | "size_not_needed" | "custom_size" | "size_description_id">): boolean {
   if (p.size_not_needed) return true;
+  if (p.size_description_id) return true;
   const sz = p.size;
   if (sz && (Number(sz.length) > 0 || Number(sz.height) > 0 || Number(sz.thickness) > 0)) return true;
   return !!realCustomSize(p.custom_size);

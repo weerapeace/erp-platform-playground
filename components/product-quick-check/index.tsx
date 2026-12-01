@@ -127,6 +127,7 @@ function ParentSection({ p, multi, lang, onOpenParent, onViewImages }: {
             ? `${tr("กว้าง", "W")} ${p.size.length ?? "—"} × ${tr("สูง", "H")} ${p.size.height ?? "—"} × ${tr("หนา", "D")} ${p.size.thickness ?? "—"} ${tr("ซม.", "cm")}`
             : realCustomSize(p.custom_size) ? realCustomSize(p.custom_size)
             : p.size_not_needed ? <span className="text-slate-400">{tr("ไม่ต้องใส่ไซส์ (ติ๊กไว้ที่ Parent SKU)", "Not needed (set on Parent SKU)")}</span>
+            : p.size_description_id ? <span className="text-slate-500">{tr("ใช้คำอธิบายขนาด (ตารางไซส์)", "Uses size description (size chart)")}</span>
             : <span className="text-amber-700">{tr("ยังไม่ใส่", "not set")}</span>}
         </p>
       </div>

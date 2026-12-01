@@ -18,7 +18,7 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   { key: "price", label: "ราคาขาย / ขีดฆ่า", label_en: "Prices", hint: "ทุก SKU มีราคาขาย และราคาขีดฆ่าสูงกว่าราคาขาย" },
   { key: "sku", label: "ตั้ง SKU", label_en: "SKUs", hint: "Parent มี SKU อย่างน้อย 1 ตัว" },
   { key: "img", label: "รูปสินค้า", label_en: "Images", hint: "Parent มีรูป และทุก SKU มีรูป" },
-  { key: "size", label: "ขนาด / น้ำหนัก", label_en: "Size / weight", hint: "ใส่ขนาด (กว้าง×สูง×หนา) และน้ำหนัก" },
+  { key: "size", label: "ขนาด / น้ำหนัก", label_en: "Size / weight", hint: "ใส่ขนาด (กว้าง×สูง×หนา) หรือเลือกคำอธิบายขนาด (เช่น ตารางไซส์เข็มขัด) และน้ำหนัก" },
   { key: "color", label: "ชื่อสีไทย/อังกฤษ", label_en: "Color names", hint: "ทุก SKU มีชื่อสีไทยและอังกฤษ ถูกภาษา" },
   { key: "platform", label: "ลงครบทุก Platform", label_en: "All platforms listed", hint: "ทุกร้านที่เลือกในงานลงสินค้าแล้ว" },
   // เดิม (11-21) เช็กหมวด Odoo (category_id) เพราะตอนนั้นหมวดกลางยังว่างเกือบหมด · 2026-11-30 หมวดกลางมี 1,269/1,516 แล้ว
