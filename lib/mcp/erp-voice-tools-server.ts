@@ -5,6 +5,7 @@
  *   add_note       = จดด้วยเสียง → คอมเมนต์ในงาน (CT-) หรือใบงานออกแบบ (DS-)
  *   add_subtask    = เพิ่มงานย่อยในงาน
  *   undo_last      = "ย้อนเมื่อกี้" — ย้อนสิ่งที่ผู้ใช้คนนี้เพิ่งทำผ่าน Claude (บันทึกสินค้า · ร่าง · สร้างงาน · จด · งานย่อย) ภายใน 3 ชม.
+ *   remember/forget = "จำไว้ว่า…" / "ลืมเรื่อง…" → ความจำผู้ช่วยกลาง (lib/assistant-memory-server · ใช้ร่วมกับไมค์ ERP + LINE · หน้า /account/assistant)
  *   send_to_me     = "ส่งให้ทางไลน์" — ลิงก์/ข้อความที่เสียงโชว์ไม่ได้ → LINE ที่ผูกบัญชีไว้ · ไม่ได้ผูก = กระดิ่ง ERP
  *   ทุกเครื่องมือคืน say = ประโยคสั้นไว้พูด (โหมดเสียง)
  * ถูกเรียกจาก runTool (lib/mcp/erp-tools-server · audit เดียว) · เอกสาร docs/ai-connect.md
@@ -22,6 +23,8 @@ import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { bellAllowed } from "@/lib/bell-switch";
 import { docCodeFromSpeech } from "@/lib/voice-code";
 import { undoCreateTask, undoTaskChange } from "@/lib/mcp/erp-task-tools-server";
+import { addMemory, findMemories, setMemoryState } from "@/lib/assistant-memory-server";
+import { cleanMemoryText, TEAM_MEMORY_PERM } from "@/lib/assistant-memory";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -80,6 +83,20 @@ export const VOICE_TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
+    name: "remember",
+    title: "Remember something for this user ('จำไว้ว่า…')",
+    description: "Save a short fact the user asks you to remember (e.g. 'จำไว้ว่า Eva ดูแลแบรนด์ JEAN10') into the ERP assistant memory — shared by Claude, the ERP mic and LINE, shown on the user's 'ผู้ช่วยของฉัน' page. whoami.memories returns them next time. Write it as one short sentence the user would recognise later (their language). Call WITHOUT confirm first (it reads it back), then confirm=true after a yes. scope='team' = everyone sees it (only for users allowed to manage). undo_last removes it.",
+    inputSchema: { type: "object", properties: { text: { type: "string" }, scope: { type: "string", enum: ["mine", "team"] }, confirm: { type: "boolean" } }, required: ["text"], additionalProperties: false },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "forget",
+    title: "Forget a remembered fact ('ลืมเรื่อง…')",
+    description: "Remove a memory the user no longer wants (moved to the trash on their 'ผู้ช่วยของฉัน' page, restorable). query = words from it; if several match, read them back and call again with id. Call WITHOUT confirm first, then confirm=true after a yes. undo_last brings it back.",
+    inputSchema: { type: "object", properties: { query: { type: "string" }, id: { type: "string" }, confirm: { type: "boolean" } }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  {
     name: "send_to_me",
     title: "Send to my LINE (or ERP bell)",
     description: "Send the user something they can't see in a voice chat — links, a list, a draft text — to their own LINE (if their ERP account is linked to LINE) or else to their ERP notification bell. Only to the user themself. Keep it short; include erp links.",
@@ -108,6 +125,8 @@ export async function runVoiceTool(ctx: AiConnectCtx, name: VoiceToolName, args:
   if (name === "add_note") return addNote(ctx, args);
   if (name === "add_subtask") return addSubtask(ctx, args);
   if (name === "undo_last") return undoLast(ctx, args.confirm === true);
+  if (name === "remember") return rememberTool(ctx, args);
+  if (name === "forget") return forgetTool(ctx, args);
   return sendToMe(ctx, args);
 }
 
@@ -235,7 +254,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -243,7 +262,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -256,6 +275,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     "ai_connect.task_update": T(ctx, `การแก้งาน ${label(m.task_no)}`, `the edit of task ${label(m.task_no)}`),
     "ai_connect.task_status": T(ctx, `การย้ายสถานะงาน ${label(m.task_no)}`, `the status change of task ${label(m.task_no)}`),
     "ai_connect.note": T(ctx, `โน้ตใน ${label(m.target)}`, `the note on ${label(m.target)}`),
+    "ai_connect.remember": T(ctx, `การจำว่า "${String(m.text ?? "")}"`, `remembering "${String(m.text ?? "")}"`),
+    "ai_connect.forget": T(ctx, `การลืมเรื่อง "${String(m.text ?? "")}" (จะจำกลับมา)`, `forgetting "${String(m.text ?? "")}" (it comes back)`),
     "ai_connect.subtask": T(ctx, `งานย่อย "${String(m.title ?? "")}" ใน ${label(m.target)}`, `the sub-task "${String(m.title ?? "")}" on ${label(m.target)}`),
   };
   const desc = what[pick.action] ?? pick.action;
@@ -281,6 +302,9 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     const table = m.kind === "sheet" ? "design_sheet_comments" : "erp_creative_comments";
     const { error } = await ctx.admin.from(table).delete().eq("id", String(m.comment_id ?? ""));
     ok = !error; note = ok ? "note removed (text kept in the audit log)" : "couldn't remove the note";
+  } else if (pick.action === "ai_connect.remember" || pick.action === "ai_connect.forget") {
+    const r = await setMemoryState(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, String(m.memory_id ?? ""), pick.action === "ai_connect.remember" ? "archive" : "restore", ctx.can(TEAM_MEMORY_PERM));
+    ok = r.ok; note = r.ok ? (pick.action === "ai_connect.remember" ? "memory moved to the trash" : "memory restored") : r.error;
   } else if (pick.action === "ai_connect.subtask") {
     const { error } = await ctx.admin.from("erp_creative_subtasks").delete().eq("id", String(m.subtask_id ?? ""));
     ok = !error; note = ok ? "sub-task removed" : "couldn't remove the sub-task (it may already have work on it — remove it in the ERP)";
@@ -322,4 +346,44 @@ async function sendToMe(ctx: AiConnectCtx, args: Record<string, unknown>): Promi
     say: via === "line" ? T(ctx, "ส่งเข้าไลน์แล้วครับ", "Sent to your LINE.") : T(ctx, "ส่งเข้ากระดิ่งใน ERP แล้วครับ (บัญชียังไม่ได้ผูกไลน์)", "Sent to your ERP bell (your account isn't linked to LINE yet)."),
     via, link_line_hint: via === "bell" ? `${appBaseUrl()}/account/line` : undefined,
   });
+}
+
+// ── ความจำผู้ช่วย (จำไว้ / ลืม) — ของกลาง lib/assistant-memory-server ──
+async function rememberTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const text = cleanMemoryText(args.text);
+  if (!text) return err("Give the thing to remember.");
+  const team = args.scope === "team";
+  if (team && !ctx.can(TEAM_MEMORY_PERM)) return err("Only users who manage the AI connection can save team memories — save it as the user's own instead.");
+  if (args.confirm !== true) {
+    return json({ say: T(ctx, `จะจำ${team ? "ให้ทั้งทีม" : ""}ว่า "${text}" ยืนยันไหมครับ`, `I'll remember${team ? " for the whole team" : ""}: "${text}". OK?`), would_remember: text, scope: team ? "team" : "mine", next: "Call again with confirm=true after a yes." });
+  }
+  const r = await addMemory(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, { text, scope: team ? "team" : "mine", source: "claude", canTeam: ctx.can(TEAM_MEMORY_PERM) });
+  if (!r.ok) return err(r.error);
+  await writeAudit(ctx.admin, { action: "ai_connect.remember", entityType: "erp_assistant_memories", entityId: r.data.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: r.data.id, text: r.data.text, scope: r.data.scope } });
+  return json({ say: T(ctx, "จำไว้แล้วครับ", "Got it — remembered."), result: "saved", memory: r.data.text, page: link("/account/assistant"), undo: "undo_last removes it." });
+}
+
+async function forgetTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const canTeam = ctx.can(TEAM_MEMORY_PERM);
+  const id = str(args.id, 40);
+  let hits: { id: string; text: string }[] = [];
+  if (id && UUID.test(id)) {
+    const { data } = await ctx.admin.from("erp_assistant_memories").select("id, scope, user_id, text").eq("id", id).is("archived_at", null).maybeSingle();
+    const row = data as { id: string; scope: string; user_id: string | null; text: string } | null;
+    hits = row && (row.user_id === ctx.user.id || (row.scope === "team" && canTeam)) ? [{ id: row.id, text: row.text }] : [];
+  } else {
+    const q = str(args.query, 200);
+    if (!q) return err("Say what to forget (words from it).");
+    hits = await findMemories(ctx.admin, ctx.user.id, q, canTeam);
+  }
+  if (!hits.length) return json({ say: T(ctx, "ไม่เจอเรื่องนี้ในความจำครับ", "I couldn't find that in your memories."), result: "not_found", page: link("/account/assistant") });
+  if (hits.length > 1) return json({ say: T(ctx, `เจอ ${hits.length} เรื่อง หมายถึงเรื่องไหนครับ`, `Found ${hits.length}. Which one?`), choices: hits.map((h, i) => ({ n: i + 1, id: h.id, text: h.text })), next: "Read the choices; call again with id." });
+  const h = hits[0];
+  if (args.confirm !== true) return json({ say: T(ctx, `จะลืมเรื่อง "${h.text}" ยืนยันไหมครับ`, `I'll forget "${h.text}". OK?`), would_forget: h.text, id: h.id, next: "Call again with id and confirm=true after a yes." });
+  const r = await setMemoryState(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, h.id, "archive", canTeam);
+  if (!r.ok) return err(r.error);
+  await writeAudit(ctx.admin, { action: "ai_connect.forget", entityType: "erp_assistant_memories", entityId: h.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: h.id, text: h.text } });
+  return json({ say: T(ctx, "ลืมแล้วครับ (กู้คืนได้ในถังขยะ)", "Forgotten (restorable from the trash)."), result: "forgotten", undo: "undo_last brings it back." });
 }

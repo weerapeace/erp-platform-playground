@@ -24,6 +24,8 @@ import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-vie
 import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
+import { memoriesForAi } from "@/lib/assistant-memory-server";
+import { memoryPromptLines } from "@/lib/assistant-memory";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PARENT_PAGE = "/master/parent-skus";
@@ -38,7 +40,7 @@ export const ERP_TOOLS = [
   {
     name: "whoami",
     title: "Who am I in the ERP",
-    description: "Call first. Returns the ERP user behind this token: name, role, language to talk in (th/en/my), save mode (direct / draft / read), and the jobs the owner configured (name + shortcuts — when the user asks for one, call start_job).",
+    description: "Call first. Returns the ERP user behind this token: name, role, language to talk in (th/en/my), save mode (direct / draft / read), the jobs the owner configured (name + shortcuts — when the user asks for one, call start_job), the user's assistant memories (facts they or the team asked to remember — use them silently) and assistant_prefs.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -219,7 +221,7 @@ export async function imageForAi(key: string, width: number): Promise<{ data: st
 async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<string, unknown>): Promise<ToolResult> {
   const lang = ctx.lang;
   if (name === "whoami") {
-    const jobs = await loadJobs(ctx.admin).catch(() => []);
+    const [jobs, mem] = await Promise.all([loadJobs(ctx.admin).catch(() => []), memoriesForAi(ctx.admin, ctx.user.id).catch(() => null)]);
     return json({
       name: ctx.user.name, role: ctx.user.role, lang,
       talk_in: lang === "en" ? "English (show 'Meaning:' back-translation under every Thai field)"
@@ -229,6 +231,9 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       erp: appBaseUrl(),
       jobs: jobs.length ? jobs.map(jobBrief) : undefined,
       jobs_hint: jobs.length ? "If the user asks for one of these jobs (by name or shortcut, e.g. 'ทำรายละเอียด KCPB018'), call start_job first and follow its field plan." : undefined,
+      memories: mem?.list.length ? memoryPromptLines(mem.list) : undefined,
+      assistant_prefs: mem ? mem.prefs : undefined,
+      assistant_page: `${appBaseUrl()}/account/assistant`,
     });
   }
 

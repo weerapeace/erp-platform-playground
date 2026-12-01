@@ -14,6 +14,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { openAiKey } from "@/lib/ai-caption";
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
+import { addMemory } from "@/lib/assistant-memory-server";
 import { aiAvailable } from "@/lib/paid-services-server";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
@@ -44,13 +45,16 @@ type Admin = ReturnType<typeof supabaseAdmin>;
 type ParentAction = Extract<VoiceAction, "product_detail" | "list_all_shops" | "shop_status" | "copy_to_shop">;
 type Pending =
   | { kind: "tag"; sku: VoiceSkuDraft; choices: VoiceChoice[] }
-  | { kind: "parent"; action: ParentAction; target?: string; choices: VoiceChoice[] };
+  | { kind: "parent"; action: ParentAction; target?: string; choices: VoiceChoice[] }
+  | { kind: "remember"; text: string; choices: VoiceChoice[] };
 type Session = { turns: VoiceTurn[]; pending: Pending | null };
 type Out = { messages: LineMsg[]; say: string; pending: Pending | null };
 export type VoiceLineUser = LineErpUser;
 type Ctx = { admin: Admin; base: string; user: VoiceLineUser; can: CanFn; settings: VoiceSettings; dry: boolean; lineUserId: string | null };
 
 const RECORD_SKIP = new Set(["page", "guide", "command"]);
+const REMEMBER_YES: VoiceChoice = { id: "remember:yes", label: "ใช่ จำไว้" };
+const ASSISTANT_PAGE = "/account/assistant";
 const PARENT_ACTIONS: ParentAction[] = ["product_detail", "list_all_shops", "shop_status", "copy_to_shop"];
 const SKU_PAGE = "/master/skus";
 const PARENT_PAGE = "/master/parent-skus";
@@ -70,7 +74,7 @@ async function loadSession(admin: Admin, lineUserId: string): Promise<Session> {
   const r = data as { turns?: unknown; pending?: Pending | null; updated_at?: string } | null;
   if (!r || sessionExpired(r.updated_at)) return { turns: [], pending: null };
   const p = r.pending;
-  const pending = p && (p.kind === "tag" || p.kind === "parent") && Array.isArray(p.choices) ? { ...p, choices: cleanChoices(p.choices) } as Pending : null;
+  const pending = p && (p.kind === "tag" || p.kind === "parent" || p.kind === "remember") && Array.isArray(p.choices) ? { ...p, choices: cleanChoices(p.choices) } as Pending : null;
   return { turns: cleanHistory(r.turns), pending };
 }
 async function saveSession(admin: Admin, lineUserId: string, userId: string, s: Session): Promise<void> {
@@ -205,6 +209,8 @@ async function followUp(ctx: Ctx, r: VoiceReply, pending: Pending | null): Promi
   if (r.action === "add_sku") return offerCategories(ctx, r.sku ?? {}, "");
   if (PARENT_ACTIONS.includes(r.action as ParentAction) && r.query) return findParents(ctx, r.query, r.action as ParentAction, r.target);
   if (r.action === "create_new" && r.page) return createNewCard(ctx, r.page, r.values ?? {});
+  // จำไว้ = ถามยืนยันก่อน (ปุ่มด่วน) แล้วค่อยจด · ความจำกลาง lib/assistant-memory-server
+  if (r.action === "remember" && r.query) return say(`จะจำว่า "${r.query}" ใช่ไหมครับ`, { kind: "remember", text: r.query, choices: [REMEMBER_YES] }, quickReply([REMEMBER_YES], "ยกเลิก"));
   if (r.action === "choose" && r.choiceId && pending) {
     const c = pending.choices.find((x) => x.id === r.choiceId);
     if (c) return pick(ctx, c, pending);
@@ -218,6 +224,12 @@ async function followUp(ctx: Ctx, r: VoiceReply, pending: Pending | null): Promi
 /** เลือกตัวเลือกที่ค้าง (แตะปุ่มด่วน / พิมพ์ชื่อ) · c = null = ข้าม/ยกเลิก */
 async function pick(ctx: Ctx, c: VoiceChoice | null, pending: Pending): Promise<Out> {
   if (pending.kind === "tag") return skuCard(ctx, pending.sku, c);
+  if (pending.kind === "remember") {
+    if (!c) return say("ไม่จำแล้วครับ");
+    if (ctx.dry) return say(`(ลอง) จะจำว่า "${pending.text}" — ของจริงจะบันทึกลงหน้า ผู้ช่วยของฉัน`);
+    const r = await addMemory(ctx.admin, { id: ctx.user.userId, name: ctx.user.name || null }, { text: pending.text, source: "line", canTeam: false });
+    return say(r.ok ? `จำไว้แล้วครับ ดู/แก้ได้ที่ ${link(ctx, ASSISTANT_PAGE)}` : r.error);
+  }
   if (!c) return say("ยกเลิกแล้วครับ");
   return onParent(ctx, c, pending.action, pending.target);
 }

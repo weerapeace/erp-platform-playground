@@ -230,6 +230,9 @@ export function AccountMenu({ onDark = false, device, compact = false, placement
       <button type="button" onClick={() => { close(); setSecurityOpen(true); }} className={ROW}>
         <Icon value="🔐" /> {t("ความปลอดภัย (อุปกรณ์ที่เข้าใช้)", "Security (devices)")}
       </button>
+      <button type="button" onClick={() => { close(); router.push("/account/assistant"); }} className={ROW}>
+        <Icon value="i:robot" /> {t("ผู้ช่วยของฉัน (ความจำ · สั่งอะไรได้)", "My assistant (memory · commands)")}
+      </button>
       <button type="button" onClick={() => { close(); router.push("/account/ai-connect"); }} className={ROW}>
         <Icon value="i:plugin" /> {t("เชื่อมต่อ Claude / Codex", "Connect Claude / Codex")}
       </button>

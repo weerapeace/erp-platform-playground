@@ -44,7 +44,7 @@ const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/
 type Commands = VoiceCommands;
 type Msg = { id: number; role: "user" | "assistant"; text: string };
 /** ตัวเลือกที่ค้าง: ประเภทสินค้า (เพิ่ม SKU) · สินค้าแม่ (ทำรายละเอียด/คำสั่งร้าน) · เอกสาร (เปิดเอกสาร) */
-type ChoiceKind = "tag" | "parent" | "record";
+type ChoiceKind = "tag" | "parent" | "record" | "remember";
 /** คำสั่งที่ทำต่อหลังเลือกสินค้าแม่ */
 type ParentAction = Extract<VoiceAction, "product_detail" | "list_all_shops" | "shop_status" | "copy_to_shop">;
 type PlatformWizardState = { parents: AddWizardParent[]; brandId: string | null; codes: string[]; sources?: Record<string, CopySourceRef> };
@@ -102,6 +102,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
   const pendingSku = useRef<VoiceSkuDraft>({});
   const parentAction = useRef<{ action: ParentAction; target?: string }>({ action: "product_detail" });
   const recordLinks = useRef<Record<string, string>>({});
+  const rememberText = useRef("");
   const handlerKeys = useVoiceHandlerKeys();
   const pageCmds = pageCommandsFor(pathname ?? "", { commands }, handlerKeys);
   const idRef = useRef(0);
@@ -326,7 +327,23 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkToken]);
 
+  // จำไว้ (ความจำกลาง /api/assistant/memories · ใช้ร่วมกับ Claude และ LINE) — กดยืนยันแล้วค่อยจด · ย้อนได้จากแจ้งผล
+  const saveMemory = async (yes: boolean) => {
+    setChoices([]);
+    if (!yes) { say("ไม่จำแล้วครับ"); return; }
+    try {
+      const res = await apiFetch("/api/assistant/memories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: rememberText.current, source: "mic" }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { say(j.error || "จำไม่สำเร็จ ลองใหม่อีกครั้งครับ"); return; }
+      const id = String(j.data?.id ?? "");
+      say("จำไว้แล้วครับ");
+      if (id) toast.undo("จำไว้แล้ว (ดูที่ ผู้ช่วยของฉัน)", async () => {
+        await apiFetch(`/api/assistant/memories/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "archive" }) });
+      });
+    } catch { say("จำไม่สำเร็จ ลองใหม่อีกครั้งครับ"); }
+  };
   const pick = (c: VoiceChoice | null) => {
+    if (choiceKind === "remember") { void saveMemory(!!c); return; }
     if (choiceKind === "parent") { if (c) void onParent(c); else { setChoices([]); say("ยกเลิกแล้วครับ"); } return; }
     if (choiceKind === "record") {
       setChoices([]);
@@ -371,6 +388,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
       else if (j.action === "open_record" && j.query) await openRecord(j.query);
       else if (j.action === "search_here" && j.query) { if (!runVoiceHandler("search_here", j.query)) push("assistant", "หน้านี้ไม่มีตารางให้ค้นแล้ว ลองเปิดหน้ารายการก่อนครับ"); }
       else if (j.action === "create_new" && j.page) createNew(j.page.href, j.values ?? {});
+      else if (j.action === "remember" && j.query) { rememberText.current = j.query; offer([{ id: "remember:yes", label: "ใช่ จำไว้" }], "remember"); }
       else if (j.action === "choose" && j.choiceId) { const c = choices.find((x) => x.id === j.choiceId); if (c) pick(c); }
       else if (j.pageChoices?.length) {
         // หาหน้าไม่เจอแต่มีหน้าที่เสียงคล้าย → ให้กดเลือก (ใช้ทางเดียวกับเลือกเอกสาร: กดแล้วเปิดลิงก์)

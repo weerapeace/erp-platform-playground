@@ -243,3 +243,5 @@
 
 - Codex อ่านรูปที่ส่งผ่านประตูได้หรือไม่ ยังไม่ได้ทดสอบกับของจริง
 - Claude Code จำกัดผลจากเครื่องมือ ~25,000 token ต่อครั้ง (รวมรูป) — รูป 6-8 รูปขนาด 1024px อยู่ในเกณฑ์
+
+- **ความจำผู้ช่วย (2026-12-01):** `remember` / `forget` + `whoami.memories` / `assistant_prefs` — ความจำชุดเดียวกับไมค์ ERP + LINE · หน้า `/account/assistant` · คู่มือ `docs/assistant-memory.md`

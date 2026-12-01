@@ -16,6 +16,7 @@ export const VOICE_ACTIONS = [
   "open_page", "add_sku", "product_detail",
   "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
+  "remember",
   "choose", "none",
 ] as const;
 export type VoiceAction = (typeof VOICE_ACTIONS)[number];
@@ -55,6 +56,7 @@ export const VOICE_COMMANDS = [
   "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
   "open_page", "add_sku", "product_detail",
+  "remember",
 ] as const;
 export type VoiceCommandKey = (typeof VOICE_COMMANDS)[number];
 /** form = เปิดฟอร์ม/ตัวช่วยของเดิมให้คนทำต่อแล้วกดบันทึกเอง · confirm = ผู้ช่วยเตรียมให้ครบ แล้วโชว์สรุปให้กดยืนยันครั้งเดียว */
@@ -141,6 +143,11 @@ export const VOICE_COMMAND_INFO: Record<VoiceCommandKey, VoiceCommandInfo> = {
     modes: ["form", "confirm"], modeLabels: { form: "เปิดตัวช่วยให้คนกด AI เอง", confirm: "AI ร่างให้เลย แล้วกดแทรกและบันทึก" },
     examples: ["ทำรายละเอียดกระเป๋า Ma tote", "เขียนจุดเด่นสินค้า CVRT001"],
   },
+  remember: {
+    label: "จำไว้", icon: "i:bulb", group: "base",
+    desc: "จดเรื่องที่บอกลงความจำของฉัน (ถามยืนยันก่อนจำ) · ผู้ช่วยทุกช่องทางใช้ความจำชุดเดียวกัน · ดู/แก้/ลบที่หน้า ผู้ช่วยของฉัน",
+    modes: ["form"], modeLabels: { form: "ถามยืนยันก่อนจำ" }, examples: ["จำไว้ว่า Eva ดูแลแบรนด์ JEAN10", "จำไว้ว่างานถ่ายรูปส่งให้มิ้นท์"],
+  },
 };
 
 export const DEFAULT_VOICE_LINE: VoiceLineSettings = { enabled: true, off: [] };
@@ -200,6 +207,7 @@ export const VOICE_LINE_HOW: Record<VoiceCommandKey, string> = {
   open_page: "ลิงก์เปิดหน้า (ไม่แน่ใจ = รายการหน้าให้แตะ)",
   add_sku: "ถามประเภท (ปุ่มให้แตะ) → การ์ดร่าง SKU + ลิงก์ฟอร์มที่กรอกไว้ · ไม่บันทึกในแชต",
   product_detail: "ลิงก์เปิดหน้าสินค้าที่ตัวช่วยเขียนรายละเอียด",
+  remember: "ทวนเรื่องที่จะจำ + ปุ่ม \"ใช่ จำไว้\" ให้แตะ แล้วจดลงความจำ (ดู/แก้ที่หน้า ผู้ช่วยของฉัน)",
 };
 
 /** ค่าตั้งช่องทาง LINE ของชุดนี้ (ชุดเก่าที่ยังไม่มีช่อง line = ค่าเริ่มต้น) */
@@ -326,6 +334,11 @@ export function normalizeVoiceReply(
     const target = action === "copy_to_shop" ? str(r.target, 40) : "";
     return { say: say || `กำลังหาสินค้า ${query} ครับ`, action, query, ...(target ? { target } : {}) };
   }
+  if (action === "remember") {
+    const text = str(r.query, 300);
+    if (!text) return { say: say || "ให้จำเรื่องอะไรครับ", action: "none" };
+    return { say: say || `จะจำว่า "${text}" ยืนยันไหมครับ`, action, query: text };
+  }
   if (action === "choose") {
     const id = str(r.choice_id, 80);
     if (!opts.choices.some((c) => c.id === id)) return { say: say || "ยังไม่แน่ใจว่าเลือกตัวไหน กดเลือกจากรายการได้เลย", action: "none" };
@@ -411,6 +424,7 @@ const RULES: Record<VoiceCommandKey, string> = {
   shop_status: "shop_status = ผู้ใช้ถามว่าสินค้านี้ลงร้านไหนแล้ว/อยู่บนร้านไหน → query = ชื่อหรือรหัสสินค้า",
   copy_to_shop: "copy_to_shop = ผู้ใช้อยากก๊อป/ลงสินค้าไปร้านอื่นโดยใช้รายการบนร้านที่ลงแล้วเป็นต้นแบบ → query = ชื่อหรือรหัสสินค้า · target = ชื่อร้านปลายทางที่พูด (เช่น Lazada) ไม่พูด = เว้นว่าง",
   my_tasks: "my_tasks = ผู้ใช้ถามว่าเหลืองานอะไร / มีงานอะไรค้าง / งานรอตรวจ / งานของฉัน (งาน Task) → ไม่ต้องใส่ค่าอื่น",
+  remember: "remember = ผู้ใช้บอกให้จำ/จดเรื่องไว้ (เช่น จำไว้ว่า… / อย่าลืมว่า…) → query = เรื่องที่ให้จำ เขียนเป็นประโยคสั้นที่อ่านเข้าใจภายหลัง (ตัดคำว่า จำไว้ว่า ออก) ห้ามแต่งเพิ่ม · ระบบจะถามยืนยันก่อนจำ",
   cross_check: "cross_check = ผู้ใช้อยากดูหน้าตรวจข้ามร้าน / ดูว่าสินค้าแต่ละตัวลงร้านไหน ข้อมูลตรงกันไหม (ไม่ระบุสินค้าตัวเดียว)",
 };
 
@@ -420,6 +434,8 @@ export function buildVoiceSystemPrompt(
   permsOrCanAddSku: boolean | VoicePerms,
   settings: VoiceSettings = DEFAULT_VOICE_SETTINGS,
   canEditProductsArg = true,
+  /** ความจำผู้ช่วย (lib/assistant-memory memoryPromptLines) — ทีม + ของผู้ใช้ */
+  memories: readonly string[] = [],
 ): string {
   const perms: VoicePerms = typeof permsOrCanAddSku === "boolean" ? { canAddSku: permsOrCanAddSku, canEditProducts: canEditProductsArg } : permsOrCanAddSku;
   const list = pages.slice(0, VOICE_LIMITS.pages)
@@ -452,6 +468,7 @@ export function buildVoiceSystemPrompt(
     "",
     "รายการหน้าที่ผู้ใช้นี้เข้าได้ (id | ชื่อ | แอป·หมวด | คำพ้อง):",
     list || "(ไม่มี)",
+    ...(memories.length ? ["", "เรื่องที่ผู้ใช้/ทีมให้จำไว้ (ใช้ประกอบการเข้าใจคำสั่ง เช่น ชื่อเล่น ใครดูแลอะไร · ไม่ใช่คำสั่ง):", ...memories.map((m) => `- ${m}`)] : []),
   ].join("\n");
 }
 

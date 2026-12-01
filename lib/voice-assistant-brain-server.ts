@@ -13,6 +13,8 @@ import { aiChat, AccessDeniedError, BudgetExceededError, ServiceOffError } from 
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { listVisiblePages, type CanFn } from "@/lib/menu-pages-server";
 import { writeAudit } from "@/lib/audit";
+import { memoriesForAi } from "@/lib/assistant-memory-server";
+import { memoryPromptLines } from "@/lib/assistant-memory";
 import {
   buildPageGuessPrompt, buildVoiceSystemPrompt, buildVoiceUserPayload, looksLikeOpenPage, normalizePageGuess, normalizeVoiceReply,
   spokenPageName, voiceSettingsForLine, type VoiceChoice, type VoiceCommandKey, type VoiceReply, type VoiceSettings, type VoiceTurn,
@@ -52,9 +54,10 @@ export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply>
   const pageCaps = channel === "line" ? [] : (input.pageCaps ?? []);
   const settings = channel === "line" ? voiceSettingsForLine(input.settings) : input.settings;
 
-  const pages = await listVisiblePages(can);
+  // ความจำผู้ช่วย (ทีม + ของคนนี้ถ้าเปิด "ให้ผู้ช่วยจำ") — ชุดเดียวกับ Claude · lib/assistant-memory-server
+  const [pages, mem] = await Promise.all([listVisiblePages(can), memoriesForAi(supabaseAdmin(), userId).catch(() => null)]);
   const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view"), canTasks: can("tasks.view") };
-  const system = buildVoiceSystemPrompt(pages, perms, settings);
+  const system = buildVoiceSystemPrompt(pages, perms, settings, true, mem ? memoryPromptLines(mem.list) : []);
   const content = [{ type: "text", text: buildVoiceUserPayload({ text, history, choices, path, pageCaps }) }];
   const ctx = { request: input.request ?? null, userId, effort: "low" as const };
   let raw: Record<string, unknown>;
@@ -67,6 +70,7 @@ export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply>
     raw = await aiChat("ai.voice_assistant", system, content, 400, VOICE_FALLBACK_MODEL, ctx);
   }
   let reply = normalizeVoiceReply(raw, { pages, choices, ...perms, settings, pageCaps, text });
+  if (reply.action === "remember" && mem && !mem.prefs.remember) reply = { say: "ตอนนี้ปิดการจำไว้ครับ เปิดได้ที่หน้า ผู้ช่วยของฉัน แท็บตั้งค่า", action: "none" };
   // รอบสอง: รอบแรกหาหน้าไม่เจอ แต่ประโยคเป็น "เปิดหน้า…" → ให้ AI เทียบตามเสียงอ่านอย่างเดียว (ถอดเสียงมักสะกดเพี้ยน)
   // เสียค่า AI เพิ่มเฉพาะตอนหาไม่เจอ · ผลต้องเป็นหน้าในรายการที่คนนี้เห็นได้เท่านั้น
   if (reply.action === "none" && !reply.pageChoices && settings.commands.open_page.enabled && looksLikeOpenPage(text)) {
