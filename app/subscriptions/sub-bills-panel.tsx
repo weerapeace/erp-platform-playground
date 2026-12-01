@@ -26,6 +26,7 @@ import {
 import { InvoiceEditModal } from "./invoice-edit-modal";
 import { MailBillsModal, type MailBillsTarget } from "./mail-bills-modal";
 import { useGmailConnections } from "./use-gmail-connections";
+import { warnGmailNotConnected } from "./gmail-connect-toast";
 // ลบแบบย้อนกลับได้ — ตัวจับเวลากลางใช้ร่วมกับแท็บใบเสร็จรวม
 import { isBillDeletePending, scheduleBillDelete } from "./bill-delete";
 
@@ -38,9 +39,11 @@ const shortDate = (iso: string | null | undefined) => {
 };
 const extOf = (name: string) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? "").toLowerCase();
 
-export function SubBillsPanel({ sub, canEdit, settings, onSummary, className = "" }: {
+export function SubBillsPanel({ sub, canEdit, settings, onSummary, onOpenProfiles, className = "" }: {
   sub: Subscription;
   canEdit: boolean;
+  /** ปุ่ม "เปิดโปรไฟล์ Chrome" ในแจ้งเตือนยังไม่เชื่อม Gmail (ส่งมา = หน้านั้นเปิดทะเบียนโปรไฟล์ได้) */
+  onOpenProfiles?: (email: string) => void;
   /** อัตราแลกเงิน — ส่งมา = สรุปยอดเป็นบาทด้วย */
   settings?: SubSettings | null;
   /** แจ้งจำนวนบิล/เดือนที่ขาด (ไว้โชว์บนแท็บ "บิล" ในมือถือ) */
@@ -135,7 +138,7 @@ export function SubBillsPanel({ sub, canEdit, settings, onSummary, className = "
   const pullFromMail = (month: string) => {
     if (!gmail?.configured) { toast.warning("ผู้ดูแลยังไม่ได้ตั้งค่าการเชื่อม Gmail"); return; }
     if (!canSearchMail(sub)) { toast.warning("รายการนี้ยังไม่ได้ใส่อีเมลบัญชี"); return; }
-    if (!isConnected(sub.account_email)) { toast.warning(`ยังไม่ได้เชื่อม Gmail ของ ${sub.account_email} — ไปที่ปุ่ม 🖥️ โปรไฟล์ Chrome แล้วกด "เชื่อม Gmail"`); return; }
+    if (!isConnected(sub.account_email)) { warnGmailNotConnected(toast, sub.account_email, { onOpenProfiles }); return; }
     setMailTarget({ subscription_id: sub.id, name: sub.name, month, account_email: sub.account_email, invoice_url: sub.invoice_url });
   };
   const searchMail = (month?: string) => {
@@ -223,7 +226,7 @@ export function SubBillsPanel({ sub, canEdit, settings, onSummary, className = "
           <button type="button" onClick={() => pickFile()} className="h-8 px-2.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
             <Icon value="i:paperclip" className="mr-1" />แนบบิล
           </button>
-          <button type="button" onClick={() => pullFromMail(missing[0] ?? curMonth)} title={mailOk ? `ค้นบิล ${fmtBillMonth(missing[0] ?? curMonth)} ในกล่องเมลที่เชื่อมไว้` : "ต้องเชื่อม Gmail ของบัญชีนี้ก่อน"}
+          <button type="button" onClick={() => pullFromMail(missing[0] ?? curMonth)} title={mailOk ? `ค้นบิล ${fmtBillMonth(missing[0] ?? curMonth)} ในกล่องเมลที่เชื่อมไว้` : "ยังไม่ได้เชื่อม Gmail ของบัญชีนี้ — กดเพื่อเชื่อม"}
             className={`h-8 px-2.5 text-xs rounded-lg border ${mailOk ? "border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100" : "border-slate-200 text-slate-400 hover:bg-slate-50"}`}>
             <Icon value="i:inbox" className="mr-1" />ดึงจากเมล
           </button>

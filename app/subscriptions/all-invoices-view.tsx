@@ -26,7 +26,11 @@ function fmtMonth(ym: string): string {
 const dlUrl = (u: string, n: string) => `${u}${u.includes("?") ? "&" : "?"}download=${encodeURIComponent(n)}`;
 
 
-export function AllInvoicesView({ canEdit, settings, subs }: { canEdit: boolean; settings: SubSettings; subs: Subscription[] }) {
+export function AllInvoicesView({ canEdit, settings, subs, onOpenProfiles }: {
+  canEdit: boolean; settings: SubSettings; subs: Subscription[];
+  /** เปิดทะเบียนโปรไฟล์ Chrome ไฮไลต์อีเมลนี้ (ปุ่มในแจ้งเตือนยังไม่เชื่อม Gmail) */
+  onOpenProfiles?: (email: string) => void;
+}) {
   const toast = useToast();
   const [rows, setRows] = useState<InvoiceRow[]>([]);
   const [months, setMonths] = useState<string[]>([]);
@@ -183,7 +187,7 @@ export function AllInvoicesView({ canEdit, settings, subs }: { canEdit: boolean;
   return (
     <div className="space-y-3">
       {/* บิลที่ยังขาด */}
-      <MissingInvoicesPanel canEdit={canEdit} refreshKey={tick} monthFilter={month}
+      <MissingInvoicesPanel canEdit={canEdit} refreshKey={tick} monthFilter={month} onOpenProfiles={onOpenProfiles}
         onAttached={() => { setTick((t) => t + 1); load(); }} />
 
       {/* ตัวกรองเดือน */}

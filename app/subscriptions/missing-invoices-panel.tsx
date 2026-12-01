@@ -13,6 +13,7 @@ import { canMakeBat, downloadSubBat, subInvoiceUrl } from "@/lib/subs-bat";
 import { canSearchMail, openGmailSearch } from "@/lib/gmail-search";
 import { MailBillsModal, type MailBillsTarget } from "./mail-bills-modal";
 import { useGmailConnections } from "./use-gmail-connections";
+import { warnGmailNotConnected } from "./gmail-connect-toast";
 import { INVOICE_ACCEPT_ATTR, invoiceFileKind } from "@/lib/subscriptions";
 import type { MissingInvoice } from "@/app/api/subscriptions/missing-invoices/route";
 
@@ -25,12 +26,14 @@ function fmtMonth(ym: string): string {
 
 const rowKey = (it: Pick<MissingInvoice, "subscription_id" | "month">) => `${it.subscription_id}|${it.month}`;
 
-export function MissingInvoicesPanel({ canEdit, refreshKey, monthFilter, onAttached }: {
+export function MissingInvoicesPanel({ canEdit, refreshKey, monthFilter, onAttached, onOpenProfiles }: {
   canEdit: boolean;
   refreshKey?: number;
   monthFilter?: string;
   /** เรียกหลังแนบบิลสำเร็จ — ให้หน้าแม่โหลดตารางใบเสร็จใหม่ */
   onAttached?: () => void;
+  /** ปุ่ม "เปิดโปรไฟล์ Chrome" ในแจ้งเตือนยังไม่เชื่อม Gmail */
+  onOpenProfiles?: (email: string) => void;
 }) {
   const toast = useToast();
   const [items, setItems] = useState<MissingInvoice[]>([]);
@@ -87,7 +90,7 @@ export function MissingInvoicesPanel({ canEdit, refreshKey, monthFilter, onAttac
   const pullFromMail = (it: MissingInvoice) => {
     if (!gmail?.configured) { toast.warning("ผู้ดูแลยังไม่ได้ตั้งค่าการเชื่อม Gmail"); return; }
     if (!canSearchMail(it)) { toast.warning("รายการนี้ยังไม่ได้ใส่อีเมลบัญชี"); return; }
-    if (!mailConnected(it)) { toast.warning(`ยังไม่ได้เชื่อม Gmail ของ ${it.account_email} — กดปุ่ม 🖥️ โปรไฟล์ Chrome ด้านบน แล้วกด "เชื่อม Gmail"`); return; }
+    if (!mailConnected(it)) { warnGmailNotConnected(toast, it.account_email, { onOpenProfiles }); return; }
     setMailTarget({ subscription_id: it.subscription_id, name: it.name, month: it.month, account_email: it.account_email, invoice_url: it.invoice_url });
   };
 
@@ -184,7 +187,7 @@ export function MissingInvoicesPanel({ canEdit, refreshKey, monthFilter, onAttac
                   <button onClick={() => pullFromMail(it)}
                     title={mailConnected(it)
                       ? `ค้นเมลบิลเดือน ${fmtMonth(it.month)} แล้วให้เลือกไฟล์แนบ (ยืนยันก่อนแนบ)`
-                      : "ยังไม่ได้เชื่อม Gmail ของกล่องนี้ — เชื่อมได้ที่ปุ่ม 🖥️ โปรไฟล์ Chrome"}
+                      : "ยังไม่ได้เชื่อม Gmail ของกล่องนี้ — กดเพื่อเชื่อม"}
                     className={`h-8 px-3 text-xs font-medium rounded-lg border flex-shrink-0 ${mailConnected(it) ? "border-indigo-200 text-indigo-700 hover:bg-indigo-50" : "border-slate-200 text-slate-400 hover:bg-slate-50"}`}>
                     📥 ดึงจากเมล
                   </button>

@@ -32,6 +32,7 @@ import { SubscriptionsBoard, GROUP_OPTIONS, boardPatchFor, BOARD_PREF_DEFAULT, p
 import { useUserPref } from "@/lib/use-user-pref";
 import { SubNameCell } from "./sub-name-cell";
 import { ChromeProfilesModal } from "./chrome-profiles-modal";
+import { announceGmailConnected } from "@/lib/gmail-connect-client";
 import { CHROME_PROFILES_API, type ChromeProfile } from "@/lib/chrome-profiles";
 
 type ViewMode = "list" | "inuse" | "onetime" | "calendar" | "wishlist" | "invoices" | "board";
@@ -100,6 +101,8 @@ export default function SubscriptionsPage() {
   // ทะเบียนโปรไฟล์ Chrome (ฟอร์มใช้เลือกโปรไฟล์ → อีเมล/โฟลเดอร์เติมเอง)
   const [chromeProfiles, setChromeProfiles] = useState<ChromeProfile[] | null>(null); // null = ยังโหลดไม่ได้ → ฟอร์มกรอกเองแบบเดิม
   const [profilesOpen, setProfilesOpen] = useState(false);
+  const [profilesHighlight, setProfilesHighlight] = useState<string | null>(null); // เปิดจากแจ้งเตือนยังไม่เชื่อม Gmail
+  const openProfilesFor = useCallback((email: string) => { setProfilesHighlight(email); setProfilesOpen(true); }, []);
   const fetchChromeProfiles = useCallback(async () => {
     try {
       const res = await apiFetch(CHROME_PROFILES_API);
@@ -118,14 +121,20 @@ export default function SubscriptionsPage() {
     if (!g && !sp.has("profiles")) return;
     const email = sp.get("email") ?? "";
     const requested = sp.get("requested");
+    // เปิดมาเป็นแท็บใหม่จากปุ่ม "เชื่อม Gmail" (lib/gmail-connect-client) → บอกแท็บเดิม แล้วปิดตัวเอง
+    // (ปิดไม่ได้ เช่น เบราว์เซอร์ไม่ยอม = แสดงผลตามปกติด้านล่าง)
+    if (g === "connected" && sp.get("tab") === "1") {
+      announceGmailConnected(email);
+      if (!requested) window.close();
+    }
     if (g === "connected") {
-      toast.success(`เชื่อม Gmail ของ ${email} แล้ว`);
+      toast.success(`เชื่อม Gmail ของ ${email} แล้ว${sp.get("tab") === "1" ? " — ปิดแท็บนี้แล้วกลับไปหน้าเดิมได้เลย" : ""}`);
       if (requested) toast.warning(`ตั้งใจเชื่อม ${requested} แต่ในหน้า Google เลือกบัญชี ${email} — ถ้าผิด กดเชื่อมใหม่แล้วเลือกบัญชีให้ตรง`);
     } else if (g === "error") {
       toast.error(`เชื่อม Gmail${email ? ` ของ ${email}` : ""} ไม่สำเร็จ: ${sp.get("reason") ?? "ไม่ทราบสาเหตุ"}`);
     }
     setProfilesOpen(true);
-    ["gmail", "email", "requested", "reason", "profiles"].forEach((k) => sp.delete(k));
+    ["gmail", "email", "requested", "reason", "profiles", "tab"].forEach((k) => sp.delete(k));
     const qs = sp.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
   }, [toast]);
@@ -493,7 +502,7 @@ export default function SubscriptionsPage() {
             <WishlistView rows={rows} settings={settings} canEdit={canEdit}
               onAdd={openCreateWishlist} onEdit={openEdit} onDelete={askDelete} onPurchase={purchaseItem} />
           )}
-          {view === "invoices" && <AllInvoicesView canEdit={canEdit} settings={settings} subs={rows} />}
+          {view === "invoices" && <AllInvoicesView canEdit={canEdit} settings={settings} subs={rows} onOpenProfiles={openProfilesFor} />}
           {view === "board" && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -552,8 +561,8 @@ export default function SubscriptionsPage() {
         chromeProfiles={chromeProfiles} onChromeProfilesChanged={reloadChromeProfiles} settings={settings}
         onClose={() => !saving && setFormOpen(false)} onSave={handleSave} />
 
-      <ChromeProfilesModal open={profilesOpen} profiles={chromeProfiles ?? []} canEdit={canEdit}
-        onClose={() => setProfilesOpen(false)} onChanged={reloadChromeProfiles} />
+      <ChromeProfilesModal open={profilesOpen} profiles={chromeProfiles ?? []} canEdit={canEdit} highlightEmail={profilesHighlight}
+        onClose={() => { setProfilesOpen(false); setProfilesHighlight(null); }} onChanged={reloadChromeProfiles} />
 
       <InvoicesModal sub={invTarget} canEdit={canEdit} settings={settings} onClose={() => setInvTarget(null)} />
 

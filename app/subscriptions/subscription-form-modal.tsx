@@ -105,6 +105,7 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
   const [showMore, setShowMore] = useState(false);   // รายละเอียดเพิ่มเติม (พับไว้)
   const [profStart, setProfStart] = useState<ChromeProfilesStart>(null); // ป๊อปทะเบียนโปรไฟล์ (null = ปิด)
   const [profOpen, setProfOpen] = useState(false);
+  const [profHighlight, setProfHighlight] = useState<string | null>(null); // เปิดจากแจ้งเตือนยังไม่เชื่อม Gmail → ไฮไลต์อีเมลนี้
   const [profForUser, setProfForUser] = useState<string | null>(null);   // ผู้ใช้ที่กด "เพิ่มโปรไฟล์ใหม่" → ผูกให้หลังบันทึก
   // ── คลังแพ็กเกจ: พิมพ์ชื่อ → แนะนำแอปในคลัง / ให้ AI ค้นเว็บ ──
   const { catalog, saveApp, lookup: lookupApp } = useSubscriptionCatalog(open);
@@ -133,7 +134,9 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
   const linkedProfile = (u: SubMember) => (useRegistry ? findChromeProfile(chromeProfiles, u.chrome_profile) : null);
   /** ผู้ใช้ที่ผูกโปรไฟล์ → ใช้ค่าล่าสุดจากทะเบียน (ทั้งตอนแสดงและตอนบันทึก) */
   const withProfile = (u: SubMember): SubMember => { const p = linkedProfile(u); return p ? { ...u, ...chromeProfileFields(p) } : u; };
-  const openProfiles = (start: ChromeProfilesStart, forUser: string | null = null) => { setProfStart(start); setProfForUser(forUser); setProfOpen(true); };
+  const openProfiles = (start: ChromeProfilesStart, forUser: string | null = null, highlight: string | null = null) => {
+    setProfStart(start); setProfForUser(forUser); setProfHighlight(highlight); setProfOpen(true);
+  };
   const pickProfile = (u: SubMember, value: string) => {
     if (value === "__new") {
       // กรอกเองอยู่ → ยกค่าที่กรอกไปตั้งต้นให้ในทะเบียน
@@ -673,7 +676,8 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
       {/* ── บิล · ประวัติการจ่าย (คอลัมน์ขวา / แท็บบิลในมือถือ) ── */}
       {showBills && billSub && (
         <aside className={`min-w-0 md:sticky md:top-0 ${mobileTab === "form" ? "hidden md:block" : ""}`}>
-          <SubBillsPanel sub={billSub} canEdit={billsCanEdit} settings={settings} onSummary={setBillInfo} />
+          <SubBillsPanel sub={billSub} canEdit={billsCanEdit} settings={settings} onSummary={setBillInfo}
+            onOpenProfiles={useRegistry ? (email) => openProfiles(null, null, email) : undefined} />
         </aside>
       )}
       </div>
@@ -681,8 +685,8 @@ export function SubscriptionFormModal({ open, editing, categories, groups, savin
 
     {/* ทะเบียนโปรไฟล์ Chrome — ซ้อนบนฟอร์ม (เปิดทีหลัง = อยู่ข้างบน) */}
     {useRegistry && (
-      <ChromeProfilesModal open={profOpen} profiles={chromeProfiles ?? []} canEdit start={profStart} allowConnect={false}
-        onClose={() => { setProfOpen(false); setProfForUser(null); }}
+      <ChromeProfilesModal open={profOpen} profiles={chromeProfiles ?? []} canEdit start={profStart} highlightEmail={profHighlight}
+        onClose={() => { setProfOpen(false); setProfForUser(null); setProfHighlight(null); }}
         onChanged={() => onChromeProfilesChanged?.()}
         onSaved={onProfileSaved} />
     )}

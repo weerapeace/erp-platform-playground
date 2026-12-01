@@ -6,14 +6,15 @@
  * เปิดได้จากหัวหน้า App Subscription และจากฟอร์มรายการ (เลือก "＋ เพิ่มโปรไฟล์ใหม่…" / "แก้ในทะเบียน")
  * แต่ละโปรไฟล์ "เชื่อม Gmail" ได้ (ระบบกลาง lib/gmail-api) → ใช้กับปุ่ม 📥 ดึงบิลจากเมล
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
-import { navigateTop, returnPathForTop } from "@/lib/top-window";
+import { onGmailConnected } from "@/lib/gmail-connect-client";
 import { CHROME_PROFILES_API, validateChromeProfile, type ChromeProfile, type ChromeProfileInput } from "@/lib/chrome-profiles";
+import { connectGmailWithToast } from "./gmail-connect-toast";
 
 const INP = "w-full h-9 px-3 text-sm border border-slate-200 rounded-lg outline-none focus:border-indigo-400 focus:ring-1 focus:ring-indigo-100 bg-white";
 const BLANK: ChromeProfileInput = { nickname: "", account_email: "", chrome_profile_dir: "", chrome_profile_url: "" };
@@ -23,13 +24,13 @@ export type ChromeProfilesStart = { mode: "new"; init?: Partial<ChromeProfileInp
 
 type GmailConn = { email: string; connected_at: string; last_used_at: string | null; last_error: string };
 
-export function ChromeProfilesModal({ open, profiles, canEdit, start, allowConnect = true, onClose, onChanged, onSaved }: {
+export function ChromeProfilesModal({ open, profiles, canEdit, start, highlightEmail, onClose, onChanged, onSaved }: {
   open: boolean;
   profiles: ChromeProfile[];
   canEdit: boolean;
   start?: ChromeProfilesStart;
-  /** กด "เชื่อม Gmail" ได้ไหม (พาออกไปหน้า Google) — เปิดจากในฟอร์มที่อาจยังไม่บันทึก = false */
-  allowConnect?: boolean;
+  /** เปิดมาจากแจ้งเตือน "ยังไม่ได้เชื่อม Gmail" → ไฮไลต์ + เลื่อนไปแถวของอีเมลนี้ */
+  highlightEmail?: string | null;
   onClose: () => void;
   /** ทะเบียน/รายการเปลี่ยน → ให้หน้าโหลดใหม่ */
   onChanged: () => void | Promise<void>;
@@ -54,20 +55,29 @@ export function ChromeProfilesModal({ open, profiles, canEdit, start, allowConne
     } catch { /* สถานะ Gmail โหลดไม่ได้ = ไม่โชว์ปุ่มเชื่อม */ }
   }, []);
   useEffect(() => { if (open) loadGmail(); }, [open, loadGmail]);
+  // เชื่อมเสร็จในแท็บใหม่ / กลับมาที่แท็บนี้ → สถานะในป๊อปเปลี่ยนเอง
+  useEffect(() => {
+    if (!open) return;
+    const off = onGmailConnected(() => { setConnecting(null); loadGmail(); });
+    const onVisible = () => { if (document.visibilityState === "visible") loadGmail(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { off(); document.removeEventListener("visibilitychange", onVisible); };
+  }, [open, loadGmail]);
 
-  /** เชื่อม Gmail → ขอลิงก์หน้ายินยอมของ Google แล้วพาไป (เสร็จแล้ว Google ส่งกลับหน้า subscriptions)
-   *  Google ห้ามเปิดในกรอบ → ถ้าอยู่ในแอปแยก /app/... ต้องพาทั้งหน้าต่างไป แล้วกลับเข้าแอปเดิม */
-  const connectGmail = async (email: string) => {
+  // เปิดมาจากแจ้งเตือน → เลื่อนไปแถวของอีเมลนั้น
+  const hl = (highlightEmail ?? "").trim().toLowerCase();
+  const hlRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || !hl) return;
+    const t = setTimeout(() => hlRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 150);
+    return () => clearTimeout(t);
+  }, [open, hl]);
+
+  /** เชื่อม Gmail → เปิดหน้ายินยอมของ Google ในแท็บใหม่ (ฟอร์ม/หน้าที่เปิดค้างไม่หาย · ระบบกลาง lib/gmail-connect-client) */
+  const connectGmail = (email: string) => {
     setConnecting(email);
-    try {
-      const res = await apiFetch("/api/gmail/connect", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, return_to: returnPathForTop("/subscriptions?profiles=1") }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j.url) { toast.error(j.error ?? "เริ่มเชื่อม Gmail ไม่สำเร็จ"); setConnecting(null); return; }
-      navigateTop(j.url);
-    } catch { toast.error("เริ่มเชื่อม Gmail ไม่สำเร็จ"); setConnecting(null); }
+    connectGmailWithToast(toast, email);
+    setTimeout(() => setConnecting((c) => (c === email ? null : c)), 4000);
   };
   const disconnectGmail = async (email: string) => {
     const ok = await askConfirm({
@@ -97,11 +107,11 @@ export function ChromeProfilesModal({ open, profiles, canEdit, start, allowConne
       );
     }
     if (!canEdit) return <span className="text-[11px] text-slate-400">{conn ? "Gmail ต้องเชื่อมใหม่" : "ยังไม่เชื่อม Gmail"}</span>;
-    if (!allowConnect) return <span className="text-[11px] text-slate-400">{conn ? "Gmail ต้องเชื่อมใหม่" : "ยังไม่เชื่อม Gmail"} (เชื่อมได้จากปุ่ม 🖥️ โปรไฟล์ Chrome หน้าหลัก)</span>;
     return (
       <button type="button" onClick={() => connectGmail(email)} disabled={connecting === email}
+        title="เปิดหน้า Google ในแท็บใหม่ — เลือกบัญชีนี้แล้วกดอนุญาต"
         className={`${btn} ${conn ? "border-amber-300 text-amber-700 hover:bg-amber-50" : "border-indigo-200 text-indigo-700 hover:bg-indigo-50"} disabled:opacity-50`}>
-        <Icon name="mail" /> {connecting === email ? "กำลังไปหน้า Google…" : conn ? "เชื่อมใหม่" : "เชื่อม Gmail"}
+        <Icon name="mail" /> {connecting === email ? "เปิดแท็บ Google แล้ว…" : conn ? "เชื่อมใหม่" : "เชื่อม Gmail"}
       </button>
     );
   };
@@ -223,7 +233,8 @@ export function ChromeProfilesModal({ open, profiles, canEdit, start, allowConne
         )}
 
         {profiles.map((p) => editId === p.id ? <div key={p.id}>{editor}</div> : (
-          <div key={p.id} className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+          <div key={p.id} ref={hl && p.account_email.trim().toLowerCase() === hl ? hlRef : undefined}
+            className={`flex items-center gap-3 rounded-lg border px-3 py-2 ${hl && p.account_email.trim().toLowerCase() === hl ? "border-amber-300 bg-amber-50 ring-2 ring-amber-200" : "border-slate-200 bg-white"}`}>
             <span className="w-8 h-8 shrink-0 rounded-full bg-indigo-50 text-indigo-700 text-sm font-medium flex items-center justify-center">
               {(p.nickname.trim()[0] ?? "?").toUpperCase()}
             </span>
