@@ -60,6 +60,7 @@ function playBase(kind: PackSound, s: number) {
   else if (kind === "warn") { tone(s, 700, 0, 0.12, "square", 0.15); tone(s, 700, 0.18, 0.12, "square", 0.15); }
   else if (kind === "dup") { for (let i = 0; i < 3; i++) tone(s, 1250, i * 0.11, 0.07, "square", 0.13); }
   else if (kind === "cancelled") { tone(s, 520, 0, 0.25, "triangle", 0.3); tone(s, 300, 0.28, 0.45, "triangle", 0.3); }
+  else if (kind === "urgent") { for (let i = 0; i < 2; i++) { tone(s, 988, i * 0.5, 0.18, "triangle", 0.35); tone(s, 1319, i * 0.5 + 0.2, 0.25, "triangle", 0.35); } }
   else if (kind === "over") { for (let i = 0; i < 4; i++) tone(s, i % 2 ? 900 : 1800, i * 0.09, 0.08, "square", 0.12); }
   else tone(s, 220, 0, 0.6, "sawtooth", 0.2);
 }

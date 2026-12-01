@@ -3,7 +3,7 @@
  *   ชุดเสียงใช้ร่วมทุกโต๊ะ (ตาราง packing_sounds · API /api/packing/sounds) · ความดังรวมตั้งต่อเครื่อง
  *   ไฟล์ที่อัป/อัดจากไมค์ → ตัดความเงียบหัว + ตัดเหลือ ≤2 วิ + โมโน 22.05kHz → WAV (เล่นได้ทุกเบราว์เซอร์ เล็ก ≈ ≤90KB)
  */
-export const PACK_SOUND_KEYS = ["ok", "done", "error", "warn", "dup", "cancelled", "over"] as const;
+export const PACK_SOUND_KEYS = ["ok", "done", "error", "warn", "dup", "cancelled", "over", "urgent"] as const;
 export type PackSound = (typeof PACK_SOUND_KEYS)[number];
 
 export const PACK_SOUND_INFO: Record<PackSound, { label: string; when: string; base: string }> = {
@@ -14,6 +14,7 @@ export const PACK_SOUND_INFO: Record<PackSound, { label: string; when: string; b
   dup:       { label: "ออเดอร์ซ้ำ",            when: "แพ็คไปแล้ว / ส่งไปแล้ว / มีคนกำลังแพ็ค",    base: "ติ๊ด 3 ทีเร็ว" },
   cancelled: { label: "ยกเลิก / ห้ามแพ็ค",     when: "ออเดอร์ถูกยกเลิก / ลูกค้ายังไม่จ่าย",        base: "ตู๊ด-ตู้ด ลงต่ำ" },
   over:      { label: "สินค้าเกิน",            when: "ยิงเกินจำนวนที่สั่ง",                       base: "ติ๊ดสูง-ต่ำ สลับ" },
+  urgent:    { label: "งานส่งด่วนเข้า",        when: "มีออเดอร์ส่งด่วนใหม่ (ป๊อปในแอปแพ็คกิ้ง · ดังซ้ำจนกดรับทราบ)", base: "กริ่ง 2 จังหวะ" },
 };
 
 export const isPackSound = (k: unknown): k is PackSound => typeof k === "string" && (PACK_SOUND_KEYS as readonly string[]).includes(k);

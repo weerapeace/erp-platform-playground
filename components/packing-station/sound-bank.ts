@@ -30,6 +30,19 @@ async function audioFor(m: SoundMeta): Promise<string | null> {
   return j.audio as string;
 }
 
+/** โหลดเสียงกลางตัวเดียว + ตั้งให้ตัวเล่น (ป๊อปเตือนงานด่วนในเชลล์แอป ไม่ต้องโหลดทั้งชุด) · ไม่มีไฟล์ = ใช้เสียงเดิมของระบบ */
+export async function loadOnePackSound(key: PackSound): Promise<void> {
+  try {
+    const r = await apiFetch("/api/packing/sounds");
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return;
+    const m = ((j.sounds ?? []) as SoundMeta[]).find((s) => s.key === key);
+    if (!m) return;
+    const audio = await audioFor(m).catch(() => null);
+    setPackSoundEntry(key, { buffer: audio ? await decodeSound(audio) : null, volume: m.volume });
+  } catch { /* เน็ตหลุด — ใช้เสียงเดิม */ }
+}
+
 /** โหลดชุดเสียงกลาง + ตั้งให้ตัวเล่น · ใช้ทั้งหน้าสถานี (เล่น) และหน้าตั้งค่า (แก้) */
 export function usePackSoundBank() {
   const [sounds, setSounds] = useState<SoundMeta[]>(() => PACK_SOUND_KEYS.map(blank));

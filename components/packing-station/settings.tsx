@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { SoundSettings } from "./sound-settings";
 import type { usePackSoundBank } from "./sound-bank";
 import { ScannerTest } from "./scanner-test";
+import { UrgentAlertSettings } from "./urgent-settings";
 
 /**
  * ⚙️ ตั้งค่าสถานีแพ็ค — จำในเครื่องนี้ (แต่ละโต๊ะตั้งต่างกันได้: ชื่อโต๊ะ / กล้อง / เปิดเสียง + ความดังรวม)
@@ -86,6 +87,7 @@ export function StationSettings({ value, onChange, devices, canDetect, mime, sou
         message="ทุกออเดอร์ที่จบด้วย “แพ็คเสร็จ” ในเครื่องนี้ ระบบจะกดพร้อมส่งกับร้านให้หลัง 10 วิ — ร้านแจ้งขนส่งทันทีและย้อนจากระบบไม่ได้ (ยกเลิกได้ที่ Seller Centre เท่านั้น) · กด “ย้อนกลับ” ภายใน 10 วิ = ไม่นัดส่ง" />
       <ScannerTest />
       <SoundSettings bank={soundBank} enabled={value.sound} volume={value.soundVolume} onEnabled={(v) => set({ sound: v })} onVolume={(v) => set({ soundVolume: v })} />
+      <UrgentAlertSettings />
       <Toggle label="อ่านบาร์โค้ดจากกล้อง (มือถือ)" hint={canDetect ? "ใช้กล้องตัวที่อัดคลิปอ่านใบปะหน้า/สินค้า — เหมาะกับมือถือที่ไม่มีเครื่องยิง" : "เครื่องนี้อ่านบาร์โค้ดจากกล้องไม่ได้ (iPhone) — ใช้เครื่องยิงหรือพิมพ์"} checked={value.camScan && canDetect} onChange={(v) => set({ camScan: v })} />
       <label className="grid gap-1 rounded-lg border border-slate-200 bg-white p-3">
         <span className="text-sm font-medium text-slate-800">เก็บคลิปในเครื่องนี้</span>

@@ -40,6 +40,8 @@ import { useEmbeddedFullFrame, useEmbeddedPageBar } from "@/lib/app-shell-bar";
 
 // ⚙️ ตั้งค่าแอป (แอดมิน) — ใครเห็นเมนูไหน + หน้าตั้งค่าเฉพาะแอป · โหลดเมื่อกดครั้งแรก
 const AppSettingsPanel = dynamic(() => import("@/components/app-settings-panel").then((m) => m.AppSettingsPanel), { ssr: false });
+// 🔔 ป๊อป+เสียงเตือนงานส่งด่วน — เด้งเฉพาะแอปที่ตั้งไว้ (ค่าเริ่ม = แพ็คกิ้ง · lib/packing-urgent) · คนที่ไม่มีสิทธิ์แพ็คไม่โหลด
+const UrgentOrderAlarm = dynamic(() => import("@/components/packing-station/urgent-alarm").then((m) => m.UrgentOrderAlarm), { ssr: false });
 const MasterPage = dynamic(() => import("@/components/master-page").then((m) => m.MasterPage), {
   ssr: false, loading: () => <LoadingState />,
 });
@@ -325,6 +327,7 @@ export default function StandaloneApp() {
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} scope={searchScope} />
       <InstallHereBanner appLabel={app?.label ?? appKey} iconSrc={appIconSrc(app?.icon_url)} autoShow={installAsk} />
       <ThemeApplier appKey={appKey} decor={false} />
+      {user && permsKnown && can("packing.pack") && <UrgentOrderAlarm appKey={appKey} />}
       <header className={`relative flex-shrink-0 z-20 text-white px-3 sm:px-4 ${pageFull ? "hidden" : ""}`}
         style={{ ...(appTheme && !hasOwnHeader(app) ? themeTopbarStyle(appTheme) : appHeaderStyle(app ?? {})), paddingTop: "env(safe-area-inset-top)" }}>
         <div className="py-2.5 flex items-center gap-2 w-full min-w-0">

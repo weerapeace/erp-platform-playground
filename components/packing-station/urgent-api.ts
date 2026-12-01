@@ -1,0 +1,27 @@
+"use client";
+
+/** 🔔 เรียก API งานส่งด่วน (/api/packing/urgent) — ใช้ร่วม ป๊อปเตือน (urgent-alarm) + แผงตั้งค่า (urgent-settings) */
+import { apiFetch } from "@/lib/api";
+import type { UrgentAlertConfig } from "@/lib/packing-urgent";
+
+export type UrgentOrder = {
+  id: string; order_no: string | null; carrier: string | null; ship_by_at: string | null; ordered_at: string | null;
+  platform: string | null; platform_code: string | null; brand: string | null;
+  items: { sku_code: string | null; name: string | null; qty: number }[]; item_count: number; qty_total: number;
+  ack_at: string | null; ack_by_name: string | null;
+};
+export type UrgentResp = { config: UrgentAlertConfig; orders: UrgentOrder[]; acked: UrgentOrder[]; can_manage: boolean; error: string | null };
+
+/** null = ไม่มีสิทธิ์ (เลิกถาม) · undefined = เน็ต/ระบบมีปัญหา (รอบหน้าลองใหม่) */
+export async function fetchUrgent(): Promise<UrgentResp | null | undefined> {
+  const r = await apiFetch("/api/packing/urgent");
+  if (r.status === 401 || r.status === 403) return null;
+  const j = await r.json().catch(() => null);
+  return r.ok && j ? (j as UrgentResp) : undefined;
+}
+
+export async function setUrgentAck(action: "ack" | "unack", ids: string[]): Promise<{ ok: boolean; error?: string; by?: string | null }> {
+  const r = await apiFetch("/api/packing/urgent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ids }) });
+  const j = await r.json().catch(() => ({}));
+  return r.ok ? { ok: true, by: j.by ?? null } : { ok: false, error: j.error || "บันทึกไม่สำเร็จ ลองใหม่" };
+}
