@@ -27,6 +27,7 @@ export type LayoutSettings = {
   group_by?: string | null;
   row_color_rules?: RowColorRule[];
   summaries?: Record<string, "sum" | "count" | "avg">;
+  [key: string]: unknown;   // ค่าอื่นใน settings ที่ panel นี้ไม่ได้แก้ (table_height / actions ฯลฯ) — ส่งต่อไม่ให้หาย
 };
 // ค่าที่ panel นี้ผลิต/รับเข้า (ใช้ตอนผูกกับ "มุมมอง" แทนการเขียนทับค่าทั้งตาราง)
 export type LayoutPanelState = { settings: LayoutSettings; pageSize: number };
@@ -143,6 +144,7 @@ export function TableLayoutPanel({ tableId, moduleKey, showColumns = true, embed
 
   const persist = async (): Promise<boolean> => {
     const settings: LayoutSettings = {
+      ...(full?.settings ?? {}),   // เก็บค่าที่ panel นี้ไม่ได้แก้ไว้ (เช่น ความสูงตาราง table_height / ปุ่ม actions) — ไม่งั้นบันทึกแล้วหาย
       default_sort: sortCol ? { column: sortCol, dir: sortDir } : null,
       secondary_sort: sort2Col ? { column: sort2Col, dir: sort2Dir } : null,
       group_by: groupBy || null,

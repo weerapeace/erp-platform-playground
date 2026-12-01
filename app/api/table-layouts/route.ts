@@ -30,6 +30,7 @@ export type TableLayoutSettings = {
   summaries?:                  Record<string, SummaryType>;  // column → ชนิดสรุปท้ายตาราง
   row_color_rules?:            RowColorRule[];      // ระบายสีแถวตามเงื่อนไข (กฎแรกที่เข้าเงื่อนไขชนะ)
   actions?:                    { export?: boolean; import?: boolean; create?: boolean; bulk?: boolean }; // undefined/true = แสดง
+  table_height?:               { mode: "fit" | "all" | "rows" | "px"; value?: number } | null;  // ความสูงกรอบตารางเริ่มต้น (lib/table-height) — ผู้ใช้ตั้งเองทับได้
 };
 
 export type TableLayout = {

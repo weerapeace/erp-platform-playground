@@ -18,6 +18,10 @@ import { formatDate } from "@/lib/date";
 import { formatAmount } from "@/lib/money";
 import { getStatusStyle, isUrgentStatus } from "@/lib/status-config";
 import type { TableLayoutSettings, RowColorRule } from "@/app/api/table-layouts/route";
+import {
+  type TableHeight, normalizeTableHeight, resolveTableMaxHeight, tableHeightLabel, clampPx,
+  readStoredTableHeight, writeStoredTableHeight, TABLE_HEIGHT_ROW_CHOICES,
+} from "@/lib/table-height";
 import { useVoiceHandler } from "@/components/voice-assistant/page-handlers";
 import {
   getRowActionStorageKey,
@@ -415,6 +419,7 @@ type StoredView = {
   pageSize?: number;
   viewMode?: "table" | "cards";
   rowColorRules?: RowColorRule[];     // สีแถวเฉพาะมุมมองนี้ (ทับค่าระดับตาราง)
+  tableHeight?: TableHeight | null;   // ความสูงกรอบตาราง (lib/table-height)
   visibility?: "personal" | "team" | "system";
   is_default?: boolean;
   owner_name?: string | null;
@@ -566,6 +571,15 @@ export function DataTable<T extends Record<string, unknown>>({
   // ---- Freeze header: ref/ความสูงของพื้นที่ตาราง (effect คำนวณอยู่ด้านล่าง หลัง state ครบ) ----
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [tableMaxH, setTableMaxH] = useState<number | null>(null);
+  // ---- ความสูงกรอบตาราง (ผู้ใช้ตั้งเอง · จำต่อคนต่อตารางในเครื่อง) — lib/table-height ----
+  // userHeight = ค่าที่ผู้ใช้ตั้ง (null = ยังไม่ตั้ง → ใช้ค่าเริ่มต้นผู้ดูแล → พอดีจอ)
+  const [userHeight, setUserHeight] = useState<TableHeight | null>(() => readStoredTableHeight(tableId));
+  const [heightMenuOpen, setHeightMenuOpen] = useState(false);
+  const [dragH, setDragH] = useState<number | null>(null);   // ระหว่างลากขอบล่าง
+  const applyUserHeight = useCallback((p: TableHeight | null) => {
+    setUserHeight(p);
+    writeStoredTableHeight(tableId, p);
+  }, [tableId]);
 
   // ---- View mode (table / cards) ----
   // มือถือ (จอ < 768px) เปิดโหมดการ์ดให้ทุกหน้า list อัตโนมัติ (ตารางอัด/UUID ยาว อ่านยากบนจอแคบ)
@@ -961,6 +975,7 @@ export function DataTable<T extends Record<string, unknown>>({
         pageSize:         r.config.pageSize as number | undefined,
         viewMode:         r.config.viewMode as "table" | "cards" | undefined,
         rowColorRules:    r.config.row_color_rules as RowColorRule[] | undefined,
+        tableHeight:      normalizeTableHeight(r.config.tableHeight),
         visibility:       r.visibility ?? "personal",
         is_default:       r.is_default ?? false,
         owner_name:       r.owner_name ?? null,
@@ -1111,6 +1126,7 @@ export function DataTable<T extends Record<string, unknown>>({
       columnOrder: columnOrder.filter((id) => id !== "__select__" && id !== "__actions__"),
       columnSizing, columnPinning, sorting, density, viewMode,
       pageSize: isServer ? srvPageSize : table.getState().pagination.pageSize,
+      tableHeight: userHeight,   // ความสูงกรอบตาราง (null = ไม่ผูก ใช้ค่าของแต่ละคน)
     };
     const res = await apiFetch("/api/saved-views", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -1160,6 +1176,7 @@ export function DataTable<T extends Record<string, unknown>>({
     if (view.density) setDensity(view.density);
     if (view.viewMode && !(isNarrow && showCardToggle && view.viewMode === "table")) setViewMode(view.viewMode);   // มือถือ: มุมมองที่บันทึกจากจอคอมเป็น "ตาราง" ไม่ทับการ์ด
     if (view.pageSize) setPendingDefaultPageSize(view.pageSize);
+    { const h = normalizeTableHeight(view.tableHeight); if (h) applyUserHeight(h); }   // มุมมองมีความสูง → ใช้ + จำ
     setViewRowColorRules(view.rowColorRules ?? null);   // มีกฎสีของมุมมอง → ใช้ทับ · ไม่มี → กลับไปใช้ค่าระดับตาราง
     setRowSelection({});
   };
@@ -1422,17 +1439,21 @@ export function DataTable<T extends Record<string, unknown>>({
     const el = tableScrollRef.current;
     if (!el) return;
     const recalc = () => {
+      // ความสูงตามค่าที่ตั้ง (lib/table-height): ผู้ใช้ > ค่าเริ่มต้นผู้ดูแล > พอดีจอ
+      // พอดีจอ = scroll ในตัว → หัวตาราง (thead sticky) ค้างจริง · ตารางอยู่ลึก (มีการ์ดข้างบน) ไม่ถูกบีบเหลือ 4 แถวแล้ว
       const top = el.getBoundingClientRect().top;          // ระยะจากบนจอถึงหัวตาราง
-      const baseH = Math.round(window.innerHeight - top - 12);  // พื้นที่ที่เหลือถึงล่างจอ
-      // ให้พื้นที่ตาราง "พอดีจอ" → ตาราง scroll ในตัว → หัวตาราง (thead sticky) ค้างจริง
-      // (เดิมคูณ 3 ทำให้ตารางสูงเกินจอ → หน้าเลื่อนทั้งหน้า → header ไม่ค้าง)
-      setTableMaxH(Math.max(280, baseH));
+      const firstRow = el.querySelector("tbody tr") as HTMLElement | null;
+      const head = el.querySelector("thead") as HTMLElement | null;
+      const rowH = firstRow?.getBoundingClientRect().height || (density === "compact" ? 34 : 49);
+      const headH = head?.getBoundingClientRect().height || 40;
+      const pref = userHeight ?? normalizeTableHeight(layoutSettings?.table_height);
+      setTableMaxH(resolveTableMaxHeight(pref, { viewportH: window.innerHeight, tableTop: top, rowH, headH }));
     };
     const raf = requestAnimationFrame(recalc);
     window.addEventListener("resize", recalc);
     return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", recalc); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, loading, srvLoading, srvGroupLoading, showFilterPanel, selectedCount]);
+  }, [viewMode, loading, srvLoading, srvGroupLoading, showFilterPanel, selectedCount, userHeight, layoutSettings, density]);
 
   // apply pendingDefaultPageSize หลัง table create
   useEffect(() => {
@@ -1858,6 +1879,53 @@ export function DataTable<T extends Record<string, unknown>>({
           </button>
         )}
 
+        {/* ความสูงกรอบตาราง (lib/table-height) — เลือกแบบ / คืนค่าเดิม · ลากขอบล่างตารางก็ได้ */}
+        {viewMode === "table" && (() => {
+          const adminH = normalizeTableHeight(layoutSettings?.table_height);
+          const effH = userHeight ?? adminH;
+          const isMode = (m: string, v?: number) => (effH?.mode ?? "fit") === m && (v == null || effH?.value === v);
+          const item = (active: boolean) => `w-full px-3 py-2 text-left text-sm hover:bg-slate-50 ${active ? "bg-blue-50 text-blue-700 font-medium" : "text-slate-700"}`;
+          const pick = (p: TableHeight | null) => { applyUserHeight(p); setHeightMenuOpen(false); };
+          return (
+            <div className="relative">
+              <button onClick={() => setHeightMenuOpen(o => !o)} title="ความสูงกรอบตาราง (ลากขอบล่างตารางเพื่อปรับเองก็ได้)"
+                className={`flex items-center gap-1.5 h-8 px-2.5 text-sm border rounded-md transition-colors ${userHeight ? "bg-blue-50 text-blue-700 border-blue-200" : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"}`}>
+                <span>↕</span>
+                <span className="hidden sm:inline">{tableHeightLabel(effH)}</span>
+                <span className="text-slate-400">▾</span>
+              </button>
+              {heightMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setHeightMenuOpen(false)} />
+                  <div className="absolute right-0 top-full mt-1 z-20 w-60 bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden max-h-96 overflow-y-auto">
+                    <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-50 border-b border-slate-100">ความสูงตาราง</div>
+                    <button onClick={() => pick({ mode: "fit" })} className={item(isMode("fit"))}>
+                      พอดีจอ<div className="text-[11px] text-slate-400 font-normal">ยาวถึงล่างจอ หัวตารางค้าง</div>
+                    </button>
+                    <button onClick={() => pick({ mode: "all" })} className={item(isMode("all"))}>
+                      สูงตามจำนวนแถว<div className="text-[11px] text-slate-400 font-normal">ไม่เลื่อนในกรอบ เลื่อนทั้งหน้าแทน</div>
+                    </button>
+                    <div className="px-3 pt-2 pb-1 text-[11px] text-slate-400">กำหนดเป็นจำนวนแถว</div>
+                    <div className="px-3 pb-2 flex flex-wrap gap-1">
+                      {TABLE_HEIGHT_ROW_CHOICES.map(n => (
+                        <button key={n} onClick={() => pick({ mode: "rows", value: n })}
+                          className={`h-7 px-2.5 text-xs rounded border ${isMode("rows", n) ? "bg-blue-50 text-blue-700 border-blue-200" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{n}</button>
+                      ))}
+                    </div>
+                    {effH?.mode === "px" && <div className="px-3 pb-2 text-[11px] text-slate-500">ตอนนี้: ลากเอง {effH.value}px</div>}
+                    <div className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-100">หรือลากแถบขีดใต้ตารางเพื่อปรับเอง</div>
+                    {userHeight && (
+                      <button onClick={() => pick(null)} className="w-full px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50 border-t border-slate-100">
+                        ↺ คืนค่าเดิม{adminH ? ` (${tableHeightLabel(adminH)} ตามที่ผู้ดูแลตั้ง)` : " (พอดีจอ)"}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Group by (จัดกลุ่ม) — เฉพาะ table (client + server แบบ A) */}
         {viewMode === "table" && (
           <div className="relative">
@@ -2036,7 +2104,8 @@ export function DataTable<T extends Record<string, unknown>>({
       )}
 
       {/* Table / Cards — scroll ในตัว (สูงพอดีจอ) เพื่อให้ header (thead sticky) ค้างเวลาเลื่อน */}
-      <div ref={tableScrollRef} className="flex-1 overflow-auto" style={tableMaxH ? { maxHeight: tableMaxH } : undefined}>
+      <div ref={tableScrollRef} className="flex-1 overflow-auto"
+        style={dragH != null ? { maxHeight: dragH, height: dragH } : tableMaxH ? { maxHeight: tableMaxH } : undefined}>
         {/* เฟส 4: เตือนเมื่อจัดกลุ่มจากตัวอย่าง (ข้อมูลเกิน cap) */}
         {isGrouped && srvGroupCapped && !srvGroupLoading && (
           <div className="mb-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-700">
@@ -2379,6 +2448,39 @@ export function DataTable<T extends Record<string, unknown>>({
           </table>
         )}
       </div>
+
+      {/* แถบลากปรับความสูงกรอบตาราง (lib/table-height) — ลาก = ตั้งเอง (จำไว้) · ดับเบิลคลิก = คืนค่าเดิม */}
+      {viewMode === "table" && (
+        <div
+          role="separator" aria-orientation="horizontal" aria-label="ลากเพื่อปรับความสูงตาราง"
+          title="ลากเพื่อปรับความสูงตาราง · ดับเบิลคลิก = คืนค่าเดิม"
+          className={`group flex items-center justify-center cursor-ns-resize select-none bg-white border-t border-slate-100 hover:bg-slate-50 ${isNarrow ? "h-5" : "h-2.5"}`}
+          style={{ touchAction: "none" }}
+          onPointerDown={(e) => {
+            const el = tableScrollRef.current;
+            if (!el) return;
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            const startY = e.clientY;
+            const startH = el.getBoundingClientRect().height;
+            let last = startH;
+            const move = (ev: PointerEvent) => { last = clampPx(startH + ev.clientY - startY); setDragH(last); };
+            const up = () => {
+              window.removeEventListener("pointermove", move);
+              window.removeEventListener("pointerup", up);
+              window.removeEventListener("pointercancel", up);
+              setDragH(null);
+              if (Math.abs(last - startH) >= 4) applyUserHeight({ mode: "px", value: last });
+            };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", up);
+            window.addEventListener("pointercancel", up);
+          }}
+          onDoubleClick={() => applyUserHeight(null)}
+        >
+          <span className={`rounded-full bg-slate-300 group-hover:bg-slate-400 ${isNarrow ? "w-12 h-1.5" : "w-10 h-1"}`} />
+        </div>
+      )}
 
       {/* Pagination (รองรับทั้ง client + server mode) — ซ่อนตอนจัดกลุ่ม (โชว์ทุกแถว) */}
       {!loading && !error && !isGrouped && (() => {

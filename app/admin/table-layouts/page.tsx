@@ -23,6 +23,7 @@ import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
+import { TABLE_HEIGHT_ROW_CHOICES } from "@/lib/table-height";
 import type { TableLayout, TableLayoutColumn } from "@/app/api/table-layouts/route";
 import type { AdminTableLayoutsResponse } from "@/app/api/admin/table-layouts/route";
 
@@ -245,6 +246,31 @@ export default function AdminTableLayoutsPage() {
                       <option value="table">📋 Table</option>
                       <option value="cards">🃏 Cards</option>
                     </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-600">ความสูงตาราง (เริ่มต้น)</span>
+                    {(() => {
+                      const th = draft.settings?.table_height ?? null;
+                      const cur = !th || th.mode === "fit" ? "" : th.mode === "all" ? "all" : `${th.mode}:${th.value ?? ""}`;
+                      const knownPx = th?.mode === "px" ? [cur] : [];
+                      return (
+                        <select value={cur} disabled={!canEdit}
+                          title="ผู้ใช้แต่ละคนยังปรับเองได้ (ปุ่ม ↕ / ลากขอบล่างตาราง)"
+                          onChange={e => {
+                            const v = e.target.value;
+                            const table_height = v === "" ? null
+                              : v === "all" ? { mode: "all" as const }
+                              : { mode: v.split(":")[0] as "rows" | "px", value: Number(v.split(":")[1]) };
+                            update({ settings: { ...(draft.settings ?? {}), table_height } });
+                          }}
+                          className="w-full h-9 mt-0.5 px-2 text-sm border border-slate-200 rounded bg-white">
+                          <option value="">พอดีจอ</option>
+                          <option value="all">สูงตามจำนวนแถว</option>
+                          {TABLE_HEIGHT_ROW_CHOICES.map(n => <option key={n} value={`rows:${n}`}>{n} แถว</option>)}
+                          {knownPx.map(v => <option key={v} value={v}>{th?.value}px</option>)}
+                        </select>
+                      );
+                    })()}
                   </label>
 
                   <label className="block col-span-3">
