@@ -12,6 +12,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { toTHB, fmtBaht, fmtCost, invoiceFileIcon, type SubSettings, type SubInvoice, type Currency, type Subscription } from "@/lib/subscriptions";
 import { MissingInvoicesPanel } from "./missing-invoices-panel";
 import { InvoiceEditModal } from "./invoice-edit-modal";
+import { isBillDeletePending, scheduleBillDelete } from "./bill-delete";
 
 type InvoiceRow = SubInvoice & { sub_name: string | null; sub_email: string | null; sub_profile: string | null; sub_card_name: string | null };
 
@@ -42,7 +43,7 @@ export function AllInvoicesView({ canEdit, settings, subs }: { canEdit: boolean;
       const res = await apiFetch("/api/subscriptions/invoices");
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      setRows((j.data ?? []) as InvoiceRow[]);
+      setRows(((j.data ?? []) as InvoiceRow[]).filter((r) => !isBillDeletePending(r.id)));
       setMonths((j.months ?? []) as string[]);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "โหลดใบเสร็จไม่สำเร็จ");
@@ -59,17 +60,28 @@ export function AllInvoicesView({ canEdit, settings, subs }: { canEdit: boolean;
     [filtered, settings],
   );
 
-  const handleDelete = useCallback(async (inv: InvoiceRow) => {
-    if (!confirm(`ลบใบเสร็จ "${inv.file_name}"?`)) return;
-    try {
-      const res = await apiFetch(`/api/subscriptions/${inv.subscription_id}/invoices/${inv.id}`, { method: "DELETE" });
-      const j = await res.json();
-      if (j.error) throw new Error(j.error);
-      toast.success("ลบใบเสร็จแล้ว");
-      setRows((prev) => prev.filter((r) => r.id !== inv.id));
-      setTick((t) => t + 1); // ลบแล้วเดือนนั้นอาจกลับไปเป็น "บิลที่ยังขาด"
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); }
-  }, [toast]);
+  // ลบแบบย้อนกลับได้ (ตัวจับเวลากลางเดียวกับแผงบิลในฟอร์ม) — ซ่อนแถวทันที ลบจริงเมื่อปุ่ม "ย้อนกลับ" หมดเวลา
+  const handleDelete = useCallback((inv: InvoiceRow) => {
+    let at = -1;
+    setRows((prev) => { at = prev.findIndex((r) => r.id === inv.id); return prev.filter((r) => r.id !== inv.id); });
+    const label = `${inv.sub_name ? `${inv.sub_name} · ` : ""}${fmtMonth(inv.month)}`;
+    const cancel = scheduleBillDelete(inv.subscription_id, inv.id, {
+      onDone: () => setTick((t) => t + 1), // ลบแล้วเดือนนั้นอาจกลับไปเป็น "บิลที่ยังขาด"
+      onError: (e) => {
+        toast.error(`ลบใบเสร็จ ${label} ไม่สำเร็จ`, { details: e });
+        void load();
+      },
+    });
+    toast.undo(`ลบใบเสร็จ ${label} แล้ว`, () => {
+      if (!cancel()) return; // หมดเวลา ลบไปแล้ว
+      setRows((prev) => {
+        if (prev.some((r) => r.id === inv.id)) return prev;
+        const next = [...prev];
+        next.splice(at < 0 ? next.length : Math.min(at, next.length), 0, inv);
+        return next;
+      });
+    });
+  }, [toast, load]);
 
   const openEditInv = useCallback((inv: InvoiceRow) => setEditInv(inv), []);
 

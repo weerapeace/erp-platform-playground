@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { useToast, UNDO_MS } from "@/components/toast";
+import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { canSearchMail, openGmailSearch } from "@/lib/gmail-search";
 import {
@@ -26,10 +26,8 @@ import {
 import { InvoiceEditModal } from "./invoice-edit-modal";
 import { MailBillsModal, type MailBillsTarget } from "./mail-bills-modal";
 import { useGmailConnections } from "./use-gmail-connections";
-
-// ลบแบบย้อนกลับได้: รอจนปุ่ม "ย้อนกลับ" หมดเวลาแล้วค่อยลบจริง (ตัวจับเวลาอยู่ระดับโมดูล — ปิดฟอร์มแล้วยังลบตามเวลา
-// ส่วนปิดเบราว์เซอร์ก่อนหมดเวลา = ยังไม่ลบ ปลอดภัยฝั่งไม่หาย)
-const pendingDeletes = new Map<string, ReturnType<typeof setTimeout>>();
+// ลบแบบย้อนกลับได้ — ตัวจับเวลากลางใช้ร่วมกับแท็บใบเสร็จรวม
+import { isBillDeletePending, scheduleBillDelete } from "./bill-delete";
 
 type Pending = { file: File; month: string; amount: number | null; currency: string | null; detecting: boolean; unreadable: boolean };
 
@@ -72,7 +70,7 @@ export function SubBillsPanel({ sub, canEdit, settings, onSummary, className = "
       const j = await res.json();
       if (j.error) throw new Error(j.error);
       if (!mounted.current) return;
-      setInvoices(((j.data ?? []) as SubInvoice[]).filter((i) => !pendingDeletes.has(i.id)));
+      setInvoices(((j.data ?? []) as SubInvoice[]).filter((i) => !isBillDeletePending(i.id)));
       setSkipped((j.skipped ?? []) as string[]);
     } catch (e) {
       if (mounted.current) setLoadErr(e instanceof Error ? e.message : "โหลดบิลไม่สำเร็จ");
@@ -163,22 +161,14 @@ export function SubBillsPanel({ sub, canEdit, settings, onSummary, className = "
   // ── ลบบิล (ย้อนกลับได้) ──
   const removeBill = (inv: SubInvoice) => {
     setInvoices((prev) => prev.filter((i) => i.id !== inv.id));
-    const timer = setTimeout(async () => {
-      pendingDeletes.delete(inv.id);
-      try {
-        const res = await apiFetch(`/api/subscriptions/${sub.id}/invoices/${inv.id}`, { method: "DELETE" });
-        const j = await res.json();
-        if (j.error) throw new Error(j.error);
-      } catch (e) {
+    const cancel = scheduleBillDelete(sub.id, inv.id, {
+      onError: (e) => {
         toast.error(`ลบบิล ${fmtBillMonth(inv.month)} ไม่สำเร็จ`, { details: e });
         if (mounted.current) void load();
-      }
-    }, UNDO_MS + 400);
-    pendingDeletes.set(inv.id, timer);
+      },
+    });
     toast.undo(`ลบบิล ${fmtBillMonth(inv.month)} แล้ว`, () => {
-      const t = pendingDeletes.get(inv.id);
-      if (!t) return; // หมดเวลา ลบไปแล้ว
-      clearTimeout(t); pendingDeletes.delete(inv.id);
+      if (!cancel()) return; // หมดเวลา ลบไปแล้ว
       if (mounted.current) setInvoices((prev) => [...prev, inv].sort((a, b) => b.month.localeCompare(a.month)));
     });
   };
