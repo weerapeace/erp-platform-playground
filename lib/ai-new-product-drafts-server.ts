@@ -5,6 +5,7 @@
  *   คนตรวจ: กระดิ่ง (กฎ ai_draft.new_product) → ฟอร์ม "เพิ่ม Parent SKU" เดิม เติมค่าจากร่าง (?new=1&ai_draft=<id> · components/master-crud)
  *     → กดบันทึก = สร้าง Parent ทางกลางเดิม → applyNewParentDraft: สร้าง SKU ลูก + ผูกเข้างาน + ปิดร่าง + แจ้งคนร่าง
  *   ส่งกลับ/ทิ้ง/กู้ = ของเดิม returnDraft/discardDraft/restoreDraft (lib/ai-drafts-server)
+ * สร้างตรง (ไม่ผ่านร่าง) สำหรับคนมีสิทธิ์สร้างสินค้า = createNewParentDirect (ล่างสุด)
  * ใช้ที่: ประตู Claude create_product_draft · /api/ai-drafts/[id]/new-product · docs/ai-connect.md
  */
 import { randomUUID } from "node:crypto";
@@ -117,27 +118,9 @@ export async function applyNewParentDraft(admin: Admin, id: string, parentId: st
   const p = par as { id: string; code: string; name_th: string | null; brand_id: string | null } | null;
   if (!p) return { ok: false, status: 404, error: "ไม่พบสินค้าที่เพิ่งสร้าง" };
 
-  const codes = d.f.skus.map((k) => k.code);
-  const { data: exist } = codes.length ? await admin.from("skus_v2").select("code").in("code", codes) : { data: [] as unknown[] };
-  const taken = new Set(((exist ?? []) as { code: string }[]).map((r) => r.code));
-  const rows = d.f.skus.filter((k) => !taken.has(k.code)).map((k) => ({
-    code: k.code, name_th: [p.name_th ?? p.code, k.color_th].filter(Boolean).join(" "), parent_sku_id: p.id,
-    color: k.color, color_th: k.color_th, is_active: true, sale_ok: true, purchase_ok: true,
-  }));
-  let created: string[] = [];
-  if (rows.length) {
-    const { data: ins, error } = await admin.from("skus_v2").insert(rows).select("code");
-    if (error) return { ok: false, status: 400, error: `สร้างสินค้าแม่แล้ว แต่สร้าง SKU ลูกไม่สำเร็จ: ${error.message} — เพิ่ม SKU เองในหน้าสินค้า` };
-    created = ((ins ?? []) as { code: string }[]).map((r) => r.code);
-  }
-
-  let linked: string | null = null;
-  if (d.f.task_id) {
-    const { data: links } = await admin.from("erp_creative_task_parent_skus").select("parent_sku_id").eq("task_id", d.f.task_id);
-    const cur = ((links ?? []) as { parent_sku_id: string }[]).map((l) => l.parent_sku_id);
-    const r = await updateCreativeTask(admin, d.f.task_id, { parent_sku_ids: [...new Set([...cur, p.id])] }, { id: reviewer.id, email: reviewer.name }, can);
-    if (r.ok) linked = String((r.data as { task_no?: string }).task_no ?? d.f.task_id);
-  }
+  const kids = await createChildSkusAndLink(admin, d.f, p, reviewer, can);
+  if (!kids.ok) return { ok: false, status: 400, error: `สร้างสินค้าแม่แล้ว แต่สร้าง SKU ลูกไม่สำเร็จ: ${kids.error} — เพิ่ม SKU เองในหน้าสินค้า` };
+  const { created, taken, linked } = kids;
 
   const now = new Date().toISOString();
   await admin.from("ai_drafts").update({
@@ -156,4 +139,86 @@ export async function applyNewParentDraft(admin: Admin, id: string, parentId: st
     }).then(() => undefined, () => undefined);
   }
   return { ok: true, created_skus: created, skipped_skus: [...taken], linked_task: linked };
+}
+
+/** สร้าง SKU ลูก (ข้ามรหัสที่มีแล้ว) + ผูก Parent เข้างาน — ใช้ทั้งตอนอนุมัติร่าง และตอนสร้างตรง */
+async function createChildSkusAndLink(admin: Admin, f: NewParentFields, p: { id: string; code: string; name_th: string | null }, actor: { id: string; name: string }, can: (p: string) => boolean | Promise<boolean>):
+  Promise<{ ok: true; created: string[]; createdIds: string[]; taken: Set<string>; linked: string | null } | { ok: false; error: string }> {
+  const codes = f.skus.map((k) => k.code);
+  const { data: exist } = codes.length ? await admin.from("skus_v2").select("code").in("code", codes) : { data: [] as unknown[] };
+  const taken = new Set(((exist ?? []) as { code: string }[]).map((r) => r.code));
+  const rows = f.skus.filter((k) => !taken.has(k.code)).map((k) => ({
+    code: k.code, name_th: [p.name_th ?? p.code, k.color_th].filter(Boolean).join(" "), parent_sku_id: p.id,
+    color: k.color, color_th: k.color_th, is_active: true, sale_ok: true, purchase_ok: true,
+  }));
+  let created: string[] = []; let createdIds: string[] = [];
+  if (rows.length) {
+    const { data: ins, error } = await admin.from("skus_v2").insert(rows).select("id, code");
+    if (error) return { ok: false, error: error.message };
+    created = ((ins ?? []) as { code: string }[]).map((r) => r.code);
+    createdIds = ((ins ?? []) as { id: string }[]).map((r) => r.id);
+  }
+  let linked: string | null = null;
+  if (f.task_id) {
+    const { data: links } = await admin.from("erp_creative_task_parent_skus").select("parent_sku_id").eq("task_id", f.task_id);
+    const cur = ((links ?? []) as { parent_sku_id: string }[]).map((l) => l.parent_sku_id);
+    const r = await updateCreativeTask(admin, f.task_id, { parent_sku_ids: [...new Set([...cur, p.id])] }, { id: actor.id, email: actor.name }, can);
+    if (r.ok) linked = String((r.data as { task_no?: string }).task_no ?? f.task_id);
+  }
+  return { ok: true, created, createdIds, taken, linked };
+}
+
+/**
+ * 🆕 สร้างสินค้าใหม่ทันที (ไม่ผ่านร่าง) — เจ้าของสั่ง 2026-12-01: คนที่มีสิทธิ์สร้างสินค้า (products.create) + การเชื่อมต่อแบบบันทึกตรง
+ *   Claude สรุปให้ยืนยันก่อน แล้วสร้าง Parent + SKU ลูก + ผูกงาน · audit "create" + "ai_connect.product_create" (ใช้ย้อน)
+ *   SKU ลูกพลาด = ลบ Parent ที่เพิ่งสร้างคืน (กันของค้างครึ่ง ๆ เหมือนตัวช่วยสร้าง SKU จากใบงานออกแบบ)
+ *   ย้อน = undoNewParentDirect: เอาออกจากงาน + ปิดใช้งาน (เก็บเข้าคลัง · กู้คืนได้ในหน้า Parent SKU)
+ */
+export async function createNewParentDirect(admin: Admin, f: NewParentFields, actor: { id: string; name: string }, can: (p: string) => boolean | Promise<boolean>, meta: { via: string; tokenId: string | null; note: string | null }):
+  Promise<{ ok: true; parent_id: string; created_skus: string[]; skipped_skus: string[]; linked_task: string | null } | { ok: false; error: string }> {
+  const check = await checkNewParent(admin, f);
+  if (check.errors.length) return { ok: false, error: check.errors.join(" · ") };
+  const { data: par, error } = await admin.from("parent_skus_v2").insert({
+    code: f.code, name_th: f.name_th, name_en: f.name_en, brand_id: f.brand_id, platform_category_id: f.platform_category_id,
+    product_family: "general", is_active: true,
+  }).select("id, code, name_th").single();
+  if (error || !par) return { ok: false, error: error?.message?.includes("duplicate") ? `รหัส ${f.code} มีอยู่แล้ว` : "สร้างสินค้าแม่ไม่สำเร็จ ลองใหม่อีกครั้ง" };
+  const p = par as { id: string; code: string; name_th: string | null };
+  const kids = await createChildSkusAndLink(admin, f, p, actor, can);
+  if (!kids.ok) {
+    await admin.from("parent_skus_v2").delete().eq("id", p.id);
+    return { ok: false, error: `สร้าง SKU ลูกไม่สำเร็จ (${kids.error}) — ยังไม่ได้สร้างอะไร` };
+  }
+  await writeAudit(admin, { action: "create", entityType: "parent_skus_v2", entityId: p.id, actorId: actor.id, actorName: actor.name, metadata: { entity: "parent-skus", source: "ai_connect", via: meta.via } });
+  await writeAudit(admin, {
+    action: "ai_connect.product_create", entityType: "parent_skus_v2", entityId: p.id, actorId: actor.id, actorName: actor.name,
+    metadata: {
+      code: p.code, parent_id: p.id, sku_ids: kids.createdIds, created_skus: kids.created, skipped_skus: [...kids.taken],
+      task_id: kids.linked ? f.task_id : null, linked_task: kids.linked, via: meta.via, token_id: meta.tokenId, note: meta.note,
+      changes: { new_product: { old: null, new: p.code } },
+    },
+  });
+  return { ok: true, parent_id: p.id, created_skus: kids.created, skipped_skus: [...kids.taken], linked_task: kids.linked };
+}
+
+/** ย้อนการสร้างตรง: เอาออกจากงาน + ปิดใช้งาน Parent และ SKU ลูกที่สร้างรอบนั้น (ไม่ลบ · กู้ได้) */
+export async function undoNewParentDirect(admin: Admin, m: Record<string, unknown>, actor: { id: string; name: string }, can: (p: string) => boolean | Promise<boolean>): Promise<{ ok: boolean; note: string }> {
+  const parentId = String(m.parent_id ?? "");
+  if (!parentId) return { ok: false, note: "missing product id" };
+  const taskId = typeof m.task_id === "string" ? m.task_id : null;
+  if (taskId) {
+    const { data: links } = await admin.from("erp_creative_task_parent_skus").select("parent_sku_id").eq("task_id", taskId);
+    const cur = ((links ?? []) as { parent_sku_id: string }[]).map((l) => l.parent_sku_id);
+    if (cur.includes(parentId)) await updateCreativeTask(admin, taskId, { parent_sku_ids: cur.filter((x) => x !== parentId) }, { id: actor.id, email: actor.name }, can);
+  }
+  const skuIds = (Array.isArray(m.sku_ids) ? m.sku_ids : []).map(String).filter(Boolean);
+  const now = new Date().toISOString();
+  if (skuIds.length) await admin.from("skus_v2").update({ is_active: false, updated_at: now }).in("id", skuIds);
+  const { error } = await admin.from("parent_skus_v2").update({ is_active: false, updated_at: now }).eq("id", parentId);
+  if (error) return { ok: false, note: "couldn't archive the product" };
+  await writeAudit(admin, {
+    action: "update", entityType: "parent_skus_v2", entityId: parentId, actorId: actor.id, actorName: actor.name,
+    metadata: { source: "ai_connect undo", changes: { is_active: { old: true, new: false } }, skus_archived: skuIds.length },
+  });
+  return { ok: true, note: `product ${String(m.code ?? "")} archived${skuIds.length ? ` with ${skuIds.length} SKU(s)` : ""}${taskId ? " and removed from the task" : ""} — restorable on the Parent SKU page (show inactive)` };
 }

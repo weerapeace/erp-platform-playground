@@ -16,7 +16,7 @@ import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/pro
 import { createDraft } from "@/lib/ai-drafts-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
-import { checkNewParent, cleanNewParent, createNewParentDraft } from "@/lib/ai-new-product-drafts-server";
+import { checkNewParent, cleanNewParent, createNewParentDirect, createNewParentDraft } from "@/lib/ai-new-product-drafts-server";
 import { findTransition, listCreativeWorkflow, REVIEW_KINDS } from "@/lib/creative-statuses-server";
 import { bodyFromTemplate, loadTemplateContext, matchTemplate, templatesFor } from "@/lib/task-template-apply";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
@@ -173,8 +173,8 @@ export const TASK_TOOLS = [
   },
   {
     name: "create_product_draft",
-    title: "Draft a NEW product (Parent SKU + colour SKUs) for review",
-    description: "When a product doesn't exist yet: draft a new Parent SKU (code, Thai + English name, brand, central listing category) plus its colour SKUs (code + Thai/English colour). It is NOT created yet — a reviewer gets a bell, opens the ERP's normal 'add Parent SKU' form pre-filled from this draft, and saving it creates the product + colour SKUs and links it to the task you name. Call WITHOUT confirm first: it checks the code isn't taken (and warns about similar codes) and lists central categories if missing; then confirm=true after a yes. undo_last discards it; if the reviewer sends it back, revise and call again (replaces the old draft).",
+    title: "Add a NEW product (Parent SKU + colour SKUs) — created now, or drafted for review",
+    description: "When a product doesn't exist yet: a new Parent SKU (code, Thai + English name, brand, central listing category) plus its colour SKUs (code + Thai/English colour), linked to a task if given. Call WITHOUT confirm first: it checks the code isn't taken (warns about similar codes), lists central categories if missing, and says in `will` what confirm does: 'create_now' (the user may create products and saves directly → show a short summary, then confirm=true after a yes creates it at once) or 'draft_for_review' (a reviewer gets a bell, opens the ERP's normal 'add Parent SKU' form pre-filled, and saving it creates the product). as_draft=true forces a draft even for users who could create. undo_last archives a created product (removes it from the task) or discards a draft; if a reviewer sends a draft back, revise and call again (replaces the old draft).",
     inputSchema: {
       type: "object",
       properties: {
@@ -183,8 +183,9 @@ export const TASK_TOOLS = [
         brand: { type: "string" },
         central_category: { type: "string", description: "Central listing category (หมวดกลางสำหรับลงขาย) — name or id; get_field_options field=platform_category lists them" },
         skus: { type: "array", items: { type: "object", properties: { code: { type: "string", description: "Optional — default <code>-01, -02 …" }, color_th: { type: "string" }, color: { type: "string", description: "English colour" } }, additionalProperties: false } },
-        task: { type: "string", description: "Task CT-… to link the product to after approval (optional)" },
-        note: { type: "string", description: "Note for the reviewer" },
+        task: { type: "string", description: "Task CT-… to link the product to (optional)" },
+        note: { type: "string", description: "Note for the reviewer (drafts)" },
+        as_draft: { type: "boolean", description: "Send as a draft for review even if this user could create it directly" },
         confirm: { type: "boolean" },
       },
       required: ["code", "name_th"], additionalProperties: false,
@@ -819,16 +820,36 @@ async function createProductDraftTool(ctx: AiConnectCtx, args: Record<string, un
     skus: fields.skus.map((k) => `${k.code}${k.color_th || k.color ? ` — ${[k.color_th, k.color].filter(Boolean).join(" / ")}` : ""}`),
     link_to_task: task?.task_no ?? null,
   };
+  // คนที่มีสิทธิ์สร้างสินค้า + บันทึกตรง → สร้างเลยหลังยืนยัน (เจ้าของสั่ง 2026-12-01) · คนอื่น/ขอเป็นร่าง → ร่างให้คนตรวจ
+  const direct = ctx.mode === "direct" && ctx.can("products.create") && args.as_draft !== true;
+  const sum = `${fields.code} ${fields.name_th}${fields.skus.length ? ` กับ SKU สี ${fields.skus.length} ตัว` : ""}${task ? ` แล้วผูกงาน ${task.task_no}` : ""}`;
   if (args.confirm !== true || problems.length || !cat) {
     return json({
       say: problems.length
-        ? (ctx.lang === "th" ? `ยังส่งร่างไม่ได้ครับ: ${problems.join(" · ")}` : `Can't draft yet: ${problems.join(" · ")}`)
+        ? (ctx.lang === "th" ? `ยังทำไม่ได้ครับ: ${problems.join(" · ")}` : `Can't do it yet: ${problems.join(" · ")}`)
         : !cat ? (ctx.lang === "th" ? "ต้องเลือกหมวดกลางสำหรับลงขายก่อนครับ" : "Pick a central listing category first.")
-        : (ctx.lang === "th" ? `ร่างสินค้าใหม่ ${fields.code} ${fields.name_th}${fields.skus.length ? ` กับ SKU สี ${fields.skus.length} ตัว` : ""}${task ? ` แล้วผูกงาน ${task.task_no}` : ""} ส่งให้หัวหน้าตรวจไหมครับ` : `Draft new product ${fields.code}${fields.skus.length ? ` with ${fields.skus.length} colour SKUs` : ""} for review. Send?`),
+        : direct ? (ctx.lang === "th" ? `สร้างสินค้าใหม่ ${sum} เลยไหมครับ` : `Create new product ${fields.code}${fields.skus.length ? ` with ${fields.skus.length} colour SKUs` : ""} now?`)
+        : (ctx.lang === "th" ? `ร่างสินค้าใหม่ ${sum} ส่งให้หัวหน้าตรวจไหมครับ` : `Draft new product ${fields.code}${fields.skus.length ? ` with ${fields.skus.length} colour SKUs` : ""} for review. Send?`),
+      will: direct ? "create_now" : "draft_for_review",
       preview, problems: problems.length ? problems : undefined,
       similar_codes: check.near.length ? check.near : undefined,
       central_category_choices: cat ? undefined : catList.map((c) => c.name),
-      next: "Fix problems / pick a category with the user, then call again with confirm=true after a yes. It's only a draft — a reviewer approves it in the ERP.",
+      next: direct
+        ? "Show the user this summary (code, names, brand, category, colour SKUs, task, any similar codes) and ask once. confirm=true after a yes creates it immediately. If they want someone to check it first, call with as_draft=true."
+        : "Fix problems / pick a category with the user, then call again with confirm=true after a yes. It's only a draft — a reviewer approves it in the ERP.",
+    });
+  }
+  if (direct) {
+    const r = await createNewParentDirect(ctx.admin, fields, { id: ctx.user.id, name: ctx.user.name }, (p) => ctx.can(p), { via: viaLabel(ctx.token.client), tokenId: ctx.token.id, note: clean(args.note, 1000) || null });
+    if (!r.ok) return err(r.error);
+    return json({
+      say: ctx.lang === "th"
+        ? `สร้างสินค้า ${fields.code} แล้วครับ${r.created_skus.length ? ` SKU สี ${r.created_skus.length} ตัว` : ""}${r.linked_task ? ` ผูกงาน ${r.linked_task} แล้ว` : ""}${r.skipped_skus.length ? ` (ข้าม ${r.skipped_skus.join(", ")} เพราะมีแล้ว)` : ""}`
+        : `Created ${fields.code}${r.created_skus.length ? ` with ${r.created_skus.length} colour SKUs` : ""}${r.linked_task ? `, linked to ${r.linked_task}` : ""}.`,
+      result: "created", parent_id: r.parent_id, ...preview, created_skus: r.created_skus, skipped_skus: r.skipped_skus.length ? r.skipped_skus : undefined,
+      linked_task: r.linked_task, erp_link: `${appBaseUrl()}/master/parent-skus?open=${r.parent_id}`,
+      undo: "undo_last archives it (and removes it from the task).",
+      next: "Offer to write the product details now (start_job / save_product_text) or check the task's readiness.",
     });
   }
   const r = await createNewParentDraft(ctx.admin, { fields, note: clean(args.note, 1000) || null, lang: ctx.lang, source: ctx.token.client, via: viaLabel(ctx.token.client), tokenId: ctx.token.id, user: ctx.user });

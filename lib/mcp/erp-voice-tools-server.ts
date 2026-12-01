@@ -16,6 +16,7 @@ import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { globalSearch } from "@/lib/global-search-server";
 import { taskIdsForUser, setSubtaskAssignees } from "@/lib/creative-tasks-server";
 import { listDrafts, discardDraft } from "@/lib/ai-drafts-server";
+import { undoNewParentDirect } from "@/lib/ai-new-product-drafts-server";
 import { restoreVersionRound } from "@/lib/record-version-round-server";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { bellAllowed } from "@/lib/bell-switch";
@@ -234,7 +235,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -242,7 +243,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -250,6 +251,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const what: Record<string, string> = {
     update: T(ctx, `การบันทึก ${(m.changed_fields as string[] | undefined)?.length ?? ""} ช่องของสินค้า ${label(m.code ?? m.record_label)}`, `the save of ${(m.changed_fields as string[] | undefined)?.length ?? ""} field(s) on product ${label(m.code ?? m.record_label)}`),
     "ai_draft.create": T(ctx, `ร่างของสินค้า ${label(m.code)}`, `the draft for product ${label(m.code)}`),
+    "ai_connect.product_create": T(ctx, `การสร้างสินค้า ${label(m.code)} (จะเก็บเข้าคลัง ไม่ลบ)`, `creating product ${label(m.code)} (it will be archived, not deleted)`),
     "ai_connect.task_create": T(ctx, `งาน ${label(m.task_no)} ที่เพิ่งสร้าง`, `the task ${label(m.task_no)} you created`),
     "ai_connect.task_update": T(ctx, `การแก้งาน ${label(m.task_no)}`, `the edit of task ${label(m.task_no)}`),
     "ai_connect.task_status": T(ctx, `การย้ายสถานะงาน ${label(m.task_no)}`, `the status change of task ${label(m.task_no)}`),
@@ -266,6 +268,9 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   } else if (pick.action === "ai_draft.create") {
     const r = await discardDraft(ctx.admin, String(m.draft_id ?? ""), ctx.user);
     ok = r.ok; note = r.ok ? "draft discarded (restorable for 30 days)" : r.error;
+  } else if (pick.action === "ai_connect.product_create") {
+    const r = await undoNewParentDirect(ctx.admin, m, { id: ctx.user.id, name: ctx.user.name }, (p) => ctx.can(p));
+    ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.task_create") {
     const r = await undoCreateTask(ctx, { task: String(m.task_no ?? pick.entity_id ?? "") });
     ok = !r.isError; note = r.content[0]?.text ?? "";

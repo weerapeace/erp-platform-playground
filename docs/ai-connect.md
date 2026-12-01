@@ -196,6 +196,7 @@
 - **คนตรวจ**: กระดิ่งกฎ `ai_draft.new_product` (แอดมิน/ผู้จัดการ · migration 202612301800 · แก้คนรับที่หน้ากฎแจ้งเตือน) → `/master/parent-skus?new=1&ai_draft=<id>` = ฟอร์มเพิ่ม Parent เดิม (components/master-crud) เติมค่าจากร่าง + แถบ `AiNewProductDraftBanner` (components/ai-draft-review/new-product-banner) โชว์ SKU สี/งาน/โน้ต/รหัสใกล้เคียง/ปัญหา · **กดบันทึก = อนุมัติ** → `POST /api/ai-drafts/[id]/new-product {parent_id}` สร้าง SKU ลูก (ข้ามรหัสที่มีแล้ว) + ผูกงาน (updateCreativeTask) + ปิดร่าง (applied · base.parent_id) + กระดิ่งถึงคนร่าง
 - ส่งกลับให้แก้ / ไม่ใช้ร่างนี้ (ทิ้ง กู้ได้ 30 วัน + ปุ่มย้อนกลับ) = `POST /api/ai-drafts/[id]` ของเดิม · คนร่างพูด "ย้อนเมื่อกี้" = ทิ้งร่าง
 - ร่างของฉัน (หน้าเชื่อม AI) / list_my_drafts แสดง "สินค้าใหม่ <รหัส>" · อนุมัติแล้วลิงก์ไปสินค้าที่สร้าง
+- **สร้างตรง ไม่ต้องร่าง (เจ้าของสั่ง 2026-12-01)**: ผู้ใช้ที่มีสิทธิ์ `products.create` + การเชื่อมต่อแบบบันทึกตรง (`mode = direct`) → พรีวิวบอก `will: "create_now"` → Claude สรุปให้ยืนยัน → confirm = `createNewParentDirect` สร้าง Parent + SKU สี + ผูกงานทันที (SKU พลาด = ลบ Parent ที่เพิ่งสร้างคืน) · audit `create` + `ai_connect.product_create` · พูด "ย้อนเมื่อกี้" = `undoNewParentDirect` เอาออกจากงาน + ปิดใช้งาน Parent/SKU รอบนั้น (เก็บเข้าคลัง ไม่ลบ · กู้ในหน้า Parent SKU) · คนอื่น/โหมดร่าง/สั่ง `as_draft=true` = ร่างให้คนตรวจเหมือนเดิม
 
 ## แก้ไข · ย้อนกลับ · ลบ
 
