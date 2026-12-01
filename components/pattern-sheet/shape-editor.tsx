@@ -21,7 +21,7 @@
  *   <ShapeEditor open onClose initial={[{ shape, holes, count, allow, name, mats }]} materials={[{ id, name }]} onSave={(r) => …} />
  * สูตร: lib/pattern-shape · ใช้ที่: แท็บตีราคา ใบงานออกแบบ (components/design-sheet-detail) · คู่มือ docs/pattern-sheet.md
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ERPModal } from "@/components/modal";
 import { wheelAction } from "@/lib/board-kit";
 import { Icon } from "@/components/icon";
@@ -30,6 +30,22 @@ import { MaterialAddSelect } from "@/components/material-quick-create";
 import type { QuickMaterial } from "@/lib/material-quick-create";
 import { boardMatColors, fitFontSize } from "@/lib/pattern-mat-colors";
 import { useUserPref } from "@/lib/use-user-pref";
+import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
+
+/** หัวข้อพับ/กางในแผงขวา (จำต่อคนผ่าน open/onToggle ของแม่) */
+function FoldSection({ title, open, onToggle, children, right }: { title: ReactNode; open: boolean; onToggle: () => void; children: ReactNode; right?: ReactNode }) {
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white">
+      <div className="flex items-center gap-1.5 px-3 py-2">
+        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold text-slate-700">
+          <Icon value="i:chevron-down" className={`text-[14px] text-slate-400 transition-transform ${open ? "" : "-rotate-90"}`} /><span className="truncate">{title}</span>
+        </button>
+        {right}
+      </div>
+      {open && <div className="px-3 pb-3">{children}</div>}
+    </section>
+  );
+}
 import {
   SNAP_STEPS, ALLOW_CORNERS, foldSecondLines, cleanAllow, defaultGrain, cleanFoldEdges, edgeAllowances, foldSegments, flattenShape, outlineLength, outlineStep, outlineWalk, fitPiece, flattenOpen, flipPiece, foldPiece, midEdgeNotches, movePiece, nearestSegment, notchSegments, offsetShape, openPathLength, parseSvgShapes, pieceGeometry, polyD, projectOnOutline, rotatePiece, roundCorners,
   shapeBox, shapeInside, shapePathD, snapTo, splitSegment, toPathShape, toggleSmooth, pointInPolygon, INNER_KINDS, HW_KINDS, hwKind, hwLine, hwSpot, innerOffset, placeInner, setInnerLength,
@@ -374,6 +390,21 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
   const [canvasH, setCanvasHState] = useState(CANVAS_H_DEFAULT);
   const setCanvasH = (v: number, save = false) => { const x = Math.round(Math.min(CANVAS_H_MAX, Math.max(CANVAS_H_MIN, v))); setCanvasHState(x); if (save) saveNum(CANVAS_H_KEY, x); };
   const [panelOpen, setPanelOpenState] = useState(true);
+  // แผงขวาลากปรับกว้าง + หัวข้อพับได้ · จำต่อคน (เจ้าของขอ 2026-12-01)
+  const sidePane = usePaneWidth("shape_editor_side_pane", 300, 240, 600, "36px");
+  const [folds, setFolds] = useUserPref<Record<string, boolean>>("shape_editor_folds", { piece: true, num: true, meas: true }, (v) => (v && typeof v === "object" ? (v as Record<string, boolean>) : null));
+  const foldOpen = (k: string) => folds[k] !== false;
+  const toggleFold = (k: string) => setFolds({ ...folds, [k]: !foldOpen(k) });
+  // ป๊อปวาด (ไม่ฝังหน้า): พื้นที่วาดสูงเต็มหน้าต่าง ล็อกไว้ (ไม่มีขีดลากยืด) — วัดจากตำแหน่งจริงบนจอ เผื่อแถบปุ่มล่าง
+  const fitRef = useRef<HTMLDivElement>(null);
+  const [fitH, setFitH] = useState<number | null>(null);
+  useEffect(() => {
+    if (embedded || !open) return;
+    const calc = () => { const el = fitRef.current; if (!el) return; const top = el.getBoundingClientRect().top + 22; setFitH(Math.max(360, Math.round(window.innerHeight - top - 104))); };   // +22 = ไม้บรรทัดบน · 104 = แถบปุ่มล่างของป๊อป
+    const t1 = setTimeout(calc, 60);   // รอป๊อปจัดตำแหน่งเสร็จ
+    window.addEventListener("resize", calc);
+    return () => { clearTimeout(t1); window.removeEventListener("resize", calc); };
+  }, [embedded, open]);
   const setPanelOpen = (v: boolean) => { setPanelOpenState(v); saveNum(PANEL_KEY, v ? 1 : 0); };
   const [focus, setFocus] = useState(false);
   const [menu, setMenu] = useState<null | "snap" | "more" | "ref">(null);
@@ -2333,8 +2364,8 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
         <button type="button" onClick={() => zoomAt(2)} aria-label={t("ซูมเข้า", "Zoom in")} className={ibCls(false)}><Icon value="i:plus" className="text-[15px]" /></button>
         <button type="button" onClick={() => fitView()} title={t("พอดีจอ", "Fit")} className={ibCls(false)}>{t("พอดี", "Fit")}</button>
       </div>
-      {/* ขีดใต้แคนวาส: ลากปรับความสูง */}
-      {!focus && (
+      {/* ขีดใต้แคนวาส: ลากปรับความสูง (เฉพาะแบบฝังหน้า · ป๊อปวาดล็อกเต็มความสูง) */}
+      {!focus && embedded && (
         <div role="separator" aria-orientation="horizontal" aria-label={t("ลากเพื่อปรับความสูงพื้นที่วาด", "Drag to resize the board")} title={t("ลากเพื่อปรับความสูง · ดับเบิลคลิก = ความสูงเดิม", "Drag to resize · double-click to reset")}
           className="pointer-events-auto absolute bottom-0 left-1/2 flex h-3 w-20 -translate-x-1/2 cursor-ns-resize items-center justify-center"
           onPointerDown={(e) => { gripRef.current = { y: e.clientY, h: canvasH }; try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* บางเบราว์เซอร์ */ } e.preventDefault(); }}
@@ -2348,10 +2379,10 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
   );
   const bodyEl = (
       <div className={focus ? "fixed inset-0 z-[80] space-y-3 overflow-y-auto bg-white p-3" : "space-y-3"}>
-        <div className={`grid gap-3 ${panelOpen ? "lg:grid-cols-[minmax(0,1fr)_290px]" : "lg:grid-cols-[minmax(0,1fr)_36px]"} ${focus ? "lg:[&>aside]:max-h-[calc(100vh-110px)] lg:[&>aside]:overflow-y-auto" : ""}`}>   {/* แผงขวาอยู่ตลอด — เลือก/เลิกเลือกชิ้นแล้วพื้นที่วาดไม่ขยับ */}
+        <div className={`grid gap-3 lg:grid-cols-[minmax(0,1fr)_12px_var(--side-w)] lg:gap-x-1 ${focus ? "lg:[&>[data-side]]:max-h-[calc(100vh-110px)] lg:[&>[data-side]]:overflow-y-auto" : ""}`} style={{ "--side-w": panelOpen ? `${sidePane.width}px` : "36px" } as CSSProperties}>   {/* แผงขวาอยู่ตลอด — เลือก/เลิกเลือกชิ้นแล้วพื้นที่วาดไม่ขยับ */}
           <div className="min-w-0 space-y-2">
             {/* ไม้บรรทัด + พื้นที่วาด */}
-            <div className="grid select-none overflow-hidden rounded-lg border border-slate-200" style={{ gridTemplateColumns: "26px minmax(0,1fr)", gridTemplateRows: "22px auto" }}
+            <div ref={fitRef} className="grid select-none overflow-hidden rounded-lg border border-slate-200" style={{ gridTemplateColumns: "26px minmax(0,1fr)", gridTemplateRows: "22px auto" }}
               onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void onFile(e.dataTransfer.files?.[0]); }}>
               <div className="flex items-center justify-center border-b border-r border-slate-200 bg-slate-50 text-[9px] text-slate-400">{t("ซม.", "cm")}</div>
               <svg className="block w-full border-b border-slate-200 bg-slate-50" height={22} viewBox={`0 0 ${Math.max(1, size.cw)} 22`} preserveAspectRatio="none">
@@ -2363,7 +2394,7 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
                 {hover && <line y1={(hover.y - view.y) * ppc} y2={(hover.y - view.y) * ppc} x1={0} x2={26} stroke="#ef4444" strokeWidth={1.5} />}
               </svg>
               <div className="relative min-w-0">
-              <svg ref={bindSvg} className="block w-full bg-white" style={{ height: focus ? "calc(100vh - 150px)" : canvasH, cursor, touchAction: "none" }}
+              <svg ref={bindSvg} className="block w-full bg-white" style={{ height: focus ? "calc(100vh - 150px)" : !embedded ? (fitH ?? "calc(100dvh - 300px)") : canvasH, cursor, touchAction: "none" }}
                 viewBox={`${view.x} ${view.y} ${view.w} ${Math.max(0.001, vh)}`} preserveAspectRatio="none"
                 onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
                 onPointerLeave={() => setHover(null)} onDoubleClick={onDoubleClick}>
@@ -2552,6 +2583,9 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
             {msg && <div className={`rounded-lg px-3 py-2 text-xs ${msg.tone === "ok" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>{msg.text}</div>}
           </div>
 
+          {/* เส้นแบ่งลากปรับกว้างแผงขวา (จอกว้าง) */}
+          {panelOpen ? <PaneGrip pane={sidePane} className="hidden lg:flex" label={t("ลากปรับความกว้างแผงขวา · ดับเบิลคลิก = ขนาดเริ่มต้น", "Drag to resize the side panel · double-click to reset")} /> : <div className="hidden lg:block" />}
+          <div data-side className="min-w-0 space-y-3">
           {/* แผงรายละเอียดชิ้น (พับได้ — เหลือแถบบาง ๆ · คลิกชิ้นแล้วกางเอง) */}
           {!panelOpen && (
             <button type="button" onClick={() => setPanelOpen(true)} title={t("เปิดแผงรายละเอียดชิ้น", "Open the piece panel")}
@@ -2560,6 +2594,10 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
               <span className="lg:[writing-mode:vertical-rl]">{selPiece ? `P${selIdx + 1}${selPiece.name ? ` ${selPiece.name}` : ""}` : multi.size >= 2 ? t(`เลือก ${multi.size} ชิ้น`, `${multi.size} selected`) : t("รายละเอียดชิ้น", "Piece details")}</span>
             </button>
           )}
+          {panelOpen && (
+          <FoldSection title={t("รายละเอียดชิ้น", "Piece details")} open={foldOpen("piece")} onToggle={() => toggleFold("piece")}
+            right={<button type="button" onClick={() => setPanelOpen(false)} title={t("ซ่อนแผงขวา (พื้นที่วาดเต็มกว้าง)", "Hide the side panel (full-width board)")} aria-label={t("ซ่อนแผงขวา", "Hide side panel")} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon value="i:layout-sidebar-right" className="text-[15px]" /></button>}>
+          <div className="space-y-3">
           {panelOpen && sewTool && seamPanel}
           {panelOpen && !sewTool && multi.size >= 2 && (
             <aside className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs" aria-label={t("เลือกหลายชิ้น", "Multiple pieces")}>
@@ -3129,12 +3167,11 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
               </div>
             </aside>
           )}
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
-          {/* เพิ่มด้วยตัวเลข */}
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="mb-1.5 text-sm font-semibold text-slate-700">{t("เพิ่มด้วยตัวเลข", "Add by numbers")}</div>
+          </div>
+          </FoldSection>
+          )}
+          {panelOpen && (
+          <FoldSection title={t("เพิ่มด้วยตัวเลข", "Add by numbers")} open={foldOpen("num")} onToggle={() => toggleFold("num")}>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <select value={nk} onChange={(e) => setNk(e.target.value as "rect" | "ellipse")} className="h-8 rounded-md border border-slate-200 bg-white px-1.5 text-sm">
                 <option value="rect">{t("สี่เหลี่ยม", "Rectangle")}</option><option value="ellipse">{t("วงกลม/วงรี", "Circle/ellipse")}</option>
@@ -3146,10 +3183,11 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
               <button type="button" onClick={addByNumber} className="h-8 rounded-md border border-blue-300 bg-white px-2.5 text-xs text-blue-700 hover:bg-blue-50">{t("＋ เพิ่ม", "＋ Add")}</button>
             </div>
             <div className="mt-2 text-[11px] text-slate-400">{t(`ชิ้นใหม่ใช้เผื่อพับล่าสุด ${lastAllow} ซม.`, `New pieces use the last allowance ${lastAllow} cm`)}</div>
-          </div>
+          </FoldSection>
+          )}
           {/* ตารางชิ้น */}
-          <div className="rounded-lg border border-slate-200 p-3">
-            <div className="mb-2 text-sm font-semibold text-slate-700">{t("ระบบวัดให้", "Measured")}</div>
+          {panelOpen && (
+          <FoldSection title={t("ระบบวัดให้", "Measured")} open={foldOpen("meas")} onToggle={() => toggleFold("meas")}>
             {rows.length === 0 ? <div className="py-4 text-center text-xs text-slate-400">{t("ยังไม่มีชิ้น — วาด พิมพ์ขนาด หรือวางจาก Illustrator", "No pieces yet — draw, type a size, or paste from Illustrator")}</div> : (
               <table className="w-full table-fixed text-xs">
                 <thead><tr className="text-[11px] text-slate-500">
@@ -3173,6 +3211,8 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
               </table>
             )}
             <div className="mt-2 text-[11px] text-slate-400">{t(`หน่วย: ${uL} (พื้นที่ ตร.ซม.) · ขนาดตัด = รวมเผื่อพับ (ลงตารางตีราคาเป็นกว้าง×ยาว)`, `Units: ${uL} (area cm²) · cut size includes the allowance (goes to the costing table as width×length)`)}</div>
+          </FoldSection>
+          )}
           </div>
         </div>
       </div>

@@ -11,7 +11,7 @@
  *   รอบ 4: ปรับทรงรายแถว (กดรูปทรงหลังชื่อ / ปุ่มปรับทรง) · ถ่ายรูปแบบกระดาษ (PhotoModal traceOnly → ตรวจในตัววาด) · กล่องวิธีใช้ · ชื่อชิ้นจาก BOM (piece_name)
  * ของกลาง: calcFabricBuy/compareWidths/piecesFromMoBlocks (lib/fabric-buy → packFabric) · FabricLayoutPreview · ComponentPicker · SkuPicker · MoMultiPickerModal · MiniTable · addToPrCart · พิมพ์ผ่าน FabricPrintSetup (print-setup.tsx → PrintSetupDialog กลาง) · useToast
  */
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
@@ -36,6 +36,7 @@ import type { FabricPlanMo } from "@/app/api/mo/fabric-plan/route";
 import type { FabricBuyCalcRow } from "@/app/api/fabric-buy-calcs/route";
 import { Card, Field, Group, Metric, Num, Seg, StepBar, fmt, inputCls, textCls, unitComparable, type FabricSettings } from "./buy-ui";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
+import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
 import { FamilyCalc, emptyFamily, type FamilyState, type FamilySummary, type OpenSingleArgs } from "./family-calc";
 import { SavedCalcsBar, type SavePack } from "./saved-calcs";
 import { BomPickModal, bomLabel, fabricsFromBom, type BomHead, type SrcFabric } from "./bom-pick";
@@ -95,6 +96,8 @@ export function FabricBuyCalc() {
   const [photoOpen, setPhotoOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  // แผงผลด้านขวา ลากปรับกว้างได้ · จำต่อคน (เจ้าของขอ 2026-12-01)
+  const sumPane = usePaneWidth("fabric_buy_summary_pane", 272, 220, 560);
   const [calcCur, setCalcCur] = useState<{ id: string; name: string } | null>(null);   // ชุดที่บันทึก/เปิดอยู่ → QR ในใบพิมพ์
   const [nestRes, setNestRes] = useState<NestResult | null>(null);
   const [useNest, setUseNest] = useState(true);
@@ -553,7 +556,7 @@ export function FabricBuyCalc() {
       </div>
 
       {!family && <>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_12px_var(--pane-w)] lg:gap-x-1" style={{ "--pane-w": sumPane.cssWidth } as CSSProperties}>
       <div className="min-w-0 space-y-4">
       <div ref={stepTop} className="scroll-mt-3"><StepBar step={step} onStep={goStep} items={stepItems} /></div>
 
@@ -736,10 +739,19 @@ export function FabricBuyCalc() {
       </div>
       </div>
 
+      {/* เส้นแบ่งลากปรับกว้าง (จอกว้างเท่านั้น) */}
+      <PaneGrip pane={sumPane} className="hidden lg:flex" label="ลากปรับความกว้างแผงผล · ดับเบิลคลิก = ขนาดเริ่มต้น" />
       {/* สรุปด้านขวา (จอกว้าง / iPad แนวนอน) — เห็นตลอดไม่ว่าอยู่ขั้นไหน */}
-      <aside className="hidden lg:block">
-        <div className={`sticky top-3 space-y-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm transition-opacity ${stale ? "opacity-60" : ""}`} data-buy-summary>
-          <div className="text-[12px] font-semibold text-slate-500">สรุปตอนนี้</div>
+      <aside className="hidden min-w-0 lg:block">
+        {sumPane.hidden ? (
+          <button type="button" onClick={() => sumPane.setHidden(false)} title="แสดงแผงผล" className="sticky top-3 flex h-28 w-full flex-col items-center justify-center gap-1 rounded-2xl border border-indigo-200 bg-white text-indigo-600 shadow-sm hover:bg-indigo-50">
+            <Icon name="arrow-left" /><span className="text-[11px] [writing-mode:vertical-rl]">ผล</span>
+          </button>
+        ) : (
+        <div className={`sticky top-3 max-h-[calc(100vh-1.5rem)] space-y-3 overflow-y-auto rounded-2xl border border-indigo-200 bg-white p-4 shadow-sm transition-opacity ${stale ? "opacity-60" : ""}`} data-buy-summary>
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-slate-500">สรุปตอนนี้
+            <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนแผงผล (พื้นที่ทำงานเต็มกว้าง)" className="ml-auto rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
+          </div>
           {res.ok ? <>
             <div>
               <div className="text-[11.5px] text-slate-500">ควรซื้อ</div>
@@ -760,8 +772,16 @@ export function FabricBuyCalc() {
             <div className="text-slate-400">ผลิต {fmt(qty, 0)} ใบ · ชิ้น {okPieces.length} แบบ · รวม {fmt(res.total_pieces, 0)} ชิ้น</div>
           </div>
           <CutStatusBadge st={cst} />
+          {/* ผังวางย่อ — แผงยิ่งกว้าง ยิ่งเห็นชัด (ขั้น 3 มีผังเต็มอยู่แล้ว) */}
+          {step !== 3 && res.ok && res.layout && (
+            <div className="border-t border-slate-100 pt-2">
+              <div className="mb-1 text-[11px] text-slate-500">ผังการวาง (ย่อ)</div>
+              <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={form === "sheet" ? sheetLen : null} mode={form} numbers={nums} width={Math.max(160, sumPane.width - 40)} maxHeight={260} />
+            </div>
+          )}
           {step !== 3 && <button type="button" onClick={() => goStep(3)} className="h-9 w-full rounded-lg border border-indigo-200 text-[12.5px] font-medium text-indigo-700 hover:bg-indigo-50">ดูผลเต็ม + ผังวาง ›</button>}
         </div>
+        )}
       </aside>
       </div>
 
