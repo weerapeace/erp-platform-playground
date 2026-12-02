@@ -129,6 +129,29 @@ export type PlanItem = {
   color: string;
   price: number;
   note?: string;
+  /** ของที่วางบนชั้น/โต๊ะ/ราว (กระเป๋าจริงตามขนาด · รอบ 2) */
+  goods?: Good[];
+  /** โมเดล 3D ที่อัปเอง (.glb) — ref ไฟล์จากตัวอัปกลาง · ภาพ 3D ย่อ/ขยายให้พอดีกล่อง ก×ล×ส */
+  model?: { ref: string; name: string };
+};
+
+/** กระเป๋า 1 ใบที่วางบนชั้น — ขนาดสินค้าจริง (ซม.) · x = กึ่งกลางใบ วัดจากขอบในซ้ายของชั้น (มองจากหน้า) */
+export type Good = {
+  id: string;
+  /** id รุ่นสินค้า (parent_skus_v2) · null = ของที่พิมพ์ขนาดเอง */
+  pid: string | null;
+  code: string;
+  name: string;
+  /** R2 key รูปปก */
+  img: string | null;
+  /** ยาว (กว้างเมื่อหันหน้า) · สูง · หนา */
+  L: number; H: number; T: number;
+  /** front = หันหน้าออก · side = หันข้าง (กินที่เท่าความหนา) */
+  face: "front" | "side";
+  level: number;
+  x: number;
+  /** ขนาดเดา/พิมพ์ชั่วคราว (รุ่นนี้ยังไม่มีขนาดในข้อมูลสินค้า) */
+  est?: boolean;
 };
 
 export type Opening = {
@@ -149,11 +172,15 @@ export type PlanData = {
   items: PlanItem[];
   /** ข้อในเช็กลิสต์ที่ติ๊ก "ร้านนี้ไม่ต้องมี" */
   checklistSkip: string[];
+  /** ผนังที่เอาออก (พื้นที่โล่ง เช่น บูธป๊อปอัป) — ไม่วาดผนัง ไม่ดูดชิดผนังนั้น */
+  openWalls?: Wall[];
 };
 
 export const ROOM_LIMIT = { min: 100, max: 5000, hMin: 200, hMax: 1000 };
 export const ITEM_LIMIT = { min: 1, max: 2000 };
 export const MAX_ITEMS = 500;
+/** ของบนชั้น 1 ชิ้นไม่เกิน */
+export const MAX_GOODS = 200;
 
 export function newId(prefix = "i"): string {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -218,6 +245,7 @@ export function cleanPlanData(raw: unknown): { ok: true; data: PlanData } | { ok
       color: typeof o.color === "string" && HEX.test(o.color) ? o.color : "#94a3b8",
       price: num(o.price, 0, 10_000_000, 0),
       ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.slice(0, 500) } : {}),
+      ...cleanGoodsAndModel(o),
     };
   });
   const openingsRaw = Array.isArray(r.openings) ? r.openings.slice(0, 50) : [];
@@ -235,7 +263,33 @@ export function cleanPlanData(raw: unknown): { ok: true; data: PlanData } | { ok
     };
   });
   const checklistSkip = Array.isArray(r.checklistSkip) ? r.checklistSkip.filter((s): s is string => typeof s === "string").slice(0, 100) : [];
-  return { ok: true, data: { room, openings, items, checklistSkip } };
+  const openWalls = Array.isArray(r.openWalls) ? WALLS.filter((w) => (r.openWalls as unknown[]).includes(w)) : [];
+  return { ok: true, data: { room, openings, items, checklistSkip, ...(openWalls.length ? { openWalls } : {}) } };
+}
+
+function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" | "model"> {
+  const out: Pick<PlanItem, "goods" | "model"> = {};
+  if (Array.isArray(o.goods) && o.goods.length) {
+    out.goods = o.goods.slice(0, MAX_GOODS).filter((g) => g && typeof g === "object").map((g0) => {
+      const g = g0 as Record<string, unknown>;
+      const good: Good = {
+        id: str(g.id, 40) || newId("g"),
+        pid: typeof g.pid === "string" && g.pid ? g.pid.slice(0, 40) : null,
+        code: str(g.code, 60), name: str(g.name, 160),
+        img: typeof g.img === "string" && g.img ? g.img.slice(0, 400) : null,
+        L: num(g.L, 1, 300, 30), H: num(g.H, 1, 300, 25), T: num(g.T, 1, 300, 12),
+        face: g.face === "side" ? "side" : "front",
+        level: Math.round(num(g.level, 0, 20, 0)),
+        x: num(g.x, -500, ITEM_LIMIT.max + 500, 0),
+      };
+      if (g.est === true) good.est = true;
+      return good;
+    });
+  }
+  const m = o.model as Record<string, unknown> | undefined;
+  if (m && typeof m === "object" && typeof m.ref === "string" && m.ref.trim())
+    out.model = { ref: m.ref.trim().slice(0, 400), name: str(m.name, 160) || "โมเดล" };
+  return out;
 }
 
 // ─── เรขาคณิต ─────────────────────────────────────────────────────────────
@@ -460,4 +514,204 @@ export function freeSpot(p: PlanData, it: PlanItem): { x: number; y: number } {
     }
   }
   return { x: cx, y: cy };
+}
+
+// ─── วางกระเป๋าบนชั้น (รอบ 2) ───────────────────────────────────────────────
+
+/** ชั้นที่วางของได้ของชิ้นนี้ — y = ความสูงผิววาง (จากพื้นชิ้น) · clear = ที่ว่างเหนือผิว · hang = ราวแขวน (ของห้อยลงจากราว) */
+export type ShelfLevel = { index: number; y: number; clear: number; hang?: boolean; label: string };
+
+/** ชิ้นทรงกล่อง/แท่นที่วางของบนผิวได้ */
+const SURFACE_KEYS = new Set(["window-display", "plinth-square", "plinth-round", "table-nesting", "cashier-160", "cashier-l", "bench", "bag-stand", "glass-cabinet", "stock-cabinet", "custom-box"]);
+
+/** จำนวนช่องของชั้นวาง (ภาพ 3D วาดแผ่นชั้นตามนี้ — ต้องตรงกัน) */
+export function shelfBoardCount(h: number): number {
+  return Math.max(2, Math.min(6, Math.round(h / 45)));
+}
+
+export function shelfLevels(it: Pick<PlanItem, "cat" | "h">): ShelfLevel[] {
+  const shape = CATALOG_BY_KEY[it.cat]?.shape ?? "box";
+  if (shape === "shelf") {
+    const n = shelfBoardCount(it.h);
+    const gap = (it.h - 2.5) / n;
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const y = Math.round((Math.min(it.h - 1.25, 1.25 + i * gap) + 1.25) * 10) / 10;
+      return { index: i, y, clear: i === n ? 40 : Math.round((gap - 2.5) * 10) / 10, label: i === n ? "บนสุด" : `ชั้น ${i + 1}` };
+    });
+  }
+  if (shape === "rack") return [{ index: 0, y: it.h - 4, clear: it.h - 6, hang: true, label: "ราวแขวน" }];
+  if (shape === "table" || SURFACE_KEYS.has(it.cat)) return [{ index: 0, y: it.h, clear: 60, label: "บนผิว" }];
+  return [];
+}
+
+export function canHoldGoods(it: Pick<PlanItem, "cat" | "h">): boolean {
+  return shelfLevels(it).length > 0;
+}
+
+/** ความกว้าง/ลึกที่ใบนี้กินบนชั้น */
+export function goodSpan(g: Pick<Good, "L" | "T" | "face">): { w: number; d: number } {
+  return g.face === "side" ? { w: g.T, d: g.L } : { w: g.L, d: g.T };
+}
+
+/** ความกว้างที่วางได้จริง (ชั้นวางหักโครงข้าง 2 ด้าน) */
+export function shelfInnerWidth(it: Pick<PlanItem, "w" | "cat">): number {
+  const shape = CATALOG_BY_KEY[it.cat]?.shape;
+  return shape === "shelf" ? Math.max(1, Math.round((it.w - 2 * Math.min(4, it.w / 10)) * 10) / 10) : it.w;
+}
+
+/** ปัญหาของใบนี้บนชั้น (ภาษาคน) — ไม่มี = [] */
+export function goodProblems(it: PlanItem, g: Good): string[] {
+  const lv = shelfLevels(it).find((l) => l.index === g.level);
+  if (!lv) return ["ไม่มีชั้นนี้แล้ว"];
+  const out: string[] = [];
+  const s = goodSpan(g);
+  const inner = shelfInnerWidth(it);
+  if (g.x - s.w / 2 < -0.5 || g.x + s.w / 2 > inner + 0.5) out.push("ล้นขอบชั้น");
+  if (!lv.hang && g.H > lv.clear + 0.5) out.push(`สูงเกินช่อง (${lv.clear} ซม.)`);
+  if (lv.hang && g.H > lv.clear) out.push("ยาวจนแตะพื้น");
+  if (!lv.hang && s.d > it.d + 0.5) out.push(`ลึกเกินชั้น (${it.d} ซม.)`);
+  return out;
+}
+
+/** ใบที่ทับกันบนชั้นเดียวกัน (id) */
+export function goodsOverlapIds(goods: Good[]): Set<string> {
+  const ids = new Set<string>();
+  for (let i = 0; i < goods.length; i++) for (let j = i + 1; j < goods.length; j++) {
+    const a = goods[i], b = goods[j];
+    if (a.level !== b.level) continue;
+    const wa = goodSpan(a).w, wb = goodSpan(b).w;
+    if (overlap1(a.x - wa / 2, a.x + wa / 2, b.x - wb / 2, b.x + wb / 2) > 0.5) { ids.add(a.id); ids.add(b.id); }
+  }
+  return ids;
+}
+
+/** จุดว่างจุดแรกจากซ้ายบนชั้นนี้ (กึ่งกลางใบ) · ไม่มีที่ = null */
+export function goodSlot(it: PlanItem, goods: Good[], level: number, width: number, gap = 3): number | null {
+  const inner = shelfInnerWidth(it);
+  const taken = goods.filter((g) => g.level === level).map((g) => { const w = goodSpan(g).w; return [g.x - w / 2, g.x + w / 2] as const; }).sort((a, b) => a[0] - b[0]);
+  let cur = gap;
+  for (const [a, b] of taken) {
+    if (cur + width <= a - gap + 0.01) break;
+    cur = Math.max(cur, b + gap);
+  }
+  return cur + width <= inner - gap + 0.01 ? Math.round((cur + width / 2) * 10) / 10 : null;
+}
+
+/** เติมรุ่นนี้ให้เต็มชั้น (ต่อจากที่วางอยู่) — คืนรายการใหม่ + จำนวนที่เพิ่ม */
+export function fillLevel(it: PlanItem, goods: Good[], level: number, tpl: Omit<Good, "id" | "x" | "level">, gap = 3): { goods: Good[]; added: number } {
+  const out = [...goods];
+  let added = 0;
+  const w = goodSpan(tpl).w;
+  while (out.length < MAX_GOODS) {
+    const x = goodSlot(it, out, level, w, gap);
+    if (x == null) break;
+    out.push({ ...tpl, id: newId("g"), level, x });
+    added++;
+  }
+  return { goods: out, added };
+}
+
+/** จัดชั้นนี้ให้ห่างเท่า ๆ กัน (เรียงตามลำดับเดิม ซ้าย→ขวา) */
+export function spreadLevel(it: PlanItem, goods: Good[], level: number): Good[] {
+  const row = goods.filter((g) => g.level === level).sort((a, b) => a.x - b.x);
+  if (!row.length) return goods;
+  const inner = shelfInnerWidth(it);
+  const used = row.reduce((s, g) => s + goodSpan(g).w, 0);
+  const gap = Math.max(0, (inner - used) / (row.length + 1));
+  let cur = gap;
+  const pos = new Map<string, number>();
+  for (const g of row) { const w = goodSpan(g).w; pos.set(g.id, Math.round((cur + w / 2) * 10) / 10); cur += w + gap; }
+  return goods.map((g) => (pos.has(g.id) ? { ...g, x: pos.get(g.id)! } : g));
+}
+
+/** นับใบต่อชั้น + ที่ใช้ไป */
+export function goodsPerLevel(it: PlanItem): { level: ShelfLevel; count: number; used: number; inner: number }[] {
+  const inner = shelfInnerWidth(it);
+  return shelfLevels(it).map((level) => {
+    const row = (it.goods ?? []).filter((g) => g.level === level.index);
+    return { level, count: row.length, used: Math.round(row.reduce((s, g) => s + goodSpan(g).w, 0)), inner: Math.round(inner) };
+  });
+}
+
+/** ขนาดเริ่มต้นเมื่อรุ่นนี้ยังไม่มีขนาด (กระเป๋าถือขนาดกลาง) */
+export const DEFAULT_BAG = { L: 30, H: 25, T: 12 };
+
+/** ขนาดจากข้อมูลสินค้า → ของบนชั้น (ไม่มี/ไม่ครบ = ใช้ค่ากลาง + est) */
+export function bagSize(p: { size_length_cm?: unknown; size_height_cm?: unknown; size_thickness_cm?: unknown }): { L: number; H: number; T: number; est: boolean } {
+  const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? Math.round(x * 10) / 10 : 0; };
+  const L = n(p.size_length_cm), H = n(p.size_height_cm), T = n(p.size_thickness_cm);
+  if (L && H) return { L, H, T: T || Math.max(3, Math.round(L * 0.35)), est: !T };
+  return { ...DEFAULT_BAG, est: true };
+}
+
+/** ของบนชั้นทั้งผัง รวมตามรุ่น (ใช้ในแท็บ prompt / สรุป) */
+export function goodsSummary(p: PlanData): { code: string; name: string; img: string | null; qty: number; est: boolean }[] {
+  const map = new Map<string, { code: string; name: string; img: string | null; qty: number; est: boolean }>();
+  for (const it of p.items) for (const g of it.goods ?? []) {
+    const key = g.pid ?? `${g.code}|${g.name}`;
+    const row = map.get(key) ?? { code: g.code, name: g.name, img: g.img, qty: 0, est: false };
+    row.qty++; row.est ||= !!g.est;
+    map.set(key, row);
+  }
+  return [...map.values()].sort((a, b) => b.qty - a.qty || a.code.localeCompare(b.code));
+}
+
+// ─── prompt ให้ AI ───────────────────────────────────────────────────────────
+
+export type PromptOpts = { brand?: string; style?: string };
+const DEFAULT_STYLE = "clean modern boutique, warm soft lighting";
+const WALL_EN: Record<Wall, string> = { n: "back", s: "front (entrance)", e: "right", w: "left" };
+
+/** ข้อความสั่ง AI ทำภาพ 1 ชั้นวาง — en (ส่งให้ AI) + th (อ่านเข้าใจ) · refs = ลำดับรูปอ้างอิงที่ต้องแนบ */
+export function shelfPrompt(it: PlanItem, opts: PromptOpts = {}): { en: string; th: string; refs: { code: string; name: string; img: string | null }[] } {
+  const goods = it.goods ?? [];
+  const refs: { code: string; name: string; img: string | null }[] = [];
+  const refNo = (g: Good) => {
+    const key = g.pid ?? `${g.code}|${g.name}`;
+    let i = refs.findIndex((r, idx) => refKeys[idx] === key);
+    if (i < 0) { refs.push({ code: g.code, name: g.name, img: g.img }); refKeys.push(key); i = refs.length - 1; }
+    return i + 1;
+  };
+  const refKeys: string[] = [];
+  const style = opts.style?.trim() || DEFAULT_STYLE;
+  const brandEn = opts.brand?.trim() ? ` for the brand ${opts.brand.trim()}` : "";
+  const brandTh = opts.brand?.trim() ? ` แบรนด์ ${opts.brand.trim()}` : "";
+  const en: string[] = [
+    `Photorealistic eye-level photo of a "${it.name}" display fixture in a handbag shop${brandEn}. Style: ${style}.`,
+    `The fixture is exactly ${it.w} cm wide, ${it.d} cm deep and ${it.h} cm tall (main color ${it.color}).`,
+  ];
+  const th: string[] = [
+    `ภาพเหมือนจริงระดับสายตา ของ "${it.name}" ในร้านกระเป๋า${brandTh} · สไตล์: ${style}`,
+    `ขนาดชั้น กว้าง ${it.w} × ลึก ${it.d} × สูง ${it.h} ซม.`,
+  ];
+  for (const lv of [...shelfLevels(it)].reverse()) {
+    const row = goods.filter((g) => g.level === lv.index).sort((a, b) => a.x - b.x);
+    if (!row.length) continue;
+    const where = lv.hang ? `Hanging from the rail (${lv.y} cm high)`
+      : lv.label === "บนผิว" ? `On the top surface (${lv.y} cm high)`
+      : `On shelf level ${lv.index + 1} counted from the bottom (${lv.y} cm above the floor of the fixture)`;
+    en.push(`${where}, from left to right: ${row.map((g) => `bag #${refNo(g)} (${g.L}×${g.H}×${g.T} cm, ${g.face === "front" ? "front facing" : "side facing"}, centre ${Math.round(g.x)} cm from the left inner edge)`).join("; ")}.`);
+    th.push(`${lv.label} (สูง ${lv.y} ซม.) ซ้าย→ขวา: ${row.map((g) => `#${refNo(g)} ${g.code || g.name} (${g.L}×${g.H}×${g.T} ซม. ${g.face === "front" ? "หันหน้า" : "หันข้าง"} · กลางใบห่างขอบซ้าย ${Math.round(g.x)} ซม.)`).join(" · ")}`);
+  }
+  if (!goods.length) { en.push("The shelves are empty."); th.push("ยังไม่ได้วางกระเป๋า"); }
+  en.push(`Usable inner width is ${Math.round(shelfInnerWidth(it))} cm. Keep every bag at its true real-world size relative to the fixture — do not enlarge or shrink bags, do not add extra bags or props.`);
+  if (refs.length) en.push(`Use the attached reference photos for the exact look of each bag: ${refs.map((r, i) => `image ${i + 1} = bag #${i + 1} (${r.code || r.name})`).join(", ")}. Keep color, logo and shape identical to the references.`);
+  th.push("ให้ขนาดกระเป๋าตรงตามจริงเทียบกับชั้น ห้ามขยาย/ย่อ ห้ามเพิ่มของ · แนบรูปอ้างอิงตามลำดับเลข #");
+  return { en: en.join("\n"), th: th.join("\n"), refs };
+}
+
+/** ข้อความสั่ง AI ทำภาพทั้งร้าน (มุมกว้างจากหน้าประตู) */
+export function roomPrompt(p: PlanData, opts: PromptOpts = {}): string {
+  const style = opts.style?.trim() || DEFAULT_STYLE;
+  const brandEn = opts.brand?.trim() ? ` for the brand ${opts.brand.trim()}` : "";
+  const lines = [
+    `Photorealistic wide-angle interior photo of a handbag shop${brandEn}, seen from the entrance. Style: ${style}.`,
+    `Room: ${p.room.w} cm wide, ${p.room.d} cm deep, ceiling ${p.room.h} cm. The entrance is the front wall.`,
+  ];
+  for (const o of p.openings) lines.push(`${o.kind === "door" ? "Door" : "Window"} on the ${WALL_EN[o.wall]} wall, ${o.width} cm wide, starting ${o.offset} cm from the corner.`);
+  const items = p.items.filter((it) => !CATALOG_BY_KEY[it.cat]?.ceiling).map((it) =>
+    `- ${it.name}: ${it.w}×${it.d}×${it.h} cm, centre ${Math.round(it.x)} cm from the left wall and ${Math.round(it.y)} cm from the back wall${it.rot ? `, rotated ${it.rot}°` : ""}${it.goods?.length ? `, holding ${it.goods.length} bags` : ""}`);
+  if (items.length) lines.push("Furniture (keep these real sizes and positions):", ...items);
+  lines.push("Keep proportions true to the measurements. No people, no text.");
+  return lines.join("\n");
 }

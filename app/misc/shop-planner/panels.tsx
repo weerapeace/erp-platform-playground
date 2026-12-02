@@ -7,13 +7,25 @@
  *   RoomPanel     = ไม่ได้เลือกชิ้น: ขนาดห้อง + ประตู/หน้าต่าง (เพิ่ม/แก้/ลบ)
  *   SummaryPanel / ChecklistPanel / WarningPanel = แท็บล่าง
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import {
-  CATALOG_GROUPS, SHOP_CATALOG, WALL_LABEL, areaStats, checklistStatus, planSummary, wallGaps,
+  CATALOG_GROUPS, SHOP_CATALOG, WALL_LABEL, areaStats, canHoldGoods, checklistStatus, goodsPerLevel, planSummary, wallGaps,
   type Opening, type PlanData, type PlanItem, type PlanWarning, type Wall,
 } from "@/lib/shop-planner";
 import { fmtBaht } from "./use-shop-planner";
+import { loadCatalogThumbs } from "./plan-3d";
+
+/** รูปเฟอร์นิเจอร์ในคลัง (วาดจากทรง 3D) — ยังโหลดไม่เสร็จ/เครื่องไม่รองรับ 3D = {} (โชว์ช่องสีแทน) */
+export function useCatalogThumbs(): Record<string, string> {
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => { loadCatalogThumbs().then((m) => alive && setThumbs(m)).catch(() => {}); }, 300);
+    return () => { alive = false; clearTimeout(t); };
+  }, []);
+  return thumbs;
+}
 
 const inputCls = "h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-sm focus:border-indigo-400 focus:outline-none disabled:bg-slate-50 disabled:text-slate-500";
 
@@ -32,9 +44,9 @@ export function NumField({ label, value, onCommit, min = 0, max = 100000, suffix
     <label className="block">
       <span className="text-[11px] text-slate-500">{label}</span>
       <div className="relative">
-        <input type="number" inputMode="decimal" className={`${inputCls} pr-9`} value={draft ?? String(value)} disabled={disabled}
-          onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-        <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">{suffix}</span>
+        <input type="text" inputMode="decimal" className={`${inputCls} pr-8 tabular-nums`} title={`${label} ${value} ${suffix}`} value={draft ?? String(value)} disabled={disabled}
+          onChange={(e) => setDraft(e.target.value.replace(/[^0-9.]/g, ""))} onFocus={(e) => e.target.select()} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+        <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">{suffix}</span>
       </div>
     </label>
   );
@@ -59,8 +71,9 @@ export function PanelTitle({ children, right }: { children: ReactNode; right?: R
 
 // ─── คลังเฟอร์นิเจอร์ ────────────────────────────────────────────────────
 
-export function CatalogPanel({ onAdd, disabled }: { onAdd: (key: string) => void; disabled?: boolean }) {
+export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) => void; disabled?: boolean; extra?: ReactNode }) {
   const [q, setQ] = useState("");
+  const thumbs = useCatalogThumbs();
   const [open, setOpen] = useState<string | null>("display");
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -69,7 +82,9 @@ export function CatalogPanel({ onAdd, disabled }: { onAdd: (key: string) => void
   const row = (c: (typeof SHOP_CATALOG)[number]) => (
     <button key={c.key} type="button" disabled={disabled} onClick={() => onAdd(c.key)} title={c.hint ?? `เพิ่ม ${c.name}`}
       className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-indigo-50 disabled:opacity-50">
-      <span className="h-4 w-4 flex-none rounded border border-black/10" style={{ background: c.color }} />
+      {thumbs[c.key]
+        ? <img src={thumbs[c.key]} alt="" width={40} height={40} className="h-10 w-10 flex-none rounded-md border border-slate-100 bg-slate-50 object-contain" />
+        : <span className="flex h-10 w-10 flex-none items-center justify-center rounded-md border border-slate-100 bg-slate-50"><span className="h-4 w-4 rounded border border-black/10" style={{ background: c.color }} /></span>}
       <span className="min-w-0 flex-1">
         <span className="block truncate">{c.name}</span>
         <span className="block text-[11px] text-slate-400">{c.w}×{c.d}×{c.h} ซม.{c.price ? ` · ~${c.price.toLocaleString("th-TH")}฿` : ""}</span>
@@ -81,6 +96,7 @@ export function CatalogPanel({ onAdd, disabled }: { onAdd: (key: string) => void
     <div>
       <PanelTitle>คลังเฟอร์นิเจอร์ร้าน ({SHOP_CATALOG.length})</PanelTitle>
       <input className={`${inputCls} mb-2`} placeholder="ค้นหา เช่น ชั้นวาง กระจก" value={q} onChange={(e) => setQ(e.target.value)} />
+      {extra}
       {list ? (list.length ? list.map(row) : <div className="px-2 py-4 text-center text-xs text-slate-400">ไม่พบ — ลองคำอื่น หรือใช้ "กล่องทำเอง" ในหมวดโครงสร้างห้อง</div>)
         : CATALOG_GROUPS.map((g) => {
           const items = SHOP_CATALOG.filter((c) => c.group === g.key);
@@ -104,10 +120,15 @@ export function CatalogPanel({ onAdd, disabled }: { onAdd: (key: string) => void
 
 // ─── ชิ้นที่เลือก ─────────────────────────────────────────────────────────
 
-export function ItemPanel({ it, room, readOnly, onPatch, onRotate, onDuplicate, onDelete, onClose }: {
+export function ItemPanel({ it, room, readOnly, onPatch, onRotate, onDuplicate, onDelete, onClose, onGoods, modelSlot }: {
   it: PlanItem; room: PlanData["room"]; readOnly?: boolean;
   onPatch: (patch: Partial<PlanItem>) => void; onRotate: () => void; onDuplicate: () => void; onDelete: () => void; onClose: () => void;
+  /** เปิดป๊อปจัดของบนชั้น */
+  onGoods?: () => void;
+  /** ช่องโมเดล 3D (.glb) */
+  modelSlot?: ReactNode;
 }) {
+  const levels = canHoldGoods(it) ? goodsPerLevel(it) : [];
   const g = wallGaps(it, room);
   return (
     <div className="space-y-2">
@@ -132,6 +153,16 @@ export function ItemPanel({ it, room, readOnly, onPatch, onRotate, onDuplicate, 
       <div className="rounded-md bg-slate-50 px-2 py-1.5 text-[11px] leading-relaxed text-slate-500">
         ห่างผนัง: ซ้าย {g.w} · ขวา {g.e} · บน {g.n} · หน้าร้าน {g.s} ซม. · หมุน {it.rot}°
       </div>
+      {levels.length > 0 && (
+        <div className="rounded-lg border border-violet-200 bg-violet-50/60 p-2">
+          <div className="flex items-center gap-1.5 text-sm font-medium text-violet-900"><Icon value="i:shopping-bag" /> ของบนชั้น <span className="ml-auto text-xs font-normal text-violet-700">{it.goods?.length ?? 0} ใบ</span></div>
+          {!!it.goods?.length && (
+            <div className="mt-1 text-[11px] leading-relaxed text-violet-800">{levels.filter((l) => l.count).map((l) => `${l.level.label} ${l.count}`).join(" · ")}</div>
+          )}
+          {onGoods && <button type="button" onClick={onGoods} className="mt-1.5 w-full rounded-md bg-violet-600 px-2 py-1.5 text-xs font-medium text-white hover:bg-violet-700">{readOnly ? "ดูของบนชั้น" : "จัดกระเป๋าบนชั้น (ขนาดจริง)"}</button>}
+        </div>
+      )}
+      {modelSlot}
       <NumField label="ราคาประมาณ/ชิ้น" value={it.price} max={10_000_000} suffix="บาท" disabled={readOnly} onCommit={(v) => onPatch({ price: v })} />
       <TextField label="โน้ต (ร้านที่สั่ง / วัสดุ)" value={it.note ?? ""} multiline disabled={readOnly} onCommit={(v) => onPatch({ note: v.trim() || undefined })} />
       {!readOnly && (
@@ -147,10 +178,13 @@ export function ItemPanel({ it, room, readOnly, onPatch, onRotate, onDuplicate, 
 
 // ─── ห้อง + ประตู/หน้าต่าง ─────────────────────────────────────────────────
 
-export function RoomPanel({ data, readOnly, onRoom, onOpenings }: {
+export function RoomPanel({ data, readOnly, onRoom, onOpenings, onOpenWalls }: {
   data: PlanData; readOnly?: boolean;
   onRoom: (room: PlanData["room"]) => void; onOpenings: (next: Opening[]) => void;
+  onOpenWalls: (next: Wall[]) => void;
 }) {
+  const open = new Set(data.openWalls ?? []);
+  const toggleWall = (w: Wall) => onOpenWalls((Object.keys(WALL_LABEL) as Wall[]).filter((x) => (x === w ? !open.has(x) : open.has(x))));
   const { room } = data;
   const a = areaStats(data);
   const patchOpening = (id: string, p: Partial<Opening>) => onOpenings(data.openings.map((o) => (o.id === id ? { ...o, ...p } : o)));
@@ -167,6 +201,19 @@ export function RoomPanel({ data, readOnly, onRoom, onOpenings }: {
         <NumField label="สูงเพดาน" value={room.h} min={200} max={1000} disabled={readOnly} onCommit={(v) => onRoom({ ...room, h: v })} />
       </div>
       <div className="rounded-md bg-slate-50 px-2 py-1.5 text-[11px] text-slate-500">พื้นที่ {a.room} ตร.ม. · ของตั้งพื้นกิน {a.used} ตร.ม. ({a.pct}%) {a.pct > 45 ? "· แน่นไป ควรเหลือที่เดินมากกว่านี้" : ""}</div>
+
+      <PanelTitle right={!readOnly && (
+        <button type="button" onClick={() => onOpenWalls(open.size === 4 ? [] : ["n", "s", "e", "w"])} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] hover:bg-slate-50">{open.size === 4 ? "ใส่ผนังครบ" : "เอาผนังออกหมด"}</button>
+      )}>ผนัง</PanelTitle>
+      <div className="grid grid-cols-2 gap-1">
+        {(["n", "s", "w", "e"] as Wall[]).map((w) => (
+          <label key={w} className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${open.has(w) ? "border-dashed border-slate-300 text-slate-400" : "border-slate-200 bg-white text-slate-700"}`}>
+            <input type="checkbox" checked={!open.has(w)} disabled={readOnly} onChange={() => toggleWall(w)} className="accent-indigo-600" />
+            {WALL_LABEL[w].replace(" (หน้าร้าน)", "")}
+          </label>
+        ))}
+      </div>
+      {open.size > 0 && <div className="text-[11px] text-slate-500">ไม่ติ๊ก = พื้นที่โล่ง (เช่น บูธป๊อปอัปในห้าง) · ประตู/หน้าต่างบนผนังนั้นจะไม่แสดง</div>}
 
       <PanelTitle right={!readOnly && (
         <span className="flex gap-1">

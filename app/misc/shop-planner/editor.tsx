@@ -6,6 +6,8 @@
  *   ล่าง = แท็บ สรุปรายการ · เช็กลิสต์ร้านต้องมี · คำเตือน · เวอร์ชัน
  *   ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) ได้ทุกการแก้ในหน้าจอ · บันทึก (Ctrl+S) = เวอร์ชันใหม่ · เปิดเวอร์ชันเก่าได้
  *   ปุ่มลัด: R หมุน · D ทำสำเนา · Delete เอาออก · ลูกศร ขยับ 1 ซม. (Shift = 10 ซม.) · Esc ยกเลิกเลือก
+ *   รอบ 2: จัดกระเป๋าบนชั้น (goods-modal) · แท็บให้ AI ทำภาพ (prompt-panel) · โมเดล .glb (model-upload)
+ *          ลาก/หมุนชิ้นในภาพ 3D · เอาผนังออก · เต็มจอ (ของกลาง FullscreenStage + BoardFullscreenButton)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
@@ -13,16 +15,21 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { BoardToolbox } from "@/components/board-kit";
+import { BoardFullscreenButton, BoardToolbox } from "@/components/board-kit";
+import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
+import { useFileRefUrls } from "@/components/file-ref";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { checklistStatus, freeSpot, itemFromCatalog, newId, placeInRoom, planSummary, planWarnings, type Opening, type PlanData, type PlanItem } from "@/lib/shop-planner";
+import { checklistStatus, freeSpot, itemFromCatalog, newId, placeInRoom, planSummary, planWarnings, type Good, type Opening, type PlanData, type PlanItem, type Wall } from "@/lib/shop-planner";
+import { ShelfGoodsModal } from "./goods-modal";
+import { ModelSlot } from "./model-upload";
+import { PromptPanel } from "./prompt-panel";
 import { Plan2D } from "./plan-2d";
 import { Plan3D } from "./plan-3d";
 import { CatalogPanel, ChecklistPanel, ItemPanel, RoomPanel, SummaryPanel, WarningPanel } from "./panels";
 import { fmtBaht, fmtWhen, spCall, type PlanFull, type PlanVersion } from "./use-shop-planner";
 
-type BottomTab = "summary" | "checklist" | "warnings" | "versions";
+type BottomTab = "summary" | "ai" | "checklist" | "warnings" | "versions";
 type MobileTab = "catalog" | "detail" | "bottom";
 
 function useIsPhone() {
@@ -51,6 +58,8 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const [mtab, setMtab] = useState<MobileTab>("catalog");
   const [saving, setSaving] = useState(false);
   const [leaveAsk, setLeaveAsk] = useState(false);
+  const [goodsFor, setGoodsFor] = useState<string | null>(null);   // ชิ้นที่เปิดป๊อปจัดกระเป๋า
+  const fsStage = useFullscreenStage("shop_planner_fullscreen", { phoneAlways: false });
   const readOnly = !canEdit;
   const dirty = JSON.stringify(data) !== savedJson;
   const dataRef = useRef(data); dataRef.current = data;
@@ -104,7 +113,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
     setSel(it.id);
     if (phone) setMtab("detail");
   }, [commit, readOnly, phone]);
-  const rotate = useCallback((id = sel) => { const it = dataRef.current.items.find((i) => i.id === id); if (it && !readOnly) patchItem(it.id, { rot: (it.rot + 90) % 360 }); }, [sel, readOnly, patchItem]);
+  const rotate = useCallback((id = sel, dir: 1 | -1 = 1) => { const it = dataRef.current.items.find((i) => i.id === id); if (it && !readOnly) patchItem(it.id, { rot: (it.rot + 90 * dir + 360) % 360 }); }, [sel, readOnly, patchItem]);
   const duplicate = useCallback((id = sel) => {
     const it = dataRef.current.items.find((i) => i.id === id);
     if (!it || readOnly) return;
@@ -193,12 +202,21 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const onMove = useCallback((id: string, x: number, y: number) => { const d = dataRef.current; dataRef.current = { ...d, items: d.items.map((it) => (it.id === id ? { ...it, x, y } : it)) }; setData(dataRef.current); }, []);
   const pick = useCallback((id: string | null) => { setSel(id); if (id && phone) setMtab("detail"); }, [phone]);
 
-  const stageH = phone ? 340 : 520;
+  // โมเดล .glb → ลิงก์เปิดไฟล์ (ตัวกลาง file-ref · ลิงก์ชั่วคราว) · จำผลไว้ไม่ให้ภาพ 3D วาดใหม่ทุกครั้ง
+  const modelRefs = data.items.map((it) => it.model?.ref).filter((r): r is string => !!r);
+  const rawUrls = useFileRefUrls(modelRefs);
+  const urlsKey = JSON.stringify(rawUrls);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const modelUrls = useMemo(() => rawUrls, [urlsKey]);
+
+  const stageH: number | string = fsStage.on ? (phone ? "calc(100dvh - 260px)" : "calc(100dvh - 120px)") : phone ? 340 : 520;
   const stage = (
     <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
       {view === "2d"
         ? <Plan2D data={data} selectedId={sel} warnIds={warnIds} readOnly={readOnly} onSelect={pick} onDragStart={onDragStart} onMove={onMove} onDragEnd={() => {}} height={stageH} />
-        : <Plan3D data={data} selectedId={sel} onSelect={pick} height={stageH} />}
+        : <Plan3D data={data} selectedId={sel} onSelect={pick} height={stageH} readOnly={readOnly} modelUrls={modelUrls}
+            onDragStart={onDragStart} onMove={onMove} onRotate={(id, dir) => rotate(id, dir)} />}
+      <div className="absolute right-2 top-2 z-10"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>
       {!readOnly && (
         <BoardToolbox prefKey="shop_planner_toolbox" groups={[
           { key: "hist", label: "ย้อน", tools: [
@@ -216,21 +234,26 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   );
 
   const detail = selected
-    ? <ItemPanel key={selected.id} it={selected} room={data.room} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} onRotate={() => rotate()} onDuplicate={() => duplicate()} onDelete={() => remove()} onClose={() => setSel(null)} />
+    ? <ItemPanel key={selected.id} it={selected} room={data.room} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} onRotate={() => rotate()} onDuplicate={() => duplicate()} onDelete={() => remove()} onClose={() => setSel(null)}
+        onGoods={() => setGoodsFor(selected.id)}
+        modelSlot={<ModelSlot it={selected} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} />} />
     : <RoomPanel data={data} readOnly={readOnly}
         onRoom={(room) => commit((d) => ({ ...d, room, items: d.items.map((it) => ({ ...it, ...placeInRoom(it, room, 0, 0) })) }))}
-        onOpenings={(openings: Opening[]) => commit((d) => ({ ...d, openings }))} />;
+        onOpenings={(openings: Opening[]) => commit((d) => ({ ...d, openings }))}
+        onOpenWalls={(openWalls: Wall[]) => commit((d) => { const { openWalls: _old, ...rest } = d; void _old; return openWalls.length ? { ...rest, openWalls } : rest; })} />;
 
   const bottomTabs = (
     <div>
       <ScrollTabs activeKey={bottom} onChange={(k) => setBottom(k as BottomTab)} items={[
         { key: "summary", label: "สรุปรายการ", icon: "list", count: summary.totalQty },
+        { key: "ai", label: "ให้ AI ทำภาพ", icon: "sparkles" },
         { key: "checklist", label: "ร้านต้องมี", icon: "checklist", count: missingMust ? `ขาด ${missingMust}` : null },
         { key: "warnings", label: "คำเตือน", icon: "alert-triangle", count: warnings.length || null },
         { key: "versions", label: "เวอร์ชัน", icon: "history", count: plan.versions.length },
       ]} />
       <div className="pt-3">
         {bottom === "summary" && <SummaryPanel data={data} />}
+        {bottom === "ai" && <PromptPanel data={data} onOpenGoods={(id) => { setSel(id); setGoodsFor(id); }} />}
         {bottom === "checklist" && <ChecklistPanel data={data} readOnly={readOnly} onAdd={addItem}
           onToggleSkip={(k) => commit((d) => ({ ...d, checklistSkip: d.checklistSkip.includes(k) ? d.checklistSkip.filter((x) => x !== k) : [...d.checklistSkip, k] }))} />}
         {bottom === "warnings" && <WarningPanel warnings={warnings} onPick={(id) => { if (data.items.some((i) => i.id === id)) pick(id); }} />}
@@ -252,8 +275,10 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
     </div>
   );
 
+  const goodsItem = goodsFor ? data.items.find((i) => i.id === goodsFor) ?? null : null;
   return (
-    <div className="space-y-3">
+    <FullscreenStage fs={fsStage} className="">
+    <div className={fsStage.on ? "min-h-0 flex-1 space-y-3 overflow-y-auto" : "space-y-3"}>
       {/* แถบบน */}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => (dirty ? setLeaveAsk(true) : onBack())} className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50"><Icon value="i:arrow-left" /> ผังทั้งหมด</button>
@@ -293,12 +318,12 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
         </>
       ) : (
         <>
-          <div className="grid grid-cols-[240px_minmax(0,1fr)_260px] gap-3">
-            <div className="max-h-[520px] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">
+          <div className="grid grid-cols-[240px_minmax(0,1fr)_300px] gap-3">
+            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>
               {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <CatalogPanel onAdd={addItem} />}
             </div>
             {stage}
-            <div className="max-h-[520px] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">{detail}</div>
+            <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{detail}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-3">{bottomTabs}</div>
         </>
@@ -306,6 +331,16 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
 
       <ConfirmDialog open={leaveAsk} onClose={() => setLeaveAsk(false)} onConfirm={() => { setLeaveAsk(false); onBack(); }}
         title="ยังไม่ได้บันทึกผัง" message="คุณมีการแก้ผังที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?" confirmText="ออกโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
+      {goodsItem && (
+        <ShelfGoodsModal item={goodsItem} readOnly={readOnly} onClose={() => setGoodsFor(null)}
+          onApply={(goods: Good[]) => {
+            const id = goodsItem.id;
+            commit((d) => ({ ...d, items: d.items.map((it) => { if (it.id !== id) return it; const { goods: _g, ...rest } = it; void _g; return goods.length ? { ...rest, goods } : rest; }) }));
+            setGoodsFor(null);
+            toast.undo(`จัดกระเป๋าบน ${goodsItem.name} แล้ว (${goods.length} ใบ)`, () => undo());
+          }} />
+      )}
     </div>
+    </FullscreenStage>
   );
 }

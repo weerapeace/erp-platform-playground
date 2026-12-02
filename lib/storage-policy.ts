@@ -91,6 +91,7 @@ export const STORAGE_WIRING: Record<string, StorageProvider | "rule"> = {
   record_files: "drive",         // ไฟล์แนบสินค้า Parent/SKU → Google Drive โฟลเดอร์สินค้า (ProductDriveFiles · /api/product-drive) · ไฟล์เดิม + ใบเสนอราคา/SO/พนักงาน ยังอยู่ bucket record-files (/api/record-files)
   supplier_bills: "rule",        // FileInput category="supplier_bills" → ตัวอัปกลาง lib/file-upload (เฟส 2)
   finance_private: "supabase",   // bucket invoices + payment-slips
+  shop_models: "rule",           // แอปจัดร้าน: ช่องโมเดล .glb → ตัวอัปกลาง lib/file-upload
   customer_print_uploads: "supabase", // bucket print-uploads
   customer_review_return: "r2",  // lib/website-reviews-server + website-returns-server
   work_logs: "rule",             // รูปใบจดผลงาน /master/work-logs → ตัวอัปกลาง lib/file-upload
@@ -112,6 +113,8 @@ export const STORAGE_CATEGORY_PERMISSIONS: Record<string, { upload: string; view
   china_pay: { upload: "app.china_pay", view: ["app.china_pay", "products.view"] },
   // หน้ารับของคืน (งานหลังขาย /order-ops/returns) · รูปกล่องเห็นชื่อ/ที่อยู่ลูกค้า
   return_evidence: { upload: "order_ops.edit", view: "order_ops.view" },
+  // แอปจัดร้าน (/misc/shop-planner) · โมเดล 3D .glb ของเฟอร์นิเจอร์
+  shop_models: { upload: "shop_planner.edit", view: "shop_planner.view" },
 };
 
 /** สิทธิ์ดูของหมวด เป็นรายการเสมอ (มีตัวใดตัวหนึ่ง = ดูได้) · หมวดไม่รู้จัก = [] */

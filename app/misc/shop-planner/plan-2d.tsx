@@ -3,7 +3,7 @@
 /**
  * 🛋️ แอปจัดร้าน — ผัง 2D มองจากบน (SVG หน่วย = ซม. ตรง ๆ → สเกลเป๊ะ)
  *   ลากชิ้นย้าย (ปัดทีละ 5 ซม. · ชิดผนังอัตโนมัติ) · แตะว่าง = ยกเลิกเลือก · ลากพื้นที่ว่าง = เลื่อนผัง
- *   Ctrl/⌘ + ลูกกลิ้ง = ซูม (ลูกกลิ้งเฉย ๆ = เลื่อนหน้าเว็บ ตามกติกา board-kit) · ปุ่ม + − พอดีจอ
+ *   ลูกกลิ้ง = ซูม (เจ้าของขอ 2026-12-02 · ในกรอบผังเท่านั้น) · ปุ่ม + − พอดีจอ · ผนังที่เอาออก (openWalls) ไม่วาด
  *   ขอบเข้มของชิ้น = ด้านหน้า (หันเข้าร้าน) · ชิ้นติดเพดาน/ติดผนังสูง = เส้นประโปร่ง
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
@@ -21,7 +21,7 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
   onDragStart: () => void;
   onMove: (id: string, x: number, y: number) => void;
   onDragEnd: () => void;
-  height: number;
+  height: number | string;
 }) {
   const { room } = data;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -103,7 +103,6 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
     const el = svgRef.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;   // ลูกกลิ้งเฉย ๆ = เลื่อนหน้าเว็บ
       e.preventDefault();
       const p = toCm(e);
       zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15, p.x, p.y);
@@ -116,6 +115,7 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
   const sel = data.items.find((i) => i.id === selectedId) ?? null;
   const sorted = useMemo(() => [...data.items].sort((a, b) => (a.elev >= 60 ? 1 : 0) - (b.elev >= 60 ? 1 : 0)), [data.items]);
   const wallT = 12;
+  const open = useMemo(() => new Set(data.openWalls ?? []), [data.openWalls]);
 
   const gridLines = useMemo(() => {
     const out: { x1: number; y1: number; x2: number; y2: number; major: boolean }[] = [];
@@ -129,10 +129,13 @@ export function Plan2D({ data, selectedId, warnIds, readOnly, onSelect, onDragSt
       <svg ref={svgRef} className="h-full w-full touch-none" viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet"
         onPointerDown={onDown} onPointerMove={onMoveEv} onPointerUp={onUp} onPointerCancel={onUp} role="img" aria-label="ผังร้านมองจากด้านบน">
         <rect x={view.x} y={view.y} width={view.w} height={view.h} fill="#f1f5f9" />
-        <rect x={-wallT} y={-wallT} width={room.w + wallT * 2} height={room.d + wallT * 2} fill="#475569" />
-        <rect x={0} y={0} width={room.w} height={room.d} fill="#fbfaf7" />
+        {!open.has("n") && <rect x={-wallT} y={-wallT} width={room.w + wallT * 2} height={wallT} fill="#475569" />}
+        {!open.has("s") && <rect x={-wallT} y={room.d} width={room.w + wallT * 2} height={wallT} fill="#475569" />}
+        {!open.has("w") && <rect x={-wallT} y={-wallT} width={wallT} height={room.d + wallT * 2} fill="#475569" />}
+        {!open.has("e") && <rect x={room.w} y={-wallT} width={wallT} height={room.d + wallT * 2} fill="#475569" />}
+        <rect x={0} y={0} width={room.w} height={room.d} fill="#fbfaf7" stroke="#cbd5e1" strokeWidth={1 / pxPerCm} strokeDasharray={`${6 / pxPerCm} ${4 / pxPerCm}`} />
         {gridLines.map((g, i) => <line key={i} x1={g.x1} y1={g.y1} x2={g.x2} y2={g.y2} stroke={g.major ? "#d6d3cc" : "#ebe8e1"} strokeWidth={g.major ? 1.2 / pxPerCm : 0.8 / pxPerCm} />)}
-        {data.openings.map((o) => {
+        {data.openings.filter((o) => !open.has(o.wall)).map((o) => {
           const s = openingSpan(o, room);
           const horiz = o.wall === "n" || o.wall === "s";
           const len = horiz ? s.x2 - s.x1 : s.y2 - s.y1;
@@ -185,6 +188,12 @@ function ItemShape({ it, px, fs, selected, warn, readOnly }: { it: PlanItem; px:
       {!round && !high && <line x1={front[0]} y1={front[1]} x2={front[2]} y2={front[3]} stroke="#1c1917" strokeWidth={3 / px} strokeLinecap="round" />}
       {showLabel && <text x={it.x} y={it.y + (showSize ? -fs * 0.15 : fs * 0.35)} fontSize={fs} textAnchor="middle" fill="#1c1917" pointerEvents="none">{it.name.length > 16 ? `${it.name.slice(0, 15)}…` : it.name}</text>}
       {showSize && <text x={it.x} y={it.y + fs * 1.05} fontSize={fs * 0.9} textAnchor="middle" fill="#57534e" pointerEvents="none">{it.w}×{it.d}</text>}
+      {!!it.goods?.length && (
+        <g pointerEvents="none">
+          <circle cx={b.x2 - fs * 0.2} cy={b.y1 + fs * 0.2} r={fs * 0.95} fill="#7c3aed" />
+          <text x={b.x2 - fs * 0.2} y={b.y1 + fs * 0.52} fontSize={fs * 0.85} textAnchor="middle" fill="#fff">{it.goods.length}</text>
+        </g>
+      )}
     </g>
   );
 }
