@@ -937,6 +937,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "pattern-studio.md",
   },
   {
+    key: "warehouse-3d", label: "ภาพผังคลัง 3 มิติ (สาขา › ตึก › ชั้น › ชั้นวาง)", code: "Warehouse3D · siteModel/buildingModel/floorModel · lib/warehouse-layout", category: "feature",
+    source: { path: "components/warehouse-3d" },
+    what: "วาดผังคลังเป็นภาพ 3D: ภาพรวมตึกในสาขา · ตึกเดียวที่ทุกชั้นลอยซ้อนกัน · ผังชั้นที่เห็นชั้นวางทุกระดับ/ช่อง หมุน ซูม เลื่อน กดเลือก และลากย้ายในโหมดจัดผัง (เมาส์และนิ้ว) · ตัวช่วยคำนวณผัง (ชนกันไหม หาที่ว่าง รหัสช่อง คัดลอกชั้น) อยู่ที่ lib/warehouse-layout",
+    when: "ต้องการแสดงหรือจัดตำแหน่งของในคลังเป็นภาพ 3 มิติ (หน้า /inventory/layout)",
+    notWhen: "ผังไหลของสต็อกตามโซน (ซื้อ→RAW→WIP→FG) ใช้หน้า /inventory/map · ชิ้นแพทเทิร์น/กระเป๋า ใช้ pattern-3d · ห้ามลง three.js เป็นแพ็กเกจ ใช้ loadThree",
+    doc: "warehouse-layout-3d.md",
+  },
+  {
     key: "print-history", label: "ป้ายพิมพ์แล้ว N ครั้ง", code: "PrintHistoryBadge", category: "print",
     source: { path: "components/print-history" },
     what: "บอกว่าเอกสารนี้พิมพ์ไปกี่ครั้ง ล่าสุดเมื่อไหร่ ใครพิมพ์",
