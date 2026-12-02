@@ -7,7 +7,7 @@
  *   RoomPanel     = ไม่ได้เลือกชิ้น: ขนาดห้อง + ประตู/หน้าต่าง (เพิ่ม/แก้/ลบ)
  *   SummaryPanel / ChecklistPanel / WarningPanel = แท็บล่าง
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import {
   CATALOG_GROUPS, SHOP_CATALOG, WALL_LABEL, areaStats, canHoldGoods, checklistStatus, goodsPerLevel, planSummary, wallGaps,
@@ -40,11 +40,32 @@ export function NumField({ label, value, onCommit, min = 0, max = 100000, suffix
     setDraft(null);
     if (Number.isFinite(n) && n !== value) onCommit(Math.min(max, Math.max(min, Math.round(n * 10) / 10)));
   };
+  // ชี้ช่องแล้วหมุนลูกกลิ้ง = เพิ่ม/ลดทีละ 1 (Shift = 10) — หยุดหมุนแล้วบันทึกเป็น 1 ขั้น (เจ้าของขอ 2026-12-02)
+  const inputRef = useRef<HTMLInputElement>(null);
+  const live = useRef({ draft, value, min, max, onCommit }); live.current = { draft, value, min, max, onCommit };
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el || disabled) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onWheel = (e: WheelEvent) => {
+
+      e.preventDefault();
+      const L = live.current;
+      const cur = Number(L.draft ?? L.value);
+      const step = e.shiftKey ? 10 : 1;
+      const next = Math.min(L.max, Math.max(L.min, Math.round(((Number.isFinite(cur) ? cur : L.value) + (e.deltaY < 0 ? step : -step)) * 10) / 10));
+      setDraft(String(next));
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { const v = live.current; setDraft(null); if (next !== v.value) v.onCommit(next); }, 350);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => { el.removeEventListener("wheel", onWheel); if (timer) clearTimeout(timer); };
+  }, [disabled]);
   return (
     <label className="block">
       <span className="text-[11px] text-slate-500">{label}</span>
       <div className="relative">
-        <input type="text" inputMode="decimal" className={`${inputCls} pr-8 tabular-nums`} title={`${label} ${value} ${suffix}`} value={draft ?? String(value)} disabled={disabled}
+        <input ref={inputRef} type="text" inputMode="decimal" className={`${inputCls} pr-8 tabular-nums`} title={`${label} ${value} ${suffix} · ชี้แล้วหมุนลูกกลิ้ง = เพิ่ม/ลด (Shift = ทีละ 10)`} value={draft ?? String(value)} disabled={disabled}
           onChange={(e) => setDraft(e.target.value.replace(/[^0-9.]/g, ""))} onFocus={(e) => e.target.select()} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
         <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-400">{suffix}</span>
       </div>

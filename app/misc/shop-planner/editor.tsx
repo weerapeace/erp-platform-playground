@@ -235,6 +235,14 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
     dataRef.current = { ...d, items: followAttached(d.items.map((it) => (it.id === id ? after : it)), before, after) };
     setData(dataRef.current);
   }, []);
+  const onElev = useCallback((id: string, elev: number) => {
+    const d = dataRef.current;
+    const before = d.items.find((it) => it.id === id);
+    if (!before) return;
+    const after = { ...before, elev };
+    dataRef.current = { ...d, items: followAttached(d.items.map((it) => (it.id === id ? after : it)), before, after) };
+    setData(dataRef.current);
+  }, []);
   const pick = useCallback((id: string | null) => { setSel(id); if (id && phone) setMtab("detail"); }, [phone]);
 
   // โมเดล .glb → ลิงก์เปิดไฟล์ (ตัวกลาง file-ref · ลิงก์ชั่วคราว) · จำผลไว้ไม่ให้ภาพ 3D วาดใหม่ทุกครั้ง
@@ -254,7 +262,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
       {view === "2d"
         ? <Plan2D data={data} selectedId={sel} warnIds={warnIds} readOnly={readOnly} onSelect={pick} onDragStart={onDragStart} onMove={onMove} onDragEnd={() => {}} height={stageH} />
         : <Plan3D data={data} selectedId={sel} onSelect={pick} height={stageH} readOnly={readOnly} modelUrls={modelUrls}
-            onDragStart={onDragStart} onMove={onMove} onRotate={(id, dir) => rotate(id, dir)} />}
+            onDragStart={onDragStart} onMove={onMove} onElev={onElev} onRotate={(id, dir) => rotate(id, dir)} />}
       <div className="absolute right-2 top-2 z-10"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>
       {!readOnly && (
         <BoardToolbox prefKey="shop_planner_toolbox" groups={[

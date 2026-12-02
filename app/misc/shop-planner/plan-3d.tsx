@@ -27,7 +27,7 @@ const texCache = new Map<string, Three>();
 export const plan3dSnapshot: { current: null | ((type?: "image/jpeg" | "image/png") => string | null) } = { current: null };
 const modelCache = new Map<string, { state: "loading" | "ok" | "error"; scene?: Three; size?: { x: number; y: number; z: number } }>();
 
-export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMove, onRotate, height, modelUrls }: {
+export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMove, onElev, onRotate, height, modelUrls }: {
   data: PlanData;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -35,6 +35,8 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   onDragStart?: () => void;
   /** วางชิ้นที่ลากเสร็จ (เรียกครั้งเดียวตอนปล่อย) */
   onMove?: (id: string, x: number, y: number) => void;
+  /** ยกขึ้น-ลง (ลูกศรเขียว Y) — ความสูงจากพื้นใหม่ (ซม.) เรียกครั้งเดียวตอนปล่อย */
+  onElev?: (id: string, elev: number) => void;
   onRotate?: (id: string, dir: 1 | -1) => void;
   height: number | string;
   /** ref ไฟล์โมเดล → ลิงก์เปิดไฟล์ */
@@ -49,7 +51,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   const [lightNote, setLightNote] = useState<string | null>(null);
   const dataRef = useRef(data); dataRef.current = data;
   const roRef = useRef(readOnly); roRef.current = readOnly;
-  const cb = useRef({ onSelect, onDragStart, onMove }); cb.current = { onSelect, onDragStart, onMove };
+  const cb = useRef({ onSelect, onDragStart, onMove, onElev }); cb.current = { onSelect, onDragStart, onMove, onElev };
 
   const render = () => {
     const r = rig.current;
@@ -103,14 +105,32 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
 
       type Drag =
         | { kind: "orbit" | "pan"; x: number; y: number; th: number; ph: number; t: { x: number; y: number; z: number }; moved: boolean }
-        | { kind: "item"; id: string; group: Three; off: { x: number; z: number }; x: number; y: number; moved: boolean; pos: { x: number; y: number } };
+        | { kind: "item"; id: string; group: Three; off: { x: number; z: number }; x: number; y: number; moved: boolean; pos: { x: number; y: number } }
+        | { kind: "axis"; axis: "x" | "y" | "z"; id: string; group: Three; gizmo: Three; plane: Three; start: { x: number; y: number; z: number }; it0: { x: number; y: number; elev: number }; x: number; y: number; moved: boolean; pos: { x: number; y: number; elev: number } };
       let drag: Drag | null = null;
       const down = (e: PointerEvent) => {
         const r = rig.current!;
         el.setPointerCapture(e.pointerId);
         const pan = e.button === 2 || e.shiftKey;
         if (!pan && !roRef.current) {
-          const hit = rayAt(e).intersectObjects(r.root.children, true).find((h: { object: Three }) => findItemId(h.object));
+          // ลูกศร X Y Z ของชิ้นที่เลือก (ลากแล้วขยับแนวเดียว — แบบโปรแกรม 3D)
+          const gizmo = r.root.children.find((c: Three) => c.userData?.gizmo);
+          const gh = gizmo ? rayAt(e).intersectObjects(gizmo.children, true).find((h: { object: Three }) => h.object.userData?.axis) : null;
+          const git = gizmo ? dataRef.current.items.find((i) => i.id === gizmo.userData.itemId) : null;
+          if (gh && git) {
+            const axis = gh.object.userData.axis as "x" | "y" | "z";
+            const c = r.camera.position;
+            const n = axis === "y" ? new T.Vector3(c.x - git.x, 0, c.z - git.y).normalize() : new T.Vector3(0, 1, 0);
+            const at = new T.Vector3(git.x, gizmo.position.y, git.y);
+            const plane = new T.Plane().setFromNormalAndCoplanarPoint(n.lengthSq() ? n : new T.Vector3(0, 0, 1), at);
+            const p0 = new T.Vector3();
+            if (rayAt(e).ray.intersectPlane(plane, p0)) {
+              const group = r.root.children.find((g: Three) => g.userData?.itemId === git.id);
+              drag = { kind: "axis", axis, id: git.id, group, gizmo, plane, start: { x: p0.x, y: p0.y, z: p0.z }, it0: { x: git.x, y: git.y, elev: git.elev }, x: e.clientX, y: e.clientY, moved: false, pos: { x: git.x, y: git.y, elev: git.elev } };
+              return;
+            }
+          }
+          const hit = rayAt(e).intersectObjects(r.root.children.filter((c: Three) => !c.userData?.gizmo), true).find((h: { object: Three }) => findItemId(h.object));
           const id = hit ? findItemId(hit.object) : null;
           const it = id ? dataRef.current.items.find((i) => i.id === id) : null;
           const fp = floorPoint(e);
@@ -129,6 +149,27 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
         drag.moved = true;
+        if (drag.kind === "axis") {
+          const it = dataRef.current.items.find((i) => i.id === (drag as { id: string }).id);
+          const p = new T.Vector3();
+          if (!it || !drag.group || !rayAt(e).ray.intersectPlane(drag.plane, p)) return;
+          const snap = (v: number) => (e.altKey ? Math.round(v * 10) / 10 : Math.round(v));
+          if (drag.axis === "y") {
+            const elev = Math.max(0, Math.min(dataRef.current.room.h - it.h, snap(drag.it0.elev + (p.y - drag.start.y))));
+            drag.pos = { ...drag.pos, elev };
+          } else {
+            const nx = drag.axis === "x" ? drag.it0.x + (p.x - drag.start.x) : drag.it0.x;
+            const ny = drag.axis === "z" ? drag.it0.y + (p.z - drag.start.z) : drag.it0.y;
+            const pos = placeInRoom({ ...it, x: snap(nx), y: snap(ny) }, dataRef.current.room, e.altKey ? 0 : 1, e.altKey ? 0 : 8);
+            drag.pos = { ...drag.pos, x: drag.axis === "x" ? pos.x : drag.it0.x, y: drag.axis === "z" ? pos.y : drag.it0.y };
+          }
+          drag.group.position.set(drag.pos.x, drag.pos.elev, drag.pos.y);
+          drag.gizmo.position.set(drag.pos.x, drag.pos.elev + it.h + 3, drag.pos.y);
+          const helper = r.root.children.find((c: Three) => c.userData?.selHelper);
+          if (helper) helper.box.setFromObject(drag.group);
+          renderRef.current();
+          return;
+        }
         if (drag.kind === "item") {
           const it = dataRef.current.items.find((i) => i.id === (drag as { id: string }).id);
           const fp = floorPoint(e);
@@ -155,6 +196,13 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         if (!d) return;
         if (d.kind === "item") {
           if (d.moved) { cb.current.onDragStart?.(); cb.current.onMove?.(d.id, d.pos.x, d.pos.y); }
+          return;
+        }
+        if (d.kind === "axis") {
+          if (!d.moved) return;
+          cb.current.onDragStart?.();
+          if (d.axis === "y") cb.current.onElev?.(d.id, d.pos.elev);
+          else cb.current.onMove?.(d.id, d.pos.x, d.pos.y);
           return;
         }
         if (d.moved || d.kind === "pan") return;
@@ -292,6 +340,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         const helper = new T.Box3Helper(new T.Box3().setFromObject(g), 0x4f46e5);
         helper.userData.selHelper = true;
         root.add(helper);
+        if (!readOnly) root.add(buildGizmo(T, it));
       }
     }
     const lightItems = data.items.filter((it) => lightCfg(it)).length;
@@ -331,10 +380,39 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       </div>
       {lightNote && <div className="pointer-events-none absolute left-2 top-8 rounded bg-amber-50/95 px-2 py-0.5 text-[11px] text-amber-800">{lightNote}</div>}
       <div className="pointer-events-none absolute left-2 top-2 rounded bg-white/85 px-2 py-0.5 text-[11px] text-slate-500">
-        {readOnly ? "ลากเพื่อหมุนกล้อง · ลูกกลิ้ง = ซูม" : "ลากชิ้น = ย้าย · ลากที่ว่าง = หมุนกล้อง · คลิกขวาลาก = เลื่อน · ลูกกลิ้ง = ซูม"}
+        {readOnly ? "ลากเพื่อหมุนกล้อง · ลูกกลิ้ง = ซูม" : sel ? "ลูกศร: แดง = ซ้าย-ขวา · เขียว = ขึ้น-ลง · ฟ้า = หน้า-หลัง (Alt = ไม่ปัด) · ลากชิ้น = ย้ายบนพื้น" : "ลากชิ้น = ย้าย · ลากที่ว่าง = หมุนกล้อง · คลิกขวาลาก = เลื่อน · ลูกกลิ้ง = ซูม"}
       </div>
     </div>
   );
+}
+
+/** ลูกศร X (แดง ซ้าย-ขวา) · Y (เขียว ขึ้น-ลง) · Z (ฟ้า หน้า-หลัง) เหนือชิ้นที่เลือก — วาดทับทุกอย่าง (ไม่โดนบัง) */
+function buildGizmo(T: Three, it: PlanItem): Three {
+  const g = new T.Group();
+  g.userData.gizmo = true;
+  g.userData.itemId = it.id;
+  const L = Math.max(35, Math.min(120, Math.max(it.w, it.d, it.h) * 0.55));
+  const r = Math.max(1.2, L * 0.035);
+  const axes: { axis: "x" | "y" | "z"; color: number; rot: [number, number, number] }[] = [
+    { axis: "x", color: 0xef4444, rot: [0, 0, -Math.PI / 2] },
+    { axis: "y", color: 0x22c55e, rot: [0, 0, 0] },
+    { axis: "z", color: 0x3b82f6, rot: [Math.PI / 2, 0, 0] },
+  ];
+  for (const a of axes) {
+    const arm = new T.Group();
+    const mat = new T.MeshBasicMaterial({ color: a.color, depthTest: false, transparent: true, opacity: 0.95 });
+    const shaft = new T.Mesh(new T.CylinderGeometry(r, r, L, 10), mat); shaft.position.y = L / 2;
+    const tip = new T.Mesh(new T.ConeGeometry(r * 3, r * 7, 14), mat); tip.position.y = L + r * 3.5;
+    const grab = new T.Mesh(new T.CylinderGeometry(r * 4, r * 4, L + r * 7, 8), new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, depthTest: false }));
+    grab.position.y = (L + r * 7) / 2;
+    for (const m of [shaft, tip, grab]) { m.userData.axis = a.axis; m.renderOrder = 999; arm.add(m); }
+    arm.rotation.set(...a.rot);
+    g.add(arm);
+  }
+  const ball = new T.Mesh(new T.SphereGeometry(r * 2.2, 12, 10), new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false }));
+  ball.renderOrder = 999; g.add(ball);
+  g.position.set(it.x, it.elev + it.h + 3, it.y);
+  return g;
 }
 
 function findItemId(o: Three): string | null {
