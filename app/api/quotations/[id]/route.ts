@@ -107,6 +107,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const denied = await guardApi(request, "qt.edit"); if (denied) return denied;   // ใบส่งแล้ว: ฐานข้อมูลตรวจ qt.edit_sent ซ้ำ
   const { id } = await params;
   let body: PatchBody;
   try { body = await request.json(); }
@@ -118,7 +119,7 @@ export async function PATCH(
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_quote_update", {
     p_id: id, p_header: body.header ?? null, p_lines: body.lines ?? null, p_actor: body.actor ?? null,   // null = ไม่แก้หัวใบ (ส่ง {} ชนบั๊ก v_cust ในฟังก์ชัน)
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: error.message.includes("สิทธิ์") || error.message.includes("แก้ไม่ได้") ? 403 : 500 });
+  if (error) return NextResponse.json({ error: error.message }, { status: error.message.includes("ไม่พบ") ? 404 : error.message.includes("สิทธิ์") || error.message.includes("แก้ไม่ได้") ? 403 : 500 });
   // ประวัติ "แก้อะไร จากอะไรเป็นอะไร" (เจ้าของขอ 2026-12-02 · ข้อเสนอ 3)
   const after = await quoteSnapshot(admin, id);
   const meta = before && after ? quoteChangeMeta(before, after) : {};
