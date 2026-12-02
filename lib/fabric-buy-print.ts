@@ -46,7 +46,7 @@ export function layoutSegments(res: FabricResult | null | undefined, sheetL: num
     const n = res.sheetsDrawn ?? res.sheetsUsed ?? 1;
     const segs = Array.from({ length: n }, (_, s) => ({
       index: s, label: `${word}ที่ ${s + 1}`, len: sheetL,
-      items: res.rows.filter((r) => (r.sheetIndex ?? 0) === s).flatMap((r) => r.items.map((i) => ({ ...i, y: i.y - r.y + (r.yInSheet ?? r.y) }))),
+      items: res.rows.filter((r) => (r.sheetIndex ?? 0) === s).flatMap((r) => r.items.map((i) => shiftY(i, (r.yInSheet ?? r.y) - r.y))),
     }));
     return groupSegs(segs, Math.max(0, (res.sheetsUsed ?? n) - n), word);
   }
@@ -55,10 +55,13 @@ export function layoutSegments(res: FabricResult | null | undefined, sheetL: num
   const out: LayoutSeg[] = [];
   for (let from = 0, i = 0; from < total - 1e-6; from += LAYOUT_SEG_CM, i++) {
     const len = Math.min(LAYOUT_SEG_CM, total - from);
-    out.push({ index: i, label: `${fmt(from, 0)}–${fmt(from + len, 0)} ซม.`, len, items: all.filter((it) => it.y < from + len - 1e-6 && it.y + it.h > from + 1e-6).map((it) => ({ ...it, y: it.y - from })), count: 1 });
+    out.push({ index: i, label: `${fmt(from, 0)}–${fmt(from + len, 0)} ซม.`, len, items: all.filter((it) => it.y < from + len - 1e-6 && it.y + it.h > from + 1e-6).map((it) => shiftY(it, -from)), count: 1 });
   }
   return groupSegs(out, 0, "ช่วง");
 }
+
+/** เลื่อนชิ้นตามแนวยาว (ทรงจริงของชิ้นที่วางตามทรงจริงเลื่อนตามด้วย) */
+const shiftY = (i: FabricItem, dy: number): FabricItem => (dy === 0 ? i : { ...i, y: i.y + dy, ...(i.pts ? { pts: i.pts.map(([x, y]) => [x, y + dy] as [number, number]) } : {}) });
 
 let clipSeq = 0;
 /** ภาพย่อ 1 ช่วง — viewBox หน่วย ซม. · กว้างบนกระดาษ widthMm */
@@ -67,7 +70,7 @@ function segThumb(seg: LayoutSeg, face: number, widthMm: number, colorOf: (k: st
   const sw = 0.25 / k;
   if (edge > 0) {
     // แผ่นจริง = ขอบบน + พื้นที่วาง + ขอบล่าง → เลื่อนชิ้นลงเท่าขอบ แล้วระบายขอบที่เสีย
-    const inner = segThumb({ ...seg, items: seg.items.map((i) => ({ ...i, y: i.y + edge })), len: seg.len + 2 * edge }, face, widthMm, colorOf, 0, sh);
+    const inner = segThumb({ ...seg, items: seg.items.map((i) => shiftY(i, edge)), len: seg.len + 2 * edge }, face, widthMm, colorOf, 0, sh);
     const band = (y: number) => `<rect x="0" y="${y}" width="${face}" height="${edge}" fill="rgba(226,75,74,0.22)"/>`;
     return inner.replace(/<\/svg>$/, `${band(0)}${band(seg.len + edge)}</svg>`);
   }

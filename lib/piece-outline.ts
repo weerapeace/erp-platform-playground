@@ -44,13 +44,13 @@ export function placedOutline(outline: Pt[], it: { x: number; y: number; w: numb
 }
 
 /** ใบพิมพ์: กรอบ + ทรง ของชิ้น 1 ชิ้นตามวิธีแสดง (สตริง SVG · หน่วย ซม. ของ viewBox) */
-export function pieceBoxSvg(it: { key: string; x: number; y: number; w: number; h: number; rotated?: boolean }, fill: string, stroke: string, sw: number, sh?: { outlines?: Record<string, Pt[]>; mode?: ShapeMode } | null): string {
+export function pieceBoxSvg(it: { key: string; x: number; y: number; w: number; h: number; rotated?: boolean; pts?: Pt[] }, fill: string, stroke: string, sw: number, sh?: { outlines?: Record<string, Pt[]>; mode?: ShapeMode } | null): string {
   const ol = sh?.outlines?.[it.key];
   const mode = sh?.mode ?? "box";
-  const shaped = mode !== "box" && !!ol && ol.length >= 3;
+  const shaped = mode !== "box" && ((!!ol && ol.length >= 3) || (it.pts?.length ?? 0) >= 3);
   const rect = `<rect x="${it.x.toFixed(2)}" y="${it.y.toFixed(2)}" width="${it.w.toFixed(2)}" height="${it.h.toFixed(2)}" fill="${shaped && mode === "shape" ? "none" : fill}"${shaped && mode === "both" ? ` fill-opacity="0.45"` : ""} stroke="${stroke}" stroke-width="${sw.toFixed(3)}"${shaped ? ` stroke-opacity="0.5"${mode === "shape" ? ` stroke-dasharray="${(sw * 4).toFixed(3)} ${(sw * 4).toFixed(3)}"` : ""}` : ""}/>`;
   if (!shaped) return rect;
-  return rect + `<polygon points="${ptsAttr(placedOutline(ol!, it))}" fill="${stroke}" fill-opacity="${mode === "both" ? 0.45 : 0.3}" stroke="${stroke}" stroke-width="${(sw * 1.4).toFixed(3)}"/>`;
+  return rect + `<polygon points="${ptsAttr(it.pts && it.pts.length >= 3 ? it.pts : placedOutline(ol!, it))}" fill="${stroke}" fill-opacity="${mode === "both" ? 0.45 : 0.3}" stroke="${stroke}" stroke-width="${(sw * 1.4).toFixed(3)}"/>`;
 }
 
 export const ptsAttr = (pts: Pt[], d = 2) => pts.map(([x, y]) => `${x.toFixed(d)},${y.toFixed(d)}`).join(" ");

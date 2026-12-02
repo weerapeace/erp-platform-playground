@@ -156,15 +156,16 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
             const rot = vert ? `rotate(-90 ${cx} ${cy})` : undefined;
             return (
               <g key={`${r.y}-${ii}`}>
-                <rect x={it.x} y={it.y} width={it.w} height={it.h} fill={shapeMode === "shape" && outlines?.[it.key] ? "none" : c.fill} fillOpacity={shapeMode === "both" && outlines?.[it.key] ? 0.4 : 1}
-                  stroke={c.stroke} strokeOpacity={shapeMode !== "box" && outlines?.[it.key] ? 0.45 : 1} strokeDasharray={shapeMode === "shape" && outlines?.[it.key] ? `${2 / scale} ${2 / scale}` : undefined} strokeWidth={0.8 / scale} rx={1.5 / scale}>
+                <rect x={it.x} y={it.y} width={it.w} height={it.h} fill={shapeMode === "shape" && (outlines?.[it.key] || it.pts) ? "none" : c.fill} fillOpacity={shapeMode === "both" && (outlines?.[it.key] || it.pts) ? (it.pts ? 0.18 : 0.4) : 1}
+                  stroke={c.stroke} strokeOpacity={shapeMode !== "box" && (outlines?.[it.key] || it.pts) ? (it.pts ? 0.25 : 0.45) : 1} strokeDasharray={shapeMode === "shape" && (outlines?.[it.key] || it.pts) ? `${2 / scale} ${2 / scale}` : undefined} strokeWidth={0.8 / scale} rx={1.5 / scale}>
                   <title>{`${no != null ? `${no}. ` : ""}${named ? `${it.label} · ` : ""}`}{t(`${it.w}×${it.h} ซม.${it.rotated ? " (หมุน 90°)" : ""} · ตำแหน่ง ${fmt(it.y)} ซม.`, `${it.w}×${it.h} cm${it.rotated ? " (rotated 90°)" : ""} · position ${fmt(it.y)} cm`)}</title>
                 </rect>
                 {(() => {
                   const ol = outlines?.[it.key];
-                  if (shapeMode === "box" || !ol || ol.length < 3) return null;
-                  const pts = placedOutline(ol, it);
-                  const waste = Math.round(outlineWaste(ol) * 100);
+                  const own = it.pts && it.pts.length >= 3 ? it.pts : null;   // วางตามทรงจริง = มีจุดของตัวเอง
+                  if (shapeMode === "box" || (!own && (!ol || ol.length < 3))) return null;
+                  const pts = own ?? placedOutline(ol!, it);
+                  const waste = own ? 0 : Math.round(outlineWaste(ol!) * 100);
                   return <g style={{ pointerEvents: "none" }}>
                     <polygon points={ptsAttr(pts)} fill={c.stroke} fillOpacity={shapeMode === "both" ? 0.45 : 0.28} stroke={c.stroke} strokeWidth={1.1 / scale} />
                     {waste >= 5 && Math.min(it.w, it.h) * scale >= 34 && <text x={it.x + it.w - 2 / scale} y={it.y + it.h - 2 / scale} textAnchor="end" fontSize={8 / scale} fill={c.text} opacity={0.75}>{t(`เศษ ${waste}%`, `waste ${waste}%`)}</text>}

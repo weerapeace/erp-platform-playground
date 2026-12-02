@@ -23,10 +23,10 @@ import { ComponentPicker, type BomComponent } from "@/components/material-picker
 import { MoMultiPickerModal } from "@/components/mo-picker";
 import { FabricLayoutPreview } from "@/components/design-sheet-detail/fabric-layout-preview";
 import { BomEditorModal } from "@/components/bom-editor-modal";
-import { NestPanel } from "@/components/pattern-sheet/nest-panel";
 import type { EditorPiece, ShapeEditorResult } from "@/components/pattern-sheet/shape-editor";
 import type { NestResult } from "@/lib/pattern-nest";
-import type { PatternPiece } from "@/lib/pattern-sheet";
+import { nestItemsFromPieces, panelNestToFabric, rollNestToFabric, type NestPanelsResult } from "@/lib/fabric-nest";
+import type { FabricResult } from "@/lib/fabric-calc";
 import { pieceLegend, pieceNumbers, planCutMarkers, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
 import { layoutSheetLen, adjustedPieces, buyFromLength, calcFabricBuy, compareWidths, convertLength, cutCheckState, piecesFingerprint, piecesFromMoBlocks, unitFromUomName, type BuyInput, type BuyPiece, type BuyRound, type BuyUnit, type WidthCompareRow } from "@/lib/fabric-buy";
@@ -122,14 +122,17 @@ export function FabricBuyCalc() {
   const [shapeMode, setShapeMode] = useUserPref<ShapeMode>("fabric_layout_shape_mode", "both", parseShapeMode);
   const [fullZoom, setFullZoom] = useState(1);
   const [calcCur, setCalcCur] = useState<{ id: string; name: string } | null>(null);   // ชุดที่บันทึก/เปิดอยู่ → QR ในใบพิมพ์
-  const [nestRes, setNestRes] = useState<NestResult | null>(null);
-  const [useNest, setUseNest] = useState(true);
+  // ── วางแบบ: กรอบสี่เหลี่ยม / ตามทรงจริง / อัตโนมัติ (คุ้มสุด) — เจ้าของเลือก 2026-12-02 · ค่าเริ่มอัตโนมัติ · จำต่อคน ──
+  type NestMode = "box" | "nest" | "auto";
+  const [nestMode, setNestMode] = useUserPref<NestMode>("fabric_layout_nest_mode", "auto", (v) => (v === "box" || v === "nest" || v === "auto" ? v : null));
+  const [tsNest, setTsNest] = useState<{ sig: string; fab: FabricResult; usedCm: number; sheets: number | null; approx: boolean; failed: string[] } | null>(null);
+  const [tsBusy, setTsBusy] = useState<number | null>(null);   // กำลังวางทรงจริง (แผ่นที่ทำไปแล้ว)
+  const tsWorker = useRef<Worker | null>(null);
   const [measure, setMeasure] = useState<MeasureTarget | null>(null);
   // ขั้นตอน ① ชิ้นตัด → ② ผ้า + ค่าตั้ง → ③ ผล + ซื้อ (เจ้าของขอ 2026-11-13 "ทำเป็น flow ขั้นตอน 1,2,3" · iPad แนวนอน)
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const stepTop = useRef<HTMLDivElement>(null);
   const goStep = (n: 1 | 2 | 3) => { setStep(n); requestAnimationFrame(() => stepTop.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })); };
-  const onNest = useCallback((r: NestResult | null) => setNestRes(r), []);
   // ── จำนวน + ผ้า ──
   const [qty, setQty] = useState(100);
   const [fabric, setFabric] = useState<BomComponent | null>(null);
@@ -444,16 +447,69 @@ export function FabricBuyCalc() {
   ]), [dIn, dWidths]);
   const stale = dIn !== input;
   // วางตามรูปจริง (มีชิ้นทรงพิเศษ · ผ้าม้วน) → ตัวเลขซื้อจากความยาวที่วางได้
-  const lb = useMemo(() => (nestRes && form === "roll" ? buyFromLength(dIn, nestRes.length) : null), [nestRes, dIn, form]);
+  // วางทรงจริงเบื้องหลัง (Web Worker · lib/fabric-nest) — มีชิ้นทรงพิเศษ + ผ้าม้วน + ไม่ได้เลือก "กรอบ"
+  const shapedNow = dIn.pieces.some((p) => (p.outline?.length ?? 0) >= 3);
+  const nestWanted = shapedNow && form === "roll" && nestMode !== "box" && res.ok;
+  const nestSig = useMemo(() => !nestWanted ? "" : JSON.stringify({ p: dIn.pieces.map((x) => [x.key, x.width_cm, x.length_cm, x.per_unit, x.total ?? 0, x.no_rotate ? 1 : 0, x.outline ?? null]), q: dIn.qty, w: res.usable_width_cm, r: dIn.allow_rotate !== false, g: dIn.gap_cm ?? 0, s: dIn.shrink_pct ?? 0, pl: res.panel ? [res.panel.usable_len_cm, res.panel.length_cm] : null }), [nestWanted, dIn, res.usable_width_cm, res.panel]);
+  useEffect(() => {
+    if (!nestSig) { tsWorker.current?.terminate(); tsWorker.current = null; setTsBusy(null); return; }
+    if (tsNest?.sig === nestSig) return;
+    const timer = setTimeout(() => {
+      tsWorker.current?.terminate();
+      let w: Worker;
+      try { w = new Worker(new URL("../../components/pattern-sheet/nest.worker.ts", import.meta.url)); } catch { return; }
+      tsWorker.current = w;
+      const items = nestItemsFromPieces(dIn.pieces, dIn.qty, { shrinkPct: dIn.shrink_pct, rotate: dIn.allow_rotate !== false });
+      const width = res.usable_width_cm, panel = res.panel;
+      setTsBusy(0);
+      w.onmessage = (e: MessageEvent<{ type: string; done?: number; result?: NestResult | NestPanelsResult }>) => {
+        const d = e.data;
+        if (d.type === "progress") { if (panel) setTsBusy(d.done ?? 0); return; }
+        if (d.type === "done" && d.result) {
+          if (panel) {
+            const r = d.result as NestPanelsResult;
+            if (r.sheets.length) setTsNest({ sig: nestSig, fab: panelNestToFabric(r, width, panel.usable_len_cm, panel.length_cm), usedCm: r.total_sheets * panel.length_cm, sheets: r.total_sheets, approx: r.approx, failed: r.failed });
+          } else {
+            const r = d.result as NestResult;
+            if (r.places.length) setTsNest({ sig: nestSig, fab: rollNestToFabric(r, width), usedCm: r.length, sheets: null, approx: false, failed: r.failed });
+          }
+        }
+        setTsBusy(null); w.terminate(); if (tsWorker.current === w) tsWorker.current = null;
+      };
+      w.onerror = () => { setTsBusy(null); w.terminate(); if (tsWorker.current === w) tsWorker.current = null; };
+      w.postMessage({ items, opts: { width, gap: dIn.gap_cm ?? 0 }, ...(panel ? { panel: { sheetLen: panel.usable_len_cm } } : {}) });
+    }, 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nestSig]);
+  useEffect(() => () => { tsWorker.current?.terminate(); }, []);
+  const tsOk = tsNest && tsNest.sig === nestSig ? tsNest : null;
+  const lb = useMemo(() => (tsOk ? buyFromLength(dIn, tsOk.usedCm) : null), [tsOk, dIn]);
   // ใช้ผลรูปจริงเฉพาะตอนที่สั้นกว่าวางเป็นกรอบ (ชิ้นสี่เหลี่ยมเกือบหมด รูปจริงมักยาวกว่าเพราะตารางละเอียด/เว้นรอยตัด — ทดสอบจริง 2026-11-13)
-  const nestBetter = !!nestRes && nestRes.length < res.used_length_cm - 0.5;
-  const nestOn = !!lb && useNest && nestBetter;
-  const eff = nestOn && lb ? { ...res, ...lb } : res;
+  const nestBetter = !!tsOk && tsOk.usedCm < res.used_length_cm - 0.5;
+  const nestOn = !!lb && !!tsOk && (nestMode === "nest" || (nestMode === "auto" && nestBetter));
+  // ใช้แบบทรงจริง → ยอดซื้อ + ผัง + จำนวนแผ่น มาจากผลทรงจริง (ใบพิมพ์/ผังบนจอใช้ eff)
+  const eff = nestOn && lb && tsOk ? { ...res, ...lb, used_length_cm: tsOk.usedCm, layout: tsOk.fab, efficiency_pct: Math.round(tsOk.fab.packEfficiencyPercent * 10) / 10, panel: res.panel ? { ...res.panel, sheets: tsOk.sheets ?? res.panel.sheets } : res.panel } : res;
   const adj = useMemo(() => adjustedPieces(input), [input]);
   const nums = useMemo(() => pieceNumbers(adj), [adj]);
   const fp = useMemo(() => piecesFingerprint(pieces), [pieces]);
   const outlines = useMemo(() => Object.fromEntries(pieces.filter((p) => (p.outline?.length ?? 0) >= 3).map((p) => [p.key, p.outline as Pt[]])), [pieces]);
   const hasShapes = Object.keys(outlines).length > 0;
+  const nestSwitch = hasShapes && form === "roll" ? (
+    <span className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">วางแบบ
+      <span className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+        {([["box", "กรอบ"], ["nest", "ทรงจริง"], ["auto", "อัตโนมัติ"]] as ["box" | "nest" | "auto", string][]).map(([k, l]) => <button key={k} type="button" onClick={() => setNestMode(k)} title={k === "auto" ? "คิดทั้ง 2 แบบ แล้วใช้แบบที่ผ้าสั้นกว่า" : undefined} className={`rounded px-1.5 py-0.5 ${nestMode === k ? "bg-violet-600 text-white" : "text-slate-600 hover:bg-violet-50"}`}>{l}</button>)}
+      </span>
+    </span>
+  ) : null;
+  const nestStatus = hasShapes && form === "roll" && nestMode !== "box" ? (
+    <div className="mt-2 rounded-lg bg-violet-50 px-2.5 py-1.5 text-[11.5px] text-violet-800">
+      {tsBusy != null ? <>กำลังวางตามทรงจริง…{tsBusy > 0 ? ` (แผ่นที่ ${fmt(tsBusy, 0)})` : ""}</>
+        : tsOk ? <>กรอบ {fmt(res.used_length_cm / (unit === "m" ? 100 : YARD_CM))} {res.unit_label}{res.panel ? ` (${fmt(res.panel.sheets, 0)} แผ่น)` : ""} · ทรงจริง {fmt(tsOk.usedCm / (unit === "m" ? 100 : YARD_CM))} {res.unit_label}{tsOk.sheets != null ? ` (${fmt(tsOk.sheets, 0)} แผ่น)` : ""} → <b>{nestOn ? "ใช้แบบทรงจริง" : "ใช้แบบกรอบ (สั้นกว่า)"}</b>{tsOk.failed.length ? <span className="text-rose-600"> · วางไม่ลง: {tsOk.failed.join(", ")}</span> : null}</>
+        : <>รอคำนวณวางตามทรงจริง…</>}
+      <div className="text-[10.5px] text-violet-600/80">ใบวิธีตัดยังวางเป็นกรอบ (ทรงจริงดูบนผังนี้/ใบสรุป)</div>
+    </div>
+  ) : null;
   const shapeSwitch = hasShapes ? (
     <span className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-normal">
       {SHAPE_MODES.map((m) => <button key={m.key} type="button" onClick={() => setShapeMode(m.key)} className={`rounded px-1.5 py-0.5 ${shapeMode === m.key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{m.label}</button>)}
@@ -464,15 +520,7 @@ export function FabricBuyCalc() {
   const cst = cutCheckState(pairKey ? checks[pairKey] : null, fp);
   const shaped = pieces.some((p) => (p.outline?.length ?? 0) >= 3);
   const unitCm = unit === "m" ? 100 : YARD_CM;
-  const estPerUnit = form === "sheet" ? (res.layout?.sheetsUsed ?? 0) / Math.max(1, qty) : ((nestOn && nestRes ? nestRes.length : res.used_length_cm) / Math.max(1, qty)) / unitCm;
-  const nestPieces = useMemo<PatternPiece[]>(() => {
-    const k = 1 + shrink / 100;
-    return pieces.filter((p) => p.width_cm > 0 && p.length_cm > 0 && p.per_unit > 0).map((p) => ({
-      id: `${nums[p.key] ?? ""} ${p.label || ""}`.trim() || p.key, name: p.label, material: "", group: "", w: p.width_cm * k, h: p.length_cm * k,
-      count: Math.max(1, Math.round(p.per_unit)), faceWidth: null, note: null,
-      outline: p.outline && p.outline.length >= 3 ? p.outline.map(([x, y]) => [x * k, y * k] as [number, number]) : null, tag: p.no_rotate ? "ทางเดียว" : null,
-    }));
-  }, [pieces, shrink, nums]);
+  const estPerUnit = form === "sheet" ? (res.layout?.sheetsUsed ?? 0) / Math.max(1, qty) : ((nestOn && tsOk ? tsOk.usedCm : res.used_length_cm) / Math.max(1, qty)) / unitCm;
 
   const patch = (key: string, p: Partial<BuyPiece>) => setPieces((prev) => prev.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const u = res.unit_label;
@@ -761,7 +809,7 @@ export function FabricBuyCalc() {
           <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{res.error}</div>
         ) : (
           <>
-            {nestOn && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขด้านล่างคิดจาก <b>วางตามรูปจริง</b> (ยาว {fmt((nestRes?.length ?? 0) / 100)} ม.) — วางเป็นกรอบจะได้ {fmt(res.need)} {u}</div>}
+            {nestOn && tsOk && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขคิดจาก <b>วางตามทรงจริง</b> ({tsOk.sheets != null ? `${fmt(tsOk.sheets, 0)} แผ่น` : `ยาว ${fmt(tsOk.usedCm / 100)} ม.`}){nestBetter ? <> · ประหยัดกว่าวางเป็นกรอบ {fmt(res.need - eff.need)} {u}</> : <> · ยาวกว่าวางเป็นกรอบ (เลือก "ทรงจริง" ไว้)</>}{tsOk.approx ? " · แผ่นท้าย ๆ ประมาณจากพื้นที่" : ""}</div>}
             {/* มือถือ: แถบเล็ก */}
             <div className="flex items-baseline gap-3 text-[12px] text-slate-600 lg:hidden">
               <span>ควรซื้อ <b className="text-base text-indigo-700">{fmt(eff.need_rounded)} {u}</b></span>
@@ -952,24 +1000,18 @@ export function FabricBuyCalc() {
         <div className="sticky rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm" style={{ top: 12 }} data-buy-layout>
           <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง
             {res.ok && <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span>}
+            {nestSwitch}
             {shapeSwitch}
             {res.ok && res.layout && <button type="button" onClick={() => { setFullZoom(1); setLayoutFull(true); }} title="ขยายผังเต็มจอ" className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[11.5px] font-normal text-slate-600 hover:bg-slate-50"><Icon name="maximize" /> เต็มจอ</button>}
             <button type="button" onClick={() => sumPane.setHidden(true)} title="ซ่อนผัง (พื้นที่ทำงานเต็มกว้าง)" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"><Icon name="layout-sidebar-right" /></button>
           </div>
           {!res.ok ? <div className="rounded-lg bg-amber-50 px-2.5 py-2 text-[12px] text-amber-800">{res.error}</div>
             : wide && (<>
-            {res.layout && (
+            {(eff.layout ?? res.layout) && (
               <div>
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
-                {shaped && form === "roll" && (
-                  <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
-                    <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
-                    <NestPanel pieces={nestPieces} faceWidth={face - trim} qty={qty} boxLength={res.used_length_cm} onResult={onNest} />
-                    {lb && nestBetter && <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-700"><input type="checkbox" checked={useNest} onChange={(e) => setUseNest(e.target.checked)} /> ใช้ผลวางตามรูปจริงคิดยอดซื้อ ({fmt(lb.need)} {u} · วางเป็นกรอบ {fmt(res.need)} {u})</label>}
-                    {lb && !nestBetter && <div className="mt-2 text-[12px] text-slate-500">วางตามรูปจริงไม่สั้นกว่าวางเป็นกรอบ ({fmt(lb.need)} vs {fmt(res.need)} {u}) — ใช้ตัวเลขแบบกรอบ</div>}
-                  </div>
-                )}
-                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามรูปจริงยังคิดได้เฉพาะผ้าม้วน — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
+                <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
+                {nestStatus}
+                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามทรงจริงยังคิดได้เฉพาะผ้าม้วน (ตัดต่อเนื่อง / ตัดเป็นแผ่น) — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
               </div>
             )}
             </>)}
@@ -982,19 +1024,12 @@ export function FabricBuyCalc() {
       {/* มือถือ / iPad แนวตั้ง: ผังการวางอยู่ล่างสุด */}
       {!wide && res.ok && res.layout && (
         <section className="rounded-2xl border border-indigo-200 bg-white p-3 shadow-sm lg:hidden">
-          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span><span className="ml-auto">{shapeSwitch}</span></div>
-            {res.layout && (
+          <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span><span className="ml-auto flex flex-wrap gap-1">{nestSwitch}{shapeSwitch}</span></div>
+            {(eff.layout ?? res.layout) && (
               <div className="mt-3">
-                <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} />
-                {shaped && form === "roll" && (
-                  <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
-                    <div className="text-[12.5px] font-medium text-violet-800">มีชิ้นทรงพิเศษ — ผังด้านบนวางเป็นกรอบสี่เหลี่ยม · กด “วางตามรูปจริง” ให้ชิ้นโค้งซ้อนกัน (ประหยัดกว่า)</div>
-                    <NestPanel pieces={nestPieces} faceWidth={face - trim} qty={qty} boxLength={res.used_length_cm} onResult={onNest} />
-                    {lb && nestBetter && <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-slate-700"><input type="checkbox" checked={useNest} onChange={(e) => setUseNest(e.target.checked)} /> ใช้ผลวางตามรูปจริงคิดยอดซื้อ ({fmt(lb.need)} {u} · วางเป็นกรอบ {fmt(res.need)} {u})</label>}
-                    {lb && !nestBetter && <div className="mt-2 text-[12px] text-slate-500">วางตามรูปจริงไม่สั้นกว่าวางเป็นกรอบ ({fmt(lb.need)} vs {fmt(res.need)} {u}) — ใช้ตัวเลขแบบกรอบ</div>}
-                  </div>
-                )}
-                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามรูปจริงยังคิดได้เฉพาะผ้าม้วน — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
+                <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} />
+                {nestStatus}
+                {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามทรงจริงยังคิดได้เฉพาะผ้าม้วน (ตัดต่อเนื่อง / ตัดเป็นแผ่น) — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
               </div>
             )}
         </section>
@@ -1009,10 +1044,10 @@ export function FabricBuyCalc() {
             <span className="w-12 text-center tabular-nums">{Math.round(fullZoom * 100)}%</span>
             <button type="button" onClick={() => setFullZoom((z) => Math.min(4, Math.round((z + 0.2) * 10) / 10))} className="h-8 w-8 rounded-lg border border-slate-200 hover:bg-slate-50" aria-label="ขยาย">+</button>
             <button type="button" onClick={() => setFullZoom(1)} className="h-8 rounded-lg border border-slate-200 px-2 hover:bg-slate-50">พอดีจอ</button>
-            {shapeSwitch && <span className="ml-auto">{shapeSwitch}</span>}
+            {(nestSwitch || shapeSwitch) && <span className="ml-auto flex flex-wrap gap-1">{nestSwitch}{shapeSwitch}</span>}
           </div>
           <div className="overflow-x-auto">
-            <FabricLayoutPreview result={res.layout} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode}
+            <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode}
               width={Math.round(Math.min(1500, Math.max(320, (typeof window !== "undefined" ? window.innerWidth : 1200) - 160)) * fullZoom)} maxHeight={Math.max(400, winH - 230)} />
           </div>
         </ERPModal>

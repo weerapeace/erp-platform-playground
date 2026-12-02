@@ -33,7 +33,9 @@ export type FabricInput = {
   gapCm?: number;             // เว้นระยะระหว่างชิ้น (รอยตัด/ตะเข็บ)
 };
 
-export type FabricItem = { key: string; label: string; x: number; y: number; w: number; h: number; rotated: boolean };
+export type FabricItem = { key: string; label: string; x: number; y: number; w: number; h: number; rotated: boolean;
+  /** วางตามทรงจริง (lib/fabric-nest): จุดของทรงบนผ้า (ซม.) — มี = วาดทรงนี้แทนการย่อทรงให้พอดีกรอบ */
+  pts?: [number, number][] };
 export type FabricRow = {
   y: number; height: number; used: number; items: FabricItem[];
   sheetIndex?: number;   // ผ้าผืน: อยู่ผืนที่เท่าไร (0-based)
