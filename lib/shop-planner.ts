@@ -140,8 +140,8 @@ export type PlanItem = {
   model?: { ref: string; name: string };
   /** สีโมเดล (รอบ 4): solid = ทาสีทั้งตัว · tint = ย้อมทับลายเดิม · ไม่มี = สีเดิมของไฟล์ */
   modelColor?: { color: string; mode: "solid" | "tint" };
-  /** ระดับวางของที่ตั้งเอง (สูงจากพื้นชิ้น ซม.) — ไม่มี = ตามทรงในคลัง */
-  levels?: number[];
+  /** ระดับวางของที่ตั้งเอง — ตัวเลข = ความสูง (ยาวเต็มชั้น) · object = สูง + ช่วงชั้น (ชั้นขั้นบันได) · ไม่มี = ตามทรงในคลัง */
+  levels?: (number | LevelDef)[];
   /** ค่าไฟ (เฉพาะชิ้นหมวดไฟ) */
   light?: Partial<LightCfg>;
   /** ข้อความ/สีป้าย (เฉพาะชิ้นป้าย) */
@@ -155,6 +155,9 @@ export type SignCfg = { text: string; bg: string; fg: string; logo?: string; glo
 /** พื้นผิวพื้น/ผนัง: สี หรือรูปลาย (ref) ซ้ำทุก tile ซม. */
 export type Surf = { color?: string; tex?: string; tile?: number };
 export type Surfaces = { floor?: Surf; wall?: Surf; walls?: Partial<Record<Wall, Surf>> };
+/** ชั้น 1 ระดับ: y = สูงจากพื้นชิ้น · x = เริ่มจากขอบซ้าย (มองจากหน้า) · w = ยาว · d = ลึก · inset = ถอยจากขอบหน้า (ซม.) */
+export type LevelDef = { y: number; x?: number; w?: number; d?: number; inset?: number; hang?: boolean };
+export const levelDef = (v: number | LevelDef): LevelDef => (typeof v === "number" ? { y: v } : v);
 export type GoodSide = "front" | "back" | "left" | "right";
 export const SIDE_LABEL: Record<GoodSide, string> = { front: "ด้านหน้า", back: "ด้านหลัง", left: "ด้านซ้าย", right: "ด้านขวา" };
 
@@ -330,7 +333,22 @@ function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" 
   const mc = o.modelColor as Record<string, unknown> | undefined;
   if (mc && typeof mc === "object" && typeof mc.color === "string" && HEX.test(mc.color)) out.modelColor = { color: mc.color, mode: mc.mode === "tint" ? "tint" : "solid" };
   if (Array.isArray(o.levels) && o.levels.length) {
-    const lv = [...new Set(o.levels.slice(0, 12).map((v) => num(v, 0, ITEM_LIMIT.max, 0)))].sort((a, b) => a - b);
+    const seen = new Set<number>();
+    const lv: (number | LevelDef)[] = [];
+    for (const v of o.levels.slice(0, 12)) {
+      const raw: Record<string, unknown> = v && typeof v === "object" ? (v as Record<string, unknown>) : { y: v };
+      const y = num(raw.y, 0, ITEM_LIMIT.max, 0);
+      if (seen.has(y)) continue;
+      seen.add(y);
+      const def: LevelDef = { y };
+      if (raw.x != null) def.x = num(raw.x, 0, ITEM_LIMIT.max, 0);
+      if (raw.w != null) def.w = num(raw.w, 1, ITEM_LIMIT.max, 100);
+      if (raw.d != null) def.d = num(raw.d, 1, ITEM_LIMIT.max, 50);
+      if (raw.inset != null) def.inset = num(raw.inset, 0, ITEM_LIMIT.max, 0);
+      if (raw.hang === true) def.hang = true;
+      lv.push(Object.keys(def).length === 1 ? y : def);
+    }
+    lv.sort((a, b) => levelDef(a).y - levelDef(b).y);
     if (lv.length) out.levels = lv;
   }
   const l = o.light as Record<string, unknown> | undefined;
@@ -604,7 +622,7 @@ export function freeSpot(p: PlanData, it: PlanItem): { x: number; y: number } {
 // ─── วางกระเป๋าบนชั้น (รอบ 2) ───────────────────────────────────────────────
 
 /** ชั้นที่วางของได้ของชิ้นนี้ — y = ความสูงผิววาง (จากพื้นชิ้น) · clear = ที่ว่างเหนือผิว · hang = ราวแขวน (ของห้อยลงจากราว) */
-export type ShelfLevel = { index: number; y: number; clear: number; hang?: boolean; label: string };
+export type ShelfLevel = { index: number; y: number; clear: number; hang?: boolean; label: string; x?: number; w?: number; d?: number; inset?: number };
 
 /** ชิ้นทรงกล่อง/แท่นที่วางของบนผิวได้ */
 const SURFACE_KEYS = new Set(["window-display", "plinth-square", "plinth-round", "table-nesting", "cashier-160", "cashier-l", "bench", "bag-stand", "glass-cabinet", "stock-cabinet", "custom-box"]);
@@ -614,14 +632,23 @@ export function shelfBoardCount(h: number): number {
   return Math.max(2, Math.min(6, Math.round(h / 45)));
 }
 
-type LevelSrc = Pick<PlanItem, "cat" | "h"> & { levels?: number[]; model?: unknown };
+type LevelSrc = Pick<PlanItem, "cat" | "h"> & { levels?: (number | LevelDef)[]; model?: unknown };
 export function shelfLevels(it: LevelSrc): ShelfLevel[] {
   if (it.levels?.length) {
-    const ys = [...new Set(it.levels.map((y) => Math.round(y * 10) / 10))].filter((y) => y >= 0 && y <= it.h + 0.01).sort((a, b) => a - b);
-    return ys.map((y, i) => {
-      const last = i === ys.length - 1;
-      const clear = !last ? Math.round((ys[i + 1] - y - 2.5) * 10) / 10 : y >= it.h - 3 ? 60 : Math.round((it.h - y - 2) * 10) / 10;
-      return { index: i, y, clear: Math.max(1, clear), label: last && ys.length > 1 ? "บนสุด" : `ชั้น ${i + 1}` };
+    const seen = new Set<number>();
+    const defs = it.levels.map(levelDef).map((d) => ({ ...d, y: Math.round(d.y * 10) / 10 }))
+      .filter((d) => d.y >= 0 && d.y <= it.h + 0.01 && !seen.has(d.y) && (seen.add(d.y), true)).sort((a, b) => a.y - b.y);
+    return defs.map((d, i) => {
+      const last = i === defs.length - 1;
+      if (d.hang) {
+        // ราวแขวน: ของห้อยลงจากราว — ที่ว่าง = ถึงชั้นล่าง (หรือพื้น)
+        const below = i > 0 ? defs[i - 1].y + 2.5 : 0;
+        return { index: i, y: d.y, clear: Math.max(1, Math.round((d.y - below - 4) * 10) / 10), hang: true, label: defs.filter((x) => x.hang).length > 1 ? `ราวแขวน ${i + 1}` : "ราวแขวน",
+          ...(d.x != null ? { x: d.x } : {}), ...(d.w != null ? { w: d.w } : {}), ...(d.d != null ? { d: d.d } : {}), ...(d.inset != null ? { inset: d.inset } : {}) };
+      }
+      const clear = !last ? Math.round((defs[i + 1].y - d.y - 2.5) * 10) / 10 : d.y >= it.h - 3 ? 60 : Math.round((it.h - d.y - 2) * 10) / 10;
+      return { index: i, y: d.y, clear: Math.max(1, clear), label: last && defs.length > 1 ? "บนสุด" : `ชั้น ${i + 1}`,
+        ...(d.x != null ? { x: d.x } : {}), ...(d.w != null ? { w: d.w } : {}), ...(d.d != null ? { d: d.d } : {}), ...(d.inset != null ? { inset: d.inset } : {}) };
     });
   }
   const base = defaultShelfLevels(it);
@@ -678,6 +705,25 @@ export function shelfInnerWidth(it: Pick<PlanItem, "w" | "cat">): number {
   return shape === "shelf" ? Math.max(1, Math.round((it.w - 2 * Math.min(4, it.w / 10)) * 10) / 10) : it.w;
 }
 
+/** ช่วงชั้นจริง (หลังใส่ค่าตั้งต้น) — x/w ตามแนวหน้า · d/inset ตามแนวลึก */
+export function levelBox(it: Pick<PlanItem, "w" | "d" | "cat">, lv: Pick<ShelfLevel, "x" | "w" | "d" | "inset">): { x: number; w: number; d: number; inset: number } {
+  const W = shelfInnerWidth(it);
+  const x = Math.min(Math.max(0, lv.x ?? 0), W);
+  const w = Math.max(1, Math.min(lv.w ?? W, W - x));
+  const inset = Math.min(Math.max(0, lv.inset ?? 0), it.d);
+  const d = Math.max(1, Math.min(lv.d ?? it.d, it.d - inset));
+  return { x, w, d, inset };
+}
+/** ช่วงที่วางได้ของชั้นนี้ เมื่อมองจากฝั่งหนึ่ง: u0 = จุดเริ่ม (วัดเหมือน good.x) · len = ยาว · depth = ลึกที่วางได้ */
+export function levelSpan(it: Pick<PlanItem, "w" | "d" | "cat">, lv: Pick<ShelfLevel, "x" | "w" | "d" | "inset">, side: GoodSide = "front"): { u0: number; len: number; depth: number } {
+  const b = levelBox(it, lv);
+  const W = shelfInnerWidth(it);
+  if (side === "front") return { u0: b.x, len: b.w, depth: b.d };
+  if (side === "back") return { u0: W - b.x - b.w, len: b.w, depth: b.d };
+  if (side === "left") return { u0: it.d - b.inset - b.d, len: b.d, depth: b.w };
+  return { u0: b.inset, len: b.d, depth: b.w };
+}
+
 /** ปัญหาของใบนี้บนชั้น (ภาษาคน) — ไม่มี = [] */
 export function goodProblems(it: PlanItem, g: Good): string[] {
   const lv = shelfLevels(it).find((l) => l.index === g.level);
@@ -685,9 +731,10 @@ export function goodProblems(it: PlanItem, g: Good): string[] {
   const out: string[] = [];
   const s = goodSpan(g);
   const side = goodSide(g);
-  const inner = sideWidth(it, side), depth = sideDepth(it, side);
+  const sp = levelSpan(it, lv, side);
+  const depth = sp.depth;
   const h = goodHeight(g);
-  if (g.x - s.w / 2 < -0.5 || g.x + s.w / 2 > inner + 0.5) out.push("ล้นขอบชั้น");
+  if (g.x - s.w / 2 < sp.u0 - 0.5 || g.x + s.w / 2 > sp.u0 + sp.len + 0.5) out.push("ล้นขอบชั้น");
   if (!lv.hang && h > lv.clear + 0.5) out.push(`สูงเกินช่อง (${lv.clear} ซม.)`);
   if (lv.hang && h > lv.clear) out.push("ยาวจนแตะพื้น");
   if (!lv.hang && s.d > depth + 0.5) out.push(`ลึกเกินชั้น (${depth} ซม.)`);
@@ -708,14 +755,16 @@ export function goodsOverlapIds(goods: Good[]): Set<string> {
 
 /** จุดว่างจุดแรกจากซ้ายบนชั้นนี้ (กึ่งกลางใบ) · ไม่มีที่ = null */
 export function goodSlot(it: PlanItem, goods: Good[], level: number, width: number, gap = 3, side: GoodSide = "front"): number | null {
-  const inner = sideWidth(it, side);
+  const lv = shelfLevels(it).find((l) => l.index === level);
+  if (!lv) return null;
+  const sp = levelSpan(it, lv, side);
   const taken = goods.filter((g) => g.level === level && goodSide(g) === side).map((g) => { const w = goodSpan(g).w; return [g.x - w / 2, g.x + w / 2] as const; }).sort((a, b) => a[0] - b[0]);
-  let cur = gap;
+  let cur = sp.u0 + gap;
   for (const [a, b] of taken) {
     if (cur + width <= a - gap + 0.01) break;
     cur = Math.max(cur, b + gap);
   }
-  return cur + width <= inner - gap + 0.01 ? Math.round((cur + width / 2) * 10) / 10 : null;
+  return cur + width <= sp.u0 + sp.len - gap + 0.01 ? Math.round((cur + width / 2) * 10) / 10 : null;
 }
 
 /** เติมรุ่นนี้ให้เต็มชั้น (ต่อจากที่วางอยู่) — คืนรายการใหม่ + จำนวนที่เพิ่ม */
@@ -735,11 +784,12 @@ export function fillLevel(it: PlanItem, goods: Good[], level: number, tpl: Omit<
 /** จัดชั้นนี้ให้ห่างเท่า ๆ กัน (เรียงตามลำดับเดิม ซ้าย→ขวา) */
 export function spreadLevel(it: PlanItem, goods: Good[], level: number, side: GoodSide = "front"): Good[] {
   const row = goods.filter((g) => g.level === level && goodSide(g) === side).sort((a, b) => a.x - b.x);
-  if (!row.length) return goods;
-  const inner = sideWidth(it, side);
+  const lv = shelfLevels(it).find((l) => l.index === level);
+  if (!row.length || !lv) return goods;
+  const sp = levelSpan(it, lv, side);
   const used = row.reduce((s, g) => s + goodSpan(g).w, 0);
-  const gap = Math.max(0, (inner - used) / (row.length + 1));
-  let cur = gap;
+  const gap = Math.max(0, (sp.len - used) / (row.length + 1));
+  let cur = sp.u0 + gap;
   const pos = new Map<string, number>();
   for (const g of row) { const w = goodSpan(g).w; pos.set(g.id, Math.round((cur + w / 2) * 10) / 10); cur += w + gap; }
   return goods.map((g) => (pos.has(g.id) ? { ...g, x: pos.get(g.id)! } : g));
@@ -747,10 +797,9 @@ export function spreadLevel(it: PlanItem, goods: Good[], level: number, side: Go
 
 /** นับใบต่อชั้น + ที่ใช้ไป */
 export function goodsPerLevel(it: PlanItem, side: GoodSide = "front"): { level: ShelfLevel; count: number; used: number; inner: number }[] {
-  const inner = sideWidth(it, side);
   return shelfLevels(it).map((level) => {
     const row = (it.goods ?? []).filter((g) => g.level === level.index && goodSide(g) === side);
-    return { level, count: row.length, used: Math.round(row.reduce((s, g) => s + goodSpan(g).w, 0)), inner: Math.round(inner) };
+    return { level, count: row.length, used: Math.round(row.reduce((s, g) => s + goodSpan(g).w, 0)), inner: Math.round(levelSpan(it, level, side).len) };
   });
 }
 
@@ -920,7 +969,7 @@ export function attachSpot(sign: PlanItem, host: PlanItem): Pick<PlanItem, "x" |
 
 export type LibModel = {
   id: string; name: string; model_ref: string; model_name: string | null;
-  w: number; d: number; h: number; color: string | null; model_color: PlanItem["modelColor"] | null; levels: number[] | null; price: number;
+  w: number; d: number; h: number; color: string | null; model_color: PlanItem["modelColor"] | null; levels: (number | LevelDef)[] | null; price: number;
   created_by: string | null; updated_by: string | null; created_at: string; updated_at: string; deleted_at: string | null;
 };
 /** ตรวจค่าที่ส่งมาสร้าง/แก้โมเดลในคลัง (partial = แก้บางช่อง) */

@@ -61,3 +61,9 @@
 - **ป้าย** sign-hang · sign-shelf · sign-table (ใหม่) + sign-front · sign-light → `item.sign {text,bg,fg,logo,glow,attachTo}` · หน้าป้ายวาดด้วย canvas · ติดกับชิ้น = attachSpot + followAttached (ย้าย/หมุนตามใน patchItem / onMove)
 - **ป๊อปจัดกระเป๋า** (goods-modal.tsx): พื้นหลังภาพจริงของชิ้น (renderItemView มองตรง) · ฝั่ง หน้า/หลัง/ซ้าย/ขวา (`good.side`) · หมุน `good.yaw` 0-345 ทีละ 15 + `good.lay` วางนอน · ปรับระดับชั้นเอง `item.levels` (ลากเส้นม่วง) · เลือกเป็น SKU (SkuPicker → `/api/shop-planner/products?sku_ids=` · `good.sid`)
 - เทสต์ lib/__tests__/shop-planner-r4.test.ts
+- **ต่อรอบ 4 (2026-12-02 เจ้าของขอเพิ่ม):**
+  - ชั้นขั้นบันได: `item.levels` รับ `{y, x, w, d, inset, hang}` (ตัวเลขเดิมยังใช้ได้) · levelBox/levelSpan = ช่วงที่วางได้ต่อฝั่ง · ลากหัวท้ายเส้นม่วง = ปรับยาว
+  - ชั้นแบบ "แขวน" (`hang`) = ราวแขวน ของห้อยลง
+  - กล่องฝากในป๊อป (จำทั้งการเปิดหน้า) + เลือกหลายตัว (SkuMultiPickerModal) · ลากจากกล่องไปวางบนภาพชั้น
+  - ลากกระเป๋าได้แม้เปิด "ปรับระดับชั้น"
+  - แท็บให้ AI: แนบภาพ 3D ของชั้นตามมุม (renderItemView รองรับ "34" มุมเฉียง) / ทั้งร้าน = ผังมองจากบน · ข้อความสั่งบอกให้ลอกทรงจากรูปสุดท้าย

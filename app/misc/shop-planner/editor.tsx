@@ -20,7 +20,7 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { useFileRefUrls } from "@/components/file-ref";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { attachSpot, checklistStatus, followAttached, freeSpot, itemFromCatalog, itemFromLibModel, newId, placeInRoom, planSummary, planWarnings, type Good, type LibModel, type Opening, type PlanData, type PlanItem, type Surfaces, type Wall } from "@/lib/shop-planner";
+import { attachSpot, checklistStatus, followAttached, freeSpot, itemFromCatalog, itemFromLibModel, newId, placeInRoom, planSummary, planWarnings, type Good, type LevelDef, type LibModel, type Opening, type PlanData, type PlanItem, type Surfaces, type Wall } from "@/lib/shop-planner";
 import { LightSettings, ModelExtras, ModelLibrary, SignSettings, SurfacePanel } from "./item-extras";
 import { ShelfGoodsModal } from "./goods-modal";
 import { ModelSlot } from "./model-upload";
@@ -436,7 +436,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
         title="ยังไม่ได้บันทึกผัง" message="คุณมีการแก้ผังที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?" confirmText="ออกโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
       {goodsItem && (
         <ShelfGoodsModal item={goodsItem} readOnly={readOnly} onClose={() => setGoodsFor(null)}
-          onApply={(goods: Good[], levels?: number[] | null) => {
+          onApply={(goods: Good[], levels?: (number | LevelDef)[] | null) => {
             const id = goodsItem.id;
             commit((d) => ({ ...d, items: d.items.map((it) => {
               if (it.id !== id) return it;

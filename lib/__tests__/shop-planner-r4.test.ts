@@ -94,3 +94,31 @@ describe("prompt หลายมุม", () => {
     expect(r).toContain("Lighting");
   });
 });
+
+import { levelSpan } from "@/lib/shop-planner";
+describe("ชั้นขั้นบันได (ยาว/ลึก/ถอยจากหน้า)", () => {
+  it("วางได้เฉพาะช่วงของชั้น · ฝั่งข้างใช้ความลึก", () => {
+    const t = { ...itemFromCatalog("custom-model", 0, 0), w: 200, d: 100, h: 100, levels: [{ y: 45 }, { y: 70, x: 30, w: 140, d: 60, inset: 20 }] };
+    const lv = shelfLevels(t);
+    expect(levelSpan(t, lv[1], "front")).toEqual({ u0: 30, len: 140, depth: 60 });
+    expect(levelSpan(t, lv[1], "back")).toEqual({ u0: 30, len: 140, depth: 60 });
+    expect(levelSpan(t, lv[1], "left")).toEqual({ u0: 20, len: 60, depth: 140 });
+    expect(levelSpan(t, lv[1], "right")).toEqual({ u0: 20, len: 60, depth: 140 });
+    expect(goodSlot(t, [], 1, 30, 3, "front")).toBe(48);
+    expect(goodProblems(t, { ...bag, level: 1, x: 10 })).toContain("ล้นขอบชั้น");
+    const c = cleanPlanData({ ...defaultPlanData(), items: [t] });
+    expect(c.ok && c.data.items[0].levels).toEqual([45, { y: 70, x: 30, w: 140, d: 60, inset: 20 }]);
+  });
+});
+
+describe("ชั้นแขวน", () => {
+  it("ระดับแบบแขวน = ราวแขวน ของห้อยลง", () => {
+    const t = { ...itemFromCatalog("custom-model", 0, 0), w: 150, d: 50, h: 150, levels: [{ y: 150, hang: true }] };
+    const lv = shelfLevels(t);
+    expect(lv[0]).toMatchObject({ hang: true, label: "ราวแขวน" });
+    expect(lv[0].clear).toBe(146);
+    expect(goodProblems(t, { ...bag, level: 0, x: 40 })).toEqual([]);
+    const c = cleanPlanData({ ...defaultPlanData(), items: [t] });
+    expect(c.ok && c.data.items[0].levels).toEqual([{ y: 150, hang: true }]);
+  });
+});

@@ -11,18 +11,19 @@
  *   ย้อนกลับในป๊อปได้ (ปุ่ม/Ctrl+Z) · กด "ใช้" = 1 ขั้นในประวัติผัง · ปิดโดยยังไม่ใช้ = ถามก่อน
  *   กติกาทั้งหมดอยู่ lib/shop-planner (shelfLevels · goodSlot · fillLevel · spreadLevel · goodProblems · goodSpan)
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as RDE, type PointerEvent as RPE } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
+import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import { useFileRefUrls } from "@/components/file-ref";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { r2ImageUrl } from "@/lib/r2-image";
 import {
-  bagSize, defaultShelfLevels, fillLevel, goodHeight, goodProblems, goodSide, goodsOverlapIds, goodsPerLevel, goodSlot, goodSpan, goodYaw, MAX_GOODS, newId, shelfLevels, sideWidth, spreadLevel,
-  SIDE_LABEL, type Good, type GoodSide, type PlanItem,
+  bagSize, defaultShelfLevels, fillLevel, levelBox, levelSpan, goodHeight, goodProblems, goodSide, goodsOverlapIds, goodsPerLevel, goodSlot, goodSpan, goodYaw, MAX_GOODS, newId, shelfLevels, sideWidth, spreadLevel,
+  SIDE_LABEL, type Good, type GoodSide, type LevelDef, type PlanItem, type ShelfLevel,
 } from "@/lib/shop-planner";
 import { NumField } from "./panels";
 import { renderItemView } from "./plan-3d";
@@ -31,16 +32,19 @@ import { spCall } from "./use-shop-planner";
 type Tpl = Omit<Good, "id" | "x" | "level">;
 type SkuSize = { sku_id: string; id: string | null; code: string; name: string; img: string | null; size_length_cm: number | null; size_height_cm: number | null; size_thickness_cm: number | null };
 const SIDES: GoodSide[] = ["front", "back", "left", "right"];
+/** กล่องฝาก (เจ้าของขอ 2026-12-02): SKU ที่เลือกไว้ พักรอจัด — จำไว้ทั้งการเปิดหน้า ใช้ข้ามชั้นได้ */
+let trayMemory: Tpl[] = [];
+const TRAY_MIME = "text/x-shop-tray";
 
 export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
   item: PlanItem; readOnly?: boolean; onClose: () => void;
   /** levels: undefined = ไม่ได้แตะ · null = กลับไปตามทรงในคลัง · number[] = ระดับที่ตั้งเอง */
-  onApply: (goods: Good[], levels?: number[] | null) => void;
+  onApply: (goods: Good[], levels?: (number | LevelDef)[] | null) => void;
 }) {
   const toast = useToast();
   const [goods, setGoods] = useState<Good[]>(() => item.goods ?? []);
-  const [lvDraft, setLvDraft] = useState<number[] | null>(() => item.levels ?? null);
-  const [hist, setHist] = useState<{ goods: Good[]; lv: number[] | null }[]>([]);
+  const [lvDraft, setLvDraft] = useState<(number | LevelDef)[] | null>(() => item.levels ?? null);
+  const [hist, setHist] = useState<{ goods: Good[]; lv: (number | LevelDef)[] | null }[]>([]);
   const [selId, setSelId] = useState<string | null>(null);
   const [side, setSide] = useState<GoodSide>("front");
   const [editLv, setEditLv] = useState(false);
@@ -50,8 +54,12 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
   }, [item, lvDraft]);
   const levels = useMemo(() => shelfLevels(view), [view]);
   const [level, setLevel] = useState(levels[0]?.index ?? 0);
-  const [picked, setPicked] = useState<SkuPickerValue | null>(null);
-  const [tpl, setTpl] = useState<Tpl | null>(null);
+  const [tray, setTrayState] = useState<Tpl[]>(() => trayMemory);
+  const setTray = (next: Tpl[]) => { trayMemory = next; setTrayState(next); };
+  const [trayIdx, setTrayIdx] = useState<number | null>(() => (trayMemory.length ? 0 : null));
+  const [multiOpen, setMultiOpen] = useState(false);
+  const tpl = trayIdx != null ? tray[trayIdx] ?? null : null;
+  const setTpl = (t: Tpl) => { if (trayIdx == null) return; setTray(tray.map((x, i) => (i === trayIdx ? t : x))); };
   const [loadingSize, setLoadingSize] = useState(false);
   const lvChanged = JSON.stringify(lvDraft) !== JSON.stringify(item.levels ?? null);
   const dirty = JSON.stringify(goods) !== JSON.stringify(item.goods ?? []) || lvChanged;
@@ -60,22 +68,47 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
 
   const snap = useCallback(() => setHist((h) => [...h.slice(-49), { goods: stateRef.current.goods, lv: stateRef.current.lv }]), []);
   const change = useCallback((next: Good[]) => { snap(); setGoods(next); }, [snap]);
-  const changeLv = useCallback((next: number[] | null) => { snap(); setLvDraft(next); }, [snap]);
+  const changeLv = useCallback((next: (number | LevelDef)[] | null) => { snap(); setLvDraft(next); }, [snap]);
   const undo = useCallback(() => {
     setHist((h) => { if (!h.length) return h; const last = h[h.length - 1]; setGoods(last.goods); setLvDraft(last.lv); return h.slice(0, -1); });
   }, []);
 
-  // เลือก SKU → ขนาด (รุ่นแม่) + รูป (SKU)
-  const pickSku = async (p: SkuPickerValue | null) => {
-    setPicked(p);
-    if (!p) { setTpl(null); return; }
+  // เลือก SKU (ทีละตัว หรือหลายตัว) → ดึงขนาด (รุ่นแม่) + รูป (SKU) → ใส่กล่องฝาก
+  const addToTray = async (skus: SkuPickerValue[]) => {
+    const fresh = skus.filter((p) => !tray.some((t) => t.sid === p.id));
+    if (!fresh.length) { const i = tray.findIndex((t) => t.sid === skus[0]?.id); if (i >= 0) setTrayIdx(i); return; }
     setLoadingSize(true);
-    const r = await spCall<SkuSize[]>(`/api/shop-planner/products?sku_ids=${p.id}`);
+    const rows: SkuSize[] = [];
+    for (let i = 0; i < fresh.length; i += 50) {
+      const r = await spCall<SkuSize[]>(`/api/shop-planner/products?sku_ids=${fresh.slice(i, i + 50).map((p) => p.id).join(",")}`);
+      if (r.error) toast.error(r.error);
+      rows.push(...(r.data ?? []));
+    }
     setLoadingSize(false);
-    const row = r.data?.[0];
-    const size = bagSize(row ?? {});
-    setTpl({ pid: row?.id ?? null, sid: p.id, code: row?.code || p.code, name: row?.name || p.name, img: row?.img ?? p.image_key ?? null, L: size.L, H: size.H, T: size.T, face: "front", ...(size.est ? { est: true } : {}) });
-    if (r.error) toast.error(r.error);
+    const add: Tpl[] = fresh.map((p) => {
+      const row = rows.find((x) => x.sku_id === p.id);
+      const size = bagSize(row ?? {});
+      return { pid: row?.id ?? null, sid: p.id, code: row?.code || p.code, name: row?.name || p.name, img: row?.img ?? p.image_key ?? null, L: size.L, H: size.H, T: size.T, face: "front", ...(size.est ? { est: true } : {}) };
+    });
+    const next = [...tray, ...add].slice(-60);
+    setTray(next);
+    setTrayIdx(next.length - add.length);
+    if (add.length > 1) toast.success(`ใส่กล่องฝาก ${add.length} ตัว — ลากจากกล่องไปวางบนชั้น หรือกด "วาง 1 ใบ"`);
+  };
+  const removeTray = (i: number) => {
+    const removed = tray[i];
+    const next = tray.filter((_, j) => j !== i);
+    setTray(next);
+    setTrayIdx(next.length ? Math.min(i, next.length - 1) : null);
+    toast.undo(`เอา ${removed.code} ออกจากกล่องฝาก`, () => { setTray([...next.slice(0, i), removed, ...next.slice(i)]); setTrayIdx(i); });
+  };
+  /** ลากจากกล่องฝากมาวางตรงจุดที่ปล่อย */
+  const dropTray = (i: number, x: number, lv: number) => {
+    const t0 = tray[i];
+    if (!t0 || readOnly) return;
+    if (goods.length >= MAX_GOODS) { toast.error(`ชิ้นหนึ่งวางได้ไม่เกิน ${MAX_GOODS} ใบ`); return; }
+    const g: Good = { ...sideTpl(t0), id: newId("g"), level: lv, x: Math.round(x * 2) / 2 };
+    change([...goods, g]); setSelId(g.id); setLevel(lv); setTrayIdx(i);
   };
 
   const sel = goods.find((g) => g.id === selId) ?? null;
@@ -154,8 +187,11 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bgKey]);
 
-  const lvHeights = levels.map((l) => l.y);
-  const setLvAt = (i: number, y: number) => { const next = [...lvHeights]; next[i] = y; changeLv(next.sort((a, b) => a - b)); };
+  // ระดับชั้นปัจจุบันเป็นค่าเต็ม (สูง · เริ่มซ้าย · ยาว · ลึก · ถอยจากหน้า) — แก้ช่องไหนก็บันทึกเป็นระดับที่ตั้งเอง
+  const defs: LevelDef[] = levels.map((l) => { const b = levelBox(view, l); return { y: l.y, x: b.x, w: b.w, d: b.d, inset: b.inset, ...(l.hang ? { hang: true } : {}) }; });
+  const sortDefs = (a: LevelDef[]) => [...a].sort((p, q) => p.y - q.y);
+  const setLvAt = (i: number, p: Partial<LevelDef>) => changeLv(sortDefs(defs.map((d, j) => (j === i ? { ...d, ...p } : d))));
+  const liveLv = (i: number, p: Partial<LevelDef>) => setLvDraft(defs.map((d, j) => (j === i ? { ...d, ...p } : d)));
 
   return (
     <ERPModal open onClose={onClose} title={`จัดกระเป๋าบนชั้น — ${item.name}`} size="xl" storageKey="shop-planner-goods" hasUnsavedChanges={dirty && !readOnly}
@@ -185,21 +221,32 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
             onSelect={(id) => { setSelId(id); const g = goods.find((x) => x.id === id); if (g) setLevel(g.level); }}
             onPickLevel={setLevel}
             onDragStart={snap}
+            onDropTray={readOnly ? undefined : (e, x, lv) => { const i = Number(e.dataTransfer.getData(TRAY_MIME)); if (Number.isFinite(i)) dropTray(i, x, lv); }}
             onDrag={(id, x, lv) => setGoods((gs) => gs.map((g) => (g.id === id ? { ...g, x, level: lv } : g)))}
-            onLevelDrag={(i, y) => setLvDraft(() => { const next = [...lvHeights]; next[i] = Math.max(0, Math.min(item.h, Math.round(y * 2) / 2)); return next; })}
-            onLevelDragEnd={() => setLvDraft((cur) => (cur ? [...cur].sort((a, b) => a - b) : cur))} />
+            onLevelDrag={(i, p) => liveLv(i, p)}
+            onLevelDragEnd={() => setLvDraft((cur) => (cur ? sortDefs(cur.map((v) => (typeof v === "number" ? { y: v } : v))) : cur))} />
           {editLv ? (
             <div className="space-y-1.5 rounded-lg border border-violet-200 bg-violet-50/40 p-2">
-              <div className="flex flex-wrap gap-1.5">
-                {lvHeights.map((y, i) => (
-                  <div key={i} className="flex w-32 items-end gap-1">
-                    <NumField label={`ระดับ ${i + 1}`} value={y} min={0} max={item.h} onCommit={(v) => setLvAt(i, v)} />
-                    <button type="button" disabled={lvHeights.length <= 1} onClick={() => changeLv(lvHeights.filter((_, j) => j !== i))} className="mb-1 text-slate-400 hover:text-rose-600 disabled:opacity-30" aria-label={`ลบระดับ ${i + 1}`}><Icon value="i:x" /></button>
+              <div className="space-y-1">
+                {defs.map((d, i) => (
+                  <div key={i} className="grid grid-cols-[52px_72px_repeat(5,minmax(0,1fr))_20px] items-end gap-1">
+                    <span className="pb-2 text-[11px] font-medium text-violet-700">{levels[i]?.label}</span>
+                    <div className="flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px]" title="วาง = ของตั้งบนผิว · แขวน = ของห้อยลงจากราว">
+                      <button type="button" onClick={() => setLvAt(i, { hang: undefined })} className={`flex-1 rounded px-1 py-1 ${!d.hang ? "bg-violet-600 text-white" : "text-slate-600"}`}>วาง</button>
+                      <button type="button" onClick={() => setLvAt(i, { hang: true })} className={`flex-1 rounded px-1 py-1 ${d.hang ? "bg-violet-600 text-white" : "text-slate-600"}`}>แขวน</button>
+                    </div>
+                    <NumField label="สูงจากพื้น" value={d.y} min={0} max={item.h} onCommit={(v) => setLvAt(i, { y: v })} />
+                    <NumField label="เริ่มจากซ้าย" value={d.x ?? 0} min={0} max={item.w} onCommit={(v) => setLvAt(i, { x: v })} />
+                    <NumField label="ยาว" value={d.w ?? item.w} min={1} max={item.w} onCommit={(v) => setLvAt(i, { w: v })} />
+                    <NumField label="ลึก" value={d.d ?? item.d} min={1} max={item.d} onCommit={(v) => setLvAt(i, { d: v })} />
+                    <NumField label="ถอยจากหน้า" value={d.inset ?? 0} min={0} max={item.d} onCommit={(v) => setLvAt(i, { inset: v })} />
+                    <button type="button" disabled={defs.length <= 1} onClick={() => changeLv(defs.filter((_, j) => j !== i))} className="mb-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30" aria-label={`ลบ${levels[i]?.label ?? "ชั้น"}`}><Icon value="i:x" /></button>
                   </div>
                 ))}
               </div>
+              <div className="text-[11px] text-violet-700/80">ลากเส้นม่วง = ปรับความสูง · ลากหัวท้ายเส้น (ภาพด้านหน้า/หลัง) = ปรับความยาว · ความลึก/ถอยจากหน้า ใส่ในช่อง (ชั้นขั้นบันได: ชั้นบนสั้นกว่าและถอยเข้าไป)</div>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" disabled={lvHeights.length >= 12} onClick={() => { const top = lvHeights[lvHeights.length - 1] ?? 0; changeLv([...lvHeights, Math.min(item.h, Math.round(top + Math.max(20, (item.h - top) / 2)))]); }} className="rounded-md border border-violet-300 bg-white px-2 py-1 text-xs text-violet-700 hover:bg-violet-50">+ เพิ่มชั้น</button>
+                <button type="button" disabled={defs.length >= 12} onClick={() => { const top = defs[defs.length - 1]; const y = Math.min(item.h, Math.round((top?.y ?? 0) + Math.max(20, (item.h - (top?.y ?? 0)) / 2))); changeLv(sortDefs([...defs, { ...(top ?? {}), y }])); }} className="rounded-md border border-violet-300 bg-white px-2 py-1 text-xs text-violet-700 hover:bg-violet-50">+ เพิ่มชั้น</button>
                 <button type="button" onClick={() => changeLv(null)} disabled={!lvDraft} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40">กลับค่าตามทรง ({defaultShelfLevels(item).length || 1} ระดับ)</button>
               </div>
             </div>
@@ -218,9 +265,30 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
         <div className="space-y-3">
           {!readOnly && (
             <div className="space-y-2 rounded-lg border border-slate-200 p-2.5">
-              <div className="text-sm font-medium">1. เลือกสินค้า (SKU)</div>
-              <SkuPicker value={picked} onChange={(v) => void pickSku(v)} placeholder="ค้นหารหัส SKU / ชื่อ" />
+              <div className="flex items-center gap-2 text-sm font-medium">1. เลือกสินค้า (SKU)
+                <button type="button" onClick={() => setMultiOpen(true)} className="ml-auto rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-xs font-normal text-indigo-700 hover:bg-indigo-100"><Icon value="i:checks" /> เลือกหลายตัว</button>
+              </div>
+              <SkuPicker value={null} onChange={(v) => { if (v) void addToTray([v]); }} placeholder="ค้นหารหัส SKU / ชื่อ (ใส่กล่องฝาก)" />
               {loadingSize && <div className="text-xs text-slate-400">กำลังดูขนาด…</div>}
+              <div className="rounded-md border border-dashed border-slate-300 bg-slate-50/60 p-1.5">
+                <div className="mb-1 flex items-center gap-1 text-[11px] text-slate-500"><Icon value="i:inbox" /> กล่องฝาก ({tray.length}) <span className="text-slate-400">· ลากไปวางบนชั้น · กดเพื่อเลือก</span>
+                  {tray.length > 0 && <button type="button" onClick={() => { const old = tray; setTray([]); setTrayIdx(null); toast.undo("ล้างกล่องฝากแล้ว", () => { setTray(old); setTrayIdx(0); }); }} className="ml-auto text-slate-400 hover:text-rose-600">ล้าง</button>}
+                </div>
+                {tray.length ? (
+                  <div className="grid max-h-44 grid-cols-3 gap-1 overflow-y-auto">
+                    {tray.map((t, i) => (
+                      <div key={t.sid ?? `${t.code}-${i}`} draggable onDragStart={(e) => { e.dataTransfer.setData(TRAY_MIME, String(i)); e.dataTransfer.effectAllowed = "copy"; }}
+                        onClick={() => setTrayIdx(i)} title={`${t.code} · ${t.name}`}
+                        className={`group relative cursor-grab rounded border bg-white p-0.5 text-center active:cursor-grabbing ${trayIdx === i ? "border-indigo-500 ring-1 ring-indigo-300" : "border-slate-200 hover:border-indigo-300"}`}>
+                        {t.img ? <img src={r2ImageUrl(t.img, 120) ?? ""} alt="" draggable={false} className="h-12 w-full object-contain" /> : <div className="flex h-12 items-center justify-center text-[10px] text-slate-400">ไม่มีรูป</div>}
+                        <div className="truncate text-[10px]">{t.code}</div>
+                        {t.est && <span className="absolute left-0.5 top-0.5 rounded bg-amber-100 px-0.5 text-[9px] text-amber-800">ขนาด?</span>}
+                        <button type="button" onClick={(e) => { e.stopPropagation(); removeTray(i); }} className="absolute right-0 top-0 hidden rounded-bl bg-white/90 px-1 text-slate-400 hover:text-rose-600 group-hover:block" aria-label={`เอา ${t.code} ออกจากกล่องฝาก`}><Icon value="i:x" /></button>
+                      </div>
+                    ))}
+                  </div>
+                ) : <div className="py-2 text-center text-[11px] text-slate-400">ยังว่าง — ค้นหาหรือ "เลือกหลายตัว" มาพักไว้ก่อน</div>}
+              </div>
               {tpl && (
                 <>
                   <div className="flex items-center gap-2">
@@ -295,6 +363,9 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
           )}
         </div>
       </div>
+      <SkuMultiPickerModal open={multiOpen} onClose={() => setMultiOpen(false)} excludeIds={tray.map((t) => t.sid).filter((x): x is string => !!x)}
+        title="เลือกสินค้าใส่กล่องฝาก" description="เลือกได้หลายตัว แล้วลากจากกล่องฝากไปวางบนชั้น"
+        onConfirm={(skus) => { setMultiOpen(false); void addToTray(skus); }} />
     </ERPModal>
   );
 }
@@ -327,11 +398,14 @@ function OrientControls({ g, onChange }: { g: Pick<Good, "face" | "yaw" | "lay">
 }
 
 /** ภาพตรงของชิ้นจากฝั่งที่เลือก (หน่วยซม. · y ขึ้นบน) — พื้นหลัง = ภาพจริง (bg) · ไม่มี = วาดโครงเอง */
-function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds, editLevels, onSelect, onPickLevel, onDragStart, onDrag, onLevelDrag, onLevelDragEnd }: {
+function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds, editLevels, onSelect, onPickLevel, onDragStart, onDrag, onLevelDrag, onLevelDragEnd, onDropTray }: {
   item: PlanItem; side: GoodSide; bg: string | null; goods: Good[]; selId: string | null; level: number; readOnly?: boolean; overlapIds: Set<string>; editLevels: boolean;
   onSelect: (id: string | null) => void; onPickLevel: (lv: number) => void; onDragStart: () => void; onDrag: (id: string, x: number, level: number) => void;
-  onLevelDrag: (i: number, y: number) => void; onLevelDragEnd: () => void;
+  onLevelDrag: (i: number, p: Partial<LevelDef>) => void; onLevelDragEnd: () => void;
+  /** ปล่อยของจากกล่องฝาก — x (ซม. แบบ good.x) + ชั้นที่ปล่อย */
+  onDropTray?: (e: RDE, x: number, level: number) => void;
 }) {
+  const [dropOver, setDropOver] = useState(false);
   const levels = shelfLevels(item);
   const fw = side === "front" || side === "back" ? item.w : item.d;
   const inner = sideWidth(item, side);
@@ -341,8 +415,9 @@ function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds,
   const W = fw + pad * 2, H = topY + pad * 2;
   const sy = (y: number) => pad + topY - y;
   const svgRef = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ kind: "good"; id: string; dx: number; started: boolean } | { kind: "level"; i: number; started: boolean } | null>(null);
-  const toCm = (e: RPE) => {
+  const drag = useRef<{ kind: "good"; id: string; dx: number; started: boolean } | { kind: "level"; i: number; started: boolean; end?: "l" | "r"; lv?: ShelfLevel } | null>(null);
+  const span = (l: ShelfLevel) => levelSpan(item, l, side);
+  const toCm = (e: { clientX: number; clientY: number }) => {
     const el = svgRef.current!;
     const pt = el.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
     const p = pt.matrixTransform(el.getScreenCTM()!.inverse());
@@ -355,35 +430,54 @@ function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds,
   const down = (e: RPE, g: Good) => {
     e.stopPropagation();
     onSelect(g.id);
-    if (readOnly || editLevels) return;
+    if (readOnly) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     drag.current = { kind: "good", id: g.id, dx: toCm(e).x - g.x, started: false };
   };
-  const downLevel = (e: RPE, i: number) => {
+  const downLevel = (e: RPE, i: number, end?: "l" | "r") => {
     e.stopPropagation();
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    drag.current = { kind: "level", i, started: false };
+    drag.current = { kind: "level", i, started: false, end, lv: levels.find((l) => l.index === i) };
   };
   const move = (e: RPE) => {
     const d = drag.current;
     if (!d) return;
     if (!d.started) { d.started = true; onDragStart(); }
     const p = toCm(e);
-    if (d.kind === "level") onLevelDrag(d.i, p.y);
+    if (d.kind === "level") {
+      const r2 = (v: number) => Math.round(v * 2) / 2;
+      if (!d.end || !d.lv) { onLevelDrag(d.i, { y: Math.max(0, Math.min(item.h, r2(p.y))) }); return; }
+      // หัว/ท้ายเส้น = ปรับความยาว (ภาพด้านหน้า: x จากซ้าย · ด้านหลัง: กลับด้าน)
+      const b = levelBox(item, d.lv);
+      const W = inner;
+      const u = Math.max(0, Math.min(W, r2(side === "back" ? W - p.x : p.x)));
+      const leftEnd = side === "back" ? d.end === "r" : d.end === "l";
+      if (leftEnd) onLevelDrag(d.i, { x: Math.min(u, b.x + b.w - 5), w: Math.max(5, b.x + b.w - u) });
+      else onLevelDrag(d.i, { w: Math.max(5, u - b.x) });
+      return;
+    }
     else onDrag(d.id, Math.round((p.x - d.dx) * 2) / 2, levelAt(p.y));
   };
   const up = () => { if (drag.current?.kind === "level" && drag.current.started) onLevelDragEnd(); drag.current = null; };
 
   return (
-    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="max-h-[60vh] w-full touch-none select-none rounded-lg border border-slate-200 bg-[#f8f7f4]" onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className={`max-h-[60vh] w-full touch-none select-none rounded-lg border bg-[#f8f7f4] ${dropOver ? "border-indigo-400 ring-2 ring-indigo-200" : "border-slate-200"}`} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onDragOver={(e) => { if (!onDropTray || !e.dataTransfer.types.includes(TRAY_MIME)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!dropOver) setDropOver(true); }}
+      onDragLeave={() => setDropOver(false)}
+      onDrop={(e) => { if (!onDropTray || !e.dataTransfer.types.includes(TRAY_MIME)) return; e.preventDefault(); setDropOver(false); const p = toCm(e); onDropTray(e, p.x, levelAt(p.y)); }}
       onPointerDown={(e) => { const p = toCm(e); onPickLevel(levelAt(p.y)); onSelect(null); }} role="img" aria-label={`ภาพ${SIDE_LABEL[side]}ของชิ้น`}>
       {bg ? <image href={bg} x={pad} y={sy(item.h)} width={fw} height={item.h} preserveAspectRatio="none" />
         : <rect x={pad} y={sy(item.h)} width={fw} height={item.h} fill={item.color} fillOpacity={0.18} stroke="#78716c" strokeWidth={0.6} />}
       {levels.map((l) => (
         <g key={l.index}>
-          {l.index === level && !l.hang && !editLevels && <rect x={pad + off} y={sy(l.y + Math.min(l.clear, topY - l.y))} width={inner} height={Math.min(l.clear, topY - l.y)} fill="#6366f1" fillOpacity={0.08} />}
-          <line x1={pad} x2={pad + fw} y1={sy(l.y)} y2={sy(l.y)} stroke={editLevels || bg ? "#7c3aed" : "#57534e"} strokeWidth={editLevels ? 0.9 : 0.5} strokeDasharray={bg || editLevels ? "3 2" : undefined} />
-          {editLevels && <rect x={pad - 2} y={sy(l.y) - 3} width={fw + 4} height={6} fill="transparent" style={{ cursor: "ns-resize" }} onPointerDown={(e) => downLevel(e, l.index)} />}
+          {l.index === level && !l.hang && !editLevels && <rect x={pad + off + span(l).u0} y={sy(l.y + Math.min(l.clear, topY - l.y))} width={span(l).len} height={Math.min(l.clear, topY - l.y)} fill="#6366f1" fillOpacity={0.08} />}
+          {editLevels && <line x1={pad} x2={pad + fw} y1={sy(l.y)} y2={sy(l.y)} stroke="#c4b5fd" strokeWidth={0.4} strokeDasharray="1 2" />}
+          <line x1={pad + off + span(l).u0} x2={pad + off + span(l).u0 + span(l).len} y1={sy(l.y)} y2={sy(l.y)} stroke={editLevels || bg ? "#7c3aed" : "#57534e"} strokeWidth={editLevels ? 0.9 : 0.5} strokeDasharray={bg || editLevels ? "3 2" : undefined} />
+          {editLevels && <rect x={pad + off + span(l).u0} y={sy(l.y) - 1.5} width={span(l).len} height={3} fill="transparent" style={{ cursor: "ns-resize" }} onPointerDown={(e) => downLevel(e, l.index)} />}
+          {editLevels && (side === "front" || side === "back") && <>
+            <rect x={pad + off + span(l).u0 - 1.6} y={sy(l.y) - 1.6} width={3.2} height={3.2} fill="#fff" stroke="#7c3aed" strokeWidth={0.6} style={{ cursor: "ew-resize" }} onPointerDown={(e) => downLevel(e, l.index, "l")} />
+            <rect x={pad + off + span(l).u0 + span(l).len - 1.6} y={sy(l.y) - 1.6} width={3.2} height={3.2} fill="#fff" stroke="#7c3aed" strokeWidth={0.6} style={{ cursor: "ew-resize" }} onPointerDown={(e) => downLevel(e, l.index, "r")} />
+          </>}
           {editLevels && <circle cx={pad + fw + 3} cy={sy(l.y)} r={2.4} fill="#7c3aed" style={{ cursor: "ns-resize" }} onPointerDown={(e) => downLevel(e, l.index)} />}
           <text x={pad + fw + (editLevels ? 6.5 : 1.5)} y={sy(l.y) - 1} fontSize={3.2} fill={editLevels ? "#7c3aed" : "#64748b"}>{l.label}{editLevels ? ` ${l.y}` : ""}</text>
         </g>
@@ -401,7 +495,7 @@ function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds,
         const showImg = yaw === 0 && !g.lay;
         const url = showImg && g.img ? r2ImageUrl(g.img, 300) : null;
         return (
-          <g key={g.id} onPointerDown={(e) => down(e, g)} style={{ cursor: readOnly || editLevels ? "pointer" : "grab" }} opacity={editLevels ? 0.5 : 1}>
+          <g key={g.id} onPointerDown={(e) => down(e, g)} style={{ cursor: readOnly ? "pointer" : "grab" }}>
             <rect x={x} y={sy(yb + h)} width={s.w} height={h} fill={showImg ? "#fff" : "#a78b6d"} fillOpacity={showImg ? 0.6 : 0.9} rx={0.8} />
             {url && <image href={url} x={x} y={sy(yb + h)} width={s.w} height={h} preserveAspectRatio="xMidYMax meet" />}
             {!showImg && s.w > 4 && <text x={x + s.w / 2} y={sy(yb + h / 2)} fontSize={Math.min(3, s.w * 0.35, h * 0.6)} textAnchor="middle" dominantBaseline="middle" fill="#fff"

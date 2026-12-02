@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
 import { r2ImageUrl, r2ReadableUrl } from "@/lib/r2-image";
-import { CATALOG_BY_KEY, goodHeight, goodSide, goodSpan, goodYaw, kelvinHex, lightCfg, openingSpan, placeInRoom, shelfBoardCount, shelfLevels, sideWidth, signCfg, SHOP_CATALOG, type GoodSide, type PlanData, type PlanItem, type SignCfg, type Surf, type Wall } from "@/lib/shop-planner";
+import { CATALOG_BY_KEY, goodHeight, goodSide, goodSpan, goodYaw, kelvinHex, lightCfg, openingSpan, placeInRoom, shelfBoardCount, levelBox, levelDef, shelfLevels, sideWidth, signCfg, SHOP_CATALOG, type GoodSide, type LevelDef, type PlanData, type PlanItem, type SignCfg, type Surf, type Wall } from "@/lib/shop-planner";
 
 type Rig = {
   T: Three; renderer: Three; scene: Three; camera: Three; root: Three; walls: { mesh: Three; nx: number; nz: number }[]; hemi: Three; sun: Three;
@@ -392,7 +392,11 @@ function addGoods(T: Three, g: Three, it: PlanItem, mat: (c: string | number, ex
     const y = lv.hang ? Math.max(h / 2, lv.y - 2 - h / 2) : lv.y + h / 2;
     // u = ซ้าย→ขวาเมื่อมองจากฝั่งนั้น · v = ระยะจากกลางชิ้นออกไปทางฝั่งนั้น
     const u = -inner / 2 + good.x;
-    const v = lv.hang ? 0 : (side === "front" || side === "back" ? it.d : it.w) / 2 - s.d / 2 - 1;
+    // ขอบชั้นฝั่งนั้น (ชั้นขั้นบันได: ยาว/ลึก/ถอยจากหน้า ตามที่ตั้ง)
+    const b = levelBox(it, lv);
+    const W = sideWidth(it, "front");
+    const edge = side === "front" ? it.d / 2 - b.inset : side === "back" ? -(it.d / 2 - b.inset - b.d) : side === "left" ? W / 2 - b.x : -W / 2 + b.x + b.w;
+    const v = lv.hang ? 0 : edge - s.d / 2 - 1;
     const pos = side === "front" ? [u, v] : side === "back" ? [-u, -v] : side === "left" ? [-v, u] : [v, -u];
     const bag = new T.Group();
     const D = good.lay ? good.H : good.T;
@@ -552,15 +556,16 @@ let viewRenderer: Three | null = null;
  * ภาพด้านหน้า/หลัง/ซ้าย/ขวา ของชิ้น (มองตรง ไม่มีมุมเอียง · สเกลจริง) — ใช้เป็นพื้นหลังในป๊อปจัดกระเป๋า + รูปโมเดลในคลัง
  * คืน dataURL PNG พื้นใส · กว้าง = ก (หน้า/หลัง) หรือ ลึก (ซ้าย/ขวา) · สูง = ส ของชิ้น
  */
-export async function renderItemView(it: PlanItem, side: GoodSide, modelUrl: string | null, maxPx = 1200): Promise<string | null> {
+export async function renderItemView(it: PlanItem, side: GoodSide | "34", modelUrl: string | null, maxPx = 1200): Promise<string | null> {
   const T = await loadThree();
   if (modelUrl) await ensureModel(modelUrl);
   const m = modelUrl ? modelCache.get(modelUrl) : undefined;
   const mat = (color: string | number, extra: Record<string, unknown> = {}) => new T.MeshLambertMaterial({ color, ...extra });
   const g = m?.state === "ok" ? buildModel(T, it, m) : buildItem(T, it, mat);
-  const W = side === "front" || side === "back" ? it.w : it.d;
+  const W = side === "front" || side === "back" ? it.w : side === "34" ? Math.max(it.w, it.d) * 1.25 : it.d;
   const scale = Math.min(6, maxPx / Math.max(W, it.h));
-  const pw = Math.max(16, Math.round(W * scale)), ph = Math.max(16, Math.round(it.h * scale));
+  let pw = Math.max(16, Math.round(W * scale)), ph = Math.max(16, Math.round(it.h * scale));
+  if (side === "34") { pw = Math.round(Math.min(maxPx, 1000)); ph = Math.round(pw * 0.8); }
   viewRenderer ??= new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
   const r = viewRenderer;
   r.setPixelRatio(1); r.setSize(pw, ph); r.setClearColor(0xffffff, 0);
@@ -568,10 +573,20 @@ export async function renderItemView(it: PlanItem, side: GoodSide, modelUrl: str
   scene.add(new T.HemisphereLight(0xffffff, 0xd6d3cc, 0.85));
   const sun = new T.DirectionalLight(0xffffff, 0.45); scene.add(sun);
   scene.add(g);
-  const cam = new T.OrthographicCamera(-W / 2, W / 2, it.h / 2, -it.h / 2, 1, 10000);
   const far = Math.max(it.w, it.d) * 2 + 500;
-  const p = side === "front" ? [0, 0, far] : side === "back" ? [0, 0, -far] : side === "left" ? [-far, 0, 0] : [far, 0, 0];
-  cam.position.set(p[0], it.h / 2, p[2]); cam.lookAt(0, it.h / 2, 0);
+  let cam: Three;
+  let p: number[];
+  if (side === "34") {
+    // มุมเฉียงหน้า-ซ้าย สูงกว่าตาเล็กน้อย (ภาพแนบให้ AI ดูทรง)
+    const R = Math.max(it.w, it.d, it.h) * 1.9;
+    cam = new T.PerspectiveCamera(32, pw / ph, 1, 20000);
+    p = [-R * 0.62, 0, R * 0.78];
+    cam.position.set(p[0], it.h * 0.5 + R * 0.35, p[2]); cam.lookAt(0, it.h * 0.45, 0);
+  } else {
+    cam = new T.OrthographicCamera(-W / 2, W / 2, it.h / 2, -it.h / 2, 1, 10000);
+    p = side === "front" ? [0, 0, far] : side === "back" ? [0, 0, -far] : side === "left" ? [-far, 0, 0] : [far, 0, 0];
+    cam.position.set(p[0], it.h / 2, p[2]); cam.lookAt(0, it.h / 2, 0);
+  }
   sun.position.set(p[0] * 0.5 + 200, it.h * 2 + 300, p[2] * 0.5 + 200);
   r.render(scene, cam);
   const url = r.domElement.toDataURL("image/png");
@@ -592,7 +607,7 @@ function loadTex(T: Three, key: string, onLoad: () => void): Three | null {
 }
 
 /** สร้างชิ้น 3D ตามทรงในคลัง — จุดอ้างอิง = กึ่งกลางพื้นของชิ้น · ด้านหน้า = +z */
-export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" | "color"> & { levels?: number[] }, mat: (c: string | number, extra?: Record<string, unknown>) => Three): Three {
+export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" | "color"> & { levels?: (number | LevelDef)[] }, mat: (c: string | number, extra?: Record<string, unknown>) => Three): Three {
   const g = new T.Group();
   const shape = CATALOG_BY_KEY[it.cat]?.shape ?? "box";
   if (shape === "shelf" && it.levels?.length) {
@@ -601,7 +616,11 @@ export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" |
     const add = (bw: number, bh: number, bd: number, x: number, y: number, z: number, c: string = it.color) => { const m = new T.Mesh(new T.BoxGeometry(Math.max(0.5, bw), Math.max(0.5, bh), Math.max(0.5, bd)), mat(c)); m.position.set(x, y, z); g.add(m); };
     add(t0, it.h, it.d, -it.w / 2 + t0 / 2, it.h / 2, 0); add(t0, it.h, it.d, it.w / 2 - t0 / 2, it.h / 2, 0);
     add(it.w, it.h, 2, 0, it.h / 2, -it.d / 2 + 1, shade(it.color, -0.12));
-    for (const y of it.levels) add(it.w - t0 * 2, 2.5, it.d - 2, 0, Math.max(1.25, y - 1.25), 1);
+    for (const lv of it.levels.map(levelDef)) {
+      const b = levelBox(it, lv);
+      const W = it.w - t0 * 2;
+      add(b.w, 2.5, Math.max(1, b.d - 2), -W / 2 + b.x + b.w / 2, Math.max(1.25, lv.y - 1.25), it.d / 2 - b.inset - b.d / 2 + 1);
+    }
     return g;
   }
   const { w, d, h, color } = it;
