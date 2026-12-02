@@ -6,7 +6,8 @@
  */
 import {
   binCode, rackColor, wallSegments, openingSeg, isOpening, openingLen, WALL_T, ZONE_KIND_LABEL, stockZoneColor, NO_ZONE_TONE,
-  type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg,
+  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode,
+  type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
 export type FloorPlanPrintOpts = {
@@ -16,6 +17,8 @@ export type FloorPlanPrintOpts = {
   racks: WhRack[];
   zones: WhFloorZone[];
   parts: WhFloorPart[];
+  /** วัตถุ (รอบ 2.5) — ไม่ส่ง = ไม่มี */
+  items?: WhFloorItem[];
   stockZones: WhStockZone[];
   zoneColors: Record<string, string>;
   /** ใส่ตารางรหัสช่อง (หน้าถัดไป) */
@@ -30,7 +33,7 @@ export type FloorPlanPrintOpts = {
 export const escapeHtml = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const n2 = (v: number) => Math.round(v * 1000) / 1000;
 const fmt = (v: number) => (Math.round(v * 100) / 100).toLocaleString("th-TH");
-const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#EEEDE8", other: "#FBEFD8" };
+const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#FCEFC7", other: "#FBEFD8" };
 
 /** ผนัง 1 แนวเป็น SVG (เว้นช่องประตู · หน้าต่าง = เส้นคู่บาง) */
 function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {
@@ -69,7 +72,36 @@ function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {
 }
 
 /** ผังชั้นเป็น SVG (หน่วย = เมตร) */
-export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | "zones" | "parts" | "stockZones" | "zoneColors" | "color" | "sizes">): string {
+/** สัญลักษณ์วัตถุบนแปลน (ข้อเสนอ 1): กรอบสีอ่อน + ลายตามชนิด + ชื่อ/รหัส */
+function itemSvg(it: WhFloorItem, color: boolean): string {
+  const def = ITEM_DEF[it.kind];
+  const x = it.pos_x, y = it.pos_y, w = it.width, d = it.depth, cx = x + w / 2, cy = y + d / 2;
+  const c = color ? itemColor(it) : "#FFFFFF";
+  const out: string[] = [`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(d)}" fill="${c}" fill-opacity="${color ? 0.35 : 1}" stroke="#2C2C2A" stroke-width="0.025"/>`];
+  const line = (x1: number, y1: number, x2: number, y2: number, sw = 0.015) => out.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke="#2C2C2A" stroke-width="${sw}" stroke-opacity="0.6"/>`);
+  const r = Math.min(w, d) * 0.38;
+  switch (it.kind) {
+    case "box_stack": line(x, y, x + w, y + d); line(x + w, y, x, y + d); break;
+    case "pallet": { const vertical = d > w; for (let i = 1; i < 5; i++) vertical ? line(x, y + (d / 5) * i, x + w, y + (d / 5) * i) : line(x + (w / 5) * i, y, x + (w / 5) * i, y + d); break; }
+    case "mobile_shelf": {
+      const base = itemBaseSize(it), n = mobileUnits(it), vertical = it.rot % 2 === 0;   // ตู้เรียงตามความลึกเดิม
+      const len = base.d;
+      for (let i = 1; i <= n; i++) { const t = (len / (n + 1.8)) * i; vertical ? line(x, y + t, x + w, y + t, 0.02) : line(x + t, y, x + t, y + d, 0.02); }
+      break;
+    }
+    case "trash_bin": case "chair": case "extinguisher":
+      out.push(`<circle cx="${n2(cx)}" cy="${n2(cy)}" r="${n2(r)}" fill="none" stroke="${it.kind === "extinguisher" ? "#E24B4A" : "#2C2C2A"}" stroke-width="0.025"/>`); break;
+    case "locker": case "cabinet": case "pegboard": { const along = w >= d; for (let i = 1; i < it.bins; i++) along ? line(x + (w / it.bins) * i, y, x + (w / it.bins) * i, y + d) : line(x, y + (d / it.bins) * i, x + w, y + (d / it.bins) * i); break; }
+    default: break;
+  }
+  const txt = it.label ? (def.storage ? it.label : it.label) : def.label;
+  const fs = n2(Math.max(0.1, Math.min(0.26, Math.min(w, d) * 0.45, (Math.max(w, d) / Math.max(4, txt.length)) * 1.6)));
+  const rot = d > w * 1.6 ? ` transform="rotate(-90 ${n2(cx)} ${n2(cy)})"` : "";
+  out.push(`<text x="${n2(cx)}" y="${n2(cy)}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" fill="#1A1A18" paint-order="stroke" stroke="#FFFFFF" stroke-width="${n2(fs * 0.2)}"${rot}>${escapeHtml(txt)}</text>`);
+  return out.join("");
+}
+
+export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | "zones" | "parts" | "items" | "stockZones" | "zoneColors" | "color" | "sizes">): string {
   const W = o.building.width, D = o.building.depth, m = 0.9;
   const zm = new Map(o.stockZones.map((z) => [z.id, z]));
   const out: string[] = [];
@@ -78,7 +110,12 @@ export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | 
   for (let y = 1; y < D; y++) out.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#EEEDE8" stroke-width="0.015"/>`);
   for (const z of o.zones) {
     out.push(`<rect x="${n2(z.pos_x)}" y="${n2(z.pos_y)}" width="${n2(z.width)}" height="${n2(z.depth)}" fill="${o.color ? ZONE_FILL[z.kind] ?? ZONE_FILL.other : "#F4F4F2"}" stroke="#B4B2A9" stroke-width="0.02" stroke-dasharray="0.1 0.08"/>`);
-    out.push(`<text x="${n2(z.pos_x + z.width / 2)}" y="${n2(z.pos_y + z.depth / 2)}" font-size="${n2(Math.min(0.32, z.depth * 0.4, z.width / Math.max(4, z.label.length) * 1.6))}" text-anchor="middle" dominant-baseline="middle" fill="#5F5E5A">${escapeHtml(z.label || ZONE_KIND_LABEL[z.kind])}</text>`);
+    // แบบย่อยของโซน: บันไดขึ้น/ลง · ลิฟต์ · ทางเดินทิศ (รอบ 2.5)
+    const along = z.width >= z.depth;
+    const extra = z.kind === "lift" ? (z.style === "elevator" ? " (ลิฟต์)" : z.style === "down" ? " ↓ลง" : " ↑ขึ้น")
+      : z.kind === "aisle" ? ` ${along ? (z.style === "fwd" ? "→" : z.style === "back" ? "←" : "↔") : (z.style === "fwd" ? "↓" : z.style === "back" ? "↑" : "↕")}` : "";
+    const zt = (z.label || ZONE_KIND_LABEL[z.kind]) + extra;
+    out.push(`<text x="${n2(z.pos_x + z.width / 2)}" y="${n2(z.pos_y + z.depth / 2)}" font-size="${n2(Math.min(0.32, z.depth * 0.4, z.width / Math.max(4, zt.length) * 1.6))}" text-anchor="middle" dominant-baseline="middle" fill="#5F5E5A">${escapeHtml(zt)}</text>`);
   }
   const segs = wallSegments(o.parts, W, D);
   const openings = o.parts.filter((p) => isOpening(p.kind));
@@ -101,6 +138,7 @@ export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | 
       out.push(`<text x="${n2(p.pos_x + p.width / 2)}" y="${n2(p.pos_y + p.depth / 2 + (p.width >= p.depth ? -0.25 : 0))}" font-size="${n2(Math.min(0.24, len / 4))}" text-anchor="middle" dominant-baseline="middle" fill="#2C2C2A">${escapeHtml(p.label)}</text>`);
     }
   }
+  for (const it of [...(o.items ?? [])].sort((a, b) => a.elev - b.elev)) out.push(itemSvg(it, o.color));
   for (const r of o.racks) {
     const z = r.warehouse_id ? zm.get(r.warehouse_id) : null;
     const c = o.color ? rackColor(r, z, o.zoneColors) : "#FFFFFF";
@@ -136,11 +174,25 @@ function rackTable(o: FloorPlanPrintOpts, r: WhRack): string {
 <table><thead><tr><th></th>${Array.from({ length: r.bins }, (_, i) => `<th>ช่อง ${i + 1}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 }
 
+/** ตารางรหัสช่องของวัตถุมีช่อง (ตู้/ล็อกเกอร์/pegboard · ชั้นเลื่อน = ทีละตู้ย่อย) */
+function itemTables(o: FloorPlanPrintOpts, it: WhFloorItem): string[] {
+  const def = ITEM_DEF[it.kind];
+  const codes = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [it.label || def.storage?.prefix || "?"];
+  const sw = o.color ? `<span class="sw" style="background:${itemColor(it)}"></span>` : "";
+  return codes.map((code) => {
+    const rows: string[] = [];
+    for (let lv = it.levels; lv >= 1; lv--) rows.push(`<tr><th>ระดับ ${lv}</th>${Array.from({ length: it.bins }, (_, i) => `<td>${escapeHtml(binCode(o.building, o.floor, { code }, lv, i + 1))}</td>`).join("")}</tr>`);
+    return `<div class="rack"><div class="rh">${sw}<b>${escapeHtml(code)}</b><span>${escapeHtml(def.label)} · ${it.levels} ระดับ × ${it.bins} ช่อง</span></div>
+<table><thead><tr><th></th>${Array.from({ length: it.bins }, (_, i) => `<th>ช่อง ${i + 1}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  });
+}
+
 /** ใบพิมพ์ทั้งชุด (HTML เต็มหน้า) — ส่งให้ PrintFrame / printReportHtmlInNewWindow / SaveImageButton */
 export function buildFloorPlanPrint(o: FloorPlanPrintOpts): string {
   const title = `ผังคลัง ${o.building.name} ชั้น ${o.floor.name}`;
   const racks = [...o.racks].sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
-  const bins = racks.reduce((s, r) => s + r.levels * r.bins, 0);
+  const storeItems = (o.items ?? []).filter(isStorageItem).sort((a, b) => a.label.localeCompare(b.label, "th", { numeric: true }));
+  const bins = racks.reduce((s, r) => s + r.levels * r.bins, 0) + storeItems.reduce((s, it) => s + it.levels * it.bins * (it.kind === "mobile_shelf" ? mobileUnits(it) : 1), 0);
   const used = [...new Set(racks.map((r) => r.warehouse_id))];
   const legend = o.color ? used.map((id) => {
     const z = id ? o.stockZones.find((s) => s.id === id) : null;
@@ -150,8 +202,8 @@ export function buildFloorPlanPrint(o: FloorPlanPrintOpts): string {
   const plan = `<section class="page">${head(`${racks.length} ชั้นวาง · ${bins.toLocaleString("th-TH")} ช่อง · ${fmt(o.building.width)}×${fmt(o.building.depth)} ม.`)}
 <div class="plan">${floorPlanSvg(o)}</div>
 <div class="ft">${legend}<span class="lg">รหัสช่อง = ตึก-ชั้น-ชั้นวาง-ระดับ-ช่อง เช่น ${escapeHtml(racks[0] ? binCode(o.building, o.floor, racks[0], 1, 1) : `${o.building.code}-${o.floor.name}-R-01-1-1`)} (ระดับ 1 = ล่างสุด)</span></div></section>`;
-  const table = o.binTable && racks.length
-    ? `<section class="page tables">${head("ตารางรหัสช่อง")}<div class="grid">${racks.map((r) => rackTable(o, r)).join("")}</div></section>` : "";
+  const table = o.binTable && (racks.length || storeItems.length)
+    ? `<section class="page tables">${head("ตารางรหัสช่อง")}<div class="grid">${racks.map((r) => rackTable(o, r)).join("")}${storeItems.flatMap((it) => itemTables(o, it)).join("")}</div></section>` : "";
   const css = `@page { size: A4 landscape; margin: 8mm; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: Sarabun, "Noto Sans Thai", system-ui, sans-serif; color: #1A1A18; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

@@ -4,8 +4,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanTemplate, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
-  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart,
+  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
+  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
 
@@ -20,6 +20,7 @@ import {
  *          save_version {floor_id, label, auto} (จดผังชั้นจากฐานข้อมูล · auto ที่เหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ)
  *          rename_version {id, label} · delete_version / undelete_version {id} · GET ?versions=<floor_id> = รายการเวอร์ชัน
  *          ย้อนเวอร์ชัน = หน้าเว็บส่งชุดในเวอร์ชันนั้นไป save_floor (ย้อนกลับด้วย Ctrl+Z ได้)
+ *   รอบ 2.5: save_floor รับ items? (วัตถุ: ตู้/โต๊ะ/ชั้นเลื่อน/พาเลท ฯลฯ · ไม่ส่ง = ไม่แตะ) · โซนพื้นมี style (บันไดขึ้น/ลง/ลิฟต์ · ทางเดินทิศ)
  *           restore {kind, id}  (คัดลอกชั้น = หน้าเว็บสร้างชั้นใหม่ + ชั้นวางชุดเดียวกัน แล้วส่ง save_building + save_floor)
  */
 export const dynamic = "force-dynamic";
@@ -28,20 +29,20 @@ export const revalidate = 0;
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
 
-const T = { site: "erp_wh_sites", building: "erp_wh_buildings", floor: "erp_wh_floors", rack: "erp_wh_racks", zone: "erp_wh_floor_zones", part: "erp_wh_floor_parts" } as const;
+const T = { site: "erp_wh_sites", building: "erp_wh_buildings", floor: "erp_wh_floors", rack: "erp_wh_racks", zone: "erp_wh_floor_zones", part: "erp_wh_floor_parts", item: "erp_wh_floor_items" } as const;
 const TEMPLATES = "erp_wh_rack_templates";
 const VERSIONS = "erp_wh_floor_versions";
 /** สีของโซนสต็อก (ค่าตั้งของหน้าคลัง 3D) · ไม่มีแถว = สีเริ่มต้นตามประเภทโซน */
 const ZONE_COLORS = "erp_wh_zone_colors";
-const ENTITY = { site: "wh_site", building: "wh_building", floor: "wh_floor", rack: "wh_rack", zone: "wh_floor_zone", part: "wh_floor_part" } as const;
+const ENTITY = { site: "wh_site", building: "wh_building", floor: "wh_floor", rack: "wh_rack", zone: "wh_floor_zone", part: "wh_floor_part", item: "wh_floor_item" } as const;
 const PARENT: Record<WhTrashKind, { col: string; kind: WhTrashKind } | null> = {
   site: null, building: { col: "site_id", kind: "site" }, floor: { col: "building_id", kind: "building" },
-  rack: { col: "floor_id", kind: "floor" }, zone: { col: "floor_id", kind: "floor" }, part: { col: "floor_id", kind: "floor" },
+  rack: { col: "floor_id", kind: "floor" }, zone: { col: "floor_id", kind: "floor" }, part: { col: "floor_id", kind: "floor" }, item: { col: "floor_id", kind: "floor" },
 };
-const labelOf = (kind: WhTrashKind, r: Row) => kind === "part" ? String(r.label || PART_KIND_LABEL[r.kind as WhPartKind] || "โครงอาคาร") : String((kind === "zone" ? r.label : kind === "rack" || kind === "building" ? r.code : r.name) ?? "");
+const labelOf = (kind: WhTrashKind, r: Row) => kind === "item" ? String(r.label || ITEM_DEF[r.kind as WhItemKind]?.label || "วัตถุ") : kind === "part" ? String(r.label || PART_KIND_LABEL[r.kind as WhPartKind] || "โครงอาคาร") : String((kind === "zone" ? r.label : kind === "rack" || kind === "building" ? r.code : r.name) ?? "");
 const numify = <X extends Row>(r: X): X => {
   const out: Row = { ...r };
-  for (const k of ["pos_x", "pos_y", "width", "depth", "grid_w", "grid_d"]) if (k in out) out[k] = Number(out[k]);
+  for (const k of ["pos_x", "pos_y", "width", "depth", "grid_w", "grid_d", "height", "elev"]) if (k in out) out[k] = Number(out[k]);
   if (Array.isArray(out.level_heights)) out.level_heights = (out.level_heights as unknown[]).map(Number);
   return out as X;
 };
@@ -63,35 +64,36 @@ export async function GET(request: NextRequest) {
     if (error) return NextResponse.json({ error: "โหลดประวัติผังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
     return NextResponse.json({ error: null, versions: (data ?? []) as WhFloorVersion[] });
   }
-  const [s, b, f, r, z, p, tp, wh, zc, canEdit] = await Promise.all([
+  const [s, b, f, r, z, p, it, tp, wh, zc, canEdit] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
     admin.from(T.rack).select("*").order("code"),
     admin.from(T.zone).select("*").order("created_at"),
     admin.from(T.part).select("*").order("created_at"),
+    admin.from(T.item).select("*").order("created_at"),
     admin.from(TEMPLATES).select("id, name, width, depth, levels, bins, level_heights, color, warehouse_id").is("deleted_at", null).order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
   ]);
-  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? tp.error ?? wh.error ?? zc.error;
+  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? wh.error ?? zc.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
 
   // แสดงเฉพาะตัวที่ยังไม่ลบ และพ่อแม่ทุกชั้นยังอยู่ · ถังขยะ = ตัวที่ลบเอง (พ่อแม่ยังอยู่) — ลบตึก = ชั้นข้างในตามไปด้วยโดยไม่ต้องลบทีละชั้น
-  const rows = { site: (s.data ?? []) as Row[], building: (b.data ?? []) as Row[], floor: (f.data ?? []) as Row[], rack: (r.data ?? []) as Row[], zone: (z.data ?? []) as Row[], part: (p.data ?? []) as Row[] };
+  const rows = { site: (s.data ?? []) as Row[], building: (b.data ?? []) as Row[], floor: (f.data ?? []) as Row[], rack: (r.data ?? []) as Row[], zone: (z.data ?? []) as Row[], part: (p.data ?? []) as Row[], item: (it.data ?? []) as Row[] };
   const live = { site: new Set<string>(), building: new Set<string>(), floor: new Set<string>() };
   const nameOf = new Map<string, string>();
   const trash: WhTrashItem[] = [];
-  const order: WhTrashKind[] = ["site", "building", "floor", "rack", "zone", "part"];
-  const out: Record<WhTrashKind, Row[]> = { site: [], building: [], floor: [], rack: [], zone: [], part: [] };
+  const order: WhTrashKind[] = ["site", "building", "floor", "rack", "zone", "part", "item"];
+  const out: Record<WhTrashKind, Row[]> = { site: [], building: [], floor: [], rack: [], zone: [], part: [], item: [] };
   for (const kind of order) {
     const p = PARENT[kind];
     for (const row of rows[kind]) {
       const id = String(row.id);
       const parentLive = !p || live[p.kind as "site" | "building" | "floor"].has(String(row[p.col]));
       const where = p ? nameOf.get(String(row[p.col])) ?? "" : "";
-      if (kind !== "rack" && kind !== "zone" && kind !== "part") nameOf.set(id, kind === "floor" ? `${where} ชั้น ${row.name}` : String(row.name));
+      if (kind !== "rack" && kind !== "zone" && kind !== "part" && kind !== "item") nameOf.set(id, kind === "floor" ? `${where} ชั้น ${row.name}` : String(row.name));
       if (!parentLive) continue;
       const { deleted_at, created_at: _c, updated_at: _u, ...rest } = row;
       if (deleted_at) { trash.push({ kind, id, label: labelOf(kind, row), where, deleted_at: String(deleted_at) }); continue; }
@@ -102,7 +104,7 @@ export async function GET(request: NextRequest) {
   trash.sort((a, c) => c.deleted_at.localeCompare(a.deleted_at));
   const body: WhLayoutResponse = {
     sites: out.site as WhSite[], buildings: out.building as WhBuilding[], floors: out.floor as WhFloor[],
-    racks: out.rack as WhRack[], zones: out.zone as WhFloorZone[], parts: out.part as WhFloorPart[],
+    racks: out.rack as WhRack[], zones: out.zone as WhFloorZone[], parts: out.part as WhFloorPart[], items: out.item as WhFloorItem[],
     templates: ((tp.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhRackTemplate[],
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
     zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
@@ -120,6 +122,7 @@ const SPECS: Record<WhTrashKind, Spec> = {
   rack: { kind: "rack", clean: (v) => cleanRack(v as Partial<WhRack>) },
   zone: { kind: "zone", clean: (v) => cleanZone(v as Partial<WhFloorZone>) },
   part: { kind: "part", clean: (v) => cleanPart(v as Partial<WhFloorPart>) },
+  item: { kind: "item", clean: (v) => cleanItem(v as Partial<WhFloorItem>) },
 };
 
 class Bad extends Error { constructor(msg: string, public status = 400) { super(msg); } }
@@ -213,6 +216,7 @@ export async function POST(request: NextRequest) {
         await saveChildren(admin, "zone", String(body.floor_id), body.zones, audits, who);
         // หน้าเว็บรุ่นก่อนรอบ 2 ไม่ส่ง parts → ไม่แตะโครงอาคาร (กันลบทิ้งทั้งหมด)
         if (Array.isArray(body.parts)) await saveChildren(admin, "part", String(body.floor_id), body.parts, audits, who);
+        if (Array.isArray(body.items)) await saveChildren(admin, "item", String(body.floor_id), body.items, audits, who);
         break;
       case "save_template": {
         const v = (body.template ?? {}) as Row;
@@ -247,14 +251,15 @@ export async function POST(request: NextRequest) {
         await mustLive(admin, "floor", body.floor_id);
         const fid = String(body.floor_id);
         const strip = (rows: Row[] | null) => (rows ?? []).map((x) => { const { created_at: _c, updated_at: _u, deleted_at: _d, ...rest } = x; return numify(rest); });
-        const [rr, zz, pp, last] = await Promise.all([
+        const [rr, zz, pp, ii, last] = await Promise.all([
           admin.from(T.rack).select("*").eq("floor_id", fid).is("deleted_at", null),
           admin.from(T.zone).select("*").eq("floor_id", fid).is("deleted_at", null),
           admin.from(T.part).select("*").eq("floor_id", fid).is("deleted_at", null),
+          admin.from(T.item).select("*").eq("floor_id", fid).is("deleted_at", null),
           admin.from(VERSIONS).select("snapshot").eq("floor_id", fid).is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
         ]);
-        if (rr.error || zz.error || pp.error) throw new Bad("อ่านผังชั้นไม่ได้", 500);
-        const snap = { racks: strip(rr.data as Row[]), zones: strip(zz.data as Row[]), parts: strip(pp.data as Row[]) } as unknown as WhFloorSnapshot;
+        if (rr.error || zz.error || pp.error || ii.error) throw new Bad("อ่านผังชั้นไม่ได้", 500);
+        const snap = { racks: strip(rr.data as Row[]), zones: strip(zz.data as Row[]), parts: strip(pp.data as Row[]), items: strip(ii.data as Row[]) } as unknown as WhFloorSnapshot;
         // จดอัตโนมัติแต่ผังเหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ (กันรายการรก)
         if (body.auto && last.data?.snapshot && snapshotKey(last.data.snapshot as WhFloorSnapshot) === snapshotKey(snap)) return NextResponse.json({ error: null, skipped: true });
         const label = String(body.label ?? "").trim().slice(0, 80);

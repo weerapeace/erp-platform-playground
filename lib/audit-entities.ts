@@ -95,6 +95,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   wh_rack:                       E("stock", "ผังคลัง 3D · ชั้นวาง", () => "/inventory/layout"),
   wh_floor_zone:                 E("stock", "ผังคลัง 3D · โซนพื้น", () => "/inventory/layout"),
   wh_floor_part:                 E("stock", "ผังคลัง 3D · โครงอาคาร", () => "/inventory/layout"),
+  wh_floor_item:                 E("stock", "ผังคลัง 3D · วัตถุ (ตู้/โต๊ะ/ชั้นเลื่อน ฯลฯ)", () => "/inventory/layout"),
   wh_rack_template:              E("stock", "ผังคลัง 3D · เทมเพลตชั้นวาง", () => "/inventory/layout"),
   wh_floor_version:              E("stock", "ผังคลัง 3D · ประวัติผังชั้น", () => "/inventory/layout"),
   wh_zone_color:                 E("stock", "ผังคลัง 3D · สีโซนสต็อก", () => "/inventory/layout"),

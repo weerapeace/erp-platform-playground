@@ -10,11 +10,12 @@ import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
+  ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
-  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
+  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
 } from "@/lib/warehouse-layout";
 
-export type Sel = { kind: "building" | "rack" | "zone" | "part"; id: string; level?: number; bin?: number } | null;
+export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item"; id: string; level?: number; bin?: number } | null;
 
 export type EditApi = {
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
@@ -42,6 +43,12 @@ export type EditApi = {
   deletePart: (id: string) => void;
   /** ขยับตัวที่เลือก (โครงอาคาร: ประตู/หน้าต่างเลื่อนตามผนัง) */
   moveSelectedBy: (dx: number, dy: number) => void;
+  // วัตถุ (รอบ 2.5)
+  addItem: (kind: WhItemKind) => void;
+  updateItem: (id: string, patch: Partial<WhFloorItem>, label?: string) => void;
+  rotateItem: (id: string) => void;
+  duplicateItem: (id: string) => void;
+  deleteItem: (id: string) => void;
   // เทมเพลตชั้นวาง
   addFromTemplate: (t: WhRackTemplate) => void;
   applyTemplate: (rackId: string, t: WhRackTemplate) => void;
@@ -145,7 +152,7 @@ function TextField({ label, value, onCommit, maxLength = 80 }: { label: string; 
 
 function TrashList({ trash, onRestore }: { trash: WhTrashItem[]; onRestore: (t: WhTrashItem) => void }) {
   if (!trash.length) return null;
-  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร" };
+  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร", item: "วัตถุ" };
   return (
     <div className={card}>
       <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-slate-700"><Icon name="trash" />ถังขยะ ({trash.length})</div>
@@ -174,7 +181,7 @@ function Legend({ zones, zoneColors }: { zones: WhStockZone[]; zoneColors: Recor
 export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; level: "site" | "building" | "floor"; siteId: string;
   building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
-  onGoBuilding: (id: string) => void; onGoFloor: (id: string) => void; onSelectBin: (rackId: string, level: number, bin: number) => void; onClear: () => void;
+  onGoBuilding: (id: string) => void; onGoFloor: (id: string) => void; onSelectBin: (rackId: string, level: number, bin: number, kind?: "rack" | "item") => void; onClear: () => void;
 }) {
   const zm = new Map(stockZones.map((z) => [z.id, z]));
   const floorsOf = (bId: string) => tree.floors.filter((f) => f.building_id === bId).sort((a, b) => a.sort - b.sort);
@@ -240,6 +247,8 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
   }
 
   if (level === "floor" && floor && building) {
+    const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
+    if (item) return <ItemView item={item} building={building} floor={floor} sel={sel} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onClear={onClear} />;
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     if (rack) {
       const z = rack.warehouse_id ? zm.get(rack.warehouse_id) : null;
@@ -408,6 +417,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
     if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
+    if (item) return <div className="space-y-3"><ItemCard item={item} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const zm = new Map(stockZones.map((z) => [z.id, z]));
     const floorRacks = tree.racks.filter((r) => r.floor_id === floor.id);
     const warns = aisleWarnings(floorRacks, minAisle);
@@ -449,6 +460,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
         )}
         {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
+        {!rack && !zone && multi.length < 2 && <LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} />}
         {!rack && !zone && multi.length < 2 && <StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} />}
         {zone && (
           <div className={card}>
@@ -460,6 +472,14 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                 {ZONE_KINDS.map((k) => <option key={k} value={k}>{ZONE_KIND_LABEL[k]}</option>)}
               </select>
             </label>
+            {ZONE_STYLES[zone.kind] && (
+              <label className="block py-1 text-sm">
+                <span className="text-slate-500">{zone.kind === "lift" ? "แบบ" : "ทิศทางเดิน (ตามแนวยาว)"}</span>
+                <select className={`${input} mt-0.5`} value={zone.style ?? ZONE_STYLES[zone.kind]![0].v} onChange={(e) => api.updateZone(zone.id, { style: e.target.value })}>
+                  {ZONE_STYLES[zone.kind]!.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+                </select>
+              </label>
+            )}
             <NumField label="กว้าง" unit="ม." value={zone.width} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
             <NumField label="ลึก" unit="ม." value={zone.depth} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
             <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · วงกลมเพื่อหมุน</p>
@@ -749,6 +769,119 @@ function VersionPreviewCard({ tree, floor, v, api }: { tree: WhLayoutTree; floor
             className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-2.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-40"><Icon name="arrow-back-up" />ย้อนเป็นแบบนี้</button>
         </div>
         <p className="mt-2 text-[11px] text-amber-800">ก่อนย้อน ระบบจดผังตอนนี้ไว้ให้ก่อน · ย้อนแล้วกด Ctrl+Z ได้</p>
+      </div>
+    </div>
+  );
+}
+
+// ══ รอบ 2.5 ═════════════════════════════════════════════════════════════════════
+
+/** คลังวัตถุ: แตะชิ้น = วางในที่ว่างใกล้ ๆ (ของชิ้นเล็กวางบนโต๊ะให้ก่อน) แล้วลากไปที่ต้องการ (เจ้าของเลือกแบบ A) */
+function LibraryCard({ api, count }: { api: EditApi; count: number }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className={card}>
+      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="box" />คลังวัตถุ{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
+        <Icon name={open ? "chevron-up" : "chevron-down"} />
+      </button>
+      {open && (
+        <>
+          <p className="mb-2 text-xs text-slate-500">แตะเพื่อวางในที่ว่าง แล้วลากไปที่ต้องการ · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้</p>
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3">
+            {ITEM_KINDS.map((k) => (
+              <button key={k} type="button" onClick={() => api.addItem(k)} title={`เพิ่ม${ITEM_DEF[k].label}`}
+                className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50">
+                <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: ITEM_DEF[k].color + "33", color: ITEM_DEF[k].color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={ITEM_DEF[k].icon} size={17} /></span>
+                <span className="text-center">{ITEM_DEF[k].label}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
+function ItemCard({ item, api, head, snap }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number }) {
+  const def = ITEM_DEF[item.kind];
+  const storage = isStorageItem(item);
+  const st = Math.min(snap, 0.1);
+  return (
+    <div className={card}>
+      {head(`แก้${def.label}`)}
+      <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
+      <div className="pt-1 text-sm text-slate-500">สี</div>
+      <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: def.color }} />
+      <NumField label="กว้าง" unit="ม." value={item.width} step={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
+      <NumField label="ลึก" unit="ม." value={item.depth} step={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
+      <NumField label="สูง" unit="ม." value={item.height} step={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
+      {storage && (
+        <>
+          <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
+          <NumField label={item.kind === "mobile_shelf" ? "ช่องต่อระดับ (ต่อตู้)" : "ช่องต่อระดับ"} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v })} />
+        </>
+      )}
+      {item.kind === "mobile_shelf" && <p className="text-xs text-slate-500">ตู้บนราง {mobileUnits(item)} ตัว (ตามความลึก) · โหมดดูของ: แตะตู้เพื่อเลื่อนเปิดช่อง</p>}
+      {item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
+      <p className="text-xs text-slate-500">ลากในภาพเพื่อย้าย · เครื่องมือ &quot;ปรับขนาด&quot; (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°</p>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        <button type="button" className={btn} onClick={() => api.rotateItem(item.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>
+        <button type="button" className={btn} onClick={() => api.duplicateItem(item.id)} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
+        <button type="button" className={btnDanger} onClick={() => api.deleteItem(item.id)} title="ลบ (Delete)"><Icon name="trash" />ลบ</button>
+      </div>
+    </div>
+  );
+}
+
+/** โหมดดูของ: วัตถุที่แตะ — ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน โชว์ช่องให้แตะดูรหัสช่อง */
+function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
+  item: WhFloorItem; building: WhBuilding; floor: WhFloor; sel: Sel; onSelectBin: (level: number, bin: number) => void; onClear: () => void;
+}) {
+  const def = ITEM_DEF[item.kind];
+  const storage = isStorageItem(item);
+  const units = item.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(item) }, (_, i) => mobileUnitCode(item.label || "M", i)) : [item.label || def.storage?.prefix || "?"];
+  // ช่องของชั้นเลื่อน: ช่องที่ (ตู้ × ช่องต่อระดับ) → แยกเป็นตู้ + ช่อง
+  const pickBin = sel?.bin && sel.level ? { unit: Math.floor((sel.bin - 1) / item.bins), bin: ((sel.bin - 1) % item.bins) + 1, level: sel.level } : null;
+  return (
+    <div className="space-y-3">
+      <div className={card}>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-base font-semibold"><span className="h-3 w-3 rounded-sm" style={{ background: itemColor(item) }} />{def.label}{item.label ? ` ${item.label}` : ""}</div>
+            <div className="text-xs text-slate-500">{fmt(item.width)}×{fmt(item.depth)} ม. · สูง {fmt(item.height)} ม.{storage ? ` · ${item.levels} ระดับ × ${item.bins} ช่อง${item.kind === "mobile_shelf" ? ` × ${units.length} ตู้` : ""}` : ""}</div>
+          </div>
+          <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button>
+        </div>
+        {item.kind === "mobile_shelf" && <p className="mt-1 text-xs text-slate-500">แตะตู้ในภาพเพื่อเลื่อนเปิดช่องตรงนั้น</p>}
+        {storage && units.map((code, ui) => (
+          <div key={code} className="mt-3">
+            {units.length > 1 && <div className="mb-1 text-xs font-medium text-slate-600">ตู้ {code}</div>}
+            <div className="space-y-1">
+              {Array.from({ length: item.levels }, (_, i) => item.levels - i).map((lv) => (
+                <div key={lv} className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[11px] text-slate-500">ระดับ {lv}</span>
+                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${item.bins}, minmax(0, 1fr))` }}>
+                    {Array.from({ length: item.bins }, (_, b) => b + 1).map((bn) => {
+                      const on = pickBin?.unit === ui && pickBin.level === lv && pickBin.bin === bn;
+                      return (
+                        <button key={bn} type="button" onClick={() => onSelectBin(lv, ui * item.bins + bn)}
+                          className={`h-8 rounded-md border text-[11px] ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>ช่อง {bn}</button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        {storage && pickBin && (
+          <div className="mt-3 rounded-lg bg-slate-50 p-2.5 text-sm">
+            <div className="font-mono text-xs text-slate-600">{binCode(building, floor, { code: units[pickBin.unit] ?? units[0] }, pickBin.level, pickBin.bin)}</div>
+            <div className="mt-1 text-slate-500">ช่องนี้ยังว่าง — การใส่/หยิบสินค้าเข้าช่อง จะมาในรอบถัดไป</div>
+          </div>
+        )}
       </div>
     </div>
   );

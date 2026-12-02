@@ -5,6 +5,7 @@ import {
   rotateRect, findNearestFreeSpot, aisleWarnings, gapsAround, alignRects, rowBlock, rackColor, shade, rackLevelHeights, resizeLevelHeights, DEFAULT_LEVEL_H, STOCK_KIND_COLOR,
   wallSegments, snapOpening, doorClearance, structureBlockers, partFits, openingsOnWall, cleanPart, WALL_T, templateFromRack, cleanTemplate, SYSTEM_RACK_TEMPLATES,
   diffSnapshot, snapshotKey, type WhFloorPart, type WhRackTemplate,
+  itemElevation, itemFits, cleanItem, mobileUnits, mobileUnitCode, nextItemCode, PACK_TABLE_H, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint } from "@/lib/warehouse-layout-print";
 
@@ -198,5 +199,55 @@ describe("ผังคลัง รอบ 2: เทมเพลต / ประ�
     expect(html).toContain("A-2F-R-01-3-2");
     expect(html).toContain("สาขา&lt;1&gt;");
     expect(buildFloorPlanPrint({ ...base, binTable: false })).not.toContain("A-2F-R-01-3-2");
+  });
+});
+
+describe("ผังคลัง รอบ 2.5: วัตถุ / แบบโซน", () => {
+  const W = 12, D = 8;
+  const item = (kind: WhFloorItem["kind"], x: number, y: number, w: number, d: number, id: string, extra: Partial<WhFloorItem> = {}): WhFloorItem =>
+    ({ id, floor_id: "f", kind, label: "", pos_x: x, pos_y: y, width: w, depth: d, height: 1, elev: 0, rot: 0, color: null, levels: 1, bins: 1, ...extra });
+  it("ของชิ้นเล็กบนโต๊ะได้ ยกสูงเท่าโต๊ะ · โต๊ะแพ็ก (โซน) สูง 0.8 · บนพื้น = 0", () => {
+    const desk = item("worktable", 2, 2, 1.8, 0.8, "t", { height: 0.8 });
+    expect(itemElevation(item("scale", 2.5, 2.2, 0.4, 0.4, "s"), [desk], [])).toBe(0.8);
+    expect(itemElevation(item("scale", 6, 6, 0.4, 0.4, "s"), [desk], [{ kind: "pack", pos_x: 5.5, pos_y: 5.5, width: 2, depth: 1 }])).toBe(PACK_TABLE_H);
+    expect(itemElevation(item("scale", 9, 6, 0.4, 0.4, "s"), [desk], [])).toBe(0);
+    expect(itemElevation(item("cabinet", 2.5, 2.2, 1, 0.5, "c"), [desk], [])).toBe(0);
+  });
+  it("itemFits: ทับชั้นวางไม่ได้ · ทับวัตถุใหญ่ไม่ได้ · ชิ้นเล็กทับโต๊ะได้ · ทับที่เปิดประตูไม่ได้", () => {
+    const desk = item("worktable", 2, 2, 1.8, 0.8, "t");
+    const racks = [r(6, 2, 2, 1)];
+    expect(itemFits(item("cabinet", 6.5, 2, 1, 0.5, "c"), [desk], racks, [], W, D)).toBe(false);
+    expect(itemFits(item("cabinet", 2.5, 2, 1, 0.5, "c"), [desk], racks, [], W, D)).toBe(false);
+    expect(itemFits(item("scale", 2.5, 2.2, 0.4, 0.4, "s"), [desk], racks, [], W, D)).toBe(true);
+    const door: WhFloorPart = { id: "d", floor_id: "f", kind: "door", label: "", pos_x: 4, pos_y: D, width: 1, depth: WALL_T };
+    expect(itemFits(item("pallet", 4, 7, 1.2, 1, "p"), [], [], [door], W, D)).toBe(false);
+  });
+  it("ทำความสะอาด: ชนิดผิด = กองกล่อง · ตู้ได้ระดับ/ช่องเริ่ม · ของไม่มีช่อง = 1×1 · rot วนใน 0-3", () => {
+    expect(cleanItem({ kind: "x" as WhFloorItem["kind"] }).kind).toBe("box_stack");
+    expect(cleanItem({ kind: "locker" })).toMatchObject({ levels: 3, bins: 3, height: 1.8 });
+    expect(cleanItem({ kind: "pallet", levels: 5, bins: 5 })).toMatchObject({ levels: 1, bins: 1 });
+    expect(cleanItem({ kind: "chair", rot: 5 }).rot).toBe(1);
+    expect(cleanItem({ kind: "chair", rot: -1 }).rot).toBe(3);
+  });
+  it("ชั้นเลื่อน: จำนวนตู้ตามความลึก · รหัสตู้ย่อย · รหัสถัดไปของตู้", () => {
+    expect(mobileUnits({ width: 3, depth: 2.4, rot: 0 })).toBe(3);
+    expect(mobileUnits({ width: 2.4, depth: 3, rot: 1 })).toBe(3);
+    expect(mobileUnitCode("M-01", 1)).toBe("M-01B");
+    expect(nextItemCode("locker", ["L-01", "R-01"])).toBe("L-02");
+    expect(nextItemCode("pallet", [])).toBe("");
+  });
+  it("แบบโซน: ค่าที่ไม่มีในรายการ = null", () => {
+    expect(cleanZone({ kind: "lift", style: "down" }).style).toBe("down");
+    expect(cleanZone({ kind: "lift", style: "zz" }).style).toBeNull();
+    expect(cleanZone({ kind: "pack", style: "up" }).style).toBeNull();
+  });
+  it("ใบพิมพ์: วัตถุขึ้นบนผัง + ตารางรหัสช่องของตู้/ชั้นเลื่อน", () => {
+    const building = { id: "b", site_id: "s", code: "A", name: "ตึก A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 };
+    const floor = { id: "f", building_id: "b", name: "2F", sort: 1 };
+    const html = buildFloorPlanPrint({ siteName: "", building, floor, racks: [], zones: [], parts: [], stockZones: [], zoneColors: {}, binTable: true, color: true, sizes: true, printedAt: "",
+      items: [item("locker", 1, 1, 0.9, 0.5, "l", { label: "L-01", levels: 2, bins: 2 }), item("mobile_shelf", 4, 1, 3, 2.4, "m", { label: "M-01", levels: 2, bins: 1 }), item("chair", 8, 1, 0.5, 0.5, "c")] });
+    expect(html).toContain("A-2F-L-01-2-2");
+    expect(html).toContain("A-2F-M-01C-1-1");
+    expect(html).toContain("เก้าอี้");
   });
 });
