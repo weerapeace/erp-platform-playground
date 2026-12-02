@@ -87,6 +87,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/cats", prefixes: ["cats."] },
   // งานอื่นๆ → 🎓 ศูนย์เรียนรู้ — อ่าน / สร้าง-แก้-เผยแพร่-ลบ (docs/learning-center.md · 2026-11-27)
   { href: "/misc/learn", prefixes: ["learn."] },
+  // งานอื่นๆ → 🛋️ จัดร้าน ผัง 2D/3D — ดู / สร้าง-แก้-ลบผัง (docs/shop-planner.md · 2026-12-02)
+  { href: "/misc/shop-planner", prefixes: ["shop_planner."] },
 ];
 
 /** หมวดสิทธิ์ของแอปที่ไม่ผูกกับเมนูไหน (โชว์เป็นกลุ่ม "อื่น ๆ ของแอปนี้" กันตกหล่น) */

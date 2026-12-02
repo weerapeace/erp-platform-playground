@@ -1,0 +1,311 @@
+"use client";
+
+/**
+ * 🛋️ แอปจัดร้าน — ตัวแก้ผัง (เจ้าของเลือกแบบ: PC 3 ช่อง / มือถือ ผังบน + แท็บล่าง)
+ *   ซ้าย = คลังเฟอร์นิเจอร์ · กลาง = ผัง 2D / 3D (ข้อมูลเดียวกัน) · ขวา = ชิ้นที่เลือก หรือ ขนาดห้อง+ประตู/หน้าต่าง
+ *   ล่าง = แท็บ สรุปรายการ · เช็กลิสต์ร้านต้องมี · คำเตือน · เวอร์ชัน
+ *   ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) ได้ทุกการแก้ในหน้าจอ · บันทึก (Ctrl+S) = เวอร์ชันใหม่ · เปิดเวอร์ชันเก่าได้
+ *   ปุ่มลัด: R หมุน · D ทำสำเนา · Delete เอาออก · ลูกศร ขยับ 1 ซม. (Shift = 10 ซม.) · Esc ยกเลิกเลือก
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/icon";
+import { useToast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/modal";
+import { SaveButton } from "@/components/save-button";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { BoardToolbox } from "@/components/board-kit";
+import { isTypingTarget } from "@/lib/board-kit";
+import { shortcutKey } from "@/lib/shortcut-key";
+import { checklistStatus, freeSpot, itemFromCatalog, newId, placeInRoom, planSummary, planWarnings, type Opening, type PlanData, type PlanItem } from "@/lib/shop-planner";
+import { Plan2D } from "./plan-2d";
+import { Plan3D } from "./plan-3d";
+import { CatalogPanel, ChecklistPanel, ItemPanel, RoomPanel, SummaryPanel, WarningPanel } from "./panels";
+import { fmtBaht, fmtWhen, spCall, type PlanFull, type PlanVersion } from "./use-shop-planner";
+
+type BottomTab = "summary" | "checklist" | "warnings" | "versions";
+type MobileTab = "catalog" | "detail" | "bottom";
+
+function useIsPhone() {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const apply = () => setPhone(mq.matches);
+    apply(); mq.addEventListener?.("change", apply);
+    return () => mq.removeEventListener?.("change", apply);
+  }, []);
+  return phone;
+}
+
+export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan: PlanFull; canEdit: boolean; onBack: () => void; onRenamed: () => void }) {
+  const toast = useToast();
+  const phone = useIsPhone();
+  const [plan, setPlan] = useState(initial);
+  const [data, setData] = useState<PlanData>(initial.data!);
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(initial.data));
+  const [viewing, setViewing] = useState<PlanVersion | null>(null);   // กำลังเปิดเวอร์ชันเก่า
+  const [past, setPast] = useState<PlanData[]>([]);
+  const [future, setFuture] = useState<PlanData[]>([]);
+  const [sel, setSel] = useState<string | null>(null);
+  const [view, setView] = useState<"2d" | "3d">("2d");
+  const [bottom, setBottom] = useState<BottomTab>("summary");
+  const [mtab, setMtab] = useState<MobileTab>("catalog");
+  const [saving, setSaving] = useState(false);
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  const readOnly = !canEdit;
+  const dirty = JSON.stringify(data) !== savedJson;
+  const dataRef = useRef(data); dataRef.current = data;
+
+  // ── ประวัติย้อนกลับ ──
+  // อ่าน/เขียนผ่าน ref (ไม่ซ้อน setState ในตัวอัปเดตอื่น — กดเร็ว ๆ ก็ไม่เพี้ยน)
+  const pastRef = useRef(past); pastRef.current = past;
+  const futureRef = useRef(future); futureRef.current = future;
+  const setDataNow = (n: PlanData) => { dataRef.current = n; setData(n); };
+  const commit = useCallback((next: PlanData | ((d: PlanData) => PlanData)) => {
+    const cur = dataRef.current;
+    const n = typeof next === "function" ? next(cur) : next;
+    if (n === cur) return;
+    pastRef.current = [...pastRef.current.slice(-99), cur]; setPast(pastRef.current);
+    futureRef.current = []; setFuture([]);
+    setDataNow(n);
+  }, []);
+  const undo = useCallback(() => {
+    const p = pastRef.current;
+    if (!p.length) return;
+    futureRef.current = [dataRef.current, ...futureRef.current].slice(0, 100); setFuture(futureRef.current);
+    pastRef.current = p.slice(0, -1); setPast(pastRef.current);
+    setDataNow(p[p.length - 1]);
+  }, []);
+  const redo = useCallback(() => {
+    const f = futureRef.current;
+    if (!f.length) return;
+    pastRef.current = [...pastRef.current.slice(-99), dataRef.current]; setPast(pastRef.current);
+    futureRef.current = f.slice(1); setFuture(futureRef.current);
+    setDataNow(f[0]);
+  }, []);
+
+  // ── แก้ชิ้น ──
+  const selected = data.items.find((i) => i.id === sel) ?? null;
+  const patchItem = useCallback((id: string, p: Partial<PlanItem>) => commit((d) => ({
+    ...d,
+    items: d.items.map((it) => {
+      if (it.id !== id) return it;
+      const next = { ...it, ...p };
+      // ขนาดเปลี่ยน → ดึงกลับเข้าห้อง (ตำแหน่งที่พิมพ์เอง ไม่ปัด)
+      if ("w" in p || "d" in p || "rot" in p) return { ...next, ...placeInRoom(next, d.room, 0, 0) };
+      return next;
+    }),
+  })), [commit]);
+  const addItem = useCallback((key: string) => {
+    if (readOnly) return;
+    const it0 = itemFromCatalog(key, 0, 0, dataRef.current.room.h);
+    const pos = freeSpot(dataRef.current, it0);
+    const it = { ...it0, ...pos };
+    commit((d) => ({ ...d, items: [...d.items, it] }));
+    setSel(it.id);
+    if (phone) setMtab("detail");
+  }, [commit, readOnly, phone]);
+  const rotate = useCallback((id = sel) => { const it = dataRef.current.items.find((i) => i.id === id); if (it && !readOnly) patchItem(it.id, { rot: (it.rot + 90) % 360 }); }, [sel, readOnly, patchItem]);
+  const duplicate = useCallback((id = sel) => {
+    const it = dataRef.current.items.find((i) => i.id === id);
+    if (!it || readOnly) return;
+    const copy0 = { ...it, id: newId() };
+    const pos = freeSpot(dataRef.current, { ...copy0, x: it.x + 20, y: it.y + 20 });
+    const copy = { ...copy0, ...pos };
+    commit((d) => ({ ...d, items: [...d.items, copy] }));
+    setSel(copy.id);
+  }, [sel, readOnly, commit]);
+  const remove = useCallback((id = sel) => {
+    const it = dataRef.current.items.find((i) => i.id === id);
+    if (!it || readOnly) return;
+    commit((d) => ({ ...d, items: d.items.filter((x) => x.id !== it.id) }));
+    setSel(null);
+    toast.undo(`เอา ${it.name} ออกแล้ว`, () => undo());
+  }, [sel, readOnly, commit, toast, undo]);
+  const nudge = useCallback((dx: number, dy: number) => {
+    const it = dataRef.current.items.find((i) => i.id === sel);
+    if (!it || readOnly) return;
+    patchItem(it.id, placeInRoom({ ...it, x: it.x + dx, y: it.y + dy }, dataRef.current.room, 0, 0));
+  }, [sel, readOnly, patchItem]);
+
+  // ── ปุ่มลัด ──
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target as HTMLElement | null)) return;
+      const k = shortcutKey(e);
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); undo(); return; }
+      if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); return; }
+      if (mod && k === "d") { e.preventDefault(); duplicate(); return; }
+      if (mod) return;
+      if (k === "escape") setSel(null);
+      if (!sel) return;
+      if (k === "delete" || k === "backspace") { e.preventDefault(); remove(); }
+      const step = e.shiftKey ? 10 : 1;
+      if (k === "arrowleft") { e.preventDefault(); nudge(-step, 0); }
+      if (k === "arrowright") { e.preventDefault(); nudge(step, 0); }
+      if (k === "arrowup") { e.preventDefault(); nudge(0, -step); }
+      if (k === "arrowdown") { e.preventDefault(); nudge(0, step); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [undo, redo, duplicate, remove, nudge, sel]);
+
+  // ── ยังไม่บันทึก: เตือนก่อนปิดแท็บ ──
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  // ── บันทึก = เวอร์ชันใหม่ ──
+  const save = useCallback(async () => {
+    if (readOnly || saving) return;
+    setSaving(true);
+    const label = viewing ? `ย้อนกลับไปใช้เวอร์ชัน ${viewing.version}` : undefined;
+    const r = await spCall<PlanFull>(`/api/shop-planner/${plan.id}`, "PATCH", { data: dataRef.current, base_version: plan.version, label });
+    setSaving(false);
+    if (r.error || !r.data) { toast.error(r.error ?? "บันทึกไม่ได้ ลองใหม่อีกครั้ง"); return; }
+    const saved = r.data;
+    setSavedJson(JSON.stringify(saved.data ?? dataRef.current));
+    setViewing(null);
+    // โหลดรายการเวอร์ชันใหม่
+    const full = await spCall<PlanFull>(`/api/shop-planner/${plan.id}`);
+    setPlan((p) => ({ ...p, ...saved, versions: full.data?.versions ?? p.versions }));
+    toast.success(`บันทึกแล้ว (เวอร์ชัน ${saved.version})`);
+  }, [readOnly, saving, viewing, plan.id, plan.version, toast]);
+
+  const openVersion = async (v: PlanVersion) => {
+    const r = await spCall<{ data: PlanData | null }>(`/api/shop-planner/${plan.id}?version=${v.id}`);
+    if (r.error || !r.data?.data) { toast.error(r.error ?? "เปิดเวอร์ชันนี้ไม่ได้"); return; }
+    commit(r.data.data);
+    setViewing(v.version === plan.version ? null : v);
+    setSel(null);
+    if (v.version !== plan.version) toast.info(`กำลังดูเวอร์ชัน ${v.version} — กดบันทึกเพื่อใช้เป็นของล่าสุด หรือกดย้อนกลับ (Ctrl+Z)`);
+  };
+
+  const warnings = useMemo(() => planWarnings(data), [data]);
+  const warnIds = useMemo(() => new Set(warnings.flatMap((w) => w.ids)), [warnings]);
+  const summary = useMemo(() => planSummary(data), [data]);
+  const missingMust = useMemo(() => checklistStatus(data).filter((r) => r.level === "must" && (r.state === "missing" || r.state === "few")).length, [data]);
+
+  const onDragStart = useCallback(() => { pastRef.current = [...pastRef.current.slice(-99), dataRef.current]; setPast(pastRef.current); futureRef.current = []; setFuture([]); }, []);
+  const onMove = useCallback((id: string, x: number, y: number) => { const d = dataRef.current; dataRef.current = { ...d, items: d.items.map((it) => (it.id === id ? { ...it, x, y } : it)) }; setData(dataRef.current); }, []);
+  const pick = useCallback((id: string | null) => { setSel(id); if (id && phone) setMtab("detail"); }, [phone]);
+
+  const stageH = phone ? 340 : 520;
+  const stage = (
+    <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white">
+      {view === "2d"
+        ? <Plan2D data={data} selectedId={sel} warnIds={warnIds} readOnly={readOnly} onSelect={pick} onDragStart={onDragStart} onMove={onMove} onDragEnd={() => {}} height={stageH} />
+        : <Plan3D data={data} selectedId={sel} onSelect={pick} height={stageH} />}
+      {!readOnly && (
+        <BoardToolbox prefKey="shop_planner_toolbox" groups={[
+          { key: "hist", label: "ย้อน", tools: [
+            { key: "undo", icon: "i:arrow-back-up", label: "ย้อนกลับ", hint: "Ctrl+Z", disabled: !past.length, onClick: undo },
+            { key: "redo", icon: "i:arrow-forward-up", label: "ทำซ้ำ", hint: "Ctrl+Y", disabled: !future.length, onClick: redo },
+          ] },
+          { key: "item", label: "ชิ้นที่เลือก", tools: [
+            { key: "rot", icon: "i:refresh", label: "หมุน 90°", hotkey: "R", disabled: !selected, onClick: () => rotate() },
+            { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !selected, onClick: () => duplicate() },
+            { key: "del", icon: "i:trash", label: "เอาออก", hint: "Delete", disabled: !selected, onClick: () => remove() },
+          ] },
+        ]} extraShortcuts={[{ keys: "Ctrl+S", label: "บันทึก" }, { keys: "ลูกศร", label: "ขยับ 1 ซม. (Shift = 10)" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />
+      )}
+    </div>
+  );
+
+  const detail = selected
+    ? <ItemPanel key={selected.id} it={selected} room={data.room} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} onRotate={() => rotate()} onDuplicate={() => duplicate()} onDelete={() => remove()} onClose={() => setSel(null)} />
+    : <RoomPanel data={data} readOnly={readOnly}
+        onRoom={(room) => commit((d) => ({ ...d, room, items: d.items.map((it) => ({ ...it, ...placeInRoom(it, room, 0, 0) })) }))}
+        onOpenings={(openings: Opening[]) => commit((d) => ({ ...d, openings }))} />;
+
+  const bottomTabs = (
+    <div>
+      <ScrollTabs activeKey={bottom} onChange={(k) => setBottom(k as BottomTab)} items={[
+        { key: "summary", label: "สรุปรายการ", icon: "list", count: summary.totalQty },
+        { key: "checklist", label: "ร้านต้องมี", icon: "checklist", count: missingMust ? `ขาด ${missingMust}` : null },
+        { key: "warnings", label: "คำเตือน", icon: "alert-triangle", count: warnings.length || null },
+        { key: "versions", label: "เวอร์ชัน", icon: "history", count: plan.versions.length },
+      ]} />
+      <div className="pt-3">
+        {bottom === "summary" && <SummaryPanel data={data} />}
+        {bottom === "checklist" && <ChecklistPanel data={data} readOnly={readOnly} onAdd={addItem}
+          onToggleSkip={(k) => commit((d) => ({ ...d, checklistSkip: d.checklistSkip.includes(k) ? d.checklistSkip.filter((x) => x !== k) : [...d.checklistSkip, k] }))} />}
+        {bottom === "warnings" && <WarningPanel warnings={warnings} onPick={(id) => { if (data.items.some((i) => i.id === id)) pick(id); }} />}
+        {bottom === "versions" && (
+          <ul className="divide-y divide-slate-100">
+            {plan.versions.map((v) => (
+              <li key={v.id} className="flex items-center gap-2 py-2 text-sm">
+                <span className="w-12 flex-none font-medium">v{v.version}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{v.label || `${v.item_count} ชิ้น`}{v.version === plan.version && <span className="ml-1.5 rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700">ล่าสุด</span>}</span>
+                  <span className="text-[11px] text-slate-400">{fmtWhen(v.created_at)} · {v.created_by ?? "-"}</span>
+                </span>
+                <button type="button" onClick={() => void openVersion(v)} className="rounded-md border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50">เปิดดู</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      {/* แถบบน */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => (dirty ? setLeaveAsk(true) : onBack())} className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50"><Icon value="i:arrow-left" /> ผังทั้งหมด</button>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 truncate text-base font-medium">{plan.name}{dirty && <span className="h-2 w-2 flex-none rounded-full bg-amber-500" title="ยังไม่บันทึก" />}</div>
+          <div className="text-[11px] text-slate-500">{plan.branch ? `${plan.branch} · ` : ""}v{plan.version} · บันทึก {fmtWhen(plan.updated_at)} · {data.room.w}×{data.room.d} ซม. · {data.items.length} ชิ้น · ~{fmtBaht(summary.totalPrice)}</div>
+        </div>
+        <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm">
+          {(["2d", "3d"] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setView(v)} className={`rounded-md px-3 py-1 ${view === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v === "2d" ? "ผัง 2D" : "3D"}</button>
+          ))}
+        </div>
+        {!readOnly && <button type="button" onClick={onRenamed} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50" title="แก้ชื่อ/สาขา/โน้ต"><Icon value="i:pencil" /></button>}
+        {!readOnly && <SaveButton onSave={save} saving={saving} disabled={!dirty && !viewing} label={viewing ? `ใช้เวอร์ชัน ${viewing.version}` : "บันทึก"} />}
+      </div>
+      {viewing && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <Icon value="i:history" /> กำลังดูเวอร์ชัน {viewing.version} ({fmtWhen(viewing.created_at)}) — กด "ใช้เวอร์ชัน {viewing.version}" เพื่อบันทึกเป็นของล่าสุด
+          <button type="button" onClick={() => { undo(); setViewing(null); }} className="ml-auto rounded border border-amber-300 bg-white px-2 py-0.5 text-xs">กลับไปของล่าสุด</button>
+        </div>
+      )}
+      {readOnly && <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">ดูได้อย่างเดียว — ขอสิทธิ์ "สร้าง/แก้ผังจัดร้าน" จากแอดมินเพื่อแก้ผัง</div>}
+
+      {phone ? (
+        <>
+          {stage}
+          <ScrollTabs activeKey={mtab} onChange={(k) => setMtab(k as MobileTab)} items={[
+            { key: "catalog", label: "คลัง", icon: "sofa", hidden: readOnly },
+            { key: "detail", label: selected ? "ชิ้นที่เลือก" : "ห้อง/ประตู", icon: "dimensions" },
+            { key: "bottom", label: "รายการ", icon: "list", count: warnings.length ? `เตือน ${warnings.length}` : null },
+          ]} />
+          <div className="rounded-xl border border-slate-200 bg-white p-3">
+            {mtab === "catalog" && !readOnly && <CatalogPanel onAdd={addItem} />}
+            {mtab === "detail" && detail}
+            {(mtab === "bottom" || (mtab === "catalog" && readOnly)) && bottomTabs}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="grid grid-cols-[240px_minmax(0,1fr)_260px] gap-3">
+            <div className="max-h-[520px] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">
+              {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <CatalogPanel onAdd={addItem} />}
+            </div>
+            {stage}
+            <div className="max-h-[520px] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3">{detail}</div>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-3">{bottomTabs}</div>
+        </>
+      )}
+
+      <ConfirmDialog open={leaveAsk} onClose={() => setLeaveAsk(false)} onConfirm={() => { setLeaveAsk(false); onBack(); }}
+        title="ยังไม่ได้บันทึกผัง" message="คุณมีการแก้ผังที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?" confirmText="ออกโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
+    </div>
+  );
+}
