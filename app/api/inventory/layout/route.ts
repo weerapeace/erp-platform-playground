@@ -4,7 +4,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, canPlace, isUuid,
+  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, canPlace, isUuid, isHexColor,
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone,
 } from "@/lib/warehouse-layout";
 
@@ -24,6 +24,8 @@ type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
 
 const T = { site: "erp_wh_sites", building: "erp_wh_buildings", floor: "erp_wh_floors", rack: "erp_wh_racks", zone: "erp_wh_floor_zones" } as const;
+/** สีของโซนสต็อก (ค่าตั้งของหน้าคลัง 3D) · ไม่มีแถว = สีเริ่มต้นตามประเภทโซน */
+const ZONE_COLORS = "erp_wh_zone_colors";
 const ENTITY = { site: "wh_site", building: "wh_building", floor: "wh_floor", rack: "wh_rack", zone: "wh_floor_zone" } as const;
 const PARENT: Record<WhTrashKind, { col: string; kind: WhTrashKind } | null> = {
   site: null, building: { col: "site_id", kind: "site" }, floor: { col: "building_id", kind: "building" },
@@ -33,6 +35,7 @@ const labelOf = (kind: WhTrashKind, r: Row) => String((kind === "zone" ? r.label
 const numify = <X extends Row>(r: X): X => {
   const out: Row = { ...r };
   for (const k of ["pos_x", "pos_y", "width", "depth", "grid_w", "grid_d"]) if (k in out) out[k] = Number(out[k]);
+  if (Array.isArray(out.level_heights)) out.level_heights = (out.level_heights as unknown[]).map(Number);
   return out as X;
 };
 
@@ -45,16 +48,17 @@ async function actor(request: NextRequest): Promise<{ id: string | null; name: s
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "stock.view"); if (denied) return denied;
   const admin = supabaseAdmin();
-  const [s, b, f, r, z, wh, canEdit] = await Promise.all([
+  const [s, b, f, r, z, wh, zc, canEdit] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
     admin.from(T.rack).select("*").order("code"),
     admin.from(T.zone).select("*").order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
+    admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
   ]);
-  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? wh.error;
+  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? wh.error ?? zc.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
 
   // แสดงเฉพาะตัวที่ยังไม่ลบ และพ่อแม่ทุกชั้นยังอยู่ · ถังขยะ = ตัวที่ลบเอง (พ่อแม่ยังอยู่) — ลบตึก = ชั้นข้างในตามไปด้วยโดยไม่ต้องลบทีละชั้น
@@ -83,6 +87,7 @@ export async function GET(request: NextRequest) {
     sites: out.site as WhSite[], buildings: out.building as WhBuilding[], floors: out.floor as WhFloor[],
     racks: out.rack as WhRack[], zones: out.zone as WhFloorZone[],
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
+    zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
     trash: trash.slice(0, 100), canEdit, error: null,
   };
   return NextResponse.json(body);
@@ -188,6 +193,28 @@ export async function POST(request: NextRequest) {
         await saveChildren(admin, "rack", String(body.floor_id), body.racks, audits, who);
         await saveChildren(admin, "zone", String(body.floor_id), body.zones, audits, who);
         break;
+      case "save_zone_colors": {
+        // { colors: { <warehouse_id>: "#RRGGBB" | null } } · null = กลับไปใช้สีเริ่มต้น
+        const colors = body.colors as Record<string, unknown> | undefined;
+        if (!colors || typeof colors !== "object") throw new Bad("ข้อมูลไม่ครบ");
+        const entries = Object.entries(colors).slice(0, 100);
+        if (!entries.every(([k, v]) => isUuid(k) && (v === null || isHexColor(v)))) throw new Bad("สีไม่ถูกต้อง");
+        const ids = entries.map(([k]) => k);
+        const { data: before, error: rErr } = await admin.from(ZONE_COLORS).select("warehouse_id, color").in("warehouse_id", ids);
+        if (rErr) throw new Bad("อ่านข้อมูลเดิมไม่ได้", 500);
+        const old = new Map((before ?? []).map((x) => [String(x.warehouse_id), String(x.color)]));
+        const now = new Date().toISOString();
+        const set = entries.filter(([, v]) => v).map(([k, v]) => ({ warehouse_id: k, color: String(v).toUpperCase(), updated_at: now }));
+        const clear = entries.filter(([k, v]) => !v && old.has(k)).map(([k]) => k);
+        if (set.length) { const { error } = await admin.from(ZONE_COLORS).upsert(set, { onConflict: "warehouse_id" }); if (error) throw new Bad("บันทึกสีไม่ได้ ลองใหม่อีกครั้ง", 500); }
+        if (clear.length) { const { error } = await admin.from(ZONE_COLORS).delete().in("warehouse_id", clear); if (error) throw new Bad("บันทึกสีไม่ได้ ลองใหม่อีกครั้ง", 500); }
+        for (const [k, v] of entries) {
+          const prev = old.get(k) ?? null, next = v ? String(v).toUpperCase() : null;
+          if (prev === next) continue;
+          audits.push({ action: "update", entityType: "wh_zone_color", entityId: k, actorId: who.id, actorName: who.name, metadata: { label: "สีโซนสต็อกในคลัง 3D", changes: auditDiff({ color: prev }, { color: next }) } });
+        }
+        break;
+      }
       case "restore": {
         const kind = body.kind as WhTrashKind;
         if (!(kind in T) || !isUuid(body.id)) throw new Bad("ไม่พบรายการ");

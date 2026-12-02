@@ -1,24 +1,39 @@
 /**
  * 🧊 เครื่องวาดผังคลัง 3D (three.js r128 จาก lib/three-loader) — ไม่ผูก React · ใช้ผ่าน components/warehouse-3d
  *
- * รับ "แบบจำลอง" (StageModel: กล่อง/แผ่นพื้น/ป้าย) แล้ววาด · หน้าที่: กล้องหมุน/ซูม/เลื่อน · กดเลือก · ลากย้ายในโหมดจัดผัง
+ * รับ "แบบจำลอง" (StageModel: กล่อง/แผ่นพื้น/ป้าย) แล้ววาด · หน้าที่: กล้องหมุน/ซูม/เลื่อน · กดเลือก · ลากย้าย · จุดจับยืด/หด/หมุน
  *   - พิกัดในแบบจำลอง = เมตรตามผัง (x ไปขวา · y ลึกเข้าไป · z สูงขึ้น) นับจากมุมพื้น · เครื่องนี้แปลงเป็นพิกัด three เอง
- *   - กล่อง/แผ่นที่มี dragId เดียวกัน = ลากไปด้วยกัน (เช่น ชั้นวาง 1 ตัวมีหลายกล่อง)
+ *   - กล่อง/แผ่นที่มี dragId เดียวกัน = ลากไปด้วยกัน (เช่น ชั้นวาง 1 ตัวมีหลายกล่อง) · model.group = หลายตัวที่เลือกไว้ลากไปพร้อมกัน
+ *   - model.handles = จุดจับของตัวที่เลือก (สี่เหลี่ยมที่ขอบ = ยืด/หด · วงกลม = หมุน 90°) · ขนาดคงที่บนจอ
+ *   - มุมมองบน 2D (setTopView) = กล้องมองตรงลง ไม่มีมุมเอียง (ลากพื้นว่าง = เลื่อน)
  *   - วาดเฉพาะตอนมีอะไรเปลี่ยน (ไม่วนวาดตลอด → ไม่กินแบต)
- * เมาส์: ลากซ้าย = หมุน · ลากขวา/Shift = เลื่อน · ล้อ = ซูม · นิ้ว: 1 นิ้ว = หมุน · 2 นิ้ว = ซูม+เลื่อน
+ * เมาส์: ลากซ้าย = หมุน · ลากขวา/Shift = เลื่อน · ล้อ = ซูม · Shift+คลิก = เลือกเพิ่ม · นิ้ว: 1 นิ้ว = หมุน · 2 นิ้ว = ซูม+เลื่อน
  */
 import type { Three } from "@/lib/three-loader";
 
 export type StageBox = {
   x: number; y: number; z: number; w: number; d: number; h: number;
+  /** opacity 0 = มองไม่เห็นแต่ยังกดได้ (เช่น พื้นที่ช่องของชั้นวางเปิดโล่ง) */
   color: string; opacity?: number;
   /** เส้นขอบเน้น: sel = ที่เลือก (น้ำเงิน) · hit = เจอที่ค้น (ส้ม) */
   outline?: "sel" | "hit" | null;
+  /** วาดเส้นขอบจาง ๆ (ค่าเริ่ม true) · ชิ้นบาง ๆ เช่น เสา/แผ่นชั้น ปิดได้ ภาพจะไม่รก */
+  edges?: boolean;
   pick?: string; dragId?: string;
 };
 export type StagePlate = { x: number; y: number; z: number; w: number; d: number; color: string; opacity?: number; outline?: "sel" | "hit" | null; pick?: string; dragId?: string; grid?: boolean };
 export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number };
+export type HandleEdge = "n" | "s" | "e" | "w";
+export type StageHandles = {
+  id: string; x: number; y: number; w: number; d: number; z: number; h: number;
+  /** ขอบที่ยืด/หดได้ (e = ขวา · w = ซ้าย · n = หลัง · s = หน้า) */
+  edges: HandleEdge[];
+  rotate: boolean;
+  /** ขนาดเล็กสุด (เมตร) */
+  min: number;
+};
+export type StageRect = { x: number; y: number; w: number; d: number };
 export type StageModel = {
   /** เปลี่ยนค่านี้ = จัดกล้องใหม่ (เช่น เปลี่ยนจากภาพรวมตึกไปผังชั้น) */
   viewKey: string;
@@ -26,16 +41,29 @@ export type StageModel = {
   boxes: StageBox[]; plates: StagePlate[]; labels: StageLabel[];
   draggables: StageDraggable[];
   editable: boolean;
+  /** ระยะปัดตอนลาก/ยืด (เมตร · ค่าเริ่ม 0.5) */
+  snap?: number;
+  handles?: StageHandles | null;
+  /** id ที่เลือกไว้หลายตัว — ลากตัวใดตัวหนึ่ง = ย้ายทั้งกลุ่ม */
+  group?: string[];
 };
 export type StageCallbacks = {
-  onPick: (pick: string | null) => void;
+  onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace: (id: string, x: number, y: number) => boolean;
   onDragEnd: (id: string, x: number, y: number) => void;
+  /** ระหว่างลาก (ทุกครั้งที่ขยับไปช่องใหม่) · id null = เลิกลาก */
+  onDragMove?: (id: string | null, x: number, y: number) => void;
+  canResize?: (id: string, r: StageRect) => boolean;
+  onResize?: (id: string, r: StageRect) => void;
+  onRotate?: (id: string) => void;
 };
-export type Stage = { setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void; dispose: () => void };
+export type Stage = {
+  setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
+  setTopView: (on: boolean) => void; dispose: () => void;
+};
 
 const SEL = "#185FA5", HIT = "#BA7517";
-const SNAP = 0.5;
+const EPS = 1e-6;
 
 export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks): Stage {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -46,14 +74,19 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const el: HTMLCanvasElement = renderer.domElement;
   el.style.display = "block"; el.style.width = "100%"; el.style.height = "100%"; el.style.touchAction = "none";
   host.appendChild(el);
+  const coarse = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
   const scene = new THREE.Scene();
-  const cam = new THREE.PerspectiveCamera(35, 1, 0.1, 2000);
+  const persp = new THREE.PerspectiveCamera(35, 1, 0.1, 2000);
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
+  let top = false;
+  const cam = () => (top ? ortho : persp);
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d6cc, 0.75));
   const sun = new THREE.DirectionalLight(0xffffff, 0.65);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
   scene.add(sun); scene.add(sun.target);
   const root = new THREE.Group(); scene.add(root);
+  const overlay = new THREE.Group(); scene.add(overlay);   // จุดจับ + กรอบพรีวิวตอนยืด (ไม่ถูกบังด้วยชั้นวาง)
 
   let model: StageModel | null = null;
   let viewKey = "";
@@ -63,25 +96,45 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const groups = new Map<string, Three>();   // dragId → group
   const pickables: Three[] = [];
   const labelSprites: Three[] = [];
+  const handleSprites: Three[] = [];
+  const snapStep = () => model?.snap ?? 0.5;
+  const snapV = (v: number) => { const s = snapStep(); return Math.round(Math.round(v / s) * s * 1000) / 1000; };
 
   let raf = 0;
-  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; renderer.render(scene, cam); }); };
+  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; renderer.render(scene, cam()); }); };
 
+  /** ความสูงของภาพที่เห็นบนจอ (เมตร ณ จุดที่มอง) — ใช้ทำให้จุดจับ/ป้ายขนาดคงที่ และกล้อง 2D */
+  const viewH = () => 2 * orbit.radius * Math.tan((persp.fov * Math.PI) / 360);
   function applyCamera() {
     const { theta, phi, radius, target } = orbit;
-    cam.position.set(target.x + radius * Math.sin(phi) * Math.cos(theta), target.y + radius * Math.cos(phi), target.z + radius * Math.sin(phi) * Math.sin(theta));
-    cam.lookAt(target);
+    if (top) {
+      const h = viewH(), a = persp.aspect;
+      ortho.left = (-h * a) / 2; ortho.right = (h * a) / 2; ortho.top = h / 2; ortho.bottom = -h / 2;
+      ortho.position.set(target.x, target.y + 500, target.z); ortho.up.set(0, 0, -1); ortho.lookAt(target.x, target.y, target.z);
+      ortho.updateProjectionMatrix();
+    } else {
+      persp.position.set(target.x + radius * Math.sin(phi) * Math.cos(theta), target.y + radius * Math.cos(phi), target.z + radius * Math.sin(phi) * Math.sin(theta));
+      persp.up.set(0, 1, 0); persp.lookAt(target);
+    }
     // ป้ายตัวหนังสือ: ขนาดคงที่บนจอ (ไม่เล็กลงจนอ่านไม่ออกตอนซูมออก)
     for (const s of labelSprites) { const k = (s.userData.size as number) * Math.max(0.6, radius / 30); s.scale.set(k * s.userData.aspect, k, 1); }
+    // จุดจับ: กี่พิกเซลก็เท่าเดิมทุกระดับซูม
+    const px = viewH() / Math.max(host.clientHeight, 1);
+    for (const s of handleSprites) { const k = (s.userData.px as number) * px; s.scale.set(k * (s.userData.aspect ?? 1), k, 1); }
     render();
   }
   function fitCamera() {
     if (!model) return;
     // ถอยกล้องให้ทั้งกล่อง (กว้าง × ลึก × สูง) อยู่ในจอพอดี
     const { w, d, h } = model.area;
+    if (top) {
+      const need = Math.max(d, w / Math.max(persp.aspect, 0.3)) * 1.12;
+      orbit.radius = need / (2 * Math.tan((persp.fov * Math.PI) / 360)); orbit.target.set(0, 0, 0);
+      applyCamera(); return;
+    }
     const r = Math.max(Math.sqrt(w * w + d * d + h * h) / 2, 4);
-    const fov = (cam.fov * Math.PI) / 180;
-    const fit = r / Math.sin(fov / 2) / Math.min(1, Math.max(cam.aspect, 0.6));
+    const fov = (persp.fov * Math.PI) / 180;
+    const fit = r / Math.sin(fov / 2) / Math.min(1, Math.max(persp.aspect, 0.6));
     orbit.radius = fit * 0.82; orbit.target.set(0, h * 0.42, 0);
     orbit.phi = 0.95; orbit.theta = Math.PI / 4;
     applyCamera();
@@ -89,14 +142,16 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
 
   function size() {
     const w = host.clientWidth || 1, h = host.clientHeight || 1;
-    renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); render();
+    renderer.setSize(w, h, false); persp.aspect = w / h; persp.updateProjectionMatrix(); applyCamera();
   }
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(size) : null;
   ro?.observe(host); size();
 
   // ── วาดแบบจำลอง ──────────────────────────────────────────────────────────
   const disposeObj = (o: Three) => o.traverse((c: Three) => { c.geometry?.dispose(); if (c.material) { c.material.map?.dispose(); c.material.dispose(); } });
-  function clear() { for (const c of [...root.children]) { root.remove(c); disposeObj(c); } groups.clear(); pickables.length = 0; labelSprites.length = 0; }
+  function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
+  function clear() { clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; clearOverlay(); }
+  function clearOverlay() { clearGroup(overlay); handleSprites.length = 0; ghost = null; ghostLabel = null; }
   const groupFor = (dragId?: string) => {
     if (!dragId) return root;
     let g = groups.get(dragId);
@@ -109,14 +164,18 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function addBox(b: StageBox) {
     const geo = new THREE.BoxGeometry(Math.max(b.w, 0.01), Math.max(b.h, 0.01), Math.max(b.d, 0.01));
     const op = b.opacity ?? 1;
-    const mat = new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.85, metalness: 0, transparent: op < 1, opacity: op });
+    const mat = new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(W(b.x + b.w / 2, b.y + b.d / 2, b.z + b.h / 2));
-    mesh.castShadow = op > 0.5; mesh.receiveShadow = true;
+    mesh.castShadow = op > 0.5; mesh.receiveShadow = op > 0.5;
+    if (op <= 0) mesh.visible = false;   // มองไม่เห็นแต่ยังกดโดน (raycast ไม่สน visible)
     if (b.pick) { mesh.userData.pick = b.pick; mesh.userData.dragId = b.dragId; pickables.push(mesh); }
-    const line = edges(geo, b.outline === "sel" ? SEL : b.outline === "hit" ? HIT : "#ffffff", b.outline ? 1 : 0.45 * op);
-    line.position.copy(mesh.position);
-    const g = groupFor(b.dragId); g.add(mesh); g.add(line);
+    const g = groupFor(b.dragId); g.add(mesh);
+    if (b.outline || (b.edges !== false && op > 0)) {
+      const line = edges(geo, b.outline === "sel" ? SEL : b.outline === "hit" ? HIT : "#ffffff", b.outline ? 1 : 0.45 * op);
+      line.position.copy(mesh.position);
+      g.add(line);
+    }
   }
   function addPlate(p: StagePlate) {
     const geo = new THREE.PlaneGeometry(Math.max(p.w, 0.01), Math.max(p.d, 0.01));
@@ -138,20 +197,73 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       g.add(new THREE.LineSegments(gg, new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.07 * op })));
     }
   }
-  function addLabel(l: StageLabel) {
-    const fs = 44, pad = 14;
+  function textSprite(text: string, opt: { color?: string; bg?: string; fs?: number } = {}): Three {
+    const fs = opt.fs ?? 44, pad = 14;
     const c = document.createElement("canvas"), ctx = c.getContext("2d")!;
     ctx.font = `500 ${fs}px system-ui, sans-serif`;
-    const tw = Math.ceil(ctx.measureText(l.text).width);
+    const tw = Math.ceil(ctx.measureText(text).width);
     c.width = tw + pad * 2; c.height = fs + pad * 1.4;
     ctx.font = `500 ${fs}px system-ui, sans-serif`;
-    if (l.bg !== "none") { ctx.fillStyle = l.bg ?? "rgba(255,255,255,0.88)"; const r = 14; ctx.beginPath(); ctx.moveTo(r, 0); ctx.arcTo(c.width, 0, c.width, c.height, r); ctx.arcTo(c.width, c.height, 0, c.height, r); ctx.arcTo(0, c.height, 0, 0, r); ctx.arcTo(0, 0, c.width, 0, r); ctx.fill(); }
-    ctx.fillStyle = l.color ?? "#2C2C2A"; ctx.textBaseline = "middle"; ctx.fillText(l.text, pad, c.height / 2 + 2);
+    if (opt.bg !== "none") { ctx.fillStyle = opt.bg ?? "rgba(255,255,255,0.88)"; const r = 14; ctx.beginPath(); ctx.moveTo(r, 0); ctx.arcTo(c.width, 0, c.width, c.height, r); ctx.arcTo(c.width, c.height, 0, c.height, r); ctx.arcTo(0, c.height, 0, 0, r); ctx.arcTo(0, 0, c.width, 0, r); ctx.fill(); }
+    ctx.fillStyle = opt.color ?? "#2C2C2A"; ctx.textBaseline = "middle"; ctx.fillText(text, pad, c.height / 2 + 2);
     const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sp.renderOrder = 10; sp.position.copy(W(l.x, l.y, l.z));
-    sp.userData.size = l.size ?? 0.7; sp.userData.aspect = c.width / c.height;
+    sp.renderOrder = 10; sp.userData.aspect = c.width / c.height;
+    return sp;
+  }
+  function addLabel(l: StageLabel) {
+    const sp = textSprite(l.text, { color: l.color, bg: l.bg });
+    sp.position.copy(W(l.x, l.y, l.z)); sp.userData.size = l.size ?? 0.7;
     root.add(sp); labelSprites.push(sp);
+  }
+
+  // ── จุดจับ (ยืด/หด/หมุน) ───────────────────────────────────────────────────
+  function handleSprite(kind: "edge" | "rotate"): Three {
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const ctx = c.getContext("2d")!;
+    ctx.lineWidth = 7; ctx.strokeStyle = SEL; ctx.fillStyle = "#ffffff";
+    if (kind === "edge") { ctx.beginPath(); ctx.rect(10, 10, 44, 44); ctx.fill(); ctx.stroke(); }
+    else {
+      ctx.beginPath(); ctx.arc(32, 32, 27, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(32, 32, 13, -Math.PI * 0.15, Math.PI * 1.35); ctx.stroke();
+      const a = -Math.PI * 0.15, ex = 32 + 13 * Math.cos(a), ey = 32 + 13 * Math.sin(a);
+      ctx.fillStyle = SEL; ctx.beginPath(); ctx.moveTo(ex + 7, ey - 1); ctx.lineTo(ex - 3, ey - 8); ctx.lineTo(ex - 2, ey + 6); ctx.closePath(); ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.renderOrder = 20; sp.userData.px = kind === "rotate" ? (coarse ? 34 : 26) : (coarse ? 26 : 16);
+    return sp;
+  }
+  function drawHandles() {
+    clearOverlay();
+    const h = model?.editable ? model.handles : null;
+    if (!h) return;
+    const z = h.z + 0.03;
+    const pos: Record<HandleEdge, [number, number]> = { e: [h.x + h.w, h.y + h.d / 2], w: [h.x, h.y + h.d / 2], n: [h.x + h.w / 2, h.y], s: [h.x + h.w / 2, h.y + h.d] };
+    for (const e of h.edges) {
+      const sp = handleSprite("edge"); sp.position.copy(W(pos[e][0], pos[e][1], z)); sp.userData.handle = e;
+      overlay.add(sp); handleSprites.push(sp);
+    }
+    if (h.rotate) {
+      const sp = handleSprite("rotate"); sp.position.copy(W(h.x + h.w + 0.5, h.y - 0.5, z)); sp.userData.handle = "rot";
+      overlay.add(sp); handleSprites.push(sp);
+    }
+    applyCamera();
+  }
+  let ghost: Three | null = null, ghostLabel: Three | null = null;
+  function showGhost(r: StageRect, h: number, z: number) {
+    if (ghost) { overlay.remove(ghost); disposeObj(ghost); }
+    if (ghostLabel) { overlay.remove(ghostLabel); disposeObj(ghostLabel); const i = labelSprites.indexOf(ghostLabel); if (i >= 0) labelSprites.splice(i, 1); }
+    const geo = new THREE.BoxGeometry(Math.max(r.w, 0.01), Math.max(h, 0.05), Math.max(r.d, 0.01));
+    ghost = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: SEL, depthTest: false, transparent: true }));
+    geo.dispose();
+    ghost.renderOrder = 15; ghost.position.copy(W(r.x + r.w / 2, r.y + r.d / 2, z + Math.max(h, 0.05) / 2));
+    overlay.add(ghost);
+    const fmt = (v: number) => String(Math.round(v * 100) / 100);
+    ghostLabel = textSprite(`${fmt(r.w)} × ${fmt(r.d)} ม.`, { color: SEL });
+    ghostLabel.position.copy(W(r.x + r.w / 2, r.y + r.d / 2, z + Math.max(h, 0.05) + 0.6)); ghostLabel.userData.size = 0.6;
+    overlay.add(ghostLabel); labelSprites.push(ghostLabel);
+    applyCamera();
   }
 
   function setModel(m: StageModel) {
@@ -161,6 +273,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const span = Math.max(m.area.w, m.area.d, 10);
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();
+    drawHandles();
     if (m.viewKey !== viewKey) { viewKey = m.viewKey; fitCamera(); } else applyCamera();
   }
 
@@ -168,22 +281,30 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const pointers = new Map<number, { x: number; y: number }>();
   type Drag =
-    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null }
-    | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null }
+    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null; shift: boolean }
+    | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null; shift: boolean }
+    | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
+    | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three };
   let drag: Drag | null = null;
 
-  function hitAt(cx: number, cy: number): Three | null {
+  function setRay(cx: number, cy: number) {
     const r = el.getBoundingClientRect();
     ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, cam);
+    ray.setFromCamera(ndc, cam());
+  }
+  function hitAt(cx: number, cy: number): Three | null {
+    setRay(cx, cy);
     const hits = ray.intersectObjects(pickables, false);
     return hits[0]?.object ?? null;
   }
+  function handleAt(cx: number, cy: number): Three | null {
+    if (!handleSprites.length) return null;
+    setRay(cx, cy);
+    return ray.intersectObjects(handleSprites, false)[0]?.object ?? null;
+  }
   function onPlane(cx: number, cy: number, plane: Three): Three | null {
-    const r = el.getBoundingClientRect();
-    ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
-    ray.setFromCamera(ndc, cam);
+    setRay(cx, cy);
     const p = new THREE.Vector3();
     return ray.ray.intersectPlane(plane, p) ? p : null;
   }
@@ -191,15 +312,26 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const [a, b] = [...pointers.values()];
     return { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
   };
+  const moveGroups = (ids: string[], dx: number, dy: number) => { for (const id of ids) groups.get(id)?.position.set(dx, 0, dy); };
 
   function onDown(e: PointerEvent) {
     el.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
-      if (drag?.kind === "object") groups.get(drag.id)?.position.set(0, 0, 0);
+      if (drag?.kind === "object") moveGroups(drag.ids, 0, 0);
+      if (drag?.kind === "resize") { drawHandles(); cb.onDragMove?.(null, 0, 0); }
       const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone() }; return;
     }
     if (pointers.size > 2) return;
+    // จุดจับก่อน (อยู่บนสุดเสมอ)
+    const hd = e.button === 0 && model?.editable && model.handles ? handleAt(e.clientX, e.clientY) : null;
+    if (hd && model?.handles) {
+      const h = model.handles;
+      if (hd.userData.handle === "rot") { drag = { kind: "rotate", sx: e.clientX, sy: e.clientY, moved: false, id: h.id }; return; }
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h.z);
+      const start = onPlane(e.clientX, e.clientY, plane);
+      if (start) { drag = { kind: "resize", sx: e.clientX, sy: e.clientY, moved: false, edge: hd.userData.handle as HandleEdge, start, plane, h, last: { x: h.x, y: h.y, w: h.w, d: h.d } }; return; }
+    }
     const hit = hitAt(e.clientX, e.clientY);
     const pick = (hit?.userData.pick as string | undefined) ?? null;
     const dragId = hit?.userData.dragId as string | undefined;
@@ -207,10 +339,21 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (base && e.button === 0) {
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base.z);
       const start = onPlane(e.clientX, e.clientY, plane);
-      if (start) { drag = { kind: "object", sx: e.clientX, sy: e.clientY, moved: false, id: base.id, start, plane, base, nx: base.x, ny: base.y, pick }; return; }
+      const ids = model?.group && model.group.length > 1 && model.group.includes(base.id) ? model.group : [base.id];
+      if (start) { drag = { kind: "object", sx: e.clientX, sy: e.clientY, moved: false, id: base.id, ids, start, plane, base, nx: base.x, ny: base.y, pick, shift: e.shiftKey }; return; }
     }
-    const pan = e.button === 2 || e.shiftKey;
-    drag = { kind: pan ? "pan" : "orbit", sx: e.clientX, sy: e.clientY, moved: false, theta: orbit.theta, phi: orbit.phi, target: orbit.target.clone(), pick };
+    const pan = top || e.button === 2 || e.shiftKey;
+    drag = { kind: pan ? "pan" : "orbit", sx: e.clientX, sy: e.clientY, moved: false, theta: orbit.theta, phi: orbit.phi, target: orbit.target.clone(), pick, shift: e.shiftKey };
+  }
+  function resizeRect(d: Extract<Drag, { kind: "resize" }>, dx: number, dy: number): StageRect {
+    const { h } = d; const min = h.min;
+    let { x, y, w, d: dd } = { x: h.x, y: h.y, w: h.w, d: h.d };
+    if (d.edge === "e") w = Math.max(min, snapV(h.x + h.w + dx) - h.x);
+    if (d.edge === "w") { const l = Math.min(snapV(h.x + dx), h.x + h.w - min); x = l; w = h.x + h.w - l; }
+    if (d.edge === "s") dd = Math.max(min, snapV(h.y + h.d + dy) - h.y);
+    if (d.edge === "n") { const t = Math.min(snapV(h.y + dy), h.y + h.d - min); y = t; dd = h.y + h.d - t; }
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    return { x: r3(x), y: r3(y), w: r3(w), d: r3(dd) };
   }
   function onMove(e: PointerEvent) {
     if (!pointers.has(e.pointerId)) return;
@@ -235,16 +378,31 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     } else if (drag.kind === "object") {
       const p = onPlane(e.clientX, e.clientY, drag.plane);
       if (!p) return;
-      const nx = Math.round((drag.base.x + (p.x - drag.start.x)) / SNAP) * SNAP;
-      const ny = Math.round((drag.base.y + (p.z - drag.start.z)) / SNAP) * SNAP;
-      if ((nx !== drag.nx || ny !== drag.ny) && cb.canPlace(drag.id, nx, ny)) {
+      const nx = snapV(drag.base.x + (p.x - drag.start.x));
+      const ny = snapV(drag.base.y + (p.z - drag.start.z));
+      if ((Math.abs(nx - drag.nx) > EPS || Math.abs(ny - drag.ny) > EPS) && cb.canPlace(drag.id, nx, ny)) {
         drag.nx = nx; drag.ny = ny;
-        groups.get(drag.id)?.position.set(nx - drag.base.x, 0, ny - drag.base.y);
+        moveGroups(drag.ids, nx - drag.base.x, ny - drag.base.y);
+        cb.onDragMove?.(drag.id, nx, ny);
         el.style.cursor = "grabbing"; render();
+      }
+    } else if (drag.kind === "resize") {
+      const p = onPlane(e.clientX, e.clientY, drag.plane);
+      if (!p) return;
+      const r = resizeRect(drag, p.x - drag.start.x, p.z - drag.start.z);
+      const l = drag.last;
+      if ((r.x !== l.x || r.y !== l.y || r.w !== l.w || r.d !== l.d) && (cb.canResize?.(drag.h.id, r) ?? true)) {
+        drag.last = r;
+        showGhost(r, drag.h.h, drag.h.z);
       }
     }
   }
   function panBy(dx: number, dy: number, from: Three) {
+    if (top) {
+      const k = viewH() / Math.max(host.clientHeight, 1);
+      orbit.target.set(from.x - dx * k, from.y, from.z - dy * k);
+      return;
+    }
     const k = orbit.radius / Math.max(host.clientHeight, 1) * 1.1;
     const right = new THREE.Vector3(-Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
     const fwd = new THREE.Vector3(-Math.cos(orbit.theta), 0, -Math.sin(orbit.theta));
@@ -256,16 +414,25 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
     drag = null; el.style.cursor = "";
     if (!d) return;
-    if (d.kind === "object" && d.moved) {
-      if (d.nx !== d.base.x || d.ny !== d.base.y) cb.onDragEnd(d.id, d.nx, d.ny);
-      else { groups.get(d.id)?.position.set(0, 0, 0); render(); }
+    if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
+    if (d.kind === "resize") {
+      const l = d.last, h = d.h;
+      drawHandles();   // ล้างกรอบพรีวิว · ถ้าหน้ารับค่าใหม่ แบบจำลองใหม่จะวาดจุดจับตามขนาดใหม่เอง
+      if (l.x !== h.x || l.y !== h.y || l.w !== h.w || l.d !== h.d) cb.onResize?.(h.id, l);
       return;
     }
-    if (!d.moved) cb.onPick(d.pick);
+    if (d.kind === "object" && d.moved) {
+      cb.onDragMove?.(null, 0, 0);
+      if (d.nx !== d.base.x || d.ny !== d.base.y) cb.onDragEnd(d.id, d.nx, d.ny);
+      else { moveGroups(d.ids, 0, 0); render(); }
+      return;
+    }
+    if (!d.moved) cb.onPick(d.pick, { shift: d.shift });
   }
   function onCancel(e: PointerEvent) {
     pointers.delete(e.pointerId);
-    if (drag?.kind === "object") { groups.get(drag.id)?.position.set(0, 0, 0); render(); }
+    if (drag?.kind === "object") { moveGroups(drag.ids, 0, 0); cb.onDragMove?.(null, 0, 0); render(); }
+    if (drag?.kind === "resize") drawHandles();
     drag = null;
   }
   function onWheel(e: WheelEvent) {
@@ -280,9 +447,11 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
 
   return {
     setModel,
-    rotate: (deg) => { orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
+    rotate: (deg) => { if (top) return; orbit.theta += (deg * Math.PI) / 180; applyCamera(); },
     zoom: (f) => { orbit.radius = Math.min(400, Math.max(3, orbit.radius * f)); applyCamera(); },
     resetCamera: fitCamera,
+    // มองบน: ปิดเงา (เงาเอียงของชั้นวางดูเหมือนของอีกชิ้นบนแปลน)
+    setTopView: (on) => { if (top === on) return; top = on; sun.castShadow = !on; fitCamera(); },
     dispose: () => {
       if (raf) cancelAnimationFrame(raf);
       ro?.disconnect();
