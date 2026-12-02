@@ -19,3 +19,9 @@
 หน้าตั้งค่าของแอปอื่น (ร้าน/บัญชีแพลตฟอร์ม · ดึงออเดอร์จากเมล · หมวดหมู่ Lazada) = เพิ่ม settings เข้า app_keys เป็นทางลัด เมนูในแอปเดิมไม่เปลี่ยน
 
 ไฟล์: `app/admin/page.tsx` · `lib/admin-hub.ts` · เทสต์ `lib/__tests__/admin-hub.test.ts`
+
+## จัดการ Discord (/admin/discord) — 2026-12-02
+เจ้าของเลือกแบบ A (แท็บแบบหน้า LINE) + ข้อ 1-5: ภาพรวม (เช็กลิสต์บอท · เชิญบอท · สวิตช์ทั้งระบบ) · ห้องและรายงาน (เปิด/ปิด + เลือกห้อง + ส่งทดสอบ) · คนที่ผูก (แอดมินยกเลิกผูกได้ + ย้อนกลับ) · ประวัติ
+- ใช้ API เดิม: `/api/admin/email-reports/discord` · `/api/admin/email-reports[/:id]` · `/api/admin/email-reports/channels`
+- API ใหม่ `/api/admin/discord` = คนที่ผูก + ประวัติ + ส่งทดสอบ + ยกเลิก/ผูกคืน · กติกาประวัติ `lib/discord-admin.ts`
+- สิทธิ์ admin.email_reports (ยกเลิกผูกคนอื่นต้อง admin.users)

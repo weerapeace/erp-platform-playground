@@ -39,6 +39,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/order-ops/reviews", prefixes: ["reviews."] },   // รีวิวสินค้าทุกร้าน — ดู / ตอบ / ตั้งกฎตอบอัตโนมัติ (docs/review-center.md)
   { href: "/chat", prefixes: ["chat."] },   // ห้องแชทรวม — ดู / ตอบ / มอบหมาย / ตั้งค่า (docs/chat-inbox.md)
   { href: "/admin/app-manager", keys: ["admin.users"] },   // จัดการแอป (ทุกแอป + ถังขยะเมนู) — เหมือน /admin/menu
+  { href: "/admin/discord", keys: ["admin.email_reports", "admin.users"] },   // จัดการ Discord (บอท · ห้องของรายงาน · คนที่ผูก · ประวัติ) — ยกเลิกผูกของคนอื่นต้อง admin.users
   { href: "/admin/line", keys: ["admin.users"] },   // จัดการ LINE (ไลน์บริษัท · บอท/กลุ่มแจ้งเตือน · คนที่ผูกไลน์ · ประวัติ)
   { href: "/admin/themes", prefixes: ["theme."] },   // คลังธีม (ธีมกลาง ERP · lib/erp-theme-config · docs/erp-theme.md)
   { href: "/website", prefixes: ["website."] },

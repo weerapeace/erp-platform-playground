@@ -21,6 +21,7 @@ const summary = (r: ReturnType<typeof toEmailReport>) => ({
   recipients: r.recipients.map((x) => (x.type === "user" ? x.name || x.email : x.email)), filters: r.filters, options: r.options,
   channels: { email: r.email_enabled, line: r.line.enabled, discord: r.discord.enabled, popup: r.popup.enabled },
   line_group: r.line.group_name,
+  discord_channel: r.discord.channel_name,   // ห้อง Discord (ให้หน้า /admin/discord เห็นประวัติย้ายห้อง)
 });
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
