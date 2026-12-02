@@ -6,8 +6,9 @@ import {
   wallSegments, snapOpening, doorClearance, structureBlockers, partFits, openingsOnWall, cleanPart, WALL_T, templateFromRack, cleanTemplate, SYSTEM_RACK_TEMPLATES,
   diffSnapshot, snapshotKey, type WhFloorPart, type WhRackTemplate,
   itemElevation, itemFits, cleanItem, mobileUnits, mobileUnitCode, nextItemCode, PACK_TABLE_H, type WhFloorItem,
+  boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
 } from "@/lib/warehouse-layout";
-import { buildFloorPlanPrint } from "@/lib/warehouse-layout-print";
+import { buildFloorPlanPrint, buildBoxLabels } from "@/lib/warehouse-layout-print";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -249,5 +250,74 @@ describe("ผังคลัง รอบ 2.5: วัตถุ / แบบโซ
     expect(html).toContain("A-2F-L-01-2-2");
     expect(html).toContain("A-2F-M-01C-1-1");
     expect(html).toContain("เก้าอี้");
+  });
+});
+
+describe("ผังคลัง: กองกล่อง / ตัวกั้น / ของติดผนัง", () => {
+  const W = 12, D = 8;
+  const bx = (id: string, extra: Partial<WhBox> = {}): WhBox => ({ id, code: "BX-" + id, floor_id: "f", stack_id: "k", rack_id: null, level: null, bin: null, layer: 1, w_cm: 40, d_cm: 30, h_cm: 25, size_name: "M", color: null, contents: [], note: "", ...extra });
+  it("สีกล่อง: ตั้งเอง → ตามสินค้า (รุ่นเดียวกันสีเดียวกัน) → กล่องเปล่าสีกระดาษ", () => {
+    expect(boxColor(bx("1"))).toBe(CARDBOARD);
+    expect(boxColor(bx("2", { color: "#112233" }))).toBe("#112233");
+    const a = boxColor(bx("3", { contents: [{ sku_id: null, code: "KCPB018-BK", name: "", parent_code: "KCPB018", qty: 1 }] }));
+    const b = boxColor(bx("4", { contents: [{ sku_id: null, code: "KCPB018-RD", name: "", parent_code: "KCPB018", qty: 3 }] }));
+    expect(a).toBe(b);
+  });
+  it("ค้นของในกล่อง: รหัสกล่อง/รหัสสินค้า/ชื่อ · ไม่สนตัวพิมพ์ · ว่าง = ไม่มีผล", () => {
+    const list = [bx("1", { contents: [{ sku_id: null, code: "KCPB018", name: "กระเป๋าผ้า", qty: 20 }] }), bx("2", { code: "BX-0099" })];
+    expect(searchBoxes(list, "kcpb").map((b) => b.id)).toEqual(["1"]);
+    expect(searchBoxes(list, "กระเป๋า").map((b) => b.id)).toEqual(["1"]);
+    expect(searchBoxes(list, "0099").map((b) => b.id)).toEqual(["2"]);
+    expect(searchBoxes(list, "  ")).toEqual([]);
+  });
+  it("ทำความสะอาด: ของจำนวน 0 ทิ้ง · ขนาดบีบในช่วง 5-300 ซม. · สรุปสั้น", () => {
+    const f = cleanBoxFields({ w_cm: 1, d_cm: 999, h_cm: 25, contents: [{ sku_id: "x", code: "A", name: "a", qty: 0 }, { sku_id: null, code: "B", name: "b", qty: 2 }] as WhBox["contents"] });
+    expect(f).toMatchObject({ w_cm: 5, d_cm: 300 });
+    expect(f.contents.map((x) => x.code)).toEqual(["B"]);
+    expect(f.contents[0].sku_id).toBeNull();
+    expect(boxSummary({ contents: [{ sku_id: null, code: "A", name: "", qty: 2 }, { sku_id: null, code: "B", name: "", qty: 1 }] })).toBe("A ×2 · อีก 1 รายการ");
+    expect(boxSummary({ contents: [] })).toBe("กล่องว่าง");
+  });
+  it("กล่องในกอง/ในช่อง เรียงล่าง→บน + ความสูงรวม", () => {
+    const list = [bx("a", { layer: 2 }), bx("b", { layer: 1, h_cm: 35 }), bx("c", { stack_id: null, rack_id: "r", level: 2, bin: 1 })];
+    expect(boxesOfStack(list, "k").map((b) => b.id)).toEqual(["b", "a"]);
+    expect(boxesInBin(list, "r", 2, 1).map((b) => b.id)).toEqual(["c"]);
+    expect(stackHeight(boxesOfStack(list, "k"))).toBeCloseTo(0.6);
+  });
+  it("ของติดผนัง: ชิดผิวในของผนังรอบตึก หันหน้าเข้าห้อง · ผนังภายในเลือกฝั่งที่ใกล้", () => {
+    const segs = wallSegments([], W, D);
+    expect(snapWallItem({ w: 1.2, d: 0.05 }, 5, 0.3, segs)).toMatchObject({ pos_y: 0, rot: 0, width: 1.2, depth: 0.05 });
+    expect(snapWallItem({ w: 1.2, d: 0.3 }, 5, 7.8, segs)).toMatchObject({ pos_y: 7.7, rot: 2 });
+    expect(snapWallItem({ w: 1, d: 0.3 }, 11.8, 4, segs)).toMatchObject({ pos_x: 11.7, rot: 1, width: 0.3, depth: 1 });
+    const wall: WhFloorPart = { id: "w", floor_id: "f", kind: "wall", label: "", pos_x: 2, pos_y: 4, width: 6, depth: 0.2 };
+    const s2 = wallSegments([wall], W, D).slice(4);
+    expect(snapWallItem({ w: 1, d: 0.3 }, 5, 3.6, s2)).toMatchObject({ pos_y: 3.7, rot: 2 });
+    expect(snapWallItem({ w: 1, d: 0.3 }, 5, 4.6, s2)).toMatchObject({ pos_y: 4.2, rot: 0 });
+  });
+  it("ของติดผนังยกสูง: ไม่กันชั้นวาง/ของเตี้ยข้างใต้ · ของสูงทับกันไม่ได้", () => {
+    const shelf = { id: "s", floor_id: "f", kind: "wall_shelf" as const, label: "", pos_x: 1, pos_y: 0, width: 1.2, depth: 0.3, height: 0.25, elev: 1.5, rot: 0, color: null, levels: 1, bins: 1 };
+    expect(isRaisedWallItem(shelf)).toBe(true);
+    expect(itemBlockers([shelf])).toEqual([]);
+    const bin = { ...shelf, id: "t", kind: "trash_bin" as const, width: 0.5, depth: 0.5, height: 0.9, elev: 0 };
+    expect(itemFits({ ...bin, pos_x: 1.2, pos_y: 0 }, [shelf], [], [], W, D)).toBe(true);
+    expect(itemFits({ ...shelf, id: "s2", pos_x: 1.5 }, [shelf], [], [], W, D)).toBe(false);
+  });
+  it("ราวรอบบันได: 3 ด้าน เว้นทางขึ้น · ด้านที่เกินพื้นข้าม", () => {
+    const rails = stairRailings({ pos_x: 4, pos_y: 2, width: 3, depth: 1.2, style: "up" }, W, D);
+    expect(rails).toHaveLength(3);
+    expect(rails[2]).toMatchObject({ pos_x: 7, width: 0.08 });
+    expect(stairRailings({ pos_x: 4, pos_y: 0, width: 3, depth: 1.2 }, W, D)).toHaveLength(2);
+    expect(stairRailings({ pos_x: 4, pos_y: 2, width: 3, depth: 1.2, style: "down" }, W, D)[2]).toMatchObject({ pos_x: 3.92 });
+  });
+  it("โซนห้ามเข้า: เตือนเมื่อทับ", () => {
+    const z = [{ id: "z", floor_id: "f", label: "ห้ามเข้า", kind: "nogo" as const, pos_x: 2, pos_y: 2, width: 2, depth: 2 }];
+    expect(nogoHits(r(3, 3, 1, 1), z)).toHaveLength(1);
+    expect(nogoHits(r(5, 5, 1, 1), z)).toHaveLength(0);
+  });
+  it("ป้ายกล่อง: รหัส + ของ + QR", () => {
+    const html = buildBoxLabels({ boxes: [bx("1", { code: "BX-0001", contents: [{ sku_id: null, code: "KCPB018", name: "กระเป๋า", qty: 20, unit: "ใบ" }] })], where: () => "A-2F · กอง K-01 ชั้นที่ 1", qr: { "1": "data:image/png;base64,AAA" }, layout: "a4", printedAt: "" });
+    expect(html).toContain("BX-0001");
+    expect(html).toContain("KCPB018");
+    expect(html).toContain("data:image/png;base64,AAA");
   });
 });

@@ -6,16 +6,21 @@
  */
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icon";
+import { SkuPicker } from "@/components/pickers";
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
+  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, stackHeight, BOX_CM,
+  type WhBox, type WhBoxLine, type WhBoxSize,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
 } from "@/lib/warehouse-layout";
 
-export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item"; id: string; level?: number; bin?: number } | null;
+export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"; id: string; level?: number; bin?: number } | null;
+/** ที่วางกล่อง: บนกอง หรือ ในช่องชั้นวาง */
+export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 export type EditApi = {
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
@@ -49,6 +54,17 @@ export type EditApi = {
   rotateItem: (id: string) => void;
   duplicateItem: (id: string) => void;
   deleteItem: (id: string) => void;
+  // ตัวกั้น
+  railAroundStairs: (zoneOrPartId: string) => void;
+  // กองกล่อง
+  addBox: (place: BoxPlace, size?: WhBoxSize) => void;
+  saveBox: (id: string, patch: Partial<WhBox>) => void;
+  moveBox: (bx: WhBox, place: BoxPlace, quiet?: boolean) => void;
+  deleteBox: (bx: WhBox, quiet?: boolean) => void;
+  saveBoxSize: (sz: WhBoxSize) => void;
+  deleteBoxSize: (sz: WhBoxSize) => void;
+  findBox: (bx: WhBox) => void;
+  setSearchHits: (ids: string[]) => void;
   // เทมเพลตชั้นวาง
   addFromTemplate: (t: WhRackTemplate) => void;
   applyTemplate: (rackId: string, t: WhRackTemplate) => void;
@@ -152,7 +168,7 @@ function TextField({ label, value, onCommit, maxLength = 80 }: { label: string; 
 
 function TrashList({ trash, onRestore }: { trash: WhTrashItem[]; onRestore: (t: WhTrashItem) => void }) {
   if (!trash.length) return null;
-  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร", item: "วัตถุ" };
+  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร", item: "วัตถุ", box: "กล่อง" };
   return (
     <div className={card}>
       <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-slate-700"><Icon name="trash" />ถังขยะ ({trash.length})</div>
@@ -178,9 +194,9 @@ function Legend({ zones, zoneColors }: { zones: WhStockZone[]; zoneColors: Recor
 }
 
 // ── โหมดดูของ ──────────────────────────────────────────────────────────────────
-export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear }: {
+export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; level: "site" | "building" | "floor"; siteId: string;
-  building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
+  building: WhBuilding | null; floor: WhFloor | null; sel: Sel; boxes?: WhBox[]; onSelectBox?: (id: string) => void;
   onGoBuilding: (id: string) => void; onGoFloor: (id: string) => void; onSelectBin: (rackId: string, level: number, bin: number, kind?: "rack" | "item") => void; onClear: () => void;
 }) {
   const zm = new Map(stockZones.map((z) => [z.id, z]));
@@ -247,7 +263,10 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
   }
 
   if (level === "floor" && floor && building) {
+    const vbox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
+    if (vbox) return <div className="space-y-3"><BoxInfo bx={vbox} tree={tree} boxes={boxes} onClear={onClear} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
+    if (item?.kind === "box_stack") return <div className="space-y-3"><StackList stack={item} boxes={boxes} onSelect={(id) => onSelectBox?.(id)} onClear={onClear} /></div>;
     if (item) return <ItemView item={item} building={building} floor={floor} sel={sel} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onClear={onClear} />;
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     if (rack) {
@@ -283,7 +302,9 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
             {sel?.level && sel?.bin && (
               <div className="mt-3 rounded-lg bg-slate-50 p-2.5 text-sm">
                 <div className="font-mono text-xs text-slate-600">{binCode(building, floor, rack, sel.level, sel.bin)}</div>
-                <div className="mt-1 text-slate-500">ช่องนี้ยังว่าง — การใส่/หยิบสินค้าเข้าช่อง จะมาในรอบถัดไป</div>
+                {boxesInBin(boxes, rack.id, sel.level, sel.bin).length
+                  ? <div className="mt-1 space-y-1">{boxesInBin(boxes, rack.id, sel.level, sel.bin).slice().reverse().map((b) => <BoxRow key={b.id} b={b} onClick={() => onSelectBox?.(b.id)} />)}</div>
+                  : <div className="mt-1 text-slate-500">ช่องนี้ยังไม่มีกล่อง</div>}
               </div>
             )}
           </div>
@@ -335,12 +356,13 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [] }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
   api: EditApi; onClear: () => void;
   templates: WhRackTemplate[]; versions: WhFloorVersion[] | null; versionsErr: string | null; preview: WhFloorVersion | null; onRetryVersions: () => void;
+  boxes?: WhBox[]; boxSizes?: WhBoxSize[];
 }) {
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
@@ -418,7 +440,15 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
     if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
-    if (item) return <div className="space-y-3"><ItemCard item={item} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
+    if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxSizes} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    if (item) return (
+      <div className="space-y-3">
+        {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxSizes} api={api} />}
+        <ItemCard item={item} api={api} head={head} snap={snap} />
+        <TrashList trash={trash} onRestore={api.restore} />
+      </div>
+    );
     const zm = new Map(stockZones.map((z) => [z.id, z]));
     const floorRacks = tree.racks.filter((r) => r.floor_id === floor.id);
     const warns = aisleWarnings(floorRacks, minAisle);
@@ -459,6 +489,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {rack && (
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
         )}
+        {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
         {!rack && !zone && multi.length < 2 && <LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} />}
         {!rack && !zone && multi.length < 2 && <StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} />}
@@ -480,6 +511,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                 </select>
               </label>
             )}
+            {zone.kind === "lift" && zone.style !== "elevator" && (
+              <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(zone.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>
+            )}
             <NumField label="กว้าง" unit="ม." value={zone.width} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
             <NumField label="ลึก" unit="ม." value={zone.depth} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
             <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · วงกลมเพื่อหมุน</p>
@@ -496,7 +530,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <p className="mb-2 text-xs text-slate-500">ลากชั้นวาง/โซนพื้นในภาพเพื่อย้าย · แตะเพื่อแก้ · Shift+คลิก เลือกหลายตัว</p>
             <button type="button" className={`${btn} w-full`} onClick={api.addRack}><Icon name="plus" />เพิ่มชั้นวาง</button>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              {(["lift", "door", "pack", "aisle"] as WhZoneKind[]).map((k) => (
+              {(["lift", "door", "pack", "aisle", "nogo"] as WhZoneKind[]).map((k) => (
                 <button key={k} type="button" className={btn} onClick={() => api.addZone(k)}><Icon name="plus" />{ZONE_KIND_LABEL[k]}</button>
               ))}
             </div>
@@ -691,6 +725,7 @@ function PartCard({ part, api, head, snap }: { part: WhFloorPart; api: EditApi; 
           <NumField label="ลึก" unit="ม." value={part.depth} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { depth: v })} />
         </>
       )}
+      {part.kind === "stairs" && <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(part.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>}
       <p className="text-xs text-slate-500">{opening ? "ลากในภาพเพื่อเลื่อนไปตามผนัง (ไปผนังด้านอื่นก็ได้) · ลูกศรเลื่อนทีละนิด" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด"}{part.kind === "wall" ? " · ย้าย/ลบผนัง = ประตู/หน้าต่างบนผนังไปด้วย" : ""}</p>
       <div className={`mt-2 grid gap-2 ${canRotate ? "grid-cols-3" : "grid-cols-2"}`}>
         {canRotate && <button type="button" className={btn} onClick={() => api.rotatePart(part.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>}
@@ -824,10 +859,11 @@ function ItemCard({ item, api, head, snap }: { item: WhFloorItem; api: EditApi; 
         </>
       )}
       {item.kind === "mobile_shelf" && <p className="text-xs text-slate-500">ตู้บนราง {mobileUnits(item)} ตัว (ตามความลึก) · โหมดดูของ: แตะตู้เพื่อเลื่อนเปิดช่อง</p>}
-      {item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
-      <p className="text-xs text-slate-500">ลากในภาพเพื่อย้าย · เครื่องมือ &quot;ปรับขนาด&quot; (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°</p>
-      <div className="mt-2 grid grid-cols-3 gap-2">
-        <button type="button" className={btn} onClick={() => api.rotateItem(item.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>
+      {def.wall && <NumField label="สูงจากพื้น" unit="ม." value={item.elev} step={0.05} min={0} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
+      {!def.wall && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
+      <p className="text-xs text-slate-500">{def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
+      <div className={`mt-2 grid gap-2 ${def.wall ? "grid-cols-2" : "grid-cols-3"}`}>
+        {!def.wall && <button type="button" className={btn} onClick={() => api.rotateItem(item.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>}
         <button type="button" className={btn} onClick={() => api.duplicateItem(item.id)} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
         <button type="button" className={btnDanger} onClick={() => api.deleteItem(item.id)} title="ลบ (Delete)"><Icon name="trash" />ลบ</button>
       </div>
@@ -883,6 +919,244 @@ function ItemView({ item, building, floor, sel, onSelectBin, onClear }: {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// ══ กองกล่อง ════════════════════════════════════════════════════════════════════
+
+/** ที่อยู่กล่องเป็นภาษาคน: ตึก/ชั้น · กอง K-01 ชั้นที่ 2 · หรือ ชั้นวาง R-01 ระดับ 2 ช่อง 1 */
+export function boxWhere(bx: WhBox, tree: WhLayoutTree, withFloor = true): string {
+  const fl = tree.floors.find((f) => f.id === bx.floor_id), bd = fl ? tree.buildings.find((b) => b.id === fl.building_id) : undefined;
+  const head = withFloor && fl && bd ? `${bd.name} ชั้น ${fl.name} · ` : "";
+  if (bx.stack_id) { const st = tree.items.find((x) => x.id === bx.stack_id); return `${head}กอง ${st?.label || "?"} · ชั้นที่ ${bx.layer}`; }
+  const r = tree.racks.find((x) => x.id === bx.rack_id);
+  return `${head}ชั้นวาง ${r?.code ?? "?"} ระดับ ${bx.level} ช่อง ${bx.bin}${bx.layer > 1 ? ` (ซ้อนชั้นที่ ${bx.layer})` : ""}`;
+}
+const labelsHref = (ids: string[]) => `/inventory/layout/box-labels?ids=${ids.join(",")}`;
+
+function BoxRow({ b, onClick, on }: { b: WhBox; onClick: () => void; on?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-sm ${on ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+      <span className="h-3.5 w-3.5 shrink-0 rounded-sm border border-black/10" style={{ background: boxColor(b) }} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate"><b className="font-medium">{b.code}</b> <span className="text-xs text-slate-500">· {boxSizeText(b)}</span></span>
+        <span className="block truncate text-xs text-slate-500">{boxSummary(b)}</span>
+      </span>
+    </button>
+  );
+}
+
+/** โหมดดูของ: รายละเอียดกล่อง (อ่านอย่างเดียว) */
+function BoxInfo({ bx, tree, boxes, onClear }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; onClear: () => void }) {
+  void boxes;
+  return (
+    <div className={card}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2 text-base font-semibold"><span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ background: boxColor(bx) }} />กล่อง {bx.code}</div>
+          <div className="text-xs text-slate-500">{boxWhere(bx, tree)} · {boxSizeText(bx)}</div>
+        </div>
+        <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button>
+      </div>
+      <div className="mt-2 text-sm">
+        {bx.contents.length ? bx.contents.map((l, i) => (
+          <div key={i} className="flex items-center justify-between gap-2 border-b border-slate-100 py-1 last:border-0">
+            <span className="min-w-0 truncate"><span className="font-mono text-xs text-slate-500">{l.code}</span> {l.name}</span>
+            <span className="shrink-0 font-medium">×{fmt(l.qty)}{l.unit ? ` ${l.unit}` : ""}</span>
+          </div>
+        )) : <div className="text-slate-500">กล่องว่าง</div>}
+        {bx.note && <p className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{bx.note}</p>}
+      </div>
+      <a href={labelsHref([bx.id])} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />พิมพ์ป้ายกล่อง</a>
+      <p className="mt-1 text-[11px] text-slate-400">จดไว้เฉย ๆ ยังไม่ตัด/เพิ่มสต็อกจริง</p>
+    </div>
+  );
+}
+
+/** โหมดดูของ: กองกล่อง — รายการกล่องบน→ล่าง */
+function StackList({ stack, boxes, onSelect, onClear }: { stack: WhFloorItem; boxes: WhBox[]; onSelect: (id: string) => void; onClear: () => void }) {
+  const list = boxesOfStack(boxes, stack.id);
+  return (
+    <div className={card}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-base font-semibold">กอง {stack.label || ""} · ซ้อน {list.length} ชั้น</div>
+          <div className="text-xs text-slate-500">สูงรวม {fmt(stackHeight(list))} ม. · แตะกล่องเพื่อดูของข้างใน</div>
+        </div>
+        <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button>
+      </div>
+      <div className="mt-2 space-y-1">
+        {list.slice().reverse().map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-10 shrink-0 text-[11px] text-slate-500">ชั้น {b.layer}</span><BoxRow b={b} onClick={() => onSelect(b.id)} /></div>)}
+        {!list.length && <div className="text-sm text-slate-500">กองนี้ยังไม่มีกล่อง</div>}
+      </div>
+      {list.length > 0 && <a href={labelsHref(list.map((b) => b.id))} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />พิมพ์ป้ายทั้งกอง ({list.length})</a>}
+    </div>
+  );
+}
+
+/** เลือกขนาดกล่อง: สำเร็จ / ของเรา / ตั้งเอง */
+function SizeSelect({ value, sizes, onPick }: { value: string; sizes: WhBoxSize[]; onPick: (sz: WhBoxSize) => void }) {
+  return (
+    <select className={input} value={value} onChange={(e) => { const sz = sizes.find((x) => x.id === e.target.value); if (sz) onPick(sz); }}>
+      {sizes.map((sz) => <option key={sz.id} value={sz.id}>{sz.system ? `กล่อง ${sz.name}` : sz.name} · {sz.w_cm}×{sz.d_cm}×{sz.h_cm} ซม.</option>)}
+    </select>
+  );
+}
+
+/** จัดผัง: กองกล่อง — ซ้อนกล่องเพิ่มบนสุด (เลือกขนาด) + รายการกล่อง */
+function StackCard({ stack, boxes, sizes, api }: { stack: WhFloorItem; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi }) {
+  const list = boxesOfStack(boxes, stack.id);
+  const [sizeId, setSizeId] = useState(sizes[1]?.id ?? sizes[0]?.id ?? "");
+  const size = sizes.find((x) => x.id === sizeId) ?? sizes[0];
+  return (
+    <div className={card}>
+      <div className="text-sm font-semibold text-slate-800">กอง {stack.label} · ซ้อน {list.length} ชั้น <span className="text-xs font-normal text-slate-500">· สูง {fmt(stackHeight(list))} ม.</span></div>
+      <p className="mb-2 text-xs text-slate-500">แตะกล่องเพื่อใส่ของ/แก้ขนาด · ลากกล่องในภาพไปกองอื่น/ชั้นวาง/ที่ว่างได้ · หยิบกล่องกลางกองออก กล่องบนยุบลงเอง</p>
+      <div className="flex gap-2">
+        <div className="min-w-0 flex-1"><SizeSelect value={size?.id ?? ""} sizes={sizes} onPick={(sz) => setSizeId(sz.id)} /></div>
+        <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ stack_id: stack.id }, size)}><Icon name="plus" />ซ้อนกล่อง</button>
+      </div>
+      <div className="mt-2 space-y-1">
+        {list.slice().reverse().map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-10 shrink-0 text-[11px] text-slate-500">ชั้น {b.layer}</span><BoxRow b={b} onClick={() => api.findBox(b)} /></div>)}
+      </div>
+      {list.length > 0 && <a href={labelsHref(list.map((b) => b.id))} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />พิมพ์ป้ายทั้งกอง ({list.length})</a>}
+    </div>
+  );
+}
+
+/** จัดผัง: กล่องในชั้นวาง (ข้อเสนอ 5) — เลือกระดับ/ช่อง แล้วเพิ่มกล่อง */
+function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi }) {
+  const [level, setLevel] = useState(1), [bin, setBin] = useState(1);
+  const [sizeId, setSizeId] = useState(sizes[0]?.id ?? "");
+  const size = sizes.find((x) => x.id === sizeId) ?? sizes[0];
+  const inRack = boxes.filter((b) => b.rack_id === rack.id).sort((a, b) => (a.level! - b.level!) || (a.bin! - b.bin!) || (a.layer - b.layer));
+  return (
+    <div className={card}>
+      <div className="text-sm font-semibold text-slate-800">กล่องในชั้นวาง {rack.code} {inRack.length ? <span className="text-xs font-normal text-slate-500">· {inRack.length} ใบ</span> : null}</div>
+      <div className="mt-1 grid grid-cols-2 gap-2">
+        <select className={input} value={level} onChange={(e) => setLevel(Number(e.target.value))}>{Array.from({ length: rack.levels }, (_, i) => i + 1).map((l) => <option key={l} value={l}>ระดับ {l}</option>)}</select>
+        <select className={input} value={bin} onChange={(e) => setBin(Number(e.target.value))}>{Array.from({ length: rack.bins }, (_, i) => i + 1).map((b) => <option key={b} value={b}>ช่อง {b}</option>)}</select>
+      </div>
+      <div className="mt-2 flex gap-2">
+        <div className="min-w-0 flex-1"><SizeSelect value={size?.id ?? ""} sizes={sizes} onPick={(sz) => setSizeId(sz.id)} /></div>
+        <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ rack_id: rack.id, level: Math.min(level, rack.levels), bin: Math.min(bin, rack.bins) }, size)}><Icon name="plus" />เพิ่มกล่อง</button>
+      </div>
+      {inRack.length > 0 && <div className="mt-2 space-y-1">{inRack.map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-[11px] text-slate-500">ร.{b.level} ช.{b.bin}</span><BoxRow b={b} onClick={() => api.findBox(b)} /></div>)}</div>}
+    </div>
+  );
+}
+
+/** จัดผัง: แก้กล่อง — ของในกล่อง (เลือกสินค้าจากระบบ + จำนวน) · ขนาด · สี · หมายเหตุ · ย้าย · ป้าย · ลบ (บันทึกทันทีทุกครั้งที่แก้) */
+function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi; head: (t: string) => React.ReactNode }) {
+  void boxes;
+  const [newSize, setNewSize] = useState("");
+  const [moveTo, setMoveTo] = useState("");
+  const [mvLevel, setMvLevel] = useState(1), [mvBin, setMvBin] = useState(1);
+  const lines = bx.contents ?? [];
+  const setLines = (next: WhBoxLine[]) => api.saveBox(bx.id, { contents: next });
+  const matchSize = sizes.find((sz) => sz.w_cm === bx.w_cm && sz.d_cm === bx.d_cm && sz.h_cm === bx.h_cm);
+  const stacks = tree.items.filter((x) => x.floor_id === bx.floor_id && x.kind === "box_stack");
+  const racks = tree.racks.filter((x) => x.floor_id === bx.floor_id);
+  const mvRack = moveTo.startsWith("r:") ? racks.find((r) => r.id === moveTo.slice(2)) : undefined;
+  const doMove = () => {
+    if (moveTo.startsWith("s:")) api.moveBox(bx, { stack_id: moveTo.slice(2) });
+    else if (mvRack) api.moveBox(bx, { rack_id: mvRack.id, level: Math.min(mvLevel, mvRack.levels), bin: Math.min(mvBin, mvRack.bins) });
+  };
+  const cm = (v: number) => Math.min(BOX_CM[1], Math.max(BOX_CM[0], v));
+  return (
+    <div className={card}>
+      {head(`กล่อง ${bx.code}`)}
+      <p className="-mt-1 mb-1 text-xs text-slate-500">{boxWhere(bx, tree, false)}</p>
+      <div className="pt-1 text-sm font-medium text-slate-700">ของในกล่อง</div>
+      <div className="mt-1 space-y-1">
+        {lines.map((l, i) => (
+          <div key={i} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-2 py-1">
+            <span className="min-w-0 flex-1 truncate text-sm"><span className="font-mono text-xs text-slate-500">{l.code}</span> {l.name}</span>
+            <input className="h-7 w-16 rounded-md border border-slate-200 px-1 text-center text-sm" inputMode="decimal" defaultValue={l.qty} key={`${bx.id}:${i}:${l.qty}`}
+              onBlur={(e) => { const q = Number(e.target.value); if (q > 0 && q !== l.qty) setLines(lines.map((x, j) => (j === i ? { ...x, qty: q } : x))); else e.target.value = String(l.qty); }} aria-label="จำนวน" />
+            <span className="w-8 shrink-0 truncate text-[11px] text-slate-500">{l.unit ?? ""}</span>
+            <button type="button" className="text-red-600" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="เอารายการนี้ออก"><Icon name="x" /></button>
+          </div>
+        ))}
+        {!lines.length && <div className="text-xs text-slate-500">ยังไม่มีของ — เลือกสินค้าข้างล่าง</div>}
+        <SkuPicker value={null} placeholder="+ เพิ่มสินค้าในกล่อง (ค้นรหัส/ชื่อ/ยิงบาร์โค้ด)" salesOnly={false}
+          onChange={(v) => { if (!v) return; const ex = lines.findIndex((x) => x.sku_id === v.id); setLines(ex >= 0 ? lines.map((x, j) => (j === ex ? { ...x, qty: x.qty + 1 } : x)) : [...lines, { sku_id: v.id, code: v.code, name: v.name, parent_code: v.parent_code ?? null, qty: 1, unit: v.uom_name ?? null }]); }} />
+      </div>
+      <TextField label="หมายเหตุ (ไม่ใส่ก็ได้)" value={bx.note || ""} maxLength={500} onCommit={(v) => api.saveBox(bx.id, { note: v })} />
+      <div className="mt-2 text-sm font-medium text-slate-700">ขนาดกล่อง</div>
+      <SizeSelect value={matchSize?.id ?? ""} sizes={matchSize ? sizes : [{ id: "", name: "กำหนดเอง", w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: bx.h_cm }, ...sizes]}
+        onPick={(sz) => { if (sz.id) api.saveBox(bx.id, { w_cm: sz.w_cm, d_cm: sz.d_cm, h_cm: sz.h_cm, size_name: sz.name }); }} />
+      <div className="grid grid-cols-3 gap-1">
+        <NumField label="กว้าง" unit="ซม." value={bx.w_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { w_cm: cm(v), size_name: "" })} />
+        <NumField label="ยาว" unit="ซม." value={bx.d_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { d_cm: cm(v), size_name: "" })} />
+        <NumField label="สูง" unit="ซม." value={bx.h_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { h_cm: cm(v), size_name: "" })} />
+      </div>
+      {!matchSize && (
+        <div className="mt-1 flex gap-2">
+          <input className={input} placeholder="ตั้งชื่อขนาดนี้ เช่น กล่องผ้าม้วน" value={newSize} maxLength={30} onChange={(e) => setNewSize(e.target.value)} />
+          <button type="button" className={`${btn} shrink-0`} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: newSize.trim() || "ขนาดของเรา", w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: bx.h_cm }); setNewSize(""); }}>บันทึกขนาด</button>
+        </div>
+      )}
+      {sizes.some((sz) => !sz.system) && (
+        <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-slate-500">ขนาดของเรา:
+          {sizes.filter((sz) => !sz.system).map((sz) => <span key={sz.id} className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5">{sz.name}<button type="button" onClick={() => api.deleteBoxSize(sz)} aria-label={`ลบขนาด ${sz.name}`} className="text-red-600"><Icon name="x" /></button></span>)}
+        </div>
+      )}
+      <div className="pt-2 text-sm text-slate-500">สีกล่อง</div>
+      <Swatches value={bx.color ?? null} onPick={(c) => api.saveBox(bx.id, { color: c })} auto={{ label: "ตามสินค้า", color: boxColor({ ...bx, color: null }) }} />
+      <div className="mt-2 text-sm font-medium text-slate-700">ย้ายไป</div>
+      <select className={input} value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
+        <option value="">— เลือกกองหรือชั้นวาง —</option>
+        <optgroup label="กองกล่อง">{stacks.filter((st) => st.id !== bx.stack_id).map((st) => <option key={st.id} value={`s:${st.id}`}>กอง {st.label} ({boxesOfStack(boxes, st.id).length} ใบ)</option>)}</optgroup>
+        <optgroup label="ชั้นวาง">{racks.map((r) => <option key={r.id} value={`r:${r.id}`}>ชั้นวาง {r.code}</option>)}</optgroup>
+      </select>
+      {mvRack && (
+        <div className="mt-1 grid grid-cols-2 gap-2">
+          <select className={input} value={mvLevel} onChange={(e) => setMvLevel(Number(e.target.value))}>{Array.from({ length: mvRack.levels }, (_, i) => i + 1).map((l) => <option key={l} value={l}>ระดับ {l}</option>)}</select>
+          <select className={input} value={mvBin} onChange={(e) => setMvBin(Number(e.target.value))}>{Array.from({ length: mvRack.bins }, (_, i) => i + 1).map((b) => <option key={b} value={b}>ช่อง {b}</option>)}</select>
+        </div>
+      )}
+      {moveTo && <button type="button" className={`${btn} mt-1 w-full`} onClick={doMove}><Icon name="arrows-exchange" />ย้ายกล่องไปวางบนสุด</button>}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <a href={labelsHref([bx.id])} target="_blank" rel="noopener" className={btn}><Icon name="printer" />พิมพ์ป้าย</a>
+        <button type="button" className={btnDanger} onClick={() => api.deleteBox(bx)} title="ลบ (Delete)"><Icon name="trash" />ลบกล่อง</button>
+      </div>
+      <p className="mt-1 text-[11px] text-slate-400">บันทึกทันทีทุกครั้งที่แก้ · จดไว้เฉย ๆ ยังไม่ตัด/เพิ่มสต็อกจริง</p>
+    </div>
+  );
+}
+
+/** ค้นของในกล่องทุกตึก (ข้อเสนอ 1) — เลือกผล = ไปชั้นนั้น + ไฮไลต์กล่อง */
+export function BoxSearch({ tree, boxes, onPick, onClear }: { tree: WhLayoutTree; boxes: WhBox[]; onPick: (bx: WhBox, all: WhBox[]) => void; onClear: () => void }) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const res = searchBoxes(boxes, q);
+  if (!boxes.length) return null;
+  return (
+    <div className="relative">
+      <div className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2">
+        <Icon name="search" className="text-slate-400" />
+        <input className="w-36 bg-transparent text-sm outline-none sm:w-48" placeholder="ค้นของในกล่อง / รหัสกล่อง" value={q}
+          onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setOpen(false); onClear(); } }} />
+        {q && <button type="button" onClick={() => { setQ(""); setOpen(false); onClear(); }} aria-label="ล้างคำค้น"><Icon name="x" className="text-slate-400" /></button>}
+      </div>
+      {open && q.trim() && (
+        <div className="absolute right-0 z-20 mt-1 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+          {!res.length && <div className="p-2 text-sm text-slate-500">ไม่เจอกล่องที่มี &quot;{q}&quot;</div>}
+          {res.slice(0, 30).map((b) => {
+            const s = q.trim().toLowerCase();
+            const hit = b.contents.find((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s));
+            return (
+              <button key={b.id} type="button" onClick={() => { onPick(b, res); setOpen(false); }} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">
+                <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm" style={{ background: boxColor(b) }} /><b className="font-medium">{b.code}</b>{hit && <span className="truncate text-slate-600">{hit.code} ×{fmt(hit.qty)}</span>}</span>
+                <span className="block truncate text-[11px] text-slate-500">{boxWhere(b, tree)}</span>
+              </button>
+            );
+          })}
+          {res.length > 30 && <div className="p-2 text-xs text-slate-500">และอีก {res.length - 30} กล่อง — พิมพ์ให้เจาะจงขึ้น</div>}
+        </div>
+      )}
     </div>
   );
 }

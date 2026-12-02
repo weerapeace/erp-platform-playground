@@ -46,7 +46,7 @@ function PrintInner() {
     if (!data || !floor || !building) return "";
     return buildFloorPlanPrint({
       siteName: site?.name ?? "", building, floor,
-      racks: data.racks.filter((r) => r.floor_id === floor.id), zones: data.zones.filter((z) => z.floor_id === floor.id), parts: (data.parts ?? []).filter((p) => p.floor_id === floor.id), items: (data.items ?? []).filter((x) => x.floor_id === floor.id),
+      racks: data.racks.filter((r) => r.floor_id === floor.id), zones: data.zones.filter((z) => z.floor_id === floor.id), parts: (data.parts ?? []).filter((p) => p.floor_id === floor.id), items: (data.items ?? []).filter((x) => x.floor_id === floor.id), boxes: (data.boxes ?? []).filter((b) => b.floor_id === floor.id),
       stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, ...opts,
       printedAt: new Date().toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }),
     });

@@ -25,13 +25,13 @@ export type WhRack = {
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
   style?: string | null };
-export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "other";
+export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number };
 export type WhStockZone = { id: string; code: string; name: string; kind: string };
 
-export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part" | "item";
+export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part" | "item" | "box";
 export type WhTrashItem = { kind: WhTrashKind; id: string; label: string; where: string; deleted_at: string };
 
 export type WhLayoutTree = {
@@ -50,6 +50,9 @@ export type WhLayoutResponse = WhLayoutTree & {
   zoneColors: Record<string, string>;
   /** เทมเพลตชั้นวางของเรา (ชุดสำเร็จจากระบบ = SYSTEM_RACK_TEMPLATES) */
   templates: WhRackTemplate[];
+  /** กล่องทุกใบที่ยังไม่ลบ (กองกล่อง / ในช่องชั้นวาง) + ขนาดกล่องของเรา */
+  boxes: WhBox[];
+  boxSizes: WhBoxSize[];
   trash: WhTrashItem[];
   canEdit: boolean;
   error: string | null;
@@ -57,7 +60,7 @@ export type WhLayoutResponse = WhLayoutTree & {
 
 /** ป้ายโซนพื้น */
 export const ZONE_KIND_LABEL: Record<WhZoneKind, string> = {
-  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", other: "โซนอื่น",
+  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", nogo: "ห้ามเข้า", other: "โซนอื่น",
 };
 export const ZONE_KINDS = Object.keys(ZONE_KIND_LABEL) as WhZoneKind[];
 
@@ -538,7 +541,11 @@ export const ZONE_STYLES: Partial<Record<WhZoneKind, { v: string; label: string 
 
 export type WhItemKind =
   | "cabinet" | "locker" | "pegboard" | "pc_desk" | "worktable" | "mobile_shelf" | "pallet" | "box_stack"
-  | "cart" | "trash_bin" | "scale" | "label_printer" | "chair" | "extinguisher" | "hanger";
+  | "cart" | "trash_bin" | "scale" | "label_printer" | "chair" | "extinguisher" | "hanger"
+  // ตัวกั้น
+  | "railing" | "nogo_sign" | "stanchion"
+  // ติดผนัง (เลื่อนตามแนวผนัง · ตั้งความสูงจากพื้น)
+  | "wall_pegboard" | "wall_shelf" | "wall_cabinet" | "whiteboard" | "wall_hanger" | "wall_extinguisher";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -561,6 +568,10 @@ type ItemDef = {
   small?: boolean;
   /** เป็นพื้นโต๊ะ ให้ของชิ้นเล็กวางบน */
   surface?: boolean;
+  /** ติดผนัง: ลากแล้วเลื่อนตามผนังที่ใกล้สุด หันหน้าออกจากผนัง · elev = ความสูงจากพื้น (ค่าเริ่ม) */
+  wall?: { elev: number };
+  /** ตัวกั้น (ราว/เสากั้น) — วาดเป็นเส้นด้วยเครื่องมือ "วาดราวกั้น" ได้ */
+  barrier?: boolean;
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
@@ -578,6 +589,15 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   chair: { label: "เก้าอี้", icon: "armchair", w: 0.5, d: 0.5, h: 0.9, color: "#444441" },
   extinguisher: { label: "ถังดับเพลิง", icon: "flame", w: 0.25, d: 0.25, h: 0.6, color: "#E24B4A" },
   hanger: { label: "ม้วนผ้า/ราวแขวน", icon: "hanger", w: 1.5, d: 0.6, h: 1.6, color: "#888780" },
+  railing: { label: "ราวกั้นเหล็ก", icon: "minus", w: 2, d: 0.08, h: 1, color: "#EF9F27", barrier: true },
+  nogo_sign: { label: "ป้ายห้ามเข้า", icon: "ban", w: 0.5, d: 0.4, h: 1.5, color: "#E24B4A" },
+  stanchion: { label: "เสากั้นสายผ้า", icon: "arrows-exchange", w: 1.5, d: 0.3, h: 0.95, color: "#E24B4A", barrier: true },
+  wall_pegboard: { label: "pegboard ติดผนัง", icon: "layout-grid", w: 1.2, d: 0.05, h: 1, color: "#E4E2DA", wall: { elev: 0.9 } },
+  wall_shelf: { label: "ชั้นติดผนัง", icon: "layout-list", w: 1.2, d: 0.3, h: 0.25, color: "#B4B2A9", wall: { elev: 1.5 } },
+  wall_cabinet: { label: "ตู้แขวนผนัง", icon: "archive", w: 1, d: 0.35, h: 0.6, color: "#C9C7BE", wall: { elev: 1.4 } },
+  whiteboard: { label: "ไวท์บอร์ด/บอร์ดประกาศ", icon: "layout-dashboard", w: 1.2, d: 0.05, h: 0.9, color: "#FFFFFF", wall: { elev: 1 } },
+  wall_hanger: { label: "ราวแขวนติดผนัง", icon: "hanger", w: 1.2, d: 0.4, h: 0.9, color: "#888780", wall: { elev: 0.9 } },
+  wall_extinguisher: { label: "ถังดับเพลิงติดผนัง", icon: "flame", w: 0.25, d: 0.2, h: 0.6, color: "#E24B4A", wall: { elev: 0.8 } },
 };
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
 export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
@@ -609,14 +629,20 @@ export function itemElevation(x: Rect & { kind: WhItemKind; id?: string }, items
   return 0;
 }
 /** ที่ชั้นวางวางทับไม่ได้: วัตถุทุกชิ้น (ข้อเสนอ 2) */
-export const itemBlockers = (items: WhFloorItem[]) => items.map((x) => ({ id: x.id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth }));
+/** ของติดผนังที่ยกสูง (ไม่กันพื้น — ของเตี้ย/ชั้นวางวางใต้ได้ · ข้อเสนอ 2) */
+export const WALL_FREE_UNDER = 0.5;
+export const isRaisedWallItem = (x: Pick<WhFloorItem, "kind" | "elev">) => !!ITEM_DEF[x.kind]?.wall && x.elev >= WALL_FREE_UNDER;
+export const itemBlockers = (items: WhFloorItem[]) => items.filter((x) => !isRaisedWallItem(x)).map((x) => ({ id: x.id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth }));
 /** วางวัตถุนี้ได้ไหม: อยู่ในพื้น · ไม่ทับชั้นวาง/ผนัง/เสา/บันได/ที่เปิดประตู · ไม่ทับวัตถุอื่น (ยกเว้นของชิ้นเล็กวางบนโต๊ะ) */
 export function itemFits(x: WhFloorItem, items: WhFloorItem[], racks: Rect[], parts: WhFloorPart[], W: number, D: number): boolean {
   const others = items.filter((o) => o.id !== x.id);
-  if (!canPlace(x, [...racks, ...structureBlockers(parts, W, D)], W, D)) return false;
+  const raised = isRaisedWallItem(x);
+  if (!canPlace(x, raised ? [] : [...racks, ...structureBlockers(parts, W, D)], W, D)) return false;
   const small = !!ITEM_DEF[x.kind]?.small;
   return !others.some((o) => {
     if (!rectsOverlap(o, x)) return false;
+    // สูงไม่ทับกัน (ของติดผนังยกสูง กับของเตี้ยข้างใต้) = ได้
+    if (o.elev >= x.elev + x.height - EPS || x.elev >= o.elev + o.height - EPS) return false;
     if (small && ITEM_DEF[o.kind]?.surface) return false;          // ชิ้นเล็กบนโต๊ะ
     if (ITEM_DEF[o.kind]?.small && ITEM_DEF[x.kind]?.surface) return false;   // โต๊ะเลื่อนมาใต้ชิ้นเล็ก
     return true;
@@ -637,3 +663,134 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
   };
 }
+
+// ══ กองกล่อง (2026-12-02 · เจ้าของเลือก กองแบบ A · ของ = สินค้าจากระบบ · ขนาดสำเร็จ+ตั้งเอง · ข้อเสนอ 1 2 3 5 6) ══
+
+/** ของ 1 รายการในกล่อง — แค่จดไว้ ยังไม่ตัด/เพิ่มสต็อกจริง (รอรอบใส่ของเข้าช่อง) */
+export type WhBoxLine = { sku_id: string | null; code: string; name: string; parent_code?: string | null; qty: number; unit?: string | null };
+/** กล่อง 1 ใบ: อยู่ในกอง (stack_id) หรือในช่องชั้นวาง (rack_id + level + bin) · layer = ชั้นที่ (1 = ล่างสุด) */
+export type WhBox = {
+  id: string; code: string; floor_id: string;
+  stack_id: string | null; rack_id: string | null; level: number | null; bin: number | null; layer: number;
+  w_cm: number; d_cm: number; h_cm: number; size_name: string;
+  color: string | null; contents: WhBoxLine[]; note: string;
+};
+export type WhBoxSize = { id: string; name: string; w_cm: number; d_cm: number; h_cm: number; system?: boolean };
+/** ขนาดกล่องสำเร็จ (ซม.) — ของเราเพิ่มได้ในตาราง erp_wh_box_sizes */
+export const SYSTEM_BOX_SIZES: WhBoxSize[] = [
+  { id: "sys:S", name: "S", w_cm: 30, d_cm: 20, h_cm: 20, system: true },
+  { id: "sys:M", name: "M", w_cm: 40, d_cm: 30, h_cm: 25, system: true },
+  { id: "sys:L", name: "L", w_cm: 60, d_cm: 40, h_cm: 35, system: true },
+  { id: "sys:XL", name: "XL", w_cm: 80, d_cm: 60, h_cm: 50, system: true },
+];
+export const BOX_CM = [5, 300] as const;
+export const CARDBOARD = "#D9B27C";
+const BOX_PALETTE = ["#85B7EB", "#5DCAA5", "#FAC775", "#F0997B", "#AFA9EC", "#ED93B1", "#97C459", "#F09595", "#9FE1CB", "#B5D4F4"];
+/** สีกล่อง (ข้อเสนอ 6): สีที่ตั้งเอง → สีตามสินค้าแรก (รุ่นเดียวกันสีเดียวกัน) → สีกระดาษกล่องเปล่า */
+export function boxColor(b: Pick<WhBox, "color" | "contents">): string {
+  if (isHexColor(b.color)) return b.color;
+  const first = b.contents?.[0];
+  if (!first) return CARDBOARD;
+  const key = (first.parent_code || first.code || first.name || "").toUpperCase();
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return BOX_PALETTE[h % BOX_PALETTE.length];
+}
+/** สรุปของในกล่องสั้น ๆ เช่น "KCPB018 ×20 · อีก 2 รายการ" · ว่าง = "กล่องว่าง" */
+export function boxSummary(b: Pick<WhBox, "contents">, max = 1): string {
+  const c = b.contents ?? [];
+  if (!c.length) return "กล่องว่าง";
+  const head = c.slice(0, max).map((x) => `${x.code || x.name} ×${(Math.round(x.qty * 100) / 100).toLocaleString("th-TH")}`).join(" · ");
+  return c.length > max ? `${head} · อีก ${c.length - max} รายการ` : head;
+}
+export const boxSizeText = (b: Pick<WhBox, "w_cm" | "d_cm" | "h_cm" | "size_name">) =>
+  `${Math.round(b.w_cm)}×${Math.round(b.d_cm)}×${Math.round(b.h_cm)} ซม.${b.size_name ? ` (${b.size_name})` : ""}`;
+/** กล่องในกองหรือในช่อง เรียงล่าง→บน */
+export const boxesOfStack = (boxes: WhBox[], stackId: string) => boxes.filter((b) => b.stack_id === stackId).sort((a, c) => a.layer - c.layer);
+export const boxesInBin = (boxes: WhBox[], rackId: string, level: number, bin: number) =>
+  boxes.filter((b) => b.rack_id === rackId && b.level === level && b.bin === bin).sort((a, c) => a.layer - c.layer);
+/** ค้นของในกล่อง (ข้อเสนอ 1): ตรงรหัสกล่อง / รหัสสินค้า / ชื่อสินค้า / หมายเหตุ · ไม่สนตัวพิมพ์ */
+export function searchBoxes(boxes: WhBox[], q: string): WhBox[] {
+  const s = q.trim().toLowerCase();
+  if (!s) return [];
+  return boxes.filter((b) => b.code.toLowerCase().includes(s) || (b.note ?? "").toLowerCase().includes(s)
+    || (b.contents ?? []).some((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s) || (x.parent_code ?? "").toLowerCase().includes(s)));
+}
+/** ทำความสะอาดของในกล่อง (API) — ไม่เกิน 50 รายการ · จำนวน > 0 */
+export function cleanBoxLines(v: unknown): WhBoxLine[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 50).map((x: Partial<WhBoxLine>) => ({
+    sku_id: isUuid(x?.sku_id) ? x!.sku_id! : null,
+    code: String(x?.code ?? "").trim().slice(0, 60),
+    name: String(x?.name ?? "").trim().slice(0, 200),
+    parent_code: x?.parent_code ? String(x.parent_code).slice(0, 60) : null,
+    qty: Math.round(clamp(num(x?.qty, 1), 0, 1e7) * 1000) / 1000,
+    unit: x?.unit ? String(x.unit).slice(0, 20) : null,
+  })).filter((x) => (x.code || x.name) && x.qty > 0);
+}
+export function cleanBoxFields(v: Partial<WhBox>): Pick<WhBox, "w_cm" | "d_cm" | "h_cm" | "size_name" | "color" | "contents" | "note"> {
+  const cm = (x: unknown, d: number) => Math.round(clamp(num(x, d), BOX_CM[0], BOX_CM[1]) * 10) / 10;
+  return {
+    w_cm: cm(v.w_cm, 40), d_cm: cm(v.d_cm, 30), h_cm: cm(v.h_cm, 25),
+    size_name: String(v.size_name ?? "").trim().slice(0, 30),
+    color: isHexColor(v.color) ? v.color.toUpperCase() : null,
+    contents: cleanBoxLines(v.contents),
+    note: String(v.note ?? "").trim().slice(0, 500),
+  };
+}
+/** ความสูงกองกล่อง (เมตร · ไม่รวมฐาน) */
+export const stackHeight = (list: Pick<WhBox, "h_cm">[]) => list.reduce((s, b) => s + b.h_cm / 100, 0);
+
+// ── ตัวกั้น + ของติดผนัง (เจ้าของเลือก 2026-12-02) ─────────────────────────────────
+/** ของติดผนัง: วางชิดผิวผนังที่ใกล้จุด (cx, cy) ที่สุด หันหน้าออกจากผนัง · ผนังรอบตึก = ด้านในเท่านั้น · ผนังภายใน = ฝั่งที่ใกล้กว่า
+ *  คืนกรอบใหม่ + rot (0 = หน้า +y · 1 = -x · 2 = -y · 3 = +x) · ผนังสั้นกว่าชิ้น = ข้าม */
+export function snapWallItem(base: { w: number; d: number }, cx: number, cy: number, segs: WallSeg[], step = 0.1): { pos_x: number; pos_y: number; width: number; depth: number; rot: number } | null {
+  let best: { pos_x: number; pos_y: number; width: number; depth: number; rot: number } | null = null, bestD = Infinity;
+  const L = base.w, Dp = base.d;
+  for (const s of segs) {
+    const faces: { rot: number; at: number }[] = [];
+    if (s.horiz) {
+      if (s.side !== "s") faces.push({ rot: 0, at: s.y + s.d });           // ฝั่งล่างของผนัง (หน้า +y)
+      if (s.side !== "n") faces.push({ rot: 2, at: s.y - Dp });            // ฝั่งบนของผนัง (หน้า -y)
+    } else {
+      if (s.side !== "e") faces.push({ rot: 3, at: s.x + s.w });           // ฝั่งขวา (หน้า +x)
+      if (s.side !== "w") faces.push({ rot: 1, at: s.x - Dp });            // ฝั่งซ้าย (หน้า -x)
+    }
+    const len = s.horiz ? s.w : s.d;
+    if (len < L - EPS) continue;
+    for (const f of faces) {
+      if (s.horiz) {
+        const x = clamp(snap(cx - L / 2, step), s.x, s.x + s.w - L);
+        const dist = Math.abs(cy - (f.at + Dp / 2)) + Math.abs(cx - (x + L / 2)) * 0.5;
+        if (dist < bestD) { bestD = dist; best = { pos_x: Math.round(x * 1000) / 1000, pos_y: Math.round(f.at * 1000) / 1000, width: L, depth: Dp, rot: f.rot }; }
+      } else {
+        const y = clamp(snap(cy - L / 2, step), s.y, s.y + s.d - L);
+        const dist = Math.abs(cx - (f.at + Dp / 2)) + Math.abs(cy - (y + L / 2)) * 0.5;
+        if (dist < bestD) { bestD = dist; best = { pos_x: Math.round(f.at * 1000) / 1000, pos_y: Math.round(y * 1000) / 1000, width: Dp, depth: L, rot: f.rot }; }
+      }
+    }
+  }
+  return best;
+}
+/** ราวกั้นรอบบันได (เว้นทางขึ้น): 2 ข้างตามแนวยาว + ด้านปลาย · ราวหนา t ม. ชิดนอกกรอบบันได
+ *  ทางขึ้น = ด้านต้นของแนวยาว (บันไดขึ้น) / ด้านปลาย (บันไดลง) · ด้านที่เกินพื้น = ข้าม */
+export function stairRailings(z: Rect & { style?: string | null }, W: number, D: number, t = 0.08): Rect[] {
+  const along = z.width >= z.depth;
+  const entryAtStart = z.style !== "down";
+  const out: Rect[] = [];
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  if (along) {
+    out.push({ pos_x: z.pos_x, pos_y: z.pos_y - t, width: z.width, depth: t }, { pos_x: z.pos_x, pos_y: z.pos_y + z.depth, width: z.width, depth: t });
+    out.push(entryAtStart ? { pos_x: z.pos_x + z.width, pos_y: z.pos_y - t, width: t, depth: z.depth + t * 2 } : { pos_x: z.pos_x - t, pos_y: z.pos_y - t, width: t, depth: z.depth + t * 2 });
+  } else {
+    out.push({ pos_x: z.pos_x - t, pos_y: z.pos_y, width: t, depth: z.depth }, { pos_x: z.pos_x + z.width, pos_y: z.pos_y, width: t, depth: z.depth });
+    out.push(entryAtStart ? { pos_x: z.pos_x - t, pos_y: z.pos_y + z.depth, width: z.width + t * 2, depth: t } : { pos_x: z.pos_x - t, pos_y: z.pos_y - t, width: z.width + t * 2, depth: t });
+  }
+  // ตัดส่วนที่เกินพื้นออก · ด้านที่ติดผนังพอดี (เหลือบางกว่าราว) = ข้าม
+  return out.map((r) => {
+    const x0 = Math.max(0, r.pos_x), y0 = Math.max(0, r.pos_y), x1 = Math.min(W, r.pos_x + r.width), y1 = Math.min(D, r.pos_y + r.depth);
+    return { pos_x: r3(x0), pos_y: r3(y0), width: r3(x1 - x0), depth: r3(y1 - y0) };
+  }).filter((r) => Math.min(r.width, r.depth) >= t - EPS && Math.max(r.width, r.depth) >= 0.3);
+}
+/** โซนห้ามเข้าที่ทับกรอบนี้ (ข้อเสนอ 1: เตือนเมื่อวางของในโซนห้ามเข้า) */
+export const nogoHits = (r: Rect, zones: WhFloorZone[]) => zones.filter((z) => z.kind === "nogo" && rectsOverlap(z, r));

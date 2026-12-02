@@ -36,7 +36,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   canResize?: (id: string, r: StageRect) => boolean;
   onResize?: (id: string, r: StageRect) => void;
   onRotate?: (id: string) => void;
-  onDrawWall?: (r: StageRect) => void;
+  onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
   tool?: StageTool;
   /** กล่องเครื่องมือลอย (BoardToolbox) — วางในกรอบภาพ */
   toolbox?: ReactNode;
@@ -74,7 +74,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
           canResize: (id, r) => cb.current.canResize?.(id, r) ?? true,
           onResize: (id, r) => cb.current.onResize?.(id, r),
           onRotate: (id) => cb.current.onRotate?.(id),
-          onDrawWall: (r) => cb.current.onDrawWall?.(r),
+          onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
         });
         let saved = false;
         try { saved = window.localStorage.getItem(TOP_KEY) === "1"; } catch { /* เครื่องไม่ให้เก็บค่า */ }

@@ -4,8 +4,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
-  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind,
+  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
+  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
 
@@ -20,6 +20,8 @@ import {
  *          save_version {floor_id, label, auto} (จดผังชั้นจากฐานข้อมูล · auto ที่เหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ)
  *          rename_version {id, label} · delete_version / undelete_version {id} · GET ?versions=<floor_id> = รายการเวอร์ชัน
  *          ย้อนเวอร์ชัน = หน้าเว็บส่งชุดในเวอร์ชันนั้นไป save_floor (ย้อนกลับด้วย Ctrl+Z ได้)
+ *   กองกล่อง: save_box {box} (ใหม่ = วางบนสุดของกอง/ช่อง · เดิม = แก้ขนาด/สี/ของ/หมายเหตุ) · move_box {id, stack_id | rack_id+level+bin} (กองเดิมยุบลงเอง)
+ *            delete_box {id} (ถังขยะ · กองยุบ) · restore {kind:"box", id} (คืนไปบนสุดของที่เดิม) · save_box_size {size} · delete_box_size {id}
  *   รอบ 2.5: save_floor รับ items? (วัตถุ: ตู้/โต๊ะ/ชั้นเลื่อน/พาเลท ฯลฯ · ไม่ส่ง = ไม่แตะ) · โซนพื้นมี style (บันไดขึ้น/ลง/ลิฟต์ · ทางเดินทิศ)
  *           restore {kind, id}  (คัดลอกชั้น = หน้าเว็บสร้างชั้นใหม่ + ชั้นวางชุดเดียวกัน แล้วส่ง save_building + save_floor)
  */
@@ -28,18 +30,24 @@ export const revalidate = 0;
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
+/** ชนิดในผัง (กล่องแยกจัดการด้วยคำสั่งของตัวเอง) */
+type TK = Exclude<WhTrashKind, "box">;
 
 const T = { site: "erp_wh_sites", building: "erp_wh_buildings", floor: "erp_wh_floors", rack: "erp_wh_racks", zone: "erp_wh_floor_zones", part: "erp_wh_floor_parts", item: "erp_wh_floor_items" } as const;
 const TEMPLATES = "erp_wh_rack_templates";
 const VERSIONS = "erp_wh_floor_versions";
+const BOXES = "erp_wh_boxes";
+const BOX_SIZES = "erp_wh_box_sizes";
+const BOX_COLS = "id, code, floor_id, stack_id, rack_id, level, bin, layer, w_cm, d_cm, h_cm, size_name, color, contents, note";
+const boxNum = (b: Row): WhBox => ({ ...(b as unknown as WhBox), w_cm: Number(b.w_cm), d_cm: Number(b.d_cm), h_cm: Number(b.h_cm), layer: Number(b.layer), contents: Array.isArray(b.contents) ? (b.contents as WhBox["contents"]) : [] });
 /** สีของโซนสต็อก (ค่าตั้งของหน้าคลัง 3D) · ไม่มีแถว = สีเริ่มต้นตามประเภทโซน */
 const ZONE_COLORS = "erp_wh_zone_colors";
 const ENTITY = { site: "wh_site", building: "wh_building", floor: "wh_floor", rack: "wh_rack", zone: "wh_floor_zone", part: "wh_floor_part", item: "wh_floor_item" } as const;
-const PARENT: Record<WhTrashKind, { col: string; kind: WhTrashKind } | null> = {
+const PARENT: Record<TK, { col: string; kind: TK } | null> = {
   site: null, building: { col: "site_id", kind: "site" }, floor: { col: "building_id", kind: "building" },
   rack: { col: "floor_id", kind: "floor" }, zone: { col: "floor_id", kind: "floor" }, part: { col: "floor_id", kind: "floor" }, item: { col: "floor_id", kind: "floor" },
 };
-const labelOf = (kind: WhTrashKind, r: Row) => kind === "item" ? String(r.label || ITEM_DEF[r.kind as WhItemKind]?.label || "วัตถุ") : kind === "part" ? String(r.label || PART_KIND_LABEL[r.kind as WhPartKind] || "โครงอาคาร") : String((kind === "zone" ? r.label : kind === "rack" || kind === "building" ? r.code : r.name) ?? "");
+const labelOf = (kind: TK, r: Row) => kind === "item" ? String(r.label || ITEM_DEF[r.kind as WhItemKind]?.label || "วัตถุ") : kind === "part" ? String(r.label || PART_KIND_LABEL[r.kind as WhPartKind] || "โครงอาคาร") : String((kind === "zone" ? r.label : kind === "rack" || kind === "building" ? r.code : r.name) ?? "");
 const numify = <X extends Row>(r: X): X => {
   const out: Row = { ...r };
   for (const k of ["pos_x", "pos_y", "width", "depth", "grid_w", "grid_d", "height", "elev"]) if (k in out) out[k] = Number(out[k]);
@@ -64,7 +72,7 @@ export async function GET(request: NextRequest) {
     if (error) return NextResponse.json({ error: "โหลดประวัติผังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
     return NextResponse.json({ error: null, versions: (data ?? []) as WhFloorVersion[] });
   }
-  const [s, b, f, r, z, p, it, tp, wh, zc, canEdit] = await Promise.all([
+  const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
     admin.from(T.building).select("*").order("sort").order("code"),
     admin.from(T.floor).select("*").order("sort").order("name"),
@@ -73,11 +81,13 @@ export async function GET(request: NextRequest) {
     admin.from(T.part).select("*").order("created_at"),
     admin.from(T.item).select("*").order("created_at"),
     admin.from(TEMPLATES).select("id, name, width, depth, levels, bins, level_heights, color, warehouse_id").is("deleted_at", null).order("created_at"),
+    admin.from(BOXES).select(BOX_COLS + ", deleted_at").order("layer").limit(20000),
+    admin.from(BOX_SIZES).select("id, name, w_cm, d_cm, h_cm").is("deleted_at", null).order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
   ]);
-  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? wh.error ?? zc.error;
+  const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? p.error ?? it.error ?? tp.error ?? bx.error ?? bs.error ?? wh.error ?? zc.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
 
   // แสดงเฉพาะตัวที่ยังไม่ลบ และพ่อแม่ทุกชั้นยังอยู่ · ถังขยะ = ตัวที่ลบเอง (พ่อแม่ยังอยู่) — ลบตึก = ชั้นข้างในตามไปด้วยโดยไม่ต้องลบทีละชั้น
@@ -85,8 +95,8 @@ export async function GET(request: NextRequest) {
   const live = { site: new Set<string>(), building: new Set<string>(), floor: new Set<string>() };
   const nameOf = new Map<string, string>();
   const trash: WhTrashItem[] = [];
-  const order: WhTrashKind[] = ["site", "building", "floor", "rack", "zone", "part", "item"];
-  const out: Record<WhTrashKind, Row[]> = { site: [], building: [], floor: [], rack: [], zone: [], part: [], item: [] };
+  const order: TK[] = ["site", "building", "floor", "rack", "zone", "part", "item"];
+  const out: Record<TK, Row[]> = { site: [], building: [], floor: [], rack: [], zone: [], part: [], item: [] };
   for (const kind of order) {
     const p = PARENT[kind];
     for (const row of rows[kind]) {
@@ -101,11 +111,21 @@ export async function GET(request: NextRequest) {
       out[kind].push(numify(rest));
     }
   }
+  // กล่อง: โชว์เฉพาะที่ชั้นยังอยู่ และกอง/ชั้นวางที่อยู่ยังไม่ถูกลบ · กล่องที่ลบเอง = ถังขยะ
+  const liveItems = new Set(out.item.map((x) => String(x.id))), liveRacks = new Set(out.rack.map((x) => String(x.id)));
+  const boxes: WhBox[] = [];
+  for (const row of (bx.data ?? []) as unknown as Row[]) {
+    if (!live.floor.has(String(row.floor_id))) continue;
+    const placed = row.stack_id ? liveItems.has(String(row.stack_id)) : liveRacks.has(String(row.rack_id));
+    if (row.deleted_at) { if (placed) trash.push({ kind: "box", id: String(row.id), label: `กล่อง ${row.code}`, where: nameOf.get(String(row.floor_id)) ?? "", deleted_at: String(row.deleted_at) }); continue; }
+    if (placed) { const { deleted_at: _d, ...rest } = row; boxes.push(boxNum(rest)); }
+  }
   trash.sort((a, c) => c.deleted_at.localeCompare(a.deleted_at));
   const body: WhLayoutResponse = {
     sites: out.site as WhSite[], buildings: out.building as WhBuilding[], floors: out.floor as WhFloor[],
     racks: out.rack as WhRack[], zones: out.zone as WhFloorZone[], parts: out.part as WhFloorPart[], items: out.item as WhFloorItem[],
     templates: ((tp.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhRackTemplate[],
+    boxes, boxSizes: ((bs.data ?? []) as Row[]).map((x) => ({ id: String(x.id), name: String(x.name), w_cm: Number(x.w_cm), d_cm: Number(x.d_cm), h_cm: Number(x.h_cm) })) as WhBoxSize[],
     stockZones: (wh.data ?? []).map((w) => ({ id: String(w.id), code: String(w.code), name: String(w.name), kind: String(w.kind ?? "general") })),
     zoneColors: Object.fromEntries((zc.data ?? []).map((x) => [String(x.warehouse_id), String(x.color)])),
     trash: trash.slice(0, 100), canEdit, error: null,
@@ -114,8 +134,8 @@ export async function GET(request: NextRequest) {
 }
 
 // ── บันทึกรายการลูกทั้งชุด (ของกลางในไฟล์นี้) ────────────────────────────────────
-type Spec = { kind: WhTrashKind; clean: (v: Row) => Row };
-const SPECS: Record<WhTrashKind, Spec> = {
+type Spec = { kind: TK; clean: (v: Row) => Row };
+const SPECS: Record<TK, Spec> = {
   site: { kind: "site", clean: (v) => cleanSite(v as Partial<WhSite>) },
   building: { kind: "building", clean: (v) => cleanBuilding(v as Partial<WhBuilding>) },
   floor: { kind: "floor", clean: (v) => cleanFloor(v as Partial<WhFloor>) },
@@ -127,7 +147,7 @@ const SPECS: Record<WhTrashKind, Spec> = {
 
 class Bad extends Error { constructor(msg: string, public status = 400) { super(msg); } }
 
-async function saveChildren(admin: Admin, kind: WhTrashKind, parentId: string | null, incoming: unknown, audits: AuditEntry[], who: { id: string | null; name: string | null }) {
+async function saveChildren(admin: Admin, kind: TK, parentId: string | null, incoming: unknown, audits: AuditEntry[], who: { id: string | null; name: string | null }) {
   if (!Array.isArray(incoming)) throw new Bad("ข้อมูลไม่ครบ");
   if (incoming.length > 2000) throw new Bad("รายการเยอะเกินไป");
   const spec = SPECS[kind], p = PARENT[kind], table = T[kind];
@@ -182,12 +202,49 @@ async function saveChildren(admin: Admin, kind: WhTrashKind, parentId: string | 
   }
 }
 
-async function mustLive(admin: Admin, kind: WhTrashKind, id: unknown): Promise<Row> {
+async function mustLive(admin: Admin, kind: TK, id: unknown): Promise<Row> {
   if (!isUuid(id)) throw new Bad("ไม่พบรายการ");
   const { data } = await admin.from(T[kind]).select("*").eq("id", id).maybeSingle();
   if (!data || data.deleted_at) throw new Bad("ไม่พบรายการ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
   return data as Row;
 }
+
+// ── กล่อง: ที่วาง (กอง/ช่อง) ต้องยังอยู่ + อยู่ชั้นเดียวกัน · ชั้นที่ใหม่ = บนสุด · ยุบกองหลังย้าย/ลบ ─────────────
+type BoxPlace = { floor_id: string; stack_id: string | null; rack_id: string | null; level: number | null; bin: number | null };
+async function checkPlace(admin: Admin, v: Row): Promise<BoxPlace> {
+  if (isUuid(v.stack_id)) {
+    const { data } = await admin.from(T.item).select("id, floor_id, kind, deleted_at").eq("id", v.stack_id).maybeSingle();
+    if (!data || data.deleted_at) throw new Bad("ไม่พบกองนี้ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
+    if (data.kind !== "box_stack") throw new Bad("วางกล่องได้เฉพาะบนกองกล่อง");
+    return { floor_id: String(data.floor_id), stack_id: String(data.id), rack_id: null, level: null, bin: null };
+  }
+  if (isUuid(v.rack_id)) {
+    const { data } = await admin.from(T.rack).select("id, floor_id, levels, bins, deleted_at").eq("id", v.rack_id).maybeSingle();
+    if (!data || data.deleted_at) throw new Bad("ไม่พบชั้นวางนี้ (อาจถูกลบไปแล้ว)", 404);
+    const level = Math.round(Number(v.level)), bin = Math.round(Number(v.bin));
+    if (!(level >= 1 && level <= Number(data.levels) && bin >= 1 && bin <= Number(data.bins))) throw new Bad("ไม่มีช่องนี้ในชั้นวาง");
+    return { floor_id: String(data.floor_id), stack_id: null, rack_id: String(data.id), level, bin };
+  }
+  throw new Bad("ยังไม่ได้เลือกที่วางกล่อง");
+}
+function placeQuery(admin: Admin, pl: BoxPlace) {
+  let q = admin.from(BOXES).select("id, layer").is("deleted_at", null);
+  q = pl.stack_id ? q.eq("stack_id", pl.stack_id) : q.eq("rack_id", pl.rack_id as string).eq("level", pl.level as number).eq("bin", pl.bin as number);
+  return q;
+}
+async function topLayer(admin: Admin, pl: BoxPlace, exceptId?: string): Promise<number> {
+  const { data } = await placeQuery(admin, pl);
+  const list = ((data ?? []) as Row[]).filter((x) => x.id !== exceptId);
+  if (list.length >= 50) throw new Bad("ที่นี้ซ้อนกล่องเต็มแล้ว (สูงสุด 50 ใบ)");
+  return list.reduce((m, x) => Math.max(m, Number(x.layer)), 0) + 1;
+}
+/** ยุบกอง: เรียงชั้นใหม่ 1..n (หยิบกล่องกลางกองออก = กล่องบนเลื่อนลงมาเอง) */
+async function compact(admin: Admin, pl: BoxPlace) {
+  const { data } = await placeQuery(admin, pl).order("layer");
+  const list = (data ?? []) as Row[];
+  for (let i = 0; i < list.length; i++) if (Number(list[i].layer) !== i + 1) await admin.from(BOXES).update({ layer: i + 1 }).eq("id", list[i].id);
+}
+const placeOf = (b: Row): BoxPlace => ({ floor_id: String(b.floor_id), stack_id: (b.stack_id as string) ?? null, rack_id: (b.rack_id as string) ?? null, level: (b.level as number) ?? null, bin: (b.bin as number) ?? null });
 
 // ── POST ───────────────────────────────────────────────────────────────────────
 export async function POST(request: NextRequest) {
@@ -313,8 +370,100 @@ export async function POST(request: NextRequest) {
         }
         break;
       }
+      case "save_box": {
+        const v = (body.box ?? {}) as Row;
+        const fields = cleanBoxFields(v as Partial<WhBox>);
+        const now = new Date().toISOString();
+        if (isUuid(v.id)) {
+          const { data: before } = await admin.from(BOXES).select("*").eq("id", v.id).maybeSingle();
+          if (before) {
+            if (before.deleted_at) throw new Bad("กล่องนี้อยู่ในถังขยะ — คืนก่อนแล้วค่อยแก้", 409);
+            const changes = auditDiff({ ...before, w_cm: Number(before.w_cm), d_cm: Number(before.d_cm), h_cm: Number(before.h_cm) } as Row, fields as unknown as Row);
+            if (changes.length) {
+              const { error } = await admin.from(BOXES).update({ ...fields, updated_at: now }).eq("id", v.id);
+              if (error) throw new Bad("บันทึกกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+              audits.push({ action: "update", entityType: "wh_box", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${before.code}`, changes } });
+            }
+            const { data: row } = await admin.from(BOXES).select(BOX_COLS).eq("id", v.id).single();
+            await writeAuditMany(admin, audits);
+            return NextResponse.json({ error: null, box: boxNum(row as Row) });
+          }
+        }
+        const pl = await checkPlace(admin, v);
+        const layer = await topLayer(admin, pl);
+        const ins: Row = { ...(isUuid(v.id) ? { id: v.id } : {}), ...pl, layer, ...fields };
+        const { data: row, error } = await admin.from(BOXES).insert(ins).select(BOX_COLS).single();
+        if (error || !row) throw new Bad("เพิ่มกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+        audits.push({ action: "create", entityType: "wh_box", entityId: String(row.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${row.code}`, place: pl, layer } });
+        await writeAuditMany(admin, audits);
+        return NextResponse.json({ error: null, box: boxNum(row as Row) });
+      }
+      case "move_box": {
+        if (!isUuid(body.id)) throw new Bad("ไม่พบกล่อง");
+        const { data: before } = await admin.from(BOXES).select("*").eq("id", body.id).maybeSingle();
+        if (!before || before.deleted_at) throw new Bad("ไม่พบกล่อง (อาจถูกลบไปแล้ว)", 404);
+        const from = placeOf(before as Row);
+        const to = await checkPlace(admin, body);
+        if (to.floor_id !== from.floor_id && !body.cross_floor) throw new Bad("ย้ายกล่องข้ามชั้นอาคารยังไม่รองรับ — ย้ายภายในชั้นเดียวกัน", 409);
+        const same = from.stack_id === to.stack_id && from.rack_id === to.rack_id && from.level === to.level && from.bin === to.bin;
+        if (same) break;
+        const layer = await topLayer(admin, to, String(body.id));
+        const { error } = await admin.from(BOXES).update({ ...to, layer, updated_at: new Date().toISOString() }).eq("id", body.id);
+        if (error) throw new Bad("ย้ายกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+        await compact(admin, from);
+        audits.push({ action: "update", entityType: "wh_box", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${before.code}`, changes: auditDiff({ ...from, layer: before.layer } as Row, { ...to, layer } as Row) } });
+        break;
+      }
+      case "delete_box": {
+        if (!isUuid(body.id)) throw new Bad("ไม่พบกล่อง");
+        const { data: before } = await admin.from(BOXES).select("*").eq("id", body.id).maybeSingle();
+        if (!before) throw new Bad("ไม่พบกล่อง", 404);
+        if (before.deleted_at) break;
+        const now = new Date().toISOString();
+        const { error } = await admin.from(BOXES).update({ deleted_at: now, updated_at: now }).eq("id", body.id);
+        if (error) throw new Bad("ลบกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+        await compact(admin, placeOf(before as Row));
+        audits.push({ action: "delete", entityType: "wh_box", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${before.code}`, soft: true } });
+        break;
+      }
+      case "save_box_size": {
+        const v = (body.size ?? {}) as Row;
+        if (!isUuid(v.id)) throw new Bad("รหัสขนาดไม่ถูกต้อง");
+        const cm = (x: unknown) => Math.round(Math.min(BOX_CM[1], Math.max(BOX_CM[0], Number(x) || 0)) * 10) / 10;
+        const clean = { name: String(v.name ?? "").trim().slice(0, 30) || "ขนาดของเรา", w_cm: cm(v.w_cm), d_cm: cm(v.d_cm), h_cm: cm(v.h_cm) };
+        const { data: before } = await admin.from(BOX_SIZES).select("*").eq("id", v.id).maybeSingle();
+        const { error } = await admin.from(BOX_SIZES).upsert({ id: v.id, ...clean, deleted_at: null, updated_at: new Date().toISOString() }, { onConflict: "id" });
+        if (error) throw new Bad("บันทึกขนาดกล่องไม่ได้", 500);
+        audits.push(before
+          ? { action: before.deleted_at ? "restore" : "update", entityType: "wh_box_size", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: clean.name, changes: auditDiff({ name: before.name, w_cm: Number(before.w_cm), d_cm: Number(before.d_cm), h_cm: Number(before.h_cm) }, clean) } }
+          : { action: "create", entityType: "wh_box_size", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: clean.name } });
+        break;
+      }
+      case "delete_box_size": {
+        if (!isUuid(body.id)) throw new Bad("ไม่พบขนาด");
+        const now = new Date().toISOString();
+        const { data: row } = await admin.from(BOX_SIZES).select("name, deleted_at").eq("id", body.id).maybeSingle();
+        if (!row || row.deleted_at) break;
+        const { error } = await admin.from(BOX_SIZES).update({ deleted_at: now, updated_at: now }).eq("id", body.id);
+        if (error) throw new Bad("ลบขนาดไม่ได้", 500);
+        audits.push({ action: "delete", entityType: "wh_box_size", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: String(row.name), soft: true } });
+        break;
+      }
       case "restore": {
-        const kind = body.kind as WhTrashKind;
+        if (body.kind === "box") {
+          // คืนกล่อง: ที่เดิมต้องยังอยู่ · วางกลับบนสุด
+          if (!isUuid(body.id)) throw new Bad("ไม่พบกล่อง");
+          const { data: row } = await admin.from(BOXES).select("*").eq("id", body.id).maybeSingle();
+          if (!row) throw new Bad("ไม่พบกล่อง", 404);
+          if (!row.deleted_at) break;
+          const pl = await checkPlace(admin, row as Row).catch(() => { throw new Bad("กอง/ชั้นวางเดิมของกล่องนี้ถูกลบไปแล้ว คืนกอง/ชั้นวางก่อน", 409); });
+          const layer = await topLayer(admin, pl);
+          const { error } = await admin.from(BOXES).update({ deleted_at: null, layer, updated_at: new Date().toISOString() }).eq("id", body.id);
+          if (error) throw new Bad("คืนไม่ได้ ลองใหม่อีกครั้ง", 500);
+          audits.push({ action: "restore", entityType: "wh_box", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${row.code}` } });
+          break;
+        }
+        const kind = body.kind as TK;
         if (!(kind in T) || !isUuid(body.id)) throw new Bad("ไม่พบรายการ");
         const { data: row } = await admin.from(T[kind]).select("*").eq("id", body.id).maybeSingle();
         if (!row) throw new Bad("ไม่พบรายการ", 404);

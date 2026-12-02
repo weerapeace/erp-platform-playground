@@ -49,9 +49,11 @@ export type StageModel = {
   /** id ที่เลือกไว้หลายตัว — ลากตัวใดตัวหนึ่ง = ย้ายทั้งกลุ่ม */
   group?: string[];
 };
-export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall";
+export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail";
 /** ความหนาผนังที่วาดด้วยเครื่องมือ "วาดผนัง" (เมตร · ตรงกับ WALL_T ใน lib/warehouse-layout) */
 const DRAW_WALL_T = 0.2;
+/** ความหนาราวกั้นที่วาดด้วยเครื่องมือ "วาดราวกั้น" */
+const DRAW_RAIL_T = 0.08;
 export type StageCallbacks = {
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace: (id: string, x: number, y: number) => boolean;
@@ -64,7 +66,7 @@ export type StageCallbacks = {
   onResize?: (id: string, r: StageRect) => void;
   onRotate?: (id: string) => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
-  onDrawWall?: (r: StageRect) => void;
+  onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
 };
 export type Stage = {
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
@@ -321,7 +323,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
-    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
+    | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three };
   let drag: Drag | null = null;
 
@@ -362,11 +364,11 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (pointers.size > 2) return;
     // จุดจับก่อน (อยู่บนสุดเสมอ)
     // วัดระยะ / วาดผนัง: กดที่พื้นแล้วลาก
-    if (e.button === 0 && (tool === "measure" || (tool === "wall" && model?.editable))) {
+    if (e.button === 0 && (tool === "measure" || ((tool === "wall" || tool === "rail") && model?.editable))) {
       const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
       if (p) {
         const a = tool === "measure" ? { x: Math.round((p.x + ox) * 20) / 20, y: Math.round((p.z + oy) * 20) / 20 } : { x: snapV(p.x + ox), y: snapV(p.z + oy) };
-        drag = tool === "measure" ? { kind: "measure", sx: e.clientX, sy: e.clientY, moved: false, a, last: null } : { kind: "wall", sx: e.clientX, sy: e.clientY, moved: false, a, last: null };
+        drag = tool === "measure" ? { kind: "measure", sx: e.clientX, sy: e.clientY, moved: false, a, last: null } : { kind: "wall", sx: e.clientX, sy: e.clientY, moved: false, a, last: null, rail: tool === "rail" };
         return;
       }
     }
@@ -441,9 +443,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         measure = { a: drag.a, b: { x: Math.round(bx * 20) / 20, y: Math.round(by * 20) / 20 } };
         drawMeasure();
       } else {
-        const r = wallRect(drag.a, { x: snapV(bx), y: snapV(by) });
+        const r = wallRect(drag.a, { x: snapV(bx), y: snapV(by) }, drag.rail ? DRAW_RAIL_T : DRAW_WALL_T);
         drag.last = r;
-        showGhost(r, 1.2, 0);
+        showGhost(r, drag.rail ? 1 : 1.2, 0);
       }
     } else if (drag.kind === "resize") {
       const p = onPlane(e.clientX, e.clientY, drag.plane);
@@ -457,12 +459,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
   }
   /** กรอบผนังจากจุดเริ่ม → จุดปล่อย: แนวที่ลากมากกว่า · ยาวอย่างน้อย 0.5 ม. · หนา DRAW_WALL_T (กึ่งกลางที่จุดเริ่ม) */
-  function wallRect(a: { x: number; y: number }, b: { x: number; y: number }): StageRect {
+  function wallRect(a: { x: number; y: number }, b: { x: number; y: number }, T = DRAW_WALL_T): StageRect {
     const r3 = (v: number) => Math.round(v * 1000) / 1000;
     const horiz = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
-    if (horiz) { const x0 = Math.min(a.x, b.x), len = Math.max(0.5, Math.abs(b.x - a.x)); return { x: r3(x0), y: r3(a.y - DRAW_WALL_T / 2), w: r3(len), d: DRAW_WALL_T }; }
+    if (horiz) { const x0 = Math.min(a.x, b.x), len = Math.max(0.5, Math.abs(b.x - a.x)); return { x: r3(x0), y: r3(a.y - T / 2), w: r3(len), d: T }; }
     const y0 = Math.min(a.y, b.y), len = Math.max(0.5, Math.abs(b.y - a.y));
-    return { x: r3(a.x - DRAW_WALL_T / 2), y: r3(y0), w: DRAW_WALL_T, d: r3(len) };
+    return { x: r3(a.x - T / 2), y: r3(y0), w: T, d: r3(len) };
   }
   function panBy(dx: number, dy: number, from: Three) {
     if (top) {
@@ -479,12 +481,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     pointers.delete(e.pointerId);
     const d = drag;
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
-    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" ? "crosshair" : "";
+    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" ? "crosshair" : "";
     if (!d) return;
     if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
     if (d.kind === "measure" || d.kind === "wall") {
       if (d.kind === "measure") { if (!d.moved) { measure = null; clearMeasure(); render(); } }
-      else { drawHandles(); if (d.moved && d.last) cb.onDrawWall?.(d.last); }
+      else { drawHandles(); if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall"); }
       return;
     }
     if (d.kind === "resize") {
@@ -528,7 +530,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (tool === t) return;
       tool = t;
       if (t !== "measure") { measure = null; clearMeasure(); }
-      el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" ? "crosshair" : "";
+      el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" || t === "rail" ? "crosshair" : "";
       drawHandles(); render();
     },
     dispose: () => {

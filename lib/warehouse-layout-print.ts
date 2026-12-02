@@ -6,7 +6,7 @@
  */
 import {
   binCode, rackColor, wallSegments, openingSeg, isOpening, openingLen, WALL_T, ZONE_KIND_LABEL, stockZoneColor, NO_ZONE_TONE,
-  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode,
+  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode, boxSizeText, boxColor, type WhBox,
   type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
@@ -19,6 +19,8 @@ export type FloorPlanPrintOpts = {
   parts: WhFloorPart[];
   /** วัตถุ (รอบ 2.5) — ไม่ส่ง = ไม่มี */
   items?: WhFloorItem[];
+  /** กล่อง (นับใบต่อกองบนผัง) */
+  boxes?: WhBox[];
   stockZones: WhStockZone[];
   zoneColors: Record<string, string>;
   /** ใส่ตารางรหัสช่อง (หน้าถัดไป) */
@@ -33,7 +35,7 @@ export type FloorPlanPrintOpts = {
 export const escapeHtml = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const n2 = (v: number) => Math.round(v * 1000) / 1000;
 const fmt = (v: number) => (Math.round(v * 100) / 100).toLocaleString("th-TH");
-const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#FCEFC7", other: "#FBEFD8" };
+const ZONE_FILL: Record<string, string> = { lift: "#E7E5F8", door: "#DCEAF8", pack: "#DDF2E9", aisle: "#FCEFC7", nogo: "url(#nogo)", other: "#FBEFD8" };
 
 /** ผนัง 1 แนวเป็น SVG (เว้นช่องประตู · หน้าต่าง = เส้นคู่บาง) */
 function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {
@@ -73,15 +75,24 @@ function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {
 
 /** ผังชั้นเป็น SVG (หน่วย = เมตร) */
 /** สัญลักษณ์วัตถุบนแปลน (ข้อเสนอ 1): กรอบสีอ่อน + ลายตามชนิด + ชื่อ/รหัส */
-function itemSvg(it: WhFloorItem, color: boolean): string {
+function itemSvg(it: WhFloorItem, color: boolean, nBoxes = 0): string {
   const def = ITEM_DEF[it.kind];
   const x = it.pos_x, y = it.pos_y, w = it.width, d = it.depth, cx = x + w / 2, cy = y + d / 2;
   const c = color ? itemColor(it) : "#FFFFFF";
   const out: string[] = [`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(d)}" fill="${c}" fill-opacity="${color ? 0.35 : 1}" stroke="#2C2C2A" stroke-width="0.025"/>`];
   const line = (x1: number, y1: number, x2: number, y2: number, sw = 0.015) => out.push(`<line x1="${n2(x1)}" y1="${n2(y1)}" x2="${n2(x2)}" y2="${n2(y2)}" stroke="#2C2C2A" stroke-width="${sw}" stroke-opacity="0.6"/>`);
   const r = Math.min(w, d) * 0.38;
+  if (it.kind === "railing" || it.kind === "stanchion") {
+    // ตัวกั้น: เส้นหนาตามแนวยาว (ราว = ส้มทึบ · เสากั้น = แดงประ + จุดเสา)
+    const horiz = w >= d, a = horiz ? { x1: x, y1: cy, x2: x + w, y2: cy } : { x1: cx, y1: y, x2: cx, y2: y + d };
+    const col = it.kind === "railing" ? "#BA7517" : "#E24B4A";
+    return `<line x1="${n2(a.x1)}" y1="${n2(a.y1)}" x2="${n2(a.x2)}" y2="${n2(a.y2)}" stroke="${col}" stroke-width="0.07"${it.kind === "stanchion" ? ' stroke-dasharray="0.12 0.08"' : ""}/>`
+      + (it.kind === "stanchion" ? `<circle cx="${n2(a.x1)}" cy="${n2(a.y1)}" r="0.07" fill="#2C2C2A"/><circle cx="${n2(a.x2)}" cy="${n2(a.y2)}" r="0.07" fill="#2C2C2A"/>` : "");
+  }
+  if (it.kind === "nogo_sign") return `<circle cx="${n2(cx)}" cy="${n2(cy)}" r="${n2(Math.max(0.12, r))}" fill="#E24B4A"/><rect x="${n2(cx - Math.max(0.12, r) * 0.6)}" y="${n2(cy - 0.025)}" width="${n2(Math.max(0.12, r) * 1.2)}" height="0.05" fill="#FFFFFF"/>`;
+  if (def.wall) out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(d)}" fill="none" stroke="#2C2C2A" stroke-width="0.02" stroke-dasharray="0.05 0.04"/>`);
   switch (it.kind) {
-    case "box_stack": line(x, y, x + w, y + d); line(x + w, y, x, y + d); break;
+    case "box_stack": if (!(nBoxes > 0)) { line(x, y, x + w, y + d); line(x + w, y, x, y + d); } break;
     case "pallet": { const vertical = d > w; for (let i = 1; i < 5; i++) vertical ? line(x, y + (d / 5) * i, x + w, y + (d / 5) * i) : line(x + (w / 5) * i, y, x + (w / 5) * i, y + d); break; }
     case "mobile_shelf": {
       const base = itemBaseSize(it), n = mobileUnits(it), vertical = it.rot % 2 === 0;   // ตู้เรียงตามความลึกเดิม
@@ -94,17 +105,19 @@ function itemSvg(it: WhFloorItem, color: boolean): string {
     case "locker": case "cabinet": case "pegboard": { const along = w >= d; for (let i = 1; i < it.bins; i++) along ? line(x + (w / it.bins) * i, y, x + (w / it.bins) * i, y + d) : line(x, y + (d / it.bins) * i, x + w, y + (d / it.bins) * i); break; }
     default: break;
   }
-  const txt = it.label ? (def.storage ? it.label : it.label) : def.label;
+  const txt = it.kind === "box_stack" && nBoxes > 0 ? `${it.label || "กอง"} · ${nBoxes} กล่อง` : it.label ? it.label : def.label;
   const fs = n2(Math.max(0.1, Math.min(0.26, Math.min(w, d) * 0.45, (Math.max(w, d) / Math.max(4, txt.length)) * 1.6)));
   const rot = d > w * 1.6 ? ` transform="rotate(-90 ${n2(cx)} ${n2(cy)})"` : "";
   out.push(`<text x="${n2(cx)}" y="${n2(cy)}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" fill="#1A1A18" paint-order="stroke" stroke="#FFFFFF" stroke-width="${n2(fs * 0.2)}"${rot}>${escapeHtml(txt)}</text>`);
   return out.join("");
 }
 
-export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | "zones" | "parts" | "items" | "stockZones" | "zoneColors" | "color" | "sizes">): string {
+export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | "zones" | "parts" | "items" | "boxes" | "stockZones" | "zoneColors" | "color" | "sizes">): string {
   const W = o.building.width, D = o.building.depth, m = 0.9;
   const zm = new Map(o.stockZones.map((z) => [z.id, z]));
   const out: string[] = [];
+  // ลายโซนห้ามเข้า (เส้นแดงเฉียง)
+  out.push(`<defs><pattern id="nogo" width="0.3" height="0.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.3" height="0.3" fill="#FCEBEB"/><line x1="0" y1="0" x2="0" y2="0.3" stroke="#E24B4A" stroke-width="0.1"/></pattern></defs>`);
   out.push(`<rect x="0" y="0" width="${W}" height="${D}" fill="#FFFFFF"/>`);
   for (let x = 1; x < W; x++) out.push(`<line x1="${x}" y1="0" x2="${x}" y2="${D}" stroke="#EEEDE8" stroke-width="0.015"/>`);
   for (let y = 1; y < D; y++) out.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#EEEDE8" stroke-width="0.015"/>`);
@@ -138,7 +151,7 @@ export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | 
       out.push(`<text x="${n2(p.pos_x + p.width / 2)}" y="${n2(p.pos_y + p.depth / 2 + (p.width >= p.depth ? -0.25 : 0))}" font-size="${n2(Math.min(0.24, len / 4))}" text-anchor="middle" dominant-baseline="middle" fill="#2C2C2A">${escapeHtml(p.label)}</text>`);
     }
   }
-  for (const it of [...(o.items ?? [])].sort((a, b) => a.elev - b.elev)) out.push(itemSvg(it, o.color));
+  for (const it of [...(o.items ?? [])].sort((a, b) => a.elev - b.elev)) out.push(itemSvg(it, o.color, (o.boxes ?? []).filter((b) => b.stack_id === it.id).length));
   for (const r of o.racks) {
     const z = r.warehouse_id ? zm.get(r.warehouse_id) : null;
     const c = o.color ? rackColor(r, z, o.zoneColors) : "#FFFFFF";
@@ -223,4 +236,38 @@ table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
 th, td { border: 0.4px solid #B4B2A9; padding: 1mm 1.2mm; text-align: center; }
 th { background: #F1EFE8; font-weight: 600; white-space: nowrap; } td { font-family: ui-monospace, Menlo, Consolas, monospace; }`;
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>${css}</style></head><body><div class="doc">${plan}${table}</div></body></html>`;
+}
+
+// ── ป้ายกล่อง (กองกล่อง · ข้อเสนอ 2) ────────────────────────────────────────────────
+export type BoxLabelOpts = {
+  boxes: WhBox[];
+  /** ที่อยู่กล่องเป็นภาษาคน */
+  where: (b: WhBox) => string;
+  /** QR (data-url) ต่อกล่อง — สแกนแล้วเปิดตำแหน่งกล่องในคลัง 3D */
+  qr: Record<string, string>;
+  /** a4 = 8 ป้ายต่อแผ่น · sticker = ป้าย 100×75 มม. 1 ใบต่อหน้า */
+  layout: "a4" | "sticker";
+  printedAt: string;
+};
+/** ใบพิมพ์ป้ายกล่อง: รหัสกล่องตัวใหญ่ + QR + ของข้างใน (ไม่เกิน 6 บรรทัด) + ขนาด + ที่อยู่ */
+export function buildBoxLabels(o: BoxLabelOpts): string {
+  const label = (b: WhBox) => {
+    const lines = b.contents.slice(0, 6).map((l) => `<tr><td class="c">${escapeHtml(l.code)}</td><td>${escapeHtml(l.name)}</td><td class="q">×${(Math.round(l.qty * 100) / 100).toLocaleString("th-TH")}${l.unit ? " " + escapeHtml(l.unit) : ""}</td></tr>`).join("");
+    const more = b.contents.length > 6 ? `<div class="more">และอีก ${b.contents.length - 6} รายการ</div>` : "";
+    return `<div class="lb"><div class="top"><div><div class="code"><span class="sw" style="background:${boxColor(b)}"></span>${escapeHtml(b.code)}</div><div class="sub">${escapeHtml(boxSizeText(b))}</div><div class="sub">${escapeHtml(o.where(b))}</div></div>${o.qr[b.id] ? `<img class="qr" src="${o.qr[b.id]}" alt="QR ${escapeHtml(b.code)}"/>` : ""}</div>
+<table>${lines || '<tr><td colspan="3" class="empty">กล่องว่าง</td></tr>'}</table>${more}${b.note ? `<div class="note">${escapeHtml(b.note)}</div>` : ""}</div>`;
+  };
+  const a4 = o.layout === "a4";
+  const css = `@page { size: ${a4 ? "A4" : "100mm 75mm"}; margin: ${a4 ? "8mm" : "3mm"}; }
+* { box-sizing: border-box; } body { margin: 0; font-family: Sarabun, "Noto Sans Thai", system-ui, sans-serif; color: #1A1A18; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc { width: ${a4 ? "194mm" : "94mm"}; margin: 0 auto; background: #fff; }
+.grid { display: grid; grid-template-columns: ${a4 ? "1fr 1fr" : "1fr"}; gap: ${a4 ? "4mm" : "0"}; }
+.lb { border: ${a4 ? "0.6px dashed #888780" : "none"}; padding: 3mm; height: ${a4 ? "68mm" : "69mm"}; overflow: hidden; break-inside: avoid; ${a4 ? "" : "break-after: page;"} }
+.top { display: flex; justify-content: space-between; gap: 2mm; } .code { font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 2mm; }
+.sw { display: inline-block; width: 4mm; height: 4mm; border-radius: 1mm; border: 0.3px solid #0003; }
+.sub { font-size: 10px; color: #5F5E5A; } .qr { width: 24mm; height: 24mm; }
+table { width: 100%; border-collapse: collapse; margin-top: 2mm; font-size: 10.5px; } td { border-top: 0.4px solid #D3D1C7; padding: 0.8mm 1mm; vertical-align: top; }
+td.c { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; font-size: 9.5px; } td.q { text-align: right; white-space: nowrap; font-weight: 600; } td.empty { color: #888780; }
+.more, .note { font-size: 9.5px; color: #5F5E5A; margin-top: 1mm; }`;
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ป้ายกล่อง ${o.boxes.length} ใบ</title><style>${css}</style></head><body><div class="doc"><div class="grid">${o.boxes.map(label).join("")}</div></div></body></html>`;
 }
