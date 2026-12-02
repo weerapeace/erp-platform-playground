@@ -90,8 +90,8 @@ export function rollNestToFabric(r: NestResult, width: number): FabricResult {
   return { ...base(pa, r.length, width), totalPieces: items.length, rows: [{ y: 0, height: r.length, used: width, items }] };
 }
 
-/** ผลวางทรงจริง (แผ่น) → ผังแบบผืน (วาดแผ่นซ้ำตามจำนวนได้ไม่เกิน maxDraw แผ่น · ใบพิมพ์รวมแบบที่เหมือนกันให้เอง) */
-export function panelNestToFabric(r: NestPanelsResult, width: number, usableLen: number, panelLen: number, maxDraw = 40): FabricResult {
+/** ผลวางทรงจริง (แผ่น) → ผังแบบผืน (วาดแผ่นซ้ำตามจำนวน ≤ maxDraw · ผังบนจอ/ใบพิมพ์รวมแบบที่เหมือนกันให้เอง) */
+export function panelNestToFabric(r: NestPanelsResult, width: number, usableLen: number, panelLen: number, maxDraw = 3000): FabricResult {
   const rows: FabricResult["rows"] = [];
   let s = 0;
   for (const sh of r.sheets) for (let c = 0; c < sh.count && s < maxDraw; c++, s++) rows.push({ y: 0, height: usableLen, used: width, items: sh.places.map(toItem), sheetIndex: s, yInSheet: 0 });

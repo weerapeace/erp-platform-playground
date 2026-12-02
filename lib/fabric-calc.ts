@@ -64,6 +64,8 @@ export type FabricResult = {
   /** ทำไมเหลือเศษ — ชิ้นที่กินหน้าผ้าไม่ลงตัว (เรียงจากเสียพื้นที่มากสุด) */
   fitHints?: { label: string; w: number; perRow: number; leftoverCm: number; suggestFaceCm: number | null }[];
   naiveYards: number;         // วิธีเดิม (พื้นที่ ÷ หน้ากว้าง) — ไว้เทียบให้เห็นส่วนต่าง
+  /** ชิ้นที่สั่งให้วาง (จาก input) — qty = ทั้งงาน · sim = ที่จำลองจริง (ล็อตใหญ่ย่อสัดส่วน) → ผังเช็กว่าวางครบไหม (2026-12-02) */
+  wanted?: { key: string; label: string; qty: number; sim: number }[];
 };
 
 export const YARD_CM = 91.44;
@@ -177,7 +179,10 @@ export function packFabric(input: FabricInput): FabricResult {
 
   // "วางได้คุ้มแค่ไหน" = พื้นที่ชิ้น ÷ ผ้าที่การวางกินจริง (ยังไม่รวมเผื่อเสีย) — ตัวชี้วัดคุณภาพการวางล้วน ๆ
   const packAreaCm2 = usedLengthCm * face;
+  const wanted: FabricResult["wanted"] = input.pieces.filter((p) => (Number(p.width_cm) || 0) > 0 && (Number(p.length_cm) || 0) > 0 && Math.floor(Number(p.qty) || 0) > 0)
+    .map((p) => { const n = Math.floor(Number(p.qty) || 0); return { key: p.key, label: p.label, qty: n, sim: simRatio < 1 ? Math.max(1, Math.round(n * simRatio)) : n }; });
   const res: FabricResult = {
+    wanted,
     ok: true,
     totalPieces: wantTotal,          // จำนวนชิ้นจริงที่ต้องตัด (ไม่ใช่จำนวนที่จำลอง)
     usedLengthCm,
@@ -351,3 +356,58 @@ function emptyResult(error: string, totalPieces: number, pieceAreaCm2: number): 
 
 export const fmtCm = (v: number) => `${Math.round(v * 10) / 10} ${tr("ซม.", "cm")}`;
 export const fmtYard = (v: number) => `${(Math.round(v * 100) / 100).toLocaleString("th-TH")} ${tr("หลา", "yd")}`;
+
+// ── ผังแบบผืน/แผ่น: รวมผืนที่วางเหมือนกัน + เช็กชิ้นครบ (เจ้าของขอ 2026-12-02 "บางชิ้นไม่โชว์ ไม่แจ้งเรา") ──
+export type SheetGroup = { sig: string; sheets: number[]; rows: FabricRow[] };
+/** รวมผืนที่ชิ้น+ตำแหน่งเหมือนกันเป็นแบบเดียว (เรียงตามผืนแรกที่เจอ) · rows ของแบบ = ของผืนแรก (y ภายในผืน) */
+export function groupLayoutSheets(rows: FabricRow[]): SheetGroup[] {
+  const bySheet = new Map<number, FabricRow[]>();
+  for (const r of rows) { const s = r.sheetIndex ?? 0; (bySheet.get(s) ?? bySheet.set(s, []).get(s)!).push(r); }
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  const out = new Map<string, SheetGroup>();
+  for (const s of [...bySheet.keys()].sort((a, b) => a - b)) {
+    const rs = bySheet.get(s)!.map((r) => ({ ...r, y: r.yInSheet ?? r.y }));
+    const sig = rs.flatMap((r) => r.items.map((it) => `${it.key}@${r1(it.x)},${r1(it.y)},${r1(it.w)},${r1(it.h)}`)).sort().join("|");
+    const g = out.get(sig);
+    if (g) g.sheets.push(s); else out.set(sig, { sig, sheets: [s], rows: rs });
+  }
+  return [...out.values()];
+}
+
+/** ชื่อแบบ A, B, … Z, AA, AB … */
+export function groupLetter(i: number): string {
+  let n = i, s = "";
+  do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+  return s;
+}
+
+/** เลขผืน (0-based) → "1–9, 12, 20–22" */
+export function sheetRanges(idx: number[]): string {
+  const a = [...idx].sort((x, y) => x - y).map((x) => x + 1);
+  const parts: string[] = [];
+  for (let i = 0; i < a.length; i++) {
+    let j = i; while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+    parts.push(j > i ? `${a[i]}–${a[j]}` : String(a[i])); i = j;
+  }
+  return parts.join(", ");
+}
+
+export type PieceCheckRow = { key: string; label: string; need: number; placed: number; ok: boolean };
+/**
+ * ชิ้นวางครบไหม: นับชิ้นในผังเทียบกับที่ต้องมี
+ *   expected (ผู้เรียกส่ง เช่น ชิ้นทั้งงาน) > result.wanted (จาก packFabric) · ล็อตใหญ่ที่จำลองบางส่วน = เทียบกับที่จำลอง (sampled=true)
+ */
+export function layoutPieceCheck(result: FabricResult | null | undefined, expected?: { key: string; label: string; need: number }[] | null): { rows: PieceCheckRow[]; ok: boolean; sampled: boolean; missing: number } {
+  if (!result) return { rows: [], ok: true, sampled: false, missing: 0 };
+  const placed = new Map<string, number>();
+  const firstLabel = new Map<string, string>();
+  for (const r of result.rows) for (const it of r.items) { placed.set(it.key, (placed.get(it.key) ?? 0) + 1); if (!firstLabel.has(it.key)) firstLabel.set(it.key, it.label); }
+  const sampled = !!result.sampledFrom;   // ล็อตใหญ่ = เทียบกับที่จำลอง (expected ทั้งงานใช้ไม่ได้)
+  const want = new Map<string, { label: string; need: number }>();
+  const src = expected && !sampled ? expected : (result.wanted ?? []).map((w) => ({ key: w.key, label: w.label, need: sampled ? w.sim : w.qty }));
+  for (const w of src) { const cur = want.get(w.key); want.set(w.key, { label: cur?.label ?? w.label, need: (cur?.need ?? 0) + Math.max(0, Math.round(w.need)) }); }
+  for (const [k] of placed) if (!want.has(k)) want.set(k, { label: firstLabel.get(k) ?? k, need: 0 });
+  const rows: PieceCheckRow[] = [...want.entries()].map(([key, w]) => { const pl = placed.get(key) ?? 0; return { key, label: w.label, need: w.need, placed: pl, ok: w.need === 0 || pl >= w.need }; });
+  const missing = rows.reduce((t, r) => t + Math.max(0, r.need - r.placed), 0);
+  return { rows, ok: missing === 0, sampled, missing };
+}

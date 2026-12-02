@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { calcFabricBuy, maxFit, maxQtyForFabric, nextRoundQty, splitByRatio, compareWidths, convertLength, roundBuy, unitFromUomName, type BuyInput } from "../fabric-buy";
+import { groupLayoutSheets, groupLetter, layoutPieceCheck, sheetRanges } from "../fabric-calc";
 
 // ชิ้น 50×50 ×2 ต่อใบ บนหน้าใช้ได้ 100 ซม. → แถวละ 2 ชิ้น = 1 ใบ/แถว ยาว 50 ซม.
 const base: BuyInput = {
@@ -315,5 +316,29 @@ describe("คำนวณย้อนกลับ ผ้ามีเท่าน
   it("แบ่งตามสัดส่วน (เศษมากได้ก่อน)", () => {
     expect(splitByRatio({ a: 1, b: 1, c: 2 }, 10)).toEqual({ a: 3, b: 2, c: 5 });
     expect(splitByRatio({ a: 0, b: 3 }, 7)).toEqual({ a: 0, b: 7 });
+  });
+});
+
+describe("ผังแบบแผ่น: รวมแบบ + ตรวจชิ้นครบ (2026-12-02)", () => {
+  const P = [["ตัว", 55, 25.5], ["ปาก", 13.7, 53.5], ["ก้น", 35.6, 20.7], ["ตัว", 55, 25.5], ["สาย", 7, 100], ["สาย", 7, 100], ["สาย", 7, 100], ["สาย", 7, 100]] as const;
+  const b: BuyInput = { pieces: P.map(([l, w, h], i) => ({ key: "k" + i, label: l, width_cm: w, length_cm: h, per_unit: 1 })), qty: 100, face_width_cm: 78, trim_cm: 3, gap_cm: 1, waste_pct: 3, unit: "yd", panel: { max_cm: 110, edge_cm: 1 } };
+  it("105 แผ่น รวมเป็นไม่กี่แบบ และครอบคลุมทุกแผ่น · ชิ้นครบ", () => {
+    const r = calcFabricBuy(b);
+    const g = groupLayoutSheets(r.layout!.rows);
+    expect(g.reduce((n, x) => n + x.sheets.length, 0)).toBe(r.layout!.sheetsDrawn);
+    expect(g.length).toBeLessThan(r.layout!.sheetsDrawn!);
+    const c = layoutPieceCheck(r.layout, null);
+    expect(c.ok).toBe(true);
+    expect(c.rows.find((x) => x.key === "k0")!.placed).toBe(100);
+  });
+  it("ขาดชิ้น → ไม่ครบ + นับที่ขาด", () => {
+    const r = calcFabricBuy({ ...b, qty: 2 });
+    const c = layoutPieceCheck(r.layout, [{ key: "k0", label: "ตัว", need: 5 }]);
+    expect(c.ok).toBe(false);
+    expect(c.missing).toBe(3);
+  });
+  it("ชื่อแบบ + ช่วงผืน", () => {
+    expect(groupLetter(0)).toBe("A"); expect(groupLetter(25)).toBe("Z"); expect(groupLetter(26)).toBe("AA");
+    expect(sheetRanges([0, 1, 2, 5, 7, 8])).toBe("1–3, 6, 8–9");
   });
 });

@@ -11,11 +11,14 @@
 //   ป้ายในกล่อง (เจ้าของขอ 2026-11-13): เลขชิ้นในวงกลม + ชื่อชิ้น + ขนาด · ตัวหนังสือย่อตามกล่อง ไม่ล้น · ชิ้นสูงแคบเขียนแนวตั้ง · เล็กมาก = เลขอย่างเดียว
 //     numbers = เลขชิ้นจากผู้เรียก (ให้ตรงกับตาราง/ใบวิธีตัด — lib/fabric-cut-sheet pieceNumbers) · ไม่ส่ง = เรียงตามที่เจอในผัง
 //
+//   ผืน/แผ่น (2026-12-02): รวมผืนที่วางเหมือนกันเป็น "แบบ A × N ผืน" แสดงครบทุกแบบ (เดิมวาด 10 ผืนแรก → ชิ้นที่อยู่ผืนหลังไม่โชว์)
+//     + แถบตรวจชิ้น (วางได้/ต้องมี · ไม่ครบ = แดง) · กดชื่อชิ้น = เลื่อนไปที่แรกที่มีชิ้นนั้น + ไฮไลต์ · ช่อง "ไปผืนที่…"
+//     ต้องมีกี่ชิ้น = expected (ผู้เรียกส่ง) หรือ result.wanted (packFabric ใส่ให้เอง)
 //   ⚠️ วาดด้วยหน่วย "ซม." ตรง ๆ ใน viewBox (ไม่คูณ scale เอง) — ภาพจึงไม่ถูกบีบเมื่อผ้ายาว
 // ============================================================
 
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
-import type { FabricResult, FabricRow } from "@/lib/fabric-calc";
+import { groupLayoutSheets, groupLetter, layoutPieceCheck, sheetRanges, type FabricResult, type FabricRow } from "@/lib/fabric-calc";
 import { useT } from "@/components/i18n";
 import { outlineWaste, placedOutline, ptsAttr, type Pt, type ShapeMode } from "@/lib/piece-outline";
 
@@ -32,15 +35,15 @@ const PALETTE = [
 ];
 
 const W = 360;            // ความกว้างภาพตั้งต้น (px) — หน้าผ้าเต็มความกว้างนี้
-const MAX_SHEETS = 10;    // ผ้าผืน: วาดไม่เกินกี่ผืน (ผืนที่เหลือหน้าตาเหมือนกัน)
+const MAX_GROUPS = 80;    // ผ้าผืน: วาดไม่เกินกี่แบบ (ผืนที่วางเหมือนกันรวมเป็นแบบเดียว)
 const LABEL_H = 18;       // ความสูงป้ายเหนือแต่ละแถบ (px)
 
-type Strip = { label: string; len: number; rows: FabricRow[] };
+type Strip = { label: string; len: number; rows: FabricRow[]; sheets?: number[] };
 
 /** ป้ายที่เป็นแค่ขนาด เช่น "26×55" หรือ "26 x 55 ซม." (ไม่มีชื่อชิ้น) */
 const SIZE_ONLY = /^\s*\d+(\.\d+)?\s*[×x]\s*\d+(\.\d+)?\s*(ซม\.|cm)?\s*$/;
 
-export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, numbers, width = W, maxHeight = 520, outlines, shapeMode = "box" }: {
+export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, numbers, width = W, maxHeight = 520, outlines, shapeMode = "box", expected }: {
   result: FabricResult;
   faceWidthCm: number;
   sheetLengthCm?: number | null;
@@ -55,10 +58,16 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
   outlines?: Record<string, Pt[]>;
   /** วิธีแสดง: box = กรอบที่วาง (เดิม) · shape = ทรงจริง · both = กรอบอ่อน + ทรงเข้ม */
   shapeMode?: ShapeMode;
+  /** ต้องมีชิ้นละกี่ชิ้น (ทั้งงาน) — ไม่ส่ง = ใช้ result.wanted จาก packFabric */
+  expected?: { key: string; label: string; need: number }[] | null;
 }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, h: 0, total: 1 });
+  const [hl, setHl] = useState<string | null>(null);          // ชิ้นที่ไฮไลต์ (กดจากแถบตรวจ)
+  const [goTo, setGoTo] = useState("");
+  const [goMsg, setGoMsg] = useState("");
+  const stripRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   // สีต่อชนิดชิ้น (ตาม key ของบรรทัด)
   const colorOf = useMemo(() => {
@@ -76,22 +85,43 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
 
   const scale = faceWidthCm > 0 ? width / faceWidthCm : 1;          // px ต่อ ซม.
 
-  // แถบผ้า: ม้วน = แถบเดียว · ผืน = ทีละผืน (ไม่เกิน MAX_SHEETS)
+  // แถบผ้า: ม้วน = แถบเดียว · ผืน = รวมผืนที่วางเหมือนกันเป็นแบบ (ไม่เกิน MAX_GROUPS แบบ)
   const totalSheets = mode === "sheet" ? (result.sheetsUsed ?? 0) : 1;
   const drawable = mode === "sheet" ? (result.sheetsDrawn ?? result.sheetsUsed ?? 0) : 1;
-  const shownSheets = Math.min(drawable, MAX_SHEETS);
+  const groups = useMemo(() => (mode === "sheet" ? groupLayoutSheets(result.rows) : []), [mode, result.rows]);
+  const shownGroups = Math.min(groups.length, MAX_GROUPS);
+  const drawnSheets = groups.reduce((n, g) => n + g.sheets.length, 0);
   const strips = useMemo<Strip[]>(() => {
-    if (mode === "sheet" && drawable > 0) {
-      return Array.from({ length: shownSheets }, (_, s) => ({
-        label: t(`ผืนที่ ${s + 1}`, `Sheet ${s + 1}`), len: Number(sheetLengthCm) || 0,
-        rows: result.rows.filter((r) => (r.sheetIndex ?? 0) === s).map((r) => ({ ...r, y: r.yInSheet ?? r.y })),
+    if (mode === "sheet" && drawable > 0 && groups.length) {
+      return groups.slice(0, MAX_GROUPS).map((g, gi) => ({
+        label: groups.length === 1 && g.sheets.length === 1 ? t("ผืนที่ 1", "Sheet 1")
+          : t(`แบบ ${groupLetter(gi)} × ${g.sheets.length} ผืน (ผืนที่ ${sheetRanges(g.sheets)})`, `Layout ${groupLetter(gi)} × ${g.sheets.length} sheets (#${sheetRanges(g.sheets)})`),
+        len: Number(sheetLengthCm) || 0, rows: g.rows, sheets: g.sheets,
       }));
     }
     // ล็อตใหญ่ (จำลองบางส่วน) = วาดเท่าที่จำลองจริง · ปกติ = ยาวเท่าที่ใช้
     const drawn = result.rows.reduce((m, r) => Math.max(m, r.y + r.height), 0);
     const len = result.sampledFrom ? drawn : Math.max(drawn, result.usedLengthCm || 0);
     return [{ label: t("ผ้าม้วน (ต่อเนื่อง)", "Roll fabric (continuous)"), len: Math.max(1, len), rows: result.rows }];
-  }, [mode, drawable, shownSheets, sheetLengthCm, result, t]);
+  }, [mode, drawable, groups, sheetLengthCm, result, t]);
+  const check = useMemo(() => layoutPieceCheck(result, expected), [result, expected]);
+  useEffect(() => { setHl(null); setGoMsg(""); }, [result]);
+  // เลื่อนไปผืนแบบที่ / ตำแหน่งในม้วน
+  const scrollToStrip = (i: number) => { const el = box.current, st = stripRefs.current[i]; if (el && st) el.scrollTo({ top: st.offsetTop - 2, behavior: "smooth" }); };
+  const focusPiece = (key: string) => {
+    if (hl === key) { setHl(null); return; }
+    setHl(key); setGoMsg("");
+    if (mode === "sheet") { const i = strips.findIndex((st) => st.rows.some((r) => r.items.some((it) => it.key === key))); if (i >= 0) scrollToStrip(i); return; }
+    let y = Infinity; for (const r of result.rows) for (const it of r.items) if (it.key === key) y = Math.min(y, it.y);
+    if (isFinite(y) && box.current) box.current.scrollTo({ top: Math.max(0, LABEL_H + y * scale - 24), behavior: "smooth" });
+  };
+  const goSheet = () => {
+    const n = Math.floor(Number(goTo));
+    if (!(n >= 1)) return;
+    const i = strips.findIndex((st) => st.sheets?.includes(n - 1));
+    if (i < 0) { setGoMsg(n > totalSheets ? t(`มีแค่ ${totalSheets} ผืน`, `Only ${totalSheets} sheets`) : t(`ผืนที่ ${n} ไม่ได้วาด (ล็อตใหญ่จำลองบางส่วน)`, `Sheet ${n} not drawn (large lot sampled)`)); return; }
+    setGoMsg(t(`ผืนที่ ${n} = แบบ ${groupLetter(i)}`, `Sheet ${n} = layout ${groupLetter(i)}`)); scrollToStrip(i);
+  };
 
   const sync = useCallback(() => {
     const el = box.current; if (!el) return;
@@ -121,7 +151,7 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
     const h = st.len;
     const gridN = Math.max(0, Math.floor(h / 10) + 1);
     return (
-      <div key={key} className={key > 0 ? "mt-3" : ""}>
+      <div key={key} ref={(el) => { stripRefs.current[key] = el; }} className={key > 0 ? "mt-3" : ""}>
         <div className="sticky top-0 z-[1] bg-white/90 text-center text-[11px] text-slate-500" style={{ lineHeight: `${LABEL_H}px` }}>{st.label} · {t(`ยาว ${fmt(st.len)} ซม.`, `${fmt(st.len)} cm long`)}</div>
         <svg width={width} height={Math.max(24, h * scale)} viewBox={`0 0 ${faceWidthCm} ${h}`} preserveAspectRatio="none"
           className="block rounded border-2 border-slate-300 bg-slate-100" role="img" aria-label={t(`ผังการวาง ${st.label}`, `Layout ${st.label}`)}>
@@ -155,11 +185,12 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
             const off = showSub ? (fs * 0.55) / scale : 0;
             const rot = vert ? `rotate(-90 ${cx} ${cy})` : undefined;
             return (
-              <g key={`${r.y}-${ii}`}>
+              <g key={`${r.y}-${ii}`} opacity={hl && hl !== it.key ? 0.22 : 1}>
                 <rect x={it.x} y={it.y} width={it.w} height={it.h} fill={shapeMode === "shape" && (outlines?.[it.key] || it.pts) ? "none" : c.fill} fillOpacity={shapeMode === "both" && (outlines?.[it.key] || it.pts) ? (it.pts ? 0.18 : 0.4) : 1}
                   stroke={c.stroke} strokeOpacity={shapeMode !== "box" && (outlines?.[it.key] || it.pts) ? (it.pts ? 0.25 : 0.45) : 1} strokeDasharray={shapeMode === "shape" && (outlines?.[it.key] || it.pts) ? `${2 / scale} ${2 / scale}` : undefined} strokeWidth={0.8 / scale} rx={1.5 / scale}>
                   <title>{`${no != null ? `${no}. ` : ""}${named ? `${it.label} · ` : ""}`}{t(`${it.w}×${it.h} ซม.${it.rotated ? " (หมุน 90°)" : ""} · ตำแหน่ง ${fmt(it.y)} ซม.`, `${it.w}×${it.h} cm${it.rotated ? " (rotated 90°)" : ""} · position ${fmt(it.y)} cm`)}</title>
                 </rect>
+                {hl === it.key && <rect x={it.x} y={it.y} width={it.w} height={it.h} fill="none" stroke="#e11d48" strokeWidth={2.2 / scale} rx={1.5 / scale} style={{ pointerEvents: "none" }} />}
                 {(() => {
                   const ol = outlines?.[it.key];
                   const own = it.pts && it.pts.length >= 3 ? it.pts : null;   // วางตามทรงจริง = มีจุดของตัวเอง
@@ -211,6 +242,39 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
         </p>
         <span className="text-[11px] text-slate-400">{scrollable ? t("ปัด/ลากขึ้นลงเพื่อเลื่อน", "Swipe/drag up or down to scroll") : t("พื้นที่เทา = เศษที่เหลือ", "Grey = leftover scrap")}</span>
       </div>
+      {check.rows.length > 0 && (
+        <div className={`rounded-lg px-2.5 py-1.5 text-[12px] ${check.ok ? "bg-emerald-50 text-emerald-800" : "bg-rose-50 text-rose-800"}`} data-piece-check>
+          <div className="mb-1 flex flex-wrap items-center gap-x-2">
+            <b className="font-semibold">{check.ok
+              ? t(`ชิ้นครบ ${check.rows.reduce((n, r) => n + r.placed, 0).toLocaleString()} / ${check.rows.reduce((n, r) => n + r.need, 0).toLocaleString()}`, `All pieces placed`)
+              : t(`วางไม่ครบ ขาด ${check.missing.toLocaleString()} ชิ้น`, `${check.missing} pieces not placed`)}</b>
+            <span className="text-[11px] opacity-75">{check.sampled ? t("ล็อตใหญ่: นับจากส่วนที่จำลอง", "Large lot: counted from the simulated part") : t("กดชื่อชิ้น = ไปดูว่าอยู่ตรงไหน", "Tap a piece to find it")}</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {check.rows.map((r) => {
+              const no = numOf(r.key), c = colorOf(r.key);
+              return (
+                <button key={r.key} type="button" onClick={() => focusPiece(r.key)} title={t("กด = ไปที่ชิ้นนี้ · กดอีกครั้ง = เลิกไฮไลต์", "Tap = find · tap again = clear")}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] ${hl === r.key ? "border-rose-400 bg-white ring-2 ring-rose-300" : r.ok ? "border-emerald-200 bg-white" : "border-rose-300 bg-white"}`}>
+                  {no != null && <span className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold" style={{ background: c.fill, color: c.text }}>{no}</span>}
+                  <span className="max-w-[9rem] truncate text-slate-700">{r.label}</span>
+                  <span className={`tabular-nums ${r.ok ? "text-emerald-700" : "font-semibold text-rose-700"}`}>{r.placed.toLocaleString()}/{r.need.toLocaleString()}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {mode === "sheet" && totalSheets > 1 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500">
+          <span>{t(`${totalSheets.toLocaleString()} ผืน · ${groups.length} แบบ`, `${totalSheets} sheets · ${groups.length} layouts`)}</span>
+          <span className="ml-auto inline-flex items-center gap-1">{t("ไปผืนที่", "Go to sheet")}
+            <input value={goTo} onChange={(e) => setGoTo(e.target.value.replace(/[^0-9]/g, ""))} onKeyDown={(e) => { if (e.key === "Enter") goSheet(); }} inputMode="numeric" className="h-7 w-14 rounded-md border border-slate-200 px-1.5 text-right text-[12px] outline-none focus:border-indigo-400" />
+            <button type="button" onClick={goSheet} className="h-7 rounded-md border border-indigo-200 px-2 text-indigo-700 hover:bg-indigo-50">{t("ไป", "Go")}</button>
+          </span>
+          {goMsg && <span className="w-full text-right text-[11.5px] text-indigo-600">{goMsg}</span>}
+        </div>
+      )}
       {mode === "roll" && scrollable && (
         <div className="text-center text-[11.5px] font-medium text-indigo-600" data-layout-pos>{t(`ช่วง ${Math.round(fromCm)}–${Math.round(toCm)} ซม. จาก ${Math.round(rollLen).toLocaleString()} ซม.`, `Showing ${Math.round(fromCm)}–${Math.round(toCm)} of ${Math.round(rollLen).toLocaleString()} cm`)}</div>
       )}
@@ -229,8 +293,10 @@ export function FabricLayoutPreview({ result, faceWidthCm, sheetLengthCm, mode, 
       {result.sampledFrom && (
         <p className="text-[11px] text-amber-600">{t(`* ล็อตใหญ่: จำลองวาง ${result.sampledFrom.simulated.toLocaleString()} จาก ${result.sampledFrom.total.toLocaleString()} ชิ้น แล้วขยายสัดส่วน — ผังที่เห็นคือช่วงต้นของผ้า ยอดที่ต้องสั่งคิดครบแล้ว`, `* Large lot: simulated ${result.sampledFrom.simulated.toLocaleString()} of ${result.sampledFrom.total.toLocaleString()} pcs and scaled up — the layout shown is the start of the fabric; the order quantity already covers everything`)}</p>
       )}
-      {totalSheets > shownSheets && (
-        <p className="text-[11px] text-amber-600">{t(`* แสดง ${shownSheets} จาก ${totalSheets} ผืน (ผืนที่เหลือวางแบบเดียวกัน) — ยอดที่ต้องสั่งด้านบนคิดครบทุกผืนแล้ว`, `* Showing ${shownSheets} of ${totalSheets} sheets (the rest use the same layout) — the order quantity above already covers every sheet`)}</p>
+      {mode === "sheet" && (groups.length > shownGroups || totalSheets > drawnSheets) && (
+        <p className="text-[11px] text-amber-600">{groups.length > shownGroups
+          ? t(`* แสดง ${shownGroups} จาก ${groups.length} แบบ — ยอดที่ต้องสั่งคิดครบทุกผืนแล้ว`, `* Showing ${shownGroups} of ${groups.length} layouts — the order quantity covers every sheet`)
+          : t(`* ล็อตใหญ่: วาด ${drawnSheets.toLocaleString()} จาก ${totalSheets.toLocaleString()} ผืน (จำลองบางส่วนแล้วขยายผล) — ยอดที่ต้องสั่งคิดครบทุกผืนแล้ว`, `* Large lot: drew ${drawnSheets} of ${totalSheets} sheets (sampled) — the order quantity covers every sheet`)}</p>
       )}
     </div>
   );

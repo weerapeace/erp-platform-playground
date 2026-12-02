@@ -22,6 +22,7 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { ComponentPicker, type BomComponent } from "@/components/material-picker";
 import { MoMultiPickerModal } from "@/components/mo-picker";
 import { FabricLayoutPreview } from "@/components/design-sheet-detail/fabric-layout-preview";
+import { layoutPieceCheck } from "@/lib/fabric-calc";
 import { BomEditorModal } from "@/components/bom-editor-modal";
 import type { EditorPiece, ShapeEditorResult } from "@/components/pattern-sheet/shape-editor";
 import type { NestResult } from "@/lib/pattern-nest";
@@ -518,6 +519,10 @@ export function FabricBuyCalc() {
     if (est > cur.q) setRevBump({ ...cur, fit: cur.q, q: est, n: cur.n + 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calcDir, rev, tsOk, lb, nestOn, dIn.qty]);
+  // ชิ้นที่ต้องมีทั้งงาน → ผังเช็กวางครบ + เตือนในสรุป (2026-12-02)
+  const expected = useMemo(() => dIn.pieces.filter((p) => p.width_cm > 0 && p.length_cm > 0 && (Number(p.total) > 0 || p.per_unit > 0))
+    .map((p) => ({ key: p.key, label: p.label || `${p.width_cm}×${p.length_cm}`, need: Math.round(Number(p.total) > 0 ? Number(p.total) : p.per_unit * dIn.qty) })), [dIn]);
+  const pcheck = useMemo(() => layoutPieceCheck(eff.layout ?? null, expected), [eff.layout, expected]);
   const adj = useMemo(() => adjustedPieces(input), [input]);
   const nums = useMemo(() => pieceNumbers(adj), [adj]);
   const fp = useMemo(() => piecesFingerprint(pieces), [pieces]);
@@ -871,6 +876,7 @@ export function FabricBuyCalc() {
           <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{res.error}</div>
         ) : calcDir === "have" && rev ? revView(rev) : (
           <>
+            {!pcheck.ok && !pcheck.sampled && <div className="mb-2 rounded-lg bg-rose-50 px-3 py-1.5 text-[12px] text-rose-800"><b>ผังวางไม่ครบ ขาด {fmt(pcheck.missing, 0)} ชิ้น</b> ({pcheck.rows.filter((r) => !r.ok).map((r) => `${r.label} ${fmt(r.placed, 0)}/${fmt(r.need, 0)}`).join(" · ")}) — ยอดซื้ออาจไม่พอ ลองเพิ่มหน้ากว้าง/ความยาวแผ่น หรือเปลี่ยนวิธีวาง</div>}
             {nestOn && tsOk && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขคิดจาก <b>วางตามทรงจริง</b> ({tsOk.sheets != null ? `${fmt(tsOk.sheets, 0)} แผ่น` : `ยาว ${fmt(tsOk.usedCm / 100)} ม.`}){nestBetter ? <> · ประหยัดกว่าวางเป็นกรอบ {fmt(res.need - eff.need)} {u}</> : <> · ยาวกว่าวางเป็นกรอบ (เลือก "ทรงจริง" ไว้)</>}{tsOk.approx ? " · แผ่นท้าย ๆ ประมาณจากพื้นที่" : ""}</div>}
             {/* มือถือ: แถบเล็ก */}
             <div className="flex items-baseline gap-3 text-[12px] text-slate-600 lg:hidden">
@@ -1082,7 +1088,7 @@ export function FabricBuyCalc() {
             : wide && (<>
             {(eff.layout ?? res.layout) && (
               <div>
-                <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
+                <FabricLayoutPreview expected={expected} result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} width={Math.max(160, sumPane.width - 44)} maxHeight={layoutMaxH} />
                 {nestStatus}
                 {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามทรงจริงยังคิดได้เฉพาะผ้าม้วน (ตัดต่อเนื่อง / ตัดเป็นแผ่น) — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
               </div>
@@ -1100,7 +1106,7 @@ export function FabricBuyCalc() {
           <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold text-slate-500"><Icon name="layout-grid" /> ผังการวาง <span className="font-normal text-slate-400">หน้า {fmt(res.usable_width_cm, 1)} ซม.</span><span className="ml-auto flex flex-wrap gap-1">{nestSwitch}{shapeSwitch}</span></div>
             {(eff.layout ?? res.layout) && (
               <div className="mt-3">
-                <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} />
+                <FabricLayoutPreview expected={expected} result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode} />
                 {nestStatus}
                 {shaped && form === "sheet" && <div className="mt-2 text-[12px] text-amber-700">ผ้าผืน: วางตามทรงจริงยังคิดได้เฉพาะผ้าม้วน (ตัดต่อเนื่อง / ตัดเป็นแผ่น) — ตอนนี้ใช้กรอบของชิ้นทรงพิเศษ</div>}
               </div>
@@ -1120,7 +1126,7 @@ export function FabricBuyCalc() {
             {(nestSwitch || shapeSwitch) && <span className="ml-auto flex flex-wrap gap-1">{nestSwitch}{shapeSwitch}</span>}
           </div>
           <div className="overflow-x-auto">
-            <FabricLayoutPreview result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode}
+            <FabricLayoutPreview expected={expected} result={eff.layout ?? res.layout!} faceWidthCm={res.usable_width_cm} sheetLengthCm={layoutSheetLen(input, res)} mode={res.panel ? "sheet" : form} numbers={nums} outlines={outlines} shapeMode={shapeMode}
               width={Math.round(Math.min(1500, Math.max(320, (typeof window !== "undefined" ? window.innerWidth : 1200) - 160)) * fullZoom)} maxHeight={Math.max(400, winH - 230)} />
           </div>
         </ERPModal>
