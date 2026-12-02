@@ -4,7 +4,7 @@
  * แผงข้างของหน้าผังคลัง 3D (/inventory/layout) — โหมด "ดูของ" กับ "จัดผัง" ตามระดับที่ดูอยู่ (สาขา / ตึก / ชั้น)
  * ทุกการแก้เรียกฟังก์ชันจาก page.tsx (ซึ่งบันทึกอัตโนมัติ + ย้อนกลับได้) — แผงนี้ไม่ยิง API เอง
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
 import {
@@ -136,17 +136,37 @@ function ZoneColorsCard({ stockZones, zoneColors, api }: { stockZones: WhStockZo
   );
 }
 
-/** ช่องตัวเลขแก้แล้วกด Enter/คลิกออก ถึงบันทึก + ปุ่ม −/+ */
+/** ช่องตัวเลขแก้แล้วกด Enter/คลิกออก ถึงบันทึก + ปุ่ม −/+ · ชี้ช่องแล้วหมุนลูกกลิ้ง = เพิ่ม/ลดทีละขั้น (Shift = ทีละ 10 ขั้น · เจ้าของขอ 2026-12-02) */
 function NumField({ label, value, step = 1, min, max, onCommit, unit }: { label: string; value: number; step?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
   const [txt, setTxt] = useState(String(value));
   useEffect(() => setTxt(String(value)), [value]);
-  const commit = (v: number) => { const c = Math.min(max, Math.max(min, Math.round(v / step) * step)); setTxt(String(value)); if (c !== value) onCommit(c); };   // ถ้าระบบไม่รับ (เช่น ชนตึกอื่น) ช่องกลับเป็นค่าเดิม · รับแล้วค่าใหม่ตามมาเอง
+  const round = (v: number) => Math.round(Math.round(v / step) * step * 1000) / 1000;
+  const commit = (v: number) => { const c = Math.min(max, Math.max(min, round(v))); setTxt(String(value)); if (c !== value) onCommit(c); };   // ถ้าระบบไม่รับ (เช่น ชนตึกอื่น) ช่องกลับเป็นค่าเดิม · รับแล้วค่าใหม่ตามมาเอง
+  // ลูกกลิ้ง: ต้องผูกแบบ passive:false ถึงกันหน้าเลื่อนได้ · รวมหลายคลิกในช่วงสั้น ๆ แล้วบันทึกครั้งเดียว (ไม่ยิงบันทึกทุกคลิก)
+  const wheelRef = useRef<HTMLInputElement>(null);
+  const live = useRef({ value, onCommit, pending: null as number | null, timer: 0 as ReturnType<typeof setTimeout> | 0 });
+  live.current.value = value; live.current.onCommit = onCommit;
+  useEffect(() => {
+    const el = wheelRef.current; if (!el) return;
+    const h = (e: WheelEvent) => {
+      e.preventDefault();
+      const L = live.current;
+      const base = L.pending ?? L.value;
+      const next = Math.min(max, Math.max(min, round(base + (e.deltaY < 0 ? 1 : -1) * step * (e.shiftKey ? 10 : 1))));
+      L.pending = next; setTxt(String(next));
+      if (L.timer) clearTimeout(L.timer);
+      L.timer = setTimeout(() => { const v = L.pending; L.pending = null; L.timer = 0; if (v != null && v !== L.value) L.onCommit(v); }, 250);
+    };
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [min, max, step]);
   return (
     <label className="flex items-center justify-between gap-2 py-1 text-sm">
       <span className="text-slate-500">{label}</span>
       <span className="flex items-center gap-1">
         <button type="button" className={`${btn} w-8 px-0`} onClick={() => commit(value - step)} aria-label={`ลด${label}`}><Icon name="minus" /></button>
-        <input className="h-8 w-16 rounded-lg border border-slate-200 px-1 text-center text-sm" inputMode="decimal" value={txt}
+        <input ref={wheelRef} title="หมุนลูกกลิ้งเพื่อเพิ่ม/ลด (Shift = ทีละ 10)" className="h-8 w-16 rounded-lg border border-slate-200 px-1 text-center text-sm" inputMode="decimal" value={txt}
           onChange={(e) => setTxt(e.target.value)} onBlur={() => commit(Number(txt) || value)} onKeyDown={(e) => { if (e.key === "Enter") commit(Number(txt) || value); }} />
         <button type="button" className={`${btn} w-8 px-0`} onClick={() => commit(value + step)} aria-label={`เพิ่ม${label}`}><Icon name="plus" /></button>
         {unit && <span className="w-4 text-xs text-slate-400">{unit}</span>}

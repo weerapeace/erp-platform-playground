@@ -104,10 +104,21 @@ export function WarehouseView() {
   // ── โหลด ──────────────────────────────────────────────────────────────────
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
+    const v0 = version.current;
     try {
       const res = await apiFetch("/api/inventory/layout");
       const json = (await res.json()) as WhLayoutResponse;
       if (!res.ok || json.error) throw new Error(json.error ?? "โหลดไม่ได้");
+      // แก้ผังระหว่างที่โหลดอยู่ / ยังบันทึกไม่เสร็จ = อย่าเอาผังจากเซิร์ฟเวอร์มาทับ (เคยทำให้ "ลบแล้วเด้งกลับ" และบันทึกผังเก่าทับ)
+      // → รับเฉพาะกล่อง/ถังขยะ/ค่าตั้ง ส่วนผังในเครื่องคงไว้ แล้วรอบบันทึกถัดไปจะดึงใหม่เอง
+      const busy = quiet && (version.current !== v0 || pending.current.size > 0 || flushing.current);
+      const cur = dataRef.current;
+      if (busy && cur) {
+        const nd = { ...cur, boxes: json.boxes, boxSizes: json.boxSizes, trash: json.trash, templates: json.templates, zoneColors: json.zoneColors };
+        dataRef.current = nd; setData(nd); setError(null);
+        return;
+      }
+      dataRef.current = json;
       setData(json); setError(null);
       // ลิงก์จากป้าย QR: ?box=BX-0001 → เปิดชั้นนั้น + เลือกกล่อง (ครั้งแรกเท่านั้น)
       if (!deepBox.current) {
@@ -984,6 +995,13 @@ export function WarehouseView() {
         const json = await post({ action: "save_box", box: { id: newId(), floor_id: floor.id, ...place, w_cm: sz.w_cm, d_cm: sz.d_cm, h_cm: sz.h_cm, size_name: sz.name, contents: [] } });
         const bx = json.box as WhBox;
         setBoxes((l) => [...l, bx]);
+        // กองที่ยังไม่มีชื่อ (เพิ่มก่อนมีระบบกล่อง) = ตั้งชื่อ K-xx ให้ จะได้ค้น/พิมพ์ป้ายรู้ว่ากองไหน
+        const st = place.stack_id ? floorItems.find((x) => x.id === place.stack_id) : undefined;
+        if (st && !st.label) {
+          const used = [...floorRacks.map((r) => r.code), ...floorItems.map((v) => v.label).filter(Boolean)];
+          const label = nextRackCode(used, "K");
+          commit((t) => ({ ...t, items: t.items.map((v) => (v.id === st.id ? { ...v, label } : v)) }), [{ kind: "floor", id: floor.id }], `ตั้งชื่อกอง ${label}`);
+        }
         setSel({ kind: "box", id: bx.id });
         toast.undo(`เพิ่มกล่อง ${bx.code} แล้ว`, () => void api.deleteBox(bx, true));
       } catch (e) { toast.error(e instanceof Error ? e.message : "เพิ่มกล่องไม่ได้"); }
@@ -1010,6 +1028,7 @@ export function WarehouseView() {
     },
     deleteBox: async (bx, quiet) => {
       try {
+        await flushNow(); await gate.current;
         await post({ action: "delete_box", id: bx.id });
         await load(true);
         if (sel?.kind === "box" && sel.id === bx.id) setSel(null);
@@ -1226,6 +1245,27 @@ export function WarehouseView() {
     hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน (คลิกขวาลาก = เลื่อน)", resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน",
     measure: "วัดระยะ: กดค้างที่พื้นแล้วลาก · แตะ = ล้างเส้น", wall: "วาดผนัง: กดค้างที่พื้นแล้วลากตามแนวผนัง", rail: "วาดราวกั้น: กดค้างที่พื้นแล้วลากเป็นเส้น",
   };
+
+  // ── แท่นวางกองกล่อง = เท่ากล่องใบใหญ่สุดในกอง (เจ้าของขอ 2026-12-02) ──
+  // ทุกครั้งที่กล่องในกองเปลี่ยน (เพิ่ม/ย้าย/ลบ/เปลี่ยนขนาด) → ปรับกว้าง×ลึกของกองให้พอดี (กลางกองอยู่ที่เดิม) · ชนของอื่น = คงขนาดเดิม
+  const fitKey = editable && floor ? (data?.boxes ?? []).filter((b) => b.stack_id && b.floor_id === floor.id).map((b) => `${b.stack_id}:${b.w_cm}x${b.d_cm}`).sort().join("|") + "#" + floorItems.filter((x) => x.kind === "box_stack").map((x) => `${x.id}:${x.width}x${x.depth}`).join("|") : "";
+  useEffect(() => {
+    if (!fitKey || !floor) return;
+    const boxes = data?.boxes ?? [];
+    const patch = new Map<string, WhFloorItem>();
+    for (const st of floorItems.filter((x) => x.kind === "box_stack")) {
+      const list = boxes.filter((b) => b.stack_id === st.id);
+      if (!list.length) continue;
+      const w = Math.round(Math.max(...list.map((b) => b.w_cm)) * 10) / 1000, d = Math.round(Math.max(...list.map((b) => b.d_cm)) * 10) / 1000;
+      if (Math.abs(w - st.width) < 0.005 && Math.abs(d - st.depth) < 0.005) continue;
+      const cx = st.pos_x + st.width / 2, cy = st.pos_y + st.depth / 2;
+      const cand = { ...st, width: w, depth: d, rot: 0, pos_x: Math.round(Math.max(0, cx - w / 2) * 1000) / 1000, pos_y: Math.round(Math.max(0, cy - d / 2) * 1000) / 1000 };
+      const others = floorItems.filter((x) => !patch.has(x.id)).concat([...patch.values()]);
+      if (itemFits(cand, others, floorRacks, floorParts, area.w, area.d)) patch.set(st.id, cand);
+    }
+    if (patch.size) commit((t) => ({ ...t, items: t.items.map((v) => patch.get(v.id) ?? v) }), [{ kind: "floor", id: floor.id }], "ปรับแท่นวางให้เท่ากล่อง");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey]);
 
   // ── ประวัติผัง: โหลดเมื่อเปิดผังชั้นในโหมดจัดผัง · ออกจากโหมดจัดผัง/เปลี่ยนชั้น = จด "หลังแก้" ให้ชั้นที่แก้ ──
   const loadVersions = useCallback(async (fid: string) => {
