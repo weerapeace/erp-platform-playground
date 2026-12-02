@@ -226,3 +226,38 @@ export async function exportTable(opts: ExportOptions): Promise<{ exported: numb
 
   return { exported: opts.rows.length, blocked: blocked.map(b => b.key) };
 }
+
+// ---- Public: exportWorkbook (หลายแผ่นในไฟล์เดียว) ----
+
+export type ExportSheet = { name: string; columns: ExportColumn[]; rows: Record<string, unknown>[] };
+
+/**
+ * Excel หลายแผ่นในไฟล์เดียว (เช่น แอปจัดร้าน: แผ่นเฟอร์นิเจอร์ + แผ่นกระเป๋า) — กติกาเดียวกับ exportTable
+ * กรองคอลัมน์ตามสิทธิ์ทุกแผ่น · บันทึก audit 1 ครั้ง (นับแถวรวมทุกแผ่น)
+ */
+export async function exportWorkbook(opts: {
+  filename: string; sheets: ExportSheet[]; context: ExportContext; can?: (perm: string) => boolean;
+}): Promise<{ exported: number; blocked: string[] }> {
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const XLSX: any = await loadXlsx();
+  const wb = XLSX.utils.book_new();
+  const blockedAll = new Set<string>();
+  let exported = 0;
+  for (const sh of opts.sheets) {
+    const { allowed, blocked } = filterColumnsByPermission(sh.columns, opts.can);
+    blocked.forEach((b) => blockedAll.add(b.key));
+    if (!allowed.length) continue;
+    const ws = XLSX.utils.aoa_to_sheet([allowed.map((c) => c.header), ...sh.rows.map((r) => rowToValues(r, allowed))]);
+    ws["!cols"] = allowed.map((c) => ({ wch: c.width ?? Math.max(c.header.length + 2, 12) }));
+    XLSX.utils.book_append_sheet(wb, ws, sh.name.replace(/[\/?*[\]:]/g, "-").slice(0, 31) || `Sheet${wb.SheetNames.length + 1}`);
+    exported += sh.rows.length;
+  }
+  if (!wb.SheetNames.length) throw new Error("ไม่มีคอลัมน์ที่คุณมีสิทธิ์ export — ติดต่อ admin");
+  const buf: ArrayBuffer = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  const filename = `${opts.filename}-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  triggerDownload(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
+  const cols = opts.sheets.flatMap((s) => s.columns);
+  await logExportAudit({ format: "excel", filename, rows: [], columns: cols, context: opts.context }, exported, [...blockedAll]);
+  return { exported, blocked: [...blockedAll] };
+}

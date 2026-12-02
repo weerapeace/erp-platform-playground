@@ -25,7 +25,8 @@ import { ShelfGoodsModal } from "./goods-modal";
 import { ModelSlot } from "./model-upload";
 import { PromptPanel } from "./prompt-panel";
 import { Plan2D } from "./plan-2d";
-import { Plan3D } from "./plan-3d";
+import { Plan3D, plan3dSnapshot } from "./plan-3d";
+import { exportPlanExcel, savePlanImage, stashForPrint } from "./plan-export";
 import { CatalogPanel, ChecklistPanel, ItemPanel, RoomPanel, SummaryPanel, WarningPanel } from "./panels";
 import { fmtBaht, fmtWhen, spCall, type PlanFull, type PlanVersion } from "./use-shop-planner";
 
@@ -59,6 +60,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const [saving, setSaving] = useState(false);
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [goodsFor, setGoodsFor] = useState<string | null>(null);   // ชิ้นที่เปิดป๊อปจัดกระเป๋า
+  const [busy, setBusy] = useState<null | "print" | "excel" | "image">(null);   // รอบ 3: พิมพ์/Excel/บันทึกรูป
   const fsStage = useFullscreenStage("shop_planner_fullscreen", { phoneAlways: false });
   const readOnly = !canEdit;
   const dirty = JSON.stringify(data) !== savedJson;
@@ -276,6 +278,52 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   );
 
   const goodsItem = goodsFor ? data.items.find((i) => i.id === goodsFor) ?? null : null;
+  // ── รอบ 3: ภาพ 3D มุมที่เปิดอยู่ (อยู่หน้า 2D = สลับไป 3D ชั่วครู่ ถ่าย แล้วกลับ) ──
+  const grab3d = async (): Promise<string | null> => {
+    if (view === "3d" && plan3dSnapshot.current) return plan3dSnapshot.current("image/jpeg");
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    setView("3d");
+    const t0 = Date.now();
+    while (!plan3dSnapshot.current && Date.now() - t0 < 6000) await wait(100);
+    if (plan3dSnapshot.current) await wait(1500);   // รอรูปกระเป๋า/โมเดลโหลด
+    const url = plan3dSnapshot.current?.("image/jpeg") ?? null;
+    setView("2d");
+    return url;
+  };
+  const openPrint = async () => {
+    if (busy) return;
+    const win = window.open("about:blank", "_blank");   // เปิดก่อน กันเบราว์เซอร์บล็อกป๊อปอัป
+    setBusy("print");
+    try {
+      const img3d = await grab3d();
+      const key = stashForPrint({ planId: plan.id, name: plan.name, branch: plan.branch ?? null, data, img3d });
+      const url = `/print/shop-planner?id=${encodeURIComponent(plan.id)}${key ? `&k=${encodeURIComponent(key)}` : ""}`;
+      if (win) win.location.href = url; else window.open(url, "_blank");
+      if (!key && dirty) toast.error("ส่งผังที่ยังไม่บันทึกไปหน้าพิมพ์ไม่ได้ — ใบพิมพ์จะใช้ผังที่บันทึกล่าสุด");
+    } catch (e) {
+      win?.close();
+      toast.error(e instanceof Error ? e.message : "เปิดหน้าพิมพ์ไม่สำเร็จ");
+    } finally { setBusy(null); }
+  };
+  const doExcel = async () => {
+    if (busy) return;
+    setBusy("excel");
+    try { await exportPlanExcel(data, plan.name, plan.id); toast.success("ดาวน์โหลด Excel แล้ว (แผ่นเฟอร์นิเจอร์ + กระเป๋าบนชั้น)"); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "ส่งออก Excel ไม่สำเร็จ"); }
+    finally { setBusy(null); }
+  };
+  const doImage = async () => {
+    if (busy) return;
+    setBusy("image");
+    try {
+      const shot = view === "3d" ? plan3dSnapshot.current?.("image/png") ?? null : null;
+      await savePlanImage(data, plan.name, shot);
+      toast.success(`บันทึกรูปผัง ${shot ? "3D" : "2D"} แล้ว — ดูในโฟลเดอร์ดาวน์โหลด`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกรูปไม่สำเร็จ"); }
+    finally { setBusy(null); }
+  };
+  const outBtn = "flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50";
+
   return (
     <FullscreenStage fs={fsStage} className="">
     <div className={fsStage.on ? "min-h-0 flex-1 space-y-3 overflow-y-auto" : "space-y-3"}>
@@ -290,6 +338,11 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
           {(["2d", "3d"] as const).map((v) => (
             <button key={v} type="button" onClick={() => setView(v)} className={`rounded-md px-3 py-1 ${view === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{v === "2d" ? "ผัง 2D" : "3D"}</button>
           ))}
+        </div>
+        <div className="flex gap-1">
+          <button type="button" onClick={() => void openPrint()} disabled={!!busy} className={outBtn} title="พิมพ์สรุปผัง (ภาพผัง 2D + 3D · รายการเฟอร์นิเจอร์ · กระเป๋าบนชั้น)"><Icon value="i:printer" /><span className="hidden sm:inline">{busy === "print" ? "กำลังเตรียม…" : "พิมพ์สรุป"}</span></button>
+          <button type="button" onClick={() => void doExcel()} disabled={!!busy} className={outBtn} title="ดาวน์โหลด Excel 2 แผ่น: เฟอร์นิเจอร์ + กระเป๋าบนชั้น"><Icon value="i:file-spreadsheet" /><span className="hidden sm:inline">Excel</span></button>
+          <button type="button" onClick={() => void doImage()} disabled={!!busy} className={outBtn} title={view === "3d" ? "บันทึกภาพ 3D มุมที่เห็นอยู่เป็นรูป PNG" : "บันทึกผัง 2D มองจากบนเป็นรูป PNG"}><Icon value="i:photo" /><span className="hidden sm:inline">บันทึกรูปผัง</span></button>
         </div>
         {!readOnly && <button type="button" onClick={onRenamed} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm hover:bg-slate-50" title="แก้ชื่อ/สาขา/โน้ต"><Icon value="i:pencil" /></button>}
         {!readOnly && <SaveButton onSave={save} saving={saving} disabled={!dirty && !viewing} label={viewing ? `ใช้เวอร์ชัน ${viewing.version}` : "บันทึก"} />}

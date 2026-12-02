@@ -78,7 +78,7 @@ export function ModelSlot({ it, readOnly, onPatch }: { it: PlanItem; readOnly?: 
           </div>
         ) : (
           <div className="mt-1 space-y-1">
-            <div className="text-[11px] leading-relaxed text-slate-500">มีโมเดลจากร้านเฟอร์ฯ หรือทำจาก AI (Meshy / Hunyuan3D) ใส่ไฟล์ .glb แทนกล่องได้</div>
+            <div className="text-[11px] leading-relaxed text-slate-500">มีโมเดลจากร้านเฟอร์ฯ หรือทำจาก AI (Meshy / Hunyuan3D) ใส่ไฟล์ .glb แทนกล่องได้ · <a href="/misc/learn?lesson=4e2a8d31-b77c-47cf-a618-0b3ea3025577" target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">วิธีทำด้วย ChatGPT</a></div>
             {!readOnly && <button type="button" onClick={() => input.current?.click()} className="w-full rounded-md border border-dashed border-slate-300 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"><Icon value="i:upload" /> ใส่ไฟล์ .glb (ไม่เกิน {MAX_MB} MB)</button>}
           </div>
         )}

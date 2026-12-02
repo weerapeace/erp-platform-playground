@@ -23,6 +23,8 @@ const WALL_ORDER: Wall[] = ["n", "s", "w", "e"];
 
 // ── คลังรูปที่โหลดแล้ว (ใช้ซ้ำทั้งหน้า ไม่ทิ้งตอนวาดใหม่) ──
 const texCache = new Map<string, Three>();
+/** ภาพ 3D มุมที่เปิดอยู่ตอนนี้ (รอบ 3: ใส่ในใบพิมพ์ / บันทึกรูปผัง) — null = ยังไม่ได้เปิดมุม 3D · ซ่อนกรอบชิ้นที่เลือกก่อนถ่าย */
+export const plan3dSnapshot: { current: null | ((type?: "image/jpeg" | "image/png") => string | null) } = { current: null };
 const modelCache = new Map<string, { state: "loading" | "ok" | "error"; scene?: Three; size?: { x: number; y: number; z: number } }>();
 
 export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMove, onRotate, height, modelUrls }: {
@@ -165,8 +167,20 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       el.addEventListener("pointerdown", down); el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
       el.addEventListener("wheel", wheel, { passive: false }); el.addEventListener("contextmenu", ctx);
       size();
+      plan3dSnapshot.current = (type = "image/jpeg") => {
+        const r = rig.current; if (!r) return null;
+        const helpers = r.root.children.filter((c: Three) => c.userData?.selHelper);
+        helpers.forEach((h: Three) => { h.visible = false; });
+        renderRef.current();
+        let url: string | null = null;
+        try { url = renderer.domElement.toDataURL(type, 0.9); } catch { url = null; }
+        helpers.forEach((h: Three) => { h.visible = true; });
+        renderRef.current();
+        return url;
+      };
       setReady(true);
       cleanup = () => {
+        plan3dSnapshot.current = null;
         ro.disconnect();
         el.removeEventListener("pointerdown", down); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
         el.removeEventListener("wheel", wheel); el.removeEventListener("contextmenu", ctx);
