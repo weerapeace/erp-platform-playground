@@ -86,7 +86,7 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
     labels.push({ text: `ชั้น ${f.name}`, x: -0.4, y: area.d + 0.4, z: z + 0.3, size: 0.9 });
     area.h = z + gap;
   });
-  return { viewKey: `building:${buildingId}:${floors.length}`, area, boxes, plates, labels, draggables: [], editable: false };
+  return { viewKey: `building:${buildingId}:${floors.length}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables: [], editable: false };
 }
 
 /** ผังชั้นเดียว: ชั้นวางทุกระดับ × ช่อง + โซนพื้น */
@@ -129,5 +129,5 @@ export function floorModel(tree: WhLayoutTree, floorId: string, o: Opts): StageM
     labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: BASE_H + r.levels * LEVEL_H + 0.45, size: 0.55 });
     if (o.editable) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0 });
   }
-  return { viewKey: `floor:${floorId}`, area, boxes, plates, labels, draggables, editable: o.editable };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable };
 }

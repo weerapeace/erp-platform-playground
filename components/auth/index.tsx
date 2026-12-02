@@ -47,7 +47,7 @@ export type Permission =
   | "qt.view" | "qt.create" | "qt.edit" | "qt.send" | "qt.accept" | "qt.reject" | "qt.cancel"
   | "cn.view" | "cn.create" | "cn.cancel"
   | "dealers.manage" | "pos.sell"   // ตัวแทนจำหน่าย /sales/dealers · POS /sales/pos (docs/dealer-portal-pos.md)
-  | "stock.view" | "stock.create" | "stock.adjust"
+  | "stock.view" | "stock.create" | "stock.adjust" | "stock.layout_edit"   // layout_edit = จัดผังคลัง 3D (แค่หัวหน้า)
   | "po.view" | "po.create" | "po.edit" | "po.confirm" | "po.receive" | "po.complete" | "po.cancel" | "po.receive_backfill" | "pv.edit_confirmed"
   | "attachments.view" | "attachments.upload" | "attachments.delete"
   | "files.upload" | "files.delete"
@@ -131,7 +131,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "so.view", "so.create", "so.edit", "so.confirm", "so.ship", "so.complete", "so.cancel", "so.delete",
     "qt.view", "qt.create", "qt.edit", "qt.send", "qt.accept", "qt.reject", "qt.cancel",
     "cn.view", "cn.create", "cn.cancel",
-    "stock.view", "stock.create", "stock.adjust",
+    "stock.view", "stock.create", "stock.adjust", "stock.layout_edit",
     "po.view", "po.create", "po.edit", "po.confirm", "po.receive", "po.complete", "po.cancel", "po.receive_backfill", "pv.edit_confirmed",
     "attachments.view", "attachments.upload", "attachments.delete",
     "files.upload", "files.delete",
@@ -159,6 +159,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "attachments.view", "attachments.upload", "attachments.delete",
     "accounting.view", "accounting.manage", "accounting.post",
     "admin.audit_log", "po.receive_backfill", "pv.edit_confirmed",
+    "stock.layout_edit",   // จัดผังคลัง 3D (ตรงกับ DB migration 202612311420)
     // คืนจาก 6895c54d
     "products.platforms.view", "products.platforms.edit", "products.platforms.publish", "products.platforms.manage_accounts", "platform_orders.view", "platform_orders.manage", "work_board.dispatch", "production.piecework", "qc.view", "qc.receive", "qc.move", "qc.ship", "qc.defect", "qc.repair", "task_template.view", "task_template.create", "task_template.edit", "task_template.delete", "task_subtask.approve", "task_subtask.revise", "task_subtask.cancel", "product_media.sync", "sku_description.sync",
   ],

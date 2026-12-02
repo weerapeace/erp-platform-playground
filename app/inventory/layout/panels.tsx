@@ -43,7 +43,7 @@ function ZoneChip({ z }: { z: WhStockZone | null | undefined }) {
 function NumField({ label, value, step = 1, min, max, onCommit, unit }: { label: string; value: number; step?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
   const [txt, setTxt] = useState(String(value));
   useEffect(() => setTxt(String(value)), [value]);
-  const commit = (v: number) => { const c = Math.min(max, Math.max(min, Math.round(v / step) * step)); if (c !== value) onCommit(c); else setTxt(String(value)); };
+  const commit = (v: number) => { const c = Math.min(max, Math.max(min, Math.round(v / step) * step)); setTxt(String(value)); if (c !== value) onCommit(c); };   // ถ้าระบบไม่รับ (เช่น ชนตึกอื่น) ช่องกลับเป็นค่าเดิม · รับแล้วค่าใหม่ตามมาเอง
   return (
     <label className="flex items-center justify-between gap-2 py-1 text-sm">
       <span className="text-slate-500">{label}</span>
@@ -235,6 +235,23 @@ export function ViewPanel({ tree, stockZones, level, siteId, building, floor, se
 }
 
 // ── โหมดจัดผัง ─────────────────────────────────────────────────────────────────
+/** ช่องแก้ตึก (รหัส · ชื่อ · กว้าง × ลึก) — ใช้ทั้งหน้าทุกตึก หน้าตึก และหน้าชั้น · ระบบกันย่อจนชั้นวางล้นขอบหรือทับตึกอื่น */
+function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; sizeOnly?: boolean }) {
+  return (
+    <>
+      {!sizeOnly && (
+        <div className="grid grid-cols-[80px_1fr] gap-2">
+          <TextField label="รหัส" value={b.code} maxLength={8} onCommit={(v) => api.updateBuilding(b.id, { code: v.toUpperCase() })} />
+          <TextField label="ชื่อตึก" value={b.name} onCommit={(v) => api.updateBuilding(b.id, { name: v })} />
+        </div>
+      )}
+      <NumField label="กว้าง" unit="ม." value={b.width} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { width: v })} />
+      <NumField label="ลึก" unit="ม." value={b.depth} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { depth: v })} />
+      <p className="text-xs text-slate-500">ขนาดตึก = ขนาดพื้นของทุกชั้น · ย่อไม่ได้ถ้าชั้นวางจะล้นขอบ</p>
+    </>
+  );
+}
+
 export function EditPanel({ tree, stockZones, trash, level, site, building, floor, sel, api, onClear }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel; api: EditApi; onClear: () => void;
@@ -251,13 +268,8 @@ export function EditPanel({ tree, stockZones, trash, level, site, building, floo
         {b ? (
           <div className={card}>
             {head(`แก้ ${b.name}`)}
-            <div className="grid grid-cols-[80px_1fr] gap-2">
-              <TextField label="รหัส" value={b.code} maxLength={8} onCommit={(v) => api.updateBuilding(b.id, { code: v.toUpperCase() })} />
-              <TextField label="ชื่อตึก" value={b.name} onCommit={(v) => api.updateBuilding(b.id, { name: v })} />
-            </div>
-            <NumField label="กว้าง" unit="ม." value={b.width} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { width: v })} />
-            <NumField label="ลึก" unit="ม." value={b.depth} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { depth: v })} />
-            <p className="text-xs text-slate-500">ขนาดตึก = ขนาดพื้นของทุกชั้น · ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
+            <BuildingFields b={b} api={api} />
+            <p className="text-xs text-slate-500">ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.enterBuilding(b.id)}><Icon name="stack-2" />แก้ชั้นในตึก</button><button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteBuilding(b.id)}><Icon name="trash" />ลบตึก</button></div>
           </div>
         ) : (
@@ -286,6 +298,10 @@ export function EditPanel({ tree, stockZones, trash, level, site, building, floo
     const floors = tree.floors.filter((f) => f.building_id === building.id).sort((a, b) => a.sort - b.sort);
     return (
       <div className="space-y-3">
+        <div className={card}>
+          <div className="text-sm font-semibold text-slate-800">ตึก {building.name}</div>
+          <BuildingFields b={building} api={api} />
+        </div>
         <div className={card}>
           <div className="text-sm font-semibold text-slate-800">ชั้นของ {building.name}</div>
           <p className="mb-2 text-xs text-slate-500">แก้ชื่อ · เลื่อนลำดับ · คัดลอกผัง (ได้ชั้นวางเหมือนกันทุกตัว) · ลบชั้น</p>
@@ -357,6 +373,12 @@ export function EditPanel({ tree, stockZones, trash, level, site, building, floo
                 <button key={k} type="button" className={btn} onClick={() => api.addZone(k)}><Icon name="plus" />{ZONE_KIND_LABEL[k]}</button>
               ))}
             </div>
+          </div>
+        )}
+        {!rack && !zone && (
+          <div className={card}>
+            <div className="text-sm font-semibold text-slate-800">ขนาดพื้น (= ขนาดตึก {building.name})</div>
+            <BuildingFields b={building} api={api} sizeOnly />
           </div>
         )}
         <TrashList trash={trash} onRestore={api.restore} />

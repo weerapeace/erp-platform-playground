@@ -11,7 +11,7 @@ import {
 /**
  * ผังคลัง 3D — อ่าน/บันทึกผัง (สาขา › ตึก › ชั้นอาคาร › ชั้นวาง + โซนพื้น) · คู่มือ docs/warehouse-layout-3d.md
  * GET  = ผังทั้งหมด + ถังขยะ + โซนสต็อก (สิทธิ์ stock.view)
- * POST = บันทึก (สิทธิ์ stock.adjust) — ส่ง "รายการลูกทั้งชุด" ของระดับนั้น ระบบเทียบให้เอง:
+ * POST = บันทึก (สิทธิ์ stock.layout_edit — แค่หัวหน้า) — ส่ง "รายการลูกทั้งชุด" ของระดับนั้น ระบบเทียบให้เอง:
  *   ตัวใหม่ = สร้าง · ค่าเปลี่ยน = แก้ · ตัวที่หายไปจากชุด = ย้ายถังขยะ (deleted_at) · ส่ง id ที่อยู่ในถังกลับมา = คืนให้
  *   → หน้าเว็บกด "ย้อนกลับ" = ส่งชุดก่อนหน้าซ้ำ ได้ผลกลับเหมือนเดิม · ทุกการเปลี่ยนลงประวัติ (changes: auditDiff)
  *   action: save_sites · save_site {site_id, buildings} · save_building {building_id, floors} · save_floor {floor_id, racks, zones}
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
     admin.from(T.rack).select("*").order("code"),
     admin.from(T.zone).select("*").order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
-    apiCan(request, "stock.adjust"),
+    apiCan(request, "stock.layout_edit"),
   ]);
   const err = s.error ?? b.error ?? f.error ?? r.error ?? z.error ?? wh.error;
   if (err) return NextResponse.json({ error: "โหลดผังคลังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
@@ -164,7 +164,7 @@ async function mustLive(admin: Admin, kind: WhTrashKind, id: unknown): Promise<R
 
 // ── POST ───────────────────────────────────────────────────────────────────────
 export async function POST(request: NextRequest) {
-  const denied = await guardApi(request, "stock.adjust"); if (denied) return denied;
+  const denied = await guardApi(request, "stock.layout_edit"); if (denied) return denied;
   let body: Row;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
   const admin = supabaseAdmin();
