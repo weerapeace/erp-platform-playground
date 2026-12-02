@@ -40,6 +40,7 @@ export const RECENT_KEYS = {
   moGroups:    "erp-recent-mo-groups",        // ตัวเลือกชุด / กลุ่มใบสั่งงาน (components/mo-group-picker)
   designSheets: "erp-recent-design-sheets",   // ตัวเลือกใบงานออกแบบ (components/design-sheet-picker)
   albums:      "erp-recent-albums",           // ตัวเลือกอัลบั้มคลังไฟล์ (components/album-picker) — "ใช้ล่าสุด" บนสุด
+  adminPages:  "erp-recent-admin-pages",      // หน้าแรกแอดมิน /admin — หน้าที่เพิ่งเปิด + ปักหมุด (id = href)
   assets:      "erp-recent-assets",           // ตัวเลือกรูปจากคลัง (components/asset-picker) — แท็บ "⏱ ใช้ล่าสุด" (เก็บ 30)
 } as const;
 

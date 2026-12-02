@@ -28,6 +28,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/assets", prefixes: ["assets."] },
   { href: "/master/storage-rules", sameAs: "/master/assets" },
   { href: "/master/storage-plan", sameAs: "/master/assets" },   // แผนผังการเก็บไฟล์ (กระดานวาดเอง)
+  // หน้าแรกแอดมิน /admin (lib/admin-hub) — ตั้งใจไม่ใส่กฎ: กฎจับแบบขึ้นต้น ใส่ "/admin" จะไปทับทุกหน้า /admin/* ที่ไม่มีกฎ
+  //   หน้านี้ไม่มีสิทธิ์ย่อย (เข้าได้ = app.settings · แต่ละการ์ดกรองตามสิทธิ์ของเมนูนั้นเอง)
   { href: "/admin/paid-services", keys: ["admin.paid_services"] },   // ศูนย์ AI / API ที่เสียเงิน
   { href: "/admin/voice-assistant", sameAs: "/admin/paid-services" },   // ตั้งค่าผู้ช่วยเสียง (คำสั่งไหนเปิด · ทำได้แค่ไหน · ตัวอย่างคำพูด)
   { href: "/admin/deploy", keys: ["admin.users"] },   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
