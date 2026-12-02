@@ -138,7 +138,7 @@ export async function ensureChannels(admin: Admin, pairs: { shop: StockShop; bra
 }
 
 /** บันทึกหลายคู่ — คืนค่าก่อนแก้ (ไว้ย้อนกลับ) · ข้ามแถวของหน้าการตลาด (ไม่มี channel_id) */
-export async function saveMatches(admin: Admin, list: MatchSave[], opts?: { /** เก็บ [id รายการออเดอร์, sku] ที่เติมให้ (ไว้ย้อนกลับ) */ collectOrderItems?: [string, string][] }): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[]; order_items: number }> {
+export async function saveMatches(admin: Admin, list: MatchSave[], opts?: { /** เก็บ [id รายการออเดอร์, sku] ที่เติมให้ (ไว้ย้อนกลับ) */ collectOrderItems?: [string, string, string][] }): Promise<{ saved: number; skipped: string[]; previous: MatchPrev[]; changes: { field: string; old: unknown; new: unknown }[]; order_items: number }> {
   type Ex = { marketplace_sku: string; channel_id: string | null; brand_id: string | null; sku_id: string | null; is_active: boolean | null; internal_sku: string | null };
   const inShop = list.filter((x) => x.code && (ONLINE_STOCK_SHOPS as readonly string[]).includes(x.shop));
   // ค่าเดิม (ไว้ย้อนกลับ + ใช้แบรนด์เดิมเมื่อหน้าจอไม่ได้ส่งมา เช่น เปลี่ยน/ยกเลิกคู่ที่บันทึกไว้)

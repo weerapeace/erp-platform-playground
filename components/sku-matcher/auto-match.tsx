@@ -1,24 +1,29 @@
 "use client";
 /**
  * ปุ่ม "จับคู่อัตโนมัติ" + ป๊อปสรุปก่อนทำ (เจ้าของขอ 2026-12-01 "หาวิธีจับคู่ให้เร็ว · ไซส์ต้องเพิ่มให้ตรงกัน")
- *   เปิด → ดูตัวเลขจริงว่าระบบจะทำอะไร (ยังไม่เขียน) → ติ๊กเลือกกลุ่ม → พิมพ์ยืนยัน → ทำเบื้องหลังทีละส่วน (กล่องมุมจอ)
- *   จบแล้วมีปุ่ม "ย้อนทั้งชุด" · ชุดเก่าย้อนได้จากรายการท้ายป๊อป
+ *   เปิด → ดูตัวเลขจริงว่าระบบจะทำอะไร (ยังไม่เขียน) → ติ๊กเลือกกลุ่ม → เลือกขอบเขต (ทั้งหมด / เฉพาะร้าน / ลอง 100 รหัสแรก)
+ *   → พิมพ์ยืนยัน → ทำเบื้องหลังทีละส่วน (กล่องมุมจอ) → จบแล้วเปิดหน้าผลให้เลย (แท็บ "ผลจับคู่อัตโนมัติ" · components/sku-matcher/auto-match-results)
+ *   ชุดเก่า: ดูผล / ย้อนทั้งชุด จากรายการท้ายป๊อป
  *   ของกลาง: ERPModal · ConfirmDialog · runBackgroundTask · triggerRefresh · ข้อมูล /api/sku-match/auto · กติกา lib/sku-auto-match
  */
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { AutoPreview, BatchSummary } from "@/lib/sku-auto-match-server";
+import type { StockShop } from "@/lib/online-stock";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const ACTION_LABEL: Record<string, string> = { map: "จับคู่ทันที", create_size: "สร้าง SKU ไซซ์", skip: "ให้คนดูเอง" };
 const ACTION_CHIP: Record<string, string> = { map: "bg-emerald-50 text-emerald-700", create_size: "bg-blue-50 text-blue-700", skip: "bg-slate-100 text-slate-600" };
 const CONFIRM_WORD = "ยืนยัน";
+const TRIAL = 100;
+export const autoResultsUrl = (batch?: string | null) => `/master/sku-match?tab=auto${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`;
 
-async function postAuto(body: Record<string, unknown>) {
+export async function postAuto(body: Record<string, unknown>) {
   const r = await apiFetch("/api/sku-match/auto", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error ?? "ทำรายการไม่สำเร็จ");
@@ -35,7 +40,7 @@ export function undoAutoBatch(batch: string, onDone?: () => void) {
         const j = await postAuto({ action: "undo", batch }) as { unmapped: number; deactivated: number; order_items: number; remaining: number };
         unmapped += j.unmapped; off += j.deactivated; items += j.order_items;
         report(unmapped, undefined, `เหลือ ${j.remaining} ส่วน`);
-        if (j.remaining <= 0 || ++guard > 200) break;
+        if (j.remaining <= 0 || ++guard > 300) break;
       }
       triggerRefresh(); onDone?.();
       return { ok: unmapped, message: `ย้อนแล้ว · ยกเลิกคู่ ${n0(unmapped)} · ปิด SKU ที่สร้าง ${n0(off)} · คืนรายการออเดอร์ ${n0(items)}` };
@@ -45,23 +50,31 @@ export function undoAutoBatch(batch: string, onDone?: () => void) {
 
 export function SkuAutoMatchButton({ canEdit, canCreate, onDone }: { canEdit: boolean; canCreate: boolean; onDone?: () => void }) {
   const [open, setOpen] = useState(false);
+  const router = useRouter();
   if (!canEdit) return null;
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-700">
         <Icon name="ai" size={14} /> จับคู่อัตโนมัติ
       </button>
-      {open && <AutoMatchModal canCreate={canCreate} onClose={() => setOpen(false)} onDone={onDone} />}
+      {open && <AutoMatchModal canCreate={canCreate} onClose={() => setOpen(false)} onDone={onDone} openResults={(b) => {
+        // อยู่หน้าจับคู่อยู่แล้ว = โหลดใหม่ให้สลับแท็บ (หน้าอ่าน ?tab ตอนเปิด) · หน้าอื่น = ไปหน้าผล
+        if (window.location.pathname === "/master/sku-match") window.location.assign(autoResultsUrl(b)); else router.push(autoResultsUrl(b));
+      }} />}
     </>
   );
 }
 
-function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; onClose: () => void; onDone?: () => void }) {
+type Scope = "all" | "shop" | "trial";
+
+function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate: boolean; onClose: () => void; onDone?: () => void; openResults: (batch: string) => void }) {
   const [p, setP] = useState<AutoPreview | null>(null);
   const [batches, setBatches] = useState<BatchSummary[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [doMap, setDoMap] = useState(true);
   const [doCreate, setDoCreate] = useState(canCreate);
+  const [scope, setScope] = useState<Scope>("trial");
+  const [scopeShop, setScopeShop] = useState<StockShop | "">("");
   const [typed, setTyped] = useState("");
   const [showWhy, setShowWhy] = useState(false);
   const [undoAsk, setUndoAsk] = useState<BatchSummary | null>(null);
@@ -73,40 +86,48 @@ function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; on
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "โหลดไม่สำเร็จ");
       setP(j.preview); setBatches(j.batches ?? []);
+      const first = Object.values((j.preview as AutoPreview).by_shop)[0];
+      if (first) setScopeShop(first.shop);
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const willDo = (doMap ? p?.map ?? 0 : 0) + (doCreate ? p?.create_size ?? 0 : 0);
-  const ready = !!p && willDo > 0 && typed.trim() === CONFIRM_WORD;
+  const shopRow = p ? Object.values(p.by_shop).find((s) => s.shop === scopeShop) : undefined;
+  const base = scope === "shop" ? (shopRow ? (doMap ? shopRow.map : 0) + (doCreate ? shopRow.create_size : 0) : 0)
+    : (doMap ? p?.map ?? 0 : 0) + (doCreate ? p?.create_size ?? 0 : 0);
+  const willDo = scope === "trial" ? Math.min(TRIAL, base) : base;
+  const ready = !!p && willDo > 0 && typed.trim() === CONFIRM_WORD && (scope !== "shop" || !!scopeShop);
 
   const start = () => {
     if (!p) return;
     const batch = `am-${Date.now().toString(36)}`;
-    const totalColors = doCreate ? p.colors : 0;
-    const snap = { doMap, doCreate };
+    const snap = { doMap, doCreate, shops: scope === "shop" && scopeShop ? [scopeShop] : null, limit: scope === "trial" ? TRIAL : null,
+      scopeLabel: scope === "trial" ? `ลอง ${TRIAL} รหัสแรก` : scope === "shop" ? `เฉพาะ ${shopRow ? Object.keys(p.by_shop).find((k) => p.by_shop[k] === shopRow) : scopeShop}` : "ทั้งหมด" };
+    const total = Math.max(1, willDo);
     onClose();
     runBackgroundTask({
-      label: "จับคู่อัตโนมัติ", icon: "i:hourglass", showElapsed: true, keepOnDone: true, keepOnError: true,
-      total: Math.max(1, totalColors),
+      label: `จับคู่อัตโนมัติ (${snap.scopeLabel})`, icon: "i:hourglass", showElapsed: true, keepOnDone: true, keepOnError: true, total,
       run: async (report) => {
         let mapped = 0, created = 0, items = 0, first = true, stall = 0, guard = 0, prevLeft = Number.POSITIVE_INFINITY;
         const errors: string[] = [];
-        report(0, Math.max(1, totalColors), snap.doMap ? "จับคู่รหัสที่ตรงกัน" : "สร้าง SKU ไซซ์");
+        report(0, total, snap.doMap ? "จับคู่รหัสที่ตรงกัน" : "สร้าง SKU ไซซ์");
         for (;;) {
-          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, create: snap.doCreate }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[] };
+          const left = snap.limit ? snap.limit - mapped : null;
+          if (left !== null && left <= 0) break;
+          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, create: snap.doCreate, shops: snap.shops, limit: left, scope: snap.scopeLabel }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[] };
           first = false;
           mapped += j.mapped; created += j.created; items += j.order_items; errors.push(...(j.errors ?? []));
-          report(Math.max(0, totalColors - j.remaining), Math.max(1, totalColors), `สร้างแล้ว ${n0(created)} SKU · จับคู่ ${n0(mapped)} รหัส`);
+          report(Math.min(mapped, total), total, `สร้างแล้ว ${n0(created)} SKU · จับคู่ ${n0(mapped)} รหัส`);
           if (!snap.doCreate || j.remaining <= 0 || ++guard > 300) break;
           stall = j.remaining < prevLeft ? 0 : stall + 1; prevLeft = j.remaining;
           if (stall >= 2) break;   // ไม่คืบ 2 รอบติด = หยุด (กันวนไม่จบ)
         }
         triggerRefresh(); onDone?.();
+        if (mapped || created) openResults(batch);   // จบแล้วเปิดหน้าผลให้เลย (เจ้าของเลือก ข้อ 1)
         return {
           ok: mapped, fail: errors.length,
-          message: `จับคู่ ${n0(mapped)} รหัส · สร้าง SKU ไซซ์ ${n0(created)} · เติม SKU ให้รายการออเดอร์ ${n0(items)}${errors.length ? ` · ข้าม ${errors.length} สี (${errors.slice(0, 2).join(" · ")})` : ""}`,
-          action: { label: "ย้อนทั้งชุด", run: () => undoAutoBatch(batch, onDone) },
+          message: `จับคู่ ${n0(mapped)} รหัส · สร้าง SKU ไซซ์ ${n0(created)} · เติม SKU ให้รายการออเดอร์ ${n0(items)}${errors.length ? ` · ข้าม ${errors.length} สี` : ""}`,
+          action: { label: "ดูผล", run: () => openResults(batch) },
         };
       },
     });
@@ -122,11 +143,17 @@ function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; on
       <span className="text-[11px] leading-snug text-slate-500">{sub}</span>
     </label>
   );
+  const scopeBtn = (s: Scope, label: string, hint: string) => (
+    <label className={`flex flex-1 min-w-[150px] cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${scope === s ? "border-violet-300 bg-violet-50/50" : "border-slate-200 bg-white"}`}>
+      <input type="radio" name="am-scope" checked={scope === s} onChange={() => setScope(s)} className="mt-0.5 accent-violet-600" />
+      <span><span className="block text-xs font-medium text-slate-700">{label}</span><span className="block text-[11px] text-slate-500">{hint}</span></span>
+    </label>
+  );
 
   return (
     <>
       <ERPModal open onClose={onClose} title="จับคู่อัตโนมัติ" size="lg"
-        description="ระบบดูรหัสบนร้านที่ยังไม่จับคู่ทุกร้าน แล้วจับคู่ให้เฉพาะที่ชัดเจน · ไซซ์ได้ SKU ของตัวเอง (ไม่รวมเข้าสี) · ไม่แตะอะไรบนร้าน"
+        description="ระบบดูรหัสบนร้านที่ยังไม่จับคู่ แล้วจับคู่ให้เฉพาะที่ชัดเจน · ไซซ์ได้ SKU ของตัวเอง (ไม่รวมเข้าสี) · ไม่แตะอะไรบนร้าน"
         footer={<div className="flex flex-wrap items-center justify-end gap-2">
           <span className="mr-auto text-xs text-slate-500">พิมพ์ <b>{CONFIRM_WORD}</b> เพื่อเริ่ม</span>
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={CONFIRM_WORD} className="h-9 w-28 rounded-lg border border-slate-300 px-2 text-sm" />
@@ -145,6 +172,20 @@ function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; on
               {card("map", "จับคู่ทันที", "รหัสตรงกับ SKU ในระบบ (ต่างแค่ช่องว่าง/ตัวพิมพ์) หรือรหัสสี + /เลข ที่ลงขายซ้ำ", doMap, setDoMap)}
               {card("create_size", "สร้าง SKU ไซซ์ + จับคู่", canCreate ? `สร้าง SKU ใหม่ ${n0(p.new_skus)} ตัว ใต้ ${n0(p.colors)} สี (คัดลอกสี/ราคา ใส่ไซซ์ในชื่อ)` : "ต้องมีสิทธิ์เพิ่มสินค้า", doCreate, setDoCreate, !canCreate)}
               {card("skip", "ให้คนดูเอง", "ไม่ชัด — ระบบไม่ทำ ยังอยู่ในคิวให้กดจับคู่ทีละตัวเหมือนเดิม")}
+            </div>
+
+            <div>
+              <div className="mb-1 text-xs font-medium text-slate-600">ทำแค่ไหน</div>
+              <div className="flex flex-wrap gap-2">
+                {scopeBtn("trial", `ลอง ${TRIAL} รหัสแรก (แนะนำ)`, "ดูผลจริงชุดเล็กก่อน ถ้าโอเคค่อยทำที่เหลือ")}
+                {scopeBtn("shop", "เฉพาะร้านเดียว", "ทำทีละร้าน")}
+                {scopeBtn("all", "ทั้งหมด", `ทุกร้าน ${n0(base)} รหัส`)}
+              </div>
+              {scope === "shop" && (
+                <select value={scopeShop} onChange={(e) => setScopeShop(e.target.value as StockShop)} className="mt-2 h-9 rounded-lg border border-slate-300 px-2 text-sm">
+                  {Object.entries(p.by_shop).map(([label, s]) => <option key={s.shop} value={s.shop}>{label} — จับคู่ {n0(s.map)} · สร้างไซซ์ {n0(s.create_size)}</option>)}
+                </select>
+              )}
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -176,7 +217,7 @@ function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; on
             </div>
 
             <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
-              SKU ไซซ์ใหม่จะเริ่มที่สต็อก 0 — ต้องนับสต็อกแยกไซซ์ก่อนเปิดส่งยอดขึ้นร้าน · ทำเบื้องหลัง ปิดป๊อปไปทำอย่างอื่นได้ (อย่าปิดแท็บ) · จบแล้วกด &quot;ย้อนทั้งชุด&quot; ได้: ยกเลิกคู่ + ปิด SKU ที่สร้าง (ไม่ลบ) + คืนรายการออเดอร์
+              SKU ไซซ์ใหม่จะเริ่มที่สต็อก 0 — ต้องนับสต็อกแยกไซซ์ก่อนเปิดส่งยอดขึ้นร้าน · ทำเบื้องหลัง ปิดป๊อปไปทำอย่างอื่นได้ (อย่าปิดแท็บ) · จบแล้วเปิดหน้าผลให้ตรวจ ย้อน/แก้ได้ทีละตัว
             </p>
 
             {batches.length > 0 && (
@@ -185,7 +226,8 @@ function AutoMatchModal({ canCreate, onClose, onDone }: { canCreate: boolean; on
                 <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">{batches.slice(0, 6).map((b) => (
                   <li key={b.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs">
                     <span className="text-slate-500">{new Date(b.at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" })}</span>
-                    <span className="flex-1">จับคู่ {n0(b.mapped)} · สร้าง {n0(b.created)} SKU{b.by ? ` · ${b.by}` : ""}</span>
+                    <span className="flex-1">{b.scope ? `${b.scope} · ` : ""}จับคู่ {n0(b.mapped)} · สร้าง {n0(b.created)} SKU{b.by ? ` · ${b.by}` : ""}</span>
+                    <button type="button" onClick={() => { onClose(); openResults(b.id); }} className="rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-50">ดูผล</button>
                     {b.undone_at ? <span className="text-slate-400">ย้อนแล้ว</span>
                       : <button type="button" onClick={() => setUndoAsk(b)} className="rounded border border-slate-200 px-2 py-0.5 text-slate-700 hover:bg-slate-50">ย้อนทั้งชุด</button>}
                   </li>

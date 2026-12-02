@@ -37,7 +37,10 @@ export type SkuMatchSibling = { code: string; label?: string | null };
 
 type BaseSku = { id: string; code: string; parent_sku_id: string | null; name_th: string | null; color_th: string | null; color: string | null; list_price: number | null; raw: Record<string, unknown> };
 
-export function SkuMatchDialog({ item, siblings = [], onClose, onMatch, onMatchMany, onIgnore, onUnmatch, title }: {
+// ค่าว่างคงที่ — ห้ามใช้ `= []` ใน parameter (สร้างใหม่ทุกรอบ → useEffect([item, siblings]) วนไม่จบ เมื่อหน้าไม่ส่ง siblings)
+const NO_SIBLINGS: SkuMatchSibling[] = [];
+
+export function SkuMatchDialog({ item, siblings = NO_SIBLINGS, onClose, onMatch, onMatchMany, onIgnore, onUnmatch, title }: {
   item: SkuMatchItem | null;
   siblings?: SkuMatchSibling[];
   onClose: () => void;

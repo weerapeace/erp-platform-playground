@@ -4,8 +4,12 @@
  *   applyStep   = ทำทีละส่วน (~40 วิ/ครั้ง) — หน้าเว็บเรียกซ้ำจน remaining = 0 · รหัสที่ทำแล้วหลุดจากคิวเอง
  *     map → บันทึกคู่ · create_size → สร้าง SKU ไซซ์ใต้รุ่นเดิมด้วยตัวสร้าง SKU กลาง (lib/sku-variant-create) แล้วบันทึกคู่
  *     บันทึกคู่ผ่าน saveMatches เดิม (match_method = auto · เติม SKU ให้รายการออเดอร์ให้เอง)
- *   undoStep    = ย้อนทีละส่วน (ส่วนล่าสุดก่อน): ยกเลิกคู่ที่ยังเป็นค่าของชุดนี้ · คืนรายการออเดอร์ที่ชุดนี้เติม · ปิด SKU ที่ชุดนี้สร้าง (is_active=false ไม่ลบ)
- *   จด: ui_config sku_auto_match_batches = สรุปชุด (ล่าสุด 20) · sku_auto_match_part:<ชุด>:<ส่วน> = รายละเอียดไว้ย้อน · audit ทุกส่วน
+ *     ลองก่อน: shops = เฉพาะร้าน · limit = ไม่เกินกี่รหัส (เจ้าของเลือก 2026-12-02 ข้อ 5)
+ *   undoStep    = ย้อนทั้งชุดทีละส่วน (ส่วนล่าสุดก่อน): ยกเลิกคู่ที่ยังเป็นค่าของชุดนี้ · คืนรายการออเดอร์ที่ชุดนี้เติม · ปิด SKU ที่ชุดนี้สร้าง (is_active=false ไม่ลบ)
+ *   หน้าผล (เจ้าของเลือก 2026-12-02 ข้อ 1-6): loadBatchDetail = ทุกแถวของชุด + สถานะปัจจุบัน + รูป
+ *     setReviewed = ติ๊กตรวจแล้ว · undoRows / redoRows = ย้อน/ทำกลับรายตัว
+ *   จด: ui_config sku_auto_match_batches = สรุปชุด (ล่าสุด 20) · sku_auto_match_part:<ชุด>:<ส่วน> = รายละเอียดไว้ย้อน
+ *       · sku_auto_match_review:<ชุด> = ตรวจแล้ว/ย้อนรายตัว · audit ทุกการเขียน
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit";
@@ -13,7 +17,7 @@ import { loadMatchQueue, saveMatches, type MatchQueueItem, type MatchSave } from
 import { planAutoAll, reasonGroup, type AutoPlan } from "@/lib/sku-auto-match";
 import { createVariantSkus } from "@/lib/sku-variant-create";
 import { nameWithSize } from "@/lib/sku-matcher";
-import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
+import { STOCK_SHOP_LABEL, isStockShop, type StockShop } from "@/lib/online-stock";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -21,6 +25,7 @@ type Actor = { id: string | null; name: string | null };
 const chunks = <T,>(xs: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 export const BATCHES_KEY = "sku_auto_match_batches";
 const partKey = (batch: string, n: number) => `sku_auto_match_part:${batch}:${n}`;
+const reviewKey = (batch: string) => `sku_auto_match_review:${batch}`;
 const TIME_BUDGET_MS = 30_000;   // + โหลดคิว ~7 วิ + บันทึกคู่ ให้จบก่อน 60 วิ
 
 type Planned = { item: MatchQueueItem; plan: AutoPlan };
@@ -32,7 +37,7 @@ async function plannedQueue(admin: Admin): Promise<Planned[]> {
 
 export type AutoPreview = {
   total: number; map: number; create_size: number; skip: number; new_skus: number; colors: number;
-  by_shop: Record<string, { map: number; create_size: number; skip: number }>;
+  by_shop: Record<string, { shop: StockShop; map: number; create_size: number; skip: number }>;
   reasons: { action: string; reason: string; count: number }[];
   samples: { action: string; shop: string; code: string; label: string; target: string | null; reason: string }[];
 };
@@ -43,7 +48,7 @@ export async function previewAuto(admin: Admin): Promise<AutoPreview> {
   const newCodes = new Set<string>(); const colors = new Set<string>(); const reasons = new Map<string, number>(); const perAction = new Map<string, number>();
   for (const { item, plan } of all) {
     p[plan.action]++;
-    const s = (p.by_shop[STOCK_SHOP_LABEL[item.shop]] ??= { map: 0, create_size: 0, skip: 0 }); s[plan.action]++;
+    const s = (p.by_shop[STOCK_SHOP_LABEL[item.shop]] ??= { shop: item.shop, map: 0, create_size: 0, skip: 0 }); s[plan.action]++;
     if (plan.action === "create_size") { newCodes.add(item.code.trim().toUpperCase()); if (item.suggestion) colors.add(item.suggestion.sku_id); }
     const rk = `${plan.action}|${reasonGroup(plan.reason)}`;
     reasons.set(rk, (reasons.get(rk) ?? 0) + 1);
@@ -55,8 +60,11 @@ export async function previewAuto(admin: Admin): Promise<AutoPreview> {
   return p;
 }
 
-export type BatchSummary = { id: string; at: string; by: string | null; mapped: number; created: number; order_items: number; parts: number; undone_parts: number; failed_bases: string[]; undone_at: string | null };
-type BatchPart = { pairs: [string, string, string][]; created_skus: string[]; order_items: [string, string][] };
+export type BatchSummary = { id: string; at: string; by: string | null; mapped: number; created: number; order_items: number; parts: number; undone_parts: number; failed_bases: string[]; failed_notes?: string[]; scope?: string | null; undone_at: string | null };
+/** pairs: [ร้าน, รหัสบนร้าน, sku_id, ชื่อตัวเลือก, เหตุผล, listing_id, ทำอะไร(map/create_size)] */
+type PairRec = [string, string, string, string?, string?, string?, string?];
+type BatchPart = { pairs: PairRec[]; created_skus: string[]; order_items: [string, string, string?][]; redo?: boolean };
+type ReviewState = Record<string, { ok_by?: string | null; ok_at?: string | null; undone_by?: string | null; undone_at?: string | null }>;
 
 async function readKey<T>(admin: Admin, key: string): Promise<T | null> {
   const { data } = await admin.from("ui_config").select("value").eq("key", key).maybeSingle();
@@ -71,24 +79,43 @@ async function loadBatches(admin: Admin): Promise<BatchSummary[]> {
   return Array.isArray(v) ? v : [];
 }
 export async function listBatches(admin: Admin) { return loadBatches(admin); }
+async function loadParts(admin: Admin, b: BatchSummary): Promise<BatchPart[]> {
+  if (!b.parts) return [];
+  const keys = Array.from({ length: b.parts }, (_, i) => partKey(b.id, i));
+  const out: BatchPart[] = [];
+  for (const c of chunks(keys, 100)) {
+    const { data } = await admin.from("ui_config").select("key, value").in("key", c);
+    const byKey = new Map(((data ?? []) as { key: string; value: BatchPart }[]).map((r) => [r.key, r.value]));
+    for (const k of c) { const v = byKey.get(k); if (v) out.push(v); }
+  }
+  return out;
+}
 
 export type StepResult = { batch: string; mapped: number; created: number; order_items: number; remaining: number; errors: string[] };
 
-/** ทำ 1 ส่วน · doMap / doCreate = ทำกลุ่มไหน */
-export async function applyStep(admin: Admin, opts: { batch: string; doMap: boolean; doCreate: boolean; actor: Actor }): Promise<StepResult> {
+/** ทำ 1 ส่วน · doMap / doCreate = ทำกลุ่มไหน · shops = เฉพาะร้าน · limit = ไม่เกินกี่รหัสในรอบนี้ */
+export async function applyStep(admin: Admin, opts: { batch: string; doMap: boolean; doCreate: boolean; actor: Actor; shops?: StockShop[] | null; limit?: number | null; scope?: string | null }): Promise<StepResult> {
   const started = Date.now();
   const batches = await loadBatches(admin);
   let cur = batches.find((b) => b.id === opts.batch);
   if (cur?.undone_at) throw new Error("ชุดนี้ถูกย้อนแล้ว");
-  if (!cur) { cur = { id: opts.batch, at: new Date().toISOString(), by: opts.actor.name, mapped: 0, created: 0, order_items: 0, parts: 0, undone_parts: 0, failed_bases: [], undone_at: null }; batches.unshift(cur); }
+  if (!cur) { cur = { id: opts.batch, at: new Date().toISOString(), by: opts.actor.name, mapped: 0, created: 0, order_items: 0, parts: 0, undone_parts: 0, failed_bases: [], failed_notes: [], scope: opts.scope ?? null, undone_at: null }; batches.unshift(cur); }
   const failed = new Set(cur.failed_bases);
+  const shopSet = opts.shops?.length ? new Set<string>(opts.shops) : null;
+  const limit = opts.limit && opts.limit > 0 ? opts.limit : Number.POSITIVE_INFINITY;
 
-  const all = await plannedQueue(admin);
+  const all = (await plannedQueue(admin)).filter((x) => !shopSet || shopSet.has(x.item.shop));
   const errors: string[] = [];
-  const saves: MatchSave[] = [];
+  const saves: (MatchSave & { label: string; reason: string; listing_id: string; action: string })[] = [];
   const createdIds: string[] = [];
+  const meta = (x: Planned) => ({ label: x.item.label, reason: x.plan.reason, listing_id: x.item.listing_id, action: x.plan.action });
 
-  if (opts.doMap) for (const { item, plan } of all) if (plan.action === "map" && item.suggestion) saves.push({ shop: item.shop, code: item.code, brand_id: item.brand_id, sku_id: item.suggestion.sku_id, method: "auto" });
+  // ลองชุดเล็ก + สร้างไซซ์ด้วย → จับคู่ทันทีกินไม่เกิน 1/5 (ให้เห็นตัวอย่างไซซ์ใหม่เป็นหลัก)
+  const mapCap = Number.isFinite(limit) && opts.doCreate ? Math.max(1, Math.ceil(limit / 5)) : limit;
+  if (opts.doMap) for (const x of all) {
+    if (saves.length >= mapCap) break;
+    if (x.plan.action === "map" && x.item.suggestion) saves.push({ shop: x.item.shop, code: x.item.code, brand_id: x.item.brand_id, sku_id: x.item.suggestion.sku_id, method: "auto", ...meta(x) });
+  }
 
   // create_size: กลุ่มตาม SKU ต้นแบบ (สี) → สร้างไซซ์ทุกรหัสของสีนั้นทีเดียว
   const groups = new Map<string, Planned[]>();
@@ -99,14 +126,14 @@ export async function applyStep(admin: Admin, opts: { batch: string; doMap: bool
   }
   let done = 0;
   const groupList = [...groups];
-  if (groupList.length) {
+  if (groupList.length && saves.length < limit) {
     const bases = new Map<string, { id: string; code: string; parent_sku_id: string | null; name_th: string | null; color_th: string | null; color: string | null; list_price: number | null }>();
     for (const part of chunks(groupList.slice(0, 400).map(([id]) => id), 200)) {
       const { data } = await admin.from("skus_v2").select("id, code, parent_sku_id, name_th, color_th, color, list_price").in("id", part);
       for (const b of (data ?? []) as { id: string; code: string; parent_sku_id: string | null; name_th: string | null; color_th: string | null; color: string | null; list_price: number | null }[]) bases.set(b.id, b);
     }
     for (const [baseId, list] of groupList.slice(0, 400)) {
-      if (Date.now() - started > TIME_BUDGET_MS) break;
+      if (Date.now() - started > TIME_BUDGET_MS || saves.length >= limit) break;
       done++;
       const b = bases.get(baseId);
       if (!b?.parent_sku_id) { failed.add(baseId); errors.push(`${list[0].item.suggestion?.code}: SKU ต้นแบบไม่อยู่ในรุ่น — ข้าม`); continue; }
@@ -120,17 +147,17 @@ export async function applyStep(admin: Admin, opts: { batch: string; doMap: bool
       const skipped = new Set(res.skipped.map((s) => s.toUpperCase()));
       const idByUpper = new Map(res.skus.map((s) => [s.code.toUpperCase(), s.id]));
       for (const s of res.skus) if (!skipped.has(s.code.toUpperCase())) createdIds.push(s.id);
-      for (const x of list) { const id = idByUpper.get(x.item.code.trim().toUpperCase()); if (id) saves.push({ shop: x.item.shop, code: x.item.code, brand_id: x.item.brand_id, sku_id: id, method: "auto" }); }
+      for (const x of list) { const id = idByUpper.get(x.item.code.trim().toUpperCase()); if (id) saves.push({ shop: x.item.shop, code: x.item.code, brand_id: x.item.brand_id, sku_id: id, method: "auto", ...meta(x) }); }
     }
   }
 
-  let mapped = 0; const orderItems: [string, string][] = []; const pairs: [string, string, string][] = [];
+  let mapped = 0; const orderItems: [string, string, string][] = []; const pairs: PairRec[] = [];
   for (const part of chunks(saves, 1000)) {
     try {
       const r = await saveMatches(admin, part, { collectOrderItems: orderItems });
       mapped += r.saved;
       const savedKeys = new Set(r.previous.map((p) => `${p.shop}|${p.code}`));
-      for (const s of part) if (savedKeys.has(`${s.shop}|${s.code}`)) pairs.push([s.shop, s.code, s.sku_id!]);
+      for (const s of part) if (savedKeys.has(`${s.shop}|${s.code}`)) pairs.push([s.shop, s.code, s.sku_id!, s.label, s.reason, s.listing_id, s.action]);
     } catch (e) { errors.push(`บันทึกคู่: ${(e as Error).message}`); }
   }
 
@@ -140,8 +167,10 @@ export async function applyStep(admin: Admin, opts: { batch: string; doMap: bool
     await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: opts.actor.id, actorName: opts.actor.name, metadata: { what: "sku_auto_match.apply", batch: opts.batch, part: cur.parts - 1, mapped, created_skus: createdIds.length, order_items: orderItems.length, errors: errors.slice(0, 10), changes: pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: null, new: sku })) } });
   }
   cur.failed_bases = [...failed];
+  cur.failed_notes = [...(cur.failed_notes ?? []), ...errors].slice(0, 200);
   await writeKey(admin, BATCHES_KEY, batches.slice(0, 20));
-  return { batch: opts.batch, mapped, created: createdIds.length, order_items: orderItems.length, remaining: opts.doCreate ? Math.max(0, groupList.length - done) : 0, errors };
+  const limitHit = saves.length >= limit;
+  return { batch: opts.batch, mapped, created: createdIds.length, order_items: orderItems.length, remaining: opts.doCreate && !limitHit ? Math.max(0, groupList.length - done) : 0, errors };
 }
 
 /** ย้อน 1 ส่วน (ส่วนล่าสุดก่อน) · remaining = ส่วนที่ยังต้องย้อน */
@@ -152,12 +181,23 @@ export async function undoStep(admin: Admin, batchId: string, actor: Actor): Pro
   const n = b.parts - 1 - b.undone_parts;
   if (n < 0) { b.undone_at = new Date().toISOString(); await writeKey(admin, BATCHES_KEY, batches); return { unmapped: 0, deactivated: 0, order_items: 0, remaining: 0 }; }
   const part = (await readKey<BatchPart>(admin, partKey(batchId, n))) ?? { pairs: [], created_skus: [], order_items: [] };
-  let unmapped = 0, deactivated = 0, orderItems = 0;
+  const r = await revertPairs(admin, part.pairs.map((p) => [p[0], p[1], p[2]]), part.order_items, part.created_skus, false);
+  b.undone_parts++;
+  if (b.undone_parts >= b.parts) b.undone_at = new Date().toISOString();
+  await writeKey(admin, BATCHES_KEY, batches);
+  await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_auto_match.undo", batch: batchId, part: n, unmapped: r.unmapped, deactivated_skus: r.deactivated, order_items: r.order_items, changes: part.pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: sku, new: null })) } });
+  return { ...r, remaining: b.parts - b.undone_parts };
+}
 
-  // 1) คู่: ยกเลิกเฉพาะแถวที่ยังเป็น SKU ของชุดนี้ (มีคนแก้ทีหลัง = ไม่แตะ)
-  const want = new Map(part.pairs.map(([shop, code, sku]) => [`${shop}|${code}`, sku]));
+/**
+ * ยกเลิกคู่ (เฉพาะที่ยังเป็น SKU เดิมของชุด) · คืนรายการออเดอร์ที่ชุดเติม (ยังเป็น SKU เดิม) · ปิด SKU ที่ชุดสร้าง
+ *   onlyUnused = ปิด SKU เฉพาะตัวที่ไม่มีรหัสร้านไหนจับคู่อยู่แล้ว (ย้อนรายตัว — อีกร้านยังใช้ SKU เดียวกันได้)
+ */
+async function revertPairs(admin: Admin, pairs: [string, string, string][], items: [string, string, string?][], createdSkus: string[], onlyUnused: boolean) {
+  let unmapped = 0, deactivated = 0, orderItems = 0;
+  const want = new Map(pairs.map(([shop, code, sku]) => [`${shop}|${code}`, sku]));
   const byShop = new Map<string, string[]>();
-  for (const [shop, code] of part.pairs) (byShop.get(shop) ?? byShop.set(shop, []).get(shop)!).push(code);
+  for (const [shop, code] of pairs) (byShop.get(shop) ?? byShop.set(shop, []).get(shop)!).push(code);
   const ids: string[] = [];
   for (const [shop, codes] of byShop) for (const c of chunks(codes, 200)) {
     const { data } = await admin.from("marketplace_sku_mappings").select("id, marketplace_sku, sku_id").eq("platform", shop).in("marketplace_sku", c).not("channel_id", "is", null);
@@ -168,8 +208,7 @@ export async function undoStep(admin: Admin, batchId: string, actor: Actor): Pro
     if (error) throw new Error(error.message);
     unmapped += c.length;
   }
-  // 2) รายการออเดอร์: คืนเฉพาะที่ยังเป็น SKU ที่ชุดนี้เติม
-  const itemSku = new Map(part.order_items);
+  const itemSku = new Map(items.map((x) => [x[0], x[1]]));
   for (const c of chunks([...itemSku.keys()], 200)) {
     const { data } = await admin.from("platform_order_items").select("id, matched_sku_id").in("id", c);
     const back = ((data ?? []) as { id: string; matched_sku_id: string | null }[]).filter((r) => r.matched_sku_id && itemSku.get(r.id) === r.matched_sku_id).map((r) => r.id);
@@ -179,15 +218,154 @@ export async function undoStep(admin: Admin, batchId: string, actor: Actor): Pro
       orderItems += back.length;
     }
   }
-  // 3) SKU ที่ชุดนี้สร้าง → ปิด (ไม่ลบ · เปิดคืนได้ที่หน้าสินค้า)
-  for (const c of chunks(part.created_skus, 200)) {
+  let toOff = createdSkus;
+  if (onlyUnused && toOff.length) {
+    const used = new Set<string>();
+    for (const c of chunks(toOff, 200)) {
+      const { data } = await admin.from("marketplace_sku_mappings").select("sku_id").in("sku_id", c).eq("is_active", true);
+      for (const r of (data ?? []) as { sku_id: string }[]) used.add(r.sku_id);
+    }
+    toOff = toOff.filter((id) => !used.has(id));
+  }
+  for (const c of chunks(toOff, 200)) {
     const { data, error } = await admin.from("skus_v2").update({ is_active: false, updated_at: new Date().toISOString() }).in("id", c).select("id");
     if (error) throw new Error(error.message);
     deactivated += (data ?? []).length;
   }
-  b.undone_parts++;
-  if (b.undone_parts >= b.parts) b.undone_at = new Date().toISOString();
+  return { unmapped, deactivated, order_items: orderItems };
+}
+
+// ───────────── หน้าผล ─────────────
+
+export type DetailRow = {
+  key: string; shop: StockShop; shop_label: string; code: string; label: string; reason: string; action: string;
+  batch_sku_id: string; batch_sku_code: string | null; is_new: boolean;
+  sku_name: string | null; sku_price: number | null; sku_active: boolean | null; sku_image: string | null; shop_image: string | null;
+  /** active = ยังเป็นคู่ของชุด · changed = มีคนเปลี่ยน SKU แล้ว · undone = ย้อนแล้ว/ยกเลิกคู่แล้ว */
+  status: "active" | "changed" | "undone";
+  current_sku_id: string | null; current_sku_code: string | null;
+  ok_by: string | null; ok_at: string | null; undone_by: string | null; undone_at: string | null;
+};
+export type BatchDetail = { batch: BatchSummary | null; batches: BatchSummary[]; rows: DetailRow[] };
+
+const r2url = (key: string | null | undefined) => key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=256` : null;
+
+export async function loadBatchDetail(admin: Admin, batchId: string | null): Promise<BatchDetail> {
+  const batches = await loadBatches(admin);
+  const b = (batchId ? batches.find((x) => x.id === batchId) : batches[0]) ?? null;
+  if (!b) return { batch: null, batches, rows: [] };
+  const [parts, review] = await Promise.all([loadParts(admin, b), readKey<ReviewState>(admin, reviewKey(b.id))]);
+  const rev = review ?? {};
+  const created = new Set(parts.flatMap((p) => p.created_skus));
+  // แถวละรหัส (ทำกลับ = ส่วน redo ซ้ำรหัสเดิม → ใช้แถวแรก)
+  const pairs = new Map<string, PairRec>();
+  for (const p of parts) if (!p.redo) for (const x of p.pairs) { const k = `${x[0]}|${x[1]}`; if (!pairs.has(k)) pairs.set(k, x); }
+  const list = [...pairs.values()];
+
+  // คู่ปัจจุบัน
+  const current = new Map<string, string | null>();
+  const byShop = new Map<string, string[]>();
+  for (const [shop, code] of list) (byShop.get(shop) ?? byShop.set(shop, []).get(shop)!).push(code);
+  await Promise.all([...byShop].flatMap(([shop, codes]) => chunks(codes, 200).map(async (c) => {
+    const { data } = await admin.from("marketplace_sku_mappings").select("marketplace_sku, sku_id, is_active").eq("platform", shop).in("marketplace_sku", c);
+    for (const r of (data ?? []) as { marketplace_sku: string; sku_id: string | null; is_active: boolean | null }[]) current.set(`${shop}|${r.marketplace_sku}`, r.is_active === false ? null : r.sku_id);
+  })));
+
+  // SKU (ของชุด + ปัจจุบัน)
+  const skuIds = [...new Set([...list.map((x) => x[2]), ...[...current.values()].filter((x): x is string => !!x)])];
+  type Sk = { id: string; code: string; name_th: string | null; list_price: number | null; is_active: boolean | null; cover_image_r2_key: string | null; parent: { cover_image_r2_key: string | null } | { cover_image_r2_key: string | null }[] | null };
+  const sku = new Map<string, Sk>();
+  await Promise.all(chunks(skuIds, 200).map(async (c) => {
+    const { data } = await admin.from("skus_v2").select("id, code, name_th, list_price, is_active, cover_image_r2_key, parent:parent_skus_v2!skus_v2_parent_sku_id_fkey(cover_image_r2_key)").in("id", c);
+    for (const s of (data ?? []) as unknown as Sk[]) sku.set(s.id, s);
+  }));
+
+  // รูปบนร้าน (รูปหลักของรายการ)
+  const listingIds = [...new Set(list.map((x) => x[5]).filter((x): x is string => !!x))];
+  const shopImg = new Map<string, string | null>();
+  await Promise.all(chunks(listingIds, 200).map(async (c) => {
+    const { data } = await admin.from("platform_catalog_listings").select("id, sp:raw->shopee->>image, lz:raw->lazada->>image, tt:raw->tiktok->>image, ln:raw->line->imageUrls->>0").in("id", c);
+    for (const r of (data ?? []) as unknown as { id: string; sp: string | null; lz: string | null; tt: string | null; ln: string | null }[]) shopImg.set(r.id, r.sp ?? r.lz ?? r.tt ?? r.ln ?? null);
+  }));
+
+  const rows: DetailRow[] = list.filter(([shop]) => isStockShop(shop)).map(([shop, code, skuId, label, reason, listingId, action]) => {
+    const k = `${shop}|${code}`;
+    const s = sku.get(skuId); const cur = current.has(k) ? current.get(k)! : null;
+    const parent = Array.isArray(s?.parent) ? s?.parent[0] : s?.parent;
+    const status: DetailRow["status"] = cur === skuId ? "active" : cur ? "changed" : "undone";
+    const rv = rev[k] ?? {};
+    return {
+      key: k, shop: shop as StockShop, shop_label: STOCK_SHOP_LABEL[shop as StockShop], code, label: label ?? "", reason: reason ?? "", action: action ?? (created.has(skuId) ? "create_size" : "map"),
+      batch_sku_id: skuId, batch_sku_code: s?.code ?? null, is_new: created.has(skuId),
+      sku_name: s?.name_th ?? null, sku_price: s?.list_price ?? null, sku_active: s?.is_active ?? null,
+      sku_image: r2url(s?.cover_image_r2_key ?? parent?.cover_image_r2_key), shop_image: listingId ? shopImg.get(listingId) ?? null : null,
+      status, current_sku_id: cur, current_sku_code: cur ? sku.get(cur)?.code ?? null : null,
+      ok_by: rv.ok_by ?? null, ok_at: rv.ok_at ?? null, undone_by: status === "undone" ? rv.undone_by ?? null : null, undone_at: status === "undone" ? rv.undone_at ?? null : null,
+    };
+  });
+  return { batch: b, batches, rows };
+}
+
+async function batchOrThrow(admin: Admin, batchId: string) {
+  const batches = await loadBatches(admin);
+  const b = batches.find((x) => x.id === batchId);
+  if (!b) throw new Error("ไม่พบชุด");
+  if (b.undone_at) throw new Error("ชุดนี้ถูกย้อนทั้งชุดแล้ว");
+  return { batches, b };
+}
+
+/** ติ๊ก/เอาออก "ตรวจแล้ว" */
+export async function setReviewed(admin: Admin, batchId: string, keys: string[], on: boolean, actor: Actor) {
+  await batchOrThrow(admin, batchId);
+  const rev = (await readKey<ReviewState>(admin, reviewKey(batchId))) ?? {};
+  const now = new Date().toISOString();
+  for (const k of keys) { const r = (rev[k] ??= {}); if (on) { r.ok_by = actor.name; r.ok_at = now; } else { r.ok_by = null; r.ok_at = null; } }
+  await writeKey(admin, reviewKey(batchId), rev);
+  await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: on ? "sku_auto_match.reviewed" : "sku_auto_match.unreviewed", batch: batchId, count: keys.length, codes: keys.slice(0, 50) } });
+  return { updated: keys.length };
+}
+
+/** ย้อนรายตัว: ยกเลิกคู่ · คืนรายการออเดอร์ของรหัสนั้น · ปิด SKU ใหม่ที่ไม่มีรหัสไหนใช้แล้ว */
+export async function undoRows(admin: Admin, batchId: string, keys: string[], actor: Actor) {
+  const { b } = await batchOrThrow(admin, batchId);
+  const parts = await loadParts(admin, b);
+  const keySet = new Set(keys);
+  const pairs: [string, string, string][] = []; const items: [string, string, string?][] = []; const created = new Set<string>();
+  const allCreated = new Set(parts.flatMap((p) => p.created_skus));
+  for (const p of parts) {
+    for (const x of p.pairs) if (keySet.has(`${x[0]}|${x[1]}`) && !pairs.some((y) => y[0] === x[0] && y[1] === x[1])) { pairs.push([x[0], x[1], x[2]]); if (allCreated.has(x[2])) created.add(x[2]); }
+    for (const it of p.order_items) if (it[2] && keySet.has(it[2])) items.push(it);
+  }
+  const r = await revertPairs(admin, pairs, items, [...created], true);
+  const rev = (await readKey<ReviewState>(admin, reviewKey(batchId))) ?? {};
+  const now = new Date().toISOString();
+  for (const k of keys) { const x = (rev[k] ??= {}); x.undone_by = actor.name; x.undone_at = now; }
+  await writeKey(admin, reviewKey(batchId), rev);
+  await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_auto_match.undo_rows", batch: batchId, ...r, changes: pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: sku, new: null })) } });
+  return r;
+}
+
+/** ทำกลับรายตัว (หลังย้อน): จับคู่ SKU เดิมของชุดอีกครั้ง · เปิด SKU ใหม่ที่ปิดไป · เติมรายการออเดอร์ (จดเป็นส่วนใหม่ของชุด → ย้อนทั้งชุดยังครอบคลุม) */
+export async function redoRows(admin: Admin, batchId: string, keys: string[], actor: Actor) {
+  const { batches, b } = await batchOrThrow(admin, batchId);
+  const parts = await loadParts(admin, b);
+  const keySet = new Set(keys);
+  const allCreated = new Set(parts.flatMap((p) => p.created_skus));
+  const pairs: PairRec[] = [];
+  for (const p of parts) if (!p.redo) for (const x of p.pairs) if (keySet.has(`${x[0]}|${x[1]}`) && !pairs.some((y) => y[0] === x[0] && y[1] === x[1])) pairs.push(x);
+  const reopen = [...new Set(pairs.map((x) => x[2]).filter((id) => allCreated.has(id)))];
+  for (const c of chunks(reopen, 200)) {
+    const { error } = await admin.from("skus_v2").update({ is_active: true, updated_at: new Date().toISOString() }).in("id", c);
+    if (error) throw new Error(error.message);
+  }
+  const orderItems: [string, string, string][] = [];
+  const r = await saveMatches(admin, pairs.map((x) => ({ shop: x[0] as StockShop, code: x[1], brand_id: null, sku_id: x[2], method: "auto" })), { collectOrderItems: orderItems });
+  await writeKey(admin, partKey(batchId, b.parts), { pairs, created_skus: [], order_items: orderItems, redo: true } satisfies BatchPart);
+  b.parts++;
   await writeKey(admin, BATCHES_KEY, batches);
-  await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_auto_match.undo", batch: batchId, part: n, unmapped, deactivated_skus: deactivated, order_items: orderItems, changes: part.pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: sku, new: null })) } });
-  return { unmapped, deactivated, order_items: orderItems, remaining: b.parts - b.undone_parts };
+  const rev = (await readKey<ReviewState>(admin, reviewKey(batchId))) ?? {};
+  for (const k of keys) if (rev[k]) { rev[k].undone_by = null; rev[k].undone_at = null; }
+  await writeKey(admin, reviewKey(batchId), rev);
+  await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_auto_match.redo_rows", batch: batchId, saved: r.saved, reopened_skus: reopen.length, order_items: orderItems.length, changes: pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: null, new: sku })) } });
+  return { saved: r.saved, reopened: reopen.length, order_items: orderItems.length, skipped: r.skipped };
 }
