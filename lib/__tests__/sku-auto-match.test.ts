@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sizeFromLabel, suffixAfter, planAuto, planAutoAll, labelNamesOtherColor, reasonGroup, type AutoInput } from "@/lib/sku-auto-match";
+import { sizeFromLabel, suffixAfter, planAuto, planAutoAll, labelNamesOtherColor, reasonGroup, listingState, notSelling, type AutoInput } from "@/lib/sku-auto-match";
 
 const g = (code: string, why = "รหัสใกล้เคียง") => ({ code, why, confidence: "medium" });
 
@@ -84,5 +84,33 @@ describe("reasonGroup (ท้ายรหัสมีช่องว่าง)",
   it("ตัดท้ายรหัสยาวทั้งก้อน", () => {
     expect(reasonGroup("ท้ายรหัส x PIX10-BELT-01 แต่ชื่อตัวเลือกไม่บอกไซซ์")).toBe("ท้ายรหัส … แต่ชื่อตัวเลือกไม่บอกไซซ์");
     expect(reasonGroup("ชื่อบอกไซซ์ L แต่ท้ายรหัสเป็น M")).toBe("ชื่อบอกไซซ์ … แต่ท้ายรหัส …");
+  });
+});
+
+describe("ขายอยู่ไหม", () => {
+  it("สถานะรายการบนร้าน", () => {
+    expect(listingState("unlist")).toBe("closed");
+    expect(listingState("INACTIVE")).toBe("closed");
+    expect(listingState("seller_deactivated")).toBe("closed");
+    expect(listingState("normal")).toBe("open");
+    expect(listingState("active")).toBe("open");
+    expect(listingState(null)).toBe("unknown");
+  });
+  it("ไม่ได้ขาย = ปิดขาย + ไม่มีขาย 1 ปี เท่านั้น", () => {
+    expect(notSelling({ listing_state: "closed", sold_365: 0 })).toBe(true);
+    expect(notSelling({ listing_state: "closed", sold_365: 2 })).toBe(false);
+    expect(notSelling({ listing_state: "open", sold_365: 0 })).toBe(false);
+    expect(notSelling({ listing_state: "unknown", sold_365: 0 })).toBe(false);
+    expect(notSelling(null)).toBe(false);
+  });
+  it("planAutoAll: ไม่ได้ขาย = ignore ทุกรหัส (ทั้ง /เลข และที่เดาไม่ได้)", () => {
+    const m = planAutoAll([
+      { key: "a", code: "WL32-11/1", label: "น้ำตาล", listing_id: "L1", suggestion: { code: "WL32-11", why: "x", confidence: "medium" }, sale: { listing_state: "closed", sold_365: 0 } },
+      { key: "b", code: "ZZ-9", label: null, listing_id: "L2", suggestion: null, sale: { listing_state: "closed", sold_365: 0 } },
+      { key: "c", code: "WL32-11/2", label: "น้ำตาล", listing_id: "L3", suggestion: { code: "WL32-11", why: "x", confidence: "medium" }, sale: { listing_state: "open", sold_365: 0 } },
+    ]);
+    expect(m.get("a")?.action).toBe("ignore");
+    expect(m.get("b")?.action).toBe("ignore");
+    expect(m.get("c")?.action).toBe("map");
   });
 });

@@ -17,8 +17,8 @@ import type { AutoPreview, BatchSummary } from "@/lib/sku-auto-match-server";
 import type { StockShop } from "@/lib/online-stock";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
-const ACTION_LABEL: Record<string, string> = { map: "จับคู่ทันที", create_size: "สร้าง SKU ไซซ์", skip: "ให้คนดูเอง" };
-const ACTION_CHIP: Record<string, string> = { map: "bg-emerald-50 text-emerald-700", create_size: "bg-blue-50 text-blue-700", skip: "bg-slate-100 text-slate-600" };
+const ACTION_LABEL: Record<string, string> = { map: "จับคู่ทันที", create_size: "สร้าง SKU ไซซ์", skip: "ให้คนดูเอง", ignore: "ไม่ต้องจับคู่" };
+const ACTION_CHIP: Record<string, string> = { map: "bg-emerald-50 text-emerald-700", create_size: "bg-blue-50 text-blue-700", skip: "bg-slate-100 text-slate-600", ignore: "bg-amber-50 text-amber-800" };
 const CONFIRM_WORD = "ยืนยัน";
 const TRIAL = 100;
 export const autoResultsUrl = (batch?: string | null) => `/master/sku-match?tab=auto${batch ? `&batch=${encodeURIComponent(batch)}` : ""}`;
@@ -73,6 +73,7 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
   const [err, setErr] = useState<string | null>(null);
   const [doMap, setDoMap] = useState(true);
   const [doCreate, setDoCreate] = useState(canCreate);
+  const [doIgnore, setDoIgnore] = useState(true);
   const [scope, setScope] = useState<Scope>("trial");
   const [scopeShop, setScopeShop] = useState<StockShop | "">("");
   const [typed, setTyped] = useState("");
@@ -93,15 +94,15 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
   useEffect(() => { void load(); }, [load]);
 
   const shopRow = p ? Object.values(p.by_shop).find((s) => s.shop === scopeShop) : undefined;
-  const base = scope === "shop" ? (shopRow ? (doMap ? shopRow.map : 0) + (doCreate ? shopRow.create_size : 0) : 0)
-    : (doMap ? p?.map ?? 0 : 0) + (doCreate ? p?.create_size ?? 0 : 0);
+  const base = scope === "shop" ? (shopRow ? (doMap ? shopRow.map : 0) + (doCreate ? shopRow.create_size : 0) + (doIgnore ? shopRow.ignore : 0) : 0)
+    : (doMap ? p?.map ?? 0 : 0) + (doCreate ? p?.create_size ?? 0 : 0) + (doIgnore ? p?.ignore ?? 0 : 0);
   const willDo = scope === "trial" ? Math.min(TRIAL, base) : base;
   const ready = !!p && willDo > 0 && typed.trim() === CONFIRM_WORD && (scope !== "shop" || !!scopeShop);
 
   const start = () => {
     if (!p) return;
     const batch = `am-${Date.now().toString(36)}`;
-    const snap = { doMap, doCreate, shops: scope === "shop" && scopeShop ? [scopeShop] : null, limit: scope === "trial" ? TRIAL : null,
+    const snap = { doMap, doCreate, doIgnore, shops: scope === "shop" && scopeShop ? [scopeShop] : null, limit: scope === "trial" ? TRIAL : null,
       scopeLabel: scope === "trial" ? `ลอง ${TRIAL} รหัสแรก` : scope === "shop" ? `เฉพาะ ${shopRow ? Object.keys(p.by_shop).find((k) => p.by_shop[k] === shopRow) : scopeShop}` : "ทั้งหมด" };
     const total = Math.max(1, willDo);
     onClose();
@@ -115,7 +116,7 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
         for (;;) {
           const left = snap.limit ? snap.limit - mapped : null;
           if (left !== null && left <= 0) break;
-          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, create: snap.doCreate, shops: snap.shops, limit: left, scope: snap.scopeLabel }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[]; save_failed?: boolean };
+          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, ignore: snap.doIgnore && first, create: snap.doCreate, shops: snap.shops, limit: left, scope: snap.scopeLabel }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[]; save_failed?: boolean };
           first = false;
           mapped += j.mapped; created += j.created; items += j.order_items; errors.push(...(j.errors ?? []));
           report(Math.min(mapped, total), total, `สร้างแล้ว ${n0(created)} SKU · จับคู่ ${n0(mapped)} รหัส`);
@@ -135,7 +136,7 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
     });
   };
 
-  const card = (key: "map" | "create_size" | "skip", title: string, sub: string, on?: boolean, setOn?: (v: boolean) => void, disabled?: boolean) => (
+  const card = (key: "map" | "create_size" | "skip" | "ignore", title: string, sub: string, on?: boolean, setOn?: (v: boolean) => void, disabled?: boolean) => (
     <label className={`flex flex-1 min-w-[150px] flex-col gap-1 rounded-lg border p-3 ${setOn ? "cursor-pointer" : ""} ${on ? "border-violet-300 bg-violet-50/50" : "border-slate-200 bg-white"} ${disabled ? "opacity-50" : ""}`}>
       <span className="flex items-center gap-2 text-xs font-medium text-slate-700">
         {setOn && <input type="checkbox" checked={!!on} disabled={disabled} onChange={(e) => setOn(e.target.checked)} className="h-4 w-4 accent-violet-600" />}
@@ -173,6 +174,7 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
             <div className="flex flex-wrap gap-2">
               {card("map", "จับคู่ทันที", "รหัสตรงกับ SKU ในระบบ (ต่างแค่ช่องว่าง/ตัวพิมพ์) หรือรหัสสี + /เลข ที่ลงขายซ้ำ", doMap, setDoMap)}
               {card("create_size", "สร้าง SKU ไซซ์ + จับคู่", canCreate ? `สร้าง SKU ใหม่ ${n0(p.new_skus)} ตัว ใต้ ${n0(p.colors)} สี (คัดลอกสี/ราคา ใส่ไซซ์ในชื่อ)` : "ต้องมีสิทธิ์เพิ่มสินค้า", doCreate, setDoCreate, !canCreate)}
+              {card("ignore", "ไม่ต้องจับคู่ (ไม่ได้ขาย)", "รายการบนร้านปิดขาย + ไม่มีขายใน 1 ปี (เช่น /1 ตัวโปรชั่วคราว) — ไม่ส่งยอดสต็อก · ไม่ขึ้นคิว · ย้อนได้", doIgnore, setDoIgnore)}
               {card("skip", "ให้คนดูเอง", "ไม่ชัด — ระบบไม่ทำ ยังอยู่ในคิวให้กดจับคู่ทีละตัวเหมือนเดิม")}
             </div>
 
@@ -185,16 +187,16 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
               </div>
               {scope === "shop" && (
                 <select value={scopeShop} onChange={(e) => setScopeShop(e.target.value as StockShop)} className="mt-2 h-9 rounded-lg border border-slate-300 px-2 text-sm">
-                  {Object.entries(p.by_shop).map(([label, s]) => <option key={s.shop} value={s.shop}>{label} — จับคู่ {n0(s.map)} · สร้างไซซ์ {n0(s.create_size)}</option>)}
+                  {Object.entries(p.by_shop).map(([label, s]) => <option key={s.shop} value={s.shop}>{label} — จับคู่ {n0(s.map)} · สร้างไซซ์ {n0(s.create_size)} · ไม่ต้องจับคู่ {n0(s.ignore)}</option>)}
                 </select>
               )}
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">ร้าน</th><th className="px-3 py-1.5 text-right font-medium">จับคู่ทันที</th><th className="px-3 py-1.5 text-right font-medium">สร้างไซซ์</th><th className="px-3 py-1.5 text-right font-medium">ให้คนดู</th></tr></thead>
+                <thead className="bg-slate-50 text-slate-500"><tr><th className="px-3 py-1.5 text-left font-medium">ร้าน</th><th className="px-3 py-1.5 text-right font-medium">จับคู่ทันที</th><th className="px-3 py-1.5 text-right font-medium">สร้างไซซ์</th><th className="px-3 py-1.5 text-right font-medium">ไม่ต้องจับคู่</th><th className="px-3 py-1.5 text-right font-medium">ให้คนดู</th></tr></thead>
                 <tbody>{Object.entries(p.by_shop).map(([shop, s]) => (
-                  <tr key={shop} className="border-t border-slate-100"><td className="px-3 py-1.5">{shop}</td><td className="px-3 py-1.5 text-right tabular-nums">{n0(s.map)}</td><td className="px-3 py-1.5 text-right tabular-nums">{n0(s.create_size)}</td><td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{n0(s.skip)}</td></tr>
+                  <tr key={shop} className="border-t border-slate-100"><td className="px-3 py-1.5">{shop}</td><td className="px-3 py-1.5 text-right tabular-nums">{n0(s.map)}</td><td className="px-3 py-1.5 text-right tabular-nums">{n0(s.create_size)}</td><td className="px-3 py-1.5 text-right tabular-nums">{n0(s.ignore)}</td><td className="px-3 py-1.5 text-right tabular-nums text-slate-500">{n0(s.skip)}</td></tr>
                 ))}</tbody>
               </table>
             </div>

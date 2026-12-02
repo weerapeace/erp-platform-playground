@@ -22,9 +22,10 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, type StockShop } from "@/lib/online-stock";
 import { CONFIDENCE_LABEL, type MatchConfidence } from "@/lib/online-stock-match";
+import { listingState, notSelling } from "@/lib/sku-auto-match";
 import type { MatchQueue, MatchQueueItem, MatchedItem, MatchPrev } from "@/lib/online-stock-match-server";
 
-type Row = MatchQueueItem & Record<string, unknown> & { shop_label: string; sug_code: string; sug_conf: string };
+type Row = MatchQueueItem & Record<string, unknown> & { shop_label: string; sug_code: string; sug_conf: string; sale_text: string; not_selling: boolean };
 type MRow = MatchedItem & Record<string, unknown> & { shop_label: string; status: string };
 type Save = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore?: boolean };
 const n0 = (n: number) => n.toLocaleString("th-TH");
@@ -41,6 +42,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const [shop, setShop] = useState<StockShop>("shopee");   // คิวโหลดทีละร้าน (ทุกร้านพร้อมกันใหญ่เกิน)
   const [mShop, setMShop] = useState<StockShop | "">("");
   const [conf, setConf] = useState<MatchConfidence | "none" | "">("");
+  const [onlyNotSelling, setOnlyNotSelling] = useState(false);   // ขายอยู่ไหม (2026-12-02): กรองตัวที่ปิดขาย + ไม่มีขาย 1 ปี
   const [pick, setPick] = useState<{ rows: Row[] | MRow[]; value: SkuPickerValue | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [resetKey, setResetKey] = useState(0);
@@ -109,9 +111,12 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     if (pairs.length) await post(pairs, { msg: `สร้าง SKU ไซซ์ + จับคู่แล้ว` });
   };
 
+  const saleOf = (x: MatchQueueItem) => { const state = listingState(x.listing_status); return { state, not: notSelling({ listing_state: state, sold_365: x.sold_365 ?? 0 }) }; };
+  const notSellingCount = useMemo(() => (data?.items ?? []).filter((x) => x.shop === shop && saleOf(x).not).length, [data, shop]);
   const queue: Row[] = useMemo(() => (data?.items ?? [])
-    .filter((x) => x.shop === shop && (!conf || (conf === "none" ? !x.suggestion : x.suggestion?.confidence === conf)))
-    .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], sug_code: x.suggestion?.code ?? "", sug_conf: x.suggestion ? CONFIDENCE_LABEL[x.suggestion.confidence] : "" })), [data, shop, conf]);
+    .filter((x) => x.shop === shop && (!conf || (conf === "none" ? !x.suggestion : x.suggestion?.confidence === conf)) && (!onlyNotSelling || saleOf(x).not))
+    .map((x) => { const s = saleOf(x); return { ...x, shop_label: STOCK_SHOP_LABEL[x.shop], sug_code: x.suggestion?.code ?? "", sug_conf: x.suggestion ? CONFIDENCE_LABEL[x.suggestion.confidence] : "",
+      not_selling: s.not, sale_text: `${s.state === "closed" ? "ปิดขาย" : s.state === "open" ? "เปิดขาย" : "ร้านไม่บอกสถานะ"} · ${x.sold_365 ? `ขาย 1 ปี ${x.sold_365} ชิ้น` : "ไม่มีขายใน 1 ปี"}` }; }), [data, shop, conf, onlyNotSelling]);
   const matched: MRow[] = useMemo(() => (data?.matched ?? []).filter((x) => !mShop || x.shop === mShop)
     .map((x) => ({ ...x, shop_label: STOCK_SHOP_LABEL[x.shop], status: x.ignored ? "ไม่ต้องจับคู่" : x.sku_code ?? "—" })), [data, mShop]);
 
@@ -132,6 +137,10 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
     { id: "label", accessorKey: "label", header: "ตัวเลือก / รายการ", size: 300, cell: ({ row }) => (
       <div className="min-w-0"><div className="truncate text-xs text-slate-700">{row.original.label}</div><div className="truncate text-[11px] text-slate-400">{row.original.title ?? "—"}</div></div>
     ) },
+    { id: "sale_text", accessorKey: "sale_text", header: "ขายอยู่ไหม", size: 150, cell: ({ row }) => {
+      const r = row.original; const st = listingState(r.listing_status);
+      return <div className="text-[11px] leading-snug"><span className={`rounded px-1.5 py-px ${st === "closed" ? "bg-red-50 text-red-700" : st === "open" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`} title={r.listing_status ?? ""}>{st === "closed" ? "ปิดขาย" : st === "open" ? "เปิดขาย" : "ไม่บอกสถานะ"}</span>{r.not_selling && <span className="ml-1 rounded bg-amber-50 px-1.5 py-px text-amber-800">ไม่ได้ขาย</span>}<div className="mt-0.5 text-slate-500">{r.sold_365 ? `ขาย 1 ปี ${n0(r.sold_365)} ชิ้น` : "ไม่มีขายใน 1 ปี"}</div></div>;
+    } },
     { id: "stock", accessorKey: "stock", header: "ยอดบนร้าน", size: 80, cell: ({ row }) => <span className="tabular-nums">{row.original.stock == null ? "?" : n0(row.original.stock)}</span> },
     { id: "sug_code", accessorKey: "sug_code", header: "ระบบเดาว่าเป็น", size: 230, cell: ({ row }) => {
       const s = row.original.suggestion;
@@ -192,6 +201,8 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
               {c === "" ? "ทั้งหมด" : c === "none" ? "เดาไม่ได้" : CONFIDENCE_LABEL[c]}{st && c ? ` ${n0(total(c, shop))}` : ""}
             </button>
           ))}
+          <span className="mx-1 h-5 w-px bg-slate-200" />
+          <button type="button" className={chip(onlyNotSelling)} onClick={() => { setOnlyNotSelling((v) => !v); setResetKey((k) => k + 1); }} title="รายการบนร้านปิดขาย + ไม่มีขายใน 1 ปี — มักเป็นตัวโปร/ลงซ้ำชั่วคราว ติ๊กแล้วกด ไม่ต้องจับคู่ ได้">ไม่ได้ขาย {data ? n0(notSellingCount) : "…"}</button>
           {canEdit && (conf === "high" || conf === "medium") && queue.length > 0 && (
             <button type="button" disabled={saving} onClick={() => setBulkAsk(queue.slice(0, BULK_MAX))} className="ml-auto h-8 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
               ยืนยัน &quot;{CONFIDENCE_LABEL[conf]}&quot; ทั้งหมดที่เห็น ({n0(Math.min(queue.length, BULK_MAX))})
@@ -205,7 +216,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
           emptyMessage="ไม่มีรายการที่ต้องจับคู่ในกลุ่มนี้" searchPlaceholder="ค้นรหัสบนร้าน / ชื่อตัวเลือก / รายการ" searchableKeys={["code", "label", "title", "sug_code"]}
           rowActions={qActions} selectable={canEdit} selectionResetKey={resetKey} bulkActions={qBulk} bulkUnit="รหัส" bulkRowLabel={(r) => r.code}
           tableId="online-stock-match" exportFilename="online-stock-match" exportEntityType="online_stock_match" canCheck={(p) => can(p as Parameters<typeof can>[0])} pageSize={50}
-          enableCards cardConfig={{ primary: "code", subtitle: "label", metrics: ["stock"], lines: ["shop_label", "sug_code", "sug_conf"] }} />
+          enableCards cardConfig={{ primary: "code", subtitle: "label", metrics: ["stock"], lines: ["shop_label", "sale_text", "sug_code", "sug_conf"] }} />
       ) : (
         <DataTable<MRow> data={matched} columns={mCols} loading={loading && !data} error={error ?? undefined} onRetry={() => void load(true)}
           emptyMessage="ยังไม่มีคู่ที่บันทึกไว้" searchPlaceholder="ค้นรหัสบนร้าน / SKU" searchableKeys={["code", "status"]}

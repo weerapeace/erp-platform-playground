@@ -8,10 +8,12 @@
  *   skip        = ไม่ชัด (ชื่อบอกไซซ์แต่รหัสไม่ตรง · เดาจากชื่อสีอย่างเดียว · รุ่นมี SKU เดียว) → ให้คนดูเอง
  * เพิ่ม (planAutoAll): รายการเดียวกันมีรหัสสีเดียวกันต่อท้ายด้วยไซซ์มาตรฐานหลายตัว (S/M/L…) = เป็นไซซ์ แม้ชื่อตัวเลือกไม่บอก
  *   กันพลาด: ชื่อตัวเลือกบอกรหัสสีอื่นของรุ่นเดียวกัน (ร้านกรอกขัดกัน เช่น MGW224-06L แต่ชื่อบอก MGW224-09) = skip
+ * ไม่ได้ขาย (เจ้าของเลือก 2026-12-02): รายการบนร้านปิดขาย + ไม่มีขายใน 1 ปี = ignore ("ไม่ต้องจับคู่") ทุกรหัส ไม่ใช่แค่ /เลข
+ *   (ข้อมูลจริง: รหัส /เลข 231 ตัว ปิดขาย 210 · ขายได้ใน 1 ปี 0 = ตัวโปร/ลงซ้ำชั่วคราว)
  */
 import { normalizeShopCode } from "@/lib/online-stock-match";
 
-export type AutoAction = "map" | "create_size" | "skip";
+export type AutoAction = "map" | "create_size" | "skip" | "ignore";
 export type AutoPlan = { action: AutoAction; size: string | null; reason: string };
 
 /** ไซซ์จากชื่อตัวเลือก: "ไซส์: L" / "ไซซ์: XL" / "size: 2XL" / "ring_size: 51" */
@@ -57,7 +59,21 @@ export function labelNamesOtherColor(label: string | null | undefined, guessCode
   return false;
 }
 
-export type AutoInput = { key: string; code: string; label: string | null; listing_id: string; suggestion: { code: string; why: string; confidence: string } | null };
+/** สถานะรายการบนร้านที่ลูกค้าซื้อไม่ได้ (ปิดการแสดง / ไม่เปิดใช้งาน / ร้านปิดเอง / ลบ / ฉบับร่าง / แบน) */
+export const CLOSED_LISTING_STATUSES = ["unlist", "inactive", "seller_deactivated", "platform_deactivated", "deactivated", "deleted", "draft", "banned", "hidden", "suspended", "removed"] as const;
+export type ListingState = "open" | "closed" | "unknown";
+/** เปิด/ปิดขาย จาก platform_catalog_listings.status · ว่าง = ร้านไม่บอก (เช่น LINE) */
+export function listingState(status: string | null | undefined): ListingState {
+  const s = (status ?? "").trim().toLowerCase();
+  if (!s) return "unknown";
+  return (CLOSED_LISTING_STATUSES as readonly string[]).includes(s) ? "closed" : "open";
+}
+export type SaleSignal = { listing_state: ListingState; sold_365: number };
+/** ไม่ได้ขาย = รายการปิดขาย + ไม่มีขายใน 1 ปี (ร้านไม่บอกสถานะ = ไม่ตัดสิน) */
+export const notSelling = (s: SaleSignal | null | undefined): boolean => !!s && s.listing_state === "closed" && s.sold_365 === 0;
+export const IGNORE_REASON = "รายการปิดขาย + ไม่มีขายใน 1 ปี (ตัวโปร/ลงซ้ำชั่วคราว)";
+
+export type AutoInput = { key: string; code: string; label: string | null; listing_id: string; suggestion: { code: string; why: string; confidence: string } | null; sale?: SaleSignal | null };
 
 /** แผนทั้งชุด (ดูรหัสพี่น้องในรายการเดียวกันด้วย) */
 export function planAutoAll(items: AutoInput[]): Map<string, AutoPlan> {
@@ -82,6 +98,7 @@ export function planAutoAll(items: AutoInput[]): Map<string, AutoPlan> {
       const g = sizeGroup.get(`${it.listing_id}|${it.suggestion.code.toUpperCase()}`);
       if (sf && rest && SIZE_TOKEN_RE.test(rest) && g && g.size >= 2) p = { action: "create_size", size: rest, reason: `ไซซ์ ${rest} (รายการเดียวกันมีไซซ์ ${[...g].join("/")})` };
     }
+    if (notSelling(it.sale)) p = { action: "ignore", size: null, reason: IGNORE_REASON };
     out.set(it.key, p);
   }
   return out;

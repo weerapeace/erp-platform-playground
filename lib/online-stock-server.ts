@@ -37,7 +37,7 @@ export const ONLINE_WAREHOUSE_CODE = "WH-ONLINE";
 const PENDING_STATUSES = ["new", "confirmed", "packed"];
 
 /** ก้อนตัวเลือกใน raw ของแต่ละร้าน (เลือกเฉพาะที่ shopVariantsOf อ่าน) */
-const VARIANT_SELECT: Record<StockShop, string> = {
+export const VARIANT_SELECT: Record<StockShop, string> = {
   lazada: "lz:raw->lazada->skus",
   tiktok: "tt:raw->tiktok->skus",
   line_shopping: "ln:raw->line->variants",

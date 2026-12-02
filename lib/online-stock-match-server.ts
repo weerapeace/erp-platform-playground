@@ -13,6 +13,8 @@ import { suggestSku, mapKey, normalizeShopCode, type MatchSku, type MatchConfide
 import { baseOfCode } from "@/lib/product-listing-context";
 import { platformIds, rawFromSlim, loadStockMappings, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
+import { loadSoldMap } from "@/lib/sku-sale-signal-server";
+import { listingState } from "@/lib/sku-auto-match";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -34,6 +36,8 @@ export type MatchQueueItem = {
   key: string; shop: StockShop; code: string; brand_id: string | null;
   listing_id: string; title: string | null; label: string; stock: number | null; listings: number;
   suggestion: { sku_id: string; code: string; color: string | null; confidence: MatchConfidence; why: string } | null;
+  /** ขายอยู่ไหม (เจ้าของเลือก 2026-12-02): สถานะรายการบนร้าน · ยอดขาย 1 ปี · ขายล่าสุด */
+  listing_status: string | null; sold_365: number; last_sold: string | null;
 };
 export type MatchedItem = { key: string; shop: StockShop; code: string; sku_id: string | null; sku_code: string | null; ignored: boolean; method: string | null; updated_at: string | null };
 export type MatchQueue = {
@@ -45,7 +49,7 @@ export type MatchQueue = {
 type Slim = { id: string; brand_id: string | null; status: string | null; title: string | null; matched_parent_sku_id: string | null } & Record<string, unknown>;
 
 /** ตัวเลือกบนร้านทุกร้าน (ร้าน|รหัส ไม่ซ้ำ · เก็บรายการแรกไว้โชว์) — ใช้ร่วมกับจับคู่อัตโนมัติ (ซ่อมคู่ที่ค้าง) */
-export type ShopVariantRow = { shop: StockShop; code: string; brand: string | null; listing: Slim; label: string; stock: number | null; listings: number };
+export type ShopVariantRow = { shop: StockShop; code: string; brand: string | null; listing: Slim; label: string; stock: number | null; listings: number; /** สถานะรายการ (มีหลายรายการ = เปิดขายตัวไหนก็ถือว่าเปิด) */ listing_status: string | null };
 export async function loadShopVariants(admin: Admin): Promise<Map<string, ShopVariantRow>> {
   return (await loadShopVariantsAndMaps(admin, false)).vs;
 }
@@ -70,15 +74,15 @@ async function loadShopVariantsAndMaps(admin: Admin, withMaps: boolean) {
       const code = v.sku?.trim(); if (!code) continue;
       const k = mapKey(shop, code);
       const cur = vs.get(k);
-      if (cur) { cur.listings++; if (v.stock != null) cur.stock = Math.max(cur.stock ?? 0, v.stock); continue; }
-      vs.set(k, { shop, code, brand: l.brand_id, listing: l, label: v.label, stock: v.stock, listings: 1 });
+      if (cur) { cur.listings++; if (v.stock != null) cur.stock = Math.max(cur.stock ?? 0, v.stock); if (listingState(cur.listing_status) !== "open" && l.status) cur.listing_status = l.status; continue; }
+      vs.set(k, { shop, code, brand: l.brand_id, listing: l, label: v.label, stock: v.stock, listings: 1, listing_status: l.status });
     }
   }
   return { vs, maps };
 }
 
 export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
-  const { vs, maps } = await loadShopVariantsAndMaps(admin, true);
+  const [{ vs, maps }, sold] = await Promise.all([loadShopVariantsAndMaps(admin, true), loadSoldMap(admin)]);
 
   // SKU ด้วยรหัส (รหัสเดิม + รหัสที่ตัดตัวเลขนำหน้า) + SKU ของรุ่นที่รายการจับคู่ไว้
   type Sku = { id: string; code: string; color_th: string | null; parent_sku_id: string | null; is_active: boolean | null };
@@ -105,6 +109,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
     stats[v.shop][sug ? sug.confidence : "none"]++;
     items.push({
       key: k, shop: v.shop, code: v.code, brand_id: v.brand, listing_id: v.listing.id, title: v.listing.title, label: v.label, stock: v.stock, listings: v.listings,
+      listing_status: v.listing_status, sold_365: sold.get(mapKey(v.shop, v.code.trim()))?.qty ?? 0, last_sold: sold.get(mapKey(v.shop, v.code.trim()))?.last ?? null,
       suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why } : null,
     });
   }
