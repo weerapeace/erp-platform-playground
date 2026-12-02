@@ -9,7 +9,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { goodsSummary, roomPrompt, shelfPrompt, type PlanData } from "@/lib/shop-planner";
+import { goodsSummary, PROMPT_ANGLES, roomPrompt, shelfPrompt, type PlanData, type PromptAngle } from "@/lib/shop-planner";
 
 const inputCls = "h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-sm focus:border-indigo-400 focus:outline-none";
 
@@ -18,11 +18,18 @@ export function PromptPanel({ data, onOpenGoods }: { data: PlanData; onOpenGoods
   const [target, setTarget] = useState<string>(() => shelves[0]?.id ?? "room");
   const [brand, setBrand] = useState("");
   const [style, setStyle] = useState("");
+  const [angles, setAngles] = useState<PromptAngle[]>(["eye"]);
   const item = data.items.find((i) => i.id === target && i.goods?.length) ?? null;
+  const toggleAngle = (a: PromptAngle) => setAngles((cur) => (cur.includes(a) ? (cur.length > 1 ? cur.filter((x) => x !== a) : cur) : PROMPT_ANGLES.map((x) => x.key).filter((k) => k === a || cur.includes(k))));
   const out = useMemo(() => {
-    if (item) return shelfPrompt(item, { brand, style });
-    return { en: roomPrompt(data, { brand, style }), th: "ภาพมุมกว้างทั้งร้าน จากหน้าประตู — ขนาดห้อง ประตู/หน้าต่าง และเฟอร์นิเจอร์ทุกชิ้นตามตำแหน่งจริงในผัง", refs: goodsSummary(data).slice(0, 10).map((g) => ({ code: g.code, name: g.name, img: g.img })) };
-  }, [item, data, brand, style]);
+    const per = angles.map((angle) => {
+      const label = PROMPT_ANGLES.find((x) => x.key === angle)?.label ?? angle;
+      if (item) { const r = shelfPrompt(item, { brand, style, angle }); return { angle, label, en: r.en, th: r.th }; }
+      return { angle, label, en: roomPrompt(data, { brand, style, angle }), th: `ภาพทั้งร้าน มุม${label} — ขนาดห้อง ประตู/หน้าต่าง และเฟอร์นิเจอร์ทุกชิ้นตามตำแหน่งจริงในผัง` };
+    });
+    const refs = item ? shelfPrompt(item, { brand, style }).refs : goodsSummary(data).slice(0, 10).map((g) => ({ code: g.code, name: g.name, img: g.img }));
+    return { per, refs, all: per.map((p) => `=== ${p.label} ===\n${p.en}`).join("\n\n") };
+  }, [item, data, brand, style, angles]);
 
   return (
     <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
@@ -50,16 +57,29 @@ export function PromptPanel({ data, onOpenGoods }: { data: PlanData; onOpenGoods
       </div>
 
       <div className="min-w-0 space-y-2">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">ข้อความสั่ง AI (ภาษาอังกฤษ)</span>
-          <span className="flex-1" />
-          <CopyButton value={out.en} label="คัดลอก" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-sm font-medium">มุมกล้อง</span>
+          {PROMPT_ANGLES.map((a) => (
+            <button key={a.key} type="button" onClick={() => toggleAngle(a.key)} className={`rounded-md border px-2 py-0.5 text-xs ${angles.includes(a.key) ? "border-indigo-400 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{a.label}</button>
+          ))}
+          <button type="button" onClick={() => setAngles(PROMPT_ANGLES.map((a) => a.key))} className="rounded-md border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs text-violet-700 hover:bg-violet-100">ทุกมุม</button>
+          {out.per.length > 1 && <span className="ml-auto"><CopyButton value={out.all} label={`คัดลอกทั้ง ${out.per.length} มุม`} /></span>}
         </div>
-        <textarea readOnly value={out.en} rows={8} className="w-full resize-y rounded-md border border-slate-200 bg-slate-50 p-2 font-mono text-xs leading-relaxed" />
-        <details className="rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-600">
-          <summary className="cursor-pointer select-none">แปลไทย (อ่านเข้าใจว่าสั่งอะไร)</summary>
-          <pre className="mt-1.5 whitespace-pre-wrap font-sans leading-relaxed">{out.th}</pre>
-        </details>
+        {out.per.map((p) => (
+          <div key={p.angle} className="space-y-1 rounded-md border border-slate-200 p-2">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-medium">มุม{p.label}</span>
+              <span className="flex-1" />
+              <CopyButton value={p.en} label="คัดลอก" />
+            </div>
+            <textarea readOnly value={p.en} rows={out.per.length > 1 ? 4 : 8} className="w-full resize-y rounded-md border border-slate-200 bg-slate-50 p-2 font-mono text-xs leading-relaxed" />
+            <details className="text-xs text-slate-600">
+              <summary className="cursor-pointer select-none">แปลไทย (อ่านเข้าใจว่าสั่งอะไร)</summary>
+              <pre className="mt-1.5 whitespace-pre-wrap font-sans leading-relaxed">{p.th}</pre>
+            </details>
+          </div>
+        ))}
+        {out.per.length > 1 && <div className="rounded-md bg-violet-50 px-2 py-1.5 text-[11px] leading-relaxed text-violet-800">ทำทีละมุมในแชตเดียวกันของ ChatGPT (แนบรูปครั้งแรกครั้งเดียว) แล้วพิมพ์ต่อว่า &quot;same shop, same products, now this angle:&quot; ตามด้วยข้อความมุมถัดไป — ภาพจะเป็นร้านเดียวกันทุกมุม</div>}
         {out.refs.length > 0 && (
           <div>
             <div className="mb-1 text-sm font-medium">รูปที่ต้องแนบ (ตามลำดับ)</div>

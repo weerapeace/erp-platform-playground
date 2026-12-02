@@ -78,3 +78,19 @@ describe("shop-planner รอบ 4", () => {
     expect(it.model?.ref).toBe("sb:a");
   });
 });
+
+import { PROMPT_ANGLES, roomPrompt, shelfPrompt } from "@/lib/shop-planner";
+describe("prompt หลายมุม", () => {
+  it("แต่ละมุมได้คำสั่งกล้องต่างกัน และห้องบอกป้าย/ไฟ", () => {
+    const shelf = { ...itemFromCatalog("wall-shelf-120", 50, 50), goods: [{ ...bag, side: "back" as const }] };
+    const texts = PROMPT_ANGLES.map((a) => shelfPrompt(shelf, { angle: a.key }).en.split("\n")[0]);
+    expect(new Set(texts).size).toBe(PROMPT_ANGLES.length);
+    expect(shelfPrompt(shelf).en).toContain("back side");
+    const p = defaultPlanData();
+    p.items = [{ ...itemFromCatalog("sign-hang", 10, 10), sign: { text: "NEW IN", bg: "#000000", fg: "#ffffff" } }, itemFromCatalog("downlight", 20, 20)];
+    const r = roomPrompt(p, { angle: "top" });
+    expect(r).toContain("top-down");
+    expect(r).toContain('"NEW IN"');
+    expect(r).toContain("Lighting");
+  });
+});

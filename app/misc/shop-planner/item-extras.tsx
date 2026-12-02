@@ -21,7 +21,8 @@ import {
 } from "@/lib/shop-planner";
 import { NumField } from "./panels";
 import { renderItemView } from "./plan-3d";
-import { signModelRef } from "./model-upload";
+import { measureGlb, signModelRef, SHOP_MODEL_CATEGORY } from "./model-upload";
+import { FileDropHint, useFileDrop } from "@/components/file-drop";
 import { spCall } from "./use-shop-planner";
 
 const SWATCHES = ["#ffffff", "#f3efe6", "#e7e0d3", "#d9c3a5", "#b08a5a", "#7a5534", "#2b2b2b", "#111111", "#cfd4d9", "#d7e3e8", "#e8d5d0", "#c9b8e8"];
@@ -237,6 +238,37 @@ export function ModelLibrary({ readOnly, onAdd }: { readOnly?: boolean; onAdd: (
   const [err, setErr] = useState<string | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
   const [edit, setEdit] = useState<LibModel | null>(null);
+  const [up, setUp] = useState<UploadProgressState | null>(null);
+  const upHandle = useRef<FileUploadHandle | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  // เพิ่มโมเดลเข้าคลังตรง ๆ (ปุ่ม หรือ ลากไฟล์ .glb มาวางที่กล่องนี้) — อัปผ่านตัวอัปกลางหมวด shop_models · วัดขนาดจากไฟล์
+  const addFiles = async (files: File[]) => {
+    const glbs = files.filter((f) => /.glb$/i.test(f.name));
+    if (!glbs.length) { toast.error("รับเฉพาะไฟล์ .glb (ถ้าได้ .gltf / .obj / .fbx ให้แปลงเป็น .glb ก่อน)"); return; }
+    let last: LibModel | null = null;
+    for (const file of glbs.slice(0, 10)) {
+      if (file.size > 50 * 1024 * 1024) { toast.error(`${file.name} ใหญ่เกิน 50 MB`); continue; }
+      setUp({ name: file.name, size: file.size, pct: null });
+      try {
+        const ref = await uploadFileByRule({ category: SHOP_MODEL_CATEGORY, file, r2Folder: "shop-models", onProgress: (pct) => setUp((u) => (u ? { ...u, pct } : u)), onStart: (h) => { upHandle.current = h; } });
+        setUp({ name: file.name, size: file.size, pct: 100, label: "กำลังวัดขนาดโมเดล…" });
+        const url = await signModelRef(ref);
+        const size = (url ? await measureGlb(url) : null) ?? { w: 100, d: 50, h: 100 };
+        const name = file.name.replace(/.glb$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 120) || "โมเดล";
+        const r = await spCall<LibModel>("/api/shop-planner/models", "POST", { name, model_ref: ref, model_name: file.name.replace(/.glb$/i, ""), ...size, price: 0 });
+        if (r.error || !r.data) toast.error(r.error ?? "เก็บเข้าคลังไม่ได้"); else last = r.data;
+      } catch (e) {
+        if (!(e instanceof FileUploadError && e.aborted)) toast.error(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ");
+      } finally { setUp(null); upHandle.current = null; }
+    }
+    if (trash) setTrash(false); else void load();
+    const added = last;
+    if (added) {
+      if (readOnly) toast.success(`เพิ่ม "${added.name}" เข้าคลังแล้ว`);
+      else toast.action(`เพิ่ม "${added.name}" เข้าคลังแล้ว (${Number(added.w)}×${Number(added.d)}×${Number(added.h)} ซม.) — แก้ชื่อ/ขนาดได้ที่ปุ่มดินสอ`, "วางลงผัง", () => onAdd(added));
+    }
+  };
+  const drop = useFileDrop((files) => void addFiles(files), { disabled: !!up || readOnly, onBusy: () => toast.error("รออัปไฟล์ก่อนหน้าเสร็จก่อน") });
   const load = useCallback(async () => {
     const r = await spCall<LibModel[]>(`/api/shop-planner/models${trash ? "?trash=1" : ""}`);
     if (r.error) { setErr(r.error); return; }
@@ -263,9 +295,17 @@ export function ModelLibrary({ readOnly, onAdd }: { readOnly?: boolean; onAdd: (
   };
 
   return (
-    <div className="space-y-1">
+    <div {...drop.zone("lib")} className="relative space-y-1">
+      <FileDropHint show={drop.over === "lib"} label="วางไฟล์ .glb เพื่อเพิ่มเข้าคลัง" />
+      {!readOnly && !trash && (
+        <>
+          <button type="button" disabled={!!up} onClick={() => fileInput.current?.click()} className="w-full rounded-md border border-dashed border-indigo-300 bg-white px-2 py-1.5 text-xs text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"><Icon value="i:plus" /> เพิ่มโมเดล (.glb) — หรือลากไฟล์มาวางตรงนี้</button>
+          <input ref={fileInput} type="file" multiple accept=".glb,model/gltf-binary" className="hidden" onChange={(e) => { void addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        </>
+      )}
+      {up && <UploadProgress {...up} onCancel={upHandle.current ? () => upHandle.current?.abort() : undefined} />}
       <div className="flex items-center gap-1.5">
-        <span className="text-[11px] text-slate-500">{trash ? "ถังขยะ" : "ใช้ร่วมกันทั้งทีม · อัปโมเดลในชิ้นที่เลือก แล้วกด \"เก็บเข้าคลัง\""}</span>
+        <span className="text-[11px] text-slate-500">{trash ? "ถังขยะ" : "ใช้ร่วมกันทั้งทีม · กดรายการเพื่อวางลงผัง"}</span>
         <button type="button" onClick={() => setTrash((v) => !v)} className="ml-auto text-[11px] text-slate-500 hover:text-indigo-600"><Icon value={trash ? "i:arrow-left" : "i:trash"} /> {trash ? "กลับ" : "ถังขยะ"}</button>
       </div>
       {err && <div className="text-xs text-rose-600">{err}</div>}

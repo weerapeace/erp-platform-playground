@@ -62,7 +62,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [goodsFor, setGoodsFor] = useState<string | null>(null);   // ชิ้นที่เปิดป๊อปจัดกระเป๋า
   const [busy, setBusy] = useState<null | "print" | "excel" | "image">(null);   // รอบ 3: พิมพ์/Excel/บันทึกรูป
-  const [libOpen, setLibOpen] = useState(false);   // รอบ 4: คลังโมเดลของทีม
+  const [libOpen, setLibOpen] = useState(true);   // รอบ 4: คลังโมเดลของทีม
   const fsStage = useFullscreenStage("shop_planner_fullscreen", { phoneAlways: false });
   const readOnly = !canEdit;
   const dirty = JSON.stringify(data) !== savedJson;

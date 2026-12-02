@@ -27,7 +27,7 @@ export async function signModelRef(ref: string): Promise<string | null> {
 }
 
 /** ขนาดโมเดล (ซม.) — โมเดลส่วนใหญ่เป็นหน่วยเมตร: ด้านยาวสุด < 20 = ถือเป็นเมตร ×100 */
-async function measureGlb(url: string): Promise<{ w: number; d: number; h: number } | null> {
+export async function measureGlb(url: string): Promise<{ w: number; d: number; h: number } | null> {
   try {
     const T = await loadGltfLoader();
     const gltf = await new Promise<Three>((res, rej) => new T.GLTFLoader().load(url, res, undefined, rej));

@@ -779,7 +779,19 @@ export function goodsSummary(p: PlanData): { code: string; name: string; img: st
 
 // ─── prompt ให้ AI ───────────────────────────────────────────────────────────
 
-export type PromptOpts = { brand?: string; style?: string };
+export type PromptAngle = "eye" | "front" | "back" | "left" | "right" | "top" | "34";
+/** มุมกล้องของภาพที่ให้ AI ทำ (เจ้าของขอ 2026-12-02 "ขอหลายมุม โชว์ทุกด้าน") */
+export const PROMPT_ANGLES: { key: PromptAngle; label: string; shelf: string; room: string }[] = [
+  { key: "eye", label: "ระดับสายตา", shelf: "eye-level photo, camera facing the front of the fixture", room: "wide-angle interior photo seen from the entrance at eye level" },
+  { key: "34", label: "เฉียง 3/4", shelf: "three-quarter view photo from the front-left at eye level, showing the front and the left side", room: "three-quarter wide-angle photo from the front-left corner, slightly above eye level" },
+  { key: "front", label: "ด้านหน้า", shelf: "straight-on front view photo, camera centred and level", room: "straight-on view of the back wall from the entrance, camera centred and level" },
+  { key: "back", label: "ด้านหลัง", shelf: "straight-on back view photo (camera behind the fixture)", room: "view from the back wall looking towards the entrance" },
+  { key: "left", label: "ด้านซ้าย", shelf: "straight-on view of the left side of the fixture", room: "view from the right wall looking towards the left wall" },
+  { key: "right", label: "ด้านขวา", shelf: "straight-on view of the right side of the fixture", room: "view from the left wall looking towards the right wall" },
+  { key: "top", label: "มองจากบน", shelf: "top-down view looking straight down at the fixture", room: "top-down bird's-eye view of the whole shop with the ceiling removed" },
+];
+const angleOf = (a?: PromptAngle) => PROMPT_ANGLES.find((x) => x.key === a) ?? PROMPT_ANGLES[0];
+export type PromptOpts = { brand?: string; style?: string; angle?: PromptAngle };
 const DEFAULT_STYLE = "clean modern boutique, warm soft lighting";
 const WALL_EN: Record<Wall, string> = { n: "back", s: "front (entrance)", e: "right", w: "left" };
 
@@ -798,7 +810,7 @@ export function shelfPrompt(it: PlanItem, opts: PromptOpts = {}): { en: string; 
   const brandEn = opts.brand?.trim() ? ` for the brand ${opts.brand.trim()}` : "";
   const brandTh = opts.brand?.trim() ? ` แบรนด์ ${opts.brand.trim()}` : "";
   const en: string[] = [
-    `Photorealistic eye-level photo of a "${it.name}" display fixture in a handbag shop${brandEn}. Style: ${style}.`,
+    `Photorealistic ${angleOf(opts.angle).shelf} of a "${it.name}" display fixture in a handbag shop${brandEn}. Style: ${style}.`,
     `The fixture is exactly ${it.w} cm wide, ${it.d} cm deep and ${it.h} cm tall (main color ${it.color}).`,
   ];
   const th: string[] = [
@@ -831,14 +843,21 @@ export function roomPrompt(p: PlanData, opts: PromptOpts = {}): string {
   const style = opts.style?.trim() || DEFAULT_STYLE;
   const brandEn = opts.brand?.trim() ? ` for the brand ${opts.brand.trim()}` : "";
   const lines = [
-    `Photorealistic wide-angle interior photo of a handbag shop${brandEn}, seen from the entrance. Style: ${style}.`,
+    `Photorealistic ${angleOf(opts.angle).room} of a handbag shop${brandEn}. Style: ${style}.`,
     `Room: ${p.room.w} cm wide, ${p.room.d} cm deep, ceiling ${p.room.h} cm. The entrance is the front wall.`,
   ];
   for (const o of p.openings) lines.push(`${o.kind === "door" ? "Door" : "Window"} on the ${WALL_EN[o.wall]} wall, ${o.width} cm wide, starting ${o.offset} cm from the corner.`);
   const items = p.items.filter((it) => !CATALOG_BY_KEY[it.cat]?.ceiling).map((it) =>
     `- ${it.name}: ${it.w}×${it.d}×${it.h} cm, centre ${Math.round(it.x)} cm from the left wall and ${Math.round(it.y)} cm from the back wall${it.rot ? `, rotated ${it.rot}°` : ""}${it.goods?.length ? `, holding ${it.goods.length} bags` : ""}`);
   if (items.length) lines.push("Furniture (keep these real sizes and positions):", ...items);
-  lines.push("Keep proportions true to the measurements. No people, no text.");
+  const sf = p.surfaces;
+  if (sf?.floor?.color || sf?.floor?.tex) lines.push(`Floor: ${sf.floor.tex ? `patterned tiles about ${sf.floor.tile ?? 60} cm` : `colour ${sf.floor.color}`}.`);
+  if (sf?.wall?.color) lines.push(`Walls: colour ${sf.wall.color}.`);
+  const signs = p.items.filter((it) => it.sign?.text).map((it) => `"${it.sign!.text}" on the ${it.name}`);
+  if (signs.length) lines.push(`Signs with exactly this text: ${signs.join("; ")}.`);
+  const lights = p.items.filter((it) => LIGHT_KIND[it.cat]);
+  if (lights.length) lines.push(`Lighting: ${lights.length} fixtures (${[...new Set(lights.map((l) => l.name))].join(", ")}), warm accent light on the bags.`);
+  lines.push(`Keep proportions true to the measurements. No people${signs.length ? "" : ", no text"}.`);
   return lines.join("\n");
 }
 
