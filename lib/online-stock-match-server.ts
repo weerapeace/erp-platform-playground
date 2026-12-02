@@ -44,7 +44,12 @@ export type MatchQueue = {
 
 type Slim = { id: string; brand_id: string | null; status: string | null; title: string | null; matched_parent_sku_id: string | null } & Record<string, unknown>;
 
-export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
+/** ตัวเลือกบนร้านทุกร้าน (ร้าน|รหัส ไม่ซ้ำ · เก็บรายการแรกไว้โชว์) — ใช้ร่วมกับจับคู่อัตโนมัติ (ซ่อมคู่ที่ค้าง) */
+export type ShopVariantRow = { shop: StockShop; code: string; brand: string | null; listing: Slim; label: string; stock: number | null; listings: number };
+export async function loadShopVariants(admin: Admin): Promise<Map<string, ShopVariantRow>> {
+  return (await loadShopVariantsAndMaps(admin, false)).vs;
+}
+async function loadShopVariantsAndMaps(admin: Admin, withMaps: boolean) {
   const pids = await platformIds(admin);
   const [sets, maps] = await Promise.all([
     Promise.all(ONLINE_STOCK_SHOPS.map(async (shop) => {
@@ -54,12 +59,11 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
         .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Slim[] | null; error: unknown }>, { page: 500 });
       return [shop, rows] as const;
     })),
-    loadStockMappings(admin),
+    withMaps ? loadStockMappings(admin) : Promise.resolve(new Map() as Awaited<ReturnType<typeof loadStockMappings>>),
   ]);
 
   // ตัวเลือกบนร้าน (ร้าน|รหัส ไม่ซ้ำ) — เก็บรายการแรกไว้โชว์
-  type V = { shop: StockShop; code: string; brand: string | null; listing: Slim; label: string; stock: number | null; listings: number };
-  const vs = new Map<string, V>();
+  const vs = new Map<string, ShopVariantRow>();
   for (const [shop, listings] of sets) for (const l of listings) {
     if (!countsAsDuplicate(l.status)) continue;
     for (const v of shopVariantsOf(shop, rawFromSlim(shop, l as never))) {
@@ -70,6 +74,11 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
       vs.set(k, { shop, code, brand: l.brand_id, listing: l, label: v.label, stock: v.stock, listings: 1 });
     }
   }
+  return { vs, maps };
+}
+
+export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
+  const { vs, maps } = await loadShopVariantsAndMaps(admin, true);
 
   // SKU ด้วยรหัส (รหัสเดิม + รหัสที่ตัดตัวเลขนำหน้า) + SKU ของรุ่นที่รายการจับคู่ไว้
   type Sku = { id: string; code: string; color_th: string | null; parent_sku_id: string | null; is_active: boolean | null };

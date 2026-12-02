@@ -107,6 +107,7 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
     onClose();
     runBackgroundTask({
       label: `จับคู่อัตโนมัติ (${snap.scopeLabel})`, icon: "i:hourglass", showElapsed: true, keepOnDone: true, keepOnError: true, total,
+      errorAction: { label: "ดูผล", run: () => openResults(batch) },
       run: async (report) => {
         let mapped = 0, created = 0, items = 0, first = true, stall = 0, guard = 0, prevLeft = Number.POSITIVE_INFINITY;
         const errors: string[] = [];
@@ -114,10 +115,11 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
         for (;;) {
           const left = snap.limit ? snap.limit - mapped : null;
           if (left !== null && left <= 0) break;
-          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, create: snap.doCreate, shops: snap.shops, limit: left, scope: snap.scopeLabel }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[] };
+          const j = await postAuto({ action: "step", batch, map: snap.doMap && first, create: snap.doCreate, shops: snap.shops, limit: left, scope: snap.scopeLabel }) as { mapped: number; created: number; order_items: number; remaining: number; errors: string[]; save_failed?: boolean };
           first = false;
           mapped += j.mapped; created += j.created; items += j.order_items; errors.push(...(j.errors ?? []));
           report(Math.min(mapped, total), total, `สร้างแล้ว ${n0(created)} SKU · จับคู่ ${n0(mapped)} รหัส`);
+          if (j.save_failed) throw new Error(`บันทึกคู่ไม่สำเร็จ — หยุดงานแล้ว (สร้าง SKU ไป ${n0(created)} ตัว) · เปิดหน้าผลแล้วกด "บันทึกคู่ที่ค้าง" หรือย้อนทั้งชุด`);
           if (!snap.doCreate || j.remaining <= 0 || ++guard > 300) break;
           stall = j.remaining < prevLeft ? 0 : stall + 1; prevLeft = j.remaining;
           if (stall >= 2) break;   // ไม่คืบ 2 รอบติด = หยุด (กันวนไม่จบ)

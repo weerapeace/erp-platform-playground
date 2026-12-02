@@ -4,6 +4,7 @@
  *   GET ?detail=1&batch= → ผลของชุด (ทุกแถว + สถานะปัจจุบัน + รูป) · ไม่ส่ง batch = ชุดล่าสุด
  *   POST { action: "step", batch, map, create, shops?, limit?, scope? } → ทำ 1 ส่วน (เรียกซ้ำจน remaining = 0) · สร้าง SKU ต้องมี products.create
  *   POST { action: "undo", batch } → ย้อนทั้งชุดทีละส่วน
+ *   POST { action: "repair", batch } → บันทึกคู่ที่ค้าง (SKU ที่สร้างแล้วแต่บันทึกคู่ไม่สำเร็จ)
  *   POST { action: "review", batch, keys, on } · { action: "undo_rows" | "redo_rows", batch, keys } → รายตัว
  *   ทุกคำสั่งเขียนต้องมี products.platforms.edit · กติกา lib/sku-auto-match · ทำงาน lib/sku-auto-match-server · ไม่แตะอะไรบนร้าน
  */
@@ -11,7 +12,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { previewAuto, applyStep, undoStep, listBatches, loadBatchDetail, setReviewed, undoRows, redoRows } from "@/lib/sku-auto-match-server";
+import { previewAuto, applyStep, undoStep, listBatches, loadBatchDetail, setReviewed, undoRows, redoRows, repairBatch } from "@/lib/sku-auto-match-server";
 import { isStockShop, type StockShop } from "@/lib/online-stock";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +60,7 @@ export async function POST(request: NextRequest) {
       case "review": if (!keys.length) break; return NextResponse.json(await setReviewed(admin, batch, keys, body.on !== false, actor));
       case "undo_rows": if (!keys.length) break; return NextResponse.json(await undoRows(admin, batch, keys, actor));
       case "redo_rows": if (!keys.length) break; return NextResponse.json(await redoRows(admin, batch, keys, actor));
+      case "repair": return NextResponse.json(await repairBatch(admin, batch, actor));
     }
     return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
   } catch (e) {

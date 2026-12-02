@@ -169,6 +169,13 @@ export function AutoMatchResultsView({ initialBatch }: { initialBatch?: string |
         {batch?.undone_at && <span className="ml-auto rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">ชุดนี้ย้อนทั้งชุดแล้ว {when(batch.undone_at)} — ดูได้อย่างเดียว</span>}
       </div>
 
+      {!!d?.unsaved_skus && batch && !batch.undone_at && canEdit && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <span className="flex-1">ชุดนี้สร้าง SKU ไซซ์แล้ว {n0(d.unsaved_skus)} ตัว แต่ยังบันทึกคู่ไม่สำเร็จ — กดเพื่อจับคู่กับรหัสบนร้านที่ตรงกันให้ครบ (ย้อนได้เหมือนเดิม)</span>
+          <button type="button" disabled={busy} onClick={() => void run({ action: "repair" }, "บันทึกคู่ที่ค้างแล้ว")} className="h-8 rounded-lg bg-amber-600 px-3 font-medium text-white hover:bg-amber-700 disabled:opacity-50">บันทึกคู่ที่ค้าง</button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[["จับคู่กับ SKU เดิม", count("old")], ["จับคู่กับ SKU ไซซ์ใหม่", count("new")], ["SKU ใหม่ที่สร้าง", batch?.created ?? 0], ["ตรวจแล้ว", count("ok")]].map(([l, v]) => (
           <div key={String(l)} className="rounded-lg border border-slate-200 bg-white px-3 py-2"><div className="text-xl font-semibold tabular-nums text-slate-900">{d ? n0(Number(v)) : "…"}</div><div className="text-[11px] text-slate-500">{l}</div></div>
