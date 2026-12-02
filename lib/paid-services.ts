@@ -211,6 +211,9 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "สินเชื่อ / ผ่อนชำระ", provider: "openai", kind: "ai_ocr",
     offBehavior: "อัปใบเสร็จได้ตามปกติ แต่ต้องกรอกเอง", costHint: "GPT ~0.02 บาท/รูป · Cloudflare ฟรีตามโควตา", files: ["app/api/loan-payment/read-receipt/route.ts"], providerChoices: OCR_CHOICES },
   // ── อื่น ๆ
+  { key: "ai.change_request", modelTier: "main", th: "เรียบเรียงคำขอแก้แอป", en: "Polish app change requests", group: "อื่น ๆ",
+    usedAt: "กล่อง \"ขอเพิ่ม\" ในหน้าจัดการ Discord / LINE — ปุ่ม \"ให้ AI เรียบเรียง\"", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,
+    files: ["app/api/app-changes/polish/route.ts"] },
   { key: "ai.book_library", th: "หาปก / อ่านอีเมลหนังสือ", en: "Book library helper", group: "อื่น ๆ",
     usedAt: "ห้องสมุดหนังสือ", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,
     files: ["app/api/book-library/find-cover/route.ts", "app/api/book-library/parse-email/route.ts"] },

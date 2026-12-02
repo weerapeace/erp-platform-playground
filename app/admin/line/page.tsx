@@ -18,8 +18,17 @@ import { LineCompanySection } from "@/components/line-console/company-section";
 import { LineConsoleBody } from "@/components/line-console";
 import { LineCompanyShops } from "@/components/line-console/company-shops";
 import { lineSetupSteps, type LineHistoryItem } from "@/lib/line-history";
+import { PageChangeRequests, type RequestIdea } from "@/components/app-change/page-requests";
 
-type Tab = "overview" | "company" | "menu" | "shops" | "bots" | "people" | "history";
+/** ไอเดียตั้งต้นของกล่องขอเพิ่ม (กดแล้วเติมข้อความ) */
+const LINE_IDEAS: RequestIdea[] = [
+  { icon: "i:shopping-cart", label: "ใบสั่งซื้อรออนุมัติ", text: "อยากให้แจ้งเข้า LINE เมื่อมีใบสั่งซื้อรออนุมัติ (กลุ่ม … · ส่งถึง …)" },
+  { icon: "i:package", label: "สต๊อกใกล้หมด", text: "อยากให้แจ้งเข้า LINE เมื่อสต๊อกสินค้าใกล้หมด (กลุ่ม … · เวลา …)" },
+  { icon: "i:truck", label: "ออเดอร์ตกค้าง", text: "อยากให้แจ้งเข้า LINE เมื่อมีออเดอร์ยังไม่ส่งเกินกำหนด (กลุ่ม …)" },
+  { icon: "i:cash", label: "แจ้งลูกค้าเมื่อจัดส่ง", text: "อยากให้ส่ง LINE ถึงลูกค้าเมื่อบิลถูกจัดส่ง (ข้อความมี …)" },
+];
+
+type Tab = "overview" | "company" | "menu" | "shops" | "bots" | "people" | "history" | "requests";
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "overview", label: "ภาพรวม", icon: "chart" },
   { key: "company", label: "ไลน์บริษัท", icon: "company" },
@@ -28,6 +37,7 @@ const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: "bots", label: "บอทและกลุ่มแจ้งเตือน", icon: "ai" },
   { key: "people", label: "คนที่ผูกไลน์", icon: "users" },
   { key: "history", label: "ประวัติ", icon: "history" },
+  { key: "requests", label: "ขอเพิ่ม", icon: "pencil" },   // กล่องขอเพิ่ม (ของกลาง components/app-change/page-requests · 2026-12-02)
 ];
 const isTab = (v: string | null): v is Tab => !!v && TABS.some((t) => t.key === v);
 
@@ -166,6 +176,7 @@ export default function LineAdminPage() {
               <div className="text-[11px] text-slate-400">แอดมินที่ผูกไลน์ {sum.overview?.admins_linked ?? "…"} คน — แอดมินผูก/ถอนไลน์เองที่หน้าบัญชีของตัวเอง หรือสแกน QR แอดมิน</div>
             </div>
           )}
+          {tab === "requests" && <PageChangeRequests pagePath="/admin/line" topic="LINE" ideas={LINE_IDEAS} />}
           {tab === "history" && (
             !sum.overview ? <div className="py-6 text-center text-sm text-slate-400">กำลังโหลด…</div>
               : sum.overview.history.length === 0 ? <div className="py-6 text-center text-sm text-slate-500">ยังไม่มีประวัติเรื่อง LINE</div>

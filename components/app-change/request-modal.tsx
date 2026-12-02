@@ -45,8 +45,10 @@ const Chip = ({ on, onClick, children, tone = "violet" }: { on: boolean; onClick
   </button>
 );
 
-export function AppChangeRequestModal({ open, onClose, pagePath, pageTitle, onSaved }: {
+export function AppChangeRequestModal({ open, onClose, pagePath, pageTitle, onSaved, initialText }: {
   open: boolean; onClose: () => void; pagePath: string | null; pageTitle?: string | null; onSaved?: (id: string) => void;
+  /** ข้อความตั้งต้น (กล่อง "ขอเพิ่ม" ส่งที่พิมพ์ค้างไว้มาให้แนบรูปต่อ — components/app-change/page-requests) */
+  initialText?: string;
 }) {
   const { user } = useAuth();
   const toast = useToast();
@@ -59,7 +61,7 @@ export function AppChangeRequestModal({ open, onClose, pagePath, pageTitle, onSa
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
 
-  useEffect(() => { if (open) { setParts([]); setText(""); setImages([]); setPriority("medium"); setFormErr(null); } }, [open, pagePath]);
+  useEffect(() => { if (open) { setParts([]); setText(initialText ?? ""); setImages([]); setPriority("medium"); setFormErr(null); } }, [open, pagePath]);
   // กล่องแผนผังที่ผูกหน้านี้ = ติ๊กไว้ให้ก่อน
   useEffect(() => { setFlow(ctx ? ctx.flow.map((f) => `${f.kind}:${f.ref}`) : []); }, [ctx]);
 

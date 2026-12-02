@@ -6,7 +6,8 @@
  *         · คนที่ผูก (แอดมินยกเลิกการผูกได้ + ย้อนกลับ) · ประวัติ
  *   ใช้ของเดิมทั้งหมด: GET /api/admin/email-reports/discord (บอท/ห้อง) · GET+PATCH /api/admin/email-reports (รายงาน · ห้อง)
  *         · PATCH /api/admin/email-reports/channels (สวิตช์) · /api/admin/discord (คนที่ผูก · ประวัติ · ส่งทดสอบ · ยกเลิกผูก)
- *   ลิงก์แท็บ ?tab=overview|rooms|people|history · สิทธิ์ admin.email_reports (ยกเลิกผูกต้อง admin.users)
+ *         · ขอเพิ่ม (เขียนคำขอ → คัดลอกคำสั่งให้ Claude Code — ของกลาง components/app-change/page-requests · 2026-12-02)
+ *   ลิงก์แท็บ ?tab=overview|rooms|people|history|requests · สิทธิ์ admin.email_reports (ยกเลิกผูกต้อง admin.users)
  *   ทุกการแก้ลงประวัติ (audit) · แก้ห้อง/สวิตช์/ยกเลิกผูก มีปุ่ม "ย้อนกลับ"
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,9 +22,19 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { emailReportToInput, type EmailReport, type EmailReportDiscord } from "@/lib/email-report/shared";
 import type { DiscordHistoryItem } from "@/lib/discord-admin";
+import { PageChangeRequests, type RequestIdea } from "@/components/app-change/page-requests";
 
-type Tab = "overview" | "rooms" | "people" | "history";
-const TAB_KEYS: Tab[] = ["overview", "rooms", "people", "history"];
+type Tab = "overview" | "rooms" | "people" | "history" | "requests";
+const TAB_KEYS: Tab[] = ["overview", "rooms", "people", "history", "requests"];
+/** ไอเดียตั้งต้นของกล่องขอเพิ่ม (กดแล้วเติมข้อความ — ระบบมีข้อมูลเรื่องเหล่านี้อยู่แล้ว) */
+const DISCORD_IDEAS: RequestIdea[] = [
+  { icon: "i:shopping-cart", label: "ใบสั่งซื้อรออนุมัติ", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อมีใบสั่งซื้อรออนุมัติ แท็ก …" },
+  { icon: "i:package", label: "สต๊อกใกล้หมด", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อสต๊อกสินค้าใกล้หมด (ทุกวันเวลา …)" },
+  { icon: "i:star", label: "รีวิว 1-2 ดาว", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อมีรีวิว 1-2 ดาว จากทุกร้าน" },
+  { icon: "i:clock", label: "งานเกินกำหนด", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อมีงานเกินกำหนด แท็กคนรับผิดชอบ" },
+  { icon: "i:truck", label: "ออเดอร์ตกค้าง", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อมีออเดอร์ยังไม่ส่งเกินกำหนด" },
+  { icon: "i:cash", label: "โอนเงินจีนรอจ่าย", text: "อยากให้แจ้งเข้า Discord ห้อง # … เมื่อมีบิลโอนเงินจีนรอจ่าย" },
+];
 type Meta = { ready: { bot: boolean; buttons: boolean; link: boolean }; invite_url: string | null; channels: { id: string; name: string; guild: string }[]; error: string | null };
 type LinkRow = { user_id: string; discord_user_id: string; discord_username: string | null; linked_at: string; name: string; active: boolean };
 type Admin = { links: LinkRow[]; history: DiscordHistoryItem[]; can_unlink: boolean };
@@ -165,6 +176,7 @@ export default function AdminDiscordPage() {
             { key: "rooms", label: "ห้องและรายงาน", icon: "i:hash", count: onDiscord.length },
             { key: "people", label: "คนที่ผูก", icon: "i:users", count: adm!.links.length },
             { key: "history", label: "ประวัติ", icon: "i:history" },
+            { key: "requests", label: "ขอเพิ่ม", icon: "i:pencil" },
           ]} />
 
           {tab === "overview" && (
@@ -251,6 +263,8 @@ export default function AdminDiscordPage() {
               <p className="text-xs text-slate-500 mt-2">พนักงานผูกเองที่ เมนูบัญชี → ผูกบัญชี Discord (ใช้กดปุ่มติ๊กงานในแชท)</p>
             </section>
           )}
+
+          {tab === "requests" && <PageChangeRequests pagePath="/admin/discord" topic="Discord" ideas={DISCORD_IDEAS} />}
 
           {tab === "history" && (
             <section className="rounded-xl border border-slate-200 bg-white p-4">
