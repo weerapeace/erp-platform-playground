@@ -17,6 +17,16 @@ const inflight = new Map<string, Promise<void>>();
 
 const r2Url = (key: string) => `/api/r2-image?key=${encodeURIComponent(key)}`;
 
+const SIGNED_TTL_MS = 9.5 * 60 * 1000;   // ลิงก์เก่ายังเปิดได้ (ใช้ระหว่างรอลิงก์ใหม่ ไม่ให้รูป/โมเดลหายวูบ)
+
+/** ลิงก์เดิมที่ยังไม่หมดอายุจริง (เกินช่วงใช้ซ้ำแล้วก็ได้) — ใช้ระหว่างขอลิงก์ใหม่ */
+function staleUrl(ref: string): string | null | undefined {
+  const k = knownUrl(ref);
+  if (k !== undefined) return k;
+  const hit = cache.get(ref);
+  return hit && hit.url && Date.now() - hit.at < SIGNED_TTL_MS ? hit.url : undefined;
+}
+
 /** ลิงก์ที่รู้ได้ทันที (R2 / มีในความจำ) — ไม่รู้ = undefined */
 function knownUrl(ref: string): string | null | undefined {
   const p = parseFileRef(ref);
@@ -45,18 +55,32 @@ async function signRefs(refs: string[]): Promise<void> {
 
 export function useFileRefUrls(refs: (string | null | undefined)[]): Record<string, string | null | undefined> {
   const list = useMemo(() => [...new Set(refs.map((r) => String(r ?? "").trim()).filter(Boolean))], [refs.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [, bump] = useState(0);
+  const [tick, bump] = useState(0);
+  // ลิงก์ Supabase หมดอายุ ~10 นาที → ขอใหม่เองก่อนหมด (เดิมขอครั้งเดียว เปิดหน้าทิ้งไว้แล้วรูป/โมเดลหาย — เจอที่แอปจัดร้าน 2026-12-02)
+  const need = list.filter((r) => knownUrl(r) === undefined);
+  const needKey = need.join("\n");
 
   useEffect(() => {
-    const need = list.filter((r) => knownUrl(r) === undefined);
     if (!need.length) return;
     let alive = true;
     void signRefs(need).then(() => { if (alive) bump((n) => n + 1); });
     return () => { alive = false; };
-  }, [list]);
+  }, [needKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ตั้งเวลาให้ render ใหม่ตอนลิงก์ถึงเวลาต่ออายุ (หน้าเปิดทิ้งไว้เฉย ๆ ก็ต่อเอง)
+  useEffect(() => {
+    let soonest = Infinity;
+    for (const r of list) {
+      const hit = cache.get(r);
+      if (hit && parseFileRef(r)?.provider !== "r2") soonest = Math.min(soonest, hit.at + SIGNED_REUSE_MS - Date.now());
+    }
+    if (!Number.isFinite(soonest)) return;
+    const t = setTimeout(() => bump((n) => n + 1), Math.max(1000, soonest + 50));
+    return () => clearTimeout(t);
+  }, [list, tick]);
 
   const out: Record<string, string | null | undefined> = {};
-  for (const r of list) out[r] = knownUrl(r);
+  for (const r of list) out[r] = staleUrl(r);
   return out;
 }
 

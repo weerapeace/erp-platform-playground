@@ -26,6 +26,15 @@ const texCache = new Map<string, Three>();
 /** ภาพ 3D มุมที่เปิดอยู่ตอนนี้ (รอบ 3: ใส่ในใบพิมพ์ / บันทึกรูปผัง) — null = ยังไม่ได้เปิดมุม 3D · ซ่อนกรอบชิ้นที่เลือกก่อนถ่าย */
 export const plan3dSnapshot: { current: null | ((type?: "image/jpeg" | "image/png") => string | null) } = { current: null };
 const modelCache = new Map<string, { state: "loading" | "ok" | "error"; scene?: Three; size?: { x: number; y: number; z: number } }>();
+/** ref ไฟล์ → ลิงก์ที่โหลดโมเดลสำเร็จล่าสุด — ลิงก์ชั่วคราวเปลี่ยนทุก ~8 นาที แต่โมเดลเดิมใช้ต่อได้ ไม่ต้องโหลดใหม่ / ไม่กะพริบเป็นกล่อง */
+const refUrl = new Map<string, string>();
+function modelForRef(ref: string, url: string | null | undefined) {
+  const cur = url ? modelCache.get(url) : undefined;
+  if (cur?.state === "ok" && url) { refUrl.set(ref, url); return cur; }
+  const old = refUrl.get(ref);
+  const prev = old ? modelCache.get(old) : undefined;
+  return prev?.state === "ok" ? prev : cur;
+}
 
 export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMove, onElev, onRotate, height, modelUrls }: {
   data: PlanData;
@@ -248,7 +257,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   // โหลดโมเดล .glb ที่ยังไม่มี
   useEffect(() => {
     if (!ready) return;
-    const urls = new Set(data.items.map((it) => (it.model ? modelUrls?.[it.model.ref] : null)).filter((u): u is string => !!u));
+    const urls = new Set(data.items.map((it) => (it.model && modelForRef(it.model.ref, null)?.state !== "ok" ? modelUrls?.[it.model.ref] : null)).filter((u): u is string => !!u));
     for (const url of urls) {
       if (modelCache.has(url)) continue;
       void ensureModel(url).then(() => setTick((t) => t + 1));
@@ -321,7 +330,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
     const MAX_LIGHTS = 24, MAX_SHADOWS = 6;
     for (const it of data.items) {
       const url = it.model ? modelUrls?.[it.model.ref] : null;
-      const model = url ? modelCache.get(url) : undefined;
+      const model = it.model ? modelForRef(it.model.ref, url) : undefined;
       const g = model?.state === "ok" ? buildModel(T, it, model) : buildItem(T, it, mat);
       if (it.goods?.length) addGoods(T, g, it, mat, onTex);
       const sc = signCfg(it);
@@ -354,7 +363,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   const top = () => { const r = rig.current; if (!r) return; r.th = 0; r.ph = 0.12; render(); };
   const eye = () => { const r = rig.current; if (!r) return; r.ph = 1.45; r.dist = Math.max(dataRef.current.room.w, dataRef.current.room.d) * 0.9; render(); };
   const sel = data.items.find((i) => i.id === selectedId);
-  const modelState = sel?.model ? (modelUrls?.[sel.model.ref] ? modelCache.get(modelUrls[sel.model.ref]!)?.state ?? "loading" : "loading") : null;
+  const modelState = sel?.model ? modelForRef(sel.model.ref, modelUrls?.[sel.model.ref])?.state ?? "loading" : null;
   const btn = "flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-2 text-xs text-slate-700 shadow-sm hover:bg-slate-50";
 
   return (
@@ -499,7 +508,7 @@ function addGoods(T: Three, g: Three, it: PlanItem, mat: (c: string | number, ex
 /** วัสดุพื้น/ผนัง: สี หรือรูปลายซ้ำทุก tile ซม. (รูปจากตัวอัปกลาง → ลิงก์ใน urls) */
 function surfMat(T: Three, s: Surf | undefined, def: string, wcm: number, hcm: number, urls: Record<string, string | null | undefined> | undefined, onTex: () => void): Three {
   const url = s?.tex ? urls?.[s.tex] : null;
-  const base = url ? loadUrlTex(T, url, onTex) : null;
+  const base = url && s?.tex ? loadUrlTex(T, url, onTex, s.tex) : null;
   if (base) {
     const t = base.clone(); t.needsUpdate = true;
     t.wrapS = t.wrapT = T.RepeatWrapping;
@@ -513,21 +522,21 @@ function surfMat(T: Three, s: Surf | undefined, def: string, wcm: number, hcm: n
 }
 
 const urlTexCache = new Map<string, Three>();
-function loadUrlTex(T: Three, url: string, onLoad: () => void): Three | null {
-  const hit = urlTexCache.get(url);
+function loadUrlTex(T: Three, url: string, onLoad: () => void, key = url): Three | null {
+  const hit = urlTexCache.get(key);
   if (hit) return hit.image ? hit : null;
   const loader = new T.TextureLoader();
   loader.setCrossOrigin("anonymous");
-  urlTexCache.set(url, loader.load(url, () => onLoad(), undefined, () => { /* เปิดไม่ได้ = ใช้สีแทน */ }));
+  urlTexCache.set(key, loader.load(url, () => onLoad(), undefined, () => { /* เปิดไม่ได้ = ใช้สีแทน */ }));
   return null;
 }
 
 const imgCache = new Map<string, HTMLImageElement>();
-function loadImg(url: string, onLoad: () => void): HTMLImageElement | null {
-  const hit = imgCache.get(url);
+function loadImg(url: string, onLoad: () => void, key = url): HTMLImageElement | null {
+  const hit = imgCache.get(key);
   if (hit) return hit.complete && hit.naturalWidth ? hit : null;
   const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => onLoad(); im.src = url;
-  imgCache.set(url, im);
+  imgCache.set(key, im);
   return null;
 }
 
@@ -558,7 +567,7 @@ export function drawSignCanvas(sc: SignCfg, w: number, h: number, logo: HTMLImag
 
 function addSignFace(T: Three, g: Three, it: PlanItem, sc: SignCfg, urls: Record<string, string | null | undefined> | undefined, onTex: () => void) {
   const url = sc.logo ? urls?.[sc.logo] : null;
-  const logo = url ? loadImg(url, onTex) : null;
+  const logo = url && sc.logo ? loadImg(url, onTex, sc.logo) : null;
   const tex = new T.CanvasTexture(drawSignCanvas(sc, it.w, it.h, logo));
   const material = sc.glow ? new T.MeshBasicMaterial({ map: tex }) : new T.MeshLambertMaterial({ map: tex });
   material.__ownMap = true;
