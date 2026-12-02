@@ -40,9 +40,12 @@ export type PromoSyncState = { at: string; results: (PromoSyncResult & { brand_n
 type LazParse = (j: unknown) => { rows: PromoRow[]; total: number; items?: Map<string, PromoItemRow[]> };
 /** สถานะ → ดึงกี่หน้า (กำลังจะมา/กำลังใช้ ครบ · จบแล้ว/ระงับ แค่ล่าสุด) */
 const LAZ_STATUS_PAGES: [string, number][] = [["NOT_START", 10], ["ONGOING", 10], ["SUSPEND", 1], ["FINISH", 2]];
-async function lazList(gateway: Parameters<typeof lazApiGet>[0], token: string, path: string, parse: LazParse, extra: Record<string, string> = {}) {
+/** โค้ดส่วนลด (CODE_VOUCHER) Lazada ไม่ให้ถามประวัติ (E023 "not support query history" · เจอ 2026-12-02) → ถามแค่ยังไม่เริ่ม/กำลังใช้ */
+const LAZ_LIVE_ONLY = new Set(["NOT_START", "ONGOING"]);
+async function lazList(gateway: Parameters<typeof lazApiGet>[0], token: string, path: string, parse: LazParse, extra: Record<string, string> = {}, liveOnly = false) {
   const rows: PromoRow[] = []; const items = new Map<string, PromoItemRow[]>();
   for (const [status, pages] of LAZ_STATUS_PAGES) {
+    if (liveOnly && !LAZ_LIVE_ONLY.has(status)) continue;
     for (let page = 1; page <= pages; page++) {
       const r = parse(await lazApiGet(gateway, path, token, { ...extra, status, cur_page: String(page), page_size: "50" }));
       rows.push(...r.rows); for (const [k, v] of r.items ?? []) items.set(k, v);
@@ -65,7 +68,7 @@ export async function syncLazadaPromos(admin: Admin, opts: { deadline: number })
     const errors: string[] = []; const rows: PromoRow[] = []; const flashItems = new Map<string, PromoItemRow[]>();
     const parts: [string, () => Promise<{ rows: PromoRow[]; items: Map<string, PromoItemRow[]> }>][] = [
       ["คูปองเก็บได้", () => lazList(tok.gateway, tok.accessToken, "/promotion/vouchers/get", parseLazVouchers, { voucher_type: "COLLECTIBLE_VOUCHER" })],
-      ["โค้ดส่วนลด", () => lazList(tok.gateway, tok.accessToken, "/promotion/vouchers/get", parseLazVouchers, { voucher_type: "CODE_VOUCHER" })],
+      ["โค้ดส่วนลด", () => lazList(tok.gateway, tok.accessToken, "/promotion/vouchers/get", parseLazVouchers, { voucher_type: "CODE_VOUCHER" }, true)],
       ["Flexi Combo", () => lazList(tok.gateway, tok.accessToken, "/promotion/flexicombo/list", parseLazFlexi)],
       ["Flash Sale ของร้าน", () => lazList(tok.gateway, tok.accessToken, "/promotion/storeflashsale/list", parseLazFlash)],
     ];
