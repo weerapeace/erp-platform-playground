@@ -29,7 +29,7 @@ import { nestItemsFromPieces, panelNestToFabric, rollNestToFabric, type NestPane
 import type { FabricResult } from "@/lib/fabric-calc";
 import { pieceLegend, pieceNumbers, planCutMarkers, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
-import { layoutSheetLen, adjustedPieces, buyFromLength, calcFabricBuy, compareWidths, convertLength, cutCheckState, piecesFingerprint, piecesFromMoBlocks, unitFromUomName, type BuyInput, type BuyPiece, type BuyRound, type BuyUnit, type WidthCompareRow } from "@/lib/fabric-buy";
+import { layoutSheetLen, adjustedPieces, buyFromLength, calcFabricBuy, maxQtyForFabric, nextRoundQty, type ReverseResult, compareWidths, convertLength, cutCheckState, piecesFingerprint, piecesFromMoBlocks, unitFromUomName, type BuyInput, type BuyPiece, type BuyRound, type BuyUnit, type WidthCompareRow } from "@/lib/fabric-buy";
 import type { FabricPrintItem } from "@/lib/fabric-buy-print";
 import { FabricPrintSetup } from "./print-setup";
 import { YARD_CM } from "@/lib/fabric-calc";
@@ -134,7 +134,11 @@ export function FabricBuyCalc() {
   const stepTop = useRef<HTMLDivElement>(null);
   const goStep = (n: 1 | 2 | 3) => { setStep(n); requestAnimationFrame(() => stepTop.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })); };
   // ── จำนวน + ผ้า ──
-  const [qty, setQty] = useState(100);
+  const [qtyIn, setQty] = useState(100);
+  // คำนวณย้อนกลับ (เจ้าของเลือก 2026-12-02): "ผลิตกี่ใบ → ต้องซื้อกี่หลา" / "ผ้ามีเท่านี้ → ทำได้กี่ใบ"
+  const [calcDir, setCalcDir] = useState<"buy" | "have">("buy");
+  const [have, setHave] = useState(0);   // ผ้าที่มี (หน่วยซื้อ · ผ้าผืน = ผืน)
+  const [revBump, setRevBump] = useState<{ base: ReverseResult; q: number; fit: number; lock: boolean; n: number } | null>(null);   // วางทรงจริงได้มากกว่าแบบกรอบ → ลองจำนวนที่มากขึ้น
   const [fabric, setFabric] = useState<BomComponent | null>(null);
   // ผ้าจาก "วัตถุดิบที่ตีราคา" (2026-12-02) — ใช้คู่/แทน SKU · ผูก SKU ตัวเดียว = fabric เป็น SKU นั้นด้วย (ได้สต็อก)
   const [costMat, setCostMat] = useState<CostMat | null>(null);
@@ -367,6 +371,7 @@ export function FabricBuyCalc() {
     const k = u === "m" ? 100 / YARD_CM : YARD_CM / 100;   // ราคาต่อหน่วยใหม่ = ราคาเดิม × (cm หน่วยใหม่ / cm หน่วยเดิม)
     setPrice((p) => Math.round(p * k * 100) / 100);       // 85 บาท/หลา → 92.96 บาท/เมตร
     setRollLen((l) => Math.round((l / k) * 100) / 100);   // 50 หลา → 45.72 เมตร
+    setHave((h) => Math.round((h / k) * 100) / 100);       // ผ้าที่มี แปลงหน่วยตาม
     setUnit(u);
   };
 
@@ -434,11 +439,18 @@ export function FabricBuyCalc() {
   };
 
   // ── คำนวณ (เลื่อนผลเล็กน้อยตอนพิมพ์รัว ๆ ไม่ให้หน้าค้าง) ──
-  const input: BuyInput = useMemo(() => ({
-    pieces, qty, face_width_cm: face, trim_cm: trim, form, sheet_length_cm: sheetLen, allow_rotate: rotate,
-    gap_cm: gap, waste_pct: waste, shrink_pct: shrink, repeat_cm: repeat, unit, round, roll_length: rollLen, price, stock,
+  const baseIn: BuyInput = useMemo(() => ({
+    pieces, qty: qtyIn, face_width_cm: face, trim_cm: trim, form, sheet_length_cm: sheetLen, allow_rotate: rotate,
+    gap_cm: gap, waste_pct: waste, shrink_pct: shrink, repeat_cm: repeat, unit, round, roll_length: rollLen, price,
+    stock: calcDir === "have" ? have : stock,   // ย้อนกลับ: ผ้าที่มี = สต็อกของงานนี้ (ต้องซื้อเพิ่ม = 0)
     panel: panelOf({ panelOn, panelMax, panelEdge }, form, panelLen),
-  }), [pieces, qty, face, trim, form, sheetLen, rotate, gap, waste, shrink, repeat, unit, round, rollLen, price, stock, panelOn, panelMax, panelEdge, panelLen]);
+  }), [pieces, qtyIn, face, trim, form, sheetLen, rotate, gap, waste, shrink, repeat, unit, round, rollLen, price, stock, panelOn, panelMax, panelEdge, panelLen, calcDir, have]);
+  // ย้อนกลับ: หาจำนวนมากสุดที่ใช้ผ้าไม่เกินที่มี (ตัวคำนวณเดียวกัน · lib/fabric-buy maxQtyForFabric) → ใช้จำนวนนั้นคิดผัง/ใบพิมพ์ต่อ
+  const dBase = useDeferredValue(baseIn);
+  const rev = useMemo(() => (calcDir === "have" ? maxQtyForFabric(dBase, Number(dBase.stock) || 0) : null), [calcDir, dBase]);
+  const revQ = rev ? (revBump?.base === rev ? revBump.q : rev.qty) : 0;
+  const qty = calcDir === "have" ? revQ : qtyIn;
+  const input: BuyInput = useMemo(() => (calcDir === "have" ? { ...baseIn, qty: revQ, pieces: baseIn.pieces.map((p) => (Number(p.total) > 0 ? { ...p, total: undefined } : p)) } : baseIn), [baseIn, calcDir, revQ]);
   const dIn = useDeferredValue(input);
   const res = useMemo(() => calcFabricBuy(dIn), [dIn]);
   const dWidths = useDeferredValue(widths);
@@ -490,6 +502,22 @@ export function FabricBuyCalc() {
   const nestOn = !!lb && !!tsOk && (nestMode === "nest" || (nestMode === "auto" && nestBetter));
   // ใช้แบบทรงจริง → ยอดซื้อ + ผัง + จำนวนแผ่น มาจากผลทรงจริง (ใบพิมพ์/ผังบนจอใช้ eff)
   const eff = nestOn && lb && tsOk ? { ...res, ...lb, used_length_cm: tsOk.usedCm, layout: tsOk.fab, efficiency_pct: Math.round(tsOk.fab.packEfficiencyPercent * 10) / 10, panel: res.panel ? { ...res.panel, sheets: tsOk.sheets ?? res.panel.sheets } : res.panel } : res;
+  // ย้อนกลับ × วางทรงจริง: ทรงจริงใช้ผ้าน้อยกว่าต่อใบ → ลองจำนวนที่มากขึ้น (ไม่เกิน 4 รอบ) · เกินผ้าที่มี → ถอยกลับจำนวนล่าสุดที่พอ
+  useEffect(() => {
+    if (calcDir !== "have" || !rev?.ok || !tsOk || !lb || !nestOn || rev.qty <= 0) return;
+    const cur = revBump?.base === rev ? revBump : { base: rev, q: rev.qty, fit: rev.qty, lock: false, n: 0 };
+    if (dIn.qty !== cur.q) return;
+    const perBag = lb.need / Math.max(1, cur.q);
+    if (lb.need > rev.have + 1e-6) {
+      if (cur.q > cur.fit) setRevBump({ ...cur, q: cur.fit, lock: true });
+      else if (cur.n < 6 && cur.q > 0) { let est = Math.floor(rev.have / perBag); if (est >= cur.q) est = cur.q - 1; setRevBump({ ...cur, q: Math.max(0, est), fit: Math.max(0, est), lock: true, n: cur.n + 1 }); }
+      return;
+    }
+    if (cur.lock || cur.n >= 4) return;
+    const est = Math.floor(rev.have / perBag);
+    if (est > cur.q) setRevBump({ ...cur, fit: cur.q, q: est, n: cur.n + 1 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calcDir, rev, tsOk, lb, nestOn, dIn.qty]);
   const adj = useMemo(() => adjustedPieces(input), [input]);
   const nums = useMemo(() => pieceNumbers(adj), [adj]);
   const fp = useMemo(() => piecesFingerprint(pieces), [pieces]);
@@ -542,7 +570,8 @@ export function FabricBuyCalc() {
   // ── พิมพ์ / ส่งจัดซื้อ → หน้าปรับก่อนพิมพ์ (print-setup.tsx · เลือกใบ/ส่วน/ช่วงผัง) ──
   const printDate = new Date().toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
   const printItems = useMemo<FabricPrintItem[]>(() => [{ key: fabric?.code ?? `w${face}`, input: dIn, res: eff, compare: cmp, fabric_name: fabricLabel }], [fabric?.code, face, dIn, eff, cmp, fabricLabel]);
-  const printMeta = useMemo(() => ({ title: `คิดผ้าก่อนซื้อ ${fabric?.code ?? ""}`.trim(), date: printDate, source_label: source }), [fabric?.code, printDate, source]);
+  const revLine = calcDir === "have" && rev?.ok && eff.ok ? `ผ้ามี ${fmt(rev.have)} ${eff.unit_label} → ทำได้ ${fmt(qty, 0)} ใบ (ใช้ ${fmt(eff.need)} · เหลือ ${fmt(Math.max(0, rev.have - eff.need))} ${eff.unit_label})` : null;
+  const printMeta = useMemo(() => ({ title: `คิดผ้าก่อนซื้อ ${fabric?.code ?? ""}`.trim(), date: printDate, source_label: source, heading: revLine }), [fabric?.code, printDate, source, revLine]);
   const doPrint = () => {
     if (!eff.ok) { toast.error(eff.error ?? "ยังคำนวณไม่ได้"); return; }
     if (shaped) toast.success("ชิ้นทรงพิเศษในใบพิมพ์วาดเป็นกรอบสี่เหลี่ยม — ผังรูปจริงดูบนจอ");
@@ -622,7 +651,7 @@ export function FabricBuyCalc() {
       return { mode, payload: { v: 1, settings: s, family: f }, summary: { fabrics: sm.fabrics, qty: sm.qty, cost_buy: sm.cost_buy }, suggestName: autoName };
     }
     return {
-      mode, payload: { v: 1, settings: s, single: { pieces: pieces.map(({ key: _key, ...p }) => p), qty, fabric, face, form, sheetLen, price, widths: widths.map((w) => ({ face: w.face, price: w.price })), source, origin, costMat, costKind } },
+      mode, payload: { v: 1, settings: s, single: { pieces: pieces.map(({ key: _key, ...p }) => p), qty: qtyIn, calcDir, have, fabric, face, form, sheetLen, price, widths: widths.map((w) => ({ face: w.face, price: w.price })), source, origin, costMat, costKind } },
       summary: res.ok ? { need: res.need, to_buy: res.to_buy, cost_buy: res.cost_buy, unit: res.unit_label, qty } : { qty },
       suggestName: autoName,
     };
@@ -637,14 +666,14 @@ export function FabricBuyCalc() {
     { const ps = s as Partial<FabricSettings> & { panelLen?: number | null }; setPanelOnS(!!ps.panelOn); setPanelMaxS(n(ps.panelMax, panelMax)); setPanelEdgeS(n(ps.panelEdge, panelEdge)); setPanelLen(typeof ps.panelLen === "number" ? ps.panelLen : null); }
     if (row.mode === "family") {
       const f = (p.family ?? emptyFamily()) as FamilyState;
-      const init: FamilyState = { parent: f.parent ?? null, sheet: f.sheet ?? null, qty: f.qty ?? {}, over: f.over ?? {} };
+      const init: FamilyState = { parent: f.parent ?? null, sheet: f.sheet ?? null, qty: f.qty ?? {}, over: f.over ?? {}, reverse: !!f.reverse };
       famRef.current = init; setFamInit(init); setFamKey((k) => k + 1); setMode("family");
       return;
     }
     const g = (p.single ?? {}) as Record<string, unknown>;
     const ps = Array.isArray(g.pieces) ? (g.pieces as Partial<BuyPiece>[]) : [];
     setPieces(ps.length ? ps.map((x) => newPiece(x)) : [newPiece()]);
-    setQty(n(g.qty, 100)); setFabric((g.fabric as BomComponent | null) ?? null);
+    setQty(n(g.qty, 100)); setCalcDir(g.calcDir === "have" ? "have" : "buy"); setHave(n(g.have, 0)); setFabric((g.fabric as BomComponent | null) ?? null);
     { const cm = (g.costMat as CostMat | null) ?? null; setCostMat(cm); setCostKind((g.costKind as CostPriceKind) ?? "set"); setFabricSrc(cm && !g.fabric ? "cost" : "sku"); } setFace(n(g.face, 150)); setForm(g.form === "sheet" ? "sheet" : "roll");
     setSheetLen(n(g.sheetLen, 0)); setPrice(n(g.price, 0)); setSource((g.source as string | null) ?? null); setOrigin((g.origin as Origin | null) ?? null); setCurBom(null); setCurSheet(null);
     setWidths(Array.isArray(g.widths) ? (g.widths as { face: number; price: number }[]).map((w) => ({ key: `w${_k++}`, face: n(w.face, 0), price: n(w.price, 0) })) : []);
@@ -692,10 +721,12 @@ export function FabricBuyCalc() {
   usePageOwnsBottomBar(false);   // แถบสรุปย้ายขึ้นด้านบนแล้ว (2026-12-01) — ใช้แถบล่างของแอปตามปกติ
   const okPieces = pieces.filter((p) => p.width_cm > 0 && p.length_cm > 0 && p.per_unit > 0);
   const stepItems = [   // ขั้น ① ผ้า + ค่าตั้ง → ② ชิ้นตัด (เจ้าของสลับ 2026-12-01)
-    { t: "ผ้า + ค่าตั้ง", sub: `${fmt(qty, 0)} ใบ · หน้า ${fmt(face, 1)} ซม.${fabric ? ` · ${fabric.code}` : ""}`, done: qty > 0 && face > 0 },
+    { t: "ผ้า + ค่าตั้ง", sub: `${calcDir === "have" ? `ผ้ามี ${fmt(have)} → ` : ""}${fmt(qty, 0)} ใบ · หน้า ${fmt(face, 1)} ซม.${fabric ? ` · ${fabric.code}` : ""}`, done: qty > 0 && face > 0 },
     { t: "ชิ้นตัด", sub: okPieces.length ? `${okPieces.length} แบบ · ${fmt(okPieces.reduce((s, p) => s + p.per_unit, 0), 0)} ชิ้น/ใบ` : "ยังไม่มีชิ้น", done: okPieces.length > 0 },
   ];
 
+  const uHave = form === "sheet" ? "ผืน" : unit === "m" ? "เมตร" : "หลา";
+  const stockReady = !!fabric && unitOk && stockRaw != null && !stockErr;
   // ค่าตั้งผ้าทั่วไป (ใช้ทั้งสองโหมด)
   const generalFields = (
     <>
@@ -774,6 +805,35 @@ export function FabricBuyCalc() {
     </Card>
   );
 
+  // ── สรุปแบบย้อนกลับ: ทำได้กี่ใบ · ใช้จริง · เหลือ · ต่อใบ + เพิ่มอีกเท่าไหร่ได้ +1 ใบ / ถึงจำนวนกลม ──
+  const revView = (r: ReverseResult) => {
+    const bumped = revBump?.base === r && revBump.q !== r.qty;
+    const pending = bumped && !tsOk;
+    // ทรงจริงใช้อยู่ → ประมาณจากต่อใบของทรงจริง · กรอบ → ตัวเลขจากตัวค้น (คิดจริง)
+    const per = eff.need / Math.max(1, qty);
+    const nextMore = nestOn ? Math.max(0, (qty + 1) * per - r.have) : r.next_more;
+    const target = nestOn ? nextRoundQty(qty) : r.target;
+    const targetMore = nestOn && target ? Math.max(0, target * per - r.have) : r.target_more;
+    const left = Math.max(0, r.have - eff.need);
+    return (
+      <>
+        {nestOn && tsOk && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">คิดจาก <b>วางตามทรงจริง</b>{bumped ? <> · วางทรงจริงได้มากกว่าแบบกรอบ (กรอบได้ {fmt(r.qty, 0)} ใบ)</> : null}</div>}
+        {pending && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">กำลังลองวางตามทรงจริงที่ {fmt(qty, 0)} ใบ…</div>}
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          <div className="rounded-xl bg-indigo-600 px-3 py-2 text-white"><div className="text-[11.5px] opacity-80">ทำได้</div><div className="text-2xl font-bold tabular-nums">{fmt(qty, 0)} ใบ</div><div className="text-[11px] opacity-80">จากผ้า {fmt(r.have)} {eff.unit_label}</div></div>
+          <Metric label="ใช้ผ้าจริง (รวมเผื่อเสีย)" value={`${fmt(eff.need)} ${eff.unit_label}`} sub={eff.panel ? `ตัดเป็นแผ่น ${fmt(eff.panel.sheets, 0)} แผ่น` : form === "sheet" ? undefined : `วางจริง ${fmt(eff.used_length_cm / 100)} ม.`} />
+          <Metric label="เหลือเศษ" value={`${fmt(left)} ${eff.unit_label}`} sub={eff.cost_total != null && price > 0 ? `ค่าผ้าที่ใช้ ฿${fmt(eff.cost_total, 0)}` : undefined} />
+          <Metric label="ใช้ต่อใบ" value={form === "sheet" ? `${fmt(eff.per_unit, 3)} ผืน` : `${fmt(eff.per_unit_cm, 1)} ซม.`} sub={form === "sheet" ? undefined : `${fmt(eff.per_unit, 3)} ${eff.unit_label}${eff.cost_per_unit != null ? ` · ฿${fmt(eff.cost_per_unit)}/ใบ` : ""}`} />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800">
+          {nextMore != null && <span>เพิ่มผ้าอีก <b>{fmt(nextMore)} {eff.unit_label}</b> ได้อีก 1 ใบ</span>}
+          {target != null && targetMore != null && <span>อยากได้ {fmt(target, 0)} ใบ ต้องเพิ่มอีก <b>{fmt(targetMore)} {eff.unit_label}</b>{nestOn ? " (ประมาณ)" : ""}</span>}
+          <span className="text-emerald-700/70">รวมเผื่อเสีย {fmt(waste, 1)}% · ใช้ค่าตั้งเดียวกับโหมดซื้อ</span>
+        </div>
+      </>
+    );
+  };
+
   return (
     <div className="space-y-4">
       <SavedCalcsBar pack={pack} onLoad={onLoad} onCurrent={setCalcCur} autoName={autoName} />
@@ -799,15 +859,17 @@ export function FabricBuyCalc() {
       <section ref={sumRef} className={`rounded-2xl border-2 border-indigo-300 bg-white p-3 shadow-sm transition-opacity lg:p-4 ${stale ? "opacity-60" : ""}`}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-2 text-base font-bold text-indigo-700"><Icon name="calc" /> สรุป</h2>
-          <span className="hidden text-[12px] text-slate-500 sm:inline">{fabricLabel} · ผลิต {fmt(qty, 0)} ใบ · ชิ้นรวม {fmt(res.total_pieces, 0)} ชิ้น</span>
+          <span className="hidden text-[12px] text-slate-500 sm:inline">{fabricLabel} · {calcDir === "have" ? `ผ้ามี ${fmt(have)} ${uHave} → ทำได้` : "ผลิต"} {fmt(qty, 0)} ใบ · ชิ้นรวม {fmt(res.total_pieces, 0)} ชิ้น</span>
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" onClick={addCart} className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-[12px] text-rose-700 hover:bg-rose-50"><Icon name="cart" /> ใส่ตะกร้าขอซื้อ</button>
             <button type="button" onClick={doPrint} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white hover:bg-indigo-700"><Icon name="print" /> พิมพ์ / ส่งจัดซื้อ</button>
           </span>
         </div>
-        {!res.ok ? (
+        {calcDir === "have" && rev && (!rev.ok || rev.qty <= 0) ? (
+          <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{!rev.ok ? rev.error : <>ผ้า {fmt(rev.have)} {rev.unit_label} ยังไม่พอทำ 1 ใบ{rev.next_more != null ? <> — ต้องเพิ่มอีก <b>{fmt(rev.next_more)} {rev.unit_label}</b></> : null}</>}</div>
+        ) : !res.ok ? (
           <div className="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800">{res.error}</div>
-        ) : (
+        ) : calcDir === "have" && rev ? revView(rev) : (
           <>
             {nestOn && tsOk && <div className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-[12px] text-violet-800">ตัวเลขคิดจาก <b>วางตามทรงจริง</b> ({tsOk.sheets != null ? `${fmt(tsOk.sheets, 0)} แผ่น` : `ยาว ${fmt(tsOk.usedCm / 100)} ม.`}){nestBetter ? <> · ประหยัดกว่าวางเป็นกรอบ {fmt(res.need - eff.need)} {u}</> : <> · ยาวกว่าวางเป็นกรอบ (เลือก "ทรงจริง" ไว้)</>}{tsOk.approx ? " · แผ่นท้าย ๆ ประมาณจากพื้นที่" : ""}</div>}
             {/* มือถือ: แถบเล็ก */}
@@ -896,9 +958,20 @@ export function FabricBuyCalc() {
       <div className={step === 1 ? "space-y-3" : "hidden"}>
       {defaultsBar}
         <section className="rounded-2xl border-2 border-indigo-200 bg-white p-4 shadow-sm">
-          <div className="mb-2 flex items-center gap-2"><h3 className="text-sm font-bold text-slate-800">ผลิตกี่ใบ · ผ้าอะไร</h3><span className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700">จำเป็น</span></div>
+          <div className="mb-2 flex flex-wrap items-center gap-2"><h3 className="text-sm font-bold text-slate-800">{calcDir === "have" ? "ผ้ามีเท่าไหร่" : "ผลิตกี่ใบ"} · ผ้าอะไร</h3><span className="rounded bg-rose-50 px-1.5 py-0.5 text-[11px] text-rose-700">จำเป็น</span>
+            <span className="ml-auto inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[12px]">
+              {([["buy", `ผลิตกี่ใบ → ต้องซื้อกี่${uHave}`], ["have", "ผ้ามีเท่านี้ → ทำได้กี่ใบ"]] as ["buy" | "have", string][]).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => { setCalcDir(k); if (k === "have" && !(have > 0) && stockReady) setHave(Math.floor(stock * 100) / 100); }} className={`rounded-md px-2.5 py-1 ${calcDir === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{l}</button>
+              ))}
+            </span>
+          </div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Field label="จำนวนผลิต (ใบ)"><Num value={qty} onChange={setQty} big /></Field>
+            {calcDir === "have"
+              ? <Field label={`ผ้าที่มี (${uHave})`} hint={stockReady ? `สต็อกมี ${fmt(stock)} ${uHave}` : fabric ? undefined : "พิมพ์เอง หรือเลือกผ้าแล้วกด “ใช้สต็อกที่มี”"}>
+                  <div className="flex gap-1.5"><div className="min-w-0 flex-1"><Num value={have} onChange={setHave} big /></div>
+                    <button type="button" disabled={!stockReady} onClick={() => setHave(Math.floor(stock * 100) / 100)} title={stockReady ? "ใช้ยอดสต็อกของผ้าที่เลือก" : "เลือกผ้า (SKU) ที่นับสต็อกเป็นหลา/เมตร/ผืนก่อน"} className="shrink-0 whitespace-nowrap rounded-lg border border-indigo-200 bg-white px-2 text-[11.5px] text-indigo-700 hover:bg-indigo-50 disabled:opacity-40">ใช้สต็อกที่มี</button></div>
+                </Field>
+              : <Field label="จำนวนผลิต (ใบ)"><Num value={qtyIn} onChange={setQty} big /></Field>}
             <div className="col-span-2 md:col-span-3">
               <div className="min-w-0">
                 <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">เลือกผ้า — ไม่เลือกก็ได้

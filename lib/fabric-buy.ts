@@ -52,7 +52,9 @@ export type BuyInput = {
    */
   panel?: PanelInput | null;
 };
-export type PanelInput = { max_cm: number; edge_cm?: number; length_cm?: number | null };
+export type PanelInput = { max_cm: number; edge_cm?: number; length_cm?: number | null;
+  /** ใช้ length_cm ตายตัว ไม่ลองความยาวอื่น/ไม่เทียบตัดต่อเนื่อง (ตัวค้นย้อนกลับใช้ — เร็ว) */
+  fixed?: boolean };
 /** ผลตัดเป็นแผ่น */
 export type PanelOption = { length_cm: number; sheets: number; total_cm: number };
 export type PanelResult = {
@@ -119,7 +121,20 @@ export function convertLength(v: number, from: BuyUnit, to: BuyUnit): number {
   return from === "yd" ? (v * YARD_CM) / 100 : (v * 100) / YARD_CM;
 }
 
+// จำผลล่าสุดไม่กี่ชุด (ตัวค้นย้อนกลับกับหน้าจอคิดจำนวนเดียวกันซ้ำ · ตัดเป็นแผ่นล็อตใหญ่คิดนาน)
+const calcCache = new Map<string, BuyResult>();
 export function calcFabricBuy(i: BuyInput): BuyResult {
+  let key = "";
+  try { key = JSON.stringify(i); } catch { return calcFabricBuyRaw(i); }
+  const hit = calcCache.get(key);
+  if (hit) return hit;
+  const r = calcFabricBuyRaw(i);
+  calcCache.set(key, r);
+  if (calcCache.size > 12) calcCache.delete(calcCache.keys().next().value as string);
+  return r;
+}
+
+function calcFabricBuyRaw(i: BuyInput): BuyResult {
   const qty = Math.max(0, Math.floor(Number(i.qty) || 0));
   const face = Number(i.face_width_cm) || 0;
   const trim = Math.max(0, Number(i.trim_cm) || 0);
@@ -178,24 +193,44 @@ export function calcFabricBuy(i: BuyInput): BuyResult {
     const from = Math.ceil(minLen + 2 * edge - EPS), to = Math.floor(pMax + EPS);
     if (from > to) return empty(`ชิ้นยาวสุด ${r2(minLen)} ซม. + ขอบ ${r2(edge * 2)} ซม. เกินแผ่นยาวไม่เกิน ${r2(pMax)} ซม.`);
     const step = Math.max(1, Math.ceil((to - from + 1) / 160));   // ลองไม่เกิน ~160 ความยาว
-    const tryLen = (L: number) => packFabric({ pieces, faceWidthCm: usable, sheetLengthCm: L - 2 * edge, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
-    const options: PanelOption[] = [];
-    for (let L = from; L <= to; L += step) {
-      const r = tryLen(L);
-      if (!r.ok || !(r.sheetsUsed ?? 0)) continue;
-      options.push({ length_cm: L, sheets: r.sheetsUsed!, total_cm: r.sheetsUsed! * L });
-    }
-    if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
-    options.sort((a, b) => a.total_cm - b.total_cm || a.sheets - b.sheets || b.length_cm - a.length_cm);
+    const packAt = (L: number, ps: FabricPiece[]) => packFabric({ pieces: ps, faceWidthCm: usable, sheetLengthCm: L - 2 * edge, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
+    const tryLen = (L: number) => packAt(L, pieces);
     const want = Number(i.panel!.length_cm) || 0;
-    let chosen = options[0], picked = false;
-    if (want >= from && want <= to) {
-      const hit = options.find((o) => o.length_cm === want);
-      if (hit) { chosen = hit; picked = true; }
-      else { const r = tryLen(want); if (r.ok && r.sheetsUsed) { chosen = { length_cm: want, sheets: r.sheetsUsed, total_cm: r.sheetsUsed * want }; picked = true; } }
+    const fixedOnly = !!i.panel!.fixed && want >= from && want <= to;
+    const totalN = pieces.reduce((t, p) => t + p.qty, 0);
+    const scaleTo = (n: number) => pieces.map((p) => ({ ...p, qty: Math.max(1, Math.round((p.qty * n) / totalN)) }));
+    const s1 = totalN > 240 ? scaleTo(120) : pieces;   // ลองทุกความยาว
+    const s2 = totalN > 600 ? scaleTo(600) : pieces;   // คิดละเอียดตัวท็อป
+    const n2 = s2.reduce((t, p) => t + p.qty, 0);
+    const k2 = s2 === pieces ? 1 : totalN / n2;
+    const cache = new Map<number, FabricResult>();
+    const fullAt = (L: number) => cache.get(L) ?? cache.set(L, tryLen(L)).get(L)!;
+    const sheetsAt = (L: number, ps: FabricPiece[], k: number) => { const r = ps === pieces ? fullAt(L) : packAt(L, ps); return r.ok && r.sheetsUsed ? Math.ceil(r.sheetsUsed * k - EPS) : 0; };
+    const opt = (L: number, n: number): PanelOption => ({ length_cm: L, sheets: n, total_cm: n * L });
+    const byTotal = (a: PanelOption, b: PanelOption) => a.total_cm - b.total_cm || a.sheets - b.sheets || b.length_cm - a.length_cm;
+    let options: PanelOption[] = [];
+    if (!fixedOnly) {
+      for (let L = from; L <= to; L += step) { const n = sheetsAt(L, s1, s1 === pieces ? 1 : totalN / s1.reduce((t, p) => t + p.qty, 0)); if (n) options.push(opt(L, n)); }
+      if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
+      options.sort(byTotal);
+      // งานล็อตใหญ่ (2026-12-02): ลองทุกความยาวกับชุดตัวอย่าง ~120 ชิ้น → คิดละเอียด (~600 ชิ้น) แค่ 4 ตัวท็อป → คิดเต็มเฉพาะตัวที่เลือก (เดิมคิดเต็มทุกความยาว 250 ใบ ≈ 30 วิ)
+      if (s1 !== pieces) { options = options.slice(0, 4).map((o) => opt(o.length_cm, sheetsAt(o.length_cm, s2, k2))).filter((o) => o.sheets > 0).sort(byTotal); if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย"); }
     }
-    const lay = tryLen(chosen.length_cm);
-    const cont = packFabric({ pieces, faceWidthCm: usable, sheetLengthCm: null, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
+    let chosen = options[0], picked = false;
+    let lay: FabricResult;
+    if (fixedOnly) {
+      // ตัวค้นย้อนกลับ: ความยาวตายตัว · ล็อตใหญ่คิดจากตัวอย่าง ~600 ชิ้นแล้วขยายผล (เร็ว)
+      lay = s2 === pieces ? fullAt(want) : packAt(want, s2);
+      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้");
+      chosen = opt(want, Math.ceil(lay.sheetsUsed * k2 - EPS)); picked = true; options = [chosen];
+    } else {
+      if (want >= from && want <= to) { chosen = opt(want, 0); picked = true; }
+      lay = fullAt(chosen.length_cm);
+      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
+      chosen = opt(chosen.length_cm, lay.sheetsUsed);   // ตัวที่ใช้ = คิดเต็มเสมอ
+      options = [...options.filter((o) => o.length_cm !== chosen.length_cm), ...(options.some((o) => o.length_cm === chosen.length_cm) ? [chosen] : [])].sort(byTotal);
+    }
+    const cont = fixedOnly ? { ok: false, usedLengthCm: 0 } : packFabric({ pieces, faceWidthCm: usable, sheetLengthCm: null, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
     const usedCm = chosen.total_cm;
     const need = (usedCm * (1 + waste / 100)) / unitCm;
     const toBuy = roundBuy(Math.max(0, need - stock), round, rollLen);
@@ -383,4 +418,101 @@ export function adjustedPieces(i: BuyInput): { key: string; label: string; width
         no_rotate: !!p.no_rotate || matched || i.allow_rotate === false,
       };
     });
+}
+
+// ── คำนวณย้อนกลับ: ผ้ามีเท่านี้ → ทำได้กี่ใบ (เจ้าของขอ 2026-12-02) ──────────────────────
+/**
+ * หาจำนวนมากสุดที่ fits(q) ยังจริง (สมมติว่าใช้ผ้าเพิ่มตามจำนวน) — ไล่ขึ้นทีละเท่าแล้วแบ่งครึ่ง
+ * start = จุดเริ่มเดา · คืน 0 ถ้าแม้ 1 ก็ไม่พอ
+ */
+export function maxFit(fits: (q: number) => boolean, start = 1, cap = 1_000_000): number {
+  if (!fits(1)) return 0;
+  let lo = 1, hi = Math.max(2, Math.min(cap, Math.floor(start) || 2));
+  while (fits(hi)) { lo = hi; if (hi >= cap) return cap; hi = Math.min(cap, hi * 2); }
+  while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (fits(m)) lo = m; else hi = m; }
+  return lo;
+}
+
+/** จำนวนกลม ๆ ถัดไป (เป้าที่เสนอ) — 45 → 50 · 432 → 500 · 1,250 → 2,000 */
+export function nextRoundQty(q: number): number {
+  const n = Math.max(0, Math.floor(q));
+  if (n < 10) return 10;
+  const step = Math.pow(10, Math.floor(Math.log10(n)));
+  const t = Math.ceil((n + 1) / step) * step;
+  return t;
+}
+
+export type ReverseResult = {
+  ok: boolean; error?: string;
+  have: number;                 // ผ้าที่มี (หน่วยซื้อ)
+  qty: number;                  // ทำได้กี่ใบ
+  need: number;                 // ใช้ผ้าจริงที่จำนวนนั้น (รวมเผื่อเสีย)
+  left: number;                 // เหลือ
+  next_more: number | null;     // เพิ่มผ้าอีกเท่าไหร่ ได้อีก 1 ใบ
+  target: number | null;        // จำนวนกลม ๆ ถัดไป
+  target_more: number | null;   // ต้องเพิ่มผ้าอีกเท่าไหร่ถึงเป้า
+  unit_label: string;
+};
+
+/**
+ * ผ้ามี have (หน่วยซื้อเดียวกับ base.unit · ผ้าผืน = ผืน) → ทำได้กี่ใบ — ใช้ calcFabricBuy ตัวเดียวกัน (เผื่อเสีย · หด · ลายซ้ำ · ตัดเป็นแผ่น)
+ *   เทียบ "ต้องใช้ (ยังไม่ปัด)" กับผ้าที่มี · ตัดเป็นแผ่น: ระหว่างค้นล็อกความยาวแผ่นไว้ (เร็ว) แล้วคิดจริงอีกรอบที่จำนวนที่ได้
+ */
+export function maxQtyForFabric(base: BuyInput, have: number): ReverseResult {
+  const H = Math.max(0, Number(have) || 0);
+  // ชิ้นที่ใส่ "ทั้งงาน" (มาจากทั้งตระกูล) → ใช้ชิ้นต่อใบ ให้จำนวนชิ้นตามจำนวนใบ
+  base = { ...base, pieces: base.pieces.map((p) => (Number(p.total) > 0 ? { ...p, total: undefined } : p)) };
+  const one = calcFabricBuy({ ...base, qty: 1, stock: 0 });
+  const out = (o: Partial<ReverseResult>): ReverseResult => ({ ok: true, have: H, qty: 0, need: 0, left: H, next_more: null, target: null, target_more: null, unit_label: one.unit_label, ...o });
+  if (!one.ok) return out({ ok: false, error: one.error });
+  if (H <= 0) return out({ ok: false, error: `ใส่ผ้าที่มี (${one.unit_label}) ก่อน` });
+  const needAt = (b: BuyInput, q: number) => calcFabricBuy({ ...b, qty: q });   // ต้องใช้ไม่ขึ้นกับสต็อก · ไม่แก้สต็อก = ใช้ผลจำร่วมกับหน้าจอได้
+  const fitsIn = (b: BuyInput) => (q: number) => { const r = needAt(b, q); return r.ok && r.need <= H + EPS; };
+  if (one.need > H + EPS) return out({ next_more: r2(one.need - H), target: 1, target_more: r2(one.need - H) });
+  // เดาจากต่อใบของล็อตกลาง (ล็อต 1 ใบเปลืองกว่าจริงมาก) · ตัดเป็นแผ่น: ล็อตเดาไม่เกิน ~150 ชิ้น (คิดทุกความยาวแผ่นเร็ว)
+  const perBagPieces = Math.max(1, base.pieces.reduce((t, p) => t + (Number(p.per_unit) || 0), 0));
+  const probeQ = Math.max(2, Math.min(Math.floor(H / one.need), base.panel ? Math.floor(150 / perBagPieces) : Infinity));
+  const probe = needAt(base, probeQ);
+  const per = probe.ok && probe.need > 0 ? probe.need / probeQ : one.need;
+  const guess = Math.max(1, Math.floor(H / per));
+  // ตัดเป็นแผ่น: ระหว่างค้นใช้ความยาวแผ่นตายตัว (ความยาวที่คุ้มสุดของล็อตเดา หรือที่ผู้ใช้เลือก)
+  const L = base.panel ? (Number(base.panel.length_cm) > 0 ? Number(base.panel.length_cm) : probe.panel?.length_cm ?? 0) : 0;
+  const fast: BuyInput = base.panel && L > 0 ? { ...base, panel: { ...base.panel, length_cm: L, fixed: true } } : base;
+  const fitsF = fitsIn(fast);
+  // ค้นรอบ ๆ ค่าเดา (±3%) แล้วขยายถ้าไม่ครอบ — ส่วนใหญ่คิดไม่ถึง 8 รอบ
+  let lo = Math.max(1, Math.floor(guess * 0.97)), hi = Math.ceil(guess * 1.03) + 1;
+  while (lo > 1 && !fitsF(lo)) { hi = lo; lo = Math.max(1, Math.floor(lo * 0.9)); }
+  if (!fitsF(lo)) lo = 0;
+  while (fitsF(hi)) { lo = hi; hi = Math.ceil(hi * 1.1) + 1; }
+  while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (fitsF(m)) lo = m; else hi = m; }
+  let q = Math.max(1, lo);
+  let at = needAt(base, q);   // คิดเต็ม (ตัดเป็นแผ่น = เลือกความยาวคุ้มสุดของจำนวนนี้)
+  if (!(at.ok && at.need <= H + EPS)) at = needAt(fast, q);
+  else if (fast !== base && at.panel && at.panel.length_cm !== L) {
+    // ความยาวอื่นคุ้มกว่าที่จำนวนนี้ → ลองเพิ่มทีละใบด้วยความยาวนั้น
+    const f2 = fitsIn({ ...base, panel: { ...base.panel!, length_cm: at.panel.length_cm, fixed: true } });
+    let k = 0; while (k < 20 && f2(q + 1)) { q++; k++; }
+    if (k) at = needAt({ ...base, panel: { ...base.panel!, length_cm: at.panel.length_cm } }, q);
+  }
+  const nx = needAt(fast, q + 1);
+  const target = nextRoundQty(q), tg = needAt(fast, target);
+  return out({
+    qty: q, need: at.ok ? at.need : 0, left: r2(H - (at.ok ? at.need : 0)),
+    next_more: nx.ok ? r2(Math.max(0, nx.need - H)) : null,
+    target, target_more: tg.ok ? r2(Math.max(0, tg.need - H)) : null,
+  });
+}
+
+/** แบ่งจำนวนรวมตามสัดส่วน (เศษมากได้ก่อน) — ใช้โหมดทั้งตระกูล "ผ้ามีเท่านี้ ทำได้กี่ใบต่อสี" */
+export function splitByRatio(ratio: Record<string, number>, total: number): Record<string, number> {
+  const ks = Object.keys(ratio).filter((k) => (Number(ratio[k]) || 0) > 0);
+  const sum = ks.reduce((s, k) => s + Number(ratio[k]), 0);
+  const out: Record<string, number> = Object.fromEntries(Object.keys(ratio).map((k) => [k, 0]));
+  const T = Math.max(0, Math.floor(total));
+  if (!sum || !T) return out;
+  const raw = ks.map((k) => ({ k, v: (Number(ratio[k]) / sum) * T }));
+  for (const r of raw) out[r.k] = Math.floor(r.v + EPS);
+  let rest = T - raw.reduce((s, r) => s + out[r.k], 0);
+  for (const r of [...raw].sort((a, b) => (b.v - Math.floor(b.v + EPS)) - (a.v - Math.floor(a.v + EPS)) || Number(ratio[b.k]) - Number(ratio[a.k]))) { if (rest <= 0) break; out[r.k]++; rest--; }
+  return out;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcFabricBuy, compareWidths, convertLength, roundBuy, unitFromUomName, type BuyInput } from "../fabric-buy";
+import { calcFabricBuy, maxFit, maxQtyForFabric, nextRoundQty, splitByRatio, compareWidths, convertLength, roundBuy, unitFromUomName, type BuyInput } from "../fabric-buy";
 
 // ชิ้น 50×50 ×2 ต่อใบ บนหน้าใช้ได้ 100 ซม. → แถวละ 2 ชิ้น = 1 ใบ/แถว ยาว 50 ซม.
 const base: BuyInput = {
@@ -274,5 +274,46 @@ describe("ตัดเป็นแผ่นก่อน (panel · 2026-12-01)", 
     expect(segs.length).toBeLessThanOrEqual(2);
     expect(segs.reduce((n, s) => n + s.count, 0)).toBe(r.panel!.sheets);
     expect(segs[0].label).toContain("แผ่น");
+  });
+});
+
+describe("คำนวณย้อนกลับ ผ้ามีเท่านี้ ทำได้กี่ใบ (2026-12-02)", () => {
+  const base: BuyInput = { pieces: [{ key: "a", label: "ตัว", width_cm: 40, length_cm: 50, per_unit: 2 }], qty: 1, face_width_cm: 150, trim_cm: 3, waste_pct: 3, unit: "yd" };
+  it("maxFit หาค่ามากสุดที่ยังพอ", () => {
+    expect(maxFit((q) => q <= 437, 10)).toBe(437);
+    expect(maxFit((q) => q <= 437, 5000)).toBe(437);
+    expect(maxFit(() => false)).toBe(0);
+  });
+  it("จำนวนกลมถัดไป", () => {
+    expect(nextRoundQty(5)).toBe(10);
+    expect(nextRoundQty(45)).toBe(50);
+    expect(nextRoundQty(432)).toBe(500);
+    expect(nextRoundQty(500)).toBe(600);
+  });
+  it("ทำได้ q ใบ = ใช้ผ้าไม่เกินที่มี และ q+1 เกิน", () => {
+    const r = maxQtyForFabric(base, 100);
+    expect(r.ok).toBe(true);
+    expect(r.qty).toBeGreaterThan(0);
+    expect(calcFabricBuy({ ...base, qty: r.qty }).need).toBeLessThanOrEqual(100);
+    expect(calcFabricBuy({ ...base, qty: r.qty + 1 }).need).toBeGreaterThan(100);
+    expect(r.left).toBeCloseTo(100 - r.need, 1);
+    expect(r.next_more!).toBeGreaterThan(0);
+    expect(r.target).toBe(nextRoundQty(r.qty));
+  });
+  it("ผ้าไม่พอแม้ 1 ใบ → 0 ใบ + บอกต้องเพิ่มเท่าไหร่", () => {
+    const r = maxQtyForFabric(base, 0.1);
+    expect(r.qty).toBe(0);
+    expect(r.next_more!).toBeGreaterThan(0);
+  });
+  it("ตัดเป็นแผ่นก็ใช้ได้", () => {
+    const b = { ...base, panel: { max_cm: 100, edge_cm: 1.5 } };
+    const r = maxQtyForFabric(b, 80);
+    expect(r.qty).toBeGreaterThan(0);
+    expect(calcFabricBuy({ ...b, qty: r.qty }).need).toBeLessThanOrEqual(80);
+    expect(calcFabricBuy({ ...b, qty: r.qty + 1 }).need).toBeGreaterThan(80);
+  });
+  it("แบ่งตามสัดส่วน (เศษมากได้ก่อน)", () => {
+    expect(splitByRatio({ a: 1, b: 1, c: 2 }, 10)).toEqual({ a: 3, b: 2, c: 5 });
+    expect(splitByRatio({ a: 0, b: 3 }, 7)).toEqual({ a: 0, b: 7 });
   });
 });

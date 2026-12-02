@@ -5,10 +5,11 @@
  *   เลือก Parent SKU → SKU ลูก (สี) + สูตรของแต่ละสี (/api/parent-skus/[id]/production) → ใส่จำนวนต่อสี
  *   → ดึงชิ้นตัดของแต่ละสูตร (/api/bom/[id]) → รวมผ้าตัวเดียวกันข้ามสี (mergeFamilyFabrics) → คิดทีละผ้า (calcFabricBuy · ค่าตั้งชุดเดียวกับโหมดผ้าเดียว)
  *   สรุปตารางทุกผ้า · กดแถว = แก้หน้ากว้าง/ราคา/ตรงลาย + ผังการวาง + เปิดแก้ละเอียดในโหมดผ้าเดียว · ใส่ตะกร้าทุกผ้าที่ขาด · พิมพ์ทุกผ้า
+ *   ย้อนกลับ (2026-12-02): "ผ้ามีเท่านี้ → ทำได้กี่ใบ" — จำนวนต่อสี = สัดส่วน · ผ้าแต่ละตัวมีเท่าไหร่ (เริ่ม = สต็อก) → หาจำนวนรวมมากสุดที่ทุกผ้าพอ (maxFit + splitByRatio)
  *   รอบ 3: ราคา/ค่าผ้าทั้งงานในตาราง · ป้ายวัดจริงรายสี (cut-check) · ปุ่มแก้สูตรรายสี (BomEditorModal → โหลดใหม่) · พิมพ์วิธีตัดรายผ้า/ทุกผ้า (lib/fabric-cut-sheet)
  * ของกลาง: ParentSkuPicker · MiniTable · FabricLayoutPreview · BomEditorModal · addToPrCart · renderFabricBuyFamilyHtml · lib/fabric-buy · lib/fabric-cut-sheet
  */
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
@@ -20,7 +21,7 @@ import { BomEditorModal } from "@/components/bom-editor-modal";
 import { pieceLegend, pieceNumbers, planCutMarkers, renderCutSheetHtml, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
 import type { BomComponent } from "@/components/material-picker";
-import { layoutSheetLen, adjustedPieces, calcFabricBuy, convertLength, cutCheckState, mergeFamilyFabrics, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
+import { layoutSheetLen, adjustedPieces, calcFabricBuy, convertLength, cutCheckState, maxFit, mergeFamilyFabrics, splitByRatio, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
 import type { FabricPrintItem } from "@/lib/fabric-buy-print";
 import { FabricPrintSetup } from "./print-setup";
 import { Card, Num, fmt, panelOf, unitComparable, type FabricSettings } from "./buy-ui";
@@ -34,9 +35,11 @@ export type FamilyState = {
   /** ที่มาเป็นใบงาน Design Dashboard แทน Parent (2026-11-18) — 1 แถว = แท็บ / สี ในใบงาน */
   sheet?: { id: string; code: string; name: string } | null;
   qty: Record<string, number>;                                            // รหัส SKU ลูก → จำนวน
-  over: Record<string, { face?: number; price?: number; match?: boolean }>;   // รหัสผ้า → ค่าที่ผู้ใช้แก้เอง
+  over: Record<string, { face?: number; price?: number; match?: boolean; have?: number }>;   // รหัสผ้า → ค่าที่ผู้ใช้แก้เอง (have = ผ้าที่มี โหมดย้อนกลับ)
+  /** ย้อนกลับ: จำนวนต่อสี = สัดส่วน · คิดว่าผ้าที่มีทำได้กี่ใบ */
+  reverse?: boolean;
 };
-export const emptyFamily = (): FamilyState => ({ parent: null, sheet: null, qty: {}, over: {} });
+export const emptyFamily = (): FamilyState => ({ parent: null, sheet: null, qty: {}, over: {}, reverse: false });
 
 /** ส่งผ้า 1 ตัวไปแก้ละเอียดในโหมดผ้าเดียว */
 export type OpenSingleArgs = { fabric: BomComponent | null; pieces: BuyPiece[]; qty: number; face: number; form: "roll" | "sheet"; sheetLen: number; price: number; source: string;
@@ -72,6 +75,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   const [dsPick, setDsPick] = useState(false);
   const [qty, setQty] = useState<Record<string, number>>(initial.qty);
   const [over, setOver] = useState<FamilyState["over"]>(initial.over);
+  const [reverse, setReverse] = useState(!!initial.reverse);
   const [colors, setColors] = useState<ColorRow[] | null>(null);
   const [info, setInfo] = useState<Record<string, FabInfo>>({});
   const [comps, setComps] = useState<Record<string, BomComponent>>({});
@@ -83,7 +87,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   const [reloadKey, setReloadKey] = useState(0);                 // บันทึกสูตรแล้ว → โหลดสูตรทุกสีใหม่ (จำนวนต่อสีคงเดิม)
   const [measure, setMeasure] = useState<MeasureTarget | null>(null);
 
-  useEffect(() => { onState({ parent, sheet, qty, over }); }, [parent, sheet, qty, over, onState]);
+  useEffect(() => { onState({ parent, sheet, qty, over, reverse }); }, [parent, sheet, qty, over, reverse, onState]);
   useEffect(() => { onLabel?.(sheet ? `${sheet.code} ${sheet.name} ทุกผ้า`.trim() : parent ? `${parent.code} ทั้งตระกูล` : ""); }, [parent, sheet, onLabel]);
 
   // โหลดสี + สูตร + ชิ้นตัด + ข้อมูลผ้า + ราคา + สต็อก เมื่อเปลี่ยน Parent
@@ -183,10 +187,9 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   }, [parent?.id, sheet?.id, reloadKey]);   // toast ไม่ใส่ (กันโหลดซ้ำถ้าตัวแจ้งเตือนเปลี่ยนตัว)
 
   // ── คำนวณ ──
-  const dQty = useDeferredValue(qty), dOver = useDeferredValue(over), dSet = useDeferredValue(settings);
-  const rows: Row[] = useMemo(() => {
-    if (!colors) return [];
-    const fc: FamilyColor[] = colors.map((c) => ({ sku: c.code, color: c.color || c.code, qty: dQty[c.code] ?? 0, lines: c.lines ?? [] }));
+  const dQty = useDeferredValue(qty), dOver = useDeferredValue(over), dSet = useDeferredValue(settings), dRev = useDeferredValue(reverse);
+  const build = useMemo(() => (!colors ? null : (qm: Record<string, number>, rev: boolean): Row[] => {
+    const fc: FamilyColor[] = colors.map((c) => ({ sku: c.code, color: c.color || c.code, qty: qm[c.code] ?? 0, lines: c.lines ?? [] }));
     return mergeFamilyFabrics(fc).map((f) => {
       const comp = comps[f.sku] ?? null, inf = info[f.sku], o = dOver[f.sku] ?? {};
       const sheet = comp?.supply_form === "sheet" || inf?.supply === "sheet" || (!(inf?.face || comp?.fabric_width_cm) && (inf?.sheetW ?? 0) > 0 && (inf?.sheetL ?? 0) > 0);
@@ -202,14 +205,33 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
       const input: BuyInput = {
         pieces, qty: f.qty, face_width_cm: face, trim_cm: sheet ? 0 : dSet.trim, form, sheet_length_cm: inf?.sheetL || Number(comp?.sheet_length_cm) || 0,
         allow_rotate: dSet.rotate, gap_cm: dSet.gap, waste_pct: dSet.waste, shrink_pct: dSet.shrink, repeat_cm: dSet.repeat,
-        unit: dSet.unit, round: dSet.round, roll_length: dSet.rollLen, price: o.price ?? basePrice, stock: st,
+        unit: dSet.unit, round: dSet.round, roll_length: dSet.rollLen, price: o.price ?? basePrice, stock: rev ? Math.max(0, o.have ?? st) : st,
         panel: panelOf(dSet, form),
       };
       return { f, comp, input, res: calcFabricBuy(input), label: comp ? `[${comp.code}] ${comp.name}` : (f.name ? `[${f.sku}] ${f.name}` : f.sku) };
     });
-  }, [colors, comps, info, stock, dQty, dOver, dSet]);
+  }), [colors, comps, info, stock, dOver, dSet]);
+  // ── ย้อนกลับ: จำนวนต่อสี = สัดส่วน → หาจำนวนรวมมากสุดที่ทุกผ้า (ที่มีหน้ากว้าง) ใช้ไม่เกินที่มี ──
+  const revCalc = useMemo(() => {
+    if (!build || !dRev || !colors) return null;
+    const ratio = Object.fromEntries(colors.filter((c) => (c.lines?.length ?? 0) > 0).map((c) => [c.code, Math.max(0, Number(dQty[c.code]) || 0)]));
+    const rsum = Object.values(ratio).reduce((t, n) => t + n, 0);
+    if (!rsum) return { total: 0, qm: splitByRatio(ratio, 0), rows: [] as Row[], short: [] as { label: string; more: number; unit: string }[], noRatio: true };
+    const counted = (r: Row) => r.input.face_width_cm > 0 && r.res.ok;
+    const at = (T: number) => build(splitByRatio(ratio, T), true);
+    const fits = (T: number) => { const c = at(T).filter(counted); return c.length > 0 && c.every((r) => r.res.need <= (Number(r.input.stock) || 0) + 1e-6); };
+    const T0 = Math.max(rsum, 20);
+    const g = at(T0).filter(counted).map((r) => ((Number(r.input.stock) || 0) / Math.max(1e-9, r.res.need)) * T0);
+    const total = maxFit(fits, g.length ? Math.max(1, Math.floor(Math.min(...g))) : 1, 100000);
+    const rowsT = at(total);
+    // ผ้าที่ทำให้ไปต่อไม่ได้ (เพิ่มอีก 1 ใบรวมแล้วขาด) + ต้องเพิ่มเท่าไหร่
+    const short = at(total + 1).filter(counted).filter((r) => r.res.need > (Number(r.input.stock) || 0) + 1e-6).map((r) => ({ label: r.label, more: Math.round((r.res.need - (Number(r.input.stock) || 0)) * 100) / 100, unit: r.res.unit_label }));
+    return { total, qm: splitByRatio(ratio, total), rows: rowsT, short, noRatio: false };
+  }, [build, dRev, colors, dQty]);
+  const rows: Row[] = useMemo(() => (!build ? [] : dRev ? revCalc?.rows ?? [] : build(dQty, false)), [build, dRev, revCalc, dQty]);
 
-  const totalQty = Object.values(qty).reduce((s, n) => s + (Number(n) || 0), 0);
+  const totalQty = reverse ? revCalc?.total ?? 0 : Object.values(qty).reduce((s, n) => s + (Number(n) || 0), 0);
+  const qtyOf = (code: string) => (reverse ? revCalc?.qm[code] ?? 0 : qty[code] ?? 0);   // จำนวนที่ใช้จริง (ย้อนกลับ = ที่ทำได้)
   // วัตถุดิบที่ไม่มีหน้ากว้าง (ซิป/เทปที่สูตรใส่ความยาวไว้ · ข้อมูลจริง PIX21 มี 6 ตัว) — แยกไว้ ไม่ปนในตาราง/สรุป (กดแสดงได้)
   const [showNoFace, setShowNoFace] = useState(false);
   const noFace = rows.filter((r) => !(r.input.face_width_cm > 0));
@@ -218,7 +240,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   const totalBuy = rows.reduce((s, r) => s + (r.res.cost_buy ?? 0), 0);
   useEffect(() => { onSummary({ fabrics: rows.length - noFace.length, qty: totalQty, cost_buy: Math.round(totalBuy), short: shorts.length }); }, [rows.length, noFace.length, totalQty, totalBuy, shorts.length, onSummary]);
 
-  const setOv = (sku: string, p: Partial<{ face: number; price: number; match: boolean }>) => setOver((prev) => ({ ...prev, [sku]: { ...prev[sku], ...p } }));
+  const setOv = (sku: string, p: Partial<{ face: number; price: number; match: boolean; have: number }>) => setOver((prev) => ({ ...prev, [sku]: { ...prev[sku], ...p } }));
   const totalCost = rows.reduce((s, r) => s + (r.res.cost_total ?? 0), 0);
 
   // ── สถานะวัดจริง: ต่อ "สี + ผ้า" (ชิ้นของสีนั้นตอนนี้ เทียบลายนิ้วมือ) ──
@@ -226,13 +248,14 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
     const out: Record<string, { code: string; color: string; fp: string }[]> = {};
     if (sheet) return out;   // ใบงานยังไม่ใช่สินค้า → ไม่มีผลวัดจริงให้ผูก
     for (const c of colors ?? []) {
-      if (!((qty[c.code] ?? 0) > 0)) continue;
+      if (!(qtyOf(c.code) > 0)) continue;
       const bySku = new Map<string, FamilyLine[]>();
       for (const l of c.lines ?? []) bySku.set(l.component_sku, [...(bySku.get(l.component_sku) ?? []), l]);
       for (const [sku, ls] of bySku) (out[sku] ??= []).push({ code: c.code, color: c.color || c.code, fp: piecesFingerprint(ls) });
     }
     return out;
-  }, [colors, qty, sheet]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colors, qty, sheet, reverse, revCalc]);
   const pairs = useMemo(() => Object.entries(colorFabric).flatMap(([sku, cs]) => cs.map((c) => `${c.code}|${sku}`)), [colorFabric]);
   const { checks, reload: reloadChecks } = useCutChecks(pairs);
   const fabricState = (sku: string) => {
@@ -245,7 +268,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
 
   const addAllCart = () => {
     if (!shorts.length) { toast.success(rows.length ? "สต็อกพอทุกผ้าแล้ว ไม่ต้องซื้อเพิ่ม" : "ยังไม่มีผ้าให้คิด — ใส่จำนวนต่อสีก่อน"); return; }
-    const colorTxt = (colors ?? []).filter((c) => (qty[c.code] ?? 0) > 0).map((c) => `${c.color || c.code} ${fmt(qty[c.code], 0)}`).join(", ");
+    const colorTxt = (colors ?? []).filter((c) => qtyOf(c.code) > 0).map((c) => `${c.color || c.code} ${fmt(qtyOf(c.code), 0)}`).join(", ");
     const n = addToPrCart(shorts.map((r) => ({
       label: r.label, qty: r.res.to_buy, uom: r.res.unit_label, seller: "", price: Number(r.input.price) || 0, currency: "THB",
       image: r.comp?.image_key ? `/api/r2-image?key=${encodeURIComponent(r.comp.image_key)}` : null,
@@ -283,8 +306,9 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   const printDate = new Date().toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
   const printItems = useMemo<FabricPrintItem[]>(() => rows.filter((r) => r.input.face_width_cm > 0)
     .map((r) => ({ key: r.f.sku, input: r.input, res: r.res, fabric_name: r.label, colors: r.f.colors })), [rows]);
-  const colorsLine = (colors ?? []).filter((c) => (qty[c.code] ?? 0) > 0).map((c) => `${c.color || c.code} ${fmt(qty[c.code] ?? 0, 0)}`).join(" · ");
-  const printMeta = useMemo(() => ({ title: `คิดผ้าก่อนซื้อ ${parent?.code ?? ""}`.trim(), date: printDate, heading: parentLabel, colors_line: colorsLine ? `จำนวนต่อสี: ${colorsLine}` : null }), [parent?.code, printDate, parentLabel, colorsLine]);
+  const colorsLine = (colors ?? []).filter((c) => qtyOf(c.code) > 0).map((c) => `${c.color || c.code} ${fmt(qtyOf(c.code), 0)}`).join(" · ");
+  const revHead = reverse && revCalc ? `ผ้าที่มี → ทำได้รวม ${fmt(revCalc.total, 0)} ใบ` : "";
+  const printMeta = useMemo(() => ({ title: `คิดผ้าก่อนซื้อ ${parent?.code ?? ""}`.trim(), date: printDate, heading: [parentLabel, revHead].filter(Boolean).join(" · "), colors_line: colorsLine ? `จำนวนต่อสี${reverse ? " (ที่ทำได้)" : ""}: ${colorsLine}` : null }), [parent?.code, printDate, parentLabel, colorsLine, revHead, reverse]);
   const buildCut = (keys: string[]) => rows.filter((r) => keys.includes(r.f.sku) && r.res.ok).map((r) => cutSection(r, printDate));
   const printAll = () => {
     if (!printItems.length) { toast.error("ยังไม่มีผ้าให้พิมพ์ — ใส่จำนวนต่อสีก่อน"); return; }
@@ -301,9 +325,10 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
     { key: "e", header: "", width: "5.5rem", align: "right", cell: (c) => c.fromSheet ? null : c.bom
       ? <button type="button" onClick={() => setBomEdit(c.code)} className="h-7 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[11.5px] text-amber-800 hover:bg-amber-100" title="ขนาดชิ้นไม่ตรง → แก้สูตรของสีนี้ (บันทึกแล้วโหลดใหม่ให้)">แก้สูตร</button>
       : <button type="button" onClick={() => setBomEdit(c.code)} className="h-7 rounded-lg border border-slate-200 px-2 text-[11.5px] text-slate-600 hover:bg-slate-50" title="สร้างสูตรให้สีนี้">สร้างสูตร</button> },
-    { key: "q", header: "จำนวน (ใบ)", width: "8rem", align: "right", cell: (c) => (c.lines?.length ?? 0) > 0
+    { key: "q", header: reverse ? "สัดส่วน" : "จำนวน (ใบ)", width: "8rem", align: "right", cell: (c) => (c.lines?.length ?? 0) > 0
       ? <Num small value={qty[c.code] ?? 0} onChange={(v) => setQty((p) => ({ ...p, [c.code]: Math.floor(v) }))} />
       : <span className="text-[11px] text-slate-300">—</span> },
+    ...(reverse ? [{ key: "can", header: "ทำได้ (ใบ)", width: "6rem", align: "right" as const, cell: (c: ColorRow) => (c.lines?.length ?? 0) > 0 ? <b className="tabular-nums text-indigo-700">{fmt(revCalc?.qm[c.code] ?? 0, 0)}</b> : null }] : []),
   ];
 
   const resCols: MiniColumn<Row>[] = [
@@ -313,8 +338,13 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
     { key: "w", header: "หน้ากว้าง", width: "0.9fr", align: "right", cell: (r) => r.input.face_width_cm > 0 ? `${fmt(r.input.face_width_cm, 1)}` : <span className="text-rose-600">ไม่รู้</span> },
     { key: "n", header: "ต้องใช้", width: "1fr", align: "right", cell: (r) => r.res.ok ? `${fmt(r.res.need)} ${r.res.unit_label}` : <span className="text-[11px] text-rose-600">{r.res.error}</span> },
     { key: "r", header: "ควรซื้อ", width: "1fr", align: "right", cell: (r) => r.res.ok ? `${fmt(r.res.need_rounded)}${r.res.rolls ? ` (${r.res.rolls} ม้วน)` : ""}` : "" },
-    { key: "s", header: "สต็อก", width: "0.8fr", align: "right", cell: (r) => r.res.ok ? fmt(r.res.stock) : "" },
-    { key: "b", header: "ต้องซื้อเพิ่ม", width: "1fr", align: "right", cell: (r) => !r.res.ok ? "" : r.res.to_buy > 0 ? <b className="text-rose-700">{fmt(r.res.to_buy)} {r.res.unit_label}</b> : <span className="text-emerald-700">พอ</span> },
+    ...(reverse ? [
+      { key: "h", header: "ผ้าที่มี", width: "1fr", align: "right" as const, cell: (r: Row) => <span onClick={(e) => e.stopPropagation()}><Num small value={Number(r.input.stock) || 0} onChange={(v) => setOv(r.f.sku, { have: v })} /></span> },
+      { key: "l", header: "เหลือ", width: "0.9fr", align: "right" as const, cell: (r: Row) => !r.res.ok ? "" : <span className={(revCalc?.short ?? []).some((x) => x.label === r.label) ? "font-semibold text-amber-700" : "text-emerald-700"}>{fmt(Math.max(0, (Number(r.input.stock) || 0) - r.res.need))} {r.res.unit_label}</span> },
+    ] : [
+      { key: "s", header: "สต็อก", width: "0.8fr", align: "right" as const, cell: (r: Row) => r.res.ok ? fmt(r.res.stock) : "" },
+      { key: "b", header: "ต้องซื้อเพิ่ม", width: "1fr", align: "right" as const, cell: (r: Row) => !r.res.ok ? "" : r.res.to_buy > 0 ? <b className="text-rose-700">{fmt(r.res.to_buy)} {r.res.unit_label}</b> : <span className="text-emerald-700">พอ</span> },
+    ]),
     { key: "p", header: "ราคา", width: "0.9fr", align: "right", cell: (r) => Number(r.input.price) > 0 ? <span title={`ค่าผ้าทั้งงาน ฿${fmt(r.res.cost_total ?? 0, 0)}`}>฿{fmt(Number(r.input.price))}<span className="text-[10.5px] text-slate-400">/{r.res.unit_label}</span></span> : <span className="text-slate-300">ใส่ราคา</span> },
     { key: "$", header: "งบซื้อเพิ่ม", width: "0.9fr", align: "right", cell: (r) => r.res.cost_buy != null ? `฿${fmt(r.res.cost_buy, 0)}` : <span className="text-slate-300">—</span> },
     { key: "st", header: "สถานะ", width: "1.1fr", cell: (r) => { const st = fabricState(r.f.sku); return st.total === 0 ? null : <CutStatusBadge size="sm" st={st.all ? { state: "measured", label: "", detail: "", check: null } : { state: "none", label: "", detail: "", check: null }} hint={st.all ? undefined : `วัดแล้ว ${st.done}/${st.total} สี`} />; } },
@@ -328,7 +358,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
           <label className="block"><span className="mb-0.5 block text-[11px] text-slate-500">{r.input.form === "sheet" ? "ผืนกว้าง (ซม.)" : "หน้ากว้างเต็ม (ซม.)"}</span><Num small value={r.input.face_width_cm} onChange={(v) => setOv(r.f.sku, { face: v })} /></label>
           <label className="block"><span className="mb-0.5 block text-[11px] text-slate-500">ราคา / {r.res.unit_label} (บาท)</span><Num small value={Number(r.input.price) || 0} onChange={(v) => setOv(r.f.sku, { price: v })} /></label>
           {settings.repeat > 0 && <label className="inline-flex h-8 items-center gap-1.5"><input type="checkbox" checked={!!o.match} onChange={(e) => setOv(r.f.sku, { match: e.target.checked })} /> ทุกชิ้นของผ้านี้ต้องตรงลาย ({fmt(settings.repeat, 1)} ซม.)</label>}
-          {(o.face != null || o.price != null || o.match) && <button type="button" onClick={() => setOver((p) => { const n = { ...p }; delete n[r.f.sku]; return n; })} className="h-8 rounded-lg px-2 text-slate-500 hover:bg-slate-100">คืนค่าจากระบบ</button>}
+          {(o.face != null || o.price != null || o.match || o.have != null) && <button type="button" onClick={() => setOver((p) => { const n = { ...p }; delete n[r.f.sku]; return n; })} className="h-8 rounded-lg px-2 text-slate-500 hover:bg-slate-100">คืนค่าจากระบบ</button>}
           <button type="button" onClick={() => printCut(r)} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-white px-3 text-indigo-700 hover:bg-indigo-50"><Icon name="cut" /> พิมพ์วิธีตัดผ้านี้</button>
           <button type="button" onClick={() => { const cs = colorFabric[r.f.sku] ?? []; onOpenSingle({ fabric: r.comp, pieces: r.input.pieces, qty: r.f.qty, face: r.input.face_width_cm, form: r.input.form ?? "roll", sheetLen: Number(r.input.sheet_length_cm) || 0, price: Number(r.input.price) || 0, source: `ทั้งตระกูล ${parentLabel} · ${r.f.colors.join(", ")}`, origin: cs.length === 1 && !r.f.sku.startsWith("(") ? { product_sku: cs[0].code, component_sku: r.f.sku } : null }); }}
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-white px-3 text-indigo-700 hover:bg-indigo-50"><Icon name="open" /> เปิดแก้ละเอียด (โหมดผ้าเดียว)</button>
@@ -340,7 +370,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
             {fabricState(r.f.sku).each.map((e) => (
               <span key={e.code} className="inline-flex items-center gap-1">
                 <b className="font-medium text-slate-700">{e.color}</b> <CutStatusBadge size="sm" st={e.st} />
-                <button type="button" onClick={() => setMeasure({ product_sku: e.code, component_sku: r.f.sku, label: `${e.code} (${e.color}) · ${r.label}`, fp: e.fp, unit: r.res.unit_label, est_per_unit: estPerUnit(r), qty: qty[e.code] ?? 0 })}
+                <button type="button" onClick={() => setMeasure({ product_sku: e.code, component_sku: r.f.sku, label: `${e.code} (${e.color}) · ${r.label}`, fp: e.fp, unit: r.res.unit_label, est_per_unit: estPerUnit(r), qty: qtyOf(e.code) })}
                   className="rounded px-1.5 py-0.5 text-emerald-700 underline hover:bg-emerald-50">{e.st.state === "measured" ? "วัดใหม่" : "บันทึกผลวัด"}</button>
               </span>
             ))}
@@ -355,11 +385,19 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
   return (
     <div className="space-y-4">
       <Card title={srcKind === "sheet" ? "1. เลือกใบงาน (Design Dashboard) + ใส่จำนวนต่อแถว" : "1. เลือกสินค้าแม่ (Parent SKU) + ใส่จำนวนต่อสี"} tag="need" right={busy && <span className="text-[12px] text-slate-500">{busy}</span>}>
-        <div className="mb-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[12px]">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-lg border border-indigo-200 bg-white p-0.5 text-[12px]">
+          {([[false, "ใส่จำนวนต่อสี → ต้องซื้อ"], [true, "ผ้ามีเท่านี้ → ทำได้กี่ใบ"]] as [boolean, string][]).map(([v, l]) => (
+            <button key={String(v)} type="button" onClick={() => setReverse(v)} className={`rounded-md px-3 py-1 ${reverse === v ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{l}</button>
+          ))}
+        </div>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[12px]">
           {([["parent", "จากสินค้าแม่ + สูตร BOM"], ["sheet", "จากใบงาน Design Dashboard"]] as ["parent" | "sheet", string][]).map(([k, label]) => (
             <button key={k} type="button" onClick={() => setSrcKind(k)} className={`rounded-md px-3 py-1 ${srcKind === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{label}</button>
           ))}
         </div>
+        </div>
+        {reverse && <div className="mb-2 rounded-lg bg-indigo-50 px-3 py-1.5 text-[12px] text-indigo-800">ใส่ <b>สัดส่วน</b> ต่อสี (เช่น 1 : 1 : 2) · ใส่ <b>ผ้าที่มี</b> ในตารางผลด้านล่าง (เริ่มจากสต็อก) → ระบบหาว่าทำได้รวมกี่ใบ แบ่งตามสัดส่วน</div>}
         {srcKind === "parent"
           ? <div className="mb-3 max-w-md"><ParentSkuPicker value={parent} onChange={(v) => { setParent(v); setSheet(null); setQty({}); setOver({}); }} placeholder="ค้นรหัส / ชื่อสินค้าแม่..." disableCreate /></div>
           : <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -378,20 +416,30 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
                 </div>
               )}
               <MiniTable rows={colors} columns={colorCols} rowKey={(c) => c.code} hideToolbar dense zebra={false} />
-              <div className="mt-2 text-[12px] text-slate-500">รวม <b className="text-slate-700">{fmt(totalQty, 0)}</b> ใบ · สีที่ไม่มีสูตร/ไม่มีขนาดชิ้นตัด ไม่นับรวม (ไปใส่ขนาดชิ้นในสูตร BOM ก่อน)</div>
+              <div className="mt-2 text-[12px] text-slate-500">{reverse ? "ทำได้รวม" : "รวม"} <b className="text-slate-700">{fmt(totalQty, 0)}</b> ใบ · สีที่ไม่มีสูตร/ไม่มีขนาดชิ้นตัด ไม่นับรวม (ไปใส่ขนาดชิ้นในสูตร BOM ก่อน)</div>
             </>}
       </Card>
 
       <section className="rounded-2xl border-2 border-indigo-300 bg-white p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-2 text-base font-bold text-indigo-700"><Icon name="calc" /> ผ้าที่ต้องซื้อทั้งตระกูล</h2>
-          {rows.length > 0 && <span className="text-[12px] text-slate-500">{rows.length - noFace.length} ผ้า · ขาด {shorts.length} ผ้า · ค่าผ้าทั้งงาน ฿{fmt(totalCost, 0)} · งบซื้อเพิ่มรวม <b className="text-slate-700">฿{fmt(totalBuy, 0)}</b></span>}
+          {reverse && revCalc && !revCalc.noRatio && <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[13px] font-bold text-white">ทำได้รวม {fmt(revCalc.total, 0)} ใบ</span>}
+          {rows.length > 0 && !reverse && <span className="text-[12px] text-slate-500">{rows.length - noFace.length} ผ้า · ขาด {shorts.length} ผ้า · ค่าผ้าทั้งงาน ฿{fmt(totalCost, 0)} · งบซื้อเพิ่มรวม <b className="text-slate-700">฿{fmt(totalBuy, 0)}</b></span>}
           <span className="ml-auto flex flex-wrap gap-2">
             <button type="button" onClick={addAllCart} className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-[12px] text-rose-700 hover:bg-rose-50"><Icon name="cart" /> ใส่ตะกร้าทุกผ้าที่ขาด{shorts.length ? ` (${shorts.length})` : ""}</button>
             <button type="button" onClick={printAll} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white hover:bg-indigo-700"><Icon name="print" /> พิมพ์ / ส่งจัดซื้อ</button>
           </span>
         </div>
-        {rows.length === 0
+        {reverse && revCalc && (revCalc.noRatio
+          ? <div className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800">ใส่สัดส่วนต่อสีอย่างน้อย 1 สีก่อน</div>
+          : <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800">
+              <span>แบ่งตามสัดส่วน: {(colors ?? []).filter((c) => (revCalc.qm[c.code] ?? 0) > 0).map((c) => `${c.color || c.code} ${fmt(revCalc.qm[c.code], 0)}`).join(" · ") || "—"}</span>
+              {revCalc.short.length > 0 && <span>ผ้าที่หมดก่อน: {revCalc.short.map((x) => <b key={x.label} className="font-semibold">{x.label} (เพิ่มอีก {fmt(x.more)} {x.unit} ได้อีก 1 ใบ)</b>).reduce<ReactNode[]>((a, n, i) => (i ? [...a, " · ", n] : [n]), [])}</span>}
+              {revCalc.total === 0 && <span className="text-amber-700">ผ้ายังไม่พอทำ 1 ใบ — ใส่ "ผ้าที่มี" ในตารางด้านล่าง (ผ้าที่ไม่มีสต็อกเริ่มที่ 0)</span>}
+            </div>)}
+        {rows.length === 0 && reverse && revCalc && !revCalc.noRatio && build
+          ? <MiniTable rows={build(splitByRatio(Object.fromEntries((colors ?? []).map((c) => [c.code, Math.max(0, Number(qty[c.code]) || 0)])), Math.max(1, Object.values(qty).reduce((t, n) => t + (Number(n) || 0), 0))), true).filter((r) => r.input.face_width_cm > 0)} columns={resCols} rowKey={(r) => r.f.sku} hideToolbar dense />
+          : rows.length === 0
           ? <div className="rounded-xl bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">{parent ? "ใส่จำนวนต่อสีอย่างน้อย 1 สี" : "เลือกสินค้าแม่ก่อน"}</div>
           : <MiniTable rows={shown} columns={resCols} rowKey={(r) => r.f.sku} hideToolbar dense expandedKeys={open} renderExpanded={expanded}
               onRowClick={(r) => setOpen((s) => { const n = new Set(s); if (n.has(r.f.sku)) n.delete(r.f.sku); else n.add(r.f.sku); return n; })} />}
