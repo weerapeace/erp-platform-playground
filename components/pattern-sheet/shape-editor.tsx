@@ -373,6 +373,20 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
   const [nk, setNk] = useState<"rect" | "ellipse">("rect");
   const [nw, setNw] = useState("30");
   const [nh, setNh] = useState("35");
+  // คลิก (ไม่ลาก) ด้วยเครื่องมือรูปทรง = เด้งช่องกรอก กว้าง × ยาว · มุมซ้ายบนอยู่ที่จุดคลิก · จำขนาดล่าสุด (เจ้าของขอ 2026-12-02)
+  const [sizePop, setSizePop] = useState<{ k: DrawTool; x: number; y: number } | null>(null);
+  const [popW, setPopW] = useState("20");
+  const [popH, setPopH] = useState("30");
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem("pattern-click-size") ?? "null") as [number, number] | null; if (v && v[0] > 0 && v[1] > 0) { setPopW(String(v[0])); setPopH(String(v[1])); } } catch { /* ไม่มีค่าเดิม */ } }, []);
+  const commitSizePop = () => {
+    if (!sizePop) return;
+    const w = Number(popW), h = Number(popH);
+    if (!(w > 0) || !(h > 0)) return;
+    try { localStorage.setItem("pattern-click-size", JSON.stringify([w, h])); } catch { /* ไม่จำก็ได้ */ }
+    const { k, x, y } = sizePop;
+    setSizePop(null);
+    addPieces([newPiece(k === "polygon" ? polygonInBox(x, y, w, h, polyN) : { k: k as "rect" | "ellipse", x, y, w, h })]);
+  };
   const drag = useRef<Drag | null>(null);
   const spaceDown = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -806,7 +820,7 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
     if (tool === "move") { setTool("hand"); startPan(); return; }
     const dt = tool as DrawTool;
     if (dt === "pen") { setPen({ nodes: [{ x: p.x, y: p.y }], hover: null }); drag.current = { k: "penHandle", idx: 0, origin: p }; capture(); return; }
-    setBox({ k: dt, a: p, b: p }); drag.current = { k: "box" }; capture();
+    setSizePop(null); setBox({ k: dt, a: p, b: p }); drag.current = { k: "box" }; capture();
   };
   /** ลบจุดที่เลือก (หลายจุด) — ต้องเหลืออย่างน้อย 3 จุด */
   const removeNodes = (idxs: number[]) => {
@@ -997,6 +1011,7 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
       const x = Math.min(box.a.x, box.b.x), y = Math.min(box.a.y, box.b.y), w = Math.abs(box.a.x - box.b.x), h = Math.abs(box.a.y - box.b.y);
       setBox(null);
       if (w > 0 && h > 0) addPieces([newPiece(box.k === "polygon" ? polygonInBox(x, y, w, h, polyN) : { k: box.k, x, y, w, h })]);
+      else if (!readonly && (box.k === "rect" || box.k === "ellipse" || box.k === "polygon")) setSizePop({ k: box.k, x: box.a.x, y: box.a.y });   // คลิกเฉย ๆ = กรอกขนาด
       else setTool("hand");   // คลิกที่ว่างเฉย ๆ ไม่ได้ลาก = เปลี่ยนเป็น "เลื่อนดู" (ปากกาไม่เข้าข้อนี้ เพราะคลิก = วางจุด)
     }
   };
@@ -2409,6 +2424,30 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
                 {hover && <line y1={(hover.y - view.y) * ppc} y2={(hover.y - view.y) * ppc} x1={0} x2={26} stroke="#ef4444" strokeWidth={1.5} />}
               </svg>
               <div className="relative min-w-0">
+              {sizePop && (() => {
+                const left = Math.max(4, Math.min((sizePop.x - view.x) * ppc + 4, size.cw - 230)), top = Math.max(4, Math.min((sizePop.y - view.y) * ppc + 8, size.ch - 120));
+                return (
+                  <div className="absolute z-20 w-[220px] rounded-xl border border-slate-200 bg-white p-2.5 text-xs shadow-lg" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
+                    <div className="mb-1.5 font-semibold text-slate-700">{sizePop.k === "ellipse" ? t("วงกลม/วงรี", "Circle/ellipse") : sizePop.k === "polygon" ? t("หลายเหลี่ยม", "Polygon") : t("สี่เหลี่ยม", "Rectangle")} <span className="font-normal text-slate-400">{t("มุมซ้ายบนที่จุดคลิก", "top-left at click")}</span></div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-slate-500">{t("กว้าง", "W")}</span>
+                      <input autoFocus type="number" step="0.1" min={0.1} value={popW} onChange={(e) => setPopW(e.target.value)} onFocus={(e) => e.currentTarget.select()}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitSizePop(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSizePop(null); } }}
+                        aria-label={t("กว้าง ซม.", "Width cm")} className="h-8 w-16 rounded-md border border-slate-200 px-1.5 text-right text-sm tabular-nums" />
+                      <span className="text-slate-400">×</span>
+                      <span className="text-slate-500">{t("ยาว", "L")}</span>
+                      <input type="number" step="0.1" min={0.1} value={popH} onChange={(e) => setPopH(e.target.value)} onFocus={(e) => e.currentTarget.select()}
+                        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitSizePop(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSizePop(null); } }}
+                        aria-label={t("ยาว ซม.", "Length cm")} className="h-8 w-16 rounded-md border border-slate-200 px-1.5 text-right text-sm tabular-nums" />
+                      <span className="text-slate-400">{t("ซม.", "cm")}</span>
+                    </div>
+                    <div className="mt-2 flex justify-end gap-1.5">
+                      <button type="button" onClick={() => setSizePop(null)} className="h-7 rounded-md px-2 text-slate-500 hover:bg-slate-100">{t("ยกเลิก", "Cancel")}</button>
+                      <button type="button" onClick={commitSizePop} className="h-7 rounded-md bg-blue-600 px-3 font-medium text-white hover:bg-blue-700">{t("สร้าง", "Create")}</button>
+                    </div>
+                  </div>
+                );
+              })()}
               <svg ref={bindSvg} className="block w-full bg-white" style={{ height: focus ? "calc(100vh - 150px)" : !embedded ? (fitH ?? "calc(100dvh - 300px)") : canvasH, cursor, touchAction: "none" }}
                 viewBox={`${view.x} ${view.y} ${view.w} ${Math.max(0.001, vh)}`} preserveAspectRatio="none"
                 onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
