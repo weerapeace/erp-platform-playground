@@ -14,7 +14,7 @@ import { QUOTATION_ROW_ACTIONS } from "@/components/data-table/row-actions";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { QuoteListItem, QuoteDetail, QuoteLine } from "@/app/api/quotations/route";
 import { SOLineEditor, SalesLineCompactTable } from "@/components/sales-line-items";
-import { QuotationFormModal, quoteLinesToEditor } from "@/components/quotation-form-modal";
+import { QuotationFormModal, quoteLinesToEditor, QUOTE_EDITABLE_AFTER_SEND } from "@/components/quotation-form-modal";
 
 // ---- helpers ----
 
@@ -58,6 +58,9 @@ export default function QuotationsPage() {
   const canAccept = usePermission("qt.accept");
   const canReject = usePermission("qt.reject");
   const canCancel = usePermission("qt.cancel");
+  // ใบที่ส่งแล้ว/ตอบรับแล้ว แก้ได้เฉพาะคนมีสิทธิ์ qt.edit_sent (เริ่มต้น = แอดมิน · เจ้าของขอ 2026-12-02) · แปลงแล้ว/ปิดแล้ว = ห้ามแก้
+  const canEditSent = usePermission("qt.edit_sent");
+  const canEditQuote = useCallback((status: string) => status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(status)), [canEditSent]);
   const { user, can } = useAuth();
 
   const [rows,    setRows]    = useState<QuoteListItem[]>([]);
@@ -336,13 +339,13 @@ export default function QuotationsPage() {
     { ...QUOTATION_ROW_ACTIONS[0], iconKey: QUOTATION_ROW_ACTIONS[0].defaultIconKey, onClick: (row: QuoteListItem) => openDetail(row.id) },
     { ...QUOTATION_ROW_ACTIONS[1], iconKey: QUOTATION_ROW_ACTIONS[1].defaultIconKey, onClick: (row: QuoteListItem) => toggleExpanded(row) },
     { ...QUOTATION_ROW_ACTIONS[2], iconKey: QUOTATION_ROW_ACTIONS[2].defaultIconKey, onClick: (row: QuoteListItem) => openPrint(row.id) },
-    { ...QUOTATION_ROW_ACTIONS[3], iconKey: QUOTATION_ROW_ACTIONS[3].defaultIconKey, show: (row: QuoteListItem) => row.status === "draft", onClick: (row: QuoteListItem) => openEditFromRow(row) },
+    { ...QUOTATION_ROW_ACTIONS[3], iconKey: QUOTATION_ROW_ACTIONS[3].defaultIconKey, show: (row: QuoteListItem) => canEditQuote(row.status), onClick: (row: QuoteListItem) => openEditFromRow(row) },
     { ...QUOTATION_ROW_ACTIONS[4], iconKey: QUOTATION_ROW_ACTIONS[4].defaultIconKey, show: (row: QuoteListItem) => row.status === "draft" && canSend, onClick: (row: QuoteListItem) => transition(row.id, "send") },
     { ...QUOTATION_ROW_ACTIONS[5], iconKey: QUOTATION_ROW_ACTIONS[5].defaultIconKey, show: (row: QuoteListItem) => row.status === "sent" && canAccept, onClick: (row: QuoteListItem) => transition(row.id, "accept") },
     { ...QUOTATION_ROW_ACTIONS[6], iconKey: QUOTATION_ROW_ACTIONS[6].defaultIconKey, show: (row: QuoteListItem) => ["sent", "accepted"].includes(row.status) && canAccept, onClick: (row: QuoteListItem) => convertToSO(row.id) },
     { ...QUOTATION_ROW_ACTIONS[7], iconKey: QUOTATION_ROW_ACTIONS[7].defaultIconKey, show: (row: QuoteListItem) => row.status === "sent" && canReject, onClick: (row: QuoteListItem) => rejectFromRow(row) },
     { ...QUOTATION_ROW_ACTIONS[8], iconKey: QUOTATION_ROW_ACTIONS[8].defaultIconKey, variant: "danger" as const, show: (row: QuoteListItem) => row.status === "draft" && canCancel, onClick: (row: QuoteListItem) => transition(row.id, "cancel") },
-  ], [canAccept, canCancel, canReject, canSend, openEditFromRow, openPrint, rejectFromRow, toggleExpanded]);
+  ], [canAccept, canCancel, canEditQuote, canReject, canSend, openEditFromRow, openPrint, rejectFromRow, toggleExpanded]);
 
   const bulkActions = useMemo(() => [
     { label: "ส่งที่เลือก", onClick: (selectedRows: QuoteListItem[]) => bulkTransition(selectedRows, "send") },
@@ -497,6 +500,7 @@ export default function QuotationsPage() {
               canAccept={canAccept}
               canReject={canReject}
               canCancel={canCancel}
+              canEditSent={canEditSent}
               onOpenDetail={() => openDetail(row.id)}
               onPrint={() => openPrint(row.id)}
               onEdit={() => openEditFromRow(row)}
@@ -546,6 +550,10 @@ export default function QuotationsPage() {
               </>
             )}
 
+            {canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status) && (
+              <button onClick={() => openEdit(detail)} title="ใบนี้ส่งลูกค้าแล้ว — แก้ได้เฉพาะแอดมิน · ยอดคำนวณใหม่ + บันทึกประวัติว่าแก้อะไร"
+                className="h-9 px-4 text-sm border border-amber-300 bg-amber-50 rounded-lg text-amber-800 hover:bg-amber-100">✏️ แก้ไข (แอดมิน)</button>
+            )}
             {detail.status === "sent" && (
               <>
                 {canAccept && (
@@ -694,6 +702,7 @@ function QuoteExpandedPanel({
   canAccept,
   canReject,
   canCancel,
+  canEditSent,
   onOpenDetail,
   onPrint,
   onEdit,
@@ -713,6 +722,7 @@ function QuoteExpandedPanel({
   canAccept: boolean;
   canReject: boolean;
   canCancel: boolean;
+  canEditSent: boolean;
   onOpenDetail: () => void;
   onPrint: () => void;
   onEdit: () => void;
@@ -760,10 +770,10 @@ function QuoteExpandedPanel({
                 ⧉ คัดลอก
               </button>
             )}
-            {detail.status === "draft" && (
+            {(detail.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status))) && (
               <button type="button" onClick={onEdit}
-                className="h-8 px-3 text-xs border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">
-                แก้ไข
+                className={`h-8 px-3 text-xs border rounded-lg ${detail.status === "draft" ? "border-slate-200 text-slate-700 hover:bg-slate-50" : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}>
+                {detail.status === "draft" ? "แก้ไข" : "แก้ไข (แอดมิน)"}
               </button>
             )}
             {detail.status === "draft" && canSend && (

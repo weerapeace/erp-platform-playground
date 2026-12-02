@@ -8,8 +8,8 @@ import { usePrintPartEditor } from "@/components/print-part-style";
 import { PrintPresetMenu } from "@/components/print-presets";
 import { usePrintBlocksEditor } from "@/components/print-blocks-editor";
 import { printBlockPartDefs } from "@/lib/print-blocks";
-import { QuotationFormModal } from "@/components/quotation-form-modal";
-import { useAuth } from "@/components/auth";
+import { QuotationFormModal, QUOTE_EDITABLE_AFTER_SEND } from "@/components/quotation-form-modal";
+import { useAuth, usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { QUOTE_CARD_PARTS, stripPerCardStyles } from "@/lib/print-part-style";
 import { apiFetch } from "@/lib/api";
@@ -229,7 +229,9 @@ export default function PrintQuotationPage() {
     if (json.error) throw new Error(json.error);
     setQuote(await enrichQuoteImages(json.data as QuoteDetail));
   };
-  const isDraft = quote?.status === "draft";
+  // ใบร่าง = แก้ได้ · ส่งแล้ว/ตอบรับแล้ว = แอดมิน (qt.edit_sent) แก้ได้ · แปลงแล้ว/ปิดแล้ว = ห้าม
+  const canEditSent = usePermission("qt.edit_sent");
+  const isDraft = quote?.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(quote?.status ?? ""));
 
   const loadDefaultLayout = async () => {
     setLayoutDefaultMessage("กำลังโหลดค่าเริ่มต้น...");

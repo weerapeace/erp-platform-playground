@@ -6,7 +6,7 @@
  *   <QuotationFormModal open={open} quote={detailOrNull} defaultSalePerson={user?.name} actor={user?.name}
  *     onClose={() => setOpen(false)} onSaved={(id, isNew) => reload(id)} />
  *
- * - quote = null → สร้างใบใหม่ · ส่งรายละเอียดใบ → แก้ใบนั้น (แก้ได้เฉพาะใบร่าง — API ตรวจซ้ำ)
+ * - quote = null → สร้างใบใหม่ · ส่งรายละเอียดใบ → แก้ใบนั้น (ใบร่าง = qt.edit · ส่งแล้ว/ตอบรับแล้ว = qt.edit_sent แอดมิน — ฐานข้อมูลตรวจซ้ำ)
  * - บันทึกผ่าน POST /api/quotations · PATCH /api/quotations/[id] (เดิม) · ข้อมูลยังไม่บันทึก = ถามก่อนปิด (ERPModal)
  * - ใช้ที่: หน้าใบเสนอราคา (app/quotations) · หน้าพิมพ์ใบเสนอราคา (app/print/quotation/[id])
  * ของกลางที่ใช้: ERPModal · CustomerPicker · UserPicker · RecordPeekLink · DateInput · SOLineEditor · SalesTotalsPreview
@@ -20,6 +20,7 @@ import { SOLineEditor, SalesTotalsPreview, calculateEditorTotals, emptyLine, typ
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import type { QuoteDetail, QuoteLine } from "@/app/api/quotations/route";
+import { Icon } from "@/components/icon";
 
 const addDays = (iso: string, days: number) => {
   const d = new Date(iso); d.setDate(d.getDate() + days);
@@ -28,6 +29,9 @@ const addDays = (iso: string, days: number) => {
 
 export type QuoteFormLine = QuoteLine & { image_url?: string | null; image_key?: string | null };
 export type QuoteFormSource = Omit<QuoteDetail, "lines"> & { lines: QuoteFormLine[] };
+
+/** สถานะที่แอดมิน (สิทธิ์ qt.edit_sent) ยังแก้ได้หลังส่งลูกค้า — ฐานข้อมูลตรวจซ้ำใน erp_playground_quote_update · แปลงเป็น SO/ปิดแล้ว = ห้ามแก้ */
+export const QUOTE_EDITABLE_AFTER_SEND = ["sent", "accepted"] as const;
 
 type FormState = {
   customer: CustomerPickerValue | null;
@@ -177,6 +181,12 @@ export function QuotationFormModal({ open, quote, defaultSalePerson = "", actor,
       }>
       <div className="space-y-3">
         {formErr && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠ {formErr}</div>}
+        {quote && quote.status !== "draft" && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <Icon value="i:lock-open" className="mt-px text-[14px]" />
+            <span>โหมดแก้โดยแอดมิน · ใบนี้ส่งลูกค้าแล้ว — ยอดรวมจะคำนวณใหม่ และบันทึกประวัติว่าแก้อะไรจากอะไร (ถ้าลูกค้าได้ฉบับเก่าไปแล้ว อย่าลืมส่งฉบับใหม่ให้)</span>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
           <div className="col-span-2 lg:col-span-1">
