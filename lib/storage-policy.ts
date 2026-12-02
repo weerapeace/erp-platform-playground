@@ -92,6 +92,7 @@ export const STORAGE_WIRING: Record<string, StorageProvider | "rule"> = {
   supplier_bills: "rule",        // FileInput category="supplier_bills" → ตัวอัปกลาง lib/file-upload (เฟส 2)
   finance_private: "supabase",   // bucket invoices + payment-slips
   shop_models: "rule",           // แอปจัดร้าน: ช่องโมเดล .glb → ตัวอัปกลาง lib/file-upload
+  shop_textures: "rule",         // แอปจัดร้าน รอบ 4: รูปลายพื้น/ผนัง + โลโก้ป้าย → ตัวอัปกลาง lib/file-upload
   customer_print_uploads: "supabase", // bucket print-uploads
   customer_review_return: "r2",  // lib/website-reviews-server + website-returns-server
   work_logs: "rule",             // รูปใบจดผลงาน /master/work-logs → ตัวอัปกลาง lib/file-upload
@@ -115,6 +116,7 @@ export const STORAGE_CATEGORY_PERMISSIONS: Record<string, { upload: string; view
   return_evidence: { upload: "order_ops.edit", view: "order_ops.view" },
   // แอปจัดร้าน (/misc/shop-planner) · โมเดล 3D .glb ของเฟอร์นิเจอร์
   shop_models: { upload: "shop_planner.edit", view: "shop_planner.view" },
+  shop_textures: { upload: "shop_planner.edit", view: "shop_planner.view" },
 };
 
 /** สิทธิ์ดูของหมวด เป็นรายการเสมอ (มีตัวใดตัวหนึ่ง = ดูได้) · หมวดไม่รู้จัก = [] */

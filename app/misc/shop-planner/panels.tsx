@@ -77,7 +77,7 @@ export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) 
   const [open, setOpen] = useState<string | null>("display");
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return s ? SHOP_CATALOG.filter((c) => c.name.toLowerCase().includes(s)) : null;
+    return s ? SHOP_CATALOG.filter((c) => c.key !== "custom-model" && c.name.toLowerCase().includes(s)) : null;
   }, [q]);
   const row = (c: (typeof SHOP_CATALOG)[number]) => (
     <button key={c.key} type="button" disabled={disabled} onClick={() => onAdd(c.key)} title={c.hint ?? `เพิ่ม ${c.name}`}
@@ -94,12 +94,12 @@ export function CatalogPanel({ onAdd, disabled, extra }: { onAdd: (key: string) 
   );
   return (
     <div>
-      <PanelTitle>คลังเฟอร์นิเจอร์ร้าน ({SHOP_CATALOG.length})</PanelTitle>
+      <PanelTitle>คลังเฟอร์นิเจอร์ร้าน ({SHOP_CATALOG.length - 1})</PanelTitle>
       <input className={`${inputCls} mb-2`} placeholder="ค้นหา เช่น ชั้นวาง กระจก" value={q} onChange={(e) => setQ(e.target.value)} />
       {extra}
       {list ? (list.length ? list.map(row) : <div className="px-2 py-4 text-center text-xs text-slate-400">ไม่พบ — ลองคำอื่น หรือใช้ "กล่องทำเอง" ในหมวดโครงสร้างห้อง</div>)
         : CATALOG_GROUPS.map((g) => {
-          const items = SHOP_CATALOG.filter((c) => c.group === g.key);
+          const items = SHOP_CATALOG.filter((c) => c.group === g.key && c.key !== "custom-model");
           const isOpen = open === g.key;
           return (
             <div key={g.key} className="border-b border-slate-100 last:border-0">

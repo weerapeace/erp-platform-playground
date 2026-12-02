@@ -13,3 +13,4 @@ export function planListRow(row: Record<string, unknown>) {
   const sum = c.ok ? planSummary(c.data) : { totalQty: 0, totalPrice: 0 };
   return { ...rest, room, item_count: c.ok ? c.data.items.length : 0, total_price: sum.totalPrice, area: c.ok ? areaStats(c.data).room : 0 };
 }
+export const LIB_COLS = "id, name, model_ref, model_name, w, d, h, color, model_color, levels, price, created_by, updated_by, created_at, updated_at, deleted_at";

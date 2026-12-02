@@ -50,3 +50,14 @@
 ## ข้อจำกัด
 - หมุนได้ทีละ 90° · ห้องเป็นสี่เหลี่ยม (ห้องรูปตัว L ใช้ผนังกั้นจากคลังแทน)
 - ราคาในคลังเป็นค่าประมาณคร่าว ๆ ต้องแก้ตามใบเสนอราคาจริง
+
+## รอบ 4 (ขึ้นแล้ว 2026-12-02 · เจ้าของเลือกข้อ 1-7 + ป๊อปแบบ B + หมุนกระเป๋าทุกทิศ)
+- **คลัง "โมเดลที่อัปเอง" ของทีม** = ตาราง `shop_planner_models` + API `/api/shop-planner/models` (GET · POST · PATCH แก้/`restore` · DELETE = ลงถังขยะ) · audit ทุกการเขียน
+  - หน้าจอ: แท็บพับ "โมเดลที่อัปเอง (ของทีม)" บนคลังเฟอร์นิเจอร์ (item-extras.tsx ModelLibrary) · รูปย่อ = renderItemView · ชิ้นในผังเป็น cat `custom-model` (ซ่อนในคลังปกติ)
+  - เก็บเข้าคลัง = ปุ่มในแผง "สีโมเดล" ของชิ้นที่มีโมเดล · แก้คลังแล้วชิ้นที่วางไปแล้วไม่เปลี่ยนตาม
+- **สีโมเดล** `item.modelColor {color, mode: solid|tint}` — buildModel โคลนวัสดุ (userData.ownMat)
+- **พื้น/ผนัง** `data.surfaces {floor, wall, walls[n|s|e|w]}` สี หรือรูปลาย (ref) + ขนาดแผ่น `tile` ซม. · รูปอัปหมวด `shop_textures` (กฎที่เก็บไฟล์กลาง)
+- **ไฟ** catalog downlight · spotlight (ใหม่) · track-light · shelf-led · pendant → `item.light {power,kelvin,beam,tilt}` (lightCfg รวมค่าตั้งต้น) · ปุ่ม "ดูแสง" ในภาพ 3D = ห้องมืด + SpotLight/PointLight + เงา (สูงสุด 24 ดวง · เงา 6 ดวง)
+- **ป้าย** sign-hang · sign-shelf · sign-table (ใหม่) + sign-front · sign-light → `item.sign {text,bg,fg,logo,glow,attachTo}` · หน้าป้ายวาดด้วย canvas · ติดกับชิ้น = attachSpot + followAttached (ย้าย/หมุนตามใน patchItem / onMove)
+- **ป๊อปจัดกระเป๋า** (goods-modal.tsx): พื้นหลังภาพจริงของชิ้น (renderItemView มองตรง) · ฝั่ง หน้า/หลัง/ซ้าย/ขวา (`good.side`) · หมุน `good.yaw` 0-345 ทีละ 15 + `good.lay` วางนอน · ปรับระดับชั้นเอง `item.levels` (ลากเส้นม่วง) · เลือกเป็น SKU (SkuPicker → `/api/shop-planner/products?sku_ids=` · `good.sid`)
+- เทสต์ lib/__tests__/shop-planner-r4.test.ts

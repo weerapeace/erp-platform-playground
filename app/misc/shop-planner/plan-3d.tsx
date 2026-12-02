@@ -12,10 +12,10 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
 import { r2ImageUrl, r2ReadableUrl } from "@/lib/r2-image";
-import { CATALOG_BY_KEY, goodSpan, openingSpan, placeInRoom, shelfBoardCount, shelfInnerWidth, shelfLevels, SHOP_CATALOG, type PlanData, type PlanItem, type Wall } from "@/lib/shop-planner";
+import { CATALOG_BY_KEY, goodHeight, goodSide, goodSpan, goodYaw, kelvinHex, lightCfg, openingSpan, placeInRoom, shelfBoardCount, shelfLevels, sideWidth, signCfg, SHOP_CATALOG, type GoodSide, type PlanData, type PlanItem, type SignCfg, type Surf, type Wall } from "@/lib/shop-planner";
 
 type Rig = {
-  T: Three; renderer: Three; scene: Three; camera: Three; root: Three; walls: { mesh: Three; nx: number; nz: number }[];
+  T: Three; renderer: Three; scene: Three; camera: Three; root: Three; walls: { mesh: Three; nx: number; nz: number }[]; hemi: Three; sun: Three;
   th: number; ph: number; dist: number; target: { x: number; y: number; z: number }; fitted: boolean;
 };
 
@@ -45,6 +45,8 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   const [err, setErr] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [tick, setTick] = useState(0);   // โมเดล/รูปโหลดเสร็จ → วาดใหม่
+  const [lightMode, setLightMode] = useState(false);   // รอบ 4: โหมด "ดูแสง" — ห้องมืดลง เห็นแสงจากไฟที่วาง + เงา
+  const [lightNote, setLightNote] = useState<string | null>(null);
   const dataRef = useRef(data); dataRef.current = data;
   const roRef = useRef(readOnly); roRef.current = readOnly;
   const cb = useRef({ onSelect, onDragStart, onMove }); cb.current = { onSelect, onDragStart, onMove };
@@ -71,14 +73,16 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       const el = host.current;
       const renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = T.PCFSoftShadowMap;
       renderer.setClearColor(0xf1f5f9);
       el.appendChild(renderer.domElement);
       const scene = new T.Scene();
       const camera = new T.PerspectiveCamera(45, 1, 5, 20000);
-      scene.add(new T.HemisphereLight(0xffffff, 0xd6d3cc, 0.75));
+      const hemi = new T.HemisphereLight(0xffffff, 0xd6d3cc, 0.75); scene.add(hemi);
       const sun = new T.DirectionalLight(0xffffff, 0.55); sun.position.set(400, 900, 600); scene.add(sun);
       const root = new T.Group(); scene.add(root);
-      rig.current = { T, renderer, scene, camera, root, walls: [], th: 0.6, ph: 0.95, dist: 900, target: { x: 0, y: 60, z: 0 }, fitted: false };
+      rig.current = { T, renderer, scene, camera, root, walls: [], hemi, sun, th: 0.6, ph: 0.95, dist: 900, target: { x: 0, y: 60, z: 0 }, fitted: false };
 
       const size = () => {
         const w = el.clientWidth || 300, h = el.clientHeight || 300;
@@ -199,14 +203,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
     const urls = new Set(data.items.map((it) => (it.model ? modelUrls?.[it.model.ref] : null)).filter((u): u is string => !!u));
     for (const url of urls) {
       if (modelCache.has(url)) continue;
-      modelCache.set(url, { state: "loading" });
-      loadGltfLoader().then((T) => new T.GLTFLoader().load(url, (gltf: Three) => {
-        const box = new T.Box3().setFromObject(gltf.scene);
-        const s = new T.Vector3(); box.getSize(s);
-        modelCache.set(url, { state: "ok", scene: gltf.scene, size: { x: s.x || 1, y: s.y || 1, z: s.z || 1 } });
-        setTick((t) => t + 1);
-      }, undefined, () => { modelCache.set(url, { state: "error" }); setTick((t) => t + 1); }))
-        .catch(() => { modelCache.set(url, { state: "error" }); setTick((t) => t + 1); });
+      void ensureModel(url).then(() => setTick((t) => t + 1));
     }
   }, [data.items, modelUrls, ready]);
 
@@ -225,16 +222,25 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
     }
 
     const mat = (color: string | number, extra: Record<string, unknown> = {}) => new T.MeshLambertMaterial({ color, ...extra });
-    const floor = new T.Mesh(new T.BoxGeometry(room.w, 2, room.d), mat(0xe9e5dc));
+    const onTex = () => setTick((t) => t + 1);
+    const surf = data.surfaces;
+    r.hemi.intensity = lightMode ? 0.07 : 0.75;
+    r.sun.intensity = lightMode ? 0 : 0.55;
+    r.renderer.setClearColor(lightMode ? 0x1b1f27 : 0xf1f5f9);
+    const floor = new T.Mesh(new T.BoxGeometry(room.w, 2, room.d), surfMat(T, surf?.floor, "#e9e5dc", room.w, room.d, modelUrls, onTex));
     floor.position.set(room.w / 2, -1, room.d / 2); root.add(floor);
-    const grid = new T.GridHelper(Math.max(room.w, room.d), Math.round(Math.max(room.w, room.d) / 50), 0xcfcac0, 0xdedad2);
-    grid.position.set(room.w / 2, 0.3, room.d / 2);
-    grid.scale.set(room.w / Math.max(room.w, room.d), 1, room.d / Math.max(room.w, room.d));
-    root.add(grid);
+    floor.receiveShadow = true;
+    if (!surf?.floor?.tex) {
+      const grid = new T.GridHelper(Math.max(room.w, room.d), Math.round(Math.max(room.w, room.d) / 50), 0xcfcac0, 0xdedad2);
+      grid.position.set(room.w / 2, 0.3, room.d / 2);
+      grid.scale.set(room.w / Math.max(room.w, room.d), 1, room.d / Math.max(room.w, room.d));
+      if (lightMode) { grid.material.transparent = true; grid.material.opacity = 0.15; }
+      root.add(grid);
+    }
 
     // ผนัง 4 ด้าน (โปร่ง) — nx/nz = ทิศชี้ออกนอกห้อง · ผนังที่เอาออกไม่วาด
     r.walls = [];
-    const wallMat = mat(0xf5f3ee, { transparent: true, opacity: 0.55, side: T.DoubleSide });
+    const plainWall = mat(0xf5f3ee, { transparent: true, opacity: lightMode ? 0.9 : 0.55, side: T.DoubleSide });
     const walls: [number, number, number, number, number][] = [
       [room.w / 2, room.h / 2, -5, room.w, 10], [room.w / 2, room.h / 2, room.d + 5, room.w, 10],
       [-5, room.h / 2, room.d / 2, 10, room.d], [room.w + 5, room.h / 2, room.d / 2, 10, room.d],
@@ -243,7 +249,9 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
     const wallByKey = new Map<Wall, Three>();
     walls.forEach(([x, y, z, w, d], i) => {
       if (open.has(WALL_ORDER[i])) return;
-      const m = new T.Mesh(new T.BoxGeometry(w, room.h, d), wallMat);
+      const ws = surf?.walls?.[WALL_ORDER[i]] ?? surf?.wall;
+      const m = new T.Mesh(new T.BoxGeometry(w, room.h, d), ws ? surfMat(T, ws, "#f5f3ee", Math.max(w, d), room.h, modelUrls, onTex) : plainWall);
+      m.receiveShadow = true;
       m.position.set(x, y, z); root.add(m);
       r.walls.push({ mesh: m, nx: normals[i][0], nz: normals[i][1] });
       wallByKey.set(WALL_ORDER[i], m);
@@ -261,12 +269,21 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       m.position.sub(wall.position);
     });
 
-    const onTex = () => setTick((t) => t + 1);
+    let lightCount = 0, shadowCount = 0;
+    const MAX_LIGHTS = 24, MAX_SHADOWS = 6;
     for (const it of data.items) {
       const url = it.model ? modelUrls?.[it.model.ref] : null;
       const model = url ? modelCache.get(url) : undefined;
       const g = model?.state === "ok" ? buildModel(T, it, model) : buildItem(T, it, mat);
       if (it.goods?.length) addGoods(T, g, it, mat, onTex);
+      const sc = signCfg(it);
+      if (sc) addSignFace(T, g, it, sc, modelUrls, onTex);
+      const lc = lightCfg(it);
+      if (lc && lightMode && lightCount < MAX_LIGHTS) {
+        const res = addLights(T, g, it, lc, MAX_LIGHTS - lightCount, shadowCount < MAX_SHADOWS ? MAX_SHADOWS - shadowCount : 0);
+        lightCount += res.lights; shadowCount += res.shadows;
+      }
+      if (lightMode) g.traverse((n: Three) => { if (n.isMesh) { n.castShadow = !lc; n.receiveShadow = true; } });
       g.userData.itemId = it.id;
       g.position.set(it.x, it.elev, it.y);
       g.rotation.y = -(it.rot * Math.PI) / 180;
@@ -277,9 +294,11 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         root.add(helper);
       }
     }
+    const lightItems = data.items.filter((it) => lightCfg(it)).length;
+    setLightNote(lightMode ? (lightItems === 0 ? "ยังไม่มีไฟในผัง — เพิ่มจากคลังหมวด \"ไฟ\"" : lightItems > lightCount ? `แสดงแสง ${lightCount} ดวงแรก (เครื่องรับไหว)` : null) : null);
     render();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, selectedId, ready, tick, modelUrls]);
+  }, [data, selectedId, ready, tick, modelUrls, lightMode]);
 
   const zoom = (f: number) => { const r = rig.current; if (!r) return; r.dist = Math.max(150, Math.min(8000, r.dist * f)); render(); };
   const reset = () => { const r = rig.current; if (!r) return; const { room } = dataRef.current; r.th = 0.6; r.ph = 0.95; r.target = { x: room.w / 2, y: Math.min(80, room.h / 3), z: room.d / 2 }; r.dist = Math.max(room.w, room.d) * 1.5; render(); };
@@ -305,10 +324,12 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       <div className="absolute bottom-2 right-2 flex gap-1">
         <button type="button" onClick={() => zoom(1 / 1.2)} className={`${btn} w-8 !px-0`} aria-label="ซูมเข้า"><Icon value="i:zoom-in" /></button>
         <button type="button" onClick={() => zoom(1.2)} className={`${btn} w-8 !px-0`} aria-label="ซูมออก"><Icon value="i:zoom-out" /></button>
+        <button type="button" onClick={() => setLightMode((v) => !v)} className={`${btn} ${lightMode ? "!border-amber-400 !bg-amber-100 !text-amber-900" : ""}`} title="ห้องมืดลง เห็นเฉพาะแสงจากไฟที่วาง + เงา"><Icon value="i:bulb" /> {lightMode ? "ดูแสงอยู่" : "ดูแสง"}</button>
         <button type="button" onClick={eye} className={btn}>มุมคนเดิน</button>
         <button type="button" onClick={top} className={btn}>มองบน</button>
         <button type="button" onClick={reset} className={btn}>มุมเริ่มต้น</button>
       </div>
+      {lightNote && <div className="pointer-events-none absolute left-2 top-8 rounded bg-amber-50/95 px-2 py-0.5 text-[11px] text-amber-800">{lightNote}</div>}
       <div className="pointer-events-none absolute left-2 top-2 rounded bg-white/85 px-2 py-0.5 text-[11px] text-slate-500">
         {readOnly ? "ลากเพื่อหมุนกล้อง · ลูกกลิ้ง = ซูม" : "ลากชิ้น = ย้าย · ลากที่ว่าง = หมุนกล้อง · คลิกขวาลาก = เลื่อน · ลูกกลิ้ง = ซูม"}
       </div>
@@ -326,9 +347,11 @@ function disposeGroup(g: Three) {
   while (g.children.length) {
     const c = g.children.pop();
     c.traverse?.((n: Three) => {
+      n.shadow?.map?.dispose?.();
+      if (n.userData?.ownMat) { (Array.isArray(n.material) ? n.material : [n.material]).forEach((m: Three) => m?.dispose?.()); }
       if (n.userData?.sharedModel) return;   // โมเดลที่ cache ไว้ ใช้ซ้ำ
       n.geometry?.dispose?.();
-      if (n.material && !n.material.__shared) n.material.dispose?.();
+      if (n.material && !n.material.__shared) { if (n.material.__ownMap) n.material.map?.dispose?.(); n.material.dispose?.(); }
     });
   }
 }
@@ -338,7 +361,14 @@ function buildModel(T: Three, it: PlanItem, m: { scene?: Three; size?: { x: numb
   const g = new T.Group();
   const s = m.size!;
   const inner = m.scene!.clone(true);
-  inner.traverse((n: Three) => { n.userData.sharedModel = true; });
+  const mc = it.modelColor;
+  inner.traverse((n: Three) => {
+    n.userData.sharedModel = true;
+    if (!mc || !n.isMesh || !n.material) return;
+    const recolor = (mm: Three) => { const c = mm.clone(); if (mc.mode === "solid") c.map = null; c.color?.set?.(mc.color); c.needsUpdate = true; return c; };
+    n.material = Array.isArray(n.material) ? n.material.map(recolor) : recolor(n.material);
+    n.userData.ownMat = true;
+  });
   inner.scale.set(it.w / s.x, it.h / s.y, it.d / s.z);
   const box = new T.Box3().setFromObject(inner);
   const c = new T.Vector3(); box.getCenter(c);
@@ -348,28 +378,205 @@ function buildModel(T: Three, it: PlanItem, m: { scene?: Three; size?: { x: numb
 }
 
 /** ของบนชั้น = กล่องขนาดจริง + รูปปกด้านหน้า (หันหน้า) — ตำแหน่งในพิกัดของชิ้น */
+/** ฐานหมุนของแต่ละฝั่ง (ใบหันหน้าออกฝั่งนั้น) */
+const SIDE_ROT: Record<GoodSide, number> = { front: 0, back: Math.PI, left: -Math.PI / 2, right: Math.PI / 2 };
 function addGoods(T: Three, g: Three, it: PlanItem, mat: (c: string | number, extra?: Record<string, unknown>) => Three, onTex: () => void) {
   const levels = new Map(shelfLevels(it).map((l) => [l.index, l]));
-  const inner = shelfInnerWidth(it);
   for (const good of it.goods ?? []) {
     const lv = levels.get(good.level);
     if (!lv) continue;
+    const side = goodSide(good);
+    const inner = sideWidth(it, side);
     const s = goodSpan(good);
-    const x = -inner / 2 + good.x;
-    const y = lv.hang ? Math.max(good.H / 2, lv.y - 2 - good.H / 2) : lv.y + good.H / 2;
-    const z = lv.hang ? 0 : it.d / 2 - s.d / 2 - 1;
-    const body = new T.Mesh(new T.BoxGeometry(s.w, good.H, s.d), mat(good.est ? "#c4b5fd" : "#a78b6d"));
-    body.position.set(x, y, z); g.add(body);
+    const h = goodHeight(good);
+    const y = lv.hang ? Math.max(h / 2, lv.y - 2 - h / 2) : lv.y + h / 2;
+    // u = ซ้าย→ขวาเมื่อมองจากฝั่งนั้น · v = ระยะจากกลางชิ้นออกไปทางฝั่งนั้น
+    const u = -inner / 2 + good.x;
+    const v = lv.hang ? 0 : (side === "front" || side === "back" ? it.d : it.w) / 2 - s.d / 2 - 1;
+    const pos = side === "front" ? [u, v] : side === "back" ? [-u, -v] : side === "left" ? [-v, u] : [v, -u];
+    const bag = new T.Group();
+    const D = good.lay ? good.H : good.T;
+    bag.add(new T.Mesh(new T.BoxGeometry(good.L, h, D), mat(good.est ? "#c4b5fd" : "#a78b6d")));
     if (good.img) {
       const tex = loadTex(T, good.img, onTex);
       if (tex) {
-        const w = good.face === "front" ? good.L : good.T;
-        const face = new T.Mesh(new T.PlaneGeometry(w, good.H), new T.MeshBasicMaterial({ map: tex, transparent: true }));
-        face.position.set(x, y, z + s.d / 2 + 0.3);
-        g.add(face);
+        const face = new T.Mesh(new T.PlaneGeometry(good.L, good.H), new T.MeshBasicMaterial({ map: tex, transparent: true }));
+        if (good.lay) { face.rotation.x = -Math.PI / 2; face.position.set(0, h / 2 + 0.3, 0); }
+        else face.position.set(0, 0, D / 2 + 0.3);
+        bag.add(face);
       }
     }
+    bag.position.set(pos[0], y, pos[1]);
+    bag.rotation.y = SIDE_ROT[side] - (goodYaw(good) * Math.PI) / 180;
+    g.add(bag);
   }
+}
+
+// ── รอบ 4: พื้น/ผนัง · ป้าย · ไฟ ─────────────────────────────────────────────
+
+/** วัสดุพื้น/ผนัง: สี หรือรูปลายซ้ำทุก tile ซม. (รูปจากตัวอัปกลาง → ลิงก์ใน urls) */
+function surfMat(T: Three, s: Surf | undefined, def: string, wcm: number, hcm: number, urls: Record<string, string | null | undefined> | undefined, onTex: () => void): Three {
+  const url = s?.tex ? urls?.[s.tex] : null;
+  const base = url ? loadUrlTex(T, url, onTex) : null;
+  if (base) {
+    const t = base.clone(); t.needsUpdate = true;
+    t.wrapS = t.wrapT = T.RepeatWrapping;
+    const tile = s?.tile || 60;
+    t.repeat.set(Math.max(0.1, wcm / tile), Math.max(0.1, hcm / tile));
+    const m = new T.MeshLambertMaterial({ map: t, color: s?.color ?? "#ffffff" });
+    m.__ownMap = true;
+    return m;
+  }
+  return new T.MeshLambertMaterial({ color: s?.color ?? def });
+}
+
+const urlTexCache = new Map<string, Three>();
+function loadUrlTex(T: Three, url: string, onLoad: () => void): Three | null {
+  const hit = urlTexCache.get(url);
+  if (hit) return hit.image ? hit : null;
+  const loader = new T.TextureLoader();
+  loader.setCrossOrigin("anonymous");
+  urlTexCache.set(url, loader.load(url, () => onLoad(), undefined, () => { /* เปิดไม่ได้ = ใช้สีแทน */ }));
+  return null;
+}
+
+const imgCache = new Map<string, HTMLImageElement>();
+function loadImg(url: string, onLoad: () => void): HTMLImageElement | null {
+  const hit = imgCache.get(url);
+  if (hit) return hit.complete && hit.naturalWidth ? hit : null;
+  const im = new Image(); im.crossOrigin = "anonymous"; im.onload = () => onLoad(); im.src = url;
+  imgCache.set(url, im);
+  return null;
+}
+
+/** วาดหน้าป้าย (ข้อความ + โลโก้) ลงผืนผ้าใบ → ภาพ */
+export function drawSignCanvas(sc: SignCfg, w: number, h: number, logo: HTMLImageElement | null): HTMLCanvasElement {
+  const W = 512, H = Math.max(32, Math.min(1024, Math.round((512 * h) / Math.max(1, w))));
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = sc.bg; ctx.fillRect(0, 0, W, H);
+  let x0 = W * 0.06;
+  if (logo) {
+    const lh = H * 0.7, lw = (logo.naturalWidth / Math.max(1, logo.naturalHeight)) * lh;
+    const lx = sc.text ? x0 : (W - lw) / 2;
+    ctx.drawImage(logo, lx, (H - lh) / 2, lw, lh);
+    x0 = lx + lw + W * 0.04;
+  }
+  if (sc.text) {
+    const avail = W - x0 - W * 0.06;
+    let fs = H * 0.55;
+    ctx.font = `700 ${fs}px Sarabun, Tahoma, sans-serif`;
+    const tw = ctx.measureText(sc.text).width;
+    if (tw > avail) { fs = (fs * avail) / tw; ctx.font = `700 ${fs}px Sarabun, Tahoma, sans-serif`; }
+    ctx.fillStyle = sc.fg; ctx.textBaseline = "middle"; ctx.textAlign = logo ? "left" : "center";
+    ctx.fillText(sc.text, logo ? x0 : W / 2, H / 2);
+  }
+  return cv;
+}
+
+function addSignFace(T: Three, g: Three, it: PlanItem, sc: SignCfg, urls: Record<string, string | null | undefined> | undefined, onTex: () => void) {
+  const url = sc.logo ? urls?.[sc.logo] : null;
+  const logo = url ? loadImg(url, onTex) : null;
+  const tex = new T.CanvasTexture(drawSignCanvas(sc, it.w, it.h, logo));
+  const material = sc.glow ? new T.MeshBasicMaterial({ map: tex }) : new T.MeshLambertMaterial({ map: tex });
+  material.__ownMap = true;
+  const face = new T.Mesh(new T.PlaneGeometry(it.w * 0.98, it.h * 0.96), material);
+  face.position.set(0, it.h / 2, it.d / 2 + 0.2);
+  g.add(face);
+  if (it.cat === "sign-hang") {
+    const back = new T.Mesh(new T.PlaneGeometry(it.w * 0.98, it.h * 0.96), material.clone());
+    back.material.__shared = false;
+    back.position.set(0, it.h / 2, -it.d / 2 - 0.2); back.rotation.y = Math.PI;
+    g.add(back);
+  }
+  if (sc.glow) {
+    const pl = new T.PointLight(0xffffff, 0.35, 250, 2);
+    pl.position.set(0, it.h / 2, it.d / 2 + 15); g.add(pl);
+  }
+}
+
+/** แสงจากชิ้นไฟ (เฉพาะโหมดดูแสง) — พิกัดในชิ้น: ด้านหน้า = +z · คืนจำนวนดวง/ดวงที่มีเงา */
+function addLights(T: Three, g: Three, it: PlanItem, lc: NonNullable<ReturnType<typeof lightCfg>>, maxLights: number, maxShadows: number): { lights: number; shadows: number } {
+  const color = kelvinHex(lc.kelvin);
+  let lights = 0, shadows = 0;
+  const spot = (x: number, intensity: number, beam: number, tilt: number, shadow: boolean) => {
+    if (lights >= maxLights) return;
+    const s = new T.SpotLight(color, intensity, 900, (Math.min(160, beam) / 2) * (Math.PI / 180), 0.45, 1.2);
+    s.position.set(x, 0, 0);
+    const tgt = new T.Object3D();
+    const tr = (tilt * Math.PI) / 180;
+    tgt.position.set(x, -100 * Math.cos(tr), 100 * Math.sin(tr));
+    g.add(tgt); s.target = tgt;
+    if (shadow && shadows < maxShadows) {
+      s.castShadow = true; s.shadow.mapSize.set(512, 512); s.shadow.camera.near = 5; s.shadow.camera.far = 900; s.shadow.bias = -0.0008;
+      shadows++;
+    }
+    g.add(s); lights++;
+  };
+  if (lc.kind === "track") {
+    for (let i = 0; i < 4; i++) spot(-it.w * 0.375 + (i * it.w * 0.75) / 3, lc.power * 0.9, lc.beam, lc.tilt, true);
+  } else if (lc.kind === "strip") {
+    const n = Math.max(1, Math.min(4, Math.round(it.w / 50)));
+    for (let i = 0; i < n; i++) spot(n === 1 ? 0 : -it.w / 2 + ((i + 0.5) * it.w) / n, lc.power * 0.55, lc.beam, lc.tilt, false);
+  } else if (lc.kind === "point") {
+    const p = new T.PointLight(color, lc.power * 1.1, 700, 1.4);
+    p.position.set(0, it.h * 0.3, 0); g.add(p); lights++;
+  } else {
+    spot(0, lc.power * 1.3, lc.beam, lc.tilt, true);
+  }
+  // ตัวโคมสว่างขึ้นในโหมดดูแสง
+  g.traverse((n: Three) => { if (n.isMesh && n.material?.emissive) { n.material.emissive.set(color); n.material.emissiveIntensity = 1; } });
+  return { lights, shadows };
+}
+
+// ── โหลดโมเดลครั้งเดียวต่อไฟล์ (ใช้ทั้งภาพ 3D และภาพด้านหน้าในป๊อปจัดกระเป๋า) ──
+const modelPromise = new Map<string, Promise<void>>();
+function ensureModel(url: string): Promise<void> {
+  const hit = modelPromise.get(url);
+  if (hit) return hit;
+  modelCache.set(url, { state: "loading" });
+  const p = loadGltfLoader().then((T) => new Promise<void>((resolve) => {
+    new T.GLTFLoader().load(url, (gltf: Three) => {
+      const box = new T.Box3().setFromObject(gltf.scene);
+      const s = new T.Vector3(); box.getSize(s);
+      modelCache.set(url, { state: "ok", scene: gltf.scene, size: { x: s.x || 1, y: s.y || 1, z: s.z || 1 } });
+      resolve();
+    }, undefined, () => { modelCache.set(url, { state: "error" }); resolve(); });
+  })).catch(() => { modelCache.set(url, { state: "error" }); });
+  modelPromise.set(url, p);
+  return p;
+}
+
+let viewRenderer: Three | null = null;
+/**
+ * ภาพด้านหน้า/หลัง/ซ้าย/ขวา ของชิ้น (มองตรง ไม่มีมุมเอียง · สเกลจริง) — ใช้เป็นพื้นหลังในป๊อปจัดกระเป๋า + รูปโมเดลในคลัง
+ * คืน dataURL PNG พื้นใส · กว้าง = ก (หน้า/หลัง) หรือ ลึก (ซ้าย/ขวา) · สูง = ส ของชิ้น
+ */
+export async function renderItemView(it: PlanItem, side: GoodSide, modelUrl: string | null, maxPx = 1200): Promise<string | null> {
+  const T = await loadThree();
+  if (modelUrl) await ensureModel(modelUrl);
+  const m = modelUrl ? modelCache.get(modelUrl) : undefined;
+  const mat = (color: string | number, extra: Record<string, unknown> = {}) => new T.MeshLambertMaterial({ color, ...extra });
+  const g = m?.state === "ok" ? buildModel(T, it, m) : buildItem(T, it, mat);
+  const W = side === "front" || side === "back" ? it.w : it.d;
+  const scale = Math.min(6, maxPx / Math.max(W, it.h));
+  const pw = Math.max(16, Math.round(W * scale)), ph = Math.max(16, Math.round(it.h * scale));
+  viewRenderer ??= new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+  const r = viewRenderer;
+  r.setPixelRatio(1); r.setSize(pw, ph); r.setClearColor(0xffffff, 0);
+  const scene = new T.Scene();
+  scene.add(new T.HemisphereLight(0xffffff, 0xd6d3cc, 0.85));
+  const sun = new T.DirectionalLight(0xffffff, 0.45); scene.add(sun);
+  scene.add(g);
+  const cam = new T.OrthographicCamera(-W / 2, W / 2, it.h / 2, -it.h / 2, 1, 10000);
+  const far = Math.max(it.w, it.d) * 2 + 500;
+  const p = side === "front" ? [0, 0, far] : side === "back" ? [0, 0, -far] : side === "left" ? [-far, 0, 0] : [far, 0, 0];
+  cam.position.set(p[0], it.h / 2, p[2]); cam.lookAt(0, it.h / 2, 0);
+  sun.position.set(p[0] * 0.5 + 200, it.h * 2 + 300, p[2] * 0.5 + 200);
+  r.render(scene, cam);
+  const url = r.domElement.toDataURL("image/png");
+  disposeGroup(scene);
+  return url;
 }
 
 function loadTex(T: Three, key: string, onLoad: () => void): Three | null {
@@ -385,9 +592,18 @@ function loadTex(T: Three, key: string, onLoad: () => void): Three | null {
 }
 
 /** สร้างชิ้น 3D ตามทรงในคลัง — จุดอ้างอิง = กึ่งกลางพื้นของชิ้น · ด้านหน้า = +z */
-export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" | "color">, mat: (c: string | number, extra?: Record<string, unknown>) => Three): Three {
+export function buildItem(T: Three, it: Pick<PlanItem, "cat" | "w" | "d" | "h" | "color"> & { levels?: number[] }, mat: (c: string | number, extra?: Record<string, unknown>) => Three): Three {
   const g = new T.Group();
   const shape = CATALOG_BY_KEY[it.cat]?.shape ?? "box";
+  if (shape === "shelf" && it.levels?.length) {
+    // ระดับชั้นที่ตั้งเอง → วาดแผ่นชั้นตามนั้น
+    const t0 = Math.min(4, it.w / 10, it.d / 4);
+    const add = (bw: number, bh: number, bd: number, x: number, y: number, z: number, c: string = it.color) => { const m = new T.Mesh(new T.BoxGeometry(Math.max(0.5, bw), Math.max(0.5, bh), Math.max(0.5, bd)), mat(c)); m.position.set(x, y, z); g.add(m); };
+    add(t0, it.h, it.d, -it.w / 2 + t0 / 2, it.h / 2, 0); add(t0, it.h, it.d, it.w / 2 - t0 / 2, it.h / 2, 0);
+    add(it.w, it.h, 2, 0, it.h / 2, -it.d / 2 + 1, shade(it.color, -0.12));
+    for (const y of it.levels) add(it.w - t0 * 2, 2.5, it.d - 2, 0, Math.max(1.25, y - 1.25), 1);
+    return g;
+  }
   const { w, d, h, color } = it;
   const box = (bw: number, bh: number, bd: number, x: number, y: number, z: number, c: string | number = color, extra?: Record<string, unknown>) => {
     const m = new T.Mesh(new T.BoxGeometry(Math.max(0.5, bw), Math.max(0.5, bh), Math.max(0.5, bd)), mat(c, extra));

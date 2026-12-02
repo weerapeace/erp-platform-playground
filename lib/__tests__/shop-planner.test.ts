@@ -142,7 +142,7 @@ describe("วางกระเป๋าบนชั้น", () => {
     expect(bagSize({ size_length_cm: 40, size_height_cm: 30 }).est).toBe(true);
   });
   it("cleanPlanData เก็บกระเป๋า/โมเดล/ผนังโล่ง และตัดค่าเพี้ยน", () => {
-    const raw = { ...plan([{ ...shelf, goods: [{ ...tplBag, id: "g1", level: 2, x: 40, L: 9999, face: "weird" }], model: { ref: "sb:erp-files/x.glb", name: "ชั้น" } }]), openWalls: ["n", "x", "s"] };
+    const raw = { ...plan([{ ...shelf, goods: [{ ...tplBag, id: "g1", level: 2, x: 40, L: 9999, face: "weird" as "front" }], model: { ref: "sb:erp-files/x.glb", name: "ชั้น" } }]), openWalls: ["n", "x", "s"] };
     const r = cleanPlanData(raw);
     expect(r.ok).toBe(true);
     if (!r.ok) return;

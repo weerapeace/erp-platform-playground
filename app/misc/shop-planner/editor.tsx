@@ -20,7 +20,8 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { useFileRefUrls } from "@/components/file-ref";
 import { isTypingTarget } from "@/lib/board-kit";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { checklistStatus, freeSpot, itemFromCatalog, newId, placeInRoom, planSummary, planWarnings, type Good, type Opening, type PlanData, type PlanItem, type Wall } from "@/lib/shop-planner";
+import { attachSpot, checklistStatus, followAttached, freeSpot, itemFromCatalog, itemFromLibModel, newId, placeInRoom, planSummary, planWarnings, type Good, type LibModel, type Opening, type PlanData, type PlanItem, type Surfaces, type Wall } from "@/lib/shop-planner";
+import { LightSettings, ModelExtras, ModelLibrary, SignSettings, SurfacePanel } from "./item-extras";
 import { ShelfGoodsModal } from "./goods-modal";
 import { ModelSlot } from "./model-upload";
 import { PromptPanel } from "./prompt-panel";
@@ -61,6 +62,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [goodsFor, setGoodsFor] = useState<string | null>(null);   // ชิ้นที่เปิดป๊อปจัดกระเป๋า
   const [busy, setBusy] = useState<null | "print" | "excel" | "image">(null);   // รอบ 3: พิมพ์/Excel/บันทึกรูป
+  const [libOpen, setLibOpen] = useState(false);   // รอบ 4: คลังโมเดลของทีม
   const fsStage = useFullscreenStage("shop_planner_fullscreen", { phoneAlways: false });
   const readOnly = !canEdit;
   const dirty = JSON.stringify(data) !== savedJson;
@@ -98,12 +100,36 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const selected = data.items.find((i) => i.id === sel) ?? null;
   const patchItem = useCallback((id: string, p: Partial<PlanItem>) => commit((d) => ({
     ...d,
+    items: (() => {
+      const before = d.items.find((it) => it.id === id);
+      let after: PlanItem | null = null;
+      const items = d.items.map((it) => {
+        if (it.id !== id) return it;
+        const next = { ...it, ...p };
+        // ขนาดเปลี่ยน → ดึงกลับเข้าห้อง (ตำแหน่งที่พิมพ์เอง ไม่ปัด)
+        after = "w" in p || "d" in p || "rot" in p ? { ...next, ...placeInRoom(next, d.room, 0, 0) } : next;
+        return after;
+      });
+      // ป้ายที่ติดกับชิ้นนี้ ย้าย/หมุนตาม (รอบ 4)
+      return before && after ? followAttached(items, before, after) : items;
+    })(),
+  })), [commit]);
+  const addLibItem = useCallback((m: LibModel) => {
+    if (readOnly) return;
+    const it0 = itemFromLibModel(m, 0, 0);
+    const it = { ...it0, ...freeSpot(dataRef.current, it0) };
+    commit((d) => ({ ...d, items: [...d.items, it] }));
+    setSel(it.id);
+    if (phone) setMtab("detail");
+  }, [commit, readOnly, phone]);
+  const attachSign = useCallback((signId: string, hostId: string | null) => commit((d) => ({
+    ...d,
     items: d.items.map((it) => {
-      if (it.id !== id) return it;
-      const next = { ...it, ...p };
-      // ขนาดเปลี่ยน → ดึงกลับเข้าห้อง (ตำแหน่งที่พิมพ์เอง ไม่ปัด)
-      if ("w" in p || "d" in p || "rot" in p) return { ...next, ...placeInRoom(next, d.room, 0, 0) };
-      return next;
+      if (it.id !== signId) return it;
+      const host = hostId ? d.items.find((h) => h.id === hostId) : null;
+      const sign = { text: "", bg: it.color, fg: "#ffffff", ...it.sign };
+      if (!host) { const { attachTo: _a, ...rest } = sign; void _a; return { ...it, sign: rest }; }
+      return { ...it, ...attachSpot(it, host), sign: { ...sign, attachTo: host.id } };
     }),
   })), [commit]);
   const addItem = useCallback((key: string) => {
@@ -201,11 +227,22 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const missingMust = useMemo(() => checklistStatus(data).filter((r) => r.level === "must" && (r.state === "missing" || r.state === "few")).length, [data]);
 
   const onDragStart = useCallback(() => { pastRef.current = [...pastRef.current.slice(-99), dataRef.current]; setPast(pastRef.current); futureRef.current = []; setFuture([]); }, []);
-  const onMove = useCallback((id: string, x: number, y: number) => { const d = dataRef.current; dataRef.current = { ...d, items: d.items.map((it) => (it.id === id ? { ...it, x, y } : it)) }; setData(dataRef.current); }, []);
+  const onMove = useCallback((id: string, x: number, y: number) => {
+    const d = dataRef.current;
+    const before = d.items.find((it) => it.id === id);
+    if (!before) return;
+    const after = { ...before, x, y };
+    dataRef.current = { ...d, items: followAttached(d.items.map((it) => (it.id === id ? after : it)), before, after) };
+    setData(dataRef.current);
+  }, []);
   const pick = useCallback((id: string | null) => { setSel(id); if (id && phone) setMtab("detail"); }, [phone]);
 
   // โมเดล .glb → ลิงก์เปิดไฟล์ (ตัวกลาง file-ref · ลิงก์ชั่วคราว) · จำผลไว้ไม่ให้ภาพ 3D วาดใหม่ทุกครั้ง
-  const modelRefs = data.items.map((it) => it.model?.ref).filter((r): r is string => !!r);
+  // รอบ 4: รวมรูปลายพื้น/ผนัง + โลโก้ป้าย (ลิงก์ชุดเดียวกัน)
+  const modelRefs = [
+    ...data.items.flatMap((it) => [it.model?.ref, it.sign?.logo]),
+    data.surfaces?.floor?.tex, data.surfaces?.wall?.tex, ...Object.values(data.surfaces?.walls ?? {}).map((s) => s?.tex),
+  ].filter((r): r is string => !!r);
   const rawUrls = useFileRefUrls(modelRefs);
   const urlsKey = JSON.stringify(rawUrls);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -238,11 +275,24 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
   const detail = selected
     ? <ItemPanel key={selected.id} it={selected} room={data.room} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} onRotate={() => rotate()} onDuplicate={() => duplicate()} onDelete={() => remove()} onClose={() => setSel(null)}
         onGoods={() => setGoodsFor(selected.id)}
-        modelSlot={<ModelSlot it={selected} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} />} />
-    : <RoomPanel data={data} readOnly={readOnly}
+        modelSlot={<>
+          <LightSettings it={selected} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} />
+          <SignSettings it={selected} items={data.items} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} onAttach={(hostId) => attachSign(selected.id, hostId)} />
+          <ModelSlot it={selected} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} />
+          <ModelExtras it={selected} readOnly={readOnly} onPatch={(p) => patchItem(selected.id, p)} />
+        </>} />
+    : <div className="space-y-3"><RoomPanel data={data} readOnly={readOnly}
         onRoom={(room) => commit((d) => ({ ...d, room, items: d.items.map((it) => ({ ...it, ...placeInRoom(it, room, 0, 0) })) }))}
         onOpenings={(openings: Opening[]) => commit((d) => ({ ...d, openings }))}
-        onOpenWalls={(openWalls: Wall[]) => commit((d) => { const { openWalls: _old, ...rest } = d; void _old; return openWalls.length ? { ...rest, openWalls } : rest; })} />;
+        onOpenWalls={(openWalls: Wall[]) => commit((d) => { const { openWalls: _old, ...rest } = d; void _old; return openWalls.length ? { ...rest, openWalls } : rest; })} />
+      <SurfacePanel surfaces={data.surfaces} openWalls={data.openWalls} readOnly={readOnly}
+        onChange={(surfaces: Surfaces | undefined) => commit((d) => { const { surfaces: _s, ...rest } = d; void _s; return surfaces ? { ...rest, surfaces } : rest; })} /></div>;
+  const libSection = (
+    <details className="mb-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-2 py-1.5" open={libOpen} onToggle={(e) => setLibOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer select-none text-sm font-medium text-indigo-800"><Icon value="i:cube" /> โมเดลที่อัปเอง (ของทีม)</summary>
+      {libOpen && <div className="pt-1.5"><ModelLibrary readOnly={readOnly} onAdd={addLibItem} /></div>}
+    </details>
+  );
 
   const bottomTabs = (
     <div>
@@ -364,7 +414,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
             { key: "bottom", label: "รายการ", icon: "list", count: warnings.length ? `เตือน ${warnings.length}` : null },
           ]} />
           <div className="rounded-xl border border-slate-200 bg-white p-3">
-            {mtab === "catalog" && !readOnly && <CatalogPanel onAdd={addItem} />}
+            {mtab === "catalog" && !readOnly && <CatalogPanel onAdd={addItem} extra={libSection} />}
             {mtab === "detail" && detail}
             {(mtab === "bottom" || (mtab === "catalog" && readOnly)) && bottomTabs}
           </div>
@@ -373,7 +423,7 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
         <>
           <div className="grid grid-cols-[240px_minmax(0,1fr)_300px] gap-3">
             <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>
-              {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <CatalogPanel onAdd={addItem} />}
+              {readOnly ? <div className="text-sm text-slate-400">ดูได้อย่างเดียว</div> : <CatalogPanel onAdd={addItem} extra={libSection} />}
             </div>
             {stage}
             <div className={`${fsStage.on ? "max-h-[calc(100dvh-120px)]" : "max-h-[520px]"} overflow-y-auto rounded-xl border border-slate-200 bg-white p-3`}>{detail}</div>
@@ -386,9 +436,14 @@ export function PlanEditor({ plan: initial, canEdit, onBack, onRenamed }: { plan
         title="ยังไม่ได้บันทึกผัง" message="คุณมีการแก้ผังที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?" confirmText="ออกโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
       {goodsItem && (
         <ShelfGoodsModal item={goodsItem} readOnly={readOnly} onClose={() => setGoodsFor(null)}
-          onApply={(goods: Good[]) => {
+          onApply={(goods: Good[], levels?: number[] | null) => {
             const id = goodsItem.id;
-            commit((d) => ({ ...d, items: d.items.map((it) => { if (it.id !== id) return it; const { goods: _g, ...rest } = it; void _g; return goods.length ? { ...rest, goods } : rest; }) }));
+            commit((d) => ({ ...d, items: d.items.map((it) => {
+              if (it.id !== id) return it;
+              const { goods: _g, levels: _l, ...rest } = it; void _g; void _l;
+              const lv = levels === undefined ? it.levels : levels ?? undefined;
+              return { ...rest, ...(goods.length ? { goods } : {}), ...(lv?.length ? { levels: lv } : {}) };
+            }) }));
             setGoodsFor(null);
             toast.undo(`จัดกระเป๋าบน ${goodsItem.name} แล้ว (${goods.length} ใบ)`, () => undo());
           }} />

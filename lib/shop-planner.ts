@@ -84,10 +84,14 @@ export const SHOP_CATALOG: CatalogItem[] = [
   { key: "track-light", name: "รางไฟสปอตไลท์ (4 ดวง)", group: "light", w: 150, d: 8, h: 10, ceiling: true, color: "#fef3c7", price: 3200, shape: "light" },
   { key: "downlight", name: "ดาวน์ไลท์", group: "light", w: 15, d: 15, h: 5, ceiling: true, color: "#fef3c7", price: 450, shape: "light" },
   { key: "pendant", name: "ไฟห้อยตกแต่ง", group: "light", w: 40, d: 40, h: 40, elev: 210, color: "#fde68a", price: 2500, shape: "round" },
+  { key: "spotlight", name: "สปอตไลท์ปรับมุม", group: "light", w: 12, d: 12, h: 15, ceiling: true, color: "#f5f5f4", price: 850, shape: "light" },
   { key: "shelf-led", name: "ไฟ LED ใต้ชั้น (ต่อชั้นวาง 1 ตัว)", group: "light", w: 120, d: 4, h: 2, elev: 200, color: "#fef9c3", price: 900, shape: "light" },
   // ป้าย / ตกแต่ง
   { key: "sign-front", name: "ป้ายชื่อร้านหน้าร้าน", group: "decor", w: 200, d: 10, h: 50, elev: 230, color: "#2c2c2a", price: 15000, shape: "panel" },
   { key: "sign-light", name: "ป้ายไฟโลโก้ในร้าน", group: "decor", w: 80, d: 5, h: 40, elev: 180, color: "#ffffff", price: 6000, shape: "panel" },
+  { key: "sign-hang", name: "ป้ายแขวนเพดาน", group: "decor", w: 90, d: 3, h: 30, elev: 200, color: "#111111", price: 2500, shape: "panel" },
+  { key: "sign-shelf", name: "ป้ายติดชั้น / หัวชั้น", group: "decor", w: 60, d: 2, h: 12, elev: 180, color: "#111111", price: 600, shape: "panel" },
+  { key: "sign-table", name: "ป้ายตั้งโต๊ะ (A5)", group: "decor", w: 16, d: 8, h: 22, elev: 75, color: "#ffffff", price: 250, shape: "panel" },
   { key: "poster-stand", name: "ป้ายตั้งพื้น / โปสเตอร์ A1", group: "decor", w: 60, d: 40, h: 160, color: "#ece7dd", price: 1500, shape: "panel" },
   { key: "plant", name: "ต้นไม้ประดับ", group: "decor", w: 50, d: 50, h: 150, color: "#6aa84f", price: 1800, shape: "plant" },
   { key: "rug", name: "พรมกลางร้าน", group: "decor", w: 200, d: 140, h: 1, color: "#d9cbb4", price: 3500, shape: "box" },
@@ -107,6 +111,7 @@ export const SHOP_CATALOG: CatalogItem[] = [
   { key: "column-sq", name: "เสาเหลี่ยม", group: "structure", w: 40, d: 40, h: 270, color: "#9b9a94", price: 0, shape: "column", structural: true },
   { key: "column-round", name: "เสากลม", group: "structure", w: 40, d: 40, h: 270, color: "#9b9a94", price: 0, shape: "round", structural: true },
   { key: "wall-part", name: "ผนังกั้น / ผนังเบา", group: "structure", w: 200, d: 10, h: 270, color: "#e5e2da", price: 6000, shape: "panel", structural: true },
+  { key: "custom-model", name: "โมเดลที่อัปเอง", group: "structure", w: 100, d: 50, h: 100, color: "#e7e5e4", price: 0, shape: "box", hint: "ชิ้นจากคลังโมเดลของทีม" },
   { key: "custom-box", name: "กล่องทำเอง (ใส่ขนาดเอง)", group: "structure", w: 100, d: 50, h: 100, color: "#94a3b8", price: 0, shape: "box" },
 ];
 
@@ -133,7 +138,25 @@ export type PlanItem = {
   goods?: Good[];
   /** โมเดล 3D ที่อัปเอง (.glb) — ref ไฟล์จากตัวอัปกลาง · ภาพ 3D ย่อ/ขยายให้พอดีกล่อง ก×ล×ส */
   model?: { ref: string; name: string };
+  /** สีโมเดล (รอบ 4): solid = ทาสีทั้งตัว · tint = ย้อมทับลายเดิม · ไม่มี = สีเดิมของไฟล์ */
+  modelColor?: { color: string; mode: "solid" | "tint" };
+  /** ระดับวางของที่ตั้งเอง (สูงจากพื้นชิ้น ซม.) — ไม่มี = ตามทรงในคลัง */
+  levels?: number[];
+  /** ค่าไฟ (เฉพาะชิ้นหมวดไฟ) */
+  light?: Partial<LightCfg>;
+  /** ข้อความ/สีป้าย (เฉพาะชิ้นป้าย) */
+  sign?: SignCfg;
 };
+
+/** ไฟ: power 0.1-3 · kelvin สีแสง · beam = มุมกว้างลำแสง (องศา) · tilt = เอียงจากแนวดิ่ง (องศา · หันไปด้านหน้าชิ้น) */
+export type LightCfg = { power: number; kelvin: number; beam: number; tilt: number };
+/** ป้าย: ข้อความ · สีพื้น/ตัวอักษร · logo = ref รูปจากตัวอัปกลาง · glow = ป้ายไฟ · attachTo = ติดกับชิ้น (ย้าย/หมุนตาม) */
+export type SignCfg = { text: string; bg: string; fg: string; logo?: string; glow?: boolean; attachTo?: string };
+/** พื้นผิวพื้น/ผนัง: สี หรือรูปลาย (ref) ซ้ำทุก tile ซม. */
+export type Surf = { color?: string; tex?: string; tile?: number };
+export type Surfaces = { floor?: Surf; wall?: Surf; walls?: Partial<Record<Wall, Surf>> };
+export type GoodSide = "front" | "back" | "left" | "right";
+export const SIDE_LABEL: Record<GoodSide, string> = { front: "ด้านหน้า", back: "ด้านหลัง", left: "ด้านซ้าย", right: "ด้านขวา" };
 
 /** กระเป๋า 1 ใบที่วางบนชั้น — ขนาดสินค้าจริง (ซม.) · x = กึ่งกลางใบ วัดจากขอบในซ้ายของชั้น (มองจากหน้า) */
 export type Good = {
@@ -152,6 +175,14 @@ export type Good = {
   x: number;
   /** ขนาดเดา/พิมพ์ชั่วคราว (รุ่นนี้ยังไม่มีขนาดในข้อมูลสินค้า) */
   est?: boolean;
+  /** id SKU (skus_v2) ถ้าเลือกเป็น SKU — รูปตามสีของ SKU · ขนาดจากรุ่นแม่ */
+  sid?: string | null;
+  /** วางฝั่งไหนของชิ้น (ไม่มี = ด้านหน้า) · x วัดจากขอบซ้ายเมื่อมองจากฝั่งนั้น */
+  side?: GoodSide;
+  /** หมุนรอบแนวตั้ง 0-345 องศา (0 = หันหน้าออกฝั่งที่วาง · ไม่มี = ตาม face) */
+  yaw?: number;
+  /** วางนอน (สูงเหลือเท่าความหนา) */
+  lay?: boolean;
 };
 
 export type Opening = {
@@ -174,6 +205,8 @@ export type PlanData = {
   checklistSkip: string[];
   /** ผนังที่เอาออก (พื้นที่โล่ง เช่น บูธป๊อปอัป) — ไม่วาดผนัง ไม่ดูดชิดผนังนั้น */
   openWalls?: Wall[];
+  /** สี/ลายพื้นและผนัง (รอบ 4) */
+  surfaces?: Surfaces;
 };
 
 export const ROOM_LIMIT = { min: 100, max: 5000, hMin: 200, hMax: 1000 };
@@ -264,11 +297,59 @@ export function cleanPlanData(raw: unknown): { ok: true; data: PlanData } | { ok
   });
   const checklistSkip = Array.isArray(r.checklistSkip) ? r.checklistSkip.filter((s): s is string => typeof s === "string").slice(0, 100) : [];
   const openWalls = Array.isArray(r.openWalls) ? WALLS.filter((w) => (r.openWalls as unknown[]).includes(w)) : [];
-  return { ok: true, data: { room, openings, items, checklistSkip, ...(openWalls.length ? { openWalls } : {}) } };
+  const surfaces = cleanSurfaces(r.surfaces);
+  return { ok: true, data: { room, openings, items, checklistSkip, ...(openWalls.length ? { openWalls } : {}), ...(surfaces ? { surfaces } : {}) } };
 }
 
-function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" | "model"> {
-  const out: Pick<PlanItem, "goods" | "model"> = {};
+const SIDES: GoodSide[] = ["front", "back", "left", "right"];
+const ref = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 400) : undefined);
+function cleanSurf(v: unknown): Surf | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const s: Surf = {};
+  if (typeof o.color === "string" && HEX.test(o.color)) s.color = o.color;
+  const t = ref(o.tex); if (t) { s.tex = t; s.tile = num(o.tile, 10, 500, 60); }
+  return s.color || s.tex ? s : undefined;
+}
+export function cleanSurfaces(v: unknown): Surfaces | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const out: Surfaces = {};
+  const f = cleanSurf(o.floor); if (f) out.floor = f;
+  const w = cleanSurf(o.wall); if (w) out.wall = w;
+  if (o.walls && typeof o.walls === "object") {
+    const ws: Partial<Record<Wall, Surf>> = {};
+    for (const k of WALLS) { const s = cleanSurf((o.walls as Record<string, unknown>)[k]); if (s) ws[k] = s; }
+    if (Object.keys(ws).length) out.walls = ws;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" | "model" | "modelColor" | "levels" | "light" | "sign"> {
+  const out: Pick<PlanItem, "goods" | "model" | "modelColor" | "levels" | "light" | "sign"> = {};
+  const mc = o.modelColor as Record<string, unknown> | undefined;
+  if (mc && typeof mc === "object" && typeof mc.color === "string" && HEX.test(mc.color)) out.modelColor = { color: mc.color, mode: mc.mode === "tint" ? "tint" : "solid" };
+  if (Array.isArray(o.levels) && o.levels.length) {
+    const lv = [...new Set(o.levels.slice(0, 12).map((v) => num(v, 0, ITEM_LIMIT.max, 0)))].sort((a, b) => a - b);
+    if (lv.length) out.levels = lv;
+  }
+  const l = o.light as Record<string, unknown> | undefined;
+  if (l && typeof l === "object") {
+    const lc: Partial<LightCfg> = {};
+    if (l.power != null) lc.power = num(l.power, 0.1, 3, 1);
+    if (l.kelvin != null) lc.kelvin = num(l.kelvin, 2000, 7000, 3000);
+    if (l.beam != null) lc.beam = num(l.beam, 5, 160, 40);
+    if (l.tilt != null) lc.tilt = num(l.tilt, 0, 85, 0);
+    if (Object.keys(lc).length) out.light = lc;
+  }
+  const sg = o.sign as Record<string, unknown> | undefined;
+  if (sg && typeof sg === "object") {
+    const sign: SignCfg = { text: str(sg.text, 60), bg: typeof sg.bg === "string" && HEX.test(sg.bg) ? sg.bg : "#111111", fg: typeof sg.fg === "string" && HEX.test(sg.fg) ? sg.fg : "#ffffff" };
+    const lg = ref(sg.logo); if (lg) sign.logo = lg;
+    if (sg.glow === true) sign.glow = true;
+    if (typeof sg.attachTo === "string" && sg.attachTo) sign.attachTo = sg.attachTo.slice(0, 40);
+    out.sign = sign;
+  }
   if (Array.isArray(o.goods) && o.goods.length) {
     out.goods = o.goods.slice(0, MAX_GOODS).filter((g) => g && typeof g === "object").map((g0) => {
       const g = g0 as Record<string, unknown>;
@@ -283,6 +364,10 @@ function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" 
         x: num(g.x, -500, ITEM_LIMIT.max + 500, 0),
       };
       if (g.est === true) good.est = true;
+      if (typeof g.sid === "string" && g.sid) good.sid = g.sid.slice(0, 40);
+      if (SIDES.includes(g.side as GoodSide) && g.side !== "front") good.side = g.side as GoodSide;
+      if (g.yaw != null) { good.yaw = ((Math.round(num(g.yaw, -720, 720, 0) / 15) * 15) % 360 + 360) % 360; good.face = good.yaw % 180 === 90 ? "side" : "front"; }
+      if (g.lay === true) good.lay = true;
       return good;
     });
   }
@@ -529,7 +614,23 @@ export function shelfBoardCount(h: number): number {
   return Math.max(2, Math.min(6, Math.round(h / 45)));
 }
 
-export function shelfLevels(it: Pick<PlanItem, "cat" | "h">): ShelfLevel[] {
+type LevelSrc = Pick<PlanItem, "cat" | "h"> & { levels?: number[]; model?: unknown };
+export function shelfLevels(it: LevelSrc): ShelfLevel[] {
+  if (it.levels?.length) {
+    const ys = [...new Set(it.levels.map((y) => Math.round(y * 10) / 10))].filter((y) => y >= 0 && y <= it.h + 0.01).sort((a, b) => a - b);
+    return ys.map((y, i) => {
+      const last = i === ys.length - 1;
+      const clear = !last ? Math.round((ys[i + 1] - y - 2.5) * 10) / 10 : y >= it.h - 3 ? 60 : Math.round((it.h - y - 2) * 10) / 10;
+      return { index: i, y, clear: Math.max(1, clear), label: last && ys.length > 1 ? "บนสุด" : `ชั้น ${i + 1}` };
+    });
+  }
+  const base = defaultShelfLevels(it);
+  if (!base.length && it.model) return [{ index: 0, y: it.h, clear: 60, label: "บนผิว" }];
+  return base;
+}
+
+/** ระดับวางของตั้งต้นตามทรงในคลัง (ก่อนตั้งเอง) */
+export function defaultShelfLevels(it: Pick<PlanItem, "cat" | "h">): ShelfLevel[] {
   const shape = CATALOG_BY_KEY[it.cat]?.shape ?? "box";
   if (shape === "shelf") {
     const n = shelfBoardCount(it.h);
@@ -544,13 +645,31 @@ export function shelfLevels(it: Pick<PlanItem, "cat" | "h">): ShelfLevel[] {
   return [];
 }
 
-export function canHoldGoods(it: Pick<PlanItem, "cat" | "h">): boolean {
+export function canHoldGoods(it: LevelSrc): boolean {
   return shelfLevels(it).length > 0;
 }
 
-/** ความกว้าง/ลึกที่ใบนี้กินบนชั้น */
-export function goodSpan(g: Pick<Good, "L" | "T" | "face">): { w: number; d: number } {
-  return g.face === "side" ? { w: g.T, d: g.L } : { w: g.L, d: g.T };
+type SpanSrc = Pick<Good, "L" | "T" | "face"> & { H?: number; yaw?: number; lay?: boolean };
+export const goodSide = (g: { side?: GoodSide }): GoodSide => g.side ?? "front";
+/** มุมหมุนจริง (องศา) — ข้อมูลเก่าที่มีแต่ face: หันข้าง = 90 */
+export const goodYaw = (g: { yaw?: number; face?: Good["face"] }): number => g.yaw ?? (g.face === "side" ? 90 : 0);
+/** ความสูงที่ตั้งอยู่จริง (วางนอน = ความหนา) */
+export const goodHeight = (g: Pick<Good, "H" | "T"> & { lay?: boolean }): number => (g.lay ? g.T : g.H);
+/** ความกว้าง/ลึกที่ใบนี้กินบนชั้น (มองจากฝั่งที่วาง) — คิดมุมหมุน + วางนอน */
+export function goodSpan(g: SpanSrc): { w: number; d: number } {
+  const D = g.lay ? g.H ?? g.T : g.T;
+  const a = (goodYaw(g) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const r = (v: number) => Math.round(v * 10) / 10;
+  return { w: r(g.L * c + D * s), d: r(g.L * s + D * c) };
+}
+/** ความกว้างที่วางได้ของฝั่งนี้ */
+export function sideWidth(it: Pick<PlanItem, "w" | "d" | "cat">, side: GoodSide = "front"): number {
+  return side === "front" || side === "back" ? shelfInnerWidth(it) : it.d;
+}
+/** ความลึกที่วางได้ของฝั่งนี้ */
+export function sideDepth(it: Pick<PlanItem, "w" | "d">, side: GoodSide = "front"): number {
+  return side === "front" || side === "back" ? it.d : it.w;
 }
 
 /** ความกว้างที่วางได้จริง (ชั้นวางหักโครงข้าง 2 ด้าน) */
@@ -565,11 +684,13 @@ export function goodProblems(it: PlanItem, g: Good): string[] {
   if (!lv) return ["ไม่มีชั้นนี้แล้ว"];
   const out: string[] = [];
   const s = goodSpan(g);
-  const inner = shelfInnerWidth(it);
+  const side = goodSide(g);
+  const inner = sideWidth(it, side), depth = sideDepth(it, side);
+  const h = goodHeight(g);
   if (g.x - s.w / 2 < -0.5 || g.x + s.w / 2 > inner + 0.5) out.push("ล้นขอบชั้น");
-  if (!lv.hang && g.H > lv.clear + 0.5) out.push(`สูงเกินช่อง (${lv.clear} ซม.)`);
-  if (lv.hang && g.H > lv.clear) out.push("ยาวจนแตะพื้น");
-  if (!lv.hang && s.d > it.d + 0.5) out.push(`ลึกเกินชั้น (${it.d} ซม.)`);
+  if (!lv.hang && h > lv.clear + 0.5) out.push(`สูงเกินช่อง (${lv.clear} ซม.)`);
+  if (lv.hang && h > lv.clear) out.push("ยาวจนแตะพื้น");
+  if (!lv.hang && s.d > depth + 0.5) out.push(`ลึกเกินชั้น (${depth} ซม.)`);
   return out;
 }
 
@@ -578,7 +699,7 @@ export function goodsOverlapIds(goods: Good[]): Set<string> {
   const ids = new Set<string>();
   for (let i = 0; i < goods.length; i++) for (let j = i + 1; j < goods.length; j++) {
     const a = goods[i], b = goods[j];
-    if (a.level !== b.level) continue;
+    if (a.level !== b.level || goodSide(a) !== goodSide(b)) continue;
     const wa = goodSpan(a).w, wb = goodSpan(b).w;
     if (overlap1(a.x - wa / 2, a.x + wa / 2, b.x - wb / 2, b.x + wb / 2) > 0.5) { ids.add(a.id); ids.add(b.id); }
   }
@@ -586,9 +707,9 @@ export function goodsOverlapIds(goods: Good[]): Set<string> {
 }
 
 /** จุดว่างจุดแรกจากซ้ายบนชั้นนี้ (กึ่งกลางใบ) · ไม่มีที่ = null */
-export function goodSlot(it: PlanItem, goods: Good[], level: number, width: number, gap = 3): number | null {
-  const inner = shelfInnerWidth(it);
-  const taken = goods.filter((g) => g.level === level).map((g) => { const w = goodSpan(g).w; return [g.x - w / 2, g.x + w / 2] as const; }).sort((a, b) => a[0] - b[0]);
+export function goodSlot(it: PlanItem, goods: Good[], level: number, width: number, gap = 3, side: GoodSide = "front"): number | null {
+  const inner = sideWidth(it, side);
+  const taken = goods.filter((g) => g.level === level && goodSide(g) === side).map((g) => { const w = goodSpan(g).w; return [g.x - w / 2, g.x + w / 2] as const; }).sort((a, b) => a[0] - b[0]);
   let cur = gap;
   for (const [a, b] of taken) {
     if (cur + width <= a - gap + 0.01) break;
@@ -603,7 +724,7 @@ export function fillLevel(it: PlanItem, goods: Good[], level: number, tpl: Omit<
   let added = 0;
   const w = goodSpan(tpl).w;
   while (out.length < MAX_GOODS) {
-    const x = goodSlot(it, out, level, w, gap);
+    const x = goodSlot(it, out, level, w, gap, goodSide(tpl));
     if (x == null) break;
     out.push({ ...tpl, id: newId("g"), level, x });
     added++;
@@ -612,10 +733,10 @@ export function fillLevel(it: PlanItem, goods: Good[], level: number, tpl: Omit<
 }
 
 /** จัดชั้นนี้ให้ห่างเท่า ๆ กัน (เรียงตามลำดับเดิม ซ้าย→ขวา) */
-export function spreadLevel(it: PlanItem, goods: Good[], level: number): Good[] {
-  const row = goods.filter((g) => g.level === level).sort((a, b) => a.x - b.x);
+export function spreadLevel(it: PlanItem, goods: Good[], level: number, side: GoodSide = "front"): Good[] {
+  const row = goods.filter((g) => g.level === level && goodSide(g) === side).sort((a, b) => a.x - b.x);
   if (!row.length) return goods;
-  const inner = shelfInnerWidth(it);
+  const inner = sideWidth(it, side);
   const used = row.reduce((s, g) => s + goodSpan(g).w, 0);
   const gap = Math.max(0, (inner - used) / (row.length + 1));
   let cur = gap;
@@ -625,10 +746,10 @@ export function spreadLevel(it: PlanItem, goods: Good[], level: number): Good[] 
 }
 
 /** นับใบต่อชั้น + ที่ใช้ไป */
-export function goodsPerLevel(it: PlanItem): { level: ShelfLevel; count: number; used: number; inner: number }[] {
-  const inner = shelfInnerWidth(it);
+export function goodsPerLevel(it: PlanItem, side: GoodSide = "front"): { level: ShelfLevel; count: number; used: number; inner: number }[] {
+  const inner = sideWidth(it, side);
   return shelfLevels(it).map((level) => {
-    const row = (it.goods ?? []).filter((g) => g.level === level.index);
+    const row = (it.goods ?? []).filter((g) => g.level === level.index && goodSide(g) === side);
     return { level, count: row.length, used: Math.round(row.reduce((s, g) => s + goodSpan(g).w, 0)), inner: Math.round(inner) };
   });
 }
@@ -648,7 +769,7 @@ export function bagSize(p: { size_length_cm?: unknown; size_height_cm?: unknown;
 export function goodsSummary(p: PlanData): { code: string; name: string; img: string | null; qty: number; est: boolean }[] {
   const map = new Map<string, { code: string; name: string; img: string | null; qty: number; est: boolean }>();
   for (const it of p.items) for (const g of it.goods ?? []) {
-    const key = g.pid ?? `${g.code}|${g.name}`;
+    const key = g.sid ?? g.pid ?? `${g.code}|${g.name}`;
     const row = map.get(key) ?? { code: g.code, name: g.name, img: g.img, qty: 0, est: false };
     row.qty++; row.est ||= !!g.est;
     map.set(key, row);
@@ -667,7 +788,7 @@ export function shelfPrompt(it: PlanItem, opts: PromptOpts = {}): { en: string; 
   const goods = it.goods ?? [];
   const refs: { code: string; name: string; img: string | null }[] = [];
   const refNo = (g: Good) => {
-    const key = g.pid ?? `${g.code}|${g.name}`;
+    const key = g.sid ?? g.pid ?? `${g.code}|${g.name}`;
     let i = refs.findIndex((r, idx) => refKeys[idx] === key);
     if (i < 0) { refs.push({ code: g.code, name: g.name, img: g.img }); refKeys.push(key); i = refs.length - 1; }
     return i + 1;
@@ -684,14 +805,19 @@ export function shelfPrompt(it: PlanItem, opts: PromptOpts = {}): { en: string; 
     `ภาพเหมือนจริงระดับสายตา ของ "${it.name}" ในร้านกระเป๋า${brandTh} · สไตล์: ${style}`,
     `ขนาดชั้น กว้าง ${it.w} × ลึก ${it.d} × สูง ${it.h} ซม.`,
   ];
-  for (const lv of [...shelfLevels(it)].reverse()) {
-    const row = goods.filter((g) => g.level === lv.index).sort((a, b) => a.x - b.x);
+  const SIDE_EN: Record<GoodSide, string> = { front: "front", back: "back", left: "left", right: "right" };
+  const orientEn = (g: Good) => { const y = goodYaw(g); const base = y === 0 ? "front facing" : y === 180 ? "back facing" : y % 180 === 90 ? "side facing" : `turned ${y}°`; return g.lay ? `lying flat, ${base}` : base; };
+  const orientTh = (g: Good) => { const y = goodYaw(g); const base = y === 0 ? "หันหน้า" : y === 180 ? "หันหลัง" : y % 180 === 90 ? "หันข้าง" : `หมุน ${y}°`; return g.lay ? `วางนอน ${base}` : base; };
+  for (const side of ["front", "back", "left", "right"] as GoodSide[]) for (const lv of [...shelfLevels(it)].reverse()) {
+    const row = goods.filter((g) => g.level === lv.index && goodSide(g) === side).sort((a, b) => a.x - b.x);
     if (!row.length) continue;
+    const sideEn = side === "front" ? "" : ` (on the ${SIDE_EN[side]} side of the fixture, seen from that side)`;
+    const sideTh = side === "front" ? "" : ` · ${SIDE_LABEL[side]}`;
     const where = lv.hang ? `Hanging from the rail (${lv.y} cm high)`
       : lv.label === "บนผิว" ? `On the top surface (${lv.y} cm high)`
       : `On shelf level ${lv.index + 1} counted from the bottom (${lv.y} cm above the floor of the fixture)`;
-    en.push(`${where}, from left to right: ${row.map((g) => `bag #${refNo(g)} (${g.L}×${g.H}×${g.T} cm, ${g.face === "front" ? "front facing" : "side facing"}, centre ${Math.round(g.x)} cm from the left inner edge)`).join("; ")}.`);
-    th.push(`${lv.label} (สูง ${lv.y} ซม.) ซ้าย→ขวา: ${row.map((g) => `#${refNo(g)} ${g.code || g.name} (${g.L}×${g.H}×${g.T} ซม. ${g.face === "front" ? "หันหน้า" : "หันข้าง"} · กลางใบห่างขอบซ้าย ${Math.round(g.x)} ซม.)`).join(" · ")}`);
+    en.push(`${where}${sideEn}, from left to right: ${row.map((g) => `bag #${refNo(g)} (${g.L}×${g.H}×${g.T} cm, ${orientEn(g)}, centre ${Math.round(g.x)} cm from the left inner edge)`).join("; ")}.`);
+    th.push(`${lv.label}${sideTh} (สูง ${lv.y} ซม.) ซ้าย→ขวา: ${row.map((g) => `#${refNo(g)} ${g.code || g.name} (${g.L}×${g.H}×${g.T} ซม. ${orientTh(g)} · กลางใบห่างขอบซ้าย ${Math.round(g.x)} ซม.)`).join(" · ")}`);
   }
   if (!goods.length) { en.push("The shelves are empty."); th.push("ยังไม่ได้วางกระเป๋า"); }
   en.push(`Usable inner width is ${Math.round(shelfInnerWidth(it))} cm. Keep every bag at its true real-world size relative to the fixture — do not enlarge or shrink bags, do not add extra bags or props.`);
@@ -714,4 +840,89 @@ export function roomPrompt(p: PlanData, opts: PromptOpts = {}): string {
   if (items.length) lines.push("Furniture (keep these real sizes and positions):", ...items);
   lines.push("Keep proportions true to the measurements. No people, no text.");
   return lines.join("\n");
+}
+
+// ─── ไฟ · ป้าย (รอบ 4) ──────────────────────────────────────────────────────
+
+export type LightKind = "down" | "spot" | "track" | "strip" | "point";
+export const LIGHT_KIND: Record<string, LightKind> = { downlight: "down", spotlight: "spot", "track-light": "track", "shelf-led": "strip", pendant: "point" };
+const LIGHT_DEFAULT: Record<LightKind, LightCfg> = {
+  down: { power: 1, kelvin: 3000, beam: 50, tilt: 0 },
+  spot: { power: 1.2, kelvin: 3000, beam: 25, tilt: 30 },
+  track: { power: 1, kelvin: 3000, beam: 30, tilt: 20 },
+  strip: { power: 0.6, kelvin: 4000, beam: 110, tilt: 0 },
+  point: { power: 0.8, kelvin: 2700, beam: 160, tilt: 0 },
+};
+/** ค่าไฟของชิ้น (รวมค่าตั้งต้นของชนิด) · ไม่ใช่ไฟ = null */
+export function lightCfg(it: Pick<PlanItem, "cat" | "light">): (LightCfg & { kind: LightKind }) | null {
+  const kind = LIGHT_KIND[it.cat];
+  return kind ? { kind, ...LIGHT_DEFAULT[kind], ...it.light } : null;
+}
+export const KELVIN_OPTIONS = [
+  { k: 2700, label: "วอร์มมาก (2700K)" }, { k: 3000, label: "วอร์ม (3000K)" }, { k: 4000, label: "ขาวนวล (4000K)" }, { k: 5000, label: "ขาว (5000K)" }, { k: 6500, label: "ขาวฟ้า (6500K)" },
+];
+/** สีแสงโดยประมาณจากอุณหภูมิสี */
+export function kelvinHex(k: number): string {
+  const t = [[2700, "#ffc58f"], [3000, "#ffd1a3"], [4000, "#ffe9d2"], [5000, "#fff6ee"], [6500, "#f2f6ff"]] as const;
+  return t.reduce((a, b) => (Math.abs(b[0] - k) < Math.abs(a[0] - k) ? b : a))[1];
+}
+
+export const SIGN_KEYS = new Set(["sign-front", "sign-light", "sign-hang", "sign-shelf", "sign-table"]);
+/** ค่าป้ายของชิ้น (รวมค่าตั้งต้น) · ไม่ใช่ป้าย = null */
+export function signCfg(it: Pick<PlanItem, "cat" | "sign" | "color" | "name">): SignCfg | null {
+  if (!SIGN_KEYS.has(it.cat) && !it.sign) return null;
+  const light = it.cat === "sign-light";
+  return { text: it.sign?.text ?? "", bg: it.sign?.bg ?? (light ? "#ffffff" : it.color), fg: it.sign?.fg ?? (light ? "#111111" : "#ffffff"), ...(it.sign?.logo ? { logo: it.sign.logo } : {}), glow: it.sign?.glow ?? light, ...(it.sign?.attachTo ? { attachTo: it.sign.attachTo } : {}) };
+}
+
+/** ย้าย/หมุนชิ้นที่ติดอยู่ (ป้ายติดชั้น) ตามชิ้นแม่ — คืนรายการใหม่ */
+export function followAttached(items: PlanItem[], before: PlanItem, after: PlanItem): PlanItem[] {
+  if (before.x === after.x && before.y === after.y && before.rot === after.rot && before.elev === after.elev) return items;
+  const dRot = (((after.rot - before.rot) % 360) + 360) % 360;
+  const a = (-dRot * Math.PI) / 180;   // หมุนตามเข็ม (มองจากบน) = มุมบวกใน rot
+  return items.map((it) => {
+    if (it.sign?.attachTo !== after.id) return it;
+    const rx = it.x - before.x, ry = it.y - before.y;
+    const c = Math.cos(a), s = Math.sin(a);
+    const nx = after.x + rx * c + ry * s, ny = after.y - rx * s + ry * c;
+    return { ...it, x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10, rot: (it.rot + dRot) % 360, elev: Math.round((it.elev + after.elev - before.elev) * 10) / 10 };
+  });
+}
+
+/** วางป้ายที่ขอบหน้าบนของชิ้นแม่ (หันทางเดียวกัน) */
+export function attachSpot(sign: PlanItem, host: PlanItem): Pick<PlanItem, "x" | "y" | "rot" | "elev"> {
+  const off = host.d / 2 + sign.d / 2;
+  const a = (host.rot * Math.PI) / 180;
+  // ด้านหน้าชิ้น (rot 0) = +y ในผัง
+  return { x: Math.round((host.x - Math.sin(a) * off) * 10) / 10, y: Math.round((host.y + Math.cos(a) * off) * 10) / 10, rot: host.rot, elev: Math.max(0, Math.round((host.elev + host.h - sign.h) * 10) / 10) };
+}
+
+// ─── คลังโมเดลที่อัปเอง (รอบ 4 · ใช้ร่วมกันทั้งทีม · ตาราง shop_planner_models) ─────────
+
+export type LibModel = {
+  id: string; name: string; model_ref: string; model_name: string | null;
+  w: number; d: number; h: number; color: string | null; model_color: PlanItem["modelColor"] | null; levels: number[] | null; price: number;
+  created_by: string | null; updated_by: string | null; created_at: string; updated_at: string; deleted_at: string | null;
+};
+/** ตรวจค่าที่ส่งมาสร้าง/แก้โมเดลในคลัง (partial = แก้บางช่อง) */
+export function cleanLibModel(raw: Record<string, unknown>, partial: boolean): { ok: true; patch: Record<string, unknown> } | { ok: false; error: string } {
+  const p: Record<string, unknown> = {};
+  if (!partial || "name" in raw) { const n = str(raw.name, 120).trim(); if (!n) return { ok: false, error: "ตั้งชื่อโมเดลก่อน" }; p.name = n; }
+  if (!partial || "model_ref" in raw) { const r = ref(raw.model_ref); if (!r) return { ok: false, error: "ยังไม่มีไฟล์โมเดล" }; p.model_ref = r; }
+  if ("model_name" in raw) p.model_name = str(raw.model_name, 160) || null;
+  for (const k of ["w", "d", "h"] as const) if (!partial || k in raw) p[k] = num(raw[k], ITEM_LIMIT.min, ITEM_LIMIT.max, k === "d" ? 50 : 100);
+  if (!partial || "price" in raw) p.price = num(raw.price, 0, 10_000_000, 0);
+  if ("color" in raw) p.color = typeof raw.color === "string" && HEX.test(raw.color) ? raw.color : null;
+  if ("model_color" in raw) p.model_color = cleanGoodsAndModel({ modelColor: raw.model_color }).modelColor ?? null;
+  if ("levels" in raw) p.levels = cleanGoodsAndModel({ levels: raw.levels }).levels ?? null;
+  return { ok: true, patch: p };
+}
+/** ชิ้นใหม่ในผังจากโมเดลในคลัง */
+export function itemFromLibModel(m: Pick<LibModel, "name" | "model_ref" | "model_name" | "w" | "d" | "h" | "color" | "model_color" | "levels" | "price">, x: number, y: number): PlanItem {
+  return {
+    ...itemFromCatalog("custom-model", x, y), name: m.name, w: m.w, d: m.d, h: m.h, price: m.price,
+    color: m.color && HEX.test(m.color) ? m.color : "#e7e5e4",
+    model: { ref: m.model_ref, name: m.model_name || m.name },
+    ...(m.model_color ? { modelColor: m.model_color } : {}), ...(m.levels?.length ? { levels: m.levels } : {}),
+  };
 }

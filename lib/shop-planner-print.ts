@@ -111,7 +111,7 @@ export function furnitureRows(p: PlanData): FurnitureRow[] {
 export function goodsRows(p: PlanData): GoodsRow[] {
   const map = new Map<string, GoodsRow>();
   for (const it of p.items) for (const g of it.goods ?? []) {
-    const key = g.pid ?? `${g.code}|${g.name}`;
+    const key = g.sid ?? g.pid ?? `${g.code}|${g.name}`;
     const row = map.get(key) ?? { key, code: g.code, name: g.name, img: g.img, size: `${g.L}×${g.H}×${g.T}`, est: false, qty: 0, places: [] };
     row.qty++; row.est ||= !!g.est;
     const pl = row.places.find((x) => x.name === it.name);
