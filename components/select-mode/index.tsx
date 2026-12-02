@@ -102,9 +102,14 @@ export function useSelectMode({ order, selected, onChange, enabled = true }: {
 }
 
 /** แถบบอกว่าอยู่ในโหมดเลือก (ติ๊กอยู่ ≥ 1) + ปุ่มเลือกทั้งหมด / ล้าง (= ออกจากโหมด) */
-export function SelectModeBar({ count, total, onAll, onClear, className = "" }: {
+export function SelectModeBar({ count, total, onAll, onClear, className = "", filteredTotal, onAllFiltered, unit, note }: {
   count: number; total: number; onAll: () => void; onClear: () => void; className?: string;
+  /** ข้อมูลมีหลายหน้า: จำนวนทั้งหมดที่ตรงตัวกรอง (ทุกหน้า) + ฟังก์ชันเลือกทั้งหมด → ปุ่มเดิมกลายเป็น "เลือกหน้านี้" */
+  filteredTotal?: number; onAllFiltered?: () => void; unit?: string;
+  /** บรรทัดใต้แถบ เช่น "เลือก 50 ในหน้านี้แล้ว · เลือกทั้งหมด 2,047" */
+  note?: React.ReactNode;
 }) {
+  const multiPage = !!onAllFiltered && (filteredTotal ?? 0) > total;
   const t = useT();
   return (
     <div className={`flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs text-blue-800 ${className}`}>
@@ -114,9 +119,17 @@ export function SelectModeBar({ count, total, onAll, onClear, className = "" }: 
         {count > 0 && <b className="ml-1 font-semibold">· {t(`เลือกแล้ว ${count.toLocaleString()}`, `${count.toLocaleString()} selected`)}</b>}
       </span>
       <span className="flex items-center gap-1.5">
-        <button type="button" onClick={onAll} className="h-7 rounded-md border border-blue-200 bg-white px-2.5 text-blue-700 hover:bg-blue-100">{t(`เลือกทั้งหมด (${total.toLocaleString()})`, `Select all (${total.toLocaleString()})`)}</button>
+        <button type="button" onClick={onAll} className="h-7 rounded-md border border-blue-200 bg-white px-2.5 text-blue-700 hover:bg-blue-100">
+          {multiPage ? t(`เลือกหน้านี้ (${total.toLocaleString()})`, `Select this page (${total.toLocaleString()})`) : t(`เลือกทั้งหมด (${total.toLocaleString()})`, `Select all (${total.toLocaleString()})`)}
+        </button>
+        {multiPage && count < (filteredTotal ?? 0) && (
+          <button type="button" onClick={onAllFiltered} className="h-7 rounded-md border border-blue-300 bg-white px-2.5 font-medium text-blue-700 hover:bg-blue-100">
+            {t(`เลือกทั้งหมด ${(filteredTotal ?? 0).toLocaleString()} ${unit ?? "รายการ"}ที่ตรงตัวกรอง`, `Select all ${(filteredTotal ?? 0).toLocaleString()} matching`)}
+          </button>
+        )}
         <button type="button" onClick={onClear} className="h-7 rounded-md bg-blue-600 px-3 text-white hover:bg-blue-700">{t("ล้าง", "Clear")}</button>
       </span>
+      {note && <div className="basis-full text-center text-blue-700">{note}</div>}
     </div>
   );
 }

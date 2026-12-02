@@ -3,7 +3,7 @@
 import { computeTotal, formatTotal, isSummableColumn, nextTotalMode, type TotalMode } from "@/lib/table-totals";
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
-import { ERPModal } from "@/components/modal";
+import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";   // ของกลาง: ติ๊กแล้วเข้าโหมดเลือก + Shift เลือกช่วง + กดค้าง
 import { CardZoom, type GalleryCols } from "@/components/gallery-columns";   // โหมดการ์ด: ซูม Ctrl+ลูกกลิ้ง
@@ -296,6 +296,9 @@ export type ServerFetchParams = {
   /** F27: server-side column filters — { fieldKey: ColumnFilterValue } */
   filters?: Record<string, ColumnFilterValue>;
 };
+
+/** เลือกเกินจำนวนนี้แล้วกดคำสั่งหลายรายการ ต้องยืนยันก่อน */
+const BIG_SELECTION = 500;
 
 export interface DataTableProps<T extends Record<string, unknown>> {
   data: T[];
@@ -1422,6 +1425,12 @@ export function DataTable<T extends Record<string, unknown>>({
 
   const selectedRows  = useMemo(() => [...selectedData.values()], [selectedData]);
   const selectedCount = selectedRows.length;
+  // เลือกทั้งหมดที่ตรงตัวกรอง (ทุกหน้า · ข้อมูลฝั่งหน้าจอ) / ย้อนกลับเหลือแค่หน้านี้
+  const selectAllFiltered = () => setRowSelection(Object.fromEntries(table.getFilteredRowModel().rows.map((r) => [r.id, true])));
+  const selectPageOnly = () => setRowSelection(Object.fromEntries(table.getRowModel().rows.map((r) => [r.id, true])));
+  // เลือกเกิน BIG_SELECTION รายการแล้วกดคำสั่งหลายรายการ → ยืนยันก่อน (กันกดพลาดทีเดียวหลายพัน)
+  const [bigAsk, setBigAsk] = useState<{ label: string; run: () => void } | null>(null);
+  const guardBig = (label: string, run: () => void) => { if (selectedCount > BIG_SELECTION) setBigAsk({ label, run }); else run(); };
   // ติ๊กอยู่แล้ว (เดิม) หรืออยู่ในโหมดเลือก = กดแถว = ติ๊ก (ไม่เปิดรายละเอียด)
   const selMode = showSelectCol && sm.mode;
   const rowSelectClick = showSelectCol && (selMode || selectedCount > 0);
@@ -2066,8 +2075,26 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {selMode && viewMode === "table" && (
         <div className="px-3 py-2 border-b border-slate-100">
-          <SelectModeBar count={selectedCount} total={table.getRowModel().rows.length}
-            onAll={sm.selectAll} onClear={() => setRowSelection({})} />
+          {(() => {
+            // เลือกทั้งหมดที่ตรงตัวกรอง (ทุกหน้า) — เฉพาะข้อมูลฝั่งหน้าจอ (โหมดเซิร์ฟเวอร์ในเครื่องมีแค่หน้าที่เปิด)
+            const pageRows = table.getRowModel().rows;
+            const filteredTotal = isServer ? 0 : filteredData.length;
+            const canAll = !isServer && filteredTotal > pageRows.length;
+            const pageAll = pageRows.length > 0 && pageRows.every((r) => rowSelection[r.id]);
+            const allPicked = canAll && selectedCount >= filteredTotal;
+            const unit = bulkUnit ?? "รายการ";
+            const linkCls = "underline font-medium hover:text-blue-900";
+            const note = !canAll ? undefined
+              : allPicked ? <>เลือกครบทั้ง {filteredTotal.toLocaleString()} {unit} (ทุกหน้า) · <button type="button" className={linkCls} onClick={selectPageOnly}>เลือกแค่หน้านี้</button></>
+              : pageAll && selectedCount === pageRows.length ? <>เลือก {pageRows.length.toLocaleString()} {unit}ในหน้านี้แล้ว · <button type="button" className={linkCls} onClick={selectAllFiltered}>เลือกทั้งหมด {filteredTotal.toLocaleString()} {unit}ที่ตรงตัวกรอง</button></>
+              : undefined;
+            return (
+              <SelectModeBar count={selectedCount} total={pageRows.length}
+                onAll={sm.selectAll} onClear={() => setRowSelection({})}
+                filteredTotal={canAll ? filteredTotal : undefined} onAllFiltered={canAll ? selectAllFiltered : undefined}
+                unit={bulkUnit} note={note} />
+            );
+          })()}
         </div>
       )}
 
@@ -2077,7 +2104,7 @@ export function DataTable<T extends Record<string, unknown>>({
           <span className="text-sm font-medium text-blue-700">เลือกแล้ว {selectedCount} รายการ</span>
           <div className="flex items-center gap-2">
             {bulkEditFields.length > 0 && onBulkEdit && (
-              <button onClick={() => setBulkEditOpen(true)}
+              <button onClick={() => guardBig("แก้รายการที่เลือก", () => setBulkEditOpen(true))}
                 className="h-7 px-3 text-xs font-medium rounded-md border bg-white border-blue-200 text-blue-700 hover:bg-blue-100 transition-colors">
                 ✏️ แก้รายการที่เลือก
               </button>
@@ -2089,7 +2116,7 @@ export function DataTable<T extends Record<string, unknown>>({
               </button>
             )}
             {bulkActions.map((action, i) => (
-              <button key={i} onClick={() => { action.onClick(selectedRows); if (!action.keepSelection) setRowSelection({}); }}
+              <button key={i} onClick={() => guardBig(action.label, () => { action.onClick(selectedRows); if (!action.keepSelection) setRowSelection({}); })}
                 className={`h-7 px-3 text-xs font-medium rounded-md border transition-colors ${
                   action.variant === "danger"
                     ? "bg-white border-red-200 text-red-600 hover:bg-red-50"
@@ -2571,17 +2598,24 @@ export function DataTable<T extends Record<string, unknown>>({
             </button>
           ) : undefined}>
           {bulkEditFields.length > 0 && onBulkEdit && (
-            <button type="button" onClick={() => setBulkEditOpen(true)}
+            <button type="button" onClick={() => guardBig("แก้รายการที่เลือก", () => setBulkEditOpen(true))}
               className="h-8 px-3 text-sm font-medium rounded-lg bg-white/10 text-white hover:bg-white/20">✏️ แก้รายการที่เลือก</button>
           )}
           {bulkActions.map((action, i) => (
-            <button key={i} type="button" onClick={() => { action.onClick(selectedRows); if (!action.keepSelection) setRowSelection({}); }}
+            <button key={i} type="button" onClick={() => guardBig(action.label, () => { action.onClick(selectedRows); if (!action.keepSelection) setRowSelection({}); })}
               className={`h-8 px-3 text-sm font-medium rounded-lg text-white ${action.variant === "danger" ? "bg-rose-600 hover:bg-rose-500" : "bg-white/10 hover:bg-white/20"}`}>
               {action.label}
             </button>
           ))}
         </BulkActionBar>
       )}
+
+      {/* ยืนยันก่อนสั่งงานกับรายการจำนวนมาก (เลือกเกิน BIG_SELECTION) */}
+      <ConfirmDialog open={!!bigAsk} onClose={() => setBigAsk(null)}
+        title={`ยืนยัน "${bigAsk?.label ?? ""}" กับ ${selectedCount.toLocaleString()} ${bulkUnit ?? "รายการ"}`}
+        message={`คุณเลือกไว้ ${selectedCount.toLocaleString()} ${bulkUnit ?? "รายการ"} (เกิน ${BIG_SELECTION}) — ตรวจให้แน่ใจว่าตั้งใจเลือกทั้งหมดนี้จริง`}
+        confirmText="ยืนยัน ทำต่อ" variant="danger"
+        onConfirm={() => { const a = bigAsk; setBigAsk(null); a?.run(); }} />
 
       {/* Bulk Edit Modal */}
       {bulkEditOpen && onBulkEdit && (
