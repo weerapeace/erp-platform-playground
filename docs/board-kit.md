@@ -50,6 +50,7 @@ const groups: BoardToolGroup[] = [
 - ไฟล์ปัก `/master/embroidery/<id>` (`components/embroidery/editor.tsx` + `stitch-preview.tsx` prop `controls`/children) — `embroidery_toolbox` · `embroidery_board_fullscreen`
 - บล็อกพิมพ์ `/master/block-print/<id>` — หน้าเลือกชิ้น `grouper.tsx` (`block_print_group_toolbox`) · หน้าจัดวาง `layout-editor.tsx` (`block_print_layout_toolbox`) · เต็มจอ `block_print_board_fullscreen`
 - วางแบบบนผ้าลาย `/master/fabric-lay/plans/<id>` — `fabric_lay_toolbox` (หมุน R · พลิก M · เอาออก · ย้อน/ทำซ้ำ) · มือถือ: ไม่ได้เลือกชิ้น = นิ้วเลื่อนหน้าเว็บ · เลือกชิ้นแล้ว = นิ้วลากชิ้น
+- คลัง 3D `/inventory/layout` — `warehouse3d_toolbox` (เลือก/ย้าย V · มือ H · หมุนมุมมอง O · ปรับขนาด S · วัดระยะ M · วาดผนัง W · หมุน R · ทำสำเนา · ย้อน/ทำซ้ำ) · เต็มจอ `warehouse3d_fullscreen` · **ยกเว้นลูกกลิ้ง: ซูมทันที** (เจ้าของเลือก 2026-12-02 เพราะภาพ 3D เต็มกรอบอยู่แล้ว) · Space ค้าง = มือชั่วคราว (ใน Warehouse3D)
 - หน้าต่างวาดชิ้น `ShapeEditor` — ใช้แค่ `wheelAction` (ลูกกลิ้ง = เลื่อนหน้าเว็บ · Ctrl = ซูม) · แถบเครื่องมือ/เต็มจอ/ย้อนกลับ ของตัวเอง (lib/pattern-tools)
 
 ## ไม่ใส่ (เจ้าของตัดสินแล้ว)

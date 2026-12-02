@@ -3,7 +3,10 @@ import {
   rectsOverlap, canPlace, findFreeSpot, binCode, nextBuildingCode, nextFloorName, nextRackCode,
   copyFloorLayout, cleanRack, cleanZone, cleanBuilding, snap, type WhRack, type WhFloorZone,
   rotateRect, findNearestFreeSpot, aisleWarnings, gapsAround, alignRects, rowBlock, rackColor, shade, rackLevelHeights, resizeLevelHeights, DEFAULT_LEVEL_H, STOCK_KIND_COLOR,
+  wallSegments, snapOpening, doorClearance, structureBlockers, partFits, openingsOnWall, cleanPart, WALL_T, templateFromRack, cleanTemplate, SYSTEM_RACK_TEMPLATES,
+  diffSnapshot, snapshotKey, type WhFloorPart, type WhRackTemplate,
 } from "@/lib/warehouse-layout";
+import { buildFloorPlanPrint } from "@/lib/warehouse-layout-print";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -120,5 +123,80 @@ describe("ผังคลัง รอบ 1.5: สี / ความสูงร
     expect(cleanRack({ color: "#a1b2c3" }).color).toBe("#A1B2C3");
     expect(cleanRack({ levels: 2, level_heights: [1, 1, 1] }).level_heights).toBeNull();
     expect(cleanRack({ levels: 2, level_heights: [9, 0.01] }).level_heights).toEqual([3, 0.15]);
+  });
+});
+
+describe("ผังคลัง รอบ 2: โครงอาคาร", () => {
+  const W = 12, D = 8;
+  const part = (kind: WhFloorPart["kind"], x: number, y: number, w: number, d: number, id: string = kind): WhFloorPart => ({ id, floor_id: "f", kind, label: "", pos_x: x, pos_y: y, width: w, depth: d });
+  it("ผนังรอบตึก 4 ด้านอยู่นอกพื้น + ผนังภายใน", () => {
+    const segs = wallSegments([part("wall", 6, 0, 0.2, 4)], W, D);
+    expect(segs).toHaveLength(5);
+    expect(segs[0]).toMatchObject({ id: "edge:n", y: -WALL_T, w: W, horiz: true });
+    expect(segs[4]).toMatchObject({ id: "wall", horiz: false, side: null });
+  });
+  it("ประตูเลื่อนไปติดผนังที่ใกล้สุด และอยู่ในความยาวผนัง", () => {
+    const segs = wallSegments([], W, D);
+    expect(snapOpening(1, 5, 0.3, segs)).toMatchObject({ pos_x: 4.5, pos_y: -WALL_T, width: 1, depth: WALL_T });
+    expect(snapOpening(1, 11.9, 7.9, segs)).toMatchObject({ pos_y: D, pos_x: 11 });
+    expect(snapOpening(1, 0.1, 4, segs)).toMatchObject({ pos_x: -WALL_T, width: WALL_T, depth: 1 });
+  });
+  it("ที่เปิดประตูอยู่ด้านในตึก · ชั้นวางทับที่เปิดประตู/เสา ไม่ได้ · หน้าต่างไม่กันพื้น", () => {
+    const door = part("door", 4, D, 1, WALL_T, "d1");
+    const segs = wallSegments([], W, D);
+    expect(doorClearance(door, segs, W, D)).toEqual({ pos_x: 4, pos_y: D - 1, width: 1, depth: 1 });
+    const blockers = structureBlockers([door, part("column", 2, 2, 0.4, 0.4, "c1"), part("window", 2, -WALL_T, 1.2, WALL_T, "w1")], W, D);
+    expect(blockers.map((b) => b.id)).toEqual(["swing:d1", "c1"]);
+    expect(canPlace(r(3.5, 6.5, 2, 1), blockers, W, D)).toBe(false);
+    expect(canPlace(r(6, 6.5, 2, 1), blockers, W, D)).toBe(true);
+  });
+  it("partFits: ประตูต้องอยู่บนผนัง · ที่เปิดประตูห้ามทับชั้นวาง · เสาห้ามทับชั้นวาง", () => {
+    const racks = [r(4, 7, 2, 1)];
+    expect(partFits(part("door", 6.5, D, 1, WALL_T), [], racks, W, D)).toBe(true);
+    expect(partFits(part("door", 4.5, D, 1, WALL_T), [], racks, W, D)).toBe(false);
+    expect(partFits(part("door", 4.5, 3, 1, WALL_T), [], racks, W, D)).toBe(false);
+    expect(partFits(part("column", 4.5, 7.2, 0.4, 0.4), [], racks, W, D)).toBe(false);
+  });
+  it("ประตูบนผนังภายใน: ย้ายผนัง = หาได้ว่าประตูไหนอยู่บนผนังนั้น", () => {
+    const wall = part("wall", 2, 4, 6, 0.2, "wl");
+    const door = part("door", 3, 4, 1, 0.2, "dr");
+    expect(openingsOnWall(wall, [wall, door], W, D).map((o) => o.id)).toEqual(["dr"]);
+    expect(doorClearance(door, wallSegments([wall], W, D), W, D)).toEqual({ pos_x: 3, pos_y: 3, width: 1, depth: 2.2 });
+  });
+  it("ทำความสะอาด: ชนิดผิด = เสา · ตำแหน่งติดลบได้ถึง -1 (ผนังรอบตึก)", () => {
+    expect(cleanPart({ kind: "x" as WhFloorPart["kind"] }).kind).toBe("column");
+    expect(cleanPart({ kind: "door", pos_y: -0.2 }).pos_y).toBe(-0.2);
+    expect(cleanPart({ kind: "door", pos_y: -9 }).pos_y).toBe(-1);
+  });
+});
+
+describe("ผังคลัง รอบ 2: เทมเพลต / ประวัติผัง / พิมพ์", () => {
+  const rk = (id: string, code: string, x: number): WhRack => ({ id, floor_id: "f", code, pos_x: x, pos_y: 0, width: 2, depth: 1, levels: 3, bins: 2, warehouse_id: null, color: null, level_heights: null });
+  it("เทมเพลตจากชั้นวาง + ทำความสะอาด", () => {
+    const t = templateFromRack({ ...rk("a", "R-01", 0), level_heights: [0.6, 0.6, 0.6] }, "แบบผ้า");
+    expect(t).toMatchObject({ name: "แบบผ้า", width: 2, levels: 3, level_heights: [0.6, 0.6, 0.6] });
+    expect(cleanTemplate({ name: " ", levels: 99 } as Partial<WhRackTemplate>)).toMatchObject({ name: "เทมเพลตชั้นวาง", levels: 12 });
+    expect(SYSTEM_RACK_TEMPLATES.every((x) => x.system && (!x.level_heights || x.level_heights.length === x.levels))).toBe(true);
+  });
+  it("เทียบเวอร์ชัน: ได้คืน / หายไป / ย้าย · ลายนิ้วมือไม่สนลำดับ", () => {
+    const cur = { racks: [rk("a", "R-01", 0), rk("b", "R-02", 3)], zones: [], parts: [] };
+    const ver = { racks: [rk("a", "R-01", 1), rk("c", "R-03", 6)], zones: [], parts: [] };
+    const d = diffSnapshot(cur, ver);
+    expect(d.back.map((x) => x.label)).toEqual(["R-03"]);
+    expect(d.gone.map((x) => x.label)).toEqual(["R-02"]);
+    expect(d.changed.map((x) => x.label)).toEqual(["R-01"]);
+    expect(snapshotKey(cur)).toBe(snapshotKey({ ...cur, racks: [...cur.racks].reverse() }));
+    expect(snapshotKey(cur)).not.toBe(snapshotKey(ver));
+  });
+  it("ใบพิมพ์: มีผัง SVG + รหัสชั้นวาง + ตารางรหัสช่อง (ปิดตารางได้) · กันตัวอักษรพิเศษ", () => {
+    const building = { id: "b", site_id: "s", code: "A", name: "ตึก A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 };
+    const floor = { id: "f", building_id: "b", name: "2F", sort: 1 };
+    const base = { siteName: "สาขา<1>", building, floor, racks: [rk("a", "R-01", 0)], zones: [], parts: [], stockZones: [], zoneColors: {}, binTable: true, color: true, sizes: true, printedAt: "วันนี้" };
+    const html = buildFloorPlanPrint(base);
+    expect(html).toContain("<svg");
+    expect(html).toContain("R-01");
+    expect(html).toContain("A-2F-R-01-3-2");
+    expect(html).toContain("สาขา&lt;1&gt;");
+    expect(buildFloorPlanPrint({ ...base, binTable: false })).not.toContain("A-2F-R-01-3-2");
   });
 });

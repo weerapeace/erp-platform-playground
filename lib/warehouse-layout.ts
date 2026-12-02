@@ -6,7 +6,9 @@
  * - ตำแหน่ง/ขนาดเป็นเมตร นับจากมุมพื้น (0,0) · พื้นของทุกชั้น = ขนาดตึก (กว้าง × ลึก)
  * - โซนสต็อก (RAW/FG…) ผูกที่ชั้นวาง (rack.warehouse_id → erp_playground_warehouses)
  * - คำว่า "ชั้น" ใช้กับชั้นอาคาร · ชั้นของชั้นวางเรียก "ระดับ" (กันสับสน)
- * ตาราง: erp_wh_sites / erp_wh_buildings / erp_wh_floors / erp_wh_racks / erp_wh_floor_zones · API /api/inventory/layout
+ *   + โครงอาคาร (floor part: ผนังภายใน/เสา/ประตู/หน้าต่าง/บันได) · ผนังรอบตึกวาดให้เองจากขนาดตึก (อยู่นอกพื้น)
+ * ตาราง: erp_wh_sites / erp_wh_buildings / erp_wh_floors / erp_wh_racks / erp_wh_floor_zones / erp_wh_floor_parts
+ *        + erp_wh_rack_templates (เทมเพลตของเรา) + erp_wh_floor_versions (ประวัติผังชั้น) · API /api/inventory/layout
  * คู่มือ: docs/warehouse-layout-3d.md
  */
 
@@ -22,9 +24,12 @@ export type WhRack = {
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number };
 export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "other";
+/** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
+export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs";
+export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number };
 export type WhStockZone = { id: string; code: string; name: string; kind: string };
 
-export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone";
+export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part";
 export type WhTrashItem = { kind: WhTrashKind; id: string; label: string; where: string; deleted_at: string };
 
 export type WhLayoutTree = {
@@ -33,11 +38,14 @@ export type WhLayoutTree = {
   floors: WhFloor[];
   racks: WhRack[];
   zones: WhFloorZone[];
+  parts: WhFloorPart[];
 };
 export type WhLayoutResponse = WhLayoutTree & {
   stockZones: WhStockZone[];
   /** สีที่ตั้งเองของแต่ละโซนสต็อก (warehouse_id → #RRGGBB) · ไม่มี = สีเริ่มต้นตามประเภทโซน */
   zoneColors: Record<string, string>;
+  /** เทมเพลตชั้นวางของเรา (ชุดสำเร็จจากระบบ = SYSTEM_RACK_TEMPLATES) */
+  templates: WhRackTemplate[];
   trash: WhTrashItem[];
   canEdit: boolean;
   error: string | null;
@@ -217,13 +225,14 @@ export function nextRackCode(existing: string[], prefix = "R"): string {
   return `${prefix}-${existing.length + 1}`;
 }
 
-/** คัดลอกผังชั้น (ชั้นวาง + โซนพื้น) ไปชั้นใหม่ — id ใหม่ทั้งหมด · ยังไม่มีของในช่อง */
+/** คัดลอกผังชั้น (ชั้นวาง + โซนพื้น + โครงอาคาร) ไปชั้นใหม่ — id ใหม่ทั้งหมด · ยังไม่มีของในช่อง */
 export function copyFloorLayout(
-  racks: WhRack[], zones: WhFloorZone[], newFloorId: string, newId: () => string,
-): { racks: WhRack[]; zones: WhFloorZone[] } {
+  racks: WhRack[], zones: WhFloorZone[], newFloorId: string, newId: () => string, parts: WhFloorPart[] = [],
+): { racks: WhRack[]; zones: WhFloorZone[]; parts: WhFloorPart[] } {
   return {
     racks: racks.map((r) => ({ ...r, id: newId(), floor_id: newFloorId })),
     zones: zones.map((z) => ({ ...z, id: newId(), floor_id: newFloorId })),
+    parts: parts.map((p) => ({ ...p, id: newId(), floor_id: newFloorId })),
   };
 }
 
@@ -339,3 +348,173 @@ export const COLOR_SWATCHES = ["#888780", "#5F5E5A", "#378ADD", "#185FA5", "#1D9
 
 /** จำนวนช่องทั้งหมดของชั้น/ตึก (ไว้โชว์สรุป) */
 export const rackBinCount = (r: Pick<WhRack, "levels" | "bins">) => r.levels * r.bins;
+
+// ══ รอบ 2 (2026-12-02): โครงอาคาร · เทมเพลตชั้นวาง · ประวัติผังชั้น ══════════════════
+
+// ── โครงอาคาร ─────────────────────────────────────────────────────────────────
+export const PART_KIND_LABEL: Record<WhPartKind, string> = { wall: "ผนัง", column: "เสา", door: "ประตู", window: "หน้าต่าง", stairs: "บันได" };
+export const PART_KINDS = Object.keys(PART_KIND_LABEL) as WhPartKind[];
+/** ความหนาผนัง (เมตร) — ผนังรอบตึกอยู่นอกพื้น (−WALL_T..0 และ กว้าง..กว้าง+WALL_T) ไม่กินที่วางของ */
+export const WALL_T = 0.2;
+/** ขนาดเริ่มต้นตอนเพิ่ม (กว้าง × ลึก) */
+export const PART_DEFAULT: Record<WhPartKind, { w: number; d: number }> = {
+  wall: { w: 3, d: WALL_T }, column: { w: 0.4, d: 0.4 }, door: { w: 1, d: WALL_T }, window: { w: 1.2, d: WALL_T }, stairs: { w: 1.2, d: 3 },
+};
+export const isOpening = (k: WhPartKind) => k === "door" || k === "window";
+/** ระยะเปิดประตูที่ต้องเว้นว่าง (ด้านในตึก · ผนังภายใน = ทั้ง 2 ฝั่ง) */
+export const DOOR_SWING_MAX = 1.2;
+
+/** แนวผนัง: ผนังรอบตึก 4 ด้าน (side = ด้านไหน) + ผนังภายใน (side null) */
+export type WallSeg = { id: string; x: number; y: number; w: number; d: number; horiz: boolean; side: "n" | "s" | "e" | "w" | null };
+export function wallSegments(parts: Pick<WhFloorPart, "id" | "kind" | "pos_x" | "pos_y" | "width" | "depth">[], W: number, D: number): WallSeg[] {
+  const segs: WallSeg[] = [
+    { id: "edge:n", x: 0, y: -WALL_T, w: W, d: WALL_T, horiz: true, side: "n" },
+    { id: "edge:s", x: 0, y: D, w: W, d: WALL_T, horiz: true, side: "s" },
+    { id: "edge:w", x: -WALL_T, y: 0, w: WALL_T, d: D, horiz: false, side: "w" },
+    { id: "edge:e", x: W, y: 0, w: WALL_T, d: D, horiz: false, side: "e" },
+  ];
+  for (const p of parts) if (p.kind === "wall") segs.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, horiz: p.width >= p.depth, side: null });
+  return segs;
+}
+/** ความยาวช่องเปิด (ประตู/หน้าต่าง) = ด้านยาว */
+export const openingLen = (o: Pick<WhFloorPart, "width" | "depth">) => Math.max(o.width, o.depth);
+/** ช่องเปิดนี้อยู่บนแนวผนังไหน (ต้องอยู่ในแนวผนังทั้งชิ้น) — ไม่อยู่บนผนังไหนเลย = null */
+export function openingSeg(o: Rect & { id?: string }, segs: WallSeg[]): WallSeg | null {
+  const len = openingLen(o);
+  for (const s of segs) {
+    if (o.id && s.id === o.id) continue;
+    if (s.horiz) {
+      if (Math.abs(o.depth - s.d) < 0.02 && Math.abs(o.pos_y - s.y) < 0.02 && o.width >= o.depth - EPS && o.pos_x >= s.x - EPS && o.pos_x + len <= s.x + s.w + EPS) return s;
+    } else if (Math.abs(o.width - s.w) < 0.02 && Math.abs(o.pos_x - s.x) < 0.02 && o.depth >= o.width - EPS && o.pos_y >= s.y - EPS && o.pos_y + len <= s.y + s.d + EPS) return s;
+  }
+  return null;
+}
+/** วางช่องเปิดยาว len ให้ติดแนวผนังที่ใกล้จุด (cx, cy) ที่สุด (เลื่อนไปตามผนัง) — ไม่มีผนังที่ยาวพอ = null */
+export function snapOpening(len: number, cx: number, cy: number, segs: WallSeg[], step = 0.1): (Rect & { seg: WallSeg }) | null {
+  let best: (Rect & { seg: WallSeg }) | null = null, bestD = Infinity;
+  for (const s of segs) {
+    const segLen = s.horiz ? s.w : s.d;
+    if (segLen < len - EPS) continue;
+    if (s.horiz) {
+      const x = clamp(snap(cx - len / 2, step), s.x, s.x + s.w - len);
+      const dist = Math.abs(cy - (s.y + s.d / 2)) + Math.abs(cx - (x + len / 2));
+      if (dist < bestD) { bestD = dist; best = { pos_x: Math.round(x * 1000) / 1000, pos_y: s.y, width: len, depth: s.d, seg: s }; }
+    } else {
+      const y = clamp(snap(cy - len / 2, step), s.y, s.y + s.d - len);
+      const dist = Math.abs(cx - (s.x + s.w / 2)) + Math.abs(cy - (y + len / 2));
+      if (dist < bestD) { bestD = dist; best = { pos_x: s.x, pos_y: Math.round(y * 1000) / 1000, width: s.w, depth: len, seg: s }; }
+    }
+  }
+  return best;
+}
+/** พื้นที่เปิดประตูที่ต้องเว้นว่าง (กว้าง = ช่องประตู · ลึก = ไม่เกิน 1.2 ม.) — ประตูไม่อยู่บนผนัง = null */
+export function doorClearance(door: Rect & { id?: string }, segs: WallSeg[], W: number, D: number): Rect | null {
+  const s = openingSeg(door, segs); if (!s) return null;
+  const L = openingLen(door), k = Math.min(L, DOOR_SWING_MAX);
+  if (s.side === "n") return { pos_x: door.pos_x, pos_y: 0, width: L, depth: k };
+  if (s.side === "s") return { pos_x: door.pos_x, pos_y: D - k, width: L, depth: k };
+  if (s.side === "w") return { pos_x: 0, pos_y: door.pos_y, width: k, depth: L };
+  if (s.side === "e") return { pos_x: W - k, pos_y: door.pos_y, width: k, depth: L };
+  return s.horiz ? { pos_x: door.pos_x, pos_y: s.y - k, width: L, depth: k * 2 + s.d } : { pos_x: s.x - k, pos_y: door.pos_y, width: k * 2 + s.w, depth: L };
+}
+/** ของที่ชั้นวางวางทับไม่ได้ (ข้อเสนอ 1): ผนังภายใน · เสา · บันได · พื้นที่เปิดประตู (หน้าต่างไม่กันพื้น) */
+export function structureBlockers(parts: WhFloorPart[], W: number, D: number): (Rect & { id: string })[] {
+  const segs = wallSegments(parts, W, D);
+  const out: (Rect & { id: string })[] = [];
+  for (const p of parts) {
+    if (p.kind === "window") continue;
+    if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c) out.push({ ...c, id: `swing:${p.id}` }); continue; }
+    out.push({ id: p.id, pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth });
+  }
+  return out;
+}
+/** วางโครงอาคารชิ้นนี้ได้ไหม: ช่องเปิดต้องอยู่บนผนัง (ประตู: ที่เปิดต้องไม่ทับชั้นวาง) · ชิ้นอื่นต้องอยู่ในพื้น + ไม่ทับชั้นวาง */
+export function partFits(p: WhFloorPart, parts: WhFloorPart[], racks: Rect[], W: number, D: number): boolean {
+  const others = parts.filter((x) => x.id !== p.id);
+  if (isOpening(p.kind)) {
+    const segs = wallSegments(others, W, D);
+    if (!openingSeg(p, segs)) return false;
+    if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c && racks.some((r) => rectsOverlap(c, r))) return false; }
+    return !others.some((o) => isOpening(o.kind) && rectsOverlap(o, p));
+  }
+  return canPlace(p, racks, W, D);
+}
+/** ช่องเปิดที่อยู่บนผนังภายในตัวนี้ (ย้าย/ลบผนัง = ประตู/หน้าต่างไปด้วย) */
+export function openingsOnWall(wall: WhFloorPart, parts: WhFloorPart[], W: number, D: number): WhFloorPart[] {
+  const seg = wallSegments([wall], W, D).find((s) => s.id === wall.id);
+  if (!seg) return [];
+  return parts.filter((p) => isOpening(p.kind) && openingSeg(p, [seg]) === seg);
+}
+export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "floor_id"> {
+  const kind = PART_KINDS.includes(v.kind as WhPartKind) ? (v.kind as WhPartKind) : "column";
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  return {
+    kind, label: String(v.label ?? "").trim().slice(0, 40),
+    pos_x: r3(Math.max(-1, num(v.pos_x, 0))), pos_y: r3(Math.max(-1, num(v.pos_y, 0))),
+    width: r3(clamp(num(v.width, PART_DEFAULT[kind].w), 0.1, 60)), depth: r3(clamp(num(v.depth, PART_DEFAULT[kind].d), 0.1, 60)),
+  };
+}
+
+// ── เทมเพลตชั้นวาง ───────────────────────────────────────────────────────────────
+export type WhRackTemplate = {
+  id: string; name: string; width: number; depth: number; levels: number; bins: number;
+  level_heights: number[] | null; color: string | null; warehouse_id: string | null;
+  /** ชุดสำเร็จจากระบบ (แก้/ลบไม่ได้) */
+  system?: boolean;
+};
+const H = (n: number, h: number) => Array.from({ length: n }, () => h);
+export const SYSTEM_RACK_TEMPLATES: WhRackTemplate[] = [
+  { id: "sys:steel4", name: "ชั้นเหล็ก 4 ระดับ", width: 2, depth: 0.6, levels: 4, bins: 3, level_heights: null, color: null, warehouse_id: null, system: true },
+  { id: "sys:steel5", name: "ชั้นเหล็กเล็ก 5 ระดับ", width: 1.5, depth: 0.5, levels: 5, bins: 2, level_heights: H(5, 0.35), color: null, warehouse_id: null, system: true },
+  { id: "sys:pallet", name: "ชั้นพาเลท 3 ระดับ", width: 2.7, depth: 1.1, levels: 3, bins: 2, level_heights: H(3, 1.2), color: null, warehouse_id: null, system: true },
+  { id: "sys:roll", name: "ชั้นผ้าม้วน 3 ระดับ", width: 3, depth: 0.8, levels: 3, bins: 1, level_heights: H(3, 0.6), color: null, warehouse_id: null, system: true },
+  { id: "sys:smallbox", name: "ชั้นกล่องเล็ก 6 ระดับ", width: 1.2, depth: 0.4, levels: 6, bins: 4, level_heights: H(6, 0.3), color: null, warehouse_id: null, system: true },
+];
+/** คำอธิบายสั้นของเทมเพลต เช่น "2×0.6 ม. · 4 ระดับ × 3 ช่อง" */
+export const templateSummary = (t: Pick<WhRackTemplate, "width" | "depth" | "levels" | "bins">) =>
+  `${Math.round(t.width * 100) / 100}×${Math.round(t.depth * 100) / 100} ม. · ${t.levels} ระดับ × ${t.bins} ช่อง`;
+/** ชั้นวาง → ค่าที่เก็บในเทมเพลต */
+export function templateFromRack(r: WhRack, name: string): Omit<WhRackTemplate, "id"> {
+  return { name, width: r.width, depth: r.depth, levels: r.levels, bins: r.bins, level_heights: r.level_heights ?? null, color: r.color ?? null, warehouse_id: r.warehouse_id };
+}
+export function cleanTemplate(v: Partial<WhRackTemplate>): Omit<WhRackTemplate, "id" | "system"> {
+  const r = cleanRack({ ...v, code: "T" } as Partial<WhRack>);
+  return { name: text(v.name, 60, "เทมเพลตชั้นวาง"), width: r.width, depth: r.depth, levels: r.levels, bins: r.bins, level_heights: r.level_heights ?? null, color: r.color ?? null, warehouse_id: r.warehouse_id };
+}
+
+// ── ประวัติผังชั้น (เวอร์ชัน) ──────────────────────────────────────────────────────
+export type WhFloorSnapshot = { racks: WhRack[]; zones: WhFloorZone[]; parts: WhFloorPart[] };
+export type WhFloorVersion = {
+  id: string; floor_id: string; label: string; auto: boolean; rack_count: number;
+  created_at: string; created_by_name: string | null; snapshot: WhFloorSnapshot;
+};
+export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "parts">, floorId: string): WhFloorSnapshot {
+  return { racks: tree.racks.filter((r) => r.floor_id === floorId), zones: tree.zones.filter((z) => z.floor_id === floorId), parts: (tree.parts ?? []).filter((p) => p.floor_id === floorId) };
+}
+const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights"] as const;
+const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth"] as const;
+const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth"] as const;
+const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
+/** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */
+export function snapshotKey(s: WhFloorSnapshot): string {
+  const part = <X extends { id: string }>(list: X[], keys: readonly string[]) => [...list].sort((a, b) => a.id.localeCompare(b.id)).map((x) => [x.id, ...pickKeys(x as unknown as Record<string, unknown>, keys)]);
+  return JSON.stringify([part(s.racks, RACK_KEYS), part(s.zones, ZONE_KEYS), part(s.parts ?? [], PART_KEYS)]);
+}
+export type SnapshotDiffItem = { kind: "rack" | "zone" | "part"; id: string; label: string };
+/** เทียบผังตอนนี้กับเวอร์ชันที่จะย้อน (ข้อเสนอ 2): ได้คืน · จะหายไป · จะย้าย/เปลี่ยน */
+export function diffSnapshot(cur: WhFloorSnapshot, ver: WhFloorSnapshot): { back: SnapshotDiffItem[]; gone: SnapshotDiffItem[]; changed: SnapshotDiffItem[] } {
+  const back: SnapshotDiffItem[] = [], gone: SnapshotDiffItem[] = [], changed: SnapshotDiffItem[] = [];
+  const run = <X extends { id: string }>(kind: SnapshotDiffItem["kind"], a: X[], b: X[], keys: readonly string[], label: (x: X) => string) => {
+    const am = new Map(a.map((x) => [x.id, x])), bm = new Map(b.map((x) => [x.id, x]));
+    for (const x of b) {
+      const now = am.get(x.id);
+      if (!now) back.push({ kind, id: x.id, label: label(x) });
+      else if (JSON.stringify(pickKeys(now as unknown as Record<string, unknown>, keys)) !== JSON.stringify(pickKeys(x as unknown as Record<string, unknown>, keys))) changed.push({ kind, id: x.id, label: label(x) });
+    }
+    for (const x of a) if (!bm.has(x.id)) gone.push({ kind, id: x.id, label: label(x) });
+  };
+  run("rack", cur.racks, ver.racks, RACK_KEYS, (r) => r.code);
+  run("zone", cur.zones, ver.zones, ZONE_KEYS, (z) => z.label);
+  run("part", cur.parts ?? [], ver.parts ?? [], PART_KEYS, (p) => p.label || PART_KIND_LABEL[p.kind] || "โครงอาคาร");
+  return { back, gone, changed };
+}

@@ -9,10 +9,12 @@ import { Icon } from "@/components/icon";
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
+  PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
+  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
 } from "@/lib/warehouse-layout";
 
-export type Sel = { kind: "building" | "rack" | "zone"; id: string; level?: number; bin?: number } | null;
+export type Sel = { kind: "building" | "rack" | "zone" | "part"; id: string; level?: number; bin?: number } | null;
 
 export type EditApi = {
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
@@ -32,6 +34,26 @@ export type EditApi = {
   setZoneColor: (warehouseId: string, color: string | null) => void;
   restore: (t: WhTrashItem) => void;
   enterBuilding: (id: string) => void;
+  // รอบ 2 — โครงอาคาร
+  addPart: (kind: WhPartKind) => void;
+  updatePart: (id: string, patch: Partial<WhFloorPart>, label?: string) => void;
+  rotatePart: (id: string) => void;
+  duplicatePart: (id: string) => void;
+  deletePart: (id: string) => void;
+  /** ขยับตัวที่เลือก (โครงอาคาร: ประตู/หน้าต่างเลื่อนตามผนัง) */
+  moveSelectedBy: (dx: number, dy: number) => void;
+  // เทมเพลตชั้นวาง
+  addFromTemplate: (t: WhRackTemplate) => void;
+  applyTemplate: (rackId: string, t: WhRackTemplate) => void;
+  saveTemplate: (rackId: string) => void;
+  renameTemplate: (t: WhRackTemplate, name: string) => void;
+  deleteTemplate: (t: WhRackTemplate) => void;
+  // ประวัติผังชั้น
+  saveVersion: (label: string) => void;
+  renameVersion: (v: WhFloorVersion, label: string) => void;
+  deleteVersion: (v: WhFloorVersion) => void;
+  previewVersion: (v: WhFloorVersion | null) => void;
+  applyVersion: (v: WhFloorVersion) => void;
 };
 
 const card = "rounded-xl border border-slate-200 bg-white p-3";
@@ -123,7 +145,7 @@ function TextField({ label, value, onCommit, maxLength = 80 }: { label: string; 
 
 function TrashList({ trash, onRestore }: { trash: WhTrashItem[]; onRestore: (t: WhTrashItem) => void }) {
   if (!trash.length) return null;
-  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น" };
+  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร" };
   return (
     <div className={card}>
       <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-slate-700"><Icon name="trash" />ถังขยะ ({trash.length})</div>
@@ -303,11 +325,13 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
   );
 }
 
-export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear }: {
+export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
+  templates, versions, versionsErr, preview, onRetryVersions }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
   api: EditApi; onClear: () => void;
+  templates: WhRackTemplate[]; versions: WhFloorVersion[] | null; versionsErr: string | null; preview: WhFloorVersion | null; onRetryVersions: () => void;
 }) {
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
@@ -375,9 +399,15 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     );
   }
 
+  if (level === "floor" && floor && building && preview) {
+    return <VersionPreviewCard tree={tree} floor={floor} v={preview} api={api} />;
+  }
+
   if (level === "floor" && floor && building) {
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
+    const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
+    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const zm = new Map(stockZones.map((z) => [z.id, z]));
     const floorRacks = tree.racks.filter((r) => r.floor_id === floor.id);
     const warns = aisleWarnings(floorRacks, minAisle);
@@ -418,6 +448,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {rack && (
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
         )}
+        {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
+        {!rack && !zone && multi.length < 2 && <StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} />}
         {zone && (
           <div className={card}>
             {head(`แก้โซนพื้น`)}
@@ -473,9 +505,10 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
               className={`mt-1 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border text-sm ${pickMany ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700"}`}>
               <Icon name="list-check" />{pickMany ? "กำลังเลือกหลายตัว — แตะอีกครั้งเพื่อปิด" : "เลือกหลายตัว (สำหรับมือถือ)"}
             </button>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
           </div>
         )}
+        {!rack && !zone && multi.length < 2 && <VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} />}
         {!rack && !zone && multi.length < 2 && <ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} />}
         {!rack && !zone && multi.length < 2 && (
           <div className={card}>
@@ -535,6 +568,7 @@ function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
         <button type="button" className={btn} onClick={api.duplicate} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
         <button type="button" className={btnDanger} onClick={() => api.deleteRack(rack.id)} title="ลบ (Delete)"><Icon name="trash" />ลบ</button>
       </div>
+      <button type="button" className={`${btn} mt-2 w-full`} onClick={() => api.saveTemplate(rack.id)}><Icon name="layout-cards" />บันทึกชั้นวางนี้เป็นเทมเพลต</button>
     </div>
   );
 }
@@ -552,6 +586,170 @@ function RowCard({ api, fromRack }: { api: EditApi; fromRack: string | null }) {
       <NumField label="จำนวนแถว" value={rows} min={1} max={10} onCommit={setRows} />
       <NumField label="ทางเดินระหว่างแถว" unit="ม." value={aisle} step={0.1} min={0} max={6} onCommit={(v) => setAisle(Math.round(v * 10) / 10)} />
       <button type="button" className={`${btn} mt-1 w-full`} onClick={() => api.addRow({ perRow, rows, aisle })}><Icon name="layout-list" />เพิ่ม {perRow * rows} ตัว</button>
+    </div>
+  );
+}
+
+// ══ รอบ 2 ══════════════════════════════════════════════════════════════════════
+
+/** เทมเพลตชั้นวาง: ชุดสำเร็จจากระบบ + ของเรา (แก้ชื่อ/ลบได้) · แตะ = เพิ่มชั้นวางแบบนั้น · มีชั้นวางที่เลือก = "ใช้กับตัวนี้" ได้ */
+function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; api: EditApi; rack: WhRack | null }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [open, setOpen] = useState(!rack);
+  return (
+    <div className={card}>
+      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="layout-cards" />เทมเพลตชั้นวาง</span>
+        <Icon name={open ? "chevron-up" : "chevron-down"} />
+      </button>
+      {open && (
+        <>
+          <p className="mb-1 text-xs text-slate-500">{rack ? `กด "ใช้" = เปลี่ยน ${rack.code} เป็นแบบนั้น (ที่เดิม)` : "แตะเพื่อเพิ่มชั้นวางแบบนั้นในที่ว่าง"}</p>
+          {templates.map((t) => (
+            <div key={t.id} className="flex items-center gap-2 border-b border-slate-100 py-1.5 last:border-0">
+              <div className="min-w-0 flex-1">
+                {editing === t.id && !t.system ? (
+                  <TextField label="" value={t.name} maxLength={60} onCommit={(v) => { api.renameTemplate(t, v); setEditing(null); }} />
+                ) : (
+                  <button type="button" className="block w-full text-left" onClick={() => (rack ? api.applyTemplate(rack.id, t) : api.addFromTemplate(t))}>
+                    <span className="block truncate text-sm text-slate-800">{t.name}</span>
+                    <span className="block text-[11px] text-slate-500">{templateSummary(t)} · {t.system ? "ระบบ" : "ของเรา"}</span>
+                  </button>
+                )}
+              </div>
+              {rack
+                ? <button type="button" className={`${btn} px-2 text-xs`} onClick={() => api.applyTemplate(rack.id, t)}>ใช้</button>
+                : <button type="button" className={`${btn} w-8 px-0`} onClick={() => api.addFromTemplate(t)} title="เพิ่มชั้นวางแบบนี้" aria-label="เพิ่มชั้นวางแบบนี้"><Icon name="plus" /></button>}
+              {!t.system && (
+                <>
+                  <button type="button" className={`${btn} w-8 px-0`} onClick={() => setEditing(editing === t.id ? null : t.id)} title="แก้ชื่อ" aria-label="แก้ชื่อเทมเพลต"><Icon name="pencil" /></button>
+                  <button type="button" className={`${btn} w-8 px-0 text-red-600`} onClick={() => api.deleteTemplate(t)} title="ลบเทมเพลต" aria-label="ลบเทมเพลต"><Icon name="trash" /></button>
+                </>
+              )}
+            </div>
+          ))}
+          {!templates.some((t) => !t.system) && <p className="pt-1 text-xs text-slate-500">ยังไม่มีเทมเพลตของเรา — แตะชั้นวางแล้วกด &quot;บันทึกชั้นวางนี้เป็นเทมเพลต&quot;</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+const PART_ICON: Record<WhPartKind, string> = { wall: "wall", column: "square", door: "door", window: "columns", stairs: "stack-3" };
+
+/** โครงอาคาร: เพิ่มผนังภายใน/เสา/ประตู/หน้าต่าง/บันได (ผนังรอบตึกขึ้นให้เอง) */
+function StructureCard({ api, count }: { api: EditApi; count: number }) {
+  return (
+    <div className={card}>
+      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="wall" />โครงอาคาร</div>
+      <p className="mb-2 text-xs text-slate-500">ผนังรอบตึกขึ้นให้เอง · ประตู/หน้าต่างลากเลื่อนไปตามผนัง · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
+      <div className="grid grid-cols-3 gap-2">
+        {(["wall", "column", "door", "window", "stairs"] as WhPartKind[]).map((k) => (
+          <button key={k} type="button" className={`${btn} px-1`} onClick={() => api.addPart(k)}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">วาดผนังเอง: เลือกเครื่องมือ &quot;วาดผนัง&quot; (W) ในกล่องเครื่องมือ แล้วลากบนพื้น</p>
+    </div>
+  );
+}
+
+/** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
+function PartCard({ part, api, head, snap }: { part: WhFloorPart; api: EditApi; head: (t: string) => React.ReactNode; snap: number }) {
+  const opening = isOpening(part.kind);
+  const horiz = part.width >= part.depth;
+  const canRotate = part.kind === "wall" || part.kind === "stairs";
+  return (
+    <div className={card}>
+      {head(`แก้${PART_KIND_LABEL[part.kind]}`)}
+      <TextField label="ชื่อ/ป้าย (ไม่ใส่ก็ได้)" value={part.label || ""} maxLength={40} onCommit={(v) => api.updatePart(part.id, { label: v })} />
+      {opening || part.kind === "wall" ? (
+        <NumField label={opening ? "กว้างช่อง" : "ยาว"} unit="ม." value={opening ? openingLen(part) : horiz ? part.width : part.depth} step={Math.min(snap, 0.1)} min={0.5} max={60}
+          onCommit={(v) => api.updatePart(part.id, horiz ? { width: v } : { depth: v })} />
+      ) : (
+        <>
+          <NumField label="กว้าง" unit="ม." value={part.width} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { width: v })} />
+          <NumField label="ลึก" unit="ม." value={part.depth} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { depth: v })} />
+        </>
+      )}
+      <p className="text-xs text-slate-500">{opening ? "ลากในภาพเพื่อเลื่อนไปตามผนัง (ไปผนังด้านอื่นก็ได้) · ลูกศรเลื่อนทีละนิด" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด"}{part.kind === "wall" ? " · ย้าย/ลบผนัง = ประตู/หน้าต่างบนผนังไปด้วย" : ""}</p>
+      <div className={`mt-2 grid gap-2 ${canRotate ? "grid-cols-3" : "grid-cols-2"}`}>
+        {canRotate && <button type="button" className={btn} onClick={() => api.rotatePart(part.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>}
+        <button type="button" className={btn} onClick={() => api.duplicatePart(part.id)} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
+        <button type="button" className={btnDanger} onClick={() => api.deletePart(part.id)} title="ลบ (Delete)"><Icon name="trash" />ลบ</button>
+      </div>
+    </div>
+  );
+}
+
+const vTime = (iso: string) => new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+
+/** ประวัติผังชั้น: จดเอง (ตั้งชื่อ) · รายการเวอร์ชัน (อัตโนมัติก่อน/หลังแก้ + ที่จดเอง) · ดู/ย้อน · แก้ชื่อ · ลบ */
+function VersionsCard({ versions, err, api, onRetry }: { versions: WhFloorVersion[] | null; err: string | null; api: EditApi; onRetry: () => void }) {
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const list = versions ?? [];
+  const shown = all ? list : list.slice(0, 6);
+  return (
+    <div className={card}>
+      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="history" />ประวัติผังชั้นนี้</div>
+      <p className="mb-2 text-xs text-slate-500">ระบบจดให้เองก่อนเริ่มแก้และหลังออกจากโหมดจัดผัง · ย้อนแล้วย้อนกลับได้อีก</p>
+      <div className="flex gap-2">
+        <input className={input} placeholder="ตั้งชื่อ เช่น ก่อนย้ายโซนผ้า" value={name} maxLength={80} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { api.saveVersion(name.trim()); setName(""); } }} />
+        <button type="button" className={`${btn} shrink-0`} onClick={() => { api.saveVersion(name.trim()); setName(""); }}><Icon name="bookmark" />จดไว้</button>
+      </div>
+      <div className="mt-2">
+        {versions === null && !err && <div className="py-2 text-xs text-slate-500">กำลังโหลดประวัติ…</div>}
+        {err && <div className="py-2 text-xs text-red-600">{err} <button type="button" className="underline" onClick={onRetry}>ลองใหม่</button></div>}
+        {versions && !list.length && <div className="py-2 text-xs text-slate-500">ยังไม่มีเวอร์ชัน — แก้ผังแล้วระบบจะจดให้เอง หรือกด &quot;จดไว้&quot;</div>}
+        {shown.map((v) => (
+          <div key={v.id} className="flex items-center gap-1.5 border-b border-slate-100 py-1.5 last:border-0">
+            <div className="min-w-0 flex-1">
+              {editing === v.id ? (
+                <TextField label="" value={v.label} maxLength={80} onCommit={(t) => { api.renameVersion(v, t); setEditing(null); }} />
+              ) : (
+                <>
+                  <span className="block truncate text-sm text-slate-800">{v.label || (v.auto ? "อัตโนมัติ" : "ไม่มีชื่อ")}</span>
+                  <span className="block text-[11px] text-slate-500">{vTime(v.created_at)} · {v.rack_count} ชั้นวาง{v.created_by_name ? ` · ${v.created_by_name.split("@")[0]}` : ""}</span>
+                </>
+              )}
+            </div>
+            <button type="button" className={`${btn} px-2 text-xs`} onClick={() => api.previewVersion(v)}>ดู / ย้อน</button>
+            <button type="button" className={`${btn} w-8 px-0`} onClick={() => setEditing(editing === v.id ? null : v.id)} title="แก้ชื่อ" aria-label="แก้ชื่อเวอร์ชัน"><Icon name="pencil" /></button>
+            <button type="button" className={`${btn} w-8 px-0 text-red-600`} onClick={() => api.deleteVersion(v)} title="ลบเวอร์ชัน" aria-label="ลบเวอร์ชัน"><Icon name="trash" /></button>
+          </div>
+        ))}
+        {list.length > 6 && <button type="button" className="pt-1 text-xs text-blue-700 underline" onClick={() => setAll(!all)}>{all ? "ย่อ" : `ดูทั้งหมด ${list.length} เวอร์ชัน`}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** ดูเวอร์ชันก่อนย้อน (ข้อเสนอ 2): ภาพผังในเวอร์ชันนั้น + สรุปว่าอะไรจะได้คืน/หายไป/ย้าย */
+function VersionPreviewCard({ tree, floor, v, api }: { tree: WhLayoutTree; floor: WhFloor; v: WhFloorVersion; api: EditApi }) {
+  const diff = diffSnapshot(floorSnapshot(tree, floor.id), v.snapshot);
+  const none = !diff.back.length && !diff.gone.length && !diff.changed.length;
+  const names = (l: { label: string }[]) => l.slice(0, 12).map((x) => x.label).join(", ") + (l.length > 12 ? ` และอีก ${l.length - 12}` : "");
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3">
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-amber-900"><Icon name="history" />ดูเวอร์ชัน: {v.label || (v.auto ? "อัตโนมัติ" : "ไม่มีชื่อ")}</div>
+        <div className="text-xs text-amber-800">{vTime(v.created_at)} · {v.rack_count} ชั้นวาง</div>
+        <p className="mt-1 text-xs text-amber-800">ภาพตอนนี้คือผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป</p>
+        <div className="mt-2 space-y-1 text-sm">
+          {none && <div className="text-slate-700">ผังเหมือนตอนนี้ทุกอย่าง — ไม่ต้องย้อน</div>}
+          {diff.back.length > 0 && <div><span className="font-medium text-emerald-700">ได้คืน {diff.back.length}:</span> <span className="text-slate-700">{names(diff.back)}</span></div>}
+          {diff.changed.length > 0 && <div><span className="font-medium text-amber-700">ย้าย/เปลี่ยน {diff.changed.length}:</span> <span className="text-slate-700">{names(diff.changed)}</span></div>}
+          {diff.gone.length > 0 && <div><span className="font-medium text-red-700">จะหายไป {diff.gone.length}:</span> <span className="text-slate-700">{names(diff.gone)}</span> <span className="text-xs text-slate-500">(ไปอยู่ถังขยะ คืนได้)</span></div>}
+        </div>
+        <div className="mt-3 flex gap-2">
+          <button type="button" className={`${btn} flex-1`} onClick={() => api.previewVersion(null)}><Icon name="x" />ยกเลิก</button>
+          <button type="button" disabled={none} onClick={() => api.applyVersion(v)}
+            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-2.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-40"><Icon name="arrow-back-up" />ย้อนเป็นแบบนี้</button>
+        </div>
+        <p className="mt-2 text-[11px] text-amber-800">ก่อนย้อน ระบบจดผังตอนนี้ไว้ให้ก่อน · ย้อนแล้วกด Ctrl+Z ได้</p>
+      </div>
     </div>
   );
 }
