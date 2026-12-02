@@ -30,6 +30,7 @@ import { MaterialAddSelect } from "@/components/material-quick-create";
 import type { QuickMaterial } from "@/lib/material-quick-create";
 import { boardMatColors, fitFontSize } from "@/lib/pattern-mat-colors";
 import { useUserPref } from "@/lib/use-user-pref";
+import { shortcutKey } from "@/lib/shortcut-key";
 import { PaneGrip, usePaneWidth } from "@/components/split-panes/pane-resizer";
 
 /** หัวข้อพับ/กางในแผงขวา (จำต่อคนผ่าน open/onToggle ของแม่) */
@@ -1068,7 +1069,7 @@ export function ShapeEditor({ open, onClose, onSave, initial = [], initialBasis 
     const onKey = (e: KeyboardEvent) => {
       if (inField(e.target)) return;   // ในช่องพิมพ์ ใช้ย้อนกลับของช่องเอง
       if (embedded && !engaged.current) return;   // ฝังในหน้า: ต้องคลิกในกระดานก่อน
-      const k = e.key.toLowerCase();
+      const k = shortcutKey(e);   // แป้นไทยเปิดอยู่ก็ใช้คีย์ลัดได้ (กด V ได้ "อ" → ดูตำแหน่งปุ่มจริง)
       if (e.key === "Escape" && (mDraft || cal)) { e.stopPropagation(); e.preventDefault(); setMDraft(null); setCal(null); return; }
       if (e.key === "Enter" && mDraft?.kind === "curve") { e.preventDefault(); commitCurve(); return; }
       if (readonly) {
