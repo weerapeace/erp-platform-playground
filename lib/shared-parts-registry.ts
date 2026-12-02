@@ -1293,10 +1293,12 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "device-view.md",
   },
   {
-    key: "scroll-tabs", label: "แถบแท็บเลื่อนได้", code: "ScrollTabs", category: "layout",
+    key: "scroll-tabs", label: "แท็บกลาง (หน้าตาตั้งจากธีม)", code: "ScrollTabs · useRememberedTab · lib/tab-kit", category: "layout",
     source: { path: "components/scroll-tabs" },
-    what: "แถบแท็บที่ยาวเกินจอ เลือกแท็บแล้วเลื่อนให้แท็บนั้นอยู่กลาง",
-    when: "หน้าที่มีแท็บหลายอัน โดยเฉพาะบนมือถือ",
+    what: "แถบแท็บกลาง: ส่งรายการแท็บ (items) แล้วระบบวาดปุ่มเอง — 5 หน้าตา (เม็ดยา · ขีดเส้นใต้ · กล่องติดกัน · ขั้นตอน · แท็บแฟ้ม) + สี/ขนาด/มุมโค้ง/ระยะห่าง/ไอคอน/เลขขั้นตอน/ป้ายตัวเลข ตั้งที่ /admin/themes › ชิ้นส่วน › แท็บ (ธีมของแอปตั้งต่างได้) · มือถือรวมเป็นปุ่มเมนู · จุดส้มแท็บที่ยังไม่บันทึก · จำแท็บล่าสุด + ลิงก์ ?tab= (useRememberedTab) · แท็บยาวเลื่อนได้ + ปุ่ม ‹ › · คีย์ ← →",
+    when: "ทุกหน้า/ลิ้นชักที่มีแถบแท็บ — หน้าใหม่ใช้แบบ items เสมอ · หน้าเก่าที่วาดเองยังห่อด้วย ScrollTabs ได้ (รายชื่อรอย้ายใน docs/scroll-tabs.md)",
+    notWhen: "หัวข้อเกิน ~8 แบ่งหมวด ใช้ SettingsNavLayout · ฟอร์มยาวเลื่อนต่อกัน ใช้ SectionJumpNav · ห้ามเขียนแถบแท็บเองในหน้าใหม่",
+    doc: "scroll-tabs.md",
   },
   {
     key: "settings-nav", label: "เมนูซ้ายจัดหมวด + ค้นหา", code: "SettingsNavLayout", category: "layout",

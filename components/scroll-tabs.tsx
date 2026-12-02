@@ -7,14 +7,63 @@
  *   - มีแท็บซ่อนอยู่เลยขอบ → โชว์ปุ่ม ‹ / › + เงาจางที่ขอบนั้น (กด = เลื่อนเกือบหนึ่งหน้า)
  *   - เลื่อนเฉพาะแนวนอนของแถบเอง (ไม่ดึงหน้า/ลิ้นชักเลื่อนขึ้นลง)
  *
- * ใช้: <ScrollTabs activeKey={active} className="border-b border-slate-200">
- *        {tabs.map((t) => <button key={t.key} data-tab-key={t.key} …>{t.label}</button>)}
- *      </ScrollTabs>
- * ปุ่มแท็บต้องมี data-tab-key = key เดียวกับ activeKey
+ * ใช้ได้ 2 แบบ
+ *  1) ส่งรายการแท็บ (แบบใหม่ · แนะนำ · 2026-12-02) — ระบบวาดปุ่มเอง หน้าตาตั้งได้ที่หน้าออกแบบธีม (ชิ้นส่วน › แท็บ)
+ *     <ScrollTabs items={[{ key: "info", label: "ชื่อ", icon: "id", step: 1 }, { key: "menus", label: "เมนู", count: 7, dirty: true }]}
+ *                 activeKey={tab} onChange={setTab} />
+ *     - หน้าตา 5 แบบ (เม็ดยา · ขีดเส้นใต้ · กล่องติดกัน · ขั้นตอน · แท็บแฟ้ม) + สี/ขนาด/มุมโค้ง/ระยะห่าง/ไอคอน/เลข/ป้ายตัวเลข (lib/tab-kit)
+ *     - ค่า: ธีม (ติ๊ก "ตั้งหน้าตาแท็บเอง") > kit ที่หน้าส่งมา > ค่าเริ่ม (เม็ดยาม่วง)
+ *     - มือถือ (< 768px) แบบ "รวมเป็นเมนู" = ปุ่มแท็บที่เลือก + กดแล้วกางรายการ
+ *     - dirty = จุดส้ม "ยังไม่บันทึก" · จำแท็บล่าสุด + ลิงก์ ?tab= → ใช้คู่กับ useRememberedTab (lib/use-remembered-tab)
+ *     - คีย์ ← → สลับแท็บ (ตอนโฟกัสอยู่ที่แท็บ)
+ *  2) ห่อปุ่มที่หน้าวาดเอง (แบบเดิม) — ปุ่มแท็บต้องมี data-tab-key = key เดียวกับ activeKey
+ *     <ScrollTabs activeKey={active} className="border-b border-slate-200">{tabs.map((t) => <button key={t.key} data-tab-key={t.key} …>…</button>)}</ScrollTabs>
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Icon } from "@/components/icon";
+import { resolveTabKit, tabButtonStyle, tabCountStyle, tabListStyle, tabStepStyle, tint, type TabKit } from "@/lib/tab-kit";
+import { useThemeTabKit } from "@/lib/tab-kit-store";
 
-export function ScrollTabs({ activeKey, className = "", children }: { activeKey?: string | null; className?: string; children: ReactNode }) {
+export type TabItem = {
+  key: string;
+  label: ReactNode;
+  /** ชื่อไอคอนกลาง (เช่น "list") หรือค่าไอคอน "i:key#hex" */
+  icon?: string | null;
+  /** เลขขั้นตอนในวงกลม */
+  step?: string | number | null;
+  /** ป้ายตัวเลขท้ายชื่อ (null/undefined = ไม่โชว์) */
+  count?: string | number | null;
+  /** มีแก้ที่ยังไม่บันทึก → จุดส้ม */
+  dirty?: boolean;
+  title?: string;
+  hidden?: boolean;
+  disabled?: boolean;
+};
+
+type BaseProps = { activeKey?: string | null; className?: string };
+type ChildrenProps = BaseProps & { children: ReactNode; items?: undefined };
+type ItemsProps = BaseProps & {
+  items: TabItem[];
+  onChange: (key: string) => void;
+  /** ค่าเริ่มของหน้านี้ (ธีมที่ตั้งหน้าตาแท็บเองจะชนะ) */
+  kit?: Partial<TabKit>;
+  /** บังคับหน้าตา (พรีวิวในตัวออกแบบธีม) — ข้ามธีม */
+  forceKit?: TabKit;
+  /** บังคับโหมดมือถือ (พรีวิว) */
+  forceMobile?: boolean;
+  ariaLabel?: string;
+  children?: undefined;
+};
+
+export function ScrollTabs(props: ChildrenProps | ItemsProps) {
+  if (props.items) return <TabStrip {...props} />;
+  return <ScrollRow activeKey={props.activeKey} className={props.className} tm>{props.children}</ScrollRow>;
+}
+
+/** แถวเลื่อนแนวนอน + ปุ่ม ‹ › (ใช้ทั้ง 2 แบบ) */
+function ScrollRow({ activeKey, className = "", style, tm, role, ariaLabel, children }: {
+  activeKey?: string | null; className?: string; style?: CSSProperties; tm?: boolean; role?: string; ariaLabel?: string; children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [edge, setEdge] = useState({ left: false, right: false });
   const first = useRef(true);
@@ -59,7 +108,8 @@ export function ScrollTabs({ activeKey, className = "", children }: { activeKey?
   // กรอบนอก min-w-0: อยู่ในแถว flex (เช่นแถบแท็บของลิ้นชัก) แล้วหดตามจอได้ — เดิมกว้างเท่าแท็บทั้งหมด ดันทั้งลิ้นชักล้นจอมือถือ (เจอ 2026-11-12)
   return (
     <div className="relative min-w-0">
-      <div ref={ref} onScroll={update} data-tm-tablist="" className={`flex items-center gap-1 overflow-x-auto scrollbar-hide ${className}`}>
+      <div ref={ref} onScroll={update} {...(tm ? { "data-tm-tablist": "" } : {})} role={role} aria-label={ariaLabel}
+        className={`flex items-center gap-1 overflow-x-auto scrollbar-hide ${className}`} style={style}>
         {children}
       </div>
       {edge.left && (
@@ -71,5 +121,99 @@ export function ScrollTabs({ activeKey, className = "", children }: { activeKey?
           className={`${arrow} right-0 justify-end bg-gradient-to-l from-white via-white/90 to-transparent pr-1`}>›</button>
       )}
     </div>
+  );
+}
+
+const MOBILE_Q = "(max-width: 767px)";
+function subscribeMobile(fn: () => void) {
+  const mq = window.matchMedia?.(MOBILE_Q);
+  mq?.addEventListener?.("change", fn);
+  return () => mq?.removeEventListener?.("change", fn);
+}
+const useMobile = () => useSyncExternalStore(subscribeMobile, () => !!window.matchMedia?.(MOBILE_Q).matches, () => false);
+
+const DOT: CSSProperties = { width: 7, height: 7, borderRadius: 999, background: "#f59e0b", flexShrink: 0 };
+
+function TabInner({ t, k, active }: { t: TabItem; k: TabKit; active: boolean }) {
+  return (
+    <>
+      {k.numbers && t.step != null && t.step !== "" && <span style={tabStepStyle(k, active)}>{t.step}</span>}
+      {k.icons && t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
+      <span>{t.label}</span>
+      {k.counts && t.count != null && t.count !== "" && <span style={tabCountStyle(k)}>{t.count}</span>}
+      {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
+    </>
+  );
+}
+
+/** แบบส่งรายการ: วาดปุ่มเองตาม TabKit */
+function TabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile, ariaLabel, className = "" }: ItemsProps) {
+  const themeKit = useThemeTabKit();
+  const k = forceKit ?? resolveTabKit(themeKit, kit);
+  const screenMobile = useMobile();
+  const mobile = forceMobile ?? screenMobile;
+  const [open, setOpen] = useState(false);
+  const shown = items.filter((t) => !t.hidden);
+  const active = shown.find((t) => t.key === activeKey) ?? shown[0];
+  const pick = (key: string) => { setOpen(false); if (key !== activeKey) onChange(key); };
+
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, key: string) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const list = shown.filter((t) => !t.disabled);
+    const cur = list.findIndex((t) => t.key === key);
+    const next = list[(cur + (e.key === "ArrowRight" ? 1 : -1) + list.length) % list.length];
+    if (!next) return;
+    e.preventDefault();
+    pick(next.key);
+    const row = e.currentTarget.closest("[role=tablist]");
+    requestAnimationFrame(() => (row?.querySelector(`[data-tab-key="${CSS.escape(next.key)}"]`) as HTMLElement | null)?.focus());
+  };
+
+  if (mobile && k.mobile === "menu" && active) {
+    const otherDirty = shown.some((t) => t.dirty && t.key !== active.key);
+    return (
+      <div className={`relative min-w-0 ${className}`}>
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-haspopup="listbox"
+          style={{ ...tabButtonStyle({ ...k, style: "pill" }, true), width: "100%", justifyContent: "space-between" }}>
+          <span className="flex min-w-0 items-center gap-1.5"><TabInner t={active} k={k} active /></span>
+          <span className="flex items-center gap-1.5">
+            {otherDirty && <span title="มีแท็บอื่นที่ยังไม่บันทึก" style={DOT} />}
+            <Icon name={open ? "chevron-up" : "chevron-down"} />
+          </span>
+        </button>
+        {open && (
+          <div role="listbox" aria-label={ariaLabel} className="mt-1 rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+            {shown.map((t) => {
+              const on = t.key === active.key;
+              return (
+                <button key={t.key} type="button" role="option" aria-selected={on} disabled={t.disabled} onClick={() => pick(t.key)} title={t.title}
+                  className="flex w-full items-center gap-1.5 rounded-md px-2 py-2 text-left text-sm hover:bg-slate-50 disabled:opacity-40"
+                  style={on ? { background: tint(k.color, 0.12), color: k.color, fontWeight: 600 } : { color: "#334155" }}>
+                  <TabInner t={t} k={k} active={on} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <ScrollRow activeKey={active?.key} className={className} style={tabListStyle(k)} role="tablist" ariaLabel={ariaLabel}>
+      {shown.map((t, i) => {
+        const on = t.key === active?.key;
+        return (
+          <span key={t.key} className="contents">
+            <button type="button" role="tab" aria-selected={on} data-tab-key={t.key} tabIndex={on ? 0 : -1} disabled={t.disabled} title={t.title}
+              onClick={() => pick(t.key)} onKeyDown={(e) => onKey(e, t.key)}
+              className="transition-colors hover:brightness-95 disabled:opacity-40" style={tabButtonStyle(k, on)}>
+              <TabInner t={t} k={k} active={on} />
+            </button>
+            {k.style === "steps" && i < shown.length - 1 && <span aria-hidden style={{ flex: "0 0 12px", height: 1, background: "#cbd5e1" }} />}
+          </span>
+        );
+      })}
+    </ScrollRow>
   );
 }

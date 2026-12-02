@@ -19,9 +19,11 @@ import { LINE_HEIGHT, fontStack } from "@/lib/erp-theme-fonts";
 import { ThemeParticles } from "./particles";
 import { PART_INFO } from "@/lib/erp-theme-easy";
 import { ICON_STROKE, chromeLook } from "@/lib/erp-theme-chrome";
+import { DEFAULT_TAB_KIT, themeTabKit } from "@/lib/tab-kit";
+import { ScrollTabs, type TabItem } from "@/components/scroll-tabs";
 
 /** ชิ้นที่โชว์ทับพรีวิว (แผง "ชิ้นส่วน") */
-export type PreviewOverlay = "modal" | "drawer" | "toast" | "menu" | null;
+export type PreviewOverlay = "modal" | "drawer" | "toast" | "menu" | "tabs" | null;
 const PART_LABEL = Object.fromEntries(Object.entries(PART_INFO).map(([k, v]) => [k, v.label])) as Record<EffectTarget, string>;
 
 export type PreviewSample = "purchase" | "products" | "tasks";
@@ -94,6 +96,15 @@ const CSS = `
 
 const ENTER: Record<string, string> = { none: "none", fade: "tmpFade", up: "tmpUp", zoom: "tmpZoom", blur: "tmpBlur" };
 
+const SAMPLE_TABS: TabItem[] = [
+  { key: "info", step: 1, icon: "id", label: "ชื่อ + ไอคอน" },
+  { key: "menus", step: 2, icon: "list", label: "เมนู", count: 7 },
+  { key: "who", step: 3, icon: "users", label: "ใครเห็นแอป", dirty: true },
+  { key: "lock", step: 4, icon: "lock", label: "ล็อก + ข้อยกเว้น" },
+  { key: "news", icon: "speakerphone", label: "ประกาศ" },
+  { key: "history", icon: "history", label: "ประวัติเวอร์ชัน" },
+];
+
 export function ThemePreview({
   config, device = "pc", sample = "purchase", dark = false, replayKey = 0, compact = false, editMode = false, selectedPart = null, onPartClick, overlay = null, tryText = "",
 }: {
@@ -114,6 +125,7 @@ export function ThemePreview({
   compact?: boolean;
 }) {
   const mob = device === "mobile";
+  const [sampleTab, setSampleTab] = useState("menus");
   const c = useMemo(() => (mob ? mobileLiteConfig(config) : config), [config, mob]);
   const ty = c.typography;
   const bodyFamily = fontStack(ty.font, ty.latinFont);
@@ -328,7 +340,15 @@ export function ThemePreview({
   const focusBox: React.CSSProperties = ch.input.focus === "default"
     ? { borderRadius: R, border: `2px solid ${p[500]}`, boxShadow: `0 0 0 3px ${p[500]}33` }
     : { borderRadius: R, border: `1.5px solid ${L.focus}`, boxShadow: ch.input.ring ? `0 0 0 ${ch.input.ring}px ${L.focusRing}` : "none" };
-  const tabs = (
+  // แผง "ชิ้นส่วน › แท็บ": โชว์แท็บกลางตัวจริง (ScrollTabs แบบ items) ตามค่าที่กำลังตั้ง — มือถือ = โหมดมือถือ
+  const tabKit = themeTabKit({ ...c.chrome.tabs, custom: true }, p[600], a[600]);
+  const realTabs = overlay === "tabs" ? (
+    <div style={{ marginBottom: gap - 2 }}>
+      {!c.chrome.tabs.custom && <div style={{ fontSize: 11, color: P.mut, marginBottom: 4 }}>ยังไม่ได้ติ๊ก “ตั้งหน้าตาแท็บเอง” — ตอนนี้แต่ละหน้าใช้หน้าตาเริ่มต้นแบบนี้</div>}
+      <ScrollTabs items={SAMPLE_TABS} activeKey={sampleTab} onChange={setSampleTab} forceKit={c.chrome.tabs.custom && tabKit ? tabKit : DEFAULT_TAB_KIT} forceMobile={mob} />
+    </div>
+  ) : null;
+  const tabs = realTabs ?? (
     <div className="tmp-en" style={{ ...delay(4), display: "flex", gap: 10, alignItems: "center", marginBottom: gap - 4 }}>
       <div style={{ flex: 1, padding: "4px 9px", color: P.mut, fontSize: fs - 1, ...inputBase }}>ค้นหา…</div>
       {["ทั้งหมด", "ของฉัน"].map((t, i) =>

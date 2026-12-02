@@ -16,6 +16,8 @@ import { IconPicker } from "@/components/icon-picker";
 import dynamic from "next/dynamic";
 import { InstallAppModal } from "@/components/install-app";
 import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
+import { ScrollTabs, type TabItem } from "@/components/scroll-tabs";
+import { useRememberedTab } from "@/lib/use-remembered-tab";
 import { StaffAppHome, type StaffHomeItem } from "@/components/staff-app-home";
 import { MultiUserPicker } from "@/app/tasks/multi-user-picker";
 import type { UserPickerValue } from "@/components/pickers";
@@ -36,7 +38,8 @@ export type StaffAppRow = {
 export type BuilderMenu = { id: string; label: string; href: string; icon: string | null; icon_url?: string | null; section?: string | null; app_keys?: string[] | null; is_active?: boolean | null; show_in_sidebar?: boolean | null; parent_id?: string | null; permission_key?: string | null; audience?: unknown };
 type Role = { key: string; label: string; active?: boolean };
 type Version = { id: string; version_no: number; note: string | null; created_by_name: string | null; created_at: string; snapshot: unknown };
-type Step = "info" | "menus" | "who" | "lock" | "perm" | "viewas" | "news" | "usage" | "history";
+const STEPS = ["info", "menus", "who", "lock", "perm", "viewas", "news", "usage", "history"] as const;
+type Step = (typeof STEPS)[number];
 
 const COLORS = ["#2563eb", "#7c3aed", "#0891b2", "#059669", "#d97706", "#dc2626", "#db2777", "#475569"];
 
@@ -59,7 +62,8 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
   const saved = useMemo(() => cleanDraft(app.draft), [app.draft]);
   const [draft, setDraft] = useState<StaffAppDraft>(saved);
   useEffect(() => { setDraft(saved); }, [saved]);
-  const [step, setStep] = useState<Step>("info");
+  // แท็บกลาง: จำแท็บล่าสุด + ลิงก์ ?step= (หน้า /admin/app-manager ใช้ ?tab= ไม่ได้ เผื่อชนกับหน้าแม่)
+  const [step, setStep] = useRememberedTab<Step>("staff-app-builder", STEPS, "info", { param: "step" });
   const [busy, setBusy] = useState(false);
   const [lang, setLang] = useState<"th" | "en">("th");
   const [confirm, setConfirm] = useState<null | "publish" | "unpublish" | "trash">(null);
@@ -112,13 +116,20 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
     };
   });
 
-  const stepBtn = (k: Step, n: string, label: string) => (
-    <button key={k} type="button" onClick={() => setStep(k)} aria-current={step === k ? "step" : undefined}
-      className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${step === k ? "border-violet-300 bg-violet-100 font-medium text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"}`}>
-      {n && <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${step === k ? "bg-violet-600 text-white" : "bg-slate-200 text-slate-600"}`}>{n}</span>}
-      {label}
-    </button>
-  );
+  // จุดส้ม "ยังไม่บันทึก" ต่อแท็บ — เทียบเฉพาะช่องของแท็บนั้นกับร่างที่บันทึกไว้
+  const cur = cleanDraft(draft);
+  const same = (keys: (keyof StaffAppDraft)[]) => keys.every((k) => JSON.stringify(cur[k] ?? null) === JSON.stringify(saved[k] ?? null));
+  const tabItems: TabItem[] = [
+    { key: "info", step: 1, icon: "id", label: "ชื่อ + ไอคอน", dirty: !same(["label", "label_en", "icon", "theme_color"]) },
+    { key: "menus", step: 2, icon: "list", label: "เมนู", count: draft.menus.length, dirty: !same(["menus", "sections"]) },
+    { key: "who", step: 3, icon: "users", label: "ใครเห็นแอป", dirty: !same(["audience"]) },
+    { key: "lock", step: 4, icon: "lock", label: draft.lock ? "ล็อก (เปิดอยู่)" : "ล็อก + ข้อยกเว้น", dirty: !same(["lock", "exceptions", "extra_perms"]) },
+    { key: "perm", icon: "shield-check", label: "สิทธิ์ตามเมนู" },
+    { key: "viewas", icon: "eye", label: "ดูแทนพนักงาน" },
+    { key: "news", icon: "speakerphone", label: "ประกาศ" },
+    { key: "usage", icon: "chart-bar", label: "สถิติการใช้" },
+    { key: "history", icon: "history", label: "ประวัติเวอร์ชัน" },
+  ];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -145,16 +156,8 @@ export function StaffAppBuilder({ app, menus, appLabels, appGroups, onChanged }:
         </div>
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 bg-slate-50 px-4 py-2">
-        {stepBtn("info", "1", "ชื่อ + ไอคอน")}
-        {stepBtn("menus", "2", `เมนู (${draft.menus.length})`)}
-        {stepBtn("who", "3", "ใครเห็นแอป")}
-        {stepBtn("lock", "4", draft.lock ? "ล็อก (เปิดอยู่)" : "ล็อก + ข้อยกเว้น")}
-        {stepBtn("perm", "", "สิทธิ์ตามเมนู")}
-        {stepBtn("viewas", "", "ดูแทนพนักงาน")}
-        {stepBtn("news", "", "ประกาศ")}
-        {stepBtn("usage", "", "สถิติการใช้")}
-        {stepBtn("history", "", "ประวัติเวอร์ชัน")}
+      <div className="border-b border-slate-100 bg-slate-50 px-4 py-2">
+        <ScrollTabs items={tabItems} activeKey={step} onChange={(k) => setStep(k as Step)} ariaLabel="ส่วนที่แก้ของแอป" />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">

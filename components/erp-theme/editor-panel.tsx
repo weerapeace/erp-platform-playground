@@ -21,6 +21,7 @@ import { ADV_GROUPS, currentFxPreset, motionLevel, withMotionLevel, type AdvGrou
 import { ThemeParticles } from "@/components/erp-theme/particles";
 import { Icon } from "@/components/icon";
 import { ensureFontCatalog } from "@/components/erp-theme/active-themes";
+import { LEGACY_TABS, TAB_STYLES, TAB_STYLE_LABEL, type TabStyle, type ThemeTabs } from "@/lib/tab-kit";
 import {
   BASE_SIZE_DEFAULT, BASE_SIZE_MAX, BASE_SIZE_MIN, FONT_GROUPS, FONT_HEAVY_KB, FONT_MID_KB, FONT_PAIRS, HSCALE_MAX, HSCALE_MIN, LATIN_FONTS, THEME_FONTS, fontLoadKb, type FontGroup,
 } from "@/lib/erp-theme-fonts";
@@ -651,8 +652,8 @@ export function PartQuickEditor({ config: c, part, onPatch, readOnly }: { config
 }
 
 // ── แผง "ชิ้นส่วน" (ปุ่มที่ 5 ในแถบล่าง · 2026-11-27 แบบ A) — ป๊อป/ลิ้นชัก · ตาราง/ฟอร์ม · ปุ่ม/ป้าย/แท็บ · อื่น ๆ ──
-type PartsTab = "pop" | "form" | "btn" | "misc";
-const PARTS_TAB_OVERLAY: Record<PartsTab, "modal" | "toast" | "menu" | null> = { pop: "modal", form: null, btn: "menu", misc: "toast" };
+type PartsTab = "pop" | "form" | "btn" | "tabs" | "misc";
+const PARTS_TAB_OVERLAY: Record<PartsTab, "modal" | "toast" | "menu" | "tabs" | null> = { pop: "modal", form: null, btn: "menu", tabs: "tabs", misc: "toast" };
 
 function SliderRow({ label, value, fallback, min, max, onChange, onReset }: { label: string; value: number | null; fallback: number; min: number; max: number; onChange: (v: number) => void; onReset: () => void }) {
   return (
@@ -669,7 +670,7 @@ function SliderRow({ label, value, fallback, min, max, onChange, onReset }: { la
 export function ThemePartsSheet({ config: c, onPatch, readOnly, onOverlay, onReplay }: {
   config: ErpThemeConfig; onPatch: (p: Patch) => void; readOnly?: boolean;
   /** บอกหน้าว่าจะโชว์อะไรทับพรีวิว (ป๊อป/ลิ้นชัก/แจ้งผล/เมนูลอย) */
-  onOverlay?: (o: "modal" | "drawer" | "toast" | "menu" | null) => void;
+  onOverlay?: (o: "modal" | "drawer" | "toast" | "menu" | "tabs" | null) => void;
   onReplay?: () => void;
 }) {
   const [tab, setTab] = useState<PartsTab>("pop");
@@ -678,10 +679,10 @@ export function ThemePartsSheet({ config: c, onPatch, readOnly, onOverlay, onRep
   useEffect(() => () => onOverlay?.(null), [onOverlay]);
   const ch = c.chrome;
   const set = (patch: Record<string, unknown>) => onPatch({ chrome: patch });
-  const tabs: [PartsTab, string][] = [["pop", "ป๊อป/ลิ้นชัก"], ["form", "ตาราง/ฟอร์ม"], ["btn", "ปุ่ม/แท็บ"], ["misc", "อื่น ๆ"]];
+  const tabs: [PartsTab, string][] = [["pop", "ป๊อป/ลิ้นชัก"], ["form", "ตาราง/ฟอร์ม"], ["btn", "ปุ่ม/ป้าย"], ["tabs", "แท็บ"], ["misc", "อื่น ๆ"]];
   return (
     <fieldset disabled={readOnly} className="min-w-0 disabled:opacity-70">
-      <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-slate-100 p-0.5 mb-3" role="tablist">
+      <div className="grid grid-cols-5 gap-0.5 rounded-lg bg-slate-100 p-0.5 mb-3" role="tablist">
         {tabs.map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`h-8 rounded-md text-[11px] ${tab === k ? "bg-white shadow-sm text-slate-900 font-medium" : "text-slate-500 hover:text-slate-800"}`}>{l}</button>
@@ -732,8 +733,6 @@ export function ThemePartsSheet({ config: c, onPatch, readOnly, onOverlay, onRep
             <Seg value={c.components.button} options={[["solid", "ทึบ"], ["soft", "อ่อน"], ["outline", "ขอบ"]]} onChange={(v) => onPatch({ components: { button: v } })} /></div>
           <div><SheetLabel hint="ปุ่มขาวมีขอบ เช่น ยกเลิก ส่งออก · ไม่รวมช่องเลือกและปุ่มเต็มแถว">ปุ่มรอง</SheetLabel>
             <Seg value={ch.button2} options={[["default", "ขาวขอบเทา"], ["soft", "สีธีมอ่อน"], ["ghost", "ไม่มีขอบ"]]} onChange={(v) => set({ button2: v })} /></div>
-          <div><SheetLabel hint="แท็บของกลาง (แถบแท็บเลื่อนได้) · แท็บที่หน้าเขียนเองยังเหมือนเดิม">แท็บ</SheetLabel>
-            <Seg value={c.components.tabs} options={[["underline", "ขีดเส้นใต้"], ["pill", "แคปซูล"], ["box", "กล่อง"]]} onChange={(v) => onPatch({ components: { tabs: v } })} /></div>
           <div><SheetLabel hint="สีป้ายยังล็อกตามความหมาย เปลี่ยนแค่รูปทรง">รูปทรงป้ายสถานะ</SheetLabel>
             <Seg value={ch.badgeShape} options={[["pill", "แคปซูล"], ["rounded", "เหลี่ยมมน"], ["dot", "มีจุดนำ"]]} onChange={(v) => set({ badgeShape: v })} /></div>
           <div><SheetLabel hint="เมนูที่ลอยออกจากปุ่ม (ปุ่ม ⋯ ฯลฯ)">เมนูลอย: แถวที่เลือก</SheetLabel>
@@ -741,6 +740,8 @@ export function ThemePartsSheet({ config: c, onPatch, readOnly, onOverlay, onRep
           <SliderRow label="เมนูลอย: ขอบมน" value={ch.menu.radius} fallback={8} min={0} max={20} onChange={(v) => set({ menu: { radius: v } })} onReset={() => set({ menu: { radius: null } })} />
         </div>
       )}
+
+      {tab === "tabs" && <ThemeTabsSection config={c} onPatch={onPatch} />}
 
       {tab === "misc" && (
         <div className="space-y-3">
@@ -757,6 +758,45 @@ export function ThemePartsSheet({ config: c, onPatch, readOnly, onOverlay, onRep
         </div>
       )}
     </fieldset>
+  );
+}
+
+// ── แผง "ชิ้นส่วน › แท็บ" (เจ้าของเลือก 2026-12-02 แบบ A) — หน้าตาแท็บกลาง (ScrollTabs แบบ items · lib/tab-kit) ──
+const TAB_COLORS = ["#7c3aed", "#2563eb", "#0891b2", "#059669", "#d97706", "#e11d48", "#475569"];
+
+function ThemeTabsSection({ config: c, onPatch }: { config: ErpThemeConfig; onPatch: (p: Patch) => void }) {
+  const t = c.chrome.tabs;
+  const set = (patch: Partial<ThemeTabs>) => onPatch({ chrome: { tabs: patch } });
+  const legacy = (style: TabStyle) => ({ chrome: { tabs: { style } }, components: { tabs: LEGACY_TABS[style] } });
+  return (
+    <div className="space-y-3">
+      <Check checked={t.custom} onChange={(v) => onPatch(v ? { chrome: { tabs: { custom: true } }, components: { tabs: LEGACY_TABS[t.style] } } : { chrome: { tabs: { custom: false } } })}
+        label="ตั้งหน้าตาแท็บเอง (ทุกหน้าที่ใช้แท็บกลางเปลี่ยนตาม)" hint="ไม่ติ๊ก = แต่ละหน้าใช้หน้าตาเริ่มต้นของตัวเอง (เม็ดยาสีม่วง) · ธีมของแอปตั้งต่างจากธีมบริษัทได้ที่หน้าธีม แท็บแอป" />
+      <fieldset disabled={!t.custom} className="space-y-3 disabled:opacity-50">
+        <div><SheetLabel>หน้าตา</SheetLabel>
+          <Seg value={t.style} options={TAB_STYLES.map((k) => [k, TAB_STYLE_LABEL[k]] as [TabStyle, string])} onChange={(v) => onPatch(legacy(v))} /></div>
+        <div><SheetLabel hint="สีธีม = ตามสีหลัก/สีรองของธีมนี้">สีแท็บที่เลือก</SheetLabel>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Seg value={t.color === "primary" || t.color === "accent" ? t.color : "custom"} options={[["primary", "สีหลักธีม"], ["accent", "สีรองธีม"], ["custom", "เลือกเอง"]]}
+              onChange={(v) => set({ color: v === "custom" ? (t.color.startsWith("#") ? t.color : TAB_COLORS[0]) : v })} />
+            {t.color.startsWith("#") && TAB_COLORS.map((x) => (
+              <button key={x} type="button" aria-label={`สี ${x}`} onClick={() => set({ color: x })}
+                className={`h-6 w-6 rounded-full border-2 ${t.color === x ? "border-slate-800" : "border-white"}`} style={{ background: x }} />
+            ))}
+          </div></div>
+        <div><SheetLabel>ขนาด</SheetLabel>
+          <Seg value={t.size} options={[["sm", "เล็ก"], ["md", "กลาง"], ["lg", "ใหญ่"]]} onChange={(v) => set({ size: v })} /></div>
+        <SliderRow label="มุมโค้ง" value={t.radius} fallback={20} min={0} max={20} onChange={(v) => set({ radius: v })} onReset={() => set({ radius: 20 })} />
+        <SliderRow label="ระยะห่างระหว่างแท็บ" value={t.gap} fallback={6} min={0} max={12} onChange={(v) => set({ gap: v })} onReset={() => set({ gap: 6 })} />
+        <div><SheetLabel hint="โชว์เมื่อหน้านั้นส่งมาให้ (เช่น หน้าแก้แอปพนักงานมีเลขขั้นตอน 1–4)">ใส่เพิ่ม</SheetLabel>
+          <Check checked={t.icons} onChange={(v) => set({ icons: v })} label="ไอคอน" />
+          <Check checked={t.numbers} onChange={(v) => set({ numbers: v })} label="เลขขั้นตอน" />
+          <Check checked={t.counts} onChange={(v) => set({ counts: v })} label="ป้ายตัวเลข เช่น เมนู (7)" /></div>
+        <div><SheetLabel hint="จอกว้างไม่ถึง 768px">มือถือ (แท็บเยอะ)</SheetLabel>
+          <Seg value={t.mobile} options={[["menu", "รวมเป็นปุ่มเมนู"], ["scroll", "เลื่อนแนวนอน"]]} onChange={(v) => set({ mobile: v })} /></div>
+      </fieldset>
+      <Note text="ใช้กับแท็บกลาง (ScrollTabs แบบส่งรายการ) — ตอนนี้: หน้าแก้แอปพนักงาน · หน้าที่ยังวาดแท็บเองได้หน้าตาใกล้เคียง (เม็ดยา/ขีดเส้นใต้/กล่อง) · ดูตัวอย่างสดในกรอบพรีวิว (สลับ PC/มือถือได้)" />
+    </div>
   );
 }
 

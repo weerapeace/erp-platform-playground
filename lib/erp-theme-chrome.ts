@@ -9,6 +9,7 @@
 // ไฟล์ pure — เทสต์ lib/__tests__/erp-theme-chrome.test.ts
 // ============================================================
 import type { ColorScale } from "./erp-theme";
+import { DEFAULT_THEME_TABS, normalizeThemeTabs, type ThemeTabs } from "./tab-kit";
 
 export type ThemeChrome = {
   popup: {
@@ -29,6 +30,8 @@ export type ThemeChrome = {
   toast: { position: "top-right" | "top-center" | "bottom-right" | "bottom-center"; style: "solid" | "white" };
   scrollbar: "default" | "thin" | "theme";
   icon: { stroke: "thin" | "normal" | "bold"; tint: boolean };
+  /** หน้าตาแท็บกลาง (ScrollTabs แบบ items · lib/tab-kit) — custom=false = ใช้ค่าของหน้า */
+  tabs: ThemeTabs;
 };
 
 export const DEFAULT_CHROME: ThemeChrome = {
@@ -42,6 +45,7 @@ export const DEFAULT_CHROME: ThemeChrome = {
   toast: { position: "top-right", style: "solid" },
   scrollbar: "default",
   icon: { stroke: "normal", tint: false },
+  tabs: DEFAULT_THEME_TABS,
 };
 
 type Obj = Record<string, unknown>;
@@ -76,6 +80,7 @@ export function normalizeChrome(raw: unknown): ThemeChrome {
     },
     scrollbar: pick(r.scrollbar, ["default", "thin", "theme"] as const, D.scrollbar),
     icon: { stroke: pick(ic.stroke, ["thin", "normal", "bold"] as const, D.icon.stroke), tint: typeof ic.tint === "boolean" ? ic.tint : D.icon.tint },
+    tabs: normalizeThemeTabs(r.tabs),
   };
 }
 

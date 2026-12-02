@@ -11,7 +11,9 @@
  */
 import { useEffect, useMemo } from "react";
 import { usePathname } from "next/navigation";
-import { themeCssVars, type ErpThemeConfig } from "@/lib/erp-theme-config";
+import { primaryScale, scaleOf, themeCssVars, type ErpThemeConfig } from "@/lib/erp-theme-config";
+import { themeTabKit } from "@/lib/tab-kit";
+import { setThemeTabKit } from "@/lib/tab-kit-store";
 import { themeForApp } from "@/lib/erp-theme-assign";
 import { CARD_SELECTOR, EFFECT_ATTRS, themeEffects, type ThemeEffects, type ThemeLayer } from "@/lib/erp-theme-effects";
 import { ensureThemeFonts, useActiveThemes } from "./active-themes";
@@ -49,6 +51,8 @@ export function ThemeApplier({ appKey, decor = true }: { appKey: string | null |
   useEffect(() => {
     const root = document.documentElement;
     if (root.dataset.themePreview === "1") return;
+    // หน้าตาแท็บกลาง (ScrollTabs แบบ items) — ธีมไม่ได้ตั้ง = null (หน้าใช้ค่าของตัวเอง)
+    setThemeTabKit(cfg ? themeTabKit(cfg.chrome.tabs, primaryScale(cfg)[600], scaleOf(cfg.colors.accent)[600]) : null);
     appliedVars.forEach((k) => root.style.removeProperty(k));
     appliedVars = [];
     for (const a of EFFECT_ATTRS) root.removeAttribute(`data-${a}`);
