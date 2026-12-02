@@ -49,6 +49,7 @@ import { FreeTextPicker } from "@/components/free-text-picker";
 import { CutStatusBadge, MeasureModal, useCutChecks, type MeasureTarget } from "./cut-check";
 import { DesignSheetPickerModal, type PickedDesignSheet } from "@/components/design-sheet-picker";
 import { nameFromKey, sheetFabrics, type SheetCostLine } from "@/lib/fabric-buy-sheet";
+import { CostMaterialPicker, costPriceOptions, loadCostMats, type CostMat, type CostPriceKind } from "./cost-material-pick";
 import { QuickFabricCalc, QUICK_HANDOFF_KEY, type QuickSend } from "./quick-calc";
 
 // ตัววาดชิ้นขนาดจริง (ของกลาง · หนัก) — โหลดเมื่อกดเปิดเท่านั้น
@@ -132,6 +133,10 @@ export function FabricBuyCalc() {
   // ── จำนวน + ผ้า ──
   const [qty, setQty] = useState(100);
   const [fabric, setFabric] = useState<BomComponent | null>(null);
+  // ผ้าจาก "วัตถุดิบที่ตีราคา" (2026-12-02) — ใช้คู่/แทน SKU · ผูก SKU ตัวเดียว = fabric เป็น SKU นั้นด้วย (ได้สต็อก)
+  const [costMat, setCostMat] = useState<CostMat | null>(null);
+  const [costKind, setCostKind] = useState<CostPriceKind>("set");
+  const [fabricSrc, setFabricSrc] = useState<"sku" | "cost">("sku");
   const [face, setFace] = useState(150);
   const [form, setForm] = useState<"roll" | "sheet">("roll");
   const [sheetLen, setSheetLen] = useState(0);
@@ -253,8 +258,9 @@ export function FabricBuyCalc() {
     return () => { alive = false; };
   }, [fabric?.id]);
 
-  const pickFabric = (c: BomComponent) => {
+  const pickFabric = (c: BomComponent, keepCost = false) => {
     setFabric(c);
+    if (!keepCost) setCostMat(null);
     const sheetForm = c.supply_form === "sheet" || (!c.fabric_width_cm && Number(c.sheet_width_cm) > 0 && Number(c.sheet_length_cm) > 0);
     if (sheetForm) { setForm("sheet"); setFace(Number(c.sheet_width_cm) || 0); setSheetLen(Number(c.sheet_length_cm) || 0); setTrim(0); }   // ผืน (PU/ตัวเสริม) ส่วนใหญ่ไม่มีริม
     else { setForm("roll"); if (Number(c.fabric_width_cm) > 0) setFace(Number(c.fabric_width_cm)); }
@@ -273,10 +279,38 @@ export function FabricBuyCalc() {
     } catch { /* ไม่เจอผ้า = ผู้ใช้เลือกเอง */ }
   };
 
+  // ── เลือกผ้าจากวัตถุดิบที่ตีราคา: หน้ากว้าง + ราคา (เลือกชนิดราคาได้) · ผูก SKU ตัวเดียว → ดึง SKU นั้นมาด้วย (สต็อก) ──
+  const applyCostMat = async (m: CostMat, kind?: CostPriceKind) => {
+    const opts = costPriceOptions(m);
+    const k = kind && opts.some((o) => o.key === kind) ? kind : opts[0]?.key ?? "set";
+    const priceV = opts.find((o) => o.key === k)?.value ?? 0;
+    setCostMat(m); setCostKind(k); setFabricSrc("cost");
+    const codes = m.sku_codes ?? [];
+    let linked: BomComponent | null = null;
+    if (codes.length === 1) {
+      try {
+        const j = await apiFetch(`/api/bom/components?search=${encodeURIComponent(codes[0])}&limit=5`).then((r) => r.json());
+        linked = ((j.data ?? []) as BomComponent[]).find((c) => c.code === codes[0]) ?? null;
+      } catch { /* ไม่มี SKU = ไม่หักสต็อก */ }
+    }
+    if (linked) pickFabric(linked, true); else setFabric(null);
+    // ค่าจากวัสดุตีราคาชนะ (ผู้ใช้เลือกตัวนี้)
+    setForm("roll");
+    if (Number(m.face_width_cm) > 0) setFace(Number(m.face_width_cm));
+    if (/เมตร|^m$/i.test(m.uom ?? "")) setUnit("m"); else setUnit("yd");
+    setPrice(priceV);
+  };
+
   // วัสดุจากใบออกแบบไม่มีรหัส → ค้นด้วยชื่อ ใช้เฉพาะตัวที่ชื่อตรงเป๊ะ (ไม่เดา)
   const pickFabricByName = async (name: string) => {
     const nm = name.trim().toLowerCase();
     if (!nm) return;
+    // ชื่อวัสดุในใบงานมาจากรายการวัตถุดิบที่ตีราคา → จับคู่ตรงนั้นก่อน (แม่นกว่า)
+    try {
+      const cm = await loadCostMats();
+      const hitCost = cm.restricted ? null : cm.items.find((m) => m.name.trim().toLowerCase() === nm);
+      if (hitCost) { await applyCostMat(hitCost); return; }
+    } catch { /* ไปค้นในคลังต่อ */ }
     try {
       const j = await apiFetch(`/api/bom/components?search=${encodeURIComponent(name.trim())}&limit=10`).then((r) => r.json());
       const hit = ((j.data ?? []) as BomComponent[]).find((c) => (c.name ?? "").trim().toLowerCase() === nm);
@@ -307,7 +341,7 @@ export function FabricBuyCalc() {
 
   // ── คิดเร็ว → ส่งเข้าคิดละเอียด ──
   const fromQuick = (q: QuickSend) => {
-    setPieces(q.pieces.map((x) => newPiece(x))); setFace(q.face); setForm("roll"); setQty(q.qty); setSource("คิดเร็ว"); setOrigin(null); setCurBom(null); setCurSheet(null);
+    setPieces(q.pieces.map((x) => newPiece(x))); setFace(q.face); setForm("roll"); setQty(q.qty); setSource("คิดเร็ว"); setOrigin(null); setCostMat(null); setCurBom(null); setCurSheet(null);
     setMode("single"); goStep(1);
     toast.success("ยกชิ้นจากคิดเร็วมาแล้ว — เลือกผ้า/ราคาต่อที่ขั้น 2");
   };
@@ -390,6 +424,7 @@ export function FabricBuyCalc() {
   // ── เปิดผ้าจากโหมดทั้งตระกูลมาแก้ละเอียด ──
   const openSingle = (a: OpenSingleArgs) => {
     setPieces(a.pieces.map((p) => newPiece({ ...p, per_unit: p.per_unit })));
+    setCostMat(null); setFabricSrc("sku");
     setQty(a.qty); setFabric(a.fabric); setFace(a.face); setForm(a.form); setSheetLen(a.sheetLen); setPrice(a.price); setSource(a.source); setOrigin(a.origin ?? null); setCurBom(null); setCurSheet(null);
     setMode("single");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -441,7 +476,7 @@ export function FabricBuyCalc() {
 
   const patch = (key: string, p: Partial<BuyPiece>) => setPieces((prev) => prev.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const u = res.unit_label;
-  const fabricLabel = fabric ? `[${fabric.code}] ${fabric.name}` : `ผ้าหน้า ${fmt(face, 1)} ซม.`;
+  const fabricLabel = fabric ? `[${fabric.code}] ${fabric.name}` : costMat ? `${costMat.code ? `[${costMat.code}] ` : ""}${costMat.name} (วัตถุดิบตีราคา)` : `ผ้าหน้า ${fmt(face, 1)} ซม.`;
 
   const addCart = () => {
     const res = eff;
@@ -539,7 +574,7 @@ export function FabricBuyCalc() {
       return { mode, payload: { v: 1, settings: s, family: f }, summary: { fabrics: sm.fabrics, qty: sm.qty, cost_buy: sm.cost_buy }, suggestName: autoName };
     }
     return {
-      mode, payload: { v: 1, settings: s, single: { pieces: pieces.map(({ key: _key, ...p }) => p), qty, fabric, face, form, sheetLen, price, widths: widths.map((w) => ({ face: w.face, price: w.price })), source, origin } },
+      mode, payload: { v: 1, settings: s, single: { pieces: pieces.map(({ key: _key, ...p }) => p), qty, fabric, face, form, sheetLen, price, widths: widths.map((w) => ({ face: w.face, price: w.price })), source, origin, costMat, costKind } },
       summary: res.ok ? { need: res.need, to_buy: res.to_buy, cost_buy: res.cost_buy, unit: res.unit_label, qty } : { qty },
       suggestName: autoName,
     };
@@ -561,7 +596,8 @@ export function FabricBuyCalc() {
     const g = (p.single ?? {}) as Record<string, unknown>;
     const ps = Array.isArray(g.pieces) ? (g.pieces as Partial<BuyPiece>[]) : [];
     setPieces(ps.length ? ps.map((x) => newPiece(x)) : [newPiece()]);
-    setQty(n(g.qty, 100)); setFabric((g.fabric as BomComponent | null) ?? null); setFace(n(g.face, 150)); setForm(g.form === "sheet" ? "sheet" : "roll");
+    setQty(n(g.qty, 100)); setFabric((g.fabric as BomComponent | null) ?? null);
+    { const cm = (g.costMat as CostMat | null) ?? null; setCostMat(cm); setCostKind((g.costKind as CostPriceKind) ?? "set"); setFabricSrc(cm && !g.fabric ? "cost" : "sku"); } setFace(n(g.face, 150)); setForm(g.form === "sheet" ? "sheet" : "roll");
     setSheetLen(n(g.sheetLen, 0)); setPrice(n(g.price, 0)); setSource((g.source as string | null) ?? null); setOrigin((g.origin as Origin | null) ?? null); setCurBom(null); setCurSheet(null);
     setWidths(Array.isArray(g.widths) ? (g.widths as { face: number; price: number }[]).map((w) => ({ key: `w${_k++}`, face: n(w.face, 0), price: n(w.price, 0) })) : []);
     setStep(1);   // เปิดผลที่บันทึกไว้ = ไปขั้นผ้า + ค่าตั้ง (ผลอยู่ด้านบน · ผังอยู่ขวา)
@@ -615,7 +651,7 @@ export function FabricBuyCalc() {
   // ค่าตั้งผ้าทั่วไป (ใช้ทั้งสองโหมด)
   const generalFields = (
     <>
-      <Field dot={chg("trim")} label="หักริม รวม 2 ข้าง (ซม.)" hint={family ? "ผ้าม้วน · ผ้าผืนไม่หักริม" : "ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4 ซม."}><Num value={trim} onChange={setTrim} /></Field>
+      <Field dot={chg("trim")} label="หักริม ข้างละ (ซม.)" hint={`รวม 2 ข้าง = ${fmt(trim, 1)} ซม. · ${family ? "ผ้าม้วน · ผ้าผืนไม่หักริม" : "ริมผ้าตัดใช้ไม่ได้ · ปกติข้างละ 1-2"}`}><Num value={Math.round((trim / 2) * 100) / 100} onChange={(v) => setTrim(Math.round(v * 2 * 100) / 100)} /></Field>
       <Field dot={chg("rotate")} label="ทางผ้า">
         <select value={rotate ? "1" : "0"} onChange={(e) => setRotate(e.target.value === "1")} className={textCls}><option value="1">หมุนชิ้นได้ (ผ้าเรียบ)</option><option value="0">ห้ามหมุน (ลาย/ขน/เงา)</option></select>
       </Field>
@@ -636,7 +672,7 @@ export function FabricBuyCalc() {
       {panelOn && <>
         <div className="grid grid-cols-2 gap-2 sm:max-w-md">
           <Field dot={chg("panelMax")} label="แผ่นยาวไม่เกิน (ซม.)"><Num value={panelMax} onChange={(v) => setPanel({ max: v })} /></Field>
-          <Field dot={chg("panelEdge")} label="เสียขอบบน + ล่าง ข้างละ (ซม.)" hint="ขอบที่ตัดทิ้งของแต่ละแผ่น"><Num value={panelEdge} onChange={(v) => setPanel({ edge: v })} /></Field>
+          <Field dot={chg("panelEdge")} label="เสียขอบบน + ล่าง ข้างละ (ซม.)" hint={`รวมบน + ล่าง = ${fmt(panelEdge * 2, 1)} ซม. ต่อแผ่น`}><Num value={panelEdge} onChange={(v) => setPanel({ edge: v })} /></Field>
         </div>
         <div className="mt-1 text-[11.5px] text-slate-400">ระบบลองความยาวแผ่นทีละ 1 ซม. (ไม่เกินที่ตั้ง) แล้วเลือกแบบที่ใช้ผ้ารวมน้อยสุด · ค่านี้จำไว้เป็นค่าเริ่มของคุณ</div>
         {pRes && (
@@ -816,7 +852,26 @@ export function FabricBuyCalc() {
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Field label="จำนวนผลิต (ใบ)"><Num value={qty} onChange={setQty} big /></Field>
             <div className="col-span-2 md:col-span-3">
-              <Field label="เลือกผ้า (ได้หน้ากว้าง ราคา สต็อก) — ไม่เลือกก็ได้"><ComponentPicker sku={fabric?.code ?? ""} name={fabric?.name ?? ""} imageKey={fabric?.image_key} placeholder="— ค้นผ้า / วัตถุดิบ —" onPick={pickFabric} /></Field>
+              <div className="min-w-0">
+                <div className="mb-0.5 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">เลือกผ้า — ไม่เลือกก็ได้
+                  <span className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 font-normal">
+                    {([["sku", "วัตถุดิบในคลัง (SKU)"], ["cost", "วัตถุดิบที่ตีราคา"]] as ["sku" | "cost", string][]).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setFabricSrc(k)} className={`rounded px-2 py-0.5 ${fabricSrc === k ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{l}</button>
+                    ))}
+                  </span>
+                </div>
+                {fabricSrc === "sku"
+                  ? <ComponentPicker sku={fabric?.code ?? ""} name={fabric?.name ?? ""} imageKey={fabric?.image_key} placeholder="— ค้นผ้า / วัตถุดิบ —" onPick={(c) => pickFabric(c)} />
+                  : <CostMaterialPicker value={costMat} onPick={(m) => void applyCostMat(m)} />}
+                {costMat && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-slate-500">
+                    <span>ใช้ <b className="font-medium text-slate-700">{costMat.name}</b>{fabric ? <> · ผูก SKU {fabric.code} (หักสต็อก)</> : (costMat.sku_codes?.length ?? 0) > 1 ? <> · ผูก SKU {costMat.sku_codes!.length} ตัว (ไม่หักสต็อก — เลือก SKU เองได้)</> : <> · ไม่ได้ผูก SKU (ไม่หักสต็อก)</>}</span>
+                    {costPriceOptions(costMat).length > 1 && <span className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                      {costPriceOptions(costMat).map((o) => <button key={o.key} type="button" onClick={() => { setCostKind(o.key); setPrice(o.value); }} className={`rounded px-1.5 py-0.5 ${costKind === o.key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50"}`}>{o.label} ฿{o.value.toLocaleString("th-TH")}</button>)}
+                    </span>}
+                  </div>
+                )}
+              </div>
             </div>
             <Field label="ผ้ามาเป็น"><Seg value={form} onChange={setForm} options={[["roll", "ม้วน"], ["sheet", "ผืน"]]} /></Field>
             <Field label={form === "sheet" ? "ผืนกว้าง (ซม.)" : "หน้ากว้างเต็ม (ซม.)"}><Num value={face} onChange={setFace} big /></Field>
@@ -827,7 +882,7 @@ export function FabricBuyCalc() {
         <div className="grid gap-3 lg:grid-cols-2">
           <Group title="การตัด" chips={[`หักริม ${fmt(trim, 1)} ซม.`, rotate ? "หมุนชิ้นได้" : "ห้ามหมุน"]}>
             <div className="grid grid-cols-2 gap-2">
-              <Field dot={chg("trim")} label="หักริม รวม 2 ข้าง (ซม.)" hint="ริมผ้าตัดใช้ไม่ได้ · ปกติ 2-4"><Num value={trim} onChange={setTrim} /></Field>
+              <Field dot={chg("trim")} label="หักริม ข้างละ (ซม.)" hint={`รวม 2 ข้าง = ${fmt(trim, 1)} ซม. · ${family ? "ผ้าม้วน · ผ้าผืนไม่หักริม" : "ริมผ้าตัดใช้ไม่ได้ · ปกติข้างละ 1-2"}`}><Num value={Math.round((trim / 2) * 100) / 100} onChange={(v) => setTrim(Math.round(v * 2 * 100) / 100)} /></Field>
               <Field dot={chg("rotate")} label="ทางผ้า" hint={rotate ? "ผ้าเรียบ" : "ผ้าลาย/ขน/เงา"}><Seg value={rotate ? "1" : "0"} onChange={(v) => setRotate(v === "1")} options={[["1", "หมุนได้"], ["0", "ห้ามหมุน"]]} /></Field>
             </div>
           </Group>

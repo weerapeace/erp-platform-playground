@@ -28,7 +28,8 @@ export type PriceItem = {
   sku_latest_date: string | null;    // วันรับของของราคาซื้อจริงล่าสุด (ใช้บอก "ราคาซื้อจริงปรับตั้งแต่…")
   used_lines?: number;               // ใช้ในบรรทัดตีราคากี่บรรทัด (หน้าค่าตัดตามวัตถุดิบ เรียงที่ใช้บ่อยก่อน)
   used_pieces?: number;              // รวมกี่ชิ้นวัตถุดิบ
-  set_items?: SetItem[];             // 🧷 ชุดอะไหล่ที่มาพร้อมวัสดุนี้ (ป๊อปเพิ่มอะไหล่ถามก่อนลง · lib/parts-cart)
+  set_items?: SetItem[];
+  sku_codes?: string[];              // รหัส SKU ที่ผูกกับวัสดุนี้ (หน้าคำนวณผ้า: ผูก 1 ตัว → ดึงสต็อก · 2026-12-02)             // 🧷 ชุดอะไหล่ที่มาพร้อมวัสดุนี้ (ป๊อปเพิ่มอะไหล่ถามก่อนลง · lib/parts-cart)
 };
 
 // กลุ่มวัสดุ (สำหรับตีราคาแบบ "กลุ่ม") — ราคาเฉลี่ยจากวัสดุในกลุ่ม + ราคาตั้ง + ราคาซื้อจริงล่าสุด (GR→PO)
@@ -76,11 +77,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   // SKU ที่ผูกกับแต่ละวัสดุตีราคา (one-to-many) → ใช้คิดราคาล่าสุด/เฉลี่ย
   const itemIds = items.map((it) => it.id);
   const skusByItem = new Map<string, string[]>();
+  const codesByItem = new Map<string, string[]>();
   if (itemIds.length) {
     const { data: linkedSkus } = await admin.from("skus_v2")
-      .select("id, design_price_item_id").in("design_price_item_id", itemIds);
+      .select("id, code, design_price_item_id").in("design_price_item_id", itemIds);
     for (const s of (linkedSkus ?? []) as Array<Record<string, unknown>>) {
       const item = String(s.design_price_item_id);
+      if (s.code) (codesByItem.get(item) ?? codesByItem.set(item, []).get(item)!).push(String(s.code));
       (skusByItem.get(item) ?? skusByItem.set(item, []).get(item)!).push(String(s.id));
     }
   }
@@ -144,6 +147,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const u = usedByItem.get(it.id); it.used_lines = u?.lines ?? 0; it.used_pieces = Math.round((u?.pieces ?? 0) * 100) / 100;
     const skuIds = skusByItem.get(it.id) ?? [];
     it.sku_count = skuIds.length;
+    it.sku_codes = codesByItem.get(it.id) ?? [];
     if (skuIds.length === 0) continue;
     let latest: { price: number | null; currency: string | null; date: string } | null = null;
     let sum = 0, n = 0;
