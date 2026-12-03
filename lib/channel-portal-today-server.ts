@@ -16,6 +16,8 @@ import { countViews } from "@/lib/online-stock";
 import { listReturns } from "@/lib/order-returns-server";
 import { isCaseOpen } from "@/lib/order-ops";
 import { EMPTY_PORTAL_TODAY, type PortalToday } from "@/lib/channel-portal";
+import { fetchAllPages } from "@/lib/fetch-all";
+import { REPORT_ONLY_SOURCES, needsAction } from "@/lib/platform-order-status";
 
 export type TodayCan = { stock: boolean; reviews: boolean; orderOps: boolean };
 
@@ -63,4 +65,20 @@ export async function loadPortalToday(admin: SupabaseClient, can: TodayCan, now 
   };
   cache.set(key, { at: now, data });
   return data;
+}
+
+/**
+ * ออเดอร์รอจัดส่ง (ทุกร้าน) — กติกาเดียวกับศูนย์ร้านออนไลน์ (lib/channel-portal-server: กรองหยาบที่ DB แล้วตัดสินด้วย needsAction)
+ * ใช้: เลขบนเมนู "ศูนย์ออเดอร์" (lib/flow-map ch_to_ship) · แคช 60 วิ
+ */
+let shipCache: { at: number; n: number } | null = null;
+export async function countChannelToShip(admin: SupabaseClient, now = Date.now()): Promise<number> {
+  if (shipCache && now - shipCache.at < CACHE_MS) return shipCache.n;
+  type R = { id: string; status: string; source: string | null; platform_status: string | null };
+  const rows = await fetchAllPages<R>((from, to) => admin.from("platform_orders").select("id, status, source, platform_status")
+    .in("status", ["new", "confirmed", "packed"]).or(`source.is.null,${REPORT_ONLY_SOURCES.map((s) => `source.neq.${s}`).join(",")}`)
+    .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: R[] | null; error: unknown }>, { strict: true });
+  const n = rows.filter((o) => needsAction(o)).length;
+  shipCache = { at: now, n };
+  return n;
 }

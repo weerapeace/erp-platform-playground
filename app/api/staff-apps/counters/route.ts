@@ -1,5 +1,6 @@
 /**
- * GET /api/staff-apps/counters?app=<key> — ตัวเลขงานค้างบนปุ่มเมนูของแอป → { counts: { <menu_id>: number } }
+ * GET /api/staff-apps/counters?app=<key> — ตัวเลขงานค้างบนปุ่มเมนูของแอป → { counts: { <menu_id>: number }, tones: { <menu_id>: "danger"|"warning" } }
+ * ใช้ทั้งแอปพนักงาน (/app/[appKey]) และแถบซ้ายเว็บ (playground-shell · เมนูที่ตั้ง app_overrides[app].counter)
  * ตัวนับ = ทะเบียนตัวเลขสดของแผนผังการทำงาน (countFlowMetric · lib/flow-map FLOW_METRICS) — ไม่มีระบบนับตัวที่ 2
  * ส่งเฉพาะเมนูที่คนนี้มีสิทธิ์เปิด (permission_key ของเมนู) · ตัวเลขการเงินต้องมีสิทธิ์ดูผังการเงินด้วย
  * แคชผลนับต่อ isolate ~60 วิ (หลายคนเปิดพร้อมกันไม่ยิงนับซ้ำ)
@@ -42,10 +43,12 @@ export async function GET(request: NextRequest) {
   const permOk = new Map<string, boolean>();
   const can = async (p: string) => { if (!permOk.has(p)) permOk.set(p, await apiCan(request, p)); return permOk.get(p)!; };
   const counts: Record<string, number> = {};
+  // โทนป้าย: ตัวที่ "ยิ่งมากยิ่งต้องตาม" (bad) = ด่วน(แดง) · อื่น ๆ = เตือน(เหลือง) — ของกลาง lib/tone
+  const tones: Record<string, "danger" | "warning"> = {};
   await Promise.all(want.map(async ({ m, key }) => {
     if (m.permission_key && !(await can(m.permission_key))) return;
     if (FLOW_METRICS[key].finance && !(await can(FLOW_FINANCE_PERM))) return;
-    try { counts[m.id] = Math.round(await countCached(key)); } catch (e) { console.warn(`[staff-apps/counters] ${key}:`, e instanceof Error ? e.message : e); }
+    try { counts[m.id] = Math.round(await countCached(key)); tones[m.id] = FLOW_METRICS[key].bad ? "danger" : "warning"; } catch (e) { console.warn(`[staff-apps/counters] ${key}:`, e instanceof Error ? e.message : e); }
   }));
-  return NextResponse.json({ counts, error: null }, { headers });
+  return NextResponse.json({ counts, tones, error: null }, { headers });
 }

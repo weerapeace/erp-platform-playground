@@ -68,7 +68,8 @@ export type FlowMetricKey =
   | "ds_active" | "mo_open" | "mat_not_ready" | "wo_open" | "sub_30d" | "qc_shelf"
   | "pr_waiting" | "pr_mo_nosku_open" | "po_lines_nosku_open" | "po_unpaid" | "gr_30d" | "pv_draft"
   | "stock_raw" | "stock_wip" | "stock_fg" | "fg_reserved"
-  | "fin_opening" | "fin_cust_credit" | "fin_sup_credit" | "fin_po_nodue" | "fin_payrun_unmarked" | "fin_fixed" | "fin_china_wait" | "fin_loan_unalloc" | "fin_journals";
+  | "fin_opening" | "fin_cust_credit" | "fin_sup_credit" | "fin_po_nodue" | "fin_payrun_unmarked" | "fin_fixed" | "fin_china_wait" | "fin_loan_unalloc" | "fin_journals"
+  | "ch_to_ship" | "ch_reviews_open" | "ch_returns_open" | "ch_low_stock";
 
 /** ชื่อ + ความหมายของตัวเลขสด · bad = ยิ่งมากยิ่งต้องตาม (ขึ้นสีแดงเมื่อ > 0) · finance = ส่งให้เฉพาะผู้มีสิทธิ์ดูผังการเงิน */
 export const FLOW_METRICS: Record<FlowMetricKey, { label: string; unit: string; bad?: boolean; finance?: boolean }> = {
@@ -106,6 +107,11 @@ export const FLOW_METRICS: Record<FlowMetricKey, { label: string; unit: string; 
   fin_china_wait: { label: "บิลจีนที่ยังรอโอน", unit: "ใบ", finance: true },
   fin_loan_unalloc: { label: "จ่ายเงินกู้แล้วแต่ยังไม่ตัดยอดเข้างวด", unit: "ครั้ง", bad: true, finance: true },
   fin_journals: { label: "รายการในสมุดบัญชี", unit: "รายการ", finance: true },
+  // ── ช่องทางขาย (เลขงานค้างบนเมนูแอปช่องทางขาย · กติกาเดียวกับการ์ด "งานวันนี้" — lib/channel-portal-today-server) ──
+  ch_to_ship: { label: "ออเดอร์ร้านออนไลน์รอจัดส่ง", unit: "ใบ", bad: true },
+  ch_reviews_open: { label: "รีวิวร้านออนไลน์รอตอบ", unit: "รายการ" },
+  ch_returns_open: { label: "งานคืนของ/ซ่อมที่ยังไม่ปิด", unit: "รายการ" },
+  ch_low_stock: { label: "สินค้าขายออนไลน์ใกล้หมด/ขายได้แต่หมด", unit: "รายการ" },
 };
 
 export const FLOW_EDGE_TYPES: Record<FlowEdgeType, { label: string; color: string; dash: string }> = {

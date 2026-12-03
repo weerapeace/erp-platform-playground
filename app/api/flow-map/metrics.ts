@@ -5,6 +5,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { FlowMetricKey } from "@/lib/flow-map";
 import { openLink } from "@/lib/open-link";
+import { countChannelToShip, loadPortalToday } from "@/lib/channel-portal-today-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type FB = ReturnType<ReturnType<Admin["from"]>["select"]>;
@@ -87,7 +88,16 @@ async function dnUnlinked(admin: Admin): Promise<FlowMetricRow[]> {
     .map((r) => ({ id: str(r.id), no: str(r.dn_number) || "(ร่าง)", sub: str(r.customer_name) || "(ไม่มีลูกค้า)", date: day(r.delivery_date), status: str(r.status), href: "/delivery-notes" }));
 }
 
+/** ช่องทางขาย: นับด้วยตัวนับของการ์ด "งานวันนี้" (แคช 60 วิ) · รายการ = ลิงก์ไปหน้านั้น 1 แถว (ดูรายละเอียดที่หน้าจริง) */
+const ALL_TODAY = { stock: true, reviews: true, orderOps: true };
+const chPointer = (label: string, href: string) => async (): Promise<FlowMetricRow[]> => [{ id: href, no: label, sub: "เปิดหน้านี้เพื่อดูรายการ", date: null, status: null, href }];
+const chToday = (pick: (t: Awaited<ReturnType<typeof loadPortalToday>>) => number | null) => async (a: Admin) => pick(await loadPortalToday(a, ALL_TODAY)) ?? 0;
+
 export const FLOW_METRIC_DEFS: Record<FlowMetricKey, CountDef | CustomDef> = {
+  ch_to_ship: { kind: "custom", count: (a) => countChannelToShip(a), list: chPointer("ศูนย์ออเดอร์", "/master/platform-orders") },
+  ch_reviews_open: { kind: "custom", count: chToday((t) => t.reviews_open), list: chPointer("รีวิวสินค้า", "/order-ops/reviews") },
+  ch_returns_open: { kind: "custom", count: chToday((t) => (t.returns_open == null && t.cases_open == null ? null : (t.returns_open ?? 0) + (t.cases_open ?? 0))), list: chPointer("รับคืน & ยกเลิก", "/order-ops/returns") },
+  ch_low_stock: { kind: "custom", count: chToday((t) => (t.low_stock == null ? null : t.low_stock + (t.sold_out ?? 0))), list: chPointer("สต๊อกออนไลน์ (ใกล้หมด)", "/master/online-stock?view=low") },
   qt_open: { kind: "count", table: "erp_playground_quotations", apply: (q) => q.in("status", ["draft", "sent"]), cols: "id, quote_number, customer_name, quote_date, status", order: "quote_date",
     row: (r) => ({ id: str(r.id), no: str(r.quote_number) || "(ร่าง)", sub: str(r.customer_name), date: day(r.quote_date), status: str(r.status), href: "/quotations" }) },
   so_open: { kind: "count", table: "so_orders", apply: (q) => q.eq("status", "confirmed"), cols: "id, order_no, customer_name, order_date, status", order: "order_date",

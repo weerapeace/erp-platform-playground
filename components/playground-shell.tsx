@@ -24,6 +24,8 @@ import { ThemeApplier, ThemeBanner } from "@/components/erp-theme/theme-applier"
 import { Logo, BRAND } from "@/components/brand";
 import { KeyboardShortcutsModal } from "@/components/keyboard-shortcuts";
 import { cachedGetJson } from "@/lib/shell-cache";
+import { apiFetch } from "@/lib/api";
+import { toneClass } from "@/lib/tone";
 import { menuVisibleTo } from "@/lib/menu-audience";
 import { bottomBarItems, menuPlace, moreLabelOf, type AppMenuOverride } from "@/lib/app-menu-layout";
 import { appHomeHref, appPickState, choosePageApp, visibleAppMenus } from "@/lib/app-orbit";
@@ -623,6 +625,26 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
     const byId = new Map(menuRows.map((r) => [r.id, r]));
     return bottomBarItems(flat, (it) => (it.id ? byId.get(it.id)?.app_overrides?.[activeApp] : null));
   })();
+  // เลขงานค้างข้างเมนู (เมนูที่ตั้ง app_overrides[app].counter — ตัวนับเดียวกับแอปพนักงาน /api/staff-apps/counters · แคช 60 วิ)
+  // โหลดเมื่อเปลี่ยนแอป และอย่างน้อยทุก 2 นาทีตอนเปลี่ยนหน้า · ไม่มีเมนูไหนตั้งตัวนับ = ไม่ยิง
+  const [menuBadges, setMenuBadges] = useState<{ app: string; at: number; counts: Record<string, number>; tones: Record<string, string> } | null>(null);
+  const badgeApp = activeApp && menuRows?.some((r) => r.is_active && (r.app_keys ?? []).includes(activeApp) && r.app_overrides?.[activeApp]?.counter) ? activeApp : null;
+  useEffect(() => {
+    if (!badgeApp) return;
+    if (menuBadges && menuBadges.app === badgeApp && Date.now() - menuBadges.at < 120_000) return;
+    let alive = true;
+    apiFetch(`/api/staff-apps/counters?app=${encodeURIComponent(badgeApp)}`).then((r) => r.json())
+      .then((j: { counts?: Record<string, number>; tones?: Record<string, string> }) => { if (alive && j?.counts) setMenuBadges({ app: badgeApp, at: Date.now(), counts: j.counts, tones: j.tones ?? {} }); })
+      .catch(() => { /* ไม่มีตัวเลข = ไม่โชว์ป้าย */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [badgeApp, pathname]);
+  const badgeOf = (id?: string): { n: number; tone: string } | null => {
+    if (!id || !menuBadges || menuBadges.app !== activeApp) return null;
+    const n = menuBadges.counts[id];
+    return n && n > 0 ? { n, tone: menuBadges.tones[id] ?? "warning" } : null;
+  };
+  const badgeText = (n: number) => (n > 99 ? "99+" : String(n));
   // กลุ่มพับได้ (เมนู "more" ของแอป) — กางเมื่อกดหัวกลุ่ม หรือหน้าปัจจุบันอยู่ในกลุ่ม
   const [openMoreGroups, setOpenMoreGroups] = useState<Set<string>>(() => new Set());
 
@@ -640,9 +662,11 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
         }`}>
         <span className={`${child ? "text-sm" : "text-base"} leading-none relative`}><Icon value={item.icon} />
           {!navExpanded && isReady && !isActive && <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 bg-emerald-400 rounded-full" />}
+          {!navExpanded && badgeOf(item.id) && <span className={`absolute -top-1 -right-1.5 w-2 h-2 rounded-full ${toneClass(badgeOf(item.id)!.tone, "dot")}`} aria-hidden />}
         </span>
         {navExpanded && <>
           <span className="flex-1 leading-tight">{item.labelTH}</span>
+          {badgeOf(item.id) && <span className={`shrink-0 rounded-full border px-1.5 text-[10px] font-semibold tabular-nums leading-4 ${toneClass(badgeOf(item.id)!.tone, "chip")}`} title="งานค้าง">{badgeText(badgeOf(item.id)!.n)}</span>}
           {isStandalone && <span className="text-[11px] text-slate-400 flex-shrink-0" aria-hidden>↗</span>}
           {isReady && !isActive && <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full flex-shrink-0" />}
         </>}
@@ -950,7 +974,9 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
             const on = pathname === it.href || pathname.startsWith(it.href + "/");
             return (
               <Link key={it.href} href={it.href} className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 ${on ? "text-blue-600" : "text-slate-500"}`}>
-                <span className="text-lg leading-none"><Icon value={it.icon} /></span>
+                <span className="relative text-lg leading-none"><Icon value={it.icon} />
+                  {badgeOf(it.id) && <span className={`absolute -right-3 -top-1.5 min-w-[16px] rounded-full border px-1 text-center text-[9px] font-semibold tabular-nums leading-[14px] ${toneClass(badgeOf(it.id)!.tone, "chip")}`}>{badgeText(badgeOf(it.id)!.n)}</span>}
+                </span>
                 <span className="text-[10px] truncate max-w-full px-1">{it.labelTH}</span>
               </Link>
             );

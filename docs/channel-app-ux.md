@@ -34,3 +34,10 @@ update erp_menu_items set app_overrides = app_overrides || '{"marketplace":{"sor
 update erp_app_groups set menu_more_label = null where key = 'marketplace';
 ```
 (ก่อนรอบ 2 มีแค่เมนู "ส่งอีเมลรายงาน" ที่ตั้งค่าแอปนี้ไว้ — ค่าเดิมทุกแถวอยู่ใน audit_logs metadata.changes.app_overrides.from)
+
+## รอบ 3 — เลขงานค้างบนเมนู (ข้อเสนอ 1)
+- ใช้ระบบตัวนับเดิมของแอปพนักงาน (ไม่มีระบบนับตัวที่ 2): `app_overrides[app].counter` = key ใน FLOW_METRICS (lib/flow-map) → `/api/staff-apps/counters?app=` (แคช 60 วิ · ส่งเฉพาะเมนูที่คนนี้มีสิทธิ์)
+- ตัวนับใหม่ 4 ตัว (นับด้วยกติกาเดียวกับการ์ดงานวันนี้ — lib/channel-portal-today-server): `ch_to_ship` (bad = แดง) · `ch_reviews_open` · `ch_returns_open` · `ch_low_stock`
+- แถบซ้ายเว็บ + แถบล่างมือถือ (playground-shell) โชว์ป้ายเลขแล้ว (เดิมมีแค่ในแอปพนักงาน) — แอปไหนอยากได้ ตั้ง counter ให้เมนูนั้น
+- ตั้งแล้ว: ศูนย์ออเดอร์ = ch_to_ship · คืน·ยกเลิก = ch_returns_open · รีวิว = ch_reviews_open · สต๊อกออนไลน์ = ch_low_stock
+- ย้อน: `update erp_menu_items set app_overrides = app_overrides #- '{marketplace,counter}' where 'marketplace' = any(app_keys);`
