@@ -12,7 +12,7 @@
  */
 import { AI_MODEL_CHOICES, reasoningExtraOut, type ReasoningEffort } from "@/lib/ai-caption-models";
 
-export type PaidProvider = "openai" | "cloudflare" | "easyslip" | "line" | "email" | "shippop";
+export type PaidProvider = "openai" | "cloudflare" | "easyslip" | "line" | "email" | "shippop" | "google";
 /** ai_chat = เลือกโมเดลได้ + คิดเงินตามคำ · ai_ocr = AI ฟรีตามโควตา · per_call = คิดต่อครั้ง/ตามโควตา · locked = ปิดไม่ได้ (โชว์อย่างเดียว) */
 export type PaidKind = "ai_chat" | "ai_ocr" | "per_call" | "locked";
 
@@ -80,7 +80,7 @@ export type PaidPlace = { key: string; th: string; files: string[] };
 export const OTHER_PLACE = "other";
 
 export const PROVIDER_LABEL: Record<PaidProvider, string> = {
-  openai: "OpenAI (GPT)", cloudflare: "Cloudflare AI", easyslip: "EasySlip", line: "LINE", email: "อีเมล", shippop: "Shippop",
+  openai: "OpenAI (GPT)", cloudflare: "Cloudflare AI", easyslip: "EasySlip", line: "LINE", email: "อีเมล", shippop: "Shippop", google: "Google Gemini",
 };
 
 const GPT_COST = "คิดตามจำนวนคำ · ดูราคาตามโมเดลที่เลือก";
@@ -240,6 +240,11 @@ export const PAID_SERVICES: PaidService[] = [
       { id: "resend", th: "Resend (โดเมนบริษัท)", provider: "email" },
       { id: "gmail", th: "Gmail", provider: "email" },
     ] },
+  // ── ผลิต: สแกนหาอะไหล่ด้วยรูป (เจ้าของสั่ง 2026-12-03) — ลายนิ้วมือรูป (Gemini Embedding 2) + ค้นใน pgvector
+  { key: "ai.image_search", th: "สแกนหาอะไหล่/วัตถุดิบด้วยรูป", en: "Find parts by photo", group: "ผลิต / งานทีม",
+    usedAt: "ปุ่มกล้องในตัวเลือกวัตถุดิบ (BOM · ใบงาน) · หน้าสแกนอะไหล่ · ทำลายนิ้วมือรูปอะไหล่ในคลัง", provider: "google", kind: "per_call",
+    offBehavior: "ปุ่มกล้องขึ้นว่ายังไม่พร้อม · ค้นด้วยการพิมพ์รหัส/ชื่อได้ตามปกติ", costHint: "~0.005 บาท/รูป (ทั้งตอนค้นและตอนเก็บรูปเข้าคลัง)",
+    files: ["lib/image-embed-server.ts"] },
 ];
 
 export const paidService = (key: string): PaidService | null => PAID_SERVICES.find((s) => s.key === key) ?? null;

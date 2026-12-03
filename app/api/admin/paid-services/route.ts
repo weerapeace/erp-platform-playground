@@ -102,6 +102,7 @@ function configured(p: PaidProvider): boolean | null {
     case "cloudflare": return has("CF_ACCOUNT_ID") && has("CF_AI_API_TOKEN");
     case "easyslip": return has("EASYSLIP_API_KEY");
     case "shippop": return has("SHIPPOP_API_KEY");
+    case "google": return has("GEMINI_API_KEY") || has("GOOGLE_AI_API_KEY");
     case "email": return emailProvider() !== null;
     case "line": return null;   // ตั้งในศูนย์ LINE (ฐานข้อมูล) — ดูที่หน้านั้น
   }

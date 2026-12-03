@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { BOM_COMPONENT_SELECT, mapBomComponentRow } from "@/lib/bom-component-row";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -30,8 +31,6 @@ export type BomComponent = {
   out_of_group?: boolean;           // รหัสตรงแต่อยู่นอกกลุ่มที่กรอง (โชว์ป้าย "นอกกลุ่ม")
 };
 
-type GroupEmbed = { name: string | null; loss_percent: number | null } | null;
-type UomEmbed = { name: string | null } | null;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = new URL(request.url).searchParams;
@@ -66,22 +65,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ? search.split(/[\s\-_#/.,()]+/).map((t) => t.replace(/[%_()*,]/g, "")).filter(Boolean).slice(0, 6)
     : [];
 
-  const SELECT = "id, code, name_th, fabric_width_cm, sheet_width_cm, sheet_length_cm, supply_form, cover_image_r2_key, standard_price, material_group_id, uom_id, grp:material_groups!material_group_id ( name, loss_percent ), uom:uoms!uom_id ( name )";
-  const mapRow = (r: Record<string, unknown>): BomComponent => {
-    const g = (Array.isArray(r.grp) ? r.grp[0] : r.grp) as GroupEmbed;
-    const u = (Array.isArray(r.uom) ? r.uom[0] : r.uom) as UomEmbed;
-    return {
-      id: String(r.id), code: String(r.code ?? ""), name: String(r.name_th ?? ""),
-      material_group_id: (r.material_group_id as string) ?? null,
-      material_type: g?.name ?? null, loss_percent: g?.loss_percent != null ? Number(g.loss_percent) : null,
-      fabric_width_cm: r.fabric_width_cm != null ? Number(r.fabric_width_cm) : null,
-      sheet_width_cm: r.sheet_width_cm != null ? Number(r.sheet_width_cm) : null,
-      supply_form: r.supply_form === "roll" || r.supply_form === "sheet" ? r.supply_form : null,
-      sheet_length_cm: r.sheet_length_cm != null ? Number(r.sheet_length_cm) : null,
-      uom_id: (r.uom_id as string) ?? null, uom_name: u?.name ?? null, image_key: (r.cover_image_r2_key as string) ?? null,
-      standard_price: r.standard_price != null ? Number(r.standard_price) : null,
-    };
-  };
+  const SELECT = BOM_COMPONENT_SELECT;
+  const mapRow = mapBomComponentRow;
 
   // ?ids=<uuid,uuid> → คืนเฉพาะตัวที่ขอ (รวมที่ปิดใช้แล้ว เพราะสูตรเก่าอาจยังอ้างอยู่) — ใช้ซิงก์ค่าจาก SKU เข้าบรรทัด BOM
   const ids = (sp.get("ids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 200);

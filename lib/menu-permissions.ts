@@ -25,6 +25,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/tasks/samples", prefixes: ["assets."], keys: ["attachments.upload"] },   // SAMPLE Images — ดู/ลง/ลบรูปในคลังไฟล์ + ย้ายเข้าใบงาน (แนบไฟล์)
   { href: "/master/skus", prefixes: ["products."], keys: ["attachments.upload", "attachments.delete"] },
   { href: "/master/parent-skus", sameAs: "/master/skus" },
+  { href: "/master/parts-images", keys: ["products.view", "products.edit", "attachments.upload", "admin.paid_services"] },   // รูปอะไหล่สำหรับค้นด้วยรูป (ดู · ใส่รูป · เก็บเข้าระบบค้น)
+  { href: "/parts-scan", keys: ["products.view"] },   // สแกนอะไหล่ด้วยรูป (มือถือหน้าโกดัง)
   { href: "/master/assets", prefixes: ["assets."] },
   { href: "/master/storage-rules", sameAs: "/master/assets" },
   { href: "/master/storage-plan", sameAs: "/master/assets" },   // แผนผังการเก็บไฟล์ (กระดานวาดเอง)

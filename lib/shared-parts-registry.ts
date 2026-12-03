@@ -489,6 +489,13 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "BOM ขอซื้อวัตถุดิบ · ป๊อปเลือกวัสดุ Design Library (แท็บรายการ/ค้นทั้งหมด)",
   },
   {
+    key: "image-search", label: "ค้นวัตถุดิบ/อะไหล่ด้วยรูป", code: "ImageSearchModal · ImageSearchPanel", category: "pick",
+    source: { path: "components/image-search" },
+    what: "ถ่าย/วาง/ลากรูปอะไหล่ → โชว์วัตถุดิบที่หน้าตาใกล้ที่สุด 20 อันดับ (รูป · รหัส · % ความใกล้ · สต็อก) ให้เลือกเอง · กรองหมวดก่อนค้น · ไม่เจอ = ผูกรูปกับรหัส (ย้อนกลับได้) · โหมด scan โชว์ที่เก็บ",
+    when: "ปุ่มกล้องในตัวเลือกวัตถุดิบ (มีให้แล้วใน MaterialPicker ทุกหน้า) · หน้าสแกนอะไหล่ /parts-scan",
+    notWhen: "ค้นด้วยการพิมพ์รหัส/ชื่อ ใช้ MaterialPicker · หารูปซ้ำในชุดอัปโหลด ใช้ lib/image-similarity (dHash ฟรี ไม่เสียเงิน)",
+  },
+  {
     key: "material-quick-pick", label: "เลือกวัสดุสินค้าแบบย่อ (ชิป + ค้น + ใช้บ่อย)", code: "MaterialQuickPick", category: "pick",
     source: { path: "components/material-quick-pick" },
     what: "เลือกวัสดุของสินค้า (ตาราง product_materials) แบบย่อ: ที่เลือกแล้วเป็นชิป ✕ + แนะนำจากข้อมูลฝ่ายผลิต + ค้นหา + ใช้บ่อย + ดูทั้งหมด · คืน id ตามลำดับที่กด ไม่บันทึกเอง",

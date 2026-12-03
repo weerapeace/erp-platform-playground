@@ -17,6 +17,7 @@ import { apiFetch, safeSearch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { Pager } from "@/components/pager";
+import { Icon } from "@/components/icon";
 import type { BomComponent } from "@/app/api/bom/components/route";
 import { RECENT_KEYS, loadRecent, pushRecent } from "@/lib/recent-picks";   // "ใช้ล่าสุด" ของกลาง
 
@@ -24,6 +25,8 @@ import { RECENT_KEYS, loadRecent, pushRecent } from "@/lib/recent-picks";   // "
 const SkuWizard = dynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });
 const MasterRecordDrawer = dynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
 const MaterialRequestForm = dynamic(() => import("@/components/material-request").then((m) => m.MaterialRequestForm), { ssr: false });
+// ค้นด้วยรูป (ปุ่มกล้อง) — โหลดเมื่อกดเท่านั้น
+const ImageSearchModal = dynamic(() => import("@/components/image-search").then((m) => m.ImageSearchModal), { ssr: false });
 
 export type { BomComponent };
 
@@ -87,7 +90,8 @@ export function ComponentPicker({ sku, name, imageKey, placeholder = "— เล
   const [loading, setLoading] = useState(false);
   const [showAll, setShowAll] = useState(false);   // ข้ามตัวกรองกลุ่ม
   const [recent, setRecent] = useState<BomComponent[]>([]);
-  const [fullOpen, setFullOpen] = useState(false);   // popup ค้นหาแบบเต็ม
+  const [imgOpen, setImgOpen] = useState(false);     // 📷 ค้นด้วยรูป
+  const [fullOpen, setFullOpen] = useState(false);  // popup ค้นหาแบบเต็ม
   const boxRef = useRef<HTMLDivElement>(null);
   const filtered = !!(allowedGroupCodes && allowedGroupCodes.length > 0 && !showAll);
   useEffect(() => { if (open) setRecent(loadRecentMat()); }, [open]);
@@ -121,7 +125,11 @@ export function ComponentPicker({ sku, name, imageKey, placeholder = "— เล
       <FloatingPanel anchorRef={boxRef} open={open} minWidth={520}>
         <div className="bg-white border border-slate-200 rounded-lg shadow-xl flex flex-col min-h-0 max-h-full">
           <div className="p-2 border-b border-slate-100 shrink-0">
-            <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหา รหัส / ชื่อวัตถุดิบ..." className="w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <div className="flex gap-1.5">
+              <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหา รหัส / ชื่อวัตถุดิบ..." className="w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <button type="button" onClick={() => { setImgOpen(true); setOpen(false); }} title="ค้นด้วยรูป — ถ่ายรูปอะไหล่ในมือ"
+                className="h-9 px-2.5 shrink-0 text-sm text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-50 flex items-center gap-1"><Icon name="camera" size={16} /><span className="hidden sm:inline">ค้นด้วยรูป</span></button>
+            </div>
             {allowedGroupCodes && allowedGroupCodes.length > 0 && (
               <label className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-500 cursor-pointer">
                 <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="rounded border-slate-300" />
@@ -164,6 +172,8 @@ export function ComponentPicker({ sku, name, imageKey, placeholder = "— เล
       </FloatingPanel>
       {/* ส่งคำที่พิมพ์ไว้ใน dropdown ต่อไปด้วย — เดิมกดค้นหาแบบเต็มแล้วต้องพิมพ์ใหม่ */}
       <MaterialSearchModal open={fullOpen} initialSearch={search} onClose={() => setFullOpen(false)} onPick={pick} allowedGroupCodes={filtered ? allowedGroupCodes : undefined} allowedTags={allowedTags} />
+      {/* 📷 ค้นด้วยรูป — เริ่มที่หมวด "ตามช่อง" (เปลี่ยนได้ในป๊อป) */}
+      {imgOpen && <ImageSearchModal open={imgOpen} onClose={() => setImgOpen(false)} onPick={pick} allowedGroupCodes={allowedGroupCodes} />}
     </div>
   );
 }
@@ -268,6 +278,7 @@ function MaterialSearchModal({ open, onClose, onPick, allowedGroupCodes, allowed
   const [copyMode, setCopyMode] = useState(false);       // ⧉ โหมดก๊อป: กดวัตถุดิบสักตัว = ก๊อป (ไม่ใช่เลือก)
   const [copying, setCopying] = useState(false);
   const [copyEditId, setCopyEditId] = useState<string | null>(null);   // เปิดตัวที่ก๊อปมาแก้สี/รหัส
+  const [imgOpen, setImgOpen] = useState(false);                       // 📷 ค้นด้วยรูป
   const refreshSearch = useCallback(() => { setRefreshKey((k) => k + 1); }, []);
   const doCopy = async (c: BomComponent) => {
     setCopying(true);
@@ -286,6 +297,7 @@ function MaterialSearchModal({ open, onClose, onPick, allowedGroupCodes, allowed
     <ERPModal open={open} onClose={onClose} size="lg" title="🔍 ค้นหาวัตถุดิบ"
       footer={<div className="flex items-center gap-2 w-full">
         <button onClick={() => setWizardOpen(true)} className="h-9 px-3 text-sm font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">➕ เพิ่ม SKU</button>
+        <button onClick={() => setImgOpen(true)} title="ถ่ายรูปอะไหล่ในมือ แล้วหาตัวที่หน้าตาใกล้ที่สุด" className="h-9 px-3 text-sm font-medium border border-blue-200 text-blue-700 rounded-lg hover:bg-blue-50 flex items-center gap-1"><Icon name="camera" size={16} /> ค้นด้วยรูป</button>
         <button onClick={() => setCopyMode((v) => !v)} className={`h-9 px-3 text-sm font-medium rounded-lg border ${copyMode ? "bg-amber-500 text-white border-amber-500" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>⧉ {copyMode ? "ยกเลิกก๊อป" : "copy SKU"}</button>
         {/* ไม่มีสิทธิ์สร้างเอง/ข้อมูลยังไม่ครบ → ส่งคำขอให้คนดูแลข้อมูลสร้างให้ (ของกลาง material-request) */}
         <button onClick={() => setReqOpen(true)} title="กรอกเท่าที่รู้ ส่งให้คนดูแลข้อมูลสร้าง SKU ให้"
@@ -309,6 +321,9 @@ function MaterialSearchModal({ open, onClose, onPick, allowedGroupCodes, allowed
 
     {/* ⧉ ก๊อปแล้ว → เปิดแก้สี/รหัสทันที (บันทึกแล้วรีเฟรชรายการ) */}
     {copyEditId && <MasterRecordDrawer moduleKey="skus-v2" apiPath="skus" recordId={copyEditId} startInEdit onClose={() => setCopyEditId(null)} onChanged={() => refreshSearch()} />}
+
+    {/* 📷 ค้นด้วยรูป — เลือกแล้วถือว่าเลือกจากป๊อปนี้ */}
+    {imgOpen && <ImageSearchModal open={imgOpen} onClose={() => setImgOpen(false)} onPick={onPick} allowedGroupCodes={allowedGroupCodes} />}
     </>
   );
 }
