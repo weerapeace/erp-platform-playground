@@ -10,7 +10,7 @@
  *          { rotate_qr: "staff"|"customer"|"admin"|"shop" }  เปลี่ยน QR (ใบเก่าใช้ไม่ได้ทันที · shop = QR รายร้านทุกร้าน)
  *          { shop_qr: "<partner_id>" }  → ลิงก์ QR รายร้าน (สแกนแล้วผูกร้านนั้นทันที)
  *          { decide: { link_id, action: approve|reject|undo, partner_id? } }  ตัดสินคำขอผูกร้าน (เหมือนในห้องแชต)
- *          { link_id, action }          ลูกค้าที่ผูกไลน์: unlink (ถอนผูก เก็บประวัติ) · relink (ย้อนการถอนผูก) · block · unblock · rename (+contact_name)
+ *          { link_id, action }          ลูกค้าที่ผูกไลน์: unlink (ถอนผูก เก็บประวัติ) · relink (ย้อนการถอนผูก) · block · unblock · rename (+contact_name) · set_portal (+contact_role, portal_sections · พอร์ทัลลูกค้า)
  * สิทธิ์: admin.users (เหมือนศูนย์ LINE) · ทุกการแก้ลง audit (changes: auditDiff)
  * พนักงาน: ปลดผูก/ระงับที่หน้า /payroll/line-members (ของเดิม) — ที่นี่ดูอย่างเดียว
  */
@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
+import { PORTAL_SECTIONS } from "@/lib/customer-portal";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { lineBot, lineBots, loadLineConfig, type LineConfig } from "@/lib/line-send";
 import {
@@ -114,7 +115,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 type Body = {
-  set_bot?: string; publish?: boolean; link_id?: string; action?: string; contact_name?: string;
+  set_bot?: string; publish?: boolean; link_id?: string; action?: string; contact_name?: string; contact_role?: string; portal_sections?: unknown;
   save_layout?: unknown; revert_layout?: number; reset_layout?: boolean; preview?: { key?: string; layout?: unknown };
   rotate_qr?: string; shop_qr?: string; decide?: { link_id?: string; action?: string; partner_id?: string | null };
 };
@@ -279,16 +280,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       case "unblock": if (t(b.status) !== "blocked") return err("รายการนี้ไม่ได้ถูกระงับ"); patch = { status: "linked", blocked_at: null }; break;
       case "relink": if (t(b.status) !== "unlinked") return err("รายการนี้ยังผูกอยู่"); patch = { status: "linked", unlinked_at: null }; break;   // ย้อนการถอนผูก
       case "rename": patch = { contact_name: t(body.contact_name).slice(0, 80) || null }; break;
+      case "set_portal": {   // พอร์ทัลลูกค้า ข้อ 3: บทบาท + ส่วนที่คนนี้เห็น (ติ๊กครบทุกส่วน/ไม่ติ๊ก = null = ทุกส่วน)
+        const want = Array.isArray(body.portal_sections) ? (body.portal_sections as unknown[]) : [];
+        const secs = PORTAL_SECTIONS.filter((x) => want.includes(x));
+        patch = { contact_role: t(body.contact_role).slice(0, 40) || null, portal_sections: secs.length && secs.length < PORTAL_SECTIONS.length ? secs : null };
+        break;
+      }
       default: return err("คำสั่งไม่ถูกต้อง");
     }
     const { error: e2 } = await admin.from("line_customer_links").update({ ...patch, updated_at: now }).eq("id", id);
     if (e2) return err(e2.code === "23505" ? "ไลน์นี้ผูกกับร้านอื่นอยู่แล้ว ย้อนไม่ได้" : "บันทึกไม่สำเร็จ กรุณาลองใหม่", e2.code === "23505" ? 409 : 500);
     await writeAudit(admin, {
-      action: body.action === "rename" ? "update" : `${body.action}_line_customer`, entityType: "line_customer_links", entityId: id,
+      action: body.action === "rename" || body.action === "set_portal" ? "update" : `${body.action}_line_customer`, entityType: "line_customer_links", entityId: id,
       actorId: user?.id ?? null, actorName: actor,
       metadata: { partner_id: t(b.partner_id), changes: auditDiff(b, patch) },
     });
-    if (body.action !== "rename") await syncCompanyMenuFor(admin, t(b.line_user_id));
+    if (body.action !== "rename" && body.action !== "set_portal") await syncCompanyMenuFor(admin, t(b.line_user_id));
     return NextResponse.json({ ok: true, error: null });
   }
 

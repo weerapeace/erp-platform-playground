@@ -50,7 +50,7 @@ describe("ไลน์บริษัท รอบ 4 — หน้าเล็�
 
   it("ปุ่มลูกค้า สถานะงาน/ตารางส่งงาน = เปิดหน้าเล็ก · เมนูเก่าตอบลิงก์", () => {
     const b = richMenuBody("customer", DEFAULT_COMPANY_LAYOUT, { liffId: "L" }) as { areas: { action: { type: string; uri?: string } }[] };
-    expect(b.areas.filter((a) => a.action.type === "uri").map((a) => a.action.uri)).toEqual([liffPageLink("L", "orders"), liffPageLink("L", "schedule")]);
+    expect(b.areas.filter((a) => a.action.type === "uri").map((a) => a.action.uri)).toEqual([liffPageLink("L", "portal"), liffPageLink("L", "schedule")]);
     expect(companyReplyText("customer", "orders", null, "L")).toContain("?me=orders");
   });
 });

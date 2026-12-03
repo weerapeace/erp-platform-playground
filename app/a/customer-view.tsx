@@ -125,7 +125,7 @@ function StageBar({ stage }: { stage: SoLineStage }) {
   );
 }
 
-function OrdersPage({ orders }: { orders: CustomerOrder[] }) {
+export function OrdersPage({ orders }: { orders: CustomerOrder[] }) {
   const [open, setOpen] = useState<string | null>(orders.find((o) => !o.shipped)?.id ?? null);
   if (orders.length === 0) return <Box tone="muted" title="ยังไม่มีงานในระบบ" body="ถ้าสั่งงานไปแล้วแต่ยังไม่ขึ้น พิมพ์ถามในแชตได้เลย" />;
   return (

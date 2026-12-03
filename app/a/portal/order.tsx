@@ -1,0 +1,11 @@
+"use client";
+// พอร์ทัลลูกค้า — หน้าส่วน "order" · หลังบ้าน lib/customer-portal/order-server.ts · props ดู ./types.ts
+// ยังไม่ได้ทำ — session ของส่วนนี้เติมต่อ (แก้แค่ไฟล์ของส่วนนี้)
+import { PORTAL_SECTION_META } from "@/lib/customer-portal";
+import { ComingSoon } from "./coming-soon";
+import type { PortalSectionProps } from "./types";
+
+export function OrderSection(_props: PortalSectionProps) {
+  const m = PORTAL_SECTION_META.order;
+  return <ComingSoon icon={m.icon} label={m.label} />;
+}

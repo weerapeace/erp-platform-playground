@@ -27,7 +27,7 @@ export const COMPANY_MENU_LABEL: Record<CompanyMenuKind, string> = {
 export type CompanyAction =
   | "i_am_staff" | "i_am_customer" | "talk"
   | "payslip" | "warning" | "piecework" | "upload" | "attendance" | "notify" | "help" | "tasks"
-  | "orders" | "schedule" | "products" | "designs" | "quotes"
+  | "orders" | "schedule" | "portal" | "products" | "designs" | "quotes"
   | "overview" | "all_staff" | "all_orders" | "chat_queue";
 
 /** ทะเบียนปุ่มที่มีได้ — ชื่อ/คำอธิบายตั้งต้น + ใส่ได้ในเมนูชุดไหน */
@@ -45,6 +45,7 @@ export const COMPANY_ACTIONS: Record<CompanyAction, { label: string; hint: strin
   upload: { label: "ส่งไฟล์งาน", hint: "ส่งไฟล์เข้าระบบ", kinds: ["employee", "customer"] },
   orders: { label: "เช็คสถานะงาน", hint: "ผลิตถึงไหนแล้ว", kinds: ["customer"] },
   schedule: { label: "ตารางส่งงาน", hint: "ปฏิทินนัดส่ง", kinds: ["customer"] },
+  portal: { label: "ร้านของฉัน", hint: "สถานะ·สั่งของ·รูป·ยอดค้าง", kinds: ["customer"] },
   products: { label: "สินค้าของฉัน", hint: "รูปและรหัสสินค้า", kinds: ["customer"] },
   designs: { label: "งานออกแบบ", hint: "ตัวอย่างที่กำลังทำ", kinds: ["customer"] },
   quotes: { label: "ใบเสนอราคา", hint: "ใบที่ส่งให้คุณ", kinds: ["customer"] },
@@ -68,7 +69,7 @@ const btn = (act: CompanyAction): CompanyMenuButton => ({ act, label: COMPANY_AC
 export const DEFAULT_COMPANY_LAYOUT: CompanyMenuLayout = {
   guest: [btn("i_am_staff"), btn("i_am_customer"), btn("talk")],
   employee: [btn("payslip"), btn("warning"), btn("piecework"), btn("tasks"), btn("help")],
-  customer: [btn("orders"), btn("schedule"), btn("talk"), btn("products")],
+  customer: [btn("portal"), btn("schedule"), btn("talk"), btn("products")],   // พอร์ทัลลูกค้าแทน "เช็คสถานะงาน" (2026-12-03 · สถานะงานเป็นแท็บแรกของพอร์ทัล)
   admin: [btn("overview"), btn("tasks"), btn("all_staff"), btn("all_orders"), btn("chat_queue")],
 };
 
@@ -177,10 +178,10 @@ export const TAB_POSTBACK_PREFIX = "cmptab=";
 
 /** ตัวเมนูที่ส่งให้ LINE สร้าง (POST /v2/bot/richmenu) */
 /** ปุ่มที่เปิดหน้าเล็กในไลน์ได้ทันที (รอบ 3 พนักงาน · รอบ 4 ลูกค้า) — มีรหัส LIFF = ปุ่มเปิดลิงก์ ไม่ต้องรอบอทตอบ */
-export type LiffPageAction = "payslip" | "warning" | "piecework" | "orders" | "schedule" | "tasks";
-export const LIFF_PAGE_ACTIONS: readonly LiffPageAction[] = ["payslip", "warning", "piecework", "orders", "schedule", "tasks"];
+export type LiffPageAction = "payslip" | "warning" | "piecework" | "orders" | "schedule" | "tasks" | "portal";
+export const LIFF_PAGE_ACTIONS: readonly LiffPageAction[] = ["payslip", "warning", "piecework", "orders", "schedule", "tasks", "portal"];
 const isLiffPageAction = (a: CompanyAction): a is LiffPageAction => (LIFF_PAGE_ACTIONS as readonly string[]).includes(a);
-const LIFF_PAGE_NAME: Record<LiffPageAction, string> = { payslip: "สลิปเงินเดือน", warning: "ใบเตือน", piecework: "งานเหมา", orders: "สถานะงาน", schedule: "ตารางส่งงาน", tasks: "งานของฉัน (Task)" };
+const LIFF_PAGE_NAME: Record<LiffPageAction, string> = { payslip: "สลิปเงินเดือน", warning: "ใบเตือน", piecework: "งานเหมา", orders: "สถานะงาน", schedule: "ตารางส่งงาน", tasks: "งานของฉัน (Task)", portal: "พอร์ทัลร้าน" };
 export const liffPageLink = (liffId: string, act: LiffPageAction) => `https://liff.line.me/${liffId}?me=${act}`;
 
 /** ปุ่ม "ฉันเป็นพนักงาน/ลูกค้า" ของคนที่ยังไม่ผูก = เปิดหน้ายืนยันตัวตนทันที (cq=menu.staff|menu.customer · lib/line-company-qr) */

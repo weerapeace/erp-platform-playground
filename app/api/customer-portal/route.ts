@@ -1,0 +1,29 @@
+/**
+ * พอร์ทัลลูกค้า (LIFF /a?me=portal) — POST { id_token, section, op, body?, as_partner? }
+ * ไม่ต้องล็อกอิน ERP: ร้านมาจาก id_token ของ LINE ที่ตรวจใหม่ทุกครั้ง · as_partner ใช้ได้เฉพาะไลน์แอดมิน (อ่านอย่างเดียว)
+ * ทุกคำตอบผ่านตัวกันข้อมูลภายในหลุด + ลงประวัติ — lib/customer-portal-server.ts
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { PortalUserError } from "@/lib/customer-portal";
+import { portalCtxFromLine, runPortal } from "@/lib/customer-portal-server";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+export async function POST(req: NextRequest) {
+  let body: Record<string, unknown>;
+  try { body = await req.json(); } catch { return NextResponse.json({ data: null, error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
+  try {
+    const admin = supabaseAdmin();
+    const who = await portalCtxFromLine(admin, body);
+    if (!("ctx" in who)) return NextResponse.json({ data: { gate: who.gate, ...(who.adminPick ? { admin: who.adminPick } : {}) }, error: null }, { headers: NO_STORE });
+    return NextResponse.json({ data: await runPortal(admin, who.ctx, body, who.adminPick), error: null }, { headers: NO_STORE });
+  } catch (e) {
+    if (e instanceof PortalUserError) return NextResponse.json({ data: null, error: e.message }, { status: 400, headers: NO_STORE });
+    console.error("[customer-portal]", e);
+    return NextResponse.json({ data: null, error: "โหลดไม่สำเร็จ กรุณาลองใหม่" }, { status: 500, headers: NO_STORE });
+  }
+}

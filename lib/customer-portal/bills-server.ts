@@ -1,0 +1,11 @@
+/**
+ * พอร์ทัลลูกค้า — ส่วน "ยอดค้างชำระ (ใบวางบิล)" (หลังบ้าน) · หน้า app/a/portal/bills.tsx · กติกาตัวจัดการ: lib/customer-portal/types.ts
+ * ยังไม่ได้ทำ — session ของส่วนนี้เติมต่อ (แก้แค่ไฟล์ของส่วนนี้)
+ */
+import { PORTAL_NOT_READY, type PortalHandler } from "./types";
+import { PortalUserError } from "@/lib/customer-portal";
+
+export const billsHandler: PortalHandler = async (_admin, _ctx, op) => {
+  if (op === "list") return PORTAL_NOT_READY;
+  throw new PortalUserError("ยังไม่เปิดให้ใช้ส่วนนี้");
+};

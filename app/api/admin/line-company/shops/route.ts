@@ -17,7 +17,7 @@ type Row = Record<string, unknown>;
 const t = (v: unknown) => String(v ?? "").trim();
 const one = (v: unknown): Row | null => (Array.isArray(v) ? ((v[0] as Row) ?? null) : v && typeof v === "object" ? (v as Row) : null);
 
-export type LineShopPerson = { id: string; status: string; contact_name: string; line_name: string; linked_at: string | null; unlinked_at: string | null };
+export type LineShopPerson = { id: string; status: string; contact_name: string; line_name: string; linked_at: string | null; unlinked_at: string | null; contact_role: string; portal_sections: string[] | null };
 export type LineShopRow = { id: string; name: string; code: string; people: LineShopPerson[]; open_orders: number; missing_due: number; last_order: string | null };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     admin.from("so_orders").select("customer_id,order_date,status,due_date,partners_v2(display_name,code,is_active)")
       .neq("status", "cancelled").is("merged_into_id", null).gte("order_date", since).order("order_date", { ascending: false }).limit(3000),
     admin.from("line_customer_links")
-      .select("id,status,partner_id,contact_name,line_display_name,linked_at,unlinked_at,requested_shop,requested_at,partners_v2(display_name,code,is_active)")
+      .select("id,status,partner_id,contact_name,contact_role,portal_sections,line_display_name,linked_at,unlinked_at,requested_shop,requested_at,partners_v2(display_name,code,is_active)")
       .neq("status", "rejected").order("linked_at", { ascending: false }).limit(2000),
   ]);
   if (so.error || links.error) return NextResponse.json({ error: "โหลดรายชื่อร้านไม่สำเร็จ กรุณาลองใหม่" }, { status: 503 });
@@ -50,7 +50,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   for (const r of (links.data ?? []) as Row[]) {
     if (t(r.status) === "pending") { pending.push({ id: t(r.id), requested_shop: t(r.requested_shop), contact_name: t(r.contact_name), line_name: t(r.line_display_name), requested_at: (r.requested_at as string) ?? null }); continue; }
     const s = shopOf(t(r.partner_id), one(r.partners_v2)); if (!s) continue;
-    s.people.push({ id: t(r.id), status: t(r.status), contact_name: t(r.contact_name), line_name: t(r.line_display_name), linked_at: (r.linked_at as string) ?? null, unlinked_at: (r.unlinked_at as string) ?? null });
+    s.people.push({ id: t(r.id), status: t(r.status), contact_name: t(r.contact_name), line_name: t(r.line_display_name), linked_at: (r.linked_at as string) ?? null, unlinked_at: (r.unlinked_at as string) ?? null, contact_role: t(r.contact_role), portal_sections: Array.isArray(r.portal_sections) ? (r.portal_sections as string[]) : null });
   }
   const live = (s: LineShopRow) => s.people.filter((p) => p.status === "linked" || p.status === "blocked").length;
   const list = [...shops.values()].sort((a, b) => live(b) - live(a) || (b.last_order ?? "").localeCompare(a.last_order ?? ""));
