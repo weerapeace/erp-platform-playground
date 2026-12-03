@@ -2,6 +2,7 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { BomLine, BomSize } from "./route";
 import { cleanLineShape } from "@/lib/pattern-shape";
+import { cleanSkuAck } from "@/lib/bom-sku-drift";
 
 /** แทนที่ไซส์ทั้งชุดของสูตร (bom_sizes) */
 export async function saveBomSizes(admin: ReturnType<typeof supabaseAdmin>, bomCode: string, sizes: BomSize[]) {
@@ -41,7 +42,8 @@ export function lineToRow(l: BomLine, bomCode: string, idx: number): Record<stri
     size_values:      l.size_values && typeof l.size_values === "object" ? l.size_values : {},
     no_rotate:        !!l.no_rotate,
     supply_form:      l.supply_form === "roll" || l.supply_form === "sheet" ? l.supply_form : null,
-    shape:            cleanLineShape(l.shape),   // รูปทรงที่วาด (โหมดวาดชิ้น) — ผิดรูป = null
+    shape:            cleanLineShape(l.shape),
+    sku_ack:          cleanSkuAck(l.sku_ack),   // "คงค่าสูตร" — ค่าของ SKU ที่ยอมรับไว้ (lib/bom-sku-drift)   // รูปทรงที่วาด (โหมดวาดชิ้น) — ผิดรูป = null
     is_active:        true,
   };
 }

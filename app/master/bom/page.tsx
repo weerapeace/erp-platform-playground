@@ -17,6 +17,7 @@ import { useToast } from "@/components/toast";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { BomLineEditor, ComponentPicker, emptyLine, type EditorLine } from "./line-editor";
+import type { SkuAck, SkuLive } from "@/lib/bom-sku-drift";
 import { cleanLineShape } from "@/lib/pattern-shape";
 import { useT } from "@/components/i18n";
 import { PieceworkLines, type PieceLine } from "./piecework-lines";
@@ -44,6 +45,7 @@ type BomLineRow = {
   sku_id: string | null; image_key: string | null; uom_id: string | null;
   size_variant?: boolean; size_dim?: string | null; size_values?: Record<string, number> | null;
   shape?: unknown;   // รูปทรงที่วาด (โหมดวาดชิ้น)
+  sku_live?: SkuLive | null; sku_missing?: boolean; sku_ack?: SkuAck | null;   // 🔗 สูตรตาม SKU (lib/bom-sku-drift)
 };
 type BomSizeRow = { label: string; sort?: number };
 
@@ -147,6 +149,7 @@ export default function BomWorkspacePage() {
     no_rotate: !!l.no_rotate,
     supply_form: l.supply_form === "roll" || l.supply_form === "sheet" ? l.supply_form : null,
     shape: cleanLineShape(l.shape),
+    sku_live: l.sku_live ?? null, sku_missing: !!l.sku_missing, sku_ack: l.sku_ack ?? null,
   }));
 
   const loadFormById = async (id: string, bomCode?: string): Promise<FormState> => {
@@ -241,7 +244,11 @@ export default function BomWorkspacePage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const sku = sp.get("open");
-    if (sku) void openBySku(sku, sp.get("newver") === "1", sp.get("name") ?? "");
+    const bomId = sp.get("bom");   // เปิดสูตรตรงตัว (จากหน้ารวม /master/bom/sku-sync)
+    if (bomId) {
+      setLoadingForm(true); setFormErr(null); setForm(emptyForm());
+      loadFormById(bomId).then((f) => { setForm(f); setDirty(false); }).catch((e) => setFormErr(e instanceof Error ? e.message : "โหลดสูตรไม่ได้")).finally(() => setLoadingForm(false));
+    } else if (sku) void openBySku(sku, sp.get("newver") === "1", sp.get("name") ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -334,6 +341,7 @@ export default function BomWorkspacePage() {
         no_rotate: !!l.no_rotate,
         supply_form: l.supply_form ?? null,
         shape: l.shape ?? null,
+        sku_ack: l.sku_ack ?? null,
       })),
       sizes: form.sizes,
     };

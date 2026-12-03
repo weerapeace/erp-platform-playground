@@ -57,6 +57,8 @@ export type BomLine = {
   supply_form?:    "roll" | "sheet" | null;
   /** รูปทรงชิ้นที่วาด (โหมดวาดชิ้น) — lib/pattern-shape LineShape · ตรวจที่ lineToRow (cleanLineShape) */
   shape?:          unknown;
+  /** "คงค่าสูตร" — ค่าของ SKU ณ ตอนกด (ไม่เตือนซ้ำจนกว่า SKU เปลี่ยนอีก) · lib/bom-sku-drift */
+  sku_ack?:        unknown;
 };
 
 export type BomSize = { label: string; sort?: number };

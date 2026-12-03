@@ -35,6 +35,7 @@ import { ComponentPicker } from "@/components/material-picker";
 import { FreeTextPicker } from "@/components/free-text-picker";
 import { Icon } from "@/components/icon";
 import { fabricQty, resolveSupplyForm, sheetUnitFor, type SupplyForm } from "@/lib/bom-calc";
+import { ackFrom, skuDrift, type SkuAck, type SkuLive } from "@/lib/bom-sku-drift";
 import dynamic from "next/dynamic";
 import { useLang, useT } from "@/components/i18n";
 import { bomTypeLabel, bomUomLabel, SIZE_DIM_EN, SLOT_EN } from "@/lib/bom-i18n";
@@ -83,6 +84,10 @@ export type EditorLine = {
   supply_form?:   SupplyForm | null;
   /** รูปทรงชิ้นที่วาด (โหมดวาดชิ้น) — null/ไม่มี = กว้าง×ยาวแบบเดิม · bom_lines.shape */
   shape?:         LineShape | null;
+  /** 🔗 สูตรตาม SKU (lib/bom-sku-drift) — ค่าของ SKU ตอนเปิดสูตร · รหัสหาไม่เจอ · ค่าที่กด "คงค่าสูตร" ไว้ */
+  sku_live?:      SkuLive | null;
+  sku_missing?:   boolean;
+  sku_ack?:       SkuAck | null;
 };
 export const SIZE_DIMS: [string, string][] = [["cut_length", "ยาว"], ["cut_width", "กว้าง"], ["pieces", "ชิ้น"], ["qty", "จำนวน"]];
 // คอลัมน์ที่โชว์ในมุมมอง BASIC (ที่เหลือซ่อน: ช่อง/สถานะ/บล็อกตัด/หน้ากว้าง/%เผื่อเสีย/พื้นที่/ทางเลือก/ผันไซส์)
@@ -193,6 +198,7 @@ function replacePatch(c: BomComponent): Partial<EditorLine> {
     sheet_width: c.sheet_width_cm ?? 0, sheet_length: c.sheet_length_cm ?? 0,
     supply_form: c.supply_form ?? null,
     uom: c.uom_name ?? "", uom_id: c.uom_id ?? null,
+    sku_live: null, sku_missing: false, sku_ack: null,   // เลือกตัวใหม่ = ค่าล่าสุดของ SKU แล้ว ไม่ต้องเตือน
   };
 }
 // ปุ่มเปลี่ยนวัตถุดิบทั้งกลุ่ม (โผล่ที่หัวกลุ่มเมื่อจัดกลุ่มตามวัตถุดิบ)
@@ -703,6 +709,7 @@ export function BomLineEditor({
     supply_form: c.supply_form ?? l.supply_form ?? null,
     waste_percent: c.loss_percent ?? l.waste_percent,
     uom: c.uom_name ?? l.uom, uom_id: c.uom_id ?? l.uom_id,
+    sku_live: null, sku_missing: false, sku_ack: null,   // เลือกตัวใหม่ = ค่าล่าสุดของ SKU แล้ว ไม่ต้องเตือน
   });
 
   // เพิ่มวัตถุดิบใหม่จากปุ่ม "+ เพิ่มวัตถุดิบ" (เลือกจาก dropdown ได้เลย) → เพิ่มแถวที่ตั้งค่าครบ + คิดปริมาณ
@@ -771,6 +778,54 @@ export function BomLineEditor({
     }));
     toast.success(t(`อัปเดต ${syncPreview.targets.length} บรรทัดตามค่า SKU แล้ว — อย่าลืมกด "บันทึกสูตร"`, `Updated ${syncPreview.targets.length} lines from the SKU — remember to Save`));
     setSyncPreview(null);
+  };
+  // ───── 🔗 สูตรตาม SKU: ป้าย "SKU เปลี่ยน" ต่อบรรทัด + ปุ่ม อัปเดต / คงค่าสูตร (lib/bom-sku-drift · เจ้าของเลือก 2026-12-03) ─────
+  // ค่าที่กระทบการคำนวณไม่ทับเงียบ ๆ · อัปเดต = ทับค่าของ SKU แล้วคิดปริมาณใหม่ · คงค่าสูตร = จำค่า SKU ตอนนี้ ไม่เตือนซ้ำจนกว่า SKU เปลี่ยนอีก
+  // ย้อนได้ (ปุ่มย้อนกลับในแจ้งผล + Ctrl+Z) · ยังต้องกด "บันทึกสูตร" · ประวัติจดตอนบันทึก
+  const driftOf = (l: EditorLine) => (l.free_text ? [] : skuDrift(l, l.sku_live, lang));
+  const driftKeys = lines.filter((l) => driftOf(l).length > 0).map((l) => l.key);
+  const orphanCount = lines.filter((l) => l.sku_missing && !l.free_text && !!l.component_sku).length;
+  const applyDrift = (keys: string[], mode: "update" | "keep") => {
+    const set = new Set(keys); const prev = lines; let n = 0;
+    const next = lines.map((l) => {
+      if (!set.has(l.key) || !l.sku_live) return l;
+      const d = driftOf(l); if (!d.length) return l;
+      n++;
+      if (mode === "keep") return { ...l, sku_ack: ackFrom(l.sku_live, l.sku_ack) };
+      const patch: Partial<EditorLine> = {};
+      for (const c of d) {
+        if (c.field === "uom") { patch.uom = String(c.value); if (l.sku_live.uom_id) patch.uom_id = l.sku_live.uom_id; }
+        else if (c.field === "supply_form") patch.supply_form = c.value as SupplyForm;
+        else patch[c.field] = Number(c.value);
+      }
+      return recalc({ ...l, ...patch });
+    });
+    if (!n) return;
+    setUndoStack((u) => [...u, prev].slice(-50)); setRedoStack([]);
+    onChange(next);
+    toast.undo(mode === "update"
+      ? t(`อัปเดตตาม SKU ${n} บรรทัด — อย่าลืมกด "บันทึกสูตร"`, `Updated ${n} line(s) from the SKU — remember to Save`)
+      : t(`คงค่าสูตรไว้ ${n} บรรทัด (ไม่เตือนจนกว่า SKU เปลี่ยนอีก) — อย่าลืมกด "บันทึกสูตร"`, `Kept the BOM values on ${n} line(s) — remember to Save`),
+      () => onChange(prev), { ms: 8000 });
+  };
+  const driftNote = (l: EditorLine) => {
+    if (l.free_text) return null;
+    if (l.sku_missing && l.component_sku) return (
+      <div className="mt-1 flex items-center gap-1 text-[11px] text-rose-700">
+        <Icon value="i:alert-triangle" className="text-[12px] shrink-0" />
+        <span>{t("ไม่พบรหัสนี้ใน SKU แล้ว — กดช่องวัตถุดิบเพื่อเลือก SKU ใหม่", "This code is no longer an SKU — pick the new SKU in the material box")}</span>
+      </div>
+    );
+    const d = driftOf(l); if (!d.length) return null;
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]" data-sku-drift>
+        <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800">{t("SKU เปลี่ยน", "SKU changed")}: {d.map((x) => `${x.label} ${x.from} → ${x.to}`).join(" · ")}</span>
+        {!readonly && (<>
+          <button type="button" onClick={() => applyDrift([l.key], "update")} className="h-6 px-2 rounded border border-amber-300 text-amber-800 hover:bg-amber-50">{t("อัปเดต", "Update")}</button>
+          <button type="button" onClick={() => applyDrift([l.key], "keep")} title={t("ใช้ค่าในสูตรต่อ — ไม่เตือนจนกว่า SKU จะเปลี่ยนอีก", "Keep the BOM value — no warning until the SKU changes again")} className="h-6 px-2 rounded border border-slate-200 text-slate-600 hover:bg-slate-50">{t("คงค่าสูตร", "Keep BOM value")}</button>
+        </>)}
+      </div>
+    );
   };
   const linesOfSameSku = (d: EditorLine) => lines.filter((l) => !l.free_text && ((d.component_id && l.component_id === d.component_id) || (!!d.component_sku && l.component_sku === d.component_sku)));
 
@@ -864,6 +919,7 @@ export function BomLineEditor({
             className="shrink-0 h-7 px-1.5 text-[11px] text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded">🔍</button>
         </div>
       ) : (
+        <div>
         <div className="flex items-center gap-1">
           <div className="flex-1 min-w-0"><ComponentPicker sku={l.component_sku} name={l.component_name} imageKey={l.image_key} onPick={(c) => u(pickComponent(l, c))} allowedGroupCodes={l.slot_code ? SLOT_GROUP_CODES[l.slot_code] : undefined} /></div>
           {l.shape && <span title={t("ชิ้นนี้วาดไว้ — แก้รูปที่โหมดวาดชิ้น", "Drawn piece — edit it in Draw pieces")} className="shrink-0 text-indigo-500"><Icon value="i:vector-bezier" className="text-[13px]" /></span>}
@@ -876,6 +932,8 @@ export function BomLineEditor({
               onClick={() => u({ free_text: true })}
               className="shrink-0 h-7 px-1.5 text-[11px] text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded">✏️</button>
           )}
+        </div>
+        {driftNote(l)}
         </div>
       ),
     },
@@ -1110,6 +1168,14 @@ export function BomLineEditor({
             ))}
           </div>
         </div>
+        {mode === "table" && (driftKeys.length > 0 || orphanCount > 0) && (
+          <div className="flex items-center gap-1 text-xs" data-sku-drift-summary>
+            {driftKeys.length > 0 && <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800">{t(`SKU เปลี่ยน ${driftKeys.length} บรรทัด`, `${driftKeys.length} line(s) changed in SKU`)}</span>}
+            {orphanCount > 0 && <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700">{t(`ไม่พบรหัส ${orphanCount} บรรทัด`, `${orphanCount} missing code(s)`)}</span>}
+            {!readonly && driftKeys.length > 0 && <button type="button" onClick={() => applyDrift(driftKeys, "update")} className="h-7 px-2.5 border border-amber-300 text-amber-800 rounded-lg hover:bg-amber-50">{t("อัปเดตทั้งใบ", "Update all")}</button>}
+            <a href="/master/bom/sku-sync" target="_blank" rel="noreferrer" title={t("ดูทุกสูตรที่ต้องอัปเดตตาม SKU", "See every BOM that needs updating")} className="text-slate-500 hover:text-blue-600 underline">{t("ทุกสูตร", "All BOMs")}</a>
+          </div>
+        )}
         {!readonly && mode === "table" && (
           <div className="flex items-center gap-1">
             <button type="button" onClick={() => void prepareSync(lines, t("ทั้งสูตร", "whole BOM"))} disabled={syncBusy || !lines.length}

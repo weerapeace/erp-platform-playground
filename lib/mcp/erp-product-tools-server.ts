@@ -239,11 +239,15 @@ async function renameSku(ctx: AiConnectCtx, args: Record<string, unknown>): Prom
   if ((taken ?? []).length) return err(`${next} is already used by another SKU.`);
   const used = await skuUsage(ctx, sku.id, sku.code);
   if (used.length) return json({ say: T(ctx, `เปลี่ยนรหัส ${sku.code} ไม่ได้ครับ ถูกใช้อยู่ที่ ${used.join(" · ")}`, `Can't change ${sku.code} — it is used in: ${used.join(" · ")}`), result: "blocked", used_in: used, why: "Those records reference this code; changing it would break the link. Add a new SKU instead if needed." });
-  if (args.confirm !== true) return json({ say: T(ctx, `เปลี่ยนรหัส ${sku.code} → ${next} ยืนยันไหมครับ`, `Change ${sku.code} → ${next}. Confirm?`), will_change: { old: sku.code, new: next }, next: "Call again with confirm=true after a yes." });
+  // สูตร BOM ที่ใช้รหัสนี้ — ไม่ห้ามเปลี่ยน (DB trigger trg_bom_lines_follow_sku เปลี่ยนรหัสในสูตรตามให้เอง) แต่บอกผู้ใช้ก่อนยืนยัน
+  const { data: bl } = await ctx.admin.from("bom_lines").select("bom_code").eq("component_sku", sku.code).not("is_active", "is", false).limit(2000);
+  const bomLines = (bl ?? []) as { bom_code: string }[]; const bomCount = new Set(bomLines.map((b) => b.bom_code)).size;
+  const bomNote = bomCount ? T(ctx, ` · รหัสนี้อยู่ในสูตรผลิต (BOM) ${bomCount} สูตร — สูตรจะเปลี่ยนเป็นรหัสใหม่ให้เอง`, ` · used in ${bomCount} BOM(s) — they will switch to the new code automatically`) : "";
+  if (args.confirm !== true) return json({ say: T(ctx, `เปลี่ยนรหัส ${sku.code} → ${next} ยืนยันไหมครับ`, `Change ${sku.code} → ${next}. Confirm?`) + bomNote, will_change: { old: sku.code, new: next }, used_in_boms: bomCount, next: "Call again with confirm=true after a yes." });
   const { error } = await ctx.admin.from("skus_v2").update({ code: next, updated_at: new Date().toISOString() }).eq("id", sku.id);
   if (error) return err(`The ERP couldn't change the code: ${error.message}`);
   await writeAudit(ctx.admin, { action: "ai_connect.sku_rename", entityType: "skus_v2", entityId: sku.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { old_code: sku.code, new_code: next, code: next, via: viaLabel(ctx.token.client), changes: { code: { old: sku.code, new: next } } } });
-  return json({ say: T(ctx, `เปลี่ยนรหัสเป็น ${next} แล้วครับ`, `Code changed to ${next}.`), result: "saved", old: sku.code, new: next, erp_link: link(`/master/parent-skus?open=${sku.parent_sku_id}`), undo: "undo_last puts the old code back." });
+  return json({ say: T(ctx, `เปลี่ยนรหัสเป็น ${next} แล้วครับ`, `Code changed to ${next}.`) + bomNote, result: "saved", used_in_boms: bomCount, old: sku.code, new: next, erp_link: link(`/master/parent-skus?open=${sku.parent_sku_id}`), undo: "undo_last puts the old code back." });
 }
 export async function undoSkuRename(ctx: AiConnectCtx, id: string | null, m: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
   const oldCode = String(m.old_code ?? "");

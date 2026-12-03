@@ -57,17 +57,18 @@ export async function GET(
   // เติมข้อมูลจาก SKU (ชนิด/หน้ากว้าง/รูป/loss) ให้แต่ละบรรทัด — ดึงสดตอนเปิดสูตร
   const rawLines = (lines ?? []) as Array<Record<string, unknown>>;
   const codes = [...new Set(rawLines.map((l) => l.component_sku).filter(Boolean) as string[])];
-  const skuMap = new Map<string, { id: string; material_type: string | null; face: number | null; loss: number | null; image: string | null; uom_id: string | null; uom_name: string | null; sheet_w: number | null; sheet_l: number | null; supply_form: string | null }>();
+  const skuMap = new Map<string, { id: string; material_type: string | null; face: number | null; loss: number | null; image: string | null; uom_id: string | null; uom_name: string | null; sheet_w: number | null; sheet_l: number | null; supply_form: string | null; name: string | null }>();
   if (codes.length > 0) {
     const { data: skus } = await supabase
       .from("skus_v2")
-      .select("id, code, fabric_width_cm, cover_image_r2_key, uom_id, grp:material_groups!material_group_id ( name, loss_percent ), uom:uoms!uom_id ( name ), sheet_width_cm, sheet_length_cm, supply_form")
+      .select("id, code, name_th, fabric_width_cm, cover_image_r2_key, uom_id, grp:material_groups!material_group_id ( name, loss_percent ), uom:uoms!uom_id ( name ), sheet_width_cm, sheet_length_cm, supply_form")
       .in("code", codes);
     for (const s of (skus ?? []) as Array<Record<string, unknown>>) {
       const g = (Array.isArray(s.grp) ? s.grp[0] : s.grp) as { name?: string; loss_percent?: number } | null;
       const u = (Array.isArray(s.uom) ? s.uom[0] : s.uom) as { name?: string } | null;
       skuMap.set(String(s.code), {
         id: String(s.id),
+        name: (s.name_th as string) || null,
         material_type: g?.name ?? null,
         face: s.fabric_width_cm != null ? Number(s.fabric_width_cm) : null,
         sheet_w: s.sheet_width_cm != null ? Number(s.sheet_width_cm) : null,
@@ -82,13 +83,18 @@ export async function GET(
   }
   const enriched = rawLines.map((l) => {
     const sku = l.component_sku ? skuMap.get(String(l.component_sku)) : undefined;
-    if (!sku) return l;
+    // รหัสที่หาไม่เจอใน SKU แล้ว (ถูกลบ/เปลี่ยนรหัสก่อนมีระบบตามรหัส) → หน้าแก้สูตรขึ้นป้ายแดงให้เลือก SKU ใหม่
+    if (!sku) return l.component_sku ? { ...l, sku_missing: true } : l;
     const lineFace = Number(l.face_width_cm) || 0;
     const lineWaste = Number(l.waste_percent) || 0;
     const lineUom = (l.uom as string) || "";
     return {
       ...l,
       sku_id:        sku.id,
+      // ชื่อตาม SKU เสมอ (บันทึกสูตรแล้วชื่อในสูตรก็อัปเดตตาม) · lib/bom-sku-drift
+      component_name: sku.name || l.component_name,
+      // ค่าของ SKU ตอนนี้ — หน้าแก้สูตรเทียบกับค่าของบรรทัด → ป้าย "SKU เปลี่ยน" + ปุ่ม อัปเดต/คงค่าสูตร
+      sku_live: { name: sku.name, face_width_cm: sku.face, sheet_width: sku.sheet_w, sheet_length: sku.sheet_l, uom: sku.uom_name, uom_id: sku.uom_id, supply_form: sku.supply_form },
       material_type: l.material_type || sku.material_type,          // ใช้ของ SKU ถ้าบรรทัดยังว่าง
       face_width_cm: lineFace > 0 ? lineFace : (sku.face ?? lineFace),
       // ขนาดผืนเต็ม: ใช้ของบรรทัดก่อน ไม่มีก็ใช้ของ SKU
