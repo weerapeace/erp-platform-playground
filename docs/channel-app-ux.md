@@ -41,3 +41,8 @@ update erp_app_groups set menu_more_label = null where key = 'marketplace';
 - แถบซ้ายเว็บ + แถบล่างมือถือ (playground-shell) โชว์ป้ายเลขแล้ว (เดิมมีแค่ในแอปพนักงาน) — แอปไหนอยากได้ ตั้ง counter ให้เมนูนั้น
 - ตั้งแล้ว: ศูนย์ออเดอร์ = ch_to_ship · คืน·ยกเลิก = ch_returns_open · รีวิว = ch_reviews_open · สต๊อกออนไลน์ = ch_low_stock
 - ย้อน: `update erp_menu_items set app_overrides = app_overrides #- '{marketplace,counter}' where 'marketplace' = any(app_keys);`
+
+## รอบ 4 — ค้นหาเฉพาะช่องทางขาย + คำพ้อง (ข้อเสนอ 6)
+- scope `marketplace` (lib/search-scopes · `inShell: true`) — แถบซ้ายเว็บใช้ scope นี้เองตอนเปิดแอปช่องทางขาย (กด / หรือ Ctrl+K) · มีปุ่ม "🌐 ค้นทั้งระบบ" สลับออกได้เสมอ (`<GlobalSearch allowAll>`)
+- ชนิดข้อมูลใหม่ (lib/global-search-server SOURCES): `platform_order` ออเดอร์ทุกร้าน (เลข/เลขร้าน/ชื่อลูกค้า/เลขพัสดุ → /master/platform-orders/<id> · ค้นรวมก็เจอ) · `chat_customer` ลูกค้าในแชท (→ /chat?c=) · `shop_listing` สินค้าบนร้าน (→ หน้าสินค้าบนร้านของแบรนด์) — 2 ตัวหลังเฉพาะใน scope
+- คำพ้อง: migration `202701020900_menu_search_keywords` (คอลัมน์ `erp_menu_items.search_keywords` ที่ค้างมาตั้งแต่ 2026-09) + ใส่คำชุดแรก 22 เมนูของแอปนี้ (audit) · แก้ได้ที่ /admin/menu?classic=1 ช่อง "🔍 คำค้นเพิ่ม" · ตอนนี้แอปอื่นก็ใส่คำพ้องได้แล้ว

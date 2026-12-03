@@ -38,6 +38,9 @@ const ENTITY: Record<SearchHit["entity_type"], { icon: string; label: string; co
   china_bill:     { icon: "🧾", label: "บิลร้านจีน",      color: "text-orange-700"  },
   ctw_bill:       { icon: "🏦", label: "บิล CTW",         color: "text-orange-800"  },
   subscription:   { icon: "📝", label: "Subscription",    color: "text-violet-700"  },
+  platform_order: { icon: "🛒", label: "ออเดอร์ร้านออนไลน์", color: "text-sky-700"     },
+  chat_customer:  { icon: "💬", label: "ลูกค้าในแชท",       color: "text-emerald-700" },
+  shop_listing:   { icon: "🏪", label: "สินค้าบนร้าน",       color: "text-amber-700"   },
   user:      { icon: "👤", label: "ผู้ใช้ระบบ",         color: "text-purple-700"  },
   asset:     { icon: "🖼️", label: "ไฟล์/คลัง",          color: "text-indigo-700"  },
 };
@@ -71,10 +74,13 @@ type Section = { key: string; title: string; hits: SearchHit[]; removable?: bool
  * @param scope ขอบเขตค้นหา (key ใน lib/search-scopes เช่น "payroll") — ไม่ส่ง = ค้นรวมทุกโมดูล
  *              แอปเดี่ยวส่งมาเพื่อให้ค้นเฉพาะของแอปนั้น + มีกล่อง "วิธีค้นหา" เฉพาะทาง
  */
-export function GlobalSearch({ open, onClose, scope: scopeKey }: { open: boolean; onClose: () => void; scope?: string }) {
+export function GlobalSearch({ open, onClose, scope: scopeKey, allowAll = false }: { open: boolean; onClose: () => void; scope?: string; /** มีปุ่ม "ค้นทั้งระบบ" สลับออกจาก scope (แถบซ้ายเว็บ) */ allowAll?: boolean }) {
   const router = useRouter();
   const { can } = useAuth();
-  const scope = getSearchScope(scopeKey);
+  const [scopeOff, setScopeOff] = useState(false);
+  useEffect(() => { if (open) setScopeOff(false); }, [open, scopeKey]);
+  const scope = scopeOff ? null : getSearchScope(scopeKey);
+  const scopeAvail = allowAll ? getSearchScope(scopeKey) : null;
   const [showHelp, setShowHelp] = useState(false);   // ❓ วิธีค้นหา (เฉพาะ scope ที่มี tips)
   // 📖 คู่มือที่กดจากผลค้นหา → เปิดป๊อปอัปทับหน้าเดิม (ไม่พาไปหน้า /master/help-guides — ปิดแล้วอยู่ที่เดิม)
   const [guideId, setGuideId] = useState<string | null>(null);
@@ -196,6 +202,12 @@ export function GlobalSearch({ open, onClose, scope: scopeKey }: { open: boolean
           <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
             placeholder={scope?.placeholder ?? "ค้นหน้า/เมนู, SKU, ชื่อร้าน/ลูกค้า, เลข PO / ใบขาย / MO, งาน, พนักงาน, วิธีใช้ · หรือสั่ง “สร้าง PO”"}
             className="flex-1 text-sm bg-transparent border-0 focus:outline-none text-slate-800 placeholder-slate-400" />
+          {scopeAvail && (
+            <button type="button" onClick={() => setScopeOff((v) => !v)} title={scope ? "ค้นข้ามทุกโมดูล" : `กลับไป${scopeAvail.label}`}
+              className={`text-[11px] px-2 py-0.5 rounded-full border whitespace-nowrap ${scope ? "border-slate-200 text-slate-500 hover:bg-slate-50" : "bg-sky-50 border-sky-200 text-sky-700"}`}>
+              {scope ? "🌐 ค้นทั้งระบบ" : `↩ ${scopeAvail.label.replace("ค้นเฉพาะ ", "")}`}
+            </button>
+          )}
           {scope && (
             <button type="button" onClick={() => setShowHelp((v) => !v)} title="วิธีค้นหา"
               className={`text-[11px] px-2 py-0.5 rounded-full border ${showHelp ? "bg-teal-50 border-teal-200 text-teal-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>

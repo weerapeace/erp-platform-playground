@@ -18,6 +18,7 @@ import { useAuth, AccessDenied } from "@/components/auth";
 import { NotificationBell } from "@/components/notification-bell";
 import { LangSync } from "@/components/lang-sync";
 import { GlobalSearch } from "@/components/global-search";
+import { getSearchScope } from "@/lib/search-scopes";
 import { PageChromeBar, useChromeHost, useIsDesktopXl, usePageChromeHas } from "@/components/page-chrome";
 import { AccountMenu } from "@/components/account-menu";
 import { ThemeApplier, ThemeBanner } from "@/components/erp-theme/theme-applier";
@@ -779,7 +780,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
       {/* Skip to content (a11y) */}
       <a href="#main-content" className="skip-to-content">ข้ามไปยังเนื้อหาหลัก</a>
 
-      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} scope={getSearchScope(activeApp)?.inShell ? activeApp ?? undefined : undefined} allowAll />
       <KeyboardShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <VoiceAssistant />
 

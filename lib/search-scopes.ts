@@ -27,6 +27,8 @@ export type SearchScope = {
   tips: { icon: string; what: string; example: string }[];
   /** ปุ่มตัวอย่างคำค้นให้กดลอง */
   examples: string[];
+  /** ใช้ scope นี้กับปุ่มค้นหาในแถบซ้ายเว็บ (playground-shell) ตอนเปิดแอปนี้อยู่ — มีปุ่ม "ค้นทั้งระบบ" ให้สลับเสมอ */
+  inShell?: boolean;
 };
 
 export const SEARCH_SCOPES: Record<string, SearchScope> = {
@@ -82,6 +84,26 @@ export const SEARCH_SCOPES: Record<string, SearchScope> = {
       { icon: "💡", what: "พิมพ์หลายคำเว้นวรรค = ต้องเจอทุกคำ", example: "design adobe" },
     ],
     examples: ["ChatGPT", "Design", "gmail", "เพิ่ม subscription"],
+  },
+  // แอปช่องทางขาย (เจ้าของเลือก 2026-12-03 ปรับ UX ข้อ "ค้นหาเดียวทั้งแอป") — ใช้ในแถบซ้ายเว็บด้วย (inShell)
+  marketplace: {
+    key: "marketplace",
+    label: "ค้นเฉพาะ ช่องทางขาย",
+    appKey: "marketplace",
+    hrefPrefix: "/master/platform",
+    entities: ["platform_order", "chat_customer", "sku", "shop_listing"],
+    guideKeywords: ["ช่องทางขาย", "ร้านออนไลน์", "shopee", "lazada", "tiktok", "ออเดอร์", "แพ็ค", "รีวิว", "คืน", "สต๊อก", "สต็อก", "โปรโมชัน"],
+    placeholder: "ค้นเลขออเดอร์ / เลขพัสดุ / ชื่อลูกค้า, รหัส SKU, ชื่อสินค้าบนร้าน, หน้าเมนู",
+    tips: [
+      { icon: "🧾", what: "ออเดอร์ทุกร้าน — เลขออเดอร์ เลขพัสดุ หรือชื่อลูกค้า (เปิดใบนั้นให้เลย)", example: "2512030812 หรือ คุณมะลิ" },
+      { icon: "💬", what: "ลูกค้าในแชท — ชื่อลูกค้า (เปิดห้องแชทนั้น)", example: "มะลิ" },
+      { icon: "📦", what: "สินค้า (SKU) — รหัสหรือชื่อ", example: "KCPB018" },
+      { icon: "🏪", what: "สินค้าบนร้าน — ชื่อสินค้าหรือรหัสบนร้าน", example: "กระเป๋าผ้า" },
+      { icon: "📋", what: "หน้า/เมนูของแอปช่องทางขาย — พิมพ์ชื่อหรือคำที่นึกออก", example: "คืนของ · ใกล้หมด · กำไร" },
+      { icon: "🌐", what: "อยากค้นของโมดูลอื่น (PO ใบขาย MO งาน) — กดปุ่ม “ค้นทั้งระบบ” ข้างช่องพิมพ์", example: "PO-2026" },
+    ],
+    examples: ["คืนของ", "ใกล้หมด", "กำไร", "แพ็ค"],
+    inShell: true,
   },
 };
 

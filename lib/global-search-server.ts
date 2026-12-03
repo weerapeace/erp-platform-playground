@@ -20,6 +20,7 @@ export type SearchEntity =
   | "contract" | "period"
   | "china_transfer" | "china_bill" | "ctw_bill"
   | "subscription"
+  | "platform_order" | "shop_listing" | "chat_customer"   // แอปช่องทางขาย (scope marketplace) — ออเดอร์ค้นรวมได้ด้วย
   | "user" | "asset";
 
 export type SearchHit = {
@@ -202,6 +203,36 @@ type Source = {
 const s = (r: Row, k: string) => (r[k] == null ? "" : String(r[k]));
 
 const SOURCES: Source[] = [
+  {
+    // ออเดอร์ร้านออนไลน์ทุกร้าน (Shopee/Lazada/TikTok/LINE/เว็บ/เมล) — เปิดหน้าใบนั้น
+    entity: "platform_order", table: "platform_orders", perms: ["platform_orders.view"],
+    select: "id, order_no, external_order_id, customer_name, tracking_no, status, platform_status, total, ordered_at, source",
+    cols: ["order_no", "external_order_id", "customer_name", "tracking_no"],
+    code: (r) => s(r, "order_no") || s(r, "external_order_id"), texts: (r) => [s(r, "external_order_id"), s(r, "customer_name"), s(r, "tracking_no")],
+    label: (r) => s(r, "order_no") || s(r, "external_order_id") || "(ออเดอร์)",
+    sublabel: (r) => join(s(r, "customer_name"), st(r.status), money(r.total), s(r, "tracking_no") && `พัสดุ ${s(r, "tracking_no")}`, s(r, "ordered_at").slice(0, 10)),
+    link: (r) => `/master/platform-orders/${s(r, "id")}`, perEntity: 5,
+  },
+  {
+    // ลูกค้าในกล่องแชทรวม — เปิดห้องแชทนั้น (scope ช่องทางขายเท่านั้น)
+    entity: "chat_customer", table: "chat_conversations", perms: ["chat.view"],
+    select: "id, customer_name, channel, status, last_preview, last_message_at",
+    cols: ["customer_name"],
+    code: () => null, texts: (r) => [s(r, "customer_name"), s(r, "last_preview")],
+    label: (r) => s(r, "customer_name") || "(ลูกค้า)",
+    sublabel: (r) => join(s(r, "channel"), s(r, "last_preview").slice(0, 60), s(r, "last_message_at").slice(0, 10)),
+    link: (r) => `/chat?c=${s(r, "id")}`, perEntity: 3,
+  },
+  {
+    // สินค้าบนร้าน (รายการที่ดึงจากร้าน) — เปิดหน้าสินค้าบนร้านของแบรนด์นั้น (scope ช่องทางขายเท่านั้น)
+    entity: "shop_listing", table: "platform_catalog_listings", perms: ["products.platforms.view"],
+    select: "id, title, sku_code, external_product_id, brand_id, price, status",
+    cols: ["title", "sku_code", "external_product_id"],
+    code: (r) => s(r, "sku_code") || s(r, "external_product_id"), texts: (r) => [s(r, "title"), s(r, "external_product_id")],
+    label: (r) => s(r, "title") || s(r, "sku_code") || "(สินค้าบนร้าน)",
+    sublabel: (r) => join(s(r, "sku_code"), money(r.price), st(r.status)),
+    link: (r) => `/master/platform-catalog?${s(r, "brand_id") ? `brand=${s(r, "brand_id")}&` : ""}view=shop`, perEntity: 4,
+  },
   {
     entity: "sku", table: "skus_v2", perms: ["products.view"],
     select: "id, code, name_th, barcode, color_th, color, list_price, standard_price, is_active",
@@ -420,7 +451,7 @@ const SOURCES: Source[] = [
 const CANDIDATES = 40;   // ดึงผู้สมัครต่อชนิดแล้วค่อยจัดอันดับใน JS (ตามมาตรฐาน picker)
 
 /** ชนิดที่โชว์เฉพาะตอนค้นในแอปเดี่ยว (ค้นรวมไม่โชว์ กันรก) */
-const SCOPE_ONLY_ENTITIES: SearchEntity[] = ["contract", "period", "china_transfer", "china_bill", "ctw_bill", "subscription"];
+const SCOPE_ONLY_ENTITIES: SearchEntity[] = ["contract", "period", "china_transfer", "china_bill", "ctw_bill", "subscription", "chat_customer", "shop_listing"];
 
 async function searchSource(src: Source, q: string, toks: string[], can: CanFn, scope: SearchScope | null): Promise<SearchHit[]> {
   if (!src.perms.every((p) => can(p))) return [];
