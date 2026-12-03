@@ -7,6 +7,7 @@
  *   ใช้ของเดิมทั้งหมด: GET /api/admin/email-reports/discord (บอท/ห้อง) · GET+PATCH /api/admin/email-reports (รายงาน · ห้อง)
  *         · PATCH /api/admin/email-reports/channels (สวิตช์) · /api/admin/discord (คนที่ผูก · ประวัติ · ส่งทดสอบ · ยกเลิกผูก)
  *         · ขอเพิ่ม (เขียนคำขอ → คัดลอกคำสั่งให้ Claude Code — ของกลาง components/app-change/page-requests · 2026-12-02)
+ *   แจ้งเมื่อมีเหตุการณ์ (SAMPLE Image เพิ่มอัลบั้ม/รูป · [CH-c1925f]) = ./event-alerts ในแท็บห้องและรายงาน
  *   ลิงก์แท็บ ?tab=overview|rooms|people|history|requests · สิทธิ์ admin.email_reports (ยกเลิกผูกต้อง admin.users)
  *   ทุกการแก้ลงประวัติ (audit) · แก้ห้อง/สวิตช์/ยกเลิกผูก มีปุ่ม "ย้อนกลับ"
  */
@@ -23,6 +24,7 @@ import { apiFetch } from "@/lib/api";
 import { emailReportToInput, type EmailReport, type EmailReportDiscord } from "@/lib/email-report/shared";
 import type { DiscordHistoryItem } from "@/lib/discord-admin";
 import { PageChangeRequests, type RequestIdea } from "@/components/app-change/page-requests";
+import { DiscordEventAlerts } from "./event-alerts";
 
 type Tab = "overview" | "rooms" | "people" | "history" | "requests";
 const TAB_KEYS: Tab[] = ["overview", "rooms", "people", "history", "requests"];
@@ -240,6 +242,7 @@ export default function AdminDiscordPage() {
                   })}
                 </ul>
               )}
+              <DiscordEventAlerts channels={meta!.channels} globalOn={globalOn} onChanged={() => void reloadAdmin()} />
               <p className="text-xs text-slate-500">แท็กบทบาท · รูปแบบรูป · การ์ดติ๊กงาน ตั้งต่อได้ที่ <Link href="/admin/email-reports" className="text-blue-600 hover:underline">ส่งอีเมลรายงาน</Link></p>
             </section>
           )}

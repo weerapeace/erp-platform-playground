@@ -368,6 +368,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     source: "บันทึกรอบล่าสุด + จำนวนรูปที่ยังไม่มีลายนิ้วมือ", href: "/master/assets",
     files: ["app/api/cron/asset-look-hash/route.ts"],
   },
+  {
+    id: "sample-discord", zone: "marketing", kind: "auto", icon: "📸",
+    title: "ผู้แจ้งรูป SAMPLE เข้า Discord", titleEn: "SAMPLE image notifier",
+    does: "ทุก 10 นาทีดูว่า SAMPLE Image มีอัลบั้มหรือรูปใหม่ไหม แล้วส่งเข้าห้อง Discord (1 ข้อความต่ออัลบั้ม พร้อมรูปตัวอย่าง 4 รูป)",
+    trigger: "ทุก 10 นาที", cron: "/api/cron/sample-discord", everyHours: 1,
+    can: ["อ่านอัลบั้มและรูป SAMPLE ใหม่", "ส่งข้อความเข้าห้อง Discord ที่ตั้งไว้"], cannot: ["แก้หรือลบรูป", "ส่งเข้าห้องอื่นนอกจากที่ตั้งไว้"],
+    source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
+    files: ["app/api/cron/sample-discord/route.ts", "lib/sample-discord-server.ts", "lib/sample-discord.ts"],
+  },
 
   // ── บัญชี & บุคคล ──
   {
