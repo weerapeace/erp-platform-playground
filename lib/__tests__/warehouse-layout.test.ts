@@ -8,7 +8,8 @@ import {
   itemElevation, itemFits, cleanItem, mobileUnits, mobileUnitCode, nextItemCode, PACK_TABLE_H, type WhFloorItem,
   boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
 } from "@/lib/warehouse-layout";
-import { buildFloorPlanPrint, buildBoxLabels } from "@/lib/warehouse-layout-print";
+import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, type WhBinItem } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -319,5 +320,60 @@ describe("ผังคลัง: กองกล่อง / ตัวกั้�
     expect(html).toContain("BX-0001");
     expect(html).toContain("KCPB018");
     expect(html).toContain("data:image/png;base64,AAA");
+  });
+});
+
+describe("ของในช่องชั้นวาง", () => {
+  const rack = { id: "r1", floor_id: "f1", code: "R-03", pos_x: 0, pos_y: 0, width: 2, depth: 0.6, levels: 3, bins: 2, warehouse_id: null } as unknown as WhRack;
+  const it1: WhBinItem = { id: "i1", floor_id: "f1", rack_id: "r1", level: 1, bin: 2, sku_id: "s1", code: "JN-1023", name: "กางเกงยีนส์", qty: 24, unit: "ตัว", note: "" };
+  const it2: WhBinItem = { id: "i2", floor_id: "f1", rack_id: "r1", level: 3, bin: 1, sku_id: null, code: "BL-220", name: "เข็มขัด", qty: 4, unit: null, note: "ของคืน" };
+  const box = { id: "b1", code: "BX-0007", floor_id: "f1", stack_id: null, rack_id: "r1", level: 1, bin: 2, layer: 1, w_cm: 40, d_cm: 30, h_cm: 25, size_name: "M", color: null, note: "",
+    contents: [{ sku_id: "s9", code: "TS-01", name: "เสื้อยืด", qty: 60, unit: "ตัว" }, { sku_id: "s8", code: "TS-02", name: "เสื้อโปโล", qty: 5 }] } as WhBox;
+  const stackBox = { ...box, id: "b2", code: "BX-0008", rack_id: null, level: null, bin: null, stack_id: "st1", contents: [{ sku_id: null, code: "X1", name: "ผ้า", qty: 3 }] } as WhBox;
+  it("rackLines เรียงระดับบน→ล่าง และวางตรงก่อนของในกล่อง", () => {
+    const ls = rackLines("r1", [it1, it2], [box]);
+    expect(ls.map((x) => x.line.code)).toEqual(["BL-220", "JN-1023", "TS-01", "TS-02"]);
+    expect(ls[2].kind).toBe("box");
+  });
+  it("binCounts นับวางตรง + ของในกล่อง (กล่องว่างนับ 1)", () => {
+    const m = binCounts("r1", [it1, it2], [box, { ...box, id: "b3", level: 2, bin: 1, contents: [] }]);
+    expect(m.get("1:2")).toBe(3);
+    expect(m.get("3:1")).toBe(1);
+    expect(m.get("2:1")).toBe(1);
+  });
+  it("ค้นของในช่อง ตามรหัส/ชื่อ/หมายเหตุ", () => {
+    expect(searchBinItems([it1, it2], "jn-10").map((x) => x.id)).toEqual(["i1"]);
+    expect(searchBinItems([it1, it2], "ของคืน").map((x) => x.id)).toEqual(["i2"]);
+    expect(searchBinItems([it1, it2], " ")).toEqual([]);
+  });
+  it("cleanBinFields: ไม่มีรหัส/ชื่อ = null · จำนวน 0 = null · รูปต้องเป็น https หรือ path ในเว็บ", () => {
+    expect(cleanBinFields({ code: "", name: "", qty: 1 })).toBeNull();
+    expect(cleanBinFields({ code: "A", qty: 0 })).toBeNull();
+    expect(cleanBinFields({ code: "A", qty: 2, image_url: "javascript:alert(1)" })?.image_url).toBeNull();
+    expect(cleanBinFields({ code: "A", qty: 2, image_url: "/api/r2-image?k=x" })?.image_url).toBe("/api/r2-image?k=x");
+    expect(cleanImageUrl("http://x.com/a.jpg")).toBeNull();
+    expect(cleanBoxLines([{ code: "A", qty: 1, image_url: "https://cdn/x.webp" }])[0].image_url).toBe("https://cdn/x.webp");
+  });
+  it("sameProduct: ตาม sku_id · ไม่มี sku ใช้รหัส (ไม่สนตัวพิมพ์)", () => {
+    expect(sameProduct({ sku_id: "s1", code: "A" }, { sku_id: "s1", code: "B" })).toBe(true);
+    expect(sameProduct({ sku_id: "s1", code: "A" }, { sku_id: null, code: "A" })).toBe(false);
+    expect(sameProduct({ sku_id: null, code: "bl-220" }, { sku_id: null, code: "BL-220" })).toBe(true);
+  });
+  it("floorContents: ชั้นวาง (ตรง + กล่อง) แล้วกองกล่อง", () => {
+    const st = { id: "st1", floor_id: "f1", kind: "box_stack", label: "K-01" } as WhFloorItem;
+    const rows = floorContents({ racks: [rack], items: [st] }, "f1", [it1, it2], [box, stackBox]);
+    expect(rows.map((r) => r.where)).toEqual(["R-03-1-2", "R-03-1-2", "R-03-1-2", "R-03-3-1", "กอง K-01 ชั้นที่ 1"]);
+    expect(rows[0].holder).toBe("วางในช่อง");
+    expect(rows[1].holder).toBe("กล่อง BX-0007");
+    expect(rows[4].box_id).toBe("b2");
+  });
+  it("ป้ายชั้นวาง: รหัส + ระดับ + ของ + กล่อง + QR", () => {
+    const html = buildRackLabels({ racks: [{ rack, where: "ตึก A ชั้น 2F" }], items: [it1], boxes: [box], qr: { r1: "data:image/png;base64,QQ" }, printedAt: "3 ธ.ค." });
+    expect(html).toContain("R-03");
+    expect(html).toContain("ระดับ 3 (บนสุด)");
+    expect(html).toContain("JN-1023");
+    expect(html).toContain("กล่อง BX-0007");
+    expect(html).toContain("data:image/png;base64,QQ");
+    expect(html).toContain("ว่าง");
   });
 });

@@ -7,13 +7,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
+import { RackContents, type BinOps } from "./rack-contents";
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
-  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, stackHeight, BOX_CM,
-  type WhBox, type WhBoxLine, type WhBoxSize,
+  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM,
+  type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
 } from "@/lib/warehouse-layout";
@@ -189,7 +190,7 @@ function TextField({ label, value, onCommit, maxLength = 80 }: { label: string; 
 
 function TrashList({ trash, onRestore }: { trash: WhTrashItem[]; onRestore: (t: WhTrashItem) => void }) {
   if (!trash.length) return null;
-  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร", item: "วัตถุ", box: "กล่อง" };
+  const kindLabel = { site: "สาขา", building: "ตึก", floor: "ชั้น", rack: "ชั้นวาง", zone: "โซนพื้น", part: "โครงอาคาร", item: "วัตถุ", box: "กล่อง", bin_item: "ของในช่อง" };
   return (
     <div className={card}>
       <div className="mb-1 flex items-center gap-1.5 text-sm font-medium text-slate-700"><Icon name="trash" />ถังขยะ ({trash.length})</div>
@@ -215,9 +216,11 @@ function Legend({ zones, zoneColors }: { zones: WhStockZone[]; zoneColors: Recor
 }
 
 // ── โหมดดูของ ──────────────────────────────────────────────────────────────────
-export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox }: {
+export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox, binItems = [], binOps }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; level: "site" | "building" | "floor"; siteId: string;
   building: WhBuilding | null; floor: WhFloor | null; sel: Sel; boxes?: WhBox[]; onSelectBox?: (id: string) => void;
+  /** ของในช่อง + ตัวใส่/แก้ (ไม่ส่ง binOps = ดูอย่างเดียว) */
+  binItems?: WhBinItem[]; binOps?: BinOps;
   onGoBuilding: (id: string) => void; onGoFloor: (id: string) => void; onSelectBin: (rackId: string, level: number, bin: number, kind?: "rack" | "item") => void; onClear: () => void;
 }) {
   const zm = new Map(stockZones.map((z) => [z.id, z]));
@@ -302,33 +305,10 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
               </div>
               <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button>
             </div>
-            <div className="mt-3 space-y-1">
-              {Array.from({ length: rack.levels }, (_, i) => rack.levels - i).map((lv) => (
-                <div key={lv} className="flex items-center gap-1.5">
-                  <span className="w-12 shrink-0 text-[11px] text-slate-500">ระดับ {lv}</span>
-                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${rack.bins}, minmax(0, 1fr))` }}>
-                    {Array.from({ length: rack.bins }, (_, b) => b + 1).map((bn) => {
-                      const on = sel?.level === lv && sel?.bin === bn;
-                      return (
-                        <button key={bn} type="button" onClick={() => onSelectBin(rack.id, lv, bn)}
-                          className={`h-9 rounded-md border text-[11px] ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>
-                          ช่อง {bn}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {sel?.level && sel?.bin && (
-              <div className="mt-3 rounded-lg bg-slate-50 p-2.5 text-sm">
-                <div className="font-mono text-xs text-slate-600">{binCode(building, floor, rack, sel.level, sel.bin)}</div>
-                {boxesInBin(boxes, rack.id, sel.level, sel.bin).length
-                  ? <div className="mt-1 space-y-1">{boxesInBin(boxes, rack.id, sel.level, sel.bin).slice().reverse().map((b) => <BoxRow key={b.id} b={b} onClick={() => onSelectBox?.(b.id)} />)}</div>
-                  : <div className="mt-1 text-slate-500">ช่องนี้ยังไม่มีกล่อง</div>}
-              </div>
-            )}
+            {sel?.level && sel?.bin && <div className="mt-2 font-mono text-xs text-slate-600">ช่องที่เลือก {binCode(building, floor, rack, sel.level, sel.bin)}</div>}
           </div>
+          <RackContents rack={rack} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps}
+            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin(rack.id, l, b)} onSelectBox={(id) => onSelectBox?.(id)} />
         </div>
       );
     }
@@ -377,13 +357,14 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [] }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
   api: EditApi; onClear: () => void;
   templates: WhRackTemplate[]; versions: WhFloorVersion[] | null; versionsErr: string | null; preview: WhFloorVersion | null; onRetryVersions: () => void;
   boxes?: WhBox[]; boxSizes?: WhBoxSize[];
+  binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (rackId: string, level: number, bin: number) => void;
 }) {
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
@@ -509,6 +490,10 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         )}
         {rack && (
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
+        )}
+        {rack && building && floor && (
+          <RackContents rack={rack} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps}
+            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b)} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
@@ -1102,7 +1087,7 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
         ))}
         {!lines.length && <div className="text-xs text-slate-500">ยังไม่มีของ — เลือกสินค้าข้างล่าง</div>}
         <SkuPicker value={null} placeholder="+ เพิ่มสินค้าในกล่อง (ค้นรหัส/ชื่อ/ยิงบาร์โค้ด)" salesOnly={false}
-          onChange={(v) => { if (!v) return; const ex = lines.findIndex((x) => x.sku_id === v.id); setLines(ex >= 0 ? lines.map((x, j) => (j === ex ? { ...x, qty: x.qty + 1 } : x)) : [...lines, { sku_id: v.id, code: v.code, name: v.name, parent_code: v.parent_code ?? null, qty: 1, unit: v.uom_name ?? null }]); }} />
+          onChange={(v) => { if (!v) return; const ex = lines.findIndex((x) => x.sku_id === v.id); setLines(ex >= 0 ? lines.map((x, j) => (j === ex ? { ...x, qty: x.qty + 1 } : x)) : [...lines, { sku_id: v.id, code: v.code, name: v.name, parent_code: v.parent_code ?? null, qty: 1, unit: v.uom_name ?? null, image_url: v.image_url ?? null }]); }} />
       </div>
       <TextField label="หมายเหตุ (ไม่ใส่ก็ได้)" value={bx.note || ""} maxLength={500} onCommit={(v) => api.saveBox(bx.id, { note: v })} />
       <div className="mt-2 text-sm font-medium text-slate-700">ขนาดกล่อง</div>
@@ -1149,22 +1134,38 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
 }
 
 /** ค้นของในกล่องทุกตึก (ข้อเสนอ 1) — เลือกผล = ไปชั้นนั้น + ไฮไลต์กล่อง */
-export function BoxSearch({ tree, boxes, onPick, onClear }: { tree: WhLayoutTree; boxes: WhBox[]; onPick: (bx: WhBox, all: WhBox[]) => void; onClear: () => void }) {
+export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickBin }: {
+  tree: WhLayoutTree; boxes: WhBox[]; onPick: (bx: WhBox, all: WhBox[]) => void; onClear: () => void;
+  /** ของที่วางตรงในช่อง (ข้อเสนอ 2: ค้นเจอด้วย → ไปชั้นนั้น + ไฮไลต์ช่อง) */
+  binItems?: WhBinItem[]; onPickBin?: (it: WhBinItem, all: WhBinItem[]) => void;
+}) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const res = searchBoxes(boxes, q);
-  if (!boxes.length) return null;
+  const binRes = searchBinItems(binItems, q);
+  const rackCode = new Map(tree.racks.map((r) => [r.id, r.code]));
+  const binWhere = (it: WhBinItem) => {
+    const fl = tree.floors.find((f) => f.id === it.floor_id), bd = fl ? tree.buildings.find((b) => b.id === fl.building_id) : undefined;
+    return `${bd && fl ? `${bd.code}-${fl.name}-` : ""}${rackCode.get(it.rack_id) ?? "?"}-${it.level}-${it.bin} · วางในช่อง`;
+  };
+  if (!boxes.length && !binItems.length) return null;
   return (
     <div className="relative">
       <div className="flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2">
         <Icon name="search" className="text-slate-400" />
-        <input className="w-36 bg-transparent text-sm outline-none sm:w-48" placeholder="ค้นของในกล่อง / รหัสกล่อง" value={q}
+        <input className="w-36 bg-transparent text-sm outline-none sm:w-48" placeholder="ค้นของ / รหัสกล่อง" value={q}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); setOpen(false); onClear(); } }} />
         {q && <button type="button" onClick={() => { setQ(""); setOpen(false); onClear(); }} aria-label="ล้างคำค้น"><Icon name="x" className="text-slate-400" /></button>}
       </div>
       {open && q.trim() && (
         <div className="absolute right-0 z-20 mt-1 max-h-80 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-          {!res.length && <div className="p-2 text-sm text-slate-500">ไม่เจอกล่องที่มี &quot;{q}&quot;</div>}
+          {!res.length && !binRes.length && <div className="p-2 text-sm text-slate-500">ไม่เจอของที่มี &quot;{q}&quot;</div>}
+          {binRes.slice(0, 30).map((it) => (
+            <button key={it.id} type="button" onClick={() => { onPickBin?.(it, binRes); setOpen(false); }} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">
+              <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm bg-emerald-400" /><b className="truncate font-medium">{it.code || it.name}</b><span className="shrink-0 text-slate-600">×{fmt(it.qty)}</span></span>
+              <span className="block truncate text-[11px] text-slate-500">{binWhere(it)}</span>
+            </button>
+          ))}
           {res.slice(0, 30).map((b) => {
             const s = q.trim().toLowerCase();
             const hit = b.contents.find((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s));

@@ -31,7 +31,7 @@ export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number };
 export type WhStockZone = { id: string; code: string; name: string; kind: string };
 
-export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part" | "item" | "box";
+export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part" | "item" | "box" | "bin_item";
 export type WhTrashItem = { kind: WhTrashKind; id: string; label: string; where: string; deleted_at: string };
 
 export type WhLayoutTree = {
@@ -53,6 +53,8 @@ export type WhLayoutResponse = WhLayoutTree & {
   /** กล่องทุกใบที่ยังไม่ลบ (กองกล่อง / ในช่องชั้นวาง) + ขนาดกล่องของเรา */
   boxes: WhBox[];
   boxSizes: WhBoxSize[];
+  /** ของที่วางตรงในช่องชั้นวาง (ไม่อยู่ในกล่อง) */
+  binItems?: WhBinItem[];
   trash: WhTrashItem[];
   canEdit: boolean;
   error: string | null;
@@ -667,7 +669,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
 // ══ กองกล่อง (2026-12-02 · เจ้าของเลือก กองแบบ A · ของ = สินค้าจากระบบ · ขนาดสำเร็จ+ตั้งเอง · ข้อเสนอ 1 2 3 5 6) ══
 
 /** ของ 1 รายการในกล่อง — แค่จดไว้ ยังไม่ตัด/เพิ่มสต็อกจริง (รอรอบใส่ของเข้าช่อง) */
-export type WhBoxLine = { sku_id: string | null; code: string; name: string; parent_code?: string | null; qty: number; unit?: string | null };
+export type WhBoxLine = { sku_id: string | null; code: string; name: string; parent_code?: string | null; qty: number; unit?: string | null; image_url?: string | null };
 /** กล่อง 1 ใบ: อยู่ในกอง (stack_id) หรือในช่องชั้นวาง (rack_id + level + bin) · layer = ชั้นที่ (1 = ล่างสุด) */
 export type WhBox = {
   id: string; code: string; floor_id: string;
@@ -726,6 +728,7 @@ export function cleanBoxLines(v: unknown): WhBoxLine[] {
     parent_code: x?.parent_code ? String(x.parent_code).slice(0, 60) : null,
     qty: Math.round(clamp(num(x?.qty, 1), 0, 1e7) * 1000) / 1000,
     unit: x?.unit ? String(x.unit).slice(0, 20) : null,
+    image_url: cleanImageUrl(x?.image_url),
   })).filter((x) => (x.code || x.name) && x.qty > 0);
 }
 export function cleanBoxFields(v: Partial<WhBox>): Pick<WhBox, "w_cm" | "d_cm" | "h_cm" | "size_name" | "color" | "contents" | "note"> {
@@ -794,3 +797,65 @@ export function stairRailings(z: Rect & { style?: string | null }, W: number, D:
 }
 /** โซนห้ามเข้าที่ทับกรอบนี้ (ข้อเสนอ 1: เตือนเมื่อวางของในโซนห้ามเข้า) */
 export const nogoHits = (r: Rect, zones: WhFloorZone[]) => zones.filter((z) => z.kind === "nogo" && rectsOverlap(z, r));
+
+// ══ ของในช่องชั้นวาง (เจ้าของเลือก 2026-12-03 · แบบ A รายการตามระดับ + แบบ B ตารางช่อง · ข้อเสนอ 1-6) ══
+
+/** ลิงก์รูปสินค้า: รับเฉพาะ https:// หรือ path ในเว็บเรา (/api/...) · อย่างอื่น = ไม่เก็บ */
+export function cleanImageUrl(v: unknown): string | null {
+  const u = typeof v === "string" ? v.trim() : "";
+  if (!u || u.length > 600) return null;
+  return /^https:\/\//i.test(u) || /^\/[A-Za-z0-9]/.test(u) ? u : null;
+}
+/** ของ 1 รายการที่วางตรงในช่อง (ไม่อยู่ในกล่อง) — แค่จดไว้ ยังไม่ตัด/เพิ่มสต็อกจริง */
+export type WhBinItem = WhBoxLine & { id: string; floor_id: string; rack_id: string; level: number; bin: number; note: string };
+/** 1 บรรทัดในรายการ "ของในชั้นวาง": วางตรงในช่อง หรือ อยู่ในกล่องที่วางในช่อง */
+export type WhRackLine =
+  | { kind: "bin"; level: number; bin: number; line: WhBinItem }
+  | { kind: "box"; level: number; bin: number; line: WhBoxLine; box: WhBox };
+/** ของทั้งหมดในชั้นวาง เรียง ระดับบน→ล่าง · ช่องซ้าย→ขวา · วางตรงก่อนของในกล่อง */
+export function rackLines(rackId: string, items: WhBinItem[], boxes: WhBox[]): WhRackLine[] {
+  const out: WhRackLine[] = [];
+  for (const it of items) if (it.rack_id === rackId) out.push({ kind: "bin", level: it.level, bin: it.bin, line: it });
+  for (const b of boxes) if (b.rack_id === rackId && b.level && b.bin) for (const l of b.contents ?? []) out.push({ kind: "box", level: b.level, bin: b.bin, line: l, box: b });
+  return out.sort((a, c) => (c.level - a.level) || (a.bin - c.bin) || (a.kind === c.kind ? 0 : a.kind === "bin" ? -1 : 1) || (a.kind === "box" && c.kind === "box" ? a.box.layer - c.box.layer : 0));
+}
+/** จำนวนรายการต่อช่อง ("ระดับ:ช่อง" → n) — นับของวางตรง + กล่อง (กล่องว่างก็นับ 1) */
+export function binCounts(rackId: string, items: WhBinItem[], boxes: WhBox[]): Map<string, number> {
+  const m = new Map<string, number>();
+  const add = (l: number, b: number, n: number) => m.set(`${l}:${b}`, (m.get(`${l}:${b}`) ?? 0) + n);
+  for (const it of items) if (it.rack_id === rackId) add(it.level, it.bin, 1);
+  for (const b of boxes) if (b.rack_id === rackId && b.level && b.bin) add(b.level, b.bin, Math.max(1, (b.contents ?? []).length));
+  return m;
+}
+/** ค้นของที่วางตรงในช่อง (ข้อเสนอ 2): รหัส / ชื่อ / รุ่น / หมายเหตุ */
+export function searchBinItems(items: WhBinItem[], q: string): WhBinItem[] {
+  const s = q.trim().toLowerCase();
+  if (!s) return [];
+  return items.filter((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s) || (x.parent_code ?? "").toLowerCase().includes(s) || (x.note ?? "").toLowerCase().includes(s));
+}
+/** ทำความสะอาดของในช่อง (API) — คืน null ถ้าไม่มีรหัส/ชื่อ */
+export function cleanBinFields(v: Partial<WhBinItem>): Pick<WhBinItem, "sku_id" | "code" | "name" | "parent_code" | "qty" | "unit" | "image_url" | "note"> | null {
+  const [line] = cleanBoxLines([v]);
+  if (!line) return null;
+  return { sku_id: line.sku_id, code: line.code, name: line.name, parent_code: line.parent_code ?? null, qty: line.qty, unit: line.unit ?? null, image_url: line.image_url ?? null, note: String(v.note ?? "").trim().slice(0, 300) };
+}
+/** สินค้าเดียวกันไหม (ใส่ซ้ำในช่องเดิม = บวกจำนวนเข้าแถวเดิม) */
+export const sameProduct = (a: Pick<WhBoxLine, "sku_id" | "code">, b: Pick<WhBoxLine, "sku_id" | "code">) =>
+  a.sku_id && b.sku_id ? a.sku_id === b.sku_id : !a.sku_id && !b.sku_id && !!a.code && a.code.toUpperCase() === b.code.toUpperCase();
+
+/** แถวของทั้งชั้นตึก (ข้อเสนอ 3: ตาราง + Excel) — ชั้นวาง (ตรง + ในกล่อง) แล้วตามด้วยกองกล่อง */
+export type WhFloorContentRow = { where: string; holder: string; code: string; name: string; qty: number; unit: string; rack_id: string | null; level: number | null; bin: number | null; box_id: string | null; bin_item_id: string | null };
+export function floorContents(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string, items: WhBinItem[], boxes: WhBox[], prefix = ""): WhFloorContentRow[] {
+  const rows: WhFloorContentRow[] = [];
+  const racks = tree.racks.filter((r) => r.floor_id === floorId).sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
+  for (const r of racks) for (const x of rackLines(r.id, items, boxes).slice().sort((a, c) => (a.level - c.level) || (a.bin - c.bin))) {
+    rows.push({ where: `${prefix}${r.code}-${x.level}-${x.bin}`, holder: x.kind === "box" ? `กล่อง ${x.box.code}` : "วางในช่อง", code: x.line.code, name: x.line.name, qty: x.line.qty, unit: x.line.unit ?? "",
+      rack_id: r.id, level: x.level, bin: x.bin, box_id: x.kind === "box" ? x.box.id : null, bin_item_id: x.kind === "bin" ? x.line.id : null });
+  }
+  for (const st of tree.items.filter((x) => x.floor_id === floorId && x.kind === "box_stack")) {
+    for (const b of boxesOfStack(boxes, st.id)) for (const l of b.contents ?? []) {
+      rows.push({ where: `${prefix}กอง ${st.label || "?"} ชั้นที่ ${b.layer}`, holder: `กล่อง ${b.code}`, code: l.code, name: l.name, qty: l.qty, unit: l.unit ?? "", rack_id: null, level: null, bin: null, box_id: b.id, bin_item_id: null });
+    }
+  }
+  return rows;
+}

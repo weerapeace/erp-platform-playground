@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles } from "./engine";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T,
-  itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, type WhBox,
+  itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
@@ -61,7 +61,11 @@ type Opts = {
   mobileGap?: Record<string, number>;
   /** กล่องทุกใบ (กองกล่อง / ในช่องชั้นวาง) */
   boxes?: WhBox[];
+  /** ของที่วางตรงในช่องชั้นวาง → ช่องที่มีของ = ก้อนสีเขียว + ตัวเลขจำนวนรายการ (ชั้นวางที่เลือก) · ไฮไลต์ช่อง = hits "bin:<rack>:<ระดับ>:<ช่อง>" */
+  binItems?: WhBinItem[];
 };
+/** สีก้อนของที่วางตรงในช่อง */
+const GOODS = "#5DCAA5";
 const zoneById = (o: Opts) => new Map(o.stockZones.map((z) => [z.id, z]));
 const dimmed = (o: Opts, r: WhRack) => !!o.zoneFilter && r.warehouse_id !== o.zoneFilter;
 /** ความสูงทั้งตัวของชั้นวาง (เมตร) */
@@ -124,7 +128,7 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
 }
 
 /** ชั้นวางเหล็กเปิดโล่ง 1 ตัว: เสา 4 มุม · แผ่นชั้นทุกระดับ · ฉากแบ่งช่อง · พื้นที่ช่อง (มองไม่เห็นแต่กดได้) */
-function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: StageDraggable[] = []) {
+function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: StageDraggable[] = [], labels: StageLabel[] = []) {
   const isSel = isPicked(o, "rack", r.id);
   const op = dimmed(o, r) ? 0.18 : 1;
   const drag = o.editable ? r.id : undefined;
@@ -133,7 +137,10 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
   const H = rackHeight(r);
   const post = shade(color, -0.35), plate = shade(color, 0.35), divider = shade(color, 0.05);
   // มีกล่องในชั้นวาง = แผ่นชั้นโปร่งขึ้น มองเห็นกล่องจากด้านบน
-  const hasBoxes = (o.boxes ?? []).some((b) => b.rack_id === r.id);
+  const goods = new Map<string, number>();
+  for (const it of o.binItems ?? []) if (it.rack_id === r.id) goods.set(`${it.level}:${it.bin}`, (goods.get(`${it.level}:${it.bin}`) ?? 0) + 1);
+  const hasBoxes = goods.size > 0 || (o.boxes ?? []).some((b) => b.rack_id === r.id);
+  const counts = isSel || o.selected?.kind === "rack" && o.selected.id === r.id ? binCounts(r.id, o.binItems ?? [], o.boxes ?? []) : null;
   // เสา 4 มุม
   for (const [px, py] of [[0, 0], [r.width - POST, 0], [0, r.depth - POST], [r.width - POST, r.depth - POST]])
     out.push({ x: r.pos_x + px, y: r.pos_y + py, z: 0, w: POST, d: POST, h: H, color: post, opacity: op, edges: false, pick, dragId: drag });
@@ -162,7 +169,8 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
       const w = along ? seg - g * 2 : r.width - g * 2;
       const d = along ? r.depth - g * 2 : seg - g * 2;
       const binSel = o.selected?.kind === "rack" && o.selected.id === r.id && o.selected.level === l + 1 && o.selected.bin === bi + 1;
-      out.push({ x, y, z: base, w, d, h: Math.max(0.05, lh - PLATE - 0.02), color: "#378ADD", opacity: binSel ? 0.35 : 0, edges: false, outline: binSel ? "sel" : null, pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag });
+      const binHit = o.hits?.includes(`bin:${r.id}:${l + 1}:${bi + 1}`);
+      out.push({ x, y, z: base, w, d, h: Math.max(0.05, lh - PLATE - 0.02), color: "#378ADD", opacity: binSel ? 0.35 : 0, edges: false, outline: binSel ? "sel" : binHit ? "hit" : null, pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag });
       // กล่องในช่องนี้ (ข้อเสนอ 5) — ย่อให้พอดีช่อง ซ้อนไม่เกินความสูงระดับ
       let bz = base;
       for (const b of boxesInBin(o.boxes ?? [], r.id, l + 1, bi + 1)) {
@@ -173,6 +181,15 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
         if (o.editable) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w: rect.w, d: rect.d, z: rect.z });
         bz += bh;
       }
+      // ของที่วางตรงในช่อง = ก้อนสีเขียวเตี้ย ๆ (บนกล่องถ้ามี) · กดแล้วเลือกช่องนั้น
+      const nGoods = goods.get(`${l + 1}:${bi + 1}`) ?? 0;
+      const room = base + lh - PLATE - 0.02 - bz;
+      if (nGoods && room > 0.03) {
+        const gh = Math.min(room, Math.max(0.04, lh * 0.4));
+        out.push({ x: x + w * 0.1, y: y + d * 0.1, z: bz, w: w * 0.8, d: d * 0.8, h: gh, color: GOODS, opacity: op * 0.9, edges: true, pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag });
+      }
+      const n = counts?.get(`${l + 1}:${bi + 1}`);
+      if (n) labels.push({ text: String(n), x: x + w / 2, y: y + d / 2, z: base + lh * 0.55, size: 0.3, color: "#085041" });
     }
     z = base + lh - PLATE;
   }
@@ -321,7 +338,7 @@ export function floorModel(tree: WhLayoutTree, floorId: string, o: Opts): StageM
   const racks = tree.racks.filter((x) => x.floor_id === floorId);
   for (const r of racks) {
     const z = r.warehouse_id ? zm.get(r.warehouse_id) : null;
-    openShelf(r, rackColor(r, z, o.zoneColors), o, boxes, draggables);
+    openShelf(r, rackColor(r, z, o.zoneColors), o, boxes, draggables, labels);
     const H = rackHeight(r);
     area.h = Math.max(area.h, H);
     labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
