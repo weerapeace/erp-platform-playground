@@ -3,6 +3,8 @@
  * เจ้าของเลือก 2026-12-03 (widget ทางเข้า): แบบ A หน้าเดียวในเมนูขาย + ข้อ 1 ลิงก์สั้น/QR สแกนครั้งเดียวเข้าพอร์ทัล · 2 ส่งลิงก์จากห้องแชต · 3 เช็กลิสต์พร้อมใช้
  * หลังบ้าน lib/customer-portal-hub-server.ts · API /api/admin/customer-portal/hub
  */
+import { APP_URL_DEFAULT, APP_URL_LEGACY, appBaseUrl } from "@/lib/app-url";
+
 
 /** วันที่ปุ่ม "ร้านของฉัน" (portal) เข้าเมนูลูกค้าค่าตั้งต้น — เมนูที่สร้างก่อนวันนี้ยังเป็นชุดเก่า */
 export const PORTAL_MENU_SINCE = "2026-12-03T00:00:00Z";
@@ -64,3 +66,24 @@ export function menuReadiness(input: {
 /** ข้อความที่ส่งให้ลูกค้าในไลน์ (ข้อ 2) */
 export const portalInviteText = (shop: string, link: string) =>
   `เปิดดูงานของร้าน ${shop} ได้ที่นี่ครับ: สถานะงาน · สั่งของ · รูปสินค้า · งานตัวอย่าง · ยอดค้าง\n${link}`;
+
+// ---------- ลิงก์สั้นโดเมนบริษัท (เจ้าของขอ 2026-12-03: isgtrading.com เฉพาะพอร์ทัลลูกค้า) ----------
+/** ทางลัดบนเว็บ ERP: isgtrading.com/c/<code> (route app/c/[code]) — ใช้ตารางลิงก์สั้นกลางตัวเดิม (นับคลิกเหมือนกัน) */
+export const PORTAL_SHORT_PATH = "/c/";
+export const portalShortUrl = (base: string, code: string) => `${base.replace(/\/+$/, "")}${PORTAL_SHORT_PATH}${code}`;
+/** ลิงก์สั้นตัวไหนเปิดผ่าน /c/ ได้ — เฉพาะปลายทางที่เป็นพอร์ทัลลูกค้า (QR รายร้าน ?cq=shop. หรือ ?me=portal) กันโดเมนบริษัทพาไปเว็บอื่น */
+export function isPortalTarget(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    const ours = [appBaseUrl(), APP_URL_DEFAULT, APP_URL_LEGACY].map((x) => { try { return new URL(x).hostname; } catch { return ""; } });
+    const okHost = u.hostname === "liff.line.me" || (u.pathname === "/a" && ours.includes(u.hostname));
+    const cq = u.searchParams.get("cq") ?? "";
+    return okHost && (cq.startsWith("shop.") || u.searchParams.get("me") === "portal");
+  } catch { return false; }
+}
+/** รหัสลิงก์สั้นจาก URL เต็ม (…/go/<code>) */
+export const shortCodeOf = (shortUrl: string | null | undefined): string | null => {
+  const c = String(shortUrl ?? "").split("/").pop() ?? "";
+  return /^[a-z0-9][a-z0-9-]{1,39}$/.test(c) ? c : null;
+};

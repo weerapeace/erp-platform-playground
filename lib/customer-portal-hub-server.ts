@@ -1,7 +1,7 @@
 /**
  * หน้า "พอร์ทัลลูกค้า" ฝั่งพนักงาน — หลังบ้าน (server only) · กติกา lib/customer-portal-hub.ts
  *   hubList  → ร้านที่เกี่ยวกับพอร์ทัล (ร้านประจำแบรนด์ + ร้านที่มีคนผูก/ขอผูกไลน์ + ร้านที่มีใบสั่งขาย 180 วัน) + สถานะเมนูไลน์
- *   hubLinks → ลิงก์ QR รายร้าน (สแกน = เพิ่มเพื่อน + ผูกร้านทันที + เปิดพอร์ทัล) + ลิงก์สั้นของลิงก์นั้น (ของกลาง short links)
+ *   hubLinks → ลิงก์ QR รายร้าน (สแกน = เพิ่มเพื่อน + ผูกร้านทันที + เปิดพอร์ทัล) + ลิงก์สั้นของลิงก์นั้น (ของกลาง short links · แสดงเป็น isgtrading.com/c/<code>)
  * ไม่มีต้นทุน/ราคา — นับจำนวนอย่างเดียว
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -13,7 +13,8 @@ import { companyQrLink, shopQrCode } from "@/lib/line-company-qr";
 import { ensureCompanyQrState } from "@/lib/line-company-qr-server";
 import { adminShopChoices } from "@/lib/line-customer-view-server";
 import { ensureShortLinks } from "@/lib/short-links-db";
-import { menuReadiness, type HubGlobal, type HubPerson, type HubShop } from "@/lib/customer-portal-hub";
+import { appBaseUrl } from "@/lib/app-url";
+import { menuReadiness, portalShortUrl, shortCodeOf, type HubGlobal, type HubPerson, type HubShop } from "@/lib/customer-portal-hub";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
@@ -114,7 +115,8 @@ export async function hubLinks(admin: Admin, input: { partner_id: unknown; actor
   let short: string | null = null;
   try {
     const r = await ensureShortLinks(admin, [link], { label: `พอร์ทัลลูกค้า · ${shop}`.slice(0, 120), sourceModule: "customer_portal", sourceId: pid, userId: input.actorId });
-    short = r.map[link] ?? null;
+    const code = shortCodeOf(r.map[link]);
+    short = code ? portalShortUrl(appBaseUrl(), code) : null;   // isgtrading.com/c/<code> (เจ้าของขอ 2026-12-03)
     for (const row of r.created) {
       await writeAudit(admin, { action: "create", entityType: "short_links", entityId: row.id, actorId: input.actorId, actorName: input.actorName, metadata: { code: row.code, source: "customer_portal", partner_id: pid } });
     }

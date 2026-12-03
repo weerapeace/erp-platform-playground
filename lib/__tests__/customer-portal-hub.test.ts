@@ -35,3 +35,22 @@ describe("customer portal hub", () => {
     expect(t.endsWith("https://liff.line.me/x?me=portal")).toBe(true);
   });
 });
+
+import { isPortalTarget, portalShortUrl, shortCodeOf } from "@/lib/customer-portal-hub";
+describe("portal short links on company domain", () => {
+  it("builds isgtrading.com/c/<code>", () => {
+    expect(portalShortUrl("https://isgtrading.com/", "ab12x")).toBe("https://isgtrading.com/c/ab12x");
+    expect(shortCodeOf("https://louismontini.co.th/go/ab12x")).toBe("ab12x");
+    expect(shortCodeOf("https://x/go/AB!")).toBeNull();
+  });
+  it("only portal targets pass", () => {
+    expect(isPortalTarget("https://liff.line.me/2010621559-NELkN0OU?cq=shop.abc.def")).toBe(true);
+    expect(isPortalTarget("https://liff.line.me/2010621559-NELkN0OU?me=portal")).toBe(true);
+    expect(isPortalTarget("https://isgtrading.com/a?cq=shop.x.y")).toBe(true);
+    expect(isPortalTarget("https://liff.line.me/2010621559-NELkN0OU?cq=staff.abc")).toBe(false);
+    expect(isPortalTarget("https://shopee.co.th/product/1")).toBe(false);
+    expect(isPortalTarget("https://evil.com/?me=portal")).toBe(false);
+    expect(isPortalTarget("https://evil.com/a?me=portal")).toBe(false);
+    expect(isPortalTarget(null)).toBe(false);
+  });
+});
