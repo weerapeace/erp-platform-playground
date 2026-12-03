@@ -42,18 +42,30 @@ const UUID = /^[0-9a-f-]{36}$/i;
 /** ร้านที่มีงาน (ใบสั่งขาย 180 วันล่าสุด ไม่ยกเลิก) + ร้านที่มีคนผูกไลน์ — ใหม่สุดก่อน · ใช้กับช่อง "ดูแทนร้าน" */
 export async function adminShopChoices(admin: Admin): Promise<AdminShopChoice[]> {
   const since = new Date(Date.now() - 180 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  // ⚠️ so_orders.customer_id ไม่มี FK ไป partners_v2 → ฝังชื่อร้าน (embed) ไม่ได้ (เคยพังทุกครั้ง แก้ 2026-12-03) — ดึงรหัสก่อนแล้วค่อยหาชื่อ
   const [so, links] = await Promise.all([
-    admin.from("so_orders").select("customer_id,order_date,partners_v2(display_name,code,is_active)")
+    admin.from("so_orders").select("customer_id,order_date")
       .neq("status", "cancelled").is("merged_into_id", null).gte("order_date", since).order("order_date", { ascending: false }).limit(1000),
-    admin.from("line_customer_links").select("partner_id,partners_v2(display_name,code,is_active)").in("status", ["linked", "blocked"]).limit(1000),
+    admin.from("line_customer_links").select("partner_id").in("status", ["linked", "blocked"]).limit(1000),
   ]);
   if (so.error || links.error) throw new Error("โหลดรายชื่อร้านไม่สำเร็จ กรุณาลองใหม่");
-  const out = new Map<string, AdminShopChoice>();
-  for (const r of [...((so.data ?? []) as Row[]).map((x) => ({ id: t(x.customer_id), p: one(x.partners_v2) })), ...((links.data ?? []) as Row[]).map((x) => ({ id: t(x.partner_id), p: one(x.partners_v2) }))]) {
-    if (!r.id || out.has(r.id) || r.p?.is_active === false) continue;
-    out.set(r.id, { id: r.id, name: t(r.p?.display_name) || t(r.p?.code) || "ร้านไม่มีชื่อ" });
+  const ids: string[] = [];
+  for (const id of [...((so.data ?? []) as Row[]).map((x) => t(x.customer_id)), ...((links.data ?? []) as Row[]).map((x) => t(x.partner_id))]) {
+    if (UUID.test(id) && !ids.includes(id)) ids.push(id);
   }
-  return [...out.values()].slice(0, 300);
+  const names = new Map<string, Row>();
+  for (const c of chunks(ids)) {
+    const { data, error } = await admin.from("partners_v2").select("id,display_name,code,is_active").in("id", c);
+    if (error) throw new Error("โหลดรายชื่อร้านไม่สำเร็จ กรุณาลองใหม่");
+    for (const p of (data ?? []) as Row[]) names.set(t(p.id), p);
+  }
+  const out: AdminShopChoice[] = [];
+  for (const id of ids) {
+    const p = names.get(id);
+    if (!p || p.is_active === false) continue;
+    out.push({ id, name: t(p.display_name) || t(p.code) || "ร้านไม่มีชื่อ" });
+  }
+  return out.slice(0, 300);
 }
 
 async function pageData(admin: Admin, partnerId: string, shop: string, page: LineCustomerPage): Promise<PageData & { count: number }> {

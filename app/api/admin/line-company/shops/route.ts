@@ -25,7 +25,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
   const since = new Date(Date.now() - 180 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const [so, links] = await Promise.all([
-    admin.from("so_orders").select("customer_id,order_date,status,due_date,partners_v2(display_name,code,is_active)")
+    // ⚠️ so_orders.customer_id ไม่มี FK ไป partners_v2 → ฝังชื่อร้านไม่ได้ (เคยพังทั้งแท็บ แก้ 2026-12-03) — หาชื่อทีหลัง
+    admin.from("so_orders").select("customer_id,order_date,status,due_date")
       .neq("status", "cancelled").is("merged_into_id", null).gte("order_date", since).order("order_date", { ascending: false }).limit(3000),
     admin.from("line_customer_links")
       .select("id,status,partner_id,contact_name,contact_role,portal_sections,line_display_name,linked_at,unlinked_at,requested_shop,requested_at,partners_v2(display_name,code,is_active)")
@@ -40,8 +41,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (!s) { s = { id, name: t(p?.display_name) || t(p?.code) || "ร้านไม่มีชื่อ", code: t(p?.code), people: [], open_orders: 0, missing_due: 0, last_order: null }; shops.set(id, s); }
     return s;
   };
+  const soIds = [...new Set(((so.data ?? []) as Row[]).map((r) => t(r.customer_id)).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
+  const partnerOf = new Map<string, Row>();
+  for (let i = 0; i < soIds.length; i += 200) {
+    const { data, error } = await admin.from("partners_v2").select("id,display_name,code,is_active").in("id", soIds.slice(i, i + 200));
+    if (error) return NextResponse.json({ error: "โหลดรายชื่อร้านไม่สำเร็จ กรุณาลองใหม่" }, { status: 503 });
+    for (const p of (data ?? []) as Row[]) partnerOf.set(t(p.id), p);
+  }
   for (const r of (so.data ?? []) as Row[]) {
-    const s = shopOf(t(r.customer_id), one(r.partners_v2)); if (!s) continue;
+    const p = partnerOf.get(t(r.customer_id)); if (!p) continue;   // ร้านถูกลบ/ไม่มีในทะเบียน = ข้าม
+    const s = shopOf(t(r.customer_id), p); if (!s) continue;
     if (!s.last_order) s.last_order = t(r.order_date) || null;
     if (t(r.status) !== "shipped") s.open_orders++;
     if (t(r.status) === "confirmed" && !r.due_date) s.missing_due++;
