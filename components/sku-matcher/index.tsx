@@ -93,7 +93,7 @@ export function SkuMatchDialog({ item, siblings = NO_SIBLINGS, onClose, onMatch,
 
   /** สร้างครบทุกไซซ์ที่ติ๊ก ผ่านตัวสร้าง SKU กลาง (variant-matrix) แล้วจับคู่ */
   const createMany = () => run(async () => {
-    if (!base?.parent_sku_id || !onMatchMany) throw new Error("ต้องมี SKU ต้นแบบที่อยู่ในรุ่น (Parent) ก่อน");
+    if (!base || !onMatchMany) throw new Error("ต้องมี SKU ต้นแบบก่อน");
     const codes = [...many];
     const errs = validateNewCodes(codes); if (errs.length) throw new Error(errs.join(" · "));
     const all = [{ code: item!.code, label: item!.label }, ...siblings];
@@ -101,7 +101,7 @@ export function SkuMatchDialog({ item, siblings = NO_SIBLINGS, onClose, onMatch,
       const sz = sizeOfCode(s.code, base.code, s.label ?? null);
       return { code: s.code, color: base.color_th ?? base.color ?? "", dim2_value: sz ?? "", dim2_code: sz ?? "", list_price: base.list_price, name_th: nameWithSize(base.name_th ?? base.code, sz) };
     });
-    const r = await apiFetch("/api/skus/variant-matrix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: base.parent_sku_id, dimension2_name: "ไซซ์", rows }) });
+    const r = await apiFetch("/api/skus/variant-matrix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: base.parent_sku_id, base_sku_id: base.id, dimension2_name: "ไซซ์", rows }) });
     const j = await r.json();
     if (!r.ok || j.error) throw new Error(j.error || "สร้าง SKU ไม่สำเร็จ");
     const skus = (j.skus ?? []) as { id: string; code: string }[];
@@ -143,7 +143,7 @@ export function SkuMatchDialog({ item, siblings = NO_SIBLINGS, onClose, onMatch,
                 <button type="button" disabled={busy} onClick={openCreate} className="ml-auto h-8 rounded-lg border border-blue-300 bg-white px-3 text-xs text-blue-700 hover:bg-blue-50 disabled:opacity-50">＋ สร้าง SKU ใหม่ {item.code}</button>
               </div>
               <p className="mt-1 text-[11px] text-slate-500">{base ? `ฟอร์มกรอกให้ก่อน คัดลอกจาก ${base.code} (รุ่น สี ราคา รูป)` : "เปิดฟอร์ม SKU กลาง"}{size ? ` · ไซซ์ ${size} ใส่ในชื่อ` : ""} · บันทึกแล้วจับคู่ให้ทันที · SKU ใหม่ต้องนับสต็อกแยก</p>
-              {onMatchMany && base?.parent_sku_id && siblings.length > 0 && (
+              {onMatchMany && base && siblings.length > 0 && (
                 <div className="mt-2 border-t border-blue-100 pt-2">
                   <div className="text-xs font-medium text-slate-700">หรือสร้างครบทุกไซซ์ของสีนี้ที่อยู่บนร้าน แล้วจับคู่ให้</div>
                   <div className="mt-1 flex flex-wrap gap-2">

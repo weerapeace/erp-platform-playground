@@ -99,9 +99,9 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
       for (const [baseId, list] of [...groups].slice(0, 60)) {
         const b = await apiFetch(`/api/master-v2/skus/${baseId}`).then((x) => x.json()).catch(() => null);
         const d = (b?.data ?? null) as Record<string, unknown> | null;
-        if (!d?.parent_sku_id) { fails.push(`${list[0].suggestion?.code}: ไม่อยู่ในรุ่น`); continue; }
+        if (!d) { fails.push(`${list[0].suggestion?.code}: ไม่พบ SKU ต้นแบบ`); continue; }
         const rowsIn = list.map((r) => { const sz = sizeOfCode(r.code, String(d.code), r.label); return { code: r.code, color: (d.color_th as string) ?? (d.color as string) ?? "", dim2_value: sz ?? "", dim2_code: sz ?? "", list_price: d.list_price ?? null, name_th: nameWithSize((d.name_th as string) ?? String(d.code), sz) }; });
-        const res = await apiFetch("/api/skus/variant-matrix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: d.parent_sku_id, dimension2_name: "ไซซ์", rows: rowsIn }) });
+        const res = await apiFetch("/api/skus/variant-matrix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parent_sku_id: d.parent_sku_id ?? null, base_sku_id: baseId, dimension2_name: "ไซซ์", rows: rowsIn }) });
         const j = await res.json().catch(() => ({}));
         if (!res.ok || j.error) { fails.push(`${String(d.code)}: ${j.error ?? "สร้างไม่สำเร็จ"}`); continue; }
         for (const s of (j.skus ?? []) as { id: string; code: string }[]) { const r = list.find((x) => x.code === s.code); if (r) pairs.push({ shop: r.shop, code: r.code, brand_id: r.brand_id, sku_id: s.id }); }

@@ -2,7 +2,7 @@
  * สร้าง SKU แบบเมทริกซ์ 2 ชั้น (สี × ตัวเลือกที่ 2 เช่น แบบพิมพ์) ใต้ Parent เดียว
  *  /api/skus/variant-matrix
  *   GET  ?parent_sku_id=  (products.view)  → { parent_code, existing_codes[], colors[{value, code_part}] }
- *   POST { parent_sku_id, dimension2_name?, rows:[{code,name_th?,color,color_index?,dim2_value?,dim2_code?,list_price?}] }
+ *   POST { parent_sku_id | base_sku_id (สีต้นแบบ — หารุ่นให้), dimension2_name?, rows:[{code,name_th?,color,color_index?,dim2_value?,dim2_code?,list_price?}] }
  *        (products.create) → สร้างเฉพาะรหัสที่ยังไม่มี (ข้ามตัวซ้ำ) · dim2 เก็บใน attribute_values.variant_option
  *
  * มิติ 1 = สี → คอลัมน์ color/color_th (ใช้จัดกลุ่ม) · มิติ 2 = ตัวเลือกอิสระ → attribute_values.variant_option {name,value,code}
@@ -56,10 +56,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.create"); if (denied) return denied;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  let body: { parent_sku_id?: string; dimension2_name?: string; rows?: VariantInRow[] };
+  let body: { parent_sku_id?: string; base_sku_id?: string; dimension2_name?: string; rows?: VariantInRow[] };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   // แกนการสร้างย้ายไป lib/sku-variant-create (ของกลาง · จับคู่อัตโนมัติใช้ตัวเดียวกัน)
-  const r = await createVariantSkus(supabaseAdmin(), { parent_sku_id: body.parent_sku_id ?? "", dimension2_name: body.dimension2_name, rows: body.rows ?? [], actor: { id: user?.id ?? null, name: user?.email ?? null } });
+  const r = await createVariantSkus(supabaseAdmin(), { parent_sku_id: body.parent_sku_id ?? "", base_sku_id: body.base_sku_id ?? null, dimension2_name: body.dimension2_name, rows: body.rows ?? [], actor: { id: user?.id ?? null, name: user?.email ?? null } });
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: 400 });
   return NextResponse.json({ ok: true, created: r.created, skipped: r.skipped, skus: r.skus, error: null });
 }

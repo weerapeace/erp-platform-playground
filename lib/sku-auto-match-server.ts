@@ -16,7 +16,7 @@ import { writeAudit } from "@/lib/audit";
 import { loadMatchQueue, loadShopVariants, saveMatches, type MatchQueueItem, type MatchSave } from "@/lib/online-stock-match-server";
 import { planAutoAll, reasonGroup, listingState, notSelling, type AutoPlan, type ListingState } from "@/lib/sku-auto-match";
 import { loadListingStock, loadSoldMap } from "@/lib/sku-sale-signal-server";
-import { createVariantSkus } from "@/lib/sku-variant-create";
+import { createVariantSkus, findParentForSku } from "@/lib/sku-variant-create";
 import { nameWithSize } from "@/lib/sku-matcher";
 import { STOCK_SHOP_LABEL, isStockShop, type StockShop } from "@/lib/online-stock";
 
@@ -145,13 +145,14 @@ export async function applyStep(admin: Admin, opts: { batch: string; doMap: bool
       if (Date.now() - started > TIME_BUDGET_MS || saves.length >= limit) break;
       done++;
       const b = bases.get(baseId);
-      if (!b?.parent_sku_id) { failed.add(baseId); errors.push(`${list[0].item.suggestion?.code}: SKU ต้นแบบไม่อยู่ในรุ่น — ข้าม`); continue; }
+      const parentId = b ? await findParentForSku(admin, b) : null;   // สีไม่ได้ผูกรุ่น = หารุ่นจากรหัส (MPU21-01 → MPU21)
+      if (!b || !parentId) { failed.add(baseId); errors.push(`${list[0].item.suggestion?.code}: SKU ต้นแบบไม่อยู่ในรุ่น และหารุ่นจากรหัสไม่เจอ — ข้าม`); continue; }
       // รหัสเดียวกันหลายร้าน = สร้างครั้งเดียว (ตัวพิมพ์ตามร้านแรก)
       const byUpper = new Map<string, { code: string; size: string }>();
       for (const x of list) { const k = x.item.code.trim().toUpperCase(); if (!byUpper.has(k)) byUpper.set(k, { code: x.item.code.trim(), size: x.plan.size ?? "" }); }
       const baseName = b.name_th && b.name_th !== b.code ? b.name_th : b.code;
       const rows = [...byUpper.values()].map((r) => ({ code: r.code, color: b.color_th ?? b.color ?? "", dim2_value: r.size, dim2_code: r.size, list_price: b.list_price, name_th: nameWithSize(baseName, r.size) ?? r.code }));
-      const res = await createVariantSkus(admin, { parent_sku_id: b.parent_sku_id, dimension2_name: "ไซซ์", rows, actor: opts.actor, via: "sku_auto_match" });
+      const res = await createVariantSkus(admin, { parent_sku_id: parentId, dimension2_name: "ไซซ์", rows, actor: opts.actor, via: "sku_auto_match" });
       if (!res.ok) { failed.add(baseId); errors.push(`${b.code}: ${res.error}`); continue; }
       const skipped = new Set(res.skipped.map((s) => s.toUpperCase()));
       const idByUpper = new Map(res.skus.map((s) => [s.code.toUpperCase(), s.id]));
