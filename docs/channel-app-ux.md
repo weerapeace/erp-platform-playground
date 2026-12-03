@@ -46,3 +46,7 @@ update erp_app_groups set menu_more_label = null where key = 'marketplace';
 - scope `marketplace` (lib/search-scopes · `inShell: true`) — แถบซ้ายเว็บใช้ scope นี้เองตอนเปิดแอปช่องทางขาย (กด / หรือ Ctrl+K) · มีปุ่ม "🌐 ค้นทั้งระบบ" สลับออกได้เสมอ (`<GlobalSearch allowAll>`)
 - ชนิดข้อมูลใหม่ (lib/global-search-server SOURCES): `platform_order` ออเดอร์ทุกร้าน (เลข/เลขร้าน/ชื่อลูกค้า/เลขพัสดุ → /master/platform-orders/<id> · ค้นรวมก็เจอ) · `chat_customer` ลูกค้าในแชท (→ /chat?c=) · `shop_listing` สินค้าบนร้าน (→ หน้าสินค้าบนร้านของแบรนด์) — 2 ตัวหลังเฉพาะใน scope
 - คำพ้อง: migration `202701020900_menu_search_keywords` (คอลัมน์ `erp_menu_items.search_keywords` ที่ค้างมาตั้งแต่ 2026-09) + ใส่คำชุดแรก 22 เมนูของแอปนี้ (audit) · แก้ได้ที่ /admin/menu?classic=1 ช่อง "🔍 คำค้นเพิ่ม" · ตอนนี้แอปอื่นก็ใส่คำพ้องได้แล้ว
+
+## รอบ 5 — ป้ายสีกลาง (docs/tone-chip.md) · รอบ 6 — คู่มือประจำหน้า + ทัวร์ (docs/page-guide.md)
+- ย้ายชุดสีเอง 10 จุดในแอปนี้ไปใช้ lib/tone (แดงแทนชมพู) — ไม่แตะตรรกะ
+- คู่มือ 11 หน้า (erp_help_guides `page:*` · หมวด "ช่องทางขาย (คู่มือประจำหน้า)") — เชลล์โชว์ทัวร์ครั้งแรก + ปุ่ม "หน้านี้ใช้ยังไง" ให้ทุกหน้าที่มีคู่มือ (ทุกแอป)

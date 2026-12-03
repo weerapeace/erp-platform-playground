@@ -19,6 +19,7 @@ import { NotificationBell } from "@/components/notification-bell";
 import { LangSync } from "@/components/lang-sync";
 import { GlobalSearch } from "@/components/global-search";
 import { getSearchScope } from "@/lib/search-scopes";
+import { PageGuideLayer, usePageGuide } from "@/components/page-guide";
 import { PageChromeBar, useChromeHost, useIsDesktopXl, usePageChromeHas } from "@/components/page-chrome";
 import { AccountMenu } from "@/components/account-menu";
 import { ThemeApplier, ThemeBanner } from "@/components/erp-theme/theme-applier";
@@ -646,6 +647,8 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
     return n && n > 0 ? { n, tone: menuBadges.tones[id] ?? "warning" } : null;
   };
   const badgeText = (n: number) => (n > 99 ? "99+" : String(n));
+  // 🧭 คู่มือประจำหน้า + ทัวร์ครั้งแรก (erp_help_guides "page:<path>" — components/page-guide) · ไม่มีคู่มือ = ไม่โชว์อะไร
+  const pageGuide = usePageGuide(pathname, !!user);
   // กลุ่มพับได้ (เมนู "more" ของแอป) — กางเมื่อกดหัวกลุ่ม หรือหน้าปัจจุบันอยู่ในกลุ่ม
   const [openMoreGroups, setOpenMoreGroups] = useState<Set<string>>(() => new Set());
 
@@ -780,6 +783,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
       {/* Skip to content (a11y) */}
       <a href="#main-content" className="skip-to-content">ข้ามไปยังเนื้อหาหลัก</a>
 
+      <PageGuideLayer state={pageGuide} bottomOffset={!focus && bottomItems.length > 0} />
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} scope={getSearchScope(activeApp)?.inShell ? activeApp ?? undefined : undefined} allowAll />
       <KeyboardShortcutsModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <VoiceAssistant />
@@ -863,6 +867,10 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
             {navExpanded && <><span className="flex-1 text-left">ค้นหา...</span>
             <kbd className="text-[9px] font-mono bg-white border border-slate-200 px-1 rounded text-slate-400">⌘K</kbd></>}
           </button>
+          {pageGuide.row && <button onClick={() => void pageGuide.open()} title="หน้านี้ใช้ยังไง"
+            className={`w-full flex items-center gap-2 h-8 text-xs text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 rounded-lg transition-colors ${navExpanded ? "px-2.5" : "justify-center px-0"}`}>
+            <span aria-hidden>🧭</span>{navExpanded && <span className="flex-1 text-left">หน้านี้ใช้ยังไง</span>}
+          </button>}
           {navExpanded && <button onClick={() => setHelpOpen(true)}
             className="w-full flex items-center gap-2 h-7 px-2.5 text-[11px] text-slate-500 hover:bg-slate-50 rounded-lg transition-colors">
             <span>⌨️</span>

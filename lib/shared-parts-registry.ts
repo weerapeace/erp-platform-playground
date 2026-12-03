@@ -856,6 +856,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ป้ายสถานะเอกสารที่มีรหัส (draft/approved/…) ใช้ StatusBadge + lib/status-config",
     doc: "tone-chip.md",
   },
+  {
+    key: "page-guide", label: "คู่มือประจำหน้า + ทัวร์ครั้งแรก", code: "usePageGuide · PageGuideLayer · lib/page-guide", category: "layout",
+    source: { path: "components/page-guide" },
+    what: "เปิดหน้าครั้งแรกโชว์การ์ดแนะนำทีละขั้น (จำต่อคน · คู่มือถูกแก้ = โชว์อีกรอบ) + ปุ่ม \"หน้านี้ใช้ยังไง\" ในแถบซ้าย · เนื้อหา = erp_help_guides guide_key \"page:<path>\" แก้ที่ /master/help-guides",
+    when: "อยากให้หน้าไหนมีคำอธิบาย/ทัวร์ → เพิ่มคู่มือ guide_key page:/<path> ที่ /master/help-guides (3-5 ขั้น · คั่นข้อด้วย \" · \") ไม่ต้องแก้โค้ด · เชลล์ใส่ให้ทุกหน้าแล้ว",
+    notWhen: "คำอธิบายสั้น ๆ ข้างปุ่ม/ช่อง ใช้ InfoHint · คู่มือหลายหัวข้อในหน้า ใช้ HelpTabsButton / HelpButton",
+    doc: "page-guide.md",
+  },
 
   // ───────── พิมพ์ ─────────
   {
