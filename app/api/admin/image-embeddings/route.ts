@@ -85,17 +85,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "admin.paid_services");
   if (denied) return denied;
-  const body = (await request.json().catch(() => ({}))) as { groups?: string[]; limit?: number };
+  const body = (await request.json().catch(() => ({}))) as { groups?: string[]; limit?: number; skip?: string[] };
   const groups = new Set((body.groups ?? []).filter((x) => typeof x === "string"));
+  // รหัสที่รูปเสีย (อ่านไม่ได้จริง) รอบก่อน ๆ — ข้ามไป ไม่งั้นค้างหัวคิวทุกชุด
+  const skip = new Set((body.skip ?? []).filter((x) => typeof x === "string").slice(0, 2000));
   const limit = Math.min(40, Math.max(1, Number(body.limit) || 20));
   if (!(await imageSearchReady({ request }))) return NextResponse.json({ error: new ImageSearchNotReady().message }, { status: 503 });
 
   const [skus, emb] = await Promise.all([loadSkus(), loadEmb()]);
   const done = new Set(emb.map((e) => `${e.sku_id}|${e.image_key}`));
-  const todo = skus.filter((s) => hasImg(s) && (!groups.size || groups.has(s.material_group_id ?? "")) && !done.has(`${s.id}|${s.cover_image_r2_key}`));
+  const todo = skus.filter((s) => hasImg(s) && !skip.has(s.code) && (!groups.size || groups.has(s.material_group_id ?? "")) && !done.has(`${s.id}|${s.cover_image_r2_key}`));
   const batch = todo.slice(0, limit);
 
   let ok = 0;
+  let rateLimited = 0;   // โดน Google จำกัดต่อนาที (429) — ยังอยู่ในคิว รอแล้วทำต่อ ไม่นับเป็นรูปเสีย
   const failed: { code: string; error: string }[] = [];
   const CONC = 4;
   for (let i = 0; i < batch.length; i += CONC) {
@@ -108,10 +111,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         if (error) throw new Error(error.message);
         ok++;
       } catch (e) {
+        if ((e as { status?: number })?.status === 429) { rateLimited++; return; }
         failed.push({ code: s.code, error: String((e as Error)?.message ?? e).slice(0, 160) });
       }
     }));
   }
-  if (ok) await writeAuditFor(request, admin(), { action: "image_index_batch", entityType: "sku_image_embeddings", metadata: { done: ok, failed: failed.length, groups: [...groups] } });
-  return NextResponse.json({ done: ok, failed, remaining: Math.max(0, todo.length - ok - failed.length) });
+  if (ok) await writeAuditFor(request, admin(), { action: "image_index_batch", entityType: "sku_image_embeddings", metadata: { done: ok, failed: failed.length, rate_limited: rateLimited, groups: [...groups] } });
+  return NextResponse.json({ done: ok, failed, rateLimited, remaining: Math.max(0, todo.length - ok - failed.length) });
 }

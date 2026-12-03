@@ -43,7 +43,9 @@ export default function PartsImagesPage() {
   const [page, setPage] = useState(0);
   const [missing, setMissing] = useState<{ rows: Missing[]; total: number } | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [run, setRun] = useState<{ done: number; failed: number; remaining: number; running: boolean } | null>(null);
+  const [run, setRun] = useState<{ done: number; failed: number; remaining: number; running: boolean; wait?: number } | null>(null);
+  const stopRef = useRef(false);   // ออกจากหน้า = หยุดวน (ไม่ยิง API ต่อเบื้องหลัง)
+  useEffect(() => () => { stopRef.current = true; }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const [target, setTarget] = useState<Missing | null>(null);
 
@@ -69,18 +71,32 @@ export default function PartsImagesPage() {
 
   const runIndex = async () => {
     setConfirm(false);
-    let done = 0, failed = 0, remaining = toIndex;
+    stopRef.current = false;
+    let done = 0, failed = 0, remaining = toIndex, stuck = 0, stopped = false;
+    const skip: string[] = [];   // รหัสที่รูปเสียจริง — ส่งให้ API ข้าม ไม่ค้างหัวคิว
     setRun({ done, failed, remaining, running: true });
     try {
-      for (let guard = 0; guard < 200 && remaining > 0; guard++) {
-        const r = await apiFetch("/api/admin/image-embeddings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limit: 24 }) });
+      for (let guard = 0; guard < 400 && remaining > 0 && !stopRef.current; guard++) {
+        const r = await apiFetch("/api/admin/image-embeddings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limit: 24, skip }) });
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { toast.error(j.error || "เก็บรูปไม่สำเร็จ"); break; }
-        done += Number(j.done) || 0; failed += (j.failed ?? []).length; remaining = Number(j.remaining) || 0;
+        if (!r.ok) { toast.error(j.error || "เก็บรูปไม่สำเร็จ"); stopped = true; break; }
+        const bad = ((j.failed ?? []) as { code: string }[]).map((f) => f.code);
+        skip.push(...bad);
+        done += Number(j.done) || 0; failed += bad.length; remaining = Number(j.remaining) || 0;
         setRun({ done, failed, remaining, running: true });
-        if (!j.done) break;   // ไม่คืบ (รูปเสียทั้งชุด) → หยุด ไม่วนเสียเงินซ้ำ
+        if (Number(j.rateLimited) > 0) {
+          // Google จำกัดต่อนาที (บัญชีฟรี ~100 รูป/นาที) → รอ 60 วิแล้วทำต่อเอง · ไม่คืบ 5 รอบติด = หยุด
+          stuck = j.done ? 0 : stuck + 1;
+          if (stuck >= 5) { toast.error("Google ยังไม่ให้ส่งรูปเพิ่ม (เกินโควตา) — ลองกดใหม่ภายหลัง"); stopped = true; break; }
+          for (let s = 60; s > 0 && !stopRef.current; s--) {
+            setRun({ done, failed, remaining, running: true, wait: s });
+            await new Promise((res) => setTimeout(res, 1000));
+          }
+          continue;
+        }
+        if (!j.done && !bad.length) break;   // ไม่คืบเลย → หยุด ไม่วนเสียเงินซ้ำ
       }
-      toast.success(`เก็บรูปเข้าระบบค้นแล้ว ${done} รูป${failed ? ` · อ่านไม่ได้ ${failed} รูป` : ""}`);
+      if (!stopped) toast.success(`เก็บรูปเข้าระบบค้นแล้ว ${done} รูป${failed ? ` · อ่านไม่ได้ ${failed} รูป` : ""}`);
     } finally {
       setRun((x) => (x ? { ...x, running: false } : x));
       void loadStats();
@@ -125,7 +141,7 @@ export default function PartsImagesPage() {
         {isAiAdmin && (
           <button type="button" disabled={!stats.ready || !toIndex || run?.running} onClick={() => setConfirm(true)}
             className="h-9 px-3 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 inline-flex items-center gap-1.5">
-            <Icon name="upload" size={16} /> {run?.running ? `กำลังเก็บ… ${run.done} / ${run.done + run.remaining}` : `เก็บรูปเข้าระบบค้น (${toIndex.toLocaleString()} รูป)`}
+            <Icon name="upload" size={16} /> {run?.running ? (run.wait ? `รอโควตา Google ${run.wait} วิ… (${run.done} / ${run.done + run.remaining})` : `กำลังเก็บ… ${run.done} / ${run.done + run.remaining}`) :`เก็บรูปเข้าระบบค้น (${toIndex.toLocaleString()} รูป)`}
           </button>
         )}
       </div>

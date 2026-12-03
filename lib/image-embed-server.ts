@@ -61,7 +61,8 @@ export async function embedImage(input: ArrayBuffer | Uint8Array | Buffer, ctx?:
       }),
     });
     const j = (await res.json().catch(() => ({}))) as { embedding?: { values?: number[] }; embeddings?: { values?: number[] }[]; error?: { message?: string } };
-    if (!res.ok) throw new Error(j.error?.message || `Gemini ${res.status}`);
+    // แนบ status ไปด้วย — 429 = เกินโควตาต่อนาทีของ Google (บัญชีฟรี ~100 รูป/นาที) ให้ผู้เรียกรอแล้วทำต่อได้
+    if (!res.ok) throw Object.assign(new Error(j.error?.message || `Gemini ${res.status}`), { status: res.status });
     const values = j.embedding?.values ?? j.embeddings?.[0]?.values ?? [];
     if (values.length !== IMAGE_EMBED_DIM) throw new Error(`Gemini ตอบไม่ครบ (${values.length})`);
     void logServiceUse(IMAGE_SEARCH_KEY, { model: IMAGE_EMBED_MODEL, tokensIn: 258, costThb: IMAGE_EMBED_THB, ok: true, userId, place: ctx?.place ?? null });
