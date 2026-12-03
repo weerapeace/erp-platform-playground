@@ -13,13 +13,16 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { bomMaterialCost } from "@/lib/cost-inputs";
 import { DEFAULT_SCENARIO, deriveCost, normScenario } from "@/lib/cost-calc";
 import { pickSavedCosting, type SavedCostingLite } from "@/lib/parent-prices";
+import { loadSetRecipes } from "@/lib/sku-set-server";
+import { setUnitCost, type SetRecipe } from "@/lib/sku-set";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const chunk = <T,>(xs: readonly T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-export type UnitCostSrc = "sku" | "parent" | "bom";
+/** set = ชุดสินค้า (รวมต้นทุนชิ้นในชุด · lib/sku-set setUnitCost) */
+export type UnitCostSrc = "sku" | "parent" | "bom" | "set";
 export type SkuCostInfo = {
   id: string; code: string; name: string; parentId: string | null; parentCode: string; parentName: string; image: string | null;
   standardPrice: number | null; unit: number | null; src: UnitCostSrc | null;
@@ -54,6 +57,19 @@ export async function loadSkuCosts(admin: Admin, skuIds: readonly string[], with
     }
   }
   if (!withCost) return out;
+
+  // 🎁 ชุดสินค้า (ชุดเสมือน) ที่ยังไม่มีต้นทุนของตัวเอง → ต้นทุนชุด = รวมต้นทุนชิ้น × จำนวนต่อชุด (ข้อเสนอ 5 · 2026-12-03)
+  //    ชิ้นไหนใช้ต้นทุนประมาณจากสูตรผลิต = ชุดนั้นนับเป็น "ประมาณ" ด้วย · ชิ้นไหนไม่มีต้นทุน = ชุดไม่มีต้นทุน (ไม่เดา)
+  const setRecipes = await loadSetRecipes(admin, [...out.values()].filter((s) => s.unit == null).map((s) => s.id)).catch(() => new Map<string, SetRecipe>());
+  if (setRecipes.size) {
+    const pieceIds = [...new Set([...setRecipes.values()].flatMap((r) => r.items.map((i) => i.sku_id)))].filter((id) => !setRecipes.has(id));
+    const pc = await loadSkuCosts(admin, pieceIds, true);
+    for (const [id, r] of setRecipes) {
+      const s = out.get(id); if (!s) continue;
+      const c = setUnitCost(r.items, (pid) => pc.get(pid)?.unit ?? null);
+      if (c.cost != null) { s.unit = c.cost; s.src = r.items.some((i) => pc.get(i.sku_id)?.src === "bom") ? "bom" : "set"; }
+    }
+  }
 
   // 3) ประมาณจากสูตรผลิต — เฉพาะตัวที่ยังไม่มีต้นทุน
   const need = [...out.values()].filter((s) => s.unit == null && s.code);

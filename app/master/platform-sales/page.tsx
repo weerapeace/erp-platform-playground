@@ -72,6 +72,8 @@ export default function PlatformSalesPage() {
   const [date, setDate] = useState(thaiDate(-1));
   const [platformId, setPlatformId] = useState("");
   const [brandId, setBrandId] = useState("");
+  // 🎁 ชุดสินค้า: นับเป็นชุด (ค่าเริ่ม) / แตกเป็นชิ้น (ชิ้นนี้ออกไปกี่ชิ้นรวมที่อยู่ในชุด) — lib/sku-set
+  const [setView, setSetView] = useState<"sets" | "pieces">("sets");
   const [rep, setRep] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,13 +93,14 @@ export default function PlatformSalesPage() {
       const q = new URLSearchParams(mode === "day" ? { date } : { month });
       if (platformId) q.set("platform_id", platformId);
       if (brandId) q.set("brand_id", brandId);
+      if (setView === "pieces") q.set("sets", "pieces");
       const res = await apiFetch(`/api/platform-sales/report?${q}`);
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || "โหลดไม่สำเร็จ");
       setRep(j as Report);
     } catch (e) { setError(e instanceof Error ? e.message : "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่"); }
     finally { setLoading(false); }
-  }, [mode, date, month, platformId, brandId]);
+  }, [mode, date, month, platformId, brandId, setView]);
   useEffect(() => { if (canView) void load(); }, [canView, load]);
 
   const openDay = (d: string) => { setDate(d); setMode("day"); };
@@ -165,6 +168,11 @@ export default function PlatformSalesPage() {
           <span className="text-slate-500"><b className="text-slate-700">{periodLabel}</b></span>
           <div className="w-40"><ERPSelect value={platformId} onChange={(e) => setPlatformId(e.target.value)} options={[{ value: "", label: "ทุกแพลตฟอร์ม" }, ...(rep?.platforms ?? []).map((p) => ({ value: p.id, label: p.name_th }))]} /></div>
           <div className="w-44"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: "ทุกแบรนด์" }, ...(rep?.brands ?? []).map((b) => ({ value: b.id, label: b.name }))]} /></div>
+          <div className="inline-flex h-9 overflow-hidden rounded-lg border border-slate-200 bg-white text-xs" title="ชุดสินค้า (Gift set) นับเป็นชุด หรือแตกเป็นชิ้นในชุด">
+            {([["sets", "🎁 นับเป็นชุด"], ["pieces", "แตกชุดเป็นชิ้น"]] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setSetView(k)} className={`px-2.5 ${setView === k ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}>{l}</button>
+            ))}
+          </div>
           <Link href="/admin/email-reports" className="ml-auto text-xs text-blue-600 hover:underline">🔔 ตั้งส่งสรุปรายวันทาง Gmail / LINE / Discord →</Link>
         </div>
 

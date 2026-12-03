@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
+import { explodeSetLines } from "@/lib/sku-set-server";
 import { ONLINE_WAREHOUSE_CODE, loadStockMappings } from "@/lib/online-stock-server";
 import {
   LEDGER_SETTINGS_KEY, REF_SHIP, REF_RETURN, REF_LEGACY, normalizeLedgerSettings, planShipDeductions, planReturns, isInflightAtEnable,
@@ -63,7 +64,8 @@ export async function previewLedger(admin: Admin, opts: { from?: string } = {}):
     inChunks(shipped.map((o) => o.id), 150, async (part) => ((await admin.from("platform_order_items").select("order_id, matched_sku_id, qty, sku_code").in("order_id", part)).data ?? []) as It[]),
     doneRefs(admin, [REF_SHIP, REF_LEGACY], shipped.map((o) => o.id)),
   ]);
-  const items: ShipItem[] = rawItems.map((it) => ({ order_id: it.order_id, sku_id: it.matched_sku_id, qty: num(it.qty), code: it.sku_code }));
+  // 🎁 ชุดสินค้า → ตัดชิ้นในชุด (ชุดไม่มียอดของตัวเอง · lib/sku-set-server · เจ้าของเลือก 2026-12-03)
+  const items: ShipItem[] = (await explodeSetLines(admin, rawItems.map((it) => ({ order_id: it.order_id, sku_id: it.matched_sku_id, qty: num(it.qty), code: it.sku_code })))).lines;
   const ship = planShipDeductions(shipped, items, done, new Set(counted.map((c) => c.product_id)), from, new Set(settings.inflight));
 
   // รับคืน: หา SKU จากรหัสถ้ารายการไม่มี sku_id
@@ -128,7 +130,10 @@ export async function postOnlineReturnIn(admin: Admin, caseId: string, lines: { 
   if (!wh) return { posted: 0, error: "ไม่พบคลัง WH-ONLINE" };
   if ((await doneRefs(admin, [REF_RETURN], [caseId])).has(caseId)) return { posted: 0, error: null };
   let posted = 0;
-  for (const l of lines) {
+  // 🎁 คืนชุด = คืนเข้าชิ้นในชุด (lib/sku-set-server)
+  const pieces = (await explodeSetLines(admin, lines.map((l) => ({ sku_id: l.sku_id as string | null, qty: l.qty })))).lines;
+  for (const l of pieces) {
+    if (!l.sku_id) continue;
     if (!(l.qty > 0)) continue;
     const { error } = await admin.rpc("erp_stock_post_internal", { p_movement_type: "in", p_product_id: l.sku_id, p_to_warehouse_id: wh, p_from_warehouse_id: null, p_qty: l.qty, p_unit_cost: 0, p_reference_type: REF_RETURN, p_reference_id: caseId, p_reference_label: `รับคืนออนไลน์ ${orderNo ?? ""}`.trim(), p_actor: actor });
     if (error) return { posted, error: error.message };

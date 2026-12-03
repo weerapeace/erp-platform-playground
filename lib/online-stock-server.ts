@@ -21,6 +21,7 @@ import {
 import { resolveSku, mapKey, type StoredMapping } from "@/lib/online-stock-match";
 import { normalizeFloatRules, FLOAT_RULES_KEY } from "@/lib/online-stock-sync";
 import type { ParentStockData, ParentStockRow } from "@/lib/parent-stock";
+import { loadSetRecipes, setStockFrom } from "@/lib/sku-set-server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -197,6 +198,8 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     .select("product_id, qty_on_hand, location_code").eq("warehouse_id", id).order("product_id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Bal[] | null; error: unknown }>) : Promise.resolve([] as Bal[])));
   for (const b of balOnline) { erp.set(b.product_id, num(b.qty_on_hand)); if (b.location_code?.trim()) bin.set(b.product_id, b.location_code.trim()); }
   for (const b of balFg) fg.set(b.product_id, num(b.qty_on_hand));
+  // 🎁 ชุดสินค้า (ชุดเสมือน · lib/sku-set): ชุดไม่มีแถวใน ledger → ยอดชุด = ชิ้นที่เหลือน้อยสุดในคลังออนไลน์ (ใช้ส่งยอดชุดขึ้นร้าน)
+  for (const [id, a] of setStockFrom(await loadSetRecipes(admin).catch(() => new Map()), erp)) if (a.sets != null && !erp.has(id)) erp.set(id, a.sets);
 
   // ── ประกอบแถว ──
   const unmatched: Partial<Record<StockShop, number>> = {};

@@ -14,7 +14,7 @@
  * API: /api/sku-bundles (GET/POST/PATCH/DELETE) · ลิงก์ → PATCH /api/master-v2/skus/<id> {purchase_link}
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import nextDynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
@@ -28,6 +28,7 @@ import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
 import type { SkuPickerValue } from "@/components/pickers";
 import type { Bundle, BundleItem } from "@/app/api/sku-bundles/route";
 
+const SetBrowser = nextDynamic(() => import("@/components/sku-set-browser").then((m) => m.SetBrowser), { ssr: false });
 const MasterRecordDrawer = nextDynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
 
 const PAGE = 60;
@@ -42,7 +43,22 @@ const buyPrice = (it: BundleItem): { price: number; currency: string } =>
 const imageKeyOf = (url: string | null) => { if (!url) return null; try { return new URL(url, "http://x").searchParams.get("key"); } catch { return null; } };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/** แท็บ Bundle มี 2 แบบ: 🎁 ชุดขาย (นับสต๊อก · components/sku-set-browser) / 🛒 กลุ่มสั่งของ Taobao (แบบเดิม) — จำแบบที่เลือกต่อเครื่อง */
+const KIND_KEY = "sku-bundle-kind";
 export function BundleBrowser() {
+  const [kind, setKind] = useState<"set" | "group">("set");
+  useEffect(() => { try { if (localStorage.getItem(KIND_KEY) === "group") setKind("group"); } catch { /* ใช้ค่าเริ่ม */ } }, []);
+  const choose = (k: "set" | "group") => { setKind(k); try { localStorage.setItem(KIND_KEY, k); } catch { /* ไม่จำก็ได้ */ } };
+  const kindSwitch = (
+    <div className="flex rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0 text-sm" role="tablist" aria-label="ประเภท Bundle">
+      <button role="tab" aria-selected={kind === "set"} onClick={() => choose("set")} className={`h-9 px-3 ${kind === "set" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-600 hover:bg-slate-50"}`}>🎁 ชุดขาย (นับสต๊อก)</button>
+      <button role="tab" aria-selected={kind === "group"} onClick={() => choose("group")} className={`h-9 px-3 border-l border-slate-200 ${kind === "group" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-600 hover:bg-slate-50"}`}>🛒 กลุ่มสั่งของ Taobao</button>
+    </div>
+  );
+  return kind === "set" ? <SetBrowser kindSwitch={kindSwitch} /> : <GroupBrowser kindSwitch={kindSwitch} />;
+}
+
+function GroupBrowser({ kindSwitch }: { kindSwitch: ReactNode }) {
   const toast = useToast();
   const [bundles, setBundles] = useState<Bundle[]>([]);
   const [total, setTotal] = useState(0);
@@ -110,6 +126,7 @@ export function BundleBrowser() {
     <div>
       {/* แถบบน: ค้นหา + สร้าง */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
+        {kindSwitch}
         <div className="relative flex-1 min-w-[220px]">
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหา bundle (ชื่อ bundle / รหัสหรือชื่อ SKU ข้างใน)"

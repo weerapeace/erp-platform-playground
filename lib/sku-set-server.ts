@@ -130,3 +130,26 @@ export async function createSet(admin: Admin, input: { name: string; note?: stri
   return { id: (b as { id: string }).id, set_sku_id: setSkuId, error: null };
 }
 
+
+/**
+ * ใบหยิบ/ใบแพ็ก (หน้าพิมพ์ศูนย์ออเดอร์) — บรรทัดที่เป็นชุด → ชิ้นในชุด (รหัส/ชื่อ/รูปของชิ้น · ชื่อต่อท้าย "จากชุด …")
+ * บรรทัดอื่นคงเดิม · ข้อเสนอ 3 (เจ้าของเลือก 2026-12-03)
+ */
+export async function explodeOrderItemsForPrint<T extends { sku_code: string | null; name: string | null; qty: number; matched_sku_id: string | null; image_key?: string | null; color?: string | null }>(admin: Admin, items: readonly T[]): Promise<T[]> {
+  const recipes = await loadSetRecipes(admin, items.map((i) => i.matched_sku_id)).catch(() => new Map<string, SetRecipe>());
+  if (!recipes.size) return [...items];
+  const pieceIds = [...new Set([...recipes.values()].flatMap((r) => r.items.map((i) => i.sku_id)))];
+  const info = new Map<string, { name: string | null; image: string | null; color: string | null }>();
+  for (const part of chunks(pieceIds, 300)) {
+    const { data } = await admin.from("skus_v2").select("id, name_th, cover_image_r2_key, color_th").in("id", part);
+    for (const s of (data ?? []) as { id: string; name_th: string | null; cover_image_r2_key: string | null; color_th: string | null }[]) info.set(s.id, { name: s.name_th, image: s.cover_image_r2_key, color: s.color_th });
+  }
+  return items.flatMap((it) => {
+    const r = it.matched_sku_id ? recipes.get(it.matched_sku_id) : undefined;
+    if (!r || !r.items.length) return [it];
+    return r.items.map((p) => {
+      const s = info.get(p.sku_id);
+      return { ...it, sku_code: p.code, name: `${s?.name ?? p.code} (จากชุด ${r.set_code})`, qty: (Number(it.qty) || 1) * p.qty, matched_sku_id: p.sku_id, image_key: s?.image ?? null, color: s?.color ?? null };
+    });
+  });
+}

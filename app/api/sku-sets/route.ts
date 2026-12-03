@@ -126,7 +126,9 @@ export async function GET(request: NextRequest) {
   const withCost = await apiCan(request, COST_PERM);
   let sets = await loadSets(admin, rows, withCost);
   if (search) sets = sets.filter((s) => [s.name, s.set_sku?.code, s.set_sku?.name, ...s.pieces.map((p) => `${p.code} ${p.name}`), ...s.shop_codes.map((c) => c.code)].some((t) => (t ?? "").toLowerCase().includes(search)));
-  return NextResponse.json({ sets, trash_count: trashCount, can_cost: withCost, error: null });
+  const { data: fam } = await admin.from("product_families").select("id, name").ilike("name", "packaging").limit(1).maybeSingle();
+  const packaging_tag = fam ? { id: (fam as { id: string }).id, label: (fam as { name: string }).name } : null;
+  return NextResponse.json({ sets, trash_count: trashCount, can_cost: withCost, packaging_tag, error: null });
 }
 
 export async function POST(request: NextRequest) {

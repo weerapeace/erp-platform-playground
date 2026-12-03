@@ -34,6 +34,7 @@ import { cleanShipTo, isManualChannel, isOpenManualChannel, isMarketplace, isShi
 import { orderIdsByProduct, orderItemsWithMedia, productSummary } from "@/lib/platform-order-items-server";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { markConvReturning } from "@/lib/chat/store";
+import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -247,7 +248,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       admin.from("platform_orders").select(LIST_COLS).in("id", real),
       orderItemsWithMedia(admin, real),
     ]);
-    const rows = ((os ?? []) as Record<string, unknown>[]).map((r) => ({ ...toRow(r), items: (byOrder.get(String(r.id)) ?? []).map((i) => ({ order_id: i.order_id, sku_code: i.sku_code, name: i.name, qty: i.qty, price: i.price, matched_sku_id: i.matched_sku_id, image_key: i.image_key, color: i.color })), recipient: null, note: null }));
+    // 🎁 ชุดสินค้า → แตกเป็นชิ้นในใบหยิบ/ใบแพ็ก (lib/sku-set-server · ข้อ 3)
+    const allItems = await explodeOrderItemsForPrint(admin, [...byOrder.values()].flat().map((i) => ({ order_id: i.order_id, sku_code: i.sku_code, name: i.name, qty: i.qty, price: i.price, matched_sku_id: i.matched_sku_id, image_key: i.image_key, color: i.color })));
+    const rows = ((os ?? []) as Record<string, unknown>[]).map((r) => ({ ...toRow(r), items: allItems.filter((i) => i.order_id === String(r.id)), recipient: null, note: null }));
     rows.sort((a, b) => real.indexOf(a.id) - real.indexOf(b.id));
     return NextResponse.json({ orders: rows, error: null });
   }

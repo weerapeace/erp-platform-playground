@@ -781,6 +781,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ป๊อป/จอซ้อนชั้นเดียว (เปิด-ปิด) → lib/use-back-close · ลิ้นชัก → lib/drawer-history · เปลี่ยนหน้า (URL) → router ปกติ",
   },
   {
+    key: "sku-set", label: "ชุดสินค้า (Gift set) — ยอดชุด / แตกชุดเป็นชิ้น / ต้นทุนชุด", code: "lib/sku-set · lib/sku-set-server", category: "system",
+    source: { path: "lib/sku-set-server" },
+    what: "ชุดเสมือน: ชุดไม่เก็บยอดเอง ยอดชุด = ชิ้นที่เหลือน้อยสุด ÷ จำนวนต่อชุด (setAvailable) · ขาย/แพ็ก/หยิบ/รายงาน แตกชุดเป็นชิ้นด้วย explodeSetLines / explodeOrderItemsForPrint · ต้นทุนชุด = รวมต้นทุนชิ้น (setUnitCost) · สูตรอยู่ตาราง sku_bundles kind='set' + sku_bundle_items · หน้าจัดการ = แท็บ Bundle → ชุดขาย ใน /master/skus",
+    when: "ทุกที่ที่อ่านรายการออเดอร์แล้วต้องรู้ \"ชิ้นจริงที่ออกไป\" (ตัดสต๊อก · คืนของ · หน้าแพ็ก · ใบหยิบ · รายงานแตกชิ้น · ต้นทุน) และทุกที่ที่โชว์/ส่งยอดของ SKU ที่เป็นชุด",
+    notWhen: "กลุ่มสั่งของ Taobao (kind='group') = /api/sku-bundles คนละงาน · ชุดวัสดุแพ็ก = lib/packaging · ห้ามเขียนสูตร min/แตกชุดเองในหน้า",
+    doc: "sku-sets.md",
+    note: "เจ้าของเลือก 2026-12-03 (แบบ A + ข้อ 1-6) · ใช้ที่ ตัวตัด/คืนคลังออนไลน์ · หน้าสต็อกออนไลน์ · สถานีแพ็ก · ใบหยิบ/ใบแพ็ก · รายงานขายแพลตฟอร์ม · กำไรต่อออเดอร์",
+  },
+  {
     key: "shipping-provider", label: "ตัวเรียกขนส่ง (ดูราคา/จอง/ใบปะหน้า/สถานะ)", code: "lib/shipping/provider", category: "system",
     source: { path: "lib/shipping/provider", names: ["shippingProvider"] },
     what: "ชั้นกลางเรียกตัวกลางขนส่ง: ดูราคาทุกเจ้า · จอง+ยืนยัน · ใบปะหน้า (A4/A5/A6/สติกเกอร์ 4×6) · ถามสถานะ · ยกเลิก · ตอนนี้เสียบ SHIPPOP · โหมดจำลอง/ทดลอง/จริงตามกุญแจ",

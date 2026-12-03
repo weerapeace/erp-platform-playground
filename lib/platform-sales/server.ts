@@ -13,6 +13,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { countsAsSale } from "@/lib/platform-order-status";
 import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
+import { loadSetRecipes } from "@/lib/sku-set-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type SalesRange = { from: string; to: string };
@@ -99,7 +100,11 @@ export function lineDisplayName(l: SalesLine): string {
   return `${l.title}${l.color ? ` · ${l.color}` : ""} — ยังไม่จับคู่`;
 }
 
-export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange; platformId?: string; brandId?: string }): Promise<PlatformSales> {
+/**
+ * opts.sets = "sets" (ค่าเริ่ม · นับชุดเป็นชุด) | "pieces" (แตกชุดเป็นชิ้น — ชิ้นนี้ออกไปกี่ชิ้นรวมที่อยู่ในชุด · ยอดเงินชุดเฉลี่ยตามจำนวนชิ้น)
+ * ข้อเสนอ 4 ชุดสินค้า (เจ้าของเลือก 2026-12-03) · สูตรแตกชุด = lib/sku-set-server (ตัวเดียวกับหน้าแพ็ก/ตัวตัดคลัง)
+ */
+export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange; platformId?: string; brandId?: string; sets?: "sets" | "pieces" }): Promise<PlatformSales> {
   const { from, to } = opts.range;
   const [{ data: pf }, { data: br }] = await Promise.all([
     admin.from("erp_platforms").select("id, code, name_th").in("code", ["shopee", "lazada", "tiktok", "line_shopping", "website"]).order("sort_order"),
@@ -123,19 +128,29 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
   const cancelledN = orders.filter((o) => o.status === "cancelled").length;
   const orderOf = new Map(active.map((o) => [o.id, o]));
 
-  const items: ItemRow[] = [];
+  let items: ItemRow[] = [];
   const ids = active.map((o) => o.id);
   for (let i = 0; i < ids.length; i += 300) {
     const { data } = await admin.from("platform_order_items").select("order_id, name, qty, price, matched_sku_id, matched_parent_sku_id, raw").in("order_id", ids.slice(i, i + 300));
     items.push(...((data ?? []) as ItemRow[]));
   }
+  if (opts.sets === "pieces") {
+    // 🎁 แตกชุดเป็นชิ้น: จำนวน = ชุด × ต่อชุด · ราคาต่อชิ้น = ราคาชุด ÷ จำนวนชิ้นในชุด (ยอดเงินรวมเท่าเดิม)
+    const recipes = await loadSetRecipes(admin, items.map((i) => i.matched_sku_id));
+    if (recipes.size) items = items.flatMap((it) => {
+      const r = it.matched_sku_id ? recipes.get(it.matched_sku_id) : undefined;
+      if (!r || !r.items.length) return [it];
+      const per = r.items.reduce((a, p) => a + p.qty, 0) || 1;
+      return r.items.map((p) => ({ ...it, name: null, matched_sku_id: p.sku_id, matched_parent_sku_id: null, qty: Number(it.qty ?? 0) * p.qty, price: it.price == null ? null : Number(it.price) / per, raw: null }));
+    });
+  }
 
   const skuIds = [...new Set(items.map((i) => i.matched_sku_id).filter(Boolean) as string[])];
-  const skuInfo = new Map<string, { code: string; color: string | null; image: string | null; parent_id: string | null }>();
+  const skuInfo = new Map<string, { code: string; name: string | null; color: string | null; image: string | null; parent_id: string | null }>();
   for (let i = 0; i < skuIds.length; i += 300) {
-    const { data } = await admin.from("skus_v2").select(`id, code, color_platform_th, color, parent_sku_id, ${SKU_COVER_SELECT}`).in("id", skuIds.slice(i, i + 300));
+    const { data } = await admin.from("skus_v2").select(`id, code, name_th, color_platform_th, color, parent_sku_id, ${SKU_COVER_SELECT}`).in("id", skuIds.slice(i, i + 300));
     for (const s of (data ?? []) as Record<string, unknown>[]) {
-      skuInfo.set(String(s.id), { code: String(s.code), color: (s.color_platform_th as string | null) ?? (s.color as string | null) ?? null, image: coverUrl(resolveSkuCover(s).key), parent_id: (s.parent_sku_id as string | null) ?? null });
+      skuInfo.set(String(s.id), { code: String(s.code), name: (s.name_th as string | null) ?? null, color: (s.color_platform_th as string | null) ?? (s.color as string | null) ?? null, image: coverUrl(resolveSkuCover(s).key), parent_id: (s.parent_sku_id as string | null) ?? null });
     }
   }
   // รุ่นแม่: ของ SKU (จัดกลุ่มตาม Parent SKU) + ผูกระดับรุ่น (ไม่แยกสี เช่น Lazada ที่เมลไม่บอกสี → แถว "รุ่น X (ไม่แยกสี)")
@@ -174,7 +189,7 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
     if (!sku && !model) pending++;
     const variant = (it.raw?.variant as string | null) ?? null;
     const shop = shopLabel(o);
-    const title = it.name ?? sku?.code ?? model ?? "(ไม่มีชื่อ)";
+    const title = it.name ?? sku?.name ?? sku?.code ?? model ?? "(ไม่มีชื่อ)";
     const key = `${shop}|${sku?.code ?? (model ? `รุ่น:${model}` : `${title}|${variant ?? ""}`)}`;
     const parentId = sku ? sku.parent_id : model ? it.matched_parent_sku_id : null;
     const r = rows.get(key) ?? {

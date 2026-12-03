@@ -44,7 +44,7 @@ import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
 
 // ── ข้อมูลจาก /api/packing ──
-type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null };
+type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
 type ApiOrder = { id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; source?: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
 type ApiSession = { id: string; status: string; packer_id: string | null; packer_name: string | null; started_at: string };
 /** 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards (done = พิมพ์หรือเขียนมือแล้ว) */
@@ -703,7 +703,8 @@ function OrderPanel({ a, boxes, showPack, onTogglePack, onManual, onMinus, onBox
                   <p className="truncate text-xs text-slate-500">
                     {(l.info.guessed ? l.info.shop_code ?? l.info.sku_code : l.info.sku_code ?? l.info.shop_code) ?? "-"}{l.info.color ? ` · ${l.info.color}` : ""}
                     {l.info.guessed && <span className="ml-1 text-slate-500" title="ระบบเดาให้ตอนแสดงเท่านั้น ยังไม่ได้บันทึกการจับคู่">→ {l.info.guess_code ? `${l.info.guess_code} ` : ""}({l.info.guessed === "listing" ? "เดาจากสินค้าที่จับคู่ในร้าน" : "เดาจากรหัส"})</span>}
-                    {(() => { const d = decodeEngraveSku(l.info.shop_code ?? l.info.sku_code); return d ? <span className="ml-1 rounded bg-indigo-50 px-1.5 text-indigo-700" title="ถอดจากรหัสท้าย SKU">สลัก {[d.type, d.position].filter(Boolean).join(" · ")}</span> : null; })()}
+                    {l.info.from_set && <span className="ml-1 rounded bg-amber-50 px-1.5 text-amber-800" title={`ชิ้นในชุด ${l.info.from_set_name ?? l.info.from_set} — ยิงให้ครบทุกชิ้นของชุด`}>จากชุด {l.info.from_set}</span>}
+                    {(() => { const d = decodeEngraveSku(l.info.from_set ? l.info.sku_code : l.info.shop_code ?? l.info.sku_code); return d ? <span className="ml-1 rounded bg-indigo-50 px-1.5 text-indigo-700" title="ถอดจากรหัสท้าย SKU">สลัก {[d.type, d.position].filter(Boolean).join(" · ")}</span> : null; })()}
                     {l.info.level === "parent" && <span className="ml-1 text-amber-700">(รู้แค่รุ่น ไม่รู้สี)</span>}
                     {l.info.level === "none" && <span className="ml-1 text-amber-700">(จับคู่สินค้าไม่ได้ — ติ๊กมือ)</span>}
                   </p>

@@ -3,6 +3,7 @@
  *   ?month=YYYY-MM                → ทั้งเดือน + ยอดรายวันของเดือน (daily)
  *   ?date=YYYY-MM-DD              → วันเดียว (+ prev = ยอดวันก่อนหน้า ไว้เทียบ)
  *   &platform_id= &brand_id=      → กรอง
+ *   &sets=pieces                  → แตกชุดสินค้าเป็นชิ้น (ค่าเริ่ม = นับชุดเป็นชุด · lib/sku-set)
  * สิทธิ์: platform_orders.view
  *
  * ตัวนับอยู่ที่ของกลาง lib/platform-sales/server (ใช้ร่วมกับรายงานอัตโนมัติรายวัน → ตัวเลขตรงกัน)
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = new URL(request.url).searchParams;
   const date = isDateKey(sp.get("date")) ? String(sp.get("date")) : null;
   const month = isMonthKey(sp.get("month")) ? String(sp.get("month")) : (date ? date.slice(0, 7) : thisMonth());
-  const filters = { platformId: (sp.get("platform_id") ?? "").trim() || undefined, brandId: (sp.get("brand_id") ?? "").trim() || undefined };
+  const filters = { platformId: (sp.get("platform_id") ?? "").trim() || undefined, brandId: (sp.get("brand_id") ?? "").trim() || undefined, sets: sp.get("sets") === "pieces" ? "pieces" as const : "sets" as const };
   const admin = supabaseAdmin();
 
   try {

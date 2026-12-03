@@ -23,6 +23,8 @@ import { auditDiff, writeAudit } from "@/lib/audit";
 import { classifyNote } from "@/lib/gift-card-design";
 import { guessLooseItems } from "@/lib/platform-order-items-server";
 import { categorySetMap, cleanSetItems, resolveParentPackaging, type PackagingSet } from "@/lib/packaging";
+import { loadSetRecipes } from "@/lib/sku-set-server";
+import type { SetRecipe } from "@/lib/sku-set";
 import {
   cleanScanCode, packGate, suggestBox, canEditPackSession, packedFromSessions, PACK_FINISH_STATUSES, PACK_PROBLEMS, FINISH_METHODS, PACK_EDIT_STATUSES, PACK_LOCK_MINUTES, UNPAID_STATUSES,
   type BoxSize, type PackFinishStatus, type PackEditStatus,
@@ -97,10 +99,18 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
   //    1) รหัสร้านที่มีของต่อท้าย เช่น ไซซ์ "MGN369-01XXL" → รหัสลูก/รหัสรุ่นที่ยาวที่สุดที่มีจริง (lib/packing shopCodeGuesses)
   //    2) listing ในร้านที่เคยจับคู่รุ่นไว้แล้ว (platform_catalog_listings) — ถ้ารหัสลูกที่เดาได้อยู่คนละรุ่นกับ listing เชื่อ listing
   const guess = await guessLooseItems(admin, rawItems.map((i) => ({ id: String(i.id), sku_code: str(i.sku_code), matched_sku_id: str(i.matched_sku_id), matched_parent_sku_id: str(i.matched_parent_sku_id), raw: i.raw, platform_id: str(order.platform_id) })));
-  const items: Row[] = rawItems.map((i) => {
+  const guessed: Row[] = rawItems.map((i) => {
     const g = guess.get(String(i.id));
     return g ? { ...i, matched_sku_id: g.skuId, matched_parent_sku_id: g.skuId ? null : g.parentId } : i;
   });
+  // 🎁 ชุดสินค้า (ชุดเสมือน · lib/sku-set) → แตกเป็นชิ้นให้ยิงทีละชิ้น + ป้าย "จากชุด" (เจ้าของเลือกข้อ 3 · 2026-12-03)
+  const setRecipes = await loadSetRecipes(admin, guessed.map((i) => str(i.matched_sku_id))).catch(() => new Map<string, SetRecipe>());
+  const items: Row[] = setRecipes.size ? guessed.flatMap((i) => {
+    const r = i.matched_sku_id ? setRecipes.get(String(i.matched_sku_id)) : undefined;
+    if (!r || !r.items.length) return [i];
+    const n = Math.max(1, Math.round(Number(i.qty) || 1));
+    return r.items.map((p, k) => ({ ...i, id: `${i.id}:set${k}`, matched_sku_id: p.sku_id, matched_parent_sku_id: null, qty: n * p.qty, name: null, from_set: r.set_code, from_set_name: r.name }));
+  }) : guessed;
 
   const skuIds = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
   const { data: skuRows } = skuIds.length
@@ -157,6 +167,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
       matched: !!sku,
       level: sku ? "sku" : parentId ? "parent" : "none",
       guessed: guess.get(String(i.id))?.by ?? null,
+      from_set: str(i.from_set), from_set_name: str(i.from_set_name),
       guess_code: guess.has(String(i.id)) ? (str(sku?.code) ?? str(parent?.code)) : null,
       box: box ? box.name : null,
       codes: [...codes],
