@@ -57,6 +57,11 @@ const arrOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.map(obj).filter((x): 
 const r2 = (k: string) => `r2:${k}`;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
+/** ค่าในร่าง extra.shopee_brand = ส่งไป Shopee แบบ "ไม่มีแบรนด์" (ไม่ตั้ง = ใช้แบรนด์สินค้าแบบบนร้านถ้าตรง) */
+export const SHOPEE_BRAND_NONE = "none";
+/** Shopee ตอบว่าแบรนด์ใช้ไม่ได้ (หมวดนี้ไม่รับแบรนด์ที่ส่ง) — ใช้บอกผู้ใช้ให้ตั้ง "ไม่มีแบรนด์" ในร่าง */
+export const isShopeeBrandInvalid = (msg: string | null | undefined): boolean => /brand is invalid|invalid brand|brand.{0,20}not (exist|valid)/i.test(msg ?? "");
+
 export type ShopeeCreateSku = {
   /** color_platform_th = "Color Platform [TH]" เช่น "ดำ (01)" — ชื่อสีที่ร้านใช้บน Shopee อยู่แล้ว (มาก่อน color_th) */
   id: string; code: string; color_th: string | null; color: string | null; color_platform_th?: string | null;
@@ -450,10 +455,12 @@ export function planShopeeCreate(input: {
 
   // ---------- แบรนด์ / ขนส่ง / วันส่ง (จากสินค้าแบบ) ----------
   const t = input.template;
-  const brandOk = !!t?.brand && t.brand.id > 0 && shopeeBrandMatches(p.brand_name, t.brand.name);
+  // ร่างตั้ง "ไม่มีแบรนด์" เอง (extra.shopee_brand = "none" · เจ้าของเลือก 2026-12-03 — หมวดที่ Shopee ไม่รับแบรนด์ "brand is invalid") · แบรนด์ใน ERP ไม่เปลี่ยน
+  const brandForcedNone = extra.shopee_brand === SHOPEE_BRAND_NONE;
+  const brandOk = !brandForcedNone && !!t?.brand && t.brand.id > 0 && shopeeBrandMatches(p.brand_name, t.brand.name);
   const brand = brandOk ? t!.brand! : { id: 0, name: "NoBrand" };
-  const brandSrc = brandOk ? `แบรนด์เดียวกับสินค้าบนร้าน (#${t!.itemId})` : t ? `สินค้าแบบบนร้านไม่ใช่แบรนด์ "${p.brand_name ?? "—"}" — ใส่ "ไม่มีแบรนด์" (แก้ใน Seller Centre ได้)` : "ไม่พบสินค้าแบบบนร้าน — ใส่ \"ไม่มีแบรนด์\"";
-  if (!brandOk) warnings.push(`แบรนด์: ${brandSrc}`);
+  const brandSrc = brandForcedNone ? "ตั้งไว้ในร่าง Shopee ว่า \"ไม่มีแบรนด์\"" : brandOk ? `แบรนด์เดียวกับสินค้าบนร้าน (#${t!.itemId})` : t ? `สินค้าแบบบนร้านไม่ใช่แบรนด์ "${p.brand_name ?? "—"}" — ใส่ "ไม่มีแบรนด์" (แก้ใน Seller Centre ได้)` : "ไม่พบสินค้าแบบบนร้าน — ใส่ \"ไม่มีแบรนด์\"";
+  if (!brandOk && !brandForcedNone) warnings.push(`แบรนด์: ${brandSrc}`);
   const pickedLog = Array.isArray(extra.shopee_logistics) ? (extra.shopee_logistics as unknown[]).map((x) => num(x)).filter((n): n is number => n != null && n > 0) : null;
   const logOptions = shopeeLogisticOptions(t, input.channels ?? null, pickedLog, weight);
   const chosenLog = logOptions.filter((o) => o.on);

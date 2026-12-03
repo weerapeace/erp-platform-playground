@@ -6,7 +6,7 @@
  *   publish_listing = ส่งขึ้นร้านด้วยตัวส่งเดิมของแต่ละร้าน (app/api/<ร้าน>/create-product/run) — ไม่มีตัวส่งตัวที่ 2
  *                     บันทึกร่างก่อนเสมอ แล้วโชว์ "การ์ดร่าง" ให้ดู · ปิดขาย = confirm · เปิดขาย = พิมพ์/พูด "ยืนยันเปิดขาย" + ร่างต้องพร้อม 100%
  *                     เปิดขายทีละ ≤ 10 ตัว · Shopee ปิด/เปิดขาย (สต๊อก 0) · LINE ปิด/เปิดขาย · TikTok = ฉบับร่างในหลังร้านเท่านั้น · Lazada ยังปิด
- *   ย้อน (undo_last): ร่าง = คืนค่าเดิม/ลบร่างที่เพิ่งสร้าง · ส่งขึ้นร้านแล้ว ภายใน 1 ชม. = สั่ง "ปิดขาย" (ไม่ลบ · TikTok ย้อนจากแชตไม่ได้)
+ *   ย้อน (undo_last): ร่าง = คืนค่าเดิม/ลบร่างที่เพิ่งสร้าง · ส่งขึ้นร้านแล้ว ภายใน 1 ชม. = สั่ง "ปิดขาย" (ไม่ลบ) · ร่าง TikTok = ลบ (ถังขยะ · กู้ได้ · สิทธิ์ลบร้าน)
  * สิทธิ์: ดู products.platforms.view · ร่าง products.platforms.edit · ส่งขึ้นร้าน products.platforms.publish + การเชื่อมต่อแบบบันทึกตรง
  * คู่มือ docs/ai-connect.md (รอบ 11)
  */
@@ -31,6 +31,10 @@ import { lazDeactivateXml } from "@/lib/lazada-listing-edit";
 import { loadShopeeListingLive } from "@/app/api/shopee/shared";
 import { shopeeErrorText, shopeeUnlistItems } from "@/lib/shopee";
 import { shopeeUnlistErrors } from "@/lib/shopee-listing-edit";
+import { isShopeeBrandInvalid } from "@/lib/shopee-create-plan";
+import { REMOVE_PERMISSION } from "@/lib/platform-listing-remove";
+import { runListingRemove } from "@/lib/platform-listing-remove-server";
+import { updateListedTool } from "@/lib/mcp/erp-listing-update-server";
 import { lineSetDisplay } from "@/lib/line-shopping";
 import { lineApiKey } from "@/lib/line-shopping-server";
 import { loadSkuStock } from "@/lib/sku-stock";
@@ -91,7 +95,7 @@ export const LISTING_TOOLS = [
   {
     name: "publish_listing",
     title: "Send products to a shop (after showing the draft)",
-    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: display='hide' = draft in Seller Center; display='onsale' = live listing (TikTok reviews it) and needs stock (a number or 'erp' — each option ≥ 1). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete).",
+    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: display='hide' = draft in Seller Center; display='onsale' = live listing (TikTok reviews it) and needs stock (a number or 'erp' — each option ≥ 1). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete); a TikTok Seller Center draft is deleted instead (kept in the ERP shop trash, TikTok can recover it; admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -104,6 +108,21 @@ export const LISTING_TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
+  {
+    name: "update_listed_product",
+    title: "Update a product that is already on a shop",
+    description: "For a product ALREADY on LINE / Shopee / TikTok: compare the live shop with the ERP (same checker as the ERP shop drawer) and send the ERP values to the shop — title, description, images, desc_images, price (LINE/Shopee). shop = one shop or leave out = every shop it is on; parts = limit to some of those. Step 1 — call WITHOUT confirm: per shop, what differs (on shop now → ERP value) and whether it can be undone; SHOW it. Step 2 — confirm=true after a clear yes. To change the title/description for ONE shop only, first edit_listing_draft (title/description) then call this. After save_product_text/save_product_fields changes a name or description of a listed product, OFFER this. Stock is never touched. Lazada / option names / attributes = ERP shop drawer. undo_last within 1 hour sends the old title/description/price back (photos only on LINE).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        product: { type: "string" }, shop: { type: "string" },
+        parts: { type: "array", items: { type: "string", enum: ["title", "description", "images", "desc_images", "price"] } },
+        confirm: { type: "boolean" },
+      },
+      required: ["product"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
 ] as const;
 export type ListingToolName = (typeof LISTING_TOOLS)[number]["name"];
 export const isListingTool = (v: string): v is ListingToolName => LISTING_TOOLS.some((t) => t.name === v);
@@ -112,6 +131,7 @@ export async function runListingTool(ctx: AiConnectCtx, name: ListingToolName, a
   if (!ctx.can("products.platforms.view")) return err("This account has no permission to view shop listings (products.platforms.view).");
   if (name === "listing_status") return statusTool(ctx, args);
   if (name === "prepare_listing") return prepareTool(ctx, args);
+  if (name === "update_listed_product") return updateListedTool(ctx, args, { shopCode, findProduct: (raw) => findProduct(ctx, str(raw, 80)) });
   return publishTool(ctx, args);
 }
 
@@ -415,12 +435,19 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     }
   }
   const okList = results.filter((r) => r.ok);
+  // Shopee ไม่รับแบรนด์ในหมวดนี้ → บอกทางแก้ (ถามผู้ใช้ก่อน แล้วตั้งร่างเป็น "ไม่มีแบรนด์" · แบรนด์ใน ERP ไม่เปลี่ยน)
+  const brandBad = code === "shopee" ? results.filter((r) => !r.ok && isShopeeBrandInvalid(`${r.error ?? ""} ${JSON.stringify(r.steps ?? "")}`)).map((r) => r.product) : [];
   if (okList.length) await notify(ctx, "ai_listing.published", found.filter((p) => okList.some((r) => r.product === p.code)), [code], { display: wantOnSale ? "เปิดขาย" : cr.mode === "draft" ? "ร่างในหลังร้าน" : "ปิดขาย" });
   return json({
     say: T(ctx, `ส่งขึ้น ${cr.label} สำเร็จ ${okList.length}/${results.length} ตัว${left.length ? ` เหลือ ${left.length} ตัว เรียกต่อได้` : ""}${okList.length && cr.mode !== "draft" ? " · พูด \"ย้อนเมื่อกี้\" ภายใน 1 ชม. = ปิดขาย" : ""}`, `Sent ${okList.length}/${results.length} to ${cr.label}${left.length ? `, ${left.length} left — call again` : ""}.`),
     result: okList.length ? "sent" : "failed", shop: cr.label, results, left: left.length ? left : undefined,
+    brand_fix: brandBad.length ? {
+      products: brandBad,
+      say: T(ctx, `Shopee ไม่รับแบรนด์ของ ${brandBad.join(", ")} ในหมวดนี้ — ส่งใหม่แบบ "ไม่มีแบรนด์" ไหมครับ (แบรนด์ใน ERP ไม่เปลี่ยน)`, `Shopee rejected the brand for ${brandBad.join(", ")} in this category — resend as "No brand"? (the ERP brand stays)`),
+      next: "ASK the user first. On a yes: edit_listing_draft shop=shopee brand='none' (preview → confirm=true), then publish_listing again (shows the card first).",
+    } : undefined,
     stock_note: STOCK_NOTE[code], erp_link: link("/master/platform-listing"),
-    undo: cr.mode === "draft" ? "TikTok drafts can't be undone from chat — delete in Seller Center if needed." : "undo_last within 1 hour closes the sale (does not delete).",
+    undo: cr.mode === "draft" ? "undo_last within 1 hour deletes this TikTok draft from Seller Center (TikTok can recover it; needs shop-delete permission)." : "undo_last within 1 hour closes the sale (does not delete).",
   });
 }
 
@@ -431,7 +458,13 @@ export async function undoListingPrepare(ctx: AiConnectCtx, m: Record<string, un
   for (const s of snaps) {
     for (const r of s.rows ?? []) {
       const { data: cur } = await ctx.admin.from("platform_listing_drafts").select("platform_product_id").eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id).maybeSingle();
-      if ((cur as { platform_product_id?: string | null } | null)?.platform_product_id) { skipped++; continue; }   // ส่งขึ้นร้านไปแล้ว = ไม่แตะร่าง
+      const onShop = !!(cur as { platform_product_id?: string | null } | null)?.platform_product_id;
+      // แก้ชื่อ/รายละเอียดในร่างของสินค้าที่ขึ้นร้านแล้ว (edit_listing_draft · on_shop) = คืนแค่ 2 ช่องนั้นในร่าง (ร้านไม่เปลี่ยน)
+      if (onShop && m.on_shop === true && r.before) {
+        await ctx.admin.from("platform_listing_drafts").update({ title: r.before.title, description: r.before.description, updated_by: ctx.user.id, updated_at: new Date().toISOString() }).eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id);
+        restored++; continue;
+      }
+      if (onShop) { skipped++; continue; }   // ส่งขึ้นร้านไปแล้ว = ไม่แตะร่าง
       if (!r.before) { await ctx.admin.from("platform_listing_drafts").delete().eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id).is("platform_product_id", null); removed++; continue; }
       const b = r.before;
       await ctx.admin.from("platform_listing_drafts").update({ title: b.title, description: b.description, category_path: b.category_path, image_keys: b.image_keys, status: b.status, extra: b.extra, validation: b.validation, updated_by: ctx.user.id, updated_at: new Date().toISOString() })
@@ -447,7 +480,16 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
   if (!ctx.can("products.platforms.publish")) return { ok: false, note: "no permission to change the shop" };
   const shop = String(m.shop ?? ""); const pid = String(m.product_id ?? ""); const platformId = String(m.platform_id ?? "");
   if (shop === "tiktok") {
-    if (m.display !== "onsale") return { ok: false, note: "TikTok drafts can't be undone from chat — delete it in Seller Center (it is not on sale)" };
+    // ร่างใน Seller Center (ยังไม่ขาย) → ลบด้วยตัวลบสินค้าบนร้านตัวกลาง (เก็บสำเนาลงถังขยะ · TikTok กู้คืนได้) · เจ้าของเลือก 2026-12-03 ข้อ ง
+    if (m.display !== "onsale") {
+      if (!ctx.can(REMOVE_PERMISSION)) return { ok: false, note: "deleting a TikTok draft needs the shop-delete permission (admin) — ask an admin, or delete it in Seller Center" };
+      const { data: lr } = await ctx.admin.from("platform_catalog_listings").select("id").eq("platform_id", platformId).eq("external_product_id", pid).maybeSingle();
+      const listingId = (lr as { id: string } | null)?.id;
+      if (!listingId) return { ok: false, note: `TikTok draft #${pid} isn't in the ERP shop list yet (sync pending) — try again in a few minutes, or delete it in Seller Center` };
+      const [res] = await runListingRemove(ctx.admin, "delete", [listingId], { id: ctx.user.id, name: ctx.user.name }, { requireUnlisted: true, checkSafety: true });
+      if (!res?.ok || res.skipped) return { ok: false, note: res?.error ?? (res?.reasons ?? []).join(" · ") ?? "couldn't delete" };
+      return { ok: true, note: `TikTok draft #${pid} deleted from Seller Center (a copy is in the ERP shop trash — TikTok can recover it there)` };
+    }
     // ขายจริงแล้ว → ปิดขาย (Deactivate ซ่อนทันที · ไม่ลบ)
     const r = await loadTiktokCreate(ctx.admin, String(m.parent_sku_id ?? ""), ctx.user.id);
     if (!r.ok || !r.token) return { ok: false, note: r.ok ? "TikTok not connected for this brand" : r.error };

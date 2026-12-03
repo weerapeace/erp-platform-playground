@@ -25,6 +25,7 @@ import { docCodeFromSpeech } from "@/lib/voice-code";
 import { undoCreateTask, undoTaskChange } from "@/lib/mcp/erp-task-tools-server";
 import { addMemory, findMemories, setMemoryState } from "@/lib/assistant-memory-server";
 import { undoListingPrepare, undoListingPublish } from "@/lib/mcp/erp-listing-tools-server";
+import { undoListingUpdate } from "@/lib/mcp/erp-listing-update-server";
 import { undoSkuAdd, undoSkuRename } from "@/lib/mcp/erp-product-tools-server";
 import { undoImages } from "@/lib/mcp/erp-image-tools-server";
 import { undoPartner } from "@/lib/mcp/erp-partner-tools-server";
@@ -260,7 +261,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -268,7 +269,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -294,6 +295,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     "ai_connect.subtask": T(ctx, `งานย่อย "${String(m.title ?? "")}" ใน ${label(m.target)}`, `the sub-task "${String(m.title ?? "")}" on ${label(m.target)}`),
   };
   if (pick.action === "ai_connect.doc_create" || pick.action === "ai_connect.doc_edit") what[pick.action] = describeDocUndo(ctx, pick.action, m);
+  if (pick.action === "ai_connect.listing_publish" && m.shop === "tiktok" && m.display !== "onsale") what[pick.action] = T(ctx, `ร่าง TikTok ของ ${String(m.code ?? "")} (จะลบออกจาก Seller Center · เก็บสำเนาในถังขยะ กู้คืนได้)`, `the TikTok draft of ${String(m.code ?? "")} (it will be deleted from Seller Center · a copy stays in the trash, recoverable)`);
+  if (pick.action === "ai_connect.listing_update") what[pick.action] = T(ctx, `การแก้ ${String(m.code ?? "")} บน ${String(m.shop_name ?? m.shop ?? "")} (ส่งค่าเดิมกลับขึ้นร้าน)`, `the edit of ${String(m.code ?? "")} on ${String(m.shop_name ?? m.shop ?? "")} (the old values are sent back to the shop)`);
   const desc = what[pick.action] ?? pick.action;
   if (!confirm) return json({ say: T(ctx, `จะย้อน${desc} ยืนยันไหมครับ`, `I'll undo ${desc}. Confirm?`), would_undo: desc, at: pick.created_at, next: "Call again with confirm=true after a yes." });
 
@@ -333,6 +336,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     const r = await undoListingPrepare(ctx, m); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.listing_publish") {
     const r = await undoListingPublish(ctx, m, pick.created_at); ok = r.ok; note = r.note;
+  } else if (pick.action === "ai_connect.listing_update") {
+    const r = await undoListingUpdate(ctx, m, pick.created_at); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.remember" || pick.action === "ai_connect.forget") {
     const r = await setMemoryState(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, String(m.memory_id ?? ""), pick.action === "ai_connect.remember" ? "archive" : "restore", ctx.can(TEAM_MEMORY_PERM));
     ok = r.ok; note = r.ok ? (pick.action === "ai_connect.remember" ? "memory moved to the trash" : "memory restored") : r.error;

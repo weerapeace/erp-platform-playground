@@ -252,17 +252,32 @@ export async function refetchShopeeLive(accessToken: string, shopId: string, ite
  *   "raw" = รูปในรายละเอียด: ย่อกว้าง 1500px คงสัดส่วนเดิม (ไม่บีบเป็นจัตุรัส — รูปยาวแบบอินโฟกราฟิกจะได้ไม่เล็ก · บั๊กที่เจอ 2026-11-21)
  * โยน Error ข้อความภาษาคน (ผู้เรียกบันทึกประวัติ/หยุดเอง)
  */
+/** ชนิดรูปที่ Shopee ไม่รับ แต่แปลงเป็น JPG ให้ได้ */
+export const SHOPEE_CONVERT_TYPES = new Set(["image/webp", "image/avif"]);
+/** แปลงรูปเป็น JPG พื้นขาว (รูปโปร่งใสไม่กลายเป็นพื้นดำ) · ความกว้างคงเดิม */
+async function toShopeeJpeg(input: ArrayBuffer): Promise<ArrayBuffer> {
+  const sharp = (await import("sharp")).default;
+  const out = await sharp(Buffer.from(input)).flatten({ background: "#ffffff" }).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+}
+
 export async function shopeeUploadRef(ref: string, ratio: "1:1" | "3:4" | "raw" = "1:1"): Promise<{ imageId: string; url: string | null }> {
   const key = ref.startsWith("r2:") ? ref.slice(3) : null;
   if (!key) throw new Error("รูปนี้ไม่ใช่รูปในระบบ");
   const res = await fetch(`${publicImageUrl(key)}&w=1500${ratio === "raw" ? "" : ratio === "3:4" ? "&pad=34" : "&sq=1"}`, { cache: "no-store" });
   const ct = (res.headers.get("content-type") ?? "").split(";")[0].trim();
   if (!res.ok) throw new Error(`โหลดรูปจากระบบไม่ได้ (HTTP ${res.status})`);
-  if (ct !== "image/jpeg" && ct !== "image/png") throw new Error(`ไฟล์ชนิด ${ct || "ไม่รู้จัก"} — Shopee รับแค่ JPG/PNG (รูป GIF/วิดีโอใช้ไม่ได้)`);
-  const bytes = await res.arrayBuffer();
+  let bytes: ArrayBuffer = await res.arrayBuffer();
+  let type = ct;
+  // webp/avif (เช่น รูปในรายละเอียดที่อัปเป็น webp · เจอจริง KCPB018 2026-12-03 ข้าม 0/4) → แปลงเป็น JPG พื้นขาวก่อนฝาก (Shopee รับแค่ JPG/PNG)
+  if (SHOPEE_CONVERT_TYPES.has(ct)) {
+    try { bytes = await toShopeeJpeg(bytes); type = "image/jpeg"; }
+    catch { throw new Error(`แปลงรูป ${ct} เป็น JPG ไม่ได้ — ลองเปลี่ยนเป็นรูป JPG/PNG`); }
+  }
+  if (type !== "image/jpeg" && type !== "image/png") throw new Error(`ไฟล์ชนิด ${ct || "ไม่รู้จัก"} — Shopee รับแค่ JPG/PNG (รูป GIF/วิดีโอใช้ไม่ได้)`);
   if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) throw new Error(`ขนาดรูป ${(bytes.byteLength / 1048576).toFixed(1)}MB ไม่อยู่ในช่วงที่ Shopee รับ (≤ 10MB)`);
-  const name = `${key.split("/").pop()?.replace(/\.[a-z0-9]+$/i, "") || "image"}.${ct === "image/png" ? "png" : "jpg"}`;
-  try { return await shopeeUploadImage(bytes, name, ct, ratio === "raw" ? undefined : ratio, ratio === "raw" ? "desc" : "normal"); }
+  const name = `${key.split("/").pop()?.replace(/\.[a-z0-9]+$/i, "") || "image"}.${type === "image/png" ? "png" : "jpg"}`;
+  try { return await shopeeUploadImage(bytes, name, type, ratio === "raw" ? undefined : ratio, ratio === "raw" ? "desc" : "normal"); }
   catch (e) { throw new Error(shopeeErrorText(e)); }
 }
 

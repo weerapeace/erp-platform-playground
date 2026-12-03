@@ -4,7 +4,7 @@ import {
   planShopeeCreate, shopeeAttrFieldsOf, shopeeAttrPayload, shopeeAttrStateOf, shopeeBrandMatches, shopeeCategoryIdOf, shopeeCreateImageRefs,
   shopeeCreateLimitsOf, shopeePickCategory, shopeeTemplateOf, shopeeUniqueCategories, SHOPEE_CREATE_STOCK,
   shopeeCreateMainImageRefs, shopeeCreateOptionImageRefs, shopeeCreateResolve,
-  shopeeChannelsOf, shopeeLogisticOptions, isBulkyChannel,
+  shopeeChannelsOf, shopeeLogisticOptions, isBulkyChannel, SHOPEE_BRAND_NONE, isShopeeBrandInvalid,
   type ShopeeCategoryPick, type ShopeeCreateParent, type ShopeeCreateSku, type ShopeeTemplate,
 } from "@/lib/shopee-create-plan";
 
@@ -254,6 +254,26 @@ describe("Shopee ลงสินค้าใหม่ — แผน", () => {
     const { preview: pv } = plan({ onShop: "999", parent: { ...PARENT, brand_name: "Pixie Dustie" } });
     expect(pv.on_shop).toBe("999");
     expect(pv.brand.id).toBe(0);
+  });
+});
+
+describe("แบรนด์ในร่าง Shopee (เจ้าของเลือก 2026-12-03 ข้อ ข)", () => {
+  const d = (extra: Record<string, unknown>) => ({ title: null, description: null, category_path: null, image_keys: null, platform_product_id: null, extra });
+  test("ร่างตั้ง none = ส่งไม่มีแบรนด์ แม้สินค้าแบบแบรนด์ตรง · ไม่เตือน", () => {
+    const auto = plan();
+    expect(auto.preview.brand.id).toBe(1125513);
+    const none = plan({ draft: d({ shopee_brand: SHOPEE_BRAND_NONE }) });
+    expect(none.preview.brand).toMatchObject({ id: 0, name: "NoBrand" });
+    expect(none.payload.add_item).toMatchObject({ brand: { brand_id: 0, original_brand_name: "NoBrand" } });
+    expect(none.preview.warnings.join(" ")).not.toContain("แบรนด์:");
+  });
+  test("ร่างคืนเป็น auto (null) = กลับไปใช้แบรนด์สินค้าแบบ", () => {
+    expect(plan({ draft: d({ shopee_brand: null }) }).preview.brand.id).toBe(1125513);
+  });
+  test("รู้จักคำตอบ Shopee ว่าแบรนด์ใช้ไม่ได้", () => {
+    expect(isShopeeBrandInvalid("The brand is invalid. Please verify and update it.")).toBe(true);
+    expect(isShopeeBrandInvalid("Item name too long")).toBe(false);
+    expect(isShopeeBrandInvalid(null)).toBe(false);
   });
 });
 

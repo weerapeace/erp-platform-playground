@@ -54,6 +54,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   send_to_me: { topic: "briefing", label: "ส่งลิงก์/รูป/สรุปเข้า LINE", example: "ส่งเข้าไลน์ให้หน่อย" },
   listing_status: { topic: "platform", label: "ดูว่าสินค้าลงร้านไหนแล้ว ขาดอะไร", example: "TTM004 ลงร้านไหนแล้ว ขาดอะไร", perm: "products.platforms.view" },
   prepare_listing: { topic: "platform", label: "เตรียมร่างลงร้าน (เขียนชื่อเฉพาะร้าน · บวกราคา % · ทีละหลายตัว) — ยังไม่ส่งขึ้นร้าน", example: "เตรียมลง Shopee ทุกตัวของ IG ที่ยังไม่ลง บวก 10%", perm: "products.platforms.edit" },
+  update_listed_product: { topic: "platform", label: "แก้สินค้าที่ขึ้นร้านแล้ว: เทียบกับ ERP แล้วส่งชื่อ/รายละเอียด/รูป/ราคาใหม่ขึ้นร้าน (ย้อนได้ 1 ชม.)", example: "ชื่อ LINE ของ KCPB018 ให้ตรง ERP", perm: "products.platforms.publish" },
   publish_listing: { topic: "platform", label: "ส่งขึ้นร้านหลังดูร่าง (ปิดขาย / เปิดขายต้องพูด \"ยืนยันเปิดขาย\" · TikTok ขายจริงต้องบอกสต๊อก)", example: "ลง TTM004 ใน Shopee เปิดขายเลย", perm: "products.platforms.publish" },
   add_skus: { topic: "product", label: "เพิ่ม SKU ลูก (สี/แบบใหม่) พร้อมราคา", example: "เพิ่มสีชมพูใน TTM004 ราคา 299", perm: "products.create" },
   rename_sku_code: { topic: "product", label: "แก้รหัส SKU (เฉพาะตัวที่ยังไม่ถูกใช้)", example: "เปลี่ยนรหัส TTM004-03 เป็น TTM004-PK", perm: "products.edit" },
