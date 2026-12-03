@@ -34,6 +34,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
   {
     key: "customers", label: "ลูกค้า", icon: "users", links: [
       { key: "chat", label: "แชทลูกค้า", hint: "รวมแชททุกช่องทาง", href: "/chat", icon: "chat", perm: "chat.view" },
+      { key: "risky_buyers", label: "ผู้ซื้อเสี่ยง", hint: "แบล็กลิสต์ · ยกเลิกบ่อย/ไม่รับของ", href: "/order-ops/risky-buyers", icon: "user-x", perm: "platform_orders.view" },
       { key: "reviews", label: "รีวิวสินค้า", hint: "รีวิวทุกร้าน · ตอบ · ลูกค้าบ่นอะไร", href: "/order-ops/reviews", icon: "star", perm: "reviews.view" },
       { key: "customers", label: "รายงานลูกค้า", hint: "ลูกค้าเก่า/ใหม่ ซื้อซ้ำ จังหวัด ลูกค้าประจำ", href: "/marketing/dashboard?tab=customers", icon: "users", perm: "marketing.dashboard.view" },
     ],

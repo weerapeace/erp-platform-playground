@@ -45,15 +45,16 @@ import { MenuBar, type MenuItem } from "@/components/menu-bar";
 import { PAYMENT_STATE_META, isUrgentCarrier, paymentState, shortOrderDate, type PlatformBrandCard } from "@/lib/platform-order-status";
 import { ArrangeModal } from "@/components/ship-arrange/arrange-modal";
 import { canArrangeNow } from "@/lib/ship-arrange";
+import { RiskyBuyerChip, useOrderRisks, type OrderRisk } from "@/components/risky-buyer";
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
-type Summary = { unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
+type Summary = { risky?: number; unpaid?: number; urgent?: number; arrange_need?: number; to_print?: number; by_status: Record<string, number>; todo: number; late: number; today: number; invoice_requested: number; booked?: number; view_total: { todo: number; history: number }; brand_cards?: PlatformBrandCard[] };
 // วงกลมแพลตฟอร์มที่ปิดไว้ — จำต่อเครื่อง/ผู้ใช้ (เจ้าของเลือก 2026-11-22 ข้อ 2) · เปิดในโหมดส่วนตัว/ล้างข้อมูลเว็บ = เริ่มใหม่ (เปิดทุกวง)
 const OFF_KEY = "platform-orders.off.v1";
 const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getItem(OFF_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 40) : []; } catch { return []; } };
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
-type CardKey = "all" | "todo" | "arrange" | "toprint" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
+type CardKey = "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
@@ -70,6 +71,7 @@ function cardParams(k: CardKey): Record<string, string> {
     case "booked": return { booked: "1" };
     case "shipped": return { status: "shipped" };
     case "cancelled": return { status: "cancelled" };
+    case "risky": return { risky: "1", active: "1" };              // ผู้ซื้อเสี่ยง (2026-12-03 · /order-ops/risky-buyers): ยังต้องจัดส่ง
     default: return {};
   }
 }
@@ -122,7 +124,7 @@ function PayPill({ o }: { o: PlatformOrderRow }) {
 }
 
 /** มือถือ: 1 ออเดอร์ = 1 การ์ด */
-function OrderCard({ o, fresh, platform, onArrange }: { o: PlatformOrderRow; fresh: boolean; platform: Platform | null; onArrange?: (id: string) => void }) {
+function OrderCard({ o, fresh, platform, onArrange, risk }: { o: PlatformOrderRow; fresh: boolean; platform: Platform | null; onArrange?: (id: string) => void; risk?: OrderRisk | null }) {
   const arrangeOn = !!onArrange && canArrangeNow(o);
   return (
     <div className="space-y-1.5 text-xs">
@@ -133,6 +135,7 @@ function OrderCard({ o, fresh, platform, onArrange }: { o: PlatformOrderRow; fre
       <ProductCell o={o} />
       <div className="flex items-center justify-between gap-2"><DocChips o={o} /><PayPill o={o} /></div>
       <OrderTags o={o} />
+      <RiskyBuyerChip risk={risk} />
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-slate-500">
         <span className="truncate">{shortOrderDate(o.ordered_at ?? o.created_at)} · {o.customer_name || "—"}{o.total != null ? ` · ${o.total.toLocaleString("th-TH")} ฿` : ""}</span>
         <span className="flex items-center gap-1.5"><StatusChip s={o.status} />{o.shipping_status && o.shipping_status !== "cancel" && <span>{o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP"}</span>}</span>
@@ -161,7 +164,7 @@ function PlatformOrdersInner() {
   const importPlatform = useRef<string>("");   // อัปไฟล์ออเดอร์: แพลตฟอร์มที่เลือกจากเมนู ⋯
   const [view, setView] = useState<"todo" | "history">("todo");
   // ?card=urgent = เปิดการ์ด "ส่งด่วน" เลย (ปุ่ม "ดูออเดอร์" ในป๊อปเตือนงานด่วนของแอปแพ็คกิ้ง) · ?card=today|late = การ์ด "ต้องส่งวันนี้" ในหน้าแรกแอปช่องทางขาย
-  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card"); return c === "urgent" || c === "today" || c === "late" ? c : "todo"; });
+  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card"); return c === "urgent" || c === "today" || c === "late" || c === "risky" ? c : "todo"; });
   // ตัวกรองใบปะหน้า (2026-11-26): "" ทุกใบ · none ยังไม่พิมพ์ · done พิมพ์แล้ว (นับเฉพาะออเดอร์ที่ยังไม่ส่ง)
   const [labelF, setLabelF] = useState<"" | "none" | "done">("");
   const [qInput, setQInput] = useState("");
@@ -247,11 +250,14 @@ function PlatformOrdersInner() {
       { key: "today", label: "ต้องส่งวันนี้", n: summary?.today, tone: "text-amber-700" },
       { key: "booked", label: "จองขนส่งแล้ว", n: summary?.booked },
       { key: "invoice", label: "ขอใบกำกับ", n: summary?.invoice_requested },
+      ...(summary?.risky ? [{ key: "risky" as CardKey, label: "ผู้ซื้อเสี่ยง", n: summary.risky, tone: "text-rose-600" }] : []),
       { key: "shipped", label: "สำเร็จ", n: summary?.by_status.shipped },
       { key: "cancelled", label: "ยกเลิก", n: summary?.by_status.cancelled },
     ], [summary, view]);
 
   const pf = useMemo(() => new Map(platforms.map((p) => [p.id, p])), [platforms]);
+  // ⚠️ ผู้ซื้อเสี่ยง: ป้ายในแถว (ของกลาง components/risky-buyer · ข้อเสนอ 4)
+  const risks = useOrderRisks(useMemo(() => rows.map((r) => r.id), [rows]));
   const brandName = useMemo(() => new Map(brands.map((b) => [b.id, b.name])), [brands]);
   const rowNo = new Map(rows.map((r, i) => [r.id, (page - 1) * PAGE_SIZE + i + 1]));
   // คอลัมน์แบบ Zort (2026-11-23): # · วันที่ · รายการ (+ป้ายเอกสาร/ส่งด่วน) · สินค้า · ลูกค้า · ช่องทาง · ขนส่ง · มูลค่า · สถานะ · ชำระเงิน · ⋮
@@ -269,7 +275,7 @@ function PlatformOrdersInner() {
       </div>
     ) },
     { key: "prod", header: "สินค้า", width: "1.6fr", cell: (o) => <ProductCell o={o} /> },
-    { key: "cust", header: "ลูกค้า", width: "0.9fr", cell: (o) => <span className="truncate text-sky-700">{o.customer_name || "—"}</span> },
+    { key: "cust", header: "ลูกค้า", width: "0.9fr", cell: (o) => <span className="flex min-w-0 flex-col items-start gap-0.5"><span className="max-w-full truncate text-sky-700">{o.customer_name || "—"}</span><RiskyBuyerChip risk={risks.get(o.id)} /></span> },
     { key: "ch", header: "ช่องทาง", width: "1fr", cell: (o) => {
       const p = o.platform_id ? pf.get(o.platform_id) : null;
       return (
@@ -492,7 +498,7 @@ function PlatformOrdersInner() {
 
       {error ? <ErrorState title={error} onRetry={() => void load()} /> : (
         <MiniTable rows={rows} columns={cols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์"
-          layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} />}
+          layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
           selectable={view === "todo"} selected={sel} onSelectedChange={setSel} onRowClick={(o) => openOrder(o.id)}
           emptyText={loading ? "กำลังโหลด…" : card === "todo" && view === "todo" && !demo ? "ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)" : "ไม่มีออเดอร์ในกลุ่มนี้"} />
       )}

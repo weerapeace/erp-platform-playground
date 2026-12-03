@@ -28,6 +28,7 @@ import { manualChannelLabel } from "@/lib/order-shipping";
 import { buyerNoteOf } from "@/lib/order-buyer-note";
 import { StatusChip } from "./status-chip";
 import { OrderDrawer } from "./order-drawer";
+import { RiskyBuyerButton } from "@/components/risky-buyer";
 import { InvoiceModal } from "./invoice-modal";
 import { ShipModal } from "./ship-modal";
 
@@ -182,7 +183,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
             </Box>
             <Box icon="i:user" title="ลูกค้า">
               <KV rows={[
-                ["ชื่อผู้ซื้อ", String(order.customer_name ?? "—")],
+                // ⚠️ ผู้ซื้อเสี่ยง (2026-12-03 ข้อเสนอ 5): ป้าย/ปุ่ม "เพิ่มผู้ซื้อเสี่ยง" — ของกลาง components/risky-buyer
+                ["ชื่อผู้ซื้อ", <span key="b" className="inline-flex flex-wrap items-center gap-1.5">{String(order.customer_name ?? "—")}{order?.id && !String(order.id).startsWith("demo-") && !!order.platform_id && <RiskyBuyerButton orderId={String(order.id)} buyerName={order.customer_name ? String(order.customer_name) : null} />}</span>],
                 // ข้อความลูกค้าทุกร้าน (Shopee/TikTok/Lazada/LINE/สร้างเอง — lib/order-buyer-note buyerNoteOf) + ทางลัดไปหน้าเขียนการ์ด
                 ["ข้อความถึงร้าน", buyerNoteOf(order?.raw) ? <span key="m" className="text-amber-800">{buyerNoteOf(order?.raw)} {order?.id && !String(order.id).startsWith("demo-") && <Link href={`/order-ops/gift-cards/edit?order=${order.id}`} className="ml-1 whitespace-nowrap text-[12px] text-violet-700 hover:underline"><Icon value="i:gift-card" className="mr-0.5" />เขียนการ์ด</Link>}</span> : "—"],
                 ["ใบกำกับภาษี", order.invoice_so_id ? "ออกแล้ว" : order.tax_invoice_request != null ? "ผู้ซื้อขอใบกำกับ" : "—"],

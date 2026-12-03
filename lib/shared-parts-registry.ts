@@ -266,6 +266,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "fx-rate-quick.md",
   },
   {
+    key: "risky-buyer", label: "ผู้ซื้อเสี่ยง (ป้าย · แถบเตือน · ปุ่มเพิ่ม)", code: "useOrderRisks · RiskyBuyerChip · RiskyBuyerBanner · RiskyBuyerButton · RiskyBuyerModal", category: "feature",
+    source: { path: "components/risky-buyer" },
+    what: "บอกว่าออเดอร์เป็นของผู้ซื้อในรายชื่อผู้ซื้อเสี่ยงไหม (เฝ้าระวัง/แบล็กลิสต์) · ป้ายในแถว · แถบเตือนเต็มกว้าง · ปุ่ม \"เพิ่มผู้ซื้อเสี่ยง\" จากออเดอร์ (ย้อนกลับได้) · เตือนอย่างเดียว ไม่ยกเลิกออเดอร์บนร้าน",
+    when: "หน้าที่โชว์ออเดอร์ออนไลน์แล้วควรเตือน/จดผู้ซื้อ (ศูนย์ออเดอร์ · สถานีแพ็ค · หน้าออเดอร์ · สแกนรับคืน · เรื่องปัญหา)",
+    notWhen: "ลูกค้าขายส่ง/ตัวแทน (ไม่ใช่ผู้ซื้อบนร้าน) · ห้ามทำรายชื่อ/ตัวจับผู้ซื้อซ้ำเอง (ใช้ตัวนี้ + หน้า /order-ops/risky-buyers)",
+    doc: "risky-buyers.md",
+  },
+  {
     key: "date-input", label: "ช่องวันที่", code: "DateInput", category: "input",
     source: { path: "components/date-input" },
     what: "ช่องเลือกวันที่/เวลา แบบ 24 ชั่วโมง ใช้เหมือนกันทุกหน้า · คลิกช่องมีปุ่มลัด วันนี้/พรุ่งนี้/+7 วัน/สิ้นเดือน (เวลาไทย) · เลือกช่วงวันที่ในปฏิทินเดียว = DateRangeInput (components/date-input/range · คลิก/ลาก + ปุ่ม 7 วัน/เดือนนี้/เดือนก่อน)",

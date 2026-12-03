@@ -38,6 +38,7 @@ import type { ProblemRow } from "@/lib/order-problems-server";
 import type { ProblemInboxItem } from "@/lib/order-problem-line";
 import { usePermission } from "@/components/auth";
 import { ProblemLineInbox, useProblemInboxCount } from "./problem-line-inbox";
+import { RiskyBuyerButton } from "@/components/risky-buyer";
 
 const API = "/api/order-ops/problems";
 const jpost = (body: Record<string, unknown>) => apiFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -522,6 +523,7 @@ export function ProblemEditor({ open, init, onClose, onSaved }: { open: boolean;
               <span className={`${chip} bg-slate-100 text-slate-700`}>{o.platform ?? "-"}</span>
               <b className="font-mono font-medium">{o.order_no}</b>
               {o.customer_name && <span className="text-slate-500">· {o.customer_name}</span>}
+              <RiskyBuyerButton orderId={o.id} buyerName={o.customer_name} />
               {!row && <button type="button" onClick={() => { setFound(null); setItems({}); lastFind.current = parsed.codes.join(","); }} className="ml-auto text-xs text-sky-700 underline">เปลี่ยนออเดอร์</button>}
             </div>
           ) : row ? (

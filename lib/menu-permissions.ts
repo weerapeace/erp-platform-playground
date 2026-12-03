@@ -89,6 +89,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/order-ops/gift-cards", sameAs: "/order-ops/instructions" },
   // ↩️ รับคืน & ยกเลิก (docs/order-returns.md · 2026-11-29)
   { href: "/order-ops/returns", sameAs: "/order-ops/instructions" },
+  // ⚠️ ผู้ซื้อเสี่ยง (แบล็กลิสต์ · 2026-12-03) — ดู = platform_orders.view (ชื่อผู้ซื้อ) · เพิ่ม/แก้/เอาออก = order_ops.edit
+  { href: "/order-ops/risky-buyers", keys: ["platform_orders.view", "order_ops.edit"] },
   // งานอื่นๆ → รวม PDF — ทำในเบราว์เซอร์ ไม่แตะข้อมูล = ไม่มีสิทธิ์ย่อย (เข้าแอปงานอื่นๆ ได้ก็ใช้ได้ · ซ่อนรายคนที่ "ใครเห็นเมนูไหน")
   { href: "/misc/pdf-merge", keys: [] },
   // งานอื่นๆ → 🐾 ทะเบียนแมว — ดู / เพิ่ม-แก้-ลบ (ใช้ร่วมกันในบ้าน · docs/cat-registry.md · 2026-11-24)

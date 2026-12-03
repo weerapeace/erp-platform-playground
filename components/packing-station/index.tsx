@@ -16,6 +16,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
 import { useScanFocus, ScanReadyBadge } from "@/components/scan-input/scan-focus";
+import { RiskyBuyerBanner, useOrderRisks } from "@/components/risky-buyer";
+import { riskWarnText } from "@/lib/risky-buyers";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { decodeEngraveSku } from "@/lib/order-ops";
@@ -108,6 +110,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   // PC: เปิดหน้า/กลับมาแท็บสถานี = เคอร์เซอร์อยู่ช่องยิงบาร์โค้ดเลย (เจ้าของขอ 2026-12-01 "ไม่ต้องมากดแล้วค่อยยิง")
   //   ย้ายไปของกลาง useScanFocus (ใช้ร่วมกับสแกนรับคืน/นับสต๊อก/POS/หน้าสแกน) · มือถือไม่ทำ (กันคีย์บอร์ดเด้ง) · Esc = ล้างช่อง
   const scanFocus = useScanFocus(manualRef, { enabled: !isPhone && tab === "station", phoneQuery: "(max-width: 1023px)", onEscape: () => setTyped("") });
+  // ⚠️ ผู้ซื้อเสี่ยง (2026-12-03 ข้อเสนอ 3): เปิดออเดอร์ของคนในรายชื่อ = แถบเตือนเด่น + เสียงเตือน 1 ครั้งต่อออเดอร์ (ของกลาง components/risky-buyer)
+  const activeOrderId = active?.data.order.id ?? null;
+  const orderRisks = useOrderRisks([activeOrderId]);
+  const activeRisk = activeOrderId ? orderRisks.get(activeOrderId) ?? null : null;
+  const riskWarned = useRef<string | null>(null);
   const awake = useWakeLock(settings.wakeLock && tab === "station"); // จอไม่ดับระหว่างแพ็ค
   usePageOwnsBottomBar(isPhone && !!active && tab === "station");   // มือถือ: แถบปุ่มจบของหน้านี้อยู่ล่างจอ แทนแถบเมนูแอป
 
@@ -121,6 +128,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setFlash({ tone, text, at: Date.now() });
     if (snd) sound(snd);
   }, [sound]);
+  useEffect(() => {   // ผู้ซื้อเสี่ยง: เตือน + เสียง ครั้งเดียวต่อออเดอร์
+    if (!activeRisk || riskWarned.current === activeRisk.order_id) return;
+    riskWarned.current = activeRisk.order_id;
+    say("warn", riskWarnText(activeRisk.level, activeRisk.reason), "warn");
+  }, [activeRisk, say]);
 
   const rec = useClipRecorder({
     deviceId: settings.deviceId || undefined,
@@ -572,6 +584,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                   </div>
                 )}
 
+                {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
                 {active && <OrderPanel a={active} boxes={boxes} showPack={settings.showPackaging} onTogglePack={(v) => updateSettings({ ...settings, showPackaging: v })} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} />}
                 {active && isPhone && !manualOpen && (
                   <div className="grid grid-cols-2 gap-2">

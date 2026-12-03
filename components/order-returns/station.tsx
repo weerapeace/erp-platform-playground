@@ -11,6 +11,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { uploadFileByRule } from "@/lib/file-upload";
 import { useScanGun } from "@/components/scan-input/use-scan-gun";
 import { useScanFocus, ScanReadyBadge } from "@/components/scan-input/scan-focus";
+import { RiskyBuyerButton } from "@/components/risky-buyer";
 import { useClipRecorder } from "@/components/packing-station/use-clip-recorder";
 import { createClipStore, sha256Hex, requestPersist } from "@/components/packing-station/clip-store";
 import { loadSettings } from "@/components/packing-station/settings";
@@ -242,6 +243,7 @@ export function ReturnStation({ userName, reasons, onSaved, active, pending }: {
                 {o?.platform && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{o.platform}</span>}
                 <span className="font-mono font-medium">{o?.order_no ?? "-"}</span>
                 {o?.customer_name && <span className="text-slate-600">· {o.customer_name}</span>}
+                {o?.id && <RiskyBuyerButton orderId={o.id} buyerName={o.customer_name} />}
               </div>
               <div className="mb-2 text-xs text-slate-500">
                 {o?.cause}{o?.shop_reason ? ` · เหตุจากร้าน: ${o.shop_reason}` : ""}{data.refund_ref ? ` · คำขอคืนเงิน ${data.refund_ref}` : ""}{o?.tracking_no ? ` · พัสดุ ${o.tracking_no}` : ""}

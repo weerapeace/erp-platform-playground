@@ -35,6 +35,7 @@ import { orderIdsByProduct, orderItemsWithMedia, productSummary } from "@/lib/pl
 import { printSummaryOf } from "@/lib/print-log-server";
 import { markConvReturning } from "@/lib/chat/store";
 import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
+import { riskyOrderIds } from "@/lib/risky-buyers-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -66,6 +67,8 @@ type ListParams = {
   label?: string; labelIds?: string[];
   /** พร้อมส่ง (2026-11-30): need = รอนัดส่ง (สถานะบนร้าน) · done = นัดแล้ว ยังไม่ส่งมอบ — กติกา lib/ship-arrange */
   arrange?: string;
+  /** ผู้ซื้อเสี่ยง (2026-12-03): ออเดอร์ของผู้ซื้อในรายชื่อ risky_buyers (คำนวณก่อน query · lib/risky-buyers-server) */
+  riskyIds?: string[];
 };
 type OffPair = { brand: string; platform: string };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -100,6 +103,7 @@ function applyFilters(q: any, p: ListParams) {
   }
   if (p.status && isPlatformOrderStatus(p.status)) q = q.eq("status", p.status);
   if (p.unpaid) q = q.neq("status", "cancelled").in("platform_status", UNPAID_PS);
+  if (p.riskyIds) q = q.in("id", p.riskyIds.length ? p.riskyIds : ["00000000-0000-0000-0000-000000000000"]);
   if (p.urgent) q = q.in("status", OPEN_STATUSES).or("carrier.ilike.*instant*,carrier.ilike.*same*day*,carrier.ilike.*express*delivery*,carrier.ilike.*ส่งด่วน*");
   // ต้องลงมือ = ยังไม่ส่ง/ไม่ยกเลิก และผู้ซื้อจ่ายแล้ว (ตรงกับ needsAction · TikTok ON_HOLD = ผู้ซื้อยังยกเลิกได้ ยังไม่นับ)
   if (p.active) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`);
@@ -270,11 +274,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (cleanQ(p.q)) p.qIds = await orderIdsByProduct(admin, cleanQ(p.q));   // ค้นชื่อสินค้า/รหัส SKU ด้วย
   p.apiPairs = await apiConnectedPairs(admin);
   if (p.label) p.labelIds = await labelFilterIds(admin, p);
+  const allRisky = await riskyOrderIds(admin).then((x) => x.slice(0, 800)).catch(() => [] as string[]);
+  if (sp.get("risky") === "1") p.riskyIds = allRisky;
   const count = (extra: Partial<ListParams>): Promise<number> =>
     applyFilters(admin.from("platform_orders").select("id", { count: "exact", head: true }), { ...p, ...extra })
       .then((r: { count: number | null }) => r.count ?? 0);
   // การ์ด = ทั้งร้าน/ทั้งมุมมอง ไม่ขึ้นกับตัวกรองย่อย (สถานะ/คำค้น/กำหนดส่ง/ใบกำกับ)
-  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, label: "", labelIds: undefined, arrange: "" };
+  const scope: Partial<ListParams> = { status: "", due: "", invoice: "", q: "", active: false, booked: false, unpaid: false, urgent: false, label: "", labelIds: undefined, arrange: "", riskyIds: undefined };
 
   // เรียง: ออเดอร์ล่าสุดก่อน (เจ้าของขอ 2026-11-22) · การ์ด "เลยกำหนดส่ง/ต้องส่งวันนี้" หรือ ?sort=due = ใกล้กำหนดส่งก่อน
   const byDue = sp.get("sort") === "due" || p.due === "late" || p.due === "today";
@@ -283,7 +289,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     ? listQ.order("ship_by_at", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false })
     : listQ.order("ordered_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
   listQ = listQ.range((page - 1) * size, page * size - 1);
-  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint] = await Promise.all([
+  const [list, byStatus, todo, late, today, invReq, viewTodo, viewHist, booked, brandCards, unpaidN, urgentN, arrangeNeed, toPrint, riskyN] = await Promise.all([
     listQ,
     Promise.all(PLATFORM_ORDER_STATUSES.map((st) => count({ ...scope, status: st }))),
     count({ ...scope, view: "todo", active: true }),
@@ -298,6 +304,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     count({ ...scope, view: "todo", urgent: true }),
     count({ ...scope, view: "todo", arrange: "need" }),
     labelFilterIds(admin, { ...p, ...scope, view: "todo", arrange: "done", label: "none" }).then((x) => x.length).catch(() => 0),
+    allRisky.length ? count({ ...scope, view: "todo", active: true, riskyIds: allRisky }) : Promise.resolve(0),
   ]);
   if (list.error) return NextResponse.json({ error: "โหลดออเดอร์ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   const by: Record<string, number> = {};
@@ -311,7 +318,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size,
-    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint },
+    summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN },
     error: null,
   });
 }
