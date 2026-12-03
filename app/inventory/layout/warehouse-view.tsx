@@ -523,10 +523,30 @@ export function WarehouseView() {
       itemSpot.current = { id, rect: sp };
       return { x: sp.pos_x, y: sp.pos_y };
     }
-    if (id.startsWith("box:")) return { x: snapTo(x, 0.05), y: snapTo(y, 0.05) };
+    if (id.startsWith("box:")) {
+      // แม่เหล็ก: กล่องทับ/ใกล้ฐานกอง = ดูดไปกลางกองนั้น (เดิมต้องเล็งกลางกล่องให้ตรงฐานกองพอดี)
+      const bx = (dataRef.current?.boxes ?? []).find((b) => b.id === id.slice(4));
+      const st = bx ? stackTargetFor(bx, x, y) : null;
+      if (bx && st) return { x: snapTo(st.pos_x + (st.width - bx.w_cm / 100) / 2, 0.001), y: snapTo(st.pos_y + (st.depth - bx.d_cm / 100) / 2, 0.001) };
+      return { x: snapTo(x, 0.05), y: snapTo(y, 0.05) };
+    }
     const st = nav.level === "site" ? Math.max(0.5, snapStep) : snapStep;
     return { x: snapTo(x, st), y: snapTo(y, st) };
   };
+  /** กองที่กล่องจะไปซ้อน: กรอบกล่องทับฐานกอง (เผื่อขอบ 0.2 ม.) — ทับมากสุดก่อน เท่ากัน = ใกล้กลางกองสุด · ไม่มี = null */
+  function stackTargetFor(bx: WhBox, x: number, y: number): WhFloorItem | null {
+    const w = bx.w_cm / 100, d = bx.d_cm / 100, M = 0.2, cx = x + w / 2, cy = y + d / 2;
+    let best: WhFloorItem | null = null, bestA = 0, bestD = Infinity;
+    for (const st of floorItems) {
+      if (st.kind !== "box_stack") continue;
+      const ox = Math.min(x + w, st.pos_x + st.width + M) - Math.max(x, st.pos_x - M);
+      const oy = Math.min(y + d, st.pos_y + st.depth + M) - Math.max(y, st.pos_y - M);
+      if (ox <= 0 || oy <= 0) continue;
+      const a = ox * oy, dist = Math.hypot(cx - (st.pos_x + st.width / 2), cy - (st.pos_y + st.depth / 2));
+      if (a > bestA + 1e-6 || (Math.abs(a - bestA) <= 1e-6 && dist < bestD)) { best = st; bestA = a; bestD = dist; }
+    }
+    return best;
+  }
   const onDragMove = (id: string | null, x: number, y: number) => {
     if (!id || nav.level !== "floor") { setGaps(null); return; }
     const r = floorRacks.find((v) => v.id === id), z = floorZones.find((v) => v.id === id);
@@ -1416,7 +1436,7 @@ export function WarehouseView() {
     const bx = (data?.boxes ?? []).find((b) => b.id === boxId); if (!bx) return;
     const cx = x + Math.min(bx.w_cm / 100, 0.5) / 2, cy = y + Math.min(bx.d_cm / 100, 0.5) / 2;
     const inside = (r: { pos_x: number; pos_y: number; width: number; depth: number }) => cx >= r.pos_x && cx <= r.pos_x + r.width && cy >= r.pos_y && cy <= r.pos_y + r.depth;
-    const stack = floorItems.find((it) => it.kind === "box_stack" && inside(it));
+    const stack = stackTargetFor(bx, x, y);
     if (stack) { if (stack.id !== bx.stack_id) await api.moveBox(bx, { stack_id: stack.id }); return; }
     const rack = floorRacks.find(inside);
     if (rack) {
