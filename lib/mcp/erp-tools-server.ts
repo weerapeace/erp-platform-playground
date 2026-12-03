@@ -24,6 +24,7 @@ import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-vie
 import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
 import { LISTING_TOOLS, isListingTool, runListingTool } from "@/lib/mcp/erp-listing-tools-server";
 import { PRODUCT_TOOLS, isProductTool, runProductTool, shopReadinessBrief } from "@/lib/mcp/erp-product-tools-server";
+import { IMAGE_TOOLS, isImageTool, runImageTool } from "@/lib/mcp/erp-image-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
 import { memoriesForAi } from "@/lib/assistant-memory-server";
@@ -125,7 +126,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -445,11 +446,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
-    res = isProductTool(name) ? await runProductTool(ctx, name, args)
+    res = isImageTool(name) ? await runImageTool(ctx, name, args)
+      : isProductTool(name) ? await runProductTool(ctx, name, args)
       : isListingTool(name) ? await runListingTool(ctx, name, args)
       : isVoiceTool(name) ? await runVoiceTool(ctx, name, args)
       : isContentTool(name) ? await runContentTool(ctx, name, args, imageForAi)

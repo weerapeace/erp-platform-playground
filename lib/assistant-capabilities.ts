@@ -61,6 +61,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   describe_fields: { topic: "product", label: "ดูทุกช่องของหน้าสินค้า + ช่องไหนกรอกได้/ว่าง", example: "MGN387 ยังว่างช่องไหนบ้าง", perm: "products.view" },
   listing_draft_fields: { topic: "platform", label: "ดูช่องที่ร้านยังขอ (หมวดร้าน · ช่องเฉพาะหมวด · น้ำหนัก)", example: "Shopee ยังขออะไรสำหรับ KR62", perm: "products.platforms.view" },
   edit_listing_draft: { topic: "platform", label: "กรอกช่องที่ร้านขอลงร่าง (หมวด LINE · Material · น้ำหนักพัสดุ)", example: "ตั้งหมวด LINE ของ KR62 เป็นพวงกุญแจ", perm: "products.platforms.edit" },
+  manage_product_images: { topic: "product", label: "จัดรูปสินค้า: เรียง · ตั้งปก · ผูกรูปกับ SKU · เอาออก · เพิ่มจากอัลบั้ม/ใบออกแบบ/ลิงก์", example: "ตั้งรูปที่ 3 เป็นปกของ KR62", perm: "products.edit" },
   remember: { topic: "memory", label: "จำเรื่องที่บอก (ทวนก่อนจำ)", example: "จำไว้ว่า Eva ดูแลแบรนด์ JEAN10" },
   forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ", example: "ลืมเรื่องสีชมพู" },
 };

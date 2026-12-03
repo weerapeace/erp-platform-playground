@@ -26,6 +26,7 @@ import { undoCreateTask, undoTaskChange } from "@/lib/mcp/erp-task-tools-server"
 import { addMemory, findMemories, setMemoryState } from "@/lib/assistant-memory-server";
 import { undoListingPrepare, undoListingPublish } from "@/lib/mcp/erp-listing-tools-server";
 import { undoSkuAdd, undoSkuRename } from "@/lib/mcp/erp-product-tools-server";
+import { undoImages } from "@/lib/mcp/erp-image-tools-server";
 import { cleanMemoryText, TEAM_MEMORY_PERM } from "@/lib/assistant-memory";
 
 type Content = { type: "text"; text: string };
@@ -256,7 +257,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -264,7 +265,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -277,6 +278,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     "ai_connect.task_update": T(ctx, `การแก้งาน ${label(m.task_no)}`, `the edit of task ${label(m.task_no)}`),
     "ai_connect.task_status": T(ctx, `การย้ายสถานะงาน ${label(m.task_no)}`, `the status change of task ${label(m.task_no)}`),
     "ai_connect.note": T(ctx, `โน้ตใน ${label(m.target)}`, `the note on ${label(m.target)}`),
+    "ai_connect.images": T(ctx, `การจัดรูปของ ${String(m.code ?? "")} (${String(m.op ?? "")})`, `the photo change on ${String(m.code ?? "")} (${String(m.op ?? "")})`),
     "ai_connect.sku_add": T(ctx, `การเพิ่ม SKU ${((m.skus as string[] | undefined) ?? []).join(", ")} (จะปิดใช้ ไม่ลบ)`, `adding SKU ${((m.skus as string[] | undefined) ?? []).join(", ")} (switched off, not deleted)`),
     "ai_connect.sku_rename": T(ctx, `การเปลี่ยนรหัส ${String(m.old_code ?? "")} → ${String(m.new_code ?? "")}`, `renaming ${String(m.old_code ?? "")} → ${String(m.new_code ?? "")}`),
     "ai_connect.listing_prepare": T(ctx, `การเตรียมร่างลงร้าน ${((m.products as string[] | undefined) ?? []).slice(0, 3).join(", ")} (ร่างกลับเป็นแบบเดิม)`, `the listing drafts for ${((m.products as string[] | undefined) ?? []).slice(0, 3).join(", ")} (drafts go back)`),
@@ -308,6 +310,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     const table = m.kind === "sheet" ? "design_sheet_comments" : "erp_creative_comments";
     const { error } = await ctx.admin.from(table).delete().eq("id", String(m.comment_id ?? ""));
     ok = !error; note = ok ? "note removed (text kept in the audit log)" : "couldn't remove the note";
+  } else if (pick.action === "ai_connect.images") {
+    const r = await undoImages(ctx, m); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.sku_add") {
     const r = await undoSkuAdd(ctx, m); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.sku_rename") {
