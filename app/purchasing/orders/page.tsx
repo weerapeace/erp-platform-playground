@@ -1552,11 +1552,10 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
     toast.success('เลือกสินค้าใหม่แล้ว — กด "บันทึก" เพื่อยืนยันการเปลี่ยน');
   }, [toast]);
 
-  // ★ 2026-12-03 รหัสเดิมในชื่อ "[รหัส] ชื่อ" (ใบจากใบสั่งผลิต) — ใบสั่งผลิตนับ "ขอซื้อแล้ว" จากรหัสในชื่อก่อน (lib/pr-line-code)
-  //   เลือกสินค้าจริงที่รหัสต่างจากในใบสั่งผลิต (เช่น สูตรเขียน V465-3 แต่ทะเบียนคือ V465-5) → คงรหัสเดิมไว้หน้าชื่อ
-  //   ไม่งั้นใบสั่งผลิตจะขึ้น "ยังต้องซื้อ" ซ้ำ · รหัสที่โชว์ในหน้าจอยังเป็นรหัส SKU จริง (orderable ใช้ item_sku_id ก่อน)
+  // รหัสเดิมในชื่อ "[รหัส] ชื่อ" (ใบจากใบสั่งผลิต) — ไว้บอกในป๊อปว่ารหัสนี้ไม่มีในทะเบียน
+  //   เลือกสินค้าจริงแล้วชื่อใหม่ไม่มี [รหัส] → ใบสั่งผลิตนับ "ขอซื้อแล้ว" จากรหัส SKU จริง (lib/pr-line-code)
+  //   ★ 2026-12-03 ไม่คงรหัสเดิมไว้: สูตรการผลิตถูกแก้เป็นรหัสจริงทีหลังได้ (/master/bom/sku-sync) เช่น MO-2026-00521 เปลี่ยน V465-3 → V465-5 แล้ว
   const oldCode = /^\s*\[([^\]]+)\]/.exec(row.item_name ?? "")?.[1]?.trim() || null;
-  const keepMoCode = !!swap && !!row.source_mo_no && !!oldCode && oldCode !== swap.code;
 
   const save = async () => {
     setSaving(true);
@@ -1564,7 +1563,7 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
       const res = await apiFetch(`/api/master-v2/purchase-requests-v2/${row.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ qty: Number(qty) || 0, price_est: Number(price) || 0, note: note || null, seller_name: seller || null, currency: cur, actor: user?.name,
-          ...(swap ? { item_sku_id: swap.id, item_name: keepMoCode ? `[${oldCode}] ${stripCode(swap.name)}` : swap.name, uom: swap.uom || row.uom || null } : {}),
+          ...(swap ? { item_sku_id: swap.id, item_name: swap.name, uom: swap.uom || row.uom || null } : {}),
           // รูป: ใบที่ยังไม่รู้ว่าเป็นสินค้าตัวไหน (ไม่มี SKU ผูก) → เก็บรูปติดใบขอซื้อใบนี้ไว้ ไม่งั้นกดบันทึกแล้วรูปหายเฉย ๆ
           //   เปลี่ยน/เลือกสินค้าแล้ว → รูปมาจาก SKU ตัวใหม่อยู่แล้ว ไม่ต้องเก็บติดใบ
           ...(!swap && imgKey !== row.cover_key && !row.item_sku_id ? { image_key: imgKey } : {}) }),
@@ -1631,9 +1630,7 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
         )}
         {swap && (
           <div className="px-2.5 py-1.5 rounded-md bg-blue-50 border border-blue-200 text-[11px] text-blue-700 flex items-center gap-1.5 flex-wrap">
-            🔄 จะเปลี่ยนเป็น <b>{stripCode(swap.name)}</b> <span className="text-blue-400">({swap.code || "—"})</span> — กด &quot;บันทึก&quot; เพื่อยืนยัน
-            {keepMoCode && <span className="basis-full text-blue-500">ใบสั่งผลิต {row.source_mo_no} ยังใช้รหัส {oldCode} — ระบบจำรหัสเดิมไว้ให้ใบสั่งผลิตนับว่าขอซื้อแล้ว (แก้รหัสในสูตรการผลิตทีหลังได้)</span>}
-            <button type="button" onClick={() => setSwap(null)} className="ml-auto text-blue-400 hover:text-red-500 underline">ยกเลิกการเปลี่ยน</button>
+            🔄 จะเปลี่ยนเป็น <b>{stripCode(swap.name)}</b> <span className="text-blue-400">({swap.code || "—"})</span> — กด &quot;บันทึก&quot; เพื่อยืนยัน            <button type="button" onClick={() => setSwap(null)} className="ml-auto text-blue-400 hover:text-red-500 underline">ยกเลิกการเปลี่ยน</button>
           </div>
         )}
         <div>
