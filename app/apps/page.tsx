@@ -14,6 +14,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Logo, BRAND } from "@/components/brand";
 import { useAuth, roleLabel, roleColor } from "@/components/auth";
+import { useRequireLogin } from "@/components/auth/require-login";
 import { apiFetch } from "@/lib/api";
 import type { MenuRow, AppGroup } from "@/components/playground-shell";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
@@ -237,6 +238,7 @@ const CATEGORY_LABEL: Record<string, string> = {
 export default function AppLauncherPage() {
   const { user, ready, logout, can } = useAuth();
   const router = useRouter();
+  const needLogin = useRequireLogin();   // ยังไม่เข้าระบบ → หน้า login (ด่านกลาง) · ระหว่างเช็กไม่วาดหน้ารวมแอป
   const [query, setQuery] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [menuRows, setMenuRows] = useState<MenuRow[] | null>(null);
@@ -592,6 +594,12 @@ export default function AppLauncherPage() {
       </div>
       <span className="text-blue-500 text-lg shrink-0 group-hover:translate-x-0.5 transition-transform">→</span>
     </Link>
+  );
+
+  if (needLogin) return (
+    <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50" aria-live="polite">
+      <span className="w-7 h-7 border-[3px] border-slate-200 border-t-slate-500 rounded-full animate-spin" aria-label="กำลังโหลด" />
+    </div>
   );
 
   return (
