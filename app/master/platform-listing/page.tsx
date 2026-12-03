@@ -6,6 +6,7 @@
  *
  * เลือกร้าน + แบรนด์ → ตารางกลางแสดงสินค้าทั้งแบรนด์ + สถานะ (ยังไม่เตรียม · เตรียมแล้ว·ขาดข้อมูล · พร้อมลง · ลงแล้ว)
  * เลือกหลายตัว → 📤 เตรียมลงสินค้า (บันทึกร่าง + ตรวจ) / 🗂️ ตั้งหมวดกลาง · รายแถว → เปิดตัวจัดการเดิมตรงแท็บร้านนั้น
+ * ลิงก์ตรง ?shop=<code>&brand=<brand id>&open=<parent id> = เปิดตัวจัดการสินค้านั้นตรงแท็บร้านทันที (ใช้จากข้อความ Discord)
  * ร้านที่ยังไม่มีตัวเชื่อมจริง (เช่น Lazada) = เตรียมร่างได้อย่างเดียว ยังไม่ส่งอะไรไปที่ร้าน · docs/platform-listing.md
  */
 import { LoadingState } from "@/components/state-views";
@@ -56,6 +57,17 @@ export default function PlatformListingPage() {
   const [prepareRows, setPrepareRows] = useState<PrepareRow[] | null>(null);
   const [catRows, setCatRows] = useState<{ id: string; code: string }[] | null>(null);
   const [manageId, setManageId] = useState<string | null>(null);
+
+  // ลิงก์ตรง ?shop=<code>&brand=<id>&open=<parent id> → เลือกร้าน/แบรนด์ + เปิดตัวจัดการสินค้านั้นตรงแท็บร้าน
+  //   (ปุ่ม "ลง [ร้าน]" ในข้อความเตือนงานพร้อมลงร้านใน Discord · [CH-d2bbd1]) — ต้องมาก่อนตัวตั้งค่าเริ่มต้นข้างล่าง (ตัวนั้นไม่ทับค่าที่มีแล้ว)
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const id = /^[0-9a-f-]{36}$/i;
+    const shop = sp.get("shop"), br = sp.get("brand"), open = sp.get("open");
+    if (shop && /^[a-z_]{2,30}$/.test(shop)) setPlatformCode(shop);
+    if (br && id.test(br)) setBrandId(br);
+    if (open && id.test(open)) setManageId(open);
+  }, []);
 
   // ร้าน + แบรนด์ (ใช้ endpoint เดียวกับหน้าตั้งร้าน — ตัดแบรนด์งานลูกค้าออกแล้ว)
   useEffect(() => {

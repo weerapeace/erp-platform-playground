@@ -377,6 +377,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
     files: ["app/api/cron/sample-discord/route.ts", "lib/sample-discord-server.ts", "lib/sample-discord.ts"],
   },
+  {
+    id: "task-ready-discord", zone: "marketing", kind: "auto", icon: "🛍️",
+    title: "ผู้เตือนงานพร้อมลงร้าน", titleEn: "Ready-to-list reminder",
+    does: "ทุกเช้าดูงานสินค้าที่ความพร้อมครบแล้วแต่ยังลงร้านไม่ครบ แล้วเตือนในห้อง Discord พร้อมรูปสินค้าและปุ่มลงแต่ละร้าน จนกว่าจะลงครบ",
+    trigger: `${DAILY} 09:00`, cron: "/api/cron/task-ready-discord", everyHours: 24,
+    can: ["อ่านความพร้อมของงานและสถานะลงร้าน", "ส่งข้อความเข้าห้อง Discord ที่ตั้งไว้"], cannot: ["ลงสินค้าขึ้นร้านเอง", "แก้ข้อมูลสินค้าหรืองาน"],
+    source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
+    files: ["app/api/cron/task-ready-discord/route.ts", "lib/task-ready-discord-server.ts", "lib/task-ready-discord.ts"],
+  },
 
   // ── บัญชี & บุคคล ──
   {
