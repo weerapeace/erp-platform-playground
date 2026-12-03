@@ -497,11 +497,9 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
         add(0, 0, 0, W0, D0, STACK_BASE, shade(WOOD, -0.25));
         break;
       }
-      for (const lx of [0, W0 / 2 - 0.05, W0 - 0.1]) add(lx, 0, 0, 0.1, D0, 0.12, shade(WOOD, -0.2));
-      add(0, 0, 0.12, W0, D0, 0.03, WOOD);
-      const layers = Math.max(1, Math.floor((H - 0.15) / 0.3)), lh = (H - 0.15) / layers;
-      for (let k = 0; k < layers; k++) for (const [bx, by] of [[0, 0], [W0 / 2, 0], [0, D0 / 2], [W0 / 2, D0 / 2]])
-        add(bx + 0.01, by + 0.01, 0.15 + lh * k, W0 / 2 - 0.02, D0 / 2 - 0.02, lh - 0.01, shade(c, ((k + bx + by) % 2) ? -0.08 : 0), { edges: true });
+      // กองว่าง (ยังไม่มีกล่อง / ย้ายกล่องออกหมด) = แท่นพาเลทเปล่า · เดิมวาดกล่องปลอมสูงเต็มกอง → ดูเหมือนมีกล่อง 3 ชั้น (เจ้าของงง 2026-12-03)
+      for (const lx of [0, W0 / 2 - 0.05, W0 - 0.1]) add(lx, 0, 0, 0.1, D0, EMPTY_STACK_H - 0.03, shade(WOOD, -0.2));
+      add(0, 0, EMPTY_STACK_H - 0.03, W0, D0, 0.03, WOOD);
       break;
     }
     case "cart": {
@@ -608,12 +606,18 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     }
   }
   const k = 0.04;
-  if (sel || hit) out.push({ x: it.pos_x - k, y: it.pos_y - k, z: z0, w: it.width + k * 2, d: it.depth + k * 2, h: H + k + (it.kind === "pc_desk" ? 0.4 : it.kind === "scale" ? H : 0), color: "#000000", opacity: 0, outline: sel ? "sel" : "hit", dragId });
-  if (it.label && !(it.kind === "box_stack" && boxesOfStack(o.boxes ?? [], it.id).length)) labels.push({ text: it.label, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + H + 0.35, size: 0.45 });
+  const stack = it.kind === "box_stack", stackEmpty = stack && !boxesOfStack(o.boxes ?? [], it.id).length;
+  const HH = stackEmpty ? EMPTY_STACK_H : H;
+  if (sel || hit) out.push({ x: it.pos_x - k, y: it.pos_y - k, z: z0, w: it.width + k * 2, d: it.depth + k * 2, h: HH + k + (it.kind === "pc_desk" ? 0.4 : it.kind === "scale" ? H : 0), color: "#000000", opacity: 0, outline: sel ? "sel" : "hit", dragId });
+  // กองที่มีกล่อง: ป้าย "ชื่อ · N ชั้น" วาดใน stackBoxes() · กองว่าง: "ชื่อ · ว่าง"
+  if (stackEmpty) labels.push({ text: `${it.label || "กอง"} · ว่าง`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + HH + 0.35, size: 0.45 });
+  else if (it.label && !stack) labels.push({ text: it.label, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + H + 0.35, size: 0.45 });
 }
 
 // ── กองกล่อง ────────────────────────────────────────────────────────────────────
 const STACK_BASE = 0.05;
+/** ความสูงแท่นพาเลทของกองว่าง (เมตร) */
+const EMPTY_STACK_H = 0.15;
 /** กล่อง 1 ใบ: สีตามสินค้า (ข้อเสนอ 6) · เลือก = กรอบน้ำเงิน · เจอจากค้นหา = กรอบส้ม */
 function boxMesh(b: WhBox, r: { x: number; y: number; z: number; w: number; d: number; h: number }, o: Opts): StageBox {
   const sel = o.selected?.kind === "box" && o.selected.id === b.id, hit = o.hits?.includes(b.id);

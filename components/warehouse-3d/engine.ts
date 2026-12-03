@@ -303,8 +303,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     applyCamera();
   }
 
+  let modelSeq = 0;
   function setModel(m: StageModel) {
-    model = m; ox = m.area.w / 2; oy = m.area.d / 2;
+    model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
     m.plates.forEach(addPlate); m.boxes.forEach(addBox); m.labels.forEach(addLabel);
     const span = Math.max(m.area.w, m.area.d, 10);
@@ -497,8 +498,14 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
     if (d.kind === "object" && d.moved) {
       cb.onDragMove?.(null, 0, 0);
-      if (d.nx !== d.base.x || d.ny !== d.base.y) cb.onDragEnd(d.id, d.nx, d.ny);
-      else { moveGroups(d.ids, 0, 0); render(); }
+      if (d.nx !== d.base.x || d.ny !== d.base.y) {
+        cb.onDragEnd(d.id, d.nx, d.ny);
+        // หน้าอาจไม่รับที่ใหม่ (วางกลับกองเดิม / ชนของอื่น) → แบบจำลองไม่เปลี่ยน = ไม่มีใครวาดใหม่ ชิ้นที่ลากเลยค้างตรงที่ปล่อย (ภาพซ้อน)
+        // → ดึงกลับที่เดิมเสมอ แต่ยังไม่วาด: ถ้าแบบจำลองใหม่มา (setModel) จะวาดที่ใหม่เอง · ไม่มา = วาดตำแหน่งเดิมในอีกครู่
+        moveGroups(d.ids, 0, 0);
+        const seq = modelSeq;
+        setTimeout(() => { if (seq === modelSeq) render(); }, 150);
+      } else { moveGroups(d.ids, 0, 0); render(); }
       return;
     }
     if (!d.moved) cb.onPick(d.pick, { shift: d.shift });

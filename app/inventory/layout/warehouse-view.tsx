@@ -33,7 +33,7 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
 } from "@/lib/warehouse-layout";
-import { ViewPanel, EditPanel, BoxSearch, type EditApi, type Sel } from "./panels";
+import { ViewPanel, EditPanel, BoxSearch, type BoxPlace, type EditApi, type Sel } from "./panels";
 
 const SNAP_KEY = "wh3d.snap";
 const MIN_AISLE = 1;   // ทางเดินแคบกว่านี้ (เมตร) = เตือน (รถเข็นผ่านไม่ได้)
@@ -42,6 +42,7 @@ type Gaps = { left: number; right: number; back: number; front: number };
 type Level = "site" | "building" | "floor";
 type Nav = { level: Level; siteId: string | null; buildingId: string | null; floorId: string | null };
 type Target = { kind: "sites" } | { kind: "site" | "building" | "floor"; id: string };
+type HistHook = { undo: () => void; redo: () => void };
 const RANK = { sites: 0, site: 1, building: 2, floor: 3 } as const;
 const tKey = (t: Target) => (t.kind === "sites" ? "sites" : `${t.kind}:${t.id}`);
 const newId = () => crypto.randomUUID();
@@ -79,8 +80,12 @@ export function WarehouseView() {
   const [undoCount, setUndoCount] = useState(0);
   const dataRef = useRef<WhLayoutResponse | null>(null);
   dataRef.current = data;
-  const undoStack = useRef<{ tree: WhLayoutTree; targets: Target[]; label: string }[]>([]);
-  const redoStack = useRef<{ tree: WhLayoutTree; targets: Target[]; label: string }[]>([]);
+  /** hook = งานนอกผังที่ต้องทำตามตอนย้อน/ทำซ้ำ (เช่น ย้ายกล่องกลับกองเดิม — กล่องไม่ได้อยู่ในผัง) */
+  const undoStack = useRef<{ tree: WhLayoutTree; targets: Target[]; label: string; hook?: HistHook }[]>([]);
+  const redoStack = useRef<{ tree: WhLayoutTree; targets: Target[]; label: string; hook?: HistHook }[]>([]);
+  /** กล่องที่กำลังย้าย (ยังรอเซิร์ฟเวอร์) → ข้อมูลที่โหลดเข้ามาระหว่างนั้นใช้ที่วางใหม่ไปก่อน (กันกล่องเด้งกลับที่เดิมแวบหนึ่ง) */
+  const boxPending = useRef(new Map<string, Partial<WhBox>>());
+  const withPending = <L extends WhBox[] | undefined>(list: L): L => (list && boxPending.current.size ? list.map((b) => { const p = boxPending.current.get(b.id); return p ? { ...b, ...p } : b; }) as L : list);
   const [redoCount, setRedoCount] = useState(0);
   /** เครื่องมือในภาพ (กล่องเครื่องมือกลาง board-kit · เจ้าของเลือก 2026-12-02: ปรับขนาดแยกโหมด · ล้อ = ซูม) */
   const [tool, setTool] = useState<StageTool>("select");
@@ -114,10 +119,11 @@ export function WarehouseView() {
       const busy = quiet && (version.current !== v0 || pending.current.size > 0 || flushing.current);
       const cur = dataRef.current;
       if (busy && cur) {
-        const nd = { ...cur, boxes: json.boxes, boxSizes: json.boxSizes, trash: json.trash, templates: json.templates, zoneColors: json.zoneColors };
+        const nd = { ...cur, boxes: withPending(json.boxes), boxSizes: json.boxSizes, trash: json.trash, templates: json.templates, zoneColors: json.zoneColors };
         dataRef.current = nd; setData(nd); setError(null);
         return;
       }
+      json.boxes = withPending(json.boxes);
       dataRef.current = json;
       setData(json); setError(null);
       // ลิงก์จากป้าย QR: ?box=BX-0001 → เปิดชั้นนั้น + เลือกกล่อง (ครั้งแรกเท่านั้น)
@@ -220,7 +226,7 @@ export function WarehouseView() {
   }, []);
 
   /** แก้ผัง 1 ครั้ง = จำของเดิมไว้ย้อน + บันทึกอัตโนมัติ */
-  const commit = useCallback((fn: (t: WhLayoutTree) => WhLayoutTree, targets: Target[], label: string) => {
+  const commit = useCallback((fn: (t: WhLayoutTree) => WhLayoutTree, targets: Target[], label: string, hook?: HistHook) => {
     const d = dataRef.current; if (!d) return;
     const before = pickTree(d);
     const next = fn(before);
@@ -230,7 +236,7 @@ export function WarehouseView() {
       const prev = gate.current;
       gate.current = prev.catch(() => {}).then(() => post({ action: "save_version", floor_id: t.id, auto: true, label: "อัตโนมัติ · ก่อนแก้" })).catch(() => {});
     }
-    undoStack.current.push({ tree: before, targets, label });
+    undoStack.current.push({ tree: before, targets, label, hook });
     if (undoStack.current.length > 50) undoStack.current.shift();
     setUndoCount(undoStack.current.length);
     redoStack.current = []; setRedoCount(0);
@@ -243,11 +249,12 @@ export function WarehouseView() {
     const last = undoStack.current.pop(); setUndoCount(undoStack.current.length);
     const d = dataRef.current;
     if (!last || !d) { toast.info("ไม่มีอะไรให้ย้อนแล้ว"); return; }
-    redoStack.current.push({ tree: pickTree(d), targets: last.targets, label: last.label }); setRedoCount(redoStack.current.length);
+    redoStack.current.push({ tree: pickTree(d), targets: last.targets, label: last.label, hook: last.hook }); setRedoCount(redoStack.current.length);
     version.current++;
     const nd = { ...d, ...last.tree };
     dataRef.current = nd; setData(nd);
     queue(last.targets);
+    last.hook?.undo();
     setSel((s) => (s && !(s.kind === "building" ? nd.buildings : s.kind === "rack" ? nd.racks : s.kind === "part" ? nd.parts ?? [] : s.kind === "item" ? nd.items ?? [] : nd.zones).some((x) => x.id === s.id) ? null : s));
     setMulti((m) => { const next = m.filter((id) => nd.racks.some((x) => x.id === id) || nd.zones.some((x) => x.id === id)); return next.length > 1 ? next : []; });
     toast.info(`ย้อนกลับแล้ว: ${last.label}`);
@@ -257,11 +264,12 @@ export function WarehouseView() {
     const next = redoStack.current.pop(); setRedoCount(redoStack.current.length);
     const d = dataRef.current;
     if (!next || !d) { toast.info("ไม่มีอะไรให้ทำซ้ำ"); return; }
-    undoStack.current.push({ tree: pickTree(d), targets: next.targets, label: next.label }); setUndoCount(undoStack.current.length);
+    undoStack.current.push({ tree: pickTree(d), targets: next.targets, label: next.label, hook: next.hook }); setUndoCount(undoStack.current.length);
     version.current++;
     const nd = { ...d, ...next.tree };
     dataRef.current = nd; setData(nd);
     queue(next.targets);
+    next.hook?.redo();
     setSel((s) => (s && !(s.kind === "building" ? nd.buildings : s.kind === "rack" ? nd.racks : s.kind === "part" ? nd.parts ?? [] : s.kind === "item" ? nd.items ?? [] : nd.zones).some((x) => x.id === s.id) ? null : s));
     toast.info(`ทำซ้ำแล้ว: ${next.label}`);
   }, [queue, toast]);
@@ -1016,15 +1024,40 @@ export function WarehouseView() {
         setBoxes((l) => l.map((b) => (b.id === id ? bx : b)));
       } catch (e) { setBoxes((l) => l.map((b) => (b.id === id ? cur : b))); toast.error(e instanceof Error ? e.message : "บันทึกกล่องไม่ได้"); }
     },
-    moveBox: async (bx, place, quiet) => {
-      const from = { stack_id: bx.stack_id, rack_id: bx.rack_id, level: bx.level, bin: bx.bin };
+    moveBox: async (bx, place, quiet, opt) => {
+      const d0 = dataRef.current; if (!d0) return;
+      const all = d0.boxes ?? [];
+      const live = all.find((b) => b.id === bx.id) ?? bx;
+      const from: BoxPlace = { stack_id: live.stack_id, rack_id: live.rack_id, level: live.level, bin: live.bin };
+      // กองต้นทางที่ย้ายกล่องใบสุดท้ายออก = เก็บกองทิ้ง (ไม่ทิ้งแท่นเปล่าค้าง · คืนได้ด้วย Ctrl+Z / ปุ่มย้อนกลับ)
+      const src = !opt?.keepStacks && live.stack_id && live.stack_id !== place.stack_id ? (d0.items ?? []).find((v) => v.id === live.stack_id && v.kind === "box_stack") : undefined;
+      const emptied = src && !all.some((b) => b.id !== live.id && b.stack_id === src.id) ? src : undefined;
+      const removed = emptied ?? opt?.removed;
+      // วาดที่ใหม่ทันที (ไม่รอเซิร์ฟเวอร์) — เดิมกล่องค้างที่เดิม + กองใหม่โผล่เป็นกองปลอมสูงก่อน แล้วค่อยกลายเป็นกล่องเดียว
+      const samePlace = (b: WhBox) => (place.stack_id ? b.stack_id === place.stack_id : !!place.rack_id && b.rack_id === place.rack_id && b.level === place.level && b.bin === place.bin);
+      const layer = all.filter((b) => b.id !== live.id && samePlace(b)).reduce((m, b) => Math.max(m, b.layer), 0) + 1;
+      const patch: Partial<WhBox> = { stack_id: place.stack_id ?? null, rack_id: place.stack_id ? null : place.rack_id ?? null, level: place.stack_id ? null : place.level ?? null, bin: place.stack_id ? null : place.bin ?? null, layer };
+      boxPending.current.set(live.id, patch);
+      setBoxes((l) => l.map((b) => (b.id === live.id ? { ...b, ...patch } : b)));
+      // เก็บกองต้นทางพร้อมกัน (ไม่ให้เห็นแท่นเปล่าแวบหนึ่ง) · ย้ายไม่สำเร็จ = คืนกองให้
+      if (emptied) commit((t) => ({ ...t, items: t.items.filter((v) => v.id !== emptied.id) }), [{ kind: "floor", id: emptied.floor_id }], `เก็บกองว่าง${emptied.label ? ` ${emptied.label}` : ""}`,
+        { undo: () => void api.moveBox(live, from, true, { keepStacks: true }), redo: () => void api.moveBox(live, place, true, { keepStacks: true }) });
       try {
         await flushNow(); await gate.current;
-        await post({ action: "move_box", id: bx.id, ...place });
+        await post({ action: "move_box", id: live.id, ...place });
+        boxPending.current.delete(live.id);
         await load(true);
-        setSel({ kind: "box", id: bx.id });
-        if (!quiet) toast.undo(`ย้ายกล่อง ${bx.code} แล้ว`, () => void api.moveBox(bx, from, true));
-      } catch (e) { toast.error(e instanceof Error ? e.message : "ย้ายกล่องไม่ได้"); void load(true); }
+        setSel({ kind: "box", id: live.id });
+        if (!quiet) toast.undo(`ย้ายกล่อง ${live.code} แล้ว`, () => {
+          // คืนกองต้นทางที่ถูกเก็บไปก่อน (id เดิม = เซิร์ฟเวอร์คืนจากถังขยะ) แล้วย้ายกล่องกลับ · กองปลายทางที่ว่างลงจะถูกเก็บเอง
+          if (removed && !(dataRef.current?.items ?? []).some((v) => v.id === removed.id)) commit((t) => ({ ...t, items: [...t.items, removed] }), [{ kind: "floor", id: removed.floor_id }], `คืนกอง${removed.label ? ` ${removed.label}` : ""}`);
+          void api.moveBox(live, from, true, { keepStacks: !opt?.created });
+        });
+      } catch (e) {
+        boxPending.current.delete(live.id);
+        if (emptied && !(dataRef.current?.items ?? []).some((v) => v.id === emptied.id)) commit((t) => ({ ...t, items: [...t.items, emptied] }), [{ kind: "floor", id: emptied.floor_id }], `คืนกอง${emptied.label ? ` ${emptied.label}` : ""}`);
+        toast.error(e instanceof Error ? e.message : "ย้ายกล่องไม่ได้"); void load(true);
+      }
     },
     deleteBox: async (bx, quiet) => {
       try {
@@ -1193,13 +1226,20 @@ export function WarehouseView() {
       await api.moveBox(bx, { rack_id: rack.id, level, bin });
       return;
     }
-    // พื้นว่าง → กองใหม่ขนาดพอดีกล่อง
-    const w = Math.max(0.3, bx.w_cm / 100 + 0.06), d = Math.max(0.3, bx.d_cm / 100 + 0.06);
-    const used = [...floorRacks.map((r) => r.code), ...floorItems.map((v) => v.label).filter(Boolean)];
-    const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind: "box_stack", label: nextRackCode(used, "K"), pos_x: snapTo(Math.max(0, cx - w / 2), 0.05), pos_y: snapTo(Math.max(0, cy - d / 2), 0.05), width: w, depth: d, height: ITEM_DEF.box_stack.h, elev: 0, rot: 0, color: null, levels: 1, bins: 1 };
-    if (!itemFits(ni, floorItems, floorRacks, floorParts, area.w, area.d)) { warn("วางกล่องตรงนั้นไม่ได้ (ชนของอื่น) — ลากไปบนกองหรือชั้นวาง หรือที่ว่าง"); return; }
-    commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `ตั้งกอง ${ni.label}`);
-    await api.moveBox(bx, { stack_id: ni.id });
+    // พื้นว่าง → กองใหม่ขนาดเท่ากล่อง (= ขนาดที่ "ปรับแท่นวางให้เท่ากล่อง" จะตั้งอยู่แล้ว · ไม่ต้องมีขั้นปรับซ้ำในประวัติ)
+    const w = Math.round(bx.w_cm * 10) / 1000, d = Math.round(bx.d_cm * 10) / 1000;
+    // กองต้นทางที่กล่องนี้เป็นใบสุดท้าย = ยกทั้งกองไปที่ใหม่ (เก็บกองเดิม · ชื่อกองเดิมว่างให้ใช้ใหม่ได้)
+    const src = bx.stack_id ? floorItems.find((v) => v.id === bx.stack_id && v.kind === "box_stack") : undefined;
+    const srcEmptied = src && !(data?.boxes ?? []).some((b) => b.id !== bx.id && b.stack_id === src.id) ? src : undefined;
+    const used = [...floorRacks.map((r) => r.code), ...floorItems.filter((v) => v.id !== srcEmptied?.id).map((v) => v.label).filter(Boolean)];
+    const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind: "box_stack", label: nextRackCode(used, "K"), pos_x: snapTo(Math.max(0, cx - w / 2), 0.01), pos_y: snapTo(Math.max(0, cy - d / 2), 0.01), width: w, depth: d, height: ITEM_DEF.box_stack.h, elev: 0, rot: 0, color: null, levels: 1, bins: 1 };
+    const others = floorItems.filter((v) => v.id !== srcEmptied?.id);
+    if (!itemFits(ni, others, floorRacks, floorParts, area.w, area.d)) { warn("วางกล่องตรงนั้นไม่ได้ (ชนของอื่น) — ลากไปบนกองหรือชั้นวาง หรือที่ว่าง"); return; }
+    const from: BoxPlace = { stack_id: bx.stack_id, rack_id: bx.rack_id, level: bx.level, bin: bx.bin }, to: BoxPlace = { stack_id: ni.id };
+    // 1 ครั้งในประวัติ = ตั้งกองใหม่ (+ เก็บกองเดิมที่ว่าง) · Ctrl+Z = กล่องกลับที่เดิมด้วย (เดิมย้อนแล้วกล่องหายไปกับกองใหม่)
+    commit((t) => ({ ...t, items: [...t.items.filter((v) => v.id !== srcEmptied?.id), ni] }), [{ kind: "floor", id: floor.id }], `ย้ายกล่อง ${bx.code} ตั้งกอง ${ni.label}`,
+      { undo: () => void api.moveBox(bx, from, true, { keepStacks: true }), redo: () => void api.moveBox(bx, to, true, { keepStacks: true }) });
+    await api.moveBox(bx, to, false, { keepStacks: true, removed: srcEmptied, created: true });
   };
   /** เครื่องมือวาดผนัง/ราวกั้น: ลากบนพื้นเสร็จ = ผนังภายใน หรือ ราวกั้นใหม่ (ชนของอื่น/เกินพื้น = ไม่รับ) */
   const drawWall = (r: StageRect, kind: "wall" | "rail" = "wall") => {

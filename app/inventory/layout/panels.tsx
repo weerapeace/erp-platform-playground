@@ -59,7 +59,8 @@ export type EditApi = {
   // กองกล่อง
   addBox: (place: BoxPlace, size?: WhBoxSize) => void;
   saveBox: (id: string, patch: Partial<WhBox>) => void;
-  moveBox: (bx: WhBox, place: BoxPlace, quiet?: boolean) => void;
+  /** opt: keepStacks = ไม่เก็บกองต้นทางที่ว่างลง · removed = กองต้นทางที่ผู้เรียกเก็บไปแล้ว (ให้ปุ่มย้อนกลับคืนให้) · created = กองปลายทางเพิ่งตั้งใหม่ (ย้อนแล้วเก็บทิ้ง) */
+  moveBox: (bx: WhBox, place: BoxPlace, quiet?: boolean, opt?: { keepStacks?: boolean; removed?: WhFloorItem; created?: boolean }) => void;
   deleteBox: (bx: WhBox, quiet?: boolean) => void;
   saveBoxSize: (sz: WhBoxSize) => void;
   deleteBoxSize: (sz: WhBoxSize) => void;
