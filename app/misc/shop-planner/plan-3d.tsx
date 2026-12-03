@@ -550,6 +550,7 @@ function addGoods(T: Three, g: Three, it: PlanItem, mat: (c: string | number, ex
         bag.add(face);
       }
     }
+    bag.userData.goodId = good.id;
     bag.position.set(pos[0], y, pos[1]);
     bag.rotation.y = SIDE_ROT[side] - (goodYaw(good) * Math.PI) / 180;
     g.add(bag);
@@ -866,4 +867,188 @@ export function loadCatalogThumbs(): Promise<Record<string, string>> {
     return out;
   }).catch((e) => { thumbsPromise = null; throw e; });
   return thumbsPromise;
+}
+
+// ── รอบ 4+: ภาพ 3D ในป๊อปจัดกระเป๋า (เจ้าของขอ 2026-12-03 "อยากให้เปลี่ยนเป็น view 3D จะได้วางง่าย") ──
+
+/** จุดที่ปล่อยของบนผิวชั้น (หน่วยแบบ good: ฝั่งหน้า · u = กลางใบจากซ้าย · frontDist = ระยะจากขอบหน้าชั้นถึงจุด) */
+export type ShelfDropPoint = { level: number; u: number; frontDist: number };
+
+/** ตำแหน่งบนชั้นของใบนี้ เมื่อลากไปที่จุด (px, pz) ในพิกัดชิ้น (ใช้กับการลากใน 3D) */
+function goodAtPoint(it: PlanItem, good: { side?: GoodSide; level: number } & Parameters<typeof goodSpan>[0], px: number, pz: number): { x: number; z: number } | null {
+  const lv = shelfLevels(it).find((l) => l.index === good.level);
+  if (!lv) return null;
+  const side = goodSide(good);
+  const inner = sideWidth(it, side);
+  const s = goodSpan(good);
+  const b = levelBox(it, lv);
+  const W = sideWidth(it, "front");
+  const edge = side === "front" ? it.d / 2 - b.inset : side === "back" ? -(it.d / 2 - b.inset - b.d) : side === "left" ? W / 2 - b.x : -W / 2 + b.x + b.w;
+  const [u, v] = side === "front" ? [px, pz] : side === "back" ? [-px, -pz] : side === "left" ? [pz, -px] : [-pz, px];
+  return { x: Math.round((u + inner / 2) * 2) / 2, z: lv.hang ? 0 : Math.max(0, Math.round((edge - v - s.d / 2 - 1) * 2) / 2) };
+}
+
+export function GoodsStage3D({ item, modelUrl, selId, readOnly, height = 420, onSelect, onDragStart, onMoveGood, onDropTray, dropMime }: {
+  item: PlanItem; modelUrl: string | null; selId: string | null; readOnly?: boolean; height?: number;
+  onSelect: (id: string | null) => void; onDragStart: () => void;
+  onMoveGood: (id: string, p: { x: number; z: number }) => void;
+  /** ปล่อยของจากกล่องฝากบนผิวชั้น */
+  onDropTray?: (e: DragEvent, p: ShelfDropPoint) => void; dropMime?: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const st = useRef<{ T: Three; renderer: Three; scene: Three; camera: Three; root: Three; th: number; ph: number; dist: number; target: { x: number; y: number; z: number } } | null>(null);
+  const [ready, setReady] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [over, setOver] = useState(false);
+  const itemRef = useRef(item); itemRef.current = item;
+  const cb = useRef({ onSelect, onDragStart, onMoveGood, onDropTray }); cb.current = { onSelect, onDragStart, onMoveGood, onDropTray };
+  const render = () => {
+    const s = st.current; if (!s) return;
+    const c = s.camera, t = s.target;
+    c.position.set(t.x + s.dist * Math.sin(s.ph) * Math.sin(s.th), t.y + s.dist * Math.cos(s.ph), t.z + s.dist * Math.sin(s.ph) * Math.cos(s.th));
+    c.lookAt(t.x, t.y, t.z);
+    s.renderer.render(s.scene, c);
+  };
+  const renderRef = useRef(render); renderRef.current = render;
+
+  useEffect(() => {
+    let alive = true, cleanup = () => {};
+    loadThree().then((T) => {
+      if (!alive || !host.current) return;
+      const el = host.current;
+      const renderer = new T.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      renderer.setClearColor(0xf8f7f4);
+      el.appendChild(renderer.domElement);
+      const scene = new T.Scene();
+      scene.add(new T.HemisphereLight(0xffffff, 0xd6d3cc, 0.85));
+      const sun = new T.DirectionalLight(0xffffff, 0.5); sun.position.set(-300, 600, 500); scene.add(sun);
+      const camera = new T.PerspectiveCamera(40, 1, 1, 20000);
+      const root = new T.Group(); scene.add(root);
+      const it0 = itemRef.current;
+      st.current = { T, renderer, scene, camera, root, th: -0.55, ph: 1.05, dist: Math.max(it0.w, it0.d, it0.h) * 2.1, target: { x: 0, y: it0.h * 0.45, z: 0 } };
+      const size = () => { const w = el.clientWidth || 300, h = el.clientHeight || 300; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); renderRef.current(); };
+      const ro = new ResizeObserver(size); ro.observe(el);
+      const ray = (cx: number, cy: number) => {
+        const r = renderer.domElement.getBoundingClientRect();
+        const rc = new T.Raycaster();
+        rc.setFromCamera(new T.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+        return rc;
+      };
+      const goodOf = (o: Three): string | null => { let c = o; while (c) { if (c.userData?.goodId) return c.userData.goodId as string; c = c.parent; } return null; };
+      type D = { kind: "orbit"; x: number; y: number; th: number; ph: number; moved: boolean } | { kind: "good"; id: string; plane: Three; moved: boolean; x: number; y: number };
+      let drag: D | null = null;
+      const down = (e: PointerEvent) => {
+        el.setPointerCapture(e.pointerId);
+        const s = st.current!;
+        const hit = ray(e.clientX, e.clientY).intersectObjects(s.root.children, true).find((h: { object: Three }) => goodOf(h.object));
+        const id = hit ? goodOf(hit.object) : null;
+        if (id) {
+          cb.current.onSelect(id);
+          const g = itemRef.current.goods?.find((x) => x.id === id);
+          const lv = g ? shelfLevels(itemRef.current).find((l) => l.index === g.level) : null;
+          if (!readOnly && g && lv && !lv.hang) { drag = { kind: "good", id, plane: new T.Plane(new T.Vector3(0, 1, 0), -lv.y), moved: false, x: e.clientX, y: e.clientY }; return; }
+        }
+        drag = { kind: "orbit", x: e.clientX, y: e.clientY, th: s.th, ph: s.ph, moved: false };
+      };
+      const move = (e: PointerEvent) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
+        if (!drag.moved && drag.kind === "good") cb.current.onDragStart();
+        drag.moved = true;
+        const s = st.current!;
+        if (drag.kind === "orbit") { s.th = drag.th - dx * 0.008; s.ph = Math.max(0.15, Math.min(1.55, drag.ph - dy * 0.008)); renderRef.current(); return; }
+        const p = new T.Vector3();
+        if (!ray(e.clientX, e.clientY).ray.intersectPlane(drag.plane, p)) return;
+        const g = itemRef.current.goods?.find((x) => x.id === (drag as { id: string }).id);
+        const pos = g ? goodAtPoint(itemRef.current, g, p.x, p.z) : null;
+        if (pos && g) cb.current.onMoveGood(g.id, pos);
+      };
+      const up = () => { const d = drag; drag = null; if (d?.kind === "orbit" && !d.moved) cb.current.onSelect(null); };
+      const wheel = (e: WheelEvent) => { e.preventDefault(); const s = st.current!; s.dist = Math.max(30, Math.min(5000, s.dist * (e.deltaY > 0 ? 1.1 : 1 / 1.1))); renderRef.current(); };
+      // ปล่อยของจากกล่องฝาก → หาผิวชั้นที่ชี้อยู่ (ใกล้กล้องที่สุด ที่อยู่ในช่วงชั้น)
+      const dragOver = (e: DragEvent) => { if (!cb.current.onDropTray || !dropMime || !e.dataTransfer?.types.includes(dropMime)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setOver(true); };
+      const dragLeave = () => setOver(false);
+      const drop = (e: DragEvent) => {
+        if (!cb.current.onDropTray || !dropMime || !e.dataTransfer?.types.includes(dropMime)) return;
+        e.preventDefault(); setOver(false);
+        const it = itemRef.current;
+        const rc = ray(e.clientX, e.clientY);
+        let best: { d: number; p: ShelfDropPoint } | null = null;
+        const W = sideWidth(it, "front");
+        for (const lv of shelfLevels(it)) {
+          if (lv.hang) continue;
+          const b = levelBox(it, lv);
+          const p = new T.Vector3();
+          if (!rc.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), -lv.y), p)) continue;
+          const x0 = -W / 2 + b.x, zf = it.d / 2 - b.inset;
+          if (p.x < x0 - 2 || p.x > x0 + b.w + 2 || p.z > zf + 2 || p.z < zf - b.d - 2) continue;
+          const dist = p.distanceTo(st.current!.camera.position);
+          if (!best || dist < best.d) best = { d: dist, p: { level: lv.index, u: p.x + W / 2, frontDist: Math.max(0, zf - p.z) } };
+        }
+        if (best) cb.current.onDropTray(e, best.p);
+      };
+      el.addEventListener("pointerdown", down); el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+      el.addEventListener("wheel", wheel, { passive: false });
+      el.addEventListener("dragover", dragOver); el.addEventListener("dragleave", dragLeave); el.addEventListener("drop", drop);
+      size(); setReady(true);
+      cleanup = () => {
+        ro.disconnect();
+        el.removeEventListener("pointerdown", down); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+        el.removeEventListener("wheel", wheel); el.removeEventListener("dragover", dragOver); el.removeEventListener("dragleave", dragLeave); el.removeEventListener("drop", drop);
+        disposeGroup(root); renderer.dispose(); renderer.domElement.remove(); st.current = null;
+      };
+    }).catch(() => {});
+    return () => { alive = false; cleanup(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => { if (modelUrl) void ensureModel(modelUrl).then(() => setTick((t) => t + 1)); }, [modelUrl]);
+
+  // วาดชิ้น + กระเป๋าใหม่เมื่อข้อมูลเปลี่ยน
+  useEffect(() => {
+    const s = st.current;
+    if (!s || !ready) return;
+    const { T, root } = s;
+    disposeGroup(root);
+    const mat = (color: string | number, extra: Record<string, unknown> = {}) => new T.MeshLambertMaterial({ color, ...extra });
+    const m = item.model ? modelForRef(item.model.ref, modelUrl) : undefined;
+    const g = m?.state === "ok" ? buildModel(T, item, m) : buildItem(T, item, mat);
+    if (item.goods?.length) addGoods(T, g, item, mat, () => setTick((t) => t + 1));
+    root.add(g);
+    // เส้นขอบผิวชั้น (ช่วยเล็งตอนวาง)
+    const W = sideWidth(item, "front");
+    for (const lv of shelfLevels(item)) {
+      if (lv.hang) continue;
+      const b = levelBox(item, lv);
+      const x0 = -W / 2 + b.x, zf = item.d / 2 - b.inset, y = lv.y + 0.3;
+      const pts = [[x0, zf], [x0 + b.w, zf], [x0 + b.w, zf - b.d], [x0, zf - b.d], [x0, zf]].map(([x, z]) => new T.Vector3(x, y, z));
+      const line = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: 0x8b5cf6, transparent: true, opacity: 0.55 }));
+      root.add(line);
+    }
+    if (selId) {
+      const sel = g.children.find((c: Three) => c.userData?.goodId === selId);
+      if (sel) { const h = new T.Box3Helper(new T.Box3().setFromObject(sel), 0x4f46e5); root.add(h); }
+    }
+    renderRef.current();
+  }, [item, selId, ready, tick, modelUrl]);
+
+  const btn = "rounded-md border border-slate-200 bg-white/95 px-2 py-1 text-[11px] text-slate-600 shadow-sm hover:bg-slate-50";
+  const view = (th: number, ph: number) => { const s = st.current; if (!s) return; s.th = th; s.ph = ph; renderRef.current(); };
+  return (
+    <div className={`relative w-full overflow-hidden rounded-lg border ${over ? "border-indigo-400 ring-2 ring-indigo-200" : "border-slate-200"}`} style={{ height }}>
+      <div ref={host} className="h-full w-full touch-none" />
+      {!ready && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-500">กำลังโหลดภาพ 3D…</div>}
+      <div className="pointer-events-none absolute left-2 top-2 rounded bg-white/85 px-2 py-0.5 text-[11px] text-slate-500">{readOnly ? "ลากหมุนดู · ลูกกลิ้ง = ซูม" : "ลากกระเป๋า = ย้ายบนผิวชั้น · ลากที่ว่าง = หมุนดู · ลูกกลิ้ง = ซูม · ลากจากกล่องฝากมาวางได้"}</div>
+      <div className="absolute bottom-2 right-2 flex gap-1">
+        <button type="button" className={btn} onClick={() => view(0, 1.45)}>หน้า</button>
+        <button type="button" className={btn} onClick={() => view(Math.PI, 1.45)}>หลัง</button>
+        <button type="button" className={btn} onClick={() => view(-Math.PI / 2, 1.45)}>ซ้าย</button>
+        <button type="button" className={btn} onClick={() => view(Math.PI / 2, 1.45)}>ขวา</button>
+        <button type="button" className={btn} onClick={() => view(0, 0.15)}>บน</button>
+        <button type="button" className={btn} onClick={() => view(-0.55, 1.05)}>เฉียง</button>
+      </div>
+    </div>
+  );
 }

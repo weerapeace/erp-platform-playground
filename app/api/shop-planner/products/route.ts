@@ -35,7 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       data: (skus ?? []).map((s) => {
         const p = s.parent_sku_id ? byId.get(s.parent_sku_id as string) : undefined;
         return {
-          sku_id: s.id, id: p?.id ?? null, code: (s.code as string | null) ?? "", name: (s.name_th as string | null) ?? p?.name_th ?? "",
+          sku_id: s.id, id: p?.id ?? null, parent_code: p?.code ?? null, code: (s.code as string | null) ?? "", name: (s.name_th as string | null) ?? p?.name_th ?? "",
           img: (s.cover_image_r2_key as string | null) || p?.png_image_r2_key || p?.cover_image_r2_key || null,
           size_length_cm: p?.size_length_cm ?? null, size_height_cm: p?.size_height_cm ?? null, size_thickness_cm: p?.size_thickness_cm ?? null,
         };
