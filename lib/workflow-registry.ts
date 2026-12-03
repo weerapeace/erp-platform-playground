@@ -153,6 +153,16 @@ export const WORKFLOWS: WorkflowDef[] = [
     gaps: ["สถานะใบสั่งขาย (confirmed/shipped/cancelled) ยังเปลี่ยนตรงใน /api/so-orders/[id] — ยังไม่มีไฟล์กติกา \"จากไหนไปไหนได้\""],
   },
   {
+    key: "portal-order",
+    label: "ลูกค้าสั่งของผ่านพอร์ทัลไลน์",
+    flow: "ลูกค้าเลือกเดือน + สินค้า → รอพนักงานยืนยัน (ลูกค้าแก้/ยกเลิก/ย้อนได้) → ยืนยัน = สร้างใบสั่งขาย (+ เปิดใบสั่งผลิต) / ไม่รับ (มีเหตุผล) · ย้อนเป็นรอยืนยันได้",
+    ruleFiles: ["lib/customer-portal/order-rules.ts", "lib/customer-portal/order-staff.ts"],
+    gates: ["lib/customer-portal/order-server.ts", "app/api/portal-orders/route.ts"],
+    tables: ["portal_orders", "portal_order_lines", "customer_products"],
+    signals: ["portal_order"],
+    feeds: ["so-order"],
+  },
+  {
     key: "website-order",
     label: "ออเดอร์เว็บร้าน",
     flow: "รอดำเนินการ → กำลังเตรียม → ส่งแล้ว → สำเร็จ / ยกเลิก (+ สถานะจ่ายเงินแยก: ยังไม่จ่าย → จ่ายแล้ว → คืนเงิน)",

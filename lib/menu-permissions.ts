@@ -37,6 +37,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/admin/deploy", keys: ["admin.users"] },   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
   { href: "/admin/app-changes", keys: ["report.manage"] },   // ศูนย์งานแก้แอป (งานแก้ผูกหน้า/ของกลาง/แผนผัง · docs/app-changes.md)
   { href: "/sales/dealers", keys: ["dealers.manage", "so.create", "so.confirm", "so.cancel"] },   // ตัวแทนจำหน่าย — ยืนยันคำสั่งซื้อต้องสร้าง/ยืนยันใบขายได้ (docs/dealer-portal-pos.md)
+  { href: "/sales/portal-orders", keys: ["so.view", "so.create"] },   // คำสั่งซื้อจากลูกค้า (พอร์ทัลไลน์) — ยืนยัน = สร้างใบสั่งขาย (docs/customer-portal-order.md)
   { href: "/sales/pos", keys: ["pos.sell", "so.create", "so.confirm", "so.ship"] },   // POS ขายหน้าร้าน/บูธ — ปิดบิล = ใบขาย + ยืนยัน + จัดส่ง (ตัดสต็อก)
   { href: "/order-ops/reviews", prefixes: ["reviews."] },   // รีวิวสินค้าทุกร้าน — ดู / ตอบ / ตั้งกฎตอบอัตโนมัติ (docs/review-center.md)
   { href: "/chat", prefixes: ["chat."] },   // ห้องแชทรวม — ดู / ตอบ / มอบหมาย / ตั้งค่า (docs/chat-inbox.md)
