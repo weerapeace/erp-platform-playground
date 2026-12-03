@@ -4,8 +4,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
-  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem,
+  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
+  type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
 
@@ -42,7 +42,7 @@ const VERSIONS = "erp_wh_floor_versions";
 const BOXES = "erp_wh_boxes";
 const BOX_SIZES = "erp_wh_box_sizes";
 const BIN_ITEMS = "erp_wh_bin_items";
-const BIN_COLS = "id, floor_id, rack_id, level, bin, sku_id, code, name, parent_code, qty, unit, image_url, note";
+const BIN_COLS = "id, floor_id, rack_id, item_id, level, bin, sku_id, code, name, parent_code, qty, unit, image_url, note";
 const binNum = (b: Row): WhBinItem => ({ ...(b as unknown as WhBinItem), qty: Number(b.qty), level: Number(b.level), bin: Number(b.bin) });
 const BOX_COLS = "id, code, floor_id, stack_id, rack_id, level, bin, layer, w_cm, d_cm, h_cm, size_name, color, contents, note";
 const boxNum = (b: Row): WhBox => ({ ...(b as unknown as WhBox), w_cm: Number(b.w_cm), d_cm: Number(b.d_cm), h_cm: Number(b.h_cm), layer: Number(b.layer), contents: Array.isArray(b.contents) ? (b.contents as WhBox["contents"]) : [] });
@@ -77,6 +77,28 @@ export async function GET(request: NextRequest) {
     const { data, error } = await admin.from(VERSIONS).select("id, floor_id, label, auto, rack_count, created_at, created_by_name, snapshot").eq("floor_id", vf).is("deleted_at", null).order("created_at", { ascending: false }).limit(60);
     if (error) return NextResponse.json({ error: "โหลดประวัติผังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
     return NextResponse.json({ error: null, versions: (data ?? []) as WhFloorVersion[] });
+  }
+  // ยอดสต็อกจริงของโซนที่ผังใช้ (ข้อเสนอ 1 เทียบยอด / ยังไม่มีที่อยู่) — โหลดแยก ไม่ถ่วงผังหลัก · ไม่ส่งต้นทุน
+  const sz = request.nextUrl.searchParams.get("stock");
+  if (sz != null) {
+    const zones = sz.split(",").filter(isUuid).slice(0, 30);
+    const [canMove, canAdjust] = await Promise.all([apiCan(request, "stock.create"), apiCan(request, "stock.adjust")]);
+    if (!zones.length) return NextResponse.json({ error: null, stock: [], canMove, canAdjust });
+    const rows: Row[] = [];
+    for (let from = 0; from < 20000; from += 1000) {
+      const { data, error } = await admin.from("erp_playground_stock_balances").select("product_id, warehouse_id, qty_on_hand").in("warehouse_id", zones).neq("qty_on_hand", 0).range(from, from + 999);
+      if (error) return NextResponse.json({ error: "โหลดยอดสต็อกไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
+      rows.push(...((data ?? []) as Row[]));
+      if ((data ?? []).length < 1000) break;
+    }
+    const ids = [...new Set(rows.map((x) => String(x.product_id)))];
+    const sku = new Map<string, Row>();
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await admin.from("skus_v2").select("id, code, name_th").in("id", ids.slice(i, i + 200));
+      for (const x of (data ?? []) as Row[]) sku.set(String(x.id), x);
+    }
+    const stock: WhStockRow[] = rows.map((x) => { const k = sku.get(String(x.product_id)); return { product_id: String(x.product_id), warehouse_id: String(x.warehouse_id), qty_on_hand: Number(x.qty_on_hand), code: String(k?.code ?? "?"), name: String(k?.name_th ?? k?.code ?? ""), unit: null }; /* หน่วยอยู่ตาราง uom แยก — ไม่จำเป็นสำหรับเทียบยอด */ });
+    return NextResponse.json({ error: null, stock, canMove, canAdjust });
   }
   const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),
@@ -130,8 +152,8 @@ export async function GET(request: NextRequest) {
   // ของในช่อง: ชั้นวางต้องยังอยู่ · ที่ลบเอง = ถังขยะ
   const binItems: WhBinItem[] = [];
   for (const row of (bi.data ?? []) as unknown as Row[]) {
-    if (!live.floor.has(String(row.floor_id)) || !liveRacks.has(String(row.rack_id))) continue;
-    if (row.deleted_at) { trash.push({ kind: "bin_item", id: String(row.id), label: `${row.code || row.name} ×${Number(row.qty).toLocaleString("th-TH")}`, where: `${nameOf.get(String(row.floor_id)) ?? ""} · ${out.rack.find((x) => x.id === row.rack_id)?.code ?? ""}-${row.level}-${row.bin}`, deleted_at: String(row.deleted_at) }); continue; }
+    if (!live.floor.has(String(row.floor_id)) || !(row.rack_id ? liveRacks.has(String(row.rack_id)) : liveItems.has(String(row.item_id)))) continue;
+    if (row.deleted_at) { trash.push({ kind: "bin_item", id: String(row.id), label: `${row.code || row.name} ×${Number(row.qty).toLocaleString("th-TH")}`, where: `${nameOf.get(String(row.floor_id)) ?? ""} · ${row.rack_id ? out.rack.find((x) => x.id === row.rack_id)?.code ?? "" : out.item.find((x) => x.id === row.item_id)?.label ?? "ตู้"}-${row.level}-${row.bin}`, deleted_at: String(row.deleted_at) }); continue; }
     const { deleted_at: _d, ...rest } = row; binItems.push(binNum(rest));
   }
   trash.sort((a, c) => c.deleted_at.localeCompare(a.deleted_at));
@@ -209,6 +231,20 @@ async function saveChildren(admin: Admin, kind: TK, parentId: string | null, inc
   }
   const keep = new Set(ids as string[]);
   const gone = ((liveRows ?? []) as Row[]).filter((row) => !keep.has(String(row.id)));
+  if (gone.length && (kind === "rack" || kind === "item")) {
+    // ข้อเสนอ 4: ชั้นวาง/ตู้/กองกล่องที่ยังมีของ ห้ามลบ — ย้ายของออกก่อน (กันของหายไปกับชั้นวาง)
+    const gid = gone.map((g) => String(g.id));
+    const col = kind === "rack" ? "rack_id" : "item_id";
+    const [a, bx2] = await Promise.all([
+      admin.from(BIN_ITEMS).select(col).in(col, gid).is("deleted_at", null),
+      // กองกล่องลบพร้อมกล่องได้เหมือนเดิม (คืนกองแล้วกล่องกลับมา) · ชั้นวางที่มีกล่อง = ห้ามลบ
+      kind === "rack" ? admin.from(BOXES).select("rack_id").in("rack_id", gid).is("deleted_at", null) : Promise.resolve({ data: [] as Row[] }),
+    ]);
+    const busy = new Map<string, number>();
+    for (const x of [...((a.data ?? []) as unknown as Row[]), ...((bx2.data ?? []) as unknown as Row[])]) { const k = String(x.rack_id ?? x.item_id ?? x.stack_id); busy.set(k, (busy.get(k) ?? 0) + 1); }
+    const hit = gone.find((g) => busy.has(String(g.id)));
+    if (hit) throw new Bad(`${labelOf(kind, hit)} ยังมีของ ${busy.get(String(hit.id))} รายการ — ย้ายของออกก่อนแล้วค่อยลบ`, 409);
+  }
   if (gone.length) {
     const { error } = await admin.from(table).update({ deleted_at: now, updated_at: now }).in("id", gone.map((g) => String(g.id)));
     if (error) throw new Bad("ย้ายไปถังขยะไม่ได้ ลองใหม่อีกครั้ง", 500);
@@ -260,18 +296,37 @@ async function compact(admin: Admin, pl: BoxPlace) {
 }
 const placeOf = (b: Row): BoxPlace => ({ floor_id: String(b.floor_id), stack_id: (b.stack_id as string) ?? null, rack_id: (b.rack_id as string) ?? null, level: (b.level as number) ?? null, bin: (b.bin as number) ?? null });
 
-// ── ของในช่อง ──────────────────────────────────────────────────────────────────
-async function rackSpot(admin: Admin, v: Row): Promise<{ floor_id: string; rack_id: string; level: number; bin: number }> {
+// ── ของในช่อง (ชั้นวาง / ตู้ที่มีช่อง) ─────────────────────────────────────────────────
+type Spot = { floor_id: string; rack_id: string | null; item_id: string | null; level: number; bin: number; warehouse_id: string | null; code: string };
+/** ที่วางของ: ชั้นวาง (rack_id) หรือ ตู้/ชั้นเลื่อน (item_id) ต้องยังอยู่ + มีระดับ/ช่องนั้นจริง */
+async function rackSpot(admin: Admin, v: Row): Promise<Spot> {
+  const level = Math.round(Number(v.level)), bin = Math.round(Number(v.bin));
+  if (isUuid(v.item_id)) {
+    const { data } = await admin.from(T.item).select("*").eq("id", v.item_id).maybeSingle();
+    if (!data || data.deleted_at) throw new Bad("ไม่พบตู้นี้ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
+    const h = holderOf({ racks: [], items: [numify(data as Row) as unknown as WhFloorItem] }, String(data.id));
+    if (!h) throw new Bad("ของชิ้นนี้ไม่มีช่องเก็บของ");
+    if (!(level >= 1 && level <= h.levels && bin >= 1 && bin <= h.bins * h.units.length)) throw new Bad("ไม่มีช่องนี้ในตู้");
+    return { floor_id: String(data.floor_id), rack_id: null, item_id: String(data.id), level, bin, warehouse_id: (data.warehouse_id as string) ?? null, code: h.code };
+  }
   if (!isUuid(v.rack_id)) throw new Bad("ยังไม่ได้เลือกช่องที่จะวาง");
-  const pl = await checkPlace(admin, { rack_id: v.rack_id, level: v.level, bin: v.bin });
-  return { floor_id: pl.floor_id, rack_id: pl.rack_id as string, level: pl.level as number, bin: pl.bin as number };
+  const { data } = await admin.from(T.rack).select("id, floor_id, code, levels, bins, warehouse_id, deleted_at").eq("id", v.rack_id).maybeSingle();
+  if (!data || data.deleted_at) throw new Bad("ไม่พบชั้นวางนี้ (อาจถูกลบไปแล้ว)", 404);
+  if (!(level >= 1 && level <= Number(data.levels) && bin >= 1 && bin <= Number(data.bins))) throw new Bad("ไม่มีช่องนี้ในชั้นวาง");
+  return { floor_id: String(data.floor_id), rack_id: String(data.id), item_id: null, level, bin, warehouse_id: (data.warehouse_id as string) ?? null, code: String(data.code) };
 }
+const spotCols = (s: Spot) => ({ floor_id: s.floor_id, rack_id: s.rack_id, item_id: s.item_id, level: s.level, bin: s.bin });
+const sameSpot = (a: Spot, b: Row) => (a.rack_id ?? null) === ((b.rack_id as string) ?? null) && (a.item_id ?? null) === ((b.item_id as string) ?? null) && a.level === Number(b.level) && a.bin === Number(b.bin);
 const binLabel = (r: Row) => `${r.code || r.name} ×${Number(r.qty).toLocaleString("th-TH")}`;
-const binAudit = (r: Row) => ({ rack_id: r.rack_id, level: Number(r.level), bin: Number(r.bin), qty: Number(r.qty), note: r.note ?? "", unit: r.unit ?? null });
-/** ใส่ของเข้าช่อง: สินค้าเดิมในช่องเดิม = บวกจำนวนเข้าแถวเดิม (merge) · ไม่งั้นเพิ่มแถวใหม่ · คืนแถวผล + สร้างใหม่ไหม */
-async function putInBin(admin: Admin, spot: { floor_id: string; rack_id: string; level: number; bin: number }, f: NonNullable<ReturnType<typeof cleanBinFields>>, id: unknown, merge: boolean, audits: AuditEntry[], who: { id: string | null; name: string | null }): Promise<{ row: Row; created: boolean; prev: Row | null }> {
+const binAudit = (r: Row) => ({ rack_id: r.rack_id ?? null, item_id: r.item_id ?? null, level: Number(r.level), bin: Number(r.bin), qty: Number(r.qty), note: r.note ?? "", unit: r.unit ?? null });
+function spotQuery(admin: Admin, s: Spot) {
+  const q = admin.from(BIN_ITEMS).select(BIN_COLS).eq("level", s.level).eq("bin", s.bin).is("deleted_at", null);
+  return s.rack_id ? q.eq("rack_id", s.rack_id) : q.eq("item_id", s.item_id as string);
+}
+/** ใส่ของเข้าช่อง: สินค้าเดิมในช่องเดิม = บวกจำนวนเข้าแถวเดิม (merge) · ไม่งั้นเพิ่มแถวใหม่ */
+async function putInBin(admin: Admin, spot: Spot, f: NonNullable<ReturnType<typeof cleanBinFields>>, id: unknown, merge: boolean, audits: AuditEntry[], who: { id: string | null; name: string | null }): Promise<{ row: Row; created: boolean; prev: Row | null }> {
   if (merge) {
-    const { data: sibs } = await admin.from(BIN_ITEMS).select(BIN_COLS).eq("rack_id", spot.rack_id).eq("level", spot.level).eq("bin", spot.bin).is("deleted_at", null);
+    const { data: sibs } = await spotQuery(admin, spot);
     const hit = ((sibs ?? []) as Row[]).find((x) => sameProduct(x as unknown as WhBinItem, f));
     if (hit) {
       const qty = Math.round((Number(hit.qty) + f.qty) * 1000) / 1000;
@@ -281,10 +336,82 @@ async function putInBin(admin: Admin, spot: { floor_id: string; rack_id: string;
       return { row: row as Row, created: false, prev: hit };
     }
   }
-  const { data: row, error } = await admin.from(BIN_ITEMS).insert({ ...(isUuid(id) ? { id } : {}), ...spot, ...f }).select(BIN_COLS).single();
+  const { data: row, error } = await admin.from(BIN_ITEMS).insert({ ...(isUuid(id) ? { id } : {}), ...spotCols(spot), ...f }).select(BIN_COLS).single();
   if (error || !row) throw new Bad("ใส่ของเข้าช่องไม่ได้ ลองใหม่อีกครั้ง", 500);
-  audits.push({ action: "create", entityType: "wh_bin_item", entityId: String(row.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(row as Row), place: spot } });
+  audits.push({ action: "create", entityType: "wh_bin_item", entityId: String(row.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(row as Row), place: spotCols(spot) } });
   return { row: row as Row, created: true, prev: null };
+}
+/** ลดจำนวนในแถว · หมด = เอาแถวออก (ของไม่ได้ถูกลบทิ้ง — ย้าย/หยิบไปแล้ว · ปุ่มย้อนสร้างแถวเดิมคืนได้) */
+async function takeFromBin(admin: Admin, before: Row, qty: number) {
+  const all = Number(before.qty);
+  const left = Math.round((all - qty) * 1000) / 1000;
+  const { error } = left > 1e-9
+    ? await admin.from(BIN_ITEMS).update({ qty: left, updated_at: new Date().toISOString() }).eq("id", before.id)
+    : await admin.from(BIN_ITEMS).delete().eq("id", before.id);
+  if (error) throw new Bad("บันทึกของในช่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+  return left;
+}
+
+// ── สต็อกจริง (ledger กลาง) — ช่อง = ที่อยู่ของสต็อก · โพสต์เฉพาะย้ายข้ามโซน / ของเสีย / ของหาย / ปรับตามผลนับ ──
+const STOCK_REFS = ["wh_bin_move", "wh_bin_scrap", "wh_bin_lost", "wh_bin_count"] as const;
+const ZONE_CODE = async (admin: Admin, id: string | null) => (id ? String((await admin.from("erp_playground_warehouses").select("code").eq("id", id).maybeSingle()).data?.code ?? "") : "");
+async function stockPost(admin: Admin, o: { type: "transfer" | "in" | "out"; sku: string; from?: string | null; to?: string | null; qty: number; ref: string; refId: string; label: string; note?: string; actor: string | null }): Promise<string> {
+  let cost: number | null = null;
+  if (o.type === "in" && o.to) {
+    const { data } = await admin.from("erp_playground_stock_balances").select("avg_cost").eq("product_id", o.sku).eq("warehouse_id", o.to).maybeSingle();
+    cost = Number(data?.avg_cost ?? 0) || null;
+  }
+  const { data, error } = await admin.rpc("erp_stock_post_internal", {
+    p_movement_type: o.type, p_product_id: o.sku, p_to_warehouse_id: o.to ?? null, p_from_warehouse_id: o.from ?? null, p_qty: o.qty, p_unit_cost: cost,
+    p_reference_type: o.ref, p_reference_id: o.refId, p_reference_label: o.label, p_note: o.note ?? null, p_actor: o.actor ?? "คลัง 3D", p_movement_date: null,
+  });
+  if (error || !data) {
+    const msg = String(error?.message ?? "");
+    if (/ไม่มี stock|ยังไม่มี stock balance/.test(msg)) throw new Bad("สินค้านี้ยังไม่มียอดในโซนต้นทาง — ตัด/โอนสต็อกไม่ได้", 409);
+    if (/ไม่พบสินค้า/.test(msg)) throw new Bad("ไม่พบสินค้านี้ในระบบสินค้า — ตัด/โอนสต็อกไม่ได้", 409);
+    console.error("[inventory/layout] stock post", error);
+    throw new Bad("บันทึกสต็อกไม่ได้ ลองใหม่อีกครั้ง", 500);
+  }
+  return String(data);
+}
+async function needPerm(request: NextRequest, key: string, what: string) {
+  if (!(await apiCan(request, key))) throw new Bad(`คุณไม่มีสิทธิ์${what} (ต้องมีสิทธิ์ ${key}) — ให้หัวหน้าคลังทำ หรือขอสิทธิ์ที่ /admin/users`, 403);
+}
+
+/** ที่อยู่หลักของ SKU ในโซน → erp_playground_stock_balances.location_code (ข้อเสนอ 5) · ที่คนพิมพ์เองหน้า /inventory ไม่ทับ (เว้นแต่ว่าง) */
+async function syncLocations(admin: Admin, skuIds: (string | null | undefined)[]) {
+  const ids = [...new Set(skuIds.filter(isUuid))] as string[];
+  if (!ids.length) return;
+  try {
+    const [bi, rk, it, fl, bd, bal] = await Promise.all([
+      admin.from(BIN_ITEMS).select("sku_id, rack_id, item_id, level, bin, qty").in("sku_id", ids).is("deleted_at", null),
+      admin.from(T.rack).select("id, floor_id, code, levels, bins, warehouse_id").is("deleted_at", null),
+      admin.from(T.item).select("*").is("deleted_at", null).not("warehouse_id", "is", null),
+      admin.from(T.floor).select("id, building_id, name"),
+      admin.from(T.building).select("id, code"),
+      admin.from("erp_playground_stock_balances").select("product_id, warehouse_id, location_code").in("product_id", ids),
+    ]);
+    const tree = { racks: ((rk.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhRack[], items: ((it.data ?? []) as Row[]).map((x) => numify(x)) as unknown as WhFloorItem[] };
+    const fm = new Map(((fl.data ?? []) as Row[]).map((f) => [String(f.id), f])), bm = new Map(((bd.data ?? []) as Row[]).map((b) => [String(b.id), String(b.code)]));
+    const cands = new Map<string, { code: string; qty: number }[]>();
+    for (const r of (bi.data ?? []) as Row[]) {
+      const h = holderOf(tree, String(r.rack_id ?? r.item_id));
+      if (!h?.warehouse_id) continue;
+      const f = fm.get(h.floor_id);
+      const prefix = f ? `${bm.get(String(f.building_id)) ?? ""}-${f.name}-` : "";
+      const k = `${r.sku_id}|${h.warehouse_id}`;
+      cands.set(k, [...(cands.get(k) ?? []), { code: holderBinCode(prefix, h, Number(r.level), Number(r.bin)), qty: Number(r.qty) }]);
+    }
+    for (const b of (bal.data ?? []) as Row[]) {
+      const k = `${b.product_id}|${b.warehouse_id}`;
+      const next = primaryLocation(cands.get(k) ?? []);
+      const cur = (b.location_code as string) ?? null;
+      if (next === cur) continue;
+      if (!next && !isLayoutLocation(cur)) continue;          // ไม่มีของในช่องแล้ว แต่ที่อยู่เดิมคนพิมพ์เอง = คงไว้
+      if (next && cur && !isLayoutLocation(cur)) continue;     // คนพิมพ์ที่อยู่เองไว้ = ไม่ทับ
+      await admin.from("erp_playground_stock_balances").update({ location_code: next }).eq("product_id", b.product_id).eq("warehouse_id", b.warehouse_id);
+    }
+  } catch (e) { console.error("[inventory/layout] syncLocations", e); }   // ที่อยู่หลักเป็นของแถม — พลาดไม่ทำให้งานหลักล้ม
 }
 
 // ── POST ───────────────────────────────────────────────────────────────────────
@@ -456,18 +583,21 @@ export async function POST(request: NextRequest) {
             }
             const { data: row } = await admin.from(BIN_ITEMS).select(BIN_COLS).eq("id", v.id).single();
             await writeAuditMany(admin, audits);
+            await syncLocations(admin, [before.sku_id as string]);
             return NextResponse.json({ error: null, item: binNum(row as Row) });
           }
         }
         const spot = await rackSpot(admin, v);
         const res = await putInBin(admin, spot, f, v.id, body.merge !== false, audits, who);
         await writeAuditMany(admin, audits);
+        await syncLocations(admin, [f.sku_id]);
         return NextResponse.json({ error: null, item: binNum(res.row), created: res.created, prev: res.prev ? binNum(res.prev) : null });
       }
       case "move_bin_item": {
         if (!isUuid(body.id)) throw new Bad("ไม่พบรายการ");
         const { data: before } = await admin.from(BIN_ITEMS).select("*").eq("id", body.id).maybeSingle();
         if (!before || before.deleted_at) throw new Bad("ไม่พบรายการ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
+        const from = await rackSpot(admin, before as Row);
         const all = Number(before.qty);
         const qty = body.qty == null ? all : Math.round(Math.min(all, Math.max(0, Number(body.qty) || 0)) * 1000) / 1000;
         if (!(qty > 0)) throw new Bad("จำนวนที่ย้ายต้องมากกว่า 0");
@@ -475,11 +605,29 @@ export async function POST(request: NextRequest) {
         const created: string[] = [];
         const now = new Date().toISOString();
         const line = cleanBinFields({ ...(before as unknown as WhBinItem), qty })!;
+        // ปลายทาง: กล่อง (โซน = ชั้นวางที่กล่องวางอยู่ · กองกล่องไม่มีโซน) หรือ ช่องชั้นวาง/ตู้
+        let toZone: string | null = null, box: Row | null = null, to: Spot | null = null;
         if (isUuid(body.box_id)) {
-          // เข้ากล่อง: เพิ่มเป็นของในกล่อง (สินค้าเดิมในกล่อง = บวกจำนวน)
-          const { data: box } = await admin.from(BOXES).select("*").eq("id", body.box_id).maybeSingle();
-          if (!box || box.deleted_at) throw new Bad("ไม่พบกล่องนี้ (อาจถูกลบไปแล้ว)", 404);
-          if (String(box.floor_id) !== String(before.floor_id)) throw new Bad("ย้ายข้ามชั้นอาคารยังไม่รองรับ — ย้ายภายในชั้นเดียวกัน", 409);
+          const { data } = await admin.from(BOXES).select("*").eq("id", body.box_id).maybeSingle();
+          if (!data || data.deleted_at) throw new Bad("ไม่พบกล่องนี้ (อาจถูกลบไปแล้ว)", 404);
+          box = data as Row;
+          if (String(box.floor_id) !== from.floor_id) throw new Bad("ย้ายข้ามชั้นอาคารยังไม่รองรับ — ย้ายภายในชั้นเดียวกัน", 409);
+          if (box.rack_id) toZone = (await admin.from(T.rack).select("warehouse_id").eq("id", box.rack_id).maybeSingle()).data?.warehouse_id ?? null;
+        } else {
+          to = await rackSpot(admin, body);
+          if (to.floor_id !== from.floor_id) throw new Bad("ย้ายข้ามชั้นอาคารยังไม่รองรับ — ย้ายภายในชั้นเดียวกัน", 409);
+          if (sameSpot(to, before as Row)) break;
+          toZone = to.warehouse_id;
+        }
+        // ข้อเสนอ 2: ย้ายข้ามโซนสต็อก = โอนสต็อกจริง (ต้องยืนยัน + มีสิทธิ์สร้างรายการสต็อก) · ชั้นวาง/ตู้ที่ยังไม่ตั้งโซน = ไม่แตะสต็อก
+        let movementId: string | null = null;
+        const cross = !!(from.warehouse_id && toZone && from.warehouse_id !== toZone && line.sku_id);
+        if (cross) {
+          if (!body.confirm_transfer) throw new Bad("ย้ายข้ามโซนสต็อก ต้องยืนยันการโอนสต็อกก่อน", 409);
+          await needPerm(request, "stock.create", "โอนสต็อกข้ามโซน");
+          movementId = await stockPost(admin, { type: "transfer", sku: line.sku_id!, from: from.warehouse_id, to: toZone, qty, ref: "wh_bin_move", refId: String(body.id), label: `ย้ายในคลัง 3D ${line.code}`, actor: who.name });
+        }
+        if (box) {
           const cur = cleanBoxLines(box.contents);
           const ex = cur.findIndex((x) => sameProduct(x, line));
           const nextLines = ex >= 0 ? cur.map((x, i) => (i === ex ? { ...x, qty: Math.round((x.qty + qty) * 1000) / 1000, image_url: x.image_url ?? line.image_url } : x))
@@ -488,36 +636,131 @@ export async function POST(request: NextRequest) {
           const { error: e1 } = await admin.from(BOXES).update({ contents: nextLines, updated_at: now }).eq("id", box.id);
           if (e1) throw new Bad("ย้ายเข้ากล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
           audits.push({ action: "update", entityType: "wh_box", entityId: String(box.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${box.code}`, changes: auditDiff({ contents: cur }, { contents: nextLines }) } });
-          // ต้นทาง: ย้ายหมด = เอาแถวออก (ของไปอยู่ในกล่องแล้ว ไม่ใช่ลบทิ้ง · ปุ่มย้อนสร้างแถวเดิมคืนได้) · ย้ายบางส่วน = ลดจำนวน
-          const { error: e2 } = partial
-            ? await admin.from(BIN_ITEMS).update({ qty: Math.round((all - qty) * 1000) / 1000, updated_at: now }).eq("id", body.id)
-            : await admin.from(BIN_ITEMS).delete().eq("id", body.id);
-          if (e2) throw new Bad("ย้ายเข้ากล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
-          audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), moved_to_box: box.code, changes: auditDiff({ qty: all }, { qty: partial ? all - qty : 0 }) } });
+          await takeFromBin(admin, before as Row, qty);
+          audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), moved_to_box: box.code, stock_movement: movementId, changes: auditDiff({ qty: all }, { qty: partial ? all - qty : 0 }) } });
           await writeAuditMany(admin, audits);
-          return NextResponse.json({ error: null, created, box_code: box.code });
+          await syncLocations(admin, [line.sku_id]);
+          return NextResponse.json({ error: null, created, box_code: box.code, movement_id: movementId });
         }
-        const to = await rackSpot(admin, body);
-        if (to.floor_id !== String(before.floor_id)) throw new Bad("ย้ายข้ามชั้นอาคารยังไม่รองรับ — ย้ายภายในชั้นเดียวกัน", 409);
-        if (to.rack_id === before.rack_id && to.level === Number(before.level) && to.bin === Number(before.bin)) break;
         // ปลายทางมีสินค้าเดียวกัน = บวกเข้าแถวนั้น · ไม่มี + ย้ายหมด = ย้ายแถวเดิมไปเลย · ไม่มี + บางส่วน = แถวใหม่
-        const { data: sibs } = await admin.from(BIN_ITEMS).select(BIN_COLS).eq("rack_id", to.rack_id).eq("level", to.level).eq("bin", to.bin).is("deleted_at", null);
+        const { data: sibs } = await spotQuery(admin, to!);
         const hit = ((sibs ?? []) as Row[]).find((x) => sameProduct(x as unknown as WhBinItem, line));
         if (!hit && !partial) {
-          const { error } = await admin.from(BIN_ITEMS).update({ ...to, updated_at: now }).eq("id", body.id);
+          const { error } = await admin.from(BIN_ITEMS).update({ ...spotCols(to!), updated_at: now }).eq("id", body.id);
           if (error) throw new Bad("ย้ายไม่ได้ ลองใหม่อีกครั้ง", 500);
-          audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), changes: auditDiff(binAudit(before as Row), binAudit({ ...before, ...to } as Row)) } });
-          break;
+          audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), stock_movement: movementId, changes: auditDiff(binAudit(before as Row), binAudit({ ...before, ...spotCols(to!) } as Row)) } });
+        } else {
+          const res = await putInBin(admin, to!, line, null, true, audits, who);
+          if (res.created) created.push(String(res.row.id));
+          await takeFromBin(admin, before as Row, qty);
+          audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), moved_to: spotCols(to!), stock_movement: movementId, changes: auditDiff({ qty: all }, { qty: partial ? all - qty : 0 }) } });
         }
-        const res = await putInBin(admin, to, line, null, true, audits, who);
-        if (res.created) created.push(String(res.row.id));
-        const { error } = partial
-          ? await admin.from(BIN_ITEMS).update({ qty: Math.round((all - qty) * 1000) / 1000, updated_at: now }).eq("id", body.id)
-          : await admin.from(BIN_ITEMS).delete().eq("id", body.id);
-        if (error) throw new Bad("ย้ายไม่ได้ ลองใหม่อีกครั้ง", 500);
-        audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), moved_to: to, changes: auditDiff({ qty: all }, { qty: partial ? all - qty : 0 }) } });
         await writeAuditMany(admin, audits);
-        return NextResponse.json({ error: null, created });
+        await syncLocations(admin, [line.sku_id]);
+        return NextResponse.json({ error: null, created, movement_id: movementId });
+      }
+      case "pick_bin_item": {
+        // ข้อเสนอ 3: หยิบออกพร้อมเหตุผล · ขาย = แค่ลดในช่อง (สต็อกตัดตอนใบขายจัดส่ง) · ของเสีย = โอนไป WH-SCRAP · ของหาย = ปรับลด
+        if (!isUuid(body.id)) throw new Bad("ไม่พบรายการ");
+        const reason = String(body.reason ?? "");
+        if (!["sale", "scrap", "lost"].includes(reason)) throw new Bad("เลือกเหตุผลที่หยิบออกก่อน");
+        const { data: before } = await admin.from(BIN_ITEMS).select("*").eq("id", body.id).maybeSingle();
+        if (!before || before.deleted_at) throw new Bad("ไม่พบรายการ (อาจถูกลบไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
+        const spot = await rackSpot(admin, before as Row);
+        const all = Number(before.qty);
+        const qty = Math.round(Math.min(all, Math.max(0, Number(body.qty) || 0)) * 1000) / 1000;
+        if (!(qty > 0)) throw new Bad("จำนวนที่หยิบต้องมากกว่า 0");
+        const note = String(body.note ?? "").trim().slice(0, 200);
+        let movementId: string | null = null;
+        if (reason !== "sale") {
+          if (!before.sku_id) throw new Bad("รายการนี้ไม่ได้ผูกสินค้าในระบบ — ตัดสต็อกไม่ได้ เลือก \"ขาย/ส่งของ\" แทน", 409);
+          if (!spot.warehouse_id) throw new Bad(`${spot.code} ยังไม่ได้ตั้งโซนสต็อก — ตัดสต็อกไม่ได้ ตั้งโซนในโหมดจัดผังก่อน`, 409);
+          if (reason === "scrap") {
+            await needPerm(request, "stock.create", "โอนของเสีย");
+            const { data: sc } = await admin.from("erp_playground_warehouses").select("id").eq("code", "WH-SCRAP").maybeSingle();
+            if (!sc) throw new Bad("ยังไม่มีโซนของเสีย (WH-SCRAP) ในระบบ", 409);
+            if (sc.id === spot.warehouse_id) throw new Bad("ของอยู่ในโซนของเสียอยู่แล้ว");
+            movementId = await stockPost(admin, { type: "transfer", sku: String(before.sku_id), from: spot.warehouse_id, to: String(sc.id), qty, ref: "wh_bin_scrap", refId: String(body.id), label: `ของเสียจากคลัง 3D ${before.code}`, note, actor: who.name });
+          } else {
+            await needPerm(request, "stock.adjust", "ปรับลดสต็อก (ของหาย)");
+            movementId = await stockPost(admin, { type: "out", sku: String(before.sku_id), from: spot.warehouse_id, qty, ref: "wh_bin_lost", refId: String(body.id), label: `ของหายจากคลัง 3D ${before.code}`, note, actor: who.name });
+          }
+        }
+        const left = await takeFromBin(admin, before as Row, qty);
+        audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), picked: { reason, qty, note }, stock_movement: movementId, changes: auditDiff({ qty: all }, { qty: Math.max(0, left) }) } });
+        await writeAuditMany(admin, audits);
+        await syncLocations(admin, [before.sku_id as string]);
+        return NextResponse.json({ error: null, movement_id: movementId, left });
+      }
+      case "undo_stock_move": {
+        // ปุ่มย้อนของการโอน/ตัดสต็อกจากคลัง 3D: โพสต์รายการกลับทาง 1 ครั้ง (ย้อนซ้ำไม่ได้)
+        if (!isUuid(body.movement_id)) throw new Bad("ไม่พบรายการสต็อก");
+        const { data: mv } = await admin.from("erp_playground_stock_movements").select("id, movement_type, product_id, from_warehouse_id, to_warehouse_id, qty, reference_type, product_sku").eq("id", body.movement_id).maybeSingle();
+        if (!mv || !(STOCK_REFS as readonly string[]).includes(String(mv.reference_type))) throw new Bad("ย้อนได้เฉพาะรายการสต็อกที่ทำจากคลัง 3D", 409);
+        const { data: done } = await admin.from("erp_playground_stock_movements").select("id").eq("reference_type", "wh_bin_undo").eq("reference_id", mv.id).limit(1);
+        if ((done ?? []).length) throw new Bad("รายการนี้ย้อนไปแล้ว", 409);
+        await needPerm(request, mv.movement_type === "transfer" ? "stock.create" : "stock.adjust", "ย้อนรายการสต็อก");
+        const q = Number(mv.qty), base = { sku: String(mv.product_id), qty: q, ref: "wh_bin_undo", refId: String(mv.id), label: `ย้อนรายการคลัง 3D ${mv.product_sku ?? ""}`, actor: who.name };
+        const id = mv.movement_type === "transfer" ? await stockPost(admin, { ...base, type: "transfer", from: mv.to_warehouse_id as string, to: mv.from_warehouse_id as string })
+          : mv.movement_type === "out" ? await stockPost(admin, { ...base, type: "in", to: mv.from_warehouse_id as string })
+          : await stockPost(admin, { ...base, type: "out", from: mv.to_warehouse_id as string });
+        audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(mv.id), actorId: who.id, actorName: who.name, metadata: { label: "ย้อนรายการสต็อกจากคลัง 3D", stock_movement: id, undo_of: mv.id } });
+        break;
+      }
+      case "count_bins": {
+        // ข้อเสนอ 6: ใบนับรายชั้นวาง/ตู้ — แก้จำนวนในช่องตามที่นับได้ (0 = เอาออก) + เพิ่มของที่เจอแต่ยังไม่มีในรายการ
+        const counts = (Array.isArray(body.counts) ? body.counts : []).slice(0, 500) as Row[];
+        const adds = (Array.isArray(body.adds) ? body.adds : []).slice(0, 100) as Row[];
+        const skus: (string | null)[] = [];
+        let changed = 0;
+        for (const c of counts) {
+          if (!isUuid(c.id)) continue;
+          const { data: before } = await admin.from(BIN_ITEMS).select("*").eq("id", c.id).maybeSingle();
+          if (!before || before.deleted_at) continue;
+          const q = Math.round(Math.max(0, Number(c.qty) || 0) * 1000) / 1000;
+          if (Math.abs(q - Number(before.qty)) < 1e-9) continue;
+          const { error } = q > 0 ? await admin.from(BIN_ITEMS).update({ qty: q, updated_at: new Date().toISOString() }).eq("id", c.id)
+            : await admin.from(BIN_ITEMS).update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", c.id);
+          if (error) throw new Bad("บันทึกผลนับไม่ได้ ลองใหม่อีกครั้ง", 500);
+          audits.push({ action: q > 0 ? "update" : "delete", entityType: "wh_bin_item", entityId: String(c.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), counted: true, soft: q <= 0, changes: auditDiff({ qty: Number(before.qty) }, { qty: q }) } });
+          skus.push(before.sku_id as string); changed++;
+        }
+        for (const a of adds) {
+          const f = cleanBinFields(a as Partial<WhBinItem>);
+          if (!f) continue;
+          const spot = await rackSpot(admin, a);
+          await putInBin(admin, spot, f, null, true, audits, who);
+          skus.push(f.sku_id); changed++;
+        }
+        await writeAuditMany(admin, audits);
+        await syncLocations(admin, skus);
+        return NextResponse.json({ error: null, changed });
+      }
+      case "adjust_to_located": {
+        // หลังนับ: ปรับยอดระบบของ SKU ในโซน = ของในช่องรวมทุกช่องของโซนนั้น (คำนวณที่เซิร์ฟเวอร์เอง ไม่เชื่อตัวเลขจากเครื่อง)
+        if (!isUuid(body.sku_id) || !isUuid(body.warehouse_id)) throw new Bad("ข้อมูลไม่ครบ");
+        await needPerm(request, "stock.adjust", "ปรับยอดสต็อก");
+        const [rk, it, bi, bx, bal] = await Promise.all([
+          admin.from(T.rack).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null),
+          admin.from(T.item).select("id").eq("warehouse_id", body.warehouse_id).is("deleted_at", null),
+          admin.from(BIN_ITEMS).select("rack_id, item_id, qty").eq("sku_id", body.sku_id).is("deleted_at", null),
+          admin.from(BOXES).select("rack_id, contents").not("rack_id", "is", null).is("deleted_at", null),
+          admin.from("erp_playground_stock_balances").select("qty_on_hand").eq("product_id", body.sku_id).eq("warehouse_id", body.warehouse_id).maybeSingle(),
+        ]);
+        const holders = new Set([...((rk.data ?? []) as Row[]), ...((it.data ?? []) as Row[])].map((x) => String(x.id)));
+        let located = 0;
+        for (const r of (bi.data ?? []) as Row[]) if (holders.has(String(r.rack_id ?? r.item_id))) located += Number(r.qty);
+        for (const b of (bx.data ?? []) as Row[]) if (holders.has(String(b.rack_id))) for (const l of cleanBoxLines(b.contents)) if (l.sku_id === body.sku_id) located += l.qty;
+        located = Math.round(located * 1000) / 1000;
+        const sys = Number(bal.data?.qty_on_hand ?? 0);
+        const diff = Math.round((located - sys) * 1000) / 1000;
+        if (Math.abs(diff) < 1e-9) return NextResponse.json({ error: null, movement_id: null, sys, located });
+        const movementId = await stockPost(admin, diff > 0
+          ? { type: "in", sku: String(body.sku_id), to: String(body.warehouse_id), qty: diff, ref: "wh_bin_count", refId: String(body.warehouse_id), label: "ปรับตามผลนับในคลัง 3D", actor: who.name }
+          : { type: "out", sku: String(body.sku_id), from: String(body.warehouse_id), qty: -diff, ref: "wh_bin_count", refId: String(body.warehouse_id), label: "ปรับตามผลนับในคลัง 3D", actor: who.name });
+        audits.push({ action: "update", entityType: "wh_bin_item", entityId: String(body.sku_id), actorId: who.id, actorName: who.name, metadata: { label: `ปรับยอดสต็อกตามผลนับ ${await ZONE_CODE(admin, String(body.warehouse_id))}`, stock_movement: movementId, changes: auditDiff({ qty_on_hand: sys }, { qty_on_hand: located }) } });
+        await writeAuditMany(admin, audits);
+        return NextResponse.json({ error: null, movement_id: movementId, sys, located });
       }
       case "delete_bin_item": {
         if (!isUuid(body.id)) throw new Bad("ไม่พบรายการ");
@@ -528,13 +771,18 @@ export async function POST(request: NextRequest) {
         const { error } = await admin.from(BIN_ITEMS).update({ deleted_at: now, updated_at: now }).eq("id", body.id);
         if (error) throw new Bad("ลบไม่ได้ ลองใหม่อีกครั้ง", 500);
         audits.push({ action: "delete", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(before as Row), soft: true } });
+        await writeAuditMany(admin, audits); audits.length = 0;
+        await syncLocations(admin, [before.sku_id as string]);
         break;
       }
       case "restore_bin_state": {
-        // ปุ่มย้อนของการใส่/ย้าย: คืนแถวเดิม (ที่วาง + จำนวน) แล้วเอาแถวที่การกระทำนั้นสร้างขึ้นออก
+        // ปุ่มย้อนของการใส่/ย้าย/หยิบ: คืนแถวเดิม (ที่วาง + จำนวน) แล้วเอาแถวที่การกระทำนั้นสร้างขึ้นออก (สต็อกย้อนแยกด้วย undo_stock_move)
         const list = Array.isArray(body.items) ? (body.items as Row[]).slice(0, 20) : [];
         const remove = (Array.isArray(body.remove) ? body.remove : []).filter(isUuid).slice(0, 20) as string[];
+        const skus: (string | null)[] = [];
         if (remove.length) {
+          const { data: gone } = await admin.from(BIN_ITEMS).select("sku_id").in("id", remove);
+          skus.push(...((gone ?? []) as Row[]).map((x) => x.sku_id as string));
           const { error } = await admin.from(BIN_ITEMS).delete().in("id", remove);
           if (error) throw new Bad("ย้อนไม่ได้ ลองใหม่อีกครั้ง", 500);
         }
@@ -542,11 +790,14 @@ export async function POST(request: NextRequest) {
           const f = cleanBinFields(v as Partial<WhBinItem>);
           if (!f || !isUuid(v.id)) continue;
           const spot = await rackSpot(admin, v);
-          const { error } = await admin.from(BIN_ITEMS).upsert({ id: v.id, ...spot, ...f, deleted_at: null, updated_at: new Date().toISOString() }, { onConflict: "id" });
+          const { error } = await admin.from(BIN_ITEMS).upsert({ id: v.id, ...spotCols(spot), ...f, deleted_at: null, updated_at: new Date().toISOString() }, { onConflict: "id" });
           if (error) throw new Bad("ย้อนไม่ได้ ลองใหม่อีกครั้ง", 500);
+          skus.push(f.sku_id);
           audits.push({ action: "restore", entityType: "wh_bin_item", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel({ ...v, ...f } as Row), undo: true } });
         }
         for (const id of remove) audits.push({ action: "delete", entityType: "wh_bin_item", entityId: id, actorId: who.id, actorName: who.name, metadata: { label: "ย้อนการใส่/ย้ายของในช่อง", undo: true } });
+        await writeAuditMany(admin, audits); audits.length = 0;
+        await syncLocations(admin, skus);
         break;
       }
       case "move_box": {
@@ -607,10 +858,12 @@ export async function POST(request: NextRequest) {
           const { data: row } = await admin.from(BIN_ITEMS).select("*").eq("id", body.id).maybeSingle();
           if (!row) throw new Bad("ไม่พบรายการ", 404);
           if (!row.deleted_at) break;
-          await rackSpot(admin, row as Row).catch(() => { throw new Bad("ชั้นวาง/ช่องเดิมของรายการนี้ไม่มีแล้ว คืนชั้นวางก่อน", 409); });
+          await rackSpot(admin, row as Row).catch(() => { throw new Bad("ชั้นวาง/ตู้ หรือช่องเดิมของรายการนี้ไม่มีแล้ว คืนชั้นวาง/ตู้ก่อน", 409); });
           const { error } = await admin.from(BIN_ITEMS).update({ deleted_at: null, updated_at: new Date().toISOString() }).eq("id", body.id);
           if (error) throw new Bad("คืนไม่ได้ ลองใหม่อีกครั้ง", 500);
           audits.push({ action: "restore", entityType: "wh_bin_item", entityId: String(body.id), actorId: who.id, actorName: who.name, metadata: { label: binLabel(row as Row) } });
+          await writeAuditMany(admin, audits); audits.length = 0;
+          await syncLocations(admin, [row.sku_id as string]);
           break;
         }
         if (body.kind === "box") {

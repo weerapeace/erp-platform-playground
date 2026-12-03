@@ -29,14 +29,15 @@ import {
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
   SYSTEM_RACK_TEMPLATES, templateFromRack, floorSnapshot, diffSnapshot,
   ITEM_DEF, itemBlockers, itemFits, itemElevation, nextItemCode, type WhFloorItem, type WhItemKind,
-  snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, boxesOfStack, stackHeight, sameProduct, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow,
+  snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
 } from "@/lib/warehouse-layout";
 import { ViewPanel, EditPanel, BoxSearch, holdKey, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
-import { FloorContentsModal, type BinOps } from "./rack-contents";
+import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
+import { ConfirmDialog } from "@/components/modal";
 
 const SNAP_KEY = "wh3d.snap";
 const MIN_AISLE = 1;   // ทางเดินแคบกว่านี้ (เมตร) = เตือน (รถเข็นผ่านไม่ได้)
@@ -110,6 +111,11 @@ export function WarehouseView() {
   const deepBox = useRef(false);
   /** ป๊อป "ของทั้งชั้น" */
   const [floorList, setFloorList] = useState(false);
+  /** ยอดสต็อกจริงของโซนที่ผังใช้ (ผูกสต็อกแบบ A · โหลดแยก) */
+  const [stockRaw, setStockRaw] = useState<{ rows: WhStockRow[]; canMove: boolean; canAdjust: boolean; key: string } | null>(null);
+  /** ป๊อปยืนยัน (โอนสต็อก / ปรับยอด) แบบรอคำตอบ */
+  const [confirmAsk, setConfirmAsk] = useState<{ title: string; message: string; confirmText: string; resolve: (ok: boolean) => void } | null>(null);
+  const askConfirm = (o: { title: string; message: string; confirmText: string }) => new Promise<boolean>((resolve) => setConfirmAsk({ ...o, resolve }));
 
   // ── โหลด ──────────────────────────────────────────────────────────────────
   const load = useCallback(async (quiet = false) => {
@@ -141,10 +147,10 @@ export function WarehouseView() {
         if (bx && fl && bd) { setNav({ level: "floor", siteId: bd.site_id, buildingId: bd.id, floorId: fl.id }); setSel({ kind: "box", id: bx.id }); setSearchHits([bx.id]); return; }
         // ป้ายติดชั้นวาง: ?rack=<id> → เปิดชั้นนั้น + เลือกชั้นวาง
         const rid = new URLSearchParams(window.location.search).get("rack");
-        const rk = rid ? json.racks.find((r) => r.id === rid) : undefined;
+        const rk = rid ? json.racks.find((r) => r.id === rid) ?? (json.items ?? []).find((x) => x.id === rid) : undefined;
         const rfl = rk ? json.floors.find((f) => f.id === rk.floor_id) : undefined;
         const rbd = rfl ? json.buildings.find((b) => b.id === rfl.building_id) : undefined;
-        if (rk && rfl && rbd) { setNav({ level: "floor", siteId: rbd.site_id, buildingId: rbd.id, floorId: rfl.id }); setSel({ kind: "rack", id: rk.id }); setSearchHits([rk.id]); return; }
+        if (rk && rfl && rbd) { setNav({ level: "floor", siteId: rbd.site_id, buildingId: rbd.id, floorId: rfl.id }); setSel({ kind: json.racks.some((r) => r.id === rk.id) ? "rack" : "item", id: rk.id }); setSearchHits([rk.id]); return; }
       }
       setNav((n) => {
         // ครั้งแรก = เปิดตามลิงก์ (?site=&b=&f=) · ครั้งต่อไป = อยู่ที่เดิม ถ้าที่เดิมหายไป (ถูกลบ) ถอยขึ้นหนึ่งระดับ
@@ -322,6 +328,30 @@ export function WarehouseView() {
   }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits]);
 
   const clearSel = useCallback(() => { setSel(null); setMulti([]); }, []);
+
+  // ── ยอดสต็อกจริง (ข้อเสนอ 1: เทียบยอด / ยังไม่มีที่อยู่) — โซนที่ชั้นวาง/ตู้ในผังใช้ · โหลดใหม่หลังใส่/ย้าย/หยิบ ──
+  const stockZonesKey = useMemo(() => (data ? [...new Set([...data.racks.map((r) => r.warehouse_id), ...(data.items ?? []).map((x) => x.warehouse_id)].filter(Boolean) as string[])].sort().join(",") : ""), [data]);
+  const stockSeq = useRef(0);
+  const loadStock = useCallback(async () => {
+    if (!stockZonesKey) { setStockRaw({ rows: [], canMove: false, canAdjust: false, key: "" }); return; }
+    const seq = ++stockSeq.current;
+    try {
+      const res = await apiFetch(`/api/inventory/layout?stock=${stockZonesKey}`);
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.error || seq !== stockSeq.current) return;
+      setStockRaw({ rows: (j.stock ?? []) as WhStockRow[], canMove: !!j.canMove, canAdjust: !!j.canAdjust, key: stockZonesKey });
+    } catch { /* ยอดสต็อกเป็นของเสริม — โหลดไม่ได้ก็ยังใช้ผังได้ */ }
+  }, [stockZonesKey]);
+  useEffect(() => { void loadStock(); }, [loadStock]);
+  const stockInfo = useMemo<StockInfo | undefined>(() => {
+    if (!data || !tree) return undefined;
+    const rows = stockRaw?.rows ?? [];
+    const zm = new Map(data.stockZones.map((z) => [z.id, z.code.replace(/^WH-/, "")]));
+    return {
+      rows, sys: new Map(rows.map((r) => [stockKey(r.warehouse_id, r.product_id), r.qty_on_hand])), located: locatedQty(tree, data.binItems ?? [], data.boxes ?? []),
+      canMove: !!stockRaw?.canMove, canAdjust: !!stockRaw?.canAdjust, loaded: !!stockRaw, zoneCode: (id) => (id ? zm.get(id) ?? "?" : "?"),
+    };
+  }, [data, tree, stockRaw]);
   const go = useCallback((level: Level, ids: Partial<Nav> = {}) => { setNav((n) => ({ ...n, ...ids, level })); setSel(null); setMulti([]); setPreview(null); }, []);
   const goBuilding = (id: string) => go("building", { buildingId: id });
   const goFloor = (id: string) => { const f = tree?.floors.find((x) => x.id === id); if (f) go("floor", { buildingId: f.building_id, floorId: id }); };
@@ -972,6 +1002,8 @@ export function WarehouseView() {
     deleteSelected: () => {
       if (!floor || !selectedIds.length) return;
       const ids = new Set(selectedIds);
+      const full = [...ids].find((id) => goodsIn(id) > 0);
+      if (full) { toast.warning(`${holderOf(tree!, full)?.title ?? "ชิ้นนี้"} ยังมีของ ${goodsIn(full)} รายการ — ย้ายของออกก่อนแล้วค่อยลบ`); return; }
       commit((t) => ({ ...t, racks: t.racks.filter((v) => !ids.has(v.id)), zones: t.zones.filter((v) => !ids.has(v.id)) }), [{ kind: "floor", id: floor.id }], `ลบ ${ids.size} ชิ้น`);
       clearSel();
       toast.undo(`ย้าย ${ids.size} ชิ้นไปถังขยะแล้ว`, undo);
@@ -1001,6 +1033,7 @@ export function WarehouseView() {
     deleteRack: (id) => {
       if (!tree || !floor) return;
       const r = tree.racks.find((v) => v.id === id); if (!r) return;
+      if (goodsIn(id)) { toast.warning(`ชั้นวาง ${r.code} ยังมีของ ${goodsIn(id)} รายการ — ย้ายของออกก่อนแล้วค่อยลบ`); return; }
       commit((t) => ({ ...t, racks: t.racks.filter((v) => v.id !== id) }), [{ kind: "floor", id: floor.id }], `ลบชั้นวาง ${r.code}`);
       setSel(null);
       toast.undo(`ย้ายชั้นวาง ${r.code} ไปถังขยะแล้ว`, undo);
@@ -1230,6 +1263,7 @@ export function WarehouseView() {
     deleteItem: (id) => {
       if (!floor) return;
       const it = floorItems.find((v) => v.id === id); if (!it) return;
+      if (goodsIn(id)) { toast.warning(`${ITEM_DEF[it.kind].label}${it.label ? ` ${it.label}` : ""} ยังมีของ ${goodsIn(id)} รายการ — ย้ายของออกก่อนแล้วค่อยลบ`); return; }
       const nBox = (data?.boxes ?? []).filter((b) => b.stack_id === id).length;
       commit((t) => ({ ...t, items: t.items.filter((v) => v.id !== id) }), [{ kind: "floor", id: floor.id }], `ลบ${ITEM_DEF[it.kind].label}`);
       setSel(null);
@@ -1434,16 +1468,21 @@ export function WarehouseView() {
     },
   };
 
-  // ── ของในช่องชั้นวาง (บันทึกทันที · ปุ่มย้อนในแจ้งผล) ──
-  const reloadQuiet = () => load(true);
+  // ── ของในช่อง ชั้นวาง/ตู้ (บันทึกทันที · ปุ่มย้อนในแจ้งผล) · สต็อกจริงแตะเฉพาะ ย้ายข้ามโซน / ของเสีย / ของหาย / ปรับตามผลนับ ──
+  const reloadQuiet = async () => { await load(true); void loadStock(); };
+  const holderName = (id: string | null | undefined) => (tree && id ? holderOf(tree, id)?.title ?? "?" : "?");
+  const zoneName = (id: string | null | undefined) => { const z = data?.stockZones.find((x) => x.id === id); return z ? z.code.replace(/^WH-/, "") : "?"; };
+  /** ย้อนรายการสต็อก (โอน/ตัด) ที่คลัง 3D ทำ */
+  const undoStock = async (movementId: unknown) => { if (movementId) await post({ action: "undo_stock_move", movement_id: movementId }); };
   const binOps: BinOps = {
     add: async (spot, sku, qty) => {
       try {
-        await flushNow(); await gate.current;   // ชั้นวางที่เพิ่งวาง ต้องบันทึกขึ้นเซิร์ฟเวอร์ก่อน
+        await flushNow(); await gate.current;   // ชั้นวาง/ตู้ที่เพิ่งวาง ต้องบันทึกขึ้นเซิร์ฟเวอร์ก่อน
         const json = await post({ action: "save_bin_item", item: { id: newId(), ...spot, sku_id: sku.id, code: sku.code, name: sku.name, parent_code: sku.parent_code ?? null, qty, unit: sku.uom_name ?? null, image_url: sku.image_url ?? null } });
         const it = json.item as WhBinItem, prev = json.prev as WhBinItem | null;
         setBinItems((l) => (json.created ? [...l, it] : l.map((x) => (x.id === it.id ? it : x))));
-        const where = `ช่อง ${spot.level}-${spot.bin}`;
+        void loadStock();
+        const where = `${holderName(spot.rack_id ?? spot.item_id)} ระดับ ${spot.level}`;
         toast.undo(json.created ? `ใส่ ${sku.code} ×${qty} ลง${where}แล้ว` : `เพิ่ม ${sku.code} อีก ${qty} (รวม ${it.qty}) ใน${where}แล้ว`, async () => {
           try { await post(json.created ? { action: "restore_bin_state", items: [], remove: [it.id] } : { action: "restore_bin_state", items: [prev], remove: [] }); await reloadQuiet(); }
           catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); }
@@ -1457,53 +1496,101 @@ export function WarehouseView() {
       try {
         const json = await post({ action: "save_bin_item", item: next });
         setBinItems((l) => l.map((x) => (x.id === item.id ? (json.item as WhBinItem) : x)));
+        void loadStock();
         toast.undo(`แก้ ${item.code || item.name} เป็น ${next.qty} แล้ว`, async () => {
-          try { await post({ action: "save_bin_item", item }); setBinItems((l) => l.map((x) => (x.id === item.id ? item : x))); }
+          try { await post({ action: "save_bin_item", item }); setBinItems((l) => l.map((x) => (x.id === item.id ? item : x))); void loadStock(); }
           catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); }
         });
       } catch (e) { setBinItems((l) => l.map((x) => (x.id === item.id ? item : x))); toast.error(e instanceof Error ? e.message : "บันทึกไม่ได้"); }
     },
     move: async (item, to, qty) => {
-      const d = dataRef.current;
-      const prevBox = "box_id" in to ? (d?.boxes ?? []).find((b) => b.id === to.box_id) : undefined;
-      const prevTarget = "rack_id" in to ? (d?.binItems ?? []).find((x) => x.id !== item.id && x.rack_id === to.rack_id && x.level === to.level && x.bin === to.bin && sameProduct(x, item)) : undefined;
+      const d = dataRef.current; if (!d || !tree) return;
+      const fromH = holderOf(tree, holderIdOf(item));
+      const prevBox = "box_id" in to ? (d.boxes ?? []).find((b) => b.id === to.box_id) : undefined;
+      const toHid = "box_id" in to ? prevBox?.rack_id ?? null : (to.rack_id ?? to.item_id ?? null);
+      const toZone = toHid ? holderOf(tree, toHid)?.warehouse_id ?? null : null;
+      const prevTarget = "box_id" in to ? undefined : (d.binItems ?? []).find((x) => x.id !== item.id && holderIdOf(x) === toHid && x.level === to.level && x.bin === to.bin && sameProduct(x, item));
+      // ข้อเสนอ 2: ข้ามโซน = โอนสต็อกจริง → ถามยืนยันก่อน
+      const cross = !!(fromH?.warehouse_id && toZone && fromH.warehouse_id !== toZone && item.sku_id);
+      if (cross && !(await askConfirm({
+        title: "ย้ายข้ามโซนสต็อก = โอนสต็อกจริง",
+        message: `จะโอนสต็อก ${item.code} จำนวน ${qty}${item.unit ? ` ${item.unit}` : ""} จากโซน ${zoneName(fromH!.warehouse_id)} ไปโซน ${zoneName(toZone)} — ยอดสต็อกทั้ง 2 โซนจะเปลี่ยนทันที (ย้อนได้ด้วยปุ่มย้อนในแจ้งผล = โอนกลับ)`,
+        confirmText: "โอนสต็อกและย้าย",
+      }))) return;
       try {
         await flushNow(); await gate.current;
-        const json = await post({ action: "move_bin_item", id: item.id, qty, ...to });
+        const json = await post({ action: "move_bin_item", id: item.id, qty, ...to, confirm_transfer: cross });
         await reloadQuiet();
-        const rackCode = (id: string) => d?.racks.find((r) => r.id === id)?.code ?? "?";
-        const dest = "box_id" in to ? `กล่อง ${String(json.box_code ?? prevBox?.code ?? "")}` : `${rackCode(to.rack_id)}-${to.level}-${to.bin}`;
-        if ("rack_id" in to) { setSel({ kind: "rack", id: to.rack_id, level: to.level, bin: to.bin }); setSearchHits([`bin:${to.rack_id}:${to.level}:${to.bin}`]); }
-        toast.undo(`ย้าย ${item.code || item.name} ×${qty} ไป ${dest} แล้ว`, async () => {
+        const dest = "box_id" in to ? `กล่อง ${String(json.box_code ?? prevBox?.code ?? "")}` : `${holderName(toHid)} ระดับ ${to.level}`;
+        if (!("box_id" in to) && toHid) { const h = holderOf(tree, toHid); setSel({ kind: h?.kind === "item" ? "item" : "rack", id: toHid, level: to.level, bin: to.bin }); setSearchHits([`bin:${toHid}:${to.level}:${to.bin}`]); }
+        toast.undo(`ย้าย ${item.code || item.name} ×${qty} ไป ${dest} แล้ว${json.movement_id ? ` · โอนสต็อก ${zoneName(fromH?.warehouse_id)}→${zoneName(toZone)}` : ""}`, async () => {
           try {
+            await undoStock(json.movement_id);
             if (prevBox) await post({ action: "save_box", box: prevBox });
             await post({ action: "restore_bin_state", items: [item, ...(prevTarget ? [prevTarget] : [])], remove: (json.created as string[] | undefined) ?? [] });
             await reloadQuiet();
-          } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); }
+          } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); void reloadQuiet(); }
         });
       } catch (e) { toast.error(e instanceof Error ? e.message : "ย้ายไม่ได้"); void reloadQuiet(); }
+    },
+    pick: async (item, qty, reason, note) => {
+      try {
+        const json = await post({ action: "pick_bin_item", id: item.id, qty, reason, note });
+        await reloadQuiet();
+        const what = reason === "sale" ? "หยิบไปขาย/ส่ง (ไม่แตะสต็อก)" : reason === "scrap" ? "ย้ายเป็นของเสีย (โอนสต็อกไป WH-SCRAP)" : "แจ้งของหาย (ปรับลดสต็อก)";
+        toast.undo(`${item.code || item.name} ×${qty} ${what}`, async () => {
+          try { await undoStock(json.movement_id); await post({ action: "restore_bin_state", items: [item], remove: [] }); await reloadQuiet(); }
+          catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); void reloadQuiet(); }
+        });
+        return true;
+      } catch (e) { toast.error(e instanceof Error ? e.message : "หยิบออกไม่ได้"); return false; }
+    },
+    count: async (holder, counts, adds) => {
+      const before = (dataRef.current?.binItems ?? []).filter((x) => counts.some((c) => c.id === x.id));
+      try {
+        await flushNow(); await gate.current;
+        const json = await post({ action: "count_bins", counts, adds: adds.map((a) => ({ rack_id: a.rack_id ?? null, item_id: a.item_id ?? null, level: a.level, bin: a.bin, sku_id: a.sku.id, code: a.sku.code, name: a.sku.name, parent_code: a.sku.parent_code ?? null, qty: a.qty, unit: a.sku.uom_name ?? null, image_url: a.sku.image_url ?? null })) });
+        await reloadQuiet();
+        toast.undo(`บันทึกผลนับ ${holder.title} แล้ว (${json.changed ?? 0} รายการ)`, async () => {
+          try { await post({ action: "restore_bin_state", items: before, remove: [] }); await reloadQuiet(); toast.info("คืนจำนวนเดิมแล้ว — ของที่เพิ่มจากใบนับ ลบเองได้ที่แผง"); }
+          catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); }
+        });
+        return true;
+      } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกผลนับไม่ได้"); return false; }
+    },
+    adjustToLocated: async (skuId, zoneId, label) => {
+      if (!(await askConfirm({ title: "ปรับยอดสต็อกในระบบ", message: `${label} (โซน ${zoneName(zoneId)}) — ยอดสต็อกจริงจะเปลี่ยนให้เท่ากับของที่จดไว้ในช่องทุกช่องของโซนนี้ ปรับเฉพาะเมื่อจดของครบทุกช่องแล้ว`, confirmText: "ปรับยอด" }))) return;
+      try {
+        const json = await post({ action: "adjust_to_located", sku_id: skuId, warehouse_id: zoneId });
+        await loadStock();
+        if (!json.movement_id) { toast.info("ยอดตรงกันอยู่แล้ว"); return; }
+        toast.undo(`ปรับยอดสต็อกแล้ว ${Number(json.sys)} → ${Number(json.located)}`, async () => {
+          try { await undoStock(json.movement_id); await loadStock(); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนไม่ได้"); }
+        });
+      } catch (e) { toast.error(e instanceof Error ? e.message : "ปรับยอดไม่ได้"); }
     },
     remove: async (item) => {
       setBinItems((l) => l.filter((x) => x.id !== item.id));
       try {
         await post({ action: "delete_bin_item", id: item.id });
         void reloadQuiet();   // ถังขยะ
-        toast.undo(`ลบ ${item.code || item.name} ออกจากช่อง ${item.level}-${item.bin} แล้ว (อยู่ในถังขยะ)`, async () => {
+        toast.undo(`ลบ ${item.code || item.name} ออกจากช่องแล้ว (อยู่ในถังขยะ · ไม่แตะสต็อก)`, async () => {
           try { await post({ action: "restore", kind: "bin_item", id: item.id }); await reloadQuiet(); }
           catch (e) { toast.error(e instanceof Error ? e.message : "คืนไม่ได้"); }
         });
       } catch (e) { setBinItems((l) => [...l, item]); toast.error(e instanceof Error ? e.message : "ลบไม่ได้"); }
     },
   };
-  /** ไปที่ช่องชั้นวาง (ค้นเจอ / กดแถวในของทั้งชั้น) + ไฮไลต์ช่อง */
-  const goBin = (floorId: string, rackId: string, level: number, bin: number, hits?: string[]) => {
+  /** ไปที่ช่อง (ค้นเจอ / กดแถวในของทั้งชั้น) + ไฮไลต์ช่อง */
+  const goBin = (floorId: string, holderId: string, level: number, bin: number, hits?: string[]) => {
     const d = dataRef.current; if (!d) return;
     const fl = d.floors.find((f) => f.id === floorId); const bd = fl ? d.buildings.find((b) => b.id === fl.building_id) : undefined;
     if (!fl || !bd) return;
+    const kind = d.racks.some((r) => r.id === holderId) ? "rack" : "item";
     setNav({ level: "floor", siteId: bd.site_id, buildingId: bd.id, floorId: fl.id });
     setPreview(null); setMulti([]);
-    setSearchHits(hits ?? [`bin:${rackId}:${level}:${bin}`]);
-    setTimeout(() => setSel({ kind: "rack", id: rackId, level, bin }), 0);
+    setSearchHits(hits ?? [`bin:${holderId}:${level}:${bin}`, holderId]);
+    setTimeout(() => setSel({ kind, id: holderId, level, bin }), 0);
   };
   const goFloorRow = (r: WhFloorContentRow) => {
     if (!floor) return;
@@ -1545,6 +1632,8 @@ export function WarehouseView() {
   };
 
   /** แก้รายการกล่องในเครื่อง (ไม่ผ่านประวัติย้อน Ctrl+Z — กล่องบันทึกทันทีทีละคำสั่ง) */
+  /** ของในชั้นวาง/ตู้ (ของวางตรง + กล่องในช่องชั้นวาง) — ข้อเสนอ 4 กันลบที่ยังมีของ */
+  function goodsIn(id: string): number { const d = dataRef.current; if (!d) return 0; return (d.binItems ?? []).filter((x) => holderIdOf(x) === id).length + (d.boxes ?? []).filter((b) => b.rack_id === id).length; }
   function setBinItems(fn: (l: WhBinItem[]) => WhBinItem[]) { const cur = dataRef.current; if (!cur) return; const nd = { ...cur, binItems: fn(cur.binItems ?? []) }; dataRef.current = nd; setData(nd); }
   function setBoxes(fn: (l: WhBox[]) => WhBox[]) { const cur = dataRef.current; if (!cur) return; const nd = { ...cur, boxes: fn(cur.boxes ?? []) }; dataRef.current = nd; setData(nd); }
   /** ลากกล่องไปวาง: บนกอง = ซ้อนบนสุด · ในชั้นวาง = ช่องตรงนั้น (ระดับเดิม/ระดับ 1) · พื้นว่าง = ตั้งกองใหม่ */
@@ -1738,7 +1827,7 @@ export function WarehouseView() {
                     if (nav.level === "floor" && floor?.id === bx.floor_id) api.hold({ kind: "box", box: bx });
                     else { api.findBox(bx); setTimeout(() => api.hold({ kind: "box", box: bx }), 150); }
                   } : undefined}
-                  binItems={data.binItems ?? []} onPickBin={(it, all) => goBin(it.floor_id, it.rack_id, it.level, it.bin, [...new Set(all.filter((x) => x.floor_id === it.floor_id).map((x) => `bin:${x.rack_id}:${x.level}:${x.bin}`))])} />
+                  binItems={data.binItems ?? []} onPickBin={(it, all) => goBin(it.floor_id, holderIdOf(it), it.level, it.bin, [...new Set(all.filter((x) => x.floor_id === it.floor_id).flatMap((x) => [`bin:${holderIdOf(x)}:${x.level}:${x.bin}`, holderIdOf(x)]))])} />
                 {nav.level !== "site" && (
                   <select value={zoneFilter ?? ""} onChange={(e) => setZoneFilter(e.target.value || null)} className="ml-auto h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm" aria-label="กรองโซนสต็อก">
                     <option value="">ทุกโซนสต็อก</option>
@@ -1789,15 +1878,19 @@ export function WarehouseView() {
                   {editable
                     ? <EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
-                        binItems={data.binItems ?? []} binOps={binOps} onSelectBin={(rackId, level, bin) => setSel({ kind: "rack", id: rackId, level, bin })}
+                        binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)} />
                     : <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
-                        binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined}
+                        binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
                         onSelectBin={(rackId, level, bin, kind) => setSel({ kind: kind ?? "rack", id: rackId, level, bin })} onClear={clearSel} />}
                 </div>
               </div>
               </FullscreenStage>
+              {confirmAsk && (
+                <ConfirmDialog open title={confirmAsk.title} message={confirmAsk.message} confirmText={confirmAsk.confirmText} cancelText="ยกเลิก"
+                  onClose={() => { confirmAsk.resolve(false); setConfirmAsk(null); }} onConfirm={() => { confirmAsk.resolve(true); setConfirmAsk(null); }} />
+              )}
               {floor && building && floorList && (
                 <FloorContentsModal open={floorList} onClose={() => setFloorList(false)} tree={tree} items={data.binItems ?? []} boxes={data.boxes ?? []} building={building} floor={floor} onGo={goFloorRow} />
               )}

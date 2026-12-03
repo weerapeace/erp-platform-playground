@@ -7,13 +7,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
-import { RackContents, type BinOps } from "./rack-contents";
+import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
-  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM,
+  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
@@ -229,11 +229,11 @@ function Legend({ zones, zoneColors }: { zones: WhStockZone[]; zoneColors: Recor
 }
 
 // ── โหมดดูของ ──────────────────────────────────────────────────────────────────
-export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox, binItems = [], binOps }: {
+export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, building, floor, sel, onGoBuilding, onGoFloor, onSelectBin, onClear, boxes = [], onSelectBox, binItems = [], binOps, stock }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; level: "site" | "building" | "floor"; siteId: string;
   building: WhBuilding | null; floor: WhFloor | null; sel: Sel; boxes?: WhBox[]; onSelectBox?: (id: string) => void;
   /** ของในช่อง + ตัวใส่/แก้ (ไม่ส่ง binOps = ดูอย่างเดียว) */
-  binItems?: WhBinItem[]; binOps?: BinOps;
+  binItems?: WhBinItem[]; binOps?: BinOps; stock?: StockInfo;
   onGoBuilding: (id: string) => void; onGoFloor: (id: string) => void; onSelectBin: (rackId: string, level: number, bin: number, kind?: "rack" | "item") => void; onClear: () => void;
 }) {
   const zm = new Map(stockZones.map((z) => [z.id, z]));
@@ -304,7 +304,16 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
     if (vbox) return <div className="space-y-3"><BoxInfo bx={vbox} tree={tree} boxes={boxes} onClear={onClear} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     if (item?.kind === "box_stack") return <div className="space-y-3"><StackList stack={item} boxes={boxes} onSelect={(id) => onSelectBox?.(id)} onClear={onClear} /></div>;
-    if (item) return <ItemView item={item} building={building} floor={floor} sel={sel} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onClear={onClear} />;
+    if (item) {
+      const ih = holderOf(tree, item.id);
+      return (
+        <div className="space-y-3">
+          <ItemView item={item} building={building} floor={floor} sel={sel} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onClear={onClear} />
+          {ih && <RackContents holder={ih} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin(item.id, l, b, "item")} onSelectBox={(id) => onSelectBox?.(id)} />}
+        </div>
+      );
+    }
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     if (rack) {
       const z = rack.warehouse_id ? zm.get(rack.warehouse_id) : null;
@@ -320,7 +329,7 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
             </div>
             {sel?.level && sel?.bin && <div className="mt-2 font-mono text-xs text-slate-600">ช่องที่เลือก {binCode(building, floor, rack, sel.level, sel.bin)}</div>}
           </div>
-          <RackContents rack={rack} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps}
+          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin(rack.id, l, b)} onSelectBox={(id) => onSelectBox?.(id)} />
         </div>
       );
@@ -370,14 +379,14 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
   api: EditApi; onClear: () => void;
   templates: WhRackTemplate[]; versions: WhFloorVersion[] | null; versionsErr: string | null; preview: WhFloorVersion | null; onRetryVersions: () => void;
   boxes?: WhBox[]; boxSizes?: WhBoxSize[];
-  binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (rackId: string, level: number, bin: number) => void;
+  binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (holderId: string, level: number, bin: number, kind?: "rack" | "item") => void; stock?: StockInfo;
 }) {
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
@@ -460,7 +469,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     if (item) return (
       <div className="space-y-3">
         {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxSizes} api={api} />}
-        <ItemCard item={item} api={api} head={head} snap={snap} />
+        <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} />
+        {holderOf(tree, item.id) && building && (
+          <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(item.id, l, b, "item")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
+        )}
         <TrashList trash={trash} onRestore={api.restore} />
       </div>
     );
@@ -505,8 +518,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <RackCard rack={rack} stockZones={stockZones} zoneColors={zoneColors} zone={rack.warehouse_id ? zm.get(rack.warehouse_id) : null} api={api} head={head} />
         )}
         {rack && building && floor && (
-          <RackContents rack={rack} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps}
-            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b)} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
+          <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
+            selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
@@ -858,7 +871,7 @@ function LibraryCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
-function ItemCard({ item, api, head, snap }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number }) {
+function ItemCard({ item, api, head, snap, stockZones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number; stockZones?: WhStockZone[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
   const st = Math.min(snap, 0.1);
@@ -878,6 +891,14 @@ function ItemCard({ item, api, head, snap }: { item: WhFloorItem; api: EditApi; 
         </>
       )}
       {item.kind === "mobile_shelf" && <p className="text-xs text-slate-500">ตู้บนราง {mobileUnits(item)} ตัว (ตามความลึก) · โหมดดูของ: แตะตู้เพื่อเลื่อนเปิดช่อง</p>}
+      {def.storage && (
+        <label className="mt-1 block text-sm text-slate-500">โซนสต็อกของของในตู้นี้
+          <select className={`${input} mt-0.5`} value={item.warehouse_id ?? ""} onChange={(e) => api.updateItem(item.id, { warehouse_id: e.target.value || null }, "ตั้งโซนสต็อกของตู้")}>
+            <option value="">— ยังไม่ตั้ง (ไม่เทียบ/ไม่โอนสต็อก) —</option>
+            {stockZones.map((z) => <option key={z.id} value={z.id}>{z.code.replace(/^WH-/, "")} · {z.name}</option>)}
+          </select>
+        </label>
+      )}
       {def.wall && <NumField label="สูงจากพื้น" unit="ม." value={item.elev} step={0.05} min={0} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
       {!def.wall && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
       <p className="text-xs text-slate-500">{def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
@@ -1185,7 +1206,8 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
   const rackCode = new Map(tree.racks.map((r) => [r.id, r.code]));
   const binWhere = (it: WhBinItem) => {
     const fl = tree.floors.find((f) => f.id === it.floor_id), bd = fl ? tree.buildings.find((b) => b.id === fl.building_id) : undefined;
-    return `${bd && fl ? `${bd.code}-${fl.name}-` : ""}${rackCode.get(it.rack_id) ?? "?"}-${it.level}-${it.bin} · วางในช่อง`;
+    const h = holderOf(tree, holderIdOf(it));
+    return `${h ? holderBinCode(bd && fl ? `${bd.code}-${fl.name}-` : "", h, it.level, it.bin) : `${rackCode.get(it.rack_id ?? "") ?? "?"}-${it.level}-${it.bin}`} · ${h?.kind === "item" ? "วางในตู้" : "วางในช่อง"}`;
   };
   if (!boxes.length && !binItems.length) return null;
   return (

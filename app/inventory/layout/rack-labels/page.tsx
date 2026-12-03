@@ -14,7 +14,7 @@ import { Icon } from "@/components/icon";
 import { qrDataUrl } from "@/components/qr-code";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
-import type { WhLayoutResponse } from "@/lib/warehouse-layout";
+import { holderOf, type WhLayoutResponse, type WhHolder } from "@/lib/warehouse-layout";
 import { buildRackLabels } from "@/lib/warehouse-layout-print";
 
 function Inner() {
@@ -28,7 +28,7 @@ function Inner() {
       .catch((e) => setError(e instanceof Error ? e.message : "โหลดไม่ได้"));
   };
   useEffect(load, []);
-  const racks = useMemo(() => (data ? data.racks.filter((r) => ids.includes(r.id)).map((rack) => {
+  const racks = useMemo(() => (data ? ids.map((id) => holderOf({ racks: data.racks, items: data.items ?? [] }, id)).filter((h): h is WhHolder => !!h).map((rack) => {
     const fl = data.floors.find((f) => f.id === rack.floor_id), bd = fl ? data.buildings.find((b) => b.id === fl.building_id) : undefined;
     return { rack, where: fl && bd ? `${bd.name} ชั้น ${fl.name} (${bd.code}-${fl.name})` : "" };
   }) : []), [data, ids.join(",")]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,7 +50,7 @@ function Inner() {
     <div className="min-h-screen bg-slate-100">
       <div className="no-print sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-100 px-4 py-3 sm:gap-3 sm:px-6">
         <a href="/inventory/layout" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon name="arrow-left" /> กลับคลัง 3D</a>
-        <span className="text-sm text-slate-600"><Icon name="printer" className="mr-1.5" />ป้ายชั้นวาง {racks.map((r) => r.rack.code).join(", ")}</span>
+        <span className="text-sm text-slate-600"><Icon name="printer" className="mr-1.5" />ป้าย {racks.map((r) => r.rack.code).join(", ")}</span>
         <div className="flex-1" />
         <button onClick={() => html && printReportHtmlInNewWindow(html)} disabled={!html} className="h-9 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">พิมพ์ / บันทึก PDF</button>
       </div>

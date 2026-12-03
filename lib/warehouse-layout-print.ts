@@ -6,7 +6,7 @@
  */
 import {
   binCode, rackColor, wallSegments, openingSeg, isOpening, openingLen, WALL_T, ZONE_KIND_LABEL, stockZoneColor, NO_ZONE_TONE,
-  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, type WhBox, type WhBinItem,
+  ITEM_DEF, itemColor, itemBaseSize, isStorageItem, mobileUnits, mobileUnitCode, boxSizeText, boxColor, rackLines, holderBinLabel, type WhBox, type WhBinItem, type WhHolder,
   type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhStockZone, type WallSeg, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
@@ -274,7 +274,8 @@ td.c { font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowra
 
 // ── ป้ายติดชั้นวาง (ของในชั้นวาง · ข้อเสนอ 4) ──────────────────────────────────────────
 export type RackLabelOpts = {
-  racks: { rack: WhRack; where: string }[];
+  /** ชั้นวาง หรือ ตู้/ชั้นเลื่อน (ที่เก็บ) */
+  racks: { rack: Pick<WhHolder, "id" | "code" | "levels" | "bins" | "units" | "title">; where: string }[];
   items: WhBinItem[];
   boxes: WhBox[];
   /** QR (data-url) ต่อชั้นวาง — สแกนแล้วเปิดคลัง 3D ที่ชั้นวางนั้น */
@@ -283,14 +284,14 @@ export type RackLabelOpts = {
 };
 /** ใบพิมพ์ป้ายติดชั้นวาง: 1 ชั้นวาง = 1 หน้า A4 · รหัสตัวใหญ่ + QR + ของแยกตามระดับ (บน→ล่าง) · ของในกล่องบอกรหัสกล่อง */
 export function buildRackLabels(o: RackLabelOpts): string {
-  const page = ({ rack, where }: { rack: WhRack; where: string }) => {
+  const page = ({ rack, where }: RackLabelOpts["racks"][number]) => {
     const lines = rackLines(rack.id, o.items, o.boxes);
     const levels = Array.from({ length: rack.levels }, (_, i) => rack.levels - i).map((lv) => {
       const ls = lines.filter((x) => x.level === lv);
-      const rows = ls.map((x) => `<tr><td class="b">ช่อง ${x.bin}</td><td class="c">${escapeHtml(x.line.code)}</td><td>${escapeHtml(x.line.name)}${x.kind === "box" ? ` <span class="bx">กล่อง ${escapeHtml(x.box.code)}</span>` : ""}</td><td class="q">${(Math.round(x.line.qty * 1000) / 1000).toLocaleString("th-TH")}${x.line.unit ? " " + escapeHtml(x.line.unit) : ""}</td></tr>`).join("");
+      const rows = ls.map((x) => `<tr><td class="b">${escapeHtml(holderBinLabel(rack, x.bin).replace("ช.", "ช่อง "))}</td><td class="c">${escapeHtml(x.line.code)}</td><td>${escapeHtml(x.line.name)}${x.kind === "box" ? ` <span class="bx">กล่อง ${escapeHtml(x.box.code)}</span>` : ""}</td><td class="q">${(Math.round(x.line.qty * 1000) / 1000).toLocaleString("th-TH")}${x.line.unit ? " " + escapeHtml(x.line.unit) : ""}</td></tr>`).join("");
       return `<div class="lv"><div class="lvh">ระดับ ${lv}${lv === rack.levels ? " (บนสุด)" : lv === 1 ? " (ล่าง)" : ""}</div>${rows ? `<table>${rows}</table>` : '<div class="empty">ว่าง</div>'}</div>`;
     }).join("");
-    return `<section class="pg"><div class="top"><div><div class="code">${escapeHtml(rack.code)}</div><div class="sub">${escapeHtml(where)} · ${rack.levels} ระดับ × ${rack.bins} ช่อง</div></div>${o.qr[rack.id] ? `<img class="qr" src="${o.qr[rack.id]}" alt="QR ${escapeHtml(rack.code)}"/>` : ""}</div>${levels}<div class="foot">พิมพ์ ${escapeHtml(o.printedAt)} · สแกน QR เพื่อดูของล่าสุดในคลัง 3D</div></section>`;
+    return `<section class="pg"><div class="top"><div><div class="code">${escapeHtml(rack.code)}</div><div class="sub">${escapeHtml(rack.title)} · ${escapeHtml(where)} · ${rack.levels} ระดับ × ${rack.bins} ช่อง${rack.units.length > 1 ? ` × ${rack.units.length} ตู้` : ""}</div></div>${o.qr[rack.id] ? `<img class="qr" src="${o.qr[rack.id]}" alt="QR ${escapeHtml(rack.code)}"/>` : ""}</div>${levels}<div class="foot">พิมพ์ ${escapeHtml(o.printedAt)} · สแกน QR เพื่อดูของล่าสุดในคลัง 3D</div></section>`;
   };
   const css = `@page { size: A4; margin: 10mm; }
 * { box-sizing: border-box; } body { margin: 0; font-family: Sarabun, "Noto Sans Thai", system-ui, sans-serif; color: #1A1A18; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -299,7 +300,7 @@ export function buildRackLabels(o: RackLabelOpts): string {
 .code { font-size: 44px; font-weight: 700; line-height: 1; } .sub { font-size: 12px; color: #5F5E5A; margin-top: 2mm; } .qr { width: 32mm; height: 32mm; }
 .lv { margin-bottom: 2.5mm; break-inside: avoid; } .lvh { font-size: 13px; font-weight: 700; background: #F1EFE8; padding: 1mm 2mm; border-radius: 1mm; }
 table { width: 100%; border-collapse: collapse; font-size: 11.5px; } td { border-bottom: 0.4px solid #D3D1C7; padding: 1mm 1.5mm; vertical-align: top; }
-td.b { width: 15mm; white-space: nowrap; color: #5F5E5A; } td.c { width: 30mm; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; white-space: nowrap; } td.q { width: 24mm; text-align: right; font-weight: 600; white-space: nowrap; }
+td.b { width: 22mm; white-space: nowrap; color: #5F5E5A; } td.c { width: 30mm; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; white-space: nowrap; } td.q { width: 24mm; text-align: right; font-weight: 600; white-space: nowrap; }
 .bx { font-size: 9.5px; color: #854F0B; background: #FAEEDA; border-radius: 1mm; padding: 0 1mm; } .empty { font-size: 11px; color: #888780; padding: 1mm 2mm; }
 .foot { font-size: 9.5px; color: #888780; margin-top: 3mm; }`;
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>ป้ายชั้นวาง ${o.racks.length} ตัว</title><style>${css}</style></head><body>${o.racks.map(page).join("")}</body></html>`;

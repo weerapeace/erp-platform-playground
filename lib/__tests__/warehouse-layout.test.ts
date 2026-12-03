@@ -9,7 +9,7 @@ import {
   boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
-import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, type WhBinItem } from "@/lib/warehouse-layout";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, type WhBinItem } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -368,12 +368,65 @@ describe("ของในช่องชั้นวาง", () => {
     expect(rows[4].box_id).toBe("b2");
   });
   it("ป้ายชั้นวาง: รหัส + ระดับ + ของ + กล่อง + QR", () => {
-    const html = buildRackLabels({ racks: [{ rack, where: "ตึก A ชั้น 2F" }], items: [it1], boxes: [box], qr: { r1: "data:image/png;base64,QQ" }, printedAt: "3 ธ.ค." });
+    const html = buildRackLabels({ racks: [{ rack: holderOf({ racks: [rack], items: [] }, "r1")!, where: "ตึก A ชั้น 2F" }], items: [it1], boxes: [box], qr: { r1: "data:image/png;base64,QQ" }, printedAt: "3 ธ.ค." });
     expect(html).toContain("R-03");
     expect(html).toContain("ระดับ 3 (บนสุด)");
     expect(html).toContain("JN-1023");
     expect(html).toContain("กล่อง BX-0007");
     expect(html).toContain("data:image/png;base64,QQ");
     expect(html).toContain("ว่าง");
+  });
+});
+
+describe("ตู้/ชั้นเลื่อน + ผูกสต็อกแบบ A", () => {
+  const rack = { id: "r1", floor_id: "f1", code: "R-03", pos_x: 0, pos_y: 0, width: 2, depth: 0.6, levels: 3, bins: 2, warehouse_id: "FG" } as unknown as import("@/lib/warehouse-layout").WhRack;
+  const cab = { id: "c1", floor_id: "f1", kind: "cabinet", label: "C-01", pos_x: 3, pos_y: 0, width: 1, depth: 0.5, height: 1.8, elev: 0, rot: 0, color: null, levels: 4, bins: 2, warehouse_id: "FG" } as import("@/lib/warehouse-layout").WhFloorItem;
+  const mob = { id: "m1", floor_id: "f1", kind: "mobile_shelf", label: "M-01", pos_x: 5, pos_y: 0, width: 3, depth: 2.4, height: 2, elev: 0, rot: 0, color: null, levels: 5, bins: 3, warehouse_id: null } as import("@/lib/warehouse-layout").WhFloorItem;
+  const desk = { ...cab, id: "d1", kind: "pc_desk", label: "" } as import("@/lib/warehouse-layout").WhFloorItem;
+  const tree = { racks: [rack], items: [cab, mob, desk] };
+  it("holderOf: ชั้นวาง / ตู้ / ชั้นเลื่อน (ตู้ย่อย) · ของไม่มีช่อง = null", () => {
+    expect(holderOf(tree, "r1")).toMatchObject({ kind: "rack", code: "R-03", warehouse_id: "FG", units: ["R-03"] });
+    expect(holderOf(tree, "c1")).toMatchObject({ kind: "item", code: "C-01", levels: 4, bins: 2, warehouse_id: "FG" });
+    const m = holderOf(tree, "m1")!;
+    expect(m.units.length).toBeGreaterThan(1);
+    expect(m.units[0]).toBe("M-01A");
+    expect(holderBinLabel(m, 4)).toBe("M-01B ช.1");
+    expect(holderBinCode("A-2F-", m, 2, 4)).toBe("A-2F-M-01B-2-1");
+    expect(holderBinLabel(holderOf(tree, "c1")!, 2)).toBe("ช.2");
+    expect(holderOf(tree, "d1")).toBeNull();
+  });
+  it("cleanItem เก็บโซนเฉพาะของที่มีช่อง", () => {
+    expect(cleanItem({ ...cab, warehouse_id: "11111111-1111-4111-8111-111111111111" }).warehouse_id).toBe("11111111-1111-4111-8111-111111111111");
+    expect(cleanItem({ ...desk, warehouse_id: "11111111-1111-4111-8111-111111111111" }).warehouse_id).toBeNull();
+  });
+  const bi = (id: string, h: { rack_id?: string; item_id?: string }, sku: string, qty: number) => ({ id, floor_id: "f1", rack_id: h.rack_id ?? null, item_id: h.item_id ?? null, level: 1, bin: 1, sku_id: sku, code: sku, name: sku, qty, note: "" });
+  const box = { id: "b1", code: "BX-1", floor_id: "f1", stack_id: null, rack_id: "r1", level: 2, bin: 1, layer: 1, w_cm: 40, d_cm: 30, h_cm: 25, size_name: "", color: null, note: "", contents: [{ sku_id: "A", code: "A", name: "A", qty: 5 }] } as import("@/lib/warehouse-layout").WhBox;
+  it("locatedQty รวมของวางตรง (ชั้นวาง+ตู้) + ของในกล่องบนชั้นวาง ตามโซน · ที่ไม่มีโซนไม่นับ", () => {
+    const m = locatedQty(tree, [bi("1", { rack_id: "r1" }, "A", 10), bi("2", { item_id: "c1" }, "A", 3), bi("3", { item_id: "m1" }, "A", 99)], [box]);
+    expect(m.get(stockKey("FG", "A"))).toBe(18);
+    expect(m.size).toBe(1);
+  });
+  it("stockBadge: ตรง / ยังไม่มีที่อยู่ / ในช่องเกิน / ไม่มียอด", () => {
+    expect(stockBadge(18, 18).tone).toBe("ok");
+    expect(stockBadge(50, 30)).toEqual({ tone: "short", diff: 20 });
+    expect(stockBadge(10, 12)).toEqual({ tone: "over", diff: -2 });
+    expect(stockBadge(undefined, 4).tone).toBe("nostock");
+    expect(stockBadge(-5, 0).tone).toBe("nostock");
+  });
+  it("unlocatedRows: เฉพาะยอดบวกที่ในช่องยังไม่ครบ เรียงขาดมาก→น้อย", () => {
+    const stock = [{ product_id: "A", warehouse_id: "FG", qty_on_hand: 20, code: "A", name: "A", unit: null }, { product_id: "B", warehouse_id: "FG", qty_on_hand: 100, code: "B", name: "B", unit: null }, { product_id: "C", warehouse_id: "FG", qty_on_hand: 5, code: "C", name: "C", unit: null }, { product_id: "D", warehouse_id: "RAW", qty_on_hand: 9, code: "D", name: "D", unit: null }];
+    const loc = new Map([[stockKey("FG", "A"), 18], [stockKey("FG", "C"), 5]]);
+    expect(unlocatedRows(stock, loc, "FG").map((r) => [r.code, r.missing])).toEqual([["B", 100], ["A", 2]]);
+  });
+  it("primaryLocation + isLayoutLocation", () => {
+    expect(primaryLocation([])).toBeNull();
+    expect(primaryLocation([{ code: "A-2F-R-03-1-2", qty: 5 }, { code: "A-2F-R-01-2-1", qty: 9 }])).toBe("A-2F-R-01-2-1 (+1)");
+    expect(isLayoutLocation("A-2F-R-01-2-1 (+1)")).toBe(true);
+    expect(isLayoutLocation("A-2F-M-01B-3-2")).toBe(true);
+    expect(isLayoutLocation("ชั้นหลังร้าน")).toBe(false);
+  });
+  it("floorContents รวมตู้ด้วย", () => {
+    const rows = floorContents(tree, "f1", [bi("1", { item_id: "c1" }, "A", 2)], []);
+    expect(rows[0]).toMatchObject({ where: "C-01-1-1", holder: "วางในตู้", holder_kind: "item" });
   });
 });

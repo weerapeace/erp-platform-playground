@@ -555,6 +555,8 @@ export type WhFloorItem = {
   height: number;
   /** ยกจากพื้น (เมตร) — ของชิ้นเล็กวางบนโต๊ะ = ความสูงโต๊ะ */
   elev: number;
+  /** โซนสต็อกของตู้/ชั้นเลื่อน (ของในช่องเป็นสต็อกโซนนี้) · ของที่ไม่มีช่อง = null */
+  warehouse_id?: string | null;
   /** หันหน้า 0 = หน้า (ล่างของผัง) · 1 = ซ้าย · 2 = หลัง · 3 = ขวา (หมุนทีละ 90°) */
   rot: number;
   /** สี (#RRGGBB) · null = สีเริ่มของชนิด */
@@ -663,6 +665,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
+    warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,
   };
 }
 
@@ -807,7 +810,38 @@ export function cleanImageUrl(v: unknown): string | null {
   return /^https:\/\//i.test(u) || /^\/[A-Za-z0-9]/.test(u) ? u : null;
 }
 /** ของ 1 รายการที่วางตรงในช่อง (ไม่อยู่ในกล่อง) — แค่จดไว้ ยังไม่ตัด/เพิ่มสต็อกจริง */
-export type WhBinItem = WhBoxLine & { id: string; floor_id: string; rack_id: string; level: number; bin: number; note: string };
+export type WhBinItem = WhBoxLine & { id: string; floor_id: string; rack_id: string | null; item_id?: string | null; level: number; bin: number; note: string };
+/** ที่เก็บของ: ชั้นวาง หรือ ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน (วัตถุที่มีช่อง) · ชั้นเลื่อน = ช่องเรียงต่อกันทุกตู้ย่อย (ตู้ที่ u = ช่อง u*bins+1 .. (u+1)*bins) */
+export type WhHolder = { id: string; kind: "rack" | "item"; code: string; floor_id: string; levels: number; bins: number; units: string[]; warehouse_id: string | null; title: string };
+export const holderIdOf = (it: Pick<WhBinItem, "rack_id" | "item_id">) => it.rack_id ?? it.item_id ?? "";
+export function holderOf(tree: Pick<WhLayoutTree, "racks" | "items">, id: string): WhHolder | null {
+  const r = tree.racks.find((x) => x.id === id);
+  if (r) return { id: r.id, kind: "rack", code: r.code, floor_id: r.floor_id, levels: r.levels, bins: r.bins, units: [r.code], warehouse_id: r.warehouse_id ?? null, title: `ชั้นวาง ${r.code}` };
+  const it = tree.items.find((x) => x.id === id);
+  const def = it ? ITEM_DEF[it.kind] : undefined;
+  if (!it || !def?.storage) return null;
+  const code = it.label || def.storage.prefix;
+  const units = it.kind === "mobile_shelf" ? Array.from({ length: mobileUnits(it) }, (_, i) => mobileUnitCode(it.label || "M", i)) : [code];
+  return { id: it.id, kind: "item", code, floor_id: it.floor_id, levels: it.levels, bins: it.bins, units, warehouse_id: it.warehouse_id ?? null, title: `${def.label} ${code}` };
+}
+/** ที่เก็บทุกตัวในชั้น (ชั้นวาง + ตู้ที่มีช่อง) */
+export function holdersOfFloor(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string): WhHolder[] {
+  const ids = [...tree.racks.filter((r) => r.floor_id === floorId).map((r) => r.id), ...tree.items.filter((x) => x.floor_id === floorId && ITEM_DEF[x.kind]?.storage).map((x) => x.id)];
+  return ids.map((id) => holderOf(tree, id)!).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
+}
+export const holderBinTotal = (h: Pick<WhHolder, "bins" | "units">) => h.bins * h.units.length;
+/** ชื่อช่องสั้น ๆ: "ช.2" · ชั้นเลื่อน = "M-01B ช.2" */
+export function holderBinLabel(h: Pick<WhHolder, "bins" | "units">, bin: number): string {
+  if (h.units.length <= 1) return `ช.${bin}`;
+  const u = Math.floor((bin - 1) / h.bins);
+  return `${h.units[u] ?? "?"} ช.${((bin - 1) % h.bins) + 1}`;
+}
+/** ที่อยู่ช่องเต็ม เช่น A-2F-R-03-1-2 · ชั้นเลื่อน A-2F-M-01B-3-2 */
+export function holderBinCode(prefix: string, h: Pick<WhHolder, "bins" | "units" | "code">, level: number, bin: number): string {
+  if (h.units.length <= 1) return `${prefix}${h.code}-${level}-${bin}`;
+  const u = Math.floor((bin - 1) / h.bins);
+  return `${prefix}${h.units[u] ?? h.code}-${level}-${((bin - 1) % h.bins) + 1}`;
+}
 /** 1 บรรทัดในรายการ "ของในชั้นวาง": วางตรงในช่อง หรือ อยู่ในกล่องที่วางในช่อง */
 export type WhRackLine =
   | { kind: "bin"; level: number; bin: number; line: WhBinItem }
@@ -815,7 +849,7 @@ export type WhRackLine =
 /** ของทั้งหมดในชั้นวาง เรียง ระดับบน→ล่าง · ช่องซ้าย→ขวา · วางตรงก่อนของในกล่อง */
 export function rackLines(rackId: string, items: WhBinItem[], boxes: WhBox[]): WhRackLine[] {
   const out: WhRackLine[] = [];
-  for (const it of items) if (it.rack_id === rackId) out.push({ kind: "bin", level: it.level, bin: it.bin, line: it });
+  for (const it of items) if (holderIdOf(it) === rackId) out.push({ kind: "bin", level: it.level, bin: it.bin, line: it });
   for (const b of boxes) if (b.rack_id === rackId && b.level && b.bin) for (const l of b.contents ?? []) out.push({ kind: "box", level: b.level, bin: b.bin, line: l, box: b });
   return out.sort((a, c) => (c.level - a.level) || (a.bin - c.bin) || (a.kind === c.kind ? 0 : a.kind === "bin" ? -1 : 1) || (a.kind === "box" && c.kind === "box" ? a.box.layer - c.box.layer : 0));
 }
@@ -823,7 +857,7 @@ export function rackLines(rackId: string, items: WhBinItem[], boxes: WhBox[]): W
 export function binCounts(rackId: string, items: WhBinItem[], boxes: WhBox[]): Map<string, number> {
   const m = new Map<string, number>();
   const add = (l: number, b: number, n: number) => m.set(`${l}:${b}`, (m.get(`${l}:${b}`) ?? 0) + n);
-  for (const it of items) if (it.rack_id === rackId) add(it.level, it.bin, 1);
+  for (const it of items) if (holderIdOf(it) === rackId) add(it.level, it.bin, 1);
   for (const b of boxes) if (b.rack_id === rackId && b.level && b.bin) add(b.level, b.bin, Math.max(1, (b.contents ?? []).length));
   return m;
 }
@@ -844,18 +878,63 @@ export const sameProduct = (a: Pick<WhBoxLine, "sku_id" | "code">, b: Pick<WhBox
   a.sku_id && b.sku_id ? a.sku_id === b.sku_id : !a.sku_id && !b.sku_id && !!a.code && a.code.toUpperCase() === b.code.toUpperCase();
 
 /** แถวของทั้งชั้นตึก (ข้อเสนอ 3: ตาราง + Excel) — ชั้นวาง (ตรง + ในกล่อง) แล้วตามด้วยกองกล่อง */
-export type WhFloorContentRow = { where: string; holder: string; code: string; name: string; qty: number; unit: string; rack_id: string | null; level: number | null; bin: number | null; box_id: string | null; bin_item_id: string | null };
+export type WhFloorContentRow = { where: string; holder: string; code: string; name: string; qty: number; unit: string; rack_id: string | null; holder_kind: "rack" | "item" | null; level: number | null; bin: number | null; box_id: string | null; bin_item_id: string | null };
 export function floorContents(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string, items: WhBinItem[], boxes: WhBox[], prefix = ""): WhFloorContentRow[] {
   const rows: WhFloorContentRow[] = [];
-  const racks = tree.racks.filter((r) => r.floor_id === floorId).sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
-  for (const r of racks) for (const x of rackLines(r.id, items, boxes).slice().sort((a, c) => (a.level - c.level) || (a.bin - c.bin))) {
-    rows.push({ where: `${prefix}${r.code}-${x.level}-${x.bin}`, holder: x.kind === "box" ? `กล่อง ${x.box.code}` : "วางในช่อง", code: x.line.code, name: x.line.name, qty: x.line.qty, unit: x.line.unit ?? "",
-      rack_id: r.id, level: x.level, bin: x.bin, box_id: x.kind === "box" ? x.box.id : null, bin_item_id: x.kind === "bin" ? x.line.id : null });
+  for (const h of holdersOfFloor(tree, floorId)) for (const x of rackLines(h.id, items, boxes).slice().sort((a, c) => (a.level - c.level) || (a.bin - c.bin))) {
+    rows.push({ where: holderBinCode(prefix, h, x.level, x.bin), holder: x.kind === "box" ? `กล่อง ${x.box.code}` : h.kind === "item" ? "วางในตู้" : "วางในช่อง", code: x.line.code, name: x.line.name, qty: x.line.qty, unit: x.line.unit ?? "",
+      rack_id: h.id, holder_kind: h.kind, level: x.level, bin: x.bin, box_id: x.kind === "box" ? x.box.id : null, bin_item_id: x.kind === "bin" ? x.line.id : null });
   }
   for (const st of tree.items.filter((x) => x.floor_id === floorId && x.kind === "box_stack")) {
     for (const b of boxesOfStack(boxes, st.id)) for (const l of b.contents ?? []) {
-      rows.push({ where: `${prefix}กอง ${st.label || "?"} ชั้นที่ ${b.layer}`, holder: `กล่อง ${b.code}`, code: l.code, name: l.name, qty: l.qty, unit: l.unit ?? "", rack_id: null, level: null, bin: null, box_id: b.id, bin_item_id: null });
+      rows.push({ where: `${prefix}กอง ${st.label || "?"} ชั้นที่ ${b.layer}`, holder: `กล่อง ${b.code}`, code: l.code, name: l.name, qty: l.qty, unit: l.unit ?? "", rack_id: null, holder_kind: null, level: null, bin: null, box_id: b.id, bin_item_id: null });
     }
   }
   return rows;
 }
+
+// ══ ผูกสต็อกแบบ A "ช่อง = ที่อยู่ของสต็อก" (เจ้าของเลือก 2026-12-03) ══
+// ยอดจริงมาจาก ledger กลาง (รับของ/QC/ใบขาย) · ช่องบอกว่าของอยู่ไหน · เทียบ "ยอดระบบในโซน" กับ "ของในช่องรวมทุกช่องของโซนนั้น"
+
+/** ยอดคงเหลือ 1 แถว (SKU × โซน) จาก erp_playground_stock_balances — ไม่มีต้นทุน */
+export type WhStockRow = { product_id: string; warehouse_id: string; qty_on_hand: number; code: string; name: string; unit: string | null; image_url?: string | null };
+export const stockKey = (zone: string, sku: string) => `${zone}:${sku}`;
+/** ของในช่องรวมต่อ (โซน, SKU): ของวางตรงในชั้นวาง/ตู้ + ของในกล่องที่อยู่ในช่องชั้นวาง (กองกล่องไม่มีโซน = ไม่นับ) */
+export function locatedQty(tree: Pick<WhLayoutTree, "racks" | "items">, items: WhBinItem[], boxes: WhBox[]): Map<string, number> {
+  const zoneOf = new Map<string, string | null>([...tree.racks.map((r) => [r.id, r.warehouse_id ?? null] as const), ...tree.items.map((x) => [x.id, x.warehouse_id ?? null] as const)]);
+  const m = new Map<string, number>();
+  const add = (zone: string | null | undefined, sku: string | null | undefined, q: number) => { if (!zone || !sku) return; const k = stockKey(zone, sku); m.set(k, Math.round(((m.get(k) ?? 0) + q) * 1000) / 1000); };
+  for (const it of items) add(zoneOf.get(holderIdOf(it)), it.sku_id, it.qty);
+  for (const b of boxes) if (b.rack_id) for (const l of b.contents ?? []) add(zoneOf.get(b.rack_id), l.sku_id, l.qty);
+  return m;
+}
+export type StockTone = "ok" | "short" | "over" | "nostock";
+/** ป้ายเทียบยอด (ข้อเสนอ 1): ตรง · ยังไม่มีที่อยู่ X (ระบบมากกว่าในช่อง) · ในช่องเกินระบบ X · ไม่มียอดในระบบ */
+export function stockBadge(sys: number | undefined, located: number): { tone: StockTone; diff: number } {
+  const s = sys ?? 0;
+  const diff = Math.round((s - located) * 1000) / 1000;
+  if (sys == null || s <= 0) return { tone: "nostock", diff };
+  if (Math.abs(diff) < 1e-9) return { tone: "ok", diff: 0 };
+  return diff > 0 ? { tone: "short", diff } : { tone: "over", diff };
+}
+/** ของในโซนที่ยังไม่ได้จัดเข้าช่อง (ยอดระบบ > ของในช่อง) เรียงจำนวนที่ขาดมาก→น้อย */
+export function unlocatedRows(stock: WhStockRow[], located: Map<string, number>, zone: string): (WhStockRow & { located: number; missing: number })[] {
+  return stock.filter((r) => r.warehouse_id === zone && r.qty_on_hand > 0)
+    .map((r) => { const loc = located.get(stockKey(zone, r.product_id)) ?? 0; return { ...r, located: loc, missing: Math.round((r.qty_on_hand - loc) * 1000) / 1000 }; })
+    .filter((r) => r.missing > 0).sort((a, b) => b.missing - a.missing);
+}
+/** ที่อยู่หลักของ SKU ในโซน (ข้อเสนอ 5 → erp_playground_stock_balances.location_code): ช่องที่มีของมากสุด + จำนวนช่องอื่น เช่น "A-2F-R-03-1-2 (+2)" */
+export function primaryLocation(cands: { code: string; qty: number }[]): string | null {
+  if (!cands.length) return null;
+  const best = cands.slice().sort((a, b) => b.qty - a.qty || a.code.localeCompare(b.code))[0];
+  return cands.length > 1 ? `${best.code} (+${cands.length - 1})` : best.code;
+}
+/** location_code ที่ระบบนี้เขียนเอง (ลบทิ้งได้เมื่อไม่มีของในช่องแล้ว) — ที่คนพิมพ์เองหน้า /inventory จะไม่ถูกลบ */
+export const isLayoutLocation = (v: string | null | undefined) => !!v && /^[^\s]+-[^\s]+-\d+-\d+( \(\+\d+\))?$/.test(v);
+/** เหตุผลหยิบออก (ข้อเสนอ 3) */
+export const PICK_REASONS = {
+  sale: { label: "ขาย/ส่งของ", hint: "ไม่แตะสต็อก (ตัดตอนใบขายจัดส่งแล้ว)" },
+  scrap: { label: "ของเสีย", hint: "โอนสต็อกไปโซนของเสีย (WH-SCRAP)" },
+  lost: { label: "ของหาย", hint: "ปรับลดยอดสต็อก (ต้องมีสิทธิ์ปรับยอด)" },
+} as const;
+export type PickReason = keyof typeof PICK_REASONS;
