@@ -255,3 +255,13 @@
   - `publish_listing` — ≤10 ตัว · บันทึกร่างก่อนเสมอ → การ์ดร่าง (ชื่อ รูป หมวด ตัวเลือก+ราคา สต๊อก แบบที่ส่ง ข้อที่ขาด) · ปิดขาย = confirm · **เปิดขาย = `confirm_phrase` "ยืนยันเปิดขาย" + ทุกตัวพร้อม 100%** · Shopee ปิด/เปิดขาย สต๊อก 0 · LINE ปิด/เปิดขาย · TikTok = ร่างในหลังร้านเท่านั้น · Lazada ยังปิด · ต้องมี products.platforms.publish + การเชื่อมต่อแบบบันทึกตรง · ส่งทีละตัวในเวลา 45 วิ (เหลือ = เรียกต่อ) · audit `ai_connect.listing_publish`
 - `undo_last`: ร่าง = คืนค่าเดิม / ลบร่างที่เพิ่งสร้าง (ตัวที่ส่งขึ้นร้านไปแล้วไม่แตะ) · ส่งขึ้นร้าน ภายใน 1 ชม. = สั่งปิดขาย (Shopee unlist · LINE hide · ไม่ลบ) · TikTok ย้อนจากแชตไม่ได้
 - กระดิ่ง: กฎ `ai_listing.prepared` / `ai_listing.published` (migration 202612031900 · แอดมิน/ผู้จัดการ · แก้คนรับที่หน้ากฎแจ้งเตือน) → ลิงก์เปิดสินค้า
+
+## รอบ 12 — สเปก MCP เต็ม รอบ A (เจ้าของเลือก 2026-12-03)
+
+- **A1 ราคา SKU:** `save_product_fields skus[{sku, list_price, fake_price}]` (ราคาทุนไม่รวม) · `priceWarnings` เตือน < 30 / > 260,000 (TikTok) · 1 บาท · ราคาเต็ม ≤ ราคาขาย → ต้อง `accept_price_warnings=true` หลังผู้ใช้ตกลง · `get_product` โชว์ราคาต่อ SKU · ร่าง/ประวัติเวอร์ชัน/ย้อนทั้งรอบใช้ทางเดิม (AI_SKU_FIELDS + parseSkuKey)
+- **A2:** `add_skus` (รหัสต่อจากเดิม · ย้อน = ปิดใช้) · `rename_sku_code` เฉพาะ SKU ที่ไม่มีสต๊อก/ออเดอร์/รายการบนร้าน/ใบซื้อ/การจับคู่ (เช็ก 9 ที่ · ย้อนได้)
+- **A3:** `listing_draft_fields` / `edit_listing_draft` — หมวดร้าน (ค้นใน platform_category_options · ไม่เจอ = เสนอหมวดให้เลือก) · ช่องเฉพาะหมวด (Shopee/TikTok ตามตัวเลือกจริง · Lazada ตามชื่อ) · น้ำหนักพัสดุ · จุดเด่น Lazada · เขียนลง `platform_listing_drafts.extra` ตัวเดียวกับตัวช่วยลงร้าน · ย้อน = undo_last (audit แบบ listing_prepare)
+- **A4:** `check_shop_prices` เทียบราคาต่อตัวเลือกบนร้าน (รอบดึงล่าสุด) กับราคาที่ ERP จะส่ง (+กฎราคาของร่าง)
+- **A5:** `describe_fields` ทุกช่องของหน้าสินค้า/SKU จากทะเบียน field กลาง + เครื่องมือที่กรอก/เหตุผลที่กรอกไม่ได้ + ช่องที่ว่าง · ช่องเพิ่ม: คอลเลกชัน · ไม่ต้องใส่ไซส์ · ชื่อสีบนร้าน TH/EN · ชื่อ SKU อังกฤษ
+- **A6:** หลังบันทึก (save_product_text / save_product_fields / add_skus) ตอบ `shops_after` = ความพร้อมลงร้านล่าสุด · edit_listing_draft ตอบ `still_missing`
+- **A7:** `update_task products_add` รหัสที่ยังเป็นร่างสินค้าใหม่ → ผูกล่วงหน้า (เขียน task_id ในร่าง · อนุมัติแล้วผูกให้เอง)

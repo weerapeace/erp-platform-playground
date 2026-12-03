@@ -14,7 +14,7 @@ import { auditDiff, auditRecordLabel, writeAudit } from "@/lib/audit";
 import { getFieldAccessForRole, stripReadonly } from "@/lib/field-permissions";
 import { captureFieldVersions, type FieldChange, type VersionSource } from "@/lib/record-versions";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
-import { AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
+import { AI_SKU_COLS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const TABLE = "parent_skus_v2";
@@ -101,9 +101,9 @@ export async function saveProductFields(
   // SKU ต้องเป็นลูกของสินค้านี้
   const skuIds = [...skuIn.keys()];
   const { data: skuRows } = skuIds.length
-    ? await admin.from(SKU_TABLE).select("id, code, parent_sku_id, color_th, color").in("id", skuIds)
+    ? await admin.from(SKU_TABLE).select(`id, code, parent_sku_id, ${AI_SKU_COLS}`).in("id", skuIds)
     : { data: [] as unknown[] };
-  const skuById = new Map(((skuRows ?? []) as { id: string; code: string; parent_sku_id: string; color_th: string | null; color: string | null }[]).map((r) => [r.id, r]));
+  const skuById = new Map(((skuRows ?? []) as unknown as ({ id: string; code: string; parent_sku_id: string } & Record<string, unknown>)[]).map((r) => [r.id, r]));
   for (const id of skuIds) {
     const r = skuById.get(id);
     if (!r || r.parent_sku_id !== args.parentId) return { ok: false, status: 400, error: "มี SKU ที่ไม่ใช่ของสินค้านี้" };
@@ -148,10 +148,10 @@ export async function saveProductFields(
     }
     if (!Object.keys(sChanged).length) continue;
     const { error } = await admin.from(SKU_TABLE).update(sChanged).eq("id", id);
-    if (error) return { ok: false, status: 400, error: `บันทึกสีของ ${r.code} ไม่สำเร็จ` };
+    if (error) return { ok: false, status: 400, error: `บันทึกช่องของ ${r.code} ไม่สำเร็จ` };
     await captureFieldVersions(admin, {
       table: SKU_TABLE, id, source: args.source, actorId: args.actor.id, actorName: args.actor.name, meta,
-      changes: Object.keys(sChanged).map((c) => ({ kind: "field" as const, field_key: c, old_value: ((r as Record<string, unknown>)[c] as string | null) ?? null, new_value: String(sChanged[c]) })),
+      changes: Object.keys(sChanged).map((c) => ({ kind: "field" as const, field_key: c, old_value: (r as Record<string, unknown>)[c] == null ? null : String((r as Record<string, unknown>)[c]), new_value: String(sChanged[c]) })),
     });
     skuAudit[r.code] = auditDiff(r as Record<string, unknown>, sChanged);
     saved.push(...Object.keys(sChanged).map((c) => `sku:${id}:${c}`));

@@ -23,6 +23,7 @@ import { VOICE_TOOLS, isVoiceTool, runVoiceTool } from "@/lib/mcp/erp-voice-tool
 import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 import { JOB_TOOLS, isJobTool, runJobTool } from "@/lib/mcp/erp-job-tools-server";
 import { LISTING_TOOLS, isListingTool, runListingTool } from "@/lib/mcp/erp-listing-tools-server";
+import { PRODUCT_TOOLS, isProductTool, runProductTool, shopReadinessBrief } from "@/lib/mcp/erp-product-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
 import { memoriesForAi } from "@/lib/assistant-memory-server";
@@ -124,7 +125,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -300,6 +301,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
     const mem = memoryFor(normalizeMemory((memRow as { value?: unknown } | null)?.value ?? null), wf.brandId);
     const current = Object.fromEntries(AI_TEXT_FIELDS.filter((f) => !hidden.has(f.key)).map((f) => [f.key, (wf.p[f.key] as string | null) ?? ""]));
     const showPrice = !skuAccess.hiddenCols.includes("list_price");
+    // ราคาระดับ SKU (A1) — แก้ได้ด้วย save_product_fields skus[{sku, list_price, fake_price}]
+    const priceBy = new Map<string, { list_price: number | null; fake_price: number | null }>();
+    if (showPrice) {
+      const { data: pr } = await ctx.admin.from("skus_v2").select("code, list_price, fake_price").eq("parent_sku_id", id).not("is_active", "is", false);
+      for (const r of (pr ?? []) as { code: string; list_price: number | string | null; fake_price: number | string | null }[]) priceBy.set(r.code, { list_price: r.list_price == null ? null : Number(r.list_price), fake_price: r.fake_price == null || Number(r.fake_price) === 0 ? null : Number(r.fake_price) });
+    }
     // ช่องสเปก: ค่าจริง หรือ null = "ว่างใน ERP" (อ่านได้ปกติ ไม่ใช่ดึงไม่ได้) · ช่องที่ตำแหน่งนี้ไม่มีสิทธิ์เห็นไม่ส่ง
     const spec = await specFields(ctx, wf.p, hidden);
     const emptyInErp = Object.entries(spec).filter(([, x]) => x === null).map(([k]) => k);
@@ -311,7 +318,8 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
         category: wf.categoryName ?? "EMPTY in the ERP — central listing category not chosen yet (data read fine). Pick from get_field_options field=platform_category; save with save_product_fields.platform_category_id",
         tags: wf.tagNames, colors: wf.colors, sizes_or_variants: wf.variants,
         child_skus: wf.skus.length
-          ? wf.skus.map((k) => ({ code: k.code, color_th: k.color_th ?? "EMPTY", color_en: k.color ?? "EMPTY", variant: k.variant ?? undefined }))
+          ? wf.skus.map((k) => ({ code: k.code, color_th: k.color_th ?? "EMPTY", color_en: k.color ?? "EMPTY", variant: k.variant ?? undefined,
+              ...(showPrice ? { selling_price: priceBy.get(k.code)?.list_price ?? "EMPTY", full_price: priceBy.get(k.code)?.fake_price ?? "EMPTY" } : {}) }))
           : "no child SKUs",
         price_range: showPrice && wf.priceText ? `${wf.priceText} (context only — never write the price in the text)` : undefined,
         measured: wf.sizeText || "EMPTY in the ERP — no width/height/thickness/weight saved yet (data read fine). Read numbers from spec photos only (get_product_images — the gallery often has them) or ask the user",
@@ -410,6 +418,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
       result: r.saved.length ? "saved" : "nothing_changed", product: r.code, erp_link: productLink(id),
       saved: r.saved.map((k) => aiFieldLabel(k, ctx.lang)), unchanged: r.unchanged.length ? r.unchanged : undefined,
       no_permission: r.skipped.length ? r.skipped : undefined, not_allowed: rejected.length ? rejected : undefined,
+      shops_after: r.saved.length ? await shopReadinessBrief(ctx, id) : undefined,
       tell_user: !readsThai(ctx.lang)
         ? "Saved. The old text is kept in the product's version history and can be undone in the ERP."
         : "บันทึกแล้ว ค่าเดิมเก็บในประวัติเวอร์ชันของสินค้า ย้อนกลับได้ใน ERP",
@@ -436,11 +445,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
-    res = isListingTool(name) ? await runListingTool(ctx, name, args)
+    res = isProductTool(name) ? await runProductTool(ctx, name, args)
+      : isListingTool(name) ? await runListingTool(ctx, name, args)
       : isVoiceTool(name) ? await runVoiceTool(ctx, name, args)
       : isContentTool(name) ? await runContentTool(ctx, name, args, imageForAi)
       : isJobTool(name) ? await runJobTool(ctx, name, args)

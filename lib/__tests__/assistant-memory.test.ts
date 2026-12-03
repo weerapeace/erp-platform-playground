@@ -67,3 +67,14 @@ describe("ลงร้านผ่าน Claude", () => {
     expect(isOpenSalePhrase("ok")).toBe(false);
   });
 });
+
+describe("สเปก MCP เต็ม รอบ A", () => {
+  it("เตือนราคา", async () => {
+    const { priceWarnings } = await import("@/lib/ai-connect");
+    const w = priceWarnings([{ code: "KCPB014-01", list_price: 1 }, { code: "X", list_price: 300, fake_price: 250 }, { code: "Y", list_price: 299, fake_price: 399 }, { code: "Z", list_price: 300000 }]);
+    expect(w.length).toBe(3);
+    expect(w[0]).toContain("1 บาท");
+    expect(w.some((x) => x.startsWith("X:"))).toBe(true);
+    expect(w.some((x) => x.startsWith("Y:"))).toBe(false);
+  });
+});

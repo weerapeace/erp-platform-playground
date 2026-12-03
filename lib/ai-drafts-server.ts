@@ -8,7 +8,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { saveProductFields } from "@/lib/product-text-save-server";
 import {
-  DRAFT_RESTORE_DAYS, aiFieldLabel, cleanDraftValues, isParentKey, parseSkuKey,
+  DRAFT_RESTORE_DAYS, AI_SKU_COLS, aiFieldLabel, cleanDraftValues, isParentKey, parseSkuKey,
   type AiConnectLang, type DraftStatus,
 } from "@/lib/ai-connect";
 
@@ -39,7 +39,7 @@ export async function createDraft(admin: Admin, args: {
   const skuIds = [...new Set(keys.map((k) => parseSkuKey(k)?.skuId).filter((x): x is string => !!x))];
   const [{ data: cur }, { data: skuRows }] = await Promise.all([
     admin.from(ENTITY).select(["id", "code", "name_th", "is_active", ...pKeys].join(",")).eq("id", args.parentId).maybeSingle(),
-    skuIds.length ? admin.from("skus_v2").select("id, parent_sku_id, color_th, color").in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
+    skuIds.length ? admin.from("skus_v2").select(`id, parent_sku_id, ${AI_SKU_COLS}`).in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
   ]);
   const c = cur as unknown as (Record<string, unknown> & { code?: string | null; name_th?: string | null; is_active?: boolean | null }) | null;
   if (!c) return { ok: false, status: 404, error: "ไม่พบสินค้านี้" };

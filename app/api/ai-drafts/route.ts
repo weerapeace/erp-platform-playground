@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
-import { AI_PARENT_EXTRA_FIELDS, OPTION_ID_TABLES, AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, parseSkuKey, staleFields } from "@/lib/ai-connect";
+import { AI_SKU_COLS, AI_PARENT_EXTRA_FIELDS, OPTION_ID_TABLES, AI_TEXT_KEYS, DRAFT_RESTORE_DAYS, parseSkuKey, staleFields } from "@/lib/ai-connect";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -37,10 +37,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const skuIds = [...new Set(allKeys.map((k) => parseSkuKey(k)?.skuId).filter((x): x is string => !!x))];
   const [{ data: cur }, { data: skus }] = await Promise.all([
     admin.from("parent_skus_v2").select(["id", ...pCols].join(",")).eq("id", entityId).maybeSingle(),
-    skuIds.length ? admin.from("skus_v2").select("id, code, color_th, color").in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
+    skuIds.length ? admin.from("skus_v2").select(`id, code, ${AI_SKU_COLS}`).in("id", skuIds) : Promise.resolve({ data: [] as unknown[] }),
   ]);
   const p = (cur ?? {}) as unknown as Record<string, unknown>;
-  const skuRows = (skus ?? []) as { id: string; code: string; color_th: string | null; color: string | null }[];
+  const skuRows = (skus ?? []) as unknown as ({ id: string; code: string } & Record<string, unknown>)[];
   const skuById = new Map(skuRows.map((s) => [s.id, s]));
   // ค่าปัจจุบันตามคีย์ร่าง (ช่อง Parent + "sku:<id>:สี") — ไว้เทียบ "ของเดิม → ร่าง" + เตือนมีคนแก้หลังร่าง
   const current: Record<string, string | null> = Object.fromEntries(pCols.map((k) => [k, p[k] == null ? null : String(p[k])]));

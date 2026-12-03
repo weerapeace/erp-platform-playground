@@ -146,10 +146,13 @@ export const AI_PARENT_EXTRA_FIELDS = [
   { key: "parcel_size_id", th: "Parcel Size", en: "Parcel size", kind: "option", max: 0 },
   { key: "size_description_id", th: "Size Description", en: "Size description", kind: "option", max: 0 },
   { key: "special_description_id", th: "Special Description", en: "Special description", kind: "option", max: 0 },
+  // สเปก MCP เต็ม A5 (2026-12-03): ช่องที่เหลือของหน้าสินค้า (ช่องคำนวณ/ต้นทุน/JSON ไม่รวม)
+  { key: "collection_id", th: "คอลเลกชัน", en: "Collection", kind: "option", max: 0 },
+  { key: "size_not_needed", th: "ไม่ต้องใส่ไซส์", en: "Size not needed", kind: "bool", max: 0 },
 ] as const;
 /** ช่องตัวเลือกที่เก็บเป็นรหัส (uuid) → ตารางรายการจริง (ไว้ตรวจค่า + ทำป้ายชื่อในประวัติ/กล่องตรวจร่าง) */
 export const OPTION_ID_TABLES: Record<string, string> = {
-  category_id: "product_categories", platform_category_id: "platform_central_categories", parcel_size_id: "parcel_sizes", size_description_id: "size_descriptions", special_description_id: "special_descriptions",
+  category_id: "product_categories", platform_category_id: "platform_central_categories", parcel_size_id: "parcel_sizes", size_description_id: "size_descriptions", special_description_id: "special_descriptions", collection_id: "collections",
 };
 /** ค่าที่ใช้ได้ของ "สินค้าสลักชื่อ" (none = ไม่สลัก · เก็บเป็นค่าว่าง) */
 export const ENGRAVE_OPTIONS = [
@@ -168,14 +171,38 @@ export type AiParentExtraField = (typeof AI_PARENT_EXTRA_FIELDS)[number]["key"];
 const EXTRA_BY_KEY = new Map(AI_PARENT_EXTRA_FIELDS.map((f) => [f.key as string, f]));
 /** ชื่อสีของ SKU (ช่องต้นทาง — color_platform_th/en ระบบคำนวณเองจากช่องนี้) */
 export const AI_SKU_FIELDS = [
-  { key: "color_th", th: "สี (ไทย)", en: "Color (TH)" },
-  { key: "color", th: "สี (อังกฤษ)", en: "Color (EN)" },
+  { key: "color_th", th: "สี (ไทย)", en: "Color (TH)", kind: "text" },
+  { key: "color", th: "สี (อังกฤษ)", en: "Color (EN)", kind: "text" },
+  // สเปก MCP เต็ม A1 (2026-12-03): ราคาระดับ SKU — ราคาทุน (standard_price) ไม่อยู่ที่นี่ (ต้องสิทธิ์ดูทุน)
+  { key: "color_platform_th", th: "ชื่อสีบนร้าน (ไทย)", en: "Shop colour name (TH)", kind: "text" },
+  { key: "color_platform_en", th: "ชื่อสีบนร้าน (อังกฤษ)", en: "Shop colour name (EN)", kind: "text" },
+  { key: "name_en", th: "ชื่อ SKU (อังกฤษ)", en: "SKU name (EN)", kind: "text" },
+  { key: "list_price", th: "ราคาขาย", en: "Selling price", kind: "price" },
+  { key: "fake_price", th: "ราคาเต็ม (ขีดฆ่า)", en: "Full price (strikethrough)", kind: "price" },
 ] as const;
+/** คีย์คอลัมน์ SKU ทั้งหมดที่ AI แก้ได้ (ใช้ select) */
+export const AI_SKU_COLS = AI_SKU_FIELDS.map((f) => f.key).join(", ");
+/** เกณฑ์ราคา TikTok (เตือน) */
+export const PRICE_GUARD = { min: 30, max: 260000 } as const;
+/** เตือนราคาก่อนบันทึก: ต่ำ/สูงเกินเกณฑ์ TikTok · ราคาเต็มไม่มากกว่าราคาขาย (ไม่โชว์ส่วนลด) */
+export function priceWarnings(rows: { code: string; list_price?: number | null; fake_price?: number | null }[]): string[] {
+  const out: string[] = [];
+  for (const r of rows) {
+    for (const [k, label] of [["list_price", "ราคาขาย"], ["fake_price", "ราคาเต็ม"]] as const) {
+      const v = r[k];
+      if (v == null) continue;
+      if (v < PRICE_GUARD.min) out.push(`${r.code}: ${label} ${v} บาท ต่ำกว่า ${PRICE_GUARD.min} (TikTok ไม่รับ)${v <= 1 ? " — ราคา 1 บาทน่าจะเป็นค่าทดสอบ" : ""}`);
+      else if (v > PRICE_GUARD.max) out.push(`${r.code}: ${label} ${v.toLocaleString()} บาท เกิน ${PRICE_GUARD.max.toLocaleString()} (TikTok ไม่รับ)`);
+    }
+    if (r.list_price != null && r.fake_price != null && r.fake_price > 0 && r.fake_price <= r.list_price) out.push(`${r.code}: ราคาเต็ม ${r.fake_price} ไม่มากกว่าราคาขาย ${r.list_price} — ร้านจะไม่โชว์ส่วนลด`);
+  }
+  return out;
+}
 export type AiSkuField = (typeof AI_SKU_FIELDS)[number]["key"];
 /** คีย์ร่างของช่อง SKU: "sku:<sku id>:color" */
 export const skuKey = (skuId: string, col: AiSkuField): string => `sku:${skuId}:${col}`;
 export function parseSkuKey(key: string): { skuId: string; col: AiSkuField } | null {
-  const m = /^sku:([0-9a-f-]{36}):(color_th|color)$/i.exec(key);
+  const m = /^sku:([0-9a-f-]{36}):(color_th|color|color_platform_th|color_platform_en|name_en|list_price|fake_price)$/i.exec(key);
   return m ? { skuId: m[1], col: m[2] as AiSkuField } : null;
 }
 export const isParentKey = (k: string): boolean => FIELD_BY_KEY.has(k) || EXTRA_BY_KEY.has(k);
@@ -214,7 +241,12 @@ export function cleanFieldsPatch(parent: unknown, skus: unknown): { patch: Recor
       if (!/^[0-9a-f-]{36}$/i.test(id)) { rejected.push(`sku ${String(o.sku_id ?? o.code ?? "?")}`); continue; }
       for (const f of AI_SKU_FIELDS) {
         const v = o[f.key];
-        if (typeof v === "string" && v.trim()) patch[skuKey(id, f.key)] = v.trim().slice(0, 60);
+        if (f.kind === "price") {
+          if (v === null || v === undefined || String(v).trim() === "") continue;
+          const n = Number(String(v).replace(/[,฿\s]/g, ""));
+          if (!Number.isFinite(n) || n < 0 || n > 10_000_000) { rejected.push(`${f.key} ${String(v)} (ราคาไม่ถูกต้อง)`); continue; }
+          patch[skuKey(id, f.key)] = String(Math.round(n * 100) / 100);
+        } else if (typeof v === "string" && v.trim()) patch[skuKey(id, f.key)] = v.trim().slice(0, 60);
       }
     }
   }
@@ -291,6 +323,7 @@ export function serverInstructions(): string {
     "Two kinds of work: (a) product text — find_products / get_product / get_product_images / save_product_text; (b) tasks — list_tasks (WIP, overdue first) → get_task_readiness (what is missing + a plan) → get_field_options → save_product_fields. If a request could mean either (e.g. just a product code), ask which one before doing anything.",
     "More tools: create_task (preview first, confirm=true only after a yes; undo_create_task within 24 h) · list_design_sheets / get_design_sheet (Design Dashboard) · list_content_calendar (Content Calendar, read only) · list_content_albums / get_content_album_images (Content menu). Searching a child SKU code finds its parent product. Always give the user erp_link links — they cannot see the photos you see unless their app shows the gallery box.",
     "SHOPS: listing_status (which shops / what is missing) · prepare_listing (ERP listing drafts only — never touches the shop; you may write shop-specific titles/descriptions in texts, show them first) · publish_listing (call WITHOUT confirm first and SHOW every draft card; display='hide' needs confirm=true after a yes; display='onsale' needs the user to type/say exactly 'ยืนยันเปิดขาย' — pass it as confirm_phrase; never put it there yourself). TikTok = Seller Center draft only; Lazada closed. undo_last within 1 h closes a sent product.",
+    "FIELDS: describe_fields tells every field of the product page, which tool fills it and which are empty — use it instead of guessing. SKU prices (list_price / fake_price) and shop colour names go through save_product_fields skus[] (price_warnings need the user's OK); new SKUs = add_skus; SKU code = rename_sku_code (unused SKUs only). Shop-specific fields (shop category incl. LINE category, category attributes like Material, parcel weight, Lazada highlights) = listing_draft_fields → edit_listing_draft. check_shop_prices compares shop prices with the ERP. After saving, tell the user what is still missing (the result lists it).",
     "MEMORY: whoami.memories = facts this user or their team asked the assistant to remember ([ทีม] = team) — use them without reading them out. When the user says 'จำไว้ว่า…' / 'remember…' call remember; 'ลืมเรื่อง…' / 'forget…' call forget (both confirm first). The same memory is used by the ERP mic and LINE; the user manages it on whoami.assistant_page. Follow whoami.assistant_prefs: remember=false → don't offer to remember; voice_short=false → normal-length voice answers; links_to_line=false → don't offer send_to_me unless asked.",
     "VOICE: if the user is talking by voice (voice mode, short spoken messages), answer in at most 2-3 short sentences; if a tool result has a say field, speak that; lists at most 5 items then offer to continue; never read links, ids or JSON aloud — offer send_to_me to send links/photos/long text to their LINE; before any save, say a one-sentence summary and wait for a clear spoken yes (ยืนยัน / ใช่ / ok); after saving mention they can say ย้อนเมื่อกี้ (undo_last). Spoken codes are fine (ทีทีเอ็มศูนย์ศูนย์สี่ = TTM004) — pass them as heard; if a tool returns did_you_mean, read the choices back. Useful voice tools: daily_briefing (สรุปงานวันนี้) · search_erp (หา… anything) · add_note · add_subtask · undo_last · send_to_me.",
     "Task readiness flow: group missing items as (1) you can fill now (2) need the user — offer numbered options from the real pick lists (3) cannot be done here (photos, prices, listings → give the ERP link). Never invent sizes or weights; read numbers only from spec photos. Preview all changes, save only after a clear yes, then report the new readiness score.",

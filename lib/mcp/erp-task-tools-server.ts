@@ -16,13 +16,14 @@ import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/pro
 import { createDraft } from "@/lib/ai-drafts-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
-import { checkNewParent, cleanNewParent, createNewParentDirect, createNewParentDraft } from "@/lib/ai-new-product-drafts-server";
+import { checkNewParent, cleanNewParent, createNewParentDirect, createNewParentDraft, NEW_PARENT_ENTITY } from "@/lib/ai-new-product-drafts-server";
+import { shopReadinessBrief } from "@/lib/mcp/erp-product-tools-server";
 import { findTransition, listCreativeWorkflow, REVIEW_KINDS } from "@/lib/creative-statuses-server";
 import { bodyFromTemplate, loadTemplateContext, matchTemplate, templatesFor } from "@/lib/task-template-apply";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { writeAudit } from "@/lib/audit";
 import { docCodeFromSpeech, looksSpoken, spokenToCode } from "@/lib/voice-code";
-import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, readsThai } from "@/lib/ai-connect";
+import { AI_PARENT_EXTRA_FIELDS, ENGRAVE_OPTIONS, AI_SKU_FIELDS, aiFieldLabel, cleanFieldsPatch, priceWarnings, readsThai } from "@/lib/ai-connect";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -76,7 +77,7 @@ export const TASK_TOOLS = [
     description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); 'warranty' → warranty choices; 'parcel_size' → parcel sizes (id + name + box size); 'size_description' / 'special_description' → id + name + text; 'engrave_mode' → none / optional / required; 'platform_category' → central listing categories (หมวดกลางสำหรับลงขาย · used for listings + photo checklist — different from 'category'). Save only values from these lists.",
     inputSchema: {
       type: "object",
-      properties: { field: { type: "string", enum: ["category", "platform_category", "warranty", "parcel_size", "size_description", "special_description", "engrave_mode"] }, query: { type: "string" } },
+      properties: { field: { type: "string", enum: ["category", "platform_category", "warranty", "parcel_size", "size_description", "special_description", "engrave_mode", "collection"] }, query: { type: "string" } },
       required: ["field"],
       additionalProperties: false,
     },
@@ -84,8 +85,8 @@ export const TASK_TOOLS = [
   },
   {
     name: "save_product_fields",
-    title: "Save product fields (category, warranty, size, weight, SKU colours)",
-    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g, handle_drop_cm, strap_drop_cm, strap_drop_max_cm (numbers > 0, read from spec photos or asked — never guessed), custom_size (free text), show_weight (true/false), engrave_mode (none/optional/required), parcel_size_id, size_description_id, special_description_id , platform_category_id (central listing category) (ids from get_field_options). skus: [{sku: code, color_th?, color?}] — color = English colour name. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
+    title: "Save product fields (category, warranty, size, weight, SKU colours and prices)",
+    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g, handle_drop_cm, strap_drop_cm, strap_drop_max_cm (numbers > 0, read from spec photos or asked — never guessed), custom_size (free text), show_weight (true/false), engrave_mode (none/optional/required), parcel_size_id, size_description_id, special_description_id , platform_category_id (central listing category) (ids from get_field_options). skus: [{sku: code, color_th?, color?, list_price?, fake_price?}] — color = English colour name; list_price = selling price, fake_price = full/strikethrough price (baht). Prices below 30 or above 260,000 (TikTok limits), 1-baht test prices and full price ≤ selling price come back as price_warnings and are NOT saved unless accept_price_warnings=true after the user agreed. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
     inputSchema: {
       type: "object",
       properties: {
@@ -104,13 +105,15 @@ export const TASK_TOOLS = [
             engrave_mode: { type: "string", enum: ["none", "optional", "required"], description: "Name engraving" },
             platform_category_id: { type: "string", description: "Central listing category id (get_field_options field=platform_category)" },
             parcel_size_id: { type: "string" }, size_description_id: { type: "string" }, special_description_id: { type: "string" },
+            collection_id: { type: "string", description: "get_field_options field=collection" }, size_not_needed: { type: "boolean", description: "Product needs no size (e.g. keychain)" },
           },
           additionalProperties: false,
         },
         skus: {
           type: "array",
-          items: { type: "object", properties: { sku: { type: "string", description: "SKU code" }, color_th: { type: "string" }, color: { type: "string", description: "English colour name" } }, required: ["sku"], additionalProperties: false },
+          items: { type: "object", properties: { sku: { type: "string", description: "SKU code" }, color_th: { type: "string" }, color: { type: "string", description: "English colour name" }, color_platform_th: { type: "string", description: "Colour name shown on shops (TH)" }, color_platform_en: { type: "string" }, name_en: { type: "string", description: "SKU English name" }, list_price: { type: "number", description: "Selling price (baht)" }, fake_price: { type: "number", description: "Full / strikethrough price (baht)" } }, required: ["sku"], additionalProperties: false },
         },
+        accept_price_warnings: { type: "boolean", description: "true only after the user heard the price_warnings and still wants these prices" },
         user_confirmed: { type: "boolean", description: "Must be true: the user saw the preview and agreed" },
       },
       required: ["id", "user_confirmed"],
@@ -452,6 +455,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
         out: (r) => ({ id: r.id, name: r.name, box_cm: r.size_text || [r.width_cm, r.length_cm, r.height_cm].filter((x) => x != null).join(" x ") || undefined }) },
       size_description: { table: "size_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
       special_description: { table: "special_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
+      collection: { table: "collections", cols: "id, name", out: (r) => ({ id: r.id, name: r.name }) },
     };
     const lk = LOOKUP[String(args.field)];
     if (lk) {
@@ -488,11 +492,20 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     skuArg = skuIn.map((s) => {
       const id = byCode.get(String(s.sku ?? "").trim().toLowerCase());
       if (!id) unknown.push(String(s.sku ?? "?"));
-      return { sku_id: id ?? "", color_th: s.color_th, color: s.color };
+      return { sku_id: id ?? "", code: String(s.sku ?? ""), color_th: s.color_th, color: s.color, color_platform_th: s.color_platform_th, color_platform_en: s.color_platform_en, name_en: s.name_en, list_price: s.list_price, fake_price: s.fake_price };
     });
     if (unknown.length) return err(`SKU not in this product: ${unknown.join(", ")}`);
   }
   const { patch, rejected } = cleanFieldsPatch(f, skuArg);
+  // เตือนราคา (A1): ต่ำ/สูงเกินเกณฑ์ TikTok · 1 บาท · ราคาเต็ม ≤ ราคาขาย → ต้องให้ผู้ใช้ยืนยันก่อน
+  const priceRows = skuArg.map((s) => {
+    const lp = patch[`sku:${String(s.sku_id)}:list_price`], fp = patch[`sku:${String(s.sku_id)}:fake_price`];
+    return { code: String(s.code ?? ""), list_price: lp == null ? null : Number(lp), fake_price: fp == null ? null : Number(fp) };
+  }).filter((r) => r.list_price != null || r.fake_price != null);
+  const pw = priceWarnings(priceRows);
+  if (pw.length && args.accept_price_warnings !== true) {
+    return json({ result: "needs_confirmation", price_warnings: pw, next: "Read these warnings to the user. Save only if they still want these prices: call again with accept_price_warnings=true." });
+  }
   if (!Object.keys(patch).length) return err(`Nothing to save.${rejected.length ? ` Not accepted: ${rejected.join(", ")}` : ""} Fields: ${AI_PARENT_EXTRA_FIELDS.map((x) => x.key).join(", ")} + skus[{sku, ${AI_SKU_FIELDS.map((x) => x.key).join(", ")}}]`);
   const bad = await checkOptionValues(ctx.admin, patch);
   if (bad) return err(bad);
@@ -519,6 +532,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     if (fr.ok) result.readiness = `${b?.readiness_total ? `${b.readiness_done}/${b.readiness_total}` : "?"} → ${fr.sum.done}/${fr.sum.total}${ctx.mode === "draft" ? " (draft not applied yet)" : ""}`;
   }
   if (rejected.length) result.not_accepted = rejected;
+  if (ctx.mode !== "draft" && result.result === "saved") result.shops_after = await shopReadinessBrief(ctx, parentId);
   return json(result);
 }
 
@@ -679,12 +693,18 @@ async function updateTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>):
     if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) return err("due_date must be YYYY-MM-DD.");
     if (due !== (t.due_date ?? "").slice(0, 10)) { body.due_date = due; before.due_date = t.due_date; changes.due_date = { old: t.due_date, new: due }; }
   }
+  const pendingDrafts: { id: string; code: string; fields: Record<string, unknown> }[] = [];
   const resolve = async (codes: unknown) => {
     const out: { id: string; code: string | null }[] = [];
     for (const c of (Array.isArray(codes) ? codes : []).map((x) => clean(x, 60)).filter(Boolean).slice(0, 20)) {
       const hits = await searchParentSkus(ctx.admin, c, 3);
       const hit = hits.find((h) => (h.code ?? "").toLowerCase() === c.toLowerCase()) ?? hits.find((h) => h.matched_sku?.toLowerCase() === c.toLowerCase()) ?? (hits.length === 1 ? hits[0] : null);
-      if (hit) out.push({ id: hit.id, code: hit.code }); else unmatched.push(`product "${c}" not found`);
+      if (hit) { out.push({ id: hit.id, code: hit.code }); continue; }
+      // ยังไม่มีสินค้า แต่มีร่างสินค้าใหม่รออนุมัติรหัสนี้ → ผูกล่วงหน้า (อนุมัติแล้วผูกให้เอง)
+      const { data: dr } = await ctx.admin.from("ai_drafts").select("id, fields").eq("entity_type", NEW_PARENT_ENTITY).in("status", ["pending", "returned"]);
+      const draft = ((dr ?? []) as { id: string; fields: Record<string, unknown> }[]).find((d) => String(d.fields?.code ?? "").toLowerCase() === c.toLowerCase());
+      if (draft) pendingDrafts.push({ id: draft.id, code: String(draft.fields.code), fields: draft.fields });
+      else unmatched.push(`product "${c}" not found`);
     }
     return out;
   };
@@ -695,6 +715,13 @@ async function updateTaskTool(ctx: AiConnectCtx, args: Record<string, unknown>):
     if (next.join() !== curIds.join()) { body.parent_sku_ids = next; before.parent_sku_ids = curIds; changes.products = { old: curIds.length, new: next.length }; }
   }
   if (unmatched.length) return err(`Fix these first (ask the user): ${unmatched.join(" · ")}`);
+  if (pendingDrafts.length && !Object.keys(body).length) {
+    // แค่ผูกร่างสินค้าใหม่ → เขียน task_id ในร่าง (อนุมัติแล้ว applyNewParentDraft ผูกให้เอง)
+    if (args.confirm !== true) return json({ say: ctx.lang === "th" ? `${pendingDrafts.map((d) => d.code).join(", ")} ยังเป็นร่างรออนุมัติ จะผูกกับงาน ${t.task_no} ไว้ล่วงหน้า อนุมัติแล้วผูกให้เอง ยืนยันไหมครับ` : `${pendingDrafts.map((d) => d.code).join(", ")} is still a draft awaiting approval — link it to ${t.task_no} in advance (linked on approval). Confirm?`, next: "Call again with confirm=true after a yes." });
+    for (const d of pendingDrafts) await ctx.admin.from("ai_drafts").update({ fields: { ...d.fields, task_id: t.id }, updated_at: new Date().toISOString() }).eq("id", d.id);
+    await writeAudit(ctx.admin, { action: "ai_connect.task_update", entityType: "creative_task", entityId: t.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { task_no: t.task_no, before: {}, linked_drafts: pendingDrafts.map((d) => d.code), via: viaLabel(ctx.token.client), changes: { draft_link: { old: null, new: pendingDrafts.map((d) => d.code).join(", ") } } } });
+    return json({ say: ctx.lang === "th" ? "ผูกไว้ล่วงหน้าแล้วครับ อนุมัติร่างเมื่อไหร่จะผูกเข้างานให้เอง" : "Linked in advance — it joins the task when the draft is approved.", result: "linked_draft", drafts: pendingDrafts.map((d) => d.code) });
+  }
   if (!Object.keys(body).length) return json({ say: ctx.lang === "th" ? "ไม่มีอะไรเปลี่ยนครับ" : "Nothing to change.", task_no: t.task_no });
   const view = {
     task_no: t.task_no, title: t.title,

@@ -107,7 +107,9 @@ describe("ai-connect · รอบ 3 ช่องเพิ่ม (หมวด/�
   const SKU = "11111111-2222-3333-4444-555555555555";
   it("คีย์สี SKU เข้า-ออกได้ · ปฏิเสธคอลัมน์อื่น", () => {
     expect(parseSkuKey(skuKey(SKU, "color"))).toEqual({ skuId: SKU, col: "color" });
-    expect(parseSkuKey(`sku:${SKU}:color_platform_en`)).toBeNull();
+    expect(parseSkuKey(`sku:${SKU}:standard_price`)).toBeNull();   // ราคาทุนห้าม (สเปก A1)
+    expect(parseSkuKey(`sku:${SKU}:list_price`)).toEqual({ skuId: SKU, col: "list_price" });
+    expect(cleanFieldsPatch({}, [{ sku_id: SKU, list_price: "1,290", fake_price: -5 }])).toEqual({ patch: { [`sku:${SKU}:list_price`]: "1290" }, rejected: ["fake_price -5 (ราคาไม่ถูกต้อง)"] });
     expect(isParentKey("category_id")).toBe(true);
     expect(isParentKey("platform_description")).toBe(false);
   });
