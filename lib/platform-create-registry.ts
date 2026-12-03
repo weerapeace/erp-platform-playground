@@ -25,8 +25,9 @@ export type PlatformCreator = {
 /**
  * Lazada: ตัวสร้างพร้อมแล้ว (lib/lazada-create-plan + /api/lazada/create-product) แต่ Lazada ปิดการสร้างสินค้าผ่าน API ช่วงแคมเปญ
  * (เจอ 2026-11-10 "sellers will be blocked from creating products … Only Stock and Price updates") → เปิดเมื่อพ้นแคมเปญ + ทดสอบ 1 ตัว
+ * 2026-12-03 เจ้าของสั่ง "เปิดและทดสอบ" → เปิดแล้ว · ⚠️ ช่วงแคมเปญใหญ่ (เช่น 12.12) Lazada อาจปิดอีก → ตัวสร้างแปลข้อความ Lazada ให้คนอ่านเอง (lazErrorText)
  */
-export const LAZADA_CREATE_LIVE = false;
+export const LAZADA_CREATE_LIVE = true;
 
 /**
  * Shopee (เฟส 5 · เจ้าของ "เริ่ม 5A" 2026-11-15): lib/shopee-create-plan + /api/shopee/create-product
@@ -40,6 +41,7 @@ export const PLATFORM_CREATORS: Record<string, PlatformCreator> = {
   lazada: {
     code: "lazada", label: "Lazada", endpoint: "/api/lazada/create-product", live: LAZADA_CREATE_LIVE,
     notLiveReason: "ดูก่อนส่ง + บันทึกร่างได้ · ลงจริงเปิดเมื่อ Lazada ให้สร้างสินค้าอีกครั้ง (ปิดช่วงแคมเปญ)",
+    note: "ลงแบบ \"ปิดขาย\" (หรือเปิดขายทันทีถ้าเลือกในขั้นยืนยัน) + สต๊อก 0 — ตรวจในลิ้นชักสินค้าบนร้าน แล้วค่อยเปิดขาย · ช่วงแคมเปญใหญ่ Lazada อาจไม่ให้สร้างสินค้า",
   },
   shopee: {
     code: "shopee", label: "Shopee", endpoint: "/api/shopee/create-product", live: SHOPEE_CREATE_LIVE,
