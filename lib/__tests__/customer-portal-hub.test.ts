@@ -54,3 +54,18 @@ describe("portal short links on company domain", () => {
     expect(isPortalTarget(null)).toBe(false);
   });
 });
+
+import { NO_BRAND_GROUP, groupShopsByBrand } from "@/lib/customer-portal-hub";
+describe("group shops by brand", () => {
+  const shop = (id: string, brands: string[], linked = 0) => ({
+    id, name: id, code: "", open_orders: 0, open_bills: 0, brands: brands.map((b) => ({ id: b, name: b })),
+    people: Array.from({ length: linked }, (_, i) => ({ id: `${id}${i}`, status: "linked" as const, name: "x", role: null, sections: null, conversation_id: null })),
+  });
+  it("one group per brand, multi-brand shop in each, no-brand last", () => {
+    const g = groupShopsByBrand([shop("a", ["Good Goods"], 1), shop("b", []), shop("c", ["Findig"]), shop("d", ["Findig", "Good Goods"])]);
+    expect(g.map((x) => x.name)).toEqual(["Findig", "Good Goods", "ยังไม่ตั้งแบรนด์"]);
+    expect(g[0].shops.map((s) => s.id)).toEqual(["c", "d"]);
+    expect(g[1].linked).toBe(1);
+    expect(g[2].key).toBe(NO_BRAND_GROUP);
+  });
+});

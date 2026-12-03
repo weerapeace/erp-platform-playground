@@ -18,7 +18,7 @@ import { Icon } from "@/components/icon";
 import { QrCode, useQrDataUrl } from "@/components/qr-code";
 import { apiFetch } from "@/lib/api";
 import { PORTAL_SECTION_META, type PortalSection } from "@/lib/customer-portal";
-import { readyCount, shopReadiness, type HubGlobal, type HubShop } from "@/lib/customer-portal-hub";
+import { groupShopsByBrand, readyCount, shopReadiness, type HubGlobal, type HubShop } from "@/lib/customer-portal-hub";
 
 const PortalView = dynamic(() => import("@/app/a/portal-view").then((m) => m.PortalView), { ssr: false, loading: () => <div className="py-10 text-center text-sm text-slate-400">กำลังโหลด…</div> });
 
@@ -41,6 +41,8 @@ export default function CustomerPortalHubPage() {
   const [pickId, setPickId] = useState<string | null>(null);
   const [links, setLinks] = useState<Record<string, Links>>({});
   const [linkBusy, setLinkBusy] = useState(false);
+  /** กลุ่มแบรนด์ที่ผู้ใช้กดพับ/กางเอง (ไม่กด = กลุ่มเกิน 6 สาขาพับไว้ก่อน · กำลังค้น = กางหมด) */
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     setErr(null);
@@ -57,6 +59,7 @@ export default function CustomerPortalHubPage() {
     return (shops ?? []).filter((s) => !k || `${s.name} ${s.code} ${s.brands.map((b) => b.name).join(" ")} ${s.people.map((p) => p.name).join(" ")}`.toLowerCase().includes(k));
   }, [shops, q]);
   const shop = shops?.find((s) => s.id === pickId) ?? null;
+  const groups = useMemo(() => groupShopsByBrand(filtered), [filtered]);
 
   // ลิงก์ของร้านที่เลือก (สร้างครั้งแรก = ลิงก์สั้นใหม่ · ครั้งต่อไปใช้ของเดิม)
   useEffect(() => {
@@ -77,30 +80,45 @@ export default function CustomerPortalHubPage() {
 
   if (permsReady && !mayView) return <PlaygroundShell><AccessDenied message="หน้านี้สำหรับคนที่ดูใบสั่งขายได้ (so.view)" /></PlaygroundShell>;
 
+  const shopRow = (s: HubShop) => {
+    const steps = global ? shopReadiness(s, global) : [];
+    const linked = s.people.filter((p) => p.status === "linked").length;
+    const pending = s.people.filter((p) => p.status === "pending").length;
+    return (
+      <button key={s.id} type="button" onClick={() => setPickId(s.id)} title={s.name}
+        className={`flex w-full items-center gap-2 py-2.5 pl-6 pr-3 text-left hover:bg-slate-50 ${s.id === pickId ? "bg-indigo-50/70" : ""}`}>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-slate-800">{s.name}</div>
+          <div className="truncate text-[11px] text-slate-500">งานค้าง {s.open_orders}{s.open_bills ? ` · บิลรอชำระ ${s.open_bills}` : ""}</div>
+        </div>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${linked ? "bg-emerald-50 text-emerald-700" : pending ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>
+          {linked ? `ผูก ${linked} คน` : pending ? `รอยืนยัน ${pending}` : "ยังไม่ผูก"}
+        </span>
+        {steps.length > 0 && <span className="shrink-0 text-[11px] text-slate-400">{readyCount(steps)}/{steps.length}</span>}
+      </button>
+    );
+  };
   const list = (
     <div className="space-y-2">
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นร้าน / แบรนด์ / ชื่อคน…" className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-        {filtered.length === 0 && <div className="p-6 text-center text-sm text-slate-500">{shops?.length ? "ไม่พบร้านที่ค้น" : "ยังไม่มีร้าน — ตั้งลูกค้าประจำแบรนด์ หรือส่ง QR ให้ลูกค้าก่อน"}</div>}
-        {filtered.map((s) => {
-          const steps = global ? shopReadiness(s, global) : [];
-          const linked = s.people.filter((p) => p.status === "linked").length;
-          const pending = s.people.filter((p) => p.status === "pending").length;
-          return (
-            <button key={s.id} type="button" onClick={() => setPickId(s.id)}
-              className={`flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-slate-50 ${s.id === pickId ? "bg-indigo-50/70" : ""}`}>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium text-slate-800">{s.name}</div>
-                <div className="truncate text-[11px] text-slate-500">{s.brands.length ? s.brands.map((b) => b.name).join(", ") : "ยังไม่ตั้งแบรนด์"} · งานค้าง {s.open_orders}</div>
-              </div>
-              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${linked ? "bg-emerald-50 text-emerald-700" : pending ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>
-                {linked ? `ผูก ${linked} คน` : pending ? `รอยืนยัน ${pending}` : "ยังไม่ผูก"}
+      {filtered.length === 0 && <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">{shops?.length ? "ไม่พบร้านที่ค้น" : "ยังไม่มีร้าน — ตั้งลูกค้าประจำแบรนด์ หรือส่ง QR ให้ลูกค้าก่อน"}</div>}
+      {groups.map((g) => {
+        const open = q.trim() ? true : openGroups[g.key] ?? (g.shops.length <= 6 || g.shops.some((x) => x.id === pickId));
+        return (
+          <div key={g.key} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <button type="button" onClick={() => setOpenGroups((m) => ({ ...m, [g.key]: !open }))} aria-expanded={open}
+              className="flex w-full items-center gap-2 bg-slate-50 px-3 py-2 text-left hover:bg-slate-100">
+              <Icon name={open ? "chevron-down" : "chevron-right"} className="shrink-0 text-slate-400" />
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{g.name}</span>
+              <span className="shrink-0 text-[11px] text-slate-500">{g.shops.length} สาขา</span>
+              <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${g.linked ? "bg-emerald-50 text-emerald-700" : g.pending ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-500"}`}>
+                {g.linked ? `ผูก ${g.linked} คน` : g.pending ? `รอยืนยัน ${g.pending}` : "ยังไม่ผูก"}
               </span>
-              {steps.length > 0 && <span className="shrink-0 text-[11px] text-slate-400">{readyCount(steps)}/{steps.length}</span>}
             </button>
-          );
-        })}
-      </div>
+            {open && <div className="divide-y divide-slate-100 border-t border-slate-100">{g.shops.map(shopRow)}</div>}
+          </div>
+        );
+      })}
     </div>
   );
 

@@ -87,3 +87,23 @@ export const shortCodeOf = (shortUrl: string | null | undefined): string | null 
   const c = String(shortUrl ?? "").split("/").pop() ?? "";
   return /^[a-z0-9][a-z0-9-]{1,39}$/.test(c) ? c : null;
 };
+
+// ---------- จัดกลุ่มรายชื่อร้านตามแบรนด์ (เจ้าของขอ 2026-12-03 "บางทีมีหลายสาขา") ----------
+export const NO_BRAND_GROUP = "__none__";
+export type HubBrandGroup = { key: string; name: string; shops: HubShop[]; linked: number; pending: number };
+/** แบรนด์ละกลุ่ม (ร้านที่มีหลายแบรนด์ = อยู่ทุกกลุ่มของมัน) · เรียงตามชื่อแบรนด์ · ร้านที่ยังไม่ตั้งแบรนด์ = กลุ่มท้ายสุด · ลำดับร้านในกลุ่มคงตามที่ส่งมา */
+export function groupShopsByBrand(shops: HubShop[]): HubBrandGroup[] {
+  const map = new Map<string, HubBrandGroup>();
+  const add = (key: string, name: string, s: HubShop) => {
+    const g = map.get(key) ?? { key, name, shops: [], linked: 0, pending: 0 };
+    g.shops.push(s);
+    g.linked += s.people.filter((p) => p.status === "linked").length;
+    g.pending += s.people.filter((p) => p.status === "pending").length;
+    map.set(key, g);
+  };
+  for (const s of shops) {
+    if (!s.brands.length) add(NO_BRAND_GROUP, "ยังไม่ตั้งแบรนด์", s);
+    for (const b of s.brands) add(b.id, b.name, s);
+  }
+  return [...map.values()].sort((a, b) => (a.key === NO_BRAND_GROUP ? 1 : 0) - (b.key === NO_BRAND_GROUP ? 1 : 0) || a.name.localeCompare(b.name, "th"));
+}
