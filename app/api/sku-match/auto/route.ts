@@ -4,6 +4,8 @@
  *   GET ?detail=1&batch= → ผลของชุด (ทุกแถว + สถานะปัจจุบัน + รูป) · ไม่ส่ง batch = ชุดล่าสุด
  *   POST { action: "step", batch, map, create, shops?, limit?, scope? } → ทำ 1 ส่วน (เรียกซ้ำจน remaining = 0) · สร้าง SKU ต้องมี products.create
  *   POST { action: "undo", batch } → ย้อนทั้งชุดทีละส่วน
+ *   GET ?new_colors=1 → สีที่ขาดใต้รุ่น + SKU สีที่ยังไม่ผูกรุ่น · POST { action: "new_colors", batch, colours:[{colour_code,name}] } → สร้างทีละส่วน
+ *   POST { action: "link_orphans", ids } / { action: "unlink_orphans", link_id } → ผูก/เลิกผูก SKU สีกับรุ่น (products.edit)
  *   POST { action: "ignore_rows", batch, keys } → ตั้งไม่ต้องจับคู่รายตัว (ย้อน = redo_rows)
  *   POST { action: "repair", batch } → บันทึกคู่ที่ค้าง (SKU ที่สร้างแล้วแต่บันทึกคู่ไม่สำเร็จ)
  *   POST { action: "review", batch, keys, on } · { action: "undo_rows" | "redo_rows", batch, keys } → รายตัว
@@ -13,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { previewAuto, applyStep, undoStep, listBatches, loadBatchDetail, setReviewed, undoRows, redoRows, repairBatch, ignoreRows } from "@/lib/sku-auto-match-server";
+import { previewAuto, applyStep, undoStep, listBatches, loadBatchDetail, setReviewed, undoRows, redoRows, repairBatch, ignoreRows, loadNewColours, createNewColoursStep, linkOrphans, unlinkOrphans } from "@/lib/sku-auto-match-server";
 import { isStockShop, type StockShop } from "@/lib/online-stock";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +28,7 @@ export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   try {
     const admin = supabaseAdmin();
+    if (sp.get("new_colors") === "1") return NextResponse.json(await loadNewColours(admin));
     if (sp.get("detail") === "1") {
       const batch = sp.get("batch");
       if (batch && !BATCH_RE.test(batch)) return NextResponse.json({ error: "ไม่พบชุด" }, { status: 400 });
@@ -41,8 +44,18 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
-  let body: { action?: string; batch?: string; map?: boolean; create?: boolean; ignore?: boolean; shops?: unknown; limit?: unknown; scope?: unknown; keys?: unknown; on?: boolean };
+  let body: { action?: string; batch?: string; map?: boolean; create?: boolean; ignore?: boolean; colours?: unknown; ids?: unknown; link_id?: string; shops?: unknown; limit?: unknown; scope?: unknown; keys?: unknown; on?: boolean };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
+  const { data: { user: u0 } } = await supabaseFromRequest(request).auth.getUser();
+  const actor0 = { id: u0?.id ?? null, name: u0?.email ?? null };
+  // ผูก SKU สีกับรุ่น (ไม่ต้องมีชุด) — แก้ข้อมูลสินค้า ต้องมีสิทธิ์แก้สินค้า
+  if (body.action === "link_orphans" || body.action === "unlink_orphans") {
+    if (!(await apiCan(request, "products.edit"))) return NextResponse.json({ error: "ต้องมีสิทธิ์แก้สินค้า" }, { status: 403 });
+    try {
+      if (body.action === "link_orphans") return NextResponse.json(await linkOrphans(supabaseAdmin(), Array.isArray(body.ids) ? body.ids.map(String).slice(0, 5000) : [], actor0));
+      return NextResponse.json(await unlinkOrphans(supabaseAdmin(), String(body.link_id ?? ""), actor0));
+    } catch (e) { console.error("[sku-match/auto orphans]", e); return NextResponse.json({ error: "ทำรายการไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 }); }
+  }
   const batch = String(body.batch ?? "").trim();
   if (!BATCH_RE.test(batch)) return NextResponse.json({ error: "ไม่พบชุด" }, { status: 400 });
   const keys = Array.isArray(body.keys) ? body.keys.map(String).filter((k) => k.includes("|")).slice(0, 5000) : [];
@@ -62,6 +75,12 @@ export async function POST(request: NextRequest) {
       case "undo_rows": if (!keys.length) break; return NextResponse.json(await undoRows(admin, batch, keys, actor));
       case "redo_rows": if (!keys.length) break; return NextResponse.json(await redoRows(admin, batch, keys, actor));
       case "repair": return NextResponse.json(await repairBatch(admin, batch, actor));
+      case "new_colors": {
+        if (!(await apiCan(request, "products.create"))) return NextResponse.json({ error: "สร้าง SKU ต้องมีสิทธิ์เพิ่มสินค้า" }, { status: 403 });
+        const colours = Array.isArray(body.colours) ? (body.colours as { colour_code?: unknown; name?: unknown }[]).map((c) => ({ colour_code: String(c.colour_code ?? ""), name: String(c.name ?? "").slice(0, 80) })).filter((c) => c.colour_code).slice(0, 500) : [];
+        if (!colours.length) break;
+        return NextResponse.json(await createNewColoursStep(admin, { batch, colours, actor }));
+      }
       case "ignore_rows": if (!keys.length) break; return NextResponse.json(await ignoreRows(admin, batch, keys, actor));
     }
     return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });

@@ -64,7 +64,7 @@ export function AutoMatchResultsView({ initialBatch }: { initialBatch?: string |
   const rows: Row[] = useMemo(() => (d?.rows ?? []).map((r) => ({
     ...r,
     sku_text: `${r.batch_sku_code ?? ""} ${r.sku_name ?? ""}`,
-    kind_text: r.action === "ignore" ? "ไม่ต้องจับคู่" : r.is_new ? "SKU ใหม่" : "SKU เดิม",
+    kind_text: r.action === "ignore" ? "ไม่ต้องจับคู่" : r.action === "new_color" ? "สีใหม่" : r.is_new ? "SKU ใหม่" : "SKU เดิม",
     state_text: r.status === "ignored" ? "ไม่ต้องจับคู่" : r.status === "undone" ? "ย้อนแล้ว" : r.status === "changed" ? `เปลี่ยนเป็น ${r.current_sku_code ?? "SKU อื่น"}` : r.ok_by ? "ตรวจแล้ว" : "ยังไม่ตรวจ",
     sale_text: `${LISTING_STATE_LABEL[r.listing_state]}${r.shop_stock != null ? ` · สต็อกบนร้าน ${r.shop_stock}` : ""} · ${r.sold_365 ? `ขาย 1 ปี ${r.sold_365} ชิ้น` : "ไม่มีขายใน 1 ปี"}`,
   })), [d]);
@@ -129,7 +129,7 @@ export function AutoMatchResultsView({ initialBatch }: { initialBatch?: string |
           <HoverImage url={r.sku_image} size={36} previewSize={320} alt={r.batch_sku_code ?? ""} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1"><span className="font-mono text-xs text-slate-800">{r.batch_sku_code ?? "—"}</span>
-              <span className={`rounded px-1.5 py-px text-[10px] ${r.is_new ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}`}>{r.is_new ? "ใหม่" : "เดิม"}</span>
+              <span className={`rounded px-1.5 py-px text-[10px] ${r.is_new ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}`}>{r.action === "new_color" ? "สีใหม่" : r.is_new ? "ใหม่" : "เดิม"}</span>
               {r.sku_active === false && <span className="rounded bg-slate-100 px-1.5 py-px text-[10px] text-slate-500">ปิดอยู่</span>}</div>
             <div className="truncate text-[11px] text-slate-500">{r.sku_name ?? ""}{r.sku_price != null ? ` · ฿${n0(r.sku_price)}` : ""}</div>
           </div>

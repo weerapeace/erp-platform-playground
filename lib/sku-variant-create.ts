@@ -30,7 +30,7 @@ export async function findParentForSku(admin: Admin, sku: { parent_sku_id?: stri
   return null;
 }
 
-export async function createVariantSkus(admin: Admin, input: { parent_sku_id?: string | null; base_sku_id?: string | null; dimension2_name?: string; rows: VariantInRow[]; actor: { id: string | null; name: string | null }; via?: string }): Promise<VariantCreateResult> {
+export async function createVariantSkus(admin: Admin, input: { parent_sku_id?: string | null; base_sku_id?: string | null; dimension2_name?: string; rows: VariantInRow[]; actor: { id: string | null; name: string | null }; via?: string; /** คัดลอกหน่วยนับจาก SKU ต้นแบบ (2026-12-03 — เดิม SKU ไซซ์ไม่มีหน่วย) */ copy?: { uom_id?: string | null; purchase_uom_id?: string | null } }): Promise<VariantCreateResult> {
   const fail = (error: string): VariantCreateResult => ({ ok: false, created: 0, skipped: [], skus: [], error });
   let parent_sku_id = (input.parent_sku_id ?? "").trim();
   if (!parent_sku_id && input.base_sku_id) {
@@ -74,6 +74,8 @@ export async function createVariantSkus(admin: Admin, input: { parent_sku_id?: s
       attribute_values,
       // ตัวสี (master) = ไม่ขายตรง (sale_ok=false) · ตัวขาย = ขายได้
       is_active: true, sale_ok: !r.is_master, purchase_ok: true,
+      ...(input.copy?.uom_id ? { uom_id: input.copy.uom_id } : {}),
+      ...(input.copy?.purchase_uom_id ? { purchase_uom_id: input.copy.purchase_uom_id } : {}),
     };
   });
   const { data: inserted, error } = await admin.from("skus_v2").insert(payload).select("id, code");

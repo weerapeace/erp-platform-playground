@@ -17,6 +17,8 @@ import { loadMatchQueue, loadShopVariants, saveMatches, type MatchQueueItem, typ
 import { planAutoAll, reasonGroup, listingState, notSelling, type AutoPlan, type ListingState } from "@/lib/sku-auto-match";
 import { loadListingStock, loadSoldMap } from "@/lib/sku-sale-signal-server";
 import { createVariantSkus, findParentForSku } from "@/lib/sku-variant-create";
+import { groupNewColours, type NewColourGroup } from "@/lib/sku-new-colour";
+import { fetchAllPages } from "@/lib/fetch-all";
 import { nameWithSize } from "@/lib/sku-matcher";
 import { STOCK_SHOP_LABEL, isStockShop, type StockShop } from "@/lib/online-stock";
 
@@ -461,4 +463,156 @@ export async function ignoreRows(admin: Admin, batchId: string, keys: string[], 
   await writeKey(admin, reviewKey(batchId), rev);
   await writeAudit(admin, { action: "update", entityType: "marketplace_sku_mappings", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_auto_match.ignore_rows", batch: batchId, saved: r.saved, order_items: back.order_items, deactivated_skus: back.deactivated, changes: r.changes.slice(0, 50) } });
   return { saved: r.saved, order_items: back.order_items, deactivated: back.deactivated };
+}
+
+// ───────────── สร้างสีใหม่ใต้รุ่น (เจ้าของเลือก 2026-12-03 ข้อ 1-6) ─────────────
+
+type CopyFrom = { id: string; code: string; list_price: number | null; uom_id: string | null; purchase_uom_id: string | null };
+export type NewColourRow = NewColourGroup & { copy_from: { code: string; list_price: number | null } | null };
+
+async function allParents(admin: Admin): Promise<Map<string, { id: string; code: string }>> {
+  const rows = await fetchAllPages<{ id: string; code: string; is_active: boolean | null }>((a, b) => admin.from("parent_skus_v2").select("id, code, is_active").order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: { id: string; code: string; is_active: boolean | null }[] | null; error: unknown }>);
+  const out = new Map<string, { id: string; code: string }>(); const dup = new Set<string>();
+  for (const p of rows) { if (p.is_active === false || !p.code) continue; const k = p.code.trim().toUpperCase(); if (out.has(k)) dup.add(k); else out.set(k, { id: p.id, code: p.code }); }
+  for (const k of dup) out.delete(k);   // รหัสรุ่นซ้ำ = ไม่เดา
+  return out;
+}
+
+/** สีที่ใช้คัดลอกราคา/หน่วย: สีของรุ่นที่ไม่ใช่ไซซ์ ราคามากสุด */
+async function copySources(admin: Admin, modelIds: string[]): Promise<Map<string, CopyFrom>> {
+  const out = new Map<string, CopyFrom>();
+  for (const c of chunks(modelIds, 150)) {
+    const { data } = await admin.from("skus_v2").select("id, code, parent_sku_id, list_price, uom_id, purchase_uom_id, vo:attribute_values->variant_option").in("parent_sku_id", c).eq("is_active", true);
+    for (const r of (data ?? []) as unknown as (CopyFrom & { parent_sku_id: string; vo: unknown })[]) {
+      if (r.vo || /^_|NOSKU/i.test(r.code)) continue;   // ไซซ์ / SKU ชั่วคราว (_NOSKU_…) ไม่ใช้เป็นต้นแบบ
+      const cur = out.get(r.parent_sku_id);
+      if (!cur || (Number(r.list_price) || 0) > (Number(cur.list_price) || 0)) out.set(r.parent_sku_id, { id: r.id, code: r.code, list_price: r.list_price == null ? null : Number(r.list_price), uom_id: r.uom_id, purchase_uom_id: r.purchase_uom_id });
+    }
+  }
+  return out;
+}
+
+/** สีที่ขาด (รุ่นมีแล้ว) จากคิวรหัสบนร้านที่ระบบเดาไม่ได้ (ไม่นับตัวที่ไม่ได้ขาย) */
+export async function loadNewColours(admin: Admin): Promise<{ groups: NewColourRow[]; orphans: OrphanRow[] }> {
+  const [all, parents] = await Promise.all([plannedQueue(admin), allParents(admin)]);
+  const items = all.filter((x) => !x.item.suggestion && x.plan.action === "skip").map((x) => ({ key: x.item.key, shop: x.item.shop, code: x.item.code, brand_id: x.item.brand_id, label: x.item.label, listing_id: x.item.listing_id }));
+  // รหัสที่มีแล้ว: เช็กเฉพาะรหัสสี/ไซซ์ที่จะสร้าง
+  const pre = groupNewColours(items, parents, new Set());
+  const want = [...new Set(pre.flatMap((g) => [g.colour_code, ...g.items.map((i) => i.sku_code)]))];
+  const existing = new Set<string>();
+  for (const c of chunks(want, 300)) {
+    const { data } = await admin.from("skus_v2").select("code").in("code", c);
+    for (const r of (data ?? []) as { code: string }[]) existing.add(r.code.trim().toUpperCase());
+  }
+  const groups = groupNewColours(items, parents, existing).map((g) => ({ ...g, items: g.items.filter((i) => !existing.has(i.sku_code) || i.sku_code === g.colour_code) }));
+  const src = await copySources(admin, [...new Set(groups.map((g) => g.model_id))]);
+  const orphans = await loadOrphans(admin, parents);
+  return { groups: groups.map((g) => { const c = src.get(g.model_id); return { ...g, copy_from: c ? { code: c.code, list_price: c.list_price } : null }; }), orphans };
+}
+
+/** สร้างสีที่เลือก (ทีละส่วน ~20 สี/ครั้ง) → สร้าง SKU สี + ไซซ์ (คัดลอกราคา/หน่วยจากสีของรุ่น) → จับคู่ · จดเป็นชุดจับคู่อัตโนมัติ (หน้าผล/ย้อนได้) */
+export async function createNewColoursStep(admin: Admin, opts: { batch: string; colours: { colour_code: string; name: string }[]; actor: Actor }): Promise<{ created: number; mapped: number; done: string[]; errors: string[] }> {
+  const started = Date.now();
+  const batches = await loadBatches(admin);
+  let cur = batches.find((b) => b.id === opts.batch);
+  if (cur?.undone_at) throw new Error("ชุดนี้ถูกย้อนแล้ว");
+  if (!cur) { cur = { id: opts.batch, at: new Date().toISOString(), by: opts.actor.name, mapped: 0, created: 0, order_items: 0, parts: 0, undone_parts: 0, failed_bases: [], failed_notes: [], scope: "สร้างสีใหม่ใต้รุ่น", undone_at: null }; batches.unshift(cur); }
+  const want = new Map(opts.colours.map((c) => [c.colour_code.trim().toUpperCase(), c.name.trim()]));
+  const { groups } = await loadNewColours(admin);
+  const pick = groups.filter((g) => want.has(g.colour_code)).slice(0, 25);
+  const src = await copySources(admin, [...new Set(pick.map((g) => g.model_id))]);
+  const errors: string[] = []; const createdIds: string[] = []; const done: string[] = [];
+  const saves: (MatchSave & { label: string; reason: string; listing_id: string; action: string })[] = [];
+  for (const g of pick) {
+    if (Date.now() - started > TIME_BUDGET_MS) break;
+    const name = want.get(g.colour_code) || g.name;
+    if (!name) { errors.push(`${g.colour_code}: ยังไม่มีชื่อสี — ข้าม`); done.push(g.colour_code); continue; }
+    const c = src.get(g.model_id);
+    const price = c?.list_price ?? null;
+    const rows = [
+      { code: g.colour_code, color: name, list_price: price, name_th: g.colour_code },
+      ...g.sizes.map((sz) => ({ code: g.colour_code + sz, color: name, dim2_value: sz, dim2_code: sz, list_price: price, name_th: nameWithSize(g.colour_code, sz) ?? g.colour_code + sz })),
+    ];
+    const res = await createVariantSkus(admin, { parent_sku_id: g.model_id, dimension2_name: "ไซซ์", rows, actor: opts.actor, via: "sku_new_colour", copy: c ? { uom_id: c.uom_id, purchase_uom_id: c.purchase_uom_id } : undefined });
+    done.push(g.colour_code);
+    if (!res.ok) { errors.push(`${g.colour_code}: ${res.error}`); continue; }
+    const skipped = new Set(res.skipped.map((x) => x.toUpperCase()));
+    for (const x of res.skus) if (!skipped.has(x.code.toUpperCase())) createdIds.push(x.id);
+    const idBy = new Map(res.skus.map((x) => [x.code.toUpperCase(), x.id]));
+    for (const it of g.items) {
+      const id = idBy.get(it.sku_code);
+      if (id) saves.push({ shop: it.shop as StockShop, code: it.code, brand_id: it.brand_id, sku_id: id, method: "code", label: it.label, reason: `สร้างสีใหม่ ${g.colour_code} (${name}) ใต้รุ่น ${g.model_code}`, listing_id: it.listing_id, action: "new_color" });
+    }
+  }
+  let mapped = 0; const orderItems: [string, string, string][] = []; const pairs: PairRec[] = [];
+  for (const part of chunks(saves, 1000)) {
+    try {
+      const r = await saveMatches(admin, part, { collectOrderItems: orderItems });
+      mapped += r.saved;
+      const savedKeys = new Set(r.previous.map((p) => `${p.shop}|${p.code}`));
+      for (const x of part) if (savedKeys.has(`${x.shop}|${x.code}`)) pairs.push([x.shop, x.code, x.sku_id ?? "", x.label, x.reason, x.listing_id, x.action]);
+    } catch (e) { errors.push(`บันทึกคู่: ${(e as Error).message}`); }
+  }
+  if (mapped || createdIds.length) {
+    await writeKey(admin, partKey(opts.batch, cur.parts), { pairs, created_skus: createdIds, order_items: orderItems } satisfies BatchPart);
+    cur.parts++; cur.mapped += mapped; cur.created += createdIds.length; cur.order_items += orderItems.length;
+    await writeAudit(admin, { action: "create", entityType: "skus_v2", entityId: null, actorId: opts.actor.id, actorName: opts.actor.name, metadata: { what: "sku_new_colour.create", batch: opts.batch, colours: done.length, created_skus: createdIds.length, mapped, errors: errors.slice(0, 10), changes: pairs.slice(0, 50).map(([shop, code, sku]) => ({ field: `${shop}:${code}`, old: null, new: sku })) } });
+  }
+  cur.failed_notes = [...(cur.failed_notes ?? []), ...errors].slice(0, 200);
+  await writeKey(admin, BATCHES_KEY, batches.slice(0, 20));
+  return { created: createdIds.length, mapped, done, errors };
+}
+
+// ───────────── ผูก SKU สีที่ยังไม่ผูกรุ่น (ข้อ 6) ─────────────
+
+export type OrphanRow = { sku_id: string; code: string; model_id: string; model_code: string };
+const ORPHAN_LINKS_KEY = "sku_orphan_links";
+
+/** SKU ที่ไม่ได้ผูกรุ่น และรหัสตัดท่อนท้ายแล้วตรงกับรุ่นเดียว (MPU21-01 → MPU21) */
+async function loadOrphans(admin: Admin, parents: Map<string, { id: string; code: string }>): Promise<OrphanRow[]> {
+  const rows = await fetchAllPages<{ id: string; code: string }>((a, b) => admin.from("skus_v2").select("id, code").is("parent_sku_id", null).eq("is_active", true).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: { id: string; code: string }[] | null; error: unknown }>);
+  const out: OrphanRow[] = [];
+  for (const r of rows) {
+    const c = r.code.trim().toUpperCase();
+    const m = c.replace(/[-_][^-_]+$/, "");
+    if (!m || m === c) continue;
+    const p = parents.get(m);
+    if (p) out.push({ sku_id: r.id, code: r.code, model_id: p.id, model_code: p.code });
+  }
+  return out;
+}
+
+export async function linkOrphans(admin: Admin, skuIds: string[], actor: Actor): Promise<{ link_id: string; linked: number }> {
+  const parents = await allParents(admin);
+  const orphans = (await loadOrphans(admin, parents)).filter((o) => skuIds.includes(o.sku_id));
+  let linked = 0;
+  const byModel = new Map<string, string[]>();
+  for (const o of orphans) (byModel.get(o.model_id) ?? byModel.set(o.model_id, []).get(o.model_id)!).push(o.sku_id);
+  for (const [model, ids] of byModel) for (const c of chunks(ids, 200)) {
+    const { data, error } = await admin.from("skus_v2").update({ parent_sku_id: model, updated_at: new Date().toISOString() }).in("id", c).is("parent_sku_id", null).select("id");
+    if (error) throw new Error(error.message);
+    linked += (data ?? []).length;
+  }
+  const link_id = `ol-${Date.now().toString(36)}`;
+  const list = (await readKey<{ id: string; at: string; by: string | null; ids: string[]; undone_at?: string | null }[]>(admin, ORPHAN_LINKS_KEY)) ?? [];
+  list.unshift({ id: link_id, at: new Date().toISOString(), by: actor.name, ids: orphans.map((o) => o.sku_id) });
+  await writeKey(admin, ORPHAN_LINKS_KEY, list.slice(0, 20));
+  await writeAudit(admin, { action: "update", entityType: "skus_v2", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_orphan_link", link_id, linked, changes: orphans.slice(0, 50).map((o) => ({ field: `${o.code}.parent`, old: null, new: o.model_code })) } });
+  return { link_id, linked };
+}
+
+export async function unlinkOrphans(admin: Admin, linkId: string, actor: Actor): Promise<{ unlinked: number }> {
+  const list = (await readKey<{ id: string; at: string; by: string | null; ids: string[]; undone_at?: string | null }[]>(admin, ORPHAN_LINKS_KEY)) ?? [];
+  const rec = list.find((x) => x.id === linkId);
+  if (!rec || rec.undone_at) return { unlinked: 0 };
+  let unlinked = 0;
+  for (const c of chunks(rec.ids, 200)) {
+    const { data, error } = await admin.from("skus_v2").update({ parent_sku_id: null, updated_at: new Date().toISOString() }).in("id", c).select("id");
+    if (error) throw new Error(error.message);
+    unlinked += (data ?? []).length;
+  }
+  rec.undone_at = new Date().toISOString();
+  await writeKey(admin, ORPHAN_LINKS_KEY, list);
+  await writeAudit(admin, { action: "update", entityType: "skus_v2", entityId: null, actorId: actor.id, actorName: actor.name, metadata: { what: "sku_orphan_unlink", link_id: linkId, unlinked } });
+  return { unlinked };
 }

@@ -16,6 +16,7 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { SkuMatchDialog } from "@/components/sku-matcher";
 import { SkuAutoMatchButton } from "@/components/sku-matcher/auto-match";
+import { NewColourButton } from "@/components/sku-matcher/new-colour";
 import { sizeOfCode, sizeSiblings, nameWithSize } from "@/lib/sku-matcher";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -191,7 +192,7 @@ export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
         {ONLINE_STOCK_SHOPS.map((s) => sub === "queue"
           ? <button key={s} type="button" className={chip(shop === s)} onClick={() => { setShop(s); setResetKey((k) => k + 1); }}>{STOCK_SHOP_LABEL[s]}{st ? ` ${n0(st[s].unmatched)}` : ""}</button>
           : <button key={s} type="button" className={chip(mShop === s)} onClick={() => setMShop(mShop === s ? "" : s)}>{STOCK_SHOP_LABEL[s]}</button>)}
-        <span className="ml-auto"><SkuAutoMatchButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /></span>
+        <span className="ml-auto flex flex-wrap gap-2"><NewColourButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /><SkuAutoMatchButton canEdit={canEdit} canCreate={can("products.create")} onDone={() => { void load(true); onChanged(); }} /></span>
       </div>
       {sub === "queue" && (
         <div className="flex flex-wrap items-center gap-2">

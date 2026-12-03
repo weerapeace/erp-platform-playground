@@ -15,6 +15,7 @@ import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { AutoPreview, BatchSummary } from "@/lib/sku-auto-match-server";
 import type { StockShop } from "@/lib/online-stock";
+import { NewColourModal } from "@/components/sku-matcher/new-colour";
 
 const n0 = (n: number) => n.toLocaleString("th-TH");
 const ACTION_LABEL: Record<string, string> = { map: "จับคู่ทันที", create_size: "สร้าง SKU ไซซ์", skip: "ให้คนดูเอง", ignore: "ไม่ต้องจับคู่" };
@@ -50,6 +51,7 @@ export function undoAutoBatch(batch: string, onDone?: () => void) {
 
 export function SkuAutoMatchButton({ canEdit, canCreate, onDone }: { canEdit: boolean; canCreate: boolean; onDone?: () => void }) {
   const [open, setOpen] = useState(false);
+  const [newColour, setNewColour] = useState(false);
   const router = useRouter();
   if (!canEdit) return null;
   return (
@@ -57,7 +59,8 @@ export function SkuAutoMatchButton({ canEdit, canCreate, onDone }: { canEdit: bo
       <button type="button" onClick={() => setOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-xs font-medium text-white hover:bg-violet-700">
         <Icon name="ai" size={14} /> จับคู่อัตโนมัติ
       </button>
-      {open && <AutoMatchModal canCreate={canCreate} onClose={() => setOpen(false)} onDone={onDone} openResults={(b) => {
+      {newColour && <NewColourModal onClose={() => setNewColour(false)} onDone={onDone} />}
+      {open && <AutoMatchModal canCreate={canCreate} onClose={() => setOpen(false)} onDone={onDone} onNewColour={canCreate ? () => { setOpen(false); setNewColour(true); } : undefined} openResults={(b) => {
         // อยู่หน้าจับคู่อยู่แล้ว = โหลดใหม่ให้สลับแท็บ (หน้าอ่าน ?tab ตอนเปิด) · หน้าอื่น = ไปหน้าผล
         if (window.location.pathname === "/master/sku-match") window.location.assign(autoResultsUrl(b)); else router.push(autoResultsUrl(b));
       }} />}
@@ -67,7 +70,7 @@ export function SkuAutoMatchButton({ canEdit, canCreate, onDone }: { canEdit: bo
 
 type Scope = "all" | "shop" | "trial";
 
-function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate: boolean; onClose: () => void; onDone?: () => void; openResults: (batch: string) => void }) {
+function AutoMatchModal({ canCreate, onClose, onDone, openResults, onNewColour }: { canCreate: boolean; onClose: () => void; onDone?: () => void; openResults: (batch: string) => void; onNewColour?: () => void }) {
   const [p, setP] = useState<AutoPreview | null>(null);
   const [batches, setBatches] = useState<BatchSummary[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -177,6 +180,13 @@ function AutoMatchModal({ canCreate, onClose, onDone, openResults }: { canCreate
               {card("ignore", "ไม่ต้องจับคู่ (ไม่ได้ขาย)", "รายการบนร้านปิดขาย + ไม่มีขายใน 1 ปี (เช่น /1 ตัวโปรชั่วคราว) — ไม่ส่งยอดสต็อก · ไม่ขึ้นคิว · ย้อนได้", doIgnore, setDoIgnore)}
               {card("skip", "ให้คนดูเอง", "ไม่ชัด — ระบบไม่ทำ ยังอยู่ในคิวให้กดจับคู่ทีละตัวเหมือนเดิม")}
             </div>
+
+            {onNewColour && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2 text-xs text-violet-900">
+                <span className="flex-1">ในกอง &quot;ให้คนดูเอง&quot; มีรหัสที่รุ่นมีแล้วแต่ยังไม่มีสีนั้น (เช่น MGN377-03L) — สร้างสีใหม่ใต้รุ่นได้ (ตรวจเป็นรายการก่อน)</span>
+                <button type="button" onClick={onNewColour} className="h-8 rounded-lg bg-violet-600 px-3 font-medium text-white hover:bg-violet-700">สร้างสีใหม่ใต้รุ่น</button>
+              </div>
+            )}
 
             <div>
               <div className="mb-1 text-xs font-medium text-slate-600">ทำแค่ไหน</div>

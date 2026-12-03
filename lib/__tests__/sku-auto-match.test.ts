@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sizeFromLabel, suffixAfter, planAuto, planAutoAll, labelNamesOtherColor, reasonGroup, listingState, notSelling, type AutoInput } from "@/lib/sku-auto-match";
+import { colorFromLabel, sizeFromLabel, suffixAfter, planAuto, planAutoAll, labelNamesOtherColor, reasonGroup, listingState, notSelling, type AutoInput } from "@/lib/sku-auto-match";
 
 const g = (code: string, why = "รหัสใกล้เคียง") => ({ code, why, confidence: "medium" });
 
@@ -121,5 +121,22 @@ describe("รหัสในระบบมี /เลข ต่อท้าย�
   });
   it("เดาได้แค่สี (MGN236-02/1) + ไซซ์ตรงชื่อ = สร้างไซซ์", () => {
     expect(planAuto("MGN236-02L", "ไซส์: L", g("MGN236-02/1"))).toMatchObject({ action: "create_size", size: "L" });
+  });
+});
+
+describe("อ่านไซซ์/สีจากชื่อตัวเลือก (2026-12-03)", () => {
+  it("ไซซ์ที่มีคำนำหน้า Int / SIZE", () => {
+    expect(sizeFromLabel("สี: ดำ · size: Int:S")).toBe("S");
+    expect(sizeFromLabel("สี: ม่วงอ่อน | 10 · Variation: SIZE L (33-37) INCH")).toBe("L");
+    expect(sizeFromLabel("สี: สีดำ | 01 · ไซส์: SIZE L (33-37) INCH")).toBe("L");
+    expect(sizeFromLabel("ไซส์: XL")).toBe("XL");
+    expect(sizeFromLabel("size: Int")).toBeNull();
+  });
+  it("ชื่อสี", () => {
+    expect(colorFromLabel("สี: น้ำตาล | MGN377-03 · ไซส์: XL")).toBe("น้ำตาล");
+    expect(colorFromLabel("สี: ดำ (01) · ไซส์: S")).toBe("ดำ");
+    expect(colorFromLabel("สี: Lilac | 06 · ไซส์: M")).toBe("Lilac");
+    expect(colorFromLabel("Variation: สีดำ | BBP03-01")).toBe("ดำ");
+    expect(colorFromLabel("ตัวเลือก: M001")).toBeNull();
   });
 });

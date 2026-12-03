@@ -18,8 +18,20 @@ export type AutoPlan = { action: AutoAction; size: string | null; reason: string
 
 /** ไซซ์จากชื่อตัวเลือก: "ไซส์: L" / "ไซซ์: XL" / "size: 2XL" / "ring_size: 51" */
 export function sizeFromLabel(label: string | null | undefined): string | null {
-  const m = (label ?? "").match(/(?:ไซซ์|ไซส์|size)\s*[:：]\s*([A-Za-z0-9.]+)/i);
-  return m ? m[1].toUpperCase() : null;
+  // "ไซส์: L" · "size: Int:S" · "Variation: SIZE L (33-37) INCH" · "ไซส์: SIZE XL" (2026-12-03: เดิมอ่านได้ "INT"/"SIZE")
+  const m = (label ?? "").match(/(?:ไซซ์|ไซส์|size)\s*[:：]\s*(?:(?:int|size)\s*[:：]?\s*)?([A-Za-z0-9.]+)/i)
+    ?? (label ?? "").match(/\bsize\s+([A-Za-z0-9.]+)/i);
+  if (!m) return null;
+  const v = m[1].toUpperCase();
+  return v === "INT" || v === "SIZE" ? null : v;
+}
+
+/** ชื่อสีจากชื่อตัวเลือกบนร้าน: "สี: น้ำตาล | MGN377-03" → น้ำตาล · "สี: ดำ (01) · ไซส์: S" → ดำ · "Variation: สีดำ | BBP03-01" → ดำ */
+export function colorFromLabel(label: string | null | undefined): string | null {
+  const s = label ?? "";
+  const m = s.match(/(?:^|[·,]\s*)(?:สี|color|colour)\s*[:：]\s*([^|·,(\n]+)/i) ?? s.match(/(?:variation|ตัวเลือก)\s*[:：]\s*สี\s*([^|·,(\n]+)/i);
+  const v = m?.[1].replace(/^สี\s*/, "").trim();
+  return v ? v : null;
 }
 
 /** ส่วนท้ายของรหัสหลังรหัสสี (ไม่สนตัวพิมพ์) · ตัดตัวคั่น -_/ ข้างหน้า · null = รหัสไม่ได้ขึ้นต้นด้วยรหัสสี */
