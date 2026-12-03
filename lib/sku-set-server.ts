@@ -1,0 +1,132 @@
+/**
+ * 🎁 ชุดสินค้า ฝั่ง server — โหลดสูตรชุดจาก DB แล้วใช้กติกากลาง lib/sku-set (ห้ามเขียนสูตรเอง)
+ * --------------------------------------------------------------------------
+ *   loadSetRecipes(admin, skuIds?)   สูตรของ SKU ที่เป็นชุด (ไม่ส่ง = ทุกชุดที่ใช้งานอยู่) → Map<set_sku_id, SetRecipe>
+ *   explodeSetLines(admin, lines)    แตกบรรทัดที่เป็นชุดเป็นชิ้น (ตัวตัด/คืนคลังออนไลน์ · หน้าแพ็ก · รายงานขาย)
+ *   setStockFrom(recipes, stock)     ยอดชุดจาก Map ยอดชิ้น (เช่น ยอดคลัง WH-ONLINE ของหน้าสต็อกออนไลน์)
+ * ต้องเรียกด้วย supabaseAdmin หลังตรวจสิทธิ์แล้ว (sku_bundles เปิด RLS ไม่มี policy)
+ * ⚠️ ไม่เขียนสต๊อกเอง — ตัวตัด/คืนจริงอยู่ lib/online-stock-ledger-server (เรียก explodeSetLines ก่อนตัด)
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { explodeLines, setAvailable, type SetRecipe } from "@/lib/sku-set";
+import { writeAudit, auditDiff } from "@/lib/audit";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Admin = SupabaseClient<any, any, any>;
+const chunks = <T,>(xs: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
+
+type BundleRow = { id: string; name: string | null; set_sku_id: string | null };
+type ItemRow = { bundle_id: string; sku_id: string; qty: number | string | null; sort_order: number | null };
+
+/** สูตรชุด (เฉพาะชุดที่ใช้งาน ไม่อยู่ในถังขยะ) · skuIds = กรองเฉพาะ SKU ที่อาจเป็นชุด (ไม่ส่ง = ทั้งหมด) */
+export async function loadSetRecipes(admin: Admin, skuIds?: readonly (string | null | undefined)[]): Promise<Map<string, SetRecipe>> {
+  const out = new Map<string, SetRecipe>();
+  const ids = skuIds ? [...new Set(skuIds.filter((x): x is string => !!x))] : null;
+  if (ids && !ids.length) return out;
+  const bundles: BundleRow[] = [];
+  const base = () => admin.from("sku_bundles").select("id, name, set_sku_id").eq("kind", "set").not("is_active", "is", false).not("set_sku_id", "is", null);
+  if (ids) for (const part of chunks(ids, 300)) { const { data, error } = await base().in("set_sku_id", part); if (error) throw new Error(error.message); bundles.push(...((data ?? []) as BundleRow[])); }
+  else { const { data, error } = await base().limit(5000); if (error) throw new Error(error.message); bundles.push(...((data ?? []) as BundleRow[])); }
+  if (!bundles.length) return out;
+  const items: ItemRow[] = [];
+  for (const part of chunks(bundles.map((b) => b.id), 300)) {
+    const { data, error } = await admin.from("sku_bundle_items").select("bundle_id, sku_id, qty, sort_order").in("bundle_id", part);
+    if (error) throw new Error(error.message);
+    items.push(...((data ?? []) as ItemRow[]));
+  }
+  const skuIdsAll = [...new Set([...items.map((i) => i.sku_id), ...bundles.map((b) => b.set_sku_id!)])];
+  const code = new Map<string, string>();
+  for (const part of chunks(skuIdsAll, 300)) {
+    const { data } = await admin.from("skus_v2").select("id, code").in("id", part);
+    for (const s of (data ?? []) as { id: string; code: string }[]) code.set(s.id, s.code);
+  }
+  for (const b of bundles) {
+    const its = items.filter((i) => i.bundle_id === b.id && i.sku_id !== b.set_sku_id).sort((x, y) => (x.sort_order ?? 0) - (y.sort_order ?? 0));
+    out.set(b.set_sku_id!, {
+      bundle_id: b.id, set_sku_id: b.set_sku_id!, set_code: code.get(b.set_sku_id!) ?? "", name: b.name,
+      items: its.map((i) => ({ sku_id: i.sku_id, code: code.get(i.sku_id) ?? "", qty: Math.max(1, Math.floor(Number(i.qty) || 1)) })),
+    });
+  }
+  return out;
+}
+
+/** แตกบรรทัดที่ sku_id เป็นชุด → ชิ้นในชุด (โหลดสูตรเฉพาะ SKU ในบรรทัด) */
+export async function explodeSetLines<T extends { sku_id: string | null; qty: number; code?: string | null }>(admin: Admin, lines: readonly T[]) {
+  const recipes = await loadSetRecipes(admin, lines.map((l) => l.sku_id));
+  return { lines: explodeLines(lines, recipes), recipes };
+}
+
+/** ยอดชุดจาก Map ยอดชิ้น (ชิ้นไม่อยู่ใน Map = ยังไม่มีข้อมูล) */
+export function setStockFrom(recipes: ReadonlyMap<string, SetRecipe>, stock: ReadonlyMap<string, number>): Map<string, ReturnType<typeof setAvailable>> {
+  const out = new Map<string, ReturnType<typeof setAvailable>>();
+  for (const [id, r] of recipes) out.set(id, setAvailable(r.items, (sku) => (stock.has(sku) ? stock.get(sku)! : null)));
+  return out;
+}
+
+// ── สร้างชุด (ใช้ทั้ง POST /api/sku-sets และสร้างจากร่างรหัสร้าน) ──────────────
+export const cleanSetItems = (raw: unknown, setSkuId?: string | null): { sku_id: string; qty: number }[] => {
+  const m = new Map<string, number>();
+  for (const x of Array.isArray(raw) ? raw : []) {
+    const id = typeof (x as { sku_id?: unknown })?.sku_id === "string" ? (x as { sku_id: string }).sku_id : "";
+    if (!id || id === setSkuId) continue;
+    const q = Math.floor(Number((x as { qty?: unknown }).qty) || 1);
+    m.set(id, Math.max(1, Math.min(999, q)));
+  }
+  return [...m].map(([sku_id, qty]) => ({ sku_id, qty }));
+};
+
+
+/** SKU ในรายการที่ติดแท็ก Packaging (กล่อง/ถุง — ข้อเสนอ 6) */
+export async function packagingSkuIds(admin: Admin, skuIds: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const { data: fam } = await admin.from("product_families").select("id").ilike("name", "packaging").limit(1).maybeSingle();
+  const famId = (fam as { id?: string } | null)?.id; if (!famId || !skuIds.length) return out;
+  for (const part of chunks([...skuIds], 300)) {
+    const { data } = await admin.from("skus_v2_product_family_m2m").select("src_id").eq("tgt_id", famId).in("src_id", part);
+    for (const r of (data ?? []) as { src_id: string }[]) out.add(r.src_id);
+  }
+  return out;
+}
+
+/** หา/สร้าง SKU ของชุด · รหัสซ้ำกับ SKU ที่มีอยู่ = ใช้ตัวเดิม */
+async function ensureSetSku(admin: Admin, code: string, name: string, actor: { id: string | null; name: string | null }): Promise<{ id: string | null; created: boolean; error: string | null }> {
+  const c = code.trim();
+  if (!c) return { id: null, created: false, error: "ต้องใส่รหัสชุด" };
+  const { data: ex } = await admin.from("skus_v2").select("id").eq("code", c).maybeSingle();
+  if (ex) return { id: (ex as { id: string }).id, created: false, error: null };
+  const { data, error } = await admin.from("skus_v2").insert({ code: c, barcode: c, name_th: name || c, is_active: true, sale_ok: true, purchase_ok: false }).select("id").single();
+  if (error || !data) return { id: null, created: false, error: error?.message ?? "สร้าง SKU ของชุดไม่สำเร็จ" };
+  await writeAudit(admin, { action: "create", entityType: "skus_v2", entityId: (data as { id: string }).id, actorId: actor.id, actorName: actor.name, metadata: { via: "sku_sets", code: c, name } });
+  return { id: (data as { id: string }).id, created: true, error: null };
+}
+
+/** สร้างชุด 1 ชุด (ใช้ทั้ง POST และสร้างจากร่าง) */
+export async function createSet(admin: Admin, input: { name: string; note?: string | null; set_sku_id?: string | null; new_code?: string | null; items: { sku_id: string; qty: number }[] }, actor: { id: string | null; name: string | null }): Promise<{ id: string | null; set_sku_id: string | null; error: string | null }> {
+  const name = input.name.trim();
+  let setSkuId = input.set_sku_id ?? null;
+  if (!setSkuId) {
+    const r = await ensureSetSku(admin, input.new_code ?? "", name, actor);
+    if (r.error) return { id: null, set_sku_id: null, error: r.error };
+    setSkuId = r.id;
+  }
+  const items = cleanSetItems(input.items, setSkuId);
+  if (!items.length) return { id: null, set_sku_id: setSkuId, error: "ชุดต้องมีชิ้นอย่างน้อย 1 ชิ้น" };
+  const { data: dup } = await admin.from("sku_bundles").select("id").eq("kind", "set").eq("set_sku_id", setSkuId!).not("is_active", "is", false).maybeSingle();
+  if (dup) return { id: null, set_sku_id: setSkuId, error: "SKU นี้เป็นชุดอยู่แล้ว — เปิดชุดเดิมแก้แทน" };
+  const { data: b, error } = await admin.from("sku_bundles").insert({ kind: "set", set_sku_id: setSkuId, name: name || null, note: (input.note ?? "").trim() || null, created_by: actor.id }).select("id").single();
+  if (error || !b) return { id: null, set_sku_id: setSkuId, error: error?.message ?? "สร้างชุดไม่สำเร็จ" };
+  const { error: iErr } = await admin.from("sku_bundle_items").insert(items.map((it, i) => ({ bundle_id: (b as { id: string }).id, sku_id: it.sku_id, qty: it.qty, sort_order: i })));
+  if (iErr) { await admin.from("sku_bundles").delete().eq("id", (b as { id: string }).id); return { id: null, set_sku_id: setSkuId, error: iErr.message }; }
+  // ชื่อ SKU ของชุดยังเป็นรหัสล้วน (ของเก่าจาก Odoo) → ใส่ชื่อชุดให้
+  if (name) {
+    const { data: s } = await admin.from("skus_v2").select("code, name_th").eq("id", setSkuId!).maybeSingle();
+    const sr = s as { code: string; name_th: string | null } | null;
+    if (sr && (!sr.name_th || sr.name_th === sr.code)) {
+      await admin.from("skus_v2").update({ name_th: name }).eq("id", setSkuId!);
+      await writeAudit(admin, { action: "update", entityType: "skus_v2", entityId: setSkuId!, actorId: actor.id, actorName: actor.name, metadata: { via: "sku_sets", changes: auditDiff({ name_th: sr.name_th }, { name_th: name }) } });
+    }
+  }
+  await writeAudit(admin, { action: "create", entityType: "sku_bundles", entityId: (b as { id: string }).id, actorId: actor.id, actorName: actor.name, metadata: { kind: "set", name, set_sku_id: setSkuId, items } });
+  return { id: (b as { id: string }).id, set_sku_id: setSkuId, error: null };
+}
+

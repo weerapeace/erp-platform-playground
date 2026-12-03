@@ -10,6 +10,7 @@
  *
  * ลิงก์ Taobao ของแต่ละ SKU = skus_v2.purchase_link (ของกลาง) — แก้ผ่าน PATCH /api/master-v2/skus/<id> จากหน้าจอ
  * สิทธิ์: products.view (อ่าน) / products.edit (เขียน) + audit log ของกลาง
+ * ⚠️ route นี้ = กลุ่มสั่งของ (kind="group") เท่านั้น · ชุดขายนับสต๊อก (kind="set") = /api/sku-sets
  */
 import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
@@ -91,7 +92,8 @@ export async function GET(request: NextRequest) {
   const admin = supabaseAdmin();
 
   // ลำดับ "Bundle #n" = ลำดับที่สร้าง (เก่าสุด = #1) — นับรวมตัวที่อยู่ในถังขยะด้วย (ลบ/กู้คืนแล้วเลขไม่เลื่อน)
-  const { data: all, error: allErr } = await admin.from("sku_bundles").select("id, name, note, created_at, updated_at, is_active").order("created_at", { ascending: true });
+  // เฉพาะกลุ่มสั่งของ (kind=group) — ชุดขายนับสต๊อก (kind=set) อยู่ที่ /api/sku-sets
+  const { data: all, error: allErr } = await admin.from("sku_bundles").select("id, name, note, created_at, updated_at, is_active").eq("kind", "group").order("created_at", { ascending: true });
   if (allErr) return NextResponse.json({ error: allErr.message }, { status: 500 });
   const allRows = (all ?? []) as BundleRow[];
   const seq = new Map<string, number>(); allRows.forEach((b, i) => seq.set(b.id, i + 1));
