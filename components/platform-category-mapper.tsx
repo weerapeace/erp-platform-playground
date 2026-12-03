@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/modal";
 import { PlatformIcon } from "@/components/platform-icon";
 import { SearchableSelect, type SelectOption } from "@/components/searchable-select";
 import { PlatformCategoryAutofillModal } from "@/components/platform-category-autofill-modal";
@@ -157,12 +158,26 @@ export function PlatformCategoryMapper() {
       setCats((c) => c.map((x) => (x.id === r.id ? { ...x, name } : x))); toast.success("เปลี่ยนชื่อหมวดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "เปลี่ยนชื่อไม่สำเร็จ"); }
   };
-  const delCat = async (id: string, name: string) => {
-    if (!window.confirm(`ลบหมวดกลาง “${name}”? (การจับคู่ของหมวดนี้จะถูกลบด้วย)`)) return;
+  // ลบหมวดกลาง: ถามด้วยป๊อปกลาง (แทนกล่องของเบราว์เซอร์) → ลบแล้วมีปุ่ม "ย้อนกลับ" ในแจ้งผล (API ส่งสำเนามาให้กู้ทั้ง id เดิม)
+  const [askDel, setAskDel] = useState<{ id: string; name: string } | null>(null);
+  const delCat = (id: string, name: string) => setAskDel({ id, name });
+  const doDelCat = async () => {
+    if (!askDel) return;
+    const { id, name } = askDel;
+    setAskDel(null);
     try {
       const res = await apiFetch(`/api/platform-central-categories?id=${id}`, { method: "DELETE" });
       const j = await res.json().catch(() => ({})); if (!res.ok || j.error) throw new Error(j.error);
-      setCats((c) => c.filter((x) => x.id !== id)); if (sel === id) setSel(null); toast.success("ลบแล้ว");
+      const before = cats;
+      setCats((c) => c.filter((x) => x.id !== id)); if (sel === id) setSel(null);
+      const restore = (j as { restore?: unknown }).restore;
+      if (restore) toast.undo(`ลบหมวด “${name}” แล้ว`, async () => {
+        const r = await apiFetch("/api/platform-central-categories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ restore }) });
+        const k = await r.json().catch(() => ({}));
+        if (!r.ok || k.error) { toast.error(k.error || "กู้หมวดไม่สำเร็จ"); return; }
+        setCats(before); toast.success(`กู้หมวด “${name}” กลับมาแล้ว`);
+      });
+      else toast.success("ลบแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); }
   };
 
@@ -372,6 +387,9 @@ export function PlatformCategoryMapper() {
 
       {/* บันทึก/ย้อนกลับแล้ว → โหลดการจับคู่ใหม่ + เปิดหมวดที่เลือกอยู่ใหม่ (ช่องขวาโชว์ค่าล่าสุด) */}
       <PlatformCategoryAutofillModal open={autoOpen} onClose={() => setAutoOpen(false)} onApplied={() => { setSel(null); void load(); }} />
+      <ConfirmDialog open={!!askDel} onClose={() => setAskDel(null)} onConfirm={() => void doDelCat()} variant="danger"
+        title="ลบหมวดกลาง?" confirmText="ลบหมวด"
+        message={askDel ? `ลบหมวด “${askDel.name}” และการจับคู่ของหมวดนี้ — กด "ย้อนกลับ" ในแจ้งผลมุมจอได้ภายในไม่กี่วินาที` : ""} />
 
       {importOpen && (
         <div className="fixed inset-0 z-[100] bg-black/40 flex items-center justify-center p-4" onClick={() => !importing && setImportOpen(false)}>

@@ -15,6 +15,7 @@ import { usePermission, AccessDenied } from "@/components/auth";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { UnsavedGuardProvider, useUnsavedGuardHost } from "@/components/save-bar";
 import { apiFetch } from "@/lib/api";
+import { ConfirmDialog } from "@/components/modal";
 import { InboxTab } from "./inbox-tab";
 import { PendingTab } from "./pending-tab";
 import { RulesTab } from "./rules-tab";
@@ -36,6 +37,8 @@ export default function PlatformEmailPage() {
   const canManage = usePermission("platform_orders.manage");
   const guard = useUnsavedGuardHost();
   const [tab, setTab] = useState<TabKey>("overview");
+  // เปลี่ยนแท็บตอนมีข้อมูลยังไม่บันทึก → ถามด้วยป๊อปกลาง (แทนกล่องของเบราว์เซอร์ · ข้อความมาตรฐาน CLAUDE.md §19)
+  const [askLeave, setAskLeave] = useState<TabKey | null>(null);
   const [inboxStatus, setInboxStatus] = useState<string>("");
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -61,7 +64,7 @@ export default function PlatformEmailPage() {
 
   const go = (t: TabKey) => {
     if (t === tab) return;
-    if (guard.anyDirty() && !window.confirm("คุณมีข้อมูลที่ยังไม่ได้บันทึก\nต้องการออกโดยไม่บันทึกหรือไม่?")) return;
+    if (guard.anyDirty()) { setAskLeave(t); return; }
     setTab(t);
   };
   const openInbox = (status: string) => { setInboxStatus(status); go("inbox"); };
@@ -129,6 +132,8 @@ export default function PlatformEmailPage() {
           {tab === "settings" && data && <SettingsTab data={data} onSaved={load} />}
           {tab === "about" && <AboutTab />}
         </div>
+        <ConfirmDialog open={!!askLeave} onClose={() => setAskLeave(null)} onConfirm={() => { if (askLeave) setTab(askLeave); setAskLeave(null); }}
+          title="คุณมีข้อมูลที่ยังไม่ได้บันทึก" message="ต้องการออกโดยไม่บันทึกหรือไม่?" confirmText="ออกโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
       </UnsavedGuardProvider>
     </PlaygroundShell>
   );

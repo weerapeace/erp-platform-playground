@@ -1,6 +1,8 @@
 /**
  * /api/platform-central-categories — หมวดกลาง (owner สร้างเอง) สำหรับจับคู่หมวดแพลตฟอร์ม
  *   GET → รายการ (active) · POST {name, name_en?} เพิ่ม · PATCH {id,name?,name_en?} แก้ (audit จากอะไรเป็นอะไร) · DELETE ?id= ลบ (+mapping)
+ *   ลบแล้วย้อนกลับได้ (2026-12-03 ปรับ UX แอปช่องทางขาย ข้อ "ย้อนกลับได้ทุกการกระทำ"): DELETE ตอบสำเนา { restore: { category, mappings } }
+ *   → POST { restore } ใส่กลับด้วย id เดิม (ของที่อ้างถึงหมวดนี้ไม่พัง) · ทั้งลบและกู้ลง audit
  *   name_en = ชื่ออังกฤษของหมวด (ป๊อปเพิ่ม Parent SKU โหมด EN · 2026-12-03)
  * guardApi products.platforms.view / manage_accounts
  */
@@ -22,7 +24,17 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.manage_accounts"); if (denied) return denied;
-  let b: { name?: string; name_en?: string }; try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  let b: { name?: string; name_en?: string; restore?: { category?: Record<string, unknown>; mappings?: Record<string, unknown>[] } }; try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  // ↩️ กู้หมวดที่เพิ่งลบ (ปุ่มย้อนกลับในแจ้งผล) — ใส่แถวเดิมกลับทั้ง id
+  if (b.restore?.category && typeof b.restore.category.id === "string") {
+    const admin = supabaseAdmin();
+    const { error: e1 } = await admin.from("platform_central_categories").insert(b.restore.category);
+    if (e1) return NextResponse.json({ error: /duplicate|unique/i.test(e1.message) ? "หมวดนี้กลับมาแล้ว" : "กู้หมวดไม่สำเร็จ" }, { status: 400 });
+    const maps = (Array.isArray(b.restore.mappings) ? b.restore.mappings : []).filter((m) => m && m.central_category_id === b.restore!.category!.id);
+    if (maps.length) await admin.from("platform_category_mappings").insert(maps);
+    await writeAuditFor(request, admin, { action: "restore", entityType: "platform_central_category", entityId: String(b.restore.category.id), metadata: { name: b.restore.category.name, mappings: maps.length } });
+    return NextResponse.json({ data: b.restore.category, error: null });
+  }
   const name = String(b.name ?? "").trim();
   if (!name) return NextResponse.json({ error: "ต้องมีชื่อหมวด" }, { status: 400 });
   const nameEn = String(b.name_en ?? "").trim() || null;
@@ -57,8 +69,14 @@ export async function DELETE(request: NextRequest) {
   const id = new URL(request.url).searchParams.get("id");
   if (!id) return NextResponse.json({ error: "ต้องมี id" }, { status: 400 });
   const admin = supabaseAdmin();
+  // เก็บสำเนาไว้ให้กดย้อนกลับได้ (POST { restore })
+  const [{ data: category }, { data: mappings }] = await Promise.all([
+    admin.from("platform_central_categories").select("*").eq("id", id).maybeSingle(),
+    admin.from("platform_category_mappings").select("*").eq("central_category_id", id),
+  ]);
   await admin.from("platform_category_mappings").delete().eq("central_category_id", id);   // ลบการจับคู่ของหมวดนี้ด้วย
   const { error } = await admin.from("platform_central_categories").delete().eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true, error: null });
+  await writeAuditFor(request, admin, { action: "delete", entityType: "platform_central_category", entityId: id, metadata: { name: (category as { name?: string } | null)?.name ?? null, mappings: (mappings ?? []).length, snapshot: { category, mappings } } });
+  return NextResponse.json({ ok: true, error: null, restore: category ? { category, mappings: mappings ?? [] } : null });
 }
