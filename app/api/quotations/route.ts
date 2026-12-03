@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { runQuoteCreate, quoteRpcFromClient, type QuoteCreateBody } from "./run";
 
 // ---- Types ----
 
@@ -92,16 +93,11 @@ export async function GET(request: NextRequest) {
 
 // ---- POST — create ----
 
-type CreateBody = { header: Record<string, unknown>; lines: QuoteLine[]; actor?: string };
-
+// ตัวสร้างจริงอยู่ที่ ./run (ใช้ร่วมกับประตู Claude)
 export async function POST(request: NextRequest) {
-  let body: CreateBody;
+  let body: QuoteCreateBody;
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-
-  const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_quote_create", {
-    p_header: body.header ?? {}, p_lines: body.lines ?? [], p_actor: body.actor ?? null,
-  });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ id: data, error: null });
+  const r = await runQuoteCreate(quoteRpcFromClient(supabaseFromRequest(request)), body);
+  return NextResponse.json(r.body, { status: r.status });
 }

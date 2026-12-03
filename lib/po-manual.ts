@@ -12,7 +12,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { checkCompanyId } from "@/lib/company-check";
 import { buildPartnerMatcher, type PartnerLike } from "@/lib/partner-match";
-import { PO_NEW_STATUS } from "@/lib/po-status";
+import { PO_DRAFT, PO_NEW_STATUS } from "@/lib/po-status";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -29,6 +29,8 @@ export type ManualPoInput = {
   lines?: ManualPoLine[];
   /** ใบซื้อของบริษัทไหน — ว่าง = บริษัทตั้งต้น (DB เติมให้) */
   company_id?: string | null;
+  /** true = เปิดเป็น "ร่าง" (ประตู Claude — คนกด "สั่งกับร้านแล้ว" เองใน ERP) · ค่าเริ่มต้น = สั่งแล้ว */
+  draft?: boolean;
 };
 export type ManualPoResult =
   | { ok: true; id: string; po_no: string; line_count: number; grand_total: number }
@@ -75,7 +77,7 @@ export async function createManualPo(
     currency,
     order_date: orderDate,
     expected_date: str(input.expected_date) || null,
-    status: PO_NEW_STATUS,   // เปิดใบ = สั่งกับร้านแล้ว (lib/po-status)
+    status: input.draft === true ? PO_DRAFT : PO_NEW_STATUS,   // เปิดใบ = สั่งกับร้านแล้ว (lib/po-status) · ร่าง = จาก Claude
     grand_total: grandTotal,
     requester: actor.name,
     note: str(input.note) || null,
@@ -108,7 +110,7 @@ export async function createManualPo(
     entityId: String(po.id),
     actorId: actor.id,
     actorName: actor.name,
-    metadata: { po_no: po.po_no, seller, currency, lines: lineRows.length, grand_total: grandTotal, source: "manual", ...(auditExtra ?? {}) },
+    metadata: { po_no: po.po_no, seller, currency, lines: lineRows.length, grand_total: grandTotal, source: "manual", ...(input.draft === true ? { draft: true } : {}), ...(auditExtra ?? {}) },
   });
 
   return { ok: true, id: String(po.id), po_no: String(po.po_no), line_count: lineRows.length, grand_total: grandTotal };

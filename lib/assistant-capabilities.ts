@@ -66,6 +66,9 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   save_partner: { topic: "find", label: "เพิ่ม/แก้ลูกค้า-ซัพพลายเออร์ (เบอร์ ที่อยู่ เลขภาษี เครดิต) · เก็บเข้าคลัง", example: "แก้เบอร์ร้านเจริญผลเป็น 0812345678", perm: "customers.edit" },
   update_content_post: { topic: "design", label: "แก้โพสต์ในปฏิทินคอนเทนต์ (วันลง สถานะ ผูกสินค้า)", example: "เลื่อนโพสต์นี้ไปวันศุกร์", perm: "tasks.edit" },
   update_content_album: { topic: "design", label: "แก้อัลบั้มคอนเทนต์ (ชื่อ วันที่ต้องลง สินค้าที่ติด แคปชั่นร่าง)", example: "ตั้งวันลงอัลบั้มนี้เป็น 10 ธ.ค.", perm: "assets.upload" },
+  update_design_sheet: { topic: "design", label: "แก้ใบงานออกแบบ (สถานะ วันส่ง/วันนัด โน้ต รออะไรอยู่) — ตัวเลขต้นทุนแก้ในหน้าเว็บ", example: "เลื่อนวันส่ง DS-2026-0104 เป็น 20 ธ.ค.", perm: "products.edit" },
+  save_quotation_draft: { topic: "find", label: "สร้าง/แก้ใบเสนอราคา \"ร่าง\" (ลูกค้า + รหัส SKU + จำนวน · ราคาตั้งต้นจากราคาขาย) — คนส่งลูกค้าเองใน ERP", example: "ทำใบเสนอราคาให้ร้านเจริญผล KR62-01 50 ชิ้น", perm: "qt.create" },
+  save_po_draft: { topic: "find", label: "สร้าง/แก้ใบสั่งซื้อ \"ร่าง\" (ร้าน + รหัส SKU + จำนวน + ราคา) — คนกด \"สั่งกับร้านแล้ว\" เองใน ERP", example: "เปิด PO ร่างกับร้าน KAYAN ซิป 100 เส้น เส้นละ 3 หยวน", perm: "products.edit" },
   remember: { topic: "memory", label: "จำเรื่องที่บอก (ทวนก่อนจำ)", example: "จำไว้ว่า Eva ดูแลแบรนด์ JEAN10" },
   forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ", example: "ลืมเรื่องสีชมพู" },
 };

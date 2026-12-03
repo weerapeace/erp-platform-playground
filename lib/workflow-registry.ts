@@ -103,7 +103,7 @@ export const WORKFLOWS: WorkflowDef[] = [
     ruleFiles: ["lib/po-status.ts", "lib/po-pay-state.ts", "lib/po-total.ts", "lib/po-line-price.ts", "lib/po-manual.ts", "lib/pr-cart.ts", "lib/purchase-voucher-server.ts", "lib/seller-bill.ts", "lib/seller-bill-match.ts", "lib/seller-bill-intake.ts", "lib/seller-bill-shop.ts", "lib/china-bill-voucher.ts", "components/receive-line-modal/index.tsx", "lib/pr-progress.ts", "lib/po-currency.ts", "lib/po-eta.ts", "lib/china-bill-voucher-plan.ts", "lib/voucher-revision.ts", "lib/voucher-writeback.ts", "lib/seller-bill-summary.ts", "lib/voucher-merge-plan.ts", "lib/delivery-bill-share.ts", "lib/voucher-ship-zero.ts"],
     gates: [
       "app/api/purchasing/pr-approve/route.ts", "app/api/purchasing/pr-delete/route.ts", "app/api/purchasing/create-po/route.ts",
-      "app/api/purchasing/receive/route.ts", "app/api/purchasing/cancel-line/route.ts", "app/api/purchasing/po-edit/route.ts",
+      "app/api/purchasing/receive/route.ts", "app/api/purchasing/cancel-line/route.ts", "app/api/purchasing/po-edit/route.ts", "app/api/purchasing/po-edit/run.ts",
       "app/api/purchasing/po-currency/route.ts",
       "app/api/purchasing/vouchers/[id]/confirm/route.ts", "app/api/purchasing/vouchers/[id]/void/route.ts", "app/api/purchasing/vouchers/[id]/revise/route.ts",
       "app/api/purchasing/vouchers/merge/route.ts", "app/api/purchasing/vouchers/[id]/split/route.ts",
@@ -122,7 +122,7 @@ export const WORKFLOWS: WorkflowDef[] = [
     label: "ใบเสนอราคา",
     flow: "ร่าง → ส่งแล้ว → ตอบรับ → แปลงแล้ว (ดึงเข้าใบสั่งขาย หรือ แปลงเป็นใบขายตรง) · ปฏิเสธ / หมดอายุ / ยกเลิก · ยกเลิกใบสั่งขาย = กลับ \"ตอบรับแล้ว\"",
     ruleFiles: ["lib/quote-convert.ts", "lib/quote-pull.ts", "lib/design-sheet-quotations.ts"],
-    gates: ["app/api/quotations/[id]/transition/route.ts", "app/api/quotations/[id]/convert/route.ts", "app/api/so-orders/route.ts", "app/api/so-orders/[id]/route.ts", "app/api/design-sheets/[id]/quotations/route.ts"],
+    gates: ["app/api/quotations/[id]/transition/route.ts", "app/api/quotations/run.ts", "app/api/quotations/[id]/convert/route.ts", "app/api/so-orders/route.ts", "app/api/so-orders/[id]/route.ts", "app/api/design-sheets/[id]/quotations/route.ts"],
     tables: ["erp_playground_quotations", "erp_playground_quote_lines", "design_sheet_quotations"],
     signals: ["converted_so_id", "quote_id"],
     feeds: ["so-order", "sales-order"],
