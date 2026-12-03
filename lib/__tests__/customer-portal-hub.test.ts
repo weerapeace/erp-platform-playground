@@ -58,7 +58,7 @@ describe("portal short links on company domain", () => {
 import { NO_BRAND_GROUP, groupShopsByBrand } from "@/lib/customer-portal-hub";
 describe("group shops by brand", () => {
   const shop = (id: string, brands: string[], linked = 0) => ({
-    id, name: id, code: "", open_orders: 0, open_bills: 0, brands: brands.map((b) => ({ id: b, name: b })),
+    id, name: id, code: "", open_orders: 0, open_bills: 0, access: null, brands: brands.map((b) => ({ id: b, name: b })),
     people: Array.from({ length: linked }, (_, i) => ({ id: `${id}${i}`, status: "linked" as const, name: "x", role: null, sections: null, conversation_id: null })),
   });
   it("one group per brand, multi-brand shop in each, no-brand last", () => {

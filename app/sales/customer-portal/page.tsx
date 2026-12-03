@@ -17,6 +17,10 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { QrCode, useQrDataUrl } from "@/components/qr-code";
 import { apiFetch } from "@/lib/api";
+import { ERPModal } from "@/components/modal";
+import { askConfirm } from "@/components/modal/ask-dialog";
+import { absoluteUrl } from "@/lib/app-url";
+import { PORTAL_WEB_PATH, type PortalAccessInfo } from "@/lib/customer-portal-access";
 import { PORTAL_SECTION_META, type PortalSection } from "@/lib/customer-portal";
 import { groupShopsByBrand, readyCount, shopReadiness, type HubGlobal, type HubShop } from "@/lib/customer-portal-hub";
 
@@ -33,7 +37,11 @@ export default function CustomerPortalHubPage() {
   const { can, permsReady } = useAuth();
   const toast = useToast();
   const mayView = can("so.view");
-  const mayPrintQr = can("admin.users");   // หน้าพิมพ์ QR ใช้ API ศูนย์ LINE (admin.users) — คนอื่นบันทึกรูป QR แทน
+  const mayPrintQr = can("admin.users");
+  const maySetPin = can("so.edit");   // ตั้งรหัส/ปิดการเข้าใช้ = so.edit (API เช็กซ้ำ)
+  const [shownPin, setShownPin] = useState<{ partnerId: string; code: string; pin: string } | null>(null);
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [pcPreview, setPcPreview] = useState(false);   // หน้าพิมพ์ QR ใช้ API ศูนย์ LINE (admin.users) — คนอื่นบันทึกรูป QR แทน
   const [shops, setShops] = useState<HubShop[] | null>(null);
   const [global, setGlobal] = useState<HubGlobal | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -73,6 +81,23 @@ export default function CustomerPortalHubPage() {
     return () => { alive = false; };
   }, [shop, links, toast]);
 
+  /** ตั้งรหัส / ปิด / เปิด การเข้าด้วยรหัสลูกค้า */
+  const accessAction = async (partnerId: string, action: "set_pin" | "disable" | "enable", hasPin: boolean) => {
+    if (action === "set_pin" && hasPin && !(await askConfirm({ title: "ตั้งรหัสผ่านใหม่?", message: "รหัสผ่านเดิมจะใช้ไม่ได้ทันที และเครื่องที่ลูกค้าจำไว้จะต้องเข้าใหม่", confirmText: "ตั้งใหม่" }))) return;
+    if (action === "disable" && !(await askConfirm({ title: "ปิดการเข้าด้วยรหัสลูกค้า?", message: "ลูกค้าจะหลุดออกทันที (เปิดกลับได้ทีหลัง — รหัสเดิมใช้ได้อีก) · การเข้าด้วย LINE ไม่ถูกปิด", confirmText: "ปิดการเข้าใช้", variant: "danger" }))) return;
+    setAccessBusy(true);
+    try {
+      const r = await apiFetch("/api/admin/customer-portal/access", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ partner_id: partnerId, action }) });
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      const access = j.access as PortalAccessInfo;
+      setShops((list) => list?.map((x) => (x.id === partnerId ? { ...x, access } : x)) ?? list);
+      if (action === "set_pin") setShownPin({ partnerId, code: access.login_code, pin: j.pin as string });
+      else if (action === "disable") toast.undo("ปิดการเข้าใช้แล้ว", () => void accessAction(partnerId, "enable", true));
+      else toast.success("เปิดการเข้าใช้แล้ว");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    finally { setAccessBusy(false); }
+  };
   const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); toast.success("คัดลอกลิงก์แล้ว ส่งให้ลูกค้าได้เลย"); }
     catch { toast.info(text); }
@@ -154,6 +179,35 @@ export default function CustomerPortalHubPage() {
         </section>
 
         <section className="rounded-xl border border-slate-200 bg-white p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-sm font-semibold text-slate-800"><Icon name="key" /> เข้าด้วยรหัสลูกค้า (บนคอม/มือถือ ไม่ต้องใช้ LINE)</div>
+            {shop.access && <span className={`rounded-full px-2 py-0.5 text-[11px] ${!shop.access.enabled ? "bg-slate-100 text-slate-500" : shop.access.locked ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>{!shop.access.enabled ? "ปิดอยู่" : shop.access.locked ? "ล็อกชั่วคราว" : "เปิดใช้"}</span>}
+          </div>
+          <p className="text-[11px] text-slate-500">ลูกค้าเข้าที่ <span className="font-mono">{absoluteUrl(PORTAL_WEB_PATH)}</span> แล้วกรอกรหัสลูกค้า + รหัสผ่าน 6 หลัก</p>
+          {shop.access ? (
+            <div className="mt-2 space-y-1 text-xs text-slate-700">
+              <div>รหัสลูกค้า: <b className="font-mono text-sm">{shop.access.login_code}</b></div>
+              <div className="text-slate-500">รหัสผ่านตั้งเมื่อ {shop.access.pin_set_at ? new Date(shop.access.pin_set_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "-"}{shop.access.pin_set_by ? ` โดย ${shop.access.pin_set_by}` : ""} · เข้าล่าสุด {shop.access.last_login_at ? new Date(shop.access.last_login_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "ยังไม่เคย"}</div>
+            </div>
+          ) : <p className="mt-2 text-xs text-slate-500">ยังไม่ได้ตั้ง — กด &ldquo;ตั้งรหัส&rdquo; ระบบจะออกรหัสลูกค้าและรหัสผ่านให้</p>}
+          {shownPin?.partnerId === shop.id && (
+            <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-sm text-emerald-900">
+              <div>รหัสผ่านใหม่: <b className="font-mono text-lg tracking-widest">{shownPin.pin}</b></div>
+              <div className="text-[11px] text-emerald-800">เห็นครั้งเดียว — ปิดหน้านี้แล้วดูอีกไม่ได้ (ลืม = ตั้งใหม่)</div>
+              <button type="button" onClick={() => void copy(`เข้าดูงานของร้าน ${shop.name}\n${absoluteUrl(PORTAL_WEB_PATH)}\nรหัสลูกค้า: ${shownPin.code}\nรหัสผ่าน: ${shownPin.pin}`)}
+                className="mt-1.5 inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs text-white"><Icon name="copy" /> คัดลอก (ลิงก์ + รหัส) ส่งลูกค้า</button>
+            </div>
+          )}
+          {maySetPin ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" disabled={accessBusy} onClick={() => void accessAction(shop.id, "set_pin", !!shop.access?.has_pin)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-700 disabled:opacity-40"><Icon name="refresh" /> {shop.access?.has_pin ? "ตั้งรหัสผ่านใหม่" : "ตั้งรหัส"}</button>
+              {shop.access?.enabled && <button type="button" disabled={accessBusy} onClick={() => void accessAction(shop.id, "disable", true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 px-3 text-xs text-rose-700 disabled:opacity-40"><Icon name="lock" /> ปิดการเข้าใช้</button>}
+              {shop.access && !shop.access.enabled && <button type="button" disabled={accessBusy} onClick={() => void accessAction(shop.id, "enable", true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 px-3 text-xs text-emerald-700 disabled:opacity-40"><Icon name="lock-open" /> เปิดการเข้าใช้</button>}
+            </div>
+          ) : <p className="mt-2 text-[11px] text-slate-400">ตั้งรหัสได้เฉพาะคนที่แก้ใบสั่งขายได้ (so.edit)</p>}
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-3">
           <div className="mb-1 text-sm font-semibold text-slate-800">พร้อมใช้ไหม ({readyCount(steps)}/{steps.length})</div>
           <ul className="space-y-1.5">
             {steps.map((st) => (
@@ -219,13 +273,19 @@ export default function CustomerPortalHubPage() {
               {detail ?? <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">เลือกร้านทางซ้าย เพื่อดูลิงก์ QR และเช็กว่าพร้อมใช้หรือยัง</div>}
             </div>
             <div className={shop ? "" : "hidden lg:block"}>
-              <div className="mb-1 text-xs text-slate-500">ลูกค้าเห็นแบบนี้ (ดูอย่างเดียว)</div>
+              <div className="mb-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>ลูกค้าเห็นแบบนี้ (ดูอย่างเดียว)</span>
+                {shop && <button type="button" onClick={() => setPcPreview(true)} className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:bg-slate-50"><Icon name="device-desktop" /> ดูแบบ PC</button>}
+              </div>
               {shop ? <div className="overflow-hidden rounded-2xl border border-slate-200"><PortalView key={shop.id} preview={{ partnerId: shop.id }} /></div>
                 : <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-400">เลือกร้านก่อน</div>}
             </div>
           </div>
         )}
       </div>
+      <ERPModal open={pcPreview && !!shop} onClose={() => setPcPreview(false)} size="xl" title={shop ? `ลูกค้าเห็นแบบ PC · ${shop.name}` : ""}>
+        {shop && <div className="overflow-hidden rounded-xl border border-slate-200"><PortalView key={`pc-${shop.id}`} preview={{ partnerId: shop.id }} layout="pc" /></div>}
+      </ERPModal>
     </PlaygroundShell>
   );
 }

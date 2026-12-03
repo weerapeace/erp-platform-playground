@@ -89,6 +89,14 @@ export async function portalCtxFromLine(admin: Admin, input: { id_token?: unknow
   return { ctx };
 }
 
+/** ลูกค้าเข้าด้วยรหัสลูกค้า (คุกกี้ cp_sess · isgtrading.com/portal) — ทำรายการได้เหมือนเข้าด้วย LINE · เห็นทุกส่วน */
+export async function portalCtxFromSession(admin: Admin, s: { partnerId: string; shop: string; loginCode: string }): Promise<PortalCtx> {
+  return buildCtx(admin, {
+    partnerId: s.partnerId, shop: s.shop, viewer: "customer", rawSections: null, lineUserId: null, linkId: null, contactName: null,
+    actorId: null, actorName: `${s.shop} (รหัสลูกค้า ${s.loginCode})`,
+  });
+}
+
 /** พนักงานดูแทนลูกค้าบน PC (ข้อ 4) — ผู้เรียกตรวจสิทธิ์แล้ว · อ่านอย่างเดียว */
 export async function portalCtxForStaff(admin: Admin, input: { partner_id: unknown; actorId: string | null; actorName: string | null }): Promise<PortalCtx> {
   const pid = t(input.partner_id);

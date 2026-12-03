@@ -4,6 +4,7 @@
  * หลังบ้าน lib/customer-portal-hub-server.ts · API /api/admin/customer-portal/hub
  */
 import { APP_URL_DEFAULT, APP_URL_LEGACY, appBaseUrl } from "@/lib/app-url";
+import type { PortalAccessInfo } from "@/lib/customer-portal-access";
 
 
 /** วันที่ปุ่ม "ร้านของฉัน" (portal) เข้าเมนูลูกค้าค่าตั้งต้น — เมนูที่สร้างก่อนวันนี้ยังเป็นชุดเก่า */
@@ -19,6 +20,8 @@ export type HubShop = {
   brands: { id: string; name: string }[];
   people: HubPerson[];
   open_orders: number; open_bills: number;
+  /** เข้าด้วยรหัสลูกค้า (null = ยังไม่ตั้ง) */
+  access: PortalAccessInfo | null;
 };
 export type HubGlobal = { menu_ready: boolean; menu_has_portal: boolean; menu_published_at: string | null; company_bot: boolean };
 

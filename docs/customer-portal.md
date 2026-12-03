@@ -49,3 +49,12 @@ export const orderHandler: PortalHandler = async (admin, ctx, op, body) => {
 - ตั้ง "ลูกค้าประจำแบรนด์" ที่หน้าแบรนด์ (ไม่ตั้ง = ร้านไม่เห็นสินค้า/รูป/ตัวอย่าง)
 - LINE Login channel "ISG ERP Login" ต้อง Published + Linked OA กับ ISG Trading
 - ส่งลิงก์/QR รายร้านให้ลูกค้า แล้วยืนยันคำขอผูก
+
+## เข้าด้วยรหัสลูกค้า + หน้าแบบ PC (เจ้าของเลือก 2026-12-03 ข้อ 1, 2, 3, 4, 6)
+
+- เว็บ `isgtrading.com/portal` (app/portal/page.tsx): ปุ่ม "เข้าด้วย LINE" (liff.line.me — บนคอมให้สแกน QR) หรือ รหัสลูกค้า + รหัสผ่าน 6 หลัก
+- พนักงานตั้งที่ `/sales/customer-portal` → การ์ด "เข้าด้วยรหัสลูกค้า" (สิทธิ์ so.edit): ครั้งแรกออกรหัสลูกค้า `C#####` · รหัสผ่านสุ่ม เห็นครั้งเดียว · ตั้งใหม่ = เครื่องที่จำไว้หลุด · ปิด/เปิดการเข้าใช้ (ย้อนได้)
+- ตาราง `customer_portal_access` (scrypt hash + salt · RLS ไม่มี policy) · ผิด 5 ครั้งล็อก 15 นาที · คุกกี้ `cp_sess` httpOnly (จำ 30 วัน / ไม่จำ 12 ชม.) · token HMAC + `session_ver`
+- API: `/api/customer-portal/login` (GET/POST/DELETE) · `/api/admin/customer-portal/access` · `/api/customer-portal` รับคุกกี้แทน id_token ได้ (viewer = customer ทำรายการได้)
+- ประวัติ: portal.login / portal.login_failed / portal.locked / portal.logout · ตั้งรหัสลง changes (ไม่เก็บ hash)
+- หน้าจอกว้าง ≥1024px = เมนูซ้าย (PortalView layout auto) · หน้าพนักงานกด "ดูแบบ PC" = layout pc

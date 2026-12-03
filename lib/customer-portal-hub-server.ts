@@ -13,6 +13,7 @@ import { companyQrLink, shopQrCode } from "@/lib/line-company-qr";
 import { ensureCompanyQrState } from "@/lib/line-company-qr-server";
 import { adminShopChoices } from "@/lib/line-customer-view-server";
 import { ensureShortLinks } from "@/lib/short-links-db";
+import { accessOfPartners } from "@/lib/customer-portal-access-server";
 import { appBaseUrl } from "@/lib/app-url";
 import { menuReadiness, portalShortUrl, shortCodeOf, type HubGlobal, type HubPerson, type HubShop } from "@/lib/customer-portal-hub";
 
@@ -73,6 +74,7 @@ export async function hubList(admin: Admin): Promise<{ shops: HubShop[]; global:
     }
   }
 
+  const access = await accessOfPartners(admin, idList);
   const shops: HubShop[] = idList.flatMap((id) => {
     const p = names.get(id);
     if (!p || p.is_active === false) return [];
@@ -85,7 +87,7 @@ export async function hubList(admin: Admin): Promise<{ shops: HubShop[]; global:
     return [{
       id, name: t(p.display_name) || t(p.code) || "ร้านไม่มีชื่อ", code: t(p.code),
       brands: [...(brandsOf.get(id) ?? new Map()).entries()].map(([bid, name]) => ({ id: bid, name })),
-      people, open_orders: openSo.get(id) ?? 0, open_bills: openBn.get(id) ?? 0,
+      people, open_orders: openSo.get(id) ?? 0, open_bills: openBn.get(id) ?? 0, access: access.get(id) ?? null,
     }];
   });
   // ร้านที่มีแบรนด์/มีคนผูกขึ้นก่อน แล้วตามงานค้าง
