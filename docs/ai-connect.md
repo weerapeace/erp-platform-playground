@@ -245,3 +245,13 @@
 - Claude Code จำกัดผลจากเครื่องมือ ~25,000 token ต่อครั้ง (รวมรูป) — รูป 6-8 รูปขนาด 1024px อยู่ในเกณฑ์
 
 - **ความจำผู้ช่วย (2026-12-01):** `remember` / `forget` + `whoami.memories` / `assistant_prefs` — ความจำชุดเดียวกับไมค์ ERP + LINE · หน้า `/account/assistant` · คู่มือ `docs/assistant-memory.md`
+
+## รอบ 11 — ลงสินค้าบนร้านผ่าน Claude (เจ้าของเลือก 2026-12-03 แบบ B1 + ข้อ 1-10)
+
+- **ไม่มีตัวที่ 2:** ตัวเตรียมร่าง = `app/api/product-platforms/prepare/run.ts` (ปุ่ม "เตรียมลงสินค้า" ใช้ตัวเดียวกัน) · ตัวส่งขึ้นร้าน = `app/api/<ร้าน>/create-product/run.ts` (ย้ายจาก POST ของ route · ปุ่มตัวช่วยลงสินค้าใช้ตัวเดียวกัน) · ตัวตรวจความพร้อม = `lib/platform-create-readiness-server`
+- เครื่องมือ (`lib/mcp/erp-listing-tools-server.ts`):
+  - `listing_status` — ลงร้านไหนแล้ว ขาดอะไร (อ่านอย่างเดียว · products.platforms.view)
+  - `prepare_listing` — ร่างลงร้าน ≤50 ตัว (รหัส หรือ แบรนด์ + ยังไม่ลง) · `price_pct` บวกราคา · `texts` ชื่อ/รายละเอียดเฉพาะร้านที่ Claude เขียน (ต้องระบุสินค้า) · พรีวิวก่อน confirm · products.platforms.edit · audit `ai_connect.listing_prepare` (เก็บร่างเดิมไว้ย้อน)
+  - `publish_listing` — ≤10 ตัว · บันทึกร่างก่อนเสมอ → การ์ดร่าง (ชื่อ รูป หมวด ตัวเลือก+ราคา สต๊อก แบบที่ส่ง ข้อที่ขาด) · ปิดขาย = confirm · **เปิดขาย = `confirm_phrase` "ยืนยันเปิดขาย" + ทุกตัวพร้อม 100%** · Shopee ปิด/เปิดขาย สต๊อก 0 · LINE ปิด/เปิดขาย · TikTok = ร่างในหลังร้านเท่านั้น · Lazada ยังปิด · ต้องมี products.platforms.publish + การเชื่อมต่อแบบบันทึกตรง · ส่งทีละตัวในเวลา 45 วิ (เหลือ = เรียกต่อ) · audit `ai_connect.listing_publish`
+- `undo_last`: ร่าง = คืนค่าเดิม / ลบร่างที่เพิ่งสร้าง (ตัวที่ส่งขึ้นร้านไปแล้วไม่แตะ) · ส่งขึ้นร้าน ภายใน 1 ชม. = สั่งปิดขาย (Shopee unlist · LINE hide · ไม่ลบ) · TikTok ย้อนจากแชตไม่ได้
+- กระดิ่ง: กฎ `ai_listing.prepared` / `ai_listing.published` (migration 202612031900 · แอดมิน/ผู้จัดการ · แก้คนรับที่หน้ากฎแจ้งเตือน) → ลิงก์เปิดสินค้า

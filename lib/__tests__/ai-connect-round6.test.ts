@@ -18,7 +18,7 @@ describe("ประตู Claude รอบ 6 (รายงาน Patty)", () => 
     const g = readMcpAppResource(PHOTO_GALLERY_URI, "https://erp.test")!;
     expect(g.contents[0].mimeType).toBe("text/html;profile=mcp-app");
     expect(g.contents[0]._meta.ui.csp.resourceDomains).toContain("https://erp.test");
-    expect(g.contents[0]._meta.ui.csp.resourceDomains.length).toBe(2);
+    expect(g.contents[0]._meta.ui.csp.resourceDomains.length).toBeGreaterThanOrEqual(2);   // + โดเมนใหม่ isgtrading (33d8f0d01)
     const j = readMcpAppResource(JOB_CHECKLIST_URI, "https://erp.test")!;
     expect(j.contents[0]._meta.ui.csp.resourceDomains).toEqual([]);
     expect(readMcpAppResource("ui://erp/nope", "https://erp.test")).toBeNull();

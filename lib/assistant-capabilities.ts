@@ -52,6 +52,9 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   add_subtask: { topic: "task", label: "เพิ่มงานย่อย", example: "เพิ่มงานย่อยถ่ายรูปสี Pink ให้มิ้นท์", perm: "tasks.view" },
   undo_last: { topic: "undo", label: "ย้อนสิ่งที่เพิ่งทำ (ภายใน 3 ชม.)", example: "ย้อนเมื่อกี้" },
   send_to_me: { topic: "briefing", label: "ส่งลิงก์/รูป/สรุปเข้า LINE", example: "ส่งเข้าไลน์ให้หน่อย" },
+  listing_status: { topic: "platform", label: "ดูว่าสินค้าลงร้านไหนแล้ว ขาดอะไร", example: "TTM004 ลงร้านไหนแล้ว ขาดอะไร", perm: "products.platforms.view" },
+  prepare_listing: { topic: "platform", label: "เตรียมร่างลงร้าน (เขียนชื่อเฉพาะร้าน · บวกราคา % · ทีละหลายตัว) — ยังไม่ส่งขึ้นร้าน", example: "เตรียมลง Shopee ทุกตัวของ IG ที่ยังไม่ลง บวก 10%", perm: "products.platforms.edit" },
+  publish_listing: { topic: "platform", label: "ส่งขึ้นร้านหลังดูร่าง (ปิดขาย / เปิดขายต้องพูด \"ยืนยันเปิดขาย\")", example: "ลง TTM004 ใน Shopee เปิดขายเลย", perm: "products.platforms.publish" },
   remember: { topic: "memory", label: "จำเรื่องที่บอก (ทวนก่อนจำ)", example: "จำไว้ว่า Eva ดูแลแบรนด์ JEAN10" },
   forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ", example: "ลืมเรื่องสีชมพู" },
 };

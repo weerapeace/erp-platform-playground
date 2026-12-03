@@ -67,3 +67,6 @@ export const liveCreateEndpoint = (code: string | null | undefined): string | nu
 export const hasCreatePreview = (code: string | null | undefined): boolean => !!creatorOf(code);
 /** ร้านที่ "ลงทุกร้าน" ติ๊กให้ (มีตัวสร้าง) */
 export const CREATOR_CODES = Object.keys(PLATFORM_CREATORS);
+
+/** ผลของตัวส่งขึ้นร้าน (app/api/<ร้าน>/create-product/run.ts) — route คืนเป็น JSON ตรง ๆ · ประตู Claude อ่าน body */
+export type CreateRunResult = { status: number; body: Record<string, unknown> };

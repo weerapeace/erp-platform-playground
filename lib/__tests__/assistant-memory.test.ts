@@ -53,3 +53,17 @@ describe("ไมค์/LINE: คำสั่งจำไว้", () => {
     expect(VOICE_COMMANDS).toContain("remember");
   });
 });
+
+describe("ลงร้านผ่าน Claude", () => {
+  it("ชื่อร้าน + คำยืนยันเปิดขาย", async () => {
+    const { shopCode, isOpenSalePhrase } = await import("@/lib/mcp/erp-listing-tools-server");
+    expect(shopCode("Shopee")).toBe("shopee");
+    expect(shopCode("ไลน์")).toBe("line_shopping");
+    expect(shopCode("ติ๊กต็อก")).toBe("tiktok");
+    expect(shopCode("amazon")).toBeNull();
+    expect(isOpenSalePhrase("ยืนยันเปิดขาย")).toBe(true);
+    expect(isOpenSalePhrase(" ยืนยันเปิดขาย ")).toBe(true);
+    expect(isOpenSalePhrase("ใช่")).toBe(false);
+    expect(isOpenSalePhrase("ok")).toBe(false);
+  });
+});

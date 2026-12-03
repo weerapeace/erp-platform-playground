@@ -24,6 +24,7 @@ import { bellAllowed } from "@/lib/bell-switch";
 import { docCodeFromSpeech } from "@/lib/voice-code";
 import { undoCreateTask, undoTaskChange } from "@/lib/mcp/erp-task-tools-server";
 import { addMemory, findMemories, setMemoryState } from "@/lib/assistant-memory-server";
+import { undoListingPrepare, undoListingPublish } from "@/lib/mcp/erp-listing-tools-server";
 import { cleanMemoryText, TEAM_MEMORY_PERM } from "@/lib/assistant-memory";
 
 type Content = { type: "text"; text: string };
@@ -254,7 +255,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -262,7 +263,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -275,6 +276,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     "ai_connect.task_update": T(ctx, `การแก้งาน ${label(m.task_no)}`, `the edit of task ${label(m.task_no)}`),
     "ai_connect.task_status": T(ctx, `การย้ายสถานะงาน ${label(m.task_no)}`, `the status change of task ${label(m.task_no)}`),
     "ai_connect.note": T(ctx, `โน้ตใน ${label(m.target)}`, `the note on ${label(m.target)}`),
+    "ai_connect.listing_prepare": T(ctx, `การเตรียมร่างลงร้าน ${((m.products as string[] | undefined) ?? []).slice(0, 3).join(", ")} (ร่างกลับเป็นแบบเดิม)`, `the listing drafts for ${((m.products as string[] | undefined) ?? []).slice(0, 3).join(", ")} (drafts go back)`),
+    "ai_connect.listing_publish": T(ctx, `การส่ง ${String(m.code ?? "")} ขึ้นร้าน (จะสั่งปิดขาย ไม่ลบ)`, `sending ${String(m.code ?? "")} to the shop (it will be closed, not deleted)`),
     "ai_connect.remember": T(ctx, `การจำว่า "${String(m.text ?? "")}"`, `remembering "${String(m.text ?? "")}"`),
     "ai_connect.forget": T(ctx, `การลืมเรื่อง "${String(m.text ?? "")}" (จะจำกลับมา)`, `forgetting "${String(m.text ?? "")}" (it comes back)`),
     "ai_connect.subtask": T(ctx, `งานย่อย "${String(m.title ?? "")}" ใน ${label(m.target)}`, `the sub-task "${String(m.title ?? "")}" on ${label(m.target)}`),
@@ -302,6 +305,10 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     const table = m.kind === "sheet" ? "design_sheet_comments" : "erp_creative_comments";
     const { error } = await ctx.admin.from(table).delete().eq("id", String(m.comment_id ?? ""));
     ok = !error; note = ok ? "note removed (text kept in the audit log)" : "couldn't remove the note";
+  } else if (pick.action === "ai_connect.listing_prepare") {
+    const r = await undoListingPrepare(ctx, m); ok = r.ok; note = r.note;
+  } else if (pick.action === "ai_connect.listing_publish") {
+    const r = await undoListingPublish(ctx, m, pick.created_at); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.remember" || pick.action === "ai_connect.forget") {
     const r = await setMemoryState(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, String(m.memory_id ?? ""), pick.action === "ai_connect.remember" ? "archive" : "restore", ctx.can(TEAM_MEMORY_PERM));
     ok = r.ok; note = r.ok ? (pick.action === "ai_connect.remember" ? "memory moved to the trash" : "memory restored") : r.error;

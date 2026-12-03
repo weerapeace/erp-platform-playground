@@ -1,0 +1,444 @@
+/**
+ * 🛒 ลงสินค้าบนร้านผ่าน Claude (เจ้าของเลือก 2026-12-03 แบบ B1 + ข้อ 1-10)
+ *   listing_status  = "TTM004 ลงร้านไหนแล้ว ขาดอะไร" (อ่านอย่างเดียว · ตัวตรวจกลาง lib/platform-create-readiness-server)
+ *   prepare_listing = เตรียมร่างลงร้าน (ตัวเดียวกับปุ่ม "เตรียมลงสินค้า" — app/api/product-platforms/prepare/run) + Claude เขียนชื่อ/รายละเอียดเฉพาะร้านลงร่าง
+ *                     + กฎราคา "บวก 10%" · ทีละ ≤ 50 ตัว · ไม่ส่งอะไรขึ้นร้าน · ย้อนได้ (ร่างกลับเป็นแบบเดิม)
+ *   publish_listing = ส่งขึ้นร้านด้วยตัวส่งเดิมของแต่ละร้าน (app/api/<ร้าน>/create-product/run) — ไม่มีตัวส่งตัวที่ 2
+ *                     บันทึกร่างก่อนเสมอ แล้วโชว์ "การ์ดร่าง" ให้ดู · ปิดขาย = confirm · เปิดขาย = พิมพ์/พูด "ยืนยันเปิดขาย" + ร่างต้องพร้อม 100%
+ *                     เปิดขายทีละ ≤ 10 ตัว · Shopee ปิด/เปิดขาย (สต๊อก 0) · LINE ปิด/เปิดขาย · TikTok = ฉบับร่างในหลังร้านเท่านั้น · Lazada ยังปิด
+ *   ย้อน (undo_last): ร่าง = คืนค่าเดิม/ลบร่างที่เพิ่งสร้าง · ส่งขึ้นร้านแล้ว ภายใน 1 ชม. = สั่ง "ปิดขาย" (ไม่ลบ · TikTok ย้อนจากแชตไม่ได้)
+ * สิทธิ์: ดู products.platforms.view · ร่าง products.platforms.edit · ส่งขึ้นร้าน products.platforms.publish + การเชื่อมต่อแบบบันทึกตรง
+ * คู่มือ docs/ai-connect.md (รอบ 11)
+ */
+import { appBaseUrl } from "@/lib/app-url";
+import { writeAudit } from "@/lib/audit";
+import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
+import { searchParentSkus } from "@/lib/parent-sku-search-server";
+import { looksSpoken, spokenToCode } from "@/lib/voice-code";
+import { checkCreateReadiness } from "@/lib/platform-create-readiness-server";
+import { creatorOf, type CreateRunResult } from "@/lib/platform-create-registry";
+import { normalizePriceRule, platformPrice, sellableVariants, type PriceRule } from "@/lib/platform-listing-builder";
+import { loadListingContexts } from "@/lib/product-listing-context";
+import { loadPlatformByCode, type PlatformRow } from "@/app/api/product-platforms/shared";
+import { prepareListings } from "@/app/api/product-platforms/prepare/run";
+import { runShopeeCreate } from "@/app/api/shopee/create-product/run";
+import { runTiktokCreate } from "@/app/api/tiktok-shop/create-product/run";
+import { runLineCreate } from "@/app/api/line-shopping/create-product/run";
+import { loadShopeeListingLive } from "@/app/api/shopee/shared";
+import { shopeeErrorText, shopeeUnlistItems } from "@/lib/shopee";
+import { shopeeUnlistErrors } from "@/lib/shopee-listing-edit";
+import { lineSetDisplay } from "@/lib/line-shopping";
+import { lineApiKey } from "@/lib/line-shopping-server";
+
+type Content = { type: "text"; text: string };
+type Result = { content: Content[]; isError?: boolean };
+const json = (v: unknown): Result => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
+const err = (msg: string): Result => ({ content: [{ type: "text", text: msg }], isError: true });
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const T = (ctx: AiConnectCtx, th: string, en: string) => (ctx.lang === "th" ? th : en);
+const link = (p: string) => `${appBaseUrl()}${p}`;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** คำยืนยันเปิดขาย (ต้องพิมพ์/พูดคำนี้ — "ได้/ใช่" เฉย ๆ ไม่พอ) */
+export const OPEN_SALE_PHRASES = ["ยืนยันเปิดขาย", "confirm open sale"];
+export const LISTING_LIMITS = { prepare: 50, publish: 10, budgetMs: 45_000, undoPublishMs: 3600_000 } as const;
+const SHOP_ALIASES: Record<string, string> = {
+  shopee: "shopee", ช้อปปี้: "shopee", ช็อปปี้: "shopee", tiktok: "tiktok", ติ๊กต็อก: "tiktok", "tiktok shop": "tiktok",
+  lazada: "lazada", ลาซาด้า: "lazada", line: "line_shopping", line_shopping: "line_shopping", ไลน์: "line_shopping", "line shopping": "line_shopping",
+};
+export function shopCode(raw: unknown): string | null {
+  const k = str(raw, 40).toLowerCase();
+  return SHOP_ALIASES[k] ?? (Object.values(SHOP_ALIASES).includes(k) ? k : null);
+}
+export const isOpenSalePhrase = (v: unknown) => OPEN_SALE_PHRASES.includes(str(v, 40).toLowerCase().replace(/\s+/g, " "));
+
+/* ─────────── รายการเครื่องมือ ─────────── */
+export const LISTING_TOOLS = [
+  {
+    name: "listing_status",
+    title: "Which shops is this product on / what's missing to list it",
+    description: "For one product: per shop (Shopee, TikTok, LINE, Lazada) — already on the shop (id), draft prepared or not, ready to list or the exact missing items (same checker as the ERP listing wizard), plus erp_link. Read-only.",
+    inputSchema: { type: "object", properties: { product: { type: "string", description: "Parent SKU code (spoken ok) or child SKU" }, shops: { type: "array", items: { type: "string" } } }, required: ["product"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "prepare_listing",
+    title: "Prepare listing drafts for shops (nothing is sent to the shop)",
+    description: "Create/refresh the ERP listing draft of products for shops — the same as the ERP 'เตรียมลงสินค้า' button. products = codes (≤50), or brand + only_not_listed=true for 'every IG product not yet on Shopee'. price_pct = +% on the ERP price (e.g. 10). texts = shop-specific title/description YOU wrote (Shopee: searchable title ≤120 chars; TikTok: short) — show them to the user first. Call WITHOUT confirm first (preview: per product ready/missing, price change), then confirm=true after a yes. Never touches the shop. undo_last restores the previous drafts.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        shops: { type: "array", items: { type: "string" }, description: "shopee / tiktok / line / lazada" },
+        products: { type: "array", items: { type: "string" } },
+        brand: { type: "string" }, only_not_listed: { type: "boolean" },
+        price_pct: { type: "number", description: "Raise price by this % (rounded up). 0/absent = ERP price" },
+        overwrite: { type: "boolean", description: "Replace existing draft fields with ERP values (default: only fill empty ones)" },
+        texts: { type: "array", items: { type: "object", properties: { product: { type: "string" }, shop: { type: "string" }, title: { type: "string" }, description: { type: "string" } }, required: ["shop"], additionalProperties: false } },
+        confirm: { type: "boolean" },
+      },
+      required: ["shops"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "publish_listing",
+    title: "Send products to a shop (after showing the draft)",
+    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: always a draft in Seller Center (not on sale). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        shop: { type: "string" }, products: { type: "array", items: { type: "string" } },
+        display: { type: "string", enum: ["hide", "onsale"] },
+        confirm: { type: "boolean" }, confirm_phrase: { type: "string" },
+      },
+      required: ["shop", "products"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+] as const;
+export type ListingToolName = (typeof LISTING_TOOLS)[number]["name"];
+export const isListingTool = (v: string): v is ListingToolName => LISTING_TOOLS.some((t) => t.name === v);
+
+export async function runListingTool(ctx: AiConnectCtx, name: ListingToolName, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("products.platforms.view")) return err("This account has no permission to view shop listings (products.platforms.view).");
+  if (name === "listing_status") return statusTool(ctx, args);
+  if (name === "prepare_listing") return prepareTool(ctx, args);
+  return publishTool(ctx, args);
+}
+
+/* ─────────── หาสินค้า ─────────── */
+type P = { id: string; code: string; name: string; brand_id: string | null };
+async function findProduct(ctx: AiConnectCtx, raw: string): Promise<P | null> {
+  const q = str(raw, 80);
+  if (!q) return null;
+  const code = UUID.test(q) ? q : ((looksSpoken(q) ? spokenToCode(q) : null) ?? q);
+  const sel = "id, code, name_th, brand_id";
+  const { data } = UUID.test(code)
+    ? await ctx.admin.from("parent_skus_v2").select(sel).eq("id", code).limit(1)
+    : await ctx.admin.from("parent_skus_v2").select(sel).ilike("code", code.replace(/[%_]/g, "")).not("is_active", "is", false).limit(1);
+  let row = ((data ?? []) as { id: string; code: string; name_th: string | null; brand_id: string | null }[])[0];
+  if (!row) {
+    const kid = (await searchParentSkus(ctx.admin, code, 3)).find((h) => (h.matched_sku ?? "").toLowerCase() === code.toLowerCase());
+    if (kid) { const { data: d2 } = await ctx.admin.from("parent_skus_v2").select(sel).eq("id", kid.id).limit(1); row = ((d2 ?? []) as typeof row[])[0]; }
+  }
+  return row ? { id: row.id, code: row.code, name: row.name_th ?? row.code, brand_id: row.brand_id } : null;
+}
+async function findProducts(ctx: AiConnectCtx, list: unknown, max: number): Promise<{ found: P[]; missing: string[] }> {
+  const raws = [...new Set((Array.isArray(list) ? list : []).map((x) => str(x, 80)).filter(Boolean))].slice(0, max);
+  const found: P[] = []; const missing: string[] = [];
+  for (const r of raws) { const p = await findProduct(ctx, r); if (p) { if (!found.some((x) => x.id === p.id)) found.push(p); } else missing.push(r); }
+  return { found, missing };
+}
+/** สินค้าของแบรนด์ที่ยังไม่อยู่บนร้านนี้ (ยังไม่มีรหัสบนร้านในร่าง และยังไม่จับคู่กับรายการบนร้าน) */
+async function notListedOfBrand(ctx: AiConnectCtx, brandQ: string, platformId: string, max: number): Promise<{ brand: string | null; list: P[]; total: number }> {
+  const q = brandQ.toLowerCase();
+  const { data: b } = await ctx.admin.from("brands").select("id, name, slug").ilike("name", `%${brandQ.replace(/[%_,()]/g, "")}%`).not("is_active", "is", false).limit(10);
+  const brands = (b ?? []) as { id: string; name: string; slug: string | null }[];
+  // ตรงชื่อ → ขึ้นต้นด้วยคำนี้ ("IG" = IG International ไม่ใช่ Findig) → เหลือตัวเดียว
+  const starts = brands.filter((x) => x.name.toLowerCase().startsWith(`${q} `) || x.name.toLowerCase() === q || (x.slug ?? "").startsWith(`${q}-`));
+  const brand = brands.find((x) => x.name.toLowerCase() === q) ?? (starts.length === 1 ? starts[0] : null) ?? (brands.length === 1 ? brands[0] : null);
+  if (!brand) return { brand: null, list: [], total: 0 };
+  const { data: ps } = await ctx.admin.from("parent_skus_v2").select("id, code, name_th, brand_id").eq("brand_id", brand.id).not("is_active", "is", false).order("code").limit(2000);
+  const all = (ps ?? []) as { id: string; code: string; name_th: string | null; brand_id: string | null }[];
+  const ids = all.map((p) => p.id);
+  const listed = new Set<string>();
+  for (let i = 0; i < ids.length; i += 300) {
+    const part = ids.slice(i, i + 300);
+    const [{ data: d }, { data: c }] = await Promise.all([
+      ctx.admin.from("platform_listing_drafts").select("parent_sku_id").eq("platform_id", platformId).in("parent_sku_id", part).not("platform_product_id", "is", null),
+      ctx.admin.from("platform_catalog_listings").select("matched_parent_sku_id").eq("platform_id", platformId).in("matched_parent_sku_id", part),
+    ]);
+    for (const r of (d ?? []) as { parent_sku_id: string }[]) listed.add(r.parent_sku_id);
+    for (const r of (c ?? []) as { matched_parent_sku_id: string }[]) listed.add(r.matched_parent_sku_id);
+  }
+  const rest = all.filter((p) => !listed.has(p.id));
+  return { brand: brand.name, total: rest.length, list: rest.slice(0, max).map((p) => ({ id: p.id, code: p.code, name: p.name_th ?? p.code, brand_id: p.brand_id })) };
+}
+
+/* ─────────── listing_status ─────────── */
+async function statusTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  const p = await findProduct(ctx, str(args.product, 80));
+  if (!p) return err(`Product "${str(args.product, 80)}" not found.`);
+  const asked = (Array.isArray(args.shops) ? args.shops : []).map(shopCode).filter((x): x is string => !!x);
+  const [checks, { data: drafts }] = await Promise.all([
+    checkCreateReadiness(ctx.admin, p.id, asked, ctx.user.id),
+    ctx.admin.from("platform_listing_drafts").select("platform_id, updated_at, platform_product_id, erp_platforms!inner(code)").eq("parent_sku_id", p.id),
+  ]);
+  const draftBy = new Map(((drafts ?? []) as unknown as { erp_platforms: { code: string }; updated_at: string; platform_product_id: string | null }[]).map((d) => [d.erp_platforms.code, d]));
+  const shops = checks.map((c) => {
+    const cr = creatorOf(c.code);
+    const d = draftBy.get(c.code);
+    const state = c.on_shop ? "on_shop" : c.error ? "check_failed" : c.missing.length ? "missing" : "ready";
+    return {
+      shop: cr?.label ?? c.code, code: c.code, state, on_shop_id: c.on_shop ?? undefined,
+      draft: d ? `prepared ${d.updated_at.slice(0, 10)}` : "no draft yet",
+      missing: c.missing.length ? c.missing : undefined, check_error: c.error ?? undefined,
+      can_send: cr?.live ? (cr.mode === "draft" ? "draft in Seller Center only" : "hide or onsale") : "not open yet",
+    };
+  });
+  const sayTh = shops.map((s) => `${s.shop} ${s.state === "on_shop" ? "ลงแล้ว" : s.state === "ready" ? "พร้อมลง" : s.state === "missing" ? `ขาด ${s.missing?.length} ข้อ` : "ตรวจไม่สำเร็จ"}`).join(" · ");
+  return json({ say: T(ctx, `${p.code}: ${sayTh}`, `${p.code}: ${shops.map((s) => `${s.shop} ${s.state}`).join(" · ")}`), product: p.code, name: p.name, shops, erp_link: link(`/master/parent-skus?open=${p.id}`) });
+}
+
+/* ─────────── prepare_listing ─────────── */
+type DraftSnap = { parent_sku_id: string; before: Record<string, unknown> | null };
+const SNAP_COLS = "parent_sku_id, title, description, category_path, image_keys, status, extra, validation, platform_product_id";
+async function snapshotDrafts(ctx: AiConnectCtx, platformId: string, ids: string[]): Promise<DraftSnap[]> {
+  const { data } = await ctx.admin.from("platform_listing_drafts").select(SNAP_COLS).eq("platform_id", platformId).in("parent_sku_id", ids);
+  const by = new Map(((data ?? []) as Record<string, unknown>[]).map((r) => [String(r.parent_sku_id), r]));
+  return ids.map((id) => ({ parent_sku_id: id, before: by.get(id) ?? null }));
+}
+
+async function resolveShops(raw: unknown): Promise<{ codes: string[]; bad: string[] }> {
+  const list = (Array.isArray(raw) ? raw : [raw]).map((x) => str(x, 40)).filter(Boolean);
+  const codes: string[] = []; const bad: string[] = [];
+  for (const r of list) { const c = shopCode(r); if (c && creatorOf(c)) { if (!codes.includes(c)) codes.push(c); } else bad.push(r); }
+  return { codes, bad };
+}
+
+async function prepareTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("products.platforms.edit")) return err("This account has no permission to prepare listings (products.platforms.edit).");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const { codes, bad } = await resolveShops(args.shops);
+  if (!codes.length) return err(`Unknown shop${bad.length ? `: ${bad.join(", ")}` : ""}. Use shopee / tiktok / line / lazada.`);
+  const rule: PriceRule = normalizePriceRule(Number(args.price_pct) > 0 ? { mode: "pct", pct: Number(args.price_pct) } : null);
+  const overwrite = args.overwrite === true;
+  const platforms = (await Promise.all(codes.map((c) => loadPlatformByCode(ctx.admin, c)))).filter((x): x is PlatformRow => !!x);
+
+  // สินค้า: ระบุรหัส หรือ แบรนด์ + ยังไม่ลง (ต่อร้านแรก)
+  let products: P[] = []; let notFound: string[] = []; let brandNote: string | undefined;
+  if (Array.isArray(args.products) && args.products.length) ({ found: products, missing: notFound } = await findProducts(ctx, args.products, LISTING_LIMITS.prepare));
+  else if (str(args.brand, 80) && platforms[0]) {
+    const r = await notListedOfBrand(ctx, str(args.brand, 80), platforms[0].id, LISTING_LIMITS.prepare);
+    if (!r.brand) return err(`Brand "${str(args.brand, 80)}" not found (or matches several).`);
+    products = r.list;
+    brandNote = r.total > r.list.length ? `${r.brand}: ${r.total} products not on ${platforms[0].name_th} — doing the first ${r.list.length}; call again for more.` : `${r.brand}: ${r.total} products not on ${platforms[0].name_th}.`;
+  } else return err("Give products (codes) or brand + only_not_listed=true.");
+  if (!products.length) return json({ say: T(ctx, "ไม่มีสินค้าที่ต้องเตรียมครับ", "Nothing to prepare."), not_found: notFound.length ? notFound : undefined, note: brandNote });
+
+  // ข้อความเฉพาะร้านที่ Claude เขียน
+  type Txt = { pid: string; code: string; title: string | null; description: string | null };
+  const texts: Txt[] = [];
+  for (const t of (Array.isArray(args.texts) ? args.texts : []) as Record<string, unknown>[]) {
+    const c = shopCode(t.shop); if (!c) continue;
+    const pr = str(t.product, 80) ? products.find((p) => p.code.toLowerCase() === str(t.product, 80).toLowerCase()) ?? null : products.length === 1 ? products[0] : null;
+    if (!pr) continue;   // ไม่รู้ว่าเป็นของสินค้าไหน = ไม่ใส่ (ห้ามทับทุกตัว)
+    texts.push({ pid: pr.id, code: c, title: str(t.title, 255) || null, description: typeof t.description === "string" ? t.description.trim().slice(0, 5000) || null : null });
+  }
+
+  const ids = products.map((p) => p.id);
+  if (args.confirm !== true) {
+    // พรีวิว: ราคา + ร่างที่มีอยู่ + ข้อความที่จะใส่ (ยังไม่บันทึก)
+    const rows = await Promise.all(platforms.map(async (pf) => {
+      const ctxs = await loadListingContexts(ctx.admin, ids, pf.id);
+      return ctxs.map((it) => {
+        const vs = sellableVariants(it.variants);
+        const base = vs.map((v) => ((v.sale_price ?? 0) > 0 ? Number(v.sale_price) : Number(v.fake_price ?? 0))).filter((n) => n > 0);
+        const lo = base.length ? Math.min(...base) : null;
+        const tx = texts.find((t) => t.code === pf.code && t.pid === it.parent.id);
+        return {
+          shop: pf.name_th, product: String(it.parent.code ?? ""), draft: it.draft ? (it.draft.platform_product_id ? "already on shop — skipped" : "update existing draft") : "new draft",
+          options: vs.length, price: lo != null ? (rule.mode === "pct" ? `${lo} → ${platformPrice(lo, rule)}` : `${lo}`) : "no price",
+          title: tx?.title ?? undefined, description: tx?.description ? `${tx.description.slice(0, 120)}…` : undefined,
+        };
+      });
+    }));
+    return json({
+      say: T(ctx, `จะเตรียมร่าง ${products.length} สินค้า × ${platforms.length} ร้าน${rule.mode === "pct" ? ` ราคา +${rule.pct}%` : ""} (ยังไม่ส่งขึ้นร้าน) ยืนยันไหมครับ`, `I'll prepare drafts for ${products.length} product(s) × ${platforms.length} shop(s)${rule.mode === "pct" ? ` at +${rule.pct}%` : ""} — nothing goes to the shop. OK?`),
+      preview: rows.flat(), not_found: notFound.length ? notFound : undefined, note: brandNote, next: "Call again with confirm=true after a yes.",
+    });
+  }
+
+  const user = { id: ctx.user.id, email: ctx.user.name };
+  const out: Record<string, unknown>[] = [];
+  const snaps: { platform_id: string; code: string; rows: DraftSnap[] }[] = [];
+  for (const pf of platforms) {
+    const before = await snapshotDrafts(ctx, pf.id, ids);
+    const r = await prepareListings(ctx.admin, { platform: pf, ids, rule, overwrite, user });
+    // ข้อความเฉพาะร้านจาก Claude → ทับชื่อ/รายละเอียดในร่าง (เฉพาะสินค้าที่ยังไม่อยู่บนร้าน)
+    for (const t of texts.filter((x) => x.code === pf.code)) {
+      const patch: Record<string, unknown> = {};
+      if (t.title) patch.title = t.title;
+      if (t.description) patch.description = t.description;
+      if (Object.keys(patch).length) await ctx.admin.from("platform_listing_drafts").update({ ...patch, updated_by: ctx.user.id, updated_at: new Date().toISOString() })
+        .eq("platform_id", pf.id).eq("parent_sku_id", t.pid).is("platform_product_id", null);
+    }
+    snaps.push({ platform_id: pf.id, code: pf.code, rows: before.filter((b) => r.results.some((x) => x.parent_sku_id === b.parent_sku_id && (x.result === "created" || x.result === "updated"))) });
+    out.push({ shop: pf.name_th, summary: r.summary, items: r.results.map((x) => ({ product: x.code, result: x.result, ready: x.ready, missing: x.blockers.length ? x.blockers : undefined })) });
+  }
+  await writeAudit(ctx.admin, {
+    action: "ai_connect.listing_prepare", entityType: "platform_listing_draft", entityId: ids[0] ?? null, actorId: ctx.user.id, actorName: ctx.user.name,
+    metadata: { shops: codes, products: products.map((p) => p.code), price_rule: rule, overwrite, texts: texts.length, snaps, via: viaLabel(ctx.token.client), changes: { drafts: { old: null, new: `${products.length}×${codes.length}` } } },
+  });
+  await notify(ctx, "ai_listing.prepared", products, codes);
+  return json({
+    say: T(ctx, `เตรียมร่างให้แล้วครับ ${products.length} สินค้า · ยังไม่ส่งขึ้นร้าน`, `Drafts prepared for ${products.length} product(s) — not sent to any shop.`),
+    result: "prepared", shops: out, note: brandNote, erp_link: link("/master/platform-listing"),
+    next: "Offer publish_listing (shows the draft card first) or fixing missing items. undo_last restores the previous drafts.",
+  });
+}
+
+/** กระดิ่งถึงคนดูแลร้าน (กฎ ai_listing.* · migration 202612031900) */
+async function notify(ctx: AiConnectCtx, event: string, products: P[], codes: string[], extra: Record<string, string> = {}) {
+  try {
+    await ctx.admin.rpc("erp_notify_for_event", {
+      p_event_type: event, p_entity_type: "parent_skus_v2", p_entity_id: products[0]?.id ?? null, p_actor_id: ctx.user.id,
+      p_ctx: { label: products.slice(0, 5).map((p) => p.code).join(", ") + (products.length > 5 ? ` +${products.length - 5}` : ""), actor: ctx.user.name, via: viaLabel(ctx.token.client), shops: codes.map((c) => creatorOf(c)?.label ?? c).join(", "), count: String(products.length), ...extra },
+    });
+  } catch { /* best-effort */ }
+}
+
+/* ─────────── publish_listing ─────────── */
+type Card = {
+  product: string; name: string; title: string | null; images: number; category: string | null;
+  options: { code: string; label: string; price: number | null }[]; stock: string; send_as: string;
+  ready: boolean; missing?: string[]; on_shop?: string; check_error?: string; erp_link: string;
+};
+const STOCK_NOTE: Record<string, string> = { shopee: "0 (BigSeller ส่งสต๊อก)", tiktok: "1 ในร่าง (TikTok บังคับ) — แก้ก่อนเผยแพร่", line_shopping: "ตามที่ตั้งใน LINE (ระบบไม่ส่งสต๊อก)" };
+
+async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("products.platforms.publish")) return err("Only users allowed to publish to shops (products.platforms.publish) can send products. Offer prepare_listing instead — a reviewer sends it in the ERP.");
+  if (ctx.mode !== "direct") return err("This connection can't send to shops (save mode is not direct). Offer prepare_listing instead.");
+  const code = shopCode(args.shop);
+  const cr = code ? creatorOf(code) : null;
+  if (!code || !cr) return err("Unknown shop. Use shopee / tiktok / line.");
+  if (!cr.live) return err(`${cr.label}: ${cr.notLiveReason ?? "sending is not open yet"} — prepare_listing still works.`);
+  const pf = await loadPlatformByCode(ctx.admin, code);
+  if (!pf) return err(`${cr.label} is switched off in the ERP.`);
+  const wantOnSale = args.display === "onsale";
+  if (wantOnSale && cr.mode === "draft") return err(`${cr.label} can only receive a draft in Seller Center (not on sale) — call again with display='hide' (it becomes a Seller Center draft).`);
+  const { found, missing: notFound } = await findProducts(ctx, args.products, LISTING_LIMITS.publish);
+  if (!found.length) return err(`Products not found: ${notFound.join(", ")}`);
+
+  // 1) บันทึกร่างก่อนเสมอ (ยังไม่มีร่าง = เตรียมให้ · มีแล้ว = ไม่แตะ) → คนเปิดดู/แก้ใน ERP ได้ระหว่างรอคำยืนยัน
+  const ids = found.map((p) => p.id);
+  const { data: have } = await ctx.admin.from("platform_listing_drafts").select("parent_sku_id").eq("platform_id", pf.id).in("parent_sku_id", ids);
+  const haveSet = new Set(((have ?? []) as { parent_sku_id: string }[]).map((r) => r.parent_sku_id));
+  const fresh = ids.filter((id) => !haveSet.has(id));
+  if (fresh.length) await prepareListings(ctx.admin, { platform: pf, ids: fresh, rule: normalizePriceRule(null), overwrite: false, user: { id: ctx.user.id, email: ctx.user.name } });
+
+  // 2) การ์ดร่าง (ตัวตรวจ + ตัวประกอบข้อมูลเดียวกับตัวช่วยลงสินค้า)
+  const ctxs = await loadListingContexts(ctx.admin, ids, pf.id);
+  const ctxBy = new Map(ctxs.map((c) => [String(c.parent.id), c]));
+  const cards: Card[] = [];
+  for (const p of found) {
+    const [rd] = await checkCreateReadiness(ctx.admin, p.id, [code], ctx.user.id);
+    const it = ctxBy.get(p.id);
+    const rule = normalizePriceRule((it?.draft?.extra as Record<string, unknown> | null)?.price_rule ?? null);
+    const opts = sellableVariants(it?.variants ?? []).map((v) => {
+      const base = (v.sale_price ?? 0) > 0 ? Number(v.sale_price) : Number(v.fake_price ?? 0);
+      return { code: v.code, label: v.option_value ?? v.color ?? v.name, price: base > 0 ? platformPrice(base, rule) : null };
+    });
+    cards.push({
+      product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts,
+      stock: STOCK_NOTE[code] ?? "—", send_as: cr.mode === "draft" ? "ฉบับร่างในหลังร้าน (ยังไม่ขาย)" : wantOnSale ? "เปิดขายทันที" : "ปิดขาย (ยังไม่มีลูกค้าเห็น)",
+      ready: !!rd && !rd.on_shop && !rd.error && rd.missing.length === 0,
+      missing: rd?.missing.length ? rd.missing : undefined, on_shop: rd?.on_shop ?? undefined, check_error: rd?.error ?? undefined,
+      erp_link: link(`/master/parent-skus?open=${p.id}`),
+    });
+  }
+  const readyCards = cards.filter((c) => c.ready);
+  const blocked = cards.filter((c) => !c.ready);
+
+  const needPhrase = wantOnSale;
+  const confirmed = needPhrase ? isOpenSalePhrase(args.confirm_phrase) : args.confirm === true;
+  if (!confirmed) {
+    return json({
+      say: !readyCards.length
+        ? T(ctx, `ยังส่งไม่ได้ครับ ${blocked.map((c) => `${c.product}: ${c.on_shop ? "ลงแล้ว" : (c.missing ?? [c.check_error]).join(", ")}`).join(" · ")}`, `Can't send yet: ${blocked.map((c) => c.product).join(", ")}`)
+        : wantOnSale
+          ? T(ctx, `นี่คือร่างที่จะส่งขึ้น ${cr.label} แบบเปิดขายทันที ${readyCards.length} ตัว ถ้าจะส่ง พิมพ์หรือพูดว่า "ยืนยันเปิดขาย" ครับ`, `Here is the draft for ${cr.label}, going ON SALE (${readyCards.length}). To send, the user must type/say "ยืนยันเปิดขาย".`)
+          : T(ctx, `นี่คือร่างที่จะส่งขึ้น ${cr.label} ${cr.mode === "draft" ? "เป็นฉบับร่างในหลังร้าน" : "แบบปิดขาย"} ${readyCards.length} ตัว ส่งเลยไหมครับ`, `Here is the draft for ${cr.label} (${cr.mode === "draft" ? "Seller Center draft" : "closed, not on sale"}) — ${readyCards.length} product(s). Send?`),
+      cards, not_ready: blocked.length ? blocked.map((c) => c.product) : undefined, not_found: notFound.length ? notFound : undefined,
+      rule: wantOnSale ? "Open sale needs confirm_phrase='ยืนยันเปิดขาย' from the user and only ready products are sent." : "confirm=true after a clear yes.",
+      next: "Show every card (title, images, options + price, stock, how it is sent, missing). Offer to fix the draft first if the user wants changes (prepare_listing texts / ERP link).",
+    });
+  }
+  if (!readyCards.length) return err("None of these products is ready to send — fix the missing items first.");
+  if (wantOnSale && blocked.length) return err(`Open sale needs every product 100% ready — not ready: ${blocked.map((c) => c.product).join(", ")}. Send those as display='hide' or fix them first.`);
+
+  // 3) ส่งทีละตัว (ตัวส่งเดิม) · เวลาจำกัด — เหลือ = บอกให้เรียกต่อ
+  const started = Date.now();
+  const results: { product: string; ok: boolean; product_id?: string; display?: string; error?: string; steps?: unknown }[] = [];
+  const left: string[] = [];
+  for (const c of readyCards) {
+    if (Date.now() - started > LISTING_LIMITS.budgetMs) { left.push(c.product); continue; }
+    const p = found.find((x) => x.code === c.product)!;
+    let r: CreateRunResult;
+    try {
+      r = code === "shopee" ? await runShopeeCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name, wantOnSale })
+        : code === "tiktok" ? await runTiktokCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name })
+        : await runLineCreate(ctx.admin, { parent_sku_id: p.id, user: { id: ctx.user.id, email: ctx.user.name }, afterDisplay: wantOnSale ? "onsale" : "hide" });
+    } catch (e) { r = { status: 500, body: { ok: false, error: (e as Error).message } }; }
+    const b = r.body as { ok?: boolean; product_id?: string; error?: string | null; display?: { status?: string; ok?: boolean } | null; steps?: unknown };
+    const ok = r.status < 300 && b.ok !== false && !!b.product_id;
+    const display = cr.mode === "draft" ? "draft" : (b.display?.status ?? (wantOnSale ? "onsale?" : "hide"));
+    results.push({ product: c.product, ok, product_id: b.product_id ?? undefined, display, error: ok ? undefined : (b.error ?? `HTTP ${r.status}`), steps: ok ? undefined : b.steps });
+    if (b.product_id) {
+      await writeAudit(ctx.admin, {
+        action: "ai_connect.listing_publish", entityType: "platform_catalog", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name,
+        metadata: { shop: code, parent_sku_id: p.id, code: c.product, product_id: b.product_id, platform_id: pf.id, brand_id: p.brand_id, display, ok, via: viaLabel(ctx.token.client), changes: { on_shop: { old: null, new: b.product_id } } },
+      });
+    }
+  }
+  const okList = results.filter((r) => r.ok);
+  if (okList.length) await notify(ctx, "ai_listing.published", found.filter((p) => okList.some((r) => r.product === p.code)), [code], { display: wantOnSale ? "เปิดขาย" : cr.mode === "draft" ? "ร่างในหลังร้าน" : "ปิดขาย" });
+  return json({
+    say: T(ctx, `ส่งขึ้น ${cr.label} สำเร็จ ${okList.length}/${results.length} ตัว${left.length ? ` เหลือ ${left.length} ตัว เรียกต่อได้` : ""}${okList.length && cr.mode !== "draft" ? " · พูด \"ย้อนเมื่อกี้\" ภายใน 1 ชม. = ปิดขาย" : ""}`, `Sent ${okList.length}/${results.length} to ${cr.label}${left.length ? `, ${left.length} left — call again` : ""}.`),
+    result: okList.length ? "sent" : "failed", shop: cr.label, results, left: left.length ? left : undefined,
+    stock_note: STOCK_NOTE[code], erp_link: link("/master/platform-listing"),
+    undo: cr.mode === "draft" ? "TikTok drafts can't be undone from chat — delete in Seller Center if needed." : "undo_last within 1 hour closes the sale (does not delete).",
+  });
+}
+
+/* ─────────── ย้อน (เรียกจาก undo_last) ─────────── */
+export async function undoListingPrepare(ctx: AiConnectCtx, m: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
+  const snaps = (Array.isArray(m.snaps) ? m.snaps : []) as { platform_id: string; rows: DraftSnap[] }[];
+  let restored = 0, removed = 0, skipped = 0;
+  for (const s of snaps) {
+    for (const r of s.rows ?? []) {
+      const { data: cur } = await ctx.admin.from("platform_listing_drafts").select("platform_product_id").eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id).maybeSingle();
+      if ((cur as { platform_product_id?: string | null } | null)?.platform_product_id) { skipped++; continue; }   // ส่งขึ้นร้านไปแล้ว = ไม่แตะร่าง
+      if (!r.before) { await ctx.admin.from("platform_listing_drafts").delete().eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id).is("platform_product_id", null); removed++; continue; }
+      const b = r.before;
+      await ctx.admin.from("platform_listing_drafts").update({ title: b.title, description: b.description, category_path: b.category_path, image_keys: b.image_keys, status: b.status, extra: b.extra, validation: b.validation, updated_by: ctx.user.id, updated_at: new Date().toISOString() })
+        .eq("platform_id", s.platform_id).eq("parent_sku_id", r.parent_sku_id);
+      restored++;
+    }
+  }
+  return { ok: true, note: `drafts restored ${restored}, removed ${removed}${skipped ? `, ${skipped} already sent to the shop (left as is)` : ""}` };
+}
+
+export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, unknown>, at: string): Promise<{ ok: boolean; note: string }> {
+  if (Date.now() - new Date(at).getTime() > LISTING_LIMITS.undoPublishMs) return { ok: false, note: "more than 1 hour ago — close the sale in the ERP shop drawer instead" };
+  if (!ctx.can("products.platforms.publish")) return { ok: false, note: "no permission to change the shop" };
+  const shop = String(m.shop ?? ""); const pid = String(m.product_id ?? ""); const platformId = String(m.platform_id ?? "");
+  if (shop === "tiktok") return { ok: false, note: "TikTok drafts can't be undone from chat — delete it in Seller Center (it is not on sale)" };
+  const { data: row } = await ctx.admin.from("platform_catalog_listings").select("id, brand_id, raw").eq("platform_id", platformId).eq("external_product_id", pid).maybeSingle();
+  const listing = row as { id: string; brand_id: string | null; raw: Record<string, unknown> | null } | null;
+  if (shop === "shopee") {
+    if (!listing) return { ok: false, note: "listing not found in the ERP yet — close it in Seller Centre" };
+    const r = await loadShopeeListingLive(ctx.admin, listing.id, ctx.user.id);
+    if (!r.ok) return { ok: false, note: r.error };
+    try {
+      const errs = shopeeUnlistErrors(await shopeeUnlistItems(r.accessToken, r.shopId, [{ itemId: r.itemId, unlist: true }]), r.itemId);
+      if (errs.length) return { ok: false, note: errs.join(" · ") };
+    } catch (e) { return { ok: false, note: shopeeErrorText(e) }; }
+    await ctx.admin.from("platform_catalog_listings").update({ status: "unlist", updated_at: new Date().toISOString() }).eq("id", listing.id);
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "shopee_listing_display", via: "ai_connect undo_last", item_id: pid, open: false, changes: [{ field: "item_status", label: "สถานะขาย", old: "NORMAL", new: "UNLIST" }] } });
+    return { ok: true, note: `Shopee #${pid} closed (not deleted)` };
+  }
+  if (shop === "line_shopping") {
+    const key = await lineApiKey(ctx.admin, listing?.brand_id ?? (m.brand_id as string | null) ?? null, platformId);
+    if (!key.apiKey) return { ok: false, note: key.error ?? "no LINE key" };
+    const res = await lineSetDisplay(key.apiKey, pid, "hide");
+    if (!res.ok) return { ok: false, note: res.error || `HTTP ${res.status}` };
+    if (listing) {
+      const line = (listing.raw?.line && typeof listing.raw.line === "object") ? listing.raw.line as Record<string, unknown> : {};
+      await ctx.admin.from("platform_catalog_listings").update({ raw: { ...(listing.raw ?? {}), line: { ...line, isDisplay: false } }, updated_at: new Date().toISOString() }).eq("id", listing.id);
+    }
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "line_listing_display", via: "ai_connect undo_last", status: "hide", external_product_id: pid, changes: [{ field: "display", old: true, new: false }] } });
+    return { ok: true, note: `LINE #${pid} closed (not deleted)` };
+  }
+  return { ok: false, note: "unknown shop" };
+}
