@@ -62,6 +62,10 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   listing_draft_fields: { topic: "platform", label: "ดูช่องที่ร้านยังขอ (หมวดร้าน · ช่องเฉพาะหมวด · น้ำหนัก)", example: "Shopee ยังขออะไรสำหรับ KR62", perm: "products.platforms.view" },
   edit_listing_draft: { topic: "platform", label: "กรอกช่องที่ร้านขอลงร่าง (หมวด LINE · Material · น้ำหนักพัสดุ)", example: "ตั้งหมวด LINE ของ KR62 เป็นพวงกุญแจ", perm: "products.platforms.edit" },
   manage_product_images: { topic: "product", label: "จัดรูปสินค้า: เรียง · ตั้งปก · ผูกรูปกับ SKU · เอาออก · เพิ่มจากอัลบั้ม/ใบออกแบบ/ลิงก์", example: "ตั้งรูปที่ 3 เป็นปกของ KR62", perm: "products.edit" },
+  find_partners: { topic: "find", label: "หาลูกค้า / ซัพพลายเออร์", example: "หาลูกค้าร้านเจริญผล", perm: "customers.view" },
+  save_partner: { topic: "find", label: "เพิ่ม/แก้ลูกค้า-ซัพพลายเออร์ (เบอร์ ที่อยู่ เลขภาษี เครดิต) · เก็บเข้าคลัง", example: "แก้เบอร์ร้านเจริญผลเป็น 0812345678", perm: "customers.edit" },
+  update_content_post: { topic: "design", label: "แก้โพสต์ในปฏิทินคอนเทนต์ (วันลง สถานะ ผูกสินค้า)", example: "เลื่อนโพสต์นี้ไปวันศุกร์", perm: "tasks.edit" },
+  update_content_album: { topic: "design", label: "แก้อัลบั้มคอนเทนต์ (ชื่อ วันที่ต้องลง สินค้าที่ติด แคปชั่นร่าง)", example: "ตั้งวันลงอัลบั้มนี้เป็น 10 ธ.ค.", perm: "assets.upload" },
   remember: { topic: "memory", label: "จำเรื่องที่บอก (ทวนก่อนจำ)", example: "จำไว้ว่า Eva ดูแลแบรนด์ JEAN10" },
   forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ", example: "ลืมเรื่องสีชมพู" },
 };
