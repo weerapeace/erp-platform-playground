@@ -175,6 +175,10 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const byId = new Map<string, SkuInfo>([...skuCodeMap.values()].map((s) => [s.id, s]));
   const extraIds = [...items.map((i) => i.matched_sku_id), ...[...maps.values()].map((m) => m.sku_id)].filter((x): x is string => !!x && !byId.has(x));
   for (const [id, s] of await skusById(admin, extraIds)) byId.set(id, s);
+  // 🎁 ชุดสินค้า: สูตรชุด (ชุด → ชิ้น) — จองของออเดอร์ชุดกระจายไปที่ชิ้น · ยอดชุดคิดจาก "พร้อมขาย" ของชิ้น (2026-12-03 ประสาน session ชุดสินค้า)
+  const recipes = await loadSetRecipes(admin).catch(() => new Map() as Awaited<ReturnType<typeof loadSetRecipes>>);
+  const pieceIds = [...new Set([...recipes.values()].flatMap((r) => r.items.map((i) => i.sku_id)))].filter((id) => !byId.has(id));
+  for (const [id, s] of await skusById(admin, pieceIds)) byId.set(id, s);
 
   const sold = new Map<string, number>(); const pending = new Map<string, number>(); const pendingOrd = new Map<string, Set<string>>();
   for (const it of items) {
@@ -185,6 +189,11 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     if (pendingIds.has(it.order_id)) {
       pending.set(sku.id, (pending.get(sku.id) ?? 0) + q);
       (pendingOrd.get(sku.id) ?? pendingOrd.set(sku.id, new Set()).get(sku.id)!).add(it.order_id);
+      // ชุดที่รอส่ง = จองชิ้นในชุดด้วย (ชิ้น × จำนวนต่อชุด)
+      for (const p of recipes.get(sku.id)?.items ?? []) {
+        pending.set(p.sku_id, (pending.get(p.sku_id) ?? 0) + q * Math.max(1, Math.floor(Number(p.qty) || 1)));
+        (pendingOrd.get(p.sku_id) ?? pendingOrd.set(p.sku_id, new Set()).get(p.sku_id)!).add(it.order_id);
+      }
     }
   }
 
@@ -199,7 +208,10 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   for (const b of balOnline) { erp.set(b.product_id, num(b.qty_on_hand)); if (b.location_code?.trim()) bin.set(b.product_id, b.location_code.trim()); }
   for (const b of balFg) fg.set(b.product_id, num(b.qty_on_hand));
   // 🎁 ชุดสินค้า (ชุดเสมือน · lib/sku-set): ชุดไม่มีแถวใน ledger → ยอดชุด = ชิ้นที่เหลือน้อยสุดในคลังออนไลน์ (ใช้ส่งยอดชุดขึ้นร้าน)
-  for (const [id, a] of setStockFrom(await loadSetRecipes(admin).catch(() => new Map()), erp)) if (a.sets != null && !erp.has(id)) erp.set(id, a.sets);
+  //   คิดจาก "พร้อมขาย" ของชิ้น (คลังออนไลน์ − จองแล้ว รวมจองจากออเดอร์ชุด) · เก็บเป็น ยอดชุดพร้อมขาย + จองของชุดเอง → แถวชุด พร้อมขาย = ยอดชุดพร้อมขาย (ไม่หักจองซ้ำ)
+  const pieceAvail = new Map<string, number>();
+  for (const r of recipes.values()) for (const p of r.items) if (erp.has(p.sku_id)) pieceAvail.set(p.sku_id, erp.get(p.sku_id)! - (pending.get(p.sku_id) ?? 0));
+  for (const [id, a] of setStockFrom(recipes, pieceAvail)) if (a.sets != null && !erp.has(id)) erp.set(id, Math.max(0, a.sets) + (pending.get(id) ?? 0));
 
   // ── ประกอบแถว ──
   const unmatched: Partial<Record<StockShop, number>> = {};
