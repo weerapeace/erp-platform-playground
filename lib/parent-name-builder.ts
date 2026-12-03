@@ -46,6 +46,17 @@ export function swapCodeInName(name: string, oldCode: string, newCode: string): 
   return `${n} ${c}`;
 }
 
+/** โหมด "เลือกจากรุ่นเก่า": เปลี่ยนคำเดิม (ชื่อคอลเลกชันเก่า) ในชื่อเป็นคำใหม่ · ไม่เจอคำเดิม = คืนชื่อเดิม (found=false ให้หน้าจอเตือน) */
+export function swapWordInName(name: string, oldWord: string, newWord: string): { name: string; found: boolean } {
+  const n = clean(name);
+  const o = clean(oldWord);
+  const w = clean(newWord);
+  if (!n || !o || !w) return { name: n, found: !o };
+  const re = new RegExp(o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  if (!re.test(n)) return { name: n, found: false };
+  return { name: clean(n.replace(re, w)), found: true };
+}
+
 /** หมวดสินค้าเดิม (product_family: bag/belt/jewelry/spare/general) เดาจากชื่อหมวดกลาง/ชนิด */
 export function guessFamily(text: string | null | undefined): "bag" | "belt" | "jewelry" | "spare" | "general" {
   const t = clean(text).toLowerCase();

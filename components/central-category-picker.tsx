@@ -4,6 +4,8 @@
  * CentralCategoryPicker (ของกลาง) — เลือก "หมวดกลางสำหรับลงขาย" (platform_central_categories)
  *   • dropdown ค้นหาได้ + ปุ่ม "➕ เพิ่มหมวดใหม่" ในตัว (สร้างแล้วเลือกให้เลย ไม่ต้องออกไปหน้าอื่น)
  *   • โหลดรายการหมวดเอง (แคชในตัว) · onChange คืน id (หรือ null เมื่อล้าง)
+ *   • ชื่ออังกฤษ (name_en · 2026-12-03): lang="en" โชว์ชื่อ EN เป็นหลัก · ในรายการโชว์อีกภาษาเป็นบรรทัดเล็ก ค้นได้ทั้ง 2 ภาษา
+ *     ✎ แก้ชื่อ EN ได้ในรายการ (สิทธิ์ products.platforms.manage_accounts · ย้อนกลับได้ · audit ฝั่ง API)
  * ใช้: แท็บแพลตฟอร์มของสินค้า + หน้าข้อมูลหลัก (คู่กับ Category Id)
  *   • webParentId (Parent SKU) → ใต้ช่องมีกล่อง "🌐 หมวดบนเว็บ" (กดแล้วโชว์ · แก้หมวด/หมวดย่อยบนเว็บแต่ละร้านได้ · components/parent-web-categories)
  */
@@ -11,13 +13,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import { usePermission } from "@/components/auth";
+import { useToast } from "@/components/toast";
 
 // หน้าจับคู่หมวด (ของกลาง) — โหลดเฉพาะตอนเปิด popup กัน bundle หนัก
 const PlatformCategoryMapper = dynamic(() => import("@/components/platform-category-mapper").then((m) => m.PlatformCategoryMapper), { ssr: false });
 // 🌐 หมวดบนเว็บของ Parent SKU — โหลดเมื่อมี webParentId เท่านั้น
 const ParentWebCategories = dynamic(() => import("@/components/parent-web-categories").then((m) => m.ParentWebCategories), { ssr: false });
 
-type Cat = { id: string; name: string };
+type Cat = { id: string; name: string; name_en?: string | null };
+type CatLang = "th" | "en" | "both";
+/** ชื่อหมวดตามภาษา — EN ว่าง = ใช้ชื่อไทย */
+export function centralCatLabel(c: Cat | null | undefined, lang: CatLang = "th"): string {
+  if (!c) return "";
+  const en = c.name_en?.trim();
+  return lang === "en" ? en || c.name : lang === "both" && en ? `${c.name} · ${en}` : c.name;
+}
 
 /**
  * InlineCentralCategoryPicker — ใช้ในหน้า "ดู" (view) ของ MasterCRUD
@@ -41,8 +52,10 @@ export function InlineCentralCategoryPicker({
 }
 
 export function CentralCategoryPicker({
-  value, onChange, disabled, placeholder = "— เลือกหมวดกลาง —", className = "", showMap = true, webParentId = null,
+  value, onChange, disabled, placeholder = "— เลือกหมวดกลาง —", className = "", showMap = true, webParentId = null, lang = "th",
 }: {
+  /** ภาษาที่โชว์ (ป๊อปเพิ่ม Parent SKU ส่งตามปุ่มสลับภาษา) — ค่าเริ่ม ไทย */
+  lang?: CatLang;
   value: string | null;
   onChange: (id: string | null) => void;
   disabled?: boolean;
@@ -71,9 +84,32 @@ export function CentralCategoryPicker({
     document.addEventListener("mousedown", h); return () => document.removeEventListener("mousedown", h);
   }, [open]);
 
+  const toast = useToast();
+  const canEditCat = usePermission("products.platforms.manage_accounts");
+  const [editEn, setEditEn] = useState<{ id: string; v: string } | null>(null);
+  const putEn = async (id: string, v: string | null) => {
+    const r = await apiFetch("/api/platform-central-categories", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, name_en: v }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+    setCats((p) => p.map((c) => (c.id === id ? { ...c, name_en: v } : c)));
+  };
+  const saveEn = async () => {
+    if (!editEn) return;
+    const cat = cats.find((c) => c.id === editEn.id);
+    const old = cat?.name_en ?? null;
+    const v = editEn.v.trim() || null;
+    setEditEn(null);
+    if ((old ?? "") === (v ?? "")) return;
+    try {
+      await putEn(editEn.id, v);
+      toast.undo(lang === "en" ? "English name saved" : "บันทึกชื่ออังกฤษแล้ว", async () => {
+        try { await putEn(editEn.id, old); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนกลับไม่สำเร็จ"); }
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+  };
   const selected = cats.find((c) => c.id === value) ?? null;
   const qq = q.trim().toLowerCase();
-  const filtered = qq ? cats.filter((c) => c.name.toLowerCase().includes(qq)) : cats;
+  const filtered = qq ? cats.filter((c) => `${c.name} ${c.name_en ?? ""}`.toLowerCase().includes(qq)) : cats;
   const exactExists = cats.some((c) => c.name.trim().toLowerCase() === qq);
 
   const addNew = async () => {
@@ -98,7 +134,7 @@ export function CentralCategoryPicker({
     <div className="relative flex-1 min-w-0" ref={ref}>
       <button type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
         className="w-full h-9 px-3 text-sm text-left border border-slate-200 rounded-lg bg-white hover:border-indigo-300 flex items-center justify-between gap-2 disabled:opacity-50">
-        <span className={`truncate ${selected ? "text-slate-700" : "text-slate-400"}`}>{selected?.name || placeholder}</span>
+        <span className={`truncate ${selected ? "text-slate-700" : "text-slate-400"}`}>{selected ? centralCatLabel(selected, lang) : placeholder}</span>
         <span className="text-slate-400 text-xs shrink-0">▾</span>
       </button>
       {open && (
@@ -110,12 +146,33 @@ export function CentralCategoryPicker({
           </div>
           <div className="max-h-56 overflow-y-auto py-1">
             {value && <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="w-full text-left px-3 py-1.5 text-xs text-rose-500 hover:bg-rose-50">✕ ล้างการเลือก</button>}
-            {filtered.map((c) => (
-              <button key={c.id} type="button" onClick={() => { onChange(c.id); setOpen(false); setQ(""); }}
-                className={`w-full text-left px-3 py-1.5 text-sm hover:bg-indigo-50 truncate ${c.id === value ? "text-indigo-600 font-medium" : "text-slate-700"}`}>
-                {c.name}
-              </button>
-            ))}
+            {filtered.map((c) => {
+              const main = lang === "en" ? c.name_en?.trim() || c.name : c.name;
+              const sub = lang === "en" ? (c.name_en?.trim() ? c.name : "") : c.name_en?.trim() || "";
+              if (editEn?.id === c.id) return (
+                <div key={c.id} className="flex items-center gap-1 px-2 py-1" data-central-cat-edit-en>
+                  <input autoFocus value={editEn.v} onChange={(e) => setEditEn({ id: c.id, v: e.target.value })} placeholder="English name"
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveEn(); } if (e.key === "Escape") setEditEn(null); }}
+                    className="flex-1 min-w-0 h-7 px-2 text-sm border border-sky-300 rounded bg-sky-50/40" />
+                  <button type="button" onClick={() => void saveEn()} className="h-7 px-2 text-xs rounded bg-indigo-600 text-white">{lang === "en" ? "Save" : "บันทึก"}</button>
+                  <button type="button" onClick={() => setEditEn(null)} className="h-7 px-1.5 text-xs text-slate-500">✕</button>
+                </div>
+              );
+              return (
+                <div key={c.id} className="group flex items-center hover:bg-indigo-50">
+                  <button type="button" onClick={() => { onChange(c.id); setOpen(false); setQ(""); }}
+                    className={`flex-1 min-w-0 text-left px-3 py-1.5 text-sm ${c.id === value ? "text-indigo-600 font-medium" : "text-slate-700"}`}>
+                    <span className="block truncate">{main}</span>
+                    {sub ? <span className="block truncate text-[11px] text-slate-400 font-normal">{sub}</span>
+                      : lang !== "th" && <span className="block text-[11px] text-amber-600 font-normal">{lang === "en" ? "No English yet" : "ยังไม่มีชื่ออังกฤษ"}</span>}
+                  </button>
+                  {canEditCat && (
+                    <button type="button" onClick={() => setEditEn({ id: c.id, v: c.name_en ?? "" })} title={lang === "en" ? "Edit English name" : "แก้ชื่ออังกฤษ"}
+                      className="shrink-0 px-2 text-xs text-slate-400 hover:text-indigo-600 sm:opacity-0 sm:group-hover:opacity-100">✎</button>
+                  )}
+                </div>
+              );
+            })}
             {filtered.length === 0 && !q.trim() && <div className="px-3 py-3 text-xs text-slate-400 text-center">ยังไม่มีหมวดกลาง — พิมพ์ชื่อเพื่อเพิ่ม</div>}
             {q.trim() && !exactExists && (
               <button type="button" onClick={() => void addNew()} disabled={adding}

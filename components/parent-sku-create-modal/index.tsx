@@ -17,6 +17,14 @@
  *   • ⚙ ตั้งค่ารายการจุดเด่น (คลังประโยคกลาง product_highlight_items — ตัวเดียวกับป๊อป AI/รายละเอียดติ๊ก) แก้ไทย+EN · เรียง · ลบ · ย้อนกลับได้
  *   • เอาชื่อรุ่นก่อน (ตัวหน้าเดียวกัน) มาแก้ · เตือนชื่อซ้ำ
  *   • คอลเลกชัน/วัสดุ/จุดเด่นที่เลือก บันทึกลงรุ่นด้วย (collection_id · materials · highlights)
+ *
+ * รอบ 2026-12-03 (เจ้าของขอ):
+ *   • ตั้งชื่อ 2 โหมด สลับได้ (จำต่อคน parent_create_name_mode):
+ *       "old"  = เลือกจากรุ่นเก่า — รุ่นตัวหน้าเดียวกันขึ้นก่อน + ค้นทุกรุ่น (ParentSkuPicker กลาง) → เอาชื่อไทย/EN มา
+ *                เปลี่ยนแค่คอลเลกชัน (swapWordInName) + รหัส (swapCodeInName) แล้วแก้ต่อได้ · ไม่ดึงหมวด/วัสดุ/จุดเด่น
+ *       "parts" = ช่วยตั้งชื่อแบบเดิม (คอลเลกชัน/ชนิด/วัสดุ/จุดเด่น)
+ *   • หมวดกลาง/ชนิด มีชื่ออังกฤษ (platform_central_categories.name_en) — โหมด EN โชว์ EN · แก้ได้ในตัวเลือกหมวด
+ *   • ชิปแบรนด์: ที่ฉันใช้ล่าสุด → แล้วเรียงตามจำนวนรุ่นจริงของทั้งทีม (/api/brands?usage=parents)
  */
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -26,22 +34,30 @@ import { ERPModal } from "@/components/modal";
 import { usePermission } from "@/components/auth";
 import { SearchableSelect, SearchableMultiSelect } from "@/components/searchable-select";
 import { useTickCatalog } from "@/components/tick-list-field";
-import { findParentSkuByCode, type ParentSkuPickerValue } from "@/components/pickers";
+import { findParentSkuByCode, ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { useUserPref } from "@/lib/use-user-pref";
 import { suggestMaterials, type MaterialRow } from "@/lib/product-materials";
 import { isPhrase } from "@/lib/detail-snippets";
-import { buildParentName, guessFamily, swapCodeInName, NAME_MAX } from "@/lib/parent-name-builder";
+import { buildParentName, guessFamily, swapCodeInName, swapWordInName, NAME_MAX } from "@/lib/parent-name-builder";
 import type { ParentSkuCheck } from "@/app/api/design-sheets/parent-sku-check/route";
 
 const CentralCategoryPicker = dynamic(() => import("@/components/central-category-picker").then((m) => m.CentralCategoryPicker), { ssr: false });
 
 type Lang = "th" | "en" | "both";
-type Brand = { id: string; name: string };
+type NameMode = "old" | "parts";
+type Brand = { id: string; name: string; parent_count?: number; parent_recent?: number };
 type Collection = { id: string; name: string; brand_id: string | null; is_active?: boolean | null };
-type Cat = { id: string; name: string };
+type Cat = { id: string; name: string; name_en?: string | null };
 type Hl = { id: string; name: string; name_en?: string | null; kind?: string | null; sort_order?: number | null; is_active?: boolean | null };
+/** รุ่นเก่าที่เลือกมาเป็นต้นแบบชื่อ */
+type OldRow = { id: string; code: string; name: string; name_en: string | null; image_key: string | null };
+type OldSrc = { code: string; th: string; en: string; colWord: string };
 
 const parseLang = (v: unknown): Lang | null => (v === "th" || v === "en" || v === "both" ? v : null);
+const parseMode = (v: unknown): NameMode | null => (v === "old" || v === "parts" ? v : null);
+const imgUrl = (key: string | null) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}` : null);
+/** ชื่อที่ยังไม่ได้ตั้งจริง (เช่น ชื่อ = รหัส "KR62") — ไม่เอามาเป็นต้นแบบ */
+const isRealName = (code: string, name: string) => name.replace(/\s+/g, "").toUpperCase() !== code.toUpperCase() && name.trim().length > code.length + 3;
 const parseStrList = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 6) : null);
 
 /** แปลหลายคำ ไทย → อังกฤษ ครั้งเดียว (/api/ai/translate) · แปลไม่ได้ = ค่าว่าง */
@@ -64,6 +80,7 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
   const canEditCatalog = usePermission("products.edit");
   const [lang, setLang] = useUserPref<Lang>("parent_create_lang", "th", parseLang);
   const [recentBrands, setRecentBrands] = useUserPref<string[]>("parent_create_brands", [], parseStrList);
+  const [nameMode, setNameMode] = useUserPref<NameMode>("parent_create_name_mode", "old", parseMode);
   const L = (th: string, en: string) => (lang === "en" ? en : lang === "both" ? `${th} · ${en}` : th);
   const showTh = lang !== "en";
   const showEn = lang !== "th";
@@ -77,7 +94,7 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
   const mats = useMemo(() => ((matRows ?? []) as unknown as MaterialRow[]).filter((m) => m.is_active !== false), [matRows]);
   const hls = useMemo(() => ((hlRows ?? []) as unknown as Hl[]).filter((x) => x.is_active !== false && isPhrase(x)), [hlRows]);
   useEffect(() => {
-    apiFetch("/api/brands").then((r) => r.json()).then((j) => { if (Array.isArray(j.data)) setBrands(j.data as Brand[]); }).catch(() => {});
+    apiFetch("/api/brands?usage=parents").then((r) => r.json()).then((j) => { if (Array.isArray(j.data)) setBrands(j.data as Brand[]); }).catch(() => {});
     apiFetch("/api/master-v2/collections?limit=1000").then((r) => r.json()).then((j) => { if (Array.isArray(j.data)) setCollections((j.data as Collection[]).filter((c) => c.is_active !== false)); }).catch(() => {});
     apiFetch("/api/platform-central-categories").then((r) => r.json()).then((j) => setCats((j.data ?? []) as Cat[])).catch(() => {});
   }, []);
@@ -130,17 +147,68 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
   const pickedMats = matIds.flatMap((id) => mats.filter((m) => m.id === id));
   const pickedHls = hlIds.flatMap((id) => hls.filter((h) => h.id === id));
   const enOf = (th: string, own?: string | null) => (own?.trim() || enMap[th] || "").trim();
-  const typeEn = typeTh ? enOf(typeTh) : "";
+  const catEnByName = useMemo(() => new Map(cats.map((c) => [c.name, c.name_en ?? ""])), [cats]);
+  const typeEn = typeTh ? enOf(typeTh, catEnByName.get(typeTh)) : "";
   const missingEn = [
     ...(typeTh && !typeEn ? [typeTh] : []),
     ...pickedMats.filter((m) => !enOf(m.name, m.name_en)).map((m) => m.name),
     ...pickedHls.filter((h) => !enOf(h.name, h.name_en)).map((h) => h.name),
   ];
-  const builtTh = buildParentName({ brand: brand?.name, collection: collection?.name, type: typeTh, materials: pickedMats.map((m) => m.name), highlights: pickedHls.map((h) => h.name), code: codeUp });
-  const builtEn = buildParentName({
+  const partsTh = buildParentName({ brand: brand?.name, collection: collection?.name, type: typeTh, materials: pickedMats.map((m) => m.name), highlights: pickedHls.map((h) => h.name), code: codeUp });
+  const partsEn = buildParentName({
     brand: brand?.name, collection: collection?.name, type: typeEn,
     materials: pickedMats.map((m) => enOf(m.name, m.name_en)).filter(Boolean), highlights: pickedHls.map((h) => enOf(h.name, h.name_en)).filter(Boolean), code: codeUp,
   }, "en");
+
+  // ── โหมด "เลือกจากรุ่นเก่า": ชื่อรุ่นเก่า → เปลี่ยนคอลเลกชัน + รหัส ──
+  const [oldSrc, setOldSrc] = useState<OldSrc | null>(null);
+  const [oldColWord, setOldColWord] = useState("");
+  const [oldList, setOldList] = useState<OldRow[]>([]);
+  const [oldLoading, setOldLoading] = useState(false);
+  const [oldPickId, setOldPickId] = useState<string | null>(null);
+  const codePrefix = codeUp.replace(/\d+$/, "");
+  useEffect(() => {   // รุ่นตัวหน้าเดียวกัน (มีชื่อจริง) ล่าสุด 8 ตัว
+    if (nameMode !== "old" || codePrefix.length < 1) { setOldList([]); return; }
+    let off = false;
+    setOldLoading(true);
+    const tm = setTimeout(() => {
+      apiFetch(`/api/pickers/parent-skus?${new URLSearchParams({ search: codePrefix, limit: "60" })}`).then((r) => r.json())
+        .then((j) => {
+          if (off) return;
+          const num = (c: string) => Number(c.match(/(\d+)$/)?.[1] ?? -1);
+          const rows = ((j.data ?? []) as OldRow[])
+            .filter((r) => r.code.toUpperCase().startsWith(codePrefix) && /^\d+$/.test(r.code.slice(codePrefix.length)) && isRealName(r.code, r.name))
+            .sort((a, b) => num(b.code) - num(a.code)).slice(0, 8);
+          setOldList(rows);
+        }).catch(() => { if (!off) setOldList([]); })
+        .finally(() => { if (!off) setOldLoading(false); });
+    }, 350);
+    return () => { off = true; clearTimeout(tm); };
+  }, [nameMode, codePrefix]);
+  const pickOld = async (id: string) => {
+    setOldPickId(id);
+    try {
+      const j = await apiFetch(`/api/master-v2/parent-skus/${encodeURIComponent(id)}`).then((r) => r.json());
+      const row = (j.data ?? {}) as Record<string, unknown>;
+      const s = (k: string) => (typeof row[k] === "string" ? (row[k] as string) : "");
+      const colName = collections.find((c) => c.id === s("collection_id"))?.name ?? "";
+      setOldSrc({ code: s("code"), th: s("name_th"), en: s("name_en"), colWord: colName });
+      setOldColWord(colName);
+      if (!codeHasNum && check?.suggested) setCode(check.suggested);
+      setTouchedTh(false); setTouchedEn(false);
+    } catch { toast.error(L("ดึงชื่อรุ่นนี้ไม่สำเร็จ", "Couldn't load this model")); setOldPickId(null); }
+  };
+  const oldTarget = codeHasNum ? codeUp : check?.suggested ?? codeUp;
+  const fromOld = (src: string) => {
+    if (!oldSrc || !src) return { name: "", found: true };
+    const withCode = swapCodeInName(src, oldSrc.code, oldTarget);
+    return collection?.name ? swapWordInName(withCode, oldColWord, collection.name) : { name: withCode, found: true };
+  };
+  const oldTh = fromOld(oldSrc?.th ?? "");
+  const oldEn = fromOld(oldSrc?.en ?? "");
+  const useOld = nameMode === "old" && !!oldSrc;
+  const builtTh = useOld ? oldTh.name : partsTh;
+  const builtEn = useOld ? oldEn.name : partsEn;
   useEffect(() => { if (!touchedTh) setNameTh(builtTh); }, [builtTh, touchedTh]);
   useEffect(() => { if (!touchedEn) setNameEn(builtEn); }, [builtEn, touchedEn]);
   const translateMissing = async () => {
@@ -248,11 +316,15 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
     finally { setSaving(false); }
   };
 
-  // แบรนด์ปุ่มลัด: ใช้ล่าสุดของคนนี้ก่อน แล้วเติมแบรนด์แรก ๆ ให้ครบ 4
-  const brandPills = [...recentBrands.map((id) => brands.find((b) => b.id === id)).filter((b): b is Brand => !!b), ...brands]
-    .filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i).slice(0, 4);
+  // แบรนด์ปุ่มลัด: ที่ฉันใช้ล่าสุดก่อน แล้วเติมแบรนด์ที่ทั้งทีมสร้างรุ่นบ่อยสุด (180 วัน → ทั้งหมด) ให้ครบ 5
+  const byUsage = [...brands].sort((a, b) => (b.parent_recent ?? 0) - (a.parent_recent ?? 0) || (b.parent_count ?? 0) - (a.parent_count ?? 0) || a.name.localeCompare(b.name));
+  const brandPills = [...recentBrands.map((id) => brands.find((b) => b.id === id)).filter((b): b is Brand => !!b), ...byUsage]
+    .filter((b, i, a) => a.findIndex((x) => x.id === b.id) === i).slice(0, 5);
   const colOpts = collections.filter((c) => !brandId || !c.brand_id || c.brand_id === brandId).map((c) => ({ value: c.id, label: c.name }));
-  const typeOpts = [...new Set([...(typeTh ? [typeTh] : []), ...cats.map((c) => c.name)])].map((n) => ({ value: n, label: n }));
+  const typeLabel = (n: string) => (lang === "en" ? catEnByName.get(n) || n : n);
+  const typeOpts = [...new Set([...(typeTh ? [typeTh] : []), ...cats.map((c) => c.name)])].map((n) => ({
+    value: n, label: typeLabel(n), sub: (lang === "en" ? n : catEnByName.get(n)) || undefined, searchText: `${n} ${catEnByName.get(n) ?? ""}`,
+  }));
   const matOpts = mats.map((m) => ({ value: m.id, label: lang === "en" && m.name_en?.trim() ? m.name_en : m.name, sub: (lang === "en" ? m.name : m.name_en) ?? undefined, searchText: `${m.name} ${m.name_en ?? ""} ${m.aliases ?? ""}` }));
   const hlOpts = hls.map((h) => ({ value: h.id, label: lang === "en" && h.name_en?.trim() ? h.name_en : h.name, sub: (lang === "en" ? h.name : h.name_en) ?? undefined, searchText: `${h.name} ${h.name_en ?? ""}` }));
 
@@ -294,33 +366,92 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
         </label>
         {/* หมวดกลาง — บังคับตอนสร้าง (ใช้เลือกเช็กลิสต์รูปถ่าย + หมวดตอนลงร้าน · lib/create-required) */}
         <div><span className={catId ? label : `${label} !text-red-600`}>{L("หมวดกลางสำหรับลงขาย *", "Central listing category *")}</span>
-          <div className="mt-0.5"><CentralCategoryPicker value={catId} onChange={setCatId} showMap={false} placeholder={L("— เลือกหมวดกลาง —", "— Pick a category —")} /></div>
+          <div className="mt-0.5"><CentralCategoryPicker value={catId} onChange={setCatId} showMap={false} lang={lang} placeholder={L("— เลือกหมวดกลาง —", "— Pick a category —")} /></div>
+          {cat && lang === "both" && !cat.name_en?.trim() && <p className="text-[11px] text-amber-600 mt-0.5">⚠ ยังไม่มีชื่ออังกฤษของหมวด · No English yet</p>}
           {!catId && <p className="text-[11px] text-red-500 mt-0.5">{L("เลือกก่อนบันทึก · ใช้เลือกเช็กลิสต์รูปถ่ายและหมวดตอนลงร้าน", "Pick before saving · used for the photo checklist and shop categories")}</p>}
         </div>
         {/* แบรนด์ */}
-        <div className="sm:col-span-2"><span className={label}>{L("แบรนด์", "Brand")}</span>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+        <div className="sm:col-span-2"><span className={label}>{L("แบรนด์ (ใช้บ่อยขึ้นก่อน)", "Brand (most used first)")}</span>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5" data-parent-create-brands>
             {brandPills.map((b) => (
-              <button key={b.id} type="button" onClick={() => setBrandId(brandId === b.id ? "" : b.id)}
-                className={`h-7 px-2.5 rounded-full border text-[12px] ${brandId === b.id ? "bg-indigo-600 border-indigo-600 text-white" : "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100"}`}>{b.name}</button>
+              <button key={b.id} type="button" onClick={() => setBrandId(brandId === b.id ? "" : b.id)} title={b.parent_count != null ? L(`${b.parent_count} รุ่น`, `${b.parent_count} models`) : undefined}
+                className={`h-7 px-2.5 rounded-full border text-[12px] ${brandId === b.id ? "bg-indigo-600 border-indigo-600 text-white" : "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100"}`}>
+                {b.name}{b.parent_count ? <span className="ml-1 text-[10.5px] opacity-70">{b.parent_count}</span> : null}
+              </button>
             ))}
             <select value={brandPills.some((b) => b.id === brandId) ? "" : brandId} onChange={(e) => setBrandId(e.target.value)} className="h-7 px-1.5 text-[12px] border border-slate-200 rounded-lg bg-white">
               <option value="">{L("แบรนด์อื่น ▾", "Other brand ▾")}</option>
-              {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {byUsage.map((b) => <option key={b.id} value={b.id}>{b.name}{b.parent_count ? ` (${b.parent_count})` : ""}</option>)}
             </select>
           </div>
         </div>
         {/* ช่วยตั้งชื่อ */}
         <div className="sm:col-span-2 rounded-xl border border-dashed border-indigo-300 bg-indigo-50/30 p-2.5 space-y-2" data-parent-name-helper>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-600">{L("ช่วยตั้งชื่อ", "Name helper")}</span>
-            {prevCode && (
+            {/* สลับโหมดตั้งชื่อ (จำต่อคน) */}
+            <span className="inline-flex overflow-hidden rounded-lg border border-indigo-200 text-[12px] max-sm:w-full" data-parent-name-mode>
+              {(["old", "parts"] as NameMode[]).map((m) => (
+                <button key={m} type="button" onClick={() => setNameMode(m)}
+                  className={`h-7 px-2.5 max-sm:flex-1 ${m === "parts" ? "border-l border-indigo-200" : ""} ${nameMode === m ? "bg-indigo-600 text-white" : "bg-white text-indigo-700 hover:bg-indigo-50"}`}>
+                  {m === "old" ? L("เลือกจากรุ่นเก่า", "From an older model") : L("ช่วยตั้งชื่อ", "Name helper")}
+                </button>
+              ))}
+            </span>
+            {nameMode === "parts" && prevCode && (
               <button type="button" onClick={() => void copyPrev()} className="h-7 px-2.5 rounded-full border border-indigo-200 bg-white text-[12px] text-indigo-700 hover:bg-indigo-50">
                 ⧉ {L(`เอาชื่อ ${prevCode} มาแก้`, `Start from ${prevCode}`)}
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {nameMode === "old" && (
+            <div className="space-y-2" data-parent-name-from-old>
+              <p className="text-[11.5px] text-slate-500">{L("เลือกรุ่นเก่าที่ชื่อคล้าย → เปลี่ยนแค่คอลเลกชันกับรหัส แล้วแก้ชื่อต่อได้", "Pick a similar older model → change only the collection and code, then edit")}</p>
+              {codePrefix && (
+                <div className="space-y-1">
+                  <span className={label}>{L(`รุ่นล่าสุดของ ${codePrefix}`, `Latest ${codePrefix} models`)}</span>
+                  {oldLoading && <p className="text-[11.5px] text-slate-400">{L("กำลังโหลด…", "Loading…")}</p>}
+                  {!oldLoading && oldList.length === 0 && <p className="text-[11.5px] text-slate-400">{L(`ยังไม่มีรุ่น ${codePrefix} ที่ตั้งชื่อแล้ว — ค้นรุ่นอื่นด้านล่างได้`, `No named ${codePrefix} models yet — search others below`)}</p>}
+                  <div className="max-h-52 overflow-y-auto space-y-1 pr-0.5">
+                    {oldList.map((r) => (
+                      <button key={r.id} type="button" onClick={() => void pickOld(r.id)}
+                        className={`w-full flex items-center gap-2 text-left rounded-lg border px-2 py-1.5 ${oldPickId === r.id ? "border-indigo-400 bg-indigo-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+                        {imgUrl(r.image_key)
+                          ? <img src={imgUrl(r.image_key) ?? ""} alt="" className="w-9 h-9 rounded object-cover shrink-0 bg-slate-100" loading="lazy" />
+                          : <span className="w-9 h-9 rounded bg-slate-100 shrink-0" />}
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[12px] font-mono font-medium text-slate-700">{r.code}</span>
+                          <span className="block text-[11.5px] text-slate-500 truncate">{lang === "en" && r.name_en?.trim() ? r.name_en : r.name}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div><span className={label}>{L("ค้นรุ่นอื่น (ทุกรหัส)", "Search any model")}</span>
+                <ParentSkuPicker value={null} disableCreate onChange={(p) => { if (p?.id) void pickOld(p.id); }} placeholder={L("พิมพ์รหัสหรือชื่อรุ่น…", "Type a code or name…")} />
+              </div>
+              {oldSrc && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div><span className={label}>{L(`คำคอลเลกชันเดิมในชื่อ (${oldSrc.code})`, `Old collection word (${oldSrc.code})`)}</span>
+                    <input value={oldColWord} onChange={(e) => setOldColWord(e.target.value)} placeholder={L("เช่น Bloom & Smile", "e.g. Bloom & Smile")}
+                      className="mt-0.5 w-full h-9 px-2 text-sm border border-slate-200 rounded-lg bg-white" />
+                  </div>
+                  <div><span className={label}>{L("คอลเลกชันใหม่", "New collection")}</span>
+                    <SearchableSelect value={collectionId} options={colOpts} onChange={setCollectionId} placeholder={L("— เลือก/พิมพ์ใหม่ —", "— Pick or type —")}
+                      onCreate={(q) => void addCollection(q)} createLabel={L("เพิ่มคอลเลกชัน", "Add collection")} createPermission="products.edit" />
+                  </div>
+                  <p className="sm:col-span-2 text-[11.5px] text-slate-500">
+                    {L(`รหัส ${oldSrc.code} → ${oldTarget || "?"}`, `Code ${oldSrc.code} → ${oldTarget || "?"}`)}
+                    {collection && oldColWord.trim() && (!oldTh.found || (oldSrc.en && !oldEn.found)) && (
+                      <span className="text-amber-700"> · ⚠ {L(`ไม่เจอคำ "${oldColWord}" ในชื่อ — แก้ชื่อเองด้านล่าง`, `"${oldColWord}" not found in the name — edit below`)}</span>
+                    )}
+                    {collection && !oldColWord.trim() && <span className="text-amber-700"> · ⚠ {L("ใส่คำคอลเลกชันเดิมก่อน ถึงจะเปลี่ยนให้ได้", "Enter the old collection word to swap it")}</span>}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+          {nameMode === "parts" && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div><span className={label}>{L("คอลเลกชัน", "Collection")}</span>
               <SearchableSelect value={collectionId} options={colOpts} onChange={setCollectionId} placeholder={L("— เลือก/พิมพ์ใหม่ —", "— Pick or type —")}
                 onCreate={(q) => void addCollection(q)} createLabel={L("เพิ่มคอลเลกชัน", "Add collection")} createPermission="products.edit" />
@@ -340,9 +471,9 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
               <SearchableMultiSelect values={hlIds} options={hlOpts} onChange={setHlIds} maxChips={3} placeholder={L("— เลือกจุดเด่น —", "— Pick highlights —")}
                 onCreate={canEditCatalog ? (q) => void addHighlight(q) : undefined} />
             </div>
-          </div>
-          {hlCfgOpen && <HighlightListEditor items={hls} L={L} onSaved={() => void reloadHls(true)} />}
-          {showEn && missingEn.length > 0 && (
+          </div>}
+          {nameMode === "parts" && hlCfgOpen && <HighlightListEditor items={hls} L={L} onSaved={() => void reloadHls(true)} />}
+          {nameMode === "parts" && showEn && missingEn.length > 0 && (
             <p className="text-[11.5px] text-amber-700 flex flex-wrap items-center gap-1.5">
               ⚠ {L("ยังไม่มีคำ EN:", "No English for:")} {missingEn.join(", ")}
               <button type="button" disabled={busyTr} onClick={() => void translateMissing()} className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-amber-800 hover:bg-amber-50 disabled:opacity-50">
@@ -353,13 +484,13 @@ export function ParentSkuCreateModal({ onClose, onCreated, defaultBrandId, defau
           {(showTh || !nameTh.trim()) && (
             <label className="block"><span className={`${label} flex items-center justify-between`}>{L("ชื่อสินค้า (ไทย)", "Product name (TH)")} *{counter(nameTh)}</span>
               <input value={nameTh} onChange={(e) => { setNameTh(e.target.value); setTouchedTh(true); }} className="mt-0.5 w-full h-9 px-2 text-sm border border-slate-200 rounded-lg bg-white" data-parent-name-th />
-              {touchedTh && nameTh !== builtTh && builtTh && <button type="button" onClick={() => setTouchedTh(false)} className="mt-0.5 text-[11px] text-indigo-600 hover:underline">↺ {L("ใช้ชื่อจากชิ้นส่วน", "Use the built name")}</button>}
+              {touchedTh && nameTh !== builtTh && builtTh && <button type="button" onClick={() => setTouchedTh(false)} className="mt-0.5 text-[11px] text-indigo-600 hover:underline">↺ {useOld ? L(`ใช้ชื่อจาก ${oldSrc?.code ?? ""}`, `Use name from ${oldSrc?.code ?? ""}`) : L("ใช้ชื่อจากชิ้นส่วน", "Use the built name")}</button>}
             </label>
           )}
           {showEn && (
             <label className="block"><span className={`${label} flex items-center justify-between`}>{L("ชื่อสินค้า (EN)", "Product name (EN)")}{counter(nameEn)}</span>
               <input value={nameEn} onChange={(e) => { setNameEn(e.target.value); setTouchedEn(true); }} className="mt-0.5 w-full h-9 px-2 text-sm border border-slate-200 rounded-lg bg-white" data-parent-name-en />
-              {touchedEn && nameEn !== builtEn && builtEn && <button type="button" onClick={() => setTouchedEn(false)} className="mt-0.5 text-[11px] text-indigo-600 hover:underline">↺ {L("ใช้ชื่อจากชิ้นส่วน", "Use the built name")}</button>}
+              {touchedEn && nameEn !== builtEn && builtEn && <button type="button" onClick={() => setTouchedEn(false)} className="mt-0.5 text-[11px] text-indigo-600 hover:underline">↺ {useOld ? L(`ใช้ชื่อจาก ${oldSrc?.code ?? ""}`, `Use name from ${oldSrc?.code ?? ""}`) : L("ใช้ชื่อจากชิ้นส่วน", "Use the built name")}</button>}
             </label>
           )}
           {dupName && <p className="text-[11.5px] text-amber-700">⚠ {L(`ชื่อนี้ตรงกับรุ่น ${dupName} ที่มีอยู่แล้ว`, `Same name as existing ${dupName}`)}</p>}

@@ -1,6 +1,6 @@
 /**
  * แบรนด์ (Brands) — สำหรับตั้งสีประจำแบรนด์ (ใช้ทำกรอบการ์ดบนบอร์ดจ่ายงาน)
- * GET   /api/brands         → รายชื่อแบรนด์ + สี
+ * GET   /api/brands         → รายชื่อแบรนด์ + สี  (?usage=parents → เพิ่ม parent_count / parent_recent = จำนวน Parent SKU ทั้งหมด / 180 วัน)
  * POST  /api/brands         → สร้างแบรนด์ใหม่ { name, color? } (ปุ่ม ＋ ในฟอร์ม Design Sheets)
  * PATCH /api/brands         → ตั้งสี { id, color }
  *                              ลูกค้าประจำแบรนด์ (งานลูกค้า — หลายสาขาได้):
@@ -47,9 +47,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const { data: ps } = await admin.from("partners_v2").select("id, code, name_th").in("id", custIds);
     for (const p of (ps ?? []) as { id: string; code: string | null; name_th: string | null }[]) cust.set(p.id, { id: p.id, code: p.code, name: p.name_th ?? p.code ?? "" });
   }
+  // ?usage=parents → จำนวน Parent SKU ต่อแบรนด์ (ทั้งหมด + 180 วันล่าสุด) — ป๊อปเพิ่ม Parent SKU เรียงชิปแบรนด์ "ใช้บ่อยก่อน"
+  const usage = new Map<string, { all: number; recent: number }>();
+  if (new URL(request.url).searchParams.get("usage") === "parents") {
+    const since = new Date(Date.now() - 180 * 86400_000).toISOString();
+    const cnt = async (id: string, recent: boolean) => {
+      let q = admin.from("parent_skus_v2").select("id", { count: "exact", head: true }).eq("brand_id", id);
+      if (recent) q = q.gte("created_at", since);
+      const { count } = await q; return count ?? 0;
+    };
+    await Promise.all(rows.map(async (b) => { const [all, recent] = await Promise.all([cnt(b.id, false), cnt(b.id, true)]); usage.set(b.id, { all, recent }); }));
+  }
   return NextResponse.json({ data: rows.map((b) => {
     const list = orderCustomers(idsOf.get(b.id) ?? [], cust);
-    return { ...b, shop_count: shops.get(b.id) ?? 0, default_customer_ids: list.map((c) => c.id), default_customers: list, default_customer: list[0] ?? null };
+    const u = usage.get(b.id);
+    return { ...b, shop_count: shops.get(b.id) ?? 0, default_customer_ids: list.map((c) => c.id), default_customers: list, default_customer: list[0] ?? null,
+      ...(u ? { parent_count: u.all, parent_recent: u.recent } : {}) };
   }), error: null });
 }
 

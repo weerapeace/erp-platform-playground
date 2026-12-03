@@ -4,7 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 
 // ค้นหา Parent SKU (parent_skus_v2) สำหรับ ParentSkuPicker
-type Row = { id: string; code: string | null; name_th: string | null; cover_image_r2_key: string | null };
+type Row = { id: string; code: string | null; name_th: string | null; name_en?: string | null; cover_image_r2_key: string | null };
 
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "products.view");
@@ -23,14 +23,14 @@ export async function GET(request: NextRequest) {
 
   const db = supabaseFromRequest(request);
   const base = () => {
-    const q = db.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key").eq("is_active", true);
+    const q = db.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key").eq("is_active", true);
     return brandFilter === "none" ? q.is("brand_id", null) : brandFilter ? q.eq("brand_id", brandFilter) : q;
   };
-  const toRow = (r: Row) => ({ id: r.id, code: r.code ?? "", name: r.name_th ?? r.code ?? "", image_key: r.cover_image_r2_key ?? null });
+  const toRow = (r: Row) => ({ id: r.id, code: r.code ?? "", name: r.name_th ?? r.code ?? "", name_en: r.name_en ?? null, image_key: r.cover_image_r2_key ?? null });
 
   if (!searching) {
     // ไม่ได้ค้น → เรียงตามรหัส + แบ่งหน้าที่ DB (มี total จริง)
-    let q = db.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key", { count: "exact" }).eq("is_active", true);
+    let q = db.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key", { count: "exact" }).eq("is_active", true);
     if (brandFilter === "none") q = q.is("brand_id", null);
     else if (brandFilter) q = q.eq("brand_id", brandFilter);
     q = q.order("code", { ascending: true }).range(offset, offset + limit - 1);
@@ -41,7 +41,7 @@ export async function GET(request: NextRequest) {
 
   // ค้นหา → ดึงชุดที่ตรง (จำกัด RANK_WINDOW) มาจัดอันดับ "เหมือนที่สุดขึ้นก่อน" แล้วตัดตามหน้า
   let query = base();
-  for (const t of tokens) query = query.or(`code.ilike.%${t}%,name_th.ilike.%${t}%`);
+  for (const t of tokens) query = query.or(`code.ilike.%${t}%,name_th.ilike.%${t}%,name_en.ilike.%${t}%`);
   const { data, error } = await query.limit(RANK_WINDOW);
   if (error) return NextResponse.json({ data: [], total: 0, error: error.message }, { status: 500 });
 
@@ -72,12 +72,12 @@ export async function POST(request: NextRequest) {
   const name = (body.name ?? "").trim() || code;
   const admin = supabaseAdmin();
   // มีรหัสนี้อยู่แล้ว → คืนตัวเดิม (กันสร้างซ้ำ)
-  const { data: exist } = await admin.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key").eq("code", code).maybeSingle();
+  const { data: exist } = await admin.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key").eq("code", code).maybeSingle();
   const found = exist as Row | null;
   if (found?.id) return NextResponse.json({ data: { id: found.id, code: found.code ?? "", name: found.name_th ?? found.code ?? "", image_key: found.cover_image_r2_key ?? null }, created: false, error: null });
   const { data, error } = await admin.from("parent_skus_v2")
     .insert({ code, name_th: name, product_family: "general", is_active: true })
-    .select("id, code, name_th, cover_image_r2_key").single();
+    .select("id, code, name_th, name_en, cover_image_r2_key").single();
   if (error || !data) return NextResponse.json({ error: error?.message ?? "สร้าง Parent SKU ไม่สำเร็จ" }, { status: 400 });
   const r = data as Row;
   return NextResponse.json({ data: { id: r.id, code: r.code ?? "", name: r.name_th ?? r.code ?? "", image_key: r.cover_image_r2_key ?? null }, created: true, error: null });
