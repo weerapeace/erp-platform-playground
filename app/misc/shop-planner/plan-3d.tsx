@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
 import { r2ImageUrl, r2ReadableUrl } from "@/lib/r2-image";
-import { CATALOG_BY_KEY, goodHeight, goodSide, goodSpan, goodYaw, kelvinHex, lightCfg, openingSpan, placeInRoom, shelfBoardCount, levelBox, levelDef, shelfLevels, sideWidth, signCfg, SHOP_CATALOG, type GoodSide, type LevelDef, type PlanData, type PlanItem, type SignCfg, type Surf, type Wall } from "@/lib/shop-planner";
+import { areaStats, CATALOG_BY_KEY, goodHeight, goodSide, goodSpan, goodYaw, kelvinHex, lightCfg, openingSpan, placeInRoom, shelfBoardCount, levelBox, levelDef, shelfLevels, sideWidth, signCfg, SHOP_CATALOG, type GoodSide, type LevelDef, type PlanData, type PlanItem, type SignCfg, type Surf, type Wall } from "@/lib/shop-planner";
 
 type Rig = {
   T: Three; renderer: Three; scene: Three; camera: Three; root: Three; walls: { mesh: Three; nx: number; nz: number }[]; hemi: Three; sun: Three;
@@ -58,6 +58,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
   const [tick, setTick] = useState(0);   // โมเดล/รูปโหลดเสร็จ → วาดใหม่
   const [lightMode, setLightMode] = useState(false);   // รอบ 4: โหมด "ดูแสง" — ห้องมืดลง เห็นแสงจากไฟที่วาง + เงา
   const [lightNote, setLightNote] = useState<string | null>(null);
+  const [showDims, setShowDims] = useState(false);   // ปุ่ม "ขนาด" — โชว์ขนาดห้อง/พื้นที่ + ขนาดทุกชิ้น
   const dataRef = useRef(data); dataRef.current = data;
   const roRef = useRef(readOnly); roRef.current = readOnly;
   const cb = useRef({ onSelect, onDragStart, onMove, onElev }); cb.current = { onSelect, onDragStart, onMove, onElev };
@@ -352,11 +353,12 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         if (!readOnly) root.add(buildGizmo(T, it));
       }
     }
+    if (showDims) addDimensions(T, root, data);
     const lightItems = data.items.filter((it) => lightCfg(it)).length;
     setLightNote(lightMode ? (lightItems === 0 ? "ยังไม่มีไฟในผัง — เพิ่มจากคลังหมวด \"ไฟ\"" : lightItems > lightCount ? `แสดงแสง ${lightCount} ดวงแรก (เครื่องรับไหว)` : null) : null);
     render();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, selectedId, ready, tick, modelUrls, lightMode]);
+  }, [data, selectedId, ready, tick, modelUrls, lightMode, showDims]);
 
   const zoom = (f: number) => { const r = rig.current; if (!r) return; r.dist = Math.max(150, Math.min(8000, r.dist * f)); render(); };
   const reset = () => { const r = rig.current; if (!r) return; const { room } = dataRef.current; r.th = 0.6; r.ph = 0.95; r.target = { x: room.w / 2, y: Math.min(80, room.h / 3), z: room.d / 2 }; r.dist = Math.max(room.w, room.d) * 1.5; render(); };
@@ -383,6 +385,7 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
         <button type="button" onClick={() => zoom(1 / 1.2)} className={`${btn} w-8 !px-0`} aria-label="ซูมเข้า"><Icon value="i:zoom-in" /></button>
         <button type="button" onClick={() => zoom(1.2)} className={`${btn} w-8 !px-0`} aria-label="ซูมออก"><Icon value="i:zoom-out" /></button>
         <button type="button" onClick={() => setLightMode((v) => !v)} className={`${btn} ${lightMode ? "!border-amber-400 !bg-amber-100 !text-amber-900" : ""}`} title="ห้องมืดลง เห็นเฉพาะแสงจากไฟที่วาง + เงา"><Icon value="i:bulb" /> {lightMode ? "ดูแสงอยู่" : "ดูแสง"}</button>
+        <button type="button" onClick={() => setShowDims((v) => !v)} className={`${btn} ${showDims ? "!border-indigo-400 !bg-indigo-50 !text-indigo-800" : ""}`} title="โชว์/ซ่อน ขนาดห้อง พื้นที่ และขนาดเฟอร์นิเจอร์"><Icon value="i:ruler-measure" /> ขนาด</button>
         <button type="button" onClick={eye} className={btn}>มุมคนเดิน</button>
         <button type="button" onClick={top} className={btn}>มองบน</button>
         <button type="button" onClick={reset} className={btn}>มุมเริ่มต้น</button>
@@ -393,6 +396,56 @@ export function Plan3D({ data, selectedId, onSelect, readOnly, onDragStart, onMo
       </div>
     </div>
   );
+}
+
+/** ป้ายตัวหนังสือลอย (หันหากล้องเสมอ · ไม่โดนบัง) — สูง hCm ซม. */
+function textLabel(T: Three, text: string, hCm: number, opts: { bg?: string; fg?: string } = {}): Three {
+  const lines = text.split("\n");
+  const fs = 48, padX = 18, lh = fs * 1.2;
+  const cv = document.createElement("canvas");
+  const ctx0 = cv.getContext("2d")!;
+  ctx0.font = `600 ${fs}px Sarabun, Tahoma, sans-serif`;
+  const w = Math.ceil(Math.max(...lines.map((l) => ctx0.measureText(l).width)) + padX * 2);
+  const h = Math.ceil(lh * lines.length + 16);
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  ctx.fillStyle = opts.bg ?? "rgba(30,41,59,0.86)";
+  ctx.beginPath(); ctx.roundRect?.(0, 0, w, h, 14); ctx.fill();
+  ctx.font = `600 ${fs}px Sarabun, Tahoma, sans-serif`; ctx.fillStyle = opts.fg ?? "#ffffff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, 8 + lh * (i + 0.5)));
+  const tex = new T.CanvasTexture(cv);
+  const mat = new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+  mat.__ownMap = true;
+  const sp = new T.Sprite(mat);
+  const sh = hCm * lines.length;
+  sp.scale.set((sh * w) / h, sh, 1);
+  sp.renderOrder = 998;
+  return sp;
+}
+
+/** เส้นบอกขนาดห้อง + พื้นที่ + ขนาดทุกชิ้น (ปุ่ม "ขนาด") */
+function addDimensions(T: Three, root: Three, p: PlanData) {
+  const { w, d } = p.room;
+  const big = Math.max(w, d);
+  const g = new T.Group();
+  const lineMat = new T.LineBasicMaterial({ color: 0x4f46e5, depthTest: false });
+  const seg = (a: number[], b: number[]) => { const geo = new T.BufferGeometry().setFromPoints([new T.Vector3(a[0], a[1], a[2]), new T.Vector3(b[0], b[1], b[2])]); const l = new T.Line(geo, lineMat); l.renderOrder = 997; g.add(l); };
+  const off = Math.max(20, big * 0.04), tick = off * 0.4;
+  // กว้าง (หน้าร้าน) + ลึก (ซ้าย)
+  seg([0, 1, d + off], [w, 1, d + off]); seg([0, 1, d + off - tick], [0, 1, d + off + tick]); seg([w, 1, d + off - tick], [w, 1, d + off + tick]);
+  seg([-off, 1, 0], [-off, 1, d]); seg([-off - tick, 1, 0], [-off + tick, 1, 0]); seg([-off - tick, 1, d], [-off + tick, 1, d]);
+  const lh = Math.max(9, big * 0.022);
+  const lw = textLabel(T, `กว้าง ${w} ซม.`, lh, { bg: "rgba(79,70,229,0.92)" }); lw.position.set(w / 2, lh, d + off); g.add(lw);
+  const ld = textLabel(T, `ลึก ${d} ซม.`, lh, { bg: "rgba(79,70,229,0.92)" }); ld.position.set(-off, lh, d / 2); g.add(ld);
+  const a = areaStats(p);
+  const la = textLabel(T, `พื้นที่ ${a.room} ตร.ม.\nของตั้งพื้น ${a.used} ตร.ม. (${a.pct}%)`, lh * 0.9, { bg: "rgba(15,23,42,0.78)" });
+  la.position.set(w / 2, 2, d / 2); g.add(la);
+  for (const it of p.items) {
+    const t = textLabel(T, `${it.w}×${it.d}×${it.h}`, Math.max(6, Math.min(14, Math.max(it.w, it.d) * 0.09)));
+    t.position.set(it.x, it.elev + it.h + 8, it.y);
+    g.add(t);
+  }
+  root.add(g);
 }
 
 /** ลูกศร X (แดง ซ้าย-ขวา) · Y (เขียว ขึ้น-ลง) · Z (ฟ้า หน้า-หลัง) เหนือชิ้นที่เลือก — วาดทับทุกอย่าง (ไม่โดนบัง) */
@@ -483,7 +536,7 @@ function addGoods(T: Three, g: Three, it: PlanItem, mat: (c: string | number, ex
     const b = levelBox(it, lv);
     const W = sideWidth(it, "front");
     const edge = side === "front" ? it.d / 2 - b.inset : side === "back" ? -(it.d / 2 - b.inset - b.d) : side === "left" ? W / 2 - b.x : -W / 2 + b.x + b.w;
-    const v = lv.hang ? 0 : edge - s.d / 2 - 1;
+    const v = lv.hang ? 0 : edge - (good.z ?? 0) - s.d / 2 - 1;
     const pos = side === "front" ? [u, v] : side === "back" ? [-u, -v] : side === "left" ? [-v, u] : [v, -u];
     const bag = new T.Group();
     const D = good.lay ? good.H : good.T;

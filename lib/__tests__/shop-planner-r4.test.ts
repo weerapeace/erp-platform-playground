@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  attachSpot, cleanLibModel, cleanPlanData, defaultPlanData, followAttached, goodProblems, goodSlot, goodSpan, itemFromCatalog, itemFromLibModel, lightCfg, shelfLevels, signCfg, sideWidth,
+  attachSpot, cleanLibModel, cleanPlanData, defaultPlanData, followAttached, goodProblems, goodsOverlapIds, goodSlot, goodSpan, itemFromCatalog, itemFromLibModel, lightCfg, shelfLevels, signCfg, sideWidth,
   type Good,
 } from "@/lib/shop-planner";
 
@@ -120,5 +120,17 @@ describe("ชั้นแขวน", () => {
     expect(goodProblems(t, { ...bag, level: 0, x: 40 })).toEqual([]);
     const c = cleanPlanData({ ...defaultPlanData(), items: [t] });
     expect(c.ok && c.data.items[0].levels).toEqual([{ y: 150, hang: true }]);
+  });
+});
+
+describe("ความลึกของกระเป๋า", () => {
+  it("ซ้อนคนละแถวไม่ทับ · ลึกเกินชั้นเตือน", () => {
+    const t = { ...itemFromCatalog("custom-model", 0, 0), w: 100, d: 40, h: 100, levels: [{ y: 50 }] };
+    const a = { ...bag, id: "a", level: 0, x: 30 }, b = { ...bag, id: "b", level: 0, x: 30, z: 15 };
+    expect(goodsOverlapIds([a, b]).size).toBe(0);
+    expect(goodsOverlapIds([a, { ...b, z: 5 }]).size).toBe(2);
+    expect(goodProblems(t, { ...b, z: 35 })).toContain("ลึกเกินชั้น (40 ซม.)");
+    const c = cleanPlanData({ ...defaultPlanData(), items: [{ ...t, goods: [b] }] });
+    expect(c.ok && c.data.items[0].goods?.[0].z).toBe(15);
   });
 });

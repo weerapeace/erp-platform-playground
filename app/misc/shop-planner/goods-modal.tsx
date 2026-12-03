@@ -161,6 +161,12 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
         const step = (e.shiftKey ? 5 : 1) * (k === "arrowleft" ? -1 : 1);
         setGoods((gs) => gs.map((g) => (g.id === selId ? { ...g, x: Math.round((g.x + step) * 10) / 10 } : g)));
       }
+      // ขึ้น = ดันเข้าไปลึกขึ้น · ลง = ดึงออกมาทางหน้า (ห่างขอบหน้า)
+      if (k === "arrowup" || k === "arrowdown") {
+        e.preventDefault(); e.stopPropagation();
+        const step = (e.shiftKey ? 5 : 1) * (k === "arrowup" ? 1 : -1);
+        setGoods((gs) => gs.map((g) => { if (g.id !== selId) return g; const z = Math.max(0, Math.round(((g.z ?? 0) + step) * 10) / 10); const { z: _z, ...rest } = g; void _z; return z ? { ...rest, z } : rest; }));
+      }
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
@@ -328,6 +334,10 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
                 <>
                   <OrientControls g={sel} onChange={(p) => patchSel(p)} />
                   <div className="grid grid-cols-2 gap-1.5">
+                    <NumField label="กลางใบห่างจากซ้าย" value={sel.x} min={-500} max={2000} onCommit={(v) => patchSel({ x: v })} />
+                    <NumField label="ห่างขอบหน้า (ลึกเข้าไป)" value={sel.z ?? 0} min={0} max={500} onCommit={(v) => { const { z: _z, ...rest } = sel; void _z; change(goods.map((g) => (g.id === sel.id ? (v ? { ...rest, z: v } : rest) : g))); }} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
                     <label className="block text-[11px] text-slate-500">ย้ายไปชั้น
                       <select className="mt-0.5 h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-sm" value={sel.level} onChange={(e) => { const lv = Number(e.target.value); const x = goodSlot(view, goods.filter((g) => g.id !== sel.id), lv, goodSpan(sel).w, 3, goodSide(sel)); patchSel({ level: lv, ...(x != null ? { x } : {}) }); setLevel(lv); }}>
                         {levels.map((l) => <option key={l.index} value={l.index}>{l.label}</option>)}
@@ -354,7 +364,7 @@ export function ShelfGoodsModal({ item, readOnly, onClose, onApply }: {
                     <button type="button" onClick={duplicate} className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs hover:bg-slate-50"><Icon value="i:copy" /> สำเนา</button>
                     <button type="button" onClick={() => remove()} className="flex-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-xs text-rose-600 hover:bg-rose-50"><Icon value="i:trash" /> เอาออก</button>
                   </div>
-                  <div className="text-[11px] text-slate-400">ลากในภาพเพื่อย้าย · ลูกศร = ขยับ 1 ซม. (Shift = 5) · R = หมุน 15° (Shift+R = กลับ)</div>
+                  <div className="text-[11px] text-slate-400">ลากในภาพเพื่อย้าย · ลูกศรซ้าย/ขวา = ขยับ · ขึ้น/ลง = ลึกเข้า/ออก 1 ซม. (Shift = 5) · R = หมุน 15° (Shift+R = กลับ)</div>
                 </>
               )}
             </div>
@@ -482,7 +492,7 @@ function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds,
           <text x={pad + fw + (editLevels ? 6.5 : 1.5)} y={sy(l.y) - 1} fontSize={3.2} fill={editLevels ? "#7c3aed" : "#64748b"}>{l.label}{editLevels ? ` ${l.y}` : ""}</text>
         </g>
       ))}
-      {goods.map((g) => {
+      {[...goods].sort((a, b) => (b.z ?? 0) - (a.z ?? 0)).map((g) => {
         const lv = levels.find((l) => l.index === g.level);
         if (!lv) return null;
         const s = goodSpan(g);
@@ -495,7 +505,7 @@ function ShelfFront({ item, side, bg, goods, selId, level, readOnly, overlapIds,
         const showImg = yaw === 0 && !g.lay;
         const url = showImg && g.img ? r2ImageUrl(g.img, 300) : null;
         return (
-          <g key={g.id} onPointerDown={(e) => down(e, g)} style={{ cursor: readOnly ? "pointer" : "grab" }}>
+          <g key={g.id} onPointerDown={(e) => down(e, g)} style={{ cursor: readOnly ? "pointer" : "grab" }} opacity={g.z && !selected ? Math.max(0.45, 1 - g.z / 80) : 1}>
             <rect x={x} y={sy(yb + h)} width={s.w} height={h} fill={showImg ? "#fff" : "#a78b6d"} fillOpacity={showImg ? 0.6 : 0.9} rx={0.8} />
             {url && <image href={url} x={x} y={sy(yb + h)} width={s.w} height={h} preserveAspectRatio="xMidYMax meet" />}
             {!showImg && s.w > 4 && <text x={x + s.w / 2} y={sy(yb + h / 2)} fontSize={Math.min(3, s.w * 0.35, h * 0.6)} textAnchor="middle" dominantBaseline="middle" fill="#fff"

@@ -186,6 +186,8 @@ export type Good = {
   yaw?: number;
   /** วางนอน (สูงเหลือเท่าความหนา) */
   lay?: boolean;
+  /** ห่างจากขอบหน้าชั้น (ซม.) — วางลึกเข้าไป / ซ้อนหลายแถว · ไม่มี = ชิดหน้า */
+  z?: number;
 };
 
 export type Opening = {
@@ -386,6 +388,7 @@ function cleanGoodsAndModel(o: Record<string, unknown>): Pick<PlanItem, "goods" 
       if (SIDES.includes(g.side as GoodSide) && g.side !== "front") good.side = g.side as GoodSide;
       if (g.yaw != null) { good.yaw = ((Math.round(num(g.yaw, -720, 720, 0) / 15) * 15) % 360 + 360) % 360; good.face = good.yaw % 180 === 90 ? "side" : "front"; }
       if (g.lay === true) good.lay = true;
+      if (g.z != null && Number(g.z) > 0) good.z = num(g.z, 0, ITEM_LIMIT.max, 0);
       return good;
     });
   }
@@ -737,7 +740,7 @@ export function goodProblems(it: PlanItem, g: Good): string[] {
   if (g.x - s.w / 2 < sp.u0 - 0.5 || g.x + s.w / 2 > sp.u0 + sp.len + 0.5) out.push("ล้นขอบชั้น");
   if (!lv.hang && h > lv.clear + 0.5) out.push(`สูงเกินช่อง (${lv.clear} ซม.)`);
   if (lv.hang && h > lv.clear) out.push("ยาวจนแตะพื้น");
-  if (!lv.hang && s.d > depth + 0.5) out.push(`ลึกเกินชั้น (${depth} ซม.)`);
+  if (!lv.hang && (g.z ?? 0) + s.d > depth + 0.5) out.push(`ลึกเกินชั้น (${depth} ซม.)`);
   return out;
 }
 
@@ -748,6 +751,9 @@ export function goodsOverlapIds(goods: Good[]): Set<string> {
     const a = goods[i], b = goods[j];
     if (a.level !== b.level || goodSide(a) !== goodSide(b)) continue;
     const wa = goodSpan(a).w, wb = goodSpan(b).w;
+    // อยู่คนละแถวลึก (หน้า-หลัง) = ไม่ทับ
+    const za = a.z ?? 0, zb = b.z ?? 0;
+    if (overlap1(za, za + goodSpan(a).d, zb, zb + goodSpan(b).d) <= 0.5) continue;
     if (overlap1(a.x - wa / 2, a.x + wa / 2, b.x - wb / 2, b.x + wb / 2) > 0.5) { ids.add(a.id); ids.add(b.id); }
   }
   return ids;
@@ -877,8 +883,8 @@ export function shelfPrompt(it: PlanItem, opts: PromptOpts = {}): { en: string; 
     const where = lv.hang ? `Hanging from the rail (${lv.y} cm high)`
       : lv.label === "บนผิว" ? `On the top surface (${lv.y} cm high)`
       : `On shelf level ${lv.index + 1} counted from the bottom (${lv.y} cm above the floor of the fixture)`;
-    en.push(`${where}${sideEn}, from left to right: ${row.map((g) => `bag #${refNo(g)} (${g.L}×${g.H}×${g.T} cm, ${orientEn(g)}, centre ${Math.round(g.x)} cm from the left inner edge)`).join("; ")}.`);
-    th.push(`${lv.label}${sideTh} (สูง ${lv.y} ซม.) ซ้าย→ขวา: ${row.map((g) => `#${refNo(g)} ${g.code || g.name} (${g.L}×${g.H}×${g.T} ซม. ${orientTh(g)} · กลางใบห่างขอบซ้าย ${Math.round(g.x)} ซม.)`).join(" · ")}`);
+    en.push(`${where}${sideEn}, from left to right: ${row.map((g) => `bag #${refNo(g)} (${g.L}×${g.H}×${g.T} cm, ${orientEn(g)}${g.z ? `, set back ${g.z} cm from the shelf front` : ""}, centre ${Math.round(g.x)} cm from the left inner edge)`).join("; ")}.`);
+    th.push(`${lv.label}${sideTh} (สูง ${lv.y} ซม.) ซ้าย→ขวา: ${row.map((g) => `#${refNo(g)} ${g.code || g.name} (${g.L}×${g.H}×${g.T} ซม. ${orientTh(g)}${g.z ? ` · ถอยจากขอบหน้า ${g.z} ซม.` : ""} · กลางใบห่างขอบซ้าย ${Math.round(g.x)} ซม.)`).join(" · ")}`);
   }
   if (!goods.length) { en.push("The shelves are empty."); th.push("ยังไม่ได้วางกระเป๋า"); }
   en.push(`Usable inner width is ${Math.round(shelfInnerWidth(it))} cm. Keep every bag at its true real-world size relative to the fixture — do not enlarge or shrink bags, do not add extra bags or props.`);
