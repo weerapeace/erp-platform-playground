@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DataTable, type BulkAction } from "@/components/data-table";
+import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
 import { HoverImage } from "@/components/hover-image";
 import { Icon } from "@/components/icon";
 import { ERPSelect } from "@/components/form";
@@ -27,14 +27,20 @@ import { OnlineStockDrawer } from "./sku-drawer";
 import { FlagBadges } from "./flag-badges";
 import { OnlineStockMatchView } from "./match-view";
 import { OnlineStockSyncView } from "./sync-view";
+import { OnlineStockAdjustView } from "./adjust-view";
+import { OnlineStockCompareView } from "./compare-view";
+import { StockAdjustModal, StockTransferModal, type AdjustRow } from "./adjust-modal";
 import { RefreshShops } from "./refresh-shops";
 
 export const PRINT_IDS_KEY = "online-stock-print-ids";
-type OnlineStockTab = "stock" | "match" | "sync";
+// สต๊อกรวม (เจ้าของเลือก 2026-12-03 ข้อ 1-6): สต๊อก · ปรับ/นำเข้า · เทียบโปรแกรมเดิม · จับคู่ · ย้ายระบบ/ส่งยอดขึ้นร้าน
+type OnlineStockTab = "stock" | "adjust" | "compare" | "match" | "sync";
 const TABS: { key: OnlineStockTab; label: string }[] = [
-  { key: "stock", label: "สต็อก" },
+  { key: "stock", label: "สต๊อกรวม" },
+  { key: "adjust", label: "ปรับ / นำเข้า" },
+  { key: "compare", label: "เทียบโปรแกรมเดิม" },
   { key: "match", label: "จับคู่รหัสร้าน" },
-  { key: "sync", label: "ส่งยอดขึ้นร้าน" },
+  { key: "sync", label: "ย้ายระบบ / ส่งยอดขึ้นร้าน" },
 ];
 
 type ApiResult = {
@@ -43,6 +49,7 @@ type ApiResult = {
 };
 /** แถวแบนสำหรับตาราง/ส่งออก Excel (คอลัมน์ต่อร้าน = ตัวเลขตรง ๆ) */
 type TableRow = OnlineStockRow & Record<StockShop, number | null> & {
+  available: number | null;
   ref: number | null; cover_days: number | null; flags: StockFlag[]; flags_text: string; name_text: string;
 } & Record<string, unknown>;
 
@@ -78,6 +85,10 @@ export function OnlineStockView() {
   const [open, setOpen] = useState<TableRow | null>(null);
   const [prItems, setPrItems] = useState<PrCreateItem[] | null>(null);
   const [resetKey, setResetKey] = useState(0);
+  const canAdjust = can("stock.adjust");
+  const [adjustRows, setAdjustRows] = useState<AdjustRow[] | null>(null);
+  const [transferRows, setTransferRows] = useState<AdjustRow[] | null>(null);
+  const toAdjust = (r: TableRow): AdjustRow => ({ sku_id: r.sku_id, code: r.code, erp: r.erp, fg: r.fg ?? null });
   // แท็บ: สต็อก / จับคู่รหัสร้าน — จำใน URL (?tab=match) ให้ลิงก์ตรงเข้าแท็บได้
   const [tab, setTabState] = useState<OnlineStockTab>("stock");
   useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (TABS.some((x) => x.key === t)) setTabState(t as OnlineStockTab); }, []);
@@ -107,7 +118,7 @@ export function OnlineStockView() {
   const rows: TableRow[] = useMemo(() => byBrand.filter((r) => inView(view, r)).map((r) => {
     const d = deriveStock(r, data?.window_days);
     const shopVals = Object.fromEntries(ONLINE_STOCK_SHOPS.map((s) => [s, r.shops[s] ? r.shops[s]!.stock : null])) as Record<StockShop, number | null>;
-    return { ...r, ...shopVals, ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
+    return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
       flags_text: d.flags.map((f) => FLAG_META[f].label).join(", "), name_text: [r.name, r.color].filter(Boolean).join(" · ") };
   }), [byBrand, view, data]);
 
@@ -154,14 +165,25 @@ export function OnlineStockView() {
       const d = row.original.cover_days;
       return <span className={`tabular-nums ${d != null && d < COVER_WARN_DAYS ? "font-semibold text-amber-700" : "text-slate-600"}`}>{coverLabel(d)}</span>;
     } },
-    { id: "erp", accessorKey: "erp", header: "ในระบบ", size: 72, cell: ({ row }) => row.original.erp == null ? <span className="text-slate-300" title={`คลัง ${data?.erp_warehouse ?? "WH-ONLINE"} ยังไม่มียอด`}>–</span> : <span className="tabular-nums">{n0(row.original.erp)}</span> },
+    { id: "erp", accessorKey: "erp", header: "คลังออนไลน์", size: 84, cell: ({ row }) => row.original.erp == null ? <span className="text-slate-300" title={`คลัง ${data?.erp_warehouse ?? "WH-ONLINE"} ยังไม่มียอด`}>–</span> : <span className="tabular-nums">{n0(row.original.erp)}</span> },
+    { id: "fg", accessorKey: "fg", header: "คลังสินค้าสำเร็จ", size: 96, cell: ({ row }) => row.original.fg ? <span className="tabular-nums text-slate-600">{n0(row.original.fg)}</span> : <span className="text-slate-300">–</span> },
+    { id: "available", accessorKey: "available", header: "พร้อมขาย", size: 80, cell: ({ row }) => row.original.available == null ? <span className="text-slate-300">–</span> : <span className={`tabular-nums font-medium ${row.original.available <= 0 ? "text-rose-600" : row.original.available <= row.original.low_at ? "text-amber-700" : "text-slate-900"}`} title="คลังออนไลน์ − จองแล้ว (ออเดอร์ยังไม่ส่ง)">{n0(row.original.available)}</span> },
+    { id: "bin", accessorKey: "bin", header: "ช่องหลัก", size: 84, cell: ({ row }) => row.original.bin ? <span className="font-mono text-xs">{row.original.bin}</span> : <span className="text-slate-300">–</span> },
     { id: "low_at", accessorKey: "low_at", header: "จุดเตือน", size: 72, cell: ({ row }) => <span className={`tabular-nums text-xs ${row.original.low_at_custom ? "font-medium text-slate-700" : "text-slate-400"}`} title={row.original.low_at_custom ? "ตั้งเองรายรุ่น" : "ค่าเริ่ม"}>≤ {row.original.low_at}</span> },
     { id: "flags_text", accessorKey: "flags_text", header: "ป้ายเตือน", size: 160, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.flags_text || "—"}</span> },
     { id: "parent_code", accessorKey: "parent_code", header: "รุ่น", size: 110 },
     { id: "name_text", accessorKey: "name_text", header: "ชื่อ/สี", size: 180 },
   ];
 
+  const rowActions: RowAction<TableRow>[] = canAdjust ? [
+    { id: "adjust", label: "ปรับสต๊อก", iconKey: "edit", showLabel: true, defaultPlacement: "inline", onClick: (r) => setAdjustRows([toAdjust(r)]) },
+    { id: "transfer", label: "โอนเข้าคลังออนไลน์", defaultPlacement: "menu", onClick: (r) => setTransferRows([toAdjust(r)]), show: (r) => (r.fg ?? 0) > 0 },
+  ] : [];
   const bulkActions: BulkAction<TableRow>[] = [
+    ...(canAdjust ? [
+      { label: "ปรับหลายตัว", keepSelection: true, onClick: (sel: TableRow[]) => setAdjustRows(sel.map(toAdjust)) },
+      { label: "โอนเข้าคลังออนไลน์", keepSelection: true, onClick: (sel: TableRow[]) => setTransferRows(sel.filter((r) => (r.fg ?? 0) > 0).map(toAdjust)) },
+    ] : []),
     ...(can("pr.create") ? [{
       label: "ขอซื้อ / สั่งเติม",
       onClick: (sel: TableRow[]) => setPrItems(sel.map((r) => ({ sku_id: r.sku_id, code: r.code, name: r.name_text || r.code, image: r2ImageUrl(r.image_key, 120), image_key: r.image_key }))),
@@ -183,8 +205,8 @@ export function OnlineStockView() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-slate-900">สต็อกขายออนไลน์</h1>
-          <p className="text-xs text-slate-500">ยอดที่แต่ละร้านแสดงอยู่ (ตอนนี้ Zort ส่งยอดให้ Louis Montini · BigSeller ส่งยอดให้ IG International) · หน้านี้ดูอย่างเดียว ไม่ส่งอะไรขึ้นร้าน</p>
+          <h1 className="text-lg font-semibold text-slate-900">สต๊อกรวม</h1>
+          <p className="text-xs text-slate-500">ยอดทุกคลังทุกร้านในที่เดียว · ปรับ/นำเข้า/โอนคลังได้ (ย้อนกลับได้) · ตอนนี้ Zort ส่งยอดให้ Louis Montini · BigSeller ส่งยอดให้ IG International — ระบบนี้ยังไม่ส่งอะไรขึ้นร้านจนกว่าจะเปิดย้ายระบบรายร้าน</p>
           {data && (
             <p className="mt-0.5 text-[11px] text-slate-400">
               อัปเดตจากร้าน: {ONLINE_STOCK_SHOPS.map((s) => `${STOCK_SHOP_LABEL[s]} ${sinceLabel(data.fresh[s])}`).join(" · ")}
@@ -209,7 +231,8 @@ export function OnlineStockView() {
         ))}
       </div>
 
-      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} /> : (<>
+      {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
+        : tab === "adjust" ? <OnlineStockAdjustView onChanged={() => void load(true)} /> : tab === "compare" ? <OnlineStockCompareView onChanged={() => void load(true)} /> : (<>
       <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-7">
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
@@ -246,6 +269,7 @@ export function OnlineStockView() {
         searchPlaceholder="ค้นรหัส SKU / รุ่น / ชื่อ / สี"
         searchableKeys={["code", "parent_code", "name_text"]}
         onRowClick={(r) => setOpen(r)}
+        rowActions={rowActions}
         selectable
         selectionResetKey={resetKey}
         bulkActions={bulkActions}
@@ -257,7 +281,7 @@ export function OnlineStockView() {
         canCheck={(p) => can(p as Parameters<typeof can>[0])}
         pageSize={50}
         enableCards
-        cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["sold", "pending", ...ONLINE_STOCK_SHOPS], lines: ["flags_text"] }}
+        cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["available", "erp", "fg", "pending", ...ONLINE_STOCK_SHOPS], lines: ["bin", "flags_text"] }}
       />
       </>)}
 
@@ -266,6 +290,8 @@ export function OnlineStockView() {
           onRefill={can("pr.create") ? () => setPrItems([{ sku_id: open.sku_id, code: open.code, name: open.name_text || open.code, image: r2ImageUrl(open.image_key, 120), image_key: open.image_key }]) : undefined}
           suggestQty={suggestRefillQty(open)} />
       )}
+      {adjustRows && <StockAdjustModal rows={adjustRows} onClose={() => setAdjustRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
+      {transferRows && <StockTransferModal rows={transferRows} onClose={() => setTransferRows(null)} onDone={() => { void load(true); setResetKey((k) => k + 1); }} />}
       {prItems && (
         <PrCreateModal items={prItems} sourceNote="จากหน้าสต็อกขายออนไลน์ (ใกล้หมด/ควรเติม)" onClose={() => setPrItems(null)}
           onCreated={() => { setPrItems(null); setResetKey((k) => k + 1); }} />

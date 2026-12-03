@@ -34,6 +34,8 @@ async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseL
   return out;
 }
 export const ONLINE_WAREHOUSE_CODE = "WH-ONLINE";
+/** คลังสินค้าสำเร็จ — ต้นทางเติมของเข้าคลังออนไลน์ (สต๊อกรวม 2026-12-03) */
+export const FG_WAREHOUSE_CODE = "WH-FG";
 const PENDING_STATUSES = ["new", "confirmed", "packed"];
 
 /** ก้อนตัวเลือกใน raw ของแต่ละร้าน (เลือกเฉพาะที่ shopVariantsOf อ่าน) */
@@ -185,14 +187,16 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     }
   }
 
-  // ── คลังออนไลน์ในระบบ ──
-  const erp = new Map<string, number>();
+  // ── คลังออนไลน์ในระบบ + คลังสินค้าสำเร็จ (สต๊อกรวม · เติมของเข้าคลังออนไลน์) + ช่องหลัก ──
+  const erp = new Map<string, number>(); const fg = new Map<string, number>(); const bin = new Map<string, string>();
   const whId = (wh.data as { id?: string } | null)?.id;
-  if (whId) {
-    const bal = await fetchAllPages<{ product_id: string; qty_on_hand: number | string | null }>((from, to) => admin.from("erp_playground_stock_balances")
-      .select("product_id, qty_on_hand").eq("warehouse_id", whId).order("product_id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: { product_id: string; qty_on_hand: number | string | null }[] | null; error: unknown }>);
-    for (const b of bal) erp.set(b.product_id, num(b.qty_on_hand));
-  }
+  const { data: fgWh } = await admin.from("erp_playground_warehouses").select("id").eq("code", FG_WAREHOUSE_CODE).maybeSingle();
+  const fgId = (fgWh as { id?: string } | null)?.id;
+  type Bal = { product_id: string; qty_on_hand: number | string | null; location_code: string | null };
+  const [balOnline, balFg] = await Promise.all([whId, fgId].map((id) => id ? fetchAllPages<Bal>((from, to) => admin.from("erp_playground_stock_balances")
+    .select("product_id, qty_on_hand, location_code").eq("warehouse_id", id).order("product_id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Bal[] | null; error: unknown }>) : Promise.resolve([] as Bal[])));
+  for (const b of balOnline) { erp.set(b.product_id, num(b.qty_on_hand)); if (b.location_code?.trim()) bin.set(b.product_id, b.location_code.trim()); }
+  for (const b of balFg) fg.set(b.product_id, num(b.qty_on_hand));
 
   // ── ประกอบแถว ──
   const unmatched: Partial<Record<StockShop, number>> = {};
@@ -203,7 +207,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     const lo = lowAtFor(rules, s.parent_sku_id);
     const r: OnlineStockRow = {
       sku_id: s.id, code: s.code, name: s.name_th && s.name_th !== s.code ? s.name_th : null, color: s.color_th, parent_id: s.parent_sku_id, parent_code: null, brand_id: null,
-      image_key: s.cover_image_r2_key, shops: {}, sold: 0, pending: 0, pending_orders: 0, erp: erp.has(s.id) ? erp.get(s.id)! : null, low_at: lo.lowAt, low_at_custom: lo.custom,
+      image_key: s.cover_image_r2_key, shops: {}, sold: 0, pending: 0, pending_orders: 0, erp: erp.has(s.id) ? erp.get(s.id)! : null, fg: fg.has(s.id) ? fg.get(s.id)! : null, bin: bin.get(s.id) ?? null, low_at: lo.lowAt, low_at_custom: lo.custom,
       float_qty: s.parent_sku_id && floats.parents[s.parent_sku_id] != null ? floats.parents[s.parent_sku_id] : null,
     };
     rowsById.set(s.id, r); return r;
@@ -224,6 +228,12 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
     const r = ensure(s);
     r.sold = sold.get(id) ?? 0; r.pending = pending.get(id) ?? 0; r.pending_orders = pendingOrd.get(id)?.size ?? 0;
   }
+
+  // สต๊อกรวม (2026-12-03): SKU ที่มีของในคลังออนไลน์/คลังสินค้าสำเร็จ แต่ยังไม่อยู่บนร้าน ก็ต้องเห็นในหน้ารวม
+  const stockOnly = [...new Set([...erp].filter(([, q]) => q !== 0).map(([id]) => id).concat([...fg].filter(([, q]) => q > 0).map(([id]) => id)))].filter((id) => !rowsById.has(id));
+  const missingInfo = stockOnly.filter((id) => !byId.has(id));
+  for (const [id, s] of await skusById(admin, missingInfo)) byId.set(id, s);
+  for (const id of stockOnly) { const s = byId.get(id); if (s && s.is_active !== false) ensure(s); }
 
   // รหัสรุ่น + รูปรุ่น (SKU ไม่มีรูป) + แบรนด์จากรุ่น
   const parentIds = [...new Set([...rowsById.values()].map((r) => r.parent_id).filter((x): x is string => !!x))];

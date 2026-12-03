@@ -18,6 +18,8 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
+import { migrationChecklist } from "@/lib/online-stock-sync";
+import type { CompareSummary } from "@/lib/stock-compare-server";
 import { SYNC_MODES, SYNC_MODE_LABEL, SYNC_MODE_HINT, PLAN_STATUS_LABEL, SHARE_MODES, SHARE_MODE_LABEL, EXTERNAL_TOOLS, EXTERNAL_TOOL_LABEL, externalLabel, externalStillSyncing, type SyncMode, type ShareMode, type PlanLine, type PlanSummary, type PlanStatus, type ExternalSync, type ExternalTool } from "@/lib/online-stock-sync";
 
 type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary; live_allowed?: boolean };
@@ -43,6 +45,9 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [testLine, setTestLine] = useState<Row | null>(null);
+  // เช็กลิสต์ก่อนย้ายระบบ (สต๊อกรวม 2026-12-03): % ตรงจากการเทียบไฟล์โปรแกรมเดิมล่าสุด
+  const [compare, setCompare] = useState<Record<string, CompareSummary>>({});
+  useEffect(() => { void apiFetch("/api/online-stock/adjust").then((r) => r.json()).then((j) => setCompare(j.compare ?? {})).catch(() => {}); }, []);
 
   const load = useCallback(async (fresh = false) => {
     setError(null);
@@ -198,6 +203,17 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
                   {SHARE_MODES.map((m) => <option key={m} value={m}>{SHARE_MODE_LABEL[m]}</option>)}
                 </select>
               </div>
+              {(() => {
+                const tool = external[c.brand_id]?.tool;
+                const toolLabel = tool && tool !== "none" ? EXTERNAL_TOOL_LABEL[tool] : "โปรแกรมเดิม";
+                const ck = migrationChecklist(c.summary, tool && tool !== "none" ? compare[tool]?.pct_same ?? null : 100, !externalStillSyncing(external, c.brand_id), toolLabel);
+                return (
+                  <div className="mt-2 rounded-lg border border-slate-200 bg-white/70 px-2 py-1.5 text-[11px]" title="พร้อมย้าย = ครบทุกข้อ · ส่งจริงยังต้องผ่านล็อกเดิม (สวิตช์ใหญ่ + ยืนยันปิดโปรแกรมเดิม + โหมดส่งจริง)">
+                    <div className={`mb-0.5 font-medium ${ck.ready ? "text-emerald-700" : "text-slate-600"}`}>{ck.ready ? "พร้อมย้ายระบบ" : "ก่อนย้ายระบบ"}</div>
+                    {ck.items.map((i) => <div key={i.key} className="flex items-center gap-1"><span className={i.ok ? "text-emerald-600" : "text-rose-500"}>{i.ok ? "✓" : "✗"}</span><span className="flex-1 text-slate-600">{i.label}</span><span className="tabular-nums text-slate-400">{i.detail}</span></div>)}
+                  </div>
+                );
+              })()}
               <div className="mt-2 text-[11px] text-slate-500">
                 <b className="font-medium text-slate-600">ถ้าส่งตอนนี้:</b> ยอดเปลี่ยน {n0(s.up + s.down)} รหัส · กลายเป็นหมด {n0(s.to_zero)} · ข้าม {n0(s.skip_no_erp + s.skip_unmatched + s.skip_ignored)}
                 {(s.skip_no_erp + s.skip_unmatched + s.skip_ignored) > 0 && <span className="text-slate-400"> (ยังไม่นับ {n0(s.skip_no_erp)} · ยังไม่จับคู่ {n0(s.skip_unmatched)}{s.skip_ignored ? ` · ไม่ต้องจับคู่ ${n0(s.skip_ignored)}` : ""})</span>}

@@ -58,6 +58,9 @@ export type OnlineStockRow = {
   low_at_custom: boolean;
   /** ยอดลอยของรุ่น (สินค้าสั่งผลิต — ตอนส่งขึ้นร้านใช้ยอดนี้แทนยอดจริง) · null = ไม่ได้ตั้ง */
   float_qty?: number | null;
+  /** สต๊อกรวม (2026-12-03): คลังสินค้าสำเร็จ (WH-FG) · ช่องหลักในคลังออนไลน์ (location_code) */
+  fg?: number | null;
+  bin?: string | null;
 };
 
 export type StockFlag = "out_all" | "out_some" | "mismatch" | "low" | "refill" | "sold_out" | "not_listed" | "placeholder";

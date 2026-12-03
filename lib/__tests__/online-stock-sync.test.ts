@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSyncPlan, summarizePlan, linesToSend, normalizeFloatRules, setParentFloat, normalizeExternalSync, externalStillSyncing, liveAllowedFor, externalLabel, type PlanInputCode, type PlanInputSku } from "@/lib/online-stock-sync";
+import { buildSyncPlan, summarizePlan, linesToSend, normalizeFloatRules, setParentFloat, normalizeExternalSync, externalStillSyncing, liveAllowedFor, externalLabel, type PlanInputCode, type PlanInputSku , migrationChecklist } from "@/lib/online-stock-sync";
 
 const ch = { brand_id: "b1", shop: "shopee" as const, buffer_qty: 2 };
 const sku = (id: string, erp: number | null, pending = 0, parent: string | null = "p-" + id): PlanInputSku => ({ sku_id: id, code: id.toUpperCase(), parent_id: parent, erp, pending });
@@ -66,5 +66,19 @@ describe("ยอดลอย", () => {
     expect(normalizeFloatRules({ parents: { p1: 20, p2: -1, p3: "x" } })).toEqual({ parents: { p1: 20 } });
     expect(setParentFloat({ parents: { p1: 20 } }, "p1", null)).toEqual({ parents: {} });
     expect(setParentFloat({ parents: {} }, "p2", 5.7)).toEqual({ parents: { p2: 5 } });
+  });
+});
+
+describe("migrationChecklist", () => {
+  const base = { total: 100, up: 0, down: 0, same: 0, to_zero: 0, skip_no_erp: 0, skip_unmatched: 0, skip_ignored: 0, shared: 0, floating: 0 };
+  it("ครบทุกข้อ = พร้อม", () => {
+    expect(migrationChecklist(base, 97, true, "Zort").ready).toBe(true);
+  });
+  it("จับคู่ไม่ครบ / ไม่มียอด / ยังไม่เทียบ / ยังไม่ปิดโปรแกรมเดิม = ไม่พร้อม", () => {
+    const r = migrationChecklist({ ...base, skip_unmatched: 10, skip_no_erp: 30, skip_ignored: 0 }, null, false, "Zort");
+    expect(r.ready).toBe(false);
+    expect(r.items.find((i) => i.key === "matched")).toMatchObject({ ok: false, detail: "90%" });
+    expect(r.items.find((i) => i.key === "counted")).toMatchObject({ ok: false });
+    expect(r.items.find((i) => i.key === "compare")?.detail).toBe("ยังไม่เคยเทียบ");
   });
 });

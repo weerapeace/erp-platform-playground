@@ -1,0 +1,83 @@
+/**
+ * สต๊อกรวม: ปรับ / นำเข้า / โอนคลัง / เทียบโปรแกรมเดิม (เจ้าของเลือก 2026-12-03 ข้อ 2, 3, 4, 6)
+ *   GET → { batches: ชุดปรับล่าสุด, compare: สรุปเทียบล่าสุดต่อโปรแกรม } · สิทธิ์ stock.view
+ *   POST { action: "preview", lines } → ยอดเดิม/ใหม่/ส่วนต่าง/ข้อผิดพลาด (ยังไม่บันทึก) · stock.view
+ *   POST { action: "apply", lines, reason, note?, source } → บันทึกทั้งชุด · stock.adjust
+ *   POST { action: "undo", batch } → ย้อนทั้งชุด · stock.adjust
+ *   POST { action: "transfer", lines:[{sku_id,qty}], from, to, undo_of? } → โอนคลัง · stock.adjust
+ *   POST { action: "compare", tool: zort|bigseller, rows:[{code,qty}], file? } → เทียบยอด (อ่านอย่างเดียว) · stock.view
+ *   ลง ledger กลาง (erp_stock_post_internal) · ไม่ส่งอะไรขึ้นร้าน
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { guardApi, apiCan } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { previewAdjust, applyAdjust, undoAdjust, transferStock, listAdjustBatches, type AdjustInput } from "@/lib/stock-adjust-server";
+import { compareExternal, loadCompareSummaries, COMPARE_TOOLS, type CompareTool } from "@/lib/stock-compare-server";
+import { ADJUST_MODES, isReason, type AdjustMode } from "@/lib/stock-adjust";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const maxDuration = 60;
+
+export async function GET(request: NextRequest) {
+  const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+  try {
+    const admin = supabaseAdmin();
+    const [batches, compare] = await Promise.all([listAdjustBatches(admin), loadCompareSummaries(admin)]);
+    return NextResponse.json({ batches, compare });
+  } catch (e) {
+    console.error("[online-stock/adjust GET]", e);
+    return NextResponse.json({ error: "โหลดไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  }
+}
+
+function linesOf(raw: unknown): AdjustInput[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 5000).map((l) => {
+    const o = (l ?? {}) as Record<string, unknown>;
+    const mode = (ADJUST_MODES as readonly string[]).includes(String(o.mode)) ? (o.mode as AdjustMode) : "set";
+    return { sku_id: o.sku_id ? String(o.sku_id) : null, code: o.code ? String(o.code) : null, warehouse: o.warehouse ? String(o.warehouse) : null, mode, qty: Number(o.qty) };
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
+  const action = String(body.action ?? "");
+  const writing = action === "apply" || action === "undo" || action === "transfer";
+  if (writing && !(await apiCan(request, "stock.adjust"))) return NextResponse.json({ error: "ต้องมีสิทธิ์ปรับสต๊อก" }, { status: 403 });
+  const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+  const actor = { id: user?.id ?? null, name: user?.email ?? null };
+  const admin = supabaseAdmin();
+  try {
+    switch (action) {
+      case "preview": return NextResponse.json({ lines: await previewAdjust(admin, linesOf(body.lines)) });
+      case "apply": {
+        if (!isReason(body.reason)) return NextResponse.json({ error: "เลือกเหตุผลก่อน" }, { status: 400 });
+        const lines = linesOf(body.lines);
+        if (!lines.length) return NextResponse.json({ error: "ยังไม่มีรายการ" }, { status: 400 });
+        return NextResponse.json(await applyAdjust(admin, { lines, reason: body.reason, note: body.note ? String(body.note).slice(0, 200) : null, source: String(body.source ?? "manual").slice(0, 40), actor }));
+      }
+      case "undo": return NextResponse.json(await undoAdjust(admin, String(body.batch ?? ""), actor));
+      case "transfer": {
+        const lines = Array.isArray(body.lines) ? (body.lines as { sku_id?: unknown; qty?: unknown }[]).map((l) => ({ sku_id: String(l.sku_id ?? ""), qty: Number(l.qty) })).filter((l) => l.sku_id).slice(0, 2000) : [];
+        if (!lines.length) return NextResponse.json({ error: "ยังไม่มีรายการ" }, { status: 400 });
+        return NextResponse.json(await transferStock(admin, { lines, from: String(body.from ?? ""), to: String(body.to ?? ""), actor, undoOf: body.undo_of ? String(body.undo_of) : null }));
+      }
+      case "compare": {
+        const tool = String(body.tool) as CompareTool;
+        if (!(COMPARE_TOOLS as readonly string[]).includes(tool)) return NextResponse.json({ error: "เลือกโปรแกรมก่อน" }, { status: 400 });
+        const rows = Array.isArray(body.rows) ? (body.rows as { code?: unknown; qty?: unknown }[]).map((r) => ({ code: String(r.code ?? ""), qty: Number(r.qty) || 0 })).slice(0, 30000) : [];
+        if (!rows.length) return NextResponse.json({ error: "ไฟล์ไม่มีรายการ" }, { status: 400 });
+        return NextResponse.json(await compareExternal(admin, { tool, rows, file: body.file ? String(body.file).slice(0, 120) : null, actor }));
+      }
+    }
+    return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
+  } catch (e) {
+    console.error("[online-stock/adjust POST]", e);
+    const msg = e instanceof Error && /คลัง|ชุด/.test(e.message) ? e.message : "ทำรายการไม่สำเร็จ กรุณาลองใหม่";
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
+}

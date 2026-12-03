@@ -159,3 +159,21 @@ export function externalLabel(ext: Record<string, ExternalSync>, brandId: string
 }
 
 export const isSyncShop = (s: string): s is StockShop => (ONLINE_STOCK_SHOPS as readonly string[]).includes(s);
+
+// ───────── เช็กลิสต์ก่อนย้ายระบบรายร้าน (สต๊อกรวม · เจ้าของเลือก 2026-12-03 ข้อ 5) ─────────
+export const MIGRATION_MIN_PCT = 95;
+export type ChecklistItem = { key: "matched" | "counted" | "compare" | "external_off"; label: string; ok: boolean; detail: string };
+/** ครบทุกข้อ = พร้อมย้าย (การส่งจริงยังต้องผ่านล็อก 3 ชั้นเดิม: สวิตช์ใหญ่ · ยืนยันปิดโปรแกรมเดิม · โหมดส่งจริง) */
+export function migrationChecklist(s: PlanSummary, comparePct: number | null, externalOff: boolean, toolLabel: string): { items: ChecklistItem[]; ready: boolean } {
+  const live = Math.max(0, s.total - s.skip_ignored);
+  const matchedPct = live ? Math.round((1 - s.skip_unmatched / live) * 1000) / 10 : 0;
+  const matchedLive = Math.max(0, live - s.skip_unmatched);
+  const countedPct = matchedLive ? Math.round((1 - s.skip_no_erp / matchedLive) * 1000) / 10 : 0;
+  const items: ChecklistItem[] = [
+    { key: "matched", label: "จับคู่รหัสร้านครบ", ok: matchedPct >= MIGRATION_MIN_PCT, detail: `${matchedPct}%` },
+    { key: "counted", label: "มียอดในคลังออนไลน์", ok: countedPct >= MIGRATION_MIN_PCT, detail: `${countedPct}%` },
+    { key: "compare", label: `ยอดตรงกับ ${toolLabel}`, ok: comparePct != null && comparePct >= MIGRATION_MIN_PCT, detail: comparePct == null ? "ยังไม่เคยเทียบ" : `${comparePct}%` },
+    { key: "external_off", label: `ปิดซิงก์ใน ${toolLabel} แล้ว`, ok: externalOff, detail: externalOff ? "ยืนยันแล้ว" : "ยังไม่ยืนยัน" },
+  ];
+  return { items, ready: items.every((i) => i.ok) };
+}
