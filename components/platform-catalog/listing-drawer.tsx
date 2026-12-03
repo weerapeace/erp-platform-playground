@@ -54,6 +54,8 @@ import type { TtsAttrState } from "@/lib/tiktok-attrs";
 import { applyBulkPrice, planLineEdit, MAX_LINE_IMAGES, type LineEditState, type LineEditVariant, type ListingDetail, type ListingDetailResponse } from "@/lib/line-listing-edit";
 import type { ListingVariantsResponse } from "@/lib/platform-variant-match";
 import { copySourceName, isCopySourcePlatform } from "@/lib/listing-copy-source";
+import { isRemoveShop } from "@/lib/platform-listing-remove";
+import { useListingRemove } from "./listing-remove";
 
 // ตัวช่วยลงสินค้า (ลงร้านอื่นจากรายการนี้) — โหลดเมื่อกดปุ่มเท่านั้น
 const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
@@ -166,6 +168,8 @@ export function ListingDrawer({ listingId, onClose, onChanged, canPublish, match
   const spCanEdit = canPublish && isShopee && detail?.status !== "removed";
   const spEdit = useShopeeEdit(sp, spCanEdit, useCallback((name: string) => { if (listingId) onChanged?.(listingId, { title: name }); setReload((n) => n + 1); }, [listingId, onChanged]));
   const spDisp = useShopeeDisplay(sp, useCallback(() => { if (listingId) onChanged?.(listingId, {}); setReload((n) => n + 1); }, [listingId, onChanged]));
+  // ข้อ 4: ปิดการขาย / ลบถาวร / กู้คืน (TikTok) จากลิ้นชัก — เฉพาะ admin (./listing-remove)
+  const rm = useListingRemove(useCallback(() => { if (listingId) onChanged?.(listingId, {}); setReload((n) => n + 1); }, [listingId, onChanged]));
 
   // โหมด "เช็กกับระบบ" (ของกลาง ./listing-check · เจ้าของเลือก 2026-11-23 แบบ A) — เริ่มที่ Shopee · ต้องจับคู่สินค้าในระบบแล้ว
   const chk = useListingCheck(listingId, {
@@ -358,6 +362,10 @@ export function ListingDrawer({ listingId, onClose, onChanged, canPublish, match
   // ---------- หัวลิ้นชัก ----------
   // 🐛 2026-11-23 เจ้าของ "โชว์รูปด้วยสิ (รูปหาย)" — เดิมลืมรูปของ Shopee
   const cover = line?.images[0] ?? lazView?.images[0] ?? ttView?.images[0] ?? (spView ? (spEdit.images ?? spView.images)[0] : null) ?? null;
+  const rmSelling = line ? line.display === true : spView ? spView.status === "NORMAL" : ttView ? (ttView.productStatus ?? ttView.status) === "ACTIVATE" : lazView ? lazView.skus.some((s) => s.status !== "inactive") : null;
+  const rmItem = detail && listingId && isRemoveShop(detail.platform_code)
+    ? { id: listingId, title: form?.name || lazView?.name || ttView?.title || detail.title || null, externalId: detail.external_product_id, code: detail.matched_code ?? null, shop: detail.platform_code, selling: rmSelling }
+    : null;
   const header = detail && (
     <div className="flex items-start gap-3 border-b border-slate-100 pb-3">
       {cover
@@ -377,6 +385,22 @@ export function ListingDrawer({ listingId, onClose, onChanged, canPublish, match
         {detail.status !== "removed" && detail.matched_parent_sku_id && isCopySourcePlatform(detail.platform_code) && can("products.platforms.edit") && (
           <button type="button" onClick={() => setCopyOpen(true)} title="ใช้ชื่อ รายละเอียด รูป จากรายการนี้ ลงสินค้าเดียวกันบนร้านอื่น"
             className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 text-xs text-violet-800 hover:bg-violet-100"><Icon name="documents" />ลงร้านอื่นจากรายการนี้</button>
+        )}
+        {rm.canRemove && rmItem && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {detail.status !== "removed" && rmSelling !== false && !(line && line.display != null) && (
+              <button type="button" disabled={rm.busy} onClick={() => rm.request("unlist", [rmItem])} title="ขั้นที่ 1 — ลูกค้าไม่เห็น · ย้อนกลับได้ (เฉพาะ admin)"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="hide" />ปิดการขาย</button>
+            )}
+            {detail.status !== "removed" && (
+              <button type="button" disabled={rm.busy} onClick={() => rm.request("delete", [rmItem])} title={rmSelling ? "ปิดการขายก่อน แล้วค่อยลบ (เฉพาะ admin)" : "ลบออกจากร้านจริง ย้อนไม่ได้ (เฉพาะ admin)"}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-200 px-2 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"><Icon name="delete" />ลบถาวร</button>
+            )}
+            {detail.status === "removed" && detail.platform_code === "tiktok" && (
+              <button type="button" disabled={rm.busy} onClick={() => rm.request("recover", [rmItem])} title="กู้สินค้าที่ลบบน TikTok กลับมา (เป็นปิดขาย)"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 px-2 text-xs text-violet-800 hover:bg-violet-50 disabled:opacity-50"><Icon name="history" />กู้คืน (TikTok)</button>
+            )}
+          </div>
         )}
       </div>
       {line && line.display != null && detail.status !== "removed" && (
@@ -607,6 +631,7 @@ export function ListingDrawer({ listingId, onClose, onChanged, canPublish, match
       {isTiktok && ttDisp.dialog}
       {isTiktok && ttPub.dialog}
       {isShopee && spEdit.dialog}
+      {rm.dialog}
       {matchOpen && listingId && <MatchSystemDialog open listingId={listingId} shopName={SHOP_NAME[detail?.platform_code ?? ""] ?? "ร้าน"} canPublish={canPublish} onClose={() => setMatchOpen(false)}
         onSent={() => { if (isShopee) sp.reload(); if (isTiktok) tt.reload(); if (isLazada) laz.reload(); setReload((n) => n + 1); chk.reload(); }} />}
       {isShopee && spDisp.dialog}

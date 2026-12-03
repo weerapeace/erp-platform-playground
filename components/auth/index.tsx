@@ -78,7 +78,7 @@ export type Permission =
   | "short_links.create" | "short_links.manage"   // ลิงก์สั้น louismontini.co.th/go/ (lib/short-links)
   | "tasks.view" | "tasks.create" | "tasks.edit" | "tasks.delete"   // แอปจัดการงาน (แผนงานทีม / Creative) — สิทธิ์จริงอ่านจาก DB
   // ↓ คืนจาก commit 6895c54d (ไฟล์นี้เคยถูกทับด้วยฉบับเก่า 2026-07-01) — ใช้จริงในหลายหน้า · สิทธิ์จริงอ่านจาก DB (erp_my_permissions)
-  | "products.platforms.view" | "products.platforms.edit" | "products.platforms.publish" | "products.platforms.manage_accounts" | "platform_orders.view" | "platform_orders.manage"
+  | "products.platforms.view" | "products.platforms.edit" | "products.platforms.publish" | "products.platforms.delete" | "products.platforms.manage_accounts" | "platform_orders.view" | "platform_orders.manage"
   | "packing.pack" | "packing.view_video" | "packing.dashboard" | "packing.manage"   // สถานีแพ็คสินค้า (/packing) — สิทธิ์จริงอ่านจาก DB (migration 202612190300)
   | "order_ops.view" | "order_ops.edit" | "order_ops.delete" | "order_ops.manage"   // คำสั่งพิเศษ / ซ่อม-คืน (/order-ops · migration 202612250300)
   | "work_board.dispatch" | "production.piecework" | "qc.view" | "qc.receive" | "qc.move" | "qc.ship"
@@ -140,7 +140,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "books.view", "books.edit",
     "admin.users", "admin.audit_log",
     // คืนจาก 6895c54d
-    "products.platforms.view", "products.platforms.edit", "products.platforms.publish", "products.platforms.manage_accounts", "platform_orders.view", "platform_orders.manage", "work_board.dispatch", "production.piecework", "qc.view", "qc.receive", "qc.move", "qc.ship", "qc.defect", "qc.repair", "task_template.view", "task_template.create", "task_template.edit", "task_template.delete", "task_subtask.approve", "task_subtask.revise", "task_subtask.cancel", "product_media.sync", "sku_description.sync",
+    "products.platforms.view", "products.platforms.edit", "products.platforms.publish", "products.platforms.delete", "products.platforms.manage_accounts", "platform_orders.view", "platform_orders.manage", "work_board.dispatch", "production.piecework", "qc.view", "qc.receive", "qc.move", "qc.ship", "qc.defect", "qc.repair", "task_template.view", "task_template.create", "task_template.edit", "task_template.delete", "task_subtask.approve", "task_subtask.revise", "task_subtask.cancel", "product_media.sync", "sku_description.sync",
   ],
   manager: [
     "chat.view", "chat.reply", "chat.assign", "chat.settings",   // ห้องแชทรวม (ตรงกับ DB migration 202612180200)

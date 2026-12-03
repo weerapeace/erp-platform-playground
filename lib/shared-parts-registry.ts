@@ -2032,6 +2032,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "platform-catalog.md",
   },
   {
+    key: "listing-remove", label: "ปิดการขาย / ลบถาวร / กู้คืน สินค้าบนร้าน (admin)", code: "useListingRemove · ListingTrashView", category: "feature",
+    source: { path: "components/platform-catalog/listing-remove" },
+    what: "2 ขั้น: ปิดการขาย (ย้อนได้ — มีปุ่มเปิดขายกลับหลังทำ) → ลบถาวร (พิมพ์รหัสสินค้า / จำนวนรายการ) · หลายรายการพร้อมแถบความคืบหน้า + สรุปผลรายตัว (สำเร็จ/ข้าม+เหตุผล/ไม่สำเร็จ) · ลบได้เฉพาะตัวที่ปิดขายแล้ว · ออเดอร์ค้าง/โปรโมชัน = ข้าม · เก็บสำเนาลงถังขยะก่อนลบ · TikTok กู้คืนได้ · ทุก Shopee/Lazada/TikTok/LINE (กติกา lib/platform-listing-remove · API /api/platform-catalog/listing-remove)",
+    when: "ทุกที่ที่ให้ admin ปิดขาย/ลบสินค้าบนร้าน: แถบติ๊กหลายรายการหน้าร้าน · หัวลิ้นชักสินค้าบนร้าน · หน้าสินค้าซ้ำ · ถังขยะ (?view=trash)",
+    notWhen: "เปิด/ปิดขายทีละตัวแบบเดิมของคนที่มีสิทธิ์ส่งขึ้นร้าน (สวิตช์หัวลิ้นชัก useXxxDisplay) · ปิดขายทีละตัวเลือก Lazada (คอลัมน์ขาย) · สร้าง/แก้สินค้า",
+    doc: "platform-catalog.md",
+  },
+  {
     key: "listing-check", label: "โหมดเช็กกับระบบ (ลิ้นชักสินค้าบนร้าน)", code: "useListingCheck · CheckBadge · CheckSysBox · CheckSummaryBar", category: "feature",
     source: { path: "components/platform-catalog/listing-check" },
     what: "ปุ่ม \"เช็กกับระบบ\" ที่หัวลิ้นชัก → เทียบสด (ตัวเทียบกลาง lib/platform-listing-drift) แล้วโชว์ป้าย ตรงแล้ว/ไม่ตรง ในแต่ละช่อง + ค่าของระบบใต้ช่อง · \"ใช้ตามระบบ\" = เติมลงฟอร์ม (ยังไม่ส่ง) · \"ใช้ตามระบบทั้งหมด\" · \"ให้ระบบใช้ค่านี้\" = ค่าบนร้าน → ร่างของร้านนี้ (ชื่อ/รายละเอียด/ข้อมูลจำเพาะ · ย้อนได้)",

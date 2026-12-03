@@ -140,6 +140,16 @@ export async function lineDeleteVariantOption(apiKey: string, productId: string,
   } catch (e) { return { ok: false, status: 0, error: `เชื่อมต่อไม่ได้: ${(e as Error).message}` }; }
 }
 
+// ลบสินค้าถาวร (DELETE /products/{id} → 204) — ย้อนไม่ได้ · สเปก openapi MyShop (404 = ไม่มีสินค้านี้แล้ว) · เรียกจาก listing-remove เท่านั้น
+export async function lineDeleteProduct(apiKey: string, productId: string): Promise<{ ok: boolean; status: number; error?: string }> {
+  try {
+    const r = await fetch(`${LINE_SHOPPING_BASE}/products/${encodeURIComponent(productId)}`, { method: "DELETE", headers: headers(apiKey) });
+    if (r.ok) return { ok: true, status: r.status };
+    const body = await r.text().catch(() => "");
+    return { ok: false, status: r.status, error: friendly(r.status, body) };
+  } catch (e) { return { ok: false, status: 0, error: `เชื่อมต่อไม่ได้: ${(e as Error).message}` }; }
+}
+
 // อ่านสินค้า 1 ตัวจากร้าน (GET /products?ids=…) — ไว้ดึงข้อมูลล่าสุดหลังแก้ (รูปจะกลายเป็นลิงก์ของ LINE เอง)
 // API ไม่มี GET /products/{id} → ใช้ตัวกรอง ids ของรายการสินค้า · ไม่เจอ = row null
 export async function lineGetProduct(apiKey: string, productId: string): Promise<{ ok: boolean; status: number; row: Record<string, unknown> | null; error?: string }> {

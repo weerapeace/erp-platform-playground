@@ -6,6 +6,7 @@
  *   วิธี B: ระบบไม่ลบเอง — ปุ่ม "เปิดตัวถัดไปใน Seller Centre" (เช็กสดก่อน: ออเดอร์ค้าง/โปรโมชัน) → ลบในหลังร้าน → "เช็กว่าลบแล้ว" ติดป้ายในระบบ
  *   ข้อ 3 ไม่ใช่ตัวซ้ำ (ย้อนกลับได้) · ข้อ 4 ตัวที่เปิดขายซ้อน → ปิดขายแทนการลบ (ย้อนกลับได้ · /api/shopee/listing-display)
  *   ข้อ 5 จัดกลุ่มได้ทุกร้าน · เช็กสด/เช็กว่าลบ/ปิดขาย = Shopee ก่อน
+ *   2026-12-03 (เจ้าของ "ลบได้ด้วย · ยืนยัน · admin เท่านั้น"): admin ปิดการขาย/ลบถาวรตัวที่ติ๊กได้จากระบบเลย (ทุกร้านที่รองรับ · ./listing-remove) — คนอื่นยังใช้ Seller Centre ทีละตัวเหมือนเดิม
  * ของกลางที่ใช้: state-views · ConfirmDialog · toast (undo) · Icon · listingLinks (lib/platform-links) · กติกา lib/platform-duplicates
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,6 +17,8 @@ import { ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { listingLinks } from "@/lib/platform-links";
 import { DUP_TAG_LABEL, type DupGroup, type DupTag } from "@/lib/platform-duplicates";
+import { isRemoveShop } from "@/lib/platform-listing-remove";
+import { useListingRemove, type RemoveItem } from "./listing-remove";
 
 type Summary = { groups: number; extra: number; ignored: number; two_selling: number; none_selling: number; erp_made: number };
 type Filter = "all" | DupTag | "ignored";
@@ -34,6 +37,12 @@ export function PlatformDuplicatesView({ platformId, platformCode, brandId, wher
   const [rowState, setRowState] = useState<Record<string, RowState>>({});
   const [closeFor, setCloseFor] = useState<{ id: string; ext: string } | null>(null);
   const isShopee = platformCode === "shopee";
+  // admin: ปิดการขาย / ลบถาวรตัวที่ติ๊กจากระบบ — ทำเสร็จ = ติดป้ายลบแล้วในแถว + โหลดใหม่
+  const rm = useListingRemove((action, res) => {
+    if (action === "delete") for (const r of res) if (r.ok && !r.skipped) setRowState((s) => ({ ...s, [r.listing_id]: { ...s[r.listing_id], gone: true, note: "ลบบนร้านแล้ว (จากระบบ)" } }));
+    void load();
+  });
+  const canRm = rm.canRemove && isRemoveShop(platformCode);
 
   const load = useCallback(async () => {
     setErr(null);
@@ -106,6 +115,7 @@ export function PlatformDuplicatesView({ platformId, platformCode, brandId, wher
     void load();
   };
 
+  const rmItems: RemoveItem[] = canRm ? toDelete.map(({ g, l }) => ({ id: l.id, title: l.title, externalId: l.externalId, code: g.code, shop: isRemoveShop(platformCode) ? platformCode : null, selling: String(l.status ?? "").toLowerCase() === "normal" || String(l.status ?? "").toLowerCase() === "active" || String(l.status ?? "").toUpperCase() === "ACTIVATE" })) : [];
   if (err && !groups?.length) return <ErrorState title="โหลดสินค้าซ้ำไม่สำเร็จ" hint={err} onRetry={() => void load()} className="py-8" />;
   if (!groups) return <LoadingState label={`กำลังหาสินค้าซ้ำบน ${where}…`} className="py-8" />;
 
@@ -123,7 +133,7 @@ export function PlatformDuplicatesView({ platformId, platformCode, brandId, wher
         {[["รุ่นที่ซ้ำ", summary?.groups ?? 0], ["รายการเกิน", summary?.extra ?? 0], ["ติ๊กไว้จะลบ", toDelete.length]].map(([l, n]) => (
           <div key={String(l)} className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[11px] text-slate-500">{l}</div><div className="text-lg font-semibold tabular-nums text-slate-800">{Number(n).toLocaleString()}</div></div>
         ))}
-        <p className="basis-full text-xs text-slate-500">ระบบไม่ลบอะไรบนร้านเอง — กดเปิดหลังร้านทีละตัว ลบใน Seller Centre แล้วกด “เช็กว่าลบแล้ว” · สินค้าที่ลบบนร้านกู้คืนไม่ได้{!isShopee ? " · ร้านนี้ยังเช็กสด/ปิดขายจากระบบไม่ได้ (ทำ Shopee ก่อน)" : ""}</p>
+        <p className="basis-full text-xs text-slate-500">{canRm ? "admin: ติ๊กตัวที่จะลบ → ปิดการขาย (ย้อนได้) → ลบถาวร (พิมพ์ยืนยัน · เก็บสำเนาในถังขยะ) — หรือเปิดหลังร้านทีละตัวแบบเดิม" : "ระบบไม่ลบอะไรบนร้านเอง — กดเปิดหลังร้านทีละตัว ลบใน Seller Centre แล้วกด “เช็กว่าลบแล้ว”"} · สินค้าที่ลบบนร้านกู้คืนไม่ได้{!isShopee ? " · ร้านนี้ยังเช็กสด/ปิดขายจากระบบไม่ได้ (ทำ Shopee ก่อน)" : ""}</p>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {chips.map((c) => (
@@ -183,9 +193,20 @@ export function PlatformDuplicatesView({ platformId, platformCode, brandId, wher
       {toDelete.length > 0 && (
         <div className="sticky bottom-0 z-10 flex flex-col gap-2 border-t border-slate-200 bg-white/95 px-3 py-2 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs text-slate-500">ติ๊กไว้ {toDelete.length.toLocaleString()} รายการ · เปิดแล้ว {toDelete.filter(({ l }) => rowState[l.id]?.opened).length.toLocaleString()}</span>
-          <button type="button" onClick={() => void openNext()} className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-4 text-sm text-white hover:bg-violet-700"><Icon name="open" />เปิดตัวถัดไปใน Seller Centre</button>
+          <div className="flex flex-wrap items-center gap-2">
+            {canRm && (
+              <>
+                <button type="button" disabled={rm.busy} onClick={() => rm.request("unlist", rmItems)} title="ขั้นที่ 1 — ลูกค้าไม่เห็น · ย้อนกลับได้ (เฉพาะ admin)"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="hide" />ปิดการขาย ({rmItems.length.toLocaleString()})</button>
+                <button type="button" disabled={rm.busy} onClick={() => rm.request("delete", rmItems)} title="ขั้นที่ 2 — ลบออกจากร้านจริง ย้อนไม่ได้ · ต้องปิดการขายก่อน (เฉพาะ admin)"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-sm text-white hover:bg-rose-700 disabled:opacity-50"><Icon name="delete" />ลบถาวร ({rmItems.length.toLocaleString()})</button>
+              </>
+            )}
+            <button type="button" onClick={() => void openNext()} className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-4 text-sm ${canRm ? "border border-violet-200 text-violet-800 hover:bg-violet-50" : "bg-violet-600 text-white hover:bg-violet-700"}`}><Icon name="open" />เปิดตัวถัดไปใน Seller Centre</button>
+          </div>
         </div>
       )}
+      {rm.dialog}
 
       <ConfirmDialog open={!!closeFor} onClose={() => setCloseFor(null)} onConfirm={() => void closeSale()} title="ปิดขายตัวที่ซ้ำ"
         message={`ปิดขาย #${closeFor?.ext ?? ""} บน ${where} — ลูกค้าจะไม่เห็นรายการนี้ · เปิดกลับได้ภายหลังในลิ้นชักสินค้าบนร้าน`} confirmText="ปิดขาย" />

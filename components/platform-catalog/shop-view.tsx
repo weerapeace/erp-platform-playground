@@ -22,6 +22,8 @@ import { MiniTable, LayoutSwitch, useMiniTableLayout, type MiniColumn } from "@/
 import { Pager } from "@/components/pager";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { BulkActionBar } from "@/components/bulk-action-bar";
+import { useListingRemove, type RemoveItem } from "./listing-remove";
+import { isRemoveShop } from "@/lib/platform-listing-remove";
 import { HoverImage } from "@/components/hover-image";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
@@ -130,6 +132,8 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   const [copySources, setCopySources] = useState<Record<string, CopySourceRef> | undefined>(undefined);   // ลงร้านอื่นจากรายการที่ติ๊ก (โหมดคัดลอกของตัวช่วยเดียวกัน)
   const [cat, setCat] = useState("");   // หมวดกลาง ("" = ทุกหมวด · "__none" = ไม่รู้หมวด เช่น ยังไม่จับคู่)
   const canAdd = can("products.platforms.edit");
+  // ปิดขาย / ลบถาวร (เฉพาะ admin · ./listing-remove) — ทำเสร็จ = โหลดใหม่ + ล้างที่ติ๊ก
+  const rm = useListingRemove(() => { setSelected(new Set()); void load(); });
   const [layout, setLayout] = useMiniTableLayout("platform-shop-items");   // ตาราง / การ์ด (การ์ดใบเดียวกับแท็บจับคู่)
   // การ์ดต่อแถว (ของกลาง GalleryColumns · Ctrl + ลูกกลิ้งบนกริด = ย่อ/ขยาย · จำต่อคน · ใช้ค่าเดียวกับแท็บจับคู่)
   const gallery = useGalleryColumns("platform-catalog-cards", 6, CARD_GAP);
@@ -223,6 +227,8 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   const selToOpen = selLive.filter((it) => !it.display);
   const selToHide = selLive.filter((it) => it.display);
   const selParents = (parentRowsAll ?? []).filter((p) => selected.has(p.id));
+  const canRm = rm.canRemove && !parentMode && isRemoveShop(platformCode);
+  const selRm: RemoveItem[] = canRm ? selItems.filter((it) => it.state !== "gone").map((it) => ({ id: it.id, title: it.title, externalId: it.external_product_id, code: it.matched_code, shop: isRemoveShop(platformCode) ? platformCode : null, selling: it.display === true || it.state === "selling" || it.state === "low" || it.state === "out" })) : [];
   const selTargets: ParentSkuPickerValue[] = parentMode
     ? selParents.map((p) => pickerOf(p.id, p.code, p.name, p.cover_key))
     : [...new Map(selItems.filter((it) => it.matched_parent_sku_id).map((it) => [it.matched_parent_sku_id as string, pickerOf(it.matched_parent_sku_id as string, it.matched_code, it.matched_name, it.matched_cover_key)])).values()];
@@ -504,7 +510,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
         ) : (
           <div ref={layout === "cards" ? gallery.wheelRef : undefined}>
           <MiniTable rows={pageItems} columns={itemCols} rowKey={(it) => it.id} onRowClick={(it) => setOpenId(it.id)}
-            selectable={canCreateTask || (canPublish && isLine) || canCopy} selected={selected} onSelectedChange={setSelected}
+            selectable={canCreateTask || (canPublish && isLine) || canCopy || canRm} selected={selected} onSelectedChange={setSelected}
             layout={layout} cardPick cardGrid={cardGrid}
             renderCard={(it) => (
               <ListingCard badges={(
@@ -541,7 +547,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
         </div>
       </div>
 
-      {(canCreateTask || (canAdd && parentMode) || (canPublish && isLine) || canCopy) && (
+      {(canCreateTask || (canAdd && parentMode) || (canPublish && isLine) || canCopy || canRm) && (
         <BulkActionBar count={selected.size} unit={parentMode ? "สินค้า" : "รายการ"} onClear={() => setSelected(new Set())}
           extra={selUnmatched > 0 ? `${selUnmatched.toLocaleString()} รายการยังไม่จับคู่ จะไม่ถูกใส่ในงาน` : undefined}>
           {canPublish && selToOpen.length > 0 && (
@@ -560,6 +566,14 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
               <Icon name="documents" />ลงร้านอื่น ({selCopy.length.toLocaleString()})
             </button>
           )}
+          {canRm && selRm.length > 0 && !isLine && (
+            <button type="button" disabled={rm.busy} onClick={() => rm.request("unlist", selRm)} title="ขั้นที่ 1 — ลูกค้าไม่เห็น · ย้อนกลับได้ (เฉพาะ admin)"
+              className="h-8 px-3 text-sm rounded-lg border border-white/30 text-white hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1.5"><Icon name="hide" />ปิดการขาย ({selRm.length.toLocaleString()})</button>
+          )}
+          {canRm && selRm.length > 0 && (
+            <button type="button" disabled={rm.busy} onClick={() => rm.request("delete", selRm)} title="ขั้นที่ 2 — ลบออกจากร้านจริง ย้อนไม่ได้ · ต้องปิดการขายก่อน (เฉพาะ admin)"
+              className="h-8 px-3 text-sm rounded-lg bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 inline-flex items-center gap-1.5"><Icon name="delete" />ลบถาวร ({selRm.length.toLocaleString()})</button>
+          )}
           {canCreateTask && selTargets.length > 0 && (
             <button type="button" onClick={() => setTaskFor(selTargets)} className="h-8 px-3 text-sm rounded-lg bg-white text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1.5">
               <Icon name="add" />สร้างงาน ({selTargets.length.toLocaleString()} สินค้า)
@@ -568,6 +582,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
         </BulkActionBar>
       )}
 
+      {rm.dialog}
       {addFor && (
         <AddToPlatformWizard open parents={addFor} brandId={brandId || null} sources={copySources}
           initialPlatformCodes={copySources ? ["line_shopping"] : platformCode ? [platformCode] : []}

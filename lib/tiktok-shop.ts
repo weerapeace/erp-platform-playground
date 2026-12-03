@@ -332,6 +332,20 @@ export async function ttsSetProductsActive(accessToken: string, shopCipher: stri
   });
 }
 
+/**
+ * ลบ / กู้คืนสินค้า (เอกสารทางการ 202309 อ่าน 2026-12-03 · ต้องมีสิทธิ์แอป "Product Delete & Recover")
+ *   DELETE /product/202309/products { product_ids ≤ 20 } — ลบได้เฉพาะที่ไม่ถูกระงับ (FREEZE)
+ *   POST /product/202309/products/recover { product_ids } — กู้ตัวที่สถานะ DELETED → กลับเป็น SELLER_DEACTIVATED (ปิดขาย)
+ *   ผลรายตัวอยู่ใน data.errors[] (เช็กด้วย tiktokDisplayErrors) · ⚠️ แก้ร้านจริง — เรียกจาก listing-remove เท่านั้น
+ */
+const PRODUCT_DELETE_SCOPE = "Product Delete & Recover (seller.product.delete)";
+export async function ttsDeleteProducts(accessToken: string, shopCipher: string, productIds: string[]): Promise<Record<string, unknown>> {
+  return ttsApi("DELETE", "/product/202309/products", accessToken, { query: { shop_cipher: shopCipher }, body: { product_ids: productIds.slice(0, 20) }, scope: PRODUCT_DELETE_SCOPE });
+}
+export async function ttsRecoverProducts(accessToken: string, shopCipher: string, productIds: string[]): Promise<Record<string, unknown>> {
+  return ttsApi("POST", "/product/202309/products/recover", accessToken, { query: { shop_cipher: shopCipher }, body: { product_ids: productIds.slice(0, 20) }, scope: PRODUCT_DELETE_SCOPE });
+}
+
 // ───────── ตารางขนาดแบบแม่แบบ (lib/tiktok-size-chart แปลงคำตอบ) ─────────
 /** แม่แบบตารางขนาดของร้าน (Search Size Charts 202407 · REUSABLE_TEMPLATE) → data ดิบ */
 export async function ttsSearchSizeCharts(accessToken: string, shopCipher: string, opts: { pageToken?: string | null; pageSize?: number; keyword?: string; ids?: string[] } = {}): Promise<Record<string, unknown>> {

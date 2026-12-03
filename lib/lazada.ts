@@ -358,6 +358,17 @@ export async function lazDeactivateProduct(gateway: LazGateway, accessToken: str
   return lazApiPost(gateway, "/product/deactivate", accessToken, { apiRequestBody: bodyXml });
 }
 /**
+ * /product/remove (RemoveProduct) — ลบ SKU ถาวร (ครบทุกตัว = ลบทั้งสินค้า · ย้อนไม่ได้) · เอกสารทางการ อ่าน 2026-12-03
+ * sku_id_list = JSON ["SkuId_<itemId>_<skuId>"] ≤ 50 ต่อครั้ง (seller_sku_list เลิกใช้แล้ว) · ⚠️ แก้ร้านจริง — เรียกจาก listing-remove เท่านั้น
+ */
+export async function lazRemoveSkus(gateway: LazGateway, accessToken: string, itemId: string, skuIds: string[]): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < skuIds.length; i += 50) {
+    out.push(await lazApiPost(gateway, "/product/remove", accessToken, { sku_id_list: JSON.stringify(skuIds.slice(i, i + 50).map((id) => `SkuId_${itemId}_${id}`)) }));
+  }
+  return out;
+}
+/**
  * สร้างสินค้าใหม่ (/product/create) — payload JSON จาก lib/lazada-create-plan (planLazadaCreate · รูปฝากเข้า Lazada แล้ว) · สร้างบนร้านจริง
  * คืน { item_id, sku_list[{ seller_sku, sku_id, shop_sku }] }
  */

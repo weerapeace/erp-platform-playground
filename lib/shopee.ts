@@ -657,6 +657,13 @@ export async function shopeeUpdateItem(accessToken: string, shopId: string | num
   return shopeeFetch("/api/v2/product/update_item", { accessToken, shopId, body });
 }
 
+/**
+ * v2.product.delete_item — ลบสินค้าถาวร (ย้อนไม่ได้) ทีละตัว · body { item_id } · คำตอบ error ว่าง = สำเร็จ (เอกสารทางการ อ่าน 2026-12-03)
+ * ⚠️ แก้ร้านจริง — เรียกจาก /api/platform-catalog/listing-remove (สิทธิ์ products.platforms.delete + ประวัติ) เท่านั้น
+ */
+export async function shopeeDeleteItem(accessToken: string, shopId: string | number, itemId: string): Promise<Record<string, unknown>> {
+  return shopeeFetch("/api/v2/product/delete_item", { accessToken, shopId, body: { item_id: Number(itemId) } });
+}
 /** v2.product.unlist_item — unlist=true ปิดขาย · false เปิดขาย · คืนคำตอบดิบ (ผลรายตัวอยู่ใน response.failure_list / success_list) */
 export async function shopeeUnlistItems(accessToken: string, shopId: string | number, items: { itemId: string; unlist: boolean }[]): Promise<Record<string, unknown>> {
   if (!items.length || items.length > 50) throw new ShopeeApiError("เปิด/ปิดขายได้ครั้งละ 1–50 สินค้า", "error_param");
