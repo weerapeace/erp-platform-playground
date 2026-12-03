@@ -109,9 +109,9 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
       const token = (await supabaseBrowser.auth.getSession()).data.session?.access_token;
       const res = await fetch("/api/bom/components/image-search", { method: "POST", body: fd, headers: token ? { Authorization: `Bearer ${token}` } : {} });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) { setErr(j.error || "ค้นหาไม่สำเร็จ"); if (j.ready === false) setStatus((s) => (s ? { ...s, ready: false } : s)); return; }
-      setHits((j.data ?? []) as ImageHit[]);
-    } catch { setErr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง"); }
+      if (!res.ok) { setErr(j.error || "ค้นหาไม่สำเร็จ"); if (j.ready === false) setStatus((s) => (s ? { ...s, ready: false } : s)); return false; }
+      setHits((j.data ?? []) as ImageHit[]); return true;
+    } catch { setErr("เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง"); return false; }
     finally { setBusy(false); }
   }, [codesFor, mode]);
 
@@ -141,7 +141,7 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
   // ภาพนิ่งจากกล้องสด — อยู่ในหน่วยความจำเท่านั้น (ใช้ผูกรูปได้ถ้าคนกด "ใช้รูปนี้…" เอง)
   const onLiveFrame = useCallback(async (b: Blob) => {
     setPhoto(b); setTag(null);
-    await search(b, chipRef.current, true);
+    return search(b, chipRef.current, true);
   }, [search]);
 
   const tagPhoto = async () => {

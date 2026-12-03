@@ -28,8 +28,11 @@ function loadBox(): Box {
 function saveBox(b: Box) { try { localStorage.setItem(BOX_KEY, JSON.stringify(b)); } catch { /* โหมดส่วนตัว */ } }
 
 const TICK_MS = 250;
-const STILL_TICKS = 4;        // นิ่ง 4 รอบ (~1 วิ) ค่อยค้น
-const STILL_DIFF = 7;         // ต่างจากรอบก่อนไม่เกินนี้ = นิ่ง (ค่าเฉลี่ยความต่างความสว่าง 0–255)
+// 2026-12-03 แก้: เดิม 4 รอบ/≤7 เข้มเกิน — มือถือถือมือสั่นนิด ๆ ตลอด ไม่เคยนับว่านิ่ง เลยไม่ค้นเลย (เจ้าของเจอ)
+const STILL_TICKS = 2;        // นิ่ง 2 รอบ (~0.5 วิ) ค่อยค้น
+const STILL_DIFF = 18;        // ต่างจากรอบก่อนไม่เกินนี้ = นิ่ง (ค่าเฉลี่ยความต่างความสว่าง 0–255 ของภาพย่อ 32×32)
+const SHAKY_DIFF = 40;        // มือสั่นแต่ไม่ได้ส่ายไปมา — ถ้าไม่ได้ค้นนาน FORCE_MS ก็ค้นไปเลย
+const FORCE_MS = 3000;
 const SAME_AS_SEARCHED = 10;  // ต่างจากภาพที่ค้นไปแล้วไม่เกินนี้ = ภาพเดิม ไม่ค้นซ้ำ
 const IDLE_MS = 30_000;       // ไม่ขยับ/ไม่ค้น 30 วิ = พักกล้อง
 const MIN_GAP_MS = 1500;      // เว้นระหว่างการค้นอย่างน้อย
@@ -49,7 +52,7 @@ const diff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => { let s = 0; for (l
 export function LiveCameraSearch({ active, onFrame, onUnavailable, busy, className = "" }: {
   active: boolean;
   /** ภาพในกรอบ (JPEG ≤640px) ตอนภาพนิ่ง — ผู้เรียกค้นเอง · รอจน promise จบก่อนส่งภาพถัดไป */
-  onFrame: (jpeg: Blob) => Promise<void>;
+  onFrame: (jpeg: Blob) => Promise<boolean | void>;
   /** เปิดกล้องไม่ได้ (ไม่อนุญาต/ไม่มีกล้อง) */
   onUnavailable?: (reason: string) => void;
   busy?: boolean;
@@ -70,6 +73,7 @@ export function LiveCameraSearch({ active, onFrame, onUnavailable, busy, classNa
   const [vdim, setVdim] = useState<{ w: number; h: number } | null>(null);
   const [adim, setAdim] = useState<{ w: number; h: number } | null>(null);
   const onFrameRef = useRef(onFrame); onFrameRef.current = onFrame;
+  const forceRef = useRef(false);   // แตะกรอบ = ค้นภาพนี้ทันที
 
   const stop = useCallback(() => { streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; setReady(false); setTorch(false); }, []);
 
@@ -136,11 +140,22 @@ export function LiveCameraSearch({ active, onFrame, onUnavailable, busy, classNa
       if (!sig) return;
       const moved = prev ? diff(sig, prev) : 255;
       prev = sig;
-      if (moved > STILL_DIFF) { still = 0; lastActive = Date.now(); setState("moving"); return; }
-      if (Date.now() - lastActive > IDLE_MS) { setPaused(true); return; }
-      if (++still < STILL_TICKS) { setState("still"); return; }
-      if (searched && diff(sig, searched) <= SAME_AS_SEARCHED) { setState("same"); return; }
-      if (Date.now() - lastSearch < MIN_GAP_MS) return;
+      const force = forceRef.current;   // แตะกรอบ = ค้นทันที
+      const isNew = !searched || diff(sig, searched) > SAME_AS_SEARCHED;
+      const stale = Date.now() - lastSearch > FORCE_MS;
+      if (!force) {
+        if (moved > STILL_DIFF) {
+          still = 0; lastActive = Date.now();
+          // มือสั่นเล็กน้อยค้างนาน → ค้นไปเลย (ไม่ต้องรอนิ่งสนิท)
+          if (!(moved <= SHAKY_DIFF && stale && isNew)) { setState("moving"); return; }
+        } else {
+          if (Date.now() - lastActive > IDLE_MS) { setPaused(true); return; }
+          if (++still < STILL_TICKS) { setState("still"); return; }
+          if (!isNew) { setState("same"); return; }
+        }
+        if (Date.now() - lastSearch < MIN_GAP_MS) return;
+      }
+      forceRef.current = false;
       // ตัดภาพในกรอบ → JPEG ≤640px (อยู่ในหน่วยความจำ ไม่บันทึก)
       const s = Math.min(1, 640 / Math.max(sw, sh));
       const c = document.createElement("canvas");
@@ -151,27 +166,34 @@ export function LiveCameraSearch({ active, onFrame, onUnavailable, busy, classNa
       const jpeg = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.85));
       if (!jpeg) return;
       inflight = true; setState("searching"); lastSearch = Date.now(); lastActive = Date.now();
-      try { await onFrameRef.current(jpeg); searched = sig; } finally { inflight = false; setState("same"); }
+      try { const ok = await onFrameRef.current(jpeg); if (ok !== false) searched = sig; else lastSearch = Date.now() + 5000; } finally { inflight = false; setState("same"); }
     }, TICK_MS);
     return () => clearInterval(t);
   }, [ready, paused]);
 
-  // ลาก/ย่อขยายกรอบ
-  const drag = useRef<{ resize: boolean; px: number; py: number; b: Box } | null>(null);
+  // ลาก/ย่อขยายกรอบ · แตะกรอบเฉย ๆ (ไม่ลาก) = ค้นทันที
+  const drag = useRef<{ resize: boolean; px: number; py: number; b: Box; moved: boolean } | null>(null);
   const onDown = (e: React.PointerEvent, resize: boolean) => {
     e.preventDefault(); e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { resize, px: e.clientX, py: e.clientY, b: boxRef.current };
+    drag.current = { resize, px: e.clientX, py: e.clientY, b: boxRef.current, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || !shown) return;
+    if (Math.abs(e.clientX - d.px) + Math.abs(e.clientY - d.py) > 6) d.moved = true;
+    if (!d.moved) return;
     const dx = (e.clientX - d.px) / shown.w, dy = (e.clientY - d.py) / shown.h;
     setBox(d.resize
       ? { ...d.b, w: clamp(d.b.w + dx, 0.15, 1 - d.b.x), h: clamp(d.b.h + dy, 0.15, 1 - d.b.y) }
       : { ...d.b, x: clamp(d.b.x + dx, 0, 1 - d.b.w), y: clamp(d.b.y + dy, 0, 1 - d.b.h) });
   };
-  const onUp = () => { if (drag.current) { drag.current = null; saveBox(boxRef.current); } };
+  const onUp = () => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    if (d.moved) saveBox(boxRef.current); else forceRef.current = true;
+  };
   const preset = (k: keyof typeof PRESETS) => { const b = centered(...PRESETS[k]); setBox(b); saveBox(b); };
 
   const label = busy || state === "searching" ? "กำลังค้น…" : state === "moving" ? "ถือให้นิ่ง ๆ" : state === "still" ? "นิ่งแล้ว กำลังจับ…" : "จับแล้ว · ขยับไปชิ้นอื่นได้เลย";
@@ -219,7 +241,7 @@ export function LiveCameraSearch({ active, onFrame, onUnavailable, busy, classNa
         {(["s", "m", "l"] as const).map((k) => (
           <button key={k} type="button" onClick={() => preset(k)} className="h-7 px-2.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-50">{k === "s" ? "เล็ก" : k === "m" ? "กลาง" : "ใหญ่"}</button>
         ))}
-        <span className="text-slate-400 ml-auto hidden sm:inline">ลากกรอบ/มุมเขียวเพื่อปรับ · ไม่บันทึกรูป</span>
+        <span className="text-slate-400 ml-auto">แตะกรอบ = ค้นทันที<span className="hidden sm:inline"> · ลากกรอบ/มุมเขียวเพื่อปรับ · ไม่บันทึกรูป</span></span>
       </div>
     </div>
   );
