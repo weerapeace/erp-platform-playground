@@ -65,9 +65,22 @@ export type PanelResult = {
   continuous_cm: number;          // ถ้าตัดต่อเนื่องทั้งม้วน ยาวเท่าไหร่ (เทียบ)
 };
 
+/**
+ * วิธีแก้เมื่อคิดไม่ได้ (เจ้าของขอ 2026-12-03 "ถ้าเกินผ้าต้องบอกด้วยว่าแก้ตรงไหน")
+ *   set = ปุ่มแก้ทันที (ตั้งค่าที่ทำให้คิดได้) · goto = ปุ่มพาไปช่องนั้น (หน้าจอหา data-fix="target" / "piece:<key>")
+ */
+export type FixTarget = "qty" | "have" | "face" | "trim" | "sheet_len" | "pieces" | "piece" | "panel_max" | "panel_edge" | "panel_mode" | "rotate";
+export type FixPatch = { panel_max?: number; panel_off?: true; allow_rotate?: true; trim_cm?: number; piece_rotate?: string };
+export type FixAction =
+  | { kind: "set"; label: string; patch: FixPatch }
+  | { kind: "goto"; label: string; target: FixTarget; piece_key?: string };
+export type BuyFix = { title: string; detail?: string; piece?: { key: string; label: string }; actions: FixAction[] };
+
 export type BuyResult = {
   ok: boolean;
   error?: string;
+  /** คิดไม่ได้ → บอกว่าเพราะอะไร + ปุ่มแก้ */
+  fix?: BuyFix;
   usable_width_cm: number;         // หน้ากว้างใช้ได้จริง
   unit_label: string;              // หลา / เมตร / ผืน
   total_pieces: number;
@@ -151,15 +164,18 @@ function calcFabricBuyRaw(i: BuyInput): BuyResult {
   const price = Number(i.price) > 0 ? Number(i.price) : null;
   const stock = Math.max(0, Number(i.stock) || 0);
 
-  const empty = (error: string): BuyResult => ({
-    ok: false, error, usable_width_cm: usable, unit_label: unitLabel, total_pieces: 0, used_length_cm: 0,
+  const empty = (error: string, fix?: BuyFix): BuyResult => ({
+    ok: false, error, fix: fix ?? { title: error, actions: [] }, usable_width_cm: usable, unit_label: unitLabel, total_pieces: 0, used_length_cm: 0,
     need: 0, need_rounded: 0, rolls: null, per_unit: 0, per_unit_cm: 0, efficiency_pct: 0, naive: 0,
     stock, to_buy: 0, cost_total: null, cost_buy: null, cost_per_unit: null, layout: null,
   });
-  if (qty <= 0) return empty("ใส่จำนวนที่จะผลิตก่อน");
-  if (face <= 0) return empty("ใส่หน้ากว้างผ้าก่อน");
-  if (usable <= 0) return empty("หักริมมากกว่าหน้ากว้างผ้า");
-  if (sheet && sheetLen <= 0) return empty("ผ้าผืน: ใส่ความยาวต่อผืนก่อน");
+  const go = (label: string, target: FixTarget, piece_key?: string): FixAction => ({ kind: "goto", label, target, ...(piece_key ? { piece_key } : {}) });
+  if (qty <= 0) return empty("ใส่จำนวนที่จะผลิตก่อน", { title: "ยังไม่ได้ใส่จำนวนผลิต", actions: [go("ไปที่ช่อง “จำนวนผลิต”", "qty")] });
+  if (face <= 0) return empty("ใส่หน้ากว้างผ้าก่อน", { title: "ยังไม่ได้ใส่หน้ากว้างผ้า", actions: [go("ไปที่ช่อง “หน้ากว้าง”", "face")] });
+  if (usable <= 0) return empty("หักริมมากกว่าหน้ากว้างผ้า", { title: "หักริมมากกว่าหน้ากว้างผ้า",
+    detail: `หน้ากว้าง ${r2(face)} ซม. แต่หักริมรวม ${r2(trim)} ซม. — เหลือหน้าใช้ได้ ${r2(usable)} ซม.`,
+    actions: [{ kind: "set", label: "ตั้งหักริม = 0", patch: { trim_cm: 0 } }, go("ไปที่ช่อง “หักริม”", "trim"), go("ไปที่ช่อง “หน้ากว้าง”", "face")] });
+  if (sheet && sheetLen <= 0) return empty("ผ้าผืน: ใส่ความยาวต่อผืนก่อน", { title: "ผ้าผืน: ยังไม่ได้ใส่ความยาวต่อผืน", actions: [go("ไปที่ช่อง “ผืนยาว”", "sheet_len")] });
 
   // ชิ้นที่ต้องตัดทั้งหมด (ขยายตามหดตัว · ชิ้นตรงลาย = ยาวปัดขึ้นเป็นรอบลาย + ห้ามหมุน)
   const repeat = Math.max(0, Number(i.repeat_cm) || 0);
@@ -176,7 +192,27 @@ function calcFabricBuyRaw(i: BuyInput): BuyResult {
         noRotate: !!p.no_rotate || matched,
       };
     });
-  if (pieces.length === 0) return empty("ใส่ชิ้นตัด (กว้าง × ยาว × ชิ้นต่อใบ) อย่างน้อย 1 ชิ้น");
+  if (pieces.length === 0) return empty("ใส่ชิ้นตัด (กว้าง × ยาว × ชิ้นต่อใบ) อย่างน้อย 1 ชิ้น", { title: "ยังไม่มีชิ้นตัด", detail: "ใส่กว้าง × ยาว × ชิ้นต่อใบ อย่างน้อย 1 ชิ้น", actions: [go("ไปที่ตารางชิ้นตัด", "pieces")] });
+
+  // ชิ้นกว้างเกินหน้าผ้า (หมุนแล้วก็ไม่ลง) → บอกชิ้น + ทางแก้ (ริม / หมุน / ขนาดชิ้น / หน้ากว้าง)
+  const rotAll = i.allow_rotate !== false;
+  const narrow = (p: FabricPiece) => Math.min(p.width_cm, rotAll && !p.noRotate ? p.length_cm : p.width_cm);
+  const wide = pieces.find((p) => narrow(p) > usable + EPS);
+  if (wide) {
+    const w = narrow(wide), shr = shrinkK > 1 ? " (รวมเผื่อหด)" : "";
+    const acts: FixAction[] = [];
+    const fitRot = Math.min(wide.width_cm, wide.length_cm) <= usable + EPS;
+    if (fitRot && !rotAll && !wide.noRotate) acts.push({ kind: "set", label: "เปลี่ยนทางผ้าเป็น “หมุนได้”", patch: { allow_rotate: true } });
+    if (fitRot && rotAll && wide.noRotate && !(repeat > 0 && i.pieces.find((x) => x.key === wide.key)?.match)) acts.push({ kind: "set", label: `ให้ชิ้น “${wide.label}” หมุนได้`, patch: { piece_rotate: wide.key } });
+    if (trim > 0 && w <= face + EPS) acts.push({ kind: "set", label: `ลดหักริมเหลือ ${r2(Math.max(0, Math.floor((face - w) * 10) / 10))} ซม.`, patch: { trim_cm: Math.max(0, Math.floor((face - w) * 10) / 10) } });
+    acts.push(go(`แก้ขนาดชิ้น “${wide.label}”`, "piece", wide.key), go("ไปที่ช่อง “หน้ากว้าง”", "face"));
+    if (trim > 0) acts.push(go("ไปที่ช่อง “หักริม”", "trim"));
+    return empty(`ชิ้น "${wide.label}" กว้าง ${r2(w)} ซม. เกินหน้าผ้าใช้ได้ ${r2(usable)} ซม.`, {
+      title: "ชิ้นกว้างเกินหน้าผ้า", piece: { key: wide.key, label: wide.label },
+      detail: `ชิ้น “${wide.label}” กว้าง ${r2(w)} ซม.${shr} แต่หน้าผ้าใช้ได้จริง ${r2(usable)} ซม. (หน้ากว้าง ${r2(face)} − หักริม ${r2(trim)})`,
+      actions: acts,
+    });
+  }
 
   // ── ตัดเป็นแผ่นก่อน (ผ้าม้วน) ──
   const pMax = !sheet && i.panel ? Number(i.panel.max_cm) || 0 : 0;
@@ -185,13 +221,23 @@ function calcFabricBuyRaw(i: BuyInput): BuyResult {
     const rotateOk = i.allow_rotate !== false;
     const gap = Math.max(0, Number(i.gap_cm) || 0);
     // แผ่นต้องยาวพอให้ชิ้นที่ยาวสุด (ตามที่วางได้) ลงได้
+    let longest: FabricPiece | null = null;
     const minLen = pieces.reduce((m, p) => {
       const opts = [p.width_cm <= usable + EPS ? p.length_cm : Infinity, rotateOk && !p.noRotate && p.length_cm <= usable + EPS ? p.width_cm : Infinity];
-      const v = Math.min(...opts);
-      return Math.max(m, isFinite(v) ? v : p.length_cm);
+      const v0 = Math.min(...opts), v = isFinite(v0) ? v0 : p.length_cm;
+      if (v > m) longest = p;
+      return Math.max(m, v);
     }, 0);
     const from = Math.ceil(minLen + 2 * edge - EPS), to = Math.floor(pMax + EPS);
-    if (from > to) return empty(`ชิ้นยาวสุด ${r2(minLen)} ซม. + ขอบ ${r2(edge * 2)} ซม. เกินแผ่นยาวไม่เกิน ${r2(pMax)} ซม.`);
+    const panelFixActs = (extra: FixAction[]): FixAction[] => [...extra, go("ไปที่ช่อง “แผ่นยาวไม่เกิน”", "panel_max"), ...(edge > 0 ? [go("ไปที่ช่อง “เสียขอบ”", "panel_edge")] : []), { kind: "set", label: "เปลี่ยนเป็นตัดต่อเนื่องทั้งม้วน", patch: { panel_off: true } }];
+    if (from > to) {
+      const lp = longest as FabricPiece | null;
+      return empty(`ชิ้นยาวสุด ${r2(minLen)} ซม. + ขอบ ${r2(edge * 2)} ซม. เกินแผ่นยาวไม่เกิน ${r2(pMax)} ซม.`, {
+        title: "ชิ้นยาวเกินแผ่น", ...(lp ? { piece: { key: lp.key, label: lp.label } } : {}),
+        detail: `${lp ? `ชิ้น “${lp.label}” ` : "ชิ้นที่ยาวสุด "}ยาว ${r2(minLen)} ซม.${shrinkK > 1 ? " (รวมเผื่อหด)" : ""} + เสียขอบบน-ล่าง ${r2(edge * 2)} ซม. = ต้องใช้แผ่นยาวอย่างน้อย ${from} ซม. แต่ตั้ง “แผ่นยาวไม่เกิน” ไว้ ${r2(pMax)} ซม.`,
+        actions: panelFixActs([{ kind: "set", label: `ตั้งแผ่นยาวไม่เกิน = ${from} ซม.`, patch: { panel_max: from } }, ...(lp ? [go(`แก้ขนาดชิ้น “${lp.label}”`, "piece", lp.key)] : [])]),
+      });
+    }
     const step = Math.max(1, Math.ceil((to - from + 1) / 160));   // ลองไม่เกิน ~160 ความยาว
     const packAt = (L: number, ps: FabricPiece[]) => packFabric({ pieces: ps, faceWidthCm: usable, sheetLengthCm: L - 2 * edge, allowRotate: rotateOk, wastePercent: 0, gapCm: gap });
     const tryLen = (L: number) => packAt(L, pieces);
@@ -211,22 +257,22 @@ function calcFabricBuyRaw(i: BuyInput): BuyResult {
     let options: PanelOption[] = [];
     if (!fixedOnly) {
       for (let L = from; L <= to; L += step) { const n = sheetsAt(L, s1, s1 === pieces ? 1 : totalN / s1.reduce((t, p) => t + p.qty, 0)); if (n) options.push(opt(L, n)); }
-      if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
+      if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย", { title: "วางชิ้นลงแผ่นไม่ได้", detail: `ลองเพิ่ม “แผ่นยาวไม่เกิน” (ตอนนี้ ${r2(pMax)} ซม.) หรือลดขอบที่เสีย`, actions: panelFixActs([{ kind: "set", label: `ตั้งแผ่นยาวไม่เกิน = ${Math.ceil(pMax + 20)} ซม.`, patch: { panel_max: Math.ceil(pMax + 20) } }]) });
       options.sort(byTotal);
       // งานล็อตใหญ่ (2026-12-02): ลองทุกความยาวกับชุดตัวอย่าง ~120 ชิ้น → คิดละเอียด (~600 ชิ้น) แค่ 4 ตัวท็อป → คิดเต็มเฉพาะตัวที่เลือก (เดิมคิดเต็มทุกความยาว 250 ใบ ≈ 30 วิ)
-      if (s1 !== pieces) { options = options.slice(0, 4).map((o) => opt(o.length_cm, sheetsAt(o.length_cm, s2, k2))).filter((o) => o.sheets > 0).sort(byTotal); if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย"); }
+      if (s1 !== pieces) { options = options.slice(0, 4).map((o) => opt(o.length_cm, sheetsAt(o.length_cm, s2, k2))).filter((o) => o.sheets > 0).sort(byTotal); if (!options.length) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย", { title: "วางชิ้นลงแผ่นไม่ได้", detail: `ลองเพิ่ม “แผ่นยาวไม่เกิน” (ตอนนี้ ${r2(pMax)} ซม.) หรือลดขอบที่เสีย`, actions: panelFixActs([{ kind: "set", label: `ตั้งแผ่นยาวไม่เกิน = ${Math.ceil(pMax + 20)} ซม.`, patch: { panel_max: Math.ceil(pMax + 20) } }]) }); }
     }
     let chosen = options[0], picked = false;
     let lay: FabricResult;
     if (fixedOnly) {
       // ตัวค้นย้อนกลับ: ความยาวตายตัว · ล็อตใหญ่คิดจากตัวอย่าง ~600 ชิ้นแล้วขยายผล (เร็ว)
       lay = s2 === pieces ? fullAt(want) : packAt(want, s2);
-      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้");
+      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้", { title: "วางชิ้นลงแผ่นไม่ได้", detail: `ลองเพิ่ม “แผ่นยาวไม่เกิน” (ตอนนี้ ${r2(pMax)} ซม.) หรือลดขอบที่เสีย`, actions: panelFixActs([{ kind: "set", label: `ตั้งแผ่นยาวไม่เกิน = ${Math.ceil(pMax + 20)} ซม.`, patch: { panel_max: Math.ceil(pMax + 20) } }]) });
       chosen = opt(want, Math.ceil(lay.sheetsUsed * k2 - EPS)); picked = true; options = [chosen];
     } else {
       if (want >= from && want <= to) { chosen = opt(want, 0); picked = true; }
       lay = fullAt(chosen.length_cm);
-      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย");
+      if (!lay.ok || !lay.sheetsUsed) return empty("วางชิ้นลงแผ่นไม่ได้ — ลองเพิ่มความยาวแผ่นสูงสุด หรือลดขอบที่เสีย", { title: "วางชิ้นลงแผ่นไม่ได้", detail: `ลองเพิ่ม “แผ่นยาวไม่เกิน” (ตอนนี้ ${r2(pMax)} ซม.) หรือลดขอบที่เสีย`, actions: panelFixActs([{ kind: "set", label: `ตั้งแผ่นยาวไม่เกิน = ${Math.ceil(pMax + 20)} ซม.`, patch: { panel_max: Math.ceil(pMax + 20) } }]) });
       chosen = opt(chosen.length_cm, lay.sheetsUsed);   // ตัวที่ใช้ = คิดเต็มเสมอ
       options = [...options.filter((o) => o.length_cm !== chosen.length_cm), ...(options.some((o) => o.length_cm === chosen.length_cm) ? [chosen] : [])].sort(byTotal);
     }
@@ -250,7 +296,7 @@ function calcFabricBuyRaw(i: BuyInput): BuyResult {
     pieces, faceWidthCm: usable, sheetLengthCm: sheet ? sheetLen : null,
     allowRotate: i.allow_rotate !== false, wastePercent: waste, gapCm: Math.max(0, Number(i.gap_cm) || 0),
   });
-  if (!res.ok) return { ...empty(res.error ?? "วางชิ้นบนผ้าไม่ได้"), layout: res };
+  if (!res.ok) return { ...empty(res.error ?? "วางชิ้นบนผ้าไม่ได้", { title: res.error ?? "วางชิ้นบนผ้าไม่ได้", actions: [go("ไปที่ตารางชิ้นตัด", "pieces"), go("ไปที่ช่อง “หน้ากว้าง”", "face"), ...(sheet ? [go("ไปที่ช่อง “ผืนยาว”", "sheet_len")] : [])] }), layout: res };
 
   const need = sheet ? (res.sheets ?? 0) : res.lengthWithWasteCm / unitCm;
   const needRounded = sheet ? Math.ceil(need - EPS) : roundBuy(need, round, rollLen);
@@ -443,7 +489,7 @@ export function nextRoundQty(q: number): number {
 }
 
 export type ReverseResult = {
-  ok: boolean; error?: string;
+  ok: boolean; error?: string; fix?: BuyFix;
   have: number;                 // ผ้าที่มี (หน่วยซื้อ)
   qty: number;                  // ทำได้กี่ใบ
   need: number;                 // ใช้ผ้าจริงที่จำนวนนั้น (รวมเผื่อเสีย)
@@ -464,8 +510,8 @@ export function maxQtyForFabric(base: BuyInput, have: number): ReverseResult {
   base = { ...base, pieces: base.pieces.map((p) => (Number(p.total) > 0 ? { ...p, total: undefined } : p)) };
   const one = calcFabricBuy({ ...base, qty: 1, stock: 0 });
   const out = (o: Partial<ReverseResult>): ReverseResult => ({ ok: true, have: H, qty: 0, need: 0, left: H, next_more: null, target: null, target_more: null, unit_label: one.unit_label, ...o });
-  if (!one.ok) return out({ ok: false, error: one.error });
-  if (H <= 0) return out({ ok: false, error: `ใส่ผ้าที่มี (${one.unit_label}) ก่อน` });
+  if (!one.ok) return out({ ok: false, error: one.error, fix: one.fix });
+  if (H <= 0) return out({ ok: false, error: `ใส่ผ้าที่มี (${one.unit_label}) ก่อน`, fix: { title: `ยังไม่ได้ใส่ผ้าที่มี (${one.unit_label})`, actions: [{ kind: "goto", label: "ไปที่ช่อง “ผ้าที่มี”", target: "have" }] } });
   const needAt = (b: BuyInput, q: number) => calcFabricBuy({ ...b, qty: q });   // ต้องใช้ไม่ขึ้นกับสต็อก · ไม่แก้สต็อก = ใช้ผลจำร่วมกับหน้าจอได้
   const fitsIn = (b: BuyInput) => (q: number) => { const r = needAt(b, q); return r.ok && r.need <= H + EPS; };
   if (one.need > H + EPS) return out({ next_more: r2(one.need - H), target: 1, target_more: r2(one.need - H) });

@@ -342,3 +342,40 @@ describe("ผังแบบแผ่น: รวมแบบ + ตรวจช�
     expect(sheetRanges([0, 1, 2, 5, 7, 8])).toBe("1–3, 6, 8–9");
   });
 });
+
+describe("fix hints — คิดไม่ได้ต้องบอกวิธีแก้ (2026-12-03)", () => {
+  const P = (o: Partial<import("../fabric-buy").BuyPiece> = {}) => ({ key: "a", label: "ตัว", width_cm: 70, length_cm: 100, per_unit: 1, ...o });
+  it("ชิ้นยาวเกินแผ่น → ตั้งแผ่นยาวไม่เกิน = ชิ้น + ขอบ, ชี้ชิ้น, ไปช่อง", () => {
+    const r = calcFabricBuy({ pieces: [P()], qty: 10, face_width_cm: 78, trim_cm: 3, panel: { max_cm: 100, edge_cm: 1.5 } });
+    expect(r.ok).toBe(false);
+    expect(r.fix?.title).toBe("ชิ้นยาวเกินแผ่น");
+    expect(r.fix?.piece?.key).toBe("a");
+    const set = r.fix!.actions.find((a) => a.kind === "set" && a.patch.panel_max != null);
+    expect(set && set.kind === "set" && set.patch.panel_max).toBe(103);
+    expect(r.fix!.actions.some((a) => a.kind === "goto" && a.target === "panel_max")).toBe(true);
+    expect(r.fix!.actions.some((a) => a.kind === "set" && a.patch.panel_off)).toBe(true);
+    const ok = calcFabricBuy({ pieces: [P()], qty: 10, face_width_cm: 78, trim_cm: 3, panel: { max_cm: 103, edge_cm: 1.5 } });
+    expect(ok.ok).toBe(true);
+  });
+  it("ชิ้นกว้างเกินหน้าผ้า → ลดริม / หมุน / แก้ชิ้น", () => {
+    const r = calcFabricBuy({ pieces: [P({ width_cm: 76, length_cm: 120 })], qty: 10, face_width_cm: 78, trim_cm: 3, allow_rotate: false });
+    expect(r.fix?.title).toBe("ชิ้นกว้างเกินหน้าผ้า");
+    const trim = r.fix!.actions.find((a) => a.kind === "set" && a.patch.trim_cm != null);
+    expect(trim && trim.kind === "set" && trim.patch.trim_cm).toBe(2);
+    expect(r.fix!.actions.some((a) => a.kind === "goto" && a.target === "piece" && a.piece_key === "a")).toBe(true);
+    const r2 = calcFabricBuy({ pieces: [P({ width_cm: 90, length_cm: 60 })], qty: 10, face_width_cm: 78, trim_cm: 3, allow_rotate: false });
+    expect(r2.fix!.actions.some((a) => a.kind === "set" && a.patch.allow_rotate)).toBe(true);
+    expect(calcFabricBuy({ pieces: [P({ width_cm: 90, length_cm: 60 })], qty: 10, face_width_cm: 78, trim_cm: 3 }).ok).toBe(true);
+  });
+  it("ช่องว่าง → พาไปช่องนั้น", () => {
+    expect(calcFabricBuy({ pieces: [P()], qty: 0, face_width_cm: 150 }).fix?.actions[0]).toMatchObject({ kind: "goto", target: "qty" });
+    expect(calcFabricBuy({ pieces: [P()], qty: 5, face_width_cm: 0 }).fix?.actions[0]).toMatchObject({ kind: "goto", target: "face" });
+    expect(calcFabricBuy({ pieces: [], qty: 5, face_width_cm: 150 }).fix?.actions[0]).toMatchObject({ kind: "goto", target: "pieces" });
+  });
+  it("ย้อนกลับ: ส่งวิธีแก้ต่อ", () => {
+    const r = maxQtyForFabric({ pieces: [P()], qty: 1, face_width_cm: 78, trim_cm: 3, panel: { max_cm: 100, edge_cm: 1.5 } }, 50);
+    expect(r.ok).toBe(false);
+    expect(r.fix?.title).toBe("ชิ้นยาวเกินแผ่น");
+    expect(maxQtyForFabric({ pieces: [P()], qty: 1, face_width_cm: 150 }, 0).fix?.actions[0]).toMatchObject({ target: "have" });
+  });
+});

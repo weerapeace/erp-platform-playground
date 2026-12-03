@@ -21,10 +21,10 @@ import { BomEditorModal } from "@/components/bom-editor-modal";
 import { pieceLegend, pieceNumbers, planCutMarkers, renderCutSheetHtml, type CutSheetInput } from "@/lib/fabric-cut-sheet";
 import { addToPrCart } from "@/lib/pr-cart";
 import type { BomComponent } from "@/components/material-picker";
-import { layoutSheetLen, adjustedPieces, calcFabricBuy, convertLength, cutCheckState, maxFit, mergeFamilyFabrics, splitByRatio, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
+import { layoutSheetLen, adjustedPieces, calcFabricBuy, convertLength, cutCheckState, maxFit, mergeFamilyFabrics, splitByRatio, piecesFingerprint, unitFromUomName, type BuyInput, type BuyPiece, type FixAction, type BuyResult, type FamilyColor, type FamilyFabric, type FamilyLine } from "@/lib/fabric-buy";
 import type { FabricPrintItem } from "@/lib/fabric-buy-print";
 import { FabricPrintSetup } from "./print-setup";
-import { Card, Num, fmt, panelOf, unitComparable, type FabricSettings } from "./buy-ui";
+import { Card, FixBox, Num, fmt, panelOf, unitComparable, type FabricSettings } from "./buy-ui";
 import { CutStatusBadge, MeasureModal, useCutChecks, type MeasureTarget } from "./cut-check";
 import { DesignSheetPickerModal } from "@/components/design-sheet-picker";
 import { nameFromKey, sheetColorGroups, type SheetCostLine } from "@/lib/fabric-buy-sheet";
@@ -57,8 +57,10 @@ type Row = { f: FamilyFabric; comp: BomComponent | null; input: BuyInput; res: B
 const pickBom = (bs: ProdBom[]): ProdBom | null =>
   bs.find((b) => b.is_default) ?? [...bs].sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")))[0] ?? null;
 
-export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle, calcId, onLabel }: {
+export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle, calcId, onLabel, onFix }: {
   settings: FabricSettings;
+  /** ปุ่มในกล่องเตือน "คิดไม่ได้" → หน้าแม่แก้ค่าตั้งรวม / พาไปช่อง (2026-12-03) */
+  onFix?: (a: FixAction) => void;
   initial: FamilyState;
   onState: (s: FamilyState) => void;
   onSummary: (s: FamilySummary) => void;
@@ -336,7 +338,7 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
     { key: "c", header: "ใช้ในสี", width: "1.2fr", cell: (r) => <span className="block truncate text-[12px] text-slate-500" title={r.f.colors.join(", ")}>{r.f.colors.join(", ")}</span> },
     { key: "q", header: "ใบ", width: "0.7fr", align: "right", cell: (r) => fmt(r.f.qty, 0) },
     { key: "w", header: "หน้ากว้าง", width: "0.9fr", align: "right", cell: (r) => r.input.face_width_cm > 0 ? `${fmt(r.input.face_width_cm, 1)}` : <span className="text-rose-600">ไม่รู้</span> },
-    { key: "n", header: "ต้องใช้", width: "1fr", align: "right", cell: (r) => r.res.ok ? `${fmt(r.res.need)} ${r.res.unit_label}` : <span className="text-[11px] text-rose-600">{r.res.error}</span> },
+    { key: "n", header: "ต้องใช้", width: "1fr", align: "right", cell: (r) => r.res.ok ? `${fmt(r.res.need)} ${r.res.unit_label}` : <span className="text-[11px] text-rose-600" title={r.res.error}>คิดไม่ได้ — ดูวิธีแก้ใต้ตาราง</span> },
     { key: "r", header: "ควรซื้อ", width: "1fr", align: "right", cell: (r) => r.res.ok ? `${fmt(r.res.need_rounded)}${r.res.rolls ? ` (${r.res.rolls} ม้วน)` : ""}` : "" },
     ...(reverse ? [
       { key: "h", header: "ผ้าที่มี", width: "1fr", align: "right" as const, cell: (r: Row) => <span onClick={(e) => e.stopPropagation()}><Num small value={Number(r.input.stock) || 0} onChange={(v) => setOv(r.f.sku, { have: v })} /></span> },
@@ -443,6 +445,18 @@ export function FamilyCalc({ settings, initial, onState, onSummary, onOpenSingle
           ? <div className="rounded-xl bg-slate-50 px-3 py-6 text-center text-sm text-slate-500">{parent ? "ใส่จำนวนต่อสีอย่างน้อย 1 สี" : "เลือกสินค้าแม่ก่อน"}</div>
           : <MiniTable rows={shown} columns={resCols} rowKey={(r) => r.f.sku} hideToolbar dense expandedKeys={open} renderExpanded={expanded}
               onRowClick={(r) => setOpen((s) => { const n = new Set(s); if (n.has(r.f.sku)) n.delete(r.f.sku); else n.add(r.f.sku); return n; })} />}
+        {onFix && shown.some((r) => r.input.face_width_cm > 0 && !r.res.ok) && (
+          <div className="mt-2 space-y-1.5">
+            {shown.filter((r) => r.input.face_width_cm > 0 && !r.res.ok).map((r) => {
+              // ชิ้น/หน้ากว้างมาจากสูตรของผ้านั้น → เหลือปุ่มค่าตั้งรวม (ริม · ทางผ้า · ตัดเป็นแผ่น) + บอกให้กดแถวไปแก้
+              const SET_T = ["trim", "rotate", "panel_max", "panel_edge", "panel_mode"];
+              const acts = (r.res.fix?.actions ?? []).filter((a) => a.kind === "set" ? !a.patch.piece_rotate : SET_T.includes(a.target));
+              const fx = r.res.fix ? { ...r.res.fix, title: `${r.label} — ${r.res.fix.title}`, actions: acts } : undefined;
+              return <FixBox key={r.f.sku} compact fix={fx} error={`${r.label}: ${r.res.error ?? ""}`} onAction={onFix} />;
+            })}
+            <div className="text-[11px] text-slate-400">ขนาดชิ้น/หน้ากว้างของผ้าแต่ละตัวมาจากสูตร — กดแถวผ้าในตารางเพื่อแก้หรือเปิดคิดทีละผ้า</div>
+          </div>
+        )}
         {noFace.length > 0 && (
           <div className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-slate-500">
             มี {noFace.length} รายการที่ไม่มีหน้ากว้าง (เช่น ซิป/เทปที่สูตรใส่ความยาวไว้ — ไม่ใช่ผ้าวาง) ไม่นับในสรุป
