@@ -2,13 +2,15 @@
 
 // ป้ายสถานะออเดอร์ — สี/ชื่อจากกติกากลาง lib/platform-order-status (ใช้ในตารางและแผงรายละเอียด)
 import { PLATFORM_ORDER_STATUS_META, isPlatformOrderStatus, type StatusTone } from "@/lib/platform-order-status";
+import { toneClass } from "@/lib/tone";
 
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย) · accent (แพ็กแล้ว/สถานะสรุป) = ม่วง ตามสีสถานะ "Posted/Finalized" ของคู่มือ
 const TONE: Record<StatusTone, string> = {
-  info: "bg-blue-50 text-blue-700 border-blue-200",
+  info: toneClass("info"),
   accent: "bg-violet-50 text-violet-700 border-violet-200",
-  warning: "bg-amber-50 text-amber-800 border-amber-200",
-  success: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  muted: "bg-slate-100 text-slate-500 border-slate-200",
+  warning: toneClass("warning"),
+  success: toneClass("success"),
+  muted: toneClass("neutral"),
 };
 
 export function StatusChip({ s }: { s: string }) {

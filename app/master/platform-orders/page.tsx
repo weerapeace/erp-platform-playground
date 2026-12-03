@@ -10,6 +10,7 @@
 //   2026-11-19 (เจ้าของเลือกจาก widget): คอลัมน์ "สินค้า" มีรูป · การ์ด "จองขนส่งแล้ว รอรับ" + จองเสร็จพาไปการ์ดนั้นและติดป้าย "เพิ่งจอง" · ค้นชื่อสินค้า/SKU ได้ · มือถือ = การ์ด
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
@@ -113,7 +114,8 @@ function OrderTags({ o }: { o: PlatformOrderRow }) {
     </span>
   );
 }
-const PAY_TONE: Record<string, string> = { success: "bg-emerald-50 text-emerald-700", warning: "bg-amber-50 text-amber-800", info: "bg-sky-50 text-sky-700", muted: "bg-slate-100 text-slate-500" };
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย)
+const PAY_TONE: Record<string, string> = { success: toneClass("success"), warning: toneClass("warning"), info: toneClass("info"), muted: toneClass("neutral") };
 function PayPill({ o }: { o: PlatformOrderRow }) {
   const m = PAYMENT_STATE_META[paymentState(o)];
   return m.label === "—" ? <span className="text-slate-300">—</span> : <span className={`rounded-full px-2 py-0.5 text-[11px] ${PAY_TONE[m.tone]}`}>{m.label}</span>;

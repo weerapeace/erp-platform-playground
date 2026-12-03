@@ -9,6 +9,7 @@
  * ⚠️ หน้านี้ไม่สร้างเอกสารเอง — สร้างผ่านป๊อปกลางที่ผู้ใช้ตรวจ/แก้จำนวนก่อนกดบันทึกทุกครั้ง · กติกา lib/reorder · ข้อมูล GET /api/reorder
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction } from "@/components/data-table";
@@ -34,7 +35,7 @@ type TableRow = ReorderRow & ReturnType<typeof evaluateRow> & { name_text: strin
 
 const n0 = (n: number) => Math.round(n).toLocaleString("th-TH");
 const DRAFT_KEY = "reorder-count-draft-mo";
-const TONE: Record<string, string> = { danger: "bg-rose-50 text-rose-700", warning: "bg-amber-50 text-amber-800", success: "bg-emerald-50 text-emerald-700", muted: "bg-slate-100 text-slate-500" };
+const TONE: Record<string, string> = { danger: toneClass("danger"), warning: toneClass("warning"), success: toneClass("success"), muted: toneClass("neutral") };   // ของกลาง lib/tone
 const CARDS: { key: View; label: string }[] = [
   { key: "need", label: "ต้องสั่ง/ผลิต" }, { key: "out", label: "หมดแล้ว" }, { key: "before_arrival", label: "หมดก่อนของมา" },
   { key: "order_now", label: "ควรสั่งวันนี้" }, { key: "unknown", label: "ไม่รู้สต๊อก" }, { key: "ok", label: "ยังพอ" },

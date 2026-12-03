@@ -7,6 +7,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import { apiFetch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
@@ -20,12 +21,13 @@ import { COMMAND_BOX_LABEL, commandBoxOf, guessCommandBox, isCommandBox, type Co
 
 export type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
 
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย · accent = info)
 const TONE_CLASS: Record<Tone, string> = {
-  neutral: "bg-slate-100 text-slate-600",
-  accent: "bg-sky-50 text-sky-700",
-  warning: "bg-amber-50 text-amber-700",
-  success: "bg-emerald-50 text-emerald-700",
-  danger: "bg-rose-50 text-rose-700",
+  neutral: toneClass("neutral"),
+  accent: toneClass("info"),
+  warning: toneClass("warning"),
+  success: toneClass("success"),
+  danger: toneClass("danger"),
 };
 
 export function Pill({ tone = "neutral", children, title }: { tone?: Tone; children: React.ReactNode; title?: string }) {

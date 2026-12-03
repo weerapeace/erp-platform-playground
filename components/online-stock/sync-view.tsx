@@ -8,6 +8,7 @@
  * ของกลาง: DataTable · useToast · ข้อมูล /api/online-stock/sync · กติกา lib/online-stock-sync
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type RowAction } from "@/components/data-table";
@@ -25,9 +26,10 @@ import { SYNC_MODES, SYNC_MODE_LABEL, SYNC_MODE_HINT, PLAN_STATUS_LABEL, SHARE_M
 type Channel = { id: string; brand_id: string; shop: keyof typeof STOCK_SHOP_LABEL; label: string; brand_name: string | null; mode: SyncMode; buffer_qty: number; share_mode?: ShareMode; summary: PlanSummary; live_allowed?: boolean };
 type Row = PlanLine & Record<string, unknown> & { status_label: string; note: string };
 const n0 = (n: number) => n.toLocaleString("th-TH");
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย)
 const STATUS_CLS: Record<PlanStatus, string> = {
-  up: "bg-emerald-50 text-emerald-700", down: "bg-amber-50 text-amber-800", same: "bg-slate-100 text-slate-500",
-  skip_no_erp: "bg-slate-100 text-slate-500", skip_unmatched: "bg-slate-100 text-slate-500", skip_ignored: "bg-slate-100 text-slate-400",
+  up: toneClass("success"), down: toneClass("warning"), same: toneClass("neutral"),
+  skip_no_erp: toneClass("neutral"), skip_unmatched: toneClass("neutral"), skip_ignored: toneClass("neutral"),
 };
 
 export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {

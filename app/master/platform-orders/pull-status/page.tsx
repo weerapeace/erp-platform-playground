@@ -8,6 +8,7 @@
 // กติกาสถานะ: lib/order-pull-health · ของกลาง: PlatformIcon · Icon · LoadingState/ErrorState · useToast · useAuth.can
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
@@ -28,10 +29,11 @@ type Board = { ok: boolean; error?: string; now: string; shops: Shop[]; email: {
 const PLATFORM_NAME: Record<Shop["platform"], string> = { shopee: "Shopee", tiktok: "TikTok", lazada: "Lazada", line_shopping: "LINE SHOPPING", website: "เว็บไซต์" };
 const MODE_TEXT: Record<Shop["mode"], string> = { api: "ดึงเองทุก 15 นาที", email: "เข้าทางเมล", direct: "ส่งต่อเข้าศูนย์ทุก 15 นาที", none: "ยังไม่มีทางดึง" };
 const TONE: Record<string, { text: string; dot: string; chip: string; border: string; bar: string }> = {
-  success: { text: "text-emerald-700", dot: "bg-emerald-500", chip: "bg-emerald-50 text-emerald-700", border: "border-slate-200", bar: "bg-emerald-500" },
-  warning: { text: "text-amber-700", dot: "bg-amber-500", chip: "bg-amber-50 text-amber-800", border: "border-amber-200", bar: "bg-amber-500" },
-  danger: { text: "text-rose-700", dot: "bg-rose-500", chip: "bg-rose-50 text-rose-700", border: "border-rose-300", bar: "bg-rose-500" },
-  muted: { text: "text-slate-500", dot: "bg-slate-300", chip: "bg-slate-100 text-slate-600", border: "border-slate-200", bar: "bg-slate-300" },
+  // ตัวอักษร/จุด/ชิป = ของกลาง lib/tone (5 สีตามความหมาย) · เส้นขอบการ์ดยังเป็นของหน้านี้
+  success: { text: toneClass("success", "text"), dot: toneClass("success", "dot"), chip: toneClass("success"), border: "border-slate-200", bar: toneClass("success", "dot") },
+  warning: { text: toneClass("warning", "text"), dot: toneClass("warning", "dot"), chip: toneClass("warning"), border: "border-amber-200", bar: toneClass("warning", "dot") },
+  danger: { text: toneClass("danger", "text"), dot: toneClass("danger", "dot"), chip: toneClass("danger"), border: "border-red-300", bar: toneClass("danger", "dot") },
+  muted: { text: "text-slate-500", dot: "bg-slate-300", chip: toneClass("neutral"), border: "border-slate-200", bar: "bg-slate-300" },
 };
 
 // ภาพเคลื่อนไหวของหน้านี้ (CSS ล้วน · ไม่โหลดไลบรารีเพิ่ม)

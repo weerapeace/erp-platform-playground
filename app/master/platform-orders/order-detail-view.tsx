@@ -8,6 +8,7 @@
 // ไม่เก็บ/ไม่โชว์ที่อยู่ลูกค้าของออเดอร์ร้านค้า (ข้อมูลส่วนตัว · เจ้าของยังไม่อนุญาต) — ออเดอร์ช่องทางของเราแก้ที่อยู่ได้ในแผงขวา
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/api";
@@ -40,7 +41,8 @@ type Item = PlatformOrderItemRow & { raw?: { variant?: string | null; original_p
 type Income = { buyer_paid: number | null; escrow: number | null; lines: { key: string; label: string; amount: number }[]; at?: string; paid?: boolean; rows?: number };
 
 const THB = (n: number | null | undefined) => (n == null ? "—" : Number(n).toLocaleString("th-TH", { maximumFractionDigits: 2 }));
-const PAY_TONE: Record<string, string> = { success: "bg-emerald-50 text-emerald-700", warning: "bg-amber-50 text-amber-800", info: "bg-sky-50 text-sky-700", muted: "bg-slate-100 text-slate-500" };
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย)
+const PAY_TONE: Record<string, string> = { success: toneClass("success"), warning: toneClass("warning"), info: toneClass("info"), muted: toneClass("neutral") };
 
 function Box({ icon, title, right, children }: { icon: string; title: string; right?: ReactNode; children: ReactNode }) {
   return (

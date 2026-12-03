@@ -28,8 +28,10 @@ import { toneClass } from "@/lib/tone";
 - ใช้: ป้ายเตือน · ชิปในตาราง · การ์ดงานค้าง ที่ไม่ได้มาจาก "รหัสสถานะเอกสาร"
 - ห้าม: ป้ายสถานะเอกสาร (draft/approved/…) → `StatusBadge` + `lib/status-config` (ชุดสีเดียวกัน)
 
-## หน้าที่ยังเขียนสีเอง (ย้ายทีละหน้า · สำรวจ 2026-12-03)
-platform-orders (PAY_TONE ×2, status-chip) · pull-status · order-ops/shared TONE_CLASS · gift-panels · online-stock (flag-badges, match-view, sync-view) · reorder · platform-catalog TOOL_TONE — บางหน้าใช้ชมพู (rose) แทนแดง
+## ย้ายแล้ว (2026-12-03 รอบ 5 — เปลี่ยนแค่สี ไม่แตะตรรกะ)
+ศูนย์ร้านออนไลน์ (การ์ดงานวันนี้) · ป้ายเลขบนเมนู (playground-shell) · ศูนย์ออเดอร์ PAY_TONE ×2 + StatusChip (accent ม่วงคงเดิม) · สถานะดึงออเดอร์ · order-ops Pill (shared.tsx) + gift-panels · สต็อกออนไลน์ flag-badges / match-view / sync-view · แนะนำสั่งซื้อ
+- ผลที่เห็น: ป้าย "ด่วน" เดิมบางหน้าเป็นชมพู (rose) → แดงเหมือนกันหมด · ป้ายฟ้าเดิม sky → ฟ้าชุดล็อกสถานะ
 
-## ใช้แล้วที่
-- ศูนย์ร้านออนไลน์ — การ์ด "งานวันนี้" (components/channel-portal)
+## ยังไม่ย้าย
+- platform-catalog TOOL_TONE = สีไอคอนเมนู (ตกแต่ง ไม่ใช่ความหมาย) — ไม่ต้องย้าย
+- หน้าอื่นนอกแอปช่องทางขาย ค่อย ๆ ย้ายเมื่อแตะหน้านั้น

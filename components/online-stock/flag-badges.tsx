@@ -2,9 +2,11 @@
 
 /** ป้ายเตือนสต็อก (หมด / ไม่ตรงกัน / ใกล้หมด …) — ใช้ในตารางและลิ้นชักของหน้าสต็อกขายออนไลน์ · ความหมายป้ายอยู่ lib/online-stock FLAG_META */
 import { FLAG_META, type StockFlag } from "@/lib/online-stock";
+import { toneClass } from "@/lib/tone";
 
+// สีป้าย = ของกลาง lib/tone (5 สีตามความหมาย)
 const TONE_CLS: Record<"danger" | "warning" | "muted", string> = {
-  danger: "bg-rose-50 text-rose-700", warning: "bg-amber-50 text-amber-800", muted: "bg-slate-100 text-slate-600",
+  danger: toneClass("danger"), warning: toneClass("warning"), muted: toneClass("neutral"),
 };
 
 export function FlagBadges({ flags, max = 3 }: { flags: StockFlag[]; max?: number }) {

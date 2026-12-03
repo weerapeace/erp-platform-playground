@@ -9,6 +9,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePermission } from "@/components/auth";
@@ -62,7 +63,7 @@ async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestIn
   return j;
 }
 const fmt = (s: string | null) => (s ? formatDateTime(s) : "—");
-const TONE = { danger: "bg-rose-50 text-rose-700", accent: "bg-sky-50 text-sky-700", success: "bg-emerald-50 text-emerald-700" } as const;
+const TONE = { danger: toneClass("danger"), accent: toneClass("info"), success: toneClass("success") } as const;   // ของกลาง lib/tone
 function StatusPill({ c }: { c: { printed_at?: string | null; hand_written_at?: string | null } | null }) {
   const s = cardStatus(c);
   return <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${TONE[s.tone]}`}>{s.label}</span>;

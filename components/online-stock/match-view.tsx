@@ -9,6 +9,7 @@
  * ของกลาง: DataTable · ERPModal · SkuPicker · SkuMatchDialog · useToast · ข้อมูล /api/online-stock/match · กติกา lib/online-stock-match
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { toneClass } from "@/lib/tone";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
@@ -30,7 +31,7 @@ type Row = MatchQueueItem & Record<string, unknown> & { shop_label: string; sug_
 type MRow = MatchedItem & Record<string, unknown> & { shop_label: string; status: string };
 type Save = { shop: StockShop; code: string; brand_id: string | null; sku_id: string | null; ignore?: boolean };
 const n0 = (n: number) => n.toLocaleString("th-TH");
-const CONF_CLS: Record<MatchConfidence, string> = { high: "bg-emerald-50 text-emerald-700", medium: "bg-amber-50 text-amber-800", low: "bg-slate-100 text-slate-600" };
+const CONF_CLS: Record<MatchConfidence, string> = { high: toneClass("success"), medium: toneClass("warning"), low: toneClass("neutral") };   // ของกลาง lib/tone
 
 export function OnlineStockMatchView({ onChanged }: { onChanged: () => void }) {
   const { can } = useAuth();
