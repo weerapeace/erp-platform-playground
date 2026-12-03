@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeShopCode, suggestSku, resolveSku, mapKey, type MatchSku, type StoredMapping } from "@/lib/online-stock-match";
+import { normalizeShopCode, suggestSku, resolveSku, mapKey, type MatchSku, type StoredMapping , slashlessKey } from "@/lib/online-stock-match";
 
 const sku = (code: string, color: string | null = null, parent = "p1"): MatchSku => ({ id: `id-${code}`, code, color, parent_id: parent });
 
@@ -50,4 +50,17 @@ describe("resolveSku", () => {
   it("ไม่ต้องจับคู่ = ignored", () => expect(resolveSku("shopee", "IG-P001", maps, byCode)).toEqual({ skuId: null, via: "ignored" }));
   it("ยกเลิกคู่แล้ว (sku_id ว่าง) = กลับไปใช้รหัสตรง", () => expect(resolveSku("shopee", "BELTA001-01", maps, byCode)).toEqual({ skuId: "s-belt", via: "code" }));
   it("คู่ของร้านหนึ่งไม่ใช้กับอีกร้าน", () => expect(resolveSku("lazada", "SEA-011-1000", maps, byCode)).toEqual({ skuId: null, via: "none" }));
+});
+
+describe("เดาแบบตัด /เลข", () => {
+  const sku = (code: string) => ({ id: code, code, color: null, parent_id: "p" });
+  const bySlash = new Map([[slashlessKey("MGN236-02/1L"), sku("MGN236-02/1L")], [slashlessKey("MGN236-02/1"), sku("MGN236-02/1")]]);
+  it("รหัสร้านไม่มี /1 → เดาเป็น SKU ที่มี /1 (มั่นใจ)", () => {
+    const s = suggestSku("MGN236-02L", null, new Map(), [], bySlash);
+    expect(s?.sku.code).toBe("MGN236-02/1L"); expect(s?.confidence).toBe("high");
+  });
+  it("ไซซ์ที่ยังไม่มี → เดาเป็นสีที่มี /1 (น่าจะใช่)", () => {
+    const s = suggestSku("MGN236-02XXXL", null, new Map(), [], new Map([[slashlessKey("MGN236-02/1"), sku("MGN236-02/1")]]));
+    expect(s?.sku.code).toBe("MGN236-02/1"); expect(s?.confidence).toBe("medium");
+  });
 });

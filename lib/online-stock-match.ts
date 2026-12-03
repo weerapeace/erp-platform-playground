@@ -7,6 +7,7 @@
  *   ไม่สร้างตารางใหม่ · หน้าซิงก์สต๊อก (BigSeller) ใช้ตารางเดียวกันด้วย platform='bigseller'
  * ลำดับการหา SKU ของตัวเลือก (resolveSku): คู่ที่ยืนยันแล้ว → รหัสตรงตัว → ไม่เจอ (ต้องจับคู่)
  * ตัวเดาคู่ (suggestSku) ให้คนกดยืนยันเสมอ — ไม่บันทึกเอง
+ * รหัสในระบบบางรุ่นมี "/เลข" ต่อท้ายสี (MGN236-02/1L) แต่ร้านไม่มี (MGN236-02L) → bySlashless = SKU คีย์ด้วยรหัสที่ตัด "/เลข" ออก (2026-12-03)
  */
 import { baseOfCode } from "@/lib/product-listing-context";
 
@@ -15,6 +16,9 @@ export type MatchConfidence = "high" | "medium" | "low";
 export type MatchSuggestion = { sku: MatchSku; confidence: MatchConfidence; why: string };
 
 /** ตัดช่องว่างหัวท้าย + จำนวนที่ร้านใส่นำหน้า ("6   THREAD-60#929" → "THREAD-60#929") */
+/** รหัสตัด "/เลข" ออก (ตัวแรก) + ตัวพิมพ์ใหญ่ — คีย์ของ bySlashless */
+export const slashlessKey = (code: string) => code.trim().toUpperCase().replace(/\/\d+/, "");
+
 export function normalizeShopCode(code: string): string {
   return code.trim().replace(/^\d+\s{2,}/, "").replace(/\s+/g, " ").trim();
 }
@@ -31,6 +35,8 @@ const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/
 export function suggestSku(
   shopCode: string | null, label: string | null,
   byCode: Map<string, MatchSku>, parentSkus: MatchSku[],
+  /** SKU ที่รหัสมี "/เลข" คีย์ด้วย slashlessKey (MGN236-02L → MGN236-02/1L) */
+  bySlashless?: Map<string, MatchSku>,
 ): MatchSuggestion | null {
   const code = shopCode ? normalizeShopCode(shopCode) : "";
   if (code) {
@@ -39,9 +45,13 @@ export function suggestSku(
     const lower = code.toLowerCase();
     const ci = parentSkus.find((s) => s.code.toLowerCase() === lower);
     if (ci) return { sku: ci, confidence: "high", why: "รหัสตรง (ไม่สนตัวพิมพ์)" };
+    const sl = bySlashless?.get(slashlessKey(code));
+    if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})` };
     const base = baseOfCode(code);
     const b = base ? byCode.get(base) ?? parentSkus.find((s) => s.code === base) : undefined;
     if (b) return { sku: b, confidence: "medium", why: `ตัดไซซ์ท้ายรหัส (${code} → ${b.code})` };
+    const sb = base && !/\/\d+/.test(base) ? bySlashless?.get(slashlessKey(base)) : undefined;
+    if (sb) return { sku: sb, confidence: "medium", why: `ตัดไซซ์ท้ายรหัส (${code} → ${sb.code} · ในระบบมี /เลข ต่อท้ายสี)` };
   }
   const lab = norm(label);
   if (lab && parentSkus.length) {

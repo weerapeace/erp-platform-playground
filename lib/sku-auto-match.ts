@@ -34,7 +34,10 @@ export function suffixAfter(code: string, baseCode: string): { rest: string; sep
 export function planAuto(code: string, label: string | null, guess: { code: string; why: string; confidence: string } | null): AutoPlan {
   if (!guess) return { action: "skip", size: null, reason: "ระบบเดาไม่ได้" };
   const sz = sizeFromLabel(label);
-  const sf = suffixAfter(code, guess.code);
+  // รหัสในระบบมี "/เลข" ต่อท้ายสี (MGN236-02/1L) แต่ร้านไม่มี (MGN236-02L) → เทียบแบบตัด /เลข
+  const gNoSlash = guess.code.replace(/\/\d+/, "");
+  if (gNoSlash !== guess.code && !/\/\d+/.test(code) && normalizeShopCode(code).toUpperCase() === gNoSlash.toUpperCase()) return { action: "map", size: null, reason: `รหัสตรง (ในระบบมี /เลข: ${guess.code})` };
+  const sf = suffixAfter(code, guess.code) ?? (gNoSlash !== guess.code && !/\/\d+/.test(code) ? suffixAfter(code, gNoSlash) : null);
   if (sf && sf.rest === "") return { action: "map", size: null, reason: "รหัสตรงกัน" };
   if (sf) {
     const rest = sf.rest.toUpperCase();

@@ -9,7 +9,7 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { shopVariantsOf } from "@/lib/platform-variant-match";
 import { countsAsDuplicate } from "@/lib/platform-listing-health";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, type StockShop } from "@/lib/online-stock";
-import { suggestSku, mapKey, normalizeShopCode, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
+import { suggestSku, mapKey, normalizeShopCode, slashlessKey, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
 import { baseOfCode } from "@/lib/product-listing-context";
 import { platformIds, rawFromSlim, loadStockMappings, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
@@ -96,6 +96,10 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
   for (const s of skuRows) { const cur = byCode.get(s.code); if (!cur || s.is_active !== false) byCode.set(s.code, toM(s)); }
   const byParent = new Map<string, MatchSku[]>();
   for (const s of parentSkuRows) if (s.parent_sku_id && s.is_active !== false) (byParent.get(s.parent_sku_id) ?? byParent.set(s.parent_sku_id, []).get(s.parent_sku_id)!).push(toM(s));
+  // SKU ที่รหัสมี "/เลข" (เช่น MGN236-02/1L ~1.8 พันตัว) → เดาให้รหัสร้านที่ไม่มี /เลข (เดาเท่านั้น ไม่นับเป็นจับคู่แล้ว)
+  const slashRows = await fetchAllPages<Sku>((a, b) => admin.from("skus_v2").select("id, code, color_th, parent_sku_id, is_active").like("code", "%/%").eq("is_active", true).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: Sku[] | null; error: unknown }>);
+  const bySlashless = new Map<string, MatchSku>();
+  for (const s of slashRows) { const k = slashlessKey(s.code); if (k !== s.code.toUpperCase() && !bySlashless.has(k)) bySlashless.set(k, toM(s)); }
 
   const blank = () => ({ unmatched: 0, high: 0, medium: 0, low: 0, none: 0, matched: 0, ignored: 0 });
   const stats = Object.fromEntries(ONLINE_STOCK_SHOPS.map((s) => [s, blank()])) as MatchQueue["stats"];
@@ -104,7 +108,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
     const m = maps.get(k);
     if (m && m.is_active === false) { stats[v.shop].ignored++; continue; }
     if (m?.sku_id || byCode.has(v.code)) { stats[v.shop].matched++; continue; }
-    const sug = suggestSku(v.code, v.label, byCode, v.listing.matched_parent_sku_id ? byParent.get(v.listing.matched_parent_sku_id) ?? [] : []);
+    const sug = suggestSku(v.code, v.label, byCode, v.listing.matched_parent_sku_id ? byParent.get(v.listing.matched_parent_sku_id) ?? [] : [], bySlashless);
     stats[v.shop].unmatched++;
     stats[v.shop][sug ? sug.confidence : "none"]++;
     items.push({

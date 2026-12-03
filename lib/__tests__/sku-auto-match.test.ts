@@ -114,3 +114,12 @@ describe("ขายอยู่ไหม", () => {
     expect(m.get("c")?.action).toBe("map");
   });
 });
+
+describe("รหัสในระบบมี /เลข ต่อท้ายสี (MGN236-02/1L)", () => {
+  it("รหัสร้านไม่มี /1 แต่ตรงกับ SKU ไซซ์ในระบบ = จับคู่", () => {
+    expect(planAuto("MGN236-02L", "ไซส์: L", g("MGN236-02/1L")).action).toBe("map");
+  });
+  it("เดาได้แค่สี (MGN236-02/1) + ไซซ์ตรงชื่อ = สร้างไซซ์", () => {
+    expect(planAuto("MGN236-02L", "ไซส์: L", g("MGN236-02/1"))).toMatchObject({ action: "create_size", size: "L" });
+  });
+});
