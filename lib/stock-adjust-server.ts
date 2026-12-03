@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit";
 import { ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { adjustDelta, ADJUST_REASON_LABEL, type AdjustMode, type AdjustReason } from "@/lib/stock-adjust";
+import { loadSetRecipes } from "@/lib/sku-set-server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -54,6 +55,8 @@ export async function previewAdjust(admin: Admin, input: AdjustInput[]): Promise
     const { data } = await admin.from("erp_playground_stock_balances").select("product_id, warehouse_id, qty_on_hand").in("product_id", c);
     for (const b of (data ?? []) as { product_id: string; warehouse_id: string; qty_on_hand: number | string | null }[]) bal.set(`${b.product_id}|${b.warehouse_id}`, Number(b.qty_on_hand) || 0);
   }
+  // ชุดสินค้า (Gift set) ไม่มียอดของตัวเอง (ยอดชุด = ชิ้นที่น้อยสุด · session ชุดสินค้า) → ปรับที่ชิ้นในชุด ห้ามลงยอดที่ตัวชุด
+  const sets = await loadSetRecipes(admin, pairs.map((r) => r.s!.id)).catch(() => new Map());
   // บรรทัดซ้ำ (SKU+คลังเดียวกัน) = ต่อจากยอดของบรรทัดก่อน
   const running = new Map<string, number>();
   return resolved.map(({ i, l, s, w }) => {
@@ -61,6 +64,7 @@ export async function previewAdjust(admin: Admin, input: AdjustInput[]): Promise
     const whCode = w?.code ?? (l.warehouse || ONLINE_WAREHOUSE_CODE);
     if (!s) return { i, sku_id: null, code, warehouse: whCode, before: 0, after: 0, delta: 0, error: "ไม่พบ SKU" };
     if (!w) return { i, sku_id: s.id, code, warehouse: whCode, before: 0, after: 0, delta: 0, error: `ไม่พบคลัง ${whCode}` };
+    if (sets.has(s.id)) return { i, sku_id: s.id, code, warehouse: w.code, before: 0, after: 0, delta: 0, error: "เป็นชุดสินค้า — ปรับที่ชิ้นในชุดแทน" };
     const k = `${s.id}|${w.id}`;
     const before = running.has(k) ? running.get(k)! : bal.get(k) ?? 0;
     const r = adjustDelta(l.mode, Number(l.qty), before);
@@ -151,6 +155,7 @@ export async function transferStock(admin: Admin, opts: { lines: { sku_id: strin
   const batch = crypto.randomUUID();
   const skipped: { sku_id: string; error: string }[] = []; let moved = 0;
   const ids = [...new Set(opts.lines.map((l) => l.sku_id))];
+  const sets = await loadSetRecipes(admin, ids).catch(() => new Map());
   const have = new Map<string, number>();
   for (const c of chunks(ids, 300)) {
     const { data } = await admin.from("erp_playground_stock_balances").select("product_id, qty_on_hand").eq("warehouse_id", f.id).in("product_id", c);
@@ -159,6 +164,7 @@ export async function transferStock(admin: Admin, opts: { lines: { sku_id: strin
   for (const l of opts.lines) {
     const q = Math.floor(Number(l.qty));
     if (!(q > 0)) { skipped.push({ sku_id: l.sku_id, error: "จำนวนต้องมากกว่า 0" }); continue; }
+    if (sets.has(l.sku_id)) { skipped.push({ sku_id: l.sku_id, error: "เป็นชุดสินค้า — โอนที่ชิ้นในชุดแทน" }); continue; }
     if ((have.get(l.sku_id) ?? 0) < q) { skipped.push({ sku_id: l.sku_id, error: `${f.code} มีไม่พอ (${have.get(l.sku_id) ?? 0})` }); continue; }
     const err = await post(admin, { type: "transfer", sku_id: l.sku_id, from: f.id, to: t.id, qty: q, ref: REF_TRANSFER, refId: opts.undoOf ?? batch, label: opts.undoOf ? `ย้อนโอน ${t.code} → ${f.code}` : `โอน ${f.code} → ${t.code}`, note: null, actor: opts.actor.name });
     if (err) skipped.push({ sku_id: l.sku_id, error: err }); else { moved++; have.set(l.sku_id, (have.get(l.sku_id) ?? 0) - q); }
