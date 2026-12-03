@@ -175,3 +175,9 @@ env บนโฮสต์: `LAZADA_APP_KEY` + `LAZADA_APP_SECRET` · callback `h
 - แปลง: `lazIncomeOf` / `lazFinanceRows` / `lazFeeLabel` (lib/lazada-orders.ts · pure + เทสต์) — รับชื่อช่องทั้งแบบใหม่ (`fee_name` `amount` `order_no` `paid_status`) และแบบเอกสารเก่า (`Transaction Type` `Amount` `Order no` `Paid Status`)
 - ใช้ที่ `GET /api/platform-orders/income?id=` → จำใน `raw.lazada_income` 6 ชม. (ยังไม่ตัดรอบ = 1 ชม.) · หน้า/แผงรายละเอียดออเดอร์ › การชำระเงิน
 - ⚠️ ยังไม่เคยทดสอบกับร้านจริง — ถ้าขึ้น "ดึงค่าธรรมเนียมจาก Lazada ไม่ได้: …" ให้ดูข้อความนั้นก่อน (ชื่อพารามิเตอร์/ช่วงวัน)
+
+## 🔑 สิทธิ์เชื่อมร้านหมดทุก 30 วัน + แจ้งเตือน (2026-12-03)
+- **ข้อมูลจริง:** กุญแจใช้งาน (access) 7 วัน → ตัวตั้งเวลา `/api/cron/lazada-token` ต่อให้ทุกวัน 07:30 · แต่ `refresh_expires_at` **ไม่ยืดเมื่อต่ออายุ** = หมดตายตัว 30 วันนับจากวันกดเชื่อม (IG เชื่อม 10 พ.ย. → หมด 10 ธ.ค. 13:23 · LM 13 พ.ย. → 13 ธ.ค. 13:32) → ต้องกด "เชื่อมต่อ Lazada ใหม่" (ล็อกอิน Seller Center) ทุกเดือน
+  - แหล่งภายนอก (ยังไม่ยืนยันกับคู่มือทางการ): แอปโหมดทดสอบ = access 7 วัน · แอปเปิดใช้จริง (live) = access 30 วัน / refresh 180 วัน → ถ้าส่งแอปให้ Lazada ตรวจผ่าน จะเชื่อมใหม่แค่ทุก 6 เดือน (เจ้าของต้องเช็กสถานะแอปที่ open.lazada.com)
+- **แจ้งเตือน** (เจ้าของเลือก widget ข้อ 1–4): `lib/platform-connection-alerts.ts` (pure + เทสต์) — เหลือ 7 · 3 · 1 · 0 วัน = เตือนครั้งเดียวต่อเกณฑ์ · ต่ออายุไม่สำเร็จ = เตือนทุกวัน · Lazada + Shopee (Shopee ใช้ `refresh_expires_at` = ตัวที่หมดก่อนระหว่างตัวต่ออายุกับสิทธิ์ร้าน ≤ 365 วัน) · TikTok ไม่หมด
+  - ส่ง: กระดิ่ง `platform.connection_expiring` (กฎแจ้งเตือน · ไม่ตั้ง = แอดมิน) + LINE กลุ่มหลัก ข้อความเดียว (สวิตช์ `platform_connection_expiring` ในศูนย์ LINE) · ลิงก์ `/admin/platform-accounts` · `?dry=1` ไม่ส่ง

@@ -19,6 +19,7 @@ export const EVENT_SYSTEM: Record<string, string> = {
   "so.confirm": "sales",
   // การเงิน / Subscription
   "subscription.renewal_soon": "subscriptions",
+  "platform.connection_expiring": "settings",
   // อื่น ๆ
   "gif_poke": "misc",
   "security.new_device": "settings",
@@ -34,6 +35,7 @@ export const EVENT_LABEL: Record<string, string> = {
   "qc.pending": "รอ QC", "qc.defect": "พบของเสีย",
   "so.confirm": "ใบขายรอยืนยัน",
   "subscription.renewal_soon": "ใกล้ต่ออายุ",
+  "platform.connection_expiring": "สิทธิ์เชื่อมร้านใกล้หมด",
   "gif_poke": "ถูกจิ้ม (GIF)",
   "security.new_device": "เข้าจากอุปกรณ์ใหม่",
 };
