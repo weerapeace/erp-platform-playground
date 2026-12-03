@@ -20,57 +20,58 @@ export const PORTAL_PINS_MAX = 12;
 export type PortalLink = { key: string; label: string; hint: string; href: string; icon: string; perm: string | null };
 export type PortalGroup = { key: string; label: string; icon: string; links: PortalLink[] };
 
-/** ทางลัดทุกหน้า แบ่งตามงาน · perm = สิทธิ์ที่หน้านั้น/API ของหน้านั้นใช้จริง (ตรงกับ permission_key ของเมนู) */
+/** ทางลัดทุกหน้า แบ่งตามงาน (ชุดเดียวกับหมวดเมนูแอป — จัดใหม่ 2026-12-03: ออเดอร์ · ลูกค้า · สินค้า & สต๊อก · ยอดขาย & โปร · ตั้งค่า) · perm = สิทธิ์ที่หน้านั้น/API ของหน้านั้นใช้จริง (ตรงกับ permission_key ของเมนู) */
 export const PORTAL_GROUPS: PortalGroup[] = [
   {
-    key: "listing", label: "ลงสินค้า", icon: "upload", links: [
-      { key: "catalog_shop", label: "สินค้าบนร้าน", hint: "ดูของบนร้านแบบหลังร้าน", href: "/master/platform-catalog?view=shop", icon: "store", perm: "products.platforms.view" },
-      { key: "listing", label: "ลงสินค้าขึ้นร้าน", hint: "เตรียม + ส่งสินค้าขึ้นร้าน", href: "/master/platform-listing", icon: "upload", perm: "products.platforms.view" },
-      { key: "shop_cats", label: "หมวดในร้าน", hint: "จัดหมวดในหน้าร้าน", href: "/master/platform-catalog?view=cats", icon: "folder", perm: "products.platforms.view" },
-      { key: "central_cats", label: "หมวดกลาง + จับคู่หมวด", hint: "หมวดกลาง ↔ หมวดแต่ละร้าน", href: "/master/platform-categories", icon: "folders", perm: "products.platforms.view" },
-      { key: "lazada_cats", label: "หมวด Lazada", hint: "รายการหมวดของ Lazada", href: "/admin/lazada-categories", icon: "list", perm: "products.platforms.view" },
-      { key: "sku_where", label: "สินค้าเราขายที่ไหน", hint: "รุ่นเรา × ทุกร้าน", href: "/master/platform-sku", icon: "map", perm: "products.platforms.view" },
-    ],
-  },
-  {
-    key: "orders", label: "ออเดอร์ · แพ็ก · ส่ง", icon: "truck", links: [
+    key: "orders", label: "ออเดอร์", icon: "truck", links: [
       { key: "orders", label: "ศูนย์ออเดอร์", hint: "ออเดอร์ทุกร้าน + ใบปะหน้า", href: "/master/platform-orders", icon: "receipt", perm: "platform_orders.view" },
-      { key: "pull_status", label: "สถานะดึงออเดอร์", hint: "ร้านไหนดึงล่าสุดเมื่อไหร่", href: "/master/platform-orders/pull-status", icon: "refresh", perm: "platform_orders.view" },
       { key: "packing", label: "แพ็คสินค้า", hint: "สแกน + อัดคลิปตอนแพ็ก", href: "/packing", icon: "package", perm: "packing.pack" },
       { key: "returns", label: "รับคืน & ยกเลิก", hint: "สแกนกล่องคืน · ออเดอร์ยกเลิก/คืน", href: "/order-ops/returns", icon: "package-import", perm: "order_ops.view" },
+      { key: "after_sales", label: "ซ่อม · เปลี่ยน · รอของ", hint: "เคสซ่อม/เปลี่ยนคืน/รอของ", href: "/order-ops/after-sales", icon: "tool", perm: "order_ops.view" },
       { key: "gift_cards", label: "คำสั่งพิเศษ & การ์ด", hint: "การ์ด · ห่อ · สลักชื่อ · รอของ", href: "/order-ops/instructions", icon: "gift", perm: "order_ops.view" },
-      { key: "chat", label: "แชทลูกค้า", hint: "รวมแชททุกช่องทาง", href: "/chat", icon: "chat", perm: "chat.view" },
-      { key: "reviews", label: "รีวิวสินค้า", hint: "รีวิวทุกร้าน · ตอบ · ลูกค้าบ่นอะไร", href: "/order-ops/reviews", icon: "star", perm: "reviews.view" },
     ],
   },
   {
-    key: "sales", label: "ยอดขาย · ราคา · โปร", icon: "tag", links: [
+    key: "customers", label: "ลูกค้า", icon: "users", links: [
+      { key: "chat", label: "แชทลูกค้า", hint: "รวมแชททุกช่องทาง", href: "/chat", icon: "chat", perm: "chat.view" },
+      { key: "reviews", label: "รีวิวสินค้า", hint: "รีวิวทุกร้าน · ตอบ · ลูกค้าบ่นอะไร", href: "/order-ops/reviews", icon: "star", perm: "reviews.view" },
+      { key: "customers", label: "รายงานลูกค้า", hint: "ลูกค้าเก่า/ใหม่ ซื้อซ้ำ จังหวัด ลูกค้าประจำ", href: "/marketing/dashboard?tab=customers", icon: "users", perm: "marketing.dashboard.view" },
+    ],
+  },
+  {
+    key: "products", label: "สินค้า & สต๊อก", icon: "box", links: [
+      { key: "catalog_shop", label: "สินค้าบนร้าน", hint: "ดูของบนร้านแบบหลังร้าน", href: "/master/platform-catalog?view=shop", icon: "store", perm: "products.platforms.view" },
+      { key: "match", label: "จับคู่สินค้า", hint: "ของบนร้าน ↔ สินค้าในระบบ", href: "/master/platform-catalog", icon: "link", perm: "products.platforms.view" },
+      { key: "cross", label: "เช็กข้ามร้าน", hint: "ลงครบทุกร้านไหม ราคาตรงไหม", href: "/master/platform-catalog?view=cross", icon: "table-view", perm: "products.platforms.view" },
+      { key: "dupes", label: "สินค้าซ้ำ", hint: "1 รุ่นลงซ้ำหลายรายการ", href: "/master/platform-catalog?view=dupes", icon: "documents", perm: "products.platforms.view" },
+      { key: "shop_cats", label: "หมวดในร้าน", hint: "จัดหมวดในหน้าร้าน", href: "/master/platform-catalog?view=cats", icon: "folder", perm: "products.platforms.view" },
+      { key: "listing", label: "ลงสินค้าขึ้นร้าน", hint: "เตรียม + ส่งสินค้าขึ้นร้าน", href: "/master/platform-listing", icon: "upload", perm: "products.platforms.view" },
+      { key: "sku_where", label: "สินค้าเราขายที่ไหน", hint: "รุ่นเรา × ทุกร้าน", href: "/master/platform-sku", icon: "map", perm: "products.platforms.view" },
+      { key: "online_stock", label: "สต็อกขายออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
+      { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
+      { key: "reorder", label: "แนะนำสั่งซื้อ / สั่งผลิต", hint: "ของจะหมดเมื่อไหร่ · ควรสั่งเท่าไร · เปิดใบขอซื้อ/สั่งผลิต", href: "/master/reorder", icon: "shopping-cart", perm: "products.platforms.view" },
+      { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },
+    ],
+  },
+  {
+    key: "sales", label: "ยอดขาย & โปร", icon: "tag", links: [
       { key: "dashboard", label: "แดชบอร์ดช่องทางขาย", hint: "ยอดขาย เป้า ร้านไหนขายดี", href: "/master/platform-dashboard", icon: "chart", perm: "products.platforms.view" },
       { key: "sales", label: "สินค้าที่ขายได้", hint: "ขายตัวไหนได้เท่าไร", href: "/master/platform-sales", icon: "trend-up", perm: "platform_orders.view" },
       { key: "profit", label: "กำไร-ขาดทุน", hint: "กำไรต่อออเดอร์ · ต่อวัน · ต่อร้าน", href: "/master/platform-profit", icon: "calc", perm: "platform_orders.view" },
-      { key: "customers", label: "รายงานลูกค้า", hint: "ลูกค้าเก่า/ใหม่ ซื้อซ้ำ จังหวัด ลูกค้าประจำ", href: "/marketing/dashboard?tab=customers", icon: "users", perm: "marketing.dashboard.view" },
       { key: "promotions", label: "โปรโมชันทุกร้าน", hint: "ปฏิทินโปร · คูปอง Flash Sale Bundle · เตือนทับ/ต่ำกว่าทุน", href: "/master/promotions", icon: "tag", perm: "products.platforms.view" },
       { key: "promo_covers", label: "เปลี่ยนปกโปรทุกร้าน", hint: "ตั้งปกโปร + ส่งขึ้นร้าน", href: "/master/promo-covers", icon: "image", perm: "products.platforms.view" },
-      { key: "online_stock", label: "สต็อกขายออนไลน์", hint: "ยอดแต่ละร้าน · ใกล้หมด · ไม่ตรงกัน", href: "/master/online-stock", icon: "warehouse", perm: "products.platforms.view" },
-      { key: "dead_stock", label: "สินค้าจมทุน + ขายดี", hint: "ไม่ขาย 7 วัน–1 ปี · มูลค่าที่จม · ขายดีประจำเดือน", href: "/master/dead-stock", icon: "box", perm: "products.platforms.view" },
-      { key: "reorder", label: "แนะนำสั่งซื้อ / สั่งผลิต", hint: "ของจะหมดเมื่อไหร่ · ควรสั่งเท่าไร · เปิดใบขอซื้อ/สั่งผลิต", href: "/master/reorder", icon: "shopping-cart", perm: "products.platforms.view" },
-      { key: "stock_sync", label: "ซิงค์สต๊อก (เทียบยอด)", hint: "เทียบสต๊อกระบบกับร้าน", href: "/master/stock-sync", icon: "exchange", perm: "products.platforms.view" },
-    ],
-  },
-  {
-    key: "check", label: "ตรวจความถูกต้อง", icon: "inspect", links: [
-      { key: "cross", label: "เช็กข้ามร้าน", hint: "ลงครบทุกร้านไหม ราคาตรงไหม", href: "/master/platform-catalog?view=cross", icon: "table-view", perm: "products.platforms.view" },
-      { key: "dupes", label: "สินค้าซ้ำ", hint: "1 รุ่นลงซ้ำหลายรายการ", href: "/master/platform-catalog?view=dupes", icon: "documents", perm: "products.platforms.view" },
-      { key: "match", label: "จับคู่สินค้า", hint: "ของบนร้าน ↔ สินค้าในระบบ", href: "/master/platform-catalog", icon: "link", perm: "products.platforms.view" },
-      { key: "brand_hub", label: "หน้าแบรนด์", hint: "ทุกอย่างของ 1 แบรนด์", href: "/brand-hub", icon: "company", perm: "products.platforms.view" },
     ],
   },
   {
     key: "settings", label: "ตั้งค่า", icon: "settings", links: [
       { key: "accounts", label: "บัญชีร้าน + เชื่อมต่อ", hint: "เชื่อมร้าน / ต่ออายุ", href: "/admin/platform-accounts", icon: "plugin", perm: "products.platforms.manage_accounts" },
       { key: "sku_match", label: "จับคู่รหัส SKU", hint: "รหัสบนร้าน/ในออเดอร์ ↔ SKU · สร้าง SKU ใหม่", href: "/master/sku-match", icon: "link", perm: "products.platforms.view" },
+      { key: "central_cats", label: "หมวดกลาง + จับคู่หมวด", hint: "หมวดกลาง ↔ หมวดแต่ละร้าน", href: "/master/platform-categories", icon: "folders", perm: "products.platforms.view" },
+      { key: "lazada_cats", label: "หมวด Lazada", hint: "รายการหมวดของ Lazada", href: "/admin/lazada-categories", icon: "list", perm: "products.platforms.view" },
+      { key: "pull_status", label: "สถานะดึงออเดอร์", hint: "ร้านไหนดึงล่าสุดเมื่อไหร่", href: "/master/platform-orders/pull-status", icon: "refresh", perm: "platform_orders.view" },
       { key: "email_orders", label: "ดึงออเดอร์จากเมล", hint: "ร้านที่ยังไม่มี API", href: "/admin/platform-email", icon: "mail", perm: "platform_orders.manage" },
       { key: "email_reports", label: "ส่งอีเมลรายงาน", hint: "รายงานยอดขายทางเมล", href: "/admin/email-reports", icon: "notify", perm: "admin.email_reports" },
+      { key: "brand_hub", label: "หน้าแบรนด์", hint: "ทุกอย่างของ 1 แบรนด์", href: "/brand-hub", icon: "company", perm: "products.platforms.view" },
       { key: "website", label: "สินค้าบนเว็บ", hint: "เว็บร้านของเราเอง", href: "/website", icon: "web", perm: "website.access" },
     ],
   },

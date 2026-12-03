@@ -4,7 +4,8 @@
  *
  *   app_overrides = { "<appKey>": { section?, label?, sort?, place? } }
  *     - sort  = ลำดับในแอปนั้น (ไม่ตั้ง = sort_order กลาง)
- *     - place = "more"   → ไปรวมในปุ่ม "เพิ่มเติม ▾" (dropdown)
+ *     - place = "more"   → ไปรวมในปุ่ม "เพิ่มเติม ▾" (dropdown) · แถบซ้ายเว็บ (playground-shell) = กลุ่มพับได้ท้ายสุด ชื่อเดียวกัน
+ *     - bottom = ลำดับบนแถบล่างมือถือ (1,2,3…) · ไม่มีเมนูไหนตั้ง = ใช้ 4 เมนูแรกเหมือนเดิม (bottomBarItems)
  *               "hidden" → ไม่โชว์ในแอปนั้น (เมนูย่อยของมันหายตาม)
  *               ไม่ตั้ง   → อยู่บนแถบตามปกติ
  *   เมนูเดียวอยู่หลายแอปได้ (app_keys) → ค่าของแอปหนึ่งไม่กระทบอีกแอป
@@ -15,7 +16,7 @@
 
 export type AppMenuPlace = "bar" | "more" | "hidden";
 /** label_en / section_en / counter = ชื่อ EN ในแอปนี้ + ตัวนับงานค้าง (ตั้งจากแอปพนักงาน — lib/staff-apps) */
-export type AppMenuOverride = { section?: string; label?: string; sort?: number; place?: "more" | "hidden"; label_en?: string; section_en?: string; counter?: string };
+export type AppMenuOverride = { section?: string; label?: string; sort?: number; place?: "more" | "hidden"; label_en?: string; section_en?: string; counter?: string; bottom?: number };
 export type AppOverrides = Record<string, AppMenuOverride>;
 /** ค่าที่หน้าตั้งค่าส่งมาเปลี่ยน — place "bar" = ล้างออก (กลับไปอยู่บนแถบ) */
 export type AppMenuOverrideSet = { sort?: number | null; place?: AppMenuPlace; section?: string | null };
@@ -109,4 +110,17 @@ export function planLayoutSave(
     if (Object.keys(set).length) out.push({ id, set });
   });
   return out;
+}
+
+/**
+ * ปุ่มแถบล่างมือถือของแอป: เมนูที่ตั้ง bottom (เรียงตามเลข · สูงสุด max) · ไม่มีใครตั้ง = max ตัวแรกตามลำดับเมนู
+ * ใช้ใน playground-shell (แถบล่าง < xl) — เจ้าของเลือก 2026-12-03 (แอปช่องทางขาย: งานวันนี้ · ออเดอร์ · แชท · เมนู)
+ */
+export function bottomBarItems<T extends { id?: string }>(ordered: readonly T[], overrideOf: (it: T) => AppMenuOverride | null | undefined, max = 4): T[] {
+  const picked = ordered
+    .map((it) => ({ it, n: overrideOf(it)?.bottom }))
+    .filter((x): x is { it: T; n: number } => typeof x.n === "number" && Number.isFinite(x.n))
+    .sort((a, b) => a.n - b.n)
+    .map((x) => x.it);
+  return (picked.length ? picked : ordered).slice(0, max);
 }

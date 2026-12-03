@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyAppOverrides, mergeAppOverride, menuPlace, moreLabelOf, planLayoutSave } from "@/lib/app-menu-layout";
+import { applyAppOverrides, bottomBarItems, mergeAppOverride, menuPlace, moreLabelOf, planLayoutSave } from "@/lib/app-menu-layout";
 
 const m = (id: string, sort_order: number, app_overrides?: unknown) => ({ id, label: id, section: "หมวด", sort_order, app_overrides });
 
@@ -52,5 +52,16 @@ describe("จัดเรียง / ซ่อนเมนูต่อแอป"
     expect(moreLabelOf(null)).toBe("เพิ่มเติม");
     expect(moreLabelOf({ menu_more_label: "  " })).toBe("เพิ่มเติม");
     expect(moreLabelOf({ menu_more_label: "อื่น ๆ" })).toBe("อื่น ๆ");
+  });
+});
+
+describe("bottomBarItems — ปุ่มแถบล่างมือถือ", () => {
+  const items = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }];
+  it("ไม่มีใครตั้ง = 4 ตัวแรก", () => {
+    expect(bottomBarItems(items, () => null).map((x) => x.id)).toEqual(["a", "b", "c", "d"]);
+  });
+  it("ตั้ง bottom = เอาเฉพาะที่ตั้ง เรียงตามเลข", () => {
+    const ov: Record<string, { bottom?: number }> = { e: { bottom: 2 }, a: { bottom: 1 }, c: { bottom: 3 } };
+    expect(bottomBarItems(items, (it) => ov[it.id]).map((x) => x.id)).toEqual(["a", "e", "c"]);
   });
 });

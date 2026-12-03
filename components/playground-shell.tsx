@@ -25,7 +25,7 @@ import { Logo, BRAND } from "@/components/brand";
 import { KeyboardShortcutsModal } from "@/components/keyboard-shortcuts";
 import { cachedGetJson } from "@/lib/shell-cache";
 import { menuVisibleTo } from "@/lib/menu-audience";
-import { menuPlace, type AppMenuOverride } from "@/lib/app-menu-layout";
+import { bottomBarItems, menuPlace, moreLabelOf, type AppMenuOverride } from "@/lib/app-menu-layout";
 import { appHomeHref, appPickState, choosePageApp, visibleAppMenus } from "@/lib/app-orbit";
 import { clearAppPick, initialActiveApp, isFullWidthApp, pendingAppPick, pickActiveApp, rememberLastApp, setTabActiveApp } from "@/lib/active-app";
 import { Icon } from "@/components/icon";
@@ -219,7 +219,7 @@ export type MenuRow = {
 };
 
 // โมดูลใหญ่ (App) — tabs บนสุด
-export type AppGroup = { id?: string; key: string; label: string; icon: string | null; icon_url?: string | null; sort_order: number; permission_key: string | null; is_active: boolean; default_href?: string | null };
+export type AppGroup = { id?: string; key: string; label: string; icon: string | null; icon_url?: string | null; sort_order: number; permission_key: string | null; is_active: boolean; default_href?: string | null; menu_more_label?: string | null };
 
 // หมวดเมนู (ไอคอน/ลำดับ ต่อแอป) — จาก /api/menu/sections
 export type MenuSectionRow = { app_key: string; name: string; icon: string | null; icon_url: string | null; sort_order: number };
@@ -265,7 +265,7 @@ export const DEFAULT_MENU_ITEMS: MenuRow[] = navGroups.flatMap((g, gi) =>
 
 // รายการเมนูใน sidebar — leaf หรือ "เมนูแม่" (มี children → กางเป็นชั้น)
 type NavItem = { id?: string; href: string; icon: string; labelTH: string; permission?: string | null; children?: NavItem[] };
-type NavGroup = { label: string; icon?: string | null; iconUrl?: string | null; items: NavItem[] };
+type NavGroup = { label: string; icon?: string | null; iconUrl?: string | null; items: NavItem[]; /** กลุ่มเมนู place "more" ของแอป — พับไว้ (กดหัวกลุ่มเพื่อกาง) */ collapsible?: boolean };
 
 // จัด MenuRow[] (จากทะเบียน) → กลุ่มสำหรับ render sidebar
 // ลำดับ + ไอคอนหมวด: ใช้ทะเบียนหมวด (secMeta ต่อแอป) ถ้ามี ไม่งั้น fallback section_order ของ item (ไม่มีไอคอน)
@@ -585,11 +585,26 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
     // ทะเบียนหมวด (ไอคอน/ลำดับ) ของแอปที่เปิดอยู่ → ใช้จัดลำดับ + แสดงไอคอนหัวหมวด
     const secMeta = new Map<string, SectionMeta>();
     if (activeApp) for (const s of sections) if (s.app_key === activeApp) secMeta.set(s.name, { icon: s.icon, iconUrl: s.icon_url, order: s.sort_order });
-    const groups = rows ? groupMenuRows(rows, secMeta) : DEFAULT_GROUPS;
+    // เมนู place "more" ในแอปนี้ → กลุ่มพับได้ท้ายสุด (ชื่อ = ชื่อปุ่ม "เพิ่มเติม" ของแอป เช่น "ตั้งค่า") — ตรงกับปุ่ม "เพิ่มเติม ▾" ของแอปเดี่ยว
+    let moreRows: MenuRow[] = [];
+    if (rows && activeApp && appGroups.length > 0) {
+      const moreIds = new Set(rows.filter((r) => !r.parent_id && menuPlace(r, activeApp) === "more").map((r) => r.id));
+      if (moreIds.size) {
+        moreRows = rows.filter((r) => moreIds.has(r.id) || (r.parent_id && moreIds.has(r.parent_id)));
+        rows = rows.filter((r) => !moreRows.includes(r));
+      }
+    }
+    const groups: NavGroup[] = rows ? groupMenuRows(rows, secMeta) : DEFAULT_GROUPS;
+    if (moreRows.length) {
+      const moreLabel = moreLabelOf(appGroups.find((a) => a.key === activeApp));
+      const flat = groupMenuRows(moreRows.map((r) => ({ ...r, section: moreLabel })), new Map()).flatMap((g) => g.items);
+      groups.push({ label: moreLabel, items: flat, collapsible: true });
+    }
     const okPerm = (p?: string | null) => !p || can(p as Parameters<typeof can>[0]);
     return groups
       .map((g) => ({
         label: g.label,
+        collapsible: g.collapsible,
         icon: (g as { icon?: string | null }).icon ?? null,
         iconUrl: (g as { iconUrl?: string | null }).iconUrl ?? null,
         // กรองสิทธิ์: เมนูแม่กรองลูกด้วย (ลูกที่ไม่มีสิทธิ์ = ซ่อน) แล้วค่อยกรองตัวแม่/leaf เอง
@@ -601,7 +616,15 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
   })();
 
   // เมนูของแอปปัจจุบัน (flatten) → ใช้ทำแถบล่างบนมือถือ/แท็บเล็ต (< xl) แทน side rail
-  const bottomItems = navGroupsToShow.flatMap((g) => g.items).slice(0, 4);
+  // แอปตั้งปุ่มเองได้ (app_overrides[app].bottom) · ไม่ตั้ง = 4 เมนูแรก
+  const bottomItems = (() => {
+    const flat = navGroupsToShow.flatMap((g) => g.items);
+    if (!activeApp || !menuRows) return flat.slice(0, 4);
+    const byId = new Map(menuRows.map((r) => [r.id, r]));
+    return bottomBarItems(flat, (it) => (it.id ? byId.get(it.id)?.app_overrides?.[activeApp] : null));
+  })();
+  // กลุ่มพับได้ (เมนู "more" ของแอป) — กางเมื่อกดหัวกลุ่ม หรือหน้าปัจจุบันอยู่ในกลุ่ม
+  const [openMoreGroups, setOpenMoreGroups] = useState<Set<string>>(() => new Set());
 
   // วาดเมนู leaf (ลิงก์เดี่ยว) ใน sidebar — ใช้ทั้งเมนูปกติและลูกของเมนูแม่ (child = ย่อหน้าเข้า)
   const renderLeaf = (item: NavItem, child = false) => {
@@ -824,9 +847,19 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 p-3 space-y-4 overflow-y-auto">
-          {navGroupsToShow.map((group) => (
+          {navGroupsToShow.map((group) => {
+            const groupKey = `${activeApp ?? ""}:${group.label}`;
+            const inGroup = group.items.some((it) => pathname === it.href || (it.children ?? []).some((c) => pathname === c.href));
+            const folded = !!group.collapsible && navExpanded && !openMoreGroups.has(groupKey) && !inGroup;
+            return (
             <div key={group.label}>
-              {navExpanded
+              {navExpanded && group.collapsible
+                ? <button type="button" onClick={() => setOpenMoreGroups((s) => { const n = new Set(s); if (n.has(groupKey)) n.delete(groupKey); else n.add(groupKey); return n; })}
+                    aria-expanded={!folded} className="w-full px-2 mb-1 flex items-center gap-1.5 text-left hover:text-slate-600">
+                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1">{group.label} <span className="font-normal normal-case">({group.items.length})</span></span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className={`flex-shrink-0 text-slate-400 transition-transform ${folded ? "" : "rotate-180"}`}><path d="m6 9 6 6 6-6" /></svg>
+                  </button>
+                : navExpanded
                 ? <div className="px-2 mb-1 flex items-center gap-1.5">
                     {group.iconUrl
                       ? (isLottieKey(group.iconUrl)
@@ -837,7 +870,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
                     <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{group.label}</span>
                   </div>
                 : <div className="mx-2 mb-1 border-t border-slate-100" />}
-              <div className="space-y-0.5">
+              {!folded && <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const kids = item.children ?? [];
                   if (kids.length === 0) return renderLeaf(item);                       // leaf ปกติ
@@ -858,9 +891,10 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
                     </div>
                   );
                 })}
-              </div>
+              </div>}
             </div>
-          ))}
+            );
+          })}
 
           {/* (เดิม) หมวด "⚙ ตั้งค่า" อัตโนมัติถูกเอาออกแล้ว — ให้เพิ่มเมนูตั้งค่าเองที่ /admin/menu */}
         </nav>
