@@ -23,12 +23,22 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 /** ที่วางกล่อง: บนกอง หรือ ในช่องชั้นวาง */
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
+/** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
+export type HoldSpec = { kind: "part"; key: WhPartKind } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate };
+export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : "rack");
+/** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
+export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
+
 export type EditApi = {
+  /** ถือของ (กดซ้ำตัวเดิม = วางลง/เลิกถือ) · null = เลิกถือ */
+  hold: (h: HoldSpec | null) => void;
+  /** ของที่ถืออยู่ (holdKey) — ไว้ไฮไลต์ปุ่มในแผง */
+  held: string | null;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
   addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
-  addRack: () => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string) => void; deleteRack: (id: string) => void;
+  addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string) => void; deleteRack: (id: string) => void;
   addZone: (kind: WhZoneKind) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string) => void; deleteZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
   duplicate: () => void;
@@ -42,7 +52,7 @@ export type EditApi = {
   restore: (t: WhTrashItem) => void;
   enterBuilding: (id: string) => void;
   // รอบ 2 — โครงอาคาร
-  addPart: (kind: WhPartKind) => void;
+  addPart: (kind: WhPartKind, at?: PlaceSpot) => void;
   updatePart: (id: string, patch: Partial<WhFloorPart>, label?: string) => void;
   rotatePart: (id: string) => void;
   duplicatePart: (id: string) => void;
@@ -50,7 +60,7 @@ export type EditApi = {
   /** ขยับตัวที่เลือก (โครงอาคาร: ประตู/หน้าต่างเลื่อนตามผนัง) */
   moveSelectedBy: (dx: number, dy: number) => void;
   // วัตถุ (รอบ 2.5)
-  addItem: (kind: WhItemKind) => void;
+  addItem: (kind: WhItemKind, at?: PlaceSpot) => void;
   updateItem: (id: string, patch: Partial<WhFloorItem>, label?: string) => void;
   rotateItem: (id: string) => void;
   duplicateItem: (id: string) => void;
@@ -68,7 +78,7 @@ export type EditApi = {
   findBox: (bx: WhBox) => void;
   setSearchHits: (ids: string[]) => void;
   // เทมเพลตชั้นวาง
-  addFromTemplate: (t: WhRackTemplate) => void;
+  addFromTemplate: (t: WhRackTemplate, at?: PlaceSpot) => void;
   applyTemplate: (rackId: string, t: WhRackTemplate) => void;
   saveTemplate: (rackId: string) => void;
   renameTemplate: (t: WhRackTemplate, name: string) => void;
@@ -83,6 +93,8 @@ export type EditApi = {
 
 const card = "rounded-xl border border-slate-200 bg-white p-3";
 const btn = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
+/** ปุ่มที่ถือของอยู่ (ติดเมาส์) */
+const heldCls = "border-blue-400 bg-blue-50 text-blue-700 ring-2 ring-blue-200";
 const btnDanger = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 text-sm text-red-600 hover:bg-red-50";
 const input = "h-8 w-full rounded-lg border border-slate-200 px-2 text-sm focus:border-blue-400 focus:outline-none";
 const fmt = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 1 });
@@ -534,7 +546,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <div className={card}>
             <div className="text-sm font-semibold text-slate-800">จัดผังชั้น {floor.name}</div>
             <p className="mb-2 text-xs text-slate-500">ลากชั้นวาง/โซนพื้นในภาพเพื่อย้าย · แตะเพื่อแก้ · Shift+คลิก เลือกหลายตัว</p>
-            <button type="button" className={`${btn} w-full`} onClick={api.addRack}><Icon name="plus" />เพิ่มชั้นวาง</button>
+            <button type="button" className={`${btn} w-full ${api.held === "rack" ? heldCls : ""}`} onClick={() => api.hold({ kind: "rack" })} aria-pressed={api.held === "rack"}><Icon name="plus" />{api.held === "rack" ? "คลิกพื้นเพื่อวางชั้นวาง…" : "เพิ่มชั้นวาง"}</button>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {(["lift", "door", "pack", "aisle", "nogo"] as WhZoneKind[]).map((k) => (
                 <button key={k} type="button" className={btn} onClick={() => api.addZone(k)}><Icon name="plus" />{ZONE_KIND_LABEL[k]}</button>
@@ -671,7 +683,7 @@ function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; 
                 {editing === t.id && !t.system ? (
                   <TextField label="" value={t.name} maxLength={60} onCommit={(v) => { api.renameTemplate(t, v); setEditing(null); }} />
                 ) : (
-                  <button type="button" className="block w-full text-left" onClick={() => (rack ? api.applyTemplate(rack.id, t) : api.addFromTemplate(t))}>
+                  <button type="button" className={`block w-full rounded-md text-left ${api.held === `tpl:${t.id}` ? heldCls : ""}`} onClick={() => (rack ? api.applyTemplate(rack.id, t) : api.hold({ kind: "tpl", tpl: t }))} aria-pressed={api.held === `tpl:${t.id}`}>
                     <span className="block truncate text-sm text-slate-800">{t.name}</span>
                     <span className="block text-[11px] text-slate-500">{templateSummary(t)} · {t.system ? "ระบบ" : "ของเรา"}</span>
                   </button>
@@ -679,7 +691,7 @@ function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; 
               </div>
               {rack
                 ? <button type="button" className={`${btn} px-2 text-xs`} onClick={() => api.applyTemplate(rack.id, t)}>ใช้</button>
-                : <button type="button" className={`${btn} w-8 px-0`} onClick={() => api.addFromTemplate(t)} title="เพิ่มชั้นวางแบบนี้" aria-label="เพิ่มชั้นวางแบบนี้"><Icon name="plus" /></button>}
+                : <button type="button" className={`${btn} w-8 px-0 ${api.held === `tpl:${t.id}` ? heldCls : ""}`} onClick={() => api.hold({ kind: "tpl", tpl: t })} title="หยิบชั้นวางแบบนี้ไปวาง (คลิกพื้น)" aria-label="หยิบชั้นวางแบบนี้ไปวาง" aria-pressed={api.held === `tpl:${t.id}`}><Icon name="plus" /></button>}
               {!t.system && (
                 <>
                   <button type="button" className={`${btn} w-8 px-0`} onClick={() => setEditing(editing === t.id ? null : t.id)} title="แก้ชื่อ" aria-label="แก้ชื่อเทมเพลต"><Icon name="pencil" /></button>
@@ -702,10 +714,10 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
   return (
     <div className={card}>
       <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="wall" />โครงอาคาร</div>
-      <p className="mb-2 text-xs text-slate-500">ผนังรอบตึกขึ้นให้เอง · ประตู/หน้าต่างลากเลื่อนไปตามผนัง · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
+      <p className="mb-2 text-xs text-slate-500">กดแล้วของติดเมาส์ → คลิกพื้นเพื่อวาง · ผนังรอบตึกขึ้นให้เอง · ประตู/หน้าต่างเกาะผนังเอง · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
       <div className="grid grid-cols-3 gap-2">
         {(["wall", "column", "door", "window", "stairs"] as WhPartKind[]).map((k) => (
-          <button key={k} type="button" className={`${btn} px-1`} onClick={() => api.addPart(k)}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
+          <button key={k} type="button" className={`${btn} px-1 ${api.held === `part:${k}` ? heldCls : ""}`} onClick={() => api.hold({ kind: "part", key: k })} aria-pressed={api.held === `part:${k}`}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
         ))}
       </div>
       <p className="mt-2 text-xs text-slate-500">วาดผนังเอง: เลือกเครื่องมือ &quot;วาดผนัง&quot; (W) ในกล่องเครื่องมือ แล้วลากบนพื้น</p>
@@ -828,11 +840,11 @@ function LibraryCard({ api, count }: { api: EditApi; count: number }) {
       </button>
       {open && (
         <>
-          <p className="mb-2 text-xs text-slate-500">แตะเพื่อวางในที่ว่าง แล้วลากไปที่ต้องการ · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้</p>
+          <p className="mb-2 text-xs text-slate-500">แตะแล้วของติดเมาส์ → คลิกพื้นตรงที่จะวาง (R หมุน · Shift+คลิก วางต่อ · Esc ยกเลิก) · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้</p>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3">
             {ITEM_KINDS.map((k) => (
-              <button key={k} type="button" onClick={() => api.addItem(k)} title={`เพิ่ม${ITEM_DEF[k].label}`}
-                className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50">
+              <button key={k} type="button" onClick={() => api.hold({ kind: "item", key: k })} title={`หยิบ${ITEM_DEF[k].label}ไปวาง (คลิกพื้น)`} aria-pressed={api.held === `item:${k}`}
+                className={`flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50 ${api.held === `item:${k}` ? heldCls : ""}`}>
                 <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: ITEM_DEF[k].color + "33", color: ITEM_DEF[k].color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={ITEM_DEF[k].icon} size={17} /></span>
                 <span className="text-center">{ITEM_DEF[k].label}</span>
               </button>

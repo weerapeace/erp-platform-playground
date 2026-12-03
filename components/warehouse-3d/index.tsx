@@ -13,20 +13,21 @@
  *   กด Space ค้าง = มือชั่วคราว (ปล่อย = กลับเครื่องมือเดิม) · กล่องเครื่องมือ = ของกลาง board-kit (หน้าส่งมาทาง toolbox)
  * - จุดจับของตัวที่เลือก (model.handles · เฉพาะเครื่องมือ resize): สี่เหลี่ยมที่ขอบ = ลากยืด/หด · วงกลม = หมุน 90°
  * - เมาส์: ล้อซูม (เจ้าของเลือกคงไว้ 2026-12-02) · คลิกขวาลากเลื่อน · Shift+คลิก = เลือกเพิ่ม · นิ้ว: 2 นิ้วซูม
+ * - ถือของติดเมาส์ไปวาง (model.placing): placeAt = กรอบ+วางได้ไหม · onPlace = คลิกวาง · onPlaceMove · onPlaceCancel (คลิกขวา) · bottomBar = ปุ่มลอยกลางล่าง (เช่น วาง/หมุน/ยกเลิก บนมือถือ)
  * - สร้างแบบจำลองด้วย ./models (siteModel / buildingModel / floorModel) · เครื่องวาด ./engine
  * คู่มือ: docs/warehouse-layout-3d.md
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadThree } from "@/lib/three-loader";
 import { Icon } from "@/components/icon";
-import { createStage, type Stage, type StageModel, type StageRect, type StageTool } from "./engine";
+import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool } from "./engine";
 
 export type { StageModel, StageRect, StageTool } from "./engine";
 export { siteModel, buildingModel, floorModel, parsePick, rackHeight, type Pick } from "./models";
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, tool = "select", toolbox, corner, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -37,11 +38,17 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   onResize?: (id: string, r: StageRect) => void;
   onRotate?: (id: string) => void;
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  placeAt?: StageCallbacks["placeAt"];
+  onPlace?: StageCallbacks["onPlace"];
+  onPlaceMove?: StageCallbacks["onPlaceMove"];
+  onPlaceCancel?: () => void;
   tool?: StageTool;
   /** กล่องเครื่องมือลอย (BoardToolbox) — วางในกรอบภาพ */
   toolbox?: ReactNode;
   /** ปุ่มเพิ่มมุมขวาล่าง (เช่น BoardFullscreenButton) */
   corner?: ReactNode;
+  /** แถบปุ่มลอยกลางล่างของภาพ (กดได้) */
+  bottomBar?: ReactNode;
   /** ป้ายลอยมุมขวาบนของภาพ (เช่น ระยะห่างตอนลาก) */
   children?: ReactNode;
   className?: string;
@@ -52,8 +59,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall });
-  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall };
+  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel });
+  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel };
   const latest = useRef(model);
   latest.current = model;
   const effTool: StageTool = space ? "hand" : tool;
@@ -75,6 +82,10 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
           onResize: (id, r) => cb.current.onResize?.(id, r),
           onRotate: (id) => cb.current.onRotate?.(id),
           onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
+          placeAt: (x, y) => cb.current.placeAt?.(x, y) ?? null,
+          onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),
+          onPlaceMove: (x, y) => cb.current.onPlaceMove?.(x, y),
+          onPlaceCancel: () => cb.current.onPlaceCancel?.(),
         });
         let saved = false;
         try { saved = window.localStorage.getItem(TOP_KEY) === "1"; } catch { /* เครื่องไม่ให้เก็บค่า */ }
@@ -116,7 +127,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const btn = "flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white/90 px-1.5 text-slate-700 shadow-sm hover:bg-white";
   return (
     <div className={`relative overflow-hidden rounded-xl bg-gradient-to-b from-slate-50 to-slate-100 ${className}`}>
-      <div ref={host} className="absolute inset-0" />
+      <div ref={host} className="absolute inset-0" data-wh3d-stage="" />
       {state === "loading" && <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-500">กำลังเตรียมภาพ 3 มิติ…</div>}
       {state === "error" && (
         <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-slate-600">
@@ -125,6 +136,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
       )}
       {state === "ready" && children && <div className="pointer-events-none absolute right-2 top-2 z-[5] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 md:max-w-[60%]">{children}</div>}
       {state === "ready" && toolbox}
+      {state === "ready" && bottomBar && <div className="absolute bottom-2 left-1/2 z-[6] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
       {state === "ready" && (
         <div className="absolute right-2 top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row">
           <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>

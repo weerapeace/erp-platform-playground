@@ -48,6 +48,8 @@ export type StageModel = {
   handles?: StageHandles | null;
   /** id ที่เลือกไว้หลายตัว — ลากตัวใดตัวหนึ่ง = ย้ายทั้งกลุ่ม */
   group?: string[];
+  /** ถือของติดเมาส์ไปวาง (ขนาดฐาน + สูง · at = จุดเริ่มของเงา) · null = ไม่ได้ถือ */
+  placing?: { w: number; d: number; h: number; at?: { x: number; y: number } } | null;
 };
 export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail";
 /** ความหนาผนังที่วาดด้วยเครื่องมือ "วาดผนัง" (เมตร · ตรงกับ WALL_T ใน lib/warehouse-layout) */
@@ -67,13 +69,21 @@ export type StageCallbacks = {
   onRotate?: (id: string) => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  /** ถือของ: จุดกลาง (cx, cy) บนพื้น → กรอบที่จะวางจริง + วางได้ไหม (null = ไม่วาดเงา) */
+  placeAt?: (cx: number, cy: number) => { rect: StageRect; ok: boolean; z?: number; h?: number } | null;
+  /** ถือของ: คลิก/แตะ (เมาส์) = วางที่จุดนี้ · shift = ถือต่อวางชิ้นถัดไป */
+  onPlace?: (cx: number, cy: number, mods: { shift: boolean }) => void;
+  /** ถือของ: เงาย้ายไปจุดนี้ (มือถือ: แตะพื้น = ย้ายเงา แล้วกดปุ่มวาง) */
+  onPlaceMove?: (cx: number, cy: number) => void;
+  /** ถือของ: คลิกขวา = ยกเลิก */
+  onPlaceCancel?: () => void;
 };
 export type Stage = {
   setModel: (m: StageModel) => void; rotate: (deg: number) => void; zoom: (f: number) => void; resetCamera: () => void;
   setTopView: (on: boolean) => void; setTool: (t: StageTool) => void; dispose: () => void;
 };
 
-const SEL = "#185FA5", HIT = "#BA7517";
+const SEL = "#185FA5", HIT = "#BA7517", PLACE_OK = "#1D9E75", PLACE_BAD = "#E24B4A";
 const EPS = 1e-6;
 
 export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks): Stage {
@@ -303,6 +313,36 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     applyCamera();
   }
 
+  // ── ถือของติดเมาส์ไปวาง (model.placing · เจ้าของเลือก 2026-12-03 แบบ The Sims) ──
+  // เงาเขียว = วางได้ · แดง = ชน/นอกพื้น · ตำแหน่ง/ขนาดจริงให้หน้าคำนวณ (cb.placeAt — ประตูเกาะผนัง ฯลฯ)
+  const placeG = new THREE.Group(); scene.add(placeG);
+  let placeLast: { x: number; y: number } | null = null;
+  function clearPlace() { clearGroup(placeG); }
+  function drawPlace(cx: number, cy: number) {
+    clearPlace();
+    const pl = model?.editable ? model.placing : null;
+    if (!pl || !cb.placeAt) { render(); return; }
+    placeLast = { x: cx, y: cy };
+    const r = cb.placeAt(cx, cy);
+    cb.onPlaceMove?.(cx, cy);
+    if (!r) { render(); return; }
+    const h = Math.max(r.h ?? pl.h, 0.05), z = r.z ?? 0;
+    const col = r.ok ? PLACE_OK : PLACE_BAD;
+    const geo = new THREE.BoxGeometry(Math.max(r.rect.w, 0.02), h, Math.max(r.rect.d, 0.02));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false }));
+    const at = W(r.rect.x + r.rect.w / 2, r.rect.y + r.rect.d / 2, z + h / 2);
+    mesh.position.copy(at); mesh.renderOrder = 14; placeG.add(mesh);
+    const line = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: col, depthTest: false, transparent: true }));
+    line.position.copy(at); line.renderOrder = 15; placeG.add(line);
+    render();
+  }
+  /** จุดบนพื้น (เมตรตามผัง) ใต้เมาส์ */
+  function floorAt(cx: number, cy: number): { x: number; y: number } | null {
+    const p = onPlane(cx, cy, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+    return p ? { x: p.x + ox, y: p.z + oy } : null;
+  }
+  const placing = () => !!(model?.editable && model.placing && tool === "select");
+
   let modelSeq = 0;
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
@@ -312,6 +352,10 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();
     drawHandles();
+    // ถือของอยู่: วาดเงาที่ตำแหน่งล่าสุด (หมุน R / แบบจำลองเปลี่ยน = เงาตามทันที) · เริ่มถือ = กลางพื้น (มือถือแตะพื้นเพื่อย้าย)
+    if (m.editable && m.placing) { const at = placeLast ?? m.placing.at ?? { x: m.area.w / 2, y: m.area.d / 2 }; drawPlace(at.x, at.y); }
+    else { placeLast = null; clearPlace(); }
+    el.style.cursor = placing() ? "crosshair" : el.style.cursor === "crosshair" && tool === "select" ? "" : el.style.cursor;
     if (m.viewKey !== viewKey) { viewKey = m.viewKey; measure = null; fitCamera(); } else { drawMeasure(); applyCamera(); }
   }
 
@@ -319,7 +363,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const pointers = new Map<number, { x: number; y: number }>();
   type Drag =
-    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null; shift: boolean }
+    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null; shift: boolean; place?: "mouse" | "touch" }
     | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null; shift: boolean }
     | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
@@ -363,6 +407,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone() }; return;
     }
     if (pointers.size > 2) return;
+    // ถือของ: คลิกขวา = ยกเลิก · กดแล้วลาก = หมุน/เลื่อนมุมมองเหมือนเดิม · กดแล้วปล่อย = วาง (เมาส์) / ย้ายเงา (นิ้ว)
+    if (placing()) {
+      if (e.button === 2) { drag = null; cb.onPlaceCancel?.(); return; }
+      drag = { kind: top ? "pan" : "orbit", sx: e.clientX, sy: e.clientY, moved: false, theta: orbit.theta, phi: orbit.phi, target: orbit.target.clone(), pick: null, shift: e.shiftKey, place: e.pointerType === "mouse" ? "mouse" : "touch" };
+      return;
+    }
     // จุดจับก่อน (อยู่บนสุดเสมอ)
     // วัดระยะ / วาดผนัง: กดที่พื้นแล้วลาก
     if (e.button === 0 && (tool === "measure" || ((tool === "wall" || tool === "rail") && model?.editable))) {
@@ -405,7 +455,11 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     return { x: r3(x), y: r3(y), w: r3(w), d: r3(dd) };
   }
   function onMove(e: PointerEvent) {
-    if (!pointers.has(e.pointerId)) return;
+    if (!pointers.has(e.pointerId)) {
+      // ถือของ + เมาส์ลอยอยู่ (ไม่ได้กด) = เงาตามเมาส์
+      if (placing() && e.pointerType === "mouse") { const f = floorAt(e.clientX, e.clientY); if (f) drawPlace(f.x, f.y); }
+      return;
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!drag) return;
     if (drag.kind === "pinch") {
@@ -482,7 +536,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     pointers.delete(e.pointerId);
     const d = drag;
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
-    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" ? "crosshair" : "";
+    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || placing() ? "crosshair" : "";
     if (!d) return;
     if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
     if (d.kind === "measure" || d.kind === "wall") {
@@ -506,6 +560,13 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         const seq = modelSeq;
         setTimeout(() => { if (seq === modelSeq) render(); }, 150);
       } else { moveGroups(d.ids, 0, 0); render(); }
+      return;
+    }
+    if (!d.moved && "place" in d && d.place) {
+      const f = floorAt(e.clientX, e.clientY);
+      if (!f) return;
+      drawPlace(f.x, f.y);
+      if (d.place === "mouse") cb.onPlace?.(f.x, f.y, { shift: d.shift });
       return;
     }
     if (!d.moved) cb.onPick(d.pick, { shift: d.shift });
@@ -538,7 +599,10 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       tool = t;
       if (t !== "measure") { measure = null; clearMeasure(); }
       el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" || t === "rail" ? "crosshair" : "";
-      drawHandles(); render();
+      drawHandles();
+      if (!placing()) clearPlace(); else if (placeLast) drawPlace(placeLast.x, placeLast.y);
+      if (placing()) el.style.cursor = "crosshair";
+      render();
     },
     dispose: () => {
       if (raf) cancelAnimationFrame(raf);

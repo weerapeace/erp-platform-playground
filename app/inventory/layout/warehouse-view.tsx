@@ -33,7 +33,9 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
 } from "@/lib/warehouse-layout";
-import { ViewPanel, EditPanel, BoxSearch, type BoxPlace, type EditApi, type Sel } from "./panels";
+import { ViewPanel, EditPanel, BoxSearch, holdKey, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
+import { useUserPref } from "@/lib/use-user-pref";
 import { FloorContentsModal, type BinOps } from "./rack-contents";
 
 const SNAP_KEY = "wh3d.snap";
@@ -343,6 +345,96 @@ export function WarehouseView() {
   const partSpot = useRef<{ id: string; rect: { pos_x: number; pos_y: number; width: number; depth: number } } | null>(null);
   /** ของติดผนังระหว่างลาก: ตำแหน่ง/หันหน้าใหม่ตามผนัง */
   const itemSpot = useRef<{ id: string; rect: { pos_x: number; pos_y: number; width: number; depth: number; rot: number } } | null>(null);
+
+  // ── ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 ข้อเสนอ 1-5: R หมุน · เงาเขียว/แดง · Shift วางต่อ · เทมเพลตชั้นวางด้วย) ──
+  const [held, setHeld] = useState<(HoldSpec & { rot: number }) | null>(null);
+  const heldRef = useRef(held); heldRef.current = held;
+  /** จุดล่าสุดที่เงาอยู่ (มือถือ: แตะพื้นย้ายเงา แล้วกด "วางตรงนี้") */
+  const placeAtRef = useRef<{ x: number; y: number } | null>(null);
+  const heldBase = (h: HoldSpec) => {
+    if (h.kind === "part") { const d = PART_DEFAULT[h.key]; return { w: d.w, d: d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? 1.4 : h.key === "door" ? 2.1 : 2.4 }; }
+    if (h.kind === "item") { const d = ITEM_DEF[h.key]; return { w: Math.min(d.w, area.w), d: Math.min(d.d, area.d), h: d.h }; }
+    if (h.kind === "tpl") return { w: Math.min(h.tpl.width, area.w), d: Math.min(h.tpl.depth, area.d), h: 2 };
+    return { w: Math.min(3, area.w), d: Math.min(1, area.d), h: 2 };
+  };
+  const heldLabel = (h: HoldSpec) => (h.kind === "part" ? PART_KIND_LABEL[h.key] : h.kind === "item" ? ITEM_DEF[h.key].label : h.kind === "tpl" ? h.tpl.name : "ชั้นวาง");
+  /** ของที่ถือ + จุดกลาง (cx, cy) → ที่จะวางจริง (ปัดตามระยะปัด · ประตู/ของติดผนังเกาะผนังใกล้สุด) + วางได้ไหม */
+  const heldSpot = (h: HoldSpec & { rot: number }, cx: number, cy: number): { spot: PlaceSpot; ok: boolean; z: number; h: number } | null => {
+    if (!floor) return null;
+    const b = heldBase(h), odd = h.rot % 2 === 1;
+    const w = odd ? b.d : b.w, d = odd ? b.w : b.d;
+    const st = h.kind === "item" ? Math.min(snapStep, 0.25) : snapStep;
+    const clampTo = (v: number, max: number) => Math.min(Math.max(0, v), Math.max(0, max));
+    const box = (): PlaceSpot => ({ pos_x: clampTo(snapTo(cx - w / 2, st), area.w - w), pos_y: clampTo(snapTo(cy - d / 2, st), area.d - d), width: w, depth: d });
+    if (h.kind === "part") {
+      const part = (sp: PlaceSpot): WhFloorPart => ({ id: "new", floor_id: floor.id, kind: h.key, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth });
+      if (isOpening(h.key)) {
+        const sp = snapOpening(b.w, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
+        if (!sp) return { spot: box(), ok: false, z: 0, h: b.h };
+        const spot: PlaceSpot = { pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth };
+        return { spot, ok: partFits(part(spot), floorParts, solidForParts, area.w, area.d), z: 0, h: b.h };
+      }
+      const spot = box();
+      return { spot, ok: partFits(part(spot), floorParts, solidForParts, area.w, area.d), z: 0, h: b.h };
+    }
+    if (h.kind === "item") {
+      const def = ITEM_DEF[h.key];
+      const draft = (sp: PlaceSpot): WhFloorItem => ({ id: "new", floor_id: floor.id, kind: h.key, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth, height: def.h, elev: sp.elev ?? 0, rot: sp.rot ?? 0, color: null, levels: def.storage?.levels ?? 1, bins: def.storage?.bins ?? 1 });
+      if (def.wall) {
+        const sp = snapWallItem({ w: def.w, d: def.d }, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
+        if (!sp) return { spot: box(), ok: false, z: def.wall.elev, h: def.h };
+        const spot: PlaceSpot = { ...sp, elev: def.wall.elev };
+        return { spot, ok: itemFits(draft(spot), floorItems, floorRacks, floorParts, area.w, area.d), z: def.wall.elev, h: def.h };
+      }
+      const spot: PlaceSpot = { ...box(), rot: h.rot % 4 };
+      const it = draft(spot);
+      spot.elev = itemElevation(it, floorItems, floorZones);
+      return { spot, ok: itemFits(it, floorItems, floorRacks, floorParts, area.w, area.d), z: spot.elev, h: def.h };
+    }
+    const spot = box();
+    return { spot, ok: canPlace(spot, [...floorRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
+  };
+  const placeAt = (cx: number, cy: number) => {
+    const h = heldRef.current; if (!h) return null;
+    const r = heldSpot(h, cx, cy); if (!r) return null;
+    return { rect: { x: r.spot.pos_x, y: r.spot.pos_y, w: r.spot.width, d: r.spot.depth }, ok: r.ok, z: r.z, h: r.h };
+  };
+  /** วางของที่ถือ ณ จุดนี้ · keep (Shift) = ถือต่อวางชิ้นถัดไป · วางแล้ว Ctrl+Z ย้อนได้ */
+  const placeHeld = (cx: number, cy: number, keep: boolean) => {
+    const h = heldRef.current; if (!h) return;
+    const r = heldSpot(h, cx, cy);
+    if (!r || !r.ok) { warn("ตรงนี้วางไม่ได้ (ชนของอื่น / นอกพื้น / ไม่ติดผนัง) — ย้ายไปจุดที่เงาเป็นสีเขียว"); return; }
+    if (h.kind === "part") api.addPart(h.key, r.spot);
+    else if (h.kind === "item") api.addItem(h.key, r.spot);
+    else if (h.kind === "tpl") api.addFromTemplate(h.tpl, r.spot);
+    else api.addRack(r.spot);
+    if (!keep) setHeld(null);
+  };
+  const rotateHeld = () => setHeld((h) => (h ? { ...h, rot: (h.rot + 1) % 4 } : h));
+  // ออกจากโหมดจัดผัง / เปลี่ยนชั้น = เลิกถือ
+  useEffect(() => { setHeld(null); placeAtRef.current = null; }, [editable, nav.level, floor?.id]);
+  const heldKeyStr = held ? holdKey(held) : null;
+  const stageModel = useMemo(() => {
+    if (!model || !held || !editable || nav.level !== "floor") return model;
+    const b = heldBase(held);
+    return { ...model, placing: { w: held.rot % 2 ? b.d : b.w, d: held.rot % 2 ? b.w : b.d, h: b.h, at: placeAtRef.current ?? undefined } };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, held, editable, nav.level]);
+
+  // แผงขวา: ลากเส้นแบ่งปรับกว้าง (ของกลาง SplitHandle · จำต่อคน) + พับเก็บได้ · มือถือ: ลากขีดใต้ภาพปรับสูงภาพ
+  const panelSplit = useSplitWidth("warehouse3d_panel", { min: 260, reserve: 480 });
+  const [panelFolded, setPanelFolded] = useUserPref<boolean>("warehouse3d_panel_folded", false, (v) => (typeof v === "boolean" ? v : null));
+  const [stageH, setStageH] = useState<number | null>(null);
+  useEffect(() => { try { const v = Number(window.localStorage.getItem("wh3d.stageH")); if (v >= 200) setStageH(v); } catch { /* ไม่เป็นไร */ } }, []);
+  const stageGrip = (e: { currentTarget: HTMLDivElement; clientY: number; pointerId: number }) => {
+    const el = e.currentTarget; const y0 = e.clientY;
+    const h0 = stageH ?? Math.round(window.innerHeight * 0.52);
+    try { el.setPointerCapture(e.pointerId); } catch { /* ไม่เป็นไร */ }
+    let last = h0;
+    const mv = (ev: PointerEvent) => { last = Math.round(Math.min(window.innerHeight * 0.85, Math.max(200, h0 + ev.clientY - y0))); setStageH(last); };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); try { window.localStorage.setItem("wh3d.stageH", String(last)); } catch { /* ไม่เป็นไร */ } };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
+  };
   /** เตือนวางของในโซนห้ามเข้า (ข้อเสนอ 1 · ไม่บล็อก) */
   const warnNogo = (r: { pos_x: number; pos_y: number; width: number; depth: number }) => { const z = nogoHits(r, floorZones); if (z.length) toast.warning(`วางในโซนห้ามเข้า "${z[0].label || "ห้ามเข้า"}" — ตรวจดูอีกครั้ง`); };
   /** ตัวที่เลือกอยู่ทั้งหมด (ชั้นวาง/โซนพื้นในชั้นนี้) */
@@ -526,6 +618,15 @@ export function WarehouseView() {
   };
   const defaultZone = () => zoneFilter ?? data?.stockZones.find((z) => z.kind === "fg")?.id ?? null;
   const api: EditApi = {
+    hold: (h) => {
+      if (!h) { setHeld(null); return; }
+      const key = holdKey(h);
+      setHeld((cur) => (cur && holdKey(cur) === key ? null : { ...h, rot: 0 }));
+      setSel(null); setMulti([]); setTool("select");
+      // จอแคบ (แผงอยู่ใต้ภาพ) → เลื่อนให้เห็นภาพ จะได้แตะพื้นวาง
+      if (typeof window !== "undefined" && window.innerWidth < 1024) document.querySelector("[data-wh3d-stage]")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+    held: heldKeyStr,
     addSite: () => {
       const id = newId();
       const s: WhSite = { id, name: `สาขา ${(tree?.sites.length ?? 0) + 1}`, sort: (tree?.sites.length ?? 0), grid_w: 40, grid_d: 28 };
@@ -627,11 +728,11 @@ export function WarehouseView() {
       commit((t) => ({ ...t, floors: t.floors.filter((v) => v.id !== id) }), [{ kind: "building", id: f.building_id }], `ลบชั้น ${f.name}`);
       toast.undo(`ย้ายชั้น ${f.name} ไปถังขยะแล้ว`, undo);
     },
-    addRack: () => {
+    addRack: (at) => {
       if (!tree || !floor) return;
       const racks = tree.racks.filter((r) => r.floor_id === floor.id);
-      const w = Math.min(3, area.w), d = Math.min(1, area.d);
-      const spot = findFreeSpot(w, d, [...racks, ...blockers, ...tree.zones.filter((z) => z.floor_id === floor.id)], area.w, area.d) ?? findFreeSpot(w, d, [...racks, ...blockers], area.w, area.d);
+      const w = at?.width ?? Math.min(3, area.w), d = at?.depth ?? Math.min(1, area.d);
+      const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, [...racks, ...blockers, ...tree.zones.filter((z) => z.floor_id === floor.id)], area.w, area.d) ?? findFreeSpot(w, d, [...racks, ...blockers], area.w, area.d);
       if (!spot) { warn("พื้นชั้นนี้เต็มแล้ว"); return; }
       const r: WhRack = { id: newId(), floor_id: floor.id, code: nextRackCode(racks.map((x) => x.code)), pos_x: spot.x, pos_y: spot.y, width: w, depth: d, levels: 4, bins: 3, warehouse_id: defaultZone(), color: null, level_heights: null };
       commit((t) => ({ ...t, racks: [...t.racks, r] }), [{ kind: "floor", id: floor.id }], `เพิ่มชั้นวาง ${r.code}`);
@@ -792,11 +893,12 @@ export function WarehouseView() {
       toast.undo(`ย้าย${z.label}ไปถังขยะแล้ว`, undo);
     },
     // ── โครงอาคาร ──
-    addPart: (kind: WhPartKind) => {
+    addPart: (kind: WhPartKind, at?: PlaceSpot) => {
       if (!floor) return;
       const def = PART_DEFAULT[kind];
-      let rect: { pos_x: number; pos_y: number; width: number; depth: number } | null = null;
-      if (isOpening(kind)) {
+      let rect: { pos_x: number; pos_y: number; width: number; depth: number } | null = at ? { pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth } : null;
+      if (rect) { /* วางจากของที่ถือ (ตรวจแล้วตอนวาง) */ }
+      else if (isOpening(kind)) {
         // ช่องเปิด: ไล่หาที่ว่างบนผนัง (หน้า → หลัง → ซ้าย → ขวา → ผนังภายใน) จากกลางผนังออกไป
         const segs = wallSegments(floorParts, area.w, area.d);
         const order = [segs[1], segs[0], segs[2], segs[3], ...segs.slice(4)];
@@ -895,9 +997,18 @@ export function WarehouseView() {
       api.moveBy(dx, dy);
     },
     // ── วัตถุ (รอบ 2.5) ──
-    addItem: (kind: WhItemKind) => {
+    addItem: (kind: WhItemKind, at?: PlaceSpot) => {
       if (!floor) return;
       const def = ITEM_DEF[kind];
+      if (at) {
+        // วางจากของที่ถือ (ตรวจแล้วตอนวาง) · ของติดผนัง = ไม่ตั้งรหัส (เหมือนเพิ่มแบบเดิม)
+        const used = [...floorRacks.map((r) => r.code), ...floorItems.map((x) => x.label).filter(Boolean)];
+        const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind, label: def.wall ? "" : kind === "box_stack" ? nextRackCode(used, "K") : nextItemCode(kind, used),
+          pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth, height: def.h, elev: at.elev ?? 0, rot: at.rot ?? 0, color: null, levels: def.storage?.levels ?? 1, bins: def.storage?.bins ?? 1 };
+        commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${def.label}`);
+        setMulti([]); setSel({ kind: "item", id: ni.id });
+        return;
+      }
       const w = Math.min(def.w, area.w), d = Math.min(def.d, area.d);
       // ของชิ้นเล็ก: วางบนโต๊ะว่างก่อน (โต๊ะคอม/โต๊ะทำงาน/โต๊ะแพ็ก) · ไม่มีโต๊ะ = พื้นว่าง
       let spot: { x: number; y: number } | null = null;
@@ -1098,10 +1209,10 @@ export function WarehouseView() {
     },
     setSearchHits: (ids) => setSearchHits(ids),
     // ── เทมเพลตชั้นวาง ──
-    addFromTemplate: (tpl: WhRackTemplate) => {
+    addFromTemplate: (tpl: WhRackTemplate, at?: PlaceSpot) => {
       if (!tree || !floor) return;
-      const w = Math.min(tpl.width, area.w), d = Math.min(tpl.depth, area.d);
-      const spot = findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, snapStep) ?? findFreeSpot(w, d, [...floorRacks, ...blockers], area.w, area.d, snapStep);
+      const w = at?.width ?? Math.min(tpl.width, area.w), d = at?.depth ?? Math.min(tpl.depth, area.d);
+      const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, [...floorRacks, ...blockers, ...floorZones], area.w, area.d, snapStep) ?? findFreeSpot(w, d, [...floorRacks, ...blockers], area.w, area.d, snapStep);
       if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับชั้นวางแบบนี้"); return; }
       const r: WhRack = { id: newId(), floor_id: floor.id, code: nextRackCode(floorRacks.map((x) => x.code)), pos_x: spot.x, pos_y: spot.y, width: w, depth: d, levels: tpl.levels, bins: tpl.bins,
         warehouse_id: tpl.warehouse_id ?? defaultZone(), color: tpl.color, level_heights: tpl.level_heights };
@@ -1276,6 +1387,7 @@ export function WarehouseView() {
     if (!editable || nav.level !== "floor") return;
     if (mod && k === "d") { e.preventDefault(); if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else if (selectedIds.length) api.duplicate(); return; }
     if (mod || e.altKey) return;
+    if (k === "escape" && heldRef.current) { setHeld(null); return; }
     if (k === "escape") { if (preview) setPreview(null); clearSel(); setPickMany(false); return; }
     if (sel?.kind === "box") {
       if (k === "delete" || k === "backspace") { e.preventDefault(); const bx = (data?.boxes ?? []).find((b) => b.id === sel.id); if (bx) void api.deleteBox(bx); }
@@ -1361,7 +1473,7 @@ export function WarehouseView() {
         { key: "rail", icon: "i:minus", label: "วาดราวกั้น", hotkey: "G", active: tool === "rail", onClick: () => setTool("rail") }] : []),
     ] },
     ...(editable && nav.level === "floor" ? [{ key: "obj", label: "ชิ้นที่เลือก", tools: [
-      { key: "rotate", icon: "i:refresh", label: "หมุน 90°", hotkey: "R", disabled: !rotTarget, onClick: () => { if (rotTarget) onRotate(rotTarget); } },
+      { key: "rotate", icon: "i:refresh", label: held ? "หมุนของที่ถือ 90°" : "หมุน 90°", hotkey: "R", disabled: !rotTarget && !held, onClick: () => { if (heldRef.current) rotateHeld(); else if (rotTarget) onRotate(rotTarget); } },
       { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !dupOk, onClick: () => { if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else api.duplicate(); } },
     ] }] : []),
     ...(editable ? [{ key: "hist", label: "ประวัติ", tools: [
@@ -1509,18 +1621,42 @@ export function WarehouseView() {
               </div>
 
               <FullscreenStage fs={fs} className="">
-              <div className={`flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] ${fs.on ? "min-h-0 flex-1" : ""}`}>
-                <Warehouse3D model={model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
+              <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_40px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
+                style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
+                <Warehouse3D model={stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} onDrawWall={drawWall} tool={tool}
+                  placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={(x, y) => { placeAtRef.current = { x, y }; }} onPlaceCancel={() => setHeld(null)}
+                  bottomBar={held ? (
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
+                      <span className="font-medium text-blue-700">ถือ: {heldLabel(held)}</span>
+                      <span className="hidden text-slate-500 md:inline">คลิกพื้น = วาง · Shift+คลิก = วางต่อ · R = หมุน · Esc / คลิกขวา = ยกเลิก</span>
+                      <span className="text-slate-500 md:hidden">แตะพื้นตรงที่จะวาง</span>
+                      <button type="button" onClick={() => { const a = placeAtRef.current ?? { x: area.w / 2, y: area.d / 2 }; placeHeld(a.x, a.y, false); }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700 md:hidden"><Icon name="check" />วางตรงนี้</button>
+                      <button type="button" onClick={rotateHeld} title="หมุน 90° (R)" aria-label="หมุน 90°" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="rotate-clockwise" /></button>
+                      <button type="button" onClick={() => setHeld(null)} title="ยกเลิก (Esc)" aria-label="ยกเลิกการวาง" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
+                    </div>
+                  ) : undefined}
                   toolbox={<BoardToolbox prefKey="warehouse3d_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
                   corner={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}
-                  className={fs.on ? "min-h-[320px] flex-1 border border-slate-200 lg:h-full" : "h-[52vh] min-h-[320px] border border-slate-200 lg:h-[calc(100vh-200px)]"}>
+                  className={fs.on ? "min-h-[320px] flex-1 border border-slate-200 lg:h-full" : "h-[var(--wh-h,52vh)] min-h-[200px] border border-slate-200 lg:h-[calc(100vh-200px)] lg:min-h-[320px]"}>
                   {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
                   {gaps && <GapBadge gaps={gaps} />}
                   {editable && pickMany && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">โหมดเลือกหลายตัว — แตะเพื่อเพิ่ม/เอาออก</span>}
                   {preview && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs text-white">กำลังดูเวอร์ชัน {preview.label || fmtTime(preview.created_at)} — กรอบส้ม = จะเปลี่ยน · แดง = จะหายไป</span>}
                 </Warehouse3D>
-                <div className={`min-w-0 lg:overflow-y-auto ${fs.on ? "max-h-[40vh] lg:max-h-none" : "lg:max-h-[calc(100vh-200px)]"}`}>
+                {/* มือถือ: ลากขีดนี้ปรับความสูงภาพ (แผงข้างล่างได้ที่มากขึ้น/น้อยลง) · จอใหญ่: เส้นแบ่งลากปรับกว้างแผงขวา */}
+                {!fs.on && <div onPointerDown={stageGrip} role="separator" aria-orientation="horizontal" aria-label="ปรับความสูงภาพ" title="ลากเพื่อปรับความสูงภาพ"
+                  className="-my-1.5 flex h-5 cursor-row-resize touch-none items-center justify-center lg:hidden"><span className="h-1 w-10 rounded-full bg-slate-300" /></div>}
+                {panelFolded ? <div className="hidden lg:block" /> : <SplitHandle split={panelSplit} label="ปรับความกว้างแผง" />}
+                {panelFolded ? (
+                  <button type="button" onClick={() => setPanelFolded(false)} title="เปิดแผงจัดผัง" aria-label="เปิดแผง"
+                    className="hidden flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white pt-3 text-slate-500 hover:bg-blue-50 hover:text-blue-700 lg:flex"><Icon name="layout-sidebar-right-expand" /><span className="text-xs [writing-mode:vertical-rl]">เปิดแผง</span></button>
+                ) : null}
+                <div className={`min-w-0 lg:overflow-y-auto ${panelFolded ? "lg:hidden" : ""} ${fs.on ? "max-h-[40vh] lg:max-h-none" : "lg:max-h-[calc(100vh-200px)]"}`}>
+                  <div className="mb-2 hidden justify-end lg:flex">
+                    <button type="button" onClick={() => setPanelFolded(true)} title="พับแผงเก็บข้าง (ภาพกว้างขึ้น)" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right-collapse" />พับแผง</button>
+                  </div>
                   {editable
                     ? <EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
