@@ -24,8 +24,9 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate };
-export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : "rack");
+export type HoldSpec = { kind: "part"; key: WhPartKind } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
+  | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem };
+export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : "rack");
 /** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 
@@ -965,6 +966,15 @@ function BoxRow({ b, onClick, on }: { b: WhBox; onClick: () => void; on?: boolea
   );
 }
 
+/** ปุ่ม "หยิบ" ท้ายแถวกล่อง (ข้อเสนอ 1) — กดแล้วกล่องติดเมาส์ไปวางบนกอง/ชั้นวาง/พื้น */
+function HoldBoxBtn({ b, api }: { b: WhBox; api: EditApi }) {
+  const on = api.held === `box:${b.id}`;
+  return (
+    <button type="button" onClick={() => api.hold({ kind: "box", box: b })} aria-pressed={on} title="หยิบไปวาง (คลิกกอง / ชั้นวาง / พื้น)"
+      className={`${btn} h-8 shrink-0 px-2 text-xs ${on ? heldCls : ""}`}><Icon name="hand-click" />หยิบ</button>
+  );
+}
+
 /** โหมดดูของ: รายละเอียดกล่อง (อ่านอย่างเดียว) */
 function BoxInfo({ bx, tree, boxes, onClear }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; onClear: () => void }) {
   void boxes;
@@ -1036,8 +1046,12 @@ function StackCard({ stack, boxes, sizes, api }: { stack: WhFloorItem; boxes: Wh
         <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ stack_id: stack.id }, size)}><Icon name="plus" />ซ้อนกล่อง</button>
       </div>
       <div className="mt-2 space-y-1">
-        {list.slice().reverse().map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-10 shrink-0 text-[11px] text-slate-500">ชั้น {b.layer}</span><BoxRow b={b} onClick={() => api.findBox(b)} /></div>)}
+        {list.slice().reverse().map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-10 shrink-0 text-[11px] text-slate-500">ชั้น {b.layer}</span><BoxRow b={b} onClick={() => api.findBox(b)} /><HoldBoxBtn b={b} api={api} /></div>)}
       </div>
+      {list.length > 0 && (
+        <button type="button" onClick={() => api.hold({ kind: "stack", stack })} aria-pressed={api.held === `stack:${stack.id}`} title="หยิบทั้งกองไปซ้อนบนกองอื่น หรือย้ายไปที่ว่าง"
+          className={`${btn} mt-2 w-full ${api.held === `stack:${stack.id}` ? heldCls : ""}`}><Icon name="stack-2" />{api.held === `stack:${stack.id}` ? "คลิกกองที่จะซ้อน / ที่ว่าง…" : `ย้ายทั้งกอง (${list.length} ใบ)`}</button>
+      )}
       {list.length > 0 && <a href={labelsHref(list.map((b) => b.id))} target="_blank" rel="noopener" className={`${btn} mt-2 w-full`}><Icon name="printer" />พิมพ์ป้ายทั้งกอง ({list.length})</a>}
     </div>
   );
@@ -1060,7 +1074,7 @@ function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox
         <div className="min-w-0 flex-1"><SizeSelect value={size?.id ?? ""} sizes={sizes} onPick={(sz) => setSizeId(sz.id)} /></div>
         <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ rack_id: rack.id, level: Math.min(level, rack.levels), bin: Math.min(bin, rack.bins) }, size)}><Icon name="plus" />เพิ่มกล่อง</button>
       </div>
-      {inRack.length > 0 && <div className="mt-2 space-y-1">{inRack.map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-[11px] text-slate-500">ร.{b.level} ช.{b.bin}</span><BoxRow b={b} onClick={() => api.findBox(b)} /></div>)}</div>}
+      {inRack.length > 0 && <div className="mt-2 space-y-1">{inRack.map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-[11px] text-slate-500">ร.{b.level} ช.{b.bin}</span><BoxRow b={b} onClick={() => api.findBox(b)} /><HoldBoxBtn b={b} api={api} /></div>)}</div>}
     </div>
   );
 }
@@ -1123,7 +1137,18 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
       )}
       <div className="pt-2 text-sm text-slate-500">สีกล่อง</div>
       <Swatches value={bx.color ?? null} onPick={(c) => api.saveBox(bx.id, { color: c })} auto={{ label: "ตามสินค้า", color: boxColor({ ...bx, color: null }) }} />
-      <div className="mt-2 text-sm font-medium text-slate-700">ย้ายไป</div>
+      <button type="button" onClick={() => api.hold({ kind: "box", box: bx })} aria-pressed={api.held === `box:${bx.id}`}
+        className={`${btn} mt-3 w-full ${api.held === `box:${bx.id}` ? heldCls : ""}`}><Icon name="hand-click" />{api.held === `box:${bx.id}` ? "คลิกกอง / ชั้นวาง / พื้น เพื่อวาง…" : "หยิบกล่องนี้ไปวาง"}</button>
+      {(() => {
+        // อยู่ในกอง = ย้ายทั้งกองได้จากตรงนี้ด้วย (ข้อเสนอ 5 · เลือกกล่องง่ายกว่าเลือกฐานกอง)
+        const st = bx.stack_id ? stacks.find((x) => x.id === bx.stack_id) : undefined;
+        const n = st ? boxesOfStack(boxes, st.id).length : 0;
+        if (!st || n < 2) return null;
+        const on = api.held === `stack:${st.id}`;
+        return <button type="button" onClick={() => api.hold({ kind: "stack", stack: st })} aria-pressed={on} title="หยิบทั้งกองไปซ้อนบนกองอื่น หรือย้ายไปที่ว่าง"
+          className={`${btn} mt-1 w-full ${on ? heldCls : ""}`}><Icon name="stack-2" />{on ? "คลิกกองที่จะซ้อน / ที่ว่าง…" : `ย้ายทั้งกอง ${st.label || ""} (${n} ใบ)`}</button>;
+      })()}
+      <div className="mt-2 text-sm font-medium text-slate-700">หรือเลือกที่ย้ายไป</div>
       <select className={input} value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
         <option value="">— เลือกกองหรือชั้นวาง —</option>
         <optgroup label="กองกล่อง">{stacks.filter((st) => st.id !== bx.stack_id).map((st) => <option key={st.id} value={`s:${st.id}`}>กอง {st.label} ({boxesOfStack(boxes, st.id).length} ใบ)</option>)}</optgroup>
@@ -1146,8 +1171,10 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
 }
 
 /** ค้นของในกล่องทุกตึก (ข้อเสนอ 1) — เลือกผล = ไปชั้นนั้น + ไฮไลต์กล่อง */
-export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickBin }: {
+export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickBin, onHold }: {
   tree: WhLayoutTree; boxes: WhBox[]; onPick: (bx: WhBox, all: WhBox[]) => void; onClear: () => void;
+  /** โหมดจัดผัง: ปุ่ม "หยิบ" ในผลค้น (ข้อเสนอ 4) */
+  onHold?: (bx: WhBox) => void;
   /** ของที่วางตรงในช่อง (ข้อเสนอ 2: ค้นเจอด้วย → ไปชั้นนั้น + ไฮไลต์ช่อง) */
   binItems?: WhBinItem[]; onPickBin?: (it: WhBinItem, all: WhBinItem[]) => void;
 }) {
@@ -1182,10 +1209,13 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
             const s = q.trim().toLowerCase();
             const hit = b.contents.find((x) => (x.code ?? "").toLowerCase().includes(s) || (x.name ?? "").toLowerCase().includes(s));
             return (
-              <button key={b.id} type="button" onClick={() => { onPick(b, res); setOpen(false); }} className="block w-full rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">
-                <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm" style={{ background: boxColor(b) }} /><b className="font-medium">{b.code}</b>{hit && <span className="truncate text-slate-600">{hit.code} ×{fmt(hit.qty)}</span>}</span>
-                <span className="block truncate text-[11px] text-slate-500">{boxWhere(b, tree)}</span>
-              </button>
+              <div key={b.id} className="flex items-center gap-1">
+                <button type="button" onClick={() => { onPick(b, res); setOpen(false); }} className="block min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left hover:bg-slate-50">
+                  <span className="flex items-center gap-1.5 text-sm"><span className="h-3 w-3 rounded-sm" style={{ background: boxColor(b) }} /><b className="font-medium">{b.code}</b>{hit && <span className="truncate text-slate-600">{hit.code} ×{fmt(hit.qty)}</span>}</span>
+                  <span className="block truncate text-[11px] text-slate-500">{boxWhere(b, tree)}</span>
+                </button>
+                {onHold && <button type="button" onClick={() => { onHold(b); setOpen(false); }} title="หยิบไปวาง" className={`${btn} h-8 shrink-0 px-2 text-xs`}><Icon name="hand-click" />หยิบ</button>}
+              </div>
             );
           })}
           {res.length > 30 && <div className="p-2 text-xs text-slate-500">และอีก {res.length - 30} กล่อง — พิมพ์ให้เจาะจงขึ้น</div>}
