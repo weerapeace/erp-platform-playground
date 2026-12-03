@@ -21,6 +21,7 @@ import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import type { BomComponent } from "@/app/api/bom/components/route";
+import { LiveCameraSearch } from "./live-camera";
 
 const ComponentPicker = dynamic(() => import("@/components/material-picker").then((m) => m.ComponentPicker), { ssr: false });
 
@@ -82,6 +83,9 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
   const [tag, setTag] = useState<BomComponent | null>(null);   // ไม่เจอ → รหัสที่จะผูกรูป
   const [saving, setSaving] = useState(false);
   const [drag, setDrag] = useState(false);
+  // กล้องสด (ค่าเริ่มเมื่อเครื่องเปิดกล้องในเว็บได้) · เปิดไม่ได้ = กลับไปโหมดถ่าย/อัปโหลด
+  const [live, setLive] = useState(() => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia);
+  const chipRef = useRef(chip); chipRef.current = chip;
 
   useEffect(() => {
     if (!active) return;
@@ -92,8 +96,9 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
 
   const codesFor = useCallback((c: string) => (c === "_slot" ? allowedGroupCodes ?? [] : c ? [c] : []), [allowedGroupCodes]);
 
-  const search = useCallback(async (img: Blob, c: string) => {
-    setBusy(true); setErr(null); setHits(null); setOpen(null);
+  const search = useCallback(async (img: Blob, c: string, keep = false) => {
+    setBusy(true); setErr(null); setOpen(null);
+    if (!keep) setHits(null);   // กล้องสด: คงผลเดิมไว้ระหว่างค้นภาพใหม่ (ไม่กระพริบ)
     try {
       const fd = new FormData();
       fd.append("image", img, "photo.jpg");
@@ -131,7 +136,13 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
     return () => window.removeEventListener("paste", onPaste);
   }, [active, takeFile]);
 
-  const changeChip = (c: string) => { setChip(c); if (photo) void search(photo, c); };
+  const changeChip = (c: string) => { setChip(c); if (photo) void search(photo, c, live); };
+
+  // ภาพนิ่งจากกล้องสด — อยู่ในหน่วยความจำเท่านั้น (ใช้ผูกรูปได้ถ้าคนกด "ใช้รูปนี้…" เอง)
+  const onLiveFrame = useCallback(async (b: Blob) => {
+    setPhoto(b); setTag(null);
+    await search(b, chipRef.current, true);
+  }, [search]);
 
   const tagPhoto = async () => {
     if (!photo || !tag) return;
@@ -171,10 +182,21 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
       <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden"
         onChange={(e) => { void takeFile(e.target.files?.[0]); e.target.value = ""; }} />
 
+      <div className="flex gap-1 text-[12px]">
+        {([[true, "camera", "กล้องสด"], [false, "upload", "ถ่าย/อัปโหลดรูป"]] as const).map(([v, ic, lb]) => (
+          <button key={lb} type="button" onClick={() => setLive(v)} aria-pressed={live === v}
+            className={`h-8 px-3 rounded-full border inline-flex items-center gap-1 ${live === v ? "bg-blue-50 border-blue-300 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+            <Icon name={ic} size={14} /> {lb}
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-col sm:flex-row gap-3">
-        {/* ซ้าย: รูปที่ถ่าย + ตัวกรอง */}
-        <div className="sm:w-44 shrink-0 space-y-2">
-          <div onClick={() => fileRef.current?.click()}
+        {/* ซ้าย: กล้องสด หรือ รูปที่ถ่าย + ตัวกรอง */}
+        <div className={`${live ? "sm:w-[56%]" : "sm:w-44"} shrink-0 space-y-2`}>
+          {live && <LiveCameraSearch active={active && live} busy={busy} onFrame={onLiveFrame}
+            onUnavailable={(m) => { toast.error(m); setLive(false); }} />}
+          {!live && <><div onClick={() => fileRef.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); void takeFile(e.dataTransfer.files?.[0]); }}
             className={`relative h-36 sm:h-40 rounded-lg border-2 border-dashed flex items-center justify-center cursor-pointer overflow-hidden ${drag ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-slate-50 hover:border-slate-300"}`}>
@@ -190,7 +212,7 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
             <button type="button" onClick={() => fileRef.current?.click()} className="w-full h-8 text-xs border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center justify-center gap-1">
               <Icon name="refresh" size={14} /> ถ่ายใหม่
             </button>
-          )}
+          )}</>}
           <div>
             <div className="text-[11px] text-slate-500 mb-1">กรองหมวดก่อนค้น</div>
             <div className="flex flex-wrap gap-1">
@@ -205,10 +227,10 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
 
         {/* ขวา: ผลค้นหา */}
         <div className="flex-1 min-w-0">
-          {!photo && !busy && <div className="h-full min-h-[8rem] flex items-center justify-center text-sm text-slate-400 text-center px-4">ถ่ายรูปอะไหล่ในมือ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดให้เลือก</div>}
-          {busy && <div className="py-10 text-center text-sm text-slate-400">กำลังหาตัวที่หน้าตาใกล้ที่สุด…</div>}
+          {!photo && !busy && <div className="h-full min-h-[8rem] flex items-center justify-center text-sm text-slate-400 text-center px-4">{live ? "ส่องอะไหล่ให้อยู่ในกรอบเขียว ถือนิ่ง ๆ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดเอง" : "ถ่ายรูปอะไหล่ในมือ แล้วระบบจะโชว์ตัวที่หน้าตาใกล้ที่สุดให้เลือก"}</div>}
+          {busy && !hits && <div className="py-10 text-center text-sm text-slate-400">กำลังหาตัวที่หน้าตาใกล้ที่สุด…</div>}
           {err && <div className="px-3 py-2 text-[12px] rounded-lg bg-red-50 text-red-700">{err}</div>}
-          {hits && !busy && (
+          {hits && (!busy || live) && (
             <>
               <div className="text-[12px] text-slate-500 mb-1.5">{hits.length ? `คล้ายที่สุด ${hits.length} อันดับ · ${mode === "pick" ? "กดเพื่อเลือก" : "กดเพื่อดูที่เก็บ"}` : "ยังไม่พบตัวที่หน้าตาใกล้ — ลองเปลี่ยนหมวด หรือผูกรูปกับรหัสด้านล่าง"}</div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[46vh] overflow-y-auto pr-1">
@@ -245,7 +267,7 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
           )}
 
           {/* ไม่เจอตัวที่ใช่ → ผูกรูปนี้กับรหัส (ครั้งหน้าค้นเจอ) */}
-          {photo && !busy && (
+          {photo && (!busy || live) && (
             <div className="mt-3 p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
               <div className="text-[12px] text-amber-800">ไม่เจอตัวที่ใช่? เลือกรหัสที่ถูก แล้วกด “ใช้รูปนี้เป็นรูปของรหัสนี้” — ครั้งหน้าค้นเจอ</div>
               <div className="flex flex-col sm:flex-row gap-2">
@@ -265,11 +287,15 @@ export function ImageSearchPanel({ active = true, mode = "pick", onPick, allowed
   );
 }
 
-export function ImageSearchModal({ open, onClose, onPick, allowedGroupCodes }: {
+export function ImageSearchModal({ open, onClose, onPick, allowedGroupCodes, zIndex, hint }: {
   open: boolean; onClose: () => void; onPick: (c: BomComponent) => void; allowedGroupCodes?: string[];
+  /** เปิดจากในป๊อปอื่น/ดรอปดาวน์ลอย (เช่น SkuPicker) ให้อยู่ชั้นบน */
+  zIndex?: number;
+  /** บรรทัดบอกเพิ่มใต้หัวป๊อป */
+  hint?: string;
 }) {
   return (
-    <ERPModal open={open} onClose={onClose} size="lg" title="ค้นวัตถุดิบด้วยรูป"
+    <ERPModal open={open} onClose={onClose} size="xl" title="ค้นด้วยกล้อง / รูป" zIndex={zIndex} description={hint}
       footer={<button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg ml-auto">ปิด</button>}>
       {open && <ImageSearchPanel active={open} mode="pick" allowedGroupCodes={allowedGroupCodes} onPick={(c) => { onPick(c); onClose(); }} />}
     </ERPModal>

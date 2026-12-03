@@ -8,6 +8,10 @@ import { FloatingDropdown, PICKER_PANEL, PICKER_PANEL_WIDE, PICKER_NAME_CLASS } 
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";   // "เคยใช้ล่าสุด" (ของกลาง)
 import { useScanInBox } from "@/components/scan-input/use-scan-in-box";   // ยิงบาร์โค้ดเข้าช่องค้น (แป้นไทยก็ถูก)
 import { exactScanMatch } from "@/lib/scan-burst";
+import dynamic from "next/dynamic";
+import { Icon } from "@/components/icon";
+// ค้นด้วยกล้อง/รูป (ของกลาง components/image-search) — โหลดตอนกดปุ่มกล้องครั้งแรก ไม่ถ่วงทุกหน้าที่มีช่องเลือก SKU
+const ImageSearchModal = dynamic(() => import("@/components/image-search").then((m) => m.ImageSearchModal), { ssr: false });
 
 // ---- Icons ----
 
@@ -241,6 +245,7 @@ export function SkuPicker({
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [imgOpen, setImgOpen] = useState(false);   // ป๊อปค้นด้วยกล้อง/รูป
   const boxRef = useRef<HTMLDivElement>(null);
 
   const SKU_PAGE = 24;
@@ -285,6 +290,14 @@ export function SkuPicker({
     void fetchPage(code, 0).then(({ rows }) => { const hit = exactScanMatch(rows, code); if (hit) select(hit); }).catch(() => {});
   });
 
+  // 📷 เลือกจากผลค้นด้วยกล้อง → ดึงข้อมูล SKU เต็ม (ราคา/Parent/หน่วย) ด้วยรหัสตรงตัว · ไม่เจอ = ใช้ข้อมูลจากผลค้น
+  const pickFromImage = useCallback((c: { id: string; code: string; name: string; image_key: string | null; uom_name: string | null }) => {
+    const fallback: SkuPickerValue = { id: c.id, code: c.code, name: c.name, uom_name: c.uom_name, image_key: c.image_key, image_url: skuImageUrl(c.image_key) };
+    void fetchPage(c.code, 0)
+      .then(({ rows }) => select(rows.find((r) => r.id === c.id) ?? fallback))
+      .catch(() => select(fallback));
+  }, [fetchPage, select]);
+
   // ยังไม่พิมพ์ค้นหา → โชว์ "เคยใช้ล่าสุด" ไว้บนสุด (ไม่ซ้ำกับรายการด้านล่าง)
   const recentShown = query.trim() ? [] : recent;
   const recentIds = new Set(recentShown.map((r) => r.id));
@@ -312,7 +325,9 @@ export function SkuPicker({
             <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"><IconSearch /></span>
             <input autoFocus type="text" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={scan.onKeyDown}
               placeholder="ค้นหา SKU / ชื่อสินค้า / ยิงบาร์โค้ด..."
-              className="w-full h-8 pl-7 pr-3 text-sm bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500" />
+              className="w-full h-8 pl-7 pr-10 text-sm bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500" />
+            <button type="button" onClick={() => { setOpen(false); setImgOpen(true); }} title="ค้นด้วยกล้อง / รูป (อะไหล่ · วัตถุดิบที่มีรูป)" aria-label="ค้นด้วยกล้อง"
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md text-blue-600 hover:bg-blue-50 flex items-center justify-center"><Icon name="camera" size={16} /></button>
           </div>
 
           <div className="max-h-64 overflow-y-auto">
@@ -371,6 +386,8 @@ export function SkuPicker({
           )}
         </div>
       </FloatingDropdown>
+      {imgOpen && <ImageSearchModal open={imgOpen} zIndex={1100} onClose={() => setImgOpen(false)} onPick={pickFromImage}
+        hint="ส่องของให้อยู่ในกรอบ ถือนิ่ง ๆ ระบบค้นเอง · ตอนนี้ค้นเจอเฉพาะอะไหล่/วัตถุดิบที่มีรูป (สินค้าสำเร็จรูปยังไม่ได้เก็บรูปเข้าระบบค้น)" />}
     </div>
   );
 }
