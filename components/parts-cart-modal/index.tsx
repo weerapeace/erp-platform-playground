@@ -14,7 +14,8 @@
  *
  *   <PartsCartModal open onClose={…} items={priceItems} onConfirm={(cart) => …} onItemsChanged={reload} canEdit />
  *   สูตรลงบรรทัด (บวกเข้าบรรทัดเดิม / บรรทัดใหม่) = lib/parts-cart applyCartToLines · คู่มือ docs/parts-cart.md
- * ใช้ที่: components/design-sheet-detail (ปุ่ม "เพิ่มอะไหล่" ใต้ตารางตีราคา)
+ *   · skuOnly (2026-12-03 ตาราง BOM "ตะกร้าอะไหล่"): เหลือแท็บ SKU จริงอย่างเดียว · ไม่โชว์ราคา (สูตรผลิตไม่ใช่ที่ดูต้นทุน) · confirmLabel = ข้อความปุ่มลง
+ * ใช้ที่: components/design-sheet-detail (ปุ่ม "เพิ่มอะไหล่" ใต้ตารางตีราคา) · app/master/bom/line-editor (ปุ่ม "ตะกร้าอะไหล่" · skuOnly)
  * ห้ามใช้: เลือกวัสดุชิ้นตัด/ผ้า (มีขนาด) → ช่องวัสดุในตาราง/MaterialAddSelect · วัตถุดิบ SKU จริง → MaterialPicker
  */
 import { useMemo, useState } from "react";
@@ -44,7 +45,11 @@ const ALL = "__all";
 const money = (v: number) => v.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const ICON: Record<PartsMode, string> = { count: "i:circle-dot", length: "i:line-dashed" };
 
-export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged, canEdit = true, onManage }: {
+export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged, canEdit = true, onManage, skuOnly = false, confirmLabel }: {
+  /** เหลือแท็บ "สต็อกจริง (SKU)" อย่างเดียว + ไม่โชว์ราคา (ใช้กับตารางสูตรผลิต BOM) */
+  skuOnly?: boolean;
+  /** ข้อความปุ่มลงตาราง (ไม่ส่ง = "ลงตารางตีราคา") */
+  confirmLabel?: string;
   open: boolean;
   onClose: () => void;
   /** วัสดุตีราคาทั้งหมด (ป๊อปกรองเหลือกลุ่มอะไหล่/ซิป/เทปเอง) */
@@ -75,7 +80,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
   const [delId, setDelId] = useState<string | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"parts" | "kits" | "sku">("parts");
+  const [tab, setTab] = useState<"parts" | "kits" | "sku">(skuOnly ? "sku" : "parts");
   const [skuCart, setSkuCart] = useState<SkuCartEntry[]>([]);
   const addSku = (c: BomComponent) => setSkuCart((x) => (x.some((y) => y.c.id === c.id) ? x.map((y) => (y.c.id === c.id ? { ...y, qty: Math.min(PARTS_MAX_QTY, y.qty + 1) } : y)) : [...x, { c, qty: 1 }]));
 
@@ -91,7 +96,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
   const total = cart.reduce((s, c) => s + cartEntryAmount(c, byId.get(c.item_id)), 0) + skuCart.reduce((s, x) => s + (x.c.standard_price ?? 0) * x.qty, 0);
   const cartCount = cart.length + skuCart.length;
 
-  const reset = () => { setSkuCart([]); setTab("parts"); setCart([]); setAsk(null); setKitState({}); setEditing(null); setSetFor(null); setCreating(null); setQ(""); };
+  const reset = () => { setSkuCart([]); setTab(skuOnly ? "sku" : "parts"); setCart([]); setAsk(null); setKitState({}); setEditing(null); setSetFor(null); setCreating(null); setQ(""); };
   const close = () => { reset(); onClose(); };
 
   const add = (id: string, n = 1) => {
@@ -308,7 +313,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
         <div className="mb-1 divide-y divide-slate-100 border-b border-slate-100">
           {skuCart.map((x) => (
             <div key={x.c.id} className="space-y-1 py-1.5 text-xs">
-              <div className="flex items-start justify-between gap-2"><span className="min-w-0 text-slate-700"><span className="mr-1 rounded bg-sky-50 px-1 text-[10px] text-sky-700">SKU</span>{x.c.code} {x.c.name}</span><span className="shrink-0 tabular-nums text-slate-600">{x.c.standard_price != null ? money(x.c.standard_price * x.qty) : t("ไม่มีราคา", "No price")}</span></div>
+              <div className="flex items-start justify-between gap-2"><span className="min-w-0 text-slate-700"><span className="mr-1 rounded bg-sky-50 px-1 text-[10px] text-sky-700">SKU</span>{x.c.code} {x.c.name}</span>{!skuOnly && <span className="shrink-0 tabular-nums text-slate-600">{x.c.standard_price != null ? money(x.c.standard_price * x.qty) : t("ไม่มีราคา", "No price")}</span>}</div>
               <div className="flex items-center gap-1.5">
                 <StepInput value={x.qty} step={1} min={1} max={PARTS_MAX_QTY} integer unit={x.c.uom_name ?? t("ชิ้น", "pcs")} className="h-8 w-28" ariaLabel={t(`จำนวน ${x.c.name}`, `Quantity ${x.c.name}`)}
                   onChange={(v) => setSkuCart((l) => l.map((y) => (y.c.id === x.c.id ? { ...y, qty: Math.max(1, Math.min(PARTS_MAX_QTY, Math.round(v ?? 1))) } : y)))} />
@@ -318,7 +323,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
           ))}
         </div>
       )}
-      {cart.length === 0 && skuCart.length === 0 ? <p className="py-3 text-center text-xs text-slate-400">{t("กด ＋ ใส่ตะกร้า ที่อะไหล่", "Press ＋ Add on a part")}</p> : (
+      {cart.length === 0 && skuCart.length === 0 ? <p className="py-3 text-center text-xs text-slate-400">{skuOnly ? t("ค้นหา SKU ทางซ้าย แล้วเลือกใส่ตะกร้า", "Search an SKU on the left to add it") : t("กด ＋ ใส่ตะกร้า ที่อะไหล่", "Press ＋ Add on a part")}</p> : (
         <div className="divide-y divide-slate-100">
           {cart.map((c) => {
             const p = byId.get(c.item_id); if (!p) return null;
@@ -335,7 +340,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
           })}
         </div>
       )}
-      <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 text-sm"><span className="text-slate-500">{t("รวมต่อใบ", "Total per unit")}</span><span className="font-semibold tabular-nums">{money(total)}</span></div>
+      {!skuOnly && <div className="mt-2 flex items-center justify-between border-t border-slate-200 pt-2 text-sm"><span className="text-slate-500">{t("รวมต่อใบ", "Total per unit")}</span><span className="font-semibold tabular-nums">{money(total)}</span></div>}
       <p className="mt-1 text-[11px] text-slate-400">{t("มีอะไหล่ตัวเดียวกันในตารางแล้ว = บวกจำนวนเข้าบรรทัดเดิม", "Same part already in the table = adds to that line")}</p>
     </div>
   );
@@ -344,16 +349,16 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
     <div className="flex w-full flex-wrap items-center justify-end gap-2">
       <button type="button" onClick={close} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
       <button type="button" disabled={!cartCount || !canEdit} onClick={() => { onConfirm(cart, skuCart); reset(); onClose(); }}
-        className="h-9 rounded-lg bg-amber-500 px-4 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50">{t(`ลงตารางตีราคา${cartCount ? ` (${cartCount})` : ""}`, `Add to costing${cartCount ? ` (${cartCount})` : ""}`)}</button>
+        className="h-9 rounded-lg bg-amber-500 px-4 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50">{confirmLabel ? `${confirmLabel}${cartCount ? ` (${cartCount})` : ""}` : t(`ลงตารางตีราคา${cartCount ? ` (${cartCount})` : ""}`, `Add to costing${cartCount ? ` (${cartCount})` : ""}`)}</button>
     </div>
   );
 
   return (
     <>
-      <ERPModal open={open} onClose={close} title={t("เพิ่มอะไหล่ · ซิป · เทป", "Add parts · zips · tapes")} size="xl" storageKey="parts-cart-modal" hasUnsavedChanges={cartCount > 0} footer={footer}>
+      <ERPModal open={open} onClose={close} title={skuOnly ? t("ตะกร้าอะไหล่ (SKU จริง)", "Parts cart (real SKUs)") : t("เพิ่มอะไหล่ · ซิป · เทป", "Add parts · zips · tapes")} size="xl" storageKey="parts-cart-modal" hasUnsavedChanges={cartCount > 0} footer={footer}>
         <div className="flex flex-col gap-3 md:flex-row">
           <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
+            {!skuOnly && <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-40 flex-1">
                 <Icon value="i:search" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-sm text-slate-400" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นอะไหล่ เช่น หัวซิป", "Search parts, e.g. zipper slider")} className="h-9 w-full rounded-lg border border-slate-200 pl-7 pr-2 text-sm" aria-label={t("ค้นอะไหล่", "Search parts")} />
@@ -371,8 +376,8 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
                     className={`inline-flex h-8 w-9 items-center justify-center rounded-md ${view === v ? "bg-amber-100 text-amber-800" : "text-slate-500 hover:bg-slate-50"}`}><Icon value={v === "table" ? "i:list" : "i:layout-grid"} className="text-base" /></button>
                 ))}
               </div>
-            </div>
-            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("แหล่งอะไหล่", "Part source")}>
+            </div>}
+            {!skuOnly && <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("แหล่งอะไหล่", "Part source")}>
               {(["parts", "kits", "sku"] as const).map((k) => (
                 <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
                   className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-medium ${tab === k ? "border-amber-400 bg-amber-100 text-amber-900" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
@@ -380,7 +385,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
                   {k === "sku" && skuCart.length > 0 && <span className="rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{skuCart.length}</span>}
                 </button>
               ))}
-            </div>
+            </div>}
             {tab === "kits" ? (
               <div className="space-y-2">
                 {setPanel}
@@ -419,7 +424,7 @@ export function PartsCartModal({ open, onClose, items, onConfirm, onItemsChanged
               </div>
             ) : tab === "sku" ? (
               <div className="space-y-2 rounded-lg border border-slate-200 p-3">
-                <p className="text-xs text-slate-500">{t("เลือกวัตถุดิบ SKU จริงจากคลัง → ใส่ตะกร้า (ราคา = ต้นทุนมาตรฐานของ SKU) · ลงตารางเป็นบรรทัด SKU", "Pick a real stock SKU → into the cart (price = SKU standard cost) · becomes an SKU line")}</p>
+                <p className="text-xs text-slate-500">{skuOnly ? t("ค้นหาแล้วเลือกได้หลายตัว (เลือกซ้ำ = +1) · ปรับจำนวนในตะกร้า · ตัวที่มีในสูตรแล้ว = บวกเข้าบรรทัดเดิม", "Search and pick several (pick again = +1) · adjust qty in the cart · items already in the BOM add to that line") : t("เลือกวัตถุดิบ SKU จริงจากคลัง → ใส่ตะกร้า (ราคา = ต้นทุนมาตรฐานของ SKU) · ลงตารางเป็นบรรทัด SKU", "Pick a real stock SKU → into the cart (price = SKU standard cost) · becomes an SKU line")}</p>
                 {canEdit ? <ComponentPicker sku="" name="" placeholder={t("ค้นหา SKU อะไหล่ เช่น หัวซิป", "Search an SKU, e.g. zipper slider")} onPick={addSku} />
                   : <p className="text-xs text-slate-400">{t("ดูอย่างเดียว", "View only")}</p>}
               </div>

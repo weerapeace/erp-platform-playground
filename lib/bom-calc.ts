@@ -21,6 +21,8 @@ export type FabricCalcInput = {
   sheet_width?:  number | null | undefined;    // ขนาดผืนเต็ม กว้าง (ซม.) — area_sheet
   sheet_length?: number | null | undefined;    // ขนาดผืนเต็ม ยาว (ซม.) — area_sheet
   supply_form?:  SupplyForm | string | null;   // มาเป็น ม้วน/ผืน (null = ให้ระบบเลือกเอง)
+  /** พื้นที่ตัดจริงต่อชิ้น (ตร.ซม.) จากรูปที่วาด (โหมด "คิดจากพื้นที่จริง") — มี = ใช้แทน กว้าง×ยาว · ไม่มี = กว้าง×ยาว เหมือนเดิม */
+  area_cm2?:     number | null | undefined;
 };
 
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -57,7 +59,8 @@ export function sheetUnitFor(groupName: string | null | undefined): string {
 }
 
 /** พื้นที่ตัด = กว้าง × ยาว × จำนวนชิ้น */
-export function lineArea(i: Pick<FabricCalcInput, "cut_width" | "cut_length" | "pieces">): number {
+export function lineArea(i: Pick<FabricCalcInput, "cut_width" | "cut_length" | "pieces" | "area_cm2">): number {
+  if (i.area_cm2 != null && i.area_cm2 > 0) return i.area_cm2 * (i.pieces || 1);
   return (i.cut_width || 0) * (i.cut_length || 0) * (i.pieces || 1);
 }
 

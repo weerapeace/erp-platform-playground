@@ -1,6 +1,7 @@
 /** ของใช้ร่วมของ BOM API (แยกจาก route.ts — route ต้อง export แค่ handler) */
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import type { BomLine, BomSize } from "./route";
+import { cleanLineShape } from "@/lib/pattern-shape";
 
 /** แทนที่ไซส์ทั้งชุดของสูตร (bom_sizes) */
 export async function saveBomSizes(admin: ReturnType<typeof supabaseAdmin>, bomCode: string, sizes: BomSize[]) {
@@ -40,6 +41,7 @@ export function lineToRow(l: BomLine, bomCode: string, idx: number): Record<stri
     size_values:      l.size_values && typeof l.size_values === "object" ? l.size_values : {},
     no_rotate:        !!l.no_rotate,
     supply_form:      l.supply_form === "roll" || l.supply_form === "sheet" ? l.supply_form : null,
+    shape:            cleanLineShape(l.shape),   // รูปทรงที่วาด (โหมดวาดชิ้น) — ผิดรูป = null
     is_active:        true,
   };
 }

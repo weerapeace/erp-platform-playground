@@ -55,13 +55,14 @@ export function summarizeWorkOrders(wos: WorkOrderLite[]): { dispatched: number;
 export type HistoryTone = "gray" | "indigo" | "amber" | "green" | "rose";
 
 /** สถานะย่อในตารางประวัติการผลิต (สีตาม MO_STATUS_TONE_CLASS ของกลาง lib/mo-status) */
-export function productionHistoryStatus(i: { status: string | null; qty: number; dispatched: number; received: number }): { label: string; tone: HistoryTone } {
-  if (i.status === "cancelled") return { label: "ยกเลิก", tone: "rose" };
-  if (i.qty > 0 && i.received >= i.qty - 0.0001) return { label: "ส่งครบ", tone: "green" };
-  if (i.status === "done") return { label: "ปิดใบแล้ว", tone: "green" };
-  if (i.received > 0) return { label: `ส่งแล้ว ${fmtQty(i.received)}/${fmtQty(i.qty)}`, tone: "amber" };
-  if (i.dispatched > 0) return { label: "กำลังผลิต", tone: "indigo" };
-  return { label: "ยังไม่เริ่ม", tone: "gray" };
+export function productionHistoryStatus(i: { status: string | null; qty: number; dispatched: number; received: number }, lang: "th" | "en" = "th"): { label: string; tone: HistoryTone } {
+  const L = (th: string, en: string) => (lang === "en" ? en : th);
+  if (i.status === "cancelled") return { label: L("ยกเลิก", "Cancelled"), tone: "rose" };
+  if (i.qty > 0 && i.received >= i.qty - 0.0001) return { label: L("ส่งครบ", "Fully received"), tone: "green" };
+  if (i.status === "done") return { label: L("ปิดใบแล้ว", "Closed"), tone: "green" };
+  if (i.received > 0) return { label: L(`ส่งแล้ว ${fmtQty(i.received)}/${fmtQty(i.qty)}`, `Received ${fmtQty(i.received)}/${fmtQty(i.qty)}`), tone: "amber" };
+  if (i.dispatched > 0) return { label: L("กำลังผลิต", "In production"), tone: "indigo" };
+  return { label: L("ยังไม่เริ่ม", "Not started"), tone: "gray" };
 }
 
 const fmtQty = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, ""));

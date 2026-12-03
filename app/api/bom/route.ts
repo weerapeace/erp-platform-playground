@@ -55,6 +55,8 @@ export type BomLine = {
   no_rotate?:      boolean;
   /** มาเป็น ม้วน (roll) / ผืน-แผ่น (sheet) · null = ให้ระบบเลือกเอง */
   supply_form?:    "roll" | "sheet" | null;
+  /** รูปทรงชิ้นที่วาด (โหมดวาดชิ้น) — lib/pattern-shape LineShape · ตรวจที่ lineToRow (cleanLineShape) */
+  shape?:          unknown;
 };
 
 export type BomSize = { label: string; sort?: number };
