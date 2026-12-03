@@ -17,8 +17,10 @@ import type { CreateRunResult } from "@/lib/platform-create-registry";
 
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
 
-export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null }): Promise<CreateRunResult> {
+export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; live?: { stockBySku: Record<string, number> } }): Promise<CreateRunResult> {
   const { parentId, actorId, actorName } = a;
+  // ขายจริง (สเปก MCP เต็ม C1 · ผ่าน Claude เท่านั้น): save_mode LISTING + สต๊อกจริงต่อตัวเลือก — ปุ่มในเว็บยังลงเป็นร่าง (ไม่ส่ง live)
+  const live = !!a.live;
 
   // สถานะทีละขั้น (ตัวช่วยลงสินค้าโชว์ให้เห็นว่าเกิดอะไรขึ้น — ผ่าน/ไม่ผ่านขั้นไหน)
   const steps: CreateStep[] = [];
@@ -81,6 +83,12 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
     else done("sku_images", `ฝากรูปตัวเลือก ${skuUri.size}/${skuRefs.length}`);
   }
   const payload = ttsCreateResolveSkuImages(ttsCreateResolveImages(r.payload, uriOf), skuUri);
+  if (live && a.live) {
+    payload.save_mode = "LISTING";
+    payload.skus = ((payload.skus ?? []) as Record<string, unknown>[]).map((s) => ({
+      ...s, inventory: ((s.inventory ?? []) as Record<string, unknown>[]).map((inv) => ({ ...inv, quantity: a.live!.stockBySku[String(s.seller_sku ?? "")] ?? inv.quantity })),
+    }));
+  }
   // รูปตารางขนาด (ถ้าเลือกไว้) → ฝากแบบ SIZE_CHART_IMAGE
   const sizeRef = ttsCreateSizeChartRef(payload);
   delete payload.size_chart_ref;
@@ -101,7 +109,7 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
   const productId = created.productId;
   done("create", "สร้างฉบับร่างบน TikTok", `#${productId}${created.warnings.length ? ` · TikTok เตือน: ${created.warnings.slice(0, 2).join(" · ")}` : ""}`);
   const now = new Date().toISOString();
-  await admin.from("platform_listing_drafts").update({ platform_product_id: productId, status: "published", last_sync_status: "created_draft", last_synced_at: now, last_error: null })
+  await admin.from("platform_listing_drafts").update({ platform_product_id: productId, status: "published", last_sync_status: live ? "created_listing" : "created_draft", last_synced_at: now, last_error: null })
     .eq("parent_sku_id", parentId).eq("platform_id", platformId);
 
   // 3) เก็บรายการบนร้าน (สถานะร่าง) + จับคู่สินค้านี้ — ดึงกลับไม่ได้ = เก็บเท่าที่รู้
@@ -111,7 +119,7 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
     const prev = r.preview;
     await upsertCatalogListings(admin, {
       platformId, brandId, source: "api",
-      items: [slim ?? { external_product_id: productId, title: prev.name.value, skus: prev.variants.map((v) => v.code), price: prev.variants[0]?.price ?? null, status: "draft", raw: { tiktok: { id: productId, title: prev.name.value, status: "DRAFT", created_by_erp: true } } }],
+      items: [slim ?? { external_product_id: productId, title: prev.name.value, skus: prev.variants.map((v) => v.code), price: prev.variants[0]?.price ?? null, status: live ? "pending" : "draft", raw: { tiktok: { id: productId, title: prev.name.value, status: live ? "PENDING" : "DRAFT", created_by_erp: true } } }],
     });
     await admin.from("platform_catalog_listings").update({ matched_parent_sku_id: parentId }).eq("platform_id", platformId).eq("external_product_id", productId);
     done("save", "บันทึกในระบบ + จับคู่สินค้า", slim ? undefined : "ดึงกลับจาก TikTok ไม่ได้ — เก็บเท่าที่รู้");
@@ -121,7 +129,7 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
 
   await writeAudit(admin, {
     action: "create", entityType: "platform_catalog", entityId: null, actorId, actorName,
-    metadata: { source: "tiktok_create", ok: true, draft: true, product_id: productId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, uploaded: uriOf.size, tiktok_warnings: created.warnings, steps },
+    metadata: { source: "tiktok_create", ok: true, draft: !live, live_stock: live ? a.live?.stockBySku : undefined, product_id: productId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, uploaded: uriOf.size, tiktok_warnings: created.warnings, steps },
   });
-  return J({ ok: true, product_id: productId, draft: true, skus: created.skus, warnings: created.warnings, uploaded: uriOf.size, steps, error: null });
+  return J({ ok: true, product_id: productId, draft: !live, display: live ? { status: "onsale", ok: true } : null, skus: created.skus, warnings: created.warnings, uploaded: uriOf.size, steps, error: null });
 }

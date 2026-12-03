@@ -24,11 +24,19 @@ import { prepareListings } from "@/app/api/product-platforms/prepare/run";
 import { runShopeeCreate } from "@/app/api/shopee/create-product/run";
 import { runTiktokCreate } from "@/app/api/tiktok-shop/create-product/run";
 import { runLineCreate } from "@/app/api/line-shopping/create-product/run";
+import { runLazadaCreate } from "@/app/api/lazada/create-product/run";
+import { loadLazadaCreate } from "@/app/api/lazada/create-product/load";
+import { lazDeactivateProduct } from "@/lib/lazada";
+import { lazDeactivateXml } from "@/lib/lazada-listing-edit";
 import { loadShopeeListingLive } from "@/app/api/shopee/shared";
 import { shopeeErrorText, shopeeUnlistItems } from "@/lib/shopee";
 import { shopeeUnlistErrors } from "@/lib/shopee-listing-edit";
 import { lineSetDisplay } from "@/lib/line-shopping";
 import { lineApiKey } from "@/lib/line-shopping-server";
+import { loadSkuStock } from "@/lib/sku-stock";
+import { loadTiktokCreate } from "@/app/api/tiktok-shop/create-product/load";
+import { ttsSetProductsActive } from "@/lib/tiktok-shop";
+import { tiktokDisplayErrors } from "@/lib/tiktok-listing-edit";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -83,12 +91,13 @@ export const LISTING_TOOLS = [
   {
     name: "publish_listing",
     title: "Send products to a shop (after showing the draft)",
-    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: always a draft in Seller Center (not on sale). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete).",
+    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: display='hide' = draft in Seller Center; display='onsale' = live listing (TikTok reviews it) and needs stock (a number or 'erp' — each option ≥ 1). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete).",
     inputSchema: {
       type: "object",
       properties: {
         shop: { type: "string" }, products: { type: "array", items: { type: "string" } },
         display: { type: "string", enum: ["hide", "onsale"] },
+        stock: { type: ["number", "string"], description: "TikTok on sale only: stock per option — a number for all, or 'erp' = the ERP stock balance (each option needs ≥ 1)" },
         confirm: { type: "boolean" }, confirm_phrase: { type: "string" },
       },
       required: ["shop", "products"], additionalProperties: false,
@@ -306,8 +315,10 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   const pf = await loadPlatformByCode(ctx.admin, code);
   if (!pf) return err(`${cr.label} is switched off in the ERP.`);
   const wantOnSale = args.display === "onsale";
-  if (wantOnSale && cr.mode === "draft") return err(`${cr.label} can only receive a draft in Seller Center (not on sale) — call again with display='hide' (it becomes a Seller Center draft).`);
-  const { found, missing: notFound } = await findProducts(ctx, args.products, LISTING_LIMITS.publish);
+  // TikTok ขายจริง (สเปก C1): ต้องมีสต๊อกจริงต่อตัวเลือก (stock = ตัวเลข หรือ "erp" = สต๊อกในระบบ) · ไม่ใส่ = ร่างในหลังร้านเหมือนเดิม
+  const ttLive = code === "tiktok" && wantOnSale;
+  // Lazada: ฝากรูปนาน (หลายสิบรูป) → ส่งทีละ 1 ตัวต่อครั้ง (เวลาของประตูจำกัด 60 วิ)
+  const { found, missing: notFound } = await findProducts(ctx, args.products, code === "lazada" ? 1 : LISTING_LIMITS.publish);
   if (!found.length) return err(`Products not found: ${notFound.join(", ")}`);
 
   // 1) บันทึกร่างก่อนเสมอ (ยังไม่มีร่าง = เตรียมให้ · มีแล้ว = ไม่แตะ) → คนเปิดดู/แก้ใน ERP ได้ระหว่างรอคำยืนยัน
@@ -331,11 +342,30 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     });
     cards.push({
       product: p.code, name: p.name, title: rd?.title ?? null, images: rd?.images ?? 0, category: rd?.category ?? null, options: opts,
-      stock: STOCK_NOTE[code] ?? "—", send_as: cr.mode === "draft" ? "ฉบับร่างในหลังร้าน (ยังไม่ขาย)" : wantOnSale ? "เปิดขายทันที" : "ปิดขาย (ยังไม่มีลูกค้าเห็น)",
+      stock: STOCK_NOTE[code] ?? "—", send_as: ttLive ? "ขายจริง (TikTok ตรวจก่อนขึ้นหน้าร้าน)" : cr.mode === "draft" ? "ฉบับร่างในหลังร้าน (ยังไม่ขาย)" : wantOnSale ? "เปิดขายทันที" : "ปิดขาย (ยังไม่มีลูกค้าเห็น)",
       ready: !!rd && !rd.on_shop && !rd.error && rd.missing.length === 0,
+      ...(ttLive ? { stock: "see stock_by_option" } : {}),
       missing: rd?.missing.length ? rd.missing : undefined, on_shop: rd?.on_shop ?? undefined, check_error: rd?.error ?? undefined,
       erp_link: link(`/master/parent-skus?open=${p.id}`),
     });
+  }
+  // TikTok ขายจริง: สต๊อกต่อตัวเลือก (ตัวเลข หรือ "erp" = ยอดในระบบ) · ทุกตัวต้อง ≥ 1
+  const stockBy: Record<string, number> = {};
+  let stockNote: string | undefined;
+  if (ttLive) {
+    const st = args.stock;
+    const allOpts = ctxs.flatMap((c) => sellableVariants(c.variants).map((v) => ({ id: v.id, code: v.code })));
+    if (typeof st === "number" || (typeof st === "string" && /^\d+$/.test(st.trim()))) for (const o of allOpts) stockBy[o.code] = Math.max(0, Math.floor(Number(st)));
+    else if (str(st, 10).toLowerCase() === "erp") {
+      const bal = await loadSkuStock(ctx.admin, allOpts.map((o) => o.id));
+      for (const o of allOpts) { const b = bal.get(o.id); stockBy[o.code] = Math.max(0, Math.floor((b?.onHand ?? 0) - (b?.reserved ?? 0))); }
+    }
+    if (!Object.keys(stockBy).length) stockNote = "TikTok on sale needs stock — ask the user: one number for every option, or 'erp' (the ERP stock balance).";
+    for (const c of cards) {
+      const zero = c.options.filter((o) => (stockBy[o.code] ?? 0) < 1).map((o) => o.code);
+      (c as Card & { stock_by_option?: Record<string, number> }).stock_by_option = Object.fromEntries(c.options.map((o) => [o.code, stockBy[o.code] ?? 0]));
+      if (Object.keys(stockBy).length && zero.length) { c.ready = false; c.missing = [...(c.missing ?? []), `สต๊อกเป็น 0: ${zero.join(", ")} (TikTok ต้อง ≥ 1)`]; }
+    }
   }
   const readyCards = cards.filter((c) => c.ready);
   const blocked = cards.filter((c) => !c.ready);
@@ -351,10 +381,12 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
           : T(ctx, `นี่คือร่างที่จะส่งขึ้น ${cr.label} ${cr.mode === "draft" ? "เป็นฉบับร่างในหลังร้าน" : "แบบปิดขาย"} ${readyCards.length} ตัว ส่งเลยไหมครับ`, `Here is the draft for ${cr.label} (${cr.mode === "draft" ? "Seller Center draft" : "closed, not on sale"}) — ${readyCards.length} product(s). Send?`),
       cards, not_ready: blocked.length ? blocked.map((c) => c.product) : undefined, not_found: notFound.length ? notFound : undefined,
       rule: wantOnSale ? "Open sale needs confirm_phrase='ยืนยันเปิดขาย' from the user and only ready products are sent." : "confirm=true after a clear yes.",
+      stock_needed: stockNote,
       next: "Show every card (title, images, options + price, stock, how it is sent, missing). Offer to fix the draft first if the user wants changes (prepare_listing texts / ERP link).",
     });
   }
   if (!readyCards.length) return err("None of these products is ready to send — fix the missing items first.");
+  if (ttLive && !Object.keys(stockBy).length) return err("TikTok on sale needs stock (a number or 'erp').");
   if (wantOnSale && blocked.length) return err(`Open sale needs every product 100% ready — not ready: ${blocked.map((c) => c.product).join(", ")}. Send those as display='hide' or fix them first.`);
 
   // 3) ส่งทีละตัว (ตัวส่งเดิม) · เวลาจำกัด — เหลือ = บอกให้เรียกต่อ
@@ -367,12 +399,13 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     let r: CreateRunResult;
     try {
       r = code === "shopee" ? await runShopeeCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name, wantOnSale })
-        : code === "tiktok" ? await runTiktokCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name })
+        : code === "tiktok" ? await runTiktokCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name, ...(ttLive ? { live: { stockBySku: stockBy } } : {}) })
+        : code === "lazada" ? await runLazadaCreate(ctx.admin, { parentId: p.id, actorId: ctx.user.id, actorName: ctx.user.name, display: wantOnSale ? "onsale" : "hide" })
         : await runLineCreate(ctx.admin, { parent_sku_id: p.id, user: { id: ctx.user.id, email: ctx.user.name }, afterDisplay: wantOnSale ? "onsale" : "hide" });
     } catch (e) { r = { status: 500, body: { ok: false, error: (e as Error).message } }; }
     const b = r.body as { ok?: boolean; product_id?: string; error?: string | null; display?: { status?: string; ok?: boolean } | null; steps?: unknown };
     const ok = r.status < 300 && b.ok !== false && !!b.product_id;
-    const display = cr.mode === "draft" ? "draft" : (b.display?.status ?? (wantOnSale ? "onsale?" : "hide"));
+    const display = ttLive ? "onsale" : cr.mode === "draft" ? "draft" : (b.display?.status ?? (wantOnSale ? "onsale?" : "hide"));
     results.push({ product: c.product, ok, product_id: b.product_id ?? undefined, display, error: ok ? undefined : (b.error ?? `HTTP ${r.status}`), steps: ok ? undefined : b.steps });
     if (b.product_id) {
       await writeAudit(ctx.admin, {
@@ -413,7 +446,19 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
   if (Date.now() - new Date(at).getTime() > LISTING_LIMITS.undoPublishMs) return { ok: false, note: "more than 1 hour ago — close the sale in the ERP shop drawer instead" };
   if (!ctx.can("products.platforms.publish")) return { ok: false, note: "no permission to change the shop" };
   const shop = String(m.shop ?? ""); const pid = String(m.product_id ?? ""); const platformId = String(m.platform_id ?? "");
-  if (shop === "tiktok") return { ok: false, note: "TikTok drafts can't be undone from chat — delete it in Seller Center (it is not on sale)" };
+  if (shop === "tiktok") {
+    if (m.display !== "onsale") return { ok: false, note: "TikTok drafts can't be undone from chat — delete it in Seller Center (it is not on sale)" };
+    // ขายจริงแล้ว → ปิดขาย (Deactivate ซ่อนทันที · ไม่ลบ)
+    const r = await loadTiktokCreate(ctx.admin, String(m.parent_sku_id ?? ""), ctx.user.id);
+    if (!r.ok || !r.token) return { ok: false, note: r.ok ? "TikTok not connected for this brand" : r.error };
+    try {
+      const res = await ttsSetProductsActive(r.token.accessToken, r.token.cipher, [pid], false);
+      const errs = tiktokDisplayErrors(res, pid);
+      if (errs.length) return { ok: false, note: errs.join(" · ") };
+    } catch (e) { return { ok: false, note: (e as Error).message }; }
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "tiktok_listing_display", via: "ai_connect undo_last", product_id: pid, open: false, changes: [{ field: "status", old: "ACTIVATE", new: "SELLER_DEACTIVATED" }] } });
+    return { ok: true, note: `TikTok #${pid} closed (not deleted)` };
+  }
   const { data: row } = await ctx.admin.from("platform_catalog_listings").select("id, brand_id, raw").eq("platform_id", platformId).eq("external_product_id", pid).maybeSingle();
   const listing = row as { id: string; brand_id: string | null; raw: Record<string, unknown> | null } | null;
   if (shop === "shopee") {
@@ -427,6 +472,13 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
     await ctx.admin.from("platform_catalog_listings").update({ status: "unlist", updated_at: new Date().toISOString() }).eq("id", listing.id);
     await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "shopee_listing_display", via: "ai_connect undo_last", item_id: pid, open: false, changes: [{ field: "item_status", label: "สถานะขาย", old: "NORMAL", new: "UNLIST" }] } });
     return { ok: true, note: `Shopee #${pid} closed (not deleted)` };
+  }
+  if (shop === "lazada") {
+    const r = await loadLazadaCreate(ctx.admin, String(m.parent_sku_id ?? ""), ctx.user.id);
+    if (!r.ok || !r.token) return { ok: false, note: r.ok ? "Lazada not connected for this brand" : r.error };
+    try { await lazDeactivateProduct(r.token.gateway, r.token.accessToken, lazDeactivateXml(pid)); } catch (e) { return { ok: false, note: (e as Error).message }; }
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "lazada_listing_display", via: "ai_connect undo_last", item_id: pid, open: false, changes: [{ field: "status", old: "active", new: "inactive" }] } });
+    return { ok: true, note: `Lazada #${pid} closed (not deleted)` };
   }
   if (shop === "line_shopping") {
     const key = await lineApiKey(ctx.admin, listing?.brand_id ?? (m.brand_id as string | null) ?? null, platformId);
