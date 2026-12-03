@@ -68,6 +68,11 @@ export function OnlineStockView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<StockView>("all");
+  // ลิงก์จากหน้าแรก "งานวันนี้" (ศูนย์ร้านออนไลน์): ?view=low → เปิดมาที่มุมมองนั้นเลย
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("view");
+    if (v && STOCK_VIEWS.some((x) => x.key === v)) setView(v as StockView);
+  }, []);
   const [brandId, setBrandId] = useState("");
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState<TableRow | null>(null);

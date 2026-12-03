@@ -209,10 +209,33 @@ export type PortalTotals = {
   /** ลูกค้าจ่ายจริง (หลังคูปอง/เหรียญ) */
   today_paid: number | null;
   to_ship: number | null;
+  /** ในรอจัดส่ง: ต้องส่งภายในวันนี้ / เลยกำหนดส่งแล้ว (lib/platform-order-status shipDue) · ไม่ส่งมา = ไม่รู้ */
+  due_today?: number | null;
+  late?: number | null;
   unmatched: number | null;
   dupes: number | null;
   price_low: number | null;
 };
+
+/**
+ * ตัวนับ "งานวันนี้" ที่มาจากหน้าอื่น (โหลดแยกทีหลัง ไม่ให้หน้าแรกช้า) — GET /api/channel-portal/today · lib/channel-portal-today-server
+ * null = ไม่มีสิทธิ์ หรือนับไม่สำเร็จ (การ์ดนั้นไม่โชว์)
+ */
+export type PortalToday = {
+  /** สต็อกขายออนไลน์: ใกล้หมด/ควรเติม (lib/online-stock มุมมอง "low") */
+  low_stock: number | null;
+  /** ขายได้แต่บางร้านขึ้น 0 (มุมมอง "sold_out") */
+  sold_out: number | null;
+  /** รีวิวรอตอบ (ยังไม่ตอบ + ไม่ซ่อน) · ในนั้นดาว 1-3 */
+  reviews_open: number | null;
+  reviews_low: number | null;
+  /** งานคืนของที่ยังไม่ปิด (รอของ/รับแล้ว/ตรวจแล้ว) · ในนั้นเลยวันเตือน */
+  returns_open: number | null;
+  returns_overdue: number | null;
+  /** เคสซ่อม/เปลี่ยน/รอของ ที่ยังไม่ปิด (after_sales_cases ที่ไม่ใช่งานคืน) */
+  cases_open: number | null;
+};
+export const EMPTY_PORTAL_TODAY: PortalToday = { low_stock: null, sold_out: null, reviews_open: null, reviews_low: null, returns_open: null, returns_overdue: null, cases_open: null };
 
 export type PortalResponse = {
   ok: boolean;
@@ -238,17 +261,34 @@ export function shopHref(s: Pick<PortalShop, "platform" | "brand_id" | "conn">):
 
 export type PortalTodo = { key: string; label: string; hint: string; count: number; href: string; perm: string | null; tone: "danger" | "warning" | "info" | "neutral" };
 
-/** การ์ดงานที่ต้องทำ — เฉพาะที่มีงานจริง (count > 0) และรู้ตัวเลข · เรียงจากด่วนสุด */
-export function buildPortalTodos(t: PortalTotals, shops: readonly PortalShop[]): PortalTodo[] {
+/**
+ * การ์ด "งานวันนี้" — เฉพาะที่มีงานจริง (count > 0) และรู้ตัวเลข · เรียงด่วนสุดก่อน (danger → warning → info → neutral · โทนเดียวกันคงลำดับเดิม)
+ * today = ตัวนับจากหน้าอื่น (โหลดทีหลัง /api/channel-portal/today) — ยังไม่มา/ไม่มีสิทธิ์ = ไม่มีการ์ดกลุ่มนั้น
+ */
+export function buildPortalTodos(t: PortalTotals, shops: readonly PortalShop[], today: PortalToday = EMPTY_PORTAL_TODAY): PortalTodo[] {
   const reconnect = shops.filter((s) => needsReconnect(s.conn)).length;
+  const expired = shops.filter((s) => s.conn === "expired").length;
   const stale = shops.filter((s) => s.conn === "file").length;
+  const due = (t.due_today ?? 0) + (t.late ?? 0);
+  const retHint = [
+    today.returns_open ? `รอรับคืน ${today.returns_open}` : "",
+    today.returns_overdue ? `เกินวัน ${today.returns_overdue}` : "",
+    today.cases_open ? `ซ่อม/เปลี่ยน ${today.cases_open}` : "",
+  ].filter(Boolean).join(" · ");
   const all: (PortalTodo | null)[] = [
-    t.to_ship == null ? null : { key: "to_ship", label: "ออเดอร์รอจัดส่ง", hint: "ลูกค้าจ่ายแล้ว รอแพ็ก/ส่ง", count: t.to_ship, href: "/master/platform-orders", perm: null, tone: "danger" },
-    { key: "reconnect", label: "ร้านที่ต้องเชื่อมใหม่", hint: `กุญแจร้านหมดอายุ หรือเหลือไม่เกิน ${RECONNECT_WARN_DAYS} วัน`, count: reconnect, href: "/admin/platform-accounts", perm: "products.platforms.manage_accounts", tone: "warning" },
+    t.to_ship == null ? null : due > 0
+      ? { key: "to_ship", label: "ต้องส่งวันนี้", hint: `${t.late ? `เลยกำหนดแล้ว ${t.late} · ` : ""}รอส่งทั้งหมด ${t.to_ship}`, count: due, href: `/master/platform-orders?card=${t.late ? "late" : "today"}`, perm: null, tone: "danger" }
+      : { key: "to_ship", label: "ออเดอร์รอจัดส่ง", hint: "ลูกค้าจ่ายแล้ว รอแพ็ก/ส่ง", count: t.to_ship, href: "/master/platform-orders", perm: null, tone: "warning" },
+    today.low_stock == null ? null : { key: "low_stock", label: "ของใกล้หมด", hint: today.sold_out ? `ขายได้แต่บางร้านหมดแล้ว ${today.sold_out}` : "เหลือน้อย หรือพอขายอีกไม่กี่วัน", count: today.low_stock + (today.sold_out ?? 0), href: "/master/online-stock?view=low", perm: "products.platforms.view", tone: today.sold_out ? "danger" : "warning" },
+    today.reviews_open == null ? null : { key: "reviews", label: "รีวิวรอตอบ", hint: today.reviews_low ? `ดาว 1-3 อยู่ ${today.reviews_low}` : "ไม่มีรีวิวดาวต่ำ", count: today.reviews_open, href: "/order-ops/reviews", perm: "reviews.view", tone: today.reviews_low ? "danger" : "warning" },
+    today.returns_open == null && today.cases_open == null ? null : { key: "returns", label: "ปัญหา / คืนของ", hint: retHint || "ยังไม่ปิดเคส", count: (today.returns_open ?? 0) + (today.cases_open ?? 0), href: today.returns_open || !today.cases_open ? "/order-ops/returns" : "/order-ops/after-sales", perm: "order_ops.view", tone: today.returns_overdue ? "danger" : "warning" },
+    { key: "reconnect", label: "ร้านต้องเชื่อมใหม่", hint: expired ? `หมดอายุแล้ว ${expired} ร้าน` : `กุญแจร้านเหลือไม่เกิน ${RECONNECT_WARN_DAYS} วัน`, count: reconnect, href: "/admin/platform-accounts", perm: "products.platforms.manage_accounts", tone: expired ? "danger" : "warning" },
     t.price_low == null ? null : { key: "price_low", label: "ราคาบนร้าน ฿1 หรือต่ำกว่า", hint: "เปิดขายอยู่ — เช็กว่าตั้งใจไหม", count: t.price_low, href: "#price-low", perm: null, tone: "danger" },
-    t.unmatched == null ? null : { key: "unmatched", label: "สินค้าบนร้านยังไม่จับคู่", hint: "ยังไม่รู้ว่าเป็นตัวไหนในระบบ", count: t.unmatched, href: "/master/platform-catalog", perm: "products.platforms.view", tone: "warning" },
-    t.dupes == null ? null : { key: "dupes", label: "สินค้าซ้ำบนร้าน", hint: "1 รุ่นลงซ้ำหลายรายการ (กลุ่ม)", count: t.dupes, href: "/master/platform-catalog?view=dupes", perm: "products.platforms.view", tone: "warning" },
+    t.unmatched == null ? null : { key: "unmatched", label: "ยังไม่จับคู่สินค้า", hint: "ของบนร้านที่ยังไม่รู้ว่าเป็นตัวไหนในระบบ", count: t.unmatched, href: "/master/platform-catalog", perm: "products.platforms.view", tone: "neutral" },
+    t.dupes == null ? null : { key: "dupes", label: "สินค้าซ้ำบนร้าน", hint: "1 รุ่นลงซ้ำหลายรายการ (กลุ่ม)", count: t.dupes, href: "/master/platform-catalog?view=dupes", perm: "products.platforms.view", tone: "neutral" },
     { key: "stale", label: "ร้านที่ข้อมูลเก่า", hint: "ยังไม่มี API — ใช้การนำเข้าไฟล์", count: stale, href: "/admin/platform-accounts", perm: "products.platforms.view", tone: "neutral" },
   ];
-  return all.filter((x): x is PortalTodo => !!x && x.count > 0);
+  const rank: Record<PortalTodo["tone"], number> = { danger: 0, warning: 1, info: 2, neutral: 3 };
+  return all.filter((x): x is PortalTodo => !!x && x.count > 0)
+    .map((x, i) => ({ x, i })).sort((a, b) => rank[a.x.tone] - rank[b.x.tone] || a.i - b.i).map(({ x }) => x);
 }

@@ -6,27 +6,22 @@
  * ของกลาง: useUserPref (หมุดต่อคน ตามไปทุกเครื่อง) · toast.undo (ย้อนกลับ) · PlatformIcon · Icon · state-views
  * ปุ่มดึงออเดอร์ = POST /api/platform-orders/pull ตัวเดิม (ดึงเข้ามาอย่างเดียว ไม่ส่งอะไรขึ้นร้าน · สิทธิ์ platform_orders.manage)
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth, type Permission } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
+import { ToneChip } from "@/components/tone-chip";
+import { toneClass } from "@/lib/tone";
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import { agoText } from "@/lib/order-pull-health";
 import {
   PORTAL_CONN_LABEL, PORTAL_GROUPS, PORTAL_PINS_KEY, PORTAL_PLATFORM_LABEL, RECONNECT_DANGER_DAYS,
-  buildPortalTodos, movePin, parsePins, portalLinkByKey, portalLinkVisible, shopHref, togglePin,
-  type PortalConn, type PortalLink, type PortalResponse, type PortalShop, type PortalTodo, type PortalTotals,
+  EMPTY_PORTAL_TODAY, buildPortalTodos, movePin, parsePins, portalLinkByKey, portalLinkVisible, shopHref, togglePin,
+  type PortalConn, type PortalLink, type PortalResponse, type PortalShop, type PortalToday, type PortalTotals,
 } from "@/lib/channel-portal";
-
-const TODO_CLS: Record<PortalTodo["tone"], string> = {
-  danger: "border-rose-200 bg-rose-50 text-rose-800",
-  warning: "border-amber-200 bg-amber-50 text-amber-800",
-  info: "border-sky-200 bg-sky-50 text-sky-800",
-  neutral: "border-slate-200 bg-slate-50 text-slate-700",
-};
 
 function connCls(c: PortalConn, days: number | null): string {
   if (c === "connected" || c === "direct") return "bg-emerald-50 text-emerald-700";
@@ -58,6 +53,19 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
   const [pinsRaw, setPins] = useUserPref<string[]>(PORTAL_PINS_KEY, [], parsePins);
   const pins = pinsRaw.filter((k) => { const l = portalLinkByKey(k); return !!l && visible(l); });
   const now = Date.parse(data.now) || Date.now();
+  // ตัวนับงานวันนี้จากหน้าอื่น (สต็อก/รีวิว/คืนของ) — โหลดทีหลัง ไม่ให้การ์ดร้านช้า · พัง = ไม่มีการ์ดกลุ่มนั้น
+  const [today, setToday] = useState<PortalToday>(EMPTY_PORTAL_TODAY);
+  const [todayLoading, setTodayLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    setTodayLoading(true);
+    apiFetch("/api/channel-portal/today")
+      .then(async (r) => (await r.json().catch(() => ({}))) as { ok?: boolean; today?: PortalToday })
+      .then((j) => { if (alive && j.ok && j.today) setToday(j.today); })
+      .catch(() => { /* การ์ดกลุ่มนี้ไม่โชว์ */ })
+      .finally(() => { if (alive) setTodayLoading(false); });
+    return () => { alive = false; };
+  }, [data.now]);
 
   const changePins = (next: string[], msg: string) => {
     const prev = pinsRaw;
@@ -72,12 +80,12 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
     const sum = (f: (s: PortalShop) => number | null) => (own.some((s) => f(s) != null) ? own.reduce((n, s) => n + (f(s) ?? 0), 0) : null);
     return {
       today_orders: sum((s) => s.today_orders), today_sales: sum((s) => s.today_sales), today_paid: null,
-      to_ship: sum((s) => s.to_ship), unmatched: sum((s) => s.unmatched), dupes: sum((s) => s.dupes),
+      to_ship: sum((s) => s.to_ship), due_today: null, late: null, unmatched: sum((s) => s.unmatched), dupes: sum((s) => s.dupes),
       price_low: data.totals.price_low == null ? null : data.price_low.filter((p) => p.brand_id === brand).length,
     };
   }, [brand, data]);
   const priceLow = brand ? data.price_low.filter((p) => p.brand_id === brand) : data.price_low;
-  const todos = buildPortalTodos(totals, shops.filter((s) => s.platform !== "website")).filter((t) => !t.perm || canPerm(t.perm))
+  const todos = buildPortalTodos(totals, shops.filter((s) => s.platform !== "website"), brand ? EMPTY_PORTAL_TODAY : today).filter((t) => !t.perm || canPerm(t.perm))
     // คนแพ็กที่ไม่มีสิทธิ์ดูศูนย์ออเดอร์ → การ์ดรอจัดส่งพาไปหน้าแพ็กแทน
     .map((t) => (t.key === "to_ship" && !canPerm("platform_orders.view") ? { ...t, href: "/packing", label: "ออเดอร์รอแพ็ก" } : t));
   const shipHref = canPerm("platform_orders.view") ? "/master/platform-orders" : "/packing";
@@ -125,6 +133,38 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
           <button type="button" onClick={onReload} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 text-sm text-slate-600 hover:bg-slate-50"><Icon name="refresh" />โหลดใหม่</button>
         </div>
       </div>
+
+      {/* งานวันนี้ — กดการ์ดแล้วไปทำงานนั้นทันที (เรียงด่วนสุดก่อน · buildPortalTodos) */}
+      <section aria-label="งานวันนี้">
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="checklist" />งานวันนี้</h2>
+          <span className="text-[11px] text-slate-400">กดการ์ดเพื่อไปทำงานนั้นทันที</span>
+          {todayLoading && !brand && <span className="text-[11px] text-slate-400">· กำลังนับงานจากหน้าอื่น…</span>}
+        </div>
+        {todos.length === 0 ? (
+          <div className={`rounded-xl border px-3 py-2.5 text-sm ${toneClass("success", "card")}`}><Icon name="done" className="mr-1.5" />ไม่มีงานค้าง</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(170px,1fr))]">
+            {todos.map((t) => {
+              const cls = `group flex items-center gap-3 rounded-xl border bg-white px-3 py-2.5 hover:border-slate-300 hover:bg-slate-50 sm:block ${t.tone === "danger" ? "border-red-200" : "border-slate-200"}`;
+              const inner = (
+                <>
+                  <span className={`order-first shrink-0 text-2xl font-semibold tabular-nums sm:order-none sm:float-right sm:text-[26px] sm:leading-none ${toneClass(t.tone, "text")}`}>{t.count.toLocaleString()}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="hidden sm:mb-1 sm:block"><ToneChip tone={t.tone} size="xs" /></span>
+                    <span className="block text-sm font-medium text-slate-800">{t.label}</span>
+                    <span className="block truncate text-[11px] text-slate-500" title={t.hint}>{t.hint}</span>
+                  </span>
+                  <Icon name="chevron-down" className="shrink-0 -rotate-90 text-slate-300 sm:hidden" />
+                </>
+              );
+              return t.href.startsWith("#")
+                ? <a key={t.key} href={t.href} className={cls}>{inner}</a>
+                : <Link key={t.key} href={t.href} className={cls}>{inner}</Link>;
+            })}
+          </div>
+        )}
+      </section>
 
       {/* เมนูของฉัน (หมุด) */}
       <section className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
@@ -196,8 +236,8 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
         )}
       </div>
 
-      {/* การ์ดร้าน + งานที่ต้องทำ */}
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+      {/* การ์ดร้าน + ราคาผิดปกติ (ถ้ามี) */}
+      <div className={`grid grid-cols-1 gap-3 ${priceLow.length > 0 ? "lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" : ""}`}>
         {byBrand.length > 0 && (
           <section className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
             <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="store" />ร้านทั้งหมด</h2>
@@ -242,28 +282,10 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
           </section>
         )}
 
+        {priceLow.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-          <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="flag" />งานที่ต้องทำ</h2>
-          {todos.length === 0 ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800"><Icon name="done" className="mr-1.5" />ไม่มีงานค้าง</div>
-          ) : (
-            <div className="space-y-1.5">
-              {todos.map((t) => {
-                const cls = `flex items-center justify-between gap-2 rounded-lg border px-3 py-2 hover:brightness-95 ${TODO_CLS[t.tone]}`;
-                const inner = (
-                  <>
-                    <span className="min-w-0"><span className="block text-sm font-medium">{t.label}</span><span className="block text-[11px] opacity-80">{t.hint}</span></span>
-                    <span className="shrink-0 text-lg font-semibold tabular-nums">{t.count.toLocaleString()}</span>
-                  </>
-                );
-                return t.href.startsWith("#")
-                  ? <a key={t.key} href={t.href} className={cls}>{inner}</a>
-                  : <Link key={t.key} href={t.href} className={cls}>{inner}</Link>;
-              })}
-            </div>
-          )}
           {priceLow.length > 0 && (
-            <div id="price-low" className="mt-3 scroll-mt-20">
+            <div id="price-low" className="scroll-mt-20">
               <div className="mb-1 text-xs font-medium text-slate-600">ราคาบนร้าน ฿1 หรือต่ำกว่า (เปิดขายอยู่)</div>
               <ul className="space-y-0.5">
                 {priceLow.map((p) => (
@@ -280,6 +302,7 @@ export function ChannelPortalView({ data, onReload }: { data: PortalResponse; on
             </div>
           )}
         </section>
+        )}
       </div>
 
       {/* ทางลัดทุกหน้า */}

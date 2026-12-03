@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  PORTAL_LINKS, PORTAL_PINS_MAX, buildPortalTodos, daysLeft, menuRowFor, movePin, parsePins, portalConnState,
+  EMPTY_PORTAL_TODAY, PORTAL_LINKS, PORTAL_PINS_MAX, buildPortalTodos, daysLeft, menuRowFor, movePin, parsePins, portalConnState,
   portalLinkByKey, portalLinkVisible, shopHref, togglePin,
   type PortalMenuRow, type PortalShop, type PortalTotals,
 } from "@/lib/channel-portal";
@@ -95,7 +95,24 @@ describe("สถานะการ์ดร้าน", () => {
 describe("งานที่ต้องทำ", () => {
   it("เฉพาะที่มีงาน · ไม่รู้ตัวเลข (ไม่มีสิทธิ์) = ไม่โชว์", () => {
     const t = buildPortalTodos(totals({ to_ship: 60, unmatched: null, dupes: 0, price_low: 2 }), [shop({ conn: "expiring" }), shop({ conn: "file" })]);
-    expect(t.map((x) => x.key)).toEqual(["to_ship", "reconnect", "price_low", "stale"]);
+    // เรียงด่วนสุดก่อน: ราคา ฿1 (ด่วน) → รอส่ง/เชื่อมใหม่ (เตือน) → ข้อมูลเก่า (ทั่วไป)
+    expect(t.map((x) => x.key)).toEqual(["price_low", "to_ship", "reconnect", "stale"]);
     expect(t.find((x) => x.key === "reconnect")?.count).toBe(1);
+  });
+  it("มีออเดอร์ต้องส่งวันนี้/เลยกำหนด → การ์ดด่วน ไปการ์ดเลยกำหนดก่อน", () => {
+    const t = buildPortalTodos(totals({ to_ship: 16, due_today: 3, late: 2 }), []);
+    expect(t[0]).toMatchObject({ key: "to_ship", label: "ต้องส่งวันนี้", count: 5, tone: "danger", href: "/master/platform-orders?card=late" });
+    const t2 = buildPortalTodos(totals({ to_ship: 16, due_today: 3, late: 0 }), []);
+    expect(t2[0].href).toBe("/master/platform-orders?card=today");
+  });
+  it("งานจากหน้าอื่น: ใกล้หมด · รีวิว · คืนของ — null = ไม่โชว์ · ดาวต่ำ/เกินวัน = ด่วน", () => {
+    const base = { ...EMPTY_PORTAL_TODAY };
+    expect(buildPortalTodos(totals({ to_ship: 0 }), [], base)).toEqual([]);
+    const t = buildPortalTodos(totals({ to_ship: 0 }), [], { ...base, low_stock: 7, sold_out: 0, reviews_open: 2, reviews_low: 0, returns_open: 1, returns_overdue: 1, cases_open: 1 });
+    expect(t.map((x) => x.key)).toEqual(["returns", "low_stock", "reviews"]);
+    expect(t[0]).toMatchObject({ count: 2, tone: "danger", href: "/order-ops/returns" });
+    expect(t.find((x) => x.key === "low_stock")).toMatchObject({ count: 7, tone: "warning", href: "/master/online-stock?view=low" });
+    const onlyRepair = buildPortalTodos(totals({ to_ship: 0 }), [], { ...base, returns_open: 0, cases_open: 3 });
+    expect(onlyRepair[0]).toMatchObject({ key: "returns", count: 3, href: "/order-ops/after-sales" });
   });
 });

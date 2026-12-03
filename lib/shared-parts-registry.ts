@@ -839,6 +839,14 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "ข้อความ สำเร็จ / ผิดพลาด / เตือน ลอยมุมขวาบน · ผิดพลาดมีปุ่มคัดลอกรายละเอียด · toast.undo() ปุ่มย้อนกลับนับ 5 วินาที หลังลบ/ย้าย",
     when: "หลังบันทึก ลบ ส่ง ทุกครั้ง",
   },
+  {
+    key: "tone-chip", label: "ป้ายสีตามความหมาย 5 สี", code: "ToneChip · ToneLegend · lib/tone", category: "state",
+    source: { path: "components/tone-chip" },
+    what: "ป้าย/การ์ด/ตัวเลข สีเดียวกันทุกหน้า: ด่วน(แดง) เตือน(เหลือง) เรียบร้อย(เขียว) ข้อมูล(ฟ้า) ทั่วไป(เทา) · toneClass(tone, chip|card|text|dot) สำหรับพื้น/เส้นขอบที่ไม่ใช่ชิป",
+    when: "ป้ายเตือน · ชิปในตาราง · การ์ดงานค้าง ที่ไม่ได้มาจากรหัสสถานะเอกสาร · หน้าเก่าที่มี TONE/TONE_CLS เอง ย้ายมาตัวนี้ (toneFromLegacy แปลงชื่อเก่า)",
+    notWhen: "ป้ายสถานะเอกสารที่มีรหัส (draft/approved/…) ใช้ StatusBadge + lib/status-config",
+    doc: "tone-chip.md",
+  },
 
   // ───────── พิมพ์ ─────────
   {

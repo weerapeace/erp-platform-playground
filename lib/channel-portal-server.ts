@@ -15,7 +15,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { loadPullInputs } from "@/lib/order-pull-server";
 import { shopPullHealth } from "@/lib/order-pull-health";
-import { REPORT_ONLY_SOURCES, isReportOnly, needsAction } from "@/lib/platform-order-status";
+import { REPORT_ONLY_SOURCES, isReportOnly, needsAction, shipDue } from "@/lib/platform-order-status";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import { bkkStartIso, bkkYmd, itemValueByOrder, orderValue, type ItemLite } from "@/lib/platform-dashboard-calc";
 import { dupIgnoredKey } from "@/lib/platform-duplicates";
@@ -25,7 +25,7 @@ import {
 } from "@/lib/channel-portal";
 
 type Listing = { id: string; platform_id: string; brand_id: string | null; matched_parent_sku_id: string | null; match_ignored: boolean | null; status: string | null; price: number | null; updated_at: string | null };
-type OrderRow = { id: string; platform_id: string; brand_id: string | null; total: number | null; source: string | null; status: string; platform_status: string | null };
+type OrderRow = { id: string; platform_id: string; brand_id: string | null; total: number | null; source: string | null; status: string; platform_status: string | null; ship_by_at?: string | null };
 
 /** สถานะบนร้านที่ถือว่า "ปิดขาย" (ราคา ฿1 ของรายการพวกนี้ไม่นับเป็นงาน เช่น บริการห่อของขวัญที่ตั้งใจปิดไว้) */
 const CLOSED_STATUSES = new Set(["unlist", "inactive", "deactivated", "deleted", "banned", "closed", "hidden", "draft", "seller_deactivated"]);
@@ -61,7 +61,7 @@ export async function loadChannelPortal(
       : Promise.resolve([] as OrderRow[]),
     // รอจัดส่ง: กรองหยาบที่ฐานข้อมูล (สถานะ + ไม่ใช่เมล) แล้วตัดสินจริงด้วย needsAction
     seeShip
-      ? fetchAllPages<OrderRow>((from, to) => admin.from("platform_orders").select("id, platform_id, brand_id, total, source, status, platform_status")
+      ? fetchAllPages<OrderRow>((from, to) => admin.from("platform_orders").select("id, platform_id, brand_id, total, source, status, platform_status, ship_by_at")
         .in("status", ["new", "confirmed", "packed"]).or(`source.is.null,${REPORT_ONLY_SOURCES.map((s) => `source.neq.${s}`).join(",")}`)
         .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderRow[] | null; error: unknown }>, { strict: true })
       : Promise.resolve([] as OrderRow[]),
@@ -125,6 +125,7 @@ export async function loadChannelPortal(
     cur.n++; cur.sales += v; todayBy.set(k, cur);
   }
   const ship = shipRows.filter((o) => needsAction(o));
+  const dueOf = (d: string) => ship.filter((o) => shipDue({ ship_by_at: o.ship_by_at ?? null, status: o.status }, now) === d).length;
   const shipBy = new Map<string, number>();
   for (const o of ship) shipBy.set(shopKey(o.platform_id, o.brand_id), (shipBy.get(shopKey(o.platform_id, o.brand_id)) ?? 0) + 1);
 
@@ -163,6 +164,8 @@ export async function loadChannelPortal(
     today_paid: seeOrders ? Math.round(todayPaid) : null,
     // รวมทุกช่องทาง (รวม LINE OA / ออเดอร์มือที่ไม่มีการ์ดร้าน)
     to_ship: seeShip ? ship.length : null,
+    due_today: seeShip ? dueOf("today") : null,
+    late: seeShip ? dueOf("late") : null,
     unmatched: can.listings ? shops.reduce((n, s) => n + (s.platform === "website" ? 0 : s.unmatched ?? 0), 0) : null,
     dupes: can.listings ? shops.reduce((n, s) => n + (s.dupes ?? 0), 0) : null,
     price_low: can.listings ? priceLow.length : null,

@@ -158,8 +158,8 @@ function PlatformOrdersInner() {
   const setOff = useCallback((v: string[]) => { setOffState(v); saveOff(v); }, []);
   const importPlatform = useRef<string>("");   // อัปไฟล์ออเดอร์: แพลตฟอร์มที่เลือกจากเมนู ⋯
   const [view, setView] = useState<"todo" | "history">("todo");
-  // ?card=urgent = เปิดการ์ด "ส่งด่วน" เลย (ปุ่ม "ดูออเดอร์" ในป๊อปเตือนงานด่วนของแอปแพ็คกิ้ง)
-  const [card, setCard] = useState<CardKey>(() => (sp.get("card") === "urgent" ? "urgent" : "todo"));
+  // ?card=urgent = เปิดการ์ด "ส่งด่วน" เลย (ปุ่ม "ดูออเดอร์" ในป๊อปเตือนงานด่วนของแอปแพ็คกิ้ง) · ?card=today|late = การ์ด "ต้องส่งวันนี้" ในหน้าแรกแอปช่องทางขาย
+  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card"); return c === "urgent" || c === "today" || c === "late" ? c : "todo"; });
   // ตัวกรองใบปะหน้า (2026-11-26): "" ทุกใบ · none ยังไม่พิมพ์ · done พิมพ์แล้ว (นับเฉพาะออเดอร์ที่ยังไม่ส่ง)
   const [labelF, setLabelF] = useState<"" | "none" | "done">("");
   const [qInput, setQInput] = useState("");
