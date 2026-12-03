@@ -1552,20 +1552,28 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
     toast.success('เลือกสินค้าใหม่แล้ว — กด "บันทึก" เพื่อยืนยันการเปลี่ยน');
   }, [toast]);
 
+  // ★ 2026-12-03 รหัสเดิมในชื่อ "[รหัส] ชื่อ" (ใบจากใบสั่งผลิต) — ใบสั่งผลิตนับ "ขอซื้อแล้ว" จากรหัสในชื่อก่อน (lib/pr-line-code)
+  //   เลือกสินค้าจริงที่รหัสต่างจากในใบสั่งผลิต (เช่น สูตรเขียน V465-3 แต่ทะเบียนคือ V465-5) → คงรหัสเดิมไว้หน้าชื่อ
+  //   ไม่งั้นใบสั่งผลิตจะขึ้น "ยังต้องซื้อ" ซ้ำ · รหัสที่โชว์ในหน้าจอยังเป็นรหัส SKU จริง (orderable ใช้ item_sku_id ก่อน)
+  const oldCode = /^\s*\[([^\]]+)\]/.exec(row.item_name ?? "")?.[1]?.trim() || null;
+  const keepMoCode = !!swap && !!row.source_mo_no && !!oldCode && oldCode !== swap.code;
+
   const save = async () => {
     setSaving(true);
     try {
       const res = await apiFetch(`/api/master-v2/purchase-requests-v2/${row.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ qty: Number(qty) || 0, price_est: Number(price) || 0, note: note || null, seller_name: seller || null, currency: cur, actor: user?.name,
-          ...(swap ? { item_sku_id: swap.id, item_name: swap.name, uom: swap.uom || row.uom || null } : {}),
+          ...(swap ? { item_sku_id: swap.id, item_name: keepMoCode ? `[${oldCode}] ${stripCode(swap.name)}` : swap.name, uom: swap.uom || row.uom || null } : {}),
           // รูป: ใบที่ยังไม่รู้ว่าเป็นสินค้าตัวไหน (ไม่มี SKU ผูก) → เก็บรูปติดใบขอซื้อใบนี้ไว้ ไม่งั้นกดบันทึกแล้วรูปหายเฉย ๆ
-          ...(imgKey !== row.cover_key && !row.item_sku_id ? { image_key: imgKey } : {}) }),
+          //   เปลี่ยน/เลือกสินค้าแล้ว → รูปมาจาก SKU ตัวใหม่อยู่แล้ว ไม่ต้องเก็บติดใบ
+          ...(!swap && imgKey !== row.cover_key && !row.item_sku_id ? { image_key: imgKey } : {}) }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok || j.error) throw new Error(j.error ?? `HTTP ${res.status}`);
       // มี SKU ผูกอยู่ → เก็บเป็น "รูปปกสินค้า" ใช้ซ้ำได้ทุกหน้า (ขอซื้อ/สั่งซื้อ/รับของ)
-      if (imgKey !== row.cover_key && row.item_sku_id) {
+      // ⚠️ เปลี่ยนสินค้าแล้ว imgKey = รูปของ SKU ตัวใหม่ → ห้ามเขียนทับรูปปกของ SKU ตัวเดิม
+      if (!swap && imgKey !== row.cover_key && row.item_sku_id) {
         await apiFetch(`/api/master-v2/skus/${row.item_sku_id}`, {
           method: "PATCH", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cover_image_r2_key: imgKey, actor: user?.name }),
@@ -1591,7 +1599,7 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
             <div className="text-sm font-medium text-slate-800">{stripCode(row.item_name)}</div>
             <div className="text-xs text-slate-400">{row.code || "—"}</div>
           </div>
-          {row.item_sku_id && (
+          {row.item_sku_id ? (
             <div className="flex items-center gap-1.5 shrink-0">
               <button type="button" onClick={() => setChangeSkuOpen((o) => !o)}
                 title="เปลี่ยนรายการนี้เป็นสินค้าอื่น (เลือก SKU ใหม่)"
@@ -1600,18 +1608,31 @@ function CardEditModal({ row, suppliers, onSupplierAdded, onClose, onSaved }: { 
                 title="ดู/แก้รายละเอียดสินค้าตัวจริง (มีผลกับทุกใบที่ใช้สินค้านี้)"
                 className="h-7 px-2.5 text-xs font-medium rounded-md border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100">📄 รายละเอียดสินค้า</button>
             </div>
+          ) : (
+            // ★ 2026-12-03 รายการที่ยังไม่ผูกสินค้าจริง (เช่น รหัสในใบสั่งผลิตไม่มีในทะเบียน) — เดิมไม่มีปุ่มเลย แก้ไม่ได้
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+              <span className="h-6 px-2 inline-flex items-center rounded-md border border-amber-200 bg-amber-50 text-[11px] text-amber-700"
+                title="รายการนี้ยังไม่ได้ผูกกับสินค้าในทะเบียน — รับของแล้วจะไม่เข้าสต็อก และดึงร้าน/ราคา/รูปของสินค้าไม่ได้">ยังไม่ผูกสินค้า</span>
+              <button type="button" onClick={() => setChangeSkuOpen((o) => !o)}
+                title="เลือกสินค้าตัวจริงในทะเบียนให้รายการนี้"
+                className="h-7 px-2.5 inline-flex items-center gap-1 text-xs font-medium rounded-md border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100"><Icon name="link" /> เลือกสินค้าจริง</button>
+            </div>
           )}
         </div>
-        {/* เปลี่ยนสินค้า: เลือก SKU อื่นมาแทนในรายการนี้ (จำนวน/หมายเหตุเดิมคงไว้ · มีผลเมื่อกดบันทึก) */}
-        {changeSkuOpen && row.item_sku_id && (
+        {/* เปลี่ยนสินค้า / เลือกสินค้าจริง: เลือก SKU มาใส่รายการนี้ (จำนวน/หมายเหตุเดิมคงไว้ · มีผลเมื่อกดบันทึก) */}
+        {changeSkuOpen && (
           <div className="px-2.5 py-2 rounded-md bg-slate-50 border border-slate-200 space-y-1.5">
-            <div className="text-[11px] text-slate-500">เลือกสินค้าที่จะใช้แทน:</div>
+            <div className="text-[11px] text-slate-500">
+              {row.item_sku_id ? "เลือกสินค้าที่จะใช้แทน:"
+                : oldCode ? `เลือกสินค้าตัวจริงของรายการนี้ — รหัส "${oldCode}" ไม่มีในทะเบียนสินค้า:` : "เลือกสินค้าตัวจริงของรายการนี้:"}
+            </div>
             <SkuPicker value={null} onChange={onPickNewSku} placeholder="ค้นหา SKU (รหัส / ชื่อ)..." showSourcing />
           </div>
         )}
         {swap && (
           <div className="px-2.5 py-1.5 rounded-md bg-blue-50 border border-blue-200 text-[11px] text-blue-700 flex items-center gap-1.5 flex-wrap">
             🔄 จะเปลี่ยนเป็น <b>{stripCode(swap.name)}</b> <span className="text-blue-400">({swap.code || "—"})</span> — กด &quot;บันทึก&quot; เพื่อยืนยัน
+            {keepMoCode && <span className="basis-full text-blue-500">ใบสั่งผลิต {row.source_mo_no} ยังใช้รหัส {oldCode} — ระบบจำรหัสเดิมไว้ให้ใบสั่งผลิตนับว่าขอซื้อแล้ว (แก้รหัสในสูตรการผลิตทีหลังได้)</span>}
             <button type="button" onClick={() => setSwap(null)} className="ml-auto text-blue-400 hover:text-red-500 underline">ยกเลิกการเปลี่ยน</button>
           </div>
         )}
