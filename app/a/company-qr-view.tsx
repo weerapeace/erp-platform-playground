@@ -35,7 +35,13 @@ export function CompanyQrView({ code }: { code: string }) {
   const [liffErr, setLiffErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<{ title: string; text: string; warn?: string } | null>(null);
+  const [done, setDone] = useState<{ title: string; text: string; warn?: string; portal?: boolean } | null>(null);
+  // ลูกค้าผูกร้านสำเร็จ → พาเข้าพอร์ทัลลูกค้าต่อเลย (สแกนครั้งเดียว · เจ้าของเลือก 2026-12-03 ข้อ 1)
+  useEffect(() => {
+    if (!done?.portal) return;
+    const id = window.setTimeout(() => window.location.replace("/a?me=portal"), 1500);
+    return () => window.clearTimeout(id);
+  }, [done]);
   const [isFriend, setIsFriend] = useState<boolean | null>(null);
   const [erpLogin, setErpLogin] = useState<"checking" | "need" | "ok" | "linked">("checking");
   const [f, setF] = useState({ employee_code: "", phone: "", shop_name: "", contact_name: "" });
@@ -123,7 +129,7 @@ export function CompanyQrView({ code }: { code: string }) {
       } else if (d.status === "pending") {
         setDone({ title: "ส่งคำขอแล้ว", text: `พนักงานจะยืนยันร้าน "${d.shop_name}" ให้ ระหว่างนี้พิมพ์ถามในแชตไลน์บริษัทได้เลย` });
       } else {
-        setDone({ title: d.status === "already" ? "ไลน์นี้ผูกร้านไว้แล้ว" : "ผูกไลน์กับร้านเรียบร้อย", text: `ร้าน ${d.shop_name ?? ""} · เมนูลูกค้าจะขึ้นในแชตไลน์บริษัท (ดูสถานะงานและตารางส่งงานได้)` });
+        setDone({ title: d.status === "already" ? "ไลน์นี้ผูกร้านไว้แล้ว" : "ผูกไลน์กับร้านเรียบร้อย", text: `ร้าน ${d.shop_name ?? ""} · กำลังเปิดพอร์ทัลของร้าน… (ครั้งหน้ากดปุ่ม "ร้านของฉัน" ในเมนูไลน์บริษัท)`, portal: true });
       }
     } catch { setErr("ทำรายการไม่สำเร็จ กรุณาลองใหม่"); }
     finally { setBusy(false); }
@@ -155,6 +161,7 @@ export function CompanyQrView({ code }: { code: string }) {
       <p className="mt-1 text-sm text-slate-600">{done.text}</p>
       {done.warn && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm text-amber-800">{done.warn}</p>}
       {friendBox}
+      {done.portal && <a href="/a?me=portal" className="mt-5 block h-11 w-full rounded-xl bg-emerald-600 text-sm font-semibold leading-[2.75rem] text-white">เปิดพอร์ทัลร้าน</a>}
       {liff?.closeWindow && (
         <button onClick={() => liff.closeWindow?.()} className="mt-5 h-11 w-full rounded-xl border border-slate-200 text-sm font-semibold text-slate-700">ปิดหน้านี้</button>
       )}

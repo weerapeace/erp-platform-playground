@@ -3,6 +3,7 @@
  * ห้องแชทรวม — ช่องขวา: ไลน์ลูกค้าคนนี้ผูกร้านไหน · คำขอผูกร้านจาก QR ลูกค้ารวม (ไลน์บริษัท)
  *   รอยืนยัน → เลือกร้าน (CustomerPicker กลาง) → "ยืนยันร้าน" (ย้อนกลับได้จากแจ้งผลมุมจอ) · "ไม่ใช่ลูกค้า" = ปฏิเสธ (เก็บไว้ ไม่ลบ)
  *   โชว์เฉพาะห้อง LINE ของบอทไลน์บริษัท · API /api/chat/conversations/[id]/line-shop
+ *   ผูกแล้ว → ปุ่ม "ส่งลิงก์พอร์ทัลลูกค้า" (ส่งข้อความผ่าน /send เดิม · เจ้าของเลือก 2026-12-03 ข้อ 2)
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -10,6 +11,8 @@ import { Icon } from "@/components/icon";
 import { CustomerPicker, type CustomerPickerValue } from "@/components/pickers";
 import { useToast } from "@/components/toast";
 import { askConfirm } from "@/components/modal/ask-dialog";
+import { liffId } from "@/lib/liff-client";
+import { portalInviteText } from "@/lib/customer-portal-hub";
 
 type Link = {
   id: string; status: "pending" | "linked" | "blocked"; partner_id: string | null; partner_name: string | null;
@@ -43,6 +46,20 @@ export function LineShopSection({ conversationId, canDecide }: { conversationId:
     finally { setBusy(false); }
   };
 
+  /** ส่งลิงก์พอร์ทัลให้ลูกค้าในห้องนี้ (ข้อความธรรมดา · ส่งแล้วดึงกลับไม่ได้ จึงถามก่อน) */
+  const sendPortal = async (shop: string) => {
+    const text = portalInviteText(shop, `https://liff.line.me/${liffId()}?me=portal`);
+    if (!(await askConfirm({ title: "ส่งลิงก์พอร์ทัลให้ลูกค้า?", message: <span className="whitespace-pre-line">{`ข้อความที่จะส่ง:\n\n${text}\n\n(ส่งแล้วดึงกลับไม่ได้ · ถ้าลูกค้าไม่ได้ทักมาไม่นานนี้ จะนับโควตาข้อความไลน์)`}</span>, confirmText: "ส่ง" }))) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch(`/api/chat/conversations/${conversationId}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || "ส่งไม่สำเร็จ");
+      toast.success("ส่งลิงก์พอร์ทัลแล้ว");
+    } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งไม่สำเร็จ"); }
+    finally { setBusy(false); }
+  };
+
   if (!state?.company) return null;
   const l = state.link;
   const undo = (id: string) => async () => { if (await post({ action: "undo", link_id: id })) toast.success("ย้อนกลับเป็นรอยืนยันแล้ว"); };
@@ -55,6 +72,12 @@ export function LineShopSection({ conversationId, canDecide }: { conversationId:
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800">
           <Icon value="i:circle-check" /> ผูกกับ <b>{l.partner_name ?? "ร้าน"}</b>{l.contact_name ? ` · ${l.contact_name}` : ""}
           {l.decided_by && <div className="text-[11px] text-emerald-700/80 mt-0.5">ยืนยันโดย {l.decided_by}</div>}
+          {canDecide && (
+            <button type="button" disabled={busy} onClick={() => void sendPortal(l.partner_name ?? "ของคุณ")}
+              className="mt-2 inline-flex h-7 items-center gap-1 rounded-md border border-emerald-300 bg-white px-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-40">
+              <Icon name="send" /> ส่งลิงก์พอร์ทัลลูกค้า
+            </button>
+          )}
         </div>
       )}
       {l?.status === "blocked" && <p className="text-xs text-rose-700">ไลน์นี้ถูกระงับการดูข้อมูลร้าน {l.partner_name ?? ""} (คืนสิทธิ์ได้ที่ศูนย์ LINE)</p>}
