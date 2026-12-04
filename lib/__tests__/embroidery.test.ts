@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { OP, type BlockPiece } from "@/lib/block-print";
 import { fillColorHex } from "@/lib/block-print";
 import { buildPes, nearestPec, readPesSummary } from "@/lib/embroidery-pes";
+import { buildExp, buildJef, readExpOrJef } from "@/lib/embroidery-formats";
 import {
   buildDst, buildPlan, cleanSettings, defaultSettings, dstDecode, dstFileName, dstRecord, flattenOps, meanWidth,
-  pickGroups, pieceAt, pieceWarning, readDst, scanSegments, warningGroups,
+  pickGroups, pieceAt, pieceWarning, readDst, scanSegments, warningGroups, FILL_PATTERNS, type FillPattern,
 } from "@/lib/embroidery";
 
 const rect = (id: string, x: number, y: number, w: number, h: number, color?: string): BlockPiece => ({
@@ -502,5 +503,80 @@ describe("ชุด A: ตัดส่วนซ้อน · ฝีรองพ�
     expect(s.satin_split).toBe(12);
     expect(s.cut_overlap).toBe(true);
     expect(cleanSettings({ fabric_kind: "zzz" }, [big]).fabric_kind).toBe("");
+  });
+});
+
+describe("ชุด B: ไฟล์ยี่ห้ออื่น .JEF/.EXP", () => {
+  const ps = [rect("a", 0, 0, 40, 20, "#185fa5"), rect("b", 5, 25, 30, 3, "#993c1d")];
+  const plan = buildPlan(ps, defaultSettings(ps, 40));
+  const endX = Math.round(plan.cmds[plan.cmds.length - 1].x * 10), endY = Math.round(plan.cmds[plan.cmds.length - 1].y * 10);
+  it("EXP: อ่านกลับได้ ฝี/เปลี่ยนสี/ตัดด้ายครบ ตำแหน่งสุดท้ายตรง", () => {
+    const r = readExpOrJef(buildExp(plan), "exp");
+    expect(r.changes).toBe(plan.colorChanges);
+    expect(r.trims).toBe(plan.cmds.filter((c) => c.t === "trim").length);
+    expect(r.stitches).toBeGreaterThanOrEqual(plan.stitches);
+    expect([r.x, r.y]).toEqual([endX, endY]);
+  });
+  it("JEF: หัวไฟล์ (offset/สี/จำนวนจุด) + จบด้วย 0x80 0x10", () => {
+    const b = buildJef(plan, new Date(2026, 11, 4, 9, 5, 0));
+    const u32 = (i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24);
+    expect(u32(0)).toBe(0x74 + 2 * 8);
+    expect(new TextDecoder("latin1").decode(b.slice(8, 22))).toBe("20261204090500");
+    expect(u32(24)).toBe(2);
+    const r = readExpOrJef(b, "jef");
+    expect(r.end).toBe(true);
+    expect(r.changes).toBe(plan.colorChanges);
+    expect([r.x, r.y]).toEqual([endX, endY]);
+    expect([b[b.length - 2], b[b.length - 1]]).toEqual([0x80, 0x10]);
+  });
+});
+
+describe("ชุด B: ลายถมเต็ม", () => {
+  const big = [rect("a", 0, 0, 40, 30, "#185fa5")];
+  const base = defaultSettings(big, 40);
+  const run = (p: FillPattern) => buildPlan(big, { ...base, fill_pattern: p, piece_types: { a: "fill" } });
+  it("ทุกลายปักได้ ฝียาวไม่เกิน 1.3 เท่าความยาวฝีถม (+ชดเชย) และลายต่างจากแบบเรียบ", () => {
+    const std = run("standard");
+    for (const p of FILL_PATTERNS.map((f) => f.key)) {
+      const plan = run(p);
+      expect(plan.stitches).toBeGreaterThan(100);
+      let max = 0;
+      for (let i = 1; i < plan.cmds.length; i++) if (plan.cmds[i].t === "stitch" && plan.cmds[i - 1].t === "stitch") max = Math.max(max, Math.hypot(plan.cmds[i].x - plan.cmds[i - 1].x, plan.cmds[i].y - plan.cmds[i - 1].y));
+      expect(max).toBeLessThan(base.fill_len * 1.3 + 1);
+      if (p !== "standard") expect(JSON.stringify(plan.cmds)).not.toBe(JSON.stringify(std.cmds));
+    }
+  });
+  it("ตั้งรายชิ้นทับทั้งงาน + cleanSettings เก็บค่า", () => {
+    const s = cleanSettings({ fill_pattern: "wave", piece_opts: { a: { pattern: "diamond" } } }, big);
+    expect(s.fill_pattern).toBe("wave");
+    expect(s.piece_opts.a.pattern).toBe("diamond");
+    expect(cleanSettings({ fill_pattern: "zzz" }, big).fill_pattern).toBe("standard");
+    const a = buildPlan(big, { ...base, fill_pattern: "wave", piece_opts: { a: { pattern: "diamond" } }, piece_types: { a: "fill" } }).stitches;
+    const b = run("diamond").stitches;
+    expect(a).toBe(b);
+  });
+});
+
+describe("ชุด B: ผ้าติด (appliqué)", () => {
+  const ps = [rect("a", 0, 0, 40, 30, "#185fa5"), rect("b", 50, 0, 6, 6, "#993c1d")];
+  const base = defaultSettings(ps, 56);
+  const plan = buildPlan(ps, { ...base, piece_types: { a: "applique" } });
+  it("เดินเส้นวางผ้า → หยุด (เปลี่ยนสีด้ายเดิม) → ปักยึด + ซิกแซก · ช่วงสีครบตามจำนวนหยุด", () => {
+    expect(plan.colors.length).toBe(plan.colorChanges + 1);
+    expect(plan.colors.map((c) => c.applique ?? "")).toEqual(["place", "cover", ""]);
+    expect(plan.colors[0].color).toBe(plan.colors[1].color);
+    expect(plan.colors[0].stitches).toBeGreaterThan(20);      // เส้นวางผ้ารอบชิ้น
+    expect(plan.colors[1].stitches).toBeGreaterThan(plan.colors[0].stitches);   // ยึด + ซิกแซก
+    // ก่อนหยุดต้องตัดด้าย
+    const ci = plan.cmds.findIndex((c) => c.t === "color");
+    expect(plan.cmds.slice(0, ci).some((c) => c.t === "trim")).toBe(true);
+    // ซิกแซกปิดขอบล้ำออกนอกชิ้น (ปิดขอบผ้าที่ตัด)
+    const a = plan.pieces.find((p) => p.id === "a")!;
+    const xs = plan.cmds.slice(a.cmdFrom, a.cmdTo).filter((c) => c.t === "stitch").map((c) => c.x);
+    expect(Math.min(...xs)).toBeLessThan(a.box.x - 0.3);
+  });
+  it("ชิ้นเล็กกว่า 8 มม. = เตือน", () => {
+    const p2 = buildPlan(ps, { ...base, piece_types: { b: "applique" } });
+    expect(p2.pieces.find((p) => p.id === "b")!.warn).toMatch(/ผ้าติด/);
   });
 });

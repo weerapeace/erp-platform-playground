@@ -10,7 +10,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
-import { bad, cleanDesignBody, EDIT_PERM, ENTITY, isUuid, LIST_COLS, TABLE, VIEW_PERM } from "../_shared";
+import { bad, cleanDesignBody, EDIT_PERM, ENTITY, isUuid, LIST_COLS, TABLE, VIEW_PERM, syncLogoUsage, usageLabel } from "../_shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -37,9 +37,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
   const { data, error } = await admin.from(TABLE).insert({ ...v.patch, is_active: true, created_by: createdBy }).select("*").single();
   if (error) return bad(friendlyDbError(error.message));
+  if (isUuid(body.source_asset_id)) await syncLogoUsage(admin, data.id, usageLabel(data.code, data.name), String(body.source_asset_id));
   await writeAuditFor(request, admin, {
     action: "create", entityType: ENTITY, entityId: data.id,
-    metadata: { code: data.code, name: data.name, file: data.source_file_name, pieces: v.patch.pieces?.length ?? 0, parent_sku_id: data.parent_sku_id, shop_file: data.shop_file_name ?? null },
+    metadata: { code: data.code, name: data.name, file: data.source_file_name, source_asset_id: isUuid(body.source_asset_id) ? body.source_asset_id : null, pieces: v.patch.pieces?.length ?? 0, parent_sku_id: data.parent_sku_id, shop_file: data.shop_file_name ?? null },
   });
   return NextResponse.json({ data, error: null });
 }

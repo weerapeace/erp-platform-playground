@@ -22,7 +22,7 @@ export type DesignRow = {
   is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
   shop_file_name?: string | null; shop_file_kind?: "dst" | "pes" | null; shop_file_at?: string | null;
 };
-export type Design = DesignRow & { pieces: BlockPiece[]; settings: EmbSettings; shop_file_b64?: string | null };
+export type Design = DesignRow & { pieces: BlockPiece[]; settings: EmbSettings; shop_file_b64?: string | null; /** ไฟล์ต้นฉบับในคลังไฟล์กลาง (B0b) */ source_asset?: { id: string; title: string } | null };
 
 /** ดาวน์โหลดไฟล์ที่ร้านตีบล็อกให้ (ไฟล์ต้นฉบับ ไม่แปลง) */
 export const downloadShopFile = (d: Design) => { if (d.shop_file_b64) saveBytes(b64ToBytes(d.shop_file_b64), d.shop_file_name || `${d.code}.${d.shop_file_kind ?? "dst"}`); };
@@ -33,7 +33,7 @@ export const nameFromFile = (fileName: string) => fileName.replace(/\.(ai|pdf|sv
 /** ผลการคำนวณที่เก็บไว้โชว์หน้ารายการ */
 export const planStats = (plan: EmbPlan) => ({ stitch_count: plan.stitches, color_count: plan.colors.length, width_mm: plan.width, height_mm: plan.height });
 
-function saveBytes(bytes: Uint8Array, fileName: string) {
+export function saveBytes(bytes: Uint8Array, fileName: string) {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/octet-stream" }));
   const a = document.createElement("a");
   a.href = url; a.download = fileName;

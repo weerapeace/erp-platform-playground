@@ -18,6 +18,7 @@ import { API, api, downloadDst, downloadPes, downloadShopFile, fmtNum, thaiDate,
 import { nearestPec, PEC_THREADS } from "@/lib/embroidery-pes";
 import { b64ToBytes, readShopFile } from "@/lib/embroidery-shop";
 import { planBitmap } from "./real-view";
+import { OtherFormatsMenu } from "./other-formats";
 
 const ENTITY = "emb_sheet";
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
@@ -103,6 +104,23 @@ function placeFigure(img: SheetImage, prefs: DocPrintPrefs | null): { inline: st
 
 const SWATCH_MM: Record<string, number> = { m: 6, l: 10, xl: 14 };
 
+/** B1 แพตเทิร์นตัดผ้าติด ขนาดจริง 1:1 (หน้าแยก) · มีเส้นวัด 50 มม. ไว้เช็กว่าพิมพ์ไม่ย่อ */
+function appliquePage(d: Design, plan: EmbPlan): string {
+  const ps = plan.pieces.filter((p) => p.type === "applique" && p.rings.length);
+  if (!ps.length) return "";
+  const pad = 2;
+  const figs = ps.map((p) => {
+    const xs = p.rings.flat().map((q) => q[0]), ys = p.rings.flat().map((q) => q[1]);
+    const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) - x0 + pad, h = Math.max(...ys) - y0 + pad;
+    const path = p.rings.map((r) => "M" + r.map((q) => `${(q[0] - x0).toFixed(2)} ${(q[1] - y0).toFixed(2)}`).join("L") + "Z").join("");
+    const big = w > 180 ? `<div class="muted">ชิ้นนี้กว้างเกินหน้ากระดาษ — พิมพ์ต่อกระดาษหรือวาดตามขนาด ${(w / 10).toFixed(1)} × ${(h / 10).toFixed(1)} ซม.</div>` : "";
+    return `<div style="display:inline-block;margin:0 4mm 4mm 0;vertical-align:top"><svg width="${w.toFixed(2)}mm" height="${h.toFixed(2)}mm" viewBox="0 0 ${w.toFixed(2)} ${h.toFixed(2)}"><path d="${path}" fill="${p.color}" fill-opacity="0.15" fill-rule="evenodd" stroke="#111" stroke-width="0.25" stroke-dasharray="1.2 0.8"/></svg><div class="muted">${esc(p.name)} · ${(p.box.w / 10).toFixed(1)} × ${(p.box.h / 10).toFixed(1)} ซม.</div>${big}</div>`;
+  }).join("");
+  return `<div class="doc" style="break-before:page;margin-top:6mm"><h1 style="font-size:14pt">แพตเทิร์นตัดผ้าติด · ${esc(d.code)} — ขนาดจริง 1:1</h1>
+  <div class="muted" style="margin:1mm 0 3mm">ตัดผ้าตามเส้นประ แล้ววางเมื่อเครื่องหยุดหลังเดินเส้นวางผ้า · ตรวจก่อนตัด: เส้นข้างล่างต้องยาว 50 มม. พอดี (ถ้าไม่ตรง ให้พิมพ์แบบ 100% / ไม่ปรับขนาดให้พอดีหน้า)</div>
+  <svg width="50mm" height="4mm" viewBox="0 0 50 4" style="display:block;margin-bottom:3mm"><path d="M0 0V4M50 0V4M0 2H50" stroke="#111" stroke-width="0.3"/></svg>${figs}</div>`;
+}
+
 export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null, fileName: string, prefs: DocPrintPrefs | null = null): string {
   const on = (k: string) => docOption(ENTITY, prefs, k) !== false;
   const swMm = SWATCH_MM[String(docOption(ENTITY, prefs, "swatch"))] ?? 10;
@@ -113,7 +131,7 @@ export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null
     return [...by].map(([t, n]) => `${STITCH_TYPES.find((x) => x.key === t)?.th ?? t} ${n}`).join(", ");
   };
   const brother = (hex: string) => { const i = nearestPec(hex); const t = i != null ? PEC_THREADS[i] : null; return t ? `${i} ${t.name}` : "—"; };
-  const rows = plan.colors.map((c, i) => `<tr><td class="c">${i + 1}</td><td><span class="cell"><svg class="sw" width="${swMm}mm" height="${swMm}mm" viewBox="0 0 10 10"><rect x="0.3" y="0.3" width="9.4" height="9.4" rx="1.2" fill="${c.color}" stroke="rgba(0,0,0,0.25)" stroke-width="0.3"/></svg><span>${esc(c.color)}</span></span></td><td>${esc(c.thread || "—")}${showBrother ? `<br><span class="muted">Brother ≈ ${esc(brother(c.color))}</span>` : ""}</td>${showTypes ? `<td>${esc(typeCount(c.color))}</td>` : ""}${showStitches ? `<td class="r">${fmtNum(c.stitches)}</td>` : ""}</tr>`).join("");
+  const rows = plan.colors.map((c, i) => `<tr><td class="c">${i + 1}</td><td><span class="cell"><svg class="sw" width="${swMm}mm" height="${swMm}mm" viewBox="0 0 10 10"><rect x="0.3" y="0.3" width="9.4" height="9.4" rx="1.2" fill="${c.color}" stroke="rgba(0,0,0,0.25)" stroke-width="0.3"/></svg><span>${esc(c.color)}</span></span></td><td>${esc(c.thread || "—")}${c.applique === "place" ? `<br><b>หยุดเครื่อง — วางผ้าติด</b> <span class="muted">(เส้นนี้คือเส้นวางผ้า)</span>` : c.applique === "cover" ? `<br><span class="muted">ด้ายเดิม: ปักยึดผ้า + ซิกแซกปิดขอบ</span>` : ""}${showBrother ? `<br><span class="muted">Brother ≈ ${esc(brother(c.color))}</span>` : ""}</td>${showTypes ? `<td>${esc(typeCount(c.color))}</td>` : ""}${showStitches ? `<td class="r">${fmtNum(c.stitches)}</td>` : ""}</tr>`).join("");
   const warns = plan.pieces.filter((p) => p.warn);
   const fig = on("show_image") && img ? placeFigure(img, prefs) : { inline: "", landscape: "" };
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(fileName)}</title><style>
@@ -145,7 +163,7 @@ export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null
   ${on("show_note") && d.note ? `<div class="box" style="margin-top:3mm"><span class="muted">หมายเหตุ</span><div>${esc(d.note).replace(/\n/g, "<br>")}</div></div>` : ""}
   ${on("show_warn") && warns.length ? `<div class="warn">ส่วนที่อาจปักไม่ชัด ${warns.length} จุด: ${warns.slice(0, 8).map((w) => esc(`${w.name} (${w.warn})`)).join(" · ")}</div>` : ""}
   ${on("show_foot") ? `<p class="muted" style="margin-top:4mm">${!d.pieces.length ? "ไฟล์ที่ร้านตีบล็อกให้ (ไม่ได้แปลงโดยระบบ)" : `ไฟล์แปลงอัตโนมัติจากลายเวกเตอร์ (ฝีรองพื้น: ${d.settings?.underlay === false ? "ไม่มี" : "มี"} · ซิกแซก${d.settings?.satin_follow === false ? "ทิศเดียว" : "เลี้ยวตามเส้น"} · ขอบรอบพื้นถม ${d.settings?.border_mm ? `${d.settings.border_mm} มม.` : "ไม่มี"} · สีผ้าในภาพ ${esc(d.settings?.fabric ?? "#ffffff")}) — รบกวนปักทดสอบ 1 ชิ้นก่อนผลิตจริง`} · ไฟล์ .DST ไม่เก็บสี ใช้ลำดับสีตามตารางนี้</p>` : ""}
-  </div>${fig.landscape ? `<div class="doc land"><div class="muted" style="margin-bottom:2mm">ใบสั่งปัก ${esc(d.code)} · รูปลาย</div>${fig.landscape}</div>` : ""}</body></html>`;
+  </div>${appliquePage(d, plan)}${fig.landscape ? `<div class="doc land"><div class="muted" style="margin-bottom:2mm">ใบสั่งปัก ${esc(d.code)} · รูปลาย</div>${fig.landscape}</div>` : ""}</body></html>`;
 }
 
 export function EmbroiderySheet({ id, onBack }: { id: string; onBack: () => void }) {
@@ -197,6 +215,7 @@ export function EmbroiderySheet({ id, onBack }: { id: string; onBack: () => void
             <Icon name="download" /> .PES
           </button>
         )}
+        {d && plan && !shopOnly && <OtherFormatsMenu plan={plan} code={d.code} name={d.name} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-sm text-slate-700 hover:bg-slate-50" />}
         <PrintDocLinkButton html={html} fileName={fileName} className="inline-flex h-9 items-center rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700">พิมพ์ / บันทึก PDF</PrintDocLinkButton>
       </div>
       <div className="flex flex-col gap-4 px-2 py-6 md:px-4 lg:flex-row lg:items-start">

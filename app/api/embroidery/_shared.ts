@@ -15,6 +15,23 @@ export const ENTITY = "embroidery_designs";
 /** คอลัมน์หน้ารายการ (ไม่ดึงเส้นของชิ้น — ก้อนใหญ่) */
 export const LIST_COLS = "id, code, name, note, source_file_name, parent_sku_id, stitch_count, color_count, width_mm, height_mm, is_active, created_at, updated_at, deleted_at, shop_file_name, shop_file_kind, shop_file_at, parent:parent_skus_v2(id, code, name:name_th)";
 
+/** โลโก้จากคลังไฟล์กลาง (B0b) — จดใน asset_usages (คลังกันลบไฟล์ที่ถูกใช้ · หน้าไฟล์โชว์ "ใช้ในงานปัก") · null = ล้าง */
+type Admin = ReturnType<typeof import("@/lib/supabase-admin").supabaseAdmin>;
+const USAGE = { module: "embroidery", field: "logo" } as const;
+export async function syncLogoUsage(admin: Admin, designId: string, label: string, assetId: string | null): Promise<void> {
+  await admin.from("asset_usages").delete().eq("module", USAGE.module).eq("record_id", designId).eq("field", USAGE.field);
+  if (assetId) await admin.from("asset_usages").insert({ asset_id: assetId, module: USAGE.module, record_id: designId, record_label: label, field: USAGE.field });
+}
+/** ไฟล์ต้นฉบับในคลังของงานนี้ (ไม่มี = null) */
+export async function logoAsset(admin: Admin, designId: string): Promise<{ id: string; title: string } | null> {
+  const { data: u } = await admin.from("asset_usages").select("asset_id").eq("module", USAGE.module).eq("record_id", designId).eq("field", USAGE.field).limit(1).maybeSingle();
+  const aid = (u as { asset_id?: string } | null)?.asset_id; if (!aid) return null;
+  const { data: a } = await admin.from("assets").select("id, title, file_name").eq("id", aid).maybeSingle();
+  const r = a as { id: string; title: string | null; file_name: string | null } | null;
+  return r ? { id: r.id, title: r.title || r.file_name || "ไฟล์ในคลัง" } : null;
+}
+export const usageLabel = (code: string, name: string) => `งานปัก ${code} ${name}`.slice(0, 200);
+
 export const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 const UUID = /^[0-9a-f-]{36}$/i;
 export const isUuid = (v: unknown) => typeof v === "string" && UUID.test(v);

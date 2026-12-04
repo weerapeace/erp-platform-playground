@@ -13,6 +13,8 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { ART_ACCEPT, readArtFile } from "@/lib/block-print-ai";
+import { assetToFile, LibraryLogoPicker } from "./library-pick";
+import type { AssetRow } from "@/app/api/assets/shared";
 import { skippedNote } from "@/components/block-print/shared";
 import { buildPlan, defaultSettings, startWidth, withSelection } from "@/lib/embroidery";
 import type { BlockPiece } from "@/lib/block-print";
@@ -48,7 +50,9 @@ export function EmbroideryList({ parentId }: { parentId?: string } = {}) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [hardDel, setHardDel] = useState<DesignRow | null>(null);
-  const [pending, setPending] = useState<{ file: File; pieces: BlockPiece[]; skipped: unknown } | null>(null);
+  const [pending, setPending] = useState<{ file: File; pieces: BlockPiece[]; skipped: unknown; assetId?: string } | null>(null);
+  const [openMenu, setOpenMenu] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null); setRows(null);
@@ -60,16 +64,23 @@ export function EmbroideryList({ parentId }: { parentId?: string } = {}) {
   }, [trash, parentId]);
   useEffect(() => { void load(); }, [load]);
 
-  const openFile = async (file: File) => {
+  const openFile = async (file: File, assetId?: string) => {
     setBusy(`กำลังอ่านไฟล์ ${file.name}…`);
     try {
       const r = await readLogoFile(file);
-      setPending({ file, pieces: r.pieces, skipped: r.skipped });
+      setPending({ file, pieces: r.pieces, skipped: r.skipped, assetId });
       setBusy(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ");
       setBusy(null);
     }
+  };
+
+  /** โลโก้จากคลังไฟล์กลาง → ทางเดียวกับเปิดจากเครื่อง (จดว่ามาจากไฟล์ไหนตอนสร้างงาน) */
+  const openAsset = async (a: AssetRow) => {
+    setBusy(`กำลังโหลด ${a.title || a.file_name} จากคลังไฟล์…`);
+    try { const r = await assetToFile(a); await openFile(r.file, r.asset.id); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); setBusy(null); }
   };
 
   /** ไฟล์ที่ร้านตีบล็อกให้ (.DST/.PES) → สร้างงานที่มีแต่ไฟล์ร้าน (ไม่มีลายให้ระบบแปลง) */
@@ -113,7 +124,7 @@ export function EmbroideryList({ parentId }: { parentId?: string } = {}) {
         const settings = defaultSettings(pieces, r.mode === "one" && r.widthMm ? r.widthMm : startWidth(pieces));
         const plan = buildPlan(pieces, settings);
         const name = sets.length > 1 ? `${base} – ${sets[i].label}` : base;
-        const d = await api<Design>(API, { json: { name, source_file_name: p.file.name, parent_sku_id: parentId ?? null, pieces, settings, ...planStats(plan) } });
+        const d = await api<Design>(API, { json: { name, source_file_name: p.file.name, parent_sku_id: parentId ?? null, pieces, settings, ...planStats(plan), source_asset_id: p.assetId ?? null } });
         if (!firstId) { firstId = d.id; try { sessionStorage.setItem(SKIPPED_KEY(d.id), JSON.stringify(p.skipped)); } catch { /* ไม่มีที่จำ */ } }
       }
       if (sets.length > 1) { toast.success(`สร้าง ${sets.length} งานแล้ว`); setBusy(null); await load(); }
@@ -188,10 +199,19 @@ export function EmbroideryList({ parentId }: { parentId?: string } = {}) {
           <Icon name="trash" /> {trash ? "กลับไปงานทั้งหมด" : "ถังขยะ"}
         </button>
         {canEdit && !trash && (
-          <button type="button" disabled={!!busy} onClick={() => fileRef.current?.click()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60">
-            <Icon name="upload" /> {busy ? "กำลังเปิด…" : "เปิดไฟล์โลโก้"}
-          </button>
+          <div className="relative">
+            <button type="button" disabled={!!busy} onClick={() => setOpenMenu((v) => !v)} aria-expanded={openMenu}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60">
+              <Icon name="upload" /> {busy ? "กำลังเปิด…" : "เปิดไฟล์โลโก้"} <Icon name="chevron-down" />
+            </button>
+            {openMenu && (<>
+              <div className="fixed inset-0 z-20" onClick={() => setOpenMenu(false)} />
+              <div className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-slate-200 bg-white p-1 text-sm shadow-lg">
+                <button type="button" onClick={() => { setOpenMenu(false); fileRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-slate-50"><Icon name="upload" /> จากเครื่อง (.ai .pdf .svg)</button>
+                <button type="button" onClick={() => { setOpenMenu(false); setLibOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-slate-50"><Icon name="image" /> จากคลังไฟล์กลาง</button>
+              </div>
+            </>)}
+          </div>
         )}
         {canEdit && !trash && (
           <button type="button" disabled={!!busy} onClick={() => setTextOpen(true)}
@@ -207,6 +227,7 @@ export function EmbroideryList({ parentId }: { parentId?: string } = {}) {
         )}
         <input ref={fileRef} type="file" accept={ART_ACCEPT} className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openFile(f); }} />
+        <LibraryLogoPicker open={libOpen} onClose={() => setLibOpen(false)} onPick={(a) => void openAsset(a)} />
         <input ref={shopRef} type="file" accept={SHOP_ACCEPT} className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openShopFile(f); }} />
       </div>

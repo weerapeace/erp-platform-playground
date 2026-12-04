@@ -8,9 +8,10 @@ import { DragHandle, useDragReorder } from "@/components/sortable-list";
 import { STITCH_TYPES, type EmbPlan } from "@/lib/embroidery";
 import { fmtNum } from "./shared";
 
-export function SequenceList({ plan, custom, selectedIds, onSelect, onReorder, onAuto, canEdit }: {
+export function SequenceList({ plan, custom, selectedIds, onSelect, onReorder, onAuto, onOptimize, optimizing, canEdit }: {
   plan: EmbPlan; custom: boolean; selectedIds: string[]; canEdit: boolean;
   /** additive = เพิ่ม/เอาออกจากที่เลือกไว้ (ติ๊ก หรือ Ctrl/Shift+คลิก) */ onSelect: (id: string, additive: boolean) => void; onReorder: (from: number, to: number) => void; onAuto: () => void;
+  /** B3 ลดการตัดด้าย (หาลำดับใหม่) */ onOptimize?: () => void; optimizing?: boolean;
 }) {
   const { rowProps, handleProps, rowCls } = useDragReorder(onReorder);
   const items = plan.pieces;
@@ -20,7 +21,10 @@ export function SequenceList({ plan, custom, selectedIds, onSelect, onReorder, o
       <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs font-medium text-slate-500">
         ลำดับปัก ({items.length})
         {custom ? <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700">ตั้งเอง</span> : <span className="text-[10px] font-normal text-slate-400">อัตโนมัติ</span>}
-        {custom && canEdit && <button type="button" onClick={onAuto} className="ml-auto font-normal text-slate-500 underline">เรียงอัตโนมัติ</button>}
+        <span className="ml-auto flex items-center gap-2">
+          {canEdit && onOptimize && items.length > 2 && <button type="button" disabled={optimizing} onClick={onOptimize} title={`หาลำดับปักที่ตัดด้ายน้อยที่สุด (ตอนนี้ ${plan.trims} ครั้ง) · ย้อนกลับได้`} className="rounded border border-indigo-200 bg-white px-1.5 py-0.5 font-normal text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">{optimizing ? "กำลังหา…" : "ลดตัดด้าย"}</button>}
+          {custom && canEdit && <button type="button" onClick={onAuto} className="font-normal text-slate-500 underline">เรียงอัตโนมัติ</button>}
+        </span>
       </div>
       <div className="max-h-[52vh] overflow-auto py-1">
         {items.map((p, i) => (

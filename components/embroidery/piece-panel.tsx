@@ -6,7 +6,7 @@
  *   ทุกค่าเก็บใน settings.piece_opts / piece_types (ย้อนกลับได้ด้วยปุ่มย้อนกลับ/Ctrl+Z ของหน้าทำงาน)
  */
 import { Icon } from "@/components/icon";
-import { AUTO_SATIN_MAX, EDGE_MODES, edgeless, STITCH_TYPES, UL_LAYERS, type EdgeMode, type PieceInfo, type PieceOpt, type StitchType, type UlLayer } from "@/lib/embroidery";
+import { APPLIQUE_COVER, AUTO_SATIN_MAX, EDGE_MODES, edgeless, FILL_PATTERNS, STITCH_TYPES, UL_LAYERS, type EdgeMode, type PieceInfo, type PieceOpt, type StitchType, type UlLayer } from "@/lib/embroidery";
 import { useState } from "react";
 import { fmtNum } from "./shared";
 import { ThreadPalette } from "./thread-palette";
@@ -40,6 +40,7 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
   const ulKey = common(opts.map((o) => (o.ul ? o.ul.join(",") : "")));
   const ul: UlLayer[] | null = ulKey === MIXED || ulKey === "" ? null : (ulKey.split(",") as UlLayer[]);
   const keepUnder = common(opts.map((o) => !!o.keep_under));
+  const pattern = common(opts.map((o) => o.pattern ?? ""));
   const anyFill = infos.some((i) => i.type === "fill");
   const toggleUl = (l: UlLayer) => { const cur = ul ?? []; const next = cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]; onOpt({ ul: next.length ? next : null }); };
   const noEdge = infos.every((i) => edgeless(i.type));
@@ -119,6 +120,19 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
         </>
       )}
 
+      {infos.every((i) => i.type === "applique") && (
+        <div className="mt-2 rounded-md bg-white/70 p-2 text-slate-600">
+          <div>ผ้าติด: เดินเส้นวางผ้า → <b>เครื่องหยุด</b> ให้วางผ้าที่ตัดตามแพตเทิร์น (ในใบสั่งปัก ขนาดจริง) → ปักยึด → ซิกแซกปิดขอบ</div>
+          <label className="mt-1.5 flex items-center gap-2">
+            ซิกแซกปิดขอบกว้าง
+            <input type="range" min={1.5} max={4} step={0.1} disabled={!canEdit} value={edgeMm === MIXED || edgeMm == null ? APPLIQUE_COVER : edgeMm}
+              onChange={(e) => onOpt({ edge_mm: Number(e.target.value) })} className="min-w-0 flex-1" />
+            <b className="w-14 text-right tabular-nums">{edgeMm === MIXED ? "หลายค่า" : `${(edgeMm ?? APPLIQUE_COVER).toFixed(1)} มม.`}</b>
+          </label>
+          <div className="mt-1 text-[11px] text-slate-400">สีผ้าที่จะติด = สีของชิ้นนี้ (เปลี่ยนได้ที่ "สีด้าย" ด้านบน) · ด้ายซิกแซกใช้สีเดียวกัน</div>
+        </div>
+      )}
+
       {anyFillLike && (
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
           <label className="space-y-0.5">
@@ -151,6 +165,17 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
             <button key={l.key} type="button" disabled={!canEdit} title={l.hint} onClick={() => toggleUl(l.key)} className={chip(!!ul?.includes(l.key))}>{l.th}</button>
           ))}
           {ulKey === MIXED && <span className="text-slate-400">หลายค่า</span>}
+        </div>
+      )}
+      {anyFill && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+          ลายถม:
+          <button type="button" disabled={!canEdit} onClick={() => onOpt({ pattern: null })} className={chip(pattern === "")}>ตามงาน</button>
+          {FILL_PATTERNS.map((p) => (
+            <button key={p.key} type="button" disabled={!canEdit} title={p.hint} onClick={() => onOpt({ pattern: p.key })} className={chip(pattern === p.key)}>{p.th}</button>
+          ))}
+          {pattern === MIXED && <span className="text-slate-400">หลายค่า</span>}
+          {lines >= 2 && <span className="w-full text-slate-400">ชิ้นนี้ลากเส้นทิศแล้ว — ลายถมไม่มีผล</span>}
         </div>
       )}
       {anyFill && (

@@ -24,11 +24,13 @@ import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers
 import { ART_ACCEPT } from "@/lib/block-print-ai";
 import { skippedNote } from "@/components/block-print/shared";
 import { opsToSvgPath, pieceShapes, type BlockPiece } from "@/lib/block-print";
-import { AUTO_SATIN_MAX, buildPlan, cleanSettings, colorsOf, designBox, FABRIC_KINDS, FABRICS, isActive, UL_LAYERS, type UlLayer, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
+import { AUTO_SATIN_MAX, buildPlan, optimizeSequence, cleanSettings, colorsOf, designBox, FABRIC_KINDS, FABRICS, FILL_PATTERNS, isActive, UL_LAYERS, type UlLayer, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
 import { moveHandle, pieceHandles, planFrame, reorderSequence, textPiece, type Handle } from "@/lib/embroidery-edit";
 import type { DirLine } from "@/lib/embroidery-satin";
 import { StitchPreview, type PreviewView } from "./stitch-preview";
 import { GarmentView, saveFabricShot } from "./real-view";
+import { assetHref, assetToFile, LibraryLogoPicker } from "./library-pick";
+import type { AssetRow } from "@/app/api/assets/shared";
 import { SequenceList } from "./sequence-list";
 import { PiecePanel, type EditTool, type SimilarBy } from "./piece-panel";
 import { TextPieceModal, type TextResult } from "./text-modal";
@@ -36,6 +38,7 @@ import { ThreadPalette } from "./thread-palette";
 import { readLogoFile, SKIPPED_KEY } from "./list";
 import { SelectStep, type PickResult } from "./select-step";
 import { ShopFilePanel, useShopPlan } from "./shop-file";
+import { OtherFormatsMenu } from "./other-formats";
 import { API, api, downloadDst, downloadPes, fmtNum, LIST_HREF, planStats, sheetHref, type Design } from "./shared";
 
 /** rev = นับการแก้ชิ้น (แก้จุด/เพิ่มตัวหนังสือ) ไว้รู้ว่ามีอะไรเปลี่ยนต้องบันทึก */
@@ -100,7 +103,11 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const [draft, setDraft] = useState<DirLine | null>(null);
   const [nodeDrag, setNodeDrag] = useState<{ h: Handle; start: [number, number]; orig: BlockPiece; piece: BlockPiece } | null>(null);
   /** ขั้นเลือกส่วน: pieces = ชิ้นที่จะให้เลือก (ของเดิม หรือจากไฟล์ใหม่) */
-  const [picking, setPicking] = useState<{ pieces: BlockPiece[]; fileName?: string; initialOn?: string[] } | null>(null);
+  const [picking, setPicking] = useState<{ pieces: BlockPiece[]; fileName?: string; initialOn?: string[]; asset?: { id: string; title: string } | null } | null>(null);
+  /** ไฟล์ต้นฉบับในคลัง (B0b) · undefined = ไม่ได้เปลี่ยน · null = เปิดไฟล์จากเครื่อง (ล้างลิงก์) */
+  const [assetPatch, setAssetPatch] = useState<{ id: string; title: string } | null | undefined>(undefined);
+  const [libOpen, setLibOpen] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
   // กระดาน: เต็มจอ (มือถือไม่บังคับ เพราะมีแผงตั้งค่า) · ไม่มีระบบล็อกกระดานแล้ว (เจ้าของสั่ง 2026-11-28)
   const fs = useFullscreenStage("embroidery_board_fullscreen", { phoneAlways: false });
   const [winH, setWinH] = useState(900);
@@ -218,8 +225,9 @@ export function EmbroideryEditor({ id }: { id: string }) {
     try {
       const body: Record<string, unknown> = { name: meta.name, note: meta.note, parent_sku_id: meta.parent?.id ?? null, settings: snap.settings, ...planStats(shopOnly && shopPlan ? shopPlan : buildPlan(snap.pieces, snap.settings)) };
       if (design && snap.pieces !== design.pieces) { body.pieces = snap.pieces; body.source_file_name = design.source_file_name; }
+      if (assetPatch !== undefined) body.source_asset_id = assetPatch?.id ?? null;
       const d = await api<Design>(`${API}/${id}`, { method: "PATCH", json: body });
-      setDesign({ ...d, pieces: snap.pieces });
+      setDesign({ ...d, pieces: snap.pieces }); setAssetPatch(undefined);
       setSaved(keyOf(snap, meta)); setBase(snap);
       toast.success("บันทึกแล้ว");
       return true;
@@ -228,12 +236,16 @@ export function EmbroideryEditor({ id }: { id: string }) {
   };
   const discard = () => { void load(); };
 
-  const replaceFile = async (file: File) => {
+  const replaceFile = async (file: File, asset: { id: string; title: string } | null = null) => {
     try {
       const r = await readLogoFile(file);
-      setPicking({ pieces: r.pieces, fileName: file.name });
+      setPicking({ pieces: r.pieces, fileName: file.name, asset });
       setSkipped(skippedNote(r.skipped).filter((t) => !t.startsWith("พื้นหลัง")));
     } catch (e) { toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); }
+  };
+  const replaceFromAsset = async (a: AssetRow) => {
+    try { const r = await assetToFile(a); await replaceFile(r.file, r.asset); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); }
   };
   /** ผลขั้นเลือกส่วน → ใช้กับงานนี้ (ย้อนกลับได้) · แยกหลายงาน: กลุ่มแรกอยู่งานนี้ กลุ่มอื่นสร้างงานใหม่ */
   const applyPick = async (r: PickResult) => {
@@ -244,14 +256,14 @@ export function EmbroideryEditor({ id }: { id: string }) {
     const isNewFile = !!pk.fileName;
     setHistory((h) => [...h.slice(-49), snap]);
     setSnap({ pieces: mine, settings: cleanSettings({ ...snap.settings, width_mm: r.mode === "one" && r.widthMm ? r.widthMm : isNewFile || r.mode === "split" || shopOnly ? startWidth(mine) : snap.settings.width_mm, piece_types: isNewFile ? {} : snap.settings.piece_types }, mine) });
-    if (isNewFile && design) setDesign({ ...design, source_file_name: pk.fileName ?? design.source_file_name });
+    if (isNewFile && design) { setDesign({ ...design, source_file_name: pk.fileName ?? design.source_file_name }); setAssetPatch(pk.asset ?? null); }
     setSelectedId(null); setUpto(null);
     if (sets.length > 1) {
       try {
         for (const set of sets.slice(1)) {
           const pieces = withSelection(pk.pieces, set.ids);
           const settings = cleanSettings({ ...snap.settings, width_mm: startWidth(pieces), piece_types: {} }, pieces);
-          await api<Design>(API, { json: { name: `${meta.name} – ${set.label}`, source_file_name: pk.fileName ?? design?.source_file_name ?? null, parent_sku_id: meta.parent?.id ?? null, pieces, settings, ...planStats(buildPlan(pieces, settings)) } });
+          await api<Design>(API, { json: { name: `${meta.name} – ${set.label}`, source_file_name: pk.fileName ?? design?.source_file_name ?? null, parent_sku_id: meta.parent?.id ?? null, pieces, settings, ...planStats(buildPlan(pieces, settings)), source_asset_id: pk.fileName ? pk.asset?.id ?? null : design?.source_asset?.id ?? null } });
         }
         toast.success(`สร้างงานใหม่อีก ${sets.length - 1} งานจากกลุ่มที่เหลือแล้ว (ดูที่หน้ารายการ) · งานนี้ใช้ ${sets[0].label} — กดบันทึก`);
       } catch (e) { toast.error(e instanceof Error ? e.message : "สร้างงานไม่สำเร็จ"); }
@@ -455,6 +467,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
         <input value={meta.name} disabled={!canEdit} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))}
           className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:outline-none" />
         <span className="hidden text-xs text-slate-400 md:inline">{design.source_file_name}</span>
+        {(() => { const sa = assetPatch !== undefined ? assetPatch : design.source_asset; return sa ? <a href={assetHref(sa.id)} target="_blank" rel="noopener" title="เปิดไฟล์ต้นฉบับในคลังไฟล์กลาง" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50"><Icon name="image" /> คลังไฟล์: {sa.title}</a> : null; })()}
       </div>
 
       {skipped.length > 0 && (
@@ -471,7 +484,17 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <SequenceList plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
               onSelect={(pid, add) => { pickPiece(pid, add); const p = plan.pieces.find((x) => x.id === pid); if (p && !add) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
               onReorder={(from, to) => edit((s) => ({ ...s, sequence: reorderSequence(s.sequence, plan.pieces.map((p) => p.id), from, to) }))}
-              onAuto={() => edit((s) => ({ ...s, sequence: [] }))} />
+              onAuto={() => edit((s) => ({ ...s, sequence: [] }))} optimizing={optimizing}
+              onOptimize={() => {
+                setOptimizing(true);
+                setTimeout(() => {
+                  try {
+                    const r = optimizeSequence(snap.pieces, snap.settings);
+                    if (r.after < r.before) { edit((s) => ({ ...s, sequence: r.sequence })); toast.success(`ตัดด้าย ${r.before} → ${r.after} ครั้ง — ย้อนกลับได้ (Ctrl+Z)`); }
+                    else toast.info(`ลำดับตอนนี้ตัดด้ายน้อยที่สุดแล้ว (${r.before} ครั้ง) — ชิ้นที่อยู่ห่างกันเกิน ${st.trim_at} มม. ต้องตัดด้ายเสมอ`);
+                  } finally { setOptimizing(false); }
+                }, 30);
+              }} />
           </div>
         )}
         {/* ───── ภาพตัวอย่าง ───── */}
@@ -661,6 +684,18 @@ export function EmbroideryEditor({ id }: { id: string }) {
               ไม่ปักซ้อนใต้สีที่ทับ <span className="text-slate-400">(พื้นถมที่ถูกสีอื่นปักทับ เว้นช่องไว้ · ฝีน้อยลง งานไม่แข็ง · ปิดรายชิ้นได้)</span>
             </label>
             <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" disabled={!canEdit} checked={st.hide_travel} onChange={(e) => edit((s) => ({ ...s, hide_travel: e.target.checked }))} />
+              เดินด้ายซ่อนใต้ชิ้นที่จะปักทับ <span className="text-slate-400">(แทนการตัดด้าย เมื่อทางเดินอยู่ใต้ชิ้นสีเดียวกันที่ยังไม่ได้ปัก)</span>
+            </label>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+              ลายถมเต็ม:
+              {FILL_PATTERNS.map((p) => (
+                <button key={p.key} type="button" disabled={!canEdit} title={p.hint} onClick={() => edit((s) => ({ ...s, fill_pattern: p.key }))}
+                  className={`rounded-full border px-2 py-0.5 ${st.fill_pattern === p.key ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white"}`}>{p.th}</button>
+              ))}
+              <span className="w-full text-slate-400">รอยแทงเข็มเรียงเป็นลายบนผิวงาน · ตั้งรายชิ้นได้ (คลิกชิ้น) · ไม่ใช้กับชิ้นที่ลากเส้นทิศ</span>
+            </div>
+            <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
               <input type="checkbox" disabled={!canEdit} checked={st.fill_auto_angle} onChange={(e) => edit((s) => ({ ...s, fill_auto_angle: e.target.checked }))} />
               มุมถมเต็มตามรูปทรง <span className="text-slate-400">(ชิ้นยาวเอียงแถวตามชิ้นเอง · ปิด = ใช้มุมของสี)</span>
             </label>
@@ -753,6 +788,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <button type="button" onClick={() => downloadPes(plan, design.code, meta.name)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-50" title="Brother">
               <Icon name="download" /> .PES
             </button>
+            <OtherFormatsMenu plan={plan} code={design.code} name={meta.name} />
             <button type="button" onClick={() => void openSheet()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">
               <Icon name="printer" /> ใบสั่งปัก
             </button>
@@ -765,6 +801,9 @@ export function EmbroideryEditor({ id }: { id: string }) {
                 <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">
                   <Icon name="refresh" /> {shopOnly ? "เพิ่มลายโลโก้ (ให้ระบบแปลง)" : "เปิดไฟล์ใหม่"}
                 </button>
+                <button type="button" onClick={() => setLibOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">
+                  <Icon name="image" /> จากคลังไฟล์
+                </button>
                 {!shopOnly && <button type="button" onClick={() => setPicking({ pieces: snap.pieces, initialOn: snap.pieces.filter(isActive).map((p) => p.id) })} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">
                   <Icon name="link" /> เลือกส่วนที่ปัก
                 </button>}
@@ -775,6 +814,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
             )}
             <input ref={fileRef} type="file" accept={ART_ACCEPT} className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void replaceFile(f); }} />
+            <LibraryLogoPicker open={libOpen} onClose={() => setLibOpen(false)} onPick={(a) => void replaceFromAsset(a)} contextLabel={`เปลี่ยนลายของ ${design.code}`} />
           </section>
           <p className="text-[11px] leading-relaxed text-slate-400">
             ไฟล์ .DST ไม่มีข้อมูลสี — ร้านดูลำดับสีจากใบสั่งปัก · ไฟล์ที่ระบบแปลงอัตโนมัติควรให้ร้านปักทดสอบ 1 ชิ้นก่อนสั่งจริง · งานที่ต้องสวยแน่นอน ให้ร้านตีบล็อกแล้วเก็บไฟล์ไว้ที่ "ไฟล์จากร้าน"
