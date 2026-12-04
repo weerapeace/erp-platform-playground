@@ -305,8 +305,10 @@ function DocOptionsSection({ entityType, prefs, onChange }: { entityType: string
 }
 
 export function DocPrintPanel({
-  entityType, templates, prefs, saved, onChange, onSaved, onAutoFit, tableSupported = true, copySupported = false,
+  entityType, templates, prefs, saved, onChange, onSaved, onAutoFit, tableSupported = true, copySupported = false, optionsOnly = false,
 }: {
+  /** เอกสารที่ไม่มีตาราง/แม่แบบ (เช่น ใบสั่งปัก) — โชว์แค่ "ตัวเลือกของใบนี้" (DOC_OPTIONS) + ปุ่มบันทึกค่าเริ่มต้น */
+  optionsOnly?: boolean;
   /** แม่แบบที่เลือกมีช่อง {{copy_label}} ไหม (templateHasCopyLabel) — สวิตช์ต้นฉบับ+สำเนา */
   copySupported?: boolean;
   entityType: string;
@@ -375,9 +377,10 @@ export function DocPrintPanel({
     <div className="no-print space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
       <div>
         <h3 className="font-semibold text-slate-800">ตั้งค่าการพิมพ์</h3>
-        <p className="mt-0.5 text-[11px] text-slate-500">ปรับแล้วเห็นผลทันที · ลากขอบหัวคอลัมน์บนกระดาษได้ (ดับเบิลคลิก = อัตโนมัติ)</p>
+        <p className="mt-0.5 text-[11px] text-slate-500">{optionsOnly ? "ติ๊กแล้วเห็นผลทันที" : "ปรับแล้วเห็นผลทันที · ลากขอบหัวคอลัมน์บนกระดาษได้ (ดับเบิลคลิก = อัตโนมัติ)"}</p>
       </div>
 
+      {optionsOnly ? <DocOptionsSection entityType={entityType} prefs={prefs} onChange={change} /> : <>
       <CopiesSwitch prefs={prefs} onChange={change} supported={copySupported} />
 
       {templates.length > 1 && (
@@ -465,6 +468,7 @@ export function DocPrintPanel({
           </section>
         </>
       )}
+      </>}
 
       <section className="space-y-2 border-t border-slate-100 pt-3">
         {dirty && <p className="text-[11px] text-amber-700">มีการปรับที่ยังไม่บันทึก — พิมพ์ใบนี้ได้เลย หรือบันทึกเป็นค่าเริ่มต้น</p>}

@@ -77,6 +77,30 @@ export type DocOption =
   | { key: string; label: string; kind: "bool"; def: boolean; parent?: string; hint?: string }
   | { key: string; label: string; kind: "choice"; def: string; choices: { value: string; label: string }[]; hint?: string };
 export const DOC_OPTIONS: Record<string, DocOption[]> = {
+  // ใบสั่งปัก /print/embroidery/<id> (เจ้าของขอ 2026-12-04: เลือกได้ทุกส่วน · รูปขนาดจริง + เส้นกว้าง×สูง · ช่องสีใหญ่)
+  emb_sheet: [
+    { key: "show_head", label: "หัวกระดาษ (รหัส ชื่อ ไฟล์ วันที่)", kind: "bool", def: true },
+    { key: "show_stats", label: "กล่องตัวเลข (ขนาด ฝีเข็ม สี เวลา)", kind: "bool", def: true },
+    { key: "show_image", label: "รูปลาย", kind: "bool", def: true },
+    { key: "show_dims", label: "เส้นบอกกว้าง × สูง ที่รูป", kind: "bool", def: true, parent: "show_image" },
+    { key: "show_scale", label: "แถบสเกล 1 ซม. (เช็กว่าเครื่องพิมพ์ไม่ย่อ)", kind: "bool", def: true, parent: "show_image" },
+    { key: "show_center", label: "กากบาทจุดกึ่งกลาง (วางตำแหน่งบนเสื้อ)", kind: "bool", def: true, parent: "show_image" },
+    { key: "img_size", label: "ขนาดรูป", kind: "choice", def: "fit", choices: [
+      { value: "fit", label: "พอดีหน้า" }, { value: "real", label: "ขนาดจริง (1:1)" },
+    ], hint: "ขนาดจริง = วัดบนกระดาษได้เท่าลายจริง (ตั้งเครื่องพิมพ์ 100%)" },
+    { key: "img_big", label: "ถ้าลายขนาดจริงใหญ่กว่ากระดาษ", kind: "choice", def: "page", choices: [
+      { value: "page", label: "พิมพ์รูปแยกหน้า (แนวนอน)" }, { value: "fit", label: "ย่อให้พอดีหน้า" },
+    ] },
+    { key: "show_colors", label: "ตารางลำดับสี", kind: "bool", def: true },
+    { key: "show_brother", label: "รหัสด้าย Brother", kind: "bool", def: true, parent: "show_colors" },
+    { key: "show_types", label: "ชนิดฝี (ถมเต็ม / ซิกแซก)", kind: "bool", def: true, parent: "show_colors" },
+    { key: "swatch", label: "ขนาดช่องสี", kind: "choice", def: "l", choices: [
+      { value: "m", label: "กลาง" }, { value: "l", label: "ใหญ่" }, { value: "xl", label: "ใหญ่มาก" },
+    ] },
+    { key: "show_note", label: "หมายเหตุ", kind: "bool", def: true },
+    { key: "show_warn", label: "คำเตือนส่วนที่อาจปักไม่ชัด", kind: "bool", def: true },
+    { key: "show_foot", label: "ข้อความท้ายกระดาษ (วิธีแปลงไฟล์)", kind: "bool", def: true },
+  ],
   design_sheet_cost: [
     { key: "list_mode", label: "รายการวัตถุดิบ", kind: "choice", def: "lines", choices: [
       { value: "lines", label: "ทุกบรรทัด" }, { value: "material", label: "รวมตามวัสดุ" },
