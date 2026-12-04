@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>ISG Studio</title>
+<link rel="stylesheet" href="css/panel.css">
+</head>
+<body>
+  <header>
+    <b>ISG Studio</b>
+    <span id="who" class="who">…</span>
+    <button id="unlink" class="link" title="เลิกเชื่อมบัญชีในเครื่องนี้">ออก</button>
+  </header>
+  <div id="msg" class="msg"></div>
+
+  <section id="link" style="display:none">
+    <p>เชื่อมแผงนี้กับบัญชี ERP ของคุณ — ระบบจะเปิดเบราว์เซอร์ให้กด "อนุญาต" (ไม่ต้องพิมพ์รหัสในแผง)</p>
+    <button id="linkBtn" class="go wide">เชื่อม ERP</button>
+  </section>
+
+  <section id="main" style="display:none">
+    <div class="bar">
+      <span class="h">คิวรอเปิด <span id="qcount"></span></span>
+      <span class="seg"><button id="mine" class="on">ของฉัน</button><button id="all">ทั้งทีม</button></span>
+      <button id="refresh" class="link" title="โหลดใหม่">โหลดใหม่</button>
+    </div>
+    <div id="queue"></div>
+
+    <div class="bar"><span class="h">งานในเครื่องนี้</span></div>
+    <div id="recent"></div>
+    <p class="hint">ไฟล์อยู่ที่ Documents\ISG Studio · กรอบ "วางรูปที่นี่" = เลือกชั้นนั้นแล้ว File &gt; Place รูปจะถูกตัดตามกรอบ</p>
+  </section>
+
+  <script src="js/csinterface.min.js"></script>
+  <script src="js/panel.js"></script>
+</body>
+</html>

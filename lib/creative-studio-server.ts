@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { STUDIO_SIZES_KEY, STUDIO_TABLE, cleanSizes, isStudioStatus, sizesFromConfig, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
 import { STUDIO_REFS_TABLE, normalizeResult, type StudioRef } from "@/lib/creative-studio-refs";
 import { STUDIO_DRAFTS_TABLE, cleanDocs, isDraftStatus, type StudioDraft } from "@/lib/creative-studio-drafts";
+import { STUDIO_PS_TABLE, cleanFontList, isPsJobStatus, type PsJob } from "@/lib/creative-studio-ps";
 
 type Row = {
   id: string; name: string; brand_id: string | null; sizes: unknown; parent_sku_ids: string[] | null;
@@ -134,6 +135,59 @@ export async function loadStudioDrafts(admin: SupabaseClient, opts: { projectId?
       created_by_name: r.created_by ? users.get(r.created_by as string) ?? null : null,
       updated_by_name: r.updated_by ? users.get(r.updated_by as string) ?? null : null,
       updated_at: r.updated_at as string, created_at: r.created_at as string, deleted_at: (r.deleted_at as string | null) ?? null,
+    };
+  });
+}
+
+// ─── รอบ 4: คิวส่ง Photoshop ───
+const PS_COLS = "id, draft_id, project_id, version_no, size_key, size, status, requested_by, claimed_by, claimed_at, machine, psd_file_id, psd_link, psd_bytes, png_asset_id, png_url, png_at, fonts_missing, error, created_at, updated_at, deleted_at";
+
+/** คิว/ประวัติ PSD · draftId = ของเวอร์ชันนี้ · queue = งานที่ยังไม่จบ (แผง) · mine = เฉพาะที่คนนี้ส่ง */
+export async function loadPsJobs(admin: SupabaseClient, opts: { draftId?: string; ids?: string[]; queue?: boolean; mine?: string | null; trash?: boolean }): Promise<PsJob[]> {
+  let q = admin.from(STUDIO_PS_TABLE).select(PS_COLS);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else {
+    q = q.eq("is_active", !opts.trash);
+    if (opts.draftId) q = q.eq("draft_id", opts.draftId);
+    else if (opts.queue) q = q.in("status", ["queued", "building"]);
+    else return [];
+    if (opts.mine) q = q.eq("requested_by", opts.mine);
+  }
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(200);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const userIds = [...new Set(rows.flatMap((r) => [r.requested_by, r.claimed_by]).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>();
+  if (userIds.length) {
+    const { data: u } = await admin.from("user_profiles").select("id, display_name, username").in("id", userIds);
+    for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
+  }
+  const draftIds = [...new Set(rows.map((r) => r.draft_id as string))];
+  const projIds = [...new Set(rows.map((r) => r.project_id).filter((x): x is string => typeof x === "string"))];
+  const drafts = new Map<string, string>(), projs = new Map<string, string>();
+  if (draftIds.length) {
+    const { data: d } = await admin.from(STUDIO_DRAFTS_TABLE).select("id, name").in("id", draftIds);
+    for (const x of (d ?? []) as { id: string; name: string }[]) drafts.set(x.id, x.name);
+  }
+  if (projIds.length) {
+    const { data: p } = await admin.from(STUDIO_TABLE).select("id, name").in("id", projIds);
+    for (const x of (p ?? []) as { id: string; name: string }[]) projs.set(x.id, x.name);
+  }
+  const nameOf = (id: unknown) => (typeof id === "string" ? users.get(id) ?? null : null);
+  return rows.map((r) => {
+    const sz = cleanSizes([r.size], { allowEmpty: true });
+    return {
+      id: r.id as string, draft_id: r.draft_id as string, project_id: (r.project_id as string | null) ?? null, version_no: Number(r.version_no) || 1,
+      size_key: String(r.size_key ?? ""), size: sz.ok && sz.sizes[0] ? sz.sizes[0] : { key: String(r.size_key ?? ""), label: String(r.size_key ?? ""), w: 0, h: 0 },
+      status: isPsJobStatus(r.status) ? r.status : "queued",
+      requested_by: (r.requested_by as string | null) ?? null, requested_by_name: nameOf(r.requested_by),
+      claimed_by: (r.claimed_by as string | null) ?? null, claimed_by_name: nameOf(r.claimed_by),
+      claimed_at: (r.claimed_at as string | null) ?? null, machine: (r.machine as string | null) ?? null,
+      psd_file_id: (r.psd_file_id as string | null) ?? null, psd_link: (r.psd_link as string | null) ?? null, psd_bytes: r.psd_bytes == null ? null : Number(r.psd_bytes),
+      png_asset_id: (r.png_asset_id as string | null) ?? null, png_url: (r.png_url as string | null) ?? null, png_at: (r.png_at as string | null) ?? null,
+      fonts_missing: cleanFontList(r.fonts_missing), error: (r.error as string | null) ?? null,
+      project_name: r.project_id ? projs.get(r.project_id as string) ?? null : null, draft_name: drafts.get(r.draft_id as string) ?? null,
+      created_at: r.created_at as string, updated_at: r.updated_at as string, deleted_at: (r.deleted_at as string | null) ?? null,
     };
   });
 }

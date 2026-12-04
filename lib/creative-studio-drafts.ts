@@ -116,6 +116,8 @@ export function lightness(hex: string): number {
 }
 const TEXT_ZONES = new Set(["headline", "subhead", "price", "cta", "text"]);
 const PLACEHOLDER: Record<string, string> = { product: "วางรูปสินค้า", image: "วางรูปประกอบ", logo: "โลโก้", badge: "ป้าย" };
+/** ข้อความในกรอบวางรูป — ส่ง Photoshop แล้วกลายเป็นกรอบตัดรูป (lib/creative-studio-ps) */
+export const PLACEHOLDER_LABELS: ReadonlySet<string> = new Set(Object.values(PLACEHOLDER));
 
 /** ผลอ่าน AI (กล่อง 0–1 · สี · ฟอนต์) → ผืนผ้าใบขนาดนี้ · กล่องรูป = กรอบสี่เหลี่ยมจาง + ป้ายบอกว่าวางอะไร */
 export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w" | "h">): CardDoc {

@@ -6,6 +6,7 @@
  *   มือถือ: ดูงาน · แก้ข้อความ · เปลี่ยนรูป · ส่งตรวจ/อนุมัติ · บันทึกรูป (จัดวางละเอียดทำบนคอม)
  *   ข้อ 1 เริ่มจากผังรูปตัวอย่าง · ข้อ 2 หลายขนาด + สร้างขนาดอื่นจากขนาดนี้ · ข้อ 3 เวอร์ชัน + เทียบ · ข้อ 4 รูปสินค้า/รูปตัวอย่าง/คลังกลาง
  *   ข้อ 5 แม่แบบ + คู่มือสั้น · ข้อ 7 บันทึก PNG/JPG ทุกขนาด
+ *   รอบ 4: ปุ่ม "Photoshop" → ps-jobs.tsx (ส่งเข้าคิวแผง ISG Studio · ไฟล์ PSD/PNG ของเวอร์ชัน)
  *   งานที่ยังไม่บันทึกเก็บไว้ต่อเวอร์ชัน (สลับเวอร์ชัน/ขนาดไม่หาย) · บันทึก/ลบ/สถานะ ย้อนได้จากแจ้งผลมุมจอ · ลบ = ถังขยะ
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import {
 import { studioWrite } from "./use-studio";
 import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
+import { PsModal } from "./ps-jobs";
 
 const CardDesigner = dynamic(() => import("@/components/card-designer").then((m) => m.CardDesigner), {
   ssr: false, loading: () => <LoadingState label="กำลังเปิดผืนผ้าใบ…" />,
@@ -55,6 +57,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
   const [compareOpen, setCompareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
+  const [psOpen, setPsOpen] = useState(false);
   const [sizesOpen, setSizesOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
@@ -257,6 +260,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
         <div className="grid grid-cols-2 gap-2">
           {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> แก้ข้อความ / รูป</button>}
           <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("jpg")}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "บันทึกรูป"}</button>
+          <button type="button" className={btn} onClick={() => setPsOpen(true)}><Icon name="design" /> ส่งไป Photoshop</button>
           {statusButtons}
         </div>
         {dirty && <div className="flex gap-2"><SaveButton onSave={save} block label="บันทึกงาน" /><button type="button" className={btn} onClick={discard}>ทิ้งที่แก้</button></div>}
@@ -264,6 +268,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
         {draft && doc && (
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
+        {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone />}
       </div>
     );
   }
@@ -309,6 +314,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
               </>}
               <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("png")}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "PNG"}</button>
               <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("jpg")}>JPG</button>
+              <button type="button" className={btn} onClick={() => setPsOpen(true)} title="ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น"><Icon name="design" /> Photoshop</button>
               {can.edit && <button type="button" className={btn} onClick={() => setTplOpen(true)} title="บันทึกแบบร่างนี้เป็นแม่แบบของแบรนด์"><Icon name="bookmark" /> เป็นแม่แบบ</button>}
               {statusButtons}
               {can.edit && <button type="button" className={`${btn} text-rose-600`} onClick={() => setDelOpen(true)}><Icon name="trash" /></button>}
@@ -330,6 +336,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
       {newModal}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
+      {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} />}
       {draft && <>
         <RenameModal open={renameOpen} onClose={() => setRenameOpen(false)} title="เปลี่ยนชื่อแบบร่าง" value={draft.name}
           onSave={async (name) => { const before = draft.name; await patch(draft, { name }); setRenameOpen(false); toast.undo("เปลี่ยนชื่อแล้ว", async () => { const cur = draftRef.current; if (cur) await patch(cur, { name: before }); }); }} />

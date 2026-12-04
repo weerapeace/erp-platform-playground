@@ -1,0 +1,240 @@
+/* ISG Studio — the panel UI (Creative Studio รอบ 4 · เจ้าของเลือกแบบ A + ข้อ 1–5 · แยกไฟล์ต่อขนาด)
+   คิวจากเว็บ (/api/studio/ps) → "สร้าง PSD" = รับงาน → โหลดสเปกเลเยอร์ + รูป → เช็กฟอนต์ → host.jsx สร้างเอกสาร
+   → บันทึกในเครื่อง (Documents\ISG Studio\<โปรเจกต์>) → อัปขึ้น Drive ทันที → แจ้ง ERP ว่าเสร็จ
+   แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
+"use strict";
+
+var WANT_HOST = "1"; // must match isgVersion() in jsx/host.jsx
+var cs = new CSInterface();
+var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
+var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
+var EXT = cs.getSystemPath(SystemPath.EXTENSION);
+var Erp = nodeRequire(path.join(EXT, "js", "erp.js"));
+var LOCAL_FILE = path.join(Erp.HOME, "jobs.json");
+var OUT_ROOT = path.join(os.homedir(), "Documents", "ISG Studio");
+
+var state = { linked: false, name: "", all: false, queue: [], busy: null, msg: "", msgKind: "", active: null };
+
+/* ---------- helpers ---------- */
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+function say(text, kind) { state.msg = text || ""; state.msgKind = kind || ""; renderMsg(); }
+function readLocal() { try { return JSON.parse(fs.readFileSync(LOCAL_FILE, "utf8")) || {}; } catch (e) { return {}; } }
+function writeLocal(m) { try { fs.mkdirSync(Erp.HOME, { recursive: true }); fs.writeFileSync(LOCAL_FILE, JSON.stringify(m, null, 1)); } catch (e) { } }
+function remember(id, patch) { var m = readLocal(); m[id] = Object.assign({}, m[id] || {}, patch, { at: new Date().toISOString() }); writeLocal(m); }
+function safeName(s) { return String(s || "Studio").replace(/[\\/:*?"<>|#%\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "Studio"; }
+function freePath(dir, base, ext) {
+  var p = path.join(dir, base + ext), n = 2;
+  while (fs.existsSync(p)) p = path.join(dir, base + " (" + (n++) + ")" + ext);
+  return p;
+}
+function host(code) {
+  return new Promise(function (resolve) {
+    cs.evalScript(code, function (r) {
+      if (r === "EvalScript error.") { resolve({ ok: false, error: "Photoshop ทำคำสั่งไม่สำเร็จ" }); return; }
+      try { resolve(JSON.parse(r)); } catch (e) { resolve({ ok: false, error: String(r) }); }
+    });
+  });
+}
+function loadHost() {
+  return new Promise(function (resolve) {
+    cs.evalScript("typeof isgVersion === 'function' ? isgVersion() : ''", function (v) {
+      if (String(v) === WANT_HOST) { resolve(); return; }
+      cs.evalScript("$.evalFile(" + JSON.stringify(path.join(EXT, "jsx", "host.jsx").replace(/\\/g, "/")) + ")", function () { resolve(); });
+    });
+  });
+}
+function J(v) { return JSON.stringify(v); }
+
+/* ---------- render ---------- */
+function renderMsg() {
+  var el = $("msg");
+  el.className = "msg " + state.msgKind;
+  el.textContent = state.msg;
+  el.style.display = state.msg ? "block" : "none";
+}
+function render() {
+  $("who").textContent = state.linked ? state.name || "เชื่อมแล้ว" : "ยังไม่ได้เชื่อม ERP";
+  $("who").className = state.linked ? "who ok" : "who";
+  $("link").style.display = state.linked ? "none" : "block";
+  $("main").style.display = state.linked ? "block" : "none";
+  $("unlink").style.display = state.linked ? "inline-block" : "none";
+  $("mine").className = state.all ? "" : "on";
+  $("all").className = state.all ? "on" : "";
+  var q = state.queue, html = "";
+  if (!q.length) html = '<div class="empty">ไม่มีงานรอ — กด "ส่งไป Photoshop" ในแท็บแบบร่างบนเว็บ</div>';
+  q.forEach(function (j) {
+    var mineBuilding = j.status === "building";
+    html += '<div class="row"><div class="grow"><div class="t">' + esc(j.project_name || "โปรเจกต์") + "</div>" +
+      '<div class="s">' + esc((j.draft_name || ("v" + j.version_no)) + " · " + j.size.label + " " + j.size.w + "×" + j.size.h) + "</div>" +
+      '<div class="s">' + (mineBuilding ? "กำลังทำ" + (j.machine ? " (" + esc(j.machine) + ")" : "") : "ส่งโดย " + esc(j.requested_by_name || "")) + "</div></div>" +
+      '<button class="go" data-build="' + j.id + '"' + (state.busy ? " disabled" : "") + ">" + (mineBuilding ? "สร้างใหม่" : "สร้าง PSD") + "</button></div>";
+  });
+  $("queue").innerHTML = html;
+  $("qcount").textContent = q.length ? "(" + q.length + ")" : "";
+  renderRecent();
+}
+function renderRecent() {
+  var m = readLocal(), ids = Object.keys(m).sort(function (a, b) { return String(m[b].at).localeCompare(String(m[a].at)); }).slice(0, 8), html = "";
+  ids.forEach(function (id) {
+    var r = m[id], isActive = state.active && r.path && state.active.path === r.path;
+    html += '<div class="row' + (isActive ? " active" : "") + '"><div class="grow"><div class="t">' + esc(r.title || "งาน") + "</div>" +
+      '<div class="s">' + (r.uploadedAt ? "PSD อยู่ใน ERP แล้ว" : "ยังไม่ได้อัปขึ้น ERP") + (r.pngAt ? " · ส่ง PNG แล้ว" : "") + (isActive ? " · เปิดอยู่" : "") + "</div></div>" +
+      '<div class="btns"><button data-open="' + id + '" title="เปิดไฟล์ในเครื่อง">เปิด</button>' +
+      '<button data-save="' + id + '"' + (state.busy ? " disabled" : "") + ' title="บันทึก แล้วอัป PSD ไฟล์ใหม่ขึ้น Drive">บันทึกกลับ ERP</button>' +
+      '<button data-png="' + id + '"' + (state.busy ? " disabled" : "") + ' title="บันทึก PNG ทั้งภาพ ส่งให้หัวหน้าตรวจบนเว็บ">ส่ง PNG</button></div></div>';
+  });
+  $("recent").innerHTML = html || '<div class="empty">ยังไม่มีงานในเครื่องนี้</div>';
+}
+
+/* ---------- ERP ---------- */
+async function refresh(quiet) {
+  var st = Erp.status();
+  state.linked = st.linked; state.name = st.name;
+  if (!state.linked) { render(); return; }
+  try {
+    var j = await Erp.api("GET", "/api/studio/ps" + (state.all ? "?all=1" : ""));
+    state.queue = j.data || [];
+    if (j.me && j.me.name) state.name = j.me.name;
+    if (!quiet) say("");
+  } catch (e) {
+    if (e.notLinked) state.linked = false;
+    if (!quiet || e.notLinked) say(e.message, "bad");
+  }
+  render();
+}
+
+async function build(id) {
+  if (state.busy) return;
+  state.busy = id; render();
+  var fail = async function (msg, fonts) {
+    say(msg, "bad");
+    try { await Erp.api("PATCH", "/api/studio/ps/" + id, { action: "fail", error: msg, fonts_missing: fonts || [] }); } catch (e) { }
+  };
+  try {
+    say("รับงาน…");
+    await Erp.api("PATCH", "/api/studio/ps/" + id, { action: "claim", machine: os.hostname() });
+    var res = await Erp.api("GET", "/api/studio/ps/" + id), spec = res.spec, job = res.data;
+    await loadHost();
+    say("เช็กฟอนต์ในเครื่อง…");
+    var fonts = await host("isgCheckFonts(" + J(spec.fonts) + ")");
+    var missing = (fonts && fonts.missing) || [];
+    say("โหลดรูป…");
+    var files = {}, urls = [], dir = path.join(os.tmpdir(), "isg-studio", id), warn = [];
+    if (spec.bg.url) urls.push(spec.bg.url);
+    spec.layers.forEach(function (L) { if (L.t === "image" && urls.indexOf(L.url) < 0) urls.push(L.url); });
+    for (var i = 0; i < urls.length; i++) {
+      try { files[urls[i]] = await Erp.download(urls[i], dir, "img" + i); } catch (e) { warn.push("รูปที่ " + (i + 1) + ": " + e.message); }
+    }
+    say("สร้างเลเยอร์ใน Photoshop…");
+    var outDir = path.join(OUT_ROOT, safeName(job.project_name));
+    fs.mkdirSync(outDir, { recursive: true });
+    var outPath = freePath(outDir, safeName(spec.name), ".psd");
+    var r = await host("isgBuild(" + J(spec) + "," + J(files) + "," + J(outPath.replace(/\\/g, "/")) + ")");
+    if (!r || !r.ok) { await fail("สร้าง PSD ไม่สำเร็จ: " + ((r && r.error) || "Photoshop ไม่ตอบ"), missing); return; }
+    remember(id, { path: r.path || outPath, title: (job.project_name || "งาน") + " · " + job.size.label + " v" + job.version_no, project: job.project_name });
+    await uploadPsd(id, r.path || outPath, missing);
+    var notes = [];
+    if (missing.length) notes.push("ไม่มีฟอนต์ " + missing.join(", ") + " ในเครื่อง — ใช้ " + spec.fallbackFont + " แทน");
+    warn = warn.concat(r.warnings || []);
+    if (warn.length) notes.push("ข้อควรดู: " + warn.slice(0, 4).join(" · "));
+    say("สร้าง PSD แล้ว " + r.layers + " ชั้น · อัปขึ้น ERP แล้ว" + (notes.length ? " · " + notes.join(" · ") : ""), notes.length ? "warn" : "ok");
+  } catch (e) {
+    if (e.notLinked) { state.linked = false; say(e.message, "bad"); }
+    else await fail(e.message);
+  } finally {
+    state.busy = null;
+    await refresh(true);
+  }
+}
+
+async function uploadPsd(id, file, fontsMissing) {
+  say("อัป PSD ขึ้น Drive…");
+  var d = await Erp.api("POST", "/api/studio/ps/" + id + "/drive", {});
+  var fileId = await Erp.uploadResumable(d.data.upload_url, file, function (sent, total) {
+    say("อัป PSD ขึ้น Drive… " + Math.round((sent / total) * 100) + "%");
+  });
+  var body = { action: "done", psd_file_id: fileId };
+  if (fontsMissing) body.fonts_missing = fontsMissing;
+  await Erp.api("PATCH", "/api/studio/ps/" + id, body);
+  remember(id, { uploadedAt: new Date().toISOString(), driveId: fileId });
+}
+
+async function saveBack(id) {
+  var r = readLocal()[id];
+  if (!r || !r.path) return;
+  state.busy = id; render();
+  try {
+    await loadHost();
+    var s = await host("isgSave(" + J(r.path.replace(/\\/g, "/")) + ")");
+    if (!s.ok) throw new Error(s.error || "บันทึกไม่สำเร็จ");
+    if (!fs.existsSync(r.path)) throw new Error("ไม่พบไฟล์ในเครื่อง (ถูกย้าย/ลบ?)");
+    await uploadPsd(id, r.path, null);
+    say("บันทึก PSD กลับ ERP แล้ว (ไฟล์ใหม่ใน Drive · ของเก่ายังอยู่)", "ok");
+  } catch (e) { say(e.message, "bad"); }
+  finally { state.busy = null; render(); }
+}
+
+async function sendPng(id) {
+  var r = readLocal()[id];
+  if (!r || !r.path) return;
+  if (!r.uploadedAt) { say("กด \"บันทึกกลับ ERP\" ก่อน แล้วค่อยส่ง PNG", "warn"); return; }
+  state.busy = id; render();
+  try {
+    await loadHost();
+    var out = path.join(os.tmpdir(), "isg-studio", id + "-final.png");
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    say("บันทึก PNG…");
+    var p = await host("isgExportPng(" + J(r.path.replace(/\\/g, "/")) + "," + J(out.replace(/\\/g, "/")) + ")");
+    if (!p.ok) throw new Error(p.error || "บันทึก PNG ไม่สำเร็จ");
+    say("ส่ง PNG เข้าคลังรูป…");
+    var a = await Erp.postFile("/api/assets", out, { title: (r.title || "Studio") + " (final)", tags: "Studio final", source: "studio" });
+    if (!a.data || !a.data.id) throw new Error("คลังรูปไม่ส่งรหัสกลับมา");
+    await Erp.api("PATCH", "/api/studio/ps/" + id, { action: "png", png_asset_id: a.data.id });
+    remember(id, { pngAt: new Date().toISOString() });
+    say("ส่ง PNG ให้ตรวจแล้ว — หัวหน้าดูได้ในป๊อป \"ส่งไป Photoshop\" ของแบบร่างนี้", "ok");
+  } catch (e) { say(e.message, "bad"); }
+  finally { state.busy = null; render(); }
+}
+
+async function openLocal(id) {
+  var r = readLocal()[id];
+  if (!r || !r.path) return;
+  await loadHost();
+  var o = await host("isgOpen(" + J(r.path.replace(/\\/g, "/")) + ")");
+  if (!o.ok) say(o.error, "bad");
+}
+
+/* ---------- active document (ทุก 3 วินาที) ---------- */
+async function watchActive() {
+  try {
+    await loadHost();
+    var a = await host("isgActiveInfo()");
+    var before = state.active && state.active.path;
+    state.active = a && a.open ? a : null;
+    if ((state.active && state.active.path) !== before) renderRecent();
+  } catch (e) { }
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", function (ev) {
+  var t = ev.target.closest ? ev.target.closest("button") : null;
+  if (!t) return;
+  if (t.id === "linkBtn") {
+    Erp.linkStart(function () { refresh(); }).then(function (url) {
+      cs.openURLInDefaultBrowser(url);
+      say("เปิดเบราว์เซอร์แล้ว — กด \"อนุญาต\" ในหน้า ERP แล้วกลับมาที่นี่", "");
+    }).catch(function (e) { say("เปิดหน้าเชื่อมไม่ได้: " + e.message, "bad"); });
+  } else if (t.id === "unlink") { Erp.unlink(); state.queue = []; refresh(); }
+  else if (t.id === "refresh") refresh();
+  else if (t.id === "mine") { state.all = false; refresh(); }
+  else if (t.id === "all") { state.all = true; refresh(); }
+  else if (t.dataset.build) build(t.dataset.build);
+  else if (t.dataset.save) saveBack(t.dataset.save);
+  else if (t.dataset.png) sendPng(t.dataset.png);
+  else if (t.dataset.open) openLocal(t.dataset.open);
+});
+
+loadHost().then(function () { refresh(); });
+setInterval(function () { if (state.linked && !state.busy) refresh(true); }, 20000);
+setInterval(watchActive, 3000);

@@ -1,0 +1,279 @@
+/* ISG Studio — Photoshop side (ExtendScript). Creative Studio รอบ 4.
+   The panel (js/panel.js) calls these through CSInterface.evalScript with JSON-literal arguments
+   and gets a JSON string back. Spec = PsSpec from the ERP (lib/creative-studio-ps.ts): every
+   number is already in pixels; layers are bottom → top.
+   isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
+
+function isgVersion() { return "1"; }
+
+/* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
+function isgJson(v) {
+  if (v === null || v === undefined) return "null";
+  var t = typeof v;
+  if (t === "number") return isFinite(v) ? String(v) : "null";
+  if (t === "boolean") return v ? "true" : "false";
+  if (t === "string") {
+    return '"' + v.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t") + '"';
+  }
+  var out = [], k;
+  if (v instanceof Array) { for (k = 0; k < v.length; k++) out.push(isgJson(v[k])); return "[" + out.join(",") + "]"; }
+  for (k in v) if (v.hasOwnProperty(k)) out.push(isgJson(String(k)) + ":" + isgJson(v[k]));
+  return "{" + out.join(",") + "}";
+}
+
+function cid(s) { return charIDToTypeID(s); }
+function sid(s) { return stringIDToTypeID(s); }
+function isgColor(hex) { var c = new SolidColor(); c.rgb.hexValue = String(hex || "#000000").replace("#", ""); return c; }
+function px(u) { return typeof u === "number" ? u : u.as("px"); }
+
+/* ---------- fonts (ข้อ 5) ---------- */
+var ISG_FONT_INDEX = null;
+function isgFontIndex() {
+  if (ISG_FONT_INDEX) return ISG_FONT_INDEX;
+  var idx = {}, fonts = app.fonts, i, f, fam;
+  for (i = 0; i < fonts.length; i++) {
+    f = fonts[i];
+    try { fam = String(f.family).toLowerCase(); } catch (e) { continue; }
+    if (!idx[fam]) idx[fam] = [];
+    idx[fam].push({ ps: f.postScriptName, style: String(f.style) });
+  }
+  ISG_FONT_INDEX = idx;
+  return idx;
+}
+/** families = ["Kanit", ...] → { missing: [...], found: [...] } */
+function isgCheckFonts(families) {
+  var idx = isgFontIndex(), missing = [], found = [], i;
+  for (i = 0; i < families.length; i++) (idx[String(families[i]).toLowerCase()] ? found : missing).push(families[i]);
+  return isgJson({ missing: missing, found: found });
+}
+/** PostScript name for family + bold/italic, or null. faux = no real bold/italic face → use faux styles. */
+function isgPickFont(family, bold, italic) {
+  var list = isgFontIndex()[String(family).toLowerCase()];
+  if (!list || !list.length) return null;
+  function score(st) {
+    var s = st.toLowerCase(), b = /bold|black|heavy/.test(s) && !/semi|demi/.test(s), it = /italic|oblique/.test(s), sc = 0;
+    if (b === !!bold) sc += 2;
+    if (it === !!italic) sc += 2;
+    if (/regular|normal|book|roman/.test(s) || s === "") sc += 1;
+    if (/thin|light|extra|ultra/.test(s)) sc -= 1;
+    return { sc: sc, b: b, it: it };
+  }
+  var best = null, bs = -99, i, r;
+  for (i = 0; i < list.length; i++) { r = score(list[i].style); if (r.sc > bs) { bs = r.sc; best = { ps: list[i].ps, fauxBold: !!bold && !r.b, fauxItalic: !!italic && !r.it }; } }
+  return best;
+}
+
+/* ---------- layer builders ---------- */
+function isgShape(doc, kind, x, y, w, h, radius, fillHex) {
+  var d = new ActionDescriptor(), ref = new ActionReference();
+  ref.putClass(sid("contentLayer")); d.putReference(cid("null"), ref);
+  var lay = new ActionDescriptor(), type = new ActionDescriptor(), clr = new ActionDescriptor(), c = isgColor(fillHex || "#cccccc");
+  clr.putDouble(cid("Rd  "), c.rgb.red); clr.putDouble(cid("Grn "), c.rgb.green); clr.putDouble(cid("Bl  "), c.rgb.blue);
+  type.putObject(cid("Clr "), cid("RGBC"), clr);
+  lay.putObject(cid("Type"), sid("solidColorLayer"), type);
+  var shp = new ActionDescriptor();
+  shp.putUnitDouble(cid("Top "), cid("#Pxl"), y); shp.putUnitDouble(cid("Left"), cid("#Pxl"), x);
+  shp.putUnitDouble(cid("Btom"), cid("#Pxl"), y + Math.max(1, h)); shp.putUnitDouble(cid("Rght"), cid("#Pxl"), x + Math.max(1, w));
+  if (kind !== "ellipse" && radius > 0) {
+    shp.putUnitDouble(cid("Rds "), cid("#Pxl"), Math.min(radius, w / 2, h / 2));
+  }
+  lay.putObject(cid("Shp "), kind === "ellipse" ? cid("Elps") : cid("Rctn"), shp);
+  d.putObject(cid("Usng"), sid("contentLayer"), lay);
+  executeAction(cid("Mk  "), d, DialogModes.NO);
+  return doc.activeLayer;
+}
+
+/** layer style: stroke inside (เส้นขอบเหมือนตัวออกแบบ) */
+function isgStroke(size, hex) {
+  var d = new ActionDescriptor(), r = new ActionReference();
+  r.putProperty(cid("Prpr"), cid("Lefx")); r.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
+  var fx = new ActionDescriptor(); fx.putUnitDouble(cid("Scl "), cid("#Prc"), 100);
+  var st = new ActionDescriptor(); st.putBoolean(cid("enab"), true); st.putEnumerated(cid("Styl"), cid("FStl"), cid("InsF"));
+  st.putEnumerated(cid("PntT"), cid("FrFl"), cid("SClr")); st.putEnumerated(cid("Md  "), cid("BlnM"), cid("Nrml"));
+  st.putUnitDouble(cid("Opct"), cid("#Prc"), 100); st.putUnitDouble(cid("Sz  "), cid("#Pxl"), Math.max(1, size));
+  var c = new ActionDescriptor(), sc = isgColor(hex); c.putDouble(cid("Rd  "), sc.rgb.red); c.putDouble(cid("Grn "), sc.rgb.green); c.putDouble(cid("Bl  "), sc.rgb.blue);
+  st.putObject(cid("Clr "), cid("RGBC"), c);
+  fx.putObject(cid("FrFX"), cid("FrFX"), st); d.putObject(cid("T   "), cid("Lefx"), fx);
+  executeAction(cid("setd"), d, DialogModes.NO);
+}
+
+function isgPlace(doc, file) {
+  var d = new ActionDescriptor();
+  d.putPath(cid("null"), new File(file));
+  d.putEnumerated(cid("FTcs"), cid("QCSt"), cid("Qcsa"));
+  var off = new ActionDescriptor(); off.putUnitDouble(cid("Hrzn"), cid("#Pxl"), 0); off.putUnitDouble(cid("Vrtc"), cid("#Pxl"), 0);
+  d.putObject(cid("Ofst"), cid("Ofst"), off);
+  executeAction(cid("Plc "), d, DialogModes.NO);
+  return doc.activeLayer;
+}
+
+/** ย่อ/ขยายเลเยอร์ให้ลงกล่อง (contain = อยู่ในกล่องทั้งรูป · cover = เต็มกล่อง) แล้ววางกลางกล่อง */
+function isgFit(layer, x, y, w, h, fit, flipX) {
+  var b = layer.bounds, bw = px(b[2]) - px(b[0]), bh = px(b[3]) - px(b[1]);
+  if (bw <= 0 || bh <= 0) return;
+  var k = fit === "cover" ? Math.max(w / bw, h / bh) : Math.min(w / bw, h / bh);
+  layer.resize(k * 100 * (flipX ? -1 : 1), k * 100, AnchorPosition.MIDDLECENTER);
+  b = layer.bounds;
+  layer.translate((x + w / 2) - (px(b[0]) + px(b[2])) / 2, (y + h / 2) - (px(b[1]) + px(b[3])) / 2);
+}
+
+function isgText(doc, L, warn) {
+  var lay = doc.artLayers.add();
+  lay.kind = LayerKind.TEXT;
+  var t = lay.textItem, lines = String(L.text).split("\n").length;
+  t.kind = TextType.PARAGRAPHTEXT;
+  // ไม่มีจัดกลางแนวตั้งในกล่องข้อความ Photoshop → เลื่อนกล่องเองตามความสูงข้อความโดยประมาณ
+  var blockH = lines * L.leadingPx, top = L.y;
+  if (L.valign === "middle") top = L.y + (L.h - blockH) / 2;
+  else if (L.valign === "bottom") top = L.y + L.h - blockH;
+  // ลำดับสำคัญ: ขนาดกล่อง → ตำแหน่ง → เนื้อหา
+  t.width = new UnitValue(Math.max(4, L.w), "px");
+  t.height = new UnitValue(Math.max(blockH, top === L.y ? L.h : 0) + L.sizePx * 0.6, "px");
+  t.position = [new UnitValue(L.x, "px"), new UnitValue(top, "px")];
+  t.contents = String(L.text).replace(/\r?\n/g, "\r") || " ";
+  var f = isgPickFont(L.font.family, L.font.bold, L.font.italic) || isgPickFont(L.fallback, L.font.bold, L.font.italic);
+  if (f) { try { t.font = f.ps; } catch (e) { warn.push("font " + L.font.family); } if (f.fauxBold) t.fauxBold = true; if (f.fauxItalic) t.fauxItalic = true; }
+  t.size = new UnitValue(Math.max(1, L.sizePx), "px");
+  t.color = isgColor(L.color);
+  // ⚠️ ExtendScript ประมวล ?: ซ้อนกันผิด (ได้ RIGHT แทน CENTER) → ใช้ if/else เท่านั้น
+  if (L.align === "center") t.justification = Justification.CENTER;
+  else if (L.align === "right") t.justification = Justification.RIGHT;
+  else t.justification = Justification.LEFT;
+  t.useAutoLeading = false;
+  t.leading = new UnitValue(Math.max(1, L.leadingPx), "px");
+  if (L.tracking) t.tracking = L.tracking;
+  if (L.underline) t.underline = UnderlineType.UNDERLINELEFT;
+  try { t.language = Language.ENGLISHUSA; } catch (e) { /* ตัวเลขไทย (บทเรียนรอบ 0) */ }
+  return lay;
+}
+
+function isgFinish(layer, L) {
+  try { layer.name = L.name; } catch (e) { }
+  if (L.rot) { try { layer.rotate(L.rot, AnchorPosition.MIDDLECENTER); } catch (e) { } }
+  if (L.opacity !== undefined && L.opacity < 100) layer.opacity = Math.max(0, L.opacity);
+  if (L.visible === false) layer.visible = false;
+}
+
+/**
+ * spec = PsSpec · files = { url: localPath } (panel downloaded the images) · outPath = where to save the PSD
+ * Builds a new document, saves it as PSD and leaves it open for the designer.
+ */
+function isgBuild(spec, files, outPath) {
+  var oldRU = app.preferences.rulerUnits, oldTU = app.preferences.typeUnits, oldDlg = app.displayDialogs;
+  app.preferences.rulerUnits = Units.PIXELS; app.preferences.typeUnits = TypeUnits.PIXELS; app.displayDialogs = DialogModes.NO;
+  var warn = [], made = 0, doc;
+  try {
+    doc = app.documents.add(spec.width, spec.height, 72, spec.name, NewDocumentMode.RGB, DocumentFill.TRANSPARENT);
+    var bg = doc.activeLayer; bg.name = "พื้นหลัง";
+    doc.selection.selectAll(); doc.selection.fill(isgColor(spec.bg.color)); doc.selection.deselect();
+    if (spec.bg.url && files[spec.bg.url]) {
+      try { var bgi = isgPlace(doc, files[spec.bg.url]); isgFit(bgi, 0, 0, spec.width, spec.height, spec.bg.fit, false); bgi.name = "รูปพื้นหลัง"; } catch (e) { warn.push("bg " + e.message); }
+    }
+    for (var i = 0; i < spec.layers.length; i++) {
+      var L = spec.layers[i], lay = null;
+      try {
+        if (L.t === "shape") {
+          lay = isgShape(doc, L.shape, L.x, L.y, L.w, L.h, L.radiusPx, L.fill || L.stroke || "#000000");
+          if (L.stroke && L.strokePx > 0) isgStroke(L.strokePx, L.stroke);
+          if (!L.fill) lay.fillOpacity = 0;
+          isgFinish(lay, L);
+        } else if (L.t === "text") {
+          L.fallback = spec.fallbackFont;
+          lay = isgText(doc, L, warn);
+          isgFinish(lay, L);
+        } else if (L.t === "frame") {
+          // ข้อ 2: กรอบตัดรูป = กล่อง (ฐาน) + ชั้น "วางรูปที่นี่" ตัดตามกล่อง → เลือกชั้นนั้นแล้ว File > Place = รูปถูกตัดตามกรอบเอง
+          var set = doc.layerSets.add(); set.name = L.name;
+          var base = isgShape(doc, "rect", L.x, L.y, L.w, L.h, L.radiusPx, L.fill);
+          base.name = "กรอบ"; base.move(set, ElementPlacement.INSIDE);
+          if (L.stroke && L.strokePx > 0) { doc.activeLayer = base; isgStroke(L.strokePx, L.stroke); }
+          var hold = doc.artLayers.add(); hold.name = "วางรูปที่นี่ (เลือกชั้นนี้แล้ว File > Place)";
+          hold.move(base, ElementPlacement.PLACEBEFORE); hold.grouped = true;
+          var lab = isgText(doc, { text: L.label, font: { family: spec.fallbackFont, bold: false, italic: false }, fallback: spec.fallbackFont, sizePx: Math.max(14, Math.min(L.w, L.h) * 0.08), color: "#64748b", align: "center", valign: "middle", leadingPx: Math.max(18, Math.min(L.w, L.h) * 0.1), tracking: 0, underline: false, x: L.x, y: L.y, w: L.w, h: L.h }, warn);
+          lab.name = "ป้าย " + L.label; lab.move(hold, ElementPlacement.PLACEBEFORE); lab.grouped = true;
+          isgFinish(set, { name: L.name, rot: L.rot, opacity: L.opacity, visible: L.visible });
+          lay = set;
+        } else if (L.t === "image") {
+          if (!files[L.url]) { warn.push("รูปโหลดไม่ได้: " + L.name); continue; }
+          if (L.fit === "cover") {
+            var set2 = doc.layerSets.add(); set2.name = L.name;
+            var b2 = isgShape(doc, "rect", L.x, L.y, L.w, L.h, 0, "#e2e8f0"); b2.name = "กรอบรูป"; b2.move(set2, ElementPlacement.INSIDE);
+            var im = isgPlace(doc, files[L.url]); isgFit(im, L.x, L.y, L.w, L.h, "cover", L.flipX); im.name = L.name;
+            im.move(b2, ElementPlacement.PLACEBEFORE); im.grouped = true;
+            isgFinish(set2, { name: L.name, rot: L.rot, opacity: L.opacity, visible: L.visible });
+            lay = set2;
+          } else {
+            lay = isgPlace(doc, files[L.url]); isgFit(lay, L.x, L.y, L.w, L.h, "contain", L.flipX);
+            isgFinish(lay, L);
+          }
+        }
+        // ทุกชิ้นขึ้นบนสุดของเอกสาร (กันชิ้นถัดไปไปอยู่ในกลุ่มกรอบ/รูปที่เพิ่งสร้าง)
+        if (lay) {
+          try { lay.move(doc, ElementPlacement.PLACEATBEGINNING); } catch (em) { /* อยู่บนสุดอยู่แล้ว */ }
+          doc.activeLayer = lay; made++;
+        }
+      } catch (e) { warn.push((L.name || L.t) + ": " + e.message); }
+    }
+    var f = new File(outPath);
+    if (!f.parent.exists) f.parent.create();
+    var o = new PhotoshopSaveOptions(); o.layers = true; o.embedColorProfile = true;
+    doc.saveAs(f, o, false);
+    return isgJson({ ok: true, layers: made, path: doc.fullName.fsName, warnings: warn });
+  } catch (e) {
+    return isgJson({ ok: false, error: String(e.message || e), line: e.line || null, layers: made, warnings: warn });
+  } finally {
+    app.preferences.rulerUnits = oldRU; app.preferences.typeUnits = oldTU; app.displayDialogs = oldDlg;
+  }
+}
+
+/** เอกสารที่เปิดอยู่ตอนนี้ → { open, name, path, saved } */
+function isgActiveInfo() {
+  if (!app.documents.length) return isgJson({ open: false });
+  var d = app.activeDocument, p = null;
+  try { p = d.fullName.fsName; } catch (e) { p = null; }
+  return isgJson({ open: true, name: d.name, path: p, saved: d.saved });
+}
+
+/** เปิดไฟล์ PSD (ถ้าเปิดอยู่แล้ว = สลับไปหน้านั้น) */
+function isgOpen(path) {
+  var f = new File(path);
+  if (!f.exists) return isgJson({ ok: false, error: "ไม่พบไฟล์ในเครื่อง" });
+  for (var i = 0; i < app.documents.length; i++) {
+    try { if (app.documents[i].fullName.fsName === f.fsName) { app.activeDocument = app.documents[i]; return isgJson({ ok: true }); } } catch (e) { }
+  }
+  app.open(f);
+  return isgJson({ ok: true });
+}
+
+/** บันทึกเอกสารที่ path นี้ (ต้องเปิดอยู่) → { ok, path } */
+function isgSave(path) {
+  var f = new File(path);
+  for (var i = 0; i < app.documents.length; i++) {
+    var d = app.documents[i];
+    try {
+      if (d.fullName.fsName === f.fsName) {
+        if (!d.saved) d.save();
+        return isgJson({ ok: true, path: d.fullName.fsName });
+      }
+    } catch (e) { }
+  }
+  return isgJson({ ok: true, path: f.fsName, closed: true });
+}
+
+/** PNG ของเอกสารที่ path นี้ (ทั้งภาพ รวมทุกชั้น) → outPng */
+function isgExportPng(path, outPng) {
+  var f = new File(path), d = null, opened = false;
+  for (var i = 0; i < app.documents.length; i++) { try { if (app.documents[i].fullName.fsName === f.fsName) d = app.documents[i]; } catch (e) { } }
+  var keep = app.documents.length ? app.activeDocument : null;
+  try {
+    if (!d) { if (!f.exists) return isgJson({ ok: false, error: "ไม่พบไฟล์ PSD ในเครื่อง" }); d = app.open(f); opened = true; }
+    var o = new PNGSaveOptions(); o.compression = 6; o.interlaced = false;
+    d.saveAs(new File(outPng), o, true, Extension.LOWERCASE);
+    return isgJson({ ok: true, path: outPng });
+  } catch (e) {
+    return isgJson({ ok: false, error: String(e.message || e) });
+  } finally {
+    if (opened && d) d.close(SaveOptions.DONOTSAVECHANGES);
+    if (keep) { try { app.activeDocument = keep; } catch (e) { } }
+  }
+}
