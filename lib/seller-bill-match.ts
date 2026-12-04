@@ -50,6 +50,8 @@ export type SellerBillLine = {
   /** ★ 2026-11-14 ส่วนลดของแถว (เจ้าของขอ) — ยอดเงิน ¥ หรือ % (มี % = คิดจาก %) · amount = ก่อนหักส่วนลด */
   discount?: number | null;
   discount_pct?: number | null;
+  /** ★ 2026-12-04 ai_pick มาจากไหน: "image" = AI เทียบรูปสินค้า (ป้าย "รูปตรง (AI)") · ไม่มี = AI อ่านข้อความ */
+  ai_by?: "image" | null;
 };
 
 /** ส่วนลดของแถวบิลเป็นยอดเงิน (% มีค่า = จำนวน × ราคา × % ÷ 100) · ไม่ติดลบ ไม่เกินยอดแถว */
@@ -117,6 +119,28 @@ const round = (n: number, d = 4) => Math.round(n * 10 ** d) / 10 ** d;
 /** กุญแจจำคู่: ชื่อจีน + สเปก ตัดช่องว่าง/เครื่องหมาย/ตัวพิมพ์ + แปลงตัวอักษรเต็มความกว้าง (ｍｍ → mm) */
 export function aliasKey(nameCn: unknown, specCn: unknown): string {
   return `${s(nameCn)}|${s(specCn)}`.normalize("NFKC").toLowerCase().replace(/[\s,，。.、:：;；'"“”‘’()（）【】\[\]\-_/\\]+/g, "");
+}
+
+/**
+ * ★ 2026-12-04 กุญแจจำคู่ตาม "รุ่น" ของร้าน (บรรทัดตัวเลือกใต้ชื่อสินค้า Taobao เช่น XZ7242 / QHXZ3823)
+ *   ชื่อสินค้า Taobao ยาวและร้านแก้ชื่อบ่อย แต่รหัสรุ่นคงที่ → ยืนยันครั้งแรกครั้งเดียว ครั้งหน้าจับเอง
+ *   ใช้เฉพาะสเปกที่เป็น "รหัสตัวอักษร+ตัวเลข" 1 ตัว ยาว ≥ 4 (สเปกแบบสี/ขนาด เช่น 银色 9mm ใช้ร่วมหลายสินค้า = ไม่ใช้)
+ */
+export function modelAliasKey(specCn: unknown): string | null {
+  const toks = codeTokens(s(specCn)).filter((t) => t.length >= 4 && /[A-Z]/.test(t) && /\d/.test(t));
+  return toks.length === 1 ? `m:${toks[0]}` : null;
+}
+/** กุญแจจำคู่ทั้งหมดของแถว (ชื่อ+สเปก · รุ่น) */
+export function aliasKeysOf(l: Pick<SellerBillLine, "name_cn" | "spec_cn">): string[] {
+  const out: string[] = [];
+  const k = aliasKey(l.name_cn, l.spec_cn); if (k && k !== "|") out.push(k);
+  const m = modelAliasKey(l.spec_cn); if (m) out.push(m);
+  return out;
+}
+/** ราคานี้มีสินค้า (ต่างชิ้นกัน · ยังค้าง) ตัวเดียวในชุดที่เทียบ — ใช้ตอนบิลไม่มีรหัส */
+export function uniquePrice(price: number, g: PoGroup, groups: PoGroup[]): boolean {
+  const same = groups.filter((x) => (x.remaining > 0 || x.key === g.key) && Number(x.unit_price ?? 0) > 0 && priceEq(price, Number(x.unit_price)));
+  return same.length > 0 && same.every((x) => x.key === g.key || sameItem(x, g));
 }
 
 /** กุญแจกลุ่ม = PO + (รหัสสินค้า หรือชื่อบรรทัด) */
@@ -190,17 +214,19 @@ const priceEq = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.011, b *
 type Scored = { score: number; reasons: string[]; warns: string[]; alias: boolean };
 
 /** คะแนนดิบของ 1 รายการในบิล กับ 1 กลุ่ม PO (มากกว่า = ใช่มากกว่า) */
-export function scoreCandidate(line: SellerBillLine, g: PoGroup, ctx: { aliases: AliasRow[]; aiGroup: PoGroup | null }): Scored {
+export function scoreCandidate(line: SellerBillLine, g: PoGroup, ctx: { aliases: AliasRow[]; aiGroup: PoGroup | null; groups?: PoGroup[] }): Scored {
   let score = 0;
   const reasons: string[] = [];
   const warns: string[] = [];
-  const key = aliasKey(line.name_cn, line.spec_cn);
-  const alias = ctx.aliases.some((a) => a.alias_key === key && sameItem(a, g));
+  const keys = aliasKeysOf(line);
+  const alias = keys.length > 0 && ctx.aliases.some((a) => keys.includes(a.alias_key) && sameItem(a, g));
   if (alias) { score += 4; reasons.push("เคยจับคู่แล้ว"); }
 
   const conf = Math.max(0.3, Math.min(1, Number(line.ai_conf ?? 0.6)));
-  if (line.ai_pick && line.ai_pick === g.key) { score += 3 * conf; reasons.push("AI ว่าใช่"); }
-  else if (ctx.aiGroup && ctx.aiGroup.key !== g.key && sameItem(ctx.aiGroup, g)) { score += 2.6 * conf; reasons.push("AI ว่าใช่"); }   // ของเดียวกันคนละ PO
+  const aiWhy = line.ai_by === "image" ? "รูปตรง (AI)" : "AI ว่าใช่";
+  if (line.ai_pick && line.ai_pick === g.key) { score += 3 * conf; reasons.push(aiWhy); }
+  else if (ctx.aiGroup && ctx.aiGroup.key !== g.key && sameItem(ctx.aiGroup, g)) { score += 2.6 * conf; reasons.push(aiWhy); }   // ของเดียวกันคนละ PO
+  const aiSaid = reasons.includes(aiWhy);
 
   // ชื่อจีนบนสินค้า (เติมจากบิลที่เคยยืนยัน — ร้านอื่นก็ได้) เทียบกับชื่อจีนในบิลตรง ๆ
   const cn = `${s(line.name_cn)} ${s(line.spec_cn)}`.trim();
@@ -211,7 +237,9 @@ export function scoreCandidate(line: SellerBillLine, g: PoGroup, ctx: { aliases:
 
   const th = `${s(line.name_th)} ${s(line.spec_th)}`.trim();
   const sim = th ? nameSimilarity(th, g.item_name) : 0;
-  if (sim >= 0.35) { score += 1.5 * sim; if (sim >= 0.6 && !reasons.includes("AI ว่าใช่")) reasons.push("ชื่อคล้าย"); }
+  if (sim >= 0.35) { score += 1.5 * sim; if (sim >= 0.6 && !aiSaid) reasons.push("ชื่อคล้าย"); }
+  // ★ 2026-12-04 ชื่อไทยไม่เข้ากันเลย (เข็มกลัด ↔ เทปใส) = หักคะแนน เว้นแต่เคยจับคู่ / AI ยืนยัน
+  if (!alias && !aiSaid && nameMismatch(th, g.item_name)) score -= 0.8;
 
   // รหัส/เบอร์ (G322, #402) ที่ตรงกัน
   const billCodes = codeTokens(`${s(line.name_cn)} ${s(line.spec_cn)} ${th}`);
@@ -232,8 +260,11 @@ export function scoreCandidate(line: SellerBillLine, g: PoGroup, ctx: { aliases:
 
   const bp = Number(line.unit_price ?? 0), gp = Number(g.unit_price ?? 0);
   if (bp > 0 && gp > 0) {
-    if (priceEq(bp, gp)) { score += 1.2; reasons.push("ราคาตรง"); }
-    else { if (Math.abs(bp - gp) / gp > 0.3) score -= 0.4; warns.push(`บิล ¥${fmt(bp)} · PO ¥${fmt(gp)}`); }
+    if (priceEq(bp, gp)) {
+      score += 1.2; reasons.push("ราคาตรง");
+      // ★ 2026-12-04 บิลไม่มีรหัส (Taobao) — ราคานี้มีสินค้าตัวเดียวในชุดที่เทียบ = สัญญาณแรง
+      if (ctx.groups && uniquePrice(bp, g, ctx.groups)) { score += 1; reasons.push("ราคาไม่ซ้ำตัวอื่น"); }
+    } else { if (Math.abs(bp - gp) / gp > 0.3) score -= 0.4; warns.push(`บิล ¥${fmt(bp)} · PO ¥${fmt(gp)}`); }
   }
   const q = Number(line.qty ?? 0);
   if (q > 0) {
@@ -257,7 +288,7 @@ export function applyGroupToLine(line: SellerBillLine, g: PoGroup | null, groups
   if (line.is_fee) return { ...line, match_key: null, alloc: null, level: "fee", score: 0, reasons: [], warns: [], alias_hit: false, manual: false };
   if (!g) return { ...line, match_key: null, alloc: null, level: "no", score: 0, reasons: [], warns: [], alias_hit: false, manual: false };
   const aiGroup = line.ai_pick ? groups.find((x) => x.key === line.ai_pick) ?? null : null;
-  const sc = scoreCandidate(line, g, { aliases, aiGroup });
+  const sc = scoreCandidate(line, g, { aliases, aiGroup, groups });
   const others = groups.filter((x) => x.key !== g.key && sameItem(x, g) && x.remaining > 0).length;
   const notes = others > 0 ? [`มีใน ${others + 1} PO`] : [];
   const okish = sc.reasons.includes("ราคาตรง") || sc.alias || sc.reasons.includes("ชื่อจีนตรง");
@@ -273,18 +304,57 @@ export function applyGroupToLine(line: SellerBillLine, g: PoGroup | null, groups
 
 /** จับคู่ทุกแถวในบิลกับกลุ่ม PO ของร้านนี้ (ไม่แตะแถวที่คนตัดสินแล้ว) */
 export function matchBillLines(lines: SellerBillLine[], groups: PoGroup[], aliases: AliasRow[]): SellerBillLine[] {
-  const out = lines.map((line) => {
+  // ★ 2026-12-04 จับคู่ "ทั้งบิลพร้อมกัน" (เดิมทีละแถว → 2 แถวแย่งกลุ่มเดียว / แถวที่เหลือไปจับของผิดชนิด)
+  //   1) ให้คะแนนทุกคู่ (แถว × กลุ่ม) → เรียงคะแนนสูงก่อน → แต่ละกลุ่มให้แถวเดียว (คู่ที่ดีที่สุดได้ก่อน)
+  //   2) แถวที่คู่ดี ๆ ถูกแถวอื่นเอาไปหมด → ใช้คู่ที่ดีที่สุดของตัวเอง (สินค้าเดียวกันหลายแถว — ส่วนท้ายแจกรอบ/เตือนซ้ำ)
+  //   3) ตัดตัวเลือก: แถวที่ยังไม่เจอ ↔ ของที่ยังไม่มีใครจับในใบสั่งซื้อเดียวกับแถวอื่น → ราคาตรงตัวเดียว / เหลือ 1 ต่อ 1
+  const pairs: { i: number; g: PoGroup; sc: number }[] = [];
+  const open = (l: SellerBillLine) => !l.decision && !l.manual && !l.is_fee;
+  lines.forEach((line, i) => {
+    if (!open(line)) return;
+    const aiGroup = line.ai_pick ? groups.find((x) => x.key === line.ai_pick) ?? null : null;
+    for (const g of groups) {
+      const { score } = scoreCandidate(line, g, { aliases, aiGroup, groups });
+      if (score >= MATCH_MIN_SCORE) pairs.push({ i, g, sc: score });
+    }
+  });
+  // เสมอกัน → PO ที่มีของค้างก่อน แล้วค่อย PO เก่าก่อน · แล้วแถวบนก่อน
+  pairs.sort((a, b) => b.sc - a.sc || tieBreak(a.g, b.g) || a.i - b.i);
+  const pick = new Map<number, PoGroup>();
+  const taken = new Set<string>();
+  const takenGroups: PoGroup[] = [];
+  const bestOf = new Map<number, number>();
+  for (const p of pairs) if (!bestOf.has(p.i)) bestOf.set(p.i, p.sc);
+  for (const p of pairs) {
+    if (pick.has(p.i) || taken.has(p.g.key)) continue;
+    // ตัวเลือกสำรองที่แย่กว่าตัวที่ดีที่สุดของแถวนี้มาก = ไม่ใช่ของชิ้นนี้ (เช่น บิลมีสินค้าเดียวกัน 2 แถว) → ปล่อยให้ใช้ตัวที่ดีที่สุด
+    if (p.sc < (bestOf.get(p.i) ?? 0) - 1) continue;
+    // สินค้าเดียวกันอีกรอบ (PO อื่น) ที่ถูกจับไปแล้ว = ไม่ใช่ "ตัวเลือกอื่น" — ให้ขั้นแจกรอบท้ายฟังก์ชันจัดการ (เตือน "แยกไปรอบ …")
+    if (takenGroups.some((t) => sameItem(t, p.g))) continue;
+    pick.set(p.i, p.g); taken.add(p.g.key); takenGroups.push(p.g);
+  }
+  for (const p of pairs) if (!pick.has(p.i)) pick.set(p.i, p.g);   // pairs เรียงแล้ว = คู่ที่ดีที่สุดของแถวนั้น
+  const elim = new Map<number, string>();
+  const involvedPo = new Set([...pick.values()].map((g) => g.po_id));
+  if (involvedPo.size > 0) {
+    const free = groups.filter((g) => involvedPo.has(g.po_id) && g.remaining > 0 && !taken.has(g.key));
+    const left = lines.map((l, i) => i).filter((i) => open(lines[i]) && !pick.has(i));
+    const freeLeft = () => free.filter((g) => !taken.has(g.key));
+    for (const i of left) {
+      const bp = Number(lines[i].unit_price ?? 0); if (!(bp > 0)) continue;
+      const hit = freeLeft().filter((g) => Number(g.unit_price ?? 0) > 0 && priceEq(bp, Number(g.unit_price)));
+      if (hit.length === 1) { pick.set(i, hit[0]); taken.add(hit[0].key); elim.set(i, "ราคาตรงตัวเดียวที่เหลือ"); }
+    }
+    const rest = left.filter((i) => !pick.has(i));
+    const fl = freeLeft();
+    if (rest.length === 1 && fl.length === 1) { pick.set(rest[0], fl[0]); taken.add(fl[0].key); elim.set(rest[0], "เหลือตัวเดียวในใบสั่งซื้อ"); }
+  }
+  const out = lines.map((line, i) => {
     if (line.decision || line.manual) return line;
     if (line.is_fee) return applyGroupToLine(line, null, groups, aliases);
-    const aiGroup = line.ai_pick ? groups.find((x) => x.key === line.ai_pick) ?? null : null;
-    let best: { g: PoGroup; sc: number } | null = null;
-    for (const g of groups) {
-      const { score } = scoreCandidate(line, g, { aliases, aiGroup });
-      if (score < MATCH_MIN_SCORE) continue;
-      // เสมอกัน → PO ที่มีของค้างก่อน แล้วค่อย PO เก่าก่อน
-      if (!best || score > best.sc + 1e-9 || (Math.abs(score - best.sc) < 1e-9 && tieBreak(g, best.g) < 0)) best = { g, sc: score };
-    }
-    return applyGroupToLine(line, best?.g ?? null, groups, aliases);
+    const r = applyGroupToLine(line, pick.get(i) ?? null, groups, aliases);
+    const why = elim.get(i);
+    return why ? { ...r, level: "mid" as MatchLevel, reasons: [...r.reasons, why] } : r;
   });
   // แถวที่จับกลุ่มเดียวกันซ้ำ (บิลมีสินค้าเดียวกันหลายแถว) → ★ 2026-11-05 เจ้าของขอ: แจกไปคนละรอบ (PO) เก่าก่อน
   //   ถ้ารอบเดิมยังรับจำนวนของแถวนี้ได้ หรือไม่มีรอบอื่นที่ยังค้าง → คงไว้ + เตือน "ซ้ำกับแถวที่ N" (บิลแยกบรรทัดจริงก็มี)
@@ -601,7 +671,7 @@ export function normalizeBillLine(r: Record<string, unknown>, idx?: number): Sel
   return {
     name_cn: t(r.name_cn), spec_cn: t(r.spec_cn), name_th: t(r.name_th), spec_th: t(r.spec_th),
     qty: n(r.qty), unit: t(r.unit), unit_price: n(r.unit_price), amount: n(r.amount),
-    is_fee: r.is_fee === true, ai_pick: t(r.ai_pick), ai_conf: n(r.ai_conf),
+    is_fee: r.is_fee === true, ai_pick: t(r.ai_pick), ai_conf: n(r.ai_conf), ai_by: r.ai_by === "image" ? "image" : null,
     match_key: t(r.match_key), level: (["ok", "mid", "no", "fee"].includes(String(r.level)) ? r.level : r.is_fee === true ? "fee" : "no") as MatchLevel,
     score: n(r.score) ?? 0, reasons: Array.isArray(r.reasons) ? (r.reasons as unknown[]).map(String) : [], warns: Array.isArray(r.warns) ? (r.warns as unknown[]).map(String) : [],
     alias_hit: r.alias_hit === true, decision: dec, manual: r.manual === true,

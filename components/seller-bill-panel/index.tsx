@@ -79,6 +79,8 @@ const inp = "h-7 px-1.5 text-xs border border-slate-200 rounded-md bg-white text
 const chip = "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border whitespace-nowrap";
 const CHIP_OK = `${chip} bg-emerald-50 text-emerald-700 border-emerald-200`;
 const CHIP_WARN = `${chip} bg-amber-50 text-amber-700 border-amber-200`;
+/** เหตุผลจับคู่ที่โชว์เป็นป้าย (บิลไม่มีรหัส) — lib/seller-bill-match scoreCandidate / matchBillLines */
+const WHY_CHIPS = new Set(["รูปตรง (AI)", "ราคาไม่ซ้ำตัวอื่น", "ราคาตรงตัวเดียวที่เหลือ", "เหลือตัวเดียวในใบสั่งซื้อ"]);
 const CHIP_NEU = `${chip} bg-slate-50 text-slate-600 border-slate-200`;
 
 function LevelBadge({ l }: { l: SellerBillLine }) {
@@ -635,6 +637,15 @@ export function SellerBillPanel({ voucherId, readonly, onApplied, bare = false, 
   const choose = (g: PoGroup) => setPicked((l) => ({ ...applyGroupToLine({ ...l, is_fee: false, sku_pick: null, move_po: null }, g, groups, [], true), decision: "confirmed" }), true);   // ★ 2026-11-14 แบ่งรอบอัตโนมัติถ้าบิลเกินที่ค้าง
   /** ② PO ร้านอื่น → ย้าย PO มาร้านนี้ (ทำตอนกดใส่ลงใบ) */
   const chooseMove = (g: PoGroup) => setPicked((l) => ({ ...applyGroupToLine({ ...l, is_fee: false, sku_pick: null }, g, [...groups, g], [], true), move_po: { po_id: g.po_id, po_no: g.po_no, from_name: g.partner_name ?? null }, decision: "confirmed" }));
+  /** ★ 2026-12-04 ปุ่ม "ย้าย PO มาร้านนี้" ข้างใบ้ PO ร้านอื่น (คลิกเดียว) — ใส่คู่ให้แถว แล้วยืนยันแถว → ป๊อปถามยืนยันการย้ายก่อนเสมอ (decide) */
+  const moveFromHint = (billId: string, idx: number, g: PoGroup) => {
+    const cur = draftRef.current[billId] ?? [];
+    const row = cur[idx]; if (!row) return;
+    const moved = { ...applyGroupToLine({ ...row, is_fee: false, sku_pick: null }, g, [...groups, g], [], true), move_po: { po_id: g.po_id, po_no: g.po_no, from_name: g.partner_name ?? null } };
+    const next = cur.map((l, k) => (k === idx ? moved : l));
+    setDraft((p) => ({ ...p, [billId]: next })); draftRef.current = { ...draftRef.current, [billId]: next };
+    decide(billId, idx, "confirmed");
+  };
   /** ② ใช้แค่รหัสสินค้า · ③ สินค้าทั้งหมด → นอกใบสั่งซื้อ */
   const chooseSku = (sku: { id: string; code: string; name: string; uom: string | null }) =>
     setPicked((l) => ({ ...l, is_fee: false, match_key: null, move_po: null, sku_pick: sku, level: "mid", score: 1, reasons: [], warns: [], manual: true, decision: "confirmed" }));
@@ -885,6 +896,8 @@ export function SellerBillPanel({ voucherId, readonly, onApplied, bare = false, 
                                   <span key={a.key} className="text-slate-500" title={tip}>{label} · ค้าง {n2(r?.remaining)}</span>
                                 );
                               })}
+                              {/* ★ 2026-12-04 บิลไม่มีรหัส — บอกว่าจับคู่จากอะไร (รูป / ราคาไม่ซ้ำ / ตัดตัวเลือก) */}
+                              {!l.decision && (l.reasons ?? []).filter((r) => WHY_CHIPS.has(r)).map((r) => <span key={r} className={`${chip} bg-emerald-50 text-emerald-700 border-emerald-200`}>{r}</span>)}
                               {!ro && addable.length > 0 && (
                                 <select value="" onChange={(e) => { if (e.target.value) allocAdd(b.id, i, e.target.value); }} title="ของที่สั่งหลาย PO แต่ส่งมาพร้อมกัน — เพิ่ม PO ในแถวนี้ แล้วแบ่งจำนวนเก่าก่อน"
                                   className="h-5 px-1 text-[11px] border border-dashed border-blue-300 rounded text-blue-700 bg-white">
@@ -899,6 +912,10 @@ export function SellerBillPanel({ voucherId, readonly, onApplied, bare = false, 
                               <span className="text-red-600">ยังไม่จับคู่ — กดเลือกจับคู่ หรือ ⋯ ข้าม</span>
                               {hint && !ro && (<>
                                 <span className={CHIP_WARN} title={`${hint.po_no} · ${hint.partner_name ?? "—"} · ${hint.code || "—"} ${hint.item_name}`}>ใบ้: เจอใน {hint.po_no} ({hint.partner_name ?? "ร้านอื่น"})</span>
+                                {!hint.po_locked && voucher?.seller_name && (
+                                  <button type="button" onClick={() => moveFromHint(b.id, i, hint)} title={`ทั้งใบ ${hint.po_no} เปลี่ยนร้านเป็น ${voucher.seller_name} แล้วลงแถวนี้ (ถามยืนยันก่อน · ลงประวัติ)`}
+                                    className="h-6 px-2 rounded border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100">ย้าย PO มาร้านนี้</button>
+                                )}
                                 <button type="button" onClick={() => openPick(b.id, i, "other", hint.code || hint.item_name)} className="text-blue-600 hover:underline">ดู</button>
                               </>)}
                             </>)}

@@ -159,6 +159,12 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "ai.seller_bill", th: "อ่านบิลร้านจีน + จับคู่สินค้า", en: "China seller bill reader", group: "จัดซื้อ / บิล",
     usedAt: "จับคู่บิลจีน · รับบิลเข้าใบสำคัญจ่าย", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,
     files: ["lib/seller-bill.ts", "lib/seller-bill-intake.ts"] },
+  { key: "ai.seller_bill_image", th: "เทียบรูปสินค้าในบิลกับรูป SKU (บิลไม่มีรหัส)", en: "Seller bill image matching", group: "จัดซื้อ / บิล",
+    usedAt: "อ่านบิลร้านจีน / หน้าคำสั่งซื้อ Taobao → แถวที่จับคู่ด้วยราคา/จำนวน/ชื่อไม่ได้ ให้ AI ดูรูปบิลเทียบรูป SKU ในใบสั่งซื้อที่ค้าง (≤ 20 รูป) อัตโนมัติ · ทุกแถวเจอแล้ว = ไม่เรียก",
+    provider: "openai", kind: "ai_chat",
+    offBehavior: "จับคู่ด้วยราคา/จำนวน/ชื่อ/คู่ที่เคยจำไว้ตามปกติ (ฟรี) · แถวที่ไม่เจอเลือกเองในป๊อปจับคู่",
+    costHint: "ประมาณ 0.1–0.3 บาท/บิล (gpt-4.1-mini · รูป SKU ย่อ 256px) · ไม่เสียถ้าทุกแถวจับคู่ได้แล้ว",
+    files: ["lib/seller-bill-image-match.ts"] },
   { key: "ai.delivery_bill", th: "อ่านใบส่งของ", en: "Delivery note reader", group: "จัดซื้อ / บิล",
     usedAt: "รับของเข้า (อ่านใบส่งของจากรูป)", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST, files: ["lib/delivery-bill.ts"] },
   // ── LINE

@@ -16,7 +16,7 @@ import { normDate } from "@/lib/delivery-bill";
 import { loadSkuCnNames, fillSkuCnNames } from "@/lib/sku-cn-name";
 import { createManualPo } from "@/lib/po-manual";
 import {
-  groupKey, stripCode, matchAndSplit, isFeeName, normalizeBillLine, distributeQty, aliasKey, cnNameForSku, expandAllocRows, collapseAllocRows,
+  groupKey, stripCode, matchAndSplit, isFeeName, normalizeBillLine, distributeQty, aliasKeysOf, cnNameForSku, expandAllocRows, collapseAllocRows,
   type PoGroup, type PoGroupLine, type SellerBillLine, type AliasRow,
 } from "@/lib/seller-bill-match";
 import { BILL_ORDER_RULE, orderByBillPosition } from "@/lib/bill-line-order";
@@ -439,13 +439,17 @@ export async function applySellerBill(admin: Admin, v: VoucherLite, billLinesIn:
       const g = l.match_key ? gMap.get(l.match_key) : undefined;
       const target = g ? { item_sku_id: g.item_sku_id, item_name: g.item_sku_id ? null : g.item_name } : l.sku_pick ? { item_sku_id: l.sku_pick.id, item_name: null } : null;
       if (!target) continue;
-      const key = aliasKey(l.name_cn, l.spec_cn); if (!key || key === "|") continue;
-      const { data: ex } = await admin.from("supplier_item_aliases").select("id, times_used").eq("supplier_partner_id", partnerId).eq("alias_key", key).maybeSingle();
-      const patch = { name_cn: l.name_cn, spec_cn: l.spec_cn, name_th: [l.name_th, l.spec_th].filter(Boolean).join(" ") || null, ...target, last_unit_price: num(l.unit_price) > 0 ? num(l.unit_price) : null, currency: v.currency, last_used_at: now, updated_at: now, is_active: true };
-      const { error } = ex
-        ? await admin.from("supplier_item_aliases").update({ ...patch, times_used: num((ex as Row).times_used) + 1 }).eq("id", String((ex as Row).id))
-        : await admin.from("supplier_item_aliases").insert({ ...patch, supplier_partner_id: partnerId, alias_key: key, created_by: opts.actorName, times_used: 1 });
-      if (!error) remembered++;
+      // ★ 2026-12-04 จำ 2 กุญแจ: ชื่อ+สเปก (เดิม) + รหัสรุ่นของร้าน (XZ7242) ถ้ามี — lib/seller-bill-match aliasKeysOf
+      let saved = false;
+      for (const key of aliasKeysOf(l)) {
+        const { data: ex } = await admin.from("supplier_item_aliases").select("id, times_used").eq("supplier_partner_id", partnerId).eq("alias_key", key).maybeSingle();
+        const patch = { name_cn: l.name_cn, spec_cn: l.spec_cn, name_th: [l.name_th, l.spec_th].filter(Boolean).join(" ") || null, ...target, last_unit_price: num(l.unit_price) > 0 ? num(l.unit_price) : null, currency: v.currency, last_used_at: now, updated_at: now, is_active: true };
+        const { error } = ex
+          ? await admin.from("supplier_item_aliases").update({ ...patch, times_used: num((ex as Row).times_used) + 1 }).eq("id", String((ex as Row).id))
+          : await admin.from("supplier_item_aliases").insert({ ...patch, supplier_partner_id: partnerId, alias_key: key, created_by: opts.actorName, times_used: 1 });
+        if (!error) saved = true;
+      }
+      if (saved) remembered++;
     }
   }
   // 5) เติมชื่อจีนให้สินค้าที่ยังไม่มี (ชื่อ + สเปกตามบิลร้าน) — ไม่ทับชื่อที่มีอยู่แล้ว

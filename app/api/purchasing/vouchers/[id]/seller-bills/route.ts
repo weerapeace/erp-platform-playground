@@ -16,6 +16,7 @@ import { isRefForCategory } from "@/lib/file-ref";
 import { normDate } from "@/lib/delivery-bill";
 import { loadVoucherLite, loadShopGroups, loadAliases, parseSellerBill, rematchLines, applySellerBill, syncSellerBillExtras, billFileRefs } from "@/lib/seller-bill";
 import { loadOtherShopGroups } from "@/lib/seller-bill-intake";
+import { withImagePicks } from "@/lib/seller-bill-image-match";
 import { matchAndSplit, normalizeBillLine, ensureRowIds, undecidedCount, applyGroupToLine, type SellerBillLine } from "@/lib/seller-bill-match";
 import { normalizeBillSummary } from "@/lib/seller-bill-summary";
 import { voucherEditable } from "@/lib/voucher-revision";
@@ -80,7 +81,8 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
     const { header, lines, raw, model } = await parseSellerBill(admin, ref, groups, { request });
     if (!header.is_bill && lines.length === 0) return NextResponse.json({ error: "ไฟล์นี้ดูไม่ใช่บิลซื้อของ — ตรวจว่าแนบรูปถูกใบ" }, { status: 400 });
     if (lines.length === 0) return NextResponse.json({ error: "AI อ่านรายการในบิลไม่ได้ — ลองถ่ายให้ชัดขึ้น / ตรงขึ้น แล้วอ่านใหม่" }, { status: 400 });
-    const matched = matchAndSplit(lines, groups, aliases);
+    const img = await withImagePicks(admin, [ref], lines, groups, aliases, { request });   // ★ 2026-12-04 แถวที่ยังไม่เจอ → AI เทียบรูป (เปิด/ปิดที่ศูนย์ AI)
+    const matched = matchAndSplit(img.lines, groups, aliases);
     const { data: ins, error } = await admin.from("purchase_delivery_bills").insert({
       voucher_id: id, gr_id: body.gr_id || null, r2_key: ref, kind: "seller",
       bill_no: header.bill_no, seller_text: header.seller_text, bill_date: header.bill_date, total_amount: header.total_amount, currency: header.currency,
@@ -90,7 +92,7 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
     const cnt = (lv: string) => matched.filter((l) => l.level === lv).length;
     // อ่านด้วย AI มีค่าใช้จ่าย — จดว่าใครกด
     await writeAudit(admin, { action: "ai_seller_bill_read", entityType: "purchase_delivery_bills", entityId: String((ins as Row).id), actorId: actor.id, actorName: actor.email,
-      metadata: { voucher_id: id, model, lines: matched.length, ok: cnt("ok"), mid: cnt("mid"), no: cnt("no"), fee: cnt("fee"), po_groups: groups.length } });
+      metadata: { voucher_id: id, model, image_match: img.asked ? { asked: img.asked, picked: img.picked } : null, lines: matched.length, ok: cnt("ok"), mid: cnt("mid"), no: cnt("no"), fee: cnt("fee"), po_groups: groups.length } });
     return NextResponse.json({ ok: true, data: toBill(ins as Row), groups, error: null });
   } catch (e) {
     return NextResponse.json({ error: String((e as Error).message ?? e) }, { status: 400 });

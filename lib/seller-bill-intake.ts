@@ -19,6 +19,7 @@ import {
   loadVoucherLite, loadShopGroups, loadAliases,
 } from "@/lib/seller-bill";
 import { groupKey, stripCode, matchAndSplit, type PoGroup, type SellerBillLine } from "@/lib/seller-bill-match";
+import { withImagePicks } from "@/lib/seller-bill-image-match";
 import { rankShops, autoPick, voucherCurrency, accountMatch, phoneMatch, type ShopLite, type ShopCandidate } from "@/lib/seller-bill-shop";
 
 type Admin = SupabaseClient;
@@ -218,7 +219,9 @@ export async function createVoucherFromSellerBill(admin: Admin, input: CreateFro
   const groups = await loadShopGroups(admin, v);
   const aliases = await loadAliases(admin, v.seller_partner_id);
   const picked = await aiPickCandidates(input.lines ?? [], groups, { userId: actor.id });
-  const lines = matchAndSplit(picked, groups, aliases);
+  // ★ 2026-12-04 แถวที่ราคา/ชื่อยังจับไม่ได้ → AI เทียบรูป (สวิตช์ ai.seller_bill_image · ไม่มีแถวค้าง = ไม่เรียก)
+  const img = await withImagePicks(admin, refs, picked, groups, aliases, { userId: actor.id });
+  const lines = matchAndSplit(img.lines, groups, aliases);
   const { error } = await admin.from("purchase_delivery_bills").insert({
     voucher_id: voucherId, r2_key: refs[0], kind: "seller",
     bill_no: str(input.bill_no) || null, seller_text: str(input.seller_text) || null, bill_date: billDate, total_amount: input.total_amount ?? null, currency: input.currency ?? null,
