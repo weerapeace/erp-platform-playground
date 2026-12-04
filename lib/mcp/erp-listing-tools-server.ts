@@ -32,6 +32,7 @@ import { loadShopeeListingLive } from "@/app/api/shopee/shared";
 import { shopeeErrorText, shopeeUnlistItems } from "@/lib/shopee";
 import { shopeeUnlistErrors } from "@/lib/shopee-listing-edit";
 import { isShopeeBrandInvalid } from "@/lib/shopee-create-plan";
+import { isLazadaBrandRejected } from "@/lib/lazada-create-plan";
 import { REMOVE_PERMISSION } from "@/lib/platform-listing-remove";
 import { runListingRemove } from "@/lib/platform-listing-remove-server";
 import { updateListedTool } from "@/lib/mcp/erp-listing-update-server";
@@ -436,12 +437,18 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   }
   const okList = results.filter((r) => r.ok);
   // Shopee ไม่รับแบรนด์ในหมวดนี้ → บอกทางแก้ (ถามผู้ใช้ก่อน แล้วตั้งร่างเป็น "ไม่มีแบรนด์" · แบรนด์ใน ERP ไม่เปลี่ยน)
-  const brandBad = code === "shopee" ? results.filter((r) => !r.ok && isShopeeBrandInvalid(`${r.error ?? ""} ${JSON.stringify(r.steps ?? "")}`)).map((r) => r.product) : [];
+  // Lazada ปัดเพราะแบรนด์ (brandProp C025 — ร้าน LazMall) → ตั้งชื่อแบรนด์ที่ร้านลงทะเบียนในร่าง (lib/shop-brand-names)
+  const brandRejected = code === "shopee" ? isShopeeBrandInvalid : code === "lazada" ? isLazadaBrandRejected : null;
+  const brandBad = brandRejected ? results.filter((r) => !r.ok && brandRejected(`${r.error ?? ""} ${JSON.stringify(r.steps ?? "")}`)).map((r) => r.product) : [];
   if (okList.length) await notify(ctx, "ai_listing.published", found.filter((p) => okList.some((r) => r.product === p.code)), [code], { display: wantOnSale ? "เปิดขาย" : cr.mode === "draft" ? "ร่างในหลังร้าน" : "ปิดขาย" });
   return json({
     say: T(ctx, `ส่งขึ้น ${cr.label} สำเร็จ ${okList.length}/${results.length} ตัว${left.length ? ` เหลือ ${left.length} ตัว เรียกต่อได้` : ""}${okList.length && cr.mode !== "draft" ? " · พูด \"ย้อนเมื่อกี้\" ภายใน 1 ชม. = ปิดขาย" : ""}`, `Sent ${okList.length}/${results.length} to ${cr.label}${left.length ? `, ${left.length} left — call again` : ""}.`),
     result: okList.length ? "sent" : "failed", shop: cr.label, results, left: left.length ? left : undefined,
-    brand_fix: brandBad.length ? {
+    brand_fix: brandBad.length && code === "lazada" ? {
+      products: brandBad,
+      say: T(ctx, `Lazada ไม่รับแบรนด์ของ ${brandBad.join(", ")} — ตั้งชื่อแบรนด์ให้ตรงกับที่ร้านลงทะเบียนไว้บน Lazada (หรือ "ไม่มีแบรนด์") แล้วส่งใหม่ไหมครับ (แบรนด์ใน ERP ไม่เปลี่ยน)`, `Lazada rejected the brand for ${brandBad.join(", ")} — set the brand name registered on Lazada (or "No Brand") and resend? (the ERP brand stays)`),
+      next: "ASK the user which name Lazada has registered (listing_draft_fields shows what is sent now). On a yes: edit_listing_draft shop=lazada brand='<exact Lazada brand name>' or 'none' (preview → confirm=true), then publish_listing again (shows the card first).",
+    } : brandBad.length ? {
       products: brandBad,
       say: T(ctx, `Shopee ไม่รับแบรนด์ของ ${brandBad.join(", ")} ในหมวดนี้ — ส่งใหม่แบบ "ไม่มีแบรนด์" ไหมครับ (แบรนด์ใน ERP ไม่เปลี่ยน)`, `Shopee rejected the brand for ${brandBad.join(", ")} in this category — resend as "No brand"? (the ERP brand stays)`),
       next: "ASK the user first. On a yes: edit_listing_draft shop=shopee brand='none' (preview → confirm=true), then publish_listing again (shows the card first).",

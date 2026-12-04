@@ -2,6 +2,7 @@
  * ตัวโหลดของ "สร้างสินค้าใหม่บน Lazada" (ไม่ใช่ route · import ได้) — สินค้า + SKU + ร่าง Lazada + ช่องของหมวด (ดึงสด) → แผน
  * กฎประกอบ = lib/lazada-create-plan (pure + เทสต์) · ใช้ทั้ง GET (ดูก่อนส่ง) และ POST (ลงจริง) — ต้องเหมือนกันเสมอ
  * ค่าเริ่มต้นช่องคุณลักษณะของร้าน = ui_config listingAttrDefaultsKey("lazada", แบรนด์) (lib/listing-attr-defaults · ป๊อป "ค่าเริ่มต้นของร้าน")
+ * ชื่อแบรนด์ที่ส่ง = lib/shop-brand-names (ตั้งค่าต่อแบรนด์ · ชื่อที่สินค้าเดิมบน Lazada ใช้ raw->lazada->>brand · ชื่อ ERP ตัดวงเล็บ)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadListingContexts } from "@/lib/product-listing-context";
@@ -14,6 +15,7 @@ import { attrRulesOf, listingAttrDefaultsKey } from "@/lib/listing-attr-defaults
 import { loadParentComputedTexts } from "@/lib/spec-export-server";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { loadFieldHistoryValues } from "@/lib/field-history";
+import { loadShopBrandSetting } from "@/lib/shop-brand-names";
 import { getPlatformId, lazCategoryAttrsCached, lazTokenOrReason } from "../shared";
 
 type Row = Record<string, unknown>;
@@ -49,6 +51,7 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
   const rulesP = brandId
     ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("lazada", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
+  const brandInfoP = loadShopBrandSetting(admin, { shop: "lazada", brandId, platformId, learnPath: "raw->lazada->>brand" }).catch(() => null);
   const numOr = (v: unknown) => (v == null || v === "" ? null : Number(v) || null);
   // Platform Description ที่ Parent SKU โชว์ (คำนวณสด — คอลัมน์เป็นค่าเก่า) + รูป Description · พลาด = ใช้ค่าเดิม (ไม่ล้มทั้งหน้า)
   const liveDescP = loadParentComputedTexts(admin, [parentId], "platform_description").then((m) => m[parentId]?.th ?? null, (e) => { console.warn("[lazada create] platform description", (e as Error).message); return null; });
@@ -84,7 +87,7 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
   }
   const p = it.parent;
   const exOnShop = ((onShop ?? []) as Row[])[0];
-  const [attrRules, liveDesc, descImgs, descHist, nameHist] = await Promise.all([rulesP, liveDescP, descImgsP, descHistP, nameHistP]);
+  const [attrRules, liveDesc, descImgs, descHist, nameHist, brandInfo] = await Promise.all([rulesP, liveDescP, descImgsP, descHistP, nameHistP, brandInfoP]);
   const { preview, payload } = planLazadaCreate({
     parent: {
       id: parentId, code: str(p.code), name_th: str(p.name_th) || null, name_platform: str(p.name_platform) || null,
@@ -102,7 +105,7 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
     })),
     draft, mappedCategory: it.platformCategory || null,
     galleryKeys: it.images.map((x) => x.key), galleryCoreCount: it.images.filter((x) => !/^(สี |SKU )/.test(x.source)).length, attrDefs,
-    onShop: exOnShop ? str(exOnShop.external_product_id) : null, attrRules,
+    onShop: exOnShop ? str(exOnShop.external_product_id) : null, attrRules, brandInfo,
   });
   if (preview.on_shop) blockers.push(`มีบน Lazada แล้ว (#${preview.on_shop}) — ไม่สร้างซ้ำ`);
   return { ok: true, preview, payload, blockers, platformId, brandId, token, draftExists: !!d };

@@ -140,7 +140,7 @@ env บนโฮสต์: `LAZADA_APP_KEY` + `LAZADA_APP_SECRET` · callback `h
 - **รูปแบบคำขอ** (อ่านคู่มือทางการ 2026-11-10: API `/product/create` + "Create a product" + "Custom sales attributes"):
   - payload JSON `{Request:{Product:{PrimaryCategory, Images{Image[]}, variation{variation1..2{name,hasImage,customize,options{option[]}}}, Attributes{name,description,short_description,brand,...}, Skus{Sku[{SellerSku,quantity,price,special_price,package_*,saleProp{...},Images}]}}}}`
   - ชั้นตัวเลือก = ช่อง `is_sale_prop` ของหมวด (color_family / size) หรือกำหนดเอง (`customize:true` ชื่อ ≤ 15) · ≤ 2 ชั้น · ค่า ≤ 20 ตัวอักษร · ≤ 50 ค่า · ซ้ำไม่ได้ (4112) · รูปต่อตัวเลือกเฉพาะชั้น 1 ที่ไม่ใช่ size และต้องครบทุก SKU
-  - รูป ≤ 8 ต้องเป็นของ Lazada (4138) · รายละเอียดใส่รูปได้เฉพาะลิงก์ Lazada · พัสดุบังคับ (ทศนิยม ≤ 2 · ≤ 40 กก. · กว้าง+ยาว+สูง ≤ 300) · `brand` (เก่า) / `brand_id` — ร้าน IG ใช้ "No Brand" ทุกรายการ
+  - รูป ≤ 8 ต้องเป็นของ Lazada (4138) · รายละเอียดใส่รูปได้เฉพาะลิงก์ Lazada · พัสดุบังคับ (ทศนิยม ≤ 2 · ≤ 40 กก. · กว้าง+ยาว+สูง ≤ 300) · `brand` (เก่า) / `brand_id` — ร้าน IG ใช้ "No Brand" · ร้าน LM (LazMall) ใช้ "Louis Montini" (ดูหัวข้อ "แบรนด์ที่ส่ง" ด้านล่าง)
   - ตอบกลับ `{item_id, sku_list[{seller_sku, sku_id, shop_sku}], item_status}` · ไม่มีช่องสร้างแบบปิดขาย → สร้างแล้ว `/product/deactivate` (ค่าเริ่ม "ปิดไว้ก่อน")
 - **ตัวประกอบข้อมูลตัวเดียว** `lib/lazada-create-plan.ts` (`planLazadaCreate` · pure + เทสต์ `lib/__tests__/lazada-create-plan.test.ts`) — ใช้ทั้งดูก่อนส่งและลงจริง (ห้ามประกอบที่อื่น) · ตัวโหลด `app/api/lazada/create-product/load.ts` (ช่องของหมวดดึงสด `lazGetCategoryAttributes`)
   - ร่าง Lazada: `title/description/category_path` + extra `lazada_images` (ref `r2:<key>`/ลิงก์) · `lazada_highlights` (บรรทัดละจุดเด่น) · `lazada_weight` · `lazada_variation {color|option|code: {name, customize}}` · `lazada_attrs`
@@ -167,7 +167,17 @@ env บนโฮสต์: `LAZADA_APP_KEY` + `LAZADA_APP_SECRET` · callback `h
 - **ทะเบียนตัวสร้าง** `lib/platform-create-registry.ts` — LINE live · Lazada ดูก่อนส่ง · ร้านใหม่ (Shopee/TikTok/Amaze) = เพิ่มแถว + หน้าดูก่อนส่งของร้านนั้น
 - **ตัวช่วยลงสินค้า**: ขั้น 1 ร้านลงจริงได้ / ดูก่อนส่งได้ (บอกเหตุผล) / ร้านอื่น · ขั้น 2 แท็บต่อร้าน · ขั้น 3 ลงทุกร้านรอบเดียว (ร้านที่ยังไม่ live = บันทึกร่าง) · ทางเข้าใหม่: แท็บแพลตฟอร์มของ Parent SKU ปุ่ม "ลงทุกร้าน" + ติ๊กหลายรุ่นในหน้า Parent SKU (ติ๊กทุกร้านที่มีตัวสร้างให้)
 - **เฟส C (เปิดแล้ว 2026-12-03 · 936e5441 · ยังไม่ได้ทดสอบกับร้านจริง):** `LAZADA_CREATE_LIVE = true` (เจ้าของสั่ง "เปิดและทดสอบ" แล้วบอก "ไว้ทีหลัง") → ตัวที่แนะนำทดสอบ: IG `PIN-10` (2 ตัวเลือก) / `PIN9` (3) แบบปิดไว้ก่อน · ⚠️ ยังไม่เคยส่ง `/product/create` จริง — JSON payload / variation block / ปิดขายหลังสร้าง ต้องยืนยันกับร้าน
-  - แบรนด์: คู่มือบอก `brand` จะเลิกใช้ ให้ใช้ `brand_id` (GetBrandByPages) — ถ้า Lazada ไม่รับ "No Brand" ตอนทดสอบ ต้องหา brand_id ของ No Brand ก่อน · ฝากรูป/ดึงกลับใช้ `lazWithRetry` (ตัวสร้างสินค้าไม่ลองซ้ำเอง กันสร้างซ้ำ)
+  - แบรนด์: คู่มือบอก `brand` จะเลิกใช้ ให้ใช้ `brand_id` (GetBrandByPages) — ตอนนี้ยังส่ง `brand` เป็นชื่อ (ดูหัวข้อถัดไป) · ฝากรูป/ดึงกลับใช้ `lazWithRetry` (ตัวสร้างสินค้าไม่ลองซ้ำเอง กันสร้างซ้ำ)
+- **แบรนด์ที่ส่ง (2026-12-04 · KCPB018 โดนปัด `E500 brandProp: C025` "แบรนด์ของร้านค้ายังไม่ถูกลงทะเบียนภายใต้แบรนด์ของ LazMall"):**
+  - สาเหตุ: เดิมส่ง "No Brand" ทุกร้าน — ร้าน LM เป็น LazMall ต้องใช้แบรนด์ที่ลงทะเบียน ("Louis Montini") · (ชื่อ "Louis Montini(หลุยส์ มอนตินี่)" เป็นของ Shopee ไม่ใช่ Lazada · ชื่อแบรนด์ใน ERP = "Louis Montini")
+  - ตอนนี้: ของกลาง `lib/shop-brand-names.ts` (`resolveShopBrand` · เทสต์ `lib/__tests__/shop-brand-names.test.ts`) เลือกชื่อตามลำดับ
+    1) ร่าง `extra.lazada_brand` (`"none"` = No Brand · ข้อความอื่น = ชื่อนั้นตรง ๆ) ← ผู้ช่วย Claude `edit_listing_draft shop=lazada brand=…`
+    2) ตั้งต่อแบรนด์ ui_config `shop_brand_names` = `{ brands: { <brand_id>: { lazada?, shopee?, tiktok? } } }` (ยังไม่มีหน้าตั้ง — รอเจ้าของดู widget)
+    3) ชื่อที่สินค้าเดิมของแบรนด์นี้บน Lazada ใช้มากที่สุด (`platform_catalog_listings.raw->lazada->>brand` · 300 รายการล่าสุด) — ข้อมูลจริง: LM "Louis Montini" 1,218 · IG "No Brand" 232 → ร้าน IG ส่ง No Brand เหมือนเดิม
+    4) ชื่อแบรนด์ใน ERP ตัดข้อความในวงเล็บ
+  - หน้าดูก่อนส่ง (ตัวช่วยลงสินค้า) โชว์ชื่อ + "มาจาก" อัตโนมัติ (`preview.brand.{value, src, from, noBrand}`) · **แบรนด์ใน ERP ไม่เปลี่ยน** (ใช้บอกว่าส่งร้านบัญชีไหน)
+  - `publish_listing` เจอข้อความปัดเรื่องแบรนด์ (`isLazadaBrandRejected` ใน lib/lazada-create-plan) → ตอบ `brand_fix` ให้ AI ถามชื่อที่ลงทะเบียนแล้วตั้งในร่าง
+  - TikTok ใช้ชื่อจากของกลางเดียวกัน (ตั้งค่า → ชื่อ ERP ตัดวงเล็บ) ไปค้นแบรนด์ของร้าน · Shopee ยังใช้รหัสแบรนด์จากสินค้าแบบบนร้าน (ต้องมีรหัส ไม่ใช่ชื่อ)
 
 ## ค่าธรรมเนียมต่อออเดอร์ (อ่านอย่างเดียว · 2026-11-23)
 - `lazGetOrderTransactions` (lib/lazada.ts) เรียก `/finance/transaction/details/get` · `trans_type=-1` · `start_time`/`end_time` = YYYY-MM-DD (วันสั่ง−1 ถึงวันนี้ เวลาไทย) · `trade_order_id` · ไล่หน้า 500 แถว

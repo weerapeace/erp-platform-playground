@@ -20,7 +20,9 @@
  *   รูป = ร่าง extra.lazada_images (เลือกไว้) → ร่าง image_keys → ปกตัวสี + ปกตัวขาย · ref "r2:<key>" = รูปในระบบ · http = ลิงก์
  *   รูปตัวเลือก (ต่อ SKU ≤ 8) = ร่าง extra.lazada_sku_images { รหัส SKU: [ref] } (เลือกเอง) → ปกตัวสี + รูปแกลเลอรีทั้งหมดของ SKU/ตัวสี (lib/sku-gallery-images)
  *     SKU ที่ค่าชั้นแรกเดียวกัน (เช่น สีเดียวกันหลายไซซ์) ได้รูปชุดเดียวกัน · เกิน 8 = ส่ง 8 รูปแรก
- *   แบรนด์ = "No Brand" (ร้าน IG บน Lazada ใช้ No Brand ทุกรายการ · ใช้รหัสแบรนด์ของ Lazada = งานถัดไป)
+ *   แบรนด์ = ของกลาง lib/shop-brand-names (2026-12-04 · เดิม "No Brand" ทุกร้าน → ร้าน LazMall ปัด E500 brandProp C025)
+ *     ร่าง extra.lazada_brand ("none" = No Brand · ข้อความ = ชื่อนั้น) → ตั้งค่าต่อแบรนด์ (ui_config shop_brand_names) → ชื่อที่สินค้าเดิมบน Lazada ใช้มากสุด → ชื่อ ERP ตัดวงเล็บ
+ *     แบรนด์ใน ERP ไม่เปลี่ยน (ใช้บอกว่าส่งร้านบัญชีไหน)
  *   ราคา = ราคาเต็ม (fake_price) + ราคาลด (ราคาขาย) · ไม่มีราคาเต็ม = ราคาขายเป็นราคาปกติ · ตัวขายไม่มี → ใช้ของตัวสี
  *   สต๊อก = 0 (ไม่ส่งสต๊อกตอนสร้าง — ระบบสต๊อกกลาง/BigSeller ดูแล)
  *   ข้อมูลเฉพาะของหมวด = ร่าง extra.lazada_attrs · ชั้นตัวเลือก = ร่าง extra.lazada_variation (ไม่ตั้ง = ระบบเลือกให้)
@@ -37,11 +39,14 @@ import { lazAttrEditable, lazNormAttr, linesToHighlights, type LazadaAttrDef } f
 import { skuImageKeys, type SkuImageSource } from "@/lib/sku-gallery-images";
 import { applyAttrDefaults, defaultAttrRules, type AttrDefaultRule } from "@/lib/listing-attr-defaults";
 import { lazAttrFieldOf, lazAttrStateOf, lazAttrTextOf } from "@/lib/lazada-attr-fields";
+import { resolveShopBrand, type ShopBrandFrom } from "@/lib/shop-brand-names";
 
 export const LAZADA_CREATE_MAX_IMAGES = 8;
 /** รูปในรายละเอียดสูงสุด (ต่อท้ายข้อความ) */
 export const LAZADA_DESC_MAX_IMAGES = 20;
 export const LAZADA_NO_BRAND = "No Brand";
+/** Lazada ปัดเพราะแบรนด์ (เช่น "brandProp: C025" ร้าน LazMall ส่ง No Brand/ชื่อที่ไม่ได้ลงทะเบียน) → เสนอแก้ชื่อแบรนด์ในร่าง */
+export const isLazadaBrandRejected = (msg: string | null | undefined): boolean => /brandProp|C025|brand.{0,30}(not (registered|exist|valid)|invalid)|แบรนด์ของร้านค้ายังไม่ถูกลงทะเบียน/i.test(msg ?? "");
 const NAME_MAX = 255;
 const DESC_MAX = 25_000;
 const OPT_MAX = 20;
@@ -124,7 +129,8 @@ export type LazCreatePreview = {
   category: { id: string | null; label: string | null; src: string };
   description: LazCreateField<string>;
   highlights: LazCreateField<string>;
-  brand: LazCreateField<string>;
+  /** แบรนด์ที่ส่ง (from = ร่าง/ตั้งค่า/สินค้าเดิมบนร้าน/ชื่อ ERP · noBrand = ส่ง "No Brand") */
+  brand: LazCreateField<string> & { from?: ShopBrandFrom; noBrand?: boolean };
   images: { refs: string[]; src: string; custom: boolean; /** จำนวนชุดรูปหลัก (รูปในร่าง + แกลเลอรี) ก่อนเติมรูปปกตัวสี — ตัวตรวจร้าน↔ระบบใช้ (2026-11-24) */ core?: number };
   package: { weight: number | null; l: number | null; w: number | null; h: number | null; src: string };
   dims: LazVariationDim[];
@@ -194,6 +200,8 @@ export function planLazadaCreate(input: {
   mappedCategory: string | null; galleryKeys: string[]; /** จำนวนรูปหลัก (ปก + แกลเลอรี) ที่อยู่หน้า galleryKeys — ไม่นับปกตัวสี/รูปตัวขายที่ต่อท้าย (ตัวตรวจร้าน↔ระบบใช้ · 2026-11-24) */ galleryCoreCount?: number; attrDefs: LazadaAttrDef[] | null; onShop: string | null;
   /** ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ui_config) · null/ไม่ส่ง = ค่าเริ่มต้นของระบบ */
   attrRules?: AttrDefaultRule[] | null;
+  /** ข้อมูลเลือกชื่อแบรนด์ (lib/shop-brand-names · loadShopBrandSetting) · ไม่ส่ง = "No Brand" (เว้นร่างตั้งชื่อไว้) */
+  brandInfo?: { erpName: string | null; setting?: string | null; learned?: string | null; learnedCount?: number } | null;
 }): { preview: LazCreatePreview; payload: Record<string, unknown> } {
   const { parent: p, draft: d } = input;
   const extra = (d?.extra && typeof d.extra === "object" ? d.extra : {}) as Record<string, unknown>;
@@ -370,6 +378,13 @@ export function planLazadaCreate(input: {
 
   if (input.onShop || str(d?.platform_product_id)) warnings.push(`มีบน Lazada แล้ว (#${input.onShop ?? str(d?.platform_product_id)}) — ไม่สร้างซ้ำ`);
 
+  // ---------- แบรนด์ (lib/shop-brand-names · แบรนด์ใน ERP ไม่เปลี่ยน) ----------
+  const bi = input.brandInfo;
+  const bc = resolveShopBrand(bi
+    ? { shop: "lazada", erpName: bi.erpName, draft: extra.lazada_brand, setting: bi.setting, learned: bi.learned, learnedCount: bi.learnedCount }
+    : { shop: "lazada", erpName: null, draft: extra.lazada_brand, learned: LAZADA_NO_BRAND });
+  const brandName = bc.noBrand || !bc.name ? LAZADA_NO_BRAND : bc.name;
+
   // ---------- payload ----------
   const img = (list: string[]) => ({ Image: list });
   const variation: Record<string, unknown> = {};
@@ -394,7 +409,7 @@ export function planLazadaCreate(input: {
         ...(dims.length ? { variation } : {}),
         Attributes: {
           name, description: descFull, ...(highlightsHtml ? { short_description: highlightsHtml } : {}),
-          brand: LAZADA_NO_BRAND, ...attrOut,
+          brand: brandName, ...attrOut,
         },
         Skus: { Sku: skuPayload },
       },
@@ -409,7 +424,7 @@ export function planLazadaCreate(input: {
       category: { id: categoryId, label: catPath || null, src: catSrc },
       description: { value: descHtml, src: descSrc },
       highlights: { value: hiLines, src: hiLines ? "เขียนไว้สำหรับ Lazada" : "ไม่มี (ไม่บังคับ)" },
-      brand: { value: LAZADA_NO_BRAND, src: "ร้าน IG บน Lazada ใช้ No Brand" },
+      brand: { value: brandName, src: bc.src, from: bc.from, noBrand: bc.noBrand || !bc.name },
       images: { refs, src: imgSrc, custom: picked.length > 0, core: picked.length ? refs.length : Math.min(refs.length, listingDefaultImages(input.galleryCoreCount != null ? input.galleryKeys.slice(0, input.galleryCoreCount) : input.galleryKeys, draftKeysRaw, LAZADA_CREATE_MAX_IMAGES).length) },
       package: { weight, ...box, src: pkgSrc },
       dims, saleProps, variants,

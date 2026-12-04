@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadListingContexts } from "@/lib/product-listing-context";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
+import { loadShopBrandSetting, resolveShopBrand } from "@/lib/shop-brand-names";
 import { ttsErrorText, ttsGetBrands, ttsShopWarehouseId } from "@/lib/tiktok-shop";
 import { planTiktokCreate, ttsCategoryIdOf, type TtsAttrDef, type TtsCreatePreview, type TtsCreateSku } from "@/lib/tiktok-create-plan";
 import type { TtsAttrField, TtsCategoryRules } from "@/lib/tiktok-attrs";
@@ -56,8 +57,10 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   ]);
   const pr = (pRow ?? {}) as Row;
   const brandId = str(pr.brand_id) || null;
-  const { data: bRow } = brandId ? await admin.from("brands").select("name").eq("id", brandId).maybeSingle() : { data: null };
-  const brandName = str((bRow as Row | null)?.name) || null;
+  // ชื่อที่ใช้ค้นแบรนด์บน TikTok = ของกลาง lib/shop-brand-names (ตั้งค่าต่อแบรนด์ → ชื่อ ERP ตัดวงเล็บ) · แบรนด์ใน ERP ไม่เปลี่ยน
+  const bInfo = await loadShopBrandSetting(admin, { shop: "tiktok", brandId }).catch(() => null);
+  const bChoice = bInfo ? resolveShopBrand({ shop: "tiktok", erpName: bInfo.erpName, setting: bInfo.setting }) : null;
+  const brandName = bChoice && !bChoice.noBrand ? bChoice.name : null;
   const d = it.draft as Row | null;
   const draft = d ? {
     title: d.title == null ? null : String(d.title), description: d.description == null ? null : String(d.description),

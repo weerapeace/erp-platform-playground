@@ -24,6 +24,7 @@ import { prepareListings } from "@/app/api/product-platforms/prepare/run";
 import { loadLazadaCreate } from "@/app/api/lazada/create-product/load";
 import { loadShopeeCreate } from "@/app/api/shopee/create-product/load";
 import { SHOPEE_BRAND_NONE } from "@/lib/shopee-create-plan";
+import { SHOP_BRAND_NONE, isNoBrandName } from "@/lib/shop-brand-names";
 import { loadTiktokCreate } from "@/app/api/tiktok-shop/create-product/load";
 import { buildLineCreate } from "@/lib/line-create-payload";
 import { shopeeAttrStateOf } from "@/lib/shopee-listing-edit";
@@ -87,7 +88,7 @@ export const PRODUCT_TOOLS = [
   {
     name: "edit_listing_draft",
     title: "Fill shop-specific fields in the listing draft",
-    description: "Write shop-specific values into the product's listing draft (never sent to the shop): category (shop category name or id — searched in the shop's category list), attrs [{name, value}] (category fields — use names/options from listing_draft_fields; several values comma-separated), weight_kg (shop parcel weight), highlights (Lazada), title / description, brand (Shopee only: 'none' = send as \"No brand\" — use when Shopee says \"The brand is invalid\"; 'auto' = back to the shop brand; the ERP product brand never changes). Call WITHOUT confirm first (preview old → new), then confirm=true after a yes. Returns what is still missing for that shop. undo_last restores the draft.",
+    description: "Write shop-specific values into the product's listing draft (never sent to the shop): category (shop category name or id — searched in the shop's category list), attrs [{name, value}] (category fields — use names/options from listing_draft_fields; several values comma-separated), weight_kg (shop parcel weight), highlights (Lazada), title / description, brand — the ERP product brand never changes: Shopee 'none' = send as \"No brand\" (use when Shopee says \"The brand is invalid\"), 'auto' = back to the shop brand; Lazada 'none' = \"No Brand\", 'auto' = the brand name this shop uses (per-brand setting → the name the brand's products on Lazada already use → ERP name without the bracket text), or an exact Lazada brand name (e.g. 'Louis Montini' when Lazada says brandProp / brand not registered). Call WITHOUT confirm first (preview old → new), then confirm=true after a yes. Returns what is still missing for that shop. undo_last restores the draft.",
     inputSchema: {
       type: "object",
       properties: {
@@ -95,7 +96,7 @@ export const PRODUCT_TOOLS = [
         category: { type: "string" },
         attrs: { type: "array", items: { type: "object", properties: { name: { type: "string" }, value: { type: "string" } }, required: ["name", "value"], additionalProperties: false } },
         weight_kg: { type: "number" }, highlights: { type: "string" }, title: { type: "string" }, description: { type: "string" },
-        brand: { type: "string", enum: ["none", "auto"] },
+        brand: { type: "string", description: "'none' | 'auto' (Shopee, Lazada) or an exact brand name (Lazada only)" },
         confirm: { type: "boolean" },
       },
       required: ["product", "shop"], additionalProperties: false,
@@ -363,13 +364,14 @@ type ShopLoad = {
   code: string; platformId: string; category: { id: string | null; label: string | null; src: string };
   missing: string[]; fields: TtsAttrField[] | null; values: TtsAttrState | Record<string, string>;
   lazadaMissingAttrs?: string[]; weightKg: number | null;
-  /** Shopee: แบรนด์ที่จะส่ง (id 0 = ไม่มีแบรนด์) */ brand?: { id: number; name: string; src: string } | null;
+  /** Shopee: แบรนด์ที่จะส่ง (id 0 = ไม่มีแบรนด์) · Lazada: id 1 = มีชื่อ / 0 = No Brand */ brand?: { id: number; name: string; src: string } | null;
 };
 async function loadShop(ctx: AiConnectCtx, code: string, parentId: string): Promise<ShopLoad | { error: string }> {
   if (code === "lazada") {
     const r = await loadLazadaCreate(ctx.admin, parentId, ctx.user.id);
     if (!r.ok) return { error: r.error };
-    return { code, platformId: r.platformId, category: r.preview.category, missing: [...r.blockers, ...r.preview.missing], fields: null, values: r.preview.attrs.values, lazadaMissingAttrs: r.preview.attrs.missingRequired, weightKg: r.preview.package.weight };
+    const b = r.preview.brand;
+    return { code, platformId: r.platformId, category: r.preview.category, missing: [...r.blockers, ...r.preview.missing], fields: null, values: r.preview.attrs.values, lazadaMissingAttrs: r.preview.attrs.missingRequired, weightKg: r.preview.package.weight, brand: { id: b.noBrand ? 0 : 1, name: b.value, src: b.src } };
   }
   if (code === "shopee") {
     const r = await loadShopeeCreate(ctx.admin, parentId, ctx.user.id);
@@ -406,7 +408,7 @@ async function draftFields(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   }).sort((a, b) => Number(!!b.required && b.current === "EMPTY") - Number(!!a.required && a.current === "EMPTY")) : undefined;
   return json({
     product: p.code, shop: creatorOf(code)?.label, category: s.category, weight_kg: s.weightKg,
-    brand: s.brand ? { sends: s.brand.id > 0 ? s.brand.name : "No brand", why: s.brand.src, change: "edit_listing_draft brand='none' (No brand) or 'auto'" } : undefined,
+    brand: s.brand ? { sends: s.brand.id > 0 ? s.brand.name : "No brand", why: s.brand.src, change: code === "lazada" ? "edit_listing_draft brand='none' (No Brand), 'auto', or an exact Lazada brand name" : "edit_listing_draft brand='none' (No brand) or 'auto'" } : undefined,
     missing: s.missing.length ? s.missing : "nothing — ready to list",
     category_fields: fields ?? (code === "lazada" ? { current: s.values, still_empty_required: s.lazadaMissingAttrs } : undefined),
     no_draft_yet: /ยังไม่ได้ดึงเข้าร่าง/.test(s.category.src) ? "The central category is already mapped to this shop — prepare_listing pulls it into the draft." : undefined,
@@ -485,22 +487,31 @@ async function editDraft(ctx: AiConnectCtx, args: Record<string, unknown>): Prom
     else if (code === "line_shopping") problems.push("LINE ใช้น้ำหนักของสินค้า — แก้ด้วย save_product_fields weight_g");
     else { extraPatch[`${code}_weight`] = w; changes.weight_kg = { old: s.weightKg, new: w }; }
   }
-  // แบรนด์ที่ส่งไป Shopee (เฉพาะร่าง · แบรนด์ใน ERP ไม่เปลี่ยน เพราะแบรนด์ใน ERP = ส่งขึ้นร้านบัญชีไหน)
-  if (args.brand === "none" || args.brand === "auto") {
-    if (code !== "shopee") problems.push("ตั้งแบรนด์ในร่างได้เฉพาะ Shopee");
+  // แบรนด์ที่ส่งไป Shopee / Lazada (เฉพาะร่าง · แบรนด์ใน ERP ไม่เปลี่ยน เพราะแบรนด์ใน ERP = ส่งขึ้นร้านบัญชีไหน)
+  const brandArg = str(args.brand, 120);
+  if (brandArg && code === "lazada") {
+    // Lazada: none = No Brand · auto = ตามที่ระบบเลือก (lib/shop-brand-names) · ข้อความอื่น = ชื่อแบรนด์ตรง ๆ ตามที่ลงทะเบียนบน Lazada
+    const none = brandArg.toLowerCase() === "none" || isNoBrandName(brandArg);
+    const auto = brandArg.toLowerCase() === "auto";
+    const oldTxt = s.brand ? (s.brand.id > 0 ? s.brand.name : "ไม่มีแบรนด์ (No Brand)") : null;
+    extraPatch.lazada_brand = none ? SHOP_BRAND_NONE : auto ? null : brandArg;
+    changes.brand = { old: oldTxt, new: none ? "ไม่มีแบรนด์ (No Brand)" : auto ? "อัตโนมัติ (ชื่อที่ร้านนี้ใช้)" : brandArg };
+  } else if (args.brand === "none" || args.brand === "auto") {
+    if (code !== "shopee") problems.push("ตั้งแบรนด์ในร่างได้เฉพาะ Shopee และ Lazada");
     else {
       const oldTxt = s.brand ? (s.brand.id > 0 ? s.brand.name : "ไม่มีแบรนด์") : null;
       extraPatch.shopee_brand = args.brand === "none" ? SHOPEE_BRAND_NONE : null;
       changes.brand = { old: oldTxt, new: args.brand === "none" ? "ไม่มีแบรนด์ (No brand)" : "ตามแบรนด์สินค้าบนร้าน" };
     }
   }
+  else if (brandArg) problems.push(code === "shopee" ? "Shopee ตั้งได้แค่ brand='none' หรือ 'auto' (Shopee ต้องใช้รหัสแบรนด์จากสินค้าแบบบนร้าน)" : "ตั้งแบรนด์ในร่างได้เฉพาะ Shopee และ Lazada");
   const hi = typeof args.highlights === "string" ? args.highlights.trim().slice(0, 2000) : "";
   if (hi) { if (code === "lazada") { extraPatch.lazada_highlights = hi; changes.highlights = { old: null, new: `${hi.slice(0, 60)}…` }; } else problems.push("จุดเด่น (highlights) มีเฉพาะ Lazada"); }
   const title = str(args.title, 255); if (title) { patch.title = title; changes.title = { old: null, new: title }; }
   const desc = typeof args.description === "string" ? args.description.trim().slice(0, 5000) : ""; if (desc) { patch.description = desc; changes.description = { old: null, new: `${desc.slice(0, 80)}…` }; }
 
   if (problems.length) return json({ say: T(ctx, `ยังบันทึกไม่ได้ครับ: ${problems.join(" · ")}`, `Can't save yet: ${problems.join(" · ")}`), problems, next: "Fix with the user (listing_draft_fields shows names/options), then call again." });
-  if (!Object.keys(changes).length) return err("Nothing to change — give category, attrs, weight_kg, highlights, title, description or brand (Shopee).");
+  if (!Object.keys(changes).length) return err("Nothing to change — give category, attrs, weight_kg, highlights, title, description or brand (Shopee / Lazada).");
   if (args.confirm !== true) return json({ say: T(ctx, `แก้ร่าง ${pf.name_th} ของ ${p.code} ${Object.keys(changes).length} ช่อง (ยังไม่ส่งขึ้นร้าน) ยืนยันไหมครับ`, `Update ${Object.keys(changes).length} field(s) in the ${pf.name_th} draft of ${p.code} (not sent to the shop). Confirm?`), preview: changes, next: "Show old → new, call again with confirm=true after a yes." });
 
   // ร่างต้องมีก่อน (ไม่มี = เตรียมให้ด้วยตัวเดียวกับปุ่ม "เตรียมลงสินค้า") · เก็บร่างเดิมไว้ย้อน
@@ -526,9 +537,10 @@ async function editDraft(ctx: AiConnectCtx, args: Record<string, unknown>): Prom
   });
   const after = await loadShop(ctx, code, p.id);
   const left = "error" in after ? [] : after.missing;
+  const brandNow = changes.brand && !("error" in after) && after.brand ? (after.brand.id > 0 ? after.brand.name : "No brand") : undefined;
   return json({
     say: T(ctx, `บันทึกร่าง ${pf.name_th} แล้วครับ${left.length ? ` ยังขาด ${left.length} ข้อ` : " พร้อมลงร้านแล้ว"}`, `Saved the ${pf.name_th} draft${left.length ? ` — ${left.length} item(s) still missing` : " — ready to list"}.`),
-    result: "saved", changed: Object.keys(changes), still_missing: left.length ? left : undefined, ready: !left.length,
+    result: "saved", changed: Object.keys(changes), brand_sent_now: brandNow, still_missing: left.length ? left : undefined, ready: !left.length,
     next: left.length ? "Offer to fill the rest (listing_draft_fields)." : "Offer publish_listing (shows the draft card first).", undo: "undo_last restores the previous draft.",
   });
 }
