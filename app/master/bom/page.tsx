@@ -26,6 +26,11 @@ import type { BomComponent } from "@/app/api/bom/components/route";
 import { CopyBomModal } from "./copy-bom-modal";
 import { PullSheetCostModal } from "./pull-sheet-cost-modal";
 import { WorkInstructionPanel } from "@/components/work-instruction";
+import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
+import { Icon } from "@/components/icon";
+import { skuDrift } from "@/lib/bom-sku-drift";
+import { BomCostSummary } from "./bom-cost-summary";
+import { PullFabricCalcModal } from "./pull-fabric-calc-modal";
 
 // ---- types (ตรงกับ /api/bom) ----
 type BomListItem = {
@@ -111,6 +116,20 @@ export default function BomWorkspacePage() {
   const [newVerOpen, setNewVerOpen] = useState(false);
   const [copyFromId, setCopyFromId] = useState<string>("");
   const [sizeTemplates, setSizeTemplates] = useState<SizeTemplate[]>([]);
+  const [headOpen, setHeadOpen] = useState(false);              // หัวสูตร: แถวเดียว จนกด "แก้หัวสูตร"
+  const [pullFabricOpen, setPullFabricOpen] = useState(false);  // ดึงผ้าจากหน้าคิดผ้า
+  const canCost = usePermission("products.cost.view");          // สรุปต้นทุน — เฉพาะคนเห็นต้นทุน
+  const driftN = form ? form.lines.filter((l) => l.sku_missing || skuDrift(l, l.sku_live).length > 0).length : 0;
+  // หัวข้อในหน้าแก้สูตร (แบบ C · 2026-12-04) — ทุกหัวข้อต่อกัน · แถบชิปติดบน กดแล้วเลื่อนไป · จำหัวข้อล่าสุด (ของกลาง SectionJumpNav)
+  const navSections: JumpSection[] = form ? [
+    { id: "bom-sec-mat", label: t("วัตถุดิบ", "Materials"), tone: "blue", count: form.lines.length, dot: driftN > 0, title: driftN > 0 ? t(`${driftN} บรรทัดไม่ตรง SKU`, `${driftN} lines differ from SKU`) : undefined },
+    { id: "bom-sec-size", label: t("ไซส์", "Sizes"), tone: "indigo", count: form.sizes.length },
+    { id: "bom-sec-piece", label: t("งานเหมา", "Piecework"), tone: "amber", count: form.piecework.length },
+    { id: "bom-sec-labor", label: t("ค่าแรง", "Labor"), tone: "emerald", count: form.labor.length },
+    ...(canCost ? [{ id: "bom-sec-cost", label: t("สรุปต้นทุน", "Cost"), tone: "violet" as const }] : []),
+    ...(form.product_sku ? [{ id: "bom-sec-work", label: t("รายละเอียดสั่งงาน", "Work instructions"), tone: "slate" as const }] : []),
+  ] : [];
+  const spy = useSectionSpy(navSections.map((s) => s.id), 90, { rememberKey: "bom-editor", ready: !!form && !loadingForm && !loadingDetails });
   useEffect(() => { apiFetch("/api/admin/size-templates").then((r) => r.json()).then((j) => setSizeTemplates((j.data ?? []) as SizeTemplate[])).catch(() => {}); }, []);
 
   // เปิดในกรอบแอปอื่น (iframe เช่นปุ่ม ✎ BOM ใน WorkInstruction) → ฟอร์มเต็มกรอบ ไม่ซ้อน modal + ซ่อน list
@@ -486,71 +505,100 @@ export default function BomWorkspacePage() {
             {formErr && <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠ {formErr}</div>}
             {loadingDetails && <div className="px-3 py-1.5 bg-blue-50 border border-blue-100 rounded-lg text-xs text-blue-600">⏳ {t("กำลังโหลดวัตถุดิบ/ค่าแรง…", "Loading materials/labor…")}</div>}
 
-            {/* header fields (compact) */}
-            <div>
-              <span className="text-[11px] text-slate-500">{t("สินค้าที่ผลิต", "Product made")}</span>
-              <div className="mt-0.5">
-                <ComponentPicker sku={form.product_sku} name={form.product_name} imageKey={form.product_image} placeholder={t("— เลือกสินค้าที่ผลิต —", "— Pick the product —")}
-                  onPick={(c) => onPickProduct(c.code, c.name, c.image_key)} />
+            {/* หัวสูตรแถวเดียว (แบบ C · 2026-12-04) — กด "แก้หัวสูตร" เปิดช่องทั้งหมด · สูตรใหม่/ยังไม่เลือกสินค้า = เปิดให้เลย */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+              {form.product_image && /^(https?:)?\//.test(form.product_image)
+                ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={form.product_image} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-slate-100 object-cover" />
+                : <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400"><Icon name="list" /></div>}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-sm font-semibold text-slate-800">{form.bom_code || t("(ยังไม่มีรหัส)", "(no code yet)")}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] ${STATUS[form.status]?.cls ?? "bg-slate-100 text-slate-600"}`}>{t(STATUS[form.status]?.label ?? form.status, STATUS_EN[form.status] ?? form.status)}</span>
+                  {curIsDefault && <span className="text-[11px] text-amber-500">★ {t("หลัก", "main")}</span>}
+                </div>
+                <div className="truncate text-xs text-slate-500">{form.product_sku ? `${form.product_sku} · ${form.product_name}` : t("ยังไม่ได้เลือกสินค้า", "No product picked yet")}</div>
               </div>
+              <div className="flex w-full items-center gap-1 sm:w-56">
+                    <select
+                      value={form.id ?? "__cur__"}
+                      onChange={(e) => { const v = e.target.value; if (v === "__add__") setNewVerOpen(true); else if (v !== "__cur__" && v !== form.id) switchVersion(v); }}
+                      className="h-8 flex-1 min-w-0 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                      {form.id && !versions.some((v) => v.id === form.id) && <option value={form.id}>{form.version} {t("(กำลังแก้)", "(editing)")}</option>}
+                      {versions.map((v) => <option key={v.id} value={v.id}>{v.version}{v.is_default ? " ★" : ""}{v.id === form.id ? t(" (กำลังแก้)", " (editing)") : ""}</option>)}
+                      {!form.id && <option value="__cur__">{form.version} {t("(ใหม่)", "(new)")}</option>}
+                      {form.product_sku && <option value="__add__">{t("＋ เวอร์ชั่นใหม่...", "＋ New version...")}</option>}
+                    </select>
+                    {form.id && canEdit && (
+                      <button type="button" onClick={setDefault} title={t("ตั้งเป็นเวอร์ชั่นหลัก (default) — MO จะดึงไปใช้", "Set as the main version — MOs will use it")}
+                        className={`h-8 w-8 shrink-0 flex items-center justify-center border border-slate-200 rounded-lg ${curIsDefault ? "text-amber-500" : "text-slate-300 hover:text-amber-500 hover:bg-amber-50"}`}>{curIsDefault ? "★" : "☆"}</button>
+                    )}
+                    {form.id && canEdit && (
+                      <button type="button" onClick={deleteVersion} title={t("ลบเวอร์ชั่นนี้ (เก็บเข้าคลัง)", "Delete this version (archived)")}
+                        className="h-8 w-8 shrink-0 flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 border border-slate-200 rounded-lg"><Icon name="delete" /></button>
+                    )}
+                </div>
+              {form.product_sku && (
+                <button type="button" onClick={() => setHeadOpen((v) => !v)}
+                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium ${headOpen ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  <Icon name="edit" /> {headOpen ? t("ซ่อนหัวสูตร", "Hide header") : t("แก้หัวสูตร", "Edit header")}
+                </button>
+              )}
             </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-[11px] text-slate-500">{t("รหัสสูตร — ตั้งอัตโนมัติ", "BOM code — automatic")}</span>
-                <input value={form.bom_code} onChange={(e) => patchForm({ bom_code: e.target.value })}
-                  placeholder={t("เลือกสินค้าก่อน ระบบตั้งให้", "Pick the product first")}
-                  className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </label>
-              <div className="block">
-                <span className="text-[11px] text-slate-500">{t("เวอร์ชั่น", "Version")} {curIsDefault && <span className="text-amber-500">★ {t("หลัก", "main")}</span>}</span>
-                <div className="flex gap-1 mt-0.5">
-                  <select
-                    value={form.id ?? "__cur__"}
-                    onChange={(e) => { const v = e.target.value; if (v === "__add__") setNewVerOpen(true); else if (v !== "__cur__" && v !== form.id) switchVersion(v); }}
-                    className="h-8 flex-1 min-w-0 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-                    {form.id && !versions.some((v) => v.id === form.id) && <option value={form.id}>{form.version} {t("(กำลังแก้)", "(editing)")}</option>}
-                    {versions.map((v) => <option key={v.id} value={v.id}>{v.version}{v.is_default ? " ★" : ""}{v.id === form.id ? t(" (กำลังแก้)", " (editing)") : ""}</option>)}
-                    {!form.id && <option value="__cur__">{form.version} {t("(ใหม่)", "(new)")}</option>}
-                    {form.product_sku && <option value="__add__">{t("＋ เวอร์ชั่นใหม่...", "＋ New version...")}</option>}
-                  </select>
-                  {form.id && canEdit && (
-                    <button type="button" onClick={setDefault} title={t("ตั้งเป็นเวอร์ชั่นหลัก (default) — MO จะดึงไปใช้", "Set as the main version — MOs will use it")}
-                      className={`h-8 w-8 shrink-0 flex items-center justify-center border border-slate-200 rounded-lg ${curIsDefault ? "text-amber-500" : "text-slate-300 hover:text-amber-500 hover:bg-amber-50"}`}>{curIsDefault ? "★" : "☆"}</button>
-                  )}
-                  {form.id && canEdit && (
-                    <button type="button" onClick={deleteVersion} title={t("ลบเวอร์ชั่นนี้ (เก็บเข้าคลัง)", "Delete this version (archived)")}
-                      className="h-8 w-8 shrink-0 flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 border border-slate-200 rounded-lg">🗑</button>
-                  )}
+            {(headOpen || !form.product_sku) && (
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                <div>
+                  <span className="text-[11px] text-slate-500">{t("สินค้าที่ผลิต", "Product made")}</span>
+                  <div className="mt-0.5">
+                    <ComponentPicker sku={form.product_sku} name={form.product_name} imageKey={form.product_image} placeholder={t("— เลือกสินค้าที่ผลิต —", "— Pick the product —")}
+                      onPick={(c) => onPickProduct(c.code, c.name, c.image_key)} />
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="block">
+                    <span className="text-[11px] text-slate-500">{t("รหัสสูตร — ตั้งอัตโนมัติ", "BOM code — automatic")}</span>
+                    <input value={form.bom_code} onChange={(e) => patchForm({ bom_code: e.target.value })}
+                      placeholder={t("เลือกสินค้าก่อน ระบบตั้งให้", "Pick the product first")}
+                      className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-slate-500">{t("สถานะ", "Status")}</span>
+                    <select value={form.status} onChange={(e) => patchForm({ status: e.target.value })}
+                      className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                      {STATUS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{t(l, STATUS_EN[v] ?? l)}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] text-slate-500">{t("หมายเหตุ", "Note")}</span>
+                    <input value={form.note} onChange={(e) => patchForm({ note: e.target.value })}
+                      className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                  </label>
                 </div>
               </div>
+            )}
+
+            {/* แถบหัวข้อติดบน — กดแล้วเลื่อนไปหัวข้อ · เลื่อนเองแถบตาม · จำหัวข้อล่าสุด */}
+            <div className="sticky top-0 z-20 -mx-1 bg-white/95 px-1 py-1.5 backdrop-blur border-b border-slate-100">
+              <SectionJumpNav variant="chips" sections={navSections} activeId={spy.activeId} onJump={spy.jump} />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-[11px] text-slate-500">{t("สถานะ", "Status")}</span>
-                <select value={form.status} onChange={(e) => patchForm({ status: e.target.value })}
-                  className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  {STATUS_OPTIONS.map(([v, l]) => <option key={v} value={v}>{t(l, STATUS_EN[v] ?? l)}</option>)}
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-[11px] text-slate-500">{t("หมายเหตุ", "Note")}</span>
-                <input value={form.note} onChange={(e) => patchForm({ note: e.target.value })}
-                  className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </label>
-            </div>
+            <section id="bom-sec-mat" className="scroll-mt-14 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Icon name="list" /> {t("รายการวัตถุดิบ", "Materials")}</h3>
+                {canEdit && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => setPullFabricOpen(true)} title={t("เลือกการคำนวณที่บันทึกไว้ในหน้าคิดผ้า แล้วเพิ่มชิ้นตัดเป็นบรรทัดผ้า", "Pick a saved fabric calculation and add its pieces as fabric lines")}
+                      className="inline-flex h-8 items-center gap-1 px-3 text-xs font-medium border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-50"><Icon name="cut" /> {t("ดึงผ้าจากหน้าคิดผ้า", "From fabric calculator")}</button>
+                    <button type="button" onClick={() => setPullSheetOpen(true)} title={t("ดึงกว้าง/ยาว/จำนวนจากตีราคาในใบงานออกแบบ (วัตถุดิบใส่ทีหลัง)", "Pull W/L/qty from a design sheet's costing (materials picked later)")}
+                      className="h-8 px-3 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">🧬 {t("ดึงจาก Design Sheet", "From Design Sheet")}</button>
+                    <button type="button" onClick={() => setCopyOpen(true)}
+                      className="h-8 px-3 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600">📋 {t("คัดลอก BOM", "Copy BOM")}</button>
+                  </div>
+                )}
+              </div>
+              <BomLineEditor lines={form.lines} onChange={(lines) => patchForm({ lines })} readonly={!canEdit} sizes={form.sizes.map((s) => s.label)} />
+            </section>
 
-            {/* รายละเอียดสั่งงาน (อ่านอย่างเดียว — ดึงจาก Parent ของสินค้า) */}
-            {form.product_sku && <WorkInstructionPanel sku={form.product_sku} editable={canEdit} refreshKey={refreshKey} onAfterBomEdit={() => refresh()} bomSkus={form.lines.map((l) => l.component_sku).filter(Boolean) as string[]}
-              onAddMaterials={canEdit ? (mats) => {
-                const newLines = mats.map((m) => ({ ...emptyLine(), component_sku: m.code, component_name: m.name, qty: 1 }));
-                patchForm({ lines: [...form.lines, ...newLines] });
-                toast.success(`เพิ่มวัตถุดิบจากสเปก ${newLines.length} รายการลง BOM แล้ว — กรอกจำนวน/บล็อกตัดต่อ`);
-              } : undefined} />}
-
-            {/* ไซส์ (เฟส 4) */}
-            <div className="pt-2 border-t border-slate-100">
+            <section id="bom-sec-size" className="scroll-mt-14 pt-3 border-t border-slate-100">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-sm font-semibold text-slate-700">📐 {t("ไซส์", "Sizes")}</span>
                 {form.sizes.length === 0 && <span className="text-[11px] text-slate-400">{t("ไม่มีไซส์ (สูตรนี้ใช้ขนาดเดียว)", "No sizes (single size)")}</span>}
@@ -583,26 +631,10 @@ export default function BomWorkspacePage() {
                   ? t("ขั้นต่อไป: ที่บรรทัดวัตถุดิบ ติ๊กช่อง “ผันไซส์” เฉพาะตัวที่ค่าต่างกันตามไซส์ (เช่น ความยาว) แล้วกรอกค่าต่อไซส์ในตารางด้านล่าง", "Next: on material lines, set “By size” for values that change by size (e.g. length), then fill the per-size table below")
                   : t("ไซส์ = ใช้เมื่อสินค้านี้มีหลายขนาด · เพิ่มไซส์ที่นี่ก่อน แล้วค่อยตั้งค่าต่อไซส์ที่บรรทัดวัตถุดิบ (ถ้าใช้ขนาดเดียว ข้ามได้)", "Sizes = when this product comes in several sizes · add sizes here, then set per-size values on lines (skip if single size)")}
               </p>
-            </div>
+            </section>
 
-            {/* lines */}
-            <div className="pt-2 border-t border-slate-100">
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-sm font-semibold text-slate-700">{t("รายการวัตถุดิบ", "Materials")}</h3>
-                {canEdit && (
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => setPullSheetOpen(true)} title={t("ดึงกว้าง/ยาว/จำนวนจากตีราคาในใบงานออกแบบ (วัตถุดิบใส่ทีหลัง)", "Pull W/L/qty from a design sheet's costing (materials picked later)")}
-                      className="h-8 px-3 text-xs font-medium border border-indigo-200 text-indigo-700 rounded-lg hover:bg-indigo-50">🧬 {t("ดึงจาก Design Sheet", "From Design Sheet")}</button>
-                    <button type="button" onClick={() => setCopyOpen(true)}
-                      className="h-8 px-3 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600">📋 {t("คัดลอก BOM", "Copy BOM")}</button>
-                  </div>
-                )}
-              </div>
-              <BomLineEditor lines={form.lines} onChange={(lines) => patchForm({ lines })} readonly={!canEdit} sizes={form.sizes.map((s) => s.label)} />
-            </div>
-
-            {/* ตารางที่ 2: งานเหมารายชิ้น — ล็อกดูอย่างเดียว จนกด "แก้ไข" (กันแก้พลาด) */}
-            <div className="pt-3 border-t border-slate-100">
+            {/* งานเหมารายชิ้น — ล็อกดูอย่างเดียว จนกด "แก้ไข" (กันแก้พลาด) */}
+            <section id="bom-sec-piece" className="scroll-mt-14 pt-3 border-t border-slate-100">
               {canEdit && (
                 <div className="flex justify-end mb-1">
                   <button type="button" onClick={() => setPieceEdit((v) => !v)}
@@ -612,12 +644,36 @@ export default function BomWorkspacePage() {
                 </div>
               )}
               <PieceworkLines value={form.piecework} onChange={(piecework) => patchForm({ piecework })} readonly={!canEdit || !pieceEdit} />
-            </div>
+            </section>
 
-            {/* ค่าแรงผลิต */}
-            <div className="pt-3 border-t border-slate-100">
+            <section id="bom-sec-labor" className="scroll-mt-14 pt-3 border-t border-slate-100">
               <LaborRates value={form.labor} onChange={(labor) => patchForm({ labor })} readonly={!canEdit} bomCode={form.bom_code} />
-            </div>
+            </section>
+
+            {canCost && (
+              <section id="bom-sec-cost" className="scroll-mt-14 pt-3 border-t border-slate-100">
+                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Icon name="calc" /> {t("สรุปต้นทุนต่อชิ้น", "Cost per unit")}</h3>
+                <BomCostSummary lines={form.lines} piecework={form.piecework} labor={form.labor} />
+              </section>
+            )}
+
+            {form.product_sku && (
+              <section id="bom-sec-work" className="scroll-mt-14 pt-3 border-t border-slate-100">
+  {form.product_sku && <WorkInstructionPanel sku={form.product_sku} editable={canEdit} refreshKey={refreshKey} onAfterBomEdit={() => refresh()} bomSkus={form.lines.map((l) => l.component_sku).filter(Boolean) as string[]}
+              onAddMaterials={canEdit ? (mats) => {
+                const newLines = mats.map((m) => ({ ...emptyLine(), component_sku: m.code, component_name: m.name, qty: 1 }));
+                patchForm({ lines: [...form.lines, ...newLines] });
+                toast.success(`เพิ่มวัตถุดิบจากสเปก ${newLines.length} รายการลง BOM แล้ว — กรอกจำนวน/บล็อกตัดต่อ`);
+              } : undefined} />}
+              </section>
+            )}
+
+            <PullFabricCalcModal open={pullFabricOpen} onClose={() => setPullFabricOpen(false)} productSku={form.product_sku || null}
+              onImport={(added, name) => {
+                const prev = form.lines;
+                patchForm({ lines: [...prev, ...added] });
+                toast.undo(t(`เพิ่มผ้าจาก “${name}” ${added.length} บรรทัดแล้ว`, `Added ${added.length} fabric lines from “${name}”`), () => patchForm({ lines: prev }));
+              }} />
 
             <CopyBomModal open={copyOpen} onClose={() => setCopyOpen(false)}
               onCopy={(copied) => patchForm({ lines: [...form.lines, ...copied] })} />

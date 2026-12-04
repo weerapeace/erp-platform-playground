@@ -861,7 +861,7 @@ export function FabricBuyCalc() {
 
   return (
     <div className="space-y-4">
-      <SavedCalcsBar pack={pack} onLoad={onLoad} onCurrent={setCalcCur} autoName={autoName} />
+      <SavedCalcsBar pack={pack} onLoad={onLoad} onCurrent={setCalcCur} autoName={autoName} autoSku={curBom?.product_sku ?? origin?.product_sku ?? null} />
 
       <div className="inline-flex rounded-xl border border-indigo-200 bg-white p-1 text-sm">
         {([["single", "ผ้าเดียว"], ["family", "ทั้งตระกูล (แบ่งตามสี)"]] as [Mode, string][]).map(([k, label]) => (

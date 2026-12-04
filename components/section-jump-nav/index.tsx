@@ -8,7 +8,9 @@
  * ใช้เมื่อไหร่: ป๊อป/ลิ้นชัก/หน้า ที่มี ~5 หัวข้อขึ้นไปและอยากให้เห็นต่อกันได้ (ไม่ซ่อนเป็นแท็บ)
  * ห้ามใช้เมื่อ: หน้าตั้งค่าที่กดแล้ว "เปลี่ยนเนื้อหา" ทั้งก้อน → SettingsNavLayout · แท็บธรรมดา → ScrollTabs
  *
- * ไม่เก็บข้อมูล ไม่ยิง API · หาตัวเลื่อน (scroll container) เองจากกล่องหัวข้อแรก
+ * ไม่ยิง API · หาตัวเลื่อน (scroll container) เองจากกล่องหัวข้อแรก
+ * เพิ่ม 2026-12-04 (หน้าแก้สูตร BOM แบบ C): ป้ายจำนวนสีเทา (count) · จุดเหลือง (dot) · จำหัวข้อล่าสุดในเครื่อง (useSectionSpy opts.rememberKey)
+ *   แถบชิปติดบนตอนเลื่อน → ห่อ <div className="sticky top-0 z-20 bg-white"> เอง + หัวข้อใส่ scroll-mt ให้พ้นแถบ
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
@@ -21,6 +23,12 @@ export type JumpSection = {
   tone: SectionTone;
   /** ป้ายต่อหัวข้อ เช่น จำนวนที่ต้องแก้ · danger = แดง · warning = เหลือง */
   badge?: { text: string; tone: "danger" | "warning" } | null;
+  /** ป้ายจำนวนสีเทา (เช่น 12 บรรทัด) — null/0 = ไม่โชว์ */
+  count?: number | null;
+  /** จุดเหลืองเล็ก ๆ = มีเรื่องควรดู (เช่น ค่าไม่ตรง SKU) */
+  dot?: boolean;
+  /** ข้อความเมื่อชี้ */
+  title?: string;
 };
 
 // โทนสีต่อหัวข้อ — แถบหัว (head) · จุดในเมนู (dot) · ตอนเลือก (active)
@@ -47,12 +55,16 @@ function findScroller(el: HTMLElement | null): HTMLElement | Window {
 }
 
 /** จำว่ากำลังดูหัวข้อไหน (ตามตำแหน่งเลื่อน) + ฟังก์ชันกระโดดไปหัวข้อ */
-export function useSectionSpy(ids: string[], offset = 120) {
+export function useSectionSpy(ids: string[], offset = 120, opts?: {
+  /** จำหัวข้อล่าสุดในเครื่อง (localStorage) แล้วเลื่อนกลับให้ตอนเปิดใหม่ — ชื่อไม่ซ้ำหน้าอื่น */ rememberKey?: string;
+  /** เนื้อหาพร้อม (โหลดเสร็จ) → ค่อยเลื่อนกลับหัวข้อที่จำไว้ */ ready?: boolean;
+}) {
   const [activeId, setActiveId] = useState<string>(ids[0] ?? "");
   const lock = useRef(0);   // กดเมนูแล้วระหว่างเลื่อนนุ่ม ๆ อย่าให้ไฮไลต์กระโดดไปมา
   const key = ids.join("|");
+  const ready = opts?.ready !== false;
   useEffect(() => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || !ready) return;   // ยังโหลดอยู่ = หัวข้อยังไม่วาด → หาตัวเลื่อนผิดตัว
     let scroller: HTMLElement | Window | null = null;
     const calc = () => {
       if (Date.now() < lock.current) return;
@@ -65,6 +77,7 @@ export function useSectionSpy(ids: string[], offset = 120) {
       // เลื่อนจนสุดแล้ว = หัวข้อสุดท้าย
       if (scroller && scroller !== window) { const s = scroller as HTMLElement; if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4) cur = ids[ids.length - 1]; }
       setActiveId(cur);
+      if (opts?.rememberKey) { try { localStorage.setItem(`erp-section:${opts.rememberKey}`, cur); } catch { /* ปิด storage = ข้าม */ } }
     };
     // รอให้เนื้อหาวาดเสร็จก่อนหาตัวเลื่อน
     const t = setTimeout(() => {
@@ -74,7 +87,7 @@ export function useSectionSpy(ids: string[], offset = 120) {
     }, 50);
     return () => { clearTimeout(t); scroller?.removeEventListener("scroll", calc); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, offset]);
+  }, [key, offset, ready]);
   const jump = useCallback((id: string) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -82,6 +95,19 @@ export function useSectionSpy(ids: string[], offset = 120) {
     setActiveId(id);
     el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
+  // เปิดหน้าอีกครั้ง → กลับไปหัวข้อที่ดูล่าสุด (ครั้งเดียว หลังเนื้อหาพร้อม · ไม่เลื่อนนุ่ม)
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!opts?.rememberKey || !ready || restored.current || ids.length === 0) return;
+    restored.current = true;
+    let k: string | null = null;
+    try { k = localStorage.getItem(`erp-section:${opts.rememberKey}`); } catch { /* ข้าม */ }
+    if (!k || k === ids[0] || !ids.includes(k)) return;
+    const id = k;
+    const t = setTimeout(() => { const el = document.getElementById(id); if (!el) return; lock.current = Date.now() + 300; setActiveId(id); el.scrollIntoView({ block: "start" }); }, 80);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts?.rememberKey, ready, key]);
   return { activeId, jump };
 }
 
@@ -99,10 +125,12 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
         {sections.map((s) => {
           const on = s.id === activeId; const t = TONE[s.tone];
           return (
-            <button key={s.id} type="button" onClick={() => onJump(s.id)}
+            <button key={s.id} type="button" onClick={() => onJump(s.id)} title={s.title}
               className={`shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-xs whitespace-nowrap ${on ? `${t.active} ${t.border} font-medium` : "bg-white border-slate-200 text-slate-600"}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${t.dot}`} />
               {s.label}
+              {s.count ? <span className="ml-0.5 px-1.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 tabular-nums">{s.count}</span> : null}
+              {s.dot && <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
               {s.badge && <span className={`ml-0.5 px-1.5 rounded-full text-[10px] font-semibold ${BADGE[s.badge.tone]}`}>{s.badge.text}</span>}
             </button>
           );
@@ -115,10 +143,12 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
       {sections.map((s) => {
         const on = s.id === activeId; const t = TONE[s.tone];
         return (
-          <button key={s.id} type="button" onClick={() => onJump(s.id)}
+          <button key={s.id} type="button" onClick={() => onJump(s.id)} title={s.title}
             className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-[13px] ${on ? `${t.active} font-medium` : "text-slate-600 hover:bg-slate-50"}`}>
             <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${t.dot}`} />
             <span className="flex-1 min-w-0 truncate">{s.label}</span>
+            {s.count ? <span className="px-1.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 tabular-nums">{s.count}</span> : null}
+            {s.dot && <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-amber-400" />}
             {s.badge && <span className={`px-1.5 rounded-full text-[10px] font-semibold ${BADGE[s.badge.tone]}`}>{s.badge.text}</span>}
           </button>
         );
