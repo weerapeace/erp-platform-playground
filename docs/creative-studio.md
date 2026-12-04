@@ -104,6 +104,17 @@
 - **บทเรียน "ทำรูปโปรใน Creative Studio ทีละขั้น"** 8 ขั้น ไทย+อังกฤษ ในศูนย์เรียนรู้ (`erp_help_guides` id `STUDIO_LESSON_ID` · สถานะร่าง รอเจ้าของเผยแพร่) · ขั้น 4–5 มีภาพเคลื่อนไหวเฉพาะเรื่อง
   - ลิงก์ "บทเรียน" ในหน้าแบบร่างเปิดตรงขั้นที่เกี่ยว (`studioLessonHref(step)` → `/misc/learn?lesson=…&step=N` · หน้าอ่านบทเรียนเลื่อนไปขั้นนั้นเอง)
 
+## รอบ 8 (2026-12-04) — กล่องใส่ของจริง · ป้าย/สติกเกอร์ · คลังฟอนต์ · โหมด English
+
+- **กล่องจัดวาง**: "+ กล่อง" เลือกชนิดก่อน (`ZoneTypeMenu`) · กด Delete/Backspace ลบกล่องที่เลือก (ย้อนได้จากแจ้งผล) · แผงใต้กล่อง `ZoneFillPanel` (app/tasks/studio/zone-fill.tsx) ปุ่มตาม `zoneFillKind`:
+  โลโก้/รูปประกอบ → คลังรูป (AssetPicker) · สินค้า → SkuPicker (ใช้รูป SKU) · ราคา → ParentSkuPicker → `GET /api/studio/price?parent=` (ราคาขายต่ำสุด skus_v2.list_price + ราคาเต็ม fake_price ติ๊กโชว์/ซ่อนได้) · หัวข้อ/รอง/ปุ่ม/ข้อความ → ✨ AI คิดให้จากรูป 3 แบบ (`/api/studio/references/<id>/copy` · ศูนย์ AI `ai.studio_copy` · ปิด = โหมด prompt) · ป้าย/สติกเกอร์ → ElementMaker
+  ของที่ใส่เก็บใน `RefZone.f` (`ZoneFill` · `cleanFill`) บันทึกพร้อมผลอ่าน → `docFromRead` ใส่รูปจริง (`r2:` fit contain) / ราคาจริง (+ "ปกติ ฿x" ถ้ามีราคาเต็ม) ลงแบบร่างให้เอง
+- **ป้าย/สติกเกอร์** (`element-maker.tsx`): ให้ AI สร้าง (`ai.studio_element_art` · จัตุรัสพื้นใส · ปิด = โหมด prompt วางรูปกลับ) · หาใน Freepik (เปิดหน้าค้นหา Flaticon/Freepik ฟรี แล้วลากไฟล์กลับ = source freepik) · เลือกที่ทำไว้ · เก็บในตาราง studio_type_items `kind='element'` (ใช้ API /type เดิม `?kind=element`) · ลบ/กู้/ดาว เหมือนตัวหนังสือ
+- **Freepik API** (`/api/studio/freepik`): ค้น + ดึง PNG ในป๊อป — **ยังไม่ทำงาน** จนกว่าเจ้าของสมัคร Freepik API → ใส่ `FREEPIK_API_KEY` ใน Vercel → เปิด `freepik.search` ที่ศูนย์ AI · ไฟล์ฟรีต้องให้เครดิตผู้สร้าง
+- **คลังฟอนต์** `/tasks/studio/fonts` (`font-library.tsx`): อัปโหลดหลายไฟล์/ทั้งโฟลเดอร์ (ข้ามชื่อ+ขนาดซ้ำ · แถบความคืบหน้า) · คลังฟอนต์ไทยฟรีของ Google 31 ตระกูล (`lib/brand-fonts-catalog.ts` · `POST /api/studio/fonts/google` ครั้งละ ≤12 · สัญญา OFL = ใช้เชิงพาณิชย์ได้) · ดาวน์โหลดทีละตัว (`?dl=1`) / ทั้งหมด .zip · วิธีติดตั้ง Windows/Photoshop
+- **English**: ทุกหน้าของ Studio ใช้ `useT()` สลับไทย/อังกฤษตามปุ่มภาษากลาง
+- migration `202701046000_creative_studio_boxes_elements.sql` (kind + source freepik + บริการ 3 ตัวปิดไว้)
+
 ## สถานะ
 
 ร่าง → กำลังทำ → รอตรวจ → **อนุมัติ** → **ส่งคอนเทนต์แล้ว**

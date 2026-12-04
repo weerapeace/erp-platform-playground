@@ -39,18 +39,29 @@ export async function loadBrandFonts(admin: SupabaseClient, opts: { trash?: bool
 }
 
 export type UploadFontResult = { ok: true; font: BrandFont } | { ok: false; error: string; status: number };
-/** อัปโหลดฟอนต์ 1 ไฟล์ → R2 + แถวทะเบียน (ผู้เรียกเขียน audit เอง) */
-export async function uploadBrandFont(admin: SupabaseClient, file: File, nameIn: string, byName: string | null): Promise<UploadFontResult> {
-  if (file.size > FONT_MAX_BYTES) return { ok: false, error: "ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", status: 400 };
-  const buf = new Uint8Array(await file.arrayBuffer());
+export type FontExtra = { license?: BrandFont["license"]; license_note?: string | null; ps_name?: string | null };
+
+/** บันทึกไฟล์ฟอนต์ (bytes) → R2 + แถวทะเบียน — ตัวกลางของการอัปโหลดและการเพิ่มจาก Google Fonts (ผู้เรียกเขียน audit เอง) */
+export async function saveBrandFontBytes(admin: SupabaseClient, buf: Uint8Array, name: string, byName: string | null, extra: FontExtra = {}): Promise<UploadFontResult> {
+  if (buf.byteLength > FONT_MAX_BYTES) return { ok: false, error: "ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", status: 400 };
   const fmt = sniffFont(buf);
   if (!fmt) return { ok: false, error: "ไฟล์นี้ไม่ใช่ฟอนต์ — ใช้ไฟล์ .ttf / .otf / .woff / .woff2", status: 400 };
-  const name = (nameIn.trim() || file.name.replace(/\.[^.]+$/, "")).slice(0, 60) || "ฟอนต์แบรนด์";
   const id = crypto.randomUUID();
   const key = `gift-card-fonts/${id}.${fmt}`;
   try { await r2PutObject(key, buf, FONT_TYPES[fmt]); } catch { return { ok: false, error: "อัปโหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง", status: 502 }; }
-  const { error } = await admin.from(BRAND_FONTS_TABLE).insert({ id, name, r2_key: key, format: fmt, size_bytes: file.size, created_by_name: byName });
+  const row: Record<string, unknown> = { id, name: name.slice(0, 60) || "ฟอนต์แบรนด์", r2_key: key, format: fmt, size_bytes: buf.byteLength, created_by_name: byName };
+  if (extra.license && isFontLicense(extra.license)) row.license = extra.license;
+  if (extra.license_note) row.license_note = extra.license_note.slice(0, 200);
+  if (extra.ps_name) row.ps_name = extra.ps_name.slice(0, 120);
+  const { error } = await admin.from(BRAND_FONTS_TABLE).insert(row);
   if (error) return { ok: false, error: "บันทึกฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง", status: 500 };
   const [font] = await loadBrandFonts(admin, { ids: [id] });
   return { ok: true, font };
+}
+
+/** อัปโหลดฟอนต์ 1 ไฟล์ → R2 + แถวทะเบียน (ผู้เรียกเขียน audit เอง) */
+export async function uploadBrandFont(admin: SupabaseClient, file: File, nameIn: string, byName: string | null): Promise<UploadFontResult> {
+  if (file.size > FONT_MAX_BYTES) return { ok: false, error: "ไฟล์ฟอนต์ใหญ่เกิน 4 MB — ลองใช้ไฟล์ .woff2 (เล็กกว่า)", status: 400 };
+  const name = (nameIn.trim() || file.name.replace(/\.[^.]+$/, "")).slice(0, 60) || "ฟอนต์แบรนด์";
+  return saveBrandFontBytes(admin, new Uint8Array(await file.arrayBuffer()), name, byName);
 }

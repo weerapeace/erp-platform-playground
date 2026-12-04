@@ -9,7 +9,7 @@ import {
   type CardDoc, type CardEl,
 } from "@/lib/gift-card-design";
 import { cleanSizes, safeOf, type StudioSize } from "@/lib/creative-studio";
-import { zoneInfo, type RefAiResult } from "@/lib/creative-studio-refs";
+import { baht, zoneInfo, type RefAiResult } from "@/lib/creative-studio-refs";
 import type { Tone } from "@/lib/tone";
 
 export const STUDIO_DRAFTS_TABLE = "studio_drafts";
@@ -266,7 +266,14 @@ export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w"
       const lines = Math.max(1, (z.c.match(/\n/g)?.length ?? 0) + 1);
       const size = r2(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, (h * 0.62) / lines / PT_MM)));
       const isHead = z.t === "headline" || z.t === "price";
-      const text = (z.c || zoneInfo(z.t).th).slice(0, 200);
+      // รอบ 8: กล่องราคาที่ดึงราคาจาก Parent SKU แล้ว = ราคาจริง (+ ราคาเต็มเล็ก ๆ ด้านบน)
+      const priced = z.t === "price" && z.f?.price;
+      const text = (priced ? baht(z.f!.price!) : z.c || zoneInfo(z.t).th).slice(0, 200);
+      if (priced && z.f!.compare && y > 4) {
+        const ch = r2(Math.max(3, h * 0.4));
+        els.push({ id: newElId(), kind: "text", x, y: r2(Math.max(0, y - ch)), w, h: ch, rot: 0, opacity: 0.85, text: `ปกติ ${baht(z.f!.compare!)}`, role: null,
+          style: { ...DEFAULT_TEXT_STYLE, font: bodyFont, size: r2(Math.max(FONT_SIZE_MIN, (ch * 0.6) / PT_MM)), color: ink, align: x + w / 2 < base.w * 0.4 ? "left" : "center" } });
+      }
       if (z.t === "cta" || z.t === "price") {
         els.push({ id: newElId(), kind: "shape", x, y, w, h, rot: 0, opacity: 1, shape: "rect", fill: accent, stroke: "", strokeW: 0, radius: r2(h * (z.t === "cta" ? 0.5 : 0.12)) });
       }
@@ -275,6 +282,9 @@ export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w"
         id: newElId(), kind: "text", x, y, w, h, rot: 0, opacity: 1, text, role: null,
         style: { ...DEFAULT_TEXT_STYLE, font: isHead ? headFont : bodyFont, size, bold: isHead, color: onAccent ? (lightness(accent) < 0.5 ? "#ffffff" : "#111827") : ink, align: x + w / 2 < base.w * 0.4 ? "left" : "center" },
       });
+    } else if (z.f?.r2) {
+      // รอบ 8: ใส่ของจริงในกล่องแล้ว (โลโก้/สินค้า/รูปประกอบ/สติกเกอร์) → รูปจริง พอดีกรอบ ไม่บิดทรง
+      els.push({ id: newElId(), kind: "image", x, y, w, h, rot: 0, opacity: 1, src: `r2:${z.f.r2}`, fit: "contain" });
     } else {
       els.push({ id: newElId(), kind: "shape", x, y, w, h, rot: 0, opacity: 0.35, shape: "rect", fill: dark ? "#ffffff" : "#94a3b8", stroke: zoneInfo(z.t).color, strokeW: r2(Math.max(0.3, Math.min(w, h) * 0.01)), radius: 1 });
       els.push({

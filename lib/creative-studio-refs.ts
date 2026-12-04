@@ -11,22 +11,67 @@ export const STUDIO_REF_TAG = "Studio reference";
 export const STUDIO_REFS_MAX = 30;
 
 export const ZONE_TYPES = [
-  { key: "headline", th: "หัวข้อหลัก", color: "#7c3aed" },
-  { key: "subhead",  th: "ข้อความรอง", color: "#2563eb" },
-  { key: "product",  th: "สินค้า",     color: "#059669" },
-  { key: "price",    th: "ราคา/โปร",   color: "#dc2626" },
-  { key: "cta",      th: "ปุ่ม/CTA",   color: "#ea580c" },
-  { key: "logo",     th: "โลโก้",      color: "#0f172a" },
-  { key: "badge",    th: "ป้าย/สติกเกอร์", color: "#db2777" },
-  { key: "image",    th: "รูปประกอบ",  color: "#0891b2" },
-  { key: "text",     th: "ข้อความอื่น", color: "#64748b" },
+  { key: "headline", th: "หัวข้อหลัก", en: "Headline", color: "#7c3aed" },
+  { key: "subhead",  th: "ข้อความรอง", en: "Subhead", color: "#2563eb" },
+  { key: "product",  th: "สินค้า",     en: "Product", color: "#059669" },
+  { key: "price",    th: "ราคา/โปร",   en: "Price / promo", color: "#dc2626" },
+  { key: "cta",      th: "ปุ่ม/CTA",   en: "Button / CTA", color: "#ea580c" },
+  { key: "logo",     th: "โลโก้",      en: "Logo", color: "#0f172a" },
+  { key: "badge",    th: "ป้าย/สติกเกอร์", en: "Badge / sticker", color: "#db2777" },
+  { key: "image",    th: "รูปประกอบ",  en: "Supporting image", color: "#0891b2" },
+  { key: "text",     th: "ข้อความอื่น", en: "Other text", color: "#64748b" },
 ] as const;
 export type ZoneType = (typeof ZONE_TYPES)[number]["key"];
 export const zoneInfo = (t: string) => ZONE_TYPES.find((z) => z.key === t) ?? ZONE_TYPES[ZONE_TYPES.length - 1];
 
 export type RefColor = { hex: string; name: string };
-/** t = ชนิด · x,y,w,h = สัดส่วน 0–1 · c = ข้อความ/คำอธิบายในกรอบ */
-export type RefZone = { t: ZoneType; x: number; y: number; w: number; h: number; c: string };
+/**
+ * ของจริงที่ใส่ในกล่อง (รอบ 8) — ส่งต่อเข้าแบบร่างให้อัตโนมัติ (docFromRead)
+ *   r2 = รูปที่ใส่ (โลโก้/สินค้า/รูปประกอบ/สติกเกอร์) · src = มาจากไหน · price/compare = ราคาจาก Parent SKU
+ */
+export type ZoneFill = {
+  r2?: string; label?: string;
+  src?: { kind: "asset" | "sku" | "parent" | "element"; id: string; code?: string };
+  price?: number; compare?: number;
+};
+/** t = ชนิด · x,y,w,h = สัดส่วน 0–1 · c = ข้อความ/คำอธิบายในกรอบ · f = ของจริงที่ใส่ (ไม่มี = กรอบจาง "วางรูป") */
+export type RefZone = { t: ZoneType; x: number; y: number; w: number; h: number; c: string; f?: ZoneFill };
+
+/** กล่องชนิดนี้ใส่อะไรได้ → แผงข้างโชว์ปุ่มตามนี้ */
+export type ZoneFillKind = "asset" | "sku" | "price" | "copy" | "element";
+export function zoneFillKind(t: ZoneType): ZoneFillKind {
+  if (t === "logo" || t === "image") return "asset";
+  if (t === "product") return "sku";
+  if (t === "price") return "price";
+  if (t === "badge") return "element";
+  return "copy";
+}
+const R2_KEY_RE = /^[\w./-]{3,300}$/;
+export function cleanFill(raw: unknown): ZoneFill | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const f: ZoneFill = {};
+  if (typeof o.r2 === "string" && R2_KEY_RE.test(o.r2) && !o.r2.includes("..")) f.r2 = o.r2;
+  const label = str(o.label, 120); if (label) f.label = label;
+  const s = o.src as Record<string, unknown> | undefined;
+  if (s && typeof s === "object" && ["asset", "sku", "parent", "element"].includes(String(s.kind)) && /^[0-9a-f-]{36}$/i.test(String(s.id ?? ""))) {
+    f.src = { kind: s.kind as NonNullable<ZoneFill["src"]>["kind"], id: String(s.id) };
+    const code = str(s.code, 60); if (code) f.src.code = code;
+  }
+  const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 && n < 10_000_000 ? Math.round(n * 100) / 100 : undefined; };
+  const price = num(o.price); if (price) f.price = price;
+  const compare = num(o.compare); if (compare && (!price || compare > price)) f.compare = compare;
+  return Object.keys(f).length ? f : undefined;
+}
+/** ราคาจากรายการ SKU ลูกของ Parent: ราคาขายต่ำสุด + ราคาเต็ม (ขีดฆ่า) ถ้าสูงกว่า · ไม่มีราคา = null */
+export function priceFromSkus(rows: { list_price?: number | null; fake_price?: number | null }[]): { price: number; compare?: number; range: boolean } | null {
+  const ps = rows.map((r) => Number(r.list_price)).filter((n) => Number.isFinite(n) && n > 0);
+  if (!ps.length) return null;
+  const price = Math.min(...ps);
+  const fakes = rows.map((r) => Number(r.fake_price)).filter((n) => Number.isFinite(n) && n > price);
+  return { price, ...(fakes.length ? { compare: Math.max(...fakes) } : {}), range: Math.max(...ps) > price };
+}
+export const baht = (n: number) => `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 2 })}`;
 export type RefFont = { name: string; role: string };
 export type RefAiResult = { palette: RefColor[]; zones: RefZone[]; fonts: RefFont[]; mood: string; notes: string };
 
@@ -76,7 +121,8 @@ export function normalizeResult(raw: unknown): RefAiResult {
     if (x + w > 1) w = 1 - x;
     if (y + h > 1) h = 1 - y;
     x = Math.round(x * 1000) / 1000; y = Math.round(y * 1000) / 1000; w = Math.round(w * 1000) / 1000; h = Math.round(h * 1000) / 1000;
-    zones.push({ t, x, y, w, h, c: str(r.c, 200) });
+    const f = cleanFill(r.f);
+    zones.push(f ? { t, x, y, w, h, c: str(r.c, 200), f } : { t, x, y, w, h, c: str(r.c, 200) });
     if (zones.length >= 20) break;
   }
   const fonts: RefFont[] = [];

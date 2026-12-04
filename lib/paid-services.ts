@@ -12,7 +12,7 @@
  */
 import { AI_MODEL_CHOICES, reasoningExtraOut, type ReasoningEffort } from "@/lib/ai-caption-models";
 
-export type PaidProvider = "openai" | "cloudflare" | "easyslip" | "line" | "email" | "shippop" | "google";
+export type PaidProvider = "openai" | "cloudflare" | "easyslip" | "line" | "email" | "shippop" | "google" | "freepik";
 /** ai_chat = เลือกโมเดลได้ + คิดเงินตามคำ · ai_ocr = AI ฟรีตามโควตา · per_call = คิดต่อครั้ง/ตามโควตา · locked = ปิดไม่ได้ (โชว์อย่างเดียว) */
 export type PaidKind = "ai_chat" | "ai_ocr" | "per_call" | "locked";
 
@@ -80,7 +80,7 @@ export type PaidPlace = { key: string; th: string; files: string[] };
 export const OTHER_PLACE = "other";
 
 export const PROVIDER_LABEL: Record<PaidProvider, string> = {
-  openai: "OpenAI (GPT)", cloudflare: "Cloudflare AI", easyslip: "EasySlip", line: "LINE", email: "อีเมล", shippop: "Shippop", google: "Google Gemini",
+  openai: "OpenAI (GPT)", cloudflare: "Cloudflare AI", easyslip: "EasySlip", line: "LINE", email: "อีเมล", shippop: "Shippop", google: "Google Gemini", freepik: "Freepik",
 };
 
 const GPT_COST = "คิดตามจำนวนคำ · ดูราคาตามโมเดลที่เลือก";
@@ -151,6 +151,18 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "จัดการงาน → Creative Studio → โปรเจกต์ → แท็บ ตัวหนังสือ → ปุ่ม สร้าง 4 แบบ (GPT Image · ครั้งละ 1–4 รูป · มีเพดานต่อโปรเจกต์)", provider: "openai", kind: "per_call",
     offBehavior: "ปุ่มสลับเป็น \"โหมด prompt\" ให้เอง — คัดลอก prompt ไปวางใน ChatGPT / Gemini ของเราเอง แล้ววางรูปที่ได้กลับ (ฟรี) · ฟอนต์ใกล้เคียงใช้ได้ตามปกติ",
     costHint: "ประมาณ 1.5 บาท/รูปจัตุรัส · 2.3 บาท/รูปแนวนอน (gpt-image-1 คุณภาพกลาง) · ครั้งละ 4 รูป ≈ 6–9 บาท", files: ["app/api/studio/[id]/type/route.ts"] },
+  { key: "ai.studio_element_art", th: "Studio — สร้างป้าย/สติกเกอร์ (รูป AI พื้นใส)", en: "Creative Studio AI sticker / element image", group: "คอนเทนต์ / การตลาด",
+    usedAt: "จัดการงาน → Creative Studio → โปรเจกต์ → รูปตัวอย่าง → กล่องป้าย/สติกเกอร์ → ปุ่ม ให้ AI สร้าง (GPT Image · จัตุรัสพื้นใส · ครั้งละ 1–4 รูป)", provider: "openai", kind: "per_call",
+    offBehavior: "ปุ่มสลับเป็น \"โหมด prompt\" ให้เอง — คัดลอก prompt ไปวางใน ChatGPT ของเราเอง แล้ววางรูปกลับ (ฟรี) · ปุ่ม หาใน Freepik / ลากไฟล์เอง ใช้ได้ตามปกติ",
+    costHint: "ประมาณ 1.5 บาท/รูป (gpt-image-1 คุณภาพกลาง จัตุรัส)", files: ["app/api/studio/[id]/type/route.ts"] },
+  { key: "ai.studio_copy", modelTier: "main", th: "Studio — AI คิดข้อความในกล่องจากรูป (หัวข้อ/ปุ่ม/ข้อความ)", en: "Creative Studio AI box copy", group: "คอนเทนต์ / การตลาด",
+    usedAt: "จัดการงาน → Creative Studio → โปรเจกต์ → รูปตัวอย่าง → กล่องข้อความ → ปุ่ม AI คิดให้จากรูป (1 ครั้ง = 3 แบบให้เลือก)", provider: "openai", kind: "ai_chat",
+    offBehavior: "ปุ่มสลับเป็น \"โหมด prompt\" ให้เอง — คัดลอก prompt ไปถาม ChatGPT แล้ววางคำตอบกลับ · พิมพ์ข้อความเองได้ตามปกติ",
+    costHint: "ประมาณ 0.1–0.3 บาท/ครั้ง (ดูรูปตัวอย่าง 1 รูป ความละเอียดต่ำ)", files: ["app/api/studio/references/[refId]/copy/route.ts"], costProfile: { in: 1500, out: 300 } },
+  { key: "freepik.search", th: "Studio — ค้น + ดาวน์โหลดไอคอน/สติกเกอร์จาก Freepik (API)", en: "Freepik icon search & download", group: "คอนเทนต์ / การตลาด",
+    usedAt: "จัดการงาน → Creative Studio → กล่องป้าย/สติกเกอร์ → ค้นใน Freepik (ต้องสมัคร Freepik API + ใส่ FREEPIK_API_KEY ก่อน)", provider: "freepik", kind: "per_call",
+    offBehavior: "ใช้ปุ่ม \"หาใน Freepik\" — เปิดหน้าค้นหาบนเว็บ Freepik (ฟรี) แล้วลากไฟล์ที่โหลดมาใส่เอง",
+    costHint: "ตามแพ็กเกจ Freepik API ที่สมัคร (คิดต่อการดาวน์โหลด) · ไฟล์ฟรีต้องใส่เครดิตผู้สร้าง", files: ["app/api/studio/freepik/route.ts"] },
   { key: "ai.attr_fill", modelTier: "main", th: "AI เติมช่องคุณลักษณะสินค้า (ลงร้านค้าออนไลน์)", en: "AI attribute fill (marketplace listing)", group: "สินค้า / เว็บร้าน",
     usedAt: "ตัวช่วยลงสินค้า → แท็บ Shopee → ช่องของหมวด → ปุ่ม ให้ AI ช่วยเติม (1 ครั้ง = 1 สินค้า · อ่านชื่อ + รายละเอียด + รูป ≤ 3)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม ให้ AI ช่วยเติม ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ปุ่ม แนะนำจากชื่อ/รายละเอียด (ฟรี) และกรอกเองใช้ได้ตามปกติ",

@@ -3,6 +3,7 @@
  * GET   /api/studio/<id>/type          → { data: TypeItem[], usage: { used, cap }, ai: { available, reason, shapes }, template, can }  (?trash=1)
  * POST  /api/studio/<id>/type  JSON    { words, style_key, shape?, n?, colors?, mood? }  → AI สร้างรูปพื้นใส 1–4 รูป (ศูนย์ AI "ai.studio_type_art")
  * POST  /api/studio/<id>/type  multipart file + words?, style_key?, prompt?, width?, height?  → วางผลจากโหมด prompt (ฟรี · ไม่นับเพดาน)
+ * รอบ 8: ?kind=element / kind:"element" = ป้าย/สติกเกอร์ (ศูนย์ AI "ai.studio_element_art" · จัตุรัสพื้นใส) · multipart source=freepik = ไฟล์จาก Freepik
  * PATCH /api/studio/<id>/type  { type_cap }  → ตั้งเพดานรูป AI ของโปรเจกต์ (หัวหน้า studio.approve)
  * prompt ที่ส่ง AI = ข้อความเดียวกับที่คัดลอกในโหมด prompt (lib/creative-studio-type.typePrompt + prompt กลางที่แอดมินแก้)
  * สิทธิ์ studio.view (ดู) · studio.edit (สร้าง/วาง) · audit ทุกการเขียน · ไม่ส่งรูปสินค้าไป AI (ส่งแค่ข้อความ)
@@ -18,6 +19,7 @@ import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_TABLE, STUDIO_VIEW, 
 import {
   STUDIO_TYPE_KEY, STUDIO_TYPE_TABLE, TYPE_CAP_DEFAULT, TYPE_DEFAULT_MODEL, TYPE_SHAPES, cleanCap, cleanWords, runCount, typePrompt, typeShape, typeStyle,
 } from "@/lib/creative-studio-type";
+import { ELEMENT_THB, STUDIO_ELEMENT_KEY, cleanWhat, elementPrompt, elementStyle } from "@/lib/creative-studio-elements";
 import { loadTypeItems, typeAiUsed } from "@/lib/creative-studio-server";
 import { loadTemplate, promptStatus } from "@/lib/ai-prompt-mode-server";
 
@@ -44,16 +46,19 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
   const p = await project(ctx);
   if (!p) return bad("ไม่พบโปรเจกต์นี้", 404);
-  const trash = new URL(request.url).searchParams.get("trash") === "1";
+  const sp = new URL(request.url).searchParams;
+  const trash = sp.get("trash") === "1";
+  const kind = sp.get("kind") === "element" ? "element" : "type";
+  const key = kind === "element" ? STUDIO_ELEMENT_KEY : STUDIO_TYPE_KEY;
   const admin = supabaseAdmin();
   try {
     const [data, used, status, tpl, edit, approve, manage] = await Promise.all([
-      loadTypeItems(admin, { projectId: p.id, trash }), typeAiUsed(admin, p.id), promptStatus(STUDIO_TYPE_KEY, request), loadTemplate(admin, STUDIO_TYPE_KEY),
+      loadTypeItems(admin, { projectId: p.id, trash, kind }), typeAiUsed(admin, p.id), promptStatus(key, request), loadTemplate(admin, key),
       apiCan(request, STUDIO_EDIT), apiCan(request, STUDIO_APPROVE), apiCan(request, STUDIO_MANAGE),
     ]);
     return NextResponse.json({
       data, usage: { used, cap: p.type_cap ?? TYPE_CAP_DEFAULT },
-      ai: { ...status, shapes: TYPE_SHAPES.map((s) => ({ key: s.key, th: s.th, thb: s.thb })) },
+      ai: { ...status, shapes: (kind === "element" ? TYPE_SHAPES.filter((s) => s.key === "square") : TYPE_SHAPES).map((s) => ({ key: s.key, th: s.th, thb: kind === "element" ? ELEMENT_THB : s.thb })) },
       template: tpl?.body ?? null, can: { edit, approve, manage }, error: null,
     });
   } catch (e) {
@@ -77,8 +82,10 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     try { form = await request.formData(); } catch { return bad("ไฟล์ไม่ถูกต้อง"); }
     const files = form.getAll("file").filter((f): f is File => f instanceof File).slice(0, 4);
     if (!files.length) return bad("ยังไม่ได้เลือกรูป");
-    const words = cleanWords(form.get("words"));
-    const styleKey = typeStyle(String(form.get("style_key") ?? ""))?.key ?? null;
+    const kind = form.get("kind") === "element" ? "element" : "type";
+    const source = form.get("source") === "freepik" ? "freepik" : "manual";
+    const words = kind === "element" ? cleanWhat(form.get("words")) : cleanWords(form.get("words"));
+    const styleKey = (kind === "element" ? elementStyle(String(form.get("style_key") ?? "")) : typeStyle(String(form.get("style_key") ?? "")))?.key ?? null;
     const prompt = String(form.get("prompt") ?? "").slice(0, 8000) || null;
     const rows: Record<string, unknown>[] = [];
     for (const f of files) {
@@ -89,33 +96,38 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
       const key = `studio-type/${p.id}/${id}.${ext}`;
       try { await r2PutObject(key, new Uint8Array(await f.arrayBuffer()), f.type); } catch { return bad("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
       const w = Number(form.get("width")), h = Number(form.get("height"));
-      rows.push({ id, project_id: p.id, words, style_key: styleKey, prompt, source: "manual", r2_key: key,
+      rows.push({ id, project_id: p.id, kind, words, style_key: styleKey, prompt, source, r2_key: key,
         width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, requested_by: me });
     }
     const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
     if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
     const ids = rows.map((r) => r.id as string);
-    await writeAuditFor(request, admin, { action: "create", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, source: "manual", count: ids.length, ids } });
+    await writeAuditFor(request, admin, { action: "create", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, source, count: ids.length, ids } });
     return NextResponse.json({ data: await loadTypeItems(admin, { ids }), error: null });
   }
 
   // ── AI สร้างรูป ──
   let b: Record<string, unknown>;
   try { b = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
-  const words = cleanWords(b.words);
-  if (!words) return bad("พิมพ์คำที่จะทำก่อน");
-  const style = typeStyle(String(b.style_key ?? ""));
-  const shape = typeShape(b.shape);
+  const kind = b.kind === "element" ? "element" : "type";
+  const words = kind === "element" ? cleanWhat(b.words) : cleanWords(b.words);
+  if (!words) return bad(kind === "element" ? "บอกก่อนว่าอยากได้ป้าย/สติกเกอร์แบบไหน" : "พิมพ์คำที่จะทำก่อน");
+  const style = kind === "element" ? elementStyle(String(b.style_key ?? "")) : typeStyle(String(b.style_key ?? ""));
+  const shape = kind === "element" ? typeShape("square") : typeShape(b.shape);
   const used = await typeAiUsed(admin, p.id);
   const cap = p.type_cap ?? TYPE_CAP_DEFAULT;
   const n = runCount(used, cap, Number(b.n) || undefined);
   if (n <= 0) return bad(`ครบเพดานของโปรเจกต์นี้แล้ว (${cap} รูป) — ใช้โหมด prompt ได้ฟรี หรือให้หัวหน้าเพิ่มเพดาน`, 409);
-  const tpl = await loadTemplate(admin, STUDIO_TYPE_KEY);
+  const tpl = await loadTemplate(admin, kind === "element" ? STUDIO_ELEMENT_KEY : STUDIO_TYPE_KEY);
   const colors = Array.isArray(b.colors) ? b.colors.map(String) : [];
-  const prompt = typePrompt({ words, styleKey: style?.key ?? null, colors, mood: String(b.mood ?? ""), shape: shape.key }, tpl?.body);
+  const prompt = kind === "element"
+    ? elementPrompt({ what: words, styleKey: style?.key ?? null, colors, mood: String(b.mood ?? "") }, tpl?.body)
+    : typePrompt({ words, styleKey: style?.key ?? null, colors, mood: String(b.mood ?? ""), shape: shape.key }, tpl?.body);
   let gen: { model: string; images: string[]; costThb: number };
   try {
-    gen = await aiImage("ai.studio_type_art", prompt, { model: TYPE_DEFAULT_MODEL, n, size: shape.size, quality: "medium", transparent: true, thbPerImage: shape.thb }, { request });
+    gen = kind === "element"
+      ? await aiImage("ai.studio_element_art", prompt, { model: TYPE_DEFAULT_MODEL, n, size: shape.size, quality: "medium", transparent: true, thbPerImage: ELEMENT_THB }, { request })
+      : await aiImage("ai.studio_type_art", prompt, { model: TYPE_DEFAULT_MODEL, n, size: shape.size, quality: "medium", transparent: true, thbPerImage: shape.thb }, { request });
   } catch (e) {
     if (e instanceof ServiceOffError || e instanceof BudgetExceededError || e instanceof AccessDeniedError) return NextResponse.json({ data: null, error: e.message, prompt_mode: true }, { status: 409 });
     console.error("[studio/type ai]", e);
@@ -127,13 +139,13 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const id = crypto.randomUUID();
     const key = `studio-type/${p.id}/${id}.png`;
     try { await r2PutObject(key, Buffer.from(b64, "base64"), "image/png"); } catch { continue; }
-    rows.push({ id, project_id: p.id, words, style_key: style?.key ?? null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
+    rows.push({ id, project_id: p.id, kind, words, style_key: style?.key ?? null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
   }
   if (!rows.length) return bad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502);
   const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
   if (error) return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
   const ids = rows.map((r) => r.id as string);
-  await writeAuditFor(request, admin, { action: "ai_generate", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, count: ids.length, ids, model: gen.model, est_thb: gen.costThb, words, style: style?.key ?? null } });
+  await writeAuditFor(request, admin, { action: "ai_generate", entityType: STUDIO_TYPE_TABLE, entityId: ids[0], metadata: { project_id: p.id, kind, count: ids.length, ids, model: gen.model, est_thb: gen.costThb, words, style: style?.key ?? null } });
   return NextResponse.json({ data: await loadTypeItems(admin, { ids }), usage: { used: used + ids.length, cap }, error: null });
 }
 

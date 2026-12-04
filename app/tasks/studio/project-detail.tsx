@@ -8,6 +8,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { ToneChip } from "@/components/tone-chip";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { formatDateTime } from "@/lib/date";
@@ -23,6 +24,7 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
   row: StudioListRow; phone: boolean; sizes: StudioSize[]; canEdit: boolean; canApprove: boolean; busy: boolean;
   onBack: () => void; onEdit: () => void; onStatus: (to: StudioStatus) => void;
 }) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>("refs");
   /** รอบ 5: ชิ้นจากแท็บตัวหนังสือที่รอใส่ลงแบบร่าง (ใส่แล้วล้าง) */
   const [pendingInsert, setPendingInsert] = useState<DraftInsert | null>(null);
@@ -31,27 +33,27 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={onBack} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-          <Icon name="arrow-left" /> โปรเจกต์ทั้งหมด
+          <Icon name="arrow-left" /> {t("โปรเจกต์ทั้งหมด", "All projects")}
         </button>
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-slate-800">{row.name}</h1>
-        <ToneChip tone={st.tone}>{st.th}</ToneChip>
+        <ToneChip tone={st.tone}>{t(st.th, st.en)}</ToneChip>
         {canApprove && row.status === "review" && (
           <>
-            <button type="button" disabled={busy} onClick={() => onStatus("working")} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">ส่งกลับแก้</button>
-            <button type="button" disabled={busy} onClick={() => onStatus("approved")} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">อนุมัติ</button>
+            <button type="button" disabled={busy} onClick={() => onStatus("working")} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">{t("ส่งกลับแก้", "Send back")}</button>
+            <button type="button" disabled={busy} onClick={() => onStatus("approved")} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">{t("อนุมัติ", "Approve")}</button>
           </>
         )}
         <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-          <Icon name={canEdit ? "pencil" : "eye"} /> {canEdit ? "แก้ข้อมูล" : "ดูข้อมูล"}
+          <Icon name={canEdit ? "pencil" : "eye"} /> {canEdit ? t("แก้ข้อมูล", "Edit details") : t("ดูข้อมูล", "View details")}
         </button>
       </div>
 
-      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="ส่วนของโปรเจกต์"
+      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel={t("ส่วนของโปรเจกต์", "Project sections")}
         items={[
-          { key: "overview", label: "ภาพรวม", icon: "list" },
-          { key: "refs", label: "รูปตัวอย่าง", icon: "photo" },
-          { key: "drafts", label: "แบบร่าง", icon: "palette" },
-          { key: "type", label: "ตัวหนังสือ", icon: "typography" },
+          { key: "overview", label: t("ภาพรวม", "Overview"), icon: "list" },
+          { key: "refs", label: t("รูปตัวอย่าง", "References"), icon: "photo" },
+          { key: "drafts", label: t("แบบร่าง", "Drafts"), icon: "palette" },
+          { key: "type", label: t("ตัวหนังสือ", "Text"), icon: "typography" },
         ]} />
 
       {tab === "overview" ? <Overview row={row} />
@@ -63,19 +65,20 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
 }
 
 function Overview({ row }: { row: StudioListRow }) {
+  const t = useT();
   const line = (k: string, v: React.ReactNode) => (
     <div className="flex gap-3 py-2"><dt className="w-28 shrink-0 text-slate-500">{k}</dt><dd className="min-w-0 flex-1 text-slate-800">{v || "—"}</dd></div>
   );
   return (
     <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 text-sm">
-      {line("แบรนด์", row.brand_name)}
-      {line("ขนาด", row.sizes.length ? row.sizes.map(sizeText).join(" · ") : null)}
-      {line("สินค้า", row.products.length ? row.products.map((p) => `${p.code} ${p.name}`).join(", ") : null)}
-      {line("ใบงาน Creative", row.creative_task && (
-        <Link href={`/tasks?task=${row.creative_task.id}`} className="text-violet-600 hover:underline">{row.creative_task.task_no || "ใบงาน"} · {row.creative_task.title}</Link>
+      {line(t("แบรนด์", "Brand"), row.brand_name)}
+      {line(t("ขนาด", "Sizes"), row.sizes.length ? row.sizes.map(sizeText).join(" · ") : null)}
+      {line(t("สินค้า", "Products"), row.products.length ? row.products.map((p) => `${p.code} ${p.name}`).join(", ") : null)}
+      {line(t("ใบงาน Creative", "Creative task"), row.creative_task && (
+        <Link href={`/tasks?task=${row.creative_task.id}`} className="text-violet-600 hover:underline">{row.creative_task.task_no || t("ใบงาน", "Task")} · {row.creative_task.title}</Link>
       ))}
-      {line("โน้ต", row.note && <span className="whitespace-pre-wrap">{row.note}</span>)}
-      {line("แก้ล่าสุด", `${row.created_by_name ? `สร้างโดย ${row.created_by_name} · ` : ""}${formatDateTime(row.updated_at)}`)}
+      {line(t("โน้ต", "Note"), row.note && <span className="whitespace-pre-wrap">{row.note}</span>)}
+      {line(t("แก้ล่าสุด", "Last updated"), `${row.created_by_name ? t(`สร้างโดย ${row.created_by_name} · `, `Created by ${row.created_by_name} · `) : ""}${formatDateTime(row.updated_at)}`)}
     </dl>
   );
 }

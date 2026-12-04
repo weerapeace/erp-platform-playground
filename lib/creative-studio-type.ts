@@ -80,8 +80,8 @@ export function runCount(used: number, cap: number, want = TYPE_PER_RUN): number
 
 // ── รายการตัวหนังสือที่สร้างแล้ว ──
 export type TypeItem = {
-  id: string; project_id: string; words: string; style_key: string | null; prompt: string | null;
-  source: "ai" | "manual"; r2_key: string; width: number | null; height: number | null;
+  id: string; project_id: string; kind: "type" | "element"; words: string; style_key: string | null; prompt: string | null;
+  source: "ai" | "manual" | "freepik"; r2_key: string; width: number | null; height: number | null;
   model: string | null; cost_thb: number; asset_id: string | null; starred_at: string | null;
   requested_by: string | null; requested_by_name: string | null;
   deleted_at: string | null; created_at: string; updated_at: string;
@@ -98,10 +98,10 @@ export function canTypeAction(item: Pick<TypeItem, "deleted_at" | "starred_at">,
 
 // ── ทะเบียนฟอนต์ + สิทธิ์ ──
 export type FontLicense = "commercial" | "no_commercial" | "unknown";
-export const FONT_LICENSES: { key: FontLicense; th: string; tone: "success" | "danger" | "neutral" }[] = [
-  { key: "commercial", th: "ใช้ขายได้", tone: "success" },
-  { key: "no_commercial", th: "ห้ามใช้ขาย", tone: "danger" },
-  { key: "unknown", th: "ยังไม่ระบุสิทธิ์", tone: "neutral" },
+export const FONT_LICENSES: { key: FontLicense; th: string; en: string; tone: "success" | "danger" | "neutral" }[] = [
+  { key: "commercial", th: "ใช้ขายได้", en: "Commercial OK", tone: "success" },
+  { key: "no_commercial", th: "ห้ามใช้ขาย", en: "No commercial use", tone: "danger" },
+  { key: "unknown", th: "ยังไม่ระบุสิทธิ์", en: "License not set", tone: "neutral" },
 ];
 export const isFontLicense = (v: unknown): v is FontLicense => FONT_LICENSES.some((l) => l.key === v);
 export const licenseInfo = (v: unknown) => FONT_LICENSES.find((l) => l.key === v) ?? FONT_LICENSES[2];

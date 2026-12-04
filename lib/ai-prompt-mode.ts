@@ -10,6 +10,7 @@
  */
 import { paidService } from "@/lib/paid-services";
 import { TYPE_PROMPT_DEFAULT, STUDIO_TYPE_KEY } from "@/lib/creative-studio-type";
+import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_ELEMENT_KEY } from "@/lib/creative-studio-elements";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
 export const PROMPT_BODY_MAX = 8000;
@@ -48,6 +49,16 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     key: STUDIO_TYPE_KEY, th: "Studio — ตัวหนังสือศิลป์", result: "image", defaultPrompt: TYPE_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
     vars: [{ key: "words", th: "คำที่จะทำ" }, { key: "style", th: "สไตล์" }, { key: "colors", th: "สี" }, { key: "mood", th: "อารมณ์ภาพ" }, { key: "shape", th: "ทรงรูป" }],
     where: "Creative Studio → แท็บ ตัวหนังสือ",
+  },
+  {
+    key: STUDIO_ELEMENT_KEY, th: "Studio — ป้าย/สติกเกอร์", result: "image", defaultPrompt: ELEMENT_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
+    vars: [{ key: "what", th: "อยากได้อะไร" }, { key: "style", th: "สไตล์" }, { key: "colors", th: "สี" }, { key: "mood", th: "อารมณ์ภาพ" }],
+    where: "Creative Studio → รูปตัวอย่าง → กล่องป้าย/สติกเกอร์",
+  },
+  {
+    key: STUDIO_COPY_KEY, th: "Studio — คิดข้อความในกล่องจากรูป", result: "text", defaultPrompt: COPY_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
+    vars: [{ key: "zone", th: "ชนิดกล่อง" }, { key: "current", th: "ข้อความเดิม" }, { key: "project", th: "ชื่อโปรเจกต์" }, { key: "mood", th: "อารมณ์ภาพ" }, { key: "brand", th: "การ์ดแบรนด์" }],
+    where: "Creative Studio → รูปตัวอย่าง → กล่องข้อความ → AI คิดให้จากรูป",
   },
   // ── กลุ่ม B: แคปชั่น / คอนเทนต์ (เจ้าของเลือก 2026-12-04)
   {

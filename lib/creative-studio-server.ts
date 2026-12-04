@@ -195,13 +195,13 @@ export async function loadPsJobs(admin: SupabaseClient, opts: { draftId?: string
 
 // ── รอบ 5: ตัวหนังสือศิลป์ของโปรเจกต์ (studio_type_items) ──
 
-const TYPE_COLS = "id, project_id, words, style_key, prompt, source, r2_key, width, height, model, cost_thb, asset_id, starred_at, requested_by, deleted_at, created_at, updated_at";
+const TYPE_COLS = "id, project_id, kind, words, style_key, prompt, source, r2_key, width, height, model, cost_thb, asset_id, starred_at, requested_by, deleted_at, created_at, updated_at";
 
 /** ตัวหนังสือศิลป์ของโปรเจกต์ (ใหม่สุดก่อน) · trash = เฉพาะในถังขยะ · ids = เฉพาะแถวเหล่านี้ (รวมที่ลบแล้ว) */
-export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: string; trash?: boolean; ids?: string[] }): Promise<TypeItem[]> {
+export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: string; trash?: boolean; ids?: string[]; kind?: "type" | "element" }): Promise<TypeItem[]> {
   let q = admin.from(STUDIO_TYPE_TABLE).select(TYPE_COLS);
   if (opts.ids) q = q.in("id", opts.ids);
-  else if (opts.projectId) q = q.eq("project_id", opts.projectId).eq("is_active", !opts.trash);
+  else if (opts.projectId) { q = q.eq("project_id", opts.projectId).eq("is_active", !opts.trash); if (opts.kind) q = q.eq("kind", opts.kind); }
   else return [];
   const { data, error } = await q.order("created_at", { ascending: false }).limit(300);
   if (error) throw new Error(error.message);
@@ -213,8 +213,8 @@ export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: s
     for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
   }
   return rows.map((r) => ({
-    id: String(r.id), project_id: String(r.project_id), words: String(r.words ?? ""), style_key: (r.style_key as string | null) ?? null,
-    prompt: (r.prompt as string | null) ?? null, source: r.source === "manual" ? "manual" : "ai", r2_key: String(r.r2_key),
+    id: String(r.id), project_id: String(r.project_id), kind: r.kind === "element" ? "element" : "type", words: String(r.words ?? ""), style_key: (r.style_key as string | null) ?? null,
+    prompt: (r.prompt as string | null) ?? null, source: r.source === "manual" ? "manual" : r.source === "freepik" ? "freepik" : "ai", r2_key: String(r.r2_key),
     width: r.width == null ? null : Number(r.width), height: r.height == null ? null : Number(r.height),
     model: (r.model as string | null) ?? null, cost_thb: Number(r.cost_thb) || 0, asset_id: (r.asset_id as string | null) ?? null,
     starred_at: (r.starred_at as string | null) ?? null, requested_by: (r.requested_by as string | null) ?? null,

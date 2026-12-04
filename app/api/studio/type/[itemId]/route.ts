@@ -16,6 +16,7 @@ import { attachTags } from "@/app/api/assets/shared";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_TABLE, isUuid } from "@/lib/creative-studio";
 import { STUDIO_TYPE_TABLE, STUDIO_TYPE_TAG, canTypeAction, cleanWords, typeStyle, type TypeAction } from "@/lib/creative-studio-type";
 import { loadTypeItems } from "@/lib/creative-studio-server";
+import { STUDIO_ELEMENT_TAG, cleanWhat, elementStyle } from "@/lib/creative-studio-elements";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -47,8 +48,9 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 
   if (action === "restore") { patch.is_active = true; patch.deleted_at = null; }
   if (action === "edit") {
-    if ("words" in b) patch.words = cleanWords(b.words);
-    if ("style_key" in b) patch.style_key = typeStyle(String(b.style_key ?? ""))?.key ?? null;
+    const el = it.kind === "element";
+    if ("words" in b) patch.words = el ? cleanWhat(b.words) : cleanWords(b.words);
+    if ("style_key" in b) patch.style_key = (el ? elementStyle(String(b.style_key ?? "")) : typeStyle(String(b.style_key ?? "")))?.key ?? null;
   }
   if (action === "star") {
     let assetId = it.asset_id;
@@ -59,7 +61,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
       let me: string | null = null;
       try { const { data: { user } } = await supabaseFromRequest(request).auth.getUser(); me = user?.id ?? null; } catch { /* ไม่มีตัวตน */ }
       const ext = it.r2_key.split(".").pop() ?? "png";
-      const title = (it.words || "ตัวหนังสือศิลป์").slice(0, 120);
+      const title = (it.words || (it.kind === "element" ? "ป้าย/สติกเกอร์" : "ตัวหนังสือศิลป์")).slice(0, 120);
       const { data: ins, error } = await admin.from("assets").insert({
         title, file_name: `${title}.${ext}`, r2_key: it.r2_key, asset_type: "image", content_type: ext === "jpg" ? "image/jpeg" : `image/${ext}`, ext,
         width: it.width, height: it.height, status: "active", source: "upload", uploaded_by: me,
@@ -68,7 +70,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
       if (error || !ins) return bad("เก็บเข้าคลังรูปไม่สำเร็จ กรุณาลองใหม่", 500);
       assetId = (ins as { id: string }).id;
     }
-    await attachTags(admin, assetId, [STUDIO_TYPE_TAG]);
+    await attachTags(admin, assetId, [it.kind === "element" ? STUDIO_ELEMENT_TAG : STUDIO_TYPE_TAG]);
     patch.asset_id = assetId; patch.starred_at = now;
   }
   if (action === "unstar") {

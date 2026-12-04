@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
+import { useLang, useT } from "@/components/i18n";
 import { ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ToneChip } from "@/components/tone-chip";
@@ -29,6 +30,8 @@ import { ProjectDetail } from "./project-detail";
 const imgUrl = (key: string | null) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=600` : null);
 
 export function StudioProjects() {
+  const t = useT();
+  const { lang } = useLang();
   const toast = useToast();
   const { user } = useAuth();
   const isPhone = !useMediaQuery("(min-width: 768px)");
@@ -92,10 +95,10 @@ export function StudioProjects() {
     try {
       const { data: copy } = await studioWrite<{ data: StudioListRow }>("/api/studio", "POST", { duplicate_of: row.id });
       addRow(copy);
-      toast.undo(`ทำซ้ำ "${row.name}" แล้ว`, async () => {
+      toast.undo(t(`ทำซ้ำ "${row.name}" แล้ว`, `Duplicated "${row.name}"`), async () => {
         await studioWrite(`/api/studio/${copy.id}`, "DELETE");
         dropRow(copy.id);
-      }, { label: "ยกเลิกสำเนา" });
+      }, { label: t("ยกเลิกสำเนา", "Undo copy") });
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusyId(null); }
   }
@@ -105,7 +108,7 @@ export function StudioProjects() {
     try {
       await studioWrite(`/api/studio/${row.id}`, "DELETE");
       dropRow(row.id);
-      toast.undo(`ย้าย "${row.name}" ไปถังขยะแล้ว`, async () => {
+      toast.undo(t(`ย้าย "${row.name}" ไปถังขยะแล้ว`, `Moved "${row.name}" to trash`), async () => {
         const { data: back } = await studioWrite<{ data: StudioListRow }>(`/api/studio/${row.id}`, "PATCH", { restore: true });
         addRow(back);
       });
@@ -118,7 +121,7 @@ export function StudioProjects() {
     try {
       await studioWrite(`/api/studio/${row.id}`, "PATCH", { restore: true });
       dropRow(row.id);
-      toast.success(`กู้คืน "${row.name}" แล้ว`);
+      toast.success(t(`กู้คืน "${row.name}" แล้ว`, `Restored "${row.name}"`));
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusyId(null); }
   }
@@ -127,7 +130,7 @@ export function StudioProjects() {
     try {
       await studioWrite(`/api/studio/${row.id}?hard=1`, "DELETE");
       dropRow(row.id);
-      toast.success(`ลบ "${row.name}" ถาวรแล้ว`);
+      toast.success(t(`ลบ "${row.name}" ถาวรแล้ว`, `Permanently deleted "${row.name}"`));
     } catch (e) { toast.error((e as Error).message); }
     finally { setHardDel(null); }
   }
@@ -138,7 +141,7 @@ export function StudioProjects() {
     try {
       const { data: saved } = await studioWrite<{ data: StudioListRow }>(`/api/studio/${row.id}`, "PATCH", { status: to });
       replaceRow(saved);
-      toast.undo(`"${row.name}" → ${statusInfo(to).th}`, async () => {
+      toast.undo(`"${row.name}" → ${t(statusInfo(to).th, statusInfo(to).en)}`, async () => {
         const { data: back } = await studioWrite<{ data: StudioListRow }>(`/api/studio/${row.id}`, "PATCH", { status: from });
         replaceRow(back);
       });
@@ -156,23 +159,28 @@ export function StudioProjects() {
         {/* หัวหน้า */}
         <div className="flex flex-wrap items-start gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="text-lg font-semibold text-slate-800">{trash ? "ถังขยะ Creative Studio" : "Creative Studio"}</h1>
+            <h1 className="text-lg font-semibold text-slate-800">{trash ? t("ถังขยะ Creative Studio", "Creative Studio trash") : "Creative Studio"}</h1>
             <p className="text-sm text-slate-500">
-              {trash ? "โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ" : isPhone ? "ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม" : "โปรเจกต์แบนเนอร์ — 1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้"}
+              {trash ? t("โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ", "Deleted projects — restore any time") : isPhone ? t("ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม", "View and approve · full editing on desktop") : t("โปรเจกต์แบนเนอร์ — 1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้", "Banner projects — one project, many sizes; link products and Creative tasks")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {can.manage && !trash && !isPhone && (
               <button type="button" onClick={() => setSizesOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-                <Icon name="settings" /> ขนาดแพลตฟอร์ม
+                <Icon name="settings" /> {t("ขนาดแพลตฟอร์ม", "Platform sizes")}
               </button>
             )}
+            {!trash && (
+              <Link href="/tasks/studio/fonts" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+                <Icon name="typography" /> {t("คลังฟอนต์", "Font library")}
+              </Link>
+            )}
             <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-              <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? "กลับ" : "ถังขยะ"}
+              <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}
             </button>
             {editable && !trash && (
               <button type="button" onClick={() => setForm({ mode: "new" })} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700">
-                <Icon name="plus" /> โปรเจกต์ใหม่
+                <Icon name="plus" /> {t("โปรเจกต์ใหม่", "New project")}
               </button>
             )}
           </div>
@@ -181,26 +189,26 @@ export function StudioProjects() {
         {/* ตัวกรอง */}
         {!trash && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-[180px] flex-1"><ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสสินค้า / เลขใบงาน" leftIcon={<Icon name="search" />} /></div>
-            <BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel="ทุกแบรนด์" className="w-40" />
+            <div className="min-w-[180px] flex-1"><ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / รหัสสินค้า / เลขใบงาน", "Search name / product code / task no.")} leftIcon={<Icon name="search" />} /></div>
+            <BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel={t("ทุกแบรนด์", "All brands")} className="w-40" />
             <ERPSelect value={status} onChange={(e) => setStatus(e.target.value)} className="w-40"
-              options={[{ value: "", label: "ทุกสถานะ" }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: s.th }))]} />
+              options={[{ value: "", label: t("ทุกสถานะ", "All statuses") }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: t(s.th, s.en) }))]} />
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-slate-600">
-              <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> ของฉัน
+              <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {t("ของฉัน", "Mine")}
             </label>
           </div>
         )}
   
         {loading ? <LoadingState variant="cards" rows={6} />
-          : error ? <ErrorState title="โหลดโปรเจกต์ไม่ได้" hint={error} onRetry={() => void reload()} />
+          : error ? <ErrorState title={t("โหลดโปรเจกต์ไม่ได้", "Couldn't load projects")} hint={error} onRetry={() => void reload()} />
           : trash ? (
             <TrashList rows={data.rows} canRestore={can.edit} canHardDelete={can.manage} busyId={busyId} onRestore={restore} onHardDelete={setHardDel} />
           ) : !rows.length ? (
             <EmptyState icon={<Icon name="palette" />}
-              title={filtered ? "ไม่พบโปรเจกต์" : "ยังไม่มีโปรเจกต์"}
-              hint={filtered ? "ลองเปลี่ยนคำค้นหรือตัวกรอง" : editable ? "กดสร้างโปรเจกต์ใหม่ เพื่อเริ่มทำแบนเนอร์" : "เมื่อทีมสร้างโปรเจกต์ จะขึ้นที่นี่"}
+              title={filtered ? t("ไม่พบโปรเจกต์", "No projects found") : t("ยังไม่มีโปรเจกต์", "No projects yet")}
+              hint={filtered ? t("ลองเปลี่ยนคำค้นหรือตัวกรอง", "Try a different search or filter") : editable ? t("กดสร้างโปรเจกต์ใหม่ เพื่อเริ่มทำแบนเนอร์", "Create a new project to start a banner") : t("เมื่อทีมสร้างโปรเจกต์ จะขึ้นที่นี่", "Projects your team creates will appear here")}
               onClearFilters={filtered ? clearFilters : undefined}
-              onCreate={!filtered && editable ? () => setForm({ mode: "new" }) : undefined} createLabel="โปรเจกต์ใหม่" />
+              onCreate={!filtered && editable ? () => setForm({ mode: "new" }) : undefined} createLabel={t("โปรเจกต์ใหม่", "New project")} />
           ) : (
             <div className={isPhone ? "grid grid-cols-1 gap-3" : "grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4"}>
               {rows.map((r) => (
@@ -233,9 +241,11 @@ export function StudioProjects() {
           onSaved={(sizes) => { setData((d) => ({ ...d, sizes })); setSizesOpen(false); }} />
       )}
       <ConfirmDialog open={!!hardDel} onClose={() => setHardDel(null)} onConfirm={() => hardDel && void hardDelete(hardDel)}
-        variant="danger" title="ลบโปรเจกต์ถาวร"
-        message={<>ลบ <b>{hardDel?.name}</b> ถาวร — <b>กู้คืนไม่ได้อีก</b> (ใบงานและสินค้าที่ผูกไว้ไม่ถูกลบ)</>}
-        confirmText="ลบถาวร" requireTyped={hardDel?.name} />
+        variant="danger" title={t("ลบโปรเจกต์ถาวร", "Delete project permanently")}
+        message={lang === "en"
+          ? <>Permanently delete <b>{hardDel?.name}</b> — <b>this cannot be undone</b> (linked tasks and products are not deleted)</>
+          : <>ลบ <b>{hardDel?.name}</b> ถาวร — <b>กู้คืนไม่ได้อีก</b> (ใบงานและสินค้าที่ผูกไว้ไม่ถูกลบ)</>}
+        confirmText={t("ลบถาวร", "Delete permanently")} requireTyped={hardDel?.name} />
     </div>
   );
 }
@@ -245,16 +255,17 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
   row: StudioListRow; phone: boolean; busy: boolean; canEdit: boolean; canApprove: boolean;
   onOpen: () => void; onDuplicate: () => void; onTrash: () => void; onStatus: (to: StudioStatus) => void;
 }) {
+  const t = useT();
   const st = statusInfo(row.status);
   const cover = imgUrl(row.cover_key);
   const more = row.products.length > 1 ? ` +${row.products.length - 1}` : "";
   return (
     <div className={`group overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-slate-300 hover:shadow-sm ${busy ? "opacity-60" : ""}`}>
-      <button type="button" onClick={onOpen} className="relative block w-full text-left" aria-label={`เปิด ${row.name}`}>
+      <button type="button" onClick={onOpen} className="relative block w-full text-left" aria-label={t(`เปิด ${row.name}`, `Open ${row.name}`)}>
         <div className={`flex w-full items-end bg-slate-100 bg-cover bg-center p-2 ${phone ? "aspect-[16/7]" : "aspect-[4/5]"}`}
           style={cover ? { backgroundImage: `url("${cover}")` } : undefined}>
           {!cover && <Icon name="photo" className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-3xl text-slate-300" />}
-          <ToneChip tone={st.tone} size="sm">{st.th}</ToneChip>
+          <ToneChip tone={st.tone} size="sm">{t(st.th, st.en)}</ToneChip>
         </div>
       </button>
       <div className="space-y-0.5 p-2.5">
@@ -266,7 +277,7 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
           {row.products[0] && <span className="inline-flex min-w-0 items-center gap-1 truncate"><Icon name="shopping-bag" />{row.products[0].code}{more}</span>}
           {row.creative_task && (
             <Link href={`/tasks?task=${row.creative_task.id}`} className="inline-flex shrink-0 items-center gap-1 text-violet-600 hover:underline" title={row.creative_task.title}>
-              <Icon name="link" />{row.creative_task.task_no || "ใบงาน"}
+              <Icon name="link" />{row.creative_task.task_no || t("ใบงาน", "Task")}
             </Link>
           )}
         </div>
@@ -274,14 +285,14 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
           <span className="min-w-0 flex-1 truncate">{row.created_by_name ? `${row.created_by_name} · ` : ""}{formatDateTime(row.updated_at)}</span>
           {canApprove && row.status === "review" && (
             <>
-              <button type="button" disabled={busy} onClick={() => onStatus("working")} className="rounded-md border border-slate-300 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">ส่งกลับแก้</button>
-              <button type="button" disabled={busy} onClick={() => onStatus("approved")} className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-emerald-700">อนุมัติ</button>
+              <button type="button" disabled={busy} onClick={() => onStatus("working")} className="rounded-md border border-slate-300 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{t("ส่งกลับแก้", "Send back")}</button>
+              <button type="button" disabled={busy} onClick={() => onStatus("approved")} className="rounded-md bg-emerald-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-emerald-700">{t("อนุมัติ", "Approve")}</button>
             </>
           )}
           {canEdit && !phone && (
             <>
-              <button type="button" disabled={busy} onClick={onDuplicate} title="ทำซ้ำ" aria-label="ทำซ้ำ" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Icon name="copy" /></button>
-              <button type="button" disabled={busy} onClick={onTrash} title="ย้ายไปถังขยะ" aria-label="ย้ายไปถังขยะ" className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>
+              <button type="button" disabled={busy} onClick={onDuplicate} title={t("ทำซ้ำ", "Duplicate")} aria-label={t("ทำซ้ำ", "Duplicate")} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Icon name="copy" /></button>
+              <button type="button" disabled={busy} onClick={onTrash} title={t("ย้ายไปถังขยะ", "Move to trash")} aria-label={t("ย้ายไปถังขยะ", "Move to trash")} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>
             </>
           )}
         </div>
@@ -295,23 +306,24 @@ function TrashList({ rows, canRestore, canHardDelete, busyId, onRestore, onHardD
   rows: StudioListRow[]; canRestore: boolean; canHardDelete: boolean; busyId: string | null;
   onRestore: (r: StudioListRow) => void; onHardDelete: (r: StudioListRow) => void;
 }) {
-  if (!rows.length) return <EmptyState icon={<Icon name="trash" />} title="ถังขยะว่าง" hint="โปรเจกต์ที่ลบจะมาอยู่ที่นี่ก่อน กู้คืนได้ทุกเมื่อ" />;
+  const t = useT();
+  if (!rows.length) return <EmptyState icon={<Icon name="trash" />} title={t("ถังขยะว่าง", "Trash is empty")} hint={t("โปรเจกต์ที่ลบจะมาอยู่ที่นี่ก่อน กู้คืนได้ทุกเมื่อ", "Deleted projects land here first — restore any time")} />;
   return (
     <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
       {rows.map((r) => (
         <div key={r.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 ${busyId === r.id ? "opacity-60" : ""}`}>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium text-slate-800">{r.name}</div>
-            <div className="text-xs text-slate-400">{r.brand_name ? `${r.brand_name} · ` : ""}ลบเมื่อ {formatDateTime(r.deleted_at)}</div>
+            <div className="text-xs text-slate-400">{r.brand_name ? `${r.brand_name} · ` : ""}{t("ลบเมื่อ", "Deleted")} {formatDateTime(r.deleted_at)}</div>
           </div>
           {canRestore && (
             <button type="button" onClick={() => onRestore(r)} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100">
-              <Icon name="arrow-back-up" /> กู้คืน
+              <Icon name="arrow-back-up" /> {t("กู้คืน", "Restore")}
             </button>
           )}
           {canHardDelete && (
             <button type="button" onClick={() => onHardDelete(r)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs text-slate-500 hover:bg-rose-50 hover:text-rose-600">
-              <Icon name="trash-x" /> ลบถาวร
+              <Icon name="trash-x" /> {t("ลบถาวร", "Delete permanently")}
             </button>
           )}
         </div>

@@ -32,7 +32,8 @@ export const uploadedOf = (fonts: BrandFont[]) => fonts.filter((f) => !f.deleted
 export type TypeUsage = { used: number; cap: number };
 export type TypeAi = { available: boolean; reason: string | null; shapes: { key: "wide" | "square"; th: string; thb: number }[] };
 
-export function useTypeItems(projectId: string, trash = false) {
+/** kind="element" = ป้าย/สติกเกอร์ (รอบ 8) · ค่าเริ่มต้น = ตัวหนังสือศิลป์ */
+export function useTypeItems(projectId: string, trash = false, kind: "type" | "element" = "type") {
   const [items, setItems] = useState<TypeItem[]>([]);
   const [usage, setUsage] = useState<TypeUsage>({ used: 0, cap: 40 });
   const [ai, setAi] = useState<TypeAi>({ available: false, reason: null, shapes: [] });
@@ -42,14 +43,15 @@ export function useTypeItems(projectId: string, trash = false) {
   const reload = useCallback(async () => {
     setError(null);
     try {
-      const res = await apiFetch(`/api/studio/${projectId}/type${trash ? "?trash=1" : ""}`);
+      const qs = [trash ? "trash=1" : "", kind === "element" ? "kind=element" : ""].filter(Boolean).join("&");
+      const res = await apiFetch(`/api/studio/${projectId}/type${qs ? `?${qs}` : ""}`);
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || "โหลดตัวหนังสือไม่สำเร็จ");
       setItems(j.data ?? []); setUsage(j.usage ?? { used: 0, cap: 40 }); setAi(j.ai ?? { available: false, reason: null, shapes: [] });
       setCan(j.can ?? { edit: false, approve: false, manage: false });
     } catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
-  }, [projectId, trash]);
+  }, [projectId, trash, kind]);
   useEffect(() => { setLoading(true); void reload(); }, [reload]);
   const upsert = (it: TypeItem) => setItems((l) => (l.some((x) => x.id === it.id) ? l.map((x) => (x.id === it.id ? it : x)) : [it, ...l]));
   const addMany = (list: TypeItem[]) => setItems((l) => [...list, ...l.filter((x) => !list.some((n) => n.id === x.id))]);

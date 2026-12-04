@@ -8,6 +8,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { ToneChip } from "@/components/tone-chip";
 import { BottomSheet, ConfirmDialog, ERPModal } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
@@ -33,9 +35,9 @@ export function usePsJobs(draftId: string | null, open: boolean) {
     try {
       const res = await apiFetch(`/api/studio/drafts/${draftId}/ps${trash ? "?trash=1" : ""}`);
       const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || "โหลดไฟล์ PSD ไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("โหลดไฟล์ PSD ไม่สำเร็จ", "Couldn't load PSD files"));
       setJobs(j.data ?? []);
-    } catch (e) { setError((e as Error).message || "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่"); }
+    } catch (e) { setError((e as Error).message || tr("เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่", "Error loading data, please try again")); }
     finally { setLoading(false); }
   }, [draftId, trash]);
   useEffect(() => { if (open) void reload(); }, [open, reload]);
@@ -51,6 +53,7 @@ export function usePsJobs(draftId: string | null, open: boolean) {
 export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone }: {
   open: boolean; onClose: () => void; draft: StudioDraft; dirty: boolean; canEdit: boolean; canManage: boolean; phone: boolean;
 }) {
+  const t = useT();
   const toast = useToast();
   const api = usePsJobs(draft.id, open);
   const [picked, setPicked] = useState<string[]>([]);
@@ -59,13 +62,13 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
   useEffect(() => { if (open) setPicked(draft.sizes.map((s) => s.key)); }, [open, draft.sizes]);
 
   const send = async () => {
-    if (!picked.length) { toast.warning("เลือกขนาดอย่างน้อย 1 ขนาด"); return; }
+    if (!picked.length) { toast.warning(t("เลือกขนาดอย่างน้อย 1 ขนาด", "Pick at least 1 size")); return; }
     setBusy("send");
     try {
       const j = await studioWrite<{ data: PsJob[] }>(`/api/studio/drafts/${draft.id}/ps`, "POST", { size_keys: picked });
       const ids = j.data.map((x) => x.id);
       if (!api.trash) api.setJobs((list) => [...j.data, ...list]);
-      toast.undo(`ส่ง ${ids.length} ขนาดเข้าคิว Photoshop แล้ว — เปิดแผง ISG Studio ใน Photoshop`, async () => {
+      toast.undo(t(`ส่ง ${ids.length} ขนาดเข้าคิว Photoshop แล้ว — เปิดแผง ISG Studio ใน Photoshop`, `Queued ${ids.length} sizes for Photoshop — open the ISG Studio panel in Photoshop`), async () => {
         for (const id of ids) await studioWrite(`/api/studio/ps/${id}`, "PATCH", { action: "cancel" }).catch(() => null);
         void api.reload();
       });
@@ -77,11 +80,11 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
     setBusy(job.id);
     try {
       const j = await studioWrite<{ data: PsJob }>(`/api/studio/ps/${job.id}`, "PATCH", { action });
-      if (action === "restore") { api.setJobs((l) => l.filter((x) => x.id !== job.id)); toast.success("กู้คืนแล้ว"); }
+      if (action === "restore") { api.setJobs((l) => l.filter((x) => x.id !== job.id)); toast.success(t("กู้คืนแล้ว", "Restored")); }
       else {
         api.setJobs((l) => l.map((x) => (x.id === job.id ? j.data : x)));
-        if (action === "cancel") toast.undo("ยกเลิกคิวแล้ว", async () => { await studioWrite(`/api/studio/ps/${job.id}`, "PATCH", { action: "requeue" }); void api.reload(); });
-        else toast.success("ส่งเข้าคิวใหม่แล้ว");
+        if (action === "cancel") toast.undo(t("ยกเลิกคิวแล้ว", "Job cancelled"), async () => { await studioWrite(`/api/studio/ps/${job.id}`, "PATCH", { action: "requeue" }); void api.reload(); });
+        else toast.success(t("ส่งเข้าคิวใหม่แล้ว", "Re-queued"));
       }
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(null); }
@@ -92,8 +95,8 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
     try {
       await studioWrite(`/api/studio/ps/${job.id}${hard ? "?hard=1" : ""}`, "DELETE");
       api.setJobs((l) => l.filter((x) => x.id !== job.id));
-      if (hard) toast.success("ลบถาวรแล้ว (ไฟล์ใน Drive ยังอยู่)");
-      else toast.undo("ย้ายเข้าถังขยะแล้ว", async () => { await studioWrite(`/api/studio/ps/${job.id}`, "PATCH", { action: "restore" }); void api.reload(); });
+      if (hard) toast.success(t("ลบถาวรแล้ว (ไฟล์ใน Drive ยังอยู่)", "Permanently deleted (file in Drive is kept)"));
+      else toast.undo(t("ย้ายเข้าถังขยะแล้ว", "Moved to trash"), async () => { await studioWrite(`/api/studio/ps/${job.id}`, "PATCH", { action: "restore" }); void api.reload(); });
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(null); }
   };
@@ -102,7 +105,7 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
     <div className="space-y-4 text-sm">
       {canEdit && !api.trash && (
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-          <div className="mb-1.5 text-[13px] font-medium text-slate-700">ส่ง {draft.name} — เลือกขนาด (แยก 1 ไฟล์ต่อขนาด)</div>
+          <div className="mb-1.5 text-[13px] font-medium text-slate-700">{t(`ส่ง ${draft.name} — เลือกขนาด (แยก 1 ไฟล์ต่อขนาด)`, `Send ${draft.name} — pick sizes (1 file per size)`)}</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {draft.sizes.map((s) => (
               <label key={s.key} className="inline-flex items-center gap-1.5 text-[13px] text-slate-700">
@@ -111,25 +114,25 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
               </label>
             ))}
           </div>
-          {dirty && <p className="mt-2 rounded bg-amber-50 p-2 text-[12px] text-amber-800">มีงานที่ยังไม่บันทึก — Photoshop จะได้แบบที่บันทึกล่าสุด (กดบันทึกก่อนถ้าอยากได้งานล่าสุด)</p>}
+          {dirty && <p className="mt-2 rounded bg-amber-50 p-2 text-[12px] text-amber-800">{t("มีงานที่ยังไม่บันทึก — Photoshop จะได้แบบที่บันทึกล่าสุด (กดบันทึกก่อนถ้าอยากได้งานล่าสุด)", "Unsaved changes — Photoshop gets the last saved version (save first to send the latest)")}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-[13px] font-medium text-white hover:bg-violet-700 disabled:opacity-40" disabled={busy === "send" || !picked.length} onClick={() => void send()}>
-              <Icon name="send" /> {busy === "send" ? "กำลังส่ง…" : `ส่งเข้าคิว (${picked.length})`}
+              <Icon name="send" /> {busy === "send" ? t("กำลังส่ง…", "Sending…") : t(`ส่งเข้าคิว (${picked.length})`, `Add to queue (${picked.length})`)}
             </button>
-            <span className="text-[12px] text-slate-500">แผง ISG Studio ในเครื่องที่ล็อกอินชื่อคุณจะเห็นงานนี้ · ส่งซ้ำได้ ไฟล์เก่าไม่ถูกทับ</span>
+            <span className="text-[12px] text-slate-500">{t("แผง ISG Studio ในเครื่องที่ล็อกอินชื่อคุณจะเห็นงานนี้ · ส่งซ้ำได้ ไฟล์เก่าไม่ถูกทับ", "The ISG Studio panel on machines logged in as you will see this job · you can resend, old files aren't overwritten")}</span>
           </div>
         </div>
       )}
 
       <div>
         <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-[13px] font-medium text-slate-700">{api.trash ? "ถังขยะ" : "ไฟล์ PSD ของเวอร์ชันนี้"}</span>
-          <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-600" onClick={() => void api.reload()}><Icon name="refresh" /> โหลดใหม่</button>
-          <button type="button" className="text-[12px] text-slate-500 hover:text-violet-600" onClick={() => api.setTrash((t) => !t)}>{api.trash ? "← กลับ" : <><Icon name="trash" /> ถังขยะ</>}</button>
+          <span className="text-[13px] font-medium text-slate-700">{api.trash ? t("ถังขยะ", "Trash") : t("ไฟล์ PSD ของเวอร์ชันนี้", "PSD files for this version")}</span>
+          <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-violet-600" onClick={() => void api.reload()}><Icon name="refresh" /> {t("โหลดใหม่", "Reload")}</button>
+          <button type="button" className="text-[12px] text-slate-500 hover:text-violet-600" onClick={() => api.setTrash((v) => !v)}>{api.trash ? t("← กลับ", "← Back") : <><Icon name="trash" /> {t("ถังขยะ", "Trash")}</>}</button>
         </div>
         {api.loading && !api.jobs.length ? <LoadingState variant="list" rows={2} />
-          : api.error ? <ErrorState title="โหลดไฟล์ PSD ไม่สำเร็จ" hint={api.error} onRetry={() => void api.reload()} />
-          : !api.jobs.length ? <EmptyState icon={<Icon name="document" />} title={api.trash ? "ถังขยะว่าง" : "ยังไม่เคยส่งไป Photoshop"} hint={api.trash ? undefined : "เลือกขนาดแล้วกด \"ส่งเข้าคิว\" — แผงใน Photoshop จะสร้าง PSD ที่แก้ต่อได้ทีละชั้น"} />
+          : api.error ? <ErrorState title={t("โหลดไฟล์ PSD ไม่สำเร็จ", "Couldn't load PSD files")} hint={api.error} onRetry={() => void api.reload()} />
+          : !api.jobs.length ? <EmptyState icon={<Icon name="document" />} title={api.trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่เคยส่งไป Photoshop", "Nothing sent to Photoshop yet")} hint={api.trash ? undefined : t("เลือกขนาดแล้วกด \"ส่งเข้าคิว\" — แผงใน Photoshop จะสร้าง PSD ที่แก้ต่อได้ทีละชั้น", "Pick sizes and press \"Add to queue\" — the Photoshop panel builds a layered, editable PSD")} />
           : (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
               {api.jobs.map((j) => {
@@ -137,7 +140,7 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
                 return (
                   <li key={j.id} className="flex flex-wrap items-start gap-2 p-2.5">
                     {j.png_url
-                      ? <a href={r2ImageUrl(j.png_url) ?? "#"} target="_blank" rel="noreferrer" title="PNG งานจบจาก Photoshop" className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                      ? <a href={r2ImageUrl(j.png_url) ?? "#"} target="_blank" rel="noreferrer" title={t("PNG งานจบจาก Photoshop", "Final PNG from Photoshop")} className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img src={r2ImageUrl(j.png_url, 160) ?? ""} alt="PNG" className="h-full w-full object-cover" />
                         </a>
@@ -146,26 +149,26 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-slate-800">{j.size.label} {j.size.w}×{j.size.h}</span>
                         <ToneChip tone={st.tone}>{st.th}</ToneChip>
-                        {j.png_url && <ToneChip tone="success">มี PNG ให้ตรวจ</ToneChip>}
+                        {j.png_url && <ToneChip tone="success">{t("มี PNG ให้ตรวจ", "PNG ready to review")}</ToneChip>}
                       </div>
                       <div className="text-[12px] text-slate-500">
-                        ส่ง {when(j.created_at)}{j.requested_by_name ? ` โดย ${j.requested_by_name}` : ""}
-                        {j.claimed_by_name && j.status !== "queued" ? ` · ${j.claimed_by_name}${j.machine ? ` (${j.machine})` : ""} รับไป ${when(j.claimed_at)}` : ""}
+                        {t("ส่ง", "Sent")} {when(j.created_at)}{j.requested_by_name ? t(` โดย ${j.requested_by_name}`, ` by ${j.requested_by_name}`) : ""}
+                        {j.claimed_by_name && j.status !== "queued" ? t(` · ${j.claimed_by_name}${j.machine ? ` (${j.machine})` : ""} รับไป ${when(j.claimed_at)}`, ` · picked up by ${j.claimed_by_name}${j.machine ? ` (${j.machine})` : ""} ${when(j.claimed_at)}`) : ""}
                         {j.psd_bytes ? ` · ${mb(j.psd_bytes)}` : ""}
                       </div>
                       {j.error && <div className="mt-0.5 text-[12px] text-rose-600">{j.error}</div>}
-                      {j.fonts_missing.length > 0 && <div className="mt-0.5 text-[12px] text-amber-700">ฟอนต์ที่เครื่องนั้นไม่มี (ใช้ Kanit แทน): {j.fonts_missing.join(", ")}</div>}
+                      {j.fonts_missing.length > 0 && <div className="mt-0.5 text-[12px] text-amber-700">{t("ฟอนต์ที่เครื่องนั้นไม่มี (ใช้ Kanit แทน)", "Fonts missing on that machine (Kanit used instead)")}: {j.fonts_missing.join(", ")}</div>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
-                      {j.psd_link && <a href={j.psd_link} target="_blank" rel="noreferrer" className={btn}><Icon name="open" /> เปิด PSD</a>}
+                      {j.psd_link && <a href={j.psd_link} target="_blank" rel="noreferrer" className={btn}><Icon name="open" /> {t("เปิด PSD", "Open PSD")}</a>}
                       {canEdit && !api.trash && <>
-                        {(j.status === "queued" || j.status === "building" || j.status === "failed") && <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "cancel")}>ยกเลิก</button>}
-                        {(j.status === "failed" || j.status === "cancelled") && <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "requeue")}>ส่งใหม่</button>}
-                        <button type="button" className={`${btn} text-rose-600`} disabled={busy === j.id} title="ลบเข้าถังขยะ (ไฟล์ใน Drive ยังอยู่)" onClick={() => void remove(j)}><Icon name="trash" /></button>
+                        {(j.status === "queued" || j.status === "building" || j.status === "failed") && <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "cancel")}>{t("ยกเลิก", "Cancel")}</button>}
+                        {(j.status === "failed" || j.status === "cancelled") && <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "requeue")}>{t("ส่งใหม่", "Resend")}</button>}
+                        <button type="button" className={`${btn} text-rose-600`} disabled={busy === j.id} title={t("ลบเข้าถังขยะ (ไฟล์ใน Drive ยังอยู่)", "Move to trash (file in Drive is kept)")} onClick={() => void remove(j)}><Icon name="trash" /></button>
                       </>}
                       {canEdit && api.trash && <>
-                        <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "restore")}>กู้คืน</button>
-                        {canManage && <button type="button" className={`${btn} text-rose-600`} disabled={busy === j.id} onClick={() => setHardJob(j)}>ลบถาวร</button>}
+                        <button type="button" className={btn} disabled={busy === j.id} onClick={() => void act(j, "restore")}>{t("กู้คืน", "Restore")}</button>
+                        {canManage && <button type="button" className={`${btn} text-rose-600`} disabled={busy === j.id} onClick={() => setHardJob(j)}>{t("ลบถาวร", "Delete permanently")}</button>}
                       </>}
                     </div>
                   </li>
@@ -175,15 +178,15 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
           )}
       </div>
       <p className="text-[12px] text-slate-500">
-        ยังไม่มีแผงในเครื่อง? ติดตั้งแผง ISG Studio (ดูคู่มือ docs/creative-studio.md) แล้วเปิด Photoshop → Window → Extensions (Legacy) → ISG Studio
+        {t("ยังไม่มีแผงในเครื่อง? ติดตั้งแผง ISG Studio (ดูคู่มือ docs/creative-studio.md) แล้วเปิด Photoshop → Window → Extensions (Legacy) → ISG Studio", "No panel on this machine? Install the ISG Studio panel (see docs/creative-studio.md), then open Photoshop → Window → Extensions (Legacy) → ISG Studio")}
       </p>
       <ConfirmDialog open={!!hardJob} onClose={() => setHardJob(null)} variant="danger" loading={!!hardJob && busy === hardJob.id}
         onConfirm={() => { const j = hardJob; setHardJob(null); if (j) void remove(j, true); }}
-        title="ลบรายการนี้ถาวร?" message="ย้อนไม่ได้ · ไฟล์ PSD ใน Drive ยังอยู่ (ลบใน Drive เองถ้าไม่ใช้แล้ว)" confirmText="ลบถาวร" />
+        title={t("ลบรายการนี้ถาวร?", "Delete this item permanently?")} message={t("ย้อนไม่ได้ · ไฟล์ PSD ใน Drive ยังอยู่ (ลบใน Drive เองถ้าไม่ใช้แล้ว)", "Can't be undone · the PSD in Drive is kept (delete it in Drive yourself if unused)")} confirmText={t("ลบถาวร", "Delete permanently")} />
     </div>
   );
 
   return phone
-    ? <BottomSheet open={open} onClose={onClose} title="ส่งไป Photoshop">{body}</BottomSheet>
-    : <ERPModal open={open} onClose={onClose} title="ส่งไป Photoshop" size="lg">{body}</ERPModal>;
+    ? <BottomSheet open={open} onClose={onClose} title={t("ส่งไป Photoshop", "Send to Photoshop")}>{body}</BottomSheet>
+    : <ERPModal open={open} onClose={onClose} title={t("ส่งไป Photoshop", "Send to Photoshop")} size="lg">{body}</ERPModal>;
 }
