@@ -21,12 +21,13 @@ import { autoGroup, eachOp, OP, pieceShapes, type BlockPiece, type FillRule } fr
 import { dirAt, insideShape, satinBorder, turningFill, turningSatin, type DirLine } from "@/lib/embroidery-satin";
 
 export type Pt = [number, number];
-export type StitchType = "auto" | "fill" | "satin" | "run" | "skip";
+export type StitchType = "auto" | "fill" | "satin" | "run" | "run3" | "skip";
 export const STITCH_TYPES: { key: StitchType; th: string; hint: string }[] = [
   { key: "auto", th: "อัตโนมัติ", hint: "ชิ้นแคบใช้ซิกแซก ชิ้นกว้างถมเต็ม" },
   { key: "fill", th: "ถมเต็ม", hint: "แถวขนานเต็มพื้นที่ (tatami)" },
   { key: "satin", th: "ซิกแซก", hint: "ฝีพาดข้ามชิ้น เงา เหมาะตัวหนังสือ" },
   { key: "run", th: "เดินเส้น", hint: "ปักตามขอบอย่างเดียว" },
+  { key: "run3", th: "เดินเส้น 3 ทบ", hint: "เดินเส้นย้อนไปกลับ 3 รอบ เส้นหนาชัดกว่า (bean stitch)" },
   { key: "skip", th: "ไม่ปัก", hint: "ข้ามชิ้นนี้" },
 ];
 export const isStitchType = (v: unknown): v is StitchType => STITCH_TYPES.some((t) => t.key === v);
@@ -54,7 +55,16 @@ export type EmbSettings = {
   /** ลำดับปักที่ตั้งเอง (id ชิ้น) · ว่าง = อัตโนมัติ (ตามลำดับสี แล้วใกล้สุดก่อน) */ sequence: string[];
 };
 /** ตั้งค่ารายชิ้น · lines = เส้นทิศฝีเข็มที่ลากเอง (มม. พิกัดในไฟล์ เหมือน ax/ay ของชิ้น — ย่อขยายงานแล้วยังตรง) */
-export type PieceOpt = { angle?: number; spacing?: number; underlay?: boolean; lines?: DirLine[] };
+export type PieceOpt = { angle?: number; spacing?: number; underlay?: boolean; lines?: DirLine[]; /** เก็บขอบรายชิ้น (ไม่ตั้ง = ตามงาน) */ edge?: EdgeMode; /** ความกว้างขอบซิกแซก (มม.) */ edge_mm?: number };
+/** เก็บขอบ: none = ไม่เก็บ · run = เดินเส้นรอบขอบ · satin = ซิกแซกขอบ (วงที่แคบ/สั้นเกินซิกแซก = เดินเส้นแทน) */
+export type EdgeMode = "none" | "run" | "satin";
+export const EDGE_MODES: { key: EdgeMode; th: string; hint: string }[] = [
+  { key: "none", th: "ไม่เก็บขอบ", hint: "ปักแค่พื้น" },
+  { key: "run", th: "เดินเส้นรอบ", hint: "เดินเส้นรอบขอบ ทับหลังพื้น ขอบคมเรียบ" },
+  { key: "satin", th: "ซิกแซกขอบ", hint: "ซิกแซกคร่อมขอบเข้าด้านใน (แบบอาร์ม) ตั้งความกว้างได้" },
+];
+/** ชนิดฝีที่มีขอบในตัว (ไม่ต้อง/ตั้งเก็บขอบไม่ได้) */
+export const edgeless = (t: StitchType | ResolvedType) => t === "run" || t === "run3" || t === "skip";
 
 export const DEFAULTS = { fill_spacing: 0.45, satin_spacing: 0.4, fill_len: 3.5, run_len: 2.5, pull_comp: 0.2, angle: 45, trim_at: 4, fabric: "#ffffff", border_mm: 1.2 };
 export const LIMITS = { width_min: 5, width_max: 400, spacing_min: 0.2, spacing_max: 2, len_min: 1, len_max: 7, comp_max: 1, trim_min: 2, trim_max: 12, border_max: 4 };
@@ -149,6 +159,8 @@ function cleanPieceOpts(raw: unknown, ids: Set<string>): Record<string, PieceOpt
     if (v.angle != null && Number.isFinite(Number(v.angle))) o.angle = ((Math.round(Number(v.angle)) % 180) + 180) % 180;
     if (v.spacing != null && Number.isFinite(Number(v.spacing))) o.spacing = r2(clamp(Number(v.spacing), LIMITS.spacing_min, LIMITS.spacing_max));
     if (typeof v.underlay === "boolean") o.underlay = v.underlay;
+    if (v.edge === "none" || v.edge === "run" || v.edge === "satin") o.edge = v.edge;
+    if (v.edge_mm != null && Number.isFinite(Number(v.edge_mm))) o.edge_mm = r2(clamp(Number(v.edge_mm), 0.3, LIMITS.border_max));
     if (Array.isArray(v.lines)) {
       const ls = (v.lines as unknown[]).filter((l): l is number[] => Array.isArray(l) && l.length === 4 && l.every((n) => Number.isFinite(Number(n))))
         .map((l) => l.map((n) => Math.round(Number(n) * 1000) / 1000) as DirLine).filter(([a, b, c, d]) => Math.hypot(c - a, d - b) > 0.01).slice(0, 20);
@@ -369,6 +381,13 @@ function rowBlocks(rings: Pt[][], fill: FillRule, deg: number, spacing: number, 
   return blocksOf(segs, Math.max(1.2, spacing * 3), canLink).map((blk) => rowStitches(blk, len, comp, stagger).map((p) => rot(p, cb, sb)));
 }
 
+/** เดินเส้น 3 ทบ: ทุกฝี a→b เย็บ a→b→a→b (เส้นหนาขึ้น 3 เท่า ไม่ต้องเปลี่ยนด้าย) */
+function tripleRun(path: Pt[]): Pt[] {
+  if (path.length < 2) return path;
+  const out: Pt[] = [path[0]];
+  for (let i = 1; i < path.length; i++) out.push(path[i], path[i - 1], path[i]);
+  return out;
+}
 /** ฝีเดินขอบรอบพื้นถม (ทางตรง · ทางโค้งยังวางฝีตามจุดของเส้นทุกจุดที่ห่าง ≥ 0.6 มม.) */
 const EDGE_RUN_LEN = 2;
 /**
@@ -376,15 +395,18 @@ const EDGE_RUN_LEN = 2;
  *   วงที่กว้างพอ (ชิ้นกว้าง ≥ 3 เท่าของขอบ + วงยาวพอ) = ขอบซิกแซก · ชิ้นแคบ/วงเล็ก (เช่น ตัวหนังสือ รูในตัว o) = เดินเส้นรอบขอบแทน
  *   (เดิมชิ้นแคบไม่ได้ขอบเลย → ขอบหยัก · ลาย good goods 56/61 ชิ้นไม่มีขอบ) · border_mm = 0 = ไม่เก็บขอบทั้งงาน
  */
-function fillEdge(rings: Pt[][], fill: FillRule, st: EmbSettings, width: number): Pt[][] {
-  const bw = st.border_mm ?? 0;
-  if (bw <= 0) return [];
-  const wide = width >= bw * 3;
+function fillEdge(rings: Pt[][], fill: FillRule, st: EmbSettings, width: number, mode?: EdgeMode, edgeMm?: number): Pt[][] {
+  // ไม่ตั้งรายชิ้น = ตามงาน (border_mm 0 = ไม่เก็บ) · ตั้งรายชิ้น: none/run/satin ตามที่ตั้ง แม้ทั้งงานปิดขอบไว้
+  if (mode === "none" || (!mode && !(st.border_mm > 0))) return [];
+  const bw = edgeMm ?? (st.border_mm > 0 ? st.border_mm : DEFAULTS.border_mm);
+  // satin ตั้งเอง = ใส่ซิกแซกแม้ชิ้นแคบ (ขอบไม่เกิน 1/3 ของความกว้าง) · run = เดินเส้นทุกวง
+  const wide = mode === "run" ? false : mode === "satin" ? width >= Math.min(bw, 0.6) * 2 : width >= bw * 3;
   const out: Pt[][] = [];
   rings.forEach((r, i) => {
     let per = 0; for (let k = 0; k < r.length; k++) { const a = r[k], b = r[(k + 1) % r.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
     if (per < 1.5) return;
-    const sat = wide && per >= bw * 6 ? satinBorder(rings, fill, { width: bw, spacing: st.satin_spacing, comp: st.pull_comp, only: i }) : [];
+    const w = mode === "satin" ? Math.max(0.3, Math.min(bw, width / 3)) : bw;
+    const sat = wide && per >= w * 6 ? satinBorder(rings, fill, { width: w, spacing: st.satin_spacing, comp: st.pull_comp, only: i }) : [];
     if (sat.length) out.push(...sat); else out.push(runRing(r, EDGE_RUN_LEN));
   });
   return out;
@@ -395,18 +417,20 @@ function fillEdge(rings: Pt[][], fill: FillRule, st: EmbSettings, width: number)
  *   ฝีรองพื้น (underlay): ถมเต็ม = แถวห่าง 2.5 มม. ตั้งฉากกับแถวจริง หดจากขอบ 0.5 มม. · ซิกแซก = ซิกแซกห่าง 1.6 มม. หดจากขอบ 0.4 มม.
  *   ส่วนแคบกว่า ~1.2 มม. ไม่ใส่ฝีรองพื้น (หดแล้วไม่เหลือ)
  */
-export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, stIn: EmbSettings, angleDeg: number, po: { lines?: DirLine[]; spacing?: number; underlay?: boolean } = {}): { under: Pt[][]; top: Pt[][]; edge: Pt[][] } {
+export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, stIn: EmbSettings, angleDeg: number, po: { lines?: DirLine[]; spacing?: number; underlay?: boolean; edge?: EdgeMode; edge_mm?: number } = {}): { under: Pt[][]; top: Pt[][]; edge: Pt[][] } {
   if (type === "skip" || !rings.length) return { under: [], top: [], edge: [] };
   // ค่ารายชิ้นทับค่าทั้งงาน (ความแน่น · ฝีรองพื้น)
   const st: EmbSettings = { ...stIn, ...(po.spacing != null ? (type === "satin" ? { satin_spacing: po.spacing } : { fill_spacing: po.spacing }) : {}), ...(po.underlay != null ? { underlay: po.underlay } : {}) };
   if (type === "run") return { under: [], top: rings.map((r) => runRing(r, st.run_len)), edge: [] };
+  if (type === "run3") return { under: [], top: rings.map((r) => tripleRun(runRing(r, st.run_len))), edge: [] };
   const satin = type === "satin";
   const width = meanWidth(rings);
   if (satin && st.satin_follow !== false) {
     const t = turningSatin(rings, fill, { spacing: st.satin_spacing, comp: st.pull_comp, underlay: st.underlay, meanWidth: width, lines: po.lines });
-    if (t) return { ...t, edge: [] };
+    // ซิกแซกขอบเรียบในตัว — ตั้งเก็บขอบรายชิ้น = เดินเส้นรอบ (ซิกแซกขอบบนซิกแซกไม่มีความหมาย)
+    if (t) return { ...t, edge: po.edge && po.edge !== "none" ? fillEdge(rings, fill, st, width, "run") : [] };
   }
-  const edge = !satin ? fillEdge(rings, fill, st, width) : [];
+  const edge = !satin ? fillEdge(rings, fill, st, width, po.edge, po.edge_mm) : po.edge && po.edge !== "none" ? fillEdge(rings, fill, st, width, "run") : [];
   // satin: ฝีขวางแนวยาวของชิ้น = แถววางตั้งฉากกับแนวยาว
   const deg = satin ? mainAxisDeg(rings) + 90 : angleDeg;
   // ถมเต็มที่ลากเส้นทิศ ≥ 2 เส้น = แถวโค้งตามเส้น (turningFill) · ไม่ได้ = แถวขนานตามมุมเดียว
@@ -429,6 +453,7 @@ export type PieceInfo = {
   /** กรอบ + วงเส้นของชิ้น (มม. · จุดกึ่งกลางงาน = 0,0) — ใช้หาชิ้นที่คลิก / ไฮไลต์ */
   box: BoxMm; rings: Pt[][];
   /** คำสั่งช่วงของชิ้นนี้ใน cmds [เริ่ม, จบ) */ cmdFrom: number; cmdTo: number;
+  /** มีฝีเก็บขอบ (เดินเส้นรอบ/ซิกแซกขอบ) */ edged?: boolean;
 };
 export type EmbPlan = {
   cmds: Cmd[]; colors: ColorBlock[]; pieces: PieceInfo[];
@@ -441,8 +466,8 @@ export type WarnKind = "tiny" | "thin" | "wide";
 export function pieceWarning(type: ResolvedType, width: number, box: { w: number; h: number }): { warn: string | null; level: PieceInfo["level"]; kind: WarnKind | null } {
   if (type === "skip") return { warn: null, level: null, kind: null };
   if (Math.max(box.w, box.h) < 1.5) return { warn: "เล็กเกินปัก (ต่ำกว่า 1.5 มม.) — ร้านมักปักไม่ขึ้น", level: "danger", kind: "tiny" };
-  if (type !== "run" && width < 0.8) return { warn: `บางมาก ${width.toFixed(1)} มม. — ปักไม่ขึ้น ลองขยายงานหรือเปลี่ยนเป็นเดินเส้น`, level: "danger", kind: "thin" };
-  if (type !== "run" && width < 1.5) return { warn: `บาง ${width.toFixed(1)} มม. — อาจปักไม่ชัด (ตัวหนังสือควรหนาเส้น ≥ 1.5 มม.)`, level: "warn", kind: "thin" };
+  if (type !== "run" && type !== "run3" && width < 0.8) return { warn: `บางมาก ${width.toFixed(1)} มม. — ปักไม่ขึ้น ลองขยายงานหรือเปลี่ยนเป็นเดินเส้น`, level: "danger", kind: "thin" };
+  if (type !== "run" && type !== "run3" && width < 1.5) return { warn: `บาง ${width.toFixed(1)} มม. — อาจปักไม่ชัด (ตัวหนังสือควรหนาเส้น ≥ 1.5 มม.)`, level: "warn", kind: "thin" };
   if (type === "satin" && width > SATIN_SPLIT + 1) return { warn: `ซิกแซกกว้าง ${width.toFixed(1)} มม. — ด้ายหลวม/เกี่ยวง่าย ควรใช้ถมเต็ม`, level: "warn", kind: "wide" };
   return { warn: null, level: null, kind: null };
 }
@@ -556,7 +581,7 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings): EmbPlan {
     const width = meanWidth(rings);
     const type: ResolvedType = cs && cs.on === false ? "skip" : resolveType(p, st, width);
     const lines = (po.lines ?? []).map(([x1, y1, x2, y2]) => [...toPlan(x1, y1), ...toPlan(x2, y2)] as DirLine);
-    const blocks = pieceBlocks(rings, p.fill, type, st, pieceAngle(rings, type, st, cs?.angle ?? DEFAULTS.angle, po, lines), { lines, spacing: po.spacing, underlay: po.underlay });
+    const blocks = pieceBlocks(rings, p.fill, type, st, pieceAngle(rings, type, st, cs?.angle ?? DEFAULTS.angle, po, lines), { lines, spacing: po.spacing, underlay: po.underlay, edge: po.edge, edge_mm: po.edge_mm });
     const pb: BoxMm = { x: (p.ax - box.x) * scale - cx, y: (p.ay - box.y) * scale - cy, w: p.ow * scale, h: p.oh * scale };
     return { p, color, rings, width, type, blocks, pb };
   });
@@ -609,7 +634,7 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings): EmbPlan {
       if (stitches > pStart) prevArea = here;
       if (t.type !== "skip" && stitches > pStart) block.pieces++;
       const pw = pieceWarning(t.type, t.width, { w: t.pb.w, h: t.pb.h });
-      infos.push({ id: t.p.id, name: t.p.name, color, type: t.type, width: r2(t.width), area: r2(ringsArea(t.rings)), stitches: stitches - pStart, ...pw, box: t.pb, rings: t.rings, cmdFrom: cFrom, cmdTo: cmds.length });
+      infos.push({ id: t.p.id, name: t.p.name, color, type: t.type, width: r2(t.width), area: r2(ringsArea(t.rings)), stitches: stitches - pStart, ...pw, box: t.pb, rings: t.rings, cmdFrom: cFrom, cmdTo: cmds.length, edged: t.blocks.edge.length > 0 });
     }
     block.stitches = stitches - before;
     if (block.stitches > 0) { colors.push(block); first = false; trim(); }

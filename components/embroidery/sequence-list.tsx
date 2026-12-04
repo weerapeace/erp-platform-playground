@@ -2,18 +2,19 @@
 /**
  * 🧵 ไฟล์ปัก — รายการชิ้นตามลำดับปัก (รอบ 4 ข้อ 6 · แบบแถบซ้ายของโปรแกรม Tajima)
  *   ลากหูจับ = เปลี่ยนลำดับปัก (ใช้ลากจัดลำดับกลาง useDragReorder) → settings.sequence · "เรียงอัตโนมัติ" = ล้างลำดับที่ตั้ง
- *   คลิกแถว = เลือกชิ้น (ไฮไลต์ในภาพ + แผงตั้งค่ารายชิ้น)
+ *   คลิกแถว = เลือกชิ้น (ไฮไลต์ในภาพ + แผงตั้งค่ารายชิ้น) · ติ๊กช่อง / Ctrl·Shift+คลิก = เลือกหลายชิ้น (2026-12-04) · ป้าย "ขอบ" = ชิ้นนี้มีฝีเก็บขอบ
  */
 import { DragHandle, useDragReorder } from "@/components/sortable-list";
 import { STITCH_TYPES, type EmbPlan } from "@/lib/embroidery";
 import { fmtNum } from "./shared";
 
-export function SequenceList({ plan, custom, selectedId, onSelect, onReorder, onAuto, canEdit }: {
-  plan: EmbPlan; custom: boolean; selectedId: string | null; canEdit: boolean;
-  onSelect: (id: string) => void; onReorder: (from: number, to: number) => void; onAuto: () => void;
+export function SequenceList({ plan, custom, selectedIds, onSelect, onReorder, onAuto, canEdit }: {
+  plan: EmbPlan; custom: boolean; selectedIds: string[]; canEdit: boolean;
+  /** additive = เพิ่ม/เอาออกจากที่เลือกไว้ (ติ๊ก หรือ Ctrl/Shift+คลิก) */ onSelect: (id: string, additive: boolean) => void; onReorder: (from: number, to: number) => void; onAuto: () => void;
 }) {
   const { rowProps, handleProps, rowCls } = useDragReorder(onReorder);
   const items = plan.pieces;
+  const picked = new Set(selectedIds);
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs font-medium text-slate-500">
@@ -23,14 +24,15 @@ export function SequenceList({ plan, custom, selectedId, onSelect, onReorder, on
       </div>
       <div className="max-h-[52vh] overflow-auto py-1">
         {items.map((p, i) => (
-          <div key={p.id} {...rowProps(i)} onClick={() => onSelect(p.id)}
-            className={`flex cursor-pointer items-center gap-1.5 px-2 py-1 text-xs ${p.id === selectedId ? "bg-indigo-50 text-indigo-800" : "text-slate-700 hover:bg-slate-50"} ${rowCls(i)}`}>
+          <div key={p.id} {...rowProps(i)} onClick={(e) => onSelect(p.id, e.ctrlKey || e.metaKey || e.shiftKey)}
+            className={`flex cursor-pointer items-center gap-1.5 px-2 py-1 text-xs ${picked.has(p.id) ? "bg-indigo-50 text-indigo-800" : "text-slate-700 hover:bg-slate-50"} ${rowCls(i)}`}>
             {canEdit && <DragHandle {...handleProps(i)} title="ลากเพื่อเปลี่ยนลำดับปัก" />}
+            {canEdit && <input type="checkbox" checked={picked.has(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => onSelect(p.id, true)} className="h-3 w-3 shrink-0" aria-label={`เลือก ${p.name}`} />}
             <span className="w-5 shrink-0 text-right tabular-nums text-slate-400">{i + 1}</span>
             <span className="h-3 w-3 shrink-0 rounded-sm border border-black/10" style={{ background: p.color }} />
             <span className="min-w-0 flex-1 truncate">{p.name}</span>
             <span className={`shrink-0 text-[10px] ${p.type === "skip" ? "text-slate-300" : p.warn ? "text-amber-600" : "text-slate-400"}`}>
-              {STITCH_TYPES.find((t) => t.key === p.type)?.th}{p.type !== "skip" ? ` · ${fmtNum(p.stitches)}` : ""}
+              {STITCH_TYPES.find((t) => t.key === p.type)?.th}{p.edged ? " +ขอบ" : ""}{p.type !== "skip" ? ` · ${fmtNum(p.stitches)}` : ""}
             </span>
           </div>
         ))}

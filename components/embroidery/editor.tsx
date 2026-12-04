@@ -6,6 +6,8 @@
  *   กระดาน = ชุดกระดานกลาง (components/board-kit): ล็อก (ค่าเริ่มต้น · ลูกกลิ้ง = เลื่อนหน้า · ล็อกเข้ม = ห้ามแก้บนกระดาน) · กล่องเครื่องมือลอย · ปุ่มลัด ? · ขยายเต็มจอ (F)
  *   ดาวน์โหลด .DST = สร้างจากที่เห็นบนจอ · ใบสั่งปัก = /print/embroidery/<id> (ใช้ค่าที่บันทึกแล้ว)
  *   จอแคบ: ภาพอยู่บน แผงตั้งค่าเรียงลงมา
+ *   เลือกหลายชิ้น (2026-12-04): Shift/Ctrl+คลิก · ลากกรอบ · ติ๊กในลำดับปัก · "เลือกชิ้นคล้ายกัน" → แผงชิ้นตั้งชนิดฝี/เก็บขอบพร้อมกัน · Esc = ยกเลิกเลือก
+ *   เลื่อนภาพ = กดลูกกลิ้งค้างแล้วลาก · โหมด "ดูชนิดฝี" ระบายสีชิ้นตามชนิดฝี + เส้นประส้ม = ชิ้นที่เก็บขอบ
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -21,12 +23,12 @@ import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers
 import { ART_ACCEPT } from "@/lib/block-print-ai";
 import { skippedNote } from "@/components/block-print/shared";
 import { opsToSvgPath, pieceShapes, type BlockPiece } from "@/lib/block-print";
-import { buildPlan, cleanSettings, colorsOf, designBox, FABRICS, isActive, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
+import { AUTO_SATIN_MAX, buildPlan, cleanSettings, colorsOf, designBox, FABRICS, isActive, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
 import { moveHandle, pieceHandles, planFrame, reorderSequence, textPiece, type Handle } from "@/lib/embroidery-edit";
 import type { DirLine } from "@/lib/embroidery-satin";
 import { StitchPreview, type PreviewView } from "./stitch-preview";
 import { SequenceList } from "./sequence-list";
-import { PiecePanel, type EditTool } from "./piece-panel";
+import { PiecePanel, type EditTool, type SimilarBy } from "./piece-panel";
 import { TextPieceModal, type TextResult } from "./text-modal";
 import { ThreadPalette } from "./thread-palette";
 import { readLogoFile, SKIPPED_KEY } from "./list";
@@ -48,6 +50,10 @@ const keepScale = (oldPieces: BlockPiece[], newPieces: BlockPiece[], st: EmbSett
 };
 type Meta = { name: string; note: string; parent: ParentSkuPickerValue | null };
 
+/** โหมดดูชนิดฝี: สีระบายตามชนิดฝี */
+const TYPE_TINT: Record<string, { c: string; th: string }> = {
+  fill: { c: "#3b82f6", th: "ถมเต็ม" }, satin: { c: "#a855f7", th: "ซิกแซก" }, run: { c: "#16a34a", th: "เดินเส้น" }, run3: { c: "#0d9488", th: "เดินเส้น 3 ทบ" },
+};
 const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm focus:border-indigo-400 focus:outline-none disabled:bg-slate-50";
 
 export function EmbroideryEditor({ id }: { id: string }) {
@@ -72,7 +78,11 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const [advanced, setAdvanced] = useState(false);
   const [askTrash, setAskTrash] = useState(false);
   const [skipped, setSkipped] = useState<string[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** ชิ้นที่เลือก (หลายชิ้นได้) · ลากทิศ/แก้จุด ใช้ได้เมื่อเลือกชิ้นเดียว */
+  const [selIds, setSelIds] = useState<string[]>([]);
+  const selectedId = selIds.length === 1 ? selIds[0] : null;
+  const setSelectedId = (id: string | null) => setSelIds(id ? [id] : []);
+  const [typeView, setTypeView] = useState(false);
   const [focus, setFocus] = useState<{ key: string; box: BoxMm } | null>(null);
   const [tool, setTool] = useState<EditTool>("select");
   const [compare, setCompare] = useState(false);
@@ -168,6 +178,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") { e.preventDefault(); redo(); }
+      else if (e.key === "Escape") setSelIds([]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -260,6 +271,23 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const density = DENSITY.find((d) => Math.abs(d.fill - st.fill_spacing) < 0.001 && Math.abs(d.satin - st.satin_spacing) < 0.001)?.key ?? "custom";
   const wgroups = warningGroups(plan, st.width_mm);
   const sel = selectedId ? plan.pieces.find((p) => p.id === selectedId) ?? null : null;
+  const selInfos = selIds.map((i) => plan.pieces.find((p) => p.id === i)).filter((p): p is NonNullable<typeof p> => !!p);
+  /** คลิกชิ้น: additive = เพิ่ม/เอาออก · ไม่ใช่ = เลือกชิ้นเดียว (คลิกที่ว่าง = ยกเลิก) */
+  const pickPiece = (id: string | null, additive: boolean) => {
+    if (!additive) { setSelIds(id ? [id] : []); return; }
+    if (!id) return;
+    setSelIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+    setTool("select");
+  };
+  const boxSelect = (ids: string[], additive: boolean) => { setSelIds((cur) => (additive ? [...cur, ...ids.filter((i) => !cur.includes(i))] : ids)); setTool("select"); };
+  const selectSimilar = (by: SimilarBy) => {
+    const b = selInfos[0]; if (!b) return;
+    const ids = plan.pieces.filter((p) => p.type !== "skip" && (by === "color" ? p.color === b.color : by === "type" ? p.type === b.type : Math.abs(p.width - b.width) <= Math.max(0.3, b.width * 0.3))).map((p) => p.id);
+    setSelIds(ids); setTool("select");
+    toast.success(`เลือก ${ids.length} ชิ้นที่${by === "color" ? "สีเดียวกัน" : by === "type" ? "ชนิดฝีเดียวกัน" : "กว้างพอ ๆ กัน"}แล้ว`);
+  };
+  const thinFill = plan.pieces.filter((p) => p.type === "fill" && p.width < AUTO_SATIN_MAX);
+  const tint = typeView ? { fill: Object.fromEntries(plan.pieces.filter((p) => TYPE_TINT[p.type]).map((p) => [p.id, TYPE_TINT[p.type].c])), edged: true } : null;
   const activeColors = colorsOf(snap.pieces, true);
   const setTypeMany = (ids: string[], t: StitchType | null) => edit((s) => { const pt = { ...s.piece_types }; for (const i of ids) { if (t) pt[i] = t; else delete pt[i]; } return { ...s, piece_types: pt }; });
   const piecesOfColor = (c: string) => snap.pieces.filter((p) => (p.color ?? "#000000") === c).length;
@@ -287,10 +315,20 @@ export function EmbroideryEditor({ id }: { id: string }) {
     for (const [k, v] of Object.entries(patch)) { if (v == null || (typeof v === "number" && !Number.isFinite(v))) delete po[k]; else po[k] = v; }
     return { ...s, piece_opts: { ...s.piece_opts, [pid]: po as PieceOpt } };
   });
-  const resetPiece = (pid: string) => edit((s) => {
+  const resetPieces = (pids: string[]) => edit((s) => {
     const po = { ...s.piece_opts }, pt = { ...s.piece_types };
-    delete po[pid]; delete pt[pid];
+    for (const pid of pids) { delete po[pid]; delete pt[pid]; }
     return { ...s, piece_opts: po, piece_types: pt };
+  });
+  /** ตั้งค่ารายชิ้นหลายชิ้นพร้อมกัน (1 ครั้ง = ย้อนกลับได้ทีเดียว) */
+  const setOptMany = (pids: string[], patch: Partial<Record<keyof PieceOpt, unknown>>) => edit((s) => {
+    const all = { ...s.piece_opts };
+    for (const pid of pids) {
+      const po: Record<string, unknown> = { ...(all[pid] ?? {}) };
+      for (const [k, v] of Object.entries(patch)) { if (v == null || (typeof v === "number" && !Number.isFinite(v))) delete po[k]; else po[k] = v; }
+      all[pid] = po as PieceOpt;
+    }
+    return { ...s, piece_opts: all };
   });
   /**
    * เปลี่ยนสีด้ายของชิ้น (ids) → สีใหม่ · ค่าตั้งของสีเดิม (ชนิดฝี/มุม/ปัก) ตามไปด้วย · เลือกจากจานด้าย = ใส่รหัสด้ายให้
@@ -316,7 +354,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
     });
     toast.success(`เปลี่ยนสีด้าย ${ids.length} ชิ้นแล้ว${label ? ` (${label})` : ""} — ย้อนกลับได้`);
   };
-  const pickTool = (t: EditTool) => { if (t !== "select" && !sel) { toast.error("คลิกเลือกชิ้นในภาพ หรือในรายการลำดับปักก่อน"); return; } setTool(t); setDraft(null); };
+  const pickTool = (t: EditTool) => { if (t !== "select" && !sel) { toast.error(selIds.length > 1 ? "ลากทิศ/แก้จุด ทำได้ทีละชิ้น — คลิกเลือกชิ้นเดียวก่อน" : "คลิกเลือกชิ้นในภาพ หรือในรายการลำดับปักก่อน"); return; } setTool(t); setDraft(null); };
   /** ลากเส้นทิศฝีเข็มบนชิ้นที่เลือก (พิกัดงาน → เก็บเป็นพิกัดไฟล์) */
   const onDraw = (e: { phase: "down" | "move" | "up"; x: number; y: number }) => {
     if (!sel) return;
@@ -417,8 +455,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
         {/* ───── รายการชิ้นตามลำดับปัก (แถบซ้าย · จอแคบอยู่ใต้ภาพ) ───── */}
         {!shopOnly && (
           <div className="order-2 lg:order-none">
-            <SequenceList plan={plan} custom={st.sequence.length > 0} selectedId={selectedId} canEdit={canEdit}
-              onSelect={(pid) => { setSelectedId(pid); const p = plan.pieces.find((x) => x.id === pid); if (p) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
+            <SequenceList plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
+              onSelect={(pid, add) => { pickPiece(pid, add); const p = plan.pieces.find((x) => x.id === pid); if (p && !add) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
               onReorder={(from, to) => edit((s) => ({ ...s, sequence: reorderSequence(s.sequence, plan.pieces.map((p) => p.id), from, to) }))}
               onAuto={() => edit((s) => ({ ...s, sequence: [] }))} />
           </div>
@@ -446,8 +484,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
                 <StitchPreview plan={shopPlan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={boardH(420)} /></div>
             </div>
           ) : (
-            <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} selectedId={viewing ? null : selectedId} focus={viewing ? null : focus}
-              onPick={canEdit && !viewing ? setSelectedId : undefined} height={boardH(480)}
+            <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} selectedIds={viewing ? [] : selIds} focus={viewing ? null : focus} tint={viewing ? null : tint}
+              onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardH(480)}
               drawMode={tool === "dir" && !!sel && !viewing} onDraw={onDraw} overlay={overlay}
               controls={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
               {canEdit && !shopOnly && <BoardToolbox prefKey="embroidery_toolbox" groups={toolGroups} />}
@@ -462,16 +500,35 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={real} onChange={(e) => setReal(e.target.checked)} /> เหมือนด้ายจริง</label>
             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={grid} onChange={(e) => setGrid(e.target.checked)} /> ตาราง มม.</label>
             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={showJumps} onChange={(e) => setShowJumps(e.target.checked)} /> เส้นกระโดด</label>
+            {!viewing && <label className="inline-flex items-center gap-1"><input type="checkbox" checked={typeView} onChange={(e) => setTypeView(e.target.checked)} /> ดูชนิดฝี</label>}
           </div>
-
-          {sel && !viewing && (
-            <PiecePanel info={sel} opt={selOpt} typeSet={st.piece_types[sel.id]} canEdit={canEdit} tool={tool} setTool={pickTool}
-              sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === sel.color).length}
-              onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === sel.color).map((p) => p.id) : [sel.id], h, label)}
-              onType={(t) => setPieceType(sel.id, t)} onOpt={(patch) => setPieceOpt(sel.id, patch)} onReset={() => resetPiece(sel.id)}
-              onClose={() => { setSelectedId(null); setTool("select"); }} />
+          {typeView && !viewing && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+              {Object.entries(TYPE_TINT).map(([k, v]) => (
+                <span key={k} className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: v.c, opacity: 0.6 }} />{v.th} ({plan.pieces.filter((p) => p.type === k).length})</span>
+              ))}
+              <span className="inline-flex items-center gap-1"><span className="h-0 w-4 border-t-2 border-dashed border-orange-600" />เก็บขอบ ({plan.pieces.filter((p) => p.edged).length})</span>
+            </div>
           )}
-          {!sel && canEdit && !shopOnly && <p className="text-[11px] text-slate-400">คลิกชิ้นในภาพ (หรือในรายการลำดับปัก) เพื่อตั้งค่ารายชิ้น · ลากทิศฝีเข็ม · แก้จุด</p>}
+          {canEdit && !viewing && thinFill.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <Icon name="warning" /> {thinFill.length} ชิ้นแคบ (ต่ำกว่า {AUTO_SATIN_MAX} มม.) แต่เป็นถมเต็ม — ขอบมักหยัก ซิกแซกจะเนียนกว่า
+              <button type="button" onClick={() => setSelIds(thinFill.map((p) => p.id))} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">เลือกชิ้นเหล่านี้</button>
+              <button type="button" onClick={() => { setTypeMany(thinFill.map((p) => p.id), "satin"); toast.success(`เปลี่ยน ${thinFill.length} ชิ้นเป็นซิกแซกแล้ว — ย้อนกลับได้ (Ctrl+Z)`); }} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">เปลี่ยนเป็นซิกแซกทั้งหมด</button>
+            </div>
+          )}
+
+          {selInfos.length > 0 && !viewing && (() => {
+            const ids = selInfos.map((p) => p.id), first = selInfos[0];
+            return (
+              <PiecePanel infos={selInfos} opts={ids.map((i) => st.piece_opts[i] ?? {})} typeSets={ids.map((i) => st.piece_types[i])} canEdit={canEdit} tool={tool} setTool={pickTool}
+                sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === first.color).length}
+                onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === first.color).map((p) => p.id) : ids, h, label)}
+                onType={(t) => setTypeMany(ids, t)} onOpt={(patch) => setOptMany(ids, patch)} onReset={() => resetPieces(ids)} onSimilar={selectSimilar}
+                onClose={() => { setSelIds([]); setTool("select"); }} />
+            );
+          })()}
+          {!selInfos.length && canEdit && !shopOnly && <p className="text-[11px] text-slate-400">คลิกชิ้นในภาพ (หรือในรายการลำดับปัก) เพื่อตั้งชนิดฝี/เก็บขอบ · Shift+คลิก หรือลากกรอบ = เลือกหลายชิ้น · กดลูกกลิ้งค้างแล้วลาก = เลื่อนภาพ</p>}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <Stat label="ฝีเข็ม" value={fmtNum(vplan.stitches)} />

@@ -431,3 +431,33 @@ describe("รอบ 5: ถมเต็มเลี้ยวตามเส้น
     expect(turningFill([[[0, 0], [10, 0], [10, 10], [0, 10]]], "nonzero", [[0, 0, 10, 0]], { spacing: 0.45, len: 3.5, comp: 0 })).toBeNull();
   });
 });
+
+describe("ตั้งชนิดฝี/เก็บขอบรายชิ้น", () => {
+  const thin = rect("t", 0, 0, 3, 30);
+  const base = (po: Record<string, unknown> = {}, type = "fill") => cleanSettings({ ...defaultSettings([thin], 3), width_mm: 3, piece_types: { t: type }, piece_opts: Object.keys(po).length ? { t: po } : {} }, [thin]);
+  it("เดินเส้น 3 ทบ ≈ 3 เท่าของเดินเส้น", () => {
+    const r1 = buildPlan([thin], base({}, "run")).pieces[0].stitches;
+    const r3 = buildPlan([thin], base({}, "run3")).pieces[0].stitches;
+    expect(r3).toBeGreaterThan(r1 * 2.5);
+  });
+  it("edge none = ไม่มีขอบ · run = มีขอบ · satin = ขอบซิกแซก (ฝีมากกว่าเดินเส้น)", () => {
+    const none = buildPlan([thin], base({ edge: "none" })).stitches;
+    const run = buildPlan([thin], base({ edge: "run" })).stitches;
+    const sat = buildPlan([thin], base({ edge: "satin", edge_mm: 0.8 })).stitches;
+    expect(run).toBeGreaterThan(none);
+    expect(sat).toBeGreaterThan(run);
+  });
+  it("ทั้งงานปิดขอบ (border 0) แต่ตั้งรายชิ้น = ยังเก็บขอบ", () => {
+    const off = cleanSettings({ ...base(), border_mm: 0 }, [thin]);
+    const on = cleanSettings({ ...base({ edge: "run" }), border_mm: 0 }, [thin]);
+    expect(buildPlan([thin], on).stitches).toBeGreaterThan(buildPlan([thin], off).stitches);
+  });
+  it("ซิกแซก + ตั้งเก็บขอบ = เดินเส้นรอบเพิ่ม", () => {
+    expect(buildPlan([thin], base({ edge: "run" }, "satin")).stitches).toBeGreaterThan(buildPlan([thin], base({}, "satin")).stitches);
+  });
+  it("cleanSettings: edge ค่าเพี้ยนทิ้ง · edge_mm อยู่ในช่วง", () => {
+    const s = cleanSettings({ piece_opts: { t: { edge: "zzz", edge_mm: 99 } } }, [thin]);
+    expect(s.piece_opts.t).toEqual({ edge_mm: 4 });
+    expect(cleanSettings({ piece_types: { t: "run3" } }, [thin]).piece_types).toEqual({ t: "run3" });
+  });
+});

@@ -1,8 +1,10 @@
 "use client";
 /**
  * 🧵 ภาพตัวอย่างฝีเข็ม — วาดคำสั่งเครื่องปักลงแคนวาส (ด้ายตามสีที่ปัก · เส้นกระโดดประจาง ๆ · พื้นตามสีผ้า)
- *   ซูม: Ctrl/⌘ + ล้อเมาส์ (ตรงจุดที่ชี้ · หมุนเฉย ๆ = หน้าเว็บเลื่อนตามปกติ — ชุดกระดาน board-kit) · ถ่างสองนิ้ว · ปุ่ม + − พอดีจอ 1:1 (ขนาดจริงบนจอ) · ลาก = เลื่อน · แผนที่ย่อมุมขวาล่าง (คลิก = ไปตรงนั้น)
- *   คลิกชิ้น → onPick(id) (หาชิ้นด้วย pieceAt) · selectedId = ไฮไลต์ขอบชิ้น · focus = ซูมไปกรอบนั้น (เปลี่ยน focus.key = ซูมใหม่)
+ *   ซูม: Ctrl/⌘ + ล้อเมาส์ (ตรงจุดที่ชี้ · หมุนเฉย ๆ = หน้าเว็บเลื่อนตามปกติ — ชุดกระดาน board-kit) · ถ่างสองนิ้ว · ปุ่ม + − พอดีจอ 1:1 (ขนาดจริงบนจอ) · แผนที่ย่อมุมขวาล่าง (คลิก = ไปตรงนั้น)
+ *   เลื่อนภาพ: กดลูกกลิ้ง (ปุ่มกลาง) ค้างแล้วลาก (เจ้าของสั่ง 2026-12-04) · นิ้วเดียวบนจอสัมผัส · ไม่มี onBoxSelect = ลากเมาส์ซ้ายเลื่อนได้เหมือนเดิม
+ *   คลิกชิ้น → onPick(id, additive) (หาชิ้นด้วย pieceAt · Ctrl/Shift = เพิ่ม/เอาออก) · onBoxSelect = ลากกรอบเมาส์ซ้ายเลือกหลายชิ้น (ชิ้นที่มีจุดขอบอยู่ในกรอบ)
+ *   selectedId / selectedIds = ไฮไลต์ขอบชิ้น · tint = ระบายสีชิ้นตามชนิดฝี (โหมดดูชนิดฝี) · focus = ซูมไปกรอบนั้น (เปลี่ยน focus.key = ซูมใหม่)
  *   ไม่ใช้ useCanvasZoom ของบล็อกพิมพ์: ตัวนั้นขยายกล่อง SVG ให้เลื่อนดู — ฝีเข็มหลายหมื่นเส้นต้องวาดแคนวาสเท่าจอแล้วแปลงพิกัดเอง (แคนวาสขยาย 8 เท่ากินหน่วยความจำ)
  *   upto = วาดถึงคำสั่งที่เท่าไร (แถบเล่นลำดับการปัก) · ไม่ใส่ = ทั้งหมด
  *   real = ภาพเหมือนด้ายจริง (ด้ายหนา + เงามัน + เงาตก) · false = เส้นบางดูโครงฝีเข็ม
@@ -95,9 +97,11 @@ export function drawPlan(g: CanvasRenderingContext2D, plan: EmbPlan, k: number, 
   return { px, py };
 }
 
-export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", selectedId, onPick, focus, real = true, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
+export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
   plan: EmbPlan; upto?: number; showJumps?: boolean; height?: number; fabric?: string; real?: boolean;
-  selectedId?: string | null; onPick?: (id: string | null) => void; focus?: { key: string; box: BoxMm } | null; className?: string;
+  selectedId?: string | null; selectedIds?: string[]; onPick?: (id: string | null, additive: boolean) => void;
+  /** ลากกรอบเมาส์ซ้าย = เลือกหลายชิ้น (additive = กด Ctrl/Shift ค้าง) · ไม่ใส่ = ลากซ้ายเลื่อนภาพ */ onBoxSelect?: (ids: string[], additive: boolean) => void;
+  /** โหมดดูชนิดฝี: id ชิ้น → สีระบาย · edged = ชิ้นที่เก็บขอบ (เส้นประส้ม) */ tint?: { fill: Record<string, string>; edged?: boolean } | null; focus?: { key: string; box: BoxMm } | null; className?: string;
   /** โหมดวาด (เช่น ลากเส้นทิศฝีเข็ม): กด/ลาก/ปล่อย ส่งพิกัดงาน (มม.) แทนการเลื่อนภาพ · ล้อเมาส์ยังซูมได้ */
   /** ตาราง มม. แบบ Tajima ใต้ฝีเข็ม */ grid?: boolean;
   drawMode?: boolean; onDraw?: (e: { phase: "down" | "move" | "up"; x: number; y: number }) => void;
@@ -156,14 +160,22 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
     if (grid) drawGrid(g, W, H, k, ox, oy, fabric);
     const end = Math.min(upto ?? plan.cmds.length, plan.cmds.length);
     const { px, py } = drawPlan(g, plan, k, ox, oy, end, showJumps, Math.max(0.6, (real ? 0.42 : 0.35) * k), real);
-    const sel = selectedId ? plan.pieces.find((p) => p.id === selectedId) : null;
-    if (sel) {
-      g.save(); g.strokeStyle = "#4f46e5"; g.lineWidth = 2; g.setLineDash([5, 3]); g.beginPath();
-      for (const r of sel.rings) { r.forEach(([x, y], i) => (i ? g.lineTo(ox + x * k, oy + y * k) : g.moveTo(ox + x * k, oy + y * k))); g.closePath(); }
-      g.stroke(); g.restore();
+    const ringPath = (rings: [number, number][][]) => { g.beginPath(); for (const r of rings) { r.forEach(([x, y], i) => (i ? g.lineTo(ox + x * k, oy + y * k) : g.moveTo(ox + x * k, oy + y * k))); g.closePath(); } };
+    if (tint) {
+      g.save(); g.globalAlpha = 0.5;
+      for (const p of plan.pieces) { const c = tint.fill[p.id]; if (!c) continue; g.fillStyle = c; ringPath(p.rings); g.fill("evenodd"); }
+      g.globalAlpha = 1;
+      if (tint.edged) { g.strokeStyle = "#ea580c"; g.lineWidth = 1.5; g.setLineDash([3, 2]); for (const p of plan.pieces) if (p.edged) { ringPath(p.rings); g.stroke(); } }
+      g.restore();
+    }
+    const selSet = new Set([...(selectedIds ?? []), ...(selectedId ? [selectedId] : [])]);
+    if (selSet.size) {
+      g.save(); g.strokeStyle = "#4f46e5"; g.lineWidth = 2; g.setLineDash([5, 3]);
+      for (const p of plan.pieces) if (selSet.has(p.id)) { ringPath(p.rings); g.stroke(); }
+      g.restore();
     }
     if (upto != null && upto < plan.cmds.length) { g.fillStyle = "#ef4444"; g.beginPath(); g.arc(px, py, 3.5, 0, Math.PI * 2); g.fill(); }
-  }, [plan, upto, showJumps, size, view, fabric, selectedId, fitK, real, grid]);
+  }, [plan, upto, showJumps, size, view, fabric, selectedId, selectedIds, tint, fitK, real, grid]);
 
   // แผนที่ย่อ (วาดใหม่เมื่องานเปลี่ยน)
   const MW = 120, MH = 80;
@@ -205,7 +217,9 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
 
   // ลากเลื่อน · ถ่างสองนิ้ว · คลิก = เลือกชิ้น
   const pts = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ moved: boolean; sx: number; sy: number; pinch?: number } | null>(null);
+  const gesture = useRef<{ moved: boolean; sx: number; sy: number; pinch?: number; mode?: "pan" | "box"; add?: boolean } | null>(null);
+  /** กรอบที่กำลังลากเลือก (px ในกล่อง) */
+  const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const planAt = (clientX: number, clientY: number): [number, number] => {
     const r = boxRef.current!.getBoundingClientRect();
     const k = fitK() * viewRef.current.z;
@@ -213,10 +227,14 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
   };
   const drawing = useRef(false);
   const onDown = (e: React.PointerEvent) => {
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    if (e.button === 2) return;
+    if (e.button === 1) e.preventDefault();   // ปุ่มกลาง: กันเบราว์เซอร์เข้าโหมดเลื่อนอัตโนมัติ
+    try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* ตัวชี้หลุดไปแล้ว */ }
     if (drawMode && onDraw && pts.current.size === 0 && e.button === 0) { drawing.current = true; const [x, y] = planAt(e.clientX, e.clientY); onDraw({ phase: "down", x, y }); return; }
     pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.current.size === 1) gesture.current = { moved: false, sx: e.clientX, sy: e.clientY };
+    // ปุ่มกลาง = เลื่อน · เมาส์ซ้าย + มีลากกรอบ = เลือกกรอบ · นิ้ว/ไม่มีลากกรอบ = เลื่อนแบบเดิม
+    const mode = e.button === 1 ? "pan" : e.pointerType === "mouse" && onBoxSelect ? "box" : "pan";
+    if (pts.current.size === 1) gesture.current = { moved: false, sx: e.clientX, sy: e.clientY, mode, add: e.ctrlKey || e.metaKey || e.shiftKey };
     if (pts.current.size === 2) { const [a, b] = [...pts.current.values()]; gesture.current = { moved: true, sx: 0, sy: 0, pinch: Math.hypot(a.x - b.x, a.y - b.y) }; }
   };
   const onMove = (e: React.PointerEvent) => {
@@ -233,6 +251,11 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
       return;
     }
     if (Math.hypot(e.clientX - gs.sx, e.clientY - gs.sy) > 4) gs.moved = true;
+    if (gs.moved && gs.mode === "box") {
+      const r = boxRef.current!.getBoundingClientRect();
+      setMarquee({ x0: gs.sx - r.left, y0: gs.sy - r.top, x1: e.clientX - r.left, y1: e.clientY - r.top });
+      return;
+    }
     if (gs.moved) {
       const k = fitK() * viewRef.current.z;
       const dx = (e.clientX - prev.x) / k, dy = (e.clientY - prev.y) / k;
@@ -244,12 +267,19 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
     pts.current.delete(e.pointerId);
     const gs = gesture.current;
     if (pts.current.size === 0) {
-      if (gs && !gs.moved && onPick) {
+      if (gs && gs.mode === "box" && gs.moved && onBoxSelect) {
+        // ชิ้นที่มีจุดขอบอยู่ในกรอบ (แตะ ไม่ต้องครอบทั้งชิ้น — วงกลมใหญ่ไม่ต้องลากทั้งงาน)
+        const [ax, ay] = planAt(gs.sx, gs.sy), [bx, by] = planAt(e.clientX, e.clientY);
+        const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y0 = Math.min(ay, by), y1 = Math.max(ay, by);
+        const ids = plan.pieces.filter((p) => p.type !== "skip" && p.rings.some((r) => r.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1))).map((p) => p.id);
+        onBoxSelect(ids, !!gs.add);
+      } else if (gs && !gs.moved && gs.mode !== undefined && e.button !== 1 && onPick) {
         const r = boxRef.current!.getBoundingClientRect();
         const k = fitK() * viewRef.current.z;
         const x = viewRef.current.cx + (e.clientX - r.left - size.w / 2) / k, y = viewRef.current.cy + (e.clientY - r.top - size.h / 2) / k;
-        onPick(pieceAt(plan, x, y, 6 / k)?.id ?? null);
+        onPick(pieceAt(plan, x, y, 6 / k)?.id ?? null, !!gs.add);
       }
+      setMarquee(null);
       gesture.current = null;
     }
   };
@@ -264,8 +294,13 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
   return (
     <div className={`relative w-full overflow-hidden rounded-lg border border-slate-200 ${className}`} style={{ height }}>
       <div ref={boxRef} className="absolute inset-0 select-none" style={{ touchAction: "none", cursor: drawMode ? "crosshair" : onPick ? "pointer" : "grab" }}
-        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}>
         <canvas ref={ref} className="block" />
+        {marquee && (
+          <div className="pointer-events-none absolute border border-indigo-500 bg-indigo-500/10"
+            style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1), width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />
+        )}
       </div>
       {overlay && (() => {
         const k = k0 * view.z, ox = size.w / 2 - view.cx * k, oy = size.h / 2 - view.cy * k;
@@ -284,7 +319,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
       </div>
       <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1.5 text-[11px]">
         <span className="rounded-full bg-white/90 px-2 py-0.5 text-slate-600 shadow-sm">{zoomPct}%</span>
-        <span className="hidden rounded-full bg-white/90 px-2 py-0.5 text-slate-500 shadow-sm sm:inline">Ctrl + ล้อเมาส์ = ซูม · ลาก = เลื่อน{onPick ? " · คลิกชิ้น = ตั้งฝีเข็ม" : ""}</span>
+        <span className="hidden rounded-full bg-white/90 px-2 py-0.5 text-slate-500 shadow-sm sm:inline">Ctrl + ล้อเมาส์ = ซูม · {onBoxSelect ? "กดลูกกลิ้งค้างแล้วลาก = เลื่อน · ลากกรอบ = เลือกหลายชิ้น" : "ลาก = เลื่อน"}{onPick ? " · คลิกชิ้น = ตั้งฝีเข็ม (Shift = เลือกเพิ่ม)" : ""}</span>
       </div>
       {(
         <div className="absolute bottom-2 right-2 overflow-hidden rounded-md border border-slate-200 shadow-sm" style={{ width: MW, height: MH, visibility: view.z > 1.05 ? "visible" : "hidden" }}
