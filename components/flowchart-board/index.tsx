@@ -75,10 +75,14 @@ import { StorageRuleModal, useStorageRules } from "./rule-modal";
 import { AppIconModal, type AppIconPick } from "./app-icon-modal";
 import { useToast } from "@/components/toast";
 import { useVoiceStatus } from "@/components/voice-assistant/fab";
+import { sceneToMarkdown } from "@/lib/flowchart-markdown";
 import { applyBoardOps, boardResultLine, summarizeBoard, type BoardApplyResult, type BoardRefMap, type BoardVoiceOp } from "@/lib/flowchart-voice";
 
 // 🎤 แผงสั่งด้วยเสียง — โหลดเฉพาะตอนกดปุ่ม
 const BoardVoicePanel = dynamic(() => import("./voice-panel").then((m) => m.BoardVoicePanel), { ssr: false });
+const BoardMdImportPanel = dynamic(() => import("./md-import-panel").then((m) => m.BoardMdImportPanel), { ssr: false });
+/** ไฟล์ที่ลากมาวางแล้วเปิดหน้าต่างนำเข้า md */
+const MD_DROP_RE = /.(md|markdown|txt)$/i;
 /** id กล่อง/เส้น "ภาพร่าง" ของคำสั่งเสียง (โชว์อย่างเดียว ไม่อยู่ใน nodes/edges — ไม่ถูกบันทึก) */
 const VG = "vg:";
 
@@ -200,6 +204,9 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   // 🎤 สั่งด้วยเสียง (เจ้าของเลือกแบบ B + ข้อ 1-5 · 2026-12-04): ปุ่มบนแถบ → แผง → ภาพร่างเส้นประ → กด "ใส่ลงกระดาน"
   const voice = useVoiceStatus();
   const [voiceOpen, setVoiceOpen] = useState(false);
+  // นำเข้า md (เจ้าของเลือกแบบ B + ข้อ 1-6 · 2026-12-04) — ใช้ภาพร่าง/ใส่ลงกระดานตัวเดียวกับสั่งด้วยเสียง · เปิดได้ทีละหน้าต่าง
+  const [mdOpen, setMdOpen] = useState(false);
+  const [mdSeed, setMdSeed] = useState<{ key: number; text: string; name?: string } | null>(null);
   const [voicePrev, setVoicePrev] = useState<{ ops: BoardVoiceOp[]; refs: BoardRefMap; result: BoardApplyResult } | null>(null);
   // 🔷 รูปทรง flowchart (เจ้าของสั่ง 2026-11-21): แผง "รูปทรง ▾" · ใช้ล่าสุดจำต่อเครื่อง
   const [shapeOpen, setShapeOpen] = useState(false);
@@ -837,7 +844,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     const gid = (id: string) => (ghostOf.has(id) ? VG + id : id);
     const ghosts = [...ghostOf].flatMap((id) => { const n = byId.get(id); return n ? [{
       id: VG + n.id, type: n.type, position: n.position, width: n.width, height: n.height, data: n.data, className: "fc-voice-ghost",
-      draggable: false, selectable: false, connectable: false, deletable: false, focusable: false, zIndex: 5,
+      draggable: false, selectable: false, connectable: false, deletable: false, focusable: false, zIndex: n.type === "zone" ? 4 : 5,
     } as FlowRFNode] : []; });
     const fresh = new Set(r.newEdges);
     const ghostEdges: Edge[] = r.scene.edges.filter((e) => fresh.has(e.id)).map((e) => ({
@@ -987,10 +994,17 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         {/* แถบเครื่องมือ — โชว์ค้างเสมอ แม้อยู่ในเต็มจอแบบซ่อนแถบ (เจ้าของสั่ง 2026-11-19 ข้อ 5) */}
         <div className="flex flex-wrap items-center gap-0.5 border-b border-slate-200 px-2 py-1">
           {!readOnly && voice?.enabled && (
-            <button type="button" onClick={() => { setVoiceOpen((o) => !o); if (voiceOpen) setVoicePrev(null); }} aria-expanded={voiceOpen}
+            <button type="button" onClick={() => { setVoiceOpen((o) => !o); setMdOpen(false); setVoicePrev(null); }} aria-expanded={voiceOpen}
               className={`${tb} mr-1 border ${voiceOpen ? "border-blue-400 bg-blue-50 text-blue-700" : "border-blue-200 text-blue-700 hover:bg-blue-50"}`}
               title={t("สั่งกระดานด้วยเสียง — เพิ่มกล่อง · เพิ่มข้อ · เชื่อมเส้น · เปลี่ยนชื่อ/สี · จัดเรียง (ดูภาพร่างก่อนใส่)", "Voice commands — add boxes, items, lines, rename, arrange (preview first)")}>
               <Icon value="i:microphone" />{t("สั่งด้วยเสียง", "Voice")}
+            </button>
+          )}
+          {!readOnly && (
+            <button type="button" onClick={() => { setMdOpen((o) => !o); setVoiceOpen(false); setVoicePrev(null); }} aria-expanded={mdOpen}
+              className={`${tb} mr-1 border ${mdOpen ? "border-emerald-400 bg-emerald-50 text-emerald-700" : "border-emerald-200 text-emerald-700 hover:bg-emerald-50"}`}
+              title={t("นำเข้า md — วางข้อความที่คุยกับ Claude / ChatGPT หรือไฟล์ .md เป็นกล่อง/ข้อ/เส้น (ดูภาพร่างก่อนใส่) · ส่งออกกระดานเป็น .md ก็ได้", "Import Markdown from Claude / ChatGPT as boxes, items and lines (preview first) · export as .md")}>
+              <Icon value="i:file-import" />{t("นำเข้า md", "Import md")}
             </button>
           )}
           {!readOnly && FLOW_KINDS.filter((k) => k !== "shape").map((k) => {
@@ -1179,8 +1193,18 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             setNextMenu((cur) => (cur && cur.id === id && cur.side === side ? null : { id, side, x: e.clientX - r.left, y: e.clientY - r.top }));
           }}
           onPointerLeave={() => { pointerRef.current = null; }}
-          onDragOver={(e) => { if (!readOnly && e.dataTransfer.types.includes(SHAPE_DRAG_MIME)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+          onDragOver={(e) => { if (!readOnly && (e.dataTransfer.types.includes(SHAPE_DRAG_MIME) || e.dataTransfer.types.includes("Files"))) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
           onDrop={(e) => {
+            // ลากไฟล์ .md / .txt มาวาง → เปิดหน้าต่างนำเข้า md พร้อมข้อความ (ข้อเสนอ 2) · ไฟล์ชนิดอื่น = กันเบราว์เซอร์เปิดไฟล์ทับหน้า
+            const file = e.dataTransfer.files?.[0];
+            if (file) {
+              e.preventDefault();
+              if (readOnly) return;
+              if (!MD_DROP_RE.test(file.name)) { pushToast("info", t("ลากวางได้เฉพาะไฟล์ .md / .txt (นำเข้าเป็นกล่อง) — รูป/ไฟล์อื่นใช้กล่องโฟลเดอร์แทน", "Only .md / .txt files can be dropped here")); return; }
+              if (file.size > 1_000_000) { pushToast("error", t("ไฟล์ใหญ่เกิน 1 MB", "File is over 1 MB")); return; }
+              void file.text().then((text) => { setVoiceOpen(false); setVoicePrev(null); setMdOpen(true); setMdSeed({ key: Date.now(), text, name: file.name }); });
+              return;
+            }
             const k = e.dataTransfer.getData(SHAPE_DRAG_MIME);
             if (readOnly || !k) return;
             e.preventDefault();
@@ -1239,6 +1263,11 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
           {voiceOpen && !readOnly && voice?.enabled && (
             <BoardVoicePanel t={t} listen={voice.listen} entity={`${entityType}/${entityId}`} selectedCount={selectedIds.length}
               getBoard={voiceGetBoard} preview={voicePreview} apply={voiceApply} cancel={voiceCancel} onClose={() => setVoiceOpen(false)} />
+          )}
+          {mdOpen && !readOnly && (
+            <BoardMdImportPanel t={t} entity={`${entityType}/${entityId}`} fileName={fileName} aiEnabled={!!voice?.enabled} seed={mdSeed}
+              getBoard={voiceGetBoard} getMarkdown={() => sceneToMarkdown(sceneRef.current)} preview={voicePreview} apply={voiceApply} cancel={voiceCancel}
+              onClose={() => { setMdOpen(false); setMdSeed(null); }} notify={(m, v) => pushToast(v ?? "success", m)} />
           )}
           {/* ➕ เมนูขั้นตอนต่อไป (กดจุดข้างกล่อง) — ชนิดที่ใช้ล่าสุดขึ้นก่อน */}
           {nextMenu && !readOnly && (() => {

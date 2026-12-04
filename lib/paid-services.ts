@@ -110,8 +110,8 @@ export const PAID_SERVICES: PaidService[] = [
     offBehavior: "สลับไปใช้ตัวฟังฟรีของเบราว์เซอร์ (Chrome/Edge/Safari) · เบราว์เซอร์ที่ไม่มีให้พิมพ์แทน",
     costHint: "~0.01–0.02 บาท/คำสั่ง (พูด ~5 วินาที · ตามรุ่นที่เลือก)", files: ["app/api/voice-assistant/transcribe/route.ts"], providerChoices: TRANSCRIBE_CHOICES },
   { key: "ai.voice_assistant", th: "ผู้ช่วยเสียง — เข้าใจคำสั่ง (เปิดหน้า · เพิ่ม SKU · ทำรายละเอียดสินค้า · ตั้งคำสั่งที่ /admin/voice-assistant)", en: "Voice assistant — understand commands", group: "ทั่วทั้งระบบ",
-    usedAt: "ปุ่มไมค์มุมจอ (ทุกหน้า) + ปุ่ม \"สั่งด้วยเสียง\" บนกระดานแผนผัง — ปิดฟีเจอร์นี้ = ปุ่มไมค์ซ่อน · ช่วงทดลอง \"ทุกคน\" = เฉพาะแอดมิน → เปิดให้คนอื่นที่ \"ใครใช้ได้ → เฉพาะที่เลือก\"", provider: "openai", kind: "ai_chat",
-    offBehavior: "ปุ่มไมค์มุมจอ + ปุ่มสั่งด้วยเสียงบนกระดานซ่อน · ทำงานผ่านเมนูได้ตามปกติ",
+    usedAt: "ปุ่มไมค์มุมจอ (ทุกหน้า) + ปุ่ม \"สั่งด้วยเสียง\" และ \"จัดด้วย AI\" (หน้าต่างนำเข้า md) บนกระดานแผนผัง — ปิดฟีเจอร์นี้ = ปุ่มไมค์ซ่อน · ช่วงทดลอง \"ทุกคน\" = เฉพาะแอดมิน → เปิดให้คนอื่นที่ \"ใครใช้ได้ → เฉพาะที่เลือก\"", provider: "openai", kind: "ai_chat",
+    offBehavior: "ปุ่มไมค์มุมจอ + ปุ่มสั่งด้วยเสียง/จัดด้วย AI บนกระดานซ่อน (นำเข้า md แบบแปลงในเครื่องยังใช้ได้) · ทำงานผ่านเมนูได้ตามปกติ",
     costHint: "~0.03 บาท/คำสั่ง (gpt-6-luna) · ~0.5 บาท (รุ่นใหญ่)", files: ["app/api/voice-assistant/command/route.ts", "app/api/voice-assistant/board/route.ts"], costProfile: { in: 4500, out: 300 } },
   // ── คอนเทนต์ / การตลาด
   { key: "ai.caption", modelTier: "main", th: "เขียนแคปชั่น AI", en: "AI captions", group: "คอนเทนต์ / การตลาด",

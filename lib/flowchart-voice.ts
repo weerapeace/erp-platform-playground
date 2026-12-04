@@ -21,9 +21,10 @@ export const VOICE_NODE_KINDS = ["step", "text", "start", "question", "note", "t
 export type VoiceNodeKind = (typeof VOICE_NODE_KINDS)[number];
 const ITEM_KINDS = new Set<FlowKind>(["todo", "bullet"]);
 
-export type VoiceItem = { text: string; lv?: 1 | 2 };
+/** desc = บรรทัดคำอธิบาย (ไม่มีช่องติ๊ก) — ใช้ตอนนำเข้า md */
+export type VoiceItem = { text: string; lv?: 1 | 2; desc?: true };
 export type BoardVoiceOp =
-  | { op: "add_node"; ref: string; kind: VoiceNodeKind; label: string; color?: FlowColor; items?: VoiceItem[]; near?: string; side?: FlowSide }
+  | { op: "add_node"; ref: string; kind: VoiceNodeKind; label: string; color?: FlowColor; items?: VoiceItem[]; near?: string; side?: FlowSide; num?: true }
   | { op: "add_items"; node: string; items: VoiceItem[] }
   | { op: "connect"; from: string; to: string; label?: string }
   | { op: "rename"; node: string; label: string }
@@ -32,7 +33,9 @@ export type BoardVoiceOp =
   | { op: "remove_item"; item: string }
   | { op: "delete"; node: string }
   | { op: "move"; node: string; near: string; side: FlowSide }
-  | { op: "arrange"; dir: "row" | "column"; nodes?: string[] };
+  | { op: "arrange"; dir: "row" | "column"; nodes?: string[] }
+  /** จัดกล่องใหม่เป็นก้อนเดียว (ขวาของของเดิม / กลางจอถ้ากระดานว่าง) + ครอบกรอบโซน — ใช้ตอนนำเข้า md (ไม่เปิดให้ AI เสียง) */
+  | { op: "group"; nodes: string[]; zones?: { label: string; color?: FlowColor; nodes: string[] }[] };
 
 /** สรุปกระดานที่ส่งให้ AI (ชื่อเล่นแทน id จริง · ไม่ส่งรูป/ตำแหน่ง) */
 export type BoardSummaryNode = { ref: string; kind: string; label: string; color?: string; sel?: true; items?: { ref: string; text: string; done?: true; lv?: 1 | 2 }[] };
@@ -244,6 +247,7 @@ export function describeBoardOps(ops: BoardVoiceOp[], summary: BoardSummary): st
       case "delete": return `ลบกล่อง ${nm(op.node)} (และเส้นที่ต่ออยู่)`;
       case "move": return `ย้าย ${nm(op.node)} ไป${SIDE_TH[op.side]} ${nm(op.near)}`;
       case "arrange": return `จัดเรียง${op.nodes ? ` ${op.nodes.length} กล่อง` : "ทั้งกระดาน"} ${op.dir === "row" ? "ซ้าย → ขวา ตามเส้น" : "บน → ล่าง ตามเส้น"}`;
+      case "group": return `จัดกล่องใหม่ ${op.nodes.length} กล่องเป็นก้อนเดียว${op.zones?.length ? ` · ครอบกรอบโซน ${op.zones.length} กรอบ: ${op.zones.map((z) => q(z.label)).join(" · ")}` : ""}`;
     }
   });
 }
@@ -279,7 +283,7 @@ export function applyBoardOps(
   const find = (ref: string) => { const id = nodeId.get(ref); return id ? nodes.find((n) => n.id === id) ?? null : null; };
   const others = (skip: string) => nodes.filter((n) => n.id !== skip && n.type !== "zone").map(rectOf);
   const touch = (id: string) => { if (!added.includes(id)) changed.add(id); };
-  const mkItems = (list: VoiceItem[]): FlowTodo[] => list.map((v, i) => ({ id: newFlowId("n").replace(/^n-/, "i") + i, text: v.text, ...(v.lv ? { lv: v.lv } : {}) }));
+  const mkItems = (list: VoiceItem[]): FlowTodo[] => list.map((v, i) => ({ id: newFlowId("n").replace(/^n-/, "i") + i, text: v.text, ...(v.lv ? { lv: v.lv } : {}), ...(v.desc ? { desc: true as const } : {}) }));
   const regItems = (ref: string, node: FlowSceneNode) => {
     (node.data.items ?? []).forEach((it, i) => { const k = `${ref}.${i + 1}`; if (!itemId.has(k)) itemId.set(k, { node: node.id, item: it.id }); });
   };
@@ -304,7 +308,8 @@ export function applyBoardOps(
     switch (op.op) {
       case "add_node": {
         const items = op.items?.length ? mkItems(op.items) : [];
-        const node = makeFlowNode(op.kind, { x: 0, y: 0 }, t, { label: op.label || undefined, ...(op.color ? { color: op.color } : {}), ...(ITEM_KINDS.has(op.kind) ? { items } : {}) });
+        const node = makeFlowNode(op.kind, { x: 0, y: 0 }, t, { label: op.label || undefined, ...(op.color ? { color: op.color } : {}), ...(ITEM_KINDS.has(op.kind) ? { items } : {}), ...(op.num && op.kind === "bullet" ? { num: true } : {}) });
+        if (op.kind === "note") node.height = noteHeight(op.label);
         if (ITEM_KINDS.has(op.kind)) node.height = itemBoxHeight(op.kind, items.length);
         if (op.kind === "zone") { node.width = 520; node.height = 320; }
         const near = op.near ? find(op.near) : null;
@@ -371,9 +376,71 @@ export function applyBoardOps(
         for (const n of nodes) { const p = pos.get(n.id); if (p && (p.x !== n.position.x || p.y !== n.position.y)) { n.position = p; if (!added.includes(n.id)) moved.add(n.id); } }
         break;
       }
+      case "group": {
+        const r = groupLayout(nodes, edges, op, find, opts.center, t);
+        for (const z of r.zones) { nodes.push(z); added.push(z.id); }
+        break;
+      }
     }
   }
   return { scene: { ...scene, nodes, edges }, added, changed: [...changed].filter((id) => !removed.has(id)), removed: [...removed], moved: [...moved].filter((id) => !removed.has(id)), newEdges, skipped };
+}
+
+/** ความสูงโน้ตตามข้อความ (สูตรเดียวกับ textToFlowNode · ~30 ตัวอักษรต่อบรรทัด) */
+function noteHeight(text: string): number {
+  const rows = text.split("\n").reduce((sum, l) => sum + Math.max(1, Math.ceil(l.length / 30)), 0);
+  return Math.min(480, Math.max(FLOW_KIND_META.note.h, snap(30 + rows * 17)));
+}
+
+const ZONE_PAD = 40, ZONE_TOP = 64, BLOCK_GAP = 80;
+/**
+ * จัดกล่องในคำสั่ง group: แต่ละโซนจัดเรียงตามเส้นในก้อนของตัวเอง (ลำดับตามที่เขียน) → ซ้อนลงล่าง
+ * แล้วย้ายทั้งก้อนไปขวาของของเดิมบนกระดาน (หรือกลางจอถ้าว่าง) · คืนกรอบโซนใหม่ (ยังไม่ใส่ลงฉาก)
+ */
+function groupLayout(
+  nodes: FlowSceneNode[], edges: FlowSceneEdge[], op: Extract<BoardVoiceOp, { op: "group" }>,
+  find: (ref: string) => FlowSceneNode | null, center: { x: number; y: number }, t: (th: string, en: string) => string,
+): { zones: FlowSceneNode[] } {
+  const all = op.nodes.map(find).filter((x): x is FlowSceneNode => !!x);
+  if (!all.length) return { zones: [] };
+  const inGroup = new Set(all.map((n) => n.id));
+  const zoned = new Set<string>();
+  const blocks: { label?: string; color?: FlowColor; list: FlowSceneNode[] }[] = [];
+  const loose: FlowSceneNode[] = [];
+  for (const z of op.zones ?? []) {
+    const list = z.nodes.map(find).filter((x): x is FlowSceneNode => !!x && inGroup.has(x.id) && !zoned.has(x.id));
+    list.forEach((n) => zoned.add(n.id));
+    if (list.length) blocks.push({ label: z.label, color: z.color, list });
+  }
+  for (const n of all) if (!zoned.has(n.id)) loose.push(n);
+  if (loose.length) blocks.unshift({ list: loose });
+  // จัดในแต่ละก้อน (ตำแหน่งสมมติ = ลำดับที่เขียน → เรียงตามลำดับเดิม)
+  const placed: { label?: string; color?: FlowColor; list: FlowSceneNode[]; w: number; h: number; rel: Map<string, { x: number; y: number }> }[] = [];
+  for (const b of blocks) {
+    const pos = arrangePositions(b.list.map((n, i) => ({ id: n.id, w: n.width, h: n.height, x: i, y: i })), edges, "row");
+    let w = 0, h = 0;
+    for (const n of b.list) { const p = pos.get(n.id)!; w = Math.max(w, p.x + n.width); h = Math.max(h, p.y + n.height); }
+    const pad = b.label != null;
+    placed.push({ ...b, w: w + (pad ? ZONE_PAD * 2 : 0), h: h + (pad ? ZONE_TOP + ZONE_PAD : 0), rel: pos });
+  }
+  const totalW = Math.max(...placed.map((b) => b.w));
+  const totalH = placed.reduce((s, b) => s + b.h, 0) + BLOCK_GAP * (placed.length - 1);
+  const rest = nodes.filter((n) => !inGroup.has(n.id));
+  const ox = snap(rest.length ? Math.max(...rest.map((n) => n.position.x + n.width)) + 160 : center.x - totalW / 2);
+  const oy = snap(rest.length ? Math.min(...rest.map((n) => n.position.y)) : center.y - totalH / 2);
+  const zones: FlowSceneNode[] = [];
+  let y = oy;
+  for (const b of placed) {
+    const pad = b.label != null;
+    for (const n of b.list) { const p = b.rel.get(n.id)!; n.position = { x: snap(ox + p.x + (pad ? ZONE_PAD : 0)), y: snap(y + p.y + (pad ? ZONE_TOP : 0)) }; }
+    if (pad) {
+      const z = makeFlowNode("zone", { x: 0, y: 0 }, t, { label: b.label || t("กรอบโซน", "Zone"), ...(b.color ? { color: b.color } : {}) });
+      z.position = { x: ox, y: snap(y) }; z.width = snap(Math.max(b.w, 320)); z.height = snap(b.h);
+      zones.push(z);
+    }
+    y += b.h + BLOCK_GAP;
+  }
+  return { zones };
 }
 
 /**
