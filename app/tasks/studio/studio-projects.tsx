@@ -149,7 +149,7 @@ export function StudioProjects() {
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 md:p-5">
       {detailRow ? (
-        <ProjectDetail row={detailRow} phone={isPhone} canEdit={editable} canApprove={can.approve} busy={busyId === detailRow.id}
+        <ProjectDetail row={detailRow} phone={isPhone} sizes={data.sizes} canEdit={editable} canApprove={can.approve} busy={busyId === detailRow.id}
           onBack={() => openDetail(null)} onEdit={() => setForm({ mode: "edit", row: detailRow })}
           onStatus={(to) => void setRowStatus(detailRow, to)} />
       ) : (<>

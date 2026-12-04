@@ -1,0 +1,117 @@
+/**
+ * 🎨 Creative Studio รอบ 3 — แบบร่าง / แม่แบบ 1 ชิ้น
+ * GET    /api/studio/drafts/<id>   → { data: StudioDraft }
+ * PATCH  /api/studio/drafts/<id>   → { docs?, sizes?, name?, status?, expected_updated_at? }   บันทึกงาน / เพิ่ม-ลดขนาด / เปลี่ยนชื่อ / ส่งตรวจ
+ *                                    { restore: true } = กู้คืนจากถังขยะ
+ *   expected_updated_at = เวลาที่โหลดมา · มีคนบันทึกทับไปก่อน = 409 (ไม่ทับงานคนอื่นเงียบ ๆ)
+ * DELETE /api/studio/drafts/<id>   → ลบแบบเก็บไว้ก่อน · ?hard=1 = ลบถาวร (ของในถังขยะ + studio.manage)
+ * สิทธิ์ studio.edit · อนุมัติ/ส่งกลับแก้ = studio.approve · audit ทุกการเขียน
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { auditChangeMeta, writeAuditFor } from "@/lib/audit";
+import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
+import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, cleanSizes, isUuid } from "@/lib/creative-studio";
+import { STUDIO_DRAFTS_TABLE, canSetDraftStatus, cleanDocs, cleanDraftName, cleanDraftSizes, isDraftStatus, type DraftStatus } from "@/lib/creative-studio-drafts";
+import { loadStudioDrafts } from "@/lib/creative-studio-server";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+type Ctx = { params: Promise<{ draftId: string }> };
+const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
+
+async function load(ctx: Ctx) {
+  const { draftId } = await ctx.params;
+  if (!isUuid(draftId)) return null;
+  const { data } = await supabaseAdmin().from(STUDIO_DRAFTS_TABLE).select("*").eq("id", draftId).maybeSingle();
+  return data ? { id: draftId, before: data as Record<string, unknown> } : null;
+}
+const one = async (id: string) => (await loadStudioDrafts(supabaseAdmin(), { ids: [id] }))[0] ?? null;
+const label = (b: Record<string, unknown>) => (b.kind === "template" ? "แม่แบบ" : "แบบร่าง");
+
+export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_VIEW); if (denied) return denied;
+  const r = await load(ctx);
+  if (!r) return bad("ไม่พบแบบร่างนี้", 404);
+  return NextResponse.json({ data: await one(r.id), error: null });
+}
+
+export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const r = await load(ctx);
+  if (!r) return bad("ไม่พบแบบร่างนี้", 404);
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  const admin = supabaseAdmin();
+  const now = new Date().toISOString();
+  let uid: string | null = null;
+  try { uid = (await supabaseFromRequest(request).auth.getUser()).data.user?.id ?? null; } catch { /* */ }
+  const meta = { project_id: r.before.project_id, kind: r.before.kind, name: r.before.name, version_no: r.before.version_no };
+
+  if (body.restore === true) {
+    if (!r.before.is_active) {
+      const { error } = await admin.from(STUDIO_DRAFTS_TABLE).update({ is_active: true, deleted_at: null, updated_at: now, updated_by: uid }).eq("id", r.id);
+      if (error) return bad(friendlyDbError(error.message));
+      await writeAuditFor(request, admin, { action: "restore", entityType: STUDIO_DRAFTS_TABLE, entityId: r.id, metadata: meta });
+    }
+    return NextResponse.json({ data: await one(r.id), error: null });
+  }
+  if (!r.before.is_active) return bad(`${label(r.before)}นี้อยู่ในถังขยะ — กู้คืนก่อนแก้`, 409);
+  if (typeof body.expected_updated_at === "string" && new Date(body.expected_updated_at).getTime() !== new Date(r.before.updated_at as string).getTime()) {
+    return bad("มีคนบันทึกแบบร่างนี้ไปก่อนแล้ว — โหลดใหม่ก่อน (งานที่ยังไม่บันทึกจะยังอยู่ในหน้าจนกว่าจะกดโหลดใหม่)", 409);
+  }
+
+  const patch: Record<string, unknown> = {};
+  if ("name" in body) {
+    const n = cleanDraftName(body.name);
+    if (!n) return bad("ต้องมีชื่อ");
+    patch.name = n;
+  }
+  let sizes = (() => { const s = cleanSizes(r.before.sizes, { allowEmpty: true }); return s.ok ? s.sizes : []; })();
+  if ("sizes" in body) {
+    const s = cleanDraftSizes(body.sizes);
+    if (!s.ok) return bad(s.error);
+    sizes = s.sizes; patch.sizes = sizes;
+  }
+  if ("docs" in body || "sizes" in body) patch.docs = cleanDocs("docs" in body ? body.docs : r.before.docs, sizes);
+  if ("status" in body) {
+    if (r.before.kind !== "draft") return bad("แม่แบบไม่มีสถานะ");
+    if (!isDraftStatus(body.status)) return bad("สถานะไม่ถูกต้อง");
+    const from = (isDraftStatus(r.before.status) ? r.before.status : "draft") as DraftStatus;
+    const ok = canSetDraftStatus(from, body.status, { approve: await apiCan(request, STUDIO_APPROVE) });
+    if (!ok.ok) return bad(ok.error, 403);
+    patch.status = body.status;
+  }
+  if (!Object.keys(patch).length) return bad("ไม่มีอะไรเปลี่ยน");
+  const { error } = await admin.from(STUDIO_DRAFTS_TABLE).update({ ...patch, updated_at: now, updated_by: uid }).eq("id", r.id);
+  if (error) return bad(friendlyDbError(error.message));
+  await writeAuditFor(request, admin, {
+    action: "update", entityType: STUDIO_DRAFTS_TABLE, entityId: r.id,
+    metadata: { ...meta, ...auditChangeMeta(r.before, patch, { opaque: ["docs"] }) },
+  });
+  return NextResponse.json({ data: await one(r.id), error: null });
+}
+
+export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
+  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const r = await load(ctx);
+  if (!r) return bad("ไม่พบแบบร่างนี้", 404);
+  const admin = supabaseAdmin();
+  const meta = { project_id: r.before.project_id, kind: r.before.kind, name: r.before.name, version_no: r.before.version_no };
+  if (new URL(request.url).searchParams.get("hard") === "1") {
+    if (!(await apiCan(request, STUDIO_MANAGE))) return bad("ลบถาวรได้เฉพาะหัวหน้า", 403);
+    if (r.before.is_active) return bad("ลบเข้าถังขยะก่อน แล้วค่อยลบถาวร", 409);
+    const { error } = await admin.from(STUDIO_DRAFTS_TABLE).delete().eq("id", r.id);
+    if (error) return bad(friendlyDbError(error.message));
+    await writeAuditFor(request, admin, { action: "delete", entityType: STUDIO_DRAFTS_TABLE, entityId: r.id, metadata: { ...meta, hard: true, before: r.before } });
+    return NextResponse.json({ data: { id: r.id }, error: null });
+  }
+  const now = new Date().toISOString();
+  const { error } = await admin.from(STUDIO_DRAFTS_TABLE).update({ is_active: false, deleted_at: now, updated_at: now }).eq("id", r.id);
+  if (error) return bad(friendlyDbError(error.message));
+  await writeAuditFor(request, admin, { action: "archive", entityType: STUDIO_DRAFTS_TABLE, entityId: r.id, metadata: meta });
+  return NextResponse.json({ data: { id: r.id }, error: null });
+}

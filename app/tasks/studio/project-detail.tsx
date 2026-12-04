@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * 🎨 Creative Studio รอบ 2 — หน้าโปรเจกต์ 1 งาน (กดการ์ด / ?p=<id>)
- *   แท็บ: ภาพรวม · รูปตัวอย่าง (กระดานรูปใหญ่ + AI อ่านรูป) · แบบร่าง (รอบ 3)
+ * 🎨 Creative Studio — หน้าโปรเจกต์ 1 งาน (กดการ์ด / ?p=<id>)
+ *   แท็บ: ภาพรวม · รูปตัวอย่าง (รอบ 2: กระดานรูปใหญ่ + AI อ่านรูป) · แบบร่าง (รอบ 3: ผืนผ้าใบ + เวอร์ชัน + แม่แบบ)
  *   แก้ข้อมูลโปรเจกต์ = ป๊อปเดิมของรอบ 1 · อนุมัติ/ส่งกลับแก้ ทำได้ที่หัวหน้า (มือถือก็ได้)
  */
 import { useState } from "react";
@@ -11,13 +11,14 @@ import { Icon } from "@/components/icon";
 import { ToneChip } from "@/components/tone-chip";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { formatDateTime } from "@/lib/date";
-import { sizeText, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
+import { sizeText, statusInfo, type StudioListRow, type StudioSize, type StudioStatus } from "@/lib/creative-studio";
 import { ReferenceBoard } from "./reference-board";
+import { DraftBoard } from "./draft-board";
 
 type Tab = "overview" | "refs" | "drafts";
 
-export function ProjectDetail({ row, phone, canEdit, canApprove, busy, onBack, onEdit, onStatus }: {
-  row: StudioListRow; phone: boolean; canEdit: boolean; canApprove: boolean; busy: boolean;
+export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, onBack, onEdit, onStatus }: {
+  row: StudioListRow; phone: boolean; sizes: StudioSize[]; canEdit: boolean; canApprove: boolean; busy: boolean;
   onBack: () => void; onEdit: () => void; onStatus: (to: StudioStatus) => void;
 }) {
   const [tab, setTab] = useState<Tab>("refs");
@@ -45,10 +46,10 @@ export function ProjectDetail({ row, phone, canEdit, canApprove, busy, onBack, o
         items={[
           { key: "overview", label: "ภาพรวม", icon: "list" },
           { key: "refs", label: "รูปตัวอย่าง", icon: "photo" },
-          { key: "drafts", label: "แบบร่าง", icon: "palette", disabled: true, title: "เปิดในรอบถัดไป" },
+          { key: "drafts", label: "แบบร่าง", icon: "palette" },
         ]} />
 
-      {tab === "overview" ? <Overview row={row} /> : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} /> : null}
+      {tab === "overview" ? <Overview row={row} /> : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} /> : <DraftBoard project={row} phone={phone} defaultSizes={sizes} />}
     </div>
   );
 }

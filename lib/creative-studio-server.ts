@@ -6,6 +6,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { STUDIO_SIZES_KEY, STUDIO_TABLE, cleanSizes, isStudioStatus, sizesFromConfig, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
 import { STUDIO_REFS_TABLE, normalizeResult, type StudioRef } from "@/lib/creative-studio-refs";
+import { STUDIO_DRAFTS_TABLE, cleanDocs, isDraftStatus, type StudioDraft } from "@/lib/creative-studio-drafts";
 
 type Row = {
   id: string; name: string; brand_id: string | null; sizes: unknown; parent_sku_ids: string[] | null;
@@ -93,6 +94,46 @@ export async function loadStudioRefs(admin: SupabaseClient, projectId: string, o
       ai_result: r.ai_result ? normalizeResult(r.ai_result) : null, ai_model: (r.ai_model as string | null) ?? null,
       ai_read_at: (r.ai_read_at as string | null) ?? null, ai_edited_at: (r.ai_edited_at as string | null) ?? null,
       created_by: (r.created_by as string | null) ?? null, deleted_at: (r.deleted_at as string | null) ?? null, created_at: r.created_at as string,
+    };
+  });
+}
+
+// ── รอบ 3: แบบร่าง / แม่แบบ (studio_drafts) ──
+
+const DRAFT_COLS = "id, kind, project_id, brand_id, name, version_no, parent_id, from_ref_id, sizes, docs, status, created_by, updated_by, created_at, updated_at, deleted_at";
+
+/** แบบร่างของโปรเจกต์ (projectId) หรือแม่แบบ (templates) · trash = ถังขยะ · ids = เฉพาะแถวเหล่านี้ (ไม่สนถังขยะ) */
+export async function loadStudioDrafts(admin: SupabaseClient, opts: { projectId?: string; templates?: boolean; brandId?: string | null; trash?: boolean; ids?: string[] }): Promise<StudioDraft[]> {
+  let q = admin.from(STUDIO_DRAFTS_TABLE).select(DRAFT_COLS);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else {
+    q = q.eq("is_active", !opts.trash);
+    if (opts.templates) { q = q.eq("kind", "template"); if (opts.brandId) q = q.eq("brand_id", opts.brandId); }
+    else if (opts.projectId) q = q.eq("project_id", opts.projectId).eq("kind", "draft");
+    else return [];
+  }
+  const { data, error } = await q.order(opts.templates ? "updated_at" : "version_no", { ascending: !opts.templates }).limit(300);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const userIds = [...new Set(rows.flatMap((r) => [r.created_by, r.updated_by]).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>();
+  if (userIds.length) {
+    const { data: u } = await admin.from("user_profiles").select("id, display_name, username").in("id", userIds);
+    for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
+  }
+  return rows.map((r) => {
+    const sz = cleanSizes(r.sizes, { allowEmpty: true });
+    const sizes = sz.ok ? sz.sizes : [];
+    return {
+      id: r.id as string, kind: r.kind === "template" ? "template" : "draft",
+      project_id: (r.project_id as string | null) ?? null, brand_id: (r.brand_id as string | null) ?? null,
+      name: String(r.name ?? ""), version_no: Number(r.version_no) || 1,
+      parent_id: (r.parent_id as string | null) ?? null, from_ref_id: (r.from_ref_id as string | null) ?? null,
+      sizes, docs: cleanDocs(r.docs, sizes), status: isDraftStatus(r.status) ? r.status : "draft",
+      created_by: (r.created_by as string | null) ?? null,
+      created_by_name: r.created_by ? users.get(r.created_by as string) ?? null : null,
+      updated_by_name: r.updated_by ? users.get(r.updated_by as string) ?? null : null,
+      updated_at: r.updated_at as string, created_at: r.created_at as string, deleted_at: (r.deleted_at as string | null) ?? null,
     };
   });
 }

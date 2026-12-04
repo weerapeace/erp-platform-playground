@@ -8,7 +8,7 @@
  * ตั้งค่าตัวอักษรใช้ TextStyleControl กลาง · เลือกสีใช้ ColorInput กลาง · รูปจากคลังใช้ AssetPicker กลาง
  * คู่มือ docs/order-gift-cards.md · ทะเบียน key card-designer
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { ColorInput } from "@/components/color-picker";
@@ -21,7 +21,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
 import type { TextFontOption, TextStyle } from "@/lib/text-style";
 import {
-  CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, STICKERS, elBox, fontStack, googleFontsHref,
+  CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, PT_MM, STICKERS, elBox, fontStack, googleFontsHref,
   newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, stickerDataUrl, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
@@ -51,7 +51,10 @@ const btn = (on = false) => `inline-flex h-8 items-center gap-1 rounded-md borde
 /** โหมดข้อความตัวอย่างล่าสุด — คงไว้ตอนตัวออกแบบสลับด้าน (การ์ดพับ) */
 let lastSample: { on: boolean; len: CardSampleLen } = { on: false, len: "short" };
 
-export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote }: {
+/** ช่องเสริมในแท็บ "เพิ่ม" — ใส่ชิ้นผ่านตัวนี้ = ลงประวัติย้อนได้ (Ctrl+Z) */
+export type CardDesignerAddApi = { doc: CardDoc; add: (els: CardEl[]) => void; commit: (next: CardDoc) => void };
+
+export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote, unit, sizeNote, plain = false, uploadFolder = "gift-cards", addSlot }: {
   value: CardDoc;
   onChange: (next: CardDoc) => void;
   uploadedFonts?: UploadedFont[];
@@ -63,7 +66,20 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   faceNote?: string;
   /** ความสูงพื้นที่วางการ์ดบน PC (px) */
   height?: number;
+  /** หน่วยที่โชว์ (ค่าในการ์ดยังเป็นหน่วยเดิม) — Creative Studio = { per: พิกเซลต่อหน่วย, label: "px" } */
+  unit?: { per: number; label: string };
+  /** ข้อความแทนตัวเลือกขนาด ตอน lockSize */
+  sizeNote?: string;
+  /** ซ่อนของเฉพาะการ์ดของขวัญ (ชิ้นข้อความจากลูกค้า/ถึง/จาก · ข้อความตัวอย่าง) */
+  plain?: boolean;
+  /** โฟลเดอร์ R2 ของรูปที่อัปโหลด */
+  uploadFolder?: string;
+  /** ช่องเสริมบนสุดของแท็บ "เพิ่ม" (เช่น รูปสินค้าของโปรเจกต์ · สีจากรูปตัวอย่าง) */
+  addSlot?: (api: CardDesignerAddApi) => ReactNode;
 }) {
+  const U = unit?.per ?? 1, UL = unit?.label ?? "มม.";
+  const ptFmt = unit ? (v: number) => `${Math.round(v * PT_MM * U)} ${UL}` : undefined;
+  const lenFmt = unit ? (v: number) => `${Math.round(v * U * 10) / 10} ${UL}` : undefined;
   const toast = useToast();
   useCardFonts(uploadedFonts);
   const doc = value;
@@ -289,7 +305,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     if (f.size > 4 * 1024 * 1024) { toast.error("รูปใหญ่เกิน 4 MB"); return; }
     setUploading(true);
     try {
-      const fd = new FormData(); fd.append("file", f); fd.append("folder", "gift-cards");
+      const fd = new FormData(); fd.append("file", f); fd.append("folder", uploadFolder);
       const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
       const j = await res.json();
       if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || "อัปโหลดไม่สำเร็จ");
@@ -306,6 +322,13 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const sizeKey = CARD_SIZES.find((s) => s.w === doc.w && s.h === doc.h)?.key ?? "custom";
   const addPanel = (
     <div className="space-y-3">
+      {addSlot?.({ doc, add: (els) => {
+        const room = CARD_MAX_ELS - docRef.current.els.length;
+        if (room <= 0) { toast.error(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้น`); return; }
+        const list = els.slice(0, room);
+        commit({ ...docRef.current, els: [...docRef.current.els, ...list] });
+        if (list.length) { setSel(list[list.length - 1].id); setTab("edit"); }
+      }, commit: (next) => commit(next) })}
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" className={btn()} onClick={() => { const el = newTextEl(docRef.current); addEl(el); setTimeout(() => startEditNew(el), 0); }}><Icon value="i:typography" /> ข้อความ</button>
         <button type="button" className={btn()} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:upload" /> {uploading ? "กำลังอัป…" : "รูป PNG"}</button>
@@ -341,7 +364,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           </>}
         </div>
       </div>
-      {lockSize ? <p className="text-[11px] text-slate-500">ขนาด: กระดาษ A5 พับครึ่ง ({doc.w} × {doc.h} มม.) · เปลี่ยนแนวพับได้ที่แถบด้านบน</p> : <div className="space-y-1.5">
+      {lockSize ? <p className="text-[11px] text-slate-500">{sizeNote ?? `ขนาด: กระดาษ A5 พับครึ่ง (${doc.w} × ${doc.h} มม.) · เปลี่ยนแนวพับได้ที่แถบด้านบน`}</p> : <div className="space-y-1.5">
         <div className="text-[11px] font-medium text-slate-500">ขนาดการ์ด</div>
         <select value={sizeKey} onChange={(e) => { const s = CARD_SIZES.find((x) => x.key === e.target.value); if (s) commit(resizeDoc(docRef.current, s.w, s.h)); }} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12px]">
           {CARD_SIZES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
@@ -362,7 +385,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {selected.kind === "text" && selected.style && <>
         <textarea value={selected.text ?? ""} rows={3} maxLength={600} onChange={(e) => patchEl(selected.id, { text: e.target.value }, "text")} placeholder="พิมพ์ข้อความ…"
           className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm" style={{ fontFamily: fontStack(selected.style.font) }} />
-        <div className="space-y-1 text-[12px]">
+        {!plain && <div className="space-y-1 text-[12px]">
           <span className="text-slate-500">ชิ้นข้อความนี้คือ</span>
           <div className="flex flex-wrap gap-1">
             {([null, "message", "to", "from"] as (CardRole | null)[]).map((role) => {
@@ -378,16 +401,16 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             })}
           </div>
           {selected.role === "message" && <p className="text-[11px] text-amber-700">ระบบเอาหมายเหตุออเดอร์มาใส่ช่องนี้ให้เอง · กรอบเส้นปะสีเหลืองเห็นแค่บนจอ ไม่ติดตอนพิมพ์</p>}
-        </div>
+        </div>}
         <TextStyleControl
           value={{ font: selected.style.font, color: selected.style.color, bold: selected.style.bold, italic: selected.style.italic, underline: selected.style.underline, align: selected.style.align }}
           onChange={(v: TextStyle) => patchStyle({ font: v.font ?? selected.style!.font, color: v.color ?? selected.style!.color, bold: !!v.bold, italic: !!v.italic, underline: !!v.underline, align: v.align ?? "center" }, "style")}
           fonts={fontOpts}
           hide={{ size: true, strike: true, highlight: true, list: true }}
         />
-        <Slider label="ขนาดตัวอักษร" unit="pt" value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} onChange={(v) => patchStyle({ size: v }, "size")} />
+        <Slider label="ขนาดตัวอักษร" unit="pt" value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} fmt={ptFmt} onChange={(v) => patchStyle({ size: v }, "size")} />
         <Slider label="ระยะบรรทัด" value={selected.style.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => patchStyle({ lineHeight: v }, "lh")} />
-        <Slider label="ระยะตัวอักษร" unit="มม." value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
+        <Slider label="ระยะตัวอักษร" unit="มม." fmt={lenFmt} value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
         <div className="flex items-center gap-1 text-[12px]">
           <span className="mr-1 text-slate-500">แนวตั้ง</span>
           {([["top", "บน"], ["middle", "กลาง"], ["bottom", "ล่าง"]] as const).map(([v, l]) => <button key={v} type="button" className={btn(selected.style!.valign === v)} onClick={() => patchStyle({ valign: v })}>{l}</button>)}
@@ -409,17 +432,17 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             {selected.fill && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fill: "" })}>ไม่มีสี</button>}</div>}
           <div className="flex items-center gap-2"><span className="w-16 text-slate-500">สีเส้น</span><ColorInput value={selected.stroke || "#000000"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { stroke: v.toLowerCase() }, "stroke")} allowText={false} />
             {selected.stroke && selected.shape !== "line" && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { stroke: "" })}>ไม่มีเส้น</button>}</div>
-          <Slider label="ความหนาเส้น" unit="มม." value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
-          {selected.shape === "rect" && <Slider label="มุมมน" unit="มม." value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
+          <Slider label="ความหนาเส้น" unit="มม." fmt={lenFmt} value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
+          {selected.shape === "rect" && <Slider label="มุมมน" unit="มม." fmt={lenFmt} value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
         </div>
       )}
       <Slider label="ความทึบ" unit="%" value={Math.round(selected.opacity * 100)} min={5} max={100} step={1} onChange={(v) => patchEl(selected.id, { opacity: v / 100 }, "op")} />
       <Slider label="หมุน" unit="°" value={selected.rot} min={-180} max={180} step={1} onChange={(v) => patchEl(selected.id, { rot: v }, "rot")} />
       <div className="grid grid-cols-4 gap-1 text-[11px] text-slate-500">
-        <NumField label="X" value={selected.x} onChange={(v) => patchEl(selected.id, { x: v })} />
-        <NumField label="Y" value={selected.y} onChange={(v) => patchEl(selected.id, { y: v })} />
-        <NumField label="กว้าง" value={selected.w} min={1} onChange={(v) => patchEl(selected.id, { w: v })} />
-        <NumField label="สูง" value={selected.h} min={0} onChange={(v) => patchEl(selected.id, { h: v })} />
+        <NumField label={unit ? `X (${UL})` : "X"} value={r2d(selected.x * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { x: r2d(v / U) })} />
+        <NumField label={unit ? `Y (${UL})` : "Y"} value={r2d(selected.y * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { y: r2d(v / U) })} />
+        <NumField label="กว้าง" value={r2d(selected.w * U)} min={U} max={1000 * U} onChange={(v) => patchEl(selected.id, { w: r2d(v / U) })} />
+        <NumField label="สูง" value={r2d(selected.h * U)} min={0} max={1000 * U} onChange={(v) => patchEl(selected.id, { h: r2d(v / U) })} />
       </div>
       <div className="flex flex-wrap gap-1">
         <button type="button" className={btn()} title="กึ่งกลางแนวนอน" onClick={() => patchEl(selected.id, { x: r2d((doc.w - selected.w) / 2) })}><Icon value="i:align-center" /> กลางซ้าย-ขวา</button>
@@ -462,7 +485,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <button type="button" className={btn()} disabled={!past.current.length} onClick={undo} title="ย้อนกลับ (Ctrl+Z)"><Icon value="i:arrow-back-up" /> ย้อน</button>
           <button type="button" className={btn()} disabled={!future.current.length} onClick={redo} title="ทำซ้ำ (Ctrl+Y)"><Icon value="i:arrow-forward-up" /> ทำซ้ำ</button>
-          <button type="button" className={btn(sample.on)} onClick={() => setSample({ on: !sample.on })} aria-pressed={sample.on}
+          {!plain && <><button type="button" className={btn(sample.on)} onClick={() => setSample({ on: !sample.on })} aria-pressed={sample.on}
             title="เติมข้อความตัวอย่างในช่อง ถึง / ข้อความจากลูกค้า / จาก ให้เห็นการ์ดเสร็จทั้งใบ — บนจอเท่านั้น ไม่ติดตอนพิมพ์ ไม่แก้ข้อความจริง">
             <Icon value={sample.on ? "i:eye-off" : "i:eye"} /> {sample.on ? "ปิดข้อความตัวอย่าง" : "ดูแบบมีข้อความตัวอย่าง"}
           </button>
@@ -470,9 +493,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             className="h-8 rounded-md border border-slate-200 bg-white px-1.5 text-[12px] text-slate-700">
             <option value="short">ตัวอย่างสั้น</option>
             <option value="long">ตัวอย่างยาว</option>
-          </select>
+          </select></>}
           {faceNote && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700">{faceNote}</span>}
-          <span className="text-[11px] text-slate-400">{doc.w} × {doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5) · Alt ค้าง = ไม่ดูดเส้น</span>
+          <span className="text-[11px] text-slate-400">{unit ? `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})` : `${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`} · Alt ค้าง = ไม่ดูดเส้น</span>
         </div>
         <div ref={wrapRef} className="flex items-center justify-center rounded-xl bg-slate-100 p-3" style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}>
           <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none" }}
@@ -572,10 +595,10 @@ function VectorColors({ vec, recolor, onChange }: { vec: string; recolor?: Recor
   );
 }
 
-function Slider({ label, value, min, max, step, unit, onChange }: { label: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (v: number) => void }) {
+function Slider({ label, value, min, max, step, unit, fmt, onChange }: { label: string; value: number; min: number; max: number; step: number; unit?: string; fmt?: (v: number) => string; onChange: (v: number) => void }) {
   return (
     <label className="block text-[12px] text-slate-500">
-      <span className="flex justify-between"><span>{label}</span><span className="tabular-nums text-slate-700">{Math.round(value * 100) / 100}{unit ? ` ${unit}` : ""}</span></span>
+      <span className="flex justify-between"><span>{label}</span><span className="tabular-nums text-slate-700">{fmt ? fmt(value) : <>{Math.round(value * 100) / 100}{unit ? ` ${unit}` : ""}</>}</span></span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-violet-600" />
     </label>
   );
