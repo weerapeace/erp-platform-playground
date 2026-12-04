@@ -117,6 +117,26 @@ export async function openAiChatRaw(system: string, userContent: unknown[], maxT
   catch { throw new Error("AI ตอบกลับไม่เป็นรูปแบบที่อ่านได้ — ลองกดอีกครั้ง"); }
 }
 
+/**
+ * สร้างรูปจากข้อความ (GPT Image) — คืนรูป PNG เป็น base64 · พื้นใสได้
+ * ⚠️ ห้ามเรียกตรงจากฟีเจอร์ — ใช้ aiImage("<key>", …) ใน lib/paid-services-server (เทสต์ paid-services-guard บังคับไว้)
+ */
+export async function openAiImageRaw(prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean }): Promise<{ model: string; images: string[] }> {
+  const res = await fetch("https://api.openai.com/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${openAiKey()}` },
+    body: JSON.stringify({
+      model: opts.model, prompt, n: Math.max(1, Math.min(4, opts.n)), size: opts.size, quality: opts.quality ?? "medium",
+      output_format: "png", ...(opts.transparent ? { background: "transparent" } : {}),
+    }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`AI สร้างรูปไม่สำเร็จ: ${(j?.error?.message as string) || `HTTP ${res.status}`}`);
+  const images = (Array.isArray(j?.data) ? j.data : []).map((d: { b64_json?: string }) => d?.b64_json ?? "").filter(Boolean) as string[];
+  if (!images.length) throw new Error("AI ไม่ได้ส่งรูปกลับมา — ลองกดอีกครั้ง");
+  return { model: opts.model, images };
+}
+
 /** ผลถอดเสียง (Whisper) — เวลาเป็นวินาที */
 export type TranscribeResult = { model: string; duration: number; text: string; segments: { start: number; end: number; text: string }[]; words: { word: string; start: number; end: number }[] };
 

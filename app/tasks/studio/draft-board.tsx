@@ -19,10 +19,11 @@ import { ERPFormField, ERPInput, ERPSelect, ERPTextarea } from "@/components/for
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
 import { AssetPicker } from "@/components/asset-picker";
-import { CardPreview } from "@/components/card-designer/preview";
+import { CardPreview, useCardFonts } from "@/components/card-designer/preview";
 import type { CardDesignerAddApi } from "@/components/card-designer";
 import { downloadBlob } from "@/lib/image-clipboard";
-import { newImageEl, type CardDoc, type CardEl } from "@/lib/gift-card-design";
+import { newImageEl, newTextEl, type CardDoc, type CardEl } from "@/lib/gift-card-design";
+import { docFontWarnings, type DraftInsert } from "@/lib/creative-studio-type";
 import type { StudioListRow, StudioSize } from "@/lib/creative-studio";
 import {
   adaptDoc, draftStatusInfo, studioScale, type DraftStatus, type StudioDraft,
@@ -31,6 +32,7 @@ import { studioWrite } from "./use-studio";
 import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
 import { PsModal } from "./ps-jobs";
+import { uploadedOf, useBrandFonts } from "./use-type";
 
 const CardDesigner = dynamic(() => import("@/components/card-designer").then((m) => m.CardDesigner), {
   ssr: false, loading: () => <LoadingState label="กำลังเปิดผืนผ้าใบ…" />,
@@ -44,7 +46,11 @@ const ratioOf = (url: string) => new Promise<number>((res) => { const im = new I
 
 type Work = Record<string, { docs: Record<string, CardDoc>; base: string }>;
 
-export function DraftBoard({ project, phone, defaultSizes }: { project: StudioListRow; phone: boolean; defaultSizes: StudioSize[] }) {
+export function DraftBoard({ project, phone, defaultSizes, insert = null, onInserted }: {
+  project: StudioListRow; phone: boolean; defaultSizes: StudioSize[];
+  /** รอบ 5: ชิ้นจากแท็บตัวหนังสือที่รอใส่ลงแบบร่างที่เปิดอยู่ */
+  insert?: DraftInsert | null; onInserted?: () => void;
+}) {
   const toast = useToast();
   const api = useDrafts(project.id);
   const refsApi = useReferences(project.id);
@@ -63,6 +69,11 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
   const [delOpen, setDelOpen] = useState(false);
   const [phoneEdit, setPhoneEdit] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  /** รอบ 5: ฟอนต์แบรนด์ (ทะเบียนฟอนต์) — ใช้บนผืนผ้าใบ + เช็กสิทธิ์ก่อนส่งออก */
+  const fontsApi = useBrandFonts();
+  const uploadedFonts = useMemo(() => uploadedOf(fontsApi.fonts), [fontsApi.fonts]);
+  useCardFonts(uploadedFonts);
+  const [fontWarn, setFontWarn] = useState<{ blocked: string[]; go: () => void } | null>(null);
 
   const draft = drafts.find((d) => d.id === selId) ?? null;
   useEffect(() => {
@@ -86,6 +97,28 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
     const d = draftRef.current; if (!d || !size) return;
     setWork((w) => ({ ...w, [d.id]: { docs: { ...(w[d.id]?.docs ?? d.docs), [size.key]: next }, base: w[d.id]?.base ?? d.updated_at } }));
   }, [size]);
+
+  // ── รอบ 5: ใส่ชิ้นจากแท็บตัวหนังสือลงแบบร่างที่เปิดอยู่ (ยังไม่บันทึก · ย้อนได้) ──
+  const handledInsert = useRef<DraftInsert | null>(null);
+  useEffect(() => {
+    if (!insert || handledInsert.current === insert || api.loading) return;
+    if (drafts.length && !doc) return;   // รอเลือกเวอร์ชันล่าสุดก่อน
+    handledInsert.current = insert;
+    if (!can.edit) { toast.error("คุณไม่มีสิทธิ์แก้แบบร่างของโปรเจกต์นี้"); onInserted?.(); return; }
+    if (!doc) { toast.info("ยังไม่มีแบบร่าง — สร้างแบบร่างก่อน แล้วกลับไปกดใส่อีกครั้ง"); onInserted?.(); return; }
+    const before = doc;
+    const el: CardEl = insert.kind === "text" ? newTextEl(doc, insert.text, { font: insert.font }) : newImageEl(doc, `r2:${insert.r2Key}`, insert.ratio);
+    setDoc({ ...doc, els: [...doc.els, el] });
+    toast.undo(`ใส่${insert.kind === "text" ? "ข้อความ" : "ตัวหนังสือศิลป์"}ลง ${draftRef.current?.name ?? "แบบร่าง"}${size ? ` (${size.label})` : ""} แล้ว — ยังไม่บันทึก`, () => setDoc(before), { ms: 8000 });
+    onInserted?.();
+  }, [insert, api.loading, drafts.length, doc, can.edit, setDoc, size, toast, onInserted]);
+
+  /** รอบ 5 ข้อ 3: มีฟอนต์ "ห้ามใช้ขาย" ในเวอร์ชันนี้ → ถามก่อนบันทึกรูป/ส่ง Photoshop */
+  const guardFonts = (go: () => void) => {
+    const d = draftRef.current;
+    const w = d ? docFontWarnings(Object.values(docsOf(d)), fontsApi.fonts) : { blocked: [] as string[] };
+    if (w.blocked.length) setFontWarn({ blocked: w.blocked, go }); else go();
+  };
 
   // ── บันทึก (ย้อนได้) ──
   const patch = async (d: StudioDraft, body: Record<string, unknown>) => {
@@ -259,8 +292,8 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
         {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} /></div>}
         <div className="grid grid-cols-2 gap-2">
           {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> แก้ข้อความ / รูป</button>}
-          <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("jpg")}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "บันทึกรูป"}</button>
-          <button type="button" className={btn} onClick={() => setPsOpen(true)}><Icon name="design" /> ส่งไป Photoshop</button>
+          <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "บันทึกรูป"}</button>
+          <button type="button" className={btn} onClick={() => guardFonts(() => setPsOpen(true))}><Icon name="design" /> ส่งไป Photoshop</button>
           {statusButtons}
         </div>
         {dirty && <div className="flex gap-2"><SaveButton onSave={save} block label="บันทึกงาน" /><button type="button" className={btn} onClick={discard}>ทิ้งที่แก้</button></div>}
@@ -269,6 +302,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
         {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone />}
+        {fontWarn && <ConfirmDialog open onClose={() => setFontWarn(null)} onConfirm={() => { const g = fontWarn.go; setFontWarn(null); g(); }} title="มีฟอนต์ที่ห้ามใช้ขาย" message={`ฟอนต์ ${fontWarn.blocked.join(", ")} ตั้งสิทธิ์ไว้ว่า "ห้ามใช้ขาย" — งานขายของ/โฆษณาไม่ควรใช้ เปลี่ยนฟอนต์ก่อน หรือส่งออกต่อเพื่อใช้ภายใน`} confirmText="ส่งออกต่อ" />}
       </div>
     );
   }
@@ -312,9 +346,9 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
                 <SaveButton onSave={save} disabled={!dirty} size="sm" label={dirty ? "บันทึก" : "บันทึกแล้ว"} />
                 <button type="button" className={btn} disabled={busy === "copy"} onClick={() => void saveAsNew()} title="ก๊อปเป็นเวอร์ชันใหม่ เวอร์ชันนี้ไม่เปลี่ยน"><Icon name="copy" /> เวอร์ชันใหม่</button>
               </>}
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("png")}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "PNG"}</button>
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => void exportAll("jpg")}>JPG</button>
-              <button type="button" className={btn} onClick={() => setPsOpen(true)} title="ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น"><Icon name="design" /> Photoshop</button>
+              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("png"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "PNG"}</button>
+              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("jpg"))}>JPG</button>
+              <button type="button" className={btn} onClick={() => guardFonts(() => setPsOpen(true))} title="ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น"><Icon name="design" /> Photoshop</button>
               {can.edit && <button type="button" className={btn} onClick={() => setTplOpen(true)} title="บันทึกแบบร่างนี้เป็นแม่แบบของแบรนด์"><Icon name="bookmark" /> เป็นแม่แบบ</button>}
               {statusButtons}
               {can.edit && <button type="button" className={`${btn} text-rose-600`} onClick={() => setDelOpen(true)}><Icon name="trash" /></button>}
@@ -327,7 +361,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
         </div>
         {draft && size && doc && (
           can.edit
-            ? <CardDesigner key={`${draft.id}:${size.key}`} value={doc} onChange={setDoc} height={560} lockSize plain uploadFolder="studio"
+            ? <CardDesigner key={`${draft.id}:${size.key}`} value={doc} onChange={setDoc} height={560} lockSize plain uploadFolder="studio" uploadedFonts={uploadedFonts}
                 unit={{ per: studioScale(size), label: "px" }} sizeNote={`ขนาด ${sizeLabel(size)} px · เพิ่ม/ลดขนาดที่ปุ่ม "+ ขนาด"`} addSlot={addSlot} />
             : <div className="rounded-xl bg-slate-100 p-3"><CardPreview doc={doc} className="mx-auto" maxHeight={560} /></div>
         )}
@@ -337,6 +371,7 @@ export function DraftBoard({ project, phone, defaultSizes }: { project: StudioLi
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
       {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} />}
+      {fontWarn && <ConfirmDialog open onClose={() => setFontWarn(null)} onConfirm={() => { const g = fontWarn.go; setFontWarn(null); g(); }} title="มีฟอนต์ที่ห้ามใช้ขาย" message={`ฟอนต์ ${fontWarn.blocked.join(", ")} ตั้งสิทธิ์ไว้ว่า "ห้ามใช้ขาย" — งานขายของ/โฆษณาไม่ควรใช้ เปลี่ยนฟอนต์ก่อน หรือส่งออกต่อเพื่อใช้ภายใน`} confirmText="ส่งออกต่อ" />}
       {draft && <>
         <RenameModal open={renameOpen} onClose={() => setRenameOpen(false)} title="เปลี่ยนชื่อแบบร่าง" value={draft.name}
           onSave={async (name) => { const before = draft.name; await patch(draft, { name }); setRenameOpen(false); toast.undo("เปลี่ยนชื่อแล้ว", async () => { const cur = draftRef.current; if (cur) await patch(cur, { name: before }); }); }} />

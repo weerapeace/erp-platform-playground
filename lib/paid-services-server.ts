@@ -21,7 +21,7 @@
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { openAiChatRaw, openAiKey, openAiTranscribeRaw, openAiWebSearchRaw, type TranscribeResult, type WebCitation } from "@/lib/ai-caption";
+import { openAiChatRaw, openAiImageRaw, openAiKey, openAiTranscribeRaw, openAiWebSearchRaw, type TranscribeResult, type WebCitation } from "@/lib/ai-caption";
 import { getAi, type AiRunner } from "@/lib/ai";
 import { invalidateMainSetting, loadMainSetting } from "@/lib/ai-main-model-server";
 import type { ReasoningEffort } from "@/lib/ai-caption-models";
@@ -290,6 +290,15 @@ export async function aiAvailable(key: string, ctx?: UseCtx): Promise<boolean> {
   return (await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx))) === null;
 }
 
+/** ใช้ AI ได้ไหม + เหตุผลแยกข้อ (ระบบ prompt กลาง: ใช้ไม่ได้ = สลับเป็นโหมด prompt · lib/ai-prompt-mode.offReason) */
+export async function aiStatus(key: string, ctx?: UseCtx): Promise<{ configured: boolean; on: boolean; access: boolean; over: string | null }> {
+  const configured = !!openAiKey();
+  const on = await serviceOn(key, ctx?.place);
+  const access = on ? await serviceAccess(key, ctx) : false;
+  const over = on && access ? await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx)) : null;
+  return { configured, on, access, over };
+}
+
 /** GPT ตอบ JSON ผ่านด่านกลาง — แทน chatJson เดิม (ผลลัพธ์/ข้อความ error เหมือนเดิม) */
 export async function aiChat(key: string, system: string, userContent: unknown[], maxTokens: number, model?: string, ctx?: UseCtx): Promise<Record<string, unknown>> {
   return guardedGpt(key, model, ctx, async (useModel, effort) => {
@@ -303,6 +312,18 @@ export async function aiWebSearch(key: string, system: string, prompt: string, m
   return guardedGpt(key, model, ctx, async (useModel, effort) => {
     const r = await openAiWebSearchRaw(system, prompt, maxTokens, useModel, { effort });
     return { value: { text: r.text, citations: r.citations }, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, extraThb: WEB_SEARCH_CALL_THB };
+  });
+}
+
+/**
+ * สร้างรูป (GPT Image) ผ่านด่านกลาง — เปิดอยู่ไหม → สิทธิ์ → งบ → เรียก → บันทึกค่าใช้จ่าย (ราคาต่อรูป × จำนวนรูปที่ได้)
+ * opts.thbPerImage = ราคาต่อรูปตามขนาด/คุณภาพ (ผู้เรียกบอก) · model = รุ่นเริ่มต้น (แอดมินเปลี่ยนได้ที่ศูนย์ AI)
+ */
+export async function aiImage(key: string, prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean; thbPerImage: number }, ctx?: UseCtx): Promise<{ model: string; images: string[]; costThb: number }> {
+  return guardedGpt(key, opts.model, ctx, async (useModel) => {
+    const r = await openAiImageRaw(prompt, { ...opts, model: useModel || opts.model });
+    const costThb = Math.round(r.images.length * opts.thbPerImage * 10000) / 10000;
+    return { value: { model: r.model, images: r.images, costThb }, model: r.model, tokensIn: 0, tokensOut: 0, extraThb: costThb };
   });
 }
 

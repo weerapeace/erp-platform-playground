@@ -119,8 +119,12 @@ export type PsSpec = {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const HEX = /^#[0-9a-f]{6}$/i;
 const hex = (v: string | undefined | null) => (v && HEX.test(v) ? v.toLowerCase() : null);
-/** ฟอนต์อัปโหลด (upload:<id>) ใน Photoshop ไม่มีชื่อจริง → ใช้ฟอนต์สำรอง */
-const familyOf = (font: string | undefined) => (font && !font.startsWith("upload:") ? font : PS_FALLBACK_FONT);
+/** ฟอนต์อัปโหลด (upload:<id>) → ชื่อ Photoshop จากทะเบียนฟอนต์ (รอบ 5) · ยังไม่ตั้ง = ฟอนต์สำรอง */
+const familyOf = (font: string | undefined, psNames: Record<string, string>) => {
+  if (!font) return PS_FALLBACK_FONT;
+  if (font.startsWith("upload:")) return psNames[font.slice(7)] || PS_FALLBACK_FONT;
+  return font;
+};
 
 /** ลิงก์รูป (path ภายใน ERP หรือ data:) · ขนาดพอดีชิ้น x2 ไม่เกิน 4000 (ข้อ 6 ไม่เอา = ไม่ดึงไฟล์เต็ม) */
 function imageUrl(e: Pick<CardEl, "src" | "vec" | "recolor">, px: number): string | null {
@@ -136,7 +140,8 @@ function isFramePair(a: CardEl, b: CardEl | undefined): b is CardEl {
   return near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h);
 }
 
-export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "label">, name: string): PsSpec {
+/** psNames = { <id ฟอนต์อัปโหลด>: ชื่อ PostScript } จากทะเบียนฟอนต์ (ไม่ส่ง = ฟอนต์อัปโหลดใช้ฟอนต์สำรอง) */
+export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "label">, name: string, psNames: Record<string, string> = {}): PsSpec {
   const s = studioScale(size);
   const P = (n: number) => r1(n * s);
   const layers: PsLayer[] = [];
@@ -155,7 +160,7 @@ export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "la
     }
     if (e.kind === "text" && e.style) {
       const st = e.style;
-      const family = familyOf(st.font);
+      const family = familyOf(st.font, psNames);
       fonts.add(family);
       const sizePx = r1(st.size * PT_MM * s);
       const text = (e.text ?? "").slice(0, 2000);

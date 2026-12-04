@@ -23,6 +23,7 @@ import {
   STUDIO_PS_TABLE, buildPsSpec, canPsAction, cleanFontList, cleanMachine, isPsJobStatus, isStaleBuilding, psFileBase,
   type PsAction, type PsJobStatus,
 } from "@/lib/creative-studio-ps";
+import { loadBrandFonts } from "@/lib/brand-fonts-server";
 import { loadPsJobs } from "@/lib/creative-studio-server";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +47,12 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   if (!r) return bad("ไม่พบงานนี้", 404);
   const job = await one(r.id);
   if (!job) return bad("ไม่พบงานนี้", 404);
-  const spec = buildPsSpec(cleanDoc(r.before.doc_snapshot), job.size, psFileBase(job.project_name, job.version_no, job.size));
+  const doc = cleanDoc(r.before.doc_snapshot);
+  // รอบ 5: ฟอนต์แบรนด์ที่ตั้งชื่อ Photoshop ไว้ → ใช้ฟอนต์จริงแทน Kanit
+  const upIds = [...new Set(doc.els.map((e) => (e.kind === "text" ? e.style?.font ?? "" : "")).filter((f) => f.startsWith("upload:")).map((f) => f.slice(7)))];
+  const psNames: Record<string, string> = {};
+  if (upIds.length) for (const f of await loadBrandFonts(supabaseAdmin(), { ids: upIds })) if (f.ps_name) psNames[f.id] = f.ps_name;
+  const spec = buildPsSpec(doc, job.size, psFileBase(job.project_name, job.version_no, job.size), psNames);
   return NextResponse.json({ data: job, spec, error: null });
 }
 

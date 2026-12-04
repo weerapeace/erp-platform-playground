@@ -20,6 +20,7 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { SimpleBarChart } from "@/components/bar-chart";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { PromptTemplatesCard } from "@/components/ai-prompt-mode/template-card";
 import { apiFetch } from "@/lib/api";
 import type { ReasoningEffort } from "@/lib/ai-caption-models";
 import { callCostThb, callsFromThb, followsMain, MODEL_SOURCE_LABEL, modelSource, PROVIDER_LABEL, type ModelSource, type BudgetState, type CallTokens, type PaidBudget, type PaidProvider, type PaidService, type QuotaUnit, type ServiceAccess } from "@/lib/paid-services";
@@ -409,6 +410,8 @@ function PaidServicesView() {
 
             <CountQuotaSection services={rows.filter((r) => r.kind === "ai_chat")} budget={budget} usage={countUsage} usageThb={countUsageThb} users={countUsers} busy={busy}
               onSave={(key, user, limit) => void saveCountQuota(key, user, limit)} onUnit={(key, unit) => void saveQuotaUnit(key, unit)} />
+
+            <PromptTemplatesCard canManage={canManage} />
 
             <HistoryCard services={rows} />
 

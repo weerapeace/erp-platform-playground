@@ -43,6 +43,37 @@ export async function copyImageToClipboard(url: string): Promise<void> {
   await navigator.clipboard.write([item]);
 }
 
+/**
+ * คัดลอก "ข้อความ + รูป 1 รูป" ในครั้งเดียว (ระบบ prompt กลาง) · ต้องเรียกใน onClick
+ *   คืน "both" = ได้ทั้งคู่ (ChatGPT/Gemini บางตัววางได้แค่รูป → ผู้เรียกมีปุ่มคัดลอกข้อความแยกให้)
+ *   คืน "text" = เบราว์เซอร์ไม่รองรับรูป/โหลดรูปไม่ได้ → คัดลอกแค่ข้อความ
+ */
+export async function copyTextWithImage(text: string, imageUrl: string | null): Promise<"both" | "text"> {
+  if (imageUrl && canCopyImage()) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "image/png": imageToBlob(imageUrl, "image/png"),
+      })]);
+      return "both";
+    } catch { /* บางเบราว์เซอร์ไม่รับหลายชนิดในชิ้นเดียว → ข้อความอย่างเดียว */ }
+  }
+  await navigator.clipboard.writeText(text);
+  return "text";
+}
+
+/** มือถือ: แชร์ข้อความ + หลายรูปไปแอปอื่น (ChatGPT/Gemini) ด้วยปุ่มแชร์ของเครื่อง · ไม่รองรับ = false */
+export async function shareTextWithImages(text: string, imageUrls: string[]): Promise<boolean> {
+  if (typeof navigator === "undefined" || typeof navigator.share !== "function") return false;
+  const files: File[] = [];
+  for (const [i, u] of imageUrls.slice(0, 6).entries()) {
+    try { files.push(new File([await imageToBlob(u, "image/png")], `image-${i + 1}.png`, { type: "image/png" })); } catch { /* ข้ามรูปที่โหลดไม่ได้ */ }
+  }
+  const data: ShareData = files.length && navigator.canShare?.({ files }) ? { text, files } : { text };
+  try { await navigator.share(data); return true; }
+  catch (e) { if ((e as Error)?.name === "AbortError") return true; return false; }
+}
+
 /** ทำชื่อไฟล์ให้ปลอดภัย + ลงท้าย .jpg */
 function jpgName(name: string): string {
   const base = (name || "image").replace(/\.[^.]+$/, "").replace(/[^\w฀-๿.-]+/g, "_").slice(0, 60) || "image";

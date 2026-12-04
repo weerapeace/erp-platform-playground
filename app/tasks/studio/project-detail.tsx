@@ -2,7 +2,7 @@
 
 /**
  * 🎨 Creative Studio — หน้าโปรเจกต์ 1 งาน (กดการ์ด / ?p=<id>)
- *   แท็บ: ภาพรวม · รูปตัวอย่าง (รอบ 2: กระดานรูปใหญ่ + AI อ่านรูป) · แบบร่าง (รอบ 3: ผืนผ้าใบ + เวอร์ชัน + แม่แบบ)
+ *   แท็บ: ภาพรวม · รูปตัวอย่าง (รอบ 2: กระดานรูปใหญ่ + AI อ่านรูป) · แบบร่าง (รอบ 3: ผืนผ้าใบ + เวอร์ชัน + แม่แบบ) · ตัวหนังสือ (รอบ 5)
  *   แก้ข้อมูลโปรเจกต์ = ป๊อปเดิมของรอบ 1 · อนุมัติ/ส่งกลับแก้ ทำได้ที่หัวหน้า (มือถือก็ได้)
  */
 import { useState } from "react";
@@ -14,14 +14,18 @@ import { formatDateTime } from "@/lib/date";
 import { sizeText, statusInfo, type StudioListRow, type StudioSize, type StudioStatus } from "@/lib/creative-studio";
 import { ReferenceBoard } from "./reference-board";
 import { DraftBoard } from "./draft-board";
+import { TypeBoard } from "./type-board";
+import type { DraftInsert } from "@/lib/creative-studio-type";
 
-type Tab = "overview" | "refs" | "drafts";
+type Tab = "overview" | "refs" | "drafts" | "type";
 
 export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, onBack, onEdit, onStatus }: {
   row: StudioListRow; phone: boolean; sizes: StudioSize[]; canEdit: boolean; canApprove: boolean; busy: boolean;
   onBack: () => void; onEdit: () => void; onStatus: (to: StudioStatus) => void;
 }) {
   const [tab, setTab] = useState<Tab>("refs");
+  /** รอบ 5: ชิ้นจากแท็บตัวหนังสือที่รอใส่ลงแบบร่าง (ใส่แล้วล้าง) */
+  const [pendingInsert, setPendingInsert] = useState<DraftInsert | null>(null);
   const st = statusInfo(row.status);
   return (
     <div className="space-y-3">
@@ -47,9 +51,13 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
           { key: "overview", label: "ภาพรวม", icon: "list" },
           { key: "refs", label: "รูปตัวอย่าง", icon: "photo" },
           { key: "drafts", label: "แบบร่าง", icon: "palette" },
+          { key: "type", label: "ตัวหนังสือ", icon: "typography" },
         ]} />
 
-      {tab === "overview" ? <Overview row={row} /> : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} /> : <DraftBoard project={row} phone={phone} defaultSizes={sizes} />}
+      {tab === "overview" ? <Overview row={row} />
+        : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} />
+        : tab === "type" ? <TypeBoard project={row} phone={phone} onInsert={(x) => { setPendingInsert(x); setTab("drafts"); }} />
+        : <DraftBoard project={row} phone={phone} defaultSizes={sizes} insert={pendingInsert} onInserted={() => setPendingInsert(null)} />}
     </div>
   );
 }

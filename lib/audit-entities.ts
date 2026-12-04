@@ -74,6 +74,8 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   studio_references:             E("creative", "รูปตัวอย่าง Creative Studio"),   // ลิงก์โปรเจกต์อยู่ใน metadata.project_id
   studio_drafts:                 E("creative", "แบบร่าง / แม่แบบ Creative Studio"),   // ลิงก์โปรเจกต์อยู่ใน metadata.project_id
   studio_ps_jobs:                E("creative", "ส่ง Photoshop / ไฟล์ PSD Creative Studio"),   // ลิงก์แบบร่างอยู่ใน metadata.draft_id
+  studio_type_items:             E("creative", "ตัวหนังสือศิลป์ Creative Studio"),   // ลิงก์โปรเจกต์อยู่ใน metadata.project_id
+  ai_prompts:                    E("settings", "prompt กลาง / prompt ที่เก็บไว้ (โหมด prompt)"),
   file:                          E("files", "ไฟล์ที่อัปโหลด"),
   platform_email:                E("sales", "อีเมลยอดขายแพลตฟอร์ม"),
   order_instructions:            E("sales", "คำสั่งพิเศษออเดอร์", () => "/order-ops/instructions"),

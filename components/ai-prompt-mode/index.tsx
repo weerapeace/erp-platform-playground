@@ -1,0 +1,209 @@
+"use client";
+
+/**
+ * 🤖 AiPromptPanel + useAiPrompt (ของกลาง) — "โหมด prompt" ใช้แทนการเรียก AI ที่เสียเงิน · กติกา lib/ai-prompt-mode.ts · คู่มือ docs/ai-prompt-mode.md
+ *
+ *   const ai = useAiPrompt("ai.studio_type_art");                 // สถานะ AI (ใช้ได้ไหม + เหตุผล) · prompt กลาง · prompt ที่กดดาว
+ *   const mode = effectiveMode(ai.status.available, pick);         // ใช้ไม่ได้ = prompt เสมอ · ใช้ได้ = ผู้ใช้เลือกเองได้ (AiModeSwitch)
+ *   <AiPromptPanel ai={ai} prompt={text} images={[url]} result="image" onFiles={(files, usedPrompt) => …} phone={phone} />
+ *
+ * 3 ขั้น: ① คัดลอก prompt + รูป (กดครั้งเดียว · หลายรูป = ปุ่มรูปถัดไป · มือถือ = ปุ่มแชร์ส่งทั้งหมดพร้อมกัน)
+ *         ② เปิด ChatGPT / Gemini แล้ววาง ③ เอาผลกลับ: รูป = ลาก/Ctrl+V/เลือกไฟล์ · ข้อความ = วางในกล่อง
+ * แก้ prompt ก่อนคัดลอกได้ (ครั้งนี้) · กดดาว = เก็บไว้ใช้ซ้ำ (แก้ชื่อ/ลบ/ย้อนได้) · prompt กลางของปุ่ม แอดมินแก้ที่ศูนย์ AI
+ * ห้ามใช้: ปุ่มที่ไม่ได้ลงทะเบียนใน AI_PROMPT_BUTTONS · ห้ามแปะรูปสินค้าที่ยังไม่เปิดตัวใน images (ผู้ใช้ส่งออกไปแอปภายนอกเอง)
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { Icon } from "@/components/icon";
+import { useToast } from "@/components/toast";
+import { useFileDrop } from "@/components/file-drop";
+import { copyTextWithImage, shareTextWithImages } from "@/lib/image-clipboard";
+import { AI_APPS, promptButton, type PromptMode, type PromptResultKind, type SavedPrompt } from "@/lib/ai-prompt-mode";
+
+export type AiPromptState = {
+  status: { available: boolean; reason: string | null };
+  template: string | null; isCustom: boolean; defaultPrompt: string;
+  saved: SavedPrompt[]; isAdmin: boolean;
+};
+const EMPTY: AiPromptState = { status: { available: false, reason: null }, template: null, isCustom: false, defaultPrompt: "", saved: [], isAdmin: false };
+
+async function call<T>(path: string, method: "POST" | "PATCH" | "DELETE" | "PUT", body?: unknown): Promise<T> {
+  const res = await apiFetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+  return j.data as T;
+}
+
+/** สถานะ AI + prompt ของปุ่ม (โหลดครั้งเดียว · reload หลังเปลี่ยนค่าที่ศูนย์ AI) */
+export function useAiPrompt(serviceKey: string) {
+  const [state, setState] = useState<AiPromptState>(EMPTY);
+  const [loading, setLoading] = useState(true);
+  const reload = useCallback(async () => {
+    try {
+      const res = await apiFetch(`/api/ai-prompts?key=${encodeURIComponent(serviceKey)}`);
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error);
+      const d = j.data;
+      setState({ status: d.status, template: d.template, isCustom: !!d.is_custom, defaultPrompt: d.default_prompt, saved: d.saved ?? [], isAdmin: !!d.can?.admin });
+    } catch { setState((s) => ({ ...s, status: { available: false, reason: "เช็กสถานะ AI ไม่ได้ — ใช้โหมด prompt ไปก่อน" } })); }
+    finally { setLoading(false); }
+  }, [serviceKey]);
+  useEffect(() => { void reload(); }, [reload]);
+  const setSaved = (fn: (s: SavedPrompt[]) => SavedPrompt[]) => setState((s) => ({ ...s, saved: fn(s.saved) }));
+  return { ...state, loading, reload, setSaved, serviceKey };
+}
+export type AiPromptApi = ReturnType<typeof useAiPrompt>;
+
+/** สวิตช์ "ให้ AI ทำ / โหมด prompt" — โชว์เมื่อ AI ใช้ได้ (ใช้ไม่ได้ = บอกเหตุผล + โหมด prompt อย่างเดียว) */
+export function AiModeSwitch({ ai, mode, onChange, apiLabel = "ให้ AI ทำ (เสียเงิน)" }: { ai: AiPromptApi; mode: PromptMode; onChange: (m: PromptMode) => void; apiLabel?: string }) {
+  if (ai.loading) return null;
+  if (!ai.status.available) {
+    return <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[12px] text-slate-600"><Icon name="info-circle" />โหมด prompt · ฟรี{ai.status.reason ? ` — ${ai.status.reason}` : ""}</span>;
+  }
+  const b = (m: PromptMode, label: string) => (
+    <button type="button" onClick={() => onChange(m)} aria-pressed={mode === m}
+      className={`h-7 px-2.5 text-[12px] ${mode === m ? "bg-violet-50 font-medium text-violet-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+  );
+  return <div className="inline-flex overflow-hidden rounded-md border border-slate-300">{b("api", apiLabel)}{b("prompt", "โหมด prompt (ฟรี)")}</div>;
+}
+
+export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText, phone = false, busy = false }: {
+  ai: AiPromptApi;
+  /** prompt ที่ประกอบเสร็จแล้ว (ข้อความเดียวกับที่ส่ง AI) */
+  prompt: string;
+  /** รูปที่ส่งไปด้วย (ลิงก์ในโดเมนเดียวกัน เช่น r2ImageUrl) */
+  images?: string[];
+  result: PromptResultKind;
+  /** ผลเป็นรูป: ไฟล์ที่ผู้ใช้วาง + prompt ที่ใช้จริง */
+  onFiles?: (files: File[], usedPrompt: string) => void | Promise<void>;
+  /** ผลเป็นข้อความ: ข้อความที่ผู้ใช้วาง + prompt ที่ใช้จริง */
+  onText?: (text: string, usedPrompt: string) => void | Promise<void>;
+  phone?: boolean; busy?: boolean;
+}) {
+  const toast = useToast();
+  const btn = promptButton(ai.serviceKey);
+  const [edit, setEdit] = useState(false);
+  const [text, setText] = useState(prompt);
+  const touched = useRef(false);
+  useEffect(() => { if (!touched.current) setText(prompt); }, [prompt]);
+  const [copied, setCopied] = useState<number | "text" | null>(null);
+  const [pasted, setPasted] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const drop = useFileDrop((files) => void onFiles?.(files, text), { accept: "image/", disabled: busy, onReject: () => toast.error("วางได้เฉพาะรูป") });
+
+  const flash = (k: number | "text") => { setCopied(k); setTimeout(() => setCopied((c) => (c === k ? null : c)), 1600); };
+  const copy = async (imgIdx: number | null) => {
+    try {
+      const got = await copyTextWithImage(text, imgIdx == null ? null : images[imgIdx] ?? null);
+      flash(imgIdx ?? "text");
+      if (imgIdx != null && got === "text") toast.info("คัดลอกได้แค่ข้อความ — แนบรูปเองในแอป AI");
+    } catch { toast.error("คัดลอกไม่สำเร็จ — เลือกข้อความในกล่อง แล้วกด Ctrl+C"); setEdit(true); }
+  };
+  const share = async () => {
+    const ok = await shareTextWithImages(text, images);
+    if (!ok) { await copy(images.length ? 0 : null); }
+  };
+  const star = async () => {
+    try {
+      const s = await call<SavedPrompt>("/api/ai-prompts", "POST", { service_key: ai.serviceKey, body: text, title: text.split("\n").find((l) => l.trim())?.slice(0, 60) });
+      ai.setSaved((list) => [s, ...list]);
+      toast.undo("เก็บ prompt นี้ไว้แล้ว", async () => {
+        try { await call(`/api/ai-prompts/${s.id}`, "DELETE"); ai.setSaved((list) => list.filter((x) => x.id !== s.id)); }
+        catch (e) { toast.error((e as Error).message); }
+      });
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const removeSaved = async (s: SavedPrompt) => {
+    try {
+      await call(`/api/ai-prompts/${s.id}`, "DELETE");
+      ai.setSaved((list) => list.filter((x) => x.id !== s.id));
+      toast.undo("ลบ prompt ที่เก็บไว้แล้ว", async () => {
+        try { const back = await call<SavedPrompt>(`/api/ai-prompts/${s.id}`, "PATCH", { restore: true }); ai.setSaved((list) => [back, ...list]); }
+        catch (e) { toast.error((e as Error).message); }
+      });
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const renameSaved = async (s: SavedPrompt) => {
+    const title = window.prompt("ตั้งชื่อ prompt นี้", s.title ?? "");
+    if (title == null) return;
+    try { const n = await call<SavedPrompt>(`/api/ai-prompts/${s.id}`, "PATCH", { title }); ai.setSaved((list) => list.map((x) => (x.id === s.id ? n : x))); }
+    catch (e) { toast.error((e as Error).message); }
+  };
+  const useSaved = (s: SavedPrompt) => { touched.current = true; setText(s.body); setEdit(true); };
+  const resetText = () => { touched.current = false; setText(prompt); };
+
+  const step = (n: number, title: string, body: React.ReactNode) => (
+    <div className="flex gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[11px] font-medium text-sky-700">{n}</span>
+      <div className="min-w-0 flex-1"><div className="text-[13px] text-slate-700">{title}</div><div className="mt-1.5">{body}</div></div>
+    </div>
+  );
+  const small = "inline-flex h-8 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
+  const done = (k: number | "text") => copied === k;
+
+  return (
+    <div className="space-y-2">
+      {step(1, phone ? "ส่ง prompt + รูป ไปแอป AI" : "คัดลอก prompt + รูป", (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {phone && <button type="button" onClick={() => void share()} className={`${small} w-full justify-center`}><Icon name="share" />แชร์ prompt{images.length ? ` + รูป ${images.length}` : ""} → แอป AI</button>}
+            {!phone && images.map((_, i) => (
+              <button key={i} type="button" onClick={() => void copy(i)} className={small}><Icon name={done(i) ? "check" : "copy"} />{i === 0 ? `คัดลอก prompt + รูป 1` : `รูป ${i + 1}`}</button>
+            ))}
+            <button type="button" onClick={() => void copy(null)} className={small}><Icon name={done("text") ? "check" : "copy"} />{images.length ? "เฉพาะข้อความ" : "คัดลอก prompt"}</button>
+            <button type="button" onClick={() => setEdit((v) => !v)} className={small}><Icon name="pencil" />{edit ? "ซ่อน prompt" : "ดู/แก้ prompt"}</button>
+          </div>
+          {edit && (
+            <div className="space-y-1.5">
+              <textarea value={text} onChange={(e) => { touched.current = true; setText(e.target.value); }} rows={phone ? 6 : 7}
+                className="w-full rounded-md border border-slate-300 p-2 font-mono text-[12px] leading-5 text-slate-700" aria-label="prompt ที่จะคัดลอก" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => void star()} className={small}><Icon name="star" />เก็บ prompt นี้</button>
+                {touched.current && text !== prompt && <button type="button" onClick={resetText} className={small}><Icon name="arrow-back-up" />กลับเป็นค่าตั้งต้น</button>}
+                {ai.isCustom && <span className="text-[11px] text-slate-500">ใช้ prompt กลางที่แอดมินแก้ไว้</span>}
+              </div>
+              {ai.saved.length > 0 && (
+                <div className="rounded-md border border-slate-200">
+                  <div className="border-b border-slate-100 px-2 py-1 text-[11px] text-slate-500">prompt ที่เก็บไว้ ({ai.saved.length})</div>
+                  <ul className="max-h-40 overflow-auto">
+                    {ai.saved.map((s) => (
+                      <li key={s.id} className="flex items-center gap-1 px-2 py-1 text-[12px] hover:bg-slate-50">
+                        <button type="button" onClick={() => useSaved(s)} className="min-w-0 flex-1 truncate text-left text-slate-700" title={s.body}>{s.title || s.body.slice(0, 60)}</button>
+                        <button type="button" onClick={() => void renameSaved(s)} className="rounded p-1 text-slate-400 hover:text-slate-700" aria-label="เปลี่ยนชื่อ"><Icon name="pencil" /></button>
+                        <button type="button" onClick={() => void removeSaved(s)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="ลบ"><Icon name="trash" /></button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+      {step(2, "เปิดแอปแล้ววาง (Ctrl+V)", (
+        <div className="flex flex-wrap gap-1.5">
+          {(btn?.apps ?? ["chatgpt", "gemini"]).map((a) => (
+            <a key={a} href={AI_APPS[a].url} target="_blank" rel="noopener noreferrer" className={small}>เปิด {AI_APPS[a].th} <Icon name="external-link" /></a>
+          ))}
+        </div>
+      ))}
+      {step(3, result === "image" ? "เอารูปที่ได้กลับมา" : "วางคำตอบกลับมา", result === "image" ? (
+        <div {...drop.guard}>
+          <div {...drop.zone("result")} tabIndex={0}
+            className={`rounded-lg border border-dashed px-3 py-4 text-center text-[12px] text-slate-500 ${drop.over === "result" ? "border-violet-400 bg-violet-50" : "border-slate-300"}`}>
+            {phone ? "บันทึกรูปจากแอป แล้วกดเลือกรูป" : "ลากรูปมาวาง หรือชี้ตรงนี้แล้วกด Ctrl+V"}
+            <div className="mt-2"><button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className={small}><Icon name="photo" />{busy ? "กำลังบันทึก…" : "เลือกรูปผลลัพธ์"}</button></div>
+            <input ref={fileRef} type="file" accept="image/png,image/webp,image/jpeg" multiple hidden
+              onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void onFiles?.(fs, text); }} />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={4} placeholder="วางคำตอบจาก ChatGPT / Gemini ตรงนี้"
+            className="w-full rounded-md border border-slate-300 p-2 text-[13px]" />
+          <button type="button" disabled={busy || !pasted.trim()} onClick={() => void onText?.(pasted, text)} className={small}><Icon name="check" />ใช้คำตอบนี้</button>
+        </div>
+      ))}
+    </div>
+  );
+}

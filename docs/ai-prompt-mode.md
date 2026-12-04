@@ -1,0 +1,52 @@
+# โหมด prompt — ใช้ AI ฟรีแทนการเรียก API (ของกลาง)
+
+> เจ้าของสั่ง 2026-12-04: "อยากให้มีระบบ prompt แทน API ถ้าไม่มีงบ ของทุกหน้าที่ใช้ AI · copy รูปไปพร้อมกับ prompt"
+
+## ใช้ทำอะไร
+ปุ่ม AI ที่เสียเงิน (ผ่านศูนย์ AI `/admin/paid-services`) มี 2 โหมด:
+
+| โหมด | เมื่อไหร่ | ผู้ใช้ทำอะไร |
+|---|---|---|
+| ให้ AI ทำ | บริการเปิด + มีสิทธิ์ + ไม่เกินงบ | กดปุ่มเดิม ระบบเรียก AI ให้ |
+| โหมด prompt (ฟรี) | บริการปิด / งบหมด / ไม่ได้รับสิทธิ์ / ไม่มีรหัส AI — **หรือผู้ใช้เลือกเองแม้มีงบ** | ① คัดลอก prompt + รูป → ② เปิด ChatGPT / Gemini ของเราเองแล้ววาง → ③ เอาผลกลับ (รูป: ลาก/Ctrl+V/เลือกไฟล์ · ข้อความ: วางในกล่อง) |
+
+prompt ที่คัดลอก = ข้อความเดียวกับที่ส่ง AI ทุกตัวอักษร (สร้างจากฟังก์ชันเดียวกัน)
+
+## ชิ้นส่วน
+- `lib/ai-prompt-mode.ts` (pure) — ทะเบียนปุ่ม `AI_PROMPT_BUTTONS` · `effectiveMode` · `offReason` · ลิงก์แอป
+- `lib/ai-prompt-mode-server.ts` — `promptStatus` (ใช้ได้ไหม + เหตุผล ผ่าน `aiStatus` ในศูนย์ AI) · `loadTemplate` · ประวัติ · prompt ที่เก็บไว้
+- `components/ai-prompt-mode` — `useAiPrompt(key)` · `AiModeSwitch` · `AiPromptPanel`
+- `components/ai-prompt-mode/template-card.tsx` — การ์ด "prompt กลางของปุ่ม AI" ในศูนย์ AI
+- API `/api/ai-prompts` (GET สถานะ+prompt · POST ดาว · PUT/DELETE prompt กลาง) · `/api/ai-prompts/<id>` (แก้ชื่อ/ลบ/กู้ prompt ที่เก็บไว้)
+- ตาราง `ai_prompts`: `kind=template` (ปุ่มละ 1 อันที่ใช้อยู่ · อันเก่า `is_active=false` = ประวัติ) · `kind=saved` (รายคน)
+
+## วิธีใส่ให้ปุ่ม AI เดิม (รอบถัดไปทยอยทำทีละกลุ่ม)
+1. ใส่แถวใน `AI_PROMPT_BUTTONS` (key = key ในศูนย์ AI · `result` = "text" หรือ "image" · `defaultPrompt` + `vars`)
+2. ย้ายตัวประกอบ prompt ของฟีเจอร์เป็นฟังก์ชัน pure ที่รับ template (แบบ `typePrompt` ใน `lib/creative-studio-type.ts`) — API กับหน้าจอเรียกตัวเดียวกัน · API อ่าน prompt กลางด้วย `loadTemplate`
+3. หน้าจอ:
+```tsx
+const ai = useAiPrompt("ai.xxx");
+const [pick, setPick] = useState<PromptMode | null>(null);
+const mode = effectiveMode(ai.status.available, pick);
+<AiModeSwitch ai={ai} mode={mode} onChange={setPick} />
+{mode === "api" ? <ปุ่มเดิม /> : <AiPromptPanel ai={ai} prompt={prompt} images={urls} result="text" onText={(t) => …} />}
+```
+4. ผลแบบข้อความ: ฟีเจอร์ที่ AI ตอบ JSON ให้ขอคำตอบเป็น JSON ใน prompt แล้วใช้ตัวอ่านผลเดิม (`normalizeResult` ฯลฯ) อ่านข้อความที่วาง
+
+## ห้ามใช้เมื่อไหร่
+- AI ฟรีตามโควตา (Cloudflare) / งานอัตโนมัติเบื้องหลังที่ไม่มีคนกด
+- ห้ามใส่รูปสินค้าที่ยังไม่เปิดตัวใน `images` — ผู้ใช้เป็นคนส่งออกไปแอปภายนอกเอง (สตูดิโอส่งเฉพาะรูปตัวอย่าง)
+
+## สิทธิ์ / ประวัติ
+- ใช้ / กดดาว = คนที่ล็อกอิน (หน้าเจ้าของปุ่มเช็กสิทธิ์ของมันเอง) · prompt ที่เก็บไว้เห็นเฉพาะเจ้าของ
+- prompt กลาง = สิทธิ์ `admin.paid_services` · บันทึก/คืนค่าเดิม/ใช้อันเก่า → ลง audit (`ai_prompts`, `metadata.changes`) + ปุ่มย้อนกลับในแจ้งผล
+
+## ข้อจำกัด
+- คลิปบอร์ดถือรูปได้ทีละรูป → หลายรูปมีปุ่ม "รูป 2, 3…" · บางเบราว์เซอร์/แอปรับแค่รูป ไม่รับข้อความ → มีปุ่ม "เฉพาะข้อความ" แยก
+- มือถือใช้ปุ่มแชร์ของเครื่อง (ส่งข้อความ + หลายรูปพร้อมกัน) — ถ้าเครื่องไม่รองรับ จะคัดลอกแทน
+- โหมด prompt ไม่นับค่าใช้จ่ายในศูนย์ AI (ใช้บัญชี ChatGPT/Gemini ของผู้ใช้เอง)
+
+## ปุ่มที่มีโหมด prompt แล้ว
+| ปุ่ม | key | ผล |
+|---|---|---|
+| Studio — ตัวหนังสือศิลป์ | `ai.studio_type_art` | รูป |

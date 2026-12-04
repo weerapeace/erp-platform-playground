@@ -682,6 +682,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "file-drop.md",
   },
   {
+    key: "ai-prompt-mode", label: "โหมด prompt (ใช้ AI ฟรีแทน API)", code: "AiPromptPanel · AiModeSwitch · useAiPrompt · lib/ai-prompt-mode", category: "system",
+    source: { path: "components/ai-prompt-mode" },
+    what: "ปุ่ม AI ที่เสียเงิน: บริการปิด/งบหมด/ผู้ใช้เลือกเอง → 3 ขั้น คัดลอก prompt + รูป (กดครั้งเดียว · มือถือแชร์ได้หลายรูป) → เปิด ChatGPT/Gemini → วางผลกลับ (รูป ลาก/Ctrl+V · ข้อความ วางในกล่อง) · แก้ prompt ครั้งนี้ได้ · กดดาวเก็บ prompt (แก้ชื่อ/ลบ/ย้อน) · prompt กลางของปุ่ม แอดมินแก้ที่ศูนย์ AI (มีประวัติ)",
+    when: "ทุกปุ่มที่เรียก AI ผ่านศูนย์ AI — ลงทะเบียนปุ่มใน AI_PROMPT_BUTTONS (key เดียวกับศูนย์ AI) แล้วใช้ AiPromptPanel คู่กับปุ่มเดิม · ใช้ prompt ตัวเดียวกันทั้ง 2 โหมด",
+    notWhen: "AI ฟรีที่ไม่มีงบ (Cloudflare) · งานอัตโนมัติเบื้องหลังที่ไม่มีคนกด · ห้ามแนบรูปสินค้าที่ยังไม่เปิดตัวใน images",
+    doc: "ai-prompt-mode.md",
+  },
+  {
     key: "pdf-merge", label: "รวม PDF หลายไฟล์เป็นไฟล์เดียว", code: "PdfMergeTool · mergePdfBlobs · lib/pdf-merge", category: "file",
     source: { path: "components/pdf-merge" },
     what: "ลาก PDF / รูป มาวาง → การ์ดรูปหน้าแรก ลากสลับลำดับ · โหมดทีละหน้า ลาก/ลบ/หมุนรายหน้า · ตั้งชื่อ → รวมแล้วดาวน์โหลด · ทำในเบราว์เซอร์ ไฟล์ไม่ขึ้นเซิร์ฟเวอร์ · ย้อนกลับได้ทุกการเอาออก/ย้าย/ล้าง · กู้งานค้าง (storageKey) · หน้าอื่นรวมไฟล์ในโค้ดเลยใช้ mergePdfBlobs (lib/pdf-merge-engine)",

@@ -8,6 +8,7 @@ import { STUDIO_SIZES_KEY, STUDIO_TABLE, cleanSizes, isStudioStatus, sizesFromCo
 import { STUDIO_REFS_TABLE, normalizeResult, type StudioRef } from "@/lib/creative-studio-refs";
 import { STUDIO_DRAFTS_TABLE, cleanDocs, isDraftStatus, type StudioDraft } from "@/lib/creative-studio-drafts";
 import { STUDIO_PS_TABLE, cleanFontList, isPsJobStatus, type PsJob } from "@/lib/creative-studio-ps";
+import { STUDIO_TYPE_TABLE, type TypeItem } from "@/lib/creative-studio-type";
 
 type Row = {
   id: string; name: string; brand_id: string | null; sizes: unknown; parent_sku_ids: string[] | null;
@@ -190,4 +191,40 @@ export async function loadPsJobs(admin: SupabaseClient, opts: { draftId?: string
       created_at: r.created_at as string, updated_at: r.updated_at as string, deleted_at: (r.deleted_at as string | null) ?? null,
     };
   });
+}
+
+// ── รอบ 5: ตัวหนังสือศิลป์ของโปรเจกต์ (studio_type_items) ──
+
+const TYPE_COLS = "id, project_id, words, style_key, prompt, source, r2_key, width, height, model, cost_thb, asset_id, starred_at, requested_by, deleted_at, created_at, updated_at";
+
+/** ตัวหนังสือศิลป์ของโปรเจกต์ (ใหม่สุดก่อน) · trash = เฉพาะในถังขยะ · ids = เฉพาะแถวเหล่านี้ (รวมที่ลบแล้ว) */
+export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: string; trash?: boolean; ids?: string[] }): Promise<TypeItem[]> {
+  let q = admin.from(STUDIO_TYPE_TABLE).select(TYPE_COLS);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else if (opts.projectId) q = q.eq("project_id", opts.projectId).eq("is_active", !opts.trash);
+  else return [];
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(300);
+  if (error) throw new Error(error.message);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const userIds = [...new Set(rows.map((r) => r.requested_by).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>();
+  if (userIds.length) {
+    const { data: u } = await admin.from("user_profiles").select("id, display_name, username").in("id", userIds);
+    for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
+  }
+  return rows.map((r) => ({
+    id: String(r.id), project_id: String(r.project_id), words: String(r.words ?? ""), style_key: (r.style_key as string | null) ?? null,
+    prompt: (r.prompt as string | null) ?? null, source: r.source === "manual" ? "manual" : "ai", r2_key: String(r.r2_key),
+    width: r.width == null ? null : Number(r.width), height: r.height == null ? null : Number(r.height),
+    model: (r.model as string | null) ?? null, cost_thb: Number(r.cost_thb) || 0, asset_id: (r.asset_id as string | null) ?? null,
+    starred_at: (r.starred_at as string | null) ?? null, requested_by: (r.requested_by as string | null) ?? null,
+    requested_by_name: typeof r.requested_by === "string" ? users.get(r.requested_by) ?? null : null,
+    deleted_at: (r.deleted_at as string | null) ?? null, created_at: String(r.created_at), updated_at: String(r.updated_at),
+  }));
+}
+
+/** จำนวนรูปที่ AI สร้างแบบเสียเงินแล้วในโปรเจกต์ (นับที่ลบไปแล้วด้วย — จ่ายเงินไปแล้ว) */
+export async function typeAiUsed(admin: SupabaseClient, projectId: string): Promise<number> {
+  const { count } = await admin.from(STUDIO_TYPE_TABLE).select("id", { count: "exact", head: true }).eq("project_id", projectId).eq("source", "ai");
+  return count ?? 0;
 }
