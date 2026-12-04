@@ -8,7 +8,7 @@ import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, NodeToolbar, Position
 import { flowEdgePath } from "./edge-path";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
+import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
 import { storagePlaceOf, storagePlaceSvg } from "@/lib/storage-places";
 import { plainToRich, richToPlain, sanitizeRich } from "@/lib/flowchart-rich";
 import { BoxFormatBar, RichEditor, RichText, type BoxFormatOp } from "./rich-text";
@@ -21,6 +21,7 @@ import { ColorPanel } from "./rich-text";
 import { TextFormatBar, applyTextShortcut, domTextAdapter, isInTextBar, useLinkRequest } from "@/components/text-format-bar";
 import { richToPlain as richPlain } from "@/lib/flowchart-rich";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { splitIconColor } from "@/lib/icon-registry";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { DEFAULT_TODO_TAGS, sortTodosByTag, itemHandleId, itemOfHandle, type FlowTodoTag } from "@/lib/flowchart";
 import { bentEdgePath, cleanBend, edgeRuns, isWorkStatus, type FlowEdgeAnim, type FlowEdgeBend, type FlowWorkStatus } from "@/lib/flowchart";
@@ -74,8 +75,10 @@ const hasFormat = (html: string) => /<(b|strong|i|em|u|s|strike|span|a)\b/i.test
 
 /** บรรทัดพิมพ์จัดรูปแบบ (ข้อในรายการงาน · ชื่อการ์ด) — พิมพ์/คลุมดำแล้วแถบจัดข้อความกลางขึ้นเหนือบรรทัด
  *  Enter = บันทึก · Esc = ยกเลิก · คลิกข้างนอก = บันทึก (กดในแถบไม่นับว่าออก) · onDone(null) = ยกเลิก */
-function RichLineEditor({ initialHtml, onDone, className = "", placeholder }: {
+function RichLineEditor({ initialHtml, onDone, className = "", placeholder, onTab }: {
   initialHtml: string; onDone: (r: { html?: string; text: string } | null) => void; className?: string; placeholder?: string;
+  /** มี = กด Tab / Shift+Tab ระหว่างพิมพ์ = ย่อหน้าเข้า/ออก (ข้อในรายการ) */
+  onTab?: (dir: 1 | -1) => void;
 }) {
   const { t } = useBoard();
   const ref = useRef<HTMLDivElement>(null);
@@ -106,6 +109,7 @@ function RichLineEditor({ initialHtml, onDone, className = "", placeholder }: {
         onKeyDown={(e) => {
           if (e.key === "Enter") { e.preventDefault(); finish(true); return; }
           if (e.key === "Escape") { e.preventDefault(); finish(false); return; }
+          if (e.key === "Tab" && onTab) { e.preventDefault(); onTab(e.shiftKey ? -1 : 1); return; }
           if (ref.current) applyTextShortcut(e, domTextAdapter(ref.current), askLink);
         }}
         onPaste={(e) => { e.preventDefault(); const txt = e.clipboardData.getData("text/plain").replace(/\s+/g, " "); try { document.execCommand("insertText", false, txt); } catch { /* ไม่รองรับ */ } }}
@@ -186,6 +190,11 @@ export type FlowBoardActions = {
   removeEdge: (id: string) => void;
   /** กล่อง "ที่เก็บ": เปิดป๊อปผูกกฎที่เก็บจริง (/master/storage-rules) */
   editRule: (id: string) => void;
+  /** กล่อง "ไอคอน": เปิดตัวเลือกไอคอนชุดกลาง · "ไอคอนแอป": เปิดป๊อปเลือกโลโก้ (ในระบบ/จากชื่อเว็บ/ลิงก์รูป/อัปโหลด) */
+  editIcon: (id: string) => void;
+  editAppIcon: (id: string) => void;
+  /** เปลี่ยนชนิดกล่อง (รายการงาน ⇄ บุลเล็ต — ข้อ/ระดับ/คำอธิบายอยู่ครบ) */
+  setKind: (id: string, kind: FlowKind) => void;
   /** การ์ดหน้าใน ERP: กดปุ่มตา = ภาพหน้าจริงลอยข้างการ์ด (rect = กรอบการ์ดบนจอ · กดซ้ำ = ปิด) */
   peekPage: (href: string, label: string, rect: DOMRect | null) => void;
   /** ป๊อปดูหน้าจริงตัวใหญ่ */
@@ -291,7 +300,7 @@ function InlineEditor({ initial, onDone, folder, zone, boxW, boxH }: { initial: 
 export function FlowTools({ ids, single }: { ids: string[]; single?: { kind: FlowKind; data: FlowNodeData; onEdit: () => void } }) {
   const PAL = usePal();
   const { updateData } = useBoard();
-  const { t, setColor, copyNodes, duplicateNodes, removeNodes, openFolder, editPlace, editFileTypes, editPage, openPage, iconScaleOf, stepIconScale, editRule, formatNodes, setShape, recentShapes, setStyle, togglePagePeek, setStatus } = useBoard();
+  const { t, setColor, copyNodes, duplicateNodes, removeNodes, openFolder, editPlace, editFileTypes, editPage, openPage, iconScaleOf, stepIconScale, editRule, formatNodes, setShape, recentShapes, setStyle, togglePagePeek, setStatus, editIcon, editAppIcon, setKind } = useBoard();
   const st = single?.data.status;
   const [shapeOpen, setShapeOpen] = useState(false);
   const [pop, setPop] = useState<null | "style" | "fill" | "stroke">(null);
@@ -382,6 +391,32 @@ export function FlowTools({ ids, single }: { ids: string[]; single?: { kind: Flo
           <Icon value="i:photo" />{single.data.peek?.on ? t("ย่อภาพ", "Hide picture") : t("ภาพ", "Picture")}
         </button>
       )}
+      {(single?.kind === "todo" || single?.kind === "bullet") && (
+        <button type="button" className={btn} onClick={() => setKind(ids[0], single.kind === "todo" ? "bullet" : "todo")}
+          title={single.kind === "todo" ? t("เปลี่ยนเป็นบุลเล็ต (ไม่มีช่องติ๊ก) — ข้อความ/ข้อย่อยอยู่ครบ", "Turn into a bullet list") : t("เปลี่ยนเป็นรายการงาน (มีช่องติ๊ก)", "Turn into a to-do list")}>
+          <Icon value={single.kind === "todo" ? "i:list" : "i:list-check"} />{single.kind === "todo" ? t("เป็นบุลเล็ต", "To bullets") : t("เป็นรายการงาน", "To to-do")}
+        </button>
+      )}
+      {single?.kind === "bullet" && (
+        <button type="button" className={`${btn} ${single.data.num ? "bg-violet-100 text-violet-700" : ""}`} onClick={() => updateData(ids[0], { num: single.data.num ? undefined : true })}
+          title={t("สลับ จุด • / เลขลำดับ 1. 2. 3.", "Switch dots / numbers")}><Icon value="i:list-numbers" />{t("เลข 1 2 3", "1 2 3")}</button>
+      )}
+      {single?.kind === "icon" && (
+        <>
+          <button type="button" className={btn} onClick={() => editIcon(ids[0])} title={t("เลือกไอคอนอื่น / เปลี่ยนสี", "Pick another icon / colour")}><Icon value="i:star" />{t("เปลี่ยนไอคอน", "Change icon")}</button>
+          <span className="inline-flex overflow-hidden rounded-md border border-slate-200">
+            {(["plain", "circle", "tile"] as const).map((f) => (
+              <button key={f} type="button" onClick={() => updateData(ids[0], { face: f === "plain" ? undefined : f })}
+                className={`h-7 px-1.5 text-[11px] ${(single.data.face ?? "plain") === f ? "bg-violet-100 text-violet-700" : "text-slate-600 hover:bg-slate-100"}`}>
+                {f === "plain" ? t("เปล่า", "Plain") : f === "circle" ? t("วงกลม", "Circle") : t("กรอบแอป", "Tile")}
+              </button>
+            ))}
+          </span>
+        </>
+      )}
+      {single?.kind === "appicon" && (
+        <button type="button" className={btn} onClick={() => editAppIcon(ids[0])} title={t("เปลี่ยนโลโก้ (ในระบบ · จากชื่อเว็บ · ลิงก์รูป · อัปโหลด)", "Change the logo")}><Icon value="i:apps" />{t("เปลี่ยนโลโก้", "Change logo")}</button>
+      )}
       {single?.kind === "page" && (
         <button type="button" className={btn} onClick={() => editPage(ids[0])} title={t("เลือกหน้าอื่นจากเมนู", "Pick another page from the menu")}><Icon value="i:arrows-exchange" />{t("เปลี่ยนหน้า", "Change page")}</button>
       )}
@@ -449,11 +484,20 @@ const stopAll = { onDoubleClick: (e: React.SyntheticEvent) => e.stopPropagation(
 /** กล่อง "รายการงาน" (เจ้าของสั่ง 2026-11-20): หัว (ชื่อ + เสร็จ n/ทั้งหมด) · แถบคืบหน้า · ข้อพร้อมช่องติ๊ก (จำว่าใครติ๊ก เมื่อไหร่)
  *  กดข้อความ = แก้ · ปุ่ม x = ลบข้อ (Ctrl+Z ย้อนได้) · ช่องล่างสุด = เพิ่มข้อ · กล่องยืดสูงตามจำนวนข้อเอง
  *  editingTitle = กำลังแก้ชื่อกล่อง (ดับเบิลคลิกกล่อง / ปุ่ม "แก้" บนแถบ) */
-function TodoList({ id, data, color, width, height, editingTitle, onTitleDone }: { id: string; data: FlowNodeData; color: FlowColor; width?: number; height?: number; editingTitle: boolean; onTitleDone: () => void }) {
+function TodoList({ id, data, color, width, height, editingTitle, onTitleDone, mode = "todo" }: { id: string; data: FlowNodeData; color: FlowColor; width?: number; height?: number; editingTitle: boolean; onTitleDone: () => void; mode?: "todo" | "bullet" }) {
   const PAL = usePal();
   const { readOnly, t, updateData, growNode, meName } = useBoard();
   const pal = PAL[color];
   const items = data.items ?? [];
+  const itemsRef = useRef(items); itemsRef.current = items;   // ล่าสุดเสมอ (Tab ย่อหน้าระหว่างพิมพ์ แล้วกด Enter ไม่ทับค่าที่ย่อหน้าไว้)
+  // บุลเล็ต = ไม่มีช่องติ๊ก/แถบคืบหน้า/ป้าย · ข้อย่อย (lv) · ข้อคำอธิบาย (desc) · พับ (fold) — เจ้าของสั่ง 2026-12-04
+  const bullet = mode === "bullet";
+  const marks = bullet ? bulletMarks(items, !!data.num) : [];
+  const shown = visibleTodos(items);
+  const hasTree = items.some((i) => i.lv);
+  const [itemMenu, setItemMenu] = useState<string | null>(null);
+  const [addLv, setAddLv] = useState(0);
+  const fallbackTitle = bullet ? t("หัวข้อ", "Points") : t("สิ่งที่ต้องทำ", "To do");
   const prog = todoProgress(items);
   const { todoTags, setTodoTags } = useBoard();
   const tags = todoTags.length ? todoTags : DEFAULT_TODO_TAGS;
@@ -481,41 +525,53 @@ function TodoList({ id, data, color, width, height, editingTitle, onTitleDone }:
   const setItems = (next: FlowTodo[]) => updateData(id, { items: next });
   const add = () => {
     const text = adding.trim(); if (!text || items.length >= TODO_MAX) return;
-    setItems([...items, { id: newFlowId("n"), text }]);
+    const maxLv = items.length ? Math.min(TODO_MAX_LV, (items[items.length - 1].lv ?? 0) + 1) : 0;
+    const lv = Math.min(addLv, maxLv);
+    setItems([...items, { id: newFlowId("n"), text, ...(lv ? { lv: lv as 1 | 2 } : {}) }]);
     setAdding("");
   };
   return (
     <div ref={ref} className="flex w-full flex-col text-left">
       <div className="flex items-center gap-1.5 px-2.5 pt-2 text-[13px] font-semibold" style={{ color: pal.text }}>
-        <span className="shrink-0" style={{ color: pal.stroke }}><Icon value={prog.allDone ? "i:circle-check" : "i:list-check"} /></span>
+        <span className="shrink-0" style={{ color: pal.stroke }}><Icon value={bullet ? (data.num ? "i:list-numbers" : "i:list") : prog.allDone ? "i:circle-check" : "i:list-check"} /></span>
         {editingTitle
-          ? <RichLineEditor initialHtml={data.rich || escHtml(splitFlowLabel(data.label).title)} placeholder={t("สิ่งที่ต้องทำ", "To do")}
-              onDone={(r) => { if (r) updateData(id, { label: r.text || t("สิ่งที่ต้องทำ", "To do"), rich: r.html }); onTitleDone(); }} />
-          : <RichInline className="min-w-0 flex-1 truncate" html={data.rich} text={splitFlowLabel(data.label).title || t("สิ่งที่ต้องทำ", "To do")} />}
-        {!readOnly && items.length > 1 && (
+          ? <RichLineEditor initialHtml={data.rich || escHtml(splitFlowLabel(data.label).title)} placeholder={fallbackTitle}
+              onDone={(r) => { if (r) updateData(id, { label: r.text || fallbackTitle, rich: r.html }); onTitleDone(); }} />
+          : <RichInline className="min-w-0 flex-1 truncate" html={data.rich} text={splitFlowLabel(data.label).title || fallbackTitle} />}
+        {!readOnly && !bullet && !hasTree && items.length > 1 && (
           <button type="button" {...stopAll} onClick={(e) => { e.stopPropagation(); setItems(sortTodosByTag(items, tags)); }}
             title={t("เรียงตามความด่วน (ด่วนขึ้นบน · เสร็จแล้วลงล่าง) — Ctrl+Z ย้อนได้", "Sort by priority (urgent first · done last) — Ctrl+Z to undo")}
             className="nodrag nopan shrink-0 rounded p-0.5 font-normal hover:bg-white/70" style={{ color: pal.sub }}><Icon value="i:arrows-sort" /></button>
         )}
-        <span className="shrink-0 text-[11px] font-normal" style={{ color: pal.sub }}>{prog.done}/{prog.total}</span>
+        {!bullet && <span className="shrink-0 text-[11px] font-normal" style={{ color: pal.sub }}>{prog.done}/{prog.total}</span>}
       </div>
-      <div className="mx-2.5 mb-1 mt-1.5 h-1 overflow-hidden rounded-full bg-slate-200/80">
-        <div className="h-full rounded-full transition-[width]" style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%`, background: pal.stroke }} />
-      </div>
-      {items.map((it, idx) => (
-        <div key={it.id} {...reorder.rowProps(idx)} className={`group relative flex items-start gap-1 px-1.5 py-[3px] text-[12px] ${reorder.rowCls(idx)}`}
+      {bullet ? <div className="mb-1 mt-1" /> : (
+        <div className="mx-2.5 mb-1 mt-1.5 h-1 overflow-hidden rounded-full bg-slate-200/80">
+          <div className="h-full rounded-full transition-[width]" style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%`, background: pal.stroke }} />
+        </div>
+      )}
+      {shown.map((it) => { const idx = items.indexOf(it); const lv = it.lv ?? 0; const kids = todoHasKids(items, idx); return (
+        <div key={it.id} {...reorder.rowProps(idx)} className={`group relative flex items-start gap-1 py-[3px] pr-1.5 text-[12px] ${reorder.rowCls(idx)}`} style={{ paddingLeft: 6 + lv * 16 }}
           title={it.done && (it.by || it.at) ? t(`ติ๊กโดย ${it.by ?? "-"} · ${fmtTodoAt(it.at)}`, `Checked by ${it.by ?? "-"} · ${fmtTodoAt(it.at)}`) : undefined}>
           {!readOnly && items.length > 1 && <span className="nodrag nopan mt-[1px] shrink-0 text-slate-300 group-hover:text-slate-500" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
             <DragHandle {...reorder.handleProps(idx)} title={t("ลากเพื่อสลับลำดับ · แตะ = เมนูขึ้น/ลง", "Drag to reorder · tap for up/down")} className="nodrag nopan" /></span>}
-          <input type="checkbox" checked={!!it.done} disabled={readOnly} {...stopAll}
-            onChange={(e) => setItems(toggleTodo(items, it.id, e.target.checked, meName))}
-            aria-label={it.text} className="nodrag nopan mt-[2px] h-3.5 w-3.5 shrink-0 cursor-pointer accent-emerald-600 disabled:cursor-default" />
+          {/* พับ/กางข้อย่อย (เฉพาะข้อที่มีข้อย่อย) */}
+          {kids ? (
+            <button type="button" {...stopAll} onClick={(e) => { e.stopPropagation(); setItems(items.map((i) => (i.id === it.id ? (i.fold ? (({ fold: _f, ...r }) => r)(i) : { ...i, fold: true as const }) : i))); }}
+              title={it.fold ? t("กางข้อย่อย", "Expand") : t("พับข้อย่อย", "Collapse")} aria-label={it.fold ? t("กางข้อย่อย", "Expand") : t("พับข้อย่อย", "Collapse")}
+              className="nodrag nopan mt-[1px] -ml-1 shrink-0 rounded text-slate-400 hover:text-slate-700"><Icon value={it.fold ? "i:chevron-right" : "i:chevron-down"} /></button>
+          ) : null}
+          {it.desc ? <span className="w-3.5 shrink-0" />
+            : bullet ? <span className="mt-[1px] min-w-[14px] shrink-0 text-center font-medium tabular-nums" style={{ color: pal.stroke }}>{marks[idx]}</span>
+            : <input type="checkbox" checked={!!it.done} disabled={readOnly} {...stopAll}
+                onChange={(e) => setItems(toggleTodo(items, it.id, e.target.checked, meName))}
+                aria-label={it.text} className={`nodrag nopan mt-[2px] shrink-0 cursor-pointer accent-emerald-600 disabled:cursor-default ${lv ? "h-3 w-3" : "h-3.5 w-3.5"}`} />}
           {editId === it.id
-            ? <RichLineEditor initialHtml={it.rich || escHtml(it.text)}
-                onDone={(r) => { setEditId(null); if (!r) return; if (r.text) setItems(items.map((i) => (i.id === it.id ? { ...i, text: r.text, rich: r.html } : i))); else removeItems([it.id]); }} />
+            ? <RichLineEditor initialHtml={it.rich || escHtml(it.text)} onTab={(dir) => setItems(indentTodo(itemsRef.current, it.id, dir))}
+                onDone={(r) => { setEditId(null); if (!r) return; const cur = itemsRef.current; if (r.text) setItems(cur.map((i) => (i.id === it.id ? { ...i, text: r.text, rich: r.html } : i))); else removeItems([it.id]); }} />
             : <div className={`min-w-0 flex-1 break-words leading-snug ${readOnly ? "" : "nodrag cursor-text"}`}
                 onClick={(e) => { if (readOnly) return; e.stopPropagation(); setEditId(it.id); }} onDoubleClick={(e) => e.stopPropagation()}>
-                <RichInline className={it.done ? "text-slate-400 line-through" : "text-slate-800"} html={it.rich} text={it.text || "—"} />
+                <RichInline className={it.desc ? "italic text-slate-400" : it.done && !bullet ? "text-slate-400 line-through" : "text-slate-800"} html={it.rich} text={it.text || "—"} />
                 {it.done && it.by && <div className="text-[10px] text-slate-400">{t(`ติ๊กโดย ${it.by}`, `by ${it.by}`)}{it.at ? ` · ${fmtTodoAt(it.at)}` : ""}</div>}
               </div>}
           {editId !== it.id && itemLinks(id, it.id).length > 0 && (
@@ -523,7 +579,7 @@ function TodoList({ id, data, color, width, height, editingTitle, onTitleDone }:
               title={t("ไปที่ปลายเส้นของข้อนี้", "Go to where this item's line leads")}
               className="nodrag nopan mt-[1px] shrink-0 rounded px-0.5 text-violet-600 hover:bg-violet-50"><Icon value="i:link" /></button>
           )}
-          {editId !== it.id && (
+          {editId !== it.id && !bullet && !it.desc && (
             <TodoTagChip t={t} tag={tags.find((g) => g.key === it.tag)} empty={!readOnly}
               onClick={readOnly ? undefined : (e) => { e.stopPropagation(); setTagMenu((v) => (v === it.id ? null : it.id)); setTagEdit(false); }} />
           )}
@@ -555,18 +611,38 @@ function TodoList({ id, data, color, width, height, editingTitle, onTitleDone }:
             );
           })}
           {!readOnly && editId !== it.id && (
-            <button type="button" {...stopAll} onClick={(e) => { e.stopPropagation(); removeItems([it.id]); }}
-              title={t("ลบข้อนี้ (ย้อนกลับได้ Ctrl+Z)", "Delete this item (Ctrl+Z to undo)")}
-              className="nodrag nopan invisible shrink-0 rounded px-0.5 text-slate-400 hover:text-rose-600 group-hover:visible"><Icon value="i:x" /></button>
+            <button type="button" {...stopAll} onClick={(e) => { e.stopPropagation(); setItemMenu((v) => (v === it.id ? null : it.id)); setTagMenu(null); }}
+              title={t("ย่อหน้า · เปลี่ยนเป็นคำอธิบาย · ลบ", "Indent · make description · delete")} aria-label={t("เมนูข้อนี้", "Item menu")}
+              className={`nodrag nopan shrink-0 rounded px-0.5 text-slate-400 hover:text-slate-700 ${itemMenu === it.id ? "visible" : "invisible group-hover:visible"}`}><Icon value="i:dots-vertical" /></button>
+          )}
+          {itemMenu === it.id && !readOnly && (
+            <div className="nodrag nopan absolute right-1 top-full z-30 mt-0.5 flex min-w-[190px] flex-col rounded-lg border border-slate-200 bg-white p-1 text-[11.5px] text-slate-700 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+              {([
+                [idx > 0 && lv < TODO_MAX_LV && lv <= (items[idx - 1]?.lv ?? 0), "i:indent-increase", t("ย่อหน้าเข้า (Tab)", "Indent (Tab)"), () => setItems(indentTodo(items, it.id, 1))],
+                [lv > 0, "i:indent-decrease", t("ย่อหน้าออก (Shift+Tab)", "Outdent (Shift+Tab)"), () => setItems(indentTodo(items, it.id, -1))],
+                [true, it.desc ? (bullet ? "i:list" : "i:square-check") : "i:italic", it.desc ? (bullet ? t("เปลี่ยนเป็นบุลเล็ต", "Make it a point") : t("เปลี่ยนเป็นข้อติ๊ก", "Make it a task")) : t("เปลี่ยนเป็นคำอธิบาย (ไม่มีช่องติ๊ก)", "Make it a description"),
+                  () => setItems(items.map((i) => { if (i.id !== it.id) return i; if (i.desc) { const { desc: _d, ...r } = i; void _d; return r; } const { done: _a, by: _b, at: _c, tag: _t, ...r } = i; void _a; void _b; void _c; void _t; return { ...r, desc: true as const }; }))],
+              ] as [boolean, string, string, () => void][]).map(([ok, ic, label, fn]) => (
+                <button key={label} type="button" disabled={!ok} onClick={(e) => { e.stopPropagation(); fn(); setItemMenu(null); }}
+                  className="flex items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent"><Icon value={ic} />{label}</button>
+              ))}
+              <button type="button" onClick={(e) => { e.stopPropagation(); removeItems([it.id]); setItemMenu(null); }}
+                className="flex items-center gap-1.5 rounded border-t border-slate-100 px-2 py-1 text-left text-rose-600 hover:bg-rose-50"><Icon value="i:trash" />{t("ลบข้อนี้ (Ctrl+Z ย้อนได้)", "Delete (Ctrl+Z to undo)")}</button>
+            </div>
           )}
         </div>
-      ))}
+      ); })}
       {!readOnly && items.length < TODO_MAX && (
-        <div className="flex items-center gap-1 px-2.5 pb-2 pt-1">
+        <div className="flex items-center gap-1 pb-2 pr-2.5 pt-1" style={{ paddingLeft: 10 + Math.min(addLv, items.length ? Math.min(TODO_MAX_LV, (items[items.length - 1].lv ?? 0) + 1) : 0) * 16 }}>
           <span className="text-[12px]" style={{ color: pal.stroke }}><Icon value="i:plus" /></span>
           <input ref={addRef} value={adding} onChange={(e) => setAdding(e.target.value)} {...stopAll}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } if (e.key === "Escape") { setAdding(""); addRef.current?.blur(); } }}
-            onBlur={add} placeholder={t("เพิ่มข้อ แล้วกด Enter", "Add an item, press Enter")}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); add(); }
+              if (e.key === "Escape") { setAdding(""); addRef.current?.blur(); }
+              // Tab = ข้อถัดไปเป็นข้อย่อย · Shift+Tab = ถอยออก (ข้อใหม่ลึกได้ไม่เกินข้อสุดท้าย+1)
+              if (e.key === "Tab") { e.preventDefault(); const max = items.length ? Math.min(TODO_MAX_LV, (items[items.length - 1].lv ?? 0) + 1) : 0; setAddLv((v) => Math.max(0, Math.min(max, Math.min(v, max) + (e.shiftKey ? -1 : 1)))); }
+            }}
+            onBlur={add} placeholder={addLv ? t("ข้อย่อย แล้วกด Enter · Shift+Tab = ถอยออก", "Sub-item, press Enter · Shift+Tab to go back") : t("เพิ่มข้อ แล้วกด Enter · Tab = ข้อย่อย", "Add an item, press Enter · Tab for a sub-item")}
             className="nodrag nopan nowheel min-w-0 flex-1 bg-transparent text-[12px] text-slate-700 outline-none placeholder:text-slate-400" />
         </div>
       )}
@@ -697,6 +773,35 @@ function AutoCard({ id, data, color, width, height, editingTitle, onTitleDone }:
   );
 }
 
+/** กล่อง "ไอคอน" (ไอคอนเส้นชุดกลาง · หน้าตา เปล่า/วงกลม/กรอบแอป) และ "ไอคอนแอป" (โลโก้รูป หรือไอคอนบนพื้นสี) + ชื่อใต้ไอคอน
+ *  ไอคอนโตตามขนาดกล่อง (ลากมุม) · สีไอคอน = สีที่ตั้งในค่าไอคอน (i:key#hex) หรือสีของกล่อง */
+function IconBox({ kind, data, width, height, color, textColor }: { kind: "icon" | "appicon"; data: FlowNodeData; width: number; height: number; color: string; textColor: string }) {
+  const { t } = useBoard();
+  const label = splitFlowLabel(data.label).title;
+  const room = Math.max(24, Math.min(width - 8, height - (label ? 26 : 8)));
+  const { value: iconVal, color: iconHex } = splitIconColor(data.icon ?? "");
+  const tint = iconHex ?? color;
+  const face = kind === "appicon" ? "tile" : data.face ?? "plain";
+  const tileBg = kind === "appicon" ? (data.fill ?? (data.img ? "#ffffff" : tint)) : tint;
+  let glyph: ReactNode;
+  if (kind === "appicon" && data.img) {
+    glyph = <img src={data.img} alt={label || t("ไอคอนแอป", "App icon")} draggable={false} className="h-full w-full object-contain" />;
+  } else if (iconVal) {
+    const sz = Math.round(face === "plain" ? room : room * 0.58);
+    glyph = <span className="leading-[0]" style={{ color: face === "tile" ? "#ffffff" : tint }}><Icon value={iconVal} size={sz} /></span>;
+  } else {
+    glyph = <span className="text-[11px]" style={{ color: face === "tile" ? "#ffffff" : tint }}>{t("เลือกไอคอน", "Pick an icon")}</span>;
+  }
+  return (
+    <div className="pointer-events-none flex w-full flex-col items-center gap-1">
+      {face === "plain" ? <div className="flex items-center justify-center" style={{ width: room, height: room }}>{glyph}</div>
+        : face === "circle" ? <div className="flex items-center justify-center rounded-full" style={{ width: room, height: room, background: `${tint}22` }}>{glyph}</div>
+        : <div className={`flex items-center justify-center overflow-hidden ${kind === "appicon" && data.img ? "border border-slate-200 p-[8%]" : ""}`} style={{ width: room, height: room, borderRadius: room * 0.24, background: tileBg }}>{glyph}</div>}
+      {label && <div className="max-w-full truncate text-[12px] font-medium leading-tight" style={{ color: textColor }}>{label}</div>}
+    </div>
+  );
+}
+
 /** รูปทรงพื้นหลังแบบ SVG (คำถาม = ข้าวหลามตัด · ที่เก็บ = ทรงกระบอก) */
 function ShapeBg({ kind, color, fill, stroke, shape, look }: { kind: FlowKind; color: FlowColor; fill?: string; stroke?: string; shape?: string; look?: FlowStyleLook }) {
   const PAL = usePal();
@@ -736,7 +841,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
   const color = nodeColor(kind, data);
   // สไตล์กล่อง (ของกล่อง → ของกระดาน → ปกติ) · กรอบโซนไม่ใช้สไตล์
   const styleKey = kind === "zone" ? "normal" : effectiveStyle(data.style, boardStyle);
-  const look = styleKey === "normal" ? null : flowStyleLook(styleKey, PAL[color], { fill: data.fill, stroke: data.stroke }, kind === "todo" || kind === "auto");
+  const look = styleKey === "normal" ? null : flowStyleLook(styleKey, PAL[color], { fill: data.fill, stroke: data.stroke }, kind === "todo" || kind === "bullet" || kind === "auto");
   const pal = look ? { ...PAL[color], fill: look.fill, stroke: look.stroke, text: look.text, sub: look.sub } : PAL[color];
   const [editing, setEditing] = useState(false);
   const [typing, setTyping] = useState(false);   // กำลังพิมพ์ในช่องจัดรูปแบบของกล่อง → แถบเครื่องมือกล่องหลบ
@@ -775,14 +880,14 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
   }
 
   // กล่องไฟล์ + ที่เก็บแบบมีไอคอน = ไม่มีกรอบ (ไอคอน + ชื่อ) · ที่เก็บไม่มีไอคอน = ทรงกระบอกเดิม
-  const frameless = kind === "file" || kind === "text" || !!place;
+  const frameless = kind === "file" || kind === "text" || kind === "icon" || kind === "appicon" || !!place;
   const boxStyle: React.CSSProperties =
     kind === "question" || kind === "storage" || kind === "shape" || frameless ? {}
     : look ? cssToStyle(flowStyleBoxCss(look, kind === "start" ? "999px" : kind === "note" ? "4px" : "10px"))
     : { background: data.fill ?? pal.fill, border: `2px solid ${data.stroke ?? pal.stroke}`, borderRadius: kind === "start" ? 999 : kind === "note" ? 4 : 10 };
   const fontFamily = data.font ?? look?.font;
   // ระยะขอบข้อความ (ข้าวหลามตัด/ทรงกระบอก ต้องเว้นมากกว่า)
-  const pad = kind === "shape" ? flowShapeOf(data.shape).pad : kind === "todo" || kind === "auto" ? "0" : frameless ? "4px 6px" : kind === "question" ? "18% 22%" : kind === "storage" ? "22% 10% 10%" : kind === "note" ? "10px 12px" : "6px 12px";
+  const pad = kind === "shape" ? flowShapeOf(data.shape).pad : kind === "todo" || kind === "bullet" || kind === "auto" ? "0" : frameless ? "4px 6px" : kind === "question" ? "18% 22%" : kind === "storage" ? "22% 10% 10%" : kind === "note" ? "10px 12px" : "6px 12px";
 
   // ไอคอนโตตามกล่อง (lib/flowchart flowIconSizes — สูตรเดียวกับตอนบันทึกเป็นรูป)
   const iconBase = iconBoxBaseSize({ type: kind, data });
@@ -865,6 +970,10 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
         )}
       </div>
     );
+  } else if (kind === "bullet") {
+    content = <TodoList mode="bullet" id={id} data={data} color={color} width={width} height={height} editingTitle={editing} onTitleDone={() => setEditing(false)} />;
+  } else if (kind === "icon" || kind === "appicon") {
+    content = <IconBox kind={kind} data={data} width={width ?? meta.w} height={height ?? meta.h} color={pal.stroke} textColor={pal.text} />;
   } else if (kind === "auto") {
     content = <AutoCard id={id} data={data} color={color} width={width} height={height} editingTitle={editing} onTitleDone={() => setEditing(false)} />;
   } else if (kind === "todo") {
@@ -897,7 +1006,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
       <div
         onFocusCapture={(e) => { if ((e.target as HTMLElement).isContentEditable) setTyping(true); }}
         onBlurCapture={(e) => { if (!isInTextBar(e.relatedTarget) && !(e.relatedTarget instanceof HTMLElement && e.relatedTarget.isContentEditable)) setTyping(false); }}
-        className={`fc-node relative flex h-full w-full justify-center ${kind === "note" || kind === "todo" || kind === "auto" ? "items-start" : "items-center"} ${frameless ? "fc-frameless" : ""}`}
+        className={`fc-node relative flex h-full w-full justify-center ${kind === "note" || kind === "todo" || kind === "bullet" || kind === "auto" ? "items-start" : "items-center"} ${frameless ? "fc-frameless" : ""}`}
         style={{ ...boxStyle, padding: pad, ...(fontFamily ? { fontFamily: `"${fontFamily}", sans-serif` } : {}), ...(look?.upper ? { textTransform: "uppercase" } : {}), ...(look?.letter ? { letterSpacing: look.letter } : {}) }}
         title={kind === "folder" ? t(meta.hintTh, meta.hintEn) : kind === "page" && data.href ? t(`ดับเบิลคลิก = เปิดหน้า ${data.href}`, `Double-click to open ${data.href}`) : undefined}
         onDoubleClick={(e) => {
@@ -910,7 +1019,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
         {!frameless && <ShapeBg kind={kind} color={color} fill={data.fill} stroke={data.stroke} shape={data.shape} look={look ?? undefined} />}
         <ToneCtx.Provider value={look ? { text: look.text, sub: look.sub } : null}><div className="relative z-[1] flex w-full justify-center">{content}</div></ToneCtx.Provider>
         {kind === "storage" && data.rule && <RuleChip check={ruleCheck(data)} onClick={readOnly ? undefined : () => editRule(id)} />}
-        {editing && kind !== "todo" && kind !== "auto" && (
+        {editing && kind !== "todo" && kind !== "bullet" && kind !== "auto" && (
           kind === "folder" || kind === "file"
             ? <InlineEditor initial={data} folder={kind === "folder"} boxW={width} boxH={height}
                 onDone={(patch, size) => { setEditing(false); if (patch) updateData(id, patch); if (patch && size) growNode(id, size.w, size.h); }} />

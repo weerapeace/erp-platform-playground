@@ -13,6 +13,9 @@ import { flowShapeOf, flowShapeSvg } from "@/lib/flowchart-shapes";
 import { themePalette } from "@/lib/flowchart-themes";
 import { FLOW_STYLE_EDGE, effectiveStyle, flowStyleBoxCss, flowStyleLook, type FlowStyleKey } from "@/lib/flowchart-styles";
 import { bentEdgePath } from "@/lib/flowchart";
+import { erpIconDef } from "@/lib/erp-icons";
+import { splitIconColor } from "@/lib/icon-registry";
+import { bulletMarks, visibleTodos } from "@/lib/flowchart";
 import { DEFAULT_TODO_TAGS, type FlowTodoTag, FLOW_PALETTE, todoProgress, edgeShapeOf, flowIconSizes, flowSceneBounds, handlePoint, nodeColor, splitFlowLabel, type FlowScene, type FlowSceneNode } from "@/lib/flowchart";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -40,11 +43,11 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
   const place = n.type === "storage" ? storagePlaceOf(n.data.place) : null;
   const color = place && !n.data.color ? "slate" : nodeColor(n.type, n.data);   // ที่เก็บแบบไอคอน: ชื่อสีเทาเข้มเหมือนกล่องอื่น
   const styleKey = effectiveStyle(n.data.style, boardStyle);
-  const look = styleKey === "normal" ? null : flowStyleLook(styleKey, PAL[color], { fill: n.data.fill, stroke: n.data.stroke }, n.type === "todo" || n.type === "auto");
+  const look = styleKey === "normal" ? null : flowStyleLook(styleKey, PAL[color], { fill: n.data.fill, stroke: n.data.stroke }, n.type === "todo" || n.type === "bullet" || n.type === "auto");
   const p = look ? { ...PAL[color], fill: look.fill, stroke: look.stroke, text: look.text, sub: look.sub } : PAL[color];
   const x = n.position.x - ox, y = n.position.y - oy, w = n.width, h = n.height;
   const { title, sub } = splitFlowLabel(n.data.label);
-  const frameless = n.type === "file" || n.type === "text" || !!place;
+  const frameless = n.type === "file" || n.type === "text" || n.type === "icon" || n.type === "appicon" || !!place;
   const fillC = look ? look.fill : n.data.fill ?? p.fill, strokeC = look ? look.stroke : n.data.stroke ?? p.stroke;   // สีพื้น/เส้นกำหนดเอง
   const tAlign = n.data.align ?? (n.type === "note" || n.type === "page" ? "left" : "center");
   const labelHtml = n.data.rich
@@ -79,14 +82,31 @@ function nodeHtml(n: FlowSceneNode, ox: number, oy: number, boardStyle?: FlowSty
       + row("ถ้า", "#fef3c7", "#92400e", a.cond ?? "")
       + row("ให้", "#d1fae5", "#065f46", a.acts.map((x) => autoPickLabel(x, "act", th)).join(" + "))
       + `</div>`;
-  } else if (n.type === "todo") {
+  } else if (n.type === "icon" || n.type === "appicon") {
+    // ไอคอน: วาดเส้นจากชุดกลาง (lib/erp-icons) · ไอคอนแอป: รูปโลโก้ในคลัง หรือไอคอนบนพื้นสี
+    const room = Math.max(24, Math.min(w - 8, h - (title ? 26 : 8)));
+    const { value, color: hex } = splitIconColor(n.data.icon ?? "");
+    const tint = hex ?? p.stroke;
+    const face = n.type === "appicon" ? "tile" : n.data.face ?? "plain";
+    const svg = (sz: number, c: string) => { const def = value.startsWith("i:") ? erpIconDef(value.slice(2)) : null; return def ? `<svg width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${def.d.map((d) => `<path d="${d}"/>`).join("")}</svg>` : ""; };
+    const glyph = n.type === "appicon" && n.data.img ? `<img src="${esc(n.data.img)}" style="width:100%;height:100%;object-fit:contain"/>` : svg(Math.round(face === "plain" ? room : room * 0.58), face === "tile" ? "#ffffff" : tint);
+    const bg = face === "circle" ? `background:${tint}22;border-radius:50%;` : face === "tile" ? `background:${n.type === "appicon" ? (n.data.fill ?? (n.data.img ? "#ffffff" : tint)) : tint};border-radius:${room * 0.24}px;${n.data.img ? "border:1px solid #e2e8f0;padding:8%;box-sizing:border-box;" : ""}` : "";
+    text = col(`<div style="width:${room}px;height:${room}px;display:flex;align-items:center;justify-content:center;overflow:hidden;line-height:0;${bg}">${glyph}</div>${title ? `<div style="font-size:12px;font-weight:600;color:${p.text}">${esc(title)}</div>` : ""}`);
+  } else if (n.type === "todo" || n.type === "bullet") {
+    const bullet = n.type === "bullet";
+    const all = n.data.items ?? [];
+    const marks = bullet ? bulletMarks(all, !!n.data.num) : [];
     const pr = todoProgress(n.data.items);
     const tagChip = (k?: string) => { const g = k ? (todoTags ?? DEFAULT_TODO_TAGS).find((x) => x.key === k) : null; if (!g) return ""; const c = PAL[g.color]; return `<span style="flex:none;border:1px solid ${c.stroke};background:${c.fill};color:${c.text};border-radius:999px;padding:0 6px;font-size:10px;line-height:16px">${esc(g.label)}</span>`; };
-    const rows = (n.data.items ?? []).filter((i) => i.text.trim()).map((i) =>
-      `<div style="display:flex;gap:6px;align-items:flex-start;font-size:12px;line-height:1.35;margin-top:3px">`
-      + `<span style="flex:none;width:12px;height:12px;margin-top:2px;border:1.5px solid ${strokeC};border-radius:3px;background:${i.done ? strokeC : "#fff"}"></span>`
-      + `<span style="color:${i.done ? "#94a3b8" : p.text};${i.done ? "text-decoration:line-through;" : ""}word-break:break-word;flex:1">${i.rich ? sanitizeRich(i.rich) : esc(i.text)}</span>${tagChip(i.tag)}</div>`).join("");
-    text = `<div style="width:100%;text-align:left"><div style="display:flex;justify-content:space-between;gap:6px;font-size:13px;font-weight:700;color:${p.text}"><span>${esc(title) || "&nbsp;"}</span><span style="font-weight:400;font-size:11px;color:${p.sub}">${pr.done}/${pr.total}</span></div>${rows}</div>`;
+    const rows = visibleTodos(all).filter((i) => i.text.trim()).map((i) => {
+      const lv = i.lv ?? 0, idx = all.indexOf(i), struck = i.done && !bullet && !i.desc;
+      const mark = i.desc ? `<span style="flex:none;width:12px"></span>`
+        : bullet ? `<span style="flex:none;min-width:14px;text-align:center;font-weight:700;color:${strokeC}">${esc(marks[idx])}</span>`
+        : `<span style="flex:none;width:${lv ? 10 : 12}px;height:${lv ? 10 : 12}px;margin-top:2px;border:1.5px solid ${strokeC};border-radius:3px;background:${i.done ? strokeC : "#fff"}"></span>`;
+      return `<div style="display:flex;gap:6px;align-items:flex-start;font-size:12px;line-height:1.35;margin-top:3px;padding-left:${lv * 16}px">${mark}`
+        + `<span style="color:${i.desc || struck ? "#94a3b8" : p.text};${struck ? "text-decoration:line-through;" : ""}${i.desc ? "font-style:italic;" : ""}word-break:break-word;flex:1">${i.rich ? sanitizeRich(i.rich) : esc(i.text)}</span>${bullet || i.desc ? "" : tagChip(i.tag)}</div>`;
+    }).join("");
+    text = `<div style="width:100%;text-align:left"><div style="display:flex;justify-content:space-between;gap:6px;font-size:13px;font-weight:700;color:${p.text}"><span>${esc(title) || "&nbsp;"}</span>${bullet ? "" : `<span style="font-weight:400;font-size:11px;color:${p.sub}">${pr.done}/${pr.total}</span>`}</div>${rows}</div>`;
   } else {
     text = labelHtml;
   }

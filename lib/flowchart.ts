@@ -15,7 +15,7 @@ import { DEFAULT_SHAPE, flowShapeOf, isShapeKey } from "./flowchart-shapes";
 import { isFlowStyle, type FlowStyleKey } from "./flowchart-styles";
 
 /** ลำดับ = ลำดับปุ่มบนแถบเครื่องมือ (กล่อง · ข้อความ ขึ้นก่อน — เจ้าของสั่ง 2026-11-19) */
-export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "folder", "page", "note", "todo", "auto", "shape", "zone"] as const;
+export const FLOW_KINDS = ["step", "text", "start", "question", "storage", "file", "folder", "page", "note", "todo", "bullet", "icon", "appicon", "auto", "shape", "zone"] as const;
 export type FlowKind = (typeof FLOW_KINDS)[number];
 
 export const FLOW_COLORS = ["slate", "violet", "emerald", "blue", "amber", "rose", "cyan"] as const;
@@ -43,6 +43,9 @@ export const FLOW_KIND_META: Record<FlowKind, { w: number; h: number; color: Flo
   folder:   { w: 220, h: 64,  color: "cyan",    th: "โฟลเดอร์",     en: "Folder",      hintTh: "ทางลัด ดับเบิลคลิกเปิดโฟลเดอร์ในเครื่อง", hintEn: "Shortcut — double-click opens a local folder", icon: "i:folder" },
   page:     { w: 220, h: 80,  color: "emerald", th: "หน้าใน ERP",   en: "ERP page",    hintTh: "บอกว่าดูไฟล์ได้ที่หน้าไหนในระบบ — เลือกจากเมนูจริง · กด เปิด ↗ บนกล่อง = ไปหน้านั้น", hintEn: "Shows which ERP page has these files — picked from the real menu · click Open ↗ to go there", icon: "i:apps" },
   todo:     { w: 260, h: 150, color: "amber",   th: "รายการงาน",    en: "To-do list",  hintTh: "สิ่งที่ต้องทำหลายข้อ ติ๊กเมื่อเสร็จ — ครบทุกข้อกล่องเป็นสีเขียว", hintEn: "Several tasks with check boxes — turns green when all are done", icon: "i:list-check" },
+  bullet:   { w: 260, h: 140, color: "slate",   th: "บุลเล็ต",      en: "Bullet list", hintTh: "รายการหัวข้อ (ไม่มีช่องติ๊ก) — Tab = ข้อย่อย · เลือกแบบเลข 1 2 3 ได้", hintEn: "A list of points (no check boxes) — Tab for sub-points · numbered option", icon: "i:list" },
+  icon:     { w: 96,  h: 96,  color: "violet",  th: "ไอคอน",        en: "Icon",        hintTh: "ไอคอนเส้นชุดกลาง เช่น แจ้งเตือน · ไมค์ · รถส่งของ — เปลี่ยนสี/ขนาด/ชื่อใต้ไอคอนได้", hintEn: "A line icon, e.g. bell · mic · truck — change colour, size and caption", icon: "i:star" },
+  appicon:  { w: 96,  h: 104, color: "slate",   th: "ไอคอนแอป",     en: "App icon",    hintTh: "โลโก้แอป/เว็บ เช่น Shopee · LINE — เลือกจากไอคอนในระบบ ดึงโลโก้จากชื่อเว็บ วางลิงก์รูป หรืออัปโหลด", hintEn: "An app/website logo — from system icons, a website name, an image link or an upload", icon: "i:apps" },
   auto:     { w: 290, h: 160, color: "violet",  th: "อัตโนมัติ",     en: "Automation",  hintTh: "กฎ เมื่อ… ถ้า… ให้… (จดแผน + สถานะ — ระบบยังไม่ทำงานเอง)", hintEn: "When… if… then… rule (a plan with status — the system doesn't run it yet)", icon: "i:bolt" },
   shape:    { w: 180, h: 72,  color: "slate",   th: "รูปทรง",       en: "Shape",       hintTh: "รูปทรง flowchart มาตรฐาน (เอกสาร · ข้อมูลเข้า/ออก · รอ · ...)", hintEn: "Standard flowchart shapes (document · input/output · delay · ...)", icon: "i:category" },
   note:     { w: 220, h: 110, color: "amber",   th: "โน้ต",         en: "Note",        hintTh: "จดอธิบายเพิ่ม", hintEn: "Extra notes", icon: "i:notes" },
@@ -57,7 +60,9 @@ export const FLOW_KIND_META: Record<FlowKind, { w: number; h: number; color: Flo
 /** ข้อในกล่อง "รายการงาน" · by/at = ใครติ๊กเสร็จ เมื่อไหร่ (ISO) — เอาติ๊กออก = ลบ by/at */
 /** rich = ข้อความจัดรูปแบบของข้อ (ตัวหนา/สี/ลิงก์ · ผ่าน sanitizeRich) — text = ข้อความล้วนคู่กันเสมอ */
 /** tag = ป้ายความด่วนของข้อ (key ในรายการป้ายของกระดาน FlowScene.todoTags · ไม่มี = ไม่ติดป้าย) */
-export type FlowTodo = { id: string; text: string; rich?: string; tag?: string; done?: boolean; by?: string; at?: string };
+/** lv = ระดับข้อย่อย (ไม่มี = ข้อหลัก · 1-2 = ย่อหน้าเข้า) · desc = ข้อคำอธิบาย (ไม่มีช่องติ๊ก ตัวเอียงสีอ่อน ไม่นับในความคืบหน้า) · fold = พับข้อย่อยของข้อนี้ไว้ (เจ้าของสั่ง 2026-12-04) */
+export type FlowTodo = { id: string; text: string; rich?: string; tag?: string; done?: boolean; by?: string; at?: string; lv?: 1 | 2; desc?: true; fold?: true };
+export const TODO_MAX_LV = 2;
 /** ป้ายของข้อในรายการงาน (ตั้งชื่อ/สีเองได้ระดับกระดาน · ลำดับในรายการ = ลำดับความด่วน ใช้ตอนเรียง) */
 export type FlowTodoTag = { key: string; label: string; color: FlowColor };
 export const DEFAULT_TODO_TAGS: FlowTodoTag[] = [
@@ -93,7 +98,14 @@ export type FlowPagePeek = { on?: boolean; img?: string; at?: string };
 /** status = สถานะงานของกล่อง (เจ้าของสั่ง 2026-11-24): doing = กำลังทำ (กรอบประวิ่ง) · done = เสร็จ (กรอบเขียว) · ไม่มี = ยังไม่เริ่ม */
 export type FlowWorkStatus = "doing" | "done";
 export const isWorkStatus = (v: unknown): v is FlowWorkStatus => v === "doing" || v === "done";
-export type FlowNodeData = { status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
+/** num = บุลเล็ตแบบเลขลำดับ · face = หน้าตากล่อง "ไอคอน" (plain เปล่า · circle วงกลม · tile กรอบแอป) · img = รูปโลโก้ของ "ไอคอนแอป" (/api/r2-image?key=board-icons/...) */
+export type IconFace = "plain" | "circle" | "tile";
+export const isIconFace = (v: unknown): v is IconFace => v === "plain" || v === "circle" || v === "tile";
+/** รูปโลโก้ของไอคอนแอป — ต้องเป็นรูปในคลังของเราเท่านั้น (เก็บผ่าน /api/board-icon หรืออัปโหลด) */
+export const isBoardIconImg = (v: unknown): v is string => typeof v === "string" && v.length <= 300 && /^\/api\/r2-image\?key=[A-Za-z0-9%._\-/]+$/.test(v);
+/** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนที่อัปโหลด ("c:...") */
+export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ic]:[\w\-.:/#%]+$/.test(v);
+export type FlowNodeData = { num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */
 /** color = สีเส้นที่ตั้งเอง #rrggbb (ไม่มี = ตามสไตล์กระดาน · เจ้าของสั่ง 2026-11-22) */
@@ -214,7 +226,13 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (isPlaceKey(d.place)) data.place = d.place;
     if (o.type === "page") Object.assign(data, cleanPageData(d));
     if (o.type === "storage" && isRuleKey(d.rule)) data.rule = d.rule;
-    if (o.type === "todo") { const items = cleanTodos(d.items); if (items.length) data.items = items; }
+    if (o.type === "todo" || o.type === "bullet") { const items = cleanTodos(d.items); if (items.length) data.items = items; }
+    if (o.type === "bullet" && d.num === true) data.num = true;
+    if (o.type === "icon" || o.type === "appicon") {
+      if (isIconValue(d.icon)) data.icon = d.icon;
+      if (o.type === "icon" && isIconFace(d.face)) data.face = d.face;
+      if (o.type === "appicon" && isBoardIconImg(d.img)) data.img = d.img;
+    }
     if (o.type === "auto") data.auto = cleanAuto(d.auto);
     if (o.type === "shape") data.shape = isShapeKey(d.shape) ? d.shape : DEFAULT_SHAPE;
     if (isFontName(d.font)) data.font = d.font;
@@ -289,6 +307,9 @@ export function cleanTodos(raw: unknown): FlowTodo[] {
     const it: FlowTodo = { id, text: str(o.text).slice(0, 300) };
     const rich = sanitizeRich(o.rich); if (rich && rich.length <= 2000) it.rich = rich;
     if (typeof o.tag === "string" && TAG_KEY_RE.test(o.tag)) it.tag = o.tag;
+    if (o.lv === 1 || o.lv === 2) it.lv = o.lv;
+    if (o.desc === true) it.desc = true;
+    if (o.fold === true) it.fold = true;
     if (o.done === true) {
       it.done = true;
       if (typeof o.by === "string" && o.by.trim()) it.by = o.by.trim().slice(0, 80);
@@ -301,13 +322,14 @@ export function cleanTodos(raw: unknown): FlowTodo[] {
 }
 /** เสร็จกี่ข้อจากทั้งหมด (ข้อว่างไม่นับ) · allDone = มีอย่างน้อย 1 ข้อและเสร็จครบ */
 export function todoProgress(items: FlowTodo[] | undefined): { done: number; total: number; allDone: boolean } {
-  const list = (items ?? []).filter((i) => i.text.trim());
+  const list = (items ?? []).filter((i) => i.text.trim() && !i.desc);   // ข้อคำอธิบายไม่นับ
   const done = list.filter((i) => i.done).length;
   return { done, total: list.length, allDone: list.length > 0 && done === list.length };
 }
 /** ติ๊ก / เอาติ๊กออก 1 ข้อ — ติ๊ก = จำชื่อคน + เวลา · เอาออก = ลบทิ้ง */
 export function toggleTodo(items: FlowTodo[], id: string, done: boolean, by: string, at = new Date().toISOString()): FlowTodo[] {
-  const keep = (i: FlowTodo) => ({ id: i.id, text: i.text, ...(i.rich ? { rich: i.rich } : {}), ...(i.tag ? { tag: i.tag } : {}) });
+  if (items.some((i) => i.lv)) return checkTodoTree(items, id, done, by, at);   // มีข้อย่อย = ติ๊กแบบต้นไม้ (ไม่ย้ายตำแหน่ง)
+  const keep = (i: FlowTodo) => ({ id: i.id, text: i.text, ...(i.rich ? { rich: i.rich } : {}), ...(i.tag ? { tag: i.tag } : {}), ...(i.desc ? { desc: true as const } : {}), ...(i.fold ? { fold: true as const } : {}) });
   const cur = items.find((i) => i.id === id); if (!cur) return items;
   const next: FlowTodo = done ? { ...keep(cur), done: true, ...(by ? { by } : {}), at } : keep(cur);
   const rest = items.filter((i) => i.id !== id);
@@ -321,7 +343,7 @@ export type OpenTodo = { nodeId: string; box: string; item: FlowTodo; tag?: Flow
 export function openTodos(nodes: Pick<FlowSceneNode, "id" | "type" | "position" | "data">[], tags: FlowTodoTag[] = DEFAULT_TODO_TAGS): OpenTodo[] {
   const list = nodes.filter((n) => n.type === "todo")
     .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
-    .flatMap((n) => (n.data.items ?? []).filter((i) => !i.done && i.text.trim())
+    .flatMap((n) => (n.data.items ?? []).filter((i) => !i.done && !i.desc && i.text.trim())
       .map((item) => ({ nodeId: n.id, box: splitFlowLabel(n.data.label).title, item, tag: tags.find((t) => t.key === item.tag) })));
   const rank = (x: OpenTodo) => (x.tag ? tags.indexOf(x.tag) : tags.length);
   return list.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x) - rank(b.x) || a.i - b.i).map((v) => v.x);
@@ -491,6 +513,9 @@ export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (t
       label: data?.label ?? defLabel, ...(data?.color ? { color: data.color } : {}), ...(data?.path ? { path: data.path } : {}), ...(exts.length ? { exts } : {}), ...(place ? { place } : {}),
       ...(kind === "page" && data ? cleanPageData(data as Record<string, unknown>) : {}),
       ...(kind === "todo" ? { label: data?.label ?? t("สิ่งที่ต้องทำ", "To do"), items: cleanTodos(data?.items) } : {}),
+      ...(kind === "bullet" ? { label: data?.label ?? t("หัวข้อ", "Points"), items: cleanTodos(data?.items), ...(data?.num ? { num: true } : {}) } : {}),
+      ...(kind === "icon" ? { label: data?.label ?? "", icon: isIconValue(data?.icon) ? data!.icon : "i:bell", ...(isIconFace(data?.face) && data!.face !== "plain" ? { face: data!.face } : {}) } : {}),
+      ...(kind === "appicon" ? { label: data?.label ?? t("แอป", "App"), ...(isIconValue(data?.icon) ? { icon: data!.icon } : {}), ...(isBoardIconImg(data?.img) ? { img: data!.img } : {}), ...(data?.fill ? { fill: data.fill } : {}) } : {}),
       ...(shp ? { shape: shp.key } : {}),
       ...(data?.font && isFontName(data.font) ? { font: data.font } : {}),
       ...(kind === "auto" ? { label: data?.label ?? t("กฎอัตโนมัติ", "Automation rule"), auto: cleanAuto(data?.auto) } : {}),
@@ -662,4 +687,72 @@ export function textToFlowNode(text: string, at: { x: number; y: number }, t: (t
     node.height = Math.min(480, Math.max(FLOW_KIND_META.note.h, snap(30 + rows * 17)));
   }
   return node;
+}
+
+// ── ข้อย่อย / ข้อคำอธิบาย / บุลเล็ต (เจ้าของสั่ง 2026-12-04) ──
+const lvOf = (i: FlowTodo) => i.lv ?? 0;
+/** ช่วงข้อย่อยทั้งหมดใต้ข้อที่ idx (ข้อถัดไปที่ระดับลึกกว่า) → [idx+1, end) */
+export function todoSubtreeEnd(items: FlowTodo[], idx: number): number {
+  const lv = lvOf(items[idx]); let j = idx + 1;
+  while (j < items.length && lvOf(items[j]) > lv) j++;
+  return j;
+}
+/** ติ๊กแบบต้นไม้: ติ๊กข้อแม่ = ข้อย่อยที่ติ๊กได้ทั้งหมดตาม · ข้อแม่ติ๊กเองเมื่อข้อย่อย (ที่มีช่องติ๊ก) ครบ / หลุดเมื่อมีข้อไม่ครบ · ไม่ย้ายตำแหน่ง */
+export function checkTodoTree(items: FlowTodo[], id: string, done: boolean, by: string, at = new Date().toISOString()): FlowTodo[] {
+  const idx = items.findIndex((i) => i.id === id); if (idx < 0) return items;
+  const set = (i: FlowTodo, d: boolean): FlowTodo => {
+    if (i.desc || !!i.done === d) return i;
+    const { by: _b, at: _a, done: _d, ...rest } = i; void _b; void _a; void _d;
+    return d ? { ...rest, done: true, ...(by ? { by } : {}), at } : rest;
+  };
+  const out = items.slice();
+  const end = todoSubtreeEnd(out, idx);
+  for (let j = idx; j < end; j++) out[j] = set(out[j], done);
+  // ไล่ข้อแม่จากล่างขึ้นบน: ข้อแม่ที่มีข้อย่อยติ๊กได้ = ตามข้อย่อยโดยตรง
+  for (let j = out.length - 1; j >= 0; j--) {
+    if (out[j].desc) continue;
+    const e = todoSubtreeEnd(out, j); if (e === j + 1) continue;
+    const kids = out.slice(j + 1, e).filter((k) => lvOf(k) === lvOf(out[j]) + 1 && !k.desc);
+    if (kids.length) out[j] = set(out[j], kids.every((k) => k.done));
+  }
+  return out;
+}
+/** ย่อหน้าเข้า (+1) / ออก (-1) ข้อ id พร้อมข้อย่อยของมัน · เข้าได้ไม่เกินข้อบน+1 และไม่เกิน 2 ชั้น */
+export function indentTodo(items: FlowTodo[], id: string, dir: 1 | -1): FlowTodo[] {
+  const idx = items.findIndex((i) => i.id === id); if (idx < 0) return items;
+  const cur = lvOf(items[idx]);
+  const max = idx === 0 ? 0 : Math.min(TODO_MAX_LV, lvOf(items[idx - 1]) + 1);
+  const next = Math.max(0, Math.min(max, cur + dir));
+  if (next === cur) return items;
+  const d = next - cur, end = todoSubtreeEnd(items, idx);
+  return items.map((it, j) => {
+    if (j < idx || j >= end) return it;
+    const lv = Math.max(0, Math.min(TODO_MAX_LV, lvOf(it) + d));
+    const { lv: _old, ...rest } = it; void _old;
+    return lv ? { ...rest, lv: lv as 1 | 2 } : rest;
+  });
+}
+/** ข้อที่โชว์ (ข้อใต้ข้อที่พับไว้ซ่อน) */
+export function visibleTodos(items: FlowTodo[]): FlowTodo[] {
+  const out: FlowTodo[] = [];
+  for (let j = 0; j < items.length; j++) {
+    out.push(items[j]);
+    if (items[j].fold) j = todoSubtreeEnd(items, j) - 1;
+  }
+  return out;
+}
+/** มีข้อย่อยไหม (ไว้โชว์ลูกศรพับ) */
+export const todoHasKids = (items: FlowTodo[], idx: number): boolean => todoSubtreeEnd(items, idx) > idx + 1;
+/** ป้ายหน้าข้อของบุลเล็ต: ไม่มีเลข = • ◦ ▪ ตามชั้น · มีเลข = 1. / a. / i. (นับใหม่ทุกครั้งที่ขึ้นข้อแม่ใหม่) · ข้อคำอธิบาย = "" */
+export function bulletMarks(items: FlowTodo[], numbered: boolean): string[] {
+  const roman = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
+  const counters = [0, 0, 0];
+  return items.map((it) => {
+    const lv = lvOf(it);
+    if (it.desc) return "";
+    counters[lv]++; for (let k = lv + 1; k < counters.length; k++) counters[k] = 0;
+    if (!numbered) return ["•", "◦", "▪"][lv];
+    const n = counters[lv];
+    return lv === 0 ? `${n}.` : lv === 1 ? `${String.fromCharCode(96 + ((n - 1) % 26) + 1)}.` : `${roman[(n - 1) % roman.length]}.`;
+  });
 }

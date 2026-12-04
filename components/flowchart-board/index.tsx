@@ -26,7 +26,9 @@ import {
 } from "@xyflow/react";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
-import { Icon } from "@/components/icon";
+import { Icon, useIconSettings } from "@/components/icon";
+import { IconPickerModal } from "@/components/icon/icon-picker-modal";
+import { splitIconColor, joinIconColor } from "@/lib/icon-registry";
 import { usePushToast } from "@/components/toast";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
 import { askText } from "@/components/modal/ask-dialog";
@@ -70,6 +72,7 @@ import {
 import { CONNECTION_LINE } from "./edge-path";
 import { flowSceneToHtml } from "./export-html";
 import { StorageRuleModal, useStorageRules } from "./rule-modal";
+import { AppIconModal, type AppIconPick } from "./app-icon-modal";
 
 /** ชั้นล็อก — กล่อง/เส้นที่ระบบสร้าง (ไม่เก็บในกระดาน) ให้ผู้ใช้วาดเสริมทับ · ตรรกะ lib/flowchart-locked · ใช้: แผนผังการทำงาน */
 export type FlowLockedLayer = {
@@ -232,6 +235,10 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const [hideOwn, setHideOwn] = useState(false);              // ซ่อนที่วาดเสริม (จำต่อเครื่อง)
   useEffect(() => { if (!locked) return; try { setHideOwn(localStorage.getItem(hideKey) === "1"); } catch { /* โหมดส่วนตัว */ } }, [hideKey, locked]);
   const [rulePick, setRulePick] = useState<{ id: string } | null>(null);   // ป๊อปผูกกฎที่เก็บจริง
+  // กล่อง "ไอคอน" / "ไอคอนแอป": id = เปลี่ยนกล่องเดิม · null = สร้างใหม่ (เจ้าของสั่ง 2026-12-04)
+  const [iconPick, setIconPick] = useState<{ id: string | null } | null>(null);
+  const [appPick, setAppPick] = useState<{ id: string | null } | null>(null);
+  const iconSettings = useIconSettings();
   const readOnly = !(canEdit && editable) || (!!locked && hideOwn);
   const readOnlyRef = useRef(readOnly); readOnlyRef.current = readOnly;
   const pointerRef = useRef<{ x: number; y: number } | null>(null);   // เมาส์ล่าสุดบนกระดาน (วางตรงนั้น)
@@ -661,6 +668,9 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     autoEditId,
     clearAutoEdit: () => setAutoEditId(null),
     editRule: (id) => setRulePick({ id }),
+    editIcon: (id) => setIconPick({ id }),
+    editAppIcon: (id) => setAppPick({ id }),
+    setKind: (id, kind) => setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, type: kind } : n))),
     ruleCheck: (data) => {
       if (!data.rule) return null;
       if (!storageRules.rules) return "loading";
@@ -913,7 +923,7 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             const m = FLOW_KIND_META[k];
             return (
               <button key={k} type="button" className={tb} title={t(m.hintTh, m.hintEn)}
-                onClick={() => (k === "folder" ? setFolderOpen(true) : k === "file" ? setFilePick({ id: null }) : k === "storage" ? setPlacePick({ id: null }) : k === "page" ? setPagePick({ id: null }) : addNode(k))}>
+                onClick={() => (k === "folder" ? setFolderOpen(true) : k === "file" ? setFilePick({ id: null }) : k === "storage" ? setPlacePick({ id: null }) : k === "page" ? setPagePick({ id: null }) : k === "icon" ? setIconPick({ id: null }) : k === "appicon" ? setAppPick({ id: null }) : addNode(k))}>
                 <Icon value={m.icon} />{t(m.th, m.en)}
               </button>
             );
@@ -1237,6 +1247,39 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
         }} />
 
       {/* กล่อง "ที่เก็บ": ผูกกับกฎที่เก็บจริง (/api/storage-rules) — แผนไม่ตรงกฎ = ป้ายส้มใต้กล่อง */}
+      {/* กล่อง "ไอคอน": ไอคอนเส้นชุดกลาง + สี (สีเก็บในค่า i:key#hex) */}
+      {iconPick && (() => {
+        const node = iconPick.id ? nodes.find((n) => n.id === iconPick.id) : null;
+        const { value, color } = splitIconColor(node?.data.icon ?? "");
+        return (
+          <IconPickerModal open onClose={() => setIconPick(null)} title={t("เลือกไอคอน", "Choose an icon")} value={value || null} settings={iconSettings}
+            color={color} defaultColor={null}
+            onColor={(hex) => { if (node) setNodes((ns) => ns.map((n) => (n.id === node.id ? { ...n, data: { ...n.data, icon: joinIconColor(value || "i:bell", hex) } } : n))); }}
+            onPick={(v) => {
+              const id = iconPick.id; setIconPick(null);
+              if (!v) return;
+              const icon = joinIconColor(v, color);
+              if (!id) { addNode("icon", { icon, label: "" }); return; }
+              setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, icon } } : n)));
+            }} />
+        );
+      })()}
+      {/* กล่อง "ไอคอนแอป": โลโก้ (ในระบบ · จากชื่อเว็บ · ลิงก์รูป · อัปโหลด) */}
+      <AppIconModal open={!!appPick} onClose={() => setAppPick(null)}
+        initial={(() => { const n = appPick?.id ? nodes.find((x) => x.id === appPick.id) : null; return n ? { img: n.data.img, icon: n.data.icon, fill: n.data.fill, label: splitFlowLabel(n.data.label).title } as AppIconPick : null; })()}
+        onDone={(p) => {
+          const id = appPick?.id; setAppPick(null);
+          if (!id) { addNode("appicon", { label: p.label, ...(p.img ? { img: p.img } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(p.fill ? { fill: p.fill } : {}) }); return; }
+          setNodes((ns) => ns.map((n) => {
+            if (n.id !== id) return n;
+            const data: FlowNodeData = { ...n.data, label: p.label };
+            if (p.img) data.img = p.img; else delete data.img;
+            if (p.icon) data.icon = p.icon; else delete data.icon;
+            if (p.fill) data.fill = p.fill; else delete data.fill;
+            return { ...n, data };
+          }));
+        }} />
+
       <StorageRuleModal open={!!rulePick} current={rulePick ? nodes.find((n) => n.id === rulePick.id)?.data.rule ?? null : null}
         rules={storageRules.rules} error={storageRules.error} onReload={storageRules.reload} onClose={() => setRulePick(null)}
         onPick={(ruleKey) => {
