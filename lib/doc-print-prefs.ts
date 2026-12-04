@@ -94,6 +94,7 @@ export const DOC_OPTIONS: Record<string, DocOption[]> = {
     { key: "show_colors", label: "ตารางลำดับสี", kind: "bool", def: true },
     { key: "show_brother", label: "รหัสด้าย Brother", kind: "bool", def: true, parent: "show_colors" },
     { key: "show_types", label: "ชนิดฝี (ถมเต็ม / ซิกแซก)", kind: "bool", def: true, parent: "show_colors" },
+    { key: "show_stitches", label: "จำนวนฝีเข็มของแต่ละสี", kind: "bool", def: true, parent: "show_colors" },
     { key: "swatch", label: "ขนาดช่องสี", kind: "choice", def: "l", choices: [
       { value: "m", label: "กลาง" }, { value: "l", label: "ใหญ่" }, { value: "xl", label: "ใหญ่มาก" },
     ] },

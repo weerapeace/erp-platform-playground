@@ -116,19 +116,19 @@ const SWATCH_MM: Record<string, number> = { m: 6, l: 10, xl: 14 };
 export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null, fileName: string, prefs: DocPrintPrefs | null = null): string {
   const on = (k: string) => docOption(ENTITY, prefs, k) !== false;
   const swMm = SWATCH_MM[String(docOption(ENTITY, prefs, "swatch"))] ?? 10;
-  const showBrother = on("show_brother"), showTypes = on("show_types");
+  const showBrother = on("show_brother"), showTypes = on("show_types"), showStitches = on("show_stitches");
   const typeCount = (color: string) => {
     const by = new Map<string, number>();
     for (const p of plan.pieces) if (p.color === color && p.type !== "skip") by.set(p.type, (by.get(p.type) ?? 0) + 1);
     return [...by].map(([t, n]) => `${STITCH_TYPES.find((x) => x.key === t)?.th ?? t} ${n}`).join(", ");
   };
   const brother = (hex: string) => { const i = nearestPec(hex); const t = i != null ? PEC_THREADS[i] : null; return t ? `${i} ${t.name}` : "—"; };
-  const rows = plan.colors.map((c, i) => `<tr><td class="c">${i + 1}</td><td><span class="cell"><span class="sw" style="background:${c.color};width:${swMm}mm;height:${swMm}mm"></span><span>${esc(c.color)}</span></span></td><td>${esc(c.thread || "—")}${showBrother ? `<br><span class="muted">Brother ≈ ${esc(brother(c.color))}</span>` : ""}</td>${showTypes ? `<td>${esc(typeCount(c.color))}</td>` : ""}<td class="r">${fmtNum(c.stitches)}</td></tr>`).join("");
+  const rows = plan.colors.map((c, i) => `<tr><td class="c">${i + 1}</td><td><span class="cell"><svg class="sw" width="${swMm}mm" height="${swMm}mm" viewBox="0 0 10 10"><rect x="0.3" y="0.3" width="9.4" height="9.4" rx="1.2" fill="${c.color}" stroke="rgba(0,0,0,0.25)" stroke-width="0.3"/></svg><span>${esc(c.color)}</span></span></td><td>${esc(c.thread || "—")}${showBrother ? `<br><span class="muted">Brother ≈ ${esc(brother(c.color))}</span>` : ""}</td>${showTypes ? `<td>${esc(typeCount(c.color))}</td>` : ""}${showStitches ? `<td class="r">${fmtNum(c.stitches)}</td>` : ""}</tr>`).join("");
   const warns = plan.pieces.filter((p) => p.warn);
   const fig = on("show_image") && img ? placeFigure(img, prefs) : { inline: "", landscape: "" };
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(fileName)}</title><style>
   @page{size:A4;margin:12mm} @page land{size:A4 landscape;margin:12mm}
-  body{font-family:Sarabun,"Noto Sans Thai",sans-serif;color:#111;margin:0;background:#f1f5f9}
+  body{font-family:Sarabun,"Noto Sans Thai",sans-serif;color:#111;margin:0;background:#f1f5f9;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .doc{width:186mm;margin:0 auto;background:#fff;padding:8mm;box-sizing:border-box} .doc.land{width:273mm;margin-top:6mm;page:land;break-before:page}
   @media screen{.doc.land{width:186mm}.doc.land svg{max-width:100%;height:auto}}
   @media print{body{background:#fff}.doc{padding:0}.doc.land{margin-top:0}}
@@ -136,7 +136,7 @@ export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null
   .box{border:1px solid #e2e8f0;border-radius:2mm;padding:2mm 3mm} .box b{display:block;font-size:13pt}
   .fig{margin:3mm 0}
   table{width:100%;border-collapse:collapse;font-size:10pt;margin-top:3mm} th,td{border-bottom:1px solid #e2e8f0;padding:1.5mm 2mm;text-align:left;vertical-align:middle} th{background:#f8fafc}
-  .r{text-align:right}.c{text-align:center;width:8mm} .cell{display:inline-flex;align-items:center;gap:2mm} .sw{display:inline-block;flex:none;border:1px solid #0003;border-radius:1.2mm}
+  .r{text-align:right}.c{text-align:center;width:8mm} .cell{display:inline-flex;align-items:center;gap:2mm} .sw{display:inline-block;flex:none}
   .warn{margin-top:3mm;font-size:9pt;color:#92400e;border:1px solid #fde68a;background:#fffbeb;border-radius:2mm;padding:2mm 3mm}
   </style></head><body><div class="doc">
   ${on("show_head") ? `<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:4mm">
@@ -151,7 +151,7 @@ export function renderSheetHtml(d: Design, plan: EmbPlan, img: SheetImage | null
     <div class="box"><span class="muted">เวลาปักโดยประมาณ</span><b>~${Math.max(1, Math.round(plan.minutes))} นาที</b></div>
   </div>` : ""}
   ${fig.inline ? `<div class="fig">${fig.inline}</div>` : ""}
-  ${on("show_colors") ? `<table><thead><tr><th class="c">ลำดับ</th><th>สี</th><th>รหัสด้าย</th>${showTypes ? "<th>ชนิดฝีเข็ม (ชิ้น)</th>" : ""}<th class="r">ฝีเข็ม</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+  ${on("show_colors") ? `<table><thead><tr><th class="c">ลำดับ</th><th>สี</th><th>รหัสด้าย</th>${showTypes ? "<th>ชนิดฝีเข็ม (ชิ้น)</th>" : ""}${showStitches ? "<th class=\"r\">ฝีเข็ม</th>" : ""}</tr></thead><tbody>${rows}</tbody></table>` : ""}
   ${on("show_note") && d.note ? `<div class="box" style="margin-top:3mm"><span class="muted">หมายเหตุ</span><div>${esc(d.note).replace(/\n/g, "<br>")}</div></div>` : ""}
   ${on("show_warn") && warns.length ? `<div class="warn">ส่วนที่อาจปักไม่ชัด ${warns.length} จุด: ${warns.slice(0, 8).map((w) => esc(`${w.name} (${w.warn})`)).join(" · ")}</div>` : ""}
   ${on("show_foot") ? `<p class="muted" style="margin-top:4mm">${!d.pieces.length ? "ไฟล์ที่ร้านตีบล็อกให้ (ไม่ได้แปลงโดยระบบ)" : `ไฟล์แปลงอัตโนมัติจากลายเวกเตอร์ (ฝีรองพื้น: ${d.settings?.underlay === false ? "ไม่มี" : "มี"} · ซิกแซก${d.settings?.satin_follow === false ? "ทิศเดียว" : "เลี้ยวตามเส้น"} · ขอบรอบพื้นถม ${d.settings?.border_mm ? `${d.settings.border_mm} มม.` : "ไม่มี"} · สีผ้าในภาพ ${esc(d.settings?.fabric ?? "#ffffff")}) — รบกวนปักทดสอบ 1 ชิ้นก่อนผลิตจริง`} · ไฟล์ .DST ไม่เก็บสี ใช้ลำดับสีตามตารางนี้</p>` : ""}
