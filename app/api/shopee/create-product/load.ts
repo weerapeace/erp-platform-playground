@@ -12,6 +12,7 @@ import { attrRulesOf, listingAttrDefaultsKey } from "@/lib/listing-attr-defaults
 import { loadParentComputedTexts } from "@/lib/spec-export-server";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { loadFieldHistoryValues } from "@/lib/field-history";
+import { SHOP_BRAND_NAMES_KEY, shopBrandNamesOf } from "@/lib/shop-brand-names";
 import { shopeeCategoryRecommend, shopeeErrorText, shopeeGetAttributeTree, shopeeGetCategoryLimit, shopeeGetChannelList, shopeeGetItemBaseInfo } from "@/lib/shopee";
 import {
   planShopeeCreate, shopeeAttrFieldsOf, shopeeCategoryIdOf, shopeeChannelsOf, shopeeCreateLimitsOf, shopeePickCategory, shopeeTemplateOf, shopeeUniqueCategories,
@@ -104,6 +105,10 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   const rulesP = brandId
     ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("shopee", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
+  // ชื่อแบรนด์บน Shopee ที่ตั้งไว้ต่อแบรนด์ (lib/shop-brand-names · ป๊อป "ชื่อบนร้าน" หน้าแบรนด์) — ใช้หาสินค้าแบบที่แบรนด์ตรง (Shopee ต้องรหัสแบรนด์จากสินค้าแบบ) · ไม่ตั้ง = ชื่อแบรนด์ ERP
+  const brandSetP: Promise<string | null> = brandId
+    ? Promise.resolve(admin.from("ui_config").select("value").eq("key", SHOP_BRAND_NAMES_KEY).maybeSingle()).then((r) => shopBrandNamesOf((r.data as Row | null)?.value)[brandId]?.shopee ?? null, () => null)
+    : Promise.resolve(null);
   // Platform Description ที่ Parent SKU โชว์ (คำนวณสด — คอลัมน์เป็นค่าเก่า) + รูป Description · พลาด = ใช้ค่าเดิม (ไม่ล้มทั้งหน้า)
   const liveDescP = loadParentComputedTexts(admin, [parentId], "platform_description").then((m) => m[parentId]?.th ?? null, (e) => { console.warn("[shopee create] platform description", (e as Error).message); return null; });
   const descImgsP = loadDescriptionImageKeys(admin, [parentId]).then((m) => m[parentId] ?? [], (e) => { console.warn("[shopee create] desc images", (e as Error).message); return [] as string[]; });
@@ -138,6 +143,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   const category = shopeePickCategory(candidates);
 
   // ---------- ช่วงตามหมวด + ช่องของหมวด + สินค้าแบบ (ต้องมีกุญแจ) ----------
+  const brandSet = await brandSetP;
   let limitsRaw: Record<string, unknown> | null = null;
   let attrFields: TtsAttrField[] | null = null;
   let template: ShopeeTemplate | null = null;
@@ -149,7 +155,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     catch (e) { console.warn(`[shopee create] ขนส่งของร้านไม่ได้: ${shopeeErrorText(e)}`); }
     const t = token;
     const catId = category?.id ?? null;
-    const brandName = p.brand_name ? String(p.brand_name) : "";
+    const brandName = brandSet ?? (p.brand_name ? String(p.brand_name) : "");
     const tplQuery = (withCat: boolean) => {
       let q = admin.from("platform_catalog_listings").select("external_product_id").eq("platform_id", platformId).eq("status", "normal").not("external_product_id", "is", null);
       if (brandId) q = q.eq("brand_id", brandId);
@@ -200,7 +206,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     parent: {
       id: parentId, code: str(p.code), name_th: str(p.name_th) || null, name_platform: str(p.name_platform) || null,
       description: pr.description == null ? null : String(pr.description), platform_description: pr.platform_description == null ? null : String(pr.platform_description),
-      weight_g: pr.weight_g == null ? null : Number(pr.weight_g), box: { l: p.box_length, w: p.box_width, h: p.box_height }, brand_name: p.brand_name,
+      weight_g: pr.weight_g == null ? null : Number(pr.weight_g), box: { l: p.box_length, w: p.box_width, h: p.box_height }, brand_name: brandSet ?? p.brand_name,
       warranty: pr.warranty == null ? null : String(pr.warranty), size: { l: numOr(pr.size_length_cm), w: numOr(pr.size_thickness_cm), h: numOr(pr.size_height_cm) },
       platform_description_live: liveDesc, platform_description_history: descHist[0], description_history: descHist[1], name_history: nameHist, desc_image_count: descImgs.length, desc_image_keys: descImgs,
     },

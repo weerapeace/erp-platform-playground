@@ -12,8 +12,10 @@
  *   3) ชื่อที่สินค้าเดิมของแบรนด์นี้บนร้านนั้นใช้มากที่สุด (เรียนจาก platform_catalog_listings)
  *   4) ชื่อแบรนด์ใน ERP ตัดข้อความในวงเล็บออก ("Louis Montini(หลุยส์ มอนตินี่)" → "Louis Montini")
  * ใช้ที่: app/api/lazada/create-product/load.ts (ชื่อที่ส่งจริง) · app/api/tiktok-shop/create-product/load.ts (ชื่อที่ใช้ค้นแบรนด์ของร้าน)
- *   Shopee ยังไม่ใช้ — Shopee ต้องการรหัสแบรนด์ (เอาจากสินค้าแบบบนร้าน · lib/shopee-create-plan shopeeBrandMatches ตัดวงเล็บเทียบอยู่แล้ว)
- *   และตั้ง "ไม่มีแบรนด์" ในร่างได้ (extra.shopee_brand)
+ *   · app/api/shopee/create-product/load.ts — Shopee ต้องการรหัสแบรนด์ (เอาจากสินค้าแบบบนร้าน) → ชื่อที่ตั้งไว้ใช้หาสินค้าแบบที่แบรนด์ตรง
+ *     ("ไม่มีแบรนด์" ในร่าง = extra.shopee_brand)
+ *   ตั้งค่าต่อแบรนด์: หน้า /master/brands ⋯ → "ชื่อบนร้าน" (app/master/brands/shop-names-modal.tsx · API /api/brands/shop-names)
+ *   ตั้งต่อสินค้า (Lazada): หน้าลงสินค้า Lazada ช่องแบรนด์ (components/platform-listing/lazada-create-preview BrandEditor) หรือ Claude edit_listing_draft
  * docs: docs/lazada-connector.md (หัวข้อแบรนด์) · docs/ai-connect.md (edit_listing_draft brand)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -61,6 +63,23 @@ export function shopBrandNamesOf(value: unknown): ShopBrandNames {
     if (Object.keys(e).length) out[id] = e;
   }
   return out;
+}
+
+export const BRAND_SHOPS: BrandShop[] = ["lazada", "shopee", "tiktok"];
+/** ช่อง jsonb ของชื่อแบรนด์ใน platform_catalog_listings.raw ของแต่ละร้าน (null = ร้านไม่เก็บชื่อแบรนด์ → ไม่เรียน) */
+export const SHOP_BRAND_LEARN_PATH: Record<BrandShop, string | null> = { lazada: "raw->lazada->>brand", shopee: "raw->shopee->>brand", tiktok: null };
+
+/** ใส่ชื่อของแบรนด์หนึ่งลงก้อนค่าตั้ง (ชื่อว่าง = ลบ → กลับไปอัตโนมัติ) · คืนก้อนใหม่ (ไม่แก้ของเดิม) */
+export function withShopBrandNames(value: unknown, brandId: string, names: Partial<Record<BrandShop, unknown>>): { brands: ShopBrandNames } {
+  const all = shopBrandNamesOf(value);
+  const cur: Partial<Record<BrandShop, string>> = { ...(all[brandId] ?? {}) };
+  for (const s of BRAND_SHOPS) {
+    if (!(s in names)) continue;
+    const n = str(names[s]).slice(0, 120);
+    if (n) cur[s] = n; else delete cur[s];
+  }
+  if (Object.keys(cur).length) all[brandId] = cur; else delete all[brandId];
+  return { brands: all };
 }
 
 /** ชื่อที่สินค้าเดิมบนร้านใช้มากที่สุด (เสมอกัน = ตัวที่เจอก่อน) · ไม่มี = null */

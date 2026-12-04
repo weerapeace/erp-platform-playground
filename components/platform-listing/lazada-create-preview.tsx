@@ -12,6 +12,7 @@
  *   ตารางตัวเลือกกลาง (โชว์รูปทุกรูป ไม่พับ · แก้ราคา extra.lazada_prices / ชื่อสี extra.lazada_option_names · สต๊อกล็อก 0)
  *   ช่องของหมวด: ค่าเริ่มต้นของร้าน (ป๊อป AttrDefaultsDialog) + AI เดาให้เองตอนเปิดครั้งแรก แล้วจำผลไว้ในร่าง (extra.lazada_attr_guess · ไม่เดาซ้ำ)
  *   รายละเอียด = กล่องกลางแบบ B (หน้าตาเหมือนบนร้าน · กดแก้) + รูปในรายละเอียด (extra.lazada_desc_images) · บันทึกลงร่างทุกครั้งย้อนกลับได้
+ * แบรนด์ (2026-12-04 · ข้อ 3): อัตโนมัติ / No Brand / พิมพ์ชื่อ → extra.lazada_brand ("none" | ชื่อ · ลบ = อัตโนมัติ) — กติกา lib/shop-brand-names · ตั้งต่อแบรนด์ = หน้าแบรนด์ "ชื่อบนร้าน"
  * ของกลางที่ใช้: ListingImageGrid/ListingImagePicker (รูป) · LazadaAttrField + useLazadaAttrDefs (ช่องของหมวด — ตัวเดียวกับลิ้นชัก Lazada)
  *   PlatformCategoryPicker (หมวด) · ListingVariantTable · ListingDescriptionBox · AttrDefaultsDialog · attr-suggest-box · state-views
  * ห้ามใช้: แก้สินค้าที่มีบน Lazada แล้ว (ใช้ลิ้นชักสินค้าบนร้าน)
@@ -217,7 +218,9 @@ export function LazadaCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
         </div>
         <div className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-xs text-slate-500">แบรนด์</span>
-          <div><div className="text-sm text-slate-800">{pv.brand.value}</div><div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.brand.src}</div></div>
+          <BrandEditor pv={pv} canEdit={canEdit} saving={saving}
+            onAuto={() => void dropExtra(["lazada_brand"], "แบรนด์กลับไปอัตโนมัติแล้ว")}
+            onSet={(v) => void patchExtra({ lazada_brand: v }, v === "none" ? "ตั้งเป็นไม่มีแบรนด์ (No Brand) แล้ว" : `ตั้งแบรนด์เป็น ${v} แล้ว`)} />
         </div>
         {fieldRow("hi", "จุดเด่น", pv.highlights.value ? <ul className="list-disc pl-4">{pv.highlights.value.split("\n").filter(Boolean).map((l, i) => <li key={i}>{l}</li>)}</ul> : <span className="text-slate-400">ไม่มี (ไม่บังคับ)</span>, pv.highlights.src, pv.highlights.value,
           { multiline: true, placeholder: "1 บรรทัด = 1 จุดเด่น", save: (v) => void patchExtra({ lazada_highlights: v.trim() || null }, "บันทึกจุดเด่นแล้ว") })}
@@ -362,6 +365,38 @@ export function LazadaCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
 }
 
 /** ป๊อปรูปของตัวเลือก 1 ตัว — ลากเรียง/ตั้งปก/เอาออก (เหลือ ≥ 1) · เพิ่มคืนจากรูปของ SKU ในระบบ · บันทึกให้ทุก SKU ค่าเดียวกัน */
+/** แบรนด์ที่ส่ง Lazada (เฉพาะร่าง · แบรนด์ใน ERP ไม่เปลี่ยน): อัตโนมัติ / No Brand / พิมพ์ชื่อตามที่ร้านลงทะเบียน */
+function BrandEditor({ pv, canEdit, saving, onAuto, onSet }: { pv: LazCreatePreview; canEdit: boolean; saving: boolean; onAuto: () => void; onSet: (v: string) => void }) {
+  const [typing, setTyping] = useState(false);
+  const [val, setVal] = useState("");
+  const raw = pv.draft_extra.lazada_brand;
+  const mode: "auto" | "none" | "name" = raw == null || raw === "" ? "auto" : raw === "none" ? "none" : "name";
+  const chip = (on: boolean) => `h-7 rounded-md border px-2 text-xs disabled:opacity-50 ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`;
+  const submit = () => { const v = val.trim(); if (!v) return; setTyping(false); onSet(v); };
+  return (
+    <div className="min-w-0">
+      <div className={`text-sm ${pv.brand.noBrand ? "text-amber-700" : "text-slate-800"}`}>{pv.brand.noBrand ? "ไม่มีแบรนด์ (No Brand)" : pv.brand.value}</div>
+      <div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.brand.src}</div>
+      {canEdit && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button type="button" disabled={saving || mode === "auto"} onClick={onAuto} className={chip(mode === "auto")} title="ตั้งต่อแบรนด์ → ชื่อที่สินค้าเดิมบน Lazada ใช้ → ชื่อแบรนด์ ERP">อัตโนมัติ</button>
+          <button type="button" disabled={saving || mode === "none"} onClick={() => onSet("none")} className={chip(mode === "none")}>No Brand</button>
+          {!typing
+            ? <button type="button" disabled={saving} onClick={() => { setVal(mode === "name" ? String(raw) : pv.brand.noBrand ? "" : pv.brand.value); setTyping(true); }} className={chip(mode === "name")}>{mode === "name" ? "แก้ชื่อ" : "พิมพ์ชื่อ"}</button>
+            : (
+              <span className="flex w-full items-center gap-1.5 sm:w-auto">
+                <input autoFocus value={val} maxLength={120} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setTyping(false); }}
+                  placeholder="ชื่อตามที่ลงทะเบียนบน Lazada" className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-xs focus:outline-none focus:ring-2 focus:ring-violet-400 sm:w-56 sm:flex-none" />
+                <button type="button" disabled={saving || !val.trim()} onClick={submit} className="h-7 rounded-md bg-violet-600 px-2 text-xs text-white hover:bg-violet-700 disabled:opacity-50">บันทึก</button>
+                <button type="button" onClick={() => setTyping(false)} className="h-7 rounded-md px-1.5 text-xs text-slate-500 hover:bg-slate-100">ยกเลิก</button>
+              </span>
+            )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SkuImagesModal({ pv, skuId, canEdit, saving, onClose, onSave }: {
   pv: LazCreatePreview; skuId: string | null; canEdit: boolean; saving: boolean;
   onClose: () => void;

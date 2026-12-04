@@ -9,6 +9,7 @@
  *   ลูกค้าเยอะ (เช่น 30 สาขา) → โชว์ 3 รายแรก + "+N ดูทั้งหมด" · กางแล้วจัดกลุ่มตามบริษัท (เจ้าของขอ 2026-11-11)
  * - 🛒 ซ่อนในช่องทางขาย (2026-11-13): ไม่โชว์ในตัวเลือกแบรนด์ของแอปช่องทางขาย (/api/platform-accounts · /api/platform-dashboard) — ข้อมูลร้าน/ออเดอร์ไม่หาย
  *   เปิด "งานลูกค้า" = เปิดสวิตช์นี้ให้ด้วย (พฤติกรรมเดิม · ปิดเองได้) · แบรนด์ที่มีร้านผูกอยู่ = ถามก่อนซ่อน
+ * - 🏷️ ชื่อบนร้าน (2026-12-04 · ⋯ ท้ายแถว): ชื่อแบรนด์ที่ส่งขึ้น Lazada / Shopee / TikTok — ./shop-names-modal · lib/shop-brand-names
  * ของกลาง: ToggleSwitch · ImageInput · CustomerPicker · FloatingDropdown · askConfirm · useToast · Icon · ChipOverflow · lib/company-branch
  */
 import { LoadingState } from "@/components/state-views";
@@ -27,12 +28,16 @@ import type { Brand } from "@/app/api/brands/route";
 import { BRAND_CUSTOMER_MAX, type BrandCustomer } from "@/lib/brand-customers";
 import { ChipOverflow } from "@/components/chip-overflow";
 import { groupByCompany } from "@/lib/company-branch";
+import { ShopBrandNamesModal } from "./shop-names-modal";
 
 // คอลัมน์ตาราง: แบรนด์ | งานลูกค้า | OEM | ซ่อนใน Artwork | ซ่อนในช่องทางขาย | ⋯
 const GRID = "grid grid-cols-[minmax(0,1fr)_76px_64px_88px_96px_36px] items-center gap-2";
 
 export default function BrandsPage() {
   const canView = usePermission("products.view");
+  const canSeeShops = usePermission("products.platforms.view");
+  const canEditShops = usePermission("products.platforms.edit");
+  const [shopNamesFor, setShopNamesFor] = useState<{ id: string; name: string } | null>(null);   // ป๊อป "ชื่อบนร้าน"
   const toast = useToast();
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -151,13 +156,14 @@ export default function BrandsPage() {
                   }} />
                 {(b.shop_count ?? 0) > 0 && <span className="mt-0.5 text-[10px] text-slate-400">{b.shop_count} ร้าน</span>}
               </div>
-              <RowMenu onRename={() => { setEditingId(b.id); setEditName(b.name); }} onDelete={() => void deleteBrand(b.id, b.name)} />
+              <RowMenu onRename={() => { setEditingId(b.id); setEditName(b.name); }} onDelete={() => void deleteBrand(b.id, b.name)} onShopNames={canSeeShops ? () => setShopNamesFor({ id: b.id, name: b.name }) : undefined} />
             </div>
           ))}
           {loaded && brands.length === 0 && <div className="text-center text-sm text-slate-400 py-12">ยังไม่มีแบรนด์ — พิมพ์ชื่อด้านบนแล้วกด + เพิ่ม</div>}
           {!loaded && <LoadingState />}
         </div>
       </div>
+      <ShopBrandNamesModal brand={shopNamesFor} canEdit={canEditShops} onClose={() => setShopNamesFor(null)} />
     </div>
   );
 }
@@ -219,18 +225,19 @@ function BrandCustomersCell({ list, onChange }: { list: BrandCustomer[]; onChang
   );
 }
 
-/** ปุ่ม ⋯ ท้ายแถว: แก้ชื่อ · ลบ (dropdown กลาง) */
-function RowMenu({ onRename, onDelete }: { onRename: () => void; onDelete: () => void }) {
+/** ปุ่ม ⋯ ท้ายแถว: แก้ชื่อ · ชื่อบนร้าน · ลบ (dropdown กลาง) */
+function RowMenu({ onRename, onDelete, onShopNames }: { onRename: () => void; onDelete: () => void; onShopNames?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   const close = useCallback(() => setOpen(false), []);
   return (
     <span ref={ref} className="flex justify-center">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ตัวเลือกเพิ่มเติม" title="แก้ชื่อ / ลบ"
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ตัวเลือกเพิ่มเติม" title="แก้ชื่อ / ชื่อบนร้าน / ลบ"
         className="h-7 w-7 flex items-center justify-center rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100">⋯</button>
       <FloatingDropdown anchorRef={ref} open={open} onClose={close} minWidth={140}>
         <div className="rounded-lg border border-slate-200 bg-white py-1 shadow-lg text-sm">
           <button type="button" onClick={() => { close(); onRename(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="edit" /> แก้ชื่อ</button>
+          {onShopNames && <button type="button" onClick={() => { close(); onShopNames(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="store" /> ชื่อบนร้าน</button>}
           <button type="button" onClick={() => { close(); onDelete(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-red-600 hover:bg-red-50"><Icon name="delete" /> ลบแบรนด์</button>
         </div>
       </FloatingDropdown>

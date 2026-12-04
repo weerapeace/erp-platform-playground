@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripBrandBrackets, shopBrandNamesOf, learnedShopBrand, resolveShopBrand, isNoBrandName } from "@/lib/shop-brand-names";
+import { stripBrandBrackets, shopBrandNamesOf, learnedShopBrand, resolveShopBrand, isNoBrandName, withShopBrandNames } from "@/lib/shop-brand-names";
 import { planLazadaCreate, isLazadaBrandRejected, type LazCreateParent, type LazCreateSku } from "@/lib/lazada-create-plan";
 
 describe("ชื่อแบรนด์ต่อร้าน (lib/shop-brand-names)", () => {
@@ -17,6 +17,14 @@ describe("ชื่อแบรนด์ต่อร้าน (lib/shop-brand-na
     expect(shopBrandNamesOf({ brands: { b1: { lazada: " Louis Montini ", shopee: "", foo: "x" } } })).toEqual({ b1: { lazada: "Louis Montini" } });
     expect(shopBrandNamesOf(null)).toEqual({});
     expect(shopBrandNamesOf({ brands: [] })).toEqual({});
+  });
+  it("ใส่/ล้างชื่อของแบรนด์เดียว (ว่าง = กลับไปอัตโนมัติ · แบรนด์อื่นไม่แตะ)", () => {
+    const v0 = { brands: { b2: { tiktok: "IG" } } };
+    const v1 = withShopBrandNames(v0, "b1", { lazada: " Louis Montini ", shopee: "" });
+    expect(v1).toEqual({ brands: { b2: { tiktok: "IG" }, b1: { lazada: "Louis Montini" } } });
+    expect(v0).toEqual({ brands: { b2: { tiktok: "IG" } } });
+    expect(withShopBrandNames(v1, "b1", { lazada: null })).toEqual({ brands: { b2: { tiktok: "IG" } } });
+    expect(withShopBrandNames(v1, "b1", { tiktok: "LM" }).brands.b1).toEqual({ lazada: "Louis Montini", tiktok: "LM" });
   });
   it("เรียนชื่อจากสินค้าเดิมบนร้าน = ชื่อที่ใช้มากที่สุด", () => {
     expect(learnedShopBrand(["Louis Montini", null, "louis montini", "No Brand"])).toBe("Louis Montini");

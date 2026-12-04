@@ -172,12 +172,12 @@ env บนโฮสต์: `LAZADA_APP_KEY` + `LAZADA_APP_SECRET` · callback `h
   - สาเหตุ: เดิมส่ง "No Brand" ทุกร้าน — ร้าน LM เป็น LazMall ต้องใช้แบรนด์ที่ลงทะเบียน ("Louis Montini") · (ชื่อ "Louis Montini(หลุยส์ มอนตินี่)" เป็นของ Shopee ไม่ใช่ Lazada · ชื่อแบรนด์ใน ERP = "Louis Montini")
   - ตอนนี้: ของกลาง `lib/shop-brand-names.ts` (`resolveShopBrand` · เทสต์ `lib/__tests__/shop-brand-names.test.ts`) เลือกชื่อตามลำดับ
     1) ร่าง `extra.lazada_brand` (`"none"` = No Brand · ข้อความอื่น = ชื่อนั้นตรง ๆ) ← ผู้ช่วย Claude `edit_listing_draft shop=lazada brand=…`
-    2) ตั้งต่อแบรนด์ ui_config `shop_brand_names` = `{ brands: { <brand_id>: { lazada?, shopee?, tiktok? } } }` (ยังไม่มีหน้าตั้ง — รอเจ้าของดู widget)
+    2) ตั้งต่อแบรนด์ ui_config `shop_brand_names` = `{ brands: { <brand_id>: { lazada?, shopee?, tiktok? } } }` — หน้า /master/brands ปุ่ม ⋯ → "ชื่อบนร้าน" (เจ้าของเลือกแบบ A + ข้อ 1,2,3 · `app/master/brands/shop-names-modal.tsx` · API `/api/brands/shop-names` GET `products.platforms.view` / PUT `products.platforms.edit` · ช่องว่างโชว์ค่าอัตโนมัติ + มาจากไหน · บันทึกแล้วย้อนกลับได้ · audit `source: shop_brand_names` + changes)
     3) ชื่อที่สินค้าเดิมของแบรนด์นี้บน Lazada ใช้มากที่สุด (`platform_catalog_listings.raw->lazada->>brand` · 300 รายการล่าสุด) — ข้อมูลจริง: LM "Louis Montini" 1,218 · IG "No Brand" 232 → ร้าน IG ส่ง No Brand เหมือนเดิม
     4) ชื่อแบรนด์ใน ERP ตัดข้อความในวงเล็บ
-  - หน้าดูก่อนส่ง (ตัวช่วยลงสินค้า) โชว์ชื่อ + "มาจาก" อัตโนมัติ (`preview.brand.{value, src, from, noBrand}`) · **แบรนด์ใน ERP ไม่เปลี่ยน** (ใช้บอกว่าส่งร้านบัญชีไหน)
+  - หน้าดูก่อนส่ง (ตัวช่วยลงสินค้า) โชว์ชื่อ + "มาจาก" (`preview.brand.{value, src, from, noBrand}`) + ปุ่ม อัตโนมัติ / No Brand / พิมพ์ชื่อ → ร่าง `extra.lazada_brand` (ย้อนกลับได้ · `BrandEditor` ใน lazada-create-preview) · **แบรนด์ใน ERP ไม่เปลี่ยน** (ใช้บอกว่าส่งร้านบัญชีไหน)
   - `publish_listing` เจอข้อความปัดเรื่องแบรนด์ (`isLazadaBrandRejected` ใน lib/lazada-create-plan) → ตอบ `brand_fix` ให้ AI ถามชื่อที่ลงทะเบียนแล้วตั้งในร่าง
-  - TikTok ใช้ชื่อจากของกลางเดียวกัน (ตั้งค่า → ชื่อ ERP ตัดวงเล็บ) ไปค้นแบรนด์ของร้าน · Shopee ยังใช้รหัสแบรนด์จากสินค้าแบบบนร้าน (ต้องมีรหัส ไม่ใช่ชื่อ)
+  - TikTok ใช้ชื่อจากของกลางเดียวกัน (ตั้งค่า → ชื่อ ERP ตัดวงเล็บ) ไปค้นแบรนด์ของร้าน · Shopee ยังใช้รหัสแบรนด์จากสินค้าแบบบนร้าน (ต้องมีรหัส ไม่ใช่ชื่อ) — ชื่อ Shopee ที่ตั้งไว้ใช้หาสินค้าแบบที่แบรนด์ตรง (app/api/shopee/create-product/load.ts)
 
 ## ค่าธรรมเนียมต่อออเดอร์ (อ่านอย่างเดียว · 2026-11-23)
 - `lazGetOrderTransactions` (lib/lazada.ts) เรียก `/finance/transaction/details/get` · `trans_type=-1` · `start_time`/`end_time` = YYYY-MM-DD (วันสั่ง−1 ถึงวันนี้ เวลาไทย) · `trade_order_id` · ไล่หน้า 500 แถว
