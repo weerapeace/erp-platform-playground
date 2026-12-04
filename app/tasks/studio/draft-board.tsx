@@ -24,13 +24,14 @@ import type { CardDesignerAddApi } from "@/components/card-designer";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { newImageEl, newTextEl, type CardDoc, type CardEl } from "@/lib/gift-card-design";
 import type { DraftInsert } from "@/lib/creative-studio-type";
-import type { StudioListRow, StudioSize } from "@/lib/creative-studio";
+import { studioLessonHref, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
 import {
   adaptDoc, draftStatusInfo, studioScale, type DraftStatus, type StudioDraft,
 } from "@/lib/creative-studio-drafts";
 import { checkSummary, runChecks, withLogo, withPrice, type CheckItem } from "@/lib/creative-studio-check";
 import { apiFetch } from "@/lib/api";
 import { CheckGate, CheckStrip, ResizeModal, useChecks, type ExportAction } from "./check-panel";
+import { TEMPLATE_SORTS, fillFromProject, fillSummary, ratioLabel, ratioOptions, sortTemplates, type FillData, type TemplateSort } from "@/lib/creative-studio-presets";
 import { studioWrite } from "./use-studio";
 import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
@@ -293,7 +294,21 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const newModal = (
     <NewDraftModal open={newOpen} onClose={() => setNewOpen(false)} project={project} defaultSizes={defaultSizes}
       refs={refsApi.refs.filter((r) => r.ai_result).map((r) => ({ id: r.id, key: r.r2_key, title: r.title }))}
-      onCreate={async (body) => { const d = await create(body); setNewOpen(false); toast.success(`สร้าง ${d.name} แล้ว`); }} />
+      onCreate={async ({ _fill, _fillFrom, ...body }) => {
+        const d = await create(body); setNewOpen(false);
+        // รอบ 7 ข้อ 2: เติมของโปรเจกต์นี้ลงแม่แบบ (ไม่ใช้ AI · ยังไม่บันทึก · ย้อนได้)
+        if (body.mode === "template" && _fill) {
+          const r = fillFromProject(d.docs, d.sizes, (_fillFrom as FillData | null) ?? null, {
+            products: project.products, prices: checkCtx?.prices ?? [], logoKey: checkCtx?.logoKey ?? null,
+          });
+          if (r.changes.length) {
+            setWork((w) => ({ ...w, [d.id]: { docs: r.docs, base: d.updated_at } }));
+            toast.undo(`สร้าง ${d.name} จากแม่แบบ · ${fillSummary(r.changes)} — ตรวจแล้วกดบันทึก`, () => setWork((w) => { const n = { ...w }; delete n[d.id]; return n; }), { ms: 10000 });
+            return;
+          }
+        }
+        toast.success(`สร้าง ${d.name} แล้ว`);
+      }} />
   );
 
   if (!drafts.length) {
@@ -301,7 +316,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       <div className="space-y-3">
         <EmptyState icon={<Icon name="palette" />} title="ยังไม่มีแบบร่าง" hint="เริ่มจากผืนผ้าใบเปล่า จากผังรูปตัวอย่างที่ AI อ่านแล้ว หรือจากแม่แบบของแบรนด์"
           action={can.edit ? { label: "แบบร่างใหม่", onClick: () => setNewOpen(true) } : undefined} />
-        <div className="text-center"><button type="button" className="text-sm text-violet-600 hover:underline" onClick={() => setHelpOpen(true)}>วิธีใช้แบบร่าง</button></div>
+        <div className="text-center"><button type="button" className="text-sm text-violet-600 hover:underline" onClick={() => setHelpOpen(true)}>วิธีใช้แบบร่าง</button> · <a href={studioLessonHref(2)} target="_blank" rel="noreferrer" className="text-sm text-violet-600 hover:underline">บทเรียน Studio ทีละขั้น</a></div>
         {newModal}
         <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       </div>
@@ -320,13 +335,22 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       {can.edit && draft.status === "review" && !can.approve && <button type="button" className={btn} onClick={() => void setStatus("draft")}>ถอนกลับเป็นร่าง</button>}
     </>
   );
+  // รอบ 7 ข้อ 6: บทเรียนตรงขั้นที่เกี่ยวกับตอนนี้ (อนุมัติแล้ว → 8 · รอตรวจ → 7 · มีข้อต้องแก้ → 5 · ปกติ → 3)
+  const lessonStep = !draft ? 2 : draft.status === "approved" ? 8 : draft.status === "review" ? 7 : checkSummary(checkItems).block.length ? 5 : 3;
+  const lessonLink = <a href={studioLessonHref(lessonStep)} target="_blank" rel="noreferrer" className="text-violet-600 hover:underline" title="เปิดบทเรียนในศูนย์เรียนรู้ ตรงขั้นที่กำลังทำ">บทเรียน</a>;
   // รอบ 6: แถบผลตรวจ + ชิปใบงานที่ผูก (ส่งตรวจ = งานย่อยในใบงานนี้)
   const linkedTask = checksApi.data?.task ?? null;
   const linkedSub = checksApi.data?.subtask ?? null;
   const SUB_TH: Record<string, string> = { todo: "ยังไม่ส่ง", in_progress: "กำลังทำ", submitted: "รออนุมัติ", approved: "อนุมัติแล้ว", revision_requested: "ส่งกลับแก้", canceled: "ยกเลิก" };
   const checkBar = draft && (
     <div className="space-y-1">
-      <CheckStrip items={checkItems} onFix={(i) => void applyFix(i)} phone={phone} loading={checksApi.loading} error={checksApi.error} canFix={can.edit} />
+      {/* รอบ 7 ข้อ 1: อนุมัติแล้ว + ยังไม่เก็บเป็นแม่แบบ → ชวนเก็บไว้ใช้ซ้ำ (ไม่เก็บเอง กันแม่แบบรก) */}
+      {draft.status === "approved" && can.edit && checksApi.data && !checksApi.data.template_id ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-800">
+          <Icon name="circle-check" /> <span className="min-w-0 flex-1">อนุมัติแล้ว — เก็บเป็นแม่แบบ ครั้งหน้าทำงานแบบนี้ได้เลยโดยไม่ใช้ AI</span>
+          <button type="button" className={btn} onClick={() => setTplOpen(true)}><Icon name="bookmark" /> เก็บเป็นแม่แบบ</button>
+        </div>
+      ) : <CheckStrip items={checkItems} onFix={(i) => void applyFix(i)} phone={phone} loading={checksApi.loading} error={checksApi.error} canFix={can.edit} />}
       {linkedTask && (
         <a href={`/tasks?task=${linkedTask.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-slate-500 hover:text-violet-700">
           <Icon name="link" /> ส่งตรวจเข้าใบงาน {linkedTask.task_no ?? ""} {linkedTask.title ?? ""}{linkedSub ? ` · งานย่อย: ${SUB_TH[linkedSub.status] ?? linkedSub.status}` : ""}
@@ -337,6 +361,11 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const checkModals = draft && <>
     {gate && <CheckGate open action={gate.action} items={checkItems} draftId={draft.id} canFix={can.edit}
       onFix={(i) => void applyFix(i)} onClose={() => setGate(null)} onProceed={() => { const g = gate.go; setGate(null); g(); }} />}
+    <TemplateSaveModal open={tplOpen} onClose={() => setTplOpen(false)} draft={draft} dirty={dirty} defaultName={`${project.name} ${draft.name}`}
+      onSaved={(t) => {
+        setTplOpen(false); void checksApi.reload();
+        toast.undo(`บันทึกแม่แบบ "${t.name}" แล้ว — ใช้ได้ที่ "แบบร่างใหม่ › จากแม่แบบ"`, async () => { await studioWrite(`/api/studio/drafts/${t.id}`, "DELETE"); void checksApi.reload(); });
+      }} />
     {resizeOpen && size && doc && <ResizeModal open onClose={() => setResizeOpen(false)} src={doc} from={size} targets={resizeTargets} onApply={(docs) => applyResize(docs)} />}
   </>;
 
@@ -365,7 +394,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           ))}
           {can.edit && <button type="button" className="shrink-0 rounded-full border border-dashed border-slate-300 px-3 py-1 text-[13px] text-slate-500" onClick={() => setNewOpen(true)}>+ ใหม่</button>}
         </div>
-        {draft && st && <div className="flex items-center gap-2 text-[13px] text-slate-500"><ToneChip tone={st.tone}>{st.th}</ToneChip>{draft.updated_by_name ? `แก้ล่าสุด ${draft.updated_by_name}` : ""}</div>}
+        {draft && st && <div className="flex items-center gap-2 text-[13px] text-slate-500"><ToneChip tone={st.tone}>{st.th}</ToneChip>{draft.updated_by_name ? `แก้ล่าสุด ${draft.updated_by_name}` : ""}<span className="ml-auto">{lessonLink}</span></div>}
         {sizeChips}
         {checkBar}
         {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} safeArea={size?.safe ?? null} /></div>}
@@ -390,7 +419,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: "150px minmax(0,1fr)" }}>
       <aside className="space-y-2">
-        <div className="flex items-center justify-between text-[12px] font-medium text-slate-500">แบบร่าง <button type="button" className="text-violet-600 hover:underline" onClick={() => setHelpOpen(true)}>วิธีใช้</button></div>
+        <div className="flex items-center justify-between text-[12px] font-medium text-slate-500">แบบร่าง <span className="flex gap-2"><button type="button" className="text-violet-600 hover:underline" onClick={() => setHelpOpen(true)}>วิธีใช้</button>{lessonLink}</span></div>
         <div className="max-h-[70vh] space-y-2 overflow-y-auto pr-1">
           {[...drafts].reverse().map((d) => {
             const s = draftStatusInfo(d.status);
@@ -455,8 +484,6 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       {draft && <>
         <RenameModal open={renameOpen} onClose={() => setRenameOpen(false)} title="เปลี่ยนชื่อแบบร่าง" value={draft.name}
           onSave={async (name) => { const before = draft.name; await patch(draft, { name }); setRenameOpen(false); toast.undo("เปลี่ยนชื่อแล้ว", async () => { const cur = draftRef.current; if (cur) await patch(cur, { name: before }); }); }} />
-        <TemplateSaveModal open={tplOpen} onClose={() => setTplOpen(false)} draft={draft} dirty={dirty} defaultName={`${project.name} ${draft.name}`}
-          onSaved={(t) => { setTplOpen(false); toast.undo(`บันทึกแม่แบบ "${t.name}" แล้ว`, async () => { await studioWrite(`/api/studio/drafts/${t.id}`, "DELETE"); }); }} />
         <SizesModal open={sizesOpen} onClose={() => setSizesOpen(false)} draft={draft} options={dedupeSizes([...project.sizes, ...defaultSizes])} dirty={dirty}
           onSave={async (sizes) => {
             const before = draft.sizes;
@@ -547,6 +574,12 @@ function NewDraftModal({ open, onClose, project, defaultSizes, refs, onCreate }:
   const options = useMemo(() => dedupeSizes([...project.sizes, ...defaultSizes]), [project.sizes, defaultSizes]);
   const [picked, setPicked] = useState<string[]>([]);
   const tpl = useTemplates(project.brand_id, open && mode === "template");
+  // รอบ 7: กรองสัดส่วน · เรียง · เติมของโปรเจกต์นี้ให้ (ไม่ใช้ AI)
+  const [ratio, setRatio] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<TemplateSort>("uses");
+  const [fillOn, setFillOn] = useState(true);
+  const ratios = useMemo(() => ratioOptions(tpl.list), [tpl.list]);
+  const shown = useMemo(() => sortTemplates(tpl.list, tpl.meta, sortBy, ratio), [tpl.list, tpl.meta, sortBy, ratio]);
   useEffect(() => {
     if (!open) return;
     setMode(refs.length ? "ref" : "blank"); setRefId(refs[0]?.id ?? null); setTplId(null); setName("");
@@ -559,7 +592,7 @@ function NewDraftModal({ open, onClose, project, defaultSizes, refs, onCreate }:
     if (mode === "ref" && !refId) { toast.error("เลือกรูปตัวอย่าง"); return; }
     if (mode === "template" && !tplId) { toast.error("เลือกแม่แบบ"); return; }
     try {
-      await onCreate(mode === "template" ? { mode, source_id: tplId, name: name || undefined } : { mode, sizes, ref_id: refId, name: name || undefined });
+      await onCreate(mode === "template" ? { mode, source_id: tplId, name: name || undefined, _fill: fillOn, _fillFrom: (tplId && tpl.meta[tplId]?.source?.fill) || null } :{ mode, sizes, ref_id: refId, name: name || undefined });
     } catch (e) { toast.error((e as Error).message); }
   };
   const removeTpl = async (t: StudioDraft) => {
@@ -602,21 +635,44 @@ function NewDraftModal({ open, onClose, project, defaultSizes, refs, onCreate }:
             </div>
             {tpl.loading ? <LoadingState label="กำลังโหลดแม่แบบ…" /> : tpl.error ? <ErrorState title="โหลดแม่แบบไม่ได้" hint={tpl.error} onRetry={() => void tpl.reload()} /> : !tpl.list.length
               ? <p className="rounded-lg bg-slate-50 p-2 text-[13px] text-slate-500">ยังไม่มีแม่แบบ — เปิดแบบร่างที่ชอบแล้วกด "เป็นแม่แบบ"</p>
-              : <div className="grid grid-cols-3 gap-2">
-                  {tpl.list.map((t) => (
+              : <>
+                <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <button type="button" onClick={() => setRatio(null)} className={`rounded-full border px-2.5 py-0.5 ${!ratio ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600"}`}>ทุกสัดส่วน</button>
+                  {ratios.map((r) => (
+                    <button key={r} type="button" onClick={() => setRatio(r === ratio ? null : r)} className={`rounded-full border px-2.5 py-0.5 ${ratio === r ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600"}`}>{r}</button>
+                  ))}
+                  <span className="ml-auto" />
+                  <ERPSelect value={sortBy} onChange={(e) => setSortBy(e.target.value as TemplateSort)} className="h-7 w-auto text-[12px]" aria-label="เรียงแม่แบบ" options={TEMPLATE_SORTS.map((s) => ({ value: s.key, label: s.th }))} />
+                </div>
+                {!shown.length && <p className="rounded-lg bg-slate-50 p-2 text-[13px] text-slate-500">ไม่มีแม่แบบสัดส่วน {ratio} — กด "ทุกสัดส่วน"</p>}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {shown.map((t) => {
+                    const m = tpl.meta[t.id];
+                    return (
                     <div key={t.id} className={card(tplId === t.id)}>
                       <button type="button" className="block w-full text-left" onClick={() => setTplId(t.id)}>
                         {t.sizes[0] && <CardPreview doc={t.docs[t.sizes[0].key]} width={150} />}
                         <div className="mt-1 truncate text-[12px] font-medium text-slate-700">{t.name}</div>
-                        <div className="text-[11px] text-slate-400">{t.sizes.map((s) => s.label).join(" · ")}</div>
+                        <div className="text-[11px] text-slate-400">{t.sizes.map((s) => ratioLabel(s)).join(" · ")}</div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {m?.source?.approved ? <ToneChip tone="success">อนุมัติแล้ว</ToneChip> : <ToneChip tone="neutral">บันทึกเอง</ToneChip>}
+                          <ToneChip tone="neutral">ใช้ {m?.uses ?? 0} ครั้ง</ToneChip>
+                        </div>
+                        {m?.source && <div className="mt-0.5 truncate text-[11px] text-slate-400" title={`${m.source.project_name ?? ""} ${m.source.draft_name}`}>จาก: {m.source.project_name ?? "โปรเจกต์ที่ลบแล้ว"} {m.source.draft_name}</div>}
                       </button>
                       <div className="mt-1 flex gap-2 text-[11px]">
                         <button type="button" className="text-slate-500 hover:text-violet-600" onClick={() => setRenaming(t)}>เปลี่ยนชื่อ</button>
                         <button type="button" className="text-rose-500 hover:underline" onClick={() => void removeTpl(t)}>ลบ</button>
                       </div>
                     </div>
-                  ))}
-                </div>}
+                    );
+                  })}
+                </div>
+                <label className="mt-2 flex items-start gap-2 rounded-lg bg-violet-50 p-2 text-[12px] text-violet-800">
+                  <input type="checkbox" className="mt-0.5 accent-violet-600" checked={fillOn} onChange={(e) => setFillOn(e.target.checked)} />
+                  <span>เติมของโปรเจกต์นี้ให้ (ไม่ใช้ AI) — ชื่อ/รหัสสินค้า · ราคาขาย · รูปปกสินค้า · โลโก้แบรนด์ ลงช่องเดิมของแม่แบบ{project.products.length ? "" : " · โปรเจกต์นี้ยังไม่ได้ผูกสินค้า จะเติมได้แค่โลโก้"} · ย้อนได้</span>
+                </label>
+              </>}
           </div>
         )}
         {mode !== "template" && (

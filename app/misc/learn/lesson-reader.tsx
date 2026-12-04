@@ -108,6 +108,13 @@ export function LessonReader({ lesson, canManage, onEdit, onPublish }: {
   const topRef = useRef<HTMLDivElement>(null);
   const { checked, toggle, clear } = useChecks(lesson.id);
   useEffect(() => { setJump(null); }, [lesson.id]);
+  // ?step=N (เช่น ปุ่ม "วิธีใช้" ในหน้าอื่นส่งมาตรงขั้นที่เกี่ยว) → เลื่อนไปขั้นนั้น
+  useEffect(() => {
+    const n = Number(new URL(window.location.href).searchParams.get("step"));
+    if (!Number.isInteger(n) || n < 1 || n > lesson.steps.length) return;
+    const tm = window.setTimeout(() => document.getElementById(`lesson-step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+    return () => window.clearTimeout(tm);
+  }, [lesson.id, lesson.steps.length]);
 
   const mainLink = useMemo(() => (main && jump ? parseVideoLink(lesson.source_url, jump.sec) : main), [main, jump, lesson.source_url]);
   const goTo = useCallback((sec: number) => {
@@ -179,7 +186,7 @@ export function LessonReader({ lesson, canManage, onEdit, onPublish }: {
             const seg = s.video_url && parseShotLink(s.video_url) ? s.video_url : null; // YouTube/TikTok/Pinterest/IG = เล่นเฉพาะช่วง
             const jumpable = !own && main && s.video_start_sec !== null && s.video_start_sec !== undefined;
             return (
-              <li key={s.id ?? i} className="rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm sm:px-5">
+              <li key={s.id ?? i} id={`lesson-step-${i + 1}`} className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm sm:px-5">
                 <div className="flex gap-3">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[14px] font-bold text-white">{i + 1}</span>
                   <div className="min-w-0 flex-1">

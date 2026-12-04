@@ -14,7 +14,7 @@ import { setSubtaskAssignees } from "@/lib/creative-tasks-server";
 import { updateCreativeSubtask } from "@/lib/creative-subtask-update-server";
 import { loadBrandFonts } from "@/lib/brand-fonts-server";
 import { STUDIO_TABLE } from "@/lib/creative-studio";
-import type { DraftStatus } from "@/lib/creative-studio-drafts";
+import { STUDIO_DRAFTS_TABLE, type DraftStatus } from "@/lib/creative-studio-drafts";
 import type { CheckContext } from "@/lib/creative-studio-check";
 import { STUDIO_SUBTASK_SOURCE } from "@/lib/creative-studio-review-sync-server";
 
@@ -23,7 +23,9 @@ export type ReviewImage = { r2_key: string; file_name: string; label: string };
 type Can = (perm: string) => Promise<boolean>;
 type Fail = { ok: false; status: number; error: string };
 
-export type CheckContextResponse = { ctx: CheckContext; task: { id: string; task_no: string | null; title: string } | null; subtask: { id: string; status: string } | null };
+export type CheckContextResponse = { ctx: CheckContext; task: { id: string; task_no: string | null; title: string } | null; subtask: { id: string; status: string } | null;
+  /** รอบ 7: แม่แบบที่เก็บจากแบบร่างนี้แล้ว (null = ยังไม่เก็บ → โชว์แถบ "เก็บเป็นแม่แบบ" เมื่ออนุมัติ) */
+  template_id: string | null };
 
 /** งานย่อยของแบบร่างนี้ (ถ้าเคยส่งตรวจแล้ว) */
 export async function findStudioSubtask(admin: SupabaseClient, draftId: string): Promise<{ id: string; task_id: string; status: string; title: string } | null> {
@@ -37,12 +39,13 @@ export async function loadCheckContext(admin: SupabaseClient, projectId: string,
   const proj = p as { brand_id: string | null; parent_sku_ids: string[] | null; creative_task_id: string | null } | null;
   if (!proj) return null;
   const parents = (proj.parent_sku_ids ?? []).filter(Boolean);
-  const [{ data: brand }, { data: skus }, fonts, { data: task }, subtask] = await Promise.all([
+  const [{ data: brand }, { data: skus }, fonts, { data: task }, subtask, { data: tpls }] = await Promise.all([
     proj.brand_id ? admin.from("brands").select("name, logo_url").eq("id", proj.brand_id).maybeSingle() : Promise.resolve({ data: null }),
     parents.length ? admin.from("skus_v2").select("code, list_price, fake_price").in("parent_sku_id", parents).not("is_active", "is", false).limit(500) : Promise.resolve({ data: [] }),
     loadBrandFonts(admin),
     proj.creative_task_id ? admin.from("erp_creative_tasks").select("id, task_no, title").eq("id", proj.creative_task_id).maybeSingle() : Promise.resolve({ data: null }),
     draftId ? findStudioSubtask(admin, draftId) : Promise.resolve(null),
+    draftId ? admin.from(STUDIO_DRAFTS_TABLE).select("id").eq("kind", "template").eq("parent_id", draftId).eq("is_active", true).limit(1) : Promise.resolve({ data: [] }),
   ]);
   const b = brand as { name?: string; logo_url?: string | null } | null;
   const logo = (b?.logo_url ?? "").trim();
@@ -58,6 +61,7 @@ export async function loadCheckContext(admin: SupabaseClient, projectId: string,
     },
     task: t ? { id: t.id, task_no: t.task_no, title: t.title ?? "" } : null,
     subtask: subtask ? { id: subtask.id, status: subtask.status } : null,
+    template_id: ((tpls ?? []) as { id: string }[])[0]?.id ?? null,
   };
 }
 

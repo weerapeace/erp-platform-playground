@@ -222,3 +222,8 @@ export function filterProjects(rows: StudioListRow[], f: { q?: string; brandId?:
     return q.split(/\s+/).every((t) => hay.includes(t));
   });
 }
+
+// ─── รอบ 7 ข้อ 6: บทเรียน "ทำรูปโปรใน Creative Studio" ในศูนย์เรียนรู้ (erp_help_guides kind=lesson) ───
+export const STUDIO_LESSON_ID = "21649cb0-a714-424c-8521-0c3970ef07f8";
+/** ลิงก์บทเรียน ตรงขั้นที่เกี่ยว (1–8) */
+export const studioLessonHref = (step?: number) => `/misc/learn?lesson=${STUDIO_LESSON_ID}${step ? `&step=${step}` : ""}`;

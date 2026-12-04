@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import type { StudioDraft } from "@/lib/creative-studio-drafts";
+import type { TemplateMeta } from "@/lib/creative-studio-presets";
 
 export function useDrafts(projectId: string) {
   const [drafts, setDrafts] = useState<StudioDraft[]>([]);
@@ -35,6 +36,8 @@ export function useDrafts(projectId: string) {
 
 export function useTemplates(brandId: string | null, open: boolean) {
   const [list, setList] = useState<StudioDraft[]>([]);
+  /** รอบ 7: ป้ายแม่แบบ (ใช้กี่ครั้ง · มาจากงานไหน · ของต้นทางไว้เติม) */
+  const [meta, setMeta] = useState<Record<string, TemplateMeta>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -45,10 +48,10 @@ export function useTemplates(brandId: string | null, open: boolean) {
       const res = await apiFetch(`/api/studio/templates${q}`);
       const json = await res.json();
       if (!res.ok || json.error) throw new Error(json.error || "โหลดแม่แบบไม่สำเร็จ");
-      setList(json.data ?? []);
+      setList(json.data ?? []); setMeta(json.meta ?? {});
     } catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
   }, [brandId, all]);
   useEffect(() => { if (open) void reload(); }, [open, reload]);
-  return { list, setList, loading, error, reload, all, setAll };
+  return { list, setList, meta, loading, error, reload, all, setAll };
 }

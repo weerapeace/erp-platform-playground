@@ -167,6 +167,10 @@ export function withLogo(doc: CardDoc, size: StudioSize, logoKey: string, ratio:
 
 /** เปลี่ยนราคา from → to ทุกข้อความทุกขนาด (คงรูปแบบ ฿ / บาท / .- เดิม) */
 export function withPrice(docs: Record<string, CardDoc>, from: number, to: number): Record<string, CardDoc> {
+  return withPriceMap(docs, new Map([[from, to]]));
+}
+/** เปลี่ยนหลายราคาพร้อมกัน (ไม่ไล่ทีละคู่ — กันราคาใหม่ชนราคาเก่าอีกตัว) */
+export function withPriceMap(docs: Record<string, CardDoc>, map: Map<number, number>): Record<string, CardDoc> {
   const out: Record<string, CardDoc> = {};
   for (const [k, doc] of Object.entries(docs)) {
     out[k] = {
@@ -174,7 +178,8 @@ export function withPrice(docs: Record<string, CardDoc>, from: number, to: numbe
         if (e.kind !== "text" || !e.text) return e;
         const next = e.text.replace(PRICE_RE, (all, a?: string, b?: string) => {
           const raw = a ?? b ?? "";
-          if (Number(raw.replace(/,/g, "")) !== from) return all;
+          const to = map.get(Number(raw.replace(/,/g, "")));
+          if (to === undefined) return all;
           const rep = raw.includes(",") ? to.toLocaleString("en-US") : String(to);
           return all.replace(raw, rep);
         });

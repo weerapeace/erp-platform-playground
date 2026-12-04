@@ -98,7 +98,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     if (mode === "copy" && src.project_id !== p.id) return bad("เวอร์ชันนี้อยู่คนละโปรเจกต์", 400);
     if (mode === "template" && src.kind !== "template") return bad("ไม่ใช่แม่แบบ", 400);
     sizes = src.sizes; docs = src.docs;
-    parentId = mode === "copy" ? src.id : null;
+    parentId = src.id;   // copy = เวอร์ชันต้นทาง · template = แม่แบบ (รอบ 7 นับ "ใช้กี่ครั้ง")
     fromRefId = mode === "copy" ? src.from_ref_id : null;
   } else return bad("ไม่รู้จักวิธีสร้างแบบร่างนี้");
 

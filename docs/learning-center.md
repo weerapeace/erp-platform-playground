@@ -54,6 +54,7 @@
 - `erp_help_guides` + `kind` (`help` = คู่มือวิธีใช้ระบบ /master/help-guides · `lesson` = บทเรียน) · `status` (`draft`/`published`) · `source_url` `source_title` `drive_folder_url` `deleted_at` `created_by` `updated_by`
 - `erp_help_guide_steps` + `video_url` `video_start_sec` `video_r2_key` `checklist` (jsonb array)
 - migration `202612280900_learning_center.sql` · `/api/help-guides` กรอง `kind = help` (บทเรียนไม่ปนในคู่มือระบบ) · ค้นหาทั้งระบบเห็นบทเรียนที่เผยแพร่ (ลิงก์ไป `/misc/learn?lesson=<id>`) ร่างไม่โผล่
+- เปิดตรงขั้น: `/misc/learn?lesson=<id>&step=<N>` → หน้าอ่านเลื่อนไปขั้นที่ N เอง (ขั้นมี id `lesson-step-N`) · ใช้กับปุ่ม "บทเรียน" ในหน้าอื่น เช่น Creative Studio
 
 ## สิทธิ์
 

@@ -1,6 +1,6 @@
 /**
  * 🎨 Creative Studio รอบ 3 — แม่แบบตั้งต้น (ข้อ 5)
- * GET  /api/studio/templates?brand_id=   → { data: StudioDraft[] (kind=template) }  ไม่ส่ง brand = ทุกแบรนด์ · ?trash=1 = ถังขยะ
+ * GET  /api/studio/templates?brand_id=   → { data: StudioDraft[] (kind=template), meta: { [id]: TemplateMeta } (รอบ 7) }  ไม่ส่ง brand = ทุกแบรนด์ · ?trash=1 = ถังขยะ
  * POST /api/studio/templates             → { draft_id, name, brand_id? }  บันทึกแบบร่างเป็นแม่แบบ (ก๊อปทุกขนาด · แบบร่างเดิมไม่เปลี่ยน)
  * แก้ชื่อ/ลบ/กู้คืน แม่แบบ = /api/studio/drafts/<id> (ตัวเดียวกับแบบร่าง)
  * สิทธิ์ studio.view (ดู) · studio.edit (บันทึก) · audit
@@ -14,6 +14,7 @@ import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { STUDIO_EDIT, STUDIO_VIEW, isUuid } from "@/lib/creative-studio";
 import { STUDIO_DRAFTS_TABLE, STUDIO_TEMPLATES_MAX, cleanDraftName } from "@/lib/creative-studio-drafts";
 import { loadStudioDrafts } from "@/lib/creative-studio-server";
+import { loadTemplateMeta } from "@/lib/creative-studio-presets-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,8 +26,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = new URL(request.url).searchParams;
   const brand = sp.get("brand_id");
   try {
-    const data = await loadStudioDrafts(supabaseAdmin(), { templates: true, brandId: isUuid(brand) ? brand : null, trash: sp.get("trash") === "1" });
-    return NextResponse.json({ data, error: null });
+    const admin = supabaseAdmin();
+    const data = await loadStudioDrafts(admin, { templates: true, brandId: isUuid(brand) ? brand : null, trash: sp.get("trash") === "1" });
+    // รอบ 7: ป้ายแม่แบบ (ใช้กี่ครั้ง · มาจากงานไหน · ของต้นทางไว้เติม) — พังก็ยังได้รายการแม่แบบ
+    const meta = await loadTemplateMeta(admin, data).catch(() => ({}));
+    return NextResponse.json({ data, meta, error: null });
   } catch (e) { return bad(friendlyDbError((e as Error).message), 500); }
 }
 
