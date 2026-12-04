@@ -421,3 +421,18 @@ export const WarehousePicker = createMasterPicker<WarehousePickerValue>({
 
 // DepartmentPicker / UnitPicker / TaxPicker ตัวเก่า (อ่านตารางทดลอง erp_playground_departments / units / taxes)
 // ลบแล้ว 2026-11-07 — ไม่มีหน้าจริงใช้ · เจ้าของอนุญาต · หน่วยนับใช้ UomPicker (components/uom-picker)
+
+// CreativeTaskPicker — เลือกใบงาน Creative (erp_creative_tasks) · ใช้ที่ Creative Studio (/tasks/studio) ผูกโปรเจกต์กับใบงาน
+export type CreativeTaskPickerValue = MasterValue & { status?: string | null; brand_id?: string | null };
+export const CreativeTaskPicker = createMasterPicker<CreativeTaskPickerValue>({
+  apiPath:    "creative-tasks",
+  listEndpoint: "/api/pickers/creative-tasks",
+  storageKey: "erp-recent-creative-tasks",
+  label:      "ใบงาน Creative",
+  emptyLabel: "ไม่พบใบงาน",
+  searchPlaceholder: "ค้นหา เลขใบงาน / ชื่องาน / สินค้า...",
+  label_en: "creative task", emptyLabel_en: "No tasks found", searchPlaceholder_en: "Search task no. / title / product...",
+  createPermission: "tasks.create",
+  allowCreate: false,
+  verifyRecent: true,
+});

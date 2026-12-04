@@ -563,9 +563,9 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
 // (EmployeePicker / DepartmentPicker / UnitPicker / TaxPicker ตัวเก่าที่อ่านตารางทดลอง ลบแล้ว 2026-11-07
 //  → พนักงาน: RealEmployeePicker · คนที่ล็อกอินได้: UserPicker · หน่วย: UomPicker)
 export {
-  CustomerPicker, UserPicker, WarehousePicker, useRecentUsers,
+  CustomerPicker, UserPicker, WarehousePicker, CreativeTaskPicker, useRecentUsers,
 } from "./master";
 export { RecordPeekLink } from "./record-peek-link";
 export type {
-  CustomerPickerValue, EmployeePickerValue, UserPickerValue, WarehousePickerValue, MasterValue,
+  CustomerPickerValue, EmployeePickerValue, UserPickerValue, WarehousePickerValue, CreativeTaskPickerValue, MasterValue,
 } from "./master";

@@ -37,6 +37,7 @@ import { useProductModeCfg } from "./product-edit-mode";
 import { TaskParentBox } from "./task-parent-box";
 import { FileHistoryBox } from "./file-history-view";
 import { WorkJobLinkBox } from "./work-job-link-box";
+import { StudioLinkBox } from "./studio-link-box";
 import { AssigneeAvatar, AssigneeChip } from "./assignee-avatar";
 import { taskTypeLabel, useCreativeOptions } from "./use-options";
 import { PlatformChip } from "./platform-chip";
@@ -525,6 +526,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
               <div style={{ order: tOrderOf("subtasks") }} className={`flex flex-col ${densityGap(dth.density)}`}>
               {/* 🛠 งานชุดรุ่นที่ผูกกับงานนี้ (หน้า SKU การตลาด) — ไม่ผูก = ไม่โชว์ */}
               <WorkJobLinkBox taskId={d.id} />
+              {/* 🎨 โปรเจกต์ Creative Studio ที่ผูกงานนี้ + ปุ่มสร้าง — ไม่มีสิทธิ์ studio.view = ไม่โชว์ */}
+              <StudioLinkBox taskId={d.id} />
 
               {/* งานย่อย — เลิกใช้แล้ว (เจ้าของสั่ง 2026-11-22) · เหลือแถบพับ "งานย่อยเดิม" เฉพาะงานที่มีของเดิม (ข้อมูลไม่หาย จัดการต่อได้) */}
               {(d.subtasks?.length ?? 0) > 0 && (

@@ -73,6 +73,7 @@ export type Permission =
   | "embroidery.view" | "embroidery.edit"   // 🧵 ไฟล์ปัก (/master/embroidery)
   | "fabric_lay.view" | "fabric_lay.edit"   // ✂️ วางแบบบนผ้าลาย (/master/fabric-lay)
   | "cats.view" | "cats.edit"   // 🐾 ทะเบียนแมว (/misc/cats · แอปงานอื่นๆ)
+  | "studio.view" | "studio.edit" | "studio.approve" | "studio.manage"   // 🎨 Creative Studio (/tasks/studio · แอปจัดการงาน)
   | "learn.view" | "learn.manage"   // 🎓 ศูนย์เรียนรู้ (/misc/learn · แอปงานอื่นๆ)
   | "shop_planner.view" | "shop_planner.edit"   // 🛋️ จัดร้าน ผัง 2D/3D (/misc/shop-planner · แอปงานอื่นๆ)
   | "short_links.create" | "short_links.manage"   // ลิงก์สั้น louismontini.co.th/go/ (lib/short-links)

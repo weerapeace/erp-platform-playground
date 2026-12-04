@@ -254,6 +254,15 @@ export const WORKFLOWS: WorkflowDef[] = [
     tables: [],
     signals: [],
   },
+  {
+    key: "creative-studio",
+    label: "โปรเจกต์ Creative Studio (แบนเนอร์)",
+    flow: "ร่าง → กำลังทำ → รอตรวจ → อนุมัติ (หัวหน้า) → ส่งคอนเทนต์แล้ว · ตีกลับจากอนุมัติต้องเป็นหัวหน้า",
+    ruleFiles: ["lib/creative-studio.ts"],
+    gates: ["app/api/studio/[id]/route.ts"],
+    tables: ["studio_projects"],
+    signals: ["approved_by", "studio_projects"],
+  },
 ];
 
 /** หา workflow จาก key หรือชื่อไฟล์กติกา (เช่น "mo-dispatch" / "lib/mo-dispatch.ts") */

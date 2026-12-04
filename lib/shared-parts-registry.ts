@@ -418,6 +418,13 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "งานที่ผูกกับรุ่น ไม่ใช่ SKU รายตัว",
   },
   {
+    key: "creative-task-picker", label: "เลือกใบงาน Creative", code: "CreativeTaskPicker", category: "pick",
+    source: { path: "components/pickers", names: ["CreativeTaskPicker"] },
+    what: "ค้นใบงาน Creative (เลขใบงาน / ชื่องาน / สินค้า) จากตาราง erp_creative_tasks ผ่าน /api/pickers/creative-tasks · มีเคยใช้ล่าสุด/ปักหมุด (ตัดใบที่ปิดแล้วออกเอง)",
+    when: "ช่องผูกงานกับใบงาน Creative เช่น โปรเจกต์ Creative Studio",
+    notWhen: "เลือกคนทำงาน ใช้ UserPicker",
+  },
+  {
     key: "supplier-picker", label: "เลือกร้าน / ผู้จำหน่าย", code: "SupplierPicker", category: "pick",
     source: { path: "components/supplier-picker" },
     what: "ค้นร้านจากทะเบียนคู่ค้าจริง (partners) + ปุ่มเพิ่มร้านใหม่",

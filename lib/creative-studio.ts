@@ -1,0 +1,204 @@
+/**
+ * 🎨 Creative Studio — กติกากลางที่เดียว (pure · ใช้ได้ทั้ง API และหน้าเว็บ)
+ *   - สถานะโปรเจกต์ + ใครเปลี่ยนเป็นอะไรได้ (STUDIO_STATUSES · canSetStatus)
+ *   - ชุดขนาดแพลตฟอร์ม (ค่าเริ่มต้น + cleanSizes) — ชุดจริงเก็บ ui_config key STUDIO_SIZES_KEY แก้ได้ที่ ⚙️ ในหน้า
+ *   - cleanProjectBody = ตรวจ/ทำความสะอาดค่าที่ส่งมา (API ใช้ตัวนี้ตัวเดียว)
+ *   - duplicateBody = ค่าของโปรเจกต์ใหม่ตอน "ทำซ้ำ"
+ * ตาราง: studio_projects (migration 202701041000) · หน้า /tasks/studio · แผน memory ai_creative_studio_plan
+ */
+import type { Tone } from "@/lib/tone";
+
+export const STUDIO_VIEW = "studio.view";
+export const STUDIO_EDIT = "studio.edit";
+export const STUDIO_APPROVE = "studio.approve";
+export const STUDIO_MANAGE = "studio.manage";
+export const STUDIO_TABLE = "studio_projects";
+export const STUDIO_SIZES_KEY = "studio_sizes";
+
+// ─── สถานะ ────────────────────────────────────────────────────────────────
+export type StudioStatus = "draft" | "working" | "review" | "approved" | "sent";
+
+export const STUDIO_STATUSES: { key: StudioStatus; th: string; en: string; tone: Tone }[] = [
+  { key: "draft", th: "ร่าง", en: "Draft", tone: "neutral" },
+  { key: "working", th: "กำลังทำ", en: "In progress", tone: "info" },
+  { key: "review", th: "รอตรวจ", en: "Waiting review", tone: "warning" },
+  { key: "approved", th: "อนุมัติ", en: "Approved", tone: "success" },
+  { key: "sent", th: "ส่งคอนเทนต์แล้ว", en: "Sent to content", tone: "success" },
+];
+
+export function isStudioStatus(v: unknown): v is StudioStatus {
+  return typeof v === "string" && STUDIO_STATUSES.some((s) => s.key === v);
+}
+
+export function statusInfo(s: string) {
+  return STUDIO_STATUSES.find((x) => x.key === s) ?? STUDIO_STATUSES[0];
+}
+
+/**
+ * เปลี่ยนสถานะได้ไหม — "อนุมัติ" และ "ส่งคอนเทนต์แล้ว" ต้องมีสิทธิ์อนุมัติ
+ * ตีกลับจาก อนุมัติ/ส่งแล้ว → สถานะอื่น ต้องมีสิทธิ์อนุมัติด้วย (กันงานที่อนุมัติแล้วถูกแก้เงียบ ๆ)
+ */
+export function canSetStatus(from: StudioStatus, to: StudioStatus, perms: { approve: boolean }): { ok: true } | { ok: false; error: string } {
+  if (from === to) return { ok: true };
+  const locked = (s: StudioStatus) => s === "approved" || s === "sent";
+  if ((locked(to) || locked(from)) && !perms.approve) return { ok: false, error: "ต้องมีสิทธิ์อนุมัติงาน Studio ถึงจะเปลี่ยนสถานะนี้ได้" };
+  if (to === "sent" && from !== "approved") return { ok: false, error: "ต้องอนุมัติก่อน ถึงจะส่งเข้าคอนเทนต์ได้" };
+  return { ok: true };
+}
+
+// ─── ขนาดแพลตฟอร์ม ─────────────────────────────────────────────────────────
+export type StudioSize = { key: string; label: string; w: number; h: number };
+
+export const DEFAULT_STUDIO_SIZES: StudioSize[] = [
+  { key: "ig_post", label: "IG post", w: 1080, h: 1350 },
+  { key: "ig_story", label: "IG story", w: 1080, h: 1920 },
+  { key: "square", label: "Shopee / Lazada 1:1", w: 1080, h: 1080 },
+  { key: "web_banner", label: "เว็บแบนเนอร์", w: 1920, h: 600 },
+  { key: "line", label: "LINE", w: 1040, h: 1040 },
+];
+
+const SIZE_KEY_RE = /^[a-z0-9_-]{1,40}$/;
+
+/** ตรวจชุดขนาด (ใช้ทั้งตอนแอดมินแก้ชุด และสำเนาขนาดในโปรเจกต์) · ผิด = error ภาษาคน */
+export function cleanSizes(raw: unknown, opts: { allowEmpty?: boolean } = {}): { ok: true; sizes: StudioSize[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw)) return { ok: false, error: "รูปแบบขนาดไม่ถูกต้อง" };
+  if (raw.length > 30) return { ok: false, error: "ขนาดได้ไม่เกิน 30 แบบ" };
+  const out: StudioSize[] = [];
+  const seen = new Set<string>();
+  for (const it of raw) {
+    const r = (it ?? {}) as Record<string, unknown>;
+    const label = String(r.label ?? "").trim().slice(0, 60);
+    const w = Math.round(Number(r.w)), h = Math.round(Number(r.h));
+    let key = String(r.key ?? "").trim().toLowerCase();
+    if (!label) return { ok: false, error: "ขนาดทุกแบบต้องมีชื่อ" };
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 50 || h < 50 || w > 10000 || h > 10000) return { ok: false, error: `ขนาด "${label}" ต้องกว้าง/สูง 50–10000 px` };
+    if (!SIZE_KEY_RE.test(key)) key = `s${w}x${h}`;
+    let k = key, n = 2;
+    while (seen.has(k)) k = `${key}_${n++}`;
+    seen.add(k);
+    out.push({ key: k, label, w, h });
+  }
+  if (!out.length && !opts.allowEmpty) return { ok: false, error: "เลือกขนาดอย่างน้อย 1 แบบ" };
+  return { ok: true, sizes: out };
+}
+
+/** ค่าที่อ่านจาก ui_config → ชุดขนาด (ว่าง/เสีย = ค่าเริ่มต้น) */
+export function sizesFromConfig(value: unknown): StudioSize[] {
+  const list = (value as { sizes?: unknown } | null)?.sizes;
+  const r = cleanSizes(list);
+  return r.ok ? r.sizes : DEFAULT_STUDIO_SIZES;
+}
+
+export function sizeText(s: StudioSize): string {
+  return `${s.label} ${s.w}×${s.h}`;
+}
+
+// ─── ตรวจค่าโปรเจกต์ ───────────────────────────────────────────────────────
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+
+/** ช่องที่ผู้ใช้แก้ได้ (สถานะแยกตรวจด้วย canSetStatus ที่ API) */
+export const STUDIO_FIELD_LABELS: Record<string, string> = {
+  name: "ชื่อโปรเจกต์", brand_id: "แบรนด์", sizes: "ขนาด", parent_sku_ids: "สินค้า",
+  creative_task_id: "ใบงาน Creative", status: "สถานะ", cover_r2_key: "รูปปก", note: "โน้ต",
+};
+
+export type StudioPatch = Partial<{
+  name: string; brand_id: string | null; sizes: StudioSize[]; parent_sku_ids: string[];
+  creative_task_id: string | null; status: StudioStatus; cover_r2_key: string | null; note: string | null;
+}>;
+
+/**
+ * ตรวจ body จากหน้าเว็บ → patch ที่บันทึกได้
+ * partial=false (สร้างใหม่) ต้องมีชื่อ + ขนาด ≥1 · partial=true (แก้) ส่งเฉพาะช่องที่แก้
+ */
+export function cleanProjectBody(body: Record<string, unknown>, partial: boolean): { ok: true; patch: StudioPatch } | { ok: false; error: string } {
+  const p: StudioPatch = {};
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+
+  if (has("name") || !partial) {
+    const name = String(body.name ?? "").trim();
+    if (!name) return { ok: false, error: "ใส่ชื่อโปรเจกต์ก่อน" };
+    if (name.length > 200) return { ok: false, error: "ชื่อโปรเจกต์ยาวเกิน 200 ตัวอักษร" };
+    p.name = name;
+  }
+  if (has("brand_id")) {
+    const v = body.brand_id;
+    if (v === null || v === "") p.brand_id = null;
+    else if (isUuid(v)) p.brand_id = v;
+    else return { ok: false, error: "แบรนด์ไม่ถูกต้อง" };
+  }
+  if (has("sizes") || !partial) {
+    const r = cleanSizes(body.sizes ?? []);
+    if (!r.ok) return r;
+    p.sizes = r.sizes;
+  }
+  if (has("parent_sku_ids")) {
+    const arr = body.parent_sku_ids;
+    if (!Array.isArray(arr)) return { ok: false, error: "รายการสินค้าไม่ถูกต้อง" };
+    const ids = [...new Set(arr.filter(isUuid))];
+    if (ids.length !== arr.length && arr.some((x) => !isUuid(x))) return { ok: false, error: "รายการสินค้าไม่ถูกต้อง" };
+    if (ids.length > 50) return { ok: false, error: "ผูกสินค้าได้ไม่เกิน 50 รุ่นต่อโปรเจกต์" };
+    p.parent_sku_ids = ids;
+  }
+  if (has("creative_task_id")) {
+    const v = body.creative_task_id;
+    if (v === null || v === "") p.creative_task_id = null;
+    else if (isUuid(v)) p.creative_task_id = v;
+    else return { ok: false, error: "ใบงาน Creative ไม่ถูกต้อง" };
+  }
+  if (has("status")) {
+    if (!isStudioStatus(body.status)) return { ok: false, error: "สถานะไม่ถูกต้อง" };
+    p.status = body.status;
+  }
+  if (has("cover_r2_key")) {
+    const v = body.cover_r2_key;
+    if (v === null || v === "") p.cover_r2_key = null;
+    else if (typeof v === "string" && v.length <= 400) p.cover_r2_key = v;
+    else return { ok: false, error: "รูปปกไม่ถูกต้อง" };
+  }
+  if (has("note")) {
+    const v = body.note == null ? "" : String(body.note).trim();
+    if (v.length > 2000) return { ok: false, error: "โน้ตยาวเกิน 2000 ตัวอักษร" };
+    p.note = v || null;
+  }
+  return { ok: true, patch: p };
+}
+
+/** ค่าของโปรเจกต์ใหม่ตอนกด "ทำซ้ำ" — เริ่มเป็นร่าง · ชื่อต่อท้าย (สำเนา) · ไม่ติดผู้อนุมัติเดิม */
+export function duplicateBody(src: Record<string, unknown>): Record<string, unknown> {
+  const name = `${String(src.name ?? "").trim()} (สำเนา)`.slice(0, 200);
+  return {
+    name,
+    brand_id: src.brand_id ?? null,
+    sizes: Array.isArray(src.sizes) ? src.sizes : [],
+    parent_sku_ids: Array.isArray(src.parent_sku_ids) ? src.parent_sku_ids : [],
+    creative_task_id: src.creative_task_id ?? null,
+    cover_r2_key: src.cover_r2_key ?? null,
+    note: src.note ?? null,
+    status: "draft",
+    duplicated_from: src.id ?? null,
+  };
+}
+
+// ─── ตัวกรองหน้ารายการ ─────────────────────────────────────────────────────
+export type StudioListRow = {
+  id: string; name: string; brand_id: string | null; brand_name: string | null; status: StudioStatus;
+  sizes: StudioSize[]; products: { id: string; code: string; name: string; image_key: string | null }[];
+  creative_task: { id: string; task_no: string | null; title: string } | null;
+  cover_key: string | null; created_by: string | null; created_by_name: string | null;
+  note: string | null; updated_at: string; deleted_at: string | null;
+};
+
+export function filterProjects(rows: StudioListRow[], f: { q?: string; brandId?: string; status?: string; mineId?: string | null }): StudioListRow[] {
+  const q = (f.q ?? "").trim().toLowerCase();
+  return rows.filter((r) => {
+    if (f.brandId && r.brand_id !== f.brandId) return false;
+    if (f.status && r.status !== f.status) return false;
+    if (f.mineId && r.created_by !== f.mineId) return false;
+    if (!q) return true;
+    const hay = [r.name, r.brand_name, r.creative_task?.task_no, r.creative_task?.title, ...r.products.flatMap((p) => [p.code, p.name])]
+      .filter(Boolean).join(" ").toLowerCase();
+    return q.split(/\s+/).every((t) => hay.includes(t));
+  });
+}
