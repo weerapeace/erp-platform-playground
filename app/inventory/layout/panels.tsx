@@ -8,6 +8,21 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
+import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
+
+/** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น */
+const HOME_SECS: JumpSection[] = [
+  { id: "whs-tpl", label: "เทมเพลต", tone: "blue" },
+  { id: "whs-lib", label: "คลังวัตถุ", tone: "violet" },
+  { id: "whs-struct", label: "โครงอาคาร", tone: "slate" },
+  { id: "whs-add", label: "ชั้นวาง/โซน", tone: "teal" },
+  { id: "whs-row", label: "เพิ่มเป็นแถว", tone: "indigo" },
+  { id: "whs-help", label: "ตัวช่วย", tone: "amber" },
+  { id: "whs-ver", label: "ประวัติผัง", tone: "emerald" },
+  { id: "whs-color", label: "สีโซน", tone: "rose" },
+  { id: "whs-size", label: "ขนาดพื้น", tone: "slate" },
+  { id: "whs-trash", label: "ถังขยะ", tone: "slate" },
+];
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
@@ -390,6 +405,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   boxes?: WhBox[]; boxSizes?: WhBoxSize[];
   binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (holderId: string, level: number, bin: number, kind?: "rack" | "item") => void; stock?: StockInfo;
 }) {
+  const spy = useSectionSpy(HOME_SECS.map((x) => x.id), 70);
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
       <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button></div>
@@ -463,6 +479,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   if (level === "floor" && floor && building) {
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
+    const home = !(sel?.kind === "rack") && !zone && multi.length < 2;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
     if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
@@ -486,6 +503,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const manyRacks = multi.filter((id) => floorRacks.some((r) => r.id === id));
     return (
       <div className="space-y-3">
+        {home && (
+          <div className="sticky top-0 z-10 -mx-1 bg-white/95 px-1 py-1.5 backdrop-blur">
+            <SectionJumpNav variant="chips" sections={HOME_SECS} activeId={spy.activeId} onJump={spy.jump} />
+          </div>
+        )}
         {multi.length > 1 && (
           <div className={card}>
             {head(`เลือกไว้ ${multi.length} ชิ้น`)}
@@ -524,9 +546,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
-        {(rack || (!zone && multi.length < 2)) && <TemplatesCard templates={templates} api={api} rack={rack ?? null} />}
-        {!rack && !zone && multi.length < 2 && <LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} />}
-        {!rack && !zone && multi.length < 2 && <StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} />}
+        {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} /></div>}
         {zone && (
           <div className={card}>
             {head(`แก้โซนพื้น`)}
@@ -559,9 +581,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           </div>
         )}
         {!rack && !zone && multi.length < 2 && (
-          <div className={card}>
+          <div id="whs-add" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">จัดผังชั้น {floor.name}</div>
-            <p className="mb-2 text-xs text-slate-500">ลากชั้นวาง/โซนพื้นในภาพเพื่อย้าย · แตะเพื่อแก้ · Shift+คลิก เลือกหลายตัว</p>
+            <p className="mb-2 text-xs text-slate-500">ลากชิ้นในภาพเพื่อย้าย · ลากที่ว่าง = ตีกรอบเลือกหลายชิ้น (Shift เพิ่ม · Ctrl เอาออก) · คลิกขวาลาก = หมุนมุมมอง · กดลูกกลิ้งลาก = เลื่อน · กดค้างที่ชิ้นแล้วลากวน = หมุน</p>
             <button type="button" className={`${btn} w-full ${api.held === "rack" ? heldCls : ""}`} onClick={() => api.hold({ kind: "rack" })} aria-pressed={api.held === "rack"}><Icon name="plus" />{api.held === "rack" ? "คลิกพื้นเพื่อวางชั้นวาง…" : "เพิ่มชั้นวาง"}</button>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {(["lift", "door", "pack", "aisle", "nogo"] as WhZoneKind[]).map((k) => (
@@ -570,7 +592,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             </div>
           </div>
         )}
-        {!zone && multi.length < 2 && <RowCard api={api} fromRack={rack?.code ?? null} />}
+        {!zone && multi.length < 2 && <div id="whs-row" className="scroll-mt-14"><RowCard api={api} fromRack={rack?.code ?? null} /></div>}
         {!rack && !zone && multi.length < 2 && warns.length > 0 && (
           <div className="rounded-xl border border-red-200 bg-red-50 p-3">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-red-700"><Icon name="alert-triangle" />ทางเดินแคบ {warns.length} จุด</div>
@@ -581,7 +603,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           </div>
         )}
         {!rack && !zone && multi.length < 2 && (
-          <div className={card}>
+          <div id="whs-help" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">ตัวช่วยจัดผัง</div>
             <label className="flex items-center justify-between gap-2 py-1 text-sm">
               <span className="text-slate-500">ระยะปัดตอนลาก/ยืด</span>
@@ -593,18 +615,18 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
               className={`mt-1 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border text-sm ${pickMany ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700"}`}>
               <Icon name="list-check" />{pickMany ? "กำลังเลือกหลายตัว — แตะอีกครั้งเพื่อปิด" : "เลือกหลายตัว (สำหรับมือถือ)"}
             </button>
-            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · B ตีกรอบ · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
           </div>
         )}
-        {!rack && !zone && multi.length < 2 && <VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} />}
-        {!rack && !zone && multi.length < 2 && <ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} />}
+        {!rack && !zone && multi.length < 2 && <div id="whs-ver" className="scroll-mt-14"><VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-color" className="scroll-mt-14"><ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} /></div>}
         {!rack && !zone && multi.length < 2 && (
-          <div className={card}>
+          <div id="whs-size" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">ขนาดพื้น (= ขนาดตึก {building.name})</div>
             <BuildingFields b={building} api={api} sizeOnly />
           </div>
         )}
-        <TrashList trash={trash} onRestore={api.restore} />
+        <div id="whs-trash" className="scroll-mt-14"><TrashList trash={trash} onRestore={api.restore} /></div>
       </div>
     );
   }

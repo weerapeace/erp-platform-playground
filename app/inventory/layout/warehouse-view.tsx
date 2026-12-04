@@ -83,6 +83,8 @@ export function WarehouseView() {
   const [sel, setSel] = useState<Sel>(null);
   /** เลือกหลายตัว (ชั้นวาง/โซนพื้นในชั้นเดียวกัน) — ว่าง = เลือกตัวเดียวตาม sel */
   const [multi, setMulti] = useState<string[]>([]);
+  /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง · เจ้าของเลือก 2026-12-04 แบบ A) */
+  const [fullWalls, setFullWalls] = useState(false);
   const [pickMany, setPickMany] = useState(false);   // มือถือไม่มี Shift → ปุ่ม "เลือกหลายตัว"
   const [snapStep, setSnapStep] = useState(0.5);
   const [gaps, setGaps] = useState<Gaps | null>(null);
@@ -338,7 +340,7 @@ export function WarehouseView() {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: searchHits };
+    const o = { editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: searchHits, fullWalls };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -359,7 +361,7 @@ export function WarehouseView() {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, o);
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView]);
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls]);
 
   const clearSel = useCallback(() => { setSel(null); setMulti([]); }, []);
 
@@ -600,7 +602,25 @@ export function WarehouseView() {
   /** เตือนวางของในโซนห้ามเข้า (ข้อเสนอ 1 · ไม่บล็อก) */
   const warnNogo = (r: { pos_x: number; pos_y: number; width: number; depth: number }) => { const z = nogoHits(r, floorZones); if (z.length) toast.warning(`วางในโซนห้ามเข้า "${z[0].label || "ห้ามเข้า"}" — ตรวจดูอีกครั้ง`); };
   /** ตัวที่เลือกอยู่ทั้งหมด (ชั้นวาง/โซนพื้นในชั้นนี้) */
-  const selectedIds = multi.length ? multi : sel && (sel.kind === "rack" || sel.kind === "zone") ? [sel.id] : [];
+  const selectedIds = multi.length ? multi : sel && (sel.kind === "rack" || sel.kind === "zone" || sel.kind === "item") ? [sel.id] : [];
+  /** เลือกหลายชิ้นได้: ชั้นวาง (ไม่อยู่ที่พัก) · โซนพื้น · วัตถุที่ไม่ติดผนัง (ข้อเสนอ 2) */
+  const multiOk = (id: string) => floorRacks.some((v) => v.id === id) || floorZones.some((v) => v.id === id) || floorItems.some((v) => v.id === id && !ITEM_DEF[v.kind].wall);
+  const kindOf = (id: string): "rack" | "zone" | "item" => (floorRacks.some((v) => v.id === id) ? "rack" : floorZones.some((v) => v.id === id) ? "zone" : "item");
+  /** ตั้งชุดที่เลือก: 1 ชิ้น = เลือกเดี่ยว (แผงแก้ชิ้นนั้น) · หลายชิ้น = กลุ่ม */
+  const setPicked = (ids: string[]) => {
+    if (ids.length <= 1) { setMulti([]); setSel(ids[0] ? { kind: kindOf(ids[0]), id: ids[0] } : null); }
+    else { setMulti(ids); setSel(null); }
+  };
+  /** ตีกรอบเลือก (ลากซ้ายบนที่ว่าง · Shift = เพิ่ม · Ctrl = เอาออก) */
+  const onBoxSelect = (ids: string[], mode: "replace" | "add" | "remove") => {
+    if (!editable || nav.level !== "floor") return;
+    const got = ids.filter(multiOk);
+    const cur = selectedIds.filter(multiOk);
+    const next = mode === "replace" ? got : mode === "add" ? [...new Set([...cur, ...got])] : cur.filter((x) => !got.includes(x));
+    setPicked(next);
+    if (mode === "replace" && !got.length) return;
+    if (next.length > 1) toast.info(`เลือก ${next.length} ชิ้น — ลากชิ้นใดชิ้นหนึ่งเพื่อย้ายทั้งกลุ่ม · ลูกศรขยับ · Delete ลบ`);
+  };
 
   const onPick = (p: string | null, mods: { shift: boolean }) => {
     const k = parsePick(p);
@@ -612,6 +632,11 @@ export function WarehouseView() {
       const it = floorItems.find((x) => x.id === k.id);
       // ชั้นเลื่อน (โหมดดูของ): แตะตู้ = เลื่อนเปิดช่องหน้าตู้นั้น
       if (!editable && it?.kind === "mobile_shelf" && k.unit != null) { const u = k.unit; setMobileGap((g) => ({ ...g, [it.id]: g[it.id] === u ? u + 1 : u })); }
+      if (editable && (mods.shift || pickMany) && it && !ITEM_DEF[it.kind].wall && !parkedHere.some((x) => x.id === k.id)) {
+        const cur = selectedIds.filter(multiOk);
+        setPicked(cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id]);
+        return;
+      }
       setMulti([]); setSel({ kind: "item", id: k.id });
       return;
     }
@@ -619,13 +644,8 @@ export function WarehouseView() {
     if (nav.level === "floor" && (k.kind === "rack" || k.kind === "zone")) {
       // Shift+คลิก (หรือเปิดปุ่มเลือกหลายตัว) = เพิ่ม/เอาออกจากกลุ่ม
       if (editable && (mods.shift || pickMany) && !parkedHere.some((x) => x.id === k.id)) {
-        const cur = multi.length ? multi : sel && (sel.kind === "rack" || sel.kind === "zone") ? [sel.id] : [];
-        const next = cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id];
-        if (next.length <= 1) {
-          setMulti([]);
-          const only = next[0];
-          setSel(only ? { kind: floorRacks.some((r) => r.id === only) ? "rack" : "zone", id: only } : null);
-        } else { setMulti(next); setSel(null); }
+        const cur = selectedIds.filter(multiOk);
+        setPicked(cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id]);
         return;
       }
       setMulti([]);
@@ -687,9 +707,10 @@ export function WarehouseView() {
   const groupFits = (ids: string[], dx: number, dy: number) => {
     const set = new Set(ids);
     const mv = <R extends { id: string; pos_x: number; pos_y: number }>(list: R[]) => list.map((v) => (set.has(v.id) ? { ...v, pos_x: v.pos_x + dx, pos_y: v.pos_y + dy } : v));
-    const rs = mv(floorRacks), zs = mv(floorZones);
-    return rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers], area.w, area.d))
-      && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d));
+    const rs = mv(floorRacks), zs = mv(floorZones), is = mv(floorItems);
+    return rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !set.has(b.id ?? ""))], area.w, area.d))
+      && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
+      && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, floorParts, area.w, area.d));
   };
   const placeCheck = (id: string, x: number, y: number) => {
     if (!tree) return false;
@@ -708,7 +729,7 @@ export function WarehouseView() {
       }
       if (id.startsWith("box:")) return x >= -0.5 && y >= -0.5 && x <= area.w && y <= area.d;
       const item = floorItems.find((v) => v.id === id);
-      if (item) {
+      if (item && !(multi.length > 1 && multi.includes(id))) {
         const spot = ITEM_DEF[item.kind].wall && itemSpot.current?.id === id ? itemSpot.current.rect : null;
         return itemFits({ ...item, ...(spot ?? { pos_x: x, pos_y: y }) }, floorItems, floorRacks, floorParts, area.w, area.d);
       }
@@ -843,12 +864,12 @@ export function WarehouseView() {
         setSel({ kind: "item", id });
         return;
       }
-      const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id);
+      const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorItems.find((v) => v.id === id);
       if (!it) return;
       const ids = new Set(multi.length > 1 && multi.includes(id) ? multi : [id]);
       const dx = x - it.pos_x, dy = y - it.pos_y;
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => (ids.has(v.id) ? { ...v, pos_x: snapTo(v.pos_x + dx, 0.001), pos_y: snapTo(v.pos_y + dy, 0.001) } : v);
-      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv) }), [{ kind: "floor", id: floor.id }], ids.size > 1 ? `ย้าย ${ids.size} ชิ้น` : floorRacks.some((r) => r.id === id) ? "ย้ายชั้นวาง" : "ย้ายโซนพื้น");
+      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv) }), [{ kind: "floor", id: floor.id }], ids.size > 1 ? `ย้าย ${ids.size} ชิ้น` : floorRacks.some((r) => r.id === id) ? "ย้ายชั้นวาง" : "ย้ายโซนพื้น");
       for (const r of floorRacks) if (ids.has(r.id)) { warnNogo({ ...r, pos_x: r.pos_x + dx, pos_y: r.pos_y + dy }); break; }
       if (ids.size === 1) setSel({ kind: floorRacks.some((r) => r.id === id) ? "rack" : "zone", id });
     }
@@ -1115,13 +1136,14 @@ export function WarehouseView() {
     },
     align: (mode: AlignMode) => {
       if (!floor || multi.length < 2) return;
-      const items = [...floorRacks, ...floorZones].filter((v) => multi.includes(v.id));
+      const items = [...floorRacks, ...floorZones, ...floorItems].filter((v) => multi.includes(v.id));
       const pos = alignRects(items, mode, snapStep);
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => { const p = pos.get(v.id); return p ? { ...v, pos_x: p.x, pos_y: p.y } : v; };
-      const rs = floorRacks.map(mv), zs = floorZones.map(mv);
-      const ok = rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d));
+      const rs = floorRacks.map(mv), zs = floorZones.map(mv), is = floorItems.map(mv);
+      const ok = rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !pos.has(b.id ?? ""))], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
+        && is.filter((v) => pos.has(v.id)).every((v) => itemFits(v, is, rs, floorParts, area.w, area.d));
       if (!ok) { warn("จัดแนวแล้วจะทับกันหรือเกินพื้น — ขยับให้ห่างกันก่อน"); return; }
-      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv) }), [{ kind: "floor", id: floor.id }], "จัดแนว");
+      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv) }), [{ kind: "floor", id: floor.id }], "จัดแนว");
     },
     moveBy: (dx, dy) => {
       // ลูกศรบนแป้นพิมพ์ = ขยับตัวที่เลือกทีละช่องปัด
@@ -1129,7 +1151,7 @@ export function WarehouseView() {
       if (!groupFits(selectedIds, dx, dy)) return;
       const ids = new Set(selectedIds);
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => (ids.has(v.id) ? { ...v, pos_x: snapTo(v.pos_x + dx, 0.001), pos_y: snapTo(v.pos_y + dy, 0.001) } : v);
-      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv) }), [{ kind: "floor", id: floor.id }], "ขยับ");
+      commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv) }), [{ kind: "floor", id: floor.id }], "ขยับ");
     },
     updateMany: (patch) => {
       // แก้หลายชั้นวางพร้อมกัน (โซนสต็อก / สี)
@@ -1143,7 +1165,7 @@ export function WarehouseView() {
       const ids = new Set(selectedIds);
       const full = [...ids].find((id) => goodsIn(id) > 0);
       if (full) { toast.warning(`${holderOf(tree!, full)?.title ?? "ชิ้นนี้"} ยังมีของ ${goodsIn(full)} รายการ — ย้ายของออกก่อนแล้วค่อยลบ`); return; }
-      commit((t) => ({ ...t, racks: t.racks.filter((v) => !ids.has(v.id)), zones: t.zones.filter((v) => !ids.has(v.id)) }), [{ kind: "floor", id: floor.id }], `ลบ ${ids.size} ชิ้น`);
+      commit((t) => ({ ...t, racks: t.racks.filter((v) => !ids.has(v.id)), zones: t.zones.filter((v) => !ids.has(v.id)), items: t.items.filter((v) => !ids.has(v.id)) }), [{ kind: "floor", id: floor.id }], `ลบ ${ids.size} ชิ้น`);
       clearSel();
       toast.undo(`ย้าย ${ids.size} ชิ้นไปถังขยะแล้ว`, undo);
     },
@@ -1830,6 +1852,7 @@ export function WarehouseView() {
       { key: "select", icon: "i:pointer", label: editable ? "เลือก / ย้าย" : "เลือก", hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
       { key: "hand", icon: "i:hand-stop", label: "มือ เลื่อนภาพ", hotkey: "H", hint: "Space ค้าง", active: tool === "hand", onClick: () => setTool("hand") },
       { key: "orbit", icon: "i:cube", label: "หมุนมุมมอง", hotkey: "O", active: tool === "orbit", onClick: () => setTool("orbit") },
+      ...(editable && nav.level === "floor" ? [{ key: "box", icon: "i:direct-select", label: "ตีกรอบเลือก", hotkey: "B", hint: "มือถือ", active: tool === "box", onClick: () => setTool("box") }] : []),
       ...(editable && nav.level !== "building" ? [{ key: "resize", icon: "i:dimensions", label: "ปรับขนาด", hotkey: "S", active: tool === "resize", onClick: () => setTool("resize") }] : []),
       { key: "measure", icon: "i:ruler-measure", label: "วัดระยะ", hotkey: "M", active: tool === "measure", onClick: () => setTool("measure") },
       ...(editable && nav.level === "floor" ? [{ key: "wall", icon: "i:wall", label: "วาดผนัง", hotkey: "W", active: tool === "wall", onClick: () => setTool("wall") },
@@ -1845,7 +1868,7 @@ export function WarehouseView() {
     ] }] : []),
   ];
   const toolHint: Partial<Record<StageTool, string>> = {
-    hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน (คลิกขวาลาก = เลื่อน)", resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน",
+    hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน (ลูกกลิ้งกดลาก = เลื่อน)", box: "ตีกรอบ: ลากเป็นกรอบรอบชิ้นที่จะเลือก · Shift = เพิ่ม · Ctrl = เอาออก", resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน",
     measure: "วัดระยะ: กดค้างที่พื้นแล้วลาก · แตะ = ล้างเส้น", wall: "วาดผนัง: กดค้างที่พื้นแล้วลากตามแนวผนัง", rail: "วาดราวกั้น: กดค้างที่พื้นแล้วลากเป็นเส้น",
   };
 
@@ -2133,7 +2156,7 @@ export function WarehouseView() {
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_40px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
-                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onDrawWall={drawWall} tool={tool}
+                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   bottomBar={held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
@@ -2153,7 +2176,15 @@ export function WarehouseView() {
                       onPark={parkPiece} onUnpark={(id) => api.hold({ kind: "unpark", id })} onSelect={(id) => { const p = parkable(id); if (p) setSel({ kind: p._k, id }); }} />;
                   })() : undefined}
                   toolbox={<BoardToolbox prefKey="warehouse3d_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
-                  corner={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}
+                  corner={<div className="flex gap-1">
+                    {nav.level === "floor" && (
+                      <button type="button" onClick={() => setFullWalls((v) => !v)} aria-pressed={fullWalls} title={fullWalls ? "ผนังเตี้ย (เห็นข้างในชัด)" : "ผนังเต็มความสูง — ด้านที่หันเข้ากล้องโปร่งเอง"}
+                        className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${fullWalls ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+                        <Icon value="i:wall" />{fullWalls ? "ผนังเต็ม" : "ผนังเตี้ย"}
+                      </button>
+                    )}
+                    <BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />
+                  </div>}
                   className={fs.on ? "min-h-[320px] flex-1 border border-slate-200 lg:h-full" : "h-[var(--wh-h,52vh)] min-h-[200px] border border-slate-200 lg:h-[calc(100vh-200px)] lg:min-h-[320px]"}>
                   {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
                   {gaps && <GapBadge gaps={gaps} />}
