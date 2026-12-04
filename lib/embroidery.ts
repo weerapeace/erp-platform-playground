@@ -369,6 +369,27 @@ function rowBlocks(rings: Pt[][], fill: FillRule, deg: number, spacing: number, 
   return blocksOf(segs, Math.max(1.2, spacing * 3), canLink).map((blk) => rowStitches(blk, len, comp, stagger).map((p) => rot(p, cb, sb)));
 }
 
+/** ฝีเดินขอบรอบพื้นถม (ทางตรง · ทางโค้งยังวางฝีตามจุดของเส้นทุกจุดที่ห่าง ≥ 0.6 มม.) */
+const EDGE_RUN_LEN = 2;
+/**
+ * เก็บขอบพื้นถม (ปักทับหลังพื้นถม ให้ปลายแถวที่หยักเรียบ)
+ *   วงที่กว้างพอ (ชิ้นกว้าง ≥ 3 เท่าของขอบ + วงยาวพอ) = ขอบซิกแซก · ชิ้นแคบ/วงเล็ก (เช่น ตัวหนังสือ รูในตัว o) = เดินเส้นรอบขอบแทน
+ *   (เดิมชิ้นแคบไม่ได้ขอบเลย → ขอบหยัก · ลาย good goods 56/61 ชิ้นไม่มีขอบ) · border_mm = 0 = ไม่เก็บขอบทั้งงาน
+ */
+function fillEdge(rings: Pt[][], fill: FillRule, st: EmbSettings, width: number): Pt[][] {
+  const bw = st.border_mm ?? 0;
+  if (bw <= 0) return [];
+  const wide = width >= bw * 3;
+  const out: Pt[][] = [];
+  rings.forEach((r, i) => {
+    let per = 0; for (let k = 0; k < r.length; k++) { const a = r[k], b = r[(k + 1) % r.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+    if (per < 1.5) return;
+    const sat = wide && per >= bw * 6 ? satinBorder(rings, fill, { width: bw, spacing: st.satin_spacing, comp: st.pull_comp, only: i }) : [];
+    if (sat.length) out.push(...sat); else out.push(runRing(r, EDGE_RUN_LEN));
+  });
+  return out;
+}
+
 /**
  * ฝีเข็มของ 1 ชิ้น → รายการบล็อก (แต่ละบล็อกปักต่อกันโดยไม่ตัดด้าย) · ฝีรองพื้นมาก่อนเสมอ
  *   ฝีรองพื้น (underlay): ถมเต็ม = แถวห่าง 2.5 มม. ตั้งฉากกับแถวจริง หดจากขอบ 0.5 มม. · ซิกแซก = ซิกแซกห่าง 1.6 มม. หดจากขอบ 0.4 มม.
@@ -385,8 +406,7 @@ export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, s
     const t = turningSatin(rings, fill, { spacing: st.satin_spacing, comp: st.pull_comp, underlay: st.underlay, meanWidth: width, lines: po.lines });
     if (t) return { ...t, edge: [] };
   }
-  // ขอบซิกแซกรอบพื้นถม: เฉพาะชิ้นที่กว้างพอ (≥ 3 เท่าของขอบ) ไม่งั้นขอบกินทั้งชิ้น
-  const edge = !satin && (st.border_mm ?? 0) > 0 && width >= st.border_mm * 3 ? satinBorder(rings, fill, { width: st.border_mm, spacing: st.satin_spacing, comp: st.pull_comp }) : [];
+  const edge = !satin ? fillEdge(rings, fill, st, width) : [];
   // satin: ฝีขวางแนวยาวของชิ้น = แถววางตั้งฉากกับแนวยาว
   const deg = satin ? mainAxisDeg(rings) + 90 : angleDeg;
   // ถมเต็มที่ลากเส้นทิศ ≥ 2 เส้น = แถวโค้งตามเส้น (turningFill) · ไม่ได้ = แถวขนานตามมุมเดียว
@@ -498,19 +518,26 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings): EmbPlan {
   };
   const dist = (p: Pt) => Math.hypot(p[0] - pos[0], p[1] - pos[1]);
   /** เรียงบล็อกแบบ "ใกล้สุดก่อน" (เลือกกลับหัวบล็อกได้ถ้าปลายอีกด้านใกล้กว่า — ฝีถม/ซิกแซกเย็บย้อนได้) */
-  const nearestOrder = (blocks: Pt[][], from: Pt): Pt[][] => {
+  /** loops = บล็อกเป็นวงปิด (ขอบ) → เริ่มที่จุดบนวงที่ใกล้เข็มที่สุด (จุดคู่ เพื่อซิกแซกขอบยังสลับใน/นอกถูก) แทนจุดเดิม = ตัดด้ายน้อยลง */
+  const nearestOrder = (blocks: Pt[][], from: Pt, loops = false): Pt[][] => {
     const left = blocks.filter((b) => b.length);
     const out: Pt[][] = [];
     let at = from;
+    const isLoop = (b: Pt[]) => loops && b.length > 3 && Math.hypot(b[0][0] - b[b.length - 1][0], b[0][1] - b[b.length - 1][1]) < 0.05;
     while (left.length) {
-      let bi = 0, rev = false, bd = Infinity;
+      let bi = 0, rev = false, bd = Infinity, rot = 0;
       left.forEach((b, i) => {
+        if (isLoop(b)) {
+          for (let k = 0; k < b.length - 1; k += 2) { const d = Math.hypot(b[k][0] - at[0], b[k][1] - at[1]); if (d < bd) { bd = d; bi = i; rev = false; rot = k; } }
+          return;
+        }
         const d0 = Math.hypot(b[0][0] - at[0], b[0][1] - at[1]);
         const d1 = Math.hypot(b[b.length - 1][0] - at[0], b[b.length - 1][1] - at[1]);
-        if (d0 < bd) { bd = d0; bi = i; rev = false; }
-        if (d1 < bd) { bd = d1; bi = i; rev = true; }
+        if (d0 < bd) { bd = d0; bi = i; rev = false; rot = 0; }
+        if (d1 < bd) { bd = d1; bi = i; rev = true; rot = 0; }
       });
-      const b = left.splice(bi, 1)[0];
+      const b0 = left.splice(bi, 1)[0];
+      const b = rot ? [...b0.slice(rot, -1), ...b0.slice(0, rot + 1)] : b0;
       const o = rev ? [...b].reverse() : b;
       out.push(o); at = o[o.length - 1];
     }
@@ -570,7 +597,7 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings): EmbPlan {
       const under = nearestOrder(t.blocks.under, pos);
       const endOf = (bs: Pt[][], d: Pt) => (bs.length ? bs[bs.length - 1][bs[bs.length - 1].length - 1] : d);
       const top = nearestOrder(t.blocks.top, endOf(under, pos));
-      const edge = nearestOrder(t.blocks.edge, endOf(top, endOf(under, pos)));
+      const edge = nearestOrder(t.blocks.edge, endOf(top, endOf(under, pos)), true);
       const here = { rings: t.rings, fill: t.p.fill };
       let firstBlk = true;
       for (const blk of [...under, ...top, ...edge]) {

@@ -259,6 +259,19 @@ describe("รอบ 3: ซิกแซกเลี้ยวตามเส้น
     expect(plan.stitches).toBeGreaterThan(noBorder.stitches);
   });
 
+  it("ถมเต็มชิ้นแคบ (แคบกว่า 3 เท่าของขอบ) ยังเก็บขอบ = เดินเส้นรอบขอบ (บั๊กลาย good goods: 56/61 ชิ้นไม่มีขอบ)", () => {
+    const thin = rect("t", 0, 0, 2, 30);
+    const base = { ...defaultSettings([thin], 2), piece_types: { t: "fill" as const } };
+    const withEdge = buildPlan([thin], base);
+    const noEdge = buildPlan([thin], { ...base, border_mm: 0 });
+    expect(withEdge.stitches).toBeGreaterThan(noEdge.stitches);
+    // ฝีขอบอยู่บนเส้นขอบจริง: มีฝีที่แตะมุมทั้ง 4 ของชิ้น
+    const pts = withEdge.cmds.filter((c) => c.t === "stitch");
+    const near = (x: number, y: number) => pts.some((c) => Math.hypot(c.x - x, c.y - y) < 0.3);
+    const hw = withEdge.width / 2, hh = withEdge.height / 2;
+    expect(near(-hw, -hh) && near(hw, -hh) && near(hw, hh) && near(-hw, hh)).toBe(true);
+  });
+
   it("cleanSettings: ค่าใหม่มีค่าเริ่มต้น + ตัดค่าเพี้ยน", () => {
     const p = [rect("a", 0, 0, 10, 10)];
     const s = cleanSettings({}, p);

@@ -444,11 +444,12 @@ export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: num
  * ขอบซิกแซกรอบพื้นถม (แบบอาร์ม) · bw = ความกว้างขอบ (มม.) · ปักทับขอบเข้าด้านใน + เกินขอบออกไปนิด (comp) กันเห็นผ้า
  * วงที่สั้น/แคบเกิน (ปักแล้วซิกแซกไขว้กัน) ข้าม
  */
-export function satinBorder(rings: Pt[][], fill: FillRule, opts: { width: number; spacing: number; comp: number }): Pt[][] {
+export function satinBorder(rings: Pt[][], fill: FillRule, opts: { width: number; spacing: number; comp: number; /** ทำเฉพาะวงที่ index นี้ */ only?: number }): Pt[][] {
   const bw = opts.width;
   const out: Pt[][] = [];
   const half = opts.spacing / 2;
-  for (const ring of rings) {
+  for (const [ri, ring] of rings.entries()) {
+    if (opts.only != null && ri !== opts.only) continue;
     let per = 0; for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
     if (per < bw * 6) continue;
     const pts = smooth(resample(ring, Math.min(0.5, bw / 3), true), 1, true);
