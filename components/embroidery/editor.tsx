@@ -7,6 +7,7 @@
  *   ดาวน์โหลด .DST = สร้างจากที่เห็นบนจอ · ใบสั่งปัก = /print/embroidery/<id> (ใช้ค่าที่บันทึกแล้ว)
  *   จอแคบ: ภาพอยู่บน แผงตั้งค่าเรียงลงมา
  *   เลือกหลายชิ้น (2026-12-04): Shift/Ctrl+คลิก · ลากกรอบ · ติ๊กในลำดับปัก · "เลือกชิ้นคล้ายกัน" → แผงชิ้นตั้งชนิดฝี/เก็บขอบพร้อมกัน · Esc = ยกเลิกเลือก
+ *   เลือกชิ้นแล้ว แผงชิ้นขึ้นที่คอลัมน์ขวาแทนค่าตั้งทั้งงาน (ปิด × = กลับ) · คำเตือนส่วนที่ปักไม่สวย = ปุ่มเปิดป๊อป (ERPModal) · หน้ากว้างเกือบเต็มจอ (2026-12-04)
  *   เลื่อนภาพ = กดลูกกลิ้งค้างแล้วลาก · โหมด "ดูชนิดฝี" ระบายสีชิ้นตามชนิดฝี + เส้นประส้ม = ชิ้นที่เก็บขอบ
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +19,7 @@ import { Icon } from "@/components/icon";
 import { SaveBar } from "@/components/save-bar";
 import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
-import { ConfirmDialog } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { ART_ACCEPT } from "@/lib/block-print-ai";
 import { skippedNote } from "@/components/block-print/shared";
@@ -83,6 +84,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const selectedId = selIds.length === 1 ? selIds[0] : null;
   const setSelectedId = (id: string | null) => setSelIds(id ? [id] : []);
   const [typeView, setTypeView] = useState(false);
+  const [warnOpen, setWarnOpen] = useState(false);
   const [focus, setFocus] = useState<{ key: string; box: BoxMm } | null>(null);
   const [tool, setTool] = useState<EditTool>("select");
   const [compare, setCompare] = useState(false);
@@ -286,6 +288,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
     setSelIds(ids); setTool("select");
     toast.success(`เลือก ${ids.length} ชิ้นที่${by === "color" ? "สีเดียวกัน" : by === "type" ? "ชนิดฝีเดียวกัน" : "กว้างพอ ๆ กัน"}แล้ว`);
   };
+  const pieceMode = selInfos.length > 0 && !viewing;
   const thinFill = plan.pieces.filter((p) => p.type === "fill" && p.width < AUTO_SATIN_MAX);
   const tint = typeView ? { fill: Object.fromEntries(plan.pieces.filter((p) => TYPE_TINT[p.type]).map((p) => [p.id, TYPE_TINT[p.type].c])), edged: true } : null;
   const activeColors = colorsOf(snap.pieces, true);
@@ -435,7 +438,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
   ];
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4 p-3 pb-24 md:p-6 md:pb-24">
+    <div className="mx-auto max-w-[1920px] space-y-4 p-3 pb-24 md:p-6 md:pb-24">
       <div className="flex flex-wrap items-center gap-2">
         <Link href={LIST_HREF} className="text-sm text-slate-500 hover:text-slate-800">← ไฟล์ปัก</Link>
         <span className="font-mono text-xs text-slate-400">{design.code}</span>
@@ -451,10 +454,10 @@ export function EmbroideryEditor({ id }: { id: string }) {
       )}
 
       <FullscreenStage fs={fs} className="space-y-4">
-      <div className={`grid gap-4 ${fs.on ? "min-h-0 flex-1 overflow-y-auto" : ""} ${shopOnly ? "lg:grid-cols-[minmax(0,1fr)_340px]" : "lg:grid-cols-[220px_minmax(0,1fr)_340px]"}`}>
+      <div className={`grid gap-4 ${fs.on ? "min-h-0 flex-1 overflow-y-auto" : ""} ${shopOnly ? "lg:grid-cols-[minmax(0,1fr)_380px]" : "lg:grid-cols-[230px_minmax(0,1fr)_380px] 2xl:grid-cols-[260px_minmax(0,1fr)_420px]"}`}>
         {/* ───── รายการชิ้นตามลำดับปัก (แถบซ้าย · จอแคบอยู่ใต้ภาพ) ───── */}
         {!shopOnly && (
-          <div className="order-2 lg:order-none">
+          <div className={`${pieceMode ? "order-3" : "order-2"} lg:order-none`}>
             <SequenceList plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
               onSelect={(pid, add) => { pickPiece(pid, add); const p = plan.pieces.find((x) => x.id === pid); if (p && !add) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
               onReorder={(from, to) => edit((s) => ({ ...s, sequence: reorderSequence(s.sequence, plan.pieces.map((p) => p.id), from, to) }))}
@@ -485,7 +488,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
             </div>
           ) : (
             <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} selectedIds={viewing ? [] : selIds} focus={viewing ? null : focus} tint={viewing ? null : tint}
-              onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardH(480)}
+              onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardH(Math.max(480, winH - 280))}
               drawMode={tool === "dir" && !!sel && !viewing} onDraw={onDraw} overlay={overlay}
               controls={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
               {canEdit && !shopOnly && <BoardToolbox prefKey="embroidery_toolbox" groups={toolGroups} />}
@@ -518,16 +521,12 @@ export function EmbroideryEditor({ id }: { id: string }) {
             </div>
           )}
 
-          {selInfos.length > 0 && !viewing && (() => {
-            const ids = selInfos.map((p) => p.id), first = selInfos[0];
-            return (
-              <PiecePanel infos={selInfos} opts={ids.map((i) => st.piece_opts[i] ?? {})} typeSets={ids.map((i) => st.piece_types[i])} canEdit={canEdit} tool={tool} setTool={pickTool}
-                sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === first.color).length}
-                onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === first.color).map((p) => p.id) : ids, h, label)}
-                onType={(t) => setTypeMany(ids, t)} onOpt={(patch) => setOptMany(ids, patch)} onReset={() => resetPieces(ids)} onSimilar={selectSimilar}
-                onClose={() => { setSelIds([]); setTool("select"); }} />
-            );
-          })()}
+          {wgroups.length > 0 && (
+            <button type="button" onClick={() => setWarnOpen(true)} className="flex w-full items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm text-amber-900 hover:bg-amber-100">
+              <Icon name="warning" /> ส่วนที่อาจปักไม่สวย ({wgroups.length} จุด · {wgroups.reduce((n, g) => n + g.ids.length, 0)} ชิ้น)
+              <span className="ml-auto text-xs underline">ดูรายการ</span>
+            </button>
+          )}
           {!selInfos.length && canEdit && !shopOnly && <p className="text-[11px] text-slate-400">คลิกชิ้นในภาพ (หรือในรายการลำดับปัก) เพื่อตั้งชนิดฝี/เก็บขอบ · Shift+คลิก หรือลากกรอบ = เลือกหลายชิ้น · กดลูกกลิ้งค้างแล้วลาก = เลื่อนภาพ</p>}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -537,28 +536,6 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <Stat label="เวลาปักโดยประมาณ" value={`~${Math.max(1, Math.round(vplan.minutes))} นาที`} />
           </div>
 
-          {wgroups.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-amber-900"><Icon name="warning" /> ส่วนที่อาจปักไม่สวย ({wgroups.length} จุด · {wgroups.reduce((n, g) => n + g.ids.length, 0)} ชิ้น)</div>
-              <ul className="space-y-2">
-                {wgroups.slice(0, 20).map((g) => (
-                  <li key={g.key} className="rounded-md bg-white/70 p-2 text-xs">
-                    <div className={g.level === "danger" ? "text-red-700" : "text-amber-800"}>{g.text}</div>
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      <button type="button" onClick={() => setFocus({ key: `${g.key}:${Date.now()}`, box: g.box })} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ดูในภาพ</button>
-                      {canEdit && g.kind !== "wide" && <button type="button" onClick={() => setTypeMany(g.ids, "run")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">เดินเส้นทั้งกลุ่ม</button>}
-                      {canEdit && g.kind === "wide" && <button type="button" onClick={() => setTypeMany(g.ids, "fill")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ถมเต็มทั้งกลุ่ม</button>}
-                      {canEdit && <button type="button" onClick={() => setTypeMany(g.ids, "skip")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ไม่ปักทั้งกลุ่ม</button>}
-                      {canEdit && g.fixWidthMm && g.fixWidthMm > st.width_mm && (
-                        <button type="button" onClick={() => setWidth(g.fixWidthMm!)} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ขยายงานเป็น {(g.fixWidthMm / 10).toFixed(1)} ซม.</button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-[11px] text-amber-700">ทางแก้ที่ดีที่สุด = ขยายขนาดงาน หรือทำเส้น/ตัวหนังสือให้หนาขึ้นในไฟล์ต้นฉบับ</p>
-            </div>
-          )}
           {Object.keys(st.piece_types).length > 0 && (
             <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
               <div className="mb-1.5 flex items-center font-medium text-slate-700">ชิ้นที่ตั้งฝีเข็มเอง ({Object.keys(st.piece_types).length})
@@ -577,7 +554,19 @@ export function EmbroideryEditor({ id }: { id: string }) {
         </div>
 
         {/* ───── แผงตั้งค่า ───── */}
-        <div className="order-3 space-y-4 lg:order-none">
+        <div className={`${pieceMode ? "order-2" : "order-3"} space-y-4 lg:order-none`}>
+            {selInfos.length > 0 && !viewing && (() => {
+              const ids = selInfos.map((p) => p.id), first = selInfos[0];
+              return (
+                <PiecePanel infos={selInfos} opts={ids.map((i) => st.piece_opts[i] ?? {})} typeSets={ids.map((i) => st.piece_types[i])} canEdit={canEdit} tool={tool} setTool={pickTool}
+                  sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === first.color).length}
+                  onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === first.color).map((p) => p.id) : ids, h, label)}
+                  onType={(t) => setTypeMany(ids, t)} onOpt={(patch) => setOptMany(ids, patch)} onReset={() => resetPieces(ids)} onSimilar={selectSimilar}
+                  onClose={() => { setSelIds([]); setTool("select"); }} />
+              );
+            })()}
+          {pieceMode && <p className="text-[11px] text-slate-400">ปิดแผงชิ้น (×) หรือกด Esc = กลับไปค่าตั้งทั้งงาน (ขนาด · ความแน่น · สีด้าย)</p>}
+          <div className={pieceMode ? "hidden" : "space-y-4"}>
           <ShopFilePanel design={design} canEdit={canEdit} showing={viewing} onShow={setShowShop} onChange={(d) => { setDesign(d); setUpto(null); }} />
           {!shopOnly && (<>
           <section className="rounded-xl border border-slate-200 bg-white p-3">
@@ -735,8 +724,30 @@ export function EmbroideryEditor({ id }: { id: string }) {
           <p className="text-[11px] leading-relaxed text-slate-400">
             ไฟล์ .DST ไม่มีข้อมูลสี — ร้านดูลำดับสีจากใบสั่งปัก · ไฟล์ที่ระบบแปลงอัตโนมัติควรให้ร้านปักทดสอบ 1 ชิ้นก่อนสั่งจริง · งานที่ต้องสวยแน่นอน ให้ร้านตีบล็อกแล้วเก็บไฟล์ไว้ที่ "ไฟล์จากร้าน"
           </p>
+          </div>
         </div>
       </div>
+      <ERPModal open={warnOpen && wgroups.length > 0} onClose={() => setWarnOpen(false)} size="md" title={`ส่วนที่อาจปักไม่สวย (${wgroups.length} จุด · ${wgroups.reduce((n, g) => n + g.ids.length, 0)} ชิ้น)`}
+        description="ทางแก้ที่ดีที่สุด = ขยายขนาดงาน หรือทำเส้น/ตัวหนังสือให้หนาขึ้นในไฟล์ต้นฉบับ · กด &quot;ดูในภาพ&quot; = ซูมไปและเลือกชิ้นกลุ่มนั้น">
+        <div className="rounded-lg bg-amber-50 p-2">
+              <ul className="space-y-2">
+                {wgroups.slice(0, 50).map((g) => (
+                  <li key={g.key} className="rounded-md bg-white/70 p-2 text-xs">
+                    <div className={g.level === "danger" ? "text-red-700" : "text-amber-800"}>{g.text}</div>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      <button type="button" onClick={() => { setWarnOpen(false); setSelIds(g.ids); setFocus({ key: `${g.key}:${Date.now()}`, box: g.box }); }} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ดูในภาพ</button>
+                      {canEdit && g.kind !== "wide" && <button type="button" onClick={() => setTypeMany(g.ids, "run")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">เดินเส้นทั้งกลุ่ม</button>}
+                      {canEdit && g.kind === "wide" && <button type="button" onClick={() => setTypeMany(g.ids, "fill")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ถมเต็มทั้งกลุ่ม</button>}
+                      {canEdit && <button type="button" onClick={() => setTypeMany(g.ids, "skip")} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ไม่ปักทั้งกลุ่ม</button>}
+                      {canEdit && g.fixWidthMm && g.fixWidthMm > st.width_mm && (
+                        <button type="button" onClick={() => setWidth(g.fixWidthMm!)} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">ขยายงานเป็น {(g.fixWidthMm / 10).toFixed(1)} ซม.</button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+        </div>
+      </ERPModal>
       {canEdit && <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />}
       </FullscreenStage>
 
