@@ -71,6 +71,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   short_link:                    E("creative", "ลิงก์สั้น", () => "/tasks/short-links"),
   creative_campaign:             E("creative", "แคมเปญ", (id) => `/tasks/campaigns/${id}`),
   studio_projects:               E("creative", "โปรเจกต์ Creative Studio", (id) => `/tasks/studio?p=${id}`),
+  studio_references:             E("creative", "รูปตัวอย่าง Creative Studio"),   // ลิงก์โปรเจกต์อยู่ใน metadata.project_id
   file:                          E("files", "ไฟล์ที่อัปโหลด"),
   platform_email:                E("sales", "อีเมลยอดขายแพลตฟอร์ม"),
   order_instructions:            E("sales", "คำสั่งพิเศษออเดอร์", () => "/order-ops/instructions"),

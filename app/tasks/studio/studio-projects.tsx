@@ -4,7 +4,7 @@
  * 🎨 Creative Studio — หน้าโปรเจกต์ (แบบ A การ์ดรูป · เจ้าของเลือก 2026-12-04)
  *   PC: ค้นหา/กรอง · สร้าง · แก้ · ทำซ้ำ · ลบเข้าถังขยะ (ย้อนกลับได้ 5 วิ) · ⚙️ ชุดขนาด (studio.manage)
  *   มือถือ (<768px): ดู + อนุมัติ/ส่งกลับแก้ เท่านั้น (ตัวแก้งานเต็มใช้บน PC)
- *   ?p=<id> = เปิดโปรเจกต์นั้นทันที (ลิงก์จากหน้าประวัติ)
+ *   กดการ์ด / ?p=<id> = เปิดหน้าโปรเจกต์ (รอบ 2: แท็บรูปตัวอย่าง + AI อ่านรูป · project-detail.tsx)
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -24,6 +24,7 @@ import { STUDIO_STATUSES, filterProjects, statusInfo, type StudioListRow, type S
 import { studioWrite, useStudioData } from "./use-studio";
 import { ProjectFormModal } from "./project-form-modal";
 import { SizesSettingsModal } from "./sizes-settings-modal";
+import { ProjectDetail } from "./project-detail";
 
 const imgUrl = (key: string | null) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=600` : null);
 
@@ -44,6 +45,17 @@ export function StudioProjects() {
   const [sizesOpen, setSizesOpen] = useState(false);
   const [hardDel, setHardDel] = useState<StudioListRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detailRow = !trash && detailId ? data.rows.find((r) => r.id === detailId) ?? null : null;
+  const openDetail = (id: string | null) => {
+    setDetailId(id);
+    try {
+      const u = new URL(window.location.href);
+      if (id) u.searchParams.set("p", id); else u.searchParams.delete("p");
+      u.searchParams.delete("new"); u.searchParams.delete("task");
+      window.history.replaceState(window.history.state, "", u.toString());
+    } catch { /* */ }
+  };
 
   // ?p=<id> → เปิดโปรเจกต์นั้น · ?new=1&task=<id> → สร้างโปรเจกต์จากใบงาน Creative (ครั้งเดียวหลังโหลด)
   const [deepLinked, setDeepLinked] = useState(false);
@@ -53,7 +65,7 @@ export function StudioProjects() {
     const sp = new URLSearchParams(window.location.search);
     const id = sp.get("p");
     const row = id ? data.rows.find((r) => r.id === id) : null;
-    if (row) { setForm({ mode: "edit", row }); return; }
+    if (row) { setDetailId(row.id); return; }
     if (sp.get("new") === "1" && editable) {
       const taskId = sp.get("task");
       if (!taskId) { setForm({ mode: "new" }); return; }
@@ -136,66 +148,72 @@ export function StudioProjects() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 md:p-5">
-      {/* หัวหน้า */}
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold text-slate-800">{trash ? "ถังขยะ Creative Studio" : "Creative Studio"}</h1>
-          <p className="text-sm text-slate-500">
-            {trash ? "โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ" : isPhone ? "ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม" : "โปรเจกต์แบนเนอร์ — 1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้"}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {can.manage && !trash && !isPhone && (
-            <button type="button" onClick={() => setSizesOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-              <Icon name="settings" /> ขนาดแพลตฟอร์ม
+      {detailRow ? (
+        <ProjectDetail row={detailRow} phone={isPhone} canEdit={editable} canApprove={can.approve} busy={busyId === detailRow.id}
+          onBack={() => openDetail(null)} onEdit={() => setForm({ mode: "edit", row: detailRow })}
+          onStatus={(to) => void setRowStatus(detailRow, to)} />
+      ) : (<>
+        {/* หัวหน้า */}
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg font-semibold text-slate-800">{trash ? "ถังขยะ Creative Studio" : "Creative Studio"}</h1>
+            <p className="text-sm text-slate-500">
+              {trash ? "โปรเจกต์ที่ลบไว้ กู้คืนได้ทุกเมื่อ" : isPhone ? "ดูงานและอนุมัติ · แก้งานเต็มใช้บนคอม" : "โปรเจกต์แบนเนอร์ — 1 โปรเจกต์ทำได้หลายขนาด ผูกสินค้าและใบงาน Creative ได้"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {can.manage && !trash && !isPhone && (
+              <button type="button" onClick={() => setSizesOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+                <Icon name="settings" /> ขนาดแพลตฟอร์ม
+              </button>
+            )}
+            <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+              <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? "กลับ" : "ถังขยะ"}
             </button>
-          )}
-          <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
-            <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? "กลับ" : "ถังขยะ"}
-          </button>
-          {editable && !trash && (
-            <button type="button" onClick={() => setForm({ mode: "new" })} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700">
-              <Icon name="plus" /> โปรเจกต์ใหม่
-            </button>
-          )}
+            {editable && !trash && (
+              <button type="button" onClick={() => setForm({ mode: "new" })} className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700">
+                <Icon name="plus" /> โปรเจกต์ใหม่
+              </button>
+            )}
+          </div>
         </div>
-      </div>
-
-      {/* ตัวกรอง */}
-      {!trash && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-[180px] flex-1"><ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสสินค้า / เลขใบงาน" leftIcon={<Icon name="search" />} /></div>
-          <BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel="ทุกแบรนด์" className="w-40" />
-          <ERPSelect value={status} onChange={(e) => setStatus(e.target.value)} className="w-40"
-            options={[{ value: "", label: "ทุกสถานะ" }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: s.th }))]} />
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-slate-600">
-            <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> ของฉัน
-          </label>
-        </div>
-      )}
-
-      {loading ? <LoadingState variant="cards" rows={6} />
-        : error ? <ErrorState title="โหลดโปรเจกต์ไม่ได้" hint={error} onRetry={() => void reload()} />
-        : trash ? (
-          <TrashList rows={data.rows} canRestore={can.edit} canHardDelete={can.manage} busyId={busyId} onRestore={restore} onHardDelete={setHardDel} />
-        ) : !rows.length ? (
-          <EmptyState icon={<Icon name="palette" />}
-            title={filtered ? "ไม่พบโปรเจกต์" : "ยังไม่มีโปรเจกต์"}
-            hint={filtered ? "ลองเปลี่ยนคำค้นหรือตัวกรอง" : editable ? "กดสร้างโปรเจกต์ใหม่ เพื่อเริ่มทำแบนเนอร์" : "เมื่อทีมสร้างโปรเจกต์ จะขึ้นที่นี่"}
-            onClearFilters={filtered ? clearFilters : undefined}
-            onCreate={!filtered && editable ? () => setForm({ mode: "new" }) : undefined} createLabel="โปรเจกต์ใหม่" />
-        ) : (
-          <div className={isPhone ? "grid grid-cols-1 gap-3" : "grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4"}>
-            {rows.map((r) => (
-              <ProjectCard key={r.id} row={r} phone={isPhone} busy={busyId === r.id}
-                canEdit={editable} canApprove={can.approve}
-                onOpen={() => setForm({ mode: "edit", row: r })}
-                onDuplicate={() => void duplicate(r)}
-                onTrash={() => void moveToTrash(r)}
-                onStatus={(to) => void setRowStatus(r, to)} />
-            ))}
+  
+        {/* ตัวกรอง */}
+        {!trash && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[180px] flex-1"><ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสสินค้า / เลขใบงาน" leftIcon={<Icon name="search" />} /></div>
+            <BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel="ทุกแบรนด์" className="w-40" />
+            <ERPSelect value={status} onChange={(e) => setStatus(e.target.value)} className="w-40"
+              options={[{ value: "", label: "ทุกสถานะ" }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: s.th }))]} />
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-slate-600">
+              <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> ของฉัน
+            </label>
           </div>
         )}
+  
+        {loading ? <LoadingState variant="cards" rows={6} />
+          : error ? <ErrorState title="โหลดโปรเจกต์ไม่ได้" hint={error} onRetry={() => void reload()} />
+          : trash ? (
+            <TrashList rows={data.rows} canRestore={can.edit} canHardDelete={can.manage} busyId={busyId} onRestore={restore} onHardDelete={setHardDel} />
+          ) : !rows.length ? (
+            <EmptyState icon={<Icon name="palette" />}
+              title={filtered ? "ไม่พบโปรเจกต์" : "ยังไม่มีโปรเจกต์"}
+              hint={filtered ? "ลองเปลี่ยนคำค้นหรือตัวกรอง" : editable ? "กดสร้างโปรเจกต์ใหม่ เพื่อเริ่มทำแบนเนอร์" : "เมื่อทีมสร้างโปรเจกต์ จะขึ้นที่นี่"}
+              onClearFilters={filtered ? clearFilters : undefined}
+              onCreate={!filtered && editable ? () => setForm({ mode: "new" }) : undefined} createLabel="โปรเจกต์ใหม่" />
+          ) : (
+            <div className={isPhone ? "grid grid-cols-1 gap-3" : "grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-4"}>
+              {rows.map((r) => (
+                <ProjectCard key={r.id} row={r} phone={isPhone} busy={busyId === r.id}
+                  canEdit={editable} canApprove={can.approve}
+                  onOpen={() => openDetail(r.id)}
+                  onDuplicate={() => void duplicate(r)}
+                  onTrash={() => void moveToTrash(r)}
+                  onStatus={(to) => void setRowStatus(r, to)} />
+              ))}
+            </div>
+          )}
+      </>)}
 
       {form && (
         <ProjectFormModal
@@ -206,8 +224,8 @@ export function StudioProjects() {
           readOnly={!editable}
           initialTask={form.mode === "new" ? form.task ?? null : null}
           canApprove={can.approve}
-          onSaved={(row, created) => { if (created) addRow(row); else replaceRow(row); setForm(null); }}
-          onTrash={form.mode === "edit" && editable ? () => { const r = form.row; setForm(null); void moveToTrash(r); } : undefined}
+          onSaved={(row, created) => { if (created) { addRow(row); openDetail(row.id); } else replaceRow(row); setForm(null); }}
+          onTrash={form.mode === "edit" && editable ? () => { const r = form.row; setForm(null); if (detailId === r.id) openDetail(null); void moveToTrash(r); } : undefined}
         />
       )}
       {sizesOpen && (

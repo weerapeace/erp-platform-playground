@@ -1,0 +1,72 @@
+"use client";
+
+/**
+ * 🎨 Creative Studio รอบ 2 — หน้าโปรเจกต์ 1 งาน (กดการ์ด / ?p=<id>)
+ *   แท็บ: ภาพรวม · รูปตัวอย่าง (กระดานรูปใหญ่ + AI อ่านรูป) · แบบร่าง (รอบ 3)
+ *   แก้ข้อมูลโปรเจกต์ = ป๊อปเดิมของรอบ 1 · อนุมัติ/ส่งกลับแก้ ทำได้ที่หัวหน้า (มือถือก็ได้)
+ */
+import { useState } from "react";
+import Link from "next/link";
+import { Icon } from "@/components/icon";
+import { ToneChip } from "@/components/tone-chip";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { formatDateTime } from "@/lib/date";
+import { sizeText, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
+import { ReferenceBoard } from "./reference-board";
+
+type Tab = "overview" | "refs" | "drafts";
+
+export function ProjectDetail({ row, phone, canEdit, canApprove, busy, onBack, onEdit, onStatus }: {
+  row: StudioListRow; phone: boolean; canEdit: boolean; canApprove: boolean; busy: boolean;
+  onBack: () => void; onEdit: () => void; onStatus: (to: StudioStatus) => void;
+}) {
+  const [tab, setTab] = useState<Tab>("refs");
+  const st = statusInfo(row.status);
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+          <Icon name="arrow-left" /> โปรเจกต์ทั้งหมด
+        </button>
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-slate-800">{row.name}</h1>
+        <ToneChip tone={st.tone}>{st.th}</ToneChip>
+        {canApprove && row.status === "review" && (
+          <>
+            <button type="button" disabled={busy} onClick={() => onStatus("working")} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">ส่งกลับแก้</button>
+            <button type="button" disabled={busy} onClick={() => onStatus("approved")} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700">อนุมัติ</button>
+          </>
+        )}
+        <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+          <Icon name={canEdit ? "pencil" : "eye"} /> {canEdit ? "แก้ข้อมูล" : "ดูข้อมูล"}
+        </button>
+      </div>
+
+      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="ส่วนของโปรเจกต์"
+        items={[
+          { key: "overview", label: "ภาพรวม", icon: "list" },
+          { key: "refs", label: "รูปตัวอย่าง", icon: "photo" },
+          { key: "drafts", label: "แบบร่าง", icon: "palette", disabled: true, title: "เปิดในรอบถัดไป" },
+        ]} />
+
+      {tab === "overview" ? <Overview row={row} /> : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} /> : null}
+    </div>
+  );
+}
+
+function Overview({ row }: { row: StudioListRow }) {
+  const line = (k: string, v: React.ReactNode) => (
+    <div className="flex gap-3 py-2"><dt className="w-28 shrink-0 text-slate-500">{k}</dt><dd className="min-w-0 flex-1 text-slate-800">{v || "—"}</dd></div>
+  );
+  return (
+    <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 text-sm">
+      {line("แบรนด์", row.brand_name)}
+      {line("ขนาด", row.sizes.length ? row.sizes.map(sizeText).join(" · ") : null)}
+      {line("สินค้า", row.products.length ? row.products.map((p) => `${p.code} ${p.name}`).join(", ") : null)}
+      {line("ใบงาน Creative", row.creative_task && (
+        <Link href={`/tasks?task=${row.creative_task.id}`} className="text-violet-600 hover:underline">{row.creative_task.task_no || "ใบงาน"} · {row.creative_task.title}</Link>
+      ))}
+      {line("โน้ต", row.note && <span className="whitespace-pre-wrap">{row.note}</span>)}
+      {line("แก้ล่าสุด", `${row.created_by_name ? `สร้างโดย ${row.created_by_name} · ` : ""}${formatDateTime(row.updated_at)}`)}
+    </dl>
+  );
+}
