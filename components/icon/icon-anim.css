@@ -1,0 +1,137 @@
+/* ไอคอนขยับกลาง (components/icon/animated-line.tsx · ทะเบียน lib/icon-anim.ts)
+   .ia = svg ไอคอน · .ia-go = เล่น 1 รอบ (ชี้/แตะ/โผล่) · .ia-loop = เล่นวน
+   ท่าทั้งตัว .ia-m-<ท่า> · ชิ้นส่วน .ia-<ท่า> · ของตกแต่ง .ia-d (ซ่อนจนกว่าจะเล่น) */
+.ia .ia-d { opacity: 0; }
+.ia-go .ia-anim, .ia-go .ia-d { animation-duration: var(--ia-dur, 1s); animation-iteration-count: 1; animation-fill-mode: both; }
+.ia-loop .ia-anim, .ia-loop .ia-d { animation-duration: var(--ia-dur, 1.4s); animation-iteration-count: infinite; }
+
+/* ── ท่าทั้งตัว (ระดับ 1) + วาดเส้น (ระดับ 2) ── */
+.ia-go .ia-m-shake, .ia-loop .ia-m-shake { animation-name: ia-shake; }
+.ia-go .ia-m-bounce, .ia-loop .ia-m-bounce { animation-name: ia-bounce; }
+.ia-go .ia-m-spin, .ia-loop .ia-m-spin { animation-name: ia-spin; animation-timing-function: linear; }
+.ia-go .ia-m-beat, .ia-loop .ia-m-beat { animation-name: ia-beat; }
+.ia-go .ia-m-float, .ia-loop .ia-m-float { animation-name: ia-float; animation-timing-function: ease-in-out; }
+.ia-go .ia-m-slide, .ia-loop .ia-m-slide { animation-name: ia-slide; animation-timing-function: ease-in-out; }
+.ia-go .ia-m-pop, .ia-loop .ia-m-pop { animation-name: ia-pop; animation-timing-function: ease-out; }
+.ia .ia-drawable { stroke-dasharray: 100; stroke-dashoffset: 0; }
+.ia-go .ia-draw, .ia-loop .ia-draw { animation-name: ia-draw; animation-timing-function: ease-out; }
+.ia-go .ia-draw2, .ia-loop .ia-draw2 { animation-name: ia-draw; animation-timing-function: ease-out; animation-delay: .3s; }
+
+@keyframes ia-shake { 0%, 100% { transform: rotate(0); } 15% { transform: rotate(-14deg); } 35% { transform: rotate(12deg); } 55% { transform: rotate(-7deg); } 75% { transform: rotate(4deg); } }
+@keyframes ia-bounce { 0%, 100% { transform: translateY(0); } 35% { transform: translateY(-4px); } 55% { transform: translateY(0); } 70% { transform: translateY(-1.5px); } }
+@keyframes ia-spin { to { transform: rotate(360deg); } }
+@keyframes ia-beat { 0%, 100% { transform: scale(1); } 20% { transform: scale(1.18); } 40% { transform: scale(.95); } 60% { transform: scale(1.08); } }
+@keyframes ia-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+@keyframes ia-slide { 0%, 100% { transform: translateX(0); } 40% { transform: translateX(3px); } 60% { transform: translateX(-1px); } }
+@keyframes ia-pop { 0% { transform: scale(.35); opacity: .2; } 65% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes ia-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+
+/* ── ชิ้นส่วน (ระดับ 3 แอนิเมชันเต็ม) ── */
+.ia-go .ia-swing, .ia-loop .ia-swing { animation-name: ia-shake; }
+.ia-go .ia-knock, .ia-loop .ia-knock { animation-name: ia-knock; }
+.ia-go .ia-talk, .ia-loop .ia-talk { animation-name: ia-talk; }
+.ia-go .ia-wheel, .ia-loop .ia-wheel { animation-name: ia-spin; animation-timing-function: linear; }
+.ia-go .ia-rumble, .ia-loop .ia-rumble { animation-name: ia-rumble; }
+.ia-go .ia-flap, .ia-loop .ia-flap { animation-name: ia-flap; }
+.ia-go .ia-turn, .ia-loop .ia-turn { animation-name: ia-spin; animation-timing-function: ease-in-out; }
+.ia-go .ia-spinc, .ia-loop .ia-spinc { animation-name: ia-spin; animation-timing-function: ease-in-out; }
+.ia-go .ia-beat, .ia-loop .ia-beat { animation-name: ia-beat; }
+.ia-go .ia-jolt, .ia-loop .ia-jolt { animation-name: ia-jolt; }
+.ia-go .ia-buzz, .ia-loop .ia-buzz { animation-name: ia-buzz; }
+.ia-go .ia-pop, .ia-loop .ia-pop { animation-name: ia-pop; animation-timing-function: ease-out; }
+.ia-go .ia-fly, .ia-loop .ia-fly { animation-name: ia-fly; }
+.ia-go .ia-blink, .ia-loop .ia-blink { animation-name: ia-blink; }
+.ia-go .ia-tilt, .ia-loop .ia-tilt { animation-name: ia-tilt; }
+.ia-go .ia-hand, .ia-loop .ia-hand { animation-name: ia-spin; animation-timing-function: linear; }
+.ia-go .ia-shackle, .ia-loop .ia-shackle { animation-name: ia-shackle; }
+.ia-go .ia-twirl, .ia-loop .ia-twirl { animation-name: ia-twirl; }
+.ia-go .ia-wave, .ia-loop .ia-wave { animation-name: ia-wave; }
+.ia-go .ia-hop, .ia-loop .ia-hop { animation-name: ia-hop; }
+.ia-go .ia-slip, .ia-loop .ia-slip { animation-name: ia-slide; animation-timing-function: ease-in-out; }
+.ia-go .ia-flip, .ia-loop .ia-flip { animation-name: ia-flip; }
+.ia-go .ia-grow, .ia-loop .ia-grow { animation-name: ia-grow; }
+.ia-go .ia-grow2, .ia-loop .ia-grow2 { animation-name: ia-grow; animation-delay: .15s; }
+.ia-go .ia-grow3, .ia-loop .ia-grow3 { animation-name: ia-grow; animation-delay: .3s; }
+.ia-go .ia-nod, .ia-loop .ia-nod { animation-name: ia-bounce; }
+.ia-go .ia-nod2, .ia-loop .ia-nod2 { animation-name: ia-bounce; animation-delay: .2s; }
+.ia-go .ia-wink, .ia-loop .ia-wink { animation-name: ia-wink; }
+.ia-go .ia-scan, .ia-loop .ia-scan { animation-name: ia-scan; }
+.ia-go .ia-rise, .ia-loop .ia-rise { animation-name: ia-rise; }
+.ia-go .ia-sink, .ia-loop .ia-sink { animation-name: ia-sink; }
+.ia-go .ia-feed, .ia-loop .ia-feed { animation-name: ia-feed; }
+.ia-go .ia-fade1, .ia-loop .ia-fade1 { animation-name: ia-fadein; }
+.ia-go .ia-fade2, .ia-loop .ia-fade2 { animation-name: ia-fadein; animation-delay: .2s; }
+.ia-go .ia-fade3, .ia-loop .ia-fade3 { animation-name: ia-fadein; animation-delay: .4s; }
+.ia-go .ia-drift, .ia-loop .ia-drift { animation-name: ia-drift; animation-timing-function: ease-in-out; }
+.ia-go .ia-flicker, .ia-loop .ia-flicker { animation-name: ia-flicker; }
+.ia-go .ia-zap, .ia-loop .ia-zap { animation-name: ia-zap; }
+.ia-go .ia-launch, .ia-loop .ia-launch { animation-name: ia-launch; }
+.ia-go .ia-lid, .ia-loop .ia-lid { animation-name: ia-lid; }
+.ia-go .ia-scribble, .ia-loop .ia-scribble { animation-name: ia-scribble; }
+.ia-go .ia-snip, .ia-loop .ia-snip { animation-name: ia-snip; }
+.ia-go .ia-snipr, .ia-loop .ia-snipr { animation-name: ia-snipr; }
+.ia-go .ia-flipup, .ia-loop .ia-flipup { animation-name: ia-flipup; }
+.ia-go .ia-blinkeye, .ia-loop .ia-blinkeye { animation-name: ia-blinkeye; }
+
+@keyframes ia-knock { 0%, 100% { transform: translateX(0); } 15% { transform: translateX(-1.6px); } 35% { transform: translateX(1.6px); } 55% { transform: translateX(-.8px); } }
+@keyframes ia-talk { 0%, 100% { transform: scaleY(1); } 20%, 60% { transform: scaleY(.88); } 40%, 80% { transform: scaleY(1.04); } }
+@keyframes ia-rumble { 0%, 100% { transform: translateY(0); } 20%, 60% { transform: translateY(-.6px); } 40%, 80% { transform: translateY(.3px); } }
+@keyframes ia-flap { 0%, 100% { transform: scaleY(1); } 35%, 65% { transform: scaleY(-1); } }
+@keyframes ia-jolt { 0%, 55%, 100% { transform: translateY(0); } 65% { transform: translateY(1px); } }
+@keyframes ia-buzz { 0%, 100% { transform: rotate(0); } 10%, 30%, 50%, 70% { transform: rotate(-8deg); } 20%, 40%, 60%, 80% { transform: rotate(8deg); } }
+@keyframes ia-fly { 0% { transform: translate(0, 0); opacity: 1; } 45% { transform: translate(6px, -6px); opacity: 0; } 50% { transform: translate(-6px, 6px); opacity: 0; } 100% { transform: translate(0, 0); opacity: 1; } }
+@keyframes ia-blink { 0%, 100% { opacity: 1; } 25%, 75% { opacity: .15; } 50% { opacity: 1; } }
+@keyframes ia-tilt { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-12deg); } 60% { transform: rotate(6deg); } }
+@keyframes ia-shackle { 0%, 100% { transform: translateY(0); } 35%, 60% { transform: translateY(-2.5px); } }
+@keyframes ia-twirl { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(180deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
+@keyframes ia-wave { 0%, 100% { transform: skewY(0); } 25% { transform: skewY(6deg); } 75% { transform: skewY(-6deg); } }
+@keyframes ia-hop { 0%, 100% { transform: translateY(0) scaleY(1); } 15% { transform: translateY(0) scaleY(.92); } 45% { transform: translateY(-4px) scaleY(1.04); } 70% { transform: translateY(0) scaleY(.96); } }
+@keyframes ia-flip { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
+@keyframes ia-grow { 0% { transform: scaleY(.1); } 70% { transform: scaleY(1.08); } 100% { transform: scaleY(1); } }
+@keyframes ia-wink { 0%, 30%, 60%, 100% { opacity: 1; } 45% { opacity: 0; } }
+@keyframes ia-scan { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.5px, -1.5px); } 50% { transform: translate(-1.5px, -1px); } 75% { transform: translate(1px, 1.5px); } }
+@keyframes ia-rise { 0% { transform: translateY(3px); opacity: 0; } 60% { transform: translateY(-1px); opacity: 1; } 100% { transform: translateY(0); } }
+@keyframes ia-sink { 0% { transform: translateY(-4px); opacity: 0; } 60% { transform: translateY(1px); opacity: 1; } 100% { transform: translateY(0); } }
+@keyframes ia-feed { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.5px); } }
+@keyframes ia-fadein { 0% { opacity: 0; } 40%, 100% { opacity: 1; } }
+@keyframes ia-drift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-2px); } }
+@keyframes ia-flicker { 0%, 100% { transform: scale(1, 1); } 25% { transform: scale(.95, 1.08); } 50% { transform: scale(1.04, .94); } 75% { transform: scale(.97, 1.05); } }
+@keyframes ia-zap { 0%, 100% { transform: scale(1); opacity: 1; } 20% { transform: scale(1.2); } 35% { opacity: .2; } 50% { opacity: 1; } }
+@keyframes ia-launch { 0%, 100% { transform: translate(0, 0); } 15% { transform: translate(-.6px, .6px); } 50% { transform: translate(3px, -3px); } }
+@keyframes ia-lid { 0%, 100% { transform: rotate(0) translateY(0); } 40%, 60% { transform: rotate(-18deg) translateY(-1.5px); } }
+@keyframes ia-scribble { 0%, 100% { transform: translate(0, 0); } 20% { transform: translate(-1.5px, 1px); } 40% { transform: translate(1px, -1px); } 60% { transform: translate(-1px, 1px); } 80% { transform: translate(1.5px, 0); } }
+@keyframes ia-snip { 0%, 100% { transform: rotate(0); } 25%, 75% { transform: rotate(10deg); } 50% { transform: rotate(0); } }
+@keyframes ia-snipr { 0%, 100% { transform: rotate(0); } 25%, 75% { transform: rotate(-10deg); } 50% { transform: rotate(0); } }
+@keyframes ia-flipup { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-2px); } }
+@keyframes ia-blinkeye { 0%, 40%, 60%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.1); } }
+
+/* ── ของตกแต่ง ── */
+.ia-go .ia-d-ring, .ia-loop .ia-d-ring { animation-name: ia-ring; }
+.ia-go .ia-d-ring2, .ia-loop .ia-d-ring2 { animation-name: ia-ring; animation-delay: .15s; }
+.ia-go .ia-d-speed, .ia-loop .ia-d-speed { animation-name: ia-speed; animation-timing-function: linear; }
+.ia-go .ia-d-speed2, .ia-loop .ia-d-speed2 { animation-name: ia-speed; animation-timing-function: linear; animation-delay: .2s; }
+.ia-go .ia-d-spark, .ia-loop .ia-d-spark { animation-name: ia-spark; }
+.ia-go .ia-d-spark2, .ia-loop .ia-d-spark2 { animation-name: ia-spark; animation-delay: .25s; }
+.ia-go .ia-d-pulse, .ia-loop .ia-d-pulse { animation-name: ia-pulse; animation-timing-function: ease-out; }
+.ia-go .ia-d-drop, .ia-loop .ia-d-drop { animation-name: ia-drop; animation-timing-function: cubic-bezier(.3, 0, .6, 1); }
+.ia-go .ia-d-letter, .ia-loop .ia-d-letter { animation-name: ia-letter; }
+.ia-go .ia-d-dot1, .ia-loop .ia-d-dot1 { animation-name: ia-dot; }
+.ia-go .ia-d-dot2, .ia-loop .ia-d-dot2 { animation-name: ia-dot; animation-delay: .15s; }
+.ia-go .ia-d-dot3, .ia-loop .ia-d-dot3 { animation-name: ia-dot; animation-delay: .3s; }
+.ia-go .ia-d-under, .ia-loop .ia-d-under { animation-name: ia-under; }
+.ia-go .ia-d-flash, .ia-loop .ia-d-flash { animation-name: ia-flash; }
+@keyframes ia-ring { 0% { opacity: 0; transform: scale(.7); } 30% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25); } }
+@keyframes ia-speed { 0% { opacity: 0; transform: translateX(3px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateX(-5px); } }
+@keyframes ia-spark { 0% { opacity: 0; transform: scale(.3) rotate(0); } 40% { opacity: 1; transform: scale(1.1) rotate(45deg); } 100% { opacity: 0; transform: scale(.6) rotate(90deg); } }
+@keyframes ia-pulse { 0% { opacity: .7; transform: scale(.85); } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes ia-drop { 0% { opacity: 0; transform: translateY(-8px); } 20% { opacity: 1; } 60% { transform: translateY(3px); } 75% { transform: translateY(1.5px); } 92% { opacity: 1; transform: translateY(3px); } 100% { opacity: 0; transform: translateY(3px); } }
+@keyframes ia-letter { 0%, 20% { opacity: 0; transform: translateY(3px); } 45%, 70% { opacity: 1; transform: translateY(-5px); } 100% { opacity: 0; transform: translateY(0); } }
+@keyframes ia-dot { 0%, 100% { opacity: 0; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-1px); } 60% { opacity: 1; transform: translateY(0); } }
+@keyframes ia-under { 0% { opacity: 1; stroke-dashoffset: 100; } 70% { opacity: 1; stroke-dashoffset: 0; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+@keyframes ia-flash { 0%, 100% { opacity: 0; transform: scale(.6); } 30% { opacity: 1; transform: scale(1.1); } 60% { opacity: 0; } }
+
+/* เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = นิ่งเสมอ */
+@media (prefers-reduced-motion: reduce) {
+  .ia *, .ia { animation: none !important; }
+  .ia .ia-d { opacity: 0 !important; }
+}

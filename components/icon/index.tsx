@@ -14,6 +14,7 @@ import { useSyncExternalStore, type CSSProperties } from "react";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_ICON_SETTINGS, cleanIconSettings, resolveIcon, type IconMode, type IconSettings } from "@/lib/icon-registry";
 import { AnimatedIcon, isLottieKey, type AnimPlay } from "@/components/animated-icon";
+import { AnimatedLineIcon } from "@/components/icon/animated-line";
 
 export const ICON_SETTINGS_API = "/api/admin/icon-settings";
 const LS_KEY = "erp.iconSettings.v1";
@@ -116,6 +117,9 @@ export function Icon({
   // สี: ที่แอดมินตั้ง/สีตามความหมาย (โหมดสี) · ไม่มี = ตามตัวหนังสือรอบ ๆ (currentColor)
   const style: CSSProperties = { width: size, height: size, display: "inline-block", verticalAlign: "-0.125em", flexShrink: 0, ...(r.color ? { color: r.color } : null) };
   const a11y = title ? { role: "img" as const, "aria-label": title } : { "aria-hidden": true as const };
+  // ไอคอนขยับกลาง "a:key[~ท่า]" (lib/icon-anim) — ชี้แล้วขยับเป็นค่าเริ่ม
+  if (r.kind === "anim")
+    return <AnimatedLineIcon iconKey={r.key} d={r.d} move={r.move} play={animate ?? "hover"} size={size} strokeWidth={strokeWidth} className={cls} title={title} style={r.color ? { color: r.color } : undefined} />;
   if (r.kind === "line")
     return (
       <svg data-icon="" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={cls} style={style} {...a11y}>

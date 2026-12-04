@@ -3,7 +3,8 @@
 /**
  * 🔣 IconPickerModal — ของกลาง: ป๊อปเลือกไอคอนจากทะเบียนไอคอนกลาง
  *   แท็บ 〰 ไอคอนเส้น (ชุด lib/erp-icons · ค้นหาไทย/อังกฤษได้) · 📁 ไอคอนของฉัน (อัปโหลดรูป/SVG หรือวางโค้ด SVG)
- *   คืนค่า "i:<key>" / "c:<id>" ผ่าน onPick · null = กลับไปใช้ไอคอนเริ่มต้น
+ *   แท็บ 🎞️ ขยับ (เจ้าของสั่ง 2026-12-04) = ไอคอนเส้นชุดเดียวกันแบบขยับ แบ่งหมวด · แอนิเมชันเต็ม (ชิ้นส่วนขยับ) ขึ้นก่อน · เลือกท่าได้ · ทดลองเล่น
+ *   คืนค่า "i:<key>" / "a:<key>[~ท่า]" / "c:<id>" ผ่าน onPick · null = กลับไปใช้ไอคอนเริ่มต้น
  *   ส่ง onColor มา = มีแถบเลือกสี (สีอัตโนมัติ / สีด่วน 12 สี / เลือกเองจาก ColorInput) · โหมดนี้กดไอคอนแล้วป๊อปไม่ปิด (กด "เสร็จ")
  * ใช้ที่: /admin/icons (เปลี่ยนไอคอนของความหมาย) · ปุ่ม "ดูทั้งหมด" ของ IconField (ช่องเลือกไอคอนทุกที่ในระบบ — หน้าใหม่ใช้ IconField)
  *
@@ -17,8 +18,12 @@ import { ICON_COLOR_SWATCHES, type CustomIcon, type IconSettings } from "@/lib/i
 import { ColorInput } from "@/components/color-picker";
 import { Icon } from "@/components/icon";
 import { newCustomIconId, svgTextToPng, uploadIconFile } from "@/components/icon/upload";
+import { FULL_ANIMS, ICON_MOVES, ICON_MOVE_META, animValue, effectiveMove, parseAnimValue, type IconMove } from "@/lib/icon-anim";
+import { LOTTIE_OSS } from "@/lib/lottie-oss";
 
-type Tab = "line" | "mine";
+type Tab = "line" | "anim" | "mine";
+/** หมวดในแท็บขยับ: -2 = แอนิเมชันเต็ม · -3 = ขยับพิเศษ (Lottie) · -1 = ทั้งหมด · 0.. = หมวดชุดกลาง */
+const FULL_KEYS = Object.keys(FULL_ANIMS);
 
 export function IconPickerModal({
   open,
@@ -32,6 +37,7 @@ export function IconPickerModal({
   color,
   defaultColor,
   onColor,
+  noAnim,
 }: {
   open: boolean;
   onClose: () => void;
@@ -50,9 +56,14 @@ export function IconPickerModal({
   defaultColor?: string | null;
   /** มี = เลือกสีได้ในป๊อปนี้ · null = กลับไปสีอัตโนมัติ */
   onColor?: (hex: string | null) => void;
+  /** true = ไม่มีแท็บขยับ (ที่เก็บค่าได้แค่ไอคอนนิ่ง เช่น ไอคอนประจำความหมายในหน้าแอดมินไอคอน) */
+  noAnim?: boolean;
 }) {
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>(value?.startsWith("c:") ? "mine" : "line");
+  const [tab, setTab] = useState<Tab>(value?.startsWith("c:") ? "mine" : value?.startsWith("a:") ? "anim" : "line");
+  const [agrp, setAgrp] = useState(-2);
+  const [replay, setReplay] = useState(0);   // ทดลองเล่นซ้ำ
+  const picked = parseAnimValue(value);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [svgText, setSvgText] = useState("");
@@ -66,6 +77,16 @@ export function IconPickerModal({
     if (t) return ERP_ICONS.filter((i) => `${i.key} ${i.label}`.toLowerCase().includes(t));
     return grp < 0 ? ERP_ICONS : ERP_ICONS.filter((i) => i.g === grp);
   }, [q, grp]);
+
+  const anims = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    if (t) return ERP_ICONS.filter((i) => `${i.key} ${i.label}`.toLowerCase().includes(t)).map((i) => ({ key: i.key, label: i.label }));
+    if (agrp === -2) return FULL_KEYS.map((k) => ({ key: k, label: ERP_ICONS.find((i) => i.key === k)?.label ?? k }));
+    if (agrp === -3) return LOTTIE_OSS.map((x) => ({ key: `lt-${x.key}`, label: x.th }));
+    return (agrp < 0 ? ERP_ICONS : ERP_ICONS.filter((i) => i.g === agrp)).map((i) => ({ key: i.key, label: i.label }));
+  }, [q, agrp]);
+  // แท็บขยับ: กดไอคอน = เลือก (ป๊อปไม่ปิด · เล่นวนให้ดู) · เลือกท่า/ทดลองเล่น แล้วกด "ใช้ไอคอนนี้"
+  const pickAnim = (key: string, move: IconMove | null = null) => { onPick(animValue(key, move)); setReplay((n) => n + 1); };
 
   // มีแถบสี = แก้ทั้งไอคอนและสีในป๊อปเดียว → กดไอคอนแล้วยังไม่ปิด
   const pick = (v: string | null) => { onPick(v); if (!onColor) onClose(); };
@@ -111,7 +132,8 @@ export function IconPickerModal({
               <Icon value={defaultValue} size={16} /> ใช้ไอคอนเริ่มต้น
             </button>
           )}
-          {onColor
+          {tab === "anim" && !onColor && picked && <button type="button" onClick={onClose} className="ml-auto px-5 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700">ใช้ไอคอนนี้</button>}
+          {tab === "anim" && !onColor && picked ? null : onColor
             ? <button type="button" onClick={onClose} className="ml-auto px-5 py-2 rounded-lg text-sm font-medium bg-blue-600 text-white hover:bg-blue-700">เสร็จ</button>
             : <button type="button" onClick={onClose} className="ml-auto px-4 py-2 rounded-lg text-sm text-slate-500 hover:text-slate-800">ปิด</button>}
         </div>
@@ -146,6 +168,7 @@ export function IconPickerModal({
 
       <div className="flex items-center gap-1 mb-3">
         {tabBtn("line", `ไอคอนเส้น (${ERP_ICONS.length})`)}
+        {!noAnim && tabBtn("anim", `ขยับ (${ERP_ICONS.length + LOTTIE_OSS.length})`)}
         {tabBtn("mine", `ไอคอนของฉัน (${settings.custom.length})`)}
       </div>
 
@@ -168,6 +191,61 @@ export function IconPickerModal({
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {lines.map((i) => cell(`i:${i.key}`, <Icon value={`i:${i.key}`} settings={settings} />, `${i.label} (${i.key})`))}
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === "anim" && (
+        <>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา เช่น กระดิ่ง, ไมค์, รถ, bell"
+            className="w-full h-9 px-3 mb-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200" />
+          {!q.trim() && (
+            <div className="flex gap-1 overflow-x-auto pb-2 mb-1">
+              {[-2, ...(LOTTIE_OSS.length ? [-3] : []), -1, ...ERP_ICON_GROUPS.map((_, i) => i)].map((g) => (
+                <button key={g} type="button" onClick={() => setAgrp(g)}
+                  className={`shrink-0 px-2.5 py-1 rounded-full text-xs border ${agrp === g ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                  {g === -2 ? `แอนิเมชันเต็ม (${FULL_KEYS.length})` : g === -3 ? `ขยับพิเศษ (${LOTTIE_OSS.length})` : g === -1 ? "ทั้งหมด" : ERP_ICON_GROUPS[g]}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="mb-2 text-xs text-slate-400">ชี้ที่ไอคอนเพื่อดูท่า · กดเพื่อเลือก (เล่นวนให้ดู) · ไอคอนที่ไม่มีแอนิเมชันเต็มจะขยับตามความหมาย หรือวาดเส้นเอง · ตอนใช้งานจริงขยับเมื่อชี้</p>
+          {anims.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">ไม่พบไอคอน “{q}”</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {anims.map((i) => {
+                const sel = picked?.key === i.key;
+                return (
+                  <button key={i.key} type="button" title={`${i.label}${FULL_ANIMS[i.key] ? " · แอนิเมชันเต็ม" : ""}`} onClick={() => pickAnim(i.key, sel ? picked?.move ?? null : null)}
+                    style={shown ? { color: shown } : undefined}
+                    className={`relative h-11 w-11 flex items-center justify-center rounded-lg border text-slate-700 text-[22px] transition-colors ${sel ? "border-violet-500 bg-violet-50 ring-2 ring-violet-200" : "border-slate-200 hover:bg-slate-50 hover:border-slate-300"}`}>
+                    <Icon key={sel ? `s${replay}` : "n"} value={`a:${i.key}${sel && picked?.move ? `~${picked.move}` : ""}`} settings={settings} animate={sel ? "loop" : "hover"} />
+                    {FULL_ANIMS[i.key] && <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-violet-500" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {picked && !picked.lottie && (
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-500 mr-1">ท่าขยับ:</span>
+                {[null, ...ICON_MOVES].map((m) => {
+                  const on = (picked.move ?? null) === m;
+                  const auto = effectiveMove(picked.key, null);
+                  return (
+                    <button key={m ?? "auto"} type="button" onClick={() => pickAnim(picked.key, m)}
+                      className={`px-2.5 py-1 rounded-full text-xs border ${on ? "border-violet-500 bg-white text-violet-700 ring-1 ring-violet-200" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}>
+                      {m ? ICON_MOVE_META[m].th : `อัตโนมัติ (${auto === "full" ? "แอนิเมชันเต็ม" : ICON_MOVE_META[auto].th})`}
+                    </button>
+                  );
+                })}
+                <button type="button" onClick={() => setReplay((n) => n + 1)} className="ml-auto px-2.5 py-1 rounded-lg text-xs border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1">
+                  <Icon value="i:player-play" size={13} /> ทดลองเล่น
+                </button>
+              </div>
             </div>
           )}
         </>

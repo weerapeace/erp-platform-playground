@@ -15,6 +15,7 @@
  */
 import { erpIconDef } from "@/lib/erp-icons";
 import { siteIconDef } from "@/lib/website-icons";
+import { parseAnimValue, type IconMove } from "@/lib/icon-anim";
 
 export type IconMode = "emoji" | "line" | "color";
 export type IconTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
@@ -322,18 +323,18 @@ const ICON_COLOR_SUFFIX = /#([0-9a-f]{6})$/i;
 /** แยกค่าไอคอนกับสี · ค่าอีโมจิ/ไม่มีสี = color null */
 export function splitIconColor(v: string | null | undefined): { value: string; color: string | null } {
   const s = (v ?? "").trim();
-  if (!/^(i|c|img):/.test(s)) return { value: s, color: null };
+  if (!/^(i|c|img|a):/.test(s)) return { value: s, color: null };
   const m = s.match(ICON_COLOR_SUFFIX);
   return m ? { value: s.slice(0, -7), color: `#${m[1].toLowerCase()}` } : { value: s, color: null };
 }
 /** รวมค่าไอคอน + สี (null = สีอัตโนมัติ) · อีโมจิเก็บสีไม่ได้ (คืนค่าเดิม) */
 export function joinIconColor(value: string, color: string | null): string {
   const base = splitIconColor(value).value;
-  if (!base || !/^(i|c|img):/.test(base) || !color || !/^#[0-9a-f]{6}$/i.test(color)) return base;
+  if (!base || !/^(i|c|img|a):/.test(base) || !color || !/^#[0-9a-f]{6}$/i.test(color)) return base;
   return `${base}${color.toLowerCase()}`;
 }
 /** ค่านี้เป็นอีโมจิ/ตัวอักษรแบบเก่า (ไม่ใช่ไอคอนกลาง "i:"/"c:"/"img:") */
-export const isLegacyIconValue = (v: string | null | undefined): boolean => !!(v ?? "").trim() && !/^(i|c|img):/.test((v ?? "").trim());
+export const isLegacyIconValue = (v: string | null | undefined): boolean => !!(v ?? "").trim() && !/^(i|c|img|a):/.test((v ?? "").trim());
 /** ไอคอนเส้นที่ใกล้เคียงกับอีโมจิเก่า (จากทะเบียนความหมาย) · ไม่รู้จัก = null */
 export function suggestIconForEmoji(emoji: string, s: IconSettings): string | null {
   const m = meaningOfEmoji(emoji, s);
@@ -343,6 +344,8 @@ export function suggestIconForEmoji(emoji: string, s: IconSettings): string | nu
 // ── แปลงเป็นสิ่งที่ต้องวาด ──
 export type ResolvedIcon =
   | { kind: "line"; d: string[]; color: string | null }
+  /** ไอคอนขยับ ("a:key[~ท่า]") — วาดด้วย AnimatedLineIcon (lib/icon-anim) */
+  | { kind: "anim"; key: string; move: IconMove | null; d: string[]; color: string | null }
   | { kind: "img"; src: string; tint: boolean; color: string | null }
   | { kind: "text"; text: string }
   | null;
@@ -355,6 +358,13 @@ function resolveIconValue(raw: string, s: IconSettings, fallbackColor: string | 
   if (v.startsWith("i:")) {
     const def = erpIconDef(v.slice(2)) ?? siteIconDef(v.slice(2));
     return def ? { kind: "line", d: def.d, color } : null;
+  }
+  if (v.startsWith("a:")) {
+    const a = parseAnimValue(v);
+    if (!a) return null;
+    if (a.lottie) return { kind: "img", src: `/lottie/oss/${a.key.slice(3)}.json`, tint: false, color };   // ชุด Lottie ลิขสิทธิ์เปิด (หมวด "ขยับพิเศษ")
+    const def = erpIconDef(a.key) ?? siteIconDef(a.key);
+    return def ? { kind: "anim", key: a.key, move: a.move, d: def.d, color } : null;
   }
   if (v.startsWith("c:")) {
     const c = s.custom.find((x) => x.id === v.slice(2));
@@ -383,7 +393,7 @@ export function resolveIcon(input: { name?: string; value?: string | null }, s: 
   if (raw) {
     const direct = resolveIconValue(raw, s, null);
     if (direct) return direct;
-    if (/^(i|c|img):/.test(raw)) return null; // ค่าไอคอนที่หาไม่เจอ (ถูกลบ) — ไม่วาดดีกว่าโชว์รหัส
+    if (/^(i|c|img|a):/.test(raw)) return null; // ค่าไอคอนที่หาไม่เจอ (ถูกลบ) — ไม่วาดดีกว่าโชว์รหัส
   }
   const m = input.name ? iconMeaning(input.name) : raw ? meaningOfEmoji(raw, s) : null;
   if (!m) {

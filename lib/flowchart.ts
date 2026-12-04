@@ -103,8 +103,8 @@ export type IconFace = "plain" | "circle" | "tile";
 export const isIconFace = (v: unknown): v is IconFace => v === "plain" || v === "circle" || v === "tile";
 /** รูปโลโก้ของไอคอนแอป — ต้องเป็นรูปในคลังของเราเท่านั้น (เก็บผ่าน /api/board-icon หรืออัปโหลด) */
 export const isBoardIconImg = (v: unknown): v is string => typeof v === "string" && v.length <= 300 && /^\/api\/r2-image\?key=[A-Za-z0-9%._\-/]+$/.test(v);
-/** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนที่อัปโหลด ("c:...") */
-export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ic]:[\w\-.:/#%]+$/.test(v);
+/** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนขยับ ("a:key~ท่า#rrggbb" — lib/icon-anim) / ไอคอนที่อัปโหลด ("c:...") */
+export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
 export type FlowNodeData = { num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */

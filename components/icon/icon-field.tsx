@@ -35,7 +35,7 @@ function readRecent(): string[] {
 const EMPTY: string[] = [];
 function pushRecent(v: string) {
   const base = splitIconColor(v).value;
-  if (!/^(i|c):/.test(base)) return;
+  if (!/^(i|c|a):/.test(base)) return;
   recentCache = [base, ...readRecent().filter((x) => x !== base)].slice(0, 12);
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentCache)); } catch { /* โหมดส่วนตัว — ไม่จำก็ได้ */ }
   recentSubs.forEach((f) => f());
@@ -171,7 +171,7 @@ export function IconField({
       <div className="text-[11px] text-slate-400 mb-1">{label}</div>
       <div className="flex flex-wrap gap-1">
         {keys.map((v) => {
-          const k = v.startsWith("i:") ? v.slice(2) : "";
+          const k = v.startsWith("i:") ? v.slice(2) : v.startsWith("a:") ? v.slice(2).split("~")[0] : "";
           return cell(v, BY_KEY.get(k)?.label ?? (v.startsWith("c:") ? settings.custom.find((c) => `c:${c.id}` === v)?.label ?? "ไอคอนของฉัน" : v), close);
         })}
       </div>

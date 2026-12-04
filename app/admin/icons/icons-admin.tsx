@@ -359,6 +359,7 @@ export function IconsAdmin() {
 
       {editing && (
         <IconPickerModal
+          noAnim
           open
           onClose={() => setEditing(null)}
           title={`ไอคอนและสีของ “${editing.label}”`}
