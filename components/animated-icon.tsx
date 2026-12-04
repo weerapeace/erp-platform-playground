@@ -41,7 +41,7 @@ function prefersReducedMotion(): boolean {
   try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
 }
 
-export function AnimatedIcon({ src, size = "1em", play = "hover", className, title, style }: {
+export function AnimatedIcon({ src, size = "1em", play = "hover", className, title, style, tint }: {
   /** r2 key (หรือ https URL) ของไฟล์ .json / .gif / .webp */
   src: string;
   size?: number | string;
@@ -49,6 +49,8 @@ export function AnimatedIcon({ src, size = "1em", play = "hover", className, tit
   className?: string;
   title?: string;
   style?: CSSProperties;
+  /** เส้นสีดำในไฟล์ Lottie เปลี่ยนเป็นสีตัวอักษร (ใช้กับชุดไอคอนขยับพิเศษ · CSS .lt-tint ใน components/icon/icon-anim.css) */
+  tint?: boolean;
 }) {
   const box: CSSProperties = { width: size, height: size, display: "inline-block", verticalAlign: "-0.125em", flexShrink: 0, ...style };
   const a11y = title ? { role: "img" as const, "aria-label": title } : { "aria-hidden": true as const };
@@ -56,7 +58,7 @@ export function AnimatedIcon({ src, size = "1em", play = "hover", className, tit
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={animatedFileUrl(src)} alt={title ?? ""} className={className} style={{ ...box, objectFit: "contain" }} draggable={false} />;
   }
-  return <LottieIcon src={src} box={box} play={play} className={className} a11y={a11y} title={title} />;
+  return <LottieIcon src={src} box={box} play={play} className={tint ? `lt-tint ${className ?? ""}` : className} a11y={a11y} title={title} />;
 }
 
 function LottieIcon({ src, box, play, className, a11y, title }: {

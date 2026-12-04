@@ -131,6 +131,10 @@
 @keyframes ia-flash { 0%, 100% { opacity: 0; transform: scale(.6); } 30% { opacity: 1; transform: scale(1.1); } 60% { opacity: 0; } }
 
 /* เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = นิ่งเสมอ */
+/* ไอคอนขยับพิเศษ (Lottie ชุด public/lottie/oss): เส้น/พื้นสีดำในไฟล์ → ใช้สีตัวอักษร (สีที่เลือกในช่องไอคอน) */
+.lt-tint [stroke="rgb(0,0,0)"], .lt-tint [stroke="rgb(35,31,32)"] { stroke: currentColor; }
+.lt-tint [fill="rgb(0,0,0)"] { fill: currentColor; }
+
 @media (prefers-reduced-motion: reduce) {
   .ia *, .ia { animation: none !important; }
   .ia .ia-d { opacity: 0 !important; }

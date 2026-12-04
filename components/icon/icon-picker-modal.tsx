@@ -19,7 +19,7 @@ import { ColorInput } from "@/components/color-picker";
 import { Icon } from "@/components/icon";
 import { newCustomIconId, svgTextToPng, uploadIconFile } from "@/components/icon/upload";
 import { FULL_ANIMS, ICON_MOVES, ICON_MOVE_META, animValue, effectiveMove, parseAnimValue, type IconMove } from "@/lib/icon-anim";
-import { LOTTIE_OSS } from "@/lib/lottie-oss";
+import { LOTTIE_OSS, LOTTIE_OSS_CATS } from "@/lib/lottie-oss";
 
 type Tab = "line" | "anim" | "mine";
 /** หมวดในแท็บขยับ: -2 = แอนิเมชันเต็ม · -3 = ขยับพิเศษ (Lottie) · -1 = ทั้งหมด · 0.. = หมวดชุดกลาง */
@@ -62,6 +62,7 @@ export function IconPickerModal({
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(value?.startsWith("c:") ? "mine" : value?.startsWith("a:") ? "anim" : "line");
   const [agrp, setAgrp] = useState(-2);
+  const [lcat, setLcat] = useState(0);   // หมวดย่อยของ "ขยับพิเศษ" · -1 = ทั้งหมด (เริ่มที่หมวดใหญ่สุด ไม่โหลด 300 ตัวพร้อมกัน)
   const [replay, setReplay] = useState(0);   // ทดลองเล่นซ้ำ
   const picked = parseAnimValue(value);
   const [q, setQ] = useState("");
@@ -80,11 +81,14 @@ export function IconPickerModal({
 
   const anims = useMemo(() => {
     const t = q.trim().toLowerCase();
-    if (t) return ERP_ICONS.filter((i) => `${i.key} ${i.label}`.toLowerCase().includes(t)).map((i) => ({ key: i.key, label: i.label }));
+    if (t) return [
+      ...ERP_ICONS.filter((i) => `${i.key} ${i.label}`.toLowerCase().includes(t)).map((i) => ({ key: i.key, label: i.label })),
+      ...LOTTIE_OSS.filter((x) => `${x.key} ${x.th} ${x.en}`.toLowerCase().includes(t)).map((x) => ({ key: `lt-${x.key}`, label: `${x.th} · ขยับพิเศษ` })),
+    ];
     if (agrp === -2) return FULL_KEYS.map((k) => ({ key: k, label: ERP_ICONS.find((i) => i.key === k)?.label ?? k }));
-    if (agrp === -3) return LOTTIE_OSS.map((x) => ({ key: `lt-${x.key}`, label: x.th }));
+    if (agrp === -3) return LOTTIE_OSS.filter((x) => lcat < 0 || x.c === lcat).map((x) => ({ key: `lt-${x.key}`, label: x.th }));
     return (agrp < 0 ? ERP_ICONS : ERP_ICONS.filter((i) => i.g === agrp)).map((i) => ({ key: i.key, label: i.label }));
-  }, [q, agrp]);
+  }, [q, agrp, lcat]);
   // แท็บขยับ: กดไอคอน = เลือก (ป๊อปไม่ปิด · เล่นวนให้ดู) · เลือกท่า/ทดลองเล่น แล้วกด "ใช้ไอคอนนี้"
   const pickAnim = (key: string, move: IconMove | null = null) => { onPick(animValue(key, move)); setReplay((n) => n + 1); };
 
@@ -206,6 +210,16 @@ export function IconPickerModal({
                 <button key={g} type="button" onClick={() => setAgrp(g)}
                   className={`shrink-0 px-2.5 py-1 rounded-full text-xs border ${agrp === g ? "border-violet-500 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
                   {g === -2 ? `แอนิเมชันเต็ม (${FULL_KEYS.length})` : g === -3 ? `ขยับพิเศษ (${LOTTIE_OSS.length})` : g === -1 ? "ทั้งหมด" : ERP_ICON_GROUPS[g]}
+                </button>
+              ))}
+            </div>
+          )}
+          {!q.trim() && agrp === -3 && (
+            <div className="flex gap-1 overflow-x-auto pb-2 mb-1">
+              {[-1, ...LOTTIE_OSS_CATS.map((_, i) => i)].map((c) => (
+                <button key={c} type="button" onClick={() => setLcat(c)}
+                  className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] border ${lcat === c ? "border-violet-400 bg-white text-violet-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                  {c < 0 ? "ทุกแบบ" : LOTTIE_OSS_CATS[c]}
                 </button>
               ))}
             </div>

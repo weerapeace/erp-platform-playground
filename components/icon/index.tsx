@@ -128,7 +128,7 @@ export function Icon({
       </svg>
     );
   // รูปอัปโหลดเป็น Lottie (.json) → ไอคอนเคลื่อนไหวกลาง (GIF/WebP ขยับ เล่นผ่าน <img> ด้านล่างได้เอง)
-  if (isLottieKey(r.src)) return <AnimatedIcon src={r.src} size={size} play={animate ?? "hover"} className={cls} title={title} style={r.color ? { color: r.color } : undefined} />;
+  if (isLottieKey(r.src)) return <AnimatedIcon src={r.src} size={size} play={animate ?? "hover"} className={cls} title={title} style={r.color ? { color: r.color } : undefined} tint={r.src.startsWith("/lottie/oss/")} />;
   const url = iconImageUrl(r.src);
   if (r.tint) {
     const mask = `url("${url}") center / contain no-repeat`;

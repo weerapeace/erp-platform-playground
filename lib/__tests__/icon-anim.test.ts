@@ -59,3 +59,21 @@ describe("ไอคอนขยับกลาง (lib/icon-anim · เจ้า
     expect(css).toMatch(/prefers-reduced-motion: reduce[\s\S]*animation: none !important/);
   });
 });
+
+describe("ชุดไอคอนขยับพิเศษ (lib/lottie-oss · useAnimations MIT)", () => {
+  it("ทุกตัวมีไฟล์ Lottie จริง · key ใช้เป็นค่า a:lt- ได้ · ไม่ซ้ำ · หมวดย่อยถูก · มีไฟล์ลิขสิทธิ์", async () => {
+    const { LOTTIE_OSS, LOTTIE_OSS_CATS } = await import("../lottie-oss");
+    const { existsSync } = await import("node:fs");
+    expect(LOTTIE_OSS.length).toBeGreaterThanOrEqual(70);
+    expect(new Set(LOTTIE_OSS.map((x) => x.key)).size).toBe(LOTTIE_OSS.length);
+    for (const x of LOTTIE_OSS) {
+      expect(parseAnimValue(`a:lt-${x.key}`), x.key).toMatchObject({ lottie: true });
+      expect(existsSync(join(process.cwd(), "public/lottie/oss", `${x.key}.json`)), x.key).toBe(true);
+      expect(x.th.trim(), x.key).not.toBe("");
+      expect(LOTTIE_OSS_CATS[x.c], x.key).toBeTruthy();
+    }
+    expect(existsSync(join(process.cwd(), "public/lottie/oss/LICENSE.md"))).toBe(true);
+    const one = JSON.parse(readFileSync(join(process.cwd(), "public/lottie/oss", `${LOTTIE_OSS[0].key}.json`), "utf8"));
+    expect(Array.isArray(one.layers)).toBe(true);
+  });
+});
