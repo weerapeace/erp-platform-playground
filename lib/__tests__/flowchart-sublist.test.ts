@@ -88,7 +88,7 @@ describe("บุลเล็ต", () => {
     expect(s.nodes[3].data.img).toBeUndefined(); expect(s.nodes[3].data.icon).toBeUndefined();
   });
   it("สร้างกล่องใหม่ได้ค่าตั้งต้น", () => {
-    expect(makeFlowNode("icon", { x: 0, y: 0 }, tt).data.icon).toBe("i:bell");
+    expect(makeFlowNode("icon", { x: 0, y: 0 }, tt).data.icon).toBe("a:bell");
     expect(makeFlowNode("bullet", { x: 0, y: 0 }, tt, { num: true }).data).toMatchObject({ label: "หัวข้อ", num: true, items: [] });
   });
   it("ตัวตรวจค่าไอคอน/รูปโลโก้", () => {
@@ -112,5 +112,20 @@ describe("ดึงโลโก้จากชื่อเว็บ (lib/board-i
     expect(pickIconHref(html, "https://x.co/")).toBe("https://x.co/apple.png");
     expect(pickIconHref(`<link rel="icon" href="/a.svg"><link rel="shortcut icon" href="/s.ico">`, "https://x.co/")).toBe("https://x.co/s.ico");
     expect(pickIconHref("", "https://x.co/")).toBe("https://x.co/favicon.ico");
+  });
+});
+
+import { iconMotionOf, setIconMotion } from "../flowchart";
+describe("กล่องไอคอน — นิ่ง / ชี้แล้วขยับ / ขยับตลอด", () => {
+  it("สลับโหมดคงไอคอนและสีเดิม · กล่องใหม่ขยับเป็นค่าเริ่ม", () => {
+    expect(iconMotionOf({ icon: "i:bell#d85a30" })).toBe("still");
+    expect(setIconMotion({ icon: "i:bell#d85a30" }, "hover")).toEqual({ icon: "a:bell#d85a30", play: undefined });
+    expect(setIconMotion({ icon: "a:bell~spin#d85a30" }, "loop")).toEqual({ icon: "a:bell~spin#d85a30", play: "loop" });
+    expect(setIconMotion({ icon: "a:bell~spin#d85a30", play: "loop" }, "still")).toEqual({ icon: "i:bell#d85a30", play: undefined });
+    expect(iconMotionOf({ icon: "a:bell", play: "loop" })).toBe("loop");
+    expect(makeFlowNode("icon", { x: 0, y: 0 }, tt).data.icon).toBe("a:bell");
+    const s = parseFlowScene({ kind: "flowchart", nodes: [{ id: "i", type: "icon", position: { x: 0, y: 0 }, data: { label: "", icon: "a:bell", play: "loop" } }, { id: "j", type: "icon", position: { x: 0, y: 0 }, data: { label: "", icon: "i:bell", play: "loop" } }], edges: [] })!;
+    expect(s.nodes[0].data.play).toBe("loop");
+    expect(s.nodes[1].data.play).toBeUndefined();
   });
 });

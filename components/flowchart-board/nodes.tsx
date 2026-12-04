@@ -8,7 +8,7 @@ import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, NodeToolbar, Position
 import { flowEdgePath } from "./edge-path";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
+import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, iconMotionOf, setIconMotion, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
 import { storagePlaceOf, storagePlaceSvg } from "@/lib/storage-places";
 import { plainToRich, richToPlain, sanitizeRich } from "@/lib/flowchart-rich";
 import { BoxFormatBar, RichEditor, RichText, type BoxFormatOp } from "./rich-text";
@@ -401,6 +401,16 @@ export function FlowTools({ ids, single }: { ids: string[]; single?: { kind: Flo
         <button type="button" className={`${btn} ${single.data.num ? "bg-violet-100 text-violet-700" : ""}`} onClick={() => updateData(ids[0], { num: single.data.num ? undefined : true })}
           title={t("สลับ จุด • / เลขลำดับ 1. 2. 3.", "Switch dots / numbers")}><Icon value="i:list-numbers" />{t("เลข 1 2 3", "1 2 3")}</button>
       )}
+      {(single?.kind === "icon" || (single?.kind === "appicon" && !single.data.img && single.data.icon)) && (
+        <span className="inline-flex overflow-hidden rounded-md border border-slate-200" title={t("ไอคอนขยับ: นิ่ง · ชี้แล้วขยับ · ขยับตลอด", "Motion: still · on hover · always")}>
+          {(["still", "hover", "loop"] as const).map((m) => (
+            <button key={m} type="button" onClick={() => updateData(ids[0], setIconMotion(single.data, m))}
+              className={`h-7 px-1.5 text-[11px] ${iconMotionOf(single.data) === m ? "bg-violet-100 text-violet-700" : "text-slate-600 hover:bg-slate-100"}`}>
+              {m === "still" ? t("นิ่ง", "Still") : m === "hover" ? t("ชี้แล้วขยับ", "On hover") : t("ขยับตลอด", "Always")}
+            </button>
+          ))}
+        </span>
+      )}
       {single?.kind === "icon" && (
         <>
           <button type="button" className={btn} onClick={() => editIcon(ids[0])} title={t("เลือกไอคอนอื่น / เปลี่ยนสี", "Pick another icon / colour")}><Icon value="i:star" />{t("เปลี่ยนไอคอน", "Change icon")}</button>
@@ -788,7 +798,7 @@ function IconBox({ kind, data, width, height, color, textColor }: { kind: "icon"
     glyph = <img src={data.img} alt={label || t("ไอคอนแอป", "App icon")} draggable={false} className="h-full w-full object-contain" />;
   } else if (iconVal) {
     const sz = Math.round(face === "plain" ? room : room * 0.58);
-    glyph = <span className="leading-[0]" style={{ color: face === "tile" ? "#ffffff" : tint }}><Icon value={iconVal} size={sz} /></span>;
+    glyph = <span className="leading-[0]" style={{ color: face === "tile" ? "#ffffff" : tint }}><Icon value={iconVal} size={sz} animate={data.play === "loop" ? "loop" : "hover"} /></span>;
   } else {
     glyph = <span className="text-[11px]" style={{ color: face === "tile" ? "#ffffff" : tint }}>{t("เลือกไอคอน", "Pick an icon")}</span>;
   }

@@ -105,7 +105,8 @@ export const isIconFace = (v: unknown): v is IconFace => v === "plain" || v === 
 export const isBoardIconImg = (v: unknown): v is string => typeof v === "string" && v.length <= 300 && /^\/api\/r2-image\?key=[A-Za-z0-9%._\-/]+$/.test(v);
 /** ค่าไอคอนชุดกลาง ("i:key" หรือ "i:key#rrggbb") / ไอคอนขยับ ("a:key~ท่า#rrggbb" — lib/icon-anim) / ไอคอนที่อัปโหลด ("c:...") */
 export const isIconValue = (v: unknown): v is string => typeof v === "string" && v.length <= 120 && /^[ica]:[\w\-.:/#%~]+$/.test(v);
-export type FlowNodeData = { num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
+/** play = กล่องไอคอนที่เป็นไอคอนขยับ (a:) — "loop" ขยับตลอด · ไม่มี = ชี้แล้วขยับ */
+export type FlowNodeData = { play?: "loop"; num?: boolean; face?: IconFace; img?: string; status?: FlowWorkStatus; peek?: FlowPagePeek; line?: "dash" | "solid" | "none"; opacity?: number; style?: FlowStyleKey; shape?: string; font?: string; items?: FlowTodo[]; auto?: FlowAuto; label: string; color?: FlowColor; path?: string; exts?: string[]; place?: string; href?: string; app?: string; appName?: string; icon?: string; rule?: string; rich?: string; align?: FlowAlign; fill?: string; stroke?: string };
 export type FlowSceneNode = { id: string; type: FlowKind; position: { x: number; y: number }; width: number; height: number; data: FlowNodeData };
 /** shape = แบบลูกศร: ไม่มี = หักมุม (แบบเดิม) · "straight" = ตรง · "curve" = โค้ง — เก็บเฉพาะตอนไม่ใช่หักมุม (กระดานเดิมไม่เปลี่ยน) */
 /** color = สีเส้นที่ตั้งเอง #rrggbb (ไม่มี = ตามสไตล์กระดาน · เจ้าของสั่ง 2026-11-22) */
@@ -231,6 +232,7 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (o.type === "icon" || o.type === "appicon") {
       if (isIconValue(d.icon)) data.icon = d.icon;
       if (o.type === "icon" && isIconFace(d.face)) data.face = d.face;
+      if (d.play === "loop" && isIconValue(d.icon) && d.icon.startsWith("a:")) data.play = "loop";
       if (o.type === "appicon" && isBoardIconImg(d.img)) data.img = d.img;
     }
     if (o.type === "auto") data.auto = cleanAuto(d.auto);
@@ -514,7 +516,7 @@ export function makeFlowNode(kind: FlowKind, at: { x: number; y: number }, t: (t
       ...(kind === "page" && data ? cleanPageData(data as Record<string, unknown>) : {}),
       ...(kind === "todo" ? { label: data?.label ?? t("สิ่งที่ต้องทำ", "To do"), items: cleanTodos(data?.items) } : {}),
       ...(kind === "bullet" ? { label: data?.label ?? t("หัวข้อ", "Points"), items: cleanTodos(data?.items), ...(data?.num ? { num: true } : {}) } : {}),
-      ...(kind === "icon" ? { label: data?.label ?? "", icon: isIconValue(data?.icon) ? data!.icon : "i:bell", ...(isIconFace(data?.face) && data!.face !== "plain" ? { face: data!.face } : {}) } : {}),
+      ...(kind === "icon" ? { label: data?.label ?? "", icon: isIconValue(data?.icon) ? data!.icon : "a:bell", ...(isIconFace(data?.face) && data!.face !== "plain" ? { face: data!.face } : {}) } : {}),
       ...(kind === "appicon" ? { label: data?.label ?? t("แอป", "App"), ...(isIconValue(data?.icon) ? { icon: data!.icon } : {}), ...(isBoardIconImg(data?.img) ? { img: data!.img } : {}), ...(data?.fill ? { fill: data.fill } : {}) } : {}),
       ...(shp ? { shape: shp.key } : {}),
       ...(data?.font && isFontName(data.font) ? { font: data.font } : {}),
@@ -755,4 +757,20 @@ export function bulletMarks(items: FlowTodo[], numbered: boolean): string[] {
     const n = counters[lv];
     return lv === 0 ? `${n}.` : lv === 1 ? `${String.fromCharCode(96 + ((n - 1) % 26) + 1)}.` : `${roman[(n - 1) % roman.length]}.`;
   });
+}
+
+/** ไอคอนของกล่อง → โหมดขยับ: นิ่ง (i:) · ชี้แล้วขยับ (a:) · ขยับตลอด (a: + play loop) */
+export type IconMotion = "still" | "hover" | "loop";
+export function iconMotionOf(data: Pick<FlowNodeData, "icon" | "play">): IconMotion {
+  return !data.icon?.startsWith("a:") ? "still" : data.play === "loop" ? "loop" : "hover";
+}
+/** เปลี่ยนโหมดขยับ — คงไอคอน/ท่า/สีเดิม (นิ่ง → a: ใช้ท่าอัตโนมัติ · ขยับ → นิ่ง ตัดท่าทิ้ง) */
+export function setIconMotion(data: Pick<FlowNodeData, "icon" | "play">, m: IconMotion): Pick<FlowNodeData, "icon" | "play"> {
+  const v = data.icon ?? "";
+  const mm = v.match(/^([ia]):([a-z0-9-]{1,43})(?:~[a-z]{2,10})?(#[0-9a-f]{6})?$/i);
+  if (!mm) return { icon: data.icon, play: undefined };
+  const key = mm[2], color = mm[3] ?? "";
+  if (m === "still") return { icon: `i:${key}${color}`, play: undefined };
+  const icon = v.startsWith("a:") ? v : `a:${key}${color}`;
+  return { icon, play: m === "loop" ? "loop" : undefined };
 }
