@@ -51,3 +51,16 @@
 @media (prefers-reduced-motion: reduce) { .fc-board .fc-run, .fc-board .react-flow__edge-path.fc-flow-run { animation: none; } }
 /* ปลายเส้นที่ลากย้ายได้ (เลือกเส้นแล้วจับปลาย) */
 .fc-board .react-flow__edgeupdater { cursor: move; }
+
+/* 🎤 ภาพร่างคำสั่งเสียง (ยังไม่ใส่ลงกระดาน) — ฟ้าเส้นประ = ของใหม่/ที่แก้ · แดงจาง = จะลบ · จาง = ที่เดิมของกล่องที่จะย้าย */
+.react-flow__node.fc-voice-ghost { opacity: 0.8; pointer-events: none !important; }
+.react-flow__node.fc-voice-ghost > *,
+.react-flow__node.fc-voice-touch > * { outline: 2px dashed #2563eb; outline-offset: 4px; border-radius: 10px; }
+.react-flow__node.fc-voice-ghost > * { animation: fc-voice-pulse 1.4s ease-in-out infinite; }
+.react-flow__node.fc-voice-del { opacity: 0.4; }
+.react-flow__node.fc-voice-del > * { outline: 2px dashed #e11d48; outline-offset: 4px; border-radius: 10px; }
+.react-flow__node.fc-voice-moved { opacity: 0.35; }
+.react-flow__edge.fc-voice-ghost-edge { pointer-events: none; }
+.react-flow__edge.fc-voice-ghost-edge path { stroke: #2563eb !important; stroke-dasharray: 6 4; }
+@keyframes fc-voice-pulse { 0%, 100% { outline-color: #2563eb; } 50% { outline-color: #93c5fd; } }
+.fc-noanim .react-flow__node.fc-voice-ghost > * { animation: none; }

@@ -73,6 +73,14 @@ import { CONNECTION_LINE } from "./edge-path";
 import { flowSceneToHtml } from "./export-html";
 import { StorageRuleModal, useStorageRules } from "./rule-modal";
 import { AppIconModal, type AppIconPick } from "./app-icon-modal";
+import { useToast } from "@/components/toast";
+import { useVoiceStatus } from "@/components/voice-assistant/fab";
+import { applyBoardOps, boardResultLine, summarizeBoard, type BoardApplyResult, type BoardRefMap, type BoardVoiceOp } from "@/lib/flowchart-voice";
+
+// 🎤 แผงสั่งด้วยเสียง — โหลดเฉพาะตอนกดปุ่ม
+const BoardVoicePanel = dynamic(() => import("./voice-panel").then((m) => m.BoardVoicePanel), { ssr: false });
+/** id กล่อง/เส้น "ภาพร่าง" ของคำสั่งเสียง (โชว์อย่างเดียว ไม่อยู่ใน nodes/edges — ไม่ถูกบันทึก) */
+const VG = "vg:";
 
 /** ชั้นล็อก — กล่อง/เส้นที่ระบบสร้าง (ไม่เก็บในกระดาน) ให้ผู้ใช้วาดเสริมทับ · ตรรกะ lib/flowchart-locked · ใช้: แผนผังการทำงาน */
 export type FlowLockedLayer = {
@@ -188,6 +196,11 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
   const pushToast = usePushToast();
   const rf = useReactFlow();
   const meName = useAuth().user?.name ?? "";
+  const toast = useToast();
+  // 🎤 สั่งด้วยเสียง (เจ้าของเลือกแบบ B + ข้อ 1-5 · 2026-12-04): ปุ่มบนแถบ → แผง → ภาพร่างเส้นประ → กด "ใส่ลงกระดาน"
+  const voice = useVoiceStatus();
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voicePrev, setVoicePrev] = useState<{ ops: BoardVoiceOp[]; refs: BoardRefMap; result: BoardApplyResult } | null>(null);
   // 🔷 รูปทรง flowchart (เจ้าของสั่ง 2026-11-21): แผง "รูปทรง ▾" · ใช้ล่าสุดจำต่อเครื่อง
   const [shapeOpen, setShapeOpen] = useState(false);
   const [recentShapes, setRecentShapes] = useState<string[]>([]);
@@ -815,8 +828,62 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
     }
     return out;
   }, [locked, lockedById, pins]);
-  const shownNodes = useMemo<BoardNode[]>(() => (locked && hideOwn ? sysNodes : [...sysNodes, ...nodes]), [locked, hideOwn, sysNodes, nodes]);
-  const shownEdges = useMemo<Edge[]>(() => (locked && hideOwn ? sysEdges : [...sysEdges, ...edges]), [locked, hideOwn, sysEdges, edges]);
+  // 🎤 ภาพร่างคำสั่งเสียง: กล่องใหม่/ที่ย้าย = สำเนาเส้นประ (id "vg:") · กล่องที่แก้ = โชว์ค่าใหม่ทับ · ที่จะลบ = จางแดง — แค่ที่จอ ไม่แตะ nodes/edges
+  const voiceView = useMemo(() => {
+    if (!voicePrev) return null;
+    const r = voicePrev.result;
+    const byId = new Map(r.scene.nodes.map((n) => [n.id, n]));
+    const ghostOf = new Set([...r.added, ...r.moved]);
+    const gid = (id: string) => (ghostOf.has(id) ? VG + id : id);
+    const ghosts = [...ghostOf].flatMap((id) => { const n = byId.get(id); return n ? [{
+      id: VG + n.id, type: n.type, position: n.position, width: n.width, height: n.height, data: n.data, className: "fc-voice-ghost",
+      draggable: false, selectable: false, connectable: false, deletable: false, focusable: false, zIndex: 5,
+    } as FlowRFNode] : []; });
+    const fresh = new Set(r.newEdges);
+    const ghostEdges: Edge[] = r.scene.edges.filter((e) => fresh.has(e.id)).map((e) => ({
+      id: VG + e.id, source: gid(e.source), target: gid(e.target), sourceHandle: e.sourceHandle, targetHandle: e.targetHandle, label: e.label, type: "flow",
+      className: "fc-voice-ghost-edge", markerEnd: { ...MARKER, color: "#2563eb" }, selectable: false, deletable: false, focusable: false, reconnectable: false,
+    }));
+    return { ghosts, ghostEdges, touched: new Map(r.changed.map((id) => [id, byId.get(id)!])), removed: new Set(r.removed), moved: new Set(r.moved) };
+  }, [voicePrev]);
+  const ownNodes = useMemo<BoardNode[]>(() => {
+    if (!voiceView) return nodes;
+    return [...nodes.map((n) => {
+      const tn = voiceView.touched.get(n.id);
+      if (tn) return { ...n, data: tn.data, width: tn.width, height: tn.height, className: "fc-voice-touch" };
+      if (voiceView.removed.has(n.id)) return { ...n, className: "fc-voice-del" };
+      if (voiceView.moved.has(n.id)) return { ...n, className: "fc-voice-moved" };
+      return n;
+    }), ...voiceView.ghosts];
+  }, [nodes, voiceView]);
+  const shownNodes = useMemo<BoardNode[]>(() => (locked && hideOwn ? sysNodes : [...sysNodes, ...ownNodes]), [locked, hideOwn, sysNodes, ownNodes]);
+  const shownEdges = useMemo<Edge[]>(() => (locked && hideOwn ? sysEdges : [...sysEdges, ...edges, ...(voiceView?.ghostEdges ?? [])]), [locked, hideOwn, sysEdges, edges, voiceView]);
+  /** จุดกลางจอบนกระดาน (วางกล่องใหม่ที่ไม่มีกล่องให้เกาะ) */
+  const viewCenter = () => {
+    const r = wrapRef.current?.getBoundingClientRect();
+    return r ? rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 };
+  };
+  const voiceGetBoard = useCallback(() => summarizeBoard(sceneRef.current, nodesRef.current.filter((n) => n.selected).map((n) => n.id)), []);
+  const voicePreview = (ops: BoardVoiceOp[], refs: BoardRefMap) => {
+    const result = applyBoardOps(sceneRef.current, ops, refs, { by: meName, center: viewCenter(), t });
+    const empty = !result.added.length && !result.changed.length && !result.removed.length && !result.moved.length && !result.newEdges.length;
+    setVoicePrev(empty ? null : { ops, refs, result });
+    const look = [...result.added, ...result.moved].map((id) => ({ id: VG + id })).concat([...result.changed, ...result.removed].map((id) => ({ id })));
+    if (look.length) setTimeout(() => { void rf.fitView({ nodes: look, padding: 0.35, maxZoom: 1.2, duration: 350 }); }, 60);
+    return { skipped: result.skipped, empty };
+  };
+  const voiceCancel = useCallback(() => setVoicePrev(null), []);
+  const voiceApply = () => {
+    if (!voicePrev || readOnlyRef.current) return;
+    // คิดใหม่จากกระดานล่าสุด (เผื่อมีคนแก้ระหว่างรอ) → 1 ขั้นในประวัติ
+    const r = applyBoardOps(sceneRef.current, voicePrev.ops, voicePrev.refs, { by: meName, center: viewCenter(), t });
+    recordHistory();
+    applyScene(r.scene);
+    const pick = new Set([...r.added, ...r.changed, ...r.moved]);
+    if (pick.size) setNodes((ns) => ns.map((n) => (pick.has(n.id) ? { ...n, selected: true } : n)));
+    setVoicePrev(null);
+    toast.action(`${boardResultLine(r)} — บันทึกอัตโนมัติ`, t("ย้อนกลับ", "Undo"), () => undo(), { variant: "success", ms: 15000 });
+  };
   const lockedCtx = useMemo<FlowLockedActions | null>(() => (locked ? { renderBox: locked.renderBox, canChange: !readOnly } : null), [locked, readOnly]);
   const stale = useMemo(() => (locked ? staleEdges(edges, lockedById.keys()) : []), [locked, edges, lockedById]);
   const movedCount = locked ? Object.keys(livePins(pins, lockedById.keys())).length : 0;
@@ -919,6 +986,13 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
       <div ref={boardRef} className={`fc-board flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white ${readOnly ? "fc-readonly" : ""} ${animOff ? "fc-noanim" : ""}`} style={{ height }}>
         {/* แถบเครื่องมือ — โชว์ค้างเสมอ แม้อยู่ในเต็มจอแบบซ่อนแถบ (เจ้าของสั่ง 2026-11-19 ข้อ 5) */}
         <div className="flex flex-wrap items-center gap-0.5 border-b border-slate-200 px-2 py-1">
+          {!readOnly && voice?.enabled && (
+            <button type="button" onClick={() => { setVoiceOpen((o) => !o); if (voiceOpen) setVoicePrev(null); }} aria-expanded={voiceOpen}
+              className={`${tb} mr-1 border ${voiceOpen ? "border-blue-400 bg-blue-50 text-blue-700" : "border-blue-200 text-blue-700 hover:bg-blue-50"}`}
+              title={t("สั่งกระดานด้วยเสียง — เพิ่มกล่อง · เพิ่มข้อ · เชื่อมเส้น · เปลี่ยนชื่อ/สี · จัดเรียง (ดูภาพร่างก่อนใส่)", "Voice commands — add boxes, items, lines, rename, arrange (preview first)")}>
+              <Icon value="i:microphone" />{t("สั่งด้วยเสียง", "Voice")}
+            </button>
+          )}
           {!readOnly && FLOW_KINDS.filter((k) => k !== "shape").map((k) => {
             const m = FLOW_KIND_META[k];
             return (
@@ -1162,6 +1236,10 @@ function Board({ entityType, entityId, editable = true, height = "70vh", starter
             )}
           </ReactFlow>
           </FlowLockedCtx.Provider>
+          {voiceOpen && !readOnly && voice?.enabled && (
+            <BoardVoicePanel t={t} listen={voice.listen} entity={`${entityType}/${entityId}`} selectedCount={selectedIds.length}
+              getBoard={voiceGetBoard} preview={voicePreview} apply={voiceApply} cancel={voiceCancel} onClose={() => setVoiceOpen(false)} />
+          )}
           {/* ➕ เมนูขั้นตอนต่อไป (กดจุดข้างกล่อง) — ชนิดที่ใช้ล่าสุดขึ้นก่อน */}
           {nextMenu && !readOnly && (() => {
             const r = wrapRef.current?.getBoundingClientRect();
