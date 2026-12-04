@@ -166,7 +166,7 @@ function ParentShots({ taskId, parent, multi }: { taskId: string; parent: ShotPa
                   </div>
                   <div>
                     <div className="mb-1 text-[11px] font-medium text-emerald-700">{t("รูปที่ถ่าย", "Your photos")}{st?.by && done ? <span className="font-normal text-slate-400"> · {t("ติ๊กโดย", "by")} {st.by}</span> : null}</div>
-                    <ImageAttachKeys value={imgs} onChange={(keys) => void setImages(s, keys)} folder="photo-shots" disabled={!canEdit || busy === s.id} />
+                    <ImageAttachKeys value={imgs} onChange={(keys) => void setImages(s, keys)} folder="photo-shots" disabled={!canEdit || busy === s.id} library={false} />
                   </div>
                 </div>
               )}

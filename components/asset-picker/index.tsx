@@ -102,6 +102,10 @@ export type AssetPickerProps = {
   favoriteKey?: string;
   /** แยกเลเยอร์ .psd แล้ว "วางลงงานตามตำแหน่งเดิม" ได้ (เช่น ตัวออกแบบการ์ด) — เรียกแทน onSelect แล้วปิดป๊อป */
   onPlaceLayout?: (assets: AssetRow[], layout: PsdLayout) => void;
+  /** รูปที่อยู่ในช่องแล้ว (r2_key) → ขึ้นป้าย "แนบแล้ว" ในตารางเลือก กันแนบซ้ำ (ยังกดเลือกได้ — ผู้เรียกข้ามรูปซ้ำเอง) */
+  markedKeys?: string[];
+  /** จำอัลบั้มที่ใช้ล่าสุด ต่อคน ต่อ "ที่ใช้" (favoriteKey ?? title) → เปิดครั้งหน้าเจออัลบั้มเดิม (ชนะอัลบั้มโปรด แพ้ defaultCollectionId) */
+  rememberAlbum?: boolean;
 };
 
 /** อัลบั้มโปรด (เก็บต่อคน) → รายการ id · ผิดรูป = null */
@@ -109,7 +113,8 @@ const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter(
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
 
-export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout }: AssetPickerProps) {
+export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum }: AssetPickerProps) {
+  const markedSet = useMemo(() => new Set(markedKeys ?? []), [markedKeys]);
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
   const toast = useToast();
@@ -140,6 +145,8 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   const albumTouched = useRef(false);   // เลือกอัลบั้มเองแล้ว (ในรอบที่เปิดนี้) = อัลบั้มโปรดที่โหลดมาทีหลังไม่ทับ
   const setCollectionId = (v: string) => { albumTouched.current = true; setCollectionIdRaw(v); };
   const [favsRaw, setFavs] = useUserPref<string[]>(`asset_fav_albums:${favoriteKey ?? title ?? typeFilter ?? "library"}`, [], parseFavs);
+  // ⏱ อัลบั้มที่ใช้ล่าสุด (rememberAlbum) — "" = ทุกอัลบั้ม · null = ยังไม่เคยจำ
+  const [lastAlbum, setLastAlbum] = useUserPref<string | null>(`asset_last_album:${favoriteKey ?? title ?? typeFilter ?? "library"}`, null, (r) => (typeof r === "string" ? r : null));
   const [tagId, setTagId] = useState("");            // แท็ก
   const [withSub, setWithSub] = useState(true);      // 📁 รวมอัลบั้มย่อยของอัลบั้มที่เลือก
   const [collections, setCollections] = useState<{ id: string; name: string; count: number; parent_id?: string | null; group?: string | null }[]>([]);
@@ -173,9 +180,11 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   // ⭐ อัลบั้มโปรด — ตัดอัลบั้มที่ไม่มีแล้วทิ้ง · เปิดมา = อัลบั้มโปรดอันแรก (ถ้ายังไม่ได้เลือกเอง และไม่มีอัลบั้มที่ผู้เรียกกำหนด)
   const favs = useMemo(() => (collections.length ? favsRaw.filter((id) => collections.some((c) => c.id === id)) : []), [favsRaw, collections]);
   useEffect(() => {
-    if (!open || lockCollectionName || defaultCollectionId || albumTouched.current || !favs.length) return;
-    setCollectionIdRaw(favs[0]);
-  }, [open, favs, lockCollectionName, defaultCollectionId]);
+    if (!open || lockCollectionName || defaultCollectionId || albumTouched.current) return;
+    // จำอัลบั้มล่าสุด → เปิดมาเจออัลบั้มเดิม (อัลบั้มที่ถูกลบไปแล้ว = ข้ามไปใช้อัลบั้มโปรด)
+    if (rememberAlbum && lastAlbum != null && (lastAlbum === "" || collections.some((c) => c.id === lastAlbum))) { setCollectionIdRaw(lastAlbum); return; }
+    if (favs.length) setCollectionIdRaw(favs[0]);
+  }, [open, favs, lockCollectionName, defaultCollectionId, rememberAlbum, lastAlbum, collections]);
   const isFav = !!collectionId && favs.includes(collectionId);
   const albumName = (id: string) => collections.find((c) => c.id === id)?.name ?? "";
   const toggleFav = () => {
@@ -318,6 +327,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     }
     // ⏱ จำไว้ในแท็บ "ใช้ล่าสุด" (ตัวแรกที่เลือก = บนสุด)
     for (const a of [...final].reverse()) pushRecent(RECENT_KEYS.assets, a, RECENT_ASSET_LIMIT);
+    if (rememberAlbum && !lockCollectionName && tab === "library" && collectionId !== (lastAlbum ?? "")) setLastAlbum(collectionId);
     onSelect(final);
     onClose();
   };
@@ -475,7 +485,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
             <>
             {parentEnabled && parentHits.length > 0 && <p className="mb-1.5 text-[12px] text-slate-500">รูปในคลัง (ชื่อไฟล์ / แท็ก ตรงคำค้น) · {total}</p>}
             <div className="grid gap-2 max-h-[360px] overflow-auto pr-1" style={{ gridTemplateColumns: tileGrid }}>
-              {rows.map((a) => <AssetTile key={a.id} a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} />)}
+              {rows.map((a) => <AssetTile key={a.id} a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} marked={markedSet.has(a.r2_key)} />)}
               {rows.length < total && (
                 <div style={{ gridColumn: "1 / -1" }} className="flex justify-center py-2">
                   <button onClick={() => void loadMore()} disabled={loadingMore}
@@ -490,11 +500,11 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
         </>
       ) : tab === "recent" ? (
         <div className="grid gap-2 max-h-[420px] overflow-auto pr-1" style={{ gridTemplateColumns: tileGrid }}>
-          {recentShown.map((a) => <AssetTile key={a.id} a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} />)}
+          {recentShown.map((a) => <AssetTile key={a.id} a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} marked={markedSet.has(a.r2_key)} />)}
         </div>
       ) : tab === "sheet" && designSheets ? (
         <DesignSheetImagesPanel sheets={designSheets} grid={tileGrid}
-          renderTile={(a) => <AssetTile a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} />} />
+          renderTile={(a) => <AssetTile a={a} on={selected.has(a.id)} order={orderOf(a.id)} onPick={pick} marked={markedSet.has(a.r2_key)} />} />
       ) : tab === "split" ? (
         <SplitTab onFile={(file) => setSplitter({ file })} />
       ) : tab === "sample" ? (
@@ -547,10 +557,11 @@ function SplitTab({ onFile }: { onFile: (f: File) => void }) {
 }
 
 /** ช่องรูป 1 ใบในตารางเลือก (ใช้ทั้งรูปในคลัง + รูปจาก Parent SKU) · badge = ป้ายบอกว่าเป็นรูปของใคร เช่น PIX22-01 */
-function AssetTile({ a, on, onPick, badge, order = 0 }: { a: AssetRow; on: boolean; onPick: (a: AssetRow) => void; badge?: string; order?: number }) {
+function AssetTile({ a, on, onPick, badge, order = 0, marked = false }: { a: AssetRow; on: boolean; onPick: (a: AssetRow) => void; badge?: string; order?: number; marked?: boolean }) {
   return (
     <button onClick={() => onPick(a)}
       className={`relative rounded-lg border overflow-hidden text-left ${on ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-slate-300"}`}>
+      {marked && <span className="absolute top-1 left-1 z-10 rounded bg-emerald-600/90 px-1 text-[10px] font-medium text-white" title="รูปนี้อยู่ในช่องแล้ว">แนบแล้ว</span>}
       {on && <span className="absolute top-1 right-1 z-10 min-w-4 h-4 px-0.5 rounded-full bg-indigo-600 text-white text-[10px] flex items-center justify-center tabular-nums" title={order > 0 ? `ลำดับที่ ${order}` : undefined}>{order > 0 ? order : "✓"}</span>}
       {/* ชี้เมาส์ที่รูป = เด้งรูปใหญ่ลอยข้าง ๆ (ของกลาง HoverPreview) — คลิกยังเป็นการ "เลือกรูป" เหมือนเดิม
           📱 ทัช (มือถือ/แท็บเล็ต) ไม่เด้ง เพราะของกลางกันไว้ด้วย useCanHover */}

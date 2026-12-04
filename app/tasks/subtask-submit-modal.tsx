@@ -521,7 +521,7 @@ export function SubmitWorkModal({ sub, taskId, reload, pushToast, showImages, sh
                   images={imageAtts.map((a) => ({ id: a.id, r2_key: a.r2_key, file_name: a.file_name }))}
                   onAttach={async (r) => { await addAttachment(taskId, { kind: "image", subtask_id: sub.id, ...r }); await reload(); }}
                   onDelete={async (aid) => { try { await deleteAttachment(taskId, aid); await reload(); } catch (e) { pushToast("error", (e as Error).message); } }}
-                  pushToast={pushToast} maxSize={1500} />
+                  pushToast={pushToast} maxSize={1500} library={false} />
               </div>
             )}
             {/* งานเรียงพิมพ์ — ส่งงานเป็นลิงก์ Google Drive (ไม่ต้องผูกสินค้า) */}

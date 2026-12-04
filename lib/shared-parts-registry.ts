@@ -603,7 +603,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "image-attach", label: "แนบรูปหลายรูป", code: "ImageAttach", category: "file",
     source: { path: "components/image-attach" },
-    what: "แนบรูปหลายรูป: ลากวาง วาง (Ctrl+V) หรือเลือกไฟล์ ย่อขนาดให้ · มือถือมีปุ่มถ่ายรูป (PhotoCapture)",
+    what: "แนบรูปหลายรูป: ลากวาง วาง (Ctrl+V) หรือเลือกไฟล์ ย่อขนาดให้ · มือถือมีปุ่มถ่ายรูป (PhotoCapture) · ปุ่ม “เลือกจากคลังรูป” ในตัว (AssetPicker · ป้ายแนบแล้ว · จำอัลบั้มล่าสุดต่อจุด · usage = บันทึกถูกใช้ที่ไหน · library={false} ซ่อนปุ่ม)",
     when: "คอมเมนต์ งาน โน้ต ที่แนบรูปได้หลายรูป",
   },
   {

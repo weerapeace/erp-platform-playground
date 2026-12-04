@@ -410,7 +410,7 @@ function CaseForm({ kind, row, options, platforms, onOptionsChanged, readOnly, c
           </Field>
         )}
         <Field label={k === "repair" ? "รูปตำหนิ / สลิปโอน" : "รูปสินค้าที่รับคืน"}>
-          <ImageAttachKeys value={f.images} onChange={(v) => set("images", v)} folder="after-sales" disabled={readOnly} />
+          <ImageAttachKeys value={f.images} onChange={(v) => set("images", v)} folder="after-sales" disabled={readOnly} library={false} />
         </Field>
         <Field label="หมายเหตุ"><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={inputCls} /></Field>
       </fieldset>

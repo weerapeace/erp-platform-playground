@@ -5,10 +5,15 @@
 // ย่อขนาด ≤ 1600px อัตโนมัติก่อนอัปขึ้น R2 (คมพอสำหรับโพสต์/พิมพ์ย่อ) แล้วเรียก onAttach เก็บเป็น attachment
 // รูปที่มีในคลังแล้ว → ถาม "ใช้รูปเดิม / อัปโหลดใหม่" ก่อนส่ง (components/duplicate-upload) — ใช้กับ ImageAttach + ImageAttachKeys
 // ระหว่างอัป → ของกลาง UploadProgress (ขั้น ย่อรูป/ตรวจซ้ำ/อัปโหลด + รูปที่เท่าไร) แทนข้อความ "กำลังอัปโหลด..."
+// 📁 ปุ่ม "เลือกจากคลังรูป" (เจ้าของสั่ง 2026-12-04) = ของกลาง AssetPicker · เลือกหลายรูป เรียงตามที่กด · รูปที่แนบแล้วขึ้นป้าย "แนบแล้ว" + ข้ามให้
+//   จำอัลบั้มล่าสุดต่อจุด (libraryKey ไม่ใส่ = ใช้ folder) · usage = บันทึก "รูปนี้ถูกใช้ที่ไหน" ในคลัง · library={false} = ซ่อนปุ่ม (ช่องที่ต้องการรูปถ่ายใหม่ เช่น หลักฐาน)
 // ============================================================
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import type { AssetRow } from "@/app/api/assets/shared";
+import { splitLibraryPicks } from "@/lib/library-picks";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -21,6 +26,44 @@ import { usePhotoCapture, PhotoCaptureButtons } from "@/components/photo-capture
 
 type Img = { id: string; r2_key: string | null; file_name?: string | null };
 type ToastFn = (type: "success" | "error" | "info", m: string) => void;
+
+// ตัวเลือกคลังกลาง — โหลดแยกชิ้นตอนกดปุ่ม (ไม่ถ่วงทุกหน้าที่มีช่องแนบรูป)
+const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
+
+/** บันทึก "รูปในช่องนี้ถูกใช้ที่ record ไหน" ในคลังกลาง (กันรูปที่ยังใช้อยู่ถูกลบจากคลัง) — field = ชื่อช่อง */
+export type ImageAttachUsage = { module: string; recordId: string; recordLabel?: string; field?: string };
+
+// sync แบบ declarative ทุกครั้งที่ชุดรูปเปลี่ยน (ไม่ยิงตอนเปิดครั้งแรก) · best-effort: ไม่มีสิทธิ์/ล่ม = เงียบ ไม่กระทบการแนบรูป
+function useAssetUsageSync(usage: ImageAttachUsage | undefined, keys: string[]) {
+  const sig = keys.join("|");
+  const first = useRef(true);
+  const id = usage ? `${usage.module}:${usage.recordId}:${usage.field ?? ""}` : "";
+  const usageRef = useRef(usage); usageRef.current = usage;
+  const keysRef = useRef(keys); keysRef.current = keys;
+  useEffect(() => { first.current = true; }, [id]);
+  useEffect(() => {
+    const u = usageRef.current;
+    if (!u) return;
+    if (first.current) { first.current = false; return; }
+    const t = setTimeout(() => {
+      void apiFetch("/api/assets/usages", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ module: u.module, record_id: u.recordId, record_label: u.recordLabel ?? null, field: u.field ?? null, asset_ids: [], r2_keys: keysRef.current }),
+      }).catch(() => {});
+    }, 800);
+    return () => clearTimeout(t);
+  }, [sig, id]);
+}
+
+/** ปุ่ม "เลือกจากคลังรูป" (PC = ลิงก์ข้าง "เลือกไฟล์" · มือถือ = ปุ่มเต็มแถวใต้ปุ่มถ่ายรูป) */
+function LibraryButton({ touch, onClick, disabled }: { touch: boolean; onClick: () => void; disabled?: boolean }) {
+  const t = useT();
+  return touch
+    ? <button type="button" onClick={onClick} disabled={disabled} className="mt-1.5 w-full h-9 rounded-lg border border-violet-200 bg-violet-50 text-violet-700 text-xs font-medium disabled:opacity-50">📁 {t("เลือกจากคลังรูป", "Pick from library")}</button>
+    : <button type="button" onClick={onClick} disabled={disabled} className="ml-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-0.5 text-violet-700 hover:bg-violet-100 disabled:opacity-50">📁 {t("เลือกจากคลังรูป", "Pick from library")}</button>;
+}
+
+export { splitLibraryPicks };
 
 // ย่อรูปให้ด้านยาวสุด ≤ max (คงสัดส่วน) → คืน Blob
 // เปิดไม่ได้ = ImageOpenError บอกสาเหตุ (ไฟล์ว่าง/อ่านไม่ได้/TIFF/PSD/ไฟล์เสีย…) · HEIC แปลงเป็น JPG ก่อน — lib/image-decode
@@ -71,7 +114,7 @@ export async function uploadResizedImage(file: File, opts?: { folder?: string; m
   return uploadPreparedImage(prepared, { folder: opts?.folder, fileName: file.name });
 }
 
-export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1600, hideList = false }: {
+export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1600, hideList = false, library = true, libraryKey, usage, contextLabel }: {
   images: Img[];
   /** original = ไฟล์ต้นฉบับก่อนย่อ (เช่น ป๊อปโพสต์ส่งต้นฉบับต่อขึ้น Google Drive) — ไม่ใช้ก็ไม่ต้องรับ */
   onAttach: (r: { r2_key: string; file_name: string; content_type: string; size_bytes: number }, original?: File) => Promise<void>;
@@ -79,11 +122,31 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
   pushToast: ToastFn;
   maxSize?: number;   // ด้านยาวสุดที่ย่อก่อนอัป (ดีฟอลต์ 1600)
   hideList?: boolean; // true = โชว์แค่ช่องอัปโหลด (รูปไปโชว์ที่อื่นแล้ว เช่น คลังรูปของคอนเทนต์ — กันโชว์ซ้ำ)
+  library?: boolean;  // false = ซ่อนปุ่ม "เลือกจากคลังรูป" (ช่องที่ต้องการรูปถ่ายใหม่เท่านั้น)
+  libraryKey?: string; // ชื่อจุด สำหรับจำอัลบั้มล่าสุด/อัลบั้มโปรด (ไม่ใส่ = "image-attach")
+  usage?: ImageAttachUsage; // บันทึก "รูปนี้ถูกใช้ที่ไหน" ในคลังกลาง
+  contextLabel?: string;    // บอกในตัวเลือกคลังว่าเลือกให้อะไร เช่น เลขงาน
 }) {
   const t = useT();
   const [up, setUp] = useState<UploadProgressState | null>(null);   // กำลังอัป → ของกลาง UploadProgress
   const [lbIndex, setLbIndex] = useState(-1);   // รูปที่กำลังเปิดดูเต็มจอ (-1 = ปิด)
+  const [libOpen, setLibOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const keys = images.flatMap((im) => (im.r2_key ? [im.r2_key] : []));
+  useAssetUsageSync(usage, keys);
+
+  // เลือกจากคลัง → แนบทีละรูปตามลำดับที่กด · รูปที่อยู่ในช่องแล้วข้าม
+  const attachFromLibrary = async (assets: AssetRow[]) => {
+    setLibOpen(false);
+    const { fresh, skipped } = splitLibraryPicks(assets, keys);
+    if (skipped) pushToast("info", tr(`ข้าม ${skipped} รูปที่แนบอยู่แล้ว`, `Skipped ${skipped} already attached`));
+    for (const [i, a] of fresh.entries()) {
+      setUp({ label: tr("กำลังแนบรูปจากคลัง", "Attaching from library"), name: a.file_name || a.title, count: { current: i + 1, total: fresh.length }, pct: fresh.length > 1 ? Math.round((i / fresh.length) * 100) : null });
+      try { await onAttach({ r2_key: a.r2_key, file_name: a.file_name || a.title, content_type: a.content_type || "image/jpeg", size_bytes: a.size_bytes ?? 0 }); }
+      catch (e) { pushToast("error", tr("แนบรูปไม่สำเร็จ: ", "Attach failed: ") + (e as Error).message); }
+    }
+    setUp(null);
+  };
 
   // รูปที่มีในคลังแล้ว → ถาม "ใช้รูปเดิม / อัปโหลดใหม่" ก่อนส่ง (ของกลาง uploadImagesWithDupCheck) · รูปที่แนบอยู่แล้ว → เสนอ "ข้าม"
   const handleFiles = async (files: FileList | File[]) => {
@@ -134,8 +197,11 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
         onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
         className="border border-dashed border-slate-300 rounded-lg p-2.5 text-center text-xs text-slate-400">
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
-        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <PhotoCaptureButtons capture={cap} size="sm" /> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button> <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
+        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && <LibraryButton touch onClick={() => setLibOpen(true)} />}</> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
         {cap.ui}
+        {libOpen && <AssetPicker open onClose={() => setLibOpen(false)} multiple typeFilter="image" rememberAlbum
+          title={t("เลือกรูปจากคลัง", "Pick images from library")} favoriteKey={libraryKey ?? "image-attach"}
+          contextLabel={contextLabel} markedKeys={keys} onSelect={(a) => void attachFromLibrary(a)} />}
       </div>
       {!hideList && images.length > 0 && (
         <div className="grid grid-cols-4 gap-2 mt-2">
@@ -157,14 +223,20 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
 // ImageAttachKeys (ของกลาง) — แนบรูปหลายรูปแบบเก็บเป็น "array ของ r2_key" (ไม่ผูกตาราง attachment)
 // เหมาะกับ field ในฟอร์ม/หน้ารายละเอียด (เช่น รูปประกอบบรีฟของงาน) · ย่อ ≤maxSize อัตโนมัติ · ลาก/วาง/เลือกไฟล์
 // ============================================================
-export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", maxSize = 1600, disabled }: {
+export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", maxSize = 1600, disabled, library = true, libraryKey, usage, contextLabel }: {
   value: string[];
   onChange: (keys: string[]) => void;
   folder?: string;
   maxSize?: number;
   disabled?: boolean;
+  library?: boolean;   // false = ซ่อนปุ่ม "เลือกจากคลังรูป"
+  libraryKey?: string; // ชื่อจุด สำหรับจำอัลบั้มล่าสุด (ไม่ใส่ = folder)
+  usage?: ImageAttachUsage;
+  contextLabel?: string;
 }) {
   const t = useT();
+  const [libOpen, setLibOpen] = useState(false);
+  useAssetUsageSync(usage, value);
   const [up, setUp] = useState<UploadProgressState | null>(null);   // กำลังอัป → ของกลาง UploadProgress
   const [err, setErr] = useState<string | null>(null);
   const [lbIndex, setLbIndex] = useState(-1);
@@ -212,9 +284,18 @@ export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", ma
         onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
         className="border border-dashed border-slate-300 rounded-lg p-2.5 text-center text-xs text-slate-400">
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
-        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <PhotoCaptureButtons capture={cap} size="sm" /> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button type="button" onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button> <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
+        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && !disabled && <LibraryButton touch onClick={() => setLibOpen(true)} />}</> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button type="button" onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && !disabled && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
         {cap.ui}
       </div>
+      {libOpen && <AssetPicker open onClose={() => setLibOpen(false)} multiple typeFilter="image" rememberAlbum
+        title={t("เลือกรูปจากคลัง", "Pick images from library")} favoriteKey={libraryKey ?? `image-attach:${folder}`}
+        contextLabel={contextLabel} markedKeys={value}
+        onSelect={(assets) => {
+          setLibOpen(false);
+          const { fresh, skipped } = splitLibraryPicks(assets, valRef.current);
+          setErr(skipped ? tr(`ข้าม ${skipped} รูปที่อยู่ในช่องแล้ว`, `Skipped ${skipped} already added`) : null);
+          if (fresh.length) onChange([...valRef.current, ...fresh.map((a) => a.r2_key)]);
+        }} />}
       {err && <p className="text-[11px] text-red-500 mt-1">{err}</p>}
       {value.length > 0 && (
         <div className="grid grid-cols-4 gap-2 mt-2">
