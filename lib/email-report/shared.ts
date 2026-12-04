@@ -406,6 +406,36 @@ export const EMAIL_REPORT_SOURCES: EmailReportSourceDef[] = [
     defaultDays: [1, 2, 3, 4, 5, 6, 7], defaultTime: "09:00",
     monthly: true,
   },
+  {
+    key: "creative_tasks_pending", label: "งานใน Tasks ที่ค้าง (สรุปเช้า)",
+    description: "งานในแอปจัดการงานที่ยังไม่ปิด · ใกล้กำหนดก่อน · คนรับผิดชอบ · ลิงก์เปิดงาน · แยกงานที่ยังไม่มีคนรับไว้ท้าย — เหมาะส่งทุกเช้าเข้า Discord",
+    rowFields: [
+      { key: "cover", label: "รูปปก" }, { key: "code", label: "เลขงาน" }, { key: "who", label: "ผู้รับผิดชอบ" }, { key: "status", label: "สถานะ" },
+      { key: "brand", label: "แบรนด์" }, { key: "due", label: "กำหนดส่ง" }, { key: "flag", label: "ป้าย (เกิน/ใกล้กำหนด/ไม่ขยับ)" }, { key: "open", label: "ปุ่ม \"เปิดงาน\"" },
+    ],
+    defaultRowFields: ["who", "status", "due", "flag", "open"],
+    stats: [
+      { key: "total", label: "ค้างทั้งหมด" }, { key: "overdue", label: "เกินกำหนด" }, { key: "due_soon", label: "ใกล้กำหนด" },
+      { key: "no_owner", label: "ไม่มีคนรับผิดชอบ" }, { key: "stale", label: "ไม่ขยับเกิน {stale_days} วัน" }, { key: "by_status", label: "แยกตามสถานะ" },
+    ],
+    defaultStats: ["total", "overdue", "due_soon", "no_owner"],
+    groupBy: [
+      { key: "status", label: "สถานะ (งานที่ยังไม่มีคนรับแยกไว้ท้าย)" }, { key: "status_all", label: "สถานะ (รวมทุกงาน)" },
+      { key: "urgency", label: "ความด่วน (ใกล้กำหนด → เกินกำหนด)" }, { key: "person", label: "คนรับผิดชอบ" }, { key: "brand", label: "แบรนด์" }, { key: "none", label: "ไม่จัดกลุ่ม" },
+    ],
+    sortBy: [
+      { key: "urgent_compact", label: "ด่วนก่อน + ย่องานที่เกินกำหนดนานกว่า 30 วันเป็นบรรทัดเดียว" }, { key: "urgent", label: "ด่วนก่อน (โชว์ทุกงาน)" },
+      { key: "due", label: "กำหนดส่งใกล้สุดก่อน" }, { key: "newest", label: "งานใหม่สุดก่อน" },
+    ],
+    subjectTokens: [
+      { key: "จำนวน", label: "งานค้าง" }, { key: "เกินกำหนด", label: "เกินกำหนดกี่งาน" },
+      { key: "ใกล้กำหนด", label: "ใกล้กำหนดกี่งาน" }, { key: "ไม่มีคนรับ", label: "ไม่มีคนรับกี่งาน" },
+    ],
+    defaultSubject: "งานค้างเช้านี้ {จำนวน} งาน · {วันที่}",
+    filterUi: [],
+    channels: ["email", "line", "discord"],
+    defaultDays: [1, 2, 3, 4, 5, 6], defaultTime: "08:30",
+  },
 ];
 /** ช่องทางที่แหล่งข้อมูลนี้รองรับ (เรียงตาม REPORT_CHANNELS) */
 export const sourceChannels = (key: string) => {

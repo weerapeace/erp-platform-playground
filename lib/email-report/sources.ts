@@ -17,6 +17,7 @@ import { describeDays, normalizeReportOptions, type EmailReportFilters, type Ema
 import { teamPlanWeekly } from "@/lib/email-report/source-team-plan";
 import { platformSalesDaily } from "@/lib/email-report/source-platform-sales";
 import { deadStockMonthly } from "@/lib/email-report/source-dead-stock";
+import { creativeTasksPending } from "@/lib/email-report/source-creative-tasks";
 import { renderReportEmail, type BuiltReport, type ReportPart, type ReportRow, type ReportSection, type ReportStat, type ReportTone } from "@/lib/email-report/render";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -268,6 +269,7 @@ const SOURCES: Record<string, SourceFn> = {
   team_plan_weekly: teamPlanWeekly,   // 📋 สรุปแผนงานทีมรายสัปดาห์ (lib/email-report/source-team-plan)
   platform_sales_daily: platformSalesDaily,   // 📈 ยอดขายแพลตฟอร์มรายวัน แบบตาราง (lib/email-report/source-platform-sales)
   dead_stock_monthly: deadStockMonthly,   // 💤 สินค้าจมทุน + ขายดีประจำเดือน ส่งวันที่ 1 (lib/email-report/source-dead-stock)
+  creative_tasks_pending: creativeTasksPending,   // 🗂 งานใน Tasks ที่ค้าง สรุปเช้า (lib/email-report/source-creative-tasks) [CH-63b5fa]
 };
 
 /** ประกอบรายงาน (ข้อมูลล้วน ไม่ทำอีเมล) — ป๊อปตอนเข้า ERP ใช้ตัวนี้ */
