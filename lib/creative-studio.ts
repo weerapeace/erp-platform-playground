@@ -47,15 +47,34 @@ export function canSetStatus(from: StudioStatus, to: StudioStatus, perms: { appr
 }
 
 // ─── ขนาดแพลตฟอร์ม ─────────────────────────────────────────────────────────
-export type StudioSize = { key: string; label: string; w: number; h: number };
+/** เขตปลอดภัย = ส่วนที่ปุ่ม/ชื่อบัญชีของแอปบัง (สัดส่วน 0–0.45 ของแต่ละด้าน) — รอบ 6 ข้อ 5 */
+export type SafeZone = { t: number; r: number; b: number; l: number };
+export type StudioSize = { key: string; label: string; w: number; h: number; safe?: SafeZone };
 
+/** เขตปลอดภัยของคลิป/สตอรีแนวตั้ง (TikTok · IG story/Reels): บนชื่อบัญชี ~12% · ล่างคำบรรยาย+ปุ่ม ~20% · ขวาปุ่มไลก์ ~12% */
+export const VERTICAL_SAFE: SafeZone = { t: 0.12, r: 0.12, b: 0.2, l: 0.04 };
+
+/** รอบ 6 ข้อ 4: ชุดขนาดแพลตฟอร์มเริ่มต้น (หัวหน้าแก้/เรียง/เอาออกได้ที่ ⚙️ — เก็บ ui_config studio_sizes) */
 export const DEFAULT_STUDIO_SIZES: StudioSize[] = [
-  { key: "ig_post", label: "IG post", w: 1080, h: 1350 },
-  { key: "ig_story", label: "IG story", w: 1080, h: 1920 },
-  { key: "square", label: "Shopee / Lazada 1:1", w: 1080, h: 1080 },
+  { key: "shopee", label: "Shopee 1:1", w: 1080, h: 1080 },
+  { key: "lazada", label: "Lazada 1:1", w: 1080, h: 1080 },
+  { key: "tiktok", label: "TikTok 9:16", w: 1080, h: 1920, safe: VERTICAL_SAFE },
+  { key: "ig_post", label: "IG post 4:5", w: 1080, h: 1350 },
+  { key: "ig_story", label: "IG story 9:16", w: 1080, h: 1920, safe: VERTICAL_SAFE },
   { key: "web_banner", label: "เว็บแบนเนอร์", w: 1920, h: 600 },
   { key: "line", label: "LINE", w: 1040, h: 1040 },
 ];
+
+const clampSafe = (n: unknown) => { const v = Number(n); return Number.isFinite(v) ? Math.min(0.45, Math.max(0, Math.round(v * 1000) / 1000)) : 0; };
+/** ตรวจเขตปลอดภัย · ทุกด้าน 0 = ไม่มี (คืน undefined) */
+export function cleanSafe(raw: unknown): SafeZone | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const z = { t: clampSafe(r.t), r: clampSafe(r.r), b: clampSafe(r.b), l: clampSafe(r.l) };
+  return z.t || z.r || z.b || z.l ? z : undefined;
+}
+/** เขตปลอดภัยของขนาดนี้ (ไม่มี = ทุกด้าน 0) */
+export const safeOf = (s: Pick<StudioSize, "safe">): SafeZone => s.safe ?? { t: 0, r: 0, b: 0, l: 0 };
 
 const SIZE_KEY_RE = /^[a-z0-9_-]{1,40}$/;
 
@@ -76,7 +95,8 @@ export function cleanSizes(raw: unknown, opts: { allowEmpty?: boolean } = {}): {
     let k = key, n = 2;
     while (seen.has(k)) k = `${key}_${n++}`;
     seen.add(k);
-    out.push({ key: k, label, w, h });
+    const safe = cleanSafe(r.safe);
+    out.push(safe ? { key: k, label, w, h, safe } : { key: k, label, w, h });
   }
   if (!out.length && !opts.allowEmpty) return { ok: false, error: "เลือกขนาดอย่างน้อย 1 แบบ" };
   return { ok: true, sizes: out };

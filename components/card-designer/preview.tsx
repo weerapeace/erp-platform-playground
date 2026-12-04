@@ -38,6 +38,19 @@ export function ScreenMarks({ doc, k, fold, labels = true, sampleOn = false }: {
   );
 }
 
+/** Creative Studio รอบ 6: แถบแดงจาง = ส่วนที่ปุ่ม/ชื่อบัญชีของแอปบัง (สัดส่วนต่อด้าน) · บนจอเท่านั้น ไม่ติดตอนส่งออก */
+export function SafeAreaMarks({ safe }: { safe: { t: number; r: number; b: number; l: number } }) {
+  const band = "pointer-events-none absolute bg-rose-500/15";
+  return (
+    <>
+      {safe.t > 0 && <div className={`${band} left-0 top-0 w-full border-b border-dashed border-rose-400`} style={{ height: `${safe.t * 100}%` }} title="ส่วนที่แอปบัง (ชื่อบัญชี)" />}
+      {safe.b > 0 && <div className={`${band} bottom-0 left-0 w-full border-t border-dashed border-rose-400`} style={{ height: `${safe.b * 100}%` }} title="ส่วนที่แอปบัง (คำบรรยาย/ปุ่ม)" />}
+      {safe.r > 0 && <div className={`${band} right-0 border-l border-dashed border-rose-400`} style={{ width: `${safe.r * 100}%`, top: `${safe.t * 100}%`, bottom: `${safe.b * 100}%` }} title="ส่วนที่แอปบัง (ปุ่มไลก์/แชร์)" />}
+      {safe.l > 0 && <div className={`${band} left-0`} style={{ width: `${safe.l * 100}%`, top: `${safe.t * 100}%`, bottom: `${safe.b * 100}%` }} />}
+    </>
+  );
+}
+
 // ─── โหลดฟอนต์ (Google + ฟอนต์ที่อัปโหลด) ครั้งเดียวต่อหน้า ───
 export function useCardFonts(uploaded: UploadedFont[] = []) {
   useEffect(() => {
@@ -94,7 +107,7 @@ export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, n
 }
 
 /** พรีวิวการ์ด (ดูอย่างเดียว) — กว้างเต็มกล่องแม่ หรือกำหนด width (px) */
-export function CardPreview({ doc, width, className = "", maxHeight, marks = false, fold = null }: { doc: CardDoc; width?: number; className?: string; maxHeight?: number; /** โชว์กรอบช่องข้อความจากลูกค้า (บนจอเท่านั้น) */ marks?: boolean; /** เส้นรอยพับ (การ์ดพับ) */ fold?: { x?: number; y?: number } | null }) {
+export function CardPreview({ doc, width, className = "", maxHeight, marks = false, fold = null, safeArea = null }: { doc: CardDoc; width?: number; className?: string; maxHeight?: number; /** โชว์กรอบช่องข้อความจากลูกค้า (บนจอเท่านั้น) */ marks?: boolean; /** เส้นรอยพับ (การ์ดพับ) */ fold?: { x?: number; y?: number } | null; /** Studio: เขตที่แอปบัง */ safeArea?: { t: number; r: number; b: number; l: number } | null }) {
   const [ref, boxW] = useWidth<HTMLDivElement>();
   let k = (width ?? boxW) / doc.w;
   if (maxHeight && doc.h * k > maxHeight) k = maxHeight / doc.h;
@@ -107,6 +120,7 @@ export function CardPreview({ doc, width, className = "", maxHeight, marks = fal
           {bg && <img src={bg} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit }} />}
           {doc.els.filter((e) => !e.hidden).map((e) => <CardElView key={e.id} e={e} k={k} />)}
           {(marks || fold) && <ScreenMarks doc={marks ? doc : { ...doc, els: [] }} k={k} fold={fold} labels={false} />}
+          {safeArea && <SafeAreaMarks safe={safeArea} />}
         </div>
       )}
     </div>

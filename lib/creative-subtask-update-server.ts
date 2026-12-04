@@ -13,6 +13,7 @@ import { subtaskAssigneesMap, setSubtaskAssignees, notify, userIdsReviewers, rec
 import { terminalStatusKeys } from "@/lib/creative-statuses-server";
 import { applySubtaskSync, reverseSubtaskSync, restoreSkuImagesBackup } from "@/lib/subtask-sync";
 import { taskLiffLink } from "@/lib/line-task-view";
+import { syncDraftFromSubtask } from "@/lib/creative-studio-review-sync-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type SubtaskActor = { id: string | null; email: string | null; role: string };
@@ -277,6 +278,8 @@ export async function updateCreativeSubtask(
 
   // เลื่อนสถานะงานหลักอัตโนมัติตามงานย่อย (เมื่อสถานะงานย่อยเปลี่ยน) — best-effort
   if ("status" in patch) { try { await recomputeTaskStatusFromSubtasks(admin, id); } catch { /* ไม่ให้กระทบการบันทึกงานย่อย */ } }
+  // Creative Studio รอบ 6: งานย่อยจากแบบร่าง Studio → สถานะแบบร่างเปลี่ยนตาม (from_studio = กดมาจากหน้า Studio เอง ไม่ต้องวนกลับ)
+  if ("status" in patch && row && body.from_studio !== true) { try { await syncDraftFromSubtask(admin, row, { id: user?.id ?? null, email: user?.email ?? null }); } catch { /* best-effort */ } }
 
   const aMap = await subtaskAssigneesMap(admin, [subtaskId]);
   return R({ data: row ? { ...row, assignees: aMap.get(subtaskId) ?? [] } : null, error: null });

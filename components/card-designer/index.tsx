@@ -31,7 +31,7 @@ import { useBrandSwatches } from "@/lib/brand-swatches";
 import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
-import { CardElView as ElView, CardPreview, InlineTextEditor, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
+import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
 const ROLE_LABEL: Record<CardRole, string> = { message: "ข้อความจากลูกค้า", to: "ถึง", from: "จาก" };
@@ -54,7 +54,7 @@ let lastSample: { on: boolean; len: CardSampleLen } = { on: false, len: "short" 
 /** ช่องเสริมในแท็บ "เพิ่ม" — ใส่ชิ้นผ่านตัวนี้ = ลงประวัติย้อนได้ (Ctrl+Z) */
 export type CardDesignerAddApi = { doc: CardDoc; add: (els: CardEl[]) => void; commit: (next: CardDoc) => void };
 
-export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote, unit, sizeNote, plain = false, uploadFolder = "gift-cards", addSlot }: {
+export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460, fold = null, lockSize = false, faceNote, unit, sizeNote, plain = false, uploadFolder = "gift-cards", addSlot, safeArea = null, focus = null }: {
   value: CardDoc;
   onChange: (next: CardDoc) => void;
   uploadedFonts?: UploadedFont[];
@@ -76,6 +76,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   uploadFolder?: string;
   /** ช่องเสริมบนสุดของแท็บ "เพิ่ม" (เช่น รูปสินค้าของโปรเจกต์ · สีจากรูปตัวอย่าง) */
   addSlot?: (api: CardDesignerAddApi) => ReactNode;
+  /** Creative Studio รอบ 6: เขตที่ปุ่มแอปบัง (สัดส่วน 0–1 ของแต่ละด้าน) → แถบแดงจางบนจอ (ไม่ติดตอนส่งออก) */
+  safeArea?: { t: number; r: number; b: number; l: number } | null;
+  /** Creative Studio รอบ 6: เลือกชิ้นนี้ให้ (ปุ่ม "ไปที่ชิ้นนั้น" ในผลตรวจ) · n เปลี่ยน = เลือกซ้ำ */
+  focus?: { id: string; n: number } | null;
 }) {
   const U = unit?.per ?? 1, UL = unit?.label ?? "มม.";
   const ptFmt = unit ? (v: number) => `${Math.round(v * PT_MM * U)} ${UL}` : undefined;
@@ -93,6 +97,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const editStart = useRef<CardDoc | null>(null);
   const [guides, setGuides] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] });
   const [tab, setTab] = useState<"add" | "edit" | "layers">("add");
+  useEffect(() => { if (focus && value.els.some((e) => e.id === focus.id)) { setSel(focus.id); setTab("edit"); } }, [focus]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [picker, setPicker] = useState<null | "el" | "bg">(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -511,6 +516,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               ))}
             </div>
             <ScreenMarks doc={doc} k={k} fold={fold} sampleOn={sample.on} />
+            {safeArea && <SafeAreaMarks safe={safeArea} />}
             {editing && (() => {
               const e = doc.els.find((x) => x.id === editing.id);
               if (!e) return null;

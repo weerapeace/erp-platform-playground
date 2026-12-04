@@ -23,11 +23,14 @@ import { CardPreview, useCardFonts } from "@/components/card-designer/preview";
 import type { CardDesignerAddApi } from "@/components/card-designer";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { newImageEl, newTextEl, type CardDoc, type CardEl } from "@/lib/gift-card-design";
-import { docFontWarnings, type DraftInsert } from "@/lib/creative-studio-type";
+import type { DraftInsert } from "@/lib/creative-studio-type";
 import type { StudioListRow, StudioSize } from "@/lib/creative-studio";
 import {
   adaptDoc, draftStatusInfo, studioScale, type DraftStatus, type StudioDraft,
 } from "@/lib/creative-studio-drafts";
+import { checkSummary, runChecks, withLogo, withPrice, type CheckItem } from "@/lib/creative-studio-check";
+import { apiFetch } from "@/lib/api";
+import { CheckGate, CheckStrip, ResizeModal, useChecks, type ExportAction } from "./check-panel";
 import { studioWrite } from "./use-studio";
 import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
@@ -73,7 +76,10 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const fontsApi = useBrandFonts();
   const uploadedFonts = useMemo(() => uploadedOf(fontsApi.fonts), [fontsApi.fonts]);
   useCardFonts(uploadedFonts);
-  const [fontWarn, setFontWarn] = useState<{ blocked: string[]; go: () => void } | null>(null);
+  /** รอบ 6: ป๊อปตรวจก่อนส่งออก · จัดขนาดอื่น · ชิ้นที่ผลตรวจชี้ */
+  const [gate, setGate] = useState<{ action: ExportAction; go: () => void } | null>(null);
+  const [resizeOpen, setResizeOpen] = useState(false);
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
 
   const draft = drafts.find((d) => d.id === selId) ?? null;
   useEffect(() => {
@@ -113,11 +119,37 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
     onInserted?.();
   }, [insert, api.loading, drafts.length, doc, can.edit, setDoc, size, toast, onInserted]);
 
-  /** รอบ 5 ข้อ 3: มีฟอนต์ "ห้ามใช้ขาย" ในเวอร์ชันนี้ → ถามก่อนบันทึกรูป/ส่ง Photoshop */
-  const guardFonts = (go: () => void) => {
-    const d = draftRef.current;
-    const w = d ? docFontWarnings(Object.values(docsOf(d)), fontsApi.fonts) : { blocked: [] as string[] };
-    if (w.blocked.length) setFontWarn({ blocked: w.blocked, go }); else go();
+  // ── รอบ 6: ตรวจก่อนส่ง (ตรวจสดทุกครั้งที่แก้ · ข้อมูลตั้งต้นโหลดครั้งเดียว) ──
+  const checksApi = useChecks(project.id, draft?.id ?? null);
+  const checkCtx = checksApi.data?.ctx ?? null;
+  const checkItems: CheckItem[] = useMemo(() => {
+    if (!draft || !checkCtx) return [];
+    // ฟอนต์ล่าสุดจากทะเบียน (แก้สิทธิ์ในแท็บตัวหนังสือแล้วเห็นทันที)
+    const fonts = fontsApi.fonts.length ? fontsApi.fonts.map((f) => ({ id: f.id, name: f.name, license: f.license })) : checkCtx.fonts;
+    return runChecks(docsOf(draft), draft.sizes, { ...checkCtx, fonts });
+  }, [draft, checkCtx, docsOf, fontsApi.fonts]);
+  const resizeTargets = useMemo(() => (draft && size ? draft.sizes.filter((s) => s.key !== size.key) : []), [draft, size]);
+  /** ก่อนส่งออก/ส่งตรวจ: ผ่าน = ไปต่อ · ไม่ผ่าน = ป๊อปตรวจ (ข้อต้องแก้ไปต่อไม่ได้ · ข้อเตือนข้ามได้พร้อมเหตุผล) */
+  const guardChecks = (action: ExportAction, go: () => void) => {
+    if (!checkCtx) { toast.warning(checksApi.error ? `ตรวจไม่ได้: ${checksApi.error}` : "กำลังเตรียมตัวตรวจ ลองอีกครั้ง"); if (checksApi.error) void checksApi.reload(); return; }
+    const s = checkSummary(checkItems);
+    if (!s.block.length && !s.warn.length) go(); else setGate({ action, go });
+  };
+  /** ปุ่ม "แก้ให้" — แก้งานในหน้า (ยังไม่บันทึก) · ย้อนได้จากแจ้งผล */
+  const applyFix = async (item: CheckItem) => {
+    const d = draftRef.current; const fix = item.fix; if (!d || !fix) return;
+    if (fix.kind === "focus") { setSizeKey(fix.spot.sizeKey); setFocus({ id: fix.spot.elId, n: Date.now() }); if (phone) setPhoneEdit(true); return; }
+    if (!can.edit) { toast.error("คุณไม่มีสิทธิ์แก้แบบร่างนี้"); return; }
+    const cur = docsOf(d);
+    let next = cur;
+    if (fix.kind === "logo") {
+      const key = checkCtx?.logoKey; if (!key) return;
+      const ratio = await ratioOf(img(key, 400));
+      next = { ...cur };
+      for (const s of d.sizes) if (fix.sizeKeys.includes(s.key) && cur[s.key]) next[s.key] = withLogo(cur[s.key], s, key, ratio);
+    } else if (fix.kind === "price") next = withPrice(cur, fix.from, fix.to);
+    setWork((w) => ({ ...w, [d.id]: { docs: next, base: w[d.id]?.base ?? d.updated_at } }));
+    toast.undo(`${item.fixLabel} แล้ว — ยังไม่บันทึก`, () => setWork((w) => ({ ...w, [d.id]: { docs: cur, base: w[d.id]?.base ?? d.updated_at } })), { ms: 8000 });
   };
 
   // ── บันทึก (ย้อนได้) ──
@@ -171,13 +203,41 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const setStatus = async (to: DraftStatus) => {
     const d = draftRef.current; if (!d) return;
     if (isDirty(d) && to === "review") { toast.warning("บันทึกงานก่อนส่งตรวจ"); return; }
+    if (to === "review") { guardChecks("review", () => void (checksApi.data?.task ? submitReview(d) : doSetStatus(d, to))); return; }
+    await doSetStatus(d, to);
+  };
+  const doSetStatus = async (d: StudioDraft, to: DraftStatus) => {
     const from = d.status;
     try {
       await patch(d, { status: to });
-      toast.undo(`เปลี่ยนเป็น "${draftStatusInfo(to).th}" แล้ว`, async () => {
-        try { const cur = drafts.find((x) => x.id === d.id) ?? d; await patch(cur, { status: from }); } catch (e) { toast.error((e as Error).message); }
+      void checksApi.reload();
+      toast.undo(`เปลี่ยนเป็น "${draftStatusInfo(to).th}" แล้ว${checksApi.data?.subtask ? " (งานย่อยในใบงานเปลี่ยนตาม)" : ""}`, async () => {
+        try { const cur = drafts.find((x) => x.id === d.id) ?? d; await patch(cur, { status: from }); void checksApi.reload(); } catch (e) { toast.error((e as Error).message); }
       });
     } catch (e) { toast.error((e as Error).message); }
+  };
+  /** รอบ 6 ข้อ 3: ส่งตรวจในคิวใบงาน Creative — รูป JPG ทุกขนาด → งานย่อย "รออนุมัติ" (ย้อน = ถอนกลับเป็นร่าง → ยกเลิกงานย่อย) */
+  const submitReview = async (d: StudioDraft) => {
+    setBusy("review");
+    try {
+      const { cardToPngBlob } = await import("@/lib/gift-card-png");
+      const images: { r2_key: string; file_name: string; label: string }[] = [];
+      for (const s of d.sizes) {
+        const jpg = await toJpg(await cardToPngBlob(d.docs[s.key], studioScale(s)), d.docs[s.key].bg.color);
+        const name = `${project.name} ${d.name} ${s.label} ${s.w}x${s.h}.jpg`.replace(/[\\/:*?"<>|]/g, "-");
+        const fd = new FormData(); fd.append("file", new File([jpg], name, { type: "image/jpeg" })); fd.append("folder", "studio-review"); fd.append("no_library", "1");
+        const up = await (await apiFetch("/api/admin/upload", { method: "POST", body: fd })).json().catch(() => ({}));
+        if (!up.r2_key) throw new Error(up.error || `อัปรูป ${s.label} ไม่สำเร็จ`);
+        images.push({ r2_key: up.r2_key, file_name: name, label: s.label });
+      }
+      const j = await studioWrite<{ data: StudioDraft }>(`/api/studio/drafts/${d.id}/review`, "POST", { images });
+      api.upsert(j.data); void checksApi.reload();
+      const t = checksApi.data?.task;
+      toast.undo(`ส่งตรวจแล้ว — งานย่อยรออนุมัติในใบงาน ${t?.task_no ?? ""} ${t?.title ?? ""}`.trim(), async () => {
+        try { await patch(j.data, { status: "draft" }); void checksApi.reload(); toast.success("ถอนการส่งตรวจแล้ว"); } catch (e) { toast.error((e as Error).message); }
+      }, { ms: 10000 });
+    } catch (e) { toast.error((e as Error).message || "ส่งตรวจไม่สำเร็จ"); }
+    finally { setBusy(null); }
   };
   const remove = async () => {
     const d = draftRef.current; if (!d) return;
@@ -193,14 +253,13 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
     finally { setBusy(null); }
   };
 
-  // ── ข้อ 2: สร้างขนาดอื่นจากขนาดที่เปิดอยู่ (ทับขนาดอื่นในหน้า ยังไม่บันทึก · ย้อนได้) ──
-  const fillOtherSizes = () => {
-    const d = draftRef.current; if (!d || !size || !doc) return;
+  // ── ข้อ 2 + รอบ 6 ข้อ 4–6: สร้างขนาดอื่นจากขนาดที่เปิดอยู่ — เลือกแบบจัดต่อขนาดในป๊อป (ทับขนาดอื่นในหน้า ยังไม่บันทึก · ย้อนได้) ──
+  const applyResize = (fresh: Record<string, CardDoc>) => {
+    const d = draftRef.current; if (!d || !size) return;
     const cur = docsOf(d);
-    const next = { ...cur };
-    for (const s of d.sizes) if (s.key !== size.key) next[s.key] = adaptDoc(doc, s);
-    setWork((w) => ({ ...w, [d.id]: { docs: next, base: w[d.id]?.base ?? d.updated_at } }));
-    toast.undo(`จัด ${d.sizes.length - 1} ขนาดตาม "${size.label}" แล้ว — เปิดดูแต่ละขนาดแล้วเกลี่ยต่อ (ยังไม่บันทึก)`, () => {
+    setWork((w) => ({ ...w, [d.id]: { docs: { ...cur, ...fresh }, base: w[d.id]?.base ?? d.updated_at } }));
+    setResizeOpen(false);
+    toast.undo(`จัด ${Object.keys(fresh).length} ขนาดตาม "${size.label}" แล้ว — เปิดดูแต่ละขนาดแล้วเกลี่ยต่อ (ยังไม่บันทึก)`, () => {
       setWork((w) => ({ ...w, [d.id]: { docs: cur, base: w[d.id]?.base ?? d.updated_at } }));
     }, { ms: 10000 });
   };
@@ -261,6 +320,25 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       {can.edit && draft.status === "review" && !can.approve && <button type="button" className={btn} onClick={() => void setStatus("draft")}>ถอนกลับเป็นร่าง</button>}
     </>
   );
+  // รอบ 6: แถบผลตรวจ + ชิปใบงานที่ผูก (ส่งตรวจ = งานย่อยในใบงานนี้)
+  const linkedTask = checksApi.data?.task ?? null;
+  const linkedSub = checksApi.data?.subtask ?? null;
+  const SUB_TH: Record<string, string> = { todo: "ยังไม่ส่ง", in_progress: "กำลังทำ", submitted: "รออนุมัติ", approved: "อนุมัติแล้ว", revision_requested: "ส่งกลับแก้", canceled: "ยกเลิก" };
+  const checkBar = draft && (
+    <div className="space-y-1">
+      <CheckStrip items={checkItems} onFix={(i) => void applyFix(i)} phone={phone} loading={checksApi.loading} error={checksApi.error} canFix={can.edit} />
+      {linkedTask && (
+        <a href={`/tasks?task=${linkedTask.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-slate-500 hover:text-violet-700">
+          <Icon name="link" /> ส่งตรวจเข้าใบงาน {linkedTask.task_no ?? ""} {linkedTask.title ?? ""}{linkedSub ? ` · งานย่อย: ${SUB_TH[linkedSub.status] ?? linkedSub.status}` : ""}
+        </a>
+      )}
+    </div>
+  );
+  const checkModals = draft && <>
+    {gate && <CheckGate open action={gate.action} items={checkItems} draftId={draft.id} canFix={can.edit}
+      onFix={(i) => void applyFix(i)} onClose={() => setGate(null)} onProceed={() => { const g = gate.go; setGate(null); g(); }} />}
+    {resizeOpen && size && doc && <ResizeModal open onClose={() => setResizeOpen(false)} src={doc} from={size} targets={resizeTargets} onApply={(docs) => applyResize(docs)} />}
+  </>;
 
   const sizeChips = draft && (
     <div className="flex flex-wrap items-center gap-1">
@@ -289,11 +367,12 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         </div>
         {draft && st && <div className="flex items-center gap-2 text-[13px] text-slate-500"><ToneChip tone={st.tone}>{st.th}</ToneChip>{draft.updated_by_name ? `แก้ล่าสุด ${draft.updated_by_name}` : ""}</div>}
         {sizeChips}
-        {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} /></div>}
+        {checkBar}
+        {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} safeArea={size?.safe ?? null} /></div>}
         <div className="grid grid-cols-2 gap-2">
           {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> แก้ข้อความ / รูป</button>}
-          <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "บันทึกรูป"}</button>
-          <button type="button" className={btn} onClick={() => guardFonts(() => setPsOpen(true))}><Icon name="design" /> ส่งไป Photoshop</button>
+          <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "บันทึกรูป"}</button>
+          <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))}><Icon name="design" /> ส่งไป Photoshop</button>
           {statusButtons}
         </div>
         {dirty && <div className="flex gap-2"><SaveButton onSave={save} block label="บันทึกงาน" /><button type="button" className={btn} onClick={discard}>ทิ้งที่แก้</button></div>}
@@ -302,7 +381,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
         {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone />}
-        {fontWarn && <ConfirmDialog open onClose={() => setFontWarn(null)} onConfirm={() => { const g = fontWarn.go; setFontWarn(null); g(); }} title="มีฟอนต์ที่ห้ามใช้ขาย" message={`ฟอนต์ ${fontWarn.blocked.join(", ")} ตั้งสิทธิ์ไว้ว่า "ห้ามใช้ขาย" — งานขายของ/โฆษณาไม่ควรใช้ เปลี่ยนฟอนต์ก่อน หรือส่งออกต่อเพื่อใช้ภายใน`} confirmText="ส่งออกต่อ" />}
+        {checkModals}
       </div>
     );
   }
@@ -346,9 +425,9 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
                 <SaveButton onSave={save} disabled={!dirty} size="sm" label={dirty ? "บันทึก" : "บันทึกแล้ว"} />
                 <button type="button" className={btn} disabled={busy === "copy"} onClick={() => void saveAsNew()} title="ก๊อปเป็นเวอร์ชันใหม่ เวอร์ชันนี้ไม่เปลี่ยน"><Icon name="copy" /> เวอร์ชันใหม่</button>
               </>}
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("png"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "PNG"}</button>
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardFonts(() => void exportAll("jpg"))}>JPG</button>
-              <button type="button" className={btn} onClick={() => guardFonts(() => setPsOpen(true))} title="ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น"><Icon name="design" /> Photoshop</button>
+              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("png", () => void exportAll("png"))}><Icon name="download" /> {busy === "png" ? "กำลังสร้าง…" : "PNG"}</button>
+              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}>JPG</button>
+              <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))} title="ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น"><Icon name="design" /> Photoshop</button>
               {can.edit && <button type="button" className={btn} onClick={() => setTplOpen(true)} title="บันทึกแบบร่างนี้เป็นแม่แบบของแบรนด์"><Icon name="bookmark" /> เป็นแม่แบบ</button>}
               {statusButtons}
               {can.edit && <button type="button" className={`${btn} text-rose-600`} onClick={() => setDelOpen(true)}><Icon name="trash" /></button>}
@@ -357,13 +436,14 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         )}
         <div className="flex flex-wrap items-center gap-2">
           {sizeChips}
-          {can.edit && draft && draft.sizes.length > 1 && <button type="button" className="text-[12px] text-violet-600 hover:underline" onClick={fillOtherSizes} title="ขนาดอื่นในเวอร์ชันนี้จะถูกจัดใหม่ตามขนาดที่เปิดอยู่ (ย้อนได้)">สร้างขนาดอื่นจากขนาดนี้</button>}
+          {can.edit && draft && draft.sizes.length > 1 && <button type="button" className="text-[12px] text-violet-600 hover:underline" onClick={() => setResizeOpen(true)} title="เลือกแบบจัดของแต่ละขนาด ดูตัวอย่างก่อนใช้ (ย้อนได้)">สร้างขนาดอื่นจากขนาดนี้</button>}
         </div>
+        {checkBar}
         {draft && size && doc && (
           can.edit
             ? <CardDesigner key={`${draft.id}:${size.key}`} value={doc} onChange={setDoc} height={560} lockSize plain uploadFolder="studio" uploadedFonts={uploadedFonts}
-                unit={{ per: studioScale(size), label: "px" }} sizeNote={`ขนาด ${sizeLabel(size)} px · เพิ่ม/ลดขนาดที่ปุ่ม "+ ขนาด"`} addSlot={addSlot} />
-            : <div className="rounded-xl bg-slate-100 p-3"><CardPreview doc={doc} className="mx-auto" maxHeight={560} /></div>
+                unit={{ per: studioScale(size), label: "px" }} sizeNote={`ขนาด ${sizeLabel(size)} px · เพิ่ม/ลดขนาดที่ปุ่ม "+ ขนาด"`} addSlot={addSlot} safeArea={size.safe ?? null} focus={focus} />
+            : <div className="rounded-xl bg-slate-100 p-3"><CardPreview doc={doc} className="mx-auto" maxHeight={560} safeArea={size.safe ?? null} /></div>
         )}
       </section>
 
@@ -371,7 +451,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
       {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} />}
-      {fontWarn && <ConfirmDialog open onClose={() => setFontWarn(null)} onConfirm={() => { const g = fontWarn.go; setFontWarn(null); g(); }} title="มีฟอนต์ที่ห้ามใช้ขาย" message={`ฟอนต์ ${fontWarn.blocked.join(", ")} ตั้งสิทธิ์ไว้ว่า "ห้ามใช้ขาย" — งานขายของ/โฆษณาไม่ควรใช้ เปลี่ยนฟอนต์ก่อน หรือส่งออกต่อเพื่อใช้ภายใน`} confirmText="ส่งออกต่อ" />}
+      {checkModals}
       {draft && <>
         <RenameModal open={renameOpen} onClose={() => setRenameOpen(false)} title="เปลี่ยนชื่อแบบร่าง" value={draft.name}
           onSave={async (name) => { const before = draft.name; await patch(draft, { name }); setRenameOpen(false); toast.undo("เปลี่ยนชื่อแล้ว", async () => { const cur = draftRef.current; if (cur) await patch(cur, { name: before }); }); }} />

@@ -16,6 +16,7 @@ import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
 import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_VIEW, cleanSizes, isUuid } from "@/lib/creative-studio";
 import { STUDIO_DRAFTS_TABLE, canSetDraftStatus, cleanDocs, cleanDraftName, cleanDraftSizes, isDraftStatus, type DraftStatus } from "@/lib/creative-studio-drafts";
 import { loadStudioDrafts } from "@/lib/creative-studio-server";
+import { reviewActorFrom, syncSubtaskFromDraft } from "@/lib/creative-studio-review-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -84,6 +85,12 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     const ok = canSetDraftStatus(from, body.status, { approve: await apiCan(request, STUDIO_APPROVE) });
     if (!ok.ok) return bad(ok.error, 403);
     patch.status = body.status;
+    // รอบ 6: แบบร่างที่ส่งตรวจในใบงาน Creative → งานย่อยเปลี่ยนตาม (อนุมัติ/ขอแก้ ใช้กติกาสิทธิ์งานย่อยเดิม · ไม่ผ่าน = ไม่เปลี่ยนทั้งคู่)
+    if (from !== body.status) {
+      const { actor, can } = await reviewActorFrom(request);
+      const s = await syncSubtaskFromDraft(admin, r.id, body.status, actor, can, typeof body.comment === "string" ? body.comment.slice(0, 500) : null);
+      if (!s.ok) return bad(s.error, s.status);
+    }
   }
   if (!Object.keys(patch).length) return bad("ไม่มีอะไรเปลี่ยน");
   const { error } = await admin.from(STUDIO_DRAFTS_TABLE).update({ ...patch, updated_at: now, updated_by: uid }).eq("id", r.id);

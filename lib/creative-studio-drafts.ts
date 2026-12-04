@@ -8,7 +8,7 @@ import {
   CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, DEFAULT_TEXT_STYLE, FONT_SIZE_MAX, FONT_SIZE_MIN, PT_MM, cleanDoc, findCardFont, newElId,
   type CardDoc, type CardEl,
 } from "@/lib/gift-card-design";
-import { cleanSizes, type StudioSize } from "@/lib/creative-studio";
+import { cleanSizes, safeOf, type StudioSize } from "@/lib/creative-studio";
 import { zoneInfo, type RefAiResult } from "@/lib/creative-studio-refs";
 import type { Tone } from "@/lib/tone";
 
@@ -86,23 +86,151 @@ export function cleanDraftName(v: unknown): string | null {
 
 // ─── ขนาดอื่นจากขนาดแรก (ข้อ 2) ───
 
-/** จัดงานขนาดหนึ่งลงอีกขนาด: จุดกลางชิ้นอยู่ตำแหน่งสัดส่วนเดิม · ชิ้นย่อ/ขยายเท่ากันทุกด้าน (ไม่บิดรูป) · ดันเข้าในกรอบ */
-export function adaptDoc(src: CardDoc, size: Pick<StudioSize, "w" | "h">): CardDoc {
-  const dst = unitSize(size);
-  const k = Math.min(dst.w / src.w, dst.h / src.h);
-  const els = src.els.map((e): CardEl => {
-    const w = e.w * k, h = e.h * k;
-    let cx = ((e.x + e.w / 2) / src.w) * dst.w, cy = ((e.y + e.h / 2) / src.h) * dst.h;
-    if (w <= dst.w) cx = Math.min(Math.max(cx, w / 2), dst.w - w / 2);
-    if (h <= dst.h) cy = Math.min(Math.max(cy, h / 2), dst.h - h / 2);
-    return {
-      ...e, id: newElId(), x: r2(cx - w / 2), y: r2(cy - h / 2), w: r2(w), h: r2(h),
-      ...(e.style ? { style: { ...e.style, size: r2(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, e.style.size * k))), letterSpacing: r2(e.style.letterSpacing * k) } } : {}),
-      ...(e.strokeW !== undefined ? { strokeW: r2(e.strokeW * k) } : {}),
-      ...(e.radius !== undefined ? { radius: r2(e.radius * k) } : {}),
-    };
+// ─── รอบ 6 ข้อ 4–6: จัดใหม่ตามขนาดแพลตฟอร์ม (ไม่ยืด) ───
+//   scale = ย่อ/ขยายทั้งงานตามสัดส่วน (สัดส่วนใกล้กัน) · stack = รูปบน/ล่าง ข้อความเรียงอีกฝั่ง · side = รูปซ้าย/ขวา ข้อความอีกข้าง
+//   auto = สัดส่วนใกล้กัน (0.8–1.25) → scale · ผืนผ้าใบแคบลง (สูงขึ้น) → stack · กว้างขึ้น → side
+//   ชิ้นที่ซ้อนกัน (เช่น ป้ายราคา + ตัวเลข · กรอบรูป + ป้าย) ย้ายเป็นก้อนเดียว · ชิ้นเต็มพื้น = ขยายเต็มผืนผ้าใบ (รูปตัดขอบ ไม่ยืด)
+//   ชิ้นเล็กชิดมุม (โลโก้/ป้าย) ติดมุมเดิม · ทุกอย่างอยู่ในเขตปลอดภัยของขนาดนั้น (size.safe)
+export type LayoutMode = "auto" | "scale" | "stack" | "side";
+export const LAYOUT_MODES: { key: Exclude<LayoutMode, "auto">; th: string; hint: string }[] = [
+  { key: "stack", th: "เรียงบน-ล่าง", hint: "รูปอยู่บน/ล่าง ข้อความเรียงอีกฝั่ง" },
+  { key: "side", th: "เรียงซ้าย-ขวา", hint: "รูปอยู่ข้างหนึ่ง ข้อความอีกข้าง" },
+  { key: "scale", th: "ย่อตามเดิม", hint: "ตำแหน่งเหมือนต้นฉบับ ย่อ/ขยายทั้งงาน" },
+];
+
+type Box = { x: number; y: number; w: number; h: number };
+const boxOf = (els: CardEl[]): Box => {
+  const x = Math.min(...els.map((e) => e.x)), y = Math.min(...els.map((e) => e.y));
+  return { x, y, w: Math.max(...els.map((e) => e.x + e.w)) - x, h: Math.max(...els.map((e) => e.y + e.h)) - y };
+};
+const overlap = (a: Box, b: Box, pad: number) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+
+/** ชิ้นเดียว: ย่อ/ขยาย k เท่ารอบจุด (ox,oy) ของก้อน แล้ววางที่ (nx,ny) · ข้อความ/เส้น/มุมมนย่อตาม */
+function moveEl(e: CardEl, k: number, ox: number, oy: number, nx: number, ny: number): CardEl {
+  return {
+    ...e, id: newElId(), x: r2(nx + (e.x - ox) * k), y: r2(ny + (e.y - oy) * k), w: r2(e.w * k), h: r2(e.h * k),
+    ...(e.style ? { style: { ...e.style, size: r2(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, e.style.size * k))), letterSpacing: r2(e.style.letterSpacing * k) } } : {}),
+    ...(e.strokeW !== undefined ? { strokeW: r2(e.strokeW * k) } : {}),
+    ...(e.radius !== undefined ? { radius: r2(e.radius * k) } : {}),
+  };
+}
+
+type Group = { els: CardEl[]; box: Box; kind: "visual" | "text" | "corner" };
+
+/** แบ่งชิ้นเป็นก้อน (ชิ้นที่ทับ/ชิดกัน = ก้อนเดียว) แล้วบอกชนิด: รูป · ข้อความ · ติดมุม */
+function groupsOf(src: CardDoc, els: CardEl[]): Group[] {
+  const pad = Math.min(src.w, src.h) * 0.005;
+  const parent = els.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) if (overlap(els[i], els[j], pad)) parent[find(i)] = find(j);
+  const map = new Map<number, CardEl[]>();
+  els.forEach((e, i) => { const r = find(i); map.set(r, [...(map.get(r) ?? []), e]); });
+  const area = src.w * src.h;
+  return [...map.values()].map((g) => {
+    const box = boxOf(g);
+    const isVisual = g.some((e) => e.kind === "image" || (e.kind === "text" && PLACEHOLDER_LABELS.has((e.text ?? "").trim())));
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    const nearCorner = (cx < src.w * 0.25 || cx > src.w * 0.75) && (cy < src.h * 0.25 || cy > src.h * 0.75);
+    const kind: Group["kind"] = box.w * box.h < area * 0.05 && nearCorner ? "corner" : isVisual ? "visual" : "text";
+    return { els: g, box, kind };
   });
-  return { ...src, w: dst.w, h: dst.h, els };
+}
+
+/** วางก้อนเรียงกันในกรอบ (แนวนอน/ตั้ง) ย่อเท่ากันทุกก้อน ไม่เกิน cap · align = ชิดซ้าย/กลาง */
+function placeRun(groups: Group[], area: Box, dir: "row" | "col", gap: number, cap: number, align: "start" | "center", out: Map<string, CardEl>) {
+  if (!groups.length || area.w <= 0 || area.h <= 0) return;
+  const n = groups.length;
+  const sumW = groups.reduce((s, g) => s + g.box.w, 0), sumH = groups.reduce((s, g) => s + g.box.h, 0);
+  const maxW = Math.max(...groups.map((g) => g.box.w)), maxH = Math.max(...groups.map((g) => g.box.h));
+  const s = Math.max(0.05, Math.min(cap, dir === "col"
+    ? Math.min(area.w / Math.max(maxW, 0.01), (area.h - gap * (n - 1)) / Math.max(sumH, 0.01))
+    : Math.min(area.h / Math.max(maxH, 0.01), (area.w - gap * (n - 1)) / Math.max(sumW, 0.01))));
+  const total = (dir === "col" ? sumH : sumW) * s + gap * (n - 1);
+  let at = dir === "col" ? area.y + (area.h - total) / 2 : area.x + (area.w - total) / 2;
+  for (const g of groups) {
+    const w = g.box.w * s, h = g.box.h * s;
+    const nx = dir === "col" ? (align === "start" ? area.x : area.x + (area.w - w) / 2) : at;
+    const ny = dir === "col" ? at : area.y + (area.h - h) / 2;
+    for (const e of g.els) out.set(e.id, moveEl(e, s, g.box.x, g.box.y, nx, ny));
+    at += (dir === "col" ? h : w) + gap;
+  }
+}
+
+/** โหมดที่ auto เลือกให้ขนาดนี้ */
+export function autoLayoutMode(src: Pick<CardDoc, "w" | "h">, size: Pick<StudioSize, "w" | "h">): Exclude<LayoutMode, "auto"> {
+  const dst = unitSize(size);
+  const q = (dst.w / dst.h) / (src.w / src.h);
+  return q >= 0.8 && q <= 1.25 ? "scale" : q < 1 ? "stack" : "side";
+}
+
+/**
+ * จัดงานขนาดหนึ่งลงอีกขนาด (ไม่ยืดรูป · ไม่บิดตัวหนังสือ) — ดูคำอธิบายโหมดด้านบน
+ * ลำดับชั้น (อะไรทับอะไร) เหมือนต้นฉบับ · ทุกชิ้นได้ id ใหม่
+ */
+export function adaptDoc(src: CardDoc, size: Pick<StudioSize, "w" | "h" | "safe">, mode: LayoutMode = "auto"): CardDoc {
+  const dst = unitSize(size);
+  const safe = safeOf(size);
+  const m = Math.min(dst.w, dst.h) * 0.05;
+  const inner: Box = { x: Math.max(m, safe.l * dst.w), y: Math.max(m, safe.t * dst.h), w: 0, h: 0 };
+  inner.w = dst.w - Math.max(m, safe.r * dst.w) - inner.x;
+  inner.h = dst.h - Math.max(m, safe.b * dst.h) - inner.y;
+  const k = Math.min(dst.w / src.w, dst.h / src.h);
+  const out = new Map<string, CardEl>();
+  const area = src.w * src.h;
+
+  // ชิ้นเต็มพื้น → เต็มผืนผ้าใบใหม่ (รูป = ตัดขอบ cover ไม่ยืด)
+  const rest: CardEl[] = [];
+  for (const e of src.els) {
+    if (e.kind !== "text" && e.w * e.h >= area * 0.85) {
+      out.set(e.id, { ...e, id: newElId(), x: r2((e.x / src.w) * dst.w), y: r2((e.y / src.h) * dst.h), w: r2((e.w / src.w) * dst.w), h: r2((e.h / src.h) * dst.h), ...(e.kind === "image" ? { fit: "cover" as const } : {}) });
+    } else rest.push(e);
+  }
+  const groups = rest.length ? groupsOf(src, rest) : [];
+  const corners = groups.filter((g) => g.kind === "corner");
+  const visuals = groups.filter((g) => g.kind === "visual").sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  const texts = groups.filter((g) => g.kind === "text").sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+  let use = mode === "auto" ? autoLayoutMode(src, size) : mode;
+  if (!visuals.length || !texts.length) use = "scale";   // มีแต่รูป หรือแต่ข้อความ → ย่อตามเดิม (เรียงใหม่ไม่ช่วย)
+
+  if (use === "scale") {
+    for (const g of [...visuals, ...texts]) {
+      const w = g.box.w * k, h = g.box.h * k;
+      let cx = ((g.box.x + g.box.w / 2) / src.w) * dst.w, cy = ((g.box.y + g.box.h / 2) / src.h) * dst.h;
+      cx = w <= inner.w ? Math.min(Math.max(cx, inner.x + w / 2), inner.x + inner.w - w / 2) : dst.w / 2;
+      cy = h <= inner.h ? Math.min(Math.max(cy, inner.y + h / 2), inner.y + inner.h - h / 2) : dst.h / 2;
+      for (const e of g.els) out.set(e.id, moveEl(e, k, g.box.x, g.box.y, cx - w / 2, cy - h / 2));
+    }
+  } else {
+    const gap = Math.min(dst.w, dst.h) * 0.03;
+    const cap = Math.max(dst.w / src.w, dst.h / src.h);
+    const avg = (gs: Group[], f: (b: Box) => number) => gs.reduce((s, g) => s + f(g.box), 0) / Math.max(1, gs.length);
+    const textLeft = texts.every((g) => g.box.x + g.box.w / 2 < src.w * 0.5 && g.els.every((e) => e.kind !== "text" || e.style?.align === "left"));
+    if (use === "stack") {
+      const visFirst = avg(visuals, (b) => b.y + b.h / 2) <= avg(texts, (b) => b.y + b.h / 2);
+      const vh = (inner.h - gap) * 0.55, th = inner.h - gap - vh;
+      const vA: Box = { x: inner.x, y: visFirst ? inner.y : inner.y + th + gap, w: inner.w, h: vh };
+      const tA: Box = { x: inner.x, y: visFirst ? inner.y + vh + gap : inner.y, w: inner.w, h: th };
+      placeRun(visuals, vA, "row", gap, cap, "center", out);
+      placeRun(texts, tA, "col", gap, cap, textLeft ? "start" : "center", out);
+    } else {
+      const visLeft = avg(visuals, (b) => b.x + b.w / 2) <= avg(texts, (b) => b.x + b.w / 2);
+      const vw = (inner.w - gap) * 0.5, tw = inner.w - gap - vw;
+      const vA: Box = { x: visLeft ? inner.x : inner.x + tw + gap, y: inner.y, w: vw, h: inner.h };
+      const tA: Box = { x: visLeft ? inner.x + vw + gap : inner.x, y: inner.y, w: tw, h: inner.h };
+      placeRun(visuals, vA, "col", gap, cap, "center", out);
+      placeRun(texts, tA, "col", gap, cap, textLeft ? "start" : "center", out);
+    }
+  }
+  // ชิ้นติดมุม: ระยะจากขอบย่อตาม k · ไม่หลุดเขตปลอดภัย
+  for (const g of corners) {
+    const w = g.box.w * k, h = g.box.h * k;
+    const left = g.box.x + g.box.w / 2 < src.w / 2, top = g.box.y + g.box.h / 2 < src.h / 2;
+    const dx = (left ? g.box.x : src.w - g.box.x - g.box.w) * k, dy = (top ? g.box.y : src.h - g.box.y - g.box.h) * k;
+    const nx = left ? Math.max(inner.x, dx) : Math.min(inner.x + inner.w - w, dst.w - dx - w);
+    const ny = top ? Math.max(inner.y, dy) : Math.min(inner.y + inner.h - h, dst.h - dy - h);
+    for (const e of g.els) out.set(e.id, moveEl(e, k, g.box.x, g.box.y, nx, ny));
+  }
+  return { ...src, w: dst.w, h: dst.h, els: src.els.map((e) => out.get(e.id) ?? moveEl(e, k, 0, 0, 0, 0)) };
 }
 
 // ─── เริ่มจากผังรูปตัวอย่าง (ข้อ 1) ───
