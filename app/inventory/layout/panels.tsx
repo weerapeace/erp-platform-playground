@@ -39,8 +39,8 @@ export type EditApi = {
   addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
-  addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string) => void; deleteRack: (id: string) => void;
-  addZone: (kind: WhZoneKind) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string) => void; deleteZone: (id: string) => void;
+  addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
+  addZone: (kind: WhZoneKind) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
   duplicate: () => void;
   addRow: (o: { perRow: number; rows: number; aisle: number }) => void;
@@ -63,7 +63,7 @@ export type EditApi = {
   // วัตถุ (รอบ 2.5)
   addItem: (kind: WhItemKind, at?: PlaceSpot) => void;
   updateItem: (id: string, patch: Partial<WhFloorItem>, label?: string) => void;
-  rotateItem: (id: string) => void;
+  rotateItem: (id: string, n?: number) => void;
   duplicateItem: (id: string) => void;
   deleteItem: (id: string) => void;
   // ตัวกั้น

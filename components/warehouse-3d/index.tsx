@@ -27,7 +27,7 @@ export { siteModel, buildingModel, floorModel, parsePick, rackHeight, type Pick 
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -37,6 +37,10 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   canResize?: (id: string, r: StageRect) => boolean;
   onResize?: (id: string, r: StageRect) => void;
   onRotate?: (id: string) => void;
+  /** กดค้างที่ตัวชิ้นแล้วลากวน = หมุน (แบบ The Sims) */
+  canSpin?: StageCallbacks["canSpin"];
+  spinFits?: StageCallbacks["spinFits"];
+  onSpin?: StageCallbacks["onSpin"];
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
   placeAt?: StageCallbacks["placeAt"];
   onPlace?: StageCallbacks["onPlace"];
@@ -59,8 +63,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel });
-  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel };
+  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel });
+  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel };
   const latest = useRef(model);
   latest.current = model;
   const effTool: StageTool = space ? "hand" : tool;
@@ -81,6 +85,9 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
           canResize: (id, r) => cb.current.canResize?.(id, r) ?? true,
           onResize: (id, r) => cb.current.onResize?.(id, r),
           onRotate: (id) => cb.current.onRotate?.(id),
+          canSpin: (id) => cb.current.canSpin?.(id) ?? false,
+          spinFits: (id, t) => cb.current.spinFits?.(id, t) ?? true,
+          onSpin: (id, t) => cb.current.onSpin?.(id, t),
           onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
           placeAt: (x, y) => cb.current.placeAt?.(x, y) ?? null,
           onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),

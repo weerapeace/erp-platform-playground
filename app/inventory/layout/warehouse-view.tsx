@@ -768,6 +768,26 @@ export function WarehouseView() {
     else if (floorRacks.some((v) => v.id === id)) api.updateRack(id, patch);
     else api.updateZone(id, patch);
   };
+  // ── กดค้างที่ตัวชิ้นแล้วลากวน = หมุน (แบบ The Sims · เจ้าของเลือก 2026-12-04) ──
+  const canSpin = (id: string) => editable && tool === "select" && !preview
+    && (floorRacks.some((v) => v.id === id) || floorZones.some((v) => v.id === id) || floorItems.some((v) => v.id === id && !ITEM_DEF[v.kind].wall));
+  /** หมุนแล้ววางตรงกลางเดิมได้ไหม (ไม่ได้ = วงแดง ปล่อยแล้วระบบเลื่อนหาที่ว่างให้) */
+  const spinFits = (id: string, turns: number) => {
+    if (turns % 2 === 0) return true;
+    const sw = <R extends { pos_x: number; pos_y: number; width: number; depth: number }>(r: R) => ({ ...r, pos_x: snapTo(r.pos_x + r.width / 2 - r.depth / 2, 0.01), pos_y: snapTo(r.pos_y + r.depth / 2 - r.width / 2, 0.01), width: r.depth, depth: r.width });
+    const r = floorRacks.find((v) => v.id === id);
+    if (r) return canPlace(sw(r), [...floorRacks, ...blockers].filter((v) => v.id !== id), area.w, area.d);
+    const z = floorZones.find((v) => v.id === id);
+    if (z) return canPlace(sw(z), floorZones.filter((v) => v.id !== id), area.w, area.d);
+    const it = floorItems.find((v) => v.id === id);
+    if (it) return itemFits(sw(it), floorItems, floorRacks, floorParts, area.w, area.d);
+    return true;
+  };
+  const onSpin = (id: string, turns: number) => {
+    if (floorItems.some((v) => v.id === id)) { api.rotateItem(id, turns); setSel({ kind: "item", id }); }
+    else if (floorRacks.some((v) => v.id === id)) { api.rotateRack(id, turns); setSel({ kind: "rack", id }); }
+    else if (floorZones.some((v) => v.id === id)) { api.rotateZone(id, turns); setSel({ kind: "zone", id }); }
+  };
   const onRotate = (id: string) => {
     if (floorParts.some((v) => v.id === id)) api.rotatePart(id);
     else if (floorItems.some((v) => v.id === id)) api.rotateItem(id);
@@ -913,17 +933,18 @@ export function WarehouseView() {
       if (patch.code && tree.racks.some((v) => v.floor_id === floor.id && v.id !== id && v.code === patch.code)) { warn(`รหัส ${patch.code} มีชั้นวางอื่นใช้แล้วในชั้นนี้`); return; }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? nr : v)) }), [{ kind: "floor", id: floor.id }], `แก้ชั้นวาง ${r.code}`);
     },
-    rotateRack: (id) => {
+    rotateRack: (id, n = 1) => {
       // หมุนรอบจุดกลาง · ชนหรือเกินพื้น = เลื่อนไปที่ว่างใกล้สุด (เดิมยึดมุมซ้ายบน → ตัวที่อยู่ใกล้ขอบหมุนไม่ได้)
-      if (!floor) return;
+      // n = จำนวนครั้งทีละ 90° (กดค้างลากวน) · 180° = ชั้นวางสมมาตร หน้าตาเหมือนเดิม ไม่ต้องบันทึก
+      if (!floor || n % 2 === 0) return;
       const r = floorRacks.find((v) => v.id === id); if (!r) return;
       const nr = rotateRect(r, [...floorRacks, ...blockers], area.w, area.d, snapStep);
       if (!nr) { warn("ไม่มีที่ว่างพอให้หมุนชั้นวางนี้ — ขยับตัวข้าง ๆ ออกก่อน"); return; }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? { ...v, ...nr } : v)) }), [{ kind: "floor", id: floor.id }], `หมุนชั้นวาง ${r.code}`);
       if (nr.pos_x !== snapTo(r.pos_x + r.width / 2 - nr.width / 2, snapStep) || nr.pos_y !== snapTo(r.pos_y + r.depth / 2 - nr.depth / 2, snapStep)) toast.info("ที่เดิมแคบไป — เลื่อนไปที่ว่างใกล้สุดให้แล้ว (Ctrl+Z ย้อนได้)");
     },
-    rotateZone: (id) => {
-      if (!floor) return;
+    rotateZone: (id, n = 1) => {
+      if (!floor || n % 2 === 0) return;
       const z = floorZones.find((v) => v.id === id); if (!z) return;
       const nz = rotateRect(z, floorZones, area.w, area.d, snapStep);
       if (!nz) { warn("ไม่มีที่ว่างพอให้หมุนโซนนี้"); return; }
@@ -1234,14 +1255,19 @@ export function WarehouseView() {
       const changed = new Map(fixed.map((v) => [v.id, v]));
       commit((t) => ({ ...t, items: t.items.map((v) => changed.get(v.id) ?? v) }), [{ kind: "floor", id: floor.id }], label ?? `แก้${ITEM_DEF[it.kind].label}`);
     },
-    rotateItem: (id) => {
+    rotateItem: (id, n = 1) => {
       if (!floor) return;
       const it = floorItems.find((v) => v.id === id); if (!it) return;
       if (ITEM_DEF[it.kind].wall) { warn("ของติดผนังหันออกจากผนังเอง — ลากไปติดผนังด้านอื่นแทน"); return; }
+      if (n % 2 === 0) {
+        // 180° = กรอบเท่าเดิม แค่หันหน้ากลับด้าน
+        commit((t) => ({ ...t, items: t.items.map((v) => (v.id === id ? { ...v, rot: (v.rot + n) % 4 } : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${ITEM_DEF[it.kind].label}`);
+        return;
+      }
       const others = [...floorRacks, ...structureBlockers(floorParts, area.w, area.d), ...itemBlockers(floorItems.filter((v) => v.id !== id && !(ITEM_DEF[it.kind].small && ITEM_DEF[v.kind].surface)))];
       const nr = rotateRect(it, others, area.w, area.d, Math.min(snapStep, 0.25));
       if (!nr) { warn("ไม่มีที่ว่างพอให้หมุน"); return; }
-      const ni = { ...it, ...nr, rot: (it.rot + 1) % 4 };
+      const ni = { ...it, ...nr, rot: (it.rot + n) % 4 };
       ni.elev = itemElevation(ni, floorItems, floorZones);
       commit((t) => ({ ...t, items: t.items.map((v) => (v.id === id ? ni : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${ITEM_DEF[it.kind].label}`);
     },
@@ -1840,7 +1866,7 @@ export function WarehouseView() {
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_40px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
-                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} onDrawWall={drawWall} tool={tool}
+                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   bottomBar={held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">

@@ -67,6 +67,12 @@ export type StageCallbacks = {
   canResize?: (id: string, r: StageRect) => boolean;
   onResize?: (id: string, r: StageRect) => void;
   onRotate?: (id: string) => void;
+  /** กดค้างที่ตัวชิ้นแล้วลากวน = หมุน (แบบ The Sims · เจ้าของเลือก 2026-12-04) · ชิ้นนี้หมุนได้ไหม */
+  canSpin?: (id: string) => boolean;
+  /** หมุน turns ครั้ง (ทีละ 90°) แล้ววางที่เดิมได้ไหม — ไม่ได้ = วงแดง (ปล่อยแล้วระบบเลื่อนหาที่ว่างให้) */
+  spinFits?: (id: string, turns: number) => boolean;
+  /** ปล่อยหลังลากวน: หมุน turns ครั้ง (1-3) */
+  onSpin?: (id: string, turns: number) => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
   /** ถือของ: จุดกลาง (cx, cy) บนพื้น → กรอบที่จะวางจริง + วางได้ไหม (null = ไม่วาดเงา) */
@@ -278,21 +284,29 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     }
     const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    sp.renderOrder = 20; sp.userData.px = kind === "rotate" ? (coarse ? 34 : 26) : (coarse ? 26 : 16);
+    sp.renderOrder = 20; sp.userData.px = kind === "rotate" ? (coarse ? 44 : 30) : (coarse ? 26 : 16);
     return sp;
   }
   function drawHandles() {
     clearOverlay();
-    const h = model?.editable && tool === "resize" ? model.handles : null;
+    // ปุ่มหมุน ↻ ลอยเหนือชิ้นที่เลือกทั้งเครื่องมือ "เลือก/ย้าย" และ "ปรับขนาด" · จุดยืด/หด = เฉพาะปรับขนาด
+    const h = model?.editable && (tool === "resize" || tool === "select") ? model.handles : null;
     if (!h) return;
     const z = h.z + 0.03;
+    if (tool === "select") {
+      if (h.rotate) {
+        const sp = handleSprite("rotate"); sp.position.copy(W(h.x + h.w / 2, h.y + h.d / 2, h.z + h.h + 1.15)); sp.userData.handle = "rot";
+        overlay.add(sp); handleSprites.push(sp);
+      }
+      applyCamera(); return;
+    }
     const pos: Record<HandleEdge, [number, number]> = { e: [h.x + h.w, h.y + h.d / 2], w: [h.x, h.y + h.d / 2], n: [h.x + h.w / 2, h.y], s: [h.x + h.w / 2, h.y + h.d] };
     for (const e of h.edges) {
       const sp = handleSprite("edge"); sp.position.copy(W(pos[e][0], pos[e][1], z)); sp.userData.handle = e;
       overlay.add(sp); handleSprites.push(sp);
     }
     if (h.rotate) {
-      const sp = handleSprite("rotate"); sp.position.copy(W(h.x + h.w + 0.5, h.y - 0.5, z)); sp.userData.handle = "rot";
+      const sp = handleSprite("rotate"); sp.position.copy(W(h.x + h.w / 2, h.y + h.d / 2, h.z + h.h + 1.15)); sp.userData.handle = "rot";
       overlay.add(sp); handleSprites.push(sp);
     }
     applyCamera();
@@ -312,6 +326,54 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     overlay.add(ghostLabel); labelSprites.push(ghostLabel);
     applyCamera();
   }
+
+  // ── กดค้างแล้วลากวน = หมุน (แบบ The Sims) ──
+  // ชิ้นหมุนตามทิศเมาส์/นิ้วรอบจุดกลาง ทีละ 90° · วงฟ้า = วางที่เดิมได้ · วงแดง = ชน (ปล่อยแล้วเลื่อนหาที่ว่างใกล้สุด) · Esc / คลิกขวา / นิ้วที่ 2 = ยกเลิก
+  const spinG = new THREE.Group(); scene.add(spinG);
+  let spinTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  let spinLabel: Three | null = null;
+  function spinGroups(d: Extract<Drag, { kind: "spin" }> | null) {
+    const th = d ? -d.turns * Math.PI / 2 : 0;
+    const c = d ? W(d.cx, d.cy, 0) : new THREE.Vector3();
+    const cos = Math.cos(th), sin = Math.sin(th);
+    for (const id of d?.ids ?? []) {
+      const g = groups.get(id); if (!g) continue;
+      g.rotation.y = th;
+      g.position.set(c.x - (c.x * cos + c.z * sin), 0, c.z - (-c.x * sin + c.z * cos));
+    }
+  }
+  function clearSpin(d?: Extract<Drag, { kind: "spin" }>) {
+    for (const id of d?.ids ?? []) { const g = groups.get(id); if (g) { g.rotation.y = 0; g.position.set(0, 0, 0); } }
+    if (spinLabel) { const i = labelSprites.indexOf(spinLabel); if (i >= 0) labelSprites.splice(i, 1); spinLabel = null; }
+    clearGroup(spinG);
+  }
+  function drawSpin(d: Extract<Drag, { kind: "spin" }>) {
+    clearSpin(d);
+    spinGroups(d);
+    const col = d.ok ? SEL : PLACE_BAD;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(d.r - 0.07, d.r, 64), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.copy(W(d.cx, d.cy, 0.03)); ring.renderOrder = 18;
+    spinG.add(ring);
+    spinLabel = textSprite(d.turns ? `↻ ${d.turns * 90}°${d.ok ? "" : " · ชน — ปล่อยแล้วเลื่อนหาที่ว่าง"}` : "ลากวนรอบชิ้นเพื่อหมุน · ปล่อย = วาง", { color: col });
+    spinLabel.position.copy(W(d.cx, d.cy - d.r - 0.2, 0.6)); spinLabel.userData.size = 0.5;
+    spinG.add(spinLabel); labelSprites.push(spinLabel);
+    applyCamera();
+  }
+  function startSpin(o: Extract<Drag, { kind: "object" }>) {
+    const b = o.base;
+    const d: Extract<Drag, { kind: "spin" }> = { kind: "spin", sx: o.sx, sy: o.sy, moved: false, id: o.id, ids: o.ids, cx: b.x + b.w / 2, cy: b.y + b.d / 2, r: Math.max(b.w, b.d) / 2 + 0.45, a0: null, turns: 0, ok: true };
+    drag = d;
+    try { navigator.vibrate?.(12); } catch { /* ไม่รองรับ */ }
+    el.style.cursor = "grabbing";
+    drawSpin(d);
+  }
+  function cancelSpin() {
+    if (drag?.kind !== "spin") return;
+    const d = drag; drag = null; clearSpin(d); render();
+    el.style.cursor = "";
+  }
+  const onKeySpin = (e: KeyboardEvent) => { if (e.key === "Escape" && drag?.kind === "spin") { e.preventDefault(); e.stopPropagation(); cancelSpin(); } };
+  window.addEventListener("keydown", onKeySpin, true);
 
   // ── ถือของติดเมาส์ไปวาง (model.placing · เจ้าของเลือก 2026-12-03 แบบ The Sims) ──
   // เงาเขียว = วางได้ · แดง = ชน/นอกพื้น · ตำแหน่ง/ขนาดจริงให้หน้าคำนวณ (cb.placeAt — ประตูเกาะผนัง ฯลฯ)
@@ -367,6 +429,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null; shift: boolean }
     | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
+    | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
     | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three };
@@ -401,7 +464,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function onDown(e: PointerEvent) {
     el.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     if (pointers.size === 2) {
+      if (drag?.kind === "spin") { clearSpin(drag); render(); }
       if (drag?.kind === "object") moveGroups(drag.ids, 0, 0);
       if (drag?.kind === "resize") { drawHandles(); cb.onDragMove?.(null, 0, 0); }
       const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone() }; return;
@@ -423,7 +488,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         return;
       }
     }
-    const hd = e.button === 0 && model?.editable && tool === "resize" && model.handles ? handleAt(e.clientX, e.clientY) : null;
+    let hd = e.button === 0 && model?.editable && (tool === "resize" || tool === "select") && model.handles ? handleAt(e.clientX, e.clientY) : null;
+    if (hd && tool === "select" && hd.userData.handle !== "rot") hd = null;
     if (hd && model?.handles) {
       const h = model.handles;
       if (hd.userData.handle === "rot") { drag = { kind: "rotate", sx: e.clientX, sy: e.clientY, moved: false, id: h.id }; return; }
@@ -439,7 +505,13 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base.z);
       const start = onPlane(e.clientX, e.clientY, plane);
       const ids = model?.group && model.group.length > 1 && model.group.includes(base.id) ? model.group : [base.id];
-      if (start) { drag = { kind: "object", sx: e.clientX, sy: e.clientY, moved: false, id: base.id, ids, start, plane, base, nx: base.x, ny: base.y, pick, shift: e.shiftKey }; return; }
+      if (start) {
+        const o: Extract<Drag, { kind: "object" }> = { kind: "object", sx: e.clientX, sy: e.clientY, moved: false, id: base.id, ids, start, plane, base, nx: base.x, ny: base.y, pick, shift: e.shiftKey };
+        drag = o;
+        // กดค้างครึ่งวินาทีโดยไม่ขยับ = เข้าโหมดหมุน (ชิ้นเดียว · หน้าบอกว่าหมุนได้)
+        if (ids.length === 1 && cb.canSpin?.(base.id)) spinTimer = setTimeout(() => { spinTimer = 0; if (drag === o && !o.moved && pointers.size === 1) startSpin(o); }, 450);
+        return;
+      }
     }
     const pan = tool === "orbit" && !top ? e.button === 2 : top || e.button === 2 || e.shiftKey || tool === "hand";
     drag = { kind: pan ? "pan" : "orbit", sx: e.clientX, sy: e.clientY, moved: false, theta: orbit.theta, phi: orbit.phi, target: orbit.target.clone(), pick, shift: e.shiftKey };
@@ -469,8 +541,20 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       panBy(s.mid.x - drag.mid.x, s.mid.y - drag.mid.y, drag.target);
       applyCamera(); return;
     }
+    if (drag.kind === "spin") {
+      if (e.buttons & 2) { cancelSpin(); return; }   // กดคลิกขวาระหว่างหมุน = ยกเลิก
+      const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      if (!p) return;
+      const lx = p.x + ox, ly = p.z + oy;
+      if (drag.a0 == null) { if (Math.hypot(lx - drag.cx, ly - drag.cy) < 0.2) return; drag.a0 = Math.atan2(ly - drag.cy, lx - drag.cx); return; }
+      const deg = (Math.atan2(ly - drag.cy, lx - drag.cx) - drag.a0) * 180 / Math.PI;
+      const t = ((Math.round(deg / 90) % 4) + 4) % 4;
+      if (t !== drag.turns) { drag.turns = t; drag.moved = true; drag.ok = t % 2 === 0 || (cb.spinFits?.(drag.id, t) ?? true); drawSpin(drag); }
+      return;
+    }
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     drag.moved = true;
     if (drag.kind === "orbit") {
       orbit.theta = drag.theta + dx * 0.008;
@@ -538,7 +622,15 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
     drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || placing() ? "crosshair" : "";
     if (!d) return;
+    if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
+    if (d.kind === "spin") {
+      clearSpin(d);
+      if (d.turns) cb.onSpin?.(d.id, d.turns);
+      const seq = modelSeq;
+      setTimeout(() => { if (seq === modelSeq) render(); }, 150);
+      return;
+    }
     if (d.kind === "measure" || d.kind === "wall") {
       if (d.kind === "measure") { if (!d.moved) { measure = null; clearMeasure(); render(); } }
       else { drawHandles(); if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall"); }
@@ -573,6 +665,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   }
   function onCancel(e: PointerEvent) {
     pointers.delete(e.pointerId);
+    if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
+    if (drag?.kind === "spin") { clearSpin(drag); render(); }
     if (drag?.kind === "object") { moveGroups(drag.ids, 0, 0); cb.onDragMove?.(null, 0, 0); render(); }
     if (drag?.kind === "resize" || drag?.kind === "wall") drawHandles();
     drag = null;
@@ -610,6 +704,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       el.removeEventListener("pointerdown", onDown); el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp); el.removeEventListener("pointercancel", onCancel);
       el.removeEventListener("wheel", onWheel); el.removeEventListener("contextmenu", onCtx);
+      window.removeEventListener("keydown", onKeySpin, true);
+      if (spinTimer) clearTimeout(spinTimer);
       clear(); renderer.dispose(); el.remove();
     },
   };
