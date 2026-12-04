@@ -58,7 +58,10 @@ export type KanbanTheme = { view: KanbanView; groupBy: KanbanGroupBy; cover: boo
   /** หน้าตาการ์ด (ไม่ตั้ง = std) · wipGroup = จัดกลุ่มในช่องใหญ่ของ WIP (ไม่ตั้ง = status) */
   cardLook?: CardLook; wipGroup?: WipGroup;
   /** บนการ์ดสำเร็จรูป (แกลเลอรี/ตัวหนังสือ): ป้ายประเภท · สถานะ · แถบความคืบหน้า (ไม่ตั้ง = เปิด · เจ้าของเลือก 2026-11-22) */
-  lookType?: boolean; lookStatus?: boolean; lookProgress?: boolean };
+  lookType?: boolean; lookStatus?: boolean; lookProgress?: boolean;
+  /** WIP (เจ้าของเลือก 2026-12-04 · lib/wip-board): wipShowClosed = โชว์ช่อง "ปิดแล้ว" · wipOtherTypes = ประเภทที่นับเป็นงานอื่นๆ (ไม่ตั้ง = ค่าเริ่มต้น)
+   *  wipExpand = ช่องข้างที่ขยายอยู่ (รอตรวจ / งานอื่นๆ / ปิดแล้ว · จำต่อคน) */
+  wipShowClosed?: boolean; wipOtherTypes?: string[]; wipExpand?: "need_review" | "other" | "closed" | null };
 export type CardAlign = "left" | "center" | "right";
 export type AnimTheme = { hover?: boolean; entrance?: boolean; heroGradient?: boolean };
 // สีสถานะ "ของฉัน" (per-user): key=status key → c1 (สีหลัก) + c2 (ไล่สี, เว้น=สีเดียว)

@@ -11,6 +11,9 @@ import { useState } from "react";
 import { useT } from "@/components/i18n";
 import type { KanbanTheme, WipCols, CardLook, CardScale } from "./overview-customizer";
 import { HOVER_FIELDS, DEFAULT_HOVER_FIELDS, type HoverField } from "./task-hover-card";
+import { useCreativeOptions } from "./use-options";
+import { otherTypesOf } from "@/lib/wip-board";
+import { TaskTypeIcon } from "./task-type-icon";
 
 // ขนาด เล็ก/กลาง/ใหญ่ → ขนาดการ์ด + จำนวนคอลัมน์ในช่องใหญ่ของ WIP (ตามหน้าตา — แถวรายการกว้าง ใช้คอลัมน์น้อยกว่า)
 const SIZE_COLS: Record<CardLook, Record<CardScale, WipCols>> = {
@@ -112,7 +115,8 @@ export function KanbanSettingsControls({ cfg, onChange, wip }: { cfg: KanbanThem
         <div>
           <div className="text-xs font-medium text-slate-500 mb-1">{t("การ์ดในช่อง \"กำลังดำเนินการ\"", "Cards in the in-progress lane")}</div>
           <WipColsControl value={cfg.wipCols ?? 2} onChange={(v) => set({ wipCols: v })} />
-          <p className="text-[11px] text-slate-400 mt-1">{t("ช่องใหญ่ = รอคิว + พร้อมทำ + กำลังทำ · รอตรวจ / ต้องแก้ เป็นช่องเล็ก · ถ้ามีงานต้องแก้ ช่องนั้นขึ้นหน้าสุด", "Big lane = queued + ready + in progress · review / revision are narrow lanes · revision moves first when it has tasks")}</p>
+          <p className="text-[11px] text-slate-400 mt-1">{t("ช่องใหญ่ = รอคิว + พร้อมทำ + กำลังทำ + ต้องแก้ (ป้ายแดงมุมการ์ด) · ช่องข้าง = รอตรวจ / งานอื่นๆ", "Big lane = queued + ready + in progress + revision (red corner label) · side lanes = review / other")}</p>
+          <WipLaneSettings cfg={cfg} set={set} />
         </div>
       ) : (
         <div>
@@ -155,6 +159,38 @@ export function KanbanSettingsControls({ cfg, onChange, wip }: { cfg: KanbanThem
         options={[["sm", t("เล็ก", "Small")], ["md", t("ปกติ", "Normal")], ["lg", t("ใหญ่", "Large")]]} />
       <SegRow label={t("ระยะห่างการ์ด", "Card spacing")} value={cfg.cardGap ?? "normal"} onChange={(v) => set({ cardGap: v })}
         options={[["tight", t("ชิด", "Tight")], ["normal", t("ปกติ", "Normal")], ["loose", t("ห่าง", "Loose")], ["xloose", t("ห่างมาก", "Extra")]]} />
+    </div>
+  );
+}
+
+// ⚙️ WIP: โชว์ช่องปิดแล้ว + ประเภทงานที่นับเป็น "งานอื่นๆ" (เจ้าของเลือก 2026-12-04 · lib/wip-board · จำต่อคน)
+function WipLaneSettings({ cfg, set }: { cfg: KanbanTheme; set: (p: Partial<KanbanTheme>) => void }) {
+  const t = useT();
+  const { taskTypes } = useCreativeOptions();
+  const picked = otherTypesOf(cfg.wipOtherTypes);
+  const flip = (k: string) => set({ wipOtherTypes: picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k] });
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-2">
+      <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-slate-600" data-wip-show-closed>
+        <input type="checkbox" checked={!!cfg.wipShowClosed} onChange={(e) => set({ wipShowClosed: e.target.checked })} className="h-4 w-4 rounded border-slate-300 text-violet-600" />
+        {t("โชว์งานที่ปิดแล้ว (ช่องขวาสุด · 14 วัน + ค้นย้อนหลังได้)", "Show closed tasks (right lane · 14 days + search history)")}
+      </label>
+      <div>
+        <div className="text-xs font-medium text-slate-500 mb-1">{t("ประเภทงานที่อยู่ช่อง \"งานอื่นๆ\"", "Task types in the Other lane")}</div>
+        <div className="flex flex-wrap gap-1">
+          {taskTypes.map((o) => {
+            const on = picked.includes(o.value);
+            return (
+              <button key={o.value} type="button" onClick={() => flip(o.value)} aria-pressed={on} data-other-type={o.value}
+                className={`tt-host h-7 rounded-full border px-2.5 text-xs ${on ? "border-sky-300 bg-sky-50 font-medium text-sky-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                <TaskTypeIcon type={o.value} className="mr-1" />{o.label}
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-1 text-[11px] text-slate-400">{t("งานประเภทที่ติ๊ก = การ์ดแนวยาวในช่องงานอื่นๆ (ไม่ค่อยมีรูป)", "Ticked types show as long cards in the Other lane")}</p>
+        {cfg.wipOtherTypes && <button type="button" onClick={() => set({ wipOtherTypes: undefined })} className="mt-0.5 text-[11px] text-slate-400 hover:text-violet-600">↺ {t("ค่าเริ่มต้น", "Default")}</button>}
+      </div>
     </div>
   );
 }

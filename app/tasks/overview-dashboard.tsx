@@ -32,6 +32,10 @@ import { GifPokeLayer } from "./gif-poke-layer";
 import type { UserPickerValue } from "@/components/pickers";
 import { subStatusDot, subStatusLabel } from "./subtask-status";
 import { SUBTASKS_RETIRED } from "@/lib/creative-tasks";
+import { otherTypesOf } from "@/lib/wip-board";
+import dynamic from "next/dynamic";
+// ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP) — โหลดเมื่อกด ＋
+const OtherTaskCreateModal = dynamic(() => import("./other-task-create-modal").then((m) => m.OtherTaskCreateModal), { ssr: false });
 
 const CSTATUS = Object.fromEntries(CAMPAIGN_STATUS.map((s) => [s.value, s]));
 // จำนวนคอลัมน์การ์ดสรุปบนจอใหญ่ = จำนวนใบที่โชว์ (ซ่อนบางใบแล้วที่เหลือขยายเต็มแถว)
@@ -45,7 +49,13 @@ export function OverviewDashboard({
   userName, userId, counts, myTasks, mySubs, campaigns, tasks, brands, columns, filter, statusFilter = null, onClearStatusFilter, onStatusFilter, isAdmin, canSettings,
   theme, canUpload, onThemeChange, statuses, onMoveStatus, onSetField, viewSwitcher,
   onFilter, onOpenTask, onCreate, onCreateInCampaign, onQuickCreate, onOpenKnowledge, onChanged, metrics, onMetricsChange, mySubView = DEFAULT_MYSUB_VIEW,
+  canCreate = true, onReopenTask, onOtherCreated, searchClosedRemote,
 }: {
+  /** บอร์ด WIP: มีสิทธิ์สร้างงาน (ปุ่ม ＋ หัวช่อง) · เปิดงานที่ปิดอีกครั้ง · สร้างงานอื่นๆ เสร็จ · ค้นงานปิดย้อนหลัง */
+  canCreate?: boolean;
+  onReopenTask?: (task: CreativeTask, to: string) => void;
+  onOtherCreated?: (r: { id: string; task_no: string; title: string }) => void;
+  searchClosedRemote?: (q: string) => Promise<CreativeTask[]>;
   userName?: string;
   userId?: string | null;
   counts: Counts;
@@ -82,7 +92,8 @@ export function OverviewDashboard({
 }) {
   const t = useT();
   const [customizing, setCustomizing] = useState(false);
-  const [gifOpen, setGifOpen] = useState(false);   // หน้าต่างส่ง GIF จิ้มเพื่อน
+  const [gifOpen, setGifOpen] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);   // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP)   // หน้าต่างส่ง GIF จิ้มเพื่อน
   const [gifReplyTo, setGifReplyTo] = useState<UserPickerValue | null>(null);   // ตอบกลับ → เติมผู้รับ
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [activeMetric, setActiveMetric] = useState<string | null>(null);   // การ์ดเมตริกที่กดอยู่ (กรองตาราง)
@@ -301,7 +312,8 @@ export function OverviewDashboard({
                 className="h-9 px-3 bg-white/20 hover:bg-white/30 text-white text-sm font-medium rounded-lg backdrop-blur-sm"><Icon value="i:palette" className="mr-1" />{t("แต่งหน้า", "Customize")}</button>
               {onQuickCreate && <button onClick={onQuickCreate} title={t("เพิ่มงานเร็ว ๆ", "Quick add a task")}
                 className="h-9 px-3 bg-white/20 hover:bg-white/30 text-white text-sm font-medium rounded-lg backdrop-blur-sm"><Icon value="i:bolt" className="mr-1" />{t("งานด่วน", "Quick")}</button>}
-              <button onClick={onCreate} style={{ color: theme.accent }} className="h-10 px-4 bg-white font-semibold rounded-xl shadow hover:bg-slate-50">＋ {t("สร้างงานใหม่", "New task")}</button>
+              {/* บอร์ด WIP มีปุ่ม ＋ ที่หัวช่องกำลังดำเนินการแทน (เจ้าของขอ 2026-12-04) */}
+              {!(theme.kanban.view === "wip" && canCreate) && <button onClick={onCreate} style={{ color: theme.accent }} className="h-10 px-4 bg-white font-semibold rounded-xl shadow hover:bg-slate-50">＋ {t("สร้างงานใหม่", "New task")}</button>}
             </div>
           </div>
           {/* ทักทาย (ขนาด/ตำแหน่งปรับได้) */}
@@ -522,7 +534,11 @@ export function OverviewDashboard({
             <div ref={boardWheelRef} title={t("Ctrl + ลูกกลิ้ง = ย่อ/ขยายการ์ด", "Ctrl + wheel = zoom cards")} className="relative bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
               {zoomBadge}
               <WipBoard tasks={kanbanTasks} cfg={theme.kanban} accent={theme.accent} statusColors={theme.statusColors} anim={theme.anim}
-                onMoveStatus={onMoveStatus} onCardClick={onOpenTask} onCfgChange={(k) => onThemeChange({ ...theme, kanban: k })} />
+                onMoveStatus={onMoveStatus} onCardClick={onOpenTask} onCfgChange={(k) => onThemeChange({ ...theme, kanban: k })}
+                onCreate={canCreate ? onCreate : undefined} onCreateOther={canCreate ? () => setOtherOpen(true) : undefined}
+                onReopen={onReopenTask} searchClosedRemote={searchClosedRemote} />
+              {otherOpen && <OtherTaskCreateModal open={otherOpen} onClose={() => setOtherOpen(false)} brands={brands}
+                otherTypes={otherTypesOf(theme.kanban.wipOtherTypes)} onCreated={(r) => onOtherCreated?.(r)} />}
             </div>
           ) : theme.kanban.view === "kanban" ? (
             <div ref={boardWheelRef} className="relative bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">

@@ -297,6 +297,16 @@ export default function TasksPage() {
     return true;
   }, [pushToast, reload, toastApi, t]);
 
+  // บอร์ด WIP: สร้างงานอื่นๆ เสร็จ → แจ้งผล + ย้อนกลับ (ลบงานที่เพิ่งสร้าง · ลบแบบเก็บไว้ก่อนของ API เดิม)
+  const onOtherCreated = useCallback(async (r: { id: string; task_no: string; title: string }) => {
+    await reload();
+    toastApi.undo(t(`สร้าง ${r.task_no} ${r.title} แล้ว`, `Created ${r.task_no} ${r.title}`), async () => {
+      try { await deleteTask(r.id); await reload(); } catch (e) { pushToast("error", (e as Error).message); }
+    });
+  }, [reload, toastApi, pushToast, t]);
+  // ค้นงานที่ปิดแล้วย้อนหลัง (งานเก่าที่ไม่ได้โหลดมา) — ช่องปิดแล้วบนบอร์ด WIP
+  const searchClosedRemote = useCallback((q: string) => listTasks({ search: q, sort_by: "updated_at", sort_dir: "desc" }), []);
+
   const onDelete = async (id: string) => { try { await deleteTask(id); pushToast("info", t("ลบงานแล้ว", "Task deleted")); setDetailId(null); await reload(); } catch (e) { pushToast("error", (e as Error).message); } };
 
   return (
@@ -343,7 +353,7 @@ export default function TasksPage() {
           <MobileTaskBoard tasks={tasks} myTasks={myTasks} statuses={statuses} reviewCount={counts.review}
             tab={view === "queue" ? "mine" : mobileTab} onTab={(tb) => { setMobileTab(tb); if (view === "queue") setView("overview"); }}
             onOpen={(id) => setDetailId(id)} onMove={mobileMove} onCreate={openCreate}
-            onCalendar={() => setView("calendar")} onReview={() => { window.location.href = "/tasks/review"; }} onOtherViews={() => setViewsSheet(true)} />
+            onCalendar={() => setView("calendar")} onReview={() => { window.location.href = "/tasks/review"; }} onOtherViews={() => setViewsSheet(true)} otherTypes={ovTheme.kanban.wipOtherTypes} />
         ) : (
           <>
             {view === "overview" && (
@@ -374,6 +384,10 @@ export default function TasksPage() {
                 onOpenTask={(id) => setDetailId(id)}
                 onCreate={openCreate}
                 onCreateInCampaign={can("tasks.create" as Parameters<typeof can>[0]) ? openCreateInCampaign : undefined}
+                canCreate={can("tasks.create" as Parameters<typeof can>[0])}
+                onReopenTask={(task, to) => void mobileMove(task, to)}
+                onOtherCreated={(r) => void onOtherCreated(r)}
+                searchClosedRemote={searchClosedRemote}
                 onQuickCreate={() => setQuickOpen(true)}
                 onOpenKnowledge={() => setKnowledgeOpen(true)}
                 onChanged={reload}

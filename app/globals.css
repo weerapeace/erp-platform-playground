@@ -51,6 +51,15 @@ body {
 @keyframes ovGradient { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
 .ov-anim-gradient { background-size: 200% 200%; animation: ovGradient 8s ease infinite; }
 
+/* ---- ไอคอนประเภทงานขยับได้ (app/tasks/task-type-icon · ขยับตอนชี้/เลือก · ปิดเมื่อผู้ใช้ตั้งลดการเคลื่อนไหว) ---- */
+@keyframes ttWiggle { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@keyframes ttBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes ttPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+@keyframes ttSpin { to { transform: rotate(360deg); } }
+.tt-anim { display: inline-block; }
+.tt-play .tt-anim, .tt-host:hover .tt-anim { animation: var(--tt-anim) 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .tt-play .tt-anim, .tt-host:hover .tt-anim { animation: none; } }
+
 /* ---- PET แจ้งเตือน ---- */
 @keyframes ovPetFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 @keyframes ovPetAlert { 0%,100% { transform: translateY(0) rotate(0); } 15% { transform: translateY(-7px) rotate(-7deg); } 30% { transform: translateY(0) rotate(7deg); } 45% { transform: translateY(-4px) rotate(-4deg); } 60% { transform: translateY(0) rotate(0); } }

@@ -8,7 +8,7 @@
 // ============================================================
 
 import { Icon } from "@/components/icon";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import {
   DndContext, DragOverlay, PointerSensor, useSensor, useSensors,
@@ -16,7 +16,10 @@ import {
   pointerWithin, rectIntersection, type CollisionDetection,
 } from "@dnd-kit/core";
 import { taskTypeLabel } from "./use-options";
-import { statusMeta, isTerminal, canTransitionTo, type Status } from "./use-statuses";
+import { statusMeta, isTerminal, canTransitionTo, transitionsFrom, type Status } from "./use-statuses";
+import { closedRecent, isLate, isOtherTask, otherTypesOf, searchClosed } from "@/lib/wip-board";
+import { todayBangkok } from "@/lib/date";
+import { TaskTypeIcon } from "./task-type-icon";
 import { PRIORITY_META, PRIORITY_RANK, priorityLabel, type CreativeTask, type CreativePriority, type BrandOption } from "./data";
 import { TaskCard as CardBody, cardGapPx, coverKey, type CardExtra } from "./task-card";
 // การ์ดงานย้ายไปของกลาง ./task-card — re-export กันโค้ดเดิมที่อ้างจากไฟล์นี้
@@ -160,22 +163,27 @@ export function OverviewKanban({ tasks, statuses, brands, cfg, accent, statusCol
 }
 
 // ============================================================
-// มุมมอง WIP (งานค้าง) — ช่องใหญ่ "กำลังดำเนินการ" (รอคิว+พร้อมทำ+กำลังทำ) + ช่องเล็ก รอตรวจ / ต้องแก้
-// · การ์ดในช่องใหญ่เลือกได้ 1–3 คอลัมน์ (cfg.wipCols) · เรียงกำหนดส่งเก่าสุดก่อน (เกินกำหนดขึ้นบน)
-// · มีงาน "ต้องแก้" → ช่องนั้นย้ายไปหน้าสุด + กรอบแดง · ไม่โชว์บรรทัดสินค้าบนการ์ด
+// มุมมอง WIP (งานค้าง) — เจ้าของปรับ 2026-12-04 (lib/wip-board):
+// · ช่องใหญ่ "กำลังดำเนินการ" = รอคิว + พร้อมทำ + กำลังทำ + ต้องแก้ (ต้องแก้ = ป้ายแดงมุมการ์ด + ชิปกรอง · ไม่มีช่องแยกแล้ว) · ปุ่ม ＋ เพิ่มงานที่หัวช่อง
+// · ช่องเล็ก รอตรวจ · งานอื่นๆ (การ์ดแนวยาว + ไอคอนประเภทขยับได้ + ปุ่ม ＋) · ปิดแล้ว (ติ๊กใน ⚙️ · 14 วัน + ค้นงานปิดทั้งหมด + เปิดอีกครั้ง)
+// · ปุ่มขยายช่องข้าง ⤢ = ช่องนั้นกว้าง ช่องใหญ่แคบลงเหลือ 1 คอลัมน์ · กดซ้ำสลับกลับ · จำต่อคน (wipExpand)
+// · การ์ดในช่องใหญ่เลือกได้ 1–6 คอลัมน์ (cfg.wipCols) · เรียงกำหนดส่งเก่าสุดก่อน / ลำดับของฉัน
 // · ลากการ์ด = เปลี่ยนสถานะผ่าน workflow เดิม (onMoveStatus) · ระหว่างลาก ช่องที่ลงไม่ได้จะจางลง
 // ============================================================
-export const WIP_ACTIVE_STATUSES = ["backlog", "ready", "in_progress"];   // รวมเป็นช่องใหญ่
+export const WIP_ACTIVE_STATUSES = ["backlog", "ready", "in_progress"];   // ชิปกรองในช่องใหญ่
 const WIP_REVIEW = "need_review";
 const WIP_FIX = "revision";
 const WIP_LANE = "__wip__";
+const WIP_OTHER = "__other__";
+const WIP_CLOSED = "__closed__";
 const WIP_LANE_TARGET = "in_progress";   // ลากเข้าช่องใหญ่ = กลับไป "กำลังทำ" (เช่น ต้องแก้ → แก้ต่อ)
+const LATE = "__late__";
 export const isWipStatus = (s?: string | null) => !!s && (WIP_ACTIVE_STATUSES.includes(s) || s === WIP_REVIEW || s === WIP_FIX);
+const inBigLane = (s: string) => WIP_ACTIVE_STATUSES.includes(s) || s === WIP_FIX;
 
 const laneTarget = (lane: string) => (lane === WIP_LANE ? WIP_LANE_TARGET : lane);
-const laneOf = (status: string) => (WIP_ACTIVE_STATUSES.includes(status) ? WIP_LANE : status);
 const WIP_COVER_CLS: Record<number, string> = { 1: "h-40", 2: "h-28", 3: "h-20", 4: "h-20", 5: "h-16", 6: "h-16" };
-const WIP_LANE_IDS = new Set([WIP_LANE, WIP_REVIEW, WIP_FIX]);
+const WIP_LANE_IDS = new Set([WIP_LANE, WIP_REVIEW, WIP_OTHER, WIP_CLOSED]);
 // ลากแล้วชี้อยู่บนการ์ดใบไหน = จะสลับไปที่ตำแหน่งนั้น · ไม่ได้ชี้การ์ด = วางลงช่อง (เปลี่ยนสถานะ)
 const wipCollision: CollisionDetection = (args) => {
   const within = pointerWithin(args).filter((c) => c.id !== args.active.id);
@@ -185,46 +193,92 @@ const wipCollision: CollisionDetection = (args) => {
   return rectIntersection(args).filter((c) => c.id !== args.active.id);
 };
 
+// ป้ายมุมการ์ด: ต้องแก้ (แดง) · เกินกำหนด (ส้มแดง)
+function CornerBadges({ fix, late }: { fix?: boolean; late?: boolean }) {
+  const t = useT();
+  if (!fix && !late) return null;
+  return (
+    <span className="pointer-events-none absolute right-1.5 top-1.5 z-10 flex flex-col items-end gap-0.5">
+      {fix && <span className="rounded-md bg-red-600 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("ต้องแก้", "Fix")}</span>}
+      {late && <span className="rounded-md bg-orange-500 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-white shadow-sm">{t("เกินกำหนด", "Overdue")}</span>}
+    </span>
+  );
+}
+
 // การ์ดใน WIP = ลากได้ + เป็นจุดวางได้ (วางทับการ์ดอื่น = สลับตำแหน่ง)
-function WipCard({ task, cfg, extra, animCls, onClick, dropHint }: { task: CreativeTask; cfg: KanbanTheme; extra: CardExtra; animCls?: string; onClick: () => void; dropHint?: boolean }) {
+function WipCard({ task, cfg, extra, animCls, onClick, dropHint, today, host }: { task: CreativeTask; cfg: KanbanTheme; extra: CardExtra; animCls?: string; onClick: () => void; dropHint?: boolean; today: string; host?: boolean }) {
   const drag = useDraggable({ id: task.id });
   const drop = useDroppable({ id: task.id });
   const setRef = (el: HTMLElement | null) => { drag.setNodeRef(el); drop.setNodeRef(el); };
   return (
     <div ref={setRef} {...drag.listeners} {...drag.attributes} onClick={onClick}
-      className={`h-full rounded-lg cursor-grab active:cursor-grabbing touch-none ${animCls ?? ""} ${drag.isDragging ? "opacity-40" : ""} ${dropHint && drop.isOver ? "ring-2 ring-violet-400 ring-offset-2" : ""}`}>
+      className={`relative h-full rounded-lg cursor-grab active:cursor-grabbing touch-none ${host ? "tt-host" : ""} ${animCls ?? ""} ${drag.isDragging ? "opacity-40" : ""} ${dropHint && drop.isOver ? "ring-2 ring-violet-400 ring-offset-2" : ""}`}>
+      {/* การ์ดแนวยาว (งานอื่นๆ) วันส่งเกินขึ้นตัวแดงในแถวอยู่แล้ว → ป้ายมุมเฉพาะ "ต้องแก้" ไม่ให้ทับวันส่ง */}
+      <CornerBadges fix={task.status === WIP_FIX} late={!host && !isTerminal(task.status) && isLate(task, today)} />
       <CardBody task={task} cfg={cfg} extra={extra} />
     </div>
   );
 }
 
-function WipLane({ id, label, count, barColor, dotClass, wide, minWidth, alert, dragFrom, children, chips }: {
-  id: string; label: string; count: number; barColor?: string; dotClass?: string; wide?: boolean; minWidth?: number; alert?: boolean;
-  dragFrom?: string | null; children: ReactNode; chips?: ReactNode;
+function WipLane({ id, label, count, barColor, dotClass, wide, width, minWidth, muted, blocked, actions, children, chips }: {
+  id: string; label: string; count: number; barColor?: string; dotClass?: string; wide?: boolean; width?: string; minWidth?: number; muted?: boolean;
+  blocked?: boolean; actions?: ReactNode; children: ReactNode; chips?: ReactNode;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id });
-  // ระหว่างลาก: ช่องที่เปลี่ยนสถานะไปไม่ได้ (ตามเส้นทางใน DB) → จางลง
-  const blocked = !!dragFrom && laneOf(dragFrom) !== id && !canTransitionTo(dragFrom, laneTarget(id));
   return (
-    <div className={`flex flex-col ${wide ? "flex-1 min-w-0" : "w-60 shrink-0"} transition-opacity ${blocked ? "opacity-40" : ""}`} style={minWidth ? { minWidth } : undefined}>
-      <div className={`px-3 py-2 bg-white rounded-t-lg border border-b-0 border-t-4 ${alert ? "border-red-300" : "border-slate-200"}`} style={barColor ? { borderTopColor: barColor } : undefined}>
+    <div className={`flex flex-col ${wide ? "flex-1 min-w-0" : `${width ?? "w-60"} shrink-0`} transition-[width,opacity] duration-200 ${blocked ? "opacity-40" : ""}`} style={minWidth ? { minWidth } : undefined}>
+      <div className="px-3 py-2 bg-white rounded-t-lg border border-b-0 border-t-4 border-slate-200" style={barColor ? { borderTopColor: barColor } : undefined}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {dotClass && <span className={`h-2 w-2 rounded-full shrink-0 ${dotClass}`} />}
-            <span className={`text-sm font-semibold truncate ${alert ? "text-red-700" : "text-slate-700"}`}>{label}</span>
+            <span className={`text-sm font-semibold truncate ${muted ? "text-slate-500" : "text-slate-700"}`}>{label}</span>
+            <span className="text-xs font-medium rounded-full px-2 py-0.5 shrink-0 text-slate-400 bg-slate-100">{count}</span>
           </div>
-          <span className={`text-xs font-medium rounded-full px-2 py-0.5 shrink-0 ${alert ? "bg-red-100 text-red-700" : "text-slate-400 bg-slate-100"}`}>{count}</span>
+          {actions && <div className="flex items-center gap-1 shrink-0">{actions}</div>}
         </div>
         {chips}
       </div>
-      <div ref={setNodeRef} className={`flex-1 min-h-[120px] p-2 rounded-b-lg border border-t-0 transition-colors ${alert ? "border-red-300" : "border-slate-200"} ${isOver && !blocked ? "bg-violet-50" : alert ? "bg-red-50/40" : "bg-slate-50/60"}`}>
+      <div ref={setNodeRef} className={`flex-1 min-h-[120px] p-2 rounded-b-lg border border-t-0 border-slate-200 transition-colors ${isOver && !blocked ? "bg-violet-50" : "bg-slate-50/60"}`}>
         {children}
       </div>
     </div>
   );
 }
 
-export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus, onCardClick, onCfgChange }: {
+// ปุ่มเล็กบนหัวช่อง (＋ / ขยาย)
+function LaneBtn({ onClick, title, children, on }: { onClick: () => void; title: string; children: ReactNode; on?: boolean }) {
+  return (
+    <button type="button" onClick={onClick} title={title} aria-label={title} aria-pressed={on}
+      className={`h-7 min-w-[28px] px-1.5 inline-flex items-center justify-center rounded-md border text-sm ${on ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-700"}`}>{children}</button>
+  );
+}
+
+// แถวงานที่ปิดแล้ว — กดเปิดงาน · "เปิดอีกครั้ง" ตามเส้นทางใน DB (มีปุ่มย้อนกลับในแจ้งผล — จัดการที่หน้า)
+function ClosedRow({ task, q, onOpen, onReopen }: { task: CreativeTask; q: string; onOpen: () => void; onReopen?: (to: string) => void }) {
+  const t = useT();
+  const back = transitionsFrom(task.status).find((x) => !isTerminal(x.to_key));
+  const at = task.completed_at || task.updated_at;
+  const hl = (s: string) => {
+    const k = q.trim();
+    const i = k ? s.toLowerCase().indexOf(k.toLowerCase()) : -1;
+    return i < 0 ? s : <>{s.slice(0, i)}<mark className="rounded bg-amber-100 px-0.5 text-inherit">{s.slice(i, i + k.length)}</mark>{s.slice(i + k.length)}</>;
+  };
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 hover:border-violet-300">
+      <button type="button" onClick={onOpen} className="block w-full text-left">
+        <p className="truncate text-xs font-medium text-slate-700" title={task.title}>{hl(task.title)}</p>
+        <p className="truncate text-[11px] text-slate-400">{task.task_no ? <>{hl(task.task_no)} · </> : null}{statusMeta(task.status).label}{at ? ` · ${String(at).slice(0, 10)}` : ""}</p>
+      </button>
+      {back && onReopen && (
+        <button type="button" onClick={() => onReopen(back.to_key)} className="mt-0.5 text-[11px] font-medium text-violet-600 hover:underline">
+          <Icon value="i:arrow-back-up" className="mr-0.5" />{t("เปิดอีกครั้ง", "Reopen")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus, onCardClick, onCfgChange, onCreate, onCreateOther, onReopen, searchClosedRemote }: {
   tasks: CreativeTask[];
   cfg: KanbanTheme;
   accent: string;
@@ -232,25 +286,40 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   anim?: AnimTheme;
   onMoveStatus: (taskId: string, toKey: string) => void;
   onCardClick: (id: string) => void;
-  onCfgChange?: (c: KanbanTheme) => void;   // บันทึกลำดับที่ลากจัดเอง (ต่อคน)
+  onCfgChange?: (c: KanbanTheme) => void;   // บันทึกลำดับ/การขยายช่อง (ต่อคน)
+  /** ＋ หัวช่องกำลังดำเนินการ (ไม่ส่ง = ไม่มีสิทธิ์สร้าง → ซ่อนปุ่ม) */
+  onCreate?: () => void;
+  /** ＋ หัวช่องงานอื่นๆ */
+  onCreateOther?: () => void;
+  /** เปิดงานที่ปิดแล้วอีกครั้ง (หน้าเป็นคนทำ + แจ้งผลมีปุ่มย้อนกลับ) */
+  onReopen?: (task: CreativeTask, to: string) => void;
+  /** ค้นงานที่ปิดแล้วย้อนหลังจากเซิร์ฟเวอร์ (งานเก่าที่ไม่ได้โหลดมา) */
+  searchClosedRemote?: (q: string) => Promise<CreativeTask[]>;
 }) {
   const t = useT();
+  const today = todayBangkok();
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [subFilter, setSubFilter] = useState<string>("");   // ชิปกรองในช่องใหญ่ ("" = ทั้งหมด)
+  const [subFilter, setSubFilter] = useState<string>("");   // ชิปกรองในช่องใหญ่ ("" = ทั้งหมด · revision · __late__)
+  const [closedQ, setClosedQ] = useState("");
+  const [remote, setRemote] = useState<{ q: string; list: CreativeTask[] } | null>(null);
+  const [searching, setSearching] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const animCls = `${anim?.hover ? "ov-hover" : ""} ${anim?.entrance ? "ov-enter" : ""}`.trim();
-  const cols = cfg.wipCols ?? 2;
+  const otherTypes = otherTypesOf(cfg.wipOtherTypes);
+  const showClosed = !!cfg.wipShowClosed;
+  const expand = cfg.wipExpand === "closed" && !showClosed ? null : (cfg.wipExpand ?? null);
+  const cols = expand ? 1 : (cfg.wipCols ?? 2);
   const manual = cfg.wipSort === "manual";
   const bigCfg: KanbanTheme = { ...cfg, sku: false };   // WIP ไม่โชว์บรรทัดสินค้า (เจ้าของเลือก)
-  // ช่องเล็ก (รอตรวจ/ต้องแก้) = การ์ดย่อแบบเดิมเสมอ ไม่ตามหน้าตาสำเร็จรูป
-  // รูปเล็กด้านซ้าย เห็นทั้งรูป (เจ้าของเลือกแบบ B 2026-11-20 · เดิมไม่มีรูป) · งานไม่มีรูป = การ์ดข้อความเหมือนเดิม (ไม่มีกล่องรูปว่าง)
+  // ช่องเล็ก (รอตรวจ) = การ์ดย่อแบบเดิมเสมอ · รูปเล็กด้านซ้าย เห็นทั้งรูป (เจ้าของเลือกแบบ B 2026-11-20) · งานไม่มีรูป = การ์ดข้อความ
   const smallCfg: KanbanTheme = { ...cfg, cardLook: "std", sku: false, cover: true, coverPos: "side", coverSize: "sm", coverFit: "contain", progress: false, brand: false, taskNo: false, taskType: false, compact: true };
-  // การ์ดช่องใหญ่: ไม่มีรูป = ไม่โชว์กล่องรูปว่าง (เจ้าของขอ 2026-10-26 เดิมกินที่) · ยืดเต็มความสูงแถว
+  // งานอื่นๆ = การ์ดแนวยาว 1 บรรทัด (ไม่ค่อยมีรูป) + ไอคอนประเภทงานขยับได้หน้าชื่อ
+  const otherCfg: KanbanTheme = { ...cfg, cardLook: "list", sku: false, cover: false, brand: false, taskNo: false, taskType: false };
   const bigExtra: CardExtra = { statusPill: true, relDue: true, coverCls: WIP_COVER_CLS[cols], imgW: cols === 1 ? 640 : 400, placeholder: false, fill: true };
   const group: WipGroup = cfg.wipGroup ?? "status";
   const smallExtra: CardExtra = { relDue: true, fill: true, imgW: 160, placeholder: false };
+  const otherExtra = (tk: CreativeTask): CardExtra => ({ relDue: true, statusPill: true, placeholder: false, badge: <TaskTypeIcon type={tk.task_type} className="mr-1.5 text-slate-500" /> });
   const gap = cardGapPx(cfg);
-  // สีแถบหัวช่อง = สีสถานะที่ผู้ใช้ตั้งเอง (ถ้ามี)
   const barOf = (key: string) => statusColors?.[key]?.c1 || undefined;
 
   // เรียง 2 แบบ: ⏰ กำหนดส่ง (เก่าสุดก่อน → ความสำคัญสูงก่อน) หรือ ✋ ลำดับของฉัน (ลากจัดเอง · งานใหม่ที่ยังไม่ได้จัดขึ้นบนสุด)
@@ -268,13 +337,45 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
       return ia - ib;
     });
   }, [tasks, manual, cfg.wipOrder]);
-  const lanes = useMemo(() => ({
-    active: sorted.filter((x) => WIP_ACTIVE_STATUSES.includes(x.status)),
-    review: sorted.filter((x) => x.status === WIP_REVIEW),
-    fix: sorted.filter((x) => x.status === WIP_FIX),
-  }), [sorted]);
-  const activeShown = subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
+  const lanes = useMemo(() => {
+    const other = sorted.filter((x) => isOtherTask(x, otherTypes));
+    const rest = sorted.filter((x) => !isOtherTask(x, otherTypes));
+    return { active: rest.filter((x) => inBigLane(x.status)), review: rest.filter((x) => x.status === WIP_REVIEW), other };
+  }, [sorted, otherTypes]);
+  const laneOf = (task: CreativeTask) => (isOtherTask(task, otherTypes) ? WIP_OTHER : inBigLane(task.status) ? WIP_LANE : task.status);
+  const activeShown = subFilter === LATE ? lanes.active.filter((x) => isLate(x, today)) : subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
   const activeTask = tasks.find((x) => x.id === activeId) ?? null;
+  // ระหว่างลาก: ช่องที่เปลี่ยนสถานะไปไม่ได้ (ตามเส้นทางใน DB) → จาง · ช่องงานอื่นๆ/ปิดแล้ว ลากลงไม่ได้ (ไม่ใช่สถานะ)
+  const blockedFor = (lane: string) => {
+    if (!activeTask) return false;
+    if (laneOf(activeTask) === lane) return false;
+    if (lane === WIP_OTHER || lane === WIP_CLOSED) return true;
+    return !canTransitionTo(activeTask.status, laneTarget(lane));
+  };
+
+  // ปิดแล้ว: 14 วันล่าสุด · พิมพ์ค้น = ค้นงานปิดทั้งหมด (ที่โหลดมา + ถามเซิร์ฟเวอร์งานเก่า)
+  const closedList = useMemo(() => {
+    if (!showClosed) return [];
+    const q = closedQ.trim();
+    if (!q) return closedRecent(tasks);
+    return searchClosed(tasks, q, remote && remote.q === q ? remote.list : []);
+  }, [showClosed, tasks, closedQ, remote]);
+  const searchSeq = useRef(0);
+  const remoteRef = useRef(searchClosedRemote);   // ฟังก์ชันจากหน้าเปลี่ยนตัวได้ทุก render — อ่านผ่าน ref ไม่ให้ค้นซ้ำวน
+  remoteRef.current = searchClosedRemote;
+  useEffect(() => {
+    const q = closedQ.trim();
+    const run = remoteRef.current;
+    if (!showClosed || !run || q.length < 2) { setSearching(false); return; }
+    const seq = ++searchSeq.current;
+    setSearching(true);
+    const h = setTimeout(() => {
+      run(q).then((list) => { if (seq === searchSeq.current) setRemote({ q, list }); })
+        .catch(() => { /* ค้นเซิร์ฟเวอร์ไม่ได้ = ใช้ผลในเครื่อง */ })
+        .finally(() => { if (seq === searchSeq.current) setSearching(false); });
+    }, 350);
+    return () => clearTimeout(h);
+  }, [closedQ, showClosed]);
 
   // จัดกลุ่มในช่องใหญ่ (status = แบบเดิมไม่แบ่งหัวข้อ) — ลำดับในกลุ่มตามการเรียงที่เลือก (กำหนดส่ง/ลำดับของฉัน)
   const groups = useMemo<{ key: string; label: string; color?: string; tone?: string; list: CreativeTask[] }[] | null>(() => {
@@ -325,8 +426,9 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
     const task = tasks.find((x) => x.id === String(e.active.id));
     if (!overId || !task) return;
     const overTask = WIP_LANE_IDS.has(overId) ? null : tasks.find((x) => x.id === overId);
-    const toLane = overTask ? laneOf(overTask.status) : overId;
-    const crossLane = laneOf(task.status) !== toLane;
+    const toLane = overTask ? laneOf(overTask) : overId;
+    if (toLane === WIP_CLOSED || (toLane === WIP_OTHER && laneOf(task) !== WIP_OTHER)) return;   // ไม่ใช่สถานะ — ลากลงไม่ได้
+    const crossLane = laneOf(task) !== toLane;
     // ข้ามช่อง = เปลี่ยนสถานะ (ถ้าเส้นทางไม่อนุญาต ระบบเดิมแจ้งเตือนเอง และไม่ย้ายลำดับ)
     if (crossLane) {
       const target = laneTarget(toLane);
@@ -334,33 +436,53 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
       if (!canTransitionTo(task.status, target)) return;
     }
     // วางทับการ์ด = สลับตำแหน่ง (จำต่อคน) · ลากจัดในช่องเดียวกัน = เปลี่ยนเป็น "ลำดับของฉัน" อัตโนมัติ
-    // (ข้ามช่องตอนเรียงตามกำหนดส่ง = แค่เปลี่ยนสถานะ ไม่สลับโหมดเรียงให้)
     if (overTask && onCfgChange && (manual || !crossLane)) saveOrder(task.id, overTask.id);
   };
 
   const empty = (msg: string) => <div className="h-16 flex items-center justify-center text-center px-2 text-xs text-slate-300 border-2 border-dashed border-slate-200 rounded-lg">{msg}</div>;
   // แถวสูงตามการ์ดในแถวนั้น (ใบในแถวเดียวกันสูงเท่ากัน) — แถวที่ไม่มีรูปจะเตี้ยลง ไม่เว้นที่ว่าง
   const grid = (n: number) => ({ display: "grid", gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gridAutoRows: "auto", gap });
+  // ช่องข้างที่ขยาย = การ์ดเรียงหลายคอลัมน์ตามความกว้าง
+  const sideGrid = (on: boolean) => (on ? { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap } : grid(1));
+  const toggleExpand = (k: "need_review" | "other" | "closed") => onCfgChange?.({ ...cfg, wipExpand: expand === k ? null : k });
+  const expandBtn = (k: "need_review" | "other" | "closed") => onCfgChange && (
+    <LaneBtn on={expand === k} onClick={() => toggleExpand(k)} title={expand === k ? t("ย่อช่องนี้ (ช่องกำลังดำเนินการกลับกว้าง)", "Shrink this lane") : t("ขยายช่องนี้ (ดันช่องกำลังดำเนินการให้แคบลง)", "Widen this lane")}>
+      <span aria-hidden className="text-base leading-none">{expand === k ? "⤡" : "⤢"}</span>
+    </LaneBtn>
+  );
+  const sideWidth = (k: string) => (expand === k ? undefined : k === WIP_CLOSED ? "w-64" : "w-60");
 
-  // ชิปกรอง: ทั้งหมด → กำลังทำ → พร้อมทำ → รอคิว (ใกล้เสร็จสุดก่อน)
-  const subChips: [string, string, number][] = [["", t("ทั้งหมด", "All"), lanes.active.length], ...[...WIP_ACTIVE_STATUSES].reverse().map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length])];
+  // ชิปกรอง: ทั้งหมด → กำลังทำ → พร้อมทำ → รอคิว · ต้องแก้ (แดง) · เกินกำหนด (ส้ม)
+  const lateN = lanes.active.filter((x) => isLate(x, today)).length;
+  const fixN = lanes.active.filter((x) => x.status === WIP_FIX).length;
+  const subChips: [string, string, number, string?][] = [
+    ["", t("ทั้งหมด", "All"), lanes.active.length],
+    ...[...WIP_ACTIVE_STATUSES].reverse().map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
+    ...(fixN || subFilter === WIP_FIX ? [[WIP_FIX, statusMeta(WIP_FIX).label, fixN, "red"] as [string, string, number, string]] : []),
+    ...(lateN || subFilter === LATE ? [[LATE, t("เกินกำหนด", "Overdue"), lateN, "orange"] as [string, string, number, string]] : []),
+  ];
   const sortBtn = (v: "due" | "manual", label: ReactNode, title: string) => {
     const on = (v === "manual") === manual;
     return <button type="button" title={title} onClick={() => onCfgChange?.({ ...cfg, wipSort: v })}
       className={`h-6 px-2 text-[11px] font-medium rounded-md ${on ? "bg-slate-800 text-white" : "text-slate-500 hover:text-slate-700"}`}>{label}</button>;
   };
+  const card = (tk: CreativeTask) => <WipCard key={tk.id} task={tk} cfg={bigCfg} extra={bigExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />;
   const activeLane = (
-    <WipLane key={WIP_LANE} id={WIP_LANE} wide minWidth={cols * (cols > 3 ? 180 : 220)} label={t("กำลังดำเนินการ", "In progress")} count={lanes.active.length} barColor={accent} dragFrom={activeTask?.status}
+    <WipLane key={WIP_LANE} id={WIP_LANE} wide={!expand} width={expand ? "w-72" : undefined} minWidth={expand ? undefined : cols * (cols > 3 ? 180 : 220)}
+      label={t("กำลังดำเนินการ", "In progress")} count={lanes.active.length} barColor={accent} blocked={blockedFor(WIP_LANE)}
+      actions={onCreate && <LaneBtn onClick={onCreate} title={t("สร้างงานใหม่", "New task")}><Icon value="i:plus" /></LaneBtn>}
       chips={
         <div className="flex flex-wrap items-center justify-between gap-1.5 mt-1.5">
           <div className="flex flex-wrap gap-1">
-            {subChips.map(([k, label, n]) => {
+            {subChips.map(([k, label, n, tone]) => {
               const on = subFilter === k;
-              return <button key={k || "all"} type="button" onClick={() => setSubFilter(k)} style={on ? { background: accent, borderColor: accent } : undefined}
-                className={`h-6 px-2 rounded-full border text-[11px] font-medium ${on ? "text-white" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>{label} {n}</button>;
+              const toneCls = tone === "red" ? "border-red-200 text-red-600 hover:bg-red-50" : tone === "orange" ? "border-orange-200 text-orange-600 hover:bg-orange-50" : "border-slate-200 text-slate-500 hover:bg-slate-50";
+              const onBg = tone === "red" ? "#dc2626" : tone === "orange" ? "#f97316" : accent;
+              return <button key={k || "all"} type="button" onClick={() => setSubFilter(on && k ? "" : k)} style={on ? { background: onBg, borderColor: onBg } : undefined}
+                className={`h-6 px-2 rounded-full border text-[11px] font-medium ${on ? "text-white" : toneCls}`}>{label} {n}</button>;
             })}
           </div>
-          {onCfgChange && (
+          {onCfgChange && !expand && (
             <div className="flex items-center gap-1">
               {/* จัดกลุ่มในช่องนี้ — สถานะ (แบบเดิม) / กำหนดส่ง / คนรับผิดชอบ / แบรนด์ · จำต่อคน */}
               <select value={group} onChange={(e) => onCfgChange({ ...cfg, wipGroup: e.target.value as WipGroup })} aria-label={t("จัดกลุ่มตาม", "Group by")}
@@ -392,34 +514,57 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
                 <span className="truncate">{g.label}</span>
                 <span className="text-[11px] font-medium text-slate-400 bg-white border border-slate-200 rounded-full px-1.5">{g.list.length}</span>
               </div>
-              <div style={grid(cols)}>
-                {g.list.map((tk) => <WipCard key={tk.id} task={tk} cfg={bigCfg} extra={bigExtra} animCls={animCls} dropHint={!!activeId} onClick={() => onCardClick(tk.id)} />)}
-              </div>
+              <div style={grid(cols)}>{g.list.map(card)}</div>
             </div>
           ))}
         </div>
       ) : (
-        <div style={grid(cols)}>
-          {activeShown.map((tk) => <WipCard key={tk.id} task={tk} cfg={bigCfg} extra={bigExtra} animCls={animCls} dropHint={!!activeId} onClick={() => onCardClick(tk.id)} />)}
+        <div style={grid(cols)}>{activeShown.map(card)}</div>
+      )}
+    </WipLane>
+  );
+  const reviewLane = (
+    <WipLane key={WIP_REVIEW} id={WIP_REVIEW} wide={expand === WIP_REVIEW} width={sideWidth(WIP_REVIEW)} label={statusMeta(WIP_REVIEW).label} count={lanes.review.length}
+      dotClass={statusMeta(WIP_REVIEW).dot} barColor={barOf(WIP_REVIEW)} blocked={blockedFor(WIP_REVIEW)} actions={expandBtn("need_review")}>
+      {lanes.review.length === 0 ? empty(t("ลากจาก \"กำลังทำ\" มาส่งตรวจ", "Drag from in progress to submit")) : (
+        <div style={sideGrid(expand === WIP_REVIEW)}>{lanes.review.map((tk) => <WipCard key={tk.id} task={tk} cfg={smallCfg} extra={smallExtra} animCls={animCls} dropHint={!!activeId} today={today} onClick={() => onCardClick(tk.id)} />)}</div>
+      )}
+    </WipLane>
+  );
+  const otherLane = (
+    <WipLane key={WIP_OTHER} id={WIP_OTHER} wide={expand === "other"} width={sideWidth("other")} label={t("งานอื่นๆ", "Other tasks")} count={lanes.other.length}
+      dotClass="bg-sky-400" blocked={blockedFor(WIP_OTHER)}
+      actions={<>{onCreateOther && <LaneBtn onClick={onCreateOther} title={t("เพิ่มงานอื่นๆ", "Add other task")}><Icon value="i:plus" /></LaneBtn>}{expandBtn("other")}</>}>
+      {lanes.other.length === 0 ? empty(t("งาน Banner / เรียงพิมพ์ / วิดีโอ ฯลฯ จะอยู่ที่นี่", "Banner / print / video tasks show here")) : (
+        <div style={sideGrid(expand === "other")}>{lanes.other.map((tk) => <WipCard key={tk.id} task={tk} cfg={otherCfg} extra={otherExtra(tk)} animCls={animCls} dropHint={!!activeId} today={today} host onClick={() => onCardClick(tk.id)} />)}</div>
+      )}
+    </WipLane>
+  );
+  const closedLane = showClosed && (
+    <WipLane key={WIP_CLOSED} id={WIP_CLOSED} wide={expand === "closed"} width={sideWidth(WIP_CLOSED)} muted blocked={blockedFor(WIP_CLOSED)}
+      label={closedQ.trim() ? t("ปิดแล้ว · ผลค้น", "Closed · results") : t("ปิดแล้ว 14 วัน", "Closed · 14 days")} count={closedList.length} dotClass="bg-slate-300"
+      actions={expandBtn("closed")}
+      chips={
+        <div className="relative mt-1.5">
+          <Icon value="i:search" className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-xs text-slate-400" />
+          <input value={closedQ} onChange={(e) => setClosedQ(e.target.value)} placeholder={t("ค้นงานที่ปิดแล้ว ชื่อ / เลขงาน / SKU", "Search closed: title / no. / SKU")}
+            className="h-7 w-full rounded-lg border border-slate-200 pl-7 pr-6 text-xs focus:outline-none focus:ring-2 focus:ring-violet-200" />
+          {closedQ && <button type="button" onClick={() => setClosedQ("")} aria-label={t("ล้างคำค้น", "Clear")} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-600">✕</button>}
+        </div>
+      }>
+      {searching && <p className="mb-1.5 text-[11px] text-slate-400">{t("กำลังค้นงานเก่า…", "Searching older tasks…")}</p>}
+      {closedList.length === 0 ? empty(closedQ.trim() ? t("ไม่พบงานที่ปิดแล้ว ลองคำอื่น", "No closed tasks match — try another word") : t("ยังไม่มีงานที่ปิดใน 14 วัน", "Nothing closed in the last 14 days")) : (
+        <div style={sideGrid(expand === "closed")}>
+          {closedList.slice(0, 60).map((tk) => <ClosedRow key={tk.id} task={tk} q={closedQ} onOpen={() => onCardClick(tk.id)} onReopen={onReopen ? (to) => onReopen(tk, to) : undefined} />)}
         </div>
       )}
+      {closedList.length > 60 && <p className="mt-1.5 text-center text-[11px] text-slate-400">{t(`แสดง 60 จาก ${closedList.length} — พิมพ์ค้นให้แคบลง`, `Showing 60 of ${closedList.length} — narrow your search`)}</p>}
     </WipLane>
   );
-  const smallLane = (key: string, list: CreativeTask[], emptyMsg: string, alert?: boolean) => (
-    <WipLane key={key} id={key} label={statusMeta(key).label} count={list.length} dotClass={statusMeta(key).dot} barColor={barOf(key) ?? (alert ? "#f87171" : undefined)} alert={alert} dragFrom={activeTask?.status}>
-      {list.length === 0 ? empty(emptyMsg) : (
-        <div style={grid(1)}>{list.map((tk) => <WipCard key={tk.id} task={tk} cfg={smallCfg} extra={smallExtra} animCls={animCls} dropHint={!!activeId} onClick={() => onCardClick(tk.id)} />)}</div>
-      )}
-    </WipLane>
-  );
-  const reviewLane = smallLane(WIP_REVIEW, lanes.review, t("ลากจาก \"กำลังทำ\" มาส่งตรวจ", "Drag from in progress to submit"));
-  const fixLane = smallLane(WIP_FIX, lanes.fix, t("ไม่มีงานตีกลับ", "No revisions"), lanes.fix.length > 0);
-  // มีงานต้องแก้ → ช่อง "ต้องแก้" ขึ้นหน้าสุด
-  const ordered = lanes.fix.length > 0 ? [fixLane, activeLane, reviewLane] : [activeLane, reviewLane, fixLane];
 
   return (
     <DndContext sensors={sensors} collisionDetection={wipCollision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-      <div className="flex gap-3 overflow-x-auto p-3 items-stretch">{ordered}</div>
+      <div className="flex gap-3 overflow-x-auto p-3 items-stretch">{activeLane}{reviewLane}{otherLane}{closedLane}</div>
       <DragOverlay dropAnimation={null}>{activeTask ? <div className="w-60"><CardBody task={activeTask} cfg={smallCfg} extra={smallExtra} dragging /></div> : null}</DragOverlay>
     </DndContext>
   );

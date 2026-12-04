@@ -18,6 +18,8 @@ import { statusMeta, isTerminal, transitionsFrom, type Status } from "./use-stat
 import { taskProgress } from "./task-progress";
 import { DUE_GROUPS, groupByDue, matchesSearch, primaryNext } from "./mobile-board-logic";
 import type { CreativeTask } from "./data";
+import { isOtherTask, otherTypesOf } from "@/lib/wip-board";
+import { TaskTypeIcon } from "./task-type-icon";
 
 export type MobileTab = "all" | "mine";
 type Group = "due" | "status";
@@ -25,7 +27,9 @@ type Group = "due" | "status";
 const imageKeyOf = (t: CreativeTask): string | null =>
   (t.parent_sku_image_key as string) || (t.cover_image_r2_key as string) || (t.sku_image_key as string) || null;
 
-export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, onTab, onOpen, onMove, onCreate, onCalendar, onReview, onOtherViews }: {
+export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, onTab, onOpen, onMove, onCreate, onCalendar, onReview, onOtherViews, otherTypes }: {
+  /** ประเภทที่นับเป็นงานอื่นๆ (⚙️ ตั้งค่า WIP ของคนนี้) → ชิป "งานอื่นๆ" */
+  otherTypes?: string[];
   tasks: CreativeTask[]; myTasks: CreativeTask[]; statuses: Status[]; reviewCount: number;
   tab: MobileTab; onTab: (t: MobileTab) => void;
   onOpen: (id: string) => void;
@@ -52,7 +56,9 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
     return { m, open };
   }, [searched, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
   const ordered = useMemo(() => [...statuses].sort((a, b) => Number(a.is_terminal) - Number(b.is_terminal) || a.sort_order - b.sort_order), [statuses]);
-  const shown = useMemo(() => searched.filter((x) => (status === "__open" ? !isDone(x.status) : x.status === status)), [searched, status, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const others = otherTypesOf(otherTypes);
+  const otherN = useMemo(() => searched.filter((x) => !isDone(x.status) && isOtherTask(x, others)).length, [searched, others, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => searched.filter((x) => (status === "__open" ? !isDone(x.status) : status === "__other" ? !isDone(x.status) && isOtherTask(x, others) : x.status === status)), [searched, status, terminal, others]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => {
     if (group === "due") return groupByDue(shown, today).map((g) => ({ key: g.key, label: DUE_GROUPS.find((d) => d.key === g.key)!, items: g.items }));
     return ordered.filter((s) => shown.some((x) => x.status === s.key)).map((s) => ({ key: s.key, label: { th: s.label, en: s.label_en || s.label, tone: "text-slate-600" }, items: shown.filter((x) => x.status === s.key) }));
@@ -79,6 +85,7 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
       {/* ชิปสถานะเลื่อนข้าง */}
       <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 [scrollbar-width:none]">
         <Chip on={status === "__open"} onClick={() => setStatus("__open")} label={t("ยังไม่เสร็จ", "Open")} n={counts.open} />
+        {(otherN > 0 || status === "__other") && <Chip on={status === "__other"} onClick={() => setStatus("__other")} label={t("งานอื่นๆ", "Other")} n={otherN} />}
         {ordered.filter((s) => counts.m.get(s.key) || status === s.key).map((s) => (
           <Chip key={s.key} on={status === s.key} onClick={() => setStatus(s.key)} label={t(s.label, s.label_en || s.label)} n={counts.m.get(s.key) ?? 0} color={s.color} />
         ))}
@@ -206,10 +213,14 @@ function SwipeCard({ task, open, onOpenChange, onTap, onNext, onMore }: {
         className="relative flex gap-2.5 border border-slate-200 bg-white p-2.5 [touch-action:pan-y]"
         style={{ transform: `translateX(${offset}px)`, transition: drag.current?.axis === "x" ? "none" : "transform .18s ease-out", borderRadius: 16 }}>
         <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-slate-100">
-          {img && /* eslint-disable-next-line @next/next/no-img-element */ <img src={r2ImageUrl(img, 160) ?? ""} alt="" className="h-full w-full object-cover" draggable={false} />}
+          {img ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={r2ImageUrl(img, 160) ?? ""} alt="" className="h-full w-full object-cover" draggable={false} />
+            : <span className="flex h-full w-full items-center justify-center text-2xl text-slate-400"><TaskTypeIcon type={task.task_type} /></span>}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13.5px] font-semibold text-slate-900">{task.title}</p>
+          <p className="truncate text-[13.5px] font-semibold text-slate-900">
+            {task.status === "revision" && <span className="mr-1 rounded-md bg-red-600 px-1.5 py-0.5 align-[1px] text-[10px] font-semibold text-white">{t("ต้องแก้", "Fix")}</span>}
+            {task.title}
+          </p>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
             {task.brand_label && <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full" style={{ background: (task.brand_color as string) || "#cbd5e1" }} />{task.brand_label as string}</span>}
             <span className={`rounded border px-1.5 py-px text-[10px] font-medium ${st.cls}`}>{st.label}</span>
