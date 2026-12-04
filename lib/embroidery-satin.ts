@@ -13,7 +13,7 @@
  *   หน่วย = มม. · ไม่มีหน้าจอ (ใช้ได้ทั้งเบราว์เซอร์และเทสต์)
  */
 import type { FillRule } from "@/lib/block-print";
-import type { Pt } from "@/lib/embroidery";
+import type { Pt, UlLayer } from "@/lib/embroidery";
 
 /** ซิกแซกกว้างกว่านี้ แบ่งฝีกลางทาง (เหมือน SATIN_SPLIT ของ lib/embroidery) */
 const SPLIT = 8;
@@ -280,12 +280,17 @@ const tangents = (pts: Pt[], reach: number, closed: boolean): Pt[] => pts.map((_
   return [dx / L, dy / L];
 });
 
-/** ขาซิกแซก A→B ยาวเกิน SPLIT → เพิ่มฝีกลางทาง */
-function pushLeg(out: Pt[], q: Pt) {
+/** ขาซิกแซก A→B ยาวเกิน split → เพิ่มฝีกลางทาง · ขาคี่เลื่อนจุดแตกครึ่งช่อง (ไม่เห็นเป็นเส้นตรงกลางชิ้น) */
+function pushLeg(out: Pt[], q: Pt, split = SPLIT, odd = false) {
   const last = out[out.length - 1];
   if (last) {
     const L = Math.hypot(q[0] - last[0], q[1] - last[1]);
-    if (L > SPLIT) { const n = Math.ceil(L / SPLIT); for (let k = 1; k < n; k++) out.push([last[0] + ((q[0] - last[0]) * k) / n, last[1] + ((q[1] - last[1]) * k) / n]); }
+    if (L > split) {
+      const n = Math.ceil(L / split);
+      const at = (f: number): Pt => [last[0] + (q[0] - last[0]) * f, last[1] + (q[1] - last[1]) * f];
+      if (odd) for (let k = 1; k <= n; k++) out.push(at((k - 0.5) / n));
+      else for (let k = 1; k < n; k++) out.push(at(k / n));
+    }
   }
   out.push(q);
 }
@@ -319,7 +324,7 @@ export function dirAt(lines: DirLine[], p: Pt, soft = 0.25): Pt | null {
  *   lines = เส้นทิศฝีเข็มที่ลากเอง (ฝีวางตามเส้น แทนตั้งฉากกับเส้นกลาง)
  * คืน null = ทำไม่ได้ (ให้ใช้ซิกแซกทิศเดียวแทน)
  */
-export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: number; comp: number; underlay: boolean; meanWidth: number; lines?: DirLine[] }): { under: Pt[][]; top: Pt[][] } | null {
+export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: number; comp: number; underlay: boolean; meanWidth: number; lines?: DirLine[]; /** ชั้นฝีรองพื้นที่ตั้งเอง (ไม่ส่ง = ตามความกว้าง) */ layers?: UlLayer[]; /** ขาซิกแซกยาวเกินนี้แตกฝี (มม.) */ split?: number }): { under: Pt[][]; top: Pt[][] } | null {
   const mw = Math.max(0.3, opts.meanWidth);
   const g = rasterize(rings, fill, Math.min(0.25, Math.max(0.03, mw / 7)));
   if (!g) return null;
@@ -371,7 +376,7 @@ export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: num
     const tan = tangents(samples, Math.max(1, Math.round(mw / fine / 2)), closed && s0 === 0);
     const blk: Pt[] = [];
     const edgeA: Pt[] = [], edgeB: Pt[] = [], widths: number[] = [];
-    let side = 0;
+    let side = 0, legN = 0;
     let lastA: Pt | null = null, lastB: Pt | null = null;
     const lastOn: (Pt | null)[] = [null, null];
     const shortNext = [false, false];
@@ -414,7 +419,7 @@ export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: num
         if (shortNext[side]) q = [q[0] + (other[0] - q[0]) * 0.35, q[1] + (other[1] - q[1]) * 0.35];
         shortNext[side] = !shortNext[side];
       } else shortNext[side] = false;
-      pushLeg(blk, q);
+      pushLeg(blk, q, opts.split, legN++ % 2 === 1);
       lastOn[side] = side === 0 ? A : B;
       lastA = A; lastB = B;
       side ^= 1;
@@ -425,6 +430,14 @@ export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: num
     const wMed = [...widths].sort((x, y) => x - y)[Math.floor(widths.length / 2)] ?? 0;
     if (wMed < 1) continue;
     const center = samples.filter((_, i) => i % Math.max(1, Math.round(2 / fine)) === 0);
+    if (opts.layers) {
+      // ชั้นที่ตั้งเอง: เส้นกลาง · รอบขอบ (กว้าง ≥ 1.5) · ซิกแซก/ถม (กว้าง ≥ 2) — แคบเกินใช้เส้นกลางแทน
+      const L = opts.layers, ok2 = edgeA.length >= 2;
+      if (L.includes("center") || (!ok2 && L.length)) under.push(center);
+      if (L.includes("edge") && ok2 && wMed >= 1.5) under.push([...edgeA, ...[...edgeB].reverse()]);
+      if ((L.includes("zigzag") || L.includes("fill")) && ok2 && wMed >= 2) { const zz: Pt[] = []; for (let i = 0; i < edgeA.length; i++) zz.push(i % 2 ? edgeA[i] : edgeB[i]); under.push(zz); }
+      continue;
+    }
     if (wMed < 2.5 || edgeA.length < 2) under.push(center);
     else {
       // เดินรอบขอบ: ไปตามขอบ A แล้วกลับตามขอบ B

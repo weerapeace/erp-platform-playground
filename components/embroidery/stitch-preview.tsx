@@ -10,7 +10,8 @@
  *   real = ภาพเหมือนด้ายจริง (ด้ายหนา + เงามัน + เงาตก) · false = เส้นบางดูโครงฝีเข็ม
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { pieceAt, type BoxMm, type EmbPlan } from "@/lib/embroidery";
+import { pieceAt, type BoxMm, type EmbPlan, type FabricKind } from "@/lib/embroidery";
+import { drawFabricTexture } from "./fabric-texture";
 import { wheelAction } from "@/lib/board-kit";
 
 /** ตัวแปลงพิกัดที่ส่งให้ชั้นวาดทับ · toScreen = มม. งาน → px ในกล่อง · toPlan = จุดเมาส์ (clientX/Y) → มม. งาน · k = px ต่อ มม. */
@@ -97,8 +98,9 @@ export function drawPlan(g: CanvasRenderingContext2D, plan: EmbPlan, k: number, 
   return { px, py };
 }
 
-export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
+export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", texture = null, selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
   plan: EmbPlan; upto?: number; showJumps?: boolean; height?: number; fabric?: string; real?: boolean;
+  /** ลายเนื้อผ้าใต้ด้าย (มุมมองบนผ้า) · null = พื้นเรียบ */ texture?: FabricKind | null;
   selectedId?: string | null; selectedIds?: string[]; onPick?: (id: string | null, additive: boolean) => void;
   /** ลากกรอบเมาส์ซ้าย = เลือกหลายชิ้น (additive = กด Ctrl/Shift ค้าง) · ไม่ใส่ = ลากซ้ายเลื่อนภาพ */ onBoxSelect?: (ids: string[], additive: boolean) => void;
   /** โหมดดูชนิดฝี: id ชิ้น → สีระบาย · edged = ชิ้นที่เก็บขอบ (เส้นประส้ม) */ tint?: { fill: Record<string, string>; edged?: boolean } | null; focus?: { key: string; box: BoxMm } | null; className?: string;
@@ -157,6 +159,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
     if (!plan.width || !plan.height) return;
     const k = fitK() * view.z;
     const ox = W / 2 - view.cx * k, oy = H / 2 - view.cy * k;
+    if (texture) drawFabricTexture(g, texture, 0, 0, W, H, k, ox, oy);
     if (grid) drawGrid(g, W, H, k, ox, oy, fabric);
     const end = Math.min(upto ?? plan.cmds.length, plan.cmds.length);
     const { px, py } = drawPlan(g, plan, k, ox, oy, end, showJumps, Math.max(0.6, (real ? 0.42 : 0.35) * k), real);
@@ -175,7 +178,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
       g.restore();
     }
     if (upto != null && upto < plan.cmds.length) { g.fillStyle = "#ef4444"; g.beginPath(); g.arc(px, py, 3.5, 0, Math.PI * 2); g.fill(); }
-  }, [plan, upto, showJumps, size, view, fabric, selectedId, selectedIds, tint, fitK, real, grid]);
+  }, [plan, upto, showJumps, size, view, fabric, selectedId, selectedIds, tint, fitK, real, grid, texture]);
 
   // แผนที่ย่อ (วาดใหม่เมื่องานเปลี่ยน)
   const MW = 120, MH = 80;

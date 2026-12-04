@@ -17,7 +17,7 @@ import { buildPlan, cleanSettings, dstFileName, STITCH_TYPES, type EmbPlan } fro
 import { API, api, downloadDst, downloadPes, downloadShopFile, fmtNum, thaiDate, type Design } from "./shared";
 import { nearestPec, PEC_THREADS } from "@/lib/embroidery-pes";
 import { b64ToBytes, readShopFile } from "@/lib/embroidery-shop";
-import { drawPlan } from "./stitch-preview";
+import { planBitmap } from "./real-view";
 
 const ENTITY = "emb_sheet";
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
@@ -26,19 +26,9 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /** รูปฝีเข็ม (พื้นสีผ้า) — ขอบรูปห่างลาย pad มม. ทุกด้าน · w/h = ขนาดลายจริง (มม.) → วางบนกระดาษเป็นมม.ได้ตรง 1:1 */
 export type SheetImage = { src: string; w: number; h: number; pad: number };
 function planImage(plan: EmbPlan, fabric = "#ffffff", maxPx = 1800): SheetImage | null {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const c of plan.cmds) { if (c.x < x0) x0 = c.x; if (c.x > x1) x1 = c.x; if (c.y < y0) y0 = c.y; if (c.y > y1) y1 = c.y; }
-  if (!Number.isFinite(x0)) return null;
-  const w = Math.max(0.1, x1 - x0), h = Math.max(0.1, y1 - y0), pad = 2;
-  const k = Math.min(24, Math.max(3, maxPx / Math.max(w + pad * 2, h + pad * 2)));   // จุดต่อมม.
-  const cv = document.createElement("canvas");
-  cv.width = Math.round((w + pad * 2) * k); cv.height = Math.round((h + pad * 2) * k);
-  const g = cv.getContext("2d");
-  if (!g) return null;
-  g.fillStyle = fabric; g.fillRect(0, 0, cv.width, cv.height);
-  // วาดแบบเหมือนด้ายจริง (ตัวเดียวกับภาพตัวอย่างหน้าทำงาน)
-  drawPlan(g, plan, k, (pad - x0) * k, (pad - y0) * k, plan.cmds.length, false, Math.max(1, 0.42 * k), true);
-  return { src: cv.toDataURL("image/png"), w, h, pad };
+  // วาดแบบเหมือนด้ายจริง (ของกลาง planBitmap ตัวเดียวกับภาพบนเสื้อ/บนผ้า)
+  const b = planBitmap(plan, 24, 2, maxPx, fabric);
+  return b ? { src: b.cv.toDataURL("image/png"), w: b.w, h: b.h, pad: b.pad } : null;
 }
 
 // พื้นที่กระดาษ A4 (มม.) หลังหักขอบ 12 มม. — แนวตั้งเผื่อกล่องขอบ .doc บนจอ

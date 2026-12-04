@@ -6,7 +6,7 @@
  *   ทุกค่าเก็บใน settings.piece_opts / piece_types (ย้อนกลับได้ด้วยปุ่มย้อนกลับ/Ctrl+Z ของหน้าทำงาน)
  */
 import { Icon } from "@/components/icon";
-import { AUTO_SATIN_MAX, EDGE_MODES, edgeless, STITCH_TYPES, type EdgeMode, type PieceInfo, type PieceOpt, type StitchType } from "@/lib/embroidery";
+import { AUTO_SATIN_MAX, EDGE_MODES, edgeless, STITCH_TYPES, UL_LAYERS, type EdgeMode, type PieceInfo, type PieceOpt, type StitchType, type UlLayer } from "@/lib/embroidery";
 import { useState } from "react";
 import { fmtNum } from "./shared";
 import { ThreadPalette } from "./thread-palette";
@@ -37,6 +37,11 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
   const angle = common(opts.map((o) => o.angle));
   const spacing = common(opts.map((o) => o.spacing));
   const underlay = common(opts.map((o) => o.underlay));
+  const ulKey = common(opts.map((o) => (o.ul ? o.ul.join(",") : "")));
+  const ul: UlLayer[] | null = ulKey === MIXED || ulKey === "" ? null : (ulKey.split(",") as UlLayer[]);
+  const keepUnder = common(opts.map((o) => !!o.keep_under));
+  const anyFill = infos.some((i) => i.type === "fill");
+  const toggleUl = (l: UlLayer) => { const cur = ul ?? []; const next = cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]; onOpt({ ul: next.length ? next : null }); };
   const noEdge = infos.every((i) => edgeless(i.type));
   const allSatin = infos.every((i) => i.type === "satin");
   const anyFillLike = infos.some((i) => i.type === "fill" || i.type === "satin");
@@ -137,6 +142,23 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
             </select>
           </label>
         </div>
+      )}
+      {anyFillLike && underlay !== false && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+          ชั้นรองพื้น:
+          <button type="button" disabled={!canEdit} onClick={() => onOpt({ ul: null })} className={chip(ulKey === "")}>ตามงาน</button>
+          {UL_LAYERS.map((l) => (
+            <button key={l.key} type="button" disabled={!canEdit} title={l.hint} onClick={() => toggleUl(l.key)} className={chip(!!ul?.includes(l.key))}>{l.th}</button>
+          ))}
+          {ulKey === MIXED && <span className="text-slate-400">หลายค่า</span>}
+        </div>
+      )}
+      {anyFill && (
+        <label className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-600">
+          <input type="checkbox" disabled={!canEdit} checked={keepUnder === true} ref={(el) => { if (el) el.indeterminate = keepUnder === MIXED; }}
+            onChange={(e) => onOpt({ keep_under: e.target.checked ? true : null })} />
+          ปักเต็มชิ้นแม้ถูกสีอื่นทับ <span className="text-slate-400">(ไม่เว้นช่องใต้สีที่ทับ)</span>
+        </label>
       )}
 
       {canEdit && (

@@ -461,3 +461,46 @@ describe("ตั้งชนิดฝี/เก็บขอบรายชิ้
     expect(cleanSettings({ piece_types: { t: "run3" } }, [thin]).piece_types).toEqual({ t: "run3" });
   });
 });
+
+describe("ชุด A: ตัดส่วนซ้อน · ฝีรองพื้นหลายชั้น · แตกซิกแซก · ชนิดผ้า", () => {
+  // พื้นสี่เหลี่ยมใหญ่ (สีแรก ปักก่อน) + สี่เหลี่ยมเล็กสีอื่นทับกลาง (ปักทีหลัง)
+  const big = rect("big", 0, 0, 40, 40, "#11395d");
+  const top = rect("top", 10, 10, 20, 20, "#e07a2e");
+  const both = [big, top];
+  const st = (o: Record<string, unknown> = {}) => cleanSettings({ ...defaultSettings(both, 40), width_mm: 40, colors: { "#11395d": { type: "fill" }, "#e07a2e": { type: "fill" } }, color_order: ["#11395d", "#e07a2e"], ...o }, both);
+  it("ตัดส่วนซ้อน: พื้นล่างฝีน้อยลง และไม่มีฝีพื้นลึกเข้าไปใต้ชิ้นบน", () => {
+    const on = buildPlan(both, st()), off = buildPlan(both, st({ cut_overlap: false }));
+    const bigOn = on.pieces.find((p) => p.id === "big")!, bigOff = off.pieces.find((p) => p.id === "big")!;
+    expect(bigOn.stitches).toBeLessThan(bigOff.stitches - 100);
+    // ชิ้นบนอยู่กลาง (พิกัดแผน -10..10) → ฝีของพื้นล่างต้องไม่อยู่ลึกกว่า 1 มม. ในกรอบนั้น
+    const deep = on.cmds.slice(bigOn.cmdFrom, bigOn.cmdTo).filter((c) => c.t === "stitch" && Math.abs(c.x) < 9 && Math.abs(c.y) < 9);
+    expect(deep.length).toBe(0);
+  });
+  it("ตั้งรายชิ้น keep_under = ไม่ตัด", () => {
+    const keep = buildPlan(both, st({ piece_opts: { big: { keep_under: true } } })).pieces.find((p) => p.id === "big")!;
+    const off = buildPlan(both, st({ cut_overlap: false })).pieces.find((p) => p.id === "big")!;
+    expect(keep.stitches).toBe(off.stitches);
+  });
+  it("ฝีรองพื้นหลายชั้น: 3 ชั้นมากกว่า 1 ชั้น · cleanSettings ทิ้งค่าเพี้ยนและเรียงลำดับ", () => {
+    const one = buildPlan([big], cleanSettings({ ...defaultSettings([big], 40), ul_layers: ["edge"] }, [big])).stitches;
+    const three = buildPlan([big], cleanSettings({ ...defaultSettings([big], 40), ul_layers: ["fill", "zigzag", "edge"] }, [big])).stitches;
+    expect(three).toBeGreaterThan(one);
+    expect(cleanSettings({ ul_layers: ["fill", "xx", "edge", "edge"] }, [big]).ul_layers).toEqual(["edge", "fill"]);
+  });
+  it("แตกซิกแซก: ตั้ง 4 มม. → ฝีบนของซิกแซกกว้าง 9 มม. ไม่ยาวเกิน ~4 มม.", () => {
+    const bar = rect("bar", 0, 0, 9, 60);
+    const s = cleanSettings({ ...defaultSettings([bar], 9), width_mm: 9, piece_types: { bar: "satin" }, satin_split: 4, underlay: false, border_mm: 0 }, [bar]);
+    const p = buildPlan([bar], s);
+    const cs = p.cmds.slice(p.pieces[0].cmdFrom, p.pieces[0].cmdTo);
+    let maxLeg = 0;
+    for (let i = 1; i < cs.length; i++) if (cs[i].t === "stitch" && cs[i - 1].t === "stitch") maxLeg = Math.max(maxLeg, Math.hypot(cs[i].x - cs[i - 1].x, cs[i].y - cs[i - 1].y));
+    expect(maxLeg).toBeLessThan(4.6);
+  });
+  it("cleanSettings: ชนิดผ้า/แตกซิกแซกอยู่ในช่วง · ค่าเริ่มต้นตัดส่วนซ้อน = เปิด", () => {
+    const s = cleanSettings({ fabric_kind: "towel", satin_split: 99 }, [big]);
+    expect(s.fabric_kind).toBe("towel");
+    expect(s.satin_split).toBe(12);
+    expect(s.cut_overlap).toBe(true);
+    expect(cleanSettings({ fabric_kind: "zzz" }, [big]).fabric_kind).toBe("");
+  });
+});
