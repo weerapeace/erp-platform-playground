@@ -42,7 +42,10 @@ export function dueDiffDays(due: string): number {
 // ตัวเลือกเสริมของการ์ด (มุมมอง WIP ใช้) — ป้ายสถานะ / กำหนดส่งแบบนับวัน / ความสูงรูปปก / ความกว้างรูปที่โหลด
 // placeholder = ไม่มีรูป → กล่องไอคอนแทน (การ์ดหน้าตาเท่ากัน) · fill = การ์ดยืดเต็มช่องกริด (สูงเท่ากันทุกใบ)
 // accentLeft = แถบสีซ้าย (เช่น งานที่มีแค่ฉัน) · badge = ป้ายเล็กหน้าป้ายความสำคัญ (เช่น ⭐)
-export type CardExtra = { statusPill?: boolean; relDue?: boolean; coverCls?: string; imgW?: number; placeholder?: boolean; fill?: boolean; accentLeft?: string; badge?: ReactNode };
+export type CardExtra = { statusPill?: boolean; relDue?: boolean; coverCls?: string; imgW?: number; placeholder?: boolean; fill?: boolean; accentLeft?: string; badge?: ReactNode;
+  /** lead = ของที่วางซ้ายการ์ดแทนรูป เมื่องานไม่มีรูป (เช่น ไอคอนประเภทงานในช่องงานอื่นๆ)
+   *  rowFields = เลือกสิ่งที่โชว์ในแถวรายการ (ไม่ส่ง = โชว์ครบแบบเดิม) */
+  lead?: ReactNode; rowFields?: { brand?: boolean; status?: boolean; assignee?: boolean; due?: boolean } };
 
 // ขนาดการ์ด (ย่อ/ขยายทั้งใบ — ตัวอักษร รูป ระยะใน) ต่อคน
 const CARD_SCALE: Record<string, number> = { sm: 0.85, md: 1, lg: 1.15 };
@@ -97,17 +100,18 @@ function ListRow({ task, cfg, dragging, extra }: { task: CreativeTask; cfg: Kanb
     <TaskHoverWrap task={task} enabled={hoverOn} fields={cfg.hoverFields ?? DEFAULT_HOVER_FIELDS} off={dragging} className={fill ? "h-full" : undefined}>
     <div className={`bg-white rounded-lg border border-slate-200 shadow-sm flex items-center gap-2.5 px-2.5 py-2 ${fill ? "h-full" : ""} ${dragging ? "shadow-xl ring-2 ring-violet-300 rotate-1" : "hover:border-violet-300 hover:shadow"}`}
       style={extra?.accentLeft ? { borderLeftWidth: 3, borderLeftColor: extra.accentLeft } : undefined}>
-      {imgEl && (hoverOn ? imgEl : <HoverPreview url={r2ImageUrl(cover)} previewW={520}>{imgEl}</HoverPreview>)}
+      {imgEl ? (hoverOn ? imgEl : <HoverPreview url={r2ImageUrl(cover)} previewW={520}>{imgEl}</HoverPreview>) : extra?.lead}
       <div className="flex-1 min-w-0">
         <p className={`${LIST_TITLE[sz] ?? LIST_TITLE.md} font-medium text-slate-800 truncate`} title={task.title}>{extra?.badge}{task.title}</p>
+        {(() => { const rf = extra?.rowFields; const showB = rf ? !!rf.brand : true, showS = rf ? !!rf.status : true; return (showB && task.brand_label) || showS ? (
         <p className="text-[11px] text-slate-500 truncate flex items-center gap-1">
-          {task.brand_label && <><span className="h-2 w-2 rounded-full shrink-0" style={{ background: task.brand_color || "#cbd5e1" }} />{task.brand_label}<span className="text-slate-300">·</span></>}
-          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${m.dot}`} />{m.label}
-        </p>
+          {showB && task.brand_label && <><span className="h-2 w-2 rounded-full shrink-0" style={{ background: task.brand_color || "#cbd5e1" }} />{task.brand_label}{showS && <span className="text-slate-300">·</span>}</>}
+          {showS && <><span className={`h-1.5 w-1.5 rounded-full shrink-0 ${m.dot}`} />{m.label}</>}
+        </p>) : null; })()}
       </div>
       <div className="shrink-0 flex flex-col items-end gap-0.5">
-        <AssigneeStack list={task.assignees} size={18} />
-        <DueText task={task} rel={extra?.relDue} />
+        {(!extra?.rowFields || extra.rowFields.assignee) && <AssigneeStack list={task.assignees} size={18} />}
+        {(!extra?.rowFields || extra.rowFields.due) && <DueText task={task} rel={extra?.relDue} />}
       </div>
     </div>
     </TaskHoverWrap>
@@ -135,7 +139,8 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
   const artMax = compact ? 4 : 6;
   const artShown = artKeys.slice(0, artMax);
   const showPh = !!extra?.placeholder && showImages && !coverUrl && artShown.length === 0;   // ไม่มีรูปเลย → ไอคอนแทน
-  const side = cfg.coverPos === "side" && (!!coverUrl || showPh);   // รูปเล็กข้างซ้าย (ข้อความอยู่ขวา)
+  const lead = !coverUrl && artShown.length === 0 ? extra?.lead : null;   // ไม่มีรูป → ของที่ส่งมาวางซ้ายแทน
+  const side = (cfg.coverPos === "side" && (!!coverUrl || showPh)) || !!lead;   // รูปเล็กข้างซ้าย (ข้อความอยู่ขวา)
   const fill = !!extra?.fill;
   const scale = CARD_SCALE[cfg.cardScale ?? "md"] ?? 1;
   // แถบสีแบรนด์ซ้ายการ์ด (ถ้าเปิด) — ของกลาง components/brand-strip ตัวเดียวกับ Design Dashboard · แบรนด์ไม่มีสี = ไม่วาด
@@ -177,7 +182,8 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
           // eslint-disable-next-line @next/next/no-img-element
           <img src={coverUrl} alt="" loading="lazy" decoding="async" className={`${sideBox} shrink-0 rounded-md border border-slate-200 ${fitCls}`} />
         )}
-        {side && !coverUrl && (
+        {side && !coverUrl && lead && <div className="shrink-0">{lead}</div>}
+        {side && !coverUrl && !lead && (
           <div className={`${sideBox} shrink-0 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center`} title={t("ยังไม่มีรูป", "No image yet")}>{phIcon}</div>
         )}
         <div className={`${side ? "flex-1 min-w-0" : ""} ${fill ? "flex flex-col flex-1 self-stretch" : ""}`}>

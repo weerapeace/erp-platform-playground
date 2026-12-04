@@ -46,5 +46,19 @@ export function searchClosed<T extends TaskLike & { id: string }>(loaded: T[], q
   return out.sort((a, b) => closedAtMs(b) - closedAtMs(a));
 }
 
+/** 🃏 การ์ดในช่องงานอื่นๆ (เจ้าของเลือก 2026-12-04 · แบบ B + ติ๊กข้อมูลได้ · จำต่อคน)
+ *  row = แถว 1 บรรทัด · wide = การ์ดยาว 2 บรรทัด ไอคอนใหญ่ซ้าย · tile = กล่องเรียงตาราง */
+export type OtherLook = "row" | "wide" | "tile";
+export type OtherField = "icon" | "taskNo" | "brand" | "status" | "due" | "assignee" | "priority" | "progress" | "cover";
+export type OtherCardCfg = { look?: OtherLook; size?: "sm" | "md" | "lg"; fields?: OtherField[] };
+export const OTHER_FIELDS: OtherField[] = ["icon", "taskNo", "brand", "status", "due", "assignee", "priority", "progress", "cover"];
+export const DEFAULT_OTHER_FIELDS: OtherField[] = ["icon", "brand", "status", "due", "assignee"];
+/** ค่าที่ใช้จริง (ยังไม่ตั้ง = แบบ B ขนาดกลาง + ข้อมูลค่าเริ่มต้น) */
+export const otherCardOf = (c?: OtherCardCfg | null): Required<OtherCardCfg> => ({
+  look: c?.look ?? "wide", size: c?.size ?? "md", fields: Array.isArray(c?.fields) ? c!.fields : DEFAULT_OTHER_FIELDS,
+});
+/** ความกว้างขั้นต่ำต่อการ์ดตอนขยายช่อง (การ์ดยืดเต็มความกว้าง · แบ่งคอลัมน์อัตโนมัติ) */
+export const OTHER_MIN_W: Record<OtherLook, number> = { row: 420, wide: 340, tile: 220 };
+
 /** งานเกินกำหนด (วันส่งก่อนวันนี้ · today = YYYY-MM-DD เวลาไทย) */
 export const isLate = (t: TaskLike, today: string): boolean => !!t.due_date && String(t.due_date).slice(0, 10) < today;

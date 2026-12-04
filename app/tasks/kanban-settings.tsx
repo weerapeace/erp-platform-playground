@@ -12,7 +12,7 @@ import { useT } from "@/components/i18n";
 import type { KanbanTheme, WipCols, CardLook, CardScale } from "./overview-customizer";
 import { HOVER_FIELDS, DEFAULT_HOVER_FIELDS, type HoverField } from "./task-hover-card";
 import { useCreativeOptions } from "./use-options";
-import { otherTypesOf } from "@/lib/wip-board";
+import { otherTypesOf, otherCardOf, OTHER_FIELDS, type OtherField, type OtherLook } from "@/lib/wip-board";
 import { TaskTypeIcon } from "./task-type-icon";
 
 // ขนาด เล็ก/กลาง/ใหญ่ → ขนาดการ์ด + จำนวนคอลัมน์ในช่องใหญ่ของ WIP (ตามหน้าตา — แถวรายการกว้าง ใช้คอลัมน์น้อยกว่า)
@@ -191,6 +191,52 @@ function WipLaneSettings({ cfg, set }: { cfg: KanbanTheme; set: (p: Partial<Kanb
         <p className="mt-1 text-[11px] text-slate-400">{t("งานประเภทที่ติ๊ก = การ์ดแนวยาวในช่องงานอื่นๆ (ไม่ค่อยมีรูป)", "Ticked types show as long cards in the Other lane")}</p>
         {cfg.wipOtherTypes && <button type="button" onClick={() => set({ wipOtherTypes: undefined })} className="mt-0.5 text-[11px] text-slate-400 hover:text-violet-600">↺ {t("ค่าเริ่มต้น", "Default")}</button>}
       </div>
+      <div>
+        <div className="text-xs font-medium text-slate-500 mb-1">{t("การ์ดในช่อง \"งานอื่นๆ\"", "Cards in the Other lane")}</div>
+        <OtherCardControls cfg={cfg} set={set} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 🃏 ตั้งค่าการ์ดในช่องงานอื่นๆ — แบบ (แถว / การ์ดยาว / กล่อง) · ขนาด · ข้อมูลที่โชว์ (เจ้าของเลือก 2026-12-04 · จำต่อคน)
+ * ใช้ 2 ที่: ปุ่ม "การ์ด" บนหัวช่องงานอื่นๆ (overview-kanban) + ⚙️ ตั้งค่า WIP · ค่าอยู่ใน KanbanTheme.wipOtherCard
+ */
+export function OtherCardControls({ cfg, set }: { cfg: KanbanTheme; set: (p: Partial<KanbanTheme>) => void }) {
+  const t = useT();
+  const c = otherCardOf(cfg.wipOtherCard);
+  const put = (p: Partial<typeof c>) => set({ wipOtherCard: { ...c, ...p } });
+  const label: Record<OtherField, string> = {
+    icon: t("ไอคอนประเภทงาน", "Type icon"), taskNo: t("เลขงาน", "Task no."), brand: t("แบรนด์", "Brand"), status: t("สถานะ", "Status"),
+    due: t("กำหนดส่ง/เกินกำหนด", "Due / overdue"), assignee: t("ผู้รับผิดชอบ", "Assignee"), priority: t("ความสำคัญ", "Priority"),
+    progress: t("ความคืบหน้า", "Progress"), cover: t("รูปเล็ก (ถ้ามี)", "Thumbnail (if any)"),
+  };
+  // แถว 1 บรรทัด มีที่แค่ แบรนด์ · สถานะ · คน · วันส่ง · รูป · ไอคอน
+  const rowOk: OtherField[] = ["icon", "brand", "status", "due", "assignee", "cover"];
+  const flip = (k: OtherField) => put({ fields: c.fields.includes(k) ? c.fields.filter((x) => x !== k) : OTHER_FIELDS.filter((x) => x === k || c.fields.includes(x)) });
+  return (
+    <div className="space-y-2" data-other-card-settings>
+      <SegRow<OtherLook> label={t("แบบการ์ด", "Card style")} value={c.look} onChange={(v) => put({ look: v })}
+        options={[["row", t("แถว 1 บรรทัด", "One line")], ["wide", t("การ์ดยาว 2 บรรทัด", "Long card")], ["tile", t("กล่องตาราง", "Tiles")]]} />
+      <SegRow<CardScale> label={t("ขนาด", "Size")} value={c.size} onChange={(v) => put({ size: v })}
+        options={[["sm", t("เล็ก", "S")], ["md", t("กลาง", "M")], ["lg", t("ใหญ่", "L")]]} />
+      <div>
+        <span className="text-[11px] text-slate-400">{t("โชว์บนการ์ด (ชื่องานโชว์เสมอ)", "Show on card (title always shows)")}</span>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {OTHER_FIELDS.map((k) => {
+            const on = c.fields.includes(k), na = c.look === "row" && !rowOk.includes(k);
+            return (
+              <button key={k} type="button" onClick={() => flip(k)} aria-pressed={on} data-other-field={k} disabled={na}
+                title={na ? t("แบบแถว 1 บรรทัดไม่มีที่โชว์", "No room in one-line style") : undefined}
+                className={`h-7 rounded-full border px-2.5 text-xs ${na ? "border-slate-100 text-slate-300" : on ? "border-sky-300 bg-sky-50 font-medium text-sky-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                {on && !na ? "✓ " : ""}{label[k]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {cfg.wipOtherCard && <button type="button" onClick={() => set({ wipOtherCard: undefined })} className="text-[11px] text-slate-400 hover:text-violet-600">↺ {t("ค่าเริ่มต้น", "Default")}</button>}
     </div>
   );
 }

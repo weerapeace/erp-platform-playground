@@ -17,7 +17,9 @@ import {
 } from "@dnd-kit/core";
 import { taskTypeLabel } from "./use-options";
 import { statusMeta, isTerminal, canTransitionTo, transitionsFrom, type Status } from "./use-statuses";
-import { closedRecent, isLate, isOtherTask, otherTypesOf, searchClosed } from "@/lib/wip-board";
+import { closedRecent, isLate, isOtherTask, otherTypesOf, searchClosed, otherCardOf, OTHER_MIN_W } from "@/lib/wip-board";
+import { Popover } from "@/components/popover";
+import { OtherCardControls } from "./kanban-settings";
 import { todayBangkok } from "@/lib/date";
 import { TaskTypeIcon } from "./task-type-icon";
 import { PRIORITY_META, PRIORITY_RANK, priorityLabel, type CreativeTask, type CreativePriority, type BrandOption } from "./data";
@@ -313,12 +315,27 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const bigCfg: KanbanTheme = { ...cfg, sku: false };   // WIP ไม่โชว์บรรทัดสินค้า (เจ้าของเลือก)
   // ช่องเล็ก (รอตรวจ) = การ์ดย่อแบบเดิมเสมอ · รูปเล็กด้านซ้าย เห็นทั้งรูป (เจ้าของเลือกแบบ B 2026-11-20) · งานไม่มีรูป = การ์ดข้อความ
   const smallCfg: KanbanTheme = { ...cfg, cardLook: "std", sku: false, cover: true, coverPos: "side", coverSize: "sm", coverFit: "contain", progress: false, brand: false, taskNo: false, taskType: false, compact: true };
-  // งานอื่นๆ = การ์ดแนวยาว 1 บรรทัด (ไม่ค่อยมีรูป) + ไอคอนประเภทงานขยับได้หน้าชื่อ
-  const otherCfg: KanbanTheme = { ...cfg, cardLook: "list", sku: false, cover: false, brand: false, taskNo: false, taskType: false };
+  // งานอื่นๆ = การ์ดตามที่ตั้ง (แถว / การ์ดยาว / กล่อง · ข้อมูลที่ติ๊ก · ขนาด) + ไอคอนประเภทงานขยับได้ (เจ้าของเลือก 2026-12-04)
+  const oc = otherCardOf(cfg.wipOtherCard);
+  const ocOn = (k: (typeof oc.fields)[number]) => oc.fields.includes(k);
+  const otherCfg: KanbanTheme = {
+    ...cfg, cardLook: oc.look === "row" ? "list" : "std", cardScale: oc.size, sku: false, taskType: false, brandBorder: false, compact: true,
+    cover: ocOn("cover"), coverPos: oc.look === "wide" ? "side" : "top", coverSize: oc.look === "wide" ? "sm" : "md", coverFit: "contain",
+    brand: ocOn("brand"), taskNo: ocOn("taskNo"), assignee: ocOn("assignee"), due: ocOn("due"), priority: ocOn("priority"), progress: ocOn("progress"),
+  };
   const bigExtra: CardExtra = { statusPill: true, relDue: true, coverCls: WIP_COVER_CLS[cols], imgW: cols === 1 ? 640 : 400, placeholder: false, fill: true };
   const group: WipGroup = cfg.wipGroup ?? "status";
   const smallExtra: CardExtra = { relDue: true, fill: true, imgW: 160, placeholder: false };
-  const otherExtra = (tk: CreativeTask): CardExtra => ({ relDue: true, statusPill: true, placeholder: false, badge: <TaskTypeIcon type={tk.task_type} className="mr-1.5 text-slate-500" /> });
+  const otherExtra = (tk: CreativeTask): CardExtra => {
+    const icon = ocOn("icon");
+    const big = icon && oc.look === "wide";
+    return {
+      relDue: true, statusPill: ocOn("status"), placeholder: false, fill: true,
+      badge: icon && !big ? <TaskTypeIcon type={tk.task_type} className="mr-1.5 text-slate-500" /> : undefined,
+      lead: big ? <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-sky-50 text-xl text-sky-600"><TaskTypeIcon type={tk.task_type} /></span> : undefined,
+      rowFields: { brand: ocOn("brand"), status: ocOn("status"), assignee: ocOn("assignee"), due: ocOn("due") },
+    };
+  };
   const gap = cardGapPx(cfg);
   const barOf = (key: string) => statusColors?.[key]?.c1 || undefined;
 
@@ -444,6 +461,8 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const grid = (n: number) => ({ display: "grid", gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, gridAutoRows: "auto", gap });
   // ช่องข้างที่ขยาย = การ์ดเรียงหลายคอลัมน์ตามความกว้าง
   const sideGrid = (on: boolean) => (on ? { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap } : grid(1));
+  // งานอื่นๆ ตอนขยาย: การ์ดยืดเต็มความกว้าง แบ่งคอลัมน์อัตโนมัติตามแบบการ์ด (auto-fit = ไม่เหลือที่ว่างข้างการ์ด)
+  const otherGrid = (on: boolean) => (on ? { display: "grid", gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${OTHER_MIN_W[oc.look]}px), 1fr))`, gap } : grid(1));
   const toggleExpand = (k: "need_review" | "other" | "closed") => onCfgChange?.({ ...cfg, wipExpand: expand === k ? null : k });
   const expandBtn = (k: "need_review" | "other" | "closed") => onCfgChange && (
     <LaneBtn on={expand === k} onClick={() => toggleExpand(k)} title={expand === k ? t("ย่อช่องนี้ (ช่องกำลังดำเนินการกลับกว้าง)", "Shrink this lane") : t("ขยายช่องนี้ (ดันช่องกำลังดำเนินการให้แคบลง)", "Widen this lane")}>
@@ -534,9 +553,14 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   const otherLane = (
     <WipLane key={WIP_OTHER} id={WIP_OTHER} wide={expand === "other"} width={sideWidth("other")} label={t("งานอื่นๆ", "Other tasks")} count={lanes.other.length}
       dotClass="bg-sky-400" blocked={blockedFor(WIP_OTHER)}
-      actions={<>{onCreateOther && <LaneBtn onClick={onCreateOther} title={t("เพิ่มงานอื่นๆ", "Add other task")}><Icon value="i:plus" /></LaneBtn>}{expandBtn("other")}</>}>
+      actions={<>
+        <Popover align="right" panelClassName="w-80 p-3"
+          trigger={(toggle, open) => <LaneBtn onClick={toggle} on={open} title={t("ปรับการ์ดในช่องนี้", "Card style for this lane")}><Icon value="i:settings" /></LaneBtn>}>
+          {() => <><p className="mb-2 text-sm font-semibold text-slate-700">{t("การ์ดงานอื่นๆ", "Other-task cards")}</p><OtherCardControls cfg={cfg} set={(p) => onCfgChange?.({ ...cfg, ...p })} /><p className="mt-2 text-[11px] text-slate-400">{t("บันทึกอัตโนมัติ (ของฉัน)", "Saves automatically (yours)")}</p></>}
+        </Popover>
+        {onCreateOther && <LaneBtn onClick={onCreateOther} title={t("เพิ่มงานอื่นๆ", "Add other task")}><Icon value="i:plus" /></LaneBtn>}{expandBtn("other")}</>}>
       {lanes.other.length === 0 ? empty(t("งาน Banner / เรียงพิมพ์ / วิดีโอ ฯลฯ จะอยู่ที่นี่", "Banner / print / video tasks show here")) : (
-        <div style={sideGrid(expand === "other")}>{lanes.other.map((tk) => <WipCard key={tk.id} task={tk} cfg={otherCfg} extra={otherExtra(tk)} animCls={animCls} dropHint={!!activeId} today={today} host onClick={() => onCardClick(tk.id)} />)}</div>
+        <div style={otherGrid(expand === "other")}>{lanes.other.map((tk) => <WipCard key={tk.id} task={tk} cfg={otherCfg} extra={otherExtra(tk)} animCls={animCls} dropHint={!!activeId} today={today} host onClick={() => onCardClick(tk.id)} />)}</div>
       )}
     </WipLane>
   );
