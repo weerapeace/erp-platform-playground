@@ -386,6 +386,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
     files: ["app/api/cron/task-ready-discord/route.ts", "lib/task-ready-discord-server.ts", "lib/task-ready-discord.ts"],
   },
+  {
+    id: "parent-photo-discord", zone: "marketing", kind: "auto", icon: "🖼️",
+    title: "ผู้แจ้งรูปสินค้าในงานเข้า Discord", titleEn: "Task product photo notifier",
+    does: "ทุก 10 นาทีดูว่า Parent SKU ของงานที่ยังไม่ปิดมีรูปใหม่ไหม แล้วแจ้งในห้อง Discord พร้อมรูปตัวอย่าง สิ่งที่ยังขาด และปุ่มไปทำรายละเอียดสินค้า (งานที่รายละเอียดผ่านแล้วไม่แจ้ง)",
+    trigger: "ทุก 10 นาที", cron: "/api/cron/parent-photo-discord", everyHours: 1,
+    can: ["อ่านรูปสินค้าใหม่และความพร้อมของงาน", "ส่งข้อความเข้าห้อง Discord ที่ตั้งไว้"], cannot: ["แก้หรือลบรูป", "แก้ข้อมูลสินค้าหรืองาน"],
+    source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
+    files: ["app/api/cron/parent-photo-discord/route.ts", "lib/parent-photo-discord-server.ts", "lib/parent-photo-discord.ts"],
+  },
 
   // ── บัญชี & บุคคล ──
   {

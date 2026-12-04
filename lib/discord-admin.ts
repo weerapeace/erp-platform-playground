@@ -31,7 +31,7 @@ export function describeDiscordHistory(r: DiscordHistoryRow): DiscordHistoryItem
   const m = obj(r.metadata);
   const actor = str(m.actor);
   const base = { id: r.id, at: r.created_at, actor };
-  if (r.entity_type === "discord_test") return { ...base, icon: "i:send", text: m.kind === "task_ready" ? `ส่งทดสอบเตือนงานพร้อมลงร้านเข้า #${str(m.channel_name) ?? "ห้อง"}` : m.kind === "sample" ? `ส่งทดสอบแจ้ง SAMPLE Image เข้า #${str(m.channel_name) ?? "ห้อง"}` : `ส่งข้อความทดสอบเข้า #${str(m.channel_name) ?? "ห้อง"}` };
+  if (r.entity_type === "discord_test") return { ...base, icon: "i:send", text: m.kind === "task_ready" ? `ส่งทดสอบเตือนงานพร้อมลงร้านเข้า #${str(m.channel_name) ?? "ห้อง"}` : m.kind === "sample" ? `ส่งทดสอบแจ้ง SAMPLE Image เข้า #${str(m.channel_name) ?? "ห้อง"}` : m.kind === "parent_photo" ? `ส่งทดสอบแจ้งรูป Parent SKU ในงานเข้า #${str(m.channel_name) ?? "ห้อง"}` : `ส่งข้อความทดสอบเข้า #${str(m.channel_name) ?? "ห้อง"}` };
   if (r.entity_type === "discord_alert") {
     const b = obj(m.before), a = obj(m.after), name = str(m.name) ?? "แจ้งเตือน";
     if (!!b.enabled !== !!a.enabled) return { ...base, icon: "i:bolt", text: a.enabled ? `เปิดแจ้ง ${name}${str(a.channel) ? ` → ${a.channel}` : ""}` : `ปิดแจ้ง ${name}` };
