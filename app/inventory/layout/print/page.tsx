@@ -5,6 +5,7 @@
  *   เจ้าของเลือกแบบ A (2026-12-02): หน้าแรก = ผัง A4 แนวนอนพร้อมรหัสชั้นวาง · หน้าถัดไป = ตารางรหัสช่อง
  *   ตัวสร้างใบ = lib/warehouse-layout-print (เทสต์ได้) · พรีวิว/พิมพ์/JPG = ของกลาง PrintFrame · printReportHtmlInNewWindow · SaveImageButton
  *   ตัวเลือก (จำในเครื่อง): ตารางรหัสช่อง · สีตามโซน/ขาวดำ · ขนาดชั้นวาง
+ *   &draft=<id> = พิมพ์ร่างโหมดทดลอง (หัวกระดาษบอกว่าเป็นร่าง) · ชิ้นที่อยู่ที่พักไม่อยู่บนใบ
  */
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -15,7 +16,7 @@ import { usePermission, AccessDenied } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
-import type { WhLayoutResponse } from "@/lib/warehouse-layout";
+import { withFloorSnapshot, type WhLayoutResponse, type WhFloorVersion } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint } from "@/lib/warehouse-layout-print";
 
 const OPTS_KEY = "wh3d.print";
@@ -23,9 +24,12 @@ type Opts = { binTable: boolean; color: boolean; sizes: boolean };
 const DEFAULT_OPTS: Opts = { binTable: true, color: true, sizes: true };
 
 function PrintInner() {
-  const floorId = useSearchParams().get("f") ?? "";
+  const sp = useSearchParams();
+  const floorId = sp.get("f") ?? "";
+  const draftId = sp.get("draft");
   const [data, setData] = useState<WhLayoutResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<WhFloorVersion | null>(null);
   const [opts, setOpts] = useState<Opts>(DEFAULT_OPTS);
   useEffect(() => {
     try { const v = JSON.parse(window.localStorage.getItem(OPTS_KEY) ?? "null"); if (v && typeof v === "object") setOpts({ ...DEFAULT_OPTS, ...v }); } catch { /* ไม่เป็นไร */ }
@@ -34,7 +38,13 @@ function PrintInner() {
 
   const load = () => {
     setError(null);
-    apiFetch("/api/inventory/layout").then(async (r) => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error ?? "โหลดไม่ได้"); setData(j); })
+    const get = (u: string) => apiFetch(u).then(async (r) => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error ?? "โหลดไม่ได้"); return j; });
+    Promise.all([get("/api/inventory/layout"), draftId ? get(`/api/inventory/layout?draft=${draftId}`) : Promise.resolve(null)])
+      .then(([j, d]) => {
+        const dr = d ? (d.draft as WhFloorVersion) : null;
+        setDraft(dr);
+        setData(dr && dr.floor_id === floorId ? withFloorSnapshot(j as WhLayoutResponse, floorId, dr.snapshot) : j);
+      })
       .catch((e) => setError(e instanceof Error ? e.message : "โหลดผังไม่ได้"));
   };
   useEffect(load, []);
@@ -47,10 +57,10 @@ function PrintInner() {
     return buildFloorPlanPrint({
       siteName: site?.name ?? "", building, floor,
       racks: data.racks.filter((r) => r.floor_id === floor.id), zones: data.zones.filter((z) => z.floor_id === floor.id), parts: (data.parts ?? []).filter((p) => p.floor_id === floor.id), items: (data.items ?? []).filter((x) => x.floor_id === floor.id), boxes: (data.boxes ?? []).filter((b) => b.floor_id === floor.id),
-      stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, ...opts,
+      stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, ...opts, draftLabel: draft?.label || (draft ? "ร่าง" : null),
       printedAt: new Date().toLocaleString("th-TH", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }),
     });
-  }, [data, floor, building, site, opts]);
+  }, [data, floor, building, site, opts, draft]);
   const doPrint = () => { if (html) printReportHtmlInNewWindow(html); };
 
   // Ctrl/Cmd+P → หน้าต่างพิมพ์สะอาด (กันพิมพ์ทั้งหน้าเพจ)
@@ -75,7 +85,7 @@ function PrintInner() {
         <a href={`/inventory/layout?site=${building.site_id}&b=${building.id}&f=${floor.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50">
           <Icon name="arrow-left" /> กลับคลัง 3D
         </a>
-        <span className="min-w-0 truncate text-sm text-slate-600"><Icon name="printer" className="mr-1.5" />ผัง {building.name} ชั้น {floor.name}</span>
+        <span className="min-w-0 truncate text-sm text-slate-600"><Icon name="printer" className="mr-1.5" />ผัง {building.name} ชั้น {floor.name}{draft ? ` · ${draft.label || "ร่าง"} (ร่าง)` : ""}</span>
         <div className="flex-1" />
         <SaveImageButton html={html} fileName={`ผังคลัง ${building.name} ชั้น ${floor.name}`} pageWidthPx={1123} />
         <button onClick={doPrint} disabled={!html} className="h-9 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">พิมพ์ / บันทึก PDF</button>

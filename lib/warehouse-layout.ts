@@ -21,6 +21,8 @@ export type WhRack = {
   color?: string | null;
   /** ความสูงแต่ละระดับ (เมตร, ล่าง→บน) · null = เท่ากันหมด (DEFAULT_LEVEL_H) */
   level_heights?: number[] | null;
+  /** อยู่ที่พักข้างตึก (ไม่ลบ · ของในช่องยังผูกอยู่) — pos_x/pos_y นับจากมุมที่พัก · ไม่นับชน/ทางเดิน/ใบพิมพ์ */
+  parked?: boolean;
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
@@ -306,6 +308,7 @@ export function cleanRack(v: Partial<WhRack>): Omit<WhRack, "id" | "floor_id"> {
     warehouse_id: typeof v.warehouse_id === "string" && v.warehouse_id ? v.warehouse_id : null,
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     level_heights: lh && lh.some((x) => Math.abs(x - DEFAULT_LEVEL_H) > 1e-6) ? lh : null,
+    parked: v.parked === true,
   };
 }
 export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "floor_id"> {
@@ -499,15 +502,21 @@ export type WhFloorSnapshot = { racks: WhRack[]; zones: WhFloorZone[]; parts: Wh
 export type WhFloorVersion = {
   id: string; floor_id: string; label: string; auto: boolean; rack_count: number;
   created_at: string; created_by_name: string | null; snapshot: WhFloorSnapshot;
+  /** version = ประวัติผัง · draft = ร่างโหมดทดลอง (แก้ snapshot ได้เรื่อย ๆ จนกด "ใช้ผังนี้จริง") */
+  kind?: "version" | "draft";
+  /** ร่างที่ใช้เป็นผังจริงไปแล้ว */
+  applied_at?: string | null;
+  updated_at?: string;
 };
 export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "parts"> & { items?: WhFloorItem[] }, floorId: string): WhFloorSnapshot {
   return { racks: tree.racks.filter((r) => r.floor_id === floorId), zones: tree.zones.filter((z) => z.floor_id === floorId), parts: (tree.parts ?? []).filter((p) => p.floor_id === floorId), items: (tree.items ?? []).filter((x) => x.floor_id === floorId) };
 }
-const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights"] as const;
+const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth"] as const;
-const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
+// parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
+const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
 /** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */
 export function snapshotKey(s: WhFloorSnapshot): string {
   const part = <X extends { id: string }>(list: X[], keys: readonly string[]) => [...list].sort((a, b) => a.id.localeCompare(b.id)).map((x) => [x.id, ...pickKeys(x as unknown as Record<string, unknown>, keys)]);
@@ -563,6 +572,8 @@ export type WhFloorItem = {
   color: string | null;
   /** ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน = ระดับ × ช่อง (ชิ้นอื่น = 1 × 1) */
   levels: number; bins: number;
+  /** อยู่ที่พักข้างตึก (เหมือนชั้นวาง · pos นับจากมุมที่พัก) */
+  parked?: boolean;
 };
 type ItemDef = {
   label: string; icon: string; w: number; d: number; h: number; color: string;
@@ -666,6 +677,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
     warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,
+    parked: v.parked === true && canParkItem({ kind }),
   };
 }
 
@@ -938,3 +950,136 @@ export const PICK_REASONS = {
   lost: { label: "ของหาย", hint: "ปรับลดยอดสต็อก (ต้องมีสิทธิ์ปรับยอด)" },
 } as const;
 export type PickReason = keyof typeof PICK_REASONS;
+
+// ══ ที่พักชั้นวาง + โหมดทดลองวางผัง (2026-12-04 · เจ้าของเลือก ร่างแบบ A · ที่พักแบบ A · ข้อเสนอ 1-5) ══
+// ที่พัก = พื้นที่เส้นประข้างตึก (ขวามือ นอกพื้นชั้น) · ชิ้นที่พักอยู่ parked = true · pos_x/pos_y นับจากมุมที่พัก
+//   (ขยายตึกทีหลัง ของที่พักก็ไม่หล่นเข้ามาทับพื้น) · ไม่ลบ ของในช่อง/กล่องยังผูกอยู่ · ไม่นับชน/ทางเดิน/ใบพิมพ์ผัง
+// ร่าง = แถว erp_wh_floor_versions kind = 'draft' (ระบบประวัติผังเดิม) · ใช้ผังจริง = ส่งชุดในร่างผ่าน save_floor เดิม (id เดิม = ย้าย ไม่สร้างใหม่)
+
+/** ระยะจากขอบพื้นถึงที่พัก (เลยผนังรอบตึก) · ที่พักกว้างอย่างน้อย (เมตร) */
+export const PARK_GAP = 1.5, PARK_MIN_W = 6;
+export type ParkArea = { x: number; y: number; w: number; d: number };
+export const isParked = (x: { parked?: boolean | null }) => !!x.parked;
+/** วัตถุที่ยกไปพักได้: ไม่ใช่ของติดผนัง / ตัวกั้น / ของชิ้นเล็กบนโต๊ะ (ชั้นวางพักได้ทุกตัว) */
+export const canParkItem = (x: Pick<WhFloorItem, "kind">) => { const d = ITEM_DEF[x.kind]; return !!d && !d.wall && !d.barrier && !d.small; };
+const ceilHalf = (v: number) => Math.ceil(v * 2 - 1e-6) / 2;
+/** กรอบที่พักของชั้น (พิกัดเดียวกับพื้นชั้น) — โตตามของที่พักอยู่ */
+export function parkArea(W: number, D: number, parked: Rect[]): ParkArea {
+  const w = Math.max(PARK_MIN_W, ...parked.map((p) => p.pos_x + p.width + 0.5));
+  const d = Math.max(D, 6, ...parked.map((p) => p.pos_y + p.depth + 0.5));
+  return { x: W + PARK_GAP, y: 0, w: ceilHalf(w), d: ceilHalf(d) };
+}
+/** ชิ้นที่พักอยู่ในชั้นนี้ (ชั้นวาง + วัตถุ) */
+export function parkedOfFloor(tree: Pick<WhLayoutTree, "racks" | "items">, floorId: string): ((WhRack & { _k: "rack" }) | (WhFloorItem & { _k: "item" }))[] {
+  return [
+    ...tree.racks.filter((r) => r.floor_id === floorId && r.parked).map((r) => ({ ...r, _k: "rack" as const })),
+    ...(tree.items ?? []).filter((x) => x.floor_id === floorId && x.parked).map((x) => ({ ...x, _k: "item" as const })),
+  ];
+}
+/** ที่ว่างในที่พักสำหรับชิ้น w×d (นับจากมุมที่พัก) · เต็ม = ต่อแถวใหม่ด้านล่าง (ที่พักโตตาม) */
+export function parkSpot(w: number, d: number, parked: (Rect & { id?: string })[], W: number, D: number): { x: number; y: number } {
+  const a = parkArea(W, D, parked);
+  const spot = findFreeSpot(w, d, parked, Math.max(a.w, w), a.d, 0.5);
+  if (spot) return spot;
+  return { x: 0, y: ceilHalf(Math.max(0, ...parked.map((p) => p.pos_y + p.depth)) + 0.5) };
+}
+/** ตำแหน่งในภาพ 3D: ชิ้นที่พักอยู่ = เลื่อนไปอยู่ในกรอบที่พัก · ชิ้นบนพื้น = เหมือนเดิม */
+export function toStage<X extends Rect & { parked?: boolean }>(x: X, pk: ParkArea | null): X {
+  return x.parked && pk ? { ...x, pos_x: Math.round((x.pos_x + pk.x) * 1000) / 1000, pos_y: Math.round((x.pos_y + pk.y) * 1000) / 1000 } : x;
+}
+/** จุดกลาง (cx, cy) ตกในที่พักไหม (เผื่อขอบ 0.5 ม.) */
+export const inPark = (cx: number, cy: number, pk: ParkArea | null) => !!pk && cx >= pk.x - 0.5 && cx <= pk.x + pk.w + 0.5 && cy >= pk.y - 0.5 && cy <= pk.y + pk.d + 0.5;
+
+/** ผังชั้นจากเวอร์ชัน/ร่าง ใส่แทนของในชั้นนั้น (ชั้นอื่นเหมือนเดิม) */
+export function withFloorSnapshot<T extends Pick<WhLayoutTree, "racks" | "zones" | "parts" | "items">>(tree: T, floorId: string, s: WhFloorSnapshot): T {
+  const fix = <X extends { floor_id: string }>(list: X[]) => list.map((x) => ({ ...x, floor_id: floorId }));
+  return {
+    ...tree,
+    racks: [...tree.racks.filter((r) => r.floor_id !== floorId), ...fix(s.racks ?? [])],
+    zones: [...tree.zones.filter((z) => z.floor_id !== floorId), ...fix(s.zones ?? [])],
+    parts: [...(tree.parts ?? []).filter((x) => x.floor_id !== floorId), ...fix(s.parts ?? [])],
+    items: [...(tree.items ?? []).filter((x) => x.floor_id !== floorId), ...fix(s.items ?? [])],
+  };
+}
+/** ชื่อร่างถัดไป: ร่าง A, ร่าง B … */
+export function nextDraftLabel(used: string[]): string {
+  const set = new Set(used.map((s) => s.trim()));
+  for (let i = 0; i < 26; i++) { const l = `ร่าง ${String.fromCharCode(65 + i)}`; if (!set.has(l)) return l; }
+  return `ร่าง ${used.length + 1}`;
+}
+
+type CmpPiece = Rect & { id: string; parked?: boolean };
+export type DraftCompare = {
+  /** ย้ายที่บนพื้น (รวมหมุน/ยืด) */
+  moved: SnapshotDiffItem[];
+  /** ยกไปที่พัก (ผังจริงอยู่บนพื้น) */
+  parked: SnapshotDiffItem[];
+  /** เอาจากที่พักกลับลงพื้น */
+  unparked: SnapshotDiffItem[];
+  added: SnapshotDiffItem[];
+  removed: SnapshotDiffItem[];
+  /** แก้อย่างอื่น (ชื่อ ระดับ สี ฯลฯ) ไม่ได้ย้าย */
+  changed: SnapshotDiffItem[];
+  /** ตำแหน่งในผังจริงของชิ้นที่ย้าย/ยกไปพัก/เอาออก (วาดเงาแดง) */
+  ghosts: CmpPiece[];
+};
+/** เทียบร่างกับผังจริง (ข้อเสนอ 1): ย้าย · ฝากที่พัก · เอากลับ · เพิ่ม · เอาออก · แก้ */
+export function compareDraft(real: WhFloorSnapshot, draft: WhFloorSnapshot): DraftCompare {
+  const out: DraftCompare = { moved: [], parked: [], unparked: [], added: [], removed: [], changed: [], ghosts: [] };
+  const GEO = ["pos_x", "pos_y", "width", "depth", "rot"];
+  const run = <X extends CmpPiece>(kind: SnapshotDiffItem["kind"], a: X[], b: X[], keys: readonly string[], label: (x: X) => string) => {
+    const am = new Map(a.map((x) => [x.id, x]));
+    const bm = new Map(b.map((x) => [x.id, x]));
+    for (const x of b) {
+      const r = am.get(x.id);
+      const it = { kind, id: x.id, label: label(x) };
+      if (!r) { out.added.push(it); continue; }
+      const rp = !!r.parked, dp = !!x.parked;
+      if (!rp && dp) { out.parked.push(it); out.ghosts.push(r); continue; }
+      if (rp && !dp) { out.unparked.push(it); continue; }
+      const ra = r as unknown as Record<string, unknown>, xa = x as unknown as Record<string, unknown>;
+      const geoKeys = keys.filter((k) => GEO.includes(k)), other = keys.filter((k) => !GEO.includes(k));
+      if (JSON.stringify(pickKeys(ra, geoKeys)) !== JSON.stringify(pickKeys(xa, geoKeys))) { if (!dp) { out.moved.push(it); out.ghosts.push(r); } else out.changed.push(it); }
+      else if (JSON.stringify(pickKeys(ra, other)) !== JSON.stringify(pickKeys(xa, other))) out.changed.push(it);
+    }
+    for (const r of a) if (!bm.has(r.id)) { out.removed.push({ kind, id: r.id, label: label(r) }); if (!r.parked) out.ghosts.push(r); }
+  };
+  run("rack", real.racks ?? [], draft.racks ?? [], RACK_KEYS, (r) => r.code);
+  run("zone", real.zones ?? [], draft.zones ?? [], ZONE_KEYS, (z) => z.label);
+  run("part", real.parts ?? [], draft.parts ?? [], PART_KEYS, (p) => p.label || PART_KIND_LABEL[p.kind] || "โครงอาคาร");
+  run("item", real.items ?? [], draft.items ?? [], ITEM_KEYS, (x) => x.label || ITEM_DEF[x.kind]?.label || "วัตถุ");
+  return out;
+}
+/** ร่างต่างจากผังจริงไหม (ปุ่ม "ใช้ผังนี้จริง" กดได้เมื่อ true) */
+export function draftHasChanges(c: DraftCompare | null | undefined): boolean {
+  return !!c && [c.moved, c.parked, c.unparked, c.added, c.removed, c.changed].some((l) => l.length > 0);
+}
+/** สรุปสั้น เช่น "ย้าย 3 · ฝาก 1" · ไม่ต่างเลย = "ยังเหมือนผังจริง" */
+export function draftSummary(c: DraftCompare): string {
+  const p: string[] = [];
+  if (c.moved.length) p.push(`ย้าย ${c.moved.length}`);
+  if (c.parked.length) p.push(`ฝาก ${c.parked.length}`);
+  if (c.unparked.length) p.push(`เอากลับ ${c.unparked.length}`);
+  if (c.added.length) p.push(`เพิ่ม ${c.added.length}`);
+  if (c.removed.length) p.push(`เอาออก ${c.removed.length}`);
+  if (c.changed.length) p.push(`แก้ ${c.changed.length}`);
+  return p.length ? p.join(" · ") : "ยังเหมือนผังจริง";
+}
+/** ของที่ผูกกับชั้นวาง/ตู้/กอง (ของในช่อง + กล่อง) */
+export function goodsCount(id: string, binItems: Pick<WhBinItem, "rack_id" | "item_id">[], boxes: Pick<WhBox, "rack_id" | "stack_id">[]): number {
+  return binItems.filter((x) => x.rack_id === id || x.item_id === id).length + boxes.filter((b) => b.rack_id === id || b.stack_id === id).length;
+}
+/**
+ * ก่อน "ใช้ผังนี้จริง" (ข้อเสนอ 3): ชิ้นที่ยังอยู่ที่พัก + ของข้างใน · ชิ้นที่ร่างเอาออกแต่ยังมีของ (= ใช้ไม่ได้ ต้องย้ายของ/พักแทน)
+ */
+export function draftApplyCheck(real: WhFloorSnapshot, draft: WhFloorSnapshot, binItems: Pick<WhBinItem, "rack_id" | "item_id">[], boxes: Pick<WhBox, "rack_id" | "stack_id">[]) {
+  const label = (x: WhRack | WhFloorItem) => ("code" in x ? x.code : x.label || ITEM_DEF[x.kind]?.label || "วัตถุ");
+  const parked = [...(draft.racks ?? []), ...(draft.items ?? [])].filter((x) => x.parked).map((x) => ({ id: x.id, label: label(x), goods: goodsCount(x.id, binItems, boxes) }));
+  const keep = new Set([...(draft.racks ?? []), ...(draft.items ?? [])].map((x) => x.id));
+  // กองกล่องลบพร้อมกล่องได้ (คืนได้จากถังขยะ) — กันเฉพาะของในช่อง + ชั้นวางที่มีกล่อง (ตรงกับด่านใน API)
+  const blocked = [...(real.racks ?? []), ...(real.items ?? [])].filter((x) => !keep.has(x.id)).map((x) => ({
+    id: x.id, label: label(x),
+    goods: binItems.filter((b) => b.rack_id === x.id || b.item_id === x.id).length + ("code" in x ? boxes.filter((b) => b.rack_id === x.id).length : 0),
+  })).filter((x) => x.goods > 0);
+  return { parked, parkedGoods: parked.reduce((s, x) => s + x.goods, 0), blocked };
+}

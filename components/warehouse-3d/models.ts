@@ -10,6 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles } from "./engine";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T,
+  parkArea, toStage, type ParkArea,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
 } from "@/lib/warehouse-layout";
@@ -63,6 +64,8 @@ type Opts = {
   boxes?: WhBox[];
   /** ของที่วางตรงในช่องชั้นวาง → ช่องที่มีของ = ก้อนสีเขียว + ตัวเลขจำนวนรายการ (ชั้นวางที่เลือก) · ไฮไลต์ช่อง = hits "bin:<rack>:<ระดับ>:<ช่อง>" */
   binItems?: WhBinItem[];
+  /** แสดงที่พักชั้นวาง (เส้นประข้างตึก) · ชิ้น parked วาดในที่พักเสมอ · true = โชว์กรอบแม้ยังว่าง (โหมดจัดผัง) */
+  park?: boolean;
 };
 /** สีก้อนของที่วางตรงในช่อง */
 const GOODS = "#5DCAA5";
@@ -300,10 +303,14 @@ function partHandles(p: WhFloorPart): StageHandles {
 }
 
 /** ผังชั้นเดียว: ชั้นวางทุกระดับ × ช่อง + โซนพื้น + โครงอาคาร (+ เตือนทางเดินแคบ ในโหมดจัดผัง) */
-export function floorModel(tree: WhLayoutTree, floorId: string, o: Opts): StageModel {
-  const f = tree.floors.find((x) => x.id === floorId);
-  const b = f ? tree.buildings.find((x) => x.id === f.building_id) : undefined;
+export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): StageModel {
+  const f = tree0.floors.find((x) => x.id === floorId);
+  const b = f ? tree0.buildings.find((x) => x.id === f.building_id) : undefined;
   const area = { w: b?.width ?? 12, d: b?.depth ?? 8, h: 0 };
+  // ที่พักชั้นวาง (2026-12-04): ชิ้น parked เก็บตำแหน่งนับจากมุมที่พัก → เลื่อนไปวาดในกรอบที่พักข้างตึก
+  const parkedHere = [...tree0.racks, ...(tree0.items ?? [])].filter((x) => x.floor_id === floorId && x.parked);
+  const pk: ParkArea | null = o.park || parkedHere.length ? parkArea(area.w, area.d, parkedHere) : null;
+  const tree: WhLayoutTree = pk && parkedHere.length ? { ...tree0, racks: tree0.racks.map((r) => (r.floor_id === floorId ? toStage(r, pk) : r)), items: (tree0.items ?? []).map((x) => (x.floor_id === floorId ? toStage(x, pk) : x)) } : tree0;
   const zm = zoneById(o);
   const plates: StagePlate[] = [{ x: 0, y: 0, z: 0, w: area.w, d: area.d, color: "#FFFFFF", grid: true }];
   const boxes: StageBox[] = [], labels: StageLabel[] = [], draggables: StageDraggable[] = [];
@@ -332,7 +339,7 @@ export function floorModel(tree: WhLayoutTree, floorId: string, o: Opts): StageM
     if (it.kind === "box_stack") area.h = Math.max(area.h, stackBoxes(it, o, boxes, labels, draggables));
     area.h = Math.max(area.h, it.elev + it.height);
     if (o.editable) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev });
-    if (o.editable && single && !o.noHandles && o.selected?.kind === "item" && o.selected.id === it.id)
+    if (o.editable && single && !o.noHandles && !it.parked && o.selected?.kind === "item" && o.selected.id === it.id)
       handles = { id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, h: it.height, edges: ["n", "s", "e", "w"], rotate: true, min: 0.1 };
   }
   const racks = tree.racks.filter((x) => x.floor_id === floorId);
@@ -343,19 +350,37 @@ export function floorModel(tree: WhLayoutTree, floorId: string, o: Opts): StageM
     area.h = Math.max(area.h, H);
     labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
     if (o.editable) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0 });
-    if (o.editable && single && !o.noHandles && o.selected?.kind === "rack" && o.selected.id === r.id)
+    if (o.editable && single && !o.noHandles && !r.parked && o.selected?.kind === "rack" && o.selected.id === r.id)
       handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
   }
   // พรีวิวเวอร์ชัน: ตัวที่จะเปลี่ยน/ได้คืน = กรอบส้ม · ตัวที่จะหายไป = แผ่นแดงจาง
   for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01, w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });
   for (const g of o.ghosts ?? []) plates.push({ x: g.pos_x, y: g.pos_y, z: 0.03, w: g.width, d: g.depth, color: WARN, opacity: 0.35, outline: "hit" });
   if (o.editable) {
-    for (const w of aisleWarnings(racks, o.minAisle ?? 1)) {
+    for (const w of aisleWarnings(racks.filter((r) => !r.parked), o.minAisle ?? 1)) {
       plates.push({ x: w.x, y: w.y, z: 0.025, w: w.w, d: w.d, color: WARN, opacity: 0.5 });
       labels.push({ text: `ทางเดิน ${w.gap} ม.`, x: w.x + w.w / 2, y: w.y + w.d / 2, z: 0.3, size: 0.45, color: "#A32D2D" });
     }
   }
+  if (pk) {
+    drawPark(pk, parkedHere.length, boxes, plates, labels);
+    area.w = pk.x + pk.w + 0.3; area.d = Math.max(area.d, pk.y + pk.d);
+  }
   return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi };
+}
+
+/** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */
+function drawPark(pk: ParkArea, n: number, boxes: StageBox[], plates: StagePlate[], labels: StageLabel[]) {
+  plates.push({ x: pk.x, y: pk.y, z: 0.004, w: pk.w, d: pk.d, color: "#F1EFE8", opacity: 0.55 });
+  const DASH = 0.45, GAP = 0.3, T = 0.06, C = "#888780";
+  const run = (x0: number, y0: number, len: number, horiz: boolean) => {
+    for (let t = 0; t < len - 0.05; t += DASH + GAP) {
+      const l = Math.min(DASH, len - t);
+      boxes.push(horiz ? { x: x0 + t, y: y0 - T / 2, z: 0, w: l, d: T, h: 0.02, color: C, edges: false } : { x: x0 - T / 2, y: y0 + t, z: 0, w: T, d: l, h: 0.02, color: C, edges: false });
+    }
+  };
+  run(pk.x, pk.y, pk.w, true); run(pk.x, pk.y + pk.d, pk.w, true); run(pk.x, pk.y, pk.d, false); run(pk.x + pk.w, pk.y, pk.d, false);
+  labels.push({ text: n ? `ที่พักชั้นวาง · ${n} ชิ้น` : "ที่พักชั้นวาง (ลากมาวางพักได้)", x: pk.x + pk.w / 2, y: pk.y + pk.d + 0.5, z: 0.2, size: 0.5, color: "#5F5E5A", bg: "none" });
 }
 
 // ══ รอบ 2.5: โซนเป็นโมเดล + วัตถุ ═══════════════════════════════════════════════

@@ -25,8 +25,10 @@ export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; leve
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
 export type HoldSpec = { kind: "part"; key: WhPartKind } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
-  | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem };
-export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : "rack");
+  | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
+  /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
+  | { kind: "unpark"; id: string };
+export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
 /** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 

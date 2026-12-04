@@ -7,6 +7,7 @@ import {
   diffSnapshot, snapshotKey, type WhFloorPart, type WhRackTemplate,
   itemElevation, itemFits, cleanItem, mobileUnits, mobileUnitCode, nextItemCode, PACK_TABLE_H, type WhFloorItem,
   boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
+  parkArea, parkSpot, toStage, inPark, canParkItem, parkedOfFloor, withFloorSnapshot, nextDraftLabel, compareDraft, draftSummary, draftHasChanges, draftApplyCheck, goodsCount, PARK_GAP, PARK_MIN_W,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
 import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, type WhBinItem } from "@/lib/warehouse-layout";
@@ -428,5 +429,79 @@ describe("ตู้/ชั้นเลื่อน + ผูกสต็อกแ
   it("floorContents รวมตู้ด้วย", () => {
     const rows = floorContents(tree, "f1", [bi("1", { item_id: "c1" }, "A", 2)], []);
     expect(rows[0]).toMatchObject({ where: "C-01-1-1", holder: "วางในตู้", holder_kind: "item" });
+  });
+});
+
+describe("ผังคลัง: โหมดทดลอง (ร่าง) + ที่พักชั้นวาง", () => {
+  const rk = (id: string, code: string, x: number, parked = false): WhRack => ({ id, floor_id: "f", code, pos_x: x, pos_y: 0, width: 2, depth: 1, levels: 3, bins: 2, warehouse_id: null, color: null, level_heights: null, parked });
+  it("ที่พักอยู่ข้างตึก · โตตามของที่พัก · จุดกลางตกในที่พัก", () => {
+    const a = parkArea(12, 8, []);
+    expect(a).toEqual({ x: 12 + PARK_GAP, y: 0, w: PARK_MIN_W, d: 8 });
+    const b = parkArea(12, 8, [{ pos_x: 7, pos_y: 9, width: 2, depth: 1 }]);
+    expect(b.w).toBe(9.5); expect(b.d).toBe(10.5);
+    expect(inPark(a.x + 1, 1, a)).toBe(true);
+    expect(inPark(5, 1, a)).toBe(false);
+    expect(inPark(1, 1, null)).toBe(false);
+  });
+  it("หาที่ว่างในที่พัก ไม่ทับชิ้นที่พักอยู่ · พิกัดภาพเลื่อนเฉพาะชิ้นที่พัก", () => {
+    const s = parkSpot(2, 1, [{ id: "x", pos_x: 0, pos_y: 0, width: 2, depth: 1 }], 12, 8);
+    expect(s.x >= 2 || s.y >= 1).toBe(true);
+    const pk = parkArea(12, 8, []);
+    expect(toStage(rk("a", "R-01", 1, true), pk).pos_x).toBe(1 + pk.x);
+    expect(toStage(rk("a", "R-01", 1, false), pk).pos_x).toBe(1);
+  });
+  it("พักได้เฉพาะชั้นวาง/วัตถุตั้งพื้น · ค่า parked ผ่านตัวทำความสะอาด", () => {
+    expect(canParkItem({ kind: "box_stack" })).toBe(true);
+    expect(canParkItem({ kind: "railing" })).toBe(false);
+    expect(cleanRack({ ...rk("a", "R-01", 0), parked: true }).parked).toBe(true);
+    expect(cleanRack({ ...rk("a", "R-01", 0) }).parked).toBe(false);
+    expect(cleanItem({ kind: "box_stack", parked: true }).parked).toBe(true);
+    expect(cleanItem({ kind: "railing", parked: true }).parked).toBe(false);
+  });
+  it("ชิ้นที่พักในชั้น + ใส่ร่างแทนชั้นเดียว · ชื่อร่างถัดไป", () => {
+    const tree = { racks: [rk("a", "R-01", 0, true), rk("b", "R-02", 3), { ...rk("z", "Z-01", 0), floor_id: "g" }], zones: [], parts: [], items: [] };
+    expect(parkedOfFloor(tree, "f").map((x) => x.id)).toEqual(["a"]);
+    const t2 = withFloorSnapshot(tree, "f", { racks: [rk("c", "R-03", 5)], zones: [], parts: [], items: [] });
+    expect(t2.racks.map((r) => r.id).sort()).toEqual(["c", "z"]);
+    expect(nextDraftLabel([])).toBe("ร่าง A");
+    expect(nextDraftLabel(["ร่าง A", "ร่าง B"])).toBe("ร่าง C");
+  });
+  it("เทียบร่างกับผังจริง: ย้าย / ฝากที่พัก / เอากลับ / เพิ่ม / เอาออก + เงาแดง", () => {
+    const real = { racks: [rk("a", "R-01", 0), rk("b", "R-02", 3), rk("c", "R-03", 6), rk("d", "R-04", 0, true)], zones: [], parts: [], items: [] };
+    const same = compareDraft(real, real);
+    expect(draftHasChanges(same)).toBe(false);
+    expect(draftSummary(same)).toBe("ยังเหมือนผังจริง");
+    const draft = { racks: [rk("a", "R-01", 1), rk("b", "R-02", 0, true), rk("d", "R-04", 9), rk("e", "R-05", 10)], zones: [], parts: [], items: [] };
+    const c = compareDraft(real, draft);
+    expect(c.moved.map((x) => x.id)).toEqual(["a"]);
+    expect(c.parked.map((x) => x.id)).toEqual(["b"]);
+    expect(c.unparked.map((x) => x.id)).toEqual(["d"]);
+    expect(c.added.map((x) => x.id)).toEqual(["e"]);
+    expect(c.removed.map((x) => x.id)).toEqual(["c"]);
+    expect(c.ghosts.map((x) => x.id).sort()).toEqual(["a", "b", "c"]);
+    expect(draftHasChanges(c)).toBe(true);
+    expect(draftSummary(c)).toBe("ย้าย 1 · ฝาก 1 · เอากลับ 1 · เพิ่ม 1 · เอาออก 1");
+    // ชิ้นที่พักอยู่ทั้งสองฝั่งขยับในที่พัก = ไม่นับว่าย้าย
+    expect(compareDraft({ ...real, racks: [rk("d", "R-04", 0, true)] }, { ...real, racks: [rk("d", "R-04", 2, true)] }).moved).toEqual([]);
+  });
+  it("ก่อนใช้ร่าง: เตือนชิ้นที่ยังพัก + ของข้างใน · กันเอาชั้นวางที่มีของออก", () => {
+    const real = { racks: [rk("a", "R-01", 0), rk("b", "R-02", 3)], zones: [], parts: [], items: [] };
+    const draft = { racks: [rk("a", "R-01", 0, true)], zones: [], parts: [], items: [] };
+    const bins = [{ rack_id: "a", item_id: null }, { rack_id: "b", item_id: null }] as Pick<WhBinItem, "rack_id" | "item_id">[];
+    const boxes = [{ rack_id: "a", stack_id: null }] as Pick<WhBox, "rack_id" | "stack_id">[];
+    expect(goodsCount("a", bins, boxes)).toBe(2);
+    const chk = draftApplyCheck(real, draft, bins, boxes);
+    expect(chk.parked).toEqual([{ id: "a", label: "R-01", goods: 2 }]);
+    expect(chk.parkedGoods).toBe(2);
+    expect(chk.blocked.map((x) => x.id)).toEqual(["b"]);
+    expect(draftApplyCheck(real, { ...draft, racks: [...draft.racks, rk("b", "R-02", 3)] }, bins, boxes).blocked).toEqual([]);
+  });
+  it("ใบพิมพ์ไม่วาดชิ้นที่พัก · ร่างมีชื่อบนหัว", () => {
+    const building = { id: "b", site_id: "s", code: "A", name: "ตึก A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 };
+    const floor = { id: "f", building_id: "b", name: "1F", sort: 0 };
+    const html = buildFloorPlanPrint({ siteName: "สาขา", building, floor, racks: [rk("a", "R-01", 0), rk("p", "R-PARK", 3, true)], zones: [], parts: [], stockZones: [], zoneColors: {}, binTable: true, color: true, sizes: true, printedAt: "วันนี้", draftLabel: "ร่าง A" });
+    expect(html).toContain("R-01");
+    expect(html).not.toContain("R-PARK");
+    expect(html).toContain("ร่าง A");
   });
 });

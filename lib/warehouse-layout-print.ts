@@ -19,6 +19,8 @@ export type FloorPlanPrintOpts = {
   parts: WhFloorPart[];
   /** วัตถุ (รอบ 2.5) — ไม่ส่ง = ไม่มี */
   items?: WhFloorItem[];
+  /** พิมพ์ร่างโหมดทดลอง (ข้อเสนอ 5) → หัวกระดาษบอกว่าเป็นร่าง ไม่ใช่ผังจริง */
+  draftLabel?: string | null;
   /** กล่อง (นับใบต่อกองบนผัง) */
   boxes?: WhBox[];
   stockZones: WhStockZone[];
@@ -201,8 +203,10 @@ function itemTables(o: FloorPlanPrintOpts, it: WhFloorItem): string[] {
 }
 
 /** ใบพิมพ์ทั้งชุด (HTML เต็มหน้า) — ส่งให้ PrintFrame / printReportHtmlInNewWindow / SaveImageButton */
-export function buildFloorPlanPrint(o: FloorPlanPrintOpts): string {
-  const title = `ผังคลัง ${o.building.name} ชั้น ${o.floor.name}`;
+export function buildFloorPlanPrint(o0: FloorPlanPrintOpts): string {
+  // ชิ้นที่อยู่ที่พักข้างตึก ไม่อยู่บนผัง/ตารางช่อง (ยังไม่ได้ตั้งจริง)
+  const o: FloorPlanPrintOpts = { ...o0, racks: o0.racks.filter((r) => !r.parked), items: (o0.items ?? []).filter((x) => !x.parked) };
+  const title = `ผังคลัง ${o.building.name} ชั้น ${o.floor.name}${o.draftLabel ? ` · ร่าง (ยังไม่ใช้จริง): ${o.draftLabel}` : ""}`;
   const racks = [...o.racks].sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
   const storeItems = (o.items ?? []).filter(isStorageItem).sort((a, b) => a.label.localeCompare(b.label, "th", { numeric: true }));
   const bins = racks.reduce((s, r) => s + r.levels * r.bins, 0) + storeItems.reduce((s, it) => s + it.levels * it.bins * (it.kind === "mobile_shelf" ? mobileUnits(it) : 1), 0);

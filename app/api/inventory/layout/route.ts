@@ -4,7 +4,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL,
+  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
@@ -27,6 +27,11 @@ import {
  *            delete_box {id} (ถังขยะ · กองยุบ) · restore {kind:"box", id} (คืนไปบนสุดของที่เดิม) · save_box_size {size} · delete_box_size {id}
  *   รอบ 2.5: save_floor รับ items? (วัตถุ: ตู้/โต๊ะ/ชั้นเลื่อน/พาเลท ฯลฯ · ไม่ส่ง = ไม่แตะ) · โซนพื้นมี style (บันไดขึ้น/ลง/ลิฟต์ · ทางเดินทิศ)
  *           restore {kind, id}  (คัดลอกชั้น = หน้าเว็บสร้างชั้นใหม่ + ชั้นวางชุดเดียวกัน แล้วส่ง save_building + save_floor)
+ *   โหมดทดลอง (2026-12-04): ร่าง = แถว VERSIONS kind 'draft' · GET ?drafts=<floor_id> (ร่างที่ยังไม่ใช้) · GET ?draft=<id> (ร่างเดียว ไว้พิมพ์)
+ *           create_draft {floor_id, label?, from_id?} (คัดลอกผังจริงตอนนี้ / ทำสำเนาร่าง) · save_draft {id, snapshot} (บันทึกร่าง — ไม่แตะผังจริง)
+ *           apply_draft {id} = จดเวอร์ชัน "ก่อนใช้ร่าง" → ส่งชุดในร่างผ่าน saveChildren เดิม (id เดิม = ย้าย · ของในช่องติดไปด้วย) → จด "ใช้ร่าง…เป็นผังจริง"
+ *           ชิ้นที่ร่างเอาออกแต่ยังมีของ = ไม่ใช้ร่างเลย (เช็กก่อนเขียน) · ทิ้ง/คืน/แก้ชื่อร่าง = delete_version / undelete_version / rename_version
+ *   ที่พัก: ชั้นวาง/วัตถุ parked = true (ส่งผ่าน save_floor ตามปกติ · ไม่ใช่การลบ ด่านกันลบของที่มีของจึงไม่เกี่ยว)
  */
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -39,6 +44,7 @@ type TK = Exclude<WhTrashKind, "box" | "bin_item">;
 const T = { site: "erp_wh_sites", building: "erp_wh_buildings", floor: "erp_wh_floors", rack: "erp_wh_racks", zone: "erp_wh_floor_zones", part: "erp_wh_floor_parts", item: "erp_wh_floor_items" } as const;
 const TEMPLATES = "erp_wh_rack_templates";
 const VERSIONS = "erp_wh_floor_versions";
+const VERSION_COLS = "id, floor_id, label, auto, kind, applied_at, rack_count, created_at, updated_at, created_by_name, snapshot";
 const BOXES = "erp_wh_boxes";
 const BOX_SIZES = "erp_wh_box_sizes";
 const BIN_ITEMS = "erp_wh_bin_items";
@@ -74,9 +80,24 @@ export async function GET(request: NextRequest) {
   const vf = request.nextUrl.searchParams.get("versions");
   if (vf) {
     if (!isUuid(vf)) return NextResponse.json({ error: "ไม่พบชั้นนี้" }, { status: 400 });
-    const { data, error } = await admin.from(VERSIONS).select("id, floor_id, label, auto, rack_count, created_at, created_by_name, snapshot").eq("floor_id", vf).is("deleted_at", null).order("created_at", { ascending: false }).limit(60);
+    const { data, error } = await admin.from(VERSIONS).select(VERSION_COLS).eq("floor_id", vf).eq("kind", "version").is("deleted_at", null).order("created_at", { ascending: false }).limit(60);
     if (error) return NextResponse.json({ error: "โหลดประวัติผังไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
     return NextResponse.json({ error: null, versions: (data ?? []) as WhFloorVersion[] });
+  }
+  // ร่างโหมดทดลองของชั้น (ทีมเห็นร่วมกัน · ร่างที่ใช้ไปแล้วไม่ขึ้น)
+  const df = request.nextUrl.searchParams.get("drafts");
+  if (df) {
+    if (!isUuid(df)) return NextResponse.json({ error: "ไม่พบชั้นนี้" }, { status: 400 });
+    const { data, error } = await admin.from(VERSIONS).select(VERSION_COLS).eq("floor_id", df).eq("kind", "draft").is("deleted_at", null).is("applied_at", null).order("created_at").limit(30);
+    if (error) return NextResponse.json({ error: "โหลดร่างไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
+    return NextResponse.json({ error: null, drafts: (data ?? []) as WhFloorVersion[] });
+  }
+  const d1 = request.nextUrl.searchParams.get("draft");
+  if (d1) {
+    if (!isUuid(d1)) return NextResponse.json({ error: "ไม่พบร่างนี้" }, { status: 400 });
+    const { data } = await admin.from(VERSIONS).select(VERSION_COLS).eq("id", d1).eq("kind", "draft").is("deleted_at", null).maybeSingle();
+    if (!data) return NextResponse.json({ error: "ไม่พบร่างนี้ (อาจถูกทิ้งไปแล้ว)" }, { status: 404 });
+    return NextResponse.json({ error: null, draft: data as WhFloorVersion });
   }
   // ยอดสต็อกจริงของโซนที่ผังใช้ (ข้อเสนอ 1 เทียบยอด / ยังไม่มีที่อยู่) — โหลดแยก ไม่ถ่วงผังหลัก · ไม่ส่งต้นทุน
   const sz = request.nextUrl.searchParams.get("stock");
@@ -250,6 +271,55 @@ async function saveChildren(admin: Admin, kind: TK, parentId: string | null, inc
     if (error) throw new Bad("ย้ายไปถังขยะไม่ได้ ลองใหม่อีกครั้ง", 500);
     for (const g of gone) audits.push({ action: "delete", entityType: ENTITY[kind], entityId: String(g.id), actorId: who.id, actorName: who.name, metadata: { label: labelOf(kind, g), soft: true } });
   }
+}
+
+/** ผังชั้นตอนนี้จากฐานข้อมูล (ชั้นวาง โซน โครงอาคาร วัตถุ ที่ยังไม่ลบ) */
+async function readFloorSnapshot(admin: Admin, fid: string): Promise<WhFloorSnapshot> {
+  const strip = (rows: Row[] | null) => (rows ?? []).map((x) => { const { created_at: _c, updated_at: _u, deleted_at: _d, ...rest } = x; return numify(rest); });
+  const [rr, zz, pp, ii] = await Promise.all([
+    admin.from(T.rack).select("*").eq("floor_id", fid).is("deleted_at", null),
+    admin.from(T.zone).select("*").eq("floor_id", fid).is("deleted_at", null),
+    admin.from(T.part).select("*").eq("floor_id", fid).is("deleted_at", null),
+    admin.from(T.item).select("*").eq("floor_id", fid).is("deleted_at", null),
+  ]);
+  if (rr.error || zz.error || pp.error || ii.error) throw new Bad("อ่านผังชั้นไม่ได้", 500);
+  return { racks: strip(rr.data as Row[]), zones: strip(zz.data as Row[]), parts: strip(pp.data as Row[]), items: strip(ii.data as Row[]) } as unknown as WhFloorSnapshot;
+}
+/** จดเวอร์ชันผังชั้น (ประวัติ) · auto ที่เหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ (คืน null) · ร่างไม่นับเป็นเวอร์ชันล่าสุด */
+async function recordVersion(admin: Admin, fid: string, rawLabel: string, auto: boolean, who: { id: string | null; name: string | null }, audits: AuditEntry[]): Promise<string | null> {
+  const [snap, last] = await Promise.all([
+    readFloorSnapshot(admin, fid),
+    admin.from(VERSIONS).select("snapshot").eq("floor_id", fid).eq("kind", "version").is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  if (auto && last.data?.snapshot && snapshotKey(last.data.snapshot as WhFloorSnapshot) === snapshotKey(snap)) return null;
+  const label = rawLabel.trim().slice(0, 80);
+  const { data: ins, error } = await admin.from(VERSIONS).insert({ floor_id: fid, label, auto, kind: "version", snapshot: snap, rack_count: snap.racks.filter((r) => !r.parked).length, created_by: who.id, created_by_name: who.name }).select("id").single();
+  if (error || !ins) throw new Bad("จดเวอร์ชันไม่ได้ ลองใหม่อีกครั้ง", 500);
+  audits.push({ action: "create", entityType: "wh_floor_version", entityId: String(ins.id), actorId: who.id, actorName: who.name, metadata: { label: label || "เวอร์ชันผังชั้น", auto, floor_id: fid } });
+  return String(ins.id);
+}
+async function mustDraft(admin: Admin, id: unknown): Promise<Row> {
+  if (!isUuid(id)) throw new Bad("ไม่พบร่าง");
+  const { data } = await admin.from(VERSIONS).select("id, floor_id, label, kind, applied_at, deleted_at, snapshot").eq("id", id).maybeSingle();
+  if (!data || data.deleted_at || data.kind !== "draft") throw new Bad("ไม่พบร่างนี้ (อาจถูกทิ้งไปแล้ว) — รีเฟรชหน้าแล้วลองใหม่", 404);
+  return data as Row;
+}
+/** ตรวจ/ปัดค่าในร่างก่อนเก็บ (เหมือนผังจริง · id ต้องเป็น uuid ไม่ซ้ำ · ทุกชิ้นอยู่ชั้นของร่าง) */
+function cleanSnapshot(v: unknown, fid: string): WhFloorSnapshot {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const list = (k: string, clean: (x: Row) => Row) => {
+    const a = Array.isArray(o[k]) ? (o[k] as Row[]) : [];
+    if (a.length > 2000) throw new Bad("รายการเยอะเกินไป");
+    const ids = a.map((x) => x.id);
+    if (!ids.every(isUuid) || new Set(ids).size !== ids.length) throw new Bad("รหัสรายการในร่างไม่ถูกต้อง");
+    return a.map((x) => ({ id: String(x.id), floor_id: fid, ...clean(x) }));
+  };
+  return {
+    racks: list("racks", (x) => cleanRack(x as Partial<WhRack>)) as unknown as WhRack[],
+    zones: list("zones", (x) => cleanZone(x as Partial<WhFloorZone>)) as unknown as WhFloorZone[],
+    parts: list("parts", (x) => cleanPart(x as Partial<WhFloorPart>)) as unknown as WhFloorPart[],
+    items: list("items", (x) => cleanItem(x as Partial<WhFloorItem>)) as unknown as WhFloorItem[],
+  };
 }
 
 async function mustLive(admin: Admin, kind: TK, id: unknown): Promise<Row> {
@@ -474,25 +544,76 @@ export async function POST(request: NextRequest) {
       }
       case "save_version": {
         await mustLive(admin, "floor", body.floor_id);
-        const fid = String(body.floor_id);
-        const strip = (rows: Row[] | null) => (rows ?? []).map((x) => { const { created_at: _c, updated_at: _u, deleted_at: _d, ...rest } = x; return numify(rest); });
-        const [rr, zz, pp, ii, last] = await Promise.all([
-          admin.from(T.rack).select("*").eq("floor_id", fid).is("deleted_at", null),
-          admin.from(T.zone).select("*").eq("floor_id", fid).is("deleted_at", null),
-          admin.from(T.part).select("*").eq("floor_id", fid).is("deleted_at", null),
-          admin.from(T.item).select("*").eq("floor_id", fid).is("deleted_at", null),
-          admin.from(VERSIONS).select("snapshot").eq("floor_id", fid).is("deleted_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
-        ]);
-        if (rr.error || zz.error || pp.error || ii.error) throw new Bad("อ่านผังชั้นไม่ได้", 500);
-        const snap = { racks: strip(rr.data as Row[]), zones: strip(zz.data as Row[]), parts: strip(pp.data as Row[]), items: strip(ii.data as Row[]) } as unknown as WhFloorSnapshot;
         // จดอัตโนมัติแต่ผังเหมือนเวอร์ชันล่าสุด = ไม่จดซ้ำ (กันรายการรก)
-        if (body.auto && last.data?.snapshot && snapshotKey(last.data.snapshot as WhFloorSnapshot) === snapshotKey(snap)) return NextResponse.json({ error: null, skipped: true });
-        const label = String(body.label ?? "").trim().slice(0, 80);
-        const { data: ins, error } = await admin.from(VERSIONS).insert({ floor_id: fid, label, auto: !!body.auto, snapshot: snap, rack_count: snap.racks.length, created_by: who.id, created_by_name: who.name }).select("id").single();
-        if (error || !ins) throw new Bad("จดเวอร์ชันไม่ได้ ลองใหม่อีกครั้ง", 500);
-        audits.push({ action: "create", entityType: "wh_floor_version", entityId: String(ins.id), actorId: who.id, actorName: who.name, metadata: { label: label || "เวอร์ชันผังชั้น", auto: !!body.auto, floor_id: fid } });
+        const vid = await recordVersion(admin, String(body.floor_id), String(body.label ?? ""), !!body.auto, who, audits);
+        if (!vid) return NextResponse.json({ error: null, skipped: true });
         await writeAuditMany(admin, audits);
-        return NextResponse.json({ error: null, id: ins.id });
+        return NextResponse.json({ error: null, id: vid });
+      }
+      // ── โหมดทดลองวางผัง (ร่าง · ทีมเห็นร่วมกัน · ชั้นหนึ่งมีได้หลายร่าง) ──
+      case "create_draft": {
+        await mustLive(admin, "floor", body.floor_id);
+        const fid = String(body.floor_id);
+        let snap: WhFloorSnapshot;
+        if (body.from_id != null) {
+          const src = await mustDraft(admin, body.from_id);   // ทำสำเนาร่าง (ข้อเสนอ 4)
+          if (String(src.floor_id) !== fid) throw new Bad("ร่างนี้ไม่ได้อยู่ชั้นนี้", 409);
+          snap = cleanSnapshot(src.snapshot, fid);
+        } else snap = await readFloorSnapshot(admin, fid);
+        const { data: used } = await admin.from(VERSIONS).select("label").eq("floor_id", fid).eq("kind", "draft").is("deleted_at", null).is("applied_at", null);
+        const label = String(body.label ?? "").trim().slice(0, 80) || nextDraftLabel(((used ?? []) as Row[]).map((x) => String(x.label)));
+        const { data: ins, error } = await admin.from(VERSIONS).insert({ floor_id: fid, label, auto: false, kind: "draft", snapshot: snap, rack_count: snap.racks.filter((r) => !r.parked).length, created_by: who.id, created_by_name: who.name }).select(VERSION_COLS).single();
+        if (error || !ins) throw new Bad("สร้างร่างไม่ได้ ลองใหม่อีกครั้ง", 500);
+        audits.push({ action: "create", entityType: "wh_floor_version", entityId: String(ins.id), actorId: who.id, actorName: who.name, metadata: { label, draft: true, floor_id: fid, copied_from: body.from_id ?? null } });
+        await writeAuditMany(admin, audits);
+        return NextResponse.json({ error: null, draft: ins });
+      }
+      case "save_draft": {
+        // บันทึกร่าง (อัตโนมัติหลังแก้) — แก้แค่แถวร่าง ไม่แตะผังจริง/ของในช่อง/สต็อก · ไม่ลงประวัติทุกครั้ง (ลงตอนสร้าง/ใช้/ทิ้ง/แก้ชื่อ)
+        const row = await mustDraft(admin, body.id);
+        if (row.applied_at) throw new Bad("ร่างนี้ใช้เป็นผังจริงไปแล้ว — สร้างร่างใหม่เพื่อทดลองต่อ", 409);
+        const snap = cleanSnapshot(body.snapshot, String(row.floor_id));
+        const { error } = await admin.from(VERSIONS).update({ snapshot: snap, rack_count: snap.racks.filter((r) => !r.parked).length, updated_at: new Date().toISOString() }).eq("id", row.id);
+        if (error) throw new Bad("บันทึกร่างไม่ได้ ลองใหม่อีกครั้ง", 500);
+        return NextResponse.json({ error: null });
+      }
+      case "apply_draft": {
+        const row = await mustDraft(admin, body.id);
+        if (row.applied_at) throw new Bad("ร่างนี้ใช้เป็นผังจริงไปแล้ว", 409);
+        const fid = String(row.floor_id);
+        await mustLive(admin, "floor", fid);
+        const snap = cleanSnapshot(row.snapshot, fid);
+        const label = String(row.label || "ร่าง");
+        // ชิ้นที่ร่างเอาออกแต่ยังมีของ → ไม่เขียนอะไรเลย (saveChildren จะเขียนชั้นวางไปก่อนแล้วค่อยติดด่าน)
+        const keep = new Set([...snap.racks, ...(snap.items ?? [])].map((x) => x.id));
+        const [lr, li] = await Promise.all([
+          admin.from(T.rack).select("id, code").eq("floor_id", fid).is("deleted_at", null),
+          admin.from(T.item).select("id, label, kind").eq("floor_id", fid).is("deleted_at", null),
+        ]);
+        const gone = [...((lr.data ?? []) as Row[]).map((x) => ({ id: String(x.id), label: String(x.code), rack: true })),
+          ...((li.data ?? []) as Row[]).map((x) => ({ id: String(x.id), label: String(x.label || ITEM_DEF[x.kind as WhItemKind]?.label || "ตู้"), rack: false }))].filter((x) => !keep.has(x.id));
+        if (gone.length) {
+          const ids = gone.map((x) => x.id), rids = gone.filter((x) => x.rack).map((x) => x.id);
+          const [b1, b2, b3] = await Promise.all([
+            admin.from(BIN_ITEMS).select("rack_id").in("rack_id", ids).is("deleted_at", null),
+            admin.from(BIN_ITEMS).select("item_id").in("item_id", ids).is("deleted_at", null),
+            rids.length ? admin.from(BOXES).select("rack_id").in("rack_id", rids).is("deleted_at", null) : Promise.resolve({ data: [] as Row[] }),
+          ]);
+          const busy = new Set([...((b1.data ?? []) as Row[]).map((x) => String(x.rack_id)), ...((b2.data ?? []) as Row[]).map((x) => String(x.item_id)), ...((b3.data ?? []) as Row[]).map((x) => String(x.rack_id))]);
+          const hit = gone.filter((x) => busy.has(x.id)).map((x) => x.label);
+          if (hit.length) throw new Bad(`ใช้ร่างไม่ได้: ${hit.slice(0, 3).join(", ")} ยังมีของ แต่ร่างเอาออก — ในร่างให้ย้ายไปที่พักแทนการลบ แล้วกดใช้อีกครั้ง`, 409);
+        }
+        // ข้อเสนอ 2: จดผังจริงตอนนี้ไว้ก่อน (กู้คืนได้จากประวัติผัง)
+        await recordVersion(admin, fid, `อัตโนมัติ · ก่อนใช้${label}`, true, who, audits);
+        await saveChildren(admin, "rack", fid, snap.racks, audits, who);
+        await saveChildren(admin, "zone", fid, snap.zones, audits, who);
+        await saveChildren(admin, "part", fid, snap.parts ?? [], audits, who);
+        await saveChildren(admin, "item", fid, snap.items ?? [], audits, who);
+        const now = new Date().toISOString();
+        await admin.from(VERSIONS).update({ applied_at: now, updated_at: now }).eq("id", row.id);
+        audits.push({ action: "update", entityType: "wh_floor_version", entityId: String(row.id), actorId: who.id, actorName: who.name, metadata: { label, draft: true, applied: true, floor_id: fid, changes: auditDiff({ applied_at: null }, { applied_at: now }) } });
+        await recordVersion(admin, fid, `ใช้${label}เป็นผังจริง`, false, who, audits);
+        break;
       }
       case "rename_version":
       case "delete_version":
