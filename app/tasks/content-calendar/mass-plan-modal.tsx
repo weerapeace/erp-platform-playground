@@ -19,6 +19,8 @@ import { StepInput } from "@/components/step-input";
 import { MarketingSkuPickerModal, type SkuPickerCatalog } from "@/components/marketing-sku-picker-modal";
 import { labelName } from "@/lib/marketing/sku-list";
 import { copyText } from "@/components/copy-button";
+import { AiModeSwitch, useAiPrompt } from "@/components/ai-prompt-mode";
+import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
 import { usePushToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { getLang } from "@/lib/lang";
@@ -77,6 +79,10 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
   const pushToast = usePushToast();
   const { can } = useAuth();
   const canAi = can("ai.caption" as never);
+  // โหมด prompt กลาง: AI ปิด/งบหมด = ซ่อนปุ่ม AI ในระบบ (ใช้ปุ่มขอ prompt) · เลือกเองได้ (จำต่อคน) · prompt กลางแอดมินเติมก่อน/หลังได้
+  const aiPrompt = useAiPrompt("ai.mass_plan");
+  const aiReady = canAi && aiPrompt.mode === "api";
+  const wrapPrompt = (x: string) => renderPrompt(aiPrompt.template?.trim() ? aiPrompt.template : "{{prompt}}", { prompt: x } as PromptVars);
   const canDelete = can("tasks.delete" as never);
   const canRemember = can("marketing.label.manage" as never);   // สิทธิ์เดียวกับแก้ 🎯 เป้าเดือน
   const canPickSku = can("marketing.sku.view" as never);         // ป๊อปเลือกรุ่นอ่านจาก /api/marketing/skus
@@ -481,14 +487,16 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
     <div className="flex w-full flex-wrap items-center gap-2">
       {step === "setup" && <>
         <button onClick={onClose} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+        {canAi && <AiModeSwitch ai={aiPrompt} apiLabel={t("ให้ AI ในระบบร่าง", "In-system AI")} />}
         <div className="flex-1" />
-        <button onClick={() => { if (validateSetup()) { rememberIfAsked(); setStep("draft"); } }} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
+        <button onClick={() => { if (validateSetup()) { rememberIfAsked(); setStep("draft"); } }}
+          className={`h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg ${aiReady ? "text-slate-700 border border-slate-200 hover:bg-slate-50" : "text-white bg-violet-600 hover:bg-violet-700"}`}>
           <Icon name="list" /> {t("ขอ prompt ไปถาม AI เอง (ฟรี)", "Get prompt for your own AI (free)")}
         </button>
-        <button onClick={runAi} disabled={aiBusy || !canAi} title={canAi ? undefined : t("ต้องมีสิทธิ์ใช้ AI (ai.caption) — ใช้ปุ่มขอ prompt แทนได้", "Needs AI permission (ai.caption)")}
+        {aiReady && <button onClick={runAi} disabled={aiBusy}
           className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">
           <Icon name="ai" /> {aiBusy ? t("AI กำลังวางแผน…", "AI is planning…") : t("ให้ AI ในระบบร่างเลย", "Let AI draft it")}
-        </button>
+        </button>}
       </>}
       {step === "draft" && <>
         <button onClick={() => setStep("setup")} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon name="back" /> {t("แก้โจทย์", "Back")}</button>
@@ -718,11 +726,11 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
               <div className="flex flex-wrap items-center gap-2">
                 <div className="text-sm font-medium text-slate-800">{t("Prompt รวมทุกแพลตฟอร์ม (แนะนำ — ถามรอบเดียว เรื่องตรงกันข้ามแพลตฟอร์ม)", "Combined prompt (recommended)")}</div>
                 <div className="flex-1" />
-                <button onClick={() => copy("all", buildMassPlanPrompt(brief))} className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700">
+                <button onClick={() => copy("all", wrapPrompt(buildMassPlanPrompt(brief)))} className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700">
                   <Icon name={copied === "all" ? "done" : "list"} /> {copied === "all" ? t("คัดลอกแล้ว", "Copied") : t("คัดลอก prompt", "Copy prompt")}
                 </button>
               </div>
-              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-2 text-xs text-slate-600">{buildMassPlanPrompt(brief)}</pre>
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-white p-2 text-xs text-slate-600">{wrapPrompt(buildMassPlanPrompt(brief))}</pre>
               <div className="mt-2 text-xs text-slate-500">{t("ก๊อปไปวางใน ChatGPT / Claude / Gemini → คัดลอกตารางคำตอบทั้งตาราง → วางในช่องด้านล่าง", "Paste into ChatGPT / Claude / Gemini → copy the whole answer table → paste below")}</div>
             </div>
 
@@ -738,11 +746,11 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
                         <b className="font-medium text-slate-700">{freqLabel(freqOf(p.code))} ≈ {platCount(p.code)} {t("โพสต์", "posts")}</b> · {platformRule(p)}
                       </span>
                       <button onClick={() => setShowEach((s) => (s === p.code ? null : p.code))} className="h-7 px-2 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50">{showEach === p.code ? t("ซ่อน", "Hide") : t("ดู prompt", "View")}</button>
-                      <button onClick={() => copy(p.code, buildMassPlanPrompt(brief, [p]))} className="h-7 px-2 inline-flex items-center gap-1 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50">
+                      <button onClick={() => copy(p.code, wrapPrompt(buildMassPlanPrompt(brief, [p])))} className="h-7 px-2 inline-flex items-center gap-1 text-xs text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50">
                         <Icon name={copied === p.code ? "done" : "list"} /> {copied === p.code ? t("คัดลอกแล้ว", "Copied") : t("คัดลอก", "Copy")}
                       </button>
                     </div>
-                    {showEach === p.code && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{buildMassPlanPrompt(brief, [p])}</pre>}
+                    {showEach === p.code && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-2 text-xs text-slate-600">{wrapPrompt(buildMassPlanPrompt(brief, [p]))}</pre>}
                   </div>
                 ))}
               </div>

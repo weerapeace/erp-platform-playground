@@ -682,7 +682,7 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "file-drop.md",
   },
   {
-    key: "ai-prompt-mode", label: "โหมด prompt (ใช้ AI ฟรีแทน API)", code: "AiPromptPanel · AiModeSwitch · useAiPrompt · lib/ai-prompt-mode", category: "system",
+    key: "ai-prompt-mode", label: "โหมด prompt (ใช้ AI ฟรีแทน API)", code: "AiPromptPanel · AiPromptDialog · AiModeSwitch · useAiPrompt · lib/ai-prompt-mode", category: "system",
     source: { path: "components/ai-prompt-mode" },
     what: "ปุ่ม AI ที่เสียเงิน: บริการปิด/งบหมด/ผู้ใช้เลือกเอง → 3 ขั้น คัดลอก prompt + รูป (กดครั้งเดียว · มือถือแชร์ได้หลายรูป) → เปิด ChatGPT/Gemini → วางผลกลับ (รูป ลาก/Ctrl+V · ข้อความ วางในกล่อง) · แก้ prompt ครั้งนี้ได้ · กดดาวเก็บ prompt (แก้ชื่อ/ลบ/ย้อน) · prompt กลางของปุ่ม แอดมินแก้ที่ศูนย์ AI (มีประวัติ)",
     when: "ทุกปุ่มที่เรียก AI ผ่านศูนย์ AI — ลงทะเบียนปุ่มใน AI_PROMPT_BUTTONS (key เดียวกับศูนย์ AI) แล้วใช้ AiPromptPanel คู่กับปุ่มเดิม · ใช้ prompt ตัวเดียวกันทั้ง 2 โหมด",

@@ -45,8 +45,10 @@ import { BulkActionBar } from "@/components/bulk-action-bar";
 import { ImageLightbox, type LightboxImage } from "@/components/image-lightbox";
 import { useGalleryColumns, GalleryColumnsControl } from "@/components/gallery-columns";
 import { InfoHint } from "@/components/info-hint";
+import { AiModeSwitch, AiPromptDialog, useAiPrompt } from "@/components/ai-prompt-mode";
+import { parseSingleCaption } from "@/lib/ai-caption-prompt";
 import { Popover } from "@/components/popover";
-import { getContentAlbum, getAlbumDriveInfo, updateContentAlbum, trashContentAlbum, removeAlbumFile, restoreAlbumFile, startAlbumUploadTask, onAlbumUpload, syncAlbumDrive, aiAlbumCaption, setAlbumFileCover,
+import { getContentAlbum, getAlbumDriveInfo, updateContentAlbum, trashContentAlbum, removeAlbumFile, restoreAlbumFile, startAlbumUploadTask, onAlbumUpload, syncAlbumDrive, aiAlbumCaption, albumCaptionPrompt, setAlbumFileCover,
   albumPostPreset, pendingUploadsFor, clearPendingUploads,
   type AlbumDetail, type AlbumDriveInfo, type AlbumFile, type AlbumUploadStep, type PendingUpload } from "./data";
 import { StageBadge, PlatChip, FileThumb, PickMediaButtons, isAlbumMedia, ALBUM_ACCEPT } from "./album-bits";
@@ -128,6 +130,10 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
   const [openPlats, setOpenPlats] = useState<Set<string>>(new Set());
   const [pullTo, setPullTo] = useState<string | null>(null);
   const [aiPlat, setAiPlat] = useState<string | null>(null);   // แพลตฟอร์มที่ AI กำลังเขียน · "*" = ทุกแพลตฟอร์ม
+  // โหมด prompt (ฟรี): AI ปิด/งบหมด = สลับเอง · เลือกเองได้ (จำต่อคน) — คิวแพลตฟอร์มที่จะวางคำตอบทีละอัน
+  const aiPrompt = useAiPrompt("ai.caption");
+  const [promptQueue, setPromptQueue] = useState<string[]>([]);
+  const promptDone = useRef(false);
   const capTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initFor = useRef<string | null>(null);
   // ตั้งค่าเริ่มจากอัลบั้มครั้งเดียวต่ออัลบั้ม (โหลดซ้ำหลังบันทึก ไม่ทับที่กำลังพิมพ์)
@@ -217,7 +223,8 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
     return r;
   };
   const aiFor = async (p: string) => {
-    if ((capOf(p).caption ?? "").trim() && !(await askConfirm({ title: t(`ให้ AI เขียนทับแคปชั่น ${platLabel(p)}?`, `Rewrite the ${platLabel(p)} caption?`), message: t("ข้อความเดิมของแพลตฟอร์มนี้จะถูกแทนที่ · มีค่าใช้จ่ายเล็กน้อยต่อครั้ง", "The current text is replaced · small cost per use"), confirmText: t("เขียนใหม่", "Rewrite") }))) return;
+    if ((capOf(p).caption ?? "").trim() && !(await askConfirm({ title: t(`ให้ AI เขียนทับแคปชั่น ${platLabel(p)}?`, `Rewrite the ${platLabel(p)} caption?`), message: aiPrompt.mode === "prompt" ? t("ข้อความเดิมของแพลตฟอร์มนี้จะถูกแทนที่เมื่อวางคำตอบ", "The current text is replaced when you paste the answer") : t("ข้อความเดิมของแพลตฟอร์มนี้จะถูกแทนที่ · มีค่าใช้จ่ายเล็กน้อยต่อครั้ง", "The current text is replaced · small cost per use"), confirmText: t("เขียนใหม่", "Rewrite") }))) return;
+    if (aiPrompt.mode === "prompt") { promptDone.current = false; setPromptQueue([p]); return; }
     setAiPlat(p);
     try {
       const r = await aiWrite(p);
@@ -230,6 +237,7 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
     const empty = usable.filter((p) => !(capOf(p).caption ?? "").trim());
     const targets = empty.length ? empty : usable;
     if (!targets.length) return;
+    if (aiPrompt.mode === "prompt") { promptDone.current = false; setPromptQueue(targets); setOpenPlats((cur) => new Set([...cur, ...targets])); return; }
     if (!(await askConfirm({ title: t("ให้ AI เขียนแคปชั่น", "AI write captions"),
       message: t(`${empty.length ? "เขียนให้แพลตฟอร์มที่ยังว่าง" : "เขียนทับทุกแพลตฟอร์ม"}: ${targets.map(platLabel).join(", ")} · เรียก AI ${targets.length} ครั้ง (มีค่าใช้จ่ายเล็กน้อยต่อครั้ง)`, `${empty.length ? "Fill empty" : "Rewrite all"}: ${targets.map(platLabel).join(", ")} · ${targets.length} AI call(s)`),
       confirmText: t("เขียนเลย", "Write") }))) return;
@@ -241,6 +249,25 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
     setAiPlat(null);
     setOpenPlats((cur) => new Set([...cur, ...targets]));
     if (ok) toast.success(t(`AI เขียนแล้ว ${ok} แพลตฟอร์ม — ตรวจทานได้เลย (บันทึกให้แล้ว)`, `AI wrote ${ok} platform(s) — saved`));
+  };
+  // โหมด prompt: ดึง prompt + รูปของแพลตฟอร์มนี้ (ไม่เรียก AI) · วางคำตอบ = ใส่ช่องแคปชั่น (บันทึกเหมือนพิมพ์เอง)
+  const promptPlat = promptQueue[0] ?? null;
+  const loadAlbumPrompt = async () => {
+    const d = await albumCaptionPrompt(albumId, promptPlat ?? undefined);
+    return { prompt: d.prompt, images: d.image_keys.map((k) => r2ImageUrl(k, 1024)).filter((u): u is string => !!u) };
+  };
+  const applyAlbumPaste = (text: string): string | void => {
+    const r = parseSingleCaption(text);
+    if (!r.ok) return r.error;
+    if (!promptPlat) return;
+    setCap(promptPlat, { caption: r.value.caption, hashtags: r.value.hashtags.join(" ") || null });
+    toast.success(t(`ใส่แคปชั่น ${platLabel(promptPlat)} แล้ว — ตรวจทานได้เลย (บันทึกให้แล้ว)`, `Filled ${platLabel(promptPlat)} — saved`));
+    promptDone.current = true;
+  };
+  const closePromptDialog = () => {
+    // วางสำเร็จ = ไปแพลตฟอร์มถัดไป · กดปิดเอง = หยุดทั้งคิว
+    setPromptQueue((q) => (promptDone.current ? q.slice(1) : []));
+    promptDone.current = false;
   };
   const applyCover = async (poster: VideoPoster | null) => {
     const f = viewFile;
@@ -675,9 +702,14 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-slate-700">{t("แคปชั่นตามแพลตฟอร์ม", "Captions by platform")}</h3>
                   <InfoHint side="right">{t("พิมพ์แล้วบันทึกให้เอง · ตอนส่งเข้าปฏิทิน แคปชั่นแต่ละแพลตฟอร์มติดไปกับโพสต์ให้", "Saves as you type · each platform's caption goes into the post")}</InfoHint>
+                  {canEdit && can("ai.caption") && capPlatforms.length > 0 && <span className="ml-auto"><AiModeSwitch ai={aiPrompt} /></span>}
                   {canEdit && can("ai.caption") && capPlatforms.length > 0 && (
                     <button onClick={() => void aiAll()} disabled={!!aiPlat || !files.length} title={t("AI ดูรูปที่เลือกใช้ (สูงสุด 4 รูป) + การ์ดรู้จักแบรนด์ แล้วเขียนให้ทีละแพลตฟอร์ม · มีค่าใช้จ่ายเล็กน้อยต่อครั้ง", "AI looks at up to 4 picked photos + the brand card, one call per platform")}
-                      className="ml-auto inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-violet-200 bg-white text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"><Icon name="ai" />{aiPlat === "*" ? t("AI กำลังเขียน…", "AI writing…") : t("AI เขียนทุกแพลตฟอร์ม", "AI write all")}</button>
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg border border-violet-200 bg-white text-xs text-violet-700 hover:bg-violet-50 disabled:opacity-50"><Icon name="ai" />{aiPlat === "*" ? t("AI กำลังเขียน…", "AI writing…") : aiPrompt.mode === "prompt" ? t("ขอ prompt ทุกแพลตฟอร์ม", "Prompt for all") : t("AI เขียนทุกแพลตฟอร์ม", "AI write all")}</button>
+                  )}
+                  {promptPlat && (
+                    <AiPromptDialog key={promptPlat} ai={aiPrompt} open onClose={closePromptDialog} load={loadAlbumPrompt} onText={applyAlbumPaste}
+                      title={t(`แคปชั่น ${platLabel(promptPlat)} — โหมด prompt`, `${platLabel(promptPlat)} caption — prompt mode`) + (promptQueue.length > 1 ? ` (${t("เหลือ", "left")} ${promptQueue.length})` : "")} />
                   )}
                 </div>
                 {capPlatforms.length === 0 ? (

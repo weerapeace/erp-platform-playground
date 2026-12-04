@@ -18,6 +18,7 @@ import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { loadContentAlbums, loadAlbumFiles } from "@/lib/content-albums-server";
 import { isUuid } from "../../shared";
 import { PLATFORM_LIMITS } from "@/lib/caption-template";
+import { buttonPrompt } from "@/lib/ai-prompt-mode-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -28,12 +29,14 @@ const ALBUM_AI_IMAGES = 4;   // รูปคือส่วนที่กิน
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   if (!(await apiCan(request, "ai.caption")))
     return NextResponse.json({ error: "คุณยังไม่ได้รับสิทธิ์ใช้ AI เขียนแคปชั่น (ai.caption) — ขอสิทธิ์จากผู้ดูแลระบบ" }, { status: 401 });
-  if (!openAiKey())
-    return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ไม่พบอัลบั้ม" }, { status: 404 });
-  let body: { extra?: string; platform?: string };
+  let body: { extra?: string; platform?: string; prompt_only?: boolean };
   try { body = await request.json(); } catch { body = {}; }
+  // prompt_only = โหมด prompt (ฟรี · ไม่เรียก AI · ใช้ได้แม้ยังไม่ตั้งรหัส AI) → คืน prompt + รูปให้คัดลอกไปวาง ChatGPT / Gemini เอง
+  const promptOnly = body.prompt_only === true;
+  if (!promptOnly && !openAiKey())
+    return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
 
   const admin = supabaseAdmin();
   const [album] = await loadContentAlbums(admin, { ids: [id] });
@@ -41,7 +44,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const files = await loadAlbumFiles(admin, id, album.picked_asset_ids, album.file_order);
   // อ่านได้เฉพาะรูปย่อ/ภาพปกใน R2 (ไฟล์ที่ไม่มีรูปย่อ = drive:<id> ข้าม)
   const pool = (album.picked_asset_ids.length ? files.filter((f) => f.picked) : files).filter((f) => !f.r2_key.startsWith("drive:"));
-  const images = await imagesToDataUrls(pool.slice(0, ALBUM_AI_IMAGES).map((f) => f.r2_key));
+  const imageKeys = pool.slice(0, ALBUM_AI_IMAGES).map((f) => f.r2_key);
+  const images = promptOnly ? [] : await imagesToDataUrls(imageKeys);
 
   const asked = typeof body.platform === "string" && /^[a-z0-9_-]{1,40}$/i.test(body.platform) ? body.platform : "";
   const platform = asked || (album.planned_platforms.length === 1 ? album.planned_platforms[0] : "");
@@ -58,7 +62,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     (album.description ?? "").trim() ? `โน้ตของทีม: ${album.description}` : "",
     (body.extra ?? "").trim() ? `คำสั่งเพิ่มจากผู้ใช้: ${body.extra}` : "",
   ].filter(Boolean).join("\n");
-  const ask = `${facts}\n\nตอบเป็น JSON: {"caption": "...", "hashtags": ["#...", "#..."]}\n- caption = แคปชั่นภาษาไทย (ไม่ต้องมีแฮชแท็ก)\n- hashtags = แฮชแท็กที่แนะนำ 5-10 อัน${images.length === 0 ? "\n(หมายเหตุ: ไม่มีรูปที่อ่านได้ — เขียนจากข้อมูลข้อความเท่านั้น)" : ""}`;
+  const ask = `${facts}\n\nตอบเป็น JSON: {"caption": "...", "hashtags": ["#...", "#..."]}\n- caption = แคปชั่นภาษาไทย (ไม่ต้องมีแฮชแท็ก)\n- hashtags = แฮชแท็กที่แนะนำ 5-10 อัน${(promptOnly ? imageKeys.length : images.length) === 0 ? "\n(หมายเหตุ: ไม่มีรูปที่อ่านได้ — เขียนจากข้อมูลข้อความเท่านั้น)" : ""}`;
+  if (promptOnly) return NextResponse.json({ data: { prompt: await buttonPrompt(admin, "ai.caption", { role: prompt, details: ask }), image_keys: imageKeys }, error: null });
   try {
     const parsed = await aiChat("ai.caption", prompt, [{ type: "text", text: ask }, ...imageParts(images)], 700, undefined, { request, place: "album" });
     const caption = String(parsed.caption ?? "").trim();

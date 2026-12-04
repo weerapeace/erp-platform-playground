@@ -7,7 +7,7 @@
  *   - ปุ่ม "ให้ AI ช่วยร่าง" เติมเฉพาะช่องที่ยังว่าง (ไม่ทับที่พิมพ์ไว้) · ยังไม่บันทึกจนกดบันทึก
  * แก้ได้ = tasks.approve (เท่ากับแก้ prompt AI) · คนอื่นเปิดดูได้อย่างเดียว
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -15,9 +15,11 @@ import { usePushToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import {
-  BRAND_PROFILE_FIELDS, BRAND_PROFILE_MAX_EXAMPLES, EMPTY_BRAND_PROFILE, brandProfileFilled, type BrandProfile,
+  BRAND_PROFILE_FIELDS, BRAND_PROFILE_MAX_EXAMPLES, EMPTY_BRAND_PROFILE, brandDraftFromJson, brandProfileFilled, type BrandProfile,
 } from "@/lib/marketing/brand-profile";
-import { draftBrandProfile, getBrandProfile, saveBrandProfile, type BrandRecentCaption } from "../data";
+import { brandProfilePrompt, draftBrandProfile, getBrandProfile, saveBrandProfile, type BrandRecentCaption } from "../data";
+import { AiModeSwitch, AiPromptDialog, useAiPrompt } from "@/components/ai-prompt-mode";
+import { extractJsonObject } from "@/lib/ai-prompt-mode";
 import { platformMeta } from "../use-options";
 
 const areaCls = "w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-violet-400 focus:outline-none disabled:bg-slate-50 disabled:text-slate-500";
@@ -44,6 +46,10 @@ export function BrandProfileModal({ brandId, brandName, onClose, onSaved }: {
   const [showRecent, setShowRecent] = useState(false);
   const [saving, setSaving] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  // โหมด prompt (ฟรี): AI ปิด/งบหมด = สลับเอง · เลือกเองได้ (จำต่อคน)
+  const ai = useAiPrompt("ai.brand_profile");
+  const [promptOpen, setPromptOpen] = useState(false);
+  const promptCaptions = useRef<string[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -62,11 +68,9 @@ export function BrandProfileModal({ brandId, brandName, onClose, onSaved }: {
   const addExample = (v = "") => setP((x) => (x.examples.length >= BRAND_PROFILE_MAX_EXAMPLES ? x : { ...x, examples: [...x.examples, v] }));
   const removeExample = (i: number) => setP((x) => ({ ...x, examples: x.examples.filter((_, j) => j !== i) }));
 
-  const runDraft = async () => {
-    setDrafting(true);
-    try {
-      const r = await draftBrandProfile(brandId);
-      // เติมเฉพาะช่องที่ยังว่าง (ไม่ทับที่พิมพ์ไว้ — รวมที่พิมพ์ระหว่างรอ AI)
+  // เติมเฉพาะช่องที่ยังว่าง — ใช้ทั้งผลจาก AI และคำตอบที่วางในโหมด prompt
+  const applyDraft = (r: { draft: Partial<Record<keyof BrandProfile, string>>; examples: string[] }) => {
+    { // ไม่ทับที่พิมพ์ไว้ — รวมที่พิมพ์ระหว่างรอ AI
       const fill = (x: BrandProfile) => {
         const next = { ...x };
         let n = 0;
@@ -82,8 +86,26 @@ export function BrandProfileModal({ brandId, brandName, onClose, onSaved }: {
       pushToast(n ? "success" : "info", n
         ? t("AI ร่างช่องที่ว่างให้แล้ว — ตรวจแก้ โดยเฉพาะข้อความใน [ ] แล้วกดบันทึก", "AI filled the empty fields — review (esp. [ ] parts) then save")
         : t("ทุกช่องมีข้อความแล้ว AI ไม่ได้ทับ — ลบช่องที่อยากให้ร่างใหม่ก่อน", "All fields already filled — clear a field to redraft it"));
-    } catch (e) { pushToast("error", (e as Error).message); }
+    }
+  };
+  const runDraft = async () => {
+    if (ai.mode === "prompt") { setPromptOpen(true); return; }
+    setDrafting(true);
+    try { applyDraft(await draftBrandProfile(brandId)); }
+    catch (e) { pushToast("error", (e as Error).message); }
     finally { setDrafting(false); }
+  };
+  const loadPrompt = async () => {
+    const d = await brandProfilePrompt(brandId);
+    promptCaptions.current = d.captions;
+    return { prompt: d.prompt };
+  };
+  const applyPasted = (text: string): string | void => {
+    const j = extractJsonObject(text);
+    if (!j.ok) return j.error;
+    const { draft, exampleIdx } = brandDraftFromJson(j.value, promptCaptions.current.length);
+    if (!Object.values(draft).some((v) => (v ?? "").trim())) return t("คำตอบไม่มีช่องของการ์ด (about, customers, usps …) — ให้ AI ตอบตามรูปแบบใน prompt", "The answer has none of the card fields");
+    applyDraft({ draft, examples: exampleIdx.map((i) => promptCaptions.current[i]) });
   };
 
   const save = async () => {
@@ -106,9 +128,12 @@ export function BrandProfileModal({ brandId, brandName, onClose, onSaved }: {
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && canAi && (
             <button onClick={runDraft} disabled={drafting || loading} className="h-9 px-3 inline-flex items-center gap-1.5 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50 disabled:opacity-50">
-              <Icon name="ai" /> {drafting ? t("AI กำลังร่าง…", "Drafting…") : t("ให้ AI ช่วยร่างช่องที่ว่าง", "Let AI draft empty fields")}
+              <Icon name="ai" /> {drafting ? t("AI กำลังร่าง…", "Drafting…") : ai.mode === "prompt" ? t("ขอ prompt ร่างช่องที่ว่าง (ฟรี)", "Prompt to draft empty fields (free)") : t("ให้ AI ช่วยร่างช่องที่ว่าง", "Let AI draft empty fields")}
             </button>
           )}
+          {canEdit && canAi && <AiModeSwitch ai={ai} />}
+          {promptOpen && <AiPromptDialog ai={ai} open onClose={() => setPromptOpen(false)} load={loadPrompt} onText={applyPasted}
+            title={t(`ร่างการ์ดรู้จักแบรนด์ — ${brandName}`, `Draft brand card — ${brandName}`)} />}
           <span className="text-xs text-slate-500">{t(`กรอกแล้ว ${filled.done}/${filled.total}`, `${filled.done}/${filled.total} filled`)}</span>
           <div className="flex-1" />
           <button onClick={onClose} disabled={saving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">{canEdit ? t("ยกเลิก", "Cancel") : t("ปิด", "Close")}</button>

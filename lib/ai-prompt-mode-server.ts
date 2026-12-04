@@ -5,7 +5,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { aiStatus } from "@/lib/paid-services-server";
-import { AI_PROMPTS_TABLE, offReason, type PromptTemplate, type SavedPrompt } from "@/lib/ai-prompt-mode";
+import { AI_PROMPTS_TABLE, offReason, promptButton, type PromptTemplate, type SavedPrompt } from "@/lib/ai-prompt-mode";
+import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
 
 export async function promptStatus(key: string, request: Request): Promise<{ available: boolean; reason: string | null }> {
   const st = await aiStatus(key, { request });
@@ -37,4 +38,14 @@ export async function loadSaved(admin: SupabaseClient, userId: string, key: stri
   const { data } = await admin.from(AI_PROMPTS_TABLE).select("id, service_key, title, body, deleted_at, created_at, updated_at")
     .eq("kind", "saved").eq("user_id", userId).eq("service_key", key).eq("is_active", !trash).order("updated_at", { ascending: false }).limit(50);
   return (data ?? []) as SavedPrompt[];
+}
+
+/**
+ * prompt ที่ผู้ใช้คัดลอกในโหมด prompt ของปุ่มที่ประกอบ prompt ฝั่งเซิร์ฟเวอร์ (แคปชั่น · การ์ดแบรนด์ …)
+ *   = prompt กลางของปุ่ม (แอดมินแก้ได้ · ไม่มี = ค่าเริ่มในทะเบียน) เติมตัวแปร {{role}} {{details}} ฯลฯ
+ */
+export async function buttonPrompt(admin: SupabaseClient, key: string, vars: Record<string, string>): Promise<string> {
+  const tpl = await loadTemplate(admin, key);
+  const base = tpl?.body?.trim() ? tpl.body : (promptButton(key)?.defaultPrompt ?? "{{role}}\n\n{{details}}");
+  return renderPrompt(base, vars as PromptVars);
 }

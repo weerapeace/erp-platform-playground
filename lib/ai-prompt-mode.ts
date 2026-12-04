@@ -30,15 +30,49 @@ export type AiPromptButton = {
   vars: { key: string; th: string }[];
   /** แอปที่แนะนำให้เปิด */
   apps: ("chatgpt" | "gemini")[];
+  /** อยู่หน้าไหน (โชว์ในศูนย์ AI) */
+  where?: string;
+  /** prompt กลางที่แก้ในศูนย์ AI มีผลกับอะไร: both = ทั้งตอนเรียก AI และตอนคัดลอก (ค่าเริ่ม) · copy = เฉพาะตอนคัดลอก */
+  templateScope?: "both" | "copy";
+  /** หมายเหตุให้แอดมินตอนแก้ prompt กลาง */
+  templateNote?: string;
 };
+
+/** แม่แบบห่อ prompt ของปุ่มที่ประกอบ prompt จากข้อมูลในระบบ (แอดมินเติมข้อความก่อน/หลังได้) */
+export const WRAP_PROMPT_DEFAULT = "{{role}}\n\n{{details}}";
+const WRAP_VARS = [{ key: "role", th: "บทบาท AI + คำสั่งหลัก" }, { key: "details", th: "ข้อมูลที่ระบบประกอบให้ + รูปแบบคำตอบ" }];
 
 /** ทะเบียนปุ่ม AI ที่มีโหมด prompt แล้ว — รอบถัดไปทยอยเพิ่มหน้าอื่นทีละกลุ่ม */
 export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
   {
     key: STUDIO_TYPE_KEY, th: "Studio — ตัวหนังสือศิลป์", result: "image", defaultPrompt: TYPE_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
     vars: [{ key: "words", th: "คำที่จะทำ" }, { key: "style", th: "สไตล์" }, { key: "colors", th: "สี" }, { key: "mood", th: "อารมณ์ภาพ" }, { key: "shape", th: "ทรงรูป" }],
+    where: "Creative Studio → แท็บ ตัวหนังสือ",
+  },
+  // ── กลุ่ม B: แคปชั่น / คอนเทนต์ (เจ้าของเลือก 2026-12-04)
+  {
+    key: "ai.caption", th: "เขียนแคปชั่น AI", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
+    where: "ลิ้นชักโพสต์ → ให้ AI เขียนแคปชั่น · อัลบั้มคอนเทนต์ → ปุ่ม AI ของแต่ละแพลตฟอร์ม", templateScope: "copy",
+    templateNote: "คำสั่งเขียนของแต่ละแบรนด์/แพลตฟอร์ม แก้ที่ ตั้งค่างาน → Prompt แคปชั่น AI (ใช้ทั้งสองโหมด) · ที่นี่ = ข้อความห่อเพิ่มตอนคัดลอก",
+  },
+  {
+    key: "ai.mass_plan", th: "วางแผนคอนเทนต์ทั้งชุด", result: "text", defaultPrompt: "{{prompt}}", vars: [{ key: "prompt", th: "prompt วางแผนที่ระบบประกอบจากค่าที่ตั้งในป๊อป" }], apps: ["chatgpt", "gemini"],
+    where: "ปฏิทินคอนเทนต์ → วางแผนแบบ Mass", templateScope: "copy",
+    templateNote: "ตัว prompt วางแผนประกอบจากค่าที่ตั้งในป๊อป · ที่นี่ = ข้อความเติมก่อน/หลังตอนคัดลอก",
+  },
+  {
+    key: "ai.brand_profile", th: "ร่างโปรไฟล์แบรนด์", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
+    where: "การ์ดรู้จักแบรนด์ → ให้ AI ช่วยร่างช่องที่ว่าง", templateScope: "copy",
   },
 ];
+/**
+ * บริการเสียเงินที่ไม่ต้องมีโหมด prompt (งานอัตโนมัติเบื้องหลัง · ไม่ใช่ AI เขียน/อ่าน · มีทางฟรีของตัวเองแล้ว)
+ * ศูนย์ AI ใช้แยก "ยังไม่มีโหมด prompt (ทยอยเพิ่ม)" ออกจากตัวที่ไม่ต้องมี
+ */
+export const AI_PROMPT_NOT_NEEDED = new Set([
+  "cf.translate", "ai.voice_listen", "ai.voice_assistant", "ai.marketing_weekly", "ai.design_line", "ai.design_idea", "ai.order_capture",
+  "ai.transcribe", "ai.image_search", "easyslip.verify", "shippop.shipping", "line.push", "email.send",
+]);
 export const promptButton = (key: string) => AI_PROMPT_BUTTONS.find((b) => b.key === key) ?? null;
 
 export const AI_APPS: Record<"chatgpt" | "gemini", { th: string; url: string }> = {
@@ -61,7 +95,37 @@ export function offReason(r: { on: boolean; access: boolean; over: string | null
   return null;
 }
 
-export const cleanPromptBody = (v: unknown) => String(v ?? "").replace(/\r\n/g, "\n").trim().slice(0, PROMPT_BODY_MAX);
+/** ค่าที่จำไว้ต่อคน (useUserPref) — โหมดที่ผู้ใช้เลือกเองของปุ่มนี้ */
+export const modePrefKey = (key: string) => `ai_prompt_mode:${key}`;
+export const parseModePref = (v: unknown): PromptMode | null => (v === "api" || v === "prompt" ? v : null);
+
+/**
+ * อ่าน JSON จากคำตอบที่ผู้ใช้วางกลับ (ChatGPT / Gemini ชอบห่อด้วย ```json หรือมีคำนำหน้า/ท้าย)
+ * ไม่ผ่าน = บอกเหตุผลเป็นภาษาคน (หน้าจอโชว์ + ปุ่มคัดลอก prompt ใหม่)
+ */
+export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+export function extractJsonObject(text: string): ParseResult<Record<string, unknown>> {
+  const raw = String(text ?? "").trim();
+  if (!raw) return { ok: false, error: "ยังไม่ได้วางคำตอบ" };
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fenced ? fenced[1] : raw).trim();
+  const start = body.indexOf("{"), end = body.lastIndexOf("}");
+  if (start < 0 || end <= start) return { ok: false, error: "ไม่เจอส่วนที่เป็น JSON ในคำตอบ — AI อาจตอบเป็นข้อความธรรมดา ให้บอก AI ว่า \"ตอบเป็น JSON ตามรูปแบบเท่านั้น\"" };
+  const chunk = body.slice(start, end + 1)
+    .replace(/[“”]/g, "\"")        // เครื่องหมายคำพูดโค้ง (บางแอปแปลงให้)
+    .replace(/,\s*([}\]])/g, "$1");          // จุลภาคเกินท้าย
+  try {
+    const v = JSON.parse(chunk) as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "คำตอบไม่ใช่รูปแบบที่ขอ (ต้องเป็น { … })" };
+    return { ok: true, value: v as Record<string, unknown> };
+  } catch {
+    return { ok: false, error: "คำตอบถูกตัดหรือรูปแบบ JSON เสีย — ให้ AI ตอบใหม่ทั้งก้อน (ถ้ายาวมาก ลองลดจำนวนแบบ/แพลตฟอร์ม)" };
+  }
+}
+/** ข้อความสั้นที่ผู้ใช้คัดลอกไปบอก AI เมื่อคำตอบอ่านไม่ออก */
+export const PROMPT_RETRY_HINT = "คำตอบเมื่อกี้อ่านไม่ได้ ช่วยตอบใหม่เป็น JSON ตามรูปแบบที่ขอเท่านั้น ไม่ต้องมีคำอธิบายก่อนหรือหลัง";
+
+export const cleanPromptBody =(v: unknown) => String(v ?? "").replace(/\r\n/g, "\n").trim().slice(0, PROMPT_BODY_MAX);
 export const cleanPromptTitle = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, PROMPT_TITLE_MAX);
 /** key ต้องอยู่ในทะเบียนปุ่ม และในศูนย์ AI */
 export const isPromptKey = (v: unknown): v is string => typeof v === "string" && !!promptButton(v) && !!paidService(v);

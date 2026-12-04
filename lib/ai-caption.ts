@@ -218,11 +218,8 @@ export async function openAiWebSearchRaw(system: string, prompt: string, maxToke
   return { text, citations: [...cites].map(([url, title]) => ({ url, title })).slice(0, 8), model: useModel, tokensIn, tokensOut };
 }
 
-export function normalizeHashtags(x: unknown, max = 12): string[] {
-  if (!Array.isArray(x)) return [];
-  const cleaned = x.map((v) => String(v).trim()).filter(Boolean).map((v) => (v.startsWith("#") ? v : `#${v}`));
-  return [...new Set(cleaned)].slice(0, max);
-}
+/** จัดแฮชแท็ก — ตัวจริงอยู่ lib/ai-caption-prompt (ใช้ได้ทั้งหน้าจอ) */
+export { normalizeHashtags } from "@/lib/ai-caption-prompt";
 
 /**
  * หา "รูปที่จะให้ AI ดู" ของแพลตฟอร์มหนึ่ง — ไล่ตามลำดับ เจอที่ไหนหยุดที่นั่น

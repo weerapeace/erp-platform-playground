@@ -13,7 +13,8 @@ import { writeAudit } from "@/lib/audit";
 import { loadPromptRows, openAiKey, productDetailModel } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
 import { isUuid } from "@/lib/marketing/sku-list";
-import { BRAND_PROFILE_FIELDS, BRAND_PROFILE_MAX_EXAMPLES } from "@/lib/marketing/brand-profile";
+import { BRAND_PROFILE_FIELDS, BRAND_PROFILE_MAX_EXAMPLES, brandDraftFromJson } from "@/lib/marketing/brand-profile";
+import { buttonPrompt } from "@/lib/ai-prompt-mode-server";
 import { brandHighlights, recentBrandCaptions } from "@/lib/marketing/brand-profile-server";
 
 export const dynamic = "force-dynamic";
@@ -28,9 +29,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "คุณยังไม่ได้รับสิทธิ์ใช้ AI (ai.caption)" }, { status: 401 });
   if (!(await apiCan(request, "tasks.approve")))
     return NextResponse.json({ error: "ต้องเป็นหัวหน้า/ผู้ดูแลจึงแก้การ์ดรู้จักแบรนด์ได้ (tasks.approve)" }, { status: 401 });
-  if (!openAiKey()) return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
-  let body: { brand_id?: unknown };
+  let body: { brand_id?: unknown; prompt_only?: boolean };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  // prompt_only = โหมด prompt (ฟรี · ไม่เรียก AI) → คืน prompt + แคปชั่นเก่า (ไว้อ่าน example_idx ตอนวางคำตอบกลับ)
+  const promptOnly = body.prompt_only === true;
+  if (!promptOnly && !openAiKey()) return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
   if (!isUuid(body.brand_id)) return NextResponse.json({ error: "เลือกแบรนด์ก่อน" }, { status: 400 });
   const brandId = body.brand_id as string;
 
@@ -63,26 +66,25 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const fields = BRAND_PROFILE_FIELDS.map((f) => `"${f.key}": "${f.label} — ${f.hint}"`).join(", ");
 
   const model = await productDetailModel();
+  const role = "คุณคือนักวางกลยุทธ์แบรนด์ ช่วยสรุปข้อมูลแบรนด์จากข้อมูลที่ให้เท่านั้น ตอบเป็น JSON ตามรูปแบบที่ขอ";
+  const ask = [
+    facts, "",
+    "ร่าง \"การ์ดรู้จักแบรนด์\" เป็นภาษาไทย สั้น กระชับ ใช้เป็นบริบทให้ AI ตัวอื่นเขียนคอนเทนต์",
+    `ตอบ JSON: {${fields}, "example_idx": [ลำดับแคปชั่นเก่าที่โทนดีที่สุด ไม่เกิน ${BRAND_PROFILE_MAX_EXAMPLES} อัน]}`,
+    "- สรุปจากข้อมูลข้างบนเท่านั้น ห้ามแต่งข้อเท็จจริงเอง (ปีก่อตั้ง ตัวเลข การรับประกัน วัสดุ รางวัล ชื่อคู่แข่ง)",
+    "- ส่วนที่ข้อมูลไม่พอ ให้เขียนเป็นช่องให้ทีมเติมในวงเล็บเหลี่ยม เช่น [ใส่ชื่อคู่แข่ง 2–3 ราย] หรือ [ยืนยัน: รับประกันกี่ปี?]",
+    "- จุดขาย/ข้อห้าม เขียนเป็นข้อสั้น ๆ คั่นด้วย \" · \"",
+  ].join("\n");
+  if (promptOnly) {
+    return NextResponse.json({ data: { prompt: await buttonPrompt(admin, "ai.brand_profile", { role, details: ask }), captions: captions.map((c) => c.caption) }, error: null });
+  }
   let out: Record<string, unknown>;
   try {
-    out = await aiChat("ai.brand_profile", 
-      "คุณคือนักวางกลยุทธ์แบรนด์ ช่วยสรุปข้อมูลแบรนด์จากข้อมูลที่ให้เท่านั้น ตอบเป็น JSON ตามรูปแบบที่ขอ",
-      [{ type: "text", text: [
-        facts, "",
-        "ร่าง \"การ์ดรู้จักแบรนด์\" เป็นภาษาไทย สั้น กระชับ ใช้เป็นบริบทให้ AI ตัวอื่นเขียนคอนเทนต์",
-        `ตอบ JSON: {${fields}, "example_idx": [ลำดับแคปชั่นเก่าที่โทนดีที่สุด ไม่เกิน ${BRAND_PROFILE_MAX_EXAMPLES} อัน]}`,
-        "- สรุปจากข้อมูลข้างบนเท่านั้น ห้ามแต่งข้อเท็จจริงเอง (ปีก่อตั้ง ตัวเลข การรับประกัน วัสดุ รางวัล ชื่อคู่แข่ง)",
-        "- ส่วนที่ข้อมูลไม่พอ ให้เขียนเป็นช่องให้ทีมเติมในวงเล็บเหลี่ยม เช่น [ใส่ชื่อคู่แข่ง 2–3 ราย] หรือ [ยืนยัน: รับประกันกี่ปี?]",
-        "- จุดขาย/ข้อห้าม เขียนเป็นข้อสั้น ๆ คั่นด้วย \" · \"",
-      ].join("\n") }],
-      1500, model, { request },
-    );
+    out = await aiChat("ai.brand_profile", role, [{ type: "text", text: ask }], 1500, model, { request });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
-  const draft = Object.fromEntries(BRAND_PROFILE_FIELDS.map((f) => [f.key, str(out[f.key])]));
-  const exampleIdx = (Array.isArray(out.example_idx) ? out.example_idx : []).map(Number)
-    .filter((i) => Number.isInteger(i) && i >= 0 && i < captions.length).slice(0, BRAND_PROFILE_MAX_EXAMPLES);
+  const { draft, exampleIdx } = brandDraftFromJson(out, captions.length);
 
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   await writeAudit(admin, {

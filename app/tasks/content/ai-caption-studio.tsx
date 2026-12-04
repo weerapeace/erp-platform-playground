@@ -8,6 +8,8 @@
  * API: /api/ai/caption-options (GET สถานะ · POST เขียน) · /api/ai/caption-presets · /api/ai/desc-memory?kind=caption
  * ของกลาง: ERPModal · AiMemoryPanel/useAiMemory · Icon · toast.undo · r2ImageUrl
  * ป๊อปแบบเดิม (AiCaptionModal) ยังใช้กับ "สั่งหลายคอนเทนต์พร้อมกัน" ในหน้ารายการ
+ * โหมด prompt (ฟรี · 2026-12-04): AI ปิด/งบหมด/ไม่ได้รับสิทธิ์ = สลับเอง · เลือกเองได้ (จำต่อคน) — ตั้งค่าขั้น 1 ชุดเดิม → คัดลอก prompt + รูป
+ *   ไปวาง ChatGPT / Gemini → วางคำตอบ (JSON) กลับ → เข้าขั้น 2 เลือกย่อหน้าเหมือนเดิม · ของกลาง components/ai-prompt-mode · lib/ai-caption-prompt
  */
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -18,9 +20,13 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { AiMemoryPanel, useAiMemory } from "@/components/ai-memory";
+import { AiModeSwitch, AiPromptPanel, useAiPrompt } from "@/components/ai-prompt-mode";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { parseCaptionOptions } from "@/lib/ai-caption-prompt";
+import { isSimilar } from "@/lib/desc-ai-memory";
 
 type Quota = { used: number; limit: number | null; remaining: number | null; shared?: boolean; on: boolean };
-type Status = { can_see_cost: boolean; images: { key: string }[]; quota: Quota; configured: boolean; model?: string; est_thb?: number; models?: { id: string; label: string; note: string; est_thb: number }[] };
+type Status = { allowed?: boolean; can_see_cost: boolean; images: { key: string }[]; quota: Quota; configured: boolean; model?: string; est_thb?: number; models?: { id: string; label: string; note: string; est_thb: number }[] };
 type Preset = { id: string; name: string; text: string; is_default?: boolean; scope: string; by?: string | null };
 type Variant = { paragraphs: string[]; hashtags: string[] };
 type Result = { platform: string; variants: Variant[] };
@@ -39,6 +45,11 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
   const toast = useToast();
   const { user } = useAuth();
   const memory = useAiMemory("caption", brandId);
+  const ai = useAiPrompt("ai.caption");
+  const promptMode = ai.mode === "prompt";
+  const phone = !useMediaQuery("(min-width: 640px)");
+  const [promptData, setPromptData] = useState<{ prompt: string; images: string[] } | null>(null);
+  const [promptErr, setPromptErr] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
@@ -107,6 +118,39 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
     toast.undo(t(`ลบคำสั่ง “${p.name}” แล้ว`, `Deleted “${p.name}”`), async () => { await presetCall({ action: "save", scope, preset: { id: p.id, name: p.name, text: p.text, is_default: p.is_default } }); });
   };
 
+  // ── ผลลัพธ์ (ทั้งจาก AI และจากคำตอบที่วางในโหมด prompt) → ขั้น 2 ──
+  const showResults = (res: Result[]) => {
+    setResults(res); setTab(res[0]?.platform ?? "");
+    setPick(Object.fromEntries(res.map((x) => [x.platform, Array.from({ length: Math.max(...x.variants.map((v) => v.paragraphs.length)) }, (_, i) => (x.variants[0].paragraphs[i] ? 0 : x.variants.findIndex((v) => v.paragraphs[i])))])));
+    setTouched(new Set());
+    setStep(2);
+  };
+  // ── โหมด prompt: ประกอบ prompt ตามค่าที่ตั้ง (หน่วงนิดให้พิมพ์จบก่อน) ──
+  const extraText = [preset?.text ?? "", extra.trim()].filter(Boolean).join("\n");
+  const imageSig = excluded.size ? images.map((i) => i.key).join("|") : "";
+  useEffect(() => {
+    if (!promptMode || !status || step !== 1) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      setPromptErr(null);
+      apiFetch("/api/ai/caption-options", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        prompt_only: true, content_id: contentId, platforms: platformCodes, variants, extra: extraText,
+        image_keys: imageSig ? imageSig.split("|") : undefined,
+      }) }).then((r) => r.json()).then((j) => {
+        if (!alive) return;
+        if (!j.data) { setPromptErr(String(j.error ?? t("เตรียม prompt ไม่สำเร็จ", "Couldn't prepare the prompt"))); return; }
+        setPromptData({ prompt: String(j.data.prompt), images: ((j.data.image_keys ?? []) as string[]).map((k) => r2ImageUrl(k, 1024)).filter((u): u is string => !!u) });
+      }).catch(() => alive && setPromptErr(t("เตรียม prompt ไม่สำเร็จ", "Couldn't prepare the prompt")));
+    }, 450);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [promptMode, status, step, contentId, platformCodes, variants, extraText, imageSig, t]);
+  const applyPasted = (text: string): string | void => {
+    const r = parseCaptionOptions(text, platformCodes, variants, (x) => memory.mem.disliked.some((d) => isSimilar(d.text, x)));
+    if (!r.ok) return r.error;
+    if (r.value.missing.length) toast.warning(t(`คำตอบไม่มีแคปชั่นของ ${r.value.missing.join(", ")}`, `No caption for ${r.value.missing.join(", ")}`));
+    showResults(r.value.results);
+  };
+
   // ── เขียน ──
   const run = async () => {
     setBusy(true); setErr(null);
@@ -121,12 +165,8 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
       if (j.quota && status) setStatus({ ...status, quota: j.quota });
       if (!r.ok || j.error || !j.data) throw new Error(j.error || t("AI เขียนไม่สำเร็จ", "AI failed"));
       if (j.data.quota && status) setStatus({ ...status, quota: j.data.quota });
-      const res = j.data.results as Result[];
-      setResults(res); setTab(res[0]?.platform ?? "");
-      setPick(Object.fromEntries(res.map((x) => [x.platform, Array.from({ length: Math.max(...x.variants.map((v) => v.paragraphs.length)) }, (_, i) => (x.variants[0].paragraphs[i] ? 0 : x.variants.findIndex((v) => v.paragraphs[i])))])));
-      setTouched(new Set());
       if (j.data.warning) toast.warning(String(j.data.warning));
-      setStep(2);
+      showResults(j.data.results as Result[]);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -167,7 +207,8 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
     <div className="flex flex-wrap items-center gap-2 w-full">
       <span className="text-[11px] text-slate-500 min-w-0">
         {step === 1
-          ? isAdmin
+          ? promptMode ? t("โหมด prompt — ฟรี ไม่นับงบ AI", "Prompt mode — free, no AI budget")
+          : isAdmin
             ? perPlatform != null ? t(`ประมาณ ~${(perPlatform * platforms.length).toFixed(2)} บาท (${platforms.length} แพลตฟอร์ม · ${model})`, `~${(perPlatform * platforms.length).toFixed(2)} THB (${platforms.length} platforms · ${model})`) : ""
             : quotaText(status?.quota)
           : t("กดเลือกเอง = AI จำว่าชอบ", "Your picks are remembered as liked")}
@@ -176,10 +217,10 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
       {step === 1 ? (
         <>
           <button onClick={onClose} disabled={busy} className={btn}>{t("ยกเลิก", "Cancel")}</button>
-          <button onClick={() => void run()} disabled={busy || !status || outOfQuota || !status.configured}
+          {!promptMode && <button onClick={() => void run()} disabled={busy || !status || outOfQuota || !status.configured}
             className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-fuchsia-600 rounded-lg hover:bg-fuchsia-700 disabled:opacity-50">
             <Icon name="ai" />{busy ? t("กำลังเขียน...", "Writing...") : t("เขียนเลย", "Write")}
-          </button>
+          </button>}
         </>
       ) : (
         <>
@@ -192,14 +233,18 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
 
   return (
     <ERPModal open onClose={busy ? () => {} : onClose} size="lg" storageKey="ai-caption-studio" title={t("ให้ AI เขียนแคปชั่น", "AI write captions")}
-      description={step === 1 ? t("AI อ่านรูปที่เลือก + prompt ของแต่ละแพลตฟอร์ม + การ์ดแบรนด์ + ความจำ AI", "AI reads the chosen photos + each platform prompt + brand card + AI memory") : t("แตะย่อหน้าที่ชอบ (ผสมจากหลายแบบได้) แล้วกด “ใช้แคปชั่นนี้”", "Tap the paragraphs you like (mix versions), then use it")}
+      description={step === 1 && promptMode ? t("โหมด prompt: คัดลอก prompt + รูป ไปวางใน ChatGPT / Gemini แล้ววางคำตอบกลับ", "Prompt mode: copy the prompt + photos to ChatGPT / Gemini, paste the answer back") : step === 1 ? t("AI อ่านรูปที่เลือก + prompt ของแต่ละแพลตฟอร์ม + การ์ดแบรนด์ + ความจำ AI", "AI reads the chosen photos + each platform prompt + brand card + AI memory") : t("แตะย่อหน้าที่ชอบ (ผสมจากหลายแบบได้) แล้วกด “ใช้แคปชั่นนี้”", "Tap the paragraphs you like (mix versions), then use it")}
       footer={footer}>
       {!status && !err && <p className="text-sm text-slate-400 py-6 text-center">{t("กำลังโหลด…", "Loading…")}</p>}
       {err && <p className="mb-2 rounded-md bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-700">{err}</p>}
       {status && step === 1 && (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-1.5">{platforms.map((p) => <span key={p.code} className="text-[11px] bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">{p.label}</span>)}</div>
-          {!status.configured && <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">{t("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ OPENAI_API_KEY", "AI isn't configured yet")}</p>}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {platforms.map((p) => <span key={p.code} className="text-[11px] bg-slate-100 text-slate-600 rounded-full px-2 py-0.5">{p.label}</span>)}
+            <span className="flex-1" />
+            <AiModeSwitch ai={ai} />
+          </div>
+          {!promptMode && !status.configured && <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">{t("ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ OPENAI_API_KEY", "AI isn't configured yet")}</p>}
 
           {/* รูปที่ AI จะอ่าน */}
           <div>
@@ -217,10 +262,10 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
                 );
               })}
             </div>
-            <label className="mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-600">
+            {!promptMode && <label className="mt-1.5 flex items-center gap-1.5 text-[12px] text-slate-600">
               <input type="checkbox" checked={high} onChange={(e) => setHigh(e.target.checked)} className="h-3.5 w-3.5 accent-fuchsia-600" />
               {t("ดูรูปละเอียด (อ่านตัวหนังสือบนรูปได้ · แพงขึ้นราว 3 เท่า)", "Look closely (reads text on photos · ~3× cost)")}
-            </label>
+            </label>}
           </div>
 
           {/* คำสั่งประจำ */}
@@ -284,7 +329,7 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
           </div>
 
           {/* รุ่น AI (ผู้ดูแล) */}
-          {isAdmin && status.models && (
+          {!promptMode && isAdmin && status.models && (
             <div>
               <div className="text-xs font-medium text-slate-600 mb-1">{t("รุ่น AI", "AI model")} <span className="font-normal text-slate-400">{t("(เห็นเฉพาะผู้ดูแล · ค่าเริ่มต้นตามศูนย์ AI)", "(admins only · default from the AI center)")}</span></div>
               <div className="grid gap-1 sm:grid-cols-2">
@@ -298,10 +343,19 @@ export function AiCaptionStudio({ contentId, brandId, platforms, onClose, onAppl
               </div>
             </div>
           )}
-          {!isAdmin && <p className={`text-[12px] ${outOfQuota ? "text-rose-600" : "text-slate-500"}`}>{outOfQuota ? t("ใช้ครบโควตาเดือนนี้แล้ว — ติดต่อผู้ดูแล", "Monthly quota used up — ask an admin") : quotaText(status.quota)}</p>}
+          {!promptMode && !isAdmin && <p className={`text-[12px] ${outOfQuota ? "text-rose-600" : "text-slate-500"}`}>{outOfQuota ? t("ใช้ครบโควตาเดือนนี้แล้ว — ติดต่อผู้ดูแล", "Monthly quota used up — ask an admin") : quotaText(status.quota)}</p>}
 
           <AiMemoryPanel mem={memory.mem} canManage={memory.canManage} userId={user?.id} onCall={memory.call}
             likedHint={t("ชอบ — AI ใช้เป็นแนวทางเมื่อเหมาะ", "Liked — used as a guide when it fits")} ruleHint={t("กฎใหม่ เช่น ห้ามใช้อีโมจิเกิน 3 ตัว", "New rule, e.g. max 3 emoji")} />
+
+          {promptMode && (
+            <div className="rounded-lg border border-sky-200 bg-sky-50/40 p-2">
+              <div className="mb-1.5 text-xs font-medium text-slate-600">{t("ใช้ AI ของเราเอง (ฟรี) — ตั้งค่าข้างบนก่อน แล้วทำ 3 ขั้นนี้", "Use your own AI (free) — set options above, then 3 steps")}</div>
+              {promptErr && <p role="alert" className="mb-1.5 rounded-md bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-700">{promptErr}</p>}
+              {!promptData && !promptErr && <p className="py-3 text-center text-[12px] text-slate-400">{t("กำลังเตรียม prompt…", "Preparing the prompt…")}</p>}
+              {promptData && <AiPromptPanel ai={ai} prompt={promptData.prompt} images={promptData.images} result="text" onText={applyPasted} phone={phone} />}
+            </div>
+          )}
         </div>
       )}
 

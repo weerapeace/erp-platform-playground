@@ -565,6 +565,12 @@ export async function draftBrandProfile(brandId: string): Promise<{ draft: Parti
   const j = await jsonOrThrow(await apiFetch("/api/ai/brand-profile-draft", { method: "POST", body: JSON.stringify({ brand_id: brandId }) }));
   return { draft: (j.draft as Partial<Record<keyof BrandProfile, string>>) ?? {}, examples: (j.examples as string[]) ?? [] };
 }
+/** โหมด prompt (ฟรี · ไม่เรียก AI): prompt ร่างการ์ด + แคปชั่นเก่าที่แนบไป (ไว้อ่าน example_idx ตอนวางคำตอบ) */
+export async function brandProfilePrompt(brandId: string): Promise<{ prompt: string; captions: string[] }> {
+  const j = await jsonOrThrow(await apiFetch("/api/ai/brand-profile-draft", { method: "POST", body: JSON.stringify({ brand_id: brandId, prompt_only: true }) }));
+  const d = (j.data ?? {}) as { prompt?: string; captions?: string[] };
+  return { prompt: String(d.prompt ?? ""), captions: d.captions ?? [] };
+}
 /** เป้ารายเดือน "ทุกประเภท + ทุกรูปแบบ" ของแบรนด์ (ตารางเดียวกับ 🎯 เป้าเดือนในหน้าวางแผน) → { platform: จำนวน/เดือน } */
 export async function getBrandMonthlyTargets(brandId: string): Promise<Record<string, number>> {
   const j = await jsonOrThrow(await apiFetch(`/api/marketing/content-plan/targets?brand_id=${encodeURIComponent(brandId)}`));

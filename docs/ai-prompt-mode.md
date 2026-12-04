@@ -15,7 +15,8 @@ prompt ที่คัดลอก = ข้อความเดียวกั�
 ## ชิ้นส่วน
 - `lib/ai-prompt-mode.ts` (pure) — ทะเบียนปุ่ม `AI_PROMPT_BUTTONS` · `effectiveMode` · `offReason` · ลิงก์แอป
 - `lib/ai-prompt-mode-server.ts` — `promptStatus` (ใช้ได้ไหม + เหตุผล ผ่าน `aiStatus` ในศูนย์ AI) · `loadTemplate` · ประวัติ · prompt ที่เก็บไว้
-- `components/ai-prompt-mode` — `useAiPrompt(key)` · `AiModeSwitch` · `AiPromptPanel`
+- `components/ai-prompt-mode` — `useAiPrompt(key)` (จำโหมดที่เลือกต่อคน ข้ามเครื่อง ผ่าน `useUserPref`) · `AiModeSwitch` · `AiPromptPanel` · `AiPromptDialog` (ป๊อปโหมด prompt สำหรับปุ่มที่ไม่มีที่วางแผงในหน้า)
+- `lib/ai-caption-prompt.ts` (pure) — รูปแบบคำตอบ + ตัวอ่านคำตอบที่วางกลับของแคปชั่น (`parseCaptionOptions` · `parseSingleCaption`) · `extractJsonObject` (ใน lib/ai-prompt-mode) อ่าน JSON ที่ห่อด้วย ```json / มีคำนำหน้า
 - `components/ai-prompt-mode/template-card.tsx` — การ์ด "prompt กลางของปุ่ม AI" ในศูนย์ AI
 - API `/api/ai-prompts` (GET สถานะ+prompt · POST ดาว · PUT/DELETE prompt กลาง) · `/api/ai-prompts/<id>` (แก้ชื่อ/ลบ/กู้ prompt ที่เก็บไว้)
 - ตาราง `ai_prompts`: `kind=template` (ปุ่มละ 1 อันที่ใช้อยู่ · อันเก่า `is_active=false` = ประวัติ) · `kind=saved` (รายคน)
@@ -23,15 +24,15 @@ prompt ที่คัดลอก = ข้อความเดียวกั�
 ## วิธีใส่ให้ปุ่ม AI เดิม (รอบถัดไปทยอยทำทีละกลุ่ม)
 1. ใส่แถวใน `AI_PROMPT_BUTTONS` (key = key ในศูนย์ AI · `result` = "text" หรือ "image" · `defaultPrompt` + `vars`)
 2. ย้ายตัวประกอบ prompt ของฟีเจอร์เป็นฟังก์ชัน pure ที่รับ template (แบบ `typePrompt` ใน `lib/creative-studio-type.ts`) — API กับหน้าจอเรียกตัวเดียวกัน · API อ่าน prompt กลางด้วย `loadTemplate`
-3. หน้าจอ:
+3. API ของฟีเจอร์รับ `prompt_only: true` → ประกอบ prompt ด้วยโค้ดเดียวกับตอนเรียก AI แล้วคืน `{ prompt, image_keys }` **โดยไม่เรียก AI** (เช็กแค่สิทธิ์พื้นฐานของปุ่ม · ไม่เช็กงบ/รหัส AI) · ห่อด้วย `buttonPrompt(admin, key, { role, details })` ให้แอดมินเติมข้อความก่อน/หลังได้จากศูนย์ AI
+4. หน้าจอ:
 ```tsx
-const ai = useAiPrompt("ai.xxx");
-const [pick, setPick] = useState<PromptMode | null>(null);
-const mode = effectiveMode(ai.status.available, pick);
-<AiModeSwitch ai={ai} mode={mode} onChange={setPick} />
-{mode === "api" ? <ปุ่มเดิม /> : <AiPromptPanel ai={ai} prompt={prompt} images={urls} result="text" onText={(t) => …} />}
+const ai = useAiPrompt("ai.xxx");            // ai.mode = โหมดที่ใช้จริง (จำต่อคน)
+<AiModeSwitch ai={ai} />
+{ai.mode === "api" ? <ปุ่มเดิม /> : <AiPromptPanel ai={ai} prompt={prompt} images={urls} result="text" onText={(t) => …} />}
+// หรือแบบป๊อป: <AiPromptDialog ai={ai} open={open} title="…" load={() => api(..., { prompt_only: true })} onText={…} onClose={…} />
 ```
-4. ผลแบบข้อความ: ฟีเจอร์ที่ AI ตอบ JSON ให้ขอคำตอบเป็น JSON ใน prompt แล้วใช้ตัวอ่านผลเดิม (`normalizeResult` ฯลฯ) อ่านข้อความที่วาง
+5. ผลแบบข้อความ: ขอคำตอบเป็น JSON ใน prompt · `onText` คืน **ข้อความ error** เมื่ออ่านไม่ออก → แผงโชว์เหตุผล + ปุ่ม "คัดลอกคำขอให้ AI ตอบใหม่" / "คัดลอก prompt ใหม่ทั้งหมด" (คืน void = สำเร็จ) · ใส่ key ที่ไม่ต้องมีโหมด prompt ใน `AI_PROMPT_NOT_NEEDED` (ศูนย์ AI แยกรายการ "ยังไม่มีโหมด prompt" ให้เอง)
 
 ## ห้ามใช้เมื่อไหร่
 - AI ฟรีตามโควตา (Cloudflare) / งานอัตโนมัติเบื้องหลังที่ไม่มีคนกด
@@ -50,3 +51,8 @@ const mode = effectiveMode(ai.status.available, pick);
 | ปุ่ม | key | ผล |
 |---|---|---|
 | Studio — ตัวหนังสือศิลป์ | `ai.studio_type_art` | รูป |
+| เขียนแคปชั่น AI (ลิ้นชักโพสต์: หลายแพลตฟอร์มในก้อนเดียว · อัลบั้มคอนเทนต์: ทีละแพลตฟอร์ม/คิวทุกแพลตฟอร์ม) | `ai.caption` | ข้อความ (JSON) · ส่งรูปที่เลือกไปด้วย |
+| วางแผนคอนเทนต์ทั้งชุด | `ai.mass_plan` | ข้อความ (ตัวอ่านผลเดิม) |
+| ร่างโปรไฟล์แบรนด์ | `ai.brand_profile` | ข้อความ (JSON) |
+
+ยังไม่มี: เขียนแคปชั่นหลายคอนเทนต์ทีเดียว (หน้ารายการคอนเทนต์) = ใช้ AI ในระบบเท่านั้น

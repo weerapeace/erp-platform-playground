@@ -139,3 +139,8 @@ export async function removeLibraryRef(id: string): Promise<void> {
 export async function addRefsFromLibrary(albumId: string, libraryIds: string[]): Promise<{ added: number; skipped: number }> {
   return (await json<{ data: { added: number; skipped: number } }>(await send(`/api/content-albums/${albumId}/refs`, "POST", { library_ids: libraryIds }))).data;
 }
+
+/** โหมด prompt (ฟรี · ไม่เรียก AI): prompt + รูปของแคปชั่นอัลบั้ม ไว้คัดลอกไปวาง ChatGPT / Gemini เอง */
+export async function albumCaptionPrompt(id: string, platform?: string): Promise<{ prompt: string; image_keys: string[] }> {
+  return (await json<{ data: { prompt: string; image_keys: string[] } }>(await send(`/api/content-albums/${id}/ai-caption`, "POST", { prompt_only: true, extra: "", ...(platform ? { platform } : {}) }))).data;
+}

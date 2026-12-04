@@ -11,6 +11,10 @@
  *         ② เปิด ChatGPT / Gemini แล้ววาง ③ เอาผลกลับ: รูป = ลาก/Ctrl+V/เลือกไฟล์ · ข้อความ = วางในกล่อง
  * แก้ prompt ก่อนคัดลอกได้ (ครั้งนี้) · กดดาว = เก็บไว้ใช้ซ้ำ (แก้ชื่อ/ลบ/ย้อนได้) · prompt กลางของปุ่ม แอดมินแก้ที่ศูนย์ AI
  * ห้ามใช้: ปุ่มที่ไม่ได้ลงทะเบียนใน AI_PROMPT_BUTTONS · ห้ามแปะรูปสินค้าที่ยังไม่เปิดตัวใน images (ผู้ใช้ส่งออกไปแอปภายนอกเอง)
+ *
+ * จำโหมดต่อคน: ai.mode / ai.setPick (useUserPref · ตามไปทุกเครื่อง) — <AiModeSwitch ai={ai} /> ไม่ต้องส่ง mode เอง
+ * ผลข้อความอ่านไม่ออก: onText คืนข้อความผิดพลาด (string) → แผงโชว์เหตุผล + ปุ่มคัดลอก prompt ใหม่ / คัดลอกคำขอให้ AI ตอบใหม่
+ * ป๊อปพร้อมใช้: <AiPromptDialog ai={ai} open title load={() => ดึง prompt} onText={…} onClose /> (ปุ่ม AI ในรายการ/การ์ด)
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -18,7 +22,10 @@ import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { useFileDrop } from "@/components/file-drop";
 import { copyTextWithImage, shareTextWithImages } from "@/lib/image-clipboard";
-import { AI_APPS, promptButton, type PromptMode, type PromptResultKind, type SavedPrompt } from "@/lib/ai-prompt-mode";
+import { ERPModal } from "@/components/modal";
+import { useUserPref } from "@/lib/use-user-pref";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { AI_APPS, PROMPT_RETRY_HINT, effectiveMode, modePrefKey, parseModePref, promptButton, type PromptMode, type PromptResultKind, type SavedPrompt } from "@/lib/ai-prompt-mode";
 
 export type AiPromptState = {
   status: { available: boolean; reason: string | null };
@@ -50,12 +57,18 @@ export function useAiPrompt(serviceKey: string) {
   }, [serviceKey]);
   useEffect(() => { void reload(); }, [reload]);
   const setSaved = (fn: (s: SavedPrompt[]) => SavedPrompt[]) => setState((s) => ({ ...s, saved: fn(s.saved) }));
-  return { ...state, loading, reload, setSaved, serviceKey };
+  // โหมดที่ผู้ใช้เลือกเอง — จำต่อคน (เลือก prompt ครั้งเดียว ครั้งหน้าเปิดมาเป็น prompt เลย) · AI ใช้ไม่ได้ = prompt เสมอ
+  const [pick, setPickPref] = useUserPref<PromptMode | null>(modePrefKey(serviceKey), null, parseModePref);
+  const setPick = useCallback((m: PromptMode) => setPickPref(m), [setPickPref]);
+  const mode = effectiveMode(state.status.available, pick);
+  return { ...state, loading, reload, setSaved, serviceKey, pick, setPick, mode };
 }
 export type AiPromptApi = ReturnType<typeof useAiPrompt>;
 
 /** สวิตช์ "ให้ AI ทำ / โหมด prompt" — โชว์เมื่อ AI ใช้ได้ (ใช้ไม่ได้ = บอกเหตุผล + โหมด prompt อย่างเดียว) */
-export function AiModeSwitch({ ai, mode, onChange, apiLabel = "ให้ AI ทำ (เสียเงิน)" }: { ai: AiPromptApi; mode: PromptMode; onChange: (m: PromptMode) => void; apiLabel?: string }) {
+export function AiModeSwitch({ ai, mode: modeProp, onChange: onChangeProp, apiLabel = "ให้ AI ทำ (เสียเงิน)" }: { ai: AiPromptApi; mode?: PromptMode; onChange?: (m: PromptMode) => void; apiLabel?: string }) {
+  const mode = modeProp ?? ai.mode;
+  const onChange = onChangeProp ?? ai.setPick;
   if (ai.loading) return null;
   if (!ai.status.available) {
     return <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[12px] text-slate-600"><Icon name="info-circle" />โหมด prompt · ฟรี{ai.status.reason ? ` — ${ai.status.reason}` : ""}</span>;
@@ -76,8 +89,8 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
   result: PromptResultKind;
   /** ผลเป็นรูป: ไฟล์ที่ผู้ใช้วาง + prompt ที่ใช้จริง */
   onFiles?: (files: File[], usedPrompt: string) => void | Promise<void>;
-  /** ผลเป็นข้อความ: ข้อความที่ผู้ใช้วาง + prompt ที่ใช้จริง */
-  onText?: (text: string, usedPrompt: string) => void | Promise<void>;
+  /** ผลเป็นข้อความ: ข้อความที่ผู้ใช้วาง + prompt ที่ใช้จริง · คืน string = อ่านไม่ออก (แผงโชว์เหตุผล + ปุ่มคัดลอกใหม่) */
+  onText?: (text: string, usedPrompt: string) => void | string | Promise<void | string>;
   phone?: boolean; busy?: boolean;
 }) {
   const toast = useToast();
@@ -88,6 +101,16 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
   useEffect(() => { if (!touched.current) setText(prompt); }, [prompt]);
   const [copied, setCopied] = useState<number | "text" | null>(null);
   const [pasted, setPasted] = useState("");
+  const [pasteErr, setPasteErr] = useState<string | null>(null);
+  const submitText = async () => {
+    setPasteErr(null);
+    const r = await onText?.(pasted, text);
+    if (typeof r === "string" && r) setPasteErr(r);
+  };
+  const copyRetry = async () => {
+    try { await copyTextWithImage(PROMPT_RETRY_HINT, null); toast.info("คัดลอกแล้ว — วางในแชตเดิมของ AI แล้วกดส่ง"); }
+    catch { toast.error("คัดลอกไม่สำเร็จ"); }
+  };
   const fileRef = useRef<HTMLInputElement>(null);
   const drop = useFileDrop((files) => void onFiles?.(files, text), { accept: "image/", disabled: busy, onReject: () => toast.error("วางได้เฉพาะรูป") });
 
@@ -199,11 +222,66 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
         </div>
       ) : (
         <div className="space-y-1.5">
-          <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={4} placeholder="วางคำตอบจาก ChatGPT / Gemini ตรงนี้"
-            className="w-full rounded-md border border-slate-300 p-2 text-[13px]" />
-          <button type="button" disabled={busy || !pasted.trim()} onClick={() => void onText?.(pasted, text)} className={small}><Icon name="check" />ใช้คำตอบนี้</button>
+          <textarea value={pasted} onChange={(e) => { setPasted(e.target.value); setPasteErr(null); }} rows={4} placeholder="วางคำตอบจาก ChatGPT / Gemini ตรงนี้"
+            className={`w-full rounded-md border p-2 text-[13px] ${pasteErr ? "border-rose-300" : "border-slate-300"}`} />
+          {pasteErr && (
+            <div role="alert" className="rounded-md bg-rose-50 px-2.5 py-2 text-[12px] text-rose-700">
+              <div><Icon name="warning" /> อ่านคำตอบไม่ได้: {pasteErr}</div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => void copyRetry()} className={small}><Icon name="copy" />คัดลอกคำขอให้ AI ตอบใหม่</button>
+                <button type="button" onClick={() => void copy(null)} className={small}><Icon name="copy" />คัดลอก prompt ใหม่ทั้งหมด</button>
+              </div>
+            </div>
+          )}
+          <button type="button" disabled={busy || !pasted.trim()} onClick={() => void submitText()} className={small}><Icon name="check" />{busy ? "กำลังใส่…" : "ใช้คำตอบนี้"}</button>
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * ป๊อปโหมด prompt สำเร็จรูป — ปุ่ม AI ที่อยู่ในรายการ/การ์ด (ไม่มีที่วางแผงในหน้า) เปิดป๊อปนี้แทนการเรียก AI
+ *   load = ดึง prompt (+ รูป) จาก API ของปุ่ม (prompt_only) · โหลดใหม่ทุกครั้งที่เปิด
+ *   onText = อ่านคำตอบที่วาง → คืน string = อ่านไม่ออก (ป๊อปค้างไว้ให้แก้) · ไม่คืน = สำเร็จ (ป๊อปปิดเอง)
+ */
+export function AiPromptDialog({ ai, open, title, description, load, onText, onClose }: {
+  ai: AiPromptApi; open: boolean; title: string; description?: string;
+  load: () => Promise<{ prompt: string; images?: string[] }>;
+  onText: (text: string, usedPrompt: string) => void | string | Promise<void | string>;
+  onClose: () => void;
+}) {
+  const phone = !useMediaQuery("(min-width: 640px)");
+  const [data, setData] = useState<{ prompt: string; images: string[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setData(null); setErr(null);
+    loadRef.current().then((d) => { if (alive) setData({ prompt: d.prompt, images: d.images ?? [] }); })
+      .catch((e) => { if (alive) setErr((e as Error).message || "เตรียม prompt ไม่สำเร็จ กรุณาลองใหม่"); });
+    return () => { alive = false; };
+  }, [open]);
+  const handle = async (text: string, used: string) => {
+    setBusy(true);
+    try {
+      const r = await onText(text, used);
+      if (typeof r === "string" && r) return r;
+      onClose();
+    } finally { setBusy(false); }
+  };
+  return (
+    <ERPModal open={open} onClose={busy ? () => {} : onClose} size="md" title={title}
+      description={description ?? "โหมด prompt (ฟรี) — คัดลอกไปวางใน ChatGPT / Gemini ของเราเอง แล้ววางคำตอบกลับ"}>
+      <div className="space-y-2">
+        {!ai.loading && !ai.status.available && <AiModeSwitch ai={ai} />}
+        {err && <p role="alert" className="rounded-md bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-700">{err}</p>}
+        {!data && !err && <p className="py-6 text-center text-sm text-slate-400">กำลังเตรียม prompt…</p>}
+        {data && <AiPromptPanel ai={ai} prompt={data.prompt} images={data.images} result="text" onText={handle} phone={phone} busy={busy} />}
+      </div>
+    </ERPModal>
   );
 }

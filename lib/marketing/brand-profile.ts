@@ -74,3 +74,15 @@ export function brandProfileLines(p: BrandProfile | null | undefined, opts: { hi
   }
   return lines;
 }
+
+/**
+ * คำตอบ AI ร่างการ์ด (JSON) → ช่องที่ร่าง + ลำดับแคปชั่นเก่าที่ AI เลือก — ใช้ทั้ง API และโหมด prompt (ผู้ใช้วางคำตอบกลับ)
+ * captionCount = จำนวนแคปชั่นเก่าที่ส่งให้ AI (ตัดลำดับที่เกิน)
+ */
+export function brandDraftFromJson(out: Record<string, unknown>, captionCount: number): { draft: Partial<Record<BrandProfileField, string>>; exampleIdx: number[] } {
+  const s = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 1500) : "");
+  const draft = Object.fromEntries(BRAND_PROFILE_FIELDS.map((f) => [f.key, s(out[f.key])])) as Partial<Record<BrandProfileField, string>>;
+  const exampleIdx = (Array.isArray(out.example_idx) ? out.example_idx : []).map(Number)
+    .filter((i) => Number.isInteger(i) && i >= 0 && i < captionCount).slice(0, BRAND_PROFILE_MAX_EXAMPLES);
+  return { draft, exampleIdx };
+}

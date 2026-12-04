@@ -12,7 +12,8 @@ import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
 import { formatDateTime } from "@/lib/date";
-import { AI_PROMPT_BUTTONS, type AiPromptButton } from "@/lib/ai-prompt-mode";
+import { AI_PROMPT_BUTTONS, AI_PROMPT_NOT_NEEDED, type AiPromptButton } from "@/lib/ai-prompt-mode";
+import { PAID_SERVICES } from "@/lib/paid-services";
 
 type Info = { template: string; is_custom: boolean; default_prompt: string; template_by: string | null; template_at: string | null; history: { id: string; body: string; updated_at: string }[] };
 
@@ -23,24 +24,43 @@ async function write(method: "PUT" | "DELETE", body?: unknown, key?: string) {
   if (!res.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ กรุณาลองใหม่");
 }
 
+/** บริการ AI ที่ยังไม่มีโหมด prompt (ทยอยเพิ่มทีละกลุ่ม) */
+const PENDING = PAID_SERVICES.filter((s) => !AI_PROMPT_NOT_NEEDED.has(s.key) && !AI_PROMPT_BUTTONS.some((b) => b.key === s.key));
+
 export function PromptTemplatesCard({ canManage }: { canManage: boolean }) {
   const [open, setOpen] = useState<AiPromptButton | null>(null);
+  const [showPending, setShowPending] = useState(false);
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex items-center gap-2">
         <Icon name="pencil" />
-        <h2 className="text-sm font-semibold text-slate-800">prompt กลางของปุ่ม AI (โหมด prompt)</h2>
+        <h2 className="text-sm font-semibold text-slate-800">ปุ่มที่มีโหมด prompt แล้ว ({AI_PROMPT_BUTTONS.length})</h2>
       </div>
-      <p className="mt-1 text-[12px] text-slate-500">ปุ่มที่มีโหมด prompt: ถ้าบริการปิด/งบหมด ระบบให้คัดลอก prompt ไปวางใน ChatGPT / Gemini เองได้ฟรี · แก้ prompt ที่นี่ = เปลี่ยนทั้งตอนเรียก AI และตอนคัดลอก</p>
+      <p className="mt-1 text-[12px] text-slate-500">ปุ่มที่มีโหมด prompt: ถ้าบริการปิด/งบหมด ระบบให้คัดลอก prompt ไปวางใน ChatGPT / Gemini เองได้ฟรี · ผู้ใช้เลือกโหมด prompt เองได้ (ระบบจำต่อคน) · กด "แก้ prompt" ดูว่ามีผลตอนไหน</p>
       <ul className="mt-2 divide-y divide-slate-100">
         {AI_PROMPT_BUTTONS.map((b) => (
           <li key={b.key} className="flex items-center gap-2 py-2 text-sm">
-            <span className="min-w-0 flex-1 truncate text-slate-700">{b.th}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-slate-700">{b.th}</span>
+              {b.where && <span className="block truncate text-[11px] text-slate-400">{b.where}</span>}
+            </span>
             <span className="text-[11px] text-slate-400">{b.result === "image" ? "ได้รูป" : "ได้ข้อความ"}</span>
             <button type="button" onClick={() => setOpen(b)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-300 px-2 text-[12px] text-slate-700 hover:bg-slate-50">{canManage ? "แก้ prompt" : "ดู prompt"}</button>
           </li>
         ))}
       </ul>
+      {PENDING.length > 0 && (
+        <div className="mt-2 border-t border-slate-100 pt-2">
+          <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending} className="inline-flex items-center gap-1 text-[12px] text-slate-500 hover:text-slate-700">
+            <Icon name={showPending ? "chevron-down" : "chevron-right"} />ยังไม่มีโหมด prompt — ทยอยเพิ่มทีละกลุ่ม ({PENDING.length})
+          </button>
+          {showPending && (
+            <ul className="mt-1 grid gap-x-4 gap-y-0.5 text-[12px] text-slate-500 sm:grid-cols-2">
+              {PENDING.map((s) => <li key={s.key} className="truncate">· {s.th}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
       {open && <TemplateModal btn={open} canManage={canManage} onClose={() => setOpen(null)} />}
     </section>
   );
@@ -91,6 +111,12 @@ function TemplateModal({ btn, canManage, onClose }: { btn: AiPromptButton; canMa
             {info.is_custom ? `แก้โดย ${info.template_by ?? "แอดมิน"}${info.template_at ? ` · ${formatDateTime(info.template_at)}` : ""}` : "ใช้ค่าเดิมในระบบ"}
             {" · "}ตัวแปร: {btn.vars.map((v) => <code key={v.key} className="mx-0.5 rounded bg-slate-100 px-1">{`{{${v.key}}}`}</code>)} ({btn.vars.map((v) => v.th).join(" · ")})
           </div>
+          {(btn.templateScope === "copy" || btn.templateNote) && (
+            <p className="rounded-md bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+              {btn.templateScope === "copy" ? "prompt นี้มีผลเฉพาะตอนคัดลอกในโหมด prompt (ตอนให้ AI ทำยังใช้คำสั่งเดิม)" : ""}
+              {btn.templateNote ? `${btn.templateScope === "copy" ? " · " : ""}${btn.templateNote}` : ""}
+            </p>
+          )}
           <textarea value={text} onChange={(e) => setText(e.target.value)} readOnly={!canManage} rows={10}
             className="w-full rounded-md border border-slate-300 p-2 font-mono text-[12px] leading-5" aria-label="prompt กลาง" />
           {canManage && (

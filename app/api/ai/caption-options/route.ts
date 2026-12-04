@@ -22,6 +22,8 @@ import { AI_MODEL_CHOICES, reasoningExtraOut } from "@/lib/ai-caption-models";
 import { aiChat, effectiveModel, featureAccess, usageAllowance } from "@/lib/paid-services-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { CAPTION_AI_MEMORY_KEY, isSimilar, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
+import { captionOptionsFormat } from "@/lib/ai-caption-prompt";
+import { buttonPrompt } from "@/lib/ai-prompt-mode-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -62,7 +64,9 @@ async function allowedKeys(content: ContentRow, platforms: string[]): Promise<st
 const cleanPlatforms = (v: unknown): string[] => [...new Set((Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter((x) => /^[a-z0-9_]{2,30}$/.test(x)))].slice(0, 8);
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  if (!(await canUse(request))) return noAccess();
+  // สิทธิ์หน้า (ai.caption) พอ — ไม่ได้รับสิทธิ์ใช้ AI ในศูนย์ AI ก็ยังใช้โหมด prompt ได้ (allowed = false)
+  if (!(await apiCan(request, "ai.caption"))) return noAccess();
+  const allowed = await canUse(request);
   const sp = new URL(request.url).searchParams;
   const contentId = (sp.get("content_id") ?? "").trim();
   if (!UUID_RE.test(contentId)) return NextResponse.json({ error: "ต้องระบุ content_id" }, { status: 400 });
@@ -73,18 +77,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const perCall = estThb(model, Math.max(1, keys.length), 3, false);
   const quota = await usageAllowance(KEY, { request, place: "options" }, perCall);
   return NextResponse.json({ data: {
-    allowed: true, can_see_cost: canSeeCost, images: keys.map((key) => ({ key })), quota, configured: !!openAiKey(),
+    allowed, can_see_cost: canSeeCost, images: keys.map((key) => ({ key })), quota, configured: !!openAiKey(),
     ...(canSeeCost ? { model, est_thb: perCall, models: AI_MODEL_CHOICES.map((m) => ({ id: m.id, label: m.label, note: m.note, est_thb: estThb(m.id, Math.max(1, keys.length), 3, false) })) } : {}),
   }, error: null });
 }
 
-type Body = { content_id?: string; platforms?: unknown; extra?: string; variants?: number; image_keys?: unknown; detail_high?: boolean; model?: string };
+type Body = { content_id?: string; platforms?: unknown; extra?: string; variants?: number; image_keys?: unknown; detail_high?: boolean; model?: string; prompt_only?: boolean };
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  if (!(await canUse(request))) return noAccess();
-  if (!openAiKey()) return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
   let body: Body;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  // โหมด prompt (ฟรี · ไม่เรียก AI): ประกอบ prompt ให้คัดลอกไปวาง ChatGPT / Gemini เอง — ใช้ได้แม้บริการปิด/งบหมด/ไม่ได้รับสิทธิ์ใช้ AI ในศูนย์ AI
+  const promptOnly = body.prompt_only === true;
+  if (promptOnly) { if (!(await apiCan(request, "ai.caption"))) return noAccess(); }
+  else {
+    if (!(await canUse(request))) return noAccess();
+    if (!openAiKey()) return NextResponse.json({ error: "ยังไม่ได้ตั้งค่า AI — ผู้ดูแลต้องใส่ค่า OPENAI_API_KEY ใน Vercel แล้ว redeploy" }, { status: 400 });
+  }
   const contentId = String(body.content_id ?? "").trim();
   if (!UUID_RE.test(contentId)) return NextResponse.json({ error: "ต้องระบุ content_id" }, { status: 400 });
   const platforms = cleanPlatforms(body.platforms);
@@ -130,6 +139,28 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     memory.disliked.length ? `ประโยค/สไตล์ที่ผู้ใช้ "ไม่ชอบ" (ห้ามเขียนประโยคนี้หรือความหมาย/โทนคล้ายกันเด็ดขาด):\n${memory.disliked.slice(0, 30).map((e) => `- ${e.text}`).join("\n")}` : "",
     memory.rules.length ? `กฎที่ผู้ใช้ตั้งไว้ (ต้องทำตาม):\n${memory.rules.slice(0, 20).map((e) => `- ${e.text}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
+
+  if (promptOnly) {
+    // ทุกแพลตฟอร์มในคำถามเดียว (ผู้ใช้คัดลอกครั้งเดียว) · ข้อมูลชุดเดียวกับตอนเรียก AI
+    const keys = picked ?? allowed;
+    const details = [
+      content.title ? `ชื่อคอนเทนต์: ${content.title}` : "",
+      brand?.name ? `แบรนด์: ${(brand as { name: string }).name}` : "",
+      brandCard,
+      content.post_type ? `ประเภทโพสต์: ${content.post_type}` : "",
+      String(content.note ?? "").trim() ? `โน้ตเพิ่มเติม: ${content.note}` : "",
+      memoryLines,
+      extra ? `คำสั่งเพิ่มจากผู้ใช้ครั้งนี้ (สำคัญ ต้องทำตาม): ${extra}` : "",
+      keys.length ? `แนบรูปมาด้วย ${keys.length} รูป — เขียนจากสิ่งที่เห็นในรูปจริง` : "ไม่มีรูปแนบ — เขียนจากข้อมูลข้อความเท่านั้น",
+      platforms.map((p) => `### แพลตฟอร์ม: ${p}\nคำสั่งเฉพาะแพลตฟอร์มนี้: ${pickPrompt(promptRows, brandId, p)}${tagsOf.get(p) ? `\nแฮชแท็กที่ผู้ใช้ใส่ไว้ (ใช้เป็นบริบท): ${tagsOf.get(p)}` : ""}`).join("\n\n"),
+      captionOptionsFormat(platforms, variants),
+    ].filter(Boolean).join("\n\n");
+    const prompt = await buttonPrompt(admin, KEY, {
+      role: "คุณเป็นนักเขียนแคปชั่นการตลาดมืออาชีพ เขียนตามคำสั่งของแต่ละแพลตฟอร์มอย่างเคร่งครัด ห้ามแต่งข้อมูลที่ไม่เห็นในรูปหรือไม่มีในข้อมูลที่ให้",
+      details,
+    });
+    return NextResponse.json({ data: { prompt, image_keys: keys, platforms, variants }, error: null });
+  }
 
   const results: { platform: string; variants: { paragraphs: string[]; hashtags: string[] }[] }[] = [];
   const errors: string[] = [];
