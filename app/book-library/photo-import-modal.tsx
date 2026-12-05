@@ -23,15 +23,16 @@ import { getStatusStyle } from "@/lib/status-config";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
   BOOK_COVER_WEB_THB, BOOK_PHOTO_KEY, BOOK_PHOTO_THB, draftTitle, findExisting, parseBookPhotoText,
-  type BookBox, type BookPhotoDraft,
+  type BookPhotoDraft,
 } from "@/lib/book-photo";
+import { COVER_SIDE, loadImage, toJpeg } from "./cover-image";
+import { CoverFillModal, type PickedCover } from "./cover-fill-modal";
 
 export type ShelfBook = { id: string; title: string; series: string; volume: string; status: string; cover_r2_key: string | null };
 
 const STATUSES = ["owned", "wishlist", "upcoming", "skipped"] as const;
 const MAX_PHOTOS = 20;
 const READ_SIDE = 1600;    // ย่อรูปก่อนส่ง AI (ด้านยาว)
-const COVER_SIDE = 700;    // ปกที่ตัดจากรูป (ด้านยาว)
 
 type Photo = { id: string; name: string; url: string; img: HTMLImageElement | null; state: "wait" | "reading" | "done" | "error"; error?: string; found?: number };
 type WebCover = { url: string; source: "google" | "shop"; matched: string };
@@ -43,31 +44,14 @@ type Row = {
   use: boolean;
   photoCover: string | null;          // dataURL ที่ตัดจากรูป
   webCover: WebCover | null;
-  pick: "photo" | "web" | "none";
+  manualCover: PickedCover | null;    // ปกที่หาเองจาก "เติมเอง" (ลากรูป/วางลิงก์)
+  pick: "photo" | "web" | "manual" | "none";
   looking: "google" | "shop" | null;
   googleTried: boolean; shopTried: boolean;
 };
 
 let seq = 0;
 const nextKey = () => `r${Date.now().toString(36)}${(seq++).toString(36)}`;
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error("เปิดรูปไม่ได้ (ลองไฟล์ JPG/PNG)")); im.src = url; });
-}
-
-/** ตัด (box) + ย่อ (ด้านยาว ≤ side) → JPEG dataURL */
-function toJpeg(img: HTMLImageElement, side: number, box?: BookBox | null, quality = 0.85): string {
-  const W = img.naturalWidth, H = img.naturalHeight;
-  const [bx, by, bw, bh] = box ?? [0, 0, 1, 1];
-  const sx = Math.round(bx * W), sy = Math.round(by * H), sw = Math.max(1, Math.round(bw * W)), sh = Math.max(1, Math.round(bh * H));
-  const scale = Math.min(1, side / Math.max(sw, sh));
-  const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
-  const ctx = c.getContext("2d");
-  if (!ctx) throw new Error("เบราว์เซอร์นี้ย่อรูปไม่ได้");
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", quality);
-}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const res = await apiFetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -91,6 +75,7 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
   const [newStatus, setNewStatus] = useState<string>("owned");
   const [saving, setSaving] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [fillKey, setFillKey] = useState<string | null>(null);   // แถวที่กำลัง "เติมเอง"
   const fileRef = useRef<HTMLInputElement>(null);
   const booksRef = useRef(books); booksRef.current = books;
   const rowsRef = useRef(rows); rowsRef.current = rows;
@@ -125,7 +110,7 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
         status: existing && existing.status !== "skipped" ? "owned" : newStatus,
         kind: d.kind, confidence: d.confidence, existing,
         use: !nothingToDo,
-        photoCover, webCover: null, pick: photoCover ? "photo" : "none",
+        photoCover, webCover: null, manualCover: null, pick: photoCover ? "photo" : "none",
         looking: null, googleTried: false, shopTried: false,
       };
     });
@@ -249,7 +234,9 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
     setSaving(true);
     try {
       const payload = picked.map((r) => {
-        const cover = r.pick === "photo" && r.photoCover ? { data: r.photoCover } : r.pick === "web" && r.webCover ? { url: r.webCover.url } : null;
+        const m = r.manualCover;
+        const cover = r.pick === "photo" && r.photoCover ? { data: r.photoCover } : r.pick === "web" && r.webCover ? { url: r.webCover.url }
+          : r.pick === "manual" && m ? (m.data ? { data: m.data } : { url: m.url }) : null;
         return {
           existing_id: r.existing?.id,
           title: draftTitle(r), series: r.series.trim(), volume: r.volume.trim(), author: r.author.trim(), status: r.status, cover,
@@ -282,6 +269,7 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
     } finally { setSaving(false); }
   };
 
+  const fillRow = fillKey ? rows.find((r) => r.key === fillKey) ?? null : null;
   const photoById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const doneCount = photos.filter((p) => p.state === "done").length;
   const cell = "h-8 w-full px-2 text-xs border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-300";
@@ -377,7 +365,7 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
                 const ph = photoById.get(r.photoId);
                 const warn = confLabel(r.confidence);
                 const ex = r.existing;
-                const coverSrc = r.pick === "photo" ? r.photoCover : r.pick === "web" ? r.webCover?.url ?? null : (ex?.cover_r2_key ? r2ImageUrl(ex.cover_r2_key, 160) : null);
+                const coverSrc = r.pick === "photo" ? r.photoCover : r.pick === "web" ? r.webCover?.url ?? null : r.pick === "manual" ? r.manualCover?.preview ?? null : (ex?.cover_r2_key ? r2ImageUrl(ex.cover_r2_key, 160) : null);
                 return (
                   <div key={r.key} className={`flex gap-2.5 p-2 items-start ${r.use ? "" : "opacity-50"}`}>
                     <input type="checkbox" className="mt-1" checked={r.use} onChange={(e) => patch(r.key, { use: e.target.checked })} aria-label="เลือกเล่มนี้" />
@@ -392,9 +380,13 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
                           className={`text-[9px] px-1 rounded border ${r.pick === "photo" ? "bg-slate-800 text-white border-slate-800" : "border-slate-200 text-slate-500"}`}>รูป</button>}
                         {r.webCover && <button onClick={() => patch(r.key, { pick: "web" })} title={`ปกที่หาเจอ: ${r.webCover.matched}`}
                           className={`text-[9px] px-1 rounded border ${r.pick === "web" ? "bg-slate-800 text-white border-slate-800" : "border-slate-200 text-slate-500"}`}>{r.webCover.source === "shop" ? "ร้าน" : "Google"}</button>}
-                        {(r.photoCover || r.webCover) && <button onClick={() => patch(r.key, { pick: "none" })} title="ไม่ใส่ปก"
+                        {r.manualCover && <button onClick={() => patch(r.key, { pick: "manual" })} title={r.manualCover.pageTitle ? `ปกที่หาเอง: ${r.manualCover.pageTitle}` : "ปกที่หาเอง"}
+                          className={`text-[9px] px-1 rounded border ${r.pick === "manual" ? "bg-slate-800 text-white border-slate-800" : "border-slate-200 text-slate-500"}`}>เอง</button>}
+                        {(r.photoCover || r.webCover || r.manualCover) && <button onClick={() => patch(r.key, { pick: "none" })} title="ไม่ใส่ปก"
                           className={`text-[9px] px-1 rounded border ${r.pick === "none" ? "bg-slate-800 text-white border-slate-800" : "border-slate-200 text-slate-500"}`}>ไม่ใส่</button>}
                       </div>
+                      <button onClick={() => setFillKey(r.key)} title="หาปกเองจากร้าน — ลากรูป / Ctrl+V / วางลิงก์ (ฟรี)"
+                        className="mt-0.5 text-[10px] text-blue-600 hover:underline">{r.manualCover ? "เติมใหม่" : "เติมเอง"}</button>
                     </div>
                     {/* ช่องแก้ */}
                     <div className="flex-1 min-w-0">
@@ -433,6 +425,12 @@ export function PhotoImportModal({ open, onClose, books, onSaved, initialFiles }
           </div>
         )}
       </div>
+      {fillRow && (
+        <CoverFillModal open zIndex={60}
+          queue={[{ title: draftTitle(fillRow), series: fillRow.series, volume: fillRow.volume }]}
+          onClose={() => setFillKey(null)}
+          onPick={(c) => patch(fillRow.key, { manualCover: c, pick: "manual" })} />
+      )}
     </ERPModal>
   );
 }

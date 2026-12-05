@@ -71,3 +71,23 @@ describe("หาปก — ตรวจว่าตรงก่อนใช้ +
     expect(safeExternalUrl("https://intranet/x")).toBeNull();
   });
 });
+
+describe("เติมปกเอง — ร้าน + คำค้น", () => {
+  it("คำค้น = ชุด+เล่ม · ไม่ใช่ชุด = ชื่อเรื่อง", async () => {
+    const { coverSearchText } = await import("@/lib/book-cover-shops");
+    expect(coverSearchText({ title: "x", series: "กู้บัลลังก์มังกรแดง", volume: "5" })).toBe("กู้บัลลังก์มังกรแดง เล่ม 5");
+    expect(coverSearchText({ title: "นิยาย", series: "", volume: "" })).toBe("นิยาย");
+  });
+  it("ลิงก์ค้นร้าน: แทน {q} · ไม่มี {q} ต่อท้าย · ไม่ใช่ http = null", async () => {
+    const { shopSearchUrl } = await import("@/lib/book-cover-shops");
+    expect(shopSearchUrl({ id: "a", label: "A", url: "https://x.com/s?q={q}&p=1" }, "ก ข")).toBe("https://x.com/s?q=%E0%B8%81%20%E0%B8%82&p=1");
+    expect(shopSearchUrl({ id: "b", label: "B", url: "https://x.com/s?q=" }, "a")).toBe("https://x.com/s?q=a");
+    expect(shopSearchUrl({ id: "c", label: "C", url: "javascript:alert(1)//{q}" }, "a")).toBeNull();
+  });
+  it("เรียงร้านตามที่กดบ่อย · ตัดร้านที่ลิงก์พัง", async () => {
+    const { sortShopsByUse, cleanShops } = await import("@/lib/book-cover-shops");
+    const shops = [{ id: "a", label: "A", url: "https://a" }, { id: "b", label: "B", url: "https://b" }];
+    expect(sortShopsByUse(shops, { b: 3 }).map((s) => s.id)).toEqual(["b", "a"]);
+    expect(cleanShops([{ label: "ok", url: "https://ok" }, { label: "", url: "https://x" }, { label: "bad", url: "ftp://x" }])?.map((s) => s.label)).toEqual(["ok"]);
+  });
+});

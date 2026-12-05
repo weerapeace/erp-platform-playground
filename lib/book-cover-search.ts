@@ -189,6 +189,34 @@ export async function findShopCover(q: CoverQuery, ctx?: UseCtx): Promise<CoverH
   return null;
 }
 
+/**
+ * ลิงก์ที่ผู้ใช้วางเอง (ป๊อป "เติมปกเอง") → รูปปก
+ * - ลิงก์รูปตรง ๆ (ลากรูปจากเว็บร้านมาวาง) → ใช้ลิงก์นั้น · ไม่มีชื่อหน้าให้ตรวจ
+ * - ลิงก์หน้าสินค้า → og:image + ชื่อหน้า (ผู้เรียกเอาไปเทียบชื่อเล่ม — ไม่ตรงยังใช้ได้ แต่ต้องเตือน)
+ * อ่านไม่ได้ / ไม่ใช่ https ภายนอก = null
+ */
+export async function readCoverLink(url: string): Promise<{ image: string; pageTitle: string | null } | null> {
+  const u = safeExternalUrl(url);
+  if (!u) return null;
+  try {
+    const res = await fetchWithTimeout(u.toString(), 8000, { headers: { "User-Agent": "Mozilla/5.0 (book-library cover lookup)", Accept: "text/html,image/*" } });
+    if (!res.ok) return null;
+    const ct = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (OK_TYPES.has(ct)) {
+      // อ่านทิ้งให้จบ (ไม่ตัดกลางทาง — บน Vercel การยกเลิกกลางคันเคยทำให้ค้าง)
+      await res.arrayBuffer();
+      return { image: res.url || u.toString(), pageTitle: null };
+    }
+    if (!ct.includes("html")) return null;
+    const html = (await res.text()).slice(0, MAX_HTML);
+    const title = decode(meta(html, "og:title") || (/<title[^>]*>([^<]+)<\/title>/i.exec(html)?.[1] ?? "")).trim();
+    const img = decode(meta(html, "og:image") || meta(html, "twitter:image"));
+    if (!img) return null;
+    const abs = new URL(img, res.url || u).toString();
+    return safeExternalUrl(abs) ? { image: abs, pageTitle: title || null } : null;
+  } catch { return null; }
+}
+
 // ───────────────────────── ดึงรูป + เก็บลง R2
 /** ดึงรูปปกจากลิงก์ (ตรวจชนิด/ขนาด) · ใช้ไม่ได้ = null */
 export async function fetchCoverImage(url: string): Promise<CoverImage | null> {
