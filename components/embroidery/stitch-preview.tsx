@@ -100,7 +100,7 @@ export function drawPlan(g: CanvasRenderingContext2D, plan: EmbPlan, k: number, 
   return { px, py };
 }
 
-export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", texture = null, selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, relief = false, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
+export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", texture = null, selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, relief = false, grid = false, className = "", drawMode = false, onDraw, overlay, controls, hint = true, children }: {
   plan: EmbPlan; upto?: number; showJumps?: boolean; height?: number; fabric?: string; real?: boolean;
   /** นูน 3D: แสง/เงาตามความหนาด้าย (ทับภาพด้ายจริง) */ relief?: boolean;
   /** ลายเนื้อผ้าใต้ด้าย (มุมมองบนผ้า) · null = พื้นเรียบ */ texture?: FabricKind | null;
@@ -114,6 +114,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
   overlay?: (v: PreviewView) => ReactNode;
   /** ปุ่มเพิ่มต่อท้ายแถบซูมมุมขวาบน (เต็มจอ) */ controls?: ReactNode;
   /** ของลอยบนกระดาน (กล่องเครื่องมือ) */ children?: ReactNode;
+  /** ข้อความวิธีซูม/เลื่อนมุมล่างซ้าย · false = ไม่โชว์ (หน้าแก้ลายย้ายไปปุ่ม ? ใต้กระดาน · ชุด R) */ hint?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const miniRef = useRef<HTMLCanvasElement>(null);
@@ -326,7 +327,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
       </div>
       <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1.5 text-[11px]">
         <span className="rounded-full bg-white/90 px-2 py-0.5 text-slate-600 shadow-sm">{zoomPct}%</span>
-        <span className="hidden rounded-full bg-white/90 px-2 py-0.5 text-slate-500 shadow-sm sm:inline">Ctrl + ล้อเมาส์ = ซูม · {onBoxSelect ? "กดลูกกลิ้งค้างแล้วลาก = เลื่อน · ลากกรอบ = เลือกหลายชิ้น" : "ลาก = เลื่อน"}{onPick ? " · คลิกชิ้น = ตั้งฝีเข็ม (Shift = เลือกเพิ่ม)" : ""}</span>
+        {hint && <span className="hidden rounded-full bg-white/90 px-2 py-0.5 text-slate-500 shadow-sm sm:inline">Ctrl + ล้อเมาส์ = ซูม · {onBoxSelect ? "กดลูกกลิ้งค้างแล้วลาก = เลื่อน · ลากกรอบ = เลือกหลายชิ้น" : "ลาก = เลื่อน"}{onPick ? " · คลิกชิ้น = ตั้งฝีเข็ม (Shift = เลือกเพิ่ม)" : ""}</span>}
       </div>
       {(
         <div className="absolute bottom-2 right-2 overflow-hidden rounded-md border border-slate-200 shadow-sm" style={{ width: MW, height: MH, visibility: view.z > 1.05 ? "visible" : "hidden" }}

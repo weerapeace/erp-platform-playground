@@ -53,12 +53,17 @@ function useIsPhone() {
  *   PC: ลอยมุมซ้ายบน · ลากที่หัวกล่องเพื่อย้าย · ปุ่ม "ย่อ" = เหลือไอคอน · จำตำแหน่ง/ย่อต่อคน (prefKey)
  *   มือถือ: แถบล่างของกระดาน (ไอคอน + ชื่อสั้น) · ปุ่ม ? = ปุ่มลัดทั้งหมด
  */
-export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true }: {
+export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay" }: {
   prefKey: string;
   groups: BoardToolGroup[];
   /** ปุ่มลัดเพิ่มในป๊อป ? (เช่น { keys: "Ctrl+S", label: "บันทึก" }) */
   extraShortcuts?: { keys: string; label: string }[];
   hotkeys?: boolean;
+  /** float = กล่องลอยลากได้ (ค่าเดิม) · rail = แถบไอคอนผอมชิดซ้ายของกระดาน ชื่อ+ปุ่มลัดขึ้นตอนชี้ (ไม่บังลาย)
+   *  · bar = แถบแนวนอนวางตามปกติ (ไม่ลอย) — ใช้วางใต้กระดานบนมือถือ (ชุด R หน้าแก้ลายปัก 2026-12-05) */
+  layout?: "float" | "rail" | "bar";
+  /** มือถือ: overlay = แถบทับขอบล่างกระดาน (ค่าเดิม) · hide = ไม่แสดงในกระดาน (หน้าวางแถบ layout="bar" ไว้ใต้กระดานเอง) */
+  phone?: "overlay" | "hide";
 }) {
   const phone = useIsPhone();
   const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, DEFAULT_TOOLBOX_POS, parseToolboxPos);
@@ -122,11 +127,12 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
     <BoardShortcuts open={helpOpen} onClose={() => setHelpOpen(false)} groups={groups} extra={extraShortcuts} />
   );
 
-  if (phone) {
+  if (phone && phoneMode === "hide" && layout !== "bar") return help;
+  if (phone || layout === "bar") {
     const all = groups.flatMap((g, gi) => g.tools.map((t, ti) => ({ t, sep: gi > 0 && ti === 0 })));
     return (
       <>
-        <div ref={boxRef} className="absolute inset-x-2 bottom-2 z-10 flex items-stretch gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1 shadow-lg backdrop-blur" data-board-toolbox>
+        <div ref={boxRef} className={`${layout === "bar" ? "relative" : "absolute inset-x-2 bottom-2 z-10 shadow-lg backdrop-blur"} flex items-stretch gap-0.5 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1`} data-board-toolbox>
           {all.map(({ t, sep }) => (
             <div key={t.key} className="flex flex-shrink-0 items-stretch">
               {sep ? <span aria-hidden className="mx-0.5 w-px self-stretch bg-slate-200" /> : null}
@@ -137,6 +143,38 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
               </button>
             </div>
           ))}
+        </div>
+        {help}
+      </>
+    );
+  }
+
+  if (layout === "rail") {
+    return (
+      <>
+        <div ref={boxRef} data-board-toolbox
+          className="absolute left-2 top-2 z-10 flex max-h-[calc(100%-1rem)] flex-col items-center gap-0.5 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur">
+          {groups.map((g, gi) => (
+            <div key={g.key} className="flex flex-col items-center gap-0.5">
+              {gi > 0 ? <div className="my-0.5 h-px w-6 bg-slate-200" /> : null}
+              {g.tools.map((t) => {
+                const keys = t.hotkey ?? t.hint;
+                return (
+                  <button key={t.key} type="button" onClick={() => run(t)} disabled={t.disabled} aria-pressed={t.active} aria-label={t.label}
+                    className={`group relative flex h-8 w-8 items-center justify-center rounded-lg disabled:opacity-40 ${t.active ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200" : "text-slate-600 hover:bg-slate-100"}`}>
+                    <Icon value={t.icon} size={17} />
+                    <RailTip label={t.label} keys={keys} />
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+          <div className="my-0.5 h-px w-6 bg-slate-200" />
+          <button type="button" onClick={() => setHelpOpen(true)} aria-label="ปุ่มลัดทั้งหมด"
+            className="group relative flex h-7 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100">
+            <Icon value="i:keyboard" size={15} />
+            <RailTip label="ปุ่มลัดทั้งหมด" keys="?" />
+          </button>
         </div>
         {help}
       </>
@@ -187,6 +225,15 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
       </div>
       {help}
     </>
+  );
+}
+
+/** ป้ายชื่อเครื่องมือข้างแถบ rail (ขึ้นตอนชี้ — ปุ่มแม่ต้องมี class group relative) */
+function RailTip({ label, keys }: { label: string; keys?: string }) {
+  return (
+    <span className="pointer-events-none absolute left-full top-1/2 z-20 ml-2 hidden -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-normal text-white shadow group-hover:flex group-focus-visible:flex">
+      {label}{keys ? <kbd className="rounded bg-white/15 px-1 font-sans text-[10px]">{keys}</kbd> : null}
+    </span>
   );
 }
 
