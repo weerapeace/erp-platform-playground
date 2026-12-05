@@ -29,23 +29,26 @@ export function b64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-/** คำสั่งที่อ่านจากไฟล์ → แผน (ย้ายให้จุดกึ่งกลางงาน = 0,0 · นับฝี/กระโดด/เปลี่ยนสี) */
+/** คำสั่งที่อ่านจากไฟล์ → แผน (ย้ายให้จุดกึ่งกลางงาน = 0,0 · นับฝี/กระโดด/เปลี่ยนสี/ตัดด้าย)
+ *   ตัดด้าย: คำสั่ง trim หรือกระโดดติดกันตั้งแต่ 3 ครั้ง (ไฟล์ .DST ไม่มีคำสั่งตัด — เครื่อง Tajima ตัดเมื่อเจอกระโดดต่อกัน) */
 export function planFromCmds(cmds: Cmd[], colors: string[]): EmbPlan {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const c of cmds) if (c.t === "stitch") { x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x); y1 = Math.max(y1, c.y); }
   if (!Number.isFinite(x0)) { x0 = y0 = x1 = y1 = 0; }
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const moved = cmds.map((c) => ({ ...c, x: c.x - cx, y: c.y - cy }));
-  let stitches = 0, jumps = 0, changes = 0;
+  let stitches = 0, jumps = 0, changes = 0, trims = 0, run = 0;
   const per: number[] = [0];
   for (const c of moved) {
+    if (c.t !== "jump") { if (run >= 3 && c.t !== "trim") trims++; run = 0; }
     if (c.t === "stitch") { stitches++; per[per.length - 1]++; }
-    else if (c.t === "jump") jumps++;
+    else if (c.t === "jump") { jumps++; run++; }
+    else if (c.t === "trim") trims++;
     else if (c.t === "color") { changes++; per.push(0); }
   }
   const blocks = per.map((n, i) => ({ color: colors[i] ?? FALLBACK[i % FALLBACK.length], thread: "", stitches: n, pieces: 0 }));
   return {
-    cmds: moved, colors: blocks, pieces: [], stitches, jumps, trims: 0, colorChanges: changes,
+    cmds: moved, colors: blocks, pieces: [], stitches, jumps, trims, colorChanges: changes,
     width: Math.round((x1 - x0) * 100) / 100, height: Math.round((y1 - y0) * 100) / 100,
     minutes: Math.round((stitches / 700 + changes * 0.5) * 10) / 10,
   };

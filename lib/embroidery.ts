@@ -62,7 +62,10 @@ export type EmbSettings = {
   /** ตัดส่วนที่ถูกสีอื่นปักทับ (ไม่ปักซ้อน) */ cut_overlap: boolean;
   /** เดินด้ายซ่อนใต้ชิ้นสีเดียวกันที่จะปักทับ แทนการตัดด้าย (B3) */ hide_travel: boolean;
   /** ลายถมเต็มทั้งงาน (B2) — ตั้งรายชิ้นทับได้ */ fill_pattern: FillPattern;
+  /** ทิศฝีถมอัตโนมัติ: diag = เฉียงตามรูปทรง (แบบเดิม) · along = ตามแนวยาวชิ้น ตั้ง/นอน (แบบช่าง · ชุด P) */ fill_dir: FillDir;
+  /** ช่องไฟขั้นต่ำระหว่างชิ้นสีเดียวกันที่อยู่ชิดกัน (มม.) — หดขอบชิ้นเข้าเผื่อผ้าดึง · 0 = ปิด (ชุด P) */ gap_mm: number;
 };
+export type FillDir = "diag" | "along";
 /**
  * ลายถมเต็ม (B2) = ตำแหน่งที่เข็มแทงในแต่ละแถว เรียงให้เกิดลายบนผิวงาน (แถวยังขนานกันเหมือนเดิม)
  *   standard = เหลื่อม 1/3 (เรียบ ไม่เห็นลาย) · brick = ก่ออิฐ · wave = คลื่น · diamond = ข้าวหลามตัด · radial = วงซ้อนจากกลางชิ้น
@@ -113,7 +116,7 @@ export const edgeless = (t: StitchType | ResolvedType) => t === "run" || t === "
 export const DEFAULTS = { fill_spacing: 0.45, satin_spacing: 0.4, fill_len: 3.5, run_len: 2.5, pull_comp: 0.2, angle: 45, trim_at: 4, fabric: "#ffffff", border_mm: 1.2, satin_split: 7 };
 /** ส่วนล่างที่ถูกตัดยังปักลึกเข้าไปใต้ชิ้นบนเท่านี้ (มม.) กันเห็นช่องผ้าตรงรอยต่อ */
 export const CUT_OVERLAP_MM = 0.4;
-export const LIMITS = { width_min: 5, width_max: 400, spacing_min: 0.2, spacing_max: 2, len_min: 1, len_max: 7, comp_max: 1, trim_min: 2, trim_max: 12, border_max: 4, split_min: 4, split_max: 12 };
+export const LIMITS = { gap_max: 1.5, width_min: 5, width_max: 400, spacing_min: 0.2, spacing_max: 2, len_min: 1, len_max: 7, comp_max: 1, trim_min: 2, trim_max: 12, border_max: 4, split_min: 4, split_max: 12 };
 /** สีพื้นผ้าที่เลือกได้เร็ว */
 export const FABRICS: { hex: string; th: string }[] = [
   { hex: "#ffffff", th: "ขาว" }, { hex: "#f3ead8", th: "ครีม" }, { hex: "#c8a97e", th: "กากี" }, { hex: "#7a4a2a", th: "น้ำตาล" },
@@ -121,6 +124,12 @@ export const FABRICS: { hex: string; th: string }[] = [
 ];
 /** ความกว้างเฉลี่ยที่ "อัตโนมัติ" เปลี่ยนจากซิกแซกเป็นถมเต็ม */
 export const AUTO_SATIN_MAX = 6;
+/** อัตโนมัติ: ชิ้นที่ออกมาเป็นซิกแซกแต่มีฝียาวเกินนี้ (มม.) = เปลี่ยนเป็นถมเต็ม (ชิ้นแคบโดยเฉลี่ยแต่บางช่วงกว้าง เช่น สามเหลี่ยม · ฝียาวเกี่ยวง่าย) */
+export const AUTO_SATIN_CAP = 7;
+/** แบบช่าง: ชิ้นซิกแซกที่เส้นกลางแตกกิ่งเกินนี้ (รูปซับซ้อน เช่น เสาชิงช้า+พื้น) และกว้างพอ = ถมเต็มแทน — ซิกแซกเลี้ยวตามกิ่งเยอะ ๆ ฝีจะแผ่ไม่เป็นระเบียบ */
+export const AUTO_SATIN_BRANCHES = 4;
+/** แบบช่าง: ซิกแซกยาวสุดไม่เกินนี้ (มม.) — ไฟล์ช่างจริงฝีซิกแซกแทบทั้งหมดสั้นกว่า 5 มม. (ยาวกว่านี้ใช้ถมแนวตั้ง/นอน) */
+export const PRO_SATIN_CAP = 5.5;
 /** ซิกแซกกว้างกว่านี้ ด้ายหลวม/เกี่ยวง่าย → แบ่งฝีกลางทาง */
 export const SATIN_SPLIT = 8;
 /** ฝีที่ยาวที่สุดที่ไฟล์ DST เขียนได้ใน 1 คำสั่ง (12.1 มม.) */
@@ -155,7 +164,7 @@ export function defaultSettings(pieces: BlockPiece[], widthMm: number): EmbSetti
     fill_spacing: DEFAULTS.fill_spacing, satin_spacing: DEFAULTS.satin_spacing, fill_len: DEFAULTS.fill_len,
     run_len: DEFAULTS.run_len, pull_comp: DEFAULTS.pull_comp, colors, color_order: colorsOf(pieces), piece_types: {},
     underlay: true, trim_at: DEFAULTS.trim_at, fabric: DEFAULTS.fabric, satin_follow: true, border_mm: DEFAULTS.border_mm,
-    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard",
+    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard", fill_dir: "diag", gap_mm: 0,
   };
 }
 
@@ -201,6 +210,8 @@ export function cleanSettings(raw: unknown, pieces: BlockPiece[]): EmbSettings {
     cut_overlap: o.cut_overlap !== false,
     hide_travel: o.hide_travel !== false,
     fill_pattern: isFillPattern(o.fill_pattern) ? o.fill_pattern : "standard",
+    fill_dir: o.fill_dir === "along" ? "along" : "diag",
+    gap_mm: r2(clamp(num(o.gap_mm, 0), 0, LIMITS.gap_max)),
   };
 }
 
@@ -248,6 +259,7 @@ export function pieceAngle(rings: Pt[][], type: ResolvedType, st: EmbSettings, c
     // ทิศฝีเข็ม = ทิศเส้นที่ลาก → แถวถมเต็มวิ่งตามเส้นนั้น
     if (d) return ((Math.atan2(d[1], d[0]) * 180) / Math.PI + 180) % 180;
   }
+  if (type === "fill" && st.fill_dir === "along") return alongAngle(rings);
   if (type === "fill" && st.fill_auto_angle !== false) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const ax = mainAxisDeg(rings), t = (-ax * Math.PI) / 180;
@@ -256,6 +268,132 @@ export function pieceAngle(rings: Pt[][], type: ResolvedType, st: EmbSettings, c
   }
   return colorAngle;
 }
+
+/**
+ * ทิศฝีถมแบบช่าง (ชุด P): ฝีวิ่งตามแนวยาวของชิ้น — ใกล้แนวนอน/ตั้งไม่เกิน 20° = ปัดเป็นนอน/ตั้งพอดี (ผิวเรียบสะท้อนแสงเท่ากันทั้งงาน)
+ *   ชิ้นค่อนข้างกลม/เหลี่ยมจัตุรัส (ยาว:กว้าง < 1.3) = ฝีแนวตั้ง แบบงานช่างตัวอย่าง (ตัวโบสถ์ · ต้นไม้)
+ */
+export function alongAngle(rings: Pt[][]): number {
+  const ax = mainAxisDeg(rings), t = (-ax * Math.PI) / 180;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const r of rings) for (const [x, y] of r) { const u = x * Math.cos(t) - y * Math.sin(t), v = x * Math.sin(t) + y * Math.cos(t); x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v); }
+  const ratio = y1 - y0 > 0 ? (x1 - x0) / (y1 - y0) : 99;
+  if (ratio < 1.3) return 90;
+  const a = Math.round(ax) % 180;
+  if (a <= 20 || a >= 160) return 0;
+  if (Math.abs(a - 90) <= 20) return 90;
+  return a;
+}
+
+/** จุดอยู่ในชิ้นไหม (ตามวิธีเติมสีของชิ้น) */
+export function pointInRings(rings: Pt[][], fill: FillRule, x: number, y: number): boolean {
+  let wind = 0, cross = 0;
+  for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if ((yi > y) !== (yj > y)) {
+      const xc = xj + ((y - yj) * (xi - xj)) / (yi - yj);
+      if (xc > x) { cross++; wind += yi > yj ? 1 : -1; }
+    }
+  }
+  return fill === "evenodd" ? cross % 2 === 1 : wind !== 0;
+}
+
+/**
+ * กันช่องไฟ (ชุด P): ชิ้นสีเดียวกันที่ขอบห่างกันน้อยกว่า gap + ชดเชยผ้าหด 2 ข้าง → ดึงปลายฝีช่วงนั้นถอยเข้าในชิ้นข้างละครึ่ง ให้ปักจริงยังเหลือช่องเท่า gap
+ *   (เดิมชดเชยผ้าหดยืดปลายฝีออกทุกด้าน วงซ้อน/ตัวหนังสือชิดกันเลยติดกันบนผ้า)
+ *   ไม่แก้รูปทรงชิ้น (แก้รูปทรงแล้วเส้นกลางของซิกแซกเพี้ยน ก้านตัว d หาย) — ขยับเฉพาะจุดแทงเข็มที่ใกล้ชิ้นข้างเคียง ถอยไปทางจุดข้าง ๆ (ข้ามแนวชิ้น)
+ *   ไม่ยุ่ง: ชิ้นต่างสีที่ชนกัน (ตั้งใจให้ชิด) · ชิ้นที่ชิดสนิท/ซ้อนกัน (รูปเดียวกัน เช่น ก้าน+ตัว d) · ถอยได้ไม่เกิน 45% ของฝีนั้น
+ *   คืนฟังก์ชัน (ลำดับชิ้น, บล็อก) → บล็อกใหม่
+ */
+export function gapKeeper(items: { rings: Pt[][]; fill: FillRule; color: string; on: boolean }[], gap: number, comp: number): (k: number, blocks: Pt[][]) => Pt[][] {
+  const reach = gap + 2 * comp;
+  if (!(gap > 0)) return (_k, b) => b;
+  // ตารางเส้นขอบ (ช่องละ 2 มม.) — หาเส้นขอบชิ้นอื่นที่ใกล้จุดได้เร็ว
+  const C = 2;
+  const grid = new Map<string, { k: number; a: Pt; b: Pt }[]>();
+  items.forEach((t, k) => {
+    if (!t.on) return;
+    for (const r of t.rings) for (let i = 0; i < r.length; i++) {
+      const a = r[i], b = r[(i + 1) % r.length];
+      const gx0 = Math.floor((Math.min(a[0], b[0]) - reach) / C), gx1 = Math.floor((Math.max(a[0], b[0]) + reach) / C);
+      const gy0 = Math.floor((Math.min(a[1], b[1]) - reach) / C), gy1 = Math.floor((Math.max(a[1], b[1]) + reach) / C);
+      for (let gx = gx0; gx <= gx1; gx++) for (let gy = gy0; gy <= gy1; gy++) { const key = gx + ":" + gy; const l = grid.get(key); if (l) l.push({ k, a, b }); else grid.set(key, [{ k, a, b }]); }
+    }
+  });
+  const segDist = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const L = dx * dx + dy * dy || 1e-12; const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); return Math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1]); };
+  /** ระยะถึงชิ้นสีเดียวกันที่ใกล้สุด (ไม่นับชิ้นตัวเอง) · ชิ้นที่ชิดสนิท/ซ้อนกับชิ้นนี้ไม่นับ */
+  const touching = new Map<number, Set<number>>();
+  const touches = (k: number, j: number) => {
+    let s = touching.get(k);
+    if (!s) { s = new Set(); touching.set(k, s); }
+    return s.has(j);
+  };
+  const gapAt = (k: number, p: Pt): number => {
+    const cell = grid.get(Math.floor(p[0] / C) + ":" + Math.floor(p[1] / C));
+    if (!cell) return Infinity;
+    let d = Infinity, who = -1;
+    for (const s of cell) {
+      if (s.k === k || items[s.k].color !== items[k].color || touches(k, s.k)) continue;
+      const dd = segDist(p, s.a, s.b);
+      if (dd < d) { d = dd; who = s.k; }
+    }
+    if (who >= 0 && pointInRings(items[who].rings, items[who].fill, p[0], p[1])) {
+      // ปลายฝีล้ำเข้าชิ้นข้างเคียง: ยังอยู่ในชิ้นตัวเอง = สองชิ้นซ้อนกันจริง (ไม่ใช่ช่องไฟ) · อยู่นอกชิ้นตัวเอง = ล้ำเพราะชดเชยผ้าหด → ดึงกลับ (ระยะติดลบ)
+      return pointInRings(items[k].rings, items[k].fill, p[0], p[1]) ? Infinity : -d;
+    }
+    return d;
+  };
+  // ชิ้นที่ขอบชิดสนิท (ห่างไม่ถึง TOUCH_MM สักจุด) = รูปเดียวกัน → ไม่กันช่องระหว่างคู่นี้
+  items.forEach((t, k) => {
+    if (!t.on) return;
+    for (const r of t.rings) for (const p of r) {
+      const cell = grid.get(Math.floor(p[0] / C) + ":" + Math.floor(p[1] / C));
+      if (!cell) continue;
+      for (const s of cell) if (s.k !== k && items[s.k].color === t.color && segDist(p, s.a, s.b) < TOUCH_MM) { touches(k, s.k); touching.get(k)!.add(s.k); }
+    }
+  });
+  return (k, blocks) => {
+    if (!items[k]?.on) return blocks;
+    return blocks.map((b) => b.map((p, i) => {
+      const d = gapAt(k, p);
+      if (!(d < reach)) return p;
+      const inset = comp + (gap - d) / 2;
+      if (!(inset > 0.01)) return p;
+      const a = b[i - 1] ?? b[i + 1], c = b[i + 1] ?? b[i - 1];
+      if (!a || !c) return p;
+      const tx = (a[0] + c[0]) / 2 - p[0], ty = (a[1] + c[1]) / 2 - p[1];
+      const L = Math.hypot(tx, ty);
+      if (L < 0.05) return p;
+      const m = Math.min(inset, L * 0.45);
+      return [p[0] + (tx / L) * m, p[1] + (ty / L) * m] as Pt;
+    }));
+  };
+}
+
+/**
+ * ปุ่ม "ปักแบบช่างมืออาชีพ" (ชุด P · 2026-12-05) — เทียบจากไฟล์ช่างจริง (good goods 7,973 ฝี):
+ *   ส่วนแคบ = ซิกแซกตามโค้ง · ส่วนกว้าง = ถมฝีขนานแนวตั้ง/นอน · ไม่เดินขอบรอบชิ้น · ถมถี่ 0.4 มม. · กันช่องไฟ 0.6 มม.
+ *   ล้างชนิดฝี ถม/ซิกแซก ที่ตั้งรายชิ้นและมุม/ความแน่น/ขอบรายชิ้น (เส้นทิศที่ลากไว้ยังอยู่) · ไม่แตะ เดินเส้น/ผ้าติด/ไม่ปัก
+ */
+export const PRO_GAP_MM = 0.6;
+const TOUCH_MM = 0.12;
+export function proSettings(st: EmbSettings): EmbSettings {
+  const colors: Record<string, ColorSetting> = {};
+  for (const [c, v] of Object.entries(st.colors)) colors[c] = v.type === "fill" || v.type === "satin" ? { ...v, type: "auto" } : v;
+  const piece_types: Record<string, StitchType> = {};
+  for (const [id, t] of Object.entries(st.piece_types)) if (t !== "fill" && t !== "satin" && t !== "auto") piece_types[id] = t;
+  const piece_opts: Record<string, PieceOpt> = {};
+  for (const [id, po] of Object.entries(st.piece_opts)) {
+    const { angle: _a, spacing: _s, edge: _e, edge_mm: _m, pattern: _p, ...keep } = po;
+    if (Object.keys(keep).length) piece_opts[id] = keep;
+  }
+  return {
+    ...st, colors, piece_types, piece_opts,
+    border_mm: 0, fill_dir: "along", gap_mm: PRO_GAP_MM, fill_spacing: Math.min(st.fill_spacing, 0.4),
+    underlay: true, satin_follow: true, fill_auto_angle: true, fill_pattern: "standard",
+  };
+}
+export const isProSettings = (st: EmbSettings) => st.border_mm === 0 && st.fill_dir === "along" && st.gap_mm > 0;
 
 // ───────── เรขาคณิต ─────────
 
@@ -575,7 +713,7 @@ function fillEdge(rings: Pt[][], fill: FillRule, st: EmbSettings, width: number,
  *   ฝีรองพื้น (underlay): ถมเต็ม = แถวห่าง 2.5 มม. ตั้งฉากกับแถวจริง หดจากขอบ 0.5 มม. · ซิกแซก = ซิกแซกห่าง 1.6 มม. หดจากขอบ 0.4 มม.
  *   ส่วนแคบกว่า ~1.2 มม. ไม่ใส่ฝีรองพื้น (หดแล้วไม่เหลือ)
  */
-export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, stIn: EmbSettings, angleDeg: number, po: { lines?: DirLine[]; spacing?: number; underlay?: boolean; edge?: EdgeMode; edge_mm?: number; ul?: UlLayer[]; pattern?: FillPattern } = {}, covers: Cover[] = []): { under: Pt[][]; top: Pt[][]; edge: Pt[][] } {
+export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, stIn: EmbSettings, angleDeg: number, po: { lines?: DirLine[]; spacing?: number; underlay?: boolean; edge?: EdgeMode; edge_mm?: number; ul?: UlLayer[]; pattern?: FillPattern } = {}, covers: Cover[] = []): { under: Pt[][]; top: Pt[][]; edge: Pt[][]; branches?: number } {
   if (type === "skip" || !rings.length) return { under: [], top: [], edge: [] };
   // ค่ารายชิ้นทับค่าทั้งงาน (ความแน่น · ฝีรองพื้น)
   const st: EmbSettings = { ...stIn, ...(po.spacing != null ? (type === "satin" ? { satin_spacing: po.spacing } : { fill_spacing: po.spacing }) : {}), ...(po.underlay != null ? { underlay: po.underlay } : {}) };
@@ -672,6 +810,12 @@ function nearEdge(rings: Pt[][], x: number, y: number, tol: number): boolean {
 /** ทั้งงาน → คำสั่งเครื่องปัก (มม. · จุดกึ่งกลางงาน = 0,0 · แกน y ชี้ลง) — คิดเฉพาะชิ้นที่เลือกปัก */
 /** จุดเริ่มของแต่ละสี (ตัวหาลำดับลดตัดด้ายลองทุกมุม) · tl = ซ้ายบน (ค่าเริ่ม) */
 export type PlanStart = "tl" | "tr" | "bl" | "br" | "l" | "t";
+/** ฝียาวสุดในชุดบล็อก (มม.) */
+function maxStitch(blocks: Pt[][]): number {
+  let m = 0;
+  for (const b of blocks) for (let i = 1; i < b.length; i++) m = Math.max(m, Math.hypot(b[i][0] - b[i - 1][0], b[i][1] - b[i - 1][1]));
+  return m;
+}
 export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?: PlanStart } = {}): EmbPlan {
   const active = pieces.filter(isActive);
   const box = designBox(active);
@@ -772,9 +916,11 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
     const lines = (po.lines ?? []).map(([x1, y1, x2, y2]) => [...toPlan(x1, y1), ...toPlan(x2, y2)] as DirLine);
     const angle = pieceAngle(rings, type, st, cs?.angle ?? DEFAULTS.angle, po, lines);
     const pb: BoxMm = { x: (p.ax - box.x) * scale - cx, y: (p.ay - box.y) * scale - cy, w: p.ow * scale, h: p.oh * scale };
-    const blocks: { under: Pt[][]; top: Pt[][]; edge: Pt[][] } = { under: [], top: [], edge: [] };
-    return { p, color, rings, width, type, blocks, pb, po, lines, angle, run: 0 };
+    const blocks: { under: Pt[][]; top: Pt[][]; edge: Pt[][]; branches?: number } = { under: [], top: [], edge: [] };
+    const auto = cs?.on !== false && (st.piece_types[p.id] ?? cs?.type ?? "auto") === "auto";
+    return { p, color, rings, width, type, blocks, pb, po, lines, angle, run: 0, auto };
   });
+
   type Prep = (typeof prepAll)[number];
   // ลำดับปัก: ตั้งเอง (sequence) = ปักตามนั้นเป๊ะ เปลี่ยนสีเมื่อสีต่างจากชิ้นก่อน · ไม่ตั้ง = ตามลำดับสี แล้วใกล้สุดก่อน
   const runs: { color: string; items: Prep[]; fixed: boolean }[] = [];
@@ -794,7 +940,20 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
     const covers: Cover[] = st.cut_overlap !== false && t.type === "fill" && !t.po.keep_under
       ? prepAll.filter((q) => q.run > t.run && q.color !== t.color && (q.type === "fill" || q.type === "satin" || q.type === "applique") && overlaps(q.pb, t.pb)).map((q) => ({ rings: q.rings, fill: q.p.fill }))
       : [];
-    Object.assign(t.blocks, pieceBlocks(t.rings, t.p.fill, t.type, st, t.angle, { lines: t.lines, spacing: t.po.spacing, underlay: t.po.underlay, edge: t.po.edge, edge_mm: t.po.edge_mm, ul: t.po.ul, pattern: t.po.pattern }, covers));
+    const po = { lines: t.lines, spacing: t.po.spacing, underlay: t.po.underlay, edge: t.po.edge, edge_mm: t.po.edge_mm, ul: t.po.ul, pattern: t.po.pattern };
+    Object.assign(t.blocks, pieceBlocks(t.rings, t.p.fill, t.type, st, t.angle, po, covers));
+    // อัตโนมัติ: ซิกแซกที่มีฝียาวเกิน AUTO_SATIN_CAP → เปลี่ยนเป็นถมเต็ม (ชิ้นแคบโดยเฉลี่ยแต่บางช่วงกว้าง)
+    const pro = st.fill_dir === "along";
+    if (t.auto && t.type === "satin" && (maxStitch(t.blocks.top) > AUTO_SATIN_CAP || (pro && t.width > 1.5 && (maxStitch(t.blocks.top) > PRO_SATIN_CAP || (t.blocks.branches ?? 0) > AUTO_SATIN_BRANCHES)))) {
+      t.type = "fill";
+      t.angle = pieceAngle(t.rings, "fill", st, st.colors[t.color]?.angle ?? DEFAULTS.angle, t.po, t.lines);
+      Object.assign(t.blocks, pieceBlocks(t.rings, t.p.fill, "fill", st, t.angle, po, covers));
+    }
+  }
+  // กันช่องไฟ (ชุด P): ถอยปลายฝีที่ชิดชิ้นสีเดียวกันข้างเคียง (หลังรู้ชนิดฝีจริงของทุกชิ้นแล้ว)
+  if (st.gap_mm > 0) {
+    const keep = gapKeeper(prepAll.map((t) => ({ rings: t.rings, fill: t.p.fill, color: t.color, on: t.type === "fill" || t.type === "satin" })), st.gap_mm, st.pull_comp);
+    prepAll.forEach((t, k) => { t.blocks.top = keep(k, t.blocks.top); t.blocks.edge = keep(k, t.blocks.edge); });
   }
 
   let first = true;
@@ -1088,4 +1247,18 @@ export function optimizeSequence(pieces: BlockPiece[], st: EmbSettings, budgetMs
     }
   }
   return { sequence: seq, before: now.trims, after: best.trims, beforeStitches: now.stitches, afterStitches: best.stitches };
+}
+
+/** สรุปคุณภาพฝีของแผน (เทียบกับไฟล์ช่าง · ชุด P) — ความยาวด้าย (ม.) · ฝีเฉลี่ย/ยาวสุด (มม.) · จำนวนฝียาวเกิน 7 มม. (ด้ายหลวมเกี่ยวง่าย) */
+export function planQuality(plan: EmbPlan): { threadM: number; avg: number; max: number; long: number } {
+  let len = 0, n = 0, max = 0, long = 0;
+  let px = 0, py = 0, has = false;
+  for (const c of plan.cmds) {
+    if (c.t === "stitch" && has) {
+      const d = Math.hypot(c.x - px, c.y - py);
+      if (d > 0) { len += d; n++; if (d > max) max = d; if (d > AUTO_SATIN_CAP) long++; }
+    }
+    if (c.t === "stitch" || c.t === "jump") { px = c.x; py = c.y; has = true; }
+  }
+  return { threadM: len / 1000, avg: n ? len / n : 0, max, long };
 }

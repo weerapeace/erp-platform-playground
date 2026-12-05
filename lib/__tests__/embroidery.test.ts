@@ -6,7 +6,9 @@ import { buildExp, buildJef, readExpOrJef } from "@/lib/embroidery-formats";
 import {
   buildDst, buildPlan, cleanSettings, defaultSettings, dstDecode, dstFileName, dstRecord, flattenOps, meanWidth,
   pickGroups, pieceAt, pieceWarning, readDst, scanSegments, warningGroups, FILL_PATTERNS, type FillPattern,
+  alongAngle, isProSettings, planQuality, proSettings, PRO_GAP_MM,
 } from "@/lib/embroidery";
+import { applySplit, cutBaseId, mergeCut, splitPiece } from "@/lib/embroidery-edit";
 
 const rect = (id: string, x: number, y: number, w: number, h: number, color?: string): BlockPiece => ({
   id, name: id, fill: "nonzero", on: true, ow: w, oh: h, w, h, ax: x, ay: y,
@@ -578,5 +580,68 @@ describe("ชุด B: ผ้าติด (appliqué)", () => {
   it("ชิ้นเล็กกว่า 8 มม. = เตือน", () => {
     const p2 = buildPlan(ps, { ...base, piece_types: { b: "applique" } });
     expect(p2.pieces.find((p) => p.id === "b")!.warn).toMatch(/ผ้าติด/);
+  });
+});
+
+describe("ชุด P: ปักแบบช่าง", () => {
+  it("ทิศถมตามรูป: กว้าง = แนวนอน · ตั้ง/จตุรัส = แนวตั้ง", () => {
+    const r = (w: number, h: number): [number, number][][] => [[[0, 0], [w, 0], [w, h], [0, h]]];
+    expect(alongAngle(r(40, 10))).toBe(0);
+    expect(alongAngle(r(10, 40))).toBe(90);
+    expect(alongAngle(r(20, 20))).toBe(90);
+  });
+  it("proSettings: ล้างค่าตั้งรายชิ้น (เก็บเส้นทิศ) · ไม่เดินขอบ · ถมตามรูป · กันช่องไฟ", () => {
+    const ps = [rect("a", 0, 0, 40, 20, "#185fa5")];
+    const st0 = defaultSettings(ps, 40);
+    const st = proSettings({ ...st0, border_mm: 0.4, piece_types: { a: "fill" }, piece_opts: { a: { angle: 30, lines: [[0, 0, 1, 1]] } as never } });
+    expect(isProSettings(st0)).toBe(false);
+    expect(isProSettings(st)).toBe(true);
+    expect(st.piece_types.a).toBeUndefined();
+    expect((st.piece_opts.a as { angle?: number; lines?: unknown }).angle).toBeUndefined();
+    expect((st.piece_opts.a as { lines?: unknown }).lines).toBeTruthy();
+    expect(st.gap_mm).toBe(PRO_GAP_MM);
+    expect(st.fill_spacing).toBeLessThanOrEqual(0.4);
+    expect(cleanSettings(st, ps).fill_dir).toBe("along");
+  });
+  it("แบบช่าง: ไม่มีฝียาวเกิน 7 มม. ในชิ้นอัตโนมัติ", () => {
+    const ps = [rect("a", 0, 0, 40, 20, "#185fa5"), rect("b", 0, 25, 30, 3, "#185fa5"), rect("c", 0, 32, 9, 9, "#185fa5")];
+    const plan = buildPlan(ps, proSettings(defaultSettings(ps, 40)));
+    expect(plan.stitches).toBeGreaterThan(100);
+    expect(planQuality(plan).long).toBe(0);
+  });
+  it("กันช่องไฟ: ชิ้นสีเดียวกันห่าง 0.2 มม. → ปลายฝีถอยออกจากกัน", () => {
+    const ps = [rect("a", 0, 0, 20, 10, "#000000"), rect("b", 20.2, 0, 20, 10, "#000000")];
+    const base = { ...defaultSettings(ps, 40.2), border_mm: 0, piece_types: { a: "fill", b: "fill" } } as ReturnType<typeof defaultSettings>;
+    // ปลายฝีที่ชิดรอยต่อ (ภาพจัดกลาง 0,0 = รอยต่อ) ต้องลดลงมาก
+    const nearSeam = (gap: number) => buildPlan(ps, { ...base, fill_dir: "along", gap_mm: gap }).cmds.filter((c) => c.t === "stitch" && Math.abs(c.x) < 0.25).length;
+    expect(nearSeam(0)).toBeGreaterThan(20);
+    expect(nearSeam(0.6)).toBeLessThan(nearSeam(0) / 2);
+  });
+  it("มีดตัดชิ้น → 2 ชิ้น · รวมกลับได้ชิ้นเดิม ฝีเท่าเดิม", () => {
+    const p = rect("a", 0, 0, 40, 20, "#185fa5");
+    const st = defaultSettings([p], 40);
+    const halves = splitPiece(p, [20, -5, 20, 25], new Set(["a"]));
+    expect(halves).not.toBeNull();
+    const [h1, h2] = halves!;
+    expect(cutBaseId(h1.id)).toBe("a");
+    expect(cutBaseId(h2.id)).toBe("a");
+    const cut = applySplit([p], st, "a", halves!);
+    expect(cut.pieces).toHaveLength(2);
+    expect(splitPiece(p, [-5, 0, -5, 10], new Set())).toBeNull();
+    const back = mergeCut(cut.pieces, cut.settings, h1.id);
+    expect(back?.pieces).toHaveLength(1);
+    expect(back?.id).toBe("a");
+    const s0 = buildPlan([p], st).stitches, s1 = buildPlan(back!.pieces, back!.settings).stitches;
+    expect(Math.abs(s1 - s0) / s0).toBeLessThan(0.03);
+  });
+});
+
+describe("ไฟล์ร้าน: นับตัดด้าย", () => {
+  it(".DST ไม่มีคำสั่งตัด → กระโดดติดกัน ≥3 ครั้ง = ตัด 1 ครั้ง · กระโดดเดี่ยวไม่นับ", async () => {
+    const { planFromCmds } = await import("@/lib/embroidery-shop");
+    const S = (x: number) => ({ t: "stitch" as const, x, y: 0 }), J = (x: number) => ({ t: "jump" as const, x, y: 0 });
+    const p = planFromCmds([S(0), S(1), J(2), S(3), J(5), J(8), J(11), S(12), S(13), J(14), J(15), J(16), J(17), S(18), { t: "end", x: 18, y: 0 }], []);
+    expect(p.trims).toBe(2);
+    expect(p.jumps).toBe(8);
   });
 });

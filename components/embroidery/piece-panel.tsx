@@ -11,7 +11,7 @@ import { useState } from "react";
 import { fmtNum } from "./shared";
 import { ThreadPalette } from "./thread-palette";
 
-export type EditTool = "select" | "dir" | "node";
+export type EditTool = "select" | "dir" | "node" | "knife";
 export type SimilarBy = "color" | "type" | "width";
 type OptPatch = Partial<Record<keyof PieceOpt, PieceOpt[keyof PieceOpt] | null>>;
 
@@ -19,12 +19,13 @@ type OptPatch = Partial<Record<keyof PieceOpt, PieceOpt[keyof PieceOpt] | null>>
 const MIXED = Symbol("mixed");
 function common<T>(vals: T[]): T | typeof MIXED { return vals.every((v) => v === vals[0]) ? vals[0] : MIXED; }
 
-export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onType, onOpt, onReset, onClose, sameCount, onColor, onSimilar }: {
+export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onType, onOpt, onReset, onClose, sameCount, onColor, onSimilar, onMerge }: {
   infos: PieceInfo[]; opts: PieceOpt[]; typeSets: (StitchType | undefined)[]; canEdit: boolean;
   /** จำนวนชิ้นที่ใช้สีเดียวกับชิ้นแรก · onColor(สีใหม่, ชื่อด้าย, เปลี่ยนทั้งกลุ่มสี) */ sameCount: number; onColor: (hex: string, label: string | null, all: boolean) => void;
   tool: EditTool; setTool: (t: EditTool) => void;
   onType: (t: StitchType | null) => void; onOpt: (patch: OptPatch) => void; onReset: () => void; onClose: () => void;
   /** เลือกชิ้นที่คล้ายชิ้นแรก (สีเดียวกัน / ชนิดฝีเดียวกัน / กว้างพอ ๆ กัน) */ onSimilar: (by: SimilarBy) => void;
+  /** ชิ้นที่ตัดมา (มีดตัดชิ้น) — รวมกลับเป็นชิ้นเดิม · ไม่ส่ง = ไม่ใช่ชิ้นที่ตัดมา */ onMerge?: () => void;
 }) {
   const chip = (on: boolean) => `rounded-lg border px-2.5 py-1 text-xs ${on ? "border-indigo-400 bg-white font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const info = infos[0];
@@ -199,11 +200,18 @@ export function PiecePanel({ infos, opts, typeSets, canEdit, tool, setTool, onTy
               <Icon name="design" /> {tool === "node" ? "กำลังแก้จุด (กดอีกครั้ง = เสร็จ)" : "แก้จุดรูปทรง"}
             </button>
           )}
-          {many && <span className="text-[11px] text-slate-400">ลากทิศฝี/แก้จุด ทำได้ทีละชิ้น</span>}
+          {!many && info.type !== "skip" && (
+            <button type="button" onClick={() => setTool(tool === "knife" ? "select" : "knife")} className={chip(tool === "knife")}>
+              <Icon value="i:scissors" /> {tool === "knife" ? "กำลังตัดชิ้น (กดอีกครั้ง = เลิก)" : "ตัดชิ้น"}
+            </button>
+          )}
+          {!many && onMerge && <button type="button" onClick={onMerge} className={chip(false)}><Icon value="i:link" /> รวมกลับเป็นชิ้นเดิม</button>}
+          {many && <span className="text-[11px] text-slate-400">ลากทิศฝี/แก้จุด/ตัด ทำได้ทีละชิ้น</span>}
           {custom && <button type="button" onClick={onReset} className="ml-auto text-slate-500 underline">{many ? "ล้างค่าทุกชิ้นที่เลือก" : "ล้างค่าชิ้นนี้"}</button>}
         </div>
       )}
       {tool === "dir" && <p className="mt-1.5 text-[11px] text-indigo-700">ลากเส้นบนชิ้นนี้ตามทิศที่อยากให้ฝีเข็มวาง · ลากหลายเส้นได้ ฝีจะค่อย ๆ หมุนตามเส้นที่ใกล้ที่สุด</p>}
+      {tool === "knife" && <p className="mt-1.5 text-[11px] text-rose-700">ลากเส้นผ่านชิ้นนี้ตรงที่อยากแยก (เส้นยาวต่อไปทั้งแนว) → ได้ 2 ชิ้น ตั้งชนิดฝี/ทิศแยกกันได้ · ย้อนกลับได้ (Ctrl+Z) หรือกด "รวมกลับเป็นชิ้นเดิม"</p>}
       {tool === "node" && <p className="mt-1.5 text-[11px] text-indigo-700">ลากจุดสีขาวที่ขอบชิ้นเพื่อแก้รูปทรง (เช่น ทำเส้นให้หนาขึ้น) · ปล่อยเมาส์แล้วระบบคำนวณฝีใหม่</p>}
     </div>
   );

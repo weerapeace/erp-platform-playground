@@ -8,6 +8,7 @@ import { useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { b64ToBytes, bytesToB64, readShopFile, SHOP_ACCEPT, SHOP_MAX_BYTES } from "@/lib/embroidery-shop";
+import { planQuality, type EmbPlan } from "@/lib/embroidery";
 import { API, api, downloadShopFile, fmtNum, thaiDate, type Design } from "./shared";
 
 /** แผนฝีเข็มของไฟล์ร้าน (สำหรับภาพตัวอย่าง) · colorsHint = สีของงาน (ไฟล์ .DST ไม่มีสี) */
@@ -29,8 +30,9 @@ export async function readShopUpload(file: File): Promise<{ name: string; b64: s
   return { name: file.name, b64: bytesToB64(bytes) };
 }
 
-export function ShopFilePanel({ design, canEdit, showing, onShow, onChange }: {
+export function ShopFilePanel({ design, canEdit, showing, onShow, onChange, ours }: {
   design: Design; canEdit: boolean; showing: boolean; onShow: (v: boolean) => void; onChange: (d: Design) => void;
+  /** แผนของเรา → ตารางเทียบกับไฟล์ช่าง (ชุด P) */ ours?: EmbPlan | null;
 }) {
   const toast = useToast();
   const ref = useRef<HTMLInputElement>(null);
@@ -87,14 +89,47 @@ export function ShopFilePanel({ design, canEdit, showing, onShow, onChange }: {
             {canEdit && <button type="button" disabled={busy} onClick={() => ref.current?.click()} className={btn}><Icon name="refresh" /> เปลี่ยนไฟล์</button>}
             {canEdit && <button type="button" disabled={busy} onClick={() => void remove()} className={`${btn} text-red-600`}><Icon name="trash" /> ลบ</button>}
           </div>
+          {plan && ours && <CompareTable shop={plan} ours={ours} />}
         </>
       ) : (
         <>
-          <p className="text-[11px] text-slate-500">ถ้าให้ร้านปักทำไฟล์ (ตีบล็อก) ให้ เก็บไฟล์ .DST / .PES ที่ร้านส่งกลับไว้ที่นี่ — ดูภาพฝีเข็มได้ และใช้ซ้ำครั้งหน้า</p>
+          <p className="text-[11px] text-slate-500">ถ้าให้ร้านปักทำไฟล์ (ตีบล็อก) ให้ เก็บไฟล์ .DST / .PES ที่ร้านส่งกลับไว้ที่นี่ — ดูภาพฝีเข็มได้ เทียบกับของเรา และใช้ซ้ำครั้งหน้า</p>
           {canEdit && <button type="button" disabled={busy} onClick={() => ref.current?.click()} className={`${btn} mt-2`}><Icon name="upload" /> {busy ? "กำลังอัปโหลด…" : "อัปโหลดไฟล์จากร้าน"}</button>}
         </>
       )}
       <input ref={ref} type="file" accept={SHOP_ACCEPT} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
     </section>
+  );
+}
+
+/** ตารางเทียบไฟล์ช่าง vs ของเรา — ตัวเลขที่บอก "แน่น/สวย" ได้จริง */
+function CompareTable({ shop, ours }: { shop: EmbPlan; ours: EmbPlan }) {
+  const a = useMemo(() => planQuality(shop), [shop]);
+  const b = useMemo(() => planQuality(ours), [ours]);
+  const rows: [string, string, string, boolean][] = [
+    ["ฝีเข็ม", fmtNum(shop.stitches), fmtNum(ours.stitches), Math.abs(ours.stitches - shop.stitches) / Math.max(1, shop.stitches) > 0.25],
+    ["ตัดด้าย", fmtNum(shop.trims), fmtNum(ours.trims), ours.trims > shop.trims * 1.5 + 5],
+    ["ความยาวด้าย", `${a.threadM.toFixed(1)} ม.`, `${b.threadM.toFixed(1)} ม.`, b.threadM < a.threadM * 0.8],
+    ["ฝีเฉลี่ย", `${a.avg.toFixed(2)} มม.`, `${b.avg.toFixed(2)} มม.`, false],
+    ["ฝียาวเกิน 7 มม.", fmtNum(a.long), fmtNum(b.long), b.long > a.long + 5],
+    ["ขนาด", `${(shop.width / 10).toFixed(1)}×${(shop.height / 10).toFixed(1)} ซม.`, `${(ours.width / 10).toFixed(1)}×${(ours.height / 10).toFixed(1)} ซม.`, Math.abs(ours.width - shop.width) > 3],
+  ];
+  return (
+    <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
+      <div className="bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600">เทียบกับของเรา</div>
+      <table className="w-full text-xs">
+        <thead><tr className="text-[11px] text-slate-400"><th className="px-2 py-1 text-left font-normal"></th><th className="px-2 py-1 text-right font-normal">ไฟล์ร้าน</th><th className="px-2 py-1 text-right font-normal">ของเรา</th></tr></thead>
+        <tbody>
+          {rows.map(([k, x, y, bad]) => (
+            <tr key={k} className="border-t border-slate-100">
+              <td className="px-2 py-1 text-slate-500">{k}</td>
+              <td className="px-2 py-1 text-right tabular-nums text-slate-700">{x}</td>
+              <td className={`px-2 py-1 text-right tabular-nums ${bad ? "font-medium text-amber-700" : "text-slate-700"}`}>{y}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="border-t border-slate-100 px-2 py-1 text-[10px] text-slate-400">สีส้ม = ต่างจากไฟล์ร้านมาก · กด "ดูภาพไฟล์ร้าน" สลับดูฝีจริงบนกระดาน</div>
+    </div>
   );
 }

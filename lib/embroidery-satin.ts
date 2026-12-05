@@ -324,7 +324,7 @@ export function dirAt(lines: DirLine[], p: Pt, soft = 0.25): Pt | null {
  *   lines = เส้นทิศฝีเข็มที่ลากเอง (ฝีวางตามเส้น แทนตั้งฉากกับเส้นกลาง)
  * คืน null = ทำไม่ได้ (ให้ใช้ซิกแซกทิศเดียวแทน)
  */
-export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: number; comp: number; underlay: boolean; meanWidth: number; lines?: DirLine[]; /** ชั้นฝีรองพื้นที่ตั้งเอง (ไม่ส่ง = ตามความกว้าง) */ layers?: UlLayer[]; /** ขาซิกแซกยาวเกินนี้แตกฝี (มม.) */ split?: number }): { under: Pt[][]; top: Pt[][] } | null {
+export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: number; comp: number; underlay: boolean; meanWidth: number; lines?: DirLine[]; /** ชั้นฝีรองพื้นที่ตั้งเอง (ไม่ส่ง = ตามความกว้าง) */ layers?: UlLayer[]; /** ขาซิกแซกยาวเกินนี้แตกฝี (มม.) */ split?: number }): { under: Pt[][]; top: Pt[][]; /** จำนวนเส้นกลาง (ชิ้นแตกกิ่งเยอะ = รูปซับซ้อน) */ branches: number } | null {
   const mw = Math.max(0.3, opts.meanWidth);
   const g = rasterize(rings, fill, Math.min(0.25, Math.max(0.03, mw / 7)));
   if (!g) return null;
@@ -450,7 +450,7 @@ export function turningSatin(rings: Pt[][], fill: FillRule, opts: { spacing: num
     }
   }
   if (!top.length) return null;
-  return { under, top };
+  return { under, top, branches: paths.length };
 }
 
 /**
