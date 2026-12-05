@@ -19,7 +19,7 @@ import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/comp
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -64,7 +64,7 @@ export function PlanEditor({ id }: { id: string }) {
     try {
       const p = await api<PlanFull>(`${API}/plans/${id}`);
       const d: Doc = { name: p.name, note: p.note ?? "", bags: p.bags ?? [], items: p.items ?? [], settings: { showAllow: p.settings?.showAllow !== false, snap: p.settings?.snap ?? 0 } };
-      setPlan(p); setPatterns(Object.fromEntries((p.patterns ?? []).map((x) => [x.id, x])));
+      setPlan(p); setPatterns(Object.fromEntries((p.patterns ?? []).map((x) => [x.id, { ...x, pieces: withAutoNames(x.pieces ?? []) }])));
       setDoc(d); setSaved(docKey(d)); past.current = []; future.current = [];
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
   }, [id]);
@@ -136,7 +136,7 @@ export function PlanEditor({ id }: { id: string }) {
       const need = [...new Set(rows.filter((r) => !patterns[r.row.id]).map((r) => r.row.id))];
       let more: Pattern[] = [];
       if (need.length) more = await api<Pattern[]>(`${API}/patterns?ids=${need.join(",")}&full=1`);
-      const next = { ...patterns, ...Object.fromEntries(more.map((p) => [p.id, p])) };
+      const next = { ...patterns, ...Object.fromEntries(more.map((p) => [p.id, { ...p, pieces: withAutoNames(p.pieces ?? []) }])) };
       setPatterns(next);
       apply((d) => {
         const bags = [...d.bags];

@@ -9,7 +9,7 @@ import { PrintFrame, PrintDocLinkButton, printReportHtmlInNewWindow } from "@/co
 import { usePrintLog } from "@/components/report/use-print-log";
 import { Icon } from "@/components/icon";
 import { docFileName } from "@/lib/print-filename";
-import { bagPieces, materialSummary, placeAll, resolvePins, viewsOf } from "@/lib/fabric-lay";
+import { bagPieces, withAutoNames, materialSummary, placeAll, resolvePins, viewsOf } from "@/lib/fabric-lay";
 import { renderBagSummary } from "./summary-image";
 import { API, api, bagImgUrl, imgUrl, type PlanFull } from "./shared";
 
@@ -29,7 +29,7 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
         setPlan(p);
         const f = p.fabric;
         if (!f?.image_key || !f.width_cm || !f.height_cm) throw new Error("ผ้าของแผนนี้ยังไม่ตั้งสเกล");
-        const pats = Object.fromEntries((p.patterns ?? []).map((x) => [x.id, x]));
+        const pats = Object.fromEntries((p.patterns ?? []).map((x) => [x.id, { ...x, pieces: withAutoNames(x.pieces ?? []) }]));
         const placed = placeAll(p.items ?? [], p.bags ?? [], pats, true);
         const out: { label: string; url: string }[] = [];
         for (const b of p.bags ?? []) {

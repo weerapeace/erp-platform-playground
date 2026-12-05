@@ -188,7 +188,7 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     if (b.w > 500 || b.h > 500) return { ok: false, error: `ชิ้นที่ ${i + 1} ใหญ่เกิน 5 เมตร — เช็กหน่วยไฟล์` };
     const holes = Array.isArray(o.holes) ? o.holes.map(cleanShape).filter((h): h is Shape => !!h).slice(0, 40) : [];
     const count = Math.max(1, Math.min(MAX_COUNT, Math.round(fin(o.count) ?? 1)));
-    const name = str(o.name, 80) || partLabel(String(o.part));
+    const name = str(o.name, 80);   // ไม่ใส่ชื่อได้ — หน้าจอใช้รหัสอัตโนมัติ (F-1, B-1 …) แทน
     const src: LaySrc = (["rect", "svg", "dxf", "pattern", "image"] as const).includes(o.src as LaySrc) ? (o.src as LaySrc) : "rect";
     const p: LayPiece = { id, part: isPart(o.part) ? o.part : "other", name, shape, count, mirror: o.mirror === true, allow: Math.min(5, cleanAllow(o.allow)), src };
     if (holes.length) p.holes = holes;
@@ -706,4 +706,24 @@ export function materialSummary(bag: Pick<LayBag, "fills" | "groups">, pieces: L
     if (hit) { hit.n += p.count; hit.area += area; } else rows.push({ k, title, n: p.count, area });
   }
   return rows.map((r) => `${r.title}: ${r.n} ชิ้น ≈ ${Math.round(r.area).toLocaleString("th-TH")} ตร.ซม.`);
+}
+
+
+// ─── รหัสชิ้นอัตโนมัติ (เจ้าของขอ 2026-12-05 "ชื่อชิ้นไม่ต้องใส่ก็ได้ ตั้งว่า F-1, B-1 ตามชิ้น") ───────────
+export const PART_CODE: Record<LayPart, string> = { front: "F", back: "B", side: "S", bottom: "BT", top: "T", flap: "FL", pocket: "P", handle: "H", strap: "ST", lining: "L", other: "X" };
+/** รหัสชิ้นในไซส์เดียวกัน: ส่วน + ลำดับในส่วนนั้น ตามลำดับชิ้น เช่น ข้าง 2 ชิ้น = S-1, S-2 */
+export function pieceCodes(pieces: LayPiece[]): Map<string, string> {
+  const out = new Map<string, string>(), seen = new Map<string, number>();
+  for (const p of pieces) {
+    const k = `${p.size ?? ""}|${p.part}`, n = (seen.get(k) ?? 0) + 1;
+    seen.set(k, n);
+    out.set(p.id, `${PART_CODE[p.part] ?? "X"}-${n}`);
+  }
+  return out;
+}
+/** ชิ้นที่ไม่ได้ตั้งชื่อ → ใช้รหัสอัตโนมัติเป็นชื่อ (ใช้ตอนแสดงผล/ทำรูป/คำสั่ง AI — ไม่เขียนกลับฐานข้อมูล) */
+export function withAutoNames(pieces: LayPiece[]): LayPiece[] {
+  if (pieces.every((p) => p.name.trim())) return pieces;
+  const codes = pieceCodes(pieces);
+  return pieces.map((p) => (p.name.trim() ? p : { ...p, name: codes.get(p.id) ?? partLabel(p.part) }));
 }

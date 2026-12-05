@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  LAY_PARTS, MAX_COUNT, guessPartFromName, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  LAY_PARTS, MAX_COUNT, guessPartFromName, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
@@ -25,6 +25,7 @@ import { useAsk } from "./ask-modal";
 import { BagViewsEditor, CalloutPreview } from "./bag-views";
 import { FillEditor, GroupManager, HardwareEditor } from "./fill-editor";
 import { SelectModeBar, useSelectMode } from "@/components/select-mode";
+import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
 type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
@@ -47,7 +48,8 @@ export function PatternEditor({ id }: { id: string }) {
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
   const [ask, askNode] = useAsk();
   const [viewKey, setViewKey] = useState("");
-  const [picked, setPicked] = useState<Set<string>>(new Set());   // ติ๊กหลายชิ้น (ตั้งพร้อมกัน)   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [filesTick, setFilesTick] = useState(0);   // เก็บไฟล์ต้นฉบับแล้ว → โหลดกล่องไฟล์ใหม่   // ติ๊กหลายชิ้น (ตั้งพร้อมกัน)   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
   const [, force] = useState(0);
 
   const load = useCallback(async () => {
@@ -188,12 +190,19 @@ export function PatternEditor({ id }: { id: string }) {
     const w = Number(r.w), h = Number(r.h), count = Math.round(Number(r.n));
     const mine = piecesOfSize(doc?.pieces ?? [], cur);
     const part: LayPart = mine.some((p) => p.part === "front") ? (mine.some((p) => p.part === "back") ? "side" : "back") : "front";
-    addPieces([{ id: newId("p"), part, name: LAY_PARTS.find((x) => x.key === part)!.th, shape: rectShape(w, h), count, mirror: false, allow: 1, src: "rect" }]);
+    addPieces([{ id: newId("p"), part, name: "", shape: rectShape(w, h), count, mirror: false, allow: 1, src: "rect" }]);
   };
   const openFile = async (file: File) => {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     try {
-      if (IMPORT_EXTS.includes(ext)) setImportFile(file);   // .ai .pdf .dxf .svg → หน้าต่างเลือกชิ้น + เช็กขนาด
+      if (IMPORT_EXTS.includes(ext)) {   // .ai .pdf .dxf .svg → หน้าต่างเลือกชิ้น + เช็กขนาด · เก็บไฟล์ต้นฉบับไว้ในแบบตัดด้วย (ไว้แก้ไข)
+        setImportFile(file);
+        if (row && canEdit && file.size <= 50 * 1024 * 1024) {
+          uploadRecordFile({ entityType: "fabric_lay_patterns", entityId: row.id, file })
+            .then(() => { setFilesTick((n) => n + 1); toast.info(`เก็บไฟล์ ${file.name} ไว้ในไฟล์ต้นฉบับแล้ว`); })
+            .catch(() => toast.warning(`เก็บไฟล์ต้นฉบับ ${file.name} ไม่สำเร็จ — ชิ้นยังนำเข้าได้ตามปกติ`));
+        } else if (file.size > 50 * 1024 * 1024) toast.warning("ไฟล์ใหญ่เกิน 50MB — ไม่ได้เก็บไฟล์ต้นฉบับ (ชิ้นยังนำเข้าได้)");
+      }
       else if (file.type.startsWith("image/")) {
         setBusy("กำลังอัปรูปชิ้น…");
         const s = await shrinkToJpeg(file, 1600);
@@ -221,6 +230,8 @@ export function PatternEditor({ id }: { id: string }) {
   if (!doc || !row) return <div className="p-6"><LoadingState /></div>;
   const ro = !canEdit;
   const shown = piecesOfSize(doc.pieces, cur);
+  const codes = pieceCodes(doc.pieces);
+  const shownNamed = withAutoNames(shown);
   const groupCount = Object.fromEntries(doc.groups.map((g) => [g.key, doc.pieces.filter((p) => p.fill?.kind === "group" && p.fill.group === g.key).length]));
   const removeGroup = (key: string) => {
     const g = doc.groups.find((x) => x.key === key); if (!g) return;
@@ -251,7 +262,7 @@ export function PatternEditor({ id }: { id: string }) {
 
       <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
         <div className="space-y-1">
-          <BagViewsEditor views={doc.bag_views} pieces={shown} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
+          <BagViewsEditor views={doc.bag_views} pieces={shownNamed} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
             onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
           <p className="text-[11px] text-slate-500">รูปแต่ละด้าน + หมุด ไปอยู่ใน JPEG ให้ AI — บอกว่าชิ้นไหนอยู่ตรงไหนของกระเป๋า (ไซส์ {curLabel})</p>
         </div>
@@ -271,7 +282,12 @@ export function PatternEditor({ id }: { id: string }) {
         </div>
       </div>
 
-      <CalloutPreview view={doc.bag_views.find((v) => v.key === viewKey) ?? doc.bag_views[0] ?? null} pieces={shown} />
+      <CalloutPreview view={doc.bag_views.find((v) => v.key === viewKey) ?? doc.bag_views[0] ?? null} pieces={shownNamed} />
+
+      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+        <RecordFilesField entityType="fabric_lay_patterns" entityId={row.id} readonly={ro} title="ไฟล์ต้นฉบับ (ไว้แก้ไข)"
+          description="ไฟล์ที่โยนเข้ามา (AI · PDF · DXF · SVG) เก็บไว้ให้เอง · ดาวน์โหลดไปแก้แล้วโยนใหม่ได้ · ไฟล์ละไม่เกิน 50MB" key={filesTick} />
+      </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
         <span className="text-xs font-medium text-slate-600">สีอะไหล่ (ค่าเริ่มต้น)</span>
@@ -321,7 +337,7 @@ export function PatternEditor({ id }: { id: string }) {
             </div>
           </div>
         )}
-        {shown.map((p, i) => <PieceRow key={p.id} p={p} ro={ro} first={i === 0} last={i === shown.length - 1} groups={doc.groups}
+        {shown.map((p, i) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} ro={ro} first={i === 0} last={i === shown.length - 1} groups={doc.groups}
           checked={picked.has(p.id)} onPick={(e) => sm.pick(p.id, e)}
           onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onMove={(d) => move(p.id, d)}
           onDup={() => addPieces([{ ...p, id: newId("p"), name: `${p.name} (สำเนา)` }])} />)}
@@ -339,7 +355,7 @@ export function PatternEditor({ id }: { id: string }) {
   );
 }
 
-function PieceRow({ p, ro, first, last, groups, checked, onPick, onChange, onRemove, onMove, onDup }: { p: LayPiece; ro: boolean; first: boolean; last: boolean; groups: LayGroup[]; checked: boolean; onPick: (e: React.MouseEvent) => void; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onMove: (d: -1 | 1) => void; onDup: () => void }) {
+function PieceRow({ p, code, ro, first, last, groups, checked, onPick, onChange, onRemove, onMove, onDup }: { p: LayPiece; code: string; ro: boolean; first: boolean; last: boolean; groups: LayGroup[]; checked: boolean; onPick: (e: React.MouseEvent) => void; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onMove: (d: -1 | 1) => void; onDup: () => void }) {
   const b = shapeBox(p.shape);
   const [w, setW] = useState(String(r1(b.w))), [h, setH] = useState(String(r1(b.h)));
   useEffect(() => { setW(String(r1(b.w))); setH(String(r1(b.h))); }, [b.w, b.h]);
@@ -354,13 +370,19 @@ function PieceRow({ p, ro, first, last, groups, checked, onPick, onChange, onRem
   const inp = "h-8 rounded-md border border-slate-200 px-2 text-sm disabled:bg-slate-50";
   return (
     <div className="grid grid-cols-[64px_minmax(0,1fr)] gap-2 border-b border-slate-100 px-3 py-2 last:border-0 lg:grid-cols-[64px_150px_minmax(0,1fr)_150px_70px_80px_80px_96px] lg:items-center">
-      <PieceThumb piece={p} size={56} />
+      <div className="flex flex-col items-center gap-1">
+        <PieceThumb piece={p} size={56} />
+        <span className="flex items-center gap-1">
+          {!ro && <span onClick={(e) => { e.stopPropagation(); onPick(e); }} className="flex cursor-pointer items-center" title="ติ๊กหลายชิ้นเพื่อตั้งพร้อมกัน (Shift = เลือกเป็นช่วง)"><input type="checkbox" checked={checked} readOnly aria-label={`เลือก ${p.name || code}`} /></span>}
+          <span className="rounded bg-indigo-50 px-1 font-mono text-[11px] font-semibold text-indigo-700" title="รหัสชิ้นอัตโนมัติ (ตามส่วน + ลำดับ)">{code}</span>
+        </span>
+      </div>
       <div className="grid gap-1.5 sm:grid-cols-2 lg:contents">
         <select disabled={ro} value={p.part} onChange={(e) => { const part = e.target.value as LayPart; const old = LAY_PARTS.find((x) => x.key === p.part)?.th; onChange({ part, ...(p.name === old ? { name: LAY_PARTS.find((x) => x.key === part)!.th } : {}) }); }} className={inp} aria-label="ส่วนของกระเป๋า">
           {LAY_PARTS.map((x) => <option key={x.key} value={x.key}>{x.th}</option>)}
         </select>
         <div className="min-w-0 space-y-1">
-          <input disabled={ro} value={p.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} className={`${inp} w-full`} aria-label="ชื่อชิ้น" />
+          <input disabled={ro} value={p.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder={`ไม่ใส่ = ${code}`} className={`${inp} w-full`} aria-label="ชื่อชิ้น" />
           <input disabled={ro} value={p.note ?? ""} onChange={(e) => onChange({ note: e.target.value.slice(0, 300) || undefined })} placeholder="โน้ต เช่น ลายหัวขึ้น / อยู่ฝั่งหูจับ" className={`${inp} w-full text-xs`} aria-label="โน้ตชิ้น" />
         </div>
         <div className="flex items-center gap-1 text-sm">
@@ -383,11 +405,16 @@ function PieceRow({ p, ro, first, last, groups, checked, onPick, onChange, onRem
         )}
         <div className="col-span-full flex items-center gap-2 sm:col-span-2 lg:col-span-full lg:pl-[72px]">
           <span className="shrink-0 text-[11px] text-slate-500">ทำจาก</span>
-          {!ro && <span onClick={(e) => { e.stopPropagation(); onPick(e); }} className="flex cursor-pointer items-center" title="ติ๊กหลายชิ้นเพื่อตั้งพร้อมกัน (Shift = เลือกเป็นช่วง)"><input type="checkbox" checked={checked} readOnly aria-label={`เลือก ${p.name}`} /></span>}
           <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact groups={groups} onChange={(f) => onChange({ fill: f.kind === "fabric" ? undefined : f })} />
-          <label className={`ml-1 flex items-center gap-1 text-[11px] ${p.fill?.kind === "plain" || p.fill?.kind === "group" || p.skip ? "text-amber-700" : "text-slate-500"}`} title="ไม่ต้องโชว์ในรายการวางบนผ้า (ไม่นับว่าขาด) — เช่น หูหิ้วหนังสำเร็จ หรือชิ้นที่ตัดจากผ้าอื่น">
-            <input type="checkbox" disabled={ro || p.fill?.kind === "plain" || p.fill?.kind === "group"} checked={p.fill?.kind === "plain" || p.fill?.kind === "group" || !!p.skip} onChange={(e) => onChange({ skip: e.target.checked || undefined })} /> ไม่ต้องวางบนผ้า
-          </label>
+          {(() => {
+            const forced = p.fill?.kind === "plain" || p.fill?.kind === "group", off = forced || !!p.skip;
+            return (
+              <span className="ml-1 inline-flex overflow-hidden rounded-md border border-slate-200 text-[11px]" title={forced ? "ชิ้นสีพื้นไม่ต้องวางบนผ้า" : "วาง = ต้องวางบนผ้าลาย · ไม่วาง = ไม่ขึ้นในรายการวาง ไม่นับว่าขาด (เช่น หูหิ้วหนังสำเร็จ / ตัดจากผ้าอื่น)"}>
+                <button type="button" disabled={ro || forced} onClick={() => onChange({ skip: undefined })} className={`px-2 py-0.5 ${!off ? "bg-emerald-50 font-medium text-emerald-700" : "bg-white text-slate-400"}`}>วางบนผ้า</button>
+                <button type="button" disabled={ro || forced} onClick={() => onChange({ skip: true })} className={`border-l border-slate-200 px-2 py-0.5 ${off ? "bg-amber-50 font-medium text-amber-700" : "bg-white text-slate-400"}`}>ไม่วาง</button>
+              </span>
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -14,6 +14,7 @@ import type { AskSpec } from "./ask-modal";
 import { drawCallout, pinTitles, type CalloutPiece } from "./callout";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { bagImgUrl } from "./shared";
+import { AssetPicker } from "@/components/asset-picker";
 
 export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, upload, ask, onToast }: {
   views: BagView[]; pieces: LayPiece[]; ro: boolean; cur: string; setCur: (k: string) => void;
@@ -25,6 +26,7 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
   const [pick, setPick] = useState<string | null>(null);
   const [spot, setSpot] = useState<[number, number] | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
+  const [lib, setLib] = useState<"add" | "swap" | null>(null);   // เลือกรูปจากคลังรูป (เพิ่มด้าน / เปลี่ยนรูปด้านนี้)
   const addRef = useRef<HTMLInputElement>(null), swapRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!views.some((v) => v.key === cur)) setCur(views[0]?.key ?? ""); }, [views, cur, setCur]);
   const view = views.find((v) => v.key === cur) ?? null;
@@ -34,8 +36,8 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
   const setView = (patch: Partial<BagView>, msg?: string) => view && onChange(views.map((v) => (v.key === view.key ? { ...v, ...patch } : v)), msg);
   const picked = pieces.find((p) => p.id === pick) ?? null;
 
-  const addView = async (f: File) => {
-    const image = await upload(f); if (!image) return;
+  const addView = async (f: File) => { const image = await upload(f); if (image) await addViewImage(image); };
+  const addViewImage = async (image: string) => {
     const used = new Set(views.map((v) => v.label));
     const r = await ask({ title: "รูปนี้เป็นด้านไหน", okLabel: "เพิ่มรูป", fields: [{ key: "label", label: "ชื่อด้าน", type: "text", value: VIEW_LABELS.find((l) => !used.has(l)) ?? "ด้านอื่น", list: VIEW_LABELS }] });
     if (!r) return;
@@ -79,6 +81,9 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
         {!ro && views.length < MAX_VIEWS && (
           <button type="button" onClick={() => addRef.current?.click()} className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-slate-300 px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="plus" /> {views.length ? "เพิ่มด้าน" : "เพิ่มรูปกระเป๋า"}</button>
         )}
+        {!ro && views.length < MAX_VIEWS && (
+          <button type="button" onClick={() => setLib("add")} className="inline-flex h-7 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 text-xs text-indigo-700 hover:bg-indigo-100"><Icon name="photo" /> จากคลังรูป</button>
+        )}
         <input ref={addRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void addView(f); }} />
         <input ref={swapRef} type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { const k = await upload(f); if (k) setView({ image: k }); } }} />
       </div>
@@ -97,7 +102,8 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
         ))}
         {view && !ro && (
           <div className="absolute right-1.5 top-1.5 flex gap-1">
-            <button type="button" onClick={() => swapRef.current?.click()} title="เปลี่ยนรูปด้านนี้" aria-label="เปลี่ยนรูปด้านนี้" className="h-7 w-7 rounded-md bg-white/90 text-slate-600 shadow-sm hover:bg-white"><Icon name="photo" /></button>
+            <button type="button" onClick={() => swapRef.current?.click()} title="เปลี่ยนรูปด้านนี้ (อัปรูป)" aria-label="เปลี่ยนรูปด้านนี้" className="h-7 w-7 rounded-md bg-white/90 text-slate-600 shadow-sm hover:bg-white"><Icon name="upload" /></button>
+            <button type="button" onClick={() => setLib("swap")} title="เปลี่ยนรูปด้านนี้จากคลังรูป" aria-label="เปลี่ยนรูปจากคลังรูป" className="h-7 w-7 rounded-md bg-white/90 text-indigo-600 shadow-sm hover:bg-white"><Icon name="photo" /></button>
             <button type="button" onClick={() => void rename()} title="เปลี่ยนชื่อด้าน" aria-label="เปลี่ยนชื่อด้าน" className="h-7 w-7 rounded-md bg-white/90 text-slate-600 shadow-sm hover:bg-white"><Icon name="pencil" /></button>
             <button type="button" onClick={remove} title="ลบรูปด้านนี้" aria-label="ลบรูปด้านนี้" className="h-7 w-7 rounded-md bg-white/90 text-rose-500 shadow-sm hover:bg-white"><Icon name="trash" /></button>
           </div>
@@ -123,6 +129,9 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
         </div>
       )}
 
+      <AssetPicker open={!!lib} onClose={() => setLib(null)} typeFilter="image" title="เลือกรูปกระเป๋าจากคลังรูป" favoriteKey="fabric_lay_bag" rememberAlbum
+        markedKeys={views.map((v) => v.image)}
+        onSelect={(as) => { const k = as[0]?.r2_key; const mode = lib; setLib(null); if (!k) return; if (mode === "swap") setView({ image: k }); else void addViewImage(k); }} />
       {view && pins.length > 0 && (
         <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {pins.map((p) => (

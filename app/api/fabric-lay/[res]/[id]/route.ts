@@ -12,7 +12,8 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditChangeMeta, writeAuditFor } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
-import { RESOURCES, FABRICS, PLANS, UUID, VIEW_PERM, EDIT_PERM, auditSummary, bad, knownDbError } from "../../_shared";
+import { deleteRecordFilesFor } from "@/lib/record-files";
+import { RESOURCES, FABRICS, PATTERNS, PLANS, UUID, VIEW_PERM, EDIT_PERM, auditSummary, bad, knownDbError } from "../../_shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -102,6 +103,7 @@ export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextRespon
     const { error } = await admin.from(r.table).delete().eq("id", id);
     if (error) return bad(knownDbError(error.message) ?? friendlyDbError(error.message));
     if (r === PLANS) await recomputeFabricUse(admin, String(before.fabric_id));
+    if (r === PATTERNS) await deleteRecordFilesFor(admin, "fabric_lay_patterns", id);   // ไฟล์ต้นฉบับที่เก็บไว้ ลบตามเมื่อลบถาวร
     await writeAuditFor(request, admin, { action: "delete", entityType: r.entity, entityId: id, metadata: { hard: true, code: before.code, name: before.name } });
     return NextResponse.json({ id, error: null });
   }

@@ -110,7 +110,8 @@ function buildData(pages: RawPage[], file: File, takenBodies: number, dxf: Data[
     if (part === "front" || part === "back") body++;
     n++;
     it.part = part;
-    it.name = meaningful ? fileName.slice(0, 80) : part !== "other" ? partLabel(part) : `${base} ${n}`;
+    it.name = meaningful ? fileName.slice(0, 80) : "";   // ไม่มีชื่อในไฟล์ = เว้นว่าง ใช้รหัสอัตโนมัติ (F-1 …)
+    void base;
   });
   for (const it of items) if (!it.name) it.name = `${base} ${++n}`;
   return { items, lines, W, H: Math.max(1, y0 - PAGE_GAP), pages: pages.length, dxf };
@@ -236,7 +237,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
       const base = { shape: normalizeShape(it.shape), holes: holes.map((h) => moveShape(h, -b.x, -b.y)), inner: inner.map((L) => L.map(([x, y]) => [x - b.x, y - b.y] as Pt)) };
       const sc = scalePiece(base, f);
       const p: LayPiece = {
-        id: newId("p"), part: mt.part, name: mt.name.trim() || partLabel(mt.part), shape: sc.shape, count: mt.count, mirror: false,
+        id: newId("p"), part: mt.part, name: mt.name.trim(), shape: sc.shape, count: mt.count, mirror: false,
         allow: isDxf && it.allow != null ? Math.min(5, it.allow) : a, src: isDxf ? "dxf" : "svg",
       };
       if (sc.holes?.length) p.holes = sc.holes;
@@ -367,7 +368,7 @@ function RowView({ n, it, holes, inner, m, k, hl, onHover, onChange, onRemove }:
       <span className="mt-1 inline-flex h-6 w-6 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-800">{n}</span>
       <div className="min-w-0 space-y-1">
         <div className="grid grid-cols-2 gap-1">
-          <input list="fl-piece-names" value={m.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder="ชื่อชิ้น" className={inp} aria-label="ชื่อชิ้น" />
+          <input list="fl-piece-names" value={m.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder="ไม่ใส่ = รหัสอัตโนมัติ" className={inp} aria-label="ชื่อชิ้น" />
           <select value={m.part} onChange={(e) => onChange({ part: e.target.value as LayPart })} className={inp} aria-label="ส่วนของกระเป๋า">
             {LAY_PARTS.map((x) => <option key={x.key} value={x.key}>{x.th}</option>)}
           </select>

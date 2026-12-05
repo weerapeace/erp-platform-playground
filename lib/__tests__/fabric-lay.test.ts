@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  aiPrompt, applyM, cleanFill, cleanGroups, fillOf, hardwareOf, plainLetterMap, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
+  aiPrompt, applyM, cleanFill, cleanGroups, pieceCodes, withAutoNames, fillOf, hardwareOf, plainLetterMap, bagLetters, bagPieces, bagStatus, cleanBagViews, cleanInnerPolylines, resolvePins, viewsOf, cleanSizes, guessPartFromName, partFromShapeType, piecesOfSize, scalePctFromMeasure, scalePiece, sizeName, sizeTabs, checkResults, cleanBags, cleanItems, cleanLayPieces, describePlaced, fabricLeftPct, fabricSize,
   findFreeSpot, invertM, itemMatrix, layIssues, letterOf, newItem, normRot, pieceLocal, placeAll, polyArea, polysOverlap, rectShape, regionLabel,
   type LayBag, type LayItem, type LayPiece,
 } from "@/lib/fabric-lay";
@@ -287,5 +287,15 @@ describe("กลุ่มวัสดุ", () => {
     const plain = { th: "ดำ", en: "black", hex: "#1f1f1f", material: "หนังวัว", group: "g1" };
     const pr = aiPrompt({ bagName: "K", fabricName: "D", views: [], lines: [{ letters: "A", part: "front", name: "", size: "" }, { letters: "B,C", part: "side", name: "", size: "", plain }, { letters: "D", part: "bottom", name: "", size: "", plain }] });
     expect(pr.en).toContain("B,C,D = plain black (#1f1f1f) หนังวัว (side gusset, bottom / base)");
+  });
+});
+
+describe("รหัสชิ้นอัตโนมัติ", () => {
+  it("ส่วน + ลำดับในส่วน แยกตามไซส์ · ไม่มีชื่อ = ใช้รหัส", () => {
+    const ps: LayPiece[] = [{ ...front, name: "" }, { ...side, name: "" }, { ...side, id: "ps2", name: "ข้างขวา" }, { ...front, id: "pL", name: "", size: "sL" }];
+    const c = pieceCodes(ps);
+    expect([c.get("pf"), c.get("ps"), c.get("ps2"), c.get("pL")]).toEqual(["F-1", "S-1", "S-2", "F-1"]);
+    expect(withAutoNames(ps).map((p) => p.name)).toEqual(["F-1", "S-1", "ข้างขวา", "F-1"]);
+    expect(cleanLayPieces([{ ...front, name: "" }])).toMatchObject({ ok: true, value: [{ name: "" }] });
   });
 });
