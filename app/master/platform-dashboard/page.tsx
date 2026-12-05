@@ -7,7 +7,8 @@
 //   ยอดหลัก = ราคาสินค้าแบบหน้าร้าน (ตรงกับ Shopee) + บรรทัดรอง "ลูกค้าจ่ายจริง" · ต้องส่งวันนี้/เลยกำหนด · ยกเลิก % · เฉลี่ยต่อออเดอร์
 //   รายการในออเดอร์ที่ยังไม่จับคู่ SKU · ยอดตามชั่วโมงเทียบวันก่อน (เลือกวันเดียว) · ออเดอร์ล่าสุด · ขายดี (สลับตามยอด/ชิ้น)
 //   สต๊อกใกล้หมดเฉพาะที่ขายได้ใน 30 วัน · รีเฟรชเองทุก 5 นาที (ตอนเปิดหน้าอยู่)
-// ของกลาง: PeriodPicker · CountUp · SimpleBarChart · HoverImage · PlatformIcon · Icon · ERPModal · MoneyInput · LoadingState/ErrorState · useToast
+// 2026-12-05 (สเปกช่องทางขาย 1.1 + 1.3 · แบบ A): กราฟ 5 ตัว + สต๊อกใกล้หมดจากหน้าแนะนำสั่ง + ปุ่มสั่งผลิต + การ์ดยอดเทียบ ณ เวลาเดียวกัน → ./charts.tsx
+// ของกลาง: PeriodPicker · CountUp · components/charts · ProduceNowButton · PlatformIcon · Icon · ERPModal · MoneyInput · LoadingState/ErrorState · useToast
 
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,8 +16,6 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
-import { HoverImage } from "@/components/hover-image";
-import { SimpleBarChart } from "@/components/bar-chart";
 import { CountUp } from "@/components/count-up";
 import { PeriodPicker, todayPeriod, type Period } from "@/components/date-input/period-picker";
 import { ERPModal } from "@/components/modal";
@@ -25,6 +24,7 @@ import { MoneyInput } from "@/components/money-input";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { TH_MONTHS } from "@/lib/date-range";
+import { Card, DashboardCharts, LowStockCard, NowCompareLine, type ChartsData, type NowCompare } from "./charts";
 
 const ST: Record<string, string> = { new: "ใหม่", confirmed: "ยืนยันแล้ว", packed: "แพ็คแล้ว", shipped: "ส่งแล้ว", cancelled: "ยกเลิก" };
 const ST_CLS: Record<string, string> = { new: "bg-sky-50 text-sky-700", confirmed: "bg-sky-50 text-sky-700", packed: "bg-amber-50 text-amber-700", shipped: "bg-emerald-50 text-emerald-700", cancelled: "bg-rose-50 text-rose-700" };
@@ -41,10 +41,11 @@ type Dash = {
   byPlatform: { id: string; code: string; name_th: string; icon_key: string | null; orders: number; sales: number; paid: number; catalog: number; matched: number }[];
   byStatus: { status: string; count: number }[];
   topProducts: { key: string; name: string; sku: string | null; qty: number; sales: number; image?: string | null }[];
-  lowStock: { sku_id: string; code: string; name: string; available: number; sold30: number; cover_days: number | null; image?: string | null }[];
   byDay: { unit: "day" | "month"; from: string; to: string; points: { date: string; sales: number; orders: number }[] };
   hourly: { day: string; prevDay: string; cur: number[]; prev: number[] } | null;
   prev: { from: string; to: string; salesPaid: number; ordersCount: number } | null;
+  nowCompare: NowCompare | null;
+  charts: ChartsData;
   shipDue: { late: number; today: number; tomorrow: number };
   unmatched: { lines: number; codes: number; top: { code: string; qty: number }[] };
   latest: { id: string; ordered_at: string | null; platform_code: string | null; platform_name: string | null; icon_key: string | null; order_no: string | null; total: number; status: string; unpaid: boolean; products?: { sku_code: string | null; name: string | null; qty: number; image: string | null }[]; item_count?: number }[];
@@ -81,15 +82,6 @@ function GrowBar({ pct: p, color, ready }: { pct: number; color: string; ready: 
   );
 }
 
-function Card({ title, icon, right, children, className = "" }: { title: string; icon: string; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return (
-    <section className={`rounded-xl border border-slate-200 bg-white p-4 ${className}`}>
-      <h2 className="mb-3 flex items-center gap-1.5 text-sm font-medium text-slate-800"><Icon value={icon} />{title}<span className="ml-auto" />{right}</h2>
-      {children}
-    </section>
-  );
-}
-
 export default function PlatformDashboardPage() {
   const { can } = useAuth();
   const toast = useToast();
@@ -102,7 +94,6 @@ export default function PlatformDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);          // แท่งเริ่มยืดหลังโหลดเสร็จ
-  const [topBy, setTopBy] = useState<"sales" | "qty">("sales");
   const [openOrder, setOpenOrder] = useState<string | null>(null);   // drawer ออเดอร์ตัวกลาง (ข้อ 1.2 · 2026-12-05)
   const [pulling, setPulling] = useState<string | null>(null);
   const [targetOpen, setTargetOpen] = useState(false);
@@ -169,14 +160,11 @@ export default function PlatformDashboardPage() {
   const rangeLabel = isToday ? "วันนี้" : singleDay ? shortDate(period.from) : `${shortDate(period.from)} – ${shortDate(period.to)}`;
   const ranked = useMemo(() => [...(d?.byPlatform ?? [])].sort((a, b) => b.sales - a.sales || b.orders - a.orders), [d]);
   const maxPf = Math.max(1, ...ranked.map((p) => p.sales));
-  const top = useMemo(() => [...(d?.topProducts ?? [])].sort((a, b) => (topBy === "sales" ? b.sales - a.sales || b.qty - a.qty : b.qty - a.qty || b.sales - a.sales)).slice(0, 10), [d, topBy]);
-  const chartData = (d?.byDay.points ?? []).map((p) => ({ key: p.date, label: d?.byDay.unit === "month" ? shortMonth(p.date) : shortDate(p.date), value: Math.round(p.sales), hint: `${num(p.orders)} ออเดอร์` }));
   const ordersHref = brandId ? `/master/platform-orders?brand=${encodeURIComponent(brandId)}` : "/master/platform-orders";
   const conn = d?.connection.shops ?? [];
   const connBad = conn.filter((s) => s.state !== "ok" && s.state !== "off").length + conn.filter((s) => s.catalog && !s.catalog.ok).length;
   const target = d?.month.target ?? null;
   const targetPct = target && d ? Math.min(100, (d.month.sales / target) * 100) : 0;
-  const hourMax = d?.hourly ? Math.max(1, ...d.hourly.cur, ...d.hourly.prev) : 1;
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 sm:p-6">
@@ -240,8 +228,9 @@ export default function PlatformDashboardPage() {
               <CountUp value={kpi.salesTotal} format={baht} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
               <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500" title="ยอดหลัก = ราคาสินค้าแบบหน้าร้าน (ตรงกับ Shopee) · ลูกค้าจ่ายจริง = หลังโค้ดส่วนลดของแพลตฟอร์ม/Coins">
                 <span>ลูกค้าจ่ายจริง {baht(kpi.salesPaid)}</span>
-                {d.prev && <Delta cur={kpi.salesPaid} prev={d.prev.salesPaid} title={`เทียบช่วงก่อนหน้า ${shortDate(d.prev.from)} – ${shortDate(d.prev.to)}`} />}
+                {!d.nowCompare && d.prev && <Delta cur={kpi.salesPaid} prev={d.prev.salesPaid} title={`เทียบช่วงก่อนหน้า ${shortDate(d.prev.from)} – ${shortDate(d.prev.to)}`} />}
               </div>
+              {d.nowCompare && <NowCompareLine nc={d.nowCompare} />}
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center text-xs text-slate-500">ยอดเดือนนี้ ({shortMonth(d.month.ym)})
@@ -286,25 +275,9 @@ export default function PlatformDashboardPage() {
             </Link>
           )}
 
-          {/* กราฟ: วันเดียว = ตามชั่วโมงเทียบวันก่อน · หลายวัน = รายวัน/รายเดือน */}
-          <Card title={d.hourly ? `ยอดตามชั่วโมง · ${shortDate(d.hourly.day)} เทียบ ${shortDate(d.hourly.prevDay)}` : `ยอดขาย${d.byDay.unit === "month" ? "รายเดือน" : "รายวัน"} · ${shortDate(d.byDay.from)} – ${shortDate(d.byDay.to)}`} icon="i:chart-bar"
-            right={d.hourly ? <span className="flex items-center gap-2 text-[11px] font-normal text-slate-500"><span className="inline-block h-2 w-3 rounded-sm bg-violet-500" />{shortDate(d.hourly.day)}<span className="inline-block h-2 w-3 rounded-sm bg-slate-300" />{shortDate(d.hourly.prevDay)}</span> : undefined}>
-            {d.hourly ? (
-              <div className="flex h-40 items-end gap-[3px]" role="img" aria-label="กราฟยอดขายตามชั่วโมง">
-                {d.hourly.cur.map((v, h) => (
-                  <div key={h} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`${String(h).padStart(2, "0")}:00 — ${baht(v)} (วันก่อน ${baht(d.hourly!.prev[h])})`}>
-                    <div className="flex flex-1 items-end gap-px">
-                      <div className="w-1/2 rounded-t-sm bg-slate-300 transition-[height] duration-700 ease-out motion-reduce:transition-none" style={{ height: ready ? `${(d.hourly!.prev[h] / hourMax) * 100}%` : "0%" }} />
-                      <div className="w-1/2 rounded-t-sm bg-violet-500 transition-[height] duration-700 ease-out motion-reduce:transition-none" style={{ height: ready ? `${(v / hourMax) * 100}%` : "0%" }} />
-                    </div>
-                    <div className="mt-1 h-3 text-center text-[9px] text-slate-400">{h % 3 === 0 ? h : ""}</div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <SimpleBarChart data={chartData} format={bahtShort} height={190} barColor="#8b5cf6" barHoverColor="#6d28d9" emptyText="ยังไม่มียอดขายในช่วงนี้" ariaLabel="กราฟยอดขายตามวัน" />
-            )}
-          </Card>
+          {/* กราฟ 5 ตัว (แบบ A · ข้อ 1.3) */}
+          <DashboardCharts charts={d.charts} byDay={d.byDay} byStatus={d.byStatus} platforms={d.filters.platforms} rangeLabel={rangeLabel}
+            ordersQuery={brandId ? `brand=${encodeURIComponent(brandId)}` : ""} />
 
           <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
             <div className="space-y-4">
@@ -352,50 +325,7 @@ export default function PlatformDashboardPage() {
             </div>
 
             <div className="space-y-4">
-              <Card title="ขายดี" icon="i:flame" right={
-                <span className="inline-flex overflow-hidden rounded-md border border-slate-200 text-[11px] font-normal">
-                  <button type="button" onClick={() => setTopBy("sales")} className={`px-2 py-0.5 ${topBy === "sales" ? "bg-violet-600 text-white" : "text-slate-600"}`}>ตามยอด ฿</button>
-                  <button type="button" onClick={() => setTopBy("qty")} className={`px-2 py-0.5 ${topBy === "qty" ? "bg-violet-600 text-white" : "text-slate-600"}`}>ตามจำนวนชิ้น</button>
-                </span>}>
-                {top.length === 0 ? <p className="py-2 text-sm text-slate-400">ยังไม่มีข้อมูลการขายในช่วงนี้</p> : (
-                  <div className="divide-y divide-slate-100">
-                    {top.map((p, i) => (
-                      <div key={p.key} className="flex items-center gap-2.5 py-1.5">
-                        <span className={`w-5 shrink-0 text-center text-sm tabular-nums ${i < 3 ? "font-semibold text-violet-700" : "text-slate-400"}`}>{i + 1}</span>
-                        {p.image ? <HoverImage url={p.image} size={34} previewSize={260} alt={p.name} rounded="rounded" fallback="" />
-                          : <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded bg-slate-50 text-slate-300" title="ยังไม่จับคู่ ERP หรือยังไม่มีรูป"><Icon value="i:photo" /></span>}
-                        <div className="min-w-0 flex-1"><div className="truncate text-sm text-slate-800" title={p.name}>{p.name}</div>{p.sku && <div className="truncate font-mono text-[11px] text-slate-400">{p.sku}</div>}</div>
-                        <div className="shrink-0 text-right text-xs tabular-nums"><div className={topBy === "sales" ? "font-medium text-slate-900" : "text-slate-500"}>{baht(p.sales)}</div><div className={topBy === "qty" ? "font-medium text-slate-900" : "text-slate-500"}>{num(p.qty)} ชิ้น</div></div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card title="สต๊อกใกล้หมด" icon="i:package" right={<span className="text-[11px] font-normal text-slate-400">เฉพาะที่ขายได้ใน 30 วัน</span>}>
-                {d.lowStock.length === 0 ? <p className="py-2 text-sm text-slate-400">สินค้าที่ขายได้ยังมีสต๊อกพอ</p> : (
-                  <div className="divide-y divide-slate-100">
-                    {d.lowStock.map((s) => (
-                      <div key={s.sku_id} className="flex items-center gap-2.5 py-1.5 text-sm">
-                        {s.image ? <HoverImage url={s.image} size={30} previewSize={240} alt={s.code} rounded="rounded" fallback="" /> : <span className="h-[30px] w-[30px] shrink-0 rounded bg-slate-50" />}
-                        <div className="min-w-0 flex-1"><div className="truncate font-mono text-xs text-slate-700">{s.code}</div><div className="truncate text-[11px] text-slate-400">{s.name}</div></div>
-                        <div className="shrink-0 text-right text-xs">
-                          <div className={`font-medium tabular-nums ${s.available <= 0 ? "text-rose-600" : "text-amber-600"}`}>{s.available <= 0 ? "หมดแล้ว" : `เหลือ ${num(s.available)}`}</div>
-                          <div className="text-[11px] text-slate-400">ขาย {num(s.sold30)}/30 วัน{s.cover_days != null && s.available > 0 ? ` · พอ ~${Math.max(1, Math.round(s.cover_days))} วัน` : ""}</div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              <Card title="สถานะออเดอร์" icon="i:list-check" right={<span className="text-[11px] font-normal text-slate-400">{rangeLabel}</span>}>
-                <div className="flex flex-wrap gap-1.5">
-                  {d.byStatus.map((s) => (
-                    <Link key={s.status} href={ordersHref} className={`rounded-lg px-2.5 py-1 text-xs ${ST_CLS[s.status] ?? "bg-slate-100 text-slate-600"} hover:opacity-80`}>{ST[s.status] ?? s.status} <b className="font-semibold">{num(s.count)}</b></Link>
-                  ))}
-                </div>
-              </Card>
+              <LowStockCard brandId={brandId} />
             </div>
           </div>
 

@@ -56,6 +56,8 @@ const readOff = (): string[] => { try { const v = JSON.parse(localStorage.getIte
 const saveOff = (v: string[]) => { try { localStorage.setItem(OFF_KEY, JSON.stringify(v)); } catch { /* เก็บไม่ได้ก็ยังใช้ได้ (แค่ไม่จำ) */ } };
 type CardKey = "risky" | "all" | "todo" | "arrange" | "toprint" | "unpaid" | "urgent" | "late" | "today" | "invoice" | "booked" | "shipped" | "cancelled";
 const PAGE_SIZE = 50;
+/** การ์ดที่เปิดตรงจากลิงก์ ?card= ได้ (แท็บของมุม "ต้องจัดส่ง") */
+const URL_CARDS = new Set<CardKey>(["all", "todo", "arrange", "toprint", "unpaid", "urgent", "late", "today", "booked", "invoice", "risky", "shipped", "cancelled"]);
 
 /** การ์ด → ตัวกรองที่ส่งให้ API */
 function cardParams(k: CardKey): Record<string, string> {
@@ -164,7 +166,8 @@ function PlatformOrdersInner() {
   const importPlatform = useRef<string>("");   // อัปไฟล์ออเดอร์: แพลตฟอร์มที่เลือกจากเมนู ⋯
   const [view, setView] = useState<"todo" | "history">("todo");
   // ?card=urgent = เปิดการ์ด "ส่งด่วน" เลย (ปุ่ม "ดูออเดอร์" ในป๊อปเตือนงานด่วนของแอปแพ็คกิ้ง) · ?card=today|late = การ์ด "ต้องส่งวันนี้" ในหน้าแรกแอปช่องทางขาย
-  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card"); return c === "urgent" || c === "today" || c === "late" || c === "risky" ? c : "todo"; });
+  // + ?card=shipped|cancelled|unpaid|arrange|toprint|all = กดชิ้นโดนัท "สถานะออเดอร์" ในแดชบอร์ดช่องทางขาย (2026-12-05)
+  const [card, setCard] = useState<CardKey>(() => { const c = sp.get("card") as CardKey | null; return c && URL_CARDS.has(c) ? c : "todo"; });
   // ตัวกรองใบปะหน้า (2026-11-26): "" ทุกใบ · none ยังไม่พิมพ์ · done พิมพ์แล้ว (นับเฉพาะออเดอร์ที่ยังไม่ส่ง)
   const [labelF, setLabelF] = useState<"" | "none" | "done">("");
   const [qInput, setQInput] = useState("");

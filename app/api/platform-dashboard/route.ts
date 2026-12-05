@@ -2,7 +2,7 @@
  * แดชบอร์ดรวมผู้บริหาร (หลายแพลตฟอร์ม) — /api/platform-dashboard
  * GET ?platform_id=&brand_id=&from=&to=  (products.platforms.view)
  *   → kpi · month (ยอดเดือนนี้ + เดือนก่อนช่วงเดียวกัน + เป้า) · byPlatform · byStatus · byDay · hourly (เลือกวันเดียว)
- *     · topProducts (ตามยอด+ตามชิ้น) · lowStock (เฉพาะที่ขายได้ใน 30 วัน) · shipDue · unmatched · latest · connection · prev
+ *     · topProducts (ตามยอด+ตามชิ้น) · shipDue · unmatched · latest · connection · prev
  * PATCH { set_target, month: "YYYY-MM", brand_id?, amount|null }  (products.platforms.edit) → ตั้ง/ลบเป้ายอดขายเดือนนั้น (+ audit)
  * รวมจาก: platform_orders(+items) · platform_catalog_listings · lib/sku-stock · สถานะดึงออเดอร์/สินค้า (lib/order-pull-server · catalog_refresh)
  * หมายเหตุ: aggregate ฝั่ง JS (ไล่ทีละหน้า) — ถ้าโตมากค่อยย้ายเป็น SQL/rpc · สูตรตัวเลข = lib/platform-dashboard-calc (pure + เทสต์)
@@ -16,7 +16,6 @@
  *   - ยอดขายหลัก = ราคาสินค้าแบบหน้าร้าน (ตรงกับ Shopee: Σ จำนวน×ราคาหลังส่วนลดร้าน) + salesPaid = ลูกค้าจ่ายจริง (เดิมใช้ตัวนี้ → Shopee 17,100 แต่หน้านี้ 12,387)
  *   - month · shipDue (ต้องส่งวันนี้/เลยกำหนด) · cancel rate · AOV · unmatched (รายการในออเดอร์ที่ยังไม่จับคู่ SKU) · latest (ออเดอร์ล่าสุด)
  *   - hourly (ยอดตามชั่วโมง เทียบวันก่อน) · target (เป้ารายเดือน) · connection (สถานะดึงออเดอร์ + ดึงสินค้า ต่อร้าน)
- *   - lowStock = เฉพาะ SKU ที่ขายได้ใน 30 วัน (สต๊อกจากของกลาง lib/sku-stock · เดิมอ่านตารางสต๊อกเก่า 500 แถวแรก)
  * ➕ 2026-12-05 (สเปกช่องทางขาย ข้อ 1.1 + 1.3 · เจ้าของเลือกแบบ A + ข้อเสนอ 1, 6):
  *   - charts = กราฟ 5 ตัว (lib/platform-dashboard-charts): month (เดือนนี้ซ้อนเดือนก่อน) · platforms (รายวันแยกช่องทาง)
  *     · hourly (วันเดียว: เฉลี่ย 7/30 วันก่อนหน้า + สะสม) · top (ขายดี: ช่วงที่เลือก/วันนี้/7 วัน/เดือนนี้) · สถานะใช้ byStatus เดิม

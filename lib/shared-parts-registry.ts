@@ -560,6 +560,22 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ใบสั่งขายของระบบขายส่ง (sales orders) · ห้ามเขียนลิ้นชักออเดอร์เองในหน้าใหม่ · ต้นทุน/กำไรตัดที่ server ตามสิทธิ์ products.cost.view อยู่แล้ว ไม่ต้องซ่อนเองในหน้า",
   },
 
+  {
+    key: "produce-now", label: "ปุ่มสั่งผลิตด่วน (จำนวนแนะนำ)", code: "ProduceNowButton · ProduceNowModal", category: "feature",
+    source: { path: "components/produce-now" },
+    what: "ปุ่ม \"สั่งผลิต\" ข้างสินค้าใกล้หมด (เฉพาะแอดมิน · เฉพาะตัวที่ผลิตเอง) → ป๊อปบอกยอดบนร้าน/ขาย 30 วัน + จำนวนแนะนำ (สูตรเดียวกับหน้าแนะนำสั่ง lib/reorder · เร่งยอด 14 วัน · ตัวคูณเทศกาล) → สร้างใบสั่งผลิตจริงทันที (POST /api/reorder/produce → /api/mo · audit) · มีใบผลิตค้าง = โชว์ \"ผลิตอยู่ MO-…\" แทนปุ่ม + เตือนซ้ำ · แจ้งผลมีปุ่ม \"ยกเลิกใบ\" 15 วิ (ยกเลิกแบบเก็บไว้)",
+    when: "การ์ด/ตารางที่โชว์สินค้าใกล้หมดแล้วอยากให้แอดมินสั่งผลิตได้ในคลิกเดียว — แดชบอร์ดช่องทางขาย · หน้าสินค้าที่ขายได้ (ข้อ 2.6)",
+    notWhen: "สร้างใบสั่งผลิตทั่วไป/หลายรายการ/ผูกใบสั่งขาย → MoCreateModal (components/mo-create) · สินค้าที่ซื้อมาขาย (ปุ่มซ่อนเอง) · ห้ามคิดจำนวนแนะนำเองในหน้า ใช้ produceInfo/fillQty ใน lib/reorder",
+    doc: "reorder.md",
+  },
+  {
+    key: "charts", label: "กราฟกลาง (เส้น · แท่งซ้อน · แท่งนอน · โดนัท · แท่ง+เส้น)", code: "LineCompareChart · StackedBarChart · HBarChart · DonutChart · BarLineChart", category: "layout",
+    source: { path: "components/charts" },
+    what: "กราฟ SVG/HTML ล้วน ไม่ต้องลง library หน้าตาเดียวกัน · กว้างตามกล่องจริง (มือถืออ่านง่าย) · ชี้/แตะ = กล่องบอกค่า · แอนิเมชันครั้งแรก (เคารพ reduced motion) · เส้นเทียบหลายช่วง / แท่งตั้งซ้อนแยกกลุ่ม / แท่งนอนจัดอันดับมีรูป / โดนัทสัดส่วนกดได้ / แท่ง+เส้นเฉลี่ย",
+    when: "ทุกกราฟใหม่ในแดชบอร์ด/รายงาน — แดชบอร์ดช่องทางขาย · หน้าสินค้าที่ขายได้",
+    notWhen: "แท่งตั้งชุดเดียวเฉย ๆ → SimpleBarChart (components/bar-chart) · ห้ามเขียนกราฟ SVG เองในหน้า · ห้ามลง npm chart library เพิ่มโดยไม่ถามเจ้าของ",
+    doc: "charts.md",
+  },
   // ───────── รูปและไฟล์ ─────────
   {
     key: "asset-picker", label: "เลือกรูปจากคลังกลาง", code: "AssetPicker", category: "file",
