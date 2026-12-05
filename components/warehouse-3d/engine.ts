@@ -469,7 +469,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const pointers = new Map<number, { x: number; y: number }>();
   type Drag =
-    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null; shift: boolean; place?: "mouse" | "touch"; cancel?: boolean }
+    | { kind: "orbit" | "pan"; sx: number; sy: number; moved: boolean; theta: number; phi: number; target: Three; pick: string | null; shift: boolean; place?: "mouse" | "touch"; cancel?: boolean; grab?: Three | null }
     | { kind: "marquee"; sx: number; sy: number; moved: boolean; x: number; y: number; mode: "replace" | "add" | "remove"; pick: string | null; shift: boolean }
     | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null; shift: boolean }
     | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
@@ -477,7 +477,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
     | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean }
-    | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three };
+    | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three; grab?: Three | null };
   let drag: Drag | null = null;
 
   function setRay(cx: number, cy: number) {
@@ -514,7 +514,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (drag?.kind === "spin") { clearSpin(drag); render(); }
       if (drag?.kind === "object") moveGroups(drag.ids, 0, 0);
       if (drag?.kind === "resize") { drawHandles(); cb.onDragMove?.(null, 0, 0); }
-      const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone() }; return;
+      const s = pinchState(); drag = { kind: "pinch", dist: s.dist, radius: orbit.radius, mid: s.mid, target: orbit.target.clone(), grab: groundAt(s.mid.x, s.mid.y) }; return;
     }
     if (pointers.size > 2) return;
     // ถือของ: คลิกขวา = ยกเลิก · กดแล้วลาก = หมุน/เลื่อนมุมมองเหมือนเดิม · กดแล้วปล่อย = วาง (เมาส์) / ย้ายเงา (นิ้ว)
@@ -599,8 +599,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (pointers.size < 2) return;
       const s = pinchState();
       orbit.radius = Math.min(400, Math.max(3, drag.radius * (drag.dist / Math.max(s.dist, 1))));
-      panBy(s.mid.x - drag.mid.x, s.mid.y - drag.mid.y, drag.target);
-      applyCamera(); return;
+      applyCamera();
+      if (!grabPan(drag, s.mid.x, s.mid.y)) { panBy(s.mid.x - drag.mid.x, s.mid.y - drag.mid.y, drag.target); applyCamera(); }
+      return;
     }
     if (drag.kind === "spin") {
       if (e.buttons & 2) { cancelSpin(); return; }   // กดคลิกขวาระหว่างหมุน = ยกเลิก
@@ -623,7 +624,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       orbit.phi = Math.min(1.45, Math.max(0.12, drag.phi - dy * 0.006));
       applyCamera();
     } else if (drag.kind === "pan") {
-      panBy(dx, dy, drag.target); applyCamera();
+      if (drag.grab === undefined) drag.grab = groundAt(drag.sx, drag.sy);   // จุดที่กด (กล้องยังไม่ขยับ)
+      if (!grabPan(drag, e.clientX, e.clientY)) { panBy(dx, dy, drag.target); applyCamera(); }
     } else if (drag.kind === "object") {
       const p = onPlane(e.clientX, e.clientY, drag.plane);
       if (!p) return;
@@ -666,6 +668,21 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (horiz) { const x0 = Math.min(a.x, b.x), len = Math.max(0.5, Math.abs(b.x - a.x)); return { x: r3(x0), y: r3(a.y - T / 2), w: r3(len), d: T }; }
     const y0 = Math.min(a.y, b.y), len = Math.max(0.5, Math.abs(b.y - a.y));
     return { x: r3(a.x - T / 2), y: r3(y0), w: T, d: r3(len) };
+  }
+  /** จุดบนพื้น (y = 0) ใต้เมาส์/นิ้ว ตามกล้องตอนนี้ */
+  function groundAt(cx: number, cy: number): Three | null {
+    cam().updateMatrixWorld();
+    const p = onPlane(cx, cy, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+    return p && p.distanceTo(orbit.target) < orbit.radius * 6 ? p : null;
+  }
+  /** เลื่อนแบบ "จับพื้นลาก" (เจ้าของขอ 2026-12-05): จุดบนพื้นที่กดไว้ติดอยู่ใต้เมาส์/นิ้วตลอด · ได้ = true (มองเกือบขนานพื้น = ใช้แบบเดิม) */
+  function grabPan(d: { grab?: Three | null }, cx: number, cy: number): boolean {
+    if (!d.grab) return false;
+    const p = groundAt(cx, cy);
+    if (!p) return false;
+    orbit.target.x += d.grab.x - p.x; orbit.target.z += d.grab.z - p.z;
+    applyCamera(); cam().updateMatrixWorld();
+    return true;
   }
   function panBy(dx: number, dy: number, from: Three) {
     if (top) {
