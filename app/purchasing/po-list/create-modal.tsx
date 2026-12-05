@@ -6,6 +6,7 @@
  *
  * ของกลางที่ใช้: ERPModal · SupplierPicker · SkuMultiPickerModal · SupplierWizard · Toast
  * บันทึกผ่าน POST /api/purchasing/po-manual (ออกเลขด้วยระบบเลขเอกสารกลาง)
+ * ใช้อยู่ที่: หน้ารายการใบสั่งซื้อ · หน้ารายละเอียดคู่ค้า (initialSeller) · การ์ดสต๊อกใกล้หมดในแดชบอร์ดช่องทางขาย (initialLines — กรอกสินค้า/จำนวนแนะนำ/ราคาร้านหลักไว้ให้ ผู้ใช้ตรวจแก้ก่อนบันทึก)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
@@ -29,27 +30,36 @@ type Line = {
 const newKey = () => `l${Math.random().toString(36).slice(2, 9)}`;
 const emptyLine = (): Line => ({ key: newKey(), item_sku_id: null, item_name: "", qty: "1", uom: "", price: "" });
 const n = (s: string) => { const v = Number(s); return isFinite(v) ? v : 0; };
+/** รายการที่กรอกไว้ให้ตอนเปิด */
+export type PoInitialLine = { item_sku_id: string | null; item_name: string; qty: number; uom?: string | null; price?: number | null };
 
-export function PoCreateModal({ onClose, onCreated, initialSeller }: {
+export function PoCreateModal({ onClose, onCreated, initialSeller, initialLines, initialNote, initialCurrency }: {
   onClose: () => void; onCreated: (id: string) => void;
   /** เปิดจากหน้าร้าน (หน้ารายละเอียดคู่ค้า) → กรอกร้านไว้ให้ */
   initialSeller?: { id: string; name: string };
+  /** กรอกรายการไว้ให้ (เช่น จากการ์ดสต๊อกใกล้หมด) — แก้/ลบได้ก่อนบันทึก */
+  initialLines?: PoInitialLine[];
+  initialNote?: string;
+  /** สกุลเงินจากราคาร้าน (RMB/CNY = หยวน) — ไม่ส่ง = เดาจากร้าน */
+  initialCurrency?: string | null;
 }) {
   const toast = useToast();
   const [suppliers, setSuppliers] = usePartnerSuppliers();
   const [sellerId, setSellerId] = useState(initialSeller?.id ?? "");
   const [seller, setSeller] = useState(initialSeller?.name ?? "");
-  const [currency, setCurrency] = useState<"THB" | "RMB">("THB");
+  const [currency, setCurrency] = useState<"THB" | "RMB">(() => (/^(RMB|CNY)$/i.test(initialCurrency ?? "") ? "RMB" : "THB"));
   const [orderDate, setOrderDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [expectedDate, setExpectedDate] = useState("");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(initialNote ?? "");
   const companies = useCompanies();
   const [companyId, setCompanyId] = useState<string | null>(null);
   // ยังไม่เลือก = บริษัทตั้งต้น (ISG) — ให้เห็นในช่องเลยว่าจะลงบริษัทไหน
   useEffect(() => {
     if (!companyId && companies.length) setCompanyId(companies.find((c) => c.isDefault)?.id ?? companies[0].id);
   }, [companies, companyId]);
-  const [lines, setLines] = useState<Line[]>([emptyLine()]);
+  const [lines, setLines] = useState<Line[]>(() => initialLines?.length
+    ? initialLines.map((l) => ({ key: newKey(), item_sku_id: l.item_sku_id, item_name: l.item_name, qty: String(Math.max(1, Math.round(l.qty))), uom: l.uom ?? "", price: l.price != null ? String(l.price) : "" }))
+    : [emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -65,8 +75,8 @@ export function PoCreateModal({ onClose, onCreated, initialSeller }: {
   useEffect(() => {
     if (seeded || !initialSeller || !suppliers.length) return;
     setSeeded(true);
-    if (suppliers.find((x) => x.id === initialSeller.id)?.cn) setCurrency("RMB");
-  }, [seeded, initialSeller, suppliers]);
+    if (!initialCurrency && suppliers.find((x) => x.id === initialSeller.id)?.cn) setCurrency("RMB");
+  }, [seeded, initialSeller, suppliers, initialCurrency]);
 
   const setLine = (key: string, patch: Partial<Line>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));

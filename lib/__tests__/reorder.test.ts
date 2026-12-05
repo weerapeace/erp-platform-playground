@@ -115,3 +115,41 @@ describe("fillQty — จำนวนแนะนำตอนกดสั่ง�
   it("ตัวคูณเทศกาล 1.5 + หักของที่มี/กำลังมา + ปัดขั้นต่ำ 10", () => expect(fillQty({ perDay: 1, festival: 1.5, lead: 14, cover: 30, available: 5, incoming: 10, moq: 10 })).toBe(60));
   it("ของพอแล้ว = 0", () => expect(fillQty({ perDay: 1, lead: 14, cover: 30, available: 100, incoming: 0 })).toBe(0));
 });
+
+import { setBrandMode } from "@/lib/reorder";
+describe("ผลิต/ซื้อ เดาจากแบรนด์ + ใบสั่งซื้อตรง (แดชบอร์ด v2)", () => {
+  const row = (p: Partial<ReorderRow>): ReorderRow => ({
+    sku_id: "s", code: "A-01", name: null, color: null, parent_id: "p1", parent_code: "A", brand_id: "b1", image_key: null,
+    sold: 60, pending: 0, stock_ref: 20, incoming_pr: 0, incoming_mo: 0, incoming_mo_draft: 0,
+    has_bom: false, has_supplier: false, supplier_lead: null, placeholder: false, shops_text: "", mismatch: false, ...p,
+  });
+  it("อ่าน/ตั้ง/ลบแบรนด์ ค่าแปลกตัดทิ้ง · ไม่แก้ของเดิม", () => {
+    const r0 = normalizeReorderRules({ brands: { b1: "buy", b2: "fly", "": "make" } });
+    expect(r0.brands).toEqual({ b1: "buy" });
+    const r1 = setBrandMode(r0, "b2", "make");
+    expect(r0.brands).toEqual({ b1: "buy" });
+    expect(r1.brands).toEqual({ b1: "buy", b2: "make" });
+    expect(setBrandMode(r1, "b1", null).brands).toEqual({ b2: "make" });
+  });
+  it("ตั้งรายรุ่น / ค่าเริ่ม ไม่ทำแบรนด์หาย", () => {
+    const r = normalizeReorderRules({ brands: { b1: "buy" } });
+    expect(setParentRule(r, "p1", { mode: "make" }).brands).toEqual({ b1: "buy" });
+    expect(setDefaults(r, { cover: 45 }).brands).toEqual({ b1: "buy" });
+  });
+  it("ลำดับ: ตั้งเอง → สูตรผลิต → ร้าน → แบรนด์ → ไม่รู้", () => {
+    expect(supplyModeOf({ hasBom: false, hasSupplier: false, brandMode: "buy" })).toEqual({ mode: "buy", from: "brand" });
+    expect(supplyModeOf({ hasBom: true, hasSupplier: false, brandMode: "buy" })).toEqual({ mode: "make", from: "bom" });
+    expect(supplyModeOf({ ruleMode: "make", hasBom: false, hasSupplier: false, brandMode: "buy" })).toEqual({ mode: "make", from: "rule" });
+    const rules = normalizeReorderRules({ brands: { b1: "buy" } });
+    const e = evaluateRow(row({}), rules, { windowDays: 30, countDraftMo: true });
+    expect(e.mode).toBe("buy"); expect(e.modeFrom).toBe("brand");
+    expect(evaluateRow(row({ brand_id: "b9" }), rules, { windowDays: 30, countDraftMo: true }).mode).toBeNull();
+  });
+  it("ใบสั่งซื้อตรงที่ยังไม่รับ นับเป็นของกำลังมา", () => {
+    const rules = normalizeReorderRules(null);
+    const a = evaluateRow(row({}), rules, { windowDays: 30, countDraftMo: true });
+    const b = evaluateRow(row({ incoming_po: 100 }), rules, { windowDays: 30, countDraftMo: true });
+    expect(b.incomingUsed).toBe(a.incomingUsed + 100);
+    expect(b.status).toBe("ok");
+  });
+});

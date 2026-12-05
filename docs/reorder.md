@@ -40,6 +40,31 @@
   - `DELETE /api/reorder/produce?id` ยกเลิกแบบเก็บไว้ (is_active=false) + audit `mo.quick_cancel` · ใบที่จ่ายงานแล้วยกเลิกไม่ได้
 - **การ์ดสต๊อกใกล้หมด** (แดชบอร์ดช่องทางขาย) = `GET /api/reorder/low` — สถานะ หมดแล้ว/หมดก่อนของมา/ควรสั่งวันนี้ ตัวเดียวกับหน้านี้ · แคช 2 นาทีร่วมกัน (`loadReorderCached`)
 
+## 2026-12-05 — แดชบอร์ด v2: ปุ่มตามประเภท + เดาจากแบรนด์ (เจ้าของเลือก "ปุ่มซื้อมาแบบ B + ข้อเสนอ 1, 2, 3, 4, 5")
+- **ผลิตเอง/ซื้อ** ลำดับ: ตั้งรายรุ่น → มีสูตรผลิต (ผลิต) → มีร้านที่ซื้อ (ซื้อ) → **เดาจากแบรนด์** (`rules.brands` brand_id → make/buy) → ไม่รู้ · ป้าย "(เดา)" ในตาราง
+  - ตั้งที่ปุ่ม "ผลิต/ซื้อ ตามแบรนด์" ในแถบค่าเริ่ม (`components/reorder/brand-mode-modal.tsx`) → `PATCH /api/reorder/rules { brand_id, mode }` + audit + ย้อนกลับ
+  - ตั้งรายรุ่นแบบไม่ทับค่าอื่น: `PATCH { parent_id, mode }` (ปุ่ม "ผลิตเอง / ซื้อมา" ในการ์ดแดชบอร์ด)
+- **ของกำลังมา** เพิ่มใบสั่งซื้อตรง (`incoming_po`):
+  - นับบรรทัด `purchase_order_lines_v2` ที่ `pr_id` ว่าง และหัวใบสถานะ purchase / confirmed / partial
+  - นับเฉพาะส่วนที่ยังไม่รับ (qty − qty_received)
+  - บรรทัดที่มาจากใบขอซื้อไม่นับซ้ำ เพราะนับที่ใบขอซื้อแล้ว
+- **การ์ดสต๊อกใกล้หมด** ปุ่มต่อแถว:
+  - มีใบสั่งผลิตเปิดอยู่ → ป้าย "ผลิตอยู่"
+  - มีใบสั่งซื้อเปิดอยู่ → "สั่งซื้ออยู่ PO-…" (กดแล้วเปิดใบ)
+  - มีใบขอซื้อเปิดอยู่ → "ขอซื้ออยู่"
+  - ผลิตเอง + มีสูตร → "สั่งผลิต" (แอดมิน)
+  - ผลิตเอง ไม่มีสูตร → "สร้าง BOM"
+    - เปิด BomEditorModal · ต้องมีสิทธิ์ products.edit
+    - ปิดป๊อปแล้วการ์ดอ่านใหม่ด้วย `?fresh=1`
+  - ซื้อมา → "สั่งซื้อ"
+    - เปิด PoCreateModal ที่กรอกสินค้า จำนวนแนะนำ ร้านหลัก ★ และราคาไว้ให้
+    - ต้องมีสิทธิ์ products.edit
+  - ยังไม่รู้ → ปุ่มเล็ก "ผลิตเอง / ซื้อมา"
+- `/api/reorder/low` ส่งข้อมูลเพิ่ม:
+  - parent_id · brand_id · has_bom · mode_from · open_pos · open_prs
+  - main_supplier ส่งเฉพาะคนมีสิทธิ์ products.edit · ราคาส่งเฉพาะคนมีสิทธิ์ products.cost.view
+  - `?fresh=1` = ข้ามแคช
+
 ## ไฟล์
 `lib/reorder.ts` (+ เทสต์ `lib/__tests__/reorder.test.ts`) · `lib/reorder-server.ts` · `app/api/reorder` · `app/master/reorder` · `components/reorder/*` · ทางลัด PORTAL_GROUPS `reorder` · กฎ `lib/menu-permissions`
 

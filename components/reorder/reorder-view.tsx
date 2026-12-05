@@ -6,6 +6,7 @@
  *   ข้อ 1 ค่าเริ่มทั้งหน้า (รอของ/กันเหลือ/สั่งให้พอขาย) + ตั้งรายรุ่นในป๊อป · ข้อ 2 ผลิตเอง/ซื้อ รายรุ่น (ติ๊กหลายแถวตั้งทีเดียวได้)
  *   ข้อ 3 ติ๊ก → "ขอซื้อ" (PrCreateModal กลาง) / "สั่งผลิต" (MoCreateModal กลาง โหมดหลายรายการ) · ข้อ 4 นับใบสั่งผลิตร่างเป็นของกำลังมา (สวิตช์)
  *   ข้อ 6 สั่งขั้นต่ำรายรุ่น · ทุกการตั้งค่า ย้อนกลับได้ (ปุ่มในแจ้งผลมุมจอ) + ลงประวัติ
+ *   ➕ 2026-12-05 (แดชบอร์ด v2 ข้อเสนอ 2): ปุ่ม "ผลิต/ซื้อ ตามแบรนด์" (BrandModeModal) เดาตัวที่ยังไม่รู้ · ป้าย "(เดา)" · ของกำลังมานับใบสั่งซื้อตรง (PO)
  * ⚠️ หน้านี้ไม่สร้างเอกสารเอง — สร้างผ่านป๊อปกลางที่ผู้ใช้ตรวจ/แก้จำนวนก่อนกดบันทึกทุกครั้ง · กติกา lib/reorder · ข้อมูล GET /api/reorder
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -24,10 +25,11 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { coverLabel } from "@/lib/online-stock";
 import {
-  MODE_LABEL, STATUS_META, countStatus, evaluateRow, urgencyCompare,
+  MODE_LABEL, MODE_FROM_LABEL, STATUS_META, countStatus, evaluateRow, urgencyCompare,
   type ParentRule, type ReorderDefaults, type ReorderRow, type ReorderRules, type ReorderStatus, type SupplyMode,
 } from "@/lib/reorder";
 import { ReorderRuleModal } from "./rule-modal";
+import { BrandModeModal } from "./brand-mode-modal";
 
 type ApiResult = { rows: ReorderRow[]; rules: ReorderRules; window_days: number; fresh: Record<string, string | null | undefined>; generated_at: string; error?: string };
 type View = ReorderStatus | "need";
@@ -59,6 +61,7 @@ export function ReorderView() {
   const [moLines, setMoLines] = useState<{ code: string; qty: number; name?: string | null; image?: string | null; note?: string | null }[] | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const [defDraft, setDefDraft] = useState<ReorderDefaults | null>(null);
+  const [brandModeOpen, setBrandModeOpen] = useState(false);
 
   useEffect(() => { try { const v = localStorage.getItem(DRAFT_KEY); if (v === "0") setCountDraft(false); } catch { /* ไม่มีที่เก็บ = ค่าเริ่ม */ } }, []);
   const toggleDraft = (v: boolean) => { setCountDraft(v); try { localStorage.setItem(DRAFT_KEY, v ? "1" : "0"); } catch { /* ignore */ } };
@@ -83,8 +86,8 @@ export function ReorderView() {
     if (!data) return [];
     return data.rows.filter((r) => !brandId || r.brand_id === brandId).map((r) => {
       const e = evaluateRow(r, data.rules, { windowDays: data.window_days, countDraftMo: countDraft });
-      const inc = [r.incoming_pr ? `ขอซื้อ ${n0(r.incoming_pr)}` : "", r.incoming_mo ? `ผลิต ${n0(r.incoming_mo)}` : "", r.incoming_mo_draft ? `ผลิต(ร่าง) ${n0(r.incoming_mo_draft)}${countDraft ? "" : " ไม่นับ"}` : ""].filter(Boolean).join(" · ");
-      return { ...r, ...e, name_text: [r.name, r.color].filter(Boolean).join(" · "), status_text: STATUS_META[e.status].label, mode_text: e.mode ? MODE_LABEL[e.mode] : "ยังไม่รู้", incoming_text: inc };
+      const inc = [r.incoming_pr ? `ขอซื้อ ${n0(r.incoming_pr)}` : "", r.incoming_po ? `สั่งซื้อ ${n0(r.incoming_po)}` : "", r.incoming_mo ? `ผลิต ${n0(r.incoming_mo)}` : "", r.incoming_mo_draft ? `ผลิต(ร่าง) ${n0(r.incoming_mo_draft)}${countDraft ? "" : " ไม่นับ"}` : ""].filter(Boolean).join(" · ");
+      return { ...r, ...e, name_text: [r.name, r.color].filter(Boolean).join(" · "), status_text: STATUS_META[e.status].label, mode_text: e.mode ? `${MODE_LABEL[e.mode]}${e.modeFrom === "brand" ? " (เดา)" : ""}` : "ยังไม่รู้", incoming_text: inc };
     }).sort(urgencyCompare);
   }, [data, brandId, countDraft]);
   const byMode = useMemo(() => evaluated.filter((r) => !modeFilter || (modeFilter === "none" ? !r.mode : r.mode === modeFilter)), [evaluated, modeFilter]);
@@ -116,6 +119,15 @@ export function ReorderView() {
         try { const k = await patchRules(j.previous); setDefDraft(k.rules.default); toast.info("ย้อนกลับแล้ว"); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนกลับไม่สำเร็จ"); }
       }, { ms: 8000 });
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); setDefDraft(d); }
+  };
+  /** ผลิตเอง/ซื้อ ตามแบรนด์ (ข้อเสนอ 2) · ย้อนกลับได้ */
+  const saveBrandMode = async (brand: string, name: string, mode: SupplyMode | null) => {
+    try {
+      const j = await patchRules({ brand_id: brand, mode });
+      toast.undo(mode ? `ตั้ง ${name} = เดาเป็น "${MODE_LABEL[mode]}" แล้ว` : `เลิกเดา ${name} แล้ว`, async () => {
+        try { await patchRules(j.previous); toast.info("ย้อนกลับแล้ว"); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนกลับไม่สำเร็จ"); }
+      }, { ms: 8000 });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
   };
   /** ตั้งผลิตเอง/ซื้อ ให้หลายรุ่นทีเดียว (ข้อ 2) · ย้อนกลับได้ทั้งชุด */
   const bulkMode = async (sel: TableRow[], mode: SupplyMode) => {
@@ -176,7 +188,7 @@ export function ReorderView() {
         </button>
       );
     } },
-    { id: "mode_text", accessorKey: "mode_text", header: "ผลิต/ซื้อ", size: 80 },
+    { id: "mode_text", accessorKey: "mode_text", header: "ผลิต/ซื้อ", size: 90, cell: ({ row }) => <span className={row.original.modeFrom === "brand" ? "text-slate-400" : ""} title={row.original.modeFrom ? MODE_FROM_LABEL[row.original.modeFrom] : "ไม่มีสูตรผลิต/ร้าน/แบรนด์ที่ตั้งไว้"}>{row.original.mode_text}</span> },
     { id: "shops_text", accessorKey: "shops_text", header: "ยอดแต่ละร้าน", size: 220, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.shops_text || "—"}</span> },
     { id: "parent_code", accessorKey: "parent_code", header: "รุ่น", size: 100 },
     { id: "name_text", accessorKey: "name_text", header: "ชื่อ/สี", size: 180 },
@@ -227,6 +239,9 @@ export function ReorderView() {
         {defInput("lead", "รอของ", 1)}
         {defInput("safety", "กันเหลือ", 0)}
         {defInput("cover", "สั่งให้พอขาย", 1)}
+        <button type="button" onClick={() => setBrandModeOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50" title="เดาผลิตเอง/ซื้อ ของสินค้าที่ยังไม่รู้ จากแบรนด์">
+          <Icon value="i:tag" />ผลิต/ซื้อ ตามแบรนด์{data && Object.keys(data.rules.brands ?? {}).length ? <span className="text-xs text-slate-400">({Object.keys(data.rules.brands).length})</span> : null}
+        </button>
         <label className="flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={countDraft} onChange={(e) => toggleDraft(e.target.checked)} />นับใบสั่งผลิต &quot;ร่าง&quot; เป็นของกำลังมา</label>
         <span className="text-[11px] text-slate-400">{canEdit ? "ค่าเริ่มของทุกรุ่น — ตั้งรายรุ่นได้ที่คอลัมน์ รอของ/กันเหลือ" : "ค่าเริ่ม (แก้ได้เฉพาะผู้มีสิทธิ์แก้สินค้าบนแพลตฟอร์ม)"}</span>
       </div>
@@ -247,7 +262,7 @@ export function ReorderView() {
       {data && (
         <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <div><Icon value="i:info-circle" className="mr-1" />ขาย/วัน = ขาย {data.window_days} วัน ÷ {data.window_days} · ควรสั่ง = ขาย/วัน × (รอของ + สั่งให้พอขาย) − (เหลือ + กำลังมา) · สต๊อกในระบบ (คลังออนไลน์) ยังว่าง จึงใช้ยอดบนร้าน (Shopee → TikTok → LINE → Lazada) · ร้านโชว์ไม่ตรงกัน {n0(byMode.filter((r) => r.mismatch).length)} ตัว (ป้าย &quot;ร้านไม่ตรง&quot;)</div>
-          {unknownMode > 0 && <div><Icon value="i:alert-triangle" className="mr-1" />{n0(unknownMode)} ตัวที่ต้องสั่งยังไม่รู้ว่าผลิตเองหรือซื้อ (ไม่มีสูตรผลิต/ร้าน) — ติ๊กแล้วกด &quot;ตั้งเป็นผลิตเอง&quot; หรือ &quot;ตั้งเป็นซื้อ&quot; ระบบจำรายรุ่น</div>}
+          {unknownMode > 0 && <div><Icon value="i:alert-triangle" className="mr-1" />{n0(unknownMode)} ตัวที่ต้องสั่งยังไม่รู้ว่าผลิตเองหรือซื้อ (ไม่มีสูตรผลิต/ร้าน/แบรนด์) — ติ๊กแล้วกด &quot;ตั้งเป็นผลิตเอง&quot; หรือ &quot;ตั้งเป็นซื้อ&quot; ระบบจำรายรุ่น · หรือตั้งทั้งแบรนด์ที่ปุ่ม &quot;ผลิต/ซื้อ ตามแบรนด์&quot;</div>}
           {counts.unknown > 0 && view !== "unknown" && <div><Icon value="i:info-circle" className="mr-1" />{n0(counts.unknown)} ตัวขายอยู่แต่ไม่รู้สต๊อก (ร้านไม่ส่งตัวเลข/ไม่อยู่บนร้าน) — ดูในการ์ด &quot;ไม่รู้สต๊อก&quot;</div>}
         </div>
       )}
@@ -279,6 +294,9 @@ export function ReorderView() {
         <ReorderRuleModal title={`ตั้งค่ารุ่น ${editRow.parent_code ?? editRow.code}`} current={data.rules.parents[editRow.parent_id] ?? null} defaults={data.rules.default}
           autoMode={editRow.has_bom ? "make" : editRow.has_supplier ? "buy" : null}
           onSave={(rule) => saveParent(editRow.parent_id!, editRow.parent_code ?? editRow.code, rule)} onClose={() => setEditRow(null)} />
+      )}
+      {brandModeOpen && data && (
+        <BrandModeModal brands={brands} current={data.rules.brands ?? {}} canEdit={canEdit} onSet={saveBrandMode} onClose={() => setBrandModeOpen(false)} />
       )}
       {prItems && (
         <PrCreateModal items={prItems} sourceNote={note} onClose={() => setPrItems(null)}

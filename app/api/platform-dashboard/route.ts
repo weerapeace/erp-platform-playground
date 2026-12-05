@@ -21,11 +21,14 @@
  *     · hourly (วันเดียว: เฉลี่ย 7/30 วันก่อนหน้า + สะสม) · top (ขายดี: ช่วงที่เลือก/วันนี้/7 วัน/เดือนนี้) · สถานะใช้ byStatus เดิม
  *   - nowCompare = วันนี้ถึงตอนนี้ เทียบเมื่อวาน/เฉลี่ย 7 วัน ณ เวลาเดียวกัน (แทน "ช่วงก่อนหน้า" ที่เทียบเมื่อวานทั้งวัน → -67%)
  *   - เลิกคิด lowStock ที่นี่ → การ์ดอ่าน /api/reorder/low (ยอดบนร้าน · ตัวเดียวกับหน้าแนะนำสั่ง) เพราะคลังในระบบยังไม่มียอดสินค้าขายออนไลน์ (0/705 → ขึ้น "หมดแล้ว" ทุกตัว)
+ * ➕ 2026-12-05 แดชบอร์ด v2 ข้อเสนอ 3 — ยอดเงินเห็นเฉพาะสิทธิ์ "platform_dashboard.money" (ผู้จัดการ + แอดมิน):
+ *   ไม่มีสิทธิ์ → money:false · ทุกช่องบาท = null (kpi ยอดขาย/จ่ายจริง/เฉลี่ย · month ยอด/เป้า · byPlatform · topProducts · byDay · prev · latest.total)
+ *   · กราฟ + เทียบ ณ เวลาเดียวกัน คิดเป็น "จำนวนออเดอร์" แทน (ช่อง sales ของกราฟ = จำนวนออเดอร์ · ขายดีเรียงตามชิ้น)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditChangeMeta, writeAudit } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
@@ -53,8 +56,12 @@ const minYmd = (...ds: (string | null)[]) => ds.filter((d): d is string => !!d).
 
 type OrderLite = { id: string; platform_id: string | null; status: string; platform_status: string | null; source: string | null; total: number | null; ordered_at?: string | null };
 
+/** สิทธิ์ดูยอดเงินบนแดชบอร์ด (erp_permissions · ให้ manager + แอดมินเห็นเองเสมอ) */
+const MONEY_PERM = "platform_dashboard.money";
+
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
+  const money = await apiCan(request, MONEY_PERM);
   const sp = new URL(request.url).searchParams;
   const platformId = (sp.get("platform_id") ?? "").trim();
   const brandId = (sp.get("brand_id") ?? "").trim();
@@ -107,6 +114,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const valByOrder = itemValueByOrder(items);
   const val = (o: OrderLite) => orderValue(o, valByOrder);
   const sumVal = (os: OrderLite[]) => os.reduce((s, o) => s + val(o), 0);
+  /** ค่าที่กราฟใช้ — ไม่มีสิทธิ์ดูเงิน = นับออเดอร์ละ 1 */
+  const cv = money ? val : () => 1;
   const sumPaid = (os: OrderLite[]) => os.reduce((s, o) => s + (Number(o.total) || 0), 0);
   const itemsOf = (os: OrderLite[]) => { const ids = new Set(os.map((o) => o.id)); return items.filter((it) => ids.has(it.order_id)); };
 
@@ -247,7 +256,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   });
 
   // ── กราฟ 5 ตัว + เทียบ ณ เวลาเดียวกัน (ข้อ 1.3) ──
-  const nowCompare = singleDay === today ? sameTimeCompare(winOrders.filter((o) => countsAsSale(o) && inDays(o, shiftYmd(today, -7), today)), today, nowMs, val) : null;
+  const nowCompare = singleDay === today ? sameTimeCompare(winOrders.filter((o) => countsAsSale(o) && inDays(o, shiftYmd(today, -7), today)), today, nowMs, cv) : null;
   const curHour = Number(new Date(nowMs + 7 * 3600_000).toISOString().slice(11, 13));
   const anchorLast = anchorYm === today.slice(0, 7) ? +today.slice(8, 10) : null;
   const pfCode = (id: string | null) => pfById.get(String(id ?? ""))?.code ?? "other";
@@ -270,9 +279,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
   const withImg = (ts: ReturnType<typeof rankTop>) => ts.map((t) => ({ ...t, sku: imgMapAll.get(t.key)?.code ?? t.sku, image: imgMapAll.get(t.key)?.image ?? null }));
   const charts = {
-    month: monthOverlay(overlaySales, anchorYm, anchorLast, val),
-    platforms: platformDaily(pfSales, pfFrom, anchorTo, pfCode, val),
-    hourly: singleDay ? hourlyStats(hourSales, singleDay, val, { untilHour: singleDay === today ? curHour : null }) : null,
+    month: monthOverlay(overlaySales, anchorYm, anchorLast, cv),
+    platforms: platformDaily(pfSales, pfFrom, anchorTo, pfCode, cv),
+    hourly: singleDay ? hourlyStats(hourSales, singleDay, cv, { untilHour: singleDay === today ? curHour : null }) : null,
     top: { range: withImg(topSets.range), today: withImg(topSets.today), d7: withImg(topSets.d7), month: withImg(topSets.month) },
   };
 
@@ -297,7 +306,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
   } catch { /* สถานะเชื่อมต่อโหลดไม่ได้ ไม่ทำให้แดชบอร์ดล้ม */ }
 
-  return NextResponse.json({ filters: { platforms, brands }, kpi, month, byPlatform, byStatus, topProducts, byDay, hourly, prev, nowCompare, charts, shipDue: shipDueCounts, unmatched, latest, connection, today, error: null }, { headers: { "Cache-Control": "no-store" } });
+  if (!money) {
+    // ตัดยอดเงินทิ้งทั้งหมดก่อนส่ง (หน้าเว็บโชว์จำนวนออเดอร์/ชิ้นแทน)
+    const noTop = (ts: { sales: number }[]) => ts.map((t) => ({ ...t, sales: 0 }));
+    return NextResponse.json({
+      money: false, filters: { platforms, brands },
+      kpi: { ...kpi, salesTotal: null, salesPaid: null, aov: null },
+      month: { ...month, sales: null, paid: null, prev: { ...month.prev, sales: null }, target: null },
+      byPlatform: byPlatform.map((p) => ({ ...p, sales: null, paid: null })), byStatus,
+      topProducts: topProducts.map((t) => ({ ...t, sales: null })),
+      byDay: { ...byDay, points: byDay.points.map((p) => ({ ...p, sales: null })) },
+      hourly: hourly ? { ...hourly, cur: hourlyBuckets(hourSales, hourly.day, cv), prev: hourlyBuckets(hourSales, hourly.prevDay, cv) } : null,
+      prev: prev ? { ...prev, salesPaid: null } : null, nowCompare,
+      charts: { ...charts, top: { range: noTop(charts.top.range), today: noTop(charts.top.today), d7: noTop(charts.top.d7), month: noTop(charts.top.month) } },
+      shipDue: shipDueCounts, unmatched, latest: latest.map((o) => ({ ...o, total: null })), connection, today, error: null,
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
+  return NextResponse.json({ money: true, filters: { platforms, brands }, kpi, month, byPlatform, byStatus, topProducts, byDay, hourly, prev, nowCompare, charts, shipDue: shipDueCounts, unmatched, latest, connection, today, error: null }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // ตั้ง/ลบเป้ายอดขายรายเดือน (ทั้งหมด หรือ ต่อแบรนด์) — แก้ได้ ลบได้ ทุกครั้งลง audit

@@ -15,6 +15,9 @@
  *   ขาย/วัน ตอนมีของ = ขาย ÷ (วันในช่วง − วันที่ของหมด) เมื่อมีประวัติสต๊อกรายวันพอ (≥ 7 วัน) · ไม่พอ = ÷ วันในช่วงเหมือนเดิม
  *   ขายเร่งขึ้น: 14 วันล่าสุดขาย/วัน ≥ 1.2 เท่าของทั้งช่วง → ถ่วง 14 วันล่าสุดครึ่งหนึ่ง (ขายตกไม่ลด — กันของขาด)
  *   ข้อมูลน้อย (ขายรวม < 3 ชิ้น) → ไม่แนะนำจำนวน · ตัวคูณเทศกาลใส่ตอนกดสั่ง (fillQty)
+ *
+ * ➕ 2026-12-05 (แดชบอร์ด v2 · เจ้าของเลือกข้อเสนอ 1, 2): ผลิตเอง/ซื้อ "เดาจากแบรนด์" (rules.brands) — ใช้เมื่อรุ่นนั้นไม่ได้ตั้งเอง ไม่มีสูตรผลิต ไม่มีร้านที่ซื้อ
+ *   · ใบสั่งซื้อตรง (PO ที่ไม่ได้มาจากใบขอซื้อ) ที่ยังไม่รับครบ = ของกำลังมา (incoming_po) · ใบ PO/PR ที่เปิดอยู่ส่งไปโชว์ป้าย "สั่งซื้ออยู่"
  */
 
 export const REORDER_PATH = "/master/reorder";
@@ -27,7 +30,8 @@ export const MODE_LABEL: Record<SupplyMode, string> = { make: "ผลิต", bu
 
 export type ReorderDefaults = { lead: number; safety: number; cover: number };
 export type ParentRule = { lead?: number; safety?: number; moq?: number; mode?: SupplyMode };
-export type ReorderRules = { default: ReorderDefaults; parents: Record<string, ParentRule> };
+/** brands = ผลิตเอง/ซื้อ เดาจากแบรนด์ (brand_id → mode) · ตั้งรายรุ่นชนะเสมอ */
+export type ReorderRules = { default: ReorderDefaults; parents: Record<string, ParentRule>; brands: Record<string, SupplyMode> };
 export const DEFAULT_RULES: ReorderDefaults = { lead: 14, safety: 7, cover: 30 };
 
 const int = (v: unknown, lo: number, hi: number): number | null => {
@@ -51,7 +55,10 @@ export function normalizeReorderRules(raw: unknown): ReorderRules {
     const r = cleanParentRule(v);
     if (k && r) parents[k] = r;
   }
-  return { default: def, parents };
+  const brands: Record<string, SupplyMode> = {};
+  const b = o.brands && typeof o.brands === "object" && !Array.isArray(o.brands) ? o.brands as Record<string, unknown> : {};
+  for (const [k, v] of Object.entries(b)) if (k && (v === "make" || v === "buy")) brands[k] = v;
+  return { default: def, parents, brands };
 }
 
 /** ค่ารายรุ่นที่ใช้ได้ (ไม่มีอะไรเลย = null) */
@@ -71,18 +78,29 @@ export function setParentRule(rules: ReorderRules, parentId: string, rule: Paren
   const parents = { ...rules.parents };
   const r = rule ? cleanParentRule(rule) : null;
   if (r) parents[parentId] = r; else delete parents[parentId];
-  return { default: { ...rules.default }, parents };
+  return { default: { ...rules.default }, parents, brands: { ...rules.brands } };
+}
+
+/** ตั้งผลิตเอง/ซื้อ ของทั้งแบรนด์ (null = ลบ ไม่เดา) — คืนกติกาใหม่ ไม่แก้ของเดิม */
+export function setBrandMode(rules: ReorderRules, brandId: string, mode: SupplyMode | null): ReorderRules {
+  const brands = { ...rules.brands };
+  if (mode === "make" || mode === "buy") brands[brandId] = mode; else delete brands[brandId];
+  return { default: { ...rules.default }, parents: { ...rules.parents }, brands };
 }
 
 export function setDefaults(rules: ReorderRules, d: Partial<ReorderDefaults>): ReorderRules {
-  return normalizeReorderRules({ default: { ...rules.default, ...d }, parents: rules.parents });
+  return normalizeReorderRules({ default: { ...rules.default, ...d }, parents: rules.parents, brands: rules.brands });
 }
 
-/** ผลิตเอง/ซื้อ: ตั้งเองรายรุ่น → มีสูตรผลิต = ผลิต → มีร้านที่ซื้อ = ซื้อ → ไม่รู้ (null) */
-export function supplyModeOf(x: { ruleMode?: SupplyMode; hasBom: boolean; hasSupplier: boolean }): { mode: SupplyMode | null; from: "rule" | "bom" | "supplier" | null } {
+export type ModeFrom = "rule" | "bom" | "supplier" | "brand";
+export const MODE_FROM_LABEL: Record<ModeFrom, string> = { rule: "ตั้งเองรายรุ่น", bom: "มีสูตรผลิต", supplier: "มีร้านที่ซื้อ", brand: "เดาจากแบรนด์" };
+
+/** ผลิตเอง/ซื้อ: ตั้งเองรายรุ่น → มีสูตรผลิต = ผลิต → มีร้านที่ซื้อ = ซื้อ → เดาจากแบรนด์ → ไม่รู้ (null) */
+export function supplyModeOf(x: { ruleMode?: SupplyMode; hasBom: boolean; hasSupplier: boolean; brandMode?: SupplyMode | null }): { mode: SupplyMode | null; from: ModeFrom | null } {
   if (x.ruleMode) return { mode: x.ruleMode, from: "rule" };
   if (x.hasBom) return { mode: "make", from: "bom" };
   if (x.hasSupplier) return { mode: "buy", from: "supplier" };
+  if (x.brandMode === "make" || x.brandMode === "buy") return { mode: x.brandMode, from: "brand" };
   return { mode: null, from: null };
 }
 
@@ -191,8 +209,16 @@ export type ReorderRow = {
   snap_days?: number | null;
   out_days?: number | null;
   open_mos?: OpenMo[];
+  /** ➕ แดชบอร์ด v2: ใบสั่งซื้อตรงที่ยังไม่รับครบ (นับเป็นของกำลังมา) · ใบ PO/PR ที่เปิดอยู่ (ป้าย "สั่งซื้ออยู่") · ร้านหลัก ★ */
+  incoming_po?: number;
+  open_pos?: OpenDoc[];
+  open_prs?: OpenDoc[];
+  main_supplier?: MainSupplier | null;
 };
 export type OpenMo = { id: string; mo_no: string; status: string | null; qty: number };
+/** ใบสั่งซื้อ/ขอซื้อที่เปิดอยู่ (qty = ยังไม่ได้รับ) */
+export type OpenDoc = { id: string; no: string; status: string | null; qty: number };
+export type MainSupplier = { id: string; name: string; price: number | null; currency: string | null; uom: string | null };
 
 /** ระยะรอของที่ใช้: ตั้งรายรุ่น → (ซื้อ) ระยะรอของของร้านหลัก → ค่าเริ่ม */
 export function leadFor(rules: ReorderRules, r: Pick<ReorderRow, "parent_id" | "supplier_lead">, mode: SupplyMode | null): { lead: number; from: "rule" | "shop" | "default" } {
@@ -205,9 +231,9 @@ export function leadFor(rules: ReorderRules, r: Pick<ReorderRow, "parent_id" | "
 /** ประกอบผลคิดของแถว (กติกา + ตัวเลือกนับใบสั่งผลิตร่าง) */
 export function evaluateRow(r: ReorderRow, rules: ReorderRules, opts: { windowDays: number; countDraftMo: boolean }) {
   const pr = r.parent_id ? rules.parents[r.parent_id] : undefined;
-  const m = supplyModeOf({ ruleMode: pr?.mode, hasBom: r.has_bom, hasSupplier: r.has_supplier });
+  const m = supplyModeOf({ ruleMode: pr?.mode, hasBom: r.has_bom, hasSupplier: r.has_supplier, brandMode: r.brand_id ? rules.brands?.[r.brand_id] : null });
   const ld = leadFor(rules, r, m.mode);
-  const incoming = r.incoming_pr + r.incoming_mo + (opts.countDraftMo ? r.incoming_mo_draft : 0);
+  const incoming = r.incoming_pr + (r.incoming_po ?? 0) + r.incoming_mo + (opts.countDraftMo ? r.incoming_mo_draft : 0);
   const demand = demandRate({ sold: r.sold, windowDays: opts.windowDays, soldRecent: r.sold_recent, snapDays: r.snap_days, outDays: r.out_days });
   const c = calcReorder({
     sold: r.sold, windowDays: opts.windowDays, stockRef: r.stock_ref, pending: r.pending, incoming,

@@ -55,4 +55,4 @@ import { LineCompareChart, StackedBarChart, HBarChart, DonutChart, BarLineChart 
 - `LineCompareChart` ใช้ป้ายแกน x ของชุดที่ยาวที่สุด (ชุดต้องเรียงตำแหน่งตรงกัน)
 
 ## ใช้อยู่ที่
-แดชบอร์ดช่องทางขาย `app/master/platform-dashboard/charts.tsx` (ข้อมูลจาก `lib/platform-dashboard-charts.ts`) · หน้าสินค้าที่ขายได้ (ข้อ 2.5 · กำลังทำ)
+แดชบอร์ดช่องทางขาย `app/master/platform-dashboard/charts.tsx` (v2: รวมเป็นการ์ดเดียวแท็บสลับเอง ด้วย `AutoRotateTabs` — docs/auto-rotate-tabs.md · ไม่มีสิทธิ์ดูยอดเงิน = API ส่งเป็นจำนวนออเดอร์แทน) (ข้อมูลจาก `lib/platform-dashboard-charts.ts`) · หน้าสินค้าที่ขายได้ (ข้อ 2.5 · กำลังทำ)

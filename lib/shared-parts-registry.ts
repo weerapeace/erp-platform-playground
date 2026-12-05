@@ -592,6 +592,22 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "แท่งตั้งชุดเดียวเฉย ๆ → SimpleBarChart (components/bar-chart) · ห้ามเขียนกราฟ SVG เองในหน้า · ห้ามลง npm chart library เพิ่มโดยไม่ถามเจ้าของ",
     doc: "charts.md",
   },
+  {
+    key: "auto-rotate-tabs", label: "แท็บสลับเอง (ฉายจอ/ทีวี)", code: "AutoRotateTabs", category: "layout",
+    source: { path: "components/auto-rotate-tabs" },
+    what: "การ์ดแท็บที่สลับแท็บถัดไปเองทุก 5/10/15 วิ (เลือกได้ จำในเครื่อง) วนกลับ · แถบนับถอยหลัง + ปุ่มหยุด/เล่น · ชี้เมาส์ = พัก · กดกราฟ/กดแท็บเอง = หยุดจนกดเล่นต่อ · ไม่สลับเองเมื่อเครื่องตั้งลดการเคลื่อนไหวหรือซ่อนแท็บ · ปุ่มขยายเต็มจอ (Esc ย่อ) · แท็บใช้ ScrollTabs",
+    when: "การ์ดที่รวมกราฟ/ตัวเลขหลายมุมมองให้ดูวนเอง เช่น แดชบอร์ดช่องทางขาย · จอทีวีโรงงาน",
+    notWhen: "แท็บที่มีฟอร์มกรอกข้อมูล (สลับเองแล้วงานหาย) · แท็บธรรมดาที่ผู้ใช้กดเอง → ScrollTabs · เลือก 1 อย่างจากการ์ดมีภาพ → Carousel",
+    doc: "auto-rotate-tabs.md",
+  },
+  {
+    key: "po-create-modal", label: "ป๊อปเปิดใบสั่งซื้อ (PO) ใหม่", code: "PoCreateModal", category: "popup",
+    source: { path: "app/purchasing/po-list/create-modal" },
+    what: "สร้างใบสั่งซื้อเองไม่ต้องผ่านใบขอซื้อ · เลือกร้าน (เดาสกุลหยวนจากร้านจีน) · เพิ่มสินค้าจากตัวเลือก SKU · บริษัท · กำหนดรับ · กรอกไว้ให้ได้ (initialSeller / initialLines / initialNote / initialCurrency) ผู้ใช้ตรวจแก้ก่อนบันทึก · บันทึกผ่าน /api/purchasing/po-manual (เลขเอกสารกลาง · สิทธิ์ products.edit)",
+    when: "ปุ่มสั่งซื้อทุกที่ที่ต้องได้ PO ตรง — หน้ารายการใบสั่งซื้อ · หน้ารายละเอียดคู่ค้า · การ์ดสต๊อกใกล้หมดในแดชบอร์ดช่องทางขาย",
+    notWhen: "ขอซื้อเข้าตะกร้าเพื่อรออนุมัติ → PrCreateModal · ระบบเก่า /purchase-orders (ตารางคนละชุด ห้ามใช้)",
+    doc: "po-create-modal.md",
+  },
   // ───────── รูปและไฟล์ ─────────
   {
     key: "asset-picker", label: "เลือกรูปจากคลังกลาง", code: "AssetPicker", category: "file",

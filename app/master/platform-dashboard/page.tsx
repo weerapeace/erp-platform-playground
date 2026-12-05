@@ -35,20 +35,22 @@ const REFRESH_MS = 5 * 60_000;
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
 type Brand = { id: string; name: string };
 type Dash = {
+  /** false = ไม่มีสิทธิ์ดูยอดเงิน (platform_dashboard.money) → ช่องบาทเป็น null · กราฟเป็นจำนวนออเดอร์ */
+  money?: boolean;
   filters: { platforms: Platform[]; brands: Brand[] };
-  kpi: { salesTotal: number; salesPaid: number; salesOrders: number; aov: number; ordersCount: number; ordersPending: number; ordersToShip: number; cancelled: number; cancelRate: number; unpaid: number; catalogTotal: number; catalogMatched: number; catalogUnmatched: number };
-  month: { ym: string; from: string; to: string; sales: number; paid: number; orders: number; prev: { from: string; to: string; sales: number; orders: number }; target: number | null };
-  byPlatform: { id: string; code: string; name_th: string; icon_key: string | null; orders: number; sales: number; paid: number; catalog: number; matched: number }[];
+  kpi: { salesTotal: number | null; salesPaid: number | null; salesOrders: number; aov: number | null; ordersCount: number; ordersPending: number; ordersToShip: number; cancelled: number; cancelRate: number; unpaid: number; catalogTotal: number; catalogMatched: number; catalogUnmatched: number };
+  month: { ym: string; from: string; to: string; sales: number | null; paid: number | null; orders: number; prev: { from: string; to: string; sales: number | null; orders: number }; target: number | null };
+  byPlatform: { id: string; code: string; name_th: string; icon_key: string | null; orders: number; sales: number | null; paid: number | null; catalog: number; matched: number }[];
   byStatus: { status: string; count: number }[];
-  topProducts: { key: string; name: string; sku: string | null; qty: number; sales: number; image?: string | null }[];
-  byDay: { unit: "day" | "month"; from: string; to: string; points: { date: string; sales: number; orders: number }[] };
+  topProducts: { key: string; name: string; sku: string | null; qty: number; sales: number | null; image?: string | null }[];
+  byDay: { unit: "day" | "month"; from: string; to: string; points: { date: string; sales: number | null; orders: number }[] };
   hourly: { day: string; prevDay: string; cur: number[]; prev: number[] } | null;
-  prev: { from: string; to: string; salesPaid: number; ordersCount: number } | null;
+  prev: { from: string; to: string; salesPaid: number | null; ordersCount: number } | null;
   nowCompare: NowCompare | null;
   charts: ChartsData;
   shipDue: { late: number; today: number; tomorrow: number };
   unmatched: { lines: number; codes: number; top: { code: string; qty: number }[] };
-  latest: { id: string; ordered_at: string | null; platform_code: string | null; platform_name: string | null; icon_key: string | null; order_no: string | null; total: number; status: string; unpaid: boolean; products?: { sku_code: string | null; name: string | null; qty: number; image: string | null }[]; item_count?: number }[];
+  latest: { id: string; ordered_at: string | null; platform_code: string | null; platform_name: string | null; icon_key: string | null; order_no: string | null; total: number | null; status: string; unpaid: boolean; products?: { sku_code: string | null; name: string | null; qty: number; image: string | null }[]; item_count?: number }[];
   connection: { shops: { platform: string; brand_id: string | null; label: string; mode: string; state: string; headline: string; fix: string | null; last_run_at: string | null; catalog: { ok: boolean; at: string | null; error: string | null } | null }[]; last_pull_at: string | null };
   today: string;
 };
@@ -158,13 +160,15 @@ export default function PlatformDashboardPage() {
   const singleDay = period.from === period.to;
   const isToday = singleDay && d && period.from === d.today;
   const rangeLabel = isToday ? "วันนี้" : singleDay ? shortDate(period.from) : `${shortDate(period.from)} – ${shortDate(period.to)}`;
-  const ranked = useMemo(() => [...(d?.byPlatform ?? [])].sort((a, b) => b.sales - a.sales || b.orders - a.orders), [d]);
-  const maxPf = Math.max(1, ...ranked.map((p) => p.sales));
+  const money = d?.money !== false;
+  const pfVal = (p: { sales: number | null; orders: number }) => (money ? p.sales ?? 0 : p.orders);
+  const ranked = useMemo(() => [...(d?.byPlatform ?? [])].sort((a, b) => pfVal(b) - pfVal(a) || b.orders - a.orders), [d]); // eslint-disable-line react-hooks/exhaustive-deps
+  const maxPf = Math.max(1, ...ranked.map(pfVal));
   const ordersHref = brandId ? `/master/platform-orders?brand=${encodeURIComponent(brandId)}` : "/master/platform-orders";
   const conn = d?.connection.shops ?? [];
   const connBad = conn.filter((s) => s.state !== "ok" && s.state !== "off").length + conn.filter((s) => s.catalog && !s.catalog.ok).length;
   const target = d?.month.target ?? null;
-  const targetPct = target && d ? Math.min(100, (d.month.sales / target) * 100) : 0;
+  const targetPct = target && d ? Math.min(100, ((d.month.sales ?? 0) / target) * 100) : 0;
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 sm:p-6">
@@ -224,35 +228,48 @@ export default function PlatformDashboardPage() {
           {/* การ์ดตัวเลขหลัก */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="text-xs text-slate-500">ยอดขาย{rangeLabel === "วันนี้" ? "วันนี้" : ` · ${rangeLabel}`}</div>
-              <CountUp value={kpi.salesTotal} format={baht} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
-              <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500" title="ยอดหลัก = ราคาสินค้าแบบหน้าร้าน (ตรงกับ Shopee) · ลูกค้าจ่ายจริง = หลังโค้ดส่วนลดของแพลตฟอร์ม/Coins">
-                <span>ลูกค้าจ่ายจริง {baht(kpi.salesPaid)}</span>
-                {!d.nowCompare && d.prev && <Delta cur={kpi.salesPaid} prev={d.prev.salesPaid} title={`เทียบช่วงก่อนหน้า ${shortDate(d.prev.from)} – ${shortDate(d.prev.to)}`} />}
-              </div>
-              {d.nowCompare && <NowCompareLine nc={d.nowCompare} />}
+              <div className="text-xs text-slate-500">{money ? "ยอดขาย" : "ออเดอร์ที่ขายได้"}{rangeLabel === "วันนี้" ? "วันนี้" : ` · ${rangeLabel}`}</div>
+              {money ? (
+                <>
+                  <CountUp value={kpi.salesTotal ?? 0} format={baht} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
+                  <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500" title="ยอดหลัก = ราคาสินค้าแบบหน้าร้าน (ตรงกับ Shopee) · ลูกค้าจ่ายจริง = หลังโค้ดส่วนลดของแพลตฟอร์ม/Coins">
+                    <span>ลูกค้าจ่ายจริง {baht(kpi.salesPaid ?? 0)}</span>
+                    {!d.nowCompare && d.prev && <Delta cur={kpi.salesPaid ?? 0} prev={d.prev.salesPaid} title={`เทียบช่วงก่อนหน้า ${shortDate(d.prev.from)} – ${shortDate(d.prev.to)}`} />}
+                  </div>
+                </>
+              ) : (
+                <CountUp value={kpi.salesOrders} format={(n) => `${num(n)} ออเดอร์`} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
+              )}
+              {d.nowCompare && <NowCompareLine nc={d.nowCompare} money={money} />}
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center text-xs text-slate-500">ยอดเดือนนี้ ({shortMonth(d.month.ym)})
-                {canTarget && <button type="button" onClick={() => { setTargetVal(target ? String(target) : ""); setTargetOpen(true); }} title={target ? "แก้/ลบเป้ายอดขายเดือนนี้" : "ตั้งเป้ายอดขายเดือนนี้"} className="ml-auto text-slate-400 hover:text-violet-700"><Icon value="i:target" /></button>}
+                {canTarget && money && <button type="button" onClick={() => { setTargetVal(target ? String(target) : ""); setTargetOpen(true); }} title={target ? "แก้/ลบเป้ายอดขายเดือนนี้" : "ตั้งเป้ายอดขายเดือนนี้"} className="ml-auto text-slate-400 hover:text-violet-700"><Icon value="i:target" /></button>}
               </div>
-              <CountUp value={d.month.sales} format={baht} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
-              {target ? (
+              {money
+                ? <CountUp value={d.month.sales ?? 0} format={baht} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
+                : <CountUp value={d.month.orders} format={(n) => `${num(n)} ออเดอร์`} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />}
+              {!money ? (
+                <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500">
+                  <span>เดือนก่อนช่วงเดียวกัน {num(d.month.prev.orders)} ออเดอร์</span>
+                  <Delta cur={d.month.orders} prev={d.month.prev.orders} title={`เทียบ ${shortDate(d.month.prev.from)} – ${shortDate(d.month.prev.to)}`} />
+                </div>
+              ) : target ? (
                 <div className="mt-1.5">
                   <div className="h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-violet-500 transition-[width] duration-700 ease-out motion-reduce:transition-none" style={{ width: ready ? `${targetPct}%` : "0%" }} /></div>
                   <div className="mt-0.5 text-[11px] text-slate-500">เป้า {baht(target)} · ได้ {targetPct.toFixed(0)}%</div>
                 </div>
               ) : (
                 <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-slate-500">
-                  <span>เดือนก่อนช่วงเดียวกัน {baht(d.month.prev.sales)}</span>
-                  <Delta cur={d.month.sales} prev={d.month.prev.sales} title={`เทียบ ${shortDate(d.month.prev.from)} – ${shortDate(d.month.prev.to)}`} />
+                  <span>เดือนก่อนช่วงเดียวกัน {baht(d.month.prev.sales ?? 0)}</span>
+                  <Delta cur={d.month.sales ?? 0} prev={d.month.prev.sales} title={`เทียบ ${shortDate(d.month.prev.from)} – ${shortDate(d.month.prev.to)}`} />
                 </div>
               )}
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="text-xs text-slate-500">ออเดอร์ · {rangeLabel}</div>
               <CountUp value={kpi.ordersCount} format={num} className="mt-1 block text-2xl font-semibold text-slate-900 sm:text-3xl" />
-              <div className="mt-1 text-[11px] text-slate-500">เฉลี่ย {baht(kpi.aov)}/ออเดอร์ · ยกเลิก {num(kpi.cancelled)} ({(kpi.cancelRate * 100).toFixed(0)}%){kpi.unpaid ? ` · ยังไม่จ่าย ${num(kpi.unpaid)}` : ""}</div>
+              <div className="mt-1 text-[11px] text-slate-500">{money && kpi.aov != null ? `เฉลี่ย ${baht(kpi.aov)}/ออเดอร์ · ` : ""}ยกเลิก {num(kpi.cancelled)} ({(kpi.cancelRate * 100).toFixed(0)}%){kpi.unpaid ? ` · ยังไม่จ่าย ${num(kpi.unpaid)}` : ""}</div>
             </div>
             <Link href={ordersHref} className="group rounded-xl border border-slate-200 bg-white p-4 hover:border-violet-300">
               <div className="text-xs text-slate-500">ต้องส่งวันนี้</div>
@@ -275,9 +292,9 @@ export default function PlatformDashboardPage() {
             </Link>
           )}
 
-          {/* กราฟ 5 ตัว (แบบ A · ข้อ 1.3) */}
+          {/* กราฟ 5 ตัว — การ์ดเดียวแท็บสลับเอง (v2 · ข้อ 1.3) */}
           <DashboardCharts charts={d.charts} byDay={d.byDay} byStatus={d.byStatus} platforms={d.filters.platforms} rangeLabel={rangeLabel}
-            ordersQuery={brandId ? `brand=${encodeURIComponent(brandId)}` : ""} />
+            ordersQuery={brandId ? `brand=${encodeURIComponent(brandId)}` : ""} money={money} />
 
           <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
             <div className="space-y-4">
@@ -286,9 +303,9 @@ export default function PlatformDashboardPage() {
                   <button key={p.id} type="button" onClick={() => setPlatformId((c) => (c === p.id ? "" : p.id))}
                     className={`flex w-full items-center gap-3 rounded-lg px-1 py-1.5 text-left text-sm hover:bg-slate-50 ${platformId === p.id ? "bg-violet-50" : ""}`}>
                     <span className="inline-flex w-28 shrink-0 items-center gap-1.5 truncate"><PlatformIcon code={p.code} iconKey={p.icon_key} size={16} />{p.name_th}</span>
-                    <GrowBar pct={(p.sales / maxPf) * 100} color={PF_COLOR[p.code] ?? "#64748b"} ready={ready} />
-                    <span className="w-24 shrink-0 text-right tabular-nums text-slate-800">{baht(p.sales)}</span>
-                    <span className="hidden w-20 shrink-0 text-right text-[11px] text-slate-400 sm:block">{num(p.orders)} ออเดอร์</span>
+                    <GrowBar pct={(pfVal(p) / maxPf) * 100} color={PF_COLOR[p.code] ?? "#64748b"} ready={ready} />
+                    <span className="w-24 shrink-0 text-right tabular-nums text-slate-800">{money ? baht(p.sales ?? 0) : `${num(p.orders)} ออเดอร์`}</span>
+                    {money && <span className="hidden w-20 shrink-0 text-right text-[11px] text-slate-400 sm:block">{num(p.orders)} ออเดอร์</span>}
                   </button>
                 ))}
               </Card>
@@ -314,7 +331,7 @@ export default function PlatformDashboardPage() {
                             <span className="flex items-center gap-1 truncate font-mono text-[11px] text-slate-700">{o.platform_code && <PlatformIcon code={o.platform_code} iconKey={o.icon_key} size={12} />}{ps[0]?.sku_code || ps[0]?.name || "—"}{more > 0 && <span className="font-sans text-slate-400">+{more}</span>}</span>
                             <span className="block truncate font-mono text-[10px] text-slate-400">{o.order_no ?? "—"}</span>
                           </span>
-                          <span className="tabular-nums text-slate-800">{baht(o.total)}</span>
+                          {money && o.total != null && <span className="tabular-nums text-slate-800">{baht(o.total)}</span>}
                           <span className={`w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] ${o.unpaid ? "bg-slate-100 text-slate-500" : ST_CLS[o.status] ?? "bg-slate-100 text-slate-600"}`}>{o.unpaid ? "ยังไม่จ่าย" : ST[o.status] ?? o.status}</span>
                         </button>
                       );
@@ -354,7 +371,7 @@ export default function PlatformDashboardPage() {
             </div>}>
           <label className="block text-sm text-slate-600">ยอดขายเป้าหมายทั้งเดือน (บาท · นับแบบราคาสินค้าหน้าร้าน)</label>
           <MoneyInput value={targetVal} onChange={setTargetVal} placeholder="เช่น 500,000" className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3" autoFocus />
-          <p className="mt-2 text-xs text-slate-500">ตอนนี้ได้ {baht(d.month.sales)} · แก้หรือลบเป้าได้ตลอด (เก็บประวัติการแก้ไว้)</p>
+          <p className="mt-2 text-xs text-slate-500">ตอนนี้ได้ {baht(d.month.sales ?? 0)} · แก้หรือลบเป้าได้ตลอด (เก็บประวัติการแก้ไว้)</p>
         </ERPModal>
       )}
     </div>
