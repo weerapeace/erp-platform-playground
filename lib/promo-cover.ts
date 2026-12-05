@@ -300,3 +300,65 @@ export function campaignProgress(n: TargetCounts): { applied: number; review: nu
   const parts = [`ขึ้นแล้ว ${n.applied}`, n.review ? `รอร้านตรวจ ${n.review}` : "", `ล้มเหลว ${bad}`, n.pending ? `รอส่ง ${n.pending}` : ""].filter(Boolean);
   return { applied: n.applied, review: n.review, bad, pending: n.pending, reverted: n.reverted, total: n.total, text: `${parts.join(" · ")} จาก ${n.total}` };
 }
+
+// ───────── รอบ 4 (2026-12-05 · เจ้าของเลือก widget ข้อ 1-5: ข้อ 5.4–5.8 ของสเปกช่องทางขาย) ─────────
+/** ร้านที่เปิดใช้ในหน้าเปลี่ยนปกโปร — มาจากการตั้งค่า (ui_config) ไม่ฝังในโค้ด · ค่าเริ่ม Shopee + Lazada (เจ้าของสั่ง) */
+export const PLATFORM_SETTING_KEY = "promo_cover_platforms";
+export const DEFAULT_ENABLED_PLATFORMS: readonly PromoPlatform[] = ["shopee", "lazada"];
+export function enabledPlatformsOf(v: unknown): PromoPlatform[] {
+  const list = v && typeof v === "object" && Array.isArray((v as { enabled?: unknown }).enabled) ? (v as { enabled: unknown[] }).enabled : null;
+  const ok = (list ?? []).filter(isPromoPlatform);
+  return ok.length ? PROMO_PLATFORMS.filter((p) => ok.includes(p)) : [...DEFAULT_ENABLED_PLATFORMS];
+}
+export const PLATFORM_SOON = "ยังไม่เปิดใช้ (เร็ว ๆ นี้) — แอดมินเปิดได้ที่ปุ่มตั้งค่าร้าน";
+
+/** ชุดทดสอบ — ติดป้าย #ทดสอบ ในโน้ต (ไม่เพิ่มคอลัมน์) · ชื่อมีคำว่า ทดสอบ/test ก็นับ · ซ่อนโดยค่าเริ่มต้น */
+export const TEST_TAG = "#ทดสอบ";
+export function isTestCampaign(c: { name: string; note: string | null }): boolean {
+  return (c.note ?? "").includes(TEST_TAG) || /ทดสอบ|\btest\b/i.test(c.name);
+}
+export function setTestTag(note: string | null, on: boolean): string | null {
+  const base = (note ?? "").replace(TEST_TAG, "").replace(/\s{2,}/g, " ").trim();
+  const out = on ? `${base} ${TEST_TAG}`.trim() : base;
+  return out || null;
+}
+/** แท็บ "ประวัติ" = จบแล้ว/ยกเลิก · ที่เหลือ = "ใช้อยู่" */
+export const isHistoryCampaign = (s: CampaignStatus) => s === "ended" || s === "cancelled";
+/** ร่างเปล่า = ร่างที่ยังไม่มีรุ่น (ปุ่มล้างร่างเปล่า → ถังขยะ) */
+export const isEmptyDraft = (c: { status: CampaignStatus; items: number }) => c.status === "draft" && c.items === 0;
+
+/** ผูกชุดปกกับโปรจริง — เก็บ "promo:<platform|kind|promo_id>" ในโน้ต (ตัวเดียวกับศูนย์โปรโมชัน lib/promo-center · ไม่เพิ่มคอลัมน์) */
+export function setPromoLink(note: string | null, key: string | null): string | null {
+  const base = (note ?? "").replace(/(?:ทำจากศูนย์โปรโมชัน\s*)?promo:[a-z_]+\|[a-z_]+\|\S+/g, "").replace(/\s{2,}/g, " ").trim();
+  const out = key ? `${base} promo:${key}`.trim() : base;
+  return out || null;
+}
+/** โปรจริงที่ผูกไว้เปลี่ยนไปจากชุดปก → ข้อความเตือน (ว่าง = ตรงกัน) */
+export function promoLinkWarnings(c: { status: CampaignStatus; starts_at: string | null; ends_at: string | null }, p: { start_at: string | null; end_at: string | null; status: string | null } | null): string[] {
+  if (c.status === "ended" || c.status === "cancelled") return [];
+  if (!p) return ["ไม่พบโปรจริงที่ผูกไว้ (อาจถูกลบบนร้าน) — ตรวจเวลาจบของชุดปก"];
+  const out: string[] = [];
+  const st = String(p.status ?? "").toLowerCase();
+  if (/delet|remov|cancel|stop|finish|expire|suspend|disabl/.test(st)) out.push("โปรจริงถูกปิด/จบบนร้านแล้ว — ควรย้อนปกเดิม หรือปรับเวลาจบ");
+  const diff = (a: string | null, b: string | null) => { const x = ms(a), y = ms(b); return x != null && y != null && Math.abs(x - y) > 60_000; };
+  if (c.status !== "live" && diff(c.starts_at, p.start_at)) out.push(`เวลาเริ่มของโปรจริงเปลี่ยนเป็น ${thTime(p.start_at)}`);
+  if (diff(c.ends_at, p.end_at)) out.push(`เวลาจบของโปรจริงเปลี่ยนเป็น ${thTime(p.end_at)}`);
+  return out;
+}
+
+/** เตือนก่อนจบโปรกี่ชั่วโมง */
+export const END_REMIND_H = 24;
+export function isEndReminderDue(c: { status: CampaignStatus; ends_at: string | null; deleted_at?: string | null }, now = Date.now()): boolean {
+  const e = ms(c.ends_at);
+  return !c.deleted_at && c.status === "live" && e != null && e > now && e - now <= END_REMIND_H * 3600_000;
+}
+/** ช่วงเทียบผลลัพธ์: ระหว่างโปร (เริ่ม→ตอนนี้/จบ) กับช่วงยาวเท่ากันก่อนโปร · null = ยังไม่เริ่ม */
+export function resultWindows(startsAt: string | null, endsAt: string | null, appliedAt: string | null, now = Date.now()): { during: [number, number]; before: [number, number] } | null {
+  const s = ms(startsAt) ?? ms(appliedAt);
+  if (s == null || s > now) return null;
+  const e = Math.min(ms(endsAt) ?? now, now);
+  if (e <= s) return null;
+  const len = e - s;
+  return { during: [s, e], before: [s - len, s] };
+}
+export const pctChange = (now: number, before: number): number | null => (before > 0 ? Math.round(((now - before) / before) * 100) : null);

@@ -20,7 +20,14 @@ export type Target = {
 };
 /** อัลบั้มปกโปรในคลังรูป (ชื่อตามชื่อชุด · null = ยังไม่มีปก จึงยังไม่สร้าง) — lib/promo-cover-album */
 export type PromoAlbum = { id: string; name: string; count: number; own: boolean };
-export type Full = { campaign: Campaign; items: Item[]; targets: Target[]; album?: PromoAlbum | null };
+/** โปรจริงที่ผูกกับชุดปก (ข้อ 5.7) — lib/promo-cover-server listLinkablePromos */
+export type LinkablePromo = { key: string; platform: string; kind: string; title: string; start_at: string | null; end_at: string | null; status: string | null };
+export type Full = { campaign: Campaign; items: Item[]; targets: Target[]; album?: PromoAlbum | null;
+  /** ชุดนี้ผูกกับโปรจริงตัวไหน + คำเตือนถ้าโปรเปลี่ยน (null = ไม่ได้ผูก) */
+  linked?: { key: string; promo: LinkablePromo | null; warnings: string[] } | null };
+export type SalesAgg = { orders: number; qty: number; revenue: number };
+export type CampaignResults = { during: SalesAgg | null; before: SalesAgg | null; change_revenue: number | null; change_qty: number | null;
+  window: { from: string; to: string; before_from: string } | null; by_item: Record<string, { during: SalesAgg; before: SalesAgg }>; views_note: string };
 export type PlatformSummary = { platform: PromoPlatform; targets: number; ready: number; closed: number; unmatched: number; blocked: string[] };
 export type PlannedTarget = { item_id: string; parent_sku_id: string; platform: PromoPlatform; target_key: string; label: string; before_cover_url: string | null; ready: boolean; reason: string | null };
 export type Preview = { summary: PlatformSummary[]; targets: PlannedTarget[]; total: number; missingImage: string[] };
@@ -47,8 +54,17 @@ export const deleteCampaign = (id: string) => call<{ ok: true }>(`/api/promo-cov
 export const previewCampaign = (id: string) => call<Preview>(`/api/promo-covers/${id}/preview`);
 export const frameBatch = (id: string, itemIds?: string[]) => call<{ done: number; failed: { parent_sku_id: string; error: string }[]; left: number }>(`/api/promo-covers/${id}/frame`, json("POST", itemIds ? { item_ids: itemIds } : {}));
 export const confirmCampaign = (id: string, body: { ack?: true; undo?: true }) => call<{ ok: true; created?: number; skipped?: number }>(`/api/promo-covers/${id}/confirm`, json("POST", body));
-export const runCampaign = (id: string, mode: "run" | "start_now" | "revert" | "retry" | "force_revert" | "check", targetIds?: string[]) =>
+export type RunMode = "run" | "start_now" | "revert" | "retry" | "force_revert" | "check" | "resend" | "revert_some";
+export const runCampaign = (id: string, mode: RunMode, targetIds?: string[]) =>
   call<RunResult>(`/api/promo-covers/${id}/run`, json("POST", { mode, ...(targetIds ? { target_ids: targetIds } : {}) }));
+
+/** ล้างร่างเปล่า (ร่างที่ยังไม่มีรุ่น) → ถังขยะ · คืน id ไว้กดย้อนกลับ */
+export const purgeEmptyDrafts = () => call<{ ids: string[] }>("/api/promo-covers", json("POST", { action: "purge_empty_drafts" })).then((j) => j.ids);
+/** ร้านที่เปิดใช้ (ตั้งค่า) */
+export const getPlatformSettings = () => call<{ enabled: PromoPlatform[]; all: PromoPlatform[] }>("/api/promo-covers/settings");
+export const putPlatformSettings = (enabled: PromoPlatform[]) => call<{ enabled: PromoPlatform[] }>("/api/promo-covers/settings", json("PUT", { enabled })).then((j) => j.enabled);
+export const listLinkablePromos = () => call<{ promos: LinkablePromo[] }>("/api/promo-covers/promos").then((j) => j.promos);
+export const getResults = (id: string) => call<CampaignResults>(`/api/promo-covers/${id}/results`);
 
 /** อัปรูปเข้าคลังรูปเรา (โฟลเดอร์ promo-covers · ลงคลังไฟล์กลางให้เอง) → r2 key */
 export async function uploadPromoImage(file: File): Promise<string> {

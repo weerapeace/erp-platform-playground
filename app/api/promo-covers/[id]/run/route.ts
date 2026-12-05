@@ -6,6 +6,8 @@
  *    revert       = "ย้อนปกเดิมเดี๋ยวนี้" ทั้งชุด (จดเวลาที่กด → ตัวตั้งเวลาทำต่อถ้ายังไม่ครบ)
  *    retry        = ลองใหม่: ส่งไม่ผ่าน → รอส่ง · ย้อนไม่ผ่าน → ลองย้อนอีกครั้ง  (target_ids? = เฉพาะรายการ)
  *    check        = ตรวจสถานะตอนนี้: รายการ "รอร้านตรวจ" อ่านร้านจริง (อ่านอย่างเดียว) แล้วอัปเดตสถานะ  (target_ids? = เฉพาะรายการ)
+ *    resend       = ส่งใหม่ (เลือกหลายรุ่น): รายการ ส่งไม่ผ่าน/ข้าม/มีคนเปลี่ยนเอง/รอร้านตรวจ/ย้อนแล้ว → รอส่ง แล้วส่งเลย · ปกเดิมก่อนโปรชุดแรกเก็บไว้  (target_ids บังคับ)
+ *    revert_some  = ย้อนปกเดิมเฉพาะรายการที่เลือก (ชุดยังกำลังใช้ต่อ)  (target_ids บังคับ)
  *    force_revert = ย้อนทับเลย (รายการที่มีคนเปลี่ยนปกเอง) · target_ids บังคับ
  *  → RunResult
  */
@@ -22,7 +24,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 60;
 const BUDGET = 42_000;
-const MODES = new Set(["run", "start_now", "revert", "retry", "force_revert", "check"]);
+const MODES = new Set(["run", "start_now", "revert", "retry", "force_revert", "check", "resend", "revert_some"]);
+const RESEND_FROM = new Set(["failed", "skipped", "conflict", "review", "reverted"]);
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.publish"); if (denied) return denied;
@@ -42,6 +45,22 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
   const now = new Date().toISOString();
   const audit = (meta: Record<string, unknown>) => writeAudit(admin, { action: "update", entityType: "promo_cover_campaign", entityId: id, actorId: actor.id, actorName: actor.name, metadata: { name: c.name, ...meta } });
 
+  if (mode === "revert_some") {
+    if (!ids?.length) return NextResponse.json({ error: "เลือกรายการที่จะย้อนก่อน" }, { status: 400 });
+    const res: RunResult = { applied: 0, reverted: 0, failed: 0, conflict: 0, remaining: 0, campaigns: 1, timedOut: false };
+    const started = Date.now();
+    const got = await withRunLock(admin, `revert_some:${id}`, async () => {
+      for (const t of full.targets.filter((x) => ids.includes(x.id) && (x.status === "applied" || x.status === "review" || x.status === "revert_failed"))) {
+        if (Date.now() - started > BUDGET) { res.timedOut = true; res.remaining++; continue; }
+        const o = await revertTarget(admin, t, actor, false);
+        if (o.status === "reverted") res.reverted++; else if (o.status === "conflict") res.conflict++; else if (o.status !== "review") res.failed++; else res.remaining++;
+      }
+      return true;
+    });
+    if (!got) return NextResponse.json({ error: BUSY }, { status: 409 });
+    await audit({ kind: "revert_some", targets: ids.length, ...res });
+    return NextResponse.json(res, { headers: { "Cache-Control": "no-store" } });
+  }
   if (mode === "force_revert") {
     if (!ids?.length) return NextResponse.json({ error: "เลือกรายการที่จะย้อนทับก่อน" }, { status: 400 });
     const res: RunResult = { applied: 0, reverted: 0, failed: 0, conflict: 0, remaining: 0, campaigns: 1, timedOut: false };
@@ -79,6 +98,14 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
       await admin.from("promo_cover_campaigns").update({ revert_requested_at: now, updated_at: now }).eq("id", id);
       await audit({ kind: "revert_now" });
     }
+  }
+  if (mode === "resend") {
+    if (!ids?.length) return NextResponse.json({ error: "เลือกรายการที่จะส่งใหม่ก่อน" }, { status: 400 });
+    if (c.status !== "scheduled" && c.status !== "live") return NextResponse.json({ error: "ส่งใหม่ได้เฉพาะชุดที่รอเริ่ม/กำลังใช้" }, { status: 409 });
+    if (c.revert_requested_at) return NextResponse.json({ error: "ชุดนี้กำลังย้อนปกเดิม — ส่งใหม่ไม่ได้" }, { status: 409 });
+    const pick = full.targets.filter((t) => ids.includes(t.id) && RESEND_FROM.has(t.status)).map((t) => t.id);
+    if (pick.length) await admin.from("promo_cover_targets").update({ status: "pending", error: null, updated_at: now }).in("id", pick);
+    await audit({ kind: "resend", targets: pick.length });
   }
   if (mode === "retry") {
     const pick = (s: string) => full.targets.filter((t) => t.status === s && (!ids || ids.includes(t.id))).map((t) => t.id);

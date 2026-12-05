@@ -3,6 +3,8 @@
  *  GET  ?trash=1 = ถังขยะ   (products.platforms.view)  → { campaigns: [{ ...campaign, items, counts }] }
  *  POST { name, starts_at?, ends_at?, auto_revert?, early_hours?, platforms? }   (products.platforms.publish) → { campaign }
  *  POST { copy_from: id }  = "ใช้ซ้ำ" — ชุดใหม่ (ร่าง) ก๊อปรุ่น + ปกโปร + ร้าน + กรอบ + ค่าตั้งย้อนอัตโนมัติ/ส่งล่วงหน้า · เวลาว่าง (ตั้งใหม่)
+ *  POST { action: "purge_empty_drafts" } = ล้างร่างเปล่า (ร่างที่ยังไม่มีรุ่น) → ถังขยะ · คืน { ids } (ย้อน = กู้คืนทีละชุด)
+ *  ร้านค่าเริ่มของชุดใหม่ = ร้านที่เปิดใช้ในการตั้งค่า (ui_config promo_cover_platforms · ค่าเริ่ม Shopee + Lazada)
  *     ชื่อ "… (รอบ 2)" (reuseName) · เก็บปกลงอัลบั้มชื่อชุดใหม่ให้เลย · ประวัติ create { copied_from } · ย้อน = ลบชุดใหม่ลงถังขยะ
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -11,7 +13,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { countTargets, isPromoPlatform, reuseName, validateCampaign, type TargetStatus } from "@/lib/promo-cover";
-import { CAMPAIGN_COLS, loadCampaignFull, type CampaignRow } from "@/lib/promo-cover-server";
+import { CAMPAIGN_COLS, loadCampaignFull, loadEnabledPlatforms, type CampaignRow } from "@/lib/promo-cover-server";
 import { syncPromoAlbum } from "@/lib/promo-cover-album";
 
 /** ใช้ซ้ำ: ก๊อปชุดเดิมเป็นร่างใหม่ (ไม่ก๊อปผลรายร้าน/เวลา/สถานะ) */
@@ -70,17 +72,33 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let b: Record<string, unknown>;
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   if (typeof b.copy_from === "string") return reuseCampaign(b.copy_from, user ? { id: user.id, email: user.email ?? null } : null);
+  if (b.action === "purge_empty_drafts") {
+    const admin = supabaseAdmin();
+    const { data: drafts } = await admin.from("promo_cover_campaigns").select("id, name").eq("status", "draft").is("deleted_at", null).limit(300);
+    const ds = (drafts ?? []) as { id: string; name: string }[];
+    const { data: its } = ds.length ? await admin.from("promo_cover_items").select("campaign_id").in("campaign_id", ds.map((d) => d.id)) : { data: [] };
+    const used = new Set(((its ?? []) as { campaign_id: string }[]).map((i) => i.campaign_id));
+    const empty = ds.filter((d) => !used.has(d.id));
+    if (empty.length) {
+      const at = new Date().toISOString();
+      const { error } = await admin.from("promo_cover_campaigns").update({ deleted_at: at, updated_at: at }).in("id", empty.map((d) => d.id)).eq("status", "draft");
+      if (error) return NextResponse.json({ error: `ล้างร่างเปล่าไม่สำเร็จ: ${error.message}` }, { status: 500 });
+      for (const d of empty) await writeAudit(admin, { action: "delete", entityType: "promo_cover_campaign", entityId: d.id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { name: d.name, kind: "purge_empty_draft", soft: true } });
+    }
+    return NextResponse.json({ ids: empty.map((d) => d.id) }, { headers: NO_STORE });
+  }
+  const admin = supabaseAdmin();
+  const enabled = await loadEnabledPlatforms(admin);
   const input = {
     name: String(b.name ?? "").trim(),
     starts_at: b.starts_at ? String(b.starts_at) : null,
     ends_at: b.ends_at ? String(b.ends_at) : null,
     auto_revert: b.auto_revert !== false,
     early_hours: b.early_hours == null ? 24 : Number(b.early_hours),
-    platforms: Array.isArray(b.platforms) ? (b.platforms as unknown[]).map(String).filter(isPromoPlatform) : ["shopee", "lazada", "tiktok", "line_shopping", "website"],
+    platforms: Array.isArray(b.platforms) ? (b.platforms as unknown[]).map(String).filter(isPromoPlatform) : [...enabled],
   };
   const errors = validateCampaign(input);
   if (errors.length) return NextResponse.json({ error: errors.join(" · ") }, { status: 400 });
-  const admin = supabaseAdmin();
   const { data, error } = await admin.from("promo_cover_campaigns").insert({ ...input, status: "draft", created_by: user?.id ?? null }).select(CAMPAIGN_COLS).single();
   if (error) return NextResponse.json({ error: `สร้างชุดโปรไม่สำเร็จ: ${error.message}` }, { status: 500 });
   await writeAudit(admin, { action: "create", entityType: "promo_cover_campaign", entityId: (data as CampaignRow).id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { name: input.name } });

@@ -21,8 +21,12 @@ const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) =
 const MarketingSkuPickerModal = dynamic(() => import("@/components/marketing-sku-picker-modal").then((m) => m.MarketingSkuPickerModal), { ssr: false });
 import { apiFetch } from "@/lib/api";
 import { ConfirmDialog } from "@/components/modal";
-import { META_NOTE, PLATFORM_LABEL, PLATFORM_NOTE, PROMO_PLATFORMS, REVIEW_PLATFORMS, TICK_MIN, changeBy, thTime, windowTooShort, type PromoPlatform } from "@/lib/promo-cover";
-import { frameBatch, imgUrl, patchCampaign, previewCampaign, uploadPromoImage, type Full, type Item, type Preview } from "./api";
+import { DEFAULT_ENABLED_PLATFORMS, META_NOTE, PLATFORM_LABEL, PLATFORM_NOTE, PLATFORM_SOON, PROMO_PLATFORMS, REVIEW_PLATFORMS, TICK_MIN, changeBy, thTime, windowTooShort, type PromoPlatform } from "@/lib/promo-cover";
+import { frameBatch, getPlatformSettings, imgUrl, patchCampaign, previewCampaign, uploadPromoImage, type Full, type Item, type Preview } from "./api";
+import { PromoLinkBox } from "./promo-link";
+
+/** ชื่อร้านที่ต้องรอร้านตรวจ (ส่งล่วงหน้า) เฉพาะที่เลือกในชุด เช่น "Lazada" */
+const reviewNames = (pfs: string[]) => pfs.filter((p) => REVIEW_PLATFORMS.has(p as PromoPlatform)).map((p) => PLATFORM_LABEL[p as PromoPlatform] ?? p).join(" / ");
 import { Pill, Thumb, isoToLocal, localToIso } from "./parts";
 
 type Mode = "upload" | "library" | "frame";
@@ -69,6 +73,9 @@ export function PromoEditor({ full, canEdit, onChanged, onAskConfirm, startEditi
   const fileFor = useRef<string | null>(null);
   const [up, setUp] = useState<UploadProgressState | null>(null);
   const [albumEdit, setAlbumEdit] = useState<string | null>(null);
+  // ร้านที่เปิดใช้ (ตั้งค่าโดยแอดมิน · ค่าเริ่ม Shopee + Lazada) — ร้านอื่นขึ้น "เร็ว ๆ นี้" ติ๊กไม่ได้
+  const [enabledPf, setEnabledPf] = useState<readonly PromoPlatform[]>(DEFAULT_ENABLED_PLATFORMS);
+  useEffect(() => { let alive = true; getPlatformSettings().then((r) => { if (alive) setEnabledPf(r.enabled); }).catch(() => {}); return () => { alive = false; }; }, []);
   const oneFile = useRef<HTMLInputElement>(null);
   const manyFiles = useRef<HTMLInputElement>(null);
   const frameFile = useRef<HTMLInputElement>(null);
@@ -298,12 +305,13 @@ export function PromoEditor({ full, canEdit, onChanged, onAskConfirm, startEditi
               <span>{c.ends_at ? `${thTime(c.ends_at)}${c.auto_revert ? " · ย้อนเป็นปกเดิมอัตโนมัติ" : " · ไม่ย้อนเอง"}` : "ไม่ได้ตั้ง (ย้อนเองด้วยปุ่ม \"ย้อนปกเดิมเดี๋ยวนี้\")"}</span>
             </div>
             {c.platforms.some((p) => REVIEW_PLATFORMS.has(p as PromoPlatform)) && (
-              <div className={roRow}><span className={roKey}>TikTok / Lazada</span><span>ส่งล่วงหน้า {c.early_hours} ชั่วโมง (รอร้านตรวจ)</span></div>
+              <div className={roRow}><span className={roKey}>ส่งล่วงหน้า</span><span>{reviewNames(c.platforms)} ส่งก่อนเริ่ม {c.early_hours} ชั่วโมง (เผื่อร้านตรวจรูป)</span></div>
             )}
           </div>
           {roTooShort && <p className="mt-3 text-[12px] text-amber-700">ช่วงโปรสั้นกว่ารอบเช็กเวลา ({TICK_MIN} นาที) — ปกอาจไม่ได้เปลี่ยน · แก้ให้ยาวขึ้น หรือกด &quot;เริ่มเดี๋ยวนี้&quot;</p>}
           <p className="mt-3 text-[11px] text-slate-400">ระบบเช็กเวลาทุก {TICK_MIN} นาที — ปกเปลี่ยน/ย้อนช้าสุด {TICK_MIN} นาทีหลังเวลาที่ตั้ง</p>
         </div>
+        <PromoLinkBox full={full} canEdit={canEdit} onChanged={onChanged} />
         {albumBox}
       </div>
     );
@@ -402,6 +410,8 @@ export function PromoEditor({ full, canEdit, onChanged, onAskConfirm, startEditi
 
       {albumBox}
 
+      <PromoLinkBox full={full} canEdit={canEdit} onChanged={onChanged} />
+
       {/* 3 เลือกร้าน */}
       <div className={section}>
         <p className="mb-2 text-sm font-medium text-slate-800">3 · เลือกร้าน {pvLoading && <span className="text-[12px] font-normal text-slate-400">กำลังเช็กร้าน…</span>}</p>
@@ -409,15 +419,16 @@ export function PromoEditor({ full, canEdit, onChanged, onAskConfirm, startEditi
           {PROMO_PLATFORMS.map((p) => {
             const s = pvOf(p);
             const on = draft.platforms.includes(p);
+            const soon = !enabledPf.includes(p) && !on;   // ร้านที่ยังไม่เปิดใช้ (ชุดเก่าที่เลือกไว้แล้ว ยังเอาออกได้)
             return (
-              <label key={p} className={`flex items-start gap-2 rounded-lg border p-2 ${on ? "border-sky-300 bg-sky-50/40" : "border-slate-200"}`}>
-                <input type="checkbox" className="mt-1" checked={on} disabled={!editable} onChange={(e) => setDraft({ ...draft, platforms: e.target.checked ? [...draft.platforms, p] : draft.platforms.filter((x) => x !== p) })} />
+              <label key={p} className={`flex items-start gap-2 rounded-lg border p-2 ${on ? "border-sky-300 bg-sky-50/40" : soon ? "border-dashed border-slate-200 opacity-70" : "border-slate-200"}`}>
+                <input type="checkbox" className="mt-1" checked={on} disabled={!editable || soon} onChange={(e) => setDraft({ ...draft, platforms: e.target.checked ? [...draft.platforms, p] : draft.platforms.filter((x) => x !== p) })} />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5 text-[13px] text-slate-800">{PLATFORM_LABEL[p]}
                     {on && s && <Pill tone={s.ready ? (s.blocked.length ? "warn" : "ok") : "bad"}>ส่งได้ {s.ready.toLocaleString()} รายการ</Pill>}
-                    {REVIEW_PLATFORMS.has(p) && <Pill tone="warn">ต้องรอร้านตรวจ</Pill>}
+                    {soon ? <Pill tone="muted">เร็ว ๆ นี้</Pill> : REVIEW_PLATFORMS.has(p) && <Pill tone="warn">ต้องรอร้านตรวจ</Pill>}
                   </span>
-                  <span className="block text-[11px] text-slate-500">{PLATFORM_NOTE[p]}</span>
+                  <span className="block text-[11px] text-slate-500">{soon ? PLATFORM_SOON : PLATFORM_NOTE[p]}</span>
                   {on && s && (s.unmatched > 0 || s.closed > 0) && <span className="block text-[11px] text-slate-500">{s.unmatched ? `ยังไม่จับคู่/ไม่อยู่บนร้าน ${s.unmatched} รุ่น` : ""}{s.unmatched && s.closed ? " · " : ""}{s.closed ? `ปิดขายอยู่ ${s.closed} รายการ (ไม่เปลี่ยน)` : ""}</span>}
                   {on && s?.blocked.map((x) => <span key={x} className="block text-[11px] text-rose-600">{x} — ไปที่ ร้าน/บัญชีแพลตฟอร์ม แล้วเชื่อมต่อ</span>)}
                 </span>
@@ -450,9 +461,9 @@ export function PromoEditor({ full, canEdit, onChanged, onAskConfirm, startEditi
         </label>
         {hasReview && (
           <label className="mt-2 flex flex-wrap items-center gap-2 text-[13px] text-slate-700">
-            TikTok / Lazada ส่งล่วงหน้า
+            {reviewNames(draft.platforms)} ส่งก่อนเริ่ม
             <input type="number" min={0} max={168} step={1} value={draft.early_hours} disabled={!editable} onChange={(e) => setDraft({ ...draft, early_hours: Math.max(0, Math.min(168, Math.round(Number(e.target.value) || 0))) })} className="h-8 w-20 rounded-md border border-slate-300 px-2 text-sm" />
-            ชั่วโมง <span className="text-[11px] text-slate-500">(ร้านตรวจเสร็จเร็ว ปกโปรอาจขึ้นก่อนเวลาเริ่ม)</span>
+            ชั่วโมง <span className="text-[11px] text-slate-500">(ร้านนี้ต้องตรวจรูปก่อนขึ้น · ตรวจเสร็จเร็ว ปกโปรอาจขึ้นก่อนเวลาเริ่ม)</span>
           </label>
         )}
         <p className="mt-3 text-[12px] text-slate-500">ระบบเช็กเวลาทุก {TICK_MIN} นาที{editable ? ` — ปกจะเปลี่ยนภายใน ${startsIso ? thTime(changeBy(startsIso)) : `${TICK_MIN} นาทีหลังกดยืนยัน`}` : ""}{endsIso ? ` · ย้อนปกเดิมภายใน ${thTime(changeBy(endsIso))}` : ""}</p>

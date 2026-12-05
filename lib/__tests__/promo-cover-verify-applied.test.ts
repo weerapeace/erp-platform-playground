@@ -55,3 +55,46 @@ describe("campaignProgress (ข้อ 5.2: รายการซ้ายต้�
     expect(p.bad).toBe(3);
   });
 });
+
+import { enabledPlatformsOf, isTestCampaign, setTestTag, setPromoLink, promoLinkWarnings, isEndReminderDue, resultWindows, pctChange, isEmptyDraft } from "@/lib/promo-cover";
+describe("รอบ 4: ตั้งค่าร้าน · ชุดทดสอบ · ผูกโปร · เตือนก่อนจบ · ผลลัพธ์", () => {
+  it("ร้านค่าเริ่ม Shopee + Lazada · ค่าเสีย = ค่าเริ่ม · เรียงตามลำดับระบบ", () => {
+    expect(enabledPlatformsOf(null)).toEqual(["shopee", "lazada"]);
+    expect(enabledPlatformsOf({ enabled: ["bogus"] })).toEqual(["shopee", "lazada"]);
+    expect(enabledPlatformsOf({ enabled: ["website", "shopee"] })).toEqual(["shopee", "website"]);
+  });
+  it("ป้ายทดสอบ ใส่/เอาออกไม่ทำโน้ตเดิมหาย", () => {
+    expect(isTestCampaign({ name: "ทดสอบส่งจริง 1 รุ่น (BBP03)", note: null })).toBe(true);
+    expect(isTestCampaign({ name: "โปร 1/12", note: null })).toBe(false);
+    expect(setTestTag("promo:shopee|discount|9", true)).toBe("promo:shopee|discount|9 #ทดสอบ");
+    expect(setTestTag("promo:shopee|discount|9 #ทดสอบ", false)).toBe("promo:shopee|discount|9");
+    expect(setTestTag(null, false)).toBeNull();
+  });
+  it("ผูกโปร แทนลิงก์เดิม", () => {
+    expect(setPromoLink("ทำจากศูนย์โปรโมชัน promo:shopee|discount|1 #ทดสอบ", "lazada|voucher|2")).toBe("#ทดสอบ promo:lazada|voucher|2");
+    expect(setPromoLink("promo:shopee|discount|1", null)).toBeNull();
+  });
+  it("เตือนเมื่อโปรจริงเลื่อนวัน/ปิด", () => {
+    const c = { status: "scheduled" as const, starts_at: "2026-12-12T00:00:00Z", ends_at: "2026-12-14T00:00:00Z" };
+    expect(promoLinkWarnings(c, { start_at: "2026-12-12T00:00:00Z", end_at: "2026-12-14T00:00:00Z", status: "ongoing" })).toEqual([]);
+    expect(promoLinkWarnings(c, { start_at: "2026-12-12T00:00:00Z", end_at: "2026-12-15T00:00:00Z", status: "ongoing" })).toHaveLength(1);
+    expect(promoLinkWarnings(c, { start_at: "2026-12-12T00:00:00Z", end_at: "2026-12-14T00:00:00Z", status: "deleted" })[0]).toContain("ปิด");
+    expect(promoLinkWarnings({ ...c, status: "ended" }, null)).toEqual([]);
+  });
+  it("เตือนก่อนจบ 24 ชม. เฉพาะชุดที่กำลังใช้", () => {
+    const now = Date.parse("2026-12-13T05:00:00Z");
+    expect(isEndReminderDue({ status: "live", ends_at: "2026-12-13T17:00:00Z" }, now)).toBe(true);
+    expect(isEndReminderDue({ status: "live", ends_at: "2026-12-15T17:00:00Z" }, now)).toBe(false);
+    expect(isEndReminderDue({ status: "scheduled", ends_at: "2026-12-13T17:00:00Z" }, now)).toBe(false);
+  });
+  it("ช่วงเทียบผลลัพธ์ยาวเท่ากัน", () => {
+    const now = Date.parse("2026-12-05T00:00:00Z");
+    const w = resultWindows("2026-12-01T00:00:00Z", "2026-12-14T00:00:00Z", null, now)!;
+    expect(w.during[1] - w.during[0]).toBe(w.before[1] - w.before[0]);
+    expect(w.before[1]).toBe(w.during[0]);
+    expect(resultWindows("2026-12-12T00:00:00Z", null, null, now)).toBeNull();
+    expect(pctChange(132, 100)).toBe(32);
+    expect(pctChange(5, 0)).toBeNull();
+    expect(isEmptyDraft({ status: "draft", items: 0 })).toBe(true);
+  });
+});
