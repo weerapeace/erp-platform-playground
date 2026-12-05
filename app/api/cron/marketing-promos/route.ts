@@ -1,7 +1,7 @@
 /**
  * /api/cron/marketing-promos — ดึงรายการโปรทุกร้าน วันละครั้ง 08:50 เวลาไทย (vercel.json "50 1 * * *")
  *   Shopee (คูปอง · ลดราคา · แฟลชเซล · Bundle · Add-on) + Lazada (คูปอง · Flexi Combo · Flash Sale) + TikTok (ทุกชนิดที่อ่านได้)
- *   แล้วแจ้งเตือนโปรที่จะเริ่ม/จะจบใน 24 ชม. + คูปองใกล้หมด (กฎแจ้งเตือน promo.reminder)
+ *   แล้วแจ้งเตือน (กฎ promo.reminder): ขายขาดทุนใหม่ · จะเริ่มใน 24 ชม. · จะหมดใน 3 วัน · คูปองใกล้หมด/ไม่มีคนใช้ · โปรจบพร้อมสรุป (ขยาย 2026-12-05)
  * เจ้าของเลือก 2026-11-25 (แผนการตลาด รอบ 6 ข้อ 1) · ขยาย 2026-12-01 ศูนย์โปรโมชันทุกร้าน (lib/promo-center-server) · ⚠️ อ่านจากร้านอย่างเดียว
  * เรียกได้ 2 ทาง: Vercel Cron (lib/cron-auth) · คนมีสิทธิ์ marketing.dashboard.view กด "ดึงตอนนี้" (POST) — หน้าศูนย์โปรใช้ POST /api/promotions
  */
@@ -19,7 +19,8 @@ export const maxDuration = 60;
 async function run(cron: boolean): Promise<NextResponse> {
   const admin = supabaseAdmin();
   try {
-    const state = await syncAllPromos(admin, { deadline: Date.now() + 45_000 });
+    // เผื่อเวลา ~20 วิ ให้แจ้งเตือน (เช็กขายขาดทุน + สรุปโปรที่จบ) ทันใน 60 วิ
+    const state = await syncAllPromos(admin, { deadline: Date.now() + (cron ? 35_000 : 45_000) });
     const r = state.results;
     const saved = r.reduce((s, x) => s + (x.saved ?? 0), 0);
     const err = r.flatMap((x) => x.errors ?? [])[0];

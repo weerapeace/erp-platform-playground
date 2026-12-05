@@ -236,27 +236,141 @@ export function costFlag(price: number | null, unitCost: number | null, thinPct 
   return "ok";
 }
 
-// ───────── แจ้งเตือน (ข้อ 6) ─────────
-export type ReminderKind = "start" | "end" | "quota";
+// ───────── แจ้งเตือน (ข้อ 6 · ขยาย 2026-12-05 สเปก 4.4) ─────────
+export type ReminderKind = "start" | "end" | "quota" | "idle" | "loss" | "ended";
 export type Notified = Partial<Record<ReminderKind, string>>;
 export const QUOTA_WARN = 0.9;
+const HOUR = 3600_000;
+export const DAY_MS = 24 * HOUR;
+/** เตือนก่อนจบกี่วัน (สเปก 4.4 "โปรจะหมดใน 3 วัน") */
+export const END_WARN_DAYS = 3;
+/** คูปองเปิดมาแล้วกี่วันโดยไม่มีคนใช้ = เตือน "เปิดนานแต่ไม่มีคนใช้" */
+export const IDLE_DAYS = 14;
 /**
- * เตือนอะไรได้บ้างตอนนี้ (รอบเช้าวันละครั้ง → ดูล่วงหน้า 24 ชม.)
- *   start = เริ่มใน 24 ชม. · end = จบใน 24 ชม. · quota = คูปองใช้ไป ≥ 90% และยังไม่จบ
+ * เตือนอะไรได้บ้างตอนนี้ (รอบเช้าวันละครั้ง)
+ *   start = เริ่มใน 24 ชม. · end = หมดใน 3 วัน (เฉพาะโปรยาวเกิน 1 วัน) · quota = คูปองใช้ไป ≥ 90% · idle = คูปองเปิดเกิน 14 วันแต่ใช้ 0
+ *   (loss = พบโปรขายขาดทุนใหม่ · ended = โปรจบพร้อมสรุปผล → หลังบ้านตัดสินเอง เพราะต้องรู้ทุน/ยอดขาย)
  * กันซ้ำ: notified[kind] = ค่าเวลาที่เคยเตือน (start_at/end_at เดิม) — โปรถูกเลื่อนเวลา = เตือนใหม่ได้
  */
-export function remindersDue(p: PromoLite & { kind: string; usage_quantity?: number | null; current_usage?: number | null; notified?: Notified | null }, now = Date.now(), aheadMs = 24 * 3600_000): ReminderKind[] {
+export function remindersDue(
+  p: PromoLite & { kind: string; usage_quantity?: number | null; current_usage?: number | null; notified?: Notified | null },
+  now = Date.now(), opts: { startAheadMs?: number; endAheadMs?: number } = {},
+): ReminderKind[] {
+  const startAhead = opts.startAheadMs ?? DAY_MS, endAhead = opts.endAheadMs ?? END_WARN_DAYS * DAY_MS;
   const phase = promoPhase(p, now);
   if (phase === "off" || phase === "ended") return [];
   const n = p.notified ?? {};
   const out: ReminderKind[] = [];
   const s = p.start_at ? Date.parse(p.start_at) : null, e = p.end_at ? Date.parse(p.end_at) : null;
-  if (phase === "upcoming" && s != null && s - now <= aheadMs && n.start !== p.start_at) out.push("start");
-  if (e != null && e > now && e - now <= aheadMs && n.end !== p.end_at && (e - (s ?? 0)) > aheadMs) out.push("end");
+  if (phase === "upcoming" && s != null && s - now <= startAhead && n.start !== p.start_at) out.push("start");
+  if (e != null && e > now && e - now <= endAhead && n.end !== p.end_at && (e - (s ?? 0)) > DAY_MS) out.push("end");
   if (p.kind === "voucher" && phase === "ongoing" && (p.usage_quantity ?? 0) > 0 && (p.current_usage ?? 0) / (p.usage_quantity as number) >= QUOTA_WARN && n.quota !== p.end_at) out.push("quota");
+  if (isIdleCoupon(p, now) && n.idle !== p.end_at) out.push("idle");
   return out;
 }
-export const REMINDER_LABEL: Record<ReminderKind, string> = { start: "จะเริ่มใน 24 ชม.", end: "จะจบใน 24 ชม.", quota: "คูปองใกล้หมด" };
+export const REMINDER_LABEL: Record<ReminderKind, string> = {
+  start: "จะเริ่มใน 24 ชม.", end: `จะหมดใน ${END_WARN_DAYS} วัน`, quota: "คูปองใกล้หมด", idle: "เปิดนานแต่ไม่มีคนใช้", loss: "ขายขาดทุน", ended: "จบแล้ว",
+};
+/**
+ * คูปองที่เปิดนานแต่ไม่มีคนใช้ (สเปก 4.5) — ต้องรู้ "ใช้ไป" จริง (= 0) · ร้านที่ไม่ส่งตัวเลขการใช้ (null เช่น คูปอง Lazada) ไม่นับ
+ */
+export function isIdleCoupon(p: { kind: string; status: string | null; start_at: string | null; end_at: string | null; usage_quantity?: number | null; current_usage?: number | null }, now = Date.now(), days = IDLE_DAYS): boolean {
+  if (p.kind !== "voucher" || promoPhase(p, now) !== "ongoing") return false;
+  if (!(Number(p.usage_quantity) > 0) || p.current_usage == null || p.current_usage > 0) return false;
+  const s = p.start_at ? Date.parse(p.start_at) : null;
+  return s != null && now - s >= days * DAY_MS;
+}
+/** เหลืออีกกี่วัน (ปัดขึ้น · จบแล้ว = 0 · ไม่มีกำหนด = null) */
+export function daysLeft(end: string | null, now = Date.now()): number | null {
+  if (!end) return null;
+  const e = Date.parse(end);
+  return e <= now ? 0 : Math.ceil((e - now) / DAY_MS);
+}
+
+// ───────── ชื่อเรียกเอง (สเปก 4.2 ข้อ 3) — เก็บ ui_config "promo_center_aliases" = { promoKey: ชื่อ } ไม่เพิ่มตาราง ─────────
+export const PROMO_ALIAS_KEY = "promo_center_aliases";
+export type PromoAliases = Record<string, string>;
+export const ALIAS_MAX = 60;
+export function cleanAlias(v: unknown): string | null {
+  const t = String(v ?? "").replace(/\s+/g, " ").trim().slice(0, ALIAS_MAX);
+  return t || null;
+}
+
+// ───────── ผลลัพธ์ต่อโปร (สเปก 4.3) ─────────
+/**
+ * ออเดอร์จากร้านไม่ได้บอกว่าใช้โปรไหน → ประมาณจาก "สินค้าในโปร" ที่ขายในช่วงเวลาโปร (เฉพาะโปรตั้งราคา: ลดราคาสินค้า · Flash Sale)
+ * รหัสสินค้า/ตัวเลือกบนร้านจาก platform_order_items.raw
+ *   Shopee item_id + model_id · Lazada shop_sku "<item>_TH-<sku>" · TikTok sku_id (ไม่มีรหัสสินค้าในรายการ → จับด้วยตัวเลือก)
+ */
+export type OrderItemRef = { item: string | null; model: string | null };
+export function orderItemRef(platform: string, raw: { item_id?: unknown; model_id?: unknown; shop_sku?: unknown; sku_id?: unknown; product_id?: unknown } | null | undefined): OrderItemRef {
+  if (!raw) return { item: null, model: null };
+  if (platform === "shopee") return { item: str(raw.item_id), model: str(raw.model_id) };
+  if (platform === "lazada") {
+    const m = (str(raw.shop_sku) ?? "").match(/^(\d+)_[A-Z]{2}-(\d+)$/);
+    return m ? { item: m[1], model: m[2] } : { item: str(raw.item_id), model: str(raw.sku_id) };
+  }
+  if (platform === "tiktok") return { item: str(raw.product_id), model: str(raw.sku_id) };
+  return { item: null, model: null };
+}
+/** ตัวจับคู่รายการในออเดอร์ ↔ สินค้าในโปร (model "" = ทั้งสินค้า ทุกตัวเลือก) */
+export function promoItemMatcher(items: readonly { item_id: string; model_id: string }[]): (ref: OrderItemRef) => boolean {
+  const whole = new Set<string>(), exact = new Set<string>(), models = new Set<string>();
+  for (const it of items) {
+    if (!it.model_id) whole.add(it.item_id);
+    else { exact.add(`${it.item_id}|${it.model_id}`); models.add(it.model_id); }
+  }
+  return (r) => {
+    if (r.item && whole.has(r.item)) return true;
+    if (r.item && r.model) return exact.has(`${r.item}|${r.model}`);
+    return !r.item && !!r.model && models.has(r.model);
+  };
+}
+/** ช่วงที่วัดผล — ระหว่างโปร (ถึงตอนนี้ · ไม่เกิน 30 วันล่าสุด) เทียบ "ช่วงก่อนโปรที่ยาวเท่ากัน" · โปรยาวเกิน 30 วัน = ไม่มีช่วงก่อนให้เทียบ (before null) */
+export const RESULT_MAX_DAYS = 30;
+export type ResultWindows = { during: { from: number; to: number }; before: { from: number; to: number } | null; days: number; clipped: boolean };
+export function resultWindows(start: string | null, end: string | null, now = Date.now(), maxDays = RESULT_MAX_DAYS): ResultWindows | null {
+  const to = Math.min(end ? Date.parse(end) : now, now);
+  const realFrom = start ? Date.parse(start) : null;
+  if (realFrom == null || !(to > realFrom)) return null;
+  const clipped = to - realFrom > maxDays * DAY_MS;
+  const from = clipped ? to - maxDays * DAY_MS : realFrom;
+  const len = to - from;
+  return { during: { from, to }, before: clipped ? null : { from: from - len, to: from }, days: Math.round(len / DAY_MS * 10) / 10, clipped };
+}
+export type ResultAgg = { orders: number; units: number; sales: number; discount: number; cost: number; costUnits: number; profit: number | null };
+export const emptyAgg = (): ResultAgg => ({ orders: 0, units: 0, sales: 0, discount: 0, cost: 0, costUnits: 0, profit: null });
+/** % เปลี่ยน (ก่อน 0 = null) */
+export function pctChange(now: number, before: number): number | null {
+  if (!before) return null;
+  return Math.round((now - before) / Math.abs(before) * 1000) / 10;
+}
+export type Verdict = { tone: "good" | "warn" | "bad" | "muted"; text: string };
+/**
+ * สรุป "คุ้มไหม" (กำไรขั้นต้น = ยอดขาย − ทุน · ยังไม่หักค่าธรรมเนียมร้าน)
+ *   ยังไม่มีขาย → muted · กำไรติดลบ → bad · เทียบช่วงก่อน: กำไรเพิ่ม → good (มีสินค้าขายขาดทุน → warn) · ยอดเพิ่มแต่กำไรลด → warn · ลดทั้งคู่ → bad
+ */
+export function worthVerdict(during: ResultAgg, before: ResultAgg | null, lossItems = 0): Verdict {
+  if (!during.units) return { tone: "muted", text: "ยังไม่มีออเดอร์ของสินค้าในโปรช่วงนี้" };
+  const lossNote = lossItems > 0 ? ` แต่มี ${lossItems} สินค้าขายขาดทุน ควรปรับราคา` : "";
+  if (during.profit != null && during.profit < 0) return { tone: "bad", text: "ยังไม่คุ้ม: ขายแล้วขาดทุน (ราคาโปรต่ำกว่าทุน) ควรปรับราคาหรือปิดโปรใน Seller Center" };
+  if (!before) return { tone: lossItems ? "warn" : "muted", text: `ไม่มีช่วงก่อนโปรให้เทียบ (โปรยาวเกิน ${RESULT_MAX_DAYS} วัน)${lossNote}` };
+  const salesCh = pctChange(during.sales, before.sales);
+  const profitCh = during.profit != null && before.profit != null ? pctChange(during.profit, before.profit) : null;
+  const ch = profitCh ?? salesCh;
+  const what = profitCh != null ? "กำไรขั้นต้น" : "ยอดขาย";
+  if (ch == null) return { tone: lossItems ? "warn" : "good", text: `ช่วงก่อนโปรไม่มียอดขาย — ตอนนี้ขายได้ ${during.units.toLocaleString("th-TH")} ชิ้น${lossNote}` };
+  if (ch >= 0 && (profitCh != null || (salesCh ?? 0) >= 0)) return { tone: lossItems ? "warn" : "good", text: `คุ้ม: ${what}เพิ่ม ${ch}% จากช่วงก่อนโปร${lossNote}` };
+  if ((salesCh ?? 0) > 0 && profitCh != null && profitCh < 0) return { tone: "warn", text: `ยอดขายเพิ่ม ${salesCh}% แต่กำไรขั้นต้นลด ${Math.abs(profitCh)}% — ส่วนลดอาจมากไป` };
+  return { tone: "bad", text: `ยังไม่คุ้ม: ${what}ลด ${Math.abs(ch)}% จากช่วงก่อนโปร` };
+}
+
+/** ลิงก์เปิดหน้าโปรโมชันใน Seller Center (แก้/ปิดโปรที่ร้าน — รอบนี้ระบบยังไม่เขียนโปรขึ้นร้าน) */
+export const SELLER_CENTER_PROMO_URL: Partial<Record<PromoPlatform, string>> = {
+  shopee: "https://seller.shopee.co.th/portal/marketing",
+  lazada: "https://sellercenter.lazada.co.th/",
+  tiktok: "https://seller-th.tiktok.com/",
+};
 
 /** ชื่อโปรสำหรับโชว์ (ร้านบางชนิดไม่มีชื่อ เช่น Flash Sale) */
 export function promoTitle(p: { name: string | null; code?: string | null; kind: string; start_at: string | null }): string {

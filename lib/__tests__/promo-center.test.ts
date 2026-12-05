@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   bkkDateTimeIso, costFlag, effectivePromoPrice, parseLazFlash, parseLazFlexi, parseLazVouchers, promoKeyFromCoverNote, coverNoteOf,
   promoOverlaps, promoPhase, promoTitle, remindersDue, ttsPromoItems, ttsPromoToRow,
+  cleanAlias, daysLeft, emptyAgg, isIdleCoupon, orderItemRef, pctChange, promoItemMatcher, resultWindows, worthVerdict,
 } from "../promo-center";
 import { parseAddOnDeals, parseBundleDeals, parseDiscountItems, parseFlashSaleItems } from "../shopee-promos";
 
@@ -146,5 +147,43 @@ describe("misc", () => {
     const note = coverNoteOf({ platform: "shopee", kind: "flash_sale", promo_id: "77" });
     expect(promoKeyFromCoverNote(`ทดสอบ ${note}`)).toBe("shopee|flash_sale|77");
     expect(promoKeyFromCoverNote(null)).toBeNull();
+  });
+});
+
+describe("results per promo", () => {
+  it("order item refs per platform", () => {
+    expect(orderItemRef("shopee", { item_id: "10", model_id: "20" })).toEqual({ item: "10", model: "20" });
+    expect(orderItemRef("lazada", { shop_sku: "16357490458_TH-127947258134" })).toEqual({ item: "16357490458", model: "127947258134" });
+    expect(orderItemRef("tiktok", { sku_id: "99" })).toEqual({ item: null, model: "99" });
+  });
+  it("matcher: whole product / exact model / model-only", () => {
+    const m = promoItemMatcher([{ item_id: "1", model_id: "" }, { item_id: "2", model_id: "21" }]);
+    expect(m({ item: "1", model: "x" })).toBe(true);
+    expect(m({ item: "2", model: "21" })).toBe(true);
+    expect(m({ item: "2", model: "22" })).toBe(false);
+    expect(m({ item: null, model: "21" })).toBe(true);
+    expect(m({ item: "3", model: "21" })).toBe(false);
+  });
+  it("windows: same-length before · clip long promos · upcoming = null", () => {
+    const w = resultWindows(iso(-96), iso(48), NOW)!;
+    expect(w.during).toEqual({ from: NOW - 96 * 3600_000, to: NOW });
+    expect(w.before).toEqual({ from: NOW - 192 * 3600_000, to: NOW - 96 * 3600_000 });
+    const long = resultWindows(iso(-24 * 90), iso(24 * 100), NOW)!;
+    expect(long.clipped).toBe(true); expect(long.before).toBeNull(); expect(long.days).toBe(30);
+    expect(resultWindows(iso(5), iso(48), NOW)).toBeNull();
+  });
+  it("verdict", () => {
+    const a = (sales: number, profit: number | null, units = 5) => ({ ...emptyAgg(), units, sales, profit });
+    expect(worthVerdict(a(0, null, 0), null).tone).toBe("muted");
+    expect(worthVerdict(a(1000, -50), a(800, 100)).tone).toBe("bad");
+    expect(worthVerdict(a(1200, 300), a(1000, 200)).tone).toBe("good");
+    expect(worthVerdict(a(1200, 300), a(1000, 200), 3).tone).toBe("warn");
+    expect(worthVerdict(a(1200, 150), a(1000, 200)).tone).toBe("warn");
+    expect(worthVerdict(a(800, 150), a(1000, 200)).tone).toBe("bad");
+    expect(pctChange(120, 100)).toBe(20); expect(pctChange(5, 0)).toBeNull();
+  });
+  it("alias + days left", () => {
+    expect(cleanAlias("  คูปอง   ไลฟ์ ")).toBe("คูปอง ไลฟ์"); expect(cleanAlias("  ")).toBeNull();
+    expect(daysLeft(iso(30), NOW)).toBe(2); expect(daysLeft(iso(-1), NOW)).toBe(0); expect(daysLeft(null, NOW)).toBeNull();
   });
 });

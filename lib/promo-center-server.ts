@@ -16,12 +16,14 @@ import { ttsErrorText } from "@/lib/tiktok-shop";
 import { rawFromSlim, loadStockMappings } from "@/lib/online-stock-server";
 import { mapKey } from "@/lib/online-stock-match";
 import { shopVariantsOf } from "@/lib/platform-variant-match";
-import { loadSkuCosts } from "@/lib/order-profit-server";
+import { loadSkuCosts, type SkuCostInfo } from "@/lib/order-profit-server";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import type { PromoItemRow, PromoKind, PromoRow } from "@/lib/shopee-promos";
 import type { StockShop } from "@/lib/online-stock";
+import { lazConnHealth } from "@/lib/lazada";
 import {
-  PRICE_KINDS, PROMO_KIND_META, PROMO_PLATFORM_LABEL, REMINDER_LABEL, costFlag, effectivePromoPrice, itemKey, parseLazFlash, parseLazFlexi, parseLazVouchers,
+  PRICE_KINDS, PROMO_KIND_META, PROMO_PLATFORM_LABEL, REMINDER_LABEL, costFlag, DAY_MS, PROMO_ALIAS_KEY, emptyAgg, orderItemRef, promoItemMatcher, resultWindows, worthVerdict,
+  type PromoAliases, type ResultAgg, type ResultWindows, type Verdict, effectivePromoPrice, itemKey, parseLazFlash, parseLazFlexi, parseLazVouchers,
   promoKey, promoKeyFromCoverNote, promoOverlaps, promoPhase, promoTitle, remindersDue, ttsPromoItems, ttsPromoToRow,
   type CostFlag, type Notified, type PromoPhase, type PromoPlatform, type ReminderKind,
 } from "@/lib/promo-center";
@@ -134,11 +136,31 @@ export async function syncAllPromos(admin: Admin, opts: { deadline: number }): P
   const parts = await Promise.all([
     safe("shopee", () => syncShopeePromos(admin, opts)), safe("lazada", () => syncLazadaPromos(admin, opts)), safe("tiktok", () => syncTiktokPromos(admin, opts)),
   ]);
-  const { data: br } = await admin.from("brands").select("id, name");
+  const [{ data: br }, { data: prevRow }] = await Promise.all([
+    admin.from("brands").select("id, name"),
+    admin.from("ui_config").select("value").eq("key", PROMO_SYNC_KEY).maybeSingle(),
+  ]);
   const nameOf = new Map(((br ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
   const state: PromoSyncState = { at: new Date().toISOString(), results: parts.flat().map((r) => ({ ...r, brand_name: nameOf.get(r.brand_id) ?? null })) };
   await admin.from("ui_config").upsert({ key: PROMO_SYNC_KEY, value: state, updated_at: state.at }, { onConflict: "key" });
+  try { await notifySyncFailures(admin, (prevRow as { value?: PromoSyncState } | null)?.value ?? null, state); }
+  catch (e) { console.error("[promo-center] notify sync failures", e); }
   return state;
+}
+
+/** แจ้งเตือน "ดึงโปรร้านไม่ได้" (สเปก 4.4) — เฉพาะร้านที่รอบก่อนดึงได้ (หรือยังไม่เคยดึง) แล้วรอบนี้ดึงไม่ได้ · ร้านที่ติดอยู่แล้วไม่เตือนซ้ำทุกรอบ */
+async function notifySyncFailures(admin: Admin, prev: PromoSyncState | null, now: PromoSyncState): Promise<void> {
+  const wasOk = new Map((prev?.results ?? []).map((r) => [`${r.platform}|${r.brand_id}`, r.ok]));
+  const fresh = now.results.filter((r) => !r.ok && wasOk.get(`${r.platform}|${r.brand_id}`) !== false && !(r.errors ?? []).every((e) => e === "หมดเวลารอบนี้"));
+  if (!fresh.length) return;
+  const { ids, source } = await ruleRecipients(admin, EVENT_REMINDER);
+  if (source === "off" || !ids.length) return;
+  const lines = fresh.map((r) => `${PROMO_PLATFORM_LABEL[r.platform as PromoPlatform] ?? r.platform}${r.brand_name ? ` · ${r.brand_name}` : ""}: ${(r.errors ?? ["ดึงไม่ได้"])[0]}`);
+  const { error } = await admin.rpc("erp_notify", {
+    p_user_ids: ids, p_event_type: EVENT_REMINDER, p_title: `โปรโมชัน: ดึงโปรไม่ได้ ${fresh.length} ร้าน`, p_body: lines.join("\n"),
+    p_link_url: "/master/promotions", p_entity_type: "promotion", p_entity_id: null, p_priority: "normal",
+  });
+  if (error) console.error("[promo-center] erp_notify sync:", error.message);
 }
 
 // ───────── แจ้งเตือน ─────────
@@ -149,22 +171,59 @@ export async function notifyPromoReminders(admin: Admin, now = Date.now()): Prom
     .select("platform, kind, promo_id, name, code, status, start_at, end_at, usage_quantity, current_usage, notified, brand_id")
     .gt("end_at", new Date(now).toISOString()).lt("start_at", soon).limit(2000);
   if (error) throw new Error(error.message);
-  const due: { p: RemindRow; kinds: ReminderKind[] }[] = [];
-  for (const p of (data ?? []) as RemindRow[]) {
-    if (p.platform === "shopee" && p.kind === "flash_sale" && p.status === "deleted") continue;
+  const due: { p: RemindRow; kinds: ReminderKind[]; note?: string }[] = [];
+  const skip = (p: RemindRow) => p.platform === "shopee" && p.kind === "flash_sale" && p.status === "deleted";
+  const rows = ((data ?? []) as RemindRow[]).filter((p) => !skip(p));
+  for (const p of rows) {
     const kinds = remindersDue(p, now);
     if (kinds.length) due.push({ p, kinds });
+  }
+  const add = (p: RemindRow, k: ReminderKind, note?: string) => {
+    const d = due.find((x) => x.p === p);
+    if (d) { d.kinds.push(k); if (note) d.note = d.note ? `${d.note} · ${note}` : note; } else due.push({ p, kinds: [k], note });
+  };
+  // พบโปรขายขาดทุนใหม่ (ทุน = ตัวเดียวกับหน้ากำไร) — เตือนครั้งเดียวต่อช่วงเวลาโปร
+  try {
+    const c = await loadPromoCenter(admin, { from: new Date(now).toISOString(), to: new Date(now + 45 * DAY_MS).toISOString(), withCost: true, now });
+    for (const cp of c.promos) {
+      if (!cp.cost || cp.cost.below <= 0 || !["ongoing", "upcoming"].includes(cp.phase)) continue;
+      let p = rows.find((r) => promoKey(r) === cp.key);
+      if (!p) {
+        const { data: one } = await admin.from("marketing_promotions").select("platform, kind, promo_id, name, code, status, start_at, end_at, usage_quantity, current_usage, notified, brand_id")
+          .eq("platform", cp.platform).eq("kind", cp.kind).eq("promo_id", cp.promo_id).maybeSingle();
+        if (!one) continue; p = one as RemindRow; rows.push(p);
+      }
+      if ((p.notified ?? {}).loss !== (p.end_at ?? "")) add(p, "loss", `${cp.cost.below} สินค้าราคาโปรต่ำกว่าทุน`);
+    }
+  } catch (e) { console.error("[promo-center] loss check", e); }
+  // โปรจบใน 24 ชม. ที่ผ่านมา (ยาวเกิน 1 วัน) + สรุปผล
+  const { data: ended } = await admin.from("marketing_promotions")
+    .select("platform, kind, promo_id, name, code, status, start_at, end_at, usage_quantity, current_usage, notified, brand_id")
+    .gt("end_at", new Date(now - DAY_MS).toISOString()).lte("end_at", new Date(now).toISOString()).in("kind", ["voucher", "discount", "flash_sale", "bundle"]).limit(300);
+  const endedRows = ((ended ?? []) as RemindRow[]).filter((p) => !skip(p) && promoPhase(p, now) === "ended"
+    && (p.notified ?? {}).ended !== p.end_at && p.start_at && Date.parse(p.end_at!) - Date.parse(p.start_at) > DAY_MS);
+  if (endedRows.length) {
+    let res = new Map<string, PromoResult>();
+    try { res = await loadPromoResults(admin, endedRows.filter((p) => PRICE_KINDS.has(p.kind as PromoKind)).map((p) => promoKey(p)).slice(0, 30), { withCost: false, now }); }
+    catch (e) { console.error("[promo-center] ended results", e); }
+    for (const p of endedRows) {
+      const r = res.get(promoKey(p));
+      const note = r?.during ? `ขาย ${r.during.units.toLocaleString("th-TH")} ชิ้น ฿${Math.round(r.during.sales).toLocaleString("th-TH")}`
+        : p.usage_quantity ? `ใช้ไป ${(p.current_usage ?? 0).toLocaleString("th-TH")}/${p.usage_quantity.toLocaleString("th-TH")}` : undefined;
+      add(p, "ended", note);
+    }
   }
   if (!due.length) return { sent: 0, promos: 0 };
   const { ids, source } = await ruleRecipients(admin, EVENT_REMINDER);
   if (source !== "off" && ids.length) {
-    const lines = due.slice(0, 12).map(({ p, kinds }) => `${PROMO_PLATFORM_LABEL[p.platform as PromoPlatform] ?? p.platform} · ${PROMO_KIND_META[p.kind as PromoKind]?.short ?? p.kind} "${promoTitle(p)}" — ${kinds.map((k) => REMINDER_LABEL[k]).join(", ")}`);
+    const aliases = await loadAliases(admin);
+    const lines = due.slice(0, 12).map(({ p, kinds, note }) => `${PROMO_PLATFORM_LABEL[p.platform as PromoPlatform] ?? p.platform} · ${PROMO_KIND_META[p.kind as PromoKind]?.short ?? p.kind} "${aliases[promoKey(p)] ?? promoTitle(p)}" — ${kinds.map((k) => REMINDER_LABEL[k]).join(", ")}${note ? ` (${note})` : ""}`);
     const count = (k: ReminderKind) => due.filter((d) => d.kinds.includes(k)).length;
-    const title = ["start", "end", "quota"].map((k) => count(k as ReminderKind) ? `${REMINDER_LABEL[k as ReminderKind]} ${count(k as ReminderKind)}` : "").filter(Boolean).join(" · ");
+    const title = (["loss", "start", "end", "quota", "idle", "ended"] as ReminderKind[]).map((k) => count(k) ? `${REMINDER_LABEL[k]} ${count(k)}` : "").filter(Boolean).join(" · ");
     const { error: nErr } = await admin.rpc("erp_notify", {
       p_user_ids: ids, p_event_type: EVENT_REMINDER, p_title: `โปรโมชัน: ${title}`,
       p_body: lines.join("\n") + (due.length > 12 ? `\n…และอีก ${due.length - 12} รายการ` : ""),
-      p_link_url: "/master/promotions", p_entity_type: "promotion", p_entity_id: null, p_priority: due.some((d) => d.kinds.includes("start")) ? "high" : "normal",
+      p_link_url: "/master/promotions", p_entity_type: "promotion", p_entity_id: null, p_priority: due.some((d) => d.kinds.includes("start") || d.kinds.includes("loss")) ? "high" : "normal",
     });
     if (nErr) console.error("[promo-center] erp_notify:", nErr.message);
   }
@@ -267,9 +326,148 @@ export type CenterPromo = {
 };
 export type CenterCover = { id: string; name: string; status: string; starts_at: string | null; ends_at: string | null; platforms: string[]; promo_key: string | null };
 
+/** สินค้าที่ราคาโปรต่ำกว่าทุน (การ์ด "ขายขาดทุน" · เฉพาะคนมีสิทธิ์ดูทุน) */
+export type LossItem = {
+  promo_key: string; item_key: string; listing_title: string | null; variant_label: string | null; sku_code: string | null; parent_code: string | null;
+  original_price: number | null; price: number; unit_cost: number; loss: number;
+};
+/** กุญแจเชื่อมร้าน Lazada ใกล้หมด/หมดแล้ว (ต้องกดเชื่อมต่อใหม่ที่หน้า /admin/platform-accounts) */
+export type KeyHealth = { platform: string; brand_id: string; brand_name: string | null; state: "expiring" | "expired"; days_left: number | null };
+
+/** ชื่อเรียกเองของโปร (ui_config promo_center_aliases) */
+export async function loadAliases(admin: Admin): Promise<PromoAliases> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", PROMO_ALIAS_KEY).maybeSingle();
+  const v = (data as { value?: unknown } | null)?.value;
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as PromoAliases) : {};
+}
+/** ตั้ง/ลบชื่อเรียกเอง 1 โปร → คืน { before, after } (ไว้ลงประวัติ + ปุ่มย้อนกลับ) */
+export async function setPromoAlias(admin: Admin, key: string, alias: string | null): Promise<{ before: string | null; after: string | null; aliases: PromoAliases }> {
+  const cur = await loadAliases(admin);
+  const before = cur[key] ?? null;
+  const next: PromoAliases = { ...cur };
+  if (alias) next[key] = alias; else delete next[key];
+  const { error } = await admin.from("ui_config").upsert({ key: PROMO_ALIAS_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
+  if (error) throw new Error(error.message);
+  return { before, after: alias, aliases: next };
+}
+async function loadKeyHealth(admin: Admin, now: number): Promise<KeyHealth[]> {
+  const pid = await getPlatformId(admin, "lazada");
+  if (!pid) return [];
+  const { data } = await admin.from("platform_credentials").select("brand_id, stage:meta->>stage, refresh_expires_at:meta->>refresh_expires_at, expires_at:meta->>expires_at").eq("platform_id", pid);
+  const { data: br } = await admin.from("brands").select("id, name");
+  const nameOf = new Map(((br ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
+  const out: KeyHealth[] = [];
+  for (const c of (data ?? []) as { brand_id: string; stage: string | null; refresh_expires_at: string | null; expires_at: string | null }[]) {
+    const h = lazConnHealth({ stage: c.stage ?? undefined, refresh_expires_at: Number(c.refresh_expires_at) || undefined, expires_at: Number(c.expires_at) || undefined }, now);
+    if (h.state === "expiring" || h.state === "expired") out.push({ platform: "lazada", brand_id: c.brand_id, brand_name: nameOf.get(c.brand_id) ?? null, state: h.state, days_left: h.days_left });
+  }
+  return out;
+}
+
+// ───────── ผลลัพธ์ต่อโปร (สเปก 4.3) ─────────
+export type PromoResult = {
+  key: string; window: ResultWindows | null; during: ResultAgg | null; before: ResultAgg | null; verdict: Verdict; with_cost: boolean;
+  /** รายวัน (เฉพาะ detail) — ช่วงก่อน + ระหว่างโปร */
+  series?: { day: string; units: number; sales: number; during: boolean }[];
+  /** สินค้าขายดีในโปร (เฉพาะ detail) */
+  top?: { sku_id: string | null; code: string | null; name: string | null; units: number; sales: number }[];
+};
+type OrderLine = { order_id: string; qty: number | null; price: number | null; matched_sku_id: string | null; item: string | null; model: string | null; ss: string | null; sk: string | null; op: string | null; o: { ordered_at: string } | { ordered_at: string }[] };
+const bkkDay = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
+/**
+ * ผลลัพธ์ของโปรตั้งราคา (ลดราคาสินค้า · Flash Sale) — ออเดอร์ไม่บอกว่าใช้โปรไหน จึงนับ "สินค้าในโปร" ที่ขายในช่วงโปร (ไม่รวมออเดอร์ยกเลิก)
+ * เทียบช่วงก่อนโปรที่ยาวเท่ากัน · กำไรขั้นต้น = ยอดตามราคาสินค้า − ทุน (ยังไม่หักค่าธรรมเนียมร้าน · เฉพาะคนมีสิทธิ์ดูทุน)
+ * ส่วนลดที่ให้ไป = (ราคาตั้ง − ราคาขาย) × จำนวน จากรายการในออเดอร์
+ */
+export async function loadPromoResults(admin: Admin, keys: readonly string[], opts: { withCost: boolean; now?: number; detail?: boolean }): Promise<Map<string, PromoResult>> {
+  const now = opts.now ?? Date.now();
+  const out = new Map<string, PromoResult>();
+  const parsed = [...new Set(keys)].map((k) => { const [platform, kind, promo_id] = k.split("|"); return { key: k, platform, kind, promo_id }; })
+    .filter((x) => x.platform && x.promo_id && PRICE_KINDS.has(x.kind as PromoKind));
+  if (!parsed.length) return out;
+  const promos: (DbPromo & { key: string })[] = [];
+  for (const [platform, list] of groupBy(parsed, (x) => x.platform)) {
+    for (const part of chunk(list.map((x) => x.promo_id), 100)) {
+      const { data } = await admin.from("marketing_promotions").select("platform, kind, promo_id, brand_id, status, start_at, end_at").eq("platform", platform).in("promo_id", part);
+      for (const p of (data ?? []) as DbPromo[]) if (PRICE_KINDS.has(p.kind)) promos.push({ ...p, key: promoKey(p) });
+    }
+  }
+  const items = new Map<string, { item_id: string; model_id: string }[]>();
+  for (const [platform, list] of groupBy(promos, (p) => p.platform)) {
+    for (const part of chunk(list.map((p) => p.promo_id), 100)) {
+      const rows = await fetchAllPages<DbItem>((a, b) => admin.from("marketing_promotion_items").select("platform, kind, promo_id, item_id, model_id")
+        .eq("platform", platform).in("promo_id", part).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: DbItem[] | null; error: unknown }>);
+      for (const r of rows) { const k = promoKey(r); (items.get(k) ?? items.set(k, []).get(k)!).push({ item_id: r.item_id, model_id: r.model_id }); }
+    }
+  }
+  const { data: pf } = await admin.from("erp_platforms").select("id, code").in("code", [...new Set(promos.map((p) => p.platform))]);
+  const pidOf = new Map(((pf ?? []) as { id: string; code: string }[]).map((p) => [p.code, p.id]));
+  // ร้าน (แพลตฟอร์ม+แบรนด์) → ช่วงเวลารวม → ดึงรายการในออเดอร์ครั้งเดียว
+  const plan = promos.map((p) => ({ p, w: resultWindows(p.start_at, p.end_at, now) }));
+  const lines = new Map<string, (OrderLine & { at: number })[]>();
+  for (const [shopKey, list] of groupBy(plan.filter((x) => x.w), (x) => `${x.p.platform}|${x.p.brand_id ?? ""}`)) {
+    const [platform, brandId] = shopKey.split("|");
+    const pid = pidOf.get(platform); if (!pid) continue;
+    const from = Math.min(...list.map((x) => (x.w!.before ?? x.w!.during).from)), to = Math.max(...list.map((x) => x.w!.during.to));
+    const rows = await fetchAllPages<OrderLine>((a, b) => {
+      let q = admin.from("platform_order_items")
+        .select("order_id, qty, price, matched_sku_id, item:raw->>item_id, model:raw->>model_id, ss:raw->>shop_sku, sk:raw->>sku_id, op:raw->>original_price, o:platform_orders!inner(ordered_at)")
+        .eq("o.platform_id", pid).neq("o.status", "cancelled").gte("o.ordered_at", new Date(from).toISOString()).lt("o.ordered_at", new Date(to).toISOString());
+      q = brandId ? q.eq("o.brand_id", brandId) : q.is("o.brand_id", null);
+      return q.order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: OrderLine[] | null; error: unknown }>;
+    });
+    lines.set(shopKey, rows.map((r) => ({ ...r, at: Date.parse((Array.isArray(r.o) ? r.o[0] : r.o)?.ordered_at ?? "") })));
+  }
+  // ทุนต่อชิ้น (เฉพาะคนมีสิทธิ์)
+  const skuIds = new Set<string>();
+  for (const l of lines.values()) for (const r of l) if (r.matched_sku_id) skuIds.add(r.matched_sku_id);
+  const costs = opts.withCost || opts.detail ? await loadSkuCosts(admin, [...skuIds], opts.withCost) : new Map<string, SkuCostInfo>();
+  for (const { p, w } of plan) {
+    if (!w) { out.set(p.key, { key: p.key, window: null, during: null, before: null, verdict: { tone: "muted", text: "โปรยังไม่เริ่ม" }, with_cost: opts.withCost }); continue; }
+    const match = promoItemMatcher(items.get(p.key) ?? []);
+    const all = (lines.get(`${p.platform}|${p.brand_id ?? ""}`) ?? []).filter((r) => match(orderItemRef(p.platform, { item_id: r.item, model_id: r.model, shop_sku: r.ss, sku_id: r.sk })));
+    const agg = (from: number, to: number) => {
+      const a = emptyAgg(); const orders = new Set<string>();
+      for (const r of all) {
+        if (!(r.at >= from && r.at < to)) continue;
+        const qty = Number(r.qty) || 0, price = Number(r.price) || 0, op = Number(r.op) || 0;
+        orders.add(r.order_id); a.units += qty; a.sales += qty * price;
+        if (op > price) a.discount += (op - price) * qty;
+        const unit = opts.withCost && r.matched_sku_id ? costs.get(r.matched_sku_id)?.unit ?? null : null;
+        if (unit != null && unit > 0) { a.cost += unit * qty; a.costUnits += qty; }
+      }
+      a.orders = orders.size; a.sales = Math.round(a.sales * 100) / 100; a.discount = Math.round(a.discount * 100) / 100;
+      // กำไรนับเฉพาะเมื่อรู้ทุนครบทุกชิ้น — รู้บางส่วนจะเพี้ยน (บอกในหน้าว่ารู้ทุนกี่ชิ้น)
+      a.profit = opts.withCost && a.units > 0 && a.costUnits === a.units ? Math.round((a.sales - a.cost) * 100) / 100 : null;
+      a.cost = Math.round(a.cost * 100) / 100;
+      return a;
+    };
+    const during = agg(w.during.from, w.during.to);
+    const before = w.before ? agg(w.before.from, w.before.to) : null;
+    const res: PromoResult = { key: p.key, window: w, during, before, verdict: worthVerdict(during, before), with_cost: opts.withCost };
+    if (opts.detail) {
+      const byDay = new Map<string, { units: number; sales: number; during: boolean }>();
+      const start = (w.before ?? w.during).from;
+      for (let t = start; t < w.during.to; t += DAY_MS) byDay.set(bkkDay(t), { units: 0, sales: 0, during: t >= w.during.from });
+      const top = new Map<string, { sku_id: string | null; units: number; sales: number }>();
+      for (const r of all) {
+        if (!(r.at >= start && r.at < w.during.to)) continue;
+        const d = byDay.get(bkkDay(r.at)); const qty = Number(r.qty) || 0, sale = qty * (Number(r.price) || 0);
+        if (d) { d.units += qty; d.sales += sale; }
+        if (r.at >= w.during.from) { const k = r.matched_sku_id ?? `?${r.item}|${r.model}`; const t = top.get(k) ?? top.set(k, { sku_id: r.matched_sku_id, units: 0, sales: 0 }).get(k)!; t.units += qty; t.sales += sale; }
+      }
+      res.series = [...byDay].map(([day, v]) => ({ day, units: v.units, sales: Math.round(v.sales), during: v.during }));
+      res.top = [...top.values()].sort((a, b) => b.units - a.units).slice(0, 8)
+        .map((t) => ({ ...t, sales: Math.round(t.sales), code: t.sku_id ? costs.get(t.sku_id)?.code ?? null : null, name: t.sku_id ? costs.get(t.sku_id)?.name ?? null : null }));
+    }
+    out.set(p.key, res);
+  }
+  return out;
+}
+
 export async function loadPromoCenter(admin: Admin, opts: { from: string; to: string; withCost: boolean; now?: number }) {
   const now = opts.now ?? Date.now();
-  const [promos, { data: br }, { data: syncRow }, { data: covers }] = await Promise.all([
+  const [promos, { data: br }, { data: syncRow }, { data: covers }, aliases, keys] = await Promise.all([
     fetchAllPages<DbPromo>((a, b) => admin.from("marketing_promotions")
       .select("platform, kind, promo_id, name, code, status, start_at, end_at, usage_quantity, current_usage, discount_amount, percentage, reward_type, purpose, item_count, remind_count, click_count, sub_type, detail, brand_id, account_id, updated_at, items_synced_at")
       .lt("start_at", opts.to).or(`end_at.is.null,end_at.gte.${opts.from}`).order("start_at", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: DbPromo[] | null; error: unknown }>),
@@ -277,6 +475,8 @@ export async function loadPromoCenter(admin: Admin, opts: { from: string; to: st
     admin.from("ui_config").select("value").eq("key", PROMO_SYNC_KEY).maybeSingle(),
     admin.from("promo_cover_campaigns").select("id, name, status, starts_at, ends_at, platforms, note").is("deleted_at", null).neq("status", "cancelled")
       .or(`ends_at.is.null,ends_at.gte.${opts.from}`).or(`starts_at.is.null,starts_at.lt.${opts.to}`).limit(300),
+    loadAliases(admin),
+    loadKeyHealth(admin, now),
   ]);
   const nameOf = new Map(((br ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
   // ไม่โชว์แฟลชเซล Shopee ที่ลบแล้ว/ไม่มีสินค้า (ร้านสร้างรอบเปล่าไว้เยอะ)
@@ -295,11 +495,16 @@ export async function loadPromoCenter(admin: Admin, opts: { from: string; to: st
   }
   const overlaps = promoOverlaps(visible, items, now);
   const costByPromo = new Map<string, { below: number; thin: number; no_cost: number; checked: number }>();
+  const lossItems: LossItem[] = [];
   if (opts.withCost && items.length) {
     const ic = await resolveItemCosts(admin, items.slice(0, 4000), true);
     for (const it of items) {
       const c = ic.get(itemKey(it)); if (!c) continue;
       const k = promoKey(it);
+      if (c.flag === "below_cost" && c.price != null && c.unit_cost != null && lossItems.length < 500) lossItems.push({
+        promo_key: k, item_key: itemKey(it), listing_title: c.listing_title, variant_label: c.variant_label, sku_code: c.sku_code, parent_code: c.parent_code,
+        original_price: c.original_price, price: c.price, unit_cost: c.unit_cost, loss: Math.round((c.unit_cost - c.price) * 100) / 100,
+      });
       const agg = costByPromo.get(k) ?? costByPromo.set(k, { below: 0, thin: 0, no_cost: 0, checked: 0 }).get(k)!;
       agg.checked++;
       if (c.flag === "below_cost") agg.below++; else if (c.flag === "thin") agg.thin++; else if (c.flag === "no_cost") agg.no_cost++;
@@ -323,7 +528,8 @@ export async function loadPromoCenter(admin: Admin, opts: { from: string; to: st
       cover_ids: coversOf.get(key) ?? [],
     };
   });
-  return { promos: rows, covers: coverRows, sync: ((syncRow as { value?: PromoSyncState } | null)?.value ?? null), with_cost: opts.withCost };
+  lossItems.sort((a, b) => b.loss - a.loss);
+  return { promos: rows, covers: coverRows, sync: ((syncRow as { value?: PromoSyncState } | null)?.value ?? null), with_cost: opts.withCost, aliases, loss_items: lossItems, keys };
 }
 
 /** สินค้าในโปร 1 ตัว + ทุน + ทับกับโปรไหน */
