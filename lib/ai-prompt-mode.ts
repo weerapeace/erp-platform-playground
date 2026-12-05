@@ -82,6 +82,11 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     key: "ai.brand_profile", th: "ร่างโปรไฟล์แบรนด์", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
     where: "การ์ดรู้จักแบรนด์ → ให้ AI ช่วยร่างช่องที่ว่าง", templateScope: "copy",
   },
+  // ── คลังหนังสือ
+  {
+    key: "ai.book_photo", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูป", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
+    where: "คลังหนังสือ → โยนรูปให้ AI (แนบรูปได้หลายรูปในครั้งเดียว)", templateScope: "copy",
+  },
 ];
 /**
  * บริการเสียเงินที่ไม่ต้องมีโหมด prompt (งานอัตโนมัติเบื้องหลัง · ไม่ใช่ AI เขียน/อ่าน · มีทางฟรีของตัวเองแล้ว)
@@ -89,7 +94,7 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
  */
 export const AI_PROMPT_NOT_NEEDED = new Set([
   "cf.translate", "ai.voice_listen", "ai.voice_assistant", "ai.marketing_weekly", "ai.design_line", "ai.design_idea", "ai.order_capture",
-  "ai.transcribe", "ai.image_search", "easyslip.verify", "shippop.shipping", "line.push", "email.send",
+  "ai.transcribe", "ai.image_search", "ai.book_cover_web", "easyslip.verify", "shippop.shipping", "line.push", "email.send",
 ]);
 export const promptButton = (key: string) => AI_PROMPT_BUTTONS.find((b) => b.key === key) ?? null;
 

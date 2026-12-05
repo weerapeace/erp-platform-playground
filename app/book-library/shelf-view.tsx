@@ -20,6 +20,9 @@ import { useViewPref } from "@/lib/use-view-pref";
 import { ImportMailModal } from "./import-mail-modal";
 import { SeriesWizardModal } from "./series-wizard-modal";
 import { SeriesEditModal } from "./series-edit-modal";
+import { PhotoImportModal } from "./photo-import-modal";
+import { useFileDrop, FileDropHint } from "@/components/file-drop";
+import { BOOK_COVER_WEB_THB } from "@/lib/book-photo";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -160,7 +163,14 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
   const [creating, setCreating] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
   const [seriesOpen, setSeriesOpen] = useState(false);
-  const [coverJob, setCoverJob] = useState<{ done: number; total: number } | null>(null);
+  const [coverJob, setCoverJob] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const [photoFiles, setPhotoFiles] = useState<File[] | null>(null);
+  // ลากรูปมาวางที่ไหนก็ได้บนหน้า = เปิด "โยนรูปให้ AI" แล้วอ่านต่อทันที
+  const pageDrop = useFileDrop((files) => { setPhotoFiles(files); setPhotoOpen(true); }, {
+    accept: "image/", disabled: !canEdit || photoOpen, paste: false,
+    onReject: () => toast.error("ลากมาได้เฉพาะรูป"),
+  });
   const [editSeries, setEditSeries] = useState<string | null>(null);   // ชื่อชุดที่กำลังกด "จัดการชุด"
   // โชว์เป็นรูปปก หรือเป็นรายชื่อ/เลขเล่มแบบย่อ (จำไว้ต่อคน)
   const { view: display, setView: setDisplay, saveDefault: saveDisplay } = useViewPref<Display>("book_library_shelf_display", DISPLAYS, "covers");
@@ -184,28 +194,74 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
    * หารูปปกให้เล่มที่ยังไม่มีปก — ยิงทีละเล่ม (ไม่ยิงรัวพร้อมกัน กันโดนจำกัดจาก Google
    * และไม่ให้เซิร์ฟเวอร์ทำงานเกินเวลา) · โชว์ความคืบหน้า · หยุดทันทีถ้าติดปัญหาการตั้งค่า
    */
-  const findCovers = useCallback(async (all = false) => {
-    const targets = all ? books : books.filter((b) => !b.cover_r2_key);
-    if (targets.length === 0) { toast.info("ทุกเล่มมีรูปปกแล้ว"); return; }
-    if (all && !confirm(`หาปกใหม่ทั้งหมด ${targets.length} เล่ม — ปกเดิมที่ผิดจะถูกทับ (เล่มที่หาไม่เจอจะคงปกเดิมไว้)\n\nยืนยัน?`)) return;
-    setCoverJob({ done: 0, total: targets.length });
-    let found = 0;
+  /** ยิง find-cover ทีละเล่ม · web = ค้นร้านหนังสือไทยต่อเมื่อ Google ไม่เจอ (เสียเงิน) · คืนรายการเล่มที่ยังไม่เจอ */
+  const runCoverPass = useCallback(async (targets: Book[], web: boolean, label: string): Promise<Book[] | null> => {
+    const miss: Book[] = [];
+    setCoverJob({ done: 0, total: targets.length, label });
     for (let i = 0; i < targets.length; i++) {
       try {
         const res = await apiFetch("/api/book-library/find-cover", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: targets[i].id }),
+          body: JSON.stringify({ id: targets[i].id, web }),
         });
         const j = await res.json();
-        if (j.error) { toast.error(String(j.error)); break; }   // ตั้งค่าไม่ครบ/โควตาหมด → หยุด ไม่ต้องยิงต่อให้เสียเวลา
-        if (j.found) found++;
-      } catch { /* เล่มนี้พลาด ข้ามไปเล่มต่อไป */ }
-      setCoverJob({ done: i + 1, total: targets.length });
+        if (j.error) { toast.error(String(j.error)); setCoverJob(null); return null; }   // ตั้งค่าไม่ครบ/งบหมด → หยุดทั้งรอบ
+        if (!j.found) miss.push(targets[i]);
+      } catch { miss.push(targets[i]); }
+      setCoverJob({ done: i + 1, total: targets.length, label });
     }
     setCoverJob(null);
+    return miss;
+  }, [toast]);
+
+  /**
+   * หารูปปก — ① Google Books (ฟรี) ก่อน ② ที่ยังไม่เจอ ถามก่อนว่าจะให้ AI ค้นร้านหนังสือไทยไหม (บอกจำนวน+ราคา)
+   * all = หาใหม่ทุกเล่ม ทับปกเดิม (ใช้แก้ปกผิด) · series = เฉพาะชุดนั้น
+   */
+  const findCovers = useCallback(async (opts: { all?: boolean; series?: string } = {}) => {
+    const pool = opts.series ? books.filter((b) => (b.series ?? "").trim() === opts.series) : books;
+    const targets = opts.all ? pool : pool.filter((b) => !b.cover_r2_key);
+    if (targets.length === 0) { toast.info(opts.series ? "ชุดนี้มีปกครบแล้ว" : "ทุกเล่มมีรูปปกแล้ว"); return; }
+    if (opts.all && !confirm(`หาปกใหม่ทั้งหมด ${targets.length} เล่ม — ปกเดิมที่ผิดจะถูกทับ (เล่มที่หาไม่เจอจะคงปกเดิมไว้)\n\nยืนยัน?`)) return;
+    const miss = await runCoverPass(targets, false, "Google");
+    if (miss === null) { await load(); return; }
+    const gotFree = targets.length - miss.length;
+    let gotShop = 0;
+    if (miss.length > 0) {
+      const cost = Math.ceil(miss.length * BOOK_COVER_WEB_THB);
+      const ask = `Google เจอ ${gotFree} เล่ม · ยังไม่เจอ ${miss.length} เล่ม (การ์ตูนฉบับไทยมักไม่มีใน Google)\n\n`
+        + `ให้ AI ค้นจากร้านหนังสือไทยต่อไหม?\nค่าใช้จ่ายประมาณ ${cost} บาท (~${BOOK_COVER_WEB_THB} บาท/เล่ม) · ปกที่ชื่อ/เลขเล่มไม่ตรงจะไม่ใส่ให้`;
+      if (confirm(ask)) {
+        const miss2 = await runCoverPass(miss, true, "ร้านไทย");
+        if (miss2) gotShop = miss.length - miss2.length;
+      }
+    }
     await load();
-    toast.success(`หารูปปกเสร็จ — เจอ ${found} เล่ม จาก ${targets.length} เล่มที่ยังไม่มีปก`);
-  }, [books, toast, load]);
+    toast.success(`หาปกเสร็จ — เจอ ${gotFree + gotShop} จาก ${targets.length} เล่ม${gotShop ? ` (ร้านไทย ${gotShop})` : ""}`);
+  }, [books, toast, load, runCoverPass]);
+
+  /** เล่มที่ขาดในชุด → เพิ่มเป็น "อยากได้" (ย้อนกลับได้จากแจ้งผล) */
+  const addMissing = useCallback(async (series: string, nums: number[]) => {
+    if (nums.length === 0) return;
+    if (!confirm(`เพิ่ม "${series}" เล่ม ${toRangeText(nums)} (${nums.length} เล่ม) เป็น "อยากได้"?`)) return;
+    try {
+      const res = await apiFetch("/api/book-library/drafts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "save", rows: nums.map((n) => ({ title: `${series} เล่ม ${n}`, series, volume: String(n), status: "wishlist" })) }),
+      });
+      const j = await res.json();
+      if (j.error) { toast.error(String(j.error)); return; }
+      const created = (j.created ?? []) as { id: string }[];
+      await load();
+      toast.undo(`เพิ่มเป็นอยากได้ ${created.length} เล่ม`, async () => {
+        await apiFetch("/api/book-library/drafts", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ op: "undo", created: created.map((c) => c.id), updated: [] }),
+        });
+        await load();
+      }, { ms: 10000 });
+    } catch (e) { toast.error((e as Error).message ?? "เพิ่มไม่สำเร็จ"); }
+  }, [toast, load]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
@@ -237,6 +293,12 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
         seriesStatus: key === NO_SERIES ? "" : (list.find((b) => b.series_status)?.series_status ?? ""),
         // "มีเล่มอะไร ถึงเล่มไหน ขาดเล่มไหน" — ชั้น "ไม่ได้จัดชุด" ไม่ต้องสรุป (คนละเรื่องกันทั้งชั้น)
         summary: key === NO_SERIES ? null : seriesSummary(list),
+        // ความคืบหน้าทั้งชุด — นับจากทุกเล่มของชุด (ไม่ขึ้นกับตัวกรองสถานะ/คำค้นบนหน้าจอ)
+        progress: key === NO_SERIES ? null : (() => {
+          const all = books.filter((b) => (b.series ?? "").trim() === key);
+          const missing = seriesSummary(all).missing;
+          return { owned: all.filter((b) => b.status === "owned").length, total: all.length + missing.length, covers: all.filter((b) => b.cover_r2_key).length, missing };
+        })(),
         // ชื่อชุดภาษาอังกฤษ — ถอดจากชื่อเล่ม (ตัด " Vol. 23" ท้ายออก)
         labelEn: key === NO_SERIES ? "" : (list.find((b) => (b.title_en ?? "").trim())?.title_en ?? "").replace(/\s*Vol\.?\s*[\d.]+\s*$/i, "").trim(),
         books: list.sort((x, y) => volumeOrder(x.volume) - volumeOrder(y.volume) || x.title.localeCompare(y.title, "th")),
@@ -249,7 +311,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
 
   return (
     <PlaygroundShell>
-      <div className="p-4 md:p-6 max-w-[1400px] mx-auto">
+      <div {...pageDrop.guard} {...pageDrop.zone("page")} className="relative p-4 md:p-6 max-w-[1400px] mx-auto min-h-[70vh]">
+        <FileDropHint show={pageDrop.over === "page"} label="วางรูปปก/สันหนังสือ ให้ AI อ่านและลงคลังให้" />
         {/* หัวหน้า + สลับมุมมอง */}
         <div className="flex flex-wrap items-center gap-3 mb-4">
           <div className="flex-1 min-w-[220px]">
@@ -265,18 +328,21 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
           </div>
           {canEdit && (
             <>
+              <button onClick={() => { setPhotoFiles(null); setPhotoOpen(true); }}
+                title="ลาก/ถ่ายรูปปกหรือสันหนังสือ — AI อ่านชื่อ ชุด เล่มที่ แล้วหาปกให้ (ตรวจก่อนบันทึก)"
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-slate-800 text-white hover:bg-slate-700">📷 โยนรูปให้ AI</button>
               {books.some((b) => !b.cover_r2_key) && (
-                <button onClick={() => findCovers(false)} disabled={!!coverJob}
-                  title="ค้นรูปปกจาก Google Books ให้เล่มที่ยังไม่มีปก"
+                <button onClick={() => findCovers()} disabled={!!coverJob}
+                  title="หาปกให้เล่มที่ยังไม่มี — Google ก่อน (ฟรี) แล้วถามก่อนค้นร้านหนังสือไทย (เสียเงิน)"
                   className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50">
-                  {coverJob ? `🖼 กำลังหา ${coverJob.done}/${coverJob.total}…` : "🖼 หารูปปกให้"}
+                  {coverJob ? `🖼 ${coverJob.label} ${coverJob.done}/${coverJob.total}…` : `🖼 หาปกที่ขาด (${books.filter((b) => !b.cover_r2_key).length})`}
                 </button>
               )}
               {books.some((b) => b.cover_r2_key) && (
-                <button onClick={() => findCovers(true)} disabled={!!coverJob}
+                <button onClick={() => findCovers({ all: true })} disabled={!!coverJob}
                   title="ค้นใหม่ทุกเล่ม ทับปกเดิม (ใช้เมื่อปกที่ได้มาผิด)"
                   className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-50">
-                  {coverJob ? `🔄 ${coverJob.done}/${coverJob.total}…` : "🔄 หาปกใหม่ทั้งหมด"}
+                  🔄 หาปกใหม่ทั้งหมด
                 </button>
               )}
               <button onClick={() => setSeriesOpen(true)}
@@ -376,7 +442,34 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                       )}
                     </span>
                   )}
+                  {sh.progress && (
+                    <span className="ml-auto inline-flex flex-wrap items-center gap-1.5">
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded border ${sh.progress.covers === sh.books.length ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}
+                        title="เล่มที่มีรูปปกแล้ว">
+                        ปก {sh.progress.covers}/{sh.books.length}
+                      </span>
+                      {canEdit && sh.progress.covers < sh.books.length && (
+                        <button onClick={() => findCovers({ series: sh.key })} disabled={!!coverJob}
+                          title="หาปกให้เล่มที่ยังไม่มีในชุดนี้ — Google ก่อน (ฟรี) แล้วถามก่อนค้นร้านหนังสือไทย"
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">หาปกชุดนี้</button>
+                      )}
+                      {canEdit && sh.progress.missing.length > 0 && (
+                        <button onClick={() => addMissing(sh.key, sh.progress!.missing)}
+                          title="เพิ่มเล่มที่ขาดเป็น อยากได้ (ย้อนกลับได้)"
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-rose-200 text-rose-600 bg-rose-50 hover:bg-rose-100">+ เล่มที่ขาดเป็นอยากได้</button>
+                      )}
+                    </span>
+                  )}
                 </div>
+                {/* แถบความคืบหน้าชุด: มีแล้ว / ทั้งหมด (รวมเล่มที่ขาด) */}
+                {sh.progress && (
+                  <div className="flex items-center gap-2 -mt-1 mb-2" title={`มีแล้ว ${sh.progress.owned} จาก ${sh.progress.total} เล่ม (นับเล่มที่ขาดด้วย)`}>
+                    <div className="h-1.5 flex-1 max-w-[320px] rounded-full bg-slate-100 overflow-hidden">
+                      <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.round((sh.progress.owned / Math.max(1, sh.progress.total)) * 100)}%` }} />
+                    </div>
+                    <span className="text-[10px] text-slate-500 tabular-nums">มีแล้ว {sh.progress.owned}/{sh.progress.total}</span>
+                  </div>
+                )}
 
                 {display === "list" ? (
                   /* รายชื่อแบบย่อ — เลขเล่มที่มี (สีตามสถานะ) + เล่มที่ขาด (กรอบประ) กดที่เลขเพื่อเปิด/แก้เล่มนั้น */
@@ -395,10 +488,12 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                       );
                     })}
                     {sh.summary?.missing.map((n) => (
-                      <span key={`miss-${n}`} title={`เล่ม ${n} — ยังไม่มีในคลัง`}
-                        className="h-6 min-w-[24px] px-1 text-[11px] leading-none rounded border border-dashed border-rose-300 text-rose-500 bg-rose-50/40 tabular-nums inline-flex items-center justify-center">
+                      <button key={`miss-${n}`} type="button" disabled={!canEdit}
+                        onClick={() => addMissing(sh.key, [n])}
+                        title={canEdit ? `เล่ม ${n} — ยังไม่มีในคลัง (กดเพื่อเพิ่มเป็น อยากได้)` : `เล่ม ${n} — ยังไม่มีในคลัง`}
+                        className="h-6 min-w-[24px] px-1 text-[11px] leading-none rounded border border-dashed border-rose-300 text-rose-500 bg-rose-50/40 hover:bg-rose-100 tabular-nums inline-flex items-center justify-center disabled:hover:bg-rose-50/40">
                         {n}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 ) : (
@@ -420,6 +515,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
         )}
       </div>
 
+      <PhotoImportModal open={photoOpen} initialFiles={photoFiles} books={books}
+        onClose={() => { setPhotoOpen(false); setPhotoFiles(null); }} onSaved={load} />
       <ImportMailModal open={mailOpen} onClose={() => setMailOpen(false)} onImported={load} />
       <SeriesWizardModal open={seriesOpen} onClose={() => setSeriesOpen(false)} onCreated={load} />
 
