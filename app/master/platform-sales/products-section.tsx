@@ -14,7 +14,8 @@ import { ToneChip } from "@/components/tone-chip";
 import { Icon } from "@/components/icon";
 import { PlatformIcon } from "@/components/platform-icon";
 import { useReportOptions } from "@/components/report-sections";
-import { usePermission } from "@/components/auth";
+import { useAuth, usePermission } from "@/components/auth";
+import { ProduceNowModal } from "@/components/produce-now";
 import { useToast } from "@/components/toast";
 import { OrderLineMatchDialog, useOrderLineMatch, type OrderLineToMatch } from "@/components/order-line-match";
 import { apiFetch } from "@/lib/api";
@@ -56,6 +57,9 @@ export function ProductsSection({ rep, mode, month, date, platformId, brandId, f
   filter: RowFilter; onFilter: (f: RowFilter) => void; onReload: () => void;
 }) {
   const canManage = usePermission("platform_orders.manage");
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";   // ปุ่มสั่งผลิต = แอดมินเท่านั้น (กติกาเดียวกับของกลาง ProduceNowButton · เซิร์ฟเวอร์เช็กซ้ำ)
+  const [produce, setProduce] = useState<TableRow | null>(null);
   const toast = useToast();
   const { opts, set } = useReportOptions("platform_sales_table", { byParent: false, split: false, prev: true, ret: true, net: false });
   const [matchLine, setMatchLine] = useState<OrderLineToMatch | null>(null);
@@ -212,6 +216,7 @@ export function ProductsSection({ rep, mode, month, date, platformId, brandId, f
     { id: "task", label: "สร้างงาน", icon: <Icon name="speakerphone" size={15} />, onClick: (r) => open(LINK.task(parentCodes([r]))), show: matched, defaultPlacement: "menu", group: "ทางลัด" },
     { id: "content", label: "ลงปฏิทินคอนเทนต์", icon: <Icon name="calendar" size={15} />, onClick: (r) => open(LINK.content(parentCodes([r]))), show: matched, defaultPlacement: "menu", group: "ทางลัด" },
     { id: "stock", label: "ดูสต๊อก", icon: <Icon name="building-warehouse" size={15} />, onClick: (r) => open(LINK.stock(r)), show: matched, defaultPlacement: "menu", group: "ทางลัด" },
+    { id: "produce", label: "สั่งผลิต", icon: <Icon value="i:hammer" />, onClick: (r) => setProduce(r), show: (r) => isAdmin && !!r.sku_id && !!r.code, defaultPlacement: "menu", group: "ทางลัด", description: "สร้างใบสั่งผลิตพร้อมจำนวนแนะนำ (ของกลางเดียวกับแดชบอร์ด)" },
     { id: "product", label: "เปิดหน้าสินค้า", icon: <Icon name="external-link" size={15} />, onClick: (r) => { const h = LINK.product(r); if (h) open(h); }, show: (r) => !!LINK.product(r), defaultPlacement: "menu", group: "ทางลัด" },
   ];
   const bulkActions: BulkAction<TableRow>[] = [
@@ -280,6 +285,10 @@ export function ProductsSection({ rep, mode, month, date, platformId, brandId, f
         emptyMessage={chips.length ? "ไม่มีสินค้าตรงตัวกรอง — กดกากบาทที่ป้ายกรองเพื่อดูทั้งหมด" : "ช่วงนี้ยังไม่มีสินค้าที่ขาย"}
         pageSize={50}
       />
+
+      {produce?.sku_id && produce.code && (
+        <ProduceNowModal skuId={produce.sku_id} code={produce.code} onClose={() => setProduce(null)} onCreated={() => setProduce(null)} />
+      )}
 
       <OrderLineMatchDialog line={matchLine} onClose={() => setMatchLine(null)} onDone={onReload} />
 
