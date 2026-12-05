@@ -10,7 +10,7 @@
  *   · ดึงเองเมื่อเปิดหน้าถ้าข้อมูลเก่ากว่า 1 ชม. · สถานะการดึงบอกร้านที่ติด + ทำอะไรต่อ
  * ข้อมูล GET /api/promotions · ผลลัพธ์ GET /api/promotions/results (โหลดตามหลัง ไม่ถ่วงหน้า) · ดึงจากร้าน POST /api/promotions
  * ของกลาง: ScrollTabs · PeriodTimeline · DataTable · Drawer · CountUp · useToast · Loading/Error/EmptyState
- * ⚠️ อ่านอย่างเดียว — ปุ่ม "+ สร้างโปร" (สเปก 4.1) = รอบถัดไป
+ * ปุ่ม "+ สร้างโปร" (สเปก 4.1 · รอบ 2) = แท็บ "สร้างโปร" (./create) — เฉพาะแอดมิน (เช็กซ้ำที่เซิร์ฟเวอร์)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -20,6 +20,7 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { CountUp } from "@/components/count-up";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
+import { useAuth } from "@/components/auth";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { PRICE_KINDS, PROMO_KINDS, PROMO_KIND_META, PROMO_PLATFORMS, PROMO_PLATFORM_LABEL, PHASE_META, isIdleCoupon, pctChange, type PromoAliases, type PromoPlatform } from "@/lib/promo-center";
@@ -28,12 +29,13 @@ import type { PromoKind } from "@/lib/shopee-promos";
 import { ChangeTag, HelpTip, KindBadge, PhaseBadge, ShopBadge, baht0, fmtDT, fmtRange, leftLabel, shortBrand } from "./parts";
 import { PromoDetailDrawer, UsageBar } from "./promo-detail";
 import { LossDrawer, SyncPanel, TodayCards, type TodayCard } from "./today";
+import { PromoCreatePanel } from "./create";
 
 type Resp = {
   promos: CenterPromo[]; covers: CenterCover[]; sync: PromoSyncState | null; with_cost: boolean; range: { from: string; to: string }; now: string;
   aliases: PromoAliases; loss_items: LossItem[]; keys: KeyHealth[];
 };
-type Tab = "overview" | "timeline" | "list";
+type Tab = "overview" | "timeline" | "list" | "create";
 type Focus = "ending" | "overlap" | "idle" | "attention" | null;
 const DAY = 86400_000;
 const bkkYmd = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
@@ -48,6 +50,8 @@ const ratio = (r: CenterPromo) => (r.usage_quantity ? (r.current_usage ?? 0) / r
 
 export function PromoCenterView() {
   const toast = useToast();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [tab, setTab] = useState<Tab>("overview");
   const [span, setSpan] = useState<number>(14);
   const [startYmd, setStartYmd] = useState(() => bkkYmd(Date.now() - 3 * DAY));
@@ -242,7 +246,6 @@ export function PromoCenterView() {
 
   const kpi = { ongoing: live.filter((p) => p.phase === "ongoing").length, upcoming: live.filter((p) => p.phase === "upcoming").length };
   const shift = (days: number) => setStartYmd(bkkYmd(startMs + days * DAY));
-  const comingSoon = () => toast.info("ปุ่มสร้างโปรกำลังทำในรอบถัดไป — ตอนนี้สร้าง/แก้โปรใน Seller Center ก่อน");
 
   const filterBar = (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -290,9 +293,11 @@ export function PromoCenterView() {
           <button type="button" disabled={pulling || autoPulling} onClick={() => void pull()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-50">
             <Icon name="refresh" /> {pulling ? "กำลังดึงจากทุกร้าน…" : "ดึงโปรตอนนี้"}
           </button>
-          <button type="button" onClick={comingSoon} title="รอบถัดไป — ต้องเช็กสิทธิ์ API ของร้านก่อน" className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900/40 px-3 py-1.5 text-sm text-white">
-            <Icon name="plus" /> สร้างโปร <span className="text-[10px] opacity-80">เร็ว ๆ นี้</span>
-          </button>
+          {isAdmin && (
+            <button type="button" onClick={() => setTab("create")} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-800">
+              <Icon name="add" /> สร้างโปร
+            </button>
+          )}
         </div>
       </div>
 
@@ -300,11 +305,11 @@ export function PromoCenterView() {
 
       <TodayCards cards={cards} />
 
-      <ScrollTabs activeKey={tab} onChange={(k) => { if (k === "create") { comingSoon(); return; } setTab(k as Tab); }} ariaLabel="มุมมองโปรโมชัน" items={[
+      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="มุมมองโปรโมชัน" items={[
         { key: "overview", label: "ภาพรวม", icon: "chart" },
         { key: "timeline", label: "ไทม์ไลน์", icon: "clock" },
         { key: "list", label: "รายการ", icon: "list", count: d.promos.length },
-        { key: "create", label: "สร้างโปร", icon: "plus", title: "รอบถัดไป", disabled: true },
+        ...(isAdmin ? [{ key: "create", label: "สร้างโปร", icon: "add" }] : []),
       ]} />
 
       {focus && (
@@ -371,6 +376,8 @@ export function PromoCenterView() {
           {addonRow}
         </section>
       )}
+
+      {tab === "create" && isAdmin && <PromoCreatePanel onSent={() => void load()} />}
 
       <PromoDetailDrawer promo={sel} alias={sel ? aliases[sel.key] ?? null : null} onClose={() => setSel(null)}
         onAliasSaved={(a) => setD((prev) => (prev ? { ...prev, aliases: a } : prev))} />
