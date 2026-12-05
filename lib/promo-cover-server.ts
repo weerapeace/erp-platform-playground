@@ -18,7 +18,7 @@ import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import {
   ALERT_STATUS, ON_SHOP, PLATFORM_LABEL, PROMO_PLATFORMS, backupKeyOf, coverFromRaw, framedKeyOf, isApplyDue, isPromoPlatform, isRevertDue, listingOnSale,
   nextCampaignStatus, restoreCover, sameImageRef, stillInReview, STILL_IN_REVIEW, swapCover, checkReverted, isRevertCheckDue, REVERT_CHECK_AFTER_H,
-  REVERT_CHECK_OK, REVERT_CHECK_CHANGED, type RevertCheck, type CampaignStatus, type CampaignTiming, type PromoPlatform, type TargetStatus,
+  REVERT_CHECK_OK, REVERT_CHECK_CHANGED, type RevertCheck, checkApplied, isReviewOverdue, reviewWaitText, thTime, APPLY_CHECK_EVERY_MIN, APPLY_REVIEW_MAX_H, APPLY_CHECK_OK, APPLY_CHECK_CHANGED, type CampaignStatus, type CampaignTiming, type PromoPlatform, type TargetStatus,
 } from "@/lib/promo-cover";
 // ร้านตลาด — ตัวช่วยเดียวกับลิ้นชักสินค้าบนร้าน
 import { shopeeUpdateItem, shopeeErrorText } from "@/lib/shopee";
@@ -470,18 +470,19 @@ async function saveOutcome(admin: Admin, t: TargetRow, o: Outcome, kind: "apply"
 // ───────── เช็กซ้ำหลังย้อน (TikTok/Lazada ต้องตรวจรูปเดิมอีกรอบ) ─────────
 export type VerifyResult = { checked: number; ok: number; waiting: number; stuck: number; skipped: number; timedOut: boolean };
 
-/** ดูบนร้านจริง 1 รายการ (อ่านอย่างเดียว) → ผลเช็ก · โหลดไม่ได้ = null (ลองรอบหน้า) */
-async function readRevertState(admin: Admin, t: TargetRow): Promise<RevertCheck | null> {
+/** รูปแรก + สถานะตรวจบนร้านจริง (อ่านอย่างเดียว · Lazada/TikTok — ใช้ทั้งเช็กหลังส่งและหลังย้อน) · โหลดไม่ได้ = null (ลองรอบหน้า) */
+type ShopCover = { current: string | null; original: string | null; reviewing: boolean; rejected: string[]; same?: (a: string, b: string) => boolean };
+async function readShopCover(admin: Admin, t: TargetRow): Promise<ShopCover | null> {
   if (t.platform === "lazada") {
     const live = await loadLazListingLive(admin, t.target_key, null);
     if (!live.ok) return null;
     const view = lazadaListingView(live.item);
     if (!view) return null;
-    const active = String(view.status ?? "").toLowerCase() === "active";
-    return checkReverted({
-      current: view.images[0], original: strList((t.before_refs as { images?: unknown } | null)?.images)[0], applied: t.applied_ref,
-      reviewing: false, rejected: active ? [] : view.rejectReasons, revertedAt: t.reverted_at,
-    });
+    const st = String(view.status ?? "").toLowerCase().replace(/[\s_-]/g, "");
+    return {
+      current: view.images[0] ?? null, original: strList((t.before_refs as { images?: unknown } | null)?.images)[0] ?? null,
+      reviewing: st === "pendingqc" || st === "pending", rejected: st === "active" ? [] : view.rejectReasons,
+    };
   }
   if (t.platform === "tiktok") {
     const live = await loadTtsListingLive(admin, t.target_key, null);
@@ -489,15 +490,36 @@ async function readRevertState(admin: Admin, t: TargetRow): Promise<RevertCheck 
     const view = await ttsViewWithReview(live.accessToken, live.cipher, live.detail);
     if (!view) return null;
     const failed = view.auditStatus === "FAILED";
-    return checkReverted({
-      current: view.imageUris[0], original: strList((t.before_refs as { uris?: unknown } | null)?.uris)[0], applied: t.applied_ref,
+    return {
+      current: view.imageUris[0] ?? null, original: strList((t.before_refs as { uris?: unknown } | null)?.uris)[0] ?? null,
       reviewing: !failed && (view.auditStatus === "AUDITING" || view.status === "PENDING" || !!view.pendingImages),
-      rejected: failed ? (view.rejectReasons.length ? view.rejectReasons : ["TikTok ไม่ผ่านการตรวจ"]) : [], revertedAt: t.reverted_at,
-      same: (a, b) => a === b,
-    });
+      rejected: failed ? (view.rejectReasons.length ? view.rejectReasons : ["TikTok ไม่ผ่านการตรวจ"]) : [], same: (a, b) => a === b,
+    };
   }
   return null;
 }
+
+/** ดูบนร้านจริง 1 รายการหลังย้อน (อ่านอย่างเดียว) → ผลเช็ก · โหลดไม่ได้ = null (ลองรอบหน้า) */
+async function readRevertState(admin: Admin, t: TargetRow): Promise<RevertCheck | null> {
+  const s = await readShopCover(admin, t);
+  if (!s) return null;
+  // Lazada หลังย้อน: ไม่นับ "กำลังตรวจ" (คงพฤติกรรมเดิม — ดูที่รูปแรกอย่างเดียว)
+  return checkReverted({ current: s.current, original: s.original, applied: t.applied_ref, reviewing: t.platform === "lazada" ? false : s.reviewing, rejected: s.rejected, revertedAt: t.reverted_at, same: s.same });
+}
+
+/**
+ * สินค้าบนร้านนี้มีชุดโปรอื่นที่ยังใช้อยู่ใส่ปกโปรไว้ไหม → ปกบนร้านไม่ใช่ปกเดิม "เป็นเรื่องปกติ" ไม่ใช่ย้อนไม่ผ่าน · คืนชื่อชุด
+ *   เคสจริง 2026-12-05: ชุด "โปร 1/12" เก่าย้อนแล้ว ชุดใหม่ส่งปกไฟล์เดิม (Lazada ฝากรูปซ้ำได้ลิงก์เดิม) → เคยเตือนผิด "ต้องดู 2"
+ */
+async function otherCampaignOnShop(admin: Admin, t: TargetRow): Promise<string | null> {
+  const { data } = await admin.from("promo_cover_targets").select("campaign_id").eq("platform", t.platform).eq("target_key", t.target_key)
+    .neq("campaign_id", t.campaign_id).in("status", ["applied", "review"]).limit(5);
+  const ids = [...new Set(((data ?? []) as { campaign_id: string }[]).map((r) => r.campaign_id))];
+  if (!ids.length) return null;
+  const { data: cs } = await admin.from("promo_cover_campaigns").select("name").in("id", ids).is("deleted_at", null).in("status", ["scheduled", "live"]).limit(1);
+  return ((cs ?? []) as { name: string }[])[0]?.name ?? null;
+}
+export const revertCheckOther = (name: string) => `ย้อนแล้ว — ปกที่เห็นบนร้านตอนนี้เป็นของชุด "${name}" ที่ใช้อยู่ (ไม่ต้องทำอะไร)`;
 
 /**
  * ตัวตั้งเวลา: รายการที่ย้อนแล้วบน TikTok (หลัง 1 ชม.) / Lazada (หลัง 24 ชม.) → ดูบนร้านว่าปกเดิมขึ้นจริงไหม
@@ -525,6 +547,12 @@ export async function verifyReverts(admin: Admin, opts: { budgetMs: number; acto
       await admin.from("promo_cover_targets").update({ revert_checked_at: at, error: r.verdict === "ok" ? REVERT_CHECK_OK : REVERT_CHECK_CHANGED, updated_at: at }).eq("id", t.id);
       continue;
     }
+    const other = await otherCampaignOnShop(admin, t).catch(() => null);
+    if (other) {
+      res.ok++;
+      await admin.from("promo_cover_targets").update({ revert_checked_at: at, error: revertCheckOther(other), updated_at: at }).eq("id", t.id);
+      continue;
+    }
     res.stuck++;
     stuckCampaigns.add(t.campaign_id);
     // ย้อนไม่ผ่าน → ปุ่ม "ลองใหม่" (retry) ตั้งกลับเป็น applied แล้วย้อนอีกรอบ · applied_ref/before_refs เดิมยังอยู่
@@ -538,6 +566,88 @@ export async function verifyReverts(admin: Admin, opts: { budgetMs: number; acto
     await notifyFailures(admin, c as CampaignRow, []);
   }
   return res;
+}
+
+// ───────── เช็กหลังส่ง (Lazada/TikTok "รอร้านตรวจ") — เดิมส่งแล้วไม่มีใครกลับไปดู สถานะค้าง "รอร้านตรวจ" ตลอด (เจ้าของเจอ 2026-12-05) ─────────
+export type ApplyVerifyResult = { checked: number; passed: number; waiting: number; rejected: number; changed: number; overdue: number; skipped: number; timedOut: boolean };
+
+/**
+ * รายการ "รอร้านตรวจ" ของชุดที่ยังไม่ถึงเวลาย้อน → อ่านร้านแบบอ่านอย่างเดียว (ทีละรายการ ~ทุก 1 ชม. ต่อรายการ — ใช้ updated_at เป็นเวลาเช็กล่าสุด)
+ *   รูปแรกเป็นปกโปรแล้ว = "ขึ้นปกโปรแล้ว" · ร้านไม่ผ่าน = "ส่งไม่ผ่าน" + เหตุผล + แจ้งเตือน · มีคนเปลี่ยนเอง = "มีคนเปลี่ยนปกเอง"
+ *   ยังตรวจ = คงสถานะ (เกิน 24 ชม. = "ค้างเกินเวลา" + แจ้งเตือนผู้ดูแลครั้งเดียว)
+ *   force (ปุ่ม "ตรวจสถานะตอนนี้") = ไม่รอครบ 1 ชม.
+ */
+export async function verifyApplied(admin: Admin, opts: { budgetMs: number; actor: Actor; now?: number; campaignId?: string; ids?: string[] | null; force?: boolean }): Promise<ApplyVerifyResult> {
+  const started = Date.now();
+  const now = opts.now ?? Date.now();
+  const res: ApplyVerifyResult = { checked: 0, passed: 0, waiting: 0, rejected: 0, changed: 0, overdue: 0, skipped: 0, timedOut: false };
+  let cq = admin.from("promo_cover_campaigns").select(CAMPAIGN_COLS).in("status", ["scheduled", "live"]).is("deleted_at", null);
+  if (opts.campaignId) cq = cq.eq("id", opts.campaignId);
+  const { data: camps } = await cq;
+  const campOf = new Map(((camps ?? []) as CampaignRow[]).filter((c) => !isRevertDue(c, now)).map((c) => [c.id, c]));   // ชุดที่กำลังย้อน = รอบย้อนดูแลเอง
+  if (!campOf.size) return res;
+  let q = admin.from("promo_cover_targets").select(TARGET_COLS).eq("status", "review").in("campaign_id", [...campOf.keys()]).in("platform", ["lazada", "tiktok"]);
+  if (!opts.force) q = q.lt("updated_at", new Date(now - APPLY_CHECK_EVERY_MIN * 60_000).toISOString());
+  if (opts.ids?.length) q = q.in("id", opts.ids);
+  const { data } = await q.order("updated_at").limit(opts.force ? 200 : 60);
+  const due = ((data ?? []) as TargetRow[]).filter((t) => t.error !== STILL_IN_REVIEW);
+  const touched = new Set<string>();
+  for (const t of due) {
+    if (Date.now() - started > opts.budgetMs) { res.timedOut = true; break; }
+    let s: Awaited<ReturnType<typeof readShopCover>> = null;
+    try { s = await readShopCover(admin, t); } catch (e) { console.warn(`[promo-cover] เช็กหลังส่งไม่ได้: ${errText(e)}`); }
+    const at = new Date().toISOString();
+    if (!s) {   // โหลดร้านไม่ได้ (กุญแจหมด/ร้านล่ม) — ลองใหม่ใน 1 ชม. ไม่เปลี่ยนสถานะ
+      res.skipped++;
+      await admin.from("promo_cover_targets").update({ error: `เช็กสถานะบนร้านไม่ได้ (${thTime(at)}) — ระบบจะลองใหม่ใน ${APPLY_CHECK_EVERY_MIN} นาที`, updated_at: at }).eq("id", t.id);
+      continue;
+    }
+    res.checked++;
+    const r = checkApplied({ current: s.current, original: s.original, applied: t.applied_ref, reviewing: s.reviewing, rejected: s.rejected, same: s.same });
+    if (r.verdict === "wait") {
+      const late = isReviewOverdue(t, now);
+      if (late) res.overdue++; else res.waiting++;
+      await admin.from("promo_cover_targets").update({ error: reviewWaitText(late, at), updated_at: at }).eq("id", t.id);
+      continue;
+    }
+    touched.add(t.campaign_id);
+    const status: TargetStatus = r.verdict === "ok" ? "applied" : r.verdict === "rejected" ? "failed" : "conflict";
+    const error = r.verdict === "ok" ? APPLY_CHECK_OK : r.verdict === "rejected" ? (r.reason ?? "ร้านไม่ผ่านปกโปร") : APPLY_CHECK_CHANGED;
+    if (r.verdict === "ok") res.passed++; else if (r.verdict === "rejected") res.rejected++; else res.changed++;
+    // ปกโปรขึ้นแล้ว/ไม่ผ่าน — applied_ref/before_refs เดิมยังอยู่ (ย้อนตอนจบโปรได้ตามปกติ · ไม่ผ่าน = กด "ลองใหม่" ส่งซ้ำ)
+    await admin.from("promo_cover_targets").update({ status, error, updated_at: at, ...(ALERT_STATUS.has(status) ? { notified_at: null } : {}) }).eq("id", t.id);
+    await auditListing(admin, t, opts.actor, "apply", { ok: status === "applied", status, error: status === "applied" ? null : error, verify: true, old: t.before_cover_url, new: t.applied_ref });
+  }
+  for (const id of touched) { const c = campOf.get(id); if (c) await notifyFailures(admin, c, []); }
+  await notifyOverdue(admin, [...campOf.values()], now);
+  return res;
+}
+
+/** แจ้งผู้ดูแลครั้งเดียวต่อรายการ เมื่อร้านตรวจปกโปรเกิน 24 ชม. (ใช้ notified_at — ส่งใหม่/ลองใหม่ล้างให้เอง) */
+async function notifyOverdue(admin: Admin, camps: CampaignRow[], now: number) {
+  if (!camps.length) return;
+  const { data } = await admin.from("promo_cover_targets").select("id, campaign_id, platform").eq("status", "review").is("notified_at", null)
+    .in("campaign_id", camps.map((c) => c.id)).lt("applied_at", new Date(now - APPLY_REVIEW_MAX_H * 3600_000).toISOString());
+  const rows = (data ?? []) as { id: string; campaign_id: string; platform: PromoPlatform }[];
+  if (!rows.length) return;
+  for (const c of camps) {
+    const mine = rows.filter((r) => r.campaign_id === c.id);
+    if (!mine.length) continue;
+    try {
+      const { ids } = await ruleRecipients(admin, EVENT_FAILED);
+      const to = [...new Set([...(c.created_by ? [c.created_by] : []), ...(c.confirmed_by ? [c.confirmed_by] : []), ...ids])];
+      if (to.length) {
+        const byPf = [...new Set(mine.map((b) => PLATFORM_LABEL[b.platform]))].join(", ");
+        const { error } = await admin.rpc("erp_notify", {
+          p_user_ids: to, p_event_type: EVENT_FAILED, p_title: `เปลี่ยนปกโปร "${c.name}": ร้านตรวจค้างเกินเวลา`,
+          p_body: `${mine.length} รายการ ร้านตรวจเกิน ${APPLY_REVIEW_MAX_H} ชม. (${byPf}) — เปิดชุดแล้วกด "ตรวจสถานะตอนนี้" หรือเข้าไปดูที่หลังร้าน`,
+          p_link_url: `/master/promo-covers?id=${c.id}`, p_entity_type: "promo_cover_campaign", p_entity_id: c.id, p_priority: "high",
+        });
+        if (error) console.error("[promo-cover] erp_notify:", error.message);
+      }
+    } catch (e) { console.error("[promo-cover] แจ้งเตือนค้างเกินเวลาไม่สำเร็จ:", errText(e)); }
+    await admin.from("promo_cover_targets").update({ notified_at: new Date().toISOString() }).in("id", mine.map((r) => r.id));
+  }
 }
 
 /** ส่งปกโปร 1 รายการ (ยิงร้านจริง) */

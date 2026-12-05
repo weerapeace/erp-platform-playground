@@ -1,15 +1,15 @@
 "use client";
 /**
  * 🖼 ผลรายร้านของชุดโปร + ปุ่มสั่งงาน (ยิงร้านจริง — ถามยืนยันก่อนทุกปุ่ม)
- *   ทำเดี๋ยวนี้ · เริ่มเดี๋ยวนี้ · ย้อนปกเดิมเดี๋ยวนี้ · ลองใหม่ (ทั้งหมด/รายการ) · ย้อนทับเลย (รายการที่มีคนเปลี่ยนปกเอง) · ยกเลิกการยืนยัน
+ *   ทำเดี๋ยวนี้ · เริ่มเดี๋ยวนี้ · ตรวจสถานะตอนนี้ (รายการรอร้านตรวจ — อ่านร้านอย่างเดียว) · ย้อนปกเดิมเดี๋ยวนี้ · ลองใหม่ (ทั้งหมด/รายการ) · ย้อนทับเลย (รายการที่มีคนเปลี่ยนปกเอง) · ยกเลิกการยืนยัน
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { usePushOpen } from "@/components/push-open";
-import { CAMPAIGN_STATUS, ON_SHOP, PLATFORM_LABEL, PROMO_PLATFORMS, REVIEW_PLATFORMS, STILL_IN_REVIEW, TARGET_STATUS, applyDueAt, countTargets, thTime, type TargetStatus } from "@/lib/promo-cover";
-import { confirmCampaign, getCampaign, imgUrl, runUntilDone, type Full, type RunResult, type Target } from "./api";
+import { CAMPAIGN_STATUS, ON_SHOP, PLATFORM_LABEL, PROMO_PLATFORMS, REVIEW_PLATFORMS, STILL_IN_REVIEW, TARGET_STATUS, applyDueAt, countTargets, isRevertDue, isReviewOverdue, thTime, type TargetStatus } from "@/lib/promo-cover";
+import { confirmCampaign, getCampaign, imgUrl, runCampaign, runUntilDone, type Full, type RunResult, type Target } from "./api";
 import { Pill, Thumb } from "./parts";
 
 type Ask = { title: string; message: string; confirm: string; danger?: boolean; run: () => Promise<void> };
@@ -56,6 +56,20 @@ export function PromoResults({ full, canRun, onReload }: { full: Full; canRun: b
     finally { setBusy(null); setProgress(null); await onReload(); }
   };
   const confirmRun = (a: Ask) => setAsk(a);
+  // ตรวจสถานะตอนนี้ — อ่านร้านอย่างเดียว ไม่แก้รูปบนร้าน (ไม่ต้องถามยืนยัน)
+  const reviewing = full.targets.filter((t) => t.status === "review" && t.error !== STILL_IN_REVIEW).length;
+  const overdue = full.targets.filter((t) => t.error !== STILL_IN_REVIEW && isReviewOverdue(t)).length;
+  const canCheck = reviewing > 0 && (c.status === "scheduled" || c.status === "live") && !isRevertDue(c);
+  const doCheck = async () => {
+    setBusy("check"); setProgress(`กำลังตรวจสถานะบนร้าน ${reviewing} รายการ…`);
+    try {
+      const r = await runCampaign(c.id, "check");
+      const k = r.check;
+      const msg = k ? `ตรวจ ${k.checked} รายการ · ร้านผ่าน ${k.passed} · ยังตรวจ ${k.waiting + k.overdue}${k.rejected ? ` · ไม่ผ่าน ${k.rejected}` : ""}${k.changed ? ` · มีคนเปลี่ยนเอง ${k.changed}` : ""}${k.skipped ? ` · อ่านร้านไม่ได้ ${k.skipped}` : ""}${k.timedOut ? " · ยังไม่ครบ กดอีกครั้ง" : ""}` : "ตรวจแล้ว";
+      if (k && (k.rejected || k.changed || k.skipped)) toast.warning(msg); else toast.success(msg);
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(null); setProgress(null); await onReload(); }
+  };
 
   return (
     <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
@@ -66,6 +80,7 @@ export function PromoResults({ full, canRun, onReload }: { full: Full; canRun: b
             {c.status === "scheduled" && (Number.isFinite(nextDue) ? `เริ่มส่ง ${thTime(new Date(nextDue).toISOString())}` : "รอส่ง")}
             {c.status === "live" && (c.revert_requested_at ? "กำลังย้อนปกเดิม" : c.ends_at ? `จบ ${thTime(c.ends_at)}${c.auto_revert ? " → ย้อนปกเดิมเอง" : " (ไม่ย้อนเอง)"}` : "ไม่มีวันจบ — กดย้อนเอง")}
             {c.status === "ended" && "ย้อนปกเดิมครบแล้ว"}
+            {overdue > 0 && <span className="ml-1 font-medium text-rose-700">· ร้านตรวจค้างเกินเวลา {overdue} รายการ</span>}
           </p>
         </div>
         {canRun && !c.deleted_at && (
@@ -83,6 +98,11 @@ export function PromoResults({ full, canRun, onReload }: { full: Full; canRun: b
             {(c.status === "scheduled" || c.status === "live") && onShop > 0 && (
               <button type="button" className={`${btnSm} text-rose-700`} disabled={!!busy} onClick={() => confirmRun({ title: "ย้อนปกเดิมเดี๋ยวนี้", message: `เอาปกเดิมกลับทุกร้าน (${onShop} รายการ) และจบชุดโปรนี้ · รายการที่มีคนเปลี่ยนปกเองระหว่างโปร ระบบจะไม่ทับ`, confirm: "ย้อนปกเดิม", danger: true, run: () => doRun("revert", "revert") })}>
                 <Icon name="back" /> ย้อนปกเดิมเดี๋ยวนี้
+              </button>
+            )}
+            {canCheck && (
+              <button type="button" className={`${btnSm} ${overdue ? "border-rose-300 text-rose-700" : ""}`} disabled={!!busy} onClick={() => void doCheck()} title="อ่านสถานะบนร้านจริงตอนนี้ (ไม่แก้รูปบนร้าน) · ปกติระบบเช็กเองทุก 1 ชม.">
+                <Icon name="search" /> {busy === "check" ? "กำลังตรวจ…" : `ตรวจสถานะตอนนี้ (${reviewing})`}
               </button>
             )}
             {(counts.failed + counts.revert_failed) > 0 && (
@@ -140,7 +160,7 @@ export function PromoResults({ full, canRun, onReload }: { full: Full; canRun: b
                   <p className="truncate text-[13px] text-slate-800">{it?.code ?? "—"} <span className="text-slate-500">· {t.label ?? PLATFORM_LABEL[t.platform]}</span></p>
                   {t.error && <p className={`text-[11px] ${t.status === "failed" || t.status === "revert_failed" ? "text-rose-600" : "text-slate-500"}`}>{t.error}</p>}
                 </div>
-                <Pill tone={TARGET_STATUS[t.status].tone}>{TARGET_STATUS[t.status].label}</Pill>
+                {t.error !== STILL_IN_REVIEW && isReviewOverdue(t) ? <Pill tone="bad">ค้างเกินเวลา</Pill> : <Pill tone={TARGET_STATUS[t.status].tone}>{TARGET_STATUS[t.status].label}</Pill>}
                 {canRun && (t.status === "failed" || t.status === "revert_failed") && (
                   <button type="button" className={btnSm} disabled={!!busy} onClick={() => confirmRun({ title: "ลองใหม่รายการนี้", message: `${it?.code ?? ""} · ${t.label ?? ""} — ลองอีกครั้งบนร้านจริง`, confirm: "ลองใหม่", run: () => doRun("retry", `retry:${t.id}`, [t.id]) })}>ลองใหม่</button>
                 )}

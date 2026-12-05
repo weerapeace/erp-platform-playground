@@ -5,6 +5,7 @@
  *    start_now    = เลื่อนเวลาเริ่มเป็นตอนนี้ แล้วส่งเลย (ชุดที่ยืนยันแล้ว)
  *    revert       = "ย้อนปกเดิมเดี๋ยวนี้" ทั้งชุด (จดเวลาที่กด → ตัวตั้งเวลาทำต่อถ้ายังไม่ครบ)
  *    retry        = ลองใหม่: ส่งไม่ผ่าน → รอส่ง · ย้อนไม่ผ่าน → ลองย้อนอีกครั้ง  (target_ids? = เฉพาะรายการ)
+ *    check        = ตรวจสถานะตอนนี้: รายการ "รอร้านตรวจ" อ่านร้านจริง (อ่านอย่างเดียว) แล้วอัปเดตสถานะ  (target_ids? = เฉพาะรายการ)
  *    force_revert = ย้อนทับเลย (รายการที่มีคนเปลี่ยนปกเอง) · target_ids บังคับ
  *  → RunResult
  */
@@ -13,7 +14,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
-import { loadCampaignFull, revertTarget, runPromoCovers, withRunLock, type RunResult } from "@/lib/promo-cover-server";
+import { loadCampaignFull, revertTarget, runPromoCovers, verifyApplied, withRunLock, type RunResult } from "@/lib/promo-cover-server";
 /** ตัวตั้งเวลา/อีกคนกำลังทำรอบอยู่ (ล็อก withRunLock) — กันส่งรุ่นเดียวกันซ้ำ */
 const BUSY = "ระบบอัตโนมัติกำลังส่ง/ย้อนปกอยู่ (กันส่งซ้ำ) — คำสั่งของคุณบันทึกแล้ว ระบบจะทำต่อเองภายใน 5 นาที หรือกดอีกครั้งในอีกสักครู่";
 
@@ -21,7 +22,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 60;
 const BUDGET = 42_000;
-const MODES = new Set(["run", "start_now", "revert", "retry", "force_revert"]);
+const MODES = new Set(["run", "start_now", "revert", "retry", "force_revert", "check"]);
 
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.publish"); if (denied) return denied;
@@ -55,6 +56,14 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
     });
     if (!got) return NextResponse.json({ error: "ระบบอัตโนมัติกำลังส่ง/ย้อนปกอยู่ (กันส่งซ้ำ) — กดอีกครั้งในอีกสักครู่" }, { status: 409 });
     await audit({ kind: "force_revert", targets: ids.length, ...res });
+    return NextResponse.json(res, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  if (mode === "check") {
+    const v = await withRunLock(admin, `check:${id}`, () => verifyApplied(admin, { budgetMs: BUDGET, actor, campaignId: id, ids, force: true }));
+    if (!v) return NextResponse.json({ error: BUSY }, { status: 409 });
+    await audit({ kind: "check_review", ...v });
+    const res: RunResult & { check: typeof v } = { applied: v.passed, reverted: 0, failed: v.rejected, conflict: v.changed, remaining: 0, campaigns: 1, timedOut: v.timedOut, check: v };
     return NextResponse.json(res, { headers: { "Cache-Control": "no-store" } });
   }
 

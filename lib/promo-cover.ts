@@ -261,3 +261,42 @@ export function reuseName(name: string): string {
   const m = name.trim().match(/^(.*?)\s*\(รอบ\s*(\d+)\)$/);
   return m ? `${m[1]} (รอบ ${Number(m[2]) + 1})` : `${name.trim() || "ชุดโปร"} (รอบ 2)`;
 }
+
+// ───────── เช็กหลังส่ง (ร้านที่ต้องตรวจรูป: Lazada · TikTok) — เจ้าของเจอ Lazada ค้าง "รอร้านตรวจ" 4 วันทั้งที่ร้านขึ้นปกแล้ว (2026-12-05) ─────────
+/** เช็กสถานะบนร้านของรายการ "รอร้านตรวจ" ทุกกี่นาทีต่อรายการ */
+export const APPLY_CHECK_EVERY_MIN = 60;
+/** ร้านตรวจเกินกี่ชั่วโมง = "ค้างเกินเวลา" (ป้ายแดง + แจ้งเตือนผู้ดูแล) */
+export const APPLY_REVIEW_MAX_H = 24;
+export const APPLY_CHECK_OK = "ร้านตรวจผ่านแล้ว — ปกโปรขึ้นร้าน";
+export const APPLY_CHECK_CHANGED = "ระหว่างรอร้านตรวจ มีคนเปลี่ยนรูปแรกบนร้านเอง (ไม่ใช่ปกโปรของเรา)";
+export function isReviewOverdue(t: { status: TargetStatus; applied_at: string | null | undefined }, now = Date.now()): boolean {
+  const a = t.applied_at ? Date.parse(t.applied_at) : NaN;
+  return t.status === "review" && Number.isFinite(a) && now - a > APPLY_REVIEW_MAX_H * 3600_000;
+}
+export type ApplyCheck = { verdict: "ok" | "wait" | "rejected" | "changed"; reason?: string };
+/**
+ * ผลบนร้านหลังส่งปกโปร: ok = รูปแรกเป็นปกโปรแล้ว (ร้านผ่าน) · rejected = ร้านไม่ผ่าน (โชว์เหตุผล) · wait = ร้านยังตรวจ · changed = มีคนเปลี่ยนรูปแรกเอง
+ *   รูปแรกยังเป็นปกเดิม (TikTok ระหว่างตรวจโชว์ของเดิม) = wait
+ */
+export function checkApplied(i: { current: string | null | undefined; original: string | null | undefined; applied: string | null | undefined; reviewing: boolean; rejected: readonly string[]; same?: (a: string, b: string) => boolean }): ApplyCheck {
+  const same = i.same ?? ((a: string, b: string) => sameImageRef(a, b));
+  if (i.rejected.length) return { verdict: "rejected", reason: `ร้านไม่ผ่านปกโปร: ${i.rejected[0]}`.slice(0, 300) };
+  if (i.reviewing) return { verdict: "wait" };
+  if (!i.current) return { verdict: "wait" };
+  if (i.applied && same(i.current, i.applied)) return { verdict: "ok" };
+  if (i.original && same(i.current, i.original)) return { verdict: "wait" };
+  return { verdict: "changed" };
+}
+/** ข้อความรายการที่ร้านยังตรวจ (มีเวลาที่เช็กล่าสุด · เกินเวลา = บอกชัด) */
+export function reviewWaitText(overdue: boolean, checkedAt: string): string {
+  return overdue
+    ? `ค้างเกินเวลา — ร้านตรวจเกิน ${APPLY_REVIEW_MAX_H} ชม. (เช็กล่าสุด ${thTime(checkedAt)}) · กด "ตรวจสถานะตอนนี้" หรือเข้าไปดูที่หลังร้าน`
+    : `ร้านยังตรวจรูป — ระบบเช็กเองทุก ${APPLY_CHECK_EVERY_MIN} นาที (ล่าสุด ${thTime(checkedAt)})`;
+}
+
+/** ตัวเลขสรุปชุดโปร (รายการซ้าย/หัวชุด): ขึ้นแล้ว · รอร้านตรวจ · ล้มเหลว · จากทั้งหมด — ไม่นับ "รอร้านตรวจ" เป็นขึ้นแล้ว */
+export function campaignProgress(n: TargetCounts): { applied: number; review: number; bad: number; pending: number; reverted: number; total: number; text: string } {
+  const bad = n.failed + n.revert_failed + n.conflict;
+  const parts = [`ขึ้นแล้ว ${n.applied}`, n.review ? `รอร้านตรวจ ${n.review}` : "", `ล้มเหลว ${bad}`, n.pending ? `รอส่ง ${n.pending}` : ""].filter(Boolean);
+  return { applied: n.applied, review: n.review, bad, pending: n.pending, reverted: n.reverted, total: n.total, text: `${parts.join(" · ")} จาก ${n.total}` };
+}

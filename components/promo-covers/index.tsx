@@ -17,7 +17,7 @@ import { createCampaign, deleteCampaign, getCampaign, listCampaigns, patchCampai
 import { PromoEditor } from "./editor";
 import { PromoResults } from "./results";
 import { ConfirmPromoModal } from "./confirm-modal";
-import { Pill } from "./parts";
+import { Pill, ProgressLine } from "./parts";
 
 export function PromoCoversPage() {
   const toast = useToast();
@@ -133,8 +133,9 @@ export function PromoCoversPage() {
                       </div>
                       <p className="mt-1 text-[11px] text-slate-500">
                         {c.items} รุ่น · {c.starts_at ? `เริ่ม ${thTime(c.starts_at)}` : "เริ่มทันทีที่ยืนยัน"}{c.ends_at ? ` · จบ ${thTime(c.ends_at)}${c.auto_revert ? " ↩" : ""}` : ""}
-                        {c.counts.total > 0 ? ` · ขึ้น ${c.counts.applied + c.counts.review}/${c.counts.total}` : ""}{c.status === "ended" ? ` · ย้อนแล้ว ${c.counts.reverted}` : ""}
+                        {c.status === "ended" && c.counts.total > 0 ? ` · ย้อนแล้ว ${c.counts.reverted}/${c.counts.applied + c.counts.review + c.counts.reverted + c.counts.revert_failed}` : ""}
                       </p>
+                      {c.counts.total > 0 && c.status !== "ended" && c.status !== "draft" && <ProgressLine n={c.counts} />}
                     </button>
                   </li>
                 );

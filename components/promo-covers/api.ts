@@ -24,7 +24,9 @@ export type Full = { campaign: Campaign; items: Item[]; targets: Target[]; album
 export type PlatformSummary = { platform: PromoPlatform; targets: number; ready: number; closed: number; unmatched: number; blocked: string[] };
 export type PlannedTarget = { item_id: string; parent_sku_id: string; platform: PromoPlatform; target_key: string; label: string; before_cover_url: string | null; ready: boolean; reason: string | null };
 export type Preview = { summary: PlatformSummary[]; targets: PlannedTarget[]; total: number; missingImage: string[] };
-export type RunResult = { applied: number; reverted: number; failed: number; conflict: number; remaining: number; campaigns: number; timedOut: boolean };
+export type RunResult = { applied: number; reverted: number; failed: number; conflict: number; remaining: number; campaigns: number; timedOut: boolean;
+  /** โหมด check (ตรวจสถานะตอนนี้) */
+  check?: { checked: number; passed: number; waiting: number; rejected: number; changed: number; overdue: number; skipped: number; timedOut: boolean } };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -45,7 +47,7 @@ export const deleteCampaign = (id: string) => call<{ ok: true }>(`/api/promo-cov
 export const previewCampaign = (id: string) => call<Preview>(`/api/promo-covers/${id}/preview`);
 export const frameBatch = (id: string, itemIds?: string[]) => call<{ done: number; failed: { parent_sku_id: string; error: string }[]; left: number }>(`/api/promo-covers/${id}/frame`, json("POST", itemIds ? { item_ids: itemIds } : {}));
 export const confirmCampaign = (id: string, body: { ack?: true; undo?: true }) => call<{ ok: true; created?: number; skipped?: number }>(`/api/promo-covers/${id}/confirm`, json("POST", body));
-export const runCampaign = (id: string, mode: "run" | "start_now" | "revert" | "retry" | "force_revert", targetIds?: string[]) =>
+export const runCampaign = (id: string, mode: "run" | "start_now" | "revert" | "retry" | "force_revert" | "check", targetIds?: string[]) =>
   call<RunResult>(`/api/promo-covers/${id}/run`, json("POST", { mode, ...(targetIds ? { target_ids: targetIds } : {}) }));
 
 /** อัปรูปเข้าคลังรูปเรา (โฟลเดอร์ promo-covers · ลงคลังไฟล์กลางให้เอง) → r2 key */
