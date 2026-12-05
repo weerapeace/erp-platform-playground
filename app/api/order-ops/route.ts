@@ -27,6 +27,7 @@ import {
   type CaseKind,
 } from "@/lib/order-ops";
 import { printSummaryOf } from "@/lib/print-log-server";
+import { opsTrialMode } from "@/lib/order-ops-legacy-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { bestGuess, shopCodeGuesses } from "@/lib/packing";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
@@ -54,6 +55,14 @@ const OPTION_KINDS = ["instruction_command", "repair_topic", "engrave_special", 
 const isTable = (t: string | null): t is OpsTableKey => t === "instructions" || t === "waitlist" || t === "cases";
 const bad = (msg: string, status = 400) => NextResponse.json({ error: msg }, { status });
 const uuidRe = /^[0-9a-f-]{36}$/i;
+
+/** คำสั่งที่มีอยู่แล้วของออเดอร์ + สินค้าเดียวกัน (ไม่นับถังขยะ) · ไม่มี SKU = นับใบที่ไม่มี SKU เหมือนกัน */
+async function findDuplicateInstruction(admin: ReturnType<typeof supabaseAdmin>, orderNo: string, sku: string | null): Promise<string | null> {
+  let q = admin.from("order_instructions").select("id").eq("order_no", orderNo.trim()).is("deleted_at", null).limit(1);
+  q = sku && sku.trim() ? q.eq("sku", sku.trim()) : q.is("sku", null);
+  const { data } = await q;
+  return ((data ?? [])[0] as { id?: string } | undefined)?.id ?? null;
+}
 
 function cleanQ(q: string) {
   return q.replace(/[%,()*"\\]/g, " ").trim().slice(0, 80);
@@ -169,7 +178,8 @@ export async function GET(request: Request) {
       .eq("entity_id", id)
       .order("created_at", { ascending: false })
       .limit(50);
-    return NextResponse.json({ row: data, history: logs ?? [] });
+    const full = t === "instructions" ? (await withPrintState(admin, [data as Row]))[0] : data;
+    return NextResponse.json({ row: full, history: logs ?? [] });
   }
 
   const trash = sp.get("trash") === "1";
@@ -235,6 +245,7 @@ export async function GET(request: Request) {
     }
     const tr = await admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("is_trial", true);
     summary.trial = tr.count ?? 0;
+    summary.trial_mode = (await opsTrialMode(admin)) ? 1 : 0;
   }
   return NextResponse.json({ rows: data ?? [], total: count ?? 0, summary });
 }
@@ -334,6 +345,8 @@ export async function POST(request: Request) {
   if (denied) return denied;
 
   const row = pickFields(body, FIELDS[t]);
+  // โหมดทดลอง: เซิร์ฟเวอร์ตัดสินเอง (สวิตช์ในหน้าตั้งค่า · ui_config order_ops_trial_mode) — ไม่เชื่อค่าจากหน้าจอ
+  row.is_trial = await opsTrialMode(admin);
   if (t === "cases") {
     row.kind = body.kind === "return" ? "return" : "repair";
     if (!row.status) row.status = defaultCaseStatus(row.kind as CaseKind);
@@ -343,6 +356,11 @@ export async function POST(request: Request) {
   if (t === "instructions" && row.engrave === true) {
     const e2 = engraveSaveError(String(row.engrave_text ?? ""), await loadEngraveSpecials(admin));
     if (e2) return bad(e2);
+  }
+  // กันซ้ำ (สเปก 7.1 · เจ้าของเลือกข้อ 4): ออเดอร์ + สินค้าเดียวกันมีคำสั่งอยู่แล้ว → ไม่สร้างใบที่ 2 ส่ง id ใบเดิมกลับให้หน้าจอเปิดแทน
+  if (t === "instructions" && row.order_no && body.allow_duplicate !== true) {
+    const dup = await findDuplicateInstruction(admin, String(row.order_no), (row.sku as string | null) ?? null);
+    if (dup) return NextResponse.json({ error: "ออเดอร์นี้ + สินค้านี้มีคำสั่งพิเศษอยู่แล้ว — เปิดใบเดิมให้แก้แทน", existing_id: dup }, { status: 409 });
   }
   if (t === "instructions" && row.status === "done") row.done_at = new Date().toISOString();
   const me = await whoAmI(request, admin);

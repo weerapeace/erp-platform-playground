@@ -42,12 +42,12 @@ export function TrialPill() {
 export async function opsJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง");
+  if (!res.ok) { const e = new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง") as Error & { status?: number; data?: unknown }; e.status = res.status; e.data = j; throw e; }
   return j;
 }
 
 /** แถบเหลืองโหมดทดลอง + ใส่ข้อมูลตัวอย่าง + ล้างข้อมูลทดลอง (ย้อนได้) */
-export function TrialBanner({ trialCount, onChanged }: { trialCount: number; onChanged: () => void }) {
+export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trialCount: number; /** สวิตช์โหมดทดลอง (หน้าตั้งค่า › ย้ายข้อมูลจากแอปเก่า) — ปิด + ไม่มีรายการทดลองค้าง = ไม่โชว์แถบ */ trialMode?: boolean; onChanged: () => void }) {
   const toast = useToast();
   const canManage = usePermission("order_ops.manage");
   const canEdit = usePermission("order_ops.edit");
@@ -74,13 +74,15 @@ export function TrialBanner({ trialCount, onChanged }: { trialCount: number; onC
     finally { setBusy(false); }
   };
 
+  if (!trialMode && trialCount === 0) return null;
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
       <Icon name="flask" className="h-4 w-4 shrink-0" />
+      {!trialMode ? <span className="min-w-0 flex-1">ใช้งานจริงแล้ว (ปิดโหมดทดลอง) — ยังมีรายการทดลองค้าง {trialCount} รายการ ล้างทิ้งได้</span> : (
       <span className="min-w-0 flex-1">
-        <b className="font-semibold">โหมดทดลอง</b> — ยังไม่ได้ย้ายข้อมูลจริงจากแอปเก่า · ปุ่มรับเข้าสต๊อกยังไม่แตะสต๊อกจริง · รายการที่สร้างตอนนี้ติดป้าย "ทดลอง"
-      </span>
-      {canEdit && trialCount === 0 && <button disabled={busy} onClick={seed} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ใส่ข้อมูลตัวอย่าง</button>}
+        <b className="font-semibold">โหมดทดลอง</b> — ยังไม่ได้เริ่มใช้จริง (ย้ายข้อมูลจากแอปเก่าที่ ตั้งค่า) · ปุ่มรับเข้าสต๊อกยังไม่แตะสต๊อกจริง · รายการที่สร้างตอนนี้ติดป้าย "ทดลอง"
+      </span>)}
+      {canEdit && trialMode && trialCount === 0 && <button disabled={busy} onClick={seed} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ใส่ข้อมูลตัวอย่าง</button>}
       {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ล้างข้อมูลทดลอง ({trialCount})</button>}
     </div>
   );
@@ -88,8 +90,10 @@ export function TrialBanner({ trialCount, onChanged }: { trialCount: number; onC
 
 export type OrderHit = {
   id: string; order_no: string; platform: string | null; customer_name: string | null; ordered_at: string | null; status: string | null; note: string | null;
-  items: { sku: string | null; name: string | null; qty: number; sku_id: string | null; image_key?: string | null }[];
+  items: { sku: string | null; name: string | null; qty: number; sku_id: string | null; image_key?: string | null; price?: number | null }[];
   ship_to?: string | null;
+  /** ยอดออเดอร์ (บาท) */
+  total?: number | null;
 };
 type Existing = { instructions: { id: string; status: string }[]; cases: { id: string; kind: string; status: string }[] };
 

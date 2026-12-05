@@ -45,9 +45,11 @@ export type OrderHit = {
   status: string | null;
   /** หมายเหตุที่ลูกค้าเขียนตอนสั่ง (Shopee message_to_seller / buyer_message / note) */
   note: string | null;
-  items: { sku: string | null; name: string | null; qty: number; sku_id: string | null; image_key?: string | null }[];
+  items: { sku: string | null; name: string | null; qty: number; sku_id: string | null; image_key?: string | null; price?: number | null }[];
   /** ที่อยู่ผู้รับ (platform_orders.ship_to) เป็นข้อความเดียว · ไม่มี = null */
   ship_to?: string | null;
+  /** ยอดออเดอร์ (บาท) */
+  total?: number | null;
 };
 
 /** ที่อยู่ผู้รับ → ข้อความ (ชื่อ เบอร์ ที่อยู่ ตำบล อำเภอ จังหวัด รหัสไปรษณีย์) */
@@ -66,7 +68,7 @@ export async function findPlatformOrder(admin: Admin, raw: string): Promise<Orde
   const ors = variants.flatMap((c) => [`order_no.eq."${c.replace(/"/g, "")}"`, `external_order_id.eq."${c.replace(/"/g, "")}"`]).join(",");
   const { data } = await admin
     .from("platform_orders")
-    .select(`id, order_no, external_order_id, customer_name, status, ordered_at, platform_id, source, ship_to, ${NOTE_COLS}`)
+    .select(`id, order_no, external_order_id, customer_name, status, ordered_at, platform_id, source, ship_to, total, ${NOTE_COLS}`)
     .or(ors)
     .order("created_at", { ascending: false })
     .limit(5);
@@ -75,7 +77,7 @@ export async function findPlatformOrder(admin: Admin, raw: string): Promise<Orde
   const o = rows.find((r) => r.source !== "email") ?? rows[0];
   const [{ data: plat }, { data: items }] = await Promise.all([
     o.platform_id ? admin.from("erp_platforms").select("code, name_th").eq("id", String(o.platform_id)).maybeSingle() : Promise.resolve({ data: null }),
-    admin.from("platform_order_items").select("sku_code, name, qty, matched_sku_id").eq("order_id", String(o.id)).limit(50),
+    admin.from("platform_order_items").select("sku_code, name, qty, price, matched_sku_id").eq("order_id", String(o.id)).limit(50),
   ]);
   const p = plat as Row | null;
   const its = ((items ?? []) as Row[]).map((i) => ({
@@ -84,6 +86,7 @@ export async function findPlatformOrder(admin: Admin, raw: string): Promise<Orde
     qty: Number(i.qty ?? 1) || 1,
     sku_id: (i.matched_sku_id as string) ?? null,
     image_key: null as string | null,
+    price: i.price == null ? null : Number(i.price),
   }));
   await attachItemImages(admin, its);
   return {
@@ -96,6 +99,7 @@ export async function findPlatformOrder(admin: Admin, raw: string): Promise<Orde
     note: noteOf(o),
     items: its,
     ship_to: shipToLine(o.ship_to),
+    total: o.total == null ? null : Number(o.total),
   };
 }
 

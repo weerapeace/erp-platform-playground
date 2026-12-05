@@ -117,6 +117,10 @@ export type MiniTableProps<T> = {
   onCellClick?: (row: T, colKey: string) => void;
   /** ช่องที่กำลังเปิดรายละเอียดอยู่ของแถวนั้น (ไฮไลต์ให้รู้ว่ากดช่องไหน) */
   activeCell?: (row: T) => string | null | undefined;
+  /** แถวที่กำลังเปิดดูอยู่ (เช่น เปิดลิ้นชักของแถวนี้) — ไฮไลต์ทั้งแถว/การ์ด ให้รู้ว่ากำลังดูใบไหน */
+  activeRow?: (row: T) => boolean;
+  /** แจ้งลำดับแถวที่เห็นจริง (หลังค้น/เรียง/พับกลุ่ม) — ใช้ทำปุ่มลูกศรเลื่อนไปใบก่อน/ถัดไปตามที่ตาเห็น */
+  onVisibleRowsChange?: (rows: T[]) => void;
 
   // ส่วนหัว
   title?: ReactNode;
@@ -191,7 +195,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
     rows, columns, rowKey, searchText, searchPlaceholder: searchPlaceholderProp, searchValue, onSearchChange, hideSearch,
     sortKey: sortKeyProp, sortDir: sortDirProp, onSortChange,
     groupBy, groupLabel: groupLabelProp, defaultGrouped = true, groupOrder, grouped: groupedProp, onGroupedChange, groupExtra, groupHead, groupActions, groupCollapsible, groupCells,
-    selectable, selected, onSelectedChange, onRowClick, expandedKeys, renderExpanded, onCellClick, activeCell,
+    selectable, selected, onSelectedChange, onRowClick, expandedKeys, renderExpanded, onCellClick, activeCell, activeRow, onVisibleRowsChange,
     title, actions, countUnit: countUnitProp,
     emptyText: emptyTextProp, noMatchText,
     dense, zebra = true, hideToolbar, touch, layout = "table", renderCard, cardPick, extraSorts, maxHeightClass = "", className = "", footnote,
@@ -379,6 +383,8 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
   // เลือกหลายแถว (ของกลาง select-mode): กดช่องติ๊ก/แถว = สลับ · Shift+กด = ทั้งช่วงตามลำดับที่เห็น (ข้ามกลุ่มที่พับ) · ติ๊กแล้วเข้าโหมดเลือกเอง (ไม่มีปุ่ม "เลือก") · มือถือกดค้าง
   const visibleKeys = useMemo(() => groups.filter((g) => !(groupCollapsible && closedG.has(g.name))).flatMap((g) => g.rows).map(rowKey),
     [groups, groupCollapsible, closedG, rowKey]);
+  const visibleCbRef = useRef(onVisibleRowsChange); visibleCbRef.current = onVisibleRowsChange;
+  useEffect(() => { visibleCbRef.current?.(groups.filter((g) => !(groupCollapsible && closedG.has(g.name))).flatMap((g) => g.rows)); }, [groups, groupCollapsible, closedG]);
   const sm = useSelectMode({ order: visibleKeys, selected: sel, onChange: setSel, enabled: !!selectable });
   const selMode = !!selectable && sm.mode;
   const pickKey = (k: string, e?: { shiftKey?: boolean }) => sm.pick(k, e);
@@ -501,11 +507,12 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
     const on = sel.has(k);
     const open = !!renderExpanded && !!expandedKeys?.has(k);
     // พื้นทึบของช่องที่ล็อก = สีที่ตาเห็นจริงของแถว (พื้นแถวโปร่ง 30–40% บนขาว) → ต่อกับขอบบน/ล่างของแถวเนียน ไม่เห็นเป็นกล่อง
-    const lockBg = on ? "#fff9fa" : open ? "#fafcff" : zebra && idx % 2 ? "#fdfeff" : "#ffffff";
+    const cur = !!activeRow?.(r);
+    const lockBg = on ? "#fff9fa" : cur ? "#eef6ff" : open ? "#fafcff" : zebra && idx % 2 ? "#fdfeff" : "#ffffff";
     const line = (
       <div key={open ? undefined : k} onClick={selMode ? (e) => pickKey(k, e) : onRowClick ? () => onRowClick(r) : undefined}
         {...(selectable ? sm.pressProps(k) : {})}
-        className={`grid gap-2 px-3 ${padY} items-center ${on ? "bg-rose-50/40" : open ? "bg-blue-50/30" : zebra && idx % 2 ? "bg-slate-50/30" : "bg-white"} ${selMode ? "cursor-pointer select-none hover:bg-rose-50/30" : onRowClick ? "cursor-pointer hover:bg-blue-50/40" : ""}`}
+        aria-current={cur || undefined} className={`grid gap-2 px-3 ${padY} items-center ${cur ? "shadow-[inset_3px_0_0_#0284c7]" : ""} ${on ? "bg-rose-50/40" : cur ? "bg-sky-50" : open ? "bg-blue-50/30" : zebra && idx % 2 ? "bg-slate-50/30" : "bg-white"} ${selMode ? "cursor-pointer select-none hover:bg-rose-50/30" : onRowClick ? "cursor-pointer hover:bg-blue-50/40" : ""}`}
         style={{ gridTemplateColumns: tmpl, ...rowW, ...lazyStyle }}>
         {selectable && (
           <span className={`flex cursor-pointer items-center justify-center self-stretch rounded hover:bg-slate-100/70 ${checkStretch}`} {...checkProps(k)} style={lockStyle(0, lockBg, "check")}>
@@ -556,7 +563,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
     return (
       <div key={k} onClick={selMode ? (e) => pickKey(k, e) : onRowClick ? () => onRowClick(r) : undefined} style={cardGrid && open ? { gridColumn: "1 / -1" } : undefined}
         {...(selectable ? sm.pressProps(k) : {})}
-        className={`relative rounded-xl border p-3 ${on ? "border-rose-300 bg-rose-50/40" : open ? "border-blue-300 bg-white" : "border-slate-200 bg-white"} ${selMode ? "cursor-pointer select-none" : onRowClick ? "cursor-pointer active:bg-blue-50/40" : ""}`}>
+        aria-current={activeRow?.(r) || undefined} className={`relative rounded-xl border p-3 ${on ? "border-rose-300 bg-rose-50/40" : activeRow?.(r) ? "border-sky-400 bg-sky-50/60 ring-1 ring-sky-300" : open ? "border-blue-300 bg-white" : "border-slate-200 bg-white"} ${selMode ? "cursor-pointer select-none" : onRowClick ? "cursor-pointer active:bg-blue-50/40" : ""}`}>
         {selectable && (
           <span className="absolute top-1.5 left-1.5 z-10 flex cursor-pointer rounded-md p-1.5 hover:bg-slate-100/70" {...checkProps(k)}>
             <input type="checkbox" checked={on} readOnly className={`${boxCls} pointer-events-none`} aria-label={t("เลือกรายการนี้", "Select item")} />

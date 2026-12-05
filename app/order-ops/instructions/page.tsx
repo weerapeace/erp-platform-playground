@@ -30,10 +30,12 @@ import { EngraveSettings, InstructionForm, type Ins, type InsPrefill } from "../
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import Link from "next/link";
 import { ScrollTabs } from "@/components/scroll-tabs";
+import { ExpandableText } from "@/components/expandable-text";
+import { LegacyImportPanel } from "../legacy-import";
 import { SpecialWrapSettings } from "../command-boxes";
 import { GIFT_INBOX_TABS, GiftCardsList, GiftInbox, GiftTemplates, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
-type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number };
+type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number; trial_mode?: number };
 
 const PLATFORMS = ["Shopee", "Lazada", "TikTok", "LINE", "Facebook", "IG", "เว็บไซต์", "อื่นๆ"];
 
@@ -88,7 +90,6 @@ function Body() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [optOpen, setOptOpen] = useState(false);
   const [engraveOpen, setEngraveOpen] = useState(false);
-  const [descOpen, setDescOpen] = useState(false);
   const canEditIns = usePermission("order_ops.edit");
   const canDeleteIns = usePermission("order_ops.delete");
   const { options: hubOptions, reload: reloadOptions } = useOpsOptions();
@@ -110,9 +111,8 @@ function Body() {
       <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-slate-900">คำสั่งพิเศษ &amp; การ์ด</h1>
-          {/* คำอธิบายย่อบรรทัดเดียว — ชี้/แตะเพื่ออ่านเต็ม (เจ้าของเลือก 2026-11-27 ข้อ 4) */}
-          <p onClick={() => setDescOpen((o) => !o)} title="ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์"
-            className={`max-w-[46rem] cursor-pointer text-sm text-slate-500 ${descOpen ? "" : "truncate"}`}>ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์</p>
+          {/* คำอธิบาย: จอคอมโชว์เต็ม (ตัดบรรทัดเอง) · มือถือย่อ 2 บรรทัด + "อ่านเพิ่ม" (ของกลาง ExpandableText · สเปก 7.2 เจ้าของเลือก 2026-12-05) */}
+          <ExpandableText className="max-w-[46rem] text-sm text-slate-500">ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์</ExpandableText>
         </div>
         <div className="flex flex-wrap gap-2">
           {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์"><Icon value="i:plus" /> คำสั่งพิเศษ</button>}
@@ -124,7 +124,8 @@ function Body() {
       </div>
       {chatNew && (
         <InstructionForm row={null} prefill={{ via_chat: true }} options={hubOptions} readOnly={!canEditIns} canDelete={canDeleteIns}
-          onClose={() => setChatNew(false)} onSaved={() => { setChatNew(false); refresh(); go("inbox", { tab: "ins_todo", kind: "chat" }); }} />
+          onClose={() => setChatNew(false)} onSaved={() => { setChatNew(false); refresh(); go("inbox", { tab: "ins_todo", kind: "chat" }); }}
+          onOpenExisting={(id) => { setChatNew(false); router.replace(`/order-ops/instructions?s=orders&open=${id}`); }} />
       )}
       <ScrollTabs activeKey={section} className="mb-3 border-b border-slate-200">
         {tabs.map((t) => (
@@ -135,7 +136,7 @@ function Body() {
           </button>
         ))}
       </ScrollTabs>
-      {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} onChanged={refresh} />}
+      {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} />}
       {section === "inbox" ? (
         <GiftInbox key={bump} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
           onTab={(t) => go("inbox", { tab: t === "no_ins" ? "" : t, kind: inboxKind })}
@@ -153,6 +154,7 @@ function Body() {
               </div>
             </section>
             <SpecialWrapSettings options={hubOptions} onChanged={reloadOptions} />
+            <LegacyImportPanel onChanged={refresh} />
             <GiftTemplates />
             <section>
               <h2 className="text-base font-semibold text-slate-800">ถังขยะการ์ด</h2>

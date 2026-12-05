@@ -241,6 +241,9 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const [insFor, setInsFor] = useState<InsPrefill | null>(null);
   const [insRow, setInsRow] = useState<Ins | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  /** แถว (ออเดอร์) ที่เปิดลิ้นชักอยู่ — ไฮไลต์ในตาราง + ลูกศรเลื่อนใบ (สเปก 7.3) */
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const visibleRef = useRef<NoteRow[]>([]);
   const { options: opsOptions } = useOpsOptions();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
 
@@ -256,7 +259,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   /** เปิดคำสั่งที่มีอยู่ (โหลดใบเต็ม) */
   const openExisting = useCallback(async (id: string) => {
     setOpening(id);
-    try { const j = await gcJson<{ row: Ins }>(`/api/order-ops?t=instructions&id=${id}`); setInsRow(j.row); }
+    try { const j = await gcJson<{ row: Ins }>(`/api/order-ops?t=instructions&id=${id}`); setInsFor(null); setInsRow(j.row); }
     catch (e) { toast.error((e as Error).message); }
     finally { setOpening(null); }
   }, [toast]);
@@ -264,10 +267,12 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   useEffect(() => { if (openIns && openedRef.current !== openIns) { openedRef.current = openIns; void openExisting(openIns); } }, [openIns, openExisting]);
 
   // กดแถว = ป๊อปคำสั่งพิเศษ: มีคำสั่งแล้ว → เปิดแก้ใบแรก · ยังไม่มี → เปิดใหม่กรอกจากออเดอร์ให้แล้ว (บันทึกเมื่อกด "บันทึก")
-  const openRow = (r: NoteRow) => {
+  const openRow = (r: NoteRow, sku?: string | null) => {
     if (r.id.startsWith("card:")) { router.push(`/order-ops/gift-cards/edit?id=${r.id.slice(5)}`); return; }
-    if (r.instructions.length) { void openExisting(r.instructions[0].id); return; }
-    const it = r.engrave.items[0];
+    setOpenFor(r.id);
+    if (r.instructions.length && sku === undefined) { void openExisting(r.instructions[0].id); return; }
+    const it = sku !== undefined ? null : r.engrave.items[0];
+    setInsRow(null);
     setInsFor({
       order_no: r.order_no ?? "", platform: r.platform ?? "", customer_name: r.customer_name ?? "", platform_order_id: r.id,
       sku: it?.sku_code ?? "", engrave: r.kind.engrave, engrave_text: r.kind.engrave ? extractEngraveText(r.note) || "" : "",
@@ -275,6 +280,12 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
       note: r.note ? `ลูกค้าเขียน: ${r.note.slice(0, 480)}` : "",
     });
   };
+
+  // ลิ้นชัก: ใบก่อน/ถัดไปตามลำดับที่เห็นในตาราง (ข้ามการ์ดไม่ผูกออเดอร์ — เปิดหน้าแก้การ์ดแยก)
+  //   ส่งให้ Drawer กลาง (ปุ่ม ▲ n/N ▼ + ลูกศร ↑↓ ในตัว)
+  const navRows = visibleRef.current.filter((x) => !x.id.startsWith("card:"));
+  const openRowObj = openFor ? (rows ?? []).find((x) => x.id === openFor) ?? null : null;
+  const closeIns = () => { setInsFor(null); setInsRow(null); setOpenFor(null); };
 
   /** ไม่ใช่งานพิเศษ (ซ่อน) / กลับเป็นงานพิเศษ — หลายออเดอร์ได้ · ย้อนกลับจากแจ้งผลมุมจอ (ข้อ 1) */
   const setNotSpecial = async (list: NoteRow[], value: boolean) => {
@@ -361,7 +372,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
       {(close) => (
         <div className="space-y-1">
           {isOrderRow(r) && <a href={`/master/platform-orders/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded px-1 py-1 text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> ดูออเดอร์ (แท็บใหม่)</a>}
-          {r.instructions.length > 1 && r.instructions.slice(1).map((i, n) => <button key={i.id} type="button" onClick={() => { void openExisting(i.id); close(); }} className="block w-full rounded px-1 py-1 text-left text-slate-700 hover:bg-slate-50">เปิดคำสั่งที่ {n + 2}{i.sku ? ` (${i.sku})` : ""}</button>)}
+          {r.instructions.length > 1 && r.instructions.slice(1).map((i, n) => <button key={i.id} type="button" onClick={() => { setOpenFor(r.id); void openExisting(i.id); close(); }} className="block w-full rounded px-1 py-1 text-left text-slate-700 hover:bg-slate-50">เปิดคำสั่งที่ {n + 2}{i.sku ? ` (${i.sku})` : ""}</button>)}
           {isOrderRow(r) && <>
             <div className="border-t border-slate-100 px-1 pt-1.5 text-[11px] text-slate-400">ชนิดงาน {r.overridden ? "(แก้เองแล้ว)" : "(ระบบเดา)"}</div>
             {([["card", "การ์ด / ห่อของขวัญ"], ["engrave", "สลักชื่อ"]] as const).map(([k, l]) => (
@@ -444,11 +455,13 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
         selectable
         selected={sel}
         onSelectedChange={setSel}
-        onRowClick={openRow}
+        onRowClick={(r) => openRow(r)}
+        activeRow={(r) => r.id === openFor && !!(insFor || insRow)}
+        onVisibleRowsChange={(v) => { visibleRef.current = v; }}
         countUnit="ออเดอร์"
         layout={isMobile ? "cards" : "table"}
         renderCard={(r) => (
-          <div className={`space-y-1.5 p-3 ${r.engrave.needs_name ? "bg-rose-50/40" : ""}`} onClick={() => openRow(r)}>
+          <div className={`space-y-1.5 p-3 ${r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
             <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="font-mono text-[12px] text-slate-700">{r.order_no}</span><span className="flex-1" /><WorkPill r={r} /></div>
             <WorkCell r={r} compact />
             <NoteCell r={r} />
@@ -466,8 +479,15 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
       />
 
       {(insFor || insRow) && (
-        <InstructionForm row={insRow} prefill={insFor} options={opsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
-          onClose={() => { setInsFor(null); setInsRow(null); }} onSaved={() => { setInsFor(null); setInsRow(null); void load(); }} />
+        // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
+        <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"
+          row={insRow} prefill={insFor} options={opsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
+          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: i.sku || `ชิ้นที่ ${n + 1}` })) : undefined}
+          onPiece={(id) => void openExisting(id)}
+          onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}
+          nav={openFor ? { ids: navRows.map((x) => x.id), id: openFor, onNavigate: (id) => { const n = navRows.find((x) => x.id === id); if (n) openRow(n); } } : undefined}
+          onOpenExisting={(id) => void openExisting(id)}
+          onClose={closeIns} onSaved={() => { closeIns(); void load(); }} />
       )}
       <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title="ทักแชทลูกค้า" size="sm"
         footer={<button type="button" onClick={() => setChatFor(null)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">ปิด</button>}>

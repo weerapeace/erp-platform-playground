@@ -130,7 +130,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "mini-table", label: "ตารางเล็ก", code: "MiniTable", category: "table",
     source: { path: "components/mini-table" },
-    what: "ตารางย่อยในป๊อปอัป แผงข้าง แท็บ มีค้นหา เรียง จัดกลุ่ม ติ๊กเลือก กางแถว ในตัว · ปุ่ม ⬇ Excel ในตัว (exportOpts · ตัดคอลัมน์ไม่มีสิทธิ์ exportPermission · บันทึกประวัติส่งออก) · stickyHeader = หัวค้างในกรอบ (คู่ maxHeightClass) + ล็อกคอลัมน์ซ้าย",
+    what: "ตารางย่อยในป๊อปอัป แผงข้าง แท็บ มีค้นหา เรียง จัดกลุ่ม ติ๊กเลือก กางแถว ในตัว · activeRow = ไฮไลต์แถวที่เปิดลิ้นชักอยู่ · onVisibleRowsChange = ลำดับแถวที่เห็น (ทำลูกศรใบก่อน/ถัดไป) · ปุ่ม ⬇ Excel ในตัว (exportOpts · ตัดคอลัมน์ไม่มีสิทธิ์ exportPermission · บันทึกประวัติส่งออก) · stickyHeader = หัวค้างในกรอบ (คู่ maxHeightClass) + ล็อกคอลัมน์ซ้าย",
     when: "ตารางย่อยที่ไม่ต้องกรองละเอียดหรือส่งออก",
     notWhen: "หน้ารายการหลักที่ต้องมีมุมมอง/ส่งออก ให้ใช้ตารางกลาง (DataTable)",
     doc: "mini-table.md",
@@ -873,6 +873,14 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ตัวเลขหลักในการ์ดสรุปของแดชบอร์ด/รายงาน (แดชบอร์ดช่องทางขาย · แดชบอร์ดการตลาด · สินค้าที่ขายได้)",
     notWhen: "ตัวเลขในตาราง/รายการยาว ๆ (วิ่งพร้อมกันเยอะ = รก) · ตัวเลขที่ผู้ใช้กำลังแก้",
     doc: "platform-sales.md",
+  },
+  {
+    key: "expandable-text", label: "ข้อความยาว ย่อ + อ่านเพิ่ม", code: "ExpandableText", category: "layout",
+    source: { path: "components/expandable-text" },
+    what: "ย่อข้อความยาวไว้ N บรรทัด (1-4) + ปุ่ม \"อ่านเพิ่ม / ย่อ\" ที่ขึ้นเฉพาะตอนยาวเกินจริง · ค่าเริ่ม = จอคอมโชว์เต็ม (ตัดบรรทัดเอง) มือถือย่อ 2 บรรทัด · desktopToo = ย่อทั้งสองจอ",
+    when: "คำอธิบายใต้หัวหน้า · โน้ตยาวในการ์ด/ลิ้นชัก ที่ไม่อยากให้ดันเนื้อหาลงไป (แทนการตัดด้วย \"…\" ที่อ่านไม่ได้)",
+    notWhen: "ข้อความที่ต้องเห็นครบเสมอ (คำเตือน/ราคา/ยอดเงิน) · ช่องในตาราง (ใช้ช่องของตารางกลาง)",
+    doc: "order-gift-cards.md",
   },
   {
     key: "sku-set", label: "ชุดสินค้า (Gift set) — ยอดชุด / แตกชุดเป็นชิ้น / ต้นทุนชุด", code: "lib/sku-set · lib/sku-set-server", category: "system",
