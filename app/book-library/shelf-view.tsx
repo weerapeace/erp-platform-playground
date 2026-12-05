@@ -22,6 +22,8 @@ import { SeriesWizardModal } from "./series-wizard-modal";
 import { SeriesEditModal } from "./series-edit-modal";
 import { PhotoImportModal } from "./photo-import-modal";
 import { CoverFillModal, type FillBook } from "./cover-fill-modal";
+import { ExtensionModal } from "./extension-modal";
+import { useBookExt } from "./use-book-ext";
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { BOOK_COVER_WEB_THB } from "@/lib/book-photo";
 
@@ -190,6 +192,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
     accept: "image/", disabled: !canEdit || photoOpen || !!fill, paste: false,
     onReject: () => toast.error("ลากมาได้เฉพาะรูป"),
   });
+  const [extOpen, setExtOpen] = useState(false);
+  const [extJob, setExtJob] = useState<{ series: string; done: number; total: number } | null>(null);   // ส่วนเสริมกำลังหาชุดไหน
   const [editSeries, setEditSeries] = useState<string | null>(null);   // ชื่อชุดที่กำลังกด "จัดการชุด"
   // โชว์เป็นรูปปก หรือเป็นรายชื่อ/เลขเล่มแบบย่อ (จำไว้ต่อคน)
   const { view: display, setView: setDisplay, saveDefault: saveDisplay } = useViewPref<Display>("book_library_shelf_display", DISPLAYS, "covers");
@@ -282,6 +286,19 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
     } catch (e) { toast.error((e as Error).message ?? "เพิ่มไม่สำเร็จ"); }
   }, [toast, load]);
 
+  // 🧩 ส่วนเสริม Chrome: สั่งหาทั้งชุดจากหัวชุด + ฟังความคืบหน้า (เสร็จแล้วโหลดชั้นใหม่)
+  const ext = useBookExt((e) => {
+    if (e.type === "ack") { if (!e.ok) toast.error(e.error ?? "ส่วนเสริมเริ่มไม่ได้"); else toast.info("ส่วนเสริมเริ่มหาแล้ว — ดูความคืบหน้าที่หัวชุด หรือไอคอนส่วนเสริม"); }
+    else if (e.type === "run-start") setExtJob({ series: e.series, done: 0, total: e.total });
+    else if (e.type === "run-progress") { setExtJob({ series: e.series, done: e.done, total: e.total }); if (e.done % 5 === 0) void load(); }
+    else if (e.type === "run-error") { setExtJob(null); toast.error(e.error); }
+    else if (e.type === "run-done") {
+      setExtJob(null); void load();
+      if (e.undone != null) toast.success(`ย้อนกลับปกที่ส่วนเสริมใส่ ${e.undone} เล่ม`);
+      else toast.success(`ส่วนเสริมหาปก "${e.series}" เสร็จ — เจอ ${e.found} จาก ${e.total} เล่ม (ย้อนกลับได้ในส่วนเสริม)`);
+    }
+  });
+
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const b of books) c[b.status] = (c[b.status] ?? 0) + 1;
@@ -367,6 +384,9 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
               )}
               <button onClick={() => setSeriesOpen(true)}
                 className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">📚 เพิ่มทั้งชุด</button>
+              <button onClick={() => setExtOpen(true)}
+                title="ส่วนเสริม Chrome — ส่งปกจากหน้าร้านเข้าคลังกดเดียว / หาให้ทั้งชุด (ฟรี)"
+                className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">🧩 ส่วนเสริม Chrome</button>
               <button onClick={() => setMailOpen(true)}
                 className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">📧 จากอีเมล</button>
               <button onClick={() => setCreating(true)}
@@ -478,6 +498,13 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                           title="ไล่เติมปกทีละเล่มเอง — เปิดร้านในแท็บใหม่ แล้วลากรูป / Ctrl+V / วางลิงก์ (ฟรี)"
                           className="text-[10px] px-1.5 py-0.5 rounded border border-violet-200 text-violet-700 bg-violet-50 hover:bg-violet-100">เติมปกเอง ({sh.books.length - sh.books.filter((b) => b.cover_r2_key).length})</button>
                       )}
+                      {canEdit && ext.installed && sh.progress.covers < sh.books.length && (
+                        extJob?.series === sh.key
+                          ? <span className="text-[10px] px-1.5 py-0.5 rounded border border-sky-200 text-sky-700 bg-sky-50">ส่วนเสริมกำลังหา {extJob.done}/{extJob.total}…</span>
+                          : <button onClick={() => ext.findSeries(sh.key)} disabled={!!extJob}
+                              title="ให้ส่วนเสริม Chrome เปิดร้านหาปกเล่มที่ขาดทีละเล่มเอง (ฟรี · ย้อนกลับได้ในส่วนเสริม)"
+                              className="text-[10px] px-1.5 py-0.5 rounded border border-sky-200 text-sky-700 bg-sky-50 hover:bg-sky-100 disabled:opacity-50">🧩 หาด้วยส่วนเสริม</button>
+                      )}
                       {canEdit && sh.progress.missing.length > 0 && (
                         <button onClick={() => addMissing(sh.key, sh.progress!.missing)}
                           title="เพิ่มเล่มที่ขาดเป็น อยากได้ (ย้อนกลับได้)"
@@ -546,6 +573,7 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
       {fill && (
         <CoverFillModal open queue={fill.queue} start={fill.start} onClose={() => setFill(null)} onSaved={load} />
       )}
+      <ExtensionModal open={extOpen} onClose={() => setExtOpen(false)} installed={ext.installed} version={ext.version} />
       <ImportMailModal open={mailOpen} onClose={() => setMailOpen(false)} onImported={load} />
       <SeriesWizardModal open={seriesOpen} onClose={() => setSeriesOpen(false)} onCreated={load} />
 

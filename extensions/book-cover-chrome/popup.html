@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>ERP ปกหนังสือ</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <b>ส่งปกเข้าคลังหนังสือ</b>
+  <span id="who" class="mut"></span>
+</header>
+
+<!-- ยังไม่เชื่อม -->
+<section id="pair" hidden>
+  <p>เชื่อมกับ ERP ครั้งเดียว:</p>
+  <ol class="mut">
+    <li>เปิดหน้า <b>คลังหนังสือ</b> ใน ERP</li>
+    <li>กดปุ่ม <b>🧩 ส่วนเสริม Chrome</b> → <b>สร้างรหัสจับคู่</b> → คัดลอก</li>
+    <li>วางรหัสในช่องนี้</li>
+  </ol>
+  <textarea id="code" rows="3" placeholder="bookext1.…"></textarea>
+  <button id="pairBtn" class="pri">เชื่อม ERP</button>
+  <div id="pairMsg" class="msg"></div>
+</section>
+
+<!-- เชื่อมแล้ว -->
+<section id="main" hidden>
+  <nav>
+    <button data-tab="page" class="on">หน้านี้</button>
+    <button data-tab="series">หาทั้งชุด</button>
+    <button data-tab="settings">ตั้งค่า</button>
+  </nav>
+
+  <div data-pane="page">
+    <div class="card">
+      <div class="cover"><img id="pImg" alt="" referrerpolicy="no-referrer"><span id="pNoImg" class="mut">ไม่เจอรูปปกในหน้านี้</span></div>
+      <div class="grow">
+        <div class="mut">เจอในหน้านี้</div>
+        <div id="pTitle" class="title">กำลังอ่านหน้า…</div>
+      </div>
+    </div>
+    <label class="mut" for="pBook">ใส่ให้เล่ม</label>
+    <select id="pBook"></select>
+    <input id="pFind" placeholder="ค้นเล่มอื่นในคลัง (พิมพ์ชื่อ/เลขเล่ม)">
+    <div id="pState" class="msg"></div>
+    <button id="pSave" class="pri" disabled>ใส่ปกให้เล่มนี้</button>
+    <button id="pUndo" hidden>ย้อนกลับ</button>
+    <p class="mut small">คลิกขวาที่รูปไหนก็ได้ → "ใช้เป็นปกหนังสือ…" ใช้ได้กับทุกเว็บ</p>
+  </div>
+
+  <div data-pane="series" hidden>
+    <label class="mut" for="sSel">ชุดที่ยังมีเล่มไม่มีปก</label>
+    <select id="sSel"></select>
+    <button id="sRun" class="pri">เริ่มหาทั้งชุด</button>
+    <div id="sProg" hidden>
+      <div class="bar"><div id="sBar"></div></div>
+      <div id="sSum" class="mut"></div>
+      <div id="sList" class="list"></div>
+      <div class="row">
+        <button id="sStop">หยุด</button>
+        <button id="sUndo">ย้อนกลับรอบนี้ทั้งหมด</button>
+      </div>
+    </div>
+    <div id="sMsg" class="msg"></div>
+    <p class="mut small">ส่วนเสริมเปิดหน้าค้นของร้านในแท็บเบื้องหลังทีละเล่ม ใส่ปกเฉพาะเล่มที่ชื่อ+เลขเล่มตรง · ปิดป๊อปนี้ได้ งานยังเดินต่อ (ดูเลขบนไอคอน)</p>
+  </div>
+
+  <div data-pane="settings" hidden>
+    <div class="mut">ร้านที่ใช้ตอนหาทั้งชุด (เรียงตามลำดับที่ลอง)</div>
+    <div id="shopList"></div>
+    <hr>
+    <div id="connInfo" class="mut"></div>
+    <button id="unpair">เลิกเชื่อมเครื่องนี้</button>
+    <p class="mut small">เลิกเชื่อมแล้ว ควรกด "ยกเลิก" เครื่องนี้ในหน้าคลังหนังสือด้วย (ปุ่ม 🧩 ส่วนเสริม Chrome)</p>
+  </div>
+</section>
+<script type="module" src="popup.js"></script>
+</body>
+</html>
