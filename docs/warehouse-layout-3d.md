@@ -146,6 +146,19 @@
 **API**: `GET ?drafts=<floor>` (ร่างที่ยังไม่ใช้) · `GET ?draft=<id>` · `POST create_draft {floor_id, label?, from_id?}` · `save_draft {id, snapshot}` · `apply_draft {id}` · ตั้งชื่อ/ทิ้ง/คืน ใช้ `rename_version` / `delete_version` / `undelete_version` เดิม · `?versions=` แสดงเฉพาะ kind='version'
 **ตัวช่วย** `lib/warehouse-layout`: parkArea · parkSpot · toStage · inPark · canParkItem · parkedOfFloor · withFloorSnapshot · nextDraftLabel · compareDraft · draftSummary · draftHasChanges · draftApplyCheck · goodsCount · แผง `app/inventory/layout/draft-park.tsx` (DraftEntry · DraftBar · ParkStrip)
 
+## ระบบแสงจริง (2026-12-05 · เจ้าของเลือก แบบ C · ข้อเสนอ 1-4)
+การ์ด "โหมดแสงจริง" บนสุดของแผงขวา (ตอนดูชั้น · ไม่โชว์ตอนดูเวอร์ชันเก่า) — เปิด/ปิดได้ต่อคน ไม่กระทบคนอื่น
+- **โคมไฟ 3 ชนิด** (คลังวัตถุ / ปุ่มในการ์ด): หลอดยาว 36W (สูง 2.8 ม.) · แผงสี่เหลี่ยม 40W (2.8 ม.) · โคมไฮเบย์ 100W (4.5 ม.) · แก้วัตต์ ความสูงติดตั้ง สวิตช์ ได้ในการ์ดของชิ้น · โคมลอยบนเพดาน ไม่กินพื้น พักไม่ได้
+- **แสงในภาพ 3D**: three.js แสงแบบฟิสิกส์ (`physicallyCorrectLights` + ACES) · โคม = SpotLight ส่องลง (ลูเมน = วัตต์ × ลูเมน/วัตต์) · แดด = SpotLight ส่องผ่านหน้าต่างที่หันรับแดดตามเวลา/เดือน/ทิศเหนือ · ป้าย/เส้นไม่ถูกทำให้มืด (`keepUnlit`)
+- **คุณภาพ (ข้อเสนอ 1)**: ต่ำ/กลาง/สูง = จำนวนโคมที่โชว์แสงในภาพ (10/20/32 ดวงใกล้กลางชั้น) + เงา + ความคม · มือถือเริ่มที่ "ต่ำ" · เกินจำนวน = ป้ายบนภาพบอก "แสดงแสง n จาก m ดวง" (แผนที่ความสว่างคิดครบทุกดวง)
+- **แดดตามเวลา (ข้อเสนอ 2)**: แถบเวลา 0-23:30 + เดือน · ตั้ง "ทิศเหนือของตึก" ครั้งเดียว (`erp_wh_buildings.north_deg` · บันทึกผ่าน updateBuilding = ย้อนได้ + audit) · ตำแหน่งดวงอาทิตย์ประมาณที่ละติจูดกรุงเทพฯ
+- **สวิตช์ (ข้อเสนอ 3)**: โคมแต่ละดวงเลือกสวิตช์ได้ (`light_zone`) · การ์ดมีรายการสวิตช์ เปิด/ปิด (ต่อคน ต่อชั้น · ไม่บันทึกลงผัง) · เปลี่ยนชื่อ/ลบ = แก้ผัง (commit → ย้อนได้ + audit) · ลบสวิตช์ = โคมยังอยู่ กลายเป็น "ไม่มีสวิตช์ เปิดตลอด"
+- **แผนที่ความสว่าง + ช่องมืด (ข้อเสนอ 4)**: ติ๊ก "แผนที่ความสว่าง" = สีบนพื้น (น้ำเงิน มืด → เขียว → ส้ม → ครีม สว่าง) + % พื้นที่มืดกว่าเกณฑ์ · เกณฑ์ปรับได้ 100-500 lux (ตั้งต้น 200) · รายการช่องชั้นวาง/ตู้ที่มืดเกินหยิบสบาย (วัดหน้าช่องแบบเอียง 45° = มุมก้มมอง) กดแล้วไปที่ช่องนั้น
+- ⚠️ ค่าเป็น**ค่าประมาณ** (โคมแบบกระจายลงล่าง · ชั้นวาง/ตู้สูง ≥ 1.2 ม. บังแสง · แสงสะท้อนเฉลี่ยทั้งห้อง) ไม่แทนเครื่องวัดแสงจริง
+**ข้อมูล** (migration `202612312410_warehouse_lighting.sql`): `erp_wh_floor_items.watts` (numeric · ว่าง = ค่าตั้งต้นของชนิด) + `light_zone` (text ≤ 30) · `erp_wh_buildings.north_deg` (int 0-359 default 0)
+**ค่าดูต่อคน** (useUserPref): `warehouse3d_light_on` · `warehouse3d_light` (hour/month/heat/luxMin) · `warehouse3d_quality` · `warehouse3d_light_off` (สวิตช์ที่ปิด ต่อชั้น)
+**ตัวช่วย** `lib/warehouse-layout`: isLamp · lampWatts · lampLumen · lampZone · lightZones · nextZoneName · sunPosition · sunPlanDir · outdoorLight · windowsOf · indirectLux · illuminanceAt · floorLux · luxColor · darkBins · lightScene · DEFAULT_LUX_MIN · ฉาก `components/warehouse-3d/engine.ts` (StageModel.lighting / heat / quality) · การ์ด `app/inventory/layout/lighting-panel.tsx`
+
 ## โซนสต็อก
 แต่ละชั้นวางเลือกโซนเอง (เจ้าของเลือกแบบ 2 · 2026-12-02) → ชั้นเดียวกันวางวัตถุดิบกับสินค้าสำเร็จปนกันได้
 โซน = `erp_playground_warehouses` (WH-FG / WH-RAW / WH-WIP …) ตัวเดียวกับระบบสต็อก

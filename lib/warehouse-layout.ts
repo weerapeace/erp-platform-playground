@@ -13,7 +13,9 @@
  */
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number };
-export type WhBuilding = { id: string; site_id: string; code: string; name: string; pos_x: number; pos_y: number; width: number; depth: number; sort: number };
+export type WhBuilding = { id: string; site_id: string; code: string; name: string; pos_x: number; pos_y: number; width: number; depth: number; sort: number;
+  /** ทิศเหนือ (องศา ตามเข็มนาฬิกา จากด้านบนของผัง) — ใช้คำนวณแดดเข้าหน้าต่าง (ระบบแสง 2026-12-05) */
+  north_deg?: number };
 export type WhFloor = { id: string; building_id: string; name: string; sort: number };
 export type WhRack = {
   id: string; floor_id: string; code: string; pos_x: number; pos_y: number; width: number; depth: number; levels: number; bins: number; warehouse_id: string | null;
@@ -287,6 +289,7 @@ export function cleanBuilding(v: Partial<WhBuilding>): Omit<WhBuilding, "id" | "
     width: clamp(num(v.width, 12), LIMITS.buildingSize[0], LIMITS.buildingSize[1]),
     depth: clamp(num(v.depth, 8), LIMITS.buildingSize[0], LIMITS.buildingSize[1]),
     sort: Math.round(num(v.sort, 0)),
+    north_deg: ((Math.round(num(v.north_deg, 0)) % 360) + 360) % 360,
   };
 }
 export function cleanFloor(v: Partial<WhFloor>): Omit<WhFloor, "id" | "building_id"> {
@@ -542,7 +545,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 }
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
@@ -585,7 +588,9 @@ export type WhItemKind =
   // ตัวกั้น
   | "railing" | "nogo_sign" | "stanchion"
   // ติดผนัง (เลื่อนตามแนวผนัง · ตั้งความสูงจากพื้น)
-  | "wall_pegboard" | "wall_shelf" | "wall_cabinet" | "whiteboard" | "wall_hanger" | "wall_extinguisher";
+  | "wall_pegboard" | "wall_shelf" | "wall_cabinet" | "whiteboard" | "wall_hanger" | "wall_extinguisher"
+  // โคมไฟเพดาน (ระบบแสง 2026-12-05)
+  | "lamp_tube" | "lamp_panel" | "lamp_highbay";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -603,6 +608,10 @@ export type WhFloorItem = {
   levels: number; bins: number;
   /** อยู่ที่พักข้างตึก (เหมือนชั้นวาง · pos นับจากมุมที่พัก) */
   parked?: boolean;
+  /** โคมไฟ: กำลังไฟ (วัตต์ LED) · ชิ้นอื่น = null */
+  watts?: number | null;
+  /** โคมไฟ: ชื่อสวิตช์/โซนไฟ (เปิด-ปิดพร้อมกัน) · ว่าง = ไม่อยู่ในสวิตช์ไหน */
+  light_zone?: string | null;
 };
 type ItemDef = {
   label: string; icon: string; w: number; d: number; h: number; color: string;
@@ -616,6 +625,8 @@ type ItemDef = {
   wall?: { elev: number };
   /** ตัวกั้น (ราว/เสากั้น) — วาดเป็นเส้นด้วยเครื่องมือ "วาดราวกั้น" ได้ */
   barrier?: boolean;
+  /** โคมไฟเพดาน: วัตต์เริ่มต้น · ความสูงติดตั้ง (elev) · ลูเมนต่อวัตต์ · ไม่กันพื้น */
+  light?: { watts: number; elev: number; eff: number };
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
@@ -642,6 +653,9 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   whiteboard: { label: "ไวท์บอร์ด/บอร์ดประกาศ", icon: "layout-dashboard", w: 1.2, d: 0.05, h: 0.9, color: "#FFFFFF", wall: { elev: 1 } },
   wall_hanger: { label: "ราวแขวนติดผนัง", icon: "hanger", w: 1.2, d: 0.4, h: 0.9, color: "#888780", wall: { elev: 0.9 } },
   wall_extinguisher: { label: "ถังดับเพลิงติดผนัง", icon: "flame", w: 0.25, d: 0.2, h: 0.6, color: "#E24B4A", wall: { elev: 0.8 } },
+  lamp_tube: { label: "โคมหลอดยาว LED", icon: "bulb", w: 1.2, d: 0.12, h: 0.06, color: "#F1EFE8", light: { watts: 36, elev: 2.8, eff: 100 } },
+  lamp_panel: { label: "โคมพาเนล LED", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
+  lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
 };
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
 export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
@@ -675,7 +689,7 @@ export function itemElevation(x: Rect & { kind: WhItemKind; id?: string }, items
 /** ที่ชั้นวางวางทับไม่ได้: วัตถุทุกชิ้น (ข้อเสนอ 2) */
 /** ของติดผนังที่ยกสูง (ไม่กันพื้น — ของเตี้ย/ชั้นวางวางใต้ได้ · ข้อเสนอ 2) */
 export const WALL_FREE_UNDER = 0.5;
-export const isRaisedWallItem = (x: Pick<WhFloorItem, "kind" | "elev">) => !!ITEM_DEF[x.kind]?.wall && x.elev >= WALL_FREE_UNDER;
+export const isRaisedWallItem = (x: Pick<WhFloorItem, "kind" | "elev">) => (!!ITEM_DEF[x.kind]?.wall && x.elev >= WALL_FREE_UNDER) || !!ITEM_DEF[x.kind]?.light;
 export const itemBlockers = (items: WhFloorItem[]) => items.filter((x) => !isRaisedWallItem(x)).map((x) => ({ id: x.id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth }));
 /** วางวัตถุนี้ได้ไหม: อยู่ในพื้น · ไม่ทับชั้นวาง/ผนัง/เสา/บันได/ที่เปิดประตู · ไม่ทับวัตถุอื่น (ยกเว้นของชิ้นเล็กวางบนโต๊ะ) */
 export function itemFits(x: WhFloorItem, items: WhFloorItem[], racks: Rect[], parts: WhFloorPart[], W: number, D: number): boolean {
@@ -700,13 +714,15 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     kind, label: String(v.label ?? "").trim().slice(0, 40),
     pos_x: r3(Math.max(0, num(v.pos_x, 0))), pos_y: r3(Math.max(0, num(v.pos_y, 0))),
     width: r3(clamp(num(v.width, def.w), 0.1, 30)), depth: r3(clamp(num(v.depth, def.d), 0.1, 30)),
-    height: r3(clamp(num(v.height, def.h), 0.05, 6)), elev: r3(clamp(num(v.elev, 0), 0, 3)),
+    height: r3(clamp(num(v.height, def.h), 0.05, 6)), elev: r3(clamp(num(v.elev, def.light?.elev ?? 0), 0, def.light ? 15 : 3)),
     rot: ((Math.round(num(v.rot, 0)) % 4) + 4) % 4,
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
     warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,
     parked: v.parked === true && canParkItem({ kind }),
+    watts: def.light ? Math.round(clamp(num(v.watts, def.light.watts), 1, 2000)) : null,
+    light_zone: def.light && typeof v.light_zone === "string" && v.light_zone.trim() ? v.light_zone.trim().slice(0, 30) : null,
   };
 }
 
@@ -990,7 +1006,7 @@ export const PARK_GAP = 1.5, PARK_MIN_W = 6;
 export type ParkArea = { x: number; y: number; w: number; d: number };
 export const isParked = (x: { parked?: boolean | null }) => !!x.parked;
 /** วัตถุที่ยกไปพักได้: ไม่ใช่ของติดผนัง / ตัวกั้น / ของชิ้นเล็กบนโต๊ะ (ชั้นวางพักได้ทุกตัว) */
-export const canParkItem = (x: Pick<WhFloorItem, "kind">) => { const d = ITEM_DEF[x.kind]; return !!d && !d.wall && !d.barrier && !d.small; };
+export const canParkItem = (x: Pick<WhFloorItem, "kind">) => { const d = ITEM_DEF[x.kind]; return !!d && !d.wall && !d.barrier && !d.small && !d.light; };
 const ceilHalf = (v: number) => Math.ceil(v * 2 - 1e-6) / 2;
 /** กรอบที่พักของชั้น (พิกัดเดียวกับพื้นชั้น) — โตตามของที่พักอยู่ */
 export function parkArea(W: number, D: number, parked: Rect[]): ParkArea {
@@ -1111,4 +1127,243 @@ export function draftApplyCheck(real: WhFloorSnapshot, draft: WhFloorSnapshot, b
     goods: binItems.filter((b) => b.rack_id === x.id || b.item_id === x.id).length + ("code" in x ? boxes.filter((b) => b.rack_id === x.id).length : 0),
   })).filter((x) => x.goods > 0);
   return { parked, parkedGoods: parked.reduce((s, x) => s + x.goods, 0), blocked };
+}
+
+// ══ ระบบแสง (2026-12-05 · เจ้าของเลือก แบบ C + ข้อเสนอ 1 คุณภาพภาพ · 2 แดดเข้าหน้าต่างตามทิศ/เวลา · 3 สวิตช์เป็นโซน · 4 เตือนช่องมืด) ══
+// ค่าความสว่างทั้งหมด = "ค่าประมาณ" (lux) ไว้วางแผนติดไฟ ไม่ใช่ค่าจากเครื่องวัด · ไม่นับแสงสะท้อนละเอียด (ใช้ค่าเฉลี่ยรวมแทน)
+
+export const isLamp = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.light;
+/** วัตต์ของโคม (ยังไม่ตั้ง = ค่าตั้งต้นของชนิด) */
+export function lampWatts(x: Pick<WhFloorItem, "kind" | "watts">): number {
+  const d = ITEM_DEF[x.kind]?.light;
+  return !d ? 0 : x.watts == null ? d.watts : Math.max(0, num(x.watts, d.watts));
+}
+/** ลูเมนของโคม = วัตต์ × ลูเมนต่อวัตต์ของชนิด */
+export function lampLumen(x: Pick<WhFloorItem, "kind" | "watts">): number {
+  const d = ITEM_DEF[x.kind]?.light;
+  return d ? lampWatts(x) * d.eff : 0;
+}
+/** ชื่อสวิตช์ของโคม (ว่าง = "ไม่มีสวิตช์") */
+export const NO_ZONE = "";
+export const lampZone = (x: Pick<WhFloorItem, "light_zone">) => (x.light_zone ?? "").trim();
+/** สวิตช์ทั้งหมดในชั้น: ชื่อ · จำนวนโคม · วัตต์รวม (เรียงชื่อ · ไม่มีสวิตช์อยู่ท้าย) */
+export function lightZones(items: Pick<WhFloorItem, "kind" | "watts" | "light_zone" | "parked">[]): { name: string; count: number; watts: number }[] {
+  const m = new Map<string, { name: string; count: number; watts: number }>();
+  for (const x of items) {
+    if (!isLamp(x) || x.parked) continue;
+    const z = lampZone(x), cur = m.get(z) ?? { name: z, count: 0, watts: 0 };
+    cur.count++; cur.watts += Math.round(lampWatts(x));
+    m.set(z, cur);
+  }
+  return [...m.values()].sort((a, b) => (a.name === NO_ZONE ? 1 : b.name === NO_ZONE ? -1 : a.name.localeCompare(b.name, "th", { numeric: true })));
+}
+/** ชื่อสวิตช์ถัดไป: "สวิตช์ 1", "สวิตช์ 2" … */
+export function nextZoneName(used: string[]): string {
+  const set = new Set(used);
+  for (let i = 1; i < 500; i++) if (!set.has(`สวิตช์ ${i}`)) return `สวิตช์ ${i}`;
+  return `สวิตช์ ${used.length + 1}`;
+}
+
+export type Vec3 = { x: number; y: number; z: number };
+export type LightLamp = { x: number; y: number; z: number; lumen: number };
+/** หน้าต่าง: จุดกลางบนผนัง (x, y) · ขอบล่าง/บนกระจก · กว้าง · ทิศที่หันเข้าห้อง (nx, ny) */
+export type LightWindow = { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number };
+export type LightBlocker = { x: number; y: number; w: number; d: number; h: number };
+export type LightScene = {
+  lamps: LightLamp[]; windows: LightWindow[]; blockers: LightBlocker[];
+  /** ทิศไปหาดวงอาทิตย์ (พิกัดผัง: x ขวา · y ลงล่างของผัง · z ขึ้น) · null = กลางคืน */
+  sun: Vec3 | null;
+  /** แสงข้างนอก (lux): ท้องฟ้า + แดดตรง */
+  outdoor: { sky: number; direct: number };
+  /** แสงสะท้อนเฉลี่ยทั้งห้อง (lux) */
+  indirect: number;
+};
+const GLASS_T = 0.6;        // แสงผ่านกระจก
+const REFLECT = 0.3;        // ส่วนที่สะท้อนกลับมาเป็นแสงรวมทั้งห้อง
+const LAT_TH = 13.75;       // กรุงเทพฯ
+
+/** ตำแหน่งดวงอาทิตย์ (ค่าประมาณ): มุมเงย el · ทิศ az (เรเดียน · วัดจากทิศเหนือตามเข็มนาฬิกา) */
+export function sunPosition(hour: number, month: number, latDeg = LAT_TH): { el: number; az: number } {
+  const rad = Math.PI / 180;
+  const doy = Math.round((Math.min(12, Math.max(1, month)) - 1) * 30.4 + 15);
+  const dec = 23.44 * rad * Math.sin(((2 * Math.PI) / 365) * (doy - 81));
+  const ha = (hour - 12) * 15 * rad, lat = latDeg * rad;
+  const sinEl = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
+  const el = Math.asin(Math.max(-1, Math.min(1, sinEl)));
+  const cosAz = (Math.sin(dec) - Math.sin(el) * Math.sin(lat)) / Math.max(1e-6, Math.cos(el) * Math.cos(lat));
+  let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
+  if (ha > 0) az = 2 * Math.PI - az;
+  return { el, az };
+}
+/** ทิศไปหาดวงอาทิตย์ในพิกัดผัง (northDeg = ทิศเหนืออยู่ตรงไหนของผัง ตามเข็มนาฬิกาจากด้านบน) · ใต้ขอบฟ้า = null */
+export function sunPlanDir(sun: { el: number; az: number }, northDeg: number): Vec3 | null {
+  if (sun.el <= 0.01) return null;
+  const a = sun.az + (northDeg * Math.PI) / 180;   // มุมบนผัง จากด้านบนตามเข็มนาฬิกา
+  const c = Math.cos(sun.el);
+  return { x: Math.sin(a) * c, y: -Math.cos(a) * c, z: Math.sin(sun.el) };
+}
+/** แสงข้างนอก (lux · ค่าประมาณท้องฟ้าโปร่งบางส่วน) */
+export function outdoorLight(sun: { el: number }): { sky: number; direct: number } {
+  const s = Math.max(0, Math.sin(sun.el));
+  return s <= 0 ? { sky: 0, direct: 0 } : { sky: Math.round(15000 * Math.pow(s, 0.7)), direct: Math.round(65000 * s) };
+}
+/** หน้าต่างในชั้น → ข้อมูลแสง (หันเข้าห้อง = ฝั่งกลางพื้น) */
+export function windowsOf(parts: Pick<WhFloorPart, "kind" | "pos_x" | "pos_y" | "width" | "depth" | "sill_h" | "height">[], W: number, D: number): LightWindow[] {
+  return parts.filter((p) => p.kind === "window").map((p) => {
+    const cx = p.pos_x + p.width / 2, cy = p.pos_y + p.depth / 2, horiz = p.width >= p.depth;
+    const { sill: z0, top: z1 } = openingVert(p);   // ความสูงกระจกจริงของแต่ละบาน (ปรับได้ในแผงหน้าต่าง)
+    return horiz
+      ? { x: cx, y: cy, z0, z1, w: p.width, nx: 0, ny: cy <= D / 2 ? 1 : -1 }
+      : { x: cx, y: cy, z0, z1, w: p.depth, nx: cx <= W / 2 ? 1 : -1, ny: 0 };
+  });
+}
+/** เส้นจาก a ไป b ทะลุกล่องไหนไหม (ไม่นับช่วงใกล้ปลายทั้งสอง) */
+function blocked(a: Vec3, b: Vec3, boxes: LightBlocker[]): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  for (const k of boxes) {
+    let t0 = 0.02, t1 = 0.98;
+    const slab = (o: number, d: number, lo: number, hi: number) => {
+      if (Math.abs(d) < 1e-9) return o > lo && o < hi;
+      let u = (lo - o) / d, v = (hi - o) / d; if (u > v) [u, v] = [v, u];
+      t0 = Math.max(t0, u); t1 = Math.min(t1, v); return t0 < t1;
+    };
+    if (slab(a.x, dx, k.x, k.x + k.w) && slab(a.y, dy, k.y, k.y + k.d) && slab(a.z, dz, 0, k.h)) return true;
+  }
+  return false;
+}
+/** แสงรวมทั้งห้อง (lux) = ลูเมนที่เข้าห้องทั้งหมด × สะท้อน ÷ พื้นที่ */
+export function indirectLux(lamps: LightLamp[], windows: LightWindow[], sun: Vec3 | null, outdoor: { sky: number; direct: number }, area: number): number {
+  let lm = lamps.reduce((s, l) => s + l.lumen, 0);
+  for (const w of windows) {
+    const A = w.w * (w.z1 - w.z0);
+    const sunIn = sun ? Math.max(0, -(w.nx * sun.x + w.ny * sun.y)) : 0;
+    lm += A * GLASS_T * (outdoor.sky / 2 + outdoor.direct * sunIn);
+  }
+  return Math.round((lm * REFLECT) / Math.max(1, area));
+}
+/** ความสว่าง (lux) ที่จุด p บนผิวที่หันไปทาง n (n = {0,0,1} = พื้น) */
+export function illuminanceAt(p: Vec3, n: Vec3, sc: LightScene, occlude = true): number {
+  let e = sc.indirect * (n.z > 0.5 ? 1 : 0.6);
+  for (const l of sc.lamps) {
+    const dx = l.x - p.x, dy = l.y - p.y, dz = l.z - p.z;
+    if (dz <= 0.05) continue;
+    const r2 = dx * dx + dy * dy + dz * dz, r = Math.sqrt(r2);
+    const cosR = (n.x * dx + n.y * dy + n.z * dz) / r;
+    if (cosR <= 0) continue;
+    if (occlude && sc.blockers.length && blocked(p, l, sc.blockers)) continue;
+    e += (l.lumen / Math.PI) * (dz / r) * cosR / r2;
+  }
+  for (const w of sc.windows) {
+    const A = w.w * (w.z1 - w.z0);
+    const cz = (w.z0 + w.z1) / 2;
+    const vx = p.x - w.x, vy = p.y - w.y, vz = p.z - cz;
+    const r2 = Math.max(A, vx * vx + vy * vy + vz * vz), r = Math.sqrt(r2);
+    const cosW = (w.nx * vx + w.ny * vy) / r;
+    const cosR = -(n.x * vx + n.y * vy + n.z * vz) / r;
+    if (cosW > 0 && cosR > 0) e += ((sc.outdoor.sky / 2) * GLASS_T / Math.PI) * A * cosW * cosR / r2;
+    // แดดตรง: เส้นจากจุดนี้ไปหาดวงอาทิตย์ลอดช่องหน้าต่างไหม
+    const s = sc.sun;
+    if (!s) continue;
+    const sn = w.nx * s.x + w.ny * s.y;
+    if (sn >= -1e-6) continue;   // แดดอยู่ฝั่งในห้อง = ไม่เข้าหน้าต่างนี้
+    const t = (w.nx * (w.x - p.x) + w.ny * (w.y - p.y)) / sn;
+    if (t <= 0) continue;
+    const qx = p.x + s.x * t, qy = p.y + s.y * t, qz = p.z + s.z * t;
+    const along = Math.abs(w.nx ? qy - w.y : qx - w.x);
+    if (along > w.w / 2 || qz < w.z0 || qz > w.z1) continue;
+    const cs = n.x * s.x + n.y * s.y + n.z * s.z;
+    if (cs > 0 && !(occlude && sc.blockers.length && blocked(p, { x: qx, y: qy, z: qz }, sc.blockers))) e += sc.outdoor.direct * GLASS_T * cs;
+  }
+  return e;
+}
+/** แผนที่ความสว่างของพื้น: ช่องละ step ม. · values = lux (แถว × คอลัมน์) · darkPct = % พื้นที่ต่ำกว่าเกณฑ์ */
+export function floorLux(sc: LightScene, W: number, D: number, threshold: number, step = 0.5): { cols: number; rows: number; step: number; values: number[]; max: number; darkPct: number } {
+  const cols = Math.max(1, Math.ceil(W / step)), rows = Math.max(1, Math.ceil(D / step));
+  // งานหนักเกิน (ชิ้นเยอะมาก) = ไม่คิดเงาบัง เพื่อไม่ให้หน้าค้าง
+  const occlude = cols * rows * (sc.lamps.length + sc.windows.length) * sc.blockers.length < 6e6;
+  const values: number[] = new Array(cols * rows);
+  let max = 0, dark = 0, inside = 0;
+  const up = { x: 0, y: 0, z: 1 };
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const p = { x: Math.min(W, (i + 0.5) * step), y: Math.min(D, (j + 0.5) * step), z: 0.01 };
+    const under = sc.blockers.some((k) => p.x > k.x && p.x < k.x + k.w && p.y > k.y && p.y < k.y + k.d);
+    const v = Math.round(illuminanceAt(p, up, sc, occlude));
+    values[j * cols + i] = under ? -1 : v;
+    if (under) continue;
+    inside++; if (v < threshold) dark++; if (v > max) max = v;
+  }
+  return { cols, rows, step, values, max, darkPct: inside ? Math.round((dark / inside) * 100) : 0 };
+}
+/** สีแผนที่ความสว่าง: มืด (น้ำเงิน) → เขียว → ส้ม → สว่างมาก (ครีม) · ref = ค่าที่ถือว่า "สว่างพอดี" */
+export function luxColor(lux: number, ref: number): [number, number, number] {
+  const stops: [number, number, number][] = [[24, 95, 165], [29, 158, 117], [239, 159, 39], [250, 238, 218]];
+  const v = Math.max(0, Math.min(0.999, lux / (ref * 2))) * 3, i = Math.floor(v), f = v - i, a = stops[i], b = stops[i + 1];
+  return [Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f)];
+}
+/** เกณฑ์ "หยิบของสบาย" เริ่มต้น (lux · ตามแนวทางคลังสินค้าทั่วไป 150-300) */
+export const DEFAULT_LUX_MIN = 200;
+
+export type DarkBin = { holderId: string; kind: "rack" | "item"; level: number; bin: number; lux: number };
+/**
+ * ช่องที่มืดเกินหยิบของสบาย (ข้อเสนอ 4): วัดที่หน้าช่อง (กลางช่อง ครึ่งความสูงระดับ) ทั้งสองฝั่งของชั้นวาง เอาฝั่งที่สว่างกว่า
+ *   ระนาบวัดเอียง 45° (หันออกจากช่อง + ขึ้นฟ้า) = มุมที่คนก้มมองของ/ป้ายในช่อง — วัดตั้งตรงล้วนจะมืดเกินจริงใต้โคมสูง
+ * ตู้ = ฝั่งหน้าตู้ฝั่งเดียว · ชั้นเลื่อนบนรางยังไม่นับ (ตู้ย่อยเลื่อนได้)
+ */
+export function darkBins(racks: WhRack[], items: WhFloorItem[], sc: LightScene, threshold: number): DarkBin[] {
+  const out: DarkBin[] = [];
+  const BASE = 0.1, T = Math.SQRT1_2;
+  const tilt = (n: Vec3): Vec3 => ({ x: n.x * T, y: n.y * T, z: T });
+  for (const r of racks) {
+    if (r.parked) continue;
+    const hs = rackLevelHeights(r), along = r.width >= r.depth, len = along ? r.width : r.depth, seg = len / Math.max(1, r.bins);
+    let z = BASE;
+    for (let l = 0; l < r.levels; l++) {
+      const pz = z + hs[l] / 2;
+      for (let b = 0; b < r.bins; b++) {
+        const c = (b + 0.5) * seg;
+        const faces: [Vec3, Vec3][] = along
+          ? [[{ x: r.pos_x + c, y: r.pos_y - 0.02, z: pz }, { x: 0, y: -1, z: 0 }], [{ x: r.pos_x + c, y: r.pos_y + r.depth + 0.02, z: pz }, { x: 0, y: 1, z: 0 }]]
+          : [[{ x: r.pos_x - 0.02, y: r.pos_y + c, z: pz }, { x: -1, y: 0, z: 0 }], [{ x: r.pos_x + r.width + 0.02, y: r.pos_y + c, z: pz }, { x: 1, y: 0, z: 0 }]];
+        const lux = Math.round(Math.max(...faces.map(([p, n]) => illuminanceAt(p, tilt(n), sc))));
+        if (lux < threshold) out.push({ holderId: r.id, kind: "rack", level: l + 1, bin: b + 1, lux });
+      }
+      z += hs[l];
+    }
+  }
+  const FRONT: Record<number, Vec3> = { 0: { x: 0, y: 1, z: 0 }, 1: { x: -1, y: 0, z: 0 }, 2: { x: 0, y: -1, z: 0 }, 3: { x: 1, y: 0, z: 0 } };
+  for (const it of items) {
+    const def = ITEM_DEF[it.kind];
+    if (!def?.storage || it.kind === "mobile_shelf" || it.parked) continue;
+    const n = FRONT[it.rot] ?? FRONT[0], lh = it.height / Math.max(1, it.levels);
+    const span = it.rot % 2 ? it.depth : it.width;
+    for (let l = 0; l < it.levels; l++) for (let b = 0; b < it.bins; b++) {
+      const c = ((b + 0.5) / it.bins) * span;
+      const fx = n.x > 0 ? it.pos_x + it.width + 0.02 : n.x < 0 ? it.pos_x - 0.02 : it.pos_x + c;
+      const fy = n.y > 0 ? it.pos_y + it.depth + 0.02 : n.y < 0 ? it.pos_y - 0.02 : it.pos_y + c;
+      const lux = Math.round(illuminanceAt({ x: fx, y: fy, z: it.elev + (l + 0.5) * lh }, tilt(n), sc));
+      if (lux < threshold) out.push({ holderId: it.id, kind: "item", level: l + 1, bin: b + 1, lux });
+    }
+  }
+  return out.sort((a, b) => a.lux - b.lux);
+}
+/**
+ * ฉากแสงของชั้น: โคมที่เปิด (ตามสวิตช์) + หน้าต่าง + ดวงอาทิตย์ตามเวลา/เดือน/ทิศเหนือ + ของที่บังแสง (ชั้นวาง/ตู้ทึบ)
+ * offZones = ชื่อสวิตช์ที่ปิดอยู่
+ */
+export function lightScene(o: {
+  racks: WhRack[]; items: WhFloorItem[]; parts: WhFloorPart[]; W: number; D: number;
+  hour: number; month: number; northDeg: number; offZones: string[];
+}): LightScene {
+  const off = new Set(o.offZones);
+  const lamps: LightLamp[] = o.items.filter((x) => isLamp(x) && !x.parked && !off.has(lampZone(x)))
+    .map((x) => ({ x: x.pos_x + x.width / 2, y: x.pos_y + x.depth / 2, z: x.elev, lumen: lampLumen(x) }));
+  const windows = windowsOf(o.parts, o.W, o.D);
+  const sp = sunPosition(o.hour, o.month);
+  const sun = sunPlanDir(sp, o.northDeg);
+  const outdoor = outdoorLight(sp);
+  const blockers: LightBlocker[] = [
+    ...o.racks.filter((r) => !r.parked).map((r) => ({ x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, h: rackLevelHeights(r).reduce((s, h) => s + h, 0.15) })),
+    ...o.items.filter((x) => !x.parked && !isLamp(x) && x.height >= 1.2 && !ITEM_DEF[x.kind]?.wall).map((x) => ({ x: x.pos_x, y: x.pos_y, w: x.width, d: x.depth, h: x.elev + x.height })),
+  ];
+  return { lamps, windows, blockers, sun, outdoor, indirect: indirectLux(lamps, windows, sun, outdoor, o.W * o.D) };
 }

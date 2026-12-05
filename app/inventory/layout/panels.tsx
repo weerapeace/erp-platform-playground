@@ -27,7 +27,7 @@ import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   PART_KIND_LABEL, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
-  ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
+  ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
@@ -492,7 +492,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     if (item) return (
       <div className="space-y-3">
         {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxSizes} api={api} />}
-        <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} />
+        <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} zones={lightZones(tree.items.filter((x) => x.floor_id === item.floor_id)).map((z) => z.name).filter(Boolean)} />
         {holderOf(tree, item.id) && building && (
           <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(item.id, l, b, "item")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
@@ -923,7 +923,7 @@ function LibraryCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
-function ItemCard({ item, api, head, snap, stockZones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number; stockZones?: WhStockZone[] }) {
+function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
   const st = Math.min(snap, 0.1);
@@ -952,8 +952,22 @@ function ItemCard({ item, api, head, snap, stockZones = [] }: { item: WhFloorIte
         </label>
       )}
       {def.wall && <NumField label="สูงจากพื้น" unit="ม." value={item.elev} step={0.05} min={0} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
-      {!def.wall && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
-      <p className="text-xs text-slate-500">{def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
+      {def.light && (
+        <>
+          <NumField label="กำลังไฟ" unit="วัตต์" value={item.watts ?? def.light.watts} step={1} min={1} max={2000} onCommit={(v) => api.updateItem(item.id, { watts: v }, "ตั้งวัตต์โคมไฟ")} />
+          <NumField label="ความสูงติดตั้ง" unit="ม." value={item.elev} step={0.1} min={1.5} max={15} onCommit={(v) => api.updateItem(item.id, { elev: v }, "ตั้งความสูงโคมไฟ")} />
+          <label className="mt-1 block text-sm text-slate-500">สวิตช์ (เปิด-ปิดพร้อมกัน)
+            <select className={`${input} mt-0.5`} value={item.light_zone ?? ""} onChange={(e) => api.updateItem(item.id, { light_zone: e.target.value === "__new" ? nextZoneName(zones) : e.target.value || null }, "ตั้งสวิตช์โคมไฟ")}>
+              <option value="">— ไม่อยู่ในสวิตช์ไหน —</option>
+              {zones.map((z) => <option key={z} value={z}>{z}</option>)}
+              <option value="__new">+ สวิตช์ใหม่</option>
+            </select>
+          </label>
+          <p className="text-xs text-slate-500">ประมาณ {Math.round(lampLumen(item)).toLocaleString("th-TH")} ลูเมน · เปิดโหมดแสงในแผง "แสง" เพื่อดูแสงจริง/แผนที่ความสว่าง · ตั้งชื่อ/ลบสวิตช์ได้ที่แผงแสง</p>
+        </>
+      )}
+      {!def.wall && !def.light && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
+      <p className="text-xs text-slate-500">{def.light ? "ลากในภาพเพื่อย้าย (ลอยอยู่ที่เพดาน ไม่กันพื้น) · Ctrl+D ทำสำเนาไว้เรียงเป็นแถว" : def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
       <div className={`mt-2 grid gap-2 ${def.wall ? "grid-cols-2" : "grid-cols-3"}`}>
         {!def.wall && <button type="button" className={btn} onClick={() => api.rotateItem(item.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>}
         <button type="button" className={btn} onClick={() => api.duplicateItem(item.id)} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>

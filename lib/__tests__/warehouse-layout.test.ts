@@ -8,6 +8,7 @@ import {
   itemElevation, itemFits, cleanItem, mobileUnits, mobileUnitCode, nextItemCode, PACK_TABLE_H, type WhFloorItem,
   boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
   parkArea, parkSpot, toStage, inPark, canParkItem, parkedOfFloor, withFloorSnapshot, nextDraftLabel, compareDraft, draftSummary, draftHasChanges, draftApplyCheck, goodsCount, PARK_GAP, PARK_MIN_W,
+  lightScene, lightZones, nextZoneName, lampLumen, illuminanceAt, sunPosition, sunPlanDir, outdoorLight, windowsOf, floorLux, luxColor, darkBins,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
 import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, type WhBinItem } from "@/lib/warehouse-layout";
@@ -518,5 +519,83 @@ describe("ความสูงหน้าต่าง/ประตู", () => 
     expect(cleanOpeningHeights("door", { sill_h: 1, height: 5 })).toEqual({ sill_h: null, height: 2.8 });
     expect(cleanOpeningHeights("column", { sill_h: 1, height: 1 })).toEqual({ sill_h: null, height: null });
     expect(cleanPart({ kind: "window", width: 1.2, depth: 0.2 }).sill_h).toBeNull();
+  });
+});
+
+describe("ผังคลัง: ระบบแสง (โคม · สวิตช์ · แดดตามเวลา · แผนที่ความสว่าง · ช่องมืด)", () => {
+  const W = 10, D = 8;
+  const lamp = (id: string, x: number, y: number, extra: Partial<WhFloorItem> = {}): WhFloorItem =>
+    ({ id, floor_id: "f", kind: "lamp_panel", label: "", pos_x: x, pos_y: y, width: 0.6, depth: 0.6, height: 0.05, elev: 2.8, rot: 0, color: null, levels: 1, bins: 1, watts: 40, light_zone: null, ...extra });
+  const scene = (items: WhFloorItem[], o: Partial<{ hour: number; month: number; northDeg: number; offZones: string[]; parts: WhFloorPart[]; racks: WhRack[] }> = {}) =>
+    lightScene({ racks: o.racks ?? [], items, parts: o.parts ?? [], W, D, hour: o.hour ?? 22, month: o.month ?? 6, northDeg: o.northDeg ?? 0, offZones: o.offZones ?? [] });
+
+  it("โคม: ลูเมน = วัตต์ × ประสิทธิภาพ · cleanItem เก็บวัตต์/สวิตช์เฉพาะโคม · โคมไม่กินพื้น", () => {
+    expect(lampLumen({ kind: "lamp_panel", watts: 40 })).toBe(4000);
+    expect(lampLumen({ kind: "lamp_highbay", watts: null })).toBe(13000);
+    const c = cleanItem({ kind: "lamp_tube", watts: 5000, light_zone: "  สวิตช์ A  " });
+    expect(c.watts).toBe(2000); expect(c.light_zone).toBe("สวิตช์ A"); expect(c.elev).toBe(2.8);
+    expect(cleanItem({ kind: "worktable", watts: 40, light_zone: "x" }).watts).toBeNull();
+    expect(isRaisedWallItem({ kind: "lamp_panel", elev: 2.8 })).toBe(true);
+    expect(canParkItem(lamp("l", 1, 1))).toBe(false);
+  });
+
+  it("สวิตช์: นับโคม/วัตต์ต่อสวิตช์ (ไม่มีสวิตช์ไว้ท้าย · ไม่นับที่พัก) · ชื่อถัดไปไม่ซ้ำ", () => {
+    const z = lightZones([lamp("a", 1, 1, { light_zone: "หน้า" }), lamp("b", 3, 1, { light_zone: "หน้า", watts: 20 }), lamp("c", 5, 1), lamp("d", 7, 1, { light_zone: "หน้า", parked: true })]);
+    expect(z).toEqual([{ name: "หน้า", count: 2, watts: 60 }, { name: "", count: 1, watts: 40 }]);
+    expect(nextZoneName(["สวิตช์ 1", "สวิตช์ 2"])).toBe("สวิตช์ 3");
+  });
+
+  it("ปิดสวิตช์ = โคมนั้นไม่ให้แสง · ใต้โคมสว่างกว่ามุมห้อง", () => {
+    const items = [lamp("a", 4.7, 3.7, { light_zone: "A" })];
+    const on = scene(items), off = scene(items, { offZones: ["A"] });
+    expect(on.lamps).toHaveLength(1); expect(off.lamps).toHaveLength(0);
+    const up = { x: 0, y: 0, z: 1 };
+    const under = illuminanceAt({ x: 5, y: 4, z: 0 }, up, on), corner = illuminanceAt({ x: 0.2, y: 0.2, z: 0 }, up, on);
+    expect(under).toBeGreaterThan(150); expect(corner).toBeLessThan(under / 3);
+    expect(illuminanceAt({ x: 5, y: 4, z: 0 }, up, off)).toBe(0);
+  });
+
+  it("ดวงอาทิตย์: เที่ยงสูง · กลางคืนไม่มี · หมุนทิศเหนือแล้วทิศแดดในผังหมุนตาม", () => {
+    const noon = sunPosition(12, 6), night = sunPosition(22, 6);
+    expect(noon.el).toBeGreaterThan(1.2); expect(night.el).toBeLessThan(0);
+    expect(sunPlanDir(night, 0)).toBeNull();
+    expect(outdoorLight(night)).toEqual({ sky: 0, direct: 0 });
+    const am = sunPosition(8, 3);
+    const d0 = sunPlanDir(am, 0)!, d90 = sunPlanDir(am, 90)!;
+    expect(d0.x).toBeGreaterThan(0.5);               // เช้า แดดมาจากตะวันออก = ขวาของผัง (เหนืออยู่บน)
+    expect(d90.y).toBeGreaterThan(0.5);              // เหนือหมุนไปขวา → ตะวันออกอยู่ล่างผัง
+  });
+
+  it("หน้าต่างหันเข้าห้อง · กลางวันพื้นหลังหน้าต่างสว่างกว่าฝั่งตรงข้าม · ชั้นวางบังแสงได้", () => {
+    const parts = [{ id: "w", floor_id: "f", kind: "window", pos_x: 4, pos_y: 0, width: 2, depth: 0.15 } as unknown as WhFloorPart];
+    expect(windowsOf(parts, W, D)[0]).toMatchObject({ nx: 0, ny: 1, w: 2 });
+    const sc = scene([], { parts, hour: 10, month: 3 });
+    const up = { x: 0, y: 0, z: 1 };
+    expect(illuminanceAt({ x: 5, y: 1, z: 0 }, up, sc)).toBeGreaterThan(illuminanceAt({ x: 5, y: 7.5, z: 0 }, up, sc));
+    const items = [lamp("a", 1.7, 3.7)];
+    const wall = { id: "r", floor_id: "f", code: "R-01", pos_x: 3, pos_y: 2, width: 0.6, depth: 4, levels: 4, bins: 2, warehouse_id: null } as unknown as WhRack;
+    const open = scene(items), shaded = scene(items, { racks: [wall] });
+    const p = { x: 6, y: 4, z: 0.5 }, toLamp = { x: -1, y: 0, z: 0 };
+    expect(illuminanceAt(p, toLamp, shaded)).toBeLessThan(illuminanceAt(p, toLamp, open));
+  });
+
+  it("แผนที่ความสว่าง: ใต้ชั้นวาง = -1 · นับ % พื้นที่มืด · สีไล่จากน้ำเงินถึงครีม", () => {
+    const rack = { id: "r", floor_id: "f", code: "R-01", pos_x: 0, pos_y: 0, width: 2, depth: 1, levels: 3, bins: 2, warehouse_id: null } as unknown as WhRack;
+    const fl = floorLux(scene([lamp("a", 6.8, 4.8, { kind: "lamp_highbay", watts: 150, elev: 4.5 })], { racks: [rack] }), W, D, 200, 1);
+    expect(fl.cols).toBe(10); expect(fl.rows).toBe(8);
+    expect(fl.values[0]).toBe(-1);
+    expect(fl.darkPct).toBeGreaterThan(0); expect(fl.darkPct).toBeLessThan(100);
+    expect(luxColor(0, 200)).toEqual([24, 95, 165]);
+    expect(luxColor(10000, 200)[0]).toBeGreaterThan(240);
+  });
+
+  it("ช่องมืด: ชั้นวางไกลโคมติดรายการ เรียงมืดสุดก่อน · มีโคมเหนือหัว = ไม่ติด", () => {
+    const rack = { id: "r", floor_id: "f", code: "R-01", pos_x: 8, pos_y: 6, width: 1.8, depth: 0.6, levels: 2, bins: 2, warehouse_id: null } as unknown as WhRack;
+    const far = darkBins([rack], [], scene([lamp("a", 0.2, 0.2, { watts: 10 })]), 200);
+    expect(far).toHaveLength(4);
+    expect(far[0].lux).toBeLessThanOrEqual(far[3].lux);
+    expect(far[0]).toMatchObject({ holderId: "r", kind: "rack" });
+    const lit = darkBins([rack], [], scene([lamp("a", 8.6, 4.8, { kind: "lamp_highbay", watts: 150, elev: 4.5 }), lamp("b", 8.6, 7.2, { kind: "lamp_highbay", watts: 150, elev: 4.5 })]), 200);
+    expect(lit).toHaveLength(0);
   });
 });

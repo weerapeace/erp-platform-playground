@@ -63,6 +63,7 @@ const labelOf = (kind: TK, r: Row) => kind === "item" ? String(r.label || ITEM_D
 const numify = <X extends Row>(r: X): X => {
   const out: Row = { ...r };
   for (const k of ["pos_x", "pos_y", "width", "depth", "grid_w", "grid_d", "height", "elev"]) if (k in out) out[k] = Number(out[k]);
+  if (out.watts != null) out.watts = Number(out.watts);   // numeric อาจมาเป็นข้อความ · ว่าง = ใช้ค่าตั้งต้นของชนิดโคม
   if (Array.isArray(out.level_heights)) out.level_heights = (out.level_heights as unknown[]).map(Number);
   return out as X;
 };

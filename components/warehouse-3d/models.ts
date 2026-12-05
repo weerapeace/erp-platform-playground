@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles } from "./engine";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP,
-  parkArea, toStage, type ParkArea,
+  parkArea, toStage, lampZone, lampWatts, type ParkArea,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
 } from "@/lib/warehouse-layout";
@@ -68,6 +68,8 @@ type Opts = {
   binItems?: WhBinItem[];
   /** แสดงที่พักชั้นวาง (เส้นประข้างตึก) · ชิ้น parked วาดในที่พักเสมอ · true = โชว์กรอบแม้ยังว่าง (โหมดจัดผัง) */
   park?: boolean;
+  /** โหมดแสงจริง: โคมที่เปิด (สวิตช์ไม่อยู่ใน off) = เรืองแสง · null = ภาพปกติ (โคมสีขาวธรรมดา) */
+  lit?: { off: string[] } | null;
 };
 /** สีก้อนของที่วางตรงในช่อง */
 const GOODS = "#5DCAA5";
@@ -656,6 +658,21 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "wall_extinguisher": {
       add(W0 / 2 - 0.06, 0, H * 0.55, 0.12, 0.03, 0.08, DARK);
       add(0.02, 0.03, 0, W0 - 0.04, D0 - 0.05, H * 0.85, c); add(W0 / 2 - 0.03, D0 / 2 - 0.03, H * 0.85, 0.06, 0.06, H * 0.15, DARK);
+      break;
+    }
+    // โคมไฟเพดาน (ระบบแสง 2026-12-05): ตัวโคม + หน้าโคมด้านล่าง · โหมดแสงจริง: เปิด = เรืองแสง · ปิด = เทา
+    case "lamp_tube": case "lamp_panel": case "lamp_highbay": {
+      const on = !!o.lit && !o.lit.off.includes(lampZone(it));
+      const face = on ? "#FFF6E0" : o.lit ? "#8A877F" : "#FBFAF6";
+      if (it.kind === "lamp_highbay") {
+        add(W0 * 0.3, D0 * 0.3, H * 0.55, W0 * 0.4, D0 * 0.4, H * 0.45, METAL);
+        add(0, 0, 0.02, W0, D0, H * 0.55, c, { edges: true });
+        add(W0 * 0.08, D0 * 0.08, 0, W0 * 0.84, D0 * 0.84, 0.02, face, { glow: on });
+      } else {
+        add(0, 0, 0.012, W0, D0, H - 0.012, c, { edges: true });
+        add(W0 * 0.03, D0 * 0.18, 0, W0 * 0.94, D0 * 0.64, 0.012, face, { glow: on });
+      }
+      if (o.lit && (sel || hit)) labels.push({ text: `${lampWatts(it)}W${lampZone(it) ? ` · ${lampZone(it)}` : ""}`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 - 0.3, size: 0.4 });
       break;
     }
   }

@@ -7,6 +7,8 @@
  *   - model.handles = จุดจับของตัวที่เลือก (สี่เหลี่ยมที่ขอบ = ยืด/หด · วงกลม = หมุน 90°) · ขนาดคงที่บนจอ
  *   - มุมมองบน 2D (setTopView) = กล้องมองตรงลง ไม่มีมุมเอียง (ลากพื้นว่าง = เลื่อน)
  *   - วาดเฉพาะตอนมีอะไรเปลี่ยน (ไม่วนวาดตลอด → ไม่กินแบต)
+ *   - model.lighting = โหมดแสงจริง (2026-12-05): โคมไฟส่องลง + แดดลอดหน้าต่าง + แสงรวมทั้งห้อง หน่วยเป็น lux (แสงแบบฟิสิกส์ของ three)
+ *     model.heat = แผนที่ความสว่างวางบนพื้น · model.quality = ต่ำ/กลาง/สูง (ความละเอียดจอ · จำนวนไฟ · เงา)
  * เมาส์: ลากซ้าย = หมุน · ลากขวา/Shift = เลื่อน · ล้อ = ซูม · Shift+คลิก = เลือกเพิ่ม · นิ้ว: 1 นิ้ว = หมุน · 2 นิ้ว = ซูม+เลื่อน
  * เครื่องมือ (setTool · รอบ 2 เจ้าของเลือก 2026-12-02): select = ลากชิ้นย้าย · hand = ลากเลื่อนภาพ · orbit = ลากหมุนมุมมอง
  *   resize = จุดจับยืด/หด (ลากตัวชิ้นไม่ขยับ) · measure = ลากวัดระยะบนพื้น · wall = ลากวาดผนังภายใน (onDrawWall)
@@ -24,6 +26,8 @@ export type StageBox = {
   pick?: string; dragId?: string;
   /** ผนังรอบตึกด้านนี้ (n/s/e/w) — โหมดผนังเต็ม: ด้านที่หันเข้ากล้องโปร่งเอง */
   fade?: HandleEdge;
+  /** เรืองแสงเอง (โคมไฟที่เปิด) — ไม่ขึ้นกับแสงในฉาก */
+  glow?: boolean;
 };
 export type StagePlate = { x: number; y: number; z: number; w: number; d: number; color: string; opacity?: number; outline?: "sel" | "hit" | null; pick?: string; dragId?: string; grid?: boolean; fade?: HandleEdge };
 export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
@@ -56,7 +60,24 @@ export type StageModel = {
   boxSelect?: boolean;
   /** ถือของติดเมาส์ไปวาง (ขนาดฐาน + สูง · at = จุดเริ่มของเงา) · null = ไม่ได้ถือ */
   placing?: { w: number; d: number; h: number; at?: { x: number; y: number } } | null;
+  /** โหมดแสงจริง · null = แสงปกติ (สว่างเท่ากันทั้งภาพ) */
+  lighting?: StageLighting | null;
+  /** แผนที่ความสว่างบนพื้น (rgba แถวละ cols จุด · alpha 0 = ไม่ระบาย) */
+  heat?: StageHeat | null;
+  /** คุณภาพภาพ (ข้อเสนอ 1) · ค่าเริ่ม mid */
+  quality?: StageQuality;
 };
+export type StageQuality = "low" | "mid" | "high";
+export type StageLighting = {
+  lamps: { x: number; y: number; z: number; lumen: number }[];
+  windows: { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number }[];
+  /** ทิศไปหาดวงอาทิตย์ (พิกัดผัง) · null = กลางคืน */
+  sun: { x: number; y: number; z: number } | null;
+  outdoor: { sky: number; direct: number };
+  /** แสงรวมทั้งห้อง (lux) */
+  indirect: number;
+};
+export type StageHeat = { x: number; y: number; w: number; d: number; cols: number; rows: number; rgba: Uint8ClampedArray };
 export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail" | "box";
 /** ความหนาผนังที่วาดด้วยเครื่องมือ "วาดผนัง" (เมตร · ตรงกับ WALL_T ใน lib/warehouse-layout) */
 const DRAW_WALL_T = 0.2;
@@ -118,13 +139,16 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 4000);
   let top = false;
   const cam = () => (top ? ortho : persp);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xd9d6cc, 0.75));
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd9d6cc, 0.75);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffffff, 0.65);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0005;
   scene.add(sun); scene.add(sun.target);
   const root = new THREE.Group(); scene.add(root);
   const overlay = new THREE.Group(); scene.add(overlay);   // จุดจับ + กรอบพรีวิวตอนยืด (ไม่ถูกบังด้วยชั้นวาง)
   const measureG = new THREE.Group(); scene.add(measureG);   // เส้นวัดระยะ (อยู่จนวัดใหม่/เปลี่ยนเครื่องมือ)
+  const lightG = new THREE.Group(); scene.add(lightG);       // ไฟในโหมดแสงจริง (โคม + แดดลอดหน้าต่าง)
+  let lit = false, quality: StageQuality = "mid";
   let tool: StageTool = "select";
   let measure: { a: { x: number; y: number }; b: { x: number; y: number } } | null = null;
 
@@ -144,7 +168,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const snapV = (v: number) => { const s = snapStep(); return Math.round(Math.round(v / s) * s * 1000) / 1000; };
 
   let raf = 0;
-  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; renderer.render(scene, cam()); }); };
+  // โหมดแสงจริงใช้ปรับแสงแบบกล้อง → ป้าย/เส้น/จุดจับ (ไม่ใช่ผิววัตถุ) ต้องไม่ถูกปรับ ไม่งั้นมืด/ซีด
+  const keepUnlit = () => scene.traverse((o: Three) => {
+    const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of ms) if (!m.isMeshStandardMaterial && m.toneMapped !== false) { m.toneMapped = false; m.needsUpdate = true; }
+  });
+  const render = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (lit) keepUnlit(); renderer.render(scene, cam()); }); };
 
   /** ความสูงของภาพที่เห็นบนจอ (เมตร ณ จุดที่มอง) — ใช้ทำให้จุดจับ/ป้ายขนาดคงที่ และกล้อง 2D */
   const viewH = () => 2 * orbit.radius * Math.tan((persp.fov * Math.PI) / 360);
@@ -242,7 +271,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function addBox(b: StageBox) {
     const geo = new THREE.BoxGeometry(Math.max(b.w, 0.01), Math.max(b.h, 0.01), Math.max(b.d, 0.01));
     const op = b.opacity ?? 1;
-    const mat = new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
+    const mat = b.glow
+      ? new THREE.MeshBasicMaterial({ color: b.color, transparent: op < 1, opacity: op })
+      : new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
     const mesh = new THREE.Mesh(geo, mat);
     if (b.fade) { mat.transparent = true; fades.push({ obj: mesh, side: b.fade, op }); }
     mesh.position.copy(W(b.x + b.w / 2, b.y + b.d / 2, b.z + b.h / 2));
@@ -461,6 +492,64 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   }
   const placing = () => !!(model?.editable && model.placing && tool === "select");
 
+  // ── โหมดแสงจริง ─────────────────────────────────────────────────────────
+  const Q = { low: { px: 1, lamps: 10, lampShadow: 0, winShadow: 0, map: 1024 }, mid: { px: 2, lamps: 20, lampShadow: 2, winShadow: 1, map: 2048 }, high: { px: 2, lamps: 32, lampShadow: 6, winShadow: 2, map: 2048 } } as const;
+  const REF_LUX = 220;   // ความสว่างที่ภาพดู "พอดี"
+  function clearLights() { for (const l of [...lightG.children]) { lightG.remove(l); l.shadow?.map?.dispose(); l.dispose?.(); } }
+  function applyQuality(q: StageQuality) {
+    if (q === quality && renderer.getPixelRatio() === Math.min(window.devicePixelRatio || 1, Q[q].px)) return;
+    quality = q;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q[q].px));
+    sun.shadow.mapSize.set(Q[q].map, Q[q].map); sun.shadow.map?.dispose(); sun.shadow.map = null;
+    size();
+  }
+  function applyLighting(m: StageModel) {
+    applyQuality(m.quality ?? "mid");
+    clearLights();
+    const L = m.lighting;
+    lit = !!L;
+    renderer.physicallyCorrectLights = lit;
+    renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = lit ? (Math.PI * 1.5) / REF_LUX : 1;
+    if (!L) { hemi.intensity = 0.75; hemi.color.set(0xffffff); hemi.groundColor.set(0xd9d6cc); sun.intensity = 0.65; scene.background = null; return; }
+    const q = Q[quality];
+    // ไม่มีหลังคา → ปิดแดดส่องทั้งภาพ เหลือแสงรวมทั้งห้อง (lux) + แดดลอดหน้าต่าง + โคมไฟ
+    sun.intensity = 0;
+    hemi.intensity = Math.max(2, L.indirect); hemi.color.set(L.sun ? 0xf4f7ff : 0xfff2e0); hemi.groundColor.set(0x8a877f);
+    scene.background = new THREE.Color(L.outdoor.sky > 1500 ? 0xdfe7ee : L.outdoor.sky > 0 ? 0x9aa6b5 : 0x1d2230);
+    const cx = m.area.w / 2, cy = m.area.d / 2;
+    const lamps = [...L.lamps].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy)).slice(0, q.lamps);
+    lamps.forEach((lp, i) => {
+      // โคมส่องลง: กระจายแสงแบบ cos (ใกล้เคียงโคมทั่วไป) · ความเข้ม = ลูเมน/π แคนเดลา
+      const sp = new THREE.SpotLight(0xfff3e2, lp.lumen / Math.PI, 0, 1.45, 1, 2);
+      sp.position.copy(W(lp.x, lp.y, lp.z - 0.05)); sp.target.position.copy(W(lp.x, lp.y, 0));
+      if (i < q.lampShadow) { sp.castShadow = true; sp.shadow.mapSize.set(512, 512); sp.shadow.bias = -0.002; sp.shadow.camera.near = 0.2; sp.shadow.camera.far = lp.z + 1; }
+      lightG.add(sp); lightG.add(sp.target);
+    });
+    const s = L.sun;
+    if (s && L.outdoor.direct > 0) {
+      let k = 0;
+      for (const w of L.windows) {
+        if (w.nx * s.x + w.ny * s.y >= 0) continue;   // แดดอยู่อีกฝั่ง
+        const D = 25, cz = (w.z0 + w.z1) / 2;
+        const half = Math.hypot(w.w, w.z1 - w.z0) / 2;
+        const sp = new THREE.SpotLight(0xfff1d8, L.outdoor.direct * 0.6 * D * D, 0, Math.atan(half / D) * 1.05, 0.25, 2);
+        sp.position.copy(W(w.x + s.x * D, w.y + s.y * D, cz + s.z * D)); sp.target.position.copy(W(w.x, w.y, cz));
+        if (k < q.winShadow) { sp.castShadow = true; sp.shadow.mapSize.set(1024, 1024); sp.shadow.bias = -0.001; sp.shadow.camera.near = D - 2; sp.shadow.camera.far = D + 40; }
+        lightG.add(sp); lightG.add(sp.target); k++;
+        if (k >= 6) break;
+      }
+    }
+  }
+  function addHeat(h: StageHeat) {
+    const c = document.createElement("canvas"); c.width = h.cols; c.height = h.rows;
+    const ctx = c.getContext("2d")!; const img = ctx.createImageData(h.cols, h.rows); img.data.set(h.rgba); ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c); tex.encoding = THREE.sRGBEncoding; tex.magFilter = THREE.LinearFilter;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h.w, h.d), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false }));
+    mesh.rotation.x = -Math.PI / 2; mesh.position.copy(W(h.x + h.w / 2, h.y + h.d / 2, 0.03)); mesh.renderOrder = 2;
+    root.add(mesh);
+  }
+
   let modelSeq = 0;
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
@@ -469,6 +558,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const span = Math.max(m.area.w, m.area.d, 10);
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();
+    applyLighting(m);
+    if (m.heat) addHeat(m.heat);
     drawHandles();
     // ถือของอยู่: วาดเงาที่ตำแหน่งล่าสุด (หมุน R / แบบจำลองเปลี่ยน = เงาตามทันที) · เริ่มถือ = กลางพื้น (มือถือแตะพื้นเพื่อย้าย)
     if (m.editable && m.placing) { const at = placeLast ?? m.placing.at ?? { x: m.area.w / 2, y: m.area.d / 2 }; drawPlace(at.x, at.y); }
@@ -839,7 +930,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       el.removeEventListener("mousedown", onMid); el.removeEventListener("auxclick", onMid);
       boxDiv.remove();
       if (spinTimer) clearTimeout(spinTimer);
-      clear(); renderer.dispose(); el.remove();
+      clear(); clearLights(); renderer.dispose(); el.remove();
     },
   };
 }
