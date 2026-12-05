@@ -154,6 +154,11 @@ export type MiniTableProps<T> = {
   fill?: boolean;
   /** ล็อกคอลัมน์ซ้าย n คอลัมน์ (นับเฉพาะคอลัมน์ข้อมูล — ช่องติ๊กล็อกให้เองถ้ามี) ตอนเลื่อนซ้าย-ขวา */
   stickyCols?: number;
+  /**
+   * หัวตารางค้าง (สเปกช่องทางขาย v2 · ล็อกหัวตาราง 2026-12-05): หัวคอลัมน์ติดบนสุดของกรอบตาราง + ล็อกคอลัมน์ซ้าย 1 คอลัมน์ (ถ้าไม่ได้ตั้ง stickyCols)
+   * ใช้คู่ maxHeightClass → กรอบเลื่อนเป็นตัวตาราง (ชื่อ/แถบเครื่องมืออยู่นอกกรอบ ไม่เลื่อนหาย) · ไม่ใส่ maxHeightClass = แค่ล็อกคอลัมน์ซ้าย
+   */
+  stickyHeader?: boolean;
   /** วาด actions ต่อท้ายแถวเครื่องมือ (เรียง/จัดกลุ่ม) ในแถวเดียวกัน — ประหยัดที่ */
   inlineActions?: boolean;
   /** เลื่อนในตาราง (เฉพาะ fill) — ส่ง scrollTop ไว้ซ่อน/โชว์ของเหนือตาราง */
@@ -190,7 +195,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
     title, actions, countUnit: countUnitProp,
     emptyText: emptyTextProp, noMatchText,
     dense, zebra = true, hideToolbar, touch, layout = "table", renderCard, cardPick, extraSorts, maxHeightClass = "", className = "", footnote,
-    resizable, storageKey, fill, stickyCols = 0, inlineActions, onScrollTop, cardGrid, cardZoom, widths: widthsCtl, onWidthsChange, fitContent, lazyRows, columnMenu,
+    resizable, storageKey, fill, stickyCols: stickyColsProp = 0, stickyHeader, inlineActions, onScrollTop, cardGrid, cardZoom, widths: widthsCtl, onWidthsChange, fitContent, lazyRows, columnMenu,
     exportOpts,
   } = props;
   const auth = useAuthOptional();
@@ -284,6 +289,8 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
   // ---- ล็อกหัว/คอลัมน์ซ้าย: วัดตำแหน่งจริงของหัวคอลัมน์ (ความกว้างแบบ fr ต้องวัดหลังวาง) ----
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  const stickyCols = stickyColsProp || (stickyHeader ? 1 : 0);
+  const boxed = !!stickyHeader && !!maxHeightClass && !fill;   // หัวค้างในกรอบ: ย้ายความสูงสูงสุด + ที่เลื่อนไปไว้ที่ตัวตาราง
   const lockN = stickyCols > 0 ? stickyCols + (selectable ? 1 : 0) : 0;   // จำนวนช่อง (รวมช่องติ๊ก) ที่ล็อก
   const [lockLefts, setLockLefts] = useState<number[]>([]);
   const [rowMinW, setRowMinW] = useState(0);   // กว้างจริงที่ต้องใช้ → แถวทุกแถวกว้างเท่ากัน (หัว/พื้นไม่ขาดตอนเลื่อนขวา)
@@ -449,7 +456,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
   );
 
   const HeaderCell = (
-    <div ref={headerRef} className={`grid gap-2 px-3 py-2 bg-slate-100 text-[11px] font-semibold text-slate-600 ${fill ? "sticky top-0 z-20" : measureOn ? "relative" : ""}`} style={{ gridTemplateColumns: tmpl, ...rowW }}>
+    <div ref={headerRef} className={`grid gap-2 px-3 py-2 bg-slate-100 text-[11px] font-semibold text-slate-600 ${fill || boxed ? "sticky top-0 z-20 shadow-[0_1px_0_0_#e2e8f0]" : measureOn ? "relative" : ""}`} style={{ gridTemplateColumns: tmpl, ...rowW }}>
       {selectable && (
         <span className="flex justify-center" style={lockStyle(0, HEAD_BG)}>
           <input type="checkbox" checked={allSel} onChange={() => setSel(allSel ? new Set() : new Set(allKeys))} className={boxCls} />
@@ -671,7 +678,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
   const onScroll = onScrollTop ? (e: React.UIEvent<HTMLDivElement>) => onScrollTop(e.currentTarget.scrollTop, e.currentTarget) : undefined;
 
   return (
-    <div className={`${maxHeightClass} ${maxHeightClass ? "overflow-y-auto pr-1" : ""} ${fill ? "flex flex-col min-h-0 flex-1" : ""} ${className}`}>
+    <div className={`${boxed ? "" : maxHeightClass} ${maxHeightClass && !boxed ? "overflow-y-auto pr-1" : ""} ${fill ? "flex flex-col min-h-0 flex-1" : ""} ${className}`}>
       {(title || (actions && !actionsInToolbar)) && (
         <div className="flex shrink-0 items-center justify-between gap-3 mb-2 flex-wrap">
           {title ? <h3 className="text-sm font-semibold text-slate-700">{title} <span className="text-slate-400">({shown !== total ? `${shown}/${total}` : total} {countUnit})</span></h3> : <span />}
@@ -740,7 +747,7 @@ export function MiniTable<T>(props: MiniTableProps<T>) {
       ) : (
         // overflow-x-auto (ไม่ใช่ hidden) — คอลัมน์เยอะเกินจอ = เลื่อนซ้าย-ขวาได้ แทนที่จะโดนตัดหายเงียบ ๆ
         // fill = เลื่อนทั้งสองแกนในกล่องนี้ → หัวตาราง sticky ติดบนได้ (ถ้าเลื่อนที่กล่องแม่ หัวจะไม่ติด)
-        <div ref={scrollerRef} onScroll={onScroll} className={`border border-slate-200 rounded-xl ${fill ? "flex-1 min-h-0 overflow-auto overscroll-contain" : "overflow-x-auto"}`}>
+        <div ref={scrollerRef} onScroll={onScroll} className={`border border-slate-200 rounded-xl ${fill ? "flex-1 min-h-0 overflow-auto overscroll-contain" : boxed ? `overflow-auto overscroll-contain ${maxHeightClass}` : "overflow-x-auto"}`}>
           {HeaderCell}
           {ColMenu}
           {groups.map((g, gi) => {

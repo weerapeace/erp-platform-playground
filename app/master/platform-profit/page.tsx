@@ -348,14 +348,14 @@ export default function PlatformProfitPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-2 sm:p-4">
             {tab === "order" && (
-              <DataTable<OrderRow> key={`o-${isWide}`} tableId="platform-profit-orders" data={orders} columns={orderCols} views={orderViews} pageSize={50}
+              <DataTable<OrderRow> key={`o-${isWide}`} stickyMode="page" defaultTotals tableId="platform-profit-orders" data={orders} columns={orderCols} views={orderViews} pageSize={50}
                 searchableKeys={["items", "no", "shop"]} searchPlaceholder="ค้นหา เลขออเดอร์ / รหัสสินค้า / ร้าน…"
                 exportFilename="กำไรต่อออเดอร์" exportEntityType="platform_profit" emptyMessage={lossOnly ? "ไม่มีออเดอร์ขาดทุนในช่วงนี้" : pick ? "ไม่มีออเดอร์ที่เข้าเงื่อนไขนี้ในรายการที่แสดง" : "ไม่มีออเดอร์ในช่วงนี้"}
                 enableCards defaultViewMode={isWide ? "table" : "cards"} cardConfig={{ primary: "items", subtitle: "shop", metrics: ["sales", "dedTotal", "profit"], lines: ["date"], layout: "compact" }}
                 onRowClick={(r) => setOpenId(r.id)} />
             )}
             {tab === "day" && (
-              <DataTable<Agg> key={`d-${isWide}`} tableId="platform-profit-days" data={d.days} columns={dayCols} pageSize={62}
+              <DataTable<Agg> key={`d-${isWide}`} stickyMode="page" defaultTotals tableId="platform-profit-days" data={d.days} columns={dayCols} pageSize={62}
                 exportFilename="กำไรต่อวัน" exportEntityType="platform_profit" emptyMessage="ไม่มีออเดอร์ในช่วงนี้"
                 enableCards defaultViewMode={isWide ? "table" : "cards"} cardConfig={{ primary: "key", metrics: ["sales", "ded", "profit"], lines: ["orders"], layout: "compact" }}
                 drawerTitle={(r) => `วันที่ ${shortDate(r.key)}`} drawerContent={(r) => (
@@ -364,7 +364,7 @@ export default function PlatformProfitPage() {
                 )} />
             )}
             {tab === "shop" && (
-              <DataTable<ShopAgg> key={`s-${isWide}`} tableId="platform-profit-shops" data={d.shops} columns={shopCols} pageSize={50}
+              <DataTable<ShopAgg> key={`s-${isWide}`} stickyMode="page" defaultTotals tableId="platform-profit-shops" data={d.shops} columns={shopCols} pageSize={50}
                 exportFilename="กำไรต่อร้าน" exportEntityType="platform_profit" emptyMessage="ไม่มีออเดอร์ในช่วงนี้"
                 enableCards defaultViewMode={isWide ? "table" : "cards"} cardConfig={{ primary: "label", metrics: ["sales", "ded", "profit"], lines: ["orders"], layout: "compact" }}
                 drawerTitle={(r) => r.label} drawerContent={(r) => (

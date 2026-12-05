@@ -268,7 +268,7 @@ export function PromoCenterView() {
     </button>
   );
   const table = (rows: CenterPromo[], id: string, withViews: boolean) => rows.length ? (
-    <DataTable<CenterPromo> tableId={id} data={rows} columns={cols} views={withViews ? views : undefined} pageSize={25} onRowClick={(r) => setSel(r)}
+    <DataTable<CenterPromo> stickyMode="page" tableId={id} data={rows} columns={cols} views={withViews ? views : undefined} pageSize={25} onRowClick={(r) => setSel(r)}
       searchableKeys={["title", "code", "detail", "brand_name"]} searchPlaceholder="ค้นหาชื่อโปร / โค้ด…" exportFilename="promotions-all-shops" emptyMessage="ไม่มีโปรตามตัวกรอง"
       cardConfig={{ primary: "title", badges: ["shop", "phase"], lines: ["period", "left", "usage", "result"] }} />
   ) : <EmptyState title={focus ? `ไม่มีโปร "${FOCUS_LABEL[focus]}"` : "ไม่มีโปรตามตัวกรอง"} hint="ลองล้างตัวกรอง เปิดชนิดโปรที่ปิดไว้ หรือกด “ดึงโปรตอนนี้”" />;

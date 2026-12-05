@@ -266,6 +266,7 @@ export function ProductsSection({ rep, mode, month, date, platformId, brandId, f
       </div>
 
       <DataTable<TableRow>
+        stickyMode="page" defaultTotals
         tableId="platform-sales-products"
         data={rows}
         columns={columns}

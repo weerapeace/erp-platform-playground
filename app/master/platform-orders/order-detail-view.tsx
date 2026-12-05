@@ -17,6 +17,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { PlatformBadge } from "@/components/platform-icon";
 import { HoverImage } from "@/components/hover-image";
+import { MiniTable } from "@/components/mini-table";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { formatDateTime } from "@/lib/date";
@@ -196,39 +197,29 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
           </div>
 
           <Box icon="i:package" title={`สินค้า (${items.length})`}>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] text-sm">
-                <thead><tr className="bg-slate-50 text-left text-xs text-slate-500">
-                  <th className="px-2 py-1.5 font-medium">#</th><th className="px-2 py-1.5 font-medium">รหัส</th><th className="px-2 py-1.5 font-medium">ชื่อสินค้า</th>
-                  <th className="px-2 py-1.5 text-right font-medium">จำนวน</th><th className="px-2 py-1.5 text-right font-medium">ต่อหน่วย</th><th className="px-2 py-1.5 text-right font-medium">ส่วนลด/หน่วย</th><th className="px-2 py-1.5 text-right font-medium">รวม</th>
-                </tr></thead>
-                <tbody>
-                  {items.map((it, i) => (
-                    <tr key={it.id} className="border-t border-slate-100 align-top">
-                      <td className="px-2 py-2 text-xs text-slate-400">{i + 1}</td>
-                      <td className="px-2 py-2 font-mono text-xs text-sky-700">{it.sku_code || "—"}{!it.matched_sku_id && !it.matched_parent_sku_id && <div className="font-sans text-[10px] text-rose-500">ยังไม่จับคู่สินค้า</div>}</td>
-                      <td className="px-2 py-2">
-                        <div className="flex gap-2">
-                          <HoverImage url={r2ImageUrl(it.image_key ?? null, 600)} size={40} previewSize={300} rounded="rounded-md" fallback="" />
-                          <div className="min-w-0 text-xs text-slate-800">{it.name || "—"}{(it.raw?.variant || it.color) && <div className="text-slate-400">{[it.raw?.variant, it.color].filter(Boolean).join(" · ")}</div>}</div>
-                        </div>
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums">{it.qty}</td>
-                      {(() => {
-                        const orig = it.raw?.original_price ?? it.price;
-                        const paid = it.raw?.paid_price ?? it.price;
-                        const disc = orig != null && paid != null && Number(orig) - Number(paid) > 0.005 ? Number(orig) - Number(paid) : 0;
-                        return (<>
-                          <td className="px-2 py-2 text-right tabular-nums">{THB(orig)}</td>
-                          <td className="px-2 py-2 text-right tabular-nums text-slate-500">{disc ? THB(disc) : "—"}</td>
-                          <td className="px-2 py-2 text-right tabular-nums">{paid != null ? THB(Number(paid) * Number(it.qty)) : "—"}</td>
-                        </>);
-                      })()}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {/* ตารางเล็กกลาง (MiniTable) — สเปกช่องทางขาย v2 ล็อกหัวตาราง 2026-12-05: ล็อกคอลัมน์ # + สินค้า ตอนเลื่อนซ้าย-ขวา · ความกว้างคงที่ ไม่ซ้อนกัน */}
+            <MiniTable<Item> rows={items} rowKey={(it) => it.id} hideSearch hideToolbar dense stickyHeader stickyCols={2} emptyText="ไม่มีรายการสินค้า"
+              columns={[
+                { key: "no", header: "#", width: "2rem", cell: (it) => <span className="text-xs text-slate-400">{items.indexOf(it) + 1}</span> },
+                { key: "product", header: "สินค้า", width: "minmax(220px, 1fr)", cell: (it) => (
+                  <div className="flex gap-2">
+                    <HoverImage url={r2ImageUrl(it.image_key ?? null, 600)} size={40} previewSize={300} rounded="rounded-md" fallback="" />
+                    <div className="min-w-0 text-xs text-slate-800">
+                      <div className="font-mono text-sky-700">{it.sku_code || "—"}{!it.matched_sku_id && !it.matched_parent_sku_id && <span className="ml-1 font-sans text-[10px] text-rose-500">ยังไม่จับคู่สินค้า</span>}</div>
+                      <div className="truncate" title={it.name ?? undefined}>{it.name || "—"}</div>
+                      {(it.raw?.variant || it.color) && <div className="truncate text-slate-400">{[it.raw?.variant, it.color].filter(Boolean).join(" · ")}</div>}
+                    </div>
+                  </div>
+                ) },
+                { key: "qty", header: "จำนวน", align: "right", width: "4rem", cell: (it) => <span className="tabular-nums">{it.qty}</span> },
+                { key: "unit", header: "ต่อหน่วย", align: "right", width: "6rem", cell: (it) => <span className="tabular-nums">{THB(it.raw?.original_price ?? it.price)}</span> },
+                { key: "disc", header: "ส่วนลด/หน่วย", align: "right", width: "6.5rem", cell: (it) => {
+                  const orig = it.raw?.original_price ?? it.price, paid = it.raw?.paid_price ?? it.price;
+                  const disc = orig != null && paid != null && Number(orig) - Number(paid) > 0.005 ? Number(orig) - Number(paid) : 0;
+                  return <span className="tabular-nums text-slate-500">{disc ? THB(disc) : "—"}</span>;
+                } },
+                { key: "total", header: "รวม", align: "right", width: "6.5rem", cell: (it) => { const paid = it.raw?.paid_price ?? it.price; return <span className="tabular-nums">{paid != null ? THB(Number(paid) * Number(it.qty)) : "—"}</span>; } },
+              ]} />
             <div className="mt-3 flex justify-end">
               <dl className="grid min-w-[240px] grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm">
                 <dt className="text-slate-500">จำนวนทั้งหมด</dt><dd className="text-right tabular-nums">{qtySum}</dd>

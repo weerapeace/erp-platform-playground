@@ -164,7 +164,7 @@ export function FeeTab({ shops, cats, platforms, query, canSettings, onOpenSetti
         </div>
       )}
 
-      <DataTable<Row> key={`f-${isWide}`} tableId="platform-profit-fees" data={rows} columns={columns} pageSize={30}
+      <DataTable<Row> key={`f-${isWide}`} stickyMode="page" tableId="platform-profit-fees" data={rows} columns={columns} pageSize={30}
         exportFilename="ค่าธรรมเนียมแยกแพลตฟอร์ม" exportEntityType="platform_profit" emptyMessage="ไม่มีออเดอร์ในช่วงนี้"
         enableCards defaultViewMode={isWide ? "table" : "cards"}
         cardConfig={{ primary: "label", metrics: cols.slice(0, 2).map((p) => `${p.code}_amt`), lines: cols.slice(2).map((p) => `${p.code}_amt`), layout: "compact" }} />

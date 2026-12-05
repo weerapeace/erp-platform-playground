@@ -286,7 +286,7 @@ export default function PlatformSalesPage() {
             </div>
 
             {mode === "month" && rep.daily.length > 0 && (
-              <MiniTable rows={rep.daily} columns={dailyCols} rowKey={(r) => r.date} hideSearch dense countUnit="วัน"
+              <MiniTable rows={rep.daily} columns={dailyCols} rowKey={(r) => r.date} hideSearch dense countUnit="วัน" stickyHeader
                 title={<span className="text-sm font-semibold text-slate-800">ยอดรายวัน <span className="font-normal text-slate-400">— กดวันไหนเพื่อดูสินค้าที่ขายได้ของวันนั้น</span></span>}
                 onRowClick={(r) => openDay(r.date)} maxHeightClass="max-h-[320px]" />
             )}

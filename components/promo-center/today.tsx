@@ -63,7 +63,7 @@ export function LossDrawer({ open, items, promoByKey, nameOf, onClose, onOpenPro
     <Drawer open onClose={onClose} title="ขายขาดทุน" description="สินค้าที่ราคาโปรต่ำกว่าทุน · ยังไม่หักค่าธรรมเนียมร้าน (ขาดทุนจริงมากกว่านี้)" size="lg" storageKey="promo-center-loss">
       {rows.length ? (
         <>
-          <DataTable<Row> tableId="promo-center-loss" data={rows} columns={cols} pageSize={25} onRowClick={(r) => r.promo && onOpenPromo(r.promo)}
+          <DataTable<Row> stickyMode="page" tableId="promo-center-loss" data={rows} columns={cols} pageSize={25} onRowClick={(r) => r.promo && onOpenPromo(r.promo)}
             searchableKeys={["listing_title", "variant_label", "sku_code"]} searchPlaceholder="ค้นชื่อ / รหัส…" exportFilename="promo-loss-items" emptyMessage="ไม่มีรายการ"
             cardConfig={{ primary: "product", badges: ["loss"], lines: ["promo", "price", "cost"] }} />
           <p className="mt-2 text-xs text-slate-500">กดแถวเพื่อเปิดโปรนั้น → ปรับราคา/ปิดโปรได้ที่ “เปิดใน Seller Center” · ทุน = ตัวเดียวกับหน้ากำไร-ขาดทุน</p>

@@ -105,7 +105,7 @@ export function ProductDetail({ row, rep, mode, month, date, platformId, brandId
         </section>
       )}
       {data && (
-        <MiniTable rows={data.orders} columns={orderCols} rowKey={(o) => o.id} hideSearch dense stickyCols={1} countUnit="ออเดอร์" maxHeightClass="max-h-[360px]"
+        <MiniTable rows={data.orders} columns={orderCols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์" maxHeightClass="max-h-[360px]" stickyHeader stickyCols={1}
           title={<span className="text-xs font-semibold text-slate-600">ออเดอร์ที่มีสินค้านี้{data.order_count && data.order_count > data.orders.length ? ` (โชว์ ${num(data.orders.length)} จาก ${num(data.order_count)} ใบ ใหม่สุดก่อน)` : ""} — กดเพื่อเปิดออเดอร์</span>}
           onRowClick={(o) => setOpenOrder(o.id)} emptyText="ไม่มีออเดอร์" />
       )}

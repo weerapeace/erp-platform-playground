@@ -23,6 +23,7 @@ import {
   readStoredTableHeight, writeStoredTableHeight, TABLE_HEIGHT_ROW_CHOICES,
 } from "@/lib/table-height";
 import { useVoiceHandler } from "@/components/voice-assistant/page-handlers";
+import { usePageStickyTable } from "./page-sticky";
 import {
   getRowActionStorageKey,
   loadRowActionSettings,
@@ -390,6 +391,15 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   onSetFilterable?: (fieldId: string, value: boolean) => Promise<void> | void;
   /** ดึง "ตัวเลือกที่มีจริง" ของคอลัมน์ (relation/select) เพื่อทำ dropdown filter — server mode ใช้แทนการเดาจากหน้าเดียว */
   fetchFilterOptions?: (fieldKey: string) => Promise<{ value: string; label: string }[]>;
+  /**
+   * วิธีเลื่อนตาราง (สเปกช่องทางขาย v2 · ล็อกหัวตาราง 2026-12-05)
+   * "box" (ค่าเดิม) = กรอบสูงพอดีจอ เลื่อนในกรอบ หัวค้างในกรอบ · ปรับความสูงได้ (↕)
+   * "page" = เลื่อนทั้งหน้า ไม่มีกรอบซ้อน: แถบเครื่องมือ + หัวคอลัมน์ติดใต้แถบเมนูบนสุด · แถวรวมติดล่างจอ ·
+   *          ตารางกว้างกว่าจอ = ล็อกคอลัมน์แรกให้เอง (กด 📌 เลิกได้) — ดู components/data-table/page-sticky.ts
+   */
+  stickyMode?: "box" | "page";
+  /** เปิดแถวรวม Σ ไว้ก่อน (ถ้าผู้ใช้ยังไม่เคยกดเปิด/ปิดเองในเครื่องนี้) */
+  defaultTotals?: boolean;
 }
 
 // ---- Pinned column style (เฉพาะ pin ซ้าย) ----
@@ -535,7 +545,10 @@ export function DataTable<T extends Record<string, unknown>>({
   filterFieldOptions,
   onSetFilterable,
   fetchFilterOptions,
+  stickyMode = "box",
+  defaultTotals = false,
 }: DataTableProps<T>) {
+  const pageSticky = stickyMode === "page";
 
   const isServer = !!serverFetch;
   const { can } = useAuth();
@@ -570,6 +583,9 @@ export function DataTable<T extends Record<string, unknown>>({
 
   // ---- Freeze header: ref/ความสูงของพื้นที่ตาราง (effect คำนวณอยู่ด้านล่าง หลัง state ครบ) ----
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  const dtRootRef = useRef<HTMLDivElement>(null);
+  const dtToolbarRef = useRef<HTMLDivElement>(null);
+  const pinTouchedRef = useRef(false);   // ผู้ใช้กด 📌 เองแล้ว → ไม่ล็อกคอลัมน์ให้อัตโนมัติอีก
   const [tableMaxH, setTableMaxH] = useState<number | null>(null);
   // ---- ความสูงกรอบตาราง (ผู้ใช้ตั้งเอง · จำต่อคนต่อตารางในเครื่อง) — lib/table-height ----
   // userHeight = ค่าที่ผู้ใช้ตั้ง (null = ยังไม่ตั้ง → ใช้ค่าเริ่มต้นผู้ดูแล → พอดีจอ)
@@ -748,8 +764,9 @@ export function DataTable<T extends Record<string, unknown>>({
   const [totalModes, setTotalModes] = useState<Record<string, TotalMode | "off">>({});
   useEffect(() => {
     if (!totalsKey) return;
-    try { const o = JSON.parse(localStorage.getItem(totalsKey) ?? "null"); if (o) { setShowTotals(!!o.on); setTotalModes(o.modes ?? {}); } } catch { /* ignore */ }
-  }, [totalsKey]);
+    try { const o = JSON.parse(localStorage.getItem(totalsKey) ?? "null"); if (o) { setShowTotals(!!o.on); setTotalModes(o.modes ?? {}); } else if (defaultTotals) setShowTotals(true); } catch { /* ignore */ }
+  }, [totalsKey, defaultTotals]);
+  useEffect(() => { if (!totalsKey && defaultTotals) setShowTotals(true); }, [totalsKey, defaultTotals]);
   const saveTotals = (on: boolean, modes: Record<string, TotalMode | "off">) => {
     setShowTotals(on); setTotalModes(modes);
     if (totalsKey) { try { localStorage.setItem(totalsKey, JSON.stringify({ on, modes })); } catch { /* ignore */ } }
@@ -1461,6 +1478,26 @@ export function DataTable<T extends Record<string, unknown>>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode, loading, srvLoading, srvGroupLoading, showFilterPanel, selectedCount, userHeight, layoutSettings, density]);
 
+  // ---- stickyMode="page": หัว/แถวรวมค้างตามการเลื่อนทั้งหน้า (page-sticky.ts) + ล็อกคอลัมน์แรกให้เองเมื่อตารางกว้างกว่าจอ ----
+  usePageStickyTable(pageSticky && viewMode === "table", tableScrollRef, dtRootRef, dtToolbarRef);
+  useEffect(() => {
+    if (!pageSticky || viewMode !== "table" || pinTouchedRef.current || (columnPinning.left?.length ?? 0) > 0) return;
+    const el = tableScrollRef.current;
+    if (!el) return;
+    const check = () => {
+      if (pinTouchedRef.current || el.scrollWidth <= el.clientWidth + 4) return;
+      const firstData = table.getVisibleLeafColumns().find((c) => !isInternalCol(c.id));
+      if (!firstData) return;
+      const sel = table.getVisibleLeafColumns().some((c) => c.id === "__select__") ? ["__select__"] : [];
+      setColumnPinning((p) => ((p.left?.length ?? 0) > 0 ? p : { left: [...sel, firstData.id], right: p.right ?? [] }));
+    };
+    const raf = requestAnimationFrame(check);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(check) : null;
+    ro?.observe(el);
+    return () => { cancelAnimationFrame(raf); ro?.disconnect(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageSticky, viewMode, columnPinning.left?.length, loading]);
+
   // apply pendingDefaultPageSize หลัง table create
   useEffect(() => {
     if (pendingDefaultPageSize == null) return;
@@ -1583,7 +1620,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
   // ---- Render ----
   return (
-    <div className="flex flex-col h-full">
+    <div ref={dtRootRef} className="flex flex-col h-full">
 
       {/* Header */}
       {(title || description) && (
@@ -1689,7 +1726,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {/* Toolbar — ติดหนึบขอบบน (sticky) ให้ปุ่ม Filter/Columns/Export เห็นตลอด
           top = ความสูงของหัวหน้า (ส่งผ่าน --dt-sticky-top) เพื่อเรียงใต้แถบหัวหน้า ไม่ทับกัน */}
-      <div className="sticky z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap"
+      <div ref={dtToolbarRef} className="sticky z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap"
         style={{ top: "var(--dt-sticky-top, 0px)" }}>
         <div className="relative flex-1 min-w-[200px] max-w-xs">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"><IconSearch /></span>
@@ -1728,6 +1765,7 @@ export function DataTable<T extends Record<string, unknown>>({
             <>
               <button type="button"
                 onClick={() => {
+                  pinTouchedRef.current = true;
                   if (pinnedNow) { setColumnPinning({ left: [], right: columnPinning.right ?? [] }); return; }
                   if (!firstData) return;
                   const sel = table.getVisibleLeafColumns().some((c) => c.id === "__select__") ? ["__select__"] : [];
@@ -1886,7 +1924,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* ความสูงกรอบตาราง (lib/table-height) — เลือกแบบ / คืนค่าเดิม · ลากขอบล่างตารางก็ได้ */}
-        {viewMode === "table" && (() => {
+        {viewMode === "table" && !pageSticky && (() => {
           const adminH = normalizeTableHeight(layoutSettings?.table_height);
           const effH = userHeight ?? adminH;
           const isMode = (m: string, v?: number) => (effH?.mode ?? "fit") === m && (v == null || effH?.value === v);
@@ -2128,8 +2166,8 @@ export function DataTable<T extends Record<string, unknown>>({
       )}
 
       {/* Table / Cards — scroll ในตัว (สูงพอดีจอ) เพื่อให้ header (thead sticky) ค้างเวลาเลื่อน */}
-      <div ref={tableScrollRef} className="flex-1 overflow-auto"
-        style={dragH != null ? { maxHeight: dragH, height: dragH } : tableMaxH ? { maxHeight: tableMaxH } : undefined}>
+      <div ref={tableScrollRef} className={pageSticky ? "overflow-x-auto" : "flex-1 overflow-auto"}
+        style={pageSticky ? undefined : dragH != null ? { maxHeight: dragH, height: dragH } : tableMaxH ? { maxHeight: tableMaxH } : undefined}>
         {/* เฟส 4: เตือนเมื่อจัดกลุ่มจากตัวอย่าง (ข้อมูลเกิน cap) */}
         {isGrouped && srvGroupCapped && !srvGroupLoading && (
           <div className="mb-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-700">
@@ -2155,7 +2193,7 @@ export function DataTable<T extends Record<string, unknown>>({
           )
         ) : (
           <table data-erp-table="" className="w-full text-sm" style={{ tableLayout: "fixed" }}>
-            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10 [&.dt-head-stuck>tr>th]:shadow-[0_3px_6px_-3px_rgba(15,23,42,0.25)]">
               {table.getHeaderGroups().map(headerGroup => (
                 <tr key={headerGroup.id}>
                   {headerGroup.headers.map(header => {
@@ -2303,7 +2341,7 @@ export function DataTable<T extends Record<string, unknown>>({
                             content = <span className="font-semibold text-slate-700 tabular-nums">{cnt.toLocaleString("th-TH")}</span>;
                           }
                         }
-                        return <td key={col.id} className={`${cellPad} text-sm`}>{content}</td>;
+                        return <td key={col.id} className={`${cellPad} text-sm bg-slate-50`}>{content}</td>;
                       })}
                     </tr>,
                   ];
@@ -2433,7 +2471,7 @@ export function DataTable<T extends Record<string, unknown>>({
             </tbody>
             {/* แถวสรุป (Total row) — จาก meta.summary หรือ settings.summaries */}
             {(showTotals || columns.some(c => c.meta?.summary) || Object.keys(layoutSettings?.summaries ?? {}).length > 0) && table.getRowModel().rows.length > 0 && (
-              <tfoot className="bg-slate-50 border-t-2 border-slate-200 sticky bottom-0 z-[2]">
+              <tfoot className="bg-slate-50 border-t-2 border-slate-200 sticky bottom-0 z-[2] [&.dt-head-stuck>tr>td]:shadow-[0_-3px_6px_-3px_rgba(15,23,42,0.25)]">
                 <tr>
                   {table.getVisibleLeafColumns().map((col, i) => {
                     const s = col.columnDef.meta?.summary;
@@ -2474,7 +2512,7 @@ export function DataTable<T extends Record<string, unknown>>({
       </div>
 
       {/* แถบลากปรับความสูงกรอบตาราง (lib/table-height) — ลาก = ตั้งเอง (จำไว้) · ดับเบิลคลิก = คืนค่าเดิม */}
-      {viewMode === "table" && (
+      {viewMode === "table" && !pageSticky && (
         <div
           role="separator" aria-orientation="horizontal" aria-label="ลากเพื่อปรับความสูงตาราง"
           title="ลากเพื่อปรับความสูงตาราง · ดับเบิลคลิก = คืนค่าเดิม"
