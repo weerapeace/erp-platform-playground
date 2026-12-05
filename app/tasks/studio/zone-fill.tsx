@@ -181,7 +181,7 @@ export function ZoneFillPanel({ projectId, refId, zone, setZ, editable, phone, c
           onSelect={(a) => { setAssetOpen(false); const x = a[0]; if (x?.r2_key) setFill({ r2: x.r2_key, label: x.title ?? x.file_name, src: { kind: "asset", id: x.id } }); }} />
       )}
       {elOpen && (
-        <ElementMaker projectId={projectId} open onClose={() => setElOpen(false)} colors={colors} mood={mood} hint={zone.c} phone={phone}
+        <ElementMaker projectId={projectId} open onClose={() => setElOpen(false)} colors={colors} mood={mood} hint={zone.art || zone.c} phone={phone}
           onPick={(it) => setFill({ r2: it.r2_key, label: it.words, src: { kind: "element", id: it.id } })} />
       )}
       <AiPromptDialog ai={ai} open={promptOpen} title={t("AI คิดข้อความให้จากรูป", "AI suggest text from image")} load={loadPrompt} onClose={() => setPromptOpen(false)}

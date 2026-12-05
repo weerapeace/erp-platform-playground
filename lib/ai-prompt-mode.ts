@@ -12,6 +12,7 @@ import { paidService } from "@/lib/paid-services";
 import { TYPE_PROMPT_DEFAULT, STUDIO_TYPE_KEY } from "@/lib/creative-studio-type";
 import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_ELEMENT_KEY } from "@/lib/creative-studio-elements";
 import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-studio-copy";
+import { STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
 export const PROMPT_BODY_MAX = 8000;
@@ -66,6 +67,13 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     vars: [{ key: "count", th: "จำนวนชุด" }, { key: "lang", th: "ภาษา" }, { key: "tone", th: "อารมณ์" }, { key: "project", th: "ชื่อโปรเจกต์" }, { key: "products", th: "จุดขายสินค้า" },
       { key: "brand", th: "การ์ดแบรนด์" }, { key: "boxes", th: "รายการกล่อง" }, { key: "liked", th: "ชุดที่กดดาว" }, { key: "extra", th: "ขอเพิ่ม" }],
     where: "Creative Studio → แบบร่าง → AI เขียนข้อความทั้งแบนเนอร์",
+  },
+  {
+    // รอบ 14 · คำสั่งประกอบใน lib/creative-studio-read-paste.ts (readPastePrompt) — ที่นี่ใช้ "{{prompt}}" ตรง ๆ กัน import วน
+    key: STUDIO_READ_KEY, th: "Studio — อ่านรูปตัวอย่าง (กล่อง · สี · ฟอนต์ · ชิ้นตกแต่ง)", result: "text", defaultPrompt: "{{prompt}}", apps: ["chatgpt", "gemini"],
+    vars: [{ key: "prompt", th: "คำสั่งอ่านรูปที่ระบบประกอบ (รายชื่อฟอนต์ในคลัง + รูปแบบคำตอบ)" }],
+    where: "Creative Studio → รูปตัวอย่าง → ให้ ChatGPT อ่าน", templateScope: "copy",
+    templateNote: "ตัวคำสั่งอ่านรูปประกอบจากคลังฟอนต์ · ที่นี่ = ข้อความเติมก่อน/หลังตอนคัดลอก",
   },
   // ── กลุ่ม B: แคปชั่น / คอนเทนต์ (เจ้าของเลือก 2026-12-04)
   {

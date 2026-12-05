@@ -31,6 +31,7 @@ import { studioWrite } from "./use-studio";
 import { useReferences } from "./use-references";
 import { ZoneFillPanel, ZoneTypeMenu } from "./zone-fill";
 import { CompareModal, ReadEdits, ReadStatsModal, ZoneDetails, useRefReads } from "./read-extras";
+import { ElementPieces, ReadModeBar } from "./read-paste";
 import type { ZoneType } from "@/lib/creative-studio-refs";
 
 const img = (key: string | null, w = 1600) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
@@ -470,18 +471,16 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
 
   return (
     <div className="space-y-4 text-sm">
-      <div className="flex items-center gap-2">
+      <div className="flex items-start gap-2">
         {editable && (
-          <button type="button" onClick={onRead} disabled={reading}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-fuchsia-600 px-3 py-2 font-medium text-white disabled:opacity-60">
-            <Icon name="sparkles" /> {reading ? t("กำลังอ่าน…", "Reading…") : ref_.ai_read_at ? t("AI อ่านใหม่", "AI re-read") : t("AI อ่านรูป", "AI read image")}
-          </button>
+          <ReadModeBar ref_={ref_} fonts={libFonts} reads={rr.data?.reads ?? []} dirty={dirty} reading={reading}
+            onRead={onRead} onRefUpdated={onRefUpdated} reloadReads={() => void rr.reload()} />
         )}
         {editable && (
           <button type="button" onClick={onTrash} title={t("ย้ายรูปนี้ไปถังขยะ", "Move this image to trash")} aria-label={t("ย้ายรูปนี้ไปถังขยะ", "Move this image to trash")} className="rounded-lg border border-slate-300 p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>
         )}
       </div>
-      {ref_.ai_read_at && <p className="-mt-2 text-[11px] text-slate-400">{t("อ่านโดย AI", "Read by AI")}{ref_.ai_model ? ` (${ref_.ai_model})` : ""}{ref_.ai_edited_at ? t(" · คนแก้แล้ว", " · edited by a person") : ""}</p>}
+      {ref_.ai_read_at && <p className="-mt-2 text-[11px] text-slate-400">{t("อ่านโดย ", "Read by ")}{ref_.ai_model ?? "AI"}{ref_.ai_edited_at ? t(" · คนแก้แล้ว", " · edited by a person") : ""}</p>}
       {ref_.ai_read_at && (
         <details className="-mt-2 rounded-lg border border-slate-200 px-2 py-1.5">
           <summary className="flex cursor-pointer items-center gap-1 text-xs text-slate-600">
@@ -502,6 +501,7 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} ref_={ref_} reads={rr.data?.reads ?? []} dirty={dirty}
         onApplied={(r, reload) => { onRefUpdated(r); if (reload) void rr.reload(); }} />}
       {statsOpen && <ReadStatsModal open onClose={() => setStatsOpen(false)} />}
+      <ElementPieces projectId={projectId} refR2={ref_.r2_key} result={draft} setZ={setZ} editable={editable} phone={phone} />
 
       <Section title={t("สีหลัก", "Main colors")}action={editable && draft.palette.length < 10 ? () => setDraft((d) => ({ ...d, palette: [...d.palette, { hex: "#888888", name: "" }] })) : undefined}>
         {!draft.palette.length ? <Hint>{t("ยังไม่มีสี — ให้ AI อ่าน หรือกด ＋ เพิ่มเอง", "No colors yet — have AI read the image, or press ＋ to add")}</Hint> : (

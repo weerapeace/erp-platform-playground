@@ -5,6 +5,8 @@
  *   รูปเดียวกัน (asset เดียวกัน) เคยอ่านแล้วที่ไหนก็ตาม = ยกผลมาให้ฟรี เว้นส่ง force:true (อ่านใหม่)
  * รอบ 9: ทุกครั้งที่อ่านเก็บผลดิบใน studio_ref_reads (ไว้เทียบว่าคนแก้อะไร) · ฟอนต์ตัดให้เหลือเฉพาะในคลังเรา (snapFonts)
  *   { compare: "<model>" } = เทียบโมเดล: อ่านรูปเดิมซ้ำด้วยรุ่นอื่น → เก็บเป็นผลสำรอง (ไม่ทับผลที่ใช้อยู่) · ผู้ดูแลสตูดิโอ/ศูนย์ AI เท่านั้น
+ * รอบ 14: { pasted: "<คำตอบที่วางจาก ChatGPT>", apply?: boolean } = โหมด prompt (ฟรี · ไม่เรียก AI) → อ่าน JSON · เก็บเป็นผลอ่านอีกชุด
+ *   apply=false (ค่าเริ่ม) = ยังไม่ทับผลที่ใช้อยู่ (เทียบก่อน แล้วใช้ผ่าน PATCH /reads) · apply=true = ใช้เลย · audit ai_read_paste
  * ศูนย์ AI key "ai.studio_read_image" (เปิด-ปิด · รุ่น · งบ · โควตาต่อคน) ผ่าน aiChat · รุ่นเริ่ม gpt-4.1-mini
  * รูปส่งไป OpenAI ครั้งเดียว ไม่ถูกเก็บที่นั่น · สิทธิ์ studio.edit · audit ai_read
  */
@@ -18,6 +20,7 @@ import { STUDIO_EDIT, STUDIO_MANAGE, isUuid } from "@/lib/creative-studio";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { READ_ASK, STUDIO_COMPARE_MODELS, STUDIO_READ_KEY, STUDIO_REFS_TABLE, normalizeResult, readSystemPrompt, snapFonts } from "@/lib/creative-studio-refs";
 import { libraryFonts, loadStudioRefs, recordRead, studioReadModel, studioReadPerCallThb } from "@/lib/creative-studio-server";
+import { STUDIO_READ_PASTE_MODEL, parseReadPaste } from "@/lib/creative-studio-read-paste";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -64,13 +67,33 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
   const l = await loadRef(ctx);
   if (!l) return bad("ไม่พบรูปตัวอย่างนี้", 404);
   if (!l.ref.is_active) return bad("รูปนี้อยู่ในถังขยะ — กู้คืนก่อน", 409);
-  let body: { force?: unknown; compare?: unknown } = {};
+  let body: { force?: unknown; compare?: unknown; pasted?: unknown; apply?: unknown } = {};
   try { body = await request.json(); } catch { /* ไม่มี body = ค่าเริ่ม */ }
   const admin = supabaseAdmin();
   const now = new Date().toISOString();
   const before = { ai_result: l.ref.ai_result, ai_model: l.ref.ai_model, ai_read_at: l.ref.ai_read_at };
   let me: string | null = null;
   try { const { data: { user } } = await supabaseFromRequest(request).auth.getUser(); me = user?.id ?? null; } catch { /* */ }
+  // ── รอบ 14: วางคำตอบจาก ChatGPT (ฟรี) ──
+  if (typeof body.pasted === "string") {
+    const text = body.pasted.slice(0, 60_000);
+    const lib = await libraryFonts(admin);
+    const got = parseReadPaste(text, lib.names);
+    if (!got.ok) return bad(got.error);
+    const apply = body.apply === true;
+    const readId = await recordRead(admin, { ref_id: l.ref.id, model: STUDIO_READ_PASTE_MODEL, result: got.value, cost_thb: 0, chosen: apply, created_by: me });
+    if (!readId) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่", 500);
+    if (apply) {
+      const { error } = await admin.from(STUDIO_REFS_TABLE).update({
+        ai_result: got.value, ai_model: STUDIO_READ_PASTE_MODEL, ai_read_at: now, ai_cost_thb: 0, ai_edited_at: null, updated_at: now,
+      }).eq("id", l.ref.id);
+      if (error) return bad("บันทึกผลไม่สำเร็จ กรุณาลองใหม่");
+    }
+    await writeAuditFor(request, admin, { action: "ai_read_paste", entityType: STUDIO_REFS_TABLE, entityId: l.ref.id, metadata: { project_id: l.ref.project_id, read_id: readId, applied: apply, zones: got.value.zones.length, ...(apply ? { before } : {}) } });
+    const read = { id: readId, ref_id: l.ref.id, model: STUDIO_READ_PASTE_MODEL, result: got.value, cost_thb: 0, chosen: apply, created_at: now };
+    const ref = apply ? (await loadStudioRefs(admin, l.ref.project_id, { ids: [l.ref.id] }))[0] ?? null : null;
+    return NextResponse.json({ data: { read, ref }, pasted: true, error: null });
+  }
   const compare = typeof body.compare === "string" ? body.compare : null;
   if (compare) {
     if (!(STUDIO_COMPARE_MODELS as readonly string[]).includes(compare)) return bad("รุ่นนี้ยังไม่เปิดให้เทียบ");

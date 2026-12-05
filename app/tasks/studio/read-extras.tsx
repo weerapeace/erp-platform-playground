@@ -161,9 +161,11 @@ function BoxPreview({ r2, result, title }: { r2: string | null; result: RefAiRes
 
 type CompareModel = { id: string; est_thb?: number };
 
-export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied }: {
+export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied, initialPick = null }: {
   open: boolean; onClose: () => void; ref_: StudioRef; reads: StudioRead[]; dirty: boolean;
   onApplied: (r: StudioRef, reload: boolean) => void;
+  /** รอบ 14: เปิดมาพร้อมผลนี้ (ผลที่วางจาก ChatGPT) — คนที่ไม่ใช่ผู้ดูแลก็เทียบ/เลือกผลได้ แต่อ่านด้วยรุ่นอื่นไม่ได้ */
+  initialPick?: StudioRead | null;
 }) {
   const t = useT();
   const toast = useToast();
@@ -171,11 +173,11 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied }: {
   const [current, setCurrent] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pick, setPick] = useState<StudioRead | null>(null);
+  const [pick, setPick] = useState<StudioRead | null>(initialPick);
 
   useEffect(() => {
     if (!open) return;
-    setPick(null);
+    setPick(initialPick);
     void (async () => {
       try {
         const res = await apiFetch(`/api/studio/references/${ref_.id}/read`);
@@ -186,9 +188,9 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied }: {
         setModel((m) => m || list.find((x) => x.id !== j.data.current_model)?.id || list[0]?.id || "");
       } catch (e) { toast.error((e as Error).message); setModels([]); }
     })();
-  }, [open, ref_.id, toast]);
+  }, [open, ref_.id, toast, initialPick]);
 
-  const others = reads.filter((r) => !r.chosen);
+  const others = [...(initialPick && !reads.some((r) => r.id === initialPick.id) ? [initialPick] : []), ...reads.filter((r) => !r.chosen)];
   const chosen = reads.find((r) => r.chosen) ?? null;
   const shown = pick ?? others[0] ?? null;
 
@@ -220,13 +222,13 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied }: {
   }
 
   return (
-    <ERPModal open={open} onClose={onClose} size="xl" title={t("เทียบโมเดล AI อ่านรูป", "Compare AI reading models")}
+    <ERPModal open={open} onClose={onClose} size="xl" title={initialPick ? t("เทียบผลอ่านก่อนใช้", "Compare readings before using") : t("เทียบโมเดล AI อ่านรูป", "Compare AI reading models")}
       description={t("อ่านรูปเดิมด้วยรุ่นอื่น แล้วดูกล่องคู่กัน — ผลใหม่ไม่ทับผลที่ใช้อยู่จนกว่าจะกด \"ใช้ผลนี้\"", "Read the same image with another model and compare boxes side by side — the new result won't replace the current one until you press \"Use this\"")}>
-      {models === null ? <LoadingState rows={2} /> : !models.length ? (
+      {models === null ? <LoadingState rows={2} /> : !models.length && !others.length ? (
         <EmptyState icon={<Icon name="lock" />} title={t("เฉพาะผู้ดูแลสตูดิโอ / ศูนย์ AI", "Studio managers / AI center only")} />
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-end gap-2">
+          {models.length > 0 && <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-[220px] flex-1">
               <div className="mb-1 text-xs text-slate-500">{t("อ่านด้วยรุ่น", "Read with model")}</div>
               <ERPSelect value={model} onChange={(e) => setModel(e.target.value)}
@@ -236,7 +238,7 @@ export function CompareModal({ open, onClose, ref_, reads, dirty, onApplied }: {
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-60">
               <Icon name="sparkles" /> {busy ? t("กำลังอ่าน…", "Reading…") : t("อ่านเทียบ", "Read to compare")}
             </button>
-          </div>
+          </div>}
           {others.length > 1 && (
             <div className="flex flex-wrap gap-1">
               {others.map((r) => <button key={r.id} type="button" onClick={() => setPick(r)} className={chipCls(shown?.id === r.id)}>{r.model ?? "—"} · {new Date(r.created_at).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</button>)}

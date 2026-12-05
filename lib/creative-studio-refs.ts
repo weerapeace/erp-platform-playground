@@ -81,6 +81,7 @@ export type ZoneFill = {
 export type RefZone = {
   t: ZoneType; x: number; y: number; w: number; h: number; c: string; f?: ZoneFill;
   /** รอบ 9 */ layer?: ZoneLayer; fx?: TextFx[]; mask?: MaskShape; font?: string; spans?: ZoneSpan[]; n?: number;
+  /** รอบ 14: กล่องป้าย/ไอคอน/ของตกแต่ง — คำบรรยายภาษาอังกฤษไว้สั่ง AI วาดชิ้นนี้ใหม่ (พื้นใส) */ art?: string;
 };
 
 /** กล่องชนิดนี้ใส่อะไรได้ → แผงข้างโชว์ปุ่มตามนี้ */
@@ -185,6 +186,7 @@ export function normalizeResult(raw: unknown): RefAiResult {
     }
     if (spans.length >= 2) zone.spans = spans;
     const n = Math.round(Number(r.n)); if (Number.isFinite(n) && n > 1 && n <= 50) zone.n = n;
+    const art = str(r.art, 300); if (art && zoneFillKind(t) === "element") zone.art = art;
     zones.push(zone);
     if (zones.length >= 20) break;
   }

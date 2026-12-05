@@ -3,7 +3,7 @@
  * GET  /api/studio/freepik/sends?project=<id>[&trash=1] → { data: FreepikSend[] }  ประวัติของโปรเจกต์ (หน้าเว็บ)
  * GET  /api/studio/freepik/sends?queue=1[&all=1]        → { data: FreepikSend[] }  คิวที่รอวาง (แผง ISG Studio · ของฉัน/ทั้งทีม)
  * POST /api/studio/freepik/sends { project_id, items: FreepikResult[] } → { data: FreepikSend[] }  เข้าคิว (เก็บแค่ ID/ชื่อ/สิทธิ์)
- * สิทธิ์ ดู = studio.view · ส่ง = studio.edit + Freepik เปิดอยู่ · audit studio_freepik_send
+ * สิทธิ์ ดู = studio.view · ส่ง = studio.edit + Freepik เปิดอยู่ · audit studio_freepik_send · ด่านเปิด-ปิด = freepikGate (ศูนย์ AI key "freepik.search")
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
