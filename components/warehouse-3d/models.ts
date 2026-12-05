@@ -11,7 +11,7 @@ import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, Stag
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP,
   parkArea, toStage, lampZone, lampWatts, type ParkArea,
-  itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, type WhBox, type WhBinItem,
+  itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
 } from "@/lib/warehouse-layout";
 
@@ -488,7 +488,50 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     out.push({ x: it.pos_x + x, y: it.pos_y + y, z: z0 + lz, w: Math.max(w, 0.005), d: Math.max(d, 0.005), h: Math.max(lh, 0.005), color, opacity: op, edges: false, pick, dragId, ...extra });
   };
   const legs = (top: number, inset = 0.03, s = 0.05) => { for (const [lx, ly] of [[inset, inset], [W0 - inset - s, inset], [inset, D0 - inset - s], [W0 - inset - s, D0 - inset - s]]) add(lx, ly, 0, s, s, top, METAL); };
+  // ของในช่องของตู้นี้ ("ระดับ:ช่อง" → จำนวนรายการ) — วาดก้อนเขียวในช่องที่มองเห็นได้
+  const goodsAt = new Map<string, number>();
+  for (const g of o.binItems ?? []) if (holderIdOf(g) === it.id) goodsAt.set(`${g.level}:${g.bin}`, (goodsAt.get(`${g.level}:${g.bin}`) ?? 0) + 1);
+  /** โครงตู้เปิด: หลัง · ข้าง · หลังคา · ฐาน · แผ่นชั้นทุกระดับ · ก้อนของในระดับที่มองเห็น (show) */
+  const openCase = (base: number, show: (lv: number) => boolean) => {
+    const t = 0.02, lvH = (H - base - t) / it.levels, inner = shade(c, -0.07);
+    add(0, 0, 0, W0, t, H, inner); add(0, 0, 0, t, D0, H, c, { edges: true }); add(W0 - t, 0, 0, t, D0, H, c, { edges: true });
+    add(0, 0, H - t, W0, D0, t, c, { edges: true }); add(0, 0, 0, W0, D0, base, shade(c, -0.25));
+    for (let j = 1; j < it.levels; j++) add(t, t, base + lvH * j, W0 - t * 2, D0 - t * 2, 0.018, shade(c, 0.08), { edges: true });
+    const cw = (W0 - t * 2) / it.bins;
+    for (let j = 0; j < it.levels; j++) if (show(j + 1)) for (let b = 0; b < it.bins; b++) {
+      if (!goodsAt.get(`${j + 1}:${b + 1}`)) continue;
+      add(t + cw * b + cw * 0.12, t + 0.03, base + lvH * j + 0.02, cw * 0.76, (D0 - t * 2) * 0.7, Math.max(0.04, lvH * 0.45), GOODS, { edges: true });
+    }
+    return { lvH, t };
+  };
   switch (it.kind) {
+    case "glass_cabinet": {
+      // ตู้เหล็กบานกระจก: ช่องบน = บานกระจก (เห็นของข้างใน) · ช่องล่าง = บานทึบ · มือจับ + กุญแจ
+      const g = glassLevelsOf(it), solid = it.levels - g;
+      const { lvH, t } = openCase(0.06, (lv) => lv > solid);
+      const seam = shade(c, -0.4), fy = D0 - 0.012;
+      if (solid > 0) {
+        add(t * 0.5, fy, 0.06, W0 - t, 0.012, lvH * solid - 0.01, c, { edges: true });
+        add(W0 / 2 - 0.004, fy + 0.002, 0.06, 0.008, 0.012, lvH * solid - 0.01, seam);
+        const hy = 0.06 + lvH * solid * 0.62;
+        add(W0 / 2 - 0.05, D0 - 0.002, hy, 0.016, 0.02, Math.min(0.11, lvH * solid * 0.3), DARK); add(W0 / 2 + 0.034, D0 - 0.002, hy, 0.016, 0.02, Math.min(0.11, lvH * solid * 0.3), DARK);
+        add(W0 / 2 - 0.008, D0 - 0.002, hy - 0.05, 0.016, 0.012, 0.016, METAL);
+      }
+      if (g > 0) {
+        const gz = 0.06 + lvH * solid, gh = lvH * g - 0.01;
+        add(t, fy + 0.003, gz, W0 - t * 2, 0.006, gh, "#85B7EB", { opacity: 0.28 });
+        add(t * 0.5, fy, gz, 0.03, 0.012, gh, c); add(W0 - t * 0.5 - 0.03, fy, gz, 0.03, 0.012, gh, c);
+        add(W0 / 2 - 0.02, fy, gz, 0.04, 0.012, gh, c); add(t * 0.5, fy, gz + gh - 0.03, W0 - t, 0.012, 0.03, c); add(t * 0.5, fy, gz, W0 - t, 0.012, 0.03, c);
+        const hy = gz + Math.min(gh * 0.45, 0.5);
+        add(W0 / 2 - 0.05, D0 - 0.002, hy, 0.016, 0.02, 0.11, DARK); add(W0 / 2 + 0.034, D0 - 0.002, hy, 0.016, 0.02, 0.11, DARK);
+      }
+      break;
+    }
+    case "bookcase": {
+      // ชั้นหนังสือเปิดโล่ง: ทุกระดับมองเห็นของ
+      openCase(0.07, () => true);
+      break;
+    }
     case "cabinet": {
       add(0, 0, 0, W0, D0 - 0.02, H, c, { edges: true });
       add(W0 / 2 - 0.006, D0 - 0.025, 0.08, 0.012, 0.02, H - 0.12, shade(c, -0.4));

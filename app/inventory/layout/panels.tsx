@@ -26,6 +26,7 @@ const HOME_SECS: JumpSection[] = [
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
+  glassLevelsOf, ITEM_PRESETS,
   PART_KIND_LABEL, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
@@ -940,7 +941,24 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
           <NumField label={item.kind === "mobile_shelf" ? "ช่องต่อระดับ (ต่อตู้)" : "ช่องต่อระดับ"} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v })} />
+          {item.kind === "glass_cabinet" && (
+            <NumField label="ช่องบานกระจก (นับจากบน)" value={glassLevelsOf(item)} min={0} max={item.levels} onCommit={(v) => api.updateItem(item.id, { glass_levels: v }, "ตั้งช่องบานกระจก")} />
+          )}
         </>
+      )}
+      {ITEM_PRESETS[item.kind] && (
+        <div className="mt-1">
+          <div className="text-xs text-slate-500">ขนาดสำเร็จรูป</div>
+          <div className="mt-0.5 flex flex-wrap gap-1">
+            {ITEM_PRESETS[item.kind]!.map((pr) => {
+              const on = Math.abs(item.height - pr.height) < 0.01 && item.levels === pr.levels && (pr.glass == null || glassLevelsOf(item) === pr.glass);
+              return (
+                <button key={pr.key} type="button" className={`${btn} h-7 px-2 text-xs ${on ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`}
+                  onClick={() => api.updateItem(item.id, { height: pr.height, levels: pr.levels, ...(pr.glass != null ? { glass_levels: pr.glass } : {}) }, `${def.label} ${pr.label}`)}>{pr.label}</button>
+              );
+            })}
+          </div>
+        </div>
       )}
       {item.kind === "mobile_shelf" && <p className="text-xs text-slate-500">ตู้บนราง {mobileUnits(item)} ตัว (ตามความลึก) · โหมดดูของ: แตะตู้เพื่อเลื่อนเปิดช่อง</p>}
       {def.storage && (

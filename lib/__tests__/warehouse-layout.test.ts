@@ -11,7 +11,7 @@ import {
   lightScene, lightZones, nextZoneName, lampLumen, illuminanceAt, sunPosition, sunPlanDir, outdoorLight, windowsOf, floorLux, luxColor, darkBins,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
-import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, type WhBinItem } from "@/lib/warehouse-layout";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, type WhBinItem } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -597,5 +597,20 @@ describe("ผังคลัง: ระบบแสง (โคม · สวิ�
     expect(far[0]).toMatchObject({ holderId: "r", kind: "rack" });
     const lit = darkBins([rack], [], scene([lamp("a", 8.6, 4.8, { kind: "lamp_highbay", watts: 150, elev: 4.5 }), lamp("b", 8.6, 7.2, { kind: "lamp_highbay", watts: 150, elev: 4.5 })]), 200);
     expect(lit).toHaveLength(0);
+  });
+});
+
+describe("ตู้เหล็กบานกระจก + ชั้นหนังสือ", () => {
+  const base = { id: "g1", floor_id: "f1", label: "", pos_x: 0, pos_y: 0, width: 0.9, depth: 0.4, height: 1.85, elev: 0, rot: 0, color: null, bins: 2 } as const;
+  it("ช่องกระจก: ค่าเริ่ม = ระดับ - 1 · ไม่เกินระดับ · ตู้อื่น = 0", () => {
+    expect(glassLevelsOf({ kind: "glass_cabinet", levels: 4, glass_levels: null })).toBe(3);
+    expect(glassLevelsOf({ kind: "glass_cabinet", levels: 2, glass_levels: 5 })).toBe(2);
+    expect(glassLevelsOf({ kind: "bookcase", levels: 6, glass_levels: 3 })).toBe(0);
+  });
+  it("cleanItem เก็บ glass_levels เฉพาะตู้กระจก · ชั้นหนังสือมีช่องเก็บของ", () => {
+    expect(cleanItem({ ...base, kind: "glass_cabinet", levels: 4, glass_levels: 2 }).glass_levels).toBe(2);
+    expect(cleanItem({ ...base, kind: "bookcase", levels: 6, glass_levels: 2 }).glass_levels).toBeNull();
+    expect(cleanItem({ ...base, kind: "bookcase" } as never).levels).toBe(6);
+    expect(ITEM_PRESETS.glass_cabinet?.map((p) => p.height)).toEqual([1.85, 0.9]);
   });
 });

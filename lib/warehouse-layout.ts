@@ -583,7 +583,7 @@ export const ZONE_STYLES: Partial<Record<WhZoneKind, { v: string; label: string 
 };
 
 export type WhItemKind =
-  | "cabinet" | "locker" | "pegboard" | "pc_desk" | "worktable" | "mobile_shelf" | "pallet" | "box_stack"
+  | "cabinet" | "glass_cabinet" | "bookcase" | "locker" | "pegboard" | "pc_desk" | "worktable" | "mobile_shelf" | "pallet" | "box_stack"
   | "cart" | "trash_bin" | "scale" | "label_printer" | "chair" | "extinguisher" | "hanger"
   // ตัวกั้น
   | "railing" | "nogo_sign" | "stanchion"
@@ -598,6 +598,8 @@ export type WhFloorItem = {
   height: number;
   /** ยกจากพื้น (เมตร) — ของชิ้นเล็กวางบนโต๊ะ = ความสูงโต๊ะ */
   elev: number;
+  /** ตู้เหล็กบานกระจก: จำนวนช่องบานกระจกนับจากบน (ที่เหลือ = บานทึบ) · ไม่ใส่ = ระดับทั้งหมด - 1 */
+  glass_levels?: number | null;
   /** โซนสต็อกของตู้/ชั้นเลื่อน (ของในช่องเป็นสต็อกโซนนี้) · ของที่ไม่มีช่อง = null */
   warehouse_id?: string | null;
   /** หันหน้า 0 = หน้า (ล่างของผัง) · 1 = ซ้าย · 2 = หลัง · 3 = ขวา (หมุนทีละ 90°) */
@@ -630,6 +632,8 @@ type ItemDef = {
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
+  glass_cabinet: { label: "ตู้เหล็กบานกระจก", icon: "archive", w: 0.9, d: 0.4, h: 1.85, color: "#E8E6E0", storage: { levels: 4, bins: 2, prefix: "G" } },
+  bookcase: { label: "ชั้นหนังสือเปิดโล่ง", icon: "books", w: 0.8, d: 0.28, h: 2.02, color: "#F1EFE8", storage: { levels: 6, bins: 1, prefix: "B" } },
   locker: { label: "ตู้ล็อกเกอร์", icon: "lock", w: 0.9, d: 0.5, h: 1.8, color: "#85B7EB", storage: { levels: 3, bins: 3, prefix: "L" } },
   pegboard: { label: "แผง pegboard", icon: "layout-grid", w: 1.2, d: 0.3, h: 1.8, color: "#E4E2DA", storage: { levels: 3, bins: 4, prefix: "P" } },
   pc_desk: { label: "โต๊ะคอม", icon: "device-desktop", w: 1.2, d: 0.6, h: 0.75, color: "#888780", surface: true },
@@ -718,6 +722,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     rot: ((Math.round(num(v.rot, 0)) % 4) + 4) % 4,
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
+    glass_levels: kind === "glass_cabinet" && v.glass_levels != null ? Math.round(clamp(num(v.glass_levels, 0), 0, 12)) : null,
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
     warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,
     parked: v.parked === true && canParkItem({ kind }),
@@ -1367,3 +1372,13 @@ export function lightScene(o: {
   ];
   return { lamps, windows, blockers, sun, outdoor, indirect: indirectLux(lamps, windows, sun, outdoor, o.W * o.D) };
 }
+
+// ── ตู้เหล็กบานกระจก + ชั้นหนังสือ (เจ้าของเลือก 2026-12-05 · ข้อเสนอ 1-3) ──
+/** จำนวนช่องบานกระจกจริง (นับจากบน) — ไม่ตั้ง = ทุกระดับยกเว้นล่างสุด · ไม่เกินจำนวนระดับ */
+export const glassLevelsOf = (it: Pick<WhFloorItem, "kind" | "levels" | "glass_levels">) =>
+  it.kind !== "glass_cabinet" ? 0 : Math.max(0, Math.min(it.levels, it.glass_levels ?? Math.max(1, it.levels - 1)));
+/** ขนาดสำเร็จรูป (ข้อเสนอ 3) */
+export const ITEM_PRESETS: Partial<Record<WhItemKind, { key: string; label: string; height: number; levels: number; glass?: number }[]>> = {
+  glass_cabinet: [{ key: "tall", label: "สูง 1.85 ม.", height: 1.85, levels: 4, glass: 3 }, { key: "low", label: "เตี้ย 0.9 ม.", height: 0.9, levels: 2, glass: 1 }],
+  bookcase: [{ key: "tall", label: "สูง 2.0 ม.", height: 2.02, levels: 6 }, { key: "mid", label: "กลาง 1.06 ม.", height: 1.06, levels: 3 }],
+};
