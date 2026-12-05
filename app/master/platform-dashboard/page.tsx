@@ -190,6 +190,7 @@ export default function PlatformDashboardPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {platformId && (() => { const p = d?.filters.platforms.find((x) => x.id === platformId); return p ? <PlatformIcon code={p.code} iconKey={p.icon_key} size={20} /> : null; })()}
           <select value={platformId} onChange={(e) => setPlatformId(e.target.value)} aria-label="แพลตฟอร์ม" className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs">
             <option value="">ทุกแพลตฟอร์ม</option>
             {(d?.filters.platforms ?? []).map((p) => <option key={p.id} value={p.id}>{p.name_th}</option>)}
