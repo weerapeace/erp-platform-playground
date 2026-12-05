@@ -332,7 +332,7 @@ function CreateWizard({ initial, copy, setup, onClose, onSaved, onSent }: {
                           <td className="px-2 py-1.5"><div className="font-medium">{l.code}</div><div className="max-w-[220px] truncate text-xs text-slate-500">{l.found ? l.variant_label ?? l.listing_title : "ไม่มีขายในร้านนี้ — ข้าม"}</div></td>
                           <td className="px-2"><ShopBadge platform={l.platform} brand={brand} /></td>
                           <td className="whitespace-nowrap px-2 text-right tabular-nums">{money(l.current_price ?? l.list_price)} → <b className="font-medium">{money(l.pay_price)}</b></td>
-                          <td className="px-2 text-right tabular-nums text-slate-500">{money(l.fee)}</td>
+                          <td className="px-2 text-right tabular-nums text-slate-500">{l.fee == null && l.pay_price != null ? <span className="text-xs text-amber-700">ยังไม่ตั้ง</span> : money(l.fee)}</td>
                           <td className="px-2 text-right tabular-nums">{money(l.unit_cost)}</td>
                           <td className="px-2 text-right"><span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs ${TONE_CLS[m.tone]}`}>{l.profit != null ? `${l.profit >= 0 ? "+" : ""}${money(l.profit)}${l.margin != null ? ` (${l.margin}%)` : ""}` : m.label}</span></td>
                           <td className="px-2">{l.found && needsAck(l.flag) && (

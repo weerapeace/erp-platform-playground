@@ -196,7 +196,7 @@ export type PreviewLine = ShopLine & { pay_price: number | null; fee: number | n
 export type PreviewResult = {
   lines: PreviewLine[]; problems: string[]; min_margin_pct: number; with_cost: boolean;
   estimate: { units: number; sales: number; profit: number | null; days: number };
-  warnings: { kind: "overlap" | "stock" | "not_listed" | "seller_center"; text: string }[];
+  warnings: { kind: "overlap" | "stock" | "not_listed" | "seller_center" | "fee"; text: string }[];
 };
 
 export async function previewDraft(admin: Admin, input: DraftInput, opts: { withCost: boolean; settings: CreateSettings; now?: number }): Promise<PreviewResult> {
@@ -252,6 +252,8 @@ export async function previewDraft(admin: Admin, input: DraftInput, opts: { with
     const pc = opts.withCost ? profitCheck(pay, unit, fees[l.platform] ?? null, opts.settings.min_margin_pct) : { fee: pay != null && fees[l.platform] ? Math.round((pay * fees[l.platform].pct / 100 + fees[l.platform].fixed) * 100) / 100 : null, profit: null, margin: null, flag: (pay == null ? "no_price" : "no_cost") as ProfitFlag };
     const k = `${l.sku_id}|${l.platform}|${l.brand_id}`;
     const s30 = sold.get(k) ?? 0;
+    // ยังไม่ตั้ง % ค่าธรรมเนียมร้านนี้ → ค่าธรรมเนียม = ไม่ทราบ (กำไรที่เห็นยังไม่หัก — เตือนด้านล่าง)
+    if (!fees[l.platform]) pc.fee = null;
     return { ...l, pay_price: pay, unit_cost: unit, ...pc, sold30: s30, est_units: Math.round(s30 * days / 30), overlap: overlapOf.get(k) ?? [] };
   });
   const warnings: PreviewResult["warnings"] = [];
@@ -260,6 +262,7 @@ export async function previewDraft(admin: Admin, input: DraftInput, opts: { with
     if (l.overlap.length) warnings.push({ kind: "overlap", text: `${l.code} อยู่ในโปร "${l.overlap.slice(0, 2).join("\", \"")}" ช่วงเดียวกันแล้ว (ร้านอาจไม่ยอมให้ซ้อน/ลดซ้อน)` });
     if (l.found && l.shop_stock != null && l.est_units > 0 && l.shop_stock < l.est_units) warnings.push({ kind: "stock", text: `${l.code} สต๊อกบนร้านเหลือ ${l.shop_stock} น้อยกว่าที่คาดว่าจะขาย (~${l.est_units})` });
   }
+  for (const pf of new Set(input.targets.map((t) => t.platform))) if (!fees[pf]) warnings.push({ kind: "fee", text: `${pf === "shopee" ? "Shopee" : "Lazada"}: ยังไม่ได้ตั้ง % ค่าธรรมเนียม — กำไรที่เห็นยังไม่หักค่าธรรมเนียม (จริงอาจต่ำกว่านี้) · ตั้งได้ที่หน้ากำไรตามออเดอร์ › ตั้งค่า` });
   for (const t of input.targets) if (sendModeOf(input.kind, t.platform) === "seller_center") warnings.push({ kind: "seller_center", text: `${t.platform === "shopee" ? "Shopee" : "Lazada"}: ชนิดนี้รอบนี้ยังส่งผ่านระบบไม่ได้ → บันทึกร่างไว้ แล้วกด "เปิดใน Seller Center" ไปทำในร้าน` });
   const units = out.reduce((a, l) => a + (l.found ? l.est_units : 0), 0);
   const sales = Math.round(out.reduce((a, l) => a + (l.found && l.pay_price != null ? l.est_units * l.pay_price : 0), 0));
