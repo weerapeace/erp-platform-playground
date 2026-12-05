@@ -259,3 +259,27 @@ export async function chooseRead(admin: SupabaseClient, refId: string, readId: s
   await admin.from(STUDIO_READS_TABLE).update({ chosen: false }).eq("ref_id", refId).eq("chosen", true);
   await admin.from(STUDIO_READS_TABLE).update({ chosen: true }).eq("id", readId).eq("ref_id", refId);
 }
+
+// ── รอบ 10: คลังข้อความแบนเนอร์ ──
+export async function loadCopyLib(admin: SupabaseClient, opts: { brandId?: string | null; projectId?: string | null; ids?: string[]; trash?: boolean }): Promise<import("@/lib/creative-studio-copy").CopyLibItem[]> {
+  const { COPY_SETS_TABLE, cleanLang, cleanTone, cleanLibValues } = await import("@/lib/creative-studio-copy");
+  let q = admin.from(COPY_SETS_TABLE).select("id, brand_id, project_id, lang, tone, values, starred, note, created_by, created_at");
+  q = opts.trash ? q.not("deleted_at", "is", null) : q.is("deleted_at", null);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else if (opts.brandId) q = q.eq("brand_id", opts.brandId);
+  else if (opts.projectId) q = q.eq("project_id", opts.projectId);
+  else q = q.is("brand_id", null);
+  const { data } = await q.order("starred", { ascending: false }).order("created_at", { ascending: false }).limit(200);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const uids = [...new Set(rows.map((r) => r.created_by).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>();
+  if (uids.length) {
+    const { data: u } = await admin.from("user_profiles").select("id, display_name, username").in("id", uids);
+    for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
+  }
+  return rows.map((r) => ({
+    id: String(r.id), brand_id: (r.brand_id as string | null) ?? null, project_id: (r.project_id as string | null) ?? null,
+    lang: cleanLang(r.lang), tone: cleanTone(r.tone), values: cleanLibValues(r.values) ?? {}, starred: r.starred === true, note: String(r.note ?? ""),
+    created_by_name: typeof r.created_by === "string" ? users.get(r.created_by) ?? null : null, created_at: String(r.created_at),
+  }));
+}

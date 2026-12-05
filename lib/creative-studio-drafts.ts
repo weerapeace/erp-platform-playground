@@ -299,11 +299,11 @@ export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w"
         let cx = x;
         for (const sp of z.spans) {
           const sw = r2(Math.max(1, (w * Math.max(1, sp.s.length)) / total));
-          els.push({ id: newElId(), kind: "text", x: cx, y, w: sw, h, rot: 0, opacity, text: sp.s.slice(0, 120), role: null, style: { ...st, font: fontOf(sp.font, st.font), align: "center" } });
+          els.push({ id: newElId(), kind: "text", x: cx, y, w: sw, h, rot: 0, opacity, text: sp.s.slice(0, 120), role: null, slot: "span", style: { ...st, font: fontOf(sp.font, st.font), align: "center" } });
           cx = r2(cx + sw);
         }
       } else {
-        els.push({ id: newElId(), kind: "text", x, y, w, h, rot: 0, opacity, text, role: null, style: st });
+        els.push({ id: newElId(), kind: "text", x, y, w, h, rot: 0, opacity, text, role: null, slot: z.t, style: st });
       }
     } else if (z.f?.r2) {
       // รอบ 8: ใส่ของจริงในกล่องแล้ว (โลโก้/สินค้า/รูปประกอบ/สติกเกอร์) → รูปจริง พอดีกรอบ ไม่บิดทรง

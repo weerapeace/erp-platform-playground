@@ -54,6 +54,8 @@ export interface CardEl {
   // ข้อความ
   text?: string;
   role?: CardRole | null;
+  /** Creative Studio: ชนิดช่องข้อความ (headline/subhead/price/cta/…) — AI เขียนข้อความทั้งแบนเนอร์ใช้ · การ์ดของขวัญไม่ใช้ */
+  slot?: string;
   style?: CardTextStyle;
   // รูป
   src?: string;
@@ -333,6 +335,7 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
   if (kind === "text") {
     base.text = typeof r.text === "string" ? r.text.slice(0, CARD_TEXT_MAX) : "";
     base.role = r.role === "message" || r.role === "to" || r.role === "from" ? r.role : null;
+    if (typeof r.slot === "string" && /^[a-z]{1,12}$/.test(r.slot)) base.slot = r.slot;
     base.style = cleanStyle(r.style);
   } else if (kind === "image") {
     const src = okSrc(r.src);

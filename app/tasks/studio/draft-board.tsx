@@ -36,6 +36,7 @@ import { studioWrite } from "./use-studio";
 import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
 import { PsModal } from "./ps-jobs";
+import { CopySetsModal } from "./copy-sets";
 import { uploadedOf, useBrandFonts } from "./use-type";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -88,6 +89,8 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const [gate, setGate] = useState<{ action: ExportAction; go: () => void } | null>(null);
   const [resizeOpen, setResizeOpen] = useState(false);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
+  /** รอบ 10: AI เขียนข้อความทั้งแบนเนอร์ */
+  const [copyOpen, setCopyOpen] = useState(false);
 
   const draft = drafts.find((d) => d.id === selId) ?? null;
   useEffect(() => {
@@ -274,6 +277,19 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   };
 
   // ── ข้อ 2 + รอบ 6 ข้อ 4–6: สร้างขนาดอื่นจากขนาดที่เปิดอยู่ — เลือกแบบจัดต่อขนาดในป๊อป (ทับขนาดอื่นในหน้า ยังไม่บันทึก · ย้อนได้) ──
+  // รอบ 10: ใส่ชุดข้อความ (ทุกขนาดที่เลือก) — ยังไม่บันทึก · ย้อนได้
+  const applyCopy = (next: Record<string, CardDoc>, label: string) => {
+    const d = draftRef.current; if (!d) return;
+    const cur = docsOf(d);
+    setWork((w) => ({ ...w, [d.id]: { docs: next, base: w[d.id]?.base ?? d.updated_at } }));
+    toast.undo(t(`${label} — ยังไม่บันทึก`, `${label} — not saved yet`), () => {
+      setWork((w) => ({ ...w, [d.id]: { docs: cur, base: w[d.id]?.base ?? d.updated_at } }));
+    }, { ms: 10000 });
+  };
+  const copyModal = draft && size && copyOpen && (
+    <CopySetsModal open onClose={() => setCopyOpen(false)} draftId={draft.id} sizes={draft.sizes} docs={docsOf(draft)} sizeKey={size.key}
+      brandId={project.brand_id} projectId={project.id} phone={phone} onApply={applyCopy} />
+  );
   const applyResize = (fresh: Record<string, CardDoc>) => {
     const d = draftRef.current; if (!d || !size) return;
     const cur = docsOf(d);
@@ -426,6 +442,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} safeArea={size?.safe ?? null} /></div>}
         <div className="grid grid-cols-2 gap-2">
           {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> {t("แก้ข้อความ / รูป", "Edit text / images")}</button>}
+          {can.edit && <button type="button" className={btn} onClick={() => setCopyOpen(true)}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
           <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : t("บันทึกรูป", "Save images")}</button>
           <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))}><Icon name="design" /> {t("ส่งไป Photoshop", "Send to Photoshop")}</button>
           {statusButtons}
@@ -436,6 +453,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
         {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone />}
+        {copyModal}
         {checkModals}
       </div>
     );
@@ -491,6 +509,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         )}
         <div className="flex flex-wrap items-center gap-2">
           {sizeChips}
+          {can.edit && draft && <button type="button" className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-700 hover:bg-violet-100" onClick={() => setCopyOpen(true)} title={t("AI เขียนข้อความทุกกล่องพร้อมกันหลายชุด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "AI writes every text box in several sets — preview before applying (undoable)")}><Icon name="sparkles" /> {t("AI เขียนข้อความทั้งแบนเนอร์", "AI banner copy")}</button>}
           {can.edit && draft && draft.sizes.length > 1 && <button type="button" className="text-[12px] text-violet-600 hover:underline" onClick={() => setResizeOpen(true)} title={t("เลือกแบบจัดของแต่ละขนาด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Pick a layout for each size and preview before applying (undoable)")}>{t("สร้างขนาดอื่นจากขนาดนี้", "Make other sizes from this one")}</button>}
         </div>
         {checkBar}
@@ -506,6 +525,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
       {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} />}
+      {copyModal}
       {checkModals}
       {draft && <>
         <RenameModal open={renameOpen} onClose={() => setRenameOpen(false)} title={t("เปลี่ยนชื่อแบบร่าง", "Rename draft")} value={draft.name}

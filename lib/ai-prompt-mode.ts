@@ -11,6 +11,7 @@
 import { paidService } from "@/lib/paid-services";
 import { TYPE_PROMPT_DEFAULT, STUDIO_TYPE_KEY } from "@/lib/creative-studio-type";
 import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_ELEMENT_KEY } from "@/lib/creative-studio-elements";
+import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-studio-copy";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
 export const PROMPT_BODY_MAX = 8000;
@@ -59,6 +60,12 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     key: STUDIO_COPY_KEY, th: "Studio — คิดข้อความในกล่องจากรูป", result: "text", defaultPrompt: COPY_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
     vars: [{ key: "zone", th: "ชนิดกล่อง" }, { key: "current", th: "ข้อความเดิม" }, { key: "project", th: "ชื่อโปรเจกต์" }, { key: "mood", th: "อารมณ์ภาพ" }, { key: "brand", th: "การ์ดแบรนด์" }],
     where: "Creative Studio → รูปตัวอย่าง → กล่องข้อความ → AI คิดให้จากรูป",
+  },
+  {
+    key: STUDIO_COPY_SETS_KEY, th: "Studio — เขียนข้อความทั้งแบนเนอร์ (หลายชุด)", result: "text", defaultPrompt: COPY_SETS_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
+    vars: [{ key: "count", th: "จำนวนชุด" }, { key: "lang", th: "ภาษา" }, { key: "tone", th: "อารมณ์" }, { key: "project", th: "ชื่อโปรเจกต์" }, { key: "products", th: "จุดขายสินค้า" },
+      { key: "brand", th: "การ์ดแบรนด์" }, { key: "boxes", th: "รายการกล่อง" }, { key: "liked", th: "ชุดที่กดดาว" }, { key: "extra", th: "ขอเพิ่ม" }],
+    where: "Creative Studio → แบบร่าง → AI เขียนข้อความทั้งแบนเนอร์",
   },
   // ── กลุ่ม B: แคปชั่น / คอนเทนต์ (เจ้าของเลือก 2026-12-04)
   {
