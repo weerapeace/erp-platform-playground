@@ -19,7 +19,7 @@ import { STUDIO_APPROVE, STUDIO_EDIT, STUDIO_MANAGE, STUDIO_TABLE, STUDIO_VIEW, 
 import {
   STUDIO_TYPE_KEY, STUDIO_TYPE_TABLE, TYPE_CAP_DEFAULT, TYPE_DEFAULT_MODEL, TYPE_SHAPES, cleanCap, cleanWords, runCount, typePrompt, typeShape, typeStyle,
 } from "@/lib/creative-studio-type";
-import { ELEMENT_THB, STUDIO_ELEMENT_KEY, cleanWhat, elementPrompt, elementStyle } from "@/lib/creative-studio-elements";
+import { ELEMENT_THB, STUDIO_ELEMENT_KEY, cleanWhat, elementPrompt, elementStyle, isElementCategory } from "@/lib/creative-studio-elements";
 import { loadTypeItems, typeAiUsed } from "@/lib/creative-studio-server";
 import { loadTemplate, promptStatus } from "@/lib/ai-prompt-mode-server";
 
@@ -87,6 +87,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const words = kind === "element" ? cleanWhat(form.get("words")) : cleanWords(form.get("words"));
     const styleKey = (kind === "element" ? elementStyle(String(form.get("style_key") ?? "")) : typeStyle(String(form.get("style_key") ?? "")))?.key ?? null;
     const prompt = String(form.get("prompt") ?? "").slice(0, 8000) || null;
+    const category = kind === "element" && isElementCategory(form.get("category")) ? String(form.get("category")) : null;
     const rows: Record<string, unknown>[] = [];
     for (const f of files) {
       const ext = IMG_TYPES[f.type];
@@ -96,7 +97,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
       const key = `studio-type/${p.id}/${id}.${ext}`;
       try { await r2PutObject(key, new Uint8Array(await f.arrayBuffer()), f.type); } catch { return bad("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
       const w = Number(form.get("width")), h = Number(form.get("height"));
-      rows.push({ id, project_id: p.id, kind, words, style_key: styleKey, prompt, source, r2_key: key,
+      rows.push({ id, project_id: p.id, kind, words, style_key: styleKey, category, prompt, source, r2_key: key,
         width: files.length === 1 && w > 0 ? Math.round(w) : null, height: files.length === 1 && h > 0 ? Math.round(h) : null, requested_by: me });
     }
     const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);
@@ -139,7 +140,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     const id = crypto.randomUUID();
     const key = `studio-type/${p.id}/${id}.png`;
     try { await r2PutObject(key, Buffer.from(b64, "base64"), "image/png"); } catch { continue; }
-    rows.push({ id, project_id: p.id, kind, words, style_key: style?.key ?? null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
+    rows.push({ id, project_id: p.id, kind, words, style_key: style?.key ?? null, category: kind === "element" && isElementCategory(b.category) ? b.category : null, prompt, source: "ai", r2_key: key, width: shape.w, height: shape.h, model: gen.model, cost_thb: perImage, requested_by: me });
   }
   if (!rows.length) return bad("เก็บรูปที่ได้ไม่สำเร็จ กรุณาลองใหม่", 502);
   const { error } = await admin.from(STUDIO_TYPE_TABLE).insert(rows);

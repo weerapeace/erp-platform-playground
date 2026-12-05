@@ -200,7 +200,7 @@ export async function loadPsJobs(admin: SupabaseClient, opts: { draftId?: string
 
 // ── รอบ 5: ตัวหนังสือศิลป์ของโปรเจกต์ (studio_type_items) ──
 
-const TYPE_COLS = "id, project_id, kind, words, style_key, prompt, source, r2_key, width, height, model, cost_thb, asset_id, starred_at, requested_by, deleted_at, created_at, updated_at";
+const TYPE_COLS = "id, project_id, kind, words, style_key, category, prompt, source, r2_key, width, height, model, cost_thb, asset_id, starred_at, requested_by, deleted_at, created_at, updated_at";
 
 /** ตัวหนังสือศิลป์ของโปรเจกต์ (ใหม่สุดก่อน) · trash = เฉพาะในถังขยะ · ids = เฉพาะแถวเหล่านี้ (รวมที่ลบแล้ว) */
 export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: string; trash?: boolean; ids?: string[]; kind?: "type" | "element" }): Promise<TypeItem[]> {

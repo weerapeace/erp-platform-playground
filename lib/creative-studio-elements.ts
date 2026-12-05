@@ -27,6 +27,60 @@ export const ELEMENT_STYLES: ElementStyle[] = [
 ];
 export const elementStyle = (k: string | null | undefined) => ELEMENT_STYLES.find((s) => s.key === k) ?? null;
 
+// ── รอบ 15: หมวดป้าย/สติกเกอร์ (เจ้าของเลือก 2026-12-05) — กดหมวด = เติมคำบรรยาย + สไตล์ + คำค้น Freepik ให้ · "ที่ทำไว้" กรองตามหมวด ──
+export type ElementCategory = {
+  key: string; th: string; en: string; icon: string;
+  /** คำบรรยายตั้งต้น (ภาษาไทย) ตอนช่องว่าง */ what: string;
+  /** สไตล์ที่เหมาะ (ELEMENT_STYLES) */ style: string;
+  /** คำค้น Freepik ตั้งต้น (อังกฤษ สั้น) */ terms: string[];
+  /** คำที่บอกว่าเป็นหมวดนี้ (เดาหมวดจากคำบรรยาย) */ match: RegExp;
+};
+export const ELEMENT_CATEGORIES: ElementCategory[] = [
+  { key: "sale", th: "ป้ายลดราคา", en: "Sale badge", icon: "i:discount", what: "ป้ายลดราคา SALE", style: "badge", terms: ["sale badge", "discount tag", "price tag"], match: /sale|discount|price|tag|off|%|ลด|ราคา|โปร|ถูก/i },
+  { key: "ribbon", th: "ริบบิ้น / แถบ", en: "Ribbon / banner", icon: "i:bookmark", what: "ริบบิ้นแถบป้าย", style: "ribbon", terms: ["ribbon banner", "label banner", "ribbon"], match: /ribbon|banner|label|strip|ริบบิ้น|แถบ/i },
+  { key: "sparkle", th: "ประกาย / ดาว", en: "Sparkle / star", icon: "i:sparkles", what: "ประกายวิบวับ", style: "y2k", terms: ["sparkle", "four point star", "glitter"], match: /sparkl|glitter|shine|twinkle|star|ประกาย|วิบวับ|ดาว|แวว/i },
+  { key: "icon", th: "ไอคอน", en: "Icon", icon: "i:star", what: "ไอคอนน่ารัก", style: "3d", terms: ["icon", "cute icon", "3d icon"], match: /icon|symbol|emoji|ไอคอน|สัญลักษณ์/i },
+  { key: "frame", th: "กรอบ / เส้น", en: "Frame / line", icon: "i:crop", what: "กรอบตกแต่ง", style: "doodle", terms: ["frame", "border", "line decoration"], match: /frame|border|line|corner|กรอบ|เส้น|ขอบ/i },
+  { key: "arrow", th: "ลูกศร / ชี้", en: "Arrow", icon: "i:arrow-forward-up", what: "ลูกศรชี้วาดมือ", style: "doodle", terms: ["hand drawn arrow", "arrow", "pointer"], match: /arrow|pointer|ลูกศร|ชี้/i },
+  { key: "bubble", th: "บับเบิลคำพูด", en: "Speech bubble", icon: "i:message-circle", what: "บับเบิลคำพูด", style: "sticker", terms: ["speech bubble", "chat bubble", "callout"], match: /bubble|speech|callout|chat|บับเบิล|คำพูด/i },
+  { key: "festive", th: "เทศกาล", en: "Festive", icon: "i:confetti", what: "ของตกแต่งเทศกาล", style: "sticker", terms: ["confetti", "christmas", "gift"], match: /confetti|christmas|xmas|new year|valentine|gift|heart|festiv|เทศกาล|ปีใหม่|คริสต์มาส|วาเลนไทน์|ของขวัญ|หัวใจ|สงกรานต์/i },
+];
+export const elementCategory = (k: string | null | undefined) => ELEMENT_CATEGORIES.find((c) => c.key === k) ?? null;
+export const isElementCategory = (v: unknown): v is string => typeof v === "string" && ELEMENT_CATEGORIES.some((c) => c.key === v);
+/** เดาหมวดจากคำบรรยาย (เช่น art จาก ChatGPT) · ชนิดกล่อง icon = ไอคอน · ไม่เข้า = null */
+export function guessCategory(text: string, zoneType?: string | null): string | null {
+  const s = String(text ?? "");
+  for (const c of ELEMENT_CATEGORIES) if (c.match.test(s)) return c.key;
+  if (zoneType === "icon") return "icon";
+  if (zoneType === "badge") return "sale";
+  if (zoneType === "deco") return "sparkle";
+  return null;
+}
+
+const STOP = new Set(["a", "an", "the", "and", "or", "with", "without", "of", "in", "on", "at", "to", "for", "from", "by", "as", "is", "are", "its", "it", "that", "this", "very", "slightly", "softly", "soft", "irregular", "small", "large", "big", "little", "tiny", "standalone", "transparent", "background", "isolated", "piece", "element", "style", "shape", "shaped", "looking", "like", "some", "few", "tips", "edges", "edge", "rounded", "clean", "crisp", "subtle", "elongated", "centered", "centred", "white-ish", "high", "resolution", "quality", "text", "saying", "says", "bold", "flat", "bright", "dark", "light", "red", "blue", "green", "yellow", "pink", "purple", "orange", "black", "white", "gold", "golden", "silver", "colour", "color", "colours", "colors"]);
+/**
+ * คำค้น Freepik สั้น ๆ (ข้อเสนอ 3) — คำบรรยายยาวจาก ChatGPT ค้นแล้วไม่เจอ → แตกเป็น 2-3 คำ
+ *   ตัดรหัสสี/ตัวเลข/คำฟุ่มเฟือย · คำไทยล้วน = ใช้คำค้นตั้งต้นของหมวด · คืนไม่เกิน 4 ชุด (ไม่ซ้ำ)
+ */
+export function freepikTerms(text: string, categoryKey?: string | null): string[] {
+  const cat = elementCategory(categoryKey ?? guessCategory(text));
+  const words = String(text ?? "").toLowerCase()
+    .replace(/#[0-9a-f]{3,8}/g, " ").replace(/[^a-z\s-]/g, " ")
+    .split(/\s+/).map((w) => w.replace(/^-+|-+$/g, "")).filter((w) => w.length > 2 && !STOP.has(w));
+  const out: string[] = [];
+  const add = (s: string) => { const v = s.trim().replace(/\s+/g, " "); if (v && !out.includes(v)) out.push(v); };
+  if (words.length) {
+    const nouns = words.slice(0, 6);
+    // คำหลักมักอยู่ท้ายวลีแรก ("four-point sparkle") — เอาคู่ท้าย + คำเดี่ยวที่ตรงหมวด
+    const key = nouns.find((w) => cat?.match.test(w)) ?? nouns[Math.min(nouns.length - 1, 2)];
+    add(nouns.slice(0, 3).join(" "));
+    if (key) add(key);
+    if (nouns.length >= 2) add(nouns.slice(0, 2).join(" "));
+  }
+  for (const t of cat?.terms ?? []) add(t);
+  return out.slice(0, 4);
+}
+
 /** prompt ค่าเริ่ม (แอดมินแก้ที่ศูนย์ AI) · ตัวแปร {{what}} {{style}} {{colors}} {{mood}} */
 export const ELEMENT_PROMPT_DEFAULT = [
   "Create one single graphic element only — no people, no products, no photo background.",

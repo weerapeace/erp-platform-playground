@@ -225,3 +225,15 @@ Gemini ในศูนย์ AI (ถ้าเจ้าของต้องก�
 - API: `POST /api/studio/references/<refId>/read { pasted, apply? }` — ไม่เรียก AI · ไม่เสียเงิน · audit `ai_read_paste`
 - โค้ด: `lib/creative-studio-read-paste.ts` (คำสั่ง · อ่านคำตอบ · รายการชิ้น · คำสั่งรวดเดียว) · `app/tasks/studio/read-paste.tsx` (ReadModeBar · ElementPieces) · ปุ่มลงทะเบียน `AI_PROMPT_BUTTONS` key `ai.studio_read_image`
 - ข้อควรรู้: ผู้ใช้ส่งรูปออกไปแอปภายนอกเอง — ใช้กับรูปตัวอย่างจากที่อื่นได้ ห้ามใช้กับรูปสินค้าที่ยังไม่เปิดตัว
+
+## รอบ 15 — ป๊อป "ป้าย / สติกเกอร์" แบบเต็มจอ แยกหมวด (2026-12-05)
+
+เจ้าของเลือกข้อ 1-4:
+
+1. **เต็มจอ 3 ช่อง** — หมวด | วิธีทำ (AI / Freepik / อัปโหลด) | "ที่ทำไว้" เห็นตลอด · มือถือเรียงบนลงล่าง (หมวดเป็นแถบเลื่อน) · ERPModal `size="xl"` `storageKey="studio-element-maker-v2"`
+2. **8 หมวดสำเร็จรูป** (`ELEMENT_CATEGORIES` ใน `lib/creative-studio-elements.ts`): ป้ายลดราคา · ริบบิ้น · วิบวับ · ไอคอน · กรอบ · ลูกศร · กล่องคำพูด · เทศกาล — กดแล้วเติมคำบรรยาย + สไตล์ · เดาหมวดจากคำบรรยาย/ชนิดกล่อง (`guessCategory`) · "ที่ทำไว้" กรองหมวดนี้/ทั้งหมด · แก้หมวดของชิ้นได้ (ย้อนได้ · audit ผ่าน edit)
+   - DB: `studio_type_items.category` (migration `202701052300_studio_element_category.sql`) · ชิ้นเก่า = ยังไม่จัดหมวด
+3. **คำค้น Freepik สั้นอัตโนมัติ** (`freepikTerms`) — ตัดรหัสสี/สี/คำฟุ่มเฟือย เหลือ ≤4 ชุด + คำตั้งต้นของหมวด (คำไทยล้วน = ใช้คำหมวด)
+4. **พรีวิวบนรูปตัวอย่าง** — ส่ง `preview={ r2, box }` (มาจาก ZoneFillPanel `refR2` และ ElementPieces) · ชี้รูป = ดูในกล่อง · กด = เลือก · ดับเบิลคลิก/ปุ่ม "ใส่ชิ้นนี้ในกล่อง" = ใส่ · โหมด prompt แนบรูปตัวอย่างให้ ChatGPT ด้วย
+
+เทสต์: `lib/__tests__/creative-studio-round15.test.ts`

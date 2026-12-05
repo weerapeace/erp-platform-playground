@@ -1,6 +1,6 @@
 /**
  * 🎨 Creative Studio รอบ 5 — ตัวหนังสือศิลป์ 1 ชิ้น
- * PATCH  /api/studio/type/<itemId>  { action: "star" | "unstar" | "restore" | "edit", words?, style_key? }
+ * PATCH  /api/studio/type/<itemId>  { action: "star" | "unstar" | "restore" | "edit", words?, style_key?, category? (ป้ายเท่านั้น · รอบ 15) }
  *   star   = เก็บเข้าคลังรูปกลาง (assets) แท็ก "Studio type" ใช้ซ้ำงานอื่นได้ไม่เสียค่า AI (ข้อ 5)
  *   unstar = เอาออกจากคลัง (รูปในคลังย้ายไปถังขยะของคลัง · กดดาวใหม่ = กู้กลับ)
  *   edit   = แก้คำ/สไตล์ที่จดไว้ (รูปไม่เปลี่ยน — เป็นรูป แก้คำในรูปไม่ได้)
@@ -16,7 +16,7 @@ import { attachTags } from "@/app/api/assets/shared";
 import { STUDIO_EDIT, STUDIO_MANAGE, STUDIO_TABLE, isUuid } from "@/lib/creative-studio";
 import { STUDIO_TYPE_TABLE, STUDIO_TYPE_TAG, canTypeAction, cleanWords, typeStyle, type TypeAction } from "@/lib/creative-studio-type";
 import { loadTypeItems } from "@/lib/creative-studio-server";
-import { STUDIO_ELEMENT_TAG, cleanWhat, elementStyle } from "@/lib/creative-studio-elements";
+import { STUDIO_ELEMENT_TAG, cleanWhat, elementStyle, isElementCategory } from "@/lib/creative-studio-elements";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -30,8 +30,8 @@ async function item(ctx: Ctx) {
   if (!isUuid(itemId)) return null;
   return (await loadTypeItems(supabaseAdmin(), { ids: [itemId] }))[0] ?? null;
 }
-const snap = (x: { words: string; style_key: string | null; starred_at: string | null; asset_id: string | null; deleted_at: string | null }) =>
-  ({ words: x.words, style_key: x.style_key, starred_at: x.starred_at, asset_id: x.asset_id, deleted_at: x.deleted_at });
+const snap = (x: { words: string; style_key: string | null; category?: string | null; starred_at: string | null; asset_id: string | null; deleted_at: string | null }) =>
+  ({ words: x.words, style_key: x.style_key, category: x.category ?? null, starred_at: x.starred_at, asset_id: x.asset_id, deleted_at: x.deleted_at });
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
@@ -51,6 +51,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     const el = it.kind === "element";
     if ("words" in b) patch.words = el ? cleanWhat(b.words) : cleanWords(b.words);
     if ("style_key" in b) patch.style_key = (el ? elementStyle(String(b.style_key ?? "")) : typeStyle(String(b.style_key ?? "")))?.key ?? null;
+    if (el && "category" in b) patch.category = isElementCategory(b.category) ? b.category : null;
   }
   if (action === "star") {
     let assetId = it.asset_id;

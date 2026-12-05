@@ -80,7 +80,7 @@ export function runCount(used: number, cap: number, want = TYPE_PER_RUN): number
 
 // ── รายการตัวหนังสือที่สร้างแล้ว ──
 export type TypeItem = {
-  id: string; project_id: string; kind: "type" | "element"; words: string; style_key: string | null; prompt: string | null;
+  id: string; project_id: string; kind: "type" | "element"; words: string; style_key: string | null; /** รอบ 15 หมวดป้าย (ELEMENT_CATEGORIES) */ category?: string | null; prompt: string | null;
   source: "ai" | "manual" | "freepik"; r2_key: string; width: number | null; height: number | null;
   model: string | null; cost_thb: number; asset_id: string | null; starred_at: string | null;
   requested_by: string | null; requested_by_name: string | null;

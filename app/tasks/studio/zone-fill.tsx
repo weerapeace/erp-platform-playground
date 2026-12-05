@@ -55,8 +55,8 @@ export function ZoneTypeMenu({ onPick, className = "", label }: { onPick: (t: Zo
   );
 }
 
-export function ZoneFillPanel({ projectId, refId, zone, setZ, editable, phone, colors, mood }: {
-  projectId: string; refId: string; zone: RefZone; setZ: (p: Partial<RefZone>) => void;
+export function ZoneFillPanel({ projectId, refId, refR2 = null, zone, setZ, editable, phone, colors, mood }: {
+  projectId: string; refId: string; refR2?: string | null; zone: RefZone; setZ: (p: Partial<RefZone>) => void;
   editable: boolean; phone: boolean; colors: string[]; mood: string;
 }) {
   const t = useT();
@@ -181,7 +181,7 @@ export function ZoneFillPanel({ projectId, refId, zone, setZ, editable, phone, c
           onSelect={(a) => { setAssetOpen(false); const x = a[0]; if (x?.r2_key) setFill({ r2: x.r2_key, label: x.title ?? x.file_name, src: { kind: "asset", id: x.id } }); }} />
       )}
       {elOpen && (
-        <ElementMaker projectId={projectId} open onClose={() => setElOpen(false)} colors={colors} mood={mood} hint={zone.art || zone.c} phone={phone}
+        <ElementMaker projectId={projectId} open onClose={() => setElOpen(false)} colors={colors} mood={mood} hint={zone.art || zone.c} zoneType={zone.t} preview={refR2 ? { r2: refR2, box: { x: zone.x, y: zone.y, w: zone.w, h: zone.h } } : null} phone={phone}
           onPick={(it) => setFill({ r2: it.r2_key, label: it.words, src: { kind: "element", id: it.id } })} />
       )}
       <AiPromptDialog ai={ai} open={promptOpen} title={t("AI คิดข้อความให้จากรูป", "AI suggest text from image")} load={loadPrompt} onClose={() => setPromptOpen(false)}

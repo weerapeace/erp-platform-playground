@@ -177,7 +177,7 @@ export function ElementPieces({ projectId, refR2, result, setZ, editable, phone 
       )}
 
       {target && makeIdx != null && (
-        <ElementMaker projectId={projectId} open onClose={() => setMakeIdx(null)} colors={colors} mood={result.mood} hint={elementHint(target)} phone={phone}
+        <ElementMaker projectId={projectId} open onClose={() => setMakeIdx(null)} colors={colors} mood={result.mood} hint={elementHint(target)} zoneType={target.t} preview={refR2 ? { r2: refR2, box: { x: target.x, y: target.y, w: target.w, h: target.h } } : null} phone={phone}
           onPick={(it) => {
             const i = makeIdx;
             const prev = fillZone(i, { id: it.id, r2_key: it.r2_key, words: it.words });

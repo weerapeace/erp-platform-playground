@@ -539,7 +539,7 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
                 )}
                 {selZone === i && <ZoneDetails z={z} setZ={(p) => setZ(i, p)} ro={ro} fonts={libFonts} />}
                 {(selZone === i || z.f) && (
-                  <ZoneFillPanel projectId={projectId} refId={ref_.id} zone={z} setZ={(p) => setZ(i, p)} editable={editable} phone={phone}
+                  <ZoneFillPanel projectId={projectId} refId={ref_.id} refR2={ref_.r2_key} zone={z} setZ={(p) => setZ(i, p)} editable={editable} phone={phone}
                     colors={draft.palette.map((c) => c.hex)} mood={draft.mood} />
                 )}
               </div>
