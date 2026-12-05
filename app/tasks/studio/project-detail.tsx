@@ -49,6 +49,8 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
       </div>
 
       {/* มือถือ: แท็บโชว์ครบ เลื่อนซ้ายขวาได้ (เดิมย่อเป็นเมนู ทำให้หาแบบร่างไม่เจอ — ติชม UX 2026-12-05) · มีแค่ 4 แท็บ */}
+      {/* w-0 min-w-full: แถบแท็บยาวไม่ดันความกว้างหน้าจอมือถือ (เลื่อนในแถบแทน) */}
+      <div className="w-0 min-w-full">
       <ScrollTabs forceMobile={false} activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel={t("ส่วนของโปรเจกต์", "Project sections")}
         items={[
           { key: "overview", label: t("ภาพรวม", "Overview"), icon: "list" },
@@ -56,6 +58,7 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
           { key: "drafts", label: t("แบบร่าง", "Drafts"), icon: "palette" },
           { key: "type", label: t("ตัวหนังสือ", "Text"), icon: "typography" },
         ]} />
+      </div>
 
       {tab === "overview" ? <Overview row={row} />
         : tab === "refs" ? <ReferenceBoard projectId={row.id} phone={phone} />
