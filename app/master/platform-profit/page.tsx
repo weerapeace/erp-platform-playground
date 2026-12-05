@@ -9,7 +9,7 @@
  *   1 ต้นทุนประมาณจากสูตรผลิตเมื่อไม่มีต้นทุน (ติดป้าย) · 2 ขายดีแต่ไม่มีต้นทุน + ช่องกรอก · 3 ค่าธรรมเนียมที่ยังไม่รู้ = ประมาณ (ติดป้าย)
  *   4 ไฮไลต์ขาดทุน + ปุ่ม "ขาดทุนเท่านั้น" + สาเหตุ · 5 ส่งออก Excel (DataTable) + พิมพ์ (/print/platform-profit) · 6 ค่าแพ็ก/กล่องต่อออเดอร์ (ตั้งค่า)
  * เจ้าของเลือก 2026-12-05 (สเปกช่องทางขาย ข้อ 3 · กราฟแท่งซ้อน + ข้อเสนอ 1-8)
- *   3.1 กดการ์ด/ช่อง "ร้านหัก" "ต้นทุน" ของวัน/ร้าน → ลิ้นชักแตกยอด (agg-breakdown.tsx) · กดออเดอร์ทีละใบยังเป็น Waterfall เดิม
+ *   3.1 กดการ์ด/ช่อง "ร้านหัก" "ต้นทุน" ของวัน/ร้าน → ลิ้นชักแตกยอด (agg-breakdown.tsx) · กดออเดอร์ทีละใบ = ลิ้นชักออเดอร์ตัวกลาง OrderDetailDrawer (ก่อน/ถัดไป · ↑↓)
  *   3.2 แท็บค่าธรรมเนียมแยกแพลตฟอร์ม (fee-tab.tsx) · กดตัวเลข → แท็บต่อออเดอร์กรองเฉพาะใบนั้น (OrderPick)
  *   3.3 ป้าย รอตัดรอบ/ตัดรอบบางส่วน (Lazada) · LINE SHOPPING อยู่ในตัวกรองเสมอ · TikTok/LINE ตั้ง % ประมาณได้ (มีค่าแนะนำ ไม่บันทึกเอง)
  *   3.5 การ์ดกำไรโชว์ "ยอดขายที่คิดกำไรได้" + เตือนเมื่อคิดได้ไม่ครบ · ปุ่มจับคู่สินค้า (ป๊อปของกลาง OrderItemsMatchView) → คิดใหม่ทันที
@@ -30,6 +30,7 @@ import { DataTable, type DataTableView } from "@/components/data-table";
 import { PeriodPicker, periodPresets, type Period } from "@/components/date-input/period-picker";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { OrderItemsMatchView } from "@/components/sku-matcher/orders-view";
+import { OrderDetailDrawer } from "@/app/master/platform-orders/order-detail-drawer";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { TH_MONTHS } from "@/lib/date-range";
 import { PROFIT_PRINT_STORE, type ProfitPrintMode, type ProfitPrintPayload, type ProfitPrintRow } from "@/lib/platform-profit-print-payload";
@@ -88,7 +89,8 @@ const CellBtn = ({ onClick, children, title }: { onClick: () => void; children: 
   <button type="button" title={title} onClick={(e) => { e.stopPropagation(); onClick(); }} className="-mx-1 rounded px-1 text-left hover:bg-violet-50 hover:underline decoration-dotted">{children}</button>
 );
 
-/** ใบแตกยอดของ 1 ออเดอร์ */
+/** ใบแตกยอดของ 1 ออเดอร์ — เลิกใช้ในหน้านี้แล้ว (2026-12-05 ย้ายไปลิ้นชักออเดอร์ตัวกลาง OrderDetailDrawer) · เก็บไว้ตามที่ session หลักขอ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function Waterfall({ r, cats, restricted }: { r: OrderRow; cats: Cat[]; restricted: boolean }) {
   const line = (label: React.ReactNode, v: number | null, cls = "text-slate-700", sign = "−") => (
     <li className="flex items-center justify-between gap-2 py-1.5"><span className="text-slate-600">{label}</span><span className={cls}>{v == null ? "—" : `${sign} ${baht(Math.abs(v))}`}</span></li>
@@ -130,6 +132,7 @@ export default function PlatformProfitPage() {
   const [pick, setPick] = useState<OrderPick | null>(null);
   const [brk, setBrk] = useState<Brk | null>(null);
   const [matchOpen, setMatchOpen] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const seq = useRef(0);
 
@@ -349,7 +352,7 @@ export default function PlatformProfitPage() {
                 searchableKeys={["items", "no", "shop"]} searchPlaceholder="ค้นหา เลขออเดอร์ / รหัสสินค้า / ร้าน…"
                 exportFilename="กำไรต่อออเดอร์" exportEntityType="platform_profit" emptyMessage={lossOnly ? "ไม่มีออเดอร์ขาดทุนในช่วงนี้" : pick ? "ไม่มีออเดอร์ที่เข้าเงื่อนไขนี้ในรายการที่แสดง" : "ไม่มีออเดอร์ในช่วงนี้"}
                 enableCards defaultViewMode={isWide ? "table" : "cards"} cardConfig={{ primary: "items", subtitle: "shop", metrics: ["sales", "dedTotal", "profit"], lines: ["date"], layout: "compact" }}
-                drawerTitle={(r) => `ออเดอร์ ${r.no ?? ""}`} drawerContent={(r) => <Waterfall r={r} cats={cats} restricted={restricted} />} />
+                onRowClick={(r) => setOpenId(r.id)} />
             )}
             {tab === "day" && (
               <DataTable<Agg> key={`d-${isWide}`} tableId="platform-profit-days" data={d.days} columns={dayCols} pageSize={62}
@@ -387,6 +390,10 @@ export default function PlatformProfitPage() {
           <AggBreakdown agg={(brk.group === "all" ? d.total : brk.group === "day" ? d.days.find((x) => x.key === brk.key) : d.shops.find((x) => x.key === brk.key)) ?? brk.agg} cats={cats} restricted={restricted} query={query} group={brk.group} groupKey={brk.key} section={brk.section} feeAt={d.feeAt}
             canEditCost={canSettings} canSettings={canSettings} onOpenSettings={openSettings} onSaved={() => void load(true)} onMatch={canMatch ? () => setMatchOpen(true) : undefined} />
         </Drawer>
+      )}
+      {openId && (
+        <OrderDetailDrawer id={openId} ids={orders.map((r) => r.id)} onNavigate={setOpenId} title={orders.find((r) => r.id === openId)?.no ?? d?.orders.find((r) => r.id === openId)?.no ?? null}
+          onClose={() => setOpenId(null)} onChanged={() => void load(true)} />
       )}
       {matchOpen && (
         <ERPModal open onClose={() => setMatchOpen(false)} title="จับคู่สินค้าในออเดอร์" description="จับคู่แล้วระบบคิดต้นทุน/กำไรของออเดอร์นั้นใหม่ให้ทันที" size="xl">
