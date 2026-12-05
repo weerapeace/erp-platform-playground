@@ -297,7 +297,7 @@ export default function PlatformDashboardPage() {
           <DashboardCharts charts={d.charts} byDay={d.byDay} byStatus={d.byStatus} platforms={d.filters.platforms} rangeLabel={rangeLabel}
             ordersQuery={brandId ? `brand=${encodeURIComponent(brandId)}` : ""} money={money} />
 
-          <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             <div className="space-y-4">
               <Card title="ยอดขายแยกช่องทาง" icon="i:building-store" right={<span className="text-[11px] font-normal text-slate-400">กด = ดูเฉพาะช่องทางนั้น</span>}>
                 {ranked.length === 0 ? <p className="py-3 text-sm text-slate-400">ยังไม่มีข้อมูล</p> : ranked.map((p) => (
@@ -329,7 +329,7 @@ export default function PlatformDashboardPage() {
                                 : <span key={i} className="absolute flex h-8 w-8 items-center justify-center rounded border-2 border-white bg-slate-100 text-slate-300" style={{ left: i * 10, zIndex: 3 - i }}><Icon value="i:photo" /></span>)}
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1 truncate font-mono text-[11px] text-slate-700">{o.platform_code && <PlatformIcon code={o.platform_code} iconKey={o.icon_key} size={12} />}{ps[0]?.sku_code || ps[0]?.name || "—"}{more > 0 && <span className="font-sans text-slate-400">+{more}</span>}</span>
+                            <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-slate-700">{o.platform_code && <PlatformIcon code={o.platform_code} iconKey={o.icon_key} size={12} />}<span className="min-w-0 truncate">{ps[0]?.sku_code || ps[0]?.name || "—"}</span>{more > 0 && <span className="shrink-0 font-sans text-slate-400">+{more}</span>}</span>
                             <span className="block truncate font-mono text-[10px] text-slate-400">{o.order_no ?? "—"}</span>
                           </span>
                           {money && o.total != null && <span className="tabular-nums text-slate-800">{baht(o.total)}</span>}
