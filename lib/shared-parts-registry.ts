@@ -859,14 +859,6 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "platform-sales.md",
   },
   {
-    key: "charts", label: "กราฟกลาง (เส้นเทียบ · แท่งซ้อน · แท่งอันดับ · โดนัท)", code: "LineCompareChart · StackedBarChart · HBarChart · DonutChart", category: "layout",
-    source: { path: "components/charts/index" },
-    what: "กราฟ SVG ล้วน (ไม่ลง library): เส้นเทียบช่วงนี้ vs ช่วงก่อน · แท่งซ้อนหลายชุด (กดแท่ง/ชุดได้) · แท่งแนวนอนเรียงอันดับ (กดได้) · โดนัทสัดส่วน (กดชิ้นได้) · ชี้/แตะ = กล่องบอกค่า · playKey = เล่นแอนิเมชันเข้า",
-    when: "กราฟในแดชบอร์ด/รายงาน — โดยเฉพาะที่อยากให้กดกราฟแล้วกรองตาราง (สินค้าที่ขายได้ · แดชบอร์ดช่องทางขาย)",
-    notWhen: "แท่งชุดเดียวง่าย ๆ → components/bar-chart (SimpleBarChart) · แท่งรายชั่วโมง+เส้นเฉลี่ย → components/charts/bar-line-chart · ผังกล่องต่อเส้น → FlowchartBoard",
-    doc: "platform-sales.md",
-  },
-  {
     key: "sku-set", label: "ชุดสินค้า (Gift set) — ยอดชุด / แตกชุดเป็นชิ้น / ต้นทุนชุด", code: "lib/sku-set · lib/sku-set-server", category: "system",
     source: { path: "lib/sku-set-server" },
     what: "ชุดเสมือน: ชุดไม่เก็บยอดเอง ยอดชุด = ชิ้นที่เหลือน้อยสุด ÷ จำนวนต่อชุด (setAvailable) · ขาย/แพ็ก/หยิบ/รายงาน แตกชุดเป็นชิ้นด้วย explodeSetLines / explodeOrderItemsForPrint · ต้นทุนชุด = รวมต้นทุนชิ้น (setUnitCost) · สูตรอยู่ตาราง sku_bundles kind='set' + sku_bundle_items · หน้าจัดการ = แท็บ Bundle → ชุดขาย ใน /master/skus",

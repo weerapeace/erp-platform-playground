@@ -31,12 +31,12 @@
 - `PUT /api/platform-sales/extras {tag_settings}` — เกณฑ์ป้าย (ui_config `platform_sales_tags` · `platform_orders.manage` · audit)
 - `POST /api/order-line-match` — จับคู่/ย้อนกลับ (ดูของกลางด้านล่าง)
 
-## ของกลางที่เกิดจากหน้านี้
+## ของกลางที่ใช้ / เกิดจากหน้านี้
+- กราฟ = ของกลาง `components/charts` (session แดชบอร์ดสร้าง · คู่มือ `docs/charts.md`) — หน้านี้ใช้ เส้นเทียบ · แท่งซ้อน · แท่งอันดับ · โดนัท
 - **`components/order-line-match`** (`OrderLineMatchDialog` · `useOrderLineMatch`) — จับคู่รายการออเดอร์ที่ยังไม่รู้ SKU จากหน้ารายงาน
   - ออเดอร์จากร้าน → `saveMatches` (คู่ร้าน+รหัส ที่เดียวกับแท็บจับคู่รหัสร้าน) · ออเดอร์จากเมล → `platform_email_sku_rules`
   - สิทธิ์: ร้าน = `products.platforms.edit` · เมล = `platform_orders.manage` · audit `order_line_match` / `.undo` (changes)
   - ย้อนกลับ: คืนคู่/กฎเดิม + ล้าง SKU ของรายการที่เพิ่งเติม (เฉพาะที่ยังเป็น SKU นั้น)
-- **`components/charts`** — `LineCompareChart` · `StackedBarChart` · `HBarChart` · `DonutChart` (SVG ล้วน · กดได้ · playKey) — แดชบอร์ดช่องทางขายใช้ด้วย
 - **`components/count-up`** — เพิ่ม `playKey` (เล่นตอนเปิดหน้า/เปลี่ยนตัวกรองเท่านั้น) + `delay` · ไม่ส่ง playKey = ทำงานแบบเดิม
 - **`components/pickers/parent-param`** (`parentsFromParam`) — หน้าปลายทางอ่าน `?parent=CODE1,CODE2`
   - รองรับแล้ว: `/tasks/studio?new=1&parent=` · `/tasks?new=1&parent=` · `/tasks/content-calendar?new=1&parent=` (ฟอร์มรับสินค้าหลัก 1 ตัว = ตัวแรก)
