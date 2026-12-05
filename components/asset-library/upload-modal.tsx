@@ -7,6 +7,7 @@ import { useT } from "@/components/i18n";
 import { ERPModal } from "@/components/modal";
 import { formatBytes } from "@/lib/assets";
 import { downscaleImageWidth } from "@/lib/image-resize";
+import { useImageUploadRule } from "@/components/upload-resize";
 import { MediaUploadError, SMALL_UPLOAD_BYTES, normalizeMediaFile, uploadMediaAsset } from "@/lib/media-upload";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumSelect } from "@/components/album-picker";
@@ -22,7 +23,12 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
   const [items, setItems] = useState<UpItem[]>([]);
   const [tagsStr, setTagsStr] = useState("");
   const [collectionId, setCollectionId] = useState(defaultCollectionId ?? "");   // เปิดอยู่ในอัลบั้มไหน → ตั้งให้เลย
-  const [resizeW, setResizeW] = useState(1200);   // ย่อด้านกว้างก่อนอัป (0 = ขนาดจริง) · ไฟล์ที่ไม่ใช่รูปไม่ถูกย่ออยู่แล้ว
+  // ย่อด้านกว้างก่อนอัป (0 = ขนาดจริง) · ค่าเริ่ม = กฎขนาดรูปตอนอัป จุด asset_library (/master/storage-rules?tab=image) · ปุ่มด้านล่าง = เปลี่ยนเฉพาะรอบนี้
+  const rule = useImageUploadRule("asset_library");
+  const ruleW = rule.mode === "none" ? 0 : (rule.max_px ?? 1200);
+  const [pickedW, setResizeW] = useState<number | null>(null);
+  const resizeW = pickedW ?? ruleW;
+  const quality = rule.quality / 100;
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -55,7 +61,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
         // 🎬 วิดีโอ (ทุกขนาด) / ไฟล์ใหญ่กว่า 4 MB → ตัวอัปโหลดกลาง (วิดีโอถึง 200 MB · มีแถบ % · ลงคลังเอง · ชื่อ+ขนาดซ้ำ = ใช้ไฟล์เดิม)
         const real = await normalizeMediaFile(next[i].file);
         const realVideo = real.type.startsWith("video/");
-        const shrunk = !realVideo && resizeW > 0 ? await downscaleImageWidth(real, resizeW) : real;
+        const shrunk = !realVideo && resizeW > 0 ? await downscaleImageWidth(real, resizeW, quality) : real;
         if (realVideo || (shrunk.size > SMALL_UPLOAD_BYTES && shrunk.type.startsWith("image/"))) {
           const idx = i;
           const r = await uploadMediaAsset(shrunk, {
@@ -143,7 +149,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
       <div className="mb-3">
         <p className="text-[12px] text-slate-500 mb-1">{t("ย่อขนาดรูปก่อนอัป", "Shrink image before upload")} <span className="text-[10px] text-slate-400">{t("(ด้านกว้าง · ไฟล์ที่ไม่ใช่รูปไม่ถูกย่อ)", "(width · non-image files aren't shrunk)")}</span></p>
         <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-          {[{ w: 800, label: "800px" }, { w: 1200, label: "1200px" }, { w: 1600, label: "1600px" }, { w: 0, label: t("ขนาดจริง", "Full size") }].map((o, i) => (
+          {[...[800, 1200, 1600, ...(ruleW > 0 && ![800, 1200, 1600].includes(ruleW) ? [ruleW] : [])].sort((a, b) => a - b).map((w) => ({ w, label: `${w.toLocaleString()}px` })), { w: 0, label: t("ขนาดจริง", "Full size") }].map((o, i) => (
             <button key={o.w} type="button" onClick={() => setResizeW(o.w)} disabled={busy}
               className={`h-8 px-3 text-[12px] ${i > 0 ? "border-l border-slate-200" : ""} ${resizeW === o.w ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"} disabled:opacity-50`}>
               {resizeW === o.w ? "✓ " : ""}{o.label}

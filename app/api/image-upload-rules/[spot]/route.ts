@@ -1,0 +1,79 @@
+/**
+ * /api/image-upload-rules/[spot] — แก้ขนาดรูปตอนอัปโหลดของ 1 จุด (สิทธิ์ assets.manage)
+ *   PATCH { mode?, max_px?, quality? } → บันทึก (ตรวจด้วย validateImageRulePatch + ฐานข้อมูลกันอีกชั้น)
+ *   DELETE → กลับค่าเริ่มต้น (ลบแถว)
+ *   ทุกการแก้ลง audit_logs (entity_type erp_image_upload_rules · changes = จากอะไรเป็นอะไร) · ไม่แตะรูปที่อัปไปแล้ว
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { guardApi } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requestActor } from "@/lib/request-actor";
+import { auditDiff, writeAudit } from "@/lib/audit";
+import {
+  UPLOAD_SPOT_BY_KEY, isUploadSpotKey, mergeRules, validateImageRulePatch,
+  type ImageUploadRuleRow, type RulePatch, type UploadSpotKey,
+} from "@/lib/image-upload-rules";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const SELECT = "spot_key, mode, max_px, quality, updated_by, updated_at";
+
+async function current(spot: UploadSpotKey) {
+  const { data, error } = await supabaseAdmin().from("erp_image_upload_rules").select(SELECT).eq("spot_key", spot).maybeSingle();
+  if (error) return { error };
+  const rule = mergeRules(data ? [data as ImageUploadRuleRow] : []).find((r) => r.spot === spot)!;
+  return { rule };
+}
+
+const pick = (r: { mode: string; max_px: number | null; quality: number }) => ({ mode: r.mode, max_px: r.max_px, quality: r.quality });
+
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ spot: string }> }): Promise<NextResponse> {
+  const denied = await guardApi(request, "assets.manage"); if (denied) return denied;
+  const { spot } = await params;
+  if (!isUploadSpotKey(spot)) return NextResponse.json({ error: "ไม่พบจุดอัปรูปนี้" }, { status: 404 });
+  let body: RulePatch;
+  try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลที่ส่งมาไม่ถูกต้อง" }, { status: 400 }); }
+
+  const cur = await current(spot);
+  if ("error" in cur) return NextResponse.json({ error: "โหลดค่าเดิมไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  const checked = validateImageRulePatch(spot, cur.rule, body);
+  if (checked.error !== undefined) return NextResponse.json({ error: checked.error }, { status: 400 });
+
+  const actor = await requestActor(supabaseFromRequest(request));
+  const admin = supabaseAdmin();
+  const { data, error } = await admin.from("erp_image_upload_rules")
+    .upsert({ spot_key: spot, ...checked.values, updated_by: actor.name, updated_at: new Date().toISOString() }, { onConflict: "spot_key" })
+    .select(SELECT).single();
+  if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+
+  const changes = auditDiff(pick(cur.rule), pick(checked.values));
+  if (changes.length) await writeAudit(admin, {
+    action: "image_upload_rule.update", entityType: "erp_image_upload_rules", entityId: null,
+    actorId: actor.id, actorName: actor.name,
+    metadata: { spot_key: spot, label: UPLOAD_SPOT_BY_KEY[spot].label, changes },
+  });
+  return NextResponse.json({ data: mergeRules([data as ImageUploadRuleRow]).find((r) => r.spot === spot), error: null });
+}
+
+export async function DELETE(request: NextRequest, { params }: { params: Promise<{ spot: string }> }): Promise<NextResponse> {
+  const denied = await guardApi(request, "assets.manage"); if (denied) return denied;
+  const { spot } = await params;
+  if (!isUploadSpotKey(spot)) return NextResponse.json({ error: "ไม่พบจุดอัปรูปนี้" }, { status: 404 });
+  const cur = await current(spot);
+  if ("error" in cur) return NextResponse.json({ error: "โหลดค่าเดิมไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  if (cur.rule.is_default) return NextResponse.json({ data: cur.rule, error: null });
+
+  const admin = supabaseAdmin();
+  const { error } = await admin.from("erp_image_upload_rules").delete().eq("spot_key", spot);
+  if (error) return NextResponse.json({ error: "กลับค่าเริ่มต้นไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  const def = mergeRules([]).find((r) => r.spot === spot)!;
+  const actor = await requestActor(supabaseFromRequest(request));
+  await writeAudit(admin, {
+    action: "image_upload_rule.reset", entityType: "erp_image_upload_rules", entityId: null,
+    actorId: actor.id, actorName: actor.name,
+    metadata: { spot_key: spot, label: UPLOAD_SPOT_BY_KEY[spot].label, changes: auditDiff(pick(cur.rule), pick(def)) },
+  });
+  return NextResponse.json({ data: def, error: null });
+}

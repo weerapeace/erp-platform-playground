@@ -7,6 +7,7 @@ import { ImageMarkupButton } from "@/components/image-markup-editor";
 import { apiFetch } from "@/lib/api";
 import { withImageWidth } from "@/lib/r2-image";
 import { uploadGalleryFile } from "@/lib/gallery-upload";
+import { useUploadResize } from "@/components/upload-resize";
 import { AssetPicker } from "@/components/asset-picker";
 import { ConfirmDialog } from "@/components/modal";
 import { useAuth } from "@/components/auth";
@@ -157,9 +158,16 @@ export function ImageManager({
     return () => window.removeEventListener("keydown", onKey);
   }, [lbImage, lbStep]);
 
+  // ขนาดรูปตอนอัป (ตั้งที่ /master/storage-rules?tab=image) — เฉพาะแกลเลอรี Parent / SKU · ที่อื่นย่อ 1500px แบบเดิม
+  const resizeSpot = imageOnly ? (entityType === "parent_skus_v2" ? "parent_gallery" : entityType === "skus_v2" ? "sku_gallery" : null) : null;
+  const rz = useUploadResize(resizeSpot ?? "parent_gallery", { fallbackPx: 1500 });
+
   const upload = useCallback(async (files: FileList | File[]) => {
     const incoming = Array.from(files);
     if (incoming.length === 0) return;
+    const resize = resizeSpot ? await rz.resolve() : undefined;
+    if (resizeSpot && !resize) return;
+    const notes: string[] = [];
     if (maxItems > 0 && items.length + incoming.length > maxItems) {
       setError(`เพิ่มได้สูงสุด ${maxItems} รูป`);
       return;
@@ -174,7 +182,7 @@ export function ImageManager({
       for (const orig of incoming) {
         // ของกลาง lib/gallery-upload: ย่อด้านกว้าง ≤ 1500px (เฉพาะรูป) · เช็กขนาดหลังย่อ · POST /api/attachments
         try {
-          await uploadGalleryFile(orig, { entityType, entityId, actor, imageOnly, maxItems, maxSizeBytes });
+          await uploadGalleryFile(orig, { entityType, entityId, actor, imageOnly, maxItems, maxSizeBytes, resize: resize ?? undefined, onNote: (m) => notes.push(m) });
         } catch (e) {
           const msg = e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ";
           if (msg.includes("ใหญ่เกิน")) { setError(msg); continue; }   // ไฟล์ใหญ่เกิน = ข้ามไฟล์นี้ (เหมือนเดิม)
@@ -182,10 +190,11 @@ export function ImageManager({
         }
       }
       await fetchList();
+      if (notes.length) setError(notes.join(" · "));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "อัปโหลดไม่สำเร็จ");
     } finally { setUploading(false); }
-  }, [entityType, entityId, actor, fetchList, imageOnly, items.length, maxItems, maxSizeBytes, maxSizeMb]);
+  }, [entityType, entityId, actor, fetchList, imageOnly, items.length, maxItems, maxSizeBytes, maxSizeMb, resizeSpot, rz]);
 
   // วางรูปจาก clipboard (Ctrl+V) — ทำงานเฉพาะตอนเมาส์ชี้อยู่ในกล่องนี้
   // (กันชนกันเมื่อหน้าเดียวมี ImageManager หลายตัว เช่น รูปใบงาน + รูปประกอบ comment)
@@ -339,6 +348,7 @@ export function ImageManager({
             <div>
               <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? "วางรูปที่นี่" : compact ? "ลาก/คลิก/Ctrl+V" : "ลากรูปมาวาง · คลิกเลือก · หรือกด Ctrl+V"}</p>
               {!compact && <p className="text-xs text-slate-400 mt-0.5">รับเฉพาะรูปภาพ · ไม่เกิน {maxSizeMb}MB/รูป</p>}
+              {resizeSpot && <div className="mt-1">{rz.toggle}</div>}
             </div>
           )}
           <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? "วางไฟล์ที่นี่" : compact ? "＋ ลาก/คลิก/Ctrl+V" : "ลากรูป/ไฟล์มาวาง · คลิกเลือก · หรือชี้ที่กล่องนี้แล้วกด Ctrl+V"}</p>

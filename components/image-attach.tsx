@@ -14,6 +14,8 @@ import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { splitLibraryPicks } from "@/lib/library-picks";
+import { useUploadResize, fitOriginal } from "@/components/upload-resize";
+import type { ResizeDecision } from "@/lib/image-upload-rules";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -65,9 +67,19 @@ function LibraryButton({ touch, onClick, disabled }: { touch: boolean; onClick: 
 
 export { splitLibraryPicks };
 
+// เตรียมไฟล์ตามกฎขนาดรูปตอนอัป (spot image_attach) · เก็บต้นฉบับ = ไม่ย่อ แต่ลดให้พอดีทางส่ง ~4 MB (บอกผู้ใช้)
+async function prepareByDecision(f: File, d: ResizeDecision, fallbackMax: number, note: (m: string) => void): Promise<File> {
+  if (d.kind === "original") {
+    const fit = await fitOriginal(await toDecodableImage(f));
+    if (fit.shrunk) note(tr(`${f.name}: ไฟล์ใหญ่เกิน 4 MB — ลดขนาดให้พอดีแล้ว`, `${f.name}: over 4 MB — reduced to fit`));
+    return fit.file;
+  }
+  return prepareResizedImage(f, d.px ?? fallbackMax, { quality: d.quality / 100 });
+}
+
 // ย่อรูปให้ด้านยาวสุด ≤ max (คงสัดส่วน) → คืน Blob
 // เปิดไม่ได้ = ImageOpenError บอกสาเหตุ (ไฟล์ว่าง/อ่านไม่ได้/TIFF/PSD/ไฟล์เสีย…) · HEIC แปลงเป็น JPG ก่อน — lib/image-decode
-async function resizeImage(original: File, max = 1600, forceJpeg = false): Promise<{ blob: Blob; type: string }> {
+async function resizeImage(original: File, max = 1600, forceJpeg = false, quality = 0.85): Promise<{ blob: Blob; type: string }> {
   const file = await toDecodableImage(original);
   const url = URL.createObjectURL(file);
   try {
@@ -82,15 +94,15 @@ async function resizeImage(original: File, max = 1600, forceJpeg = false): Promi
       if (type === "image/jpeg") { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); }   // JPEG ไม่มีพื้นใส — พื้นโปร่งของ PNG/WebP เป็นขาว (ไม่ใช่ดำ)
       ctx.drawImage(img, 0, 0, w, h);
     }
-    const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b ?? file), type, 0.85));
+    const blob: Blob = await new Promise((res) => canvas.toBlob((b) => res(b ?? file), type, quality));
     return { blob, type };
   } finally { URL.revokeObjectURL(url); }
 }
 
 // ของกลาง: ย่อรูป (≤max) → ไฟล์ที่พร้อมส่ง (ยังไม่อัป) — แยกไว้ให้ตรวจรูปซ้ำในคลังก่อนส่งได้ (components/duplicate-upload)
 //   opts.jpeg = แปลงเป็น JPEG ทุกไฟล์ (ค่าเดิม: PNG คงเป็น PNG) — ใช้ที่หน้า SAMPLE Images
-export async function prepareResizedImage(file: File, max = 1600, opts?: { jpeg?: boolean }): Promise<File> {
-  const { blob, type } = await resizeImage(file, max, !!opts?.jpeg);
+export async function prepareResizedImage(file: File, max = 1600, opts?: { jpeg?: boolean; quality?: number }): Promise<File> {
+  const { blob, type } = await resizeImage(file, max, !!opts?.jpeg, opts?.quality ?? 0.85);
   const name = file.name.replace(/\.[^.]+$/, "") + (type === "image/png" ? ".png" : ".jpg");
   return new File([blob], name, { type });
 }
@@ -134,6 +146,7 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
   const fileRef = useRef<HTMLInputElement>(null);
   const keys = images.flatMap((im) => (im.r2_key ? [im.r2_key] : []));
   useAssetUsageSync(usage, keys);
+  const rz = useUploadResize("image_attach", { fallbackPx: maxSize });   // ขนาดรูปตอนอัป (/master/storage-rules?tab=image)
 
   // เลือกจากคลัง → แนบทีละรูปตามลำดับที่กด · รูปที่อยู่ในช่องแล้วข้าม
   const attachFromLibrary = async (assets: AssetRow[]) => {
@@ -152,11 +165,13 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
   const handleFiles = async (files: FileList | File[]) => {
     const imgs = Array.from(files).filter((f) => f && f.type.startsWith("image/")) as File[];
     if (!imgs.length) return;
+    const d = await rz.resolve();
+    if (!d) return;
     try {
       const cands: { file: File; original: File }[] = [];
       for (const [i, f] of imgs.entries()) {
         setUp(imageStepProgress("prepare", f, i + 1, imgs.length));
-        try { cands.push({ file: await prepareResizedImage(f, maxSize), original: f }); }
+        try { cands.push({ file: await prepareByDecision(f, d, maxSize, (m) => pushToast("info", m)), original: f }); }
         catch (e) { pushToast("error", tr("อัปโหลดรูปไม่สำเร็จ: ", "Image upload failed: ") + (e as Error).message); }
       }
       if (cands.length) setUp(imageStepProgress("check", cands[0].original, 1, cands.length));
@@ -197,7 +212,7 @@ export function ImageAttach({ images, onAttach, onDelete, pushToast, maxSize = 1
         onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
         className="border border-dashed border-slate-300 rounded-lg p-2.5 text-center text-xs text-slate-400">
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
-        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && <LibraryButton touch onClick={() => setLibOpen(true)} />}</> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
+        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && <LibraryButton touch onClick={() => setLibOpen(true)} />}<div className="mt-1.5">{rz.toggle}</div></> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} {rz.toggle} <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
         {cap.ui}
         {libOpen && <AssetPicker open onClose={() => setLibOpen(false)} multiple typeFilter="image" rememberAlbum
           title={t("เลือกรูปจากคลัง", "Pick images from library")} favoriteKey={libraryKey ?? "image-attach"}
@@ -237,6 +252,7 @@ export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", ma
   const t = useT();
   const [libOpen, setLibOpen] = useState(false);
   useAssetUsageSync(usage, value);
+  const rz = useUploadResize("image_attach", { fallbackPx: maxSize });
   const [up, setUp] = useState<UploadProgressState | null>(null);   // กำลังอัป → ของกลาง UploadProgress
   const [err, setErr] = useState<string | null>(null);
   const [lbIndex, setLbIndex] = useState(-1);
@@ -248,10 +264,13 @@ export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", ma
     const imgs = Array.from(files).filter((f) => f && f.type.startsWith("image/")) as File[];
     if (!imgs.length) return;
     setErr(null);
+    const d = await rz.resolve();
+    if (!d) return;
     // รูปที่มีในคลังแล้ว → ถาม "ใช้รูปเดิม / อัปโหลดใหม่" ก่อนส่ง (ของกลาง uploadImagesWithDupCheck) · รูปที่อยู่ในช่องนี้แล้ว → เสนอ "ข้าม"
     try {
       const r = await uploadImagesWithDupCheck(imgs, {
         folder, max: maxSize, existingKeys: valRef.current,
+        prepare: (f) => prepareByDecision(f, d, maxSize, (m) => setErr(m)),
         onError: (_, e) => setErr(tr("อัปโหลดรูปไม่สำเร็จ: ", "Image upload failed: ") + e.message),
         onProgress: setUp,
       });
@@ -284,7 +303,7 @@ export function ImageAttachKeys({ value, onChange, folder = "creative-tasks", ma
         onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files?.length) void handleFiles(e.dataTransfer.files); }}
         className="border border-dashed border-slate-300 rounded-lg p-2.5 text-center text-xs text-slate-400">
         <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void handleFiles(e.target.files); e.target.value = ""; }} />
-        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && !disabled && <LibraryButton touch onClick={() => setLibOpen(true)} />}</> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button type="button" onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && !disabled && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} <span className="text-slate-300">({t(`ย่อ ≤${maxSize}px ให้อัตโนมัติ`, `auto-shrink ≤${maxSize}px`)})</span> <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
+        {up ? <UploadProgress {...up} className="text-left" /> : cap.touch ? <><PhotoCaptureButtons capture={cap} size="sm" />{library && !disabled && <LibraryButton touch onClick={() => setLibOpen(true)} />}{!disabled && <div className="mt-1.5">{rz.toggle}</div>}</> : <>📎 {t("ลากรูปมาวาง · วาง Ctrl+V ·", "Drag images · paste Ctrl+V ·")} <button type="button" onClick={() => fileRef.current?.click()} className="text-violet-700 underline">{t("เลือกไฟล์", "choose files")}</button>{library && !disabled && <LibraryButton touch={false} onClick={() => setLibOpen(true)} />} {rz.toggle} <PhotoCaptureButtons capture={cap} className="ml-1" /></>}
         {cap.ui}
       </div>
       {libOpen && <AssetPicker open onClose={() => setLibOpen(false)} multiple typeFilter="image" rememberAlbum

@@ -11,7 +11,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiFetch } from "@/lib/api";
 import { withImageWidth } from "@/lib/r2-image";
-import { downscaleImageWidth } from "@/lib/image-resize";
+import { useUploadResize, applyResize, fitOriginal } from "@/components/upload-resize";
 import { formatBytes } from "@/lib/assets";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
@@ -54,15 +54,23 @@ export function ParentDescriptionImages({ parentId, readonly, actor }: { parentI
   }, [parentId]);
   useEffect(() => { void load(); }, [load]);
 
+  const rz = useUploadResize("parent_description", { fallbackPx: 1500 });
   const upload = async (files: FileList | File[]) => {
     if (!parentId) return;
     const arr = Array.from(files);
     if (arr.length === 0) return;
+    const resize = await rz.resolve();   // ขนาดรูปตอนอัป (ตั้งที่ /master/storage-rules?tab=image) · ถามทุกครั้ง = เด้งถาม
+    if (!resize) return;
     setProgress({ done: 0, total: arr.length });
     let ok = 0;
     for (let i = 0; i < arr.length; i++) {
       try {
-        const file = await downscaleImageWidth(arr[i], 1500);   // ย่อด้านกว้าง ≤ 1500px ตอนอัป
+        let file: File;
+        if (resize.kind === "original") {
+          const fit = await fitOriginal(arr[i]);   // ทางส่งผ่าน ERP ~4 MB
+          file = fit.file;
+          if (fit.shrunk) toast.info(`${arr[i].name}: ไฟล์ใหญ่เกิน 4 MB — ลดขนาดให้พอดีแล้ว`);
+        } else file = await applyResize(arr[i], resize, "width");
         const fd = new FormData();
         fd.append("file", file); fd.append("source", "upload");
         if (actor) fd.append("actor", actor);
@@ -201,6 +209,7 @@ export function ParentDescriptionImages({ parentId, readonly, actor }: { parentI
             title="เลือกรูปจากคลังไฟล์กลาง (media) มาเป็นรูป Description"
             className="h-8 px-2.5 text-[12px] border border-indigo-200 text-indigo-700 bg-indigo-50 rounded-lg hover:bg-indigo-100 disabled:opacity-50 flex items-center gap-1">
             {linking ? <span className="w-3.5 h-3.5 border-2 border-indigo-300 border-t-indigo-600 rounded-full animate-spin" /> : "📁"} เลือกจากคลัง</button>}
+          {!readonly && rz.toggle}
           {images.length > 0 && <GalleryColumnsControl as="stepper" cols={gallery.cols} onChange={gallery.setCols} options={gallery.options} />}
           {!readonly && <button type="button" onClick={() => inputRef.current?.click()} disabled={busy}
             className="h-8 px-3 text-[12px] border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 flex items-center gap-1.5">

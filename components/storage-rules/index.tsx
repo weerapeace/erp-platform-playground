@@ -16,6 +16,8 @@ import { ERPModal } from "@/components/modal";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
 import { formatBytes } from "@/lib/assets";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { ImageUploadRulesPanel } from "@/components/upload-resize/settings";
 import {
   STORAGE_PROVIDERS, STORAGE_PROVIDER_KEYS, isRuleLocked, ruleStatus, validateRulePatch, maxBytesLabel, fileTypesLabel,
   type StorageProvider, type StorageRule, type OtherStorageUsage,
@@ -57,6 +59,10 @@ export function StorageRulesManager() {
   const [r2, setR2] = useState<R2Usage>(null);
   const [others, setOthers] = useState<OtherStorageUsage | null>(null);
   const [editing, setEditing] = useState<StorageRule | null>(null);
+  // แท็บ: ที่เก็บไฟล์ | ขนาดรูปตอนอัปโหลด (?tab=image เปิดตรงได้)
+  const [tab, setTabRaw] = useState<"storage" | "image">("storage");
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "image") setTabRaw("image"); }, []);
+  const setTab = (k: string) => { const v = k === "image" ? "image" : "storage"; setTabRaw(v); const u = new URL(window.location.href); if (v === "image") u.searchParams.set("tab", "image"); else u.searchParams.delete("tab"); window.history.replaceState(null, "", u.toString()); };
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -128,6 +134,9 @@ export function StorageRulesManager() {
         </div>
       </div>
 
+      <ScrollTabs items={[{ key: "storage", label: t("ที่เก็บไฟล์", "Storage"), icon: "i:database" }, { key: "image", label: t("ขนาดรูปตอนอัปโหลด", "Image size on upload"), icon: "i:photo" }]} activeKey={tab} onChange={setTab} />
+
+      {tab === "image" ? <ImageUploadRulesPanel /> : <>
       <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13px] text-amber-900 flex gap-2.5">
         <Icon name="info" className="mt-0.5 shrink-0" />
         <div className="space-y-0.5">
@@ -170,6 +179,7 @@ export function StorageRulesManager() {
             footnote={<span className="inline-flex items-center gap-1"><Icon name="lock" />{t("= ล็อกไว้ เปลี่ยนที่เก็บไม่ได้ (ชี้ที่ไอคอนเพื่อดูเหตุผล)", "= locked, storage can't be changed (hover the icon for the reason)")}</span>}
           />
         )}
+      </>}
 
       {editing && (
         <StorageRuleEditModal rule={editing} onClose={() => setEditing(null)}

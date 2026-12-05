@@ -607,6 +607,14 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "คอมเมนต์ งาน โน้ต ที่แนบรูปได้หลายรูป",
   },
   {
+    key: "upload-resize", label: "ขนาดรูปตอนอัปโหลด (ตั้งค่าแยกจุด)", code: "useUploadResize", category: "file",
+    source: { path: "components/upload-resize", names: ["useUploadResize", "useImageUploadRule", "ResizeToggle", "ImageUploadRulesPanel"] },
+    what: "อ่านกฎย่อรูปของแต่ละจุด (ย่อ / ไม่ย่อ / ถามทุกครั้ง · ขนาด px · คุณภาพ JPG) ที่แอดมินตั้งใน /master/storage-rules?tab=image + สวิตช์ “ย่อ | ต้นฉบับ” ให้ผู้ใช้เลือกเฉพาะรอบนี้ · applyResize / fitOriginal ย่อหรือลดไฟล์ให้พอดีเพดานส่ง ~4 MB",
+    when: "ช่องอัปรูปที่ย่อรูปก่อนส่ง — ห้ามตั้งขนาดย่อตายตัวเองในช่องใหม่ ให้เพิ่มจุดใน lib/image-upload-rules.ts แล้วใช้ useUploadResize",
+    notWhen: "ไฟล์งานใหญ่ที่ไม่ใช่รูปเว็บ (AI/PSD) → DriveUploadBox · กล้องมือถือมีตัวย่อของมันเอง (PhotoCapture)",
+    doc: "image-upload-rules.md",
+  },
+  {
     key: "photo-capture", label: "ถ่ายรูปจากมือถือ/กล้อง", code: "PhotoCapture", category: "file",
     source: { path: "components/photo-capture" },
     what: "มือถือ: ปุ่ม ถ่ายรูป (เปิดกล้องตรง) + เลือกจากคลัง + กล้องในเว็บมีเส้นกริด · ถาดตรวจรูปก่อนใส่ (ถ่ายต่อเนื่อง · ครอป/หมุน · ดัดรูปเอียงให้ตรง 4 มุม · ลบแล้วย้อนกลับได้) · ย่อรูป ≤2400px ก่อนส่ง · PC มีเว็บแคม = ลิงก์เล็ก",

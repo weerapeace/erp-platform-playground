@@ -7,6 +7,8 @@
  */
 import { apiFetch } from "@/lib/api";
 import { downscaleImageWidth } from "@/lib/image-resize";
+import { applyResize, fitOriginal, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
+import type { ResizeDecision } from "@/lib/image-upload-rules";
 
 export const GALLERY_MAX_ITEMS = 9;
 export const GALLERY_MAX_BYTES = 2 * 1024 * 1024;
@@ -19,15 +21,28 @@ export type GalleryUploadOpts = {
   imageOnly?: boolean;
   maxItems?: number;
   maxSizeBytes?: number;
+  /** ย่อตามกฎขนาดรูปตอนอัป (components/upload-resize) · ไม่ส่ง = ย่อด้านกว้าง ≤1500px แบบเดิม */
+  resize?: ResizeDecision;
+  /** แจ้งผู้ใช้ เช่น "ไฟล์ใหญ่เกิน 4 MB — ลดให้พอดี" */
+  onNote?: (msg: string) => void;
 };
 
 /** อัป 1 ไฟล์ → คืน id ของรูปที่เพิ่ม (null = API ไม่คืน id) · พลาด = throw Error ข้อความภาษาคน */
 export async function uploadGalleryFile(orig: File, o: GalleryUploadOpts): Promise<string | null> {
   const imageOnly = o.imageOnly ?? true;
   const maxItems = o.maxItems ?? GALLERY_MAX_ITEMS;
-  const maxBytes = o.maxSizeBytes ?? GALLERY_MAX_BYTES;
+  const original = imageOnly && o.resize?.kind === "original";
+  // เก็บต้นฉบับ = เพดานทางส่ง (~4 MB) แทนเพดานรูปย่อ (2 MB)
+  const maxBytes = original ? Math.max(o.maxSizeBytes ?? GALLERY_MAX_BYTES, ORIGINAL_PROXY_MAX_BYTES) : (o.maxSizeBytes ?? GALLERY_MAX_BYTES);
   if (imageOnly && !(orig.type || "").startsWith("image/")) throw new Error(`${orig.name}: รับเฉพาะไฟล์รูปภาพ`);
-  const file = imageOnly ? await downscaleImageWidth(orig, 1500) : orig;
+  let file = orig;
+  if (imageOnly && original) {
+    const fit = await fitOriginal(orig, maxBytes);
+    file = fit.file;
+    if (fit.shrunk) o.onNote?.(`${orig.name}: ไฟล์ใหญ่เกิน ${Math.round(maxBytes / 1024 / 1024)} MB — ลดขนาดให้พอดีแล้ว`);
+  } else if (imageOnly) {
+    file = o.resize ? await applyResize(orig, o.resize, "width") : await downscaleImageWidth(orig, 1500);
+  }
   if (file.size > maxBytes) throw new Error(`ไฟล์ ${orig.name} ใหญ่เกิน ${Math.round(maxBytes / 1024 / 1024)}MB (แม้ย่อแล้ว)`);
   const fd = new FormData();
   fd.append("file", file);
@@ -37,6 +52,7 @@ export async function uploadGalleryFile(orig: File, o: GalleryUploadOpts): Promi
   if (imageOnly) { fd.append("attachment_kind", "image_gallery"); fd.append("image_only", "1"); }
   if (maxItems > 0) fd.append("max_items", String(maxItems));
   fd.append("max_size_bytes", String(maxBytes));
+  if (original) fd.append("keep_original", "1");
   const res = await apiFetch("/api/attachments", { method: "POST", body: fd });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json?.error) throw new Error(json?.error || "อัปโหลดไม่สำเร็จ");

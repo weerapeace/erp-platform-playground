@@ -29,6 +29,7 @@ import { useFileDrop } from "@/components/file-drop";
 import { usePhotoCapture } from "@/components/photo-capture";
 import { UploadProgress, type UploadProgressState } from "@/components/upload-progress";
 import { uploadGalleryFile, removeGalleryFile, GALLERY_MAX_ITEMS } from "@/lib/gallery-upload";
+import { useUploadResize } from "@/components/upload-resize";
 
 /** ข้อมูลลากรูปลงการ์ด/แถว 1 รายการ (null = ไม่มีสิทธิ์แก้ / โหมดเลือก) */
 type ImgTarget = {
@@ -349,12 +350,16 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
   const imgBusyRef = useRef<Set<string>>(new Set());
   const capTarget = useRef<string | null>(null);
   const galleryEntity = entity === "parent-skus" ? "parent_skus_v2" : "skus_v2";
+  // ลากรูปลงการ์ด = ขนาดตามกฎของจุดนั้น (ตั้งที่ /master/storage-rules?tab=image) · โหมดถามทุกครั้ง = เด้งถาม
+  const rz = useUploadResize(entity === "parent-skus" ? "parent_gallery" : "sku_gallery", { fallbackPx: 1500 });
   const uploadImgs = async (id: string, files: File[]) => {
     if (!canEditImg) return;
     if (imgBusyRef.current.has(id)) { toast.error(t("รายการนี้กำลังอัปรูปอยู่ รอสักครู่", "Still uploading to this item")); return; }
     const code = cards.find((x) => x.id === id)?.code ?? "";
     const imgs = files.filter((f) => (f.type || "").startsWith("image/")).slice(0, GALLERY_MAX_ITEMS);
     if (!imgs.length) { toast.error(t("ลากได้เฉพาะไฟล์รูป", "Images only")); return; }
+    const resize = await rz.resolve();
+    if (!resize) return;
     imgBusyRef.current.add(id);
     const added: string[] = [];
     let count = 0;
@@ -362,7 +367,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
     for (const [i, f] of imgs.entries()) {
       setImgUp((p) => ({ ...p, [id]: { label: t("กำลังอัปโหลด", "Uploading"), name: f.name, size: f.size, count: { current: i + 1, total: imgs.length }, pct: imgs.length > 1 ? Math.round((i / imgs.length) * 100) : null } }));
       try {
-        const aid = await uploadGalleryFile(f, { entityType: galleryEntity, entityId: id, actor: me?.name ?? null });
+        const aid = await uploadGalleryFile(f, { entityType: galleryEntity, entityId: id, actor: me?.name ?? null, resize, onNote: (m) => toast.info(m) });
         count += 1;
         if (aid) added.push(aid);
       } catch (e) {

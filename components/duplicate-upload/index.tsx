@@ -171,6 +171,8 @@ export async function uploadImagesWithDupCheck(
   files: File[],
   opts: DuplicateCheckOptions & {
     folder: string; max?: number; onError?: (file: File, err: Error) => void;
+    /** เตรียมไฟล์เอง (เช่น ตามกฎขนาดรูปตอนอัป) · ไม่ส่ง = ย่อ ≤max แบบเดิม */
+    prepare?: (f: File) => Promise<File>;
     /** ขั้น/รูปที่กำลังทำ → โชว์ด้วย <UploadProgress {...p} /> (components/upload-progress) · ผู้เรียกล้างเองตอนเสร็จ */
     onProgress?: (p: UploadProgressState) => void;
   },
@@ -179,7 +181,7 @@ export async function uploadImagesWithDupCheck(
   const cands: (UploadCandidate & { original: File })[] = [];
   for (const [i, f] of imgs.entries()) {
     opts.onProgress?.(imageStepProgress("prepare", f, i + 1, imgs.length));
-    try { cands.push({ file: await prepareResizedImage(f, opts.max ?? 1600), original: f }); }
+    try { cands.push({ file: opts.prepare ? await opts.prepare(f) : await prepareResizedImage(f, opts.max ?? 1600), original: f }); }
     catch (e) { opts.onError?.(f, e as Error); }
   }
   if (cands.length) opts.onProgress?.(imageStepProgress("check", cands[0].original, 1, cands.length));

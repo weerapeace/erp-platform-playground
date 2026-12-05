@@ -23,6 +23,7 @@ import { useDragReorder, moveItem } from "@/components/sortable-list";
 import { uploadResizedImage } from "@/components/image-attach";
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
+import { useImageUploadRule } from "@/components/upload-resize";
 import { downscaleImageWidth } from "@/lib/image-resize";
 import { uploadMediaAsset, uploadMediaFile } from "@/lib/media-upload";
 import { runBackgroundTask } from "@/lib/background-tasks";
@@ -113,10 +114,6 @@ const seg = (on: boolean, warn = false) =>
 const thumbUrl = (key: string, w = 96) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 /** ขนาดไฟล์แบบอ่านง่าย (เล็กกว่า 1 MB = KB) */
 const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${mb(bytes)} MB`);
-const parseResize = (v: unknown): ResizePref | null => {
-  const o = v as Partial<ResizePref> | null;
-  return o && (o.mode === "auto" || o.mode === "fixed" || o.mode === "none") && typeof o.px === "number" ? { mode: o.mode, px: o.px } : null;
-};
 const parseShops = (v: unknown): string[] | null => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
 
 /** ขนาดรูป (อ่านจากหัวไฟล์ผ่าน <img> ไม่ต้องถอดรหัสทั้งรูป) */
@@ -172,7 +169,14 @@ export function ProductImageRouter({
   const canDelete = canDeleteAttachment(can, "skus_v2");   // แทนที่รูปเดิมในแกลเลอรีสินค้า = ลบไฟล์ หรือ ลบรูปสินค้า (lib/attachment-delete-perm)
   const actor = user?.name ?? user?.email ?? null;
   const [template, setTemplate] = useUserPref<RouteTemplate>("product_image_router_template", DEFAULT_TEMPLATE, parseTemplate);
-  const [resizePref, setResizePref] = useUserPref<ResizePref>("product_image_router_resize", { mode: "auto", px: 2000 }, parseResize);
+  // ขนาดรูปตอนอัป = ค่ากลางจาก /master/storage-rules?tab=image (เจ้าของเลือก 2026-12-05 แทนตั้งแยกต่อคน)
+  //   ย่อ + เว้นขนาด = ลดตามช่อง · ย่อ + ใส่ขนาด = ลดเท่ากันทุกช่อง · ไม่ย่อ = ตัวเต็ม · ถามทุกครั้ง = เริ่มที่ลดตามช่อง ให้เลือกเองรอบนี้
+  //   ปุ่มเลือกในหน้านี้ = เปลี่ยนเฉพาะรอบนี้ (ไม่จำ)
+  const routerRule = useImageUploadRule("product_router");
+  const ruleResize: ResizePref = routerRule.mode === "none" ? { mode: "none", px: routerRule.max_px ?? 2000 } : routerRule.max_px != null && routerRule.mode === "resize" ? { mode: "fixed", px: routerRule.max_px } : { mode: "auto", px: routerRule.max_px ?? 2000 };
+  const [resizeOverride, setResizePref] = useState<ResizePref | null>(null);
+  const resizePref = resizeOverride ?? ruleResize;
+  const resizeQuality = routerRule.quality / 100;
   const [shopPref, setShopPref] = useUserPref<string[] | null>("product_image_router_shops", null, parseShops);
 
   const [items, setItems] = useState<Item[]>([]);
@@ -555,7 +559,7 @@ export function ProductImageRouter({
     if (slot.kind === "skuGallery" || slot.kind === "parentGallery") {
       const entityType = slot.kind === "parentGallery" ? "parent_skus_v2" : "skus_v2";
       const entityId = slot.kind === "parentGallery" ? slot.parentId : (slot.skuId as string);
-      const file = width ? await downscaleImageWidth(it.file, width) : it.file;
+      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
       let attId: string | null = null;
       let key: string | null = null;
       if (file.size <= SMALL_GALLERY_BYTES) {
@@ -584,7 +588,7 @@ export function ProductImageRouter({
       return { attachmentId: attId, key };
     }
     if (slot.kind === "desc") {
-      const file = width ? await downscaleImageWidth(it.file, width) : it.file;
+      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
       let assetId: string | null = null;
       if (file.size <= SMALL_PROXY_BYTES) {
         const fd = new FormData();
@@ -602,7 +606,7 @@ export function ProductImageRouter({
       return { assetId };
     }
     if (slot.kind === "png") {
-      const file = width ? await downscaleImageWidth(it.file, width) : it.file;
+      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
       const key = await uploadMediaFile(file, { folder: "parent-skus/png", keepOriginal: true });
       await jsonOf(await apiFetch("/api/website/product-png", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: slot.parentId, key }) }));
       undo.png.push({ parentId: slot.parentId, before: p.pngKey, after: key });
@@ -910,7 +914,7 @@ export function ProductImageRouter({
                     <button type="button" onClick={() => setResizePref({ ...resizePref, mode: "none" })} className={seg(resizePref.mode === "none", true)}>{t("ไม่ลดขนาด", "Don't reduce")}</button>
                     {resizePref.mode === "fixed" && (
                       <select value={resizePref.px} onChange={(e) => setResizePref({ ...resizePref, px: Number(e.target.value) })} className="h-8 rounded-lg border border-slate-300 bg-white px-1.5 text-xs" aria-label={t("กว้างสูงสุด", "Max width")}>
-                        {RESIZE_FIXED_OPTIONS.map((p) => <option key={p} value={p}>{t(`กว้าง ${p.toLocaleString()} px`, `Width ${p.toLocaleString()} px`)}</option>)}
+                        {[...new Set<number>([...RESIZE_FIXED_OPTIONS, resizePref.px])].sort((a, b) => a - b).map((p) => <option key={p} value={p}>{t(`กว้าง ${p.toLocaleString()} px`, `Width ${p.toLocaleString()} px`)}</option>)}
                       </select>
                     )}
                   </div>

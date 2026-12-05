@@ -26,6 +26,8 @@ export type AttachmentsResponse = { data: Attachment[]; error: string | null };
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
 const IMAGE_GALLERY_MAX_FILE_BYTES = 2 * 1024 * 1024;
+// เก็บต้นฉบับ (กฎขนาดรูปตอนอัป · keep_original=1) = เพดานทางส่งผ่าน ERP ~4 MB
+const IMAGE_GALLERY_ORIGINAL_MAX_BYTES = 4 * 1024 * 1024;
 const IMAGE_GALLERY_MAX_ITEMS = 10;   // เพดานสูงสุดฝั่งเซิร์ฟเวอร์ (Parent 10 รูป · 2026-12-01) — แต่ละหน้าส่ง max_items ของตัวเองมา (SKU = 9)
 const IMAGE_GALLERY_DEFAULT_ITEMS = 9; // ไม่ส่ง max_items มา = 9 เหมือนเดิม
 
@@ -95,8 +97,9 @@ export async function POST(request: NextRequest) {
   const actor      = form.get("actor") ? String(form.get("actor")) : null;
   const attachmentKind = String(form.get("attachment_kind") ?? "file");
   const imageOnly = attachmentKind === "image_gallery" || String(form.get("image_only") ?? "") === "1";
+  const galleryCap = String(form.get("keep_original") ?? "") === "1" ? IMAGE_GALLERY_ORIGINAL_MAX_BYTES : IMAGE_GALLERY_MAX_FILE_BYTES;
   const maxFileBytes = imageOnly
-    ? Math.min(readPositiveInt(form.get("max_size_bytes"), IMAGE_GALLERY_MAX_FILE_BYTES), IMAGE_GALLERY_MAX_FILE_BYTES)
+    ? Math.min(readPositiveInt(form.get("max_size_bytes"), galleryCap), galleryCap)
     : readPositiveInt(form.get("max_size_bytes"), DEFAULT_MAX_FILE_BYTES);
   const maxItems = attachmentKind === "image_gallery"
     ? Math.min(readPositiveInt(form.get("max_items"), IMAGE_GALLERY_DEFAULT_ITEMS), IMAGE_GALLERY_MAX_ITEMS)

@@ -14,6 +14,7 @@ import { withImageWidth } from "@/lib/r2-image";
 import { apiFetch } from "@/lib/api";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { AssetPicker } from "@/components/asset-picker";
+import { useUploadResize, applyResize, fitOriginal } from "@/components/upload-resize";
 import { usePhotoCapture, PhotoCaptureButtons } from "@/components/photo-capture";
 
 interface ImageInputProps {
@@ -42,11 +43,17 @@ export function ImageInput({
     setPreviewUrl(value ? `/api/r2-image?key=${encodeURIComponent(value)}` : null);
   }, [value]);
 
-  const handleFile = async (file: File) => {
+  // ขนาดรูปตอนอัป (จุด image_input · /master/storage-rules?tab=image) — ค่าเริ่ม = ไม่ย่อ (เหมือนเดิม)
+  const rz = useUploadResize("image_input");
+  const handleFile = async (orig: File) => {
     if (uploadDisabled) { setErr(uploadDeniedMessage ?? "ไม่สามารถอัปโหลดไฟล์ได้"); return; }
     setErr(null);
+    const d = (orig.type || "").startsWith("image/") ? await rz.resolve() : { kind: "original" as const };
+    if (!d) return;
     setUploading(true);
     try {
+      // ไม่ย่อ = ส่งตัวเต็ม · ใหญ่เกินทางส่ง (~4 MB) ลดให้พอดี · ย่อ = ด้านยาวสุดตามที่ตั้ง
+      const file = d.kind === "original" ? (await fitOriginal(orig)).file : await applyResize(orig, d, "long");
       const fd = new FormData();
       fd.append("file", file);
       fd.append("folder", folder);
@@ -213,7 +220,7 @@ export function ImageInput({
               {uploading ? "กำลังอัปโหลด..." : "คลิกเลือกรูป · ลากวาง · วาง (Ctrl+V)"}
               {required && <span className="text-red-500 ml-1">*</span>}
             </span>
-            <span className="text-[10px] text-slate-400">JPG / PNG / WebP — สูงสุด 5MB · พิมพ์หน้าจอแล้ววางได้</span>
+            <span className="text-[10px] text-slate-400">JPG / PNG / WebP · พิมพ์หน้าจอแล้ววางได้</span>
           </button>
         )}
       </div>
@@ -225,6 +232,7 @@ export function ImageInput({
             className="h-8 px-3 text-xs font-medium border border-blue-200 rounded-md text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">📋 วางรูป (จากคลิปบอร์ด)</button>
           <button type="button" onClick={() => setPickerOpen(true)} disabled={uploading}
             className="h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">📁 เลือกจากคลัง</button>
+          {rz.toggle}
         </div>
       )}
 
