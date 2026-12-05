@@ -284,6 +284,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["lib/seller-bill.ts", "app/api/purchasing/seller-bills/intake/route.ts"],
   },
   {
+    id: "stock-daily", zone: "purchase", kind: "auto", icon: "📈",
+    title: "ผู้จดสต๊อกรายวัน", titleEn: "Daily stock recorder",
+    does: "วันละ 2 รอบ (06:00 และ 18:00) จดยอดสต๊อกบนร้านของทุก SKU ไว้ ให้สูตรแนะนำผลิต/สั่งรู้ว่าวันไหนของหมด จะได้ไม่คิดว่าขายได้น้อยเพราะของขาด",
+    trigger: `${DAILY} 06:00 · 18:00`, cron: "/api/cron/stock-daily", everyHours: 12,
+    can: ["อ่านยอดสต๊อกบนร้านที่ดึงมาแล้ว", "จดลงตารางประวัติสต๊อกรายวัน"], cannot: ["แก้ยอดสต๊อกบนร้านหรือในคลัง", "ถามร้านเอง"],
+    source: "บันทึกรอบล่าสุด", href: "/master/reorder",
+    files: ["app/api/cron/stock-daily/route.ts", "lib/reorder-server.ts", "lib/reorder.ts"],
+  },
+  {
     id: "stock-sync", zone: "purchase", kind: "auto", icon: "📦",
     title: "ผู้ซิงก์สต๊อกขึ้นร้านค้า", titleEn: "Stock sync",
     does: "นำยอดสต๊อกจากไฟล์ BigSeller เข้าระบบ (เฟส 1 ยังไม่ส่งขึ้นร้านอัตโนมัติ)",

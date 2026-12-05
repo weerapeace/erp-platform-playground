@@ -7,6 +7,10 @@
   },
   "crons": [
     {
+      "path": "/api/cron/stock-daily",
+      "schedule": "0 11,23 * * *"
+    },
+    {
       "path": "/api/cron/subscriptions-renewals",
       "schedule": "0 1 * * *"
     },
