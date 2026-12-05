@@ -6,7 +6,7 @@ import { buildExp, buildJef, readExpOrJef } from "@/lib/embroidery-formats";
 import {
   buildDst, buildPlan, cleanSettings, defaultSettings, dstDecode, dstFileName, dstRecord, flattenOps, meanWidth,
   pickGroups, pieceAt, pieceWarning, readDst, scanSegments, warningGroups, FILL_PATTERNS, type FillPattern,
-  alongAngle, isProSettings, planQuality, proSettings, PRO_GAP_MM,
+  alongAngle, isProSettings, planQuality, proSettings, PRO_GAP_MM, touchGroups, unionRings,
 } from "@/lib/embroidery";
 import { applySplit, cutBaseId, mergeCut, splitPiece } from "@/lib/embroidery-edit";
 
@@ -643,5 +643,38 @@ describe("ไฟล์ร้าน: นับตัดด้าย", () => {
     const p = planFromCmds([S(0), S(1), J(2), S(3), J(5), J(8), J(11), S(12), S(13), J(14), J(15), J(16), J(17), S(18), { t: "end", x: 18, y: 0 }], []);
     expect(p.trims).toBe(2);
     expect(p.jumps).toBe(8);
+  });
+});
+
+describe("ชุด Q: ปักแน่น + รวมชิ้นที่ติดกัน", () => {
+  it("unionRings: สี่เหลี่ยม 2 ชิ้นชนกันพอดี → วงเดียว พื้นที่เท่าผลรวม", () => {
+    const a: [number, number][] = [[0, 0], [10, 0], [10, 5], [0, 5]], b: [number, number][] = [[10, 0], [20, 0], [20, 5], [10, 5]];
+    const u = unionRings([{ rings: [a], fill: "nonzero" }, { rings: [[...b].reverse()], fill: "evenodd" }]);
+    expect(u.length).toBe(1);
+    let s = 0; for (let i = 0; i < u[0].length; i++) { const p = u[0][i], q = u[0][(i + 1) % u[0].length]; s += p[0] * q[1] - q[0] * p[1]; }
+    expect(Math.abs(s / 2)).toBeCloseTo(100, 3);
+  });
+  it("touchGroups: ติดกัน + สีเดียวกัน = กลุ่ม · ห่าง 0.3 มม. / ต่างสี = ไม่รวม", () => {
+    const sq = (x: number): [number, number][][] => [[[x, 0], [x + 5, 0], [x + 5, 5], [x, 5]]];
+    const it = (x: number, color = "#000") => ({ rings: sq(x), color, b: { x, y: 0, w: 5, h: 5 } });
+    expect(touchGroups([it(0), it(5), it(10.3), it(15.3, "#f00"), null])).toEqual([[0, 1]]);
+  });
+  it("buildPlan merge_touch: 2 ท่อนติดกัน → ปักผืนเดียว แถวไม่ขาดที่รอยต่อ · ตั้งค่ารายชิ้น = แยก", () => {
+    const ps = [rect("a", 0, 0, 20, 10, "#000000"), rect("b", 20, 0, 20, 10, "#000000")];
+    const base = { ...defaultSettings(ps, 40), border_mm: 0, underlay: false, piece_types: {} } as ReturnType<typeof defaultSettings>;
+    const off = buildPlan(ps, base), on = buildPlan(ps, { ...base, merge_touch: true });
+    const lead = on.pieces.find((p) => p.mergedCount === 2);
+    expect(lead).toBeTruthy();
+    expect(on.pieces.find((p) => p.mergedInto === lead!.id)?.stitches).toBe(0);
+    expect(on.trims).toBeLessThanOrEqual(off.trims);
+    const sep = buildPlan(ps, { ...base, merge_touch: true, piece_opts: { b: { angle: 30 } } });
+    expect(sep.pieces.some((p) => p.mergedCount)).toBe(false);
+  });
+  it("แบบช่าง: เปิดรวมชิ้น + ฝีรองพื้นถม = เดินขอบ+ถมรอง (ฝีเพิ่มจากไม่มีรองพื้น)", () => {
+    const ps = [rect("a", 0, 0, 30, 20, "#185fa5")];
+    const st = proSettings(defaultSettings(ps, 30));
+    expect(st.merge_touch).toBe(true);
+    expect(cleanSettings(st, ps).merge_touch).toBe(true);
+    expect(buildPlan(ps, st).stitches).toBeGreaterThan(buildPlan(ps, { ...st, underlay: false }).stitches);
   });
 });

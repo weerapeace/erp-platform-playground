@@ -100,7 +100,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const [compare, setCompare] = useState(false);
   const [grid, setGrid] = useState(true);
   /** มุมมองกระดาน: ฝีเข็ม (แก้งาน) · บนผ้า (ด้ายนูน + เนื้อผ้า) · บนเสื้อ (ขนาดจริงบนโปโล/เสื้อยืด/หมวก) */
-  const [boardView, setBoardView] = useState<"stitch" | "fabric" | "garment">("stitch");
+  const [boardView, setBoardView] = useState<"stitch" | "fabric" | "relief" | "garment">("stitch");
   const [colorEdit, setColorEdit] = useState<string | null>(null);
   const [textOpen, setTextOpen] = useState(false);
   /** เส้นทิศที่กำลังลาก (พิกัดงาน) · จุดที่กำลังลากแก้ (ชิ้นตัวอย่างระหว่างลาก) */
@@ -625,11 +625,12 @@ export function EmbroideryEditor({ id }: { id: string }) {
           {!viewing && !shopOnly && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white">
-                {([["stitch", "ฝีเข็ม"], ["fabric", "บนผ้า"], ["garment", "บนเสื้อ"]] as const).map(([k, th]) => (
+                {([["stitch", "ฝีเข็ม"], ["fabric", "บนผ้า"], ["relief", "นูน 3D"], ["garment", "บนเสื้อ"]] as const).map(([k, th]) => (
                   <button key={k} type="button" onClick={() => setBoardView(k)} aria-pressed={boardView === k}
                     className={`h-8 px-3 ${boardView === k ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}>{th}</button>
                 ))}
               </span>
+              {boardView === "relief" && <span className="text-[11px] text-slate-400">แสงจากซ้ายบน · ยิ่งฝีถี่/มีฝีรองพื้น ยิ่งนูน · ซูมใกล้จะเห็นผิวด้าย</span>}
               {boardView === "fabric" && (<>
                 <span className="text-[11px] text-slate-400">ด้ายนูน + เนื้อผ้า{FABRIC_KINDS.find((f) => f.key === (st.fabric_kind || "woven"))?.th} · ซูมใกล้ ๆ จะเห็นชัด</span>
                 <button type="button" onClick={() => saveFabricShot(plan, st.fabric, st.fabric_kind || "woven", `${design.code}_${meta.name}`)}
@@ -648,8 +649,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
                 <StitchPreview plan={shopPlan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={Math.max(200, boardFit - 24)} /></div>
             </div>
           ) : (
-            <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real || boardView === "fabric"} grid={grid && boardView !== "fabric"} fabric={st.fabric}
-              texture={boardView === "fabric" && !viewing ? st.fabric_kind || "woven" : null} selectedIds={viewing ? [] : selIds} focus={viewing ? null : focus} tint={viewing ? null : tint}
+            <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real || boardView === "fabric"} relief={boardView === "relief"} grid={grid && boardView === "stitch"} fabric={st.fabric}
+              texture={(boardView === "fabric" || boardView === "relief") && !viewing ? st.fabric_kind || "woven" : null} selectedIds={viewing ? [] : selIds} focus={viewing ? null : focus} tint={viewing ? null : tint}
               onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardFit}
               drawMode={(tool === "dir" || tool === "knife") && !!sel && !viewing} onDraw={onDraw} overlay={overlay}
               controls={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
@@ -818,6 +819,11 @@ export function EmbroideryEditor({ id }: { id: string }) {
                   className="h-7 w-16 rounded border border-slate-200 px-1.5 tabular-nums" /> มม.
               </>)}
               <span className="w-full text-slate-400">วงซ้อน/ตัวหนังสือที่ห่างกันนิดเดียว ไม่ติดกันเพราะผ้าดึง · ชิ้นที่ชิดสนิท (เช่น ก้าน+ตัว d) และชิ้นต่างสีไม่ถูกกัน</span>
+            </label>
+            <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" disabled={!canEdit} checked={st.merge_touch} onChange={(e) => edit((s) => ({ ...s, merge_touch: e.target.checked }))} />
+              รวมชิ้นสีเดียวกันที่ติดกันเป็นผืนเดียว
+              <span className="w-full text-slate-400">ลายที่แตกเป็นท่อน ๆ ปักเป็นก้อนเดียว ทิศเดียว ไม่มีรอยต่อ · ไม่แก้ชิ้นในงาน · ชิ้นที่ตั้งค่ารายชิ้น/ตัดด้วยมีดไม่ถูกรวม</span>
             </label>
             <label className="mt-3 flex items-center gap-2 text-xs text-slate-600">
               <input type="checkbox" disabled={!canEdit} checked={st.underlay} onChange={(e) => edit((s) => ({ ...s, underlay: e.target.checked }))} />

@@ -19,6 +19,7 @@
  */
 import { autoGroup, eachOp, OP, pieceShapes, type BlockPiece, type FillRule } from "@/lib/block-print";
 import { dirAt, insideShape, satinBorder, turningFill, turningSatin, type DirLine } from "@/lib/embroidery-satin";
+import { stitchRings } from "@/lib/embroidery-edit";
 
 export type Pt = [number, number];
 export type StitchType = "auto" | "fill" | "satin" | "run" | "run3" | "applique" | "skip";
@@ -64,6 +65,7 @@ export type EmbSettings = {
   /** ลายถมเต็มทั้งงาน (B2) — ตั้งรายชิ้นทับได้ */ fill_pattern: FillPattern;
   /** ทิศฝีถมอัตโนมัติ: diag = เฉียงตามรูปทรง (แบบเดิม) · along = ตามแนวยาวชิ้น ตั้ง/นอน (แบบช่าง · ชุด P) */ fill_dir: FillDir;
   /** ช่องไฟขั้นต่ำระหว่างชิ้นสีเดียวกันที่อยู่ชิดกัน (มม.) — หดขอบชิ้นเข้าเผื่อผ้าดึง · 0 = ปิด (ชุด P) */ gap_mm: number;
+  /** รวมชิ้นสีเดียวกันที่ขอบติดกันเป็นผืนเดียวตอนปัก (ไม่แก้ชิ้นในงาน · ชิ้นที่ตั้งค่ารายชิ้น/ตัดด้วยมีดไม่ถูกรวม) (ชุด Q) */ merge_touch: boolean;
 };
 export type FillDir = "diag" | "along";
 /**
@@ -164,7 +166,7 @@ export function defaultSettings(pieces: BlockPiece[], widthMm: number): EmbSetti
     fill_spacing: DEFAULTS.fill_spacing, satin_spacing: DEFAULTS.satin_spacing, fill_len: DEFAULTS.fill_len,
     run_len: DEFAULTS.run_len, pull_comp: DEFAULTS.pull_comp, colors, color_order: colorsOf(pieces), piece_types: {},
     underlay: true, trim_at: DEFAULTS.trim_at, fabric: DEFAULTS.fabric, satin_follow: true, border_mm: DEFAULTS.border_mm,
-    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard", fill_dir: "diag", gap_mm: 0,
+    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard", fill_dir: "diag", gap_mm: 0, merge_touch: false,
   };
 }
 
@@ -212,6 +214,7 @@ export function cleanSettings(raw: unknown, pieces: BlockPiece[]): EmbSettings {
     fill_pattern: isFillPattern(o.fill_pattern) ? o.fill_pattern : "standard",
     fill_dir: o.fill_dir === "along" ? "along" : "diag",
     gap_mm: r2(clamp(num(o.gap_mm, 0), 0, LIMITS.gap_max)),
+    merge_touch: o.merge_touch === true,
   };
 }
 
@@ -376,6 +379,10 @@ export function gapKeeper(items: { rings: Pt[][]; fill: FillRule; color: string;
  *   ล้างชนิดฝี ถม/ซิกแซก ที่ตั้งรายชิ้นและมุม/ความแน่น/ขอบรายชิ้น (เส้นทิศที่ลากไว้ยังอยู่) · ไม่แตะ เดินเส้น/ผ้าติด/ไม่ปัก
  */
 export const PRO_GAP_MM = 0.6;
+/** แบบช่าง: ซิกแซกแตกกิ่งเกินนี้ = ถมแทน (กิ่งเยอะ = ฝีแฉกเป็นพัดตรงทางแยก) */
+export const PRO_SATIN_BRANCHES = 2;
+/** แบบช่าง: ซิกแซกกว้างตั้งแต่นี้ (มม.) ใส่ฝีรองพื้นเดินขอบด้วย */
+const PRO_UL_EDGE_MIN = 2;
 const TOUCH_MM = 0.12;
 export function proSettings(st: EmbSettings): EmbSettings {
   const colors: Record<string, ColorSetting> = {};
@@ -389,7 +396,7 @@ export function proSettings(st: EmbSettings): EmbSettings {
   }
   return {
     ...st, colors, piece_types, piece_opts,
-    border_mm: 0, fill_dir: "along", gap_mm: PRO_GAP_MM, fill_spacing: Math.min(st.fill_spacing, 0.4),
+    border_mm: 0, fill_dir: "along", gap_mm: PRO_GAP_MM, fill_spacing: Math.min(st.fill_spacing, 0.4), merge_touch: true,
     underlay: true, satin_follow: true, fill_auto_angle: true, fill_pattern: "standard",
   };
 }
@@ -495,7 +502,10 @@ export function scanSegments(rings: Pt[][], fill: FillRule, spacing: number): Se
       w += fill === "evenodd" ? 1 : e.dir;
       const now = fill === "evenodd" ? w % 2 !== 0 : w !== 0;
       if (!was && now) start = e.x;
-      else if (was && !now && e.x - start > 0.05) segs.push({ row: i, y, x0: start, x1: e.x });
+      else if (was && !now && e.x - start > 0.05) {
+        const pv = segs[segs.length - 1];
+        if (pv && pv.row === i && start - pv.x1 < 0.02) pv.x1 = e.x; else segs.push({ row: i, y, x0: start, x1: e.x });
+      }
     }
   }
   return segs;
@@ -734,7 +744,9 @@ export function pieceBlocks(rings: Pt[][], fill: FillRule, type: ResolvedType, s
   const satin = type === "satin";
   const width = meanWidth(rings);
   // ชั้นฝีรองพื้น: รายชิ้น > ทั้งงาน > อัตโนมัติ (null)
-  const layers: UlLayer[] | null = po.ul?.length ? po.ul : st.ul_layers?.length ? st.ul_layers : null;
+  //   แบบช่าง (ชุด Q) ไม่ตั้งชั้น = ถม: เดินขอบ + ถมรองตั้งฉาก (นูน ขอบคม) · ซิกแซก: เส้นกลาง (+ เดินขอบถ้ากว้าง ≥ 2 มม.)
+  const layers: UlLayer[] | null = po.ul?.length ? po.ul : st.ul_layers?.length ? st.ul_layers
+    : isProSettings(st) ? (satin ? (width >= PRO_UL_EDGE_MIN ? ["center", "edge"] : ["center"]) : ["edge", "fill"]) : null;
   const split = st.satin_split > 0 ? st.satin_split : SATIN_SPLIT;
   if (satin && st.satin_follow !== false) {
     const t = turningSatin(rings, fill, { spacing: st.satin_spacing, comp: st.pull_comp, underlay: st.underlay, meanWidth: width, lines: po.lines, layers: layers ?? undefined, split });
@@ -767,6 +779,7 @@ export type PieceInfo = {
   box: BoxMm; rings: Pt[][];
   /** คำสั่งช่วงของชิ้นนี้ใน cmds [เริ่ม, จบ) */ cmdFrom: number; cmdTo: number;
   /** มีฝีเก็บขอบ (เดินเส้นรอบ/ซิกแซกขอบ) */ edged?: boolean;
+  /** ชุด Q: ชิ้นนี้ปักรวมเป็นผืนเดียวกับชิ้นนี้ (id หัวกลุ่ม) · หัวกลุ่มเอง = จำนวนชิ้นในกลุ่ม */ mergedInto?: string; mergedCount?: number;
 };
 export type EmbPlan = {
   cmds: Cmd[]; colors: ColorBlock[]; pieces: PieceInfo[];
@@ -809,6 +822,49 @@ function nearEdge(rings: Pt[][], x: number, y: number, tol: number): boolean {
 
 /** ทั้งงาน → คำสั่งเครื่องปัก (มม. · จุดกึ่งกลางงาน = 0,0 · แกน y ชี้ลง) — คิดเฉพาะชิ้นที่เลือกปัก */
 /** จุดเริ่มของแต่ละสี (ตัวหาลำดับลดตัดด้ายลองทุกมุม) · tl = ซ้ายบน (ค่าเริ่ม) */
+/** ชิ้นสีเดียวกันที่ขอบติดกัน (จุดขอบชิ้นหนึ่งห่างขอบอีกชิ้นไม่ถึง TOUCH_MM) → กลุ่ม index (เฉพาะกลุ่มที่มี ≥ 2 ชิ้น) · null = ไม่ร่วม */
+export function touchGroups(items: ({ rings: Pt[][]; color: string; b: BoxMm } | null)[]): number[][] {
+  const par = items.map((_, i) => i);
+  const find = (i: number): number => (par[i] === i ? i : (par[i] = find(par[i])));
+  const segD = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const L = dx * dx + dy * dy || 1e-12; const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); return Math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1]); };
+  const T = TOUCH_MM;
+  /** เฉพาะจุด/ด้านที่อยู่ในช่วงซ้อนของกรอบสองชิ้น (เร็วขึ้นมากกับชิ้นจุดเยอะ) */
+  const near = (A: Pt[][], B: Pt[][], x0: number, y0: number, x1: number, y1: number) => {
+    const inBox = (p: Pt) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
+    const pts = A.flat().filter(inBox);
+    if (!pts.length) return false;
+    const segs: [Pt, Pt][] = [];
+    for (const q of B) for (let k = 0; k < q.length; k++) { const u = q[k], v = q[(k + 1) % q.length]; if (Math.max(u[0], v[0]) >= x0 && Math.min(u[0], v[0]) <= x1 && Math.max(u[1], v[1]) >= y0 && Math.min(u[1], v[1]) <= y1) segs.push([u, v]); }
+    for (const p of pts) for (const [u, v] of segs) if (segD(p, u, v) < T) return true;
+    return false;
+  };
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+    const A = items[i], B = items[j];
+    if (!A || !B || A.color !== B.color || find(i) === find(j)) continue;
+    if (A.b.x > B.b.x + B.b.w + T || B.b.x > A.b.x + A.b.w + T || A.b.y > B.b.y + B.b.h + T || B.b.y > A.b.y + A.b.h + T) continue;
+    const x0 = Math.max(A.b.x, B.b.x) - T, y0 = Math.max(A.b.y, B.b.y) - T, x1 = Math.min(A.b.x + A.b.w, B.b.x + B.b.w) + T, y1 = Math.min(A.b.y + A.b.h, B.b.y + B.b.h) + T;
+    if (near(A.rings, B.rings, x0, y0, x1, y1) || near(B.rings, A.rings, x0, y0, x1, y1)) par[find(i)] = find(j);
+  }
+  const g = new Map<number, number[]>();
+  items.forEach((t, i) => { if (!t) return; const r = find(i); g.set(r, [...(g.get(r) ?? []), i]); });
+  return [...g.values()].filter((x) => x.length > 1);
+}
+
+/** รวมวงของหลายชิ้นเป็นผืนเดียว (ใช้กับกฎเติมสี nonzero): จัดทิศวง (วงนอก +, รู −) แล้วตัดด้านที่ทับกันพอดีทิ้ง · ขอบไม่ตรงกันพอดี = วงซ้อนกัน (nonzero ยังถมเป็นผืนเดียว) */
+export function unionRings(parts: { rings: Pt[][]; fill: FillRule }[]): Pt[][] {
+  const sgn = (r: Pt[]) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
+  const out: Pt[][] = [];
+  for (const { rings, fill } of parts) {
+    if (fill === "evenodd") for (const r of rings) {
+      let depth = 0; const p = r[0];
+      for (const o of rings) if (o !== r && pointInRings([o], "evenodd", p[0], p[1])) depth++;
+      const want = depth % 2 === 0 ? 1 : -1;
+      out.push(Math.sign(sgn(r)) === want ? r : [...r].reverse());
+    } else { const tot = rings.reduce((n, r) => n + sgn(r), 0); out.push(...(tot >= 0 ? rings : rings.map((r) => [...r].reverse()))); }
+  }
+  return stitchRings(out);
+}
+
 export type PlanStart = "tl" | "tr" | "bl" | "br" | "l" | "t";
 /** ฝียาวสุดในชุดบล็อก (มม.) */
 function maxStitch(blocks: Pt[][]): number {
@@ -918,8 +974,28 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
     const pb: BoxMm = { x: (p.ax - box.x) * scale - cx, y: (p.ay - box.y) * scale - cy, w: p.ow * scale, h: p.oh * scale };
     const blocks: { under: Pt[][]; top: Pt[][]; edge: Pt[][]; branches?: number } = { under: [], top: [], edge: [] };
     const auto = cs?.on !== false && (st.piece_types[p.id] ?? cs?.type ?? "auto") === "auto";
-    return { p, color, rings, width, type, blocks, pb, po, lines, angle, run: 0, auto };
+    return { p, color, rings, fill: p.fill as FillRule, orig: rings, width, type, blocks, pb, po, lines, angle, run: 0, auto, absorbed: false, mergedInto: undefined as string | undefined, mergedCount: 0 };
   });
+  // ชุด Q: ชิ้นสีเดียวกันที่ขอบติดกัน (ลายที่ตัดเป็นท่อน ๆ) → ปักเป็นผืนเดียว ทิศเดียว ไม่มีรอยต่อ — หัวกลุ่ม = ชิ้นใหญ่สุด · ที่เหลือไม่ปักเอง
+  if (st.merge_touch) {
+    const ok = (t: (typeof prepAll)[number]) => (t.type === "fill" || t.type === "satin") && t.auto && !t.p.id.includes("~") && !t.lines.length
+      && t.po.angle == null && t.po.spacing == null && !t.po.edge && !t.po.ul?.length && !t.po.pattern && !t.po.keep_under;
+    for (const grp of touchGroups(prepAll.map((t) => (ok(t) ? { rings: t.rings, color: t.color, b: t.pb } : null)))) {
+      const ts = grp.map((i) => prepAll[i]);
+      const lead = ts.reduce((m, t) => (ringsArea(t.rings) > ringsArea(m.rings) ? t : m));
+      const area = ts.reduce((n, t) => n + ringsArea(t.rings), 0);
+      lead.rings = unionRings(ts.map((t) => ({ rings: t.rings, fill: t.fill })));
+      lead.fill = "nonzero";
+      lead.width = area > 0 ? ts.reduce((n, t) => n + t.width * ringsArea(t.rings), 0) / area : lead.width;
+      lead.type = resolveType(lead.p, st, lead.width);
+      lead.angle = pieceAngle(lead.rings, lead.type, st, st.colors[lead.color]?.angle ?? DEFAULTS.angle, lead.po, lead.lines);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const t of ts) { x0 = Math.min(x0, t.pb.x); y0 = Math.min(y0, t.pb.y); x1 = Math.max(x1, t.pb.x + t.pb.w); y1 = Math.max(y1, t.pb.y + t.pb.h); }
+      lead.pb = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      lead.mergedCount = ts.length;
+      for (const t of ts) if (t !== lead) { t.absorbed = true; t.type = lead.type; t.mergedInto = lead.p.id; }
+    }
+  }
 
   type Prep = (typeof prepAll)[number];
   // ลำดับปัก: ตั้งเอง (sequence) = ปักตามนั้นเป๊ะ เปลี่ยนสีเมื่อสีต่างจากชิ้นก่อน · ไม่ตั้ง = ตามลำดับสี แล้วใกล้สุดก่อน
@@ -937,22 +1013,23 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
   // ตัดส่วนที่ซ้อน: ชิ้นถมเต็มที่มีชิ้นสีอื่น (ถม/ซิกแซก) ปักทับทีหลัง → ไม่ปักใต้ชิ้นนั้น
   const overlaps = (a: BoxMm, b: BoxMm) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   for (const t of prepAll) {
+    if (t.absorbed) continue;
     const covers: Cover[] = st.cut_overlap !== false && t.type === "fill" && !t.po.keep_under
-      ? prepAll.filter((q) => q.run > t.run && q.color !== t.color && (q.type === "fill" || q.type === "satin" || q.type === "applique") && overlaps(q.pb, t.pb)).map((q) => ({ rings: q.rings, fill: q.p.fill }))
+      ? prepAll.filter((q) => q.run > t.run && q.color !== t.color && (q.type === "fill" || q.type === "satin" || q.type === "applique") && overlaps(q.pb, t.pb)).map((q) => ({ rings: q.rings, fill: q.fill }))
       : [];
     const po = { lines: t.lines, spacing: t.po.spacing, underlay: t.po.underlay, edge: t.po.edge, edge_mm: t.po.edge_mm, ul: t.po.ul, pattern: t.po.pattern };
-    Object.assign(t.blocks, pieceBlocks(t.rings, t.p.fill, t.type, st, t.angle, po, covers));
+    Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, t.type, st, t.angle, po, covers));
     // อัตโนมัติ: ซิกแซกที่มีฝียาวเกิน AUTO_SATIN_CAP → เปลี่ยนเป็นถมเต็ม (ชิ้นแคบโดยเฉลี่ยแต่บางช่วงกว้าง)
     const pro = st.fill_dir === "along";
-    if (t.auto && t.type === "satin" && (maxStitch(t.blocks.top) > AUTO_SATIN_CAP || (pro && t.width > 1.5 && (maxStitch(t.blocks.top) > PRO_SATIN_CAP || (t.blocks.branches ?? 0) > AUTO_SATIN_BRANCHES)))) {
+    if (t.auto && t.type === "satin" && (maxStitch(t.blocks.top) > AUTO_SATIN_CAP || (pro && t.width > 1.5 && (maxStitch(t.blocks.top) > PRO_SATIN_CAP || (t.blocks.branches ?? 0) > PRO_SATIN_BRANCHES)))) {
       t.type = "fill";
       t.angle = pieceAngle(t.rings, "fill", st, st.colors[t.color]?.angle ?? DEFAULTS.angle, t.po, t.lines);
-      Object.assign(t.blocks, pieceBlocks(t.rings, t.p.fill, "fill", st, t.angle, po, covers));
+      Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, "fill", st, t.angle, po, covers));
     }
   }
   // กันช่องไฟ (ชุด P): ถอยปลายฝีที่ชิดชิ้นสีเดียวกันข้างเคียง (หลังรู้ชนิดฝีจริงของทุกชิ้นแล้ว)
   if (st.gap_mm > 0) {
-    const keep = gapKeeper(prepAll.map((t) => ({ rings: t.rings, fill: t.p.fill, color: t.color, on: t.type === "fill" || t.type === "satin" })), st.gap_mm, st.pull_comp);
+    const keep = gapKeeper(prepAll.map((t) => ({ rings: t.rings, fill: t.fill, color: t.color, on: !t.absorbed && (t.type === "fill" || t.type === "satin") })), st.gap_mm, st.pull_comp);
     prepAll.forEach((t, k) => { t.blocks.top = keep(k, t.blocks.top); t.blocks.edge = keep(k, t.blocks.edge); });
   }
 
@@ -985,8 +1062,8 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
       const endOf = (bs: Pt[][], d: Pt) => (bs.length ? bs[bs.length - 1][bs[bs.length - 1].length - 1] : d);
       const top = nearestOrder(t.blocks.top, endOf(under, pos));
       const edge = nearestOrder(t.blocks.edge, endOf(top, endOf(under, pos)), true);
-      const here = { rings: t.rings, fill: t.p.fill };
-      const hide = st.hide_travel !== false ? todo.filter((q) => q.type === "fill" || q.type === "satin").map((q) => ({ rings: q.rings, fill: q.p.fill, b: q.pb })) : [];
+      const here = { rings: t.rings, fill: t.fill };
+      const hide = st.hide_travel !== false ? todo.filter((q) => q.type === "fill" || q.type === "satin").map((q) => ({ rings: q.rings, fill: q.fill, b: q.pb })) : [];
       let firstBlk = true;
       // ผ้าติด: หลังเดินเส้นวางผ้า = ตัดด้าย + หยุดเครื่อง (คำสั่งเปลี่ยนสี ด้ายเดิม) ให้วางผ้าที่ตัดตามแพตเทิร์น แล้วปักต่อ
       const stopAt = t.type === "applique" && under.length ? under.length : -1;
@@ -1006,7 +1083,7 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
       if (stitches > pStart) prevArea = here;
       if (t.type !== "skip" && stitches > pStart) block.pieces++;
       const pw = pieceWarning(t.type, t.width, { w: t.pb.w, h: t.pb.h });
-      infos.push({ id: t.p.id, name: t.p.name, color, type: t.type, width: r2(t.width), area: r2(ringsArea(t.rings)), stitches: stitches - pStart, ...pw, box: t.pb, rings: t.rings, cmdFrom: cFrom, cmdTo: cmds.length, edged: t.blocks.edge.length > 0 });
+      infos.push({ id: t.p.id, name: t.p.name, color, type: t.type, width: r2(t.width), area: r2(ringsArea(t.rings)), stitches: stitches - pStart, ...pw, box: t.pb, rings: t.orig, cmdFrom: cFrom, cmdTo: cmds.length, edged: t.blocks.edge.length > 0, ...(t.mergedInto ? { mergedInto: t.mergedInto } : {}), ...(t.mergedCount > 1 ? { mergedCount: t.mergedCount } : {}) });
     }
     block.stitches = stitches - before;
     if (block.stitches > 0) { colors.push(block); first = false; trim(); }

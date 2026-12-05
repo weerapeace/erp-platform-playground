@@ -8,10 +8,12 @@
  *   ไม่ใช้ useCanvasZoom ของบล็อกพิมพ์: ตัวนั้นขยายกล่อง SVG ให้เลื่อนดู — ฝีเข็มหลายหมื่นเส้นต้องวาดแคนวาสเท่าจอแล้วแปลงพิกัดเอง (แคนวาสขยาย 8 เท่ากินหน่วยความจำ)
  *   upto = วาดถึงคำสั่งที่เท่าไร (แถบเล่นลำดับการปัก) · ไม่ใส่ = ทั้งหมด
  *   real = ภาพเหมือนด้ายจริง (ด้ายหนา + เงามัน + เงาตก) · false = เส้นบางดูโครงฝีเข็ม
+ *   relief = มุมมองนูน 3D (แสง/เงาตามความหนาด้าย — relief.ts · ชุด Q)
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { pieceAt, type BoxMm, type EmbPlan, type FabricKind } from "@/lib/embroidery";
 import { drawFabricTexture } from "./fabric-texture";
+import { drawRelief } from "./relief";
 import { wheelAction } from "@/lib/board-kit";
 
 /** ตัวแปลงพิกัดที่ส่งให้ชั้นวาดทับ · toScreen = มม. งาน → px ในกล่อง · toPlan = จุดเมาส์ (clientX/Y) → มม. งาน · k = px ต่อ มม. */
@@ -98,8 +100,9 @@ export function drawPlan(g: CanvasRenderingContext2D, plan: EmbPlan, k: number, 
   return { px, py };
 }
 
-export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", texture = null, selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
+export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabric = "#ffffff", texture = null, selectedId, selectedIds, onPick, onBoxSelect, tint, focus, real = true, relief = false, grid = false, className = "", drawMode = false, onDraw, overlay, controls, children }: {
   plan: EmbPlan; upto?: number; showJumps?: boolean; height?: number; fabric?: string; real?: boolean;
+  /** นูน 3D: แสง/เงาตามความหนาด้าย (ทับภาพด้ายจริง) */ relief?: boolean;
   /** ลายเนื้อผ้าใต้ด้าย (มุมมองบนผ้า) · null = พื้นเรียบ */ texture?: FabricKind | null;
   selectedId?: string | null; selectedIds?: string[]; onPick?: (id: string | null, additive: boolean) => void;
   /** ลากกรอบเมาส์ซ้าย = เลือกหลายชิ้น (additive = กด Ctrl/Shift ค้าง) · ไม่ใส่ = ลากซ้ายเลื่อนภาพ */ onBoxSelect?: (ids: string[], additive: boolean) => void;
@@ -162,7 +165,8 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
     if (texture) drawFabricTexture(g, texture, 0, 0, W, H, k, ox, oy);
     if (grid) drawGrid(g, W, H, k, ox, oy, fabric);
     const end = Math.min(upto ?? plan.cmds.length, plan.cmds.length);
-    const { px, py } = drawPlan(g, plan, k, ox, oy, end, showJumps, Math.max(0.6, (real ? 0.42 : 0.35) * k), real);
+    const { px, py } = drawPlan(g, plan, k, ox, oy, end, showJumps && !relief, Math.max(0.6, (real || relief ? 0.42 : 0.35) * k), real || relief);
+    if (relief && end > 0) drawRelief(g, plan, k, ox, oy, end, W, H);
     const ringPath = (rings: [number, number][][]) => { g.beginPath(); for (const r of rings) { r.forEach(([x, y], i) => (i ? g.lineTo(ox + x * k, oy + y * k) : g.moveTo(ox + x * k, oy + y * k))); g.closePath(); } };
     if (tint) {
       g.save(); g.globalAlpha = 0.5;
@@ -178,7 +182,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
       g.restore();
     }
     if (upto != null && upto < plan.cmds.length) { g.fillStyle = "#ef4444"; g.beginPath(); g.arc(px, py, 3.5, 0, Math.PI * 2); g.fill(); }
-  }, [plan, upto, showJumps, size, view, fabric, selectedId, selectedIds, tint, fitK, real, grid, texture]);
+  }, [plan, upto, showJumps, size, view, fabric, selectedId, selectedIds, tint, fitK, real, relief, grid, texture]);
 
   // แผนที่ย่อ (วาดใหม่เมื่องานเปลี่ยน)
   const MW = 120, MH = 80;
