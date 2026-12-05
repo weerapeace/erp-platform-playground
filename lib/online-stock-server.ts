@@ -169,6 +169,9 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const pendingIds = new Set(pendingOrders.filter((o) => !isReportOnly(o.source)).map((o) => o.id));
   const orderIds = [...new Set([...recentOrders.map((o) => o.id), ...pendingIds])];
   const recentIds = new Set(recentOrders.map((o) => o.id));
+  // ➕ 2026-12-05: ขาย 14 วันล่าสุด (ดูว่าขายเร่งขึ้นไหม · lib/reorder demandRate)
+  const since14 = new Date(now - 14 * 86400_000).toISOString();
+  const recent14Ids = new Set(recentOrders.filter((o) => (o.ordered_at ?? "") >= since14).map((o) => o.id));
   const items = await inChunks(orderIds, 150, async (part) => ((await admin.from("platform_order_items").select("order_id, sku_code, matched_sku_id, qty").in("order_id", part)).data ?? []) as ItemLite[]);
 
   const skuCodeMap = await skusByCode(admin, [...[...perCode.values()].map((c) => c.code), ...items.filter((i) => !i.matched_sku_id && i.sku_code).map((i) => i.sku_code!.trim())]);
@@ -180,12 +183,14 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   const pieceIds = [...new Set([...recipes.values()].flatMap((r) => r.items.map((i) => i.sku_id)))].filter((id) => !byId.has(id));
   for (const [id, s] of await skusById(admin, pieceIds)) byId.set(id, s);
 
+  const sold14 = new Map<string, number>();
   const sold = new Map<string, number>(); const pending = new Map<string, number>(); const pendingOrd = new Map<string, Set<string>>();
   for (const it of items) {
     const sku = it.matched_sku_id ? byId.get(it.matched_sku_id) : it.sku_code ? skuCodeMap.get(it.sku_code.trim()) : undefined;
     if (!sku) continue;
     const q = num(it.qty);
     if (recentIds.has(it.order_id)) sold.set(sku.id, (sold.get(sku.id) ?? 0) + q);
+    if (recent14Ids.has(it.order_id)) sold14.set(sku.id, (sold14.get(sku.id) ?? 0) + q);
     if (pendingIds.has(it.order_id)) {
       pending.set(sku.id, (pending.get(sku.id) ?? 0) + q);
       (pendingOrd.get(sku.id) ?? pendingOrd.set(sku.id, new Set()).get(sku.id)!).add(it.order_id);
@@ -241,7 +246,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
   for (const id of new Set([...sold.keys(), ...pending.keys()])) {
     const s = byId.get(id); if (!s) continue;
     const r = ensure(s);
-    r.sold = sold.get(id) ?? 0; r.pending = pending.get(id) ?? 0; r.pending_orders = pendingOrd.get(id)?.size ?? 0;
+    r.sold = sold.get(id) ?? 0; r.sold14 = sold14.get(id) ?? 0; r.pending = pending.get(id) ?? 0; r.pending_orders = pendingOrd.get(id)?.size ?? 0;
   }
 
   // สต๊อกรวม (2026-12-03): SKU ที่มีของในคลังออนไลน์/คลังสินค้าสำเร็จ แต่ยังไม่อยู่บนร้าน ก็ต้องเห็นในหน้ารวม

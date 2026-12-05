@@ -91,3 +91,27 @@ describe("evaluateRow + เรียง", () => {
     expect(countStatus(xs)).toEqual({ out: 2, before_arrival: 0, order_now: 1, ok: 1, unknown: 0 });
   });
 });
+
+import { demandRate, fillQty } from "@/lib/reorder";
+describe("demandRate — ขาย/วัน (ข้อ 1.1)", () => {
+  it("ไม่มีประวัติสต๊อก = ขาย ÷ 30 · ยังไม่หักวันของหมด", () => {
+    const d = demandRate({ sold: 30, windowDays: 30 });
+    expect(d.perDay).toBe(1); expect(d.inStockDays).toBeNull(); expect(d.accel).toBe(false);
+  });
+  it("มีประวัติ ≥ 7 วัน หมด 10 วัน → ขาย ÷ 20 วันที่มีของ", () => {
+    const d = demandRate({ sold: 30, windowDays: 30, snapDays: 15, outDays: 10 });
+    expect(d.perDay).toBeCloseTo(1.5); expect(d.outDays).toBe(10);
+  });
+  it("ประวัติไม่ถึง 7 วัน = ไม่หัก", () => expect(demandRate({ sold: 30, windowDays: 30, snapDays: 3, outDays: 3 }).inStockDays).toBeNull());
+  it("14 วันล่าสุดเร่งขึ้น ≥ 1.2 เท่า → ถ่วงครึ่ง", () => {
+    const d = demandRate({ sold: 30, windowDays: 30, soldRecent: 28 });   // 2/วัน vs 1/วัน
+    expect(d.accel).toBe(true); expect(d.perDay).toBeCloseTo(1.5);
+  });
+  it("ขายตก ไม่ลด", () => expect(demandRate({ sold: 30, windowDays: 30, soldRecent: 2 }).perDay).toBe(1));
+  it("ขายน้อยกว่า 3 ชิ้น = ข้อมูลน้อย", () => expect(demandRate({ sold: 2, windowDays: 30 }).lowData).toBe(true));
+});
+describe("fillQty — จำนวนแนะนำตอนกดสั่งผลิต", () => {
+  it("1.5/วัน × (14+30) − เหลือ 0 − กำลังมา 0 = 66", () => expect(fillQty({ perDay: 1.5, lead: 14, cover: 30, available: 0, incoming: 0 })).toBe(66));
+  it("ตัวคูณเทศกาล 1.5 + หักของที่มี/กำลังมา + ปัดขั้นต่ำ 10", () => expect(fillQty({ perDay: 1, festival: 1.5, lead: 14, cover: 30, available: 5, incoming: 10, moq: 10 })).toBe(60));
+  it("ของพอแล้ว = 0", () => expect(fillQty({ perDay: 1, lead: 14, cover: 30, available: 100, incoming: 0 })).toBe(0));
+});

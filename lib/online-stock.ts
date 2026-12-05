@@ -48,6 +48,8 @@ export type OnlineStockRow = {
   shops: Partial<Record<StockShop, ShopCell>>;
   /** ขายใน SALES_WINDOW_DAYS วัน (ไม่นับยกเลิก · รวมออเดอร์จากเมล) */
   sold: number;
+  /** ขายใน 14 วันล่าสุด (ไม่นับยกเลิก) — ใช้ดูว่าขายเร่งขึ้นไหม (lib/reorder demandRate) */
+  sold14?: number;
   /** ชิ้นที่รอส่ง (ออเดอร์ใหม่/ยืนยัน/แพ็กแล้ว · ไม่นับออเดอร์จากเมล) */
   pending: number;
   pending_orders: number;

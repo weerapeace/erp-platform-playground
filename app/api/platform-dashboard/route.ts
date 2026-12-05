@@ -17,6 +17,11 @@
  *   - month · shipDue (ต้องส่งวันนี้/เลยกำหนด) · cancel rate · AOV · unmatched (รายการในออเดอร์ที่ยังไม่จับคู่ SKU) · latest (ออเดอร์ล่าสุด)
  *   - hourly (ยอดตามชั่วโมง เทียบวันก่อน) · target (เป้ารายเดือน) · connection (สถานะดึงออเดอร์ + ดึงสินค้า ต่อร้าน)
  *   - lowStock = เฉพาะ SKU ที่ขายได้ใน 30 วัน (สต๊อกจากของกลาง lib/sku-stock · เดิมอ่านตารางสต๊อกเก่า 500 แถวแรก)
+ * ➕ 2026-12-05 (สเปกช่องทางขาย ข้อ 1.1 + 1.3 · เจ้าของเลือกแบบ A + ข้อเสนอ 1, 6):
+ *   - charts = กราฟ 5 ตัว (lib/platform-dashboard-charts): month (เดือนนี้ซ้อนเดือนก่อน) · platforms (รายวันแยกช่องทาง)
+ *     · hourly (วันเดียว: เฉลี่ย 7/30 วันก่อนหน้า + สะสม) · top (ขายดี: ช่วงที่เลือก/วันนี้/7 วัน/เดือนนี้) · สถานะใช้ byStatus เดิม
+ *   - nowCompare = วันนี้ถึงตอนนี้ เทียบเมื่อวาน/เฉลี่ย 7 วัน ณ เวลาเดียวกัน (แทน "ช่วงก่อนหน้า" ที่เทียบเมื่อวานทั้งวัน → -67%)
+ *   - เลิกคิด lowStock ที่นี่ → การ์ดอ่าน /api/reorder/low (ยอดบนร้าน · ตัวเดียวกับหน้าแนะนำสั่ง) เพราะคลังในระบบยังไม่มียอดสินค้าขายออนไลน์ (0/705 → ขึ้น "หมดแล้ว" ทุกตัว)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
@@ -27,16 +32,16 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { countsAsSale, isReportOnly, isUnpaidPlatformStatus, needsAction, shipDue } from "@/lib/platform-order-status";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { loadSkuStock } from "@/lib/sku-stock";
 import { orderItemsWithMedia, productSummary, type OrderItemMedia } from "@/lib/platform-order-items-server";
 import { loadPullInputs } from "@/lib/order-pull-server";
 import { loadOrderItems, loadPlatformOrders } from "@/lib/platform-sales-load";
 import { shopPullHealth } from "@/lib/order-pull-health";
 import { CATALOG_REFRESH_PREFIX, normalizeRefreshState } from "@/lib/catalog-refresh-plan";
 import {
-  SALES_TARGET_KEY, bkkStartIso, bkkYmd, hourlyBuckets, itemValueByOrder, lowStockSelling, monthToDate, orderValue,
+  SALES_TARGET_KEY, bkkStartIso, bkkYmd, hourlyBuckets, itemValueByOrder, monthToDate, orderValue,
   readSalesTarget, shiftYmd, topProducts as rankTop, writeSalesTarget, type ItemLite,
 } from "@/lib/platform-dashboard-calc";
+import { hourlyStats, monthOverlay, platformDaily, prevYm, sameTimeCompare } from "@/lib/platform-dashboard-charts";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -74,7 +79,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const last30From = shiftYmd(today, -29);
   const singleDay = isYmd(from) && from === to ? from : null;
   const hourPrev = singleDay ? shiftYmd(singleDay, -1) : null;
-  const windowFrom = isYmd(from) ? minYmd(from, mtd.prevFrom, last30From, hourPrev) : null;   // ไม่เลือกช่วง = ทั้งหมดอยู่แล้ว
+  // กราฟ (ข้อ 1.3): เดือนของวันท้ายช่วง + เดือนก่อนทั้งเดือน · รายชั่วโมงเทียบ 30 วันก่อนวันที่เลือก · แยกช่องทางอย่างน้อย 14 วัน
+  const anchorTo = isYmd(to) ? (to > today ? today : to) : today;
+  const anchorYm = anchorTo.slice(0, 7);
+  const overlayFrom = `${prevYm(anchorYm)}-01`;
+  const hourAvgFrom = singleDay ? shiftYmd(singleDay, -30) : null;
+  const pfFrom0 = isYmd(from) ? from : shiftYmd(anchorTo, -29);
+  const pfFrom = shiftYmd(anchorTo, -13) < pfFrom0 ? shiftYmd(anchorTo, -13) : pfFrom0;
+  const windowFrom = isYmd(from) ? minYmd(from, mtd.prevFrom, last30From, hourPrev, overlayFrom, hourAvgFrom, pfFrom) : null;   // ไม่เลือกช่วง = ทั้งหมดอยู่แล้ว
   const fromIso = isYmd(from) ? bkkStartIso(from) : null;
   const toIso = isYmd(to) ? bkkStartIso(shiftYmd(to, 1)) : null;   // ถึงสิ้นวัน "to" (เวลาไทย)
   const inRange = (o: OrderLite) => (!fromIso || (o.ordered_at ?? "") >= fromIso) && (!toIso || (o.ordered_at ?? "") < toIso);
@@ -87,10 +99,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const monthSales = winOrders.filter((o) => countsAsSale(o) && inDays(o, mtd.from, mtd.to));
   const prevMonthSales = winOrders.filter((o) => countsAsSale(o) && inDays(o, mtd.prevFrom, mtd.prevTo));
   const last30Sales = winOrders.filter((o) => countsAsSale(o) && inDays(o, last30From, today));
-  const hourSales = singleDay && hourPrev ? winOrders.filter((o) => countsAsSale(o) && inDays(o, hourPrev, singleDay)) : [];
+  const hourSales = singleDay && hourPrev ? winOrders.filter((o) => countsAsSale(o) && inDays(o, hourAvgFrom ?? hourPrev, singleDay)) : [];
+  const overlaySales = winOrders.filter((o) => countsAsSale(o) && inDays(o, overlayFrom, anchorTo));
+  const pfSales = winOrders.filter((o) => countsAsSale(o) && inDays(o, pfFrom, anchorTo));
 
   // รายการสินค้าของทุกออเดอร์ที่นับเป็นยอดขาย (รวมทุกช่วง ไม่ซ้ำ) — ถามทีละชุด พร้อมกันทีละ 4
-  const items: ItemLite[] = await loadOrderItems(admin, [...sales, ...monthSales, ...prevMonthSales, ...last30Sales, ...hourSales].map((o) => o.id));
+  const items: ItemLite[] = await loadOrderItems(admin, [...sales, ...monthSales, ...prevMonthSales, ...last30Sales, ...hourSales, ...overlaySales, ...pfSales].map((o) => o.id));
   const valByOrder = itemValueByOrder(items);
   const val = (o: OrderLite) => orderValue(o, valByOrder);
   const sumVal = (os: OrderLite[]) => os.reduce((s, o) => s + val(o), 0);
@@ -141,16 +155,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // ขายดี (อันดับต้นทั้งตามชิ้น + ตามยอด) + รูปของตัวที่จับคู่ ERP แล้ว
   const rangeItems = itemsOf(sales);
+  const imgMapAll = new Map<string, { image: string | null; code: string | null }>();
   let topProducts: (ReturnType<typeof rankTop>[number] & { image?: string | null })[] = rankTop(rangeItems, 10);
   const matchedIds = new Set(rangeItems.filter((it) => it.matched_sku_id).map((it) => it.matched_sku_id as string));
   const imgSkuIds = topProducts.map((t) => t.key).filter((k) => matchedIds.has(k));
   if (imgSkuIds.length) {
     const { data: imgRows } = await admin.from("skus_v2").select("id, cover_image_r2_key, parent_skus_v2 ( cover_image_r2_key )").in("id", imgSkuIds);
-    const imgMap = new Map<string, string | null>();
+    const imgMap = new Map<string, string | null>();   // (เดิม) · imgMapAll ด้านล่างเก็บรวมให้กราฟขายดีใช้ต่อ
     for (const r of ((imgRows ?? []) as Record<string, unknown>[])) {
       const parent = r.parent_skus_v2 as { cover_image_r2_key?: string | null } | { cover_image_r2_key?: string | null }[] | null;
       const parentKey = Array.isArray(parent) ? parent[0]?.cover_image_r2_key : parent?.cover_image_r2_key;
       imgMap.set(String(r.id), r2ImageUrl(((r.cover_image_r2_key as string | null) || parentKey) ?? null, 160));
+      imgMapAll.set(String(r.id), { image: imgMap.get(String(r.id)) ?? null, code: null });
     }
     topProducts = topProducts.map((t) => ({ ...t, image: imgMap.get(t.key) ?? null }));
   }
@@ -231,25 +247,35 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
   });
 
-  // สต๊อกใกล้หมด — เฉพาะ SKU ที่ขายได้ใน 30 วัน (ของกลาง lib/sku-stock) · พร้อมขาย ≤ 5 หรือพอขายอีก ≤ 7 วัน
-  let lowStock: { sku_id: string; code: string; name: string; available: number; sold30: number; cover_days: number | null; image?: string | null }[] = [];
-  {
-    const sold = new Map<string, number>();
-    for (const it of itemsOf(last30Sales)) if (it.matched_sku_id) sold.set(it.matched_sku_id, (sold.get(it.matched_sku_id) ?? 0) + (Number(it.qty) || 0));
-    if (sold.size) {
-      const stock = await loadSkuStock(admin, [...sold.keys()]);
-      const avail = new Map([...sold.keys()].map((id) => { const s = stock.get(id); return [id, s ? s.onHand - s.reserved : 0] as const; }));
-      const rows = lowStockSelling(sold, avail, { maxAvail: 5, maxCoverDays: 7, limit: 15 });
-      if (rows.length) {
-        const { data: skuData } = await admin.from("skus_v2").select("id, code, name_th, cover_image_r2_key").in("id", rows.map((r) => r.skuId));
-        const skuMap = new Map(((skuData ?? []) as Record<string, unknown>[]).map((s) => [String(s.id), s]));
-        lowStock = rows.map((r) => {
-          const s = skuMap.get(r.skuId);
-          return { sku_id: r.skuId, code: String(s?.code ?? "—"), name: String(s?.name_th ?? ""), available: r.available, sold30: r.sold30, cover_days: r.coverDays, image: r2ImageUrl((s?.cover_image_r2_key as string | null) ?? null, 120) };
-        });
-      }
+  // ── กราฟ 5 ตัว + เทียบ ณ เวลาเดียวกัน (ข้อ 1.3) ──
+  const nowCompare = singleDay === today ? sameTimeCompare(winOrders.filter((o) => countsAsSale(o) && inDays(o, shiftYmd(today, -7), today)), today, nowMs, val) : null;
+  const curHour = Number(new Date(nowMs + 7 * 3600_000).toISOString().slice(11, 13));
+  const anchorLast = anchorYm === today.slice(0, 7) ? +today.slice(8, 10) : null;
+  const pfCode = (id: string | null) => pfById.get(String(id ?? ""))?.code ?? "other";
+  const rankWithImages = (os: OrderLite[]) => rankTop(itemsOf(os), 10);
+  const topSets = {
+    range: rankWithImages(sales),
+    today: rankWithImages(last30Sales.filter((o) => inDays(o, today, today))),
+    d7: rankWithImages(last30Sales.filter((o) => inDays(o, shiftYmd(today, -6), today))),
+    month: rankWithImages(monthSales),
+  };
+  // รูปของตัวที่จับคู่ ERP แล้ว (ปก SKU → ปกสินค้าแม่) — ถามครั้งเดียวรวมทุกชุด
+  const topIds = [...new Set(Object.values(topSets).flat().map((t) => t.key))].filter((k) => /^[0-9a-f-]{36}$/i.test(k) && !imgMapAll.has(k));
+  if (topIds.length) {
+    const { data: imgRows } = await admin.from("skus_v2").select("id, code, cover_image_r2_key, parent_skus_v2 ( cover_image_r2_key )").in("id", topIds);
+    for (const r of ((imgRows ?? []) as Record<string, unknown>[])) {
+      const parent = r.parent_skus_v2 as { cover_image_r2_key?: string | null } | { cover_image_r2_key?: string | null }[] | null;
+      const parentKey = Array.isArray(parent) ? parent[0]?.cover_image_r2_key : parent?.cover_image_r2_key;
+      imgMapAll.set(String(r.id), { image: r2ImageUrl(((r.cover_image_r2_key as string | null) || parentKey) ?? null, 160), code: (r.code as string) ?? null });
     }
   }
+  const withImg = (ts: ReturnType<typeof rankTop>) => ts.map((t) => ({ ...t, sku: imgMapAll.get(t.key)?.code ?? t.sku, image: imgMapAll.get(t.key)?.image ?? null }));
+  const charts = {
+    month: monthOverlay(overlaySales, anchorYm, anchorLast, val),
+    platforms: platformDaily(pfSales, pfFrom, anchorTo, pfCode, val),
+    hourly: singleDay ? hourlyStats(hourSales, singleDay, val, { untilHour: singleDay === today ? curHour : null }) : null,
+    top: { range: withImg(topSets.range), today: withImg(topSets.today), d7: withImg(topSets.d7), month: withImg(topSets.month) },
+  };
 
   // สถานะการเชื่อมต่อต่อร้าน: ดึงออเดอร์ (lib/order-pull-health) + ดึงสินค้า (catalog_refresh)
   type ConnShop = { platform: string; brand_id: string | null; label: string; mode: string; state: string; headline: string; fix: string | null; last_run_at: string | null; catalog: { ok: boolean; at: string | null; error: string | null } | null };
@@ -272,7 +298,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     };
   } catch { /* สถานะเชื่อมต่อโหลดไม่ได้ ไม่ทำให้แดชบอร์ดล้ม */ }
 
-  return NextResponse.json({ filters: { platforms, brands }, kpi, month, byPlatform, byStatus, topProducts, lowStock, byDay, hourly, prev, shipDue: shipDueCounts, unmatched, latest, connection, today, error: null }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ filters: { platforms, brands }, kpi, month, byPlatform, byStatus, topProducts, byDay, hourly, prev, nowCompare, charts, shipDue: shipDueCounts, unmatched, latest, connection, today, error: null }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // ตั้ง/ลบเป้ายอดขายรายเดือน (ทั้งหมด หรือ ต่อแบรนด์) — แก้ได้ ลบได้ ทุกครั้งลง audit
