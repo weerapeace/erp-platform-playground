@@ -43,6 +43,8 @@ export type StockInfo = {
 const card = "rounded-xl border border-slate-200 bg-white p-3";
 const btn = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 const input = "h-8 w-full rounded-lg border border-slate-200 px-2 text-sm focus:border-blue-400 focus:outline-none";
+/** ช่องจำนวน: กว้างคงที่ (เดิม w-full ชน w-20 → ช่องกินที่จนปุ่ม "ใส่ลง" ถูกบีบ) */
+const inputNum = input.replace("w-full", "w-20 shrink-0");
 const fmt = (n: number) => (Math.round(n * 1000) / 1000).toLocaleString("th-TH");
 const VIEW_KEY = "wh3d.rackContentsView";
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
@@ -235,9 +237,9 @@ function AddBar({ holder, ops, level, bin, onSpot, prefill }: { holder: WhHolder
       </div>
       <div className="mt-1.5"><SkuPicker value={sku} placeholder="ค้นสินค้า รหัส/ชื่อ/ยิงบาร์โค้ด" salesOnly={false} onChange={(v) => { setSku(v); setErr(null); }} /></div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <input className={`${input} w-20 text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} aria-label="จำนวน" />
+        <input className={`${inputNum} text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} onKeyDown={(e) => { if (e.key === "Enter") void submit(); }} aria-label="จำนวน" />
         <span className="w-10 truncate text-xs text-slate-500">{sku?.uom_name ?? ""}</span>
-        <button type="button" className={`${btn} flex-1 border-blue-200 text-blue-700`} disabled={busy} onClick={() => void submit()}><Icon name="plus" />{busy ? "กำลังใส่…" : `ใส่ลง ${L}-${holderBinLabel(holder, B).replace("ช.", "")}`}</button>
+        <button type="button" className={`${btn} min-w-0 flex-1 whitespace-nowrap border-blue-200 text-blue-700`} disabled={busy} onClick={() => void submit()}><Icon name="plus" />{busy ? "กำลังใส่…" : `ใส่ลง ${L}-${holderBinLabel(holder, B).replace("ช.", "")}`}</button>
       </div>
       {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
     </div>
@@ -324,7 +326,7 @@ function PickForm({ item, holder, stock, ops, onDone }: { item: WhBinItem; holde
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
         <span className="text-slate-600">จำนวน</span>
-        <input className={`${input} w-20 text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} aria-label="จำนวนที่หยิบ" />
+        <input className={`${inputNum} text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} aria-label="จำนวนที่หยิบ" />
         <span className="text-slate-500">จาก {fmt(item.qty)}</span>
       </div>
       <input className={`${input} mt-1.5`} placeholder="หมายเหตุ (ไม่ใส่ก็ได้) เช่น เลขใบขาย / อาการเสีย" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
@@ -372,7 +374,7 @@ function MoveForm({ item, tree, holder, boxes, onMove, onCancel }: { item: WhBin
       {th && th.warehouse_id && holder.warehouse_id && th.warehouse_id !== holder.warehouse_id && item.sku_id && <p className="mt-1 text-amber-700"><Icon name="alert-triangle" className="mr-0.5" />คนละโซนสต็อก — ระบบจะถามยืนยันการโอนสต็อกก่อน</p>}
       <div className="mt-1 flex items-center gap-1.5">
         <span className="text-slate-600">จำนวน</span>
-        <input className={`${input} w-20 text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} aria-label="จำนวนที่ย้าย" />
+        <input className={`${inputNum} text-center`} inputMode="decimal" value={qty} onChange={(e) => { setQty(e.target.value); setErr(null); }} aria-label="จำนวนที่ย้าย" />
         <span className="text-slate-500">จาก {fmt(item.qty)}</span>
         <div className="flex-1" />
         <button type="button" className={`${btn} h-7`} onClick={onCancel}>ยกเลิก</button>
@@ -444,7 +446,7 @@ function CountModal({ holder, lines, items, stock, ops, prefix, onClose }: { hol
                   <td className="py-1 pr-2 font-mono text-xs">{holderBinCode("", holder, l.level, l.bin)}</td>
                   <td className="pr-2"><span className="font-mono text-[11px] text-slate-500">{l.code}</span> {l.name}</td>
                   <td className="pr-2 text-right text-slate-500">{fmt(l.qty)}</td>
-                  <td className="text-right"><input className={`${input} w-20 text-center ${Number(counted[l.id]) !== l.qty ? "border-amber-400 bg-amber-50" : ""}`} inputMode="decimal" value={counted[l.id] ?? ""} onChange={(e) => setCounted((c) => ({ ...c, [l.id]: e.target.value }))} aria-label={`นับได้ ${l.code}`} /></td>
+                  <td className="text-right"><input className={`${inputNum} text-center ${Number(counted[l.id]) !== l.qty ? "border-amber-400 bg-amber-50" : ""}`} inputMode="decimal" value={counted[l.id] ?? ""} onChange={(e) => setCounted((c) => ({ ...c, [l.id]: e.target.value }))} aria-label={`นับได้ ${l.code}`} /></td>
                 </tr>
               ))}
               {adds.map((a, i) => (
@@ -466,7 +468,7 @@ function CountModal({ holder, lines, items, stock, ops, prefix, onClose }: { hol
             </div>
             <div className="mt-1.5"><SkuPicker value={nl.sku} placeholder="ค้นสินค้า / ยิงบาร์โค้ด" salesOnly={false} onChange={(v) => setNl({ ...nl, sku: v })} /></div>
             <div className="mt-1.5 flex gap-1.5">
-              <input className={`${input} w-20 text-center`} inputMode="decimal" value={nl.qty} onChange={(e) => setNl({ ...nl, qty: e.target.value })} aria-label="จำนวนที่เจอ" />
+              <input className={`${inputNum} text-center`} inputMode="decimal" value={nl.qty} onChange={(e) => setNl({ ...nl, qty: e.target.value })} aria-label="จำนวนที่เจอ" />
               <button type="button" className={`${btn} flex-1`} disabled={!nl.sku || !(Number(nl.qty) > 0)} onClick={() => { if (nl.sku) { setAdds((l) => [...l, { ...spotOf(holder, nl.level, nl.bin), sku: nl.sku!, qty: Number(nl.qty) }]); setNl({ ...nl, sku: null, qty: "1" }); } }}><Icon name="plus" />เพิ่มในใบนับ</button>
             </div>
           </div>
