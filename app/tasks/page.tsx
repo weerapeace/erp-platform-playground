@@ -67,6 +67,8 @@ import {
 } from "./data";
 import { Icon } from "@/components/icon";
 import { SUBTASKS_RETIRED } from "@/lib/creative-tasks";
+import { parentsFromParam } from "@/components/pickers/parent-param";
+import type { ParentSkuPickerValue } from "@/components/pickers";
 // 📂 ประวัติไฟล์ — โหลดเมื่อเปิดมุมมองนี้เท่านั้น (ไม่ถ่วงหน้างานหลัก)
 const FileHistoryView = dynamic(() => import("./file-history-view").then((m) => m.FileHistoryView), { ssr: false });
 
@@ -131,6 +133,7 @@ export default function TasksPage() {
 
   // create modal
   const [createOpen, setCreateOpen] = useState(false);
+  const [createParents, setCreateParents] = useState<ParentSkuPickerValue[] | null>(null);   // ?new=1&parent=CODE → ป๊อปสร้างงานเติมสินค้าให้
   const [createCampaign, setCreateCampaign] = useState<Campaign | null>(null);   // ปุ่ม "＋ เพิ่มงาน" บนการ์ดแคมเปญ → เลือกแคมเปญนั้นไว้ให้ใน Wizard
   const [quickOpen, setQuickOpen] = useState(false);   // งานด่วน (Quick Task)
   // 🛠 งานชุดรุ่น (Clearance/ลงเว็บ) — สร้างที่นี่ได้ → ได้การ์ดงานใน Task Manager ผูกไว้ (ติ๊กรุ่นที่หน้า SKU การตลาด)
@@ -188,6 +191,8 @@ export default function TasksPage() {
     const v = sp.get("view");
     if (v === "queue" || v === "calendar" || v === "workload" || v === "report" || v === "kanban" || v === "canvas" || v === "overview" || v === "files") setView(v);
     else if (v === "table") setView("overview");   // แท็บตารางถูกรวมเข้าภาพรวมแล้ว → ลิงก์เดิมมาที่ภาพรวม
+    // /tasks?new=1&parent=CODE1,CODE2 → เปิดป๊อปสร้างงานพร้อมสินค้า (ทางลัด "สร้างงาน" จากหน้าสินค้าที่ขายได้)
+    if (sp.get("new") === "1" && sp.get("parent")) void parentsFromParam(sp.get("parent")).then((p) => { setCreateCampaign(null); setCreateParents(p); setCreateOpen(true); });
   }, []);
 
   // เรียลไทม์ (ของกลาง Supabase broadcast — ไม่แตะ RLS ตารางงาน): มีคนแก้ → ทุกจอ revalidate เอง ไม่ต้อง refresh
@@ -248,8 +253,8 @@ export default function TasksPage() {
   }), [tasks, myTasks, reviewPending]);
 
   // ---- create ----
-  const openCreate = () => { setCreateCampaign(null); setCreateOpen(true); };
-  const openCreateInCampaign = (c: Campaign) => { setCreateCampaign(c); setCreateOpen(true); };
+  const openCreate = () => { setCreateCampaign(null); setCreateParents(null); setCreateOpen(true); };
+  const openCreateInCampaign = (c: Campaign) => { setCreateCampaign(c); setCreateParents(null); setCreateOpen(true); };
   useNewParam(can("tasks.create" as Parameters<typeof can>[0]), openCreate);   // ลิงก์ `?new=1` (คำสั่งลัดจาก Global Search) → เปิดฟอร์มสร้างใหม่ให้เลย
 
   // ---- workflow (เส้นทาง + ชนิด อ่านจาก DB) — ใช้ของกลาง applyTaskTransition ----
@@ -451,7 +456,7 @@ export default function TasksPage() {
 
       {/* Create modal (ของกลาง — ใช้ร่วมกับ Campaign Canvas) */}
       {/* เปิดครั้งแรกค่อยโหลดโค้ดป๊อป (หลังจากนั้นค้างไว้ — ปิดแล้วเปิดใหม่ไม่ต้องโหลดซ้ำ) */}
-      {createSeen && <CreateTaskModal open={createOpen} onClose={() => setCreateOpen(false)} pushToast={pushToast} presetCampaign={createCampaign}
+      {createSeen && <CreateTaskModal open={createOpen} onClose={() => setCreateOpen(false)} pushToast={pushToast} presetCampaign={createCampaign} presetProducts={createParents ? { parents: createParents } : null}
         onCreated={async (newTask) => { pushToast("success", `${t("สร้างงาน", "Task created")} ${newTask.task_no}`); await reload(); }} />}
 
       {/* 🛠 งานชุดรุ่น → สร้างงานแล้วส่งเข้า Task Manager ทันที (การ์ดผูกกัน · % ซิงก์เอง) → เปิดการ์ดให้ดู */}

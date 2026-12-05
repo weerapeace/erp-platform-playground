@@ -8,7 +8,7 @@
  * ⚠️ ดูอย่างเดียว — โปรแกรมเดิม (Louis Montini = Zort · IG International = BigSeller) ยังเป็นคนส่งยอดขึ้นร้าน หน้านี้ไม่ส่งอะไรขึ้นร้าน
  * กติกา lib/online-stock · ข้อมูล GET /api/online-stock
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
@@ -121,6 +121,15 @@ export function OnlineStockView() {
     return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
       flags_text: d.flags.map((f) => FLAG_META[f].label).join(", "), name_text: [r.name, r.color].filter(Boolean).join(" · ") };
   }), [byBrand, view, data]);
+  // ?sku=<sku_id> → เปิดลิ้นชัก SKU นั้นทันทีหลังโหลด (ทางลัด "ดูสต๊อก" จากหน้าสินค้าที่ขายได้) · ครั้งเดียว
+  const skuLinked = useRef(false);
+  useEffect(() => {
+    if (skuLinked.current || !data) return;
+    const id = new URLSearchParams(window.location.search).get("sku");
+    if (!id) { skuLinked.current = true; return; }
+    const r = rows.find((x) => x.sku_id === id);
+    if (r) { skuLinked.current = true; setOpen(r); } else if (view !== "all") setView("all"); else skuLinked.current = true;
+  }, [data, rows, view]);
 
   /** ลิ้นชักแก้จุดเตือนแล้ว → อัปเดตแถวรุ่นเดียวกันในหน้าทันที (ไม่ต้องโหลดใหม่) */
   const applyLowAt = (parentId: string | null, lowAt: number, custom: boolean) => {

@@ -24,10 +24,10 @@ type Draft = {
   task: CreativeTaskPickerValue | null; status: StudioStatus; note: string;
 };
 
-function draftOf(row: StudioListRow | null, sizes: StudioSize[], initialTask?: CreativeTaskPickerValue | null): Draft {
+function draftOf(row: StudioListRow | null, sizes: StudioSize[], initialTask?: CreativeTaskPickerValue | null, initialProducts?: ParentSkuPickerValue[]): Draft {
   if (!row) {
     return {
-      name: initialTask?.name ?? "", brand_id: (initialTask?.brand_id as string | null) ?? "", sizes: sizes.slice(0, 1), products: [],
+      name: initialTask?.name ?? "", brand_id: (initialTask?.brand_id as string | null) ?? "", sizes: sizes.slice(0, 1), products: initialProducts ?? [],
       task: initialTask ?? null, status: "draft", note: "",
     };
   }
@@ -41,14 +41,15 @@ function draftOf(row: StudioListRow | null, sizes: StudioSize[], initialTask?: C
 
 const sig = (d: Draft) => JSON.stringify([d.name.trim(), d.brand_id, d.sizes.map((s) => s.key + s.w + s.h), d.products.map((p) => p.id), d.task?.id ?? null, d.status, d.note.trim()]);
 
-export function ProjectFormModal({ open, onClose, row, sizes, brands, readOnly, canApprove, initialTask, onSaved, onTrash }: {
+export function ProjectFormModal({ open, onClose, row, sizes, brands, readOnly, canApprove, initialTask, initialProducts, onSaved, onTrash }: {
   open: boolean; onClose: () => void; row: StudioListRow | null; sizes: StudioSize[]; brands: { id: string; name: string }[];
   readOnly: boolean; canApprove: boolean; initialTask?: CreativeTaskPickerValue | null;
+  /** สินค้าที่เติมให้ตอนสร้างใหม่ (ลิงก์ ?parent= จากหน้าอื่น) */ initialProducts?: ParentSkuPickerValue[];
   onSaved: (row: StudioListRow, created: boolean) => void; onTrash?: () => void;
 }) {
   const t = useT();
   const toast = useToast();
-  const [initial] = useState(() => draftOf(row, sizes, initialTask));
+  const [initial] = useState(() => draftOf(row, sizes, initialTask, initialProducts));
   const [d, setD] = useState<Draft>(initial);
   const [nameErr, setNameErr] = useState(false);
   const [sizeErr, setSizeErr] = useState(false);

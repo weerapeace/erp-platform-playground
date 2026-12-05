@@ -14,6 +14,9 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { countsAsSale } from "@/lib/platform-order-status";
 import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
 import { loadSetRecipes } from "@/lib/sku-set-server";
+import { RETURN_PLATFORM_STATUS_RE } from "@/lib/order-returns";
+import { productKey, type ProductRow } from "@/lib/platform-sales/products";
+import type { OrderLineRef } from "@/lib/order-line-match";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type SalesRange = { from: string; to: string };
@@ -79,11 +82,21 @@ export type SalesLine = {
   /** ชื่อแพลตฟอร์ม (Shopee / Lazada …) — จัดกลุ่มตามแพลตฟอร์ม */
   platform: string;
 };
-export type DailyTotal = { date: string; orders: number; cancelled: number; qty: number; amount: number };
+export type DailyTotal = { date: string; orders: number; cancelled: number; qty: number; amount: number; /** ยอด ฿ ต่อแพลตฟอร์ม (code) — กราฟแท่งซ้อน */ by_platform?: Record<string, number> };
 export type PlatformSales = {
   platforms: { id: string; code: string; name_th: string }[];
   brands: { id: string; name: string }[];
-  summary: { orders: number; cancelled: number; qty: number; amount: number; no_price_orders: number; pending_items: number; returns: number; from_email: number };
+  summary: {
+    orders: number; cancelled: number; qty: number; amount: number; no_price_orders: number; pending_items: number; returns: number; from_email: number;
+    /** สินค้าที่ยังไม่จับคู่ SKU (แถว · ชิ้น · ฿) */
+    unmatched_rows: number; unmatched_qty: number; unmatched_amount: number;
+    /** คืนสินค้า/คืนเงินตามสถานะบนร้าน (Shopee TO_RETURN · Lazada returned …) — ยังนับในยอดขาย · ยอดสุทธิ = amount − returned_amount */
+    returned_orders: number; returned_qty: number; returned_amount: number;
+  };
+  /** ยอดต่อแพลตฟอร์ม (การ์ด/กราฟโดนัท) */
+  by_platform: { code: string; name: string; orders: number; qty: number; amount: number }[];
+  /** สินค้า 1 แถว รวมทุกร้าน (แยกยอดต่อแพลตฟอร์มใน by_platform) — หน้า /master/platform-sales */
+  products: ProductRow[];
   by_shop: { shop: string; orders: number; qty: number; amount: number }[];
   lines: SalesLine[];
   /** ยอดรายวันในช่วง (เรียงตามวัน) */
@@ -91,7 +104,7 @@ export type PlatformSales = {
 };
 
 type OrderRow = { id: string; platform_id: string; brand_id: string | null; status: string; platform_status: string | null; source: string | null; ordered_at: string | null };
-type ItemRow = { order_id: string; name: string | null; qty: number | null; price: number | null; matched_sku_id: string | null; matched_parent_sku_id: string | null; raw: Record<string, unknown> | null };
+type ItemRow = { order_id: string; sku_code: string | null; name: string | null; qty: number | null; price: number | null; matched_sku_id: string | null; matched_parent_sku_id: string | null; raw: Record<string, unknown> | null };
 
 /** ชื่อแถวแบบเดิมของหน้ารายงาน (ตาราง SoldProductsTable) — ชื่อ · สี / — รุ่น X (ไม่แยกสี) / — ยังไม่จับคู่ */
 export function lineDisplayName(l: SalesLine): string {
@@ -115,6 +128,7 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
   // ชื่อแบรนด์ของออเดอร์ = ทุกแบรนด์ · ตัวเลือกกรอง = ไม่เอาที่ตั้ง "ซ่อนในช่องทางขาย" (หน้าแบรนด์)
   const brands = brandRows.filter((b) => b.hide_in_sales_channels !== true).map(({ id, name }) => ({ id, name }));
   const pfName = new Map(platforms.map((p) => [p.id, p.name_th]));
+  const pfCode = new Map(platforms.map((p) => [p.id, p.code]));
   const brandName = new Map(brandRows.map((b) => [b.id, b.name]));
 
   const orders = await fetchAllPages<OrderRow>((a, b) => {
@@ -131,7 +145,7 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
   let items: ItemRow[] = [];
   const ids = active.map((o) => o.id);
   for (let i = 0; i < ids.length; i += 300) {
-    const { data } = await admin.from("platform_order_items").select("order_id, name, qty, price, matched_sku_id, matched_parent_sku_id, raw").in("order_id", ids.slice(i, i + 300));
+    const { data } = await admin.from("platform_order_items").select("order_id, sku_code, name, qty, price, matched_sku_id, matched_parent_sku_id, raw").in("order_id", ids.slice(i, i + 300));
     items.push(...((data ?? []) as ItemRow[]));
   }
   if (opts.sets === "pieces") {
@@ -164,6 +178,8 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
     for (const p of (data ?? []) as { id: string; code: string; name_th: string | null }[]) parentOf.set(p.id, { code: p.code, name: p.name_th ?? null });
   }
   const parentCode = new Map([...parentOf].map(([id, p]) => [id, p.code]));
+  // ชุดสินค้า (Gift set) ที่ขายเป็นชุด → ส่วนประกอบข้างใน (โชว์ในรายละเอียดแถว)
+  const setOf = opts.sets === "pieces" ? new Map() : await loadSetRecipes(admin, skuIds).catch(() => new Map());
 
   // รวมเป็นแถวละ ร้าน × สินค้า
   const shopLabel = (o: OrderRow) => [pfName.get(o.platform_id) ?? "แพลตฟอร์มอื่น", o.brand_id ? brandName.get(o.brand_id) : null].filter(Boolean).join(" · ");
@@ -178,6 +194,10 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
   };
   for (const o of orders) { const t = day(o); if (o.status === "cancelled") t.cancelled++; else if (countsAsSale(o)) t.orders++; }
   let qty = 0, amount = 0, pending = 0;
+  const products = new Map<string, ProductRow & { _orders: Set<string> }>();
+  const byPf = new Map<string, { code: string; name: string; orders: Set<string>; qty: number; amount: number }>();
+  const unmatched = { qty: 0, amount: 0 };
+  const returned = { orders: new Set<string>(), qty: 0, amount: 0 };
   const noPrice = new Set<string>();
   for (const it of items) {
     const o = orderOf.get(it.order_id);
@@ -205,7 +225,42 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
     byShop.set(shop, s);
     const t = day(o); t.qty += q; t.amount += amt;
     qty += q; amount += amt;
+
+    // ── สินค้า 1 แถว รวมทุกร้าน ──
+    const pc = pfCode.get(o.platform_id) ?? "other";
+    if (t) { t.by_platform = t.by_platform ?? {}; t.by_platform[pc] = (t.by_platform[pc] ?? 0) + amt; }
+    const pf = byPf.get(pc) ?? byPf.set(pc, { code: pc, name: pfName.get(o.platform_id) ?? "แพลตฟอร์มอื่น", orders: new Set(), qty: 0, amount: 0 }).get(pc)!;
+    pf.orders.add(o.id); pf.qty += q; pf.amount += amt;
+    const isRet = RETURN_PLATFORM_STATUS_RE.test(String(o.platform_status ?? ""));
+    if (isRet) { returned.orders.add(o.id); returned.qty += q; returned.amount += amt; }
+    const match: ProductRow["match"] = sku ? "sku" : model ? "model" : "none";
+    const color = sku ? sku.color : model ? null : variant;
+    const pTitle = match === "none" ? title : (sku?.name ?? title);
+    const pk = productKey({ match, code: sku?.code ?? model ?? null, title: match === "none" ? title : "", color: match === "none" ? color : null });
+    let pr = products.get(pk);
+    if (!pr) {
+      const raw = it.raw ?? {};
+      let ref: OrderLineRef | null = null;
+      if (match === "none") {
+        if (o.source === "email" && raw.item_key) ref = { kind: "email", platform_code: String(raw.platform_code ?? pc), item_key: String(raw.item_key), suggest: raw.suggest_sku_id ? { sku_id: String(raw.suggest_sku_id), code: String(raw.suggest_code ?? "") } : null };
+        else if (it.sku_code?.trim()) ref = { kind: "api", shop: pc, code: it.sku_code.trim(), brand_id: o.brand_id };
+      }
+      const set = sku && it.matched_sku_id ? setOf.get(it.matched_sku_id) : undefined;
+      pr = {
+        key: pk, match, code: sku?.code ?? model ?? null, title: pTitle, color, sku_id: sku ? it.matched_sku_id : null,
+        parent: parentId && parentOf.get(parentId) ? { id: parentId, ...parentOf.get(parentId)! } : null,
+        image: sku?.image ?? null, qty: 0, amt: 0, orders: 0, by_platform: {}, by_shop: [], ret_qty: 0, ret_amt: 0, prev_qty: null, prev_amt: null,
+        ref, set_items: set ? set.items.map((x: { code: string; qty: number }) => ({ code: x.code, qty: x.qty })) : null, _orders: new Set(),
+      };
+      products.set(pk, pr);
+    }
+    pr.qty += q; pr.amt += amt; pr._orders.add(o.id);
+    const bp = pr.by_platform[pc] ?? { qty: 0, amt: 0 }; bp.qty += q; bp.amt += amt; pr.by_platform[pc] = bp;
+    const bs = pr.by_shop.find((x) => x.shop === shop); if (bs) { bs.qty += q; bs.amt += amt; } else pr.by_shop.push({ shop, qty: q, amt });
+    if (isRet) { pr.ret_qty += q; pr.ret_amt += amt; }
+    if (match === "none") { unmatched.qty += q; unmatched.amount += amt; }
   }
+  const productRows: ProductRow[] = [...products.values()].map(({ _orders, ...p }) => ({ ...p, orders: _orders.size }));
 
   // คำขอคืนเงินที่เข้ามาในช่วงนี้ — นับต่อคำขอ (ยื่นคำขอ + ผลพิจารณาของเลขเดียวกัน = 1) · ไม่หักยอด
   const { data: ret } = await admin.from("platform_email_inbox").select("id, ref_no, external_order_id")
@@ -219,7 +274,11 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
       orders: active.length, cancelled: cancelledN, qty, amount,
       no_price_orders: noPrice.size, pending_items: pending, returns,
       from_email: active.filter((o) => o.source === "email").length,
+      unmatched_rows: productRows.filter((p) => p.match === "none").length, unmatched_qty: unmatched.qty, unmatched_amount: unmatched.amount,
+      returned_orders: returned.orders.size, returned_qty: returned.qty, returned_amount: returned.amount,
     },
+    by_platform: [...byPf.values()].map((p) => ({ code: p.code, name: p.name, orders: p.orders.size, qty: p.qty, amount: p.amount })).sort((a, b) => b.amount - a.amount),
+    products: productRows,
     by_shop: [...byShop.values()].map((s) => ({ shop: s.shop, orders: s.orders.size, qty: s.qty, amount: s.amount })).sort((a, b) => b.amount - a.amount),
     lines: [...rows.values()],
     daily: [...byDay.values()].filter((d) => d.date).sort((a, b) => a.date.localeCompare(b.date)),

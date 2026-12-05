@@ -112,7 +112,7 @@ async function terminalStatuses(admin: Admin): Promise<Set<string>> {
 
 /** จำนวนงาน (แอปจัดการงาน) ที่ยังไม่ปิด ต่อ Parent SKU — นับทั้งงานที่ผูกหลายสินค้า และช่องสินค้าหลักของงาน */
 /** งานค้างต่อ Parent SKU: จำนวน + รายการย่อ (สูงสุด 5 ใบ ใหม่สุดก่อน) — ป้ายงานค้างกดเปิดงานได้ (เจ้าของเลือก 2026-11-25 ข้อ 4) */
-async function openTasksOf(admin: Admin, parentIds: string[]): Promise<{ counts: Map<string, number>; lists: Map<string, { id: string; no: string | null; title: string | null }[]> }> {
+export async function openTasksOf(admin: Admin, parentIds: string[]): Promise<{ counts: Map<string, number>; lists: Map<string, { id: string; no: string | null; title: string | null }[]> }> {
   const out = new Map<string, number>();
   const lists = new Map<string, { id: string; no: string | null; title: string | null; at?: string }[]>();
   if (!parentIds.length) return { counts: out, lists };

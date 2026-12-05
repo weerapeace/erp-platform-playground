@@ -30,6 +30,7 @@ import { loadCaptionTexts } from "../content/caption-assemble";
 import { copyText } from "@/components/copy-button";
 import { postPageTarget } from "@/lib/platform-post-pages";
 import type { ContentCreatePreset } from "../content/content-create-modal";
+import { parentsFromParam } from "@/components/pickers/parent-param";
 import { StoryQuickModal } from "./story-quick-modal";
 import { applyTaskTransition } from "../task-actions";
 import { statusMeta, statusLabel, isTerminal, useCreativeStatuses } from "../use-statuses";
@@ -379,6 +380,8 @@ export function ContentCalendarView() {
     if (sp.get("cal") === "task" || tid) setModeState("task");
     else if (sp.get("cal") === "plan" && !cid) setModeState("plan");
     if (cid) setDetail({ kind: "content", id: cid }); else if (tid) setDetail({ kind: "task", id: tid });
+    // ?new=1&parent=CODE → ฟอร์มสร้างโพสต์พร้อมสินค้า (ทางลัด "ลงปฏิทินคอนเทนต์" จากหน้าสินค้าที่ขายได้ · ฟอร์มรับสินค้าหลักได้ 1 ตัว = ตัวแรก)
+    if (!cid && !tid && sp.get("new") === "1" && sp.get("parent")) void parentsFromParam(sp.get("parent")).then((p) => { setCreatePreset(p[0] ? { parent: p[0] } : null); setCreateDate(null); setCreateOpen(true); });
   }, []);
 
   // ───── แปลงเป็นรูปกลาง (CalEntry) ─────

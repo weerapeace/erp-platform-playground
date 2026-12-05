@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { hasOpenDrawer } from "@/lib/drawer-history";
 
-export function useStepHistory<T>(key: string, onStep: (step: T | null) => void): { push: (step: T) => void; replace: (step: T) => void } {
+export function useStepHistory<T>(key: string, onStep: (step: T | null) => void): { push: (step: T, url?: string) => void; replace: (step: T, url?: string) => void } {
   const fn = useRef(onStep);
   fn.current = onStep;
   const tag = `__step:${key}`;
@@ -42,13 +42,14 @@ export function useStepHistory<T>(key: string, onStep: (step: T | null) => void)
     return () => window.removeEventListener("popstate", onPop);
   }, [tag]);
 
-  const push = useCallback((step: T) => {
-    try { window.history.pushState({ [tag]: step }, ""); } catch { /* history ใช้ไม่ได้ (เช่น iframe แปลก ๆ) = ไม่จดก้าว */ }
+  // url (ไม่บังคับ) = เปลี่ยนที่อยู่หน้าไปด้วย เช่น "?view=daily&date=2026-12-03" (แชร์ลิงก์/รีเฟรชแล้วอยู่ที่เดิม · หน้าสินค้าที่ขายได้ 2026-12-05)
+  const push = useCallback((step: T, url?: string) => {
+    try { window.history.pushState({ [tag]: step }, "", url); } catch { /* history ใช้ไม่ได้ (เช่น iframe แปลก ๆ) = ไม่จดก้าว */ }
   }, [tag]);
 
-  const replace = useCallback((step: T) => {
+  const replace = useCallback((step: T, url?: string) => {
     // รวมกับ state เดิม (ของ router ฯลฯ) — ไม่ทับทิ้ง
-    try { window.history.replaceState({ ...((window.history.state as Record<string, unknown> | null) ?? {}), [tag]: step }, ""); } catch { /* ใช้ไม่ได้ = ข้าม */ }
+    try { window.history.replaceState({ ...((window.history.state as Record<string, unknown> | null) ?? {}), [tag]: step }, "", url); } catch { /* ใช้ไม่ได้ = ข้าม */ }
   }, [tag]);
 
   return { push, replace };

@@ -18,9 +18,10 @@ import { BrandSelect } from "@/components/brand-select";
 import { ERPInput, ERPSelect } from "@/components/form";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
+import { parentsFromParam } from "@/components/pickers/parent-param";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { apiFetch } from "@/lib/api";
-import type { CreativeTaskPickerValue } from "@/components/pickers";
+import type { CreativeTaskPickerValue, ParentSkuPickerValue } from "@/components/pickers";
 import { formatDateTime } from "@/lib/date";
 import { STUDIO_STATUSES, filterProjects, statusInfo, type StudioListRow, type StudioStatus } from "@/lib/creative-studio";
 import { studioWrite, useStudioData } from "./use-studio";
@@ -45,7 +46,7 @@ export function StudioProjects() {
   const [brandId, setBrandId] = useState("");
   const [status, setStatus] = useState("");
   const [mine, setMine] = useState(false);
-  const [form, setForm] = useState<{ mode: "new"; task?: CreativeTaskPickerValue | null } | { mode: "edit"; row: StudioListRow } | null>(null);
+  const [form, setForm] = useState<{ mode: "new"; task?: CreativeTaskPickerValue | null; products?: ParentSkuPickerValue[] } | { mode: "edit"; row: StudioListRow } | null>(null);
   const [sizesOpen, setSizesOpen] = useState(false);
   const [hardDel, setHardDel] = useState<StudioListRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function StudioProjects() {
   };
 
   // ?p=<id> → เปิดโปรเจกต์นั้น · ?new=1&task=<id> → สร้างโปรเจกต์จากใบงาน Creative (ครั้งเดียวหลังโหลด)
+  //   ?new=1&parent=CODE1,CODE2 → สร้างโปรเจกต์ใส่สินค้าให้ (ทางลัด "ทำแบนเนอร์" จากหน้าสินค้าที่ขายได้)
   const [deepLinked, setDeepLinked] = useState(false);
   useEffect(() => {
     if (deepLinked || loading || trash) return;
@@ -72,6 +74,8 @@ export function StudioProjects() {
     if (row) { setDetailId(row.id); return; }
     if (sp.get("new") === "1" && editable) {
       const taskId = sp.get("task");
+      const parentParam = sp.get("parent");
+      if (!taskId && parentParam) { void parentsFromParam(parentParam).then((products) => setForm({ mode: "new", products })).catch(() => setForm({ mode: "new" })); return; }
       if (!taskId) { setForm({ mode: "new" }); return; }
       void apiFetch(`/api/pickers/creative-tasks?ids=${encodeURIComponent(taskId)}`)
         .then((r) => r.json())
@@ -238,6 +242,7 @@ export function StudioProjects() {
           sizes={data.sizes} brands={data.brands}
           readOnly={!editable}
           initialTask={form.mode === "new" ? form.task ?? null : null}
+          initialProducts={form.mode === "new" ? form.products : undefined}
           canApprove={can.approve}
           onSaved={(row, created) => { if (created) { addRow(row); openDetail(row.id); } else replaceRow(row); setForm(null); }}
           onTrash={form.mode === "edit" && editable ? () => { const r = form.row; setForm(null); if (detailId === r.id) openDetail(null); void moveToTrash(r); } : undefined}
