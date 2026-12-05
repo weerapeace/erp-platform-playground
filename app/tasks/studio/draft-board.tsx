@@ -39,6 +39,8 @@ import { PsModal } from "./ps-jobs";
 import { CopySetsModal } from "./copy-sets";
 import { ToneModal } from "./tone-modal";
 import { FreepikPsModal } from "./freepik-ps";
+import { ExportMenu, type ExportItem } from "./export-menu";
+import { Popover } from "@/components/popover";
 import type { PaletteColor } from "@/lib/creative-studio-palette";
 import { uploadedOf, useBrandFonts } from "./use-type";
 import { useT } from "@/components/i18n";
@@ -379,7 +381,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const dirty = draft ? isDirty(draft) : false;
   const statusButtons = draft && (
     <>
-      {can.edit && (draft.status === "draft" || draft.status === "changes") && <button type="button" className={btn} onClick={() => void setStatus("review")}><Icon name="send" /> {t("ส่งตรวจ", "Send for review")}</button>}
+      {can.edit && (draft.status === "draft" || draft.status === "changes") && <button type="button" className={phone ? "inline-flex h-10 flex-1 items-center justify-center gap-1 rounded-lg bg-violet-600 px-3 text-[14px] font-medium text-white hover:bg-violet-700" : "inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-[13px] font-medium text-white hover:bg-violet-700"} onClick={() => void setStatus("review")}><Icon name="send" /> {t("ส่งตรวจ", "Send for review")}</button>}
       {can.approve && draft.status === "review" && <>
         <button type="button" className={btn} onClick={() => void setStatus("changes")}>{t("ส่งกลับแก้", "Request changes")}</button>
         <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[13px] font-medium text-white hover:bg-emerald-700" onClick={() => void setStatus("approved")}><Icon name="check" /> {t("อนุมัติ", "Approve")}</button>
@@ -405,7 +407,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           <Icon name="circle-check" /> <span className="min-w-0 flex-1">{t("อนุมัติแล้ว — เก็บเป็นแม่แบบ ครั้งหน้าทำงานแบบนี้ได้เลยโดยไม่ใช้ AI", "Approved — save it as a template to reuse next time without AI")}</span>
           <button type="button" className={btn} onClick={() => setTplOpen(true)}><Icon name="bookmark" /> {t("เก็บเป็นแม่แบบ", "Save as template")}</button>
         </div>
-      ) : <CheckStrip items={checkItems} onFix={(i) => void applyFix(i)} phone={phone} loading={checksApi.loading} error={checksApi.error} canFix={can.edit} />}
+      ) : <CheckStrip items={checkItems} onFix={(i) => void applyFix(i)} phone={phone} loading={checksApi.loading} error={checksApi.error} canFix={can.edit} soft={draft.status === "draft"} />}
       {linkedTask && (
         <a href={`/tasks?task=${linkedTask.id}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-slate-500 hover:text-violet-700">
           <Icon name="link" /> {t("ส่งตรวจเข้าใบงาน", "Reviews go to task")} {linkedTask.task_no ?? ""} {linkedTask.title ?? ""}{linkedSub ? t(` · งานย่อย: ${SUB_TH[linkedSub.status] ?? linkedSub.status}`, ` · Subtask: ${SUB_TH[linkedSub.status] ?? linkedSub.status}`) : ""}
@@ -423,6 +425,30 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       }} />
     {resizeOpen && size && doc && <ResizeModal open onClose={() => setResizeOpen(false)} src={doc} from={size} targets={resizeTargets} onApply={(docs) => applyResize(docs)} />}
   </>;
+
+  // ติชม UX 2026-12-05 ข้อ 1: รวม PNG · JPG · Photoshop · Freepik เป็นปุ่มเดียว "ส่งออก" (จำทางล่าสุด — ข้อเสนอ B)
+  const exportItems: ExportItem[] = [
+    { key: "png", short: "PNG", label: t("รูป PNG ทุกขนาด", "PNG, all sizes"), icon: "photo", disabled: busy === "png", onClick: () => guardChecks("png", () => void exportAll("png")) },
+    { key: "jpg", short: "JPG", label: t("รูป JPG ทุกขนาด", "JPG, all sizes"), icon: "photo", disabled: busy === "png", onClick: () => guardChecks("jpg", () => void exportAll("jpg")) },
+    { key: "ps", short: "PSD", label: t("ส่งไป Photoshop (PSD แก้ทีละชั้น)", "Send to Photoshop (layered PSD)"), icon: "design", title: t("ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น", "Continue in Photoshop as a layered, editable PSD"), onClick: () => guardChecks("photoshop", () => setPsOpen(true)) },
+    ...(can.edit ? [{ key: "fp", short: "Freepik", label: t("Freepik → Photoshop", "Freepik → Photoshop"), icon: "search", title: t("ค้นชิ้นตกแต่งจาก Freepik แล้วส่งเข้า Photoshop ตรง (ไม่เก็บไฟล์ในระบบ)", "Find Freepik decorations and send them straight into Photoshop (not stored in the ERP)"), onClick: () => setFpOpen(true) }] : []),
+  ];
+  // เมนู ⋯ — ของที่ใช้ไม่บ่อย + ลบ (ย้ายออกจากข้างปุ่มส่งตรวจ กันกดพลาด)
+  const moreMenu = draft && can.edit && (
+    <Popover align="right" panelClassName="w-56 p-1"
+      trigger={(toggle, open) => (
+        <button type="button" onClick={toggle} aria-expanded={open} aria-label={t("เมนูเพิ่ม", "More")} title={t("เมนูเพิ่ม", "More")}
+          className={`inline-flex ${phone ? "h-10 w-10" : "h-8 w-8"} shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50`}><Icon value="i:dots-vertical" /></button>
+      )}>
+      {(close) => (
+        <div>
+          <button type="button" onClick={() => { close(); setTplOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon name="bookmark" /> {t("บันทึกเป็นแม่แบบของแบรนด์", "Save as brand template")}</button>
+          <button type="button" onClick={() => { close(); setRenameOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon name="pencil" /> {t("เปลี่ยนชื่อ", "Rename")}</button>
+          <button type="button" onClick={() => { close(); setDelOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-rose-600 hover:bg-rose-50"><Icon name="trash" /> {t("ลบแบบร่างนี้", "Delete this draft")}</button>
+        </div>
+      )}
+    </Popover>
+  );
 
   const sizeChips = draft && (
     <div className="flex flex-wrap items-center gap-1">
@@ -454,15 +480,19 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         {checkBar}
         {doc && <div className="rounded-xl bg-slate-100 p-2"><CardPreview doc={doc} className="mx-auto" maxHeight={420} safeArea={size?.safe ?? null} /></div>}
         <div className="grid grid-cols-2 gap-2">
-          {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> {t("แก้ข้อความ / รูป", "Edit text / images")}</button>}
-          {can.edit && <button type="button" className={btn} onClick={() => setCopyOpen(true)}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
-          {can.edit && <button type="button" className={btn} onClick={() => setToneOpen(true)}><Icon name="palette" /> {t("โทนสี", "Colours")}</button>}
-          <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : t("บันทึกรูป", "Save images")}</button>
-          <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))}><Icon name="design" /> {t("ส่งไป Photoshop", "Send to Photoshop")}</button>
-          {can.edit && <button type="button" className={btn} onClick={() => setFpOpen(true)}><Icon name="search" /> {t("Freepik → PS", "Freepik → PS")}</button>}
-          {statusButtons}
+          {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> {t("แก้ข้อความ / รูป", "Edit text / images")}</button>}
+          {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setCopyOpen(true)}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
+          {can.edit && <button type="button" className={`${btn} h-10 justify-center`} onClick={() => setToneOpen(true)}><Icon name="palette" /> {t("โทนสี", "Colours")}</button>}
+          <ExportMenu items={exportItems} block />
         </div>
-        {dirty && <div className="flex gap-2"><SaveButton onSave={save} block label={t("บันทึกงาน", "Save work")} /><button type="button" className={btn} onClick={discard}>{t("ทิ้งที่แก้", "Discard changes")}</button></div>}
+        {/* ข้อเสนอ A: ปุ่มหลักติดขอบล่างจอ กดด้วยนิ้วโป้งง่าย (บันทึก · ส่งตรวจ/อนุมัติ · เมนู ⋯) */}
+        {draft && (dirty || statusButtons || moreMenu) && (
+          <div className="sticky bottom-0 z-20 -mx-3 flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white/95 px-3 pt-2 backdrop-blur" style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}>
+            {dirty && <><SaveButton onSave={save} label={t("บันทึกงาน", "Save work")} /><button type="button" className={`${btn} h-10`} onClick={discard}>{t("ทิ้งที่แก้", "Discard")}</button></>}
+            {moreMenu}
+            {statusButtons}
+          </div>
+        )}
         {newModal}
         {draft && doc && (
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
@@ -515,21 +545,19 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
                 <SaveButton onSave={save} disabled={!dirty} size="sm" label={dirty ? t("บันทึก", "Save") : t("บันทึกแล้ว", "Saved")} />
                 <button type="button" className={btn} disabled={busy === "copy"} onClick={() => void saveAsNew()} title={t("ก๊อปเป็นเวอร์ชันใหม่ เวอร์ชันนี้ไม่เปลี่ยน", "Copy to a new version; this version stays unchanged")}><Icon name="copy" /> {t("เวอร์ชันใหม่", "New version")}</button>
               </>}
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("png", () => void exportAll("png"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : "PNG"}</button>
-              <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}>JPG</button>
-              <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))} title={t("ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น", "Continue in Photoshop as a layered, editable PSD")}><Icon name="design" /> Photoshop</button>
-              {can.edit && <button type="button" className={btn} onClick={() => setFpOpen(true)} title={t("ค้นชิ้นตกแต่งจาก Freepik แล้วส่งเข้า Photoshop ตรง (ไม่เก็บไฟล์ในระบบ)", "Find Freepik decorations and send them straight into Photoshop (not stored in the ERP)")}><Icon name="search" /> Freepik → PS</button>}
-              {can.edit && <button type="button" className={btn} onClick={() => setTplOpen(true)} title={t("บันทึกแบบร่างนี้เป็นแม่แบบของแบรนด์", "Save this draft as a brand template")}><Icon name="bookmark" /> {t("เป็นแม่แบบ", "As template")}</button>}
+              <ExportMenu items={exportItems} />
               {statusButtons}
-              {can.edit && <button type="button" className={`${btn} text-rose-600`} onClick={() => setDelOpen(true)}><Icon name="trash" /></button>}
+              {moreMenu}
             </div>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] text-slate-500">{t("ขนาด", "Sizes")}</span>
           {sizeChips}
-          {can.edit && draft && <button type="button" className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-700 hover:bg-violet-100" onClick={() => setCopyOpen(true)} title={t("AI เขียนข้อความทุกกล่องพร้อมกันหลายชุด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "AI writes every text box in several sets — preview before applying (undoable)")}><Icon name="sparkles" /> {t("AI เขียนข้อความทั้งแบนเนอร์", "AI banner copy")}</button>}
-          {can.edit && draft && <button type="button" className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-700 hover:bg-violet-100" onClick={() => setToneOpen(true)} title={t("เปลี่ยนโทนสีทั้งแบนเนอร์ ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Change the whole banner's colours — preview first (undoable)")}><Icon name="palette" /> {t("โทนสี", "Colour tones")}</button>}
           {can.edit && draft && draft.sizes.length > 1 && <button type="button" className="text-[12px] text-violet-600 hover:underline" onClick={() => setResizeOpen(true)} title={t("เลือกแบบจัดของแต่ละขนาด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Pick a layout for each size and preview before applying (undoable)")}>{t("สร้างขนาดอื่นจากขนาดนี้", "Make other sizes from this one")}</button>}
+          {can.edit && draft && <span className="ml-auto text-[12px] text-slate-500">{t("เครื่องมือ", "Tools")}</span>}
+          {can.edit && draft && <button type="button" className={btn} onClick={() => setCopyOpen(true)} title={t("AI เขียนข้อความทุกกล่องพร้อมกันหลายชุด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "AI writes every text box in several sets — preview before applying (undoable)")}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
+          {can.edit && draft && <button type="button" className={btn} onClick={() => setToneOpen(true)} title={t("เปลี่ยนโทนสีทั้งแบนเนอร์ ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Change the whole banner's colours — preview first (undoable)")}><Icon name="palette" /> {t("โทนสี", "Colour tones")}</button>}
         </div>
         {checkBar}
         {draft && size && doc && (

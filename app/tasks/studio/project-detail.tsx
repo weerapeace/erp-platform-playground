@@ -48,7 +48,8 @@ export function ProjectDetail({ row, phone, sizes, canEdit, canApprove, busy, on
         </button>
       </div>
 
-      <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel={t("ส่วนของโปรเจกต์", "Project sections")}
+      {/* มือถือ: แท็บโชว์ครบ เลื่อนซ้ายขวาได้ (เดิมย่อเป็นเมนู ทำให้หาแบบร่างไม่เจอ — ติชม UX 2026-12-05) · มีแค่ 4 แท็บ */}
+      <ScrollTabs forceMobile={false} activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel={t("ส่วนของโปรเจกต์", "Project sections")}
         items={[
           { key: "overview", label: t("ภาพรวม", "Overview"), icon: "list" },
           { key: "refs", label: t("รูปตัวอย่าง", "References"), icon: "photo" },

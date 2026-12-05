@@ -68,13 +68,15 @@ function CheckRow({ item, onFix, busy }: { item: CheckItem; onFix: (i: CheckItem
 }
 
 /** แถบผลตรวจเหนือผืนผ้าใบ */
-export function CheckStrip({ items, onFix, phone, loading, error, canFix }: { items: CheckItem[]; onFix: (i: CheckItem) => void; phone: boolean; loading: boolean; error: string | null; canFix: boolean }) {
+export function CheckStrip({ items, onFix, phone, loading, error, canFix, soft = false }: { items: CheckItem[]; onFix: (i: CheckItem) => void; phone: boolean; loading: boolean; error: string | null; canFix: boolean;
+  /** ยังเป็นร่าง = ข้อที่ต้องแก้แสดงสีเหลือง (ยังทำอยู่ ไม่ใช่พัง) · แดงเมื่อส่งตรวจแล้ว/ถูกส่งกลับ (ติชม UX 2026-12-05) */
+  soft?: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const s = checkSummary(items);
-  const tone = s.block.length ? "border-rose-200 bg-rose-50 text-rose-700" : s.warn.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700";
+  const tone = s.block.length && !soft ? "border-rose-200 bg-rose-50 text-rose-700" : s.block.length || s.warn.length ? "border-amber-200 bg-amber-50 text-amber-800" : "border-emerald-200 bg-emerald-50 text-emerald-700";
   const head = loading ? t("กำลังเตรียมตัวตรวจ…", "Preparing checks…") : error ? t(`ตรวจไม่ได้: ${error}`, `Can't check: ${error}`)
-    : s.block.length ? t(`ต้องแก้ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} must be fixed before sending`) : s.warn.length ? t(`เตือน ${s.warn.length} ข้อ`, `${s.warn.length} warnings`) : t("ผ่านครบ พร้อมส่ง", "All passed, ready to send");
+    : s.block.length ? (soft ? t(`เหลือ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} left before sending`) : t(`ต้องแก้ ${s.block.length} ข้อก่อนส่ง`, `${s.block.length} must be fixed before sending`)) : s.warn.length ? t(`เตือน ${s.warn.length} ข้อ`, `${s.warn.length} warnings`) : t("ผ่านครบ พร้อมส่ง", "All passed, ready to send");
   const list = <div>{items.map((i) => <CheckRow key={i.key} item={i} onFix={(x) => { onFix(x); if (phone && x.fix?.kind === "focus") setOpen(false); }} busy={!canFix && i.fix?.kind !== "focus"} />)}</div>;
   return (
     <div className={`rounded-lg border ${tone}`}>

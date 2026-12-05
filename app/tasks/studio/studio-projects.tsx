@@ -13,6 +13,7 @@ import { useLang, useT } from "@/components/i18n";
 import { ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { ToneChip } from "@/components/tone-chip";
+import { Popover } from "@/components/popover";
 import { BrandSelect } from "@/components/brand-select";
 import { ERPInput, ERPSelect } from "@/components/form";
 import { useToast } from "@/components/toast";
@@ -195,9 +196,10 @@ export function StudioProjects() {
         {!trash && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-[180px] flex-1"><ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / รหัสสินค้า / เลขใบงาน", "Search name / product code / task no.")} leftIcon={<Icon name="search" />} /></div>
-            <BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel={t("ทุกแบรนด์", "All brands")} className="w-40" />
-            <ERPSelect value={status} onChange={(e) => setStatus(e.target.value)} className="w-40"
-              options={[{ value: "", label: t("ทุกสถานะ", "All statuses") }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: t(s.th, s.en) }))]} />
+            {/* ห่อ div ให้กว้างคงที่ — ตัวเลือกกลางกว้างเต็มแถวเอง ทำให้ตัวกรองซ้อน 3 แถวบนคอม (ติชม UX 2026-12-05) */}
+            <div className={isPhone ? "w-full" : "w-40 shrink-0"}><BrandSelect brands={data.brands} value={brandId} onChange={setBrandId} emptyLabel={t("ทุกแบรนด์", "All brands")} /></div>
+            <div className={isPhone ? "w-full" : "w-40 shrink-0"}><ERPSelect value={status} onChange={(e) => setStatus(e.target.value)}
+              options={[{ value: "", label: t("ทุกสถานะ", "All statuses") }, ...STUDIO_STATUSES.map((s) => ({ value: s.key, label: t(s.th, s.en) }))]} /></div>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm text-slate-600">
               <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {t("ของฉัน", "Mine")}
             </label>
@@ -286,7 +288,7 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
             </Link>
           )}
         </div>
-        <div className="flex items-center gap-1 pt-1 text-xs text-slate-400">
+        <div className="flex items-center gap-1 pt-1 text-xs text-slate-500">
           <span className="min-w-0 flex-1 truncate">{row.created_by_name ? `${row.created_by_name} · ` : ""}{formatDateTime(row.updated_at)}</span>
           {canApprove && row.status === "review" && (
             <>
@@ -295,10 +297,19 @@ function ProjectCard({ row, phone, busy, canEdit, canApprove, onOpen, onDuplicat
             </>
           )}
           {canEdit && !phone && (
-            <>
-              <button type="button" disabled={busy} onClick={onDuplicate} title={t("ทำซ้ำ", "Duplicate")} aria-label={t("ทำซ้ำ", "Duplicate")} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Icon name="copy" /></button>
-              <button type="button" disabled={busy} onClick={onTrash} title={t("ย้ายไปถังขยะ", "Move to trash")} aria-label={t("ย้ายไปถังขยะ", "Move to trash")} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>
-            </>
+            /* ปุ่มเล็กสองปุ่มชิดกัน (ทำซ้ำ/ถังขยะ) กดพลาดง่าย → รวมเป็นเมนู ⋯ ปุ่ม 32px (ติชม UX 2026-12-05) */
+            <Popover align="right" panelClassName="w-44 p-1"
+              trigger={(toggle) => (
+                <button type="button" disabled={busy} onClick={toggle} title={t("เมนู", "Menu")} aria-label={t("เมนูโปรเจกต์", "Project menu")}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:dots-vertical" /></button>
+              )}>
+              {(close) => (
+                <div>
+                  <button type="button" onClick={() => { close(); onDuplicate(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon name="copy" /> {t("ทำซ้ำ", "Duplicate")}</button>
+                  <button type="button" onClick={() => { close(); onTrash(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-rose-600 hover:bg-rose-50"><Icon name="trash" /> {t("ย้ายไปถังขยะ", "Move to trash")}</button>
+                </div>
+              )}
+            </Popover>
           )}
         </div>
       </div>
@@ -319,7 +330,7 @@ function TrashList({ rows, canRestore, canHardDelete, busyId, onRestore, onHardD
         <div key={r.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 ${busyId === r.id ? "opacity-60" : ""}`}>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-medium text-slate-800">{r.name}</div>
-            <div className="text-xs text-slate-400">{r.brand_name ? `${r.brand_name} · ` : ""}{t("ลบเมื่อ", "Deleted")} {formatDateTime(r.deleted_at)}</div>
+            <div className="text-xs text-slate-500">{r.brand_name ? `${r.brand_name} · ` : ""}{t("ลบเมื่อ", "Deleted")} {formatDateTime(r.deleted_at)}</div>
           </div>
           {canRestore && (
             <button type="button" onClick={() => onRestore(r)} className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100">
