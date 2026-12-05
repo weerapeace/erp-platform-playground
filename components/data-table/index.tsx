@@ -1479,7 +1479,8 @@ export function DataTable<T extends Record<string, unknown>>({
   }, [viewMode, loading, srvLoading, srvGroupLoading, showFilterPanel, selectedCount, userHeight, layoutSettings, density]);
 
   // ---- stickyMode="page": หัว/แถวรวมค้างตามการเลื่อนทั้งหน้า (page-sticky.ts) + ล็อกคอลัมน์แรกให้เองเมื่อตารางกว้างกว่าจอ ----
-  usePageStickyTable(pageSticky && viewMode === "table", tableScrollRef, dtRootRef, dtToolbarRef);
+  // ทำงานทั้งมุมตารางและมุมการ์ด (มือถือ) — การ์ดไม่มีหัว/แถวรวม แต่แถบเครื่องมือต้องติดใต้แถบเมนูบนสุด ไม่จมหลังแถบเมนู
+  usePageStickyTable(pageSticky, tableScrollRef, dtRootRef, dtToolbarRef);
   useEffect(() => {
     if (!pageSticky || viewMode !== "table" || pinTouchedRef.current || (columnPinning.left?.length ?? 0) > 0) return;
     const el = tableScrollRef.current;
