@@ -7,7 +7,7 @@
  *   const mode = effectiveMode(ai.status.available, pick);         // ใช้ไม่ได้ = prompt เสมอ · ใช้ได้ = ผู้ใช้เลือกเองได้ (AiModeSwitch)
  *   <AiPromptPanel ai={ai} prompt={text} images={[url]} result="image" onFiles={(files, usedPrompt) => …} phone={phone} />
  *
- * 3 ขั้น: ① คัดลอก prompt + รูป (กดครั้งเดียว · หลายรูป = ปุ่มรูปถัดไป · มือถือ = ปุ่มแชร์ส่งทั้งหมดพร้อมกัน)
+ * 3 ขั้น: ① คัดลอกรูป แล้วคัดลอกข้อความ แยกกัน (ChatGPT วางรูป+ข้อความที่อยู่ในคลิปบอร์ดเดียวกันได้แค่ข้อความ · คัดลอกรูปไม่ได้ = ดาวน์โหลดไฟล์ให้ลากไปวาง · มือถือ = ปุ่มแชร์ส่งทั้งหมดพร้อมกัน)
  *         ② เปิด ChatGPT / Gemini แล้ววาง ③ เอาผลกลับ: รูป = ลาก/Ctrl+V/เลือกไฟล์ · ข้อความ = วางในกล่อง
  * แก้ prompt ก่อนคัดลอกได้ (ครั้งนี้) · กดดาว = เก็บไว้ใช้ซ้ำ (แก้ชื่อ/ลบ/ย้อนได้) · prompt กลางของปุ่ม แอดมินแก้ที่ศูนย์ AI
  * ห้ามใช้: ปุ่มที่ไม่ได้ลงทะเบียนใน AI_PROMPT_BUTTONS · ห้ามแปะรูปสินค้าที่ยังไม่เปิดตัวใน images (ผู้ใช้ส่งออกไปแอปภายนอกเอง)
@@ -21,7 +21,7 @@ import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { useFileDrop } from "@/components/file-drop";
-import { copyTextWithImage, shareTextWithImages } from "@/lib/image-clipboard";
+import { copyImageToClipboard, copyTextWithImage, downloadImageAsJpg, shareTextWithImages } from "@/lib/image-clipboard";
 import { ERPModal } from "@/components/modal";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -122,6 +122,19 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
       if (imgIdx != null && got === "text") toast.info("คัดลอกได้แค่ข้อความ — แนบรูปเองในแอป AI");
     } catch { toast.error("คัดลอกไม่สำเร็จ — เลือกข้อความในกล่อง แล้วกด Ctrl+C"); setEdit(true); }
   };
+  // รูปอย่างเดียว (ChatGPT ไม่รับรูปที่มาพร้อมข้อความในคลิปบอร์ดเดียวกัน) · คัดลอกไม่ได้ = ดาวน์โหลดไฟล์ให้ลากไปวาง
+  const copyImage = async (i: number) => {
+    const url = images[i];
+    if (!url) return;
+    try {
+      await copyImageToClipboard(url);
+      flash(i);
+      toast.info("คัดลอกรูปแล้ว — วาง (Ctrl+V) ในแชต AI แล้วกลับมากด \"คัดลอกข้อความ\"");
+    } catch {
+      try { await downloadImageAsJpg(url, `image-${i + 1}`); flash(i); toast.info("คัดลอกรูปไม่ได้ — ดาวน์โหลดไฟล์ให้แล้ว ลากไฟล์ไปวางในแชต AI"); }
+      catch { toast.error("เตรียมรูปไม่สำเร็จ — แนบรูปเองในแอป AI"); }
+    }
+  };
   const share = async () => {
     const ok = await shareTextWithImages(text, images);
     if (!ok) { await copy(images.length ? 0 : null); }
@@ -171,11 +184,12 @@ export function AiPromptPanel({ ai, prompt, images = [], result, onFiles, onText
           <div className="flex flex-wrap gap-1.5">
             {phone && <button type="button" onClick={() => void share()} className={`${small} w-full justify-center`}><Icon name="share" />แชร์ prompt{images.length ? ` + รูป ${images.length}` : ""} → แอป AI</button>}
             {!phone && images.map((_, i) => (
-              <button key={i} type="button" onClick={() => void copy(i)} className={small}><Icon name={done(i) ? "check" : "copy"} />{i === 0 ? `คัดลอก prompt + รูป 1` : `รูป ${i + 1}`}</button>
+              <button key={i} type="button" onClick={() => void copyImage(i)} className={small}><Icon name={done(i) ? "check" : "photo"} />{images.length > 1 ? `คัดลอกรูป ${i + 1}` : "① คัดลอกรูป"}</button>
             ))}
-            <button type="button" onClick={() => void copy(null)} className={small}><Icon name={done("text") ? "check" : "copy"} />{images.length ? "เฉพาะข้อความ" : "คัดลอก prompt"}</button>
+            <button type="button" onClick={() => void copy(null)} className={small}><Icon name={done("text") ? "check" : "copy"} />{images.length && !phone ? "② คัดลอกข้อความ" : "คัดลอก prompt"}</button>
             <button type="button" onClick={() => setEdit((v) => !v)} className={small}><Icon name="pencil" />{edit ? "ซ่อน prompt" : "ดู/แก้ prompt"}</button>
           </div>
+          {!phone && images.length > 0 && <p className="text-[11px] text-slate-500">แอป AI วางได้ทีละอย่าง: กดคัดลอกรูป → วางในแชต → กลับมากดคัดลอกข้อความ → วาง แล้วกดส่ง</p>}
           {edit && (
             <div className="space-y-1.5">
               <textarea value={text} onChange={(e) => { touched.current = true; setText(e.target.value); }} rows={phone ? 6 : 7}
