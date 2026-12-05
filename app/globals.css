@@ -348,6 +348,8 @@ html[data-tm-drawer-bar] [data-tm-pop="drawer"] { border-left: 4px solid rgb(var
 html[data-tm-pop-open] [data-tm-pop="modal"] { animation: tmPopFade calc(.2s * var(--tm-speed, 1)) ease-out; }
 html[data-tm-pop-open="up"] [data-tm-pop="modal"] { animation-name: tmPopUp; }
 html[data-tm-pop-open="zoom"] [data-tm-pop="modal"] { animation-name: tmPopZoom; }
+/* ลิ้นชัก: เลื่อนเข้าจากขวา + จางเข้า เป็นค่าเริ่มเสมอ (สเปกช่องทางขาย หัวข้อ 0 / 7.3 · 2026-12-05) · ลดการเคลื่อนไหว = ปิด (กฎ reduced-motion ล่าง) */
+[data-tm-pop="drawer"] { animation: tmPopDrawer calc(.25s * var(--tm-speed, 1)) cubic-bezier(.2, .8, .2, 1); }
 html[data-tm-pop-open] [data-tm-pop="drawer"] { animation: tmPopDrawer calc(.22s * var(--tm-speed, 1)) ease-out; }
 html[data-tm-pop-open] [data-tm-pop="sheet"] { animation: tmPopSheet calc(.22s * var(--tm-speed, 1)) ease-out; }
 @keyframes tmPopFade { from { opacity: 0; } }

@@ -196,11 +196,11 @@ export const SHARED_PARTS: SharedPart[] = [
 
   // ───────── ป๊อปอัป ─────────
   {
-    key: "modal", label: "หน้าต่างเด้ง + ยืนยัน + ลิ้นชัก", code: "ERPModal · ConfirmDialog · Drawer · BottomSheet", category: "popup",
+    key: "modal", label: "หน้าต่างเด้ง + ยืนยัน + ลิ้นชัก", code: "ERPModal · ConfirmDialog · Drawer · DrawerShell · DrawerSection · DrawerRow · BottomSheet", category: "popup",
     source: { path: "components/modal" },
     what: "ป๊อปอัปกลางทุกแบบ ถามก่อนปิดเมื่อมีข้อมูลยังไม่บันทึก มีแบบปุ่มอันตราย จำขนาดที่ผู้ใช้ลากไว้ · BottomSheet = แผ่นเลื่อนจากล่างสำหรับจอมือถือ · Esc ปิดทีละชั้น (กองกลาง lib/esc-stack ร่วมกับดูรูปเต็มจอ/แผ่นล่าง — ชั้นลอยใหม่ใช้ useEscLayer) · ปุ่ม ➖ ย่อเป็นแถบมุมจอ ดูหน้าข้างหลังแล้วกลับมาทำต่อ (ข้อมูลไม่หาย · ป๊อปเล็ก size=sm ไม่มี)",
-    when: "ทุกป๊อปอัป ทุกการยืนยันลบ / อนุมัติ / ยกเลิก ทุกลิ้นชักด้านข้าง",
-    notWhen: "ห้ามเขียนป๊อปอัปเองในหน้า",
+    when: "ทุกป๊อปอัป ทุกการยืนยันลบ / อนุมัติ / ยกเลิก ทุกลิ้นชักด้านข้าง · ลิ้นชัก (2026-12-05): ส่ง nav={{ids,id,onNavigate}} = ปุ่มก่อนหน้า/ถัดไป + ลูกศร ↑↓ · ปุ่มขยายเต็ม 80% · ลากกว้าง 400px–80% · เลื่อนเข้า+จาง (ลดการเคลื่อนไหว=ปิด) · ย้าย/คืนโฟกัส · เนื้อหาแบ่งการ์ด DrawerSection + แถว DrawerRow · ตารางในลิ้นชักใช้ MiniTable กำหนดความกว้างทุกคอลัมน์ · ตารางกลาง DataTable drawerContent ใช้ Drawer นี้แล้ว",
+    notWhen: "ห้ามเขียนป๊อปอัป/ลิ้นชักเองในหน้า (เทสต์ lib/__tests__/drawer-central-guard จับลิ้นชักติดขอบขวาที่เขียนเอง)",
     doc: "popup-policy.md", sameJob: "popup", primary: true, legacyKey: "erp_modal",
   },
   {

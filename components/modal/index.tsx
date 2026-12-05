@@ -62,6 +62,71 @@ function IconX() {
     </svg>
   );
 }
+function IconExpand() {
+  return (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>);
+}
+function IconShrink() {
+  return (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></svg>);
+}
+function IconChevron({ up }: { up?: boolean }) {
+  return (<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={up ? "m18 15-6-6-6 6" : "m6 9 6 6 6-6"} /></svg>);
+}
+
+// ---- Drawer helpers (ของกลาง · สเปกช่องทางขาย หัวข้อ 0 · 2026-12-05) ----
+
+const isTypingTarget = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+};
+
+/** เปิด = ย้ายโฟกัสเข้าแผง (คีย์บอร์ด/โปรแกรมอ่านจอ) · ปิด = คืนโฟกัสให้ปุ่ม/แถวที่กดเปิด */
+export function useDrawerFocus(active: boolean, panelRef: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!active) return;
+    const before = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    return () => { if (before && document.contains(before)) before.focus({ preventScroll: true }); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+}
+
+type DrawerNav = { ids: readonly string[]; id: string; onNavigate: (id: string) => void };
+function navSiblings(nav: DrawerNav | undefined) {
+  const idx = nav ? nav.ids.indexOf(nav.id) : -1;
+  return { idx, prev: idx > 0 ? nav!.ids[idx - 1] : null, next: idx >= 0 && idx < nav!.ids.length - 1 ? nav!.ids[idx + 1] : null };
+}
+
+/** ลูกศร ↑↓ = รายการก่อนหน้า/ถัดไป (กำลังพิมพ์ในช่องกรอก หรือกด Ctrl/Alt = ไม่เลื่อน) */
+export function useDrawerNav(open: boolean, nav: DrawerNav | undefined) {
+  const { idx, prev, next } = navSiblings(nav);
+  const go = nav?.onNavigate;
+  useEffect(() => {
+    if (!open || !go || idx < 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (e.key === "ArrowUp" && prev) { e.preventDefault(); go(prev); }
+      else if (e.key === "ArrowDown" && next) { e.preventDefault(); go(next); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, go, idx, prev, next]);
+}
+
+/** ▲ 3/20 ▼ ที่หัว drawer — ใช้ใน Drawer อัตโนมัติเมื่อส่ง nav · DrawerShell ที่ทำหัวเองเรียกตัวนี้ได้ */
+export function DrawerNavButtons({ nav }: { nav: DrawerNav }) {
+  const { idx, prev, next } = navSiblings(nav);
+  if (idx < 0) return null;
+  const btn = "inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30 disabled:hover:bg-transparent";
+  return (
+    <span className="flex items-center">
+      <button type="button" className={btn} disabled={!prev} onClick={() => prev && nav.onNavigate(prev)} title={tr("ก่อนหน้า (↑)", "Previous (↑)")} aria-label={tr("ก่อนหน้า", "Previous")}><IconChevron up /></button>
+      <span className="px-0.5 text-[11px] tabular-nums text-slate-400">{idx + 1}/{nav.ids.length}</span>
+      <button type="button" className={btn} disabled={!next} onClick={() => next && nav.onNavigate(next)} title={tr("ถัดไป (↓)", "Next (↓)")} aria-label={tr("ถัดไป", "Next")}><IconChevron /></button>
+    </span>
+  );
+}
+
 function IconAlertTriangle() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -163,6 +228,13 @@ export interface DrawerProps {
   defaultWidth?: number;
   /** ปุ่มเสริมที่หัว drawer (ข้างซ้ายปุ่มปิด) เช่น ปุ่มออกแบบฟอร์ม 🎨 — render-prop เหมือน config.headerActions */
   headerActions?: () => React.ReactNode;
+  /**
+   * ปุ่มก่อนหน้า/ถัดไป + ลูกศร ↑↓ (ของกลาง · สเปกช่องทางขาย หัวข้อ 0 · 2026-12-05)
+   * ส่ง ids ของรายการที่เห็นอยู่ + id ที่เปิด → หัว drawer มี ▲ 3/20 ▼ ให้เอง (กำลังพิมพ์ในช่องกรอก = ไม่เลื่อน)
+   */
+  nav?: { ids: readonly string[]; id: string; onNavigate: (id: string) => void };
+  /** ปุ่มขยายเต็ม/ย่อ ที่หัว (ค่าเริ่ม true) — ขยาย = 80% ของจอ */
+  expandable?: boolean;
 }
 
 // ---- Size map ----
@@ -866,9 +938,15 @@ export function Drawer({
   storageKey,
   defaultWidth,
   headerActions,
+  nav,
+  expandable = true,
 }: DrawerProps) {
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDrawerFocus(open && mounted, panelRef);
+  useDrawerNav(open, nav);
 
   // F22: resizable width — ลากขอบซ้าย · จำต่อคน ต่อ drawer (lib/modal-layout-pref เดียวกับ ERPModal)
   // ไม่ส่ง storageKey = จำต่อหน้า+ขนาด (หัว drawer มักเป็นชื่อรายการ เลยไม่ใช้ตั้งชื่อ) · ดับเบิลคลิกขอบ = คืนความกว้างเดิม
@@ -898,8 +976,10 @@ export function Drawer({
     if (!open) return;
     const onMove = (e: MouseEvent) => {
       if (!resizing.current) return;
-      const w = Math.max(320, Math.min(window.innerWidth - e.clientX, window.innerWidth - 40));
+      // สเปกหัวข้อ 0: ต่ำสุด 400 (drawer เล็กที่ตั้งต่ำกว่านั้นได้ถึงค่าเริ่มของมัน) · สูงสุด ~80% ของจอ
+      const w = Math.round(Math.max(Math.min(400, defaultW), Math.min(window.innerWidth - e.clientX, Math.max(400, window.innerWidth * 0.8))));
       widthRef.current = w;
+      setExpanded(false);
       setWidth(w);
     };
     const onUp = () => {
@@ -915,6 +995,7 @@ export function Drawer({
   }, [open]);
 
   const resetWidth = () => {
+    setExpanded(false);
     setWidth(defaultW);
     if (prefKey.current) setLayoutPref(prefKey.current, null);
     try { localStorage.removeItem(legacyKey); } catch { /* ignore */ }
@@ -952,7 +1033,9 @@ export function Drawer({
       />
 
       {/* Drawer panel (from right) — F22: resizable width */}
-      <div data-tm-pop="drawer" className="relative ml-auto flex flex-col bg-white shadow-2xl h-full" style={{ width, maxWidth: "100vw" }}>
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} data-tm-pop="drawer"
+        className="relative ml-auto flex flex-col bg-white shadow-2xl h-full outline-none"
+        style={{ width: expanded ? "80vw" : width, maxWidth: "100vw" }}>
         {/* F22: resize handle (ขอบซ้าย) */}
         <div
           onMouseDown={(e) => {
@@ -975,15 +1058,26 @@ export function Drawer({
         />
 
         {/* Header — มือถือ (< sm) ขอบแคบ + ชื่อยาวตัดบรรทัดเดียว (เจ้าของขอ 2026-11-12 "drawer เป็น phone responsive") */}
-        <div data-tm-pop-head="" className="flex items-start justify-between px-3 pt-3 pb-2 sm:px-6 sm:pt-6 sm:pb-4 border-b border-slate-100">
+        <div data-tm-pop-head="" className="flex items-start justify-between px-3 pt-3 pb-2 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 truncate sm:whitespace-normal">{title}</h2>
             {description && <p className="text-sm text-slate-500 mt-0.5">{description}</p>}
           </div>
           <div className="ml-2 sm:ml-4 flex-shrink-0 flex items-center gap-1">
             {headerActions?.()}
+            {nav && <DrawerNavButtons nav={nav} />}
+            {expandable && (
+              <button type="button" onClick={() => setExpanded((v) => !v)}
+                className="hidden sm:inline-flex p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                title={expanded ? tr("ย่อกลับ", "Restore width") : tr("ขยายเต็ม (80% ของจอ)", "Expand (80% of screen)")}
+                aria-label={expanded ? tr("ย่อกลับ", "Restore width") : tr("ขยายเต็ม", "Expand")}>
+                {expanded ? <IconShrink /> : <IconExpand />}
+              </button>
+            )}
             <button
+              type="button"
               onClick={handleClose}
+              aria-label={tr("ปิด", "Close")}
               className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
             >
               <IconX />
@@ -991,8 +1085,8 @@ export function Drawer({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-3 py-3 sm:px-6 sm:py-5">{children}</div>
+        {/* Body — แถบเลื่อนอยู่ขอบนอก ไม่ดันเนื้อหาไปมา (scrollbar-gutter) */}
+        <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-3 sm:px-6 sm:py-5">{children}</div>
 
         {/* Footer */}
         {footer && (
@@ -1039,6 +1133,8 @@ export interface DrawerShellProps {
  */
 export function DrawerShell({ open = true, onClose, width, className = "", style, closeOnBackdrop = true, closeOnEsc = true, modal = true, children }: DrawerShellProps) {
   const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDrawerFocus(open && mounted && modal, panelRef);
   useEffect(() => { setMounted(true); }, []);
   useRefreshOnClose(open, modal);   // ปิด drawer = หน้าข้างล่างโหลดใหม่ทุกครั้ง (ไม่มืดพื้นหลัง = เฉพาะเมื่อมีการบันทึก)
   const isTopEsc = useEscTop(open);
@@ -1060,7 +1156,7 @@ export function DrawerShell({ open = true, onClose, width, className = "", style
   return createPortal(
     <div className={`fixed inset-0 z-50 flex ${modal ? "" : "pointer-events-none"}`}>
       {modal && <div data-tm-backdrop="" className="absolute inset-0 bg-black/20" {...backdropDismiss} />}
-      <div data-tm-pop="drawer" className={`relative ml-auto h-full max-w-[100vw] sm:max-w-[97vw] bg-white shadow-2xl flex flex-col border-l border-slate-200 ${modal ? "" : "pointer-events-auto"} ${className}`}
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal={modal} data-tm-pop="drawer" className={`outline-none relative ml-auto h-full max-w-[100vw] sm:max-w-[97vw] bg-white shadow-2xl flex flex-col border-l border-slate-200 ${modal ? "" : "pointer-events-auto"} ${className}`}
         style={{ ...(width !== undefined ? { width } : {}), ...style }} onClick={(e) => e.stopPropagation()}>
         {children}
       </div>
@@ -1196,3 +1292,4 @@ export function ApprovalDialog({
 
 // แผ่นเลื่อนจากล่าง (มือถือ) — ไฟล์แยก ไม่ให้ index ใหญ่ขึ้น
 export { BottomSheet } from "./bottom-sheet";
+export { DrawerSection, DrawerRow } from "./drawer-parts";
