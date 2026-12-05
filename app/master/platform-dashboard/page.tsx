@@ -20,6 +20,7 @@ import { SimpleBarChart } from "@/components/bar-chart";
 import { CountUp } from "@/components/count-up";
 import { PeriodPicker, todayPeriod, type Period } from "@/components/date-input/period-picker";
 import { ERPModal } from "@/components/modal";
+import { OrderDetailDrawer } from "@/app/master/platform-orders/order-detail-drawer";
 import { MoneyInput } from "@/components/money-input";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -46,7 +47,7 @@ type Dash = {
   prev: { from: string; to: string; salesPaid: number; ordersCount: number } | null;
   shipDue: { late: number; today: number; tomorrow: number };
   unmatched: { lines: number; codes: number; top: { code: string; qty: number }[] };
-  latest: { id: string; ordered_at: string | null; platform_code: string | null; platform_name: string | null; icon_key: string | null; order_no: string | null; total: number; status: string; unpaid: boolean }[];
+  latest: { id: string; ordered_at: string | null; platform_code: string | null; platform_name: string | null; icon_key: string | null; order_no: string | null; total: number; status: string; unpaid: boolean; products?: { sku_code: string | null; name: string | null; qty: number; image: string | null }[]; item_count?: number }[];
   connection: { shops: { platform: string; brand_id: string | null; label: string; mode: string; state: string; headline: string; fix: string | null; last_run_at: string | null; catalog: { ok: boolean; at: string | null; error: string | null } | null }[]; last_pull_at: string | null };
   today: string;
 };
@@ -102,6 +103,7 @@ export default function PlatformDashboardPage() {
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);          // แท่งเริ่มยืดหลังโหลดเสร็จ
   const [topBy, setTopBy] = useState<"sales" | "qty">("sales");
+  const [openOrder, setOpenOrder] = useState<string | null>(null);   // drawer ออเดอร์ตัวกลาง (ข้อ 1.2 · 2026-12-05)
   const [pulling, setPulling] = useState<string | null>(null);
   const [targetOpen, setTargetOpen] = useState(false);
   const [targetVal, setTargetVal] = useState("");
@@ -321,15 +323,29 @@ export default function PlatformDashboardPage() {
               <Card title="ออเดอร์ล่าสุด" icon="i:receipt" right={<Link href={ordersHref} className="text-[11px] font-normal text-violet-700 hover:underline">ศูนย์ออเดอร์ →</Link>}>
                 {d.latest.length === 0 ? <p className="py-2 text-sm text-slate-400">ยังไม่มีออเดอร์</p> : (
                   <div className="divide-y divide-slate-100">
-                    {d.latest.map((o) => (
-                      <div key={o.id} className="flex items-center gap-2 py-2 text-sm">
-                        <span className="w-11 shrink-0 text-xs tabular-nums text-slate-400">{hhmm(o.ordered_at)}</span>
-                        {o.platform_code && <PlatformIcon code={o.platform_code} iconKey={o.icon_key} size={14} />}
-                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-600">{o.order_no ?? "—"}</span>
-                        <span className="tabular-nums text-slate-800">{baht(o.total)}</span>
-                        <span className={`w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] ${o.unpaid ? "bg-slate-100 text-slate-500" : ST_CLS[o.status] ?? "bg-slate-100 text-slate-600"}`}>{o.unpaid ? "ยังไม่จ่าย" : ST[o.status] ?? o.status}</span>
-                      </div>
-                    ))}
+                    {d.latest.map((o) => {
+                      const ps = o.products ?? [];
+                      const more = Math.max(0, (o.item_count ?? ps.length) - 1);
+                      return (
+                        <button key={o.id} type="button" onClick={() => setOpenOrder(o.id)} title="กดดูรายละเอียดออเดอร์"
+                          className={`flex w-full items-center gap-2 rounded-lg px-1 py-2 text-left text-sm hover:bg-slate-50 ${openOrder === o.id ? "bg-violet-50" : ""}`}>
+                          <span className="w-11 shrink-0 text-xs tabular-nums text-slate-400">{hhmm(o.ordered_at)}</span>
+                          {/* รูปสินค้า: ซ้อนไม่เกิน 3 รูป · ไม่มีรูป = กล่องว่าง */}
+                          <span className="relative flex h-8 shrink-0 items-center" style={{ width: 32 + Math.min(2, Math.max(0, ps.length - 1)) * 10 }}>
+                            {ps.length === 0 ? <span className="flex h-8 w-8 items-center justify-center rounded bg-slate-50 text-slate-300"><Icon value="i:photo" /></span>
+                              : ps.slice(0, 3).map((p, i) => p.image
+                                ? <img key={i} src={p.image} alt="" loading="lazy" className="absolute h-8 w-8 rounded border-2 border-white object-cover" style={{ left: i * 10, zIndex: 3 - i }} />
+                                : <span key={i} className="absolute flex h-8 w-8 items-center justify-center rounded border-2 border-white bg-slate-100 text-slate-300" style={{ left: i * 10, zIndex: 3 - i }}><Icon value="i:photo" /></span>)}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1 truncate font-mono text-[11px] text-slate-700">{o.platform_code && <PlatformIcon code={o.platform_code} iconKey={o.icon_key} size={12} />}{ps[0]?.sku_code || ps[0]?.name || "—"}{more > 0 && <span className="font-sans text-slate-400">+{more}</span>}</span>
+                            <span className="block truncate font-mono text-[10px] text-slate-400">{o.order_no ?? "—"}</span>
+                          </span>
+                          <span className="tabular-nums text-slate-800">{baht(o.total)}</span>
+                          <span className={`w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] ${o.unpaid ? "bg-slate-100 text-slate-500" : ST_CLS[o.status] ?? "bg-slate-100 text-slate-600"}`}>{o.unpaid ? "ยังไม่จ่าย" : ST[o.status] ?? o.status}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </Card>
@@ -393,6 +409,10 @@ export default function PlatformDashboardPage() {
       )}
 
       {/* ตั้ง/แก้/ลบเป้ายอดขายเดือนนี้ */}
+      {openOrder && d && (
+        <OrderDetailDrawer id={openOrder} ids={d.latest.map((o) => o.id)} onNavigate={setOpenOrder}
+          title={d.latest.find((o) => o.id === openOrder)?.order_no ?? null} onClose={() => setOpenOrder(null)} />
+      )}
       {targetOpen && d && (
         <ERPModal open onClose={() => setTargetOpen(false)} size="sm" title={`เป้ายอดขาย ${shortMonth(d.month.ym)}${brandId ? ` · ${(d.filters.brands.find((b) => b.id === brandId)?.name) ?? ""}` : " · ทุกแบรนด์"}`}
           footer={

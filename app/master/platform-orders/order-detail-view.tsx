@@ -31,6 +31,7 @@ import { OrderDrawer } from "./order-drawer";
 import { RiskyBuyerButton } from "@/components/risky-buyer";
 import { InvoiceModal } from "./invoice-modal";
 import { ShipModal } from "./ship-modal";
+import { OrderProfitSection } from "./order-profit-section";
 
 type Order = Record<string, unknown> & {
   id: string; status: string; source: string | null; platform_code: string | null; platform_name: string | null; brand_name: string | null;
@@ -168,6 +169,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
         </div>
       </div>
       {warn && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><Icon name="warning" className="mr-1" />{warn}</p>}
+      {/* 💰 กำไรของออเดอร์ (วงกลม + ร้านหัก + ต้นทุน) — เจ้าของเลือก 2026-12-05 · โชว์ทุกที่ที่เปิด drawer/หน้านี้ */}
+      {order.platform_code && <div className="mb-4"><OrderProfitSection orderId={order.id} platform={order.platform_code} reloadKey={reloadKey} /></div>}
 
       {isDrawer && manage}
       <div className={isDrawer ? "mt-4" : "grid grid-cols-1 gap-4 lg:grid-cols-3"}>

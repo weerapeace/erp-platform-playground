@@ -16,12 +16,12 @@ import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { ERPInput } from "@/components/form";
-import { ConfirmDialog, Drawer } from "@/components/modal";
+import { ConfirmDialog } from "@/components/modal";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { Pager } from "@/components/pager";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { OrderDetailView } from "./order-detail-view";
+import { OrderDetailDrawer } from "./order-detail-drawer";
 import { PlatformBadge } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -522,11 +522,8 @@ function PlatformOrdersInner() {
       {showProfile && <ShippingProfileModal brands={brands} defaultBrandId={brandId} canManage={canManage} onClose={() => setShowProfile(false)} />}
 
       {openId && (
-        <Drawer open onClose={() => setOpenId(null)} size="xl" storageKey="platform-order-detail"
-          title={rows.find((r) => r.id === openId)?.order_no ?? "รายละเอียดออเดอร์"}
-          headerActions={() => <a href={fullUrl(openId)} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50" title="เปิดเต็มหน้าในแท็บใหม่ (ลิงก์ส่งต่อได้)"><Icon value="i:external-link" />เต็มหน้า</a>}>
-          <OrderDetailView key={openId} id={openId} layout="drawer" onChanged={() => void load()} />
-        </Drawer>
+        <OrderDetailDrawer id={openId} ids={rows.map((r) => r.id)} onNavigate={setOpenId} title={rows.find((r) => r.id === openId)?.order_no ?? null}
+          onClose={() => setOpenId(null)} onChanged={() => void load()} />
       )}
       {invoiceId && <InvoiceModal orderId={invoiceId} canManage={canManage} onClose={() => setInvoiceId(null)} onIssued={() => void load()} />}
       <ConfirmDialog open={askPacked} onClose={() => setAskPacked(false)} onConfirm={() => void markPacked()} loading={busy}

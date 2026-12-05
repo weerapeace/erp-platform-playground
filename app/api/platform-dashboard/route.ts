@@ -28,6 +28,7 @@ import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { countsAsSale, isReportOnly, isUnpaidPlatformStatus, needsAction, shipDue } from "@/lib/platform-order-status";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { loadSkuStock } from "@/lib/sku-stock";
+import { orderItemsWithMedia, productSummary, type OrderItemMedia } from "@/lib/platform-order-items-server";
 import { loadPullInputs } from "@/lib/order-pull-server";
 import { loadOrderItems, loadPlatformOrders } from "@/lib/platform-sales-load";
 import { shopPullHealth } from "@/lib/order-pull-health";
@@ -217,9 +218,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (platformId) lastQ = lastQ.eq("platform_id", platformId);
   if (brandId) lastQ = lastQ.eq("brand_id", brandId);
   const { data: lastRows } = await lastQ;
+  // รูป + SKU ของสินค้าในแถว (ข้อ 1.2 · เจ้าของเลือก 2026-12-05) — ตัวเดียวกับคอลัมน์ "สินค้า" ในศูนย์ออเดอร์ (รูป SKU → รุ่น)
+  const lastMedia = await orderItemsWithMedia(admin, ((lastRows ?? []) as { id: unknown }[]).map((o) => String(o.id))).catch(() => new Map<string, OrderItemMedia[]>());
   const latest = ((lastRows ?? []) as Record<string, unknown>[]).map((o) => {
     const p = pfById.get(String(o.platform_id ?? ""));
+    const ps = productSummary(lastMedia.get(String(o.id)) ?? []);
     return {
+      products: ps.products.map((x) => ({ sku_code: x.sku_code, name: x.name, qty: x.qty, image: r2ImageUrl(x.image_key, 120) })), item_count: ps.item_count,
       id: String(o.id), ordered_at: (o.ordered_at as string) ?? null, platform_code: p?.code ?? null, platform_name: p?.name_th ?? null, icon_key: p?.icon_key ?? null,
       order_no: String(o.order_no || o.external_order_id || "").trim() || null, total: Number(o.total) || 0,
       status: effStatus({ source: (o.source as string) ?? null, status: String(o.status ?? "") }), unpaid: isUnpaidPlatformStatus(o.platform_status as string | null),
