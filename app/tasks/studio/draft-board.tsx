@@ -37,6 +37,8 @@ import { useDrafts, useTemplates } from "./use-drafts";
 import { useReferences } from "./use-references";
 import { PsModal } from "./ps-jobs";
 import { CopySetsModal } from "./copy-sets";
+import { ToneModal } from "./tone-modal";
+import type { PaletteColor } from "@/lib/creative-studio-palette";
 import { uploadedOf, useBrandFonts } from "./use-type";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -91,6 +93,9 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   /** รอบ 10: AI เขียนข้อความทั้งแบนเนอร์ */
   const [copyOpen, setCopyOpen] = useState(false);
+  /** รอบ 12: โทนสี · ชุดสีที่ส่งต่อให้ป๊อป Photoshop */
+  const [toneOpen, setToneOpen] = useState(false);
+  const [psPalette, setPsPalette] = useState<PaletteColor[] | null>(null);
 
   const draft = drafts.find((d) => d.id === selId) ?? null;
   useEffect(() => {
@@ -290,6 +295,11 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
     <CopySetsModal open onClose={() => setCopyOpen(false)} draftId={draft.id} sizes={draft.sizes} docs={docsOf(draft)} sizeKey={size.key}
       brandId={project.brand_id} projectId={project.id} phone={phone} onApply={applyCopy} />
   );
+  const toneModal = draft && size && toneOpen && (
+    <ToneModal open onClose={() => setToneOpen(false)} sizes={draft.sizes} docs={docsOf(draft)} sizeKey={size.key} brandId={project.brand_id}
+      refs={refsApi.refs} fromRefId={draft.from_ref_id} products={project.products} phone={phone} onApply={applyCopy}
+      onSendPs={(colors) => { setPsPalette(colors); guardChecks("photoshop", () => setPsOpen(true)); }} />
+  );
   const applyResize = (fresh: Record<string, CardDoc>) => {
     const d = draftRef.current; if (!d || !size) return;
     const cur = docsOf(d);
@@ -443,6 +453,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         <div className="grid grid-cols-2 gap-2">
           {can.edit && <button type="button" className={btn} onClick={() => setPhoneEdit(true)}><Icon name="pencil" /> {t("แก้ข้อความ / รูป", "Edit text / images")}</button>}
           {can.edit && <button type="button" className={btn} onClick={() => setCopyOpen(true)}><Icon name="sparkles" /> {t("AI เขียนข้อความ", "AI copy")}</button>}
+          {can.edit && <button type="button" className={btn} onClick={() => setToneOpen(true)}><Icon name="palette" /> {t("โทนสี", "Colours")}</button>}
           <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : t("บันทึกรูป", "Save images")}</button>
           <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))}><Icon name="design" /> {t("ส่งไป Photoshop", "Send to Photoshop")}</button>
           {statusButtons}
@@ -452,8 +463,9 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         {draft && doc && (
           <PhoneQuickEdit open={phoneEdit} onClose={() => setPhoneEdit(false)} doc={doc} onChange={setDoc} />
         )}
-        {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone />}
+        {draft && psOpen && <PsModal open onClose={() => { setPsOpen(false); setPsPalette(null); }} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone palette={psPalette} />}
         {copyModal}
+        {toneModal}
         {checkModals}
       </div>
     );
@@ -510,6 +522,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         <div className="flex flex-wrap items-center gap-2">
           {sizeChips}
           {can.edit && draft && <button type="button" className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-700 hover:bg-violet-100" onClick={() => setCopyOpen(true)} title={t("AI เขียนข้อความทุกกล่องพร้อมกันหลายชุด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "AI writes every text box in several sets — preview before applying (undoable)")}><Icon name="sparkles" /> {t("AI เขียนข้อความทั้งแบนเนอร์", "AI banner copy")}</button>}
+          {can.edit && draft && <button type="button" className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-700 hover:bg-violet-100" onClick={() => setToneOpen(true)} title={t("เปลี่ยนโทนสีทั้งแบนเนอร์ ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Change the whole banner's colours — preview first (undoable)")}><Icon name="palette" /> {t("โทนสี", "Colour tones")}</button>}
           {can.edit && draft && draft.sizes.length > 1 && <button type="button" className="text-[12px] text-violet-600 hover:underline" onClick={() => setResizeOpen(true)} title={t("เลือกแบบจัดของแต่ละขนาด ดูตัวอย่างก่อนใช้ (ย้อนได้)", "Pick a layout for each size and preview before applying (undoable)")}>{t("สร้างขนาดอื่นจากขนาดนี้", "Make other sizes from this one")}</button>}
         </div>
         {checkBar}
@@ -524,7 +537,8 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       {newModal}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
-      {draft && psOpen && <PsModal open onClose={() => setPsOpen(false)} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} />}
+      {draft && psOpen && <PsModal open onClose={() => { setPsOpen(false); setPsPalette(null); }} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} palette={psPalette} />}
+      {toneModal}
       {copyModal}
       {checkModals}
       {draft && <>

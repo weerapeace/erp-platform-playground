@@ -323,3 +323,27 @@ export async function loadEffects(admin: SupabaseClient, opts: { trash?: boolean
     })),
   };
 }
+
+// ─── รอบ 12: คลังชุดสี (studio_palettes) ───
+/** saved ของแบรนด์ (brandId null = ไม่มีแบรนด์) + preset ทั้งหมด · trash = เฉพาะที่ลบแล้ว */
+export async function loadPalettes(admin: SupabaseClient, opts: { brandId?: string | null; ids?: string[]; trash?: boolean } = {}): Promise<import("@/lib/creative-studio-palette").PaletteRow[]> {
+  const { PALETTES_TABLE, PALETTE_SELECT, cleanPaletteColors } = await import("@/lib/creative-studio-palette");
+  let q = admin.from(PALETTES_TABLE).select(PALETTE_SELECT);
+  q = opts.trash ? q.not("deleted_at", "is", null) : q.is("deleted_at", null);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else if (opts.brandId) q = q.or(`kind.eq.preset,brand_id.eq.${opts.brandId}`);
+  const { data } = await q.order("kind").order("sort_order").order("updated_at", { ascending: false }).limit(300);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const uids = [...new Set(rows.map((r) => r.created_by).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>();
+  if (uids.length) {
+    const { data: u } = await admin.from("user_profiles").select("id, display_name, username").in("id", uids);
+    for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null);
+  }
+  return rows.map((r) => ({
+    id: String(r.id), kind: r.kind === "preset" ? "preset" : "saved", brand_id: (r.brand_id as string | null) ?? null, name: String(r.name ?? ""),
+    colors: cleanPaletteColors(r.colors) ?? [], sort_order: Number(r.sort_order) || 0, source: String(r.source ?? ""),
+    created_by: (r.created_by as string | null) ?? null, created_by_name: typeof r.created_by === "string" ? users.get(r.created_by) ?? null : null,
+    created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: (r.deleted_at as string | null) ?? null,
+  }));
+}

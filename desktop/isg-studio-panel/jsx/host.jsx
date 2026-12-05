@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "1"; }
+function isgVersion() { return "2"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -208,6 +208,73 @@ function isgFinish(layer, L) {
   if (L.visible === false) layer.visible = false;
 }
 
+/* ---------- ชุดสี (Creative Studio รอบ 12) ---------- */
+/** ช่องสี 1 ช่องในแผง Swatches (อยู่ในเครื่อง ไม่อยู่ใน PSD) */
+function isgAddSwatch(name, hex) {
+  var d = new ActionDescriptor(), r = new ActionReference();
+  r.putClass(cid("Clrs")); d.putReference(cid("null"), r);
+  var s = new ActionDescriptor(); s.putString(cid("Nm  "), name); s.putObject(cid("Clr "), cid("RGBC"), isgRgb(hex));
+  d.putObject(cid("Usng"), cid("Clrs"), s);
+  executeAction(cid("Mk  "), d, DialogModes.NO);
+}
+/** ลบช่องสีตามชื่อ (ใช้ในเทสต์ · คืน true ถ้าลบได้) */
+function isgRemoveSwatch(name) {
+  try { var d = new ActionDescriptor(), r = new ActionReference(); r.putName(cid("Clrs"), name); d.putReference(cid("null"), r); executeAction(cid("Dlt "), d, DialogModes.NO); return true; } catch (e) { return false; }
+}
+/** Gradient Map ตัดตามชั้นที่เลือกอยู่ (stops = สีมืด → สว่าง) · ความแรง = ความทึบของชั้น */
+function isgGradientMap(doc, stops, opacity) {
+  var d = new ActionDescriptor(), r = new ActionReference();
+  r.putClass(cid("AdjL")); d.putReference(cid("null"), r);
+  var l = new ActionDescriptor(); l.putBoolean(cid("Grup"), true);
+  var gm = new ActionDescriptor(), g = new ActionDescriptor();
+  g.putString(cid("Nm  "), "ISG Palette"); g.putEnumerated(cid("GrdF"), cid("GrdF"), cid("CstS")); g.putDouble(cid("Intr"), 4096);
+  var cl = new ActionList(), n = stops.length;
+  for (var i = 0; i < n; i++) {
+    var s = new ActionDescriptor();
+    s.putObject(cid("Clr "), cid("RGBC"), isgRgb(stops[i])); s.putEnumerated(cid("Type"), cid("Clry"), cid("UsrS"));
+    s.putInteger(cid("Lctn"), n === 1 ? 0 : Math.round(4096 * i / (n - 1))); s.putInteger(cid("Mdpn"), 50);
+    cl.putObject(cid("Clrt"), s);
+  }
+  g.putList(cid("Clrs"), cl);
+  var tl = new ActionList();
+  for (var k = 0; k < 2; k++) { var t = new ActionDescriptor(); t.putUnitDouble(cid("Opct"), cid("#Prc"), 100); t.putInteger(cid("Lctn"), k * 4096); t.putInteger(cid("Mdpn"), 50); tl.putObject(cid("TrnS"), t); }
+  g.putList(cid("Trns"), tl);
+  gm.putObject(cid("Grad"), cid("Grdn"), g);
+  l.putObject(cid("Type"), cid("GdMp"), gm);
+  d.putObject(cid("Usng"), cid("AdjL"), l);
+  executeAction(cid("Mk  "), d, DialogModes.NO);
+  var adj = doc.activeLayer; adj.name = "ปรับโทนตามชุดสี (Gradient Map)"; adj.opacity = Math.max(1, Math.min(100, opacity));
+  return adj;
+}
+/** P = spec.palette · imgs = ชั้นรูปที่สร้าง → { swatches, bar, toned } */
+function isgPalette(doc, P, imgs, warn) {
+  var out = { swatches: 0, bar: false, toned: 0 };
+  if (P.tone && P.stops && P.stops.length >= 2) {
+    for (var i = 0; i < imgs.length; i++) {
+      try { doc.activeLayer = imgs[i]; isgGradientMap(doc, P.stops, P.tone); out.toned++; } catch (e) { warn.push("ปรับโทนรูป: " + e.message); }
+    }
+  }
+  if (P.bar && P.swatches.length) {
+    try {
+      var W = px(doc.width), H = px(doc.height), sq = Math.max(24, Math.round(Math.min(W, H) * 0.045)), gap = Math.round(sq / 4), m = Math.round(sq / 2);
+      var set = doc.layerSets.add(); set.name = "Palette";
+      for (var j = 0; j < P.swatches.length; j++) {
+        var c = P.swatches[j];
+        var sh = isgShape(doc, "rect", m + j * (sq + gap), m, sq, sq, Math.round(sq / 6), c.hex);
+        sh.name = c.name + " " + c.hex; sh.move(set, ElementPlacement.INSIDE);
+      }
+      try { set.move(doc, ElementPlacement.PLACEATBEGINNING); } catch (e2) { }
+      out.bar = true;
+    } catch (e) { warn.push("แถบสี: " + e.message); }
+  }
+  if (P.addSwatches) {
+    for (var s = 0; s < P.swatches.length; s++) {
+      try { isgAddSwatch(P.swatches[s].name, P.swatches[s].hex); out.swatches++; } catch (e) { warn.push("Swatches: " + e.message); break; }
+    }
+  }
+  return out;
+}
+
 /**
  * spec = PsSpec · files = { url: localPath } (panel downloaded the images) · outPath = where to save the PSD
  * Builds a new document, saves it as PSD and leaves it open for the designer.
@@ -215,7 +282,7 @@ function isgFinish(layer, L) {
 function isgBuild(spec, files, outPath) {
   var oldRU = app.preferences.rulerUnits, oldTU = app.preferences.typeUnits, oldDlg = app.displayDialogs;
   app.preferences.rulerUnits = Units.PIXELS; app.preferences.typeUnits = TypeUnits.PIXELS; app.displayDialogs = DialogModes.NO;
-  var warn = [], made = 0, doc;
+  var warn = [], made = 0, doc, imgs = [], pal = null;
   try {
     doc = app.documents.add(spec.width, spec.height, 72, spec.name, NewDocumentMode.RGB, DocumentFill.TRANSPARENT);
     var bg = doc.activeLayer; bg.name = "พื้นหลัง";
@@ -254,12 +321,12 @@ function isgBuild(spec, files, outPath) {
             var set2 = doc.layerSets.add(); set2.name = L.name;
             var b2 = isgShape(doc, "rect", L.x, L.y, L.w, L.h, 0, "#e2e8f0"); b2.name = "กรอบรูป"; b2.move(set2, ElementPlacement.INSIDE);
             var im = isgPlace(doc, files[L.url]); isgFit(im, L.x, L.y, L.w, L.h, "cover", L.flipX); im.name = L.name;
-            im.move(b2, ElementPlacement.PLACEBEFORE); im.grouped = true;
+            im.move(b2, ElementPlacement.PLACEBEFORE); im.grouped = true; imgs.push(im);
             isgFinish(set2, { name: L.name, rot: L.rot, opacity: L.opacity, visible: L.visible });
             lay = set2;
           } else {
             lay = isgPlace(doc, files[L.url]); isgFit(lay, L.x, L.y, L.w, L.h, "contain", L.flipX);
-            isgFinish(lay, L);
+            isgFinish(lay, L); imgs.push(lay);
           }
         }
         // ทุกชิ้นขึ้นบนสุดของเอกสาร (กันชิ้นถัดไปไปอยู่ในกลุ่มกรอบ/รูปที่เพิ่งสร้าง)
@@ -269,11 +336,12 @@ function isgBuild(spec, files, outPath) {
         }
       } catch (e) { warn.push((L.name || L.t) + ": " + e.message); }
     }
+    if (spec.palette) pal = isgPalette(doc, spec.palette, imgs, warn);
     var f = new File(outPath);
     if (!f.parent.exists) f.parent.create();
     var o = new PhotoshopSaveOptions(); o.layers = true; o.embedColorProfile = true;
     doc.saveAs(f, o, false);
-    return isgJson({ ok: true, layers: made, path: doc.fullName.fsName, warnings: warn });
+    return isgJson({ ok: true, layers: made, path: doc.fullName.fsName, warnings: warn, palette: pal });
   } catch (e) {
     return isgJson({ ok: false, error: String(e.message || e), line: e.line || null, layers: made, warnings: warn });
   } finally {

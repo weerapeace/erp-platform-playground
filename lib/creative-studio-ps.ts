@@ -9,6 +9,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioSize } from "@/lib/creative-studio";
 import { PLACEHOLDER_LABELS, studioScale } from "@/lib/creative-studio-drafts";
 import type { Tone } from "@/lib/tone";
+import { swatchNames, toneStops, type PsPalette } from "@/lib/creative-studio-palette";
 
 export const STUDIO_PS_TABLE = "studio_ps_jobs";
 /** ชื่อแผงในหน้าเชื่อมบัญชีโปรแกรม (lib/desktop-link DESKTOP_APPS) */
@@ -114,6 +115,8 @@ export type PsSpec = {
   /** ฟอนต์ทั้งหมดที่งานนี้ใช้ — แผงเช็กกับเครื่องก่อนสร้าง (ข้อ 5) */
   fonts: string[];
   fallbackFont: string;
+  /** รอบ 12: ชุดสี — Swatches (ชื่อ "<ชุด> · <สี>") · แถบสีกลุ่ม "Palette" มุมงาน · Gradient Map ทับรูป (tone % = ความทึบ · stops มืด→สว่าง) */
+  palette?: { name: string; swatches: { hex: string; name: string }[]; bar: boolean; addSwatches: boolean; tone: number | null; stops: string[] } | null;
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -141,7 +144,7 @@ function isFramePair(a: CardEl, b: CardEl | undefined): b is CardEl {
 }
 
 /** psNames = { <id ฟอนต์อัปโหลด>: ชื่อ PostScript } จากทะเบียนฟอนต์ (ไม่ส่ง = ฟอนต์อัปโหลดใช้ฟอนต์สำรอง) */
-export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "label">, name: string, psNames: Record<string, string> = {}): PsSpec {
+export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "label">, name: string, psNames: Record<string, string> = {}, palette: PsPalette | null = null): PsSpec {
   const s = studioScale(size);
   const P = (n: number) => r1(n * s);
   const layers: PsLayer[] = [];
@@ -192,6 +195,7 @@ export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "la
     v: 1, name, width: size.w, height: size.h,
     bg: { color: hex(doc.bg.color) ?? "#ffffff", url: bgUrl, fit: doc.bg.fit === "contain" ? "contain" : "cover" },
     layers, fonts: [...fonts].sort(), fallbackFont: PS_FALLBACK_FONT,
+    palette: palette ? { name: palette.name, swatches: swatchNames(palette), addSwatches: palette.swatches, bar: palette.bar, tone: palette.tone, stops: toneStops(palette.colors) } : null,
   };
 }
 

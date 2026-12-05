@@ -18,6 +18,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { StudioDraft } from "@/lib/creative-studio-drafts";
 import { psJobStatusInfo, type PsJob } from "@/lib/creative-studio-ps";
+import { docColors, type PaletteColor } from "@/lib/creative-studio-palette";
 import { studioWrite } from "./use-studio";
 
 const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[13px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
@@ -50,8 +51,10 @@ export function usePsJobs(draftId: string | null, open: boolean) {
   return { jobs, setJobs, trash, setTrash, loading, error, reload };
 }
 
-export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone }: {
+export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone, palette = null }: {
   open: boolean; onClose: () => void; draft: StudioDraft; dirty: boolean; canEdit: boolean; canManage: boolean; phone: boolean;
+  /** รอบ 12: ชุดสีจากป๊อปโทนสี (ไม่ส่ง = สีที่แบบร่างใช้) */
+  palette?: PaletteColor[] | null;
 }) {
   const t = useT();
   const toast = useToast();
@@ -60,12 +63,21 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
   const [busy, setBusy] = useState<string | null>(null);
   const [hardJob, setHardJob] = useState<PsJob | null>(null);
   useEffect(() => { if (open) setPicked(draft.sizes.map((s) => s.key)); }, [open, draft.sizes]);
+  // รอบ 12 ข้อ 3–4: ชุดสีใน Photoshop — Swatches + แถบสี เปิดไว้ก่อน · ปรับโทนรูปปิดไว้ (เปิดเองได้)
+  const colors: PaletteColor[] = palette?.length ? palette.slice(0, 10) : docColors(draft.docs).slice(0, 8).map((c) => ({ hex: c.hex, name: "" }));
+  const [pSw, setPSw] = useState(true);
+  const [pBar, setPBar] = useState(true);
+  const [pTone, setPTone] = useState(false);
+  const [pStrength, setPStrength] = useState(35);
+  useEffect(() => { if (open) { setPSw(true); setPBar(true); setPTone(false); } }, [open]);
+  const psPalette = colors.length >= 2 && (pSw || pBar || pTone)
+    ? { name: draft.name, colors, swatches: pSw, bar: pBar, tone: pTone ? pStrength : null } : null;
 
   const send = async () => {
     if (!picked.length) { toast.warning(t("เลือกขนาดอย่างน้อย 1 ขนาด", "Pick at least 1 size")); return; }
     setBusy("send");
     try {
-      const j = await studioWrite<{ data: PsJob[] }>(`/api/studio/drafts/${draft.id}/ps`, "POST", { size_keys: picked });
+      const j = await studioWrite<{ data: PsJob[] }>(`/api/studio/drafts/${draft.id}/ps`, "POST", { size_keys: picked, palette: psPalette });
       const ids = j.data.map((x) => x.id);
       if (!api.trash) api.setJobs((list) => [...j.data, ...list]);
       toast.undo(t(`ส่ง ${ids.length} ขนาดเข้าคิว Photoshop แล้ว — เปิดแผง ISG Studio ใน Photoshop`, `Queued ${ids.length} sizes for Photoshop — open the ISG Studio panel in Photoshop`), async () => {
@@ -114,6 +126,19 @@ export function PsModal({ open, onClose, draft, dirty, canEdit, canManage, phone
               </label>
             ))}
           </div>
+          {colors.length >= 2 && <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2">
+            <div className="mb-1 flex items-center gap-2 text-[12px] font-medium text-slate-700">
+              {t("ชุดสีใน Photoshop", "Palette in Photoshop")}
+              <span className="flex">{colors.map((c) => <span key={c.hex} className="h-4 w-4 first:rounded-l last:rounded-r" style={{ background: c.hex }} title={c.hex} />)}</span>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-700">
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={pSw} onChange={(e) => setPSw(e.target.checked)} />{t("สร้างชุดสีในแผง Swatches", "Add to Swatches")}</label>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={pBar} onChange={(e) => setPBar(e.target.checked)} />{t("วางแถบสีกลุ่ม \"Palette\" ที่มุมงาน", "Palette bar in a corner")}</label>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={pTone} onChange={(e) => setPTone(e.target.checked)} />{t("ปรับโทนรูปให้เข้าชุดสี", "Tone photos to the palette")}</label>
+              {pTone && <span className="inline-flex items-center gap-1.5">{t("ความแรง", "Strength")}<input type="range" min={5} max={100} step={5} value={pStrength} onChange={(e) => setPStrength(Number(e.target.value))} />{pStrength}%</span>}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">{t("ปรับโทนรูป = Gradient Map ทับรูปแต่ละรูป ปรับแรงได้ที่ความทึบของเลเยอร์ · ต้องอัปเดตแผง ISG Studio รุ่น 1.1 ขึ้นไป", "Photo toning = a Gradient Map over each photo (adjust with layer opacity) · needs ISG Studio panel 1.1+")}</p>
+          </div>}
           {dirty && <p className="mt-2 rounded bg-amber-50 p-2 text-[12px] text-amber-800">{t("มีงานที่ยังไม่บันทึก — Photoshop จะได้แบบที่บันทึกล่าสุด (กดบันทึกก่อนถ้าอยากได้งานล่าสุด)", "Unsaved changes — Photoshop gets the last saved version (save first to send the latest)")}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" className="inline-flex h-8 items-center gap-1 rounded-lg bg-violet-600 px-3 text-[13px] font-medium text-white hover:bg-violet-700 disabled:opacity-40" disabled={busy === "send" || !picked.length} onClick={() => void send()}>

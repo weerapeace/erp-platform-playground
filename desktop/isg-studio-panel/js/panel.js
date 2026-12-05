@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "1"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "2"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -137,8 +137,10 @@ async function build(id) {
     var notes = [];
     if (missing.length) notes.push("ไม่มีฟอนต์ " + missing.join(", ") + " ในเครื่อง — ใช้ " + spec.fallbackFont + " แทน");
     warn = warn.concat(r.warnings || []);
+    var pal = r.palette;
+    if (pal) notes.push("ชุดสี: " + [pal.swatches ? pal.swatches + " ช่องใน Swatches" : "", pal.bar ? "แถบสีกลุ่ม Palette" : "", pal.toned ? "ปรับโทน " + pal.toned + " รูป" : ""].filter(Boolean).join(" · "));
     if (warn.length) notes.push("ข้อควรดู: " + warn.slice(0, 4).join(" · "));
-    say("สร้าง PSD แล้ว " + r.layers + " ชั้น · อัปขึ้น ERP แล้ว" + (notes.length ? " · " + notes.join(" · ") : ""), notes.length ? "warn" : "ok");
+    say("สร้าง PSD แล้ว " + r.layers + " ชั้น · อัปขึ้น ERP แล้ว" + (notes.length ? " · " + notes.join(" · ") : ""), (missing.length || warn.length) ? "warn" : "ok");
   } catch (e) {
     if (e.notLinked) { state.linked = false; say(e.message, "bad"); }
     else await fail(e.message);

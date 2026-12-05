@@ -11,6 +11,7 @@
  * สิทธิ์ studio.view (ดู) · studio.edit (เขียน) · audit ทุกการเขียน
  */
 import { NextRequest, NextResponse } from "next/server";
+import { cleanPsPalette } from "@/lib/creative-studio-palette";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   const upIds = [...new Set(doc.els.map((e) => (e.kind === "text" ? e.style?.font ?? "" : "")).filter((f) => f.startsWith("upload:")).map((f) => f.slice(7)))];
   const psNames: Record<string, string> = {};
   if (upIds.length) for (const f of await loadBrandFonts(supabaseAdmin(), { ids: upIds })) if (f.ps_name) psNames[f.id] = f.ps_name;
-  const spec = buildPsSpec(doc, job.size, psFileBase(job.project_name, job.version_no, job.size), psNames);
+  const spec = buildPsSpec(doc, job.size, psFileBase(job.project_name, job.version_no, job.size), psNames, cleanPsPalette(r.before.palette));
   return NextResponse.json({ data: job, spec, error: null });
 }
 

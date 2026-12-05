@@ -178,3 +178,22 @@ Gemini ในศูนย์ AI (ถ้าเจ้าของต้องก�
 - ตาราง `studio_effect_cases` (รูปประจำข้อ) · `studio_effect_reads` (ผลอ่าน · คะแนนอัตโนมัติ · คนตัดสิน · ลบ = ถังขยะ กู้คืนได้) · RLS เปิด ไม่มี policy (ผ่าน API)
 - API: `GET /api/studio/effects` · `PUT /api/studio/effects/<n>` · `POST /api/studio/effects/<n>/read` · `PATCH|DELETE /api/studio/effects/reads/<id>` · audit `studio_effect_case` / `ai_effect_read` / `studio_effect_verdict` / `studio_effect_read_delete|restore`
 - ใช้ศูนย์ AI ตัวเดิม `ai.studio_read_image` (ปิดอยู่ = ปุ่มขึ้นข้อความ 409 · ใส่รูป/ตัดสินเองได้ตามปกติ) · ราคา/รุ่นย้ายไปของกลาง `studioReadModel` / `studioReadPerCallThb` ใน `lib/creative-studio-server.ts`
+
+## รอบ 12 — โทนสี (2026-12-05)
+
+เจ้าของเลือกข้อเสนอ 1–7 (ไม่เอาข้อ 8 ให้ AI อ่านรูปพาเลต — เสียเงิน) + รายละเอียด: ปุ่มข้าง "AI เขียนข้อความ" · เลือกทุกขนาด/ขนาดนี้ · ส่ง PS เปิด Swatches+แถบ ปิดปรับโทน · ทดสอบใน Photoshop จริงก่อนส่ง
+
+- **ปุ่ม "โทนสี"** ในแท็บแบบร่าง (PC: ข้างปุ่ม AI เขียนข้อความ · มือถือ: ปุ่มในแถวล่าง) → ป๊อป `app/tasks/studio/tone-modal.tsx`
+  - แถวบน = สีที่แบบร่างใช้ทุกขนาด (`docColors`) กดสีแล้วเลือกสีใหม่ → ตัวอย่างเปลี่ยนสด · ย้อนกลับ / คืนสีเดิมทั้งหมด
+  - ที่มาของสี 5 แบบ: รูปอ้างอิงที่ AI อ่านแล้ว · ชุดสำเร็จรูป · ดึงจากรูปสินค้า (คิดในเบราว์เซอร์ `extractColors` ไม่ส่งรูปออก) · วางรหัสสี/ลิงก์ Coolors, Adobe Color (`parseHexList`) · คลังของแบรนด์
+  - "จับคู่ทั้งชุด" = `matchPalette` (เรียงตามความสว่าง มืดคู่มืด)
+  - ใช้สีนี้ = `recolorDocs` ทุกขนาด (หรือเฉพาะขนาดนี้) — พื้น · ตัวหนังสือ (ขอบ/เงา/เรือง/ไล่สีคิดจากสีตัวหนังสือจึงตามไปเอง) · กล่อง/เส้น · ชิ้นเวกเตอร์ที่เคยเปลี่ยนสี · ยังไม่บันทึก ย้อนได้จากแจ้งผล
+  - ข้อจำกัด: พื้นที่เป็นรูป / สีในรูปภาพ ไม่เปลี่ยน · ชิ้นเวกเตอร์ที่ไม่เคยเปลี่ยนสีไม่นับ
+- **คลังชุดสี** ตาราง `studio_palettes` (kind `saved` ของแบรนด์ ≤60 ชุด · `preset` ชุดสำเร็จรูป 12 ชุดเริ่มต้น) · API `/api/studio/palettes` + `/[paletteId]`
+  - บันทึก · เปลี่ยนชื่อ · อัปเดตเป็นสีตอนนี้ · ลบลงถัง · กู้คืน · audit `studio_palette_*` (changes) · ชุดสำเร็จรูปแก้ได้เฉพาะ `studio.manage`
+- **Photoshop** ป๊อปส่ง Photoshop มีกล่อง "ชุดสีใน Photoshop" → `studio_ps_jobs.palette` (`cleanPsPalette`) → สเปก `palette` → แผง ISG Studio **1.1** (`isgPalette` ใน host.jsx)
+  - Swatches = ช่องสีชื่อ "<แบบร่าง> · <สี>" (อยู่ในเครื่อง ไม่อยู่ใน PSD) · แถบสี = กลุ่ม "Palette" มุมซ้ายบน · ปรับโทน = Gradient Map ตัดตามรูปแต่ละรูป ความทึบ = ความแรง
+  - ปุ่ม "ส่ง Photoshop พร้อมชุดสีนี้" ในป๊อปโทนสี = เปิดป๊อปส่ง PS โดยตั้งชุดสีให้
+  - เทสต์ Photoshop จริง: `node desktop/isg-studio-panel/tests/palette.test.js` (ลบช่องสีทดสอบเองหลังจบ)
+  - เครื่องที่ยังเป็นแผง 1.0 = ไม่สนใจชุดสี (สร้าง PSD ได้ตามเดิม) → ติดตั้งแผงใหม่จาก `desktop/isg-studio-panel/dist/ISG-Studio` (`node tools/build.js`)
+- เทสต์ `lib/__tests__/creative-studio-round12.test.ts`
