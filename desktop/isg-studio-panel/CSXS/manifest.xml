@@ -2,10 +2,10 @@
 <!-- ISG Studio — Creative Studio รอบ 4 (ERP) · same shape as I-Line Dimension / Louis Template (CEP, not UXP).
      Unsigned → needs PlayerDebugMode=1 (INSTALL.bat sets it). Node is on: the panel talks to the ERP
      and Google Drive through Node https (the page itself would hit CORS). -->
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.isg.studio" ExtensionBundleVersion="1.1.0"
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.isg.studio" ExtensionBundleVersion="1.2.0"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.isg.studio.panel" Version="1.1.0"/>
+    <Extension Id="com.isg.studio.panel" Version="1.2.0"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

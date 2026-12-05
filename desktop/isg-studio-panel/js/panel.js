@@ -4,7 +4,7 @@
    แก้ต่อแล้ว "บันทึก PSD กลับ ERP" = อัปไฟล์ใหม่ (ของเก่ายังอยู่ใน Drive) · "ส่ง PNG ให้ตรวจ" = รูปเข้าคลังกลาง แล้วผูกกับงาน */
 "use strict";
 
-var WANT_HOST = "2"; // must match isgVersion() in jsx/host.jsx
+var WANT_HOST = "3"; // must match isgVersion() in jsx/host.jsx
 var cs = new CSInterface();
 var nodeRequire = typeof require === "function" ? require : window.cep_node.require;
 var path = nodeRequire("path"), fs = nodeRequire("fs"), os = nodeRequire("os");
@@ -13,7 +13,7 @@ var Erp = nodeRequire(path.join(EXT, "js", "erp.js"));
 var LOCAL_FILE = path.join(Erp.HOME, "jobs.json");
 var OUT_ROOT = path.join(os.homedir(), "Documents", "ISG Studio");
 
-var state = { linked: false, name: "", all: false, queue: [], busy: null, msg: "", msgKind: "", active: null };
+var state = { linked: false, name: "", all: false, queue: [], fp: [], busy: null, msg: "", msgKind: "", active: null };
 
 /* ---------- helpers ---------- */
 function $(id) { return document.getElementById(id); }
@@ -72,8 +72,59 @@ function render() {
   });
   $("queue").innerHTML = html;
   $("qcount").textContent = q.length ? "(" + q.length + ")" : "";
+  renderFp();
   renderRecent();
 }
+/* รอบ 13: ชิ้นจาก Freepik ที่ส่งมาจากเว็บ → วางในงานที่เปิดอยู่ (ไม่เก็บไฟล์ในระบบ) */
+var LIC = { free: "ฟรี · ต้องให้เครดิต", premium: "Premium", unknown: "ไม่ทราบสิทธิ์" };
+function renderFp() {
+  var f = state.fp, html = "";
+  f.forEach(function (s) {
+    html += '<div class="row"><div class="grow"><div class="t">' + esc(s.title || ("Freepik #" + s.freepik_id)) + "</div>" +
+      '<div class="s">' + esc((s.project_name || "") + " · " + (LIC[s.license] || "")) + (s.status === "placing" ? " · กำลังวาง" : "") + "</div></div>" +
+      '<button class="go" data-place="' + s.id + '"' + (state.busy ? " disabled" : "") + ">วาง</button></div>";
+  });
+  $("fpq").innerHTML = html || '<div class="empty">ไม่มีชิ้นรอวาง — กด "ส่ง PS" ในหน้า Freepik → Photoshop บนเว็บ</div>';
+  $("fpcount").textContent = f.length ? "(" + f.length + ")" : "";
+  $("fpall").style.display = f.length > 1 ? "inline-block" : "none";
+}
+async function placeFp(id) {
+  if (state.busy) return;
+  var info = await host("isgActiveInfo()");
+  if (!info || !info.open) { say("เปิดไฟล์งานใน Photoshop ก่อน แล้วกด \"วาง\" อีกครั้ง", "warn"); return false; }
+  state.busy = id; render();
+  var ok = false;
+  try {
+    say("ขอลิงก์ดาวน์โหลดจาก Freepik…");
+    var c = await Erp.api("PATCH", "/api/studio/freepik/sends/" + id, { action: "claim", machine: os.hostname() });
+    var s = c.data;
+    say("ดาวน์โหลด…");
+    var file = await Erp.download(c.url, path.join(os.tmpdir(), "isg-studio", "freepik"), "fp-" + s.freepik_id);
+    say("วางในงาน…");
+    var name = "Freepik · " + String(s.title || "ชิ้นส่วน").slice(0, 60) + " #" + s.freepik_id;
+    var r = await host("isgPlaceElement(" + J(file.replace(/\\/g, "/")) + "," + J(name) + ")");
+    try { fs.unlinkSync(file); } catch (e) { }
+    if (!r || !r.ok) throw new Error((r && r.error) || "Photoshop ไม่ตอบ");
+    await Erp.api("PATCH", "/api/studio/freepik/sends/" + id, { action: "done" });
+    say("วาง \"" + (s.title || "ชิ้นส่วน") + "\" ใน " + r.doc + " แล้ว" + (s.license === "free" ? " · ไฟล์ฟรีต้องให้เครดิตผู้สร้าง" : ""), s.license === "free" ? "warn" : "ok");
+    ok = true;
+  } catch (e) {
+    if (e.notLinked) { state.linked = false; say(e.message, "bad"); }
+    else {
+      say("วางไม่สำเร็จ: " + e.message, "bad");
+      try { await Erp.api("PATCH", "/api/studio/freepik/sends/" + id, { action: "fail", error: e.message }); } catch (e2) { }
+    }
+  } finally {
+    state.busy = null;
+    await refresh(true);
+  }
+  return ok;
+}
+async function placeAllFp() {
+  var ids = state.fp.filter(function (s) { return s.status === "queued"; }).map(function (s) { return s.id; });
+  for (var i = 0; i < ids.length; i++) { if (!(await placeFp(ids[i]))) break; }
+}
+
 function renderRecent() {
   var m = readLocal(), ids = Object.keys(m).sort(function (a, b) { return String(m[b].at).localeCompare(String(m[a].at)); }).slice(0, 8), html = "";
   ids.forEach(function (id) {
@@ -95,6 +146,7 @@ async function refresh(quiet) {
   try {
     var j = await Erp.api("GET", "/api/studio/ps" + (state.all ? "?all=1" : ""));
     state.queue = j.data || [];
+    try { var f = await Erp.api("GET", "/api/studio/freepik/sends?queue=1" + (state.all ? "&all=1" : "")); state.fp = f.data || []; } catch (ef) { state.fp = []; }
     if (j.me && j.me.name) state.name = j.me.name;
     if (!quiet) say("");
   } catch (e) {
@@ -235,6 +287,8 @@ document.addEventListener("click", function (ev) {
   else if (t.dataset.save) saveBack(t.dataset.save);
   else if (t.dataset.png) sendPng(t.dataset.png);
   else if (t.dataset.open) openLocal(t.dataset.open);
+  else if (t.dataset.place) placeFp(t.dataset.place);
+  else if (t.id === "fpall") placeAllFp();
 });
 
 loadHost().then(function () { refresh(); });

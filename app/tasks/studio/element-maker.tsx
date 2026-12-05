@@ -3,7 +3,7 @@
 /**
  * 🎨 Creative Studio รอบ 8 — ป๊อปทำ "ป้าย/สติกเกอร์" ใส่กล่อง (เจ้าของเลือก 2026-12-04: ทำในเว็บ)
  *   ① ให้ AI สร้าง (ศูนย์ AI "ai.studio_element_art" · ปิดอยู่ = โหมด prompt คัดลอกไป ChatGPT แล้ววางรูปกลับ)
- *   ② หาใน Freepik — เปิดหน้าค้นหาบนเว็บ Freepik/Flaticon (ฟรี) แล้วลากไฟล์ที่โหลดมาวาง · ถ้าเชื่อม Freepik API แล้ว ค้น+ดึงในป๊อปได้เลย
+ *   ② หาใน Freepik — เปิดหน้าค้นหาบนเว็บ Freepik/Flaticon (ฟรี) แล้วลากไฟล์ที่โหลดมาวาง · ถ้าเชื่อม Freepik API แล้ว ค้นแล้ว "ส่ง PS" ตรง (รอบ 13 · ไม่เก็บไฟล์)
  *   ③ เลือกจากป้ายที่ทำไว้แล้วในโปรเจกต์
  *   เลือกแล้วคืน r2_key ให้กล่อง · ป้ายที่ทำไว้ลบ/กู้ได้ที่รายการ (ถังขยะ) · ทุกการเพิ่มย้อนได้จากแจ้งผลมุมจอ
  */
@@ -17,7 +17,8 @@ import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { AiModeSwitch, AiPromptPanel, useAiPrompt } from "@/components/ai-prompt-mode";
 import { apiFetch } from "@/lib/api";
 import type { TypeItem } from "@/lib/creative-studio-type";
-import { ELEMENT_STYLES, STUDIO_ELEMENT_KEY, elementPrompt, freepikSearchUrl, type FreepikHit } from "@/lib/creative-studio-elements";
+import { ELEMENT_STYLES, STUDIO_ELEMENT_KEY, elementPrompt, freepikSearchUrl } from "@/lib/creative-studio-elements";
+import { FreepikPs } from "./freepik-ps";
 import { studioWrite } from "./use-studio";
 import { useTypeItems } from "./use-type";
 
@@ -87,30 +88,10 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
 
   // ── Freepik API (ถ้าเชื่อมแล้ว) ──
   const [fp, setFp] = useState<{ available: boolean; reason: string | null } | null>(null);
-  const [hits, setHits] = useState<FreepikHit[] | null>(null);
   useEffect(() => {
     if (!open || tab !== "freepik" || fp) return;
     apiFetch("/api/studio/freepik").then((r) => r.json()).then((j) => setFp(j.data ?? { available: false, reason: null })).catch(() => setFp({ available: false, reason: null }));
   }, [open, tab, fp]);
-  const searchFp = async () => {
-    if (!what.trim()) return;
-    setBusy("fp");
-    try {
-      const r = await apiFetch(`/api/studio/freepik?term=${encodeURIComponent(what.trim())}`);
-      const j = await r.json();
-      if (!r.ok || j.error) throw new Error(j.error || "ค้นไม่สำเร็จ");
-      setHits(j.data.hits ?? []);
-    } catch (e) { toast.error((e as Error).message); }
-    finally { setBusy(null); }
-  };
-  const takeFp = async (h: FreepikHit) => {
-    setBusy("fp");
-    try {
-      const j = await studioWrite<{ data: TypeItem[] }>("/api/studio/freepik", "POST", { project_id: projectId, id: h.id, words: h.title || what });
-      added(j.data, t("ดึงไฟล์จาก Freepik แล้ว", "Downloaded from Freepik"));
-    } catch (e) { toast.error((e as Error).message); }
-    finally { setBusy(null); }
-  };
 
   const tabBtn = (k: Tab, icon: string, label: string) => (
     <button type="button" onClick={() => setTab(k)} aria-pressed={tab === k}
@@ -182,21 +163,7 @@ export function ElementMaker({ projectId, open, onClose, onPick, colors = [], mo
               <p className="mt-1 text-amber-700">{t("ไฟล์ฟรีของ Freepik ต้องใส่เครดิตผู้สร้างเมื่อเอาไปใช้", "Free Freepik files require crediting the author")}</p>
             </div>
             {fp?.available ? (
-              <div className="space-y-2">
-                <button type="button" onClick={() => void searchFp()} disabled={!!busy || !what.trim()} className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-white disabled:opacity-50">
-                  <Icon name="search" /> {busy === "fp" ? t("กำลังค้น…", "Searching…") : t("ค้นในป๊อปนี้ (Freepik API)", "Search here (Freepik API)")}
-                </button>
-                {hits && (!hits.length ? <p className="text-xs text-slate-400">{t("ไม่เจอ ลองคำอื่น (ภาษาอังกฤษเจอง่ายกว่า)", "Nothing found — try other (English) words")}</p> : (
-                  <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-                    {hits.map((h) => (
-                      <button key={h.id} type="button" onClick={() => void takeFp(h)} disabled={!!busy} title={h.title}
-                        className="aspect-square overflow-hidden rounded-lg border border-slate-200 bg-[conic-gradient(#eee_25%,#fff_0_50%,#eee_0_75%,#fff_0)] bg-[length:16px_16px] p-1 hover:border-violet-400">
-                        <img src={h.thumb} alt={h.title} className="h-full w-full object-contain" loading="lazy" />
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
+              <div className="border-t border-slate-100 pt-2"><FreepikPs projectId={projectId} initialTerm={what} phone={phone} /></div>
             ) : fp && <p className="text-[11px] text-slate-400">{t("ค้นในป๊อปได้เมื่อเชื่อม Freepik API (ผู้ดูแลตั้งค่า)", "In-app search works once Freepik API is connected (admin)")}</p>}
           </div>
         )}

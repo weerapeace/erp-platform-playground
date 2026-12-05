@@ -347,3 +347,35 @@ export async function loadPalettes(admin: SupabaseClient, opts: { brandId?: stri
     created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: (r.deleted_at as string | null) ?? null,
   }));
 }
+
+// ─── รอบ 13: Freepik เข้า Photoshop (studio_freepik_sends · ไม่เก็บไฟล์) ───
+export async function loadFreepikSends(admin: SupabaseClient, opts: { projectId?: string; ids?: string[]; queueFor?: string | null; allQueue?: boolean; trash?: boolean } = {}): Promise<import("@/lib/creative-studio-freepik").FreepikSend[]> {
+  const { FREEPIK_SENDS_TABLE } = await import("@/lib/creative-studio-freepik");
+  let q = admin.from(FREEPIK_SENDS_TABLE).select("*");
+  q = opts.trash ? q.not("deleted_at", "is", null) : q.is("deleted_at", null);
+  if (opts.ids) q = q.in("id", opts.ids);
+  else if (opts.projectId) q = q.eq("project_id", opts.projectId);
+  if (opts.queueFor !== undefined || opts.allQueue) {
+    q = q.in("status", ["queued", "placing"]);
+    if (!opts.allQueue && opts.queueFor) q = q.eq("requested_by", opts.queueFor);
+  }
+  const { data } = await q.order("created_at", { ascending: false }).limit(100);
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const uids = [...new Set(rows.flatMap((r) => [r.requested_by, r.claimed_by]).filter((x): x is string => typeof x === "string"))];
+  const pids = [...new Set(rows.map((r) => r.project_id).filter((x): x is string => typeof x === "string"))];
+  const users = new Map<string, string | null>(), projects = new Map<string, string>();
+  await Promise.all([
+    uids.length ? admin.from("user_profiles").select("id, display_name, username").in("id", uids).then(({ data: u }) => { for (const x of (u ?? []) as { id: string; display_name: string | null; username: string | null }[]) users.set(x.id, x.display_name || x.username || null); }) : null,
+    pids.length ? admin.from(STUDIO_TABLE).select("id, name").in("id", pids).then(({ data: p }) => { for (const x of (p ?? []) as { id: string; name: string }[]) projects.set(x.id, x.name); }) : null,
+  ]);
+  const s = (v: unknown) => (typeof v === "string" ? v : null);
+  return rows.map((r) => ({
+    id: String(r.id), project_id: s(r.project_id), project_name: s(r.project_id) ? projects.get(r.project_id as string) ?? null : null,
+    freepik_id: String(r.freepik_id), kind: r.kind === "png" ? "png" : "icon", title: String(r.title ?? ""), thumb_url: s(r.thumb_url), page_url: s(r.page_url),
+    author: s(r.author), license: r.license === "free" || r.license === "premium" ? r.license : "unknown",
+    status: (["queued", "placing", "done", "failed", "cancelled"].includes(String(r.status)) ? r.status : "queued") as import("@/lib/creative-studio-freepik").SendStatus,
+    requested_by: s(r.requested_by), requested_by_name: s(r.requested_by) ? users.get(r.requested_by as string) ?? null : null,
+    claimed_by_name: s(r.claimed_by) ? users.get(r.claimed_by as string) ?? null : null, claimed_at: s(r.claimed_at),
+    machine: s(r.machine), error: s(r.error), created_at: String(r.created_at), updated_at: String(r.updated_at), deleted_at: s(r.deleted_at),
+  }));
+}

@@ -38,6 +38,7 @@ import { useReferences } from "./use-references";
 import { PsModal } from "./ps-jobs";
 import { CopySetsModal } from "./copy-sets";
 import { ToneModal } from "./tone-modal";
+import { FreepikPsModal } from "./freepik-ps";
 import type { PaletteColor } from "@/lib/creative-studio-palette";
 import { uploadedOf, useBrandFonts } from "./use-type";
 import { useT } from "@/components/i18n";
@@ -96,6 +97,8 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
   /** รอบ 12: โทนสี · ชุดสีที่ส่งต่อให้ป๊อป Photoshop */
   const [toneOpen, setToneOpen] = useState(false);
   const [psPalette, setPsPalette] = useState<PaletteColor[] | null>(null);
+  /** รอบ 13: Freepik → Photoshop */
+  const [fpOpen, setFpOpen] = useState(false);
 
   const draft = drafts.find((d) => d.id === selId) ?? null;
   useEffect(() => {
@@ -456,6 +459,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
           {can.edit && <button type="button" className={btn} onClick={() => setToneOpen(true)}><Icon name="palette" /> {t("โทนสี", "Colours")}</button>}
           <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : t("บันทึกรูป", "Save images")}</button>
           <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))}><Icon name="design" /> {t("ส่งไป Photoshop", "Send to Photoshop")}</button>
+          {can.edit && <button type="button" className={btn} onClick={() => setFpOpen(true)}><Icon name="search" /> {t("Freepik → PS", "Freepik → PS")}</button>}
           {statusButtons}
         </div>
         {dirty && <div className="flex gap-2"><SaveButton onSave={save} block label={t("บันทึกงาน", "Save work")} /><button type="button" className={btn} onClick={discard}>{t("ทิ้งที่แก้", "Discard changes")}</button></div>}
@@ -466,6 +470,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
         {draft && psOpen && <PsModal open onClose={() => { setPsOpen(false); setPsPalette(null); }} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone palette={psPalette} />}
         {copyModal}
         {toneModal}
+        {fpOpen && <FreepikPsModal open onClose={() => setFpOpen(false)} projectId={project.id} phone />}
         {checkModals}
       </div>
     );
@@ -513,6 +518,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
               <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("png", () => void exportAll("png"))}><Icon name="download" /> {busy === "png" ? t("กำลังสร้าง…", "Creating…") : "PNG"}</button>
               <button type="button" className={btn} disabled={busy === "png"} onClick={() => guardChecks("jpg", () => void exportAll("jpg"))}>JPG</button>
               <button type="button" className={btn} onClick={() => guardChecks("photoshop", () => setPsOpen(true))} title={t("ส่งไปทำต่อใน Photoshop เป็น PSD แก้ได้ทีละชั้น", "Continue in Photoshop as a layered, editable PSD")}><Icon name="design" /> Photoshop</button>
+              {can.edit && <button type="button" className={btn} onClick={() => setFpOpen(true)} title={t("ค้นชิ้นตกแต่งจาก Freepik แล้วส่งเข้า Photoshop ตรง (ไม่เก็บไฟล์ในระบบ)", "Find Freepik decorations and send them straight into Photoshop (not stored in the ERP)")}><Icon name="search" /> Freepik → PS</button>}
               {can.edit && <button type="button" className={btn} onClick={() => setTplOpen(true)} title={t("บันทึกแบบร่างนี้เป็นแม่แบบของแบรนด์", "Save this draft as a brand template")}><Icon name="bookmark" /> {t("เป็นแม่แบบ", "As template")}</button>}
               {statusButtons}
               {can.edit && <button type="button" className={`${btn} text-rose-600`} onClick={() => setDelOpen(true)}><Icon name="trash" /></button>}
@@ -539,6 +545,7 @@ export function DraftBoard({ project, phone, defaultSizes, insert = null, onInse
       {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} drafts={drafts} docsOf={docsOf} initialB={draft?.id ?? null} />}
       {draft && psOpen && <PsModal open onClose={() => { setPsOpen(false); setPsPalette(null); }} draft={draft} dirty={dirty} canEdit={can.edit} canManage={can.manage} phone={false} palette={psPalette} />}
       {toneModal}
+      {fpOpen && <FreepikPsModal open onClose={() => setFpOpen(false)} projectId={project.id} phone={false} />}
       {copyModal}
       {checkModals}
       {draft && <>

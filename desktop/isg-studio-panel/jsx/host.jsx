@@ -4,7 +4,7 @@
    number is already in pixels; layers are bottom → top.
    isgVersion() must match WANT_HOST in js/panel.js (the panel reloads this file when it differs). */
 
-function isgVersion() { return "2"; }
+function isgVersion() { return "3"; }
 
 /* ---------- tiny JSON writer (ExtendScript has no JSON) ---------- */
 function isgJson(v) {
@@ -346,6 +346,29 @@ function isgBuild(spec, files, outPath) {
     return isgJson({ ok: false, error: String(e.message || e), line: e.line || null, layers: made, warnings: warn });
   } finally {
     app.preferences.rulerUnits = oldRU; app.preferences.typeUnits = oldTU; app.displayDialogs = oldDlg;
+  }
+}
+
+/* ---------- Freepik เข้า Photoshop ตรง (Creative Studio รอบ 13) ---------- */
+/** วางไฟล์เป็นเลเยอร์ในเอกสารที่เปิดอยู่ — ใหญ่เกิน 40% ของด้านสั้นย่อลง · วางกลางงาน · ตั้งชื่อเลเยอร์ */
+function isgPlaceElement(file, name) {
+  if (!app.documents.length) return isgJson({ ok: false, error: "ยังไม่ได้เปิดงานใน Photoshop — เปิดไฟล์งานก่อนแล้วกดวางอีกครั้ง" });
+  var oldRU = app.preferences.rulerUnits, oldDlg = app.displayDialogs;
+  app.preferences.rulerUnits = Units.PIXELS; app.displayDialogs = DialogModes.NO;
+  try {
+    var doc = app.activeDocument;
+    var lay = isgPlace(doc, file);
+    var W = px(doc.width), H = px(doc.height), b = lay.bounds, bw = px(b[2]) - px(b[0]), bh = px(b[3]) - px(b[1]);
+    var max = Math.min(W, H) * 0.4;
+    if (bw > 0 && bh > 0 && Math.max(bw, bh) > max) { var k = max / Math.max(bw, bh); lay.resize(k * 100, k * 100, AnchorPosition.MIDDLECENTER); }
+    b = lay.bounds;
+    lay.translate(W / 2 - (px(b[0]) + px(b[2])) / 2, H / 2 - (px(b[1]) + px(b[3])) / 2);
+    try { lay.name = name; } catch (e) { }
+    return isgJson({ ok: true, doc: doc.name, layer: lay.name });
+  } catch (e) {
+    return isgJson({ ok: false, error: String(e.message || e) });
+  } finally {
+    app.preferences.rulerUnits = oldRU; app.displayDialogs = oldDlg;
   }
 }
 

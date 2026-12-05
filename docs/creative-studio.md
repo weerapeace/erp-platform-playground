@@ -197,3 +197,15 @@ Gemini ในศูนย์ AI (ถ้าเจ้าของต้องก�
   - เทสต์ Photoshop จริง: `node desktop/isg-studio-panel/tests/palette.test.js` (ลบช่องสีทดสอบเองหลังจบ)
   - เครื่องที่ยังเป็นแผง 1.0 = ไม่สนใจชุดสี (สร้าง PSD ได้ตามเดิม) → ติดตั้งแผงใหม่จาก `desktop/isg-studio-panel/dist/ISG-Studio` (`node tools/build.js`)
 - เทสต์ `lib/__tests__/creative-studio-round12.test.ts`
+
+## รอบ 13 — Freepik เข้า Photoshop ตรง (2026-12-05)
+
+- **ใช้ทำอะไร:** ค้นไอคอน/สติกเกอร์ หรือ PNG พื้นใสจาก Freepik ในหน้าแบบร่าง (ปุ่ม "Freepik → PS") หรือในตัวทำชิ้นส่วน → กด "ส่ง PS" → แผง ISG Studio ใน Photoshop โหลดไฟล์เองแล้ววางกลางเอกสารที่เปิดอยู่ (ไม่เกิน 40% ของด้านสั้น · ชื่อเลเยอร์ `Freepik · <ชื่อ> #<id>`)
+- **ไม่เก็บไฟล์ใน R2:** ตาราง `studio_freepik_sends` เก็บแค่ ID · ชื่อ · ลิงก์รูปย่อ · สิทธิ์ใช้ · สถานะ · ลิงก์ดาวน์โหลดขอใหม่ทุกครั้งตอนแผงรับงาน (claim) และไม่บันทึก
+- **คำค้น:** เติมคำให้อัตโนมัติ (ไอคอน + "sticker" · PNG + "isolated single") และกรองเฉพาะ PNG พื้นใส — `enrichTerm` / `freepikSearchApi`
+- **ป้ายสิทธิ์ใช้** ทุกชิ้น: ฟรี (ต้องให้เครดิต) · Premium · ไม่ทราบ — `LICENSE_INFO`
+- **ประวัติ:** สถานะ รอ → กำลังวาง → วางแล้ว / ไม่สำเร็จ / ยกเลิก · ส่งซ้ำ · ยกเลิก · ลบลงถังขยะ (ย้อนกลับได้) · กู้คืน · แผงที่รับไปแล้วเงียบเกิน 10 นาที เครื่องอื่นรับต่อได้ — ทุกการเปลี่ยนลง audit (`studio_freepik_send*`)
+- **เปิดใช้:** ต้องใส่ `FREEPIK_API_KEY` + เปิดบริการ `freepik.search` ในศูนย์บริการเสียเงิน — ยังไม่เปิด = ทุกเส้นตอบ 409 พร้อมเหตุผลภาษาคน · คิดใช้ตอนแผงขอลิงก์ดาวน์โหลด
+- **แผง:** host.jsx `isgPlaceElement` (isgVersion 3) · panel.js หัวข้อ "ชิ้นจาก Freepik" (วางทีละชิ้น / วางทั้งหมด) · manifest 1.2.0 · ตัวติดตั้งรวมรอบ 12+13: `desktop/isg-studio-panel/dist/ISG-Studio/INSTALL.bat`
+- **ไฟล์:** `lib/creative-studio-freepik.ts` (กติกา + เทสต์ `lib/__tests__/creative-studio-round13.test.ts`) · `lib/creative-studio-freepik-server.ts` (ด่าน) · `app/api/studio/freepik/sends/**` · `app/tasks/studio/freepik-ps.tsx`
+- **ข้อจำกัด:** ทดสอบกับ Freepik API จริงยังไม่ได้ (ยังไม่มีคีย์) · ทดสอบการวางใน Photoshop จริงผ่านแล้ว (`tests/freepik.test.js`)

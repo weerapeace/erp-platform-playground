@@ -1,7 +1,9 @@
 /**
  * 🎨 Creative Studio รอบ 8 — Freepik API (ไอคอน/สติกเกอร์ PNG) · ปิดไว้จนเจ้าของสมัคร Freepik + ใส่ FREEPIK_API_KEY + เปิด "freepik.search" ที่ศูนย์ AI
  * GET  /api/studio/freepik            → { data: { available, reason } }
- * GET  /api/studio/freepik?term=...   → { data: { hits: FreepikHit[] } }  ค้นไอคอน/สติกเกอร์
+ * GET  /api/studio/freepik?term=...&kind=icon|png → { data: { hits: FreepikResult[] } }  ค้นไอคอน/สติกเกอร์ หรือ PNG พื้นใส
+ *   รอบ 13: เติมคำค้นให้ได้ภาพเดี่ยว (enrichTerm) + ป้ายสิทธิ์ใช้ · หน้าเว็บใช้ "ส่ง PS" (/api/studio/freepik/sends) ไม่เก็บไฟล์
+ *   POST ด้านล่าง (ดึงไฟล์เก็บ R2 แบบรอบ 8) ไม่มีปุ่มเรียกแล้ว — เจ้าของสั่งให้ Freepik ไป Photoshop อย่างเดียว
  * POST /api/studio/freepik  { project_id, id, words? }  → ดาวน์โหลด PNG → เก็บเป็นป้าย/สติกเกอร์ของโปรเจกต์ (studio_type_items kind=element source=freepik)
  * ยังไม่เปิด = ใช้ปุ่ม "หาใน Freepik" (เปิดหน้าเว็บค้นหา ฟรี) แล้วลากไฟล์กลับแทน
  * สิทธิ์ studio.edit · audit · log การใช้ที่ศูนย์ AI
@@ -12,10 +14,12 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { r2PutObject } from "@/lib/r2";
-import { logServiceUse, serviceAccess, serviceOn } from "@/lib/paid-services-server";
+import { logServiceUse } from "@/lib/paid-services-server";
+import { FREEPIK_THB_PER_DOWNLOAD, freepikApiKey, freepikGate } from "@/lib/creative-studio-freepik-server";
 import { STUDIO_EDIT, STUDIO_TABLE, isUuid } from "@/lib/creative-studio";
 import { STUDIO_TYPE_TABLE } from "@/lib/creative-studio-type";
-import { cleanFreepikHits, cleanFreepikTerm, cleanWhat } from "@/lib/creative-studio-elements";
+import { cleanFreepikTerm, cleanWhat } from "@/lib/creative-studio-elements";
+import { cleanFreepikResults, freepikSearchApi, isFreepikKind } from "@/lib/creative-studio-freepik";
 import { loadTypeItems } from "@/lib/creative-studio-server";
 
 export const dynamic = "force-dynamic";
@@ -23,30 +27,25 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 const API = "https://api.freepik.com/v1";
-/** ค่าโดยประมาณต่อการดาวน์โหลด 1 ไฟล์ (บาท) — ปรับตามแพ็กเกจที่สมัครจริง */
-const THB_PER_DOWNLOAD = 1;
+const THB_PER_DOWNLOAD = FREEPIK_THB_PER_DOWNLOAD;
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
-const apiKey = () => process.env.FREEPIK_API_KEY?.trim() || "";
-
-async function gate(request: Request): Promise<string | null> {
-  if (!apiKey()) return "ยังไม่ได้เชื่อม Freepik (ต้องสมัคร Freepik API แล้วให้ผู้ดูแลใส่ FREEPIK_API_KEY) — ใช้ปุ่ม \"หาใน Freepik\" แล้วลากไฟล์กลับแทนได้";
-  if (!(await serviceOn("freepik.search"))) return "ผู้ดูแลปิด Freepik ไว้ — ใช้ปุ่ม \"หาใน Freepik\" แล้วลากไฟล์กลับแทนได้";
-  if (!(await serviceAccess("freepik.search", { request }))) return "คุณยังไม่ได้รับสิทธิ์ใช้ Freepik — ขอผู้ดูแลที่ศูนย์ AI";
-  return null;
-}
+const apiKey = freepikApiKey;
+const gate = freepikGate;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
   const reason = await gate(request);
-  const term = cleanFreepikTerm(new URL(request.url).searchParams.get("term"));
+  const sp = new URL(request.url).searchParams;
+  const term = cleanFreepikTerm(sp.get("term"));
+  const kind = isFreepikKind(sp.get("kind")) ? (sp.get("kind") as "icon" | "png") : "icon";
   if (!term) return NextResponse.json({ data: { available: !reason, reason }, error: null });
   if (reason) return NextResponse.json({ data: null, error: reason, prompt_mode: true }, { status: 409 });
   try {
-    const url = `${API}/icons?term=${encodeURIComponent(term)}&per_page=24&order=relevance`;
+    const url = freepikSearchApi(term, kind);
     const r = await fetch(url, { headers: { "x-freepik-api-key": apiKey(), "Accept-Language": "en-US" }, signal: AbortSignal.timeout(15000), cache: "no-store" });
     const j = await r.json().catch(() => null);
     if (!r.ok) { console.error("[studio/freepik search]", r.status, j); return bad("ค้น Freepik ไม่สำเร็จ ลองใหม่อีกครั้ง", 502); }
-    return NextResponse.json({ data: { hits: cleanFreepikHits(j) }, error: null });
+    return NextResponse.json({ data: { hits: cleanFreepikResults(j, kind) }, error: null });
   } catch (e) {
     console.error("[studio/freepik search]", e);
     return bad("ค้น Freepik ไม่สำเร็จ ลองใหม่อีกครั้ง", 502);
