@@ -7,6 +7,7 @@
  *   เพิ่มรูป: ลากวาง · Ctrl+V · ลิงก์รูป · คลังกลาง · กล้อง (ไม่อัปซ้ำ — คลังกลางเช็กไฟล์ซ้ำให้)
  *   ทุกการแก้/ลบ/เรียง/อ่านใหม่ ย้อนได้จากแจ้งผลมุมจอ · ลบ = ถังขยะ
  *   รอบ 8: "+ กล่อง" เลือกชนิดก่อน · กด Delete ลบกล่องที่เลือก (ย้อนได้) · ใส่ของจริงลงกล่อง (zone-fill.tsx)
+ *   รอบ 9: ตั้งค่ากล่องละเอียด · ที่แก้จากผล AI · เทียบโมเดล · สรุปการแก้ (read-extras.tsx)
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
@@ -29,6 +30,7 @@ import {
 import { studioWrite } from "./use-studio";
 import { useReferences } from "./use-references";
 import { ZoneFillPanel, ZoneTypeMenu } from "./zone-fill";
+import { CompareModal, ReadEdits, ReadStatsModal, ZoneDetails, useRefReads } from "./read-extras";
 import type { ZoneType } from "@/lib/creative-studio-refs";
 
 const img = (key: string | null, w = 1600) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
@@ -228,7 +230,7 @@ export function ReferenceBoard({ projectId, phone }: { projectId: string; phone:
       editable={editable} phone={phone} selZone={selZone} setSelZone={setSelZone}
       dirty={dirty} onSave={save} onReset={() => { setDraft(baseResult); setSrcDraft(sel.source_url ?? ""); }}
       onRead={askRead} reading={reading} onTrash={() => void trashRef(sel)}
-      projectId={projectId} onAddZone={addZoneOf} onRemoveZone={removeZone} />
+      projectId={projectId} onAddZone={addZoneOf} onRemoveZone={removeZone} canManage={can.manage} onRefUpdated={api.upsert} />
   );
 
   return (
@@ -440,12 +442,13 @@ function BigImage({ ref_, result, zoom, editBoxes, selZone, setSelZone, setDraft
 }
 
 // ─── แผงผลอ่าน / ปรับ (PC ขวา · มือถือแผ่นล่าง) ────────────────────────────
-function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phone, selZone, setSelZone, dirty, onSave, onReset, onRead, reading, onTrash, projectId, onAddZone, onRemoveZone }: {
+function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phone, selZone, setSelZone, dirty, onSave, onReset, onRead, reading, onTrash, projectId, onAddZone, onRemoveZone, canManage, onRefUpdated }: {
   ref_: StudioRef; draft: RefAiResult; setDraft: (f: (d: RefAiResult) => RefAiResult) => void;
   srcDraft: string; setSrcDraft: (v: string) => void; editable: boolean; phone: boolean;
   selZone: number | null; setSelZone: (i: number | null) => void;
   dirty: boolean; onSave: () => Promise<void>; onReset: () => void; onRead: () => void; reading: boolean; onTrash: () => void;
   projectId: string; onAddZone: (t: ZoneType) => void; onRemoveZone: (i: number) => void;
+  canManage: boolean; onRefUpdated: (r: StudioRef) => void;
 }) {
   const toast = useToast();
   const t = useT();
@@ -453,10 +456,15 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
   const setP = (i: number, p: Partial<{ hex: string; name: string }>) => setDraft((d) => ({ ...d, palette: d.palette.map((c, k) => (k === i ? { ...c, ...p } : c)) }));
   const setZ = (i: number, p: Partial<RefZone>) => setDraft((d) => ({ ...d, zones: d.zones.map((z, k) => (k === i ? { ...z, ...p } : z)) }));
   const setF = (i: number, p: Partial<{ name: string; role: string }>) => setDraft((d) => ({ ...d, fonts: d.fonts.map((f, k) => (k === i ? { ...f, ...p } : f)) }));
+  // รอบ 9: ผลอ่านทุกครั้ง + ที่คนแก้ + คลังฟอนต์ (รวมฟอนต์แบรนด์)
+  const rr = useRefReads(ref_.id, `${ref_.ai_read_at ?? ""}|${ref_.ai_edited_at ?? ""}|${ref_.ai_model ?? ""}`);
+  const libFonts = rr.data?.fonts?.length ? rr.data.fonts : FONT_NAMES;
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const fontOptions = useMemo(() => {
-    const extra = draft.fonts.map((f) => f.name).filter((n) => !FONT_NAMES.includes(n));
-    return [...FONT_NAMES, ...extra].map((n) => ({ value: n, label: n }));
-  }, [draft.fonts]);
+    const extra = draft.fonts.map((f) => f.name).filter((n) => !libFonts.includes(n));
+    return [...libFonts, ...extra].map((n) => ({ value: n, label: n }));
+  }, [draft.fonts, libFonts]);
   const src = cleanSourceUrl(srcDraft);
   const copy = (hex: string) => { void navigator.clipboard?.writeText(hex).then(() => toast.success(t(`คัดลอก ${hex} แล้ว`, `Copied ${hex}`))).catch(() => {}); };
 
@@ -473,7 +481,27 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
           <button type="button" onClick={onTrash} title={t("ย้ายรูปนี้ไปถังขยะ", "Move this image to trash")} aria-label={t("ย้ายรูปนี้ไปถังขยะ", "Move this image to trash")} className="rounded-lg border border-slate-300 p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Icon name="trash" /></button>
         )}
       </div>
-      {ref_.ai_read_at && <p className="-mt-2 text-[11px] text-slate-400">{t("อ่านโดย AI", "Read by AI")}{ref_.ai_edited_at ? t(" · คนแก้แล้ว", " · edited by a person") : ""}</p>}
+      {ref_.ai_read_at && <p className="-mt-2 text-[11px] text-slate-400">{t("อ่านโดย AI", "Read by AI")}{ref_.ai_model ? ` (${ref_.ai_model})` : ""}{ref_.ai_edited_at ? t(" · คนแก้แล้ว", " · edited by a person") : ""}</p>}
+      {ref_.ai_read_at && (
+        <details className="-mt-2 rounded-lg border border-slate-200 px-2 py-1.5">
+          <summary className="flex cursor-pointer items-center gap-1 text-xs text-slate-600">
+            <Icon name="history" /> {t("ที่แก้จากผล AI", "Edited from the AI result")}
+            {!!rr.data?.changes.length && <span className="rounded-full bg-violet-100 px-1.5 text-[10px] text-violet-700">{rr.data.changes.length}</span>}
+          </summary>
+          <div className="mt-1.5 space-y-2">
+            {rr.error ? <p className="text-[11px] text-rose-600">{rr.error}</p> : <ReadEdits changes={rr.data?.changes ?? []} />}
+            <div className="flex flex-wrap gap-2">
+              {editable && canManage && (
+                <button type="button" onClick={() => setCompareOpen(true)} className="inline-flex items-center gap-1 rounded border border-violet-200 bg-violet-50 px-2 py-1 text-[11px] text-violet-700 hover:bg-violet-100"><Icon name="sparkles" /> {t("เทียบโมเดล", "Compare models")}</button>
+              )}
+              <button type="button" onClick={() => setStatsOpen(true)} className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50"><Icon name="chart-bar" /> {t("สรุปการแก้ทั้งหมด", "Edit summary (all)")}</button>
+            </div>
+          </div>
+        </details>
+      )}
+      {compareOpen && <CompareModal open onClose={() => setCompareOpen(false)} ref_={ref_} reads={rr.data?.reads ?? []} dirty={dirty}
+        onApplied={(r, reload) => { onRefUpdated(r); if (reload) void rr.reload(); }} />}
+      {statsOpen && <ReadStatsModal open onClose={() => setStatsOpen(false)} />}
 
       <Section title={t("สีหลัก", "Main colors")}action={editable && draft.palette.length < 10 ? () => setDraft((d) => ({ ...d, palette: [...d.palette, { hex: "#888888", name: "" }] })) : undefined}>
         {!draft.palette.length ? <Hint>{t("ยังไม่มีสี — ให้ AI อ่าน หรือกด ＋ เพิ่มเอง", "No colors yet — have AI read the image, or press ＋ to add")}</Hint> : (
@@ -504,6 +532,12 @@ function RefPanel({ ref_, draft, setDraft, srcDraft, setSrcDraft, editable, phon
                   {editable && <button type="button" onClick={(e) => { e.stopPropagation(); onRemoveZone(i); }} className="text-slate-400 hover:text-rose-600" aria-label={t("ลบกล่อง", "Remove box")} title={t("ลบกล่อง (Delete)", "Remove box (Delete)")}><Icon name="x" /></button>}
                 </div>
                 <input value={z.c} readOnly={ro} onChange={(e) => setZ(i, { c: e.target.value })} placeholder={t("ข้อความ / คำอธิบายในกล่อง", "Text / description in the box")} className="mt-1 w-full rounded border border-slate-200 px-2 py-1 text-xs" />
+                {selZone !== i && (z.layer || z.fx?.length || z.font || z.spans || z.mask) && (
+                  <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                    {[z.layer === "back" ? t("หลังตัวแบบ", "behind") : z.layer === "front" ? t("หน้าตัวแบบ", "in front") : "", z.font ?? "", z.spans ? t(`${z.spans.length} ฟอนต์`, `${z.spans.length} fonts`) : "", z.fx?.length ? `fx: ${z.fx.join(", ")}` : "", z.mask ?? ""].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+                {selZone === i && <ZoneDetails z={z} setZ={(p) => setZ(i, p)} ro={ro} fonts={libFonts} />}
                 {(selZone === i || z.f) && (
                   <ZoneFillPanel projectId={projectId} refId={ref_.id} zone={z} setZ={(p) => setZ(i, p)} editable={editable} phone={phone}
                     colors={draft.palette.map((c) => c.hex)} mood={draft.mood} />

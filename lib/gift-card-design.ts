@@ -35,7 +35,11 @@ export interface CardTextStyle {
   lineHeight: number;
   /** ระยะห่างตัวอักษร (มม.) */
   letterSpacing: number;
+  /** เอฟเฟกต์ตัวหนังสือ (Creative Studio รอบ 9) — บนจอโชว์เส้นขอบ/เงา/เรืองแสง/ไล่สี · ส่ง Photoshop เป็น Layer Style */
+  fx?: CardTextFx[];
 }
+export const CARD_TEXT_FX = ["outline", "ghost", "shadow", "glow", "gradient", "grain", "flip", "curve"] as const;
+export type CardTextFx = (typeof CARD_TEXT_FX)[number];
 
 export interface CardEl {
   id: string;
@@ -305,6 +309,8 @@ export function cleanStyle(raw: unknown): CardTextStyle {
     valign: r.valign === "top" || r.valign === "bottom" ? r.valign : "middle",
     lineHeight: num(r.lineHeight, DEFAULT_TEXT_STYLE.lineHeight, 0.8, 3),
     letterSpacing: num(r.letterSpacing, 0, -2, 10),
+    ...(Array.isArray(r.fx) && r.fx.some((f) => (CARD_TEXT_FX as readonly unknown[]).includes(f))
+      ? { fx: [...new Set(r.fx.filter((f): f is CardTextFx => (CARD_TEXT_FX as readonly unknown[]).includes(f)))] } : {}),
   };
 }
 
@@ -661,7 +667,21 @@ export function textCss(s: CardTextStyle, k = 1): Record<string, string | number
     textDecoration: s.underline ? "underline" : "none",
     textAlign: s.align,
     justifyContent: s.valign === "top" ? "flex-start" : s.valign === "bottom" ? "flex-end" : "center",
+    ...textFxCss(s),
   };
+}
+/** เอฟเฟกต์ตัวหนังสือบนจอ (หน่วย em = ตามขนาดตัวอักษร ใช้ได้ทั้ง px และ mm) — เกรน/กลับด้าน/โค้ง ทำใน Photoshop */
+function textFxCss(s: CardTextStyle): Record<string, string> {
+  const fx = s.fx ?? [];
+  if (!fx.length) return {};
+  const out: Record<string, string> = {};
+  const shadows: string[] = [];
+  if (fx.includes("shadow")) shadows.push("0.05em 0.07em 0.1em rgba(0,0,0,.35)");
+  if (fx.includes("glow")) shadows.push(`0 0 0.15em ${s.color}`, `0 0 0.4em ${s.color}`);
+  if (shadows.length) out.textShadow = shadows.join(", ");
+  if (fx.includes("gradient")) { out.backgroundImage = `linear-gradient(180deg, ${s.color}, ${s.color}80)`; out.WebkitBackgroundClip = "text"; out.backgroundClip = "text"; out.color = "transparent"; }
+  if (fx.includes("outline")) { out.WebkitTextStroke = `0.035em ${s.color}`; out.color = "transparent"; }
+  return out;
 }
 
 const kebab = (k: string) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);

@@ -9,7 +9,7 @@ import {
   type CardDoc, type CardEl,
 } from "@/lib/gift-card-design";
 import { cleanSizes, safeOf, type StudioSize } from "@/lib/creative-studio";
-import { baht, zoneInfo, type RefAiResult } from "@/lib/creative-studio-refs";
+import { baht, zoneInfo, type RefAiResult, type RefZone } from "@/lib/creative-studio-refs";
 import type { Tone } from "@/lib/tone";
 
 export const STUDIO_DRAFTS_TABLE = "studio_drafts";
@@ -242,13 +242,19 @@ export function lightness(hex: string): number {
   const n = parseInt(m[1], 16);
   return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 }
-const TEXT_ZONES = new Set(["headline", "subhead", "price", "cta", "text"]);
-const PLACEHOLDER: Record<string, string> = { product: "วางรูปสินค้า", image: "วางรูปประกอบ", logo: "โลโก้", badge: "ป้าย" };
+const TEXT_ZONES = new Set(["headline", "subhead", "price", "cta", "pill", "textbar", "text"]);
+const PLACEHOLDER: Record<string, string> = { product: "วางรูปสินค้า", image: "วางรูปประกอบ", logo: "โลโก้", badge: "ป้าย", icon: "ไอคอน", deco: "ตกแต่ง", line: "เส้น/กรอบ", barcode: "บาร์โค้ด" };
 /** ข้อความในกรอบวางรูป — ส่ง Photoshop แล้วกลายเป็นกรอบตัดรูป (lib/creative-studio-ps) */
 export const PLACEHOLDER_LABELS: ReadonlySet<string> = new Set(Object.values(PLACEHOLDER));
 
 /** ผลอ่าน AI (กล่อง 0–1 · สี · ฟอนต์) → ผืนผ้าใบขนาดนี้ · กล่องรูป = กรอบสี่เหลี่ยมจาง + ป้ายบอกว่าวางอะไร */
-export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w" | "h">): CardDoc {
+/** รอบ 9: วางลำดับชั้น — กล่อง "หลังตัวแบบ" ก่อน → รูปสินค้า/รูปประกอบ → ที่เหลือ (ข้อความหลังคนจึงอยู่ใต้รูปคน) */
+export function layerOrder(zones: RefZone[]): RefZone[] {
+  const rank = (z: RefZone) => (z.layer === "back" ? 0 : z.t === "product" || z.t === "image" ? 1 : 2);
+  return zones.map((z, i) => ({ z, i })).sort((a, b) => rank(a.z) - rank(b.z) || a.i - b.i).map((x) => x.z);
+}
+/** opts.uploads = ชื่อฟอนต์แบรนด์ → "upload:<id>" (ฟอนต์ที่ AI/คนเลือกจากคลังเรา) */
+export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w" | "h">, opts: { uploads?: Record<string, string> } = {}): CardDoc {
   const base = blankDoc(size);
   if (!read) return base;
   const palette = read.palette.map((p) => p.hex);
@@ -259,7 +265,8 @@ export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w"
   const fonts = read.fonts.map((f) => f.name).filter((n) => !!findCardFont(n));
   const headFont = fonts[0] ?? "Kanit", bodyFont = fonts[1] ?? fonts[0] ?? "Prompt";
   const els: CardEl[] = [];
-  for (const z of read.zones) {
+  const fontOf = (name: string | undefined, fallback: string) => (name ? (findCardFont(name) ? name : opts.uploads?.[name]) : undefined) ?? fallback;
+  for (const z of layerOrder(read.zones)) {
     if (els.length >= CARD_MAX_ELS) break;
     const x = r2(z.x * base.w), y = r2(z.y * base.h), w = r2(Math.max(2, z.w * base.w)), h = r2(Math.max(2, z.h * base.h));
     if (TEXT_ZONES.has(z.t)) {
@@ -274,14 +281,30 @@ export function docFromRead(read: RefAiResult | null, size: Pick<StudioSize, "w"
         els.push({ id: newElId(), kind: "text", x, y: r2(Math.max(0, y - ch)), w, h: ch, rot: 0, opacity: 0.85, text: `ปกติ ${baht(z.f!.compare!)}`, role: null,
           style: { ...DEFAULT_TEXT_STYLE, font: bodyFont, size: r2(Math.max(FONT_SIZE_MIN, (ch * 0.6) / PT_MM)), color: ink, align: x + w / 2 < base.w * 0.4 ? "left" : "center" } });
       }
-      if (z.t === "cta" || z.t === "price") {
-        els.push({ id: newElId(), kind: "shape", x, y, w, h, rot: 0, opacity: 1, shape: "rect", fill: accent, stroke: "", strokeW: 0, radius: r2(h * (z.t === "cta" ? 0.5 : 0.12)) });
+      if (z.t === "cta" || z.t === "price" || z.t === "textbar") {
+        els.push({ id: newElId(), kind: "shape", x, y, w, h, rot: 0, opacity: 1, shape: "rect", fill: accent, stroke: "", strokeW: 0, radius: r2(h * (z.t === "cta" ? 0.5 : z.t === "textbar" ? 0.04 : 0.12)) });
       }
-      const onAccent = z.t === "cta" || z.t === "price";
-      els.push({
-        id: newElId(), kind: "text", x, y, w, h, rot: 0, opacity: 1, text, role: null,
-        style: { ...DEFAULT_TEXT_STYLE, font: isHead ? headFont : bodyFont, size, bold: isHead, color: onAccent ? (lightness(accent) < 0.5 ? "#ffffff" : "#111827") : ink, align: x + w / 2 < base.w * 0.4 ? "left" : "center" },
-      });
+      if (z.t === "pill") {
+        els.push({ id: newElId(), kind: "shape", x, y, w, h, rot: 0, opacity: 1, shape: "rect", fill: "", stroke: ink, strokeW: r2(Math.max(0.3, h * 0.05)), radius: r2(h * 0.5) });
+      }
+      const onAccent = z.t === "cta" || z.t === "price" || z.t === "textbar";
+      const color = onAccent ? (lightness(accent) < 0.5 ? "#ffffff" : "#111827") : ink;
+      const align = x + w / 2 < base.w * 0.4 ? "left" as const : "center" as const;
+      // รอบ 9: ฟอนต์ของกล่อง · เอฟเฟกต์ (จาง = ความทึบต่ำ) · คำเดียวหลายฟอนต์ = แยกเป็นช่วง ๆ เรียงซ้ายไปขวา
+      const fx = (z.fx ?? []).filter((f) => f !== "ghost");
+      const opacity = z.fx?.includes("ghost") ? 0.18 : 1;
+      const st = { ...DEFAULT_TEXT_STYLE, font: fontOf(z.font, isHead ? headFont : bodyFont), size, bold: isHead, color, align, ...(fx.length ? { fx } : {}) };
+      if (z.spans && z.spans.length >= 2 && !priced) {
+        const total = z.spans.reduce((n, sp) => n + Math.max(1, sp.s.length), 0);
+        let cx = x;
+        for (const sp of z.spans) {
+          const sw = r2(Math.max(1, (w * Math.max(1, sp.s.length)) / total));
+          els.push({ id: newElId(), kind: "text", x: cx, y, w: sw, h, rot: 0, opacity, text: sp.s.slice(0, 120), role: null, style: { ...st, font: fontOf(sp.font, st.font), align: "center" } });
+          cx = r2(cx + sw);
+        }
+      } else {
+        els.push({ id: newElId(), kind: "text", x, y, w, h, rot: 0, opacity, text, role: null, style: st });
+      }
     } else if (z.f?.r2) {
       // รอบ 8: ใส่ของจริงในกล่องแล้ว (โลโก้/สินค้า/รูปประกอบ/สติกเกอร์) → รูปจริง พอดีกรอบ ไม่บิดทรง
       els.push({ id: newElId(), kind: "image", x, y, w, h, rot: 0, opacity: 1, src: `r2:${z.f.r2}`, fit: "contain" });

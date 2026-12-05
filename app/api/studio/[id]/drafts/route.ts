@@ -20,7 +20,7 @@ import { STUDIO_REFS_TABLE, normalizeResult } from "@/lib/creative-studio-refs";
 import {
   STUDIO_DRAFTS_MAX, STUDIO_DRAFTS_TABLE, cleanDocs, cleanDraftName, cleanDraftSizes, docFromRead, blankDoc, nextVersionNo,
 } from "@/lib/creative-studio-drafts";
-import { loadStudioDrafts } from "@/lib/creative-studio-server";
+import { libraryFonts, loadStudioDrafts } from "@/lib/creative-studio-server";
 import type { CardDoc } from "@/lib/gift-card-design";
 
 export const dynamic = "force-dynamic";
@@ -85,7 +85,8 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
       if (!r || r.project_id !== p.id || !r.is_active) return bad("ไม่พบรูปตัวอย่างนี้ในโปรเจกต์", 404);
       if (!r.ai_result) return bad("รูปนี้ยังไม่ได้ให้ AI อ่าน — กด \"AI อ่านรูป\" ในแท็บรูปตัวอย่างก่อน", 409);
       const read = normalizeResult(r.ai_result);
-      for (const s of sizes) docs[s.key] = docFromRead(read, s);
+      const { uploads } = await libraryFonts(admin);
+      for (const s of sizes) docs[s.key] = docFromRead(read, s, { uploads });
       fromRefId = r.id;
     } else {
       for (const s of sizes) docs[s.key] = blankDoc(s);

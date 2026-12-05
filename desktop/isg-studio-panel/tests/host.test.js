@@ -15,7 +15,7 @@ var spec = {
     { t: "shape", shape: "rect", name: "กล่อง", x: 620, y: 820, w: 360, h: 110, rot: 0, opacity: 100, visible: true, fill: "#d85a30", stroke: null, strokePx: 0, radiusPx: 55 },
     { t: "shape", shape: "ellipse", name: "วงรี", x: 760, y: 120, w: 220, h: 220, rot: 0, opacity: 80, visible: true, fill: null, stroke: "#5b1d12", strokePx: 6, radiusPx: 0 },
     { t: "shape", shape: "rect", name: "เส้น", x: 100, y: 760, w: 500, h: 4, rot: -8, opacity: 100, visible: true, fill: "#000000", stroke: null, strokePx: 0, radiusPx: 0 },
-    { t: "text", name: "Louis", text: "Louis Montini\nลด 50% 12.12", font: { family: "Kanit", bold: true, italic: false }, sizePx: 72, color: "#5b1d12", align: "left", valign: "top", leadingPx: 90, tracking: 20, underline: false, x: 620, y: 380, w: 440, h: 200, rot: 0, opacity: 100, visible: true },
+    { t: "text", name: "Louis", text: "Louis Montini\nลด 50% 12.12", font: { family: "Kanit", bold: true, italic: false }, sizePx: 72, color: "#5b1d12", align: "left", valign: "top", leadingPx: 90, tracking: 20, underline: false, x: 620, y: 380, w: 440, h: 200, rot: 0, opacity: 100, visible: true, fx: ["shadow", "glow", "outline", "gradient", "curve"] },
     { t: "text", name: "ซื้อเลย", text: "ซื้อเลย", font: { family: "NoSuchFontXYZ", bold: false, italic: false }, sizePx: 48, color: "#ffffff", align: "center", valign: "middle", leadingPx: 60, tracking: 0, underline: false, x: 620, y: 820, w: 360, h: 110, rot: 0, opacity: 100, visible: true },
     { t: "image", name: "รูป", url: "u1", fit: "cover", flipX: false, x: 640, y: 600, w: 200, h: 180, rot: 10, opacity: 100, visible: true },
   ],

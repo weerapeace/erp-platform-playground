@@ -97,6 +97,60 @@ function isgStroke(size, hex) {
   executeAction(cid("setd"), d, DialogModes.NO);
 }
 
+function isgRgb(hex) { var c = new ActionDescriptor(), sc = isgColor(hex); c.putDouble(cid("Rd  "), sc.rgb.red); c.putDouble(cid("Grn "), sc.rgb.green); c.putDouble(cid("Bl  "), sc.rgb.blue); return c; }
+function isgHas(list, k) { for (var i = 0; i < list.length; i++) if (list[i] === k) return true; return false; }
+/** รอบ 9: เอฟเฟกต์ตัวอักษร (L.fx) → Layer Style · เลเยอร์ข้อความต้องเป็นเลเยอร์ที่เลือกอยู่ */
+function isgTextFx(lay, L, warn) {
+  var fx = L.fx; if (!fx || !fx.length) return;
+  var sz = Math.max(1, L.sizePx), le = new ActionDescriptor(), any = false;
+  le.putUnitDouble(cid("Scl "), cid("#Prc"), 100);
+  if (isgHas(fx, "shadow")) {
+    var ds = new ActionDescriptor(); ds.putBoolean(cid("enab"), true); ds.putEnumerated(cid("Md  "), cid("BlnM"), cid("Mltp"));
+    ds.putObject(cid("Clr "), cid("RGBC"), isgRgb("#000000")); ds.putUnitDouble(cid("Opct"), cid("#Prc"), 45);
+    ds.putBoolean(cid("uglg"), false); ds.putUnitDouble(cid("lagl"), cid("#Ang"), 120);
+    ds.putUnitDouble(cid("Dstn"), cid("#Pxl"), Math.round(sz * 0.06)); ds.putUnitDouble(cid("Ckmt"), cid("#Pxl"), 0); ds.putUnitDouble(cid("blur"), cid("#Pxl"), Math.round(sz * 0.12));
+    le.putObject(cid("DrSh"), cid("DrSh"), ds); any = true;
+  }
+  if (isgHas(fx, "glow")) {
+    var og = new ActionDescriptor(); og.putBoolean(cid("enab"), true); og.putEnumerated(cid("Md  "), cid("BlnM"), cid("Scrn"));
+    og.putObject(cid("Clr "), cid("RGBC"), isgRgb(L.color)); og.putUnitDouble(cid("Opct"), cid("#Prc"), 75);
+    og.putEnumerated(cid("GlwT"), cid("BETE"), cid("SfBL")); og.putUnitDouble(cid("Ckmt"), cid("#Pxl"), 0); og.putUnitDouble(cid("blur"), cid("#Pxl"), Math.round(sz * 0.25));
+    le.putObject(cid("OrGl"), cid("OrGl"), og); any = true;
+  }
+  if (isgHas(fx, "outline")) {
+    var st = new ActionDescriptor(); st.putBoolean(cid("enab"), true); st.putEnumerated(cid("Styl"), cid("FStl"), cid("OutF"));
+    st.putEnumerated(cid("PntT"), cid("FrFl"), cid("SClr")); st.putEnumerated(cid("Md  "), cid("BlnM"), cid("Nrml"));
+    st.putUnitDouble(cid("Opct"), cid("#Prc"), 100); st.putUnitDouble(cid("Sz  "), cid("#Pxl"), Math.max(1, Math.round(sz * 0.035)));
+    st.putObject(cid("Clr "), cid("RGBC"), isgRgb(L.color));
+    le.putObject(cid("FrFX"), cid("FrFX"), st); any = true;
+  }
+  if (isgHas(fx, "gradient")) {
+    var gr = new ActionDescriptor(), g = new ActionDescriptor(), cl = new ActionList(), tr = new ActionList(), cols = [L.color, "#ffffff"];
+    for (var i = 0; i < 2; i++) {
+      var cs = new ActionDescriptor(); cs.putObject(cid("Clr "), cid("RGBC"), isgRgb(cols[i])); cs.putEnumerated(cid("Type"), cid("Clry"), cid("UsrS"));
+      cs.putInteger(cid("Lctn"), i ? 4096 : 0); cs.putInteger(cid("Mdpn"), 50); cl.putObject(cid("Clrt"), cs);
+      var ts = new ActionDescriptor(); ts.putUnitDouble(cid("Opct"), cid("#Prc"), 100); ts.putInteger(cid("Lctn"), i ? 4096 : 0); ts.putInteger(cid("Mdpn"), 50); tr.putObject(cid("TrnS"), ts);
+    }
+    g.putString(cid("Nm  "), "ISG"); g.putEnumerated(cid("GrdF"), cid("GrdF"), cid("CstS")); g.putDouble(cid("Intr"), 4096);
+    g.putList(cid("Clrs"), cl); g.putList(cid("Trns"), tr);
+    gr.putBoolean(cid("enab"), true); gr.putEnumerated(cid("Md  "), cid("BlnM"), cid("Nrml")); gr.putUnitDouble(cid("Opct"), cid("#Prc"), 100);
+    gr.putObject(cid("Grad"), cid("Grdn"), g); gr.putUnitDouble(cid("Angl"), cid("#Ang"), 90); gr.putEnumerated(cid("Type"), cid("GrdT"), cid("Lnr "));
+    gr.putBoolean(cid("Algn"), true); gr.putUnitDouble(cid("Scl "), cid("#Prc"), 100);
+    le.putObject(cid("GrFl"), cid("GrFl"), gr); any = true;
+  }
+  if (any) {
+    try {
+      var d = new ActionDescriptor(), r = new ActionReference();
+      r.putProperty(cid("Prpr"), cid("Lefx")); r.putEnumerated(cid("Lyr "), cid("Ordn"), cid("Trgt")); d.putReference(cid("null"), r);
+      d.putObject(cid("T   "), cid("Lefx"), le); executeAction(cid("setd"), d, DialogModes.NO);
+    } catch (e) { warn.push("fx " + e.message); }
+  }
+  // ขอบอย่างเดียว = ตัวโปร่ง เห็นแต่เส้น (เหมือนในเว็บ)
+  if (isgHas(fx, "outline") && !isgHas(fx, "gradient")) { try { lay.fillOpacity = 0; } catch (e) { } }
+  if (isgHas(fx, "curve")) { try { lay.textItem.warpStyle = WarpStyle.ARC; lay.textItem.warpBend = 25; } catch (e) { warn.push("curve"); } }
+  if (isgHas(fx, "flip")) { try { lay.resize(-100, 100, AnchorPosition.MIDDLECENTER); } catch (e) { warn.push("flip"); } }
+}
+
 function isgPlace(doc, file) {
   var d = new ActionDescriptor();
   d.putPath(cid("null"), new File(file));
@@ -180,6 +234,7 @@ function isgBuild(spec, files, outPath) {
         } else if (L.t === "text") {
           L.fallback = spec.fallbackFont;
           lay = isgText(doc, L, warn);
+          isgTextFx(lay, L, warn);
           isgFinish(lay, L);
         } else if (L.t === "frame") {
           // ข้อ 2: กรอบตัดรูป = กล่อง (ฐาน) + ชั้น "วางรูปที่นี่" ตัดตามกล่อง → เลือกชั้นนั้นแล้ว File > Place = รูปถูกตัดตามกรอบเอง

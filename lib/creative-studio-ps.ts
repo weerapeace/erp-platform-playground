@@ -103,7 +103,7 @@ export function cleanFontList(v: unknown): string[] {
 type Box = { x: number; y: number; w: number; h: number; rot: number; opacity: number; visible: boolean; name: string };
 export type PsFont = { family: string; bold: boolean; italic: boolean };
 export type PsLayer =
-  | (Box & { t: "text"; text: string; font: PsFont; sizePx: number; color: string; align: "left" | "center" | "right"; valign: "top" | "middle" | "bottom"; leadingPx: number; tracking: number; underline: boolean })
+  | (Box & { t: "text"; text: string; font: PsFont; sizePx: number; color: string; align: "left" | "center" | "right"; valign: "top" | "middle" | "bottom"; leadingPx: number; tracking: number; underline: boolean; fx?: string[] })
   | (Box & { t: "shape"; shape: "rect" | "ellipse"; fill: string | null; stroke: string | null; strokePx: number; radiusPx: number })
   | (Box & { t: "image"; url: string; fit: "contain" | "cover"; flipX: boolean })
   | (Box & { t: "frame"; label: string; fill: string; stroke: string | null; strokePx: number; radiusPx: number });
@@ -171,6 +171,8 @@ export function buildPsSpec(doc: CardDoc, size: Pick<StudioSize, "w" | "h" | "la
         // Photoshop tracking = 1/1000 em
         tracking: sizePx > 0 ? Math.round(((st.letterSpacing || 0) * s / sizePx) * 1000) : 0,
         underline: !!st.underline,
+        // รอบ 9: เอฟเฟกต์ตัวอักษร → Layer Style ใน Photoshop (ขอบ/เงา/เรือง/ไล่สี/กลับด้าน/โค้ง)
+        ...(st.fx?.length ? { fx: st.fx.filter((f) => f !== "grain" && f !== "ghost") } : {}),
       });
     } else if (e.kind === "shape") {
       if (e.shape === "line") {

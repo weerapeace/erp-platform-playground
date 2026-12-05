@@ -5,10 +5,10 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { STUDIO_SIZES_KEY, STUDIO_TABLE, cleanSizes, isStudioStatus, sizesFromConfig, type StudioListRow, type StudioSize } from "@/lib/creative-studio";
-import { STUDIO_REFS_TABLE, normalizeResult, type StudioRef } from "@/lib/creative-studio-refs";
+import { STUDIO_READS_TABLE, STUDIO_REFS_TABLE, normalizeResult, type StudioRead, type StudioRef } from "@/lib/creative-studio-refs";
 import { STUDIO_DRAFTS_TABLE, cleanDocs, isDraftStatus, type StudioDraft } from "@/lib/creative-studio-drafts";
 import { STUDIO_PS_TABLE, cleanFontList, isPsJobStatus, type PsJob } from "@/lib/creative-studio-ps";
-import { STUDIO_TYPE_TABLE, type TypeItem } from "@/lib/creative-studio-type";
+import { BRAND_FONTS_TABLE, STUDIO_TYPE_TABLE, type TypeItem } from "@/lib/creative-studio-type";
 
 type Row = {
   id: string; name: string; brand_id: string | null; sizes: unknown; parent_sku_ids: string[] | null;
@@ -227,4 +227,35 @@ export async function loadTypeItems(admin: SupabaseClient, opts: { projectId?: s
 export async function typeAiUsed(admin: SupabaseClient, projectId: string): Promise<number> {
   const { count } = await admin.from(STUDIO_TYPE_TABLE).select("id", { count: "exact", head: true }).eq("project_id", projectId).eq("source", "ai");
   return count ?? 0;
+}
+
+// ── รอบ 9: ผล AI อ่านรูปทุกครั้ง (studio_ref_reads) + รายชื่อฟอนต์ที่ AI เลือกได้ ──
+/** ฟอนต์ในคลังเรา = ฟอนต์ระบบ (THEME_FONTS) + ฟอนต์แบรนด์ที่อัปโหลด (ยังไม่ลบ) · fontIds = ชื่อ → "upload:<id>" ไว้ใส่แบบร่าง */
+export async function libraryFonts(admin: SupabaseClient): Promise<{ names: string[]; uploads: Record<string, string> }> {
+  const { THEME_FONTS } = await import("@/lib/erp-theme-fonts");
+  const { data } = await admin.from(BRAND_FONTS_TABLE).select("id, name").is("deleted_at", null).limit(500);
+  const uploads: Record<string, string> = {};
+  for (const f of (data ?? []) as { id: string; name: string }[]) if (f.name) uploads[f.name] = `upload:${f.id}`;
+  const names = [...new Set([...THEME_FONTS.map((f) => f.google ?? f.label), ...Object.keys(uploads)])];
+  return { names, uploads };
+}
+const READ_COLS = "id, ref_id, model, result, cost_thb, chosen, created_at";
+export async function loadReads(admin: SupabaseClient, refId: string): Promise<StudioRead[]> {
+  const { data } = await admin.from(STUDIO_READS_TABLE).select(READ_COLS).eq("ref_id", refId).order("created_at", { ascending: false }).limit(30);
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id), ref_id: String(r.ref_id), model: (r.model as string | null) ?? null, result: normalizeResult(r.result),
+    cost_thb: r.cost_thb == null ? null : Number(r.cost_thb), chosen: !!r.chosen, created_at: String(r.created_at),
+  }));
+}
+/** เก็บผลอ่าน 1 ครั้ง · chosen = ให้เป็นผลที่ใช้อยู่ (ปลดแถวเดิมก่อน) */
+export async function recordRead(admin: SupabaseClient, row: { ref_id: string; model: string | null; result: unknown; cost_thb: number; chosen: boolean; created_by: string | null }): Promise<string | null> {
+  if (row.chosen) await admin.from(STUDIO_READS_TABLE).update({ chosen: false }).eq("ref_id", row.ref_id).eq("chosen", true);
+  const { data, error } = await admin.from(STUDIO_READS_TABLE).insert(row).select("id").maybeSingle();
+  if (error) { console.error("[studio/recordRead]", error.message); return null; }
+  return (data as { id: string } | null)?.id ?? null;
+}
+/** ตั้งแถวที่มีอยู่แล้วให้เป็นผลที่ใช้ */
+export async function chooseRead(admin: SupabaseClient, refId: string, readId: string): Promise<void> {
+  await admin.from(STUDIO_READS_TABLE).update({ chosen: false }).eq("ref_id", refId).eq("chosen", true);
+  await admin.from(STUDIO_READS_TABLE).update({ chosen: true }).eq("id", readId).eq("ref_id", refId);
 }
