@@ -7,6 +7,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PlatformIcon } from "@/components/platform-icon";
 import { toneClass } from "@/lib/tone";
 import { apiFetch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
@@ -262,10 +263,10 @@ export function OrderEntry({ value, onChange, platforms, required, autoFocus, ex
       {linked ? (
         <>
           <div className="grid grid-cols-2 gap-2">
-            {([["ช่องทาง", value.platform], ["ลูกค้า", value.customer_name]] as const).map(([l, v]) => (
+            {([["ช่องทาง", value.platform], ["ลูกค้า", value.customer_name]] as const).map(([l, v], i) => (
               <div key={l}>
                 <div className="mb-1 text-xs text-slate-500">{l}</div>
-                <div title="มาจากศูนย์ออเดอร์ — แก้ไม่ได้" className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{v || "-"}</span></div>
+                <div title="มาจากศูนย์ออเดอร์ — แก้ไม่ได้" className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" />{i === 0 && v && <PlatformIcon name={v} size={16} title={false} />}<span className="truncate">{v || "-"}</span></div>
               </div>
             ))}
           </div>

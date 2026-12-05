@@ -19,6 +19,7 @@ import { PlaygroundShell } from "@/components/playground-shell";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { MonthNav } from "@/components/month-nav";
 import { DateInput } from "@/components/date-input";
+import { PlatformIcon } from "@/components/platform-icon";
 import { ERPSelect } from "@/components/form";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { useReportOptions } from "@/components/report-sections";
@@ -231,6 +232,8 @@ export default function PlatformSalesPage() {
 
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-slate-500"><b className="text-slate-700">{periodLabel}</b>{cmp && <span className="ml-1 text-xs text-slate-400">· เทียบ {cmp.label}</span>}</span>
+          {/* ตัวกรองแพลตฟอร์ม: รายการเลือกใส่รูปไม่ได้ → โชว์โลโก้ของตัวที่เลือกไว้ข้างช่อง (สเปก v2 ข้อเสนอ 4) */}
+          {platformId && <PlatformIcon code={rep?.platforms.find((p) => p.id === platformId)?.code} size={20} />}
           <div className="w-40"><ERPSelect value={platformId} onChange={(e) => setPlatformId(e.target.value)} options={[{ value: "", label: "ทุกแพลตฟอร์ม" }, ...(rep?.platforms ?? []).map((p) => ({ value: p.id, label: p.name_th }))]} /></div>
           <div className="w-44"><ERPSelect value={brandId} onChange={(e) => setBrandId(e.target.value)} options={[{ value: "", label: "ทุกแบรนด์" }, ...(rep?.brands ?? []).map((b) => ({ value: b.id, label: b.name }))]} /></div>
           <div className="inline-flex h-9 overflow-hidden rounded-lg border border-slate-200 bg-white text-xs" title="ชุดสินค้า (Gift set) นับเป็นชุด หรือแตกเป็นชิ้นในชุด">

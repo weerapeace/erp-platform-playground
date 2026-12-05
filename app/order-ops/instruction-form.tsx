@@ -16,6 +16,7 @@
 // ============================================================
 
 import { useEffect, useMemo, useState } from "react";
+import { PlatformIcon } from "@/components/platform-icon";
 import { Drawer, ERPModal } from "@/components/modal";
 import dynamic from "next/dynamic";
 import { HoverImage } from "@/components/hover-image";
@@ -359,10 +360,10 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
           {linked ? (
             // เจอออเดอร์ในศูนย์ออเดอร์ = ข้อมูลจากร้าน อ่านอย่างเดียว (เจ้าของสั่ง 2026-11-25) · เปลี่ยนออเดอร์ได้จากปุ่ม "เลือก"
             <div className="grid grid-cols-2 gap-2">
-              {([["ช่องทาง", f.platform], ["ชื่อลูกค้า", f.customer_name]] as const).map(([l, v]) => (
+              {([["ช่องทาง", f.platform], ["ชื่อลูกค้า", f.customer_name]] as const).map(([l, v], i) => (
                 <div key={l}>
                   <div className="mb-1 text-xs text-slate-500">{l}</div>
-                  <div title="มาจากศูนย์ออเดอร์ — แก้ไม่ได้" className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" /><span className="truncate">{v || "-"}</span></div>
+                  <div title="มาจากศูนย์ออเดอร์ — แก้ไม่ได้" className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" />{i === 0 && v && <PlatformIcon name={v} size={16} title={false} />}<span className="truncate">{v || "-"}</span></div>
                 </div>
               ))}
             </div>

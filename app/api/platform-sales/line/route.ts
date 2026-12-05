@@ -2,7 +2,7 @@
  * 📈 รายละเอียดสินค้า 1 แถวของหน้าสินค้าที่ขายได้ — GET /api/platform-sales/line  (เจ้าของเลือก 2026-12-05 ข้อ 2.3 "กดแถวเปิดแผงรายละเอียด")
  *   ?key=sku:<รหัส> | model:<รหัสรุ่น> | parent:<รหัสรุ่น> | none:<ชื่อ>|<ตัวเลือก>
  *   &month=YYYY-MM | &date=YYYY-MM-DD · &platform_id= &brand_id=  (ตัวกรองเดียวกับหน้า)
- *   ← { daily: [{ date, qty, amt }], orders: [{ id, order_no, ordered_at, platform, qty, amt, returned }] (ใหม่สุด ≤200) }
+ *   ← { daily: [{ date, qty, amt }], orders: [{ id, order_no, ordered_at, platform, platform_code, qty, amt, returned }] (ใหม่สุด ≤200) }
  * สิทธิ์: platform_orders.view · อ่านอย่างเดียว · กติกานับ = countsAsSale ตัวเดียวกับตัวนับกลาง
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -71,16 +71,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       items.push(...((data ?? []) as I[]));
     }
 
-    const { data: pf } = await admin.from("erp_platforms").select("id, name_th");
-    const pfName = new Map(((pf ?? []) as { id: string; name_th: string }[]).map((p) => [p.id, p.name_th]));
+    const { data: pf } = await admin.from("erp_platforms").select("id, name_th, code");
+    const pfRows = (pf ?? []) as { id: string; name_th: string; code: string }[];
+    const pfName = new Map(pfRows.map((p) => [p.id, p.name_th]));
+    const pfCode = new Map(pfRows.map((p) => [p.id, p.code]));
     const byDay = new Map<string, { date: string; qty: number; amt: number }>();
-    const byOrder = new Map<string, { id: string; order_no: string | null; ordered_at: string | null; platform: string; qty: number; amt: number; returned: boolean }>();
+    const byOrder = new Map<string, { id: string; order_no: string | null; ordered_at: string | null; platform: string; platform_code: string | null; qty: number; amt: number; returned: boolean }>();
     for (const it of items) {
       const o = orderOf.get(it.order_id); if (!o) continue;
       const q = Number(it.qty ?? 0), amt = it.price != null ? Number(it.price) * q : 0;
       const d = o.ordered_at ? thaiDate(o.ordered_at) : "";
       const t = byDay.get(d) ?? byDay.set(d, { date: d, qty: 0, amt: 0 }).get(d)!; t.qty += q; t.amt += amt;
-      const r = byOrder.get(o.id) ?? byOrder.set(o.id, { id: o.id, order_no: o.order_no || o.external_order_id, ordered_at: o.ordered_at, platform: pfName.get(o.platform_id) ?? "—", qty: 0, amt: 0, returned: RETURN_PLATFORM_STATUS_RE.test(String(o.platform_status ?? "")) }).get(o.id)!;
+      const r = byOrder.get(o.id) ?? byOrder.set(o.id, { id: o.id, order_no: o.order_no || o.external_order_id, ordered_at: o.ordered_at, platform: pfName.get(o.platform_id) ?? "—", platform_code: pfCode.get(o.platform_id) ?? null, qty: 0, amt: 0, returned: RETURN_PLATFORM_STATUS_RE.test(String(o.platform_status ?? "")) }).get(o.id)!;
       r.qty += q; r.amt += amt;
     }
     return NextResponse.json({

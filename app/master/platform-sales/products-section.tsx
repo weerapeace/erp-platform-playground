@@ -189,7 +189,7 @@ export function ProductsSection({ rep, mode, month, date, platformId, brandId, f
     } else {
       cols.push({ id: "platforms", accessorFn: (r) => Object.keys(r.by_platform).join(" "), header: "ช่องทาง", size: 110, enableSorting: false,
         cell: ({ row }) => <span className="inline-flex flex-wrap gap-1">{Object.entries(row.original.by_platform).filter(([, v]) => v?.qty).sort((a, b) => (b[1]?.amt ?? 0) - (a[1]?.amt ?? 0))
-          .map(([k, v]) => <span key={k} title={`${rep.by_platform.find((x) => x.code === k)?.name ?? k}: ${num(v!.qty)} ชิ้น · ${baht(v!.amt)}`}><PlatformIcon code={k} size={15} /></span>)}</span> });
+          .map(([k, v]) => <PlatformIcon key={k} code={k} size={16} title={`${rep.by_platform.find((x) => x.code === k)?.name ?? k}: ${num(v!.qty)} ชิ้น · ${baht(v!.amt)}`} />)}</span> });
     }
     if (opts.ret) {
       cols.push(

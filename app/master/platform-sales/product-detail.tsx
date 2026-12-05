@@ -6,12 +6,13 @@ import { SimpleBarChart } from "@/components/bar-chart";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { PlatformIcon } from "@/components/platform-icon";
 import { ToneChip } from "@/components/tone-chip";
+import { CopyButton } from "@/components/copy-button";
 import { apiFetch } from "@/lib/api";
 import { SALES_PLATFORM_LABEL, SALES_TAG_INFO, pctChange } from "@/lib/platform-sales/products";
 import { OrderDetailDrawer } from "@/app/master/platform-orders/order-detail-drawer";
 import type { Report, TableRow } from "./types";
 
-type LineOrder = { id: string; order_no: string | null; ordered_at: string | null; platform: string; qty: number; amt: number; returned: boolean };
+type LineOrder = { id: string; order_no: string | null; ordered_at: string | null; platform: string; platform_code?: string | null; qty: number; amt: number; returned: boolean };
 const baht = (n: number) => `฿${Math.round(n || 0).toLocaleString("th-TH")}`;
 const num = (n: number) => Math.round(n || 0).toLocaleString("th-TH");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) : "—");
@@ -40,8 +41,15 @@ export function ProductDetail({ row, rep, mode, month, date, platformId, brandId
   const pfName = (code: string) => rep.by_platform.find((p) => p.code === code)?.name ?? SALES_PLATFORM_LABEL[code] ?? code;
   const orderCols: MiniColumn<LineOrder>[] = [
     { key: "at", header: "เวลา", width: "7.5rem", sortValue: (o) => o.ordered_at ?? "", cell: (o) => <span className="text-xs text-slate-500">{when(o.ordered_at)}</span> },
-    { key: "no", header: "ออเดอร์", width: "1fr", cell: (o) => <span className="font-mono text-xs text-blue-700">{o.order_no ?? o.id.slice(0, 8)} {o.returned && <ToneChip tone="danger">คืน</ToneChip>}</span> },
-    { key: "pf", header: "ช่องทาง", width: "6rem", cell: (o) => <span className="text-xs text-slate-600">{o.platform}</span> },
+    // เลขออเดอร์ 15-16 หลักต้องไม่ทับคอลัมน์ข้าง (สเปก v2 บรรทัด 128): กว้างขั้นต่ำพอเลขเต็ม + ตัวพิมพ์ดีด · จอแคบ = เลื่อนตารางซ้าย-ขวา (stickyCols ล็อกเวลาไว้)
+    { key: "no", header: "ออเดอร์", width: "minmax(12.5rem, 1fr)", cell: (o) => (
+      <span className="flex min-w-0 items-center gap-1 whitespace-nowrap">
+        <span className="font-mono text-xs text-blue-700 hover:underline" title="เปิดรายละเอียดออเดอร์">{o.order_no ?? o.id.slice(0, 8)}</span>
+        {o.order_no && <CopyButton value={o.order_no} title="คัดลอกเลขออเดอร์" />}
+        {o.returned && <ToneChip tone="danger">คืน</ToneChip>}
+      </span>
+    ) },
+    { key: "pf", header: "ช่อง", width: "2.5rem", align: "center", cell: (o) => <PlatformIcon code={o.platform_code} name={o.platform} size={18} /> },
     { key: "qty", header: "ชิ้น", width: "3.5rem", align: "right", sortValue: (o) => o.qty, cell: (o) => <span className="tabular-nums">{num(o.qty)}</span> },
     { key: "amt", header: "฿", width: "5.5rem", align: "right", sortValue: (o) => o.amt, cell: (o) => <span className="tabular-nums">{baht(o.amt)}</span> },
   ];
@@ -97,7 +105,7 @@ export function ProductDetail({ row, rep, mode, month, date, platformId, brandId
         </section>
       )}
       {data && (
-        <MiniTable rows={data.orders} columns={orderCols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์" maxHeightClass="max-h-[360px]"
+        <MiniTable rows={data.orders} columns={orderCols} rowKey={(o) => o.id} hideSearch dense stickyCols={1} countUnit="ออเดอร์" maxHeightClass="max-h-[360px]"
           title={<span className="text-xs font-semibold text-slate-600">ออเดอร์ที่มีสินค้านี้{data.order_count && data.order_count > data.orders.length ? ` (โชว์ ${num(data.orders.length)} จาก ${num(data.order_count)} ใบ ใหม่สุดก่อน)` : ""} — กดเพื่อเปิดออเดอร์</span>}
           onRowClick={(o) => setOpenOrder(o.id)} emptyText="ไม่มีออเดอร์" />
       )}

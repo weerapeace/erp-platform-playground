@@ -1522,9 +1522,12 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "สร้างรูป QR จากลิงก์หรือรหัส (โหลดไลบรารีเฉพาะตอนใช้)",
   },
   {
-    key: "platform-icon", label: "ไอคอนแพลตฟอร์มขายของ", code: "PlatformIcon", category: "layout",
+    key: "platform-icon", label: "โลโก้ช่องทางขาย (ไอคอนแพลตฟอร์ม)", code: "PlatformIcon · PlatformIconRow · PlatformBadge · resolvePlatform", category: "layout",
     source: { path: "components/platform-icon" },
-    what: "โลโก้ Shopee / Lazada / TikTok ฯลฯ ที่ถูกต้องทุกที่",
+    doc: "platform-icon.md",
+    what: "โลโก้จริง Shopee / Lazada / TikTok ฯลฯ จากหน้าตั้งค่าแพลตฟอร์ม — ส่งแค่ code หรือชื่อช่องทางก็หาโลโก้เอง · ชี้ = ชื่อเต็ม 'ช่องทาง · ร้าน' · ขนาด 16/20/24 · โหมดมืดมีขอบขาว · หลายช่องทางในแถว = PlatformIconRow (+N)",
+    when: "ทุกที่ที่แสดงช่องทางขาย (ตาราง · ตัวกรอง · การ์ด · ลิ้นชักออเดอร์)",
+    notWhen: "ห้ามใช้อีโมจิ 🛍️🛒🎵 แทนช่องทาง · ห้ามเขียนตารางโลโก้เอง · ใน <option> ใส่รูปไม่ได้ ให้ใช้ชื่อ + โชว์ PlatformIcon ข้างช่องเลือก",
   },
   {
     key: "animated-icon", label: "ไอคอนเคลื่อนไหว", code: "AnimatedIcon", category: "layout",

@@ -6,6 +6,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PlatformIcon } from "@/components/platform-icon";
 import { usePermission } from "@/components/auth";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
@@ -89,7 +90,7 @@ export function WaitView({ bump, onSummary }: { bump: number; onSummary: (s: Sum
 
   const columns: MiniColumn<Wait>[] = [
     { key: "cust", header: "ลูกค้า", width: "1.4fr", locked: true, sortValue: (r) => r.customer_name ?? "", cell: (r) => (
-      <div><div className="flex items-center gap-1 text-sm">{r.customer_name ?? "-"} {r.is_trial && <TrialPill />}</div><div className="text-xs text-slate-500">{r.platform ?? "-"}{r.order_no ? ` · ${r.order_no}` : ""}</div></div>) },
+      <div><div className="flex items-center gap-1 text-sm">{r.customer_name ?? "-"} {r.is_trial && <TrialPill />}</div><div className="text-xs text-slate-500">{r.platform && <PlatformIcon name={r.platform} size={14} title={false} className="mr-1" />}{r.platform ?? "-"}{r.order_no ? ` · ${r.order_no}` : ""}</div></div>) },
     { key: "sku", header: "SKU", width: "8rem", sortValue: (r) => r.sku ?? "", cell: (r) => <span className="font-mono text-xs">{r.sku ?? "-"}</span> },
     { key: "note", header: "หมายเหตุ", width: "1.5fr", cell: (r) => <span className="text-xs text-slate-600">{r.note ?? "-"}</span> },
     { key: "informed", header: "แจ้งลูกค้า", width: "6.5rem", cell: (r) => <button disabled={!canEdit || trash} onClick={(e) => { e.stopPropagation(); void setInformed([r.id], !r.informed, new Map([[r.id, r.informed]])); }}>{informedPill(r)}</button> },
@@ -123,7 +124,7 @@ export function WaitView({ bump, onSummary }: { bump: number; onSummary: (s: Sum
           renderCard={(r) => (
             <div className="space-y-1 p-1">
               <div className="flex items-start justify-between gap-2"><span className="text-sm">{r.customer_name ?? "-"}</span><span className="flex gap-1">{r.is_trial && <TrialPill />}{informedPill(r)}</span></div>
-              <div className="text-xs text-slate-500">{r.platform ?? "-"} · <span className="font-mono">{r.sku ?? "-"}</span>{r.note ? ` · ${r.note}` : ""}</div>
+              <div className="text-xs text-slate-500">{r.platform && <PlatformIcon name={r.platform} size={14} title={false} className="mr-1" />}{r.platform ?? "-"} · <span className="font-mono">{r.sku ?? "-"}</span>{r.note ? ` · ${r.note}` : ""}</div>
               {!trash && canEdit && <button onClick={(e) => { e.stopPropagation(); void setInformed([r.id], !r.informed, new Map([[r.id, r.informed]])); }} className="mt-1 w-full rounded-md border border-slate-200 py-1.5 text-xs">{r.informed ? "ตั้งเป็นยังไม่แจ้ง" : "แจ้งลูกค้าแล้ว"}</button>}
             </div>
           )}

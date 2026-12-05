@@ -10,6 +10,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { PlatformIcon } from "@/components/platform-icon";
 import { apiFetch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
 import { LoadingState, ErrorState } from "@/components/state-views";
@@ -106,7 +107,7 @@ export function PlatformOrderPicker({ open, onClose, onPick, title = "เลื�
                       {o.packed && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">แพ็กแล้ว</span>}
                     </div>
                     <div className="truncate text-xs text-slate-500">
-                      {o.platform ?? "-"} · {o.customer_name ?? "-"} · {o.items.map((i) => { const b = itemBadge?.(i.sku); return `${i.sku ?? "?"} ×${i.qty}${b ? ` (${b})` : ""}`; }).join(", ") || "ไม่มีรายการสินค้า"}
+                      {o.platform && <PlatformIcon name={o.platform} size={14} title={false} className="mr-1" />}{o.platform ?? "-"} · {o.customer_name ?? "-"} · {o.items.map((i) => { const b = itemBadge?.(i.sku); return `${i.sku ?? "?"} ×${i.qty}${b ? ` (${b})` : ""}`; }).join(", ") || "ไม่มีรายการสินค้า"}
                       <span className="hidden sm:inline">{o.ordered_at ? ` · ${new Date(o.ordered_at).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })}` : ""}</span>
                     </div>
                     {o.note && <div className="text-xs text-amber-800">“{o.note}”</div>}
