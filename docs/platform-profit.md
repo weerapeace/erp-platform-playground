@@ -23,8 +23,12 @@
 |---|---|
 | `lib/order-profit-calc.ts` | สูตร pure + เทสต์ `lib/__tests__/order-profit-calc.test.ts` (หมวดค่าธรรมเนียมต่อยอดจาก `feeCatOf` ของ `lib/marketing-profit-calc`) |
 | `lib/order-profit-server.ts` | `loadSkuCosts` (ต้นทุน 3 ชั้น) · `loadOrderNumbers` |
-| `app/api/platform-profit/route.ts` | GET รายงาน (ออเดอร์/รายการ/รายได้จริง = `loadFeeContext` ของกลาง) |
-| `app/master/platform-profit/*` | หน้าจอ · ช่องกรอกต้นทุนเร็ว · ตั้งค่า |
+| `lib/platform-profit-server.ts` | `computeProfit` ตัวคิดเดียวที่ทุก API ใช้ · `parseProfitFilters` · `previousRange` · `tiktokFinanceReady` |
+| `app/api/platform-profit/route.ts` | GET รายงาน (ออเดอร์/รายการ/รายได้จริง = `loadFeeContext` ของกลาง) · ตัวกรองแพลตฟอร์มมี Shopee/Lazada/TikTok/LINE SHOPPING เสมอ |
+| `app/api/platform-profit/costs/route.ts` | ต้นทุนแยกรายสินค้าของกลุ่ม (ทั้งช่วง/วัน/ร้าน) — ต้องมี `products.cost.view` ไม่งั้น 403 |
+| `app/api/platform-profit/fees/route.ts` | ค่าธรรมเนียมแยกแพลตฟอร์มของ "ช่วงก่อนหน้า" (ไม่มีต้นทุน) — แท็บค่าธรรมเนียมโหลดตอนเปิด |
+| `lib/tiktok-income.ts` + `lib/tiktok-finance.ts` | ดึง/แปลงค่าธรรมเนียมจริง TikTok (รอสิทธิ์ `seller.finance.info`) → `raw.tiktok_income` |
+| `app/master/platform-profit/*` | หน้าจอ · `agg-breakdown.tsx` ลิ้นชักแตกยอดร้านหัก/ต้นทุน · `fee-tab.tsx` แท็บค่าธรรมเนียมแยกแพลตฟอร์ม (กราฟแท่งซ้อน · เทียบช่วงก่อน · กดตัวเลข → แท็บออเดอร์กรองให้) · ช่องกรอกต้นทุนเร็ว · ตั้งค่า |
 | `lib/platform-profit-print*.ts` + `app/print/platform-profit` | ใบพิมพ์ (ของกลาง ListPrintPanel) |
 
 ## สิทธิ์
@@ -36,7 +40,10 @@
 
 ## ข้อจำกัด
 
-- TikTok ยังไม่มีค่าธรรมเนียมจริง (ต้องเปิดสิทธิ์การเงินในแอป TikTok) → ตั้ง % ประมาณที่ปุ่ม "ตั้งค่า"
+- TikTok ยังไม่มีค่าธรรมเนียมจริง — ตัวดึงพร้อมแล้ว (cron `/api/cron/platform-fees`) แต่รอสิทธิ์ Finance: Partner Center › App & Service › แอป › จัดการ API › ติ๊ก Finance › เผยแพร่ → ตัดการเชื่อมต่อแล้วเชื่อมใหม่ · ระหว่างนี้ตั้ง % ประมาณที่ "ตั้งค่า" (มีค่าแนะนำจาก Shopee ให้กด ไม่บันทึกเอง)
+- LINE SHOPPING ไม่มี API ค่าธรรมเนียม → ใช้ % ที่ตั้งเองเสมอ
+- สถานะค่าธรรมเนียมต่อใบ (`feeState`): จริง · รอตัดรอบ (ร้านยังไม่ตัดรอบ) · ตัดรอบบางส่วน (Lazada จ่ายทีละรายการ — ไม่ใช้เป็นค่าจริง, cron ถามซ้ำทุกใบที่ตัดรอบแล้ว >2 วันในช่วง 20 วัน) · ประมาณ · ไม่รู้
+- "อื่น ๆ" ของ Shopee แยกเป็น 2 ส่วน: ราคาในรายการไม่ตรงกับที่ร้านคิด (ยอดออเดอร์ − ยอดสินค้าในรายได้) · ที่ร้านไม่บอกรายละเอียด (ชื่อโปรแกรมที่ร้านหัก Shopee ไม่ส่งมาใน API)
 - เว็บร้านเราเอง (`store_orders`) ยังไม่รวม (มี 1 ออเดอร์ ณ 2026-11-30)
 - รายออเดอร์โชว์ไม่เกิน 5,000 ใบล่าสุด (ตัวเลขสรุปนับครบ) · ช่วงไม่เกิน 366 วัน
 - หน้าการตลาดแท็บ "กำไร" (รายสินค้า) ยังใช้ต้นทุนแค่ 2 ชั้น (ไม่มีประมาณจากสูตรผลิต)

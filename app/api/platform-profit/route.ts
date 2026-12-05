@@ -3,8 +3,9 @@
  * --------------------------------------------------------------------------
  * เจ้าของเลือก 2026-11-30 (BigSeller → ERP ข้อ 3 · ผัง A แท็บ ต่อออเดอร์/ต่อวัน/ต่อร้าน + ข้อเสนอ 1-6) · หน้า /master/platform-profit
  *   กำไร = ยอดขาย − ร้านหัก (ค่าธรรมเนียม · ค่าส่งที่ร้านออก · ส่วนลดร้าน · คืนเงิน) − ต้นทุนสินค้า − ค่าแพ็ก
- *   ร้านหักจริง = raw.shopee_income / raw.lazada_income (ตัวดึง /api/cron/platform-fees ทุก 30 นาที) · ไม่รู้ = ประมาณ (ติดป้าย)
- *   ต้นทุน/ชิ้น = lib/order-profit-server loadSkuCosts (ราคาซื้อ → ต้นทุนรุ่น → ประมาณจากสูตรผลิต) · สูตร = lib/order-profit-calc
+ *   ร้านหักจริง = raw.shopee_income / raw.lazada_income / raw.tiktok_income (ตัวดึง /api/cron/platform-fees ทุก 30 นาที) · ไม่รู้ = ประมาณ (ติดป้าย)
+ *   ตัวคิด = lib/platform-profit-server computeProfit (ตัวเดียวกับ /costs และ /fees) · สูตร = lib/order-profit-calc
+ * 2026-12-05 (สเปกช่องทางขาย ข้อ 3): ตัวกรองโชว์ Shopee/Lazada/TikTok/LINE SHOPPING เสมอ · ส่ง feeAt (ดึงล่าสุด) + tiktokFinance (สิทธิ์การเงิน TikTok)
  * ⚠️ ต้นทุน/กำไร/ค่าแพ็ก/สาเหตุขาดทุน = เฉพาะคนมีสิทธิ์ products.cost.view (lib/cost-access) — ไม่มีสิทธิ์ server ไม่ส่งตัวเลขเลย (restricted)
  * อ่านอย่างเดียว · ตั้งค่า (ค่าแพ็ก · % ประมาณต่อช่องทาง) บันทึกผ่าน /api/ui-config (audit ของกลาง) · กรอกต้นทุนผ่าน /api/master-v2/skus/<id>
  */
@@ -12,70 +13,32 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { COST_PERM } from "@/lib/cost-access";
-import { bkkYmd, monthToDate, orderValue, shiftYmd } from "@/lib/platform-dashboard-calc";
-import { loadFeeContext } from "@/lib/marketing-fees-server";
-import { FEE_RATES_KEY, parseFeeRates } from "@/lib/parent-prices";
-import { DED_CATS, PROFIT_SETTINGS_KEY, aggregateProfit, buildOrderProfit, missingCostSkus, parsePackRules, type ProfitOrderIn } from "@/lib/order-profit-calc";
-import { loadOrderNumbers, loadSkuCosts } from "@/lib/order-profit-server";
+import { DED_CATS, aggregateProfit, missingCostSkus } from "@/lib/order-profit-calc";
+import { loadOrderNumbers } from "@/lib/order-profit-server";
+import { PROFIT_SALES_PLATFORMS, computeProfit, latestFeeAt, loadPlatforms, parseProfitFilters, tiktokFinanceReady } from "@/lib/platform-profit-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 60;
 
-const isYmd = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
-const MAX_DAYS = 366;
 const MAX_ROWS = 5000;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "platform_orders.view"); if (denied) return denied;
-  const sp = new URL(request.url).searchParams;
+  const f = parseProfitFilters(new URL(request.url).searchParams);
   const admin = supabaseAdmin();
-  const today = bkkYmd(Date.now()) as string;
-  const platformId = (sp.get("platform_id") ?? "").trim() || null;
-  const brandId = (sp.get("brand_id") ?? "").trim() || null;
-  let from = (sp.get("from") ?? "").trim(); let to = (sp.get("to") ?? "").trim();
-  if (!isYmd(from)) from = monthToDate(today).from;
-  if (!isYmd(to) || to > today) to = today;
-  if (from > to) from = to;
-  if (from < shiftYmd(to, -(MAX_DAYS - 1))) from = shiftYmd(to, -(MAX_DAYS - 1));
 
   try {
     const costOk = await apiCan(request, COST_PERM);
-    const [{ data: pf }, { data: br }, { data: cfg }] = await Promise.all([
-      admin.from("erp_platforms").select("id, code, name_th, icon_key"),
+    const [platforms, { data: br }] = await Promise.all([
+      loadPlatforms(admin),
       admin.from("brands").select("id, name").eq("is_active", true).not("hide_in_sales_channels", "is", true).order("name", { ascending: true }),
-      admin.from("ui_config").select("key, value").in("key", [FEE_RATES_KEY, PROFIT_SETTINGS_KEY]),
     ]);
-    const platforms = (pf ?? []) as { id: string; code: string; name_th: string | null; icon_key: string | null }[];
     const brands = ((br ?? []) as { id: string; name: string | null }[]).map((b) => ({ id: b.id, name: b.name ?? "" }));
-    const cfgOf = (k: string) => ((cfg ?? []) as { key: string; value: unknown }[]).find((x) => x.key === k)?.value ?? null;
-    const feeRates = parseFeeRates(cfgOf(FEE_RATES_KEY));
-    const packRules = parsePackRules(cfgOf(PROFIT_SETTINGS_KEY));
-
-    const ctx = await loadFeeContext(admin, { fromYmd: from, toYmd: to, platformId, brandId }, new Map(platforms.map((p) => [p.id, p.code])));
-    // ราคาขายเฉลี่ยต่อชิ้นในช่วงนี้ → กันต้นทุนประมาณจากสูตรผลิตที่เกินราคาขาย (สูตรน่าจะผิด)
-    const sold = new Map<string, { q: number; v: number }>();
-    for (const it of ctx.items) if (it.matched_sku_id) { const g = sold.get(it.matched_sku_id) ?? { q: 0, v: 0 }; g.q += Number(it.qty) || 0; g.v += (Number(it.qty) || 0) * (Number(it.price) || 0); sold.set(it.matched_sku_id, g); }
-    const sellPrice = new Map([...sold].filter(([, g]) => g.q > 0 && g.v > 0).map(([k, g]) => [k, g.v / g.q]));
-    const skuInfo = await loadSkuCosts(admin, [...sold.keys()], costOk, sellPrice);
-    const itemsBy = new Map<string, typeof ctx.items>();
-    for (const it of ctx.items) (itemsBy.get(it.order_id) ?? itemsBy.set(it.order_id, []).get(it.order_id)!).push(it);
-
-    const inputs: ProfitOrderIn[] = ctx.orders.map((o) => {
-      const its = itemsBy.get(o.id) ?? [];
-      let amount = 0, costed = 0, estLines = 0, qty = 0;
-      for (const it of its) {
-        const q = Number(it.qty) || 0; qty += q;
-        const inf = it.matched_sku_id ? skuInfo.get(it.matched_sku_id) : undefined;
-        if (inf?.unit != null) { amount += q * inf.unit; costed += 1; if (inf.src === "bom") estLines += 1; }
-      }
-      const code = ctx.codeOf(o);
-      return {
-        id: o.id, platform: code, shopKey: `${code}|${o.brand_id ?? ""}`, date: bkkYmd(o.ordered_at ?? null), qty,
-        value: orderValue(o, ctx.valByOrder), income: ctx.income.get(o.id) ?? null, cost: { amount, lines: its.length, costed, estLines },
-      };
-    });
-    const rows = buildOrderProfit(inputs, { rates: feeRates, packRules });
+    const [{ ctx, skuInfo, itemsBy, rows, feeRates, packRules }, tiktokFinance] = await Promise.all([
+      computeProfit(admin, f, { withCost: costOk, platforms }),
+      tiktokFinanceReady(admin, platforms.find((p) => p.code === "tiktok")?.id ?? null),
+    ]);
 
     // ── ต่อร้าน / ต่อวัน / รวม ──
     const pfByCode = new Map(platforms.map((p) => [p.code, p]));
@@ -125,11 +88,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       });
     }
 
+    const order = PROFIT_SALES_PLATFORMS as readonly string[];
+    const rank = (c: string) => (order.includes(c) ? order.indexOf(c) : 99);
     return NextResponse.json({
-      range: { from, to, maxDays: MAX_DAYS }, cats: DED_CATS,
-      filters: { platforms: platforms.filter((p) => shops.some((s) => s.platform === p.code) || p.id === platformId).map((p) => ({ id: p.id, code: p.code, name_th: p.name_th ?? p.code })), brands },
+      range: { from: f.from, to: f.to, maxDays: f.maxDays }, cats: DED_CATS,
+      filters: {
+        platforms: platforms.filter((p) => order.includes(p.code) || shops.some((s) => s.platform === p.code) || p.id === f.platformId)
+          .sort((a, b) => rank(a.code) - rank(b.code))
+          .map((p) => ({ id: p.id, code: p.code, name_th: p.name_th ?? p.code, icon_key: p.icon_key })),
+        brands,
+      },
       total: total ? strip({ ...total }) : null, shops, days, orders, truncated: rows.length > orders.length, orderCount: rows.length,
       missing, unmatched, settings: { packRules: costOk ? packRules : [], feeRates },
+      feeAt: latestFeeAt(ctx), tiktokFinance,
       restricted: !costOk, error: null,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {

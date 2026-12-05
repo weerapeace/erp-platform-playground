@@ -5,6 +5,7 @@
  *   บันทึกเข้า "ราคาซื้อ/ต้นทุน" ของ SKU จริง (skus_v2.standard_price) ผ่านทางเดียวกับ SkuPriceModal
  *   → PATCH /api/master-v2/skus/<id> (สิทธิ์ระดับฟิลด์ + audit ของกลาง) · ทุกหน้าที่คิดต้นทุนเห็นตรงกันทันที
  *   บันทึกแล้วมีปุ่ม "ย้อนกลับ" (คืนค่าเดิม) · ช่องหลายแถว = มีปุ่ม "บันทึกทั้งหมด"
+ *   useSkuCostSave = ตัวบันทึก + ย้อนกลับ (ใช้ร่วมกับลิ้นชักต้นทุนรายสินค้า agg-breakdown.tsx · 2026-12-05)
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
@@ -16,20 +17,19 @@ import { apiSave } from "@/lib/save-toast";
 export type MissingSku = { skuId: string; code: string; name: string; parentName: string; image: string | null; sales: number; qty: number; orders: number; share: number; standard_price: number | null; bom_suspect: number | null; href: string | null };
 const baht = (n: number) => "฿" + Math.round(n).toLocaleString("th-TH");
 
-export function MissingCostPanel({ rows, canEdit, onSaved }: { rows: MissingSku[]; canEdit: boolean; onSaved: () => void }) {
+type CostTarget = { skuId: string; code: string; standard_price: number | null };
+
+/** บันทึกต้นทุน/ชิ้นของหลาย SKU (PATCH /api/master-v2/skus/<id> · audit ของกลาง) + แจ้งผลมีปุ่มย้อนกลับ */
+export function useSkuCostSave(onSaved: () => void) {
   const toast = useToast();
   const [vals, setVals] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const [open, setOpen] = useState(true);
-  const filled = useMemo(() => rows.filter((r) => (vals[r.skuId] ?? "").trim() !== ""), [rows, vals]);
-  const top10Share = rows.slice(0, 10).reduce((a, r) => a + r.share, 0);
-
-  const saveMany = async (list: MissingSku[]) => {
+  const saveMany = async (list: CostTarget[]) => {
     const items = list.map((r) => ({ r, n: Number(vals[r.skuId]) }));
     const bad = items.find((x) => !Number.isFinite(x.n) || x.n <= 0);
     if (bad) { toast.error(`ต้นทุนของ ${bad.r.code} ต้องเป็นตัวเลขมากกว่า 0`); return; }
     setBusy(list.length === 1 ? list[0].skuId : "all");
-    const done: { r: MissingSku; n: number }[] = [];
+    const done: { r: CostTarget; n: number }[] = [];
     for (const x of items) {
       const res = await apiSave(toast, `/api/master-v2/skus/${encodeURIComponent(x.r.skuId)}`, { body: { standard_price: x.n } }, { quiet: true });
       if (res.ok) done.push(x); else toast.error(`บันทึกต้นทุน ${x.r.code} ไม่สำเร็จ`);
@@ -48,6 +48,14 @@ export function MissingCostPanel({ rows, canEdit, onSaved }: { rows: MissingSku[
       onSaved();
     }, { ms: 10_000 });
   };
+  return { vals, setVals, busy, saveMany };
+}
+
+export function MissingCostPanel({ rows, canEdit, onSaved }: { rows: MissingSku[]; canEdit: boolean; onSaved: () => void }) {
+  const { vals, setVals, busy, saveMany } = useSkuCostSave(onSaved);
+  const [open, setOpen] = useState(true);
+  const filled = useMemo(() => rows.filter((r) => (vals[r.skuId] ?? "").trim() !== ""), [rows, vals]);
+  const top10Share = rows.slice(0, 10).reduce((a, r) => a + r.share, 0);
 
   if (!rows.length) return null;
   return (

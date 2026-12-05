@@ -15,9 +15,9 @@ import { feeSpikes, feeSummary, type FeePlatformSummary, type OrderIncome } from
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
-/** แพลตฟอร์มที่ดึงค่าธรรมเนียมจริงได้ (TikTok ต้องเปิดสิทธิ์การเงินในแอปก่อน) */
+/** แพลตฟอร์มที่ดึงค่าธรรมเนียมจริงได้ในหน้าการตลาด (TikTok ต้องเปิดสิทธิ์การเงินในแอปก่อน · raw.tiktok_income ใช้แล้วในหน้ากำไร lib/order-profit-calc) */
 export const FEE_PLATFORMS = ["shopee", "lazada"] as const;
-export const incomeKeyOf = (code: string): string | null => (code === "shopee" ? "shopee_income" : code === "lazada" ? "lazada_income" : null);
+export const incomeKeyOf = (code: string): string | null => (code === "shopee" ? "shopee_income" : code === "lazada" ? "lazada_income" : code === "tiktok" ? "tiktok_income" : null);
 
 /** บรรทัดรายได้ของออเดอร์ (ถามทีละ 200 ใบ พร้อมกัน 4 ชุด · ดึงเฉพาะ 2 ช่อง ไม่ดึง raw ทั้งก้อน) */
 export async function loadOrderIncome(admin: Admin, ids: readonly string[]): Promise<Map<string, OrderIncome>> {
@@ -25,11 +25,11 @@ export async function loadOrderIncome(admin: Admin, ids: readonly string[]): Pro
   const chunks: string[][] = [];
   for (let i = 0; i < uniq.length; i += 200) chunks.push(uniq.slice(i, i + 200));
   const out = new Map<string, OrderIncome>();
-  type Row = { id: string; si: unknown; li: unknown };
+  type Row = { id: string; si: unknown; li: unknown; ti?: unknown };
   for (let i = 0; i < chunks.length; i += 4) {
     const got = await Promise.all(chunks.slice(i, i + 4).map((part) => fetchAllPages<Row>((a, b) =>
-      admin.from("platform_orders").select("id, si:raw->shopee_income, li:raw->lazada_income").in("id", part).order("id", { ascending: true }).range(a, b))));
-    for (const rows of got) for (const r of rows) { const inc = r.si ?? r.li; if (inc && typeof inc === "object" && !Array.isArray(inc)) out.set(r.id, inc as OrderIncome); }
+      admin.from("platform_orders").select("id, si:raw->shopee_income, li:raw->lazada_income, ti:raw->tiktok_income").in("id", part).order("id", { ascending: true }).range(a, b))));
+    for (const rows of got) for (const r of rows) { const inc = r.si ?? r.li ?? r.ti; if (inc && typeof inc === "object" && !Array.isArray(inc)) out.set(r.id, inc as OrderIncome); }
   }
   return out;
 }

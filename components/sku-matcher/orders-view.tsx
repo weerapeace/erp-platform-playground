@@ -21,7 +21,8 @@ import { SkuMatchDialog } from "./index";
 type Row = OrderMatchItem & Record<string, unknown> & { shop_label: string; sug_code: string };
 const n0 = (n: number) => n.toLocaleString("th-TH");
 
-export function OrderItemsMatchView() {
+/** onMatched = เรียกหลังจับคู่/ย้อนกลับสำเร็จ (เช่น หน้ากำไรคิดใหม่ · /master/platform-profit 2026-12-05) */
+export function OrderItemsMatchView({ onMatched }: { onMatched?: () => void } = {}) {
   const { can } = useAuth();
   const toast = useToast();
   const canEdit = can("products.platforms.edit");
@@ -52,6 +53,7 @@ export function OrderItemsMatchView() {
     else toast.undo(`${msg}${j.order_items ? ` · เติม SKU ให้รายการออเดอร์ ${n0(j.order_items)} รายการ` : ""}`, async () => { await save(prev.map((p) => ({ ...p })), "", true); }, { ms: 10000 });
     setResetKey((k) => k + 1);
     await load();
+    onMatched?.();
   };
 
   const rows: Row[] = useMemo(() => (items ?? []).filter((x) => !shop || x.shop === shop)

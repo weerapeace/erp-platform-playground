@@ -133,3 +133,32 @@ describe("รวมตามวัน/ร้าน", () => {
     expect(m[1].sales).toBe(400);
   });
 });
+
+describe("สถานะค่าธรรมเนียม (รอตัดรอบ / ตัดรอบบางส่วน) + แยก 'อื่น ๆ'", () => {
+  it("Lazada ตัดรอบมาบางส่วน = ไม่ใช้เป็นค่าจริง · ไม่เอาไปคิด % ของร้าน", () => {
+    const known = Array.from({ length: 10 }, (_, i) => o({ id: `k${i}`, platform: "lazada", shopKey: "lazada|lm", value: 150, income: lazInc }));
+    const part = o({ id: "p", platform: "lazada", shopKey: "lazada|lm", value: 600, income: lazInc });   // ยอดสินค้าในรายได้ 150 < 600
+    const rows = buildOrderProfit([...known, part]);
+    const p = rows.find((r) => r.id === "p")!;
+    expect(p.feeState).toBe("partial");
+    expect(p.feeSrc).toBe("estimate");
+    expect(p.dedTotal).toBeCloseTo(600 * 58 / 150, 1);       // ใช้ % ของใบที่ครบแล้ว ไม่ใช่ (600−92)/600
+    const agg = aggregateProfit(rows, () => "all")[0];
+    expect(agg.feePartial).toBe(1);
+    expect(agg.feeReal).toBe(10);
+  });
+  it("ถามร้านแล้วแต่ยังไม่ตัดรอบ (rows 0) = รอตัดรอบ", () => {
+    const [r] = buildOrderProfit([o({ platform: "lazada", shopKey: "lazada|lm", value: 300, income: { escrow: null, lines: [], rows: 0 } })]);
+    expect(r.feeState).toBe("pending");
+    expect(aggregateProfit([r], () => "all")[0].feePending).toBe(1);
+  });
+  it("ราคาในรายการสูงกว่าที่ร้านคิด → ส่วนต่างแยกจาก 'อื่น ๆ ที่ร้านไม่บอก'", () => {
+    const [r] = buildOrderProfit([o({ value: 800 })]);      // Shopee คิดยอดสินค้า 726
+    expect(r.feeState).toBe("real");
+    expect(r.otherSplit?.priceDiff).toBe(74);
+    expect(r.otherSplit?.unexplained).toBeCloseTo((r.ded?.other ?? 0) - 74, 2);
+    const agg = aggregateProfit([r], () => "all")[0];
+    expect(agg.otherPrice).toBe(74);
+    expect(agg.salesReal).toBe(800);
+  });
+});

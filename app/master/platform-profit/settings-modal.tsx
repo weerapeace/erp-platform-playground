@@ -18,7 +18,8 @@ import { apiSave } from "@/lib/save-toast";
 import { FEE_RATES_KEY, type FeeRates } from "@/lib/parent-prices";
 import { PROFIT_SETTINGS_KEY, type PackRule } from "@/lib/order-profit-calc";
 
-type Pf = { code: string; name_th: string };
+/** hint = % แนะนำ (จาก % จริงของ Shopee ช่วงนี้ ไม่รวมส่วนลดร้าน) — ใช้เป็นตัวช่วยกรอกเท่านั้น ไม่บันทึกเอง */
+type Pf = { code: string; name_th: string; hint?: number | null };
 type Props = {
   open: boolean; onClose: () => void; onSaved: () => void;
   packRules: PackRule[]; feeRates: FeeRates;
@@ -105,17 +106,21 @@ export function ProfitSettingsModal({ open, onClose, onSaved, packRules, feeRate
         )}
         <section>
           <h3 className="text-sm font-medium text-slate-800">% ค่าธรรมเนียมประมาณ (ช่องทางที่ยังดึงตัวจริงไม่ได้)</h3>
-          <p className="mt-0.5 text-xs text-slate-500">ใช้เมื่อร้านนั้นยังไม่มีค่าธรรมเนียมจริงให้เทียบเลย (เช่น TikTok ที่ยังไม่เปิดสิทธิ์การเงิน) · ใบที่คิดด้วยค่านี้ติดป้าย "ประมาณ" · ค่าเดียวกับแท็บราคาของรุ่น</p>
+          <p className="mt-0.5 text-xs text-slate-500">ใช้เมื่อร้านนั้นยังไม่มีค่าธรรมเนียมจริงให้เทียบเลย (เช่น TikTok ที่ยังไม่เปิดสิทธิ์การเงิน) · ใบที่คิดด้วยค่านี้ติดป้าย "ประมาณ" · ค่าเดียวกับแท็บราคาของรุ่น · ค่าแนะนำ = % จริงที่ Shopee หักช่วงนี้ (ไม่รวมส่วนลดร้าน) ใช้เทียบเท่านั้น ตรวจกับบิลจริงของร้านก่อนบันทึก</p>
           {estPlatforms.length === 0 ? <p className="mt-2 text-xs text-slate-400">ทุกช่องทางในช่วงนี้มีค่าธรรมเนียมจริงให้เทียบแล้ว</p> : (
             <div className="mt-2 space-y-2">
               {estPlatforms.map((p) => (
                 <div key={p.code} className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex w-36 items-center gap-1.5 text-sm"><PlatformIcon code={p.code} size={16} /> {p.name_th}</span>
                   <input inputMode="decimal" value={rates[p.code]?.pct ?? ""} onChange={(e) => setRates((m) => ({ ...m, [p.code]: { ...(m[p.code] ?? { pct: "", fixed: "" }), pct: e.target.value } }))}
-                    className="h-9 w-20 rounded-lg border border-slate-200 px-2 text-right text-sm" placeholder="0" aria-label={`% ค่าธรรมเนียม ${p.name_th}`} />
+                    className="h-9 w-20 rounded-lg border border-slate-200 px-2 text-right text-sm" placeholder={p.hint != null ? String(p.hint) : "0"} aria-label={`% ค่าธรรมเนียม ${p.name_th}`} />
                   <span className="text-xs text-slate-500">% +</span>
                   <MoneyInput value={rates[p.code]?.fixed ?? ""} onChange={(v) => setRates((m) => ({ ...m, [p.code]: { ...(m[p.code] ?? { pct: "", fixed: "" }), fixed: v } }))} className="h-9 w-20 rounded-lg border border-slate-200 px-2 text-right text-sm" placeholder="0" />
                   <span className="text-xs text-slate-500">บาท/ชิ้น</span>
+                  {p.hint != null && !rates[p.code]?.pct && (
+                    <button type="button" onClick={() => setRates((m) => ({ ...m, [p.code]: { ...(m[p.code] ?? { pct: "", fixed: "" }), pct: String(p.hint) } }))}
+                      title="% จริงที่ Shopee หักช่วงนี้ (ไม่รวมส่วนลดร้าน) — กดแล้วยังต้องกดบันทึกเอง" className="rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-xs text-violet-700 hover:bg-violet-100">ใช้ค่าแนะนำ {p.hint}%</button>
+                  )}
                 </div>
               ))}
             </div>

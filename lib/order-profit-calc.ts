@@ -43,7 +43,25 @@ export function dedCatOf(platform: string, key: string): DedCat | null {
     if (/voucher|lazcoin|promotional charge|flexi-combo|co-fund/.test(k)) return "discount";
     return feeCatOf(platform, key);
   }
+  if (platform === "tiktok") return tiktokDedCat(key);
   return null;
+}
+
+/**
+ * TikTok (ตัวดึง lib/tiktok-finance ttsIncomeOf · key = ชื่อช่องในใบแจ้งยอดของ TikTok) → หมวด
+ * ⚠️ รูปแบบช่องยืนยันได้หลังเจ้าของเปิดสิทธิ์การเงิน (seller.finance.info) — ช่องที่ไม่รู้จัก = "อื่น ๆ" (ยอดรวมยังตรงเงินเข้าร้านเสมอ)
+ */
+export function tiktokDedCat(key: string): DedCat | null {
+  const k = key.toLowerCase();
+  if (/revenue|subtotal|gross_sales|item_price|original_price|platform_discount|platform_voucher|platform_cofund/.test(k)) return null;
+  if (/refund|return/.test(k)) return "refund";
+  if (/affiliate|creator|ads_|live_specials/.test(k)) return "ads";
+  if (/commission/.test(k)) return "commission";
+  if (/transaction|payment_fee|payment_processing/.test(k)) return "transaction";
+  if (/shipping|logistic|delivery/.test(k)) return "shipping";
+  if (/seller_discount|seller_voucher|seller_cofund/.test(k)) return "discount";
+  if (/service|sfp|campaign|program|bonus|xtra|promotion/.test(k)) return "service";
+  return "other";
 }
 
 /** ยอดขายจากรายได้จริง — ใช้เมื่อออเดอร์ไม่มีราคาสินค้า (Lazada ที่มาจากเมล) */
@@ -68,13 +86,39 @@ export type ProfitOrderIn = {
   cost: { amount: number; lines: number; costed: number; estLines: number };
 };
 export type FeeSrc = "real" | "estimate" | "none" | "zero";
+/**
+ * สถานะค่าธรรมเนียมแบบละเอียด (เพิ่ม 2026-12-05 · ไม่แทน feeSrc เดิม)
+ *   pending = ร้านยังไม่ตัดรอบ (Lazada ถามแล้วยังไม่มีรายการ) · partial = ร้านตัดรอบมาบางส่วน (ยอดสินค้าในรายได้ < ยอดออเดอร์)
+ *   ทั้งสองแบบคิดร้านหักด้วย % ประมาณ และไม่เอาไปคิด % ของร้าน (กัน % เพี้ยน — เคยทำ Lazada ขึ้น ~45.6% แทน ~36%)
+ */
+export type FeeState = "real" | "pending" | "partial" | "estimate" | "none" | "zero";
 export type CostSrc = "real" | "estimate" | "partial" | "none";
 export type ProfitOrderRow = {
   id: string; platform: string; shopKey: string; date: string | null; qty: number;
   sales: number; ded: Record<DedCat, number> | null; dedTotal: number | null; feeSrc: FeeSrc; feeRate: number | null; payout: number | null;
   cost: number | null; costSrc: CostSrc; pack: number;
   profit: number | null; margin: number | null; reasons: string[];
+  /** (เพิ่ม · optional) สถานะละเอียด — ดู FeeState */
+  feeState?: FeeState;
+  /** (เพิ่ม · optional) แยก ded.other ของใบจริง: priceDiff = ราคาในรายการไม่ตรงกับที่ร้านคิด · unexplained = ส่วนที่ร้านไม่บอก (รวมกัน = ded.other) */
+  otherSplit?: { priceDiff: number; unexplained: number } | null;
 };
+
+/** ยอดสินค้าที่ร้านคิดจริงตามรายได้ (Shopee = ราคาเต็ม + ส่วนลดร้าน · Lazada = Item Price Credit) · ไม่มี = null */
+export function incomeItemValue(platform: string, inc: OrderIncome | null | undefined): number | null {
+  if (platform !== "shopee" && platform !== "lazada") return null;
+  return incomeSales(platform, inc);
+}
+
+/** ร้านตัดรอบมาบางส่วน (Lazada แยกตัดรอบรายสินค้า) — ยอดสินค้าในรายได้น้อยกว่ายอดออเดอร์เกิน 1 บาท */
+export function isPartialIncome(platform: string, value: number | null, inc: OrderIncome | null | undefined): boolean {
+  if (platform !== "lazada" || !(Number(value) > 0)) return false;
+  const iv = incomeItemValue(platform, inc);
+  return iv != null && iv < Number(value) - 1;
+}
+
+/** ถามร้านแล้วแต่ยังไม่ตัดรอบ (Lazada rows = 0) */
+export const isPendingIncome = (inc: OrderIncome | null | undefined): boolean => !!inc && inc.rows === 0;
 
 /** เงินที่ร้านหักจริงของ 1 ออเดอร์ (ต้องรู้รายได้จริงแล้ว) */
 export function orderDeductions(platform: string, sales: number, inc: OrderIncome): { ded: Record<DedCat, number>; total: number; payout: number } {
@@ -154,11 +198,12 @@ export function buildOrderProfit(orders: readonly ProfitOrderIn[], opts: { rates
   // รอบ 1: ใบที่รู้รายได้จริง
   const first = orders.map((o) => {
     const sales = r2((o.value ?? 0) > 0 ? Number(o.value) : (incomeSales(o.platform, o.income) ?? 0));
-    const real = incomeKnown(o.income) ? orderDeductions(o.platform, sales, o.income) : null;
-    return { o, sales, real };
+    const partial = incomeKnown(o.income) && isPartialIncome(o.platform, o.value, o.income);
+    const real = incomeKnown(o.income) && !partial ? orderDeductions(o.platform, sales, o.income) : null;
+    return { o, sales, real, partial };
   });
   const rr = realDedRates(first.filter((x) => x.real).map((x) => ({ platform: x.o.platform, shopKey: x.o.shopKey, sales: x.sales, dedTotal: x.real!.total })), opts.minOrders ?? 10);
-  return first.map(({ o, sales, real }) => {
+  return first.map(({ o, sales, real, partial }) => {
     let ded: Record<DedCat, number> | null = null, dedTotal: number | null = null, feeSrc: FeeSrc = "none", feeRate: number | null = null, payout: number | null = null;
     if (real) { ded = real.ded; dedTotal = real.total; payout = real.payout; feeSrc = "real"; feeRate = sales > 0 ? real.total / sales : null; }
     else {
@@ -174,10 +219,17 @@ export function buildOrderProfit(orders: readonly ProfitOrderIn[], opts: { rates
     const cost = costSrc === "real" || costSrc === "estimate" ? r2(c.amount) : null;
     const pack = packFor(o.date, packRules);
     const profit = cost != null && dedTotal != null ? r2(sales - dedTotal - cost - pack) : null;
+    const feeState: FeeState = real ? "real" : partial ? "partial" : isPendingIncome(o.income) ? "pending" : feeSrc;
+    let otherSplit: ProfitOrderRow["otherSplit"] = null;
+    if (real && ded) {
+      const iv = (o.value ?? 0) > 0 ? incomeItemValue(o.platform, o.income) : null;
+      const priceDiff = iv != null ? r2(sales - iv) : 0;
+      otherSplit = { priceDiff, unexplained: r2(ded.other - priceDiff) };
+    }
     const row: ProfitOrderRow = {
       id: o.id, platform: o.platform, shopKey: o.shopKey, date: o.date, qty: o.qty,
       sales, ded, dedTotal, feeSrc, feeRate, payout, cost, costSrc, pack, profit,
-      margin: profit != null && sales > 0 ? profit / sales : null, reasons: [],
+      margin: profit != null && sales > 0 ? profit / sales : null, reasons: [], feeState, otherSplit,
     };
     row.reasons = lossReasons(row);
     return row;
@@ -191,23 +243,32 @@ export type ProfitAgg = {
   cost: number; costReal: number; costEst: number; costMissing: number; pack: number;
   /** กำไรรวมเฉพาะใบที่คิดได้ · profitOrders = จำนวนใบนั้น · profitSales = ยอดขายของใบนั้น */
   profit: number; profitOrders: number; profitSales: number; margin: number | null; loss: number;
+  /** (เพิ่ม 2026-12-05) feePending = รอตัดรอบ · feePartial = ตัดรอบบางส่วน (ทั้งคู่นับอยู่ใน feeEst หรือ feeUnknown ด้วย)
+   *  dedEst = ร้านหักของใบที่ประมาณ · salesReal = ยอดขายของใบที่รู้ร้านหักจริง · otherPrice + otherUnexplained = byCat.other */
+  feePending: number; feePartial: number; dedEst: number; salesReal: number; otherPrice: number; otherUnexplained: number;
 };
 /** รวมตาม key (วัน / ร้าน / ทั้งหมด) */
 export function aggregateProfit(rows: readonly ProfitOrderRow[], keyOf: (r: ProfitOrderRow) => string): ProfitAgg[] {
   const m = new Map<string, ProfitAgg>();
   for (const r of rows) {
     const k = keyOf(r);
-    const g = m.get(k) ?? { key: k, orders: 0, sales: 0, ded: 0, dedReal: 0, feeReal: 0, feeEst: 0, feeUnknown: 0, byCat: emptyDed(), cost: 0, costReal: 0, costEst: 0, costMissing: 0, pack: 0, profit: 0, profitOrders: 0, profitSales: 0, margin: null, loss: 0 };
+    const g = m.get(k) ?? { key: k, orders: 0, sales: 0, ded: 0, dedReal: 0, feeReal: 0, feeEst: 0, feeUnknown: 0, byCat: emptyDed(), cost: 0, costReal: 0, costEst: 0, costMissing: 0, pack: 0, profit: 0, profitOrders: 0, profitSales: 0, margin: null, loss: 0,
+      feePending: 0, feePartial: 0, dedEst: 0, salesReal: 0, otherPrice: 0, otherUnexplained: 0 };
     g.orders += 1; g.sales += r.sales; g.pack += r.pack;
     if (r.dedTotal != null) g.ded += r.dedTotal;
-    if (r.feeSrc === "real") { g.feeReal += 1; g.dedReal += r.dedTotal ?? 0; for (const c of Object.keys(g.byCat) as DedCat[]) g.byCat[c] += r.ded?.[c] ?? 0; }
-    else if (r.feeSrc === "estimate") g.feeEst += 1;
+    if (r.feeSrc === "real") {
+      g.feeReal += 1; g.dedReal += r.dedTotal ?? 0; g.salesReal += r.sales; for (const c of Object.keys(g.byCat) as DedCat[]) g.byCat[c] += r.ded?.[c] ?? 0;
+      g.otherPrice += r.otherSplit?.priceDiff ?? 0; g.otherUnexplained += r.otherSplit ? r.otherSplit.unexplained : (r.ded?.other ?? 0);
+    }
+    else if (r.feeSrc === "estimate") { g.feeEst += 1; g.dedEst += r.dedTotal ?? 0; }
+    if (r.feeState === "pending") g.feePending += 1; else if (r.feeState === "partial") g.feePartial += 1;
     else if (r.feeSrc === "none") g.feeUnknown += 1;
     if (r.cost != null) { g.cost += r.cost; if (r.costSrc === "real") g.costReal += 1; else g.costEst += 1; } else g.costMissing += 1;
     if (r.profit != null) { g.profit += r.profit; g.profitOrders += 1; g.profitSales += r.sales; if (r.profit < 0) g.loss += 1; }
     m.set(k, g);
   }
-  return [...m.values()].map((g) => ({ ...g, sales: r2(g.sales), ded: r2(g.ded), dedReal: r2(g.dedReal), cost: r2(g.cost), pack: r2(g.pack), profit: r2(g.profit), margin: g.profitSales > 0 ? g.profit / g.profitSales : null }));
+  return [...m.values()].map((g) => ({ ...g, sales: r2(g.sales), ded: r2(g.ded), dedReal: r2(g.dedReal), cost: r2(g.cost), pack: r2(g.pack), profit: r2(g.profit), margin: g.profitSales > 0 ? g.profit / g.profitSales : null,
+    dedEst: r2(g.dedEst), salesReal: r2(g.salesReal), otherPrice: r2(g.otherPrice), otherUnexplained: r2(g.otherUnexplained) }));
 }
 
 /** ขายดีแต่ยังไม่มีต้นทุน — รวมตาม SKU เรียงตามยอด (ใช้กับช่องกรอกต้นทุนเร็ว) */
