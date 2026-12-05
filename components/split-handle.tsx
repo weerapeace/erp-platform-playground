@@ -9,7 +9,8 @@
  *      </div>
  *   - ลาก = เปลี่ยนสด · ปล่อย = บันทึก (lib/modal-layout-pref · ตามไปทุกเครื่อง) · ดับเบิลคลิก = ค่าเริ่ม
  *   - split.toggleMax() = กว้างสุด/คืนค่า (ปุ่ม ⇔)
- * ใช้ที่: หน้าใหญ่แก้ Section (website-section-studio) · แท็บดีไซน์เว็บ (website-theme-panel)
+ *   - แผงซ้าย (2026-12-05 หน้าแก้ลายปัก): useSplitWidth(key, { min, reserve, side: "left", cssVar: "--left-w" }) → ลากแล้ววัดจากขอบซ้ายของกล่อง
+ * ใช้ที่: หน้าใหญ่แก้ Section (website-section-studio) · แท็บดีไซน์เว็บ (website-theme-panel) · หน้าแก้ลายปัก (2 แผง ซ้าย+ขวา)
  */
 import { useRef, useState, type CSSProperties } from "react";
 import { getLayoutPref, setLayoutPref } from "@/lib/modal-layout-pref";
@@ -36,7 +37,7 @@ export interface SplitWidth {
  * @param prefKey คีย์จำค่า (ต่อคน)
  * @param opts.min ความกว้างแผงขวาต่ำสุด (px) · opts.reserve = พื้นที่ที่ต้องเหลือให้ฝั่งซ้าย (px · รวมเส้นแบ่ง)
  */
-export function useSplitWidth(prefKey: string, opts: { min: number; reserve: number }): SplitWidth {
+export function useSplitWidth(prefKey: string, opts: { min: number; reserve: number; /** แผงที่ปรับอยู่ฝั่งไหน (ค่าเริ่ม ขวา) */ side?: "left" | "right"; /** ชื่อตัวแปร CSS ที่ style() ตั้ง (ค่าเริ่ม --pv-w) */ cssVar?: string }): SplitWidth {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(() => getLayoutPref(prefKey)?.w ?? null);
   const [dragging, setDragging] = useState(false);
@@ -52,11 +53,13 @@ export function useSplitWidth(prefKey: string, opts: { min: number; reserve: num
     width,
     dragging,
     isMax,
-    style: (def) => ({ ["--pv-w" as string]: width != null ? `min(${width}px, calc(100% - ${opts.reserve}px))` : def }),
+    style: (def) => ({ [(opts.cssVar ?? "--pv-w") as string]: width != null ? `min(${width}px, calc(100% - ${opts.reserve}px))` : def }),
     save,
     toggleMax: () => save(isMax ? null : clamp(Number.MAX_SAFE_INTEGER)),
     _live: (w) => setWidth(w),
-    _fit: (clientX) => clamp((containerRef.current?.getBoundingClientRect().right ?? clientX) - clientX - SPLIT_HANDLE_W / 2),
+    _fit: (clientX) => opts.side === "left"
+      ? clamp(clientX - (containerRef.current?.getBoundingClientRect().left ?? 0) - SPLIT_HANDLE_W / 2)
+      : clamp((containerRef.current?.getBoundingClientRect().right ?? clientX) - clientX - SPLIT_HANDLE_W / 2),
     _setDragging: setDragging,
   };
 }

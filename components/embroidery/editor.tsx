@@ -17,6 +17,9 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { SaveBar } from "@/components/save-bar";
+import { ScrollTabs, type TabItem } from "@/components/scroll-tabs";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
+import { useUserPref } from "@/lib/use-user-pref";
 import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
@@ -64,7 +67,7 @@ const inputCls = "h-9 w-full rounded-lg border border-slate-200 bg-white px-2 te
 export function EmbroideryEditor({ id }: { id: string }) {
   const router = useRouter();
   const toast = useToast();
-  const canEdit = usePermission("embroidery.edit");
+  const canEdit = usePermission("embroidery.edit")
   const fileRef = useRef<HTMLInputElement>(null);
   const [design, setDesign] = useState<Design | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -111,11 +114,51 @@ export function EmbroideryEditor({ id }: { id: string }) {
   // กระดาน: เต็มจอ (มือถือไม่บังคับ เพราะมีแผงตั้งค่า) · ไม่มีระบบล็อกกระดานแล้ว (เจ้าของสั่ง 2026-11-28)
   const fs = useFullscreenStage("embroidery_board_fullscreen", { phoneAlways: false });
   const [winH, setWinH] = useState(900);
+  // ── หน้าเต็มจอ (2026-12-05 เจ้าของเลือกแบบ A): ภาพงานกลางอยู่กับที่ · แผงซ้าย/ขวาเลื่อนในตัว ลากปรับกว้าง พับได้ ([ ]) ──
+  const [isLg, setIsLg] = useState(true);
+  const [ready, setReady] = useState(false);   // หน้าโหลดเสร็จ (มีกล่องให้วัด)
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [rootH, setRootH] = useState(0);
   useEffect(() => {
-    const on = () => setWinH(window.innerHeight);
+    const on = () => {
+      setWinH(window.innerHeight); setIsLg(window.innerWidth >= 1024);
+      const el = rootRef.current; if (el) setRootH(Math.max(420, Math.round(window.innerHeight - (el.getBoundingClientRect().top + window.scrollY))));
+    };
     on(); window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
-  }, []);
+  }, [ready]);
+  const [panels, setPanels] = useUserPref<{ l: boolean; r: boolean }>("embroidery_panels", { l: true, r: true },
+    (v) => (v && typeof v === "object" ? { l: (v as { l?: unknown }).l !== false, r: (v as { r?: unknown }).r !== false } : null));
+  const splitL = useSplitWidth("embroidery_left_w", { min: 180, reserve: 760, side: "left", cssVar: "--left-w" });
+  const splitR = useSplitWidth("embroidery_right_w", { min: 300, reserve: 640 });
+  const gridRef = useCallback((el: HTMLDivElement | null) => {
+    (splitL.containerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+    (splitR.containerRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const gridCols = `${panels.l ? "var(--left-w)" : "40px"} ${panels.l ? "14px" : "0px"} minmax(0,1fr) ${panels.r ? "14px" : "0px"} ${panels.r ? "var(--pv-w)" : "40px"}`;
+  // ความสูงภาพงาน = เต็มกล่องกลาง (วัดจริง)
+  const boardBoxRef = useRef<HTMLDivElement>(null);
+  const [boardBoxH, setBoardBoxH] = useState(480);
+  useEffect(() => {
+    const el = boardBoxRef.current; if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setBoardBoxH(Math.round(e.contentRect.height)));
+    ro.observe(el); return () => ro.disconnect();
+  }, [ready]);
+  const [tab, setTab] = useState<PanelTab>("size");
+  // [ ] = พับ/เปิดแผงซ้าย/ขวา (ใช้รหัสปุ่ม — แป้นไทยก็ได้) · ไม่ทำงานตอนพิมพ์
+  const panelsRef = useRef(panels); panelsRef.current = panels;
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || window.innerWidth < 1024) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      const p = panelsRef.current;
+      if (e.code === "BracketLeft") { e.preventDefault(); panelsRef.current = { ...p, l: !p.l }; setPanels(panelsRef.current); }
+      else if (e.code === "BracketRight") { e.preventDefault(); panelsRef.current = { ...p, r: !p.r }; setPanels(panelsRef.current); }
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [setPanels]);
 
   const keyOf = (s: Snap | null, m: Meta) => JSON.stringify([s?.settings, s?.rev ?? 0, s?.pieces.length, s?.pieces[0]?.d.length, s?.pieces.map((p) => (p.on === false ? 0 : 1)).join(""), m.name, m.note, m.parent?.id ?? null]);
 
@@ -283,6 +326,13 @@ export function EmbroideryEditor({ id }: { id: string }) {
     window.open(sheetHref(id), "_blank");
   };
 
+  // คลิกชิ้น → เด้งไปแท็บ "ชิ้น" (แผงขวาพับอยู่ = เปิดให้) — ต้องอยู่ก่อน return ด้านล่าง (ลำดับ hook)
+  const hasSel = selIds.length > 0;
+  const isReady = !!(design && snap && plan && vplan && box) && !err;
+  useEffect(() => { setReady(isReady); }, [isReady]);
+  useEffect(() => {
+    if (hasSel && !viewing) { setTab("piece"); if (!panelsRef.current.r && window.innerWidth >= 1024) setPanels({ ...panelsRef.current, r: true }); }
+  }, [hasSel, viewing]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="mx-auto max-w-3xl p-6"><div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-700">{err} <button className="ml-2 underline" onClick={() => void load()}>ลองใหม่</button></div></div>;
   if (!design || !snap || !plan || !vplan || !box) return <div className="mx-auto max-w-6xl p-6 text-sm text-slate-500">กำลังโหลด…</div>;
 
@@ -311,6 +361,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
     toast.success(`เลือก ${ids.length} ชิ้นที่${by === "color" ? "สีเดียวกัน" : by === "type" ? "ชนิดฝีเดียวกัน" : "กว้างพอ ๆ กัน"}แล้ว`);
   };
   const pieceMode = selInfos.length > 0 && !viewing;
+
   const thinFill = plan.pieces.filter((p) => p.type === "fill" && p.width < AUTO_SATIN_MAX);
   const tint = typeView ? { fill: Object.fromEntries(plan.pieces.filter((p) => TYPE_TINT[p.type]).map((p) => [p.id, TYPE_TINT[p.type].c])), edged: true } : null;
   const activeColors = colorsOf(snap.pieces, true);
@@ -442,9 +493,15 @@ export function EmbroideryEditor({ id }: { id: string }) {
     setSelectedId(piece.id);
     toast.success("เพิ่มตัวหนังสือแล้ว — ลากทิศฝี/ตั้งค่าได้ที่แผงชิ้น · กดบันทึกเพื่อใช้");
   };
-  /** ความสูงกระดาน: เต็มจอ = เกือบทั้งจอ (เหลือแถบเล่นลำดับ) · มือถือ 300 */
-  const phoneW = typeof window !== "undefined" && window.innerWidth < 768;
-  const boardH = (desk: number) => (fs.on ? Math.max(260, winH - (phoneW ? 150 : 110)) : phoneW ? 300 : desk);
+  const tabItems: TabItem[] = shopOnly ? [{ key: "file", label: "ไฟล์", icon: "file" }] : [
+    ...(!isLg ? [{ key: "seq", label: "ลำดับปัก", icon: "list", count: plan.pieces.length }] : []),
+    { key: "piece", label: "ชิ้น", icon: "pointer", count: selInfos.length || null, dirty: wgroups.length > 0 && !selInfos.length },
+    { key: "size", label: "ขนาด/ผ้า", icon: "ruler" },
+    { key: "stitch", label: "ฝีเข็ม", icon: "palette" },
+    { key: "file", label: "ไฟล์", icon: "file" },
+  ];
+  const tabNow: PanelTab = tabItems.some((t) => t.key === tab) ? tab : (tabItems[0].key as PanelTab);
+  const boardFit = fs.on ? Math.max(260, winH - (winH < 700 ? 150 : 110)) : Math.max(200, boardBoxH);
   /** กล่องเครื่องมือ (ของกลาง BoardToolbox) */
   const toolGroups: BoardToolGroup[] = [
     { key: "edit", label: "แก้งาน", tools: [
@@ -460,28 +517,46 @@ export function EmbroideryEditor({ id }: { id: string }) {
   ];
 
   return (
-    <div className="mx-auto max-w-[1920px] space-y-4 p-3 pb-24 md:p-6 md:pb-24">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link href={LIST_HREF} className="text-sm text-slate-500 hover:text-slate-800">← ไฟล์ปัก</Link>
+    <div ref={rootRef} className="flex flex-col overflow-hidden bg-slate-50" style={{ height: rootH ? `${rootH}px` : "100dvh" }}>
+      {/* ───── แถบบน (แถวเดียว): ชื่อ · ตัวเลข · ดาวน์โหลด · บันทึก ───── */}
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-200 bg-white px-3 py-2">
+        <Link href={LIST_HREF} className="text-sm text-slate-500 hover:text-slate-800">←<span className="hidden sm:inline"> ไฟล์ปัก</span></Link>
         <span className="font-mono text-xs text-slate-400">{design.code}</span>
-        <input value={meta.name} disabled={!canEdit} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))}
-          className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:outline-none" />
-        <span className="hidden text-xs text-slate-400 md:inline">{design.source_file_name}</span>
-        {(() => { const sa = assetPatch !== undefined ? assetPatch : design.source_asset; return sa ? <a href={assetHref(sa.id)} target="_blank" rel="noopener" title="เปิดไฟล์ต้นฉบับในคลังไฟล์กลาง" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50"><Icon name="image" /> คลังไฟล์: {sa.title}</a> : null; })()}
+        <input aria-label="ชื่องานปัก" value={meta.name} disabled={!canEdit} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))}
+          className="min-w-[8rem] flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-base font-semibold text-slate-900 hover:border-slate-200 focus:border-indigo-400 focus:outline-none" />
+        <span className="hidden 2xl:contents">{(() => { const sa = assetPatch !== undefined ? assetPatch : design.source_asset; return sa ? <a href={assetHref(sa.id)} target="_blank" rel="noopener" title="เปิดไฟล์ต้นฉบับในคลังไฟล์กลาง" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50"><Icon name="image" /> คลังไฟล์: {sa.title}</a> : null; })()}</span>
+        {!shopOnly && (
+          <div className="hidden items-center gap-1.5 lg:flex">
+            <TopStat label="ฝี" value={fmtNum(vplan.stitches)} was={cmp ? [cmp.stitches, vplan.stitches] : null} />
+            <TopStat label="สี" value={`${vplan.colors.length}`} />
+            <TopStat label="ตัดด้าย" value={fmtNum(vplan.trims)} was={cmp ? [cmp.trims, vplan.trims] : null} />
+            <TopStat label="เวลา" value={`~${Math.max(1, Math.round(vplan.minutes))} นาที`} was={cmp ? [cmp.minutes, vplan.minutes] : null} />
+          </div>
+        )}
+        {!shopOnly && (
+          <div className="hidden items-center gap-1.5 lg:flex">
+            <button type="button" onClick={() => downloadDst(plan, design.code, meta.name)} className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="download" /> .DST</button>
+            <button type="button" onClick={() => downloadPes(plan, design.code, meta.name)} title="Brother" className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 text-sm text-indigo-700 hover:bg-indigo-50">.PES</button>
+            <OtherFormatsMenu plan={plan} code={design.code} name={meta.name} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50" />
+            <button type="button" onClick={() => void openSheet()} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50"><Icon name="printer" /> ใบสั่งปัก</button>
+          </div>
+        )}
+        {canEdit && isLg && <SaveBar variant="inline" dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />}
       </div>
 
       {skipped.length > 0 && (
-        <div className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        <div className="flex-shrink-0 border-b border-amber-100 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
           ตอนเปิดไฟล์ข้ามบางส่วน: {skipped.join(" · ")}
         </div>
       )}
 
-      <FullscreenStage fs={fs} className="space-y-4">
-      <div className={`grid gap-4 ${fs.on ? "min-h-0 flex-1 overflow-y-auto" : ""} ${shopOnly ? "lg:grid-cols-[minmax(0,1fr)_380px]" : "lg:grid-cols-[230px_minmax(0,1fr)_380px] 2xl:grid-cols-[260px_minmax(0,1fr)_420px]"}`}>
-        {/* ───── รายการชิ้นตามลำดับปัก (แถบซ้าย · จอแคบอยู่ใต้ภาพ) ───── */}
-        {!shopOnly && (
-          <div className={`${pieceMode ? "order-3" : "order-2"} lg:order-none`}>
-            <SequenceList plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
+      <FullscreenStage fs={fs} className="flex min-h-0 flex-1 flex-col">
+      <div ref={gridRef} className="flex min-h-0 flex-1 flex-col lg:grid"
+        style={{ ...splitL.style("260px"), ...splitR.style("400px"), ...(isLg ? { gridTemplateColumns: gridCols } : {}) }}>
+        {/* ───── ซ้าย: ลำดับปัก (เลื่อนในตัว · ลากขอบปรับกว้าง · พับได้) ───── */}
+        {isLg && !shopOnly && (panels.l ? (
+          <aside className="min-h-0 overflow-hidden border-r border-slate-200 bg-white">
+            <SequenceList fill headerExtra={isLg ? <PanelToggle side="left" open onClick={() => setPanels({ ...panels, l: false })} /> : null} plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
               onSelect={(pid, add) => { pickPiece(pid, add); const p = plan.pieces.find((x) => x.id === pid); if (p && !add) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
               onReorder={(from, to) => edit((s) => ({ ...s, sequence: reorderSequence(s.sequence, plan.pieces.map((p) => p.id), from, to) }))}
               onAuto={() => edit((s) => ({ ...s, sequence: [] }))} optimizing={optimizing}
@@ -495,10 +570,13 @@ export function EmbroideryEditor({ id }: { id: string }) {
                   } finally { setOptimizing(false); }
                 }, 30);
               }} />
-          </div>
-        )}
-        {/* ───── ภาพตัวอย่าง ───── */}
-        <div className="order-1 space-y-3 lg:order-none">
+          </aside>
+        ) : <PanelRail side="left" label="ลำดับปัก" onOpen={() => setPanels({ ...panels, l: true })} />)}
+        {isLg && !shopOnly && (panels.l ? <SplitHandle split={splitL} label="ปรับความกว้างแผงลำดับปัก" /> : <span />)}
+        {isLg && shopOnly && <><span /><span /></>}
+
+        {/* ───── กลาง: ภาพงาน (อยู่กับที่ ใหญ่สุด) ───── */}
+        <main className="flex h-[46dvh] min-h-0 min-w-0 flex-none flex-col gap-1.5 p-2 lg:h-auto">
           {!shopOnly && shopPlan && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {shopPlan && (
@@ -527,24 +605,26 @@ export function EmbroideryEditor({ id }: { id: string }) {
               </>)}
             </div>
           )}
+          <div ref={boardBoxRef} className="min-h-0 flex-1">
           {boardView === "garment" && !viewing && !shopOnly ? (
-            <GarmentView plan={plan} fabric={st.fabric} kind={st.fabric_kind || "woven"} height={boardH(Math.max(480, winH - 320))} name={`${design.code}_${meta.name}`} />
+            <GarmentView plan={plan} fabric={st.fabric} kind={st.fabric_kind || "woven"} height={boardFit} name={`${design.code}_${meta.name}`} />
           ) : compare && shopPlan && !shopOnly ? (
             <div className="grid gap-2 md:grid-cols-2">
               <div><div className="mb-1 text-xs font-medium text-slate-500">ระบบแปลง · {fmtNum(plan.stitches)} ฝี · {(plan.width / 10).toFixed(1)} × {(plan.height / 10).toFixed(1)} ซม.</div>
-                <StitchPreview plan={plan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={boardH(420)} /></div>
+                <StitchPreview plan={plan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={Math.max(200, boardFit - 24)} /></div>
               <div><div className="mb-1 text-xs font-medium text-slate-500">ไฟล์จากร้าน · {fmtNum(shopPlan.stitches)} ฝี · {(shopPlan.width / 10).toFixed(1)} × {(shopPlan.height / 10).toFixed(1)} ซม.</div>
-                <StitchPreview plan={shopPlan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={boardH(420)} /></div>
+                <StitchPreview plan={shopPlan} showJumps={showJumps} real={real} grid={grid} fabric={st.fabric} height={Math.max(200, boardFit - 24)} /></div>
             </div>
           ) : (
             <StitchPreview plan={vplan} upto={upto ?? undefined} showJumps={showJumps} real={real || boardView === "fabric"} grid={grid && boardView !== "fabric"} fabric={st.fabric}
               texture={boardView === "fabric" && !viewing ? st.fabric_kind || "woven" : null} selectedIds={viewing ? [] : selIds} focus={viewing ? null : focus} tint={viewing ? null : tint}
-              onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardH(Math.max(480, winH - 280))}
+              onPick={canEdit && !viewing ? pickPiece : undefined} onBoxSelect={canEdit && !viewing && tool === "select" ? boxSelect : undefined} height={boardFit}
               drawMode={tool === "dir" && !!sel && !viewing} onDraw={onDraw} overlay={overlay}
               controls={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
               {canEdit && !shopOnly && <BoardToolbox prefKey="embroidery_toolbox" groups={toolGroups} />}
             </StitchPreview>
           )}
+          </div>
           <div className={`${boardView === "garment" && !viewing && !shopOnly ? "hidden" : "flex"} flex-wrap items-center gap-2 text-xs text-slate-600`}>
             <button type="button" onClick={() => { if (playing) setPlaying(false); else { setUpto(0); setPlaying(true); } }}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 hover:bg-slate-50">
@@ -564,6 +644,46 @@ export function EmbroideryEditor({ id }: { id: string }) {
               <span className="inline-flex items-center gap-1"><span className="h-0 w-4 border-t-2 border-dashed border-orange-600" />เก็บขอบ ({plan.pieces.filter((p) => p.edged).length})</span>
             </div>
           )}
+        </main>
+
+        {isLg && (panels.r ? <SplitHandle split={splitR} label="ปรับความกว้างแผงตั้งค่า" /> : <span />)}
+        {/* ───── ขวา: แผงตั้งค่าแบบแท็บ (มือถือ = แท็บใต้ภาพ รวมลำดับปัก) ───── */}
+        {isLg && !panels.r ? <PanelRail side="right" label="ตั้งค่า" onOpen={() => setPanels({ ...panels, r: true })} /> : (
+        <aside className="flex min-h-0 flex-1 flex-col border-t border-slate-200 bg-white lg:border-l lg:border-t-0">
+          <div className="flex flex-shrink-0 items-center gap-1 border-b border-slate-100 px-2 py-1.5">
+            <div className="min-w-0 flex-1"><ScrollTabs items={tabItems} activeKey={tabNow} onChange={(k) => setTab(k as PanelTab)} ariaLabel="แผงตั้งค่า" /></div>
+            {isLg && <PanelToggle side="right" open onClick={() => setPanels({ ...panels, r: false })} />}
+          </div>
+          <div className={tabNow === "seq" ? "min-h-0 flex-1" : "min-h-0 flex-1 space-y-4 overflow-y-auto p-3"}>
+          {tabNow === "seq" && !shopOnly && (<>
+            <SequenceList fill headerExtra={isLg ? <PanelToggle side="left" open onClick={() => setPanels({ ...panels, l: false })} /> : null} plan={plan} custom={st.sequence.length > 0} selectedIds={selIds} canEdit={canEdit}
+              onSelect={(pid, add) => { pickPiece(pid, add); const p = plan.pieces.find((x) => x.id === pid); if (p && !add) setFocus({ key: `${pid}:${Date.now()}`, box: p.box }); }}
+              onReorder={(from, to) => edit((s) => ({ ...s, sequence: reorderSequence(s.sequence, plan.pieces.map((p) => p.id), from, to) }))}
+              onAuto={() => edit((s) => ({ ...s, sequence: [] }))} optimizing={optimizing}
+              onOptimize={() => {
+                setOptimizing(true);
+                setTimeout(() => {
+                  try {
+                    const r = optimizeSequence(snap.pieces, snap.settings);
+                    if (r.after < r.before) { edit((s) => ({ ...s, sequence: r.sequence })); toast.success(`ตัดด้าย ${r.before} → ${r.after} ครั้ง — ย้อนกลับได้ (Ctrl+Z)`); }
+                    else toast.info(`ลำดับตอนนี้ตัดด้ายน้อยที่สุดแล้ว (${r.before} ครั้ง) — ชิ้นที่อยู่ห่างกันเกิน ${st.trim_at} มม. ต้องตัดด้ายเสมอ`);
+                  } finally { setOptimizing(false); }
+                }, 30);
+              }} />
+          </>)}
+          {tabNow === "piece" && !shopOnly && (<>
+            {selInfos.length > 0 && !viewing && (() => {
+              const ids = selInfos.map((p) => p.id), first = selInfos[0];
+              return (
+                <PiecePanel infos={selInfos} opts={ids.map((i) => st.piece_opts[i] ?? {})} typeSets={ids.map((i) => st.piece_types[i])} canEdit={canEdit} tool={tool} setTool={pickTool}
+                  sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === first.color).length}
+                  onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === first.color).map((p) => p.id) : ids, h, label)}
+                  onType={(t) => setTypeMany(ids, t)} onOpt={(patch) => setOptMany(ids, patch)} onReset={() => resetPieces(ids)} onSimilar={selectSimilar}
+                  onClose={() => { setSelIds([]); setTool("select"); }} />
+              );
+            })()}
+            {!pieceMode && (<>
+          {!selInfos.length && canEdit && !shopOnly && <p className="text-[11px] text-slate-400">คลิกชิ้นในภาพ (หรือในรายการลำดับปัก) เพื่อตั้งชนิดฝี/เก็บขอบ · Shift+คลิก หรือลากกรอบ = เลือกหลายชิ้น · กดลูกกลิ้งค้างแล้วลาก = เลื่อนภาพ</p>}
           {canEdit && !viewing && thinFill.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
               <Icon name="warning" /> {thinFill.length} ชิ้นแคบ (ต่ำกว่า {AUTO_SATIN_MAX} มม.) แต่เป็นถมเต็ม — ขอบมักหยัก ซิกแซกจะเนียนกว่า
@@ -571,23 +691,12 @@ export function EmbroideryEditor({ id }: { id: string }) {
               <button type="button" onClick={() => { setTypeMany(thinFill.map((p) => p.id), "satin"); toast.success(`เปลี่ยน ${thinFill.length} ชิ้นเป็นซิกแซกแล้ว — ย้อนกลับได้ (Ctrl+Z)`); }} className="rounded border border-amber-300 bg-white px-1.5 py-0.5 hover:bg-amber-100">เปลี่ยนเป็นซิกแซกทั้งหมด</button>
             </div>
           )}
-
           {wgroups.length > 0 && (
             <button type="button" onClick={() => setWarnOpen(true)} className="flex w-full items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm text-amber-900 hover:bg-amber-100">
               <Icon name="warning" /> ส่วนที่อาจปักไม่สวย ({wgroups.length} จุด · {wgroups.reduce((n, g) => n + g.ids.length, 0)} ชิ้น)
               <span className="ml-auto text-xs underline">ดูรายการ</span>
             </button>
           )}
-          {!selInfos.length && canEdit && !shopOnly && <p className="text-[11px] text-slate-400">คลิกชิ้นในภาพ (หรือในรายการลำดับปัก) เพื่อตั้งชนิดฝี/เก็บขอบ · Shift+คลิก หรือลากกรอบ = เลือกหลายชิ้น · กดลูกกลิ้งค้างแล้วลาก = เลื่อนภาพ</p>}
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Stat label="ฝีเข็ม" value={fmtNum(vplan.stitches)} was={cmp ? [cmp.stitches, vplan.stitches, fmtNum(cmp.stitches)] : null} />
-            <Stat label="สีด้าย / เปลี่ยนด้าย" value={`${vplan.colors.length} / ${vplan.colorChanges}`} />
-            <Stat label={viewing ? "ขนาด (ซม.)" : "ตัดด้าย"} value={viewing ? `${(vplan.width / 10).toFixed(1)} × ${(vplan.height / 10).toFixed(1)}` : fmtNum(vplan.trims)} was={cmp ? [cmp.trims, vplan.trims, fmtNum(cmp.trims)] : null} />
-            <Stat label="เวลาปักโดยประมาณ" value={`~${Math.max(1, Math.round(vplan.minutes))} นาที`} was={cmp ? [cmp.minutes, vplan.minutes, `~${Math.max(1, Math.round(cmp.minutes))} นาที`] : null} />
-          </div>
-          {cmp && <p className="-mt-1 text-[11px] text-slate-400">ตัวเลขสีเขียว/แดง = เทียบกับค่าที่บันทึกไว้ล่าสุด · กดบันทึกแล้วจะเริ่มเทียบใหม่</p>}
-
           {Object.keys(st.piece_types).length > 0 && (
             <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
               <div className="mb-1.5 flex items-center font-medium text-slate-700">ชิ้นที่ตั้งฝีเข็มเอง ({Object.keys(st.piece_types).length})
@@ -603,24 +712,18 @@ export function EmbroideryEditor({ id }: { id: string }) {
               </div>
             </div>
           )}
-        </div>
-
-        {/* ───── แผงตั้งค่า ───── */}
-        <div className={`${pieceMode ? "order-2" : "order-3"} space-y-4 lg:order-none`}>
-            {selInfos.length > 0 && !viewing && (() => {
-              const ids = selInfos.map((p) => p.id), first = selInfos[0];
-              return (
-                <PiecePanel infos={selInfos} opts={ids.map((i) => st.piece_opts[i] ?? {})} typeSets={ids.map((i) => st.piece_types[i])} canEdit={canEdit} tool={tool} setTool={pickTool}
-                  sameCount={snap.pieces.filter((p) => isActive(p) && (p.color ?? "#000000") === first.color).length}
-                  onColor={(h, label, all) => recolor(all ? snap.pieces.filter((p) => (p.color ?? "#000000") === first.color).map((p) => p.id) : ids, h, label)}
-                  onType={(t) => setTypeMany(ids, t)} onOpt={(patch) => setOptMany(ids, patch)} onReset={() => resetPieces(ids)} onSimilar={selectSimilar}
-                  onClose={() => { setSelIds([]); setTool("select"); }} />
-              );
-            })()}
-          {pieceMode && <p className="text-[11px] text-slate-400">ปิดแผงชิ้น (×) หรือกด Esc = กลับไปค่าตั้งทั้งงาน (ขนาด · ความแน่น · สีด้าย)</p>}
-          <div className={pieceMode ? "hidden" : "space-y-4"}>
-          <ShopFilePanel design={design} canEdit={canEdit} showing={viewing} onShow={setShowShop} onChange={(d) => { setDesign(d); setUpto(null); }} />
-          {!shopOnly && (<>
+            </>)}
+            <div className="lg:hidden">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="ฝีเข็ม" value={fmtNum(vplan.stitches)} was={cmp ? [cmp.stitches, vplan.stitches, fmtNum(cmp.stitches)] : null} />
+            <Stat label="สีด้าย / เปลี่ยนด้าย" value={`${vplan.colors.length} / ${vplan.colorChanges}`} />
+            <Stat label={viewing ? "ขนาด (ซม.)" : "ตัดด้าย"} value={viewing ? `${(vplan.width / 10).toFixed(1)} × ${(vplan.height / 10).toFixed(1)}` : fmtNum(vplan.trims)} was={cmp ? [cmp.trims, vplan.trims, fmtNum(cmp.trims)] : null} />
+            <Stat label="เวลาปักโดยประมาณ" value={`~${Math.max(1, Math.round(vplan.minutes))} นาที`} was={cmp ? [cmp.minutes, vplan.minutes, `~${Math.max(1, Math.round(cmp.minutes))} นาที`] : null} />
+          </div>
+          {cmp && <p className="-mt-1 text-[11px] text-slate-400">ตัวเลขสีเขียว/แดง = เทียบกับค่าที่บันทึกไว้ล่าสุด · กดบันทึกแล้วจะเริ่มเทียบใหม่</p>}
+            </div>
+          </>)}
+          {tabNow === "size" && !shopOnly && (<>
           <section className="rounded-xl border border-slate-200 bg-white p-3">
             <div className="mb-2 text-xs font-medium text-slate-500">ขนาดจริงที่ปัก (ซม.)</div>
             <div className="flex items-center gap-2">
@@ -651,6 +754,18 @@ export function EmbroideryEditor({ id }: { id: string }) {
                 <NumField label="ตัดด้ายเมื่อย้ายไกลเกิน (มม.)" value={st.trim_at} step={0.5} disabled={!canEdit} onChange={(v) => edit((s) => ({ ...s, trim_at: v }))} />
               </div>
             )}
+            <div className="mt-3 mb-1.5 text-xs font-medium text-slate-500">สีพื้นผ้า (ภาพตัวอย่าง + ใบสั่งปัก)</div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FABRICS.map((fb) => (
+                <button key={fb.hex} type="button" disabled={!canEdit} title={fb.th} aria-label={`ผ้าสี${fb.th}`} onClick={() => edit((s) => ({ ...s, fabric: fb.hex }))}
+                  className={`h-7 w-7 rounded-full border ${st.fabric === fb.hex ? "ring-2 ring-indigo-500 ring-offset-1" : "border-slate-300"}`} style={{ background: fb.hex }} />
+              ))}
+              <input type="color" disabled={!canEdit} value={st.fabric} onChange={(e) => edit((s) => ({ ...s, fabric: e.target.value }))} className="h-7 w-9 cursor-pointer rounded border border-slate-200" aria-label="สีผ้าอื่น" />
+            </div>
+          </section>
+          </>)}
+          {tabNow === "stitch" && !shopOnly && (<>
+          <section className="rounded-xl border border-slate-200 bg-white p-3">
             <label className="mt-3 flex items-center gap-2 text-xs text-slate-600">
               <input type="checkbox" disabled={!canEdit} checked={st.underlay} onChange={(e) => edit((s) => ({ ...s, underlay: e.target.checked }))} />
               ฝีรองพื้น <span className="text-slate-400">(ผ้าเรียบขึ้น ตัวหนังสือนูนชัด · เพิ่มฝีเข็ม)</span>
@@ -714,16 +829,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
               )}
               <span className="w-full text-slate-400">ขอบคมแบบอาร์มติดเสื้อ · ใส่เฉพาะชิ้นถมเต็มที่กว้างพอ</span>
             </div>
-            <div className="mt-3 mb-1.5 text-xs font-medium text-slate-500">สีพื้นผ้า (ภาพตัวอย่าง + ใบสั่งปัก)</div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {FABRICS.map((fb) => (
-                <button key={fb.hex} type="button" disabled={!canEdit} title={fb.th} aria-label={`ผ้าสี${fb.th}`} onClick={() => edit((s) => ({ ...s, fabric: fb.hex }))}
-                  className={`h-7 w-7 rounded-full border ${st.fabric === fb.hex ? "ring-2 ring-indigo-500 ring-offset-1" : "border-slate-300"}`} style={{ background: fb.hex }} />
-              ))}
-              <input type="color" disabled={!canEdit} value={st.fabric} onChange={(e) => edit((s) => ({ ...s, fabric: e.target.value }))} className="h-7 w-9 cursor-pointer rounded border border-slate-200" aria-label="สีผ้าอื่น" />
-            </div>
           </section>
-
           <section className="rounded-xl border border-slate-200 bg-white p-3">
             <div className="mb-2 text-xs font-medium text-slate-500">สีด้าย → ชนิดฝีเข็ม (เรียงตามลำดับที่ปัก)</div>
             <ul className="divide-y divide-slate-100">
@@ -770,7 +876,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <p className="mt-1 text-[11px] text-slate-400">อัตโนมัติ = ส่วนแคบ (≤ 6 มม.) ใช้ซิกแซก ส่วนกว้างถมเต็ม · สีที่ปักทีหลังจะทับสีก่อน</p>
           </section>
           </>)}
-
+          <div className={tabNow === "file" ? "space-y-4" : "hidden"}>
+          <ShopFilePanel design={design} canEdit={canEdit} showing={viewing} onShow={setShowShop} onChange={(d) => { setDesign(d); setUpto(null); }} />
           <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
             <div className="text-xs font-medium text-slate-500">ผูกกับสินค้า (Parent SKU)</div>
             <ParentSkuPicker value={meta.parent} onChange={(v) => setMeta((m) => ({ ...m, parent: v }))} disabled={!canEdit} disableCreate />
@@ -778,7 +885,6 @@ export function EmbroideryEditor({ id }: { id: string }) {
             <textarea disabled={!canEdit} rows={2} value={meta.note} onChange={(e) => setMeta((m) => ({ ...m, note: e.target.value }))} placeholder="เช่น ปักบนผ้าแคนวาส ตำแหน่งหน้ากระเป๋า"
               className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:border-indigo-400 focus:outline-none" />
           </section>
-
           <section className="flex flex-wrap gap-2">
             {!shopOnly && (<>
             <button type="button" onClick={() => downloadDst(plan, design.code, meta.name)}
@@ -820,7 +926,16 @@ export function EmbroideryEditor({ id }: { id: string }) {
             ไฟล์ .DST ไม่มีข้อมูลสี — ร้านดูลำดับสีจากใบสั่งปัก · ไฟล์ที่ระบบแปลงอัตโนมัติควรให้ร้านปักทดสอบ 1 ชิ้นก่อนสั่งจริง · งานที่ต้องสวยแน่นอน ให้ร้านตีบล็อกแล้วเก็บไฟล์ไว้ที่ "ไฟล์จากร้าน"
           </p>
           </div>
-        </div>
+          </div>
+          {!isLg && (
+            <div className="flex flex-shrink-0 items-center gap-1.5 border-t border-slate-200 bg-white px-2 py-1.5" style={{ paddingBottom: "max(0.375rem, env(safe-area-inset-bottom))" }}>
+              {!shopOnly && <button type="button" onClick={() => downloadDst(plan, design.code, meta.name)} className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white"><Icon name="download" /> .DST</button>}
+              {!shopOnly && <button type="button" onClick={() => setTab("file")} className="inline-flex h-8 items-center rounded-lg border border-slate-200 px-2.5 text-sm text-slate-700">ไฟล์อื่น</button>}
+              {canEdit && <SaveBar variant="inline" dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />}
+            </div>
+          )}
+        </aside>
+        )}
       </div>
       <ERPModal open={warnOpen && wgroups.length > 0} onClose={() => setWarnOpen(false)} size="md" title={`ส่วนที่อาจปักไม่สวย (${wgroups.length} จุด · ${wgroups.reduce((n, g) => n + g.ids.length, 0)} ชิ้น)`}
         description="ทางแก้ที่ดีที่สุด = ขยายขนาดงาน หรือทำเส้น/ตัวหนังสือให้หนาขึ้นในไฟล์ต้นฉบับ · กด &quot;ดูในภาพ&quot; = ซูมไปและเลือกชิ้นกลุ่มนั้น">
@@ -843,7 +958,6 @@ export function EmbroideryEditor({ id }: { id: string }) {
               </ul>
         </div>
       </ERPModal>
-      {canEdit && <SaveBar dirty={dirty} saving={saving} onSave={() => void save()} onDiscard={discard} />}
       </FullscreenStage>
 
       {picking && <SelectStep key={(picking.fileName ?? "") + picking.pieces.length} open pieces={picking.pieces} initialOn={picking.initialOn ?? null}
@@ -852,6 +966,40 @@ export function EmbroideryEditor({ id }: { id: string }) {
       <ConfirmDialog open={askTrash} onClose={() => setAskTrash(false)} onConfirm={() => void toTrash()} variant="danger"
         title="ย้ายงานนี้เข้าถังขยะ?" message={<>ย้าย <b>{design.code} {meta.name}</b> เข้าถังขยะ — กู้คืนได้ที่ถังขยะหน้ารายการ</>} confirmText="ย้ายเข้าถังขยะ" />
     </div>
+  );
+}
+
+type PanelTab = "seq" | "piece" | "size" | "stitch" | "file";
+
+/** ตัวเลขย่อในแถบบน · เทียบค่าที่บันทึกล่าสุด (น้อยลง = เขียว) */
+function TopStat({ label, value, was }: { label: string; value: string; was?: [number, number] | null }) {
+  const diff = was && was[0] > 0 && Math.round(was[0]) !== Math.round(was[1]) ? Math.round(((was[1] - was[0]) / was[0]) * 100) : null;
+  return (
+    <span className="inline-flex items-baseline gap-1 rounded-md bg-slate-100 px-2 py-1 text-xs text-slate-500" title={diff != null ? "เทียบกับค่าที่บันทึกไว้ล่าสุด" : undefined}>
+      {label} <b className="font-semibold tabular-nums text-slate-800">{value}</b>
+      {diff != null && diff !== 0 && <span className={`tabular-nums ${diff < 0 ? "text-emerald-700" : "text-red-600"}`}>{diff > 0 ? "+" : "−"}{Math.abs(diff)}%</span>}
+    </span>
+  );
+}
+
+/** ปุ่มพับแผง (หัวแผง) */
+function PanelToggle({ side, onClick }: { side: "left" | "right"; open: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} title={`พับแผง${side === "left" ? "ซ้าย" : "ขวา"} (ปุ่ม ${side === "left" ? "[" : "]"})`} aria-label="พับแผง"
+      className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md font-normal text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+      <Icon value={side === "left" ? "i:layout-sidebar-left-collapse" : "i:layout-sidebar-right-collapse"} />
+    </button>
+  );
+}
+
+/** แผงที่พับแล้ว = แถบแคบ กดเพื่อเปิด */
+function PanelRail({ side, label, onOpen }: { side: "left" | "right"; label: string; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} title={`เปิดแผง${label} (ปุ่ม ${side === "left" ? "[" : "]"})`}
+      className={`flex min-h-0 flex-col items-center gap-2 bg-white py-3 text-xs text-slate-500 hover:bg-slate-50 hover:text-slate-800 ${side === "left" ? "border-r" : "border-l"} border-slate-200`}>
+      <Icon value={side === "left" ? "i:layout-sidebar-left-expand" : "i:layout-sidebar-right-expand"} />
+      <span style={{ writingMode: "vertical-rl" }}>{label}</span>
+    </button>
   );
 }
 
