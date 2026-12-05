@@ -14,7 +14,8 @@ import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { splitLibraryPicks } from "@/lib/library-picks";
-import { useUploadResize, fitOriginal } from "@/components/upload-resize";
+import { useUploadResize, fitOriginal, capFileSize } from "@/components/upload-resize";
+import { capNoteText } from "@/lib/image-upload-rules";
 import type { ResizeDecision } from "@/lib/image-upload-rules";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { useT } from "@/components/i18n";
@@ -74,7 +75,11 @@ async function prepareByDecision(f: File, d: ResizeDecision, fallbackMax: number
     if (fit.shrunk) note(tr(`${f.name}: ไฟล์ใหญ่เกิน 4 MB — ลดขนาดให้พอดีแล้ว`, `${f.name}: over 4 MB — reduced to fit`));
     return fit.file;
   }
-  return prepareResizedImage(f, d.px ?? fallbackMax, { quality: d.quality / 100 });
+  const resized = await prepareResizedImage(f, d.px ?? fallbackMax, { quality: d.quality / 100 });
+  if (!d.maxKb) return resized;
+  const c = await capFileSize(resized, { maxKb: d.maxKb, startQuality: d.quality, minQuality: d.minQuality });   // ไฟล์ไม่เกินที่ตั้ง
+  if (c.capped) note(capNoteText(f.name, c.capped, d.maxKb));
+  return c.file;
 }
 
 // ย่อรูปให้ด้านยาวสุด ≤ max (คงสัดส่วน) → คืน Blob

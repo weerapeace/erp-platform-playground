@@ -23,7 +23,8 @@ import { useDragReorder, moveItem } from "@/components/sortable-list";
 import { uploadResizedImage } from "@/components/image-attach";
 import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
-import { useImageUploadRule } from "@/components/upload-resize";
+import { useImageUploadRule, capFileSize } from "@/components/upload-resize";
+import { capNoteText } from "@/lib/image-upload-rules";
 import { downscaleImageWidth } from "@/lib/image-resize";
 import { uploadMediaAsset, uploadMediaFile } from "@/lib/media-upload";
 import { runBackgroundTask } from "@/lib/background-tasks";
@@ -177,6 +178,15 @@ export function ProductImageRouter({
   const [resizeOverride, setResizePref] = useState<ResizePref | null>(null);
   const resizePref = resizeOverride ?? ruleResize;
   const resizeQuality = routerRule.quality / 100;
+  // ย่อ + คุมขนาดไฟล์ไม่เกินที่ตั้ง (เฉพาะตอนย่อ · ไม่ย่อ = ส่งต้นฉบับตามเดิม)
+  const shrinkForUpload = async (f: File, width: number | null | undefined): Promise<File> => {
+    if (!width) return f;
+    const r = await downscaleImageWidth(f, width, resizeQuality);
+    if (!routerRule.max_kb) return r;
+    const c = await capFileSize(r, { maxKb: routerRule.max_kb, startQuality: routerRule.quality, minQuality: Math.min(routerRule.min_quality, routerRule.quality) });
+    if (c.capped) toast.info(capNoteText(f.name, c.capped, routerRule.max_kb));
+    return c.file;
+  };
   const [shopPref, setShopPref] = useUserPref<string[] | null>("product_image_router_shops", null, parseShops);
 
   const [items, setItems] = useState<Item[]>([]);
@@ -559,7 +569,7 @@ export function ProductImageRouter({
     if (slot.kind === "skuGallery" || slot.kind === "parentGallery") {
       const entityType = slot.kind === "parentGallery" ? "parent_skus_v2" : "skus_v2";
       const entityId = slot.kind === "parentGallery" ? slot.parentId : (slot.skuId as string);
-      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
+      const file = await shrinkForUpload(it.file, width);
       let attId: string | null = null;
       let key: string | null = null;
       if (file.size <= SMALL_GALLERY_BYTES) {
@@ -588,7 +598,7 @@ export function ProductImageRouter({
       return { attachmentId: attId, key };
     }
     if (slot.kind === "desc") {
-      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
+      const file = await shrinkForUpload(it.file, width);
       let assetId: string | null = null;
       if (file.size <= SMALL_PROXY_BYTES) {
         const fd = new FormData();
@@ -606,7 +616,7 @@ export function ProductImageRouter({
       return { assetId };
     }
     if (slot.kind === "png") {
-      const file = width ? await downscaleImageWidth(it.file, width, resizeQuality) : it.file;
+      const file = await shrinkForUpload(it.file, width);
       const key = await uploadMediaFile(file, { folder: "parent-skus/png", keepOriginal: true });
       await jsonOf(await apiFetch("/api/website/product-png", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parentId: slot.parentId, key }) }));
       undo.png.push({ parentId: slot.parentId, before: p.pngKey, after: key });

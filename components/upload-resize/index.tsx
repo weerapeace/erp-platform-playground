@@ -55,7 +55,7 @@ export function useImageUploadRule(spot: UploadSpotKey): ImageUploadRule {
   return rule;
 }
 
-export { applyResize, fitOriginal, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
+export { applyResize, fitOriginal, capFileSize, resizeAndCap, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
 
 export type UploadResize = {
   rule: ImageUploadRule;
@@ -82,7 +82,7 @@ export function useUploadResize(spot: UploadSpotKey, opts: { fallbackPx?: number
       message: tr("ย่อ = ไฟล์เล็ก อัปเร็ว หน้าเว็บโหลดไว · เก็บต้นฉบับ = คมเต็มที่ แต่ไฟล์ใหญ่", "Resize = smaller, faster · Original = full sharpness, larger files"),
       confirmText: label, cancelText: tr("เก็บต้นฉบับ", "Keep original"),
     });
-    return ok ? { kind: "resize", px: decision.px, quality: decision.quality } : { kind: "original" };
+    return ok ? { ...decision, kind: "resize" } : { kind: "original" };
   }, [decision]);
   const toggle = <ResizeToggle decision={decision} rule={rule} override={override} onChange={setOverride} fallbackPx={opts.fallbackPx} className={opts.className} />;
   return { rule, override, setOverride, decision, resolve, toggle };

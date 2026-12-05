@@ -1,22 +1,22 @@
 import { describe, it, expect } from "vitest";
-import { decideResize, defaultRule, mergeRules, validateImageRulePatch, decisionLabel, UPLOAD_SPOTS } from "@/lib/image-upload-rules";
+import { decideResize, defaultRule, mergeRules, validateImageRulePatch, decisionLabel, UPLOAD_SPOTS, qualitySteps, capNoteText, formatKb } from "@/lib/image-upload-rules";
 
 describe("image upload rules", () => {
   it("default rule keeps each spot's own size via fallbackPx", () => {
     const r = defaultRule("image_attach");
-    expect(decideResize(r, "rule", 1200)).toEqual({ kind: "resize", px: 1200, quality: 85 });
+    expect(decideResize(r, "rule", 1200)).toEqual({ kind: "resize", px: 1200, quality: 85, maxKb: null, minQuality: 60 });
     expect(decideResize(defaultRule("image_input"))).toEqual({ kind: "original" });
   });
   it("edited rule wins over fallback; overrides apply this run only", () => {
-    const [r] = mergeRules([{ spot_key: "parent_gallery", mode: "none", max_px: 2000, quality: 90, updated_by: null, updated_at: null }]);
+    const [r] = mergeRules([{ spot_key: "parent_gallery", mode: "none", max_px: 2000, quality: 90, max_kb: 500, min_quality: 70, updated_by: null, updated_at: null }]);
     expect(decideResize(r, "rule", 1500)).toEqual({ kind: "original" });
-    expect(decideResize(r, "resize", 1500)).toEqual({ kind: "resize", px: 2000, quality: 90 });
+    expect(decideResize(r, "resize", 1500)).toEqual({ kind: "resize", px: 2000, quality: 90, maxKb: 500, minQuality: 70 });
     expect(decideResize(defaultRule("sku_gallery"), "original", 1500)).toEqual({ kind: "original" });
   });
   it("ask mode", () => {
     const rules = mergeRules([{ spot_key: "sku_gallery", mode: "ask", max_px: 1800, quality: 80, updated_by: null, updated_at: null }]);
     const r = rules.find((x) => x.spot === "sku_gallery")!;
-    expect(decideResize(r)).toEqual({ kind: "ask", px: 1800, quality: 80 });
+    expect(decideResize(r)).toEqual({ kind: "ask", px: 1800, quality: 80, maxKb: null, minQuality: 60 });
     expect(decisionLabel({ kind: "ask", px: 1, quality: 1 })).toBe("ถามตอนอัป");
   });
   it("mergeRules returns every spot in order", () => {
@@ -30,6 +30,21 @@ describe("image upload rules", () => {
     expect(validateImageRulePatch("parent_gallery", cur, { quality: 101 }).error).toBeTruthy();
     expect(validateImageRulePatch("parent_gallery", cur, { mode: "x" }).error).toBeTruthy();
     const ok = validateImageRulePatch("parent_gallery", cur, { mode: "ask", max_px: "2000", quality: 90 });
-    expect("values" in ok && ok.values).toEqual({ mode: "ask", max_px: 2000, quality: 90 });
+    expect("values" in ok && ok.values).toEqual({ mode: "ask", max_px: 2000, quality: 90, max_kb: null, min_quality: 60 });
+    expect(validateImageRulePatch("parent_gallery", cur, { max_kb: 10 }).error).toBeTruthy();
+    expect(validateImageRulePatch("parent_gallery", cur, { min_quality: 20 }).error).toBeTruthy();
+    const kb = validateImageRulePatch("parent_gallery", cur, { max_kb: "512", min_quality: 70 });
+    expect("values" in kb && kb.values.max_kb).toBe(512);
+    const cleared = validateImageRulePatch("parent_gallery", { ...cur, max_kb: 500 }, { max_kb: "" });
+    expect("values" in cleared && cleared.values.max_kb).toBeNull();
+  });
+  it("max file size helpers", () => {
+    expect(qualitySteps(85, 60)).toEqual([79, 73, 67, 61, 60]);
+    expect(qualitySteps(100, 90)).toEqual([90]);
+    expect(qualitySteps(60, 60)).toEqual([]);
+    expect(formatKb(470)).toBe("470 KB");
+    expect(formatKb(1536)).toBe("1.5 MB");
+    expect(capNoteText("a.jpg", { kb: 470, quality: 82, px: null, over: false }, 500)).toBe("a.jpg: ลดเหลือ 470 KB (คุณภาพ 82%)");
+    expect(capNoteText("a.jpg", { kb: 900, quality: 60, px: 800, over: true }, 500)).toContain("ยัง 900 KB");
   });
 });

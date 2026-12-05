@@ -14,7 +14,8 @@ import { withImageWidth } from "@/lib/r2-image";
 import { apiFetch } from "@/lib/api";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { AssetPicker } from "@/components/asset-picker";
-import { useUploadResize, applyResize, fitOriginal } from "@/components/upload-resize";
+import { useUploadResize, resizeAndCap, fitOriginal } from "@/components/upload-resize";
+import { useToast } from "@/components/toast";
 import { usePhotoCapture, PhotoCaptureButtons } from "@/components/photo-capture";
 
 interface ImageInputProps {
@@ -30,6 +31,7 @@ interface ImageInputProps {
 export function ImageInput({
   value, onChange, folder = "uploads", required, disabled, hasError, compact,
 }: ImageInputProps) {
+  const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -53,7 +55,9 @@ export function ImageInput({
     setUploading(true);
     try {
       // ไม่ย่อ = ส่งตัวเต็ม · ใหญ่เกินทางส่ง (~4 MB) ลดให้พอดี · ย่อ = ด้านยาวสุดตามที่ตั้ง
-      const file = d.kind === "original" ? (await fitOriginal(orig)).file : await applyResize(orig, d, "long");
+      const r = d.kind === "original" ? { file: (await fitOriginal(orig)).file, note: null } : await resizeAndCap(orig, d, "long");
+      const file = r.file;
+      if (r.note) toast.info(r.note);
       const fd = new FormData();
       fd.append("file", file);
       fd.append("folder", folder);

@@ -7,7 +7,7 @@
  */
 import { apiFetch } from "@/lib/api";
 import { downscaleImageWidth } from "@/lib/image-resize";
-import { applyResize, fitOriginal, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
+import { resizeAndCap, fitOriginal, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
 import type { ResizeDecision } from "@/lib/image-upload-rules";
 
 export const GALLERY_MAX_ITEMS = 9;
@@ -41,7 +41,11 @@ export async function uploadGalleryFile(orig: File, o: GalleryUploadOpts): Promi
     file = fit.file;
     if (fit.shrunk) o.onNote?.(`${orig.name}: ไฟล์ใหญ่เกิน ${Math.round(maxBytes / 1024 / 1024)} MB — ลดขนาดให้พอดีแล้ว`);
   } else if (imageOnly) {
-    file = o.resize ? await applyResize(orig, o.resize, "width") : await downscaleImageWidth(orig, 1500);
+    if (o.resize) {
+      const r = await resizeAndCap(orig, o.resize, "width");   // ย่อ + คุมขนาดไฟล์ไม่เกินที่ตั้ง
+      file = r.file;
+      if (r.note) o.onNote?.(r.note);
+    } else file = await downscaleImageWidth(orig, 1500);
   }
   if (file.size > maxBytes) throw new Error(`ไฟล์ ${orig.name} ใหญ่เกิน ${Math.round(maxBytes / 1024 / 1024)}MB (แม้ย่อแล้ว)`);
   const fd = new FormData();

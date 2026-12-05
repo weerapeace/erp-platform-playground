@@ -3,7 +3,7 @@
  *   applyResize(file, decision, side) · fitOriginal(file, maxBytes) = เก็บต้นฉบับแต่ทางส่งรับไม่ไหว → ลดให้พอดี
  */
 import { downscaleImageWidth, shrinkImageToFit, SHRINKABLE_IMAGE_TYPES } from "@/lib/image-resize";
-import type { ResizeDecision } from "@/lib/image-upload-rules";
+import { capNoteText, qualitySteps, type ResizeDecision } from "@/lib/image-upload-rules";
 
 /** ทางส่งไฟล์ผ่าน ERP (Vercel) รับได้ราว 4.5 MB → ใช้ 4 MB เป็นเพดาน "เก็บต้นฉบับ" ของช่องทั่วไป */
 export const ORIGINAL_PROXY_MAX_BYTES = 4 * 1024 * 1024;
@@ -24,4 +24,57 @@ export async function fitOriginal(file: File, maxBytes = ORIGINAL_PROXY_MAX_BYTE
   if (file.size <= maxBytes || !SHRINKABLE_IMAGE_TYPES.includes(file.type)) return { file, shrunk: false };
   const r = await shrinkImageToFit(file, maxBytes);
   return r ? { file: r.file, shrunk: true } : { file, shrunk: false };
+}
+
+export type SizeCap = { kb: number; quality: number; px: number | null; over: boolean };
+
+/**
+ * ไฟล์ไม่เกิน maxKb (ตั้งที่ /master/storage-rules?tab=image) — เกิน → ลดคุณภาพทีละขั้น (qualitySteps) จนถึง minQuality
+ *   ยังเกิน → ย่อขนาด px ลงทีละ 15% (ไม่ต่ำกว่า 400px) · PNG ลดคุณภาพไม่ได้ = ข้ามไปย่อ px · GIF/SVG = คืนไฟล์เดิม
+ *   capped = null แปลว่าไม่ได้แตะ · over = ลดสุดแล้วยังเกิน (ส่งตัวที่เล็กที่สุดไป)
+ */
+export async function capFileSize(file: File, o: { maxKb: number | null; startQuality: number; minQuality: number }): Promise<{ file: File; capped: SizeCap | null }> {
+  const limit = (o.maxKb ?? 0) * 1024;
+  const type = file.type || "";
+  if (!limit || file.size <= limit || !type.startsWith("image/") || type === "image/gif" || type === "image/svg+xml") return { file, capped: null };
+  let bm: ImageBitmap;
+  try { bm = await createImageBitmap(file); } catch { return { file, capped: null }; }
+  const outType = type === "image/png" ? "image/png" : type === "image/webp" ? "image/webp" : "image/jpeg";
+  const encode = async (w: number, h: number, q: number): Promise<Blob | null> => {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const ctx = c.getContext("2d"); if (!ctx) return null;
+    if (outType === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
+    ctx.drawImage(bm, 0, 0, w, h);
+    return new Promise((res) => c.toBlob((b) => res(b), outType, q / 100));
+  };
+  const W = bm.width, H = bm.height;
+  let best: { blob: Blob; q: number; px: number | null } | null = null;
+  const consider = (blob: Blob | null, q: number, px: number | null) => { if (blob && (!best || blob.size < best.blob.size)) best = { blob, q, px }; return !!blob && blob.size <= limit; };
+  try {
+    let done = false;
+    if (outType !== "image/png") {
+      for (const q of qualitySteps(o.startQuality, o.minQuality)) { if (consider(await encode(W, H, q), q, null)) { done = true; break; } }
+    }
+    const q = outType === "image/png" ? 100 : Math.min(o.minQuality, o.startQuality);
+    for (let scale = 0.85, i = 0; !done && i < 12; scale *= 0.85, i++) {
+      const w = Math.round(W * scale), h = Math.round(H * scale);
+      if (Math.max(w, h) < 400) break;
+      if (consider(await encode(w, h, q), q, Math.max(w, h))) done = true;
+    }
+  } finally { bm.close?.(); }
+  const b = best as { blob: Blob; q: number; px: number | null } | null;
+  if (!b || b.blob.size >= file.size) return { file, capped: { kb: Math.round(file.size / 1024), quality: o.startQuality, px: null, over: true } };
+  return {
+    file: new File([b.blob], file.name, { type: outType, lastModified: file.lastModified }),
+    capped: { kb: Math.round(b.blob.size / 1024), quality: b.q, px: b.px, over: b.blob.size > limit },
+  };
+}
+
+/** ย่อตามที่ตัดสิน + คุมขนาดไฟล์ไม่เกินที่ตั้ง · note = ข้อความแจ้งมุมจอ (มีเมื่อระบบลดไฟล์ให้) */
+export async function resizeAndCap(file: File, d: ResizeDecision, side: "width" | "long" = "width"): Promise<{ file: File; note: string | null }> {
+  if (d.kind === "original") return { file, note: null };
+  const resized = await applyResize(file, d, side);
+  if (!d.maxKb) return { file: resized, note: null };
+  const r = await capFileSize(resized, { maxKb: d.maxKb, startQuality: d.quality, minQuality: d.minQuality });
+  return { file: r.file, note: r.capped ? capNoteText(file.name, r.capped, d.maxKb) : null };
 }

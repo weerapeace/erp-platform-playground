@@ -7,7 +7,8 @@ import { useT } from "@/components/i18n";
 import { ERPModal } from "@/components/modal";
 import { formatBytes } from "@/lib/assets";
 import { downscaleImageWidth } from "@/lib/image-resize";
-import { useImageUploadRule } from "@/components/upload-resize";
+import { useImageUploadRule, capFileSize } from "@/components/upload-resize";
+import { capNoteText } from "@/lib/image-upload-rules";
 import { MediaUploadError, SMALL_UPLOAD_BYTES, normalizeMediaFile, uploadMediaAsset } from "@/lib/media-upload";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumSelect } from "@/components/album-picker";
@@ -61,7 +62,12 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
         // 🎬 วิดีโอ (ทุกขนาด) / ไฟล์ใหญ่กว่า 4 MB → ตัวอัปโหลดกลาง (วิดีโอถึง 200 MB · มีแถบ % · ลงคลังเอง · ชื่อ+ขนาดซ้ำ = ใช้ไฟล์เดิม)
         const real = await normalizeMediaFile(next[i].file);
         const realVideo = real.type.startsWith("video/");
-        const shrunk = !realVideo && resizeW > 0 ? await downscaleImageWidth(real, resizeW, quality) : real;
+        let shrunk = !realVideo && resizeW > 0 ? await downscaleImageWidth(real, resizeW, quality) : real;
+        if (!realVideo && resizeW > 0 && rule.max_kb) {   // ไฟล์ไม่เกินที่ตั้ง
+          const c = await capFileSize(shrunk, { maxKb: rule.max_kb, startQuality: rule.quality, minQuality: Math.min(rule.min_quality, rule.quality) });
+          shrunk = c.file;
+          if (c.capped) toast.info(capNoteText(real.name, c.capped, rule.max_kb));
+        }
         if (realVideo || (shrunk.size > SMALL_UPLOAD_BYTES && shrunk.type.startsWith("image/"))) {
           const idx = i;
           const r = await uploadMediaAsset(shrunk, {

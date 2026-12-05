@@ -1,6 +1,6 @@
 "use client";
 /**
- * แท็บ "ขนาดรูปตอนอัปโหลด" ในหน้า /master/storage-rules — ตั้งต่อจุด: ย่อ / ไม่ย่อ / ถามทุกครั้ง · ขนาด px · คุณภาพ %
+ * แท็บ "ขนาดรูปตอนอัปโหลด" ในหน้า /master/storage-rules — ตั้งต่อจุด: ย่อ / ไม่ย่อ / ถามทุกครั้ง · ขนาด px · คุณภาพ % · ไฟล์ไม่เกิน (KB/MB) + คุณภาพต่ำสุด
  *   แก้แล้วบันทึกทันที + ปุ่มย้อนกลับในแจ้งผลมุมจอ · "กลับค่าเริ่มต้น" ต่อแถว · ประวัติการแก้ (audit) ด้านล่าง
  *   ดูได้ทุกคนที่เข้าหน้าได้ · แก้ได้ = assets.manage
  */
@@ -21,7 +21,7 @@ const MODES: { key: ResizeRuleMode; th: string; en: string }[] = [
   { key: "ask", th: "ถามทุกครั้ง", en: "Ask" },
 ];
 
-type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number };
+type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number; max_kb?: number | null; min_quality?: number };
 
 export function ImageUploadRulesPanel() {
   const t = useT();
@@ -79,7 +79,7 @@ export function ImageUploadRulesPanel() {
     const ok = await send(before.spot, patch);
     if (!ok) return;
     toast.undo(patch === "reset" ? t(`${label}: กลับค่าเริ่มต้นแล้ว`, `${label}: reset to default`) : t(`${label}: บันทึกแล้ว`, `${label}: saved`), async () => {
-      await send(before.spot, before.is_default ? "reset" : { mode: before.mode, max_px: before.max_px, quality: before.quality });
+      await send(before.spot, before.is_default ? "reset" : { mode: before.mode, max_px: before.max_px, quality: before.quality, max_kb: before.max_kb, min_quality: before.min_quality });
     });
   };
 
@@ -89,8 +89,8 @@ export function ImageUploadRulesPanel() {
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-slate-200 bg-white">
-        <div className="hidden md:grid grid-cols-[1.7fr_1.6fr_7rem_6rem_7.5rem] gap-3 px-4 py-2 text-[11px] text-slate-400 border-b border-slate-100">
-          <span>{t("จุดที่อัปรูป", "Upload spot")}</span><span>{t("ตอนอัป", "On upload")}</span><span>{t("ขนาดสูงสุด", "Max size")}</span><span>{t("คุณภาพ", "Quality")}</span><span />
+        <div className="hidden md:grid grid-cols-[1.5fr_1.5fr_6.5rem_5.5rem_10rem_7rem] gap-3 px-4 py-2 text-[11px] text-slate-400 border-b border-slate-100">
+          <span>{t("จุดที่อัปรูป", "Upload spot")}</span><span>{t("ตอนอัป", "On upload")}</span><span>{t("ขนาดสูงสุด", "Max size")}</span><span>{t("คุณภาพ", "Quality")}</span><span>{t("ไฟล์ไม่เกิน", "Max file size")}</span><span />
         </div>
         {rules.map((r) => <RuleRow key={r.spot} rule={r} canEdit={canEdit} busy={busy === r.spot} onSave={(p) => void save(r, p)} />)}
       </div>
@@ -98,6 +98,7 @@ export function ImageUploadRulesPanel() {
       <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12px] text-slate-600 space-y-1">
         <p className="flex items-start gap-1.5"><Icon name="info" className="mt-0.5 shrink-0" />{t("ตอนอัปแต่ละครั้ง ผู้ใช้กดสลับ “ย่อ / ต้นฉบับ” ได้เฉพาะรอบนั้น — ค่าที่นี่คือค่าเริ่มต้น", "Each upload has a “Resize / Original” switch for that upload only — these are the defaults")}</p>
         <p className="pl-5">{t("“ไม่ย่อ” = เก็บไฟล์ตัวเต็ม แต่ช่องส่วนใหญ่ส่งได้ไม่เกิน ~4 MB ต่อรูป — ไฟล์ใหญ่กว่านั้นระบบลดให้พอดีและบอกบนจอ (ตัวจัดรูปสินค้าส่งตัวเต็มได้ถึง 20 MB) · หน้าเว็บยังเปิดเร็ว เพราะระบบย่อตอนแสดงผลอยู่แล้ว", "“Original” keeps the full file, but most slots accept ~4 MB per image — larger files are reduced to fit with a notice (the product router sends up to 20 MB) · pages stay fast since images are resized when shown")}</p>
+        <p className="pl-5">{t("“ไฟล์ไม่เกิน” = หลังย่อแล้วไฟล์ยังใหญ่กว่านี้ ระบบลดคุณภาพทีละขั้นจนถึง “ต่ำสุด” ถ้ายังเกินค่อยย่อขนาด px ลงจนพอดี แล้วแจ้งมุมจอว่าเหลือกี่ KB · เว้นว่าง = ไม่จำกัด · ใช้ตอนย่อเท่านั้น (“ไม่ย่อ” ส่งต้นฉบับตามเดิม)", "“Max file size” = if a resized image is still larger, quality is lowered step by step down to the minimum, then pixel size is reduced until it fits, with a notice · blank = no limit · applies only when resizing")}</p>
         <p className="pl-5">{t("คุณภาพ 85% = ค่าที่ใช้อยู่ · สูงขึ้นคมขึ้นแต่ไฟล์ใหญ่ขึ้น · ใช้กับ JPG/WebP (PNG ไม่มีผล) · รูปที่อัปไปแล้วไม่เปลี่ยน", "85% quality = current · higher is sharper but larger · applies to JPG/WebP (not PNG) · existing images don't change")}</p>
       </div>
 
@@ -117,7 +118,19 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
   const def = UPLOAD_SPOT_BY_KEY[rule.spot];
   const [px, setPx] = useState(rule.max_px == null ? "" : String(rule.max_px));
   const [q, setQ] = useState(String(rule.quality));
+  const kbToView = (kb: number | null) => kb == null ? { v: "", unit: "KB" as const } : kb >= 1024 ? { v: String(Math.round((kb / 1024) * 10) / 10), unit: "MB" as const } : { v: String(kb), unit: "KB" as const };
+  const [sizeV, setSizeV] = useState(kbToView(rule.max_kb).v);
+  const [unit, setUnit] = useState<"KB" | "MB">(kbToView(rule.max_kb).unit);
+  const [minQ, setMinQ] = useState(String(rule.min_quality));
   useEffect(() => { setPx(rule.max_px == null ? "" : String(rule.max_px)); setQ(String(rule.quality)); }, [rule.max_px, rule.quality]);
+  useEffect(() => { const v = kbToView(rule.max_kb); setSizeV(v.v); setUnit(v.unit); setMinQ(String(rule.min_quality)); }, [rule.max_kb, rule.min_quality]);
+  const commitSize = (u = unit) => {
+    const v = sizeV.trim() === "" ? null : Math.round(Number(sizeV) * (u === "MB" ? 1024 : 1));
+    if (v === rule.max_kb) return;
+    if (v != null && !Number.isFinite(v)) { setSizeV(kbToView(rule.max_kb).v); return; }
+    onSave({ max_kb: v });
+  };
+  const commitMinQ = () => { const v = Number(minQ); if (v !== rule.min_quality) onSave({ min_quality: v }); };
   const disabled = !canEdit || busy;
   const commitPx = () => {
     const v = px.trim() === "" ? null : Number(px);
@@ -129,7 +142,7 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
   const seg = (on: boolean) => `h-8 px-2.5 text-[12px] ${on ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"} disabled:opacity-60`;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[1.7fr_1.6fr_7rem_6rem_7.5rem] gap-2 md:gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 md:items-center">
+    <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1.5fr_6.5rem_5.5rem_10rem_7rem] gap-2 md:gap-3 px-4 py-3 border-b border-slate-100 last:border-b-0 md:items-center">
       <div className="min-w-0">
         <p className="text-[13px] font-medium text-slate-800">{t(def.label, def.label_en)}</p>
         <p className="text-[11px] text-slate-400 leading-snug">{t(def.hint, def.hint_en)}</p>
@@ -160,6 +173,30 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
               onChange={(e) => setQ(e.target.value)} onBlur={commitQ} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               className="w-16 h-8 px-2 text-[12px] border border-slate-200 rounded-md disabled:bg-slate-50" />
             <span className="text-[11px] text-slate-400">%</span>
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-2 md:block">
+        <span className="md:hidden w-20 text-[11px] text-slate-400">{t("ไฟล์ไม่เกิน", "Max file")}</span>
+        {rule.mode === "none" ? <span className="text-[12px] text-slate-400">—</span> : (
+          <span className="flex flex-wrap items-center gap-1">
+            <input type="number" inputMode="decimal" min={0} step={unit === "MB" ? 0.1 : 50} value={sizeV} disabled={disabled}
+              placeholder={t("ไม่จำกัด", "No limit")}
+              onChange={(e) => setSizeV(e.target.value)} onBlur={() => commitSize()} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              className="w-[4.5rem] h-8 px-2 text-[12px] border border-slate-200 rounded-md disabled:bg-slate-50" />
+            <select value={unit} disabled={disabled} aria-label={t("หน่วย", "Unit")}
+              onChange={(e) => { const u = e.target.value as "KB" | "MB"; setUnit(u); if (sizeV.trim() !== "") commitSize(u); }}
+              className="h-8 px-1 text-[12px] border border-slate-200 rounded-md bg-white disabled:bg-slate-50">
+              <option value="KB">KB</option><option value="MB">MB</option>
+            </select>
+            {rule.max_kb != null && (
+              <span className="w-full inline-flex items-center gap-1 text-[11px] text-slate-400" title={t("ลดคุณภาพไม่ต่ำกว่านี้ (เกินแล้วค่อยลดขนาด px)", "Never go below this quality (then reduce pixels)")}>
+                {t("ต่ำสุด", "Min")}
+                <input type="number" inputMode="numeric" min={30} max={100} step={5} value={minQ} disabled={disabled}
+                  onChange={(e) => setMinQ(e.target.value)} onBlur={commitMinQ} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                  className="w-12 h-6 px-1 text-[11px] border border-slate-200 rounded disabled:bg-slate-50" />%
+              </span>
+            )}
           </span>
         )}
       </div>

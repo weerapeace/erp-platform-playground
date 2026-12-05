@@ -11,7 +11,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { apiFetch } from "@/lib/api";
 import { withImageWidth } from "@/lib/r2-image";
-import { useUploadResize, applyResize, fitOriginal } from "@/components/upload-resize";
+import { useUploadResize, resizeAndCap, fitOriginal } from "@/components/upload-resize";
 import { formatBytes } from "@/lib/assets";
 import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
@@ -70,7 +70,11 @@ export function ParentDescriptionImages({ parentId, readonly, actor }: { parentI
           const fit = await fitOriginal(arr[i]);   // ทางส่งผ่าน ERP ~4 MB
           file = fit.file;
           if (fit.shrunk) toast.info(`${arr[i].name}: ไฟล์ใหญ่เกิน 4 MB — ลดขนาดให้พอดีแล้ว`);
-        } else file = await applyResize(arr[i], resize, "width");
+        } else {
+          const r = await resizeAndCap(arr[i], resize, "width");   // ย่อ + คุมขนาดไฟล์ไม่เกินที่ตั้ง
+          file = r.file;
+          if (r.note) toast.info(r.note);
+        }
         const fd = new FormData();
         fd.append("file", file); fd.append("source", "upload");
         if (actor) fd.append("actor", actor);

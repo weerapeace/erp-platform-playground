@@ -1,6 +1,6 @@
 /**
  * /api/image-upload-rules/[spot] — แก้ขนาดรูปตอนอัปโหลดของ 1 จุด (สิทธิ์ assets.manage)
- *   PATCH { mode?, max_px?, quality? } → บันทึก (ตรวจด้วย validateImageRulePatch + ฐานข้อมูลกันอีกชั้น)
+ *   PATCH { mode?, max_px?, quality?, max_kb?, min_quality? } → บันทึก (ตรวจด้วย validateImageRulePatch + ฐานข้อมูลกันอีกชั้น)
  *   DELETE → กลับค่าเริ่มต้น (ลบแถว)
  *   ทุกการแก้ลง audit_logs (entity_type erp_image_upload_rules · changes = จากอะไรเป็นอะไร) · ไม่แตะรูปที่อัปไปแล้ว
  */
@@ -18,7 +18,7 @@ import {
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const SELECT = "spot_key, mode, max_px, quality, updated_by, updated_at";
+const SELECT = "spot_key, mode, max_px, quality, max_kb, min_quality, updated_by, updated_at";
 
 async function current(spot: UploadSpotKey) {
   const { data, error } = await supabaseAdmin().from("erp_image_upload_rules").select(SELECT).eq("spot_key", spot).maybeSingle();
@@ -27,7 +27,7 @@ async function current(spot: UploadSpotKey) {
   return { rule };
 }
 
-const pick = (r: { mode: string; max_px: number | null; quality: number }) => ({ mode: r.mode, max_px: r.max_px, quality: r.quality });
+const pick = (r: { mode: string; max_px: number | null; quality: number; max_kb: number | null; min_quality: number }) => ({ mode: r.mode, max_px: r.max_px, quality: r.quality, max_kb: r.max_kb, min_quality: r.min_quality });
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ spot: string }> }): Promise<NextResponse> {
   const denied = await guardApi(request, "assets.manage"); if (denied) return denied;
