@@ -30,7 +30,24 @@ export type WhFloorZone = { id: string; floor_id: string; label: string; kind: W
 export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs";
-export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number };
+export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number;
+  /** หน้าต่าง: ขอบล่างสูงจากพื้น (ม.) · ไม่ใส่ = 0.8 */ sill_h?: number | null;
+  /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null };
+/** ความสูงหน้าต่าง/ประตูเริ่มต้น (ม.) */
+export const OPENING_DEFAULT = { window: { sill: 0.8, h: 1.2 }, door: { sill: 0, h: 2.1 } } as const;
+/** ช่วงแนวตั้งของช่องเปิด: ขอบล่าง → บนสุด (ม.) */
+export function openingVert(p: Pick<WhFloorPart, "kind" | "sill_h" | "height">): { sill: number; top: number } {
+  const d = p.kind === "window" ? OPENING_DEFAULT.window : OPENING_DEFAULT.door;
+  const sill = p.kind === "window" ? (p.sill_h ?? d.sill) : 0;
+  return { sill, top: Math.round((sill + (p.height ?? d.h)) * 1000) / 1000 };
+}
+/** ปุ่มสำเร็จรูปหน้าต่าง (ข้อเสนอ 2) */
+export const WINDOW_PRESETS = [
+  { key: "normal", label: "ปกติ", sill: 0.8, h: 1.2 },
+  { key: "high", label: "ช่องแสงสูง", sill: 1.8, h: 0.6 },
+  { key: "full", label: "บานยาวถึงพื้น", sill: 0, h: 2.1 },
+] as const;
+export const OPENING_MAX_TOP = 2.8;
 export type WhStockZone = { id: string; code: string; name: string; kind: string };
 
 export type WhTrashKind = "site" | "building" | "floor" | "rack" | "zone" | "part" | "item" | "box" | "bin_item";
@@ -467,7 +484,19 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     kind, label: String(v.label ?? "").trim().slice(0, 40),
     pos_x: r3(Math.max(-1, num(v.pos_x, 0))), pos_y: r3(Math.max(-1, num(v.pos_y, 0))),
     width: r3(clamp(num(v.width, PART_DEFAULT[kind].w), 0.1, 60)), depth: r3(clamp(num(v.depth, PART_DEFAULT[kind].d), 0.1, 60)),
+    ...cleanOpeningHeights(kind, v),
   };
+}
+/** ความสูงช่องเปิด: หน้าต่าง ขอบล่าง 0-2.6 · สูง 0.2 ถึง (2.8 - ขอบล่าง) · ประตู สูง 1.5-2.8 · อย่างอื่น = ไม่มี */
+export function cleanOpeningHeights(kind: WhPartKind, v: Partial<WhFloorPart>): { sill_h: number | null; height: number | null } {
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  if (kind === "window") {
+    const sill = v.sill_h == null ? null : r2(clamp(num(v.sill_h, OPENING_DEFAULT.window.sill), 0, 2.6));
+    const h = v.height == null ? null : r2(clamp(num(v.height, OPENING_DEFAULT.window.h), 0.2, OPENING_MAX_TOP - (sill ?? OPENING_DEFAULT.window.sill)));
+    return { sill_h: sill, height: h };
+  }
+  if (kind === "door") return { sill_h: null, height: v.height == null ? null : r2(clamp(num(v.height, OPENING_DEFAULT.door.h), 1.5, OPENING_MAX_TOP)) };
+  return { sill_h: null, height: null };
 }
 
 // ── เทมเพลตชั้นวาง ───────────────────────────────────────────────────────────────

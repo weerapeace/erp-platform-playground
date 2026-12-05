@@ -10,7 +10,7 @@ import {
   parkArea, parkSpot, toStage, inPark, canParkItem, parkedOfFloor, withFloorSnapshot, nextDraftLabel, compareDraft, draftSummary, draftHasChanges, draftApplyCheck, goodsCount, PARK_GAP, PARK_MIN_W,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
-import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, type WhBinItem } from "@/lib/warehouse-layout";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, type WhBinItem } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -503,5 +503,20 @@ describe("ผังคลัง: โหมดทดลอง (ร่าง) + �
     expect(html).toContain("R-01");
     expect(html).not.toContain("R-PARK");
     expect(html).toContain("ร่าง A");
+  });
+});
+
+describe("ความสูงหน้าต่าง/ประตู", () => {
+  it("ค่าเริ่ม: หน้าต่าง 0.8 + 1.2 · ประตู 2.1", () => {
+    expect(openingVert({ kind: "window" })).toEqual({ sill: 0.8, top: 2 });
+    expect(openingVert({ kind: "door" })).toEqual({ sill: 0, top: 2.1 });
+    expect(openingVert({ kind: "window", sill_h: 1.8, height: 0.6 })).toEqual({ sill: 1.8, top: 2.4 });
+  });
+  it("cleanOpeningHeights: จำกัดช่วง · ไม่ใช่ช่องเปิด = null", () => {
+    expect(cleanOpeningHeights("window", { sill_h: 2.5, height: 2 })).toEqual({ sill_h: 2.5, height: 0.3 });
+    expect(cleanOpeningHeights("window", { sill_h: -1, height: 0.05 })).toEqual({ sill_h: 0, height: 0.2 });
+    expect(cleanOpeningHeights("door", { sill_h: 1, height: 5 })).toEqual({ sill_h: null, height: 2.8 });
+    expect(cleanOpeningHeights("column", { sill_h: 1, height: 1 })).toEqual({ sill_h: null, height: null });
+    expect(cleanPart({ kind: "window", width: 1.2, depth: 0.2 }).sill_h).toBeNull();
   });
 });

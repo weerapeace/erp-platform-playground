@@ -1253,6 +1253,13 @@ export function WarehouseView() {
       commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${PART_KIND_LABEL[kind]}`);
       setMulti([]); setSel({ kind: "part", id: np.id });
     },
+    setAllWindowHeights: (sill, h) => {
+      if (!floor) return;
+      const ids = floorParts.filter((v) => v.kind === "window").map((v) => v.id);
+      if (ids.length < 2) return;
+      commit((t) => ({ ...t, parts: (t.parts ?? []).map((v) => (ids.includes(v.id) ? { ...v, sill_h: sill, height: h } : v)) }), [{ kind: "floor", id: floor.id }], `ตั้งความสูงหน้าต่าง ${ids.length} บาน`);
+      toast.undo(`ตั้งความสูงหน้าต่างทั้ง ${ids.length} บานแล้ว (ขอบล่าง ${sill} · สูง ${Math.round(h * 100) / 100} ม.)`, undo);
+    },
     updatePart: (id, patch, label) => {
       if (!floor) return;
       const part = floorParts.find((v) => v.id === id); if (!part) return;
@@ -2156,7 +2163,8 @@ export function WarehouseView() {
               <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_40px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
-                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect} onDrawWall={drawWall} tool={tool}
+                  canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
+                  onOpeningHeight={(id, sill, top) => { const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   bottomBar={held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
@@ -2208,7 +2216,7 @@ export function WarehouseView() {
                   {editable
                     ? <EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
-                        binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })}
+                        binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
                         boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)} />
                     : <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}

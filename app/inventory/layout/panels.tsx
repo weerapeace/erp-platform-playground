@@ -26,7 +26,7 @@ const HOME_SECS: JumpSection[] = [
 import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
-  PART_KIND_LABEL, isOpening, openingLen, templateSummary, floorSnapshot, diffSnapshot,
+  PART_KIND_LABEL, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
@@ -72,6 +72,8 @@ export type EditApi = {
   // รอบ 2 — โครงอาคาร
   addPart: (kind: WhPartKind, at?: PlaceSpot) => void;
   updatePart: (id: string, patch: Partial<WhFloorPart>, label?: string) => void;
+  /** ใช้ความสูงนี้กับหน้าต่างทุกบานในชั้น (ข้อเสนอ 4) */
+  setAllWindowHeights: (sill: number, h: number) => void;
   rotatePart: (id: string) => void;
   duplicatePart: (id: string) => void;
   deletePart: (id: string) => void;
@@ -396,7 +398,7 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
@@ -404,6 +406,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   templates: WhRackTemplate[]; versions: WhFloorVersion[] | null; versionsErr: string | null; preview: WhFloorVersion | null; onRetryVersions: () => void;
   boxes?: WhBox[]; boxSizes?: WhBoxSize[];
   binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (holderId: string, level: number, bin: number, kind?: "rack" | "item") => void; stock?: StockInfo;
+  /** ผนังเต็มอยู่ไหม + สลับ (เตือนหน้าต่างสูงเกินผนังเตี้ย · ข้อเสนอ 3) */
+  fullWalls?: boolean; onFullWalls?: (on: boolean) => void;
 }) {
   const spy = useSectionSpy(HOME_SECS.map((x) => x.id), 70);
   const head = (title: string) => (
@@ -481,7 +485,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
     const home = !(sel?.kind === "rack") && !zone && multi.length < 2;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
-    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
     if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxSizes} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
@@ -764,7 +768,8 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
-function PartCard({ part, api, head, snap }: { part: WhFloorPart; api: EditApi; head: (t: string) => React.ReactNode; snap: number }) {
+function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0 }: { part: WhFloorPart; api: EditApi; head: (t: string) => React.ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number }) {
+  const ov = openingVert(part);
   const opening = isOpening(part.kind);
   const horiz = part.width >= part.depth;
   const canRotate = part.kind === "wall" || part.kind === "stairs";
@@ -781,6 +786,29 @@ function PartCard({ part, api, head, snap }: { part: WhFloorPart; api: EditApi; 
           <NumField label="ลึก" unit="ม." value={part.depth} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { depth: v })} />
         </>
       )}
+      {part.kind === "window" && (
+        <>
+          <NumField label="ขอบล่างสูงจากพื้น" unit="ม." value={ov.sill} step={0.05} min={0} max={2.6} onCommit={(v) => api.updatePart(part.id, { sill_h: v, height: Math.min(ov.top - ov.sill, OPENING_MAX_TOP - v) }, "ปรับความสูงหน้าต่าง")} />
+          <NumField label="ความสูงหน้าต่าง" unit="ม." value={Math.round((ov.top - ov.sill) * 100) / 100} step={0.05} min={0.2} max={OPENING_MAX_TOP - ov.sill} onCommit={(v) => api.updatePart(part.id, { sill_h: ov.sill, height: v }, "ปรับความสูงหน้าต่าง")} />
+          <div className="mt-1 flex flex-wrap gap-1">
+            {WINDOW_PRESETS.map((pr) => (
+              <button key={pr.key} type="button" className={`${btn} h-7 px-2 text-xs ${Math.abs(ov.sill - pr.sill) < 0.01 && Math.abs(ov.top - ov.sill - pr.h) < 0.01 ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`}
+                onClick={() => api.updatePart(part.id, { sill_h: pr.sill, height: pr.h }, `หน้าต่างแบบ${pr.label}`)}>{pr.label}</button>
+            ))}
+          </div>
+          {windowCount > 1 && <button type="button" className={`${btn} mt-1 w-full text-xs`} onClick={() => api.setAllWindowHeights(ov.sill, ov.top - ov.sill)}><Icon name="copy" />ใช้ความสูงนี้กับหน้าต่างทุกบานในชั้น ({windowCount} บาน)</button>}
+        </>
+      )}
+      {part.kind === "door" && (
+        <NumField label="ความสูงประตู" unit="ม." value={ov.top} step={0.05} min={1.5} max={OPENING_MAX_TOP} onCommit={(v) => api.updatePart(part.id, { height: v }, "ปรับความสูงประตู")} />
+      )}
+      {opening && !fullWalls && ov.top > 1.2 + 1e-6 && (
+        <div className="mt-1 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
+          ตอนนี้ผนังเตี้ย (1.2 ม.) ส่วนที่สูงกว่า 1.2 ม. ถูกตัดไว้ในภาพ
+          {onFullWalls && <button type="button" className="ml-1 underline" onClick={() => onFullWalls(true)}>ดูผนังเต็ม</button>}
+        </div>
+      )}
+      {opening && <p className="text-[11px] text-slate-400">เครื่องมือ &quot;ปรับขนาด&quot; (S) มีจุดจับบน/ล่างที่{PART_KIND_LABEL[part.kind]}ให้ลากขึ้นลงได้ · ค่าเริ่ม {part.kind === "window" ? `ขอบล่าง ${OPENING_DEFAULT.window.sill} สูง ${OPENING_DEFAULT.window.h}` : `สูง ${OPENING_DEFAULT.door.h}`} ม.</p>}
       {part.kind === "stairs" && <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(part.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>}
       <p className="text-xs text-slate-500">{opening ? "ลากในภาพเพื่อเลื่อนไปตามผนัง (ไปผนังด้านอื่นก็ได้) · ลูกศรเลื่อนทีละนิด" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด"}{part.kind === "wall" ? " · ย้าย/ลบผนัง = ประตู/หน้าต่างบนผนังไปด้วย" : ""}</p>
       <div className={`mt-2 grid gap-2 ${canRotate ? "grid-cols-3" : "grid-cols-2"}`}>

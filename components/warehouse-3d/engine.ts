@@ -36,6 +36,8 @@ export type StageHandles = {
   rotate: boolean;
   /** ขนาดเล็กสุด (เมตร) */
   min: number;
+  /** หน้าต่าง/ประตู: จุดจับบน/ล่าง ลากขึ้นลงปรับความสูง (เจ้าของเลือก 2026-12-05 แบบ B) · cx/cy = กลางช่อง · sill/top = ความสูงจากพื้น (ม.) */
+  vert?: { cx: number; cy: number; sill: number; top: number; canSill: boolean; minH: number; maxTop: number };
 };
 export type StageRect = { x: number; y: number; w: number; d: number };
 export type StageModel = {
@@ -77,6 +79,8 @@ export type StageCallbacks = {
   spinFits?: (id: string, turns: number) => boolean;
   /** ปล่อยหลังลากวน: หมุน turns ครั้ง (1-3) */
   onSpin?: (id: string, turns: number) => void;
+  /** ปรับความสูงหน้าต่าง/ประตูด้วยจุดจับบน/ล่าง: ขอบล่าง + บนสุด (ม.) */
+  onOpeningHeight?: (id: string, sill: number, top: number) => void;
   /** ตีกรอบเลือก: id ของชิ้นที่จุดกลางอยู่ในกรอบ · add = Shift (เพิ่มเข้าชุด) · remove = Ctrl (เอาออก) */
   onBoxSelect?: (ids: string[], mode: "replace" | "add" | "remove") => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
@@ -321,6 +325,14 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       const sp = handleSprite("edge"); sp.position.copy(W(pos[e][0], pos[e][1], z)); sp.userData.handle = e;
       overlay.add(sp); handleSprites.push(sp);
     }
+    if (h.vert) {
+      // จุดจับบน/ล่างของหน้าต่าง/ประตู (ลากขึ้นลง)
+      const v = h.vert;
+      for (const [k, zz] of (v.canSill ? [["vtop", v.top], ["vbot", v.sill]] : [["vtop", v.top]]) as [string, number][]) {
+        const sp = handleSprite("edge"); sp.position.copy(W(v.cx, v.cy, zz)); sp.userData.handle = k;
+        overlay.add(sp); handleSprites.push(sp);
+      }
+    }
     if (h.rotate) {
       const sp = handleSprite("rotate"); sp.position.copy(W(h.x + h.w / 2, h.y + h.d / 2, h.z + h.h + 1.15)); sp.userData.handle = "rot";
       overlay.add(sp); handleSprites.push(sp);
@@ -473,6 +485,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "marquee"; sx: number; sy: number; moved: boolean; x: number; y: number; mode: "replace" | "add" | "remove"; pick: string | null; shift: boolean }
     | { kind: "object"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; start: Three; plane: Three; base: StageDraggable; nx: number; ny: number; pick: string | null; shift: boolean }
     | { kind: "resize"; sx: number; sy: number; moved: boolean; edge: HandleEdge; start: Three; plane: Three; h: StageHandles; last: StageRect }
+    | { kind: "vresize"; sx: number; sy: number; moved: boolean; which: "top" | "bot"; plane: Three; h: StageHandles; sill: number; top: number }
     | { kind: "rotate"; sx: number; sy: number; moved: boolean; id: string }
     | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
@@ -542,6 +555,15 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (hd && model?.handles) {
       const h = model.handles;
       if (hd.userData.handle === "rot") { drag = { kind: "rotate", sx: e.clientX, sy: e.clientY, moved: false, id: h.id }; return; }
+      if ((hd.userData.handle === "vtop" || hd.userData.handle === "vbot") && h.vert) {
+        // ระนาบตั้งผ่านกลางช่อง หันหาภาพ (ลากขึ้นลงบนจอ = สูงขึ้นลง)
+        const c = W(h.vert.cx, h.vert.cy, 0), cp = cam().position;
+        const n = new THREE.Vector3(cp.x - c.x, 0, cp.z - c.z);
+        if (n.lengthSq() < 1e-6) n.set(0, 0, 1);
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n.normalize(), c);
+        drag = { kind: "vresize", sx: e.clientX, sy: e.clientY, moved: false, which: hd.userData.handle === "vtop" ? "top" : "bot", plane, h, sill: h.vert.sill, top: h.vert.top };
+        return;
+      }
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h.z);
       const start = onPlane(e.clientX, e.clientY, plane);
       if (start) { drag = { kind: "resize", sx: e.clientX, sy: e.clientY, moved: false, edge: hd.userData.handle as HandleEdge, start, plane, h, last: { x: h.x, y: h.y, w: h.w, d: h.d } }; return; }
@@ -650,6 +672,20 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         drag.last = r;
         showGhost(r, drag.rail ? 1 : 1.2, 0);
       }
+    } else if (drag.kind === "vresize") {
+      const v = drag.h.vert!;
+      const pt = onPlane(e.clientX, e.clientY, drag.plane);
+      if (!pt) return;
+      const z = Math.round(Math.max(0, Math.min(v.maxTop, pt.y)) * 20) / 20;   // ปัดทีละ 5 ซม.
+      if (drag.which === "top") drag.top = Math.max(drag.sill + v.minH, Math.min(v.maxTop, z));
+      else drag.sill = Math.max(0, Math.min(drag.top - v.minH, z));
+      const r = drag.h;
+      showGhost({ x: r.x, y: r.y, w: r.w, d: r.d }, drag.top - drag.sill, drag.sill);
+      if (ghostLabel) { overlay.remove(ghostLabel); const i = labelSprites.indexOf(ghostLabel); if (i >= 0) labelSprites.splice(i, 1); }
+      ghostLabel = textSprite(v.canSill ? `ขอบล่าง ${drag.sill.toFixed(2)} · สูง ${(drag.top - drag.sill).toFixed(2)} ม.` : `สูง ${drag.top.toFixed(2)} ม.`, { color: SEL });
+      ghostLabel.position.copy(W(v.cx, v.cy, drag.top + 0.5)); ghostLabel.userData.size = 0.5;
+      overlay.add(ghostLabel); labelSprites.push(ghostLabel);
+      applyCamera();
     } else if (drag.kind === "resize") {
       const p = onPlane(e.clientX, e.clientY, drag.plane);
       if (!p) return;
@@ -722,6 +758,12 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       else { drawHandles(); if (d.moved && d.last) cb.onDrawWall?.(d.last, d.rail ? "rail" : "wall"); }
       return;
     }
+    if (d.kind === "vresize") {
+      drawHandles();
+      const v = d.h.vert!;
+      if (Math.abs(d.sill - v.sill) > 1e-6 || Math.abs(d.top - v.top) > 1e-6) cb.onOpeningHeight?.(d.h.id, d.sill, d.top);
+      return;
+    }
     if (d.kind === "resize") {
       const l = d.last, h = d.h;
       drawHandles();   // ล้างกรอบพรีวิว · ถ้าหน้ารับค่าใหม่ แบบจำลองใหม่จะวาดจุดจับตามขนาดใหม่เอง
@@ -755,7 +797,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     boxDiv.style.display = "none";
     if (drag?.kind === "spin") { clearSpin(drag); render(); }
     if (drag?.kind === "object") { moveGroups(drag.ids, 0, 0); cb.onDragMove?.(null, 0, 0); render(); }
-    if (drag?.kind === "resize" || drag?.kind === "wall") drawHandles();
+    if (drag?.kind === "resize" || drag?.kind === "wall" || drag?.kind === "vresize") drawHandles();
     drag = null;
   }
   function onWheel(e: WheelEvent) {
