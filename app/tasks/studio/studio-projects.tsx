@@ -175,6 +175,11 @@ export function StudioProjects() {
                 <Icon name="typography" /> {t("คลังฟอนต์", "Font library")}
               </Link>
             )}
+            {!trash && (
+              <Link href="/tasks/studio/effects" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50" title="ทดสอบว่า AI อ่านเอฟเฟกต์ออกไหม">
+                <Icon name="sparkles" /> {t("ชุดทดสอบเอฟเฟกต์", "Effect tests")}
+              </Link>
+            )}
             <button type="button" onClick={() => setTrash((v) => !v)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
               <Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}
             </button>

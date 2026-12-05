@@ -9,6 +9,11 @@ import { STUDIO_READS_TABLE, STUDIO_REFS_TABLE, normalizeResult, type StudioRead
 import { STUDIO_DRAFTS_TABLE, cleanDocs, isDraftStatus, type StudioDraft } from "@/lib/creative-studio-drafts";
 import { STUDIO_PS_TABLE, cleanFontList, isPsJobStatus, type PsJob } from "@/lib/creative-studio-ps";
 import { BRAND_FONTS_TABLE, STUDIO_TYPE_TABLE, type TypeItem } from "@/lib/creative-studio-type";
+import { STUDIO_READ_DEFAULT_MODEL, STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
+import { EFFECT_CASES_TABLE, EFFECT_READS_TABLE, isVerdict, type EffectCaseRow, type EffectRead } from "@/lib/creative-studio-effects";
+import { callTokensFor, loadServiceSettings } from "@/lib/paid-services-server";
+import { callCostThb } from "@/lib/paid-services";
+import { AI_MODEL_CHOICES } from "@/lib/ai-caption-models";
 
 type Row = {
   id: string; name: string; brand_id: string | null; sizes: unknown; parent_sku_ids: string[] | null;
@@ -282,4 +287,39 @@ export async function loadCopyLib(admin: SupabaseClient, opts: { brandId?: strin
     lang: cleanLang(r.lang), tone: cleanTone(r.tone), values: cleanLibValues(r.values) ?? {}, starred: r.starred === true, note: String(r.note ?? ""),
     created_by_name: typeof r.created_by === "string" ? users.get(r.created_by) ?? null : null, created_at: String(r.created_at),
   }));
+}
+
+// ─── รอบ 11: ชุดทดสอบเอฟเฟกต์ 50 แบบ + ตัวช่วยราคา/รุ่นของ "AI อ่านรูป" (ใช้ร่วมกับ /references/<id>/read) ───
+/** รุ่นที่ตั้งไว้ในศูนย์ AI สำหรับ "AI อ่านรูป" */
+export async function studioReadModel(): Promise<string> {
+  return (await loadServiceSettings()).get(STUDIO_READ_KEY)?.model || STUDIO_READ_DEFAULT_MODEL;
+}
+/** ราคาต่อครั้ง — มีประวัติ = เฉลี่ยจริง · ยังไม่เคยใช้ = ประมาณ (รูป 1 รูป high ~3,000 token + คำสั่ง ~600 · ตอบ ~900) */
+export async function studioReadPerCallThb(model: string): Promise<number> {
+  const t = await callTokensFor(STUDIO_READ_KEY);
+  if (t.source === "history") return callCostThb(model, t);
+  const m = AI_MODEL_CHOICES.find((x) => x.id === model) ?? AI_MODEL_CHOICES[0];
+  return Math.round(((3600 * m.inPerM + 900 * m.outPerM) / 1e6) * 100) / 100;
+}
+/** รูปประจำข้อ 1–50 (+ r2_key) และผลอ่าน (ไม่รวมที่ลบ เว้น trash) */
+export async function loadEffects(admin: SupabaseClient, opts: { trash?: boolean; readIds?: string[] } = {}): Promise<{ cases: EffectCaseRow[]; reads: EffectRead[] }> {
+  let rq = admin.from(EFFECT_READS_TABLE).select("id, case_no, asset_id, model, result, cost_thb, auto_pass, hits, verdict, verdict_at, created_at, deleted_at")
+    .order("created_at", { ascending: false }).limit(2000);
+  rq = opts.readIds ? rq.in("id", opts.readIds) : opts.trash ? rq.not("deleted_at", "is", null) : rq.is("deleted_at", null);
+  const [{ data: c }, { data: r }] = await Promise.all([
+    opts.readIds ? Promise.resolve({ data: [] }) : admin.from(EFFECT_CASES_TABLE).select("case_no, asset_id, note, updated_at"),
+    rq,
+  ]);
+  const caseRows = (c ?? []) as { case_no: number; asset_id: string | null; note: string | null; updated_at: string }[];
+  const ids = caseRows.map((x) => x.asset_id).filter((x): x is string => !!x);
+  const { data: a } = ids.length ? await admin.from("assets").select("id, r2_key").in("id", ids) : { data: [] };
+  const keyOf = new Map(((a ?? []) as { id: string; r2_key: string }[]).map((x) => [x.id, x.r2_key]));
+  return {
+    cases: caseRows.map((x) => ({ n: x.case_no, asset_id: x.asset_id, r2_key: x.asset_id ? keyOf.get(x.asset_id) ?? null : null, note: x.note, updated_at: x.updated_at })),
+    reads: ((r ?? []) as Record<string, unknown>[]).map((x) => ({
+      id: String(x.id), n: Number(x.case_no), asset_id: String(x.asset_id), model: (x.model as string | null) ?? null, result: normalizeResult(x.result),
+      cost_thb: x.cost_thb == null ? null : Number(x.cost_thb), auto_pass: !!x.auto_pass, hits: (x.hits as string[] | null) ?? [],
+      verdict: isVerdict(x.verdict) ? x.verdict : null, verdict_at: (x.verdict_at as string | null) ?? null, created_at: String(x.created_at), deleted_at: (x.deleted_at as string | null) ?? null,
+    })),
+  };
 }

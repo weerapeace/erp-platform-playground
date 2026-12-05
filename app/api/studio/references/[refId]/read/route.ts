@@ -13,13 +13,11 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { imageParts, imagesToDataUrls, openAiKey } from "@/lib/ai-caption";
-import { AI_MODEL_CHOICES } from "@/lib/ai-caption-models";
-import { aiChat, BudgetExceededError, callTokensFor, loadServiceSettings, ServiceOffError, usageAllowance } from "@/lib/paid-services-server";
-import { callCostThb } from "@/lib/paid-services";
+import { aiChat, BudgetExceededError, ServiceOffError, usageAllowance } from "@/lib/paid-services-server";
 import { STUDIO_EDIT, STUDIO_MANAGE, isUuid } from "@/lib/creative-studio";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { READ_ASK, STUDIO_COMPARE_MODELS, STUDIO_READ_DEFAULT_MODEL, STUDIO_READ_KEY, STUDIO_REFS_TABLE, normalizeResult, readSystemPrompt, snapFonts } from "@/lib/creative-studio-refs";
-import { libraryFonts, loadStudioRefs, recordRead } from "@/lib/creative-studio-server";
+import { READ_ASK, STUDIO_COMPARE_MODELS, STUDIO_READ_KEY, STUDIO_REFS_TABLE, normalizeResult, readSystemPrompt, snapFonts } from "@/lib/creative-studio-refs";
+import { libraryFonts, loadStudioRefs, recordRead, studioReadModel, studioReadPerCallThb } from "@/lib/creative-studio-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -28,16 +26,8 @@ export const maxDuration = 90;
 type Ctx = { params: Promise<{ refId: string }> };
 const bad = (error: string, status = 400) => NextResponse.json({ data: null, error }, { status });
 
-async function modelFor(): Promise<string> {
-  return (await loadServiceSettings()).get(STUDIO_READ_KEY)?.model || STUDIO_READ_DEFAULT_MODEL;
-}
-/** ราคาต่อครั้ง — มีประวัติ = เฉลี่ยจริง · ยังไม่เคยใช้ = ประมาณ (รูป 1 รูป high ~3,000 token + คำสั่ง ~600 · ตอบ ~900) */
-async function perCallThb(model: string): Promise<number> {
-  const t = await callTokensFor(STUDIO_READ_KEY);
-  if (t.source === "history") return callCostThb(model, t);
-  const m = AI_MODEL_CHOICES.find((x) => x.id === model) ?? AI_MODEL_CHOICES[0];
-  return Math.round(((3600 * m.inPerM + 900 * m.outPerM) / 1e6) * 100) / 100;
-}
+const modelFor = studioReadModel;
+const perCallThb = studioReadPerCallThb;
 
 async function loadRef(ctx: Ctx) {
   const { refId } = await ctx.params;
