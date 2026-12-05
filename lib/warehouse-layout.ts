@@ -915,6 +915,25 @@ export function rackLines(rackId: string, items: WhBinItem[], boxes: WhBox[]): W
   for (const b of boxes) if (b.rack_id === rackId && b.level && b.bin) for (const l of b.contents ?? []) out.push({ kind: "box", level: b.level, bin: b.bin, line: l, box: b });
   return out.sort((a, c) => (c.level - a.level) || (a.bin - c.bin) || (a.kind === c.kind ? 0 : a.kind === "bin" ? -1 : 1) || (a.kind === "box" && c.kind === "box" ? a.box.layer - c.box.layer : 0));
 }
+/** ของที่อยู่นอกช่องของที่เก็บนี้ (ระดับ/ช่องถูกลดไปแล้ว) — ต้องโชว์ให้ย้ายได้ ไม่ใช่หายจากรายการ (เจ้าของสั่ง 2026-12-05) */
+export const outOfRange = (h: Pick<WhHolder, "levels" | "bins" | "units">, level: number, bin: number) => level > h.levels || bin > h.bins * Math.max(1, h.units.length);
+export function orphanLines(h: WhHolder, items: WhBinItem[], boxes: WhBox[]): WhRackLine[] {
+  return rackLines(h.id, items, boxes).filter((x) => outOfRange(h, x.level, x.bin));
+}
+/** ลดระดับ/ช่องของชั้นวางหรือตู้: ยังมีของในส่วนที่จะตัดทิ้งไหม → คืนข้อความเตือน (null = ลดได้) */
+export function shrinkBlock(before: WhHolder, after: WhHolder, items: WhBinItem[], boxes: WhBox[]): string | null {
+  const lines = rackLines(before.id, items, boxes);
+  const emptyBoxes = boxes.filter((b) => b.rack_id === before.id && b.level && b.bin && !(b.contents ?? []).length);
+  const spots = [...lines.map((x) => ({ level: x.level, bin: x.bin })), ...emptyBoxes.map((b) => ({ level: b.level!, bin: b.bin! }))];
+  if (!spots.length) return null;
+  // ชั้นเลื่อน: เปลี่ยนจำนวนช่องต่อตู้ย่อย = เลขช่องเลื่อนไปตู้อื่น → ต้องย้ายของออกก่อน
+  if (before.units.length > 1 && after.bins !== before.bins) return `${before.title} มีของอยู่ ${spots.length} รายการ — เปลี่ยนจำนวนช่องแล้วของจะสลับตู้ย่อย ย้ายของออกก่อนแล้วค่อยเปลี่ยน`;
+  const cut = spots.filter((x) => outOfRange(after, x.level, x.bin) && !outOfRange(before, x.level, x.bin));
+  if (!cut.length) return null;
+  const lv = [...new Set(cut.filter((x) => x.level > after.levels).map((x) => x.level))].sort((a, b) => a - b);
+  const where = lv.length ? `ระดับ ${lv.length > 1 ? `${lv[0]}–${lv[lv.length - 1]}` : lv[0]}` : `ช่องที่ ${after.bins * Math.max(1, after.units.length) + 1} ขึ้นไป`;
+  return `${before.title} ${where} ยังมีของ ${cut.length} รายการ — ย้ายของออกก่อนแล้วค่อยลด`;
+}
 /** จำนวนรายการต่อช่อง ("ระดับ:ช่อง" → n) — นับของวางตรง + กล่อง (กล่องว่างก็นับ 1) */
 export function binCounts(rackId: string, items: WhBinItem[], boxes: WhBox[]): Map<string, number> {
   const m = new Map<string, number>();

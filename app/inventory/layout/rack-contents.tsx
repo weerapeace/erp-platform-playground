@@ -17,7 +17,7 @@ import { HoverImage } from "@/components/hover-image";
 import { ERPModal } from "@/components/modal";
 import { exportTable } from "@/lib/export";
 import {
-  rackLines, binCounts, boxesOfStack, floorContents, holdersOfFloor, holderBinLabel, holderBinCode, holderBinTotal, holderIdOf,
+  rackLines, binCounts, orphanLines, outOfRange, boxesOfStack, floorContents, holdersOfFloor, holderBinLabel, holderBinCode, holderBinTotal, holderIdOf,
   stockKey, stockBadge, unlocatedRows, PICK_REASONS,
   type WhBox, type WhBinItem, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRackLine, type WhFloorContentRow,
   type WhHolder, type WhStockRow, type PickReason,
@@ -79,6 +79,9 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
   const lines = useMemo(() => rackLines(holder.id, items, boxes), [holder.id, items, boxes]);
   const counts = useMemo(() => binCounts(holder.id, items, boxes), [holder.id, items, boxes]);
   const emptyBoxes = boxes.filter((b) => b.rack_id === holder.id && !(b.contents ?? []).length);
+  // ของในระดับ/ช่องที่ถูกลดไปแล้ว — โชว์แยกให้ย้ายได้ ไม่ให้หายจากรายการ (เจ้าของสั่ง 2026-12-05)
+  const orphans = useMemo(() => orphanLines(holder, items, boxes), [holder, items, boxes]);
+  const orphanBoxes = emptyBoxes.filter((b) => b.level && b.bin && outOfRange(holder, b.level, b.bin));
   const nBoxes = boxes.filter((b) => b.rack_id === holder.id).length;
   const [open, setOpen] = useState<{ id: string; mode: "move" | "pick" } | null>(null);
   const [prefill, setPrefill] = useState<{ sku: SkuPickerValue; qty: number; n: number } | null>(null);
@@ -132,6 +135,19 @@ export function RackContents({ holder, tree, items, boxes, building, floor, ops,
         </button>
       )}
 
+      {(orphans.length > 0 || orphanBoxes.length > 0) && (
+        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+          <div className="flex items-center gap-1 text-xs font-medium text-amber-800"><Icon name="alert-triangle" />ของอยู่นอกช่อง {orphans.length + orphanBoxes.length} รายการ</div>
+          <p className="text-[11px] text-amber-700">ระดับ/ช่องที่เก็บของนี้ถูกลดไปแล้ว{ops ? " — กด ย้าย เพื่อจัดเข้าช่องที่มีอยู่ หรือเพิ่มระดับ/ช่องกลับ" : ""}</p>
+          {orphans.map((x, i) => (
+            <div key={x.kind === "bin" ? x.line.id : `${x.box.id}:${i}`}>
+              <div className="mt-1 text-[11px] text-amber-700">เดิมอยู่ระดับ {x.level} ช่อง {x.bin}</div>
+              {row(x, i, false)}
+            </div>
+          ))}
+          {orphanBoxes.map(emptyBoxRow)}
+        </div>
+      )}
       {ops && <AddBar holder={holder} ops={ops} level={selLevel} bin={selBin} onSpot={onSelectBin} prefill={prefill} />}
 
       {view === "list" ? (
@@ -329,7 +345,7 @@ function MoveForm({ item, tree, holder, boxes, onMove, onCancel }: { item: WhBin
   const rackCode = new Map(tree.racks.map((r) => [r.id, r.code]));
   const [target, setTarget] = useState(`h:${holder.id}`);
   const th = target.startsWith("h:") ? holders.find((h) => h.id === target.slice(2)) : undefined;
-  const [lv, setLv] = useState(item.level), [bn, setBn] = useState(item.bin);
+  const [lv, setLv] = useState(Math.min(item.level, holder.levels)), [bn, setBn] = useState(Math.min(item.bin, holderBinTotal(holder)));   // ของนอกช่อง = เริ่มที่ช่องที่ยังมีอยู่
   const [qty, setQty] = useState(String(item.qty));
   const [err, setErr] = useState<string | null>(null);
   const go = () => {

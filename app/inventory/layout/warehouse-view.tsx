@@ -33,7 +33,7 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
-  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN,
+  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -1128,6 +1128,7 @@ export function WarehouseView() {
       if (r.parked && geo) { warn(`ชั้นวาง ${r.code} อยู่ที่พัก — วางกลับลงพื้นก่อน แล้วค่อยปรับขนาด/ตำแหน่ง`); return; }
       if (!r.parked && !canPlace(nr, [...floorRacks, ...blockers], area.w, area.d)) { warn("ขนาดใหม่ชนชั้นวางอื่น ผนัง/เสา หรือเกินพื้น — ลากไปที่ว่างก่อน"); return; }
       if (patch.code && tree.racks.some((v) => v.floor_id === floor.id && v.id !== id && v.code === patch.code)) { warn(`รหัส ${patch.code} มีชั้นวางอื่นใช้แล้วในชั้นนี้`); return; }
+      { const why = shrinkWhy(id, { ...tree, racks: tree.racks.map((v) => (v.id === id ? nr : v)) }); if (why) { warn(why); return; } }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? nr : v)) }), [{ kind: "floor", id: floor.id }], `แก้ชั้นวาง ${r.code}`);
     },
     rotateRack: (id, n = 1) => {
@@ -1452,6 +1453,7 @@ export function WarehouseView() {
       if (pz) {
         // ตัวที่อยู่ที่พัก: แก้ชื่อ/สี/ช่อง/โซนได้ · ขนาด/ตำแหน่ง ต้องวางกลับลงพื้นก่อน
         if (["pos_x", "pos_y", "width", "depth", "rot", "elev"].some((k) => k in patch)) { warn(`${ITEM_DEF[pz.kind].label} อยู่ที่พัก — วางกลับลงพื้นก่อน แล้วค่อยปรับขนาด/ตำแหน่ง`); return; }
+        if (tree) { const why = shrinkWhy(id, { ...tree, items: tree.items.map((v) => (v.id === id ? { ...v, ...patch } : v)) }); if (why) { warn(why); return; } }
         commit((t) => ({ ...t, items: t.items.map((v) => (v.id === id ? { ...v, ...patch } : v)) }), [{ kind: "floor", id: floor.id }], label ?? `แก้${ITEM_DEF[pz.kind].label}`);
         return;
       }
@@ -1460,6 +1462,7 @@ export function WarehouseView() {
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
       if (geo && !itemFits(ni, floorItems, floorRacks, floorParts, area.w, area.d)) { warn(`${ITEM_DEF[it.kind].label}ชนชั้นวาง/ผนัง/วัตถุอื่น หรือเกินพื้น`); return; }
       if (patch.label && floorItems.some((v) => v.id !== id && v.label === patch.label) && ITEM_DEF[it.kind].storage) { warn(`รหัส ${patch.label} มีชิ้นอื่นใช้แล้วในชั้นนี้`); return; }
+      if (tree && ITEM_DEF[it.kind].storage) { const why = shrinkWhy(id, { ...tree, items: tree.items.map((v) => (v.id === id ? ni : v)) }); if (why) { warn(why); return; } }
       if (geo && !("elev" in patch) && !ITEM_DEF[it.kind].light) ni.elev = itemElevation(ni, floorItems, floorZones);   // โคมไฟคงความสูงเพดาน
       // ย้าย/ยืดโต๊ะ = ของชิ้นเล็กบนโต๊ะคิดความสูงใหม่
       const after = floorItems.map((v) => (v.id === id ? ni : v));
@@ -1872,6 +1875,13 @@ export function WarehouseView() {
 
   /** แก้รายการกล่องในเครื่อง (ไม่ผ่านประวัติย้อน Ctrl+Z — กล่องบันทึกทันทีทีละคำสั่ง) */
   /** ของในชั้นวาง/ตู้ (ของวางตรง + กล่องในช่องชั้นวาง) — ข้อเสนอ 4 กันลบที่ยังมีของ */
+  /** ลดระดับ/ช่อง (หรือหดชั้นเลื่อน) ทั้งที่ยังมีของในส่วนที่จะตัด = ห้าม (เจ้าของสั่ง 2026-12-05) */
+  function shrinkWhy(id: string, next: Pick<WhLayoutTree, "racks" | "items">): string | null {
+    const d = dataRef.current; if (!d || !tree) return null;
+    const a = holderOf(tree, id), b = holderOf(next, id);
+    if (!a || !b) return null;
+    return shrinkBlock(a, b, d.binItems ?? [], d.boxes ?? []);
+  }
   function goodsIn(id: string): number { const d = dataRef.current; if (!d) return 0; return (d.binItems ?? []).filter((x) => holderIdOf(x) === id).length + (d.boxes ?? []).filter((b) => b.rack_id === id).length; }
   function setBinItems(fn: (l: WhBinItem[]) => WhBinItem[]) { const cur = dataRef.current; if (!cur) return; const nd = { ...cur, binItems: fn(cur.binItems ?? []) }; dataRef.current = nd; setData(nd); }
   function setBoxes(fn: (l: WhBox[]) => WhBox[]) { const cur = dataRef.current; if (!cur) return; const nd = { ...cur, boxes: fn(cur.boxes ?? []) }; dataRef.current = nd; setData(nd); }

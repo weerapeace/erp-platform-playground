@@ -11,7 +11,7 @@ import {
   lightScene, lightZones, nextZoneName, lampLumen, illuminanceAt, sunPosition, sunPlanDir, outdoorLight, windowsOf, floorLux, luxColor, darkBins,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
-import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, type WhBinItem } from "@/lib/warehouse-layout";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, shrinkBlock, orphanLines, type WhBinItem, type WhHolder } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -612,5 +612,28 @@ describe("ตู้เหล็กบานกระจก + ชั้นหน�
     expect(cleanItem({ ...base, kind: "bookcase", levels: 6, glass_levels: 2 }).glass_levels).toBeNull();
     expect(cleanItem({ ...base, kind: "bookcase" } as never).levels).toBe(6);
     expect(ITEM_PRESETS.glass_cabinet?.map((p) => p.height)).toEqual([1.85, 0.9]);
+  });
+});
+
+describe("ลดระดับ/ช่องที่ยังมีของ (เจ้าของสั่ง 2026-12-05)", () => {
+  const H = (levels: number, bins: number, units = ["R-1"]): WhHolder => ({ id: "r1", kind: "rack", code: "R-1", floor_id: "f1", levels, bins, units, warehouse_id: null, title: "ชั้นวาง R-1" });
+  const L = (level: number, bin: number): WhBinItem => ({ id: `i${level}${bin}`, floor_id: "f1", rack_id: "r1", item_id: null, level, bin, sku_id: "s", code: "S", name: "S", qty: 1, note: "" } as WhBinItem);
+  it("ลดระดับที่ยังมีของ = ห้าม พร้อมบอกระดับ", () => {
+    expect(shrinkBlock(H(4, 3), H(2, 3), [L(3, 1), L(4, 2)], [])).toContain("ระดับ 3–4");
+    expect(shrinkBlock(H(4, 3), H(3, 3), [L(4, 1)], [])).toContain("R-1 ระดับ 4 ยังมีของ 1 รายการ");
+  });
+  it("ลดในส่วนที่ว่าง / เพิ่ม = ได้", () => {
+    expect(shrinkBlock(H(4, 3), H(3, 3), [L(2, 1)], [])).toBeNull();
+    expect(shrinkBlock(H(4, 3), H(6, 4), [L(4, 3)], [])).toBeNull();
+  });
+  it("ลดช่องที่ยังมีของ = ห้าม", () => {
+    expect(shrinkBlock(H(4, 3), H(4, 2), [L(1, 3)], [])).toContain("ช่องที่ 3");
+  });
+  it("ชั้นเลื่อน: เปลี่ยนจำนวนช่องตอนมีของ = ห้าม (ของจะสลับตู้ย่อย)", () => {
+    expect(shrinkBlock(H(4, 3, ["M1", "M2"]), H(4, 4, ["M1", "M2"]), [L(1, 1)], [])).toContain("สลับตู้ย่อย");
+    expect(shrinkBlock(H(4, 3, ["M1", "M2"]), H(4, 3, ["M1"]), [L(1, 5)], [])).toContain("ช่องที่ 4");
+  });
+  it("ของที่หลุดออกนอกช่องแล้ว = ยังเห็นในรายการ", () => {
+    expect(orphanLines(H(2, 3), [L(1, 1), L(4, 1), L(1, 5)], []).map((x) => x.kind === "bin" && x.line.id)).toEqual(["i41", "i15"]);
   });
 });
