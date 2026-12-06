@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
-import { DocCalendar, type CalDoc } from "@/components/doc-calendar";
+import { DocCalendar, useCalSettings, calExtra, type CalDoc, type CalExtra } from "@/components/doc-calendar";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { todayBangkok } from "@/lib/date";
 import type { CreativeTask } from "./data";
@@ -42,6 +42,14 @@ const imageKeyOf = (t: CreativeTask): string | null =>
   (t.parent_sku_image_key as string) || (t.cover_image_r2_key as string) || (t.sku_image_key as string) || null;
 const dueOf = (t: CreativeTask) => (t.due_date ? String(t.due_date).slice(0, 10) : null);
 const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// สีป้ายปฏิทินตามแบบที่ผู้ใช้เลือกในตั้งค่าปฏิทิน (สถานะ / ความด่วน / คนทำ)
+const STATUS_HEX: Record<string, string> = { backlog: "#94a3b8", ready: "#0ea5e9", in_progress: "#6366f1", need_review: "#f59e0b", revision: "#f97316", approved: "#10b981" };
+const URGENCY_HEX: Record<string, string> = { urgent: "#dc2626", high: "#f97316", normal: "#64748b", low: "#cbd5e1" };
+const PERSON_HEX = ["#6366f1", "#0f766e", "#db2777", "#ca8a04", "#7c3aed", "#0284c7", "#16a34a", "#ea580c"];
+const personHex = (id: string | null) => { if (!id) return "#94a3b8"; let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PERSON_HEX[h % PERSON_HEX.length]; };
+/** สวิตช์เฉพาะกระดาน WIP ในแผงตั้งค่าปฏิทิน */
+export const WIP_CAL_KEY = "tasks-wip";
+const EX_OVERDUE: CalExtra = { key: "overdueBox", label: "โชว์ช่องเลยกำหนดก่อนหน้า", def: true };
 const thDay = (k: string) => new Date(`${k}T00:00:00`).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" });
 
 /** รายการงานของวันที่เลือก / กลุ่มเลยกำหนด (ใช้ทั้งจอคอมและมือถือ) */
@@ -101,6 +109,8 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
     return () => io.disconnect();
   }, [pinned, stickyTop]);
 
+  const [calSet] = useCalSettings(WIP_CAL_KEY);
+  const showOverdueBox = calExtra(calSet, EX_OVERDUE);
   const withDue = useMemo(() => tasks.filter((x) => !!dueOf(x)), [tasks]);
   const byId = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
   const monthStart = ymdLocal(cursor);
@@ -113,7 +123,9 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
   const docs: CalDoc[] = useMemo(() => withDue.map((x) => {
     const due = dueOf(x)!; const img = imageKeyOf(x);
     return { id: x.id, no: x.task_no ?? null, label: x.title || x.task_no || "—", title: `${x.task_no ?? ""} ${x.title}`.trim(), date: due,
-      color: due < today ? OVERDUE : (x.brand_color as string) || "#6366f1", image: img ? r2ImageUrl(img, 60) : null };
+      color: due < today ? OVERDUE : (x.brand_color as string) || "#6366f1", image: img ? r2ImageUrl(img, 60) : null,
+      longLabel: x.title || null,
+      colors: { status: STATUS_HEX[x.status] ?? "#94a3b8", brand: (x.brand_color as string) || "#94a3b8", person: personHex(x.assignee_id), urgency: URGENCY_HEX[x.priority] ?? "#64748b" } };
   }), [withDue, today]);
 
   const dayTasks = picked === "__before" ? before : picked ? withDue.filter((x) => dueOf(x) === picked) : [];
@@ -142,15 +154,15 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
       {tabs}
       {pinned && <div ref={sentinel} aria-hidden className="-mb-2 h-px" />}
       <div className={pinned ? `sticky z-[12] rounded-xl ${stuck ? "shadow-lg ring-2 ring-indigo-200" : ""}` : ""} style={pinned ? { top: stickyTop + 4 } : undefined}>
-        <div className="grid gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
-          {/* ช่อง "เลยกำหนดก่อนหน้า" */}
-          <button type="button" onClick={() => setPicked((p) => (p === "__before" ? null : "__before"))}
+        <div className={`grid gap-2 ${showOverdueBox ? "md:grid-cols-[120px_minmax(0,1fr)]" : ""}`}>
+          {/* ช่อง "เลยกำหนดก่อนหน้า" (ปิดได้ในตั้งค่าปฏิทิน) */}
+          {showOverdueBox && <button type="button" onClick={() => setPicked((p) => (p === "__before" ? null : "__before"))}
             className={`flex flex-row items-center gap-3 rounded-xl border bg-white p-2 text-left md:flex-col md:items-start md:gap-0.5 ${picked === "__before" ? "border-rose-400 ring-2 ring-rose-200" : "border-rose-200 hover:bg-rose-50/50"}`}>
             <span className="text-[11px] font-medium text-rose-600">{t("เลยกำหนดก่อนหน้า", "Overdue earlier")}</span>
             <span className="text-2xl font-semibold leading-tight text-rose-600 tabular-nums">{before.length}</span>
             {oldest && <span className="text-[10px] text-slate-400">{oldestMonths >= 1 ? t(`เก่าสุด ~${oldestMonths} เดือน`, `oldest ~${oldestMonths} mo`) : t(`เก่าสุด ${thDay(oldest)}`, `oldest ${thDay(oldest)}`)}</span>}
-          </button>
-          <DocCalendar compact docs={docs} cursor={cursor} onCursor={setCursor} unit={t("งาน", "tasks")} title={t("ปฏิทินกำหนดส่ง", "Due dates")}
+          </button>}
+          <DocCalendar compact settingsKey={WIP_CAL_KEY} settingsExtras={[EX_OVERDUE]} docs={docs} cursor={cursor} onCursor={setCursor} unit={t("งาน", "tasks")} title={t("ปฏิทินกำหนดส่ง", "Due dates")}
             listRows={3} onPick={onOpen} selectedDay={picked && picked !== "__before" ? picked : null}
             onPickDay={(d) => setPicked((p) => (p === d ? null : d))} onDropDay={drop} wrapItem={wrapItem}
             focusWeeks={pinned && stuck && !full ? 2 : undefined}

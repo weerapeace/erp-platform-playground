@@ -25,7 +25,10 @@ export type HeroTheme = { mode: "gradient" | "solid" | "image"; color1: string; 
 export type CardTheme = { icon: string; iconUrl: string | null; color: string; bgUrl: string | null; label: string | null };
 export type PageTheme = { mode: "none" | "color" | "image"; color: string; imageUrl: string | null };
 // hiddenCards = การ์ดสรุป 4 ใบที่คนนี้ซ่อน (ไม่ตั้ง = ซ่อนครบ 4 ใบ — ใช้ hiddenCardsOf) · filtersOpen = แผงตัวกรองกางอยู่ไหม (ไม่ตั้ง = พับ) — เจ้าของขอ 2026-10-26
-export type SectionsTheme = { shortcuts: boolean; campaigns: boolean; filters: boolean; hiddenCards?: CardKey[]; filtersOpen?: boolean; hiddenShortcuts?: ShortcutKey[] };
+export type ShortcutAnim = "hover" | "loop" | "once" | "off";
+export type SectionsTheme = { shortcuts: boolean; campaigns: boolean; filters: boolean; hiddenCards?: CardKey[]; filtersOpen?: boolean; hiddenShortcuts?: ShortcutKey[];
+  /** สีปุ่มทางลัดรายปุ่ม (ไม่ตั้ง = ตามสีหัว) · ไอคอนรายปุ่ม (ไม่ตั้ง = ค่าเดิม) · แบบขยับไอคอน (ไม่ตั้ง = ชี้แล้วขยับ) — เจ้าของเลือก 2026-12-06 */
+  shortcutColors?: Partial<Record<ShortcutKey, string>>; shortcutIcons?: Partial<Record<ShortcutKey, string>>; shortcutAnim?: ShortcutAnim };
 // ปุ่มลัดในแถบทักทาย — ซ่อนทีละปุ่มได้ (เจ้าของขอ 2026-11-22: คิวรอตรวจ/คลังความรู้ไม่ได้ใช้ · เทมเพลตย้ายเข้าตั้งค่า) · ไม่เคยตั้ง = ซ่อนชุดเริ่มต้น
 export type ShortcutKey = "campaigns" | "content" | "templates" | "review" | "knowledge" | "trends" | "samples" | "settings";
 export const SHORTCUT_KEYS: ShortcutKey[] = ["campaigns", "content", "templates", "review", "knowledge", "trends", "samples", "settings"];
@@ -35,6 +38,12 @@ export const SHORTCUT_LABELS: Record<ShortcutKey, [string, string]> = {
   campaigns: ["แคมเปญ", "Campaigns"], content: ["ปฏิทินคอนเทนต์", "Content calendar"], templates: ["เทมเพลต", "Templates"], review: ["คิวรอตรวจ", "Review queue"],
   knowledge: ["คลังความรู้", "Knowledge"], trends: ["เทรนด์", "Trends"], samples: ["SAMPLE Images", "SAMPLE Images"], settings: ["ตั้งค่า", "Settings"],
 };
+/** ไอคอนเริ่มต้นของปุ่มลัด (ผู้ใช้เปลี่ยนรายปุ่มได้ = show.shortcutIcons) */
+export const SHORTCUT_DEFAULT_ICONS: Record<ShortcutKey, string> = {
+  campaigns: "i:ad", content: "i:calendar", templates: "i:repeat", review: "i:hourglass", knowledge: "i:books", trends: "i:flame", samples: "i:camera", settings: "i:settings",
+};
+/** ไอคอนเส้น "i:key" → ไอคอนขยับกลาง "a:key" (ชุดเดียวกัน · ไอคอนขยับ/รูปที่ผู้ใช้เลือกเองใช้ตามนั้น) */
+export const animIconOf = (v: string): string => (v.startsWith("i:") ? `a:${v.slice(2)}` : v);
 /** การ์ดสรุปที่ซ่อนของคนนี้ — ยังไม่เคยปรับ = ซ่อนทั้ง 4 ใบ (ค่าเริ่มต้นของทุกคน ตามเจ้าของสั่ง 2026-10-26) */
 export const hiddenCardsOf = (show: SectionsTheme): CardKey[] => show.hiddenCards ?? CARD_KEYS;
 // มุมมองงานหลัก: Kanban การ์ด (ลากเปลี่ยนสถานะ) หรือ ตาราง · ปรับการจัดกลุ่ม + ข้อมูลบนการ์ดได้
@@ -64,6 +73,8 @@ export type KanbanTheme = { view: KanbanView; groupBy: KanbanGroupBy; cover: boo
   wipShowClosed?: boolean; wipOtherTypes?: string[]; wipExpand?: "need_review" | "other" | "closed" | null;
   /** ปฏิทินกำหนดส่งบนกระดาน WIP (2026-12-06 · app/tasks/wip-calendar): ปักหมุดค้างจอ / พับเก็บ — จำต่อคน */
   wipCalPinned?: boolean; wipCalCollapsed?: boolean;
+  /** กระดาน WIP: โชว์ช่องตัวเลข 4 ช่อง + แถวการ์ดสรุป (ไม่ตั้ง = ซ่อน · เจ้าของสั่ง 2026-12-06) */
+  wipTilesShown?: boolean;
   /** การ์ดในช่องงานอื่นๆ: แบบ · ขนาด · ข้อมูลที่โชว์ (ไม่ตั้ง = แบบ B · lib/wip-board otherCardOf) */
   wipOtherCard?: OtherCardCfg };
 import type { OtherCardCfg } from "@/lib/wip-board";
@@ -599,16 +610,28 @@ export function OverviewCustomizer({ open, theme, canUpload, isAdmin, onChange, 
         </div>
         {/* ปุ่มลัดในแถบทักทาย — ติ๊กออก = ซ่อน (กดเปิดคืนได้เสมอ · หน้าเดิมไม่หาย) */}
         {theme.show.shortcuts && (<>
-          <div className="text-xs text-slate-500 mt-3 mb-1.5">{t("ปุ่มลัดที่โชว์", "Shortcuts shown")}</div>
-          <div className="flex flex-wrap gap-3">
+          <div className="text-xs text-slate-500 mt-3 mb-1.5">{t("ปุ่มลัดที่โชว์ · ไอคอน · สี (ไม่ตั้งสี = ตามสีหัว)", "Shortcuts shown · icon · colour (no colour = header colour)")}</div>
+          <div className="grid gap-1.5 sm:grid-cols-2">
             {SHORTCUT_KEYS.map((k) => {
               const cur = hiddenShortcutsOf(theme.show);
+              const color = theme.show.shortcutColors?.[k];
               return (
-                <label key={k} className="inline-flex items-center gap-2 text-sm text-slate-600 cursor-pointer">
-                  <input type="checkbox" checked={!cur.includes(k)} onChange={(e) => setShow({ hiddenShortcuts: e.target.checked ? cur.filter((x) => x !== k) : [...cur, k] })} className="h-4 w-4 rounded border-slate-300 text-violet-600" />{t(SHORTCUT_LABELS[k][0], SHORTCUT_LABELS[k][1])}
-                </label>
+                <div key={k} className="flex items-center gap-2 rounded-lg border border-slate-100 px-2 py-1">
+                  <input type="checkbox" checked={!cur.includes(k)} onChange={(e) => setShow({ hiddenShortcuts: e.target.checked ? cur.filter((x) => x !== k) : [...cur, k] })} aria-label={t(SHORTCUT_LABELS[k][0], SHORTCUT_LABELS[k][1])} className="h-4 w-4 rounded border-slate-300 text-violet-600" />
+                  <IconField size="sm" value={theme.show.shortcutIcons?.[k] ?? null} placeholderIcon={SHORTCUT_DEFAULT_ICONS[k]} title={t("ไอคอนปุ่มลัด (แท็บ ขยับ = ไอคอนเคลื่อนไหว)", "Shortcut icon")}
+                    onChange={(v) => { const m = { ...(theme.show.shortcutIcons ?? {}) }; if (v) m[k] = v; else delete m[k]; setShow({ shortcutIcons: m }); }} />
+                  <span className="min-w-0 flex-1 truncate text-sm text-slate-600">{t(SHORTCUT_LABELS[k][0], SHORTCUT_LABELS[k][1])}</span>
+                  <input type="color" value={color ?? "#ffffff"} onChange={(e) => setShow({ shortcutColors: { ...(theme.show.shortcutColors ?? {}), [k]: e.target.value } })} title={t("สีปุ่ม", "Button colour")} className="h-7 w-8 cursor-pointer rounded border border-slate-200 p-0" />
+                  {color && <button type="button" onClick={() => { const m = { ...(theme.show.shortcutColors ?? {}) }; delete m[k]; setShow({ shortcutColors: m }); }} className="text-[11px] text-slate-400 hover:text-rose-600">{t("ตามหัว", "Reset")}</button>}
+                </div>
               );
             })}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            <span className="text-xs text-slate-500">{t("ไอคอนขยับ", "Icon animation")}</span>
+            {([["hover", t("ชี้แล้วขยับ", "On hover")], ["loop", t("ขยับตลอด", "Always")], ["once", t("ครั้งเดียวตอนเปิด", "Once on open")], ["off", t("ปิด", "Off")]] as const).map(([v, label]) => (
+              <button key={v} type="button" onClick={() => setShow({ shortcutAnim: v })} className={`h-7 rounded border px-2.5 text-xs ${(theme.show.shortcutAnim ?? "hover") === v ? "border-violet-300 bg-violet-50 font-medium text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+            ))}
           </div>
         </>)}
         {/* การ์ดสรุป 4 ใบ — ติ๊กออก = ซ่อน (กดรูปตาบนการ์ดในหน้าก็ได้) */}

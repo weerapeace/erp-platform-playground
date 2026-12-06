@@ -25,7 +25,7 @@ import { isOverdue, updateTask, bulkUpdateTasks, PRIORITY_META, priorityLabel, t
 import { matchMetric, type MetricDef } from "./metrics";
 import { MetricCardsManager } from "./metric-cards-manager";
 import { CAMPAIGN_STATUS } from "./campaigns/campaign-status";
-import { OverviewCustomizer, CARD_COLORS, hiddenCardsOf, hiddenShortcutsOf, SHORTCUT_LABELS, type ShortcutKey, heroStyle, pageStyle, fontStack, fontGoogleHref, OV_ZOOM, OV_DENSITY, type OverviewTheme, type CardKey, type CardTheme, type CardAlign, type KanbanView } from "./overview-customizer";
+import { OverviewCustomizer, CARD_COLORS, hiddenCardsOf, hiddenShortcutsOf, SHORTCUT_LABELS, SHORTCUT_DEFAULT_ICONS, animIconOf, type ShortcutKey, type ShortcutAnim, heroStyle, pageStyle, fontStack, fontGoogleHref, OV_ZOOM, OV_DENSITY, type OverviewTheme, type CardKey, type CardTheme, type CardAlign, type KanbanView } from "./overview-customizer";
 import { DashboardPet, type PetAlertKind } from "./dashboard-pet";
 import { GifPokeModal } from "./gif-poke-modal";
 import { GifPokeLayer } from "./gif-poke-layer";
@@ -120,7 +120,6 @@ export function OverviewDashboard({
   const [kanbanSearch, setKanbanSearch] = useState(""); // ค้นหาในบอร์ด Kanban
   const [personFilter, setPersonFilter] = useState("");  // คน (ผู้รับผิดชอบ) — "" = ทุกคน (ตัวกรองบนกระดาน WIP)
   const [wipTile, setWipTile] = useState<WipTile | null>(null);   // ช่องตัวเลขบนกระดาน WIP ที่กดอยู่ (กรองบอร์ด)
-  const [scOpen, setScOpen] = useState(false);   // เมนู "ทางลัด" (กระดาน WIP)
   const isWip = theme.kanban.view === "wip";
   const setKanbanView = (v: KanbanView) => onThemeChange({ ...theme, kanban: { ...theme.kanban, view: v } });
   // 🔍 Ctrl + ลูกกลิ้ง บนบอร์ด (เจ้าของขอ 2026-11-20 · ของกลาง useCtrlWheel)
@@ -309,17 +308,21 @@ export function OverviewDashboard({
   const shortcutDefs = (() => {
     const hidden = hiddenShortcutsOf(theme.show);
     const defs: { k: ShortcutKey; icon: string; href?: string; onClick?: () => void; show?: boolean }[] = [
-      { k: "campaigns", icon: "i:ad", href: "/tasks/campaigns" },
-      { k: "content", icon: "i:calendar", href: "/tasks/content-calendar" },
-      { k: "templates", icon: "i:repeat", href: "/tasks/settings?tab=templates" },
-      { k: "review", icon: "i:hourglass", href: "/tasks/review" },
-      { k: "knowledge", icon: "i:books", onClick: onOpenKnowledge },
-      { k: "trends", icon: "i:flame", href: "/tasks/trends" },
-      { k: "samples", icon: "i:camera", href: "/tasks/samples" },
-      { k: "settings", icon: "i:settings", href: "/tasks/settings", show: canSettings ?? isAdmin },
+      { k: "campaigns", icon: "", href: "/tasks/campaigns" },
+      { k: "content", icon: "", href: "/tasks/content-calendar" },
+      { k: "templates", icon: "", href: "/tasks/settings?tab=templates" },
+      { k: "review", icon: "", href: "/tasks/review" },
+      { k: "knowledge", icon: "", onClick: onOpenKnowledge },
+      { k: "trends", icon: "", href: "/tasks/trends" },
+      { k: "samples", icon: "", href: "/tasks/samples" },
+      { k: "settings", icon: "", href: "/tasks/settings", show: canSettings ?? isAdmin },
     ];
-    return defs.filter((x) => x.show !== false && !hidden.includes(x.k));
+    // ไอคอน: ที่ผู้ใช้เลือกเองรายปุ่ม (แต่งหน้า) ไม่งั้นค่าเริ่มต้น
+    return defs.filter((x) => x.show !== false && !hidden.includes(x.k)).map((x) => ({ ...x, icon: theme.show.shortcutIcons?.[x.k] || SHORTCUT_DEFAULT_ICONS[x.k] }));
   })();
+  const scAnim: ShortcutAnim = theme.show.shortcutAnim ?? "hover";
+  const tilesShown = theme.kanban.wipTilesShown === true;   // กระดาน WIP: ช่องตัวเลข + แถวการ์ดสรุป ซ่อนไว้ก่อน (จำต่อคน)
+  const setTilesShown = (v: boolean) => onThemeChange({ ...theme, kanban: { ...theme.kanban, wipTilesShown: v } });
   const heroImage = theme.hero.mode === "image" && !!theme.hero.imageUrl;
   const heroTitleCls = ({ sm: "text-base sm:text-lg", md: "text-lg sm:text-xl", lg: "text-xl sm:text-2xl", xl: "text-2xl sm:text-3xl" } as const)[theme.hero.titleSize ?? "lg"];
   const heroAlign = (theme.hero.align ?? "left") === "center" ? "text-center" : "";
@@ -353,38 +356,35 @@ export function OverviewDashboard({
     <div className={`relative ${hasPageBg ? "rounded-2xl p-3 sm:p-4" : ""}`} style={{ ...pageStyle(theme.page), fontFamily: fontFam, zoom } as CSSProperties}>
       {theme.page.mode === "image" && <div className="absolute inset-0 rounded-2xl bg-white/45 pointer-events-none" />}
       <div className={`relative ${density.space}`}>
-      {/* 🧱 กระดาน WIP = หัวขาวแถวเดียวแบบ Design Dashboard (เจ้าของเลือก 2026-12-06): ชื่อ + สรุป · ทางลัด ▾ (ปุ่มสีเดิมย่อเข้าเมนู) · ＋ เพิ่มงาน */}
+      {/* 🧱 กระดาน WIP = หัวสีตามธีม "แถบทักทาย" (แต่งหน้าได้) แถวเดียว + ทางลัดบนหัว ไอคอนขยับ (เจ้าของเลือกแบบ A 2026-12-06) */}
       {isWip && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="min-w-0">{viewSwitcher}</div>
-          <h1 className="shrink-0 text-lg font-semibold leading-tight text-slate-900">{theme.hero.title || t("งานทีมโปรดักชัน", "Production team tasks")}</h1>
-          <span className="shrink-0 text-xs text-slate-400">{wipOpen.length} {t("งานเดินอยู่", "active")}{wipCounts.overdue > 0 ? <> · <span className="text-rose-500">{wipCounts.overdue} {t("เลยกำหนด", "overdue")}</span></> : null}</span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <button type="button" onClick={() => setScOpen((v) => !v)} aria-haspopup="menu" aria-expanded={scOpen}
-                className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 shadow-sm hover:bg-slate-50">
-                {t("ทางลัด", "Shortcuts")} <Icon value="i:chevron-down" />
-              </button>
-              {scOpen && (<>
-                <div className="fixed inset-0 z-[30]" onClick={() => setScOpen(false)} aria-hidden />
-                <div role="menu" className="absolute right-0 top-10 z-[31] w-56 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
-                  {shortcutDefs.map((d) => d.href
-                    ? <Link key={d.k} href={d.href} role="menuitem" onClick={() => setScOpen(false)} className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-50"><Icon value={d.icon} className="text-slate-400" />{t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])}</Link>
-                    : <button key={d.k} type="button" role="menuitem" onClick={() => { setScOpen(false); d.onClick?.(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value={d.icon} className="text-slate-400" />{t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])}</button>)}
-                  <div className="my-1 border-t border-slate-100" />
-                  {onQuickCreate && <button type="button" role="menuitem" onClick={() => { setScOpen(false); onQuickCreate(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:bolt" className="text-slate-400" />{t("งานด่วน", "Quick task")}</button>}
-                  <button type="button" role="menuitem" onClick={() => { setScOpen(false); setGifOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:gift" className="text-slate-400" />{t("ส่ง GIF", "Send GIF")}</button>
-                  <button type="button" role="menuitem" onClick={() => { setScOpen(false); setCustomizing(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:palette" className="text-slate-400" />{t("แต่งหน้า", "Customize")}</button>
-                </div>
-              </>)}
+        <div className={`relative overflow-hidden rounded-2xl shadow-sm ${theme.anim?.heroGradient && theme.hero.mode === "gradient" ? "ov-anim-gradient" : ""}`} style={heroStyle(theme.hero)}>
+          {heroImage && <div className="absolute inset-0 bg-black/35" />}
+          <div className="relative px-4 py-3" style={{ color: theme.hero.textColor }}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="min-w-0">{viewSwitcher}</div>
+              <h1 className="shrink-0 text-lg font-semibold leading-tight drop-shadow-sm">{theme.hero.title || t("งานทีมโปรดักชัน", "Production team tasks")}</h1>
+              <span className="shrink-0 text-xs opacity-85">{wipOpen.length} {t("งานเดินอยู่", "active")}{wipCounts.overdue > 0 ? <> · <b className="font-semibold">{wipCounts.overdue} {t("เลยกำหนด", "overdue")}</b></> : null}</span>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {onQuickCreate && <HeaderShortcut icon="i:bolt" label={t("งานด่วน", "Quick task")} onClick={onQuickCreate} anim={scAnim} />}
+                <HeaderShortcut icon="i:gift" label={t("ส่ง GIF", "Send GIF")} onClick={() => setGifOpen(true)} anim={scAnim} />
+                <HeaderShortcut icon="i:palette" label={t("แต่งหน้า", "Customize")} onClick={() => setCustomizing(true)} anim={scAnim} />
+                {canCreate && <button type="button" onClick={onCreate} style={{ color: theme.accent }} className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3.5 text-sm font-semibold shadow hover:bg-slate-50">＋ {t("เพิ่มงาน", "Add task")}</button>}
+              </div>
             </div>
-            {canCreate && <button type="button" onClick={onCreate} className="inline-flex h-9 items-center gap-1 rounded-md bg-slate-900 px-3 text-sm font-medium text-white shadow-sm hover:bg-slate-800">＋ {t("เพิ่มงาน", "Add task")}</button>}
+            {theme.show.shortcuts && shortcutDefs.length > 0 && (
+              <div className="-mx-1 mt-2.5 flex gap-1.5 overflow-x-auto px-1 pb-0.5 sm:flex-wrap sm:overflow-visible">
+                {shortcutDefs.map((d, i) => (
+                  <HeaderShortcut key={d.k} icon={d.icon} label={t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])} href={d.href} onClick={d.onClick} color={theme.show.shortcutColors?.[d.k]} anim={scAnim} delay={i} />
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
       {isWip && (<>
-        {/* ช่องตัวเลข = ตัวกรองบอร์ด (กดซ้ำ = ล้าง) */}
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {/* ช่องตัวเลข = ตัวกรองบอร์ด (กดซ้ำ = ล้าง) · ซ่อนไว้ก่อน กดปุ่มตาในแถวกรองเพื่อโชว์ */}
+        {tilesShown && <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {([["overdue", t("เลยกำหนด", "Overdue"), "text-rose-600"], ["today", t("ครบวันนี้", "Due today"), "text-slate-900"], ["week", t("ภายใน 7 วัน", "Next 7 days"), "text-slate-900"], ["review", t("รอตรวจ", "In review"), "text-amber-600"]] as const).map(([k, label, cls]) => (
             <button key={k} type="button" onClick={() => setWipTile((v) => (v === k ? null : k))} aria-pressed={wipTile === k}
               className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition-colors ${wipTile === k ? "border-indigo-400 ring-2 ring-indigo-100" : "border-slate-200 hover:border-slate-300"}`}>
@@ -392,7 +392,7 @@ export function OverviewDashboard({
               <div className={`text-xl font-semibold tabular-nums ${cls}`}>{wipCounts[k]}</div>
             </button>
           ))}
-        </div>
+        </div>}
         {/* ตัวกรอง แบรนด์ + คน (ใช้ทั้งปฏิทินและบอร์ด) */}
         <div className="flex flex-wrap items-center gap-2">
           <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} aria-label={t("แบรนด์", "Brand")} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700">
@@ -403,6 +403,11 @@ export function OverviewDashboard({
             <option value="">{t("ทุกคน", "Everyone")}</option>
             {personOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          <button type="button" onClick={() => { if (tilesShown && wipTile) setWipTile(null); setTilesShown(!tilesShown); }} aria-pressed={tilesShown}
+            title={t("โชว์/ซ่อน ช่องตัวเลขและการ์ดสรุป (จำต่อคน)", "Show/hide number tiles and summary cards")}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs ${tilesShown ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>
+            <Icon value="i:eye" />{tilesShown ? t("ซ่อนช่องตัวเลข", "Hide tiles") : t("โชว์ช่องตัวเลข", "Show tiles")}
+          </button>
           {(brandFilter || personFilter || wipTile) && <button type="button" onClick={() => { setBrandFilter(""); setPersonFilter(""); setWipTile(null); }} className="h-8 rounded-lg px-2 text-xs text-violet-600 hover:bg-violet-50">✕ {t("ล้างตัวกรอง", "Clear filters")}</button>}
         </div>
         <WipCalendar tasks={wipOpen} onOpen={onOpenTask} onSetDue={onSetDue}
@@ -451,7 +456,7 @@ export function OverviewDashboard({
       </div>}
 
       {/* การ์ดสรุป = ตัวกรองตาราง (ไอคอน/สีแต่งได้) · ซ่อนรายใบได้ด้วยรูปตา (จำต่อคนในธีม show.hiddenCards — เจ้าของขอ 2026-10-26) */}
-      {visibleCards.length > 0 && (
+      {(!isWip || tilesShown) && visibleCards.length > 0 && (
         <div className={`grid grid-cols-2 ${CARD_GRID_LG[visibleCards.length] ?? "lg:grid-cols-4"} ${density.gap}`}>
           {visibleCards.map((m) => (
             <div key={m.key} className="relative group grid">
@@ -465,8 +470,8 @@ export function OverviewDashboard({
         </div>
       )}
 
-      {/* การ์ดเมตริกของฉัน (สร้างเอง) + ปุ่มจัดการ */}
-      <div className="flex items-center gap-2 flex-wrap">
+      {/* การ์ดเมตริกของฉัน (สร้างเอง) + ปุ่มจัดการ · กระดาน WIP: ซ่อนไว้ก่อน (ปุ่มตา "โชว์ช่องตัวเลข") */}
+      {(!isWip || tilesShown) && <div className="flex items-center gap-2 flex-wrap">
         {/* การ์ดสรุปที่ซ่อนไว้ — กดเพื่อเอากลับมาโชว์ · ซ่อนครบ 4 ใบ (ค่าเริ่มต้น) = ปุ่มเดียวโชว์ทั้งหมด ไม่รกหน้า */}
         {hiddenCardMeta.length === cardMeta.length ? (
           <button type="button" onClick={() => setHiddenCards([])} title={t("โชว์การ์ดสรุป 4 ใบ (งานทั้งหมด / ของฉัน / รอตรวจ / เกินกำหนด) — ซ่อนรายใบได้ด้วยรูปตา", "Show the 4 summary cards — hide any one with the eye icon")}
@@ -494,7 +499,7 @@ export function OverviewDashboard({
         <button onClick={() => setMetricsOpen(true)} className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-dashed border-slate-300 text-sm text-slate-500 hover:border-violet-300 hover:text-violet-600">
           ＋ {t("การ์ดเมตริกเอง", "Custom card")}
         </button>
-      </div>
+      </div>}
 
       {/* งานย่อยของฉัน — แบนเนอร์ / รายการเต็ม (เมื่อกดการ์ด "งานของฉัน") */}
       {!SUBTASKS_RETIRED && mySubs.length > 0 && (
@@ -786,6 +791,16 @@ function BrandChip({ active, color, onClick, label, accent }: { active: boolean;
       {color && <span className="h-2 w-2 rounded-full" style={{ background: color || "#cbd5e1" }} />}{label}
     </button>
   );
+}
+
+// ปุ่มทางลัดบนหัวสี (กระดาน WIP): พื้นโปร่งบนสีหัว หรือสีที่ตั้งรายปุ่ม · เด้งขึ้นทีละปุ่มตอนเปิด + ไอคอนขยับกลาง (a:key) ตามแบบที่เลือก
+function HeaderShortcut({ icon, label, href, onClick, color, anim, delay = 0 }: { icon: string; label: string; href?: string; onClick?: () => void; color?: string; anim: ShortcutAnim; delay?: number }) {
+  const cls = "ov-enter inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-white backdrop-blur-sm transition-[transform,filter] duration-150 hover:-translate-y-0.5 hover:brightness-110";
+  const style = { backgroundColor: color || "rgba(255,255,255,0.2)", animationDelay: `${delay * 40}ms`, animationFillMode: "backwards" as const };
+  const inner = <><span className="inline-flex text-base"><Icon value={anim === "off" ? icon : animIconOf(icon)} animate={anim === "off" ? undefined : anim} /></span><span>{label}</span></>;
+  return href
+    ? <a href={href} className={cls} style={style}>{inner}</a>
+    : <button type="button" onClick={onClick} className={cls} style={style}>{inner}</button>;
 }
 
 // ทางลัดแบบปุ่ม pill เล็ก (แนวนอน ใต้ Hero)
