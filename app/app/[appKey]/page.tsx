@@ -65,6 +65,24 @@ function AppIcon({ app, size = 22 }: { app: AppGroup | null; size?: number }) {
   return <span className="shrink-0 leading-none" style={{ fontSize: size }}><Icon value={app?.icon ?? "🧩"} /></span>;
 }
 
+// ?go=<หน้า> ใน URL — อ่านแบบปลอดภัย (ต้องเป็น path ในเว็บเรา ไม่ใช่ //เว็บอื่น)
+function readGoParam(): string | null {
+  try { const g = new URLSearchParams(window.location.search).get("go"); return g && g.startsWith("/") && !g.startsWith("//") ? g : null; } catch { return null; }
+}
+// เขียนหน้าปัจจุบันลง URL: /app/<key>?go=/misc/books (คง / ให้อ่านง่าย · เข้ารหัสแค่ตัวที่ทำให้ลิงก์พัง) · คงพารามิเตอร์อื่น (เช่น ?device=)
+function writeAppUrl(appKey: string, path: string | null, push: boolean) {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    sp.delete("go"); sp.delete("install");
+    const rest = sp.toString();
+    const goPart = path ? `go=${path.replace(/[%&#+ ]/g, (ch) => encodeURIComponent(ch))}` : "";
+    const q = [goPart, rest].filter(Boolean).join("&");
+    const url = `/app/${appKey}${q ? `?${q}` : ""}`;
+    if (url === window.location.pathname + window.location.search) return;
+    if (push) window.history.pushState(null, "", url); else window.history.replaceState(null, "", url);
+  } catch { /* noop */ }
+}
+
 export default function StandaloneApp() {
   const appKey = String(useParams().appKey ?? "");
   // 🔍 ค้นหา — ถ้าแอปนี้ประกาศ scope ไว้ (lib/search-scopes) จะค้นเฉพาะของแอป ไม่งั้นค้นรวม · "/" หรือ Ctrl+K
@@ -119,6 +137,7 @@ export default function StandaloneApp() {
   // เปิดมาจากปุ่ม "ติดตั้งบนเครื่องนี้" (?install=1) → การ์ดติดตั้งเด้ง · อ่านตอนเปิดครั้งแรก (?go จะล้าง URL ทีหลัง)
   const [installAsk] = useState(() => { try { return new URLSearchParams(window.location.search).get("install") === "1"; } catch { return false; } });
   const lastSavedRef = useRef<string>("");
+  const pushUrlRef = useRef(false);   // การเปลี่ยนหน้าครั้งถัดไปให้ "เพิ่มประวัติ" (กดเมนู) แทน "แทนที่"
   const stripEmbed = (p: string) => p.replace(/([?&])embed=1(&?)/, (_m, p1, p2) => (p2 ? p1 : "")).replace(/[?&]$/, "");
   // มุมมองอุปกรณ์ (เมนูผู้ใช้ → 📟): เลือกแท็บเล็ต/มือถือบนจอคอม = ครอบเนื้อหาด้วยกรอบจำลอง (ของกลาง device-view, ผูก ?device=)
   // หน้าในอยู่ใน iframe กว้าง 834/400px → media query ของหน้านั้นทำงานเหมือนเครื่องจริง
@@ -176,7 +195,7 @@ export default function StandaloneApp() {
         if (go && goIdx >= 0) {
           setActive(goIdx); setDeepSrc(go); lastSavedRef.current = go; setHome(false);
           try { sessionStorage.setItem(`appdeep:${appKey}`, go); } catch { /* noop */ }
-          try { window.history.replaceState(null, "", `/app/${appKey}`); } catch { /* noop */ }
+          // ?go คงไว้ใน URL — ตัวซิงก์ลิงก์ด้านล่างจะเขียนหน้าปัจจุบันลง URL ให้เอง (คัดลอกส่งต่อ/ย้อนกลับได้)
         }
         else if (saved && deepIdx >= 0) { setActive(deepIdx); setDeepSrc(saved); lastSavedRef.current = saved; setHome(false); }
         else if (ag?.default_href) { const i = its.findIndex((m) => m.href === ag.default_href); if (i >= 0) setActive(i); }
@@ -211,11 +230,47 @@ export default function StandaloneApp() {
         const w = iframeRef.current?.contentWindow;
         if (!w) return;
         const path = stripEmbed(w.location.pathname + w.location.search);
-        if (path && path !== lastSavedRef.current) { lastSavedRef.current = path; sessionStorage.setItem(`appdeep:${appKey}`, path); }
+        if (path && path !== lastSavedRef.current) { lastSavedRef.current = path; sessionStorage.setItem(`appdeep:${appKey}`, path); writeAppUrl(appKey, path, false); }
       } catch { /* ยังไม่พร้อม/อ่านไม่ได้ */ }
     }, 1500);
     return () => clearInterval(id);
   }, [appKey, active, items]);
+
+  // 🔗 ลิงก์ตามหน้าที่เปิด — เดิม URL ค้าง /app/<key> ทุกหน้า (เจ้าของงง · คัดลอกส่งต่อไม่ได้ · ปุ่มย้อนกลับหลุดออกจากแอป)
+  //    ตอนนี้: /app/<key>?go=<หน้า> · กดเมนู/เปิดลิงก์ = เพิ่มประวัติ · อย่างอื่น (หน้าเริ่ม/หน้าลึกในกรอบ) = แทนที่
+  useEffect(() => {
+    if (!loaded || !initedRef.current) return;
+    const c = items[active];
+    const atHome = (app?.kind === "staff" && home) || settingsOn;
+    const path = atHome || !c ? null
+      : (deepSrc && deepSrc.split("?")[0].startsWith(c.href.split("?")[0]) ? deepSrc : c.href);
+    writeAppUrl(appKey, path, pushUrlRef.current);
+    pushUrlRef.current = false;
+  }, [loaded, items, active, deepSrc, home, settingsOn, app?.kind, appKey, goNonce]);
+
+  // ปุ่มย้อนกลับ/ไปข้างหน้าของเบราว์เซอร์ → เปิดหน้าตาม ?go ใน URL (ไม่เพิ่มประวัติซ้ำ)
+  useEffect(() => {
+    const onPop = () => {
+      const go = readGoParam();
+      const its = itemsRef.current;
+      const base = (h: string) => h.split("?")[0];
+      let idx = -1;
+      if (go) its.forEach((m, i) => { const b = base(m.href); if (b !== "/" && base(go).startsWith(b) && (idx < 0 || b.length > base(its[idx].href).length)) idx = i; });
+      setSettingsOn(false); setMoreOpen(false);
+      if (go && idx >= 0) {
+        setHome(false); setActive(idx); setDeepSrc(go); setGoNonce((n) => n + 1);
+        lastSavedRef.current = go;
+        try { sessionStorage.setItem(`appdeep:${appKey}`, go); } catch { /* noop */ }
+      } else {
+        setDeepSrc(null); lastSavedRef.current = "";
+        try { sessionStorage.removeItem(`appdeep:${appKey}`); } catch { /* noop */ }
+        if (app?.kind === "staff") setHome(true);
+        else { const i = app?.default_href ? its.findIndex((m) => m.href === app.default_href) : -1; setActive(i >= 0 ? i : 0); setGoNonce((n) => n + 1); }
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [appKey, app?.kind, app?.default_href]);
 
   // ปิด dropdown เมนูแม่เมื่อคลิกนอกแถบเมนู (เว้นในแถบ/ใน dropdown เอง)
   useEffect(() => {
@@ -231,6 +286,7 @@ export default function StandaloneApp() {
     let idx = -1;
     items.forEach((m, i) => { const b = base(m.href); if (b !== "/" && base(path).startsWith(b) && (idx < 0 || b.length > base(items[idx].href).length)) idx = i; });
     if (idx < 0) return false;
+    pushUrlRef.current = true;   // เปิดหน้าใหม่ → เพิ่มประวัติ (ปุ่มย้อนกลับพากลับหน้าเดิม)
     setSettingsOn(false); setMoreOpen(false); setHome(false); setActive(idx); setDeepSrc(path); setGoNonce((n) => n + 1);
     lastSavedRef.current = path;
     try { sessionStorage.setItem(`appdeep:${appKey}`, path); } catch { /* noop */ }
@@ -312,7 +368,7 @@ export default function StandaloneApp() {
   const onBar = barItems.some((it) => it.id === activeId || kidsOf(it.id).some((k) => k.id === activeId));
 
   // กดเมนู → ไปหน้าหลักของเมนูนั้น (ล้างหน้าลึกที่จำไว้)
-  const goto = (i: number) => { setSettingsOn(false); setHome(false); if (isStaff && items[i]) staffPrefs.pushRecent(items[i].id); setActive(i); setDeepSrc(null); lastSavedRef.current = ""; try { sessionStorage.removeItem(`appdeep:${appKey}`); } catch { /* noop */ } setMoreOpen(false); };
+  const goto = (i: number) => { if (i !== active || home || settingsOn) pushUrlRef.current = true; setSettingsOn(false); setHome(false); if (isStaff && items[i]) staffPrefs.pushRecent(items[i].id); setActive(i); setDeepSrc(null); lastSavedRef.current = ""; try { sessionStorage.removeItem(`appdeep:${appKey}`); } catch { /* noop */ } setMoreOpen(false); };
   // หน้า custom โหลดผ่าน iframe → ส่ง embed=1 ให้ shell ในหน้านั้นซ่อน sidebar/แถบ App ของตัวเอง (กันเมนูซ้อน)
   // ถ้ามีหน้าลึกที่จำไว้และเป็นของเมนูนี้ → เปิดหน้าลึกนั้น (กัน refresh เด้งหน้าแรก)
   const baseHref = cur ? cur.href.split("?")[0] : "";
