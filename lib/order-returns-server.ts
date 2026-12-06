@@ -8,6 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { cleanOrderNo } from "@/lib/order-ops";
 import { emailRefundScope } from "@/lib/platform-email/server";
 import { attachItemImages } from "@/lib/order-ops-server";
+import { opsStockInEnabled } from "@/lib/order-ops-legacy-server";
 import {
   cancelledBeforeShip, cleanAlertDays, daysSince, isOverdue, isRefundRef, needsPhysicalReturn, returnCause, returnSummary,
   type ReportCase, type ReturnBucket, type ReturnLine,
@@ -77,7 +78,7 @@ async function emailRefunds(admin: Admin): Promise<{ id: string; ref: string | n
 }
 
 /** รายการออเดอร์ยกเลิก/คืน (ทุกร้าน) + งานคืนที่เปิดเอง · ยกเลิกก่อนส่ง = นับอย่างเดียว */
-export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; email_shops: string[] }> {
+export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; email_shops: string[]; stock_in_enabled: boolean }> {
   const [alertDays, casesRes, cancelledShipped, cancelledPacked, platRet, beforeShip, refunds] = await Promise.all([
     loadAlertDays(admin),
     admin.from("after_sales_cases").select(CASE_COLS).eq("kind", "return").is("deleted_at", null).order("created_at", { ascending: false }).limit(2000),
@@ -159,7 +160,7 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
     });
   }
   rows.sort((a, b) => Number(b.overdue) - Number(a.overdue) || (b.since ?? "").localeCompare(a.since ?? ""));
-  return { rows, before_ship: beforeShip.count ?? 0, alert_days: alertDays, email_unlinked: emailUnlinked, email_shops: (await emailRefundScope(admin)).brands };
+  return { rows, before_ship: beforeShip.count ?? 0, alert_days: alertDays, email_unlinked: emailUnlinked, email_shops: (await emailRefundScope(admin)).brands, stock_in_enabled: await opsStockInEnabled(admin) };
 }
 
 /** คำขอคืนเงินจากเมลที่ยังไม่รู้ออเดอร์ (เมล Shopee บอกแค่เลขคำขอ 15 ตัว) — ให้คนผูกเอง */

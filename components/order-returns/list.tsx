@@ -18,7 +18,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { RETURN_BUCKETS, ageTone, isTestOrder, thaiShopReason, type ReturnBucket } from "@/lib/order-returns";
 import type { ReturnRow } from "@/lib/order-returns-server";
 
-export type ListData = { rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; /** แบรนด์ที่ยังใช้เมลคืนเงิน (ยังไม่ต่อ API) */ email_shops?: string[] };
+export type ListData = { rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; /** แบรนด์ที่ยังใช้เมลคืนเงิน (ยังไม่ต่อ API) */ email_shops?: string[]; /** สวิตช์กลาง ปุ่มรับเข้าสต๊อกจริง (ปิด = ซ่อนปุ่ม) */ stock_in_enabled?: boolean };
 
 const jpost = (body: Record<string, unknown>) => apiFetch("/api/order-ops/returns", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const BUCKET_TONE: Record<ReturnBucket, string> = {
@@ -175,7 +175,7 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
         {r.bucket === "cancelled" && <button type="button" disabled={dis} onClick={() => void mark(r, "waiting")} className={btn}>กลับไปรอ</button>}
         {canManage && r.case_id && (r.bucket === "checked" || r.bucket === "closed") && (r.stock_received_at
           ? <button type="button" disabled={dis} onClick={() => void stockMove(r, "out")} className={`${btn} border-emerald-300 text-emerald-800`} title={`รับเข้าสต๊อกแล้ว ${when(r.stock_received_at)} · กดเพื่อถอนออก`}><Icon name="check" /> เข้าสต๊อกแล้ว</button>
-          : r.ok > 0 && <button type="button" disabled={dis} onClick={() => void stockMove(r, "in")} className={btn}><Icon name="package" /> รับเข้าสต๊อกจริง ({r.ok})</button>)}
+          : data.stock_in_enabled && r.ok > 0 && <button type="button" disabled={dis} onClick={() => void stockMove(r, "in")} className={btn}><Icon name="package" /> รับเข้าสต๊อกจริง ({r.ok})</button>)}
         {r.case_id && ["received", "checked", "closed"].includes(r.bucket) && (
           <a href={`/print/return-receipt?ids=${r.case_id}`} target="_blank" rel="noreferrer" className={btn} aria-label="พิมพ์ใบรับคืน"><Icon name="printer" /></a>
         )}

@@ -24,6 +24,7 @@ import { CASE_COLS, listReturns, listUnlinkedRefunds, loadAlertDays, loadReportC
 import { awaitingProblemForOrder, problemById, problemByReturnTracking } from "@/lib/order-problems-server";
 import { AWAITS_RETURN } from "@/lib/order-problems";
 import { stockInReturn, stockOutReturn } from "@/lib/order-returns-stock-server";
+import { opsStockInEnabled } from "@/lib/order-ops-legacy-server";
 
 export const dynamic = "force-dynamic";
 
@@ -258,6 +259,8 @@ export async function POST(request: Request) {
     const orderNo = str(cur.order_no, 80);
     const now = new Date().toISOString();
     if (action === "stock_in") {
+      // สวิตช์กลาง (เจ้าของเลือก: ทำปุ่มไว้แต่ปิดจนกว่าเปิดในตั้งค่า) — ถอนออก (stock_out) ยังทำได้เสมอ
+      if (!(await opsStockInEnabled(admin))) return bad("ปุ่มรับเข้าสต๊อกจริงยังปิดอยู่ — เปิดที่ คำสั่งพิเศษ › ตั้งค่า › ย้ายข้อมูล");
       if (!["checked", "closed"].includes(String(cur.status))) return bad("ตรวจของก่อน แล้วค่อยรับเข้าสต๊อก");
       const parsed = cleanReturnLines(cur.return_items);
       if (!parsed.ok) return bad(parsed.error);
