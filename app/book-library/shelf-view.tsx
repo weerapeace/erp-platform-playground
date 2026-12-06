@@ -30,6 +30,7 @@ import { CoverFillModal, type FillBook } from "./cover-fill-modal";
 import { ExtensionModal } from "./extension-modal";
 import { useBookExt } from "./use-book-ext";
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
+import { SeriesLocationBadge, useSeriesLocations } from "@/components/book-library/book-location";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -181,6 +182,7 @@ function Cover({ book, ghostKey, onChangeCover, picking, picked }: { book: Book;
 export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void }) {
   const canView = usePermission("books.view");
   const canEdit = usePermission("books.edit");
+  const seriesLoc = useSeriesLocations();   // ที่เก็บของแต่ละชุด (ชั้นหนังสือ 3D)
   const toast = useToast();
 
   const [books, setBooks] = useState<Book[]>([]);
@@ -405,6 +407,7 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
               className="h-8 px-3 text-sm rounded-md text-slate-500 hover:bg-slate-50">📋 ตาราง</button>
             <button className="h-8 px-3 text-sm rounded-md bg-slate-800 text-white font-medium">📚 ชั้นหนังสือ</button>
           </div>
+          <a href="/book-library/shelves" title="ผังตู้/กล่องหนังสือแบบ 3D — ดูว่าเรื่องไหนอยู่ตรงไหน" className="h-9 px-3 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center">🗄 ชั้นหนังสือ 3D</a>
           {canEdit && (
             <>
               <button onClick={() => { setPhotoFiles(null); setPhotoOpen(true); }}
@@ -518,6 +521,7 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                     <h2 className="text-sm font-semibold text-slate-700">{sh.label}</h2>
                   )}
                   {sh.labelEn && <span className="text-xs text-slate-400 italic">({sh.labelEn})</span>}
+                  {sh.key !== NO_SERIES && <SeriesLocationBadge where={seriesLoc[sh.key]} />}
                   {coverDel && sh.books.some((b) => b.cover_r2_key) && (() => {
                     const ids = sh.books.filter((b) => b.cover_r2_key).map((b) => b.id);
                     const all = ids.every((id) => delSel.has(id));

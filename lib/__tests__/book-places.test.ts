@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { canPlaceAt, descendants, freeSpot, locationText, matchSpine, nextPlaceName, normPlace, seriesOf, sortShelf, type BookPlace, type ShelfBook } from "@/lib/book-places";
+import { roomModel } from "@/components/book-library/shelf-3d-model";
+
+const P = (o: Partial<BookPlace>): BookPlace => normPlace({ id: "x", kind: "case", name: "", is_active: true, ...o } as Record<string, unknown>);
+const B = (o: Partial<ShelfBook>): ShelfBook => ({ id: "b", title: "", series: "", volume: "", status: "owned", cover_r2_key: null, spine_r2_key: null, place_id: null, place_level: null, place_pos: null, ...o });
+
+const room = P({ id: "r", kind: "room", name: "ห้องนอน", width: 4, depth: 3 });
+const caseA = P({ id: "a", kind: "case", name: "A", parent_id: "r", pos_x: 0, pos_y: 0, width: 0.8, depth: 0.3, levels: 5 });
+const box = P({ id: "x1", kind: "box", name: "01", parent_id: "a", parent_level: 5 });
+const places = [room, caseA, box];
+
+describe("book-places", () => {
+  it("บอกที่อยู่เป็นภาษาคน", () => {
+    expect(locationText({ place_id: "a", place_level: 2 }, places)).toBe("ห้อง ห้องนอน · ตู้ A · ชั้น 2");
+    expect(locationText({ place_id: "x1", place_level: null }, places)).toBe("ห้อง ห้องนอน · กล่อง 01 (บนตู้ A ชั้น 5)");
+    expect(locationText({ place_id: null, place_level: null }, places)).toBe("");
+  });
+  it("ชนกัน / ล้นห้อง / หาที่ว่าง", () => {
+    const c2 = P({ id: "c2", kind: "case", parent_id: "r", width: 0.8, depth: 0.3 });
+    expect(canPlaceAt(c2, 0.5, 0, room, places)).toBe(false);
+    expect(canPlaceAt(c2, 0.8, 0, room, places)).toBe(true);
+    expect(canPlaceAt(c2, 3.5, 0, room, places)).toBe(false);
+    expect(freeSpot(room, { w: 0.8, d: 0.3 }, places)).toEqual({ x: 0.8, y: 0 });
+  });
+  it("ลูกหลาน + ชื่อถัดไป", () => {
+    expect(descendants("r", places).sort()).toEqual(["a", "x1"]);
+    expect(nextPlaceName("case", places)).toBe("B");
+    expect(nextPlaceName("box", places)).toBe("02");
+  });
+  it("เรียงในชั้น + สรุปชุด", () => {
+    const list = sortShelf([B({ id: "2", series: "ดาบ", volume: "10" }), B({ id: "1", series: "ดาบ", volume: "2" }), B({ id: "3", series: "ดาบ", volume: "1", place_pos: 5 })]);
+    expect(list.map((b) => b.id)).toEqual(["3", "1", "2"]);
+    expect(seriesOf(list)[0]).toMatchObject({ name: "ดาบ", count: 3, from: "1", to: "10" });
+  });
+  it("จับคู่สันที่ AI อ่าน", () => {
+    const bs = [B({ id: "1", series: "ดาบพิฆาตอสูร", volume: "1" }), B({ id: "2", series: "ดาบพิฆาตอสูร", volume: "2" })];
+    expect(matchSpine({ title: "", series: "ดาบพิฆาต อสูร", volume: "2" }, bs, new Set())?.id).toBe("2");
+    expect(matchSpine({ title: "", series: "ดาบพิฆาตอสูร", volume: "9" }, bs, new Set())).toBeNull();
+  });
+  it("สร้างภาพ 3D ได้ + มีช่องกดทุกชั้น + ป้ายตู้", () => {
+    const m = roomModel(room, places, [B({ id: "1", series: "ดาบ", volume: "1", place_id: "a", place_level: 2 })], { editable: true, sel: { kind: "case", id: "a", level: 2 }, hits: new Set(["a"]) });
+    for (let lv = 1; lv <= 5; lv++) expect(m.boxes.some((b) => b.pick === `c:a:${lv}`)).toBe(true);
+    expect(m.boxes.some((b) => b.pick === "x:x1")).toBe(true);
+    expect(m.labels.some((l) => l.text === "ตู้ A")).toBe(true);
+    expect(m.draggables.map((d) => d.id)).toEqual(["a"]);
+  });
+});

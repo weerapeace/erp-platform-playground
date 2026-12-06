@@ -19,6 +19,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { getStatusStyle } from "@/lib/status-config";
 import { notifyBooksChanged, useBookNav } from "@/lib/book-nav-store";
 import { CoverFillModal } from "@/app/book-library/cover-fill-modal";
+import { BookLocationLine } from "@/components/book-library/book-location";
 
 const s = (v: unknown) => String(v ?? "").trim();
 const STATUSES = ["owned", "wishlist", "upcoming", "skipped"] as const;
@@ -206,6 +207,7 @@ export function BookDetailView({ ctx }: { ctx: DetailViewCtx }) {
             )}
           </div>
         )}
+        {recordId && <div className="mt-2 w-[200px] md:w-full"><BookLocationLine bookId={recordId} /></div>}
         {siblings.length > 1 && (
           <div className="mt-3 w-full">
             <div className="text-[11px] text-slate-400 mb-1">เล่มอื่นในชุด ({siblings.length})</div>
