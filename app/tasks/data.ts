@@ -52,6 +52,8 @@ export type CreativeTask = {
   progress_percent: number;
   /** ความพร้อมสินค้าล่าสุด (ผ่าน/ทั้งหมด · null = ยังไม่เคยเช็ก) — แถบบนการ์ด (task-progress.ts · lib/task-readiness-server) */
   readiness_done?: number | null; readiness_total?: number | null; readiness_at?: string | null;
+  /** ความพร้อมข้อหลัก (ไม่นับลงร้าน) ครบไหม — server คิด · กฎ 8/8 → รอตรวจ (lib/task-auto-review) */
+  readiness_core_ok?: boolean | null; auto_review_at?: string | null;
   assignee_id: string | null; assignee_label: string | null;
   assignees?: SubtaskAssignee[];   // ผู้รับผิดชอบหลายคน (ตั้งเอง ∪ คนเริ่มงานย่อย) — m2m
   reviewer_id: string | null; reviewer_label: string | null;

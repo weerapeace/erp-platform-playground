@@ -14,6 +14,7 @@ import { auditDiff, auditRecordLabel, writeAudit } from "@/lib/audit";
 import { getFieldAccessForRole, stripReadonly } from "@/lib/field-permissions";
 import { captureFieldVersions, type FieldChange, type VersionSource } from "@/lib/record-versions";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
+import { autoReviewAfterProductSave } from "@/lib/task-auto-review-server";
 import { AI_SKU_COLS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -170,6 +171,7 @@ export async function saveProductFields(
     },
   });
   syncComputedAfterSave(TABLE, [args.parentId], { actorId: args.actor.id, actorName: args.actor.name });
+  autoReviewAfterProductSave(TABLE, [args.parentId]);   // งานที่ผูกสินค้านี้ครบ 8/8 → รอตรวจ (เบื้องหลัง)
   return { ok: true, saved, unchanged, skipped, round, code: before.code ?? null, name: before.name_th ?? null };
 }
 

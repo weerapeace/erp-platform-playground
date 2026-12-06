@@ -20,6 +20,7 @@ import { captureFieldVersions, diffVersionedFields, editContextFromRequest, vers
 import { deleteRecordFilesFor } from "@/lib/record-files";
 import { hasSecretFields, keepSecretsOnWrite, maskSecretRows } from "@/lib/settings-secrets";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
+import { autoReviewAfterProductSave } from "@/lib/task-auto-review-server";
 import { foldTranslationPatch, hasI18nKeys, TRANSLATIONS_COLUMN } from "@/lib/record-translations";
 
 export const dynamic = "force-dynamic";
@@ -185,6 +186,8 @@ async function _PATCH(
   });
   // Parent SKU: เขียน Platform Description / สรุปขนาด ล่าสุดลงคอลัมน์ตามหลัง (ระบบอื่นอ่านคอลัมน์ · lib/parent-computed-sync)
   syncComputedAfterSave(cfg.table, [id], { actorId: user.id, actorName });
+  // งานที่ผูกสินค้านี้: ความพร้อมครบ 8/8 → ย้ายไปรอตรวจ (เบื้องหลัง · lib/task-auto-review-server)
+  autoReviewAfterProductSave(cfg.table, [id]);
 
   const processed = cfg.postProcess ? cfg.postProcess(data as unknown as Record<string, unknown>) : (data as unknown as Record<string, unknown>);
   // คืนชื่อ relation (label) ด้วย → หน้า detail โชว์ชื่อทันทีหลังบันทึก (ไม่ใช่รหัส)

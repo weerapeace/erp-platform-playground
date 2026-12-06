@@ -12,6 +12,43 @@ import { useT } from "@/components/i18n";
 import { useCreativeOptions } from "./use-options";
 import { DEFAULT_READINESS, READINESS_DEFS, READINESS_RULES_KEY, type ReadinessKey, type ReadinessRules } from "@/lib/task-readiness";
 import { clearReadinessRulesCache, loadReadinessRules } from "./task-readiness-bar";
+import { AUTO_REVIEW_KEY, cleanAutoReviewSettings, type AutoReviewSettings } from "@/lib/task-auto-review";
+
+/** สวิตช์กฎ "ความพร้อม 8/8 → ย้ายไปรอตรวจ อัตโนมัติ" (ui_config task_auto_review · เปลี่ยนแล้วลง audit ที่ /api/ui-config) */
+function AutoReviewSwitch({ showToast }: { showToast: (m: string) => void }) {
+  const t = useT();
+  const [s, setS] = useState<AutoReviewSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    apiFetch(`/api/ui-config?key=${AUTO_REVIEW_KEY}`).then((r) => r.json()).then((j) => setS(cleanAutoReviewSettings(j?.value ?? j?.data?.value ?? null))).catch(() => setS(cleanAutoReviewSettings(null)));
+  }, []);
+  const toggle = async () => {
+    if (!s) return;
+    const next = { ...s, enabled: !s.enabled };
+    setBusy(true); setErr(null);
+    try {
+      const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: AUTO_REVIEW_KEY, value: next }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Save failed"));
+      setS(next); showToast(next.enabled ? t("เปิดกฎย้ายอัตโนมัติแล้ว", "Auto-move on") : t("ปิดกฎย้ายอัตโนมัติแล้ว", "Auto-move off"));
+    } catch (e) { setErr(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 flex items-start gap-3">
+      <button type="button" role="switch" aria-checked={!!s?.enabled} disabled={!s || busy} onClick={toggle}
+        className={`mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors ${s?.enabled ? "bg-emerald-500" : "bg-slate-300"} disabled:opacity-50`}>
+        <span className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${s?.enabled ? "translate-x-4" : "translate-x-0.5"}`} />
+      </button>
+      <div className="min-w-0">
+        <div className="text-sm font-medium text-slate-800">{t("ความพร้อมครบ → ย้ายไป \"รอตรวจ\" อัตโนมัติ", "Fully ready → move to \"Need review\" automatically")}</div>
+        <div className="text-xs text-slate-500">{t("งานที่ผูกสินค้าและผ่านทุกข้อด้านล่าง (ไม่นับข้อลงร้าน) ย้ายจากรอคิว/กำลังทำ ไปรอตรวจเอง + แจ้งผู้ตรวจ + ลงประวัติงาน · เช็กตอนบันทึกสินค้า และทุกวัน 09:00 · ไปข้างหน้าอย่างเดียว (ความพร้อมตกทีหลัง = ป้ายเตือนบนการ์ด ไม่ย้ายกลับ) · ย้ายกลับเองได้ตามปกติ", "Tasks linked to a product that pass every check below (platform listing excluded) move to review, notify the reviewer and log history · checked on product save and daily 09:00 · forward only")}</div>
+        {err && <div className="text-xs text-red-600 mt-1">{err}</div>}
+      </div>
+    </div>
+  );
+}
 
 export function ReadinessRulesManager({ showToast }: { showToast: (m: string) => void }) {
   const t = useT();
@@ -41,6 +78,7 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
 
   return (
     <div className="space-y-3">
+      <AutoReviewSwitch showToast={showToast} />
       <div>
         <h3 className="text-sm font-semibold text-slate-800">{t("ความพร้อมสินค้า (ยังขาดอะไร)", "Product readiness (what's missing)")}</h3>
         <p className="text-xs text-slate-500">{t("เลือกเรื่องที่ลิ้นชักงานจะเช็กใต้ความคืบหน้า · โชว์เฉพาะงานที่ผูก Parent SKU · ประเภทงานที่ไม่ได้ตั้ง = ใช้ค่ากลาง · ไม่ติ๊กเลย = ไม่โชว์แถบ", "Pick what the task drawer checks under progress · only for tasks linked to a Parent SKU · unset task types use the default · none ticked = bar hidden")}</p>

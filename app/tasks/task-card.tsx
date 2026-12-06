@@ -20,6 +20,7 @@ import { Icon } from "@/components/icon";
 import { PRIORITY_META, priorityLabel, isOverdue, type CreativeTask, type CreativePriority } from "./data";
 import type { KanbanTheme, CardLook } from "./overview-customizer";
 import { BrandStrip } from "@/components/brand-strip";
+import { autoReviewBadge } from "@/lib/task-auto-review";
 
 /** ค่าตั้งต้นของการ์ด (เปิดเฉพาะที่ระบุ) — ใช้กับการ์ดนอกบอร์ด เช่น "งานของฉัน" / กระดานลากวาง */
 export function taskCardCfg(p: Partial<KanbanTheme>): KanbanTheme {
@@ -223,6 +224,12 @@ export function TaskCard({ task, cfg: rawCfg, dragging, extra: rawExtra }: { tas
             {cfg.due && <DueText task={task} rel={extra?.relDue} />}
           </div>
         )}
+        {/* ป้ายกฎ 8/8 → รอตรวจ: พร้อมส่งตรวจ (ยังไม่ย้าย) / ความพร้อมตกหลังเข้ารอตรวจ (ไม่ย้ายกลับเอง) — lib/task-auto-review */}
+        {(() => { const b = autoReviewBadge(task); return b === "ready"
+          ? <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title={t("ความพร้อมสินค้าครบทุกข้อ — ระบบจะย้ายไปรอตรวจให้ (ถ้าเปิดกฎไว้)", "Fully ready — moves to review automatically (if the rule is on)")}><Icon value="i:check" />{t("พร้อมส่งตรวจ", "Ready for review")}</div>
+          : b === "dropped"
+          ? <div className="mt-2 inline-flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-medium text-rose-700" title={t("เข้ารอตรวจแล้วแต่ความพร้อมสินค้าไม่ครบแล้ว (เช่น รูปถูกลบ) — เปิดงานดูว่าขาดอะไร", "In review but readiness dropped — open the task to see what's missing")}><Icon value="i:alert-triangle" />{t("ความพร้อมตก", "Readiness dropped")}</div>
+          : null; })()}
         {cfg.progress && (() => { const p = taskProgress(task); return (
           <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-1.5"
             title={p.source === "readiness" ? t(`ความพร้อมสินค้า ${p.done}/${p.total}`, `Product readiness ${p.done}/${p.total}`) : t(`ตามสถานะงาน ${p.pct}% (ยังไม่ได้เช็กความพร้อมสินค้า)`, `By task status ${p.pct}% (readiness not checked yet)`)}>
