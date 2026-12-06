@@ -159,6 +159,17 @@ export function stageProgress(statusKey: string, openStates: string[], terminal:
   return Math.round(15 + (70 * i) / (openStates.length - 1));
 }
 
+// สถานะ "จบดี" (นับ 100%) — ขั้นจบที่เหลือ = ยกเลิก/ปิดทิ้ง (ไม่มี %)
+const DONE_HINT = /(sku_created|done|complete|finished|closed|state_9|state_8)/;
+
+/** คืบหน้าจากขั้นของ workflow (erp_workflow_states เรียงตาม sort_order) — ใช้ทั้งหน้าสถานะแผนกและเครื่องมือ AI */
+export function workflowProgress(statusKey: string | null | undefined, states: { state_key: string; is_terminal: boolean | null }[]): number | null {
+  if (!statusKey) return null;
+  const open = states.filter((s) => !s.is_terminal).map((s) => s.state_key);
+  const terminal = states.filter((s) => s.is_terminal).map((s) => ({ key: s.state_key, done: DONE_HINT.test(s.state_key) && s.state_key !== "cancelled" }));
+  return stageProgress(statusKey, open, terminal);
+}
+
 /** สีป้ายจากสีของ workflow state (slate/amber/blue/emerald/purple/red) */
 export function toneFromColor(color: string | null | undefined): StatusTone {
   switch (color) {

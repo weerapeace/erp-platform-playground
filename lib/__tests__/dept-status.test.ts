@@ -101,3 +101,18 @@ describe("list_page_items — เลือกหน้าจากคำ", () =>
     expect(matchStatusPage(pages, "promotion")).toBeNull();
   });
 });
+
+import { workflowProgress } from "@/lib/dept-status";
+describe("workflowProgress", () => {
+  const st = [
+    { state_key: "design", is_terminal: false }, { state_key: "quoted", is_terminal: false }, { state_key: "approved", is_terminal: false },
+    { state_key: "sku_created", is_terminal: true }, { state_key: "cancelled", is_terminal: true },
+  ];
+  it("ขั้นแรก 15 · ขั้นสุดท้าย 85 · จบดี 100 · ยกเลิก null", () => {
+    expect(workflowProgress("design", st)).toBe(15);
+    expect(workflowProgress("approved", st)).toBe(85);
+    expect(workflowProgress("sku_created", st)).toBe(100);
+    expect(workflowProgress("cancelled", st)).toBeNull();
+    expect(workflowProgress(null, st)).toBeNull();
+  });
+});

@@ -7,7 +7,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import type { CanFn } from "@/lib/menu-pages-server";
-import { bkkToday, daysOverdue, stageProgress, toneFromColor, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
+import { bkkToday, daysOverdue, stageProgress, toneFromColor, workflowProgress, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type SourceResult = Pick<StatusCard, "counts" | "rows"> & Partial<Pick<StatusCard, "ownerKind" | "bulkDue" | "note" | "inTotals">>;
@@ -16,8 +16,6 @@ export type StatusSource = { perm?: string; /** คำที่ผู้ใช�
 /** path ของหน้า (ตัด ?query และ / ท้าย) */
 export const sourceKeyOf = (href: string) => (href.split("?")[0] || "/").replace(/\/+$/, "") || "/";
 
-// สถานะที่ "จบดี" (นับ 100%) — ที่เหลือที่เป็นขั้นจบ = ยกเลิก/ปิดทิ้ง
-const DONE_HINT = /(sku_created|done|complete|finished|closed|state_9|state_8)/;
 
 /** ใบงานออกแบบ (Design Dashboard) — Part B ของสเปก */
 async function designSheets({ admin }: { admin: Admin }): Promise<SourceResult> {
@@ -29,8 +27,6 @@ async function designSheets({ admin }: { admin: Admin }): Promise<SourceResult> 
   if (sh.error) throw new Error(sh.error.message);
   const states = (st.data ?? []) as { state_key: string; label: string; is_terminal: boolean; color: string | null }[];
   const open = states.filter((s) => !s.is_terminal);
-  const openKeys = open.map((s) => s.state_key);
-  const terminal = states.filter((s) => s.is_terminal).map((s) => ({ key: s.state_key, done: DONE_HINT.test(s.state_key) && s.state_key !== "cancelled" }));
   const byKey = new Map(states.map((s) => [s.state_key, s]));
 
   type Sheet = { id: string; code: string | null; name: string | null; status: string | null; deadline: string | null; created_by: string | null; brand: { name: string } | { name: string }[] | null };
@@ -54,7 +50,7 @@ async function designSheets({ admin }: { admin: Admin }): Promise<SourceResult> 
       status: state?.label ?? s.status ?? "ไม่ระบุ", statusKey: s.status ?? "",
       tone: toneFromColor(state?.color),
       due: s.deadline, daysOverdue: daysOverdue(s.deadline, today),
-      progress: s.status ? stageProgress(s.status, openKeys, terminal) : null,
+      progress: workflowProgress(s.status, states),
       href: `/master/design-dashboard/sheet/${s.id}`,
       brand: brand ?? null,
     };

@@ -15,6 +15,7 @@ import { loadAlbumFiles, loadContentAlbums } from "@/lib/content-albums-server";
 import { ALBUM_STAGE_META } from "@/lib/content-album-status";
 import { albumsForCodes, sheetParentCodes } from "@/lib/design-sheet-album-links-server";
 import { docCodeFromSpeech } from "@/lib/voice-code";
+import { workflowProgress } from "@/lib/dept-status";
 import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 
 const GALLERY_META = { ui: { resourceUri: PHOTO_GALLERY_URI }, "ui/resourceUri": PHOTO_GALLERY_URI };
@@ -54,7 +55,7 @@ export const CONTENT_TOOLS = [
   {
     name: "list_design_sheets",
     title: "Design Dashboard — design sheets",
-    description: "Design sheets (new product designs) like the ERP Design Dashboard: code, name, brand, status, deadline (overdue first), what it is waiting for, linked product codes, cover image link, erp_link. Filters: brand, status (key or Thai label), search (code/name), overdue_only.",
+    description: "Design sheets (new product designs) like the ERP Design Dashboard: code, name, brand, status, progress % (from the status stage), deadline + days_overdue (overdue first), what it is waiting for, linked product codes, cover image link, erp_link. Filters: brand, status (key or Thai label), search (code/name), overdue_only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -168,7 +169,7 @@ export async function runContentTool(
         total: rows.length, shown: top.length, overdue: rows.filter((r) => (daysFrom(r.deadline) ?? -1) > 0).length,
         sheets: top.map((r) => ({
           code: r.code, name: r.name, brand: (Array.isArray(r.brand) ? r.brand[0] : r.brand)?.name ?? null,
-          status: label(r.status), deadline: r.deadline, due_text: dueText(r.deadline),
+          status: label(r.status), progress: workflowProgress(r.status, states), deadline: r.deadline, days_overdue: daysFrom(r.deadline), due_text: dueText(r.deadline),
           waiting_for: waiting.get(r.id)?.open ?? [], products: r.parent_sku_codes ?? [],
           cover_image: imageUrl(covers.get(r.id), 800), erp_link: sheetLink(r.id),
         })),
@@ -197,7 +198,7 @@ export async function runContentTool(
     const canPrice = ctx.can("products.cost.view") || ctx.isAdmin;
     const out: Content[] = [{ type: "text", text: JSON.stringify({
       code: d.code, name: d.name, brand: (Array.isArray(d.brand) ? d.brand[0] : d.brand as { name?: string } | null)?.name ?? null,
-      status: label(d.status as string | null), order_date: d.order_date, deadline: d.deadline, due_text: dueText(d.deadline as string | null),
+      status: label(d.status as string | null), progress: workflowProgress(d.status as string | null, states), order_date: d.order_date, deadline: d.deadline, days_overdue: daysFrom(d.deadline as string | null), due_text: dueText(d.deadline as string | null),
       appointment_date: d.appointment_date, order_qty: d.order_qty, archived: d.is_active === false,
       detail: d.detail, note: d.note, products: d.parent_sku_codes ?? [], drive_link: d.drive_link,
       waiting_for: waiting.get(id)?.open ?? [],
