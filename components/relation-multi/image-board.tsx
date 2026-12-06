@@ -12,7 +12,7 @@
  * อัปผ่านเส้นทางกลางเดิม (/api/attachments → R2 + ทะเบียนรูป · ย่อ 1500px · สูงสุด 9 รูป/ตัว · ตั้งรูปปกถ้ายังว่าง)
  * แก้จากในงาน (โหมดใหม่) → apiFetch แนบเลขงานให้เอง → ขึ้นใน "สิ่งที่แก้ในงานนี้" · รูปที่ลบภายหลังมีเวอร์ชันให้ย้อน
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { useAuth } from "@/components/auth";
 import { canDeleteAttachment } from "@/lib/attachment-delete-perm";
@@ -28,6 +28,12 @@ import { downscaleImageWidth } from "@/lib/image-resize";
 import { matchFilesToCodes } from "@/lib/filename-code-match";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
+import { useUserPref } from "@/lib/use-user-pref";
+import { useCtrlWheel } from "@/components/gallery-columns";
+import { splitSize } from "@/lib/parent-stock";
+
+/** ขนาดรูปย่อในการ์ด (px) — ปุ่ม − + / Ctrl+ลูกกลิ้ง · จำต่อคน (เจ้าของขอ 2026-12-06) */
+const THUMB_SIZES = [56, 72, 96, 128];
 
 const MAX_PER_RECORD = 9;
 type Att = { id: string; file_path: string | null; public_url: string | null; is_primary?: boolean; file_name?: string | null };
@@ -75,8 +81,8 @@ export async function uploadImagesToRecord(opts: {
 type Pending = { file: File; code: string | null; url: string };
 
 /** แถวรูปของ SKU เดียว — กด = ดูใหญ่ · ลาก = สลับตำแหน่ง (เฉพาะในการ์ดนี้) · ✕ = ลบ · รูปแรก = รูปหลัก */
-function ThumbStrip({ group, list, canEdit, canDelete, onView, onReorder, onDelete }: {
-  group: string; list: Att[]; canEdit: boolean; canDelete: boolean;
+function ThumbStrip({ group, list, canEdit, canDelete, onView, onReorder, onDelete, px = 56 }: {
+  group: string; list: Att[]; canEdit: boolean; canDelete: boolean; px?: number;
   onView: (i: number) => void; onReorder: (from: number, to: number) => void; onDelete: (a: Att) => void;
 }) {
   const t = useT();
@@ -87,11 +93,11 @@ function ThumbStrip({ group, list, canEdit, canDelete, onView, onReorder, onDele
   return (
     <>
       {list.map((a, i) => (
-        <div key={a.id} {...(canEdit ? rowProps(i) : {})} className={`group/thumb relative h-14 w-14 rounded ${canEdit ? rowCls(i) : ""}`}>
+        <div key={a.id} {...(canEdit ? rowProps(i) : {})} style={{ width: px, height: px }} className={`group/thumb relative rounded ${canEdit ? rowCls(i) : ""}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={thumb(a)} alt="" draggable={false} {...(canEdit ? handleProps(i) : {})}
+          <img src={thumb(a, px > 72 ? 320 : 160)} alt="" draggable={false} {...(canEdit ? handleProps(i) : {})} style={{ width: px, height: px }}
             onClick={() => onView(i)} title={canEdit ? t("กด = ดูใหญ่ · ลาก = สลับตำแหน่ง (รูปแรก = รูปหลัก)", "Click = view large · Drag = reorder (first image = main image)") : t("กดเพื่อดูใหญ่", "Click to view large")}
-            className={`h-14 w-14 rounded object-cover border ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"} ${a.is_primary ? "border-amber-300" : "border-slate-200"}`} />
+            className={`rounded object-cover border ${canEdit ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in"} ${a.is_primary ? "border-amber-300" : "border-slate-200"}`} />
           {a.is_primary && <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-amber-400/90 px-1 text-[8px] font-semibold leading-tight text-white">{t("หลัก", "Main")}</span>}
           {canDelete && (
             <button type="button" onClick={(e) => { e.stopPropagation(); onDelete(a); }} title={t("ลบรูปนี้", "Delete this image")}
@@ -260,6 +266,76 @@ export function ChildImageBoard({ rows, titleField, subtitle, entityType, module
   }, { accept: "image/", folders: !!onRouteFiles, disabled: !canDrop || !!busyId || bulkBusy, onReject: () => toast.error(tr("ลากได้เฉพาะไฟล์รูป", "Only image files can be dropped")), onBusy: () => toast.info(tr("กำลังอัปรูปอยู่ รอสักครู่", "Uploading images — please wait")) });
 
   const matchedCount = pending?.filter((p) => p.code).length ?? 0;
+
+  // ── ขนาดรูป (ข้อ 4) ──
+  const [px, setPx] = useUserPref<number>("child_image_board_px", 56, (v) => (typeof v === "number" && THUMB_SIZES.includes(v) ? v : null));
+  const stepPx = (dir: 1 | -1) => { const i = THUMB_SIZES.indexOf(px); const n = THUMB_SIZES[Math.min(THUMB_SIZES.length - 1, Math.max(0, (i < 0 ? 0 : i) + dir))]; if (n !== px) setPx(n); };
+  const wheelRef = useCtrlWheel((dir) => stepPx(dir === 1 ? -1 : 1));
+
+  // ── จัดกลุ่มตามสี (ข้อ 1): MGN191-01 + 01S/01M/01L → การ์ดเดียว · ไซซ์ไม่ต้องใส่รูป (ใช้รูปตามสี) ──
+  //   ไม่มีรหัสสีหลัก (มีแต่ไซซ์) = การ์ดแยกตามเดิม · ตารางลูกอื่นที่ไม่มีไซซ์ = หน้าตาเหมือนเดิม
+  const groups = useMemo(() => {
+    const sizesOf = new Map<string, Row[]>();
+    for (const r of rows) { const s = splitSize(codeOf(r)); if (s && rowByCode.has(s.base)) (sizesOf.get(s.base) ?? sizesOf.set(s.base, []).get(s.base)!).push(r); }
+    const out: { head: Row; sizes: Row[] }[] = [];
+    for (const r of rows) {
+      const s = splitSize(codeOf(r));
+      if (s && rowByCode.has(s.base)) continue;
+      out.push({ head: r, sizes: sizesOf.get(codeOf(r)) ?? [] });
+    }
+    return out;
+  }, [rows, rowByCode]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const sizeTotal = groups.reduce((a, g) => a + g.sizes.length, 0);
+  const hasImg = (r: Row) => (imgs?.[String(r.id)]?.length ?? 0) > 0;
+  const colorsWithImg = groups.filter((g) => hasImg(g.head)).length;
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [openSizes, setOpenSizes] = useState<Set<string>>(new Set());   // ไซซ์ที่กางดู/ใส่รูปเฉพาะ (ข้อ 3)
+  const toggleSize = (id: string) => setOpenSizes((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const shownGroups = onlyMissing ? groups.filter((g) => !hasImg(g.head)) : groups;
+
+  /** การ์ดรูปของ 1 ระเบียน · inSize = การ์ดไซซ์ที่กางอยู่ใต้สี (ไม่มีรูป = "ใช้รูปตามสี" ไม่ใช่สีแดง) */
+  const renderCard = (r: Row, opt: { inSize?: boolean; footer?: ReactNode } = {}) => {
+    const id = String(r.id);
+    const list = imgs?.[id] ?? [];
+    const sub = subtitle?.(r);
+    const over = drop.over === id;
+    const tile = { width: px, height: px };
+    return (
+      <div key={id} {...(canDrop ? drop.zone(id) : {})}
+        className={`rounded-lg border p-2 ${over ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300" : opt.inSize ? "border-slate-200 bg-slate-50/60" : !list.length && imgs !== null ? "border-rose-200 bg-rose-50/20" : "border-slate-200 bg-white"}`}>
+        <div className="flex items-center gap-1.5 mb-1.5 min-w-0">
+          <button type="button" onClick={() => onOpen(id)} title={t("เปิดหน้า SKU นี้ (ตั้งรูปหลัก/ลบ/เรียงรูป)", "Open this SKU page (set main image / delete / reorder)")} className="font-mono text-xs font-medium text-slate-700 hover:text-violet-700 hover:underline truncate">{codeOf(r)}</button>
+          {sub && <span className="text-[11px] text-slate-400 truncate">· {sub}</span>}
+          <span className={`ml-auto shrink-0 text-[10px] ${list.length || opt.inSize ? "text-slate-400" : "text-rose-500"}`}>
+            {busyId === id ? t("กำลังอัป…", "Uploading…") : imgs === null ? "…" : list.length ? t(`${list.length}/${MAX_PER_RECORD} รูป`, `${list.length}/${MAX_PER_RECORD} images`) : opt.inSize ? t("ใช้รูปตามสี", "Uses colour images") : t("ยังไม่มีรูป", "No images yet")}
+          </span>
+          {opt.inSize && <button type="button" onClick={() => toggleSize(id)} className="shrink-0 text-[11px] text-slate-400 hover:text-slate-600" aria-label={t("พับ", "Collapse")}>✕</button>}
+        </div>
+        {imgs === null ? (
+          <div className="h-14 rounded bg-slate-100 animate-pulse" />
+        ) : (
+          <div className="flex flex-wrap gap-1">
+            <ThumbStrip group={id} list={list} px={px} canEdit={canDrop && busyId !== id} canDelete={canDelete && busyId !== id}
+              onView={(i) => setLb({ images: list.map((x) => ({ url: thumb(x, 1600), label: `${codeOf(r)}${x.is_primary ? t(" · รูปหลัก", " · main image") : ""}` })), index: i })}
+              onReorder={(from, to) => void reorder(r, from, to)}
+              onDelete={(a) => setDelAsk({ row: r, att: a })} />
+            {canDrop && list.length < MAX_PER_RECORD && (
+              <label style={tile} className={`rounded border border-dashed flex items-center justify-center text-[10px] text-center leading-tight cursor-pointer whitespace-pre-line ${over ? "border-violet-400 text-violet-600" : !list.length && !opt.inSize ? "border-rose-300 text-rose-500 hover:bg-rose-50" : "border-slate-300 text-slate-400 hover:bg-slate-50"}`}>
+                {busyId === id ? <span className="w-4 h-4 border-2 border-slate-300 border-t-violet-600 rounded-full animate-spin" /> : list.length ? "＋" : t("ลากรูป\nมาวาง", "Drop\nimages")}
+                <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void uploadTo(r, fs); }} />
+              </label>
+            )}
+            {canDrop && cap.touch && list.length < MAX_PER_RECORD && busyId !== id && (
+              <button type="button" style={tile} onClick={() => { camRow.current = r; cap.openCamera(); }}
+                className="rounded border border-dashed border-blue-300 bg-blue-50/60 text-[10px] leading-tight text-blue-700"><Icon name="camera" /><br />{t("ถ่ายรูป", "Camera")}</button>
+            )}
+          </div>
+        )}
+        {opt.footer}
+      </div>
+    );
+  };
+
   return (
     <div {...drop.guard} className="space-y-2">
       {canDrop && (
@@ -288,46 +364,63 @@ export function ChildImageBoard({ rows, titleField, subtitle, entityType, module
           <button type="button" onClick={() => void load()} className="shrink-0 h-7 px-2 rounded border border-red-200 bg-white">{t("ลองใหม่", "Retry")}</button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-          {rows.map((r) => {
-            const id = String(r.id);
-            const list = imgs?.[id] ?? [];
-            const sub = subtitle?.(r);
-            const over = drop.over === id;
-            return (
-              <div key={id} {...(canDrop ? drop.zone(id) : {})}
-                className={`rounded-lg border p-2 ${over ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300" : "border-slate-200 bg-white"}`}>
-                <div className="flex items-center gap-1.5 mb-1.5 min-w-0">
-                  <button type="button" onClick={() => onOpen(id)} title={t("เปิดหน้า SKU นี้ (ตั้งรูปหลัก/ลบ/เรียงรูป)", "Open this SKU page (set main image / delete / reorder)")} className="font-mono text-xs font-medium text-slate-700 hover:text-violet-700 hover:underline truncate">{codeOf(r)}</button>
-                  {sub && <span className="text-[11px] text-slate-400 truncate">· {sub}</span>}
-                  <span className={`ml-auto shrink-0 text-[10px] ${list.length ? "text-slate-400" : "text-rose-500"}`}>
-                    {busyId === id ? t("กำลังอัป…", "Uploading…") : imgs === null ? "…" : list.length ? t(`${list.length}/${MAX_PER_RECORD} รูป`, `${list.length}/${MAX_PER_RECORD} images`) : t("ยังไม่มีรูป", "No images yet")}
-                  </span>
-                </div>
-                {imgs === null ? (
-                  <div className="h-14 rounded bg-slate-100 animate-pulse" />
-                ) : (
-                  <div className="flex flex-wrap gap-1">
-                    <ThumbStrip group={id} list={list} canEdit={canDrop && busyId !== id} canDelete={canDelete && busyId !== id}
-                      onView={(i) => setLb({ images: list.map((x) => ({ url: thumb(x, 1600), label: `${codeOf(r)}${x.is_primary ? t(" · รูปหลัก", " · main image") : ""}` })), index: i })}
-                      onReorder={(from, to) => void reorder(r, from, to)}
-                      onDelete={(a) => setDelAsk({ row: r, att: a })} />
-                    {canDrop && list.length < MAX_PER_RECORD && (
-                      <label className={`h-14 w-14 rounded border border-dashed flex items-center justify-center text-[10px] text-center leading-tight cursor-pointer ${over ? "border-violet-400 text-violet-600" : "border-slate-300 text-slate-400 hover:bg-slate-50"}`}>
-                        {busyId === id ? <span className="w-4 h-4 border-2 border-slate-300 border-t-violet-600 rounded-full animate-spin" /> : list.length ? "＋" : t("ลากรูป\nมาวาง", "Drop\nimages")}
-                        <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void uploadTo(r, fs); }} />
-                      </label>
-                    )}
-                    {canDrop && cap.touch && list.length < MAX_PER_RECORD && busyId !== id && (
-                      <button type="button" onClick={() => { camRow.current = r; cap.openCamera(); }}
-                        className="h-14 w-14 rounded border border-dashed border-blue-300 bg-blue-50/60 text-[10px] leading-tight text-blue-700"><Icon name="camera" /><br />{t("ถ่ายรูป", "Camera")}</button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <>
+        {/* แถบสรุป (ข้อ 2) + ขนาดรูป (ข้อ 4) */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]" data-child-image-summary>
+          {imgs !== null && (
+            <>
+              <span>{sizeTotal ? t("สีที่มีรูป", "Colours with images") : t("มีรูปแล้ว", "With images")} <b className="text-emerald-700">{colorsWithImg}/{groups.length}</b></span>
+              {groups.length - colorsWithImg > 0 && <span className="text-rose-600">{t(`ขาดรูป ${groups.length - colorsWithImg}`, `${groups.length - colorsWithImg} missing`)}</span>}
+              {sizeTotal > 0 && <span className="text-slate-400">{t(`· ${sizeTotal} ไซซ์ใช้รูปตามสี (ไม่ต้องใส่)`, `· ${sizeTotal} sizes use their colour's images`)}</span>}
+            </>
+          )}
+          <span className="ml-auto inline-flex items-center gap-1.5">
+            {imgs !== null && groups.length - colorsWithImg > 0 && (
+              <button type="button" onClick={() => setOnlyMissing((v) => !v)}
+                className={`h-7 px-2.5 rounded-full border text-[11.5px] ${onlyMissing ? "border-orange-300 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{t("เฉพาะที่ขาดรูป", "Missing only")}</button>
+            )}
+            <span className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200" title={t("ขนาดรูป (Ctrl+ลูกกลิ้งบนกล่องได้)", "Image size (Ctrl+scroll on the board)")}>
+              <button type="button" onClick={() => stepPx(-1)} disabled={px === THUMB_SIZES[0]} className="h-7 w-7 text-slate-500 hover:bg-slate-50 disabled:opacity-40" aria-label={t("รูปเล็กลง", "Smaller")}>−</button>
+              <span className="px-1 text-[11px] text-slate-500 tabular-nums">{px}</span>
+              <button type="button" onClick={() => stepPx(1)} disabled={px === THUMB_SIZES[THUMB_SIZES.length - 1]} className="h-7 w-7 text-slate-500 hover:bg-slate-50 disabled:opacity-40" aria-label={t("รูปใหญ่ขึ้น", "Larger")}>＋</button>
+            </span>
+          </span>
         </div>
+        <div ref={wheelRef} className={`grid grid-cols-1 gap-2 ${px >= 96 ? "lg:grid-cols-2" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
+          {shownGroups.map((g) => {
+            if (!g.sizes.length) return renderCard(g.head);
+            const opened = g.sizes.filter((s) => openSizes.has(String(s.id)));
+            const footer = (
+              <>
+                {/* ไซซ์ = ชิปเล็ก ใช้รูปตามสี · ไซซ์ที่มีรูปของตัวเอง = ชิปเขียว (ข้อ 1 + 3) */}
+                <div className="mt-2 pt-2 border-t border-dashed border-slate-200 flex flex-wrap items-center gap-1.5 text-[11.5px]" data-size-chips>
+                  <span className="text-slate-400">{t("ไซซ์ใช้รูปตามสีนี้:", "Sizes use this colour's images:")}</span>
+                  {g.sizes.map((s) => {
+                    const sid = String(s.id);
+                    const n = imgs?.[sid]?.length ?? 0;
+                    const label = splitSize(codeOf(s))?.size ?? codeOf(s);
+                    return (
+                      <button key={sid} type="button" onClick={() => toggleSize(sid)} title={n ? t(`มีรูปเฉพาะไซซ์ ${n} รูป — กดดู/แก้`, `${n} size-specific images — click to view`) : t("กดเพื่อใส่รูปเฉพาะไซซ์นี้", "Click to add size-specific images")}
+                        className={`rounded-full border px-2 py-0.5 font-mono ${openSizes.has(sid) ? "ring-1 ring-violet-300" : ""} ${n ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                        {label}{n ? ` · ${n}` : ""}
+                      </button>
+                    );
+                  })}
+                  {canDrop && (
+                    <button type="button" onClick={() => setOpenSizes((p) => { const nx = new Set(p); const all = g.sizes.every((s) => nx.has(String(s.id))); g.sizes.forEach((s) => (all ? nx.delete(String(s.id)) : nx.add(String(s.id)))); return nx; })}
+                      className="ml-auto text-[11.5px] text-orange-600 hover:underline">
+                      {g.sizes.every((s) => openSizes.has(String(s.id))) ? t("พับไซซ์", "Hide sizes") : t("＋ ใส่รูปเฉพาะไซซ์", "＋ Size-specific images")}
+                    </button>
+                  )}
+                </div>
+                {opened.length > 0 && <div className="mt-2 grid grid-cols-1 gap-1.5">{opened.map((s) => renderCard(s, { inSize: true }))}</div>}
+              </>
+            );
+            return renderCard(g.head, { footer });
+          })}
+          {onlyMissing && !shownGroups.length && <p className="text-[12px] text-slate-400 px-1 py-2">{t("ทุกสีมีรูปแล้ว", "Every colour has images")}</p>}
+        </div>
+        </>
       )}
       <p className="text-[10px] text-slate-400">
         {t("💡 กดรูป = ดูใหญ่", "💡 Click image = view large")}
