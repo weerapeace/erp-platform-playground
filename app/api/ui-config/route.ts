@@ -30,7 +30,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const docPerm = docPrintPerms(key);
   if (docPerm) {
     const denied = await guardApi(request, docPerm.view); if (denied) return denied;
-  } else if (LOGIN_READ_KEYS.has(key) || key.startsWith(BLOCK_TEAM_PREFIX)) {   // แบบจัดกล่องของทีม (lib/block-layout) — ทุกคนที่ล็อกอินอ่านได้ (หน้าตาเท่านั้น ไม่มีข้อมูลธุรกิจ)
+  } else if (LOGIN_READ_KEYS.has(key) || key.startsWith(BLOCK_TEAM_PREFIX) || key.startsWith("admin_cal_team_")) {   // admin_cal_team_<ปฏิทิน> = ค่าเริ่มต้นปฏิทินของทีม (components/doc-calendar/settings) · แก้ได้เฉพาะแอดมิน (prefix admin_)
+      // แบบจัดกล่องของทีม (lib/block-layout) — ทุกคนที่ล็อกอินอ่านได้ (หน้าตาเท่านั้น ไม่มีข้อมูลธุรกิจ)
     const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
     if (!user) return NextResponse.json({ value: {}, error: "unauthenticated" }, { status: 401 });
   } else {

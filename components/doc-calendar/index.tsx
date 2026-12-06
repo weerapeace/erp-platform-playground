@@ -23,8 +23,9 @@
  *
  * ห้ามเขียนตารางปฏิทินเองในหน้าโมดูล — ใช้ตัวนี้
  */
-import { useMemo, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { CAL_DEFAULTS, CalSettingsPanel, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra } from "./settings";
+import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import { useAuthOptional, type Permission } from "@/components/auth";
+import { CAL_DEFAULTS, CalSettingsPanel, lookOf, saveTeamLook, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra, type CalView } from "./settings";
 export { useCalSettings, calExtra, type CalSettings, type CalExtra } from "./settings";
 
 export type CalDoc = {
@@ -52,6 +53,8 @@ export type CalDoc = {
   longLabel?: string | null;
   /** (ตั้งค่าปฏิทิน "สีป้ายตาม") สีของเอกสารตามแต่ละแบบ — ส่งเฉพาะแบบที่หน้านั้นมี */
   colors?: Partial<Record<Exclude<CalColorBy, "default">, string>>;
+  /** (ตั้งค่าปฏิทิน) ป้ายเสริมท้ายป้าย + ตัวกรองซ่อนสถานะ/แบรนด์ — ใส่เป็นชื่อที่คนอ่านได้ */
+  meta?: { person?: string | null; personColor?: string | null; brand?: string | null; status?: string | null };
 };
 
 const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH");
@@ -93,43 +96,58 @@ export function DocCalendar({
 }) {
   const [dragDay, setDragDay] = useState<string | null>(null);
   const [openDay, setOpenDay] = useState<string | null>(null);   // (listRows) วันที่กดกางดูครบ
-  const byDay = useMemo(() => {
-    const m = new Map<string, CalDoc[]>();
-    for (const o of docs) {
-      const k = (o.date ?? "").slice(0, 10);
-      if (!k) continue;
-      (m.get(k) ?? m.set(k, []).get(k)!).push(o);
-    }
-    return m;
-  }, [docs]);
 
   // ⚙️ ตั้งค่าปฏิทิน (ต่อคน) — ไม่มี settingsKey = ค่าเริ่มต้น (หน้าตาเดิมทุกอย่าง)
-  const [savedCs, setCs] = useCalSettings(settingsKey);
+  const [savedCs, setCs, { team }] = useCalSettings(settingsKey);
   const cs = settingsKey ? savedCs : CAL_DEFAULTS;
+  const st = settingsKey ? savedCs : null;   // โหมดแต่งได้ (ขนาด/สี/ป้าย/มุมมอง)
+  const isAdmin = useAuthOptional()?.can("admin.users" as Permission) ?? false;
   const [csOpen, setCsOpen] = useState(false);
   const ws = cs.weekStart;
+  const view: CalView = compact && st ? st.view : "month";
   const colorOptions = useMemo(() => {
     const set = new Set<CalColorBy>();
     for (const o of docs) for (const k of Object.keys(o.colors ?? {})) set.add(k as CalColorBy);
     return (["status", "brand", "person", "urgency"] as CalColorBy[]).filter((k) => set.has(k));
   }, [docs]);
+  const filterValues = useMemo(() => {
+    const s = new Set<string>(); const b = new Set<string>();
+    for (const o of docs) { if (o.meta?.status) s.add(o.meta.status); if (o.meta?.brand) b.add(o.meta.brand); }
+    return { status: [...s].sort(), brand: [...b].sort() };
+  }, [docs]);
+  // ซ่อนบางสถานะ/แบรนด์ (ตั้งค่าต่อคน)
+  const shown = useMemo(() => (st && (st.hide.status.length || st.hide.brand.length)
+    ? docs.filter((o) => !(o.meta?.status && st.hide.status.includes(o.meta.status)) && !(o.meta?.brand && st.hide.brand.includes(o.meta.brand)))
+    : docs), [docs, st]);
+  const byDay = useMemo(() => {
+    const m = new Map<string, CalDoc[]>();
+    for (const o of shown) {
+      const k = (o.date ?? "").slice(0, 10);
+      if (!k) continue;
+      (m.get(k) ?? m.set(k, []).get(k)!).push(o);
+    }
+    return m;
+  }, [shown]);
   const colorOf = (o: CalDoc) => (cs.colorBy !== "default" ? o.colors?.[cs.colorBy] : undefined) ?? o.color;
   const textOf = (o: CalDoc) => (cs.label === "title" ? (o.longLabel || o.sub || o.label || o.no) : cs.label === "code" ? (o.no || o.label) : (o.label || o.no)) || "—";
-  const showImg = cs.label === "code_image";
-  const rowsN = listRows ? (cs.rows || listRows) : 0;
+  const showImg = cs.label === "code_image" && (!st || st.imgSize > 0);
+  const rowsN = listRows ? (view === "week" ? Math.max(cs.rows, 8) : (cs.rows || listRows)) : 0;
   const chipN = cs.rows || 2;
 
   const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
   const start = new Date(first); start.setDate(1 - ((first.getDay() - ws + 7) % 7));
   const today = ymd(new Date());
   const monthCells = Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+  const ym = ymd(first).slice(0, 7);
+  const weekFrom = (anchor: Date, n: number) => { const s0 = new Date(anchor); s0.setDate(anchor.getDate() - ((anchor.getDay() - ws + 7) % 7)); return Array.from({ length: n * 7 }, (_, i) => { const d = new Date(s0); d.setDate(s0.getDate() + i); return d; }); };
+  // มุมมองสัปดาห์: จุดยึด = วันที่เลือก / วันนี้ (ถ้าอยู่เดือนที่ดู) / วันที่ cursor
+  const [weekAnchor, setWeekAnchor] = useState<string | null>(null);
+  const anchorKey = weekAnchor && weekAnchor.slice(0, 7) === ym ? weekAnchor : selectedDay && selectedDay.slice(0, 7) === ym ? selectedDay : today.slice(0, 7) === ym ? today : ymd(cursor);
   let cells = monthCells;
-  if (compact && focusWeeks && focusWeeks > 0) {
-    const ym = ymd(first).slice(0, 7);
-    const anchorKey = selectedDay && selectedDay.slice(0, 7) === ym ? selectedDay : today.slice(0, 7) === ym ? today : null;
-    const anchor = anchorKey ? new Date(`${anchorKey}T00:00:00`) : new Date(first);
-    const s0 = new Date(anchor); s0.setDate(anchor.getDate() - ((anchor.getDay() - ws + 7) % 7));
-    cells = Array.from({ length: focusWeeks * 7 }, (_, i) => { const d = new Date(s0); d.setDate(s0.getDate() + i); return d; });
+  if (view === "week") cells = weekFrom(new Date(`${anchorKey}T00:00:00`), 1);
+  else if (compact && focusWeeks && focusWeeks > 0) {
+    const fk = selectedDay && selectedDay.slice(0, 7) === ym ? selectedDay : today.slice(0, 7) === ym ? today : null;
+    cells = weekFrom(fk ? new Date(`${fk}T00:00:00`) : new Date(first), focusWeeks);
   }
   const holidays = useCalHolidays(ymd(cells[0]), ymd(cells[cells.length - 1]), !!settingsKey && cs.showHolidays);
   if (!cs.showWeekend) cells = cells.filter((d) => d.getDay() !== 0 && d.getDay() !== 6);
@@ -144,7 +162,8 @@ export function DocCalendar({
     </button>
   ) : null;
   const panel = settingsKey && csOpen
-    ? <CalSettingsPanel value={cs} onChange={setCs} colorOptions={colorOptions} extras={settingsExtras} hasRows={!!listRows || compact} />
+    ? <CalSettingsPanel value={cs} onChange={setCs} colorOptions={colorOptions} extras={settingsExtras} hasRows={!!listRows || compact} filterValues={filterValues}
+        isAdmin={isAdmin} teamSet={!!team} onSaveTeam={() => saveTeamLook(settingsKey, lookOf(cs))} />
     : null;
   const monthDocs = monthCells.filter((d) => d.getMonth() === cursor.getMonth()).flatMap((d) => byDay.get(ymd(d)) ?? []);
   const monthTotal = monthDocs.reduce((n, o) => n + (Number(o.amount) || 0), 0);
@@ -154,17 +173,76 @@ export function DocCalendar({
     onDragLeave: (e: DragEvent<HTMLDivElement>) => { const n = e.relatedTarget; if (n instanceof Node && e.currentTarget.contains(n)) return; setDragDay((d) => (d === k ? null : d)); },
     onDrop: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); setDragDay(null); onDropDay(k, e); },
   } : {});
+  // เลื่อนไปก่อน/ถัดไป: มุมมองสัปดาห์ = ทีละสัปดาห์ · อื่น ๆ = ทีละเดือน (ปุ่ม ‹ › และปัดซ้าย-ขวาบนมือถือ)
+  const step = (dir: -1 | 1) => {
+    if (view === "week") {
+      const d = new Date(`${anchorKey}T00:00:00`); d.setDate(d.getDate() + 7 * dir);
+      setWeekAnchor(ymd(d));
+      if (d.getMonth() !== cursor.getMonth() || d.getFullYear() !== cursor.getFullYear()) onCursor(new Date(d.getFullYear(), d.getMonth(), 1));
+    } else onCursor(new Date(cursor.getFullYear(), cursor.getMonth() + dir, 1));
+  };
+  const touchX = useRef<number | null>(null);
+  const swipe = st ? {
+    onTouchStart: (e: TouchEvent<HTMLDivElement>) => { touchX.current = e.touches[0]?.clientX ?? null; },
+    onTouchEnd: (e: TouchEvent<HTMLDivElement>) => { const x0 = touchX.current; touchX.current = null; const x1 = e.changedTouches[0]?.clientX; if (x0 == null || x1 == null) return; const dx = x1 - x0; if (Math.abs(dx) > 60) step(dx < 0 ? 1 : -1); },
+  } : {};
   const nav = (sm: boolean) => (
     <>
-      <button type="button" onClick={() => onCursor(new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1))} aria-label="เดือนก่อน" className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>‹</button>
-      <span className={`${sm ? "min-w-[90px] text-xs" : "min-w-[150px] text-sm"} text-center font-semibold text-slate-700`}>{cursor.toLocaleDateString("th-TH", { month: sm ? "short" : "long", year: "numeric" })}</span>
-      <button type="button" onClick={() => onCursor(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1))} aria-label="เดือนถัดไป" className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>›</button>
-      <button type="button" onClick={() => { const d = new Date(); onCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`${sm ? "h-6 px-2 text-xs" : "h-8 px-3 text-sm"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>วันนี้</button>
+      <button type="button" onClick={() => step(-1)} aria-label={view === "week" ? "สัปดาห์ก่อน" : "เดือนก่อน"} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>‹</button>
+      <span className={`${sm ? "min-w-[90px] text-xs" : "min-w-[150px] text-sm"} text-center font-semibold text-slate-700`}>{view === "week"
+        ? `${new Date(`${ymd(cells[0])}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })} – ${new Date(`${ymd(cells[cells.length - 1])}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}`
+        : cursor.toLocaleDateString("th-TH", { month: sm ? "short" : "long", year: "numeric" })}</span>
+      <button type="button" onClick={() => step(1)} aria-label={view === "week" ? "สัปดาห์ถัดไป" : "เดือนถัดไป"} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>›</button>
+      <button type="button" onClick={() => { const d = new Date(); setWeekAnchor(null); onCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`${sm ? "h-6 px-2 text-xs" : "h-8 px-3 text-sm"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>วันนี้</button>
     </>
   );
 
+  // ป้ายงาน 1 แถว (โหมดรายการ) — แบบป้าย/ขนาด/บรรทัดเสริม ตามตั้งค่า
+  const rowOf = (o: CalDoc) => {
+    const c = colorOf(o) ?? "#6366f1";
+    const chip = st?.chip ?? "bar";
+    const fs = st?.fontSize ?? 10; const im = st ? st.imgSize : 16;
+    const sub = st?.chipSub ? (st.chipSub === "person" ? o.meta?.person : st.chipSub === "brand" ? o.meta?.brand : o.meta?.status) : null;
+    const style: CSSProperties = chip === "solid" ? { backgroundColor: c, color: "#fff" }
+      : chip === "soft" ? { backgroundColor: `color-mix(in srgb, ${c} 16%, white)` }
+      : chip === "dot" ? { backgroundColor: "transparent", boxShadow: "none" }
+      : { borderLeft: `3px solid ${c}` };
+    if (st) { style.fontSize = fs; style.lineHeight = 1.35; }
+    const row = (
+      <div role={onPick ? "button" : undefined} tabIndex={onPick ? 0 : undefined}
+        onClick={(e) => { if (onPick) { e.stopPropagation(); onPick(o.id); } }}
+        onKeyDown={(e) => { if (onPick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); onPick(o.id); } }}
+        className={`flex min-w-0 items-center gap-1 rounded ${chip === "bar" ? "bg-white" : ""} ${chip === "dot" ? "" : "shadow-sm"} py-px pl-0.5 pr-1 ${st ? "" : "text-[10px] leading-4"} ${chip === "solid" ? "" : "text-slate-700"} ${onPick ? "cursor-pointer hover:brightness-95" : ""}`}
+        style={style}>
+        {chip === "dot" && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />}
+        {showImg && (o.image ? <img src={o.image} alt="" loading="lazy" className="shrink-0 rounded-sm object-cover" style={{ width: im, height: im }} /> : <span className="shrink-0 rounded-sm bg-slate-100" style={{ width: im, height: im }} />)}
+        <span className="min-w-0 truncate">{textOf(o)}</span>
+        {sub && (st?.chipSub === "person"
+          ? <span className="ml-auto flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white" style={{ backgroundColor: o.meta?.personColor || "#64748b" }} title={sub}>{sub.slice(0, 1)}</span>
+          : <span className={`ml-auto shrink-0 truncate pl-1 text-[0.85em] ${chip === "solid" ? "text-white/80" : "text-slate-400"}`} style={{ maxWidth: "45%" }}>{sub}</span>)}
+      </div>
+    );
+    return <div key={o.id} className="min-w-0">{wrapItem ? wrapItem(o, row) : row}</div>;
+  };
+  // หน้าตาช่องวัน (โหมดแต่งได้) — ไม่มี settingsKey = class เดิม
+  const cellStyle = (d: Date, k: string, hol?: string): CSSProperties | undefined => {
+    if (!st) return undefined;
+    const we = d.getDay() === 0 || d.getDay() === 6;
+    const sh = [k === today ? `inset 0 0 0 2px ${st.cToday}` : "", st.shadow ? "0 1px 3px rgba(15,23,42,.10)" : ""].filter(Boolean).join(", ");
+    return {
+      minHeight: st.autoH ? undefined : view === "week" ? Math.round(st.cellH * 2.4) : st.cellH,
+      borderRadius: st.radius,
+      backgroundColor: hol ? st.cHoliday : we ? st.cWeekend : st.cCell,
+      border: st.grid === "none" ? undefined : `1px solid ${st.grid === "thin" ? "#e2e8f0" : "#94a3b8"}`,
+      boxShadow: sh || undefined,
+    };
+  };
+
+  // 🗒️ มุมมองรายการ — เรียงวันที่มีงานในเดือนนี้ (ตั้งค่า → มุมมอง → รายการ)
+  const agenda = view === "agenda" ? monthCells.filter((d) => d.getMonth() === cursor.getMonth() && ((byDay.get(ymd(d))?.length ?? 0) > 0 || ymd(d) === today)) : [];
+
   if (compact) return (
-    <div className="border border-slate-200 rounded-xl bg-white p-2">
+    <div className="border border-slate-200 rounded-xl bg-white p-2" {...swipe}>
       <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
         {title && <span className="mr-1 text-xs font-semibold text-slate-700">{title}</span>}
         {nav(true)}
@@ -173,41 +251,49 @@ export function DocCalendar({
         {gearBtn}
       </div>
       {panel}
+      {view === "agenda" ? (
+        <div className="space-y-1">
+          {agenda.length === 0 && <p className="py-3 text-center text-xs text-slate-400">เดือนนี้ไม่มี{unit}</p>}
+          {agenda.map((d) => {
+            const k = ymd(d); const list = byDay.get(k) ?? []; const hol = holidays[k];
+            return (
+              <div key={k} data-cal-day={k} {...dropProps(k)} className={`flex gap-2 p-1 ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""}`} style={cellStyle(d, k, hol)}>
+                <button type="button" onClick={() => onPickDay?.(k)} className={`w-14 shrink-0 text-left text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : "text-slate-600"}`}>
+                  {d.toLocaleDateString("th-TH", { weekday: "short", day: "numeric" })}{hol && <span className="block truncate text-[9px] font-normal text-rose-500">{hol}</span>}
+                </button>
+                <div className="grid min-w-0 flex-1 gap-0.5 sm:grid-cols-2 lg:grid-cols-3">{list.map(rowOf)}{list.length === 0 && <span className="text-[11px] text-slate-400">วันนี้ว่าง</span>}</div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (<>
       <div className={`grid ${cols} text-center text-[10px] text-slate-400`}>
         {dowLabels.map((d) => <div key={d}>{d}</div>)}
       </div>
-      <div className={`grid ${cols} gap-0.5`}>
+      <div className={`grid ${cols} ${st ? "" : "gap-0.5"}`} style={st ? { gap: st.gap } : undefined}>
         {cells.map((d) => {
           const k = ymd(d);
           const list = byDay.get(k) ?? [];
-          const inMonth = d.getMonth() === cursor.getMonth();
+          const inMonth = view === "week" || d.getMonth() === cursor.getMonth();
+          if (!inMonth && st?.otherMonth === "hide") return <div key={k} aria-hidden />;
           const picked = !!selectedDay && k === selectedDay;
           const hol = holidays[k];
           const tip = [hol ? `🎌 ${hol}` : "", ...list.map((o) => o.title ?? `${o.no ?? "—"}${o.sub ? ` · ${o.sub}` : ""}`)].filter(Boolean).join("\n") || undefined;
+          const dayCls = `w-4 shrink-0 font-semibold ${st ? "" : "text-[11px]"} ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : "text-slate-500"}`;
+          const dayStyle = st ? { fontSize: st.fontSize, color: k === today ? st.cToday : undefined } : undefined;
           return (
             <div key={k} data-cal-day={k} title={listRows ? (hol || undefined) : tip} {...dropProps(k)}
               {...(onPickDay ? { role: "button", tabIndex: 0, onClick: () => onPickDay(k), onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPickDay(k); } } } : {})}
-              className={`${listRows ? "flex min-h-[44px] flex-col items-stretch gap-0.5 p-0.5" : "flex h-[30px] items-center gap-1 px-1"} min-w-0 rounded-md ${hol ? "bg-rose-50" : inMonth ? "bg-slate-50" : ""} ${inMonth ? "" : "opacity-40"} ${k === today ? "ring-1 ring-inset ring-indigo-400" : ""} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""} ${onPickDay ? "cursor-pointer hover:bg-indigo-50" : ""}`}>
+              style={cellStyle(d, k, hol)}
+              className={`${listRows ? `flex ${st ? "" : "min-h-[44px]"} flex-col items-stretch gap-0.5 p-0.5` : `flex ${st ? "" : "h-[30px]"} items-center gap-1 px-1`} min-w-0 ${st ? "" : `rounded-md ${hol ? "bg-rose-50" : inMonth ? "bg-slate-50" : ""} ${k === today ? "ring-1 ring-inset ring-indigo-400" : ""}`} ${inMonth ? "" : "opacity-40"} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""} ${onPickDay ? "cursor-pointer hover:brightness-[0.97]" : ""}`}>
               {listRows ? (
                 <span className="flex min-w-0 items-baseline gap-1">
-                  <span className={`w-4 shrink-0 text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : "text-slate-500"}`}>{d.getDate()}</span>
+                  <span className={dayCls} style={dayStyle}>{d.getDate()}</span>
                   {hol && <span className="min-w-0 truncate text-[9px] text-rose-500">{hol}</span>}
                 </span>
-              ) : <span className={`w-4 shrink-0 text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : "text-slate-500"}`}>{d.getDate()}</span>}
+              ) : <span className={dayCls} style={dayStyle}>{d.getDate()}</span>}
               {listRows ? (<>
-                {(openDay === k ? list : list.slice(0, rowsN)).map((o) => {
-                  const row = (
-                    <div role={onPick ? "button" : undefined} tabIndex={onPick ? 0 : undefined}
-                      onClick={(e) => { if (onPick) { e.stopPropagation(); onPick(o.id); } }}
-                      onKeyDown={(e) => { if (onPick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); onPick(o.id); } }}
-                      className={`flex min-w-0 items-center gap-1 rounded border-l-[3px] bg-white py-px pl-0.5 pr-1 text-[10px] leading-4 text-slate-700 shadow-sm ${onPick ? "cursor-pointer hover:bg-indigo-50" : ""}`}
-                      style={{ borderLeftColor: colorOf(o) ?? "#6366f1" }}>
-                      {showImg && (o.image ? <img src={o.image} alt="" loading="lazy" className="h-4 w-4 shrink-0 rounded-sm object-cover" /> : <span className="h-4 w-4 shrink-0 rounded-sm bg-slate-100" />)}
-                      <span className="min-w-0 truncate">{textOf(o)}</span>
-                    </div>
-                  );
-                  return <div key={o.id} className="min-w-0">{wrapItem ? wrapItem(o, row) : row}</div>;
-                })}
+                {(openDay === k ? list : list.slice(0, rowsN)).map(rowOf)}
                 {list.length > rowsN && (
                   <button type="button" onClick={(e) => { e.stopPropagation(); setOpenDay((cur) => (cur === k ? null : k)); }}
                     className="self-start rounded px-1 text-[9px] font-semibold text-slate-500 hover:bg-slate-100">{openDay === k ? "ย่อ" : `+${list.length - rowsN} งาน`}</button>
@@ -224,9 +310,9 @@ export function DocCalendar({
           );
         })}
       </div>
+      </>)}
     </div>
   );
-
   return (
     <div className="border border-slate-200 rounded-xl bg-white p-3">
       <div className="flex items-center gap-2 mb-2 flex-wrap">

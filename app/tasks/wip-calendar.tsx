@@ -15,6 +15,7 @@ import { DocCalendar, useCalSettings, calExtra, type CalDoc, type CalExtra } fro
 import { r2ImageUrl } from "@/lib/r2-image";
 import { todayBangkok } from "@/lib/date";
 import type { CreativeTask } from "./data";
+import { STATUS_META } from "@/lib/creative-tasks";
 import dynamic from "next/dynamic";
 
 // แท็บ "ปฏิทินคอนเทนต์" + การ์ดเทรนด์ (สเปก 2 · 2026-12-06) — โหลดเมื่อใช้ (ไม่หน่วงกระดาน WIP)
@@ -125,6 +126,7 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
     return { id: x.id, no: x.task_no ?? null, label: x.title || x.task_no || "—", title: `${x.task_no ?? ""} ${x.title}`.trim(), date: due,
       color: due < today ? OVERDUE : (x.brand_color as string) || "#6366f1", image: img ? r2ImageUrl(img, 60) : null,
       longLabel: x.title || null,
+      meta: { person: x.assignee_label || null, personColor: personHex(x.assignee_id), brand: x.brand_label || null, status: (STATUS_META as Record<string, { label: string } | undefined>)[x.status]?.label ?? x.status },
       colors: { status: STATUS_HEX[x.status] ?? "#94a3b8", brand: (x.brand_color as string) || "#94a3b8", person: personHex(x.assignee_id), urgency: URGENCY_HEX[x.priority] ?? "#64748b" } };
   }), [withDue, today]);
 
