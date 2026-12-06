@@ -190,10 +190,17 @@ export function TiktokCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
         <div className="mb-2 text-xs font-medium text-slate-600">
           ตัวเลือก & ราคา ({pv.variants.length.toLocaleString()} SKU{pv.dims.length ? ` · ชั้น: ${pv.dims.map((d) => `${d.name} (${d.values.length})`).join(" · ")}` : " · ตัวเลือกเดียว"} · สต๊อกในร่าง {pv.stock.qty} ชิ้น/ตัวเลือก)
         </div>
+        {/* ตัวเลือกที่ไม่มีรูป — เตือนก่อนส่ง (สเปก 6 ธ.ค. ส่วน 2 ข้อ 5) */}
+        {pv.variants.length > 1 && pv.variants.some((v) => !v.image_ref) && (
+          <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <Icon name="warning" className="mt-0.5 shrink-0" />
+            <span>{pv.variants.filter((v) => !v.image_ref).length.toLocaleString()} ตัวเลือกยังไม่มีรูป ({pv.variants.filter((v) => !v.image_ref).slice(0, 6).map((v) => v.code).join(", ")}) — TikTok จะไม่ใส่รูปตัวเลือกให้เลยทั้งชุด ถ้ามีตัวไหนไม่มีรูป · เพิ่มรูปให้ SKU ในระบบก่อน</span>
+          </div>
+        )}
         <div className="max-h-64 divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-100">
           {pv.variants.map((v) => (
             <div key={v.sku_id} className="grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 px-2 py-1.5 text-xs">
-              {v.image_ref ? <img src={listingImgSrc(v.image_ref, 96)} alt="" className="h-8 w-8 rounded object-cover" /> : <span className="h-8 w-8 rounded bg-slate-50" />}
+              {v.image_ref ? <img src={listingImgSrc(v.image_ref, 96)} alt="" className="h-8 w-8 rounded object-cover" /> : <span className="flex h-8 w-8 items-center justify-center rounded border border-dashed border-rose-300 text-[9px] text-rose-500">ไม่มีรูป</span>}
               <div className="min-w-0"><div className="truncate font-mono">{v.code}</div><div className="truncate text-slate-500">{Object.values(v.attrs).join(" · ") || "—"}</div></div>
               <div className="text-right leading-tight">
                 <span className={v.price ? "font-medium" : "text-rose-600"}>{v.price ? `${baht(v.price)}฿` : "ไม่มีราคา"}</span>

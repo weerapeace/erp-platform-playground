@@ -42,7 +42,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
   {
     key: "products", label: "สินค้า & สต๊อก", icon: "box", links: [
       { key: "catalog_shop", label: "สินค้าบนร้าน", hint: "ดูของบนร้านแบบหลังร้าน", href: "/master/platform-catalog?view=shop", icon: "store", perm: "products.platforms.view" },
-      { key: "match", label: "จับคู่สินค้า", hint: "ของบนร้าน ↔ สินค้าในระบบ", href: "/master/platform-catalog", icon: "link", perm: "products.platforms.view" },
+      { key: "match", label: "จับคู่สินค้า", hint: "ของบนร้าน ↔ สินค้าในระบบ", href: "/master/platform-catalog?view=match", icon: "link", perm: "products.platforms.view" },
       { key: "cross", label: "เช็กข้ามร้าน", hint: "ลงครบทุกร้านไหม ราคาตรงไหม", href: "/master/platform-catalog?view=cross", icon: "table-view", perm: "products.platforms.view" },
       { key: "dupes", label: "สินค้าซ้ำ", hint: "1 รุ่นลงซ้ำหลายรายการ", href: "/master/platform-catalog?view=dupes", icon: "documents", perm: "products.platforms.view" },
       { key: "shop_cats", label: "หมวดในร้าน", hint: "จัดหมวดในหน้าร้าน", href: "/master/platform-catalog?view=cats", icon: "folder", perm: "products.platforms.view" },
@@ -286,7 +286,7 @@ export function buildPortalTodos(t: PortalTotals, shops: readonly PortalShop[], 
     today.returns_open == null && today.cases_open == null ? null : { key: "returns", label: "ปัญหา / คืนของ", hint: retHint || "ยังไม่ปิดเคส", count: (today.returns_open ?? 0) + (today.cases_open ?? 0), href: today.returns_open || !today.cases_open ? "/order-ops/returns" : "/order-ops/after-sales", perm: "order_ops.view", tone: today.returns_overdue ? "danger" : "warning" },
     { key: "reconnect", label: "ร้านต้องเชื่อมใหม่", hint: expired ? `หมดอายุแล้ว ${expired} ร้าน` : `กุญแจร้านเหลือไม่เกิน ${RECONNECT_WARN_DAYS} วัน`, count: reconnect, href: "/admin/platform-accounts", perm: "products.platforms.manage_accounts", tone: expired ? "danger" : "warning" },
     t.price_low == null ? null : { key: "price_low", label: "ราคาบนร้าน ฿1 หรือต่ำกว่า", hint: "เปิดขายอยู่ — เช็กว่าตั้งใจไหม", count: t.price_low, href: "#price-low", perm: null, tone: "danger" },
-    t.unmatched == null ? null : { key: "unmatched", label: "ยังไม่จับคู่สินค้า", hint: "ของบนร้านที่ยังไม่รู้ว่าเป็นตัวไหนในระบบ", count: t.unmatched, href: "/master/platform-catalog", perm: "products.platforms.view", tone: "neutral" },
+    t.unmatched == null ? null : { key: "unmatched", label: "ยังไม่จับคู่สินค้า", hint: "ของบนร้านที่ยังไม่รู้ว่าเป็นตัวไหนในระบบ", count: t.unmatched, href: "/master/platform-catalog?view=match", perm: "products.platforms.view", tone: "neutral" },
     t.dupes == null ? null : { key: "dupes", label: "สินค้าซ้ำบนร้าน", hint: "1 รุ่นลงซ้ำหลายรายการ (กลุ่ม)", count: t.dupes, href: "/master/platform-catalog?view=dupes", perm: "products.platforms.view", tone: "neutral" },
     { key: "stale", label: "ร้านที่ข้อมูลเก่า", hint: "ยังไม่มี API — ใช้การนำเข้าไฟล์", count: stale, href: "/admin/platform-accounts", perm: "products.platforms.view", tone: "neutral" },
   ];

@@ -9,12 +9,13 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchAllPages } from "@/lib/fetch-all";
-import { duplicateCounts, isGoneStatus, LIVE_LISTING_OR, summarizeListing, type NotListedMaybe, type ListingCardSummary, type ShopBrandSummary, type ShopCategory, type ShopItem, type ShopParent } from "@/lib/platform-listing-health";
+import { duplicateCounts, isGoneStatus, LIVE_LISTING_OR, shopUpdatedAt, summarizeListing, type NotListedMissing, type NotListedMaybe, type ListingCardSummary, type ShopBrandSummary, type ShopCategory, type ShopItem, type ShopParent } from "@/lib/platform-listing-health";
 import { erpSkuPrices, expectedLinePrice, linePriceDiff, matchShopVariants, shopVariantsOf, variantLookupCodes, type ListingVariantsResponse, type SkuLite } from "@/lib/platform-variant-match";
 import { lineEditStateFromRaw, listingHistoryText, type ListingDetailResponse } from "@/lib/line-listing-edit";
 import { lineOptionStructure } from "@/lib/line-variant-structure";
 import { giftFromLine } from "@/lib/line-gift";
 import { computeMatchSuggestions } from "@/lib/platform-match-server";
+import { loadSkuStock } from "@/lib/sku-stock";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const CHUNK = 200;   // .in() ยาวเกินจะโดนตัด/ช้า → ถามเป็นชุด
@@ -205,7 +206,7 @@ export async function loadListingSummaries(admin: Admin, platformId: string, pla
   const out: Record<string, ListingCardSummary> = {};
   for (const r of rows) {
     const s = summarizeListing(platformCode, rawSlice(r), r.price != null ? Number(r.price) : null, r.status);
-    out[r.id] = { image: s.image, imageKnown: s.imageKnown, stock: s.stock, display: s.display, price: s.price, salePrice: s.salePrice, variants: s.variants, state: s.state, erpPriceDiff: null, erpFullDiff: null };
+    out[r.id] = { image: s.image, imageKnown: s.imageKnown, stock: s.stock, display: s.display, price: s.price, salePrice: s.salePrice, variants: s.variants, state: s.state, erpPriceDiff: null, erpFullDiff: null, shopUpdatedAt: shopUpdatedAt(platformCode, rawSlice(r)) };
   }
   if (platformCode === "line_shopping") {
     // ตัวที่ไม่อยู่บนร้านแล้วไม่ต้องเทียบราคา (ส่งราคาไปไม่ได้อยู่ดี)
@@ -282,6 +283,7 @@ export async function loadShopView(admin: Admin, platformId: string, platformCod
       open_task_list: r.matched_parent_sku_id ? taskLists.get(r.matched_parent_sku_id) : undefined,
       // ของขวัญ (LINE เท่านั้น · ไม่มีข้อมูล = null) — กอง "ยังไม่เปิดของขวัญ"
       gift_on: platformCode === "line_shopping" && r.line?.giftOption != null ? r.line.giftOption !== "NO_GIFT" : null,
+      shop_updated_at: shopUpdatedAt(platformCode, rawSlice(r)),
     };
   });
 
@@ -302,12 +304,60 @@ export async function loadShopView(admin: Admin, platformId: string, platformCod
 
   return {
     items,
-    not_listed: notListedRows ? notListedRows.map(toParent) : null,
+    not_listed: notListedRows ? await enrichNotListed(admin, platformId, notListedRows.map(toParent)) : null,
     no_image: noCoverRows ? noCoverRows.map(toParent) : null,
     last_imported_at: last,
     shop_ref: shopRef,
     categories,
   };
+}
+
+/**
+ * แท็บ "ยังไม่ลง" (สเปก 6 ธ.ค. ส่วน 2 ข้อ 4): เติมราคากลางต่ำสุด · สต๊อกพร้อมขาย · สิ่งที่ขาด · ตั้ง "ไม่ลงร้านนี้" ไว้ไหม
+ * สิ่งที่ขาด = ชุดย่อของ lib/parent-health (ไม่มี SKU เปิดขาย / รูป / ราคา / หมวดกลาง / น้ำหนัก)
+ * ตั้งไม่ลงร้านนี้ = platform_listing_skips (ยังไม่ถูกเอากลับ) → ส่งกลับด้วย skipped: true (หน้าจอแยกกองเอง ไม่นับในจำนวน)
+ * พังส่วนไหน = ส่งรายการเดิมกลับ (ไม่ทำให้แท็บว่าง)
+ */
+async function enrichNotListed(admin: Admin, platformId: string, parents: ShopParent[]): Promise<ShopParent[]> {
+  if (!parents.length) return parents;
+  try {
+    const ids = parents.map((p) => p.id);
+    type SkuRow = { id: string; parent_sku_id: string; list_price: number | null };
+    const [skuParts, weightParts, skipRows] = await Promise.all([
+      Promise.all(chunks(ids).map((part) => fetchAllPages<SkuRow>((from, to) => admin.from("skus_v2").select("id, parent_sku_id, list_price")
+        .in("parent_sku_id", part).eq("is_active", true).not("sale_ok", "is", false).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: SkuRow[] | null; error: unknown }>))),
+      Promise.all(chunks(ids).map(async (part) => ((await admin.from("parent_skus_v2").select("id, weight_g").in("id", part)).data ?? []) as { id: string; weight_g: number | null }[])),
+      fetchAllPages<{ parent_sku_id: string; reason: string | null }>((from, to) => admin.from("platform_listing_skips").select("parent_sku_id, reason")
+        .eq("platform_id", platformId).is("deleted_at", null).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: { parent_sku_id: string; reason: string | null }[] | null; error: unknown }>),
+    ]);
+    const skus = skuParts.flat();
+    const stock = await loadSkuStock(admin, skus.map((s) => s.id));
+    const weight = new Map(weightParts.flat().map((w) => [w.id, Number(w.weight_g) || 0]));
+    const skip = new Map(skipRows.map((s) => [s.parent_sku_id, s.reason]));
+    const by = new Map<string, { n: number; noPrice: number; min: number | null; stock: number }>();
+    for (const s of skus) {
+      const a = by.get(s.parent_sku_id) ?? { n: 0, noPrice: 0, min: null, stock: 0 };
+      const price = Number(s.list_price);
+      a.n++;
+      if (price > 0) a.min = a.min == null ? price : Math.min(a.min, price); else a.noPrice++;
+      const st = stock.get(s.id);
+      if (st) a.stock += Math.max(0, st.onHand - st.reserved);
+      by.set(s.parent_sku_id, a);
+    }
+    return parents.map((p) => {
+      const a = by.get(p.id);
+      const missing: NotListedMissing[] = [];
+      if (!a?.n) missing.push("no_sku");
+      if (p.image_state === "none") missing.push("no_image");
+      if (a?.n && a.noPrice > 0) missing.push("no_price");
+      if (!p.category_id) missing.push("no_category");
+      if (!(weight.get(p.id)! > 0)) missing.push("no_weight");
+      return { ...p, price_min: a?.min ?? null, stock: a ? a.stock : null, missing, skipped: skip.has(p.id), skip_reason: skip.get(p.id) ?? null };
+    });
+  } catch (e) {
+    console.warn("[platform-shop-view] เติมข้อมูลแท็บยังไม่ลงไม่สำเร็จ:", (e as Error).message);
+    return parents;
+  }
 }
 
 /** รหัส/ลิงก์ร้านของบัญชีร้าน — แบรนด์ที่เลือก · ไม่เลือกแบรนด์ = ใช้ได้เมื่อร้านนี้มีบัญชีเดียว */

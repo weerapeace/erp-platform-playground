@@ -77,6 +77,7 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
   const setPrice = (v: VariantTableRow, raw: string) => { const n = Number(raw); setEdit((e) => ({ ...e, price: { ...e.price, [v.sku_id]: raw.trim() && n > 0 ? n : null } })); };
   const setName = (v: VariantTableRow, name: string) => setEdit((e) => ({ ...e, name: { ...e.name, [v.sku_id]: name === v.color_base ? "" : name } }));
   const resetImg = (v: VariantTableRow) => { const nm = nameOf(v); const same = rows.filter((x) => nameOf(x) === nm); setEdit((e) => ({ ...e, img: { ...e.img, ...Object.fromEntries(same.map((x) => [x.sku_id, ""])) } })); };
+  const noImgRows = rows.filter((v) => imgsOf(v).length === 0);
   const badPrice = rows.some((v) => { const p = priceOf(v); return p != null && !Number.isInteger(p); });
 
   const save = () => {
@@ -127,13 +128,14 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
       ? (refs[0] ? thumb(refs[0], 0, "h-10 w-10") : <span className="flex h-10 w-10 items-center justify-center rounded border border-dashed border-rose-300 text-[10px] text-rose-500">ไม่มีรูป</span>)
       : refs.length
         ? <div className="flex flex-wrap gap-1">{refs.map((r, i) => thumb(r, i, "h-8 w-8"))}{!!v.images_more && <span className="flex h-8 items-center px-1 text-[11px] text-slate-400">+{v.images_more}</span>}</div>
-        : <span className="text-[11px] text-slate-400">ไม่มีรูป</span>;
+        : <span className="flex h-8 items-center rounded border border-dashed border-rose-300 px-1.5 text-[11px] text-rose-500">ไม่มีรูป</span>;
     return (
       <div className="relative min-w-0">
         {canEdit && onImageClick ? (
           <button type="button" onClick={() => onImageClick(v)} title={imageTitle ?? "เลือกรูป"} className={`block rounded p-0.5 text-left ${imgCustom(v) ? "ring-2 ring-violet-400" : "hover:bg-violet-50"}`}>{body}</button>
         ) : body}
         {imageMode === "single" && canEdit && imgCustom(v) && <button type="button" onClick={() => resetImg(v)} title="กลับไปใช้รูปอัตโนมัติ (ปก SKU)" aria-label="กลับไปใช้รูปอัตโนมัติ" className="absolute -right-1.5 -top-1.5 rounded-full bg-white p-0.5 text-[10px] text-slate-500 shadow hover:text-slate-800"><Icon name="cancel" /></button>}
+        {imageMode === "all" && refs.length > 0 && <span className="mt-0.5 block text-[10px] text-slate-400">ส่ง {refs.length.toLocaleString()} รูป{v.images_more ? <span className="text-amber-700"> · ตัดออก {v.images_more.toLocaleString()} รูป (เกินที่ร้านรับ)</span> : null}</span>}
         {imageMode === "all" && v.image_custom && <span className="mt-0.5 block text-[10px] text-violet-700">เลือกเอง</span>}
       </div>
     );
@@ -152,6 +154,17 @@ export function ListingVariantTable({ rows, platformName, colorLabel, otherLabel
         ) : anyCustom ? <button type="button" disabled={saving} onClick={onRevertAll} className="h-7 rounded-md border border-slate-200 px-2 text-xs hover:bg-slate-50">กลับไปใช้ค่าจากระบบทั้งหมด</button> : null)}
       </div>
       {header}
+      {/* ตัวเลือกที่ไม่มีรูป — เตือนก่อนส่ง (สเปก 6 ธ.ค. ส่วน 2 ข้อ 5) · Shopee/TikTok ทิ้งรูปตัวเลือกทั้งชุดถ้ามีตัวไหนไม่มีรูป */}
+      {noImgRows.length > 0 && (
+        <div className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <Icon name="warning" className="mt-0.5 shrink-0" />
+          <span>
+            {noImgRows.length.toLocaleString()} ตัวเลือกยังไม่มีรูป ({noImgRows.slice(0, 6).map((v) => v.code).join(", ")}{noImgRows.length > 6 ? " …" : ""}) —{" "}
+            {imageMode === "single" ? `${platformName} จะไม่ใส่รูปตัวเลือกให้เลยทั้งชุด ถ้ามีตัวไหนไม่มีรูป` : "ตัวเลือกนี้จะขึ้นร้านโดยไม่มีรูป"}
+            {canEdit && onImageClick ? " · กดช่องรูปเพื่อเลือก" : " · เพิ่มรูปให้ SKU ในระบบก่อน"}
+          </span>
+        </div>
+      )}
       {/* PC: ตาราง */}
       <div className="hidden max-h-96 overflow-auto rounded-lg border border-slate-100 sm:block">
         <table className="w-full text-xs">

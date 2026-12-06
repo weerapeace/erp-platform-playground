@@ -9,8 +9,8 @@
  *   กองปัญหา (ไม่มีรูป/ซ้ำ/ยังไม่จับคู่/ของขวัญ) นับเฉพาะตัวที่ขายอยู่ (ข้อ 1)
  * โชว์เฉพาะกองที่มีของ (กองว่าง = ไม่ต้องทำ ไม่ต้องรก) · กดกองที่เลือกอยู่ซ้ำ = กลับไป "สินค้าที่ขายอยู่"
  */
-import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
-import { SHOP_QUEUES, inShopQueue, inShopTab, type ShopItem, type ShopParent, type ShopQueue, type ShopTab } from "@/lib/platform-listing-health";
+import { StatFilterCards, StatFilterDropdown, type StatFilterCard } from "@/components/stat-filter-cards";
+import { SHOP_QUEUES, SHOP_TABS, inShopQueue, inShopTab, type ShopItem, type ShopParent, type ShopQueue, type ShopTab } from "@/lib/platform-listing-health";
 
 /** กองของรายการบนร้าน + กอง "ไม่มีรูปในระบบ" (เป็นสินค้าของเรา) · none = ไม่กรองกอง (ใช้แท็บ) */
 export type QueueKey = ShopQueue | "noimg_erp" | "none";
@@ -22,7 +22,7 @@ const TAB_CARDS: { tab: ShopTab; label: string; hint: string }[] = [
 ];
 const tabKey = (t: ShopTab) => `tab:${t}`;
 
-export function ShopQueues({ items, noImage, value, tab, onChange, onPickTab, compact = false }: {
+export function ShopQueues({ items, noImage, value, tab, onChange, onPickTab, compact = false, dropdown = false }: {
   items: ShopItem[];
   /** สินค้าแบรนด์นี้ที่ไม่มีรูปปก (null = ยังไม่ได้เลือกแบรนด์) */
   noImage: ShopParent[] | null;
@@ -31,6 +31,8 @@ export function ShopQueues({ items, noImage, value, tab, onChange, onPickTab, co
   tab: ShopTab;
   onChange: (k: QueueKey) => void;
   onPickTab: (t: ShopTab) => void;
+  /** ยุบเป็นปุ่ม dropdown ตัวเดียว (StatFilterDropdown · สเปก 6 ธ.ค. ส่วน 2 ข้อ 3) — กองสีแดงมีของ = จุดแดงบนปุ่ม */
+  dropdown?: boolean;
   /** การ์ดแถวเดียวแบบเตี้ย (StatFilterCards compact) */
   compact?: boolean;
 }) {
@@ -38,10 +40,14 @@ export function ShopQueues({ items, noImage, value, tab, onChange, onPickTab, co
   const noneImg = noImage?.filter((p) => p.image_state === "none").length ?? 0;
   const skuOnly = noImage?.filter((p) => p.image_state === "sku_only").length ?? 0;
 
+  // แบบ dropdown = ไม่มีแถบแท็บแยกแล้ว → ใส่ทุกสถานะ (หมด/ปิดขาย/รอตรวจ…) ในรายการเดียว · กองที่ชื่อซ้ำสถานะ (ยังไม่จับคู่) ใช้กองแทน
+  const tabCards = dropdown
+    ? SHOP_TABS.filter((t) => t.key !== "notlisted" && !SHOP_QUEUES.some((q) => q.key === t.key)).map((t) => ({ tab: t.key, label: TAB_CARDS.find((c) => c.tab === t.key)?.label ?? t.label, hint: TAB_CARDS.find((c) => c.tab === t.key)?.hint }))
+    : TAB_CARDS;
   const cards: StatFilterCard[] = [
-    ...TAB_CARDS.map((c) => ({ key: tabKey(c.tab), label: c.label, value: items.filter((it) => inShopTab(it, c.tab)).length, hint: c.hint, keep: true })),
+    ...tabCards.map((c) => { const n = items.filter((it) => inShopTab(it, c.tab)).length; return { key: tabKey(c.tab), label: c.label, value: n, hint: c.hint, keep: c.tab === "selling" || c.tab === "all" }; }),
     ...counts.filter((q) => q.n > 0).map((q) => ({
-      key: q.key, label: q.label, value: q.n, tone: q.tone === "neutral" ? "neutral" as const : q.tone, hint: q.why,
+      key: q.key, label: q.label, value: q.n, tone: q.tone === "neutral" ? "neutral" as const : q.tone, hint: q.why, alert: q.tone === "danger",
     })),
   ];
   if (noneImg + skuOnly > 0) {
@@ -49,10 +55,13 @@ export function ShopQueues({ items, noImage, value, tab, onChange, onPickTab, co
   }
   // ไม่ได้เลือกกอง → ติดสีการ์ดแท็บ (ถ้าแท็บที่เลือกในแถบซ้ายไม่ใช่ ขายอยู่/ทั้งหมด = ไม่มีใบไหนติดสี)
   const selected = value !== "none" ? value : tabKey(tab);
-  return (
-    <StatFilterCards cards={cards} value={selected} compact={compact}
-      onChange={(k) => (k.startsWith("tab:") ? onPickTab(k.slice(4) as ShopTab) : onChange(k as QueueKey))} />
-  );
+  // แบบ dropdown: แท็บที่เลือกจากแถบซ้าย (เช่น หมด/รอตรวจ) ไม่มีในรายการ → เติมให้ ปุ่มจะได้บอกตรงกับที่แสดงอยู่
+  if (dropdown && value === "none" && !cards.some((c) => c.key === selected) && tab !== "notlisted") {
+    cards.splice(2, 0, { key: selected, label: SHOP_TABS.find((t) => t.key === tab)?.label ?? tab, value: items.filter((it) => inShopTab(it, tab)).length, keep: true });
+  }
+  const pick = (k: string) => (k.startsWith("tab:") ? onPickTab(k.slice(4) as ShopTab) : onChange(k as QueueKey));
+  if (dropdown) return <StatFilterDropdown label="แสดง" cards={cards} value={selected} onChange={pick} />;
+  return <StatFilterCards cards={cards} value={selected} compact={compact} onChange={pick} />;
 }
 
 /** คำอธิบายของกอง (โชว์เหนือตารางตอนเลือกกอง) */

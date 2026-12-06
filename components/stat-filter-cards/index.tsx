@@ -24,7 +24,10 @@ export type StatFilterCard = {
   hint?: ReactNode;
   /** โชว์แม้เป็น 0 (ปกติการ์ดที่เป็น 0 ซ่อน) */
   keep?: boolean;
+  /** เรื่องที่ต้องรีบแก้ — แบบ dropdown (StatFilterDropdown) โชว์จุดแดงบนปุ่มเมื่อตัวเลข > 0 */
+  alert?: boolean;
 };
+export { StatFilterDropdown } from "./dropdown";
 
 const TONE: Record<StatTone, { label: string; on: string }> = {
   neutral: { label: "text-slate-500", on: "border-slate-400 ring-slate-300 bg-slate-50" },

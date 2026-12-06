@@ -30,9 +30,11 @@ import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { listingLinks } from "@/lib/platform-links";
 import { Popover } from "@/components/popover";
+import { StatFilterDropdown, type StatFilterCard } from "@/components/stat-filter-cards";
 import type { ParentSkuPickerValue } from "@/components/pickers";
 import {
-  DEFAULT_SHOP_TAB, SHOP_STATE_LABEL, SHOP_TABS, compareListedOrder, inShopQueue, inShopTab, notListedTrustworthy, shopStateOf,
+  DEFAULT_SHOP_TAB, NOT_LISTED_MISSING_LABEL, SHOP_STATE_LABEL, SHOP_TABS, compareListedOrder, inShopQueue, inShopTab, notListedGroup, notListedTrustworthy, shopStateOf,
+  type NotListedGroup,
   type OpenTaskRef, type ShopItem, type ShopParent, type ShopTab, type ShopViewResponse,
 } from "@/lib/platform-listing-health";
 import { ShopQueues, queueLabel, queueWhy, type QueueKey } from "./shop-queues";
@@ -120,7 +122,23 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   const error = swr.error ? (swr.error.message || "โหลดข้อมูลไม่สำเร็จ") : null;
   const reload = swr.revalidate;
   const load = useCallback(() => { void reload(true); }, [reload]);
-  const [tab, setTab] = useUserPref<ShopTab>("platform_catalog_shop_tab_v2", DEFAULT_SHOP_TAB, parseShopTab);
+  const [tabPref, setTabPref] = useUserPref<ShopTab>("platform_catalog_shop_tab_v2", DEFAULT_SHOP_TAB, parseShopTab);
+  // แท็บ "ยังไม่ลง" (สเปก 6 ธ.ค. ส่วน 2 ข้อ 4) แยกจากสถานะที่จำต่อคน — ผูกกับ URL ?view=notlisted (ลิงก์ตรงได้ · รีเฟรชแล้วอยู่ที่เดิม · ไม่จำข้ามการเปิดหน้า)
+  const [nlOn, setNlOn] = useState(false);
+  useEffect(() => { try { setNlOn(new URLSearchParams(window.location.search).get("view") === "notlisted"); } catch { /* ไม่มี URL */ } }, []);
+  const tab: ShopTab = nlOn ? "notlisted" : (tabPref === "notlisted" ? DEFAULT_SHOP_TAB : tabPref);
+  const setTab = useCallback((t: ShopTab) => {
+    const on = t === "notlisted";
+    setNlOn(on);
+    if (!on) setTabPref(t);
+    try {
+      const u = new URL(window.location.href);
+      if (on) u.searchParams.set("view", "notlisted"); else if (u.searchParams.get("view") === "notlisted") u.searchParams.delete("view");
+      window.history.replaceState(window.history.state, "", u.toString());
+    } catch { /* เขียน URL ไม่ได้ก็ไม่เป็นไร */ }
+  }, [setTabPref]);
+  const [nlGroup, setNlGroup] = useState<"" | NotListedGroup>("");   // กองในแท็บยังไม่ลง ("" = ทั้งหมดที่ยังไม่ลง ไม่รวมที่ตั้งใจไม่ลง)
+  const [skipBusy, setSkipBusy] = useState(false);
   const [queue, setQueue] = useState<QueueKey>("none");
   const [q, setQ] = useState("");
   const [sort, setSort] = useUserPref<SortKey>("platform_catalog_shop_sort", "listed_desc", parseSort);
@@ -172,7 +190,14 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   // ชิปหมวดกลาง → กรองทั้งการ์ดกองงาน แท็บ และตาราง
   const inCat = useCallback((id: string | null) => !cat || (cat === "__none" ? !id : id === cat), [cat]);
   const items = useMemo(() => allItems.filter((it) => inCat(it.category_id)), [allItems, inCat]);
-  const notListed = useMemo(() => data?.not_listed ? data.not_listed.filter((p) => inCat(p.category_id)) : null, [data, inCat]);
+  const notListedAll = useMemo(() => data?.not_listed ? data.not_listed.filter((p) => inCat(p.category_id)) : null, [data, inCat]);
+  // ยังไม่ลง = ไม่นับตัวที่ตั้ง "ไม่ลงร้านนี้" · กอง พร้อมลง / ขาดข้อมูล / ตั้งใจไม่ลง
+  const nlCounts = useMemo(() => {
+    const c = { ready: 0, missing: 0, skipped: 0 };
+    for (const p of notListedAll ?? []) c[notListedGroup(p)]++;
+    return c;
+  }, [notListedAll]);
+  const notListed = useMemo(() => notListedAll ? notListedAll.filter((p) => (nlGroup ? notListedGroup(p) === nlGroup : !p.skipped)) : null, [notListedAll, nlGroup]);
   const noImage = useMemo(() => data?.no_image ? data.no_image.filter((p) => inCat(p.category_id)) : null, [data, inCat]);
 
   // โหมดตาราง: รายการบนร้าน หรือ สินค้าของเรา (แท็บยังไม่ลง / กองไม่มีรูปในระบบ)
@@ -210,7 +235,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   const pageParents = shownParents.slice((page - 1) * pageSize, page * pageSize);
 
   const tabCount = (t: ShopTab): number | null => {
-    if (t === "notlisted") return notListed ? notListed.length : null;
+    if (t === "notlisted") return notListedAll ? nlCounts.ready + nlCounts.missing : null;
     // ไฟล์ export ไม่มีสถานะ → หมด/ปิดขาย/รอตรวจ ไม่รู้ ("?") · "ขายอยู่" นับตัวที่ไม่รู้สถานะด้วย (ไม่รู้ก็ไม่ซ่อน)
     if (noData && (t === "out" || t === "hidden" || t === "review")) return null;
     return items.filter((it) => inShopTab(it, t)).length;
@@ -218,6 +243,26 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   const pickTab = (t: ShopTab) => { setTab(t); setQueue("none"); setPage(1); setSelected(new Set()); };
   // เลือกกอง: ไม่เปลี่ยนแท็บที่จำไว้ (กองกรองแทนแท็บอยู่แล้ว) · ยกเว้นอยู่แท็บ "ยังไม่ลง" (เป็นสินค้าของเรา ไม่ใช่รายการบนร้าน)
   const pickQueue = (k: QueueKey) => { setQueue(k); if (tab === "notlisted") setTab(DEFAULT_SHOP_TAB); setPage(1); setSelected(new Set()); };
+  const filtersOn = queue !== "none" || !!cat || (tab !== DEFAULT_SHOP_TAB && tab !== "notlisted") || (tab === "notlisted" && !!nlGroup);
+  const clearFilters = () => { setQueue("none"); setCat(""); setNlGroup(""); if (tab !== "notlisted") setTab(DEFAULT_SHOP_TAB); setPage(1); setSelected(new Set()); };
+
+  // ---------- ไม่ลงร้านนี้ (platform_listing_skips · ย้อนได้จากแจ้งผลมุมจอ) ----------
+  const setSkip = async (ids: string[], skip: boolean, undo = true) => {
+    if (!ids.length || skipBusy) return;
+    setSkipBusy(true);
+    try {
+      const j = await apiFetch("/api/platform-catalog/listing-skips", { method: skip ? "POST" : "DELETE", body: JSON.stringify({ platform_id: platformId, parent_sku_ids: ids }) }).then((r) => r.json()) as { error?: string | null };
+      if (j.error) { toast.error(j.error); return; }
+      // อัปเดตในหน้าเลย ไม่ต้องโหลดใหม่
+      const d = peekSWR<ShopViewResponse>(swrKey);
+      const idSet = new Set(ids);
+      if (swrKey && d?.not_listed) mutateSWR<ShopViewResponse>(swrKey, { ...d, not_listed: d.not_listed.map((p) => (idSet.has(p.id) ? { ...p, skipped: skip } : p)) });
+      setSelected(new Set());
+      const msg = skip ? `ตั้ง "ไม่ลงร้านนี้" ${ids.length.toLocaleString()} สินค้า — ไม่นับใน "ยังไม่ลง" แล้ว` : `เอากลับมานับใน "ยังไม่ลง" ${ids.length.toLocaleString()} สินค้า`;
+      if (undo) toast.action(msg, "ย้อนกลับ", () => void setSkip(ids, !skip, false)); else toast.success(msg);
+    } catch { toast.error("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"); }
+    finally { setSkipBusy(false); }
+  };
 
   // ---------- สร้างงาน ----------
   const pickerOf = (id: string, code: string | null, name: string | null, coverKey: string | null): ParentSkuPickerValue =>
@@ -303,7 +348,7 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
   };
   const parentActs = (p: ShopParent) => (
     <span className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-      {canAdd && tab === "notlisted" && (
+      {canAdd && tab === "notlisted" && !p.skipped && (
         <button type="button" onClick={() => { setCopySources(undefined); setAddFor([{ id: p.id, code: p.code, name: p.name }]); }} title="ลงสินค้านี้ขึ้นร้าน (ตัวช่วยลงสินค้า)"
           className="h-7 px-2 text-xs text-white bg-violet-600 rounded-md hover:bg-violet-700 inline-flex items-center gap-1 whitespace-nowrap">
           <Icon name="upload" />ลงร้าน
@@ -314,6 +359,9 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
           <div className="text-xs text-slate-700">
             {canCreateTask && <button type="button" onClick={() => { close(); setTaskFor([pickerOf(p.id, p.code, p.name, p.cover_key)]); }} className={menuItem}><Icon name="add" />สร้างงาน</button>}
             <a href={`/master/parent-skus?open=${encodeURIComponent(p.id)}`} target="_blank" rel="noopener noreferrer" onClick={close} className={menuItem}><Icon name="open" />เปิดสินค้าในระบบ</a>
+            {canAdd && tab === "notlisted" && (p.skipped
+              ? <button type="button" disabled={skipBusy} onClick={() => { close(); void setSkip([p.id], false); }} className={menuItem}><Icon name="refresh" />เอากลับมานับ</button>
+              : <button type="button" disabled={skipBusy} onClick={() => { close(); void setSkip([p.id], true); }} className={menuItem} title={`ไม่นับใน "ยังไม่ลง" ของร้านนี้ · ย้อนได้`}><Icon name="hide" />ไม่ลงร้านนี้</button>)}
           </div>
         )}
       </Popover>
@@ -391,6 +439,25 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
       key: "img", header: "รูปในระบบ", width: "1.2fr",
       cell: (p) => <span className={`text-xs ${p.image_state === "none" ? "text-rose-600" : p.image_state === "sku_only" ? "text-amber-700" : "text-slate-500"}`}>{IMG_STATE_LABEL[p.image_state]}</span>,
     },
+    ...(tab === "notlisted" ? [
+      {
+        key: "price", header: "ราคา", width: "0.7fr", align: "right" as const,
+        cell: (p: ShopParent) => p.price_min != null ? <span className="tabular-nums">{baht(p.price_min)}</span> : <span className="text-slate-300">—</span>,
+      },
+      {
+        key: "stock", header: "สต๊อก", width: "0.6fr", align: "right" as const,
+        cell: (p: ShopParent) => p.stock == null ? <span className="text-slate-300">—</span>
+          : <span className={`tabular-nums ${p.stock <= 0 ? "text-rose-600" : ""}`}>{p.stock.toLocaleString()}</span>,
+      },
+      {
+        key: "ready", header: "ความพร้อม", width: "1.4fr",
+        cell: (p: ShopParent) => p.skipped
+          ? <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 border border-slate-200">ตั้งใจไม่ลง</span>
+          : !p.missing?.length
+          ? <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100">พร้อมลง</span>
+          : <span className="flex flex-wrap gap-1">{p.missing.map((m) => <span key={m} className="text-[11px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-100 whitespace-nowrap">{NOT_LISTED_MISSING_LABEL[m]}</span>)}</span>,
+      },
+    ] satisfies MiniColumn<ShopParent>[] : []),
     { key: "act", header: "", width: tab === "notlisted" ? "7.5rem" : "3rem", align: "right", locked: true, cell: (p) => parentActs(p) },
   ];
 
@@ -440,37 +507,50 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
       )}
 
       {statusList}
-      {data.categories.length > 0 && (
-        <div className="scrollbar-hide flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible">
-          <span className="shrink-0 text-xs text-slate-500 mr-0.5">หมวด</span>
-          {[{ id: "", name: "ทุกหมวด", n: catBase.length }, ...data.categories.map((c) => ({ id: c.id, name: c.name, n: catBase.filter((it) => it.category_id === c.id).length })),
-            ...(catBase.some((it) => !it.category_id) ? [{ id: "__none", name: "ไม่รู้หมวด (ยังไม่จับคู่)", n: catBase.filter((it) => !it.category_id).length }] : [])]
-            .filter((c) => c.id === "" || c.n > 0 || cat === c.id)   // หมวดที่เป็น 0 ซ่อน (กติกาเดียวกับการ์ดกลาง)
-            .map((c) => (
-            <button key={c.id || "all"} type="button" onClick={() => { setCat(c.id); setPage(1); setSelected(new Set()); }} aria-pressed={cat === c.id}
-              className={`h-7 px-2.5 rounded-full border text-xs whitespace-nowrap ${cat === c.id ? "bg-violet-50 border-violet-300 text-violet-800" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              {c.name} <span className="tabular-nums text-slate-400">{c.n.toLocaleString()}</span>
+      {/* แท็บบน: รายการบนร้าน | ยังไม่ลง (สเปก 6 ธ.ค. ส่วน 2 ข้อ 4) */}
+      <ScrollTabs activeKey={tab === "notlisted" ? "notlisted" : "shop"} className="border-b border-slate-200">
+        {[{ key: "shop", label: `สินค้าบน ${where}`, n: items.length as number | null }, { key: "notlisted", label: "ยังไม่ลง", n: tabCount("notlisted") }].map((t) => {
+          const on = (tab === "notlisted") === (t.key === "notlisted");
+          return (
+            <button key={t.key} type="button" data-tab-key={t.key} aria-pressed={on}
+              onClick={() => (t.key === "notlisted" ? pickTab("notlisted") : on ? undefined : pickTab(tabPref === "notlisted" ? DEFAULT_SHOP_TAB : tabPref))}
+              className={`px-3 py-2 text-sm whitespace-nowrap border-b-2 -mb-px ${on ? "border-violet-500 text-violet-700 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+              {t.label} <span className={`text-xs tabular-nums ${on ? "text-violet-500" : "text-slate-400"}`}>{t.n == null ? "?" : t.n.toLocaleString()}</span>
             </button>
-          ))}
-        </div>
-      )}
+          );
+        })}
+      </ScrollTabs>
 
-      <ShopQueues items={items} noImage={noImage} value={queue} tab={tab} onChange={pickQueue} onPickTab={pickTab} compact />
+      {/* ตัวกรองแบบ dropdown (ของกลาง StatFilterDropdown · สเปก 6 ธ.ค. ส่วน 2 ข้อ 3) */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tab === "notlisted" ? (
+          <StatFilterDropdown label="กลุ่ม" value={nlGroup || "all"} onChange={(k) => { setNlGroup(k === "all" ? "" : k as NotListedGroup); setPage(1); setSelected(new Set()); }}
+            cards={[
+              { key: "all", label: "ยังไม่ลงทั้งหมด", value: nlCounts.ready + nlCounts.missing, hint: "ไม่รวมตัวที่ตั้ง \"ไม่ลงร้านนี้\"", keep: true },
+              { key: "ready", label: "พร้อมลง", value: nlCounts.ready, tone: "success", hint: "มี SKU · รูป · ราคา · หมวด · น้ำหนักครบ" },
+              { key: "missing", label: "ขาดข้อมูล", value: nlCounts.missing, tone: "warning", hint: "ต้องเติมข้อมูลก่อนลงร้าน" },
+              { key: "skipped", label: "ตั้งใจไม่ลง", value: nlCounts.skipped, tone: "neutral", hint: "ตั้ง \"ไม่ลงร้านนี้\" ไว้ — เอากลับมานับได้", keep: true },
+            ] satisfies StatFilterCard[]} />
+        ) : (
+          <ShopQueues items={items} noImage={noImage} value={queue} tab={tab} onChange={pickQueue} onPickTab={pickTab} dropdown />
+        )}
+        {data.categories.length > 0 && (
+          <StatFilterDropdown label="หมวด" value={cat || "all"} onChange={(k) => { setCat(k === "all" ? "" : k); setPage(1); setSelected(new Set()); }}
+            cards={(() => {
+              const base: { category_id: string | null }[] = tab === "notlisted" ? (data.not_listed ?? []) : catBase;
+              return [
+                { key: "all", label: "ทุกหมวด", value: base.length, keep: true },
+                ...data.categories.map((c) => ({ key: c.id, label: c.name, value: base.filter((it) => it.category_id === c.id).length })),
+                ...(base.some((it) => !it.category_id) ? [{ key: "__none", label: "ไม่รู้หมวด (ยังไม่จับคู่)", value: base.filter((it) => !it.category_id).length }] : []),
+              ] satisfies StatFilterCard[];
+            })()} />
+        )}
+        {filtersOn && (
+          <button type="button" onClick={clearFilters} className="h-8 px-2.5 text-xs text-slate-600 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1"><Icon name="cancel" />ล้างตัวกรอง</button>
+        )}
+      </div>
 
       <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
-        {!statusSlot && <ScrollTabs activeKey={queueOn ? null : tab} className="border-b border-slate-200 px-1">
-          {SHOP_TABS.map((t) => {
-            const on = !queueOn && t.key === tab;
-            const n = tabCount(t.key);
-            if (t.key === "gone" && !n && !on) return null;   // ไม่อยู่บนร้านแล้ว: โชว์เฉพาะตอนมี (ล้างที่หน้าจับคู่)
-            return (
-              <button key={t.key} type="button" data-tab-key={t.key} onClick={() => pickTab(t.key)} aria-pressed={on}
-                className={`px-3 py-2.5 text-sm whitespace-nowrap border-b-2 -mb-px ${on ? "border-violet-500 text-violet-700 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
-                {t.label} <span className={`text-xs tabular-nums ${on ? "text-violet-500" : "text-slate-400"}`}>{n == null ? "?" : n.toLocaleString()}</span>
-              </button>
-            );
-          })}
-        </ScrollTabs>}
 
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5">
           {queueOn && (
@@ -555,6 +635,18 @@ export function PlatformShopView({ platformId, platformCode, brandId, brandName,
           )}
           {canPublish && selToHide.length > 0 && (
             <button type="button" disabled={disp.busy} onClick={() => disp.request(selToHide.map((it) => it.id), "hide", selToHide.map((it) => it.title || it.sku_code || ""))} className="h-8 px-3 text-sm rounded-lg border border-white/30 text-white hover:bg-white/10 disabled:opacity-50">ปิดขาย ({selToHide.length.toLocaleString()})</button>
+          )}
+          {canAdd && tab === "notlisted" && selParents.some((p) => !p.skipped) && (
+            <button type="button" disabled={skipBusy} onClick={() => void setSkip(selParents.filter((p) => !p.skipped).map((p) => p.id), true)} title={`ไม่นับใน "ยังไม่ลง" ของร้านนี้ · ย้อนได้`}
+              className="h-8 px-3 text-sm rounded-lg border border-white/30 text-white hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1.5">
+              <Icon name="hide" />ไม่ลงร้านนี้ ({selParents.filter((p) => !p.skipped).length.toLocaleString()})
+            </button>
+          )}
+          {canAdd && tab === "notlisted" && selParents.some((p) => p.skipped) && (
+            <button type="button" disabled={skipBusy} onClick={() => void setSkip(selParents.filter((p) => p.skipped).map((p) => p.id), false)}
+              className="h-8 px-3 text-sm rounded-lg border border-white/30 text-white hover:bg-white/10 disabled:opacity-50 inline-flex items-center gap-1.5">
+              <Icon name="refresh" />เอากลับมานับ ({selParents.filter((p) => p.skipped).length.toLocaleString()})
+            </button>
           )}
           {canAdd && tab === "notlisted" && selParents.length > 0 && (
             <button type="button" onClick={() => { setCopySources(undefined); setAddFor(selParents.map((p) => ({ id: p.id, code: p.code, name: p.name }))); }} className="h-8 px-3 text-sm rounded-lg bg-violet-500 text-white hover:bg-violet-400 inline-flex items-center gap-1.5">

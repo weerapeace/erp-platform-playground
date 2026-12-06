@@ -1,7 +1,7 @@
 "use client";
 
 // สินค้าบนแพลตฟอร์ม (Platform Catalog) — ดูว่าแต่ละร้านมีสินค้าอะไร แล้วจับคู่กับสินค้าในระบบเรา + ตั้งค่าส่งข้อมูล (field mapping)
-// หน้าหลัก: ปุ่มเลือกร้าน · การ์ดตัวเลขกดกรอง (StatFilterCards) · ตารางกลาง MiniTable · ยืนยัน/จับคู่ในแถว (MatchCandidates)
+// หน้าหลัก: ปุ่มเลือกร้าน · ตัวกรอง dropdown (StatFilterDropdown — การจับคู่ · สถานะบนร้าน) · ตารางกลาง MiniTable · ยืนยัน/จับคู่ในแถว (MatchCandidates)
 // โหมดจับคู่ทีละตัว: components/platform-catalog/match-workbench
 // เดาคู่: /api/platform-catalog/suggest (ของกลาง lib/platform-match-suggest) · บันทึก: /api/platform-catalog/match (+ประวัติ เดิม→ใหม่)
 // 🐛 เคยเจอ: เลือก Lazada แต่ตารางโชว์ของ Shopee — คำตอบของร้านเดิมที่มาช้ามาทับ → ทุกการโหลดมีเลขรอบ ทิ้งคำตอบของรอบเก่า
@@ -20,7 +20,8 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { StatFilterCards } from "@/components/stat-filter-cards";
+import { StatFilterDropdown, type StatFilterCard } from "@/components/stat-filter-cards";
+import { Popover } from "@/components/popover";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
@@ -38,7 +39,7 @@ import { FloatingDropdown } from "@/components/floating-dropdown";
 import type { AddWizardParent } from "@/components/platform-listing/add-to-platform-wizard";
 import { BrandGate, BrandAvatar } from "@/components/platform-catalog/brand-gate";
 import {
-  duplicateCounts, duplicateKey, countsAsDuplicate, discountPct, effectivePrice, priceFlags, isGoneStatus, shopStateOf, LOW_STOCK_MAX, PRICE_FLAG_LABEL,
+  duplicateCounts, duplicateKey, countsAsDuplicate, discountPct, effectivePrice, priceFlags, isGoneStatus, isClosedStale, shopStateOf, CLOSED_STALE_DAYS, LOW_STOCK_MAX, PRICE_FLAG_LABEL,
   type ListingCardSummary, type ListingSummariesResponse, type ShopBrandSummary, type ShopState,
 } from "@/lib/platform-listing-health";
 
@@ -71,11 +72,12 @@ type Listing = {
 };
 type Filter = "all" | ListingMatchStatus | "dup";
 // กรองตามสถานะบนร้าน (ใช้ร่วมกับการ์ดกรองสถานะจับคู่) — "หมดแต่ยังเปิดขาย" = ลูกค้าเห็นแต่ซื้อไม่ได้
-type ShopFilter = "" | "out" | "low" | "hidden" | "review" | "price";
+type ShopFilter = "" | "out" | "low" | "hidden" | "closed_stale" | "review" | "price";
 const SHOP_FILTERS: { key: Exclude<ShopFilter, "">; label: string; tip: string }[] = [
   { key: "out", label: "หมดแต่ยังเปิดขาย", tip: "ลูกค้าเห็นแต่ซื้อไม่ได้ — เติมสต๊อก หรือปิดขายไว้ก่อน" },
   { key: "low", label: `ใกล้หมด (≤${LOW_STOCK_MAX})`, tip: "เปิดขายอยู่ แต่เหลือรวมทุกตัวเลือกไม่เกิน 3 ชิ้น" },
   { key: "hidden", label: "ปิดขาย", tip: "ปิดขายบนร้านอยู่ — ตรวจว่าตั้งใจปิดไหม" },
+  { key: "closed_stale", label: `ปิดขายเกิน ${CLOSED_STALE_DAYS} วัน`, tip: `ปิดขายอยู่และร้านไม่ได้แก้สินค้าเกิน ${CLOSED_STALE_DAYS} วัน (วันที่จากร้าน · LINE/เว็บไม่บอกวันที่) — ถ้าเลิกขายแล้ว ตั้ง "เลิกขาย" ได้` },
   { key: "review", label: "รอตรวจ", tip: "ยังไม่ได้ข้อมูลจากร้าน (เช่น ระบบสร้างขึ้นร้านเองแต่ยังไม่ได้ดึงกลับ)" },
   { key: "price", label: "ราคาผิดปกติ", tip: "ลูกค้าจ่ายต่ำกว่า 10฿ · ลดเกิน 80% · หรือราคาที่ลูกค้าจ่ายบนร้านไม่ตรงกับที่ระบบจะส่ง (LINE ที่จับคู่แล้ว · แค่ราคาเต็มไม่ตรงไม่นับ)" },
 ];
@@ -104,10 +106,11 @@ type IgnorePatch = { match_ignored: boolean; match_ignore_reason: string | null;
 
 // มุมมอง: จับคู่ (เดิม · ค่าเริ่มต้นในแอปช่องทางขาย) / หน้าร้าน (แบบ Seller Center · เมนูในแอปจัดการงานเปิดด้วย ?view=shop)
 type PageView = "match" | "shop" | "cats" | "cross" | "dupes" | "trash";   // cats = หมวดในร้าน (components/platform-catalog/shop-category-planner) · cross = เช็กข้ามร้าน (cross-shop-view) · dupes = สินค้าซ้ำ (duplicates-view)
+// ค่าเริ่มต้น = หน้าร้าน ทุกครั้งที่เปิด (เจ้าของเลือกแบบ A 2026-12-06 · ไม่จำมุมมองล่าสุด) · ลิงก์ตรง ?view=match/cats/cross/dupes/trash · ?view=notlisted = หน้าร้านแท็บ "ยังไม่ลง"
 function readViewParam(): PageView {
-  if (typeof window === "undefined") return "match";
+  if (typeof window === "undefined") return "shop";
   const v = new URLSearchParams(window.location.search).get("view");
-  return v === "shop" ? "shop" : v === "cats" ? "cats" : v === "cross" ? "cross" : v === "dupes" ? "dupes" : v === "trash" ? "trash" : "match";
+  return v === "match" ? "match" : v === "cats" ? "cats" : v === "cross" ? "cross" : v === "dupes" ? "dupes" : v === "trash" ? "trash" : "shop";
 }
 // มุมมองในแถบซ้าย/ปุ่มตัวกรองมือถือ (ชุดเดียวกันทั้งสองที่)
 const PAGE_VIEWS: { v: PageView; icon: string; label: string }[] = [
@@ -250,7 +253,7 @@ export default function PlatformCatalogPage() {
     try { localStorage.setItem(SORT_LS, JSON.stringify({ k, d })); } catch { /* ไม่จำก็ได้ */ }
   }, []);
   // มุมมองหน้าร้าน — อ่านจาก URL ตอนเปิด · สลับแล้วเขียนกลับ URL (รีเฟรชแล้วอยู่มุมมองเดิม)
-  const [view, setViewState] = useState<PageView>("match");
+  const [view, setViewState] = useState<PageView>("shop");
   const [viewReady, setViewReady] = useState(false);
   const [shopReload, setShopReload] = useState(0);
   const [pickedBrand, setPickedBrand] = useState<ShopBrandSummary | null>(null);   // การ์ดที่เลือกจากหน้าเลือกแบรนด์ (ใช้โลโก้บนหัวหน้า)
@@ -259,7 +262,7 @@ export default function PlatformCatalogPage() {
     setViewState(v);
     try {
       const u = new URL(window.location.href);
-      if (v === "match") u.searchParams.delete("view"); else u.searchParams.set("view", v);
+      if (v === "shop") { if (u.searchParams.get("view") !== "notlisted") u.searchParams.delete("view"); } else u.searchParams.set("view", v);
       window.history.replaceState(window.history.state, "", u.toString());
     } catch { /* เขียน URL ไม่ได้ก็ไม่เป็นไร */ }
   }, []);
@@ -401,16 +404,18 @@ export default function PlatformCatalogPage() {
   const matchRows = useMemo(() => filter === "all" ? listings.filter((l) => !isGoneStatus(l.status)) : filter === "dup" ? listings.filter((l) => dupCounts.has(l.id)) : listings.filter((l) => statusOf(l) === filter), [listings, filter, statusOf, dupCounts]);
   const shownRows = useMemo(() => !shopFilter ? matchRows
     : shopFilter === "price" ? matchRows.filter((l) => priceFlags(summ[l.id]).length > 0)
+    : shopFilter === "closed_stale" ? matchRows.filter((l) => isClosedStale(summ[l.id]?.state, summ[l.id]?.shopUpdatedAt))
     : matchRows.filter((l) => summ[l.id]?.state === shopFilter), [matchRows, shopFilter, summ]);
   // ปิดขายบนร้าน + ยังไม่จับคู่ → ปุ่ม "ตั้งเลิกขายทั้งหมดที่ปิดขาย" (ส่วนใหญ่คือของที่เลิกขายแล้ว เช่น Shopee Louis Montini 168 ตัว)
-  const hiddenUnmatched = useMemo(() => shopFilter !== "hidden" ? [] : shownRows.filter((l) => { const s = statusOf(l); return s === "guess" || s === "none"; }), [shopFilter, shownRows, statusOf]);
+  const hiddenUnmatched = useMemo(() => shopFilter !== "hidden" && shopFilter !== "closed_stale" ? [] : shownRows.filter((l) => { const s = statusOf(l); return s === "guess" || s === "none"; }), [shopFilter, shownRows, statusOf]);
   // ร้านนี้ส่งสถานะ/สต๊อก/รูปมาไหม (ไฟล์ export ของ Shopee = ไม่ส่ง → ซ่อนคอลัมน์/ชิปที่ใช้ไม่ได้)
   const summList = useMemo(() => Object.values(summ), [summ]);
   const hasShopData = summList.some((s) => s.state !== "nodata");
   const showThumbs = summList.some((s) => s.imageKnown);
   const shopCounts = useMemo(() => {
-    const c: Record<ShopState | "price", number> = { selling: 0, low: 0, out: 0, hidden: 0, review: 0, nodata: 0, gone: 0, price: 0 };
-    for (const l of matchRows) { const s = summ[l.id]; if (s) { c[s.state]++; if (priceFlags(s).length) c.price++; } }
+    const c: Record<ShopState | "price" | "closed_stale", number> = { selling: 0, low: 0, out: 0, hidden: 0, review: 0, nodata: 0, gone: 0, price: 0, closed_stale: 0 };
+    const now = Date.now();
+    for (const l of matchRows) { const s = summ[l.id]; if (s) { c[s.state]++; if (priceFlags(s).length) c.price++; if (isClosedStale(s.state, s.shopUpdatedAt, now)) c.closed_stale++; } }
     return c;
   }, [matchRows, summ]);
   // เรียงแบบพิเศษ (เมนูเรียงของตาราง — ใช้ได้ทั้งตารางและการ์ด) · สต๊อก/ราคา/สถานะร้าน = เรียงตามคอลัมน์ (สลับทิศได้)
@@ -961,10 +966,16 @@ export default function PlatformCatalogPage() {
         </span>
       );
     }
-    // ยังไม่จับคู่ → ปุ่ม "เลิกขาย" (ป๊อปเลือกเหตุผล "เลิกขายแล้ว" ไว้ก่อน เปลี่ยนเหตุผลได้)
+    // ยังไม่จับคู่ → "เลิกขาย" ย้ายเข้าเมนู ⋯ (เจ้าของเลือก 2026-12-06 · กันกดพลาดข้างปุ่มจับคู่) → ป๊อปยืนยันเลือกเหตุผล (IgnoreDialog) · เอากลับมาได้ทุกเมื่อ
     const quitBtn = canEdit && (
-      <button type="button" disabled={ignoreBusy} onClick={() => askIgnore([l.id], IGNORE_REASON_DISCONTINUED)} title="เลิกขายแล้ว / ไม่ต้องจับคู่ — เอากลับมาได้ทุกเมื่อ"
-        className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-slate-700 hover:underline shrink-0 disabled:opacity-50"><Icon value="i:ban" />เลิกขาย</button>
+      <Popover align="right" panelClassName="w-56 p-1" trigger={(toggle) => (
+        <button type="button" onClick={toggle} aria-label="คำสั่งอื่น" title="คำสั่งอื่น" className="h-7 w-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 shrink-0"><Icon name="dots-vertical" /></button>
+      )}>
+        {(close) => (
+          <button type="button" disabled={ignoreBusy} onClick={() => { close(); askIgnore([l.id], IGNORE_REASON_DISCONTINUED); }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon value="i:ban" />เลิกขาย / ไม่ต้องจับคู่…</button>
+        )}
+      </Popover>
     );
     const top = suggestions[l.id]?.[0];
     if (st === "guess" && top) return (
@@ -1047,6 +1058,15 @@ export default function PlatformCatalogPage() {
   // ยังไม่จับคู่ = รอยืนยัน + ต้องหาคู่เอง (รู้ได้ทันที ไม่ต้องรอตัวเดา) · หลายประกาศบนร้านชี้สินค้าในระบบตัวเดียวกันได้ → นับรุ่นแยก
   const unmatchedCount = needMatch - counts.ok;
   const matchedParents = new Set(listings.filter((l) => !isGoneStatus(l.status)).map((l) => l.matched_parent_sku_id).filter(Boolean)).size;
+  const matchCards: StatFilterCard[] = [
+    { key: "all", label: "ทั้งหมด", value: counts.all, hint: unmatchedCount > 0 ? `ยังไม่จับคู่ ${unmatchedCount.toLocaleString()}` : "จับคู่ครบแล้ว" },
+    { key: "ok", label: "จับคู่แล้ว", value: counts.ok, tone: "success", hint: `${pct}% · ${matchedParents.toLocaleString()} รุ่นในระบบ` },
+    { key: "guess", label: "รอยืนยัน", value: suggestLoading ? null : counts.guess, tone: "info", hint: suggestError ? "เดาคู่ไม่สำเร็จ — กดโหลดใหม่" : highRows.length ? `ระบบเดาให้ · รหัสตรงกัน ${highRows.length.toLocaleString()}` : "ระบบเดาให้แล้ว" },
+    { key: "none", label: "ต้องหาคู่เอง", value: suggestLoading ? null : counts.none, tone: "warning", hint: "ระบบเดาไม่ได้/ไม่มั่นใจ" },
+    { key: "ignored", label: "ไม่ต้องจับคู่", value: counts.ignored, tone: "neutral", hint: "งานบริการ/เลิกขาย ฯลฯ" },
+    ...(dupCounts.size > 0 || filter === "dup" ? [{ key: "dup", label: "ซ้ำบนร้าน", value: dupCounts.size, tone: "danger" as const, alert: true, hint: "ชื่อ+รหัสเหมือนกัน · เก็บไว้ตัวเดียว" }] : []),
+    ...(counts.gone > 0 || filter === "gone" ? [{ key: "gone", label: "ไม่อยู่บนร้านแล้ว", value: counts.gone, tone: "neutral" as const, hint: "ร้านลบไปแล้ว · ล้างออกได้" }] : []),
+  ];
   const where = `${activePf?.name_th ?? "ร้านนี้"}${activeBrand ? ` · ${activeBrand.name}` : ""}`;
   // มุมมองหน้าร้านต้องเลือกแบรนด์ก่อน (เจ้าของขอ 2026-11-08) — ยังไม่เลือก = หน้าเลือกแบรนด์
   const gate = viewReady && (view === "shop" || view === "cats" || view === "cross" || view === "dupes" || view === "trash") && !brandId;   // หมวดในร้านผูกกับแบรนด์ × ร้าน → ต้องเลือกแบรนด์ก่อนเหมือนกัน
@@ -1418,15 +1438,6 @@ export default function PlatformCatalogPage() {
                 : canEdit && platformCode !== "line_shopping" ? { label: `⬆️ นำเข้าสินค้าจาก ${activePf?.name_th ?? "ร้าน"}`, onClick: () => fileRef.current?.click() } : undefined} />
           ) : (
             <div className="space-y-3">
-              <StatFilterCards compact value={filter} onChange={(k) => setFilter(k as Filter)} cards={[
-                { key: "all", label: "ทั้งหมด", value: counts.all, hint: unmatchedCount > 0 ? `ยังไม่จับคู่ ${unmatchedCount.toLocaleString()}` : "จับคู่ครบแล้ว" },
-                { key: "ok", label: "จับคู่แล้ว", value: counts.ok, tone: "success", hint: `${pct}% · ${matchedParents.toLocaleString()} รุ่นในระบบ` },
-                { key: "guess", label: "รอยืนยัน", value: suggestLoading ? null : counts.guess, tone: "info", hint: suggestError ? "เดาคู่ไม่สำเร็จ — กดโหลดใหม่" : highRows.length ? `ระบบเดาให้ · รหัสตรงกัน ${highRows.length.toLocaleString()}` : "ระบบเดาให้แล้ว" },
-                { key: "none", label: "ต้องหาคู่เอง", value: suggestLoading ? null : counts.none, tone: "warning", hint: "ระบบเดาไม่ได้/ไม่มั่นใจ" },
-                { key: "ignored", label: "ไม่ต้องจับคู่", value: counts.ignored, tone: "neutral", hint: "งานบริการ/เลิกขาย ฯลฯ" },
-                ...(dupCounts.size > 0 || filter === "dup" ? [{ key: "dup", label: "ซ้ำบนร้าน", value: dupCounts.size, tone: "danger" as const, hint: "ชื่อ+รหัสเหมือนกัน · เก็บไว้ตัวเดียว" }] : []),
-                ...(counts.gone > 0 || filter === "gone" ? [{ key: "gone", label: "ไม่อยู่บนร้านแล้ว", value: counts.gone, tone: "neutral" as const, hint: "ร้านลบไปแล้ว · ล้างออกได้" }] : []),
-              ]} />
               {filter === "gone" && counts.gone > 0 && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                   <Icon name="info" />
@@ -1439,27 +1450,28 @@ export default function PlatformCatalogPage() {
                   )}
                 </div>
               )}
+              {/* ตัวกรองแบบ dropdown (ของกลาง StatFilterDropdown · สเปก 6 ธ.ค. ส่วน 2 ข้อ 3) */}
+              <div className="flex flex-wrap items-center gap-2">
+                <StatFilterDropdown label="การจับคู่" value={filter} onChange={(k) => setFilter(k as Filter)} cards={matchCards} />
+                {(hasShopData || summLoading) && (summLoading && !hasShopData
+                  ? <span className="text-xs text-slate-400">กำลังโหลดสต๊อก/สถานะจากร้าน…</span>
+                  : <StatFilterDropdown label="สถานะบนร้าน" value={shopFilter || "all"} onChange={(k) => setShopFilter(k === "all" ? "" : k as ShopFilter)}
+                      cards={[{ key: "all", label: "ทั้งหมด", value: matchRows.length, keep: true },
+                        ...SHOP_FILTERS.map((x) => ({ key: x.key, label: x.label, value: shopCounts[x.key], hint: x.tip, tone: x.key === "out" || x.key === "price" ? "danger" as const : x.key === "low" ? "warning" as const : "neutral" as const, alert: x.key === "out" || x.key === "price" || x.key === "hidden" }))]} />)}
+                {(filter !== "all" || !!shopFilter) && (
+                  <button type="button" onClick={() => { setFilter("all"); setShopFilter(""); }} className="h-8 px-2.5 text-xs text-slate-600 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1"><Icon name="cancel" />ล้างตัวกรอง</button>
+                )}
+              </div>
+              {/* สรุปบรรทัดเดียว — กดตัวเลขเพื่อกรอง */}
               <div className="flex items-center gap-3">
                 <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} /></div>
-                <span className="text-xs text-slate-500 shrink-0">จับคู่แล้ว {pct}%{counts.ignored ? ` (ไม่นับที่ไม่ต้องจับคู่ ${counts.ignored.toLocaleString()})` : ""}</span>
+                <span className="text-xs text-slate-500 shrink-0">
+                  <button type="button" onClick={() => setFilter("ok")} className="hover:underline">จับคู่แล้ว {pct}%</button>
+                  {counts.none > 0 && !suggestLoading && <> · <button type="button" onClick={() => setFilter("none")} className="text-amber-700 hover:underline">ต้องหาคู่เอง {counts.none.toLocaleString()}</button></>}
+                  {counts.guess > 0 && !suggestLoading && <> · <button type="button" onClick={() => setFilter("guess")} className="text-sky-700 hover:underline">รอยืนยัน {counts.guess.toLocaleString()}</button></>}
+                  {counts.ignored ? ` (ไม่นับที่ไม่ต้องจับคู่ ${counts.ignored.toLocaleString()})` : ""}
+                </span>
               </div>
-              {(hasShopData || summLoading) && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-0.5 text-xs text-slate-500">สถานะบนร้าน</span>
-                  {summLoading && !hasShopData ? <span className="text-xs text-slate-400">กำลังโหลดสต๊อก/สถานะจากร้าน…</span> : (
-                    <>
-                      <button type="button" onClick={() => setShopFilter("")} aria-pressed={!shopFilter}
-                        className={`h-7 rounded-full border px-2.5 text-xs whitespace-nowrap ${!shopFilter ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>ทั้งหมด</button>
-                      {SHOP_FILTERS.filter((f) => shopCounts[f.key] > 0 || shopFilter === f.key).map((f) => (
-                        <button key={f.key} type="button" onClick={() => setShopFilter(shopFilter === f.key ? "" : f.key)} aria-pressed={shopFilter === f.key} title={f.tip}
-                          className={`h-7 rounded-full border px-2.5 text-xs whitespace-nowrap ${shopFilter === f.key ? "border-violet-300 bg-violet-50 text-violet-800" : (f.key === "out" || f.key === "price") && shopCounts[f.key] > 0 ? "border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-50" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                          {f.label} <span className="tabular-nums opacity-70">{shopCounts[f.key].toLocaleString()}</span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </div>
-              )}
               {canEdit && hiddenUnmatched.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                   <Icon name="info" />

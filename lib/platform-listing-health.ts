@@ -67,6 +67,8 @@ export type ListingCardSummary = Omit<ListingShopSummary, "category"> & {
   erpPriceDiff?: number | null;
   /** จำนวนตัวเลือกที่จ่ายตรง แต่ราคาเต็ม (ตัวขีดฆ่า) ไม่ตรง — ไม่นับเป็นราคาผิดปกติ */
   erpFullDiff?: number | null;
+  /** ร้านแก้สินค้าครั้งล่าสุด (shopUpdatedAt) — ใช้กับตัวกรองปิดขายนาน */
+  shopUpdatedAt?: string | null;
 };
 export type ListingSummariesResponse = { summaries: Record<string, ListingCardSummary>; error: string | null };
 
@@ -228,6 +230,28 @@ function summarizeWebsite(raw: Obj, fallbackPrice: number | null): ListingShopSu
  * @param fallbackPrice platform_catalog_listings.price (ใช้เมื่อ raw ไม่มีราคา)
  * @param status       platform_catalog_listings.status — "removed" = ไม่อยู่บนร้านแล้ว (ชนะทุกสถานะ · รูป/ราคาเดิมยังโชว์ไว้ดูอ้างอิง)
  */
+/**
+ * วันที่ร้านบันทึกว่าแก้สินค้าครั้งล่าสุด (ISO) — Shopee update_time (วินาที) · Lazada updated_time (มิลลิวินาที) · TikTok update_time (วินาที)
+ * LINE/เว็บไม่ส่งมา = null · ใช้กับตัวกรอง "ปิดขายนาน" (ปิดขายและไม่ขยับบนร้านเกิน CLOSED_STALE_DAYS วัน)
+ */
+export function shopUpdatedAt(platformCode: string, raw: unknown): string | null {
+  const r = obj(raw) ?? {};
+  const part = obj(r[platformCode]);
+  if (!part) return null;
+  const v = platformCode === "lazada" ? Number(part.updated_time) : platformCode === "shopee" || platformCode === "tiktok" ? Number(part.update_time) * 1000 : NaN;
+  if (!Number.isFinite(v) || v <= 0) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+/** ปิดขายนานเกินกี่วัน = ควรพิจารณาล้าง (ตัวกรอง "ปิดขายนาน" · เจ้าของเลือก 2026-12-06) */
+export const CLOSED_STALE_DAYS = 90;
+/** ปิดขายอยู่ และร้านไม่ได้แก้สินค้าเกิน CLOSED_STALE_DAYS วัน (ไม่รู้วันที่ = false) */
+export function isClosedStale(state: ShopState | null | undefined, updatedAt: string | null | undefined, now: number = Date.now()): boolean {
+  if (state !== "hidden" || !updatedAt) return false;
+  const t = Date.parse(updatedAt);
+  return Number.isFinite(t) && now - t > CLOSED_STALE_DAYS * 86_400_000;
+}
+
 export function summarizeListing(platformCode: string, raw: unknown, fallbackPrice: number | null = null, status: string | null = null): ListingShopSummary {
   const s = summarizeRaw(platformCode, obj(raw) ?? {}, fallbackPrice);
   return isGoneStatus(status) ? { ...s, state: "gone" } : s;
@@ -349,6 +373,8 @@ export type ShopItem = ListingShopSummary & {
   open_task_list?: OpenTaskRef[];
   /** เปิดส่งเป็นของขวัญไหม (LINE giftOption ≠ NO_GIFT) · null = ไม่รู้ / ไม่ใช่ LINE */
   gift_on?: boolean | null;
+  /** ร้านแก้สินค้าครั้งล่าสุด (shopUpdatedAt · LINE/เว็บ = null) — ตัวกรองปิดขายนาน */
+  shop_updated_at?: string | null;
 };
 
 /** สินค้าของเรา (Parent SKU) — ใช้ในแท็บ "ยังไม่ลง" และกอง "ไม่มีรูป" */
@@ -363,7 +389,25 @@ export type ShopParent = {
   open_task_list?: OpenTaskRef[];
   /** หมวดกลาง (platform_central_categories) */
   category_id: string | null;
+  /** แท็บ "ยังไม่ลง" เท่านั้น: ราคากลางต่ำสุดของ SKU ที่เปิดขาย (null = ไม่มีราคา) */
+  price_min?: number | null;
+  /** แท็บ "ยังไม่ลง": สต๊อกพร้อมขายรวมในระบบ (มี − จอง) */
+  stock?: number | null;
+  /** แท็บ "ยังไม่ลง": ข้อมูลที่ยังขาดก่อนลงร้าน (ว่าง = พร้อมลง) */
+  missing?: NotListedMissing[];
+  /** แท็บ "ยังไม่ลง": ตั้ง "ไม่ลงร้านนี้" ไว้ (ไม่นับในจำนวนยังไม่ลง) */
+  skipped?: boolean;
+  skip_reason?: string | null;
 };
+/** สิ่งที่ขาดก่อนลงร้าน (แท็บ "ยังไม่ลง") — ชุดเดียวกับป้าย "ต้องแก้" ของรุ่นสินค้า (lib/parent-health) แบบย่อ */
+export type NotListedMissing = "no_sku" | "no_image" | "no_price" | "no_category" | "no_weight";
+export const NOT_LISTED_MISSING_LABEL: Record<NotListedMissing, string> = {
+  no_sku: "ไม่มี SKU เปิดขาย", no_image: "ไม่มีรูป", no_price: "ไม่มีราคา", no_category: "ไม่มีหมวด", no_weight: "ไม่มีน้ำหนัก",
+};
+/** แยกกองในแท็บ "ยังไม่ลง": พร้อมลง / ขาดข้อมูล / ตั้งใจไม่ลง */
+export type NotListedGroup = "ready" | "missing" | "skipped";
+export const notListedGroup = (p: Pick<ShopParent, "missing" | "skipped">): NotListedGroup =>
+  p.skipped ? "skipped" : (p.missing?.length ? "missing" : "ready");
 
 /**
  * ปุ่ม "เพิ่มสินค้าขึ้นร้าน" — สินค้าของแบรนด์ที่ยังไม่ได้จับคู่กับรายการบนร้าน แยก 3 กอง (GET /api/platform-catalog?view=notlisted)
@@ -457,7 +501,7 @@ export function inShopTab(it: ShopItem, tab: ShopTab): boolean {
 
 // ───────── กองงาน (แบบ D) ─────────
 
-export type ShopQueue = "out" | "low" | "hidden" | "review" | "noimg_shop" | "dup" | "unmatched" | "nogift" | "gone";
+export type ShopQueue = "out" | "low" | "hidden" | "closed_stale" | "review" | "noimg_shop" | "dup" | "unmatched" | "nogift" | "gone";
 
 /**
  * กองที่นับเฉพาะตัวที่ขายอยู่ (เจ้าของเลือก 2026-11-23 ข้อ 1) — ตัวที่ปิดขายไม่เอามานับ ไม่ให้รก
@@ -469,6 +513,7 @@ export const SHOP_QUEUES: { key: ShopQueue; label: string; why: string; tone: "d
   { key: "out", label: "หมดแต่ยังเปิดขาย", why: "ลูกค้าเห็นสินค้าแต่กดซื้อไม่ได้ — เติมสต๊อกหรือปิดขาย", tone: "danger" },
   { key: "low", label: `ใกล้หมด (≤${LOW_STOCK_MAX} ชิ้น)`, why: "ขายดีอาจหมดใน 1-2 วัน", tone: "warning" },
   { key: "hidden", label: "ปิดขายอยู่", why: "ตรวจว่าตั้งใจปิดไหม — บางตัวยังมีของ", tone: "neutral" },
+  { key: "closed_stale", label: `ปิดขายเกิน ${CLOSED_STALE_DAYS} วัน`, why: `ปิดขายอยู่และร้านไม่ได้แก้สินค้าเกิน ${CLOSED_STALE_DAYS} วัน (ดูวันที่จากร้าน · LINE/เว็บไม่บอกวันที่) — ถ้าเลิกขายแล้ว ตั้ง "ไม่ต้องจับคู่ · เลิกขาย" หรือลบออกจากร้าน`, tone: "neutral" },
   { key: "review", label: "รอตรวจ", why: "ระบบสร้างขึ้นร้านแล้วแต่ยังไม่ได้ดึงสถานะกลับมา — กดดึงสินค้าจากร้านใหม่", tone: "info" },
   { key: "noimg_shop", label: "ไม่มีรูปบนร้าน", why: "สินค้าบนร้านไม่มีรูป — ทำรูปแล้วอัปขึ้นร้าน", tone: "warning" },
   { key: "dup", label: "ชื่อ+รหัสซ้ำ", why: "รายการบนร้านที่ชื่อและรหัสเหมือนกันทุกตัว — ตรวจว่าซ้ำจริงไหม", tone: "danger" },
@@ -485,6 +530,7 @@ export function inShopQueue(it: ShopItem, q: ShopQueue): boolean {
     case "out": return it.state === "out";
     case "low": return it.state === "low";
     case "hidden": return it.state === "hidden";
+    case "closed_stale": return isClosedStale(it.state, it.shop_updated_at);
     case "review": return it.state === "review";
     case "noimg_shop": return it.imageKnown && !it.image;
     case "dup": return it.dup_count > 1;
