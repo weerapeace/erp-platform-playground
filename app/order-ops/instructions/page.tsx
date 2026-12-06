@@ -31,9 +31,8 @@ import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import Link from "next/link";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { ExpandableText } from "@/components/expandable-text";
-import { LegacyImportPanel } from "../legacy-import";
-import { SpecialWrapSettings } from "../command-boxes";
-import { GIFT_INBOX_TABS, GiftCardsList, GiftInbox, GiftTemplates, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
+import { InstructionSettings } from "../instruction-settings";
+import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
 type Summary = { todo?: number; engrave?: number; waiting?: number; done_today?: number; trial?: number; trial_mode?: number };
 
@@ -54,7 +53,7 @@ export default function InstructionsPage() {
 }
 
 // หน้ารวม "คำสั่งพิเศษ & การ์ด" — 4 ส่วน ?s= (เจ้าของเลือก 2026-11-25: รวมงานเข้า + คำสั่งพิเศษเป็นรายการเดียว)
-//   inbox งานพิเศษ (1 แถว = 1 ออเดอร์ · การ์ดไม่ผูกออเดอร์ = แถวของตัวเอง · ?tab= สถานะงาน · ?kind= ชนิด) · settings คำสั่ง/เครื่องสลัก/แม่แบบ/ฟอนต์/ถังขยะ
+//   inbox งานพิเศษ (1 แถว = 1 ออเดอร์ · การ์ดไม่ผูกออเดอร์ = แถวของตัวเอง · ?tab= สถานะงาน · ?kind= ชนิด) · settings = ../instruction-settings (แถบหัวข้อติดบน + #ลิงก์ สเปก 1.10)
 //   2026-11-25 เจ้าของสั่ง: "รอของ" ย้ายไปหน้า รอของ & ซ่อม/เปลี่ยนคืน (?s=wait → ไปที่นั่น) · เอาแท็บการ์ดทั้งหมดออก (?s=cards → งานพิเศษ ชนิดการ์ด)
 //   ลิงก์เก่า ?s=orders(&open=<คำสั่ง>) ?view=wait /order-ops/gift-cards พามาส่วนที่ถูกต้อง · ตัวเลขบนปุ่มส่วน = งานค้าง
 type Section = "inbox" | "settings";
@@ -75,7 +74,7 @@ function Body() {
   const section: Section = SECTIONS.includes(raw as Section) ? (raw as Section) : "inbox";
   const legacyTab = sp.get("tab");
   const inboxTab: GiftInboxTab = GIFT_INBOX_TABS.includes(legacyTab as GiftInboxTab) ? (legacyTab as GiftInboxTab)
-    : legacyTab === "engrave_missing" ? "engrave_missing" : legacyOrders ? (sp.get("open") ? "all" : "ins_todo") : legacyTab ? "all" : "no_ins";
+    : legacyTab === "engrave_missing" ? "engrave_missing" : legacyOrders ? (sp.get("open") ? "all" : "open") : legacyTab ? "all" : "open";
   const inboxKind: GiftInboxKind = KINDS.includes((sp.get("kind") ?? "") as GiftInboxKind) ? ((sp.get("kind") ?? "") as GiftInboxKind)
     : ["card", "engrave", "other"].includes(legacyTab ?? "") ? (legacyTab as GiftInboxKind) : "";
   const go = (s: Section, extra: Record<string, string> = {}) => {
@@ -102,7 +101,7 @@ function Body() {
   }, [bump]);
 
   const tabs: { key: Section; label: string; badge?: number; danger?: boolean; icon: string }[] = [
-    { key: "inbox", label: "งานพิเศษ", badge: (gift.no_ins ?? 0) + (gift.ins_todo ?? 0), danger: (gift.engrave_missing ?? 0) > 0, icon: "i:inbox" },
+    { key: "inbox", label: "งานพิเศษ", badge: gift.open ?? ((gift.no_ins ?? 0) + (gift.ins_todo ?? 0)), danger: (gift.stage_incomplete ?? gift.engrave_missing ?? 0) > 0, icon: "i:inbox" },
     ...(canManage ? [{ key: "settings" as Section, label: "ตั้งค่า", icon: "i:settings" }] : []),
   ];
 
@@ -139,29 +138,12 @@ function Body() {
       {section === "inbox" && <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={refresh} />}
       {section === "inbox" ? (
         <GiftInbox key={bump} tab={inboxTab} kind={inboxKind} openIns={legacyOrders ? sp.get("open") : null}
-          onTab={(t) => go("inbox", { tab: t === "no_ins" ? "" : t, kind: inboxKind })}
-          onKind={(k) => go("inbox", { tab: inboxTab === "no_ins" ? "" : inboxTab, kind: k })}
+          onTab={(t) => go("inbox", { tab: t === "open" ? "" : t, kind: inboxKind })}
+          onKind={(k) => go("inbox", { tab: inboxTab === "open" ? "" : inboxTab, kind: k })}
           onCounts={(c) => setGift((x) => ({ ...x, ...c }))} />
       ) : canManage ? (
-          <div className="space-y-6">
-            <section>
-              <h2 className="text-base font-semibold text-slate-800">คำสั่งพิเศษ</h2>
-              <p className="mb-2 text-[12px] text-slate-500">ชิปคำสั่ง (ห่อ · การ์ด · เปลี่ยนสินค้า …) + ชนิดกล่องตั้งค่า + ตัวเลือก · ตัวพิเศษ/ฟอนต์/รหัสท้าย SKU ของเครื่องสลัก</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => setOptOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:settings" /> จัดการคำสั่ง</button>
-                <button type="button" onClick={() => setEngraveOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:settings" /> ตั้งค่าเครื่องสลัก</button>
-                <button type="button" onClick={() => setTrashOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:trash" /> ถังขยะคำสั่ง</button>
-              </div>
-            </section>
-            <SpecialWrapSettings options={hubOptions} onChanged={reloadOptions} />
-            <LegacyImportPanel onChanged={refresh} />
-            <GiftTemplates />
-            <section>
-              <h2 className="text-base font-semibold text-slate-800">ถังขยะการ์ด</h2>
-              <p className="mb-2 text-[12px] text-slate-500">การ์ดที่ลบไว้ กดกู้คืนได้ · ถังขยะคำสั่งอยู่ที่ปุ่มด้านบน</p>
-              <GiftCardsList onCount={() => {}} trashOnly />
-            </section>
-          </div>
+          <InstructionSettings options={hubOptions} onOptionsChanged={reloadOptions} onChanged={refresh}
+            openCommands={() => setOptOpen(true)} openEngrave={() => setEngraveOpen(true)} openInsTrash={() => setTrashOpen(true)} />
         ) : <AccessDenied message="ตั้งค่าต้องมีสิทธิ์ order_ops.manage" />}
       <InstructionTrash open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={refresh} />
       <OptionsManager open={optOpen} onClose={() => setOptOpen(false)} kind="instruction_command" options={hubOptions} onChanged={reloadOptions} />

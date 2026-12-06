@@ -20,7 +20,8 @@ import { aiChat, featureAccess } from "@/lib/paid-services-server";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { whoAmI } from "@/lib/order-ops-server";
 import { shopCodeGuesses } from "@/lib/packing";
-import { engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, ENGRAVE_NO_WARN_STATUSES, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
+import { countStages, instructionMissing, INS_STAGES, stageOf, type InsStage, type StageIns } from "@/lib/order-ops-stage";
+import { commandBoxOf, engraveOfOrder, engraveSkuMaps, ENGRAVE_MODE_LABEL, ENGRAVE_NO_WARN_STATUSES, isEngraveMode, specialWrapCodes, type EngraveMode } from "@/lib/order-ops";
 import { chatAdapter } from "@/lib/chat/registry";
 import { printSummaryOf } from "@/lib/print-log-server";
 import { CHAT_CHANNELS, type ChatChannel } from "@/lib/chat/types";
@@ -85,9 +86,25 @@ async function loadTemplates(admin: ReturnType<typeof supabaseAdmin>, withTrash 
 /** แม่แบบทั้งหมดที่ใช้ได้ (ของที่ออกแบบเอง + ในตัวที่ยังไม่ถูกแก้) — ในตัวที่มีฉบับแก้แล้วถูกซ่อน (ข้อ 1) */
 async function allTemplates(admin: ReturnType<typeof supabaseAdmin>) {
   const own = await loadTemplates(admin);
-  const replaced = new Set(own.map((t) => t.replaces_builtin).filter(Boolean));
+  // ในตัวที่ถูกลบ (ฉบับแทนอยู่ในถังขยะ · สเปก 6 ธ.ค. 1.8) ก็ซ่อนด้วย — กู้คืนจากถังขยะแล้วกลับมา
+  const { data: gone } = await admin.from("gift_card_templates").select("replaces_builtin").not("replaces_builtin", "is", null).not("deleted_at", "is", null);
+  const replaced = new Set([...own.map((t) => t.replaces_builtin), ...((gone ?? []) as Row[]).map((r) => str(r.replaces_builtin))].filter(Boolean));
   const builtins = builtinTemplates().filter((b) => !replaced.has(b.id)).map((b, i) => ({ ...b, brand_id: null, is_default: false, is_special: null as boolean | null, builtin: true, sort_order: 100000 + i, replaces_builtin: null, updated_at: null, updated_by_name: null, deleted_at: null }));
   return [...own, ...builtins];
+}
+
+/** แม่แบบในตัว → แถวจริงในตาราง (ฉบับแทน replaces_builtin) — ใช้ตอนลบ/เลื่อน/ย้ายกลุ่มแม่แบบในตัวโดยไม่ต้องกด "แก้" ก่อน (สเปก 1.8)
+ *  มีฉบับแทนอยู่แล้ว = ใช้ตัวนั้น · คืน id ใหม่ (uuid) */
+async function materializeBuiltin(admin: ReturnType<typeof supabaseAdmin>, me: { id: string | null; name: string | null }, bid: string): Promise<string | null> {
+  const b = builtinTemplates().find((x) => x.id === bid);
+  if (!b) return null;
+  const { data: has } = await admin.from("gift_card_templates").select("id").eq("replaces_builtin", bid).is("deleted_at", null).limit(1);
+  if (has?.length) return String((has[0] as Row).id);
+  const i = builtinTemplates().findIndex((x) => x.id === bid);
+  const { data, error } = await admin.from("gift_card_templates").insert({ name: b.name, doc: b.doc, group_name: b.group || null, is_default: false, sort_order: 100000 + i * 10, replaces_builtin: bid, created_by: me.id, created_by_name: me.name, updated_by_name: me.name }).select("id").single();
+  if (error || !data) return null;
+  await writeAudit(admin, { action: "create", entityType: "gift_card_templates", entityId: String(data.id), actorId: me.id, actorName: me.name, metadata: { name: b.name, replaces_builtin: bid, why: "จัดการแม่แบบในตัว (ลบ/เลื่อน/ย้ายกลุ่ม)" } });
+  return String(data.id);
 }
 
 /** แม่แบบที่จะใช้กับออเดอร์ — แบรนด์ตรง+ตั้งเป็นหลัก → แบรนด์ตรง → หลักทั่วไป → ในตัว "วันเกิด"/"เรียบ" */
@@ -110,6 +127,13 @@ export async function GET(request: Request): Promise<NextResponse> {
   if (view === "templates") {
     const trash = sp.get("trash") === "1";
     return NextResponse.json({ templates: trash ? await loadTemplates(admin, true) : await allTemplates(admin) });
+  }
+  // การ์ดที่ใช้แม่แบบนี้อยู่ (เตือนก่อนลบ/เปลี่ยนชนิด · สเปก 1.8-1.9) — การ์ดเก่าเก็บหน้าตาของตัวเอง เปิด/พิมพ์ซ้ำได้แม้ลบแม่แบบ
+  if (view === "template_usage") {
+    const ids = (sp.get("ids") ?? sp.get("id") ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+    if (!ids.length) return bad("ไม่ได้ระบุแม่แบบ");
+    const { count } = await admin.from("order_gift_cards").select("id", { count: "exact", head: true }).in("template_id", ids).is("deleted_at", null);
+    return NextResponse.json({ cards: count ?? 0 });
   }
   if (view === "fonts") {
     const { data } = await admin.from("gift_card_fonts").select("id, name, format, size_bytes, created_by_name, created_at").is("deleted_at", null).order("created_at");
@@ -209,12 +233,15 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
       .order("ordered_at", { ascending: false })
       .limit(1500),
     admin.from("parent_skus_v2").select("id, engrave_mode").in("engrave_mode", ["optional", "required"]),
-    admin.from("order_ops_options").select("kind, label, value, is_active").in("kind", ["engrave_sku_type", "engrave_sku_pos", "special_wrap"]),
+    admin.from("order_ops_options").select("kind, label, value, is_active").in("kind", ["engrave_sku_type", "engrave_sku_pos", "special_wrap", "instruction_command"]),
   ]);
   // ห่อพิเศษ (สินค้ารหัสขึ้นต้น เช่น GIFT01 · ตั้งได้ที่ ตั้งค่า › ห่อพิเศษ) — ออเดอร์ที่ซื้อเข้ารายการแม้ไม่มีหมายเหตุ
   const wrapCodes = ((optRes.data ?? []) as Row[]).filter((o) => o.kind === "special_wrap" && o.is_active !== false).map((o) => String(o.label).trim()).filter(Boolean);
   if (notesRes.error) return bad("โหลดออเดอร์ไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
   const maps = engraveSkuMaps(((optRes.data ?? []) as Row[]).map((o) => ({ kind: String(o.kind), label: String(o.label), value: str(o.value), is_active: o.is_active !== false })));
+  // ชนิดกล่องของแต่ละคำสั่ง (ตั้งค่า › จัดการคำสั่ง) — ใช้ตรวจ "กรอกไม่ครบ" (สเปก 6 ธ.ค. 1.2)
+  const cmdBox = new Map(((optRes.data ?? []) as Row[]).filter((o) => o.kind === "instruction_command").map((o) => [String(o.label), str(o.value)]));
+  const boxOf = (c: string) => commandBoxOf(c, cmdBox.get(c) ?? null);
   const modes: Record<string, EngraveMode> = {};
   for (const p of (modeRes.data ?? []) as Row[]) if (isEngraveMode(p.engrave_mode)) modes[String(p.id)] = p.engrave_mode;
   const requiredIds = Object.keys(modes).filter((k) => modes[k] === "required");
@@ -350,6 +377,11 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
       ...w, work: (c.printed_at || c.hand_written_at ? "done" : "todo") as "done" | "todo", not_special: false,
     };
   })] as typeof rows;
+  // สถานะ 5 ขั้น + ช่องที่ยังขาด (สเปก 6 ธ.ค. 1.2-1.3) — คิดที่เดียว (lib/order-ops-stage) ใช้ทั้งการ์ด/ป้าย/ลิ้นชัก
+  rows = rows.map((r) => {
+    const missing = [...new Set([...(r.engrave.needs_name && r.work !== "none" ? ["ชื่อที่จะสลัก"] : []), ...r.instructions.flatMap((x) => instructionMissing(x as StageIns, boxOf))])];
+    return { ...r, missing, stage: stageOf({ work: r.work as "none" | "todo" | "done", closed: r.closed, print: r.print, missing }) as InsStage | null };
+  }) as typeof rows;
   const hiddenRows = rows.filter((r) => r.not_special);
   rows = rows.filter((r) => !r.not_special);
   // ต้องส่งภายในพรุ่งนี้ (เวลาไทย) หรือเลยกำหนด · แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ (ข้อ 3-4)
@@ -376,6 +408,8 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
     due_soon: rows.filter(dueSoon).length,
     packed_undone: rows.filter(packedUndone).length,
     hidden: hiddenRows.length,
+    ...Object.fromEntries(Object.entries(countStages(rows as unknown as { stage: InsStage | null }[])).map(([k, v]) => [`stage_${k}`, v])),
+    open: (rows as unknown as { stage: InsStage | null }[]).filter((r) => r.stage && r.stage !== "done").length,
   };
   if (sp.get("counts") === "1") return { counts, days };
   // กรองสถานะงาน (state) + ชนิด (kind) — tab เดิมยังใช้ได้
@@ -389,6 +423,8 @@ async function notesView(admin: ReturnType<typeof supabaseAdmin>, sp: URLSearchP
   else if (state === "due_soon") rows = rows.filter(dueSoon);
   else if (state === "packed_undone") rows = rows.filter(packedUndone);
   else if (state === "hidden") rows = hiddenRows;
+  else if (state === "open") rows = rows.filter((r) => { const st = (r as unknown as { stage: InsStage | null }).stage; return !!st && st !== "done"; });
+  else if ((INS_STAGES as string[]).includes(state)) rows = rows.filter((r) => (r as unknown as { stage: InsStage | null }).stage === state);
   if (kindF === "card") rows = rows.filter((r) => r.kind.card);
   else if (kindF === "engrave") rows = rows.filter((r) => r.kind.engrave);
   else if (kindF === "chat") rows = rows.filter((r) => r.kind.chat);
@@ -492,14 +528,34 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (action === "template_order") {
     const denied = await guardApi(request, "order_ops.manage"); if (denied) return denied;
     const me = await whoAmI(request, admin);
-    const ids = (Array.isArray(body.ids) ? body.ids : []).map(String).filter((x: string) => uuidRe.test(x)).slice(0, 200);
+    // แม่แบบในตัวเลื่อน/ย้ายกลุ่มได้เลย (สเปก 1.8) → สร้างฉบับแทนให้ก่อน · map = id ในตัว → id ใหม่ (หน้าจอใช้ทำ "ย้อนกลับ")
+    const map: Record<string, string> = {};
+    const raw = (Array.isArray(body.ids) ? body.ids : []).map(String).slice(0, 200);
+    for (const x of raw) if (isBuiltinId(x) && !map[x]) { const nid = await materializeBuiltin(admin, me, x); if (nid) map[x] = nid; }
+    const ids = raw.map((x: string) => map[x] ?? x).filter((x: string) => uuidRe.test(x));
     const group = typeof body.group === "string" && body.group.trim() && body.group.trim() !== "ไม่มีกลุ่ม" ? body.group.trim().slice(0, 60) : null;
     if (!ids.length) return bad("ไม่มีแม่แบบที่จะจัดลำดับ");
     const { data: before } = await admin.from("gift_card_templates").select("id, name, group_name, sort_order").in("id", ids);
     const base = Number(body.base) || 0;
     for (let i = 0; i < ids.length; i++) await admin.from("gift_card_templates").update({ group_name: group, sort_order: base + (i + 1) * 10 }).eq("id", ids[i]);
     await writeAudit(admin, { action: "template_order", entityType: "gift_card_templates", entityId: ids[0], actorId: me.id, actorName: me.name, metadata: { group, before } });
-    return NextResponse.json({ ok: true, before });
+    return NextResponse.json({ ok: true, before, map });
+  }
+  // คืนค่าเดิม (แม่แบบในตัวที่แก้แล้ว) — ฉบับแก้ลงถังขยะ (เลิกแทนในตัว) → ในตัวกลับมา · ย้อนได้ = template_unreset
+  if (action === "template_reset_builtin" || action === "template_unreset") {
+    const denied = await guardApi(request, "order_ops.manage"); if (denied) return denied;
+    const me = await whoAmI(request, admin);
+    const id = String(body.id ?? "");
+    if (!uuidRe.test(id)) return bad("ไม่พบแม่แบบ", 404);
+    const { data: before } = await admin.from("gift_card_templates").select("name, replaces_builtin, deleted_at").eq("id", id).maybeSingle();
+    if (!before) return bad("ไม่พบแม่แบบ", 404);
+    const builtin = action === "template_unreset" ? String(body.builtin ?? "") : str((before as Row).replaces_builtin);
+    if (!builtin || !isBuiltinId(builtin)) return bad("แม่แบบนี้ไม่ได้แก้จากแม่แบบในตัว");
+    const patch = action === "template_reset_builtin" ? { replaces_builtin: null, deleted_at: new Date().toISOString() } : { replaces_builtin: builtin, deleted_at: null };
+    const { error } = await admin.from("gift_card_templates").update(patch).eq("id", id);
+    if (error) return bad("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
+    await writeAudit(admin, { action: action === "template_reset_builtin" ? "reset_builtin" : "undo_reset_builtin", entityType: "gift_card_templates", entityId: id, actorId: me.id, actorName: me.name, metadata: { name: (before as Row).name, ...auditChangeMeta(before as Row, patch) } });
+    return NextResponse.json({ ok: true, builtin });
   }
   // เปลี่ยนชื่อกลุ่ม — ทุกแม่แบบในกลุ่ม (ในตัวที่ยังไม่แก้ ใช้ชื่อกลุ่มเดิมของระบบ)
   if (action === "template_group_rename") {
@@ -669,11 +725,18 @@ export async function DELETE(request: Request): Promise<NextResponse> {
   const kind = String(body.kind ?? "card") as keyof typeof DEL_TABLE;
   if (!(kind in DEL_TABLE)) return bad("ไม่รู้จักชนิดที่จะลบ");
   const denied = await guardApi(request, kind === "card" ? "order_ops.delete" : "order_ops.manage"); if (denied) return denied;
-  const ids = (Array.isArray(body.ids) ? body.ids : []).map(String).filter((x) => uuidRe.test(x)).slice(0, 200);
-  if (!ids.length) return bad("ไม่ได้เลือกรายการ");
   const admin = supabaseAdmin();
   const me = await whoAmI(request, admin);
   const restore = body.restore === true;
+  // ลบแม่แบบในตัวได้ (สเปก 1.8) → สร้างฉบับแทนแล้วย้ายลงถังขยะ (ในตัวซ่อน · กู้คืนจากถังขยะได้เสมอ)
+  const rawIds = (Array.isArray(body.ids) ? body.ids : []).map(String).slice(0, 200);
+  const mapped: string[] = [];
+  for (const x of rawIds) {
+    if (kind === "template" && !restore && isBuiltinId(x)) { const nid = await materializeBuiltin(admin, me, x); if (nid) mapped.push(nid); }
+    else mapped.push(x);
+  }
+  const ids = mapped.filter((x) => uuidRe.test(x));
+  if (!ids.length) return bad("ไม่ได้เลือกรายการ");
   const table = DEL_TABLE[kind];
   const label = kind === "card" ? "order_no" : "name";
   const { data: rows } = await admin.from(table).select(`id, ${label}, deleted_at`).in("id", ids);
@@ -683,5 +746,5 @@ export async function DELETE(request: Request): Promise<NextResponse> {
   const { error } = await admin.from(table).update({ deleted_at: at }).in("id", target.map((r) => String(r.id)));
   if (error) return bad("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", 500);
   await writeAuditMany(admin, target.map((r) => ({ action: restore ? "restore" : "delete", entityType: table, entityId: String(r.id), actorId: me.id, actorName: me.name, metadata: { [label]: r[label], changes: [{ field: "deleted_at", old: r.deleted_at ?? null, new: at }] } })));
-  return NextResponse.json({ ok: true, count: target.length });
+  return NextResponse.json({ ok: true, count: target.length, ids: target.map((r) => String(r.id)) });
 }

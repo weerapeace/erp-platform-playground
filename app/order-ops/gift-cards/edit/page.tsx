@@ -22,6 +22,8 @@ import { CardDesignerAny, CardPreview, useCardFonts, type UploadedFont } from "@
 import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { downloadBlob } from "@/lib/image-clipboard";
+import { CardPhrasePicker } from "../../card-phrase-picker";
+import type { OptionRow } from "../../shared";
 import { acceptsMessage, cardStatus, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleTexts, type CardDoc, type CardTexts } from "@/lib/gift-card-design";
 
 type Order = { id: string; order_no: string | null; customer_name: string | null; status: string | null; ordered_at: string | null; ship_by_at: string | null; packed_at: string | null; platform: string | null; platform_code: string | null; brand_id: string | null; brand_name: string | null; note: string | null };
@@ -96,6 +98,9 @@ function Editor() {
 
   const card = data?.card ?? null;
   const order = data?.order ?? null;
+  // ข้อความสำเร็จรูป (สเปก 1.7) — ใช้ชุดเดียวกับกล่องการ์ดในคำสั่งพิเศษ
+  const [phraseOpts, setPhraseOpts] = useState<OptionRow[]>([]);
+  useEffect(() => { gcJson<{ options: OptionRow[] }>("/api/order-ops?t=options").then((r) => setPhraseOpts(r.options)).catch(() => {}); }, []);
   const custNote = card?.customer_note ?? data?.note ?? null;
   const dirty = !!doc && (!card || JSON.stringify(doc) !== savedDoc || JSON.stringify([orderNo, note]) !== savedMeta);
   const texts = doc ? roleTexts(doc) : { message: "", to: "", from: "" };
@@ -228,6 +233,7 @@ function Editor() {
               <label className="text-[12px] font-medium text-slate-500">ข้อความบนการ์ด</label>
               <textarea value={texts.message} disabled={readOnly} onChange={(e) => setText("message", e.target.value)} rows={4} maxLength={600} placeholder="เช่น Happy Birthday ขอให้มีความสุขมาก ๆ"
                 className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-base disabled:bg-slate-50" />
+              {!readOnly && <div className="mt-1.5"><CardPhrasePicker options={phraseOpts} message={texts.message} onMessage={(v) => setText("message", v)} customerName={order?.customer_name} /></div>}
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {hasRole(doc, "to") && <label className="text-[12px] text-slate-500">ถึง<input value={texts.to} disabled={readOnly} onChange={(e) => setText("to", e.target.value)} placeholder="(ว่างได้)" className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" /></label>}
                 {hasRole(doc, "from") && <label className="text-[12px] text-slate-500">จาก<input value={texts.from} disabled={readOnly} onChange={(e) => setText("from", e.target.value)} placeholder="(ว่างได้)" className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" /></label>}

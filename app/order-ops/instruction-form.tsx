@@ -16,9 +16,14 @@
 // - สเปก 7.3 (เจ้าของเลือก 2026-12-05): mode="drawer" = ลิ้นชักจากการกดแถว — บน "ข้อมูลจากร้าน · แก้ไม่ได้" ล่าง "งานของเรา · แก้ได้"
 //   สลับชิ้นในออเดอร์ · ลูกศร ↑↓ = ใบก่อน/ถัดไป (ไม่ต้องปิด) · แก้หลังพิมพ์แล้วเตือนให้พิมพ์ใหม่
 //   ทุกโหมด: บันทึกแล้วมีปุ่ม "ย้อนกลับ" · ออเดอร์+สินค้าเดียวกันมีคำสั่งแล้ว = เปิดใบเดิม (onOpenExisting) ไม่สร้างใบที่ 2
+// - สเปก 6 ธ.ค. 1.3-1.6 (เจ้าของเลือก 2026-12-06 + ข้อเสนอ 1, 2):
+//   ลิ้นชัก 2 คอลัมน์ (กว้าง ~960) ซ้าย = ข้อมูลร้าน + กฎที่ระบบอ่าน (อ่านอย่างเดียว) · ขวา = ปุ่มชนิด + รายการคำสั่ง · เลื่อนแยกกัน
+//   ลิ้นชักแคบกว่า 700px / มือถือ = คอลัมน์เดียว · แถบสถานะติดบน: ยังไม่บันทึก · ขาดอะไร (กดแล้วเลื่อนไปช่องนั้น) · กรอกแล้ว x/y
+//   ปุ่มชนิด (ของกลาง ChoiceTile): กดครั้งแรก = เพิ่มการ์ด · กดซ้ำ = เลื่อนไปการ์ด กระพริบ + โฟกัสช่องแรก · x = เอาออก (ย้อนได้)
+//   focusMissing = เปิดแล้วพาไปช่องที่ขาด (กดป้าย "ขาด…" ในตาราง) · onSaveNext = ปุ่ม "บันทึกแล้วไปใบถัดไป"
 // ============================================================
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PlatformIcon } from "@/components/platform-icon";
 import { Drawer, DrawerSection, ERPModal } from "@/components/modal";
 import dynamic from "next/dynamic";
@@ -37,6 +42,8 @@ import {
   decodeEngraveSku, engraveSkuMaps, engraveSaveError, engraveTextError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
 } from "@/lib/order-ops";
 import { formatDateTime } from "@/lib/date";
+import { instructionMissing } from "@/lib/order-ops-stage";
+import { ChoiceTile } from "@/components/choice-tile";
 import { Field, HistoryList, OrderNoField, SkuField, inputCls, opsJson, type OptionRow, type OrderHit } from "./shared";
 
 export type Ins = {
@@ -95,6 +102,44 @@ function EngraveNameInput({ value, onChange, specials, label, onManage }: { valu
   );
 }
 
+/** ลิ้นชัก: กว้างพอ (>= 700px) = 2 คอลัมน์เลื่อนแยกกัน · แคบ/มือถือ = คอลัมน์เดียว (แถบบนติดหัว) — วัดจากความกว้างลิ้นชักจริง (ลากขยายได้) */
+function DrawerColumns({ top, left, right }: { top: ReactNode; left: ReactNode; right: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((es) => setWide((es[0]?.contentRect.width ?? 0) >= 700));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="flex h-full flex-col">
+      {wide ? (
+        <>
+          {top}
+          <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+            <div data-col="shop" className="min-h-0 space-y-3 overflow-y-auto border-r border-slate-100 bg-slate-50/60 px-4 py-4 [scrollbar-gutter:stable]">{left}</div>
+            <div data-col="work" className="min-h-0 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable]">{right}</div>
+          </div>
+        </>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="sticky top-0 z-10">{top}</div>
+          <div className="space-y-4 px-3 py-3 sm:px-5">{left}{right}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ENGRAVE_KEY = "สลักชื่อ";
+/** ป้าย "ขาด…" → การ์ดคำสั่งที่ต้องไปกรอก */
+function missingKey(m: string, cmds: string[]): string | null {
+  if (m === "ชื่อที่จะสลัก") return ENGRAVE_KEY;
+  return cmds.find((c) => m === `ข้อความบน${c}` || m === `สินค้าที่จะ${c}`) ?? null;
+}
+
 /** ค่าเดิมของใบ (ช่องที่ฟอร์มแก้ได้) — ใช้ปุ่ม "ย้อนกลับ" หลังบันทึก */
 function undoPatchOf(r: Ins): Record<string, unknown> {
   return {
@@ -105,7 +150,7 @@ function undoPatchOf(r: Ins): Record<string, unknown> {
   };
 }
 
-export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting }: {
+export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting, focusMissing, onSaveNext }: {
   row: Ins | null; prefill?: InsPrefill | null; options: OptionRow[]; readOnly: boolean; canDelete: boolean;
   /** เปิดหน้าตั้งค่าตัวพิเศษ/ฟอนต์ (หัวหน้า/แอดมิน) — ไม่ส่ง = ไม่มีปุ่ม */
   onManageEngrave?: () => void;
@@ -121,6 +166,10 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   nav?: { ids: readonly string[]; id: string; onNavigate: (id: string) => void };
   /** มีคำสั่งของออเดอร์+สินค้านี้อยู่แล้ว → เปิดใบเดิมแทนสร้างใหม่ */
   onOpenExisting?: (id: string) => void;
+  /** เปิดแล้วพาไปช่องที่ขาด (ชื่อป้าย เช่น "ชื่อที่จะสลัก") — มาจากกดป้าย "ขาด…" ในตาราง (ข้อเสนอ 2) */
+  focusMissing?: string | null;
+  /** มี = ปุ่ม "บันทึกแล้วไปใบถัดไป" (ข้อเสนอ 1) — เรียกแทน onSaved */
+  onSaveNext?: () => void;
 }) {
   const drawer = mode === "drawer";
   const toast = useToast();
@@ -257,7 +306,6 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     const d = dec(sku);
     return !!d && ((!!d.type && d.type !== type) || (!!d.position && d.position !== position));
   };
-  const toggleCmd = (c: string) => set("commands", f.commands.includes(c) ? f.commands.filter((x) => x !== c) : [...f.commands, c]);
   const isCardCmd = (c: string) => commandBoxOf(c, commands.find((o) => o.label === c)?.value) === "card";
   const cardCmds = f.commands.filter(isCardCmd);
   const existingCardIds = cardCmds.map((c) => f.command_details[c]?.card_id).filter((x): x is string => !!x);
@@ -274,7 +322,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   };
 
   /** บันทึก (print = บันทึกแล้วเปิดใบสลัก · เปิดหน้าต่างก่อนรอ กันเบราว์เซอร์บล็อกป๊อป) */
-  const save = async (print = false) => {
+  const save = async (print = false, next = false) => {
     if (!f.order_no.trim()) { toast.error("กรุณาใส่เลขออเดอร์"); return; }
     if (print && !f.engrave && !cardCmds.length) { toast.error("ยังไม่มีอะไรให้พิมพ์ — เลือกสลักชื่อหรือการ์ดก่อน"); return; }
     if (multi && !lines.length) { toast.error("ออเดอร์นี้มีหลายชิ้น — ติ๊กสินค้าที่ต้องทำคำสั่งก่อน"); return; }
@@ -324,7 +372,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         const u = printUrl(ids, cIds);
         if (u) win.location.href = u; else { win.close(); toast.warning("บันทึกแล้ว แต่ยังไม่มีการ์ดให้พิมพ์ (ข้อความการ์ดว่าง)"); }
       }
-      onSaved();
+      if (next && onSaveNext) onSaveNext(); else onSaved();
     } catch (e) {
       win?.close();
       const ex = ((e as { data?: { existing_id?: unknown } }).data?.existing_id);
@@ -349,20 +397,61 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const activeCmds = commands.filter((c) => c.is_active || f.commands.includes(c.label)).map((c) => c.label);
   const hasBad = f.engrave && (multi ? lines.some((l) => !!engraveSaveError(l.text, specials)) : !!engraveSaveError(f.engrave_text, specials));
   const noName = f.engrave && (multi ? lines.some((l) => !l.text.trim()) : !f.engrave_text.trim());
+  // ── สถานะ "กรอกครบไหม" (สเปก 1.3) — กติกาเดียวกับป้ายในตาราง (lib/order-ops-stage) ──
+  const boxOfCmd = (c: string) => commandBoxOf(c, commands.find((o) => o.label === c)?.value);
+  const missing = instructionMissing({ engrave: f.engrave, engrave_text: noName ? "" : "ok", commands: f.commands, command_details: f.command_details, status: f.status }, boxOfCmd);
+  const reqTotal = (f.engrave ? 1 : 0) + f.commands.filter((c) => { const b = boxOfCmd(c); return b === "card" || b === "swap"; }).length;
+  const missingKeys = new Set(missing.map((m) => missingKey(m, f.commands)).filter(Boolean) as string[]);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  /** เลื่อนไปการ์ดคำสั่ง + กระพริบ + โฟกัสช่องแรก (สเปก 1.5) */
+  const goTo = (key: string) => {
+    window.setTimeout(() => {
+      const root: ParentNode = bodyRef.current ?? document;
+      const el = root.querySelector<HTMLElement>(`[data-cmd="${key.replace(/"/g, '\\"')}"]`);
+      if (!el) return;
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+      setFlash(key);
+      window.setTimeout(() => setFlash((x) => (x === key ? null : x)), 1300);
+      window.setTimeout(() => el.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=radio]):not([disabled]), textarea:not([disabled]), [contenteditable=true]")?.focus({ preventScroll: true }), reduce ? 0 : 380);
+    }, 60);
+  };
+  /** กดปุ่มชนิด: ยังไม่มี = เพิ่มการ์ด · มีแล้ว = ไปที่การ์ด (1 ชนิดต่อ 1 ใบ) */
+  const pickKind = (key: string) => {
+    const on = key === ENGRAVE_KEY ? f.engrave : f.commands.includes(key);
+    if (!on) { if (key === ENGRAVE_KEY) set("engrave", true); else set("commands", [...f.commands, key]); }
+    goTo(key);
+  };
+  /** เอาคำสั่งออก — ค่าที่กรอกไว้ยังอยู่ กด "ย้อนกลับ" ได้ */
+  const removeKind = (key: string) => {
+    const prev = { engrave: f.engrave, commands: f.commands };
+    if (key === ENGRAVE_KEY) set("engrave", false); else set("commands", f.commands.filter((x) => x !== key));
+    toast.undo(`เอา "${key}" ออกแล้ว`, () => setF((p) => ({ ...p, ...prev })));
+  };
+  // เปิดจากป้าย "ขาด…" ในตาราง → พาไปช่องนั้นหลังโหลดเสร็จ (ครั้งเดียวต่อใบ)
+  const focusedOnce = useRef(false);
+  useEffect(() => {
+    if (!focusMissing || focusedOnce.current || orderLoading) return;
+    const k = missingKey(focusMissing, f.commands);
+    if (!k) return;
+    focusedOnce.current = true;
+    window.setTimeout(() => goTo(k), 250);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusMissing, orderLoading]);
+  const cardCls = (key: string) => `rounded-lg border bg-white p-3 motion-safe:transition-shadow motion-safe:duration-300 ${missingKeys.has(key) && !readOnly ? "border-amber-300 bg-amber-50/30" : "border-slate-200"} ${flash === key ? "ring-4 ring-sky-300" : ""}`;
+  const missPill = (key: string) => missingKeys.has(key) && !readOnly && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">ยังไม่กรอก</span>;
 
-  const tileCls = (on: boolean) => `group flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2.5 text-center text-[12px] leading-tight transition-colors ${on ? "border-sky-400 bg-sky-50 font-medium text-sky-800" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"}`;
-  // ไอคอนขยับตอนชี้/กด (เจ้าของเลือกแบบ B) — ปิดเองถ้าเครื่องตั้ง "ลดการเคลื่อนไหว"
-  const tileIcon = "h-6 w-6 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:scale-110 motion-safe:group-active:scale-90";
   /** เจอออเดอร์ในศูนย์ออเดอร์ (มีรายการสินค้า) → ช่องทาง/ลูกค้า/SKU อ่านอย่างเดียว */
   const linked = !!f.platform_order_id && items.length > 0;
   const listItems: Item[] = items.length ? items : f.sku ? [{ sku: f.sku, name: null, qty: 1, sku_id: null, image_key: null }] : [];
 
   const engraveBox = f.engrave && (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
+    <div data-cmd={ENGRAVE_KEY} className={cardCls(ENGRAVE_KEY)}>
       <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-700">
-        <Icon name="signature" className="h-4 w-4" /> สลักชื่อ
+        <Icon name="signature" className="h-4 w-4" /> สลักชื่อ {missPill(ENGRAVE_KEY)}
         {row && <span className="ml-auto font-normal"><PrintHistoryBadge docType="engrave_sheet" docId={row.id} label="ใบสลัก" /></span>}
-        {!readOnly && <button type="button" onClick={() => set("engrave", false)} aria-label="เอาสลักชื่อออก" title="เอาออก" className={`${row ? "" : "ml-auto"} rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600`}><Icon name="x" className="h-4 w-4" /></button>}
+        {!readOnly && <button type="button" onClick={() => removeKind(ENGRAVE_KEY)} aria-label="เอาสลักชื่อออก" title="เอาออก" className={`${row ? "" : "ml-auto"} rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600`}><Icon name="x" className="h-4 w-4" /></button>}
       </div>
       <div className="space-y-2">
         {!multi && <EngraveNameInput value={f.engrave_text} onChange={(v) => set("engrave_text", v)} specials={specials} onManage={onManageEngrave} label={`ชื่อที่ต้องสลัก (อังกฤษ A-Z a-z ตัวเลข 0-9 และตัวพิเศษที่ตั้งไว้ · สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`} />}
@@ -406,10 +495,11 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       {row && canDelete && <button onClick={del} className="rounded-lg border border-rose-200 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">ลบ</button>}
       <span className="flex-1" />
       {hasBad ? <span className="hidden text-xs text-rose-600 sm:inline">มีตัวที่สลักไม่ได้</span>
-        : noName && <span className="hidden text-xs text-amber-600 sm:inline" title="ลูกค้ายังไม่บอกชื่อ — บันทึกคำสั่ง/การ์ดไว้ก่อน แล้วค่อยใส่ชื่อ">ยังไม่มีชื่อสลัก · บันทึกได้ ใส่ทีหลัง</span>}
+        : missing.length > 0 && <span className="hidden max-w-[16rem] truncate text-xs text-amber-700 sm:inline" title={`ยังขาด: ${missing.join(", ")} — บันทึกไว้ก่อนได้ แล้วค่อยกรอก (งานจะอยู่ในขั้น "กรอกไม่ครบ")`}>ยังขาด {missing.join(", ")} · บันทึกได้ ใส่ทีหลัง</span>}
       {(f.engrave || cardCmds.length > 0) && <button onClick={() => save(true)} disabled={saving || hasBad} title={dirty ? "บันทึกก่อนแล้วเปิดหน้าพิมพ์" : "เปิดหน้าพิมพ์"} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"><Icon name="printer" className="h-4 w-4" /> พิมพ์<span className="hidden sm:inline">{f.engrave && cardCmds.length ? "ใบสลัก + การ์ด" : f.engrave ? "ใบสลัก" : "การ์ด"}</span></button>}
       <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">ยกเลิก</button>
-      <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? "แก้ชื่อสลักก่อน — มีตัวที่เครื่องสลักทำไม่ได้" : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? "กำลังบันทึก…" : "บันทึก"}</button>
+      {drawer && onSaveNext && <button onClick={() => save(false, true)} disabled={saving || hasBad} title="บันทึกใบนี้แล้วเปิดใบถัดไปในตาราง" className="hidden items-center gap-1 rounded-lg border border-sky-300 px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50 sm:inline-flex">บันทึกแล้วไปใบถัดไป <Icon value="i:arrow-right" /></button>}
+      <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? "แก้ชื่อสลักก่อน — มีตัวที่เครื่องสลักทำไม่ได้" : missing.length ? `ยังขาด: ${missing.join(", ")} — บันทึกไว้ก่อนได้` : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? "กำลังบันทึก…" : "บันทึก"}</button>
     </div>
   );
 
@@ -461,19 +551,14 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   );
   const tiles = (
     <div>
-      <div className="mb-1.5 text-xs font-medium text-slate-600">กดคำสั่ง (กดซ้ำ = เอาออก)</div>
-      <div className={`grid gap-1.5 ${drawer ? "grid-cols-4 sm:grid-cols-5" : "grid-cols-4"}`}>
-        <button type="button" onClick={() => set("engrave", !f.engrave)} aria-pressed={f.engrave} className={tileCls(f.engrave)}>
-          <Icon name={commandIconOf("สลักชื่อ")} className={tileIcon} />สลักชื่อ
-        </button>
-        {activeCmds.map((c) => {
-          const on = f.commands.includes(c);
-          return (
-            <button key={c} type="button" onClick={() => toggleCmd(c)} aria-pressed={on} className={tileCls(on)}>
-              <Icon name={commandIconOf(c)} className={tileIcon} />{c}
-            </button>
-          );
-        })}
+      <div className="mb-1.5 text-xs font-medium text-slate-600">กดเพื่อเพิ่มคำสั่ง · กดซ้ำ = ไปที่การ์ดนั้น · x = เอาออก</div>
+      <div className={`grid gap-2 ${drawer ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-4"}`}>
+        <ChoiceTile icon={commandIconOf(ENGRAVE_KEY)} label={ENGRAVE_KEY} selected={f.engrave} disabled={readOnly}
+          onSelect={() => pickKind(ENGRAVE_KEY)} onRemove={() => removeKind(ENGRAVE_KEY)} removeLabel="เอาสลักชื่อออก" />
+        {activeCmds.map((c) => (
+          <ChoiceTile key={c} icon={commandIconOf(c)} label={c} selected={f.commands.includes(c)} disabled={readOnly}
+            onSelect={() => pickKind(c)} onRemove={() => removeKind(c)} removeLabel={`เอา ${c} ออก`} />
+        ))}
       </div>
     </div>
   );
@@ -481,7 +566,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const workList = (
     <>
       <div className="text-xs font-medium text-slate-600">รายการคำสั่ง ({(f.engrave ? 1 : 0) + f.commands.length})</div>
-      {!f.engrave && !f.commands.length && <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-8 text-center text-xs text-slate-400">กดปุ่มคำสั่งเพื่อเพิ่ม</p>}
+      {!f.engrave && !f.commands.length && <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-8 text-center text-xs text-slate-400">กดปุ่มคำสั่งด้านบนเพื่อเพิ่ม</p>}
       {engraveBox}
       {f.commands.map((c) => {
         const opt = commands.find((o) => o.label === c);
@@ -489,16 +574,16 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         const hint = commandHint(c);
         const d = f.command_details[c] ?? {};
         return (
-          <div key={c} className="rounded-lg border border-slate-200 bg-white p-3">
+          <div key={c} data-cmd={c} className={cardCls(c)}>
             <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-700">
-              <Icon name={commandIconOf(c)} className="h-4 w-4" /> {c}
-              {!readOnly && <button type="button" onClick={() => toggleCmd(c)} aria-label={`เอา ${c} ออก`} title="เอาออก" className="ml-auto rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="x" className="h-4 w-4" /></button>}
+              <Icon name={commandIconOf(c)} className="h-4 w-4" /> {c} {missPill(c)}
+              {!readOnly && <button type="button" onClick={() => removeKind(c)} aria-label={`เอา ${c} ออก`} title="เอาออก" className="ml-auto rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="x" className="h-4 w-4" /></button>}
             </div>
             {box === "none" && <p className="text-xs text-slate-500">{hint ?? "ไม่ต้องตั้งค่าเพิ่ม"}</p>}
             {box === "choice" && <ChoiceBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "swap" && <SwapBox fromSku={f.sku} detail={d} onChange={(pp) => setDetail(c, pp)} />}
             {box === "phrase" && <PhraseBox command={c} options={options} detail={d} onChange={(pp) => setDetail(c, pp)} />}
-            {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} />}
+            {box === "card" && <CardBox command={c} option={opt} options={options} orderId={f.platform_order_id} index={cardCmds.indexOf(c)} detail={d} onChange={(pp) => setDetail(c, pp)} draftRef={cardDrafts} customerName={f.customer_name} />}
             {(box === "text" || box === "choice") && <input value={d.text ?? ""} onChange={(e) => setDetail(c, { text: e.target.value })} placeholder={box === "text" ? "รายละเอียดคำสั่ง" : "รายละเอียดเพิ่ม (ว่างได้)"} className={`${inputCls} ${box === "choice" ? "mt-2" : ""}`} />}
           </div>
         );
@@ -542,52 +627,84 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       ["วันที่สั่ง", orderInfo?.ordered_at ? formatDateTime(orderInfo.ordered_at) : "-"],
       ["ยอดออเดอร์", orderInfo?.total != null ? `฿${orderInfo.total.toLocaleString("th-TH")}` : "-"],
     ] as const);
+    // กฎที่ระบบอ่านได้ (อ่านอย่างเดียว · ฝั่งซ้าย) — รหัสท้าย SKU / หมายเหตุลูกค้า
+    const noteCls = buyerNote ? classifyNote(buyerNote) : null;
+    const rules: string[] = [
+      ...listItems.filter((it) => decLabel(it.sku)).map((it) => `รหัส ${it.sku} = สลัก ${decLabel(it.sku)}`),
+      ...(noteCls?.engrave ? ["หมายเหตุลูกค้าพูดถึงการสลักชื่อ"] : []),
+      ...(noteCls?.card ? ["หมายเหตุลูกค้าพูดถึงการ์ด/ของขวัญ"] : []),
+      ...(guess.text ? [`เดาชื่อสลักจากหมายเหตุ: ${guess.text}`] : []),
+      ...(auto.length ? [`เพิ่มให้แล้วจากหมายเหตุ: ${auto.join(" · ")}`] : []),
+    ];
+    const piecesBar = ((pieces?.length ?? 0) > 1 || (onAddPiece && !readOnly)) && (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-slate-500">ชิ้นในออเดอร์:</span>
+        {(pieces ?? []).map((pc) => (
+          <button key={pc.id} type="button" disabled={pc.id === row?.id}
+            onClick={() => { if (dirty) toast.warning("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อนสลับชิ้น"); else onPiece?.(pc.id); }}
+            className={`rounded-full border px-2.5 py-1 font-mono text-xs ${pc.id === row?.id ? "border-sky-400 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{pc.label}</button>
+        ))}
+        {onAddPiece && !readOnly && <button type="button" onClick={() => { if (dirty) toast.warning("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อน"); else onAddPiece(); }} className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"><Icon name="add" className="h-3.5 w-3.5" /> คำสั่งชิ้นอื่น</button>}
+      </div>
+    );
+    // แถบสถานะติดบน (สเปก 1.3): ยังไม่บันทึก · ขาดอะไร (กดแล้วไปช่องนั้น) · กรอกแล้ว x/y
+    const statusBar = (
+      <div className="space-y-1.5 border-b border-slate-100 bg-white/95 px-3 py-2 backdrop-blur sm:px-4" aria-live="polite">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {readOnly ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">ดูอย่างเดียว — ไม่มีสิทธิ์แก้</span>
+            : dirty ? <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800"><span className="h-1.5 w-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />ยังไม่บันทึก</span>
+            : row ? <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700"><Icon value="i:check" className="h-3 w-3" />บันทึกแล้ว</span> : null}
+          {reqTotal > 0 && <span className={`rounded-full px-2 py-0.5 ${missing.length ? "bg-slate-100 text-slate-700" : "bg-emerald-50 text-emerald-700"}`}>กรอกแล้ว <b>{reqTotal - missing.length}/{reqTotal}</b></span>}
+          {!readOnly && missing.map((m) => {
+            const k = missingKey(m, f.commands);
+            return <button key={m} type="button" onClick={() => k && goTo(k)} className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800 hover:bg-amber-100">ขาด{m}<Icon value="i:arrow-right" className="h-3 w-3" /></button>;
+          })}
+          {!f.engrave && !f.commands.length && !readOnly && <span className="text-slate-500">ยังไม่ได้เลือกคำสั่ง</span>}
+          {printed && dirty && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-amber-800"><Icon name="warning" className="h-3 w-3" />พิมพ์ไปแล้ว — แก้แล้วต้องพิมพ์ใหม่</span>}
+        </div>
+        {piecesBar}
+      </div>
+    );
+    const left = (
+      <>
+        <DrawerSection tone="muted" className="space-y-3"
+          title={<span className="inline-flex items-center gap-1.5"><Icon name="lock" className="h-3.5 w-3.5" /> ข้อมูลจากร้าน · แก้ไม่ได้{orderLoading && <span className="font-normal text-slate-400">กำลังโหลด…</span>}</span>}
+          right={f.platform_order_id ? <button type="button" onClick={() => setOrderOpen(true)} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right" className="h-3.5 w-3.5" /> ดูออเดอร์เต็ม</button> : undefined}>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
+            {info.map(([l, v]) => (
+              <div key={l} className="min-w-0"><dt className="text-[11px] text-slate-500">{l}</dt><dd className="truncate text-slate-800">{v}</dd></div>
+            ))}
+            <div className="col-span-2 min-w-0"><dt className="text-[11px] text-slate-500">ที่อยู่จัดส่ง</dt><dd className="break-words text-slate-800">{orderInfo?.ship_to || "-"}</dd></div>
+          </dl>
+          {!orderLoading && !f.platform_order_id && <p className="text-[11px] text-slate-500">ไม่เจอในศูนย์ออเดอร์ (ใบเก่า/ยังไม่ดึง) — หน้าแพ็กยังเตือนได้จากเลขออเดอร์</p>}
+          {itemsBlock}
+          {buyerNoteBox}
+        </DrawerSection>
+        {rules.length > 0 && (
+          <DrawerSection tone="muted" title={<span className="inline-flex items-center gap-1.5"><Icon name="sparkles" className="h-3.5 w-3.5" /> กฎที่ระบบอ่านได้</span>}>
+            <ul className="space-y-1 text-xs text-slate-700">{rules.map((r) => <li key={r} className="flex gap-1.5"><span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />{r}</li>)}</ul>
+          </DrawerSection>
+        )}
+        <SpecialWrapPanel orderId={f.platform_order_id} />
+        {historyBox}
+      </>
+    );
+    const right = (
+      <fieldset disabled={readOnly} className="space-y-3">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><Icon name="edit" className="h-3.5 w-3.5" /> งานของเรา · แก้ได้</div>
+        {hints}
+        {tiles}
+        <div className="space-y-3 rounded-xl bg-slate-50 p-3">{workList}</div>
+      </fieldset>
+    );
     return (
-      <Drawer open onClose={onClose} size="lg" storageKey="order-ops-instruction-drawer" hasUnsavedChanges={dirty && !readOnly}
+      <Drawer open onClose={onClose} size="xl" defaultWidth={960} storageKey="order-ops-instruction-drawer-2col" hasUnsavedChanges={dirty && !readOnly} bodyFlush
         title={row ? `คำสั่งพิเศษ — ${row.order_no}` : `สร้างคำสั่งพิเศษ — ${f.order_no}`}
         description={row ? `${INSTRUCTION_STATUS[row.status].label}${row.created_by_name ? ` · สร้างโดย ${row.created_by_name}` : ""}` : "ยังไม่บันทึก — กรอกงานของเราแล้วกดบันทึก"}
         nav={nav ? { ...nav, onNavigate: (id) => { if (dirty) toast.warning("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อนเลื่อนไปใบอื่น"); else nav.onNavigate(id); } } : undefined}
         footer={footer}>
-        <div className="space-y-4">
-          {((pieces?.length ?? 0) > 1 || onAddPiece) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-slate-500">ชิ้นในออเดอร์:</span>
-              {(pieces ?? []).map((pc) => (
-                <button key={pc.id} type="button" disabled={pc.id === row?.id}
-                  onClick={() => { if (dirty) toast.warning("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อนสลับชิ้น"); else onPiece?.(pc.id); }}
-                  className={`rounded-full border px-2.5 py-1 font-mono text-xs ${pc.id === row?.id ? "border-sky-400 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{pc.label}</button>
-              ))}
-              {onAddPiece && !readOnly && <button type="button" onClick={() => { if (dirty) toast.warning("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อน"); else onAddPiece(); }} className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"><Icon name="add" className="h-3.5 w-3.5" /> คำสั่งชิ้นอื่น</button>}
-            </div>
-          )}
-          {printed && dirty && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <Icon name="warning" className="mt-0.5 h-4 w-4 shrink-0" /> ใบนี้พิมพ์ใบสลัก/การ์ดไปแล้ว — แก้แล้วต้องพิมพ์ใหม่ (กด "พิมพ์" หลังบันทึก)
-            </div>
-          )}
-          {/* บน: ข้อมูลจากร้าน — อ่านอย่างเดียว */}
-          <DrawerSection tone="muted" className="space-y-3"
-            title={<span className="inline-flex items-center gap-1.5"><Icon name="lock" className="h-3.5 w-3.5" /> ข้อมูลจากร้าน · แก้ไม่ได้{orderLoading && <span className="font-normal text-slate-400">กำลังโหลด…</span>}</span>}
-            right={f.platform_order_id ? <button type="button" onClick={() => setOrderOpen(true)} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right" className="h-3.5 w-3.5" /> ดูออเดอร์เต็ม</button> : undefined}>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
-              {info.map(([l, v]) => (
-                <div key={l} className="min-w-0"><dt className="text-[11px] text-slate-500">{l}</dt><dd className="truncate text-slate-800">{v}</dd></div>
-              ))}
-              <div className="col-span-2 min-w-0"><dt className="text-[11px] text-slate-500">ที่อยู่จัดส่ง</dt><dd className="break-words text-slate-800">{orderInfo?.ship_to || "-"}</dd></div>
-            </dl>
-            {!orderLoading && !f.platform_order_id && <p className="text-[11px] text-slate-500">ไม่เจอในศูนย์ออเดอร์ (ใบเก่า/ยังไม่ดึง) — หน้าแพ็กยังเตือนได้จากเลขออเดอร์</p>}
-            {itemsBlock}
-            {buyerNoteBox}
-          </DrawerSection>
-          {/* ล่าง: งานของเรา — แก้ได้ */}
-          <fieldset disabled={readOnly} className="space-y-3">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><Icon name="edit" className="h-3.5 w-3.5" /> งานของเรา · แก้ได้{readOnly && <span className="font-normal text-slate-400">(ดูอย่างเดียว — ไม่มีสิทธิ์แก้)</span>}</div>
-            <SpecialWrapPanel orderId={f.platform_order_id} />
-            {hints}
-            {tiles}
-            <div className="space-y-3 rounded-xl bg-slate-50 p-3">{workList}</div>
-          </fieldset>
-          {historyBox}
+        <div ref={bodyRef} className="h-full">
+          <DrawerColumns top={statusBar} left={left} right={right} />
         </div>
         {extras}
       </Drawer>

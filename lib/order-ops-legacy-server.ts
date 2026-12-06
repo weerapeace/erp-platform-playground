@@ -4,6 +4,9 @@
 //   applyLegacyImport = ย้ายจริง (เพิ่มเฉพาะแถวใหม่ · กันซ้ำด้วย legacy_ref · รันซ้ำได้ ใช้ตอนวันสลับระบบ)
 //   undoLegacyImport = ย้อน (ย้ายแถวจากแอปเก่าที่ยังไม่มีใครแก้ลงถังขยะ) · ย้ายจริงอีกรอบ = กู้แถวในถังกลับ
 //   โหมดทดลอง (ui_config order_ops_trial_mode · ยังไม่ตั้ง = เปิด) — ปิดแล้วรายการใหม่ไม่ติดป้าย "ทดลอง"
+//   สเปก 6 ธ.ค. 1.1: กันซ้ำกับคำสั่งที่สร้างในระบบนี้แล้ว (เลขออเดอร์+สินค้าเดียวกัน → ข้าม) · จดว่าใครย้ายเมื่อไร (ui_config order_ops_legacy_last)
+//   สวิตช์ "รับเข้าสต๊อก ตัดสต๊อกจริง" (ui_config order_ops_stock_in_enabled · ยังไม่ตั้ง = ปิด · เจ้าของเลือก 2026-12-06)
+//     หน้าที่มีปุ่มรับเข้าสต๊อก (หลังการขาย) ต้องเช็ก opsStockInEnabled ก่อนตัดสต๊อกจริง — ปิด = จดไว้อย่างเดียว
 // ============================================================
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -27,6 +30,29 @@ export async function opsTrialMode(admin: Admin): Promise<boolean> {
 export async function setOpsTrialMode(admin: Admin, on: boolean): Promise<void> {
   const { error } = await admin.from("ui_config").upsert({ key: TRIAL_MODE_KEY, value: { on }, updated_at: new Date().toISOString() }, { onConflict: "key" });
   if (error) throw new Error("บันทึกการตั้งค่าไม่สำเร็จ");
+}
+
+export const STOCK_IN_KEY = "order_ops_stock_in_enabled";
+/** รับเข้าสต๊อกตัดสต๊อกจริงไหม — ยังไม่ตั้ง = ปิด (สต๊อกหลักยังอยู่ Zort/BigSeller · กันนับซ้ำ) */
+export async function opsStockInEnabled(admin: Admin): Promise<boolean> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", STOCK_IN_KEY).maybeSingle();
+  return ((data?.value ?? null) as { on?: unknown } | null)?.on === true;
+}
+export async function setOpsStockInEnabled(admin: Admin, on: boolean): Promise<void> {
+  const { error } = await admin.from("ui_config").upsert({ key: STOCK_IN_KEY, value: { on }, updated_at: new Date().toISOString() }, { onConflict: "key" });
+  if (error) throw new Error("บันทึกการตั้งค่าไม่สำเร็จ");
+}
+
+/** ย้าย/ย้อนครั้งล่าสุด — โชว์ "ย้ายแล้ว X รายการ เมื่อ … โดย …" ในหน้าตั้งค่าตลอด */
+export const LEGACY_LAST_KEY = "order_ops_legacy_last";
+export type LegacyLast = { kind: "import" | "undo"; at: string; by: string | null; count: number };
+export async function setLegacyLast(admin: Admin, v: LegacyLast): Promise<void> {
+  await admin.from("ui_config").upsert({ key: LEGACY_LAST_KEY, value: v, updated_at: v.at }, { onConflict: "key" });
+}
+async function legacyLast(admin: Admin): Promise<LegacyLast | null> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", LEGACY_LAST_KEY).maybeSingle();
+  const v = (data?.value ?? null) as LegacyLast | null;
+  return v && v.at ? v : null;
 }
 
 const chunks = <T,>(a: T[], n: number) => { const out: T[][] = []; for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; };
@@ -104,11 +130,22 @@ async function existingRefs(admin: Admin, table: string, refs: string[]): Promis
 /** ตัวเลขทดลองย้ายของงานซ่อม / ของคืน */
 export type LegacyCasePlan = { source: number; mapped: number; new: number; already: number; in_trash: number; linked: number; open: number; open_unlinked: number; conflict: number };
 
+export type PlanItem = { ref: string; order_no: string; what: string; created_at: string | null; linked: boolean };
+const planItem = (m: MappedInstruction & { link: OrderLink | null }): PlanItem => ({
+  ref: m.legacy_ref, order_no: m.order_no, linked: !!m.link, created_at: m.created_at,
+  what: [m.engrave ? `สลัก ${m.engrave_text ?? "(ไม่มีชื่อ)"}` : null, ...m.commands, m.note].filter(Boolean).join(" · ").slice(0, 140) || "-",
+});
 export type LegacyPlan = {
   source: { instructions: number; waitlist: number };
   cases: { error: string | null; repair: LegacyCasePlan; return: LegacyCasePlan; samples: { legacy_ref: string; kind: string; order_no: string; sku: string | null; status: string; linked: boolean; note: string | null }[] };
-  instructions: { mapped: number; new: number; already: number; in_trash: number; linked: number; not_order: number; orders: number; multi_orders: number };
+  instructions: { mapped: number; new: number; already: number; in_trash: number; linked: number; not_order: number; orders: number; multi_orders: number; clash: number };
   waitlist: { mapped: number; new: number; already: number; in_trash: number };
+  /** รายการให้กดดู: จะเข้า (สูงสุด 300) · ข้ามเพราะมีในระบบนี้แล้ว · มีปัญหา (ช่องออเดอร์ไม่ใช่เลขออเดอร์) */
+  lists: { incoming: PlanItem[]; clash: PlanItem[]; problems: PlanItem[] };
+  /** แถวจากแอปเก่าที่อยู่ในระบบนี้ตอนนี้ */
+  imported: { instructions: number; waitlist: number };
+  last: LegacyLast | null;
+  stock_in: boolean;
   by_month: { month: string; total: number; linked: number }[];
   not_order_samples: string[];
   samples: (MappedInstruction & { linked: boolean })[];
@@ -123,6 +160,8 @@ type PreparedCase = MappedCase & { link: OrderLink | null; conflict: boolean };
 type Prepared = {
   ins: (MappedInstruction & { link: OrderLink | null })[]; wait: MappedWait[]; insRefs: Refs; waitRefs: Refs; src: { ins: number; wait: number; repairs: number; returns: number };
   cases: PreparedCase[]; caseRefs: Refs; rrError: string | null;
+  /** คำสั่งจากแอปเก่าที่ซ้ำกับคำสั่งที่คนสร้างในระบบนี้แล้ว (ออเดอร์+สินค้าเดียวกัน) → ข้าม (สเปก 1.1) */
+  clash: Set<string>;
 };
 
 const OPEN_CASE = (c: MappedCase) => !["shipped_back", "closed", "cancelled"].includes(c.status);
@@ -153,8 +192,16 @@ async function prepare(admin: Admin): Promise<Prepared> {
     usedRet.add(link.id);
     return { ...c, link, conflict };
   });
+  const ins = mapped.map((m) => ({ ...m, link: m.order_ok ? links.get(m.order_no) ?? null : null }));
+  // คำสั่งที่คนสร้างในระบบนี้แล้ว (ไม่ใช่จากแอปเก่า · ไม่ใช่ทดลอง) ออเดอร์+สินค้าเดียวกัน → ไม่สร้างซ้ำ (สเปก 1.1)
+  const made = new Map<string, (string | null)[]>();
+  for (const part of chunks([...new Set(ins.filter((m) => m.order_ok).map((m) => m.order_no))], 200)) {
+    const { data } = await admin.from("order_instructions").select("order_no, sku").in("order_no", part).is("legacy_ref", null).is("deleted_at", null).eq("is_trial", false);
+    for (const r of (data ?? []) as Row[]) { const k = String(r.order_no); made.set(k, [...(made.get(k) ?? []), (r.sku as string) || null]); }
+  }
+  const clash = new Set(ins.filter((m) => !insRefs.has(m.legacy_ref) && (made.get(m.order_no) ?? []).some((sku) => !sku || !m.link?.sku || sku === m.link.sku)).map((m) => m.legacy_ref));
   return {
-    ins: mapped.map((m) => ({ ...m, link: m.order_ok ? links.get(m.order_no) ?? null : null })), wait, insRefs, waitRefs,
+    ins, wait, insRefs, waitRefs, clash,
     src: { ins: raw.ins.length, wait: raw.wait.length, repairs: rr.repairs.length, returns: rr.returns.length },
     cases, caseRefs, rrError: rr.error,
   };
@@ -188,6 +235,10 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
     admin.from("order_instructions").select("id", { count: "exact", head: true }).is("deleted_at", null).eq("is_trial", true),
     admin.from("order_waitlist").select("id", { count: "exact", head: true }).is("deleted_at", null),
   ]);
+  const [d, e] = await Promise.all([
+    admin.from("order_instructions").select("id", { count: "exact", head: true }).is("deleted_at", null).eq("created_by_name", LEGACY_IMPORT_BY),
+    admin.from("order_waitlist").select("id", { count: "exact", head: true }).is("deleted_at", null).eq("created_by_name", LEGACY_IMPORT_BY),
+  ]);
   return {
     source: { instructions: p.src.ins, waitlist: p.src.wait },
     cases: {
@@ -197,13 +248,14 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
     },
     instructions: {
       mapped: p.ins.length,
-      new: p.ins.filter((m) => !p.insRefs.has(m.legacy_ref)).length,
+      new: p.ins.filter((m) => !p.insRefs.has(m.legacy_ref) && !p.clash.has(m.legacy_ref)).length,
       already: p.ins.filter((m) => p.insRefs.get(m.legacy_ref)?.deleted === false).length,
       in_trash: p.ins.filter((m) => p.insRefs.get(m.legacy_ref)?.deleted === true).length,
       linked: p.ins.filter((m) => m.link).length,
       not_order: p.ins.filter((m) => !m.order_ok).length,
       orders: orderCount.size,
       multi_orders: [...orderCount.values()].filter((n) => n > 1).length,
+      clash: p.clash.size,
     },
     waitlist: {
       mapped: p.wait.length,
@@ -217,6 +269,14 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
     range: { from: times[0] ?? null, to: times[times.length - 1] ?? null },
     erp_now: { instructions: a.count ?? 0, trial: b.count ?? 0, waitlist: c.count ?? 0 },
     trial_mode: await opsTrialMode(admin),
+    lists: {
+      incoming: p.ins.filter((m) => (!p.insRefs.has(m.legacy_ref) && !p.clash.has(m.legacy_ref)) || p.insRefs.get(m.legacy_ref)?.deleted === true).slice(-300).reverse().map(planItem),
+      clash: p.ins.filter((m) => p.clash.has(m.legacy_ref)).map(planItem),
+      problems: p.ins.filter((m) => !m.order_ok).map(planItem),
+    },
+    imported: { instructions: d.count ?? 0, waitlist: e.count ?? 0 },
+    last: await legacyLast(admin),
+    stock_in: await opsStockInEnabled(admin),
   };
 }
 
@@ -231,7 +291,7 @@ export async function applyLegacyImport(admin: Admin, actorId: string | null): P
   // updated_at = created_at → "ยังไม่มีใครแก้" (ตัวย้อนใช้แยกแถวที่คนแก้แล้ว)
   const by = { created_by: actorId, created_by_name: LEGACY_IMPORT_BY, is_trial: false };
 
-  const insNew = p.ins.filter((m) => !p.insRefs.has(m.legacy_ref)).map(({ link, order_ok: _ok, ...m }) => ({
+  const insNew = p.ins.filter((m) => !p.insRefs.has(m.legacy_ref) && !p.clash.has(m.legacy_ref)).map(({ link, order_ok: _ok, ...m }) => ({
     ...by, ...m, created_at: m.created_at ?? FALLBACK, updated_at: m.created_at ?? FALLBACK,
     platform_order_id: link?.id ?? null, platform: link?.platform ?? null, customer_name: link?.customer_name ?? null, sku: link?.sku ?? null,
     done_by_name: m.status === "done" ? LEGACY_IMPORT_BY : null, last_printed_at: m.print_count ? m.created_at : null,

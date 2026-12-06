@@ -22,6 +22,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
 import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleTexts, suggestMessages, type CardDoc } from "@/lib/gift-card-design";
 import { inputCls, opsJson, type OptionRow } from "./shared";
+import { CardPhrasePicker } from "./card-phrase-picker";
 import dynamic from "next/dynamic";
 // Set บรรจุภัณฑ์ต่อรุ่น (ของกลางหน้าแพ็ก) หนัก — โหลดเฉพาะตอนกด "ตั้งวัสดุ + วิธีห่อ"
 // ตัวออกแบบการ์ดเต็ม (ย่อ/หมุน/รูป/สติ๊กเกอร์) หนัก — โหลดเฉพาะตอนกด "ออกแบบเต็ม" (เจ้าของเลือก รอบ 5 ข้อ 2)
@@ -167,17 +168,15 @@ type Tpl = { id: string; name: string; doc: CardDoc; builtin: boolean; is_specia
 /** ที่ป๊อปใช้ตอนบันทึก: การ์ดของคำสั่งนี้ (สร้าง/อัปเดต) */
 export type CardDraft = { cardId: string | null; baseDoc: CardDoc | null; templateId: string | null; message: string; /** การ์ดสำเร็จรูป = บันทึกหน้าตาแม่แบบตามเดิม ไม่ต้องมีข้อความ */ ready?: boolean };
 
-export function CardBox({ command, option, options = [], orderId, index, detail, onChange, draftRef }: {
+export function CardBox({ command, option, options = [], orderId, index, detail, onChange, draftRef, customerName }: {
   command: string; option?: OptionRow; options?: OptionRow[]; orderId: string | null; index: number; detail: CommandDetail; onChange: (p: Partial<CommandDetail>) => void;
+  /** ชื่อลูกค้า — เติม {ชื่อลูกค้า} ในข้อความสำเร็จรูป */ customerName?: string | null;
   draftRef: React.MutableRefObject<Record<string, CardDraft>>;
 }) {
   const ready = detail.ready === true;
   const [aiOpts, setAiOpts] = useState<string[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState<string | null>(null);
-  const phrases = options.filter((o) => o.kind === "card_phrase" && o.is_active).sort((a, b) => a.sort_order - b.sort_order);
-  const phraseGroups = [...new Set(phrases.map((o) => o.value || "ทั่วไป"))];
-  const [phraseTab, setPhraseTab] = useState<string>("");
   const [tpls, setTpls] = useState<Tpl[]>([]);
   const [card, setCard] = useState<{ id: string; doc: CardDoc; template_id: string | null; printed_at: string | null; hand_written_at: string | null } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -250,7 +249,6 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   };
   const chip = (on: boolean) => `rounded-full border px-2.5 py-0.5 text-[11px] ${on ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const sug = "rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100";
-  const tab = phraseTab && phraseGroups.includes(phraseTab) ? phraseTab : phraseGroups[0] ?? "";
   const pickTpl = (id: string) => { setEdited(null); onChange({ template_id: id }); };
 
   useEffect(() => {
@@ -302,15 +300,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
           </div>
           {aiErr && <p className="text-[11px] text-rose-600">{aiErr}</p>}
           {aiOpts.length > 0 && <div className="flex flex-wrap gap-1">{aiOpts.map((s) => <button key={s} type="button" onClick={() => onChange({ message: s })} className={sug}>{s}</button>)}</div>}
-          {phraseGroups.length > 0 && (
-            <div>
-              <div className="mb-1 flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-slate-500">ข้อความสำเร็จรูป:</span>
-                {phraseGroups.map((g) => <button key={g} type="button" onClick={() => setPhraseTab(g)} className={`rounded px-1.5 py-0.5 text-[11px] ${tab === g ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-200"}`}>{g}</button>)}
-              </div>
-              <div className="flex flex-wrap gap-1">{phrases.filter((o) => (o.value || "ทั่วไป") === tab).map((o) => <button key={o.id} type="button" onClick={() => onChange({ message: o.label })} className={chip(message === o.label)}>{o.label}</button>)}</div>
-            </div>
-          )}
+          <CardPhrasePicker options={options} message={message} onMessage={(v) => onChange({ message: v })} customerName={customerName} />
         </div>
       )}
       <p className="text-[11px] text-slate-500">
@@ -350,7 +340,7 @@ export const useCardDrafts = () => useRef<Record<string, CardDraft>>({});
  *   วัสดุ/ป้าย/วิธีห่อ = ของกลาง ParentPackingTab (Set บรรจุภัณฑ์ของหน้าแพ็ก · โน้ตตอนแพ็ค = วิธีห่อ) ไม่เก็บซ้ำ
  *   ซ่อนรหัส = ไม่นับเป็นห่อพิเศษ (กดเปิดใช้กลับได้ · ไม่ลบจริง)
  */
-export function SpecialWrapSettings({ options, onChanged }: { options: OptionRow[]; onChanged: () => void }) {
+export function SpecialWrapSettings({ options, onChanged, hideTitle = false }: { options: OptionRow[]; onChanged: () => void; /** อยู่ใน SectionBlock ที่มีหัวข้อแล้ว (หน้าตั้งค่า) */ hideTitle?: boolean }) {
   const [code, setCode] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [parents, setParents] = useState<{ id: string; code: string | null; name: string | null; image_key: string | null; has_set: boolean; has_note: boolean }[]>([]);
@@ -373,7 +363,7 @@ export function SpecialWrapSettings({ options, onChanged }: { options: OptionRow
   };
   return (
     <section>
-      <h2 className="text-base font-semibold text-slate-800">ห่อพิเศษ</h2>
+      {!hideTitle && <h2 className="text-base font-semibold text-slate-800">ห่อพิเศษ</h2>}
       <p className="mb-2 text-[12px] text-slate-500">ออเดอร์ที่มีสินค้ารหัสขึ้นต้นตามนี้ = ห่อพิเศษ (ขึ้นในงานพิเศษเอง + ป๊อปโชว์รูป วัสดุที่ใช้ วิธีห่อ) · วัสดุ/วิธีห่อ ตั้งต่อรุ่นด้านล่าง (ใช้ Set บรรจุภัณฑ์เดียวกับหน้าแพ็ก)</p>
       <div className="mb-2 flex gap-2">
         <input value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="รหัสรุ่น เช่น GIFT01" className={`${inputCls} max-w-[220px] font-mono`} />

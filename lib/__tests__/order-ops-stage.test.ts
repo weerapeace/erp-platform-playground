@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { countStages, instructionMissing, stageOf, stageText, INS_STAGES } from "../order-ops-stage";
+
+const box = (c: string) => (c.includes("การ์ด") ? "card" : c.includes("เปลี่ยน") ? "swap" : "none");
+
+describe("order-ops-stage (สถานะคำสั่งพิเศษ 5 ขั้น)", () => {
+  it("ขาดชื่อสลัก / ข้อความการ์ด / สินค้าที่จะเปลี่ยน", () => {
+    expect(instructionMissing({ engrave: true, engrave_text: " " }, box)).toEqual(["ชื่อที่จะสลัก"]);
+    expect(instructionMissing({ commands: ["การ์ดธรรมดา"], command_details: {} }, box)).toEqual(["ข้อความบนการ์ดธรรมดา"]);
+    expect(instructionMissing({ commands: ["เปลี่ยนสินค้า"] }, box)).toEqual(["สินค้าที่จะเปลี่ยนสินค้า"]);
+  });
+  it("การ์ดสำเร็จรูป / มีการ์ดแล้ว / มีข้อความ = ไม่ขาด · เสร็จแล้ว = ไม่ขาด", () => {
+    expect(instructionMissing({ commands: ["การ์ดธรรมดา"], command_details: { การ์ดธรรมดา: { ready: true } } }, box)).toEqual([]);
+    expect(instructionMissing({ commands: ["การ์ดธรรมดา"], command_details: { การ์ดธรรมดา: { card_id: "x" } } }, box)).toEqual([]);
+    expect(instructionMissing({ commands: ["การ์ดธรรมดา"], command_details: { การ์ดธรรมดา: { message: "HBD" } } }, box)).toEqual([]);
+    expect(instructionMissing({ engrave: true, engrave_text: "", status: "done" }, box)).toEqual([]);
+    expect(instructionMissing({ commands: ["ห่อ"] }, box)).toEqual([]);
+  });
+  it("ลำดับขั้น: เสร็จ > ไม่มีคำสั่ง > ขาด > รอพิมพ์ > รอของ", () => {
+    expect(stageOf({ work: "done", print: { state: "todo" }, missing: ["x"] })).toBe("done");
+    expect(stageOf({ work: "none", print: { state: "none" }, missing: [] })).toBe("waiting");
+    expect(stageOf({ work: "none", closed: true, print: { state: "none" }, missing: [] })).toBeNull();
+    expect(stageOf({ work: "todo", print: { state: "todo" }, missing: ["ชื่อที่จะสลัก"] })).toBe("incomplete");
+    expect(stageOf({ work: "todo", print: { state: "todo" }, missing: [] })).toBe("print");
+    expect(stageOf({ work: "todo", print: { state: "done" }, missing: [] })).toBe("wait");
+  });
+  it("ป้ายในตาราง + นับต่อขั้น", () => {
+    expect(stageText("incomplete", ["ชื่อที่จะสลัก"])).toBe("กรอกไม่ครบ: ขาดชื่อที่จะสลัก");
+    expect(stageText("incomplete", ["a", "b", "c"])).toBe("กรอกไม่ครบ: ขาดa, b +1");
+    expect(stageText("print", [])).toBe("รอพิมพ์");
+    const c = countStages([{ stage: "print" }, { stage: "print" }, { stage: "done" }, { stage: null }] as never);
+    expect(Object.keys(c).sort()).toEqual([...INS_STAGES].sort());
+  });
+});

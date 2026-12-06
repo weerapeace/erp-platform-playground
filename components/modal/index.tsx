@@ -235,6 +235,11 @@ export interface DrawerProps {
   nav?: { ids: readonly string[]; id: string; onNavigate: (id: string) => void };
   /** ปุ่มขยายเต็ม/ย่อ ที่หัว (ค่าเริ่ม true) — ขยาย = 80% ของจอ */
   expandable?: boolean;
+  /**
+   * เนื้อหาจัดการเลื่อนเอง (ไม่มีขอบใน ไม่มีแถบเลื่อนรวม) — เช่น ลิ้นชัก 2 คอลัมน์ที่แต่ละฝั่งเลื่อนแยกกัน
+   * (ลิ้นชักคำสั่งพิเศษ สเปก 1.4 · 2026-12-06) · ลูกต้องใส่ h-full + overflow-y-auto เอง
+   */
+  bodyFlush?: boolean;
 }
 
 // ---- Size map ----
@@ -940,6 +945,7 @@ export function Drawer({
   headerActions,
   nav,
   expandable = true,
+  bodyFlush = false,
 }: DrawerProps) {
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -1086,7 +1092,8 @@ export function Drawer({
         </div>
 
         {/* Body — แถบเลื่อนอยู่ขอบนอก ไม่ดันเนื้อหาไปมา (scrollbar-gutter) */}
-        <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-3 sm:px-6 sm:py-5">{children}</div>
+        {bodyFlush ? <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+          : <div className="flex-1 overflow-y-auto [scrollbar-gutter:stable] px-3 py-3 sm:px-6 sm:py-5">{children}</div>}
 
         {/* Footer */}
         {footer && (

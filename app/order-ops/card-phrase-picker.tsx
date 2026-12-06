@@ -1,0 +1,58 @@
+"use client";
+
+// ข้อความการ์ดสำเร็จรูป — ชิ้นเบา (ไม่ดึงตัวออกแบบ/ตัวเลือกสินค้า) ใช้ทั้งกล่องการ์ดในคำสั่งพิเศษและหน้าเขียนการ์ดไม่ผูกออเดอร์
+
+import { useEffect, useMemo, useState } from "react";
+import { Icon } from "@/components/icon";
+import { applyCardPhrase, bumpPhraseUsage, cardMessageTooLong, rankPhrases, readPhraseUsage, type PhraseMode } from "@/lib/card-phrase";
+import type { OptionRow } from "./shared";
+
+/**
+ * ข้อความการ์ดสำเร็จรูป (สเปก 1.7) — กดเลือก → ข้อความเดิมว่าง = ใส่เลย · มีข้อความแล้ว = ถาม "แทนที่ / ต่อท้าย"
+ * {ชื่อลูกค้า} เติมชื่อให้ (ไม่มีชื่อ = เตือน) · ข้อที่ใช้บ่อยขึ้นก่อน · ค้นได้ · ข้อความยาวเกิน = เตือนว่าอาจล้นการ์ด
+ * ใช้ที่กล่องการ์ดในคำสั่งพิเศษ + หน้าเขียนการ์ดไม่ผูกออเดอร์ · กติกา lib/card-phrase · ตั้งข้อความที่ ตั้งค่า › ข้อความสำเร็จรูป
+ */
+export function CardPhrasePicker({ options, message, onMessage, customerName, disabled = false }: {
+  options: OptionRow[]; message: string; onMessage: (v: string) => void; customerName?: string | null; disabled?: boolean;
+}) {
+  const all = useMemo(() => options.filter((o) => o.kind === "card_phrase" && o.is_active), [options]);
+  const groups = useMemo(() => [...new Set(all.slice().sort((a, b) => a.sort_order - b.sort_order).map((o) => o.value || "ทั่วไป"))], [all]);
+  const [tab, setTab] = useState<string>("");
+  const [q, setQ] = useState("");
+  const [usage, setUsage] = useState<Record<string, number>>({});
+  const [pending, setPending] = useState<OptionRow | null>(null);
+  const [noName, setNoName] = useState(false);
+  useEffect(() => { setUsage(readPhraseUsage()); }, []);
+  if (!all.length) return null;
+  const g = tab && groups.includes(tab) ? tab : groups[0] ?? "";
+  const list = rankPhrases(q.trim() ? all : all.filter((o) => (o.value || "ทั่วไป") === g), usage, q).slice(0, 30);
+  const use = (o: OptionRow, mode: PhraseMode) => {
+    const r = applyCardPhrase(message, o.label, mode, customerName);
+    onMessage(r.text); setNoName(r.missingName); setPending(null); setUsage(bumpPhraseUsage(o.id));
+  };
+  const pick = (o: OptionRow) => { if (!message.trim() || message.trim() === o.label) use(o, "replace"); else setPending(o); };
+  const chip = "max-w-full truncate rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] text-slate-600 hover:border-sky-300 hover:bg-sky-50 disabled:opacity-50";
+  return (
+    <div>
+      <div className="mb-1 flex flex-wrap items-center gap-1">
+        <span className="text-[11px] text-slate-500">ข้อความสำเร็จรูป:</span>
+        {!q.trim() && groups.length > 1 && groups.map((x) => <button key={x} type="button" onClick={() => setTab(x)} className={`rounded px-1.5 py-0.5 text-[11px] ${g === x ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-200"}`}>{x}</button>)}
+        {all.length > 6 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้น…" aria-label="ค้นข้อความสำเร็จรูป" className="ml-auto h-6 w-28 rounded-md border border-slate-200 px-2 text-[11px] focus:w-40 focus:outline-none focus:ring-1 focus:ring-sky-300 motion-safe:transition-[width]" />}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {list.map((o) => <button key={o.id} type="button" disabled={disabled} onClick={() => pick(o)} title={o.label} className={`${chip} ${pending?.id === o.id ? "border-sky-400 bg-sky-50 text-sky-800" : ""}`}>{o.label}</button>)}
+        {!list.length && <span className="text-[11px] text-slate-400">ไม่เจอข้อความที่ค้น</span>}
+      </div>
+      {pending && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900" role="group" aria-label="ใช้ข้อความสำเร็จรูป">
+          <span className="min-w-0 flex-1 truncate">มีข้อความอยู่แล้ว — ใช้ “{pending.label}” แบบไหน?</span>
+          <button type="button" onClick={() => use(pending, "replace")} className="rounded-md bg-sky-600 px-2 py-0.5 font-medium text-white hover:bg-sky-700">แทนที่ข้อความเดิม</button>
+          <button type="button" onClick={() => use(pending, "append")} className="rounded-md border border-sky-300 bg-white px-2 py-0.5 hover:bg-sky-100">ต่อท้าย</button>
+          <button type="button" onClick={() => setPending(null)} className="px-1 text-slate-500 hover:text-slate-700">ยกเลิก</button>
+        </div>
+      )}
+      {noName && <p className="mt-1 text-[11px] text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />ไม่มีชื่อลูกค้าในออเดอร์ — ตัด {"{ชื่อลูกค้า}"} ออกให้แล้ว เติมชื่อเองได้</p>}
+      {cardMessageTooLong(message) && <p className="mt-1 text-[11px] text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />ข้อความยาว ({message.trim().length} ตัว) อาจล้นช่องบนการ์ด — ดูตัวอย่างการ์ดก่อนพิมพ์</p>}
+    </div>
+  );
+}

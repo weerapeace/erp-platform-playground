@@ -27,7 +27,7 @@ import {
   type CaseKind,
 } from "@/lib/order-ops";
 import { printSummaryOf } from "@/lib/print-log-server";
-import { opsTrialMode } from "@/lib/order-ops-legacy-server";
+import { opsStockInEnabled, opsTrialMode } from "@/lib/order-ops-legacy-server";
 import { loadSkuStock } from "@/lib/sku-stock";
 import { bestGuess, shopCodeGuesses } from "@/lib/packing";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
@@ -263,6 +263,7 @@ export async function GET(request: Request) {
     const tr = await admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("is_trial", true);
     summary.trial = tr.count ?? 0;
     summary.trial_mode = (await opsTrialMode(admin)) ? 1 : 0;
+    summary.stock_in_enabled = (await opsStockInEnabled(admin)) ? 1 : 0;   // สวิตช์รับเข้าสต๊อก (ตั้งค่า › ย้ายข้อมูล) — หน้าหลังการขายใช้เช็กก่อนตัดสต๊อกจริง
   }
   return NextResponse.json({ rows: data ?? [], total: count ?? 0, summary });
 }
@@ -349,7 +350,7 @@ export async function POST(request: Request) {
     const denied = await guardApi(request, "order_ops.manage");
     if (denied) return denied;
     const kind = String(body.kind ?? "");
-    const label = String(body.label ?? "").trim().slice(0, 80);
+    const label = String(body.label ?? "").trim().slice(0, kind === "card_phrase" ? 300 : 80);   // ข้อความการ์ดยาวกว่าชื่อตัวเลือก
     if (!OPTION_KINDS.includes(kind) || !label) return bad("กรุณาใส่ชื่อตัวเลือก");
     const { data, error } = await admin.from("order_ops_options").insert({ kind, label, value: typeof body.value === "string" && body.value.trim() ? body.value.trim().slice(0, 80) : null, sort_order: Number(body.sort_order ?? 999) || 999 }).select("*").single();
     if (error) return bad(error.code === "23505" ? "มีตัวเลือกชื่อนี้แล้ว" : "เพิ่มไม่สำเร็จ", 400);

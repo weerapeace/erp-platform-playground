@@ -11,6 +11,8 @@
  * ไม่ยิง API · หาตัวเลื่อน (scroll container) เองจากกล่องหัวข้อแรก
  * เพิ่ม 2026-12-04 (หน้าแก้สูตร BOM แบบ C): ป้ายจำนวนสีเทา (count) · จุดเหลือง (dot) · จำหัวข้อล่าสุดในเครื่อง (useSectionSpy opts.rememberKey)
  *   แถบชิปติดบนตอนเลื่อน → ห่อ <div className="sticky top-0 z-20 bg-white"> เอง + หัวข้อใส่ scroll-mt ให้พ้นแถบ
+ * เพิ่ม 2026-12-06 (หน้าตั้งค่าคำสั่งพิเศษ สเปก 1.10): useSectionSpy opts.hash = ผูกหัวข้อกับลิงก์ (#templates)
+ *   กดเมนู/เลื่อนแล้วลิงก์เปลี่ยนตาม (ไม่เพิ่มประวัติย้อนกลับ) · เปิดลิงก์ที่มี #หัวข้อ / รีเฟรช → เลื่อนไปหัวข้อนั้น (ชนะ rememberKey)
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
@@ -44,6 +46,15 @@ const TONE: Record<SectionTone, { head: string; border: string; dot: string; act
 };
 const BADGE = { danger: "bg-rose-100 text-rose-700", warning: "bg-amber-100 text-amber-800" };
 
+/** เปลี่ยน #หัวข้อ ในลิงก์โดยไม่เพิ่มประวัติ · หัวข้อแรก (first) = ลบ # ออก ให้ลิงก์สะอาด */
+function setHash(id: string, first: string | null) {
+  try {
+    const want = id === first ? "" : `#${encodeURIComponent(id)}`;
+    if (window.location.hash === want) return;
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${want}`);
+  } catch { /* เบราว์เซอร์ไม่ให้แก้ลิงก์ = ข้าม */ }
+}
+
 function findScroller(el: HTMLElement | null): HTMLElement | Window {
   let p = el?.parentElement ?? null;
   while (p) {
@@ -58,9 +69,11 @@ function findScroller(el: HTMLElement | null): HTMLElement | Window {
 export function useSectionSpy(ids: string[], offset = 120, opts?: {
   /** จำหัวข้อล่าสุดในเครื่อง (localStorage) แล้วเลื่อนกลับให้ตอนเปิดใหม่ — ชื่อไม่ซ้ำหน้าอื่น */ rememberKey?: string;
   /** เนื้อหาพร้อม (โหลดเสร็จ) → ค่อยเลื่อนกลับหัวข้อที่จำไว้ */ ready?: boolean;
+  /** ผูกหัวข้อกับลิงก์ #id — แชร์ลิงก์/รีเฟรชแล้วกลับมาหัวข้อเดิม · ปุ่มที่อื่นลิงก์มา #id ได้ */ hash?: boolean;
 }) {
   const [activeId, setActiveId] = useState<string>(ids[0] ?? "");
   const lock = useRef(0);   // กดเมนูแล้วระหว่างเลื่อนนุ่ม ๆ อย่าให้ไฮไลต์กระโดดไปมา
+  const hashArmed = useRef(false);   // opts.hash: อ่าน #หัวข้อ ตอนเปิดหน้าเสร็จก่อน ค่อยให้การเลื่อนเขียนลิงก์ (กันลบ # ทิ้งก่อนเลื่อนไป)
   const key = ids.join("|");
   const ready = opts?.ready !== false;
   useEffect(() => {
@@ -77,6 +90,7 @@ export function useSectionSpy(ids: string[], offset = 120, opts?: {
       // เลื่อนจนสุดแล้ว = หัวข้อสุดท้าย
       if (scroller && scroller !== window) { const s = scroller as HTMLElement; if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4) cur = ids[ids.length - 1]; }
       setActiveId(cur);
+      if (opts?.hash && hashArmed.current) setHash(cur, ids[0]);
       if (opts?.rememberKey) { try { localStorage.setItem(`erp-section:${opts.rememberKey}`, cur); } catch { /* ปิด storage = ข้าม */ } }
     };
     // รอให้เนื้อหาวาดเสร็จก่อนหาตัวเลื่อน
@@ -93,13 +107,32 @@ export function useSectionSpy(ids: string[], offset = 120, opts?: {
     if (!el) return;
     lock.current = Date.now() + 700;
     setActiveId(id);
+    if (hashRef.current) setHash(id, null);
     el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
+  const hashRef = useRef(!!opts?.hash); hashRef.current = !!opts?.hash;
+  // เปิดลิงก์ที่มี #หัวข้อ (ครั้งแรก + เปลี่ยน # ภายหลัง) → เลื่อนไปหัวข้อนั้น
+  const hashDone = useRef(false);
+  useEffect(() => {
+    if (!opts?.hash || !ready || ids.length === 0) return;
+    const go = (smooth: boolean) => {
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (!id || !ids.includes(id)) { hashArmed.current = true; return false; }
+      const t = setTimeout(() => { hashArmed.current = true; const el = document.getElementById(id); if (!el) return; lock.current = Date.now() + (smooth ? 700 : 300); setActiveId(id); setHash(id, null); el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" }); }, 80);
+      return () => clearTimeout(t);
+    };
+    if (!hashDone.current) { hashDone.current = true; go(false); }
+    const onHash = () => { go(true); };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts?.hash, ready, key]);
   // เปิดหน้าอีกครั้ง → กลับไปหัวข้อที่ดูล่าสุด (ครั้งเดียว หลังเนื้อหาพร้อม · ไม่เลื่อนนุ่ม)
   const restored = useRef(false);
   useEffect(() => {
     if (!opts?.rememberKey || !ready || restored.current || ids.length === 0) return;
     restored.current = true;
+    if (opts?.hash && ids.includes(decodeURIComponent(window.location.hash.slice(1)))) return;   // ลิงก์ #หัวข้อ ชนะหัวข้อที่จำไว้
     let k: string | null = null;
     try { k = localStorage.getItem(`erp-section:${opts.rememberKey}`); } catch { /* ข้าม */ }
     if (!k || k === ids[0] || !ids.includes(k)) return;

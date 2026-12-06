@@ -17,6 +17,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { SaveBar } from "@/components/save-bar";
 import { BrandSelect, type BrandSelectOption } from "@/components/brand-select";
 import { useToast } from "@/components/toast";
+import { askConfirm } from "@/components/modal/ask-dialog";
 import { Icon } from "@/components/icon";
 import { CardDesignerAny, type UploadedFont } from "@/components/card-designer";
 import { apiFetch } from "@/lib/api";
@@ -56,6 +57,7 @@ function Body() {
   const [brandId, setBrandId] = useState("");
   const [isDefault, setIsDefault] = useState(false);
   const [special, setSpecial] = useState(false);
+  const [savedSpecial, setSavedSpecial] = useState<boolean | null>(null);   // ชนิดตอนเปิด — เปลี่ยนระหว่างถูกใช้ = เตือน (สเปก 1.9)
   const [group, setGroup] = useState("");
   const [groups, setGroups] = useState<string[]>([]);
   const [saved, setSaved] = useState("");
@@ -80,7 +82,7 @@ function Body() {
       const d = t?.template.doc ?? (newKind === "fold-side" ? newFoldedDoc("side") : newKind === "fold-top" ? newFoldedDoc("top") : builtinTemplates()[0].doc);
       const n = t?.template.name ?? "", br = t?.template.brand_id ?? "", def = t?.template.is_default ?? false, g = t?.template.group ?? sp.get("group") ?? "";
       const spc = isSpecialTemplate({ is_special: t?.template.is_special ?? null, doc: d });
-      setDoc(d); setName(n); setBrandId(br); setIsDefault(def); setGroup(g); setSpecial(spc);
+      setDoc(d); setName(n); setBrandId(br); setIsDefault(def); setGroup(g); setSpecial(spc); setSavedSpecial(rawId ? spc : null);
       setSaved(rawId ? snap(d, n, br, def, g, spc) : "");
     } catch (e) { setErr((e as Error).message); }
   }, [rawId, newKind]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -90,11 +92,21 @@ function Body() {
   const save = async () => {
     if (!doc) return;
     if (!name.trim()) { toast.error("ตั้งชื่อแม่แบบก่อน"); return; }
+    // เปลี่ยนชนิด (ธรรมดา ↔ พิเศษ) ทั้งที่มีการ์ดใช้แม่แบบนี้อยู่ → เตือนก่อน (ประวัติบันทึกการเปลี่ยนให้เอง)
+    if (rawId && savedSpecial !== null && special !== savedSpecial) {
+      let cards = 0;
+      try { cards = (await gcJson<{ cards: number }>(`/api/order-gift-cards?view=template_usage&ids=${encodeURIComponent(rawId)}`)).cards; } catch { /* นับไม่ได้ = ไม่เตือน */ }
+      if (cards > 0 && !(await askConfirm({
+        title: `เปลี่ยนเป็น${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}?`,
+        message: `แม่แบบนี้ใช้กับการ์ดไปแล้ว ${cards.toLocaleString("th-TH")} ใบ — การ์ดเก่าไม่เปลี่ยน แต่ต่อไปคำสั่ง "${special ? "การ์ดธรรมดา" : "การ์ดพิเศษ"}" จะเลือกแม่แบบนี้ไม่ได้`,
+        confirmText: "เปลี่ยนชนิด",
+      }))) return;
+    }
     setSaving(true);
     try {
       const j = await gcJson<{ id: string }>("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_save", id, name, brand_id: brandId || null, doc, is_default: isDefault, is_special: special, group_name: group || null, replaces_builtin: builtinId }) });
       toast.success(builtinId ? "บันทึกฉบับแก้แล้ว — แม่แบบในตัวเดิมกด \"คืนค่าเดิม\" ในหน้าตั้งค่าได้" : "บันทึกแม่แบบแล้ว");
-      setSaved(snap(doc, name, brandId, isDefault, group, special));
+      setSaved(snap(doc, name, brandId, isDefault, group, special)); setSavedSpecial(special);
       if (!id) router.replace(`/order-ops/gift-cards/template?id=${j.id}`);
     } catch (e) { toast.error((e as Error).message); }
     finally { setSaving(false); }

@@ -1,0 +1,67 @@
+/**
+ * สถานะงานคำสั่งพิเศษ 5 ขั้น (สเปก 6 ธ.ค. ข้อ 1.2 · เจ้าของตกลงแล้ว)
+ *   1 รอสร้างคำสั่ง → 2 กรอกไม่ครบ → 3 รอพิมพ์ → 4 พิมพ์แล้ว รอของ/รอส่ง → 5 เสร็จ
+ * ใช้ชุดเดียวทั้ง การ์ดสรุป · ป้ายในตาราง · ลิ้นชัก — ห้ามคิดสถานะเองในหน้าจอ
+ * "ใกล้/เลยกำหนดส่ง" ไม่ใช่ขั้น → ป้ายแดงแยก (dueSoon ฝั่ง API)
+ *
+ * ไฟล์ล้วน (ไม่ยิง DB) — ฝั่ง API (/api/order-gift-cards view=notes) + ฝั่งหน้าจอ ใช้ร่วมกัน · เทสต์ lib/__tests__/order-ops-stage.test.ts
+ */
+import { commandBoxOf, type CommandDetail } from "@/lib/order-ops";
+
+export type InsStage = "waiting" | "incomplete" | "print" | "wait" | "done";
+export const INS_STAGES: InsStage[] = ["waiting", "incomplete", "print", "wait", "done"];
+
+/** ป้าย/สี/ไอคอนต่อขั้น — tone ตาม lib/tone (5 สีตามความหมาย) */
+export const INS_STAGE_INFO: Record<InsStage, { no: number; label: string; short: string; tone: "neutral" | "warning" | "info" | "success"; icon: string; hint: string }> = {
+  waiting:    { no: 1, label: "รอสร้างคำสั่ง",        short: "รอสร้างคำสั่ง", tone: "neutral", icon: "i:plus",          hint: "ลูกค้าฝากงานไว้ ยังไม่มีคำสั่ง · ไม่นับที่ส่งแล้ว/ยกเลิก" },
+  incomplete: { no: 2, label: "กรอกไม่ครบ",           short: "กรอกไม่ครบ",   tone: "warning", icon: "i:alert-triangle", hint: "มีคำสั่งแล้ว แต่ยังขาดข้อมูล เช่น ชื่อที่จะสลัก" },
+  print:      { no: 3, label: "รอพิมพ์",               short: "รอพิมพ์",       tone: "info",    icon: "i:printer",        hint: "ใบสลัก / การ์ด ยังพิมพ์ไม่ครบ" },
+  wait:       { no: 4, label: "พิมพ์แล้ว รอของ/รอส่ง", short: "รอของ/รอส่ง",   tone: "neutral", icon: "i:package",        hint: "พิมพ์ครบแล้ว (หรือไม่ต้องพิมพ์) รอทำงาน/รอส่ง" },
+  done:       { no: 5, label: "เสร็จ",                 short: "เสร็จ",          tone: "success", icon: "i:check",          hint: "ทุกคำสั่งของออเดอร์นี้กดเสร็จแล้ว" },
+};
+
+/** คำสั่ง 1 ใบ (ตามที่เก็บใน order_instructions) — ช่องที่ใช้ตรวจว่ากรอกครบไหม */
+export type StageIns = {
+  engrave?: boolean | null;
+  engrave_text?: string | null;
+  commands?: string[] | null;
+  command_details?: Record<string, CommandDetail> | null;
+  status?: string | null;
+};
+
+/** ช่องที่ยังขาดของคำสั่ง 1 ใบ (ภาษาคน) — ตรวจแบบระวัง: เฉพาะช่องที่ขาดแล้วทำงานต่อไม่ได้จริง
+ *  boxOf = ชนิดกล่องของคำสั่ง (ตั้งได้ที่ ตั้งค่า › จัดการคำสั่ง) · ไม่ส่ง = เดาจากชื่อ */
+export function instructionMissing(ins: StageIns, boxOf?: (command: string) => string): string[] {
+  if (ins.status === "done") return [];
+  const out: string[] = [];
+  if (ins.engrave && !String(ins.engrave_text ?? "").trim()) out.push("ชื่อที่จะสลัก");
+  for (const c of ins.commands ?? []) {
+    const box = boxOf ? boxOf(c) : commandBoxOf(c);
+    const d = ins.command_details?.[c] ?? {};
+    if (box === "card" && !d.ready && !d.card_id && !String(d.message ?? "").trim()) out.push(`ข้อความบน${c}`);
+    else if (box === "swap" && !d.sku_id && !String(d.sku_code ?? "").trim()) out.push(`สินค้าที่จะ${c}`);
+  }
+  return [...new Set(out)];
+}
+
+/** ขั้นของ 1 แถว (ออเดอร์) — null = ไม่อยู่ในขั้นไหน (ออเดอร์ส่งแล้ว/ยกเลิก และยังไม่มีคำสั่ง) */
+export function stageOf(r: { work: "none" | "todo" | "done"; closed?: boolean; print: { state: string }; missing: string[] }): InsStage | null {
+  if (r.work === "done") return "done";
+  if (r.work === "none") return r.closed ? null : "waiting";
+  if (r.missing.length) return "incomplete";
+  if (r.print.state === "todo") return "print";
+  return "wait";
+}
+
+/** ข้อความป้ายในตาราง เช่น "กรอกไม่ครบ: ขาดชื่อที่จะสลัก" */
+export function stageText(stage: InsStage, missing: string[]): string {
+  if (stage === "incomplete" && missing.length) return `กรอกไม่ครบ: ขาด${missing.slice(0, 2).join(", ")}${missing.length > 2 ? ` +${missing.length - 2}` : ""}`;
+  return INS_STAGE_INFO[stage].label;
+}
+
+/** ตัวเลขการ์ดสรุป — นับต่อขั้น */
+export function countStages(rows: { stage: InsStage | null }[]): Record<InsStage, number> {
+  const c: Record<InsStage, number> = { waiting: 0, incomplete: 0, print: 0, wait: 0, done: 0 };
+  for (const r of rows) if (r.stage) c[r.stage]++;
+  return c;
+}

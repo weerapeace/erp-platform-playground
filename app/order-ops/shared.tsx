@@ -11,7 +11,8 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { toneClass } from "@/lib/tone";
 import { apiFetch } from "@/lib/api";
 import { ERPModal } from "@/components/modal";
-import { askConfirm } from "@/components/modal/ask-dialog";
+import { askConfirm, askText } from "@/components/modal/ask-dialog";
+import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
@@ -73,10 +74,10 @@ export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trial
       <Icon name="flask" className="h-4 w-4 shrink-0" />
       {!trialMode ? <span className="min-w-0 flex-1">ใช้งานจริงแล้ว (ปิดโหมดทดลอง) — ยังมีรายการทดลองค้าง {trialCount} รายการ ล้างทิ้งได้</span> : (
       <span className="min-w-0 flex-1">
-        <b className="font-semibold">ยังเป็นระบบทดลอง</b> — ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย "ทดลอง"
+        {/* ข้อความใหม่ให้เข้าใจง่าย + ปุ่มพาไปหัวข้อย้ายข้อมูลโดยตรง (สเปก 6 ธ.ค. 1.1) */}
+        <b className="font-semibold">ตอนนี้ยังเป็นระบบทดลอง</b> ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย &quot;ทดลอง&quot;
       </span>)}
-      {/* ปุ่ม "ใส่ข้อมูลตัวอย่าง" เอาออกแล้ว (สเปก 6 ธ.ค. 2.1) · ปุ่มย้ายข้อมูลพาไปหัวข้อในตั้งค่าตรง ๆ (ข้อ 1.1) */}
-      {canManage && trialMode && <a href="/order-ops/instructions?s=settings#migrate" className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100">ไปหน้าย้ายข้อมูล</a>}
+      {trialMode && canManage && <Link href="/order-ops/instructions?s=settings#migrate" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"><Icon value="i:arrow-right" /> ไปหน้าย้ายข้อมูล</Link>}
       {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ล้างข้อมูลทดลอง ({trialCount})</button>}
     </div>
   );
@@ -389,62 +390,99 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
 }
 
 /** ตัวเลือกของคำสั่ง 1 ข้อ (เช่น ห่อ › กระดาษ / ริบบิ้น) — เพิ่ม · แก้ชื่อ · ซ่อน/เปิด (ไม่ลบจริง) · kind command_choice value "<คำสั่ง>|<กลุ่ม>" */
-/** ข้อความการ์ดสำเร็จรูป (kind card_phrase · value = กลุ่ม) — เพิ่ม · แก้ · เปลี่ยนกลุ่ม · เรียง · ซ่อน/เปิด (ไม่ลบจริง) */
-function CardPhraseManager({ options, onChanged, onClose }: { options: OptionRow[]; onChanged: () => void; onClose: () => void }) {
+/** ข้อความการ์ดสำเร็จรูป (kind card_phrase · value = กลุ่ม) — เพิ่ม · แก้ · เปลี่ยนกลุ่ม · เรียง · ซ่อน/เปิด (ไม่ลบจริง)
+ *  inline = วางในหน้าตั้งค่า (หัวข้อ #phrases · สเปก 1.7) · ไม่ใส่ = ป๊อป (จากจัดการคำสั่ง) · บันทึกผ่าน API ที่ต้องมีสิทธิ์ order_ops.manage · ทุกการแก้ย้อนได้ */
+export function CardPhraseManager({ options, onChanged, onClose, inline = false }: { options: OptionRow[]; onChanged: () => void; onClose?: () => void; inline?: boolean }) {
   const toast = useToast();
   const rows = options.filter((o) => o.kind === "card_phrase").sort((a, b) => a.sort_order - b.sort_order);
   const groups = [...new Set(rows.map((o) => o.value || "ทั่วไป"))];
   const [group, setGroup] = useState("");
   const [label, setLabel] = useState("");
+  const [q, setQ] = useState("");
+  const send = (method: "POST" | "PATCH", body: Record<string, unknown>) => opsJson<{ row?: OptionRow; id?: string }>("/api/order-ops", { method, body: JSON.stringify({ t: "options", ...body }) });
   const add = async () => {
-    if (!label.trim()) return;
-    try { await opsJson("/api/order-ops", { method: "POST", body: JSON.stringify({ t: "options", kind: "card_phrase", label: label.trim(), value: group.trim() || groups[0] || "ทั่วไป", sort_order: (rows.at(-1)?.sort_order ?? 0) + 1 }) }); setLabel(""); onChanged(); }
-    catch (e) { toast.error((e as Error).message); }
+    const text = label.trim();
+    if (!text) return;
+    try {
+      const r = await send("POST", { kind: "card_phrase", label: text, value: group.trim() || groups[0] || "ทั่วไป", sort_order: (rows.at(-1)?.sort_order ?? 0) + 1 });
+      setLabel(""); onChanged();
+      const id = (r.row as OptionRow | undefined)?.id ?? r.id;
+      if (id) toast.undo(`เพิ่ม "${text}" แล้ว`, async () => { await send("PATCH", { id, patch: { is_active: false } }); onChanged(); });
+    } catch (e) { toast.error((e as Error).message); }
   };
-  const patch = async (o: OptionRow, p: Partial<OptionRow>) => {
-    try { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "options", id: o.id, patch: p }) }); onChanged(); }
-    catch (e) { toast.error((e as Error).message); }
+  /** แก้ 1 ข้อ — undo = คืนค่าเดิมของช่องที่แก้ */
+  const patch = async (o: OptionRow, p: Partial<OptionRow>, msg?: string) => {
+    try {
+      await send("PATCH", { id: o.id, patch: p });
+      onChanged();
+      if (msg) {
+        const back = Object.fromEntries(Object.keys(p).map((k) => [k, (o as Record<string, unknown>)[k] ?? null]));
+        toast.undo(msg, async () => { await send("PATCH", { id: o.id, patch: back }); onChanged(); });
+      }
+    } catch (e) { toast.error((e as Error).message); }
   };
   const move = async (list: OptionRow[], i: number, d: -1 | 1) => {
     const a = list[i], b = list[i + d];
     if (!a || !b) return;
-    await patch(a, { sort_order: b.sort_order });
-    await patch(b, { sort_order: a.sort_order === b.sort_order ? a.sort_order + d : a.sort_order });
+    const sa = a.sort_order, sb = b.sort_order === a.sort_order ? a.sort_order + d : b.sort_order;
+    try {
+      await send("PATCH", { id: a.id, patch: { sort_order: sb } });
+      await send("PATCH", { id: b.id, patch: { sort_order: sa } });
+      onChanged();
+      toast.undo("เลื่อนลำดับแล้ว", async () => { await send("PATCH", { id: a.id, patch: { sort_order: sa } }); await send("PATCH", { id: b.id, patch: { sort_order: b.sort_order } }); onChanged(); });
+    } catch (e) { toast.error((e as Error).message); }
   };
-  return (
-    <ERPModal open onClose={onClose} title="ข้อความการ์ดสำเร็จรูป" size="sm" defaultExpanded={false} storageKey="order-ops-card-phrases" zIndex={70}>
-      <div className="space-y-2">
-        <div className="flex gap-2">
-          <input value={group} onChange={(e) => setGroup(e.target.value)} list="card-phrase-groups" placeholder={groups[0] ? `กลุ่ม (เช่น ${groups[0]})` : "กลุ่ม"} className={`${inputCls} w-32`} />
-          <datalist id="card-phrase-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="ข้อความใหม่ เช่น Happy Birthday" className={inputCls} />
-          <button onClick={add} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่ม</button>
-        </div>
-        {groups.map((g) => {
-          const list = rows.filter((o) => (o.value || "ทั่วไป") === g);
-          return (
-            <div key={g}>
-              <div className="mb-1 text-xs font-medium text-slate-500">{g}</div>
-              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
-                {list.map((o, i) => (
-                  <li key={o.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
-                    <span className={`flex-1 ${o.is_active ? "" : "text-slate-400 line-through"}`}>{o.label}</span>
-                    <button title="เลื่อนขึ้น" onClick={() => void move(list, i, -1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-up" className="h-4 w-4" /></button>
-                    <button title="เลื่อนลง" onClick={() => void move(list, i, 1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-down" className="h-4 w-4" /></button>
-                    <button title="แก้ข้อความ" onClick={() => { const v = window.prompt("แก้ข้อความ", o.label); if (v && v.trim() && v.trim() !== o.label) void patch(o, { label: v.trim() }); }} className="text-slate-400 hover:text-slate-700"><Icon name="edit" className="h-4 w-4" /></button>
-                    <button title="ย้ายกลุ่ม" onClick={() => { const v = window.prompt("ย้ายไปกลุ่ม", o.value ?? ""); if (v && v.trim() && v.trim() !== o.value) void patch(o, { value: v.trim() }); }} className="text-slate-400 hover:text-slate-700"><Icon name="folder" className="h-4 w-4" /></button>
-                    <button onClick={() => void patch(o, { is_active: !o.is_active })} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
-        {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">ยังไม่มีข้อความสำเร็จรูป</p>}
-        <p className="text-[11px] text-slate-400">ใช้ร่วมทุกคำสั่งการ์ด · ซ่อน = ไม่โผล่ในป๊อป (การ์ดเก่าไม่เปลี่ยน) · ทุกการแก้ลงประวัติ</p>
+  const edit = async (o: OptionRow) => {
+    const v = (await askText({ title: "แก้ข้อความสำเร็จรูป", message: "ใส่ {ชื่อลูกค้า} ได้ — ตอนเลือกใช้ระบบเติมชื่อลูกค้าให้", initial: o.label, required: true, rows: 3, confirmText: "บันทึก" }))?.trim();
+    if (v && v !== o.label) void patch(o, { label: v }, "แก้ข้อความแล้ว");
+  };
+  const regroup = async (o: OptionRow) => {
+    const v = (await askText({ title: "ย้ายไปกลุ่ม", message: groups.length ? `กลุ่มที่มี: ${groups.join(" · ")}` : "ชื่อกลุ่ม", initial: o.value ?? "", required: true, confirmText: "ย้าย" }))?.trim();
+    if (v && v !== (o.value ?? "")) void patch(o, { value: v }, `ย้ายไปกลุ่ม ${v} แล้ว`);
+  };
+  const qq = q.trim().toLowerCase();
+  const body = (
+    <div className="space-y-2">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input value={group} onChange={(e) => setGroup(e.target.value)} list="card-phrase-groups" placeholder={groups[0] ? `กลุ่ม (เช่น ${groups[0]})` : "กลุ่ม"} className={`${inputCls} sm:w-36`} />
+        <datalist id="card-phrase-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
+        <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="ข้อความใหม่ เช่น สุขสันต์วันเกิดนะ {ชื่อลูกค้า}" className={inputCls} />
+        <button type="button" onClick={add} className="h-9 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่ม</button>
       </div>
-    </ERPModal>
+      {rows.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นข้อความ…" className={inputCls} />}
+      {groups.map((g) => {
+        const all = rows.filter((o) => (o.value || "ทั่วไป") === g);
+        const list = qq ? all.filter((o) => o.label.toLowerCase().includes(qq)) : all;
+        if (!list.length) return null;
+        return (
+          <div key={g}>
+            <div className="mb-1 text-xs font-medium text-slate-500">{g} <span className="text-slate-400">· {all.length}</span></div>
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+              {list.map((o) => {
+                const i = all.indexOf(o);
+                return (
+                  <li key={o.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                    <span className={`min-w-0 flex-1 break-words ${o.is_active ? "" : "text-slate-400 line-through"}`}>{o.label}</span>
+                    {!qq && <>
+                      <button type="button" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น" disabled={i === 0} onClick={() => void move(all, i, -1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
+                      <button type="button" title="เลื่อนลง" aria-label="เลื่อนลง" disabled={i === all.length - 1} onClick={() => void move(all, i, 1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
+                    </>}
+                    <button type="button" title="แก้ข้อความ" aria-label="แก้ข้อความ" onClick={() => void edit(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:edit" /></button>
+                    <button type="button" title="ย้ายกลุ่ม" aria-label="ย้ายกลุ่ม" onClick={() => void regroup(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:folder" /></button>
+                    <button type="button" onClick={() => void patch(o, { is_active: !o.is_active }, o.is_active ? `ซ่อน "${o.label}" แล้ว` : "เปิดใช้แล้ว")} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+      {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">ยังไม่มีข้อความสำเร็จรูป</p>}
+      <p className="text-[11px] text-slate-400">ใช้ร่วมทุกคำสั่งการ์ด + การ์ดไม่ผูกออเดอร์ · ใส่ {"{ชื่อลูกค้า}"} ได้ · ซ่อน = ไม่โผล่ให้เลือก (การ์ดเก่าไม่เปลี่ยน) · ทุกการแก้ลงประวัติ ย้อนได้</p>
+    </div>
   );
+  if (inline) return body;
+  return <ERPModal open onClose={() => onClose?.()} title="ข้อความการ์ดสำเร็จรูป" size="sm" defaultExpanded={false} storageKey="order-ops-card-phrases" zIndex={70}>{body}</ERPModal>;
 }
 
 function CommandChoiceManager({ command, options, onChanged, onClose, phrase = false }: { command: string; options: OptionRow[]; onChanged: () => void; onClose: () => void; /** ข้อความลัด (kind command_phrase) แทนตัวเลือก */ phrase?: boolean }) {

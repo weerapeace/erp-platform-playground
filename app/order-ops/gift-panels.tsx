@@ -3,7 +3,7 @@
 // ============================================================
 // 💌 การ์ดของขวัญ + งานเข้าจากหมายเหตุ/สินค้าสลัก — ชิ้นส่วนของหน้า "คำสั่งพิเศษ & การ์ด" (/order-ops/instructions)
 // รวมเมนู เขียนการ์ดของขวัญ + คำสั่งพิเศษ เป็นหน้าเดียว (เจ้าของเลือก widget 2026-11-25 ข้อ 1-5) · /order-ops/gift-cards = พาไปหน้ารวม
-// GiftInbox = ส่วน "งานเข้า" (การ์ด/สลักชื่อ/สลักไม่มีชื่อ/อื่น ๆ) · GiftCardsList = "การ์ดทั้งหมด" · GiftTemplates = "ตั้งค่า" (แม่แบบ+ฟอนต์)
+// GiftInbox = ส่วน "งานเข้า" (การ์ด/สลักชื่อ/สลักไม่มีชื่อ/อื่น ๆ) · GiftCardsList = "การ์ดทั้งหมด" · แม่แบบ/ฟอนต์/ถังขยะแม่แบบ ย้ายไป ./gift-templates.tsx (2026-12-06)
 // แท็บสลักชื่อดูจากสินค้า (lib/order-ops engraveOfOrder) · กดแถวเปิด OrderDetailView ของศูนย์ออเดอร์
 // API /api/order-gift-cards · กติกา lib/gift-card-design · ตัวออกแบบ components/card-designer · คู่มือ docs/order-gift-cards.md
 // ============================================================
@@ -19,17 +19,17 @@ import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-c
 import { PlatformBadge } from "@/components/platform-icon";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { Popover } from "@/components/popover";
-import { askConfirm, askText } from "@/components/modal/ask-dialog";
+import { askConfirm } from "@/components/modal/ask-dialog";
 import { ERPModal } from "@/components/modal";
 import { CopyButton } from "@/components/copy-button";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
-import { CardPreview, useCardFonts, type UploadedFont } from "@/components/card-designer";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { formatDateTime } from "@/lib/date";
-import { acceptsMessage, cardStatus, extractEngraveText, foldLine, groupTemplates, isFolded, isSpecialTemplate, type CardDoc } from "@/lib/gift-card-design";
+import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_SOURCE_LABEL, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
+import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { useOpsOptions } from "./shared";
 
@@ -50,11 +50,12 @@ type NoteRow = {
   work: "none" | "todo" | "done"; closed: boolean;
   /** คนกด "ไม่ใช่งานพิเศษ" ไว้ */
   not_special?: boolean;
+  /** สถานะ 5 ขั้น + ช่องที่ยังขาด (lib/order-ops-stage · สเปก 6 ธ.ค. 1.2-1.3) — null = ส่งแล้ว/ยกเลิก ยังไม่มีคำสั่ง */
+  stage?: InsStage | null; missing?: string[];
   print: { state: "none" | "todo" | "done"; engrave_total: number; engrave_printed: number; engrave_last: string | null; card_total: number; card_printed: number };
 };
-type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_todo: number; other: number; all: number; cards: number };
+type Counts = { due_soon: number; packed_undone: number; hidden: number; no_ins: number; ins_todo: number; print_todo: number; done_today: number; chat: number; card: number; card_todo: number; engrave: number; engrave_missing: number; engrave_todo: number; other: number; all: number; cards: number; open: number; stage_waiting: number; stage_incomplete: number; stage_print: number; stage_wait: number; stage_done: number };
 type CardRow = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_name: string | null; customer_note: string | null; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null };
-type Tpl = { id: string; name: string; brand_id: string | null; doc: CardDoc; is_default: boolean; is_special?: boolean | null; builtin: boolean; group?: string | null; sort_order?: number; replaces_builtin?: string | null; updated_at: string | null; updated_by_name: string | null; deleted_at: string | null };
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
@@ -74,13 +75,13 @@ function StatusPill({ c }: { c: { printed_at?: string | null; hand_written_at?: 
  *   1 แถว = 1 ออเดอร์ (มีหมายเหตุ/สินค้าสลัก/มีคำสั่ง) · คำสั่งที่ไม่ผูกออเดอร์ = แถวของตัวเอง
  *   กดแถว = ป๊อปคำสั่งพิเศษ (มีแล้วเปิดแก้ · ยังไม่มีเปิดใหม่กรอกให้แล้ว) · ดูออเดอร์ = ปุ่มในป๊อป
  */
-export type GiftInboxTab = "no_ins" | "ins_todo" | "engrave_missing" | "print_todo" | "due_soon" | "packed_undone" | "done_today" | "all" | "hidden";
-export const GIFT_INBOX_TABS: GiftInboxTab[] = ["no_ins", "ins_todo", "engrave_missing", "print_todo", "due_soon", "packed_undone", "done_today", "all", "hidden"];
+export type GiftInboxTab = "open" | InsStage | "no_ins" | "ins_todo" | "engrave_missing" | "print_todo" | "due_soon" | "packed_undone" | "done_today" | "all" | "hidden";
+export const GIFT_INBOX_TABS: GiftInboxTab[] = ["open", ...INS_STAGES, "no_ins", "ins_todo", "engrave_missing", "print_todo", "due_soon", "packed_undone", "done_today", "all", "hidden"];
 export type GiftInboxKind = "" | "card" | "engrave" | "chat" | "other";
 export type GiftCounts = Partial<Counts>;
 
-/** การ์ดตัวเลขหลัก 3 ตัว (งานที่ต้องทำ) — ที่เหลืออยู่ใต้ "ดูทั้งหมด" */
-const MAIN_STATS: GiftInboxTab[] = ["no_ins", "engrave_missing", "due_soon"];
+/** การ์ดตัวเลขหลัก = ค้างทั้งหมด + สถานะ 5 ขั้น (สเปก 6 ธ.ค. 1.2) — ที่เหลืออยู่ใต้ "ดูทั้งหมด" */
+const MAIN_STATS: GiftInboxTab[] = ["open", ...INS_STAGES];
 
 export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
   tab: GiftInboxTab; onTab: (t: GiftInboxTab) => void; kind: GiftInboxKind; onKind: (k: GiftInboxKind) => void;
@@ -96,10 +97,9 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
       {/* ตัวเลขแบบ B (เจ้าของเลือก 2026-11-27): 3 การ์ดงานที่ต้องทำ + "ดูทั้งหมด" ขยายตัวที่เหลือเป็นแถวเตี้ย · ตัวที่เป็น 0 ไม่โชว์ (ยกเว้นตัวที่เลือกอยู่) */}
       {(() => {
         const all: StatFilterCard[] = [
-          { key: "no_ins", label: "ยังไม่สร้างคำสั่ง", value: counts.no_ins ?? null, tone: "warning", icon: <Icon value="i:inbox" />, hint: "ไม่นับที่ส่งแล้ว/ยกเลิก", keep: true },
-          { key: "ins_todo", label: "คำสั่งยังไม่ทำ", value: counts.ins_todo ?? null, tone: "info", icon: <Icon value="i:gift" />, keep: true },
+          { key: "open", label: "ค้างทั้งหมด", value: counts.open ?? null, tone: "neutral", icon: <Icon value="i:inbox" />, hint: "ขั้น 1-4 · เลยกำหนดขึ้นก่อน", keep: true },
+          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${INS_STAGE_INFO[st].label}`, value: (counts as Record<string, number | undefined>)[`stage_${st}`] ?? null, tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
           { key: "engrave_missing", label: "สลัก แต่ไม่มีชื่อ", value: counts.engrave_missing ?? null, tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: "ต้องทักลูกค้า", keep: true },
-          { key: "print_todo", label: "ยังพิมพ์ไม่ครบ", value: counts.print_todo ?? null, tone: "warning", icon: <Icon value="i:printer" />, hint: "ใบสลัก / การ์ด", keep: true },
           { key: "due_soon", label: "ใกล้/เลยกำหนดส่ง", value: counts.due_soon ?? null, tone: "danger", icon: <Icon value="i:clock" />, hint: "งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", keep: true },
           { key: "packed_undone", label: "แพ็กแล้ว งานยังไม่เสร็จ", value: counts.packed_undone ?? null, tone: "danger", icon: <Icon value="i:package" />, hint: "กันลืมสลัก/การ์ด", keep: true },
           { key: "done_today", label: "เสร็จวันนี้", value: counts.done_today ?? null, tone: "success", icon: <Icon value="i:check" />, keep: true },
@@ -111,8 +111,12 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
         const restShown = rest.filter((c) => c.keep || (c.value ?? 0) > 0);
         const open = statsOpen || rest.some((c) => c.key === tab);
         return (
-          <div className="mb-2">
+          // การ์ดสรุปค้างติดบนตอนเลื่อนตาราง (สเปก 1.3) · ใกล้/เลยกำหนด = ป้ายแดงแยก ไม่ใช่ขั้น (1.2)
+          <div className="sticky top-0 z-20 -mx-1 mb-2 bg-white/95 px-1 pb-1.5 pt-1 backdrop-blur">
             <StatFilterCards value={tab} onChange={(k) => onTab(k as GiftInboxTab)} showZero cards={main} />
+            {(counts.due_soon ?? 0) > 0 && tab !== "due_soon" && (
+              <button type="button" onClick={() => onTab("due_soon")} className="mt-1.5 mr-1 inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[12px] font-medium text-white hover:bg-rose-700"><Icon value="i:clock" /> ใกล้/เลยกำหนดส่ง {counts.due_soon}</button>
+            )}
             {open && restShown.length > 0 && <StatFilterCards className="mt-2" compact value={tab} onChange={(k) => onTab(k as GiftInboxTab)} cards={restShown} />}
             {restShown.length > 0 && !rest.some((c) => c.key === tab) && (
               <button type="button" onClick={() => setStatsOpen((o) => !o)} className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-slate-500 hover:bg-slate-100">
@@ -130,7 +134,7 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
         {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
         <span className="flex-1" />
         {tab === "hidden"
-          ? <button type="button" onClick={() => onTab("no_ins")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> กลับรายการงานพิเศษ</button>
+          ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> กลับรายการงานพิเศษ</button>
           : <button type="button" onClick={() => onTab("hidden")} title="ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้" className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> ที่กดไม่ใช่งานพิเศษ{counts.hidden != null ? ` (${counts.hidden})` : ""}</button>}
       </div>
       <NotesList tab={tab} kind={kind} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
@@ -147,6 +151,8 @@ const orderRow = (r: NoteRow) => !r.id.startsWith("ins:") && !r.id.startsWith("c
 const isSpecialRow = (r: NoteRow) => r.kind.card || r.kind.engrave || !!r.special_wrap?.length || r.instructions.length > 0;
 /** แพ็กแล้วแต่งานพิเศษยังไม่เสร็จ (ข้อ 4) — ตรงกับตัวนับฝั่ง API */
 const packedUndone = (r: NoteRow) => (!!r.packed_at || r.status === "packed") && r.work !== "done" && isSpecialRow(r) && r.status !== "cancelled";
+/** เลยกำหนดส่ง + งานยังไม่เสร็จ (สเปก 1.3 · แดง เรียงบนสุด — API เรียงตามกำหนดส่งอยู่แล้ว) */
+const overdue = (r: NoteRow) => !!r.ship_by_at && !r.closed && r.work !== "done" && r.status !== "shipped" && new Date(r.ship_by_at).getTime() < Date.now();
 const pillCls = "inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium";
 /** สถานะแพ็ก (จากศูนย์ออเดอร์) */
 function PackPill({ r }: { r: NoteRow }) {
@@ -210,6 +216,24 @@ const WORK_PILL: Record<NoteRow["work"], { label: string; cls: string }> = {
   todo: { label: "คำสั่งยังไม่ทำ", cls: "bg-amber-50 text-amber-700" },
   done: { label: "เสร็จ", cls: "bg-emerald-50 text-emerald-700" },
 };
+/** ป้ายสถานะ 5 ขั้น — เห็นเสมอทุกแถว (สเปก 1.3) · ช่องที่ขาดกดแล้วเปิดลิ้นชักตรงช่องนั้น (ข้อเสนอ 2) */
+const STAGE_CLS: Record<InsStage, string> = { waiting: "bg-slate-100 text-slate-700", incomplete: "bg-amber-100 text-amber-800", print: "bg-sky-100 text-sky-800", wait: "bg-violet-50 text-violet-700", done: "bg-emerald-50 text-emerald-700" };
+function StagePill({ r, onMissing }: { r: NoteRow; onMissing?: (field: string) => void }) {
+  const st = r.stage;
+  if (!st) return <WorkPill r={r} />;
+  const info = INS_STAGE_INFO[st];
+  const miss = r.missing ?? [];
+  return (
+    <div className="flex flex-col items-start gap-0.5">
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STAGE_CLS[st]}`} title={info.hint}><Icon value={info.icon} />{st === "incomplete" ? "กรอกไม่ครบ" : info.label}</span>
+      {st === "incomplete" && miss.map((m) => onMissing
+        ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title="เปิดคำสั่งตรงช่องนี้" className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">ขาด{m}</button>
+        : <span key={m} className="text-[11px] text-amber-800">ขาด{m}</span>)}
+      {r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} คำสั่ง</span>}
+      {r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? "ออเดอร์ยกเลิก" : "ส่งแล้ว"}</span>}
+    </div>
+  );
+}
 function WorkPill({ r }: { r: NoteRow }) {
   const w = WORK_PILL[r.work];
   return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{w.label}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} คำสั่ง</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? "ออเดอร์ยกเลิก" : "ส่งแล้ว"}</span>}</div>;
@@ -243,6 +267,8 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const [opening, setOpening] = useState<string | null>(null);
   /** แถว (ออเดอร์) ที่เปิดลิ้นชักอยู่ — ไฮไลต์ในตาราง + ลูกศรเลื่อนใบ (สเปก 7.3) */
   const [openFor, setOpenFor] = useState<string | null>(null);
+  /** ช่องที่ต้องเลื่อนไปหลังเปิดลิ้นชัก (กดป้าย "ขาด…" ในตาราง · ข้อเสนอ 2) */
+  const [focusField, setFocusField] = useState<string | null>(null);
   const visibleRef = useRef<NoteRow[]>([]);
   const { options: opsOptions } = useOpsOptions();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
@@ -267,9 +293,10 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   useEffect(() => { if (openIns && openedRef.current !== openIns) { openedRef.current = openIns; void openExisting(openIns); } }, [openIns, openExisting]);
 
   // กดแถว = ป๊อปคำสั่งพิเศษ: มีคำสั่งแล้ว → เปิดแก้ใบแรก · ยังไม่มี → เปิดใหม่กรอกจากออเดอร์ให้แล้ว (บันทึกเมื่อกด "บันทึก")
-  const openRow = (r: NoteRow, sku?: string | null) => {
+  const openRow = (r: NoteRow, sku?: string | null, focus?: string) => {
     if (r.id.startsWith("card:")) { router.push(`/order-ops/gift-cards/edit?id=${r.id.slice(5)}`); return; }
     setOpenFor(r.id);
+    setFocusField(focus ?? null);
     if (r.instructions.length && sku === undefined) { void openExisting(r.instructions[0].id); return; }
     const it = sku !== undefined ? null : r.engrave.items[0];
     setInsRow(null);
@@ -285,7 +312,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   //   ส่งให้ Drawer กลาง (ปุ่ม ▲ n/N ▼ + ลูกศร ↑↓ ในตัว)
   const navRows = visibleRef.current.filter((x) => !x.id.startsWith("card:"));
   const openRowObj = openFor ? (rows ?? []).find((x) => x.id === openFor) ?? null : null;
-  const closeIns = () => { setInsFor(null); setInsRow(null); setOpenFor(null); };
+  const closeIns = () => { setInsFor(null); setInsRow(null); setOpenFor(null); setFocusField(null); };
 
   /** ไม่ใช่งานพิเศษ (ซ่อน) / กลับเป็นงานพิเศษ — หลายออเดอร์ได้ · ย้อนกลับจากแจ้งผลมุมจอ (ข้อ 1) */
   const setNotSpecial = async (list: NoteRow[], value: boolean) => {
@@ -418,7 +445,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
     { key: "order", header: "ร้าน / ออเดอร์", width: "9.5rem", cell: (r) => <div className="min-w-0"><div className="flex min-w-0 items-center gap-1"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="truncate text-[10px] text-slate-400" title={r.brand_name}>{r.brand_name}</span>}</div><div className="mt-0.5 truncate font-mono text-[12px] text-slate-800" title={r.order_no ?? ""}>{r.order_no}</div><div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{!isOrderRow(r) ? " · ไม่ผูกศูนย์ออเดอร์" : ""}</div></div>, sortValue: (r) => r.ordered_at ?? "" },
     { key: "work", header: "งาน (สินค้า / คำสั่ง)", width: "minmax(12rem,1.4fr)", cell: (r) => <WorkCell r={r} /> },
     { key: "note", header: "ข้อความลูกค้า", width: "minmax(11rem,1.3fr)", cell: (r) => <NoteCell r={r} />, sortValue: (r) => (r.engrave.needs_name ? "0" : "1") },
-    { key: "state", header: "สถานะ / พิมพ์", width: "8.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><WorkPill r={r} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}{r.print.state !== "none" && <PrintCell r={r} />}</div>, sortValue: (r) => r.work },
+    { key: "state", header: "สถานะ / พิมพ์", width: "8.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><StagePill r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}{r.print.state !== "none" && <PrintCell r={r} />}</div>, sortValue: (r) => (r.stage ? INS_STAGE_INFO[r.stage].no : 9) },
     { key: "ship", header: "แพ็ก / ส่ง", width: "7.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><PackPill r={r} /><ShipPill r={r} /></div>, sortValue: (r) => (r.ship_by_at && !r.closed ? r.ship_by_at : "9999") },
     { key: "act", header: "", width: "8.75rem", align: "right", cell: actions, noExport: true },
   ];
@@ -461,8 +488,8 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
         countUnit="ออเดอร์"
         layout={isMobile ? "cards" : "table"}
         renderCard={(r) => (
-          <div className={`space-y-1.5 p-3 ${r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
-            <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="font-mono text-[12px] text-slate-700">{r.order_no}</span><span className="flex-1" /><WorkPill r={r} /></div>
+          <div className={`space-y-1.5 p-3 ${overdue(r) ? "bg-rose-50/70" : r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
+            <div className="flex items-center gap-2"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" /><span className="font-mono text-[12px] text-slate-700">{r.order_no}</span><span className="flex-1" /><StagePill r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} /></div>
             <WorkCell r={r} compact />
             <NoteCell r={r} />
             <PrintCell r={r} />
@@ -475,7 +502,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
             {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{d} วันล่าสุด</option>)}
           </select>
         }
-        emptyText={tab === "no_ins" ? "ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง" : tab === "ins_todo" ? "ไม่มีคำสั่งที่ยังไม่ทำ" : tab === "engrave_missing" ? "ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ" : tab === "print_todo" ? "พิมพ์ครบทุกออเดอร์แล้ว" : tab === "done_today" ? "วันนี้ยังไม่มีคำสั่งที่เสร็จ" : tab === "due_soon" ? "ไม่มีงานที่ใกล้กำหนดส่ง" : tab === "packed_undone" ? "ไม่มีออเดอร์ที่แพ็กแล้วแต่งานยังไม่เสร็จ" : tab === "hidden" ? "ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ" : "ไม่มีรายการในช่วงนี้"}
+        emptyText={tab === "open" ? "ไม่มีงานค้าง" : (INS_STAGES as string[]).includes(tab) ? `ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"` : tab === "no_ins" ? "ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง" : tab === "ins_todo" ? "ไม่มีคำสั่งที่ยังไม่ทำ" : tab === "engrave_missing" ? "ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ" : tab === "print_todo" ? "พิมพ์ครบทุกออเดอร์แล้ว" : tab === "done_today" ? "วันนี้ยังไม่มีคำสั่งที่เสร็จ" : tab === "due_soon" ? "ไม่มีงานที่ใกล้กำหนดส่ง" : tab === "packed_undone" ? "ไม่มีออเดอร์ที่แพ็กแล้วแต่งานยังไม่เสร็จ" : tab === "hidden" ? "ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ" : "ไม่มีรายการในช่วงนี้"}
       />
 
       {(insFor || insRow) && (
@@ -487,6 +514,14 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
           onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}
           nav={openFor ? { ids: navRows.map((x) => x.id), id: openFor, onNavigate: (id) => { const n = navRows.find((x) => x.id === id); if (n) openRow(n); } } : undefined}
           onOpenExisting={(id) => void openExisting(id)}
+          focusMissing={focusField}
+          onSaveNext={navRows.length > 1 && openFor ? () => {
+            // บันทึกแล้วไปใบถัดไป (ข้อเสนอ 1) — ใบถัดไปตามลำดับที่เห็นในตาราง · ใบสุดท้าย = ปิด
+            const i = navRows.findIndex((x) => x.id === openFor);
+            const next = i >= 0 ? navRows[i + 1] : undefined;
+            void load();
+            if (next) openRow(next); else closeIns();
+          } : undefined}
           onClose={closeIns} onSaved={() => { closeIns(); void load(); }} />
       )}
       <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title="ทักแชทลูกค้า" size="sm"
@@ -632,187 +667,3 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
   );
 }
 
-// ───────────── แม่แบบ + ฟอนต์ (ผู้จัดการ) ─────────────
-
-export function GiftTemplates() {
-  const toast = useToast();
-  const router = useRouter();
-  const [tpls, setTpls] = useState<Tpl[] | null>(null);
-  const [trash, setTrash] = useState<Tpl[]>([]);
-  const [fonts, setFonts] = useState<(UploadedFont & { format: string; size_bytes: number | null })[]>([]);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [kind, setKind] = useState<"" | "msg" | "fixed" | "fold" | "special">("");
-  const fontRef = useRef<HTMLInputElement>(null);
-  useCardFonts(fonts);
-
-  const load = useCallback(async () => {
-    setErr(null);
-    try {
-      const [a, b, f] = await Promise.all([
-        gcJson<{ templates: Tpl[] }>("/api/order-gift-cards?view=templates"),
-        gcJson<{ templates: Tpl[] }>("/api/order-gift-cards?view=templates&trash=1"),
-        gcJson<{ fonts: (UploadedFont & { format: string; size_bytes: number | null })[] }>("/api/order-gift-cards?view=fonts"),
-      ]);
-      setTpls(a.templates); setTrash(b.templates); setFonts(f.fonts);
-    } catch (e) { setErr((e as Error).message); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
-
-  const copy = async (t: Tpl) => {
-    try { const j = await gcJson<{ id: string }>("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_copy", from: t.id }) }); router.push(`/order-ops/gift-cards/template?id=${j.id}`); }
-    catch (e) { toast.error((e as Error).message); }
-  };
-  const del = async (kind: "template" | "font", id: string, restore = false, label = "ย้ายลงถังขยะแล้ว") => {
-    try {
-      await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind, ids: [id], restore }) });
-      void load();
-      if (!restore) toast.undo(label, async () => { await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind, ids: [id], restore: true }) }); void load(); });
-    } catch (e) { toast.error((e as Error).message); }
-  };
-  // ติ๊ก "การ์ดพิเศษ" (คำสั่งการ์ดพิเศษเห็นเฉพาะแม่แบบพิเศษ) — ย้อนกลับได้จากแจ้งผลมุมจอ
-  const setSpecial = async (t: Tpl, value: boolean) => {
-    try {
-      const j = await gcJson<{ before: boolean | null }>("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_special", id: t.id, value }) });
-      void load();
-      toast.undo(value ? `ตั้ง "${t.name}" เป็นการ์ดพิเศษแล้ว` : `"${t.name}" เป็นการ์ดธรรมดาแล้ว`, async () => { await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_special", id: t.id, value: j.before }) }); void load(); });
-    } catch (e) { toast.error((e as Error).message); }
-  };
-  // เลื่อนลำดับในกลุ่ม (ของที่ออกแบบเอง) — ย้อนกลับได้จากแจ้งผลมุมจอ
-  const move = async (group: string, own: Tpl[], i: number, dir: -1 | 1) => {
-    const ids = own.map((t) => t.id);
-    const j = i + dir; if (j < 0 || j >= ids.length) return;
-    const next = [...ids]; [next[i], next[j]] = [next[j], next[i]];
-    const base = Math.min(...own.map((t) => t.sort_order ?? 0)) - 10;
-    try {
-      await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_order", group, ids: next, base }) });
-      void load();
-      toast.undo("เลื่อนลำดับแล้ว", async () => { await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_order", group, ids, base }) }); void load(); });
-    } catch (e) { toast.error((e as Error).message); }
-  };
-  const renameGroup = async (from: string) => {
-    const to = (await askText({ title: "เปลี่ยนชื่อกลุ่ม", message: "ชื่อกลุ่มใหม่ (ทุกแม่แบบในกลุ่มย้ายตาม)", initial: from, required: true, confirmText: "เปลี่ยนชื่อ" }))?.trim();
-    if (!to || to === from) return;
-    try {
-      await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_group_rename", from, to }) });
-      void load();
-      toast.undo(`เปลี่ยนชื่อกลุ่มเป็น "${to}" แล้ว`, async () => { await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_group_rename", from: to, to: from }) }); void load(); });
-    } catch (e) { toast.error((e as Error).message); }
-  };
-  const uploadFont = async (f: File | undefined) => {
-    if (!f) return;
-    setBusy(true);
-    try {
-      const fd = new FormData(); fd.append("file", f);
-      const res = await apiFetch("/api/order-gift-cards/fonts", { method: "POST", body: fd });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || "อัปโหลดไม่สำเร็จ");
-      toast.success(`เพิ่มฟอนต์ "${j.font.name}" แล้ว`); void load();
-    } catch (e) { toast.error((e as Error).message); }
-    finally { setBusy(false); if (fontRef.current) fontRef.current.value = ""; }
-  };
-
-  if (err) return <ErrorState title={err} onRetry={load} />;
-  if (!tpls) return <LoadingState />;
-  return (
-    <div className="space-y-6">
-      <section>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div><h2 className="text-base font-semibold text-slate-800">แม่แบบการ์ด</h2><p className="text-[12px] text-slate-500">ออกแบบครั้งเดียว ใบต่อไปพนักงานแก้แค่ข้อความ · จัดเป็นกลุ่ม เลข 1, 2, 3 เลื่อนลำดับได้ · แม่แบบในตัวกด &quot;แก้&quot; ได้เลย (คืนค่าเดิมได้)</p></div>
-          <Popover align="right" panelClassName="w-64 p-1.5 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> ออกแบบแม่แบบใหม่</button>}>
-            {() => (
-              <div className="space-y-0.5">
-                <Link href="/order-ops/gift-cards/template" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดแผ่นเดียว</b><span className="block text-[11px] text-slate-500">ขนาด A6 / นามบัตร / กำหนดเอง</span></Link>
-                <Link href="/order-ops/gift-cards/template?new=fold-side" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดพับ A6 · พับข้าง</b><span className="block text-[11px] text-slate-500">กระดาษ A5 พับครึ่ง เปิดแบบหนังสือ · ข้อความลูกค้าอยู่ด้านใน</span></Link>
-                <Link href="/order-ops/gift-cards/template?new=fold-top" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดพับ A6 · พับบน</b><span className="block text-[11px] text-slate-500">กระดาษ A5 พับครึ่ง เปิดขึ้น · ข้อความลูกค้าอยู่ด้านใน</span></Link>
-              </div>
-            )}
-          </Popover>
-        </div>
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          {([["", "ทั้งหมด"], ["msg", "ใส่ข้อความได้"], ["fixed", "ข้อความตายตัว"], ["fold", "การ์ดพับ"], ["special", "การ์ดพิเศษ"]] as const).map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
-          ))}
-        </div>
-        {(() => {
-          const pass = (t: Tpl) => (kind === "msg" ? acceptsMessage(t.doc) : kind === "fixed" ? !acceptsMessage(t.doc) : kind === "fold" ? isFolded(t.doc) : kind === "special" ? isSpecialTemplate(t) : true);
-          const groups = groupTemplates(tpls.filter((t) => !t.builtin), tpls.filter((t) => t.builtin));
-          return groups.map(({ group, items }) => {
-            const own = items.filter((t) => !t.builtin);
-            const shown = items.filter(pass);
-            if (!shown.length) return null;
-            return (
-              <div key={group} className="mb-4 rounded-xl border border-slate-200 bg-white p-3">
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <Icon value="i:folder" />
-                  <b className="text-sm font-semibold text-slate-800">{group}</b>
-                  <span className="text-[12px] text-slate-400">{items.length} แบบ</span>
-                  <span className="flex-1" />
-                  {own.length > 0 && group !== "ไม่มีกลุ่ม" && <button type="button" onClick={() => void renameGroup(group)} className="h-7 rounded-md border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50">เปลี่ยนชื่อกลุ่ม</button>}
-                  <Link href={`/order-ops/gift-cards/template?group=${encodeURIComponent(group === "ไม่มีกลุ่ม" ? "" : group)}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50"><Icon value="i:plus" /> เพิ่มในกลุ่มนี้</Link>
-                </div>
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  {shown.map((t) => {
-                    const no = items.indexOf(t) + 1;
-                    const oi = own.indexOf(t);
-                    return (
-                      <div key={t.id} className="rounded-lg border border-slate-200 p-2">
-                        <CardPreview doc={t.doc} maxHeight={130} marks fold={foldLine(t.doc)} />
-                        <div className="mt-2 flex items-center gap-1.5">
-                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-medium text-violet-700">{no}</span>
-                          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-slate-800" title={t.name}>{t.name}</span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {acceptsMessage(t.doc) ? <span className="rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">ใส่ข้อความได้</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">ข้อความตายตัว</span>}
-                          {isFolded(t.doc) && <span className="rounded-full bg-sky-50 px-1.5 text-[10px] text-sky-700">การ์ดพับ A6</span>}
-                          {isSpecialTemplate(t) ? <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-800">การ์ดพิเศษ</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">การ์ดธรรมดา</span>}
-                          {t.builtin && <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">ในตัว</span>}
-                          {t.replaces_builtin && <span className="rounded bg-amber-50 px-1.5 text-[10px] text-amber-700">ในตัว · แก้แล้ว</span>}
-                          {t.is_default && <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">หลัก</span>}
-                        </div>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          <Link href={`/order-ops/gift-cards/template?id=${encodeURIComponent(t.id)}`} className="inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[12px] hover:bg-slate-50">แก้</Link>
-                          <button type="button" onClick={() => void copy(t)} className="h-7 rounded-md border border-slate-200 px-2 text-[12px] hover:bg-slate-50">ทำสำเนา</button>
-                          {!t.builtin && <button type="button" onClick={() => void setSpecial(t, !isSpecialTemplate(t))} title="คำสั่ง การ์ดพิเศษ เห็นเฉพาะแม่แบบพิเศษ · การ์ดธรรมดา เห็นเฉพาะธรรมดา" className="h-7 rounded-md border border-violet-200 px-2 text-[12px] text-violet-700 hover:bg-violet-50">{isSpecialTemplate(t) ? "เป็นธรรมดา" : "เป็นพิเศษ"}</button>}
-                          {!t.builtin && oi > 0 && !kind && <button type="button" onClick={() => void move(group, own, oi, -1)} aria-label="เลื่อนขึ้น" title="เลื่อนไปก่อนหน้า" className="h-7 w-7 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50"><Icon value="i:arrow-left" /></button>}
-                          {!t.builtin && oi >= 0 && oi < own.length - 1 && !kind && <button type="button" onClick={() => void move(group, own, oi, 1)} aria-label="เลื่อนลง" title="เลื่อนไปถัดไป" className="h-7 w-7 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50"><Icon value="i:arrow-right" /></button>}
-                          {!t.builtin && (t.replaces_builtin
-                            ? <button type="button" onClick={() => void del("template", t.id, false, "คืนค่าแม่แบบในตัวแล้ว")} className="h-7 rounded-md border border-amber-200 px-2 text-[12px] text-amber-700 hover:bg-amber-50">คืนค่าเดิม</button>
-                            : <button type="button" onClick={() => void del("template", t.id)} className="h-7 rounded-md border border-rose-200 px-2 text-[12px] text-rose-600 hover:bg-rose-50">ลบ</button>)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                {items.some((t) => t.builtin) && own.length > 0 && <p className="mt-2 text-[11px] text-slate-400">แม่แบบในตัวเรียงท้ายกลุ่ม — กด &quot;แก้&quot; แล้วบันทึก จึงเลื่อนลำดับ/ย้ายกลุ่มได้</p>}
-              </div>
-            );
-          });
-        })()}
-        {trash.length > 0 && (
-          <details className="mt-3 text-[12px] text-slate-500"><summary className="cursor-pointer">ถังขยะแม่แบบ ({trash.length})</summary>
-            <div className="mt-2 flex flex-wrap gap-2">{trash.map((t) => <span key={t.id} className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1">{t.name}<button type="button" onClick={() => void del("template", t.id, true)} className="text-sky-700 hover:underline">กู้คืน</button></span>)}</div>
-          </details>
-        )}
-      </section>
-      <section>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div><h2 className="text-base font-semibold text-slate-800">ฟอนต์ของแบรนด์</h2><p className="text-[12px] text-slate-500">อัปโหลดไฟล์ .ttf / .otf / .woff / .woff2 (ไม่เกิน 4 MB) แล้วเลือกใช้ในตัวออกแบบได้ทันที · มีฟอนต์ Google ให้ 20 แบบอยู่แล้ว</p></div>
-          <button type="button" disabled={busy} onClick={() => fontRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon value="i:upload" /> {busy ? "กำลังอัปโหลด…" : "อัปโหลดฟอนต์"}</button>
-          <input ref={fontRef} type="file" accept=".ttf,.otf,.woff,.woff2" className="hidden" onChange={(e) => void uploadFont(e.target.files?.[0])} />
-        </div>
-        {fonts.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">ยังไม่มีฟอนต์ของแบรนด์</p> : (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {fonts.map((f) => (
-              <div key={f.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
-                <span className="min-w-0 flex-1 truncate text-lg" style={{ fontFamily: `'gcf-${f.id.replace(/[^a-z0-9]/gi, "").slice(0, 32)}', sans-serif` }}>{f.name} สวัสดี Aa</span>
-                <span className="text-[11px] text-slate-400">{f.format}</span>
-                <button type="button" onClick={() => void del("font", f.id)} className="text-[12px] text-rose-600 hover:underline">ลบ</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
