@@ -29,10 +29,16 @@ export function useT() {
   return useCallback((th: string, en: string) => (lang === "en" ? en : th), [lang]);
 }
 
+/** โหลดใหม่ทั้งหน้า — อยู่ใน iframe ของแอปพนักงาน (/app/<key>) = โหลดเชลล์ด้านนอกด้วย ชื่อเมนู/แถบบนจะได้เปลี่ยนภาษาตาม */
+function reloadAll() {
+  try { if (window.top && window.top !== window && window.top.location.origin === window.location.origin) { window.top.location.reload(); return; } } catch { /* ต่างโดเมน */ }
+  window.location.reload();
+}
+
 export function LangToggle({ className = "" }: { className?: string }) {
   const { lang, setLang } = useLang();
   return (
-    <button onClick={() => { setLang(lang === "th" ? "en" : "th"); if (typeof window !== "undefined") window.location.reload(); }} title={lang === "th" ? "Switch to English" : "เปลี่ยนเป็นภาษาไทย"}
+    <button onClick={() => { setLang(lang === "th" ? "en" : "th"); if (typeof window !== "undefined") reloadAll(); }} title={lang === "th" ? "Switch to English" : "เปลี่ยนเป็นภาษาไทย"}
       className={`h-9 px-2.5 flex items-center gap-1 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors ${className}`}>
       <span className={lang === "th" ? "text-violet-700" : "text-slate-400"}>TH</span>
       <span className="text-slate-300">/</span>

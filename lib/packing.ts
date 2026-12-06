@@ -74,7 +74,10 @@ export function specialKindOf(command: string): SpecialKind {
  *   todo = หน้าคำสั่งพิเศษยังไม่กด "เสร็จ" / การ์ดยังไม่พิมพ์ → กล่องเตือนขึ้นสีแดง "ยังไม่ได้ทำ" (ข้อเสนอ 1)
  *   ไม่มีรายการ = ออเดอร์ธรรมดา ไม่ต้องรับทราบ
  */
-export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false): SpecialItem[] {
+const SPECIAL_KIND_EN: Record<SpecialKind, string> = { engrave: "Engrave", wrap: "Gift wrap", card: "Card", size: "Resize", other: "Note" };
+/** lang = "en" → ป้ายอังกฤษ (คำสั่งที่พิมพ์ไว้เป็นไทย = "Gift wrap (ห่อ)" ให้เห็นทั้งชนิดและคำเดิม) */
+export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false, lang: "th" | "en" = "th"): SpecialItem[] {
+  const en = lang === "en";
   const out: SpecialItem[] = [];
   const seen = new Set<string>();
   const push = (it: SpecialItem) => { const k = `${it.kind}|${it.label}|${it.text ?? ""}`; if (!seen.has(k)) { seen.add(k); out.push(it); } };
@@ -82,23 +85,23 @@ export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCa
     const todo = i.status !== "done";
     if (i.engrave) {
       const where = [i.engrave_type, i.engrave_position].filter((x) => x && String(x).trim()).join(" · ");
-      push({ kind: "engrave", label: "สลักชื่อ", text: [i.engrave_text?.trim() || null, where || null].filter(Boolean).join(" — ") || null, todo });
+      push({ kind: "engrave", label: en ? "Engrave name" : "สลักชื่อ", text: [i.engrave_text?.trim() || null, where || null].filter(Boolean).join(" — ") || null, todo });
     }
     for (const c of i.commands ?? []) {
       const kind = specialKindOf(c);
       if (kind === "engrave" && i.engrave) continue;
-      push({ kind, label: String(c), text: null, todo });
+      push({ kind, label: en && /[฀-๿]/.test(String(c)) ? `${SPECIAL_KIND_EN[kind]} (${c})` : String(c), text: null, todo });
     }
-    if (i.note && i.note.trim()) push({ kind: "other", label: "หมายเหตุ", text: i.note.trim(), todo });
+    if (i.note && i.note.trim()) push({ kind: "other", label: en ? "Note" : "หมายเหตุ", text: i.note.trim(), todo });
   }
-  cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? `การ์ดใบที่ ${n + 1}` : "การ์ด", text: c.message?.trim() || null, todo: !c.done }));
-  if (!cards.length && cardWanted) push({ kind: "card", label: "ลูกค้าขอการ์ด/ห่อของขวัญ", text: "ยังไม่ได้เขียนการ์ด", todo: true });
+  cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? (en ? `Card ${n + 1}` : `การ์ดใบที่ ${n + 1}`) : (en ? "Card" : "การ์ด"), text: c.message?.trim() || null, todo: !c.done }));
+  if (!cards.length && cardWanted) push({ kind: "card", label: en ? "Customer asked for a card / gift wrap" : "ลูกค้าขอการ์ด/ห่อของขวัญ", text: en ? "Card not written yet" : "ยังไม่ได้เขียนการ์ด", todo: true });
   return out;
 }
 
 /** ข้อความสั้นสำหรับแถบเล็ก/ฝังคลิป เช่น "สลักชื่อ SOMCHAI · ห่อ · การ์ด" */
-export function specialSummary(items: SpecialItem[], max = 80): string {
-  const s = items.map((i) => (i.kind === "engrave" && i.text ? `สลัก ${i.text.split(" — ")[0]}` : i.label)).join(" · ");
+export function specialSummary(items: SpecialItem[], max = 80, lang: "th" | "en" = "th"): string {
+  const s = items.map((i) => (i.kind === "engrave" && i.text ? `${lang === "en" ? "Engrave" : "สลัก"} ${i.text.split(" — ")[0]}` : i.label)).join(" · ");
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
