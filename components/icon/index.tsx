@@ -10,11 +10,12 @@
  * อีโมจิที่ยังไม่มีในทะเบียน = โชว์อีโมจิเดิม (ไม่หาย) · แอดมินจับคู่เพิ่มได้ที่ /admin/icons
  * ค่าตั้งค่าโหลดครั้งเดียวต่อการเปิดเว็บ (+ จำในเครื่อง กันกระพริบตอนเปิดหน้า) · docs/icon-system.md
  */
-import { useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useSyncExternalStore, type CSSProperties } from "react";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_ICON_SETTINGS, cleanIconSettings, resolveIcon, type IconMode, type IconSettings } from "@/lib/icon-registry";
 import { AnimatedIcon, isLottieKey, type AnimPlay } from "@/components/animated-icon";
-import { AnimatedLineIcon } from "@/components/icon/animated-line";
+// ตัววาดไอคอนขยับ + ท่า CSS โหลดเฉพาะหน้าที่มีไอคอน "a:" จริง (หน้าไม่มีไอคอนขยับ ไม่ต้องโหลด)
+const AnimatedLineIcon = lazy(() => import("@/components/icon/animated-line").then((m) => ({ default: m.AnimatedLineIcon })));
 
 export const ICON_SETTINGS_API = "/api/admin/icon-settings";
 const LS_KEY = "erp.iconSettings.v1";
@@ -119,7 +120,15 @@ export function Icon({
   const a11y = title ? { role: "img" as const, "aria-label": title } : { "aria-hidden": true as const };
   // ไอคอนขยับกลาง "a:key[~ท่า]" (lib/icon-anim) — ชี้แล้วขยับเป็นค่าเริ่ม
   if (r.kind === "anim")
-    return <AnimatedLineIcon iconKey={r.key} d={r.d} move={r.move} play={animate ?? "hover"} size={size} strokeWidth={strokeWidth} className={cls} title={title} style={r.color ? { color: r.color } : undefined} />;
+    return (
+      <Suspense fallback={
+        <svg data-icon="" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={cls} style={style} {...a11y}>
+          {r.d.map((d, i) => <path key={i} d={d} />)}
+        </svg>
+      }>
+        <AnimatedLineIcon iconKey={r.key} d={r.d} move={r.move} play={animate ?? "hover"} size={size} strokeWidth={strokeWidth} className={cls} title={title} style={r.color ? { color: r.color } : undefined} />
+      </Suspense>
+    );
   if (r.kind === "line")
     return (
       <svg data-icon="" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={cls} style={style} {...a11y}>

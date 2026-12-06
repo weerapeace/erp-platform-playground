@@ -10,13 +10,12 @@
  */
 
 /** ท่าขยับทั้งตัว (ระดับ 1) + วาดเส้นเอง (ระดับ 2) */
-export const ICON_MOVES = ["shake", "bounce", "spin", "beat", "float", "slide", "pop", "draw"] as const;
-export type IconMove = (typeof ICON_MOVES)[number];
+import type { IconMove } from "./icon-anim-value";
+export { ICON_MOVES, isIconMove, parseAnimValue, animValue, type IconMove } from "./icon-anim-value";
 export const ICON_MOVE_META: Record<IconMove, { th: string; en: string }> = {
   shake: { th: "ส่าย", en: "Shake" }, bounce: { th: "เด้ง", en: "Bounce" }, spin: { th: "หมุน", en: "Spin" }, beat: { th: "เต้น", en: "Beat" },
   float: { th: "ลอย", en: "Float" }, slide: { th: "เลื่อน", en: "Slide" }, pop: { th: "โผล่", en: "Pop" }, draw: { th: "วาดเส้น", en: "Draw" },
 };
-export const isIconMove = (v: unknown): v is IconMove => typeof v === "string" && (ICON_MOVES as readonly string[]).includes(v);
 
 /** วิธีเล่น: ชี้แล้วขยับ (ค่าเริ่ม) · ขยับตลอด · ขยับครั้งเดียวตอนโผล่ */
 export type IconPlay = "hover" | "loop" | "once";
@@ -101,24 +100,6 @@ export function autoMove(key: string): IconMove {
   return "draw";
 }
 
-const KEY_RE = /^[a-z0-9-]{1,40}$/;
-const LOTTIE_RE = /^lt-[a-z0-9-]{1,40}$/;
-/** แยกค่า "a:<key>[~ท่า][#สี]" → ส่วนต่าง ๆ · ไม่ใช่ไอคอนขยับ = null */
-export function parseAnimValue(v: string | null | undefined): { key: string; move: IconMove | null; color: string | null; lottie: boolean } | null {
-  const s = String(v ?? "").trim();
-  const m = s.match(/^a:([a-z0-9-]{1,43})(?:~([a-z]{2,10}))?(?:#([0-9a-f]{6}))?$/i);
-  if (!m) return null;
-  const key = m[1].toLowerCase();
-  const lottie = LOTTIE_RE.test(key);
-  if (!lottie && !KEY_RE.test(key)) return null;
-  const move = m[2] && isIconMove(m[2].toLowerCase()) ? (m[2].toLowerCase() as IconMove) : null;
-  if (m[2] && !move) return null;
-  return { key, move: lottie ? null : move, color: m[3] ? `#${m[3].toLowerCase()}` : null, lottie };
-}
-/** สร้างค่าไอคอนขยับ (ท่า null = อัตโนมัติ) */
-export function animValue(key: string, move: IconMove | null = null, color: string | null = null): string {
-  return `a:${key}${move ? `~${move}` : ""}${color && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : ""}`;
-}
 /** จะเล่นแบบไหนจริง: "full" (แอนิเมชันเต็ม) หรือท่าขยับทั้งตัว/วาดเส้น */
 export function effectiveMove(key: string, move: IconMove | null): "full" | IconMove {
   if (move) return move;

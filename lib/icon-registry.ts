@@ -15,7 +15,7 @@
  */
 import { erpIconDef } from "@/lib/erp-icons";
 import { siteIconDef } from "@/lib/website-icons";
-import { parseAnimValue, type IconMove } from "@/lib/icon-anim";
+import { parseAnimValue, type IconMove } from "@/lib/icon-anim-value";
 
 export type IconMode = "emoji" | "line" | "color";
 export type IconTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
