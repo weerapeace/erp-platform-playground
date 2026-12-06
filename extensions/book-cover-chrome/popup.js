@@ -296,13 +296,46 @@ $("sUndo").onclick = async () => {
 };
 
 // ───────── ตั้งค่า
+// ลำดับ + เปิด/ปิดร้าน — บันทึกลงบัญชี ERP (ชุดเดียวกับป๊อป "เติมปก" > ตั้งร้าน ใน ERP)
+let shopRows = [];
+function drawShops(note = "") {
+  let n = 0;
+  $("shopList").innerHTML = shopRows.map((s, i) => {
+    const num = !s.off && s.can ? ++n : "–";
+    return `<div class="shopRow${s.off || !s.can ? " off" : ""}">
+      <span class="num">${num}</span>
+      <button class="mv" data-u="${i}" ${i === 0 ? "disabled" : ""} aria-label="เลื่อนขึ้น">↑</button>
+      <button class="mv" data-d="${i}" ${i === shopRows.length - 1 ? "disabled" : ""} aria-label="เลื่อนลง">↓</button>
+      <label><input type="checkbox" data-t="${i}" ${s.off ? "" : "checked"} ${s.can ? "" : "disabled"}> ${esc(s.label)}</label>
+      ${s.can ? "" : '<span class="mut small">เปิดเว็บนี้ไม่ได้</span>'}
+    </div>`;
+  }).join("") + (note ? `<div class="mut small">${esc(note)}</div>` : "");
+}
+async function saveShopRows() {
+  drawShops("กำลังบันทึก…");
+  const r = await send({ type: "save-shops", items: shopRows.map((s) => ({ id: s.id, off: s.off })) });
+  if (r?.error) { drawShops(r.error); return; }
+  shopRows = r.all; drawShops("บันทึกแล้ว — ใช้ได้ทุกเครื่อง + ป๊อปเติมปกใน ERP");
+}
 async function initSettings() {
-  // ลำดับ + เปิด/ปิดร้าน ตั้งที่ ERP (ป๊อป "เติมปกเอง" > ตั้งร้าน) — ที่นี่แสดงอย่างเดียว
   const r = await send({ type: "shops" });
-  if (r?.error) { $("shopList").textContent = r.error; return; }
-  $("shopList").innerHTML = (r.shops ?? []).map((s, i) => `<div>${i + 1}. ${esc(s.label)}</div>`).join("")
-    + (r.fallback ? `<div class="mut small">ยังอ่านค่าตั้งจาก ERP ไม่ได้ — ใช้ร้านในตัว</div>` : "")
-    + (r.skipped?.length ? `<div class="mut small">ข้าม (ส่วนเสริมเปิดเว็บนี้ไม่ได้): ${r.skipped.map(esc).join(", ")}</div>` : "");
+  shopRows = r?.all ?? [];
+  drawShops(r?.fallback ? `ยังอ่านค่าจาก ERP ไม่ได้ — ใช้ร้านในตัว${r.error ? ` (${r.error})` : ""}` : "");
+  $("shopList").onclick = (e) => {
+    const t = e.target, u = t.dataset?.u, d = t.dataset?.d;
+    if (u === undefined && d === undefined) return;
+    if (r?.fallback) return;
+    const i = Number(u ?? d), j = u !== undefined ? i - 1 : i + 1;
+    if (j < 0 || j >= shopRows.length) return;
+    [shopRows[i], shopRows[j]] = [shopRows[j], shopRows[i]];
+    void saveShopRows();
+  };
+  $("shopList").onchange = (e) => {
+    const i = Number(e.target.dataset?.t);
+    if (!Number.isInteger(i) || r?.fallback) return;
+    shopRows[i] = { ...shopRows[i], off: !e.target.checked };
+    void saveShopRows();
+  };
 }
 $("unpair").onclick = async () => {
   if (!confirm("เลิกเชื่อม ERP ในเครื่องนี้?")) return;

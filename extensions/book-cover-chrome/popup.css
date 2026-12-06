@@ -28,7 +28,11 @@ nav button.on { background: #1e293b; color: #fff; border-color: #1e293b; }
 .chip.done { background: #ecfdf5; color: #047857; } .chip.miss { background: #fffbeb; color: #b45309; }
 .chip.error { background: #fff1f2; color: #be123c; } .chip.wait, .chip.undone { background: #f1f5f9; color: #64748b; } .chip.searching { background: #eff6ff; color: #1d4ed8; }
 .row { display: flex; gap: 6px; } .row button { flex: 1; }
-#shopList label { display: flex; gap: 6px; align-items: center; padding: 3px 0; }
+#shopList label { display: flex; gap: 6px; align-items: center; padding: 3px 0; flex: 1; }
+.shopRow { display: flex; gap: 4px; align-items: center; }
+.shopRow.off label { opacity: .5; }
+.shopRow .num { width: 14px; text-align: center; font-size: 11px; color: #94a3b8; }
+.shopRow .mv { width: 24px; height: 24px; padding: 0; font-size: 12px; }
 #shopList input { width: auto; margin: 0; }
 hr { border: none; border-top: 1px solid #e2e8f0; margin: 10px 0; }
 .row + .grid, .grid { margin: 6px 0; }

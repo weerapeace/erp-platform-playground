@@ -131,19 +131,25 @@ async function tellErp(msg) {
 }
 
 /**
- * ร้านที่ใช้หาทั้งชุด = ที่ตั้งใน ERP (ลำดับ + เปิด/ปิด · op "shops") · ต่อ ERP ไม่ได้ = ร้านในตัว
- * ร้านที่ส่วนเสริมไม่มีสิทธิ์เปิดอ่าน (ไม่อยู่ใน host_permissions เช่น รูปภาพ Google / ร้านที่เพิ่มเอง) = ข้าม
+ * ร้าน = ที่ตั้งในบัญชี ERP (ลำดับ + เปิด/ปิด · op "shops" — ตั้งได้ทั้งแท็บตั้งค่านี้และป๊อปเติมปกใน ERP) · ต่อ ERP ไม่ได้ = ร้านในตัว
+ * can = ส่วนเสริมมีสิทธิ์เปิดอ่านเว็บนั้น (อยู่ใน host_permissions) · ไม่มี (รูปภาพ Google / ร้านที่เพิ่มเอง) = ข้ามตอนหาทั้งชุด
+ * คืน { all: [{id,label,url,off,can}], shops: ที่ใช้หาจริง }
  */
+async function canOpen(url) {
+  try { return await chrome.permissions.contains({ origins: [new URL(String(url).replace("{q}", "x")).origin + "/*"] }); } catch { return false; }
+}
+async function withCan(list) { return Promise.all(list.map(async (s) => ({ ...s, off: !!s.off, can: await canOpen(s.url) }))); }
 async function loadShops() {
   const r = await api("shops");
-  const list = Array.isArray(r.shops) && !r.error ? r.shops : SHOPS;
-  const shops = [], skipped = [];
-  for (const s of list) {
-    let ok = false;
-    try { ok = await chrome.permissions.contains({ origins: [new URL(s.url.replace("{q}", "x")).origin + "/*"] }); } catch { ok = false; }
-    (ok ? shops : skipped).push(ok ? s : s.label);
-  }
-  return { shops, skipped, fallback: list === SHOPS };
+  const fallback = !(Array.isArray(r.shops) && !r.error);
+  const all = await withCan(fallback ? SHOPS : r.shops);
+  return { all, shops: all.filter((s) => !s.off && s.can), fallback, error: fallback ? r.error ?? null : null };
+}
+async function saveShops(items) {
+  const r = await api("set_shops", { items });
+  if (r.error) return { error: r.error };
+  const all = await withCan(r.shops ?? []);
+  return { all, shops: all.filter((s) => !s.off && s.can), fallback: false };
 }
 
 async function runSeries(series) {
@@ -211,6 +217,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return { ok: true };
       }
       case "shops": return loadShops();
+      case "save-shops": return saveShops(msg.items);
       case "stop": stopFlag = true; return { ok: true };
       case "undo-run": return undoRun();
       case "connected": return { ok: !!(await conn()) };

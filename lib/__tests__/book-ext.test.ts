@@ -122,3 +122,16 @@ describe("ตั้งร้านหาปก — ลำดับ + เปิ�
     expect(m.moveShop(m.DEFAULT_COVER_SHOPS, 0, -1)).toBe(m.DEFAULT_COVER_SHOPS);
   });
 });
+
+describe("ส่วนเสริมตั้งร้านเอง (set_shops)", () => {
+  it("เรียงใหม่ + ปิดร้าน · ร้านที่ไม่ได้ส่งมาต่อท้าย · id แปลกถูกข้าม", async () => {
+    const { applyShopOrder } = await import("@/lib/book-cover-shops-server");
+    const { DEFAULT_COVER_SHOPS } = await import("@/lib/book-cover-shops");
+    const out = applyShopOrder(DEFAULT_COVER_SHOPS, [{ id: "yaakz" }, { id: "naiin", off: true }, { id: "zzz" }]);
+    expect(out.map((s) => s.id).slice(0, 3)).toEqual(["yaakz", "naiin", "seed"]);
+    expect(out[1].off).toBe(true);
+    expect(out[0].off).toBeUndefined();
+    expect(out).toHaveLength(DEFAULT_COVER_SHOPS.length);
+  });
+});
+
