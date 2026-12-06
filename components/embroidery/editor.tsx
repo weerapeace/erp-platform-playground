@@ -27,7 +27,7 @@ import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers
 import { ART_ACCEPT } from "@/lib/block-print-ai";
 import { skippedNote } from "@/components/block-print/shared";
 import { opsToSvgPath, pieceShapes, type BlockPiece } from "@/lib/block-print";
-import { AUTO_SATIN_MAX, isProSettings, proSettings, PRO_GAP_MM, buildPlan, optimizeSequence, cleanSettings, colorsOf, designBox, FABRIC_KINDS, FABRICS, FILL_PATTERNS, isActive, UL_LAYERS, type UlLayer, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
+import { AUTO_SATIN_MAX, FULL_FILL_SPACING, isProSettings, proSettings, PRO_GAP_MM, buildPlan, optimizeSequence, cleanSettings, colorsOf, designBox, FABRIC_KINDS, FABRICS, FILL_PATTERNS, isActive, UL_LAYERS, type UlLayer, LIMITS, startWidth, STITCH_TYPES, warningGroups, withSelection, type BoxMm, type EmbSettings, type PieceOpt, type StitchType } from "@/lib/embroidery";
 import { applySplit, cutBaseId, mergeCut, moveHandle, pieceHandles, planFrame, reorderSequence, splitPiece, textPiece, type Handle } from "@/lib/embroidery-edit";
 import { ProCard } from "./pro-card";
 import type { DirLine } from "@/lib/embroidery-satin";
@@ -44,7 +44,8 @@ import { SelectStep, type PickResult } from "./select-step";
 import { ShopFilePanel, useShopPlan } from "./shop-file";
 import { OtherFormatsMenu } from "./other-formats";
 import { BoardHelp, ExportMenu, Hint, ReadyBadge, StatsChip, ViewMenu } from "./editor-bars";
-import { readiness, type ReadyIssue } from "@/lib/embroidery-ready";
+import { densityReport, readiness, type ReadyIssue } from "@/lib/embroidery-ready";
+import { DENSITY_COLOR, DensityPanel } from "./density-panel";
 import { API, api, downloadDst, downloadPes, fmtNum, LIST_HREF, planStats, sheetHref, type Design } from "./shared";
 
 /** rev = นับการแก้ชิ้น (แก้จุด/เพิ่มตัวหนังสือ) ไว้รู้ว่ามีอะไรเปลี่ยนต้องบันทึก */
@@ -96,6 +97,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const selectedId = selIds.length === 1 ? selIds[0] : null;
   const setSelectedId = (id: string | null) => setSelIds(id ? [id] : []);
   const [typeView, setTypeView] = useState(false);
+  /** มุมมองความแน่น: ระบายสีชิ้นแดง/เหลือง/เขียว + รายการชิ้นโปร่ง/รูโหว่ (ชุด T) */
+  const [densityView, setDensityView] = useState(false);
   const [warnOpen, setWarnOpen] = useState(false);
   /** ชี้แถวในลำดับปัก → ไฮไลต์ชิ้นบนกระดาน (ชุด R) */
   const [hoverIds, setHoverIds] = useState<string[] | null>(null);
@@ -342,6 +345,9 @@ export function EmbroideryEditor({ id }: { id: string }) {
   useEffect(() => {
     if (hasSel && !viewing) { setTab("piece"); if (!panelsRef.current.r && window.innerWidth >= 1024) setPanels({ ...panelsRef.current, r: true }); }
   }, [hasSel, viewing]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** ความแน่นรายชิ้น + รูโหว่ (ชุด T) — ใช้ทั้งมุมมองความแน่นและป้ายพร้อมปัก · ต้องอยู่ก่อน return (ลำดับ hook) */
+  const dens = useMemo(() => (plan && !viewing && !shopOnly ? densityReport(plan) : null), [plan, viewing, shopOnly]);
+  const densTint = useMemo(() => (densityView && dens ? { fill: Object.fromEntries(dens.pieces.map((d) => [d.id, DENSITY_COLOR[d.level]])), alpha: 0.85 } : null), [densityView, dens]);
   if (err) return <div className="mx-auto max-w-3xl p-6"><div className="rounded-lg border border-red-100 bg-red-50 p-4 text-sm text-red-700">{err} <button className="ml-2 underline" onClick={() => void load()}>ลองใหม่</button></div></div>;
   if (!design || !snap || !plan || !vplan || !box) return <div className="mx-auto max-w-6xl p-6 text-sm text-slate-500">กำลังโหลด…</div>;
 
@@ -372,10 +378,26 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const pieceMode = selInfos.length > 0 && !viewing;
 
   const thinFill = plan.pieces.filter((p) => p.type === "fill" && p.width < AUTO_SATIN_MAX);
-  const tint = typeView ? { fill: Object.fromEntries(plan.pieces.filter((p) => TYPE_TINT[p.type]).map((p) => [p.id, TYPE_TINT[p.type].c])), edged: true } : null;
+  const tint = densTint ?? (typeView ? { fill: Object.fromEntries(plan.pieces.filter((p) => TYPE_TINT[p.type]).map((p) => [p.id, TYPE_TINT[p.type].c])), edged: true } : null);
   const activeColors = colorsOf(snap.pieces, true);
   /** ป้ายพร้อมปัก % (ชุด R) — ดูไฟล์จากร้านอยู่ = ไม่คิด (ไม่ใช่งานที่ระบบแปลง) */
-  const readyInfo = !viewing && !shopOnly ? readiness(plan, st.width_mm, { satinSplit: st.satin_split }) : null;
+  const readyInfo = !viewing && !shopOnly ? readiness(plan, st.width_mm, { satinSplit: st.satin_split, density: dens }) : null;
+  /** ทำให้ชิ้นแน่นขึ้น (ชุด T): ชิ้นถมที่ปักรวมผืนกับชิ้นอื่น + ยังไม่เปิดถมแน่นแบบร้าน = เปิดให้ทั้งงาน (ตั้งรายชิ้นแล้วจะหลุดจากผืน) · ที่เหลือ = ลดระยะห่างแถวรายชิ้นลง 25% */
+  const applyDense = (ids: string[]) => {
+    const ps = ids.map((id) => plan.pieces.find((p) => p.id === id)).filter((p): p is NonNullable<typeof p> => !!p && (p.type === "fill" || p.type === "satin"));
+    if (!ps.length) return;
+    edit((s) => {
+      const piece_opts = { ...s.piece_opts };
+      let full = s.full_fill;
+      for (const p of ps) {
+        if (p.type === "fill" && (p.mergedInto || p.mergedCount) && !s.full_fill) { full = true; continue; }
+        const cur = piece_opts[p.id]?.spacing ?? (p.type === "satin" ? s.satin_spacing : s.full_fill ? Math.min(s.fill_spacing, FULL_FILL_SPACING) : s.fill_spacing);
+        piece_opts[p.id] = { ...(piece_opts[p.id] ?? {}), spacing: Math.max(LIMITS.spacing_min, Math.round(cur * 0.75 * 100) / 100) };
+      }
+      return { ...s, piece_opts, full_fill: full };
+    });
+    toast.undo(`เพิ่มความแน่น ${ps.length} ชิ้นแล้ว`, undo, { ms: 8000 });
+  };
   const runOptimize = () => {
     setOptimizing(true);
     setTimeout(() => {
@@ -394,6 +416,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
     if (i.fix === "satin") { setTypeMany(i.ids, "satin"); toast.undo(`เปลี่ยน ${i.ids.length} ชิ้นเป็นซิกแซกแล้ว`, undo, { ms: 8000 }); }
     else if (i.fix === "split") { edit((s) => ({ ...s, satin_split: Math.max(LIMITS.split_min, Math.min(s.satin_split, 6)) })); toast.undo("แตกฝีซิกแซกที่ยาวเกิน 6 มม. แล้ว", undo, { ms: 8000 }); }
     else if (i.fix === "optimize") runOptimize();
+    else if (i.fix === "dense") applyDense(i.ids);
     else if (i.fix === "run" || i.fix === "fill" || i.fix === "skip") { setTypeMany(i.ids, i.fix); toast.undo(i.fix === "skip" ? `ไม่ปัก ${i.ids.length} ชิ้นนี้แล้ว` : `เปลี่ยน ${i.ids.length} ชิ้นเป็น${i.fix === "run" ? "เดินเส้น" : "ถมเต็ม"}แล้ว`, undo, { ms: 8000 }); }
     else if (i.fix === "grow" && i.group?.fixWidthMm) { setWidth(i.group.fixWidthMm); toast.undo(`ขยายงานเป็น ${(i.group.fixWidthMm / 10).toFixed(1)} ซม. แล้ว`, undo, { ms: 8000 }); }
   };
@@ -538,6 +561,11 @@ export function EmbroideryEditor({ id }: { id: string }) {
       }
       if (d) out.push(<path key="ghost" d={d} fill="none" stroke="#e11d48" strokeOpacity={0.45} strokeWidth={1} style={{ pointerEvents: "none" }} />);
     }
+    // ชุด T: รูโหว่ (กรอบประแดง) ตอนเปิดมุมมองความแน่น
+    if (densityView && dens && !viewing) for (const h of dens.holes) {
+      const [ax, ay] = v.toScreen(h.box.x, h.box.y), [bx, by] = v.toScreen(h.box.x + h.box.w, h.box.y + h.box.h);
+      out.push(<rect key={`hole${h.key}`} x={ax - 2} y={ay - 2} width={bx - ax + 4} height={by - ay + 4} fill="rgba(226,75,74,0.12)" stroke="#A32D2D" strokeWidth={1.5} strokeDasharray="4 3" style={{ pointerEvents: "none" }} />);
+    }
     // ชี้แถวในลำดับปัก → ไฮไลต์ชิ้นบนกระดาน (วาดเป็น SVG ทับ — ไม่วาดภาพฝีเข็มใหม่)
     if (hoverIds?.length && !viewing) {
       const hs = new Set(hoverIds);
@@ -645,7 +673,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
         {isLg && shopOnly && <><span /><span /></>}
 
         {/* ───── กลาง: ภาพงาน (อยู่กับที่ ใหญ่สุด) ───── */}
-        <main className="flex h-[46dvh] min-h-0 min-w-0 flex-none flex-col gap-1.5 p-2 lg:h-auto">
+        <main className={`flex ${densityView && !viewing ? "h-[72dvh]" : "h-[46dvh]"} min-h-0 min-w-0 flex-none flex-col gap-1.5 p-2 lg:h-auto`}>
           {!shopOnly && shopPlan && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {shopPlan && (
@@ -713,7 +741,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
               { key: "real", label: "เหมือนด้ายจริง", on: real, set: setReal },
               { key: "grid", label: "ตาราง มม.", on: grid, set: setGrid },
               { key: "jumps", label: "เส้นกระโดด", on: showJumps, set: setShowJumps },
-              { key: "type", label: "ระบายสีตามชนิดฝี", on: typeView, set: setTypeView, hidden: viewing },
+              { key: "type", label: "ระบายสีตามชนิดฝี", on: typeView, set: (v: boolean) => { setTypeView(v); if (v) setDensityView(false); }, hidden: viewing },
+              { key: "dense", label: "ความแน่น (หาจุดถมโปร่ง)", on: densityView, set: (v: boolean) => { setDensityView(v); if (v) setTypeView(false); }, hidden: viewing },
               { key: "ghost", label: "ซ้อนไฟล์ร้าน (จาง)", on: ghost, set: setGhost, hidden: viewing || !shopPlan },
             ]} />
             <BoardHelp lines={[
@@ -721,7 +750,12 @@ export function EmbroideryEditor({ id }: { id: string }) {
               ["Esc", "ยกเลิกที่เลือก"], ["Ctrl + Z / Y", "ย้อนกลับ / ทำซ้ำ"], ["[  ]", "พับแผงซ้าย / ขวา"], ["F", "กระดานเต็มจอ"], ["?", "ปุ่มลัดเครื่องมือทั้งหมด"],
             ]} />
           </div>
-          {typeView && !viewing && (
+          {densityView && dens && !viewing && (
+            <DensityPanel plan={plan} report={dens} canEdit={canEdit}
+              onShow={(ids, box) => { setSelIds(ids); setFocus({ key: `d${ids[0]}:${Date.now()}`, box }); }}
+              onDense={canEdit ? applyDense : undefined} />
+          )}
+          {typeView && !densityView && !viewing && (
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
               {Object.entries(TYPE_TINT).map(([k, v]) => (
                 <span key={k} className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm" style={{ background: v.c, opacity: 0.6 }} />{v.th} ({plan.pieces.filter((p) => p.type === k).length})</span>

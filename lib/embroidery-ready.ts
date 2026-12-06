@@ -7,8 +7,8 @@
  */
 import { AUTO_SATIN_CAP, AUTO_SATIN_MAX, warningGroups, type BoxMm, type EmbPlan, type PieceInfo, type WarnGroup } from "./embroidery";
 
-/** ทางแก้ (หน้าเป็นคนทำ · ย้อนกลับได้): grow = ขยายงาน · run/fill/skip = เปลี่ยนชนิดฝีทั้งกลุ่ม (skip = ไม่ปัก) · satin = ถมแคบ→ซิกแซก · split = แตกฝียาว · optimize = หาลำดับตัดด้ายน้อย */
-export type ReadyFix = "grow" | "run" | "fill" | "skip" | "satin" | "split" | "optimize";
+/** ทางแก้ (หน้าเป็นคนทำ · ย้อนกลับได้): dense = ทำให้ชิ้นที่โปร่งแน่นขึ้น (ชุด T) · grow = ขยายงาน · run/fill/skip = เปลี่ยนชนิดฝีทั้งกลุ่ม (skip = ไม่ปัก) · satin = ถมแคบ→ซิกแซก · split = แตกฝียาว · optimize = หาลำดับตัดด้ายน้อย */
+export type ReadyFix = "grow" | "run" | "fill" | "skip" | "satin" | "split" | "optimize" | "dense";
 export type ReadyIssue = {
   key: string; level: "danger" | "warn";
   title: string;
@@ -46,7 +46,7 @@ export function longStitchPieces(plan: EmbPlan, cap = AUTO_SATIN_CAP): { id: str
  * พร้อมปัก % — เริ่ม 100 หักตามปัญหา (หนักก่อน) · 100 = ไม่เจออะไรที่ระบบรู้ว่าปักไม่สวย (ยังควรปักทดสอบ)
  *   satinSplit = ค่าแตกซิกแซกตอนนี้ (มากกว่า 6 = เสนอปุ่มแตกฝียาว)
  */
-export function readiness(plan: EmbPlan, widthMm: number, opts: { satinSplit: number } = { satinSplit: 7 }): { score: number; issues: ReadyIssue[] } {
+export function readiness(plan: EmbPlan, widthMm: number, opts: { satinSplit: number; density?: ReturnType<typeof densityReport> | null } = { satinSplit: 7 }): { score: number; issues: ReadyIssue[] } {
   const issues: ReadyIssue[] = [];
   let score = 100;
   const byId = new Map(plan.pieces.map((p) => [p.id, p]));
@@ -79,6 +79,19 @@ export function readiness(plan: EmbPlan, widthMm: number, opts: { satinSplit: nu
       ids: thin.map((p) => p.id), box: unionBox(thin.map((p) => p.box)), fix: "satin", fixLabel: "เปลี่ยนเป็นซิกแซก",
     });
     score -= Math.min(12, thin.length * 2);
+  }
+  // ชุด T: ชิ้นถม/ซิกแซกที่โปร่ง (แดง) + รูโหว่ในชิ้น
+  if (opts.density) {
+    const low = opts.density.pieces.filter((p) => p.level === "low");
+    if (low.length) {
+      issues.push({ key: "sparse", level: "warn", title: `${low.length} ชิ้นถมโปร่ง (ด้ายน้อยกว่า ${DENSE_LOW} มม. ต่อ ตร.มม.) — เห็นเนื้อผ้าทะลุ`, ids: low.map((p) => p.id), box: unionBox(low.map((p) => byId.get(p.id)!.box)), fix: "dense", fixLabel: "ทำให้แน่นขึ้น" });
+      score -= Math.min(10, low.length * 2);
+    }
+    const holes = opts.density.holes;
+    if (holes.length) {
+      issues.push({ key: "holes", level: "warn", title: `รูโหว่ในชิ้น ${holes.length} จุด (ตรงที่ไม่มีด้ายเลย) — มักเกิดจากส่วนที่ถูกตัดทิ้งหรือช่องไฟกว้างไป`, ids: [...new Set(holes.map((h) => h.id))], box: unionBox(holes.map((h) => h.box)), fix: null });
+      score -= Math.min(6, holes.length * 2);
+    }
   }
   if (plan.trims >= READY_TRIMS_WARN) {
     issues.push({ key: "trims", level: "warn", title: `ตัดด้าย ${plan.trims} ครั้ง — เครื่องหยุดบ่อย งานช้า ปลายด้ายเยอะ`, ids: [], box: null, fix: "optimize", fixLabel: "หาลำดับที่ตัดด้ายน้อยลง" });
@@ -160,4 +173,92 @@ export function sequenceGroups(pieces: PieceInfo[]): { from: number; to: number 
     i = j + 1;
   }
   return out;
+}
+
+// ───────── ความแน่นรายชิ้น + รูโหว่ (ชุด T) ─────────
+
+/** ความแน่น (ด้ายยาวกี่ มม. ต่อพื้นที่ 1 ตร.มม.) ต่ำกว่านี้ = โปร่ง (แดง) · ต่ำกว่า DENSE_OK = พอใช้ (เหลือง) · ไฟล์ร้านแน่น ≈ 5 */
+export const DENSE_LOW = 2.6;
+export const DENSE_OK = 3.6;
+/** รูโหว่ = จุดในชิ้นที่ไม่มีด้ายเลย (ห่างขอบ ≥ 1 มม.) รวมกันตั้งแต่กี่ ตร.มม. */
+export const HOLE_MIN_MM2 = 2;
+export type DensityLevel = "low" | "mid" | "ok";
+export type PieceDensity = { id: string; density: number; level: DensityLevel };
+export type DensityHole = { key: string; id: string; box: BoxMm; area: number };
+export const densityLevel = (d: number): DensityLevel => (d < DENSE_LOW ? "low" : d < DENSE_OK ? "mid" : "ok");
+
+/**
+ * วัดความแน่นของทุกชิ้นถมเต็ม/ซิกแซกจากฝีจริงในแผน (ตาราง 0.5 มม. · ความแน่นต่อช่อง = ด้ายในช่องรอบ ๆ 3×3 ÷ 2.25 ตร.มม.)
+ *   ชิ้น = ค่ากลางของช่องด้านในชิ้น (ห่างขอบ ≥ 1 มม. · ชิ้นแคบใช้ทุกช่อง) · นับด้ายทุกสีที่ทับอยู่ (ส่วนที่สีอื่นปักทับไม่ถือว่าโปร่ง)
+ *   รูโหว่ = ช่องด้านในที่ไม่มีด้ายผ่านเลย ติดกันรวม ≥ HOLE_MIN_MM2
+ *   cmds = ฝีที่ใช้วัด (ไม่ส่ง = ฝีของแผนเอง · ส่งฝีไฟล์ร้านมาเทียบได้)
+ */
+export function densityReport(plan: EmbPlan, cmds: EmbPlan["cmds"] = plan.cmds): { pieces: PieceDensity[]; holes: DensityHole[] } {
+  const ps = plan.pieces.filter((p) => (p.type === "fill" || p.type === "satin") && p.rings.length);
+  if (!ps.length) return { pieces: [], holes: [] };
+  const all = unionBox(ps.map((p) => p.box))!;
+  const G = 0.5, x0 = all.x - 1, y0 = all.y - 1;
+  const W = Math.ceil((all.w + 2) / G), H = Math.ceil((all.h + 2) / G);
+  const thread = new Float32Array(W * H);
+  let px = 0, py = 0;
+  for (const c of cmds) {
+    if (c.t === "stitch") {
+      const L = Math.hypot(c.x - px, c.y - py), n = Math.max(1, Math.ceil(L / 0.1));
+      for (let k = 0; k < n; k++) {
+        const i = Math.floor((px + ((c.x - px) * (k + 0.5)) / n - x0) / G), j = Math.floor((py + ((c.y - py) * (k + 0.5)) / n - y0) / G);
+        if (i >= 0 && j >= 0 && i < W && j < H) thread[j * W + i] += L / n;
+      }
+    }
+    px = c.x; py = c.y;
+  }
+
+  const pieces: PieceDensity[] = [], holes: DensityHole[] = [];
+  for (const p of ps) {
+    const i0 = Math.max(0, Math.floor((p.box.x - x0) / G)), i1 = Math.min(W - 1, Math.ceil((p.box.x + p.box.w - x0) / G));
+    const j0 = Math.max(0, Math.floor((p.box.y - y0) / G)), j1 = Math.min(H - 1, Math.ceil((p.box.y + p.box.h - y0) / G));
+    const w = i1 - i0 + 1, h = j1 - j0 + 1;
+    if (w <= 0 || h <= 0) continue;
+    // ช่องในชิ้น: ไล่ทีละแถว หาจุดตัดขอบครั้งเดียว (คู่คี่) — เร็วกว่าเช็กทีละช่อง
+    const m = new Uint8Array(w * h);
+    for (let j = 0; j < h; j++) {
+      const y = y0 + (j0 + j + 0.5) * G, xs: number[] = [];
+      for (const r of p.rings) for (let a = 0, b = r.length - 1; a < r.length; b = a++) { const [xa, ya] = r[a], [xb, yb] = r[b]; if ((ya > y) !== (yb > y)) xs.push(xb + ((y - yb) * (xa - xb)) / (ya - yb)); }
+      xs.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.ceil((xs[k] - x0) / G - 0.5 - i0)); i < w && x0 + (i0 + i + 0.5) * G <= xs[k + 1]; i++) m[j * w + i] = 1;
+    }
+    /** ความแน่นที่ช่อง: ด้ายในช่องรอบ ๆ 3×3 เฉพาะช่องที่อยู่ในชิ้น ÷ พื้นที่ช่องเหล่านั้น (ชิ้นแคบไม่ถูกผ้าเปล่าข้าง ๆ ดึงค่าลง) */
+    const dens = (k: number) => { const ci = k % w, cj = (k - ci) / w; let s = 0, n = 0; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = ci + di, b = cj + dj; if (a < 0 || b < 0 || a >= w || b >= h || !m[b * w + a]) continue; s += thread[(j0 + b) * W + i0 + a]; n++; } return n ? s / (n * G * G) : 0; };
+    // หดเข้า 2 ช่อง (1 มม.) = ด้านใน
+    let core = m;
+    for (let pass = 0; pass < 2; pass++) {
+      const nx = new Uint8Array(w * h);
+      for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; nx[k] = core[k] & core[k - 1] & core[k + 1] & core[k - w] & core[k + w]; }
+      core = nx;
+    }
+    const pick = core.some((v) => v) ? core : m;
+    const ds: number[] = [];
+    for (let k = 0; k < pick.length; k++) if (pick[k]) ds.push(dens(k));
+    if (!ds.length) continue;
+    ds.sort((a, b) => a - b);
+    const d = Math.round(ds[Math.floor(ds.length / 2)] * 10) / 10;
+    pieces.push({ id: p.id, density: d, level: densityLevel(d) });
+    // รูโหว่: ช่องด้านในที่ไม่มีด้าย ติดกัน 4 ทิศ
+    const seen = new Uint8Array(w * h);
+    for (let k = 0; k < core.length; k++) {
+      if (!core[k] || seen[k] || thread[(j0 + Math.floor(k / w)) * W + i0 + (k % w)] > 0) continue;
+      const st = [k]; seen[k] = 1; let n = 0, a0 = w, a1 = 0, b0 = h, b1 = 0;
+      while (st.length) {
+        const q = st.pop()!, qi = q % w, qj = (q - qi) / w; n++;
+        a0 = Math.min(a0, qi); a1 = Math.max(a1, qi); b0 = Math.min(b0, qj); b1 = Math.max(b1, qj);
+        for (const nb of [q - 1, q + 1, q - w, q + w]) {
+          if (nb < 0 || nb >= core.length || seen[nb] || !core[nb] || Math.abs((nb % w) - qi) > 1) continue;
+          if (thread[(j0 + Math.floor(nb / w)) * W + i0 + (nb % w)] > 0) continue;
+          seen[nb] = 1; st.push(nb);
+        }
+      }
+      const area = n * G * G;
+      if (area >= HOLE_MIN_MM2) holes.push({ key: `${p.id}:${k}`, id: p.id, area: Math.round(area * 10) / 10, box: { x: x0 + (i0 + a0) * G, y: y0 + (j0 + b0) * G, w: (a1 - a0 + 1) * G, h: (b1 - b0 + 1) * G } });
+    }
+  }
+  return { pieces, holes };
 }

@@ -106,7 +106,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
   /** ลายเนื้อผ้าใต้ด้าย (มุมมองบนผ้า) · null = พื้นเรียบ */ texture?: FabricKind | null;
   selectedId?: string | null; selectedIds?: string[]; onPick?: (id: string | null, additive: boolean) => void;
   /** ลากกรอบเมาส์ซ้าย = เลือกหลายชิ้น (additive = กด Ctrl/Shift ค้าง) · ไม่ใส่ = ลากซ้ายเลื่อนภาพ */ onBoxSelect?: (ids: string[], additive: boolean) => void;
-  /** โหมดดูชนิดฝี: id ชิ้น → สีระบาย · edged = ชิ้นที่เก็บขอบ (เส้นประส้ม) */ tint?: { fill: Record<string, string>; edged?: boolean } | null; focus?: { key: string; box: BoxMm } | null; className?: string;
+  /** โหมดดูชนิดฝี: id ชิ้น → สีระบาย · edged = ชิ้นที่เก็บขอบ (เส้นประส้ม) */ tint?: { fill: Record<string, string>; edged?: boolean; alpha?: number } | null; focus?: { key: string; box: BoxMm } | null; className?: string;
   /** โหมดวาด (เช่น ลากเส้นทิศฝีเข็ม): กด/ลาก/ปล่อย ส่งพิกัดงาน (มม.) แทนการเลื่อนภาพ · ล้อเมาส์ยังซูมได้ */
   /** ตาราง มม. แบบ Tajima ใต้ฝีเข็ม */ grid?: boolean;
   drawMode?: boolean; onDraw?: (e: { phase: "down" | "move" | "up"; x: number; y: number }) => void;
@@ -170,7 +170,7 @@ export function StitchPreview({ plan, upto, showJumps = true, height = 360, fabr
     if (relief && end > 0) drawRelief(g, plan, k, ox, oy, end, W, H);
     const ringPath = (rings: [number, number][][]) => { g.beginPath(); for (const r of rings) { r.forEach(([x, y], i) => (i ? g.lineTo(ox + x * k, oy + y * k) : g.moveTo(ox + x * k, oy + y * k))); g.closePath(); } };
     if (tint) {
-      g.save(); g.globalAlpha = 0.5;
+      g.save(); g.globalAlpha = tint.alpha ?? 0.5;
       for (const p of plan.pieces) { const c = tint.fill[p.id]; if (!c) continue; g.fillStyle = c; ringPath(p.rings); g.fill("evenodd"); }
       g.globalAlpha = 1;
       if (tint.edged) { g.strokeStyle = "#ea580c"; g.lineWidth = 1.5; g.setLineDash([3, 2]); for (const p of plan.pieces) if (p.edged) { ringPath(p.rings); g.stroke(); } }

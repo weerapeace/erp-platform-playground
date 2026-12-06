@@ -80,3 +80,23 @@ describe("พร้อมปัก %", () => {
     expect(r.score).toBeLessThanOrEqual(100);
   });
 });
+
+describe("ชุด T — ความแน่นรายชิ้น + รูโหว่", () => {
+  it("ถมแน่นแบบร้าน = แน่น · ปกติ = พอใช้ · ลบฝีกลางชิ้น = รูโหว่ + ป้ายพร้อมปักเตือน", async () => {
+    const { buildPlan, defaultSettings } = await import("@/lib/embroidery");
+    const { OP } = await import("@/lib/block-print");
+    const { densityReport, readiness } = await import("@/lib/embroidery-ready");
+    const pieces = [{ id: "a", name: "a", fill: "nonzero" as const, on: true, ow: 30, oh: 20, w: 30, h: 20, ax: 0, ay: 0, d: [OP.M, 0, 0, OP.L, 30, 0, OP.L, 30, 20, OP.L, 0, 20, OP.Z], color: "#000000" }];
+    const st = defaultSettings(pieces, 30);
+    const loose = buildPlan(pieces, st), dense = buildPlan(pieces, { ...st, full_fill: true });
+    expect(densityReport(dense).pieces[0].level).toBe("ok");
+    expect(densityReport(loose).pieces[0].density).toBeLessThan(densityReport(dense).pieces[0].density);
+    expect(densityReport(dense).holes).toEqual([]);
+    // เจาะรู: ฝีที่ปลายอยู่ในกรอบกลาง 6×6 มม. → กระโดดแทน
+    const cut = { ...dense, cmds: dense.cmds.map((c, i, a) => { const p = a[i - 1]; const inBox = (q: { x: number; y: number }) => Math.abs(q.x) < 4 && Math.abs(q.y) < 4; return c.t === "stitch" && (inBox(c) || (p && inBox(p)) || (p && Math.abs((c.x + p.x) / 2) < 4 && Math.abs((c.y + p.y) / 2) < 4)) ? { ...c, t: "jump" as const } : c; }) };
+    const r = densityReport(cut);
+    expect(r.holes.length).toBeGreaterThan(0);
+    const ready = readiness(cut, 30, { satinSplit: 7, density: r });
+    expect(ready.issues.some((i) => i.key === "holes")).toBe(true);
+  });
+});
