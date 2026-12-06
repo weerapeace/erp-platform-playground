@@ -7,6 +7,9 @@
  * ค้นชื่อเรื่อง = ตู้/ชั้น/กล่องที่มีเรื่องนั้นขึ้นกรอบส้ม (ข้อเสนอ 1) · ใส่ทั้งชุดเป็นช่วงเล่ม (2) · ลากเรียง/ย้าย (4)
  * ป้าย QR (5) = /book-library/shelves/labels · ตัดรูปสันจากรูปทั้งแถว (6) = SpineCutModal (AI อ่านรูปตัวเดิม)
  * โหมด "จัดผัง": ลากตู้/กล่องย้ายในห้อง · หมุน · เพิ่ม/แก้/ลบ (ลงถังขยะ กู้คืนได้) · ทุกอย่างมีปุ่ม "ย้อนกลับ" + audit
+ * รอบ 2 (เจ้าของเลือก 2026-12-06 ข้อ 1-7): ย้อน/ทำซ้ำ Ctrl+Z/Ctrl+Y + คีย์ลัด · กล่องเครื่องมือกลาง (board-kit) + เต็มจอ
+ *   จุดจับยืด/หด/หมุน (เครื่องมือ "ปรับขนาด" S) + กดค้างลากวน = หมุน · แบบตู้สำเร็จ + ทำสำเนา Ctrl+D · ผนัง/ประตู/หน้าต่าง + เฟอร์นิเจอร์
+ *   Shift+คลิก / ตีกรอบ = เลือกหลายชิ้น → จัดแนว/เว้นระยะ · บอกระยะห่างตอนลาก
  * ข้อมูล: /api/book-library/places · ตัวช่วย lib/book-places · ภาพ components/book-library/shelf-3d-model · คู่มือ docs/book-shelves-3d.md
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,13 +21,19 @@ import { LoadingState, ErrorState } from "@/components/state-views";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
-import { Warehouse3D } from "@/components/warehouse-3d";
+import { Warehouse3D, type StageRect, type StageTool } from "@/components/warehouse-3d";
+import { BoardToolbox, BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
+import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
+import { shortcutKey } from "@/lib/shortcut-key";
+import { isTypingTarget } from "@/lib/board-kit";
+import { useUserPref } from "@/lib/use-user-pref";
 import { apiFetch } from "@/lib/api";
 import { clearBookNav, onBooksChanged, setBookNav } from "@/lib/book-nav-store";
 import { loadImage, toJpeg } from "@/app/book-library/cover-image";
 import {
-  PLACE_DEFAULTS, PLACE_LABEL, booksAt, canPlaceAt, footprint, freeSpot, nextPlaceName, placedAt, seriesLine, seriesOf,
-  type BookPlace, type BookPlaceKind, type BookSpot, type ShelfBook,
+  ALIGN_LABEL, FURNITURE, PLACE_DEFAULTS, PLACE_LABEL, SYSTEM_TEMPLATES, alignPlaces, booksAt, canPlaceAt, footprint, freeSpot, furnStyle, gapsAround,
+  isPart, isStorage, nextPlaceName, parseTemplates, placeTitle, placedAt, seriesLine, seriesOf,
+  type AlignMode, type BookPlace, type BookPlaceKind, type BookSpot, type PlaceTemplate, type ShelfBook,
 } from "@/lib/book-places";
 import { roomModel, type ShelfSel } from "@/components/book-library/shelf-3d-model";
 import { ShelfStrip, type BookAction } from "./shelf-panel";
@@ -34,7 +43,11 @@ const MasterRecordDrawer = dynamic(() => import("@/components/master-crud").then
 
 type Data = { places: BookPlace[]; books: ShelfBook[]; canEdit: boolean };
 type Undo = { places?: BookPlace[]; books?: BookSpot[]; spines?: { id: string; spine_r2_key: string | null }[]; delete?: string };
+type HistEntry = { label: string; undo: Undo };
 const ROOM_KEY = "book-shelves.room";
+const EDIT_TOOLS: StageTool[] = ["box", "resize", "wall"];
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const snap5 = (v: number) => Math.round(v * 20) / 20;
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50";
 
 function Inner() {
@@ -59,6 +72,17 @@ function Inner() {
   const spineFor = useRef<ShelfBook | null>(null);
   const spineInput = useRef<HTMLInputElement>(null);
   const firstLoad = useRef(true);
+  const [tool, setTool] = useState<StageTool>("select");
+  const [multi, setMulti] = useState<string[]>([]);
+  const [gap, setGap] = useState<ReturnType<typeof gapsAround> | null>(null);
+  const past = useRef<HistEntry[]>([]), future = useRef<HistEntry[]>([]);
+  const [hist, setHist] = useState({ u: 0, r: 0 });
+  const syncHist = () => setHist({ u: past.current.length, r: future.current.length });
+  const dataRef = useRef<Data | null>(null);
+  dataRef.current = data;
+  const running = useRef(false);
+  const fs = useFullscreenStage("book_shelves_fullscreen", { phoneAlways: false });
+  const [myTpl, setMyTpl] = useUserPref<PlaceTemplate[]>("book_shelves_templates", [], parseTemplates);
 
   const load = useCallback(async () => {
     try {
@@ -120,7 +144,9 @@ function Inner() {
   }, [q, books, byId]);
   const hitRooms = useMemo(() => new Set([...hits].filter((h) => !h.startsWith("b:")).map((h) => roomOf(h)).filter(Boolean) as string[]), [hits, roomOf]);
 
-  const model = useMemo(() => (room ? roomModel(room, places, books, { editable: edit && canEdit, sel, hits }) : null), [room, places, books, edit, canEdit, sel, hits]);
+  const editable = edit && canEdit;
+  useEffect(() => { if (!editable) { setMulti([]); setTool((t) => (EDIT_TOOLS.includes(t) ? "select" : t)); } }, [editable]);
+  const model = useMemo(() => (room ? roomModel(room, places, books, { editable, sel, hits, multi, handles: tool === "resize", boxSelect: editable }) : null), [room, places, books, editable, sel, hits, multi, tool]);
 
   // ── บันทึก + ย้อนกลับ
   const post = useCallback(async (body: Record<string, unknown>) => {
@@ -133,23 +159,60 @@ function Inner() {
     } catch (e) { toast.error((e as Error).message ?? "บันทึกไม่สำเร็จ"); return null; }
     finally { setBusy(false); }
   }, [toast]);
+  /** สถานะตอนนี้ของสิ่งที่ undo จะแตะ — เก็บไว้ทำ "ทำซ้ำ" (Ctrl+Y) */
+  const snapshot = (u: Undo): Undo => {
+    const d = dataRef.current; if (!d) return {};
+    const out: Undo = {};
+    const ids = [...(u.places ?? []).map((p) => p.id), ...(u.delete ? [u.delete] : [])];
+    const ps = ids.map((id) => d.places.find((p) => p.id === id)).filter((p): p is BookPlace => !!p);
+    if (ps.length) out.places = ps;
+    if (u.books?.length) out.books = u.books.map((b) => { const c = d.books.find((x) => x.id === b.id); return { id: b.id, place_id: c?.place_id ?? null, place_level: c?.place_level ?? null, place_pos: c?.place_pos ?? null }; });
+    if (u.spines?.length) out.spines = u.spines.map((x) => ({ id: x.id, spine_r2_key: d.books.find((b) => b.id === x.id)?.spine_r2_key ?? null }));
+    return out;
+  };
+  const step = async (from: typeof past, to: typeof past, verb: string) => {
+    if (running.current) return;
+    const e = from.current[from.current.length - 1];
+    if (!e) { toast.info(verb === "ย้อน" ? "ไม่มีอะไรให้ย้อนแล้ว" : "ไม่มีอะไรให้ทำซ้ำ"); return; }
+    running.current = true;
+    try {
+      const snap = snapshot(e.undo);
+      const r = await post({ op: "restore", ...e.undo });
+      if (!r) return;
+      from.current.pop(); to.current.push({ label: e.label, undo: snap }); syncHist();
+      await load();
+      toast.success(`${verb}แล้ว: ${e.label}`);
+    } finally { running.current = false; }
+  };
+  const undoStep = () => step(past, future, "ย้อน");
+  const redoStep = () => step(future, past, "ทำซ้ำ");
   const done = useCallback(async (msg: string, undo?: Undo) => {
     await load();
-    if (undo) toast.undo(msg, async () => { const r = await post({ op: "restore", ...undo }); if (r) { toast.success("ย้อนกลับแล้ว"); await load(); } });
-    else toast.success(msg);
-  }, [load, post, toast]);
+    if (!undo) { toast.success(msg); return; }
+    const entry = { label: msg, undo };
+    past.current.push(entry); if (past.current.length > 50) past.current.shift();
+    future.current = []; syncHist();
+    toast.undo(msg, async () => {
+      if (past.current[past.current.length - 1] !== entry) { toast.info("มีการแก้ที่ใหม่กว่านี้แล้ว — กด ย้อน (Ctrl+Z) ทีละขั้นแทน"); return; }
+      await undoStep();
+    });
+  }, [load, toast]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── ที่เก็บ
   const newPlace = (kind: BookPlaceKind) => {
     if (kind !== "room" && !room) { toast.warning("สร้างห้องก่อน"); return; }
-    setPlaceForm({ kind, name: nextPlaceName(kind, active), ...PLACE_DEFAULTS[kind], parent_id: kind === "room" ? null : room!.id, parent_level: null, color: null, note: null, rot: 0 });
+    const fd = kind === "furniture" ? FURNITURE.bed : null;
+    const size = fd ? { width: fd.w, depth: fd.d, height: fd.h, levels: 1 } : PLACE_DEFAULTS[kind];
+    // ผนัง/ประตู/หน้าต่าง: เริ่มที่ผนังหลัง กลางห้อง (ลากย้ายทีหลังได้)
+    const pos = isPart(kind) && room ? { pos_x: r2(Math.max(0, (room.width - size.width) / 2)), pos_y: 0 } : {};
+    setPlaceForm({ kind, style: fd ? "bed" : null, name: fd ? fd.label : nextPlaceName(kind, active), ...size, ...pos, parent_id: kind === "room" ? null : room!.id, parent_level: null, color: null, note: null, rot: 0 });
   };
   const savePlace = async (v: Partial<BookPlace>) => {
     const isNew = !v.id;
     let pos = {};
-    if (isNew && v.kind !== "room" && v.parent_id) {
+    if (isNew && v.kind && v.kind !== "room" && !isPart(v.kind) && v.parent_id) {
       const r = byId.get(v.parent_id);
-      if (r?.kind === "room") pos = freeSpot(r, footprint({ width: Number(v.width), depth: Number(v.depth), rot: 0 }), active);
+      if (r?.kind === "room") { const f = freeSpot(r, footprint({ width: Number(v.width), depth: Number(v.depth), rot: 0 }), active); pos = { pos_x: f.x, pos_y: f.y }; }
     }
     const r = await post({ op: "save_place", place: { ...v, ...pos } });
     if (!r) return;
@@ -158,32 +221,119 @@ function Inner() {
     if (isNew && p.kind === "room") pickRoom(p.id);
     if (isNew && p.kind === "case") setSel({ kind: "case", id: p.id, level: 1 });
     if (isNew && p.kind === "box") setSel({ kind: "box", id: p.id });
-    await done(isNew ? `เพิ่ม${PLACE_LABEL[p.kind]} ${p.name} แล้ว` : `แก้${PLACE_LABEL[p.kind]} ${p.name} แล้ว`, r.undo);
+    if (isNew && !isStorage(p.kind) && p.kind !== "room") setSel({ kind: "part", id: p.id });
+    await done(isNew ? `เพิ่ม${placeTitle(p)} แล้ว` : `แก้${placeTitle(p)} แล้ว`, r.undo);
   };
   const delPlace = async (id: string) => {
     const p = byId.get(id); setDelId(null); setPlaceForm(null);
     const r = await post({ op: "delete_place", id });
     if (!r || !p) return;
     if (sel?.id === id) setSel(null);
+    setMulti((m) => m.filter((x) => x !== id));
     const out = Number(r.books_out ?? 0);
-    await done(`ลบ${PLACE_LABEL[p.kind]} ${p.name} แล้ว${out ? ` · เอาหนังสือออก ${out} เล่ม (ยังอยู่ในคลัง)` : ""}`, r.undo);
+    await done(`ลบ${placeTitle(p)} แล้ว${out ? ` · เอาหนังสือออก ${out} เล่ม (ยังอยู่ในคลัง)` : ""}`, r.undo);
+  };
+  const moveMany = async (items: { id: string; pos_x: number; pos_y: number; rot?: number }[], msg: string) => {
+    if (!items.length) return;
+    const r = await post({ op: "move_places", items });
+    if (r) await done(msg, r.undo);
+  };
+  /** ย้ายกลุ่มที่เลือก (ลากตัวใดตัวหนึ่ง) ไปด้วยกัน — ทุกชิ้นต้องวางได้ */
+  const groupFits = (id: string, x: number, y: number) => {
+    const p = byId.get(id); if (!p || !room) return false;
+    if (!(multi.length > 1 && multi.includes(id))) return canPlaceAt(p, x, y, room, active);
+    const dx = x - p.pos_x, dy = y - p.pos_y;
+    return multi.every((m) => { const q = byId.get(m); return !!q && canPlaceAt(q, r2(q.pos_x + dx), r2(q.pos_y + dy), room, active, multi); });
   };
   const movePlace = async (id: string, x: number, y: number) => {
     const p = byId.get(id); if (!p) return;
-    const r = await post({ op: "save_place", place: { id, pos_x: x, pos_y: y } });
-    if (r) await done(`ย้าย${PLACE_LABEL[p.kind]} ${p.name} แล้ว`, r.undo);
+    if (multi.length > 1 && multi.includes(id)) {
+      const dx = x - p.pos_x, dy = y - p.pos_y;
+      await moveMany(multi.map((m) => byId.get(m)!).filter(Boolean).map((q) => ({ id: q.id, pos_x: r2(q.pos_x + dx), pos_y: r2(q.pos_y + dy) })), `ย้าย ${multi.length} ชิ้น`);
+      return;
+    }
+    await moveMany([{ id, pos_x: x, pos_y: y }], `ย้าย${placeTitle(p)}`);
   };
-  const rotatePlace = async (p: BookPlace) => {
-    const rot = (p.rot + 1) % 4;
-    const turned = { ...p, rot };
-    let pos = { pos_x: p.pos_x, pos_y: p.pos_y };
-    if (room && !canPlaceAt(turned, p.pos_x, p.pos_y, room, active)) { const f = freeSpot(room, footprint(turned), active.filter((o) => o.id !== p.id)); pos = { pos_x: f.x, pos_y: f.y }; }
-    const r = await post({ op: "save_place", place: { id: p.id, rot, ...pos } });
-    if (r) await done(`หมุน${PLACE_LABEL[p.kind]} ${p.name} แล้ว`, r.undo);
+  /** หมุนรอบจุดกลาง (turns ครั้ง ทีละ 90°) · ที่เดิมแคบไป = เลื่อนไปที่ว่างใกล้สุด */
+  const turnedAt = (p: BookPlace, turns: number) => {
+    const rot = (p.rot + turns) % 4, f0 = footprint(p), turned = { ...p, rot }, f1 = footprint(turned);
+    return { rot, turned, x: snap5(p.pos_x + f0.w / 2 - f1.w / 2), y: snap5(p.pos_y + f0.d / 2 - f1.d / 2) };
+  };
+  const rotatePlace = async (p: BookPlace, turns = 1) => {
+    const t = turnedAt(p, turns);
+    let pos = { pos_x: t.x, pos_y: t.y };
+    if (room && !canPlaceAt(t.turned, t.x, t.y, room, active)) {
+      if (canPlaceAt(t.turned, p.pos_x, p.pos_y, room, active)) pos = { pos_x: p.pos_x, pos_y: p.pos_y };
+      else { const f = freeSpot(room, footprint(t.turned), active.filter((o) => o.id !== p.id)); pos = { pos_x: f.x, pos_y: f.y }; toast.info("ที่เดิมแคบไป — เลื่อนไปที่ว่างให้แล้ว (Ctrl+Z ย้อนได้)"); }
+    }
+    await moveMany([{ id: p.id, rot: t.rot, ...pos }], `หมุน${placeTitle(p)}`);
+  };
+  /** จุดจับยืด/หด (ข้อเสนอ 3) — กรอบใหม่บนพื้น → กว้าง/ลึกตามทิศที่หมุน */
+  const sized = (p: BookPlace, r: StageRect) => ({ ...p, pos_x: r2(r.x), pos_y: r2(r.y), width: r2(p.rot % 2 ? r.d : r.w), depth: r2(p.rot % 2 ? r.w : r.d) });
+  const resizePlace = async (id: string, r: StageRect) => {
+    const p = byId.get(id); if (!p) return;
+    const n = sized(p, r);
+    const res = await post({ op: "save_place", place: { id, pos_x: n.pos_x, pos_y: n.pos_y, width: n.width, depth: n.depth } });
+    if (res) await done(`ปรับขนาด${placeTitle(p)} เป็น ${Math.round(n.width * 100)}×${Math.round(n.depth * 100)} ซม.`, res.undo);
+  };
+  /** ทำสำเนา (Ctrl+D) — ตู้/กล่องได้ชื่อถัดไป · วางขวามือตัวเดิม (เต็ม = ที่ว่างใกล้สุด) · หนังสือไม่ตามมา */
+  const duplicate = async (p: BookPlace) => {
+    if (!room || p.parent_id !== room.id) { toast.info("ทำสำเนาได้เฉพาะของที่วางบนพื้นห้อง"); return; }
+    const f = footprint(p);
+    let x = r2(p.pos_x + f.w + 0.05), y = p.pos_y;
+    if (isPart(p.kind)) { x = r2(p.pos_x + 0.3); y = r2(p.pos_y + 0.3); }
+    else if (!canPlaceAt(p, x, y, room, active)) { const s2 = freeSpot(room, f, active); x = s2.x; y = s2.y; }
+    const r = await post({ op: "save_place", place: { kind: p.kind, style: p.style ?? null, name: isStorage(p.kind) ? nextPlaceName(p.kind, active) : p.name, parent_id: p.parent_id, parent_level: p.parent_level,
+      pos_x: x, pos_y: y, rot: p.rot, width: p.width, depth: p.depth, height: p.height, levels: p.levels, color: p.color, note: p.note } });
+    if (!r) return;
+    const n = r.place as BookPlace;
+    setMulti([]); setSel(n.kind === "case" ? { kind: "case", id: n.id, level: 1 } : n.kind === "box" ? { kind: "box", id: n.id } : { kind: "part", id: n.id });
+    await done(`ทำสำเนา${placeTitle(p)} → ${placeTitle(n)}`, r.undo);
+  };
+  const align = async (mode: AlignMode) => {
+    const list = multi.map((m) => byId.get(m)).filter((p): p is BookPlace => !!p && p.parent_id === room?.id);
+    const moves = alignPlaces(list, mode);
+    if (!moves.length) { toast.info("เรียงอยู่แล้ว"); return; }
+    if (room) {
+      const after = list.map((p) => ({ ...p, ...(moves.find((m) => m.id === p.id) ?? {}) }));
+      const bad = after.filter((p) => !canPlaceAt(p, p.pos_x, p.pos_y, room, [...active.filter((o) => !multi.includes(o.id)), ...after]));
+      if (bad.length) { toast.warning(`จัดแล้วจะชนกัน/ล้นห้อง (${bad.map(placeTitle).join(", ")}) — ลองแบบอื่น`); return; }
+    }
+    await moveMany(moves, `${ALIGN_LABEL[mode]} ${list.length} ชิ้น`);
+  };
+  // ลูกศรขยับ (ทีละ 5 ซม. · Shift = 50 ซม.) — ขยับในจอทันที บันทึกครั้งเดียวเมื่อหยุดกด
+  const nudgeT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudgeBase = useRef<Map<string, BookPlace>>(new Map());
+  const nudge = (dx: number, dy: number) => {
+    const d = dataRef.current; if (!d || !room) return;
+    const ids = multi.length > 1 ? multi : sel ? [sel.id] : [];
+    const list = ids.map((id) => d.places.find((p) => p.id === id)).filter((p): p is BookPlace => !!p && p.parent_id === room.id);
+    if (!list.length) return;
+    const actNow = d.places.filter((p) => p.is_active);
+    if (!list.every((p) => canPlaceAt(p, r2(p.pos_x + dx), r2(p.pos_y + dy), room, actNow, ids))) return;
+    for (const p of list) if (!nudgeBase.current.has(p.id)) nudgeBase.current.set(p.id, p);
+    setData({ ...d, places: d.places.map((p) => (ids.includes(p.id) ? { ...p, pos_x: r2(p.pos_x + dx), pos_y: r2(p.pos_y + dy) } : p)) });
+    if (nudgeT.current) clearTimeout(nudgeT.current);
+    nudgeT.current = setTimeout(() => {
+      const base = nudgeBase.current; nudgeBase.current = new Map();
+      const cur = dataRef.current?.places ?? [];
+      const items = [...base.keys()].map((id) => cur.find((p) => p.id === id)).filter((p): p is BookPlace => !!p).map((p) => ({ id: p.id, pos_x: p.pos_x, pos_y: p.pos_y }));
+      void moveMany(items, items.length > 1 ? `ขยับ ${items.length} ชิ้น` : `ขยับ${placeTitle(base.values().next().value!)}`);
+    }, 600);
+  };
+  const saveTemplate = (t: PlaceTemplate) => {
+    const rest = myTpl.filter((x) => !(x.kind === t.kind && x.name === t.name));
+    setMyTpl([...rest, t]);
+    toast.success(`บันทึกแบบ "${t.name}" แล้ว${rest.length < myTpl.length ? " (ทับของเดิม)" : ""}`);
+  };
+  const deleteTemplate = (t: PlaceTemplate) => {
+    const before = myTpl;
+    setMyTpl(myTpl.filter((x) => !(x.kind === t.kind && x.name === t.name)));
+    toast.undo(`ลบแบบ "${t.name}" แล้ว`, () => setMyTpl(before));
   };
   const restorePlace = async (p: BookPlace) => {
     const r = await post({ op: "restore", places: [{ ...p, is_active: true }] });
-    if (r) { toast.success(`กู้${PLACE_LABEL[p.kind]} ${p.name} คืนแล้ว (หนังสือที่เคยอยู่ข้างใน ต้องใส่กลับเอง หรือกดย้อนกลับตอนลบ)`); await load(); }
+    if (r) await done(`กู้${placeTitle(p)} คืนแล้ว${isStorage(p.kind) ? " (หนังสือที่เคยอยู่ข้างใน ต้องใส่กลับเอง)" : ""}`, { places: [p] });
   };
 
   // ── เล่ม
@@ -234,6 +384,31 @@ function Inner() {
     } catch (e) { toast.error((e as Error).message ?? "ใช้รูปนี้ไม่ได้"); }
   };
 
+  // ── ชิ้นที่กำลังเลือก (หมุน/สำเนา/ลบ ใช้ตัวนี้)
+  const target = sel && multi.length < 2 ? byId.get(sel.id) ?? null : null;
+  const onFloor = !!(target && room && target.parent_id === room.id);
+
+  // ── คีย์ลัด (ข้อเสนอ 1): Ctrl+Z ย้อน · Ctrl+Y / Ctrl+Shift+Z ทำซ้ำ · Ctrl+D สำเนา · ลูกศรขยับ · Delete ลบ · Esc ยกเลิกเลือก
+  //    ตัวอักษรเดียว (V H O B S M W R) = กล่องเครื่องมือกลางผูกให้เอง
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    if (isTypingTarget(e.target as HTMLElement | null) || document.querySelector("[role='dialog'][aria-modal='true']")) return;
+    const k = shortcutKey(e), mod = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") { if (multi.length || sel) { setMulti([]); setSel(null); } return; }
+    if (!canEdit) return;
+    if (mod && k === "z" && !e.shiftKey) { e.preventDefault(); void undoStep(); return; }
+    if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); void redoStep(); return; }
+    if (!editable) return;
+    if (mod && k === "d") { e.preventDefault(); if (target) void duplicate(target); return; }
+    if (!mod && (e.key === "Delete" || e.key === "Backspace") && target) { e.preventDefault(); setDelId(target.id); return; }
+    if (!mod && e.key.startsWith("Arrow")) {
+      const st = e.shiftKey ? 0.5 : 0.05;
+      const d = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key];
+      if (d && (target || multi.length > 1)) { e.preventDefault(); nudge(d[0], d[1]); }
+    }
+  };
+  useEffect(() => { const h = (e: KeyboardEvent) => keyRef.current(e); window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h); }, []);
+
   if (!canView) return <AccessDenied />;
   if (error && !data) return <div className="p-6"><ErrorState title="โหลดชั้นหนังสือไม่ได้" hint={error} onRetry={load} /></div>;
   if (!data) return <LoadingState label="กำลังเปิดห้องหนังสือ…" />;
@@ -241,6 +416,33 @@ function Inner() {
   const unplacedCount = books.filter((b) => !b.place_id || !byId.get(b.place_id)?.is_active).length;
   const trash = places.filter((p) => !p.is_active);
   const roomItems = room ? active.filter((p) => p.parent_id === room.id && p.kind !== "room") : [];
+  const toolGroups: BoardToolGroup[] = [
+    { key: "tool", label: "เครื่องมือ", tools: [
+      { key: "select", icon: "i:pointer", label: editable ? "เลือก / ย้าย" : "เลือก", hotkey: "V", active: tool === "select", onClick: () => setTool("select") },
+      { key: "hand", icon: "i:hand-stop", label: "มือ เลื่อนภาพ", hotkey: "H", hint: "Space ค้าง", active: tool === "hand", onClick: () => setTool("hand") },
+      { key: "orbit", icon: "i:cube", label: "หมุนมุมมอง", hotkey: "O", active: tool === "orbit", onClick: () => setTool("orbit") },
+      ...(editable ? [
+        { key: "box", icon: "i:direct-select", label: "ตีกรอบเลือก", hotkey: "B", hint: "มือถือ", active: tool === "box", onClick: () => setTool("box") },
+        { key: "resize", icon: "i:dimensions", label: "ปรับขนาด", hotkey: "S", active: tool === "resize", onClick: () => setTool("resize") },
+      ] : []),
+      { key: "measure", icon: "i:ruler-measure", label: "วัดระยะ", hotkey: "M", active: tool === "measure", onClick: () => setTool("measure") },
+      ...(editable ? [{ key: "wall", icon: "i:wall", label: "วาดผนัง", hotkey: "W", active: tool === "wall", onClick: () => setTool("wall") }] : []),
+    ] },
+    ...(editable ? [{ key: "obj", label: "ชิ้นที่เลือก", tools: [
+      { key: "rotate", icon: "i:refresh", label: "หมุน 90°", hotkey: "R", disabled: !onFloor, onClick: () => { if (target && onFloor) void rotatePlace(target); } },
+      { key: "dup", icon: "i:copy", label: "ทำสำเนา", hint: "Ctrl+D", disabled: !onFloor, onClick: () => { if (target) void duplicate(target); } },
+      { key: "del", icon: "i:trash", label: "ลบ (ลงถังขยะ)", hint: "Delete", disabled: !target, onClick: () => { if (target) setDelId(target.id); } },
+    ] }] : []),
+    ...(canEdit ? [{ key: "hist", label: "ประวัติ", tools: [
+      { key: "undo", icon: "i:arrow-back-up", label: "ย้อน", hint: "Ctrl+Z", disabled: !hist.u, onClick: () => { void undoStep(); } },
+      { key: "redo", icon: "i:arrow-forward-up", label: "ทำซ้ำ", hint: "Ctrl+Y", disabled: !hist.r, onClick: () => { void redoStep(); } },
+    ] }] : []),
+  ];
+  const toolHint: Partial<Record<StageTool, string>> = {
+    hand: "มือ: ลากเพื่อเลื่อนภาพ", orbit: "หมุนมุมมอง: ลากเพื่อหมุน", box: "ตีกรอบ: ลากรอบชิ้นที่จะเลือก · Shift = เพิ่ม · Ctrl = เอาออก",
+    resize: "ปรับขนาด: แตะชิ้นแล้วลากสี่เหลี่ยมที่ขอบ · วงกลม = หมุน", measure: "วัดระยะ: กดค้างที่พื้นแล้วลาก · แตะ = ล้างเส้น", wall: "วาดผนัง: กดค้างที่พื้นแล้วลากตามแนวผนัง",
+  };
+  const multiPlaces = multi.map((m) => byId.get(m)).filter((p): p is BookPlace => !!p);
 
   return (
     <div className="mx-auto max-w-[1500px] p-3 md:p-5">
@@ -257,6 +459,12 @@ function Inner() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นเรื่อง → ชี้ว่าอยู่ตรงไหน" className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-8 text-sm" />
           {q && <button onClick={() => setQ("")} className="absolute right-2 top-2 text-slate-400" aria-label="ล้างคำค้น"><Icon name="x" /></button>}
         </div>
+        {canEdit && (
+          <div className="flex gap-1">
+            <button onClick={() => void undoStep()} disabled={!hist.u} className={`${btn} !px-2`} title="ย้อน (Ctrl+Z)" aria-label="ย้อน"><Icon name="arrow-back-up" /></button>
+            <button onClick={() => void redoStep()} disabled={!hist.r} className={`${btn} !px-2`} title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ"><Icon name="arrow-forward-up" /></button>
+          </div>
+        )}
         {canEdit && (
           <button onClick={() => setEdit((e) => !e)} className={`${btn} ${edit ? "!border-blue-300 !bg-blue-50 !text-blue-700" : ""}`}>
             <Icon name="pencil" />{edit ? "เสร็จ (ออกจากจัดผัง)" : "จัดผัง"}
@@ -279,13 +487,21 @@ function Inner() {
             <div className="flex-1" />
             {room && <button onClick={() => newPlace("case")} className={btn}><Icon name="books" />เพิ่มตู้</button>}
             {room && <button onClick={() => newPlace("box")} className={btn}><Icon name="box" />เพิ่มกล่อง</button>}
+            {room && (
+              <div className="flex flex-wrap gap-1 rounded-lg border border-dashed border-slate-300 p-0.5">
+                <button onClick={() => newPlace("wall")} className="h-8 rounded-md px-2 text-sm text-slate-600 hover:bg-slate-100" title="หรือกด W แล้วลากวาดในภาพ"><Icon name="wall" className="mr-1" />ผนัง</button>
+                <button onClick={() => newPlace("door")} className="h-8 rounded-md px-2 text-sm text-slate-600 hover:bg-slate-100"><Icon name="door" className="mr-1" />ประตู</button>
+                <button onClick={() => newPlace("window")} className="h-8 rounded-md px-2 text-sm text-slate-600 hover:bg-slate-100"><Icon name="layout-grid" className="mr-1" />หน้าต่าง</button>
+                <button onClick={() => newPlace("furniture")} className="h-8 rounded-md px-2 text-sm text-slate-600 hover:bg-slate-100"><Icon name="bed" className="mr-1" />เฟอร์นิเจอร์</button>
+              </div>
+            )}
             {trash.length > 0 && <button onClick={() => setTrashOpen((t) => !t)} className={btn}><Icon name="trash" />ถังขยะ ({trash.length})</button>}
           </>
         )}
       </div>
       {trashOpen && edit && (
         <div className="mb-2 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
-          {trash.map((p) => <button key={p.id} onClick={() => restorePlace(p)} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700 hover:border-emerald-400"><Icon name="arrow-back-up" className="mr-1" />กู้{PLACE_LABEL[p.kind]} {p.name}</button>)}
+          {trash.map((p) => <button key={p.id} onClick={() => restorePlace(p)} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700 hover:border-emerald-400"><Icon name="arrow-back-up" className="mr-1" />กู้{placeTitle(p)}</button>)}
         </div>
       )}
 
@@ -298,34 +514,86 @@ function Inner() {
             : <p className="text-sm text-slate-400">ยังไม่มีใครจัดห้องไว้</p>}
         </div>
       ) : (
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-          <div>
+        <FullscreenStage fs={fs} className="">
+        <div className={`grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] ${fs.on ? "min-h-0 flex-1" : ""}`}>
+          <div className={fs.on ? "flex min-h-0 flex-col" : ""}>
             {model && (
-              <Warehouse3D model={model} className="h-[300px] sm:h-[420px] lg:h-[560px]"
-                onPick={(p) => {
-                  if (!p) { setSel(null); return; }
+              <Warehouse3D model={model} tool={tool} className={fs.on ? "min-h-[320px] flex-1 lg:h-full" : "h-[320px] sm:h-[440px] lg:h-[580px]"}
+                onPick={(p, mods) => {
+                  if (!p) { if (!mods.shift) { setSel(null); setMulti([]); } return; }
                   const [k, id, lv] = p.split(":");
-                  if (k === "x") setSel({ kind: "box", id });
-                  else if (k === "c") setSel({ kind: "case", id, level: lv ? Number(lv) : (sel?.id === id && sel.kind === "case" ? sel.level : 1) });
+                  const next: ShelfSel = k === "x" ? { kind: "box", id } : k === "p" ? { kind: "part", id } : k === "c" ? { kind: "case", id, level: lv ? Number(lv) : (sel?.id === id && sel.kind === "case" ? sel.level : 1) } : null;
+                  if (!next) return;
+                  // Shift+คลิก (จัดผัง) = เลือกเพิ่ม/เอาออก (ข้อเสนอ 7) · เฉพาะของบนพื้นห้อง
+                  if (editable && mods.shift && byId.get(id)?.parent_id === room.id) {
+                    const base = multi.length ? multi : sel && byId.get(sel.id)?.parent_id === room.id ? [sel.id] : [];
+                    const m = base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+                    if (m.length > 1) { setMulti(m); return; }
+                    setMulti([]); const one = m[0] ? byId.get(m[0]) : null;
+                    setSel(one ? (one.kind === "case" ? { kind: "case", id: one.id, level: 1 } : one.kind === "box" ? { kind: "box", id: one.id } : { kind: "part", id: one.id }) : null);
+                    return;
+                  }
+                  if (multi.length > 1 && multi.includes(id)) return;   // กดในกลุ่ม = คงกลุ่ม (ลากย้ายทั้งกลุ่มได้)
+                  setMulti([]); setSel(next);
                 }}
-                canPlace={(id, x, y) => { const p = byId.get(id); return !!p && canPlaceAt(p, x, y, room, active); }}
-                onDragEnd={(id, x, y) => { void movePlace(id, x, y); }}>
-                {edit && <span className="rounded-md bg-blue-600/90 px-2 py-0.5 text-xs text-white">โหมดจัดผัง: ลากตู้/กล่องย้ายได้</span>}
+                canPlace={groupFits}
+                onDragMove={(id, x, y) => {
+                  const p = id ? byId.get(id) : null;
+                  if (!p) { setGap(null); return; }
+                  const ign = multi.length > 1 && multi.includes(p.id) ? multi : [p.id];
+                  setGap(gapsAround({ x, y, ...footprint(p) }, room, active.filter((o) => !ign.includes(o.id))));
+                }}
+                onDragEnd={(id, x, y) => { void movePlace(id, x, y); }}
+                canResize={(id, r) => { const p = byId.get(id); if (!p) return false; const n = sized(p, r); return canPlaceAt(n, n.pos_x, n.pos_y, room, active); }}
+                onResize={(id, r) => { void resizePlace(id, r); }}
+                onRotate={(id) => { const p = byId.get(id); if (p) void rotatePlace(p); }}
+                canSpin={(id) => editable && byId.get(id)?.parent_id === room.id}
+                spinFits={(id, t) => { const p = byId.get(id); if (!p) return false; const tt = turnedAt(p, t); return canPlaceAt(tt.turned, tt.x, tt.y, room, active); }}
+                onSpin={(id, t) => { const p = byId.get(id); if (p) void rotatePlace(p, t); }}
+                onBoxSelect={(ids, mode) => {
+                  const ok = ids.filter((id) => byId.get(id)?.parent_id === room.id);
+                  const base = multi.length ? multi : sel ? [sel.id] : [];
+                  const m = mode === "replace" ? ok : mode === "add" ? [...new Set([...base, ...ok])] : base.filter((x) => !ok.includes(x));
+                  if (m.length > 1) { setMulti(m); return; }
+                  setMulti([]); const one = m[0] ? byId.get(m[0]) : null;
+                  setSel(one ? (one.kind === "case" ? { kind: "case", id: one.id, level: 1 } : one.kind === "box" ? { kind: "box", id: one.id } : { kind: "part", id: one.id }) : null);
+                }}
+                onDrawWall={(r) => {
+                  const long = r.w >= r.d;
+                  void (async () => {
+                    const res = await post({ op: "save_place", place: { kind: "wall", name: nextPlaceName("wall", active), parent_id: room.id, pos_x: r2(r.x), pos_y: r2(r.y), rot: long ? 0 : 1, width: r2(Math.max(r.w, r.d)), depth: r2(Math.min(r.w, r.d)), height: room.height } });
+                    if (!res) return;
+                    setSel({ kind: "part", id: (res.place as BookPlace).id });
+                    await done(`วาดผนังยาว ${r2(Math.max(r.w, r.d))} ม.`, res.undo);
+                  })();
+                }}
+                toolbox={<BoardToolbox prefKey="book_shelves_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "Shift+คลิก", label: "เลือกหลายชิ้น" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก 5 ซม. (Shift = 50 ซม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
+                corner={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
+                {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
+                {edit && !toolHint[tool] && <span className="rounded-md bg-blue-600/90 px-2 py-0.5 text-xs text-white">โหมดจัดผัง: ลากย้าย · กดค้างลากวน = หมุน · Shift+คลิก = เลือกหลายชิ้น</span>}
+                {gap && <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs text-white">ซ้าย {gap.left} · ขวา {gap.right} · หลัง {gap.back} · หน้า {gap.front} ม.</span>}
+                {multi.length > 1 && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">เลือก {multi.length} ชิ้น — ลากตัวไหนก็ย้ายไปด้วยกัน</span>}
               </Warehouse3D>
             )}
             {!roomItems.length && <p className="mt-2 text-center text-sm text-slate-500">ห้องนี้ยังว่าง{canEdit ? " — กด \"จัดผัง\" แล้ว \"เพิ่มตู้\" / \"เพิ่มกล่อง\"" : ""}</p>}
           </div>
 
           {/* แผงข้าง */}
-          <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
-            {selPlace && selPlace.is_active ? (
+          <div className={`min-w-0 rounded-xl border border-slate-200 bg-white p-3 ${fs.on ? "max-h-[40vh] overflow-y-auto lg:max-h-none" : ""}`}>
+            {multiPlaces.length > 1 ? (
+              <MultiPanel list={multiPlaces} onAlign={(m) => void align(m)} onClear={() => setMulti([])} busy={busy} />
+            ) : selPlace && selPlace.is_active && !isStorage(selPlace.kind) ? (
+              <PartPanel p={selPlace} canEdit={editable} busy={busy} onEdit={() => setPlaceForm({ ...selPlace })} onRotate={() => void rotatePlace(selPlace)}
+                onDup={() => void duplicate(selPlace)} onDelete={() => setDelId(selPlace.id)} />
+            ) : selPlace && selPlace.is_active ? (
               <>
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <h2 className="flex items-center gap-1.5 font-semibold text-slate-800"><Icon name={selPlace.kind === "box" ? "box" : "books"} />{selPlace.kind === "case" ? `ตู้ ${selPlace.name}` : `กล่อง ${selPlace.name}`}</h2>
                   {selPlace.kind === "box" && <span className="text-xs text-slate-500">{placedAt(selPlace, places)}</span>}
                   <div className="flex-1" />
                   {canEdit && <button onClick={() => setPlaceForm({ ...selPlace })} className="h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100" title="แก้ชื่อ/ขนาด/ที่วาง"><Icon name="pencil" /></button>}
-                  {canEdit && selPlace.parent_id === room.id && <button onClick={() => rotatePlace(selPlace)} disabled={busy} className="h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100" title="หมุน 90°"><Icon name="refresh" /></button>}
+                  {canEdit && selPlace.parent_id === room.id && <button onClick={() => rotatePlace(selPlace)} disabled={busy} className="h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100" title="หมุน 90° (R)"><Icon name="refresh" /></button>}
+                  {canEdit && selPlace.parent_id === room.id && <button onClick={() => duplicate(selPlace)} disabled={busy} className="h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100" title="ทำสำเนา (Ctrl+D) — หนังสือไม่ตามไป"><Icon name="copy" /></button>}
                   <a href={`/book-library/shelves/labels?ids=${selPlace.id}`} target="_blank" rel="noopener noreferrer" className="h-8 rounded-lg px-2 pt-1.5 text-sm text-slate-600 hover:bg-slate-100" title="พิมพ์ป้าย QR"><Icon name="qrcode" /></a>
                   {canEdit && <button onClick={() => setDelId(selPlace.id)} className="h-8 rounded-lg px-2 text-sm text-rose-600 hover:bg-rose-50" title="ลบ (ลงถังขยะ)"><Icon name="trash" /></button>}
                 </div>
@@ -361,10 +629,12 @@ function Inner() {
             )}
           </div>
         </div>
+        </FullscreenStage>
       )}
 
       {placeForm && (
         <PlaceEditModal open onClose={() => setPlaceForm(null)} place={placeForm} places={places} onSave={savePlace}
+          templates={[...SYSTEM_TEMPLATES, ...myTpl]} onSaveTemplate={saveTemplate} onDeleteTemplate={deleteTemplate}
           onDelete={placeForm.id ? () => setDelId(placeForm.id!) : undefined} />
       )}
       <PickBooksModal open={pickOpen} onClose={() => setPickOpen(false)} books={books} places={places} target={selTitle}
@@ -374,8 +644,8 @@ function Inner() {
       <SpineCutModal open={cutOpen} onClose={() => setCutOpen(false)} books={selBooks.length ? selBooks : books} title={selTitle}
         onSaved={(undo) => { setCutOpen(false); void done(`ใส่รูปสัน ${undo.length} เล่มแล้ว`, { spines: undo }); }} />
       <ConfirmDialog open={!!delId} onClose={() => setDelId(null)} onConfirm={() => delId && delPlace(delId)} variant="danger"
-        title={`ลบ${delId ? PLACE_LABEL[byId.get(delId)?.kind ?? "case"] : ""} ${delId ? byId.get(delId)?.name ?? "" : ""}?`}
-        message="ย้ายไปถังขยะ (กู้คืนได้) · หนังสือข้างในจะถูกเอาออกจากที่เก็บ แต่ยังอยู่ในคลัง · กด ย้อนกลับ ในแจ้งเตือนเพื่อคืนทั้งหมด"
+        title={`ลบ${delId && byId.get(delId) ? placeTitle(byId.get(delId)!) : ""}?`}
+        message={delId && byId.get(delId) && !isStorage(byId.get(delId)!.kind) ? "ย้ายไปถังขยะ (กู้คืนได้) · กด ย้อน (Ctrl+Z) เพื่อคืน" : "ย้ายไปถังขยะ (กู้คืนได้) · หนังสือข้างในจะถูกเอาออกจากที่เก็บ แต่ยังอยู่ในคลัง · กด ย้อน (Ctrl+Z) เพื่อคืนทั้งหมด"}
         confirmText="ลบ" />
       {openId && (
         <MasterRecordDrawer key={drawerKey} moduleKey="book_library" apiPath="book_library" title="คลังหนังสือ" icon="📚"
@@ -389,7 +659,7 @@ function Inner() {
 
 /** ไม่ได้เลือกอะไร = สรุปทั้งห้อง: ตู้/กล่อง + ชุดที่อยู่ข้างใน (กดไปดูได้) */
 function RoomSummary({ room, places, books, hits, onPick }: { room: BookPlace; places: BookPlace[]; books: ShelfBook[]; hits: Set<string>; onPick: (s: ShelfSel) => void }) {
-  const items = places.filter((p) => p.parent_id === room.id && p.kind !== "room").sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, "th", { numeric: true }) : a.kind === "case" ? -1 : 1));
+  const items = places.filter((p) => p.parent_id === room.id && isStorage(p.kind)).sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, "th", { numeric: true }) : a.kind === "case" ? -1 : 1));
   const boxesOn = (id: string) => places.filter((p) => p.kind === "box" && p.parent_id === id);
   return (
     <div>
@@ -409,6 +679,54 @@ function RoomSummary({ room, places, books, hits, onPick }: { room: BookPlace; p
         })}
         {!items.length && <div className="py-6 text-center text-sm text-slate-400">ยังไม่มีตู้/กล่อง</div>}
       </div>
+    </div>
+  );
+}
+
+/** เลือกหลายชิ้น → จัดแนว / เว้นระยะ (ข้อเสนอ 7) */
+function MultiPanel({ list, onAlign, onClear, busy }: { list: BookPlace[]; onAlign: (m: AlignMode) => void; onClear: () => void; busy: boolean }) {
+  const modes: AlignMode[] = ["left", "right", "back", "front", "center-x", "center-y", "spread-x", "spread-y"];
+  return (
+    <div>
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="font-semibold text-slate-800">เลือก {list.length} ชิ้น</h2>
+        <div className="flex-1" />
+        <button onClick={onClear} className="h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100">ยกเลิกเลือก (Esc)</button>
+      </div>
+      <p className="mb-2 line-clamp-2 text-xs text-slate-500">{list.map(placeTitle).join(" · ")}</p>
+      <div className="mb-1 text-xs text-slate-500">จัดแนว</div>
+      <div className="grid grid-cols-2 gap-1.5">
+        {modes.map((m) => (
+          <button key={m} onClick={() => onAlign(m)} disabled={busy || (m.startsWith("spread") && list.length < 3)}
+            className="h-9 rounded-lg border border-slate-200 px-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            title={m.startsWith("spread") && list.length < 3 ? "ต้องเลือก 3 ชิ้นขึ้นไป" : undefined}>{ALIGN_LABEL[m]}</button>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] text-slate-400">ลากชิ้นไหนก็ได้ = ย้ายทั้งกลุ่ม · ลูกศร = ขยับทั้งกลุ่ม · ทุกอย่างย้อนได้ (Ctrl+Z)</p>
+    </div>
+  );
+}
+
+/** ผนัง / ประตู / หน้าต่าง / เฟอร์นิเจอร์ */
+function PartPanel({ p, canEdit, busy, onEdit, onRotate, onDup, onDelete }: { p: BookPlace; canEdit: boolean; busy: boolean; onEdit: () => void; onRotate: () => void; onDup: () => void; onDelete: () => void }) {
+  const icon = p.kind === "wall" ? "wall" : p.kind === "door" ? "door" : p.kind === "window" ? "layout-grid" : "bed";
+  const ib = "h-8 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40";
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="flex items-center gap-1.5 font-semibold text-slate-800"><Icon name={icon} />{placeTitle(p)}</h2>
+        <span className="text-xs text-slate-500">{p.kind === "furniture" ? FURNITURE[furnStyle(p.style)].label : PLACE_LABEL[p.kind]}</span>
+        <div className="flex-1" />
+        {canEdit && <>
+          <button onClick={onEdit} className={ib} title="แก้ชื่อ/ขนาด/สี"><Icon name="pencil" /></button>
+          <button onClick={onRotate} disabled={busy} className={ib} title="หมุน 90° (R)"><Icon name="refresh" /></button>
+          <button onClick={onDup} disabled={busy} className={ib} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" /></button>
+          <button onClick={onDelete} className="h-8 rounded-lg px-2 text-sm text-rose-600 hover:bg-rose-50" title="ลบ (ลงถังขยะ)"><Icon name="trash" /></button>
+        </>}
+      </div>
+      <p className="text-sm text-slate-600">{isPart(p.kind) ? "ยาว" : "กว้าง"} {Math.round(p.width * 100)} · {isPart(p.kind) ? "หนา" : "ลึก"} {Math.round(p.depth * 100)} · สูง {Math.round(p.height * 100)} ซม.{p.kind === "window" ? " (ขอบล่างสูงจากพื้น 90 ซม.)" : ""}</p>
+      {p.note && <p className="mt-1 text-xs text-slate-500">{p.note}</p>}
+      <p className="mt-3 text-[11px] text-slate-400">{p.kind === "furniture" ? "เฟอร์นิเจอร์ไว้กะตำแหน่งในห้อง — ใส่หนังสือไม่ได้" : "ส่วนของห้อง — วางทับเส้นขอบห้องได้ · ไม่ชนกับตู้"}{canEdit ? " · เครื่องมือ ปรับขนาด (S) = ลากยืดในภาพ" : ""}</p>
     </div>
   );
 }

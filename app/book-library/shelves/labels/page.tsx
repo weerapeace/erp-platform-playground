@@ -13,7 +13,7 @@ import { Icon } from "@/components/icon";
 import { qrDataUrl } from "@/components/qr-code";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
-import { PLACE_LABEL, booksAt, placedAt, seriesLine, seriesOf, type BookPlace, type ShelfBook } from "@/lib/book-places";
+import { PLACE_LABEL, booksAt, placedAt, seriesLine, seriesOf, type BookPlace, type ShelfBook, isStorage } from "@/lib/book-places";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 
@@ -48,7 +48,7 @@ function Inner() {
       .catch((e) => setError(e instanceof Error ? e.message : "โหลดไม่ได้"));
   };
   useEffect(load, []);
-  const list = useMemo(() => (data ? data.places.filter((p) => p.is_active && p.kind !== "room" && (!ids.length || ids.includes(p.id))) : []), [data, ids.join(",")]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useMemo(() => (data ? data.places.filter((p) => p.is_active && isStorage(p.kind) && (!ids.length || ids.includes(p.id))) : []), [data, ids.join(",")]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let alive = true;
     Promise.all(list.map(async (p) => [p.id, await qrDataUrl(absoluteUrl(`/book-library/shelves?place=${p.id}`) ?? p.name, { width: 260 })] as const))

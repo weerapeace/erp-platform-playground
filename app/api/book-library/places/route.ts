@@ -9,6 +9,8 @@
  *   { op: "reorder", place_id, level, ids }       เรียงลำดับในชั้น/กล่องใหม่ตาม ids
  *   { op: "unplace", ids }                        เอาออกจากชั้น (เล่มยังอยู่ในคลัง)
  *   { op: "save_spine", id, data }                ใส่รูปสัน (JPEG dataURL) · { op: "remove_spine", id }
+ *   { op: "move_places", items: [{id, pos_x, pos_y, rot?}] }  ย้าย/จัดแนวหลายชิ้นพร้อมกัน (ย้อนกลับครั้งเดียว)
+ *   ชนิดที่: room · case · box (เก็บหนังสือได้) · wall · door · window · furniture (ส่วนของห้อง/ไว้กะตำแหน่ง — ใส่หนังสือไม่ได้)
  *   { op: "restore", places?: BookPlace[], books?: BookSpot[], spines?: {id, spine_r2_key}[] }  ย้อนกลับ
  * ทุกการเปลี่ยนลง audit (changes: auditDiff) · คู่มือ docs/book-shelves-3d.md
  */
@@ -21,7 +23,7 @@ import { writeAudit, auditDiff } from "@/lib/audit";
 import { r2PutObject } from "@/lib/r2";
 import { decodeCoverDataUrl } from "@/lib/book-cover-search";
 import { BOOK_UUID } from "@/lib/book-cover-set-server";
-import { cleanPlaceInput, descendants, locationText, normPlace, PLACE_DEFAULTS, type BookPlace, type BookSpot } from "@/lib/book-places";
+import { cleanPlaceInput, descendants, FURNITURE, furnStyle, isStorage, locationText, normPlace, PLACE_DEFAULTS, type BookPlace, type BookSpot } from "@/lib/book-places";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,7 +31,7 @@ export const maxDuration = 30;
 
 const SPINE_KEY = /^book-covers\/[0-9a-f-]{36}\/[\w.-]+$/i;
 const BOOK_COLS = "id, title, series, volume, status, cover_r2_key, spine_r2_key, place_id, place_level, place_pos";
-const PLACE_COLS = "id, kind, name, parent_id, parent_level, pos_x, pos_y, rot, width, depth, height, levels, color, note, sort, is_active, updated_at";
+const PLACE_COLS = "id, kind, style, name, parent_id, parent_level, pos_x, pos_y, rot, width, depth, height, levels, color, note, sort, is_active, updated_at";
 const err = (error: string, status = 200) => NextResponse.json({ error }, { status });
 const uuid = (v: unknown) => { const s = String(v ?? "").trim(); return BOOK_UUID.test(s) ? s : null; };
 const now = () => new Date().toISOString();
@@ -108,7 +110,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (clean.parent_id && clean.parent_id === id) return err("วางของในตัวเองไม่ได้");
       if (!id) {
         const kind = clean.kind ?? "case";
-        const row = { ...PLACE_DEFAULTS[kind], ...clean, kind, created_by: actor.actorId };
+        const fd = kind === "furniture" ? FURNITURE[furnStyle(clean.style)] : null;
+        const base = fd ? { width: fd.w, depth: fd.d, height: fd.h, levels: 1, style: furnStyle(clean.style) } : PLACE_DEFAULTS[kind];
+        const row = { ...base, ...clean, kind, created_by: actor.actorId };
         const { data, error } = await admin.from("book_places").insert(row).select(PLACE_COLS).single();
         if (error) return err(error.message);
         const p = normPlace(data);
@@ -128,6 +132,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const changes = auditDiff(before as unknown as Record<string, unknown>, after as unknown as Record<string, unknown>).filter((c) => c.field !== "updated_at");
       if (changes.length) await writeAudit(admin, { ...actor, action: "update", entityType: "book_places", entityId: id, metadata: { via: "book-shelves", changes } });
       return NextResponse.json({ place: after, undo: { places: [before] }, error: null });
+    }
+
+    if (op === "move_places") {
+      const items = (Array.isArray(body.items) ? body.items : []).slice(0, 200) as { id?: string; pos_x?: number; pos_y?: number; rot?: number }[];
+      const ids = items.map((i) => uuid(i.id)).filter((x): x is string => !!x);
+      if (!ids.length) return err("ไม่ได้เลือกชิ้นที่จะย้าย");
+      const { data: cur } = await admin.from("book_places").select(PLACE_COLS).in("id", ids);
+      const before = (cur ?? []).map((r) => normPlace(r));
+      for (const it of items) {
+        const id = uuid(it.id); const b = before.find((p) => p.id === id); if (!id || !b) continue;
+        const clean = cleanPlaceInput({ pos_x: it.pos_x, pos_y: it.pos_y, rot: it.rot });
+        const { error } = await admin.from("book_places").update({ ...clean, updated_at: now() }).eq("id", id);
+        if (error) return err(error.message);
+        const changes = auditDiff({ pos_x: b.pos_x, pos_y: b.pos_y, rot: b.rot }, { pos_x: clean.pos_x ?? b.pos_x, pos_y: clean.pos_y ?? b.pos_y, rot: clean.rot ?? b.rot });
+        if (changes.length) await writeAudit(admin, { ...actor, action: "update", entityType: "book_places", entityId: id, metadata: { via: "book-shelves-move", changes } });
+      }
+      return NextResponse.json({ moved: before.length, undo: { places: before }, error: null });
     }
 
     if (op === "delete_place") {
@@ -150,7 +171,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const { data: place } = await admin.from("book_places").select(PLACE_COLS).eq("id", placeId).eq("is_active", true).maybeSingle();
       if (!place) return err("ไม่พบชั้น/กล่องนี้");
       const p = normPlace(place);
-      if (p.kind === "room") return err("ใส่หนังสือได้เฉพาะในตู้หรือกล่อง");
+      if (!isStorage(p.kind)) return err("ใส่หนังสือได้เฉพาะในตู้หรือกล่อง");
       const level = p.kind === "case" ? Math.min(p.levels, Math.max(1, Math.round(Number(body.level) || 1))) : null;
       const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(uuid).filter((x): x is string => !!x))].slice(0, 1000);
       if (!ids.length) return err("ไม่ได้เลือกเล่ม");

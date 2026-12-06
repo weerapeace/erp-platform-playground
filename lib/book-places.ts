@@ -6,11 +6,38 @@
  * ตาราง: book_places (soft delete is_active) · migration 202701070100_book_places.sql · คู่มือ docs/book-shelves-3d.md
  */
 
-export type BookPlaceKind = "room" | "case" | "box";
+export type BookPlaceKind = "room" | "case" | "box" | "wall" | "door" | "window" | "furniture";
+export const PLACE_KINDS: BookPlaceKind[] = ["room", "case", "box", "wall", "door", "window", "furniture"];
+/** ที่เก็บหนังสือได้ (ตู้/กล่อง) */
+export const isStorage = (k: BookPlaceKind) => k === "case" || k === "box";
+/** ส่วนของห้อง (ผนัง/ประตู/หน้าต่าง) — ไม่ชนกับอะไร วางซ้อนกันได้ (ประตูอยู่ในแนวผนัง) */
+export const isPart = (k: BookPlaceKind) => k === "wall" || k === "door" || k === "window";
+/** ของที่ตั้งบนพื้นแล้วกินที่ (ตู้ กล่อง เฟอร์นิเจอร์) — ชนกันเอง */
+export const isSolid = (k: BookPlaceKind) => k === "case" || k === "box" || k === "furniture";
+
+/** แบบเฟอร์นิเจอร์ (ข้อเสนอ 6 · แค่ไว้กะตำแหน่ง ไม่เก็บหนังสือ) */
+export type FurnitureStyle = "bed" | "desk" | "table" | "sofa" | "chair" | "cabinet" | "tv" | "other";
+export const FURNITURE: Record<FurnitureStyle, { label: string; w: number; d: number; h: number; color: string }> = {
+  bed:     { label: "เตียง",     w: 1.6, d: 2.0, h: 0.5,  color: "#B4B2A9" },
+  desk:    { label: "โต๊ะทำงาน", w: 1.2, d: 0.6, h: 0.75, color: "#8B6B4A" },
+  table:   { label: "โต๊ะ",      w: 0.8, d: 0.8, h: 0.75, color: "#C8B79A" },
+  sofa:    { label: "โซฟา",      w: 1.8, d: 0.85, h: 0.85, color: "#85B7EB" },
+  chair:   { label: "เก้าอี้",    w: 0.5, d: 0.5, h: 0.9,  color: "#5F5E5A" },
+  cabinet: { label: "ตู้เสื้อผ้า", w: 1.2, d: 0.6, h: 2.0,  color: "#F1EFE8" },
+  tv:      { label: "ทีวี/ชั้นวางทีวี", w: 1.5, d: 0.4, h: 0.5, color: "#444441" },
+  other:   { label: "อื่น ๆ",     w: 0.6, d: 0.6, h: 0.8,  color: "#D3D1C7" },
+};
+export const FURNITURE_STYLES = Object.keys(FURNITURE) as FurnitureStyle[];
+export const furnStyle = (s: unknown): FurnitureStyle => (FURNITURE_STYLES.includes(s as FurnitureStyle) ? (s as FurnitureStyle) : "other");
+
+/** ความสูงขอบล่างหน้าต่างจากพื้น (เมตร) */
+export const WINDOW_SILL = 0.9;
 
 export type BookPlace = {
   id: string;
   kind: BookPlaceKind;
+  /** แบบเฟอร์นิเจอร์ (kind furniture) */
+  style?: string | null;
   name: string;
   parent_id: string | null;
   parent_level: number | null;
@@ -40,14 +67,40 @@ export type ShelfBook = {
 /** ตำแหน่งเล่ม (ไว้ทำ "ย้อนกลับ") */
 export type BookSpot = { id: string; place_id: string | null; place_level: number | null; place_pos: number | null };
 
-export const PLACE_LABEL: Record<BookPlaceKind, string> = { room: "ห้อง", case: "ตู้", box: "กล่อง" };
+export const PLACE_LABEL: Record<BookPlaceKind, string> = { room: "ห้อง", case: "ตู้", box: "กล่อง", wall: "ผนัง", door: "ประตู", window: "หน้าต่าง", furniture: "เฟอร์นิเจอร์" };
 
 /** ค่าเริ่มของของใหม่ (เมตร) */
 export const PLACE_DEFAULTS: Record<BookPlaceKind, Pick<BookPlace, "width" | "depth" | "height" | "levels">> = {
   room: { width: 5, depth: 4, height: 2.6, levels: 1 },
   case: { width: 0.8, depth: 0.3, height: 1.8, levels: 5 },
   box:  { width: 0.5, depth: 0.35, height: 0.3, levels: 1 },
+  wall: { width: 2, depth: 0.1, height: 2.6, levels: 1 },
+  door: { width: 0.8, depth: 0.12, height: 2.0, levels: 1 },
+  window: { width: 1.2, depth: 0.12, height: 1.2, levels: 1 },
+  furniture: { width: 0.6, depth: 0.6, height: 0.8, levels: 1 },
 };
+
+/** แบบตู้/กล่องสำเร็จ (ข้อเสนอ 4) — ขนาดที่ใช้บ่อย · ของเรา (บันทึกเพิ่มเอง) เก็บในค่าตั้งของผู้ใช้ */
+export type PlaceTemplate = { name: string; kind: "case" | "box"; width: number; depth: number; height: number; levels: number; color?: string | null; system?: boolean };
+export const SYSTEM_TEMPLATES: PlaceTemplate[] = [
+  { name: "ตู้มาตรฐาน", kind: "case", width: 0.8, depth: 0.3, height: 1.8, levels: 5, system: true },
+  { name: "ตู้เตี้ย", kind: "case", width: 0.8, depth: 0.3, height: 1.0, levels: 3, system: true },
+  { name: "ตู้แคบ", kind: "case", width: 0.4, depth: 0.3, height: 1.8, levels: 5, system: true },
+  { name: "ตู้กว้าง", kind: "case", width: 1.2, depth: 0.3, height: 2.0, levels: 6, system: true },
+  { name: "ชั้นช่องสี่เหลี่ยม 4 ชั้น", kind: "case", width: 0.77, depth: 0.39, height: 1.47, levels: 4, system: true },
+  { name: "ชั้นติดผนัง", kind: "case", width: 1.0, depth: 0.25, height: 0.3, levels: 1, system: true },
+  { name: "กล่องเล็ก", kind: "box", width: 0.4, depth: 0.3, height: 0.25, levels: 1, system: true },
+  { name: "กล่องกลาง", kind: "box", width: 0.5, depth: 0.35, height: 0.3, levels: 1, system: true },
+  { name: "กล่องใหญ่", kind: "box", width: 0.6, depth: 0.4, height: 0.4, levels: 1, system: true },
+];
+export function parseTemplates(raw: unknown): PlaceTemplate[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((t) => t && typeof t === "object" && (t.kind === "case" || t.kind === "box") && String(t.name ?? "").trim())
+    .map((t) => ({ name: String(t.name).trim().slice(0, 60), kind: t.kind, width: num(t.width, 0.8), depth: num(t.depth, 0.3), height: num(t.height, 1.8), levels: Math.max(1, Math.round(num(t.levels, 1))), color: t.color ? String(t.color) : null }))
+    .slice(0, 40);
+}
+export const templateSize = (t: Pick<PlaceTemplate, "width" | "depth" | "height" | "levels" | "kind">) =>
+  `${Math.round(t.width * 100)}×${Math.round(t.depth * 100)}×${Math.round(t.height * 100)} ซม.${t.kind === "case" ? ` · ${t.levels} ชั้น` : ""}`;
 
 export const PLACE_COLORS = ["#C8B79A", "#8B6B4A", "#F1EFE8", "#5F5E5A", "#B5D4F4", "#E8C48E"];
 export const BOX_COLOR = "#E8C48E";
@@ -58,9 +111,9 @@ const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n));
 
 /** แถวจาก DB → BookPlace (ตัวเลขเป็น number เสมอ) */
 export function normPlace(r: Record<string, unknown>): BookPlace {
-  const kind = (["room", "case", "box"].includes(String(r.kind)) ? r.kind : "case") as BookPlaceKind;
+  const kind = (PLACE_KINDS.includes(String(r.kind) as BookPlaceKind) ? r.kind : "case") as BookPlaceKind;
   return {
-    id: String(r.id ?? ""), kind, name: String(r.name ?? ""),
+    id: String(r.id ?? ""), kind, style: r.style ? String(r.style) : null, name: String(r.name ?? ""),
     parent_id: r.parent_id ? String(r.parent_id) : null,
     parent_level: r.parent_level == null ? null : num(r.parent_level),
     pos_x: num(r.pos_x), pos_y: num(r.pos_y), rot: ((Math.round(num(r.rot)) % 4) + 4) % 4,
@@ -75,7 +128,8 @@ export function normPlace(r: Record<string, unknown>): BookPlace {
 /** ค่าที่รับจากหน้าจอ → แถวที่บันทึกได้ (ตัดค่าแปลก ๆ) */
 export function cleanPlaceInput(p: Partial<BookPlace>): Partial<BookPlace> {
   const out: Partial<BookPlace> = {};
-  if (p.kind && ["room", "case", "box"].includes(p.kind)) out.kind = p.kind;
+  if (p.kind && PLACE_KINDS.includes(p.kind)) out.kind = p.kind;
+  if (p.style !== undefined) out.style = p.style ? furnStyle(p.style) : null;
   if (p.name != null) out.name = String(p.name).replace(/\s+/g, " ").trim().slice(0, 80);
   if (p.parent_id !== undefined) out.parent_id = p.parent_id ? String(p.parent_id) : null;
   if (p.parent_level !== undefined) out.parent_level = p.parent_level == null ? null : clamp(Math.round(num(p.parent_level)), 1, 30);
@@ -171,13 +225,13 @@ export function descendants(id: string, places: BookPlace[]): string[] {
 export function nextPlaceName(kind: BookPlaceKind, places: BookPlace[]): string {
   const used = new Set(places.filter((p) => p.kind === kind && p.is_active).map((p) => p.name));
   if (kind === "case") { for (let i = 0; i < 26 * 27; i++) { const n = i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)); if (!used.has(n)) return n; } }
-  for (let i = 1; i < 1000; i++) { const n = kind === "box" ? String(i).padStart(2, "0") : `ห้อง ${i}`; if (!used.has(n)) return n; }
+  for (let i = 1; i < 1000; i++) { const n = kind === "box" ? String(i).padStart(2, "0") : `${PLACE_LABEL[kind]} ${i}`; if (!used.has(n)) return n; }
   return "";
 }
 
 /** หาที่ว่างในห้องสำหรับตู้/กล่องใหม่ (ไล่ชิดผนังหลังก่อน) */
 export function freeSpot(room: BookPlace, size: { w: number; d: number }, others: BookPlace[]): { x: number; y: number } {
-  const rects = others.filter((o) => o.is_active && o.parent_id === room.id && o.kind !== "room").map((o) => ({ x: o.pos_x, y: o.pos_y, ...footprint(o) }));
+  const rects = others.filter((o) => o.is_active && o.parent_id === room.id && isSolid(o.kind)).map((o) => ({ x: o.pos_x, y: o.pos_y, ...footprint(o) }));
   const hit = (x: number, y: number) => rects.some((r) => x < r.x + r.w - 1e-6 && x + size.w > r.x + 1e-6 && y < r.y + r.d - 1e-6 && y + size.d > r.y + 1e-6);
   for (let y = 0; y + size.d <= room.depth + 1e-6; y += 0.1) for (let x = 0; x + size.w <= room.width + 1e-6; x += 0.1) {
     const xx = Math.round(x * 100) / 100, yy = Math.round(y * 100) / 100;
@@ -187,11 +241,14 @@ export function freeSpot(room: BookPlace, size: { w: number; d: number }, others
 }
 
 /** วางที่นี่ได้ไหม (ไม่ล้นห้อง ไม่ทับตัวอื่นในห้องเดียวกัน) */
-export function canPlaceAt(p: BookPlace, x: number, y: number, room: BookPlace, all: BookPlace[]): boolean {
+export function canPlaceAt(p: BookPlace, x: number, y: number, room: BookPlace, all: BookPlace[], ignore: string[] = []): boolean {
   const { w, d } = footprint(p);
-  if (x < -1e-6 || y < -1e-6 || x + w > room.width + 1e-6 || y + d > room.depth + 1e-6) return false;
+  // ผนัง/ประตู/หน้าต่าง: เกินขอบห้องได้นิดหน่อย (วางทับเส้นขอบ) · ไม่ชนกับอะไร
+  const m = isPart(p.kind) ? 0.3 : 0;
+  if (x < -m - 1e-6 || y < -m - 1e-6 || x + w > room.width + m + 1e-6 || y + d > room.depth + m + 1e-6) return false;
+  if (!isSolid(p.kind)) return true;
   return !all.some((o) => {
-    if (o.id === p.id || !o.is_active || o.parent_id !== room.id || o.kind === "room") return false;
+    if (o.id === p.id || ignore.includes(o.id) || !o.is_active || o.parent_id !== room.id || !isSolid(o.kind)) return false;
     const r = { x: o.pos_x, y: o.pos_y, ...footprint(o) };
     return x < r.x + r.w - 1e-6 && x + w > r.x + 1e-6 && y < r.y + r.d - 1e-6 && y + d > r.y + 1e-6;
   });
@@ -213,4 +270,61 @@ export function matchSpine(d: { title: string; series: string; volume: string },
   const sameVol = pool.filter((b) => vol && String(b.volume).replace(/[^\d.]/g, "") === vol);
   const byName = (b: ShelfBook) => { const s = norm(b.series || b.title); return !!name && !!s && (s.includes(name) || name.includes(s)); };
   return sameVol.find(byName) ?? (sameVol.length === 1 ? sameVol[0] : null) ?? (vol ? null : pool.find(byName) ?? null);
+}
+
+/** ระยะห่างรอบตัวตอนลาก (ข้อเสนอ 7): ถึงของชิ้นใกล้สุด/ขอบห้อง ทางซ้าย ขวา หลัง หน้า (เมตร · ปัด 2 ตำแหน่ง) */
+export function gapsAround(r: { x: number; y: number; w: number; d: number }, room: BookPlace, others: BookPlace[]): { left: number; right: number; back: number; front: number } {
+  let left = r.x, right = room.width - (r.x + r.w), back = r.y, front = room.depth - (r.y + r.d);
+  for (const o of others) {
+    if (!o.is_active || o.parent_id !== room.id || o.kind === "room") continue;
+    const q = { x: o.pos_x, y: o.pos_y, ...footprint(o) };
+    const overlapY = q.y < r.y + r.d - 1e-6 && q.y + q.d > r.y + 1e-6;
+    const overlapX = q.x < r.x + r.w - 1e-6 && q.x + q.w > r.x + 1e-6;
+    if (overlapY && q.x + q.w <= r.x + 1e-6) left = Math.min(left, r.x - (q.x + q.w));
+    if (overlapY && q.x >= r.x + r.w - 1e-6) right = Math.min(right, q.x - (r.x + r.w));
+    if (overlapX && q.y + q.d <= r.y + 1e-6) back = Math.min(back, r.y - (q.y + q.d));
+    if (overlapX && q.y >= r.y + r.d - 1e-6) front = Math.min(front, q.y - (r.y + r.d));
+  }
+  const r2 = (v: number) => Math.max(0, Math.round(v * 100) / 100);
+  return { left: r2(left), right: r2(right), back: r2(back), front: r2(front) };
+}
+
+export type AlignMode = "left" | "right" | "back" | "front" | "center-x" | "center-y" | "spread-x" | "spread-y";
+export const ALIGN_LABEL: Record<AlignMode, string> = {
+  left: "ชิดซ้าย", right: "ชิดขวา", back: "ชิดหลัง", front: "ชิดหน้า", "center-x": "กลางแนวตั้ง", "center-y": "กลางแนวนอน", "spread-x": "เว้นเท่ากัน ซ้าย-ขวา", "spread-y": "เว้นเท่ากัน หน้า-หลัง",
+};
+/** จัดแนว/เว้นระยะหลายชิ้น (ข้อเสนอ 7) → ตำแหน่งใหม่ของแต่ละชิ้น (ที่ไม่เปลี่ยนไม่คืน) · เว้นเท่ากันต้อง 3 ชิ้นขึ้นไป */
+export function alignPlaces(list: BookPlace[], mode: AlignMode): { id: string; pos_x: number; pos_y: number }[] {
+  if (list.length < 2) return [];
+  const R = list.map((p) => ({ p, x: p.pos_x, y: p.pos_y, ...footprint(p) }));
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const out = new Map<string, { x: number; y: number }>();
+  const minX = Math.min(...R.map((r) => r.x)), maxX = Math.max(...R.map((r) => r.x + r.w));
+  const minY = Math.min(...R.map((r) => r.y)), maxY = Math.max(...R.map((r) => r.y + r.d));
+  for (const r of R) {
+    if (mode === "left") out.set(r.p.id, { x: minX, y: r.y });
+    if (mode === "right") out.set(r.p.id, { x: maxX - r.w, y: r.y });
+    if (mode === "back") out.set(r.p.id, { x: r.x, y: minY });
+    if (mode === "front") out.set(r.p.id, { x: r.x, y: maxY - r.d });
+    if (mode === "center-x") out.set(r.p.id, { x: (minX + maxX) / 2 - r.w / 2, y: r.y });
+    if (mode === "center-y") out.set(r.p.id, { x: r.x, y: (minY + maxY) / 2 - r.d / 2 });
+  }
+  if ((mode === "spread-x" || mode === "spread-y") && R.length >= 3) {
+    const X = mode === "spread-x";
+    const s = [...R].sort((a, b) => (X ? a.x - b.x : a.y - b.y));
+    const total = s.reduce((t, r) => t + (X ? r.w : r.d), 0);
+    const span = X ? maxX - minX : maxY - minY;
+    const gap = (span - total) / (s.length - 1);
+    let at = X ? minX : minY;
+    for (const r of s) { out.set(r.p.id, X ? { x: at, y: r.y } : { x: r.x, y: at }); at += (X ? r.w : r.d) + gap; }
+  }
+  return [...out.entries()].map(([id, v]) => ({ id, pos_x: r2(v.x), pos_y: r2(v.y) }))
+    .filter((v) => { const p = list.find((q) => q.id === v.id)!; return Math.abs(p.pos_x - v.pos_x) > 0.004 || Math.abs(p.pos_y - v.pos_y) > 0.004; });
+}
+
+/** ชื่อของชิ้นที่แสดงในจอ: "ตู้ A" · "เตียง" · "ผนัง 1" */
+export function placeTitle(p: Pick<BookPlace, "kind" | "name" | "style">): string {
+  if (p.kind === "furniture") return p.name || FURNITURE[furnStyle(p.style)].label;
+  if (p.kind === "case" || p.kind === "box" || p.kind === "room") return `${PLACE_LABEL[p.kind]} ${p.name}`;
+  return p.name || PLACE_LABEL[p.kind];
 }

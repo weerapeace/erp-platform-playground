@@ -2,7 +2,8 @@
 /**
  * ป๊อปของหน้าชั้นหนังสือ 3D (ของกลาง ERPModal ทุกตัว)
  *   PickBooksModal  — ใส่หนังสือเข้าชั้น/กล่อง: ค้น · เลือกทั้งชุดเป็นช่วงเล่ม (ข้อเสนอ 2) · ติ๊กทีละเล่ม
- *   PlaceEditModal  — สร้าง/แก้ ห้อง ตู้ กล่อง (ชื่อ · จำนวนชั้น · ขนาด · สี · อยู่ที่ไหน · โน้ต)
+ *   PlaceEditModal  — สร้าง/แก้ ห้อง ตู้ กล่อง ผนัง ประตู หน้าต่าง เฟอร์นิเจอร์ (ชื่อ · แบบ · จำนวนชั้น · ขนาด · สี · อยู่ที่ไหน · โน้ต)
+ *                     ตู้/กล่อง: แบบสำเร็จ (ข้อเสนอ 4 รอบ 2) กดแล้วเติมขนาด · บันทึกเป็นแบบของเรา · ลบแบบของเรา (ย้อนกลับได้)
  *   MovePickModal   — เลือกที่ปลายทาง (ตู้+ชั้น / กล่อง)
  *   SpineCutModal   — ถ่ายรูปสันทั้งแถว → AI อ่าน (ของเดิม /api/book-library/read-photo) → ตัดเป็นรูปสันรายเล่ม (ข้อเสนอ 6)
  */
@@ -16,8 +17,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { BOOK_PHOTO_THB, type BookPhotoDraft } from "@/lib/book-photo";
 import { loadImage, toJpeg } from "@/app/book-library/cover-image";
 import {
-  PLACE_COLORS, PLACE_LABEL, locationText, matchSpine, volNum,
-  type BookPlace, type BookPlaceKind, type ShelfBook,
+  FURNITURE, FURNITURE_STYLES, PLACE_COLORS, PLACE_LABEL, furnStyle, isPart, locationText, matchSpine, templateSize, volNum,
+  type BookPlace, type BookPlaceKind, type PlaceTemplate, type ShelfBook,
 } from "@/lib/book-places";
 
 const inp = "h-9 w-full rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-400 focus:outline-none";
@@ -102,19 +103,28 @@ function SeriesPick({ name, list, places, picked, toggle }: { name: string; list
 }
 
 /* ───────────── สร้าง/แก้ ที่เก็บ ───────────── */
-export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete }: {
+export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete, templates = [], onSaveTemplate, onDeleteTemplate }: {
   open: boolean; onClose: () => void;
   place: Partial<BookPlace> & { kind: BookPlaceKind };
   places: BookPlace[];
   onSave: (p: Partial<BookPlace>) => void;
   onDelete?: () => void;
+  /** แบบสำเร็จ (ระบบ + ของเรา) — โชว์เฉพาะตู้/กล่อง */
+  templates?: PlaceTemplate[];
+  onSaveTemplate?: (t: PlaceTemplate) => void;
+  onDeleteTemplate?: (t: PlaceTemplate) => void;
 }) {
+  const [tplName, setTplName] = useState<string | null>(null);
   const [v, setV] = useState(place);
   useEffect(() => { if (open) setV(place); }, [open, place]);
   const set = (k: keyof BookPlace, val: unknown) => setV((p) => ({ ...p, [k]: val }));
   const rooms = places.filter((p) => p.is_active && p.kind === "room");
   const cases = places.filter((p) => p.is_active && p.kind === "case" && p.id !== v.id);
-  const label = PLACE_LABEL[v.kind];
+  const label = v.kind === "furniture" ? FURNITURE[furnStyle(v.style)].label : PLACE_LABEL[v.kind];
+  const part = isPart(v.kind);
+  const tpls = templates.filter((t) => t.kind === v.kind);
+  const applyTpl = (t: PlaceTemplate) => setV((p) => ({ ...p, width: t.width, depth: t.depth, height: t.height, levels: t.levels, ...(t.color ? { color: t.color } : {}) }));
+  const sameTpl = (t: PlaceTemplate) => t.width === v.width && t.depth === v.depth && t.height === v.height && (v.kind !== "case" || t.levels === v.levels);
   const dirty = JSON.stringify(v) !== JSON.stringify(place);
   const numIn = (k: "width" | "depth" | "height", t: string) => (
     <label className="text-xs text-slate-500">{t}
@@ -131,7 +141,41 @@ export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete 
         <button className={primary} disabled={!String(v.name ?? "").trim()} onClick={() => onSave(v)}>บันทึก</button>
       </div>}>
       <div className="grid grid-cols-2 gap-3">
-        <label className="col-span-2 text-xs text-slate-500">ชื่อ{label}
+        {(v.kind === "case" || v.kind === "box") && tpls.length > 0 && (
+          <div className="col-span-2">
+            <div className="mb-1 text-xs text-slate-500">แบบสำเร็จ (กดเพื่อใช้ขนาดนี้)</div>
+            <div className="flex flex-wrap gap-1.5">
+              {tpls.map((t) => (
+                <span key={(t.system ? "s:" : "u:") + t.name} className={`inline-flex items-center rounded-lg border text-xs ${sameTpl(t) ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-700"}`}>
+                  <button type="button" onClick={() => applyTpl(t)} className="px-2 py-1 text-left" title={templateSize(t)}>
+                    <span className="block font-medium">{t.name}{!t.system && <span className="ml-1 font-normal text-emerald-600">ของเรา</span>}</span>
+                    <span className="block text-[11px] text-slate-500">{templateSize(t)}</span>
+                  </button>
+                  {!t.system && onDeleteTemplate && <button type="button" onClick={() => onDeleteTemplate(t)} className="px-1.5 text-slate-400 hover:text-rose-600" aria-label={`ลบแบบ ${t.name}`}><Icon name="x" /></button>}
+                </span>
+              ))}
+            </div>
+            {onSaveTemplate && (tplName == null
+              ? <button type="button" onClick={() => setTplName("")} className="mt-1.5 text-xs text-blue-600 hover:underline">+ บันทึกขนาดตอนนี้เป็นแบบของเรา</button>
+              : <div className="mt-1.5 flex gap-1.5">
+                  <input autoFocus className={`${inp} h-8`} value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="ชื่อแบบ เช่น ตู้ขาวห้องนอน (ชื่อซ้ำ = บันทึกทับ)" />
+                  <button type="button" className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white disabled:opacity-50" disabled={!tplName.trim()}
+                    onClick={() => { onSaveTemplate({ name: tplName.trim(), kind: v.kind as "case" | "box", width: Number(v.width) || 0.5, depth: Number(v.depth) || 0.3, height: Number(v.height) || 0.3, levels: Number(v.levels) || 1, color: v.color ?? null }); setTplName(null); }}>บันทึกแบบ</button>
+                  <button type="button" className="h-8 rounded-lg px-2 text-xs text-slate-500" onClick={() => setTplName(null)}>ยกเลิก</button>
+                </div>)}
+          </div>
+        )}
+        {v.kind === "furniture" && (
+          <label className="col-span-2 text-xs text-slate-500">แบบ
+            <select className={inp} value={furnStyle(v.style)} onChange={(e) => {
+              const st = furnStyle(e.target.value), d = FURNITURE[st], prev = FURNITURE[furnStyle(v.style)];
+              setV((p) => ({ ...p, style: st, ...(p.id ? {} : { width: d.w, depth: d.d, height: d.h }), name: !p.name || p.name === prev.label ? d.label : p.name }));
+            }}>
+              {FURNITURE_STYLES.map((st) => <option key={st} value={st}>{FURNITURE[st].label}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="col-span-2 text-xs text-slate-500">ชื่อ{v.kind === "furniture" ? "" : label}
           <input autoFocus className={inp} value={v.name ?? ""} onChange={(e) => set("name", e.target.value)} placeholder={v.kind === "room" ? "เช่น ห้องนอน" : v.kind === "case" ? "เช่น A" : "เช่น 01"} />
         </label>
         {v.kind === "case" && (
@@ -139,7 +183,7 @@ export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete 
             <input className={inp} type="number" min="1" max="30" value={v.levels ?? 5} onChange={(e) => set("levels", Number(e.target.value))} />
           </label>
         )}
-        {v.kind !== "room" && (
+        {v.kind !== "room" && !part && v.kind !== "furniture" && (
           <label className={`${v.kind === "case" ? "" : "col-span-2"} text-xs text-slate-500`}>อยู่ที่
             <select className={inp} value={where} onChange={(e) => {
               const val = e.target.value;
@@ -158,7 +202,7 @@ export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete 
           </label>
         )}
         <div className="col-span-2 grid grid-cols-3 gap-2">
-          {numIn("width", "กว้าง (ม.)")}{numIn("depth", "ลึก (ม.)")}{v.kind !== "room" ? numIn("height", "สูง (ม.)") : <span />}
+          {numIn("width", part ? "ยาว (ม.)" : "กว้าง (ม.)")}{numIn("depth", part ? "หนา (ม.)" : "ลึก (ม.)")}{v.kind !== "room" ? numIn("height", v.kind === "window" ? "สูงบานหน้าต่าง (ม.)" : "สูง (ม.)") : <span />}
         </div>
         {v.kind !== "room" && (
           <div className="col-span-2">

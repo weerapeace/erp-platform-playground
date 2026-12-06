@@ -3,11 +3,12 @@
  *
  * วาด: พื้นห้อง · ตู้หนังสือเปิดหน้า (ข้าง/หลัง/หลังคา/แผ่นชั้น) + สันหนังสือเรียงในแต่ละชั้น (สีตามชุด)
  *      กล่อง (วางพื้น หรือบนชั้นของตู้) · ป้ายลอยเหนือตู้/กล่อง = ชื่อ + ชุดที่อยู่ข้างใน
- * รหัสที่กดได้ (pick): c:<ตู้> · c:<ตู้>:<ชั้น> · x:<กล่อง>  ·  ลากย้าย (โหมดจัดผัง) dragId = id ของตู้/กล่อง
- * ป้ายส้ม (hits) = ที่ที่มีเรื่องที่ค้น (ข้อเสนอ 1)
+ *      รอบ 2 (2026-12-06): ผนัง · ประตู · หน้าต่าง · เฟอร์นิเจอร์ (เตียง โต๊ะ โซฟา …) ไว้กะตำแหน่ง
+ * รหัสที่กดได้ (pick): c:<ตู้> · c:<ตู้>:<ชั้น> · x:<กล่อง> · p:<ผนัง/ประตู/หน้าต่าง/เฟอร์นิเจอร์>  ·  ลากย้าย (โหมดจัดผัง) dragId = id
+ * ป้ายส้ม (hits) = ที่ที่มีเรื่องที่ค้น (ข้อเสนอ 1) · handles = จุดจับยืด/หด/หมุน (เครื่องมือ "ปรับขนาด") · multi = เลือกหลายชิ้น
  */
-import type { StageBox, StageLabel, StageModel, StagePlate } from "@/components/warehouse-3d/engine";
-import { BOX_COLOR, CASE_COLOR, booksAt, footprint, seriesOf, seriesTone, type BookPlace, type ShelfBook } from "@/lib/book-places";
+import type { StageBox, StageHandles, StageLabel, StageModel, StagePlate } from "@/components/warehouse-3d/engine";
+import { BOX_COLOR, CASE_COLOR, FURNITURE, WINDOW_SILL, booksAt, footprint, furnStyle, isPart, seriesOf, seriesTone, type BookPlace, type ShelfBook } from "@/lib/book-places";
 
 const T = 0.02;        // ความหนาไม้
 const BASE = 0.06;     // ฐานตู้
@@ -16,32 +17,51 @@ const shade = (hex: string, k: number) => {
   return `#${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => f(c).toString(16).padStart(2, "0")).join("")}`;
 };
 
-export type ShelfSel = { kind: "case"; id: string; level: number } | { kind: "box"; id: string } | null;
+export type ShelfSel = { kind: "case"; id: string; level: number } | { kind: "box"; id: string } | { kind: "part"; id: string } | null;
 
 export function caseLevelH(p: BookPlace) { return (p.height - BASE - T) / Math.max(1, p.levels); }
 
+/** ตัวช่วยวางกล่องย่อยในพิกัดของชิ้น (หมุนตาม rot ของชิ้น) */
+function adder(p: BookPlace, out: StageBox[], base: Partial<StageBox>) {
+  const W = p.width, D = p.depth;
+  return (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra: Partial<StageBox> = {}) => {
+    let x = lx, y = ly, w = lw, d = ld;
+    if (p.rot === 1) { x = D - (ly + ld); y = lx; w = ld; d = lw; }
+    else if (p.rot === 2) { x = W - (lx + lw); y = D - (ly + ld); }
+    else if (p.rot === 3) { x = ly; y = W - (lx + lw); w = ld; d = lw; }
+    out.push({ x: p.pos_x + x, y: p.pos_y + y, z: lz, w: Math.max(w, 0.005), d: Math.max(d, 0.005), h: Math.max(lh, 0.005), color, edges: false, ...base, ...extra });
+  };
+}
+
 export function roomModel(room: BookPlace, places: BookPlace[], books: ShelfBook[], o: {
-  editable: boolean; sel: ShelfSel; hits: Set<string>; multi?: string[];
+  editable: boolean; sel: ShelfSel; hits: Set<string>; multi?: string[]; handles?: boolean; boxSelect?: boolean;
 }): StageModel {
   const boxes: StageBox[] = [], plates: StagePlate[] = [], labels: StageLabel[] = [];
   const inRoom = places.filter((p) => p.is_active && p.parent_id === room.id && p.kind !== "room");
   plates.push({ x: 0, y: 0, z: 0, w: room.width, d: room.depth, color: "#E8E5DC", grid: true });
-  // ผนังเตี้ยด้านหลัง/ซ้าย ให้รู้ขอบห้อง
+  // ผนังเตี้ยด้านหลัง/ซ้าย ให้รู้ขอบห้อง (ห้องที่วาดผนังเองแล้วก็ยังมี — บางมาก ไม่บัง)
   boxes.push({ x: -0.06, y: -0.06, z: 0, w: room.width + 0.12, d: 0.06, h: 0.5, color: "#F1EFE8", edges: true, fade: "n" });
   boxes.push({ x: -0.06, y: 0, z: 0, w: 0.06, d: room.depth, h: 0.5, color: "#F1EFE8", edges: true, fade: "w" });
 
   const draggables: StageModel["draggables"] = [];
+  let handles: StageHandles | null = null;
+  const single = !o.multi || o.multi.length < 2;
   for (const p of inRoom) {
     const { w, d } = footprint(p);
     const sel = (o.sel?.id === p.id) || !!o.multi?.includes(p.id);
     const hit = o.hits.has(p.id);
     if (p.kind === "case") drawCase(p, books, places, boxes, labels, o, sel, hit);
-    else drawBox(p, p.pos_x, p.pos_y, 0, w, d, p.height, books, boxes, labels, sel, hit, true);
-    if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w, d, z: p.kind === "case" ? p.height : p.height });
+    else if (p.kind === "box") drawBox(p, p.pos_x, p.pos_y, 0, w, d, p.height, books, boxes, labels, sel, hit, true);
+    else if (p.kind === "furniture") drawFurniture(p, boxes, labels, sel);
+    else drawPart(p, boxes, sel);
+    if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w, d, z: isPart(p.kind) && p.kind === "window" ? WINDOW_SILL + p.height : p.height });
+    if (o.editable && o.handles && single && o.sel?.id === p.id) {
+      handles = { id: p.id, x: p.pos_x, y: p.pos_y, w, d, z: p.kind === "window" ? WINDOW_SILL : 0, h: p.height, edges: isPart(p.kind) ? (p.rot % 2 ? ["n", "s"] : ["e", "w"]) : ["n", "s", "e", "w"], rotate: true, min: 0.1 };
+    }
   }
   return {
     viewKey: `room:${room.id}`, area: { w: room.width, d: room.depth, h: room.height },
-    boxes, plates, labels, draggables, editable: o.editable, snap: 0.1, boxSelect: false,
+    boxes, plates, labels, draggables, editable: o.editable, snap: 0.05, boxSelect: !!o.boxSelect, handles,
     group: o.multi && o.multi.length > 1 ? o.multi : undefined,
   };
 }
@@ -49,13 +69,7 @@ export function roomModel(room: BookPlace, places: BookPlace[], books: ShelfBook
 function drawCase(p: BookPlace, books: ShelfBook[], places: BookPlace[], out: StageBox[], labels: StageLabel[], o: { sel: ShelfSel; hits: Set<string> }, sel: boolean, hit: boolean) {
   const W = p.width, D = p.depth, H = p.height, c = p.color || CASE_COLOR, lvH = caseLevelH(p);
   const pick = `c:${p.id}`;
-  const add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra: Partial<StageBox> = {}) => {
-    let x = lx, y = ly, w = lw, d = ld;
-    if (p.rot === 1) { x = D - (ly + ld); y = lx; w = ld; d = lw; }
-    else if (p.rot === 2) { x = W - (lx + lw); y = D - (ly + ld); }
-    else if (p.rot === 3) { x = ly; y = W - (lx + lw); w = ld; d = lw; }
-    out.push({ x: p.pos_x + x, y: p.pos_y + y, z: lz, w: Math.max(w, 0.005), d: Math.max(d, 0.005), h: Math.max(lh, 0.005), color, edges: false, pick, dragId: p.id, ...extra });
-  };
+  const add = adder(p, out, { pick, dragId: p.id });
   // โครงตู้
   add(0, 0, 0, W, T, H, shade(c, -0.1));
   add(0, 0, 0, T, D, H, c, { edges: true }); add(W - T, 0, 0, T, D, H, c, { edges: true });
@@ -96,4 +110,52 @@ function drawBox(p: BookPlace, x: number, y: number, z: number, w: number, d: nu
   out.push({ x: x + w / 2 - 0.03, y, z: z + h, w: 0.06, d, h: 0.004, color: shade(c, -0.25), edges: false, pick: `x:${p.id}`, dragId: drag ? p.id : undefined });
   const n = books.filter((b) => b.place_id === p.id).length;
   labels.push({ text: `กล่อง ${p.name}${n ? ` · ${n} เล่ม` : " · ว่าง"}`, x: x + w / 2, y: y + d / 2, z: z + h + 0.18, size: 0.85, bg: hit ? "#FAC775" : "#FFFFFF" });
+}
+
+/** ผนัง / ประตู / หน้าต่าง (ความยาวตาม width · หนาตาม depth) */
+function drawPart(p: BookPlace, out: StageBox[], sel: boolean) {
+  const add = adder(p, out, { pick: `p:${p.id}`, dragId: p.id });
+  const W = p.width, D = p.depth, H = p.height, ol = sel ? "sel" as const : null;
+  if (p.kind === "wall") { add(0, 0, 0, W, D, H, p.color || "#E9E6DF", { edges: true, outline: ol }); return; }
+  if (p.kind === "door") {
+    const c = p.color || "#A87C4F";
+    add(0, 0, 0, 0.05, D, H, shade(c, -0.25), { edges: true }); add(W - 0.05, 0, 0, 0.05, D, H, shade(c, -0.25), { edges: true });
+    add(0, 0, H - 0.05, W, D, 0.05, shade(c, -0.25), { edges: true });
+    add(0.05, D * 0.3, 0, W - 0.1, D * 0.4, H - 0.05, c, { edges: true, outline: ol });
+    add(W - 0.18, D * 0.3 - 0.03, H * 0.48, 0.08, D * 0.4 + 0.06, 0.03, "#D3D1C7");   // ลูกบิด
+    return;
+  }
+  const c = p.color || "#5F5E5A", z0 = WINDOW_SILL;
+  add(0, 0, z0, W, D, 0.05, c, { edges: true }); add(0, 0, z0 + H - 0.05, W, D, 0.05, c, { edges: true });
+  add(0, 0, z0, 0.05, D, H, c, { edges: true }); add(W - 0.05, 0, z0, 0.05, D, H, c, { edges: true });
+  add(W / 2 - 0.02, D * 0.4, z0, 0.04, D * 0.2, H, c);
+  add(0.05, D * 0.45, z0 + 0.05, W - 0.1, D * 0.1, H - 0.1, "#B5D4F4", { opacity: 0.45, outline: ol });
+}
+
+/** เฟอร์นิเจอร์ไว้กะตำแหน่ง (รูปทรงง่าย ๆ ตามแบบ) */
+function drawFurniture(p: BookPlace, out: StageBox[], labels: StageLabel[], sel: boolean) {
+  const st = furnStyle(p.style), c = p.color || FURNITURE[st].color;
+  const add = adder(p, out, { pick: `p:${p.id}`, dragId: p.id });
+  const W = p.width, D = p.depth, H = p.height, ol = sel ? "sel" as const : null;
+  const legs = (top: number, col: string) => { const l = 0.05; for (const [x, y] of [[0, 0], [W - l, 0], [0, D - l], [W - l, D - l]]) add(x, y, 0, l, l, top, col); };
+  if (st === "bed") {
+    add(0, 0, 0, W, D, H * 0.55, shade(c, -0.2), { edges: true });
+    add(0.03, 0.12, H * 0.55, W - 0.06, D - 0.15, H * 0.45, "#FFFFFF", { edges: true, outline: ol });
+    add(0, 0, 0, W, 0.08, Math.max(H + 0.45, 0.9), shade(c, -0.35), { edges: true });
+    add(W * 0.1, 0.16, H, W * 0.8, 0.35, 0.1, "#F1EFE8");
+  } else if (st === "desk" || st === "table") {
+    add(0, 0, H - 0.04, W, D, 0.04, c, { edges: true, outline: ol }); legs(H - 0.04, shade(c, -0.3));
+  } else if (st === "chair") {
+    add(0, 0, 0.42, W, D, 0.05, c, { edges: true, outline: ol }); legs(0.42, shade(c, -0.3)); add(0, 0, 0.47, W, 0.05, Math.max(0.1, H - 0.47), c, { edges: true });
+  } else if (st === "sofa") {
+    add(0, 0, 0, W, D, 0.42, c, { edges: true, outline: ol }); add(0, 0, 0.42, W, 0.22, Math.max(0.1, H - 0.42), shade(c, -0.15), { edges: true });
+    add(0, 0, 0.42, 0.16, D, 0.2, shade(c, -0.1), { edges: true }); add(W - 0.16, 0, 0.42, 0.16, D, 0.2, shade(c, -0.1), { edges: true });
+  } else if (st === "tv") {
+    add(0, 0, 0, W, D, H, shade(c, 0.3), { edges: true, outline: ol }); add(W * 0.1, D * 0.4, H, W * 0.8, 0.05, W * 0.45, "#2C2C2A", { edges: true });
+  } else {
+    add(0, 0, 0, W, D, H, c, { edges: true, outline: ol });
+    if (st === "cabinet") add(W / 2 - 0.005, D - 0.002, 0.05, 0.01, 0.004, H - 0.1, shade(c, -0.4));
+  }
+  const f = footprint(p);
+  labels.push({ text: p.name || FURNITURE[st].label, x: p.pos_x + f.w / 2, y: p.pos_y + f.d / 2, z: Math.max(H, st === "bed" ? 0.95 : 0) + 0.12, size: 0.7, color: "#5F5E5A" });
 }

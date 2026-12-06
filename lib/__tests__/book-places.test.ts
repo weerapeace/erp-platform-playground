@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPlaceAt, descendants, freeSpot, locationText, matchSpine, nextPlaceName, normPlace, seriesOf, sortShelf, type BookPlace, type ShelfBook } from "@/lib/book-places";
+import { alignPlaces, canPlaceAt, descendants, gapsAround, parseTemplates, placeTitle, freeSpot, locationText, matchSpine, nextPlaceName, normPlace, seriesOf, sortShelf, type BookPlace, type ShelfBook } from "@/lib/book-places";
 import { roomModel } from "@/components/book-library/shelf-3d-model";
 
 const P = (o: Partial<BookPlace>): BookPlace => normPlace({ id: "x", kind: "case", name: "", is_active: true, ...o } as Record<string, unknown>);
@@ -44,5 +44,28 @@ describe("book-places", () => {
     expect(m.boxes.some((b) => b.pick === "x:x1")).toBe(true);
     expect(m.labels.some((l) => l.text === "ตู้ A")).toBe(true);
     expect(m.draggables.map((d) => d.id)).toEqual(["a"]);
+  });
+  it('รอบ 2: ผนัง/ประตูไม่ชน · เฟอร์นิเจอร์ชน · วาดได้', () => {
+    const wall = P({ id: 'w', kind: 'wall', name: 'ผนัง 1', parent_id: 'r', pos_x: 0, pos_y: -0.05, width: 4, depth: 0.1, height: 2.6 });
+    const bed = P({ id: 'f', kind: 'furniture', style: 'bed', name: '', parent_id: 'r', pos_x: 2, pos_y: 1, width: 1.6, depth: 2 });
+    const all = [...places, wall, bed];
+    expect(canPlaceAt(wall, 0, -0.05, room, all)).toBe(true);
+    expect(canPlaceAt(P({ id: 'd', kind: 'door', parent_id: 'r', width: 0.8, depth: 0.12 }), 0.2, 0, room, all)).toBe(true);
+    expect(canPlaceAt(bed, 0.5, 0, room, all)).toBe(false);
+    expect(placeTitle(bed)).toBe('เตียง');
+    const m = roomModel(room, all, [], { editable: true, sel: { kind: 'part', id: 'f' }, hits: new Set(), handles: true });
+    expect(m.boxes.some((b) => b.pick === 'p:w')).toBe(true);
+    expect(m.handles?.id).toBe('f');
+    expect(m.labels.some((l) => l.text === 'เตียง')).toBe(true);
+  });
+  it('รอบ 2: จัดแนว + เว้นเท่ากัน + ระยะรอบตัว + แบบสำเร็จ', () => {
+    const a = P({ id: 'a1', kind: 'case', parent_id: 'r', pos_x: 0, pos_y: 0.5, width: 1, depth: 0.3 });
+    const b = P({ id: 'b1', kind: 'case', parent_id: 'r', pos_x: 1.5, pos_y: 0, width: 1, depth: 0.3 });
+    const c = P({ id: 'c1', kind: 'case', parent_id: 'r', pos_x: 3, pos_y: 1, width: 1, depth: 0.3 });
+    expect(alignPlaces([a, b, c], 'back')).toEqual([{ id: 'a1', pos_x: 0, pos_y: 0 }, { id: 'c1', pos_x: 3, pos_y: 0 }]);
+    const sp = alignPlaces([P({ ...a, pos_y: 0 }), P({ ...b, pos_x: 1.2, pos_y: 0 }), P({ ...c, pos_y: 0 })], 'spread-x');
+    expect(sp).toEqual([{ id: 'b1', pos_x: 1.5, pos_y: 0 }]);
+    expect(gapsAround({ x: 1, y: 0, w: 0.5, d: 0.3 }, room, [a, P({ ...b, pos_y: 0 })])).toEqual({ left: 1, right: 0, back: 0, front: 2.7 });
+    expect(parseTemplates([{ name: 'x', kind: 'case', width: 1, depth: 0.3, height: 2, levels: 4 }, { name: '', kind: 'case' }, { name: 'y', kind: 'room' }])?.length).toBe(1);
   });
 });
