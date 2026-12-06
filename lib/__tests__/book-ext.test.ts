@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodePairCode, encodePairCode, isExtTokenShape } from "@/lib/book-ext";
-import { bestBooks, decodePair, missingInSeries, pickResult, seriesWithMissing, shopUrl, SHOPS, enabledShopIds } from "../../extensions/book-cover-chrome/match.js";
+import { bestBooks, decodePair, missingInSeries, pickResult, seriesWithMissing, shopUrl, SHOPS } from "../../extensions/book-cover-chrome/match.js";
 
 const TOKEN = "erp_ext_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6";
 
@@ -98,11 +98,6 @@ describe("ร้านหาปก — Yaakz (เพิ่ม 2026-12-06)", () =
     const y = SHOPS.find((s) => s.id === "yaakz")!;
     expect(shopUrl(y, "One Piece เล่ม 6")).toBe("https://www.yaakz.com/search?q=One%20Piece%20%E0%B9%80%E0%B8%A5%E0%B9%88%E0%B8%A1%206");
   });
-  it("เครื่องที่ติ๊กร้านไว้ก่อน v1.2 ได้ Yaakz เพิ่มเอง · ติ๊กออกหลังจากนั้นไม่เด้งกลับ", () => {
-    expect(enabledShopIds(undefined, undefined)).toContain("yaakz");
-    expect(enabledShopIds(["naiin"], undefined)).toEqual(["naiin", "yaakz"]);
-    expect(enabledShopIds(["naiin"], SHOPS.map((s) => s.id))).toEqual(["naiin"]);
-  });
   it("ป๊อปเติมปกใน ERP: รายชื่อที่ตั้งเองได้ Yaakz ต่อท้ายครั้งเดียว", async () => {
     const { addNewDefaultShops, DEFAULT_COVER_SHOPS } = await import("@/lib/book-cover-shops");
     const mine = [{ id: "naiin", label: "นายอินทร์", url: "https://www.naiin.com/search-result?title={q}" }];
@@ -111,3 +106,19 @@ describe("ร้านหาปก — Yaakz (เพิ่ม 2026-12-06)", () =
   });
 });
 
+describe("ตั้งร้านหาปก — ลำดับ + เปิด/ปิด เก็บในบัญชี (2026-12-06)", () => {
+  it("ยังไม่เคยตั้ง = ค่าเริ่มต้น · ตั้งแล้ว = ตามลำดับ · ปิด = ไม่อยู่ในรายการที่ใช้หา", async () => {
+    const m = await import("@/lib/book-cover-shops");
+    expect(m.resolveCoverShops(null)).toBe(m.DEFAULT_COVER_SHOPS);
+    const mine = m.moveShop(m.DEFAULT_COVER_SHOPS, 1, -1).map((s) => (s.id === "meb" ? { ...s, off: true } : s));
+    const pref = m.parseCoverShopPref(JSON.parse(JSON.stringify(m.coverShopPrefOf(mine))))!;
+    const ids = m.enabledCoverShops(m.resolveCoverShops(pref)).map((s) => s.id);
+    expect(ids[0]).toBe("yaakz");
+    expect(ids).not.toContain("meb");
+  });
+  it("ค่าผิดรูป = null · ย้ายเกินขอบ = เหมือนเดิม", async () => {
+    const m = await import("@/lib/book-cover-shops");
+    expect(m.parseCoverShopPref("x")).toBeNull();
+    expect(m.moveShop(m.DEFAULT_COVER_SHOPS, 0, -1)).toBe(m.DEFAULT_COVER_SHOPS);
+  });
+});

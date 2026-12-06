@@ -30,7 +30,6 @@ import { CoverFillModal, type FillBook } from "./cover-fill-modal";
 import { ExtensionModal } from "./extension-modal";
 import { useBookExt } from "./use-book-ext";
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
-import { BOOK_COVER_WEB_THB } from "@/lib/book-photo";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -251,7 +250,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
   }, [toast]);
 
   /**
-   * หารูปปก — ① Google Books (ฟรี) ก่อน ② ที่ยังไม่เจอ ถามก่อนว่าจะให้ AI ค้นร้านหนังสือไทยไหม (บอกจำนวน+ราคา)
+   * หารูปปก — Google Books (ฟรี) อย่างเดียว · ไม่ใช้ AI ค้นร้าน (เจ้าของสั่งเอาออก 2026-12-06)
+   *   ที่ยังไม่เจอ → บอกให้ใช้ "เติมปกเอง" / ส่วนเสริม Chrome (ฟรี)
    * all = หาใหม่ทุกเล่ม ทับปกเดิม (ใช้แก้ปกผิด) · series = เฉพาะชุดนั้น
    */
   const findCovers = useCallback(async (opts: { all?: boolean; series?: string } = {}) => {
@@ -261,19 +261,9 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
     if (opts.all && !confirm(`หาปกใหม่ทั้งหมด ${targets.length} เล่ม — ปกเดิมที่ผิดจะถูกทับ (เล่มที่หาไม่เจอจะคงปกเดิมไว้)\n\nยืนยัน?`)) return;
     const miss = await runCoverPass(targets, false, "Google");
     if (miss === null) { await load(); return; }
-    const gotFree = targets.length - miss.length;
-    let gotShop = 0;
-    if (miss.length > 0) {
-      const cost = Math.ceil(miss.length * BOOK_COVER_WEB_THB);
-      const ask = `Google เจอ ${gotFree} เล่ม · ยังไม่เจอ ${miss.length} เล่ม (การ์ตูนฉบับไทยมักไม่มีใน Google)\n\n`
-        + `ให้ AI ค้นจากร้านหนังสือไทยต่อไหม?\nค่าใช้จ่ายประมาณ ${cost} บาท (~${BOOK_COVER_WEB_THB} บาท/เล่ม) · ปกที่ชื่อ/เลขเล่มไม่ตรงจะไม่ใส่ให้`;
-      if (confirm(ask)) {
-        const miss2 = await runCoverPass(miss, true, "ร้านไทย");
-        if (miss2) gotShop = miss.length - miss2.length;
-      }
-    }
+    const got = targets.length - miss.length;
     await load();
-    toast.success(`หาปกเสร็จ — เจอ ${gotFree + gotShop} จาก ${targets.length} เล่ม${gotShop ? ` (ร้านไทย ${gotShop})` : ""}`);
+    toast.success(`หาปกเสร็จ — เจอ ${got} จาก ${targets.length} เล่ม${miss.length ? ` · ที่เหลือ ${miss.length} เล่ม ใช้ "เติมปกเอง" หรือส่วนเสริม Chrome (ฟรี)` : ""}`);
   }, [books, toast, load, runCoverPass]);
 
   /** เล่มที่ขาดในชุด → เพิ่มเป็น "อยากได้" (ย้อนกลับได้จากแจ้งผล) */

@@ -1,14 +1,19 @@
 /**
- * 🛒 ร้านที่ใช้ค้นปกเอง (ป๊อป "เติมปกเอง" ในคลังหนังสือ) — รายชื่อร้าน + ลิงก์ค้นหา + จำว่ากดร้านไหนบ่อย
+ * 🛒 ร้านที่ใช้หาปก (ป๊อป "เติมปกเอง" + ส่วนเสริม Chrome "หาทั้งชุด") — รายชื่อร้าน + ลำดับ + เปิด/ปิด
  *
  * ทำไมไม่ให้เซิร์ฟเวอร์ค้นร้านเอง: ร้านหลัก (นายอินทร์ ฯลฯ) โหลดผลค้นด้วยสคริปต์ในเบราว์เซอร์ · บางร้านบล็อกเมื่อเข้าถี่
  * (ลองแล้ว 2026-12-05) → ให้ผู้ใช้เปิดหน้าค้นในแท็บใหม่ (ชื่อเล่มใส่ให้แล้ว) แล้วลากรูป/วางลิงก์กลับมา
  *
- * เก็บในเครื่องผู้ใช้ (localStorage) เหมือน lib/recent-picks — เป็นความชอบส่วนตัว ไม่ใช่ข้อมูลบริษัท
+ * ค่าตั้ง (2026-12-06 เจ้าของเลือก): เก็บในบัญชี (user_ui_prefs key "book_cover_shops" ผ่าน useUserPref) → ทุกเครื่องเหมือนกัน
+ *   และส่วนเสริมอ่านค่าเดียวกัน (lib/book-cover-shops-server.ts) · เรียงตามที่ผู้ใช้ตั้ง (ไม่เรียงตามที่กดบ่อยแล้ว)
+ *   off = ไม่ต้องหาร้านนี้ (ซ่อนปุ่ม · ส่วนเสริมข้าม) · ไม่ใช้ AI หาปก
  * คู่มือ: docs/book-library-import.md
  */
 
-export type CoverShop = { id: string; label: string; /** ลิงก์ค้นหา · {q} = คำค้น */ url: string };
+export type CoverShop = { id: string; label: string; /** ลิงก์ค้นหา · {q} = คำค้น */ url: string; /** true = ไม่ต้องหาร้านนี้ */ off?: boolean };
+/** ค่าที่เก็บในบัญชี — seen = ร้านค่าเริ่มต้นที่เคยเห็นตอนบันทึก (ร้านที่เพิ่มทีหลังจะต่อท้ายให้ครั้งเดียว) */
+export type CoverShopPref = { shops: CoverShop[]; seen: string[] };
+export const COVER_SHOP_PREF_KEY = "book_cover_shops";
 
 export const DEFAULT_COVER_SHOPS: CoverShop[] = [
   { id: "naiin", label: "นายอินทร์", url: "https://www.naiin.com/search-result?title={q}" },
@@ -19,6 +24,7 @@ export const DEFAULT_COVER_SHOPS: CoverShop[] = [
   { id: "gimg", label: "รูปภาพ Google", url: "https://www.google.com/search?tbm=isch&q={q}" },
 ];
 
+/** ค่าเก่าในเครื่อง (ก่อนย้ายไปเก็บในบัญชี) — อ่านครั้งแรกเพื่อย้ายมา */
 const SHOPS_KEY = "book-cover-shops:v1";
 const USES_KEY = "book-cover-shop-uses:v1";
 /** ร้านค่าเริ่มต้นที่เครื่องนี้เคยเห็นแล้ว — ร้านที่เพิ่มทีหลัง (เช่น Yaakz) จะต่อท้ายรายชื่อที่ผู้ใช้ตั้งเองให้ครั้งเดียว · ลบออกแล้วไม่เด้งกลับ */
@@ -53,7 +59,7 @@ export function cleanShops(raw: unknown): CoverShop[] | null {
     const label = String(o.label ?? "").trim().slice(0, 30);
     const url = String(o.url ?? "").trim().slice(0, 400);
     if (!label || !/^https?:\/\//i.test(url)) continue;
-    out.push({ id: String(o.id ?? "").trim() || `c${out.length}${Date.now().toString(36)}`, label, url });
+    out.push({ id: String(o.id ?? "").trim() || `c${out.length}${Date.now().toString(36)}`, label, url, ...(o.off === true ? { off: true } : {}) });
     if (out.length >= 12) break;
   }
   return out;
@@ -62,24 +68,47 @@ export function cleanShops(raw: unknown): CoverShop[] | null {
 const read = (k: string): unknown => { try { return JSON.parse(localStorage.getItem(k) ?? "null"); } catch { return null; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* เครื่องไม่ให้เก็บ = ใช้ค่าเริ่มต้น */ } };
 
-export function loadCoverShops(): CoverShop[] {
-  const c = cleanShops(read(SHOPS_KEY));
-  if (!c || !c.length) return DEFAULT_COVER_SHOPS;
-  const merged = addNewDefaultShops(c, read(SEEN_KEY));
-  if (merged.length !== c.length) saveCoverShops(merged);
-  write(SEEN_KEY, DEFAULT_COVER_SHOPS.map((s) => s.id));
-  return merged;
-}
-
-/** ต่อร้านค่าเริ่มต้นที่ยังไม่เคยเห็นท้ายรายชื่อที่ผู้ใช้ตั้งเอง (seen ว่าง = เครื่องที่ตั้งไว้ก่อนมี Yaakz) */
+/** ต่อร้านค่าเริ่มต้นที่ยังไม่เคยเห็นท้ายรายชื่อที่ผู้ใช้ตั้งเอง (seen ว่าง = ตั้งไว้ก่อนมี Yaakz) · ลบออกแล้วไม่เด้งกลับ */
 export function addNewDefaultShops(shops: CoverShop[], seen: unknown): CoverShop[] {
   const known = new Set(Array.isArray(seen) ? seen.map(String) : SEEN_BEFORE_V2);
   const have = new Set(shops.map((s) => s.id));
   const add = DEFAULT_COVER_SHOPS.filter((d) => !known.has(d.id) && !have.has(d.id));
   return add.length ? [...shops, ...add].slice(0, 12) : shops;
 }
-export function saveCoverShops(shops: CoverShop[]): void { write(SHOPS_KEY, shops); }
-export function resetCoverShops(): void { try { localStorage.removeItem(SHOPS_KEY); } catch { /* ignore */ } }
+
+/** ตรวจค่าที่อ่านจากบัญชี (ผิดรูป = null) */
+export function parseCoverShopPref(raw: unknown): CoverShopPref | null {
+  const o = (raw ?? null) as { shops?: unknown; seen?: unknown } | null;
+  if (!o || typeof o !== "object") return null;
+  const shops = cleanShops(o.shops);
+  if (!shops) return null;
+  return { shops, seen: Array.isArray(o.seen) ? o.seen.map(String).slice(0, 50) : SEEN_BEFORE_V2 };
+}
+
+/** รายชื่อร้านที่ใช้จริง (ทุกร้าน ทั้งเปิด/ปิด ตามลำดับที่ตั้ง) · ยังไม่เคยตั้ง = ค่าเริ่มต้น */
+export function resolveCoverShops(pref: CoverShopPref | null): CoverShop[] {
+  if (!pref || !pref.shops.length) return DEFAULT_COVER_SHOPS;
+  return addNewDefaultShops(pref.shops, pref.seen);
+}
+/** เฉพาะร้านที่เปิดไว้ ตามลำดับ */
+export const enabledCoverShops = (shops: CoverShop[]): CoverShop[] => shops.filter((s) => !s.off);
+/** ค่าที่จะบันทึกลงบัญชี */
+export const coverShopPrefOf = (shops: CoverShop[]): CoverShopPref => ({ shops: cleanShops(shops) ?? [], seen: DEFAULT_COVER_SHOPS.map((s) => s.id) });
+
+/** ค่าเก่าที่เคยตั้งไว้ในเครื่อง (ก่อน 2026-12-06) — null = ไม่มี */
+export function loadLegacyLocalShops(): CoverShop[] | null {
+  const c = cleanShops(read(SHOPS_KEY));
+  return c && c.length ? addNewDefaultShops(c, read(SEEN_KEY)) : null;
+}
+
+/** ย้ายร้านขึ้น/ลง 1 ช่อง */
+export function moveShop(shops: CoverShop[], i: number, dir: -1 | 1): CoverShop[] {
+  const j = i + dir;
+  if (i < 0 || j < 0 || i >= shops.length || j >= shops.length) return shops;
+  const n = shops.slice();
+  [n[i], n[j]] = [n[j], n[i]];
+  return n;
+}
 
 export function loadShopUses(): Record<string, number> {
   const u = read(USES_KEY);

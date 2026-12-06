@@ -46,14 +46,13 @@
     </div>
     <div id="pGrid" class="grid" hidden></div>
     <div id="pRead" class="read" hidden></div>
-    <button id="pAi" hidden>ให้ AI อ่านปกนี้ (~0.05 บาท)</button>
     <label class="mut" for="pBook">ใส่ให้เล่ม</label>
     <select id="pBook"></select>
     <input id="pFind" placeholder="ค้นเล่มอื่นในคลัง (พิมพ์ชื่อ/เลขเล่ม)">
     <div id="pState" class="msg"></div>
     <button id="pSave" class="pri" disabled>ใส่ปกให้เล่มนี้</button>
     <button id="pUndo" hidden>ย้อนกลับ</button>
-    <p class="mut small">คลิกขวาที่รูปไหนก็ได้ → "ใช้เป็นปกหนังสือ…" ใช้ได้กับทุกเว็บ · จับคู่จากชื่อหน้า/ชื่อรูปก่อน (ฟรี) ถ้าไม่เจอค่อยกดให้ AI อ่าน</p>
+    <p class="mut small">คลิกขวาที่รูปไหนก็ได้ → "ใช้เป็นปกหนังสือ…" ใช้ได้กับทุกเว็บ · จับคู่จากชื่อหน้า/ชื่อรูป (ฟรี ไม่ใช้ AI) ไม่เจอเลือกเล่มเองได้</p>
   </div>
 
   <div data-pane="series" hidden>
@@ -74,7 +73,7 @@
   </div>
 
   <div data-pane="settings" hidden>
-    <div class="mut">ร้านที่ใช้ตอนหาทั้งชุด (เรียงตามลำดับที่ลอง)</div>
+    <div class="mut">ร้านที่ใช้ตอนหาทั้งชุด (เรียงตามลำดับที่ลอง) — ตั้งลำดับ/เปิดปิดที่ ERP: ป๊อป "เติมปก" > ตั้งร้าน</div>
     <div id="shopList"></div>
     <hr>
     <div id="connInfo" class="mut"></div>

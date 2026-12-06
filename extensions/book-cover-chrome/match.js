@@ -11,16 +11,6 @@ export const SHOPS = [
   { id: "meb", label: "MEB", url: "https://www.mebmarket.com/index.php?action=search_book&type=book_name&search={q}" },
 ];
 
-/**
- * ร้านที่เปิดให้หาทั้งชุด · shops = ที่ผู้ใช้ติ๊กไว้ (ไม่มี = ทุกร้าน) · known = ร้านที่มีตอนติ๊ก
- * ร้านที่เพิ่มทีหลัง (ไม่อยู่ใน known) เปิดให้เอง — เครื่องที่ติ๊กไว้ก่อน v1.2 ไม่มี known = ถือว่ารู้จักแค่ 3 ร้านเดิม
- */
-export function enabledShopIds(shops, known) {
-  if (!Array.isArray(shops)) return SHOPS.map((s) => s.id);
-  const k = new Set(Array.isArray(known) ? known : ["naiin", "seed", "meb"]);
-  return [...new Set([...shops, ...SHOPS.filter((s) => !k.has(s.id)).map((s) => s.id)])];
-}
-
 export const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9฀-๿぀-ヿ一-鿿]/gi, "");
 
 export function titleAccepts(cand, expected, volume) {

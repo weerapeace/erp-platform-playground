@@ -4,7 +4,7 @@
  * - เมนูคลิกขวาที่รูป "ใช้เป็นปกหนังสือ…"
  * - หาปกทั้งชุด: เปิดหน้าค้นร้านในแท็บเบื้องหลังทีละเล่ม → อ่านผล → ตรวจชื่อ+เลขเล่ม → ใส่ปก · ย้อนกลับทั้งรอบได้
  */
-import { SHOPS, enabledShopIds, missingInSeries, pickResult, searchText, shopUrl, titleAccepts, baseName } from "./match.js";
+import { SHOPS, missingInSeries, pickResult, searchText, shopUrl, titleAccepts, baseName } from "./match.js";
 
 const ERP_TABS = ["https://isgtrading.com/*", "https://*.isgtrading.com/*", "https://erp-platform-playground.vercel.app/*", "http://localhost/*"];
 
@@ -130,14 +130,31 @@ async function tellErp(msg) {
   for (const t of tabs) chrome.tabs.sendMessage(t.id, msg).catch(() => undefined);
 }
 
-async function runSeries(series, enabledShops) {
+/**
+ * ร้านที่ใช้หาทั้งชุด = ที่ตั้งใน ERP (ลำดับ + เปิด/ปิด · op "shops") · ต่อ ERP ไม่ได้ = ร้านในตัว
+ * ร้านที่ส่วนเสริมไม่มีสิทธิ์เปิดอ่าน (ไม่อยู่ใน host_permissions เช่น รูปภาพ Google / ร้านที่เพิ่มเอง) = ข้าม
+ */
+async function loadShops() {
+  const r = await api("shops");
+  const list = Array.isArray(r.shops) && !r.error ? r.shops : SHOPS;
+  const shops = [], skipped = [];
+  for (const s of list) {
+    let ok = false;
+    try { ok = await chrome.permissions.contains({ origins: [new URL(s.url.replace("{q}", "x")).origin + "/*"] }); } catch { ok = false; }
+    (ok ? shops : skipped).push(ok ? s : s.label);
+  }
+  return { shops, skipped, fallback: list === SHOPS };
+}
+
+async function runSeries(series) {
   const cur = (await chrome.storage.local.get("run")).run;
   if (cur?.running) return { error: "กำลังหาชุดอื่นอยู่ — รอให้เสร็จหรือกดหยุดก่อน" };
   const j = await api("books");
   if (j.error) return { error: j.error };
   const targets = missingInSeries(j.books ?? [], series);
   if (targets.length === 0) return { error: "ชุดนี้มีปกครบแล้ว" };
-  const shops = SHOPS.filter((s) => enabledShops.includes(s.id));
+  const { shops } = await loadShops();
+  if (shops.length === 0) return { error: "ไม่มีร้านที่เปิดไว้ — ไปเปิดร้านที่ ERP (ป๊อปเติมปก > ตั้งร้าน)" };
   stopFlag = false;
   let run = await setRun({ series, running: true, startedAt: Date.now(), items: targets.map((b) => ({ id: b.id, label: b.volume ? `เล่ม ${b.volume}` : b.title, status: "wait" })) });
   void tellErp({ type: "run-start", series, total: targets.length });
@@ -190,10 +207,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     switch (msg?.type) {
       case "api": return api(msg.op, msg.body);
       case "run": {
-        const st = await chrome.storage.local.get(["shops", "shopsKnown"]);
-        void runSeries(msg.series, enabledShopIds(st.shops, st.shopsKnown)).then((r) => { if (r?.error) void tellErp({ type: "run-error", series: msg.series, error: r.error }); });
+        void runSeries(msg.series).then((r) => { if (r?.error) void tellErp({ type: "run-error", series: msg.series, error: r.error }); });
         return { ok: true };
       }
+      case "shops": return loadShops();
       case "stop": stopFlag = true; return { ok: true };
       case "undo-run": return undoRun();
       case "connected": return { ok: !!(await conn()) };

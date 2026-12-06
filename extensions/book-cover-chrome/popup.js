@@ -1,4 +1,4 @@
-import { SHOPS, enabledShopIds, aiText, bestBooks, decodePair, fileText, htmlImg, matchFromTexts, norm, seriesWithMissing } from "./match.js";
+import { bestBooks, decodePair, fileText, htmlImg, matchFromTexts, norm, seriesWithMissing } from "./match.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => new Promise((r) => chrome.runtime.sendMessage(msg, r));
@@ -48,7 +48,6 @@ document.querySelectorAll("nav button").forEach((b) => {
 // pic = รูปที่จะใช้ { image: ลิงก์ https | dataURL, alt: ชื่อที่ติดมากับรูป, kind: "page"|"grid"|"paste"|"pick", useTitle: ใช้ชื่อหน้าเว็บจับคู่ได้ไหม }
 let page = { title: "", url: "" };
 let pic = { image: "", alt: "", kind: "page", useTitle: true };
-let aiRead = "";            // ข้อความที่ AI อ่านได้ (รูปปัจจุบัน)
 let hit = { books: [], from: "", text: "" };
 let lastSave = null;
 
@@ -96,7 +95,6 @@ function fillBooks(list) {
 /** จับคู่ใหม่จากข้อความทุกแหล่งของรูปปัจจุบัน (ฟรี) → ใส่รายการเล่ม + บอกว่าอ่านจากไหน */
 function rematch() {
   const texts = [
-    { from: "AI อ่านจากปก", text: aiRead },
     { from: "ชื่อที่ติดมากับรูป", text: pic.alt },
     ...(pic.useTitle ? [{ from: "ชื่อหน้าเว็บ", text: page.title }] : []),
   ];
@@ -105,12 +103,9 @@ function rematch() {
   box.hidden = !pic.image;
   if (hit.books.length) {
     box.innerHTML = `จับคู่จาก<b> ${esc(hit.from)}</b>: “${esc(hit.text.slice(0, 120))}”`;
-  } else if (aiRead) {
-    box.innerHTML = `AI อ่านได้: “${esc(aiRead)}” — ไม่ตรงเล่มไหนในคลัง เลือกเล่มเองด้านล่าง`;
   } else {
-    box.innerHTML = pic.alt ? `ชื่อที่ติดมากับรูป: “${esc(pic.alt.slice(0, 120))}” — ไม่ตรงเล่มไหนในคลัง` : "รูปนี้ไม่มีชื่อติดมา — ให้ AI อ่าน หรือเลือกเล่มเองด้านล่าง";
+    box.innerHTML = pic.alt ? `ชื่อที่ติดมากับรูป: “${esc(pic.alt.slice(0, 120))}” — ไม่ตรงเล่มไหนในคลัง` : "รูปนี้ไม่มีชื่อติดมา — เลือกเล่มเองด้านล่าง";
   }
-  $("pAi").hidden = !pic.image || hit.books.length > 0 || !!aiRead;
   fillBooks(hit.books);
 }
 
@@ -125,7 +120,7 @@ function updateState() {
 }
 
 function setPic(next) {
-  pic = next; aiRead = "";
+  pic = next;
   if (pic.image) { $("pImg").src = pic.image; $("pImg").hidden = false; $("pNoImg").hidden = true; }
   else { $("pImg").hidden = true; $("pNoImg").hidden = false; }
   $("pFind").value = "";
@@ -227,17 +222,6 @@ $("pPaste").onclick = async () => {
   }
 };
 
-// ── ให้ AI อ่าน (เสียเงินเล็กน้อย · กดเองทุกครั้ง)
-$("pAi").onclick = async () => {
-  if (!pic.image) return;
-  $("pAi").disabled = true; $("pAi").textContent = "AI กำลังอ่านปก…";
-  const r = await api("ai_read", /^data:/.test(pic.image) ? { image: pic.image } : { image_url: pic.image });
-  $("pAi").disabled = false; $("pAi").textContent = "ให้ AI อ่านปกนี้ (~0.05 บาท)";
-  if (r.error) { msg($("pState"), r.error, "err"); return; }
-  aiRead = aiText(r.book ?? {}) || "(อ่านชื่อไม่ออก)";
-  rematch();
-};
-
 $("pBook").onchange = updateState;
 $("pFind").oninput = () => {
   const q = norm($("pFind").value);
@@ -313,13 +297,12 @@ $("sUndo").onclick = async () => {
 
 // ───────── ตั้งค่า
 async function initSettings() {
-  const { shops, shopsKnown } = await chrome.storage.local.get(["shops", "shopsKnown"]);
-  const on = new Set(enabledShopIds(shops, shopsKnown));
-  $("shopList").innerHTML = SHOPS.map((s) => `<label><input type="checkbox" value="${s.id}" ${on.has(s.id) ? "checked" : ""}> ${s.label}</label>`).join("");
-  $("shopList").onchange = () => {
-    const ids = [...$("shopList").querySelectorAll("input:checked")].map((i) => i.value);
-    void chrome.storage.local.set({ shops: ids, shopsKnown: SHOPS.map((s) => s.id) });
-  };
+  // ลำดับ + เปิด/ปิดร้าน ตั้งที่ ERP (ป๊อป "เติมปกเอง" > ตั้งร้าน) — ที่นี่แสดงอย่างเดียว
+  const r = await send({ type: "shops" });
+  if (r?.error) { $("shopList").textContent = r.error; return; }
+  $("shopList").innerHTML = (r.shops ?? []).map((s, i) => `<div>${i + 1}. ${esc(s.label)}</div>`).join("")
+    + (r.fallback ? `<div class="mut small">ยังอ่านค่าตั้งจาก ERP ไม่ได้ — ใช้ร้านในตัว</div>` : "")
+    + (r.skipped?.length ? `<div class="mut small">ข้าม (ส่วนเสริมเปิดเว็บนี้ไม่ได้): ${r.skipped.map(esc).join(", ")}</div>` : "");
 }
 $("unpair").onclick = async () => {
   if (!confirm("เลิกเชื่อม ERP ในเครื่องนี้?")) return;

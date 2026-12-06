@@ -3,11 +3,12 @@
 /**
  * 🖼 เติมปกเอง — ผู้ใช้หาปกเองจากร้าน แล้วเอากลับมาใส่ (ไม่เสียค่า AI)
  *
- * 1. ปุ่มร้าน = เปิดหน้าค้นของร้านในแท็บใหม่ (ใส่ชื่อชุด+เล่มให้แล้ว) · ร้านเรียงตามที่กดบ่อย · ตั้งเพิ่ม/ลบร้านได้
+ * 1. ปุ่มร้าน = เปิดหน้าค้นของร้านในแท็บใหม่ (ใส่ชื่อชุด+เล่มให้แล้ว) · "ตั้งร้าน" = เรียง ↑↓ · สวิตช์ปิด = ไม่ต้องหา (ซ่อนปุ่ม)
+ *    · เพิ่ม/แก้/ลบร้าน (ลบมีย้อนกลับ) · เก็บในบัญชี (useUserPref "book_cover_shops") ส่วนเสริม Chrome ใช้ลำดับเดียวกัน
  * 2. เอาปกกลับมา: ลากรูปมาวาง · คัดลอกรูปแล้ว Ctrl+V · วางลิงก์หน้าสินค้า/ลิงก์รูป (มือถือ: เลือกรูป หรือวางลิงก์)
  *    ลิงก์หน้าสินค้า → เซิร์ฟเวอร์อ่านชื่อ+ปก แล้วบอกว่าชื่อตรงกับเล่มไหม (ไม่ตรงยังใช้ได้ แต่มีป้ายเตือน)
  * 2.1 อ่านว่าเป็นเล่มไหน (รูปที่วาง/เลือกเอง): ฟรีก่อน = ชื่อที่ติดมากับรูปตอนคัดลอกจากเว็บ (alt) / ชื่อไฟล์
- *     → ไม่เจอค่อยกด "ให้ AI อ่าน" (~0.05 บาท · /api/book-library/read-photo) · ตรงเล่มอื่นในคิว = ปุ่ม "ใส่ให้เล่มนั้นแทน"
+ *     · ไม่ใช้ AI (เจ้าของสั่งเอาออก 2026-12-06) · ตรงเล่มอื่นในคิว = ปุ่ม "ใส่ให้เล่มนั้นแทน"
  *     ตัวจับคู่ = lib/book-cover-match (กฎเดียวกับส่วนเสริม Chrome)
  * 3. ไล่ทีละเล่ม: บันทึกแล้วไปเล่มถัดไปเอง · Enter = บันทึก · ← → = เล่มก่อน/ถัดไป · ข้ามได้
  *
@@ -26,12 +27,12 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useMediaQuery } from "@/lib/use-media-query";
 import {
-  bumpShopUse, cleanShops, coverSearchText, DEFAULT_COVER_SHOPS, loadCoverShops, loadShopUses,
-  resetCoverShops, saveCoverShops, shopSearchUrl, sortShopsByUse, type CoverShop,
+  COVER_SHOP_PREF_KEY, coverSearchText, coverShopPrefOf, DEFAULT_COVER_SHOPS, enabledCoverShops, loadLegacyLocalShops,
+  moveShop, parseCoverShopPref, resolveCoverShops, shopSearchUrl, type CoverShop, type CoverShopPref,
 } from "@/lib/book-cover-shops";
+import { useUserPref } from "@/lib/use-user-pref";
 import { fileToCover } from "./cover-image";
-import { aiText, fileText, htmlImg, matchFromTexts } from "@/lib/book-cover-match";
-import { pickCoverDraft, type BookPhotoDraft } from "@/lib/book-photo";
+import { fileText, htmlImg, matchFromTexts } from "@/lib/book-cover-match";
 
 export type FillBook = { id?: string; title: string; series: string; volume: string; cover_r2_key?: string | null };
 /** ปกที่ได้ — data = รูปที่ย่อแล้ว (ลาก/วาง/เลือกไฟล์) · url = ลิงก์รูปภายนอก (จากลิงก์ที่วาง) */
@@ -76,32 +77,33 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
   const phone = useMediaQuery("(max-width: 767px)");
   const [idx, setIdx] = useState(start);
   const [cand, setCand] = useState<PickedCover | null>(null);
-  const [busy, setBusy] = useState<"read" | "save" | "ai" | null>(null);
+  const [busy, setBusy] = useState<"read" | "save" | null>(null);
   const [link, setLink] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, string>>({});   // id → r2 key ที่ใส่ในรอบนี้
-  const [shops, setShops] = useState<CoverShop[]>(DEFAULT_COVER_SHOPS);
-  const [uses, setUses] = useState<Record<string, number>>({});
+  const [pref, setPref] = useUserPref<CoverShopPref | null>(COVER_SHOP_PREF_KEY, null, parseCoverShopPref);
+  const [legacy, setLegacy] = useState<CoverShop[] | null>(null);   // ค่าเก่าในเครื่อง (ก่อนเก็บในบัญชี)
+  const [draft, setDraft] = useState<CoverShop[] | null>(null);     // ระหว่างแก้ (กันแถวที่ยังพิมพ์ไม่ครบหาย)
   const [editShops, setEditShops] = useState(false);
   const [uriOver, setUriOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  // ชื่อที่ติดมากับรูป (ฟรี) + ผล AI ของรูปที่วาง/เลือกเอง
+  // ชื่อที่ติดมากับรูป (ฟรี) ของรูปที่วาง/เลือกเอง
   const [hint, setHint] = useState("");
-  const [aiRead, setAiRead] = useState("");
   const pasteHint = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const keepCand = useRef(false);
 
-  useEffect(() => { if (open) { setShops(loadCoverShops()); setUses(loadShopUses()); } }, [open]);
+  useEffect(() => { if (open) setLegacy(loadLegacyLocalShops()); }, [open]);
+  const shops = draft ?? (pref ? resolveCoverShops(pref) : legacy ?? DEFAULT_COVER_SHOPS);
   useEffect(() => { if (open) { setIdx(Math.min(Math.max(0, start), Math.max(0, queue.length - 1))); setSaved({}); } }, [open, start, queue.length]);
   // เปลี่ยนเล่ม = ล้างปกที่ยังไม่บันทึก
   useEffect(() => {
     if (keepCand.current) { keepCand.current = false; return; }   // "ใส่ให้เล่มนั้นแทน" = ย้ายเล่มโดยเก็บปกไว้
-    setCand(null); setLink(""); setMsg(null); setHint(""); setAiRead("");
+    setCand(null); setLink(""); setMsg(null); setHint("");
   }, [idx]);
 
   const book = queue[idx] ?? null;
   const q = book ? coverSearchText(book) : "";
-  const sortedShops = useMemo(() => sortShopsByUse(shops, uses), [shops, uses]);
+  const onShops = useMemo(() => enabledCoverShops(shops), [shops]);
   const pickMode = !!onPick;
   const left = queue.filter((b) => !(b.id && saved[b.id])).length;
 
@@ -114,7 +116,6 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
       const ph = pasteHint.current;
       setHint((Date.now() - ph.at < 3000 ? ph.text : "") || fileText(f.name));
       pasteHint.current = { text: "", at: 0 };
-      setAiRead("");
       setCand({ data, preview: data, matched: null, pageTitle: null });
     } catch (e) { setMsg((e as Error).message); }
   }, []);
@@ -175,25 +176,14 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
     return () => document.removeEventListener("paste", onPaste);
   }, [open, takeLink]);
 
-  // ── รูปที่วางเอง: เป็นเล่มไหน (ฟรีจากชื่อที่ติดมา → AI เมื่อกด)
+  // ── รูปที่วางเอง: เป็นเล่มไหน (ฟรีจากชื่อที่ติดมา)
   const own = !!cand?.data;
   const read = useMemo(() => (own
-    ? matchFromTexts([{ from: "AI อ่านจากปก", text: aiRead }, { from: "ชื่อที่ติดมากับรูป", text: hint }], queue)
-    : { books: [] as FillBook[], from: "", text: "" }), [own, aiRead, hint, queue]);
+    ? matchFromTexts([{ from: "ชื่อที่ติดมากับรูป", text: hint }], queue)
+    : { books: [] as FillBook[], from: "", text: "" }), [own, hint, queue]);
   const readTop = (read.books[0] ?? null) as FillBook | null;
   const readIdx = readTop ? queue.indexOf(readTop) : -1;
-  const readMatched: boolean | null = !own ? null : readIdx === idx ? true : (aiRead || hint) ? false : null;
-
-  const askAi = useCallback(async () => {
-    if (!cand?.data || busy) return;
-    setBusy("ai"); setMsg(null);
-    try {
-      const j = await post<{ books?: BookPhotoDraft[]; error: string | null }>("/api/book-library/read-photo", { image: cand.data });
-      if (j.error) { setMsg(j.error); return; }
-      setAiRead(aiText(pickCoverDraft(j.books ?? []) ?? {}) || "(อ่านชื่อไม่ออก)");
-    } catch (e) { setMsg((e as Error).message ?? "AI อ่านปกไม่สำเร็จ"); }
-    finally { setBusy(null); }
-  }, [cand, busy]);
+  const readMatched: boolean | null = !own ? null : readIdx === idx ? true : hint ? false : null;
 
   const moveCandTo = (i: number) => { if (i < 0 || i === idx) return; keepCand.current = true; setIdx(i); };
 
@@ -204,7 +194,7 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
     return -1;
   }, [queue]);
 
-  const close = useCallback(() => { setCand(null); setLink(""); setMsg(null); setEditShops(false); onClose(); }, [onClose]);
+  const close = useCallback(() => { setCand(null); setLink(""); setMsg(null); setEditShops(false); setDraft(null); onClose(); }, [onClose]);
 
   const skip = useCallback(() => { if (queue.length > 1) setIdx((i) => (i + 1) % queue.length); }, [queue.length]);
 
@@ -253,9 +243,20 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
     const url = shopSearchUrl(s, q);
     if (!url) { toast.error(`ลิงก์ของร้าน ${s.label} ไม่ถูกต้อง — กด "ตั้งร้าน" เพื่อแก้`); return; }
     window.open(url, "_blank", "noopener,noreferrer");
-    setUses(bumpShopUse(s.id));
   };
-  const setShopList = (list: CoverShop[]) => { const c = cleanShops(list) ?? []; setShops(list); saveCoverShops(c); };
+  /** เปลี่ยนรายชื่อร้าน = บันทึกลงบัญชี (พิมพ์ชื่อ/ลิงก์ รอหยุดพิมพ์ 0.6 วิ) · ส่วนเสริมใช้ค่าเดียวกัน */
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setShopList = (list: CoverShop[], typingNow = false) => {
+    setDraft(list);
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    if (typingNow) saveTimer.current = setTimeout(() => setPref(coverShopPrefOf(list)), 600);
+    else setPref(coverShopPrefOf(list));
+  };
+  const removeShop = (i: number) => {
+    const before = shops, gone = shops[i];
+    setShopList(shops.filter((_, j) => j !== i));
+    toast.undo(`ลบร้าน ${gone?.label ?? ""} แล้ว`, () => setShopList(before));
+  };
 
   if (!book) return null;
   const savedKey = book.id ? saved[book.id] : undefined;
@@ -316,28 +317,37 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
             {/* 1. เปิดร้าน */}
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs text-slate-500">1. เปิดค้นในร้าน (แท็บใหม่ · ชื่อเล่มใส่ให้แล้ว)</span>
-              <button onClick={() => setEditShops((v) => !v)} className="text-[11px] text-slate-400 hover:text-blue-600 hover:underline">{editShops ? "ปิด" : "ตั้งร้าน"}</button>
+              <button onClick={() => { setEditShops((v) => !v); setDraft(null); }} className="text-[11px] text-slate-400 hover:text-blue-600 hover:underline">{editShops ? "ปิด" : "ตั้งร้าน"}</button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {sortedShops.map((s) => (
+              {onShops.length === 0 && <span className="text-xs text-slate-400">ปิดทุกร้านไว้ — กด "ตั้งร้าน" เพื่อเปิด</span>}
+              {onShops.map((s) => (
                 <button key={s.id} onClick={() => openShop(s)} title={`ค้น "${q}" ใน ${s.label}`} className={btn}>{s.label} ↗</button>
               ))}
             </div>
             {editShops && (
               <div className="mt-2 p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
-                <div className="text-[11px] text-slate-500">ลิงก์ค้นหาของร้าน — ใส่ <code className="px-1 bg-white rounded">{"{q}"}</code> ตรงที่ให้ใส่ชื่อเล่ม · เก็บในเครื่องนี้</div>
+                <div className="text-[11px] text-slate-500">เรียง ↑↓ = หาร้านไหนก่อน · ปิดสวิตช์ = ไม่ต้องหา · ลิงก์ใส่ <code className="px-1 bg-white rounded">{"{q}"}</code> ตรงชื่อเล่ม · ใช้ได้ทุกเครื่อง + ส่วนเสริม Chrome</div>
                 {shops.map((s, i) => (
-                  <div key={s.id} className="flex gap-1">
-                    <input value={s.label} onChange={(e) => setShopList(shops.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+                  <div key={s.id} className={`flex items-center gap-1 ${s.off ? "opacity-50" : ""}`}>
+                    <span className="w-4 text-center text-[10px] text-slate-400">{s.off ? "–" : shops.slice(0, i + 1).filter((x) => !x.off).length}</span>
+                    <button onClick={() => setShopList(moveShop(shops, i, -1))} disabled={i === 0} aria-label="เลื่อนขึ้น" className="w-6 h-7 rounded text-slate-500 hover:bg-white disabled:opacity-30">↑</button>
+                    <button onClick={() => setShopList(moveShop(shops, i, 1))} disabled={i === shops.length - 1} aria-label="เลื่อนลง" className="w-6 h-7 rounded text-slate-500 hover:bg-white disabled:opacity-30">↓</button>
+                    <button role="switch" aria-checked={!s.off} title={s.off ? "ปิดอยู่ — ไม่หาร้านนี้" : "เปิดอยู่"}
+                      onClick={() => setShopList(shops.map((x, j) => (j === i ? { ...x, off: !x.off } : x)))}
+                      className={`relative w-8 h-[18px] shrink-0 rounded-full transition-colors ${s.off ? "bg-slate-300" : "bg-blue-500"}`}>
+                      <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${s.off ? "left-[2px]" : "left-[16px]"}`} />
+                    </button>
+                    <input value={s.label} onChange={(e) => setShopList(shops.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)), true)}
                       className="h-7 w-24 px-1.5 text-xs border border-slate-200 rounded" placeholder="ชื่อร้าน" />
-                    <input value={s.url} onChange={(e) => setShopList(shops.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))}
+                    <input value={s.url} onChange={(e) => setShopList(shops.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)), true)}
                       className="h-7 flex-1 min-w-0 px-1.5 text-xs border border-slate-200 rounded" placeholder="https://.../search?q={q}" />
-                    <button onClick={() => setShopList(shops.filter((_, j) => j !== i))} title="ลบร้านนี้" className="w-7 h-7 rounded text-slate-400 hover:bg-white hover:text-rose-600">✕</button>
+                    <button onClick={() => removeShop(i)} title="ลบร้านนี้" className="w-7 h-7 rounded text-slate-400 hover:bg-white hover:text-rose-600">✕</button>
                   </div>
                 ))}
                 <div className="flex gap-3">
                   <button onClick={() => setShopList([...shops, { id: `c${Date.now().toString(36)}`, label: "ร้านใหม่", url: "https://" }])} className="text-[11px] text-blue-600 hover:underline">+ เพิ่มร้าน</button>
-                  <button onClick={() => { resetCoverShops(); setShops(DEFAULT_COVER_SHOPS); }} className="text-[11px] text-slate-400 hover:underline">คืนค่าเริ่มต้น</button>
+                  <button onClick={() => { const before = shops; setShopList(DEFAULT_COVER_SHOPS); toast.undo("คืนรายชื่อร้านค่าเริ่มต้นแล้ว", () => setShopList(before)); }} className="text-[11px] text-slate-400 hover:underline">คืนค่าเริ่มต้น</button>
                 </div>
               </div>
             )}
@@ -373,14 +383,8 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
                   </span>)
                 : cand ? (
                   <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500">
-                    {aiRead ? <>AI อ่านได้: “{aiRead}” — ไม่ตรงเล่มในรายการ ดูให้แน่ใจว่าเป็นเล่ม {book.volume || "นี้"}</>
-                      : hint ? <>ชื่อที่ติดมา: “{hint}” — ไม่ตรงเล่มในรายการ</>
+                    {hint ? <>ชื่อที่ติดมา: “{hint}” — ไม่ตรงเล่มในรายการ</>
                       : <>รูปนี้ไม่มีชื่อติดมา — ดูให้แน่ใจว่าเป็นเล่ม {book.volume || "นี้"}</>}
-                    {!aiRead && (
-                      <button onClick={() => void askAi()} disabled={!!busy} className="text-blue-600 hover:underline disabled:opacity-50">
-                        {busy === "ai" ? "AI กำลังอ่านปก…" : "ให้ AI อ่าน (~0.05 บาท)"}
-                      </button>
-                    )}
                   </span>)
                 : <span className="text-slate-400">{phone ? "แอปร้าน: กดแชร์ > คัดลอกลิงก์ แล้ววางในช่องด้านบน" : "ยังไม่มีปกใหม่"}</span>}
             </div>

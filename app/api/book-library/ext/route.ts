@@ -5,14 +5,14 @@
  *   POST { op: "resolve", url, title, series, volume } → { image, page_title, matched }  (ลิงก์หน้าสินค้า → รูปปก)
  *   POST { op: "save", id, cover:{url|data}, matched?, source_url?, page_title? } → { r2_key, before }
  *   POST { op: "undo", id, before }               → คืนปกเดิม
- *   POST { op: "ai_read", image | image_url }     → { book: {title,series,volume,…} | null }  (กดเองเมื่อจับคู่ฟรีไม่เจอ · ~0.05 บาท)
+ *   POST { op: "shops" }                          → { shops: [{id,label,url}], custom }  (ร้านที่เปิดไว้ ตามลำดับที่ตั้งในป๊อปเติมปก · ไม่ใช้ AI)
  * ทางบันทึก = lib/book-cover-set-server.ts (ตัวเดียวกับป๊อปเติมปกเอง) · audit via "book-ext:*" + ชื่อเจ้าของรหัส
  * ⚠️ ห้ามใช้ guardApi ที่นี่ (ส่วนเสริมไม่มีคุกกี้) — ตรวจด้วย authenticateBookExt
  */
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateBookExt } from "@/lib/book-ext-auth-server";
 import { resolveCoverUrl, saveBookCover, undoBookCover } from "@/lib/book-cover-set-server";
-import { aiReadCover } from "@/lib/book-cover-ai-read-server";
+import { loadUserCoverShops } from "@/lib/book-cover-shops-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,6 +46,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return { id: r.id, title: r.title ?? "", series: r.series ?? "", volume: r.volume ?? "", has_cover: !!r.cover_r2_key };
       });
       return NextResponse.json({ books, error: null });
+    }
+    case "shops": {
+      const r = await loadUserCoverShops(admin, user.id);
+      return NextResponse.json({ shops: r.shops.map((s) => ({ id: s.id, label: s.label, url: s.url })), custom: r.custom, error: null });
     }
     case "resolve": {
       const r = await resolveCoverUrl(String(body.url ?? ""), body);
