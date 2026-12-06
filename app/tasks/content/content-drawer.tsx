@@ -60,8 +60,10 @@ export const MasterRecordDrawer = dynamic(() => import("@/components/master-crud
 // Content detail drawer — caption หลายแพลตฟอร์ม + คลัง hashtag + ลิงก์
 // ============================================================
 // หมายเหตุ: export ไว้เพราะ tasks/campaigns ฝังใช้ (.next/types route-export warning 1 จุด — ไม่กระทบ build)
-export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete, onDeleted, pushToast }: {
+export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete, onDeleted, pushToast, autoPost }: {
   contentId: string; brands: BrandOption[];
+  /** เปิดป๊อปยืนยันโพสต์ให้เลยตอนโหลดเสร็จ (ลิงก์จากผู้ช่วยเสียง/LINE/Claude ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm) · คนกดโพสต์/ตั้งคิวเอง */
+  autoPost?: { platforms: string[]; at?: string | null } | null;
   onClose: () => void; onChanged: () => void; onDelete?: (c: ContentItem) => void;
   onDeleted?: (contentId: string) => void;   // ลบสำเร็จแล้ว → ให้ผู้เรียกจัดการต่อ (เช่น เอาการ์ดออกจากกระดาน)
   pushToast: (type: ToastVariant, m: string) => void;
@@ -91,7 +93,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [posting, setPosting] = useState<string | null>(null);   // แพลตฟอร์มที่กำลังยิงโพสต์จริง
   const [jobs, setJobs] = useState<PublishJob[]>([]);             // 📤 คิวโพสต์อัตโนมัติของคอนเทนต์นี้
   const [queueAllOpen, setQueueAllOpen] = useState(false);
-  const [postModal, setPostModal] = useState<{ platform: string; captionText: string } | null>(null);   // ป๊อปอัปยืนยันก่อนโพสต์
+  const [postModal, setPostModal] = useState<{ platform: string; captionText: string; voice?: { also: boolean; at: string } } | null>(null);   // ป๊อปอัปยืนยันก่อนโพสต์
   const [assignees, setAssignees] = useState<UserPickerValue[]>([]);   // ผู้รับผิดชอบคอนเทนต์ (หลายคน m2m)
   const [saving, setSaving] = useState(false);
   // ปุ่มย้อนกลับ (เบราว์เซอร์/ปัดบนแท็บเล็ต) = ปิด "ชั้นบนสุด" ทีละชั้น — ใช้สแต็กกลาง lib/drawer-history ร่วมกับ MasterRecordDrawer
@@ -615,6 +617,24 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const shortCount = Object.keys(shortMap).filter((u) => captionUrls.includes(u)).length;
   const captionVars = useMemo(() => ({ ...sharedVars, short_links: shortMap }), [sharedVars, shortMap]);
   const latestCaptions = useMemo(() => Object.fromEntries(caps.map((c) => [c.platform, assembleCaption(c, pset[c.platform], templates, captionVars)])), [caps, pset, templates, captionVars]);
+  // 🎙 ลิงก์สั่งโพสต์ (ผู้ช่วยเสียง/LINE/Claude) → เปิดป๊อปยืนยันให้ครั้งเดียว หลังโหลดแคปชั่น/แม่แบบเสร็จ (รอสั้น ๆ ให้ลิงก์สั้น/แม่แบบเข้าที่) · ไม่โพสต์เอง
+  const latestCaptionsRef = useRef(latestCaptions); latestCaptionsRef.current = latestCaptions;
+  const autoPostDone = useRef(false);
+  const capsReady = !!d && caps.length > 0;
+  useEffect(() => {
+    if (!autoPost || autoPostDone.current || !capsReady) return;
+    const tm = setTimeout(() => {
+      if (autoPostDone.current) return;
+      autoPostDone.current = true;
+      const want = autoPost.platforms.filter((p) => p === "facebook" || p === "instagram");
+      const first = want.find((p) => p in latestCaptionsRef.current);
+      if (!first) { pushToast("warning", t("คอนเทนต์นี้ยังไม่ได้เลือก Facebook/Instagram — ติ๊กแพลตฟอร์มในการ์ดก่อน", "This post has no Facebook/Instagram card yet")); return; }
+      const other = first === "facebook" ? "instagram" : "facebook";
+      setPostModal({ platform: first, captionText: latestCaptionsRef.current[first] ?? "", voice: { also: want.includes(other), at: autoPost.at ?? "" } });
+    }, 1500);
+    return () => clearTimeout(tm);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPost, capsReady]);
   const queueOptions: QueuePlatformOption[] = caps.filter((c) => c.platform === "facebook" || c.platform === "instagram").map((c) => {
     const p = c.platform; const fmt = platformFormats[p] ?? "";
     const keys = selectedFor(p).filter((k) => postImages.some((m) => m.key === k));
@@ -1299,7 +1319,9 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
           captionText={postModal.captionText}
           images={postImages}
           defaultSelected={selectedFor(postModal.platform)}
-          scheduledAtLocal={scheduledAt}
+          scheduledAtLocal={postModal.voice?.at || scheduledAt}
+          initialAlso={postModal.voice?.also}
+          initialMode={postModal.voice?.at ? "queue" : undefined}
           format={platformFormats[postModal.platform]}
           busy={publishing.includes(postModal.platform) || posting === "queue"}
           also={(() => { const o = otherPlatform(postModal.platform); return o ? { platform: o, label: o === "facebook" ? "Facebook" : "Instagram", blocked: alsoBlocked(o) ?? (publishing.includes(o) ? t("กำลังโพสต์อยู่", "Already posting") : null) } : null; })()}

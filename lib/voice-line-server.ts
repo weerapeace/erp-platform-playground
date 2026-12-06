@@ -13,6 +13,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { openAiKey } from "@/lib/ai-caption";
 import { appBaseUrl } from "@/lib/app-url";
+import { postIntentLabel } from "@/lib/voice-post";
 import { writeAudit } from "@/lib/audit";
 import { addMemory } from "@/lib/assistant-memory-server";
 import { aiAvailable } from "@/lib/paid-services-server";
@@ -205,6 +206,16 @@ async function followUp(ctx: Ctx, r: VoiceReply, pending: Pending | null): Promi
     return { messages: [cardMsg({ title: r.page.label, sub: r.say, buttons: [{ label: "เปิดหน้านี้", uri: link(ctx, r.page.href), primary: true }] })], say: r.say, pending: null };
   }
   if (r.action === "my_tasks") return myTasks(ctx, r.say);
+  // สั่งโพสต์ FB/IG = ลิงก์เปิดป๊อปยืนยันในเว็บ (ติ๊กแพลตฟอร์ม/เวลาไว้) · ไม่โพสต์จากแชตเด็ดขาด — lib/voice-post
+  if (r.action === "post_social" && r.posts?.length) {
+    const intent = postIntentLabel({ platforms: r.platforms ?? [], at: r.when ?? null });
+    if (r.posts.length === 1) {
+      const p = r.posts[0];
+      return { messages: [cardMsg({ title: `โพสต์: ${p.label}`, rows: [["ลงที่", intent], ["สถานะ", p.sub]], note: "ระบบไม่โพสต์จากแชต — แตะปุ่ม ตรวจรูป/แคปชั่น แล้วกดโพสต์หรือตั้งคิวเองในเว็บ",
+        buttons: [{ label: "เปิดหน้ายืนยันโพสต์", uri: link(ctx, p.href), primary: true }] })], say: r.say, pending: null };
+    }
+    return { messages: [listMsg({ title: `เลือกคอนเทนต์ที่จะโพสต์ (${intent})`, items: r.posts.map((p) => ({ label: p.label, sub: p.sub, uri: link(ctx, p.href) })), alt: r.say })], say: r.say, pending: null };
+  }
   if (r.action === "open_record" && r.query) return openRecord(ctx, r.query, r.say);
   if (r.action === "add_sku") return offerCategories(ctx, r.sku ?? {}, "");
   if (PARENT_ACTIONS.includes(r.action as ParentAction) && r.query) return findParents(ctx, r.query, r.action as ParentAction, r.target);

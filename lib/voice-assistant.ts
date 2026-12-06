@@ -12,10 +12,13 @@
  *   ชั้น 3 ชุดคำสั่ง Platform (group "platform") — ลงทุกร้าน · ลงร้านไหนแล้ว · ลงร้านอื่นจากรายการนี้ · ตรวจข้ามร้าน
  */
 
+
+import { normalizePostPlatforms, normalizePostWhen, thaiNowForAi, type PostPlatform } from "./voice-post";
 export const VOICE_ACTIONS = [
   "open_page", "add_sku", "product_detail",
   "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
+  "post_social", "posted_today",
   "remember",
   "choose", "none",
 ] as const;
@@ -42,6 +45,11 @@ export type VoiceReply = {
   target?: string;
   /** AI ไม่แน่ใจว่าหน้าไหน → ให้ผู้ใช้กดเลือก (ทุกตัวผ่านการตรวจว่าอยู่ในหน้าที่คนนี้เห็นได้) */
   pageChoices?: { id: string; label: string; href: string }[];
+  /** สั่งโพสต์ (post_social): แพลตฟอร์มที่พูด (ไม่พูด = FB+IG) · เวลาโพสต์ "YYYY-MM-DDTHH:mm" เวลาไทย (null = ไม่ได้พูด/ใช้ไม่ได้) */
+  platforms?: PostPlatform[];
+  when?: string | null;
+  /** สั่งโพสต์: คอนเทนต์ที่ค้นเจอ (สมองฝั่งเซิร์ฟเวอร์เติม · href = ลิงก์ป๊อปยืนยันโพสต์) — 1 อัน = เปิดเลย · หลายอัน = ให้เลือก */
+  posts?: { id: string; label: string; sub: string; href: string; ready: boolean }[];
 };
 
 /** หน้างาน Task ของฉัน (คำสั่ง my_tasks บนเว็บ) */
@@ -55,6 +63,7 @@ export const CROSS_CHECK_HREF = "/master/platform-catalog?view=cross";
 export const VOICE_COMMANDS = [
   "open_record", "search_here", "create_new", "my_tasks",
   "list_all_shops", "shop_status", "copy_to_shop", "cross_check",
+  "post_social", "posted_today",
   "open_page", "add_sku", "product_detail",
   "remember",
 ] as const;
@@ -68,7 +77,7 @@ export type VoiceCommandSetting = { enabled: boolean; mode: VoiceCmdMode; exampl
  */
 export type VoiceLineSettings = { enabled: boolean; off: VoiceCommandKey[] };
 export type VoiceSettings = { commands: Record<VoiceCommandKey, VoiceCommandSetting>; line?: VoiceLineSettings };
-export type VoiceGroup = "base" | "platform" | "product";
+export type VoiceGroup = "base" | "platform" | "content" | "product";
 
 export const VOICE_SETTINGS_KEY = "voice_assistant_settings";
 export const VOICE_EXAMPLE_LIMITS = { perCommand: 12, chars: 120 } as const;
@@ -76,6 +85,7 @@ export const VOICE_EXAMPLE_LIMITS = { perCommand: 12, chars: 120 } as const;
 export const VOICE_GROUPS: Record<VoiceGroup, { label: string; desc: string }> = {
   base: { label: "คำสั่งพื้นฐาน (ทุกหน้า)", desc: "ใช้ได้ทุกหน้าที่ใช้ตาราง/ฟอร์ม/ค้นหากลาง — ไม่ต้องทำแยกต่อหน้า" },
   platform: { label: "หน้า: ลงสินค้าบนแพลตฟอร์ม", desc: "ทุกคำสั่งเปิดตัวช่วยของเดิม คนกดลงร้านเอง · ใช้ได้ทุกหน้า ปุ่มลัดโชว์ในหน้า Platform/Parent SKU" },
+  content: { label: "คอนเทนต์ / โพสต์โซเชียล", desc: "สั่งโพสต์ Facebook/Instagram = เปิดป๊อปยืนยันของเดิม คนกดโพสต์เอง · ไม่โพสต์เองเด็ดขาด" },
   product: { label: "สินค้า / หน้าทั่วไป", desc: "คำสั่งชุดแรก" },
 };
 
@@ -127,6 +137,16 @@ export const VOICE_COMMAND_INFO: Record<VoiceCommandKey, VoiceCommandInfo> = {
     label: "ตรวจข้ามร้าน", icon: "i:table", group: "platform", pages: PLATFORM_PAGES,
     desc: "เปิดมุมมองตรวจข้ามร้าน (สินค้าแต่ละตัวลงร้านไหน ราคา/ชื่อตรงกันไหม)",
     modes: ["form"], modeLabels: { form: "เปิดหน้าให้" }, examples: ["เปิดหน้าตรวจข้ามร้าน", "ดูสินค้าที่ข้อมูลไม่ตรงกับร้าน"],
+  },
+  post_social: {
+    label: "สั่งโพสต์ FB/IG", icon: "i:brand-facebook", group: "content", pages: ["/tasks/content-calendar", "/tasks/content"],
+    desc: "หาคอนเทนต์ในปฏิทิน → เปิดป๊อปยืนยันโพสต์ (ติ๊ก Facebook/Instagram + เวลาที่พูดไว้ให้) · คนกด \"โพสต์เลย\" หรือ \"ตั้งคิว\" เอง",
+    modes: ["form"], modeLabels: { form: "เปิดป๊อปยืนยันให้คนกดโพสต์" }, examples: ["โพสต์คอนเทนต์ Ma tote ลงเฟซกับไอจี", "ลงไอจีโพสต์ CVRT001 พรุ่งนี้สองทุ่ม"],
+  },
+  posted_today: {
+    label: "วันนี้ลงอะไรไปแล้ว", icon: "i:chart-bar", group: "content", pages: ["/tasks/content-calendar", "/tasks/content"],
+    desc: "ตอบเป็นเสียง: วันนี้โพสต์ขึ้น FB/IG ผ่านระบบแล้วกี่โพสต์ รอคิวกี่โพสต์ ล้มกี่โพสต์ · ไม่แก้ข้อมูล",
+    modes: ["form"], modeLabels: { form: "ตอบเป็นเสียง" }, examples: ["วันนี้ลงอะไรไปแล้วบ้าง", "มีโพสต์ที่ล้มไหม"],
   },
   open_page: {
     label: "เปิดหน้า", icon: "i:external-link", group: "product", desc: "เปิดหน้าที่พูดถึง · เปิดได้เฉพาะหน้าที่คนนั้นมีสิทธิ์เห็น",
@@ -203,6 +223,8 @@ export const VOICE_LINE_HOW: Record<VoiceCommandKey, string> = {
   shop_status: "ตอบในแชตเลย (การ์ดสถานะร้าน)",
   copy_to_shop: "บอกต้นแบบ/ปลายทาง + ลิงก์เปิดตัวช่วยลงสินค้า · คนกดลงเอง",
   cross_check: "ลิงก์เปิดหน้าตรวจข้ามร้าน",
+  post_social: "บอกคอนเทนต์ที่เจอ + ลิงก์เปิดป๊อปยืนยันโพสต์ในเว็บ (ติ๊กแพลตฟอร์ม/เวลาไว้) · ไม่โพสต์จากในแชต",
+  posted_today: "ตอบในแชตเลย (โพสต์แล้ว / รอคิว / ล้ม ของวันนี้)",
   my_tasks: "การ์ดสรุปงาน (รอตรวจ/ต้องแก้/ทำอยู่/เกินกำหนด) + แตะงานเปิดหน้าเล็ก \"งานของฉัน\" (ล็อกอินด้วยไลน์ · อนุมัติ/เปลี่ยนสถานะได้)",
   open_page: "ลิงก์เปิดหน้า (ไม่แน่ใจ = รายการหน้าให้แตะ)",
   add_sku: "ถามประเภท (ปุ่มให้แตะ) → การ์ดร่าง SKU + ลิงก์ฟอร์มที่กรอกไว้ · ไม่บันทึกในแชต",
@@ -265,7 +287,9 @@ function cleanValues(v: unknown): Record<string, string> {
 }
 
 /** สิทธิ์ที่ผู้ช่วยต้องรู้ (ฝั่งเซิร์ฟเวอร์เช็กจริงก่อนส่ง) */
-export type VoicePerms = { canAddSku: boolean; canEditProducts?: boolean; canPlatforms?: boolean; canTasks?: boolean };
+export type VoicePerms = { canAddSku: boolean; canEditProducts?: boolean; canPlatforms?: boolean; canTasks?: boolean;
+  /** สั่งโพสต์ = tasks.edit (สิทธิ์เดียวกับปุ่มโพสต์ในคอนเทนต์) */
+  canPostSocial?: boolean };
 
 const PLATFORM_ACTIONS: VoiceAction[] = ["list_all_shops", "shop_status", "copy_to_shop", "cross_check"];
 
@@ -333,6 +357,16 @@ export function normalizeVoiceReply(
     if (miss) return miss;
     const target = action === "copy_to_shop" ? str(r.target, 40) : "";
     return { say: say || `กำลังหาสินค้า ${query} ครับ`, action, query, ...(target ? { target } : {}) };
+  }
+  if (action === "post_social") {
+    if (opts.canPostSocial === false) return { say: "บัญชีนี้ยังไม่มีสิทธิ์โพสต์คอนเทนต์ ให้หัวหน้าหรือแอดมินเปิดสิทธิ์ให้ก่อน", action: "none" };
+    const miss = needQuery("โพสต์คอนเทนต์ไหนครับ พูดชื่อคอนเทนต์หรือสินค้าได้เลย");
+    if (miss) return miss;
+    return { say: say || `กำลังหาคอนเทนต์ ${query} ครับ`, action, query, platforms: normalizePostPlatforms(r.platforms), when: normalizePostWhen(r.when) };
+  }
+  if (action === "posted_today") {
+    if (opts.canTasks === false) return { say: "บัญชีนี้ยังไม่มีสิทธิ์ดูคอนเทนต์ ให้หัวหน้าหรือแอดมินเปิดสิทธิ์ให้ก่อน", action: "none" };
+    return { say: say || "กำลังดูโพสต์ของวันนี้ครับ", action };
   }
   if (action === "remember") {
     const text = str(r.query, 300);
@@ -425,6 +459,8 @@ const RULES: Record<VoiceCommandKey, string> = {
   copy_to_shop: "copy_to_shop = ผู้ใช้อยากก๊อป/ลงสินค้าไปร้านอื่นโดยใช้รายการบนร้านที่ลงแล้วเป็นต้นแบบ → query = ชื่อหรือรหัสสินค้า · target = ชื่อร้านปลายทางที่พูด (เช่น Lazada) ไม่พูด = เว้นว่าง",
   my_tasks: "my_tasks = ผู้ใช้ถามว่าเหลืองานอะไร / มีงานอะไรค้าง / งานรอตรวจ / งานของฉัน (งาน Task) → ไม่ต้องใส่ค่าอื่น",
   remember: "remember = ผู้ใช้บอกให้จำ/จดเรื่องไว้ (เช่น จำไว้ว่า… / อย่าลืมว่า…) → query = เรื่องที่ให้จำ เขียนเป็นประโยคสั้นที่อ่านเข้าใจภายหลัง (ตัดคำว่า จำไว้ว่า ออก) ห้ามแต่งเพิ่ม · ระบบจะถามยืนยันก่อนจำ",
+  post_social: "post_social = ผู้ใช้สั่งโพสต์/ลงคอนเทนต์ขึ้น Facebook หรือ Instagram (เฟซ/เพจ/ไอจี) → query = ชื่อคอนเทนต์ ชื่อหรือรหัสสินค้า หรือเลขคอนเทนต์ที่พูด (ตัดคำว่า โพสต์/ลง/คอนเทนต์ ออก) · platforms = [\"facebook\",\"instagram\"] เฉพาะที่พูด (ไม่พูด = เว้นว่าง) · when = เวลาโพสต์ที่พูดเป็น \"YYYY-MM-DDTHH:mm\" เวลาไทย คิดจาก now ใน payload (เช่น พรุ่งนี้สองทุ่ม = วันพรุ่งนี้ 20:00 · บ่ายสาม = 15:00) ไม่พูดเวลา = เว้นว่าง · ระบบแค่เปิดป๊อปยืนยัน ผู้ใช้กดโพสต์เอง ห้ามบอกว่าโพสต์แล้ว",
+  posted_today: "posted_today = ผู้ใช้ถามว่าวันนี้โพสต์/ลงคอนเทนต์อะไรไปแล้ว มีคิวรอไหม มีโพสต์ที่ล้มไหม → ไม่ต้องใส่ค่าอื่น (ระบบนับให้)",
   cross_check: "cross_check = ผู้ใช้อยากดูหน้าตรวจข้ามร้าน / ดูว่าสินค้าแต่ละตัวลงร้านไหน ข้อมูลตรงกันไหม (ไม่ระบุสินค้าตัวเดียว)",
 };
 
@@ -447,6 +483,8 @@ export function buildVoiceSystemPrompt(
     if (k === "add_sku" && !perms.canAddSku) return "ผู้ใช้คนนี้ไม่มีสิทธิ์เพิ่มสินค้า → ถ้าขอเพิ่ม SKU ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
     if (k === "my_tasks" && perms.canTasks === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์ดูงาน Task → ถ้าถามเรื่องงานที่เหลือ ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
     if (k === "product_detail" && perms.canEditProducts === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์แก้ข้อมูลสินค้า → ถ้าขอทำรายละเอียดสินค้า ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
+    if (k === "post_social" && perms.canPostSocial === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์โพสต์คอนเทนต์ → ถ้าสั่งโพสต์ ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
+    if (k === "posted_today" && perms.canTasks === false) return "ผู้ใช้คนนี้ไม่มีสิทธิ์ดูคอนเทนต์ → ถ้าถามเรื่องโพสต์วันนี้ ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน";
     if (VOICE_COMMAND_INFO[k].group === "platform" && perms.canPlatforms === false) return `ผู้ใช้คนนี้ไม่มีสิทธิ์ดูการลงสินค้าบนแพลตฟอร์ม → ถ้าขอ "${VOICE_COMMAND_INFO[k].label}" ให้ action none แล้วบอกว่าต้องขอสิทธิ์ก่อน`;
     return null;
   };
@@ -459,7 +497,7 @@ export function buildVoiceSystemPrompt(
   return [
     "คุณคือผู้ช่วยเสียงในระบบ ERP ของบริษัท (ผู้ใช้เป็นพนักงานไทย พูดภาษาไทยปนอังกฤษ ข้อความมาจากการถอดเสียง อาจสะกดเพี้ยน)",
     "หน้าที่: ฟังคำสั่งแล้วเลือกการกระทำ 1 อย่าง ตอบเป็น JSON เท่านั้น รูปแบบ:",
-    `{"say":"ข้อความพูดตอบสั้น ๆ ไม่เกิน 2 ประโยค สุภาพ ลงท้ายครับ","action":"${VOICE_ACTIONS.join("|")}","page_id":"...","page_ids":[],"sku":{"name_th":"...","color":"...","code":"...","standard_price":0,"rmb_cost":0},"query":"...","values":{},"target":"...","choice_id":"..."}`,
+    `{"say":"ข้อความพูดตอบสั้น ๆ ไม่เกิน 2 ประโยค สุภาพ ลงท้ายครับ","action":"${VOICE_ACTIONS.join("|")}","page_id":"...","page_ids":[],"sku":{"name_th":"...","color":"...","code":"...","standard_price":0,"rmb_cost":0},"query":"...","values":{},"target":"...","choice_id":"...","platforms":[],"when":""}`,
     "กติกา (เลือก action ตามความหมาย):",
     ...rules,
     `${VOICE_COMMANDS.length + 1}) choose = มี "ตัวเลือกที่ค้างอยู่" และผู้ใช้พูดเลือกตัวใดตัวหนึ่ง → choice_id ต้องเป็น id จากตัวเลือกที่ค้างอยู่เท่านั้น`,
@@ -473,8 +511,9 @@ export function buildVoiceSystemPrompt(
 }
 
 /** ข้อความผู้ใช้ส่งให้ AI (ส่วนที่เปลี่ยนทุกครั้ง) · page_caps = ตัวทำงานที่หน้าปัจจุบันมี (เช่น search_here) */
-export function buildVoiceUserPayload(input: { text: string; history: VoiceTurn[]; choices: VoiceChoice[]; path?: string; pageCaps?: readonly string[] }): string {
+export function buildVoiceUserPayload(input: { text: string; history: VoiceTurn[]; choices: VoiceChoice[]; path?: string; pageCaps?: readonly string[]; nowMs?: number }): string {
   return JSON.stringify({
+    now: thaiNowForAi(input.nowMs),
     current_page: input.path ?? "",
     page_caps: input.pageCaps ?? [],
     history: input.history,

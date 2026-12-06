@@ -50,6 +50,7 @@ import { Icon } from "@/components/icon";
 import { getContentAlbum, albumPostPreset, type ContentAlbum } from "@/components/asset-library/contents/api";
 import { CalendarAlbumsBox, useWaitingAlbums } from "./albums-box";
 import { RecurringPlanPanel } from "./recurring-plan-panel";
+import { parsePostIntent, POST_INTENT_EVENT, type PostIntent, type PostIntentEventDetail } from "@/lib/voice-post";
 
 // แท็บวางแผน โหลดเมื่อกดเข้า (ไม่ถ่วงแท็บคอนเทนต์/งาน)
 const ContentPlanView = dynamic(() => import("@/app/marketing/content-plan/view").then((m) => m.ContentPlanView), {
@@ -295,6 +296,7 @@ export function ContentCalendarView() {
     try { const u = new URL(window.location.href); if (m !== "content") u.searchParams.set("cal", m); else u.searchParams.delete("cal"); window.history.replaceState(null, "", u.toString()); } catch { /* noop */ }
   };
   const [detail, setDetail] = useState<{ kind: CalMode; id: string } | null>(null);
+  const [autoPost, setAutoPost] = useState<PostIntent | null>(null);   // ลิงก์สั่งโพสต์ ?post=&at= (ครั้งเดียวต่อการเปิด)
   const [albumOpen, setAlbumOpen] = useState<string | null>(null);   // ป๊อปอัลบั้ม (กดในกล่อง "อัลบั้มรอลง")
   const [brandFilter, setBrandFilter] = useState<string>("all");   // "all" | brandId
   const [platformFilter, setPlatformFilter] = useState<string>("all");   // "all" | platform value
@@ -381,8 +383,21 @@ export function ContentCalendarView() {
     if (sp.get("cal") === "task" || tid) setModeState("task");
     else if (sp.get("cal") === "plan" && !cid) setModeState("plan");
     if (cid) setDetail({ kind: "content", id: cid }); else if (tid) setDetail({ kind: "task", id: tid });
+    // ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm (ลิงก์จากผู้ช่วยเสียง/LINE/Claude) → เปิดป๊อปยืนยันโพสต์ให้ คนกดเอง · lib/voice-post
+    if (cid && sp.get("post")) setAutoPost(parsePostIntent(sp.get("post"), sp.get("at")));
     // ?new=1&parent=CODE → ฟอร์มสร้างโพสต์พร้อมสินค้า (ทางลัด "ลงปฏิทินคอนเทนต์" จากหน้าสินค้าที่ขายได้ · ฟอร์มรับสินค้าหลักได้ 1 ตัว = ตัวแรก)
     if (!cid && !tid && sp.get("new") === "1" && sp.get("parent")) void parentsFromParam(sp.get("parent")).then((p) => { setCreatePreset(p[0] ? { parent: p[0] } : null); setCreateDate(null); setCreateOpen(true); });
+  }, []);
+
+  // ผู้ช่วยเสียงสั่งโพสต์ตอนอยู่หน้านี้อยู่แล้ว (URL เปลี่ยนแค่ query) → เปิด drawer ใหม่พร้อมป๊อปยืนยัน
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PostIntentEventDetail>).detail; if (!d?.contentId) return;
+      setDetail(null); setAutoPost(null);
+      setTimeout(() => { setModeState("content"); setAutoPost(d.intent); setDetail({ kind: "content", id: d.contentId }); }, 30);
+    };
+    window.addEventListener(POST_INTENT_EVENT, on);
+    return () => window.removeEventListener(POST_INTENT_EVENT, on);
   }, []);
 
   // ───── แปลงเป็นรูปกลาง (CalEntry) ─────
@@ -1122,7 +1137,7 @@ export function ContentCalendarView() {
         )}
       </ERPModal>
 
-      {detail?.kind === "content" && <ContentDrawer contentId={detail.id} brands={brands} onClose={() => setDetail(null)} onChanged={reload} pushToast={pushToast} />}
+      {detail?.kind === "content" && <ContentDrawer contentId={detail.id} brands={brands} autoPost={autoPost} onClose={() => { setDetail(null); setAutoPost(null); }} onChanged={reload} pushToast={pushToast} />}
       {detail?.kind === "task" && (
         <TaskDetailDrawer taskId={detail.id} brands={brands} campaigns={campaigns} onClose={() => setDetail(null)} onChanged={() => tasksSWR.revalidate(true)}
           onMove={async (task, toKey) => { const ok = await applyTaskTransition(task, toKey, { pushToast }); if (ok) await tasksSWR.revalidate(true); }}

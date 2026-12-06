@@ -48,6 +48,9 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   get_trend: { topic: "design", label: "เปิดเทรนด์ + รูปอ้างอิง", example: "เปิดเทรนด์ Y2K" },
   list_content_plan: { topic: "design", label: "ดูงานประจำเดือน (วางแผน)", example: "เดือนนี้มีแบนเนอร์อะไรต้องทำ" },
   create_plan_task: { topic: "design", label: "สร้างงานจากรอบวางแผน", example: "สร้างงานแบนเนอร์เงินเดือนออกรอบ 25 นี้" },
+  prepare_social_post: { topic: "design", label: "สั่งโพสต์ Facebook/Instagram (ส่งลิงก์หน้ายืนยัน · คนกดโพสต์เอง)", example: "โพสต์ Ma tote ลงเฟซกับไอจี พรุ่งนี้สองทุ่ม", perm: "tasks.edit" },
+  social_posts_today: { topic: "design", label: "วันนี้โพสต์อะไรไปแล้ว", example: "วันนี้ลงอะไรไปแล้วบ้าง" },
+  cancel_social_post: { topic: "undo", label: "ยกเลิกคิวโพสต์ที่ยังไม่ถึงเวลา", example: "ยกเลิกคิวโพสต์ Ma tote", perm: "tasks.edit" },
   list_content_albums: { topic: "design", label: "ดูอัลบั้มคอนเทนต์", example: "อัลบั้มคอนเทนต์ JEAN10" },
   get_content_album_images: { topic: "design", label: "ดูรูปในอัลบั้ม", example: "ขอรูปในอัลบั้มนี้" },
   daily_briefing: { topic: "briefing", label: "สรุปงานวันนี้", example: "สรุปงานวันนี้" },
@@ -87,10 +90,11 @@ const VOICE_TOPIC: Record<VoiceCommandKey, CapTopic> = {
   open_record: "find", search_here: "find", create_new: "find", my_tasks: "task",
   list_all_shops: "platform", shop_status: "platform", copy_to_shop: "platform", cross_check: "platform",
   open_page: "find", add_sku: "new_product", product_detail: "product", remember: "memory",
+  post_social: "design", posted_today: "design",
 };
 /** สิทธิ์ของคำสั่งไมค์ (กฎเดียวกับ buildVoiceSystemPrompt) */
 const VOICE_PERM: Partial<Record<VoiceCommandKey, string>> = {
-  add_sku: "products.create", my_tasks: "tasks.view", product_detail: "products.edit",
+  add_sku: "products.create", my_tasks: "tasks.view", product_detail: "products.edit", post_social: "tasks.edit", posted_today: "tasks.view",
   list_all_shops: "products.platforms.view", shop_status: "products.platforms.view", copy_to_shop: "products.platforms.view", cross_check: "products.platforms.view",
 };
 

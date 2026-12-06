@@ -15,6 +15,8 @@ import { listVisiblePages, type CanFn } from "@/lib/menu-pages-server";
 import { writeAudit } from "@/lib/audit";
 import { memoriesForAi } from "@/lib/assistant-memory-server";
 import { memoryPromptLines } from "@/lib/assistant-memory";
+import { POST_PLATFORMS, postIntentLabel, postedTodaySay } from "@/lib/voice-post";
+import { findPostContents, postedTodayCounts } from "@/lib/voice-post-server";
 import {
   buildPageGuessPrompt, buildVoiceSystemPrompt, buildVoiceUserPayload, looksLikeOpenPage, normalizePageGuess, normalizeVoiceReply,
   spokenPageName, voiceSettingsForLine, type VoiceChoice, type VoiceCommandKey, type VoiceReply, type VoiceSettings, type VoiceTurn,
@@ -56,7 +58,7 @@ export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply>
 
   // ความจำผู้ช่วย (ทีม + ของคนนี้ถ้าเปิด "ให้ผู้ช่วยจำ") — ชุดเดียวกับ Claude · lib/assistant-memory-server
   const [pages, mem] = await Promise.all([listVisiblePages(can), memoriesForAi(supabaseAdmin(), userId).catch(() => null)]);
-  const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view"), canTasks: can("tasks.view") };
+  const perms = { canAddSku: can("products.create"), canEditProducts: can("products.edit"), canPlatforms: can("products.platforms.view"), canTasks: can("tasks.view"), canPostSocial: can("tasks.edit") };
   const system = buildVoiceSystemPrompt(pages, perms, settings, true, mem ? memoryPromptLines(mem.list) : []);
   const content = [{ type: "text", text: buildVoiceUserPayload({ text, history, choices, path, pageCaps }) }];
   const ctx = { request: input.request ?? null, userId, effort: "low" as const };
@@ -84,11 +86,28 @@ export async function runVoiceCommand(input: RunVoiceInput): Promise<VoiceReply>
     }
   }
 
+  // สั่งโพสต์ FB/IG: หาคอนเทนต์ → ลิงก์ป๊อปยืนยัน (ไม่โพสต์เอง) · ถามโพสต์วันนี้: นับจริงแล้วพูดตัวเลข — lib/voice-post-server
+  if (reply.action === "post_social" && reply.query) {
+    try {
+      const posts = await findPostContents(supabaseAdmin(), reply.query, { platforms: reply.platforms ?? [...POST_PLATFORMS], at: reply.when ?? null });
+      const intentTxt = postIntentLabel({ platforms: reply.platforms ?? [...POST_PLATFORMS], at: reply.when ?? null });
+      if (!posts.length) reply = { say: `ไม่เจอคอนเทนต์ "${reply.query}" ในปฏิทินครับ ลองพูดชื่อคอนเทนต์หรือรหัสสินค้าอีกครั้ง`, action: "none" };
+      else reply = { ...reply, posts, say: posts.length === 1 ? `เปิดหน้ายืนยันโพสต์ ${posts[0].label} ให้แล้ว (${intentTxt}) ตรวจแล้วกดโพสต์เองครับ` : `เจอ ${posts.length} คอนเทนต์ เลือกอันที่จะโพสต์ครับ` };
+    } catch (e) {
+      console.error("[voice-assistant] หาคอนเทนต์ไม่สำเร็จ:", e instanceof Error ? e.message : e);
+      reply = { say: "ค้นคอนเทนต์ไม่สำเร็จ ลองใหม่อีกครั้งครับ", action: "none" };
+    }
+  }
+  if (reply.action === "posted_today") {
+    try { reply = { ...reply, say: postedTodaySay(await postedTodayCounts(supabaseAdmin())) }; }
+    catch { reply = { say: "นับโพสต์ของวันนี้ไม่สำเร็จ ลองใหม่อีกครั้งครับ", action: "none" }; }
+  }
+
   await writeAudit(supabaseAdmin(), {
     action: "voice_command", entityType: "voice_assistant", actorId: userId, actorName: input.actorName,
     metadata: {
       said: text, path, action: reply.action, page: reply.page?.href ?? null, sku: reply.sku ?? null, query: reply.query ?? null, values: reply.values ?? null,
-      target: reply.target ?? null, choice: reply.choiceId ?? null, page_choices: reply.pageChoices?.map((p) => p.href) ?? null, reply: reply.say,
+      target: reply.target ?? null, choice: reply.choiceId ?? null, ...(reply.posts ? { posts: reply.posts.map((p) => p.id), platforms: reply.platforms, when: reply.when ?? null } : {}), page_choices: reply.pageChoices?.map((p) => p.href) ?? null, reply: reply.say,
       ...(channel !== "web" ? { channel } : {}), ...(input.dry ? { dry: true } : {}), ...(input.auditExtra ?? {}),
     },
   });

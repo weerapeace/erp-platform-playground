@@ -24,6 +24,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { announceParams } from "@/lib/open-param";
+import { announcePostIntent } from "@/lib/voice-post";
 import {
   matchChoiceLocally, pageCommandsFor, VOICE_COMMAND_INFO, VOICE_COMMANDS, VOICE_LIMITS,
   type VoiceAction, type VoiceChoice, type VoiceCommandKey, type VoiceReply, type VoiceSkuDraft, type VoiceTurn,
@@ -283,7 +284,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
   };
 
   // ── ชั้น 1: เปิดเอกสาร (ค้นหารวม · ของกลางเดียวกับช่องค้นหาบนสุด) ──
-  const goHref = (href: string) => { router.push(href); announceParams(href); };
+  const goHref = (href: string) => { router.push(href); announceParams(href); announcePostIntent(href); };
   const openRecord = async (query: string) => {
     try {
       const j = await apiFetch(`/api/global-search?q=${encodeURIComponent(query)}`).then((r) => r.json());
@@ -355,6 +356,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
   /** ปุ่มลัด "คำสั่งของหน้านี้" — คำสั่งที่ไม่ต้องพูดค่าอะไร = ทำเลย · ที่เหลือใส่ตัวอย่างให้แก้แล้วส่ง */
   const onChip = (k: VoiceCommandKey) => {
     if (k === "cross_check") { void send(commands.cross_check.examples[0] || "เปิดหน้าตรวจข้ามร้าน"); return; }
+    if (k === "posted_today") { void send(commands.posted_today.examples[0] || "วันนี้ลงอะไรไปแล้วบ้าง"); return; }
     setDraft(commands[k].examples[0] ?? VOICE_COMMAND_INFO[k].label);
     setTimeout(() => inputRef.current?.focus(), 0);
   };
@@ -385,6 +387,11 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
       if ((j.action === "open_page" || j.action === "cross_check" || j.action === "my_tasks") && j.page) { setChoices([]); router.push(j.page.href); }
       else if (j.action === "add_sku") await offerCategories(j.sku ?? {});
       else if ((j.action === "product_detail" || j.action === "list_all_shops" || j.action === "shop_status" || j.action === "copy_to_shop") && j.query) await findParents(j.query, j.action, j.target);
+      else if (j.action === "post_social" && j.posts?.length) {
+        // สั่งโพสต์: เจอ 1 = เปิดป๊อปยืนยันเลย · หลายอัน = ให้เลือก (คนกดโพสต์เองในป๊อป · ไม่โพสต์จากผู้ช่วย)
+        if (j.posts.length === 1) { setChoices([]); goHref(j.posts[0].href); }
+        else { recordLinks.current = Object.fromEntries(j.posts.map((p) => [`post:${p.id}`, p.href])); offer(j.posts.map((p) => ({ id: `post:${p.id}`, label: `${p.label} · ${p.sub}`.slice(0, 80) })), "record"); }
+      }
       else if (j.action === "open_record" && j.query) await openRecord(j.query);
       else if (j.action === "search_here" && j.query) { if (!runVoiceHandler("search_here", j.query)) push("assistant", "หน้านี้ไม่มีตารางให้ค้นแล้ว ลองเปิดหน้ารายการก่อนครับ"); }
       else if (j.action === "create_new" && j.page) createNew(j.page.href, j.values ?? {});

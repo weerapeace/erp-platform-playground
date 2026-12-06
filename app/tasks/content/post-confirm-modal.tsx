@@ -45,7 +45,7 @@ const videoUrl = (k: string) => (k.startsWith("drive:") ? `/api/drive-video/${en
 
 export function PostConfirmModal({
   platform, connected, pageName, avatarUrl, captionText, images, defaultSelected, scheduledAtLocal, busy,
-  format, onClose, onPublish, onQueue, onManual, onAddDriveImages, pushToast, also,
+  format, onClose, onPublish, onQueue, onManual, onAddDriveImages, pushToast, also, initialAlso, initialMode,
 }: {
   platform: string;
   connected: boolean;              // เชื่อมแล้ว → โพสต์จริง · false → โหมดมือ
@@ -66,12 +66,15 @@ export function PostConfirmModal({
   onManual: () => void;
   onAddDriveImages?: (files: DriveFileRef[]) => Promise<void>;   // ＋ ต้นฉบับจาก Google Drive (แนบเข้าคอนเทนต์ แล้วเลือกให้เลย)
   pushToast?: (type: ToastVariant, m: string) => void;
+  /** ค่าเริ่มจากลิงก์สั่งโพสต์ (ผู้ช่วยเสียง/LINE/Claude): ติ๊กแพลตฟอร์มคู่ไว้ · โหมดตั้งคิว (มีเวลาที่พูด) — คนยังแก้/กดเองทุกอย่าง */
+  initialAlso?: boolean;
+  initialMode?: "now" | "queue";
 }) {
   const t = useT();
   // ลำดับที่เลือก = ลำดับในโพสต์ (รูปแรก = รูปหลัก/ปก)
   const [sel, setSel] = useState<string[]>(() => defaultSelected.filter((k) => images.some((im) => im.key === k)));
-  const [mode, setMode] = useState<"now" | "queue">("now");
-  const [alsoOn, setAlsoOn] = useState(false);
+  const [mode, setMode] = useState<"now" | "queue">(() => (initialMode === "queue" && connected && !!onQueue ? "queue" : "now"));
+  const [alsoOn, setAlsoOn] = useState(!!initialAlso);
   // เวลาคิว: ตั้งต้นจากเวลาโพสต์ของคอนเทนต์ (ถ้ายังไม่ผ่าน)
   const [runAt, setRunAt] = useState(() => (scheduledAtLocal && new Date(scheduledAtLocal).getTime() > Date.now() + 60_000 ? scheduledAtLocal : ""));
   const [fmt, setFmt] = useState(format ?? "");   // ประเภทโพสต์ (ว่าง = อัตโนมัติจากสื่อที่เลือก)
