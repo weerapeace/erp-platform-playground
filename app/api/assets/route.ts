@@ -37,6 +37,9 @@ export async function GET(request: NextRequest) {
   // หลายอัลบั้มพร้อมกัน (อัลบั้มแม่ + อัลบั้มย่อยทั้งต้น · ตัวเลือกรูปติ๊ก "รวมอัลบั้มย่อย") — คั่นด้วย ,
   const collectionIdList = (sp.get("collection_ids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 300);
   const tag          = sp.get("tag");
+  // หลายแท็ก (คั่นด้วย ,) + tag_mode = any (มีแท็กใดก็ได้ · ค่าเริ่ม) | all (ต้องมีทุกแท็ก) — แถบแท็กเลือกได้หลายอัน
+  const tagList      = (sp.get("tags") ?? "").split(",").map((s) => s.trim()).filter((s) => /^[0-9a-f-]{36}$/i.test(s)).slice(0, 10);
+  const tagModeAll   = sp.get("tag_mode") === "all";
   const status       = sp.get("status") ?? "active";
   const source       = sp.get("source") ?? "upload";   // upload | odoo_product | artwork | all
   const artworkType  = sp.get("artwork_type");
@@ -60,16 +63,18 @@ export async function GET(request: NextRequest) {
 
   const admin = supabaseAdmin();
 
-  // ฟิลเตอร์ตามแท็ก → หาว่ามี asset ไหนติดแท็กนี้
-  let tagAssetIds: string[] | null = null;
-  if (tag) {
-    const { data: tg } = await admin.from("asset_tags").select("id").or(`id.eq.${tag},name.eq.${tag}`).maybeSingle();
-    const tagId = (tg?.id as string) ?? tag;
-    const { data: maps } = await admin.from("asset_tag_map").select("asset_id").eq("tag_id", tagId);
-    tagAssetIds = (maps ?? []).map((m) => (m as { asset_id: string }).asset_id);
-    if (tagAssetIds.length === 0)
-      return NextResponse.json({ data: [], total: 0, error: null } satisfies AssetListResponse);
+  // ฟิลเตอร์ตามแท็ก → กรองในฐานข้อมูล (join asset_tag_map) — ไม่ดึงรายการ id มาก่อน (แท็กใหญ่ >1,000 ไฟล์เคยได้ไม่ครบ)
+  let tagIds: string[] = tagList;
+  if (!tagIds.length && tag) {
+    const { data: tg } = /^[0-9a-f-]{36}$/i.test(tag)
+      ? await admin.from("asset_tags").select("id").eq("id", tag).maybeSingle()
+      : await admin.from("asset_tags").select("id").eq("name", tag).maybeSingle();
+    if (!tg?.id) return NextResponse.json({ data: [], total: 0, error: null } satisfies AssetListResponse);
+    tagIds = [tg.id as string];
   }
+  // any = join เดียว tag_id in (...) · all = join แยกต่อแท็ก (ต้องเจอครบทุกตัว)
+  const tagJoins = !tagIds.length ? [] : tagModeAll ? tagIds.map((id, i) => ({ alias: `tg${i}`, ids: [id] })) : [{ alias: "tg0", ids: tagIds }];
+  const tagSelect = tagJoins.map((j) => `${j.alias}:asset_tag_map!inner(tag_id)`).join(",");
 
   // ฟิลเตอร์ตามอัลบั้ม → asset อยู่ได้หลายอัลบั้ม (ผ่าน asset_collection_map)
   let collAssetIds: string[] | null = null;
@@ -81,7 +86,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ data: [], total: 0, error: null } satisfies AssetListResponse);
   }
 
-  let q = admin.from("assets").select("*", { count: "exact" }).eq("status", status);
+  const listCols: string = tagSelect ? `*,${tagSelect}` : "*";   // string ธรรมดา (ไม่ให้ตัวอ่าน select ของ supabase-js เดา type จาก alias)
+  let q = admin.from("assets").select(listCols, { count: "exact" }).eq("status", status);
+  for (const j of tagJoins) q = j.ids.length === 1 ? q.eq(`${j.alias}.tag_id`, j.ids[0]) : q.in(`${j.alias}.tag_id`, j.ids);
   if (source !== "all") q = q.eq("source", source);
   // ชนิด artwork (jsonb) — ต้องส่งเป็น JSON string '["x"]' ไม่ใช่ JS array (ไม่งั้น supabase-js ส่ง '{x}' แล้ว jsonb parse พัง)
   if (artworkType) q = q.contains("artwork_types", JSON.stringify([artworkType]));
@@ -93,7 +100,6 @@ export async function GET(request: NextRequest) {
   if (byIds.length) q = q.in("id", byIds);
   if (collectionId === "none") q = q.is("collection_id", null);
   if (collAssetIds) q = q.in("id", collAssetIds);
-  if (tagAssetIds) q = q.in("id", tagAssetIds);
   if (hasFolder) q = q.like("master_url", "%/folders/%");   // มีโฟลเดอร์ Drive แล้วเท่านั้น
   if (folder) q = q.like("master_url", `%/folders/${folder}%`);   // เฉพาะรูปในโฟลเดอร์ Drive นี้
   if (search) {
@@ -119,7 +125,7 @@ export async function GET(request: NextRequest) {
   if (error)
     return NextResponse.json({ data: [], total: 0, error: error.message } satisfies AssetListResponse, { status: 500 });
 
-  const rows = (data ?? []) as Parameters<typeof buildRow>[0][];
+  const rows = (data ?? []) as unknown as Parameters<typeof buildRow>[0][];
   const ids = rows.map((r) => r.id);
   const tagsByAsset  = await loadTags(admin, ids);
   const usageByAsset = await loadUsageCounts(admin, ids);

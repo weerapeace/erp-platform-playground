@@ -12,6 +12,7 @@ import { ParentSkuMultiPickerModal } from "@/components/parent-sku-multi-picker"
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumMultiPicker } from "@/components/album-picker";
 import { type LookupItem, sizeText, SIZE_UNITS } from "./asset-shared";
+import { AssetTagPicker } from "./tag-picker";
 
 export function Meta({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -41,41 +42,9 @@ export function UsageList({ usages }: { usages: AssetUsage[] }) {
 }
 
 // ── ตัวเลือกแท็กแบบ chips (m2m) — เลือกของเดิม + เพิ่มใหม่ ──
+/** เลือกแท็ก (ชื่อ) — ตัวเลือกแท็กกลางของคลัง: มีกลุ่ม + ค้นหา + พิมพ์แท็กใหม่ (components/asset-library/tag-picker) */
 export function TagChips({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const t = useT();
-  const [all, setAll] = useState<string[]>([]);
-  const [input, setInput] = useState("");
-  useEffect(() => {
-    apiFetch("/api/assets/tags").then((r) => r.json())
-      .then((j) => setAll(((j.data ?? []) as { name: string }[]).map((t) => t.name))).catch(() => {});
-  }, []);
-  const add = (name: string) => { const n = name.trim(); if (n && !value.includes(n)) onChange([...value, n]); setInput(""); };
-  const remove = (name: string) => onChange(value.filter((x) => x !== name));
-  const suggest = all.filter((t) => !value.includes(t) && (!input || t.toLowerCase().includes(input.toLowerCase()))).slice(0, 12);
-  return (
-    <div>
-      <div className="flex flex-wrap gap-1.5 mb-1">
-        {value.map((t) => (
-          <span key={t} className="text-[11px] pl-2 pr-1 py-0.5 rounded-full bg-indigo-600 text-white inline-flex items-center gap-1">
-            {t}<button type="button" onClick={() => remove(t)} className="hover:bg-white/25 rounded-full w-4 h-4 leading-none flex items-center justify-center">✕</button>
-          </span>
-        ))}
-        {value.length === 0 && <span className="text-[11px] text-slate-400">{t("ยังไม่มีแท็ก", "No tags yet")}</span>}
-      </div>
-      <input value={input} onChange={(e) => setInput(e.target.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(input); } }}
-        placeholder={t("พิมพ์แท็ก + Enter / เลือกจากด้านล่าง", "Type a tag + Enter / pick from below")}
-        className="w-full h-8 px-2 text-[12px] border border-slate-200 rounded-lg" />
-      {suggest.length > 0 && (
-        <div className="flex flex-wrap gap-1 mt-1">
-          {suggest.map((t) => (
-            <button key={t} type="button" onClick={() => add(t)}
-              className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100">+ {t}</button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+  return <AssetTagPicker value={value} onChange={onChange} />;
 }
 
 // ── เลือกอัลบั้มหลายอัน (m2m) + สร้างอัลบั้มใหม่จากคำค้น — หน้าตา/ค้น/ย่อ อยู่ที่ของกลาง AlbumMultiPicker (components/album-picker) ──
@@ -313,7 +282,7 @@ export function TagPickerField({ value, onChange }: { value: string[]; onChange:
           className="text-[11px] px-2 py-0.5 rounded-full border border-indigo-300 text-indigo-700 hover:bg-indigo-50">{t("🏷️ เลือกแท็ก", "🏷️ Select tags")}</button>
       </div>
       {open && (
-        <ERPModal open onClose={() => setOpen(false)} title={t("เลือก / เพิ่มแท็ก", "Select / add tags")} size="sm"
+        <ERPModal open onClose={() => setOpen(false)} title={t("เลือก / เพิ่มแท็ก", "Select / add tags")} size="md"
           footer={<div className="flex justify-end w-full"><button onClick={() => setOpen(false)} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("เสร็จ", "Done")}</button></div>}>
           <TagChips value={value} onChange={onChange} />
         </ERPModal>

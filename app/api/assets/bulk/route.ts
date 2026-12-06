@@ -5,12 +5,14 @@
  *   - untag : เอาแท็กออกจากทุกไฟล์
  *   - move  : ย้ายทุกไฟล์ไปอัลบั้ม (collection_id=null = เอาออกจากอัลบั้ม) · ตอบ added = ไฟล์ที่เพิ่งเข้าอัลบั้ม (ไว้ย้อนกลับ)
  *   - remove_from : เอาออกจากอัลบั้ม collection_id อัลบั้มเดียว (ย้อนกลับการลากรูปวางลงอัลบั้ม)
+ *   - tag + tags[] : ติดหลายแท็กรอบเดียว · ตอบ tag_pairs = คู่ (ไฟล์, แท็ก) ที่เพิ่งติดจริง (ไว้ย้อนกลับ)
+ *   - remove_tag_pairs + pairs[] : ย้อนกลับการติดแท็ก (เอาออกเฉพาะคู่ที่เพิ่งติด ไม่แตะแท็กที่มีอยู่ก่อน)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
-import { actorId, normalizeCodes, normalizeSizes } from "../shared";
+import { actorId, normalizeCodes, normalizeSizes, resolveTagIds } from "../shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,7 +27,7 @@ export async function POST(request: NextRequest) {
   const denied = await guardApi(request, "assets.edit");
   if (denied) return denied;
 
-  let b: { action?: string; asset_ids?: string[]; tag?: string; collection_id?: string | null; fields?: BulkEditFields };
+  let b: { action?: string; asset_ids?: string[]; tag?: string; tags?: string[]; pairs?: { asset_id: string; tag_id: string }[]; collection_id?: string | null; fields?: BulkEditFields };
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
 
   const action = b.action;
@@ -35,6 +37,7 @@ export async function POST(request: NextRequest) {
   const admin = supabaseAdmin();
 
   let added: string[] | undefined;
+  let tagPairs: { asset_id: string; tag_id: string }[] | undefined;   // คู่ที่เพิ่งติดแท็ก (ย้อนกลับ)
   if (action === "remove_from") {
     // เอาออกจากอัลบั้มเดียว (ใช้ย้อนกลับการลากรูปเข้าอัลบั้ม) — อัลบั้มหลักที่ชี้อัลบั้มนี้ → ย้ายไปอัลบั้มอื่นที่ยังอยู่ หรือว่าง
     const target = b.collection_id || null;
@@ -66,26 +69,33 @@ export async function POST(request: NextRequest) {
       await admin.from("assets").update({ collection_id: null, updated_at: new Date().toISOString() }).in("id", ids);
     }
   } else if (action === "tag" || action === "untag") {
-    const name = String(b.tag ?? "").trim();
-    if (!name) return NextResponse.json({ error: "ต้องมีชื่อแท็ก" }, { status: 400 });
-    // หา/สร้าง tag id
-    let tagId: string | null = null;
-    const { data: ex } = await admin.from("asset_tags").select("id").eq("name", name).maybeSingle();
-    if (ex?.id) tagId = ex.id as string;
-    else if (action === "tag") {
-      const { data: created } = await admin.from("asset_tags").insert({ name }).select("id").maybeSingle();
-      tagId = (created?.id as string) ?? null;
-    }
-    if (!tagId) return NextResponse.json({ ok: true, error: null });   // untag แท็กที่ไม่มี = ไม่ต้องทำอะไร
+    const names = [...new Set([...(Array.isArray(b.tags) ? b.tags : []), b.tag ?? ""].map((x) => String(x ?? "").trim()).filter(Boolean))];
+    if (!names.length) return NextResponse.json({ error: "ต้องมีชื่อแท็ก" }, { status: 400 });
+    // ชื่อ → id (รู้จักชื่อเก่าของแท็กที่ถูกรวม · ติดแท็ก = สร้างถ้ายังไม่มี)
+    const tagIds = [...new Set((await resolveTagIds(admin, names, { create: action === "tag" })).values())];
+    if (!tagIds.length) return NextResponse.json({ ok: true, error: null });   // untag แท็กที่ไม่มี = ไม่ต้องทำอะไร
 
     if (action === "tag") {
-      const { error } = await admin.from("asset_tag_map")
-        .upsert(ids.map((asset_id) => ({ asset_id, tag_id: tagId })), { onConflict: "asset_id,tag_id", ignoreDuplicates: true });
+      // คู่ที่มีอยู่แล้ว → ไม่นับเป็น "เพิ่งติด" (ย้อนกลับจะไม่ถอดของเดิม)
+      const { data: had } = await admin.from("asset_tag_map").select("asset_id, tag_id").in("tag_id", tagIds).in("asset_id", ids);
+      const hadSet = new Set(((had ?? []) as { asset_id: string; tag_id: string }[]).map((r) => `${r.asset_id}|${r.tag_id}`));
+      const rows = ids.flatMap((asset_id) => tagIds.map((tag_id) => ({ asset_id, tag_id })));
+      const { error } = await admin.from("asset_tag_map").upsert(rows, { onConflict: "asset_id,tag_id", ignoreDuplicates: true });
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      tagPairs = rows.filter((r) => !hadSet.has(`${r.asset_id}|${r.tag_id}`));
     } else {
-      const { error } = await admin.from("asset_tag_map").delete().eq("tag_id", tagId).in("asset_id", ids);
+      const { error } = await admin.from("asset_tag_map").delete().in("tag_id", tagIds).in("asset_id", ids);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     }
+  } else if (action === "remove_tag_pairs") {
+    const pairs = (Array.isArray(b.pairs) ? b.pairs : []).filter((p) => p && typeof p.asset_id === "string" && typeof p.tag_id === "string" && ids.includes(p.asset_id));
+    const byTag = new Map<string, string[]>();
+    for (const p of pairs) byTag.set(p.tag_id, [...(byTag.get(p.tag_id) ?? []), p.asset_id]);
+    for (const [tagId, aIds] of byTag)
+      for (let i = 0; i < aIds.length; i += 500) {
+        const { error } = await admin.from("asset_tag_map").delete().eq("tag_id", tagId).in("asset_id", aIds.slice(i, i + 500));
+        if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      }
   } else if (action === "edit") {
     // แก้หลายฟิลด์พร้อมกัน — เฉพาะฟิลด์ที่ส่งมา (ค่าเดิมถูกแทนที่ · แท็ก = เพิ่มเข้าไป ไม่ลบของเดิม)
     const f = b.fields ?? {};
@@ -104,13 +114,8 @@ export async function POST(request: NextRequest) {
     }
     // เพิ่มแท็ก (merge — ไม่ลบแท็กเดิม)
     if (Array.isArray(f.add_tags)) {
-      for (const name of [...new Set(f.add_tags.map((s) => String(s).trim()).filter(Boolean))]) {
-        let tagId: string | null = null;
-        const { data: ex } = await admin.from("asset_tags").select("id").eq("name", name).maybeSingle();
-        if (ex?.id) tagId = ex.id as string;
-        else { const { data: created } = await admin.from("asset_tags").insert({ name }).select("id").maybeSingle(); tagId = (created?.id as string) ?? null; }
-        if (tagId) await admin.from("asset_tag_map").upsert(ids.map((asset_id) => ({ asset_id, tag_id: tagId })), { onConflict: "asset_id,tag_id", ignoreDuplicates: true });
-      }
+      const tagIds = [...new Set((await resolveTagIds(admin, f.add_tags.map((x) => String(x)), { create: true })).values())];
+      if (tagIds.length) await admin.from("asset_tag_map").upsert(ids.flatMap((asset_id) => tagIds.map((tag_id) => ({ asset_id, tag_id }))), { onConflict: "asset_id,tag_id", ignoreDuplicates: true });
     }
   } else {
     return NextResponse.json({ error: "action ไม่ถูกต้อง" }, { status: 400 });
@@ -118,7 +123,7 @@ export async function POST(request: NextRequest) {
 
   await writeAudit(admin, {
     action: `bulk_${action}`, entityType: "asset", actorId: await actorId(request),
-    metadata: { count: ids.length, tag: b.tag ?? null, collection_id: b.collection_id ?? null },
+    metadata: { count: ids.length, tag: b.tag ?? null, tags: b.tags ?? null, collection_id: b.collection_id ?? null, ...(tagPairs ? { added_pairs: tagPairs.length } : {}), ...(action === "remove_tag_pairs" ? { pairs: (b.pairs ?? []).length } : {}) },
   });
-  return NextResponse.json({ ok: true, count: ids.length, ...(added ? { added } : {}), error: null });
+  return NextResponse.json({ ok: true, count: ids.length, ...(added ? { added } : {}), ...(tagPairs ? { tag_pairs: tagPairs } : {}), error: null });
 }

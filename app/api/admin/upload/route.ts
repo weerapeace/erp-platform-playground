@@ -34,7 +34,7 @@ async function registerToLibrary(p: { buffer: ArrayBuffer; key: string; file: Fi
     const tag = LIBRARY_FOLDER_LABEL[p.folder] ?? p.folder;
     // ไฟล์เดิม (เนื้อหาเดียวกัน) อยู่ในคลังแล้ว → ไม่ลงซ้ำ แค่เพิ่มแท็กที่มา
     const { data: dup } = await admin.from("assets").select("id").eq("checksum", checksum).eq("status", "active").limit(1).maybeSingle();
-    if (dup?.id) { if (tag) await attachTags(admin, dup.id as string, [tag]); return { id: dup.id as string, duplicate: true }; }
+    if (dup?.id) { if (tag) await attachTags(admin, dup.id as string, [tag], { system: true }); return { id: dup.id as string, duplicate: true }; }
     // ลายนิ้วมือหน้าตารูป + ขนาด — ให้ป๊อปถามรูปซ้ำ (components/duplicate-upload) จับรูปเดียวกันที่เป็นคนละไฟล์ได้ทันที
     const img = p.file.type.startsWith("image/") ? await analyzeImageBuffer(p.buffer) : null;
     const { data: ins } = await admin.from("assets").insert({
@@ -44,7 +44,7 @@ async function registerToLibrary(p: { buffer: ArrayBuffer; key: string; file: Fi
       checksum, status: "active", source: "upload", uploaded_by: p.uploadedBy,
       width: img?.width ?? null, height: img?.height ?? null, phash: img?.look?.phash ?? null, phash_color: img?.look?.color ?? null,
     }).select("id").maybeSingle();
-    if (ins?.id && tag) await attachTags(admin, ins.id as string, [tag]);
+    if (ins?.id && tag) await attachTags(admin, ins.id as string, [tag], { system: true });
     return ins?.id ? { id: ins.id as string, duplicate: false } : null;
   } catch { /* คลังมีปัญหา ไม่ให้กระทบการอัปโหลด */ return null; }
 }

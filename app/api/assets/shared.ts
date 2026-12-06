@@ -217,17 +217,43 @@ export async function rowOf(admin: Db, r: AssetDbRow): Promise<AssetRow> {
   return buildRow(r, tags, usage);
 }
 
-/** สร้างแท็กถ้ายังไม่มี แล้วผูกเข้ากับ asset (ชื่อแท็ก → id) */
-export async function attachTags(admin: Db, assetId: string, names: string[]): Promise<void> {
-  const ids: string[] = [];
-  for (const raw of names) {
-    const name = raw.trim();
-    if (!name) continue;
-    const { data: ex } = await admin.from("asset_tags").select("id").eq("name", name).maybeSingle();
-    if (ex?.id) { ids.push(ex.id as string); continue; }
-    const { data: created } = await admin.from("asset_tags").insert({ name }).select("id").maybeSingle();
-    if (created?.id) ids.push(created.id as string);
+/**
+ * ชื่อแท็ก → id (ของกลางของคลัง · ทุกที่ที่ติดแท็กด้วย "ชื่อ" ต้องผ่านตัวนี้)
+ * - เจอชื่อตรง หรือเป็น "ชื่อเก่า" (aliases) ของแท็กที่ถูกรวมไปแล้ว → ใช้แท็กหลัก (รวมแท็กแล้วแท็กเก่าไม่งอกกลับ)
+ * - ไม่เจอ + create → สร้างใหม่ · system = แท็กที่ระบบตั้งจากที่มาของไฟล์ → ใส่กลุ่ม "ที่มา (ระบบตั้งให้)"
+ */
+export async function resolveTagIds(admin: Db, names: string[], opts: { create?: boolean; system?: boolean } = {}): Promise<Map<string, string>> {
+  const want = [...new Set(names.map((n) => String(n ?? "").trim()).filter(Boolean))];
+  const out = new Map<string, string>();
+  if (!want.length) return out;
+  const [{ data: byName }, { data: byAlias }] = await Promise.all([
+    admin.from("asset_tags").select("id, name").in("name", want),
+    admin.from("asset_tags").select("id, aliases").overlaps("aliases", want),
+  ]);
+  for (const r of (byAlias ?? []) as { id: string; aliases: string[] | null }[])
+    for (const a of r.aliases ?? []) if (want.includes(a)) out.set(a, r.id);
+  for (const r of (byName ?? []) as { id: string; name: string }[]) out.set(r.name, r.id);   // ชื่อตรงชนะชื่อเก่า
+  if (opts.create) {
+    let groupId: string | null = null;
+    if (opts.system) {
+      const { data: g } = await admin.from("asset_tag_groups").select("id").eq("is_system", true).order("sort_order").limit(1).maybeSingle();
+      groupId = (g?.id as string) ?? null;
+    }
+    for (const name of want) {
+      if (out.has(name)) continue;
+      const { data: created } = await admin.from("asset_tags").insert({ name, ...(groupId ? { group_id: groupId } : {}) }).select("id").maybeSingle();
+      if (created?.id) { out.set(name, created.id as string); continue; }
+      // ชนกันพร้อมกัน (อีกคำขอสร้างไปก่อน) → อ่านซ้ำ
+      const { data: ex } = await admin.from("asset_tags").select("id").eq("name", name).maybeSingle();
+      if (ex?.id) out.set(name, ex.id as string);
+    }
   }
+  return out;
+}
+
+/** สร้างแท็กถ้ายังไม่มี แล้วผูกเข้ากับ asset (ชื่อแท็ก → id) · system = แท็กที่ระบบตั้งจาก "ที่มา" ของไฟล์ */
+export async function attachTags(admin: Db, assetId: string, names: string[], opts: { system?: boolean } = {}): Promise<void> {
+  const ids = [...new Set((await resolveTagIds(admin, names, { create: true, system: opts.system })).values())];
   if (ids.length)
     await admin.from("asset_tag_map").upsert(
       ids.map((tag_id) => ({ asset_id: assetId, tag_id })),

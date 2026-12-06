@@ -10,38 +10,30 @@ import { type AssetRow, type AssetDetail, type AssetSize } from "@/app/api/asset
 import { Spinner, LoadingOverlay } from "@/components/spinner";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumSelect } from "@/components/album-picker";
-import type { AssetTag } from "@/app/api/assets/tags/route";
+import type { AssetTag, AssetTagGroup } from "@/app/api/assets/tags/route";
+import { AssetTagPicker } from "./tag-picker";
 import { type LookupItem, isImage, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
 import { ArtTypeMultiSelect, SizesEditor, ParentSkuField, TagPickerField } from "./asset-fields";
 
 // ── ติดแท็กหลายไฟล์ ──
-export function BulkTagModal({ count, tags, onClose, onApply }: {
-  count: number; tags: AssetTag[]; onClose: () => void; onApply: (tag: string) => void;
+export function BulkTagModal({ count, tags, groups, onClose, onApply }: {
+  count: number; tags: AssetTag[]; groups?: AssetTagGroup[]; onClose: () => void; onApply: (tags: string[]) => void;
 }) {
   const t = useT();
-  const [name, setName] = useState("");
-  const apply = () => { if (name.trim()) onApply(name.trim()); };
+  const [names, setNames] = useState<string[]>([]);
+  const apply = () => { if (names.length) onApply(names); };
   return (
-    <ERPModal open onClose={onClose} title={`${t("ติดแท็กให้", "Tag")} ${count} ${t("ไฟล์", "files")}`} size="sm"
+    <ERPModal open onClose={onClose} title={`${t("ติดแท็กให้", "Tag")} ${count} ${t("ไฟล์", "files")}`} size="md" hasUnsavedChanges={names.length > 0}
       footer={
         <div className="flex justify-end gap-2 w-full">
           <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
-          <button onClick={apply} disabled={!name.trim()} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">{t("ติดแท็ก", "Add tag")}</button>
+          <button onClick={apply} disabled={!names.length} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+            {t("ติดแท็ก", "Add tags")}{names.length ? ` (${names.length})` : ""}
+          </button>
         </div>
       }>
-      <label className="text-[12px] text-slate-500">{t("ชื่อแท็ก (มีอยู่แล้วหรือพิมพ์ใหม่)", "Tag name (existing or type a new one)")}
-        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus onKeyDown={(e) => e.key === "Enter" && apply()}
-          placeholder={t("เช่น โปรโมชั่น", "e.g. promotion")}
-          className="mt-1 w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-      </label>
-      {tags.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mt-3">
-          {tags.map((t) => (
-            <button key={t.id} onClick={() => setName(t.name)}
-              className="text-[11px] px-2.5 py-1 rounded-full border border-slate-200 text-slate-600 hover:bg-slate-100">{t.name}</button>
-          ))}
-        </div>
-      )}
+      <p className="text-[12px] text-slate-500 mb-2">{t("เลือกได้หลายแท็ก · พิมพ์ชื่อใหม่แล้วกด Enter = สร้างแท็กใหม่ · แท็กเดิมของไฟล์ไม่ถูกลบ", "Pick several · type a new name + Enter to create · existing tags are kept")}</p>
+      <AssetTagPicker value={names} onChange={setNames} tags={tags} groups={groups} />
     </ERPModal>
   );
 }

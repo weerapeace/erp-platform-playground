@@ -1851,6 +1851,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "กรองตารางด้วยแท็ก ใช้ tag-filter · ไล่ดูสินค้าตามแท็ก ใช้ sku-tag-browser",
   },
   {
+    key: "asset-tag-picker", label: "เลือกแท็กของคลังไฟล์ (มีกลุ่ม + ค้นหา + แท็กใหม่)", code: "AssetTagPicker / TagPickerField", category: "pick",
+    source: { path: "components/asset-library/tag-picker", names: ["AssetTagPicker"] },
+    what: "เลือกแท็กของคลังไฟล์กลาง (asset_tags) หลายตัว แบ่งตามกลุ่มแท็กที่เจ้าของตั้ง · ค้นหา (รวมชื่อเก่าของแท็กที่ถูกรวม) · พิมพ์ชื่อใหม่ + Enter = สร้างแท็ก · แสดงผลด้วย TagColumns",
+    when: "ช่องแท็กของไฟล์ในคลัง: ป๊อปอัปโหลด · ติดแท็กหลายไฟล์ · Artwork / งานพิมพ์ / รายละเอียดไฟล์ (ผ่าน TagPickerField ใน asset-fields)",
+    notWhen: "แท็กสินค้า (product_families) ใช้ tag-columns / tag-filter · กรองไฟล์ในแถบซ้าย ใช้ AssetTagBar (components/asset-library/tag-bar) · จัดการ เปลี่ยนชื่อ/รวม/กลุ่ม ใช้ TagManagerModal",
+    doc: "asset-library-tags.md",
+    note: "ติดแท็กด้วยชื่อฝั่ง server ต้องผ่าน resolveTagIds / attachTags (app/api/assets/shared) — รู้จักชื่อเก่า ไม่สร้างแท็กที่ถูกรวมกลับมา",
+  },
+  {
     key: "tag-suggest", label: "ระบบช่วยเดาแท็ก", code: "TagSuggestModal", category: "feature",
     source: { path: "components/tag-suggest" },
     what: "เดาแท็กให้สินค้าที่ยังไม่มี จากแบรนด์/หมวดของ Parent และรหัส/คำในชื่อ แล้วให้คนยืนยันทีละกลุ่มก่อนบันทึก (ไม่ใช้ AI)",

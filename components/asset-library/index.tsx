@@ -30,7 +30,10 @@ import { LoadingOverlay } from "@/components/spinner";
 import { useRefresh } from "@/lib/refresh-bus";
 import type { PrintType } from "@/app/api/print-types/route";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
-import type { AssetTag } from "@/app/api/assets/tags/route";
+import type { AssetTag, AssetTagGroup } from "@/app/api/assets/tags/route";
+import { AssetTagBar } from "./tag-bar";
+import { TagManagerModal } from "./tag-manager";
+import { BottomSheet } from "@/components/modal/bottom-sheet";
 import { type LookupItem, isImage, driveFolderNameOf, commonNameSeed } from "./asset-shared";
 import { ManageMetaModal, NewCollectionModal, ManagePrintTypesModal, ManageTypesModal } from "./manage-modals";
 import { BulkTagModal, BulkMoveModal, BulkEditModal, BulkFolderModal } from "./bulk-modals";
@@ -94,7 +97,11 @@ export function AssetLibrary() {
   const [bulkNewAlbumOpen, setBulkNewAlbumOpen] = useState(false);
   // 📁 มุมมองโฟลเดอร์ (อัลบั้มย่อยเป็นการ์ดบนสุด) — จำรายคน · เจ้าของเลือก 2026-11-27
   const [folderMode, setFolderMode] = useUserPref<FolderMode>("assets_folder_mode", "folder", (r) => (r === "folder" || r === "files" ? r : null));   // ใส่ไฟล์ที่ติ๊กเข้าอัลบั้มย่อยใหม่
-  const [tag, setTag] = useState<string | null>(null);
+  // แท็กที่กรอง (เลือกได้หลายอัน) + โหมด any/all — tag = คีย์รวมไว้ให้ deps ของตัวโหลด
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [tagMode, setTagMode] = useState<"any" | "all">("any");
+  const tag = tagIds.length ? `${tagIds.join(",")}:${tagMode}` : null;
+  const [tagSheet, setTagSheet] = useState(false);   // มือถือ: ลิ้นชักแท็ก
   const [trash, setTrash] = useState(false);
   const [source, setSource] = useState("upload");   // upload = อัปเอง · artwork · print (งานพิมพ์) · odoo_product
   const [artworkType, setArtworkType] = useState("");   // ฟิลเตอร์ชนิด artwork
@@ -107,6 +114,7 @@ export function AssetLibrary() {
 
   const [collections, setCollections] = useState<AssetCollection[]>([]);
   const [tags, setTags] = useState<AssetTag[]>([]);
+  const [tagGroups, setTagGroups] = useState<AssetTagGroup[]>([]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // ขนาดการ์ดไฟล์ (ของกลาง มุมมองการ์ดกลาง) — จำรายคน · Ctrl+ลูกกลิ้งบนการ์ด = ย่อ/ขยาย
@@ -213,7 +221,7 @@ export function AssetLibrary() {
       if (isSearch) p.set("search", search.trim());
       if (type) p.set("type", type);
       if (!isSearch && collectionId) p.set("collection_id", collectionId);
-      if (!isSearch && tag) p.set("tag", tag);
+      if (!isSearch && tagIds.length) { p.set("tags", tagIds.join(",")); if (tagMode === "all" && tagIds.length > 1) p.set("tag_mode", "all"); }
       p.set("status", trash ? "trashed" : "active");
       // ค้นหา = หาทั้งหมดทุกที่มา (อัปเอง/Artwork/รูปสินค้า) ไม่ต้องเลือกเมนูซ้าย · ไม่ค้นหา = ตามที่มาที่เลือก
       p.set("source", isSearch ? "all" : source);
@@ -238,7 +246,9 @@ export function AssetLibrary() {
         apiFetch("/api/assets/collections"), apiFetch("/api/assets/tags"), apiFetch(`/api/lookups?type=artwork_type&_=${Date.now()}`),
       ]);
       setCollections((await c.json()).data ?? []);
-      setTags((await t.json()).data ?? []);
+      const tj = await t.json();
+      setTags(tj.data ?? []);
+      setTagGroups(tj.groups ?? []);
       setArtTypes(((await a.json()).data ?? []).map((r: { id: string; name: string }) => ({ id: r.id, name: r.name })));
     } catch { /* ignore */ }
     // ประเภทงานพิมพ์ (ตั้งค่าเองได้) — โหลดแยก ไม่ให้พังทั้งก้อนถ้า API ยังไม่พร้อม
@@ -324,7 +334,23 @@ export function AssetLibrary() {
       toast.success(okMsg); clearSel(); await load(); await loadMeta();
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำรายการไม่สำเร็จ", "Action failed")); }
   };
-  const bulkTag = (tag: string) => { setBulkTagOpen(false); void bulkApi({ action: "tag", asset_ids: Array.from(selected), tag }, `${t("ติดแท็ก", "Tagged")} “${tag}” ${t("ให้", "on")} ${selected.size} ${t("ไฟล์แล้ว", "files")}`); };
+  // ติดหลายแท็ก + ย้อนกลับ (ถอดเฉพาะคู่ที่เพิ่งติด แท็กเดิมของไฟล์ไม่หาย)
+  const bulkTag = async (names: string[]) => {
+    setBulkTagOpen(false);
+    const ids = Array.from(selected);
+    try {
+      const j = await (await apiFetch("/api/assets/bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "tag", asset_ids: ids, tags: names }) })).json();
+      if (j.error) throw new Error(j.error);
+      clearSel(); await load(); await loadMeta();
+      const pairs = (j.tag_pairs ?? []) as { asset_id: string; tag_id: string }[];
+      const msg = `${t("ติดแท็ก", "Tagged")} ${names.map((n) => `“${n}”`).join(" ")} ${t("ให้", "on")} ${ids.length} ${t("ไฟล์แล้ว", "files")}`;
+      if (!pairs.length) { toast.success(msg); return; }
+      toast.undo(msg, async () => {
+        await postBulk({ action: "remove_tag_pairs", asset_ids: [...new Set(pairs.map((p) => p.asset_id))], pairs });
+        await load(); await loadMeta();
+      }, { ms: 10000 });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำรายการไม่สำเร็จ", "Action failed")); }
+  };
   const bulkMove = (collectionId: string) => { setBulkMoveOpen(false); void bulkApi({ action: "move", asset_ids: Array.from(selected), collection_id: collectionId || null }, `${t("อัปเดตอัลบั้ม", "Updated album for")} ${selected.size} ${t("ไฟล์แล้ว", "files")}`); };
   const postBulk = async (body: Record<string, unknown>) => {
     const j = await (await apiFetch("/api/assets/bulk", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json();
@@ -591,7 +617,18 @@ export function AssetLibrary() {
           </button>
         ))}
         {can("assets.manage") && <button onClick={() => setSource("supabase")} className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] ${source === "supabase" ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-600"}`}><Icon name="database" />Supabase</button>}
+        {tags.length > 0 && !contentsView && (
+          <button onClick={() => setTagSheet(true)}
+            className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] ${tagIds.length ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>
+            <Icon name="tag" />{t("แท็ก", "Tags")}{tagIds.length ? ` (${tagIds.length})` : ""}
+          </button>
+        )}
       </div>
+      <BottomSheet open={tagSheet} onClose={() => setTagSheet(false)} title={t("แท็ก", "Tags")} backKey="asset-tags"
+        footer={<button onClick={() => setTagSheet(false)} className="w-full h-10 rounded-lg bg-indigo-600 text-white text-sm font-medium">{t("ดูผล", "Show")} {total.toLocaleString("th-TH")} {t("ไฟล์", "files")}</button>}>
+        <AssetTagBar tags={tags} groups={tagGroups} selected={tagIds} onChange={setTagIds} mode={tagMode} onMode={setTagMode}
+          canManage={can("assets.manage")} onManage={() => { setTagSheet(false); setMetaMgr("tags"); }} />
+      </BottomSheet>
 
       {!byBrand && !contentsView && <div className="mb-3"><StorageCard canManage={can("assets.manage")} pushToast={(type, m) => toast[type](m)} /></div>}
 
@@ -674,23 +711,8 @@ export function AssetLibrary() {
               <button onClick={() => setAlbumTrashOpen(true)} className="mt-1 self-start px-2 text-[11px] text-slate-400 hover:text-indigo-600 hover:underline">🗑 {t("ถังขยะอัลบั้ม", "Album trash")}</button>
             )}
           </div>
-          {tags.length > 0 && (
-            <>
-              <div className="flex items-center justify-between mb-1.5">
-                <p className="text-[11px] font-medium text-slate-400">{t("แท็ก", "Tags")}</p>
-                {can("assets.manage") && <button onClick={() => setMetaMgr("tags")} title={t("เปลี่ยนชื่อ / ลบ แท็ก", "Rename / delete tags")} className="text-[11px] text-slate-400 hover:text-indigo-600 hover:underline">⚙️ {t("จัดการ", "Manage")}</button>}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {tags.map((t) => (
-                  <button key={t.id} onClick={() => setTag(tag === t.id ? null : t.id)}
-                    className={`text-[11px] px-2.5 py-1 rounded-full border ${tag === t.id
-                      ? "bg-indigo-600 border-indigo-600 text-white"
-                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"}`}
-                  >{t.name}{t.count ? ` ${t.count}` : ""}</button>
-                ))}
-              </div>
-            </>
-          )}
+          <AssetTagBar tags={tags} groups={tagGroups} selected={tagIds} onChange={setTagIds} mode={tagMode} onMode={setTagMode}
+            canManage={can("assets.manage")} onManage={() => setMetaMgr("tags")} />
         </aside>
 
         {/* grid */}
@@ -907,12 +929,19 @@ export function AssetLibrary() {
           onClose={() => setSplitter(null)}
           onDone={async () => { setSplitter(null); await load(); await loadMeta(); }} />
       )}
-      {metaMgr && (
-        <ManageMetaModal kind={metaMgr} items={metaMgr === "albums" ? collections : tags}
+      {metaMgr === "albums" && (
+        <ManageMetaModal kind="albums" items={collections}
           onClose={() => setMetaMgr(null)}
           onChanged={async (deletedId) => {
-            if (deletedId && metaMgr === "albums" && collectionId === deletedId) setCollectionId(null);
-            if (deletedId && metaMgr === "tags" && tag === deletedId) setTag(null);
+            if (deletedId && collectionId === deletedId) setCollectionId(null);
+            await loadMeta(); await load();
+          }} />
+      )}
+      {metaMgr === "tags" && (
+        <TagManagerModal tags={tags} groups={tagGroups}
+          onClose={() => setMetaMgr(null)}
+          onChanged={async (removedIds) => {
+            if (removedIds?.length) setTagIds((cur) => cur.filter((id) => !removedIds.includes(id)));
             await loadMeta(); await load();
           }} />
       )}
@@ -922,7 +951,7 @@ export function AssetLibrary() {
         confirmText={t("ย้ายลงถังขยะ", "Move to trash")} variant="danger"
       />
       {resizeOpen && <ResizeModal assets={rows.filter((r) => selected.has(r.id))} actor={actor} onClose={() => setResizeOpen(false)} onStarted={clearSel} />}
-      {bulkTagOpen && <BulkTagModal count={selCount} tags={tags} onClose={() => setBulkTagOpen(false)} onApply={bulkTag} />}
+      {bulkTagOpen && <BulkTagModal count={selCount} tags={tags} groups={tagGroups} onClose={() => setBulkTagOpen(false)} onApply={(names) => void bulkTag(names)} />}
       {bulkMoveOpen && <BulkMoveModal count={selCount} collections={bulkMoveOpen === "move" ? collections.filter((c) => c.id !== openAlbum?.id) : collections}
         mode={bulkMoveOpen} fromName={openAlbum?.name} onClose={() => setBulkMoveOpen(false)} onApply={bulkMoveOpen === "move" ? (id) => void moveToAlbum(id) : bulkMove} />}
       {bulkNewAlbumOpen && <BulkNewAlbumModal ids={Array.from(selected)} collections={collections} defaultParent={collectionId && collectionId !== "none" ? collectionId : null}

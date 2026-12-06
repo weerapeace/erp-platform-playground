@@ -69,7 +69,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (error || !ins) return NextResponse.json({ error: `ลงคลังไม่สำเร็จ: ${error?.message ?? "unknown"}` }, { status: 500 });
 
   const tag = LIBRARY_FOLDER_LABEL[folder] ?? folder;
-  if (tag) await attachTags(admin, ins.id as string, [tag]);
+  if (tag) await attachTags(admin, ins.id as string, [tag], { system: true });
   await writeAudit(admin, {
     action: "create",
     entityType: "asset",

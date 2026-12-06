@@ -12,6 +12,7 @@ import { capNoteText, formatKb } from "@/lib/image-upload-rules";
 import { MediaUploadError, SMALL_UPLOAD_BYTES, normalizeMediaFile, uploadMediaAsset } from "@/lib/media-upload";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumSelect } from "@/components/album-picker";
+import { TagPickerField } from "./asset-fields";
 
 // ── อัปโหลด (ลากวาง) ──
 export type UpItem = { file: File; status: "pending" | "uploading" | "done" | "dup" | "error"; msg?: string };
@@ -22,7 +23,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
   const toast = useToast();
   const t = useT();
   const [items, setItems] = useState<UpItem[]>([]);
-  const [tagsStr, setTagsStr] = useState("");
+  const [tagNames, setTagNames] = useState<string[]>([]);   // ตัวเลือกแท็กกลางของคลัง (มีกลุ่ม + ค้นหา)
   const [collectionId, setCollectionId] = useState(defaultCollectionId ?? "");   // เปิดอยู่ในอัลบั้มไหน → ตั้งให้เลย
   // ย่อด้านกว้างก่อนอัป (0 = ขนาดจริง) · ค่าเริ่ม = กฎขนาดรูปตอนอัป จุด asset_library (/master/storage-rules?tab=image) · ปุ่มด้านล่าง = เปลี่ยนเฉพาะรอบนี้
   const rule = useImageUploadRule("asset_library");
@@ -74,7 +75,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
           const idx = i;
           const r = await uploadMediaAsset(shrunk, {
             folder: realVideo ? "storefront-videos" : "storefront-images",
-            library: { tags: tagsStr.split(",").map((x) => x.trim()).filter(Boolean), collectionId: collectionId || undefined },
+            library: { tags: tagNames, collectionId: collectionId || undefined },
             onProgress: (p) => { next[idx] = { ...next[idx], msg: `${p}%` }; setItems([...next]); },
           });
           next[i] = { ...next[i], status: r.duplicate ? "dup" : "done", msg: r.duplicate ? t("มีอยู่แล้ว — ใช้ตัวเดิม", "Already exists — reused") : undefined };
@@ -86,7 +87,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
         const upFile = shrunk;
         const fd = new FormData();
         fd.append("file", upFile);
-        if (tagsStr.trim()) fd.append("tags", tagsStr.trim());
+        if (tagNames.length) fd.append("tags", tagNames.join(","));
         if (collectionId) fd.append("collection_id", collectionId);
         if (actor) fd.append("actor", actor);
         const d = await imgDims(upFile);
@@ -169,11 +170,10 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-[12px] text-slate-500">
-          {t("แท็ก (คั่นด้วย ,)", "Tags (comma-separated)")}
-          <input value={tagsStr} onChange={(e) => setTagsStr(e.target.value)} placeholder={t("สินค้า, กระเป๋า", "product, bag")}
-            className="mt-1 w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </label>
+        <div className="text-[12px] text-slate-500 max-sm:col-span-2">
+          {t("แท็ก", "Tags")}
+          <div className="mt-1"><TagPickerField value={tagNames} onChange={setTagNames} /></div>
+        </div>
         <label className="text-[12px] text-slate-500">
           {t("อัลบั้ม", "Album")}
           <AlbumSelect albums={collections} value={collectionId} onChange={setCollectionId} className="mt-1" noneLabel={t("— ไม่ระบุ —", "— None —")} />
