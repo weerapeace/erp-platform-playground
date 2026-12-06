@@ -299,12 +299,12 @@ export async function applyLegacyImport(admin: Admin, actorId: string | null, op
     done_by_name: m.status === "done" ? LEGACY_IMPORT_BY : null, last_printed_at: m.print_count ? m.created_at : null,
   }));
   for (const part of chunks(insNew, 200)) {
-    const { data, error } = await admin.from("order_instructions").upsert(part, { onConflict: "legacy_ref", ignoreDuplicates: true }).select("id");
+    const { data, error } = await admin.from("order_instructions").insert(part).select("id");
     if (error) res.errors.push(`คำสั่งพิเศษ: ${error.message}`); else res.added.instructions += data?.length ?? 0;
   }
   const waitNew = p.wait.filter((w) => !p.waitRefs.has(w.legacy_ref)).map((w) => ({ ...by, ...w, created_at: w.created_at ?? FALLBACK, updated_at: w.created_at ?? FALLBACK, informed_by_name: w.informed ? LEGACY_IMPORT_BY : null }));
   for (const part of chunks(waitNew, 200)) {
-    const { data, error } = await admin.from("order_waitlist").upsert(part, { onConflict: "legacy_ref", ignoreDuplicates: true }).select("id");
+    const { data, error } = await admin.from("order_waitlist").insert(part).select("id");
     if (error) res.errors.push(`รอสินค้า: ${error.message}`); else res.added.waitlist += data?.length ?? 0;
   }
   // งานซ่อม / ของคืน (แอปเก่าตัวที่ 2) · after_sales_cases มี unique แบบมีเงื่อนไขบน legacy_ref → insert ธรรมดา (กรองแถวที่มีแล้วไว้ก่อน)
