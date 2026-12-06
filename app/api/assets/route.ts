@@ -95,6 +95,8 @@ export async function GET(request: NextRequest) {
   if (printType) q = q.eq("print_type", printType);
   if (type) q = q.eq("asset_type", type);
   if (/^[0-9a-f-]{36}$/i.test(fromSource)) q = q.eq("source_asset_id", fromSource);
+  // ✂️ ไฟล์ที่ตัวแยกชิ้นใช้ได้: ตัวไฟล์เป็น ai/eps/pdf/svg/psd หรือมีลิงก์ต้นฉบับใน Google Drive (ระบบดึงมาเอง)
+  if (sp.get("split_ok") === "1") q = q.or("ext.in.(ai,eps,pdf,svg,psd),master_url.ilike.*drive.google.com*");
   if (byKey) q = q.eq("r2_key", byKey);
   if (byId) q = q.eq("id", byId);
   if (byIds.length) q = q.in("id", byIds);

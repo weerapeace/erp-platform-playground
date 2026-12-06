@@ -21,6 +21,8 @@
  *    โยน .ai/.eps ในแท็บอัปโหลด = เปิดตัวแยกชิ้นให้เอง · ช่องรูปเท่านั้น (เงื่อนไขเดียวกับแท็บ SAMPLE)
  * 📁 เลือกอัลบั้มแม่ + ติ๊ก "รวมอัลบั้มย่อย" (ค่าเริ่ม) = โชว์รูปในอัลบั้มย่อยทั้งต้นด้วย (/api/assets?collection_ids=)
  * 🔢 เลือกหลายรูป: ลำดับที่ส่งให้โมดูล = ลำดับที่คลิก · ช่องรูปโชว์เลข 1, 2, 3 …
+ * 🎯 splitSources (รอบ 5 · 2026-12) = โหมด "เลือกไฟล์ต้นทางให้ตัวแยกชิ้น": โชว์แค่ ai/eps/pdf/svg/psd หรือไฟล์ที่ผูกโฟลเดอร์ Drive (/api/assets?split_ok=1)
+ *    ปิดแท็บ SAMPLE/ใช้ล่าสุด/อัปโหลด/แยกชิ้น · ใช้คู่ multiple ได้
  *
  * ตัวอย่าง:
  *   <AssetPicker open={open} onClose={...} multiple typeFilter="image"
@@ -94,6 +96,8 @@ export type AssetPickerProps = {
   defaultSource?: string;          // ที่มาเริ่มต้น เช่น "artwork" (เปิดมาที่คลัง Artwork เลย)
   defaultSearch?: string;          // คำค้นเริ่มต้น (เปิดมากรองรายการที่เกี่ยวข้องเลย)
   requireDriveFolder?: boolean;    // โชว์เฉพาะรูปที่มีโฟลเดอร์ Drive แล้ว (เลือกรูปต้นทางเพื่อผูกโฟลเดอร์)
+  /** ✂️ โหมดเลือกไฟล์ให้ตัวแยกชิ้น: เฉพาะ ai/eps/pdf/svg/psd หรือรายการที่มีต้นฉบับใน Google Drive · ทุกที่มา · ไม่มีแท็บอัปโหลด/SAMPLE */
+  splitSources?: boolean;
   /** ส่งมา = มีแท็บ "ใบงานออกแบบ" (รูปของใบงาน · ใบที่ส่งมาขึ้นก่อน · ค้นใบอื่นได้) — รูปไม่ได้อยู่ในคลัง id ขึ้นต้น "ds:" */
   designSheets?: PickerDesignSheet[];
   lockCollectionName?: string;     // ล็อกให้เลือกได้เฉพาะอัลบั้มชื่อนี้ (ซ่อนตัวกรอง+แท็บอัปโหลด) เช่น "งานพิมพ์ DFT UV (Printed)"
@@ -113,7 +117,7 @@ const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter(
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
 
-export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum }: AssetPickerProps) {
+export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, splitSources, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum }: AssetPickerProps) {
   const markedSet = useMemo(() => new Set(markedKeys ?? []), [markedKeys]);
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
@@ -123,7 +127,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   const [recentAssets, setRecentAssets] = useState<AssetRow[]>([]);
   useEffect(() => { if (open) setRecentAssets(loadRecent<AssetRow>(RECENT_KEYS.assets)); }, [open]);
   // 📸 SAMPLE Images: ช่องที่รับรูปได้เท่านั้น (ไม่ใช่ช่องวิดีโอ/เอกสารอย่างเดียว · ไม่ล็อกอัลบั้ม · ไม่บังคับโฟลเดอร์ Drive)
-  const sampleOk = !lockCollectionName && !requireDriveFolder && (!typeFilter || typeFilter === "image") && (!kinds || kinds.includes("image"));
+  const sampleOk = !lockCollectionName && !requireDriveFolder && !splitSources && (!typeFilter || typeFilter === "image") && (!kinds || kinds.includes("image"));
   const splitOk = sampleOk;   // ✂️ ได้ PNG = รูป → เงื่อนไขเดียวกับ SAMPLE
   const fromSample = useRef<Set<string>>(new Set());   // id ที่เลือกมาจากแท็บ SAMPLE (ตอนกดใช้ ดึงแถวคลังจริงมาแทน)
   const [rows, setRows] = useState<AssetRow[]>([]);
@@ -211,11 +215,12 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     else if (collectionId) p.set("collection_id", collectionId);
     if (tagId) p.set("tag", tagId);
     // ที่มา: เลือกเอง → ใช้ค่านั้น · ไม่เลือก → ค้น/กรองอัลบั้ม/แท็ก = รวมทุกที่มา ไม่งั้นเฉพาะรูปอัปเอง
-    const eff = source || ((query || collectionId || tagId) ? "all" : "upload");
+    const eff = source || ((query || collectionId || tagId || splitSources) ? "all" : "upload");
     p.set("source", eff);
     if (requireDriveFolder) p.set("has_folder", "1");   // โชว์เฉพาะรูปที่มีโฟลเดอร์ Drive แล้ว
+    if (splitSources) p.set("split_ok", "1");            // ✂️ เฉพาะไฟล์ที่ตัวแยกชิ้นใช้ได้
     return p;
-  }, [query, type, source, collectionId, subKey, tagId, requireDriveFolder]);
+  }, [query, type, source, collectionId, subKey, tagId, requireDriveFolder, splitSources]);
   const load = useCallback(async () => {   // โหลดหน้าแรก (รีเซ็ตตอนเปลี่ยนตัวกรอง/ค้นหา)
     const seq = ++reqSeq.current;
     if (source === "parent") { setRows([]); setTotal(0); setLoading(false); return; }   // ดูเฉพาะรูปจาก Parent SKU
@@ -379,7 +384,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           <button onClick={() => setTab("sheet")}
             className={`pb-2 text-sm inline-flex items-center gap-1 ${tab === "sheet" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon value="i:palette" /> ใบงานออกแบบ</button>
         )}
-        {recentShown.length > 0 && !lockCollectionName && (
+        {recentShown.length > 0 && !lockCollectionName && !splitSources && (
           <button onClick={() => setTab("recent")}
             className={`pb-2 text-sm ${tab === "recent" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>⏱ ใช้ล่าสุด</button>
         )}
@@ -387,7 +392,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
           <button onClick={() => setTab("split")}
             className={`pb-2 text-sm inline-flex items-center gap-1 whitespace-nowrap ${tab === "split" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}><Icon name="scissors" /> แยกชิ้นจากไฟล์ออกแบบ</button>
         )}
-        {!lockCollectionName && (
+        {!lockCollectionName && !splitSources && (
           <button onClick={() => setTab("upload")}
             className={`pb-2 text-sm ${tab === "upload" ? "border-b-2 border-indigo-500 text-indigo-700 font-medium" : "text-slate-500"}`}>⬆ อัปโหลดใหม่</button>
         )}

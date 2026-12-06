@@ -11,6 +11,7 @@ import { VideoThumb } from "@/components/video-thumb";
 import { StorageProviderBadge } from "@/components/storage-rules";
 import { isImage, TYPE_ICON, driveFolderNameOf } from "./asset-shared";
 import { ASSET_DRAG_TYPE } from "./album-tree-actions";
+import { SplitBadge } from "./split-actions";
 
 export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSameFolder, dragIds, pressProps }: {
   /** ติ๊ก/เอาออก · e = ไว้ดู Shift (เลือกเป็นช่วง · ของกลาง components/select-mode) */
@@ -69,6 +70,7 @@ export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSame
       </button>
       <div className={`${GALLERY_LABEL} px-2 py-1.5 cursor-pointer`} title={a.title} onClick={(e) => (selectionMode || e.shiftKey ? onToggle(e) : onOpen())}>
         <p className="text-[12px] font-medium text-slate-700 truncate">{a.title}</p>
+        {(a.split_at || (a.piece_drive && a.piece_drive.status !== "ok")) && <div className="mt-0.5"><SplitBadge a={a} /></div>}
         <div className="flex items-center justify-between gap-1 mt-0.5">
           <p className="text-[10px] text-slate-400 truncate">
             {formatBytes(a.size_bytes)}

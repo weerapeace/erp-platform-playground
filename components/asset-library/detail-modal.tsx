@@ -24,15 +24,18 @@ import { AssetFileVersions } from "./resize-versions";
 import { resizableType } from "@/lib/image-library-resize";
 import { useRefresh } from "@/lib/refresh-bus";
 import { Icon } from "@/components/icon";
+import { canSplitAsset } from "./split-actions";
 import nextDynamicRecolor from "next/dynamic";
 // 🎨 เปลี่ยนสี → สำเนาใหม่ (ของกลาง · โหลดตอนกด)
 const AssetRecolorModal = nextDynamicRecolor(() => import("@/components/asset-recolor").then((m) => m.AssetRecolorModal), { ssr: false });
 import { CollectionMultiSelect, ArtTypeMultiSelect, PrintItemsField, SizesEditor, ParentSkuField, TagPickerField, Meta, UsageList } from "./asset-fields";
 
 // ── รายละเอียดไฟล์ ──
-export function DetailModal({ id, actor, collections, artTypes, onClose, onChanged, ids, onNavigate }: {
+export function DetailModal({ id, actor, collections, artTypes, onClose, onChanged, ids, onNavigate, onSplit }: {
   id: string; actor: string | null; collections: AssetCollection[]; artTypes: LookupItem[]; onClose: () => void; onChanged: () => void;
   ids?: string[]; onNavigate?: (id: string) => void;
+  /** ✂️ แยกชิ้นจากไฟล์ออกแบบนี้ (รอบ 5) — ไม่ส่ง = ไม่โชว์ปุ่ม */
+  onSplit?: (a: AssetRow) => void;
 }) {
   // เลื่อนดูรูปก่อนหน้า/ถัดไป (ตามลำดับในกริด) โดยไม่ต้องปิด-เปิด
   const t = useT();
@@ -286,6 +289,11 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
               <button onClick={() => setRecolorOpen(true)} title={d.vector_key ? t("เปลี่ยนทีละสี (มีไฟล์เวกเตอร์)", "Recolor each color (has vector)") : t("เปลี่ยนเป็นสีเดียวทั้งชิ้น", "Tint to one color")}
                 className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("🎨 เปลี่ยนสี", "🎨 Recolor")}</button>
             )}
+            {!trashed && d && onSplit && canSplitAsset(d) && (
+              <button onClick={() => onSplit(d)} title={t("แยกชิ้นงานออกจากไฟล์นี้เป็น PNG พื้นใส (ไฟล์ต้นทางไม่ถูกแตะ)", "Split pieces from this file into transparent PNGs (original untouched)")}
+                className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">
+                ✂️ {d.split_at ? t("แยกชิ้นอีกครั้ง", "Split again") : t("แยกชิ้น", "Split pieces")}</button>
+            )}
             <input ref={replaceRef} type="file" className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void doReplace(f); e.currentTarget.value = ""; }} />
           </div>
@@ -383,7 +391,7 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
             </table>
 
             {/* ✂️ PNG ที่แยกจากไฟล์ออกแบบ: มาจากไฟล์ไหน + ชิ้นพี่น้อง */}
-            <SplitFamily asset={d} onOpen={onNavigate} />
+            <SplitFamily asset={d} onOpen={onNavigate} onChanged={onChanged} />
             {/* 🕘 ประวัติไฟล์: ต้นฉบับที่ถูกแทนที่/ย่อไซส์ → กู้คืนได้ (resize-versions) */}
             <AssetFileVersions assetId={d.id} reloadKey={versionsKey} canRestore={!trashed} actor={actor} onRestored={async () => { await loadDetail(); onChanged(); }} />
             {resizeOpen && <ResizeModal assets={[d]} actor={actor} onClose={() => setResizeOpen(false)} />}

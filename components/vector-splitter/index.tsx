@@ -9,6 +9,14 @@
  * .eps / .ai รุ่นเก่า (PostScript) → แปลงเป็น PDF ในเครื่องผู้ใช้ด้วย Ghostscript (lib/eps-convert · ครั้งแรกโหลด ~16MB)
  * ตรรกะหาชิ้น/ตั้งชื่อ/สเกล = lib/vector-split (มีเทสต์) · ตัววาด = ./render
  * .psd → เปิดตัวแยกเลเยอร์ Photoshop (components/psd-splitter) แทนเอง — ที่ใช้ตัวนี้อยู่รับ PSD ได้เลยโดยไม่ต้องแก้ (2026-11-29)
+ *
+ * รอบ 5 (2026-12-06 · เจ้าของเลือกโครง Drive A + ข้อ 1-4):
+ *   • "เลือกจากคลังไฟล์กลาง" (AssetPicker splitSources) · เลือกหลายไฟล์แยกรอบเดียว (./queue) · เปิดจากหน้ารายละเอียด/แถบหลายไฟล์ได้ (initialAssets)
+ *   • ไฟล์ใน Google Drive ระบบดึงมาเองทีละท่อน (lib/split-source-client) · ต้นฉบับไม่ถูกแตะ · ชิ้นผูก source_asset_id + ป้าย "แยกชิ้นแล้ว"
+ *   • ตั้งขนาด px / ซม.@DPI / % (./size-panel · lib/split-size) · บันทึกเป็น Artwork (ชนิด · ก๊อปแท็ก · path เดิม · อัลบั้มชื่อไฟล์ต้นทาง)
+ *   • PNG ขึ้น Google Drive: [แบรนด์] › ชิ้นจากไฟล์ออกแบบ › [ชื่อไฟล์ต้นทาง] ชื่อซ้ำเติม _v2 · พัง = เก็บในคลัง ลองใหม่ได้ (lib/split-pieces-server)
+ *   • ค่าที่ตั้งใช้ต่อกับไฟล์ถัดไป (ข้อ 1) · รูปย่อเว็บ 512 เพิ่ม (ข้อ 2) · สรุปผล + ลิงก์ Drive (./piece-results)
+ * วิธีหาชิ้นวันนี้: ดู "ช่องว่างระหว่างภาพ" ในแผ่น — ไม่ได้อ่านกลุ่ม/เลเยอร์ใน .ai · .psd แยกตามเลเยอร์/กลุ่ม
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -21,19 +29,32 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { SMALL_UPLOAD_BYTES } from "@/lib/media-upload-limits";
 import {
-  type Box, type SizeMode, type PieceMap, type WhiteMode, DESIGN_ACCEPT, isVectorFile, inkMask, detectPieceMap, unionBox, pieceNames,
-  safeFileName, exportScale, boxFromDrag, readingOrder, clearOtherPieces, clearAllWhite, clearBackgroundSealed, ownerAt,
+  type Box, type PieceMap, type WhiteMode, DESIGN_ACCEPT, isVectorFile, inkMask, detectPieceMap, unionBox, pieceNames,
+  safeFileName, boxFromDrag, readingOrder, clearOtherPieces, clearAllWhite, clearBackgroundSealed, ownerAt,
 } from "@/lib/vector-split";
 import { openVectorFile, canvasToPng, type VectorSource } from "./render";
 import { prepareSheet, cropPiece, svgToCanvas, hasRaster, type PreparedSheet } from "./svg-crop";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { isPsdFile, type PsdLayout } from "@/lib/psd-layers";
+import { pieceScale } from "@/lib/split-size";
+import type { SplitSourceInfo } from "@/lib/split-source-client";
+import { SplitSizePanel } from "./size-panel";
+import { pushPieceDrive, type PieceResult } from "./piece-results";
+import {
+  QueueStrip, QueueWaitModal, QueueResultModal, finalizePsdPieces, itemOfAsset, itemOfFile, loadCarry, saveCarry, useQueueFetcher,
+  type QItem, type SplitCarry,
+} from "./queue";
 
 const PsdSplitterModal = dynamic(() => import("@/components/psd-splitter").then((m) => m.PsdSplitterModal), { ssr: false });
+const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 
 type SplitterProps = {
   initialFile?: File | null; collections: AssetCollection[]; defaultCollectionId?: string | null; actor?: string | null;
+  /** ไฟล์จากคลังที่จะแยก (เลือกหลายไฟล์ได้ · จากหน้ารายละเอียด/แถบหลายไฟล์) — ระบบดึงไฟล์ออกแบบตัวจริงมาเอง */
+  initialAssets?: AssetRow[];
+  /** ชนิด Artwork (lookup กลาง) ให้เลือกตอนบันทึก — ไม่ส่ง = ไม่ถามชนิด */
+  artTypes?: { id: string; name: string }[];
   onClose: () => void;
   /** กด "เสร็จ" · saved = PNG ชิ้นที่บันทึกสำเร็จ (ไม่รวมไฟล์ต้นฉบับ) — ตัวเลือกรูป (AssetPicker) ใช้ติ๊กชิ้นให้เลย
    *  layout = (เฉพาะ .psd + canPlace + เลือก "วางลงงาน") ผังวางตามตำแหน่งเดิม */
@@ -42,18 +63,82 @@ type SplitterProps = {
   canPlace?: boolean;
 };
 
-/** ตัวแยกชิ้นจากไฟล์ออกแบบ — .psd = แยกเลเยอร์ · .ai/.eps/.pdf/.svg = หาชิ้นจากช่องว่าง (สลับกันได้ตอนเปลี่ยนไฟล์) */
+/** ตัวแยกชิ้นจากไฟล์ออกแบบ — .psd = แยกเลเยอร์ · .ai/.eps/.pdf/.svg = หาชิ้นจากช่องว่าง · หลายไฟล์ = ทำทีละไฟล์ตามคิว */
 export function VectorSplitterModal(props: SplitterProps) {
-  const [cur, setCur] = useState<{ file: File | null; n: number }>({ file: props.initialFile ?? null, n: 0 });
-  const swap = (f: File) => setCur((c) => ({ file: f, n: c.n + 1 }));
-  if (cur.file && isPsdFile(cur.file)) return <PsdSplitterModal key={cur.n} {...props} initialFile={cur.file} onOtherFile={swap} />;
-  return <VectorSplitterInner key={cur.n} {...props} initialFile={cur.file} onPsd={swap} />;
+  const [queue, setQueue] = useState<QItem[]>(() =>
+    props.initialAssets?.length ? props.initialAssets.map(itemOfAsset) : props.initialFile ? [itemOfFile(props.initialFile)] : []);
+  const [idx, setIdx] = useState(0);
+  const [carry, setCarryRaw] = useState<SplitCarry>(() => loadCarry(props.defaultCollectionId));
+  const setCarry = useCallback((c: SplitCarry) => { setCarryRaw(c); saveCarry(c); }, []);
+  const [results, setResults] = useState<PieceResult[]>([]);
+  const [saved, setSaved] = useState<AssetRow[]>([]);
+  const [finished, setFinished] = useState(false);
+  const [driveOff, setDriveOff] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const update = useCallback((key: string, patch: Partial<QItem>) => setQueue((q) => q.map((x) => (x.key === key ? { ...x, ...patch } : x))), []);
+  useQueueFetcher(queue, update);
+
+  const cur = queue[idx];
+  const advance = () => { if (idx + 1 >= queue.length) setFinished(true); else setIdx(idx + 1); };
+  const replaceCurrent = (f: File) => {
+    if (!cur) { setQueue([itemOfFile(f)]); setIdx(0); return; }
+    update(cur.key, { file: f, name: f.name, state: "ready", info: undefined, asset: undefined, error: undefined });
+  };
+  const onFileSaved = (res: PieceResult[], rows: AssetRow[], off: boolean) => {
+    setResults((r) => [...r, ...res]); setSaved((s) => [...s, ...rows]); if (off) setDriveOff(true);
+    if (cur) { update(cur.key, { state: "done", pieces: res.filter((x) => !x.webCopy).length }); advance(); } else setFinished(true);
+  };
+  const reset = () => { setQueue([]); setIdx(0); setFinished(false); };
+  const pickLibrary = (assets: AssetRow[]) => {
+    setPicker(false);
+    if (!assets.length) return;
+    setQueue(assets.map(itemOfAsset)); setIdx(0); setFinished(false);
+  };
+  const strip = <QueueStrip queue={queue} current={idx} />;
+
+  let body: React.ReactNode;
+  if (finished) {
+    body = <QueueResultModal results={results} setResults={setResults} queue={queue} onMore={reset} onDone={() => props.onDone(saved)}
+      notice={driveOff ? <p className="mb-2 text-[12px] text-amber-700 bg-amber-50 rounded-lg px-3 py-2">ยังไม่ได้ต่อ Google Drive ของบริษัท — PNG เก็บในคลังอย่างเดียว</p> : null} />;
+  } else if (cur && cur.state !== "ready") {
+    body = <QueueWaitModal queue={queue} current={idx} onClose={props.onClose}
+      onSkip={() => { update(cur.key, { state: "skip" }); advance(); }} onLocalFile={replaceCurrent} />;
+  } else if (cur?.file && isPsdFile(cur.file)) {
+    const src = cur;
+    body = <PsdSplitterModal key={src.key} {...props} initialFile={src.file} onOtherFile={replaceCurrent}
+      onDone={async (rows, layout) => {
+        if (layout) { props.onDone(rows, layout); return; }   // วางลงงานตามตำแหน่งเดิม (ตัวออกแบบการ์ด) = จบเลย
+        const { results: res, driveOff: off } = await finalizePsdPieces(rows, { sourceId: src.info?.asset.id ?? null, folderName: src.info?.asset.file_name ?? src.name, drive: carry.drive });
+        onFileSaved(res, rows, off);
+      }} />;
+  } else {
+    body = <VectorSplitterInner key={cur ? `${cur.key}:${cur.file?.name}:${cur.file?.size}` : "pick"} {...props} initialFile={cur?.file ?? null} source={cur?.info ?? null}
+      onPsd={replaceCurrent} carry={carry} onCarry={setCarry} queueBar={strip} more={queue.length > idx + 1}
+      onSkip={cur && queue.length > 1 ? () => { update(cur.key, { state: "skip" }); advance(); } : undefined}
+      onPickLibrary={() => setPicker(true)} onSaved={onFileSaved} />;
+  }
+  return (
+    <>
+      {body}
+      {picker && (
+        <AssetPicker open multiple splitSources onClose={() => setPicker(false)} onSelect={pickLibrary}
+          title="เลือกไฟล์ออกแบบจากคลังไฟล์กลาง (ai · eps · pdf · svg · psd)" contextLabel="ไฟล์ใน Google Drive ระบบดึงมาเอง · เลือกหลายไฟล์ได้" />
+      )}
+    </>
+  );
 }
 
 /** own = พิกเซลไหนเป็นของชิ้นนี้ (ตอนบันทึกตัดชิ้นอื่นที่อยู่ในกรอบเดียวกันออก) · ลากกรอบเอง = ไม่มี (เอาทั้งกรอบ) */
 type Piece = { id: number; box: Box; selected: boolean; name?: string; own?: { map: PieceMap; ids: number[] } };
 type Preview = { url: string; scale: number; data: ImageData };
-type Result = { ok: number; failed: { name: string; error: string }[]; album: string | null };
+type InnerProps = SplitterProps & {
+  onPsd: (f: File) => void;
+  /** ไฟล์มาจากคลัง (ต้นฉบับมีอยู่แล้ว ไม่อัปซ้ำ · ก๊อปแท็ก/แบรนด์/path) */
+  source: SplitSourceInfo | null;
+  carry: SplitCarry; onCarry: (c: SplitCarry) => void;
+  queueBar?: React.ReactNode; more?: boolean; onSkip?: () => void; onPickLibrary: () => void;
+  onSaved: (results: PieceResult[], rows: AssetRow[], driveOff: boolean) => void;
+};
 
 const PREVIEW_LONG = 1600;
 const WHITE_OPTS: { v: WhiteMode; th: string; en: string; hint: string }[] = [
@@ -61,7 +146,6 @@ const WHITE_OPTS: { v: WhiteMode; th: string; en: string; hint: string }[] = [
   { v: "bg", th: "เฉพาะพื้นหลัง", en: "Background only", hint: "สีขาวในตัวชิ้น (เช่น ตัวเค้ก กล่อง) ยังขาวอยู่" },
   { v: "none", th: "ไม่ลบ", en: "Keep", hint: "เก็บพื้นตามไฟล์" },
 ];
-const SIZE_OPTS: { v: SizeMode; label: string }[] = [{ v: 512, label: "512" }, { v: 1024, label: "1024" }, { v: 2048, label: "2048" }, { v: "actual", label: "เท่าจริง" }];
 const CHECKER = { backgroundImage: "linear-gradient(45deg,#eef0f3 25%,transparent 25%),linear-gradient(-45deg,#eef0f3 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eef0f3 75%),linear-gradient(-45deg,transparent 75%,#eef0f3 75%)", backgroundSize: "16px 16px", backgroundPosition: "0 0,0 8px,8px -8px,-8px 0" };
 let pid = 0;
 
@@ -72,32 +156,33 @@ function looksWhiteBacked(d: ImageData): boolean {
   return at(0, 0) && at(w, 0) && at(0, h) && at(w, h);
 }
 
-function VectorSplitterInner({ initialFile, collections, defaultCollectionId, actor, onClose, onDone, onPsd }: SplitterProps & { onPsd: (f: File) => void }) {
+function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, source, carry, onCarry, queueBar, more, onSkip, onPickLibrary, onSaved, artTypes }: InnerProps) {
   const t = useT();
   const toast = useToast();
-  const [file, setFile] = useState<File | null>(initialFile ?? null);
+  const [file] = useState<File | null>(initialFile ?? null);
   const [src, setSrc] = useState<VectorSource | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMsg, setLoadingMsg] = useState<string | null>(null);   // เช่น "กำลังแปลงไฟล์ .eps…"
   const [error, setError] = useState<string | null>(null);
-  const [whiteMode, setWhiteMode] = useState<WhiteMode>("none");   // ไฟล์มีแผ่นขาวรองพื้น → ตั้ง "ขาวทุกจุด" ให้เอง (เจ้าของเลือกแบบ B)
-  const [gapPct, setGapPct] = useState(2.5);   // % ของด้านยาว — ขีดประดับรอบชิ้น (เช่น ขีดรอบหัวใจ) นับรวมเป็นชิ้นเดียว
+  const [whiteMode, setWhiteModeRaw] = useState<WhiteMode>("none");   // ไฟล์มีแผ่นขาวรองพื้น → ตั้ง "ขาวทุกจุด" ให้เอง (เจ้าของเลือกแบบ B)
+  // ค่าที่ใช้ต่อกับไฟล์ถัดไป (ข้อ 1) — เก็บที่ตัวคิว
+  const set = (patch: Partial<SplitCarry>) => onCarry({ ...carry, ...patch });
+  const gapPct = carry.gapPct, setGapPct = (v: number) => set({ gapPct: v });   // % ของด้านยาว — ขีดประดับรอบชิ้นนับรวมเป็นชิ้นเดียว
+  const pad = carry.pad, setPad = (v: number) => set({ pad: v });
+  const keepVector = carry.keepVector, setKeepVector = (v: boolean) => set({ keepVector: v });   // 🎨 เก็บ SVG คู่ PNG — เปลี่ยนสีได้ทีหลัง
+  const albumId = carry.albumId, setAlbumId = (v: string) => set({ albumId: v });
+  const setWhiteMode = (v: WhiteMode) => { setWhiteModeRaw(v); set({ whiteMode: v }); };
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [history, setHistory] = useState<Piece[][]>([]);
   const [prefix, setPrefix] = useState("piece_");
-  const [size, setSize] = useState<SizeMode>(1024);
-  const [pad, setPad] = useState(10);
-  const [albumId, setAlbumId] = useState<string>(defaultCollectionId ?? "");
   const [extraCols, setExtraCols] = useState<AssetCollection[]>([]);
   const [keepOriginal, setKeepOriginal] = useState(true);
   const [originalInAlbum, setOriginalInAlbum] = useState(false);
-  const [keepVector, setKeepVector] = useState(true);   // 🎨 เก็บ SVG คู่ PNG — เปลี่ยนสีได้ทีหลัง (เจ้าของเลือกแบบ A)
   const [drawMode, setDrawMode] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number; x2: number; y2: number } | null>(null);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  const [saved, setSaved] = useState<AssetRow[]>([]);
+  const [failedMsgs, setFailedMsgs] = useState<{ name: string; error: string }[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const cols = useMemo(() => [...collections, ...extraCols.filter((x) => !collections.some((c) => c.id === x.id))], [collections, extraCols]);
@@ -122,8 +207,8 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const pv: Preview = { url: canvas.toDataURL("image/png"), scale, data };
       setPreview(pv);
-      const wm: WhiteMode = looksWhiteBacked(data) ? "all" : "none";
-      setWhiteMode(wm);
+      const wm: WhiteMode = carry.whiteMode ?? (looksWhiteBacked(data) ? "all" : "none");   // ไฟล์ก่อนหน้าในรอบตั้งไว้ = ใช้ต่อ
+      setWhiteModeRaw(wm);
       setPieces(detect(pv, wm, gapPct));
       const base = f.name.replace(/\.[^.]+$/, "").replace(/[\s-]+/g, "_").replace(/_?\d+$/, "").slice(0, 30);
       setPrefix(`${base || "piece"}_`);
@@ -131,7 +216,7 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
       setSrc(null);
       setError(e instanceof Error ? e.message : t("เปิดไฟล์ไม่ได้", "Can't open file"));
     } finally { setLoading(false); }
-  }, [detect, file, gapPct, src, t]);
+  }, [detect, file, gapPct, src, t, carry.whiteMode]);
 
   useEffect(() => { if (initialFile) void loadFile(initialFile); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- เปิดไฟล์แรกครั้งเดียว
   // ปิดไฟล์ตอนปิดป๊อป (เปลี่ยนหน้าใช้เอกสารเดิม — ห้ามปิดตอน src เปลี่ยน)
@@ -143,7 +228,7 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
     if (!f) return;
     if (isPsdFile(f)) { onPsd(f); return; }
     if (!isVectorFile(f)) { toast.error(t("รับไฟล์ .ai / .eps / .pdf / .svg / .psd", "Accepts .ai / .eps / .pdf / .svg / .psd files")); return; }
-    src?.destroy(); setSrc(null); setFile(f); setResult(null); void loadFile(f);
+    onPsd(f);   // ตัวคิวรับไฟล์ใหม่แทนไฟล์นี้ (เปิดหน้าต่างใหม่ด้วยไฟล์นั้น · .psd = ตัวแยกเลเยอร์)
   };
   const { over, zone } = useFileDrop((fs) => pickFile(fs[0]), { disabled: !!progress });
 
@@ -244,14 +329,37 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
     const names = selected.map((p) => safeFileName(nameOf(p)));
     const dupName = names.find((n, i) => names.indexOf(n) !== i);
     if (dupName) { toast.error(`${t("ชื่อซ้ำกัน", "Duplicate name")}: ${dupName}`); return; }
-    const albumIds = albumId ? JSON.stringify([albumId]) : "";
-    const total = selected.length + (keepOriginal ? 1 : 0);
+    const fromLibrary = !!source;   // ต้นฉบับอยู่ในคลังแล้ว = ไม่อัปซ้ำ ไม่แตะต้นฉบับ
+    const sourceName = source?.asset.file_name || file.name;
+    const withOriginal = !fromLibrary && keepOriginal;
+    const pieceTotal = selected.length * (carry.web512 ? 2 : 1);
+    const total = pieceTotal + (withOriginal ? 1 : 0);
     let step = 0;
-    let sourceId: string | null = null;
-    const failed: Result["failed"] = [];
+    let sourceId: string | null = source?.asset.id ?? null;
+    const failed: { name: string; error: string }[] = [];
     const savedRows: AssetRow[] = [];
+    const results: PieceResult[] = [];
+    // อัลบั้มชื่อไฟล์ต้นทาง (อยู่ใต้อัลบั้มที่เลือก · มีแล้วใช้ตัวเดิม)
+    let pieceAlbum = albumId;
+    if (carry.subAlbum) {
+      try {
+        const res = await apiFetch("/api/assets/split-pieces", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "album", name: sourceName.replace(/\.[^.]+$/, ""), parent_id: albumId || null }) });
+        const j = await res.json();
+        if (res.ok && j.data?.id) pieceAlbum = j.data.id as string; else throw new Error(j.error || res.status);
+      } catch (e) { failed.push({ name: t("อัลบั้มชื่อไฟล์ต้นทาง", "Source-name album"), error: `${e instanceof Error ? e.message : String(e)} — ${t("ใส่อัลบั้มที่เลือกแทน", "used the chosen album")}` }); }
+    }
+    const albumIds = pieceAlbum ? JSON.stringify([pieceAlbum]) : "";
+    // แท็กของต้นทาง + "แยกจากไฟล์ออกแบบ" · ชนิด Artwork · แบรนด์ · path ต้นฉบับเดิม
+    const tags = [...new Set([...(source?.asset.tags ?? []).filter((x) => x !== "ไฟล์ต้นฉบับ"), "แยกจากไฟล์ออกแบบ"])].join(",");
+    const artFields: Record<string, string> = {
+      source: "artwork",
+      ...(carry.artworkType ? { artwork_types: JSON.stringify([carry.artworkType]) } : {}),
+      ...(source?.asset.brand_id ? { brand_id: source.asset.brand_id } : {}),
+      ...(source?.asset.master_path ? { master_path: source.asset.master_path } : {}),
+    };
     try {
-      if (keepOriginal) {
+      if (withOriginal) {
         step++;
         setProgress({ name: file.name, size: file.size, pct: null, label: t("เก็บไฟล์ต้นฉบับ", "Saving original"), count: { current: step, total } });
         const common: Record<string, string> = { tags: "ไฟล์ต้นฉบับ", ...(originalInAlbum && albumIds ? { collection_ids: albumIds } : {}) };
@@ -277,7 +385,7 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
         step++;
         setProgress({ name: `${name}.png`, pct: Math.round(((step - 1) / total) * 100), label: t("แปลงเป็น PNG + อัปโหลด", "Converting to PNG + uploading"), count: { current: step, total } });
         try {
-          const scale = exportScale(p.box, size, src.unitsPerInch);
+          const scale = pieceScale(carry.spec, p.box, src.unitsPerInch);
           let canvas = await src.renderRegion(p.box, scale, pad);
           // รูปทรงเป็นของชิ้นนี้ไหม (จุดกลางตกช่องของชิ้นนี้ · ตกช่องว่าง = ต้องอยู่ในกรอบทั้งตัว)
           const own = p.own;
@@ -304,60 +412,107 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
           if (vector && vector.length > 1.8 * 1024 * 1024) vector = null;   // เวกเตอร์ใหญ่เกินที่เว็บรับคู่กับ PNG → PNG อย่างเดียว
           if (blob.size > SMALL_UPLOAD_BYTES) throw new Error(t("PNG ใหญ่เกิน 4MB — เลือกขนาดเล็กลง", "PNG over 4MB — pick a smaller size"));
           const row = await postAsset(new File([blob], `${name}.png`, { type: "image/png" }), {
-            title: name, width: String(canvas.width), height: String(canvas.height), tags: "แยกจากไฟล์ออกแบบ",
+            title: name, width: String(canvas.width), height: String(canvas.height), tags, ...artFields,
+            // ขนาดพิมพ์ของ Artwork: ซม. ตาม DPI ที่ตั้ง (หน่วย px = เก็บเป็น px)
+            sizes: JSON.stringify([carry.spec.unit === "px"
+              ? { label: "PNG", w: canvas.width, h: canvas.height, unit: "px" }
+              : { label: `PNG ${carry.spec.dpi} DPI`, w: Math.round((canvas.width / carry.spec.dpi) * 25.4) / 10, h: Math.round((canvas.height / carry.spec.dpi) * 25.4) / 10, unit: "cm" }]),
             ...(albumIds ? { collection_ids: albumIds } : {}), ...(sourceId ? { source_asset_id: sourceId } : {}),
           }, vector);
-          if (row) savedRows.push(row);
-        } catch (e) { failed.push({ name, error: e instanceof Error ? e.message : String(e) }); }
+          if (row) {
+            savedRows.push(row);
+            results.push({ id: row.id, name, source: sourceName, bytes: blob.size, w: canvas.width, h: canvas.height, drive: null });
+          }
+          // ข้อ 2: รูปย่อเว็บ 512 px (อยู่ในคลังเท่านั้น ไม่ขึ้น Drive)
+          if (row && carry.web512 && Math.max(canvas.width, canvas.height) > 512) {
+            step++;
+            setProgress({ name: `${name}_web512.png`, pct: Math.round(((step - 1) / total) * 100), label: t("ทำรูปย่อเว็บ 512", "Making 512 web copy"), count: { current: step, total } });
+            try {
+              const k = 512 / Math.max(canvas.width, canvas.height);
+              const sm = document.createElement("canvas");
+              sm.width = Math.max(1, Math.round(canvas.width * k)); sm.height = Math.max(1, Math.round(canvas.height * k));
+              const sctx = sm.getContext("2d")!; sctx.imageSmoothingQuality = "high"; sctx.drawImage(canvas, 0, 0, sm.width, sm.height);
+              const sb = await canvasToPng(sm);
+              const wr = await postAsset(new File([sb], `${name}_web512.png`, { type: "image/png" }), {
+                title: `${name}_web512`, width: String(sm.width), height: String(sm.height), tags: `${tags},รูปย่อเว็บ`,
+                ...(source?.asset.brand_id ? { brand_id: source.asset.brand_id } : {}),
+                ...(albumIds ? { collection_ids: albumIds } : {}), ...(sourceId ? { source_asset_id: sourceId } : {}),
+              });
+              if (wr) results.push({ id: wr.id, name: `${name}_web512`, source: sourceName, bytes: sb.size, w: sm.width, h: sm.height, drive: null, webCopy: true });
+            } catch (e) { failed.push({ name: `${name}_web512`, error: e instanceof Error ? e.message : String(e) }); }
+          } else if (carry.web512) step++;
+        } catch (e) { failed.push({ name, error: e instanceof Error ? e.message : String(e) }); if (carry.web512) step++; }
       }
+      // ป้าย "แยกชิ้นแล้ว" ที่ต้นทาง + ส่ง PNG ขึ้น Google Drive ทีละชิ้น (พัง = เก็บในคลัง ลองใหม่ได้)
+      const mainIds = results.filter((r) => !r.webCopy).map((r) => r.id);
+      let driveOn = false, driveOff = false;
+      if (mainIds.length) {
+        try {
+          const res = await apiFetch("/api/assets/split-pieces", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "finalize", source_id: sourceId, piece_ids: mainIds, drive: carry.drive, folder_name: sourceName }) });
+          const j = await res.json().catch(() => ({}));
+          driveOn = !!j.drive; driveOff = !!j.drive_off;
+        } catch { /* ป้ายพลาดไม่ล้มงาน */ }
+      }
+      if (driveOn) {
+        let n = 0;
+        for (const r of results) {
+          if (r.webCopy) continue;
+          n++;
+          setProgress({ name: `${r.name}.png`, pct: Math.round((n / mainIds.length) * 100), label: t("อัปขึ้น Google Drive", "Uploading to Google Drive"), count: { current: n, total: mainIds.length } });
+          r.drive = await pushPieceDrive(r.id);
+        }
+      }
+      setFailedMsgs(failed);
+      const ok = savedRows.length;
+      if (ok) {
+        toast.success(`${t("บันทึก", "Saved")} ${ok} ${t("ชิ้นเข้าคลังแล้ว", "pieces to the library")}`);
+        if (failed.length) toast.warning(`${t("มีบางชิ้นไม่สำเร็จ", "Some failed")} ${failed.length}: ${failed.slice(0, 3).map((f) => f.name).join(", ")}`);
+        onSaved(results, savedRows, driveOff);
+      } else toast.error(failed[0] ? `${failed[0].name}: ${failed[0].error}` : t("บันทึกไม่สำเร็จ", "Save failed"));
     } finally { setProgress(null); }
-    const ok = savedRows.length;
-    setSaved((prev) => [...prev, ...savedRows]);   // "แยกไฟล์อื่นต่อ" = สะสมชิ้นของทุกไฟล์
-    setResult({ ok, failed, album: cols.find((c) => c.id === albumId)?.name ?? null });
-    if (ok) toast.success(`${t("บันทึก", "Saved")} ${ok} ${t("ชิ้นเข้าคลังแล้ว", "pieces to the library")}`);
   };
 
-  const dirty = pieces.length > 0 && !result;
+  const dirty = pieces.length > 0;
   const busy = !!progress;
 
   // ── หน้าตา ──
-  const footer = result ? (
-    <div className="flex justify-end gap-2 w-full">
-      <button onClick={() => { setResult(null); setFile(null); setSrc(null); setPreview(null); setPieces([]); }} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("แยกไฟล์อื่นต่อ", "Split another file")}</button>
-      <button onClick={() => onDone(saved)} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">{t("เสร็จ", "Done")}</button>
-    </div>
-  ) : (
-    <div className="flex items-center gap-2 w-full">
+  const footer = (
+    <div className="flex flex-wrap items-center gap-2 w-full">
       <span className="text-[12px] text-slate-500 mr-auto">{preview ? `${t("เลือก", "Selected")} ${selected.length}/${pieces.length} ${t("ชิ้น", "pieces")}` : ""}</span>
       <button onClick={onClose} disabled={busy} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">{t("ยกเลิก", "Cancel")}</button>
-      <button onClick={save} disabled={busy || !selected.length} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-        {t("แปลง", "Convert")} {selected.length} {t("ชิ้นเข้าคลัง", "pieces to library")}
-      </button>
+      {onSkip && <button onClick={onSkip} disabled={busy} className="h-9 px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">{t("ข้ามไฟล์นี้", "Skip this file")}</button>}
+      {preview && (
+        <button onClick={save} disabled={busy || !selected.length} className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+          {t("บันทึก", "Save")} {selected.length} {t("ชิ้น", "pieces")}{more ? ` → ${t("ไฟล์ถัดไป", "next file")}` : ` ${t("เข้าคลัง", "to library")}`}
+        </button>
+      )}
     </div>
   );
+  const firstBox = selected[0]?.box ?? pieces[0]?.box ?? (src ? { x: 0, y: 0, w: src.width, h: src.height } : { x: 0, y: 0, w: 72, h: 72 });
 
   return (
     <ERPModal open onClose={onClose} size="xl" storageKey="vector-splitter" hasUnsavedChanges={dirty || busy}
       title={t("✂️ แยกชิ้นจากไฟล์ออกแบบ", "✂️ Split design file")} footer={footer}>
-      {result ? (
-        <div className="py-6 text-center">
-          <div className="text-4xl mb-2">✅</div>
-          <p className="text-base font-medium text-slate-800">{t("บันทึก", "Saved")} {result.ok} {t("ชิ้น", "pieces")}{result.album ? ` ${t("เข้าอัลบั้ม", "into album")} “${result.album}”` : ""}</p>
-          {result.failed.length > 0 && (
-            <div className="mt-3 mx-auto max-w-md text-left text-[12px] text-rose-700 bg-rose-50 rounded-lg p-3">
-              <p className="font-medium mb-1">{t("ทำไม่สำเร็จ", "Failed")} {result.failed.length}</p>
-              {result.failed.map((f) => <p key={f.name}>• {f.name}: {f.error}</p>)}
-            </div>
-          )}
-        </div>
-      ) : !file || (!preview && !loading && !error) ? (
-        <div {...zone("pick")} onClick={() => inputRef.current?.click()}
-          className="relative cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-10 text-center">
-          <FileDropHint show={over === "pick"} label={t("วางไฟล์ออกแบบ", "Drop design file")} />
-          <div className="text-4xl mb-2">✂️</div>
-          <p className="text-sm font-medium text-slate-700">{t("ลากไฟล์ .ai / .eps / .pdf / .svg / .psd มาวาง หรือคลิกเลือก", "Drop an .ai / .eps / .pdf / .svg / .psd file or click to choose")}</p>
-          <p className="text-[12px] text-slate-400 mt-1">{t("ไฟล์ .eps ครั้งแรกต้องโหลดตัวแปลงสักครู่ (~16MB) ครั้งต่อไปเร็ว", "First .eps loads a converter (~16MB) once")}</p>
-          <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+      {queueBar}
+      {!file || (!preview && !loading && !error) ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div {...zone("pick")} onClick={() => inputRef.current?.click()}
+            className="relative cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-8 text-center">
+            <FileDropHint show={over === "pick"} label={t("วางไฟล์ออกแบบ", "Drop design file")} />
+            <div className="text-4xl mb-2">✂️</div>
+            <p className="text-sm font-medium text-slate-700">{t("ลากไฟล์จากเครื่อง", "Drop from this computer")}</p>
+            <p className="text-[12px] text-slate-500 mt-1">{t(".ai / .eps / .pdf / .svg / .psd — วาง หรือคลิกเลือก", ".ai / .eps / .pdf / .svg / .psd — drop or click")}</p>
+            <p className="text-[11px] text-slate-400 mt-1">{t("ไฟล์ .eps ครั้งแรกต้องโหลดตัวแปลงสักครู่ (~16MB)", "First .eps loads a converter (~16MB) once")}</p>
+            <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
+          </div>
+          <button type="button" onClick={onPickLibrary}
+            className="rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/50 p-8 text-center hover:bg-indigo-50">
+            <div className="text-4xl mb-2">🗂️</div>
+            <p className="text-sm font-medium text-indigo-800">{t("เลือกจากคลังไฟล์กลาง", "Pick from the file library")}</p>
+            <p className="text-[12px] text-slate-500 mt-1">{t("เลือกได้หลายไฟล์ แยกรอบเดียว", "Pick several, split in one run")}</p>
+            <p className="text-[11px] text-slate-400 mt-1">{t("ไฟล์ใน Google Drive ระบบดึงมาเอง · ไฟล์บน NAS ต้องลากจากเครื่อง", "Drive files are fetched for you · NAS files: drop from computer")}</p>
+          </button>
         </div>
       ) : (
         <div className="flex flex-col md:grid md:grid-cols-[minmax(0,1fr)_280px] gap-4">
@@ -365,6 +520,8 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 mb-2">
               <span className="text-[12px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 truncate max-w-[220px]" title={file.name}>📄 {file.name}</span>
+              {source && <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{source.source.kind === "drive" ? t("จาก Google Drive", "from Google Drive") : t("จากคลัง", "from library")}</span>}
+              {source?.asset.split_at && <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700" title={new Date(source.asset.split_at).toLocaleString("th-TH")}>{t("เคยแยกชิ้นแล้ว — แยกซ้ำได้", "Split before — can split again")}</span>}
               {src && src.pages > 1 && (
                 <select value={src.page} onChange={(e) => void loadFile(file, Number(e.target.value))} className="h-7 text-[12px] border border-slate-200 rounded">
                   {Array.from({ length: src.pages }, (_, i) => <option key={i} value={i + 1}>{t("หน้า", "Page")} {i + 1}</option>)}
@@ -373,6 +530,12 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
               <button onClick={() => inputRef.current?.click()} className="text-[12px] text-indigo-600 hover:underline">{t("เปลี่ยนไฟล์", "Change file")}</button>
               <input ref={inputRef} type="file" accept={DESIGN_ACCEPT} className="hidden" onChange={(e) => pickFile(e.target.files?.[0])} />
             </div>
+            {preview && (
+              <p className="mb-2 text-[11px] text-slate-500 bg-slate-50 rounded-lg px-2.5 py-1.5">
+                ℹ️ {t("วิธีหาชิ้น: ดู “ช่องว่างระหว่างภาพ” ในแผ่น (ไม่ได้อ่านกลุ่ม/เลเยอร์ใน .ai) — ภาพที่แตะกันจะเป็นชิ้นเดียว · ปรับ “ความห่างของชิ้น” / รวม / แยก / ลากกรอบเองได้ · ไฟล์ .psd แยกตามเลเยอร์",
+                  "How pieces are found: by empty space between artwork (not .ai groups/layers) — touching shapes become one piece · adjust gap / merge / split / draw · .psd splits by layer")}
+              </p>
+            )}
             {preview && (
               <div className="flex flex-wrap items-center gap-1.5 mb-2">
                 <ToolBtn onClick={() => setAll(true)}>{t("เลือกทั้งหมด", "Select all")}</ToolBtn>
@@ -456,16 +619,21 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
                   ))}
                 </div>
               )}
-              <div>
-                <p className="text-[12px] text-slate-500 mb-1">{t("ขนาด PNG (ด้านยาว px)", "PNG size (long side px)")}</p>
-                <div className="flex gap-1">
-                  {SIZE_OPTS.map((o) => (
-                    <button key={String(o.v)} onClick={() => setSize(o.v)}
-                      className={`flex-1 h-8 text-[12px] rounded-lg border ${size === o.v ? "border-indigo-500 bg-indigo-50 text-indigo-700" : "border-slate-200 hover:bg-slate-50"}`}>{o.v === "actual" ? t("เท่าจริง", "Actual") : o.label}</button>
-                  ))}
+              <SplitSizePanel spec={carry.spec} onChange={(s) => set({ spec: s })} sampleLong={Math.max(firstBox.w, firstBox.h)} sampleBox={firstBox} unitsPerInch={src?.unitsPerInch ?? 72} />
+              <label className="flex items-start gap-2 text-[12px] text-slate-600">
+                <input type="checkbox" checked={carry.web512} onChange={(e) => set({ web512: e.target.checked })} className="mt-0.5" />
+                <span>{t("เก็บรูปย่อเว็บ 512 px เพิ่ม", "Also keep a 512 px web copy")}<span className="block text-[11px] text-slate-400">{t("อยู่ในคลังเท่านั้น ไม่ขึ้น Drive", "Library only, not on Drive")}</span></span>
+              </label>
+              {artTypes && artTypes.length > 0 && (
+                <div>
+                  <p className="text-[12px] text-slate-500 mb-1">{t("บันทึกเป็น Artwork ชนิด", "Save as Artwork type")}</p>
+                  <select value={carry.artworkType} onChange={(e) => set({ artworkType: e.target.value })} className="w-full h-9 px-2 text-[13px] border border-slate-200 rounded-lg">
+                    <option value="">{t("— ไม่ระบุชนิด —", "— No type —")}</option>
+                    {artTypes.map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
+                  </select>
+                  {source && <p className="text-[11px] text-slate-400 mt-0.5">{t("ก๊อปแท็ก", "Copies tags")} {source.asset.tags.length} · {source.asset.master_path ? t("เก็บ path ต้นฉบับเดิม", "keeps original path") : t("ไม่มี path ต้นฉบับ", "no original path")} · {t("ต้นฉบับไม่ถูกแตะ", "original untouched")}</p>}
                 </div>
-                {size === "actual" && <p className="text-[11px] text-slate-400 mt-0.5">{t("ขนาดจริงในไฟล์ที่ 300 DPI (สูงสุด 4096 px)", "Real size at 300 DPI (max 4096 px)")}</p>}
-              </div>
+              )}
               <div>
                 <p className="text-[12px] text-slate-500 mb-1">{t("ขอบใสรอบชิ้น", "Transparent padding")} · {pad} px</p>
                 <input type="range" min={0} max={60} step={1} value={pad} onChange={(e) => setPad(Number(e.target.value))} className="w-full" />
@@ -473,14 +641,30 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
               <div>
                 <p className="text-[12px] text-slate-500 mb-1">{t("บันทึกเข้าอัลบั้ม", "Save into album")}</p>
                 <AlbumSelect albums={cols} value={albumId} onChange={setAlbumId} noneLabel={t("— ไม่ใส่อัลบั้ม —", "— No album —")} onCreated={(a) => setExtraCols((x) => [...x, { id: a.id, name: a.name, description: null, count: 0, parent_id: a.parent_id ?? null }])} />
+                <label className="flex items-center gap-2 text-[12px] text-slate-600 mt-1">
+                  <input type="checkbox" checked={carry.subAlbum} onChange={(e) => set({ subAlbum: e.target.checked })} />
+                  <span>{albumId ? t("สร้างอัลบั้มย่อยชื่อไฟล์ต้นทาง", "Sub-album named after the source") : t("อัลบั้มชื่อไฟล์ต้นทาง", "Album named after the source")} <span className="text-slate-400">“{(source?.asset.file_name || file.name).replace(/\.[^.]+$/, "")}”</span></span>
+                </label>
               </div>
-              <label className="flex items-start gap-2 text-[12px] text-slate-600">
+              <div className="rounded-lg border border-slate-200 p-2">
+                <label className="flex items-start gap-2 text-[12px] text-slate-700">
+                  <input type="checkbox" checked={carry.drive} onChange={(e) => set({ drive: e.target.checked })} className="mt-0.5" />
+                  <span className="font-medium">{t("อัป PNG ขึ้น Google Drive บริษัท", "Upload PNGs to company Google Drive")}</span>
+                </label>
+                {carry.drive && (
+                  <p className="text-[11px] text-slate-500 mt-0.5 pl-5">
+                    {source?.asset.brand_id ? t("แบรนด์", "Brand") : t("โฟลเดอร์กลาง (ไม่มีแบรนด์)", "Main folder (no brand)")} › {t("ชิ้นจากไฟล์ออกแบบ", "ชิ้นจากไฟล์ออกแบบ")} › {(source?.asset.file_name || file.name).replace(/\.[^.]+$/, "")}
+                    <span className="block">{t("ชื่อไฟล์", "File name")}: {safeFileName(autoNames[0] ?? "piece_01")}_{t("กว้าง", "W")}x{t("สูง", "H")}.png · {t("ชื่อซ้ำเติม _v2 ไม่ทับของเดิม", "duplicates get _v2, never overwritten")}</span>
+                  </p>
+                )}
+              </div>
+              {!source && <label className="flex items-start gap-2 text-[12px] text-slate-600">
                 <input type="checkbox" checked={keepOriginal} onChange={(e) => setKeepOriginal(e.target.checked)} className="mt-0.5" />
                 <span>{t("เก็บไฟล์ต้นฉบับ + ผูกกับ PNG ทุกชิ้น", "Keep original + link every PNG to it")}
                   {file.size > SMALL_UPLOAD_BYTES && <span className="block text-[11px] text-amber-600">{t("ไฟล์นี้ใหญ่เกิน 4MB — จะเก็บเป็นภาพรวมแผ่นแทน", "Over 4MB — a sheet preview is stored instead")}</span>}
                 </span>
-              </label>
-              {keepOriginal && albumId && (
+              </label>}
+              {!source && keepOriginal && albumId && (
                 <label className="flex items-center gap-2 text-[12px] text-slate-600 -mt-2 pl-5">
                   <input type="checkbox" checked={originalInAlbum} onChange={(e) => setOriginalInAlbum(e.target.checked)} />
                   {t("ใส่ไฟล์ต้นฉบับในอัลบั้มด้วย", "Also put the original in the album")}
@@ -493,6 +677,9 @@ function VectorSplitterInner({ initialFile, collections, defaultCollectionId, ac
                 </span>
               </label>
               {progress && <UploadProgress {...progress} />}
+              {failedMsgs.length > 0 && !progress && (
+                <div className="text-[11px] text-rose-700 bg-rose-50 rounded-lg p-2">{failedMsgs.map((f) => <p key={f.name}>• {f.name}: {f.error}</p>)}</div>
+              )}
             </div>
           )}
         </div>

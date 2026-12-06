@@ -88,6 +88,8 @@ export type AssetRow = {
   parent_sku_codes: string[];   // Parent SKU ที่ใช้ artwork นี้
   vector_key?: string | null;      // SVG เวกเตอร์คู่กับ PNG (เปลี่ยนสีได้ · lib/svg-recolor vectorUrl)
   source_asset_id?: string | null; // ไฟล์ต้นฉบับ (.ai/.pdf/.svg) ที่ PNG นี้ถูกแยกออกมา (ตัวแยกชิ้น components/vector-splitter)
+  piece_drive?: { status: "ok" | "pending" | "failed"; url?: string | null; name?: string | null; folder_url?: string | null; error?: string | null } | null; // PNG ชิ้นนี้บน Google Drive (lib/split-pieces-server)
+  split_at?: string | null;        // ไฟล์ต้นทางนี้แยกชิ้นล่าสุดเมื่อไร (ป้าย "แยกชิ้นแล้ว")
   tags: string[];
   usage_count: number;
 };
@@ -115,6 +117,7 @@ export type AssetDbRow = {
   sizes?: unknown; parent_sku_codes?: unknown; artwork_types?: unknown;
   source_asset_id?: string | null;
   vector_r2_key?: string | null;
+  piece_drive?: unknown; split_at?: string | null;
 };
 
 // drive:<fileId> = ไฟล์อยู่ Google Drive ไม่มีสำเนาใน R2 (เช่นวิดีโอในอัลบั้ม Contents ที่ทำภาพปกไม่ได้) → ย่อผ่าน /api/drive/thumb
@@ -157,6 +160,8 @@ export function buildRow(r: AssetDbRow, tags: string[], usageCount: number): Ass
     parent_sku_codes: normalizeCodes(r.parent_sku_codes),
     source_asset_id: r.source_asset_id ?? null,
     vector_key: r.vector_r2_key ?? null,
+    piece_drive: (r.piece_drive as AssetRow["piece_drive"]) ?? null,
+    split_at: r.split_at ?? null,
     tags,
     usage_count: usageCount,
   };

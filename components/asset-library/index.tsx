@@ -59,6 +59,7 @@ import type { AssetSearchResponse } from "@/app/api/assets/search/route";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { Popover } from "@/components/popover";
 import { AssetActionList, AssetContextMenu, type AssetActionItem, type AssetActionKey } from "./bulk-actions";
+import { useSplitDriveRetry, splitBulkItem, canSplitAsset } from "./split-actions";
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
 const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
@@ -128,7 +129,8 @@ export function AssetLibrary() {
   const [newColOpen, setNewColOpen] = useState(false);
   const [albumAct, setAlbumAct] = useState<{ kind: AlbumAction; album: AssetCollection } | null>(null);   // เมนู ⋯ ของอัลบั้มในแถบซ้าย
   const [albumTrashOpen, setAlbumTrashOpen] = useState(false);
-  const [splitter, setSplitter] = useState<{ file: File | null } | null>(null);   // ✂️ แยกชิ้นจากไฟล์ออกแบบ
+  const [splitter, setSplitter] = useState<{ file: File | null; assets?: AssetRow[] } | null>(null);   // ✂️ แยกชิ้นจากไฟล์ออกแบบ (assets = เลือกจากคลัง)
+  useSplitDriveRetry();   // ✂️ PNG ชิ้นที่อัป Drive ค้าง/พัง → ลองให้เองตอนเปิดคลัง (ครั้งเดียวต่อรอบเปิดเว็บ)
   const [metaMgr, setMetaMgr] = useState<"albums" | "tags" | null>(null);   // หน้าต่างจัดการ อัลบั้ม / แท็ก (เปลี่ยนชื่อ + ลบ)
   const [artworkAddOpen, setArtworkAddOpen] = useState(false);
   const [massOpen, setMassOpen] = useState(false);   // โหมด MASS: เพิ่ม Artwork หลายรายการแบบตาราง inline
@@ -398,6 +400,7 @@ export function AssetLibrary() {
     { key: "edit", label: t("แก้หลายรายการ", "Edit many"), icon: "i:pencil" },
     ...(driveOn ? [{ key: "drive_folder" as const, label: t("สร้าง Folder Drive", "Create Drive folder"), icon: "i:cloud-upload" }] : []),
     ...(driveOn ? [{ key: "same_folder" as const, label: bulkLinkBusy ? t("กำลังผูก…", "Linking…") : t("ใช้โฟลเดอร์เดียวกัน", "Use same folder"), icon: "i:paperclip" }] : []),
+    ...splitBulkItem(rows.filter((r) => selected.has(r.id)), t),
   ];
   const ctxItems: AssetActionItem[] = [
     ...albumItems, ...(albumItems.length ? ["sep" as const] : []),
@@ -417,6 +420,7 @@ export function AssetLibrary() {
     else if (k === "same_folder") { if (!bulkLinkBusy) setBulkLinkOpen(true); }
     else if (k === "trash") setBulkTrashOpen(true);
     else if (k === "resize") setResizeOpen(true);
+    else if (k === "split") setSplitter({ file: null, assets: rows.filter((r) => selected.has(r.id) && canSplitAsset(r)) });
   };
   // คลิกขวาที่รูป: รูปที่ยังไม่ได้ติ๊ก = เลือกรูปนั้นรูปเดียวก่อน (แบบ Windows) · กดค้างบนมือถือ = โหมดเลือก ไม่เปิดเมนู
   const openCtx = (e: React.MouseEvent, a: AssetRow) => {
@@ -898,6 +902,7 @@ export function AssetLibrary() {
         <DetailModal
           key={detailId} id={detailId} actor={actor} collections={collections} artTypes={artTypes}
           ids={rows.map((r) => r.id)} onNavigate={(nid) => setDetailId(nid)}
+          onSplit={(a) => { setDetailId(null); setSplitter({ file: null, assets: [a] }); }}
           onClose={() => setDetailId(null)}
           onChanged={async () => { setBrandReload((k) => k + 1); await load(); await loadMeta(); }}
         />
@@ -924,7 +929,7 @@ export function AssetLibrary() {
       )}
       {albumTrashOpen && <AlbumTrashModal onClose={() => setAlbumTrashOpen(false)} onRestored={() => { void loadMeta(); }} />}
       {splitter && (
-        <VectorSplitterModal initialFile={splitter.file} collections={collections} actor={actor}
+        <VectorSplitterModal initialFile={splitter.file} initialAssets={splitter.assets} artTypes={artTypes} collections={collections} actor={actor}
           defaultCollectionId={collectionId && collectionId !== "none" ? collectionId : null}
           onClose={() => setSplitter(null)}
           onDone={async () => { setSplitter(null); await load(); await loadMeta(); }} />
