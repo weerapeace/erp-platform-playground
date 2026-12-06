@@ -43,6 +43,9 @@ export async function GET(request: NextRequest) {
   const printType    = sp.get("print_type");   // กรองตามประเภทงานพิมพ์ (source=print)
   const limit  = Math.min(Number(sp.get("limit") ?? 60) || 60, 200);
   const offset = Number(sp.get("offset") ?? 0) || 0;
+  // ย่อไซส์: sort=size_desc = ใหญ่สุดก่อน · min_mb = เฉพาะไฟล์ที่ใหญ่กว่า X MB (components/asset-library/resize-tools)
+  const sizeDesc = sp.get("sort") === "size_desc";
+  const minMb = Math.max(0, Number(sp.get("min_mb") ?? 0) || 0);
   const hasFolder = sp.get("has_folder") === "1";   // เฉพาะที่มีโฟลเดอร์ Drive แล้ว (master_url มี /folders/)
   const folder    = (sp.get("folder") ?? "").replace(/[^a-zA-Z0-9_-]/g, "");   // เฉพาะรูปในโฟลเดอร์ Drive นี้ (folder id)
   const byKey     = (sp.get("key") ?? "").trim();   // หา 1 รายการจาก r2_key (ตัวอัปโหลดกลาง → เลือกไฟล์ที่เพิ่งอัป)
@@ -108,6 +111,8 @@ export async function GET(request: NextRequest) {
       q = q.or(orParts.join(","));
     }
   }
+  if (minMb > 0) q = q.gt("size_bytes", Math.round(minMb * 1024 * 1024));
+  if (sizeDesc) q = q.order("size_bytes", { ascending: false, nullsFirst: false });
   q = q.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
 
   const { data, count, error } = await q;

@@ -8,7 +8,7 @@ import { ERPModal } from "@/components/modal";
 import { formatBytes } from "@/lib/assets";
 import { downscaleImageWidth } from "@/lib/image-resize";
 import { useImageUploadRule, capFileSize } from "@/components/upload-resize";
-import { capNoteText } from "@/lib/image-upload-rules";
+import { capNoteText, formatKb } from "@/lib/image-upload-rules";
 import { MediaUploadError, SMALL_UPLOAD_BYTES, normalizeMediaFile, uploadMediaAsset } from "@/lib/media-upload";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { AlbumSelect } from "@/components/album-picker";
@@ -62,8 +62,10 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
         // 🎬 วิดีโอ (ทุกขนาด) / ไฟล์ใหญ่กว่า 4 MB → ตัวอัปโหลดกลาง (วิดีโอถึง 200 MB · มีแถบ % · ลงคลังเอง · ชื่อ+ขนาดซ้ำ = ใช้ไฟล์เดิม)
         const real = await normalizeMediaFile(next[i].file);
         const realVideo = real.type.startsWith("video/");
-        let shrunk = !realVideo && resizeW > 0 ? await downscaleImageWidth(real, resizeW, quality) : real;
-        if (!realVideo && resizeW > 0 && rule.max_kb) {   // ไฟล์ไม่เกินที่ตั้ง
+        // กฎ "ย่อเฉพาะไฟล์ที่ใหญ่กว่า X" (ค่าเริ่ม 1 MB) — ไฟล์เล็กอัปตามเดิม · กดเลือกขนาดเองด้านล่าง = ย่อทุกไฟล์
+        const underThreshold = pickedW == null && !!rule.only_over_kb && real.size <= rule.only_over_kb * 1024;
+        let shrunk = !realVideo && resizeW > 0 && !underThreshold ? await downscaleImageWidth(real, resizeW, quality) : real;
+        if (!realVideo && resizeW > 0 && !underThreshold && rule.max_kb) {   // ไฟล์ไม่เกินที่ตั้ง
           const c = await capFileSize(shrunk, { maxKb: rule.max_kb, startQuality: rule.quality, minQuality: Math.min(rule.min_quality, rule.quality) });
           shrunk = c.file;
           if (c.capped) toast.info(capNoteText(real.name, c.capped, rule.max_kb));
@@ -163,6 +165,7 @@ export function UploadModal({ actor, collections, onClose, onDone, initialFiles,
           ))}
         </div>
         {resizeW === 0 && <p className="text-[11px] text-amber-600 mt-1">{t("⚠ เก็บขนาดจริง — ไฟล์ใหญ่ขึ้น (ไม่เกิน 25MB/ไฟล์)", "⚠ Keeping full size — larger files (max 25MB/file)")}</p>}
+        {resizeW > 0 && pickedW == null && !!rule.only_over_kb && <p className="text-[11px] text-slate-400 mt-1">{t(`ย่อเฉพาะรูปที่ใหญ่กว่า ${formatKb(rule.only_over_kb)} · รูปเล็กกว่านี้อัปตามเดิม (ตั้งค่าที่กฎขนาดรูป)`, `Only images over ${formatKb(rule.only_over_kb)} are shrunk · smaller ones upload as is`)}</p>}
       </div>
 
       <div className="grid grid-cols-2 gap-3">

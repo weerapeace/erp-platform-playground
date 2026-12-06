@@ -40,6 +40,8 @@ import { DriveScanModal } from "./drive-scan-modal";
 import { FileSortSettingsModal } from "./file-sort-settings";
 import { UploadModal } from "./upload-modal";
 import { DetailModal } from "./detail-modal";
+import { ResizeModal } from "./resize-modal";
+import { BigFileFilter, applySizeFilter, NO_SIZE_FILTER, type SizeFilter } from "./resize-tools";
 import { AssetCard } from "./asset-card";
 import { Icon } from "@/components/icon";
 import { AlbumTree, albumFullName, buildAlbumOptions } from "@/components/album-picker";
@@ -83,6 +85,8 @@ export function AssetLibrary() {
   const [search, setSearch] = useState("");
   const [folderFilter, setFolderFilter] = useState<{ id: string; label: string } | null>(null);   // ดูรูปในโฟลเดอร์ Drive เดียวกัน
   const [type, setType] = useState("");
+  const [sizeFilter, setSizeFilter] = useState<SizeFilter>(NO_SIZE_FILTER);   // ใหญ่สุดก่อน / ใหญ่กว่า X MB (resize-tools)
+  const [resizeOpen, setResizeOpen] = useState(false);
   const [collectionId, setCollectionId] = useState<string | null>(null); // null=ทั้งหมด, "none"=ไม่อยู่อัลบั้ม
   const [bulkNewAlbumOpen, setBulkNewAlbumOpen] = useState(false);
   // 📁 มุมมองโฟลเดอร์ (อัลบั้มย่อยเป็นการ์ดบนสุด) — จำรายคน · เจ้าของเลือก 2026-11-27
@@ -190,6 +194,7 @@ export function AssetLibrary() {
       p.set("source", isSearch ? "all" : source);
       if (!isSearch && artworkType) p.set("artwork_type", artworkType);
       if (!isSearch && printType) p.set("print_type", printType);
+      applySizeFilter(p, sizeFilter);
       p.set("limit", String(PAGE_SIZE));
       p.set("offset", String(page * PAGE_SIZE));
       const res = await apiFetch(`/api/assets?${p.toString()}`);
@@ -199,7 +204,8 @@ export function AssetLibrary() {
       setTotal(j.total ?? 0);
     } catch (e) { toast.error(e instanceof Error ? e.message : t("โหลดคลังไม่สำเร็จ", "Failed to load the library")); }
     finally { setLoading(false); }
-  }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast]);
+  }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter]);
+  useEffect(() => { setPage(0); }, [sizeFilter]);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -339,6 +345,7 @@ export function AssetLibrary() {
   const ctxItems: AssetActionItem[] = [
     ...albumItems, ...(albumItems.length ? ["sep" as const] : []),
     ...(trash ? [] : [{ key: "tag" as const, label: t("ติดแท็ก", "Add tag"), icon: "i:tag" }]),
+    ...(trash ? [] : [{ key: "resize" as const, label: t("ย่อไซส์", "Resize"), icon: "i:minimize" }]),
     ...moreItems, "sep",
     { key: "trash", label: t("ลบ", "Delete"), icon: "i:trash", tone: "danger" },
   ];
@@ -352,6 +359,7 @@ export function AssetLibrary() {
     else if (k === "drive_folder") setBulkFolderOpen(true);
     else if (k === "same_folder") { if (!bulkLinkBusy) setBulkLinkOpen(true); }
     else if (k === "trash") setBulkTrashOpen(true);
+    else if (k === "resize") setResizeOpen(true);
   };
   // คลิกขวาที่รูป: รูปที่ยังไม่ได้ติ๊ก = เลือกรูปนั้นรูปเดียวก่อน (แบบ Windows) · กดค้างบนมือถือ = โหมดเลือก ไม่เปิดเมนู
   const openCtx = (e: React.MouseEvent, a: AssetRow) => {
@@ -397,7 +405,7 @@ export function AssetLibrary() {
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ใส่อัลบั้มไม่สำเร็จ", "Failed to add to album")); }
   };
 
-  const anyModalOpen = bulkNewAlbumOpen || artworkAddOpen || massOpen || uploadOpen || bulkTrashOpen || bulkTagOpen || !!bulkMoveOpen || bulkEditOpen || bulkLinkOpen || bulkFolderOpen || manageTypesOpen || driveScanOpen || !!folderScan || printAddOpen || massPrintOpen || managePrintOpen || fileSortOpen;
+  const anyModalOpen = resizeOpen || bulkNewAlbumOpen || artworkAddOpen || massOpen || uploadOpen || bulkTrashOpen || bulkTagOpen || !!bulkMoveOpen || bulkEditOpen || bulkLinkOpen || bulkFolderOpen || manageTypesOpen || driveScanOpen || !!folderScan || printAddOpen || massPrintOpen || managePrintOpen || fileSortOpen;
 
   // ── ผูกหลายรูปที่เลือกเข้าโฟลเดอร์ Drive เดียวกับรูปต้นทาง (bulk) ──
   const bulkLinkFolder = async (source: AssetRow) => {
@@ -586,6 +594,7 @@ export function AssetLibrary() {
                   ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium"
                   : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{t(f.label, f.en)}</button>
             ))}
+        {!trash && <BigFileFilter value={sizeFilter} onChange={setSizeFilter} />}
         <div className="flex-1" />
         <button
           onClick={() => setTrash((v) => !v)}
@@ -760,6 +769,7 @@ export function AssetLibrary() {
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] bg-amber-600 hover:bg-amber-500"><Icon value="i:minus" /> <span className="hidden sm:inline">{t("เอาออกจากอัลบั้มนี้", "Remove from album")}</span><span className="sm:hidden">{t("เอาออก", "Remove")}</span></button>
         )}
         {!trash && <button type="button" onClick={() => runAction("tag")} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] bg-white/10 hover:bg-white/20 max-sm:hidden"><Icon value="i:tag" /> {t("ติดแท็ก", "Tag")}</button>}
+        {!trash && <button type="button" onClick={() => runAction("resize")} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] bg-white/10 hover:bg-white/20"><Icon value="i:minimize" /> {t("ย่อไซส์", "Resize")}</button>}
         <button type="button" onClick={() => runAction("trash")} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] bg-white/10 hover:bg-white/20"><Icon value="i:trash" /> {t("ลบ", "Delete")}</button>
         {!trash && (
           <Popover align="right" panelClassName="rounded-xl border border-slate-200 bg-white shadow-xl"
@@ -870,6 +880,7 @@ export function AssetLibrary() {
         title={t("ย้ายไฟล์ลงถังขยะ?", "Move files to trash?")} message={`${t("จะย้าย", "Will move")} ${selCount} ${t("ไฟล์ลงถังขยะ (กู้คืนได้ 30 วัน) — ไฟล์ที่ยังถูกใช้อยู่จะถูกข้าม", "files to trash (recoverable for 30 days) — files still in use will be skipped")}`}
         confirmText={t("ย้ายลงถังขยะ", "Move to trash")} variant="danger"
       />
+      {resizeOpen && <ResizeModal assets={rows.filter((r) => selected.has(r.id))} actor={actor} onClose={() => setResizeOpen(false)} onStarted={clearSel} />}
       {bulkTagOpen && <BulkTagModal count={selCount} tags={tags} onClose={() => setBulkTagOpen(false)} onApply={bulkTag} />}
       {bulkMoveOpen && <BulkMoveModal count={selCount} collections={bulkMoveOpen === "move" ? collections.filter((c) => c.id !== openAlbum?.id) : collections}
         mode={bulkMoveOpen} fromName={openAlbum?.name} onClose={() => setBulkMoveOpen(false)} onApply={bulkMoveOpen === "move" ? (id) => void moveToAlbum(id) : bulkMove} />}

@@ -11,6 +11,7 @@ export const ORIGINAL_PROXY_MAX_BYTES = 4 * 1024 * 1024;
 /** ย่อตามที่ตัดสิน · side = width (ด้านกว้าง) | long (ด้านยาวสุด) · GIF/SVG/ไม่ใช่รูป = คืนไฟล์เดิม */
 export async function applyResize(file: File, d: ResizeDecision, side: "width" | "long" = "width"): Promise<File> {
   if (d.kind === "original" || d.px == null) return file;
+  if (d.onlyOverKb && file.size <= d.onlyOverKb * 1024) return file;   // กฎ "ย่อเฉพาะไฟล์ที่ใหญ่กว่า X" — ไฟล์เล็กอัปตามเดิม
   if (side === "width") return downscaleImageWidth(file, d.px, d.quality / 100);
   let w = 0, h = 0;
   try { const bm = await createImageBitmap(file); w = bm.width; h = bm.height; bm.close?.(); } catch { return file; }

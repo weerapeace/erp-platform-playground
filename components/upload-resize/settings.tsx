@@ -21,7 +21,7 @@ const MODES: { key: ResizeRuleMode; th: string; en: string }[] = [
   { key: "ask", th: "ถามทุกครั้ง", en: "Ask" },
 ];
 
-type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number; max_kb?: number | null; min_quality?: number };
+type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number; max_kb?: number | null; min_quality?: number; only_over_kb?: number | null };
 
 export function ImageUploadRulesPanel() {
   const t = useT();
@@ -79,7 +79,7 @@ export function ImageUploadRulesPanel() {
     const ok = await send(before.spot, patch);
     if (!ok) return;
     toast.undo(patch === "reset" ? t(`${label}: กลับค่าเริ่มต้นแล้ว`, `${label}: reset to default`) : t(`${label}: บันทึกแล้ว`, `${label}: saved`), async () => {
-      await send(before.spot, before.is_default ? "reset" : { mode: before.mode, max_px: before.max_px, quality: before.quality, max_kb: before.max_kb, min_quality: before.min_quality });
+      await send(before.spot, before.is_default ? "reset" : { mode: before.mode, max_px: before.max_px, quality: before.quality, max_kb: before.max_kb, min_quality: before.min_quality, only_over_kb: before.only_over_kb });
     });
   };
 
@@ -98,6 +98,7 @@ export function ImageUploadRulesPanel() {
       <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[12px] text-slate-600 space-y-1">
         <p className="flex items-start gap-1.5"><Icon name="info" className="mt-0.5 shrink-0" />{t("ตอนอัปแต่ละครั้ง ผู้ใช้กดสลับ “ย่อ / ต้นฉบับ” ได้เฉพาะรอบนั้น — ค่าที่นี่คือค่าเริ่มต้น", "Each upload has a “Resize / Original” switch for that upload only — these are the defaults")}</p>
         <p className="pl-5">{t("“ไม่ย่อ” = เก็บไฟล์ตัวเต็ม แต่ช่องส่วนใหญ่ส่งได้ไม่เกิน ~4 MB ต่อรูป — ไฟล์ใหญ่กว่านั้นระบบลดให้พอดีและบอกบนจอ (ตัวจัดรูปสินค้าส่งตัวเต็มได้ถึง 20 MB) · หน้าเว็บยังเปิดเร็ว เพราะระบบย่อตอนแสดงผลอยู่แล้ว", "“Original” keeps the full file, but most slots accept ~4 MB per image — larger files are reduced to fit with a notice (the product router sends up to 20 MB) · pages stay fast since images are resized when shown")}</p>
+        <p className="pl-5">{t("“เฉพาะไฟล์ > … MB” = ย่อเฉพาะรูปที่ใหญ่กว่าค่านี้ รูปเล็กกว่าอัปตามเดิม (เช่น คลังรูปกลางตั้งไว้ 1 MB) · เว้นว่าง = ย่อทุกรูป · กดเลือกขนาดเองตอนอัป = ย่อทุกรูปในรอบนั้น", "“Only files > … MB” = shrink only images larger than this; smaller ones upload as is · blank = shrink all · picking a size during upload shrinks every file that run")}</p>
         <p className="pl-5">{t("“ไฟล์ไม่เกิน” = หลังย่อแล้วไฟล์ยังใหญ่กว่านี้ ระบบลดคุณภาพทีละขั้นจนถึง “ต่ำสุด” ถ้ายังเกินค่อยย่อขนาด px ลงจนพอดี แล้วแจ้งมุมจอว่าเหลือกี่ KB · เว้นว่าง = ไม่จำกัด · ใช้ตอนย่อเท่านั้น (“ไม่ย่อ” ส่งต้นฉบับตามเดิม)", "“Max file size” = if a resized image is still larger, quality is lowered step by step down to the minimum, then pixel size is reduced until it fits, with a notice · blank = no limit · applies only when resizing")}</p>
         <p className="pl-5">{t("คุณภาพ 85% = ค่าที่ใช้อยู่ · สูงขึ้นคมขึ้นแต่ไฟล์ใหญ่ขึ้น · ใช้กับ JPG/WebP (PNG ไม่มีผล) · รูปที่อัปไปแล้วไม่เปลี่ยน", "85% quality = current · higher is sharper but larger · applies to JPG/WebP (not PNG) · existing images don't change")}</p>
       </div>
@@ -122,6 +123,16 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
   const [sizeV, setSizeV] = useState(kbToView(rule.max_kb).v);
   const [unit, setUnit] = useState<"KB" | "MB">(kbToView(rule.max_kb).unit);
   const [minQ, setMinQ] = useState(String(rule.min_quality));
+  // ย่อเฉพาะไฟล์ที่ใหญ่กว่า (MB · ว่าง = ย่อทุกไฟล์) — เจ้าของสั่ง 2026-12-06
+  const overToView = (kb: number | null) => kb == null ? "" : String(Math.round((kb / 1024) * 10) / 10);
+  const [overMb, setOverMb] = useState(overToView(rule.only_over_kb));
+  useEffect(() => { setOverMb(overToView(rule.only_over_kb)); }, [rule.only_over_kb]);
+  const commitOver = () => {
+    const v = overMb.trim() === "" ? null : Math.round(Number(overMb) * 1024);
+    if (v === rule.only_over_kb) return;
+    if (v != null && !Number.isFinite(v)) { setOverMb(overToView(rule.only_over_kb)); return; }
+    onSave({ only_over_kb: v });
+  };
   useEffect(() => { setPx(rule.max_px == null ? "" : String(rule.max_px)); setQ(String(rule.quality)); }, [rule.max_px, rule.quality]);
   useEffect(() => { const v = kbToView(rule.max_kb); setSizeV(v.v); setUnit(v.unit); setMinQ(String(rule.min_quality)); }, [rule.max_kb, rule.min_quality]);
   const commitSize = (u = unit) => {
@@ -156,12 +167,18 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
       <div className="flex items-center gap-2 md:block">
         <span className="md:hidden w-20 text-[11px] text-slate-400">{t("ขนาดสูงสุด", "Max size")}</span>
         {rule.mode === "none" ? <span className="text-[12px] text-slate-400">{t("ต้นฉบับ", "Original")}</span> : (
-          <span className="inline-flex items-center gap-1">
+          <span className="flex flex-wrap items-center gap-1">
             <input type="number" inputMode="numeric" min={400} max={8000} step={100} value={px} disabled={disabled}
               placeholder={def.allowAuto ? t("ตามช่อง", "Per slot") : ""}
               onChange={(e) => setPx(e.target.value)} onBlur={commitPx} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
               className="w-20 h-8 px-2 text-[12px] border border-slate-200 rounded-md disabled:bg-slate-50" />
             <span className="text-[11px] text-slate-400">px</span>
+            <span className="w-full inline-flex items-center gap-1 text-[11px] text-slate-400" title={t("ไฟล์ที่เล็กกว่านี้อัปตามเดิม ไม่ย่อ · เว้นว่าง = ย่อทุกไฟล์", "Smaller files upload as is · blank = shrink every file")}>
+              {t("เฉพาะไฟล์ >", "Only files >")}
+              <input type="number" inputMode="decimal" min={0} step={0.5} value={overMb} disabled={disabled} placeholder={t("ทุกไฟล์", "All")}
+                onChange={(e) => setOverMb(e.target.value)} onBlur={commitOver} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                className="w-12 h-6 px-1 text-[11px] border border-slate-200 rounded disabled:bg-slate-50" /> MB
+            </span>
           </span>
         )}
       </div>

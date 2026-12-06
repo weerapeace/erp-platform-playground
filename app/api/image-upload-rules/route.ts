@@ -14,7 +14,7 @@ export const revalidate = 0;
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   if (!user) return NextResponse.json({ data: [], error: "ต้องเข้าสู่ระบบ" }, { status: 401 });
-  const { data, error } = await supabaseAdmin().from("erp_image_upload_rules").select("spot_key, mode, max_px, quality, max_kb, min_quality, updated_by, updated_at");
+  const { data, error } = await supabaseAdmin().from("erp_image_upload_rules").select("spot_key, mode, max_px, quality, max_kb, min_quality, only_over_kb, updated_by, updated_at");
   if (error) return NextResponse.json({ data: mergeRules([]), error: null, warning: "โหลดค่าที่ตั้งไว้ไม่สำเร็จ — ใช้ค่าเริ่มต้น" });
   return NextResponse.json({ data: mergeRules((data ?? []) as ImageUploadRuleRow[]), error: null });
 }

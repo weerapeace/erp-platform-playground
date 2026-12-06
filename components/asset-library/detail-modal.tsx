@@ -19,6 +19,11 @@ import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { type LookupItem, isImage, TYPE_ICON, driveFolderNameOf, commonNameSeed, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { SplitFamily } from "./split-family";
+import { ResizeModal } from "./resize-modal";
+import { AssetFileVersions } from "./resize-versions";
+import { resizableType } from "@/lib/image-library-resize";
+import { useRefresh } from "@/lib/refresh-bus";
+import { Icon } from "@/components/icon";
 import nextDynamicRecolor from "next/dynamic";
 // 🎨 เปลี่ยนสี → สำเนาใหม่ (ของกลาง · โหลดตอนกด)
 const AssetRecolorModal = nextDynamicRecolor(() => import("@/components/asset-recolor").then((m) => m.AssetRecolorModal), { ssr: false });
@@ -56,6 +61,16 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
   const [zoom, setZoom] = useState(false);   // กดรูป → ดูเต็มจอ
   const replaceRef = useRef<HTMLInputElement>(null);
   const [recolorOpen, setRecolorOpen] = useState(false);
+  const [resizeOpen, setResizeOpen] = useState(false);
+  const [versionsKey, setVersionsKey] = useState(0);   // แทนที่/ย่อแล้ว → โหลดประวัติไฟล์ใหม่
+  // ย่อไซส์เบื้องหลังเสร็จ → อัปเดตเฉพาะข้อมูลไฟล์ (ไม่ทับช่องที่กำลังพิมพ์ค้าง) + ประวัติไฟล์
+  useRefresh(() => {
+    setVersionsKey((k) => k + 1);
+    apiFetch(`/api/assets/${id}`).then((r) => r.json()).then((j) => {
+      const n = j?.data as AssetDetail | undefined; if (!n) return;
+      setD((p) => p ? { ...p, file_name: n.file_name, content_type: n.content_type, ext: n.ext, size_bytes: n.size_bytes, width: n.width, height: n.height, url: n.url } : p);
+    }).catch(() => {});
+  });
   // เพิ่มไฟล์ต้นฉบับขึ้น Drive ย้อนหลัง (บางทีตอนสร้างลืมใส่) — สร้างโฟลเดอร์ + ก็อปรูป preview ให้
   const [driveOn, setDriveOn] = useState(false);
   const [brandId, setBrandId] = useState("");
@@ -176,7 +191,15 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
       }
       const res = await apiFetch(`/api/assets/${id}/replace`, { method: "POST", body: fd });
       const j = await res.json(); if (!res.ok || j.error) throw new Error(j.error || t("แทนที่ไม่สำเร็จ", "Replace failed"));
-      toast.success(t("แทนที่ไฟล์แล้ว", "File replaced")); await loadDetail(); onChanged();
+      // ต้นฉบับเก็บในประวัติไฟล์แล้ว → ปุ่มย้อนกลับในแจ้งผล (ของกลาง toast.undo)
+      const vid = j.version_id as string | undefined;
+      if (vid) toast.undo(t("แทนที่ไฟล์แล้ว · ต้นฉบับเก็บในประวัติไฟล์", "File replaced · original kept in history"), async () => {
+        const r = await apiFetch(`/api/assets/${id}/versions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version_id: vid, actor }) });
+        if (r.ok) { toast.success(t("กู้ไฟล์เดิมแล้ว", "Original restored")); await loadDetail(); setVersionsKey((k) => k + 1); onChanged(); }
+        else toast.error(t("กู้คืนไม่สำเร็จ", "Restore failed"));
+      }, { ms: 10000 });
+      else toast.success(t("แทนที่ไฟล์แล้ว", "File replaced"));
+      await loadDetail(); setVersionsKey((k) => k + 1); onChanged();
     } catch (e) { toast.error(e instanceof Error ? e.message : t("แทนที่ไม่สำเร็จ", "Replace failed")); }
     finally { setReplacing(false); }
   };
@@ -255,6 +278,9 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
               <button onClick={() => replaceRef.current?.click()} disabled={replacing}
                 className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
                 {replacing ? t("กำลังแทนที่…", "Replacing…") : t("🔄 แทนที่ไฟล์", "🔄 Replace file")}</button>
+            )}
+            {!trashed && d && resizableType(d) && (
+              <button onClick={() => setResizeOpen(true)} className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1"><Icon value="i:minimize" /> {t("ย่อไซส์", "Resize")}</button>
             )}
             {!trashed && d?.asset_type === "image" && (
               <button onClick={() => setRecolorOpen(true)} title={d.vector_key ? t("เปลี่ยนทีละสี (มีไฟล์เวกเตอร์)", "Recolor each color (has vector)") : t("เปลี่ยนเป็นสีเดียวทั้งชิ้น", "Tint to one color")}
@@ -358,6 +384,9 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
 
             {/* ✂️ PNG ที่แยกจากไฟล์ออกแบบ: มาจากไฟล์ไหน + ชิ้นพี่น้อง */}
             <SplitFamily asset={d} onOpen={onNavigate} />
+            {/* 🕘 ประวัติไฟล์: ต้นฉบับที่ถูกแทนที่/ย่อไซส์ → กู้คืนได้ (resize-versions) */}
+            <AssetFileVersions assetId={d.id} reloadKey={versionsKey} canRestore={!trashed} actor={actor} onRestored={async () => { await loadDetail(); onChanged(); }} />
+            {resizeOpen && <ResizeModal assets={[d]} actor={actor} onClose={() => setResizeOpen(false)} />}
             {recolorOpen && <AssetRecolorModal asset={d} actor={actor} onClose={() => setRecolorOpen(false)} onSaved={() => onChanged()} />}
 
             <div className="mt-3 pt-3 border-t border-slate-100">

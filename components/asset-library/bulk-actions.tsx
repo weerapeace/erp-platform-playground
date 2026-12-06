@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icon";
 
-export type AssetActionKey = "add" | "move_to" | "new_sub" | "remove" | "tag" | "edit" | "drive_folder" | "same_folder" | "trash";
+export type AssetActionKey = "add" | "move_to" | "new_sub" | "remove" | "tag" | "edit" | "drive_folder" | "same_folder" | "trash" | "resize";
 export type AssetActionItem = { key: AssetActionKey; label: string; icon: string; tone?: "warn" | "danger" } | "sep";
 
 export function AssetActionList({ items, onPick }: { items: AssetActionItem[]; onPick: (k: AssetActionKey) => void }) {
