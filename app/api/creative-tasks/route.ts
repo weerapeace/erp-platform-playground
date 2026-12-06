@@ -9,6 +9,7 @@
  */
 import { NextRequest, NextResponse, after } from "next/server";
 import { fillMissingReadiness } from "@/lib/task-readiness-server";
+import { fillMissingAutoReview } from "@/lib/task-auto-review-server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
@@ -90,6 +91,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   });
   // งานที่ยังไม่เคยเช็กความพร้อม → คำนวณเบื้องหลังหลังตอบแล้ว ทีละไม่กี่งาน (รอบ poll ถัดไปการ์ดได้ตัวเลข)
   if (rows.some((r) => r.readiness_at == null)) after(async () => { try { await fillMissingReadiness(admin, 8); } catch { /* รอบหน้าลองใหม่ */ } });
+  // งานที่ยังไม่เคยเช็กกฎ 8/8 → รอตรวจ (readiness_core_ok ว่าง) → เช็กเบื้องหลังทีละไม่กี่งาน (ป้ายบนการ์ด + ย้ายถ้าครบ)
+  if (rows.some((r) => r.readiness_core_ok == null)) after(async () => { try { await fillMissingAutoReview(admin, 6); } catch { /* ตรวจรายวันเก็บตก */ } });
   return NextResponse.json({ data: items, total: count ?? items.length, error: null });
 }
 

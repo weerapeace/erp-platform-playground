@@ -101,6 +101,15 @@ export function autoReviewAfterProductSave(table: string, ids: string[]): void {
   });
 }
 
+/** เติมผลให้งานที่ยังไม่เคยเช็ก (readiness_core_ok ว่าง) ทีละ limit งาน — เรียกเบื้องหลังจากรายการงาน
+ *  งานที่ไม่ผูกสินค้าจะได้ค่า null ต่อไป → จำกัดด้วย readiness_total (เคยคิดแถบแล้วและมีข้อเช็ก) กันวนเช็กซ้ำทุกรอบ */
+export async function fillMissingAutoReview(admin: Admin, limit = 6): Promise<number> {
+  const { data } = await admin.from("erp_creative_tasks").select("id").eq("is_active", true).in("status", WATCH).is("readiness_core_ok", null).gt("readiness_total", 0).order("updated_at", { ascending: false }).limit(limit);
+  const ids = ((data ?? []) as { id: string }[]).map((x) => x.id);
+  if (ids.length) await autoReviewTasks(admin, ids);
+  return ids.length;
+}
+
 /** ตรวจรายวัน (ตาข่ายกันพลาด): ทุกงานที่ยังไม่ปิดในสถานะที่เฝ้า */
 export async function runAutoReviewSweep(admin: Admin): Promise<{ checked: number; moved: number; errors: number }> {
   const { data } = await admin.from("erp_creative_tasks").select("id").eq("is_active", true).in("status", WATCH).limit(400);
