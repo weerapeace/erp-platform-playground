@@ -15,6 +15,8 @@ import { writeAudit } from "@/lib/audit";
 import type { AiConnectCtx } from "@/lib/ai-connect-server";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { globalSearch } from "@/lib/global-search-server";
+import { searchAssetIndex } from "@/lib/asset-search-server";
+import { assetSearchKind, orderKinds } from "@/lib/asset-search";
 import { taskIdsForUser, setSubtaskAssignees } from "@/lib/creative-tasks-server";
 import { listDrafts, discardDraft } from "@/lib/ai-drafts-server";
 import { undoNewParentDirect } from "@/lib/ai-new-product-drafts-server";
@@ -59,6 +61,21 @@ export const VOICE_TOOLS = [
     title: "Search the whole ERP",
     description: "Search everything the user may see — products/SKUs, customers & suppliers, purchase orders, invoices, quotations, delivery notes, tasks, employees, pages and help guides — like the ERP's global search box. Read only; each hit has a link. Use for 'หา…' / 'find …' when it isn't clearly a product.",
     inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "search_files",
+    title: "Search the central file library (all sources)",
+    description: "Find files in the ERP central file library ('คลังไฟล์กลาง') across every source at once — product photos (by SKU / Parent SKU code, product name, colour; a child SKU finds its parent), Artwork, print jobs, SAMPLE Images, Contents albums and posts (titles + captions), split design pieces, own uploads, albums, Drive/NAS paths. Codes match in any form (PIX33 = pix-33 = pix 33). Use for 'หาไฟล์ PIX33 ทั้งหมด', 'มีรูป/artwork ของ … ไหม'. Read only. Returns counts per group and hits with links (a file link opens its card in the library). sources = optional group keys to limit: product, artwork, content, sample, print, piece, upload, album.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        sources: { type: "array", items: { type: "string" }, description: "Optional group keys (product, artwork, content, sample, print, piece, upload, album)" },
+        limit: { type: "number", description: "Max hits (default 20, max 50)" },
+      },
+      required: ["query"], additionalProperties: false,
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -119,6 +136,30 @@ export const VOICE_TOOLS = [
 export type VoiceToolName = (typeof VOICE_TOOLS)[number]["name"];
 export const isVoiceTool = (v: string): v is VoiceToolName => VOICE_TOOLS.some((t) => t.name === v);
 
+/** search_files — ค้นคลังไฟล์กลางทุกแหล่ง (ของกลาง lib/asset-search-server · ดัชนีเดียวกับช่องค้นหาในหน้าคลัง) */
+async function searchFilesTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
+  const q = str(args.query, 120);
+  if (!q) return err("Give something to search for (a code, name or caption words).");
+  if (!ctx.can("assets.view")) return err(T(ctx, "บัญชีนี้ไม่มีสิทธิ์ดูคลังไฟล์กลาง", "This account can't view the file library."));
+  const kinds = Array.isArray(args.sources) ? args.sources.map((s) => str(s, 30)).filter((s) => /^[a-z_]+$/.test(s)) : [];
+  const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+  const res = await searchAssetIndex(q, { can: ctx.can, kinds, perKind: Math.max(3, Math.ceil(limit / 2)) });
+  const hits = [...res.hits].sort((a, b) => b.score - a.score).slice(0, limit);
+  const total = Object.values(res.counts).reduce((a, b) => a + b, 0);
+  const groups = orderKinds(Object.keys(res.counts)).map((k) => ({ group: k, label: T(ctx, assetSearchKind(k).th, assetSearchKind(k).en), count: res.counts[k] }));
+  return json({
+    say: total
+      ? T(ctx, `เจอ ${total} รายการ: ${groups.map((g) => `${g.label} ${g.count}`).join(" · ")}`, `Found ${total}: ${groups.map((g) => `${g.label} ${g.count}`).join(" · ")}`)
+      : T(ctx, "ไม่เจอไฟล์เลยครับ ลองพิมพ์รหัสสั้นลง", "No files found — try a shorter code."),
+    total, groups,
+    results: hits.map((h, i) => ({
+      n: i + 1, group: h.kind, title: h.title, detail: h.subtitle || undefined,
+      codes: h.codes.length ? h.codes.slice(0, 5) : undefined, size_bytes: h.size_bytes ?? undefined, link: link(h.link),
+    })),
+    library_link: link(`/master/assets`),
+  });
+}
+
 export async function runVoiceTool(ctx: AiConnectCtx, name: VoiceToolName, args: Record<string, unknown>): Promise<Result> {
   if (name === "daily_briefing") return briefing(ctx);
   if (name === "search_erp") {
@@ -130,6 +171,7 @@ export async function runVoiceTool(ctx: AiConnectCtx, name: VoiceToolName, args:
       results: hits.map((h, i) => ({ n: i + 1, type: h.entity_type, label: h.label, detail: h.sublabel ?? undefined, link: link(h.link_url) })),
     });
   }
+  if (name === "search_files") return searchFilesTool(ctx, args);
   if (name === "add_note") return addNote(ctx, args);
   if (name === "add_subtask") return addSubtask(ctx, args);
   if (name === "undo_last") return undoLast(ctx, args.confirm === true);

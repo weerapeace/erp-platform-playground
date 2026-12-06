@@ -5,6 +5,8 @@ import { tokenize, scoreRow, ilikeOr } from "@/lib/search-score";
 import { getSearchScope, type SearchScope } from "@/lib/search-scopes";
 import { isLegacyIconValue } from "@/lib/icon-registry";
 import { loadMenuRegistry, menuAppsFor, type CanFn } from "@/lib/menu-pages-server";
+import { searchAssetIndex } from "@/lib/asset-search-server";
+import { assetSearchKind } from "@/lib/asset-search";
 
 // ---- Types ----
 
@@ -483,22 +485,17 @@ async function searchData(q: string, can: CanFn, scope: SearchScope | null): Pro
   return results.flat();
 }
 
-// ---- 🖼️ ไฟล์/artwork จากคลังกลาง ----
+// ---- 🖼️ ไฟล์ทุกแหล่งของคลังกลาง (ดัชนีเดียว lib/asset-search-server · รูปสินค้า/Artwork/Contents/อัลบั้ม/โพสต์ ...) ----
 
-async function searchAssets(q: string): Promise<SearchHit[]> {
-  const admin = supabaseAdmin();
-  let aq = admin.from("assets").select("id, title, file_name, source").eq("status", "active");
-  for (const raw of q.split(/\s+/)) {
-    const t = raw.replace(/[,()%*]/g, " ").trim();
-    if (t) aq = aq.or(`title.ilike.%${t}%,file_name.ilike.%${t}%,keywords.ilike.%${t}%`);
-  }
-  const { data: assets } = await aq.limit(6);
-  return (assets ?? []).map((a) => {
-    const r = a as { id: string; title: string | null; file_name: string; source: string };
+async function searchAssets(q: string, can: CanFn): Promise<SearchHit[]> {
+  if (!can("assets.view")) return [];
+  const res = await searchAssetIndex(q, { can, perKind: 3 });
+  return [...res.hits].sort((a, b) => b.score - a.score).slice(0, 8).map((h) => {
+    const k = assetSearchKind(h.kind);
     return {
-      entity_type: "asset" as const, id: r.id, label: r.title || r.file_name,
-      sublabel: r.source === "artwork" ? "Artwork" : r.source === "odoo_product" ? "รูปสินค้า" : "ไฟล์ในคลัง",
-      link_url: "/master/assets", score: 0,
+      entity_type: "asset" as const, id: `${h.src}:${h.ref_id}`, label: h.title,
+      sublabel: join(k.th, h.codes.slice(0, 2).join(" · ") || (h.ref_type === "asset" ? null : h.subtitle)),
+      link_url: h.link, score: h.score,
     };
   });
 }
@@ -511,7 +508,7 @@ export async function globalSearch(q: string, can: CanFn, scope: SearchScope | n
     searchPages(q, can, 6, scope).catch(() => [] as SearchHit[]),
     searchGuides(q, 3, scope).catch(() => [] as SearchHit[]),
     searchData(q, can, scope).catch(() => [] as SearchHit[]),
-    scope ? Promise.resolve([] as SearchHit[]) : searchAssets(q).catch(() => [] as SearchHit[]),   // ไฟล์กลางไม่เกี่ยวกับแอปเดี่ยว
+    scope ? Promise.resolve([] as SearchHit[]) : searchAssets(q, can).catch(() => [] as SearchHit[]),   // ไฟล์กลางไม่เกี่ยวกับแอปเดี่ยว
   ]);
   return [...pageHits, ...guideHits, ...dataHits, ...assetHits];
 }

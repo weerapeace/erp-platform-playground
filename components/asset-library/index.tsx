@@ -50,6 +50,9 @@ import { isDesignFile } from "@/lib/vector-split";
 import { useSelectMode } from "@/components/select-mode";
 import { useUserPref } from "@/lib/use-user-pref";
 import { FolderPath, FolderStrip, type FolderMode } from "./folder-view";
+import { SearchKindBar, SearchGroups, SearchExtraHits, SearchSuggest, useOpenSearchHit, searchParams, EMPTY_SEARCH_FILTERS, type SearchUiFilters } from "./unified-search";
+import type { AssetSearchHit } from "@/lib/asset-search";
+import type { AssetSearchResponse } from "@/app/api/assets/search/route";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { Popover } from "@/components/popover";
 import { AssetActionList, AssetContextMenu, type AssetActionItem, type AssetActionKey } from "./bulk-actions";
@@ -144,6 +147,14 @@ export function AssetLibrary() {
   const [searchFolders, setSearchFolders] = useState<{ id: string; code: string; name: string }[]>([]);   // โฟลเดอร์ Parent ที่ตรงคำค้น
   const [brandOpenParent, setBrandOpenParent] = useState<string | null>(null);   // กดโฟลเดอร์จากผลค้นหา → เปิด parent ในมุมมองแบรนด์
   const searching = search.trim().length > 0 && !folderFilter;
+  // 🔎 ช่องค้นหาเดียวค้นทุกแหล่ง (ดัชนีเดียว · ./unified-search) — ถังขยะยังค้นแบบเดิม
+  const [searchKind, setSearchKind] = useState("");   // "" = ทั้งหมด (แยกกลุ่ม)
+  const [searchFilters, setSearchFilters] = useState<SearchUiFilters>(EMPTY_SEARCH_FILTERS);
+  const [searchCounts, setSearchCounts] = useState<Record<string, number>>({});
+  const [searchHits, setSearchHits] = useState<AssetSearchHit[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const searchIdx = searching && !trash;
+  const searchAll = searchIdx && !searchKind;
   const byBrand = source === "by-brand";
   const showBrandView = byBrand && !searching && !folderFilter;   // ค้นหา/ดูโฟลเดอร์ = ใช้กริดปกติ
   const contentsView = source === "contents" || source === "supabase";   // supabase = หน้าของมันเอง (supabase-source.tsx) เหมือน Contents   // แถบ Contents = หน้าอัลบั้มของมันเอง (ไม่ใช้กริด/ค้นหา/ตัวกรองของคลัง)
@@ -182,6 +193,20 @@ export function AssetLibrary() {
     // มุมมองแบรนด์: ถ้าไม่ได้ค้นหา ปล่อยให้ BrandAlbumBrowser จัดการ (API แยก)
     if (source === "by-brand" && !isSearch) { setRows([]); setTotal(0); setLoading(false); return; }
     if (source === "contents" || source === "supabase") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
+    // ค้นหาทุกแหล่ง: "ทั้งหมด" = SearchGroups โหลดเอง · เลือกกลุ่ม = ดึงจากดัชนีแล้วใช้กริดเดิม (เลือกหลายไฟล์/zip ได้)
+    if (isSearch && !trash) {
+      if (!searchKind) { setRows([]); setTotal(0); setSearchHits([]); setLoading(false); return; }
+      setLoading(true);
+      try {
+        const p = searchParams(search, { ...searchFilters, fileType: searchFilters.fileType || type || null, minMb: searchFilters.minMb || sizeFilter.minMb || null, sort: sizeFilter.sizeDesc ? "size" : searchFilters.sort },
+          { kind: searchKind, limit: PAGE_SIZE, offset: page * PAGE_SIZE, with_rows: 1 });
+        const j = (await apiFetch(`/api/assets/search?${p.toString()}`).then((r) => r.json())) as AssetSearchResponse;
+        if (j.error) throw new Error(j.error);
+        setRows(j.assets ?? []); setTotal(j.total ?? 0); setSearchHits(j.hits ?? []); setSearchCounts(j.counts ?? {});
+      } catch (e) { toast.error(e instanceof Error ? e.message : t("ค้นหาไม่สำเร็จ", "Search failed")); }
+      finally { setLoading(false); }
+      return;
+    }
     setLoading(true);
     try {
       const p = new URLSearchParams();
@@ -204,7 +229,7 @@ export function AssetLibrary() {
       setTotal(j.total ?? 0);
     } catch (e) { toast.error(e instanceof Error ? e.message : t("โหลดคลังไม่สำเร็จ", "Failed to load the library")); }
     finally { setLoading(false); }
-  }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter]);
+  }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter, searchKind, searchFilters]);
   useEffect(() => { setPage(0); }, [sizeFilter]);
 
   const loadMeta = useCallback(async () => {
@@ -225,7 +250,13 @@ export function AssetLibrary() {
   useRefresh(() => { void load(); void loadMeta(); });   // งานเบื้องหลัง (เพิ่ม Artwork หลายรูป) เสร็จ → รีเฟรชลิสต์
   useEffect(() => { setSelected(new Set()); }, [type, collectionId, tag, trash, source]);
   useEffect(() => { setArtworkType(""); setPrintType(""); }, [source]);   // เปลี่ยนหมวด → ล้างฟิลเตอร์ชนิด
-  useEffect(() => { setPage(0); }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter]);   // เปลี่ยนฟิลเตอร์/ค้นหา → กลับหน้าแรก
+  useEffect(() => { setPage(0); }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, searchKind, searchFilters]);
+  useEffect(() => { if (!search.trim()) { setSearchKind(""); setSearchCounts({}); setSearchHits([]); } }, [search]);
+  const openSearchHit = useOpenSearchHit({
+    onAsset: (id) => setDetailId(id),
+    onAlbum: (id) => { setSearch(""); setSource("all"); setCollectionId(id); },
+    onContentAlbum: (id) => { setSearch(""); setSource("contents"); setOpenAlbumId(id); },
+  });   // เปลี่ยนฟิลเตอร์/ค้นหา → กลับหน้าแรก
   useEffect(() => { setFolderFilter(null); }, [search, type, collectionId, tag, trash, source, artworkType, printType]);   // ยุ่งกับฟิลเตอร์อื่น = ออกจากโหมดดูโฟลเดอร์
   const goPage = (p: number) => { setPage(p); if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" }); };
   // อยู่หน้าที่เกินช่วง (เช่นลบจนเหลือน้อย) → เด้งกลับหน้าสุดท้ายที่มีจริง
@@ -502,11 +533,14 @@ export function AssetLibrary() {
           <div className="relative">
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && load()}
-              placeholder={t("ค้นหา ชื่อไฟล์ / คำอธิบาย…", "Search file name / description…")}
-              className="w-56 h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onChange={(e) => { setSearch(e.target.value); setSuggestOpen(true); }}
+              onFocus={() => setSuggestOpen(true)}
+              onBlur={() => setSuggestOpen(false)}
+              onKeyDown={(e) => { if (e.key === "Enter") { setSuggestOpen(false); load(); } else if (e.key === "Escape") setSuggestOpen(false); }}
+              placeholder={t("ค้นหาทุกอย่าง: รหัส SKU · ชื่อ · แคปชั่น · แท็ก…", "Search everything: SKU code · name · caption · tag…")}
+              className="w-56 sm:w-72 h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
+            {!trash && <SearchSuggest q={search} open={suggestOpen} onClose={() => setSuggestOpen(false)} onOpen={openSearchHit} onSeeAll={() => setSearchKind("")} />}
           </div>
           {source === "artwork" && can("assets.manage") && (
             <button onClick={() => setFileSortOpen(true)}
@@ -677,10 +711,13 @@ export function AssetLibrary() {
               </div>
             </div>
           )}
+          {searchIdx && (
+            <SearchKindBar counts={searchCounts} kind={searchKind} onKind={setSearchKind} filters={searchFilters} onFilters={setSearchFilters} tags={tags} />
+          )}
           {searching && (
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-              <p className="text-[12px] text-slate-500">{t("🔍 ผลค้นหา", "🔍 Search results")} “<b>{search.trim()}</b>” {t("ทั้งคลัง", "in whole library")} · {total.toLocaleString("th-TH")} {t("ไฟล์", "files")}</p>
-              {rows.some((r) => isImage(r)) && (
+              <p className="text-[12px] text-slate-500">{t("🔍 ผลค้นหา", "🔍 Search results")} “<b>{search.trim()}</b>” {searchIdx ? t("ทุกแหล่ง", "in every source") : t("ในถังขยะ", "in trash")}{!searchAll && <> · {total.toLocaleString("th-TH")} {t("รายการ", "results")}</>}</p>
+              {!searchAll && rows.some((r) => isImage(r)) && (
                 <button onClick={downloadSearchZip} disabled={zipBusy} title={t("โหลดรูปทั้งหมดในผลค้นหานี้เป็นไฟล์ zip", "Download all images in these results as a zip")}
                   className="h-7 px-2.5 text-[11px] font-medium rounded-lg border border-indigo-200 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 whitespace-nowrap">
                   {zipBusy ? (zipMsg || t("กำลังเตรียม…", "Preparing…")) : t("⬇ ดาวน์โหลดรูปผลค้นหา (zip)", "⬇ Download result images (zip)")}
@@ -688,7 +725,8 @@ export function AssetLibrary() {
               )}
             </div>
           )}
-          {searching && searchFolders.length > 0 && (
+          {searchIdx && searchKind && <SearchExtraHits hits={searchHits} onOpen={openSearchHit} />}
+          {searching && (searchAll || searchKind === "product") && searchFolders.length > 0 && (
             <div className="mb-4">
               <p className="text-[12px] font-medium text-slate-600 mb-1.5">{t("📂 อัลบั้มสินค้า (Parent SKU) ที่ตรงคำค้น — กดเพื่อเปิดดูรูปทั้งหมดแบบ “ดูตามแบรนด์”", "📂 Product albums (Parent SKU) matching your search — click to open all images in “By brand” view")}</p>
               <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))" }}>
@@ -713,7 +751,7 @@ export function AssetLibrary() {
                 canManage={can("assets.manage")} canDrop={can("assets.edit")} onAction={onAlbumAction} onDropAssets={dropAssetsOnAlbum} />
             )}
           </>)}
-          {!showBrandView && !loading && total > 0 && (
+          {!showBrandView && !searchAll && !loading && total > 0 && (
             <div className="mb-3 flex items-center justify-between gap-3 flex-wrap">
               {rows.length > 0
                 ? <button onClick={() => { const all = rows.every((r) => selected.has(r.id)); setSelected(all ? new Set() : new Set(rows.map((r) => r.id))); }}
@@ -724,11 +762,14 @@ export function AssetLibrary() {
               <Pager page={page} pageSize={PAGE_SIZE} total={total} onPage={goPage} unitLabel={t("ไฟล์", "files")} />
             </div>
           )}
-          {showBrandView ? (
+          {searchAll ? (
+            <SearchGroups q={search} filters={{ ...searchFilters, fileType: searchFilters.fileType || type || null, minMb: searchFilters.minMb || sizeFilter.minMb || null, sort: sizeFilter.sizeDesc ? "size" : searchFilters.sort }}
+              onKind={setSearchKind} onOpen={openSearchHit} onCounts={setSearchCounts} />
+          ) : showBrandView ? (
             <BrandAlbumBrowser reloadKey={brandReload} openParentId={brandOpenParent} />
           ) : loading ? (
             <CardGrid gallery={gallery} loading />
-          ) : rows.length === 0 ? (
+          ) : rows.length === 0 && searchIdx && searchHits.length > 0 ? null : rows.length === 0 ? (
             <EmptyState icon="🗂️" title={
               searching ? `${t("ไม่พบไฟล์ที่ตรงกับ", "No files match")} “${search.trim()}”`
                 : trash ? t("ถังขยะว่าง", "Trash is empty")

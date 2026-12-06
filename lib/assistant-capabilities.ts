@@ -56,6 +56,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   get_content_album_images: { topic: "design", label: "ดูรูปในอัลบั้ม", example: "ขอรูปในอัลบั้มนี้" },
   daily_briefing: { topic: "briefing", label: "สรุปงานวันนี้", example: "สรุปงานวันนี้" },
   search_erp: { topic: "find", label: "ค้นทุกอย่างในระบบ", example: "หาใบสั่งซื้อร้านเจริญผล" },
+  search_files: { topic: "find", label: "ค้นคลังไฟล์กลางทุกแหล่ง (รูปสินค้า · Artwork · Contents · งานพิมพ์ · SAMPLE)", example: "หาไฟล์ PIX33 ทั้งหมด", perm: "assets.view" },
   open_dashboard: { topic: "briefing", label: "เปิดหน้าสถานะแผนกบนจอ (ออกแบบ · ผลิต · ขาย …)", example: "เช็คงานแผนกออกแบบให้หน่อย" },
   department_summary: { topic: "briefing", label: "สรุปสถานะแผนกในแชต (เลยกำหนดก่อน)", example: "แผนกออกแบบมีงานเลยกำหนดกี่ใบ" },
   list_page_items: { topic: "briefing", label: "ดูรายการงานของหน้าเดียว (ใบสั่งผลิต · บอร์ดจ่ายงาน · โกดัง QC · วัตถุดิบ …) กรองตามคน/สถานะ/เลยกำหนด", example: "โต๊ะโด่งถืองานอะไรอยู่บ้าง" },

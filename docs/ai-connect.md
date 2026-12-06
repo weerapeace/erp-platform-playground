@@ -201,7 +201,7 @@
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `lib/voice-code.ts` | ฟังรหัสจากเสียง (pure · เทสต์ `lib/__tests__/voice-code.test.ts`) |
-| `lib/mcp/erp-voice-tools-server.ts` | daily_briefing · search_erp · add_note · add_subtask · undo_last · send_to_me |
+| `lib/mcp/erp-voice-tools-server.ts` | daily_briefing · search_erp · search_files (คลังไฟล์ทุกแหล่ง · docs/asset-search-index.md) · add_note · add_subtask · undo_last · send_to_me |
 | `lib/mcp/erp-status-tools-server.ts` | open_dashboard (เปิดหน้าสถานะแผนกบนแท็บ ERP ของผู้ใช้) · department_summary · list_page_items (รายการหน้าเดียว + ตัวกรอง) · list_material_shortages — ดู docs/dept-status.md |
 | `lib/record-version-round-server.ts` | ย้อนทั้งรอบ (ของกลาง · หน้าประวัติเวอร์ชัน + undo_last) |
 
