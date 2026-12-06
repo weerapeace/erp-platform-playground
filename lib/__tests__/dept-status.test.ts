@@ -62,6 +62,9 @@ describe("Part C — ผลิต", () => {
     expect(b.url).toBe("/api/mo/set-due-date");
     expect(b.init.method).toBe("POST");
     expect(JSON.parse(b.init.body)).toEqual({ cascade: false, internal_due_date: null, id: "m9" });
+    // ใบสั่งขาย: API รับเป็นรายการ
+    const c = bulkDueRequest({ api: "/api/so-orders/due", method: "POST", field: "due_date", items: { key: "items", idField: "order_id" } }, "s1", "2026-12-20");
+    expect(JSON.parse(c.init.body)).toEqual({ items: [{ order_id: "s1", due_date: "2026-12-20" }] });
   });
   it("moProgress: นับขั้นที่ติ๊ก/ข้าม", () => {
     expect(moProgress({})).toBe(5);

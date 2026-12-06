@@ -7,6 +7,8 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import { PO_STATUS_LABEL } from "@/lib/po-status";
+import { SO_STATUS } from "@/lib/so-status";
+import { PLATFORM_ORDER_STATUS_META, REPORT_ONLY_SOURCES, isPlatformOrderStatus, needsAction } from "@/lib/platform-order-status";
 import { taskAssigneesMap } from "@/lib/creative-tasks-server";
 import type { CanFn } from "@/lib/menu-pages-server";
 import { bkkToday, daysOverdue, stageProgress, toneFromColor, workflowProgress, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
@@ -504,6 +506,132 @@ async function contentPosts({ admin }: { admin: Admin }): Promise<SourceResult> 
   return { counts, rows, ownerKind: "assignee", note: "กำหนด = วันที่ตั้งจะโพสต์ · คน = ผู้รับผิดชอบโพสต์ (ไม่มี = ผู้สร้าง)" };
 }
 
+// ── ขาย ──
+
+const SO_OPEN = ["draft", "confirmed", "in_production", "ready", "shipped"];
+const SO_TONE: Record<string, StatusCount["tone"]> = { draft: "neutral", confirmed: "info", in_production: "warning", ready: "success", shipped: "success" };
+
+/** ใบสั่งขายที่ยังไม่จบ (ไม่นับยกเลิก/เสร็จสิ้น/ถูกรวมเข้าใบอื่น) · กำหนด = วันนัดส่งลูกค้า */
+async function salesOrders({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("so_orders")
+    .select("id, order_no, status, customer_name, sale_person_name, due_date, company_code")
+    .in("status", SO_OPEN).is("merged_into_id", null).order("due_date", { nullsFirst: false }).limit(3000);
+  if (error) throw new Error(error.message);
+  type So = { id: string; order_no: string | null; status: string; customer_name: string | null; sale_person_name: string | null; due_date: string | null; company_code: string | null };
+  const today = bkkToday();
+  const list = (data ?? []) as So[];
+  const rows: StatusRow[] = list.map((o) => ({
+    id: o.id, code: o.order_no, title: o.customer_name || "(ไม่ระบุลูกค้า)",
+    owner: o.sale_person_name || null, status: SO_STATUS[o.status]?.label ?? o.status, statusKey: o.status, tone: SO_TONE[o.status] ?? "neutral",
+    due: o.due_date, daysOverdue: o.status === "shipped" ? null : daysOverdue(o.due_date, today),
+    progress: stageProgress(o.status, SO_OPEN, [{ key: "completed", done: true }]),
+    href: `/sales/orders?open=${o.id}`, brand: o.company_code || null, editDue: o.due_date,
+  }));
+  return {
+    counts: statusCounts(list.map((o) => o.status), SO_OPEN, (k) => SO_STATUS[k]?.label ?? k, (k) => SO_TONE[k] ?? "neutral"),
+    rows, ownerKind: "assignee",
+    bulkDue: { api: "/api/so-orders/due", method: "POST", field: "due_date", items: { key: "items", idField: "order_id" }, perm: "so.create" },
+    note: "คน = พนักงานขาย · แบรนด์ = บริษัทที่ออกบิล · กำหนด = วันนัดส่งลูกค้า (จัดส่งแล้วไม่นับเลยกำหนด)",
+  };
+}
+
+const QT_OPEN = ["draft", "sent"];
+const QT_LABEL: Record<string, string> = { draft: "ร่าง", sent: "ส่งให้ลูกค้าแล้ว" };
+
+/** ใบเสนอราคาที่ยังรอผล · กำหนด = วันหมดอายุราคา */
+async function quotations({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_playground_quotations")
+    .select("id, quote_number, status, customer_name, sale_person_name, valid_until, quote_date")
+    .in("status", QT_OPEN).order("valid_until", { nullsFirst: false }).limit(3000);
+  if (error) throw new Error(error.message);
+  type Qt = { id: string; quote_number: string | null; status: string; customer_name: string | null; sale_person_name: string | null; valid_until: string | null; quote_date: string | null };
+  const today = bkkToday();
+  const list = (data ?? []) as Qt[];
+  const rows: StatusRow[] = list.map((q) => {
+    const age = ageDays(q.quote_date, today);
+    return {
+      id: q.id, code: q.quote_number, title: `${q.customer_name || "(ไม่ระบุลูกค้า)"}${age !== null ? ` · ออกมา ${age} วัน` : ""}`,
+      owner: q.sale_person_name || null, status: QT_LABEL[q.status] ?? q.status, statusKey: q.status, tone: q.status === "sent" ? "info" : "neutral",
+      due: q.valid_until, daysOverdue: daysOverdue(q.valid_until, today), progress: q.status === "sent" ? 50 : null,
+      href: `/quotations?open=${q.id}`, brand: null,
+    };
+  });
+  return {
+    counts: statusCounts(list.map((q) => q.status), QT_OPEN, (k) => QT_LABEL[k] ?? k, (k) => (k === "sent" ? "info" : "neutral")),
+    rows, ownerKind: "assignee", note: "คน = พนักงานขาย · กำหนด = วันหมดอายุราคา (เลยกำหนด = ราคาหมดอายุแล้ว ยังไม่ได้ปิดใบ)",
+  };
+}
+
+/** ออเดอร์ร้านออนไลน์ที่ยังต้องจัดส่ง — กติกาเดียวกับศูนย์ร้านออนไลน์ (needsAction) · กำหนด = วันที่ร้านกำหนดให้ส่ง (ship by) */
+async function platformOrdersToShip({ admin }: { admin: Admin }): Promise<SourceResult> {
+  type Po = { id: string; order_no: string | null; platform_id: string | null; brand_id: string | null; customer_name: string | null; status: string; platform_status: string | null; source: string | null; ship_by_at: string | null; ordered_at: string | null };
+  const list: Po[] = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await admin.from("platform_orders")
+      .select("id, order_no, platform_id, brand_id, customer_name, status, platform_status, source, ship_by_at, ordered_at")
+      .in("status", ["new", "confirmed", "packed"]).or(`source.is.null,${REPORT_ONLY_SOURCES.map((x) => `source.neq.${x}`).join(",")}`)
+      .order("id").range(from, from + 999);
+    if (error) throw new Error(error.message);
+    list.push(...((data ?? []) as Po[]));
+    if ((data ?? []).length < 1000) break;
+  }
+  const open = list.filter((o) => needsAction(o));
+  const [pfs, brands] = await Promise.all([admin.from("erp_platforms").select("id, code, name_th"), admin.from("brands").select("id, name")]);
+  const pfName = new Map(((pfs.data ?? []) as { id: string; code: string; name_th: string | null }[]).map((x) => [x.id, x.name_th || x.code]));
+  const brandName = new Map(((brands.data ?? []) as { id: string; name: string }[]).map((b) => [b.id, b.name]));
+  const today = bkkToday();
+  const keys = ["new", "confirmed", "packed"] as const;
+  const toneOf = (k: string): StatusCount["tone"] => (k === "packed" ? "warning" : k === "confirmed" ? "info" : "neutral");
+  const label = (k: string) => (isPlatformOrderStatus(k) ? PLATFORM_ORDER_STATUS_META[k].short : k);
+  const rows: StatusRow[] = open.map((o) => {
+    const due = o.ship_by_at ? bkkDateOf(o.ship_by_at) : null;
+    return {
+      id: o.id, code: o.order_no, title: `${(o.platform_id && pfName.get(o.platform_id)) || "ร้านออนไลน์"} · ${o.customer_name || "(ไม่ระบุผู้ซื้อ)"}`,
+      owner: null, status: label(o.status), statusKey: o.status, tone: toneOf(o.status),
+      due, daysOverdue: daysOverdue(due, today), progress: o.status === "packed" ? 80 : o.status === "confirmed" ? 40 : null,
+      href: `/master/platform-orders/${o.id}`, brand: (o.brand_id && brandName.get(o.brand_id)) || null,
+    };
+  });
+  return {
+    counts: statusCounts(open.map((o) => o.status), [...keys], label, toneOf),
+    rows, note: "นับแบบเดียวกับศูนย์ร้านออนไลน์ (ไม่นับออเดอร์ที่ยังไม่จ่าย/พักไว้ และออเดอร์จากเมล) · กำหนด = วันที่ร้านให้ส่งภายใน",
+  };
+}
+
+/** คำสั่งพิเศษ (สลัก/การ์ด) ที่ยังไม่ทำ */
+async function orderInstructions({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("order_instructions")
+    .select("id, order_no, platform, customer_name, engrave_text, note, status, created_by_name, created_at, is_trial")
+    .is("deleted_at", null).neq("status", "done").order("created_at").limit(2000);
+  if (error) throw new Error(error.message);
+  type Oi = { id: string; order_no: string | null; platform: string | null; customer_name: string | null; engrave_text: string | null; note: string | null; status: string | null; created_by_name: string | null; created_at: string | null; is_trial: boolean | null };
+  const today = bkkToday();
+  const list = ((data ?? []) as Oi[]).filter((o) => !o.is_trial);
+  const rows: StatusRow[] = list.map((o) => {
+    const age = ageDays(o.created_at, today);
+    const what = o.engrave_text ? `สลัก "${o.engrave_text}"` : o.note || "คำสั่งพิเศษ";
+    return {
+      id: o.id, code: o.order_no, title: `${o.platform ? `${o.platform} · ` : ""}${what}${age !== null ? ` · สั่งมา ${age} วัน` : ""}`,
+      owner: o.created_by_name || null, status: "ยังไม่ทำ", statusKey: o.status ?? "todo", tone: "warning",
+      due: null, daysOverdue: null, progress: null, href: `/order-ops/instructions?s=orders&open=${o.id}`, brand: null,
+    };
+  });
+  return { counts: rows.length ? [{ key: "todo", label: "ยังไม่ทำ", n: rows.length, tone: "warning" }] : [], rows, ownerKind: "assignee", note: "คน = คนที่บันทึกคำสั่ง · คำสั่งพิเศษไม่มีกำหนดของตัวเอง (ไปตามออเดอร์)" };
+}
+
+/** นับตามสถานะ เรียงตามลำดับที่ให้ (ตัดสถานะที่ไม่มีงาน) */
+function statusCounts(statuses: string[], order: string[], label: (k: string) => string, tone: (k: string) => StatusCount["tone"]): StatusCount[] {
+  const n = new Map<string, number>();
+  for (const st of statuses) n.set(st, (n.get(st) ?? 0) + 1);
+  return order.filter((k) => n.get(k)).map((k) => ({ key: k, label: label(k), n: n.get(k)!, tone: tone(k) }));
+}
+
+/** ISO timestamp → วันที่ตามเวลาไทย (YYYY-MM-DD) */
+function bkkDateOf(iso: string): string | null {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? new Date(t + 7 * 3_600_000).toISOString().slice(0, 10) : null;
+}
+
 export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/master/design-dashboard": { perm: "products.view", aliases: ["design sheet", "ใบงานออกแบบ", "ออกแบบ"], load: designSheets },
   "/master/manufacturing-orders": { aliases: ["mo", "manufacturing order", "ใบสั่งผลิต"], load: manufacturingOrders },
@@ -519,4 +647,8 @@ export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/tasks": { perm: "tasks.view", aliases: ["task", "wip", "งาน wip", "งานทั้งหมด", "กระดานงาน"], load: creativeTasks },
   "/tasks/content-calendar": { perm: "tasks.view", aliases: ["content calendar", "ปฏิทินคอนเทนต์", "โพสต์", "คอนเทนต์"], load: contentPosts },
   "/master/material-readiness": { perm: "products.view", aliases: ["readiness", "material", "วัตถุดิบ", "ของขาด", "เตรียมของ"], load: materialReadiness },
+  "/sales/orders": { perm: "so.view", aliases: ["sales order", "so", "ใบสั่งขาย", "ออเดอร์ลูกค้า"], load: salesOrders },
+  "/quotations": { perm: "qt.view", aliases: ["quotation", "qt", "ใบเสนอราคา", "เสนอราคา"], load: quotations },
+  "/master/platform-orders": { perm: "platform_orders.view", aliases: ["platform order", "ออเดอร์ร้าน", "ออเดอร์ออนไลน์", "ต้องจัดส่ง", "รอส่ง", "shopee", "lazada", "tiktok"], load: platformOrdersToShip },
+  "/order-ops/instructions": { perm: "order_ops.view", aliases: ["instruction", "engrave", "คำสั่งพิเศษ", "สลัก", "การ์ด"], load: orderInstructions },
 };

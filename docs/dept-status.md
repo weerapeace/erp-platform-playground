@@ -34,6 +34,10 @@
 | /inventory/count | erp_stock_counts status=counting | ผู้เปิดรอบ | — (อายุในชื่อ) | — |
 | /tasks | erp_creative_tasks (รอคิว…ติดปัญหา, สิทธิ์ tasks.view) | ผู้รับงาน (taskAssigneesMap) | due_date | — |
 | /tasks/content-calendar | erp_creative_content ร่าง/พร้อม/ตั้งเวลา | ผู้รับผิดชอบ (ไม่มี = ผู้สร้าง) | scheduled_at | — |
+| /sales/orders | so_orders ร่าง/ยืนยัน/ผลิต/พร้อมส่ง/ส่งแล้ว (ไม่นับใบที่ถูกรวม) | พนักงานขาย | due_date (ตั้งหลายใบได้ ผ่าน /api/so-orders/due) | บริษัทที่ออกบิล |
+| /quotations | erp_playground_quotations ร่าง/ส่งแล้ว | พนักงานขาย | valid_until (วันหมดอายุราคา) | — |
+| /master/platform-orders | platform_orders ที่ needsAction (กติกาเดียวกับศูนย์ร้านออนไลน์) | — | ship_by_at → วันที่ไทย | แบรนด์ |
+| /order-ops/instructions | order_instructions ยังไม่ทำ (ไม่นับลบ/ทดลอง) | คนบันทึก | — | — |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
 
 แผนกที่ไม่มีแอปของตัวเอง (DeptDef.page เช่น production-wip → /tasks) = การ์ดเดียวของหน้านั้น ถ้าคนนี้เห็นเมนู

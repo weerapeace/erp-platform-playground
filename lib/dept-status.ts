@@ -103,12 +103,15 @@ export type StatusCard = {
 };
 
 /** วิธีตั้งกำหนดส่งหลายใบผ่านทางแก้เดิมของหน้านั้น (ลง audit ที่ API เอง)
- *  api มี {id} = ใส่ id ใน path · idInBody = ส่ง { id } ใน body · extra = ค่าที่ส่งเพิ่มทุกครั้ง · perm = สิทธิ์ที่ต้องมี (ค่าเริ่มต้น products.edit) */
-export type BulkDue = { api: string; field: string; method?: "PATCH" | "POST"; idInBody?: boolean; extra?: Record<string, unknown>; perm?: string };
+ *  api มี {id} = ใส่ id ใน path · idInBody = ส่ง { id } ใน body · extra = ค่าที่ส่งเพิ่มทุกครั้ง · perm = สิทธิ์ที่ต้องมี (ค่าเริ่มต้น products.edit)
+ *  items = API รับเป็นรายการ เช่น { items: [{ order_id, due_date }] } → { key: "items", idField: "order_id" } */
+export type BulkDue = { api: string; field: string; method?: "PATCH" | "POST"; idInBody?: boolean; items?: { key: string; idField: string }; extra?: Record<string, unknown>; perm?: string };
 
 /** body + url ของการตั้งกำหนดส่ง 1 ใบ */
 export function bulkDueRequest(b: BulkDue, id: string, value: string | null): { url: string; init: { method: string; body: string } } {
-  const body: Record<string, unknown> = { ...(b.extra ?? {}), [b.field]: value };
+  const body: Record<string, unknown> = b.items
+    ? { ...(b.extra ?? {}), [b.items.key]: [{ [b.items.idField]: id, [b.field]: value }] }
+    : { ...(b.extra ?? {}), [b.field]: value };
   if (b.idInBody) body.id = id;
   return { url: b.api.replace("{id}", encodeURIComponent(id)), init: { method: b.method ?? "PATCH", body: JSON.stringify(body) } };
 }
