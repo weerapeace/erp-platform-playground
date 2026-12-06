@@ -54,6 +54,8 @@ export type SampleAlbum = {
   /** เชื่อมสินค้า (2026-11-17): รหัส Parent SKU · รหัส SKU ลูก (ว่าง = ทั้งรุ่น) */
   parent_sku_codes?: string[];
   sku_codes?: string[];
+  /** ใบงานออกแบบที่มีสินค้าเดียวกัน (สเปก §11 แบบ A · ผูกผ่านสินค้า) */
+  sheets?: { id: string; code: string; name: string }[];
   /** คำค้นของอัลบั้ม (asset_collections.keywords · 2026-11-25) */
   keywords?: string[];
 };

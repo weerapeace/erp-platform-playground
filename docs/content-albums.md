@@ -119,3 +119,12 @@ audit_logs entity `content_album`: create · update (เก่า→ใหม่
 - **AI** อ่านกฎ + ความจำ (ชอบ/ไม่ชอบ/โน้ต แท็ก `[ช่องทาง]` ต่อแบรนด์) + แคปชั่นเก่า 5 อันของแบรนด์/ช่องทางเดียวกัน (`lib/caption-context-server.ts`)
 - **ChatGPT**: คัดลอกรูปรวมมีเลขกำกับ (`lib/contact-sheet.ts`) · คัดลอกข้อความ · วางคำตอบครั้งเดียวแยกลงกล่องตามหัวข้อ `## ช่องทาง` (`splitPastedCaptions`) · ดาวน์โหลด JPG
 - **ฟอร์มอัลบั้มใหม่**: สินค้าอยู่บนสุด · ชื่อขึ้นเอง `<ParentSKU>-N` (นับทุกอัลบั้มรวมที่ลบ · `GET /api/content-albums/settings?parent=`) · ชิปชนิดงาน (ชุดช่องทาง `ui_config.content_album_platform_presets` แก้ที่ปุ่มเฟือง) + "คัสตอม" · ปุ่ม "วิธีสร้างอัลบั้ม" = คู่มือ `content-album-new` (แก้ที่ /master/help-guides)
+
+## อัลบั้ม ↔ ใบงานออกแบบ (2026-12-06 · สเปก §11 แบบ A "ผูกผ่านสินค้า")
+- ไม่มีตารางเชื่อมใหม่: อัลบั้ม (SAMPLE `asset_collections.parent_sku_codes/sku_codes` · Contents `content_albums.parent_sku_codes`) กับใบงาน (`design_sheets.parent_sku_code/parent_sku_codes`) ที่มี Parent SKU เดียวกัน = เชื่อมกันเอง
+- ตรรกะกลาง `lib/design-sheet-album-links-server.ts` · API `/api/design-sheet-links` (GET ?sheet= / ?codes= · POST link/unlink/restore + audit)
+- ใบงาน: ส่วน "อัลบั้มรูปที่เชื่อม" ใต้กล่องสินค้า (`components/design-sheet-detail/linked-albums.tsx`) — รูปปก + สี SKU ใต้รูป · "+ เชื่อมอัลบั้ม" (เลือกอัลบั้ม SAMPLE → เติมสินค้าของใบงาน) · ✕ เลิกเชื่อม · ย้อนได้
+- SAMPLE Images: ชิปใบงานบนการ์ด · ปุ่ม "ส่งเข้า DS-…" ในแถบรูปที่เลือก · เชื่อมสินค้าให้อัลบั้มชื่อระบบ (Product 027) แล้วเสนอเปลี่ยนชื่อเป็น `<ParentSKU>-N` (ถามก่อน · ย้อนได้ · นับเลขรวม Contents)
+- ป๊อปอัลบั้ม Contents: "ใช้ในงานออกแบบ: …"
+- Claude: `get_design_sheet` คืน `linked_albums` · `link_design_sheet_album` (พรีวิว → confirm → undo_last)
+- ข้อจำกัด: ใบงานเก็บสินค้าแค่ระดับรุ่น · ใบงานที่ยังไม่มีสินค้า (90/101 ณ 2026-12-06) ต้องใส่ Parent SKU ก่อน · รหัสที่ยังไม่สร้างเป็นสินค้าจริงเชื่อมไม่ได้

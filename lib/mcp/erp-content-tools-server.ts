@@ -13,6 +13,7 @@ import { loadChecklistSummaries } from "@/lib/record-tasks-server";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { loadAlbumFiles, loadContentAlbums } from "@/lib/content-albums-server";
 import { ALBUM_STAGE_META } from "@/lib/content-album-status";
+import { albumsForCodes, sheetParentCodes } from "@/lib/design-sheet-album-links-server";
 import { docCodeFromSpeech } from "@/lib/voice-code";
 import { PHOTO_GALLERY_URI, type GalleryData } from "@/lib/mcp/photo-gallery-view";
 
@@ -178,11 +179,14 @@ export async function runContentTool(
 
     const ref = docCodeFromSpeech(str(args.sheet, 60));   // พูดรหัสด้วยเสียงได้ (ดีเอส 2026 012 → DS-2026-0012)
     if (!ref) return err("Give the sheet code.");
-    const q0 = ctx.admin.from("design_sheets").select("id, code, name, detail, note, status, order_date, deadline, appointment_date, drive_link, parent_sku_codes, order_qty, is_active, brand:brands!brand_id(name)");
+    const q0 = ctx.admin.from("design_sheets").select("id, code, name, detail, note, status, order_date, deadline, appointment_date, drive_link, parent_sku_code, parent_sku_codes, order_qty, is_active, brand:brands!brand_id(name)");
     const { data: d0 } = await (UUID.test(ref) ? q0.eq("id", ref) : q0.ilike("code", like(ref))).maybeSingle();
     const d = d0 as Record<string, unknown> | null;
     if (!d) return err("Design sheet not found. Use list_design_sheets.");
     const id = String(d.id);
+    // อัลบั้ม SAMPLE / Contents ที่มีสินค้าเดียวกัน (สเปก §11 แบบ A · ต้องมีสิทธิ์ดูคลังรูป)
+    const sheetCodes = sheetParentCodes({ parent_sku_code: d.parent_sku_code as string | null, parent_sku_codes: d.parent_sku_codes });
+    const linkedAlbums = sheetCodes.length && (ctx.can("assets.view") || ctx.isAdmin) ? await albumsForCodes(ctx.admin, sheetCodes, 1).catch(() => []) : [];
     const [{ data: com }, { data: quotes }, { data: atts }, waiting] = await Promise.all([
       ctx.admin.from("design_sheet_comments").select("comment_date, body, created_at").eq("sheet_id", id).order("created_at", { ascending: false }).limit(10),
       ctx.admin.from("design_sheet_quotes").select("batch, round, quote_date, status, parent_code, qty, offered_price, note").eq("sheet_id", id).order("quote_date", { ascending: false }).limit(10),
@@ -200,6 +204,13 @@ export async function runContentTool(
       latest_comments: ((com ?? []) as { comment_date: string | null; body: string }[]).map((c) => ({ date: c.comment_date, text: c.body })),
       quotation_rounds: ((quotes ?? []) as Record<string, unknown>[]).map((q) => ({ ...q, offered_price: canPrice ? q.offered_price : undefined })),
       images: imgs.map((a, i) => ({ n: i + 1, name: a.file_name, url: imageUrl(a.file_path) })),
+      linked_albums: linkedAlbums.map((a) => ({
+        id: a.id, name: a.name, kind: a.kind === "sample" ? "SAMPLE Images" : "Contents", photos: a.photos,
+        products: a.match_codes, colour_skus: a.sku_codes.length ? a.sku_codes : "all colours",
+        cover_image: a.cover_keys[0] ? imageUrl(a.cover_keys[0], 800) : null,
+        erp_link: a.kind === "sample" ? `${appBaseUrl()}/tasks/samples?album=${a.id}` : `${appBaseUrl()}/master/assets?source=contents&album=${a.id}`,
+      })),
+      linked_albums_note: "Albums are linked through the product codes. link_design_sheet_album links/unlinks one.",
       erp_link: sheetLink(id),
     }, null, 1) }];
     if (args.with_images === true) {

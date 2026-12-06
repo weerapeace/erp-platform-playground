@@ -53,6 +53,7 @@ import { getContentAlbum, getAlbumDriveInfo, updateContentAlbum, trashContentAlb
   type AlbumDetail, type AlbumDriveInfo, type AlbumFile, type AlbumUploadStep, type PendingUpload } from "./data";
 import { StageBadge, PlatChip, FileThumb, PickMediaButtons, isAlbumMedia, ALBUM_ACCEPT } from "./album-bits";
 import { AlbumInfoFields, albumInfoFrom, albumInfoPayload, type AlbumInfoForm } from "./album-info-fields";
+import { AlbumDesignSheets } from "./album-design-sheets";
 import { useAlbumSettings, CaptionRulesModal } from "./album-settings";
 import { CaptionFeedback, ChatGptCopyBar } from "./album-caption-tools";
 import { albumCaptionPromptAll } from "./api";
@@ -718,6 +719,7 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                     {canEdit && <InfoHint side="right">{t("แก้ตรงนี้ได้เลย · ตัวเลือกบันทึกทันที · ข้อความบันทึกตอนออกจากช่อง", "Edit here · choices save instantly · text saves when you leave the field")}</InfoHint>}
                   </div>
                   <AlbumInfoFields form={info} onChange={changeInfo} onBlurText={commitText} brands={brands} brandLocked={!!album.drive_folder_id} disabled={!canEdit} showCaption={false} columns={1} />
+                  <div className="mt-2"><AlbumDesignSheets codes={info.products.map((p) => p.code)} /></div>
                 </section>
               )}
 

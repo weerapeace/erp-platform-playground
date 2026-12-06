@@ -15,6 +15,7 @@ import { MenuBar, type MenuDef, type MenuItem } from "@/components/menu-bar";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { CampaignBoardPicker, useCanSendToBoard } from "@/components/campaign-board-send";
 import { useToast } from "@/components/toast";
+import { SheetLinkedAlbums } from "./linked-albums";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { createDesignMaterial } from "@/lib/material-quick-create";
@@ -2522,6 +2523,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                         ]} />
                       </div>
                       {fld.parent}
+                      {/* 📷 อัลบั้ม SAMPLE / Contents ที่มีสินค้าเดียวกัน (สเปก §11 แบบ A) */}
+                      {form.id && <SheetLinkedAlbums sheetId={form.id} codes={form.parent_sku_codes} canEdit={canEdit} />}
                     </DblClickToEdit>
                   );
                 } }}

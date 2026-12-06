@@ -33,6 +33,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { actorId } from "@/app/api/assets/shared";
 import { albumsForProduct, childSkus, codeList, productImages } from "@/lib/sample-product-links";
+import { sheetsForCodes } from "@/lib/design-sheet-album-links-server";
 import {
   SAMPLE_ALBUM_MARK, SAMPLE_NOTE_MAX, albumZipFiles, cleanKeywords, editKeywords, keywordText, canMoveAlbum, descendantIds, inferAlbumBrand, isDayAlbum, looksLikeDayAlbumName, parentOf, parseSampleMark, rollupAlbum, sampleAlbumMark, sampleAlbumName, sampleCounts,
   type SampleAlbum, type SampleBrand, type SamplePhoto, type SampleSheetRef,
@@ -154,6 +155,16 @@ export async function GET(request: NextRequest) {
         parent_sku_codes: codeList(a.parent_sku_codes), sku_codes: codeList(a.sku_codes), keywords: cleanKeywords(a.keywords),
       };
     });
+    // ใบงานออกแบบที่มีสินค้าเดียวกัน (สเปก §11 แบบ A) — ค้นครั้งเดียวจากรหัสทุกอัลบั้ม · พังก็แค่ไม่โชว์ชิป
+    const allCodes = [...new Set(albums.flatMap((a) => a.parent_sku_codes ?? []))];
+    if (allCodes.length) {
+      const sheets = await sheetsForCodes(admin, allCodes).catch(() => []);
+      for (const a of albums) {
+        const mine = new Set((a.parent_sku_codes ?? []).map((c) => c.toUpperCase()));
+        const hit = sheets.filter((s) => s.parent_codes.some((c) => mine.has(c))).map(({ id, code, name }) => ({ id, code, name }));
+        if (hit.length) a.sheets = hit;
+      }
+    }
     // ทุกแบรนด์ที่เปิดใช้ — แบรนด์ของเราขึ้นก่อน แล้วค่อยแบรนด์ที่ติ๊กงานลูกค้า
     //   (เดิมกรองงานลูกค้าออก → Good Goods ที่ติ๊กงานลูกค้าไว้หายจากแถบ ทั้งที่เจ้าของใช้จริง · ตรวจหลังขึ้นเว็บ 2026-11-13)
     const brands: SampleBrand[] = [...brandRows]

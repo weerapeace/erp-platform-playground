@@ -23,6 +23,7 @@ import { useAuth } from "@/components/auth";
 import { usePushToast, useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
+import { getAlbumSettings } from "@/components/asset-library/contents/api";
 import { filePathOf, useFileDrop } from "@/components/file-drop";
 import { useMarqueeSelect } from "@/lib/use-marquee-select";
 import { DropAlbumDialog, commonFolderName, type DropMode, type DropPlan, type DropSplit } from "./drop-album-dialog";
@@ -569,6 +570,17 @@ export function SampleImagesPage() {
     finally { setZipUp(null); }
   };
   // undo = ทำย้อนได้ → แจ้งเตือนมีปุ่ม "ย้อนกลับ" 8 วิ (เจ้าของขอ 2026-11-17 หลังเผลอลากอัลบั้มผิด)
+  const offerProductName = async (a: SampleAlbum, code: string) => {
+    let next = "";
+    try { next = (await getAlbumSettings(code)).data.next_name ?? ""; } catch { return; }
+    if (!next) return;
+    const ok = await askConfirm({ title: t("เปลี่ยนชื่ออัลบั้มตามสินค้าไหม?", "Rename the album after the product?"),
+      message: t(`"${nameOf(a)}" → "${next}" · เลขท้ายนับต่อจากอัลบั้มเดิมของสินค้านี้ (รวม Contents) · เปลี่ยนกลับได้`, `"${nameOf(a)}" → "${next}" · can be undone`),
+      confirmText: t("เปลี่ยนชื่อ", "Rename"), cancelText: t("ไม่เปลี่ยน", "Keep name") });
+    if (!ok) return;
+    const old = a.name;
+    void act(async () => { await renameAlbum(a.id, next); return t(`เปลี่ยนชื่อเป็น ${next} แล้ว`, `Renamed to ${next}`); }, albumId, async () => { await renameAlbum(a.id, old); });
+  };
   const act = async (fn: () => Promise<string | null>, stayOn?: string | null, undo?: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -1181,7 +1193,12 @@ export function SampleImagesPage() {
             {album && canUpload && !isDayAlbum(album) && <button type="button" onClick={() => void createOutside(selected.map((p) => p.id))} disabled={busy} title={t("สร้างอัลบั้มใหม่ระดับเดียวกับอัลบั้มนี้ แล้วย้ายรูปที่เลือกไปไว้", "New album next to this one with the selected photos")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:arrow-back-up" />{t("สร้างอัลบั้มไว้ข้างนอก", "New album outside")}</button>}
             {canEdit && selected.length > 0 && <button type="button" onClick={() => setKwOpen(true)} disabled={busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-60"><Icon value="i:tag" />{t("คำค้น", "Keywords")}</button>}
             {album && canEdit && <button type="button" onClick={() => setChooser("photos")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:transfer-out" />{t("ย้ายไปอัลบั้ม…", "Move to album…")}</button>}
-            {canMove && <button type="button" onClick={() => setPicking(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:arrow-right" />{t("ส่งไป Design Dashboard", "Send to Design Dashboard")}</button>}
+            {/* ทางลัด: ใบงานที่มีสินค้าเดียวกับอัลบั้มนี้ (สเปก §11) — ส่งตรงไม่ต้องหาใบงาน */}
+            {canMove && album?.sheets?.slice(0, 2).map((s) => (
+              <button key={s.id} type="button" disabled={busy} onClick={() => void doMove({ id: s.id, code: s.code, name: s.name, brand_name: null, cover_url: null })} title={t(`ส่งรูปที่เลือกเข้า ${s.code} · ${s.name}`, `Send selected photos to ${s.code}`)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-3 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-60"><Icon value="i:file-text" />{t(`ส่งเข้า ${s.code}`, `Send to ${s.code}`)}</button>
+            ))}
+            {canMove && <button type="button" onClick={() => setPicking(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:arrow-right" />{album?.sheets?.length ? t("ส่งไปใบงานอื่น…", "Send to another sheet…") : t("ส่งไป Design Dashboard", "Send to Design Dashboard")}</button>}
             {canDelete && <button type="button" onClick={() => setAskDelete(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-sm text-rose-600 hover:bg-rose-50"><Icon value="i:trash" />{t("ลบ (ไปถังขยะ)", "Delete (to trash)")}</button>}
             {!canMove && !canDelete && <span className="text-[12px] text-slate-500">{t("คุณดูได้อย่างเดียว — ส่ง/ลบต้องมีสิทธิ์เพิ่ม", "View only — sending/deleting needs more access")}</span>}
           </>
@@ -1201,6 +1218,9 @@ export function SampleImagesPage() {
             setAlbums((as) => as && as.map((a) => (a.id === id ? { ...a, ...r } : a)));
             pushToast("success", r.parent_sku_codes.length ? t(`เชื่อมกับ ${r.parent_sku_codes.join(", ")} แล้ว — รูปโชว์ที่หน้าสินค้าในส่วน "รูป SAMPLE"`, "Linked") : t("เลิกเชื่อมสินค้าแล้ว", "Unlinked"));
             void reload(albumId);
+            // สเปก §11 ข้อ 5: ชื่อที่ระบบตั้ง (Product 027) → เสนอชื่อตามสินค้า "CTL110-1" (ถามก่อน · ย้อนได้) · อัลบั้มของวัน/ชื่อที่ตั้งเองไม่ถาม
+            const code = r.parent_sku_codes[0];
+            if (code && !isDayAlbum(linkTarget) && isAutoAlbumName(linkTarget.name)) void offerProductName(linkTarget, code);
           }} />
       )}
 

@@ -182,6 +182,18 @@ export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, i
                 className="inline-flex items-center gap-1 rounded-full border border-dashed border-violet-300 px-2 py-0.5 text-violet-700 hover:bg-violet-50">{t("＋ เชื่อมสินค้า", "＋ Link product")}</span>
             : <span className="text-slate-400">{t("ยังไม่เชื่อมสินค้า", "No product linked")}</span>}
         </div>
+        {/* ใบงานออกแบบที่มีสินค้าเดียวกัน (สเปก §11) — กดเปิดใบงาน (แท็บใหม่ · ไม่เปิดอัลบั้ม) */}
+        {!!a.sheets?.length && (
+          <div className="flex min-w-0 flex-wrap gap-1 text-[11px]">
+            {a.sheets.slice(0, 2).map((s) => (
+              <span key={s.id} role="link" tabIndex={0} title={t(`ใบงาน ${s.code} · ${s.name} — กดเปิด`, `Design sheet ${s.code} — open`)}
+                onClick={(e) => { e.stopPropagation(); window.open(`/master/design-dashboard?open=${encodeURIComponent(s.id)}`, "_blank", "noopener"); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); window.open(`/master/design-dashboard?open=${encodeURIComponent(s.id)}`, "_blank", "noopener"); } }}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 truncate rounded-full bg-sky-50 px-2 py-0.5 text-sky-800 hover:bg-sky-100"><Icon value="i:file-text" /><span className="truncate">{s.code}</span></span>
+            ))}
+            {a.sheets.length > 2 && <span className="text-slate-400">+{a.sheets.length - 2}</span>}
+          </div>
+        )}
         <div className="gallery-label flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
           <span className="inline-flex items-center gap-1"><Icon value="i:photo" />{a.deep.photos}</span>
           {a.deep.sub_count > 0 && <span className="inline-flex items-center gap-1"><Icon value="i:folder" />{a.deep.sub_count}</span>}

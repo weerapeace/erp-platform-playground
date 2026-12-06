@@ -29,16 +29,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const data: Record<string, unknown> = { rules: resolveCaptionRules(overrides), overrides, presets: normalizePresets(rawPresets) };
   const parent = (new URL(request.url).searchParams.get("parent") ?? "").trim();
   if (/^[a-z0-9][a-z0-9_.-]{0,39}$/i.test(parent)) {
-    // ชื่ออัลบั้มอยู่ที่ asset_collections (id เดียวกับ content_albums) — นับเฉพาะอัลบั้ม Contents รวมที่ปิด/อยู่ถังขยะ
+    // ชื่ออัลบั้มอยู่ที่ asset_collections — นับทุกอัลบั้ม (Contents + SAMPLE · รวมที่ปิด/ลบแล้ว) ชื่อจึงไม่ชนกันข้ามสองเมนู (สเปก §11 ข้อ 5)
     const admin = supabaseAdmin();
-    const { data: cols } = await admin.from("asset_collections").select("id, name").ilike("name", `${parent.replace(/[%_]/g, "")}-%`).limit(500);
-    const rows = (cols ?? []) as { id: string; name: string }[];
-    let names: string[] = [];
-    if (rows.length) {
-      const { data: albums } = await admin.from("content_albums").select("id").in("id", rows.map((r) => r.id));
-      const ids = new Set(((albums ?? []) as { id: string }[]).map((a) => a.id));
-      names = rows.filter((r) => ids.has(r.id)).map((r) => r.name);
-    }
+    const { data: cols } = await admin.from("asset_collections").select("name, display_name").or(`name.ilike.${parent.replace(/[%_,()]/g, "")}-*,display_name.ilike.${parent.replace(/[%_,()]/g, "")}-*`).limit(1000);
+    const names = ((cols ?? []) as { name: string; display_name: string | null }[]).flatMap((r) => [r.name, r.display_name ?? ""]);
     data.next_name = nextAlbumName(parent, names);
   }
   return NextResponse.json({ data, can_manage: await canManage(request), error: null });

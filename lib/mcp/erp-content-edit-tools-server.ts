@@ -9,6 +9,7 @@ import { writeAudit } from "@/lib/audit";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { runContentPatch } from "@/app/api/creative-content/[id]/run-patch";
 import { runAlbumPatch } from "@/app/api/content-albums/[id]/run-patch";
+import { linkSheetAlbum, loadAlbumProducts, saveAlbumProducts } from "@/lib/design-sheet-album-links-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -35,6 +36,13 @@ export const CONTENT_EDIT_TOOLS = [
     title: "Edit a content album",
     description: `Change a content album (album id/name from list_content_albums). fields: ${ALBUM_FIELDS.join(", ")} (due_date = YYYY-MM-DD; parent_sku_codes = product codes; closed = true/false). Call WITHOUT confirm first (old → new), then confirm=true after a yes. undo_last puts the old values back.`,
     inputSchema: { type: "object", properties: { album: { type: "string" }, fields: { type: "object", additionalProperties: true }, confirm: { type: "boolean" } }, required: ["album", "fields"], additionalProperties: false },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "link_design_sheet_album",
+    title: "Link / unlink a photo album and a design sheet",
+    description: "Link a SAMPLE Images or Contents album to a Design Dashboard sheet, or unlink it. Links go through the product: link adds the sheet's Parent SKU codes to the album; unlink removes them (and their colour SKUs) from the album. The sheet needs a product first. sheet = DS-… code or id; album = album id (get_design_sheet linked_albums / list_content_albums) or exact name. Call WITHOUT confirm first (shows old → new products), then confirm=true after a yes. undo_last puts the old products back.",
+    inputSchema: { type: "object", properties: { sheet: { type: "string" }, album: { type: "string" }, op: { type: "string", enum: ["link", "unlink"] }, confirm: { type: "boolean" } }, required: ["sheet", "album", "op"], additionalProperties: false },
     annotations: { readOnlyHint: false },
   },
 ] as const;
@@ -75,6 +83,34 @@ export async function runContentEditTool(ctx: AiConnectCtx, name: ContentEditToo
     await writeAudit(ctx.admin, { action: "ai_connect.content_edit", entityType: "creative_content", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { kind: "post", title: c.title, before, via: viaLabel(ctx.token.client), changes: Object.fromEntries(keys.map((k) => [k, { old: before[k], new: out[k] }])) } });
     return json({ say: T(ctx, "แก้โพสต์แล้วครับ", "Post updated."), result: "saved", changed: keys, erp_link: `${appBaseUrl()}/tasks/content-calendar?content=${id}`, undo: "undo_last puts the old values back." });
   }
+  if (name === "link_design_sheet_album") {
+    if (!ctx.can("assets.edit")) return err("Linking albums needs assets.edit.");
+    const sref = str(args.sheet, 60), aref = str(args.album, 120);
+    const op = args.op === "unlink" ? "unlink" : "link";
+    const sq = ctx.admin.from("design_sheets").select("id, code");
+    const { data: sh } = await (UUID.test(sref) ? sq.eq("id", sref) : sq.ilike("code", sref.replace(/[%_,()]/g, ""))).maybeSingle();
+    if (!sh) return err("Design sheet not found (list_design_sheets).");
+    let albumId = UUID.test(aref) ? aref : null;
+    if (!albumId) {
+      const { data } = await ctx.admin.from("asset_collections").select("id, name, display_name").or(`name.ilike.${aref.replace(/[%_,()*]/g, "")},display_name.ilike.${aref.replace(/[%_,()*]/g, "")}`).is("deleted_at", null).limit(3);
+      const l = (data ?? []) as { id: string; name: string }[];
+      if (l.length !== 1) return err(l.length ? `Several albums match — ${l.map((x) => `${x.name} (${x.id})`).join(" | ")}` : "Album not found — use the album id.");
+      albumId = l[0].id;
+    }
+    const sheetId = (sh as { id: string }).id;
+    let r;
+    try { r = await linkSheetAlbum(ctx.admin, sheetId, albumId, op, args.confirm !== true); }
+    catch (e) { return err((e as Error).message); }
+    if (!r.changed) return json({ say: T(ctx, op === "link" ? "อัลบั้มนี้เชื่อมกับใบงานอยู่แล้ว" : "อัลบั้มนี้ไม่ได้เชื่อมกับใบงานนี้", op === "link" ? "Already linked." : "Not linked to this sheet."), result: "no_change" });
+    if (args.confirm !== true) return json({
+      say: T(ctx, `${op === "link" ? "เชื่อม" : "เลิกเชื่อม"}อัลบั้ม "${r.album_name}" กับ ${r.sheet.code} ยืนยันไหมครับ`, `${op === "link" ? "Link" : "Unlink"} album "${r.album_name}" ${op === "link" ? "to" : "from"} ${r.sheet.code}. Confirm?`),
+      preview: { album_products: { old: r.before, new: r.after } }, next: "Call again with confirm=true after a yes.",
+    });
+    await writeAudit(ctx.admin, { action: "ai_connect.content_edit", entityType: "asset_collection", entityId: albumId, actorId: ctx.user.id, actorName: ctx.user.name,
+      metadata: { kind: "sheet_album_link", op, album_kind: r.kind, name: r.album_name, sheet_code: r.sheet.code, before: r.before, via: viaLabel(ctx.token.client), changes: { products: { old: r.before, new: r.after } } } });
+    return json({ say: T(ctx, op === "link" ? "เชื่อมแล้วครับ" : "เลิกเชื่อมแล้วครับ", op === "link" ? "Linked." : "Unlinked."), result: "saved", album_products: r.after,
+      erp_link: `${appBaseUrl()}/master/design-dashboard?open=${sheetId}`, undo: "undo_last puts the old products back." });
+  }
   // update_content_album
   if (!ctx.can("assets.upload")) return err("Editing albums needs assets.upload.");
   const ref = str(args.album, 120);
@@ -107,6 +143,13 @@ export async function runContentEditTool(ctx: AiConnectCtx, name: ContentEditToo
 export async function undoContentEdit(ctx: AiConnectCtx, id: string | null, m: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
   if (!id) return { ok: false, note: "nothing to undo" };
   const before = (m.before && typeof m.before === "object" ? m.before : {}) as Record<string, unknown>;
+  if (m.kind === "sheet_album_link") {   // เชื่อม/เลิกเชื่อมใบงาน ↔ อัลบั้ม: คืนสินค้าเดิมของอัลบั้ม
+    const album = await loadAlbumProducts(ctx.admin, id);
+    if (!album) return { ok: false, note: "album not found" };
+    const prev = { parent_sku_codes: Array.isArray(before.parent_sku_codes) ? before.parent_sku_codes.map(String) : [], sku_codes: Array.isArray(before.sku_codes) ? before.sku_codes.map(String) : [] };
+    try { await saveAlbumProducts(ctx.admin, id, album.kind, prev); return { ok: true, note: "album products restored" }; }
+    catch (e) { return { ok: false, note: (e as Error).message }; }
+  }
   if (!Object.keys(before).length) return { ok: false, note: "nothing to restore" };
   const actor = { id: ctx.user.id, email: ctx.user.name };
   const r = m.kind === "album" ? await runAlbumPatch(id, before, actor, (p) => ctx.can(p)) : await runContentPatch(id, before, actor, (p) => ctx.can(p));
