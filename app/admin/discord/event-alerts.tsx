@@ -4,6 +4,7 @@
  *   1. SAMPLE Image เพิ่มอัลบั้ม/รูป → รวบทุก 10 นาที 1 ข้อความต่ออัลบั้ม + กริด 4 รูป (lib/sample-discord · [CH-c1925f])
  *   2. งานพร้อมลงร้าน → เตือนทุกวัน 09:00 จนลงครบ + แท็กคนรับผิดชอบ + ปุ่มลงแต่ละร้าน (lib/task-ready-discord · [CH-d2bbd1])
  *   3. Parent SKU ในงานมีรูปใหม่ → รวบทุก 10 นาที 1 ข้อความต่องาน + กริด 4 รูป + ยังขาดอะไร + ปุ่มทำรายละเอียด (lib/parent-photo-discord)
+ *   ⚠️ 2026-12-06: SAMPLE Image + รูป Parent SKU ย้ายไปตั้งที่แท็บ "แจ้งเหตุการณ์" (./event-rules · ค่าตั้งเดิมไม่เปลี่ยน) — ที่นี่เหลืองานพร้อมลงร้าน
  *   แต่ละเรื่อง = 1 แถว (AlertRow) · API ของแต่ละเรื่อง GET/PATCH/POST /api/admin/discord/<เรื่อง>-alert · เปิด/ปิด/ย้ายห้อง มีปุ่ม "ย้อนกลับ" + ลงประวัติ
  *   เพิ่มเรื่องใหม่ = เพิ่มรายการใน ALERTS + API ของเรื่องนั้น (ห้ามสร้างตัวส่ง Discord ตัวที่ 2 — ใช้ lib/discord)
  */
@@ -54,7 +55,8 @@ export function DiscordEventAlerts({ channels, globalOn, onChanged }: { channels
   return (
     <div className="border-t border-slate-100 pt-3 space-y-2">
       <div className="text-sm font-semibold text-slate-700 flex items-center gap-1.5"><Icon value="i:bolt" /> แจ้งเมื่อมีเหตุการณ์</div>
-      {ALERTS.map((a) => <AlertRow key={a.key} def={a} channels={channels} globalOn={globalOn} onChanged={onChanged} />)}
+      <div className="text-xs text-slate-500">SAMPLE Image · รูป Parent SKU · งานใหม่ · รายละเอียดเสร็จ · ลงสินค้า → ตั้งที่แท็บ <Link href="/admin/discord?tab=events" className="text-blue-600 hover:underline">แจ้งเหตุการณ์</Link> (มีช่วงเวลาเงียบ + ประวัติการส่ง)</div>
+      {ALERTS.filter((a) => a.key === "task_ready").map((a) => <AlertRow key={a.key} def={a} channels={channels} globalOn={globalOn} onChanged={onChanged} />)}
     </div>
   );
 }

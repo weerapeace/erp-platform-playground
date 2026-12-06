@@ -7,6 +7,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { DiscordError, discordReady, discordSend } from "@/lib/discord";
 import { loadReportChannels } from "@/lib/email-report/channels";
+import { discordQuietFor, logDiscordCardSent } from "@/lib/discord-events-server";
 import { absoluteUrl } from "@/lib/app-url";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { SAMPLE_ALBUM_MARK, albumFullName, albumPath, isDayAlbum, parseSampleMark } from "@/lib/sample-images";
@@ -122,6 +123,8 @@ export async function runSampleDiscord(admin: Admin): Promise<SampleDiscordRun> 
   if (!discordReady().bot) return skip("ยังไม่ได้ตั้งบอท Discord", true);
   const since = s.cursor ?? until;
   if (since >= until) return skip("ยังไม่มีของใหม่", false);
+  // ช่วงเวลาเงียบ (หน้าแจ้งเหตุการณ์ /admin/discord?tab=events) = ไม่เลื่อน cursor → รอบแรกหลังเงียบเก็บไปส่งรวม
+  if (await discordQuietFor(admin, "sample_images")) return skip("ช่วงเวลาเงียบ — เก็บไว้ส่งตอนจบ", false);
 
   const news = await collectSampleNews(admin, since, until);
   if (!news.length) return { ok: true, skipped: null, albums: 0, photos: 0, messages: 0, error: null };   // ไม่มีของใหม่ = ไม่ต้องเขียนฐานข้อมูล (รอบหน้าค้นจาก cursor เดิม)
@@ -130,6 +133,8 @@ export async function runSampleDiscord(admin: Admin): Promise<SampleDiscordRun> 
   try { messages = await sendNews(s.channel_id, news); }
   catch (e) { error = e instanceof DiscordError ? e.message : "ส่งเข้า Discord ไม่สำเร็จ"; console.error("[sample-discord]", e); }
   await saveSampleDiscordSettings(admin, { ...s, cursor: until, last: { at: new Date().toISOString(), albums: news.length, photos, error } });
+  await logDiscordCardSent(admin, "sample_images", { channel_id: s.channel_id, channel_name: s.channel_name, count: news.length, error,
+    summary: `SAMPLE Images ${news.length} อัลบั้ม · ${photos} รูป: ${news.slice(0, 3).map((n) => n.path.join(" › ")).join(", ")}${news.length > 3 ? ` +${news.length - 3}` : ""}` });
   return { ok: !error, skipped: null, albums: news.length, photos, messages, error };
 }
 

@@ -10,6 +10,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { DiscordError, discordReady, discordSend } from "@/lib/discord";
 import { loadReportChannels } from "@/lib/email-report/channels";
+import { discordQuietFor, logDiscordCardSent } from "@/lib/discord-events-server";
 import { absoluteUrl } from "@/lib/app-url";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { loadReadinessParents, loadReadinessRules } from "@/lib/task-readiness-server";
@@ -83,7 +84,7 @@ async function newPhotos(admin: Admin, since: string, until: string): Promise<Ne
 }
 
 /** งานที่ยังไม่ปิดซึ่งผูก Parent เหล่านี้ (Parent หลัก / ผูกเพิ่ม / ผ่าน SKU ที่ผูกงาน) */
-async function openTasksFor(admin: Admin, parentIds: string[]) {
+export async function openTasksFor(admin: Admin, parentIds: string[]) {
   const ids = new Set<string>();
   for (const part of chunks(parentIds)) {
     const [a, b, s] = await Promise.all([
@@ -171,6 +172,8 @@ export async function runParentPhotoDiscord(admin: Admin): Promise<ParentPhotoRu
   if (!discordReady().bot) return skip("ยังไม่ได้ตั้งบอท Discord", true);
   const since = s.cursor ?? until;
   if (since >= until) return skip("ยังไม่มีรูปใหม่", false);
+  // ช่วงเวลาเงียบ (หน้าแจ้งเหตุการณ์ /admin/discord?tab=events) = ไม่เลื่อน cursor → รอบแรกหลังเงียบเก็บไปส่งรวม
+  if (await discordQuietFor(admin, "parent_photo")) return skip("ช่วงเวลาเงียบ — เก็บไว้ส่งตอนจบ", false);
 
   const news = await collectParentPhotoNews(admin, since, until);
   if (!news.length) {
@@ -182,6 +185,8 @@ export async function runParentPhotoDiscord(admin: Admin): Promise<ParentPhotoRu
   try { messages = await sendNews(s.channel_id, news); }
   catch (e) { error = e instanceof DiscordError ? e.message : "ส่งเข้า Discord ไม่สำเร็จ"; console.error("[parent-photo-discord]", e); }
   await saveParentPhotoSettings(admin, { ...s, cursor: until, last: { at: new Date().toISOString(), tasks: news.length, photos, error } });
+  await logDiscordCardSent(admin, "parent_photo", { channel_id: s.channel_id, channel_name: s.channel_name, count: news.length, error,
+    summary: `รูปใหม่ ${photos} รูป · ${news.length} งาน: ${news.slice(0, 3).map((n) => n.parents.map((p) => p.code).join(", ")).join(" · ")}${news.length > 3 ? ` +${news.length - 3}` : ""}` });
   return { ok: !error, skipped: null, tasks: news.length, photos, messages, error };
 }
 

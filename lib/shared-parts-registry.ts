@@ -1145,6 +1145,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ห้ามยิง LINE API เองในหน้า/API อื่น",
   },
   {
+    key: "discord-events", label: "แจ้ง Discord ตามเหตุการณ์ (คิว + ช่วงเงียบ)", code: "lib/discord-events-server", category: "notify",
+    source: { path: "lib/discord-events-server" },
+    what: "enqueueDiscordEvent(admin, key, {vars, link, dedupeKey}) — ลงคิวแล้วส่งเข้าห้องตามค่าตั้งหน้า /admin/discord แท็บแจ้งเหตุการณ์ · ช่วงเวลาเงียบ/สรุปรายวัน/กันซ้ำ/ลองใหม่/ประวัติ ครบในตัว · ไม่แท็กใคร",
+    when: "เหตุการณ์ใหม่ที่อยากแจ้งเข้า Discord → เพิ่ม 1 รายการใน DISCORD_EVENTS (lib/discord-events) + เรียก enqueue 1 บรรทัดที่จุดเกิดเหตุ",
+    notWhen: "ห้ามเรียก discordSend เองเพื่อแจ้งเหตุการณ์ (ข้ามช่วงเงียบ/ไม่มีประวัติ) · การ์ดรูปเดิม (รูป Parent SKU · SAMPLE) ใช้ discordQuietFor + logDiscordCardSent",
+  },
+  {
     key: "chat-inbox", label: "ห้องแชทรวม (แชทลูกค้าทุกช่องทาง)", code: "lib/chat", category: "notify",
     source: { path: "lib/chat" },
     what: "รับ/ตอบแชทลูกค้าทุกช่องทางที่เดียว (/chat) — ตาราง chat_conversations/chat_messages + ตัวต่อช่องทางแบบเดียวกัน · กติกาตอบฟรี/ยังไม่ตอบ/แจ้งเตือน",

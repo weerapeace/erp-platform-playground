@@ -404,6 +404,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     source: "บันทึกรอบล่าสุด + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord",
     files: ["app/api/cron/parent-photo-discord/route.ts", "lib/parent-photo-discord-server.ts", "lib/parent-photo-discord.ts"],
   },
+  {
+    id: "discord-events", zone: "marketing", kind: "auto", icon: "🔔",
+    title: "ผู้แจ้งเหตุการณ์เข้า Discord", titleEn: "Discord event notifier",
+    does: "ทุก 5 นาทีจับงานที่ทำรายละเอียดสินค้าเสร็จ และสินค้าที่เพิ่งลงร้าน แล้วส่งข้อความในคิว (งานใหม่ ฯลฯ) เข้าห้อง Discord ตามที่ตั้งไว้ — ช่วงเวลาเงียบเก็บไว้ส่งรวม ส่งพลาดลองใหม่เอง",
+    trigger: "ทุก 5 นาที", cron: "/api/cron/discord-events", everyHours: 1,
+    can: ["อ่านความพร้อมงานและสถานะลงร้าน", "ส่งข้อความเข้าห้อง Discord ที่ตั้งไว้"], cannot: ["แก้ข้อมูลสินค้าหรืองาน", "แท็กคน"],
+    source: "ประวัติการส่ง (erp_discord_outbox) + ค่าตั้งในหน้าจัดการ Discord", href: "/admin/discord?tab=events",
+    files: ["app/api/cron/discord-events/route.ts", "lib/discord-events-server.ts", "lib/discord-events-detect-server.ts", "lib/discord-events.ts"],
+  },
 
   // ── บัญชี & บุคคล ──
   {

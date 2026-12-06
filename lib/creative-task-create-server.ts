@@ -10,6 +10,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { approvedStatusKeys, defaultStatusKey, getStatusMeta } from "@/lib/creative-statuses-server";
 import { nextTaskNo, nextContentNo, notify, employeeLabelMap, employeeAuthId, setSubtaskAssignees, setTaskAssignees, setTaskReviewers, pushTasksLineTpl, taskLink, materializeContentSubtasks } from "@/lib/creative-tasks-server";
 import { SELECT, flattenTask, validateTaskFields } from "@/app/api/creative-tasks/shared";
+import { enqueueDiscordEvent } from "@/lib/discord-events-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type CreateTaskBody = {
@@ -150,6 +151,11 @@ export async function createCreativeTask(
       const flat = flattenTask(f, empMap);
       const names = taskAssignees.length ? taskAssignees.map((id) => empMap.get(id)).filter(Boolean).join(", ") : (flat.assignee_label as string) ?? "";
       await pushTasksLineTpl(admin, "new_task", { ...flat, assignees: names, due: flat.due_date, task: `${taskNo} ${title}`.trim(), link: taskLiffLink(String(row.id)), link_full: taskLink(String(row.id)) });
+      // Discord ข้อ 1 (lib/discord-events-server · ไม่ throw · ช่วงเงียบเก็บไว้ส่งทีหลัง)
+      const { data: who } = actor.id ? await admin.from("user_profiles").select("display_name").eq("id", actor.id).maybeSingle() : { data: null };
+      const by = (who as { display_name?: string | null } | null)?.display_name || (actor.name ?? "").split("@")[0] || null;
+      await enqueueDiscordEvent(admin, "task_created", { dedupeKey: String(row.id), sendNow: true, createdBy: by, link: taskLink(String(row.id)),
+        vars: { task_no: taskNo, title, brand: flat.brand_label, assignees: names, due: flat.due_date ? new Date(`${String(flat.due_date).slice(0, 10)}T00:00:00+07:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" }) : "", by } });
     }
   } catch { /* noop */ }
 
