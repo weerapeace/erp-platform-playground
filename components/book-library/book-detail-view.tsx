@@ -19,6 +19,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { getStatusStyle } from "@/lib/status-config";
 import { notifyBooksChanged, useBookNav } from "@/lib/book-nav-store";
 import { CoverFillModal } from "@/app/book-library/cover-fill-modal";
+import { SeriesFillPanel } from "./series-fill-panel";
 import { BookLocationLine } from "@/components/book-library/book-location";
 
 const s = (v: unknown) => String(v ?? "").trim();
@@ -65,6 +66,7 @@ export function BookDetailView({ ctx }: { ctx: DetailViewCtx }) {
   const [coverKey, setCoverKey] = useState<string | null>(s(v.cover_r2_key) || null);
   useEffect(() => { setCoverKey(s(v.cover_r2_key) || null); }, [recordId, v.cover_r2_key]);
   const [fillOpen, setFillOpen] = useState(false);
+  const [seriesFill, setSeriesFill] = useState(false);   // เติมข้อมูลทั้งชุด (ฟรี)
   const [coverBusy, setCoverBusy] = useState(false);
 
   const post = async (body: unknown) => {
@@ -257,6 +259,10 @@ export function BookDetailView({ ctx }: { ctx: DetailViewCtx }) {
           {SERIES_BADGE[s(v.series_status)] && (
             <span className={`h-7 px-2.5 text-xs rounded-full border inline-flex items-center ${SERIES_BADGE[s(v.series_status)].cls}`} title="แก้ที่ชื่อชุดบนชั้น (จัดการทั้งชุด)">{SERIES_BADGE[s(v.series_status)].label}</span>
           )}
+          {series && canEdit && (
+            <button type="button" onClick={() => setSeriesFill((o) => !o)} title="ค้นข้อมูลชุดฟรี (ลิงก์นายอินทร์ / ชื่ออังกฤษ) แล้วเติมช่องที่ยังว่างของทุกเล่ม"
+              className="h-7 px-2.5 text-xs rounded-full border border-blue-200 text-blue-700 bg-blue-50/60 hover:bg-blue-50">เติมข้อมูลชุด</button>
+          )}
           <span className="inline-flex items-center ml-1" title={canEdit ? "กดดาวเพื่อให้คะแนน (กดดาวเดิมซ้ำ = ล้าง)" : undefined}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button key={n} type="button" disabled={!canEdit} onClick={() => void commit({ rating: n === rating ? null : n }, "คะแนน")}
@@ -264,6 +270,12 @@ export function BookDetailView({ ctx }: { ctx: DetailViewCtx }) {
             ))}
           </span>
         </div>
+
+        {seriesFill && series && (
+          <SeriesFillPanel series={series} defaultQuery={s(v.title_en).replace(/\s*(vol\.?|volume)\s*[\d.]+\s*$/i, "").trim()}
+            onClose={() => setSeriesFill(false)}
+            onDone={() => { notifyBooksChanged(); nav.open?.(recordId); }} />
+        )}
 
         {ctx.loading && <div className="text-xs text-slate-400 mt-2">กำลังโหลด…</div>}
 

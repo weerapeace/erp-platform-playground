@@ -135,3 +135,20 @@ describe("ส่วนเสริมตั้งร้านเอง (set_shop
   });
 });
 
+describe("เติมข้อมูลชุดฟรี — อ่านหน้าร้าน + รวมผล AniList", () => {
+  const html = `<meta property="og:description" content="ข้ามเวลามาป่วนรัก เล่ม 6 E-Book การ์ตูน My Wife Is Wagatsuma-san เล่ม 6 ภารกิจ ผู้เขียน YUU KURAISHI">
+<script type="application/ld+json">{"@type":"Product","name":"ข้ามเวลามาป่วนรัก เล่ม 6","category":"Media > E-Books","author":{"@type":"Person","name":"YUU KURAISHI"},"publisher":{"name":"วิบูลย์กิจ"},"offers":{"price":69},"isbn":"9000072581"}</script>`;
+  it("JSON-LD → ผู้แต่ง/สำนักพิมพ์/ราคา · คำอธิบาย → ชื่ออังกฤษ (ไม่เอาชื่อผู้แต่ง)", async () => {
+    const m = await import("@/lib/book-series-lookup");
+    const ld = m.readJsonLd(html)!;
+    expect(ld).toMatchObject({ author: "YUU KURAISHI", publisher: "วิบูลย์กิจ", price: 69 });
+    expect(m.englishTitleFrom("ข้ามเวลามาป่วนรัก เล่ม 6 E-Book การ์ตูน My Wife Is Wagatsuma-san เล่ม 6 ผู้เขียน YUU KURAISHI", ["YUU KURAISHI"])).toBe("My Wife Is Wagatsuma-san");
+  });
+  it("รวมผล: AniList ให้จำนวนเล่ม/จบ/หมวดไทย · ร้านให้ราคา (อีบุ๊กติดป้าย)", async () => {
+    const m = await import("@/lib/book-series-lookup");
+    const r = m.mergeSeriesInfo({ title_en: "x y", author: "A", price: 69, ebook: true }, { title_en: "My Wife", genres: ["Comedy", "Romance", "Weird"], volumes: 13, status: "FINISHED" });
+    expect(r.info).toMatchObject({ title_en: "My Wife", author: "A", price: 69, price_ebook: true, total_volumes: 13, series_status: "ended", category: "ตลก, โรแมนซ์" });
+    expect(r.from.total_volumes).toBe("AniList");
+  });
+});
+

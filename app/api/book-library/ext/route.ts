@@ -6,6 +6,8 @@
  *   POST { op: "save", id, cover:{url|data}, matched?, source_url?, page_title? } → { r2_key, before }
  *   POST { op: "undo", id, before }               → คืนปกเดิม
  *   POST { op: "shops" }                          → { shops: [{id,label,url,off}], custom }  (ทุกร้านตามลำดับ · ชุดเดียวกับป๊อปเติมปก · ไม่ใช้ AI)
+ *   POST { op: "series_fill", url, series }        → { changed, before, info }  (หน้าสินค้าร้าน → เติมช่องว่างของทั้งชุด · ฟรี ไม่ใช้ AI)
+ *   POST { op: "series_fill_undo", items }         → { restored }
  *   POST { op: "set_shops", items: [{id, off}] }  → { shops }  (เรียง/เปิดปิดจากแท็บตั้งค่าของส่วนเสริม · บันทึกลงบัญชี)
  * ทางบันทึก = lib/book-cover-set-server.ts (ตัวเดียวกับป๊อปเติมปกเอง) · audit via "book-ext:*" + ชื่อเจ้าของรหัส
  * ⚠️ ห้ามใช้ guardApi ที่นี่ (ส่วนเสริมไม่มีคุกกี้) — ตรวจด้วย authenticateBookExt
@@ -14,6 +16,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateBookExt } from "@/lib/book-ext-auth-server";
 import { resolveCoverUrl, saveBookCover, undoBookCover } from "@/lib/book-cover-set-server";
 import { loadUserCoverShops, saveUserCoverShopOrder } from "@/lib/book-cover-shops-server";
+import { fillSeries, lookupSeries, undoSeriesFill, type FillBefore } from "@/lib/book-series-lookup-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,7 +28,7 @@ type Body = {
   op?: string; id?: string; url?: string; title?: string; series?: string; volume?: string;
   cover?: { data?: string; url?: string } | null; matched?: boolean | null; source_url?: string; page_title?: string;
   before?: { cover_r2_key?: string | null };
-  items?: { id?: unknown; off?: unknown }[];
+  items?: Record<string, unknown>[];
 };
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -52,6 +55,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     case "shops": {
       const r = await loadUserCoverShops(admin, user.id);
       return NextResponse.json({ shops: r.shops.map((s) => ({ id: s.id, label: s.label, url: s.url, off: !!s.off })), custom: r.custom, error: null });
+    }
+    case "series_fill": {
+      const series = String(body.series ?? "").trim();
+      if (!series) return err("เลือกเล่มในคลังก่อน (ใช้ชื่อชุดของเล่มนั้น)");
+      const r = await lookupSeries({ url: String(body.url ?? "") });
+      if ("error" in r) return err(r.error);
+      const f = await fillSeries(admin, actor, series, r.info, ["title_en", "author", "category", "price", "series_status"], "book-ext:series-fill");
+      if (!f.ok) return err(f.error);
+      return NextResponse.json({ changed: f.changed, before: f.before, info: r.info, error: null });
+    }
+    case "series_fill_undo": {
+      const u = await undoSeriesFill(admin, actor, Array.isArray(body.items) ? (body.items as Partial<FillBefore>[]) : []);
+      return NextResponse.json({ ...u, error: null });
     }
     case "set_shops": {
       if (!Array.isArray(body.items)) return err("ข้อมูลร้านไม่ถูกต้อง", 400);

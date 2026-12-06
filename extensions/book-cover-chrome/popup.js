@@ -222,6 +222,31 @@ $("pPaste").onclick = async () => {
   }
 };
 
+// ── ส่งข้อมูลชุดจากหน้าสินค้า (ฟรี ไม่ใช้ AI) → เติมช่องที่ยังว่างของทุกเล่มในชุดของเล่มที่เลือก
+let lastSeriesFill = null;
+$("pSeries").onclick = async () => {
+  const b = books.find((x) => x.id === $("pBook").value);
+  const series = b?.series || "";
+  if (!series) { msg($("pSeriesMsg"), "เลือกเล่มในคลังด้านบนก่อน (ต้องเป็นเล่มที่อยู่ในชุด)", "err"); return; }
+  if (!/^https:/.test(page.url)) { msg($("pSeriesMsg"), "เปิดหน้าสินค้าของร้านก่อน", "err"); return; }
+  $("pSeries").disabled = true; msg($("pSeriesMsg"), "กำลังอ่านข้อมูล…", "");
+  const r = await api("series_fill", { url: page.url, series });
+  $("pSeries").disabled = false;
+  if (r.error) { msg($("pSeriesMsg"), r.error, "err"); return; }
+  const i = r.info ?? {};
+  const got = [i.author && `ผู้แต่ง ${i.author}`, i.total_volumes && `${i.total_volumes} เล่ม`, i.series_status === "ended" && "จบแล้ว", i.price && `ราคา ${i.price}${i.price_ebook ? " (อีบุ๊ก)" : ""}`].filter(Boolean).join(" · ");
+  if (!r.changed) { msg($("pSeriesMsg"), `ชุด "${series}" มีข้อมูลครบแล้ว ไม่ได้เติมเพิ่ม${got ? ` · เจอ: ${got}` : ""}`, "ok"); return; }
+  lastSeriesFill = r.before ?? [];
+  msg($("pSeriesMsg"), `เติมข้อมูลชุด "${series}" ให้ ${r.changed} เล่ม${got ? ` · ${got}` : ""}`, "ok");
+  $("pSeriesUndo").hidden = false;
+};
+$("pSeriesUndo").onclick = async () => {
+  if (!lastSeriesFill) return;
+  const r = await api("series_fill_undo", { items: lastSeriesFill });
+  msg($("pSeriesMsg"), r.error ?? `คืนค่าเดิมแล้ว ${r.restored ?? 0} เล่ม`, r.error ? "err" : "ok");
+  if (!r.error) { lastSeriesFill = null; $("pSeriesUndo").hidden = true; }
+};
+
 $("pBook").onchange = updateState;
 $("pFind").oninput = () => {
   const q = norm($("pFind").value);

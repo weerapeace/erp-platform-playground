@@ -10,6 +10,9 @@
  *   เล่มปกติ/เลขทศนิยม → "<ชื่อชุด> เล่ม <เลข>"   (เช่น "ดาบพิฆาตอสูร เล่ม 25.5")
  *   เล่มพิเศษที่เป็นข้อความ → "<ชื่อชุด> <ข้อความ>" (เช่น "ดาบพิฆาตอสูร Official Book")
  *
+ * เติมข้อมูลฟรี (ไม่ใช้ AI): กล่องบนสุด วางลิงก์นายอินทร์/พิมพ์ชื่ออังกฤษ → เติมเฉพาะช่องที่ยังว่าง (ช่องที่กรอกเองไม่ทับ) · ย้อนกลับได้
+ *   ตัวค้น = components/book-library/series-autofill-box + lib/book-series-lookup(-server)
+ *
  * ของกลางที่ใช้: ERPModal · MoneyInput · RelationPicker · useToast · บันทึกผ่าน /api/master-v2/book_library/import
  */
 
@@ -21,6 +24,8 @@ import { STORE_RELATION } from "./store-relation";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
+import { SeriesAutofillBox } from "@/components/book-library/series-autofill-box";
+import type { SeriesLookup } from "@/lib/book-series-lookup";
 
 const MAX_VOLUMES = 200;
 const MAX_SPECIALS = 40;
@@ -92,6 +97,8 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
   // เล่มที่ "มีในคลังอยู่แล้ว" (เช็กตอนเข้าขั้น 2) — จะไม่สร้างซ้ำ
   const [dupes, setDupes] = useState<Map<string, string>>(new Map());   // entry.key → สถานะเดิมในคลัง
   const [checking, setChecking] = useState(false);
+  // เติมข้อมูลฟรี: ช่องไหนมาจากไหน + ค่าก่อนเติม (ไว้ย้อนกลับ)
+  const [filled, setFilled] = useState<{ from: Record<string, string>; before: Record<string, string>; note: string } | null>(null);
 
   const n = Math.min(MAX_VOLUMES, Math.max(0, parseInt(total || "0", 10) || 0));
 
@@ -127,8 +134,40 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
   const reset = () => {
     setStep(1); setSeries(""); setSeriesEn(""); setTotal(""); setSpecials(""); setAuthor(""); setCategory("");
     setStoreId(null); setPrice(""); setSeriesStatus(""); setOwned(new Set()); setRangeText(""); setSaving(false);
-    setDupes(new Map()); setChecking(false);
+    setDupes(new Map()); setChecking(false); setFilled(null);
   };
+
+  /** ผลค้นฟรี → เติมเฉพาะช่องที่ยังว่าง (จำนวนเล่ม: ว่างค่อยเติม · ไม่ตรงบอกในโน้ต) */
+  const applyLookup = (r: SeriesLookup) => {
+    const cur: Record<string, string> = { seriesEn, total, author, category, price, seriesStatus };
+    const from: Record<string, string> = {};
+    const take = (k: string, v: string, src: string | undefined, setter: (v: string) => void) => {
+      if (!v || cur[k].trim()) return;
+      setter(v); from[k] = src ?? "";
+    };
+    take("seriesEn", r.info.title_en, r.from.title_en, setSeriesEn);
+    take("total", r.info.total_volumes ? String(r.info.total_volumes) : "", r.from.total_volumes, setTotal);
+    take("author", r.info.author, r.from.author, setAuthor);
+    take("category", r.info.category, r.from.category, setCategory);
+    take("price", r.info.price != null ? String(r.info.price) : "", r.from.price, setPrice);
+    if (r.info.series_status && !seriesStatus) { setSeriesStatus(r.info.series_status); from.seriesStatus = r.from.series_status ?? ""; }
+    const notes: string[] = [];
+    if (r.info.total_volumes && total.trim() && Number(total) !== r.info.total_volumes) notes.push(`AniList บอก ${r.info.total_volumes} เล่ม (กรอกไว้ ${total})`);
+    if (r.info.publisher) notes.push(`สำนักพิมพ์: ${r.info.publisher}`);
+    const n = Object.keys(from).length;
+    if (n === 0) { toast.info(notes.length ? notes.join(" · ") : "ช่องที่หาได้กรอกไว้ครบแล้ว — ไม่ได้เติมเพิ่ม"); return; }
+    setFilled({ from, before: cur, note: notes.join(" · ") });
+    toast.success(`เติมให้ ${n} ช่อง`);
+  };
+  const undoLookup = () => {
+    if (!filled) return;
+    const b = filled.before;
+    setSeriesEn(b.seriesEn); setTotal(b.total); setAuthor(b.author); setCategory(b.category); setPrice(b.price); setSeriesStatus(b.seriesStatus as SeriesStatus);
+    setFilled(null);
+  };
+  /** ป้ายใต้ช่องที่เติมให้ */
+  const src = (k: string) => filled?.from[k] !== undefined
+    ? <p className="mt-0.5 text-[10px] text-emerald-600">เติมให้จาก {filled.from[k] || "ร้าน"}{k === "price" ? " · ราคาอาจเป็นอีบุ๊ก เช็กก่อน" : ""}</p> : null;
   const close = () => { reset(); onClose(); };
 
   const toggle = (k: string) => {
@@ -257,6 +296,13 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
     >
       {step === 1 ? (
         <div className="space-y-3">
+          <SeriesAutofillBox onFound={applyLookup} />
+          {filled && (
+            <div className="-mt-1 flex flex-wrap items-center gap-2 text-[11px] text-emerald-700">
+              <span>เติมให้ {Object.keys(filled.from).length} ช่อง (ช่องที่กรอกเองไม่ทับ){filled.note ? ` · ${filled.note}` : ""}</span>
+              <button type="button" onClick={undoLookup} className="text-blue-600 hover:underline">ย้อนกลับ</button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className={label}>ชื่อชุด <span className="text-red-500">*</span></label>
@@ -267,11 +313,13 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
               <label className={label}>จำนวนเล่มทั้งหมด <span className="text-red-500">*</span></label>
               <input value={total} onChange={(e) => setTotal(e.target.value.replace(/[^\d]/g, ""))}
                 inputMode="numeric" placeholder="23" className={field} />
+              {src("total")}
             </div>
             <div className="sm:col-span-3">
               <label className={label}>ชื่อชุด (ภาษาอังกฤษ)</label>
               <input value={seriesEn} onChange={(e) => setSeriesEn(e.target.value)}
                 placeholder="เช่น Demon Slayer — ใส่ก็ได้ ไม่ใส่ก็ได้" className={field} />
+              {src("seriesEn")}
               {seriesEn.trim() && (
                 <p className="mt-1 text-[10px] text-slate-400">แต่ละเล่มจะได้ชื่ออังกฤษเป็น &quot;{seriesEn.trim()} Vol. 1&quot;, &quot;{seriesEn.trim()} Vol. 2&quot; …</p>
               )}
@@ -292,10 +340,12 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
             <div>
               <label className={label}>ผู้แต่ง</label>
               <input value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="ใส่ครั้งเดียว ใช้ทุกเล่ม" className={field} />
+              {src("author")}
             </div>
             <div>
               <label className={label}>หมวด</label>
               <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="เช่น การ์ตูน" className={field} />
+              {src("category")}
             </div>
             <div>
               <label className={label}>ร้านที่ซื้อ</label>
@@ -306,12 +356,13 @@ export function SeriesWizardModal({ open, onClose, onCreated }: {
             <div>
               <label className={label}>ราคาต่อเล่ม</label>
               <MoneyInput value={price} onChange={setPrice} placeholder="ใส่ก็ได้ ไม่ใส่ก็ได้" className={field} />
+              {src("price")}
             </div>
           </div>
 
           {/* ชุดนี้จบหรือยัง — ใช้ทั้งชุด (เก็บลงทุกเล่ม แล้วฐานข้อมูลคุมให้ตรงกันทั้งชั้น) */}
           <div>
-            <label className={label}>ชุดนี้จบหรือยัง</label>
+            <label className={label}>ชุดนี้จบหรือยัง</label>{src("seriesStatus")}
             <div className="flex flex-wrap gap-2">
               {SERIES_STATUS_CHOICES.map((c) => {
                 const on = seriesStatus === c.key;

@@ -126,19 +126,19 @@ export function safeExternalUrl(raw: string): URL | null {
   return u;
 }
 
-async function fetchWithTimeout(url: string, ms: number, init?: RequestInit): Promise<Response> {
+export async function fetchWithTimeout(url: string, ms: number, init?: RequestInit): Promise<Response> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try { return await fetch(url, { ...init, signal: ctl.signal, redirect: "follow" }); }
   finally { clearTimeout(t); }
 }
 
-const meta = (html: string, prop: string): string => {
+export const meta = (html: string, prop: string): string => {
   const re1 = new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]*content=["']([^"']+)["']`, "i");
   const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']${prop}["']`, "i");
   return (re1.exec(html)?.[1] ?? re2.exec(html)?.[1] ?? "").trim();
 };
-const decode = (s: string) => s.replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+export const decode = (s: string) => s.replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 
 /** เปิดหน้าสินค้า → ชื่อหน้า + รูปหลัก (og:image) */
 async function readProductPage(url: string): Promise<{ title: string; image: string } | null> {
