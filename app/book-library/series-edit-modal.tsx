@@ -17,6 +17,8 @@ import { STORE_RELATION } from "./store-relation";
 import { getStatusStyle } from "@/lib/status-config";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
+import { renameBookSeries } from "@/lib/book-series-rename";
+import { bookTitleFor as titleFor, bookEnTitleFor as enTitleFor, seriesEnOf, bookVolumeNum as volNum, titleFollowsSeries } from "@/lib/book-series";
 
 const MAX_TOTAL = 200;
 const BOOK_STATUSES = ["owned", "wishlist", "upcoming", "skipped"] as const;
@@ -33,15 +35,7 @@ const STATUS_CHOICES: { key: SeriesStatus; label: string }[] = [
   { key: "ended",   label: "จบแล้ว" },
 ];
 
-const isNumericVolume = (v: string) => /^\d+(\.\d+)?$/.test(v.trim());
-const volNum = (v: string) => { const n = parseFloat(String(v ?? "").replace(/[^\d.]/g, "")); return Number.isFinite(n) ? n : null; };
-const titleFor = (seriesName: string, volume: string) =>
-  isNumericVolume(volume) ? `${seriesName} เล่ม ${volume}` : `${seriesName} ${volume}`.trim();
-/** ชื่ออังกฤษต่อเล่ม — "Demon Slayer Vol. 23" / "Demon Slayer Official Book" */
-const enTitleFor = (nameEn: string, volume: string) =>
-  !nameEn ? "" : isNumericVolume(volume) ? `${nameEn} Vol. ${volume}` : `${nameEn} ${volume}`;
-/** ถอดชื่อชุดภาษาอังกฤษจากชื่อเล่ม (ตัด " Vol. 23" ท้ายออก) */
-const seriesEnOf = (titleEn: string) => titleEn.replace(/\s*Vol\.?\s*[\d.]+\s*$/i, "").trim();
+// ชื่อเล่ม/ชื่ออังกฤษ/เลขเล่ม ใช้ตัวช่วยกลาง lib/book-series (ตัวเดียวกับมุมมองรวมเป็นเรื่อง)
 
 export function SeriesEditModal({ open, seriesName, books, onClose, onSaved, onOpenBook }: {
   open: boolean;
@@ -62,6 +56,7 @@ export function SeriesEditModal({ open, seriesName, books, onClose, onSaved, onO
   const [specials, setSpecials] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [withTitles, setWithTitles] = useState(true);    // เปลี่ยนชื่อเล่มที่ขึ้นต้นด้วยชื่อเดิมด้วย
   const [showVolumes, setShowVolumes] = useState(false);   // เปิดรายการเล่ม (จัดการรายเล่ม)
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -93,7 +88,7 @@ export function SeriesEditModal({ open, seriesName, books, onClose, onSaved, onO
     setStatus((books.find((b) => b.series_status)?.series_status ?? "") as SeriesStatus);
     setTotalText(String(maxVol || ""));
     setSpecials(""); setAddStatus("wishlist"); setSaving(false); setConfirmOpen(false);
-    setShowVolumes(false); setBusyId(null);
+    setShowVolumes(false); setBusyId(null); setWithTitles(true);
   }, [open, seriesName, books, maxVol, currentEn, currentStore]);
 
   const total = Math.min(MAX_TOTAL, Math.max(0, parseInt(totalText || "0", 10) || 0));
@@ -191,18 +186,17 @@ export function SeriesEditModal({ open, seriesName, books, onClose, onSaved, onO
       const finalName = name.trim();
 
       // 1) แก้ที่ใช้ร่วมทั้งชุด: ชื่อไทย/อังกฤษ + ร้านที่ซื้อ
-      //    (ชื่อเล่มที่ขึ้นต้นด้วยชื่อชุดเดิมเปลี่ยนตาม · ชื่อที่ตั้งเองไว้แปลก ๆ ไม่ถูกแตะ)
+      //    ชื่อ = ทางกลางฝั่งเซิร์ฟเวอร์ (ทุกเล่มทีเดียว · audit · แจ้งผลมีปุ่มย้อนกลับทั้งรอบ)
       const finalEn = nameEn.trim();
-      if (renamed || renamedEn || storeChanged) {
+      if (renamed || renamedEn) {
+        await renameBookSeries(
+          { from: seriesName, to: finalName, toEn: renamedEn ? finalEn : undefined, renameTitles: withTitles },
+          { toast },
+        );
+      }
+      if (storeChanged) {
         for (const b of books) {
-          const patch: Record<string, unknown> = {};
-          if (renamed) {
-            patch.series = finalName;
-            if (b.title.startsWith(seriesName)) patch.title = finalName + b.title.slice(seriesName.length);
-          }
-          if (renamedEn) patch.title_en = enTitleFor(finalEn, b.volume);
-          if (storeChanged) patch.store_id = storeId;
-          if (Object.keys(patch).length === 0) continue;
+          const patch: Record<string, unknown> = { store_id: storeId };
           const r = await apiFetch(`/api/master-v2/book_library/${b.id}`, {
             method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
           });
@@ -284,7 +278,12 @@ export function SeriesEditModal({ open, seriesName, books, onClose, onSaved, onO
           <div>
             <label className={label}>ชื่อชุด</label>
             <input value={name} onChange={(e) => setName(e.target.value)} className={field} />
-            {renamed && <p className="mt-1 text-[10px] text-amber-600">ชื่อเล่มทั้ง {books.length} เล่มจะเปลี่ยนตาม</p>}
+            {renamed && (
+              <label className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-700 cursor-pointer">
+                <input type="checkbox" checked={withTitles} onChange={(e) => setWithTitles(e.target.checked)} />
+                ชื่อเรื่องเปลี่ยนทั้ง {books.length} เล่ม · เปลี่ยนชื่อเล่มด้วย ({books.filter((b) => titleFollowsSeries(b.title, seriesName)).length} เล่ม) · ย้อนกลับได้
+              </label>
+            )}
           </div>
 
           <div>

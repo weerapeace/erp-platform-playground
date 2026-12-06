@@ -25,6 +25,7 @@ import { useViewPref } from "@/lib/use-view-pref";
 import { ImportMailModal } from "./import-mail-modal";
 import { SeriesWizardModal } from "./series-wizard-modal";
 import { SeriesEditModal } from "./series-edit-modal";
+import { BookSeriesListView } from "./series-list-view";
 import { PhotoImportModal } from "./photo-import-modal";
 import { CoverFillModal, type FillBook } from "./cover-fill-modal";
 import { ExtensionModal } from "./extension-modal";
@@ -116,7 +117,7 @@ function summaryText(s: ReturnType<typeof seriesSummary>): string {
   return `${range} · ${tail}`;
 }
 
-const DISPLAYS = ["covers", "list"] as const;
+const DISPLAYS = ["covers", "list", "series"] as const;   // series = รวมเป็นเรื่อง (หนึ่งแถวต่อเรื่อง · series-list-view)
 type Display = (typeof DISPLAYS)[number];
 
 /** เรียงเล่มที่แบบเข้าใจตัวเลข (เล่ม 2 มาก่อนเล่ม 10) */
@@ -471,6 +472,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
               className={`h-7 px-2.5 text-xs rounded-md ${display === "covers" ? "bg-slate-800 text-white font-medium" : "text-slate-500 hover:bg-slate-50"}`}>🖼 ปก</button>
             <button onClick={() => goDisplay("list")} title="โชว์เป็นรายชื่อ + เลขเล่ม (เห็นว่าขาดเล่มไหน)"
               className={`h-7 px-2.5 text-xs rounded-md ${display === "list" ? "bg-slate-800 text-white font-medium" : "text-slate-500 hover:bg-slate-50"}`}>📇 รายชื่อ</button>
+            <button onClick={() => goDisplay("series")} title="รวมเป็นเรื่อง — หนึ่งแถวต่อเรื่อง แก้ชื่อเรื่องทีเดียวทุกเล่มเปลี่ยนตาม"
+              className={`h-7 px-2.5 text-xs rounded-md ${display === "series" ? "bg-slate-800 text-white font-medium" : "text-slate-500 hover:bg-slate-50"}`}>📋 เรื่อง</button>
           </div>
         </div>
 
@@ -505,6 +508,10 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
               {books.length === 0 ? "กด \"+ เพิ่มเล่ม\" เพื่อเริ่มบันทึกเล่มแรก" : "ลองเปลี่ยนคำค้นหรือล้างตัวกรองสถานะ"}
             </div>
           </div>
+        ) : disp === "series" ? (
+          <BookSeriesListView books={books} q={q} status={status} canEdit={canEdit}
+            onOpenBook={(id) => setOpenId(id)} onEditSeries={(s) => setEditSeries(s)}
+            onAddMissing={(s, nums) => void addMissing(s, nums)} onChanged={() => void load({ silent: true })} />
         ) : (
           <div className={disp === "list" ? "space-y-1.5" : "space-y-8"}>
             {shelves.map((sh) => (
