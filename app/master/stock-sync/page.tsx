@@ -197,6 +197,14 @@ export default function StockSyncPage() {
     ...SYNC_STATUS_ORDER.filter((s) => !isMismatchStatus(s) && (myCounts[s] ?? 0) > 0).map((s) => ({ key: s as Filter, label: SYNC_STATUS[s].label, n: myCounts[s] ?? 0 })),
     { key: "all", label: "ทั้งหมด", n: myCounts.total },
   ] : [];
+  // ป้ายบนชิปร้าน: ไม่ตรง = แดง+จำนวน · ตรงจริง = เขียว · ยังไม่ตั้งยอดกลาง = เทา (ไม่บอกว่าตรงทั้งที่ยังไม่ได้เทียบ)
+  const chipBadge = (c: Counts[string] | undefined) => {
+    if (!c) return null;
+    if (c.mismatch > 0) return <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${toneClass("danger")}`}>{n0(c.mismatch)}</span>;
+    if ((c.match ?? 0) > 0 && !(c.no_central ?? 0)) return <span className={`rounded-full px-1.5 text-[11px] ${toneClass("success")}`}>ตรง</span>;
+    if ((c.no_central ?? 0) > 0) return <span title="ยังไม่ตั้งสต๊อกกลาง — เทียบไม่ได้" className={`rounded-full px-1.5 text-[11px] ${toneClass("neutral")}`}>ยังไม่ตั้งยอด</span>;
+    return null;
+  };
   const matchOpen = (r: SyncCompareRow) => { setMatchTarget({ id: r.id, external_sku: r.external_sku ?? "", external_name: r.external_name, sku_id: r.sku_id, sku_code: r.sku_code, sku_name: r.sku_name }); setOpen(null); };
 
   return (
@@ -236,14 +244,14 @@ export default function StockSyncPage() {
               <div key={brand} className="flex flex-wrap items-center gap-1.5">
                 <span className="w-full shrink-0 text-xs font-medium text-slate-500 sm:w-28">{brand}</span>
                 {list.map((c) => {
-                  const on = c.id === channelId; const mm = counts[c.id]?.mismatch;
+                  const on = c.id === channelId;
                   const label = isStockShop(c.provider) ? STOCK_SHOP_LABEL[c.provider] : c.provider === "bigseller" ? "BigSeller" : c.label;
                   return (
                     <button key={c.id} type="button" onClick={() => setChannelId(c.id)}
                       className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition ${on ? "border-blue-400 bg-blue-50 font-medium text-blue-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
                       {isStockShop(c.provider) ? <PlatformIcon code={c.provider} size={16} title={false} /> : <Icon value="i:file-spreadsheet" />}
                       {label}
-                      {mm != null && <span className={`rounded-full px-1.5 text-[11px] tabular-nums ${mm > 0 ? toneClass("danger") : toneClass("success")}`}>{mm > 0 ? n0(mm) : "ตรง"}</span>}
+                      {chipBadge(counts[c.id])}
                     </button>
                   );
                 })}
