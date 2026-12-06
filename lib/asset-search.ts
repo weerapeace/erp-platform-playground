@@ -32,7 +32,7 @@ export const ASSET_SEARCH_KINDS: AssetSearchKind[] = [
   { key: "piece",    th: "ชิ้นที่แยก",     en: "Split pieces",   icon: "puzzle",       tone: "bg-lime-50 text-lime-700 border-lime-200" },
   { key: "upload",   th: "รูปที่อัปเอง",   en: "My uploads",     icon: "upload",       tone: "bg-slate-50 text-slate-700 border-slate-200" },
   { key: "album",    th: "อัลบั้ม",        en: "Albums",         icon: "folder",       tone: "bg-amber-50 text-amber-700 border-amber-200" },
-  { key: "customer", th: "ไฟล์ลูกค้า",     en: "Customer files", icon: "chat",         tone: "bg-yellow-50 text-yellow-800 border-yellow-200", soon: true },
+  { key: "customer", th: "ไฟล์ลูกค้า",     en: "Customer files", icon: "chat",         tone: "bg-yellow-50 text-yellow-800 border-yellow-200" },   // assets.source = customer_file (สิทธิ์ customer_files.view)
   { key: "supabase", th: "Supabase",       en: "Supabase",       icon: "cabinet",      tone: "bg-emerald-50 text-emerald-700 border-emerald-200", soon: true },
 ];
 
