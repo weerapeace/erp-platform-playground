@@ -617,6 +617,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "tv-kiosk.md",
   },
   {
+    key: "sound-slot", label: "ช่องเสียงตั้งได้ (อัด/อัป/ความดัง/ย้อนกลับ)", code: "SoundSlotRow / putSoundSlot / playBuffer", category: "input",
+    source: { path: "components/sound-slot/index" },
+    what: "แถวตั้งเสียง 1 ช่อง: ▶ ฟัง · อัปไฟล์ mp3/wav/ogg · อัดจากไมค์ · ความดัง 0–150% · คืนค่าเดิม · ย้อนเสียงก่อนหน้า · แจ้งผลมีปุ่มย้อนกลับ · แปลงเป็น WAV โมโนตัดเงียบหัว (ยาวสุดตั้งได้) · ฝั่งเซิร์ฟเวอร์ lib/sound-slot-server อ่าน/บันทึก + ลงประวัติ · ตัวเล่น components/sound-slot/player (AudioContext ตัวเดียว)",
+    when: "ที่ไหนก็ได้ที่ให้หัวหน้าตั้งเสียงเอง — สถานีแพ็ค (packing_sounds · 2 วิ) · ทีวีโรงงาน (erp_tv_sounds · 5 วิ) · ตารางใหม่ต้องมีคอลัมน์ชุดเดียวกัน",
+    notWhen: "เสียงสังเคราะห์ที่ไม่ต้องเก็บ → playTone ใน player · ไฟล์เสียง/วิดีโอยาว → ระบบไฟล์แนบ",
+    doc: "tv-kiosk.md",
+  },
+  {
     key: "po-create-modal", label: "ป๊อปเปิดใบสั่งซื้อ (PO) ใหม่", code: "PoCreateModal", category: "popup",
     source: { path: "app/purchasing/po-list/create-modal" },
     what: "สร้างใบสั่งซื้อเองไม่ต้องผ่านใบขอซื้อ · เลือกร้าน (เดาสกุลหยวนจากร้านจีน) · เพิ่มสินค้าจากตัวเลือก SKU · บริษัท · กำหนดรับ · กรอกไว้ให้ได้ (initialSeller / initialLines / initialNote / initialCurrency) ผู้ใช้ตรวจแก้ก่อนบันทึก · บันทึกผ่าน /api/purchasing/po-manual (เลขเอกสารกลาง · สิทธิ์ products.edit)",

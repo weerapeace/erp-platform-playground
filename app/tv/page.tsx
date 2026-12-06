@@ -25,6 +25,12 @@ function TvInner() {
     if (!res.ok) return { ok: false as const, status: res.status, error: j.error ?? `โหลดไม่ได้ (${res.status})`, code: j.code };
     return { ok: true as const, data: j.data };
   }, [key]);
+  const soundFetcher = useCallback(async (k: string) => {
+    const res = await fetch(`/api/tv/sounds?key=${encodeURIComponent(k)}`, { headers: { "x-tv-key": key ?? "" }, cache: "no-store" });
+    if (!res.ok) return null;
+    const j = await res.json().catch(() => null);
+    return j ? { audio: j.audio ?? null, updated_at: j.updated_at ?? null } : null;
+  }, [key]);
 
   if (key === undefined) return <div className="fixed inset-0 bg-black" />;
   if (!key) {
@@ -35,7 +41,7 @@ function TvInner() {
       </div>
     );
   }
-  return <TvKiosk key={key} fetcher={fetcher} />;
+  return <TvKiosk key={key} fetcher={fetcher} soundFetcher={soundFetcher} />;
 }
 
 export default function TvPage() {

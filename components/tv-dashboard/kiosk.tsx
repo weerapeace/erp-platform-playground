@@ -6,11 +6,15 @@
  *   · คำใบ้บนจอ 3 วิหลังกดปุ่ม (◀ แผนกก่อน · แผนกนี้ · แผนกถัดไป ▶ + จุดตำแหน่ง)
  *   · กันจอค้างภาพ: ขยับทั้งจอ 2 พิกเซลทุก 5 นาที · กลางคืน = นาฬิกาลอยไปมา หรือหรี่จอ
  *   · แถบแดงตัวใหญ่เมื่อ widget เข้ากฎ "เป็นสีแดง" · เสียงข่าวดี (งานใหม่/งานปิด) ใช้ช่วงเงียบเดียวกับ Discord
- *   · ไม่มีปุ่ม/ลิงก์ให้กด ไม่เขียนข้อมูลใด ๆ (โทเคนใช้ได้แค่ GET /api/tv/feed)
+ *   · เสียงเตือนกล่องแดง (ดังซ้ำทุก N นาทีถ้ายังแดง · ดังได้แม้ช่วงเงียบ Discord ถ้าตั้งไว้) · เสียงข้อมูลไม่อัปเดต · กลางคืนเงียบทุกเสียง
+ *   · ไฟล์เสียงที่อัด/อัปไว้ = ./tv-sound (ช่องแผนก → ช่องกลาง → เสียงสังเคราะห์)
+ *   · ไม่มีปุ่ม/ลิงก์ให้กด ไม่เขียนข้อมูลใด ๆ (โทเคนใช้ได้แค่ GET /api/tv/feed + GET /api/tv/sounds?key=)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
-import { activeScreens, isNightAt, workDiff, type TvSettings } from "@/lib/tv-dashboard";
+import { activeScreens, alertSoundDue, isAlert, isNightAt, workDiff, type TvSettings } from "@/lib/tv-dashboard";
+import type { DeptKey } from "@/lib/dept-status";
+import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, HEAD_H } from "./screen";
 
@@ -21,42 +25,17 @@ const POLL_MS = 60_000;
 const RETRY_MS = 20_000;
 const HINT_MS = 3_500;
 
-// ── เสียงข่าวดี (WebAudio สั้น ๆ ไม่ต้องโหลดไฟล์) ──
-let audioCtx: AudioContext | null = null;
-function ctx(): AudioContext | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return null;
-    audioCtx = audioCtx ?? new AC();
-    if (audioCtx.state === "suspended") void audioCtx.resume();
-    return audioCtx;
-  } catch { return null; }
-}
-export function playTvChime(kind: "new" | "done", volume: number) {
-  const c = ctx();
-  if (!c || volume <= 0) return;
-  const notes = kind === "done" ? [660, 880, 1320] : [880, 1175];
-  const g = c.createGain();
-  g.gain.value = Math.min(1, volume / 100) * 0.35;
-  g.connect(c.destination);
-  notes.forEach((f, i) => {
-    const o = c.createOscillator();
-    const env = c.createGain();
-    o.type = "sine"; o.frequency.value = f;
-    const t = c.currentTime + i * 0.16;
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(1, t + 0.02);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-    o.connect(env); env.connect(g);
-    o.start(t); o.stop(t + 0.5);
-  });
-}
-
 const PLAY_KEYS = new Set(["Enter", "NumpadEnter", " ", "MediaPlayPause", "MediaPlay", "MediaPause", "Select", "Accept"]);
 const PLAY_CODES = new Set([13, 23, 66, 85, 126, 127, 179]);   // Enter · DPAD_CENTER · ENTER(Android) · PLAY_PAUSE · PLAY · PAUSE · MediaPlayPause
 
-export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetcher; preview?: boolean; onError?: (msg: string) => void }) {
+/** กล่องแดงตอนนี้ (แผนก|widget) — ใช้เล่นเสียงเตือนตอนกล่องเพิ่งแดง */
+function redKeys(screens: TvScreenData[]): Map<string, DeptKey> {
+  const m = new Map<string, DeptKey>();
+  for (const sc of screens) for (const w of sc.layout.widgets) if (isAlert(sc.summary, w)) m.set(`${sc.dept}|${w.id}`, sc.dept);
+  return m;
+}
+
+export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { fetcher: Fetcher; soundFetcher?: TvSoundFetcher; preview?: boolean; onError?: (msg: string) => void }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [fatal, setFatal] = useState<{ msg: string; code?: string } | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
@@ -67,6 +46,8 @@ export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetche
   const [cheer, setCheer] = useState<{ text: string; until: number } | null>(null);
   const [slideAt, setSlideAt] = useState(() => Date.now());
   const prevIds = useRef<Map<string, Set<string>>>(new Map());
+  const prevRed = useRef<Set<string> | null>(null);
+  const lastAlertAt = useRef<number | null>(null);
   const bootAt = useRef(Date.now());
   const settings: TvSettings | null = feed?.settings ?? null;
 
@@ -78,15 +59,33 @@ export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetche
       setLastOk(Date.now());
       setFeed((old) => {
         const s = r.data.settings;
-        // เสียงข่าวดี: งานใหม่เข้า / งานปิด (เทียบกับรอบก่อน) — เงียบตามช่วงเงียบ Discord + กลางคืน
-        if (old && s.sound.on && !r.data.quiet && !isNightAt(s.night, new Date())) {
-          let added = 0, removed = 0;
+        const nowD = new Date();
+        const silentNight = isNightAt(s.night, nowD);
+        if (soundFetcher) void syncTvSounds(r.data.sounds ?? [], soundFetcher);
+        let played = false;
+        // เสียงเตือน: กล่องเพิ่งแดง → ดังทันที · ยังแดงอยู่ → ดังซ้ำทุก alertRepeatMin · ดังได้แม้ช่วงเงียบ Discord ถ้าตั้งไว้ · กลางคืนเงียบ
+        const red = redKeys(r.data.screens);
+        const redSet = new Set(red.keys());
+        if (s.sound.on && s.sound.alert && !silentNight && (!r.data.quiet || s.sound.alertIgnoreQuiet)
+          && alertSoundDue(prevRed.current, redSet, lastAlertAt.current, Date.now(), s.sound.alertRepeatMin)) {
+          const fresh = [...redSet].find((k) => !prevRed.current?.has(k)) ?? [...redSet][0];
+          playTvSound("alert", red.get(fresh) ?? null, s.sound.volume);
+          lastAlertAt.current = Date.now(); played = true;
+        }
+        if (!prevRed.current && redSet.size) lastAlertAt.current = Date.now();
+        if (!redSet.size) lastAlertAt.current = null;
+        prevRed.current = redSet;
+        // เสียงข่าวดี: งานใหม่เข้า / งานปิด (เทียบกับรอบก่อน · เสียงตามแผนกที่เกิด) — เงียบตามช่วงเงียบ Discord + กลางคืน
+        if (old && s.sound.on && !r.data.quiet && !silentNight) {
+          let added = 0, removed = 0, doneDept: DeptKey | null = null, newDept: DeptKey | null = null;
           for (const sc of r.data.screens) {
             const d = workDiff(prevIds.current.get(sc.dept) ?? null, new Set(sc.workIds));
             added += d.added; removed += d.removed;
+            if (d.removed && !doneDept) doneDept = sc.dept;
+            if (d.added && !newDept) newDept = sc.dept;
           }
-          if (removed > 0 && s.sound.doneWork) { playTvChime("done", s.sound.volume); setCheer({ text: `ปิดงานแล้ว ${removed} งาน`, until: Date.now() + 8000 }); }
-          else if (added > 0 && s.sound.newWork) { playTvChime("new", s.sound.volume); setCheer({ text: `งานใหม่เข้า ${added} งาน`, until: Date.now() + 8000 }); }
+          if (removed > 0 && s.sound.doneWork) { if (!played) playTvSound("done", doneDept, s.sound.volume); setCheer({ text: `ปิดงานแล้ว ${removed} งาน`, until: Date.now() + 8000 }); }
+          else if (added > 0 && s.sound.newWork) { if (!played) playTvSound("new", newDept, s.sound.volume); setCheer({ text: `งานใหม่เข้า ${added} งาน`, until: Date.now() + 8000 }); }
         }
         for (const sc of r.data.screens) prevIds.current.set(sc.dept, new Set(sc.workIds));
         return r.data;
@@ -96,7 +95,7 @@ export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetche
     if (r.status === 401 || r.status === 403) { setFatal({ msg: r.error, code: (r as { code?: string }).code }); }
     onError?.(r.error);
     return false;
-  }, [fetcher, onError]);
+  }, [fetcher, soundFetcher, onError]);
 
   useEffect(() => {
     let alive = true;
@@ -150,7 +149,7 @@ export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetche
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (preview && (e.target as HTMLElement | null)?.closest?.("input,textarea,select,[contenteditable]")) return;
-      ctx();   // ปลดล็อกเสียงด้วยการกดปุ่มครั้งแรก (เบราว์เซอร์บางตัวไม่ให้เล่นเสียงเองก่อนมีคนกด)
+      unlockTvSound();   // ปลดล็อกเสียงด้วยการกดปุ่มครั้งแรก (เบราว์เซอร์บางตัวไม่ให้เล่นเสียงเองก่อนมีคนกด)
       if (e.key === "ArrowLeft" || e.keyCode === 21) { e.preventDefault(); step(-1); return; }
       if (e.key === "ArrowRight" || e.keyCode === 22) { e.preventDefault(); step(1); return; }
       if (PLAY_KEYS.has(e.key) || PLAY_CODES.has(e.keyCode)) {
@@ -186,6 +185,14 @@ export function TvKiosk({ fetcher, preview = false, onError }: { fetcher: Fetche
   // ── วาด ──
   const stale = lastOk != null && settings ? now.getTime() - lastOk > settings.staleMin * 60_000 : false;
   const staleMin = lastOk ? Math.round((now.getTime() - lastOk) / 60_000) : 0;
+  // เสียงข้อมูลไม่อัปเดต — ดังครั้งเดียวตอนแถบขึ้น (ปิดไว้เป็นค่าเริ่มต้น) · กลางคืน/ช่วงเงียบไม่ดัง
+  const staleSounded = useRef(false);
+  useEffect(() => {
+    if (!stale) { staleSounded.current = false; return; }
+    if (staleSounded.current || !settings) return;
+    staleSounded.current = true;
+    if (settings.sound.on && settings.sound.stale && !feed?.quiet && !isNightAt(settings.night, new Date())) playTvSound("stale", null, settings.sound.volume);
+  }, [stale, settings, feed?.quiet]);
   const burn = settings?.burnIn ? Math.floor(now.getTime() / 300_000) % 4 : 0;
   const shift = [[0, 0], [2, 0], [2, 2], [0, 2]][burn];
   const alerts = useMemo(() => (feed && settings?.alertBanner ? alertsOf(feed.screens) : []), [feed, settings]);

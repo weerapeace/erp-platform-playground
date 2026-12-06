@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, clampWidget, cleanLayout, layoutProblems, findSpot, overlaps,
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
-  activeScreens, workDiff, rowsThatFit, type TvWidget,
+  activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
 } from "@/lib/tv-dashboard";
 import type { DeptSummary, StatusCard, StatusRow } from "@/lib/dept-status";
 
@@ -46,6 +46,9 @@ describe("layout", () => {
     expect(warn).toHaveLength(1);
     expect(warn[0].blocking).toBe(false);
     expect(rowsThatFit(list)).toBeLessThan(15);
+    // แถวสุดท้ายต้องไม่โดนตัด: 10 แถว × 56 − 6 ≤ พื้นที่กล่องสูง 6 ช่อง
+    const tall = W({ id: "t", type: "list", x: 0, y: 0, w: 8, h: 6 });
+    expect(rowsThatFit(tall) * 56 - 6).toBeLessThanOrEqual(6 * (982 / 9) - 94);
   });
   it("touching edges is not overlap", () => {
     expect(overlaps(W({ x: 0, w: 4 }), W({ x: 4, w: 4 }))).toBe(false);
@@ -130,6 +133,33 @@ describe("settings", () => {
     expect(activeScreens(s, screens).map((x) => x.dept)).toEqual(["production"]);
     expect(activeScreens({ ...s, skipEmpty: false }, screens).map((x) => x.dept)).toEqual(["production", "qc"]);
     expect(activeScreens(s, [{ dept: "qc" as const, summary: null }])).toHaveLength(1);
+  });
+  it("sound settings default + clean", () => {
+    const d = cleanTvSettings({});
+    expect(d.sound).toMatchObject({ alert: true, alertRepeatMin: 15, alertIgnoreQuiet: true, stale: false });
+    expect(cleanTvSettings({ sound: { alertRepeatMin: 0, alert: false, stale: true } }).sound).toMatchObject({ alertRepeatMin: 0, alert: false, stale: true });
+    expect(cleanTvSettings({ sound: { alertRepeatMin: 2 } }).sound.alertRepeatMin).toBe(5);
+  });
+  it("tv sound keys: general, per-dept, fallback", () => {
+    expect(parseTvSoundKey("alert")).toEqual({ kind: "alert", dept: null });
+    expect(parseTvSoundKey("done@production")).toEqual({ kind: "done", dept: "production" });
+    expect(parseTvSoundKey("done@nope")).toBeNull();
+    expect(parseTvSoundKey("boom")).toBeNull();
+    expect(parseTvSoundKey("new@production@x")).toBeNull();
+    const has = (k: string) => k === "done" || k === "new@qc";
+    expect(pickTvSoundKey(has, "new", "qc")).toBe("new@qc");
+    expect(pickTvSoundKey(has, "done", "qc")).toBe("done");
+    expect(pickTvSoundKey(has, "alert", "qc")).toBeNull();
+  });
+  it("alert sound: new red box now, repeat after N min, never on first load", () => {
+    const a = new Set(["w1"]), ab = new Set(["w1", "w2"]);
+    expect(alertSoundDue(null, a, null, 0, 15)).toBe(false);
+    expect(alertSoundDue(new Set(), a, null, 0, 15)).toBe(true);
+    expect(alertSoundDue(a, ab, 0, 1000, 15)).toBe(true);
+    expect(alertSoundDue(a, a, 0, 14 * 60_000, 15)).toBe(false);
+    expect(alertSoundDue(a, a, 0, 15 * 60_000, 15)).toBe(true);
+    expect(alertSoundDue(a, a, 0, 99 * 60_000, 0)).toBe(false);
+    expect(alertSoundDue(a, new Set(), 0, 99 * 60_000, 15)).toBe(false);
   });
   it("workDiff counts new and finished work", () => {
     expect(workDiff(null, new Set(["a"]))).toEqual({ added: 0, removed: 0 });

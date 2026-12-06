@@ -2,7 +2,7 @@
 /**
  * /admin/tv — ตั้งค่าทีวีโรงงาน (สิทธิ์ tv.manage · เจ้าของเลือก 2026-12-06: ทีวี 1 เครื่องวนทุกแผนก · 30 วิ/จอ · ข้อเสนอ 1,2,3,4,6)
  *   แท็บ: ทีวี (สร้างลิงก์ · ตั้งชื่อ · เห็นล่าสุด · ยกเลิก/คืน · ออกลิงก์ใหม่ · ลบ+ถังขยะ) · รายการวน (ลำดับ · วินาที · เปิด/ปิด · จัดจอ)
- *         · ตัวเลือก (กลางคืน · เสียง · แถบแดง · กันจอค้าง · เวลาเตือน) · ดูตัวอย่าง (เหมือนทีวีจริง กดรีโมตด้วยคีย์บอร์ดได้)
+ *         · เสียง (ข่าวดี/เตือนกล่องแดง · อัด/อัปได้ · แยกแผนก) · ตัวเลือก (กลางคืน · แถบแดง · กันจอค้าง · เวลาเตือน) · ดูตัวอย่าง (เหมือนทีวีจริง กดรีโมตด้วยคีย์บอร์ดได้)
  *   ทีวีหลุด → Discord เหตุการณ์ที่ 9 (ตั้งห้องที่ /admin/discord?tab=events) · วิธีตั้งกล่อง Mi Box = /admin/tv/setup
  *   ทุกการแก้ลงประวัติ (audit) · ลบ/ยกเลิก/แก้ค่าตั้ง ย้อนกลับได้จากแจ้งผล
  */
@@ -16,14 +16,17 @@ import { useToast } from "@/components/toast";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { TvKiosk, playTvChime } from "@/components/tv-dashboard/kiosk";
+import { TvKiosk } from "@/components/tv-dashboard/kiosk";
+import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
+import { playTvSound } from "@/components/tv-dashboard/tv-sound";
+import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
 import type { TvSettings } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
-type Tab = "devices" | "playlist" | "options" | "preview";
+type Tab = "devices" | "playlist" | "sound" | "options" | "preview";
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum> };
 
@@ -59,7 +62,7 @@ export default function TvAdminPage() {
   useEffect(() => {
     if (permsReady && allowed) void load();
     const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "options", "preview"].includes(sp)) setTab(sp as Tab);
+    if (sp && ["devices", "playlist", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
   const settingsDirty = !!data && !!draft && !same(data.settings, draft);
@@ -140,6 +143,7 @@ export default function TvAdminPage() {
   if (permsReady && !allowed) return <PlaygroundShell><AccessDenied message="ต้องมีสิทธิ์ จัดการทีวีโรงงาน (tv.manage)" /></PlaygroundShell>;
 
   const set = (patch: Partial<TvSettings>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const setSound = (patch: Partial<TvSettings["sound"]>) => setDraft((d) => (d ? { ...d, sound: { ...d.sound, ...patch } } : d));
   const offlineMin = data?.settings.offlineMin ?? 10;
 
   return (
@@ -160,6 +164,7 @@ export default function TvAdminPage() {
           <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="แท็บทีวีโรงงาน" items={[
             { key: "devices", label: "เครื่องทีวี", icon: "i:device-tv", count: active.length },
             { key: "playlist", label: "รายการวน", icon: "i:refresh", count: draft.playlist.filter((p) => p.on).length },
+            { key: "sound", label: "เสียง", icon: "i:volume" },
             { key: "options", label: "ตัวเลือก", icon: "i:settings" },
             { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
           ]} />
@@ -230,18 +235,13 @@ export default function TvAdminPage() {
           {/* ── รายการวน ── */}
           {tab === "playlist" && (
             <div className="space-y-3">
-              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                {draft.playlist.map((p, i) => {
+              <PlaylistRows draft={draft} set={set} render={(p, i, rowProps, handle) => {
                   const dd = deptByKey(p.dept)!;
                   const ls = data.layouts[p.dept];
-                  const move = (to: number) => { const pl = [...draft.playlist]; const [it] = pl.splice(i, 1); pl.splice(to, 0, it); set({ playlist: pl }); };
                   const upd = (patch: Partial<typeof p>) => set({ playlist: draft.playlist.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
                   return (
-                    <div key={p.dept} className={`flex flex-wrap items-center gap-2 p-3 ${p.on ? "" : "opacity-60"}`}>
-                      <div className="flex flex-col">
-                        <button type="button" disabled={i === 0} onClick={() => move(i - 1)} className="px-1 text-slate-500 disabled:opacity-20" aria-label="เลื่อนขึ้น"><Icon value="i:chevron-up" size={16} /></button>
-                        <button type="button" disabled={i === draft.playlist.length - 1} onClick={() => move(i + 1)} className="px-1 text-slate-500 disabled:opacity-20" aria-label="เลื่อนลง"><Icon value="i:chevron-down" size={16} /></button>
-                      </div>
+                    <div key={p.dept} {...rowProps} className={`flex flex-wrap items-center gap-2 p-3 ${p.on ? "" : "opacity-60"} ${rowProps.className}`}>
+                      {handle}
                       <label className="flex items-center gap-2"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /><Icon value={dd.icon} size={18} /><span className="font-medium">{dd.label}</span></label>
                       <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
                       <div className="ml-auto flex items-center gap-2">
@@ -253,10 +253,42 @@ export default function TvAdminPage() {
                       </div>
                     </div>
                   );
-                })}
-              </div>
+              }} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.skipEmpty} onChange={(e) => set({ skipEmpty: e.target.checked })} />ข้ามจอที่ยังไม่มีข้อมูล (เช่น แผนกที่ยังไม่มีหน้าส่งตัวเลข)</label>
               <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+            </div>
+          )}
+
+          {/* ── เสียง ── */}
+          {tab === "sound" && (
+            <div className="space-y-3">
+              <Section title="เมื่อไหร่ให้ดัง" hint="กลางคืนเงียบทุกเสียง · กล่องบางรุ่นต้องกดรีโมต 1 ครั้งหลังเปิดเครื่องเสียงถึงจะดัง">
+                <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={draft.sound.on} onChange={(e) => setSound({ on: e.target.checked })} />เปิดเสียงทีวี</label>
+                <div className={`space-y-2 ${draft.sound.on ? "" : "pointer-events-none opacity-50"}`}>
+                  <div className="text-xs font-medium text-slate-500">ข่าวดี (เงียบในช่วงงดแจ้งเตือนเดียวกับ Discord)</div>
+                  <div className="flex flex-wrap gap-3 text-sm">
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={draft.sound.newWork} onChange={(e) => setSound({ newWork: e.target.checked })} />งานใหม่เข้า</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={draft.sound.doneWork} onChange={(e) => setSound({ doneWork: e.target.checked })} />งานเสร็จ</label>
+                  </div>
+                  <div className="text-xs font-medium text-slate-500">เสียงเตือน</div>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.sound.alert} onChange={(e) => setSound({ alert: e.target.checked })} />เตือนเมื่อกล่องเพิ่งเปลี่ยนเป็นสีแดง</label>
+                  <div className={`flex flex-wrap items-center gap-2 pl-6 text-sm ${draft.sound.alert ? "" : "opacity-50"}`}>
+                    ยังแดงอยู่ ดังซ้ำทุก
+                    <select value={draft.sound.alertRepeatMin} onChange={(e) => setSound({ alertRepeatMin: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-2 py-1">
+                      <option value={0}>ไม่ดังซ้ำ</option>
+                      {[5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m} นาที</option>)}
+                      {![0, 5, 10, 15, 30, 60].includes(draft.sound.alertRepeatMin) && <option value={draft.sound.alertRepeatMin}>{draft.sound.alertRepeatMin} นาที</option>}
+                    </select>
+                  </div>
+                  <label className={`flex items-center gap-2 pl-6 text-sm ${draft.sound.alert ? "" : "opacity-50"}`}><input type="checkbox" checked={draft.sound.alertIgnoreQuiet} onChange={(e) => setSound({ alertIgnoreQuiet: e.target.checked })} />ดังแม้อยู่ในช่วงงดแจ้งเตือน Discord (กลางคืนยังเงียบ)</label>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.sound.stale} onChange={(e) => setSound({ stale: e.target.checked })} />ดังเมื่อขึ้นแถบ &quot;ข้อมูลไม่อัปเดต&quot;</label>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    ความดังรวม <input type="range" min={0} max={100} value={draft.sound.volume} onChange={(e) => setSound({ volume: Number(e.target.value) })} onPointerUp={() => playTvSound("done", null, draft.sound.volume)} /> {draft.sound.volume}
+                  </div>
+                </div>
+              </Section>
+              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              <TvSoundPanel masterVolume={draft.sound.volume} depts={draft.playlist.map((p) => p.dept)} />
             </div>
           )}
 
@@ -272,15 +304,6 @@ export default function TvAdminPage() {
                     <option value="clock">จอดำ + นาฬิกาลอยไปมา (ถนอมจอ)</option>
                     <option value="dim">หรี่จอแผนกล่าสุด</option>
                   </select>
-                </div>
-              </Section>
-              <Section title="เสียงข่าวดี" hint="ดังเมื่อมีงานใหม่เข้า / งานปิด · เงียบเองในช่วงเวลาเงียบเดียวกับ Discord และกลางคืน · กล่องบางรุ่นต้องกดรีโมต 1 ครั้งหลังเปิดเครื่องเสียงถึงจะดัง">
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.sound.on} onChange={(e) => set({ sound: { ...draft.sound, on: e.target.checked } })} />เปิดเสียง</label>
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.sound.newWork} onChange={(e) => set({ sound: { ...draft.sound, newWork: e.target.checked } })} />งานใหม่เข้า</label>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={draft.sound.doneWork} onChange={(e) => set({ sound: { ...draft.sound, doneWork: e.target.checked } })} />งานปิด</label>
-                  <label className="flex items-center gap-2">ความดัง <input type="range" min={0} max={100} value={draft.sound.volume} onChange={(e) => set({ sound: { ...draft.sound, volume: Number(e.target.value) } })} /> {draft.sound.volume}</label>
-                  <button type="button" className={btn} onClick={() => playTvChime("done", draft.sound.volume)}>ลองฟัง</button>
                 </div>
               </Section>
               <Section title="จอ">
@@ -306,6 +329,19 @@ export default function TvAdminPage() {
         </>}
       </div>
     </PlaygroundShell>
+  );
+}
+
+/** รายการวน — ลากที่ตัวจับเพื่อเรียง (แตะตัวจับ = เมนู ขึ้น/ลง/บนสุด/ล่างสุด) · ของกลาง components/sortable-list */
+function PlaylistRows({ draft, set, render }: {
+  draft: TvSettings; set: (p: Partial<TvSettings>) => void;
+  render: (p: TvSettings["playlist"][number], i: number, rowProps: Record<string, unknown> & { className: string }, handle: React.ReactNode) => React.ReactNode;
+}) {
+  const { rowProps, handleProps, rowCls } = useDragReorder((from, to) => set({ playlist: moveItem(draft.playlist, from, to) }));
+  return (
+    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+      {draft.playlist.map((p, i) => render(p, i, { ...rowProps(i), className: rowCls(i) }, <DragHandle {...handleProps(i)} title="ลากเพื่อเรียงลำดับ" />))}
+    </div>
   );
 }
 

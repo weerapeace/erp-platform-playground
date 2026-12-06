@@ -11,6 +11,8 @@ import { deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import { isQuietAt } from "@/lib/discord-events";
 import { enqueueDiscordEvent, loadDiscordEventSettings } from "@/lib/discord-events-server";
 import { absoluteUrl } from "@/lib/app-url";
+import { listSoundSlots } from "@/lib/sound-slot-server";
+import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { cleanLayout, cleanTvSettings, offlineCheckPaused, templateFor, TV_SETTINGS_KEY, type TvLayout, type TvSettings } from "@/lib/tv-dashboard";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -73,7 +75,9 @@ export const tvCan = (key: string | null | undefined): boolean => {
 };
 
 export type TvScreenData = { dept: DeptKey; label: string; icon: string; layout: TvLayout; summary: DeptSummary | null; workIds: string[]; error?: string | null };
-export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string };
+/** sounds = ช่องเสียงที่ตั้งไว้ (ไม่มีตัวไฟล์ — ทีวีโหลดไฟล์ทีละช่องจาก /api/tv/sounds?key= แล้วเก็บแคชตาม updated_at) */
+export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[] };
+export const TV_SOUND_TABLE = "erp_tv_sounds";
 
 const ROWS_PER_CARD = 40;
 let feedCache: { at: number; key: string; feed: TvFeed } | null = null;
@@ -83,7 +87,7 @@ const FEED_TTL = 25_000;   // ทีวีหลายเครื่อง/ร�
 export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean } = {}): Promise<TvFeed> {
   const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}`;
   if (!opts.noCache && feedCache && feedCache.key === cacheKey && Date.now() - feedCache.at < FEED_TTL) return feedCache.feed;
-  const [settings, layouts, discord] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null)]);
+  const [settings, layouts, discord, sounds] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null)]);
   const keys = opts.onlyDept ? [opts.onlyDept] : settings.playlist.filter((p) => p.on).map((p) => p.dept);
   const screens = await Promise.all(keys.map(async (k): Promise<TvScreenData | null> => {
     const dept = deptByKey(k);
@@ -105,6 +109,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     settings, screens: screens.filter((s): s is TvScreenData => !!s),
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
+    sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
   };
   if (!opts.noCache) feedCache = { at: Date.now(), key: cacheKey, feed };
   return feed;

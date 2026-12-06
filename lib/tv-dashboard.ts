@@ -139,11 +139,14 @@ export function layoutProblems(layout: TvLayout): LayoutProblem[] {
   return out;
 }
 
-/** แถวรายการที่อ่านได้จากไกล (1 ช่อง = 120px บนจอ 1080p · แถวละ ~52px · หัวกล่อง 1 ช่อง) */
+/** แถวรายการที่ใส่ได้พอดีกล่อง (ไม่ให้แถวล่างโดนตัดครึ่ง · พบ 2026-12-06)
+ *  จอ 1080p: 1 ช่องสูง (1080-84-14)/9 ≈ 109px ลบช่องไฟ 14 · หัวกล่อง+ขอบ ≈ 80px
+ *  รายการ: แถวสูง 50 + ช่องไฟ 6 · พร้อมผลิต: หัวคอลัมน์ 40 + แถว 2 บรรทัด ≈ 77 */
+export const TV_CELL_PX = (1080 - 84 - 14) / 9;
 export function rowsThatFit(w: Pick<TvWidget, "type" | "h" | "w">): number {
-  const usable = Math.max(0, w.h * 120 - 70);
-  const per = w.type === "ready" && w.w >= 8 ? 52 : 52;
-  return Math.max(1, Math.floor(usable / per));
+  const box = w.h * TV_CELL_PX - 14 - 80;
+  const n = w.type === "ready" ? Math.floor((box - 40 + 6) / 77) : Math.floor((box + 6) / 56);
+  return Math.max(1, n);
 }
 
 /** หาที่ว่างแรก (ซ้ายบน → ขวาล่าง) ให้กล่องขนาด w×h · ไม่มีที่ = null */
@@ -270,7 +273,9 @@ export type TvSettings = {
   /** ทีวีเงียบ (ไม่ส่งสัญญาณ) เกินกี่นาที → แจ้ง Discord */
   offlineMin: number;
   night: { on: boolean; from: string; to: string; mode: "clock" | "dim" };
-  sound: { on: boolean; volume: number; newWork: boolean; doneWork: boolean };
+  /** alert = เสียงเตือนตอนกล่องเพิ่งเป็นสีแดง · alertRepeatMin = ยังแดงอยู่ดังซ้ำทุกกี่นาที (0 = ไม่ซ้ำ)
+   *  alertIgnoreQuiet = เสียงเตือนดังแม้ช่วงงดแจ้งเตือน Discord (กลางคืนยังเงียบ) · stale = เสียงตอนข้อมูลไม่อัปเดต */
+  sound: { on: boolean; volume: number; newWork: boolean; doneWork: boolean; alert: boolean; alertRepeatMin: number; alertIgnoreQuiet: boolean; stale: boolean };
   /** มี widget แดง → แถบแดงตัวใหญ่ติดบนสุดทุกจอ */
   alertBanner: boolean;
   /** กันจอค้างภาพ: ขยับทั้งจอ 2 พิกเซลทุก 5 นาที */
@@ -281,7 +286,7 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   playlist: (["production", "design", "qc", "production-wip", "content"] as DeptKey[]).map((dept) => ({ dept, seconds: 30, on: true })),
   skipEmpty: true, resumeMin: 10, staleMin: 5, offlineMin: 10,
   night: { on: true, from: "19:00", to: "07:30", mode: "clock" },
-  sound: { on: true, volume: 60, newWork: true, doneWork: true },
+  sound: { on: true, volume: 60, newWork: true, doneWork: true, alert: true, alertRepeatMin: 15, alertIgnoreQuiet: true, stale: false },
   alertBanner: true, burnIn: true,
 };
 
@@ -318,6 +323,10 @@ export function cleanTvSettings(v: unknown): TvSettings {
       on: s.on === undefined ? d.sound.on : s.on === true,
       volume: clampN(s.volume, 0, 100, d.sound.volume),
       newWork: s.newWork !== false, doneWork: s.doneWork !== false,
+      alert: s.alert !== false,
+      alertRepeatMin: s.alertRepeatMin === 0 ? 0 : clampN(s.alertRepeatMin, 5, 240, d.sound.alertRepeatMin),
+      alertIgnoreQuiet: s.alertIgnoreQuiet !== false,
+      stale: s.stale === true,
     },
     alertBanner: o.alertBanner === undefined ? d.alertBanner : o.alertBanner === true,
     burnIn: o.burnIn === undefined ? d.burnIn : o.burnIn === true,
@@ -358,4 +367,37 @@ export function workDiff(prev: Set<string> | null, next: Set<string>): { added: 
   for (const k of next) if (!prev.has(k)) added++;
   for (const k of prev) if (!next.has(k)) removed++;
   return { added, removed };
+}
+
+// ── เสียงทีวี (ตาราง erp_tv_sounds · ของกลาง sound-slot) ──
+// ช่องกลาง = new / done / alert / stale · ช่องเฉพาะแผนก = "<ชนิด>@<แผนก>" (ไม่มีไฟล์ = ใช้ช่องกลาง → ไม่มีอีก = เสียงสังเคราะห์ของระบบ)
+export const TV_SOUND_KINDS = ["new", "done", "alert", "stale"] as const;
+export type TvSoundKind = (typeof TV_SOUND_KINDS)[number];
+export const TV_SOUND_MAX_SEC = 5;
+export const TV_SOUND_INFO: Record<TvSoundKind, { label: string; when: string; base: string }> = {
+  new: { label: "งานเข้าใหม่", when: "มีงานใหม่โผล่บนจอ", base: "ติ๊ง-ต่อง ขึ้น" },
+  done: { label: "งานเสร็จ (ข่าวดี)", when: "งานหายไปจากรายการ = เสร็จแล้ว", base: "ติ๊ง 3 โน้ต" },
+  alert: { label: "เตือนกล่องแดง", when: "กล่องเพิ่งเปลี่ยนเป็นสีแดง (เกินเกณฑ์)", base: "ตื๊ด-ตื๊ด ต่ำ" },
+  stale: { label: "ข้อมูลไม่อัปเดต", when: "จอดึงข้อมูลไม่ได้นานเกินที่ตั้ง", base: "ตึ้ง ต่ำยาว" },
+};
+export const tvSoundKey = (kind: TvSoundKind, dept?: DeptKey | null) => (dept ? `${kind}@${dept}` : kind);
+export function parseTvSoundKey(k: unknown): { kind: TvSoundKind; dept: DeptKey | null } | null {
+  if (typeof k !== "string" || k.length > 60) return null;
+  const [kind, dept, extra] = k.split("@");
+  if (extra !== undefined || !(TV_SOUND_KINDS as readonly string[]).includes(kind)) return null;
+  if (dept === undefined) return { kind: kind as TvSoundKind, dept: null };
+  return deptByKey(dept) ? { kind: kind as TvSoundKind, dept: dept as DeptKey } : null;
+}
+/** ช่องที่จะเล่นจริง: แผนกมีไฟล์ → ช่องแผนก · ไม่งั้นช่องกลางมีไฟล์ → ช่องกลาง · ไม่มีเลย = null (ใช้เสียงสังเคราะห์) */
+export function pickTvSoundKey(hasAudio: (key: string) => boolean, kind: TvSoundKind, dept: DeptKey | null): string | null {
+  if (dept && hasAudio(tvSoundKey(kind, dept))) return tvSoundKey(kind, dept);
+  return hasAudio(kind) ? kind : null;
+}
+/** ควรเล่นเสียงเตือนรอบนี้ไหม — กล่องแดงใหม่ = ดังทันที · ยังแดงอยู่ = ดังซ้ำเมื่อครบ repeatMin (0 = ไม่ซ้ำ)
+ *  รอบแรกหลังเปิดจอ (prev = null) ไม่ดัง — ผู้เรียกตั้ง lastAt = ตอนนั้น ถ้ามีกล่องแดงค้าง จะได้ดังซ้ำตามรอบ */
+export function alertSoundDue(prev: Set<string> | null, next: Set<string>, lastAt: number | null, now: number, repeatMin: number): boolean {
+  if (!next.size) return false;
+  if (!prev) return false;
+  for (const k of next) if (!prev.has(k)) return true;
+  return repeatMin > 0 && lastAt !== null && now - lastAt >= repeatMin * 60_000;
 }

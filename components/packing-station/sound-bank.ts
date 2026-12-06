@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
-import { encodeWav, trimSamples, isPackSound, PACK_SOUND_KEYS, SOUND_MAX_SEC, SOUND_RATE, type PackSound } from "@/lib/packing-sound";
-import { decodeSound, getAudioCtx, setPackSoundEntry } from "./sounds";
+import { isPackSound, PACK_SOUND_KEYS, SOUND_MAX_SEC, type PackSound } from "@/lib/packing-sound";
+import { toSoundWav } from "@/components/sound-slot/convert";
+import { decodeSound, setPackSoundEntry } from "./sounds";
 
 export type SoundMeta = {
   key: PackSound; volume: number; audio_name: string | null; duration_ms: number | null; has_audio: boolean;
@@ -92,26 +93,5 @@ export function usePackSoundBank() {
   return { sounds, canManage, error, loaded, reload, save, currentAudio };
 }
 
-const toBase64 = (bytes: Uint8Array): string => {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-};
-
-/** ไฟล์เสียงใด ๆ ที่เบราว์เซอร์เล่นได้ → WAV โมโน ≤2 วิ (ตัดเงียบหัว) · ถอดไม่ได้ = throw ข้อความภาษาคน */
-export async function toPackSoundWav(blob: Blob): Promise<{ dataUrl: string; durationMs: number }> {
-  const c = getAudioCtx();
-  if (!c) throw new Error(tr("เครื่องนี้เล่นเสียงไม่ได้", "This device can't play sound"));
-  let decoded: AudioBuffer;
-  try { decoded = await c.decodeAudioData(await blob.arrayBuffer()); }
-  catch { throw new Error(tr("เปิดไฟล์เสียงนี้ไม่ได้ — ลองไฟล์ mp3 หรือ wav", "Can't open this sound file — try an mp3 or wav file")); }
-  // ตัดเผื่อก่อนแปลง (ไฟล์ยาวมากจะได้ไม่หนัก) แล้วค่อยตัดละเอียดหลังข้ามเงียบหัว
-  const len = Math.min(decoded.length, Math.round(decoded.sampleRate * (SOUND_MAX_SEC + 3)));
-  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(len * SOUND_RATE / decoded.sampleRate)), SOUND_RATE);
-  const src = off.createBufferSource();
-  src.buffer = decoded; src.connect(off.destination); src.start();
-  const mono = (await off.startRendering()).getChannelData(0);
-  const trimmed = trimSamples(mono, SOUND_RATE, SOUND_MAX_SEC);
-  if (!trimmed.length) throw new Error(tr("ไฟล์นี้ไม่มีเสียง", "This file has no sound"));
-  return { dataUrl: `data:audio/wav;base64,${toBase64(encodeWav(trimmed, SOUND_RATE))}`, durationMs: Math.round(trimmed.length / SOUND_RATE * 1000) };
-}
+/** ไฟล์เสียงใด ๆ → WAV โมโน ≤2 วิ (ตัดเงียบหัว) — ตัวแปลงอยู่ที่ของกลาง sound-slot */
+export const toPackSoundWav = (blob: Blob) => toSoundWav(blob, SOUND_MAX_SEC);

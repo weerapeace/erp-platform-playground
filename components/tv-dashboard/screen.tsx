@@ -118,7 +118,7 @@ export function TvWidgetBody({ w, summary, now }: { w: TvWidget; summary: DeptSu
       const rows = rowsFor(card, w);
       const ok = rows.filter((r) => r.tone === "success");
       const not = rows.filter((r) => r.tone !== "success");
-      const fit = rowsThatFit(w) - 1;
+      const fit = rowsThatFit(w);
       if (w.w >= 8) {
         return shell(
           <div className="grid h-full grid-cols-2 gap-5 pt-2">
