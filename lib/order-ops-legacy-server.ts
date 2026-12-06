@@ -283,8 +283,10 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
 export type LegacyApplyResult = { added: { instructions: number; waitlist: number; cases: number }; restored: { instructions: number; waitlist: number; cases: number }; skipped: number; errors: string[] };
 
 /** ย้ายจริง — เพิ่มเฉพาะแถวใหม่ · แถวจากแอปเก่าที่อยู่ในถังขยะ (ย้อนไว้) = กู้กลับ · แถวที่มีอยู่แล้ว = ไม่แตะ (ไม่ทับที่คนแก้) */
-export async function applyLegacyImport(admin: Admin, actorId: string | null): Promise<LegacyApplyResult> {
-  const p = await prepare(admin);
+export async function applyLegacyImport(admin: Admin, actorId: string | null, opts?: { only?: "cases" }): Promise<LegacyApplyResult> {
+  const p0 = await prepare(admin);
+  // only=cases → ย้ายเฉพาะงานซ่อม/ของคืน (ไม่แตะคำสั่งพิเศษ/รอสินค้า)
+  const p: typeof p0 = opts?.only === "cases" ? { ...p0, ins: [], wait: [], insRefs: new Map(), waitRefs: new Map() } : p0;
   const FALLBACK = new Date().toISOString();
   const res: LegacyApplyResult = { added: { instructions: 0, waitlist: 0, cases: 0 }, restored: { instructions: 0, waitlist: 0, cases: 0 }, skipped: 0, errors: [] };
   if (p.rrError) res.errors.push(`งานซ่อม/ของคืน: ${p.rrError}`);
