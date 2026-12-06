@@ -24,7 +24,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const d = await detectDiscordEvents(admin).catch((e) => { console.error("[discord-events] detect", e); return null; });
     const f = await flushDiscordOutbox(admin);
     if (cron) await recordWorkerRun(admin, "discord-events", f.error ? { ok: false, error: f.error }
-      : { ok: true, summary: f.skipped ? `ข้าม: ${f.skipped}` : `ส่ง ${f.sent} เรื่อง (${f.messages} ข้อความ)${f.held ? ` · เก็บไว้ ${f.held}` : ""}${d ? ` · จับใหม่ ${d.desc + d.posted}` : ""}` });
+      : { ok: true, summary: f.skipped ? `ข้าม: ${f.skipped}` : `ส่ง ${f.sent} เรื่อง (${f.messages} ข้อความ)${f.held ? ` · เก็บไว้ ${f.held}` : ""}${d ? ` · จับใหม่ ${d.desc + d.posted + d.due + d.published}` : ""}` });
     return NextResponse.json({ detect: d, ...f });
   } catch (e) {
     const error = e instanceof Error ? e.message : "แจ้งเตือนไม่สำเร็จ";

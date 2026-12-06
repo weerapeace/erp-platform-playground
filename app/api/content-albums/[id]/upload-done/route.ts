@@ -2,6 +2,7 @@
  * POST /api/content-albums/[id]/upload-done  body = { ok, reused?, failed? }
  * อัปไฟล์เข้าอัลบั้มเสร็จ (งานเบื้องหลังฝั่งจอ) → แจ้งเตือนในกระดิ่ง/ศูนย์แจ้งเตือนของคนที่อัปเอง
  * (เห็นแม้ไปอยู่หน้าอื่นในระบบ · กดแล้วเปิดอัลบั้ม) · ใช้ของกลาง erp_notify · สิทธิ์ assets.upload
+ * + แจ้ง Discord เรื่อง 7 "อัปอัลบั้ม Content" (lib/discord-events-server · ปิด/เปิดที่ /admin/discord แท็บแจ้งเหตุการณ์)
  * ไม่ลง audit — ไฟล์แต่ละไฟล์ลงประวัติไว้แล้วตอนเพิ่ม (file_add)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -9,6 +10,7 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { isUuid } from "../../shared";
+import { notifyAlbumUploadDiscord } from "@/lib/discord-events-album-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,5 +37,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     p_link_url: `/master/assets?source=contents&album=${id}`, p_entity_type: "content_album", p_entity_id: id, p_priority: failed ? "high" : "normal",
   });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (ok > 0) await notifyAlbumUploadDiscord(admin, { albumId: id, album: name, userId: user.id, added: ok });
   return NextResponse.json({ data: { ok: true }, error: null });
 }

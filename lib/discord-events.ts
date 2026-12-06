@@ -53,21 +53,21 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
     sample: { product: "KCPB018", name: "กระเป๋าสตางค์หนังวัว", platforms: "Shopee, TikTok", by: "Patty" },
   },
   {
-    key: "calendar_due", no: 5, label: "ปฏิทิน: ใกล้ถึงวัน", where: "ปฏิทินคอนเทนต์ · แผนงาน", kind: "text", live: false,
+    key: "calendar_due", no: 5, label: "ปฏิทิน: ใกล้ถึงวัน", where: "ปฏิทินคอนเทนต์ · แผนงาน", kind: "text", live: true,
     vars: [V("item", "รายการ"), V("date", "วันที่"), V("days_left", "เหลือกี่วัน"), V("owner", "ผู้รับผิดชอบ"), V("link", "ลิงก์")],
     defaultTpl: "⏰ {item} — {days_left} ({date})\nผู้รับผิดชอบ {owner}\n🔗 {link}",
     sample: { item: "โพสต์ลดราคา 12.12", date: "12 ธ.ค.", days_left: "อีก 3 วัน", owner: "Mint" },
   },
   {
-    key: "calendar_posted", no: 6, label: "ปฏิทิน: โพสต์แล้ว", where: "ปฏิทินคอนเทนต์", kind: "text", live: false,
+    key: "calendar_posted", no: 6, label: "ปฏิทิน: โพสต์แล้ว", where: "ปฏิทินคอนเทนต์", kind: "text", live: true,
     vars: [V("title", "ชื่อโพสต์"), V("platform", "ช่องทาง"), V("time", "เวลา"), V("link", "ลิงก์")],
     defaultTpl: "📣 โพสต์แล้ว {title}\n{platform} · {time}\n🔗 {link}",
     sample: { title: "รีวิวกระเป๋ารุ่นใหม่", platform: "Facebook", time: "10:30" },
   },
   {
-    key: "content_album", no: 7, label: "Content: อัปอัลบั้ม", where: "คลังอัลบั้ม Content", kind: "text", live: false,
+    key: "content_album", no: 7, label: "Content: อัปอัลบั้ม", where: "คลังอัลบั้ม Content", kind: "text", live: true,
     vars: [V("album", "ชื่ออัลบั้ม"), V("brand", "แบรนด์"), V("count", "จำนวนรูป/วิดีโอ"), V("by", "คนอัป"), V("link", "ลิงก์")],
-    defaultTpl: "🖼️ อัลบั้มใหม่ {album} ({brand})\n{count} · อัปโดย {by}\n🔗 {link}",
+    defaultTpl: "🖼️ อัปอัลบั้ม {album} ({brand})\n{count} · อัปโดย {by}\n🔗 {link}",
     sample: { album: "KCPB018-1", brand: "Louis Montini", count: "12 รูป · 2 วิดีโอ", by: "Fah" },
   },
   {
