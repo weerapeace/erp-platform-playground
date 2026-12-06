@@ -179,6 +179,7 @@
 |---|---|
 | `lib/voice-code.ts` | ฟังรหัสจากเสียง (pure · เทสต์ `lib/__tests__/voice-code.test.ts`) |
 | `lib/mcp/erp-voice-tools-server.ts` | daily_briefing · search_erp · add_note · add_subtask · undo_last · send_to_me |
+| `lib/mcp/erp-status-tools-server.ts` | open_dashboard (เปิดหน้าสถานะแผนกบนแท็บ ERP ของผู้ใช้) · department_summary — ดู docs/dept-status.md |
 | `lib/record-version-round-server.ts` | ย้อนทั้งรอบ (ของกลาง · หน้าประวัติเวอร์ชัน + undo_last) |
 
 ## รอบ 8 — งานของ Eva (เจ้าของเลือก 2026-11-30: ข้อ 1 2 3 5 6 · สถานะตามสิทธิ์เดิม · Parent ใหม่ = ร่างให้คนตรวจ [ยังไม่ทำ รอ widget หน้าตรวจ])

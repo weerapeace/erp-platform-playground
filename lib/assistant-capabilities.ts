@@ -48,6 +48,8 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   get_content_album_images: { topic: "design", label: "ดูรูปในอัลบั้ม", example: "ขอรูปในอัลบั้มนี้" },
   daily_briefing: { topic: "briefing", label: "สรุปงานวันนี้", example: "สรุปงานวันนี้" },
   search_erp: { topic: "find", label: "ค้นทุกอย่างในระบบ", example: "หาใบสั่งซื้อร้านเจริญผล" },
+  open_dashboard: { topic: "briefing", label: "เปิดหน้าสถานะแผนกบนจอ (ออกแบบ · ผลิต · ขาย …)", example: "เช็คงานแผนกออกแบบให้หน่อย" },
+  department_summary: { topic: "briefing", label: "สรุปสถานะแผนกในแชต (เลยกำหนดก่อน)", example: "แผนกออกแบบมีงานเลยกำหนดกี่ใบ" },
   add_note: { topic: "task", label: "จดโน้ตในงาน/ใบออกแบบ", example: "จดในงาน CT-202611-0008 ว่ารอรูปจากโรงงาน", perm: "tasks.view" },
   add_subtask: { topic: "task", label: "เพิ่มงานย่อย", example: "เพิ่มงานย่อยถ่ายรูปสี Pink ให้มิ้นท์", perm: "tasks.view" },
   undo_last: { topic: "undo", label: "ย้อนสิ่งที่เพิ่งทำ (ภายใน 3 ชม.)", example: "ย้อนเมื่อกี้" },

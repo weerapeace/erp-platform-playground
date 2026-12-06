@@ -47,7 +47,7 @@ export const TASK_TOOLS = [
   {
     name: "list_tasks",
     title: "List work in progress (WIP)",
-    description: "Creative/product tasks like the WIP board. Readiness (product data completeness) is checked fresh for the shown tasks, and tasks come grouped: nearly_done / halfway / needs_a_lot / not_checked (no product linked), nearest-to-done first. Each row: task_no, title, readiness like '6/8', one line on what is missing, due text, erp_link. scope: 'mine' = tasks assigned to this user (if none, falls back to the whole board), 'wip' = queue + ready + in progress (default for admins), 'in_progress' = only in progress. Use get_task_readiness for the full plan of one task.",
+    description: "Creative/product tasks like the WIP board. Readiness (product data completeness) is checked fresh for the shown tasks, and tasks come grouped: nearly_done / halfway / needs_a_lot / not_checked (no product linked), nearest-to-done first. Each row: task_no, title, readiness like '6/8', one line on what is missing, due_date (YYYY-MM-DD or null), days_overdue (>0 = late, 0 = today, <0 = days left), due text, erp_link. scope: 'mine' = tasks assigned to this user (if none, falls back to the whole board), 'wip' = queue + ready + in progress (default for admins), 'in_progress' = only in progress. Use get_task_readiness for the full plan of one task.",
     inputSchema: {
       type: "object",
       properties: {
@@ -335,7 +335,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
         } catch { /* งานไหนเช็กไม่ได้ ใช้ค่าเดิมบนการ์ด */ }
       }));
     }
-    type Row = { task_no: string | null; task_id: string; title: string | null; status: string; brand: string | null; people: string[]; due_text: string; readiness: string; missing: string; erp_link: string; ratio: number; group: string };
+    type Row = { task_no: string | null; task_id: string; title: string | null; status: string; brand: string | null; people: string[]; due_date: string | null; days_overdue: number | null; due_text: string; readiness: string; missing: string; erp_link: string; ratio: number; group: string };
     const out: Row[] = top.map((r) => {
       const od = overdueDays(r.due_date);
       const f = fresh.get(r.id);
@@ -347,6 +347,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
         task_no: r.task_no, task_id: r.id, title: r.title, status: STATUS_TH[r.status] ?? r.status,
         brand: r.brand_id ? bName.get(r.brand_id) ?? null : null,
         people: (asg.get(r.id) ?? []).map((a) => a.label),
+        due_date: r.due_date ? r.due_date.slice(0, 10) : null, days_overdue: od,
         due_text: od == null ? "no due date" : od > 0 ? `${od} days overdue` : od === 0 ? "due today" : `in ${-od} days`,
         readiness: total ? `${done}/${total}` : "not checked yet",
         missing: f?.noProduct ? "no product (Parent SKU) linked to this task yet" : f ? (f.missing.length ? f.missing.join(", ") : "nothing — ready") : "not checked",

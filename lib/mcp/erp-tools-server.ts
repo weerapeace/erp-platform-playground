@@ -29,6 +29,7 @@ import { PARTNER_TOOLS, isPartnerTool, runPartnerTool } from "@/lib/mcp/erp-part
 import { CONTENT_EDIT_TOOLS, isContentEditTool, runContentEditTool } from "@/lib/mcp/erp-content-edit-tools-server";
 import { STOCK_TOOLS, isStockTool, runStockTool } from "@/lib/mcp/erp-stock-tools-server";
 import { DOC_TOOLS, isDocTool, runDocTool } from "@/lib/mcp/erp-doc-tools-server";
+import { STATUS_TOOLS, isStatusTool, runStatusTool } from "@/lib/mcp/erp-status-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
 import { jobBrief } from "@/lib/ai-connect-jobs";
 import { memoriesForAi } from "@/lib/assistant-memory-server";
@@ -130,7 +131,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...STATUS_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -450,11 +451,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isStatusTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
-    res = isPartnerTool(name) ? await runPartnerTool(ctx, name, args)
+    res = isStatusTool(name) ? await runStatusTool(ctx, name, args)
+      : isPartnerTool(name) ? await runPartnerTool(ctx, name, args)
       : isContentEditTool(name) ? await runContentEditTool(ctx, name, args)
       : isStockTool(name) ? await runStockTool(ctx, name, args)
       : isDocTool(name) ? await runDocTool(ctx, name, args)
@@ -475,7 +477,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   // ⚠️ Claude Code/Codex เอา structuredContent ไปแทนข้อความ+รูปที่ AI อ่าน → AI ไม่เห็นรูป/คำแนะนำ (เจอจริง 2026-11-30)
   if (res.structuredContent && ctx.token.client !== "claude_app") delete res.structuredContent;
   const brief: Record<string, unknown> = {};
-  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field", "department", "group_by", "rows"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {
