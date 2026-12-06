@@ -125,3 +125,15 @@ describe("จัดซื้อ — ageDays", () => {
     expect(ageDays(null)).toBeNull();
   });
 });
+
+describe("list_page_items — คำยาวสุดชนะ", () => {
+  const pages = [
+    { href: "/inventory", label: "คลังสินค้า/Stock", aliases: ["stock", "สต๊อก", "ติดลบ"] },
+    { href: "/inventory/count", label: "นับสต๊อก", aliases: ["stock count", "นับสต๊อก", "ตรวจนับ"] },
+  ];
+  it("นับสต๊อกค้าง → หน้านับ · สต๊อกติดลบ → หน้าคลัง", () => {
+    expect(matchStatusPage(pages, "นับสต๊อกค้าง")?.href).toBe("/inventory/count");
+    expect(matchStatusPage(pages, "สต๊อกติดลบตัวไหน")?.href).toBe("/inventory");
+    expect(matchStatusPage(pages, "stock count")?.href).toBe("/inventory/count");
+  });
+});

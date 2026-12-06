@@ -96,8 +96,18 @@ export function matchStatusPage<T extends { href: string; label: string; aliases
   if (!s) return null;
   const words = (p: T) => [p.href, p.label, ...p.aliases].map((w) => w.toLowerCase());
   return pages.find((p) => words(p).some((w) => w === s || sourceKeyOf(w) === sourceKeyOf(s)))
-    ?? pages.find((p) => words(p).some((w) => w.length >= 3 && (w.includes(s) || s.includes(w))))
-    ?? null;
+    ?? bestPartial(pages, words, s);
+}
+
+/** คำที่มีอยู่ในชื่อ — เลือกตัวที่คำตรงยาวที่สุด (กัน "นับสต๊อกค้าง" ไปตก "สต๊อก" แทน "นับสต๊อก") */
+function bestPartial<T>(pages: T[], words: (p: T) => string[], s: string): T | null {
+  let best: T | null = null, len = 0;
+  for (const p of pages) for (const w of words(p)) {
+    if (w.length < 3 || !(w.includes(s) || s.includes(w))) continue;
+    const l = Math.min(w.length, s.length);
+    if (l > len) { best = p; len = l; }
+  }
+  return best;
 }
 
 /** โหลดตัวเลขของหน้าเดียว (เรียงเลยกำหนดก่อน) */

@@ -30,6 +30,8 @@
 | /purchasing/po-list | purchase_orders_v2 ร่าง/สั่งแล้ว/รับบางส่วน + % รับจากบรรทัด | ผู้ขอซื้อ | expected_date | — |
 | /purchasing/receive | PO สั่งแล้ว/รับบางส่วน (inTotals:false) | ผู้ขอซื้อ | expected_date | — |
 | /purchasing/line-orders | purchase_order_captures pending (สิทธิ์ po.view) | — | — | — |
+| /inventory | erp_playground_stock_balances ติดลบ / จองเกินของที่มี (สิทธิ์ stock.view) · แบรนด์ = คลัง | — | — | — |
+| /inventory/count | erp_stock_counts status=counting | ผู้เปิดรอบ | — (อายุในชื่อ) | — |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
 
 ไม่ทำ: MRP (/master/material-requirements ตารางว่าง) · งานเหมา (= ใบจ่ายงานชุดเดียวกับบอร์ดจ่ายงาน) · การ์ด inTotals:false = ไม่นับในตัวเลขรวมแผนก
@@ -53,4 +55,5 @@ bulkDue รองรับ method / idInBody / extra / perm — ค่าเด�
 
 ## เครื่องมือ AI อ่านรายการ (2026-12-06)
 - `list_page_items` = รายการเต็มของหน้าเดียวที่มีตัวอ่าน (STATUS_SOURCES) + ตัวกรอง คน/สถานะ/เลยกำหนด/ไม่มีกำหนด — แทน list_* แยกทีละหน้าตามสเปก Part C (เพิ่มหน้า = เพิ่ม source + aliases ตัวเดียว ได้ทั้งหน้าจอและเครื่องมือ)
+- เลือกหน้าจากคำ: ตรงทั้งคำก่อน → คำที่อยู่ในชื่อ เลือกคำที่ยาวสุด
 - `list_material_shortages` = อันดับวัตถุดิบที่ขาด (lib/mo-material-readiness-server)

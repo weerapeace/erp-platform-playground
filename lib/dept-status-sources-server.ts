@@ -372,6 +372,65 @@ async function lineOrderCaptures({ admin }: { admin: Admin }): Promise<SourceRes
   return { counts: rows.length ? [{ key: "pending", label: "รอตรวจ", n: rows.length, tone: "warning" }] : [], rows, ownerKind: "assignee" };
 }
 
+// ── สต๊อก / คลัง (Part D) ─────────────────────────────────────
+
+const fmtQty = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH");
+async function warehouseNames(admin: Admin): Promise<Map<string, string>> {
+  const { data } = await admin.from("erp_playground_warehouses").select("id, code, name");
+  return new Map(((data ?? []) as { id: string; code: string | null; name: string | null }[]).map((w) => [w.id, w.name || w.code || ""]));
+}
+
+/** สต๊อกที่ต้องแก้ (ยอดคงเหลือกลาง erp_playground_stock_balances): ติดลบ · จองเกินของที่มี */
+async function stockProblems({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_playground_stock_balances")
+    .select("product_id, warehouse_id, qty_on_hand, qty_reserved, location_code")
+    .or("qty_on_hand.lt.0,qty_reserved.gt.0").limit(5000);
+  if (error) throw new Error(error.message);
+  type B = { product_id: string; warehouse_id: string; qty_on_hand: number | null; qty_reserved: number | null; location_code: string | null };
+  const bad = ((data ?? []) as B[]).filter((b) => (Number(b.qty_on_hand) || 0) < 0 || (Number(b.qty_reserved) || 0) > (Number(b.qty_on_hand) || 0));
+  const ids = [...new Set(bad.map((b) => b.product_id))];
+  const sku = new Map<string, { code: string; name: string | null }>();
+  for (let i = 0; i < ids.length; i += 300) {
+    const { data: sk } = await admin.from("skus_v2").select("id, code, name_th").in("id", ids.slice(i, i + 300));
+    for (const r of (sk ?? []) as { id: string; code: string; name_th: string | null }[]) sku.set(r.id, { code: r.code, name: r.name_th });
+  }
+  const wh = await warehouseNames(admin);
+  const rows: StatusRow[] = bad.map((b) => {
+    const on = Number(b.qty_on_hand) || 0, res = Number(b.qty_reserved) || 0;
+    const neg = on < 0;
+    const k = sku.get(b.product_id);
+    return {
+      id: `${b.product_id}:${b.warehouse_id}`, code: k?.code ?? null,
+      title: `${k?.name || k?.code || "(ไม่พบสินค้า)"} · คงเหลือ ${fmtQty(on)}${res ? ` · จอง ${fmtQty(res)}` : ""}`,
+      owner: null, status: neg ? "สต๊อกติดลบ" : "จองเกินของที่มี", statusKey: neg ? "negative" : "over_reserved", tone: neg ? "danger" : "warning",
+      due: null, daysOverdue: null, progress: null, href: "/inventory", brand: wh.get(b.warehouse_id) || null,
+    };
+  });
+  const n = (k: string) => rows.filter((r) => r.statusKey === k).length;
+  const counts: StatusCount[] = [
+    { key: "negative", label: "สต๊อกติดลบ", n: n("negative"), tone: "danger" as const },
+    { key: "over_reserved", label: "จองเกินของที่มี", n: n("over_reserved"), tone: "warning" as const },
+  ].filter((c) => c.n > 0);
+  return { counts, rows, ownerKind: "assignee", note: "นับต่อ สินค้า × คลัง · แบรนด์ = คลัง · ติดลบ = ตัดออกมากกว่าที่รับเข้า (มักเป็นวัตถุดิบที่ยังไม่ได้รับเข้าในระบบ)" };
+}
+
+/** รอบนับสต๊อกที่ยังเปิดอยู่ */
+async function stockCounts({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_stock_counts").select("id, count_no, warehouse_id, status, actor, created_at").eq("status", "counting").order("created_at").limit(500);
+  if (error) throw new Error(error.message);
+  const wh = await warehouseNames(admin);
+  const today = bkkToday();
+  const rows: StatusRow[] = ((data ?? []) as { id: string; count_no: string | null; warehouse_id: string | null; actor: string | null; created_at: string | null }[]).map((c) => {
+    const age = ageDays(c.created_at, today);
+    return {
+      id: c.id, code: c.count_no, title: `นับ${c.warehouse_id ? wh.get(c.warehouse_id) || "คลัง" : "คลัง"}${age !== null ? ` · เปิดมา ${age} วัน` : ""}`,
+      owner: c.actor || null, status: "กำลังนับ (ยังไม่ปรับยอด)", statusKey: "counting", tone: "info",
+      due: null, daysOverdue: null, progress: null, href: "/inventory/count", brand: null,
+    };
+  });
+  return { counts: rows.length ? [{ key: "counting", label: "กำลังนับ (ยังไม่ปรับยอด)", n: rows.length, tone: "info" }] : [], rows, ownerKind: "creator" };
+}
+
 export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/master/design-dashboard": { perm: "products.view", aliases: ["design sheet", "ใบงานออกแบบ", "ออกแบบ"], load: designSheets },
   "/master/manufacturing-orders": { aliases: ["mo", "manufacturing order", "ใบสั่งผลิต"], load: manufacturingOrders },
@@ -382,5 +441,7 @@ export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/purchasing/po-list": { aliases: ["po", "purchase order", "ใบสั่งซื้อ"], load: purchaseOrders },
   "/purchasing/receive": { aliases: ["receive", "รับของ", "รับสินค้า", "ของเข้า"], load: poReceiving },
   "/purchasing/line-orders": { perm: "po.view", aliases: ["line order", "คำสั่งซื้อจากไลน์", "ซื้อจากไลน์"], load: lineOrderCaptures },
+  "/inventory": { perm: "stock.view", aliases: ["stock", "สต๊อก", "สต็อก", "ติดลบ", "คลังสินค้า"], load: stockProblems },
+  "/inventory/count": { perm: "stock.view", aliases: ["stock count", "นับสต๊อก", "นับสต็อก", "ตรวจนับ"], load: stockCounts },
   "/master/material-readiness": { perm: "products.view", aliases: ["readiness", "material", "วัตถุดิบ", "ของขาด", "เตรียมของ"], load: materialReadiness },
 };
