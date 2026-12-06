@@ -7,6 +7,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import { PO_STATUS_LABEL } from "@/lib/po-status";
+import { taskAssigneesMap } from "@/lib/creative-tasks-server";
 import type { CanFn } from "@/lib/menu-pages-server";
 import { bkkToday, daysOverdue, stageProgress, toneFromColor, workflowProgress, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
@@ -431,6 +432,78 @@ async function stockCounts({ admin }: { admin: Admin }): Promise<SourceResult> {
   return { counts: rows.length ? [{ key: "counting", label: "กำลังนับ (ยังไม่ปรับยอด)", n: rows.length, tone: "info" }] : [], rows, ownerKind: "creator" };
 }
 
+// ── งาน WIP / คอนเทนต์ (Part D + จอทีวี) ─────────────────────────
+
+const TASK_STATUS: { key: string; label: string; tone: StatusCount["tone"] }[] = [
+  { key: "blocked", label: "ติดปัญหา", tone: "danger" },
+  { key: "revision", label: "ต้องแก้", tone: "danger" },
+  { key: "need_review", label: "รอตรวจ", tone: "warning" },
+  { key: "in_progress", label: "กำลังทำ", tone: "info" },
+  { key: "ready", label: "พร้อมทำ", tone: "neutral" },
+  { key: "backlog", label: "รอคิว", tone: "muted" },
+];
+/** งานสร้างสรรค์/สินค้าที่ยังไม่จบ (กระดาน WIP) — คนทำ = ผู้รับงาน (ตัวเดียวกับรายการงาน) · คืบหน้า = ความพร้อมสินค้า x/8 */
+async function creativeTasks({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_creative_tasks")
+    .select("id, task_no, title, status, due_date, readiness_done, readiness_total, brand:brands!brand_id(name)")
+    .eq("is_active", true).in("status", TASK_STATUS.map((s) => s.key)).limit(3000);
+  if (error) throw new Error(error.message);
+  type T = { id: string; task_no: string | null; title: string | null; status: string; due_date: string | null; readiness_done: number | null; readiness_total: number | null; brand: { name: string } | { name: string }[] | null };
+  const list = (data ?? []) as T[];
+  const asg = await taskAssigneesMap(admin, list.map((t) => t.id));
+  const today = bkkToday();
+  const rows: StatusRow[] = list.map((t) => {
+    const st = TASK_STATUS.find((s) => s.key === t.status)!;
+    const due = t.due_date ? t.due_date.slice(0, 10) : null;
+    return {
+      id: t.id, code: t.task_no, title: t.title || "(ไม่มีชื่อ)",
+      owner: joinOwners((asg.get(t.id) ?? []).map((a) => a.label)),
+      status: st.label, statusKey: t.status, tone: st.tone,
+      due, daysOverdue: daysOverdue(due, today),
+      progress: t.readiness_total ? Math.round(((t.readiness_done ?? 0) / t.readiness_total) * 100) : null,
+      href: `/tasks?task=${t.id}`, brand: one(t.brand)?.name ?? null,
+    };
+  });
+  const counts = TASK_STATUS.map((s) => ({ key: s.key, label: s.label, n: list.filter((t) => t.status === s.key).length, tone: s.tone })).filter((c) => c.n > 0);
+  return { counts, rows, ownerKind: "assignee", note: "คืบหน้า = ความพร้อมข้อมูลสินค้า (ผลตรวจล่าสุดบนการ์ด)" };
+}
+
+const POST_STATUS: Record<string, { label: string; tone: StatusCount["tone"] }> = {
+  draft: { label: "ร่าง (ยังไม่โพสต์)", tone: "neutral" },
+  ready: { label: "พร้อมโพสต์", tone: "info" },
+  scheduled: { label: "ตั้งเวลาแล้ว", tone: "info" },
+};
+/** โพสต์ในปฏิทินคอนเทนต์ที่ยังไม่ได้โพสต์ — กำหนด = วันที่ตั้งจะโพสต์ (เลยวันแล้วยังไม่โพสต์ = เลยกำหนด) */
+async function contentPosts({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_creative_content")
+    .select("id, content_no, title, status, scheduled_at, assignee_ids, created_by, brand:brands!brand_id(name)")
+    .eq("is_active", true).eq("is_template", false).in("status", Object.keys(POST_STATUS)).limit(3000);
+  if (error) throw new Error(error.message);
+  type P = { id: string; content_no: string | null; title: string | null; status: string; scheduled_at: string | null; assignee_ids: string[] | null; created_by: string | null; brand: { name: string } | { name: string }[] | null };
+  const list = (data ?? []) as P[];
+  const uids = [...new Set(list.flatMap((p) => (p.assignee_ids ?? []).length ? p.assignee_ids ?? [] : p.created_by ? [p.created_by] : []))];
+  const names = new Map<string, string>();
+  if (uids.length) {
+    const { data: us } = await admin.from("user_profiles").select("id, display_name, username").in("id", uids.slice(0, 1000));
+    for (const u of (us ?? []) as { id: string; display_name: string | null; username: string | null }[]) names.set(u.id, u.display_name || u.username || "");
+  }
+  const today = bkkToday();
+  const rows: StatusRow[] = list.map((p) => {
+    const st = POST_STATUS[p.status];
+    const due = p.scheduled_at ? new Date(new Date(p.scheduled_at).getTime() + 7 * 3600_000).toISOString().slice(0, 10) : null;
+    const who = (p.assignee_ids ?? []).length ? p.assignee_ids ?? [] : p.created_by ? [p.created_by] : [];
+    return {
+      id: p.id, code: p.content_no, title: p.title || "(ไม่มีชื่อ)",
+      owner: joinOwners(who.map((u) => names.get(u))),
+      status: st.label, statusKey: p.status, tone: st.tone,
+      due, daysOverdue: daysOverdue(due, today), progress: null,
+      href: `/tasks/content-calendar?content=${p.id}`, brand: one(p.brand)?.name ?? null,
+    };
+  });
+  const counts = Object.entries(POST_STATUS).map(([key, v]) => ({ key, label: v.label, n: list.filter((p) => p.status === key).length, tone: v.tone })).filter((c) => c.n > 0);
+  return { counts, rows, ownerKind: "assignee", note: "กำหนด = วันที่ตั้งจะโพสต์ · คน = ผู้รับผิดชอบโพสต์ (ไม่มี = ผู้สร้าง)" };
+}
+
 export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/master/design-dashboard": { perm: "products.view", aliases: ["design sheet", "ใบงานออกแบบ", "ออกแบบ"], load: designSheets },
   "/master/manufacturing-orders": { aliases: ["mo", "manufacturing order", "ใบสั่งผลิต"], load: manufacturingOrders },
@@ -443,5 +516,7 @@ export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/purchasing/line-orders": { perm: "po.view", aliases: ["line order", "คำสั่งซื้อจากไลน์", "ซื้อจากไลน์"], load: lineOrderCaptures },
   "/inventory": { perm: "stock.view", aliases: ["stock", "สต๊อก", "สต็อก", "ติดลบ", "คลังสินค้า"], load: stockProblems },
   "/inventory/count": { perm: "stock.view", aliases: ["stock count", "นับสต๊อก", "นับสต็อก", "ตรวจนับ"], load: stockCounts },
+  "/tasks": { perm: "tasks.view", aliases: ["task", "wip", "งาน wip", "งานทั้งหมด", "กระดานงาน"], load: creativeTasks },
+  "/tasks/content-calendar": { perm: "tasks.view", aliases: ["content calendar", "ปฏิทินคอนเทนต์", "โพสต์", "คอนเทนต์"], load: contentPosts },
   "/master/material-readiness": { perm: "products.view", aliases: ["readiness", "material", "วัตถุดิบ", "ของขาด", "เตรียมของ"], load: materialReadiness },
 };

@@ -13,9 +13,14 @@ type MenuRow = MenuRowLite & { sort_order?: number | null };
 
 /** หน้าในเมนูของแผนก ที่คนนี้เห็นได้ (ไม่ซ้ำลิงก์ · ข้ามหน้าสถานะเอง) */
 export async function deptMenuPages(dept: DeptDef, can: CanFn): Promise<MenuRow[]> {
-  if (!dept.appKeys.length) return [];
   const { rows, apps } = await loadMenuRegistry();
   const appByKey = new Map(apps.map((a) => [a.key, a]));
+  // แผนกที่ไม่มีแอปของตัวเอง แต่ชี้หน้าเดียว (เช่น ทีมโปรดักชัน = /tasks) → การ์ดเดียวของหน้านั้น (ถ้าคนนี้เห็นเมนูนั้น)
+  if (!dept.appKeys.length) {
+    const key = dept.page ? sourceKeyOf(dept.page) : "";
+    const row = key ? (rows as MenuRow[]).find((r) => sourceKeyOf(r.href ?? "") === key && menuAppsFor(r, can, appByKey)) : undefined;
+    return row ? [row] : [];
+  }
   const out: MenuRow[] = [];
   const seen = new Set<string>();
   for (const r of rows as MenuRow[]) {

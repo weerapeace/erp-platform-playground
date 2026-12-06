@@ -32,7 +32,11 @@
 | /purchasing/line-orders | purchase_order_captures pending (สิทธิ์ po.view) | — | — | — |
 | /inventory | erp_playground_stock_balances ติดลบ / จองเกินของที่มี (สิทธิ์ stock.view) · แบรนด์ = คลัง | — | — | — |
 | /inventory/count | erp_stock_counts status=counting | ผู้เปิดรอบ | — (อายุในชื่อ) | — |
+| /tasks | erp_creative_tasks (รอคิว…ติดปัญหา, สิทธิ์ tasks.view) | ผู้รับงาน (taskAssigneesMap) | due_date | — |
+| /tasks/content-calendar | erp_creative_content ร่าง/พร้อม/ตั้งเวลา | ผู้รับผิดชอบ (ไม่มี = ผู้สร้าง) | scheduled_at | — |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
+
+แผนกที่ไม่มีแอปของตัวเอง (DeptDef.page เช่น production-wip → /tasks) = การ์ดเดียวของหน้านั้น ถ้าคนนี้เห็นเมนู
 
 ไม่ทำ: MRP (/master/material-requirements ตารางว่าง) · งานเหมา (= ใบจ่ายงานชุดเดียวกับบอร์ดจ่ายงาน) · การ์ด inTotals:false = ไม่นับในตัวเลขรวมแผนก
 
