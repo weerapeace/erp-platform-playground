@@ -11,7 +11,8 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
-import { ALBUM_PRESETS_KEY, CAPTION_RULES_KEY, nextAlbumName, normalizeCaptionRules, normalizePresets, resolveCaptionRules } from "@/lib/caption-platform-rules";
+import { ALBUM_PRESETS_KEY, CAPTION_RULES_KEY, normalizeCaptionRules, normalizePresets, resolveCaptionRules } from "@/lib/caption-platform-rules";
+import { nextAlbumNameFor } from "../run-create";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -28,13 +29,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const overrides = normalizeCaptionRules(rawRules);
   const data: Record<string, unknown> = { rules: resolveCaptionRules(overrides), overrides, presets: normalizePresets(rawPresets) };
   const parent = (new URL(request.url).searchParams.get("parent") ?? "").trim();
-  if (/^[a-z0-9][a-z0-9_.-]{0,39}$/i.test(parent)) {
-    // ชื่ออัลบั้มอยู่ที่ asset_collections — นับทุกอัลบั้ม (Contents + SAMPLE · รวมที่ปิด/ลบแล้ว) ชื่อจึงไม่ชนกันข้ามสองเมนู (สเปก §11 ข้อ 5)
-    const admin = supabaseAdmin();
-    const { data: cols } = await admin.from("asset_collections").select("name, display_name").or(`name.ilike.${parent.replace(/[%_,()]/g, "")}-*,display_name.ilike.${parent.replace(/[%_,()]/g, "")}-*`).limit(1000);
-    const names = ((cols ?? []) as { name: string; display_name: string | null }[]).flatMap((r) => [r.name, r.display_name ?? ""]);
-    data.next_name = nextAlbumName(parent, names);
-  }
+  // นับทุกอัลบั้ม (Contents + SAMPLE · รวมที่ปิด/ลบแล้ว) ชื่อจึงไม่ชนกันข้ามสองเมนู — ตัวเดียวกับ Claude create_content_album
+  if (parent) { const n = await nextAlbumNameFor(supabaseAdmin(), parent); if (n) data.next_name = n; }
   return NextResponse.json({ data, can_manage: await canManage(request), error: null });
 }
 

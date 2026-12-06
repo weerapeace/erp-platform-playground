@@ -9,9 +9,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { writeAudit } from "@/lib/audit";
+import { runAlbumCreate } from "./run-create";
 import { loadContentAlbums } from "@/lib/content-albums-server";
-import { cleanAlbumFields, isUuid } from "./shared";
+import { isUuid } from "./shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,21 +32,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "assets.upload"); if (denied) return denied;
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-  if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "ต้องมีชื่ออัลบั้ม" }, { status: 400 });
-  const clean = cleanAlbumFields(body);
-  if ("error" in clean) return NextResponse.json({ error: clean.error }, { status: 400 });
-
-  const admin = supabaseAdmin();
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  const { data: col, error: colErr } = await admin.from("asset_collections")
-    .insert({ name: clean.collection.name, description: clean.collection.description ?? null }).select("id").single();
-  if (colErr || !col) return NextResponse.json({ error: `สร้างอัลบั้มไม่สำเร็จ: ${colErr?.message ?? ""}` }, { status: 500 });
-  const { error } = await admin.from("content_albums").insert({ id: col.id, ...clean.album, closed_at: null, created_by: user?.email ?? user?.id ?? null });
-  if (error) {
-    await admin.from("asset_collections").delete().eq("id", col.id);   // ไม่ให้เหลืออัลบั้มกลางลอย ๆ
-    return NextResponse.json({ error: `สร้างอัลบั้มไม่สำเร็จ: ${error.message}` }, { status: 500 });
-  }
-  await writeAudit(admin, { action: "create", entityType: "content_album", entityId: col.id as string, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { name: clean.collection.name, ...clean.album } });
-  const [created] = await loadContentAlbums(admin, { ids: [col.id as string] });
-  return NextResponse.json({ data: created ?? null, error: null });
+  // ตัวสร้างกลาง (หน้าเว็บ + Claude create_content_album ใช้ตัวเดียวกัน)
+  const r = await runAlbumCreate(supabaseAdmin(), body, { id: user?.id ?? null, name: user?.email ?? null });
+  if (r.error) return NextResponse.json({ error: r.error }, { status: r.status });
+  return NextResponse.json({ data: r.data ?? null, error: null });
 }

@@ -128,3 +128,9 @@ audit_logs entity `content_album`: create · update (เก่า→ใหม่
 - ป๊อปอัลบั้ม Contents: "ใช้ในงานออกแบบ: …"
 - Claude: `get_design_sheet` คืน `linked_albums` · `link_design_sheet_album` (พรีวิว → confirm → undo_last)
 - ข้อจำกัด: ใบงานเก็บสินค้าแค่ระดับรุ่น · ใบงานที่ยังไม่มีสินค้า (90/101 ณ 2026-12-06) ต้องใส่ Parent SKU ก่อน · รหัสที่ยังไม่สร้างเป็นสินค้าจริงเชื่อมไม่ได้
+
+## เครื่องมือ Claude: แคปชั่น + สร้างอัลบั้ม (2026-12-06 · สเปก §5 · checklist #12 #14)
+- `list_content_missing_captions(brand?, platform?)` — อัลบั้ม (ช่องทางที่ยังไม่มีโพสต์) + โพสต์ที่ยังไม่เผยแพร่ ที่ขาดแคปชั่น · สินค้า สี ราคา รูป · writing_guide ต่อช่องทาง (กฎ + ความจำชอบ/ไม่ชอบ + แคปชั่นเก่า)
+- `save_content_caption` — ทีละรายการ หรือ items[] ≤30 (คำสั่ง "สร้างแคปชั่นให้รายการที่ยังไม่มี") · พรีวิวการ์ดทุกรายการ → confirm ทั้งหมดหรือ only=[n] · บันทึกผ่าน runAlbumPatch / runContentPatch (ตัวเดียวกับหน้าเว็บ) · เก็บข้อความ+แฮชแท็ก แม่แบบ/ราคา/ลิงก์ต่อท้ายตอนโพสต์ · undo_last คืนค่าเดิม (ภายใน 3 ชม. ตามกติกากลาง)
+- `create_content_album(product, content_type?|platforms?, …)` — ชื่อ `<ParentSKU>-N` อัตโนมัติ (nextAlbumNameFor ใน app/api/content-albums/run-create.ts ตัวเดียวกับหน้าเว็บ) · undo_last = ถังขยะ (ถ้ายังไม่มีไฟล์)
+- โค้ด: lib/mcp/erp-caption-tools-server.ts (ลงทะเบียนผ่าน erp-content-edit-tools-server) · สร้างโพสต์จากอัลบั้ม = เครื่องมือของงานปฏิทิน (ไม่ทำซ้ำ)

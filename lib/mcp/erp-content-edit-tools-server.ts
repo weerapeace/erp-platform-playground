@@ -10,6 +10,7 @@ import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { runContentPatch } from "@/app/api/creative-content/[id]/run-patch";
 import { runAlbumPatch } from "@/app/api/content-albums/[id]/run-patch";
 import { linkSheetAlbum, loadAlbumProducts, saveAlbumProducts } from "@/lib/design-sheet-album-links-server";
+import { CAPTION_TOOLS, isCaptionTool, runCaptionTool, undoAlbumCreate, undoCaptionSave } from "@/lib/mcp/erp-caption-tools-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -45,6 +46,8 @@ export const CONTENT_EDIT_TOOLS = [
     inputSchema: { type: "object", properties: { sheet: { type: "string" }, album: { type: "string" }, op: { type: "string", enum: ["link", "unlink"] }, confirm: { type: "boolean" } }, required: ["sheet", "album", "op"], additionalProperties: false },
     annotations: { readOnlyHint: false },
   },
+  // ✍️ แคปชั่น + สร้างอัลบั้ม (lib/mcp/erp-caption-tools-server · สเปก §5 / checklist #12 #14)
+  ...CAPTION_TOOLS,
 ] as const;
 export type ContentEditToolName = (typeof CONTENT_EDIT_TOOLS)[number]["name"];
 export const isContentEditTool = (v: string): v is ContentEditToolName => CONTENT_EDIT_TOOLS.some((t) => t.name === v);
@@ -57,6 +60,7 @@ const pick = (raw: unknown, allow: readonly string[]) => {
 };
 
 export async function runContentEditTool(ctx: AiConnectCtx, name: ContentEditToolName, args: Record<string, unknown>): Promise<Result> {
+  if (isCaptionTool(name)) return runCaptionTool(ctx, name, args);   // ตรวจโหมดอ่านอย่างเดียวในตัวเอง (รายการขาดแคปชั่นอ่านได้)
   if (ctx.mode === "read") return err("This connection is read-only.");
   const actor = { id: ctx.user.id, email: ctx.user.name };
   if (name === "update_content_post") {
@@ -141,6 +145,8 @@ export async function runContentEditTool(ctx: AiConnectCtx, name: ContentEditToo
 }
 
 export async function undoContentEdit(ctx: AiConnectCtx, id: string | null, m: Record<string, unknown>): Promise<{ ok: boolean; note: string }> {
+  if (m.kind === "caption_save") return undoCaptionSave(ctx, m);
+  if (m.kind === "album_create") return undoAlbumCreate(ctx, id);
   if (!id) return { ok: false, note: "nothing to undo" };
   const before = (m.before && typeof m.before === "object" ? m.before : {}) as Record<string, unknown>;
   if (m.kind === "sheet_album_link") {   // เชื่อม/เลิกเชื่อมใบงาน ↔ อัลบั้ม: คืนสินค้าเดิมของอัลบั้ม
