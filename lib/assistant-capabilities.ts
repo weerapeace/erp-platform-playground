@@ -49,6 +49,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   list_content_plan: { topic: "design", label: "ดูงานประจำเดือน (วางแผน)", example: "เดือนนี้มีแบนเนอร์อะไรต้องทำ" },
   create_plan_task: { topic: "design", label: "สร้างงานจากรอบวางแผน", example: "สร้างงานแบนเนอร์เงินเดือนออกรอบ 25 นี้" },
   prepare_social_post: { topic: "design", label: "สั่งโพสต์ Facebook/Instagram (ส่งลิงก์หน้ายืนยัน · คนกดโพสต์เอง)", example: "โพสต์ Ma tote ลงเฟซกับไอจี พรุ่งนี้สองทุ่ม", perm: "tasks.edit" },
+  create_content_post: { topic: "design", label: "สร้างโพสต์ในปฏิทินคอนเทนต์ (ทั่วไป / จากอัลบั้ม) — ดูก่อน ยืนยันแล้วสร้าง ย้อนได้ 24 ชม.", example: "สร้างโพสต์ Ma tote จากอัลบั้มถ่ายธันวา ลงไอจี", perm: "tasks.create" },
   social_posts_today: { topic: "design", label: "วันนี้โพสต์อะไรไปแล้ว", example: "วันนี้ลงอะไรไปแล้วบ้าง" },
   cancel_social_post: { topic: "undo", label: "ยกเลิกคิวโพสต์ที่ยังไม่ถึงเวลา", example: "ยกเลิกคิวโพสต์ Ma tote", perm: "tasks.edit" },
   list_content_albums: { topic: "design", label: "ดูอัลบั้มคอนเทนต์", example: "อัลบั้มคอนเทนต์ JEAN10" },

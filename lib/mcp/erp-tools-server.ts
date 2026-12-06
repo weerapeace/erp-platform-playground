@@ -30,6 +30,7 @@ import { CONTENT_EDIT_TOOLS, isContentEditTool, runContentEditTool } from "@/lib
 import { STOCK_TOOLS, isStockTool, runStockTool } from "@/lib/mcp/erp-stock-tools-server";
 import { TREND_PLAN_TOOLS, isTrendPlanTool, runTrendPlanTool } from "@/lib/mcp/erp-trend-plan-tools-server";
 import { SOCIAL_POST_TOOLS, isSocialPostTool, runSocialPostTool } from "@/lib/mcp/erp-social-post-tools-server";
+import { CONTENT_CREATE_TOOLS, isContentCreateTool, runContentCreateTool } from "@/lib/mcp/erp-content-create-tools-server";
 import { DOC_TOOLS, isDocTool, runDocTool } from "@/lib/mcp/erp-doc-tools-server";
 import { STATUS_TOOLS, isStatusTool, runStatusTool } from "@/lib/mcp/erp-status-tools-server";
 import { loadJobs } from "@/lib/ai-connect-jobs-server";
@@ -133,7 +134,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS];
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
@@ -453,7 +454,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   let res: ToolResult;
   try {
@@ -463,6 +464,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
       : isStockTool(name) ? await runStockTool(ctx, name, args)
       : isTrendPlanTool(name) ? await runTrendPlanTool(ctx, name, args)
       : isSocialPostTool(name) ? await runSocialPostTool(ctx, name, args)
+      : isContentCreateTool(name) ? await runContentCreateTool(ctx, name, args)
       : isDocTool(name) ? await runDocTool(ctx, name, args)
       : isImageTool(name) ? await runImageTool(ctx, name, args)
       : isProductTool(name) ? await runProductTool(ctx, name, args)
