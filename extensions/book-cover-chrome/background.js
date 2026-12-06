@@ -33,7 +33,23 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== "use-cover") return;
-  await chrome.storage.session.set({ pick: { image: info.srcUrl ?? "", pageTitle: tab?.title ?? "", pageUrl: tab?.url ?? "", at: Date.now() } });
+  // ชื่อที่ติดมากับรูป (alt / ชื่อลิงก์รอบรูป) — ไว้จับคู่เล่มแบบฟรี
+  let alt = "";
+  if (tab?.id && info.srcUrl) {
+    try {
+      const [r] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [info.frameId ?? 0] },
+        args: [info.srcUrl],
+        func: (src) => {
+          const im = [...document.images].find((x) => (x.currentSrc || x.src) === src);
+          const a = im?.closest("a");
+          return (im?.alt || im?.title || a?.title || a?.getAttribute("aria-label") || a?.innerText || "").replace(/s+/g, " ").trim().slice(0, 160);
+        },
+      });
+      alt = r?.result ?? "";
+    } catch { /* หน้าที่ฉีดสคริปต์ไม่ได้ */ }
+  }
+  await chrome.storage.session.set({ pick: { image: info.srcUrl ?? "", alt, pageTitle: tab?.title ?? "", pageUrl: tab?.url ?? "", at: Date.now() } });
   await chrome.windows.create({ url: "popup.html?mode=pick", type: "popup", width: 420, height: 640 });
 });
 

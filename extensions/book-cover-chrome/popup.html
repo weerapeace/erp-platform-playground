@@ -40,13 +40,20 @@
         <div id="pTitle" class="title">กำลังอ่านหน้า…</div>
       </div>
     </div>
+    <div class="row">
+      <button id="pScan" title="รวมรูปในหน้านี้ที่น่าจะเป็นปก แล้วกดเลือก">หารูปในหน้านี้</button>
+      <button id="pPaste" title="คลิกขวาที่รูป > คัดลอกรูปภาพ แล้วกดปุ่มนี้ (หรือ Ctrl+V ในป๊อปนี้)">วางรูป (Ctrl+V)</button>
+    </div>
+    <div id="pGrid" class="grid" hidden></div>
+    <div id="pRead" class="read" hidden></div>
+    <button id="pAi" hidden>ให้ AI อ่านปกนี้ (~0.05 บาท)</button>
     <label class="mut" for="pBook">ใส่ให้เล่ม</label>
     <select id="pBook"></select>
     <input id="pFind" placeholder="ค้นเล่มอื่นในคลัง (พิมพ์ชื่อ/เลขเล่ม)">
     <div id="pState" class="msg"></div>
     <button id="pSave" class="pri" disabled>ใส่ปกให้เล่มนี้</button>
     <button id="pUndo" hidden>ย้อนกลับ</button>
-    <p class="mut small">คลิกขวาที่รูปไหนก็ได้ → "ใช้เป็นปกหนังสือ…" ใช้ได้กับทุกเว็บ</p>
+    <p class="mut small">คลิกขวาที่รูปไหนก็ได้ → "ใช้เป็นปกหนังสือ…" ใช้ได้กับทุกเว็บ · จับคู่จากชื่อหน้า/ชื่อรูปก่อน (ฟรี) ถ้าไม่เจอค่อยกดให้ AI อ่าน</p>
   </div>
 
   <div data-pane="series" hidden>

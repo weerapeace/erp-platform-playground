@@ -5,12 +5,14 @@
  *   POST { op: "resolve", url, title, series, volume } → { image, page_title, matched }  (ลิงก์หน้าสินค้า → รูปปก)
  *   POST { op: "save", id, cover:{url|data}, matched?, source_url?, page_title? } → { r2_key, before }
  *   POST { op: "undo", id, before }               → คืนปกเดิม
+ *   POST { op: "ai_read", image | image_url }     → { book: {title,series,volume,…} | null }  (กดเองเมื่อจับคู่ฟรีไม่เจอ · ~0.05 บาท)
  * ทางบันทึก = lib/book-cover-set-server.ts (ตัวเดียวกับป๊อปเติมปกเอง) · audit via "book-ext:*" + ชื่อเจ้าของรหัส
  * ⚠️ ห้ามใช้ guardApi ที่นี่ (ส่วนเสริมไม่มีคุกกี้) — ตรวจด้วย authenticateBookExt
  */
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateBookExt } from "@/lib/book-ext-auth-server";
 import { resolveCoverUrl, saveBookCover, undoBookCover } from "@/lib/book-cover-set-server";
+import { aiReadCover } from "@/lib/book-cover-ai-read-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;

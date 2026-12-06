@@ -6,6 +6,9 @@
  * 1. ปุ่มร้าน = เปิดหน้าค้นของร้านในแท็บใหม่ (ใส่ชื่อชุด+เล่มให้แล้ว) · ร้านเรียงตามที่กดบ่อย · ตั้งเพิ่ม/ลบร้านได้
  * 2. เอาปกกลับมา: ลากรูปมาวาง · คัดลอกรูปแล้ว Ctrl+V · วางลิงก์หน้าสินค้า/ลิงก์รูป (มือถือ: เลือกรูป หรือวางลิงก์)
  *    ลิงก์หน้าสินค้า → เซิร์ฟเวอร์อ่านชื่อ+ปก แล้วบอกว่าชื่อตรงกับเล่มไหม (ไม่ตรงยังใช้ได้ แต่มีป้ายเตือน)
+ * 2.1 อ่านว่าเป็นเล่มไหน (รูปที่วาง/เลือกเอง): ฟรีก่อน = ชื่อที่ติดมากับรูปตอนคัดลอกจากเว็บ (alt) / ชื่อไฟล์
+ *     → ไม่เจอค่อยกด "ให้ AI อ่าน" (~0.05 บาท · /api/book-library/read-photo) · ตรงเล่มอื่นในคิว = ปุ่ม "ใส่ให้เล่มนั้นแทน"
+ *     ตัวจับคู่ = lib/book-cover-match (กฎเดียวกับส่วนเสริม Chrome)
  * 3. ไล่ทีละเล่ม: บันทึกแล้วไปเล่มถัดไปเอง · Enter = บันทึก · ← → = เล่มก่อน/ถัดไป · ข้ามได้
  *
  * 2 แบบ:
@@ -27,6 +30,8 @@ import {
   resetCoverShops, saveCoverShops, shopSearchUrl, sortShopsByUse, type CoverShop,
 } from "@/lib/book-cover-shops";
 import { fileToCover } from "./cover-image";
+import { aiText, fileText, htmlImg, matchFromTexts } from "@/lib/book-cover-match";
+import { pickCoverDraft, type BookPhotoDraft } from "@/lib/book-photo";
 
 export type FillBook = { id?: string; title: string; series: string; volume: string; cover_r2_key?: string | null };
 /** ปกที่ได้ — data = รูปที่ย่อแล้ว (ลาก/วาง/เลือกไฟล์) · url = ลิงก์รูปภายนอก (จากลิงก์ที่วาง) */
@@ -71,7 +76,7 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
   const phone = useMediaQuery("(max-width: 767px)");
   const [idx, setIdx] = useState(start);
   const [cand, setCand] = useState<PickedCover | null>(null);
-  const [busy, setBusy] = useState<"read" | "save" | null>(null);
+  const [busy, setBusy] = useState<"read" | "save" | "ai" | null>(null);
   const [link, setLink] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState<Record<string, string>>({});   // id → r2 key ที่ใส่ในรอบนี้
@@ -80,11 +85,19 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
   const [editShops, setEditShops] = useState(false);
   const [uriOver, setUriOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  // ชื่อที่ติดมากับรูป (ฟรี) + ผล AI ของรูปที่วาง/เลือกเอง
+  const [hint, setHint] = useState("");
+  const [aiRead, setAiRead] = useState("");
+  const pasteHint = useRef<{ text: string; at: number }>({ text: "", at: 0 });
+  const keepCand = useRef(false);
 
   useEffect(() => { if (open) { setShops(loadCoverShops()); setUses(loadShopUses()); } }, [open]);
   useEffect(() => { if (open) { setIdx(Math.min(Math.max(0, start), Math.max(0, queue.length - 1))); setSaved({}); } }, [open, start, queue.length]);
   // เปลี่ยนเล่ม = ล้างปกที่ยังไม่บันทึก
-  useEffect(() => { setCand(null); setLink(""); setMsg(null); }, [idx]);
+  useEffect(() => {
+    if (keepCand.current) { keepCand.current = false; return; }   // "ใส่ให้เล่มนั้นแทน" = ย้ายเล่มโดยเก็บปกไว้
+    setCand(null); setLink(""); setMsg(null); setHint(""); setAiRead("");
+  }, [idx]);
 
   const book = queue[idx] ?? null;
   const q = book ? coverSearchText(book) : "";
@@ -98,6 +111,10 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
     setMsg(null);
     try {
       const data = await fileToCover(f);
+      const ph = pasteHint.current;
+      setHint((Date.now() - ph.at < 3000 ? ph.text : "") || fileText(f.name));
+      pasteHint.current = { text: "", at: 0 };
+      setAiRead("");
       setCand({ data, preview: data, matched: null, pageTitle: null });
     } catch (e) { setMsg((e as Error).message); }
   }, []);
@@ -143,7 +160,11 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
   useEffect(() => {
     if (!open) return;
     const onPaste = (e: ClipboardEvent) => {
-      if (e.defaultPrevented || typing(e.target) || (e.clipboardData?.files.length ?? 0) > 0) return;
+      if ((e.clipboardData?.files.length ?? 0) > 0) {   // วางรูป: เก็บชื่อที่ติดมากับรูป (alt) ไว้จับคู่ — ตัวรับรูป = useFileDrop
+        pasteHint.current = { text: htmlImg(e.clipboardData?.getData("text/html") ?? "").alt, at: Date.now() };
+        return;
+      }
+      if (e.defaultPrevented || typing(e.target)) return;
       const t = e.clipboardData?.getData("text/plain")?.trim() ?? "";
       if (!isUrl(t)) return;
       e.preventDefault();
@@ -153,6 +174,28 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
   }, [open, takeLink]);
+
+  // ── รูปที่วางเอง: เป็นเล่มไหน (ฟรีจากชื่อที่ติดมา → AI เมื่อกด)
+  const own = !!cand?.data;
+  const read = useMemo(() => (own
+    ? matchFromTexts([{ from: "AI อ่านจากปก", text: aiRead }, { from: "ชื่อที่ติดมากับรูป", text: hint }], queue)
+    : { books: [] as FillBook[], from: "", text: "" }), [own, aiRead, hint, queue]);
+  const readTop = (read.books[0] ?? null) as FillBook | null;
+  const readIdx = readTop ? queue.indexOf(readTop) : -1;
+  const readMatched: boolean | null = !own ? null : readIdx === idx ? true : (aiRead || hint) ? false : null;
+
+  const askAi = useCallback(async () => {
+    if (!cand?.data || busy) return;
+    setBusy("ai"); setMsg(null);
+    try {
+      const j = await post<{ books?: BookPhotoDraft[]; error: string | null }>("/api/book-library/read-photo", { image: cand.data });
+      if (j.error) { setMsg(j.error); return; }
+      setAiRead(aiText(pickCoverDraft(j.books ?? []) ?? {}) || "(อ่านชื่อไม่ออก)");
+    } catch (e) { setMsg((e as Error).message ?? "AI อ่านปกไม่สำเร็จ"); }
+    finally { setBusy(null); }
+  }, [cand, busy]);
+
+  const moveCandTo = (i: number) => { if (i < 0 || i === idx) return; keepCand.current = true; setIdx(i); };
 
   // ── บันทึก / ไปเล่มถัดไป
   const nextUnsaved = useCallback((from: number, done: Record<string, string>) => {
@@ -167,12 +210,12 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
 
   const save = useCallback(async () => {
     if (!book || !cand || busy) return;
-    if (pickMode) { onPick?.(cand); close(); return; }
+    if (pickMode) { onPick?.(cand.data ? { ...cand, matched: readMatched, pageTitle: read.text || null } : cand); close(); return; }
     if (!book.id) return;
     setBusy("save"); setMsg(null);
     try {
       const j = await post<{ r2_key?: string; before?: { cover_r2_key: string | null }; error: string | null }>("/api/book-library/set-cover", {
-        op: "save", id: book.id, matched: cand.matched, cover: cand.data ? { data: cand.data } : { url: cand.url },
+        op: "save", id: book.id, matched: cand.data ? readMatched : cand.matched, cover: cand.data ? { data: cand.data } : { url: cand.url },
       });
       if (j.error || !j.r2_key) { setMsg(j.error ?? "บันทึกไม่สำเร็จ"); return; }
       const id = book.id, before = j.before ?? { cover_r2_key: null };
@@ -191,7 +234,7 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
       else setIdx(nx);
     } catch (e) { setMsg((e as Error).message ?? "บันทึกไม่สำเร็จ"); }
     finally { setBusy(null); }
-  }, [book, cand, busy, pickMode, onPick, close, toast, onSaved, saved, nextUnsaved, idx, queue.length]);
+  }, [book, cand, busy, pickMode, onPick, close, toast, onSaved, saved, nextUnsaved, idx, queue.length, readMatched, read.text]);
 
   // Enter = บันทึก · ← → = เล่มก่อน/ถัดไป (ตอนไม่ได้พิมพ์ในช่อง)
   useEffect(() => {
@@ -322,7 +365,23 @@ export function CoverFillModal({ open, onClose, queue, start = 0, onSaved, onPic
               {msg ? <span className="text-rose-600">{msg}</span>
                 : cand?.matched === true ? <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">ชื่อตรง: {cand.pageTitle}</span>
                 : cand?.matched === false ? <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">ชื่อหน้าไม่ตรงกับเล่มนี้ ({cand.pageTitle}) — เช็กเลขเล่มก่อนบันทึก</span>
-                : cand ? <span className="text-slate-400">รูปที่วางเอง — ดูให้แน่ใจว่าเป็นเล่ม {book.volume || "นี้"}</span>
+                : cand && readMatched === true ? <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">ตรงกับเล่มนี้ (จาก{read.from}): {read.text}</span>
+                : cand && readTop && readIdx >= 0 ? (
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">ดูเหมือนเป็น{readTop.volume ? `เล่ม ${readTop.volume}` : readTop.title} (จาก{read.from})</span>
+                    <button onClick={() => moveCandTo(readIdx)} className="text-blue-600 hover:underline">ใส่ให้{readTop.volume ? `เล่ม ${readTop.volume}` : "เล่มนั้น"}แทน</button>
+                  </span>)
+                : cand ? (
+                  <span className="inline-flex flex-wrap items-center gap-1.5 text-slate-500">
+                    {aiRead ? <>AI อ่านได้: “{aiRead}” — ไม่ตรงเล่มในรายการ ดูให้แน่ใจว่าเป็นเล่ม {book.volume || "นี้"}</>
+                      : hint ? <>ชื่อที่ติดมา: “{hint}” — ไม่ตรงเล่มในรายการ</>
+                      : <>รูปนี้ไม่มีชื่อติดมา — ดูให้แน่ใจว่าเป็นเล่ม {book.volume || "นี้"}</>}
+                    {!aiRead && (
+                      <button onClick={() => void askAi()} disabled={!!busy} className="text-blue-600 hover:underline disabled:opacity-50">
+                        {busy === "ai" ? "AI กำลังอ่านปก…" : "ให้ AI อ่าน (~0.05 บาท)"}
+                      </button>
+                    )}
+                  </span>)
                 : <span className="text-slate-400">{phone ? "แอปร้าน: กดแชร์ > คัดลอกลิงก์ แล้ววางในช่องด้านบน" : "ยังไม่มีปกใหม่"}</span>}
             </div>
           </div>

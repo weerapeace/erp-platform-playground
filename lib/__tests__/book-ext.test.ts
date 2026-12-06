@@ -48,3 +48,47 @@ describe("ส่วนเสริมปกหนังสือ — จับ�
     expect(shopUrl(SHOPS[0], "ก ข")).toBe("https://www.naiin.com/search-result?title=%E0%B8%81%20%E0%B8%82");
   });
 });
+
+describe("อ่านว่าเป็นเล่มไหน (ฟรีจากข้อความ · ผล AI)", () => {
+  const lib = [
+    { id: "7", title: "ดาบพิฆาตอสูร เล่ม 7", series: "ดาบพิฆาตอสูร", volume: "7", has_cover: false },
+    { id: "17", title: "ดาบพิฆาตอสูร เล่ม 17", series: "ดาบพิฆาตอสูร", volume: "17", has_cover: false },
+    { id: "95", title: "ดาบพิฆาตอสูร เล่ม 95", series: "ดาบพิฆาตอสูร", volume: "95", has_cover: false },
+  ];
+  it("เลขเล่มที่บอกชัด ชนะเลขอื่นในข้อความ · เลขไทยได้ · Vol.07 ได้", async () => {
+    const { explicitVol, bestBooks } = await import("../../extensions/book-cover-chrome/match.js");
+    expect(explicitVol("ดาบพิฆาตอสูร เล่ม 7 NEW EDITION ราคา 95")).toBe("7");
+    expect(explicitVol("Kimetsu Vol. 07")).toBe("7");
+    expect(explicitVol("ดาบพิฆาตอสูร เล่ม ๑๗")).toBe("17");
+    expect(explicitVol("ดาบพิฆาตอสูร")).toBe("");
+    expect(bestBooks("ดาบพิฆาตอสูร เล่ม 7 ราคา 95 บาท", lib).map((b) => b.id)).toEqual(["7"]);
+    expect(bestBooks("ดาบพิฆาตอสูร เล่ม ๑๗", lib).map((b) => b.id)).toEqual(["17"]);
+  });
+  it("ไล่แหล่งข้อความตามลำดับ ใช้แหล่งแรกที่เจอ", async () => {
+    const { matchFromTexts, aiText } = await import("../../extensions/book-cover-chrome/match.js");
+    const r = matchFromTexts([{ from: "AI", text: "" }, { from: "ชื่อรูป", text: "ปกหนังสือ" }, { from: "ชื่อหน้า", text: "ดาบพิฆาตอสูร เล่ม 17" }], lib);
+    expect(r.from).toBe("ชื่อหน้า");
+    expect(r.books[0].id).toBe("17");
+    expect(matchFromTexts([{ from: "x", text: "วันพีช เล่ม 7" }], lib).books).toEqual([]);
+    expect(aiText({ title: "ดาบพิฆาตอสูร 7", series: "ดาบพิฆาตอสูร", volume: "7" })).toBe("ดาบพิฆาตอสูร เล่ม 7 · ดาบพิฆาตอสูร 7");
+    expect(matchFromTexts([{ from: "AI", text: aiText({ title: "", series: "ดาบพิฆาตอสูร", volume: "7" }) }], lib).books[0].id).toBe("7");
+  });
+  it("คลิปบอร์ด HTML → ลิงก์รูป + alt · ชื่อไฟล์ทั่วไปไม่นับ", async () => {
+    const { htmlImg, fileText } = await import("../../extensions/book-cover-chrome/match.js");
+    expect(htmlImg(`<meta charset="utf-8"><img src="https://x.com/a.jpg?v=1&amp;w=2" alt="ดาบพิฆาตอสูร เล่ม 7"/>`))
+      .toEqual({ src: "https://x.com/a.jpg?v=1&w=2", alt: "ดาบพิฆาตอสูร เล่ม 7" });
+    expect(htmlImg(`<img src='https://x.com/b.png'>`)).toEqual({ src: "https://x.com/b.png", alt: "" });
+    expect(htmlImg("")).toEqual({ src: "", alt: "" });
+    expect(fileText("image.png")).toBe("");
+    expect(fileText("IMG_20261206_1234.jpg")).toBe("");
+    expect(fileText("ภาพหน้าจอ 2026-12-06 101010.png")).toBe("");
+    expect(fileText("ดาบพิฆาตอสูร_เล่ม_7.jpg")).toBe("ดาบพิฆาตอสูร เล่ม 7");
+  });
+  it("AI เจอหลายเล่มในรูป → เลือกหน้าปกที่มั่นใจสุด", async () => {
+    const { pickCoverDraft } = await import("@/lib/book-photo");
+    const d = (o: Record<string, unknown>) => ({ title: "", series: "", volume: "", author: "", kind: "cover", confidence: 0.5, box: null, photo: 0, ...o }) as never;
+    expect(pickCoverDraft([])).toBeNull();
+    expect(pickCoverDraft([d({ title: "" })])).toBeNull();
+    expect(pickCoverDraft([d({ title: "A", kind: "spine", confidence: 0.99 }), d({ title: "B", confidence: 0.6 })])?.title).toBe("B");
+  });
+});

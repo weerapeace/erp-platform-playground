@@ -129,3 +129,10 @@ export function findExisting<B extends { title: string; series: string; volume: 
   }
   return null;
 }
+
+/** หลายเล่มในรูป (เช่นรูปมีปกอื่นติดมา) → เล่มที่เป็นหน้าปก + มั่นใจสุด */
+export function pickCoverDraft(drafts: BookPhotoDraft[]): BookPhotoDraft | null {
+  const named = drafts.filter((d) => d.title || d.series);
+  if (!named.length) return null;
+  return [...named].sort((a, b) => (b.kind === "cover" ? 1 : 0) - (a.kind === "cover" ? 1 : 0) || b.confidence - a.confidence)[0];
+}

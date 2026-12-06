@@ -1,12 +1,28 @@
 {
   "manifest_version": 3,
   "name": "ERP ปกหนังสือ",
-  "version": "1.0.0",
-  "description": "ส่งปกหนังสือจากร้านออนไลน์เข้าคลังหนังสือ ERP — กดเดียวจากหน้าสินค้า · คลิกขวาที่รูป · หาให้ทั้งชุด",
-  "icons": { "128": "icon.png" },
-  "action": { "default_popup": "popup.html", "default_title": "ส่งปกเข้าคลังหนังสือ", "default_icon": "icon.png" },
-  "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["storage", "contextMenus", "activeTab", "scripting", "tabs"],
+  "version": "1.1.0",
+  "description": "ส่งปกหนังสือจากร้านออนไลน์เข้าคลังหนังสือ ERP — กดเดียวจากหน้าสินค้า · หารูปในหน้า · วางรูป · คลิกขวาที่รูป · หาให้ทั้งชุด",
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ส่งปกเข้าคลังหนังสือ",
+    "default_icon": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "activeTab",
+    "scripting",
+    "tabs",
+    "clipboardRead"
+  ],
   "host_permissions": [
     "https://isgtrading.com/*",
     "https://*.isgtrading.com/*",
@@ -27,7 +43,9 @@
         "https://erp-platform-playground.vercel.app/*",
         "http://localhost/*"
       ],
-      "js": ["erp-bridge.js"],
+      "js": [
+        "erp-bridge.js"
+      ],
       "run_at": "document_idle"
     }
   ]

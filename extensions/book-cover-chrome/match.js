@@ -19,7 +19,53 @@ export function titleAccepts(cand, expected, volume) {
   if (!ok) return false;
   const v = String(volume ?? "").trim().replace(/[^\d]/g, "");
   if (!v) return true;
-  return new RegExp(`(^|[^0-9])${v}([^0-9]|$)`).test(String(cand));
+  // ข้อความบอกเลขเล่มชัด ("เล่ม 7" · "Vol.7") = ต้องตรงเลขนั้น (กัน "เล่ม 7 … ราคา 95" ไปตรงเล่ม 95)
+  const ex = explicitVol(cand);
+  if (ex) return ex === String(Number(v));
+  return new RegExp(`(^|[^0-9])${v}([^0-9]|$)`).test(arabic(cand));
+}
+
+const THAI_DIGITS = "๐๑๒๓๔๕๖๗๘๙";
+const arabic = (s) => String(s ?? "").replace(/[๐-๙]/g, (d) => String(THAI_DIGITS.indexOf(d)));
+
+/** เลขเล่มที่ข้อความบอกชัด ("เล่ม 7" · "Vol. 07" · "#7" · เลขไทย) → "7" | "" */
+export function explicitVol(text) {
+  const m = /(?:เล่ม(?:ที่)?|vol(?:ume)?\.?|#)\s*0*(\d{1,4})(?!\d)/i.exec(arabic(text));
+  return m ? String(Number(m[1])) : "";
+}
+
+/**
+ * ข้อความหลายแหล่ง (ชื่อรูป → ชื่อหน้าเว็บ → ผล AI …) → เล่มในคลังที่ตรง จากแหล่งแรกที่เจอ
+ * texts = [{ from: "ชื่อรูป", text }] · คืน { books, from, text } (ไม่เจอ = books ว่าง)
+ */
+export function matchFromTexts(texts, books) {
+  for (const t of texts) {
+    const text = String(t?.text ?? "").trim();
+    if (!text) continue;
+    const hit = bestBooks(text, books);
+    if (hit.length) return { books: hit, from: t.from, text };
+  }
+  return { books: [], from: "", text: "" };
+}
+
+/** ผล AI อ่านปก {title, series, volume} → ข้อความไว้จับคู่ */
+export const aiText = (d) =>
+  [d?.series && d?.volume ? `${d.series} เล่ม ${d.volume}` : "", d?.title ?? ""].filter(Boolean).join(" · ");
+
+const unEsc = (s) => s.replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** HTML ในคลิปบอร์ด (คลิกขวา > คัดลอกรูปภาพ จากเว็บ) → { src, alt } ของรูปแรก */
+export function htmlImg(html) {
+  const tag = /<img\b[^>]*>/i.exec(String(html ?? ""))?.[0] ?? "";
+  const attr = (n) => { const m = new RegExp(`\\s${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag); return m ? unEsc(m[1] ?? m[2] ?? "") : ""; };
+  return { src: attr("src"), alt: (attr("alt") || attr("title")).trim() };
+}
+
+/** ชื่อไฟล์รูป → ข้อความไว้จับคู่ (ชื่อทั่วไปอย่าง image.png / IMG_1234 / ภาพหน้าจอ = "") */
+export function fileText(name) {
+  const base = String(name ?? "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[_]+/g, " ").trim();
+  if (!base || /^(image|img|photo|screenshot|screen shot|ภาพหน้าจอ|unnamed|download|pxl|dsc|รูปภาพ)?[\s\d\-()]*$/i.test(base)) return "";
+  return base;
 }
 
 /** ชื่อหลักของเล่ม: ชุด หรือชื่อเรื่องที่ตัด "เล่ม N" ออก */
