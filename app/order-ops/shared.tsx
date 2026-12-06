@@ -50,15 +50,8 @@ export async function opsJson<T = Record<string, unknown>>(url: string, init?: R
 export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trialCount: number; /** สวิตช์โหมดทดลอง (หน้าตั้งค่า › ย้ายข้อมูลจากแอปเก่า) — ปิด + ไม่มีรายการทดลองค้าง = ไม่โชว์แถบ */ trialMode?: boolean; onChanged: () => void }) {
   const toast = useToast();
   const canManage = usePermission("order_ops.manage");
-  const canEdit = usePermission("order_ops.edit");
   const [busy, setBusy] = useState(false);
 
-  const seed = async () => {
-    setBusy(true);
-    try { await opsJson("/api/order-ops", { method: "POST", body: JSON.stringify({ action: "seed_trial" }) }); toast.success("ใส่ข้อมูลตัวอย่างแล้ว"); onChanged(); }
-    catch (e) { toast.error((e as Error).message); }
-    finally { setBusy(false); }
-  };
   const clear = async () => {
     const ok = await askConfirm({ title: "ล้างข้อมูลทดลองทั้งหมด?", message: `ย้ายรายการที่ติดป้าย "ทดลอง" ${trialCount} รายการลงถังขยะ (ทั้งคำสั่งพิเศษ รอของ ซ่อม/คืน) · กู้คืนได้จากถังขยะ · ข้อมูลจริงไม่ถูกแตะ`, confirmText: "ล้างข้อมูลทดลอง", variant: "danger" });
     if (!ok) return;
@@ -80,9 +73,10 @@ export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trial
       <Icon name="flask" className="h-4 w-4 shrink-0" />
       {!trialMode ? <span className="min-w-0 flex-1">ใช้งานจริงแล้ว (ปิดโหมดทดลอง) — ยังมีรายการทดลองค้าง {trialCount} รายการ ล้างทิ้งได้</span> : (
       <span className="min-w-0 flex-1">
-        <b className="font-semibold">โหมดทดลอง</b> — ยังไม่ได้เริ่มใช้จริง (ย้ายข้อมูลจากแอปเก่าที่ ตั้งค่า) · ปุ่มรับเข้าสต๊อกยังไม่แตะสต๊อกจริง · รายการที่สร้างตอนนี้ติดป้าย "ทดลอง"
+        <b className="font-semibold">ยังเป็นระบบทดลอง</b> — ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย "ทดลอง"
       </span>)}
-      {canEdit && trialMode && trialCount === 0 && <button disabled={busy} onClick={seed} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ใส่ข้อมูลตัวอย่าง</button>}
+      {/* ปุ่ม "ใส่ข้อมูลตัวอย่าง" เอาออกแล้ว (สเปก 6 ธ.ค. 2.1) · ปุ่มย้ายข้อมูลพาไปหัวข้อในตั้งค่าตรง ๆ (ข้อ 1.1) */}
+      {canManage && trialMode && <a href="/order-ops/instructions?s=settings#migrate" className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100">ไปหน้าย้ายข้อมูล</a>}
       {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ล้างข้อมูลทดลอง ({trialCount})</button>}
     </div>
   );

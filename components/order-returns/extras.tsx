@@ -66,7 +66,7 @@ export function RefundRequests({ onLinked }: { onLinked: () => void }) {
   return (
     <div className="space-y-2">
       <p className="text-xs text-slate-500">
-        เมลคำขอคืนเงิน/คืนสินค้าของ Shopee บอกแค่ "เลขคำขอ" 15 ตัว ไม่บอกเลขออเดอร์ — ใบที่ระบบผูกเองได้อยู่ในรายการแล้ว · ที่เหลือ {rows.length} คำขอ กด "ผูกออเดอร์" แล้วใส่เลขออเดอร์
+        ใช้เฉพาะร้านที่ยังไม่ต่อ Shopee API (ตอนนี้ = IG International) · ร้านที่ต่อ API แล้วดูการคืนจากสถานะออเดอร์ในแท็บ "ออเดอร์ยกเลิก/คืน" · เมลบอกแค่ "เลขคำขอ" 15 ตัว ไม่บอกเลขออเดอร์ — ที่เหลือ {rows.length} คำขอ กด "ผูกออเดอร์" แล้วใส่เลขออเดอร์
       </p>
       <MiniTable<Refund> rows={rows} columns={columns} rowKey={(x) => x.id} searchText={(x) => `${x.ref ?? ""} ${x.shop ?? ""}`} searchPlaceholder="ค้นเลขคำขอ" countUnit="คำขอ" emptyText="ผูกครบแล้ว ไม่มีคำขอค้าง" />
     </div>

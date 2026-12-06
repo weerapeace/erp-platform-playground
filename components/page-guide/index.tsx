@@ -102,7 +102,8 @@ export function PageGuideLayer({ state, bottomOffset = false }: { state: PageGui
           </div>
           <div className="mt-3 flex items-center gap-2">
             <button type="button" onClick={finish} className="h-8 rounded-lg px-2 text-xs text-slate-500 hover:bg-slate-100">ข้าม</button>
-            <button type="button" onClick={() => { setStep(null); setModal(true); }} className="h-8 rounded-lg px-2 text-xs text-indigo-600 hover:bg-indigo-50">อ่านทั้งหมด</button>
+            {/* กด "อ่านทั้งหมด" = นับว่าดูแล้วด้วย (เดิมจดเฉพาะ ข้าม/เข้าใจแล้ว → เปิดหน้าใหม่เด้งซ้ำ · สเปก 6 ธ.ค. 3.1) */}
+            <button type="button" onClick={() => { finish(); setModal(true); }} className="h-8 rounded-lg px-2 text-xs text-indigo-600 hover:bg-indigo-50">อ่านทั้งหมด</button>
             {step! > 0 && <button type="button" onClick={() => setStep(step! - 1)} className="ml-auto h-8 rounded-lg border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">ก่อนหน้า</button>}
             <button type="button" onClick={() => (step! >= steps.length - 1 ? finish() : setStep(step! + 1))}
               className={`${step! > 0 ? "" : "ml-auto "}h-8 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-700`}>

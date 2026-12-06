@@ -149,6 +149,46 @@ export function daysSince(iso: string | null | undefined, now = Date.now()): num
 /** ของยังไม่กลับเกินกำหนด → ป้ายแดง */
 export const isOverdue = (bucket: ReturnBucket, days: number | null, alertDays: number) => bucket === "waiting" && days != null && days >= alertDays;
 
+/** สีอายุเรื่องที่ยังเปิด (สเปก 6 ธ.ค. ข้อ A): เหลือง = เกินวันเตือน (ตั้งได้ ค่าเริ่ม 10) · แดง = 30 วันขึ้นไป */
+export const AGE_RED_DAYS = 30;
+export function ageTone(bucket: ReturnBucket, days: number | null, alertDays: number): "red" | "amber" | null {
+  if (bucket !== "waiting" || days == null) return null;
+  if (days >= Math.max(AGE_RED_DAYS, alertDays)) return "red";
+  if (days >= alertDays) return "amber";
+  return null;
+}
+
+/** ออเดอร์ทดสอบ (เช่น LINE OA ชื่อ "ทดสอบ") — ซ่อนจากรายการเป็นค่าเริ่ม (สเปก 6 ธ.ค. ข้อ C) */
+export function isTestOrder(o: { customer_name?: string | null; note?: string | null }): boolean {
+  const n = String(o.customer_name ?? "").trim();
+  return /ทดสอบ/.test(n) || /^test$/i.test(n) || /^\[?ทดสอบ\]?/.test(String(o.note ?? "").trim());
+}
+
+/** แปลเหตุยกเลิกจากร้าน (Shopee/TikTok ส่งมาเป็นอังกฤษ) เป็นภาษาไทย (สเปก 6 ธ.ค. ข้อ D) — ไม่รู้จัก = คืนตามเดิม */
+const SHOP_REASON_TH: [RegExp, string][] = [
+  [/^modify existing order|^need to modify order|change colou?r or size/i, "ลูกค้าขอแก้ออเดอร์ (สี/ไซซ์/ที่อยู่/โค้ด)"],
+  [/^unpaid order/i, "ลูกค้าไม่ชำระเงิน"],
+  [/change of mind/i, "ลูกค้าเปลี่ยนใจ"],
+  [/^others?$/i, "อื่น ๆ"],
+  [/voucher code/i, "ลูกค้าขอใส่/เปลี่ยนโค้ดส่วนลด"],
+  [/don'?t want to buy anymore/i, "ลูกค้าไม่ต้องการแล้ว"],
+  [/change delivery address/i, "ลูกค้าขอเปลี่ยนที่อยู่จัดส่ง"],
+  [/seller did not ship/i, "ร้านไม่ได้ส่งของ (เกินกำหนดส่ง)"],
+  [/found cheaper/i, "ลูกค้าเจอที่อื่นถูกกว่า"],
+  [/failed delivery|package delivery failed/i, "ส่งไม่สำเร็จ"],
+  [/out of stock/i, "ของหมด"],
+  [/seller is not responsive/i, "ลูกค้าบอกว่าร้านไม่ตอบ"],
+  [/parcel lost in transit/i, "พัสดุหายระหว่างขนส่ง (ร้านได้เงินชดเชยแล้ว)"],
+  [/payment procedure too troublesome/i, "ลูกค้าบอกว่าจ่ายเงินยุ่งยาก"],
+  [/need (the )?product faster|want to receive faster/i, "ลูกค้าอยากได้ของเร็วขึ้น"],
+];
+export function thaiShopReason(v: string | null | undefined): string | null {
+  const s = String(v ?? "").trim();
+  if (!s) return null;
+  for (const [re, th] of SHOP_REASON_TH) if (re.test(s)) return th;
+  return s;
+}
+
 // ───────── เลขคำขอคืนเงินจากเมล Shopee (ข้อเสนอ 3) ─────────
 
 /** เลขคำขอคืนเงิน Shopee = 15 ตัว (ตัวเลข+อักษร เช่น 2611280GSTQC3KM) · เลขออเดอร์ = 14 ตัว */

@@ -62,6 +62,36 @@ export function shopBrand(shops: readonly ShopRule[], platform: string, shopName
   return hit ? { known: true, brand_id: hit.brand_id || null } : { known: false, brand_id: null };
 }
 
+/* ───── คำขอคืนเงินจากเมล: ใช้เฉพาะร้านที่ยังไม่ต่อ API (เจ้าของตัดสินใจ 2026-12-06 สเปก 3.2 — ตอนนี้ = Shopee IG International) ─────
+ * ร้านที่ต่อ API แล้วรู้การคืนจากสถานะออเดอร์อยู่แล้ว → เมลคืนเงินของร้านนั้นไม่นับ/ไม่เก็บ (ตัดสินจากการเชื่อมต่อ ไม่ใช่ชื่อร้าน)
+ * จับชื่อร้านแบบหลวม (ไม่สนช่องว่าง/ตัวพิมพ์/เครื่องหมาย) เพราะเมลเขียนชื่อร้านหลายแบบ เช่น "IG International Shop" / "iginternational" */
+const looseName = (x: unknown) => String(x ?? "").toLowerCase().replace(/[^a-z0-9ก-๙]/g, "");
+export function shopBrandLoose(shops: readonly ShopRule[], shopName: string | null): string | null {
+  const n = looseName(shopName);
+  if (!n) return null;
+  const hit = shops.find((s) => s?.brand_id && looseName(s.match) && n.includes(looseName(s.match)));
+  return hit?.brand_id ?? null;
+}
+/** แบรนด์ที่ต่อ API ของแพลตฟอร์มนั้นแล้ว (stage connected) */
+export async function apiConnectedBrands(admin: Admin, platformCode: string): Promise<Set<string>> {
+  const { data: plat } = await admin.from("erp_platforms").select("id").eq("code", platformCode).maybeSingle();
+  if (!plat) return new Set();
+  const { data } = await admin.from("platform_credentials").select("brand_id, meta").eq("platform_id", (plat as { id: string }).id);
+  return new Set(((data ?? []) as { brand_id: string | null; meta: { stage?: string } | null }[]).filter((r) => r.brand_id && r.meta?.stage === "connected").map((r) => r.brand_id as string));
+}
+/** ขอบเขตเมลคืนเงิน: allow(ชื่อร้านในเมล) = นับไหม · brands = ชื่อแบรนด์ที่ยังใช้เมล (ไว้ขึ้นชื่อแท็บ) · ไม่ได้ตั้งร้านไว้เลย = นับทุกเมล (แบบเดิม) */
+export async function emailRefundScope(admin: Admin): Promise<{ allow: (shopName: string | null) => boolean; brands: string[] }> {
+  const [settings, connected] = await Promise.all([loadEmailSettings(admin), apiConnectedBrands(admin, "shopee")]);
+  const shops = settings.shops.filter((s) => s && String(s.match ?? "").trim() && s.brand_id);
+  if (!shops.length) return { allow: () => true, brands: [] };
+  const emailBrandIds = [...new Set(shops.map((s) => s.brand_id as string).filter((b) => !connected.has(b)))];
+  const { data: brands } = emailBrandIds.length ? await admin.from("brands").select("id, name").in("id", emailBrandIds) : { data: [] };
+  return {
+    allow: (shopName) => { const b = shopBrandLoose(shops, shopName); return !!b && !connected.has(b); },
+    brands: ((brands ?? []) as { name: string | null }[]).map((b) => b.name ?? "").filter(Boolean),
+  };
+}
+
 /** รหัสรุ่นที่ปลอดภัยพอจะใส่ในตัวกรองของฐานข้อมูล */
 const safeModel = (m: string | null) => (m && /^[A-Z0-9-]{3,30}$/.test(m) ? m : null);
 
@@ -212,6 +242,9 @@ export async function processParsed(
   if (!platformId) return res("attention", `ไม่พบแพลตฟอร์ม ${p.platform} ในระบบ`);
 
   if (p.kind === "return_requested") {
+    // ร้านที่ต่อ API แล้ว (เช่น Shopee Louis Montini) รู้การคืนจากสถานะออเดอร์ → ไม่เก็บเมลคืนเงิน (สเปก 6 ธ.ค. 3.2 · ใช้เมลเฉพาะร้านที่ยังไม่ต่อ API)
+    const rb = shopBrandLoose(ctx.shops, p.shop_name);
+    if (rb && await shopeeApiConnected(admin, platformId, rb)) return res("ignored", `คำขอคืนเงินของร้านที่ต่อ API แล้ว — ดูการคืนจากสถานะออเดอร์แทน ไม่เก็บจากเมล${p.ref_no ? ` · เลขคำขอ ${p.ref_no}` : ""}`);
     const linked = p.order_no ? await findOrder(admin, platformId, p.order_no) : (p.ref_no ? await findOrder(admin, platformId, p.ref_no) : null);
     const stage = p.stage ? ` (${p.stage})` : "";
     const ref = p.ref_no ? ` เลขคำขอ ${p.ref_no}` : "";

@@ -44,7 +44,7 @@ type Case = {
   stock_received_at: string | null; stock_received_by_name: string | null; zort_cancelled_at: string | null; note: string | null;
   is_trial: boolean; platform_order_id: string | null; created_at: string; created_by_name: string | null;
 };
-type Summary = { repairing?: number; ready?: number; returns_open?: number; total?: number; trial?: number };
+type Summary = { repairing?: number; ready?: number; returns_open?: number; total?: number; done?: number; unlinked?: number; trial?: number; trial_mode?: number };
 
 export default function AfterSalesPage() {
   const { permsReady } = useAuth();
@@ -66,11 +66,12 @@ function Body() {
   const router = useRouter();
   const sp = useSearchParams();
   const k = sp.get("kind");
-  const tab: Tab = k === "wait" ? "wait" : k === "return" ? "return" : "repair";
+  // เปิดหน้ามา = แท็บแรก "รอของ" เสมอ (สเปก 6 ธ.ค. ภาคผนวก 3.1) · ?kind=repair / ?kind=return = ลิงก์ตรงแท็บ
+  const tab: Tab = k === "repair" ? "repair" : k === "return" ? "return" : "wait";
   const [counts, setCounts] = useState<{ wait?: number; repair?: number; ret?: number }>({});
   const [bump, setBump] = useState(0);
   useEffect(() => {
-    void opsJson<{ summary: { waiting?: number } }>("/api/order-ops?t=instructions&page=1&page_size=1").then((r) => setCounts((c) => ({ ...c, wait: r.summary.waiting }))).catch(() => {});
+    void opsJson<{ summary: { waiting?: number } }>("/api/order-ops?t=waitlist&page=1&page_size=10").then((r) => setCounts((c) => ({ ...c, wait: r.summary.waiting }))).catch(() => {});
     void opsJson<{ summary: Summary }>("/api/order-ops?t=cases&kind=repair&page=1&page_size=1").then((r) => setCounts((c) => ({ ...c, repair: (r.summary.repairing ?? 0) + (r.summary.ready ?? 0), ret: r.summary.returns_open }))).catch(() => {});
   }, [bump, tab]);
   const tabs: { key: Tab; label: string; icon: string; badge?: number }[] = [
@@ -86,7 +87,7 @@ function Body() {
       </div>
       <ScrollTabs activeKey={tab} className="mb-3 border-b border-slate-200">
         {tabs.map((t) => (
-          <button key={t.key} type="button" data-tab-key={t.key} onClick={() => router.replace(t.key === "repair" ? "/order-ops/after-sales" : `/order-ops/after-sales?kind=${t.key}`)}
+          <button key={t.key} type="button" data-tab-key={t.key} onClick={() => router.replace(t.key === "wait" ? "/order-ops/after-sales" : `/order-ops/after-sales?kind=${t.key}`)}
             className={`-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm ${tab === t.key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600 hover:text-slate-800"}`}>
             <Icon name={t.icon} className="h-4 w-4" /> {t.label}
             {!!t.badge && <span className="rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-700">{t.badge}</span>}
@@ -124,10 +125,11 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
   const [bump, setBump] = useState(0);
   const onSummaryRef = useRef(onSummary); onSummaryRef.current = onSummary;
 
-  const setKind = (k: CaseKind) => { setFilter("open"); router.replace(k === "return" ? "/order-ops/after-sales?kind=return" : "/order-ops/after-sales"); };
+  const setKind = (k: CaseKind) => { setFilter("open"); router.replace(k === "return" ? "/order-ops/after-sales?kind=return" : "/order-ops/after-sales?kind=repair"); };
 
   const statusFilter = useMemo(() => {
     if (filter === "all") return null;
+    if (filter === "unlinked") return kind === "repair" ? ["waiting_customer", "repairing", "remake", "ready_to_ship"] : ["waiting", "received", "checked"];
     if (kind === "repair") return filter === "ready" ? ["ready_to_ship"] : filter === "done" ? ["shipped_back"] : ["waiting_customer", "repairing", "remake"];
     return filter === "done" ? ["closed"] : ["received", "checked"];
   }, [filter, kind]);
@@ -136,6 +138,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
     setLoading(true); setError(null);
     const p = new URLSearchParams({ t: "cases", kind, page: String(page), page_size: "50" });
     if (trash) p.set("trash", "1"); else if (statusFilter) p.set("status", statusFilter.join(","));
+    if (!trash && filter === "unlinked") p.set("unlinked", "1");
     if (q.trim()) p.set("q", q.trim());
     try {
       const r = await opsJson<{ rows: Case[]; total: number; summary: Summary }>(`/api/order-ops?${p}`);
@@ -202,7 +205,7 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
 
   return (
     <>
-      <TrialBanner trialCount={summary.trial ?? 0} onChanged={() => setBump((b) => b + 1)} />
+      <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={() => setBump((b) => b + 1)} />
       <StatFilterCards
         value={trash ? "" : filter}
         onChange={(k) => {
@@ -215,11 +218,13 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
           { key: "open", label: "รอซ่อม / กำลังซ่อม", value: summary.repairing, tone: "warning" },
           { key: "ready", label: "รอแพ็กส่งกลับ", value: summary.ready, tone: "info" },
           { key: "returns", label: "ของคืน รอตรวจ", value: summary.returns_open, tone: "warning" },
-          { key: "done", label: "ส่งคืนแล้ว", value: null, tone: "success" },
+          { key: "done", label: "ส่งคืนแล้ว", value: summary.done, tone: "success" },
+          { key: "unlinked", label: "ผูกออเดอร์ไม่ได้", value: summary.unlinked, tone: "danger" },
           { key: "all", label: "งานซ่อมทั้งหมด", value: summary.total, tone: "neutral" },
         ] : [
           { key: "open", label: "รอตรวจ / ตรวจแล้ว", value: summary.returns_open, tone: "warning" },
-          { key: "done", label: "ปิดงาน", value: null, tone: "success" },
+          { key: "done", label: "ปิดงาน", value: summary.done, tone: "success" },
+          { key: "unlinked", label: "ผูกออเดอร์ไม่ได้", value: summary.unlinked, tone: "danger" },
           { key: "all", label: "ของคืนทั้งหมด", value: summary.total, tone: "neutral" },
         ]}
       />

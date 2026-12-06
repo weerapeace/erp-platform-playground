@@ -264,10 +264,10 @@ export default function PlatformSalesPage() {
                   {cmp && <div><Delta cur={s.amount} prev={cmp.amount} label={cmp.label} /></div>}
                   {!cmp && !prevDay && <div className="text-slate-400">ราคาสินค้า × จำนวน · ไม่รวมค่าส่ง</div>}
                 </div>} />
-              <Kpi i={3} playKey={playKey} label="คืนสินค้า / คืนเงิน" value={s.returned_orders} format={(n) => `${num(n)} ออเดอร์`} tone={s.returned_orders ? "rose" : "slate"} href="/order-ops/returns"
+              <Kpi i={3} playKey={playKey} label="คืนสินค้า / คืนเงิน" value={s.returned_orders} format={(n) => `${num(n)} ออเดอร์`} tone={s.returned_orders ? "rose" : "slate"} href={s.returns > 0 ? "/order-ops/returns?tab=refunds" : "/order-ops/returns?tab=list"}
                 hint={<div className="space-y-0.5 text-slate-500">
                   <div>{num(s.returned_qty)} ชิ้น · {baht(s.returned_amount)}{s.qty > 0 && s.returned_qty > 0 && <> ({((s.returned_qty / s.qty) * 100).toFixed(1)}%)</>}</div>
-                  {s.returns > 0 && <div className="text-amber-700">คำขอคืนจากเมลยังไม่รู้สินค้า {num(s.returns)} รายการ → กดไปเลือกสินค้า</div>}
+                  {s.returns > 0 && <div className="text-amber-700">คำขอคืนจากเมล (IG International) ยังไม่รู้สินค้า {num(s.returns)} รายการ → กดไปเลือกสินค้า</div>}
                 </div>} />
               <Kpi i={4} playKey={playKey} label="ยังไม่จับคู่ SKU" value={s.unmatched_rows} format={(n) => `${num(n)} รายการ`} tone={s.unmatched_rows ? "amber" : "slate"}
                 onClick={s.unmatched_rows ? () => setRowFilter((f) => (f.match === "none" ? {} : { match: "none" })) : undefined} active={unmatchedOn}

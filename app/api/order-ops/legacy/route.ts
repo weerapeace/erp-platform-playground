@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   try {
     const me = await whoAmI(request, admin);
     const r = await applyLegacyImport(admin, me.id);
-    await writeAudit(admin, { action: "import_legacy", entityType: "order_instructions", actorId: me.id, actorName: me.name, metadata: { what: "ย้ายข้อมูลจากแอปเก่า", ...r.added, restored: r.restored.instructions + r.restored.waitlist, errors: r.errors.length } });
+    await writeAudit(admin, { action: "import_legacy", entityType: "order_instructions", actorId: me.id, actorName: me.name, metadata: { what: "ย้ายข้อมูลจากแอปเก่า", ...r.added, restored: r.restored.instructions + r.restored.waitlist + r.restored.cases, errors: r.errors.length } });
     return NextResponse.json(r);
   } catch (e) { return fail(e); }
 }

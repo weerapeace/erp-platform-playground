@@ -6,6 +6,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cleanOrderNo } from "@/lib/order-ops";
+import { emailRefundScope } from "@/lib/platform-email/server";
 import { attachItemImages } from "@/lib/order-ops-server";
 import {
   cancelledBeforeShip, cleanAlertDays, daysSince, isOverdue, isRefundRef, needsPhysicalReturn, returnCause, returnSummary,
@@ -19,7 +20,7 @@ const str = (v: unknown): string | null => (v == null || v === "" ? null : Strin
 /** ช่องของออเดอร์ที่หน้านี้ใช้ (raw เฉพาะเหตุยกเลิก + เวลาอัปเดตบนร้าน) */
 const ORDER_COLS = "id, order_no, external_order_id, customer_name, status, platform_status, tracking_no, carrier, packed_at, source, ordered_at, platform_id, total, "
   + "sp_reason:raw->shopee->>cancel_reason, sp_upd:raw->shopee->>update_time, tt_reason:raw->tiktok->>cancel_reason, tt_upd:raw->tiktok->>update_time";
-export const CASE_COLS = "id, kind, platform_order_id, order_no, platform, customer_name, sku, qty, status, return_type, return_reason, note, detail, return_items, evidence, received_at, received_by_name, checked_at, refund_ref, tracking_no, platform_status, repair_case_id, created_at, updated_at, created_by_name, is_trial";
+export const CASE_COLS = "id, kind, platform_order_id, order_no, platform, customer_name, sku, qty, status, return_type, return_reason, note, detail, return_items, evidence, received_at, received_by_name, checked_at, stock_received_at, stock_received_by_name, deleted_at, refund_ref, tracking_no, platform_status, repair_case_id, created_at, updated_at, created_by_name, is_trial";
 const RETURN_PS_OR = ["RETURN", "SHIPPED_BACK", "FAILED_DELIVERY", "REFUND", "LOST_BY", "DAMAGED_BY"].map((k) => `platform_status.ilike.*${k}*`).join(",");
 
 export type ReturnRow = {
@@ -42,6 +43,9 @@ export type ReturnRow = {
   damaged: number;
   received_at: string | null;
   received_by_name: string | null;
+  /** รับเข้าสต๊อกจริงแล้ว (ปุ่มแยก ข้อ E1) */
+  stock_received_at: string | null;
+  ok: number;
   repair_case_id: string | null;
   photos: number;
   clips: number;
@@ -63,13 +67,17 @@ async function platformNames(admin: Admin, ids: string[]): Promise<Map<string, s
 const unixIso = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 1e9 ? new Date(n * 1000).toISOString() : null; };
 
 /** คำขอคืนเงินจากเมล Shopee → ผูกกับออเดอร์ได้ (order_id / เลขออเดอร์ตรง) · เลขคำขอ 15 ตัว */
+//   ใช้เฉพาะร้านที่ยังไม่ต่อ API (ตอนนี้ = Shopee IG International · สเปก 6 ธ.ค. 3.2) — เมลของร้านอื่นยังอยู่ในกล่องเมล แค่ไม่นับ/ไม่ขึ้นแท็บ
 async function emailRefunds(admin: Admin): Promise<{ id: string; ref: string | null; order_id: string | null; external_order_id: string | null; received_at: string | null; shop: string | null }[]> {
-  const { data } = await admin.from("platform_email_inbox").select("id, ref_no, order_id, external_order_id, received_at, shop_name").eq("kind", "return_requested").order("received_at", { ascending: false }).limit(2000);
-  return ((data ?? []) as Row[]).map((r) => ({ id: String(r.id), ref: str(r.ref_no), order_id: str(r.order_id), external_order_id: str(r.external_order_id), received_at: str(r.received_at), shop: str(r.shop_name) }));
+  const [{ data }, scope] = await Promise.all([
+    admin.from("platform_email_inbox").select("id, ref_no, order_id, external_order_id, received_at, shop_name").eq("kind", "return_requested").order("received_at", { ascending: false }).limit(2000),
+    emailRefundScope(admin),
+  ]);
+  return ((data ?? []) as Row[]).filter((r) => scope.allow(str(r.shop_name))).map((r) => ({ id: String(r.id), ref: str(r.ref_no), order_id: str(r.order_id), external_order_id: str(r.external_order_id), received_at: str(r.received_at), shop: str(r.shop_name) }));
 }
 
 /** รายการออเดอร์ยกเลิก/คืน (ทุกร้าน) + งานคืนที่เปิดเอง · ยกเลิกก่อนส่ง = นับอย่างเดียว */
-export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number }> {
+export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; email_shops: string[] }> {
   const [alertDays, casesRes, cancelledShipped, cancelledPacked, platRet, beforeShip, refunds] = await Promise.all([
     loadAlertDays(admin),
     admin.from("after_sales_cases").select(CASE_COLS).eq("kind", "return").is("deleted_at", null).order("created_at", { ascending: false }).limit(2000),
@@ -116,6 +124,7 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
     const ev = (c?.evidence ?? {}) as { photos?: unknown[]; clips?: unknown[] };
     return {
       case_id: c ? String(c.id) : null, summary: sum?.text ?? null, damaged: sum?.damaged ?? 0,
+      stock_received_at: str(c?.stock_received_at), ok: lines.reduce((a, l) => a + (Number(l.ok) || 0), 0),
       received_at: str(c?.received_at), received_by_name: str(c?.received_by_name), repair_case_id: str(c?.repair_case_id),
       photos: Array.isArray(ev.photos) ? ev.photos.length : 0, clips: Array.isArray(ev.clips) ? ev.clips.length : 0,
       note: str(c?.note), return_reason: str(c?.return_reason), refund_ref: str(c?.refund_ref),
@@ -150,7 +159,7 @@ export async function listReturns(admin: Admin): Promise<{ rows: ReturnRow[]; be
     });
   }
   rows.sort((a, b) => Number(b.overdue) - Number(a.overdue) || (b.since ?? "").localeCompare(a.since ?? ""));
-  return { rows, before_ship: beforeShip.count ?? 0, alert_days: alertDays, email_unlinked: emailUnlinked };
+  return { rows, before_ship: beforeShip.count ?? 0, alert_days: alertDays, email_unlinked: emailUnlinked, email_shops: (await emailRefundScope(admin)).brands };
 }
 
 /** คำขอคืนเงินจากเมลที่ยังไม่รู้ออเดอร์ (เมล Shopee บอกแค่เลขคำขอ 15 ตัว) — ให้คนผูกเอง */

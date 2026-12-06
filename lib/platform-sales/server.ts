@@ -15,6 +15,7 @@ import { countsAsSale } from "@/lib/platform-order-status";
 import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
 import { loadSetRecipes } from "@/lib/sku-set-server";
 import { RETURN_PLATFORM_STATUS_RE } from "@/lib/order-returns";
+import { emailRefundScope } from "@/lib/platform-email/server";
 import { productKey, type ProductRow } from "@/lib/platform-sales/products";
 import type { OrderLineRef } from "@/lib/order-line-match";
 
@@ -263,10 +264,14 @@ export async function loadPlatformSales(admin: Admin, opts: { range: SalesRange;
   const productRows: ProductRow[] = [...products.values()].map(({ _orders, ...p }) => ({ ...p, orders: _orders.size }));
 
   // คำขอคืนเงินที่เข้ามาในช่วงนี้ — นับต่อคำขอ (ยื่นคำขอ + ผลพิจารณาของเลขเดียวกัน = 1) · ไม่หักยอด
-  const { data: ret } = await admin.from("platform_email_inbox").select("id, ref_no, external_order_id")
-    .eq("kind", "return_requested").gte("received_at", from).lt("received_at", to).limit(5000);
-  const returns = new Set(((ret ?? []) as { id: string; ref_no: string | null; external_order_id: string | null }[])
-    .map((r) => r.ref_no ?? r.external_order_id ?? r.id)).size;
+  //   นับเฉพาะร้านที่ยังไม่ต่อ API (ตอนนี้ = IG International · สเปก 6 ธ.ค. 3.2) — ร้านที่ต่อ API แล้วรู้การคืนจากสถานะออเดอร์
+  const [{ data: ret }, refundScope] = await Promise.all([
+    admin.from("platform_email_inbox").select("id, ref_no, external_order_id, shop_name")
+      .eq("kind", "return_requested").gte("received_at", from).lt("received_at", to).limit(5000),
+    emailRefundScope(admin),
+  ]);
+  const returns = new Set(((ret ?? []) as { id: string; ref_no: string | null; external_order_id: string | null; shop_name: string | null }[])
+    .filter((r) => refundScope.allow(r.shop_name)).map((r) => r.ref_no ?? r.external_order_id ?? r.id)).size;
 
   return {
     platforms, brands,

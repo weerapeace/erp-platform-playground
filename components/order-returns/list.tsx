@@ -15,16 +15,17 @@ import { askText, askConfirm } from "@/components/modal/ask-dialog";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { RETURN_BUCKETS, type ReturnBucket } from "@/lib/order-returns";
+import { RETURN_BUCKETS, ageTone, isTestOrder, thaiShopReason, type ReturnBucket } from "@/lib/order-returns";
 import type { ReturnRow } from "@/lib/order-returns-server";
 
-export type ListData = { rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number };
+export type ListData = { rows: ReturnRow[]; before_ship: number; alert_days: number; email_unlinked: number; /** แบรนด์ที่ยังใช้เมลคืนเงิน (ยังไม่ต่อ API) */ email_shops?: string[] };
 
 const jpost = (body: Record<string, unknown>) => apiFetch("/api/order-ops/returns", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const BUCKET_TONE: Record<ReturnBucket, string> = {
   waiting: "bg-amber-50 text-amber-800", received: "bg-sky-50 text-sky-800", checked: "bg-violet-50 text-violet-800", closed: "bg-emerald-50 text-emerald-800", cancelled: "bg-slate-100 text-slate-600",
 };
 const bucketLabel = (b: ReturnBucket) => RETURN_BUCKETS.find((x) => x.key === b)?.label ?? b;
+const cardBorder = (t: "red" | "amber" | null) => (t === "red" ? "border-red-300" : t === "amber" ? "border-amber-300" : "border-slate-200");
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short" }) : "-");
 
 export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSettings }: {
@@ -35,14 +36,53 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
   const [filter, setFilter] = useState<string>("waiting");
   const [plat, setPlat] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [showTest, setShowTest] = useState(false);
 
+  // ข้อ C: ออเดอร์ทดสอบ (เช่น LINE OA ชื่อ "ทดสอบ") ซ่อนไว้ก่อน — กดดูได้
+  const testCount = useMemo(() => data.rows.filter(isTestOrder).length, [data.rows]);
+  const base = useMemo(() => (showTest ? data.rows : data.rows.filter((r) => !isTestOrder(r))), [data.rows, showTest]);
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: data.rows.length, overdue: 0 };
-    for (const r of data.rows) { c[r.bucket] = (c[r.bucket] ?? 0) + 1; if (r.overdue) c.overdue += 1; }
+    const c: Record<string, number> = { all: base.length, overdue: 0 };
+    for (const r of base) { c[r.bucket] = (c[r.bucket] ?? 0) + 1; if (r.overdue) c.overdue += 1; }
     return c;
-  }, [data.rows]);
-  const platforms = useMemo(() => [...new Set(data.rows.map((r) => r.platform).filter(Boolean) as string[])].sort(), [data.rows]);
-  const rows = useMemo(() => data.rows.filter((r) => (filter === "all" || (filter === "overdue" ? r.overdue : r.bucket === filter)) && (!plat || r.platform === plat)), [data.rows, filter, plat]);
+  }, [base]);
+  const platforms = useMemo(() => [...new Set(base.map((r) => r.platform).filter(Boolean) as string[])].sort(), [base]);
+  const rows = useMemo(() => base.filter((r) => (filter === "all" || (filter === "overdue" ? r.overdue : r.bucket === filter)) && (!plat || r.platform === plat)), [base, filter, plat]);
+  const picked = useMemo(() => rows.filter((r) => sel.has(r.key)), [rows, sel]);
+  const pickWaiting = picked.filter((r) => r.bucket === "waiting");
+  const pickClosable = picked.filter((r) => r.bucket === "received" || r.bucket === "checked");
+
+  /** ข้อ A: เปลี่ยนหลายใบพร้อมกัน (ไม่มีของกลับ / ปิดเรื่อง) — ย้อนกลับทั้งชุดได้ในปุ่มเดียว */
+  const markMany = async (list: ReturnRow[], status: ReturnBucket) => {
+    if (!list.length) return;
+    const label = bucketLabel(status);
+    if (!(await askConfirm({ title: `${label} ${list.length} ใบ?`, message: `เปลี่ยน ${list.length} ใบที่เลือกเป็น "${label}" · กดย้อนกลับในแจ้งเตือนมุมจอได้ทั้งชุด`, confirmText: `${label} ${list.length} ใบ` }))) return;
+    setBusy("bulk");
+    const undo: { case_id: string; created: boolean; before: unknown }[] = [];
+    let fail = 0;
+    try {
+      for (let i = 0; i < list.length; i += 5) {
+        await Promise.all(list.slice(i, i + 5).map(async (r) => {
+          try {
+            const res = await jpost({ action: "mark", order_id: r.order_id, case_id: r.case_id, status, ...(status === "cancelled" ? { note: "ปิดกลุ่ม: ไม่มีของกลับ" } : {}) });
+            const j = await res.json().catch(() => ({}));
+            if (res.ok && j.case?.id) undo.push({ case_id: j.case.id, created: j.created === true, before: j.before }); else fail += 1;
+          } catch { fail += 1; }
+        }));
+      }
+    } finally { setBusy(null); }
+    setSel(new Set());
+    if (undo.length) {
+      toast.action(`${label} ${undo.length} ใบแล้ว${fail ? ` · ไม่สำเร็จ ${fail}` : ""}`, "ย้อนกลับทั้งหมด", async () => {
+        let bad = 0;
+        for (const u of undo) { const x = await jpost({ action: "undo", ...u }).catch(() => null); if (!x?.ok) bad += 1; }
+        if (bad) toast.error(`ย้อนไม่สำเร็จ ${bad} ใบ`); else toast.success(`ย้อนแล้ว ${undo.length} ใบ`);
+        reload();
+      }, { ms: 15_000 });
+    } else toast.error("บันทึกไม่สำเร็จ");
+    reload();
+  };
 
   /** เปลี่ยนสถานะ + ย้อนกลับได้ */
   const mark = async (r: ReturnRow, status: ReturnBucket, note?: string) => {
@@ -78,6 +118,28 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
       reload();
     } finally { setBusy(null); }
   };
+  /** ข้อ E1: รับเข้าสต๊อกจริง (ชิ้นสภาพดี → คลังออนไลน์) · ย้อนได้ = ลงรายการออกคืน */
+  const stockMove = async (r: ReturnRow, dir: "in" | "out") => {
+    if (!r.case_id) return;
+    const ok = await askConfirm(dir === "in"
+      ? { title: "รับเข้าสต๊อกจริง?", message: `${r.order_no} — เพิ่มชิ้นสภาพดี ${r.ok} ชิ้น เข้าคลังออนไลน์ (ยอดสต๊อกเปลี่ยนจริง) · ย้อนกลับได้`, confirmText: `รับเข้า ${r.ok} ชิ้น` }
+      : { title: "ถอนออกจากสต๊อก?", message: `${r.order_no} — ลงรายการออกเท่าที่เคยรับเข้า (ประวัติสต๊อกยังเห็นทั้งสองรายการ) · ถอนแล้วกดรับเข้าซ้ำไม่ได้ ต้องปรับยอดที่หน้าคลัง`, confirmText: "ถอนออก", variant: "danger" });
+    if (!ok) return;
+    setBusy(r.key);
+    try {
+      const res = await jpost({ action: dir === "in" ? "stock_in" : "stock_out", case_id: r.case_id });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) { toast.error(j.error || "บันทึกไม่สำเร็จ"); return; }
+      if (dir === "in") {
+        toast.action(`รับเข้าสต๊อกแล้ว · ${r.order_no}`, "ย้อนกลับ", async () => {
+          const u = await jpost({ action: "stock_out", case_id: r.case_id });
+          if (u.ok) { toast.success("ถอนออกจากสต๊อกแล้ว"); reload(); } else toast.error(((await u.json().catch(() => ({}))) as { error?: string }).error || "ย้อนกลับไม่สำเร็จ");
+        }, { ms: 15_000 });
+      } else toast.success(`ถอนออกจากสต๊อกแล้ว · ${r.order_no}`);
+      reload();
+    } catch { toast.error("เน็ตหลุด — ลองใหม่"); }
+    finally { setBusy(null); }
+  };
   const trash = async (r: ReturnRow) => {
     if (!r.case_id) return;
     if (!(await askConfirm({ title: "ลบใบงานคืนนี้?", message: `${r.order_no} — ย้ายลงถังขยะ (ผลติ๊ก/รูปยังเก็บไว้ กู้คืนได้) · ออเดอร์จะกลับไปอยู่ "รอของกลับ" ถ้ายังเป็นยกเลิก/คืน`, confirmText: "ย้ายลงถังขยะ", variant: "danger" }))) return;
@@ -111,6 +173,9 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
         </>}
         {r.bucket === "closed" && <button type="button" disabled={dis} onClick={() => void mark(r, "checked")} className={btn}>เปิดใหม่</button>}
         {r.bucket === "cancelled" && <button type="button" disabled={dis} onClick={() => void mark(r, "waiting")} className={btn}>กลับไปรอ</button>}
+        {canManage && r.case_id && (r.bucket === "checked" || r.bucket === "closed") && (r.stock_received_at
+          ? <button type="button" disabled={dis} onClick={() => void stockMove(r, "out")} className={`${btn} border-emerald-300 text-emerald-800`} title={`รับเข้าสต๊อกแล้ว ${when(r.stock_received_at)} · กดเพื่อถอนออก`}><Icon name="check" /> เข้าสต๊อกแล้ว</button>
+          : r.ok > 0 && <button type="button" disabled={dis} onClick={() => void stockMove(r, "in")} className={btn}><Icon name="package" /> รับเข้าสต๊อกจริง ({r.ok})</button>)}
         {r.case_id && ["received", "checked", "closed"].includes(r.bucket) && (
           <a href={`/print/return-receipt?ids=${r.case_id}`} target="_blank" rel="noreferrer" className={btn} aria-label="พิมพ์ใบรับคืน"><Icon name="printer" /></a>
         )}
@@ -118,13 +183,17 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
       </div>
     );
   };
-  const statusCell = (r: ReturnRow) => (
+  const AGE_CLS = { red: "rounded bg-red-50 px-1 font-medium text-red-700", amber: "rounded bg-amber-50 px-1 font-medium text-amber-800" } as const;
+  const statusCell = (r: ReturnRow) => {
+    const tone = ageTone(r.bucket, r.days, data.alert_days);
+    return (
     <div className="flex flex-col items-start gap-0.5">
       <span className={`rounded-full px-2 py-0.5 text-xs ${BUCKET_TONE[r.bucket]}`}>{bucketLabel(r.bucket)}</span>
-      {r.bucket === "waiting" && r.days != null && <span className={`text-[11px] ${r.overdue ? "font-medium text-red-600" : "text-slate-500"}`}>{r.overdue ? <Icon name="alert-triangle" /> : null} รอ {r.days} วัน</span>}
+      {r.bucket === "waiting" && r.days != null && <span className={`text-[11px] ${tone ? AGE_CLS[tone] : "text-slate-500"}`}>{tone ? <Icon name="alert-triangle" /> : null} รอ {r.days} วัน</span>}
       {r.bucket !== "waiting" && r.received_at && <span className="text-[11px] text-slate-500">รับ {when(r.received_at)}{r.received_by_name ? ` · ${r.received_by_name}` : ""}</span>}
     </div>
-  );
+    );
+  };
   const resultCell = (r: ReturnRow) => (
     <div className="text-xs">
       <div className={r.damaged ? "text-red-700" : "text-slate-700"}>{r.summary ?? "—"}</div>
@@ -136,8 +205,8 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
   const orderCell = (r: ReturnRow) => (
     <div className="min-w-0">
       <div className="font-mono text-xs text-slate-900">{r.order_no}</div>
-      <div className="truncate text-[11px] text-slate-500">{r.customer_name ? `${r.customer_name} · ` : ""}{r.cause}{r.refund_ref ? ` · คำขอ ${r.refund_ref}` : ""}</div>
-      {r.shop_reason && <div className="truncate text-[11px] text-slate-400">เหตุจากร้าน: {r.shop_reason}</div>}
+      <div className="truncate text-[11px] text-slate-500">{isTestOrder(r) && <span className="mr-1 rounded bg-slate-200 px-1 text-slate-600">ทดสอบ</span>}{r.customer_name ? `${r.customer_name} · ` : ""}{r.cause}{r.refund_ref ? ` · คำขอ ${r.refund_ref}` : ""}</div>
+      {r.shop_reason && <div className="truncate text-[11px] text-slate-400" title={r.shop_reason}>เหตุจากร้าน: {thaiShopReason(r.shop_reason)}</div>}
       {r.note && <div className="truncate text-[11px] text-slate-500">โน้ต: {r.note}</div>}
     </div>
   );
@@ -167,20 +236,36 @@ export function ReturnsList({ data, reload, onScan, canDelete, canManage, onSett
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
         <span><Icon name="info-circle" /> ยกเลิกก่อนส่ง <b className="font-medium text-slate-700">{data.before_ship.toLocaleString()}</b> ใบ ไม่มีของต้องรอ — ไม่โชว์ในรายการ</span>
         <Link href="/master/platform-orders" className="text-sky-700 underline">ดูในศูนย์ออเดอร์</Link>
+        {testCount > 0 && (
+          <label className="inline-flex items-center gap-1">
+            <input type="checkbox" checked={showTest} onChange={(e) => setShowTest(e.target.checked)} /> แสดงออเดอร์ทดสอบ ({testCount})
+          </label>
+        )}
         {canManage && <button type="button" onClick={onSettings} className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50"><Icon name="settings" /> เตือนเมื่อเกิน {data.alert_days} วัน</button>}
       </div>
+      {picked.length > 0 && (pickWaiting.length > 0 || pickClosable.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-500">ทำกับที่เลือก:</span>
+          {pickWaiting.length > 0 && <button type="button" disabled={busy === "bulk"} onClick={() => void markMany(pickWaiting, "cancelled")} className={btn}>ไม่มีของกลับ ({pickWaiting.length})</button>}
+          {pickClosable.length > 0 && <button type="button" disabled={busy === "bulk"} onClick={() => void markMany(pickClosable, "closed")} className={`${btn} border-emerald-300 text-emerald-800`}>ปิดเรื่อง ({pickClosable.length})</button>}
+          {busy === "bulk" && <span className="text-slate-500">กำลังบันทึก…</span>}
+        </div>
+      )}
       <MiniTable<ReturnRow>
+        selectable
+        selected={sel}
+        onSelectedChange={setSel}
         rows={rows}
         columns={columns}
         rowKey={(r) => r.key}
-        searchText={(r) => `${r.order_no} ${r.customer_name ?? ""} ${r.tracking_no ?? ""} ${r.refund_ref ?? ""} ${r.note ?? ""}`}
+        searchText={(r) => `${r.order_no} ${r.customer_name ?? ""} ${r.tracking_no ?? ""} ${r.refund_ref ?? ""} ${r.note ?? ""} ${thaiShopReason(r.shop_reason) ?? ""}`}
         searchPlaceholder="ค้นเลขออเดอร์ / พัสดุ / ชื่อ / เลขคำขอ"
         countUnit="ใบ"
         storageKey="order-returns-list"
         emptyText={filter === "waiting" ? "ไม่มีของที่รอกลับ" : "ไม่มีรายการในกลุ่มนี้"}
         layout={phone ? "cards" : "table"}
         renderCard={(r) => (
-          <div className={`space-y-1.5 rounded-xl border bg-white p-3 ${r.overdue ? "border-red-300" : "border-slate-200"}`}>
+          <div className={`space-y-1.5 rounded-xl border bg-white p-3 ${cardBorder(ageTone(r.bucket, r.days, data.alert_days))}`}>
             <div className="flex items-start justify-between gap-2">
               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{r.platform ?? "-"}</span>
               {statusCell(r)}

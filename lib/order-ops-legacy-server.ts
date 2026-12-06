@@ -8,8 +8,9 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  LEGACY_APP_URL, LEGACY_IMPORT_BY, LEGACY_INS_PREFIX, LEGACY_WAIT_PREFIX,
-  mapLegacyInstructions, mapLegacyWaitlist, thMonth, type LegacyInstruction, type LegacyWait, type MappedInstruction, type MappedWait,
+  LEGACY_APP_URL, LEGACY_IMPORT_BY, LEGACY_INS_PREFIX, LEGACY_REPAIR_PREFIX, LEGACY_RETURN_PREFIX, LEGACY_RR_URL, LEGACY_WAIT_PREFIX,
+  mapLegacyInstructions, mapLegacyRepairs, mapLegacyReturns, mapLegacyWaitlist, thMonth,
+  type LegacyInstruction, type LegacyRepair, type LegacyReturn, type LegacyWait, type MappedCase, type MappedInstruction, type MappedWait,
 } from "./order-ops-legacy";
 
 type Admin = SupabaseClient;
@@ -42,6 +43,22 @@ async function fetchLegacy(): Promise<{ ins: LegacyInstruction[]; wait: LegacyWa
   };
   const [ins, wait] = await Promise.all([get("getAll"), get("getAllCa")]);
   return { ins: ins as LegacyInstruction[], wait: wait as LegacyWait[] };
+}
+
+/** แอปเก่าตัวที่ 2 (ซ่อม/คืน · สเปก 6 ธ.ค. 2.1) — ดึงไม่ได้ = บอกเป็นข้อผิดพลาด แต่คำสั่งพิเศษ/รอของยังย้ายได้ */
+async function fetchLegacyRR(): Promise<{ repairs: LegacyRepair[]; returns: LegacyReturn[]; error: string | null }> {
+  const get = async (action: string) => {
+    const r = await fetch(`${LEGACY_RR_URL}?action=${action}`, { cache: "no-store", signal: AbortSignal.timeout(25_000) });
+    if (!r.ok) throw new Error(`ดึงข้อมูลแอปซ่อม/คืนเก่าไม่สำเร็จ (${r.status})`);
+    const j = (await r.json()) as unknown;
+    const arr = Array.isArray(j) ? j : Array.isArray((j as Row)?.data) ? (j as Row).data : null;
+    if (!Array.isArray(arr)) throw new Error("ข้อมูลจากแอปซ่อม/คืนเก่าอ่านไม่ออก");
+    return arr as Row[];
+  };
+  try {
+    const [repairs, returns] = await Promise.all([get("listRepairs"), get("listReturns")]);
+    return { repairs: repairs as LegacyRepair[], returns: returns as LegacyReturn[], error: null };
+  } catch (e) { return { repairs: [], returns: [], error: e instanceof Error ? e.message : "ดึงข้อมูลแอปซ่อม/คืนเก่าไม่สำเร็จ" }; }
 }
 
 type OrderLink = { id: string; platform: string | null; customer_name: string | null; sku: string | null };
@@ -84,8 +101,12 @@ async function existingRefs(admin: Admin, table: string, refs: string[]): Promis
   return out;
 }
 
+/** ตัวเลขทดลองย้ายของงานซ่อม / ของคืน */
+export type LegacyCasePlan = { source: number; mapped: number; new: number; already: number; in_trash: number; linked: number; open: number; open_unlinked: number; conflict: number };
+
 export type LegacyPlan = {
   source: { instructions: number; waitlist: number };
+  cases: { error: string | null; repair: LegacyCasePlan; return: LegacyCasePlan; samples: { legacy_ref: string; kind: string; order_no: string; sku: string | null; status: string; linked: boolean; note: string | null }[] };
   instructions: { mapped: number; new: number; already: number; in_trash: number; linked: number; not_order: number; orders: number; multi_orders: number };
   waitlist: { mapped: number; new: number; already: number; in_trash: number };
   by_month: { month: string; total: number; linked: number }[];
@@ -96,18 +117,62 @@ export type LegacyPlan = {
   trial_mode: boolean;
 };
 
-type Prepared = { ins: (MappedInstruction & { link: OrderLink | null })[]; wait: MappedWait[]; insRefs: Map<string, { id: string; deleted: boolean; by: string | null }>; waitRefs: Map<string, { id: string; deleted: boolean; by: string | null }>; src: { ins: number; wait: number } };
+type Refs = Map<string, { id: string; deleted: boolean; by: string | null }>;
+/** งานซ่อม/ของคืนหลังจับคู่ · conflict = ของคืนที่ออเดอร์นี้มีใบรับคืนอยู่แล้วในระบบ (1 ใบ/ออเดอร์) → ไม่ย้ายซ้ำ */
+type PreparedCase = MappedCase & { link: OrderLink | null; conflict: boolean };
+type Prepared = {
+  ins: (MappedInstruction & { link: OrderLink | null })[]; wait: MappedWait[]; insRefs: Refs; waitRefs: Refs; src: { ins: number; wait: number; repairs: number; returns: number };
+  cases: PreparedCase[]; caseRefs: Refs; rrError: string | null;
+};
+
+const OPEN_CASE = (c: MappedCase) => !["shipped_back", "closed", "cancelled"].includes(c.status);
 
 async function prepare(admin: Admin): Promise<Prepared> {
-  const raw = await fetchLegacy();
+  const [raw, rr] = await Promise.all([fetchLegacy(), fetchLegacyRR()]);
   const mapped = mapLegacyInstructions(raw.ins);
   const wait = mapLegacyWaitlist(raw.wait);
-  const links = await linkOrders(admin, mapped.filter((m) => m.order_ok).map((m) => m.order_no));
-  const [insRefs, waitRefs] = await Promise.all([
+  const cases0 = [...mapLegacyRepairs(rr.repairs), ...mapLegacyReturns(rr.returns)];
+  const links = await linkOrders(admin, [...mapped.filter((m) => m.order_ok).map((m) => m.order_no), ...cases0.filter((c) => c.order_ok).map((c) => c.order_no)]);
+  const [insRefs, waitRefs, caseRefs] = await Promise.all([
     existingRefs(admin, "order_instructions", mapped.map((m) => m.legacy_ref)),
     existingRefs(admin, "order_waitlist", wait.map((w) => w.legacy_ref)),
+    existingRefs(admin, "after_sales_cases", cases0.map((c) => c.legacy_ref)),
   ]);
-  return { ins: mapped.map((m) => ({ ...m, link: m.order_ok ? links.get(m.order_no) ?? null : null })), wait, insRefs, waitRefs, src: { ins: raw.ins.length, wait: raw.wait.length } };
+  // ออเดอร์ที่มีใบของคืน (ไม่ได้มาจากแอปเก่า) อยู่แล้ว → ของคืนจากแอปเก่าของออเดอร์นั้นไม่ย้าย
+  const retOrderIds = [...new Set(cases0.filter((c) => c.kind === "return" && c.order_ok).map((c) => links.get(c.order_no)?.id).filter((x): x is string => !!x))];
+  const taken = new Set<string>();
+  for (const part of chunks(retOrderIds, 200)) {
+    const { data } = await admin.from("after_sales_cases").select("platform_order_id, legacy_ref").eq("kind", "return").is("deleted_at", null).in("platform_order_id", part);
+    for (const r of (data ?? []) as Row[]) if (!String(r.legacy_ref ?? "").startsWith(LEGACY_RETURN_PREFIX)) taken.add(String(r.platform_order_id));
+  }
+  const usedRet = new Set<string>();
+  const cases = cases0.map((c): PreparedCase => {
+    const link = c.order_ok ? links.get(c.order_no) ?? null : null;
+    if (c.kind !== "return" || !link) return { ...c, link, conflict: false };
+    const conflict = taken.has(link.id) || usedRet.has(link.id);   // เลขต่างกันแต่ชี้ออเดอร์เดียวกัน = ใบแรกชนะ
+    usedRet.add(link.id);
+    return { ...c, link, conflict };
+  });
+  return {
+    ins: mapped.map((m) => ({ ...m, link: m.order_ok ? links.get(m.order_no) ?? null : null })), wait, insRefs, waitRefs,
+    src: { ins: raw.ins.length, wait: raw.wait.length, repairs: rr.repairs.length, returns: rr.returns.length },
+    cases, caseRefs, rrError: rr.error,
+  };
+}
+
+function casePlan(p: Prepared, kind: "repair" | "return"): LegacyCasePlan {
+  const list = p.cases.filter((c) => c.kind === kind);
+  return {
+    source: kind === "repair" ? p.src.repairs : p.src.returns,
+    mapped: list.length,
+    new: list.filter((c) => !p.caseRefs.has(c.legacy_ref) && !c.conflict).length,
+    already: list.filter((c) => p.caseRefs.get(c.legacy_ref)?.deleted === false).length,
+    in_trash: list.filter((c) => p.caseRefs.get(c.legacy_ref)?.deleted === true).length,
+    linked: list.filter((c) => c.link).length,
+    open: list.filter(OPEN_CASE).length,
+    open_unlinked: list.filter((c) => OPEN_CASE(c) && !c.link).length,
+    conflict: list.filter((c) => c.conflict && !p.caseRefs.has(c.legacy_ref)).length,
+  };
 }
 
 /** ทดลองย้าย — ไม่เขียนอะไรลงฐานข้อมูล */
@@ -125,6 +190,11 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
   ]);
   return {
     source: { instructions: p.src.ins, waitlist: p.src.wait },
+    cases: {
+      error: p.rrError, repair: casePlan(p, "repair"), return: casePlan(p, "return"),
+      samples: [...p.cases].sort((x, y) => (y.created_at ?? "").localeCompare(x.created_at ?? "")).slice(0, 6)
+        .map((c) => ({ legacy_ref: c.legacy_ref, kind: c.kind, order_no: c.order_no, sku: c.sku, status: c.status, linked: !!c.link, note: c.note })),
+    },
     instructions: {
       mapped: p.ins.length,
       new: p.ins.filter((m) => !p.insRefs.has(m.legacy_ref)).length,
@@ -150,13 +220,14 @@ export async function planLegacyImport(admin: Admin): Promise<LegacyPlan> {
   };
 }
 
-export type LegacyApplyResult = { added: { instructions: number; waitlist: number }; restored: { instructions: number; waitlist: number }; skipped: number; errors: string[] };
+export type LegacyApplyResult = { added: { instructions: number; waitlist: number; cases: number }; restored: { instructions: number; waitlist: number; cases: number }; skipped: number; errors: string[] };
 
 /** ย้ายจริง — เพิ่มเฉพาะแถวใหม่ · แถวจากแอปเก่าที่อยู่ในถังขยะ (ย้อนไว้) = กู้กลับ · แถวที่มีอยู่แล้ว = ไม่แตะ (ไม่ทับที่คนแก้) */
 export async function applyLegacyImport(admin: Admin, actorId: string | null): Promise<LegacyApplyResult> {
   const p = await prepare(admin);
   const FALLBACK = new Date().toISOString();
-  const res: LegacyApplyResult = { added: { instructions: 0, waitlist: 0 }, restored: { instructions: 0, waitlist: 0 }, skipped: 0, errors: [] };
+  const res: LegacyApplyResult = { added: { instructions: 0, waitlist: 0, cases: 0 }, restored: { instructions: 0, waitlist: 0, cases: 0 }, skipped: 0, errors: [] };
+  if (p.rrError) res.errors.push(`งานซ่อม/ของคืน: ${p.rrError}`);
   // updated_at = created_at → "ยังไม่มีใครแก้" (ตัวย้อนใช้แยกแถวที่คนแก้แล้ว)
   const by = { created_by: actorId, created_by_name: LEGACY_IMPORT_BY, is_trial: false };
 
@@ -174,6 +245,15 @@ export async function applyLegacyImport(admin: Admin, actorId: string | null): P
     const { data, error } = await admin.from("order_waitlist").upsert(part, { onConflict: "legacy_ref", ignoreDuplicates: true }).select("id");
     if (error) res.errors.push(`รอสินค้า: ${error.message}`); else res.added.waitlist += data?.length ?? 0;
   }
+  // งานซ่อม / ของคืน (แอปเก่าตัวที่ 2) · after_sales_cases มี unique แบบมีเงื่อนไขบน legacy_ref → insert ธรรมดา (กรองแถวที่มีแล้วไว้ก่อน)
+  const caseNew = p.cases.filter((c) => !p.caseRefs.has(c.legacy_ref) && !c.conflict).map(({ link, order_ok: _ok, conflict: _c, ...c }) => ({
+    ...by, ...c, created_at: c.created_at ?? FALLBACK, updated_at: c.created_at ?? FALLBACK,
+    platform_order_id: link?.id ?? null, platform: link?.platform ?? null, customer_name: link?.customer_name ?? null, sku: c.sku ?? link?.sku ?? null,
+  }));
+  for (const part of chunks(caseNew, 200)) {
+    const { data, error } = await admin.from("after_sales_cases").insert(part).select("id");
+    if (error) res.errors.push(`งานซ่อม/ของคืน: ${error.message}`); else res.added.cases += data?.length ?? 0;
+  }
   // กู้แถวจากแอปเก่าที่เคยย้อนไว้ (อยู่ในถังขยะ)
   const restore = async (table: string, refs: Map<string, { id: string; deleted: boolean; by: string | null }>) => {
     const ids = [...refs.values()].filter((r) => r.deleted && r.by === LEGACY_IMPORT_BY).map((r) => r.id);
@@ -183,7 +263,8 @@ export async function applyLegacyImport(admin: Admin, actorId: string | null): P
   };
   res.restored.instructions = await restore("order_instructions", p.insRefs);
   res.restored.waitlist = await restore("order_waitlist", p.waitRefs);
-  res.skipped = p.ins.length + p.wait.length - insNew.length - waitNew.length - res.restored.instructions - res.restored.waitlist;
+  res.restored.cases = await restore("after_sales_cases", p.caseRefs);
+  res.skipped = p.ins.length + p.wait.length + p.cases.length - insNew.length - waitNew.length - caseNew.length - res.restored.instructions - res.restored.waitlist - res.restored.cases;
   return res;
 }
 
@@ -191,7 +272,7 @@ export async function applyLegacyImport(admin: Admin, actorId: string | null): P
 export async function undoLegacyImport(admin: Admin): Promise<{ removed: number; kept_edited: number }> {
   let removed = 0, kept = 0;
   const now = new Date().toISOString();
-  for (const [table, prefix] of [["order_instructions", LEGACY_INS_PREFIX], ["order_waitlist", LEGACY_WAIT_PREFIX]] as const) {
+  for (const [table, prefix] of [["order_instructions", LEGACY_INS_PREFIX], ["order_waitlist", LEGACY_WAIT_PREFIX], ["after_sales_cases", LEGACY_REPAIR_PREFIX], ["after_sales_cases", LEGACY_RETURN_PREFIX]] as const) {
     const rows: Row[] = [];
     for (let from = 0; ; from += 1000) {
       const { data } = await admin.from(table).select("id, created_at, updated_at").like("legacy_ref", `${prefix}%`).eq("created_by_name", LEGACY_IMPORT_BY).is("deleted_at", null).order("id").range(from, from + 999);

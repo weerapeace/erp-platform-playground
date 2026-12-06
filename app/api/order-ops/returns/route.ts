@@ -23,6 +23,7 @@ import { buildReturnReport, cleanAlertDays, cleanReturnLines, isRefundRef, lines
 import { CASE_COLS, listReturns, listUnlinkedRefunds, loadAlertDays, loadReportCases, lookupByOrderId, lookupReturn } from "@/lib/order-returns-server";
 import { awaitingProblemForOrder, problemById, problemByReturnTracking } from "@/lib/order-problems-server";
 import { AWAITS_RETURN } from "@/lib/order-problems";
+import { stockInReturn, stockOutReturn } from "@/lib/order-returns-stock-server";
 
 export const dynamic = "force-dynamic";
 
@@ -105,7 +106,8 @@ async function baseFromOrder(admin: ReturnType<typeof supabaseAdmin>, orderId: s
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as Row;
   const action = String(body.action ?? "");
-  const denied = await guardApi(request, action === "settings" ? "order_ops.manage" : "order_ops.edit");
+  // รับเข้าสต๊อกจริง (ข้อ E1) = แตะยอดสต๊อก → สิทธิ์จัดการเท่านั้น
+  const denied = await guardApi(request, action === "settings" || action === "stock_in" || action === "stock_out" ? "order_ops.manage" : "order_ops.edit");
   if (denied) return denied;
   const admin = supabaseAdmin();
   const me = await whoAmI(request, admin);
@@ -246,6 +248,32 @@ export async function POST(request: Request) {
     if (error) return bad("ย้อนกลับไม่สำเร็จ", 500);
     await audit("order_returns.undo", caseId, { order_no: cur.order_no, ...auditChangeMeta(cur, patch, { opaque: ["return_items", "evidence"] }) });
     return NextResponse.json({ ok: true });
+  }
+
+  // ── รับเข้าสต๊อกจริง / ย้อน (สเปก 6 ธ.ค. ข้อ E1) — ชิ้นสภาพดีเข้าคลังออนไลน์ ──
+  if (action === "stock_in" || action === "stock_out") {
+    const caseId = typeof body.case_id === "string" && uuidRe.test(body.case_id) ? body.case_id : null;
+    const cur = caseId ? await caseById(admin, caseId) : null;
+    if (!cur || cur.kind !== "return" || cur.deleted_at) return bad("ไม่พบใบงานคืน", 404);
+    const orderNo = str(cur.order_no, 80);
+    const now = new Date().toISOString();
+    if (action === "stock_in") {
+      if (!["checked", "closed"].includes(String(cur.status))) return bad("ตรวจของก่อน แล้วค่อยรับเข้าสต๊อก");
+      const parsed = cleanReturnLines(cur.return_items);
+      if (!parsed.ok) return bad(parsed.error);
+      const r = await stockInReturn(admin, String(cur.id), parsed.lines, me.name ?? "ระบบ", orderNo);
+      if (r.error) return bad(r.error, r.posted ? 500 : 400);
+      const patch = { stock_received_at: now, stock_received_by_name: me.name };
+      await admin.from(ENTITY).update({ ...patch, updated_at: now }).eq("id", String(cur.id));
+      await audit("order_returns.stock_in", String(cur.id), { order_no: orderNo, lines: r.posted, ...auditChangeMeta(cur, patch) });
+      return NextResponse.json({ ok: true, posted: r.posted });
+    }
+    const r = await stockOutReturn(admin, String(cur.id), me.name ?? "ระบบ", orderNo);
+    if (r.error) return bad(r.error, r.posted ? 500 : 400);
+    const patch = { stock_received_at: null, stock_received_by_name: null };
+    await admin.from(ENTITY).update({ ...patch, updated_at: now }).eq("id", String(cur.id));
+    await audit("order_returns.stock_out", String(cur.id), { order_no: orderNo, lines: r.posted, undo: "stock_in", ...auditChangeMeta(cur, patch) });
+    return NextResponse.json({ ok: true, posted: r.posted });
   }
 
   // ── ผูกคำขอคืนเงินจากเมลกับออเดอร์ (ข้อเสนอ 3) ──

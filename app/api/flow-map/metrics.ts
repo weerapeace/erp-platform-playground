@@ -96,7 +96,7 @@ const chToday = (pick: (t: Awaited<ReturnType<typeof loadPortalToday>>) => numbe
 export const FLOW_METRIC_DEFS: Record<FlowMetricKey, CountDef | CustomDef> = {
   ch_to_ship: { kind: "custom", count: (a) => countChannelToShip(a), list: chPointer("ศูนย์ออเดอร์", "/master/platform-orders") },
   ch_reviews_open: { kind: "custom", count: chToday((t) => t.reviews_open), list: chPointer("รีวิวสินค้า", "/order-ops/reviews") },
-  ch_returns_open: { kind: "custom", count: chToday((t) => (t.returns_open == null && t.cases_open == null ? null : (t.returns_open ?? 0) + (t.cases_open ?? 0))), list: chPointer("รับคืน & ยกเลิก", "/order-ops/returns") },
+  ch_returns_open: { kind: "custom", count: chToday((t) => (t.returns_open == null && t.cases_open == null ? null : (t.returns_open ?? 0) + (t.cases_open ?? 0))), list: chPointer("รับคืน & ยกเลิก", "/order-ops/returns?tab=list") },
   ch_low_stock: { kind: "custom", count: chToday((t) => (t.low_stock == null ? null : t.low_stock + (t.sold_out ?? 0))), list: chPointer("สต๊อกออนไลน์ (ใกล้หมด)", "/master/online-stock?view=low") },
   qt_open: { kind: "count", table: "erp_playground_quotations", apply: (q) => q.in("status", ["draft", "sent"]), cols: "id, quote_number, customer_name, quote_date, status", order: "quote_date",
     row: (r) => ({ id: str(r.id), no: str(r.quote_number) || "(ร่าง)", sub: str(r.customer_name), date: day(r.quote_date), status: str(r.status), href: "/quotations" }) },

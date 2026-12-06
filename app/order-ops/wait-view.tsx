@@ -5,7 +5,7 @@
 // ย้ายมาจากหน้า คำสั่งพิเศษ & การ์ด (เจ้าของสั่ง 2026-11-25) · ข้อมูล /api/order-ops?t=waitlist · ช่วงทดลอง
 // ============================================================
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PlatformIcon } from "@/components/platform-icon";
 import { usePermission } from "@/components/auth";
 import { LoadingState, ErrorState } from "@/components/state-views";
@@ -17,7 +17,7 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
-import { Field, HistoryList, OptionChips, OrderEntry, Pill, TrashToggle, TrialPill, fmtDate, inputCls, opsJson, useOpsOptions } from "./shared";
+import { Field, HistoryList, OptionChips, OrderEntry, Pill, TrashToggle, TrialBanner, TrialPill, fmtDate, inputCls, opsJson, useOpsOptions } from "./shared";
 import { DateInput } from "@/components/date-input";
 
 type Wait = {
@@ -26,7 +26,7 @@ type Wait = {
   /** คาดว่าของเข้า */
   expected_at?: string | null; platform_order_id?: string | null;
 };
-type Summary = { waiting?: number };
+type Summary = { waiting?: number; total?: number; unlinked?: number; trial?: number; trial_mode?: number };
 
 const PLATFORMS = ["Shopee", "Lazada", "TikTok", "LINE", "Facebook", "IG", "เว็บไซต์", "อื่นๆ"];
 
@@ -46,24 +46,27 @@ export function WaitView({ bump, onSummary }: { bump: number; onSummary: (s: Sum
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<Wait | "new" | null>(null);
-  const [counts, setCounts] = useState({ open: 0, all: 0 });
+  const [summary, setSummary] = useState<Summary>({});
+  const [localBump, setLocalBump] = useState(0);
+  // หน้าแม่ส่งฟังก์ชันใหม่ทุกครั้งที่วาด → เก็บใน ref (เดิมใส่ใน deps = โหลดวนไม่จบ การ์ด/แท่งเทาค้าง · ภาคผนวกข้อ 3.4)
+  const onSummaryRef = useRef(onSummary); onSummaryRef.current = onSummary;
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     const p = new URLSearchParams({ t: "waitlist", page_size: "200" });
-    if (trash) p.set("trash", "1"); else if (filter === "open") p.set("informed", "0");
+    if (trash) p.set("trash", "1");
+    else if (filter === "open") p.set("informed", "0");
+    else if (filter === "informed") p.set("informed", "1");
+    else if (filter === "unlinked") { p.set("unlinked", "1"); p.set("informed", "0"); }
     if (q.trim()) p.set("q", q.trim());
     try {
-      const [r, s] = await Promise.all([
-        opsJson<{ rows: Wait[]; total: number }>(`/api/order-ops?${p}`),
-        opsJson<{ summary: Summary; total: number }>(`/api/order-ops?t=instructions&page_size=10`),
-      ]);
-      setRows(r.rows); onSummary(s.summary);
-      setCounts((c) => ({ open: s.summary.waiting ?? c.open, all: filter === "all" && !trash ? r.total : c.all }));
+      const r = await opsJson<{ rows: Wait[]; total: number; summary: Summary }>(`/api/order-ops?${p}`);
+      setRows(r.rows);
+      if (!trash) { setSummary(r.summary); onSummaryRef.current(r.summary); }
     } catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
-  }, [trash, filter, q, onSummary]);
-  useEffect(() => { const t = setTimeout(() => void load(), q ? 300 : 0); return () => clearTimeout(t); }, [load, bump, q]);
+  }, [trash, filter, q]);
+  useEffect(() => { const t = setTimeout(() => void load(), q ? 300 : 0); return () => clearTimeout(t); }, [load, bump, localBump, q]);
   useEffect(() => setSelected(new Set()), [filter, trash]);
 
   const setInformed = async (ids: string[], informed: boolean, prev?: Map<string, boolean>) => {
@@ -100,8 +103,14 @@ export function WaitView({ bump, onSummary }: { bump: number; onSummary: (s: Sum
 
   return (
     <>
+      <TrialBanner trialCount={summary.trial ?? 0} trialMode={summary.trial_mode !== 0} onChanged={() => setLocalBump((b) => b + 1)} />
       <StatFilterCards value={trash ? "" : filter} onChange={(k) => { setTrash(false); setFilter(k); }} showZero
-        cards={[{ key: "open", label: "ยังไม่แจ้งลูกค้า", value: counts.open, tone: "warning" }, { key: "all", label: "ทั้งหมด", value: filter === "all" ? rows.length : null, tone: "neutral" }]} />
+        cards={[
+          { key: "open", label: "ยังไม่แจ้งลูกค้า", value: summary.waiting, tone: "warning" },
+          { key: "informed", label: "แจ้งแล้ว", value: summary.total != null && summary.waiting != null ? summary.total - summary.waiting : undefined, tone: "success" },
+          { key: "unlinked", label: "ผูกออเดอร์ไม่ได้", value: summary.unlinked, tone: "danger" },
+          { key: "all", label: "ทั้งหมด", value: summary.total, tone: "neutral" },
+        ]} />
       <div className="my-2 flex flex-wrap items-center gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อลูกค้า / SKU / เลขออเดอร์" className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
         <TrashToggle on={trash} onChange={setTrash} />

@@ -2,8 +2,8 @@
 
 // ============================================================
 // ↩️ รับคืน & ยกเลิก — /order-ops/returns (แอปขายออนไลน์ · เจ้าของเลือก 2026-11-29: สต็อกแบบ A + ข้อเสนอ 1,2,3,4,5,7)
-// แท็บ: สแกนรับคืน (?tab=scan) · ออเดอร์ยกเลิก/คืน (ค่าเริ่ม) · ปัญหา ส่งผิด/สินค้ามีปัญหา (?tab=problems · 2026-11-30 · &chat=<ห้อง>&order=<id> จากหน้าแชท)
-//       · คำขอคืนเงินจากเมล (?tab=refunds) · รายงาน (?tab=report · ของคืน / ส่งผิด)
+// แท็บ: สแกนรับคืน (ค่าเริ่ม · ซ้ายสุด — สเปก 6 ธ.ค. 3.1) · ออเดอร์ยกเลิก/คืน (?tab=list) · ปัญหา ส่งผิด/สินค้ามีปัญหา (?tab=problems · &chat=<ห้อง>&order=<id> จากหน้าแชท)
+//       · คำขอคืนเงินจากเมล (IG International) (?tab=refunds · เฉพาะร้านที่ยังไม่ต่อ Shopee API — 3.2) · รายงาน (?tab=report · ของคืน / ส่งผิด)
 // กติกา lib/order-returns · API /api/order-ops/returns · ชิ้นส่วน components/order-returns · พิมพ์ /print/return-receipt
 // ⚠️ ไม่แตะสต็อก ไม่เปลี่ยนสถานะออเดอร์ ไม่ส่งอะไรขึ้นร้าน — จดผลรับคืนลง after_sales_cases (kind return) เท่านั้น
 // ============================================================
@@ -26,7 +26,7 @@ import { ProblemsTab, type EditorInit } from "@/components/order-returns/problem
 import { ProblemReportView } from "@/components/order-returns/problem-report";
 
 type Tab = "list" | "scan" | "problems" | "refunds" | "report";
-const TABS: [Tab, string][] = [["list", "ออเดอร์ยกเลิก/คืน"], ["scan", "สแกนรับคืน"], ["problems", "ปัญหา"], ["refunds", "คำขอคืนเงินจากเมล"], ["report", "รายงาน"]];
+const TABS: [Tab, string][] = [["scan", "สแกนรับคืน"], ["list", "ออเดอร์ยกเลิก/คืน"], ["problems", "ปัญหา"], ["refunds", "คำขอคืนเงินจากเมล"], ["report", "รายงาน"]];
 
 export default function ReturnsPage() {
   const { permsReady } = useAuth();
@@ -49,8 +49,10 @@ function Body() {
   const canManage = usePermission("order_ops.manage");
   const router = useRouter();
   const sp = useSearchParams();
-  const tab = (TABS.some(([k]) => k === sp.get("tab")) ? sp.get("tab") : "list") as Tab;
-  const setTab = (t: Tab) => router.replace(t === "list" ? "/order-ops/returns" : `/order-ops/returns?tab=${t}`, { scroll: false });
+  // ลิงก์จากหน้าแชท/ปัญหาของสินค้า (?chat= ?order= ?case= ?inbox=) ไม่มี tab = เปิดแท็บปัญหาเหมือนเดิม
+  const fromProblem = !!(sp.get("chat") || sp.get("order") || sp.get("case") || sp.get("inbox"));
+  const tab = (TABS.some(([k]) => k === sp.get("tab")) ? sp.get("tab") : fromProblem ? "problems" : "scan") as Tab;
+  const setTab = (t: Tab) => router.replace(t === "scan" ? "/order-ops/returns" : `/order-ops/returns?tab=${t}`, { scroll: false });
 
   const [data, setData] = useState<ListData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -109,7 +111,7 @@ function Body() {
         {TABS.map(([k, label]) => (
           <button key={k} data-tab-key={k} type="button" onClick={() => setTab(k)}
             className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-            {label}
+            {k === "refunds" ? `${label} (${data?.email_shops?.length ? data.email_shops.join(", ") : "IG International"})` : label}
             {k === "list" && waiting > 0 && <span className={`ml-1.5 rounded-full px-1.5 text-[11px] ${overdue ? "bg-red-500 text-white" : "bg-amber-100 text-amber-800"}`}>{waiting}</span>}
             {k === "problems" && problemOpen > 0 && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{problemOpen}</span>}
             {k === "refunds" && (data?.email_unlinked ?? 0) > 0 && <span className="ml-1.5 rounded-full bg-slate-200 px-1.5 text-[11px] text-slate-700">{data?.email_unlinked}</span>}

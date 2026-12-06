@@ -193,6 +193,8 @@ export async function GET(request: Request) {
   const status = sp.get("status");
   if (status && t !== "waitlist") q = q.in("status", status.split(",").slice(0, 10));
   if (t === "waitlist" && sp.get("informed")) q = q.eq("informed", sp.get("informed") === "1");
+  // "ผูกออเดอร์ไม่ได้" = ยังไม่มีออเดอร์ผูก (พนักงานเปิดแถวแล้วเลือกออเดอร์เอง · สเปก 6 ธ.ค. 2.1)
+  if (sp.get("unlinked") === "1") q = q.is("platform_order_id", null);
   if (t === "instructions" && sp.get("engrave") === "1") q = q.eq("engrave", true);
   const trial = sp.get("trial");
   if (trial === "only") q = q.eq("is_trial", true);
@@ -242,6 +244,21 @@ export async function GET(request: Request) {
         admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("kind", k),
       ]);
       Object.assign(summary, { repairing: a.count ?? 0, ready: b.count ?? 0, returns_open: c.count ?? 0, total: d.count ?? 0 });
+      // การ์ด "ส่งคืนแล้ว/ปิดงาน" (เดิมไม่ได้นับ = ช่องว่าง) + "ผูกออเดอร์ไม่ได้" (งานที่ยังไม่ปิด ไม่มีออเดอร์ผูก)
+      const doneStatus = k === "repair" ? "shipped_back" : "closed";
+      const [e, f] = await Promise.all([
+        admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("kind", k).eq("status", doneStatus),
+        admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("kind", k).is("platform_order_id", null).not("status", "in", `(${doneStatus},cancelled)`),
+      ]);
+      Object.assign(summary, { done: e.count ?? 0, unlinked: f.count ?? 0 });
+    } else if (t === "waitlist") {
+      // แท็บรอของนับเอง (เดิมไปดึงหน้าคำสั่งพิเศษทั้งก้อนเพื่อเอาเลขเดียว = ช้า/การ์ดค้าง)
+      const [a, b, c] = await Promise.all([
+        base().eq("informed", false),
+        base(),
+        base().is("platform_order_id", null).eq("informed", false),
+      ]);
+      Object.assign(summary, { waiting: a.count ?? 0, total: b.count ?? 0, unlinked: c.count ?? 0 });
     }
     const tr = await admin.from(table).select("id", { count: "exact", head: true }).is("deleted_at", null).eq("is_trial", true);
     summary.trial = tr.count ?? 0;
