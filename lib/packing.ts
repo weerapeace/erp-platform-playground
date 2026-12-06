@@ -3,7 +3,8 @@
  *
  * ไฟล์นี้ไม่แตะฐานข้อมูล/เบราว์เซอร์ (ทดสอบได้ใน lib/__tests__/packing.test.ts) — ใช้ร่วมกันทั้ง API /api/packing และหน้า /packing
  *  - cleanScanCode   : รหัสที่ยิงมา → ปลอดภัยสำหรับค้นออเดอร์ (เลขออเดอร์ / เลขพัสดุ / เลขแพ็กเกจ)
- *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ข้าม / กล่อง)
+ *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ข้าม / กล่อง / รับทราบ)
+ *  - packSpecialItems: งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) → รายการที่ต้องโชว์ตัวใหญ่ + รับทราบก่อนแพ็ค
  *  - packGate        : ออเดอร์นี้แพ็คได้ไหม (ยกเลิก/ยังไม่จ่าย = ห้าม · ส่งแล้ว/เคยแพ็ค = เตือน)
  *  - suggestBox      : กล่องที่แนะนำ = กล่องใหญ่สุดของสินค้าในออเดอร์
  *  - applyItemScan   : ยิงบาร์โค้ดสินค้า → ติ๊กรายการไหน (ถูก / ไม่อยู่ในออเดอร์ / เกินจำนวน)
@@ -21,15 +22,20 @@ export type PackCommand =
   | { kind: "redo" }
   | { kind: "skip" }
   | { kind: "undo" }
+  | { kind: "ack" }
   | { kind: "box"; box: string };
 
-export const PACK_COMMANDS: { code: string; label: string; hint: string }[] = [
-  { code: `${PACK_CMD_PREFIX}DONE`, label: "แพ็คเสร็จ", hint: "จบออเดอร์นี้ เก็บคลิป" },
-  { code: `${PACK_CMD_PREFIX}PROBLEM`, label: "มีปัญหา", hint: "จบแบบมีปัญหา (ของขาด/ผิด/เสีย)" },
-  { code: `${PACK_CMD_PREFIX}REDO`, label: "อัดใหม่", hint: "ทิ้งคลิปนี้ เริ่มอัดออเดอร์เดิมใหม่" },
-  { code: `${PACK_CMD_PREFIX}SKIP`, label: "ข้าม", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" },
-  { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
+/** label = บรรทัดหลัก (ไทย) · en = บรรทัดรอง (อังกฤษ) — การ์ดใบเดียวพิมพ์ทั้งสองภาษา บาร์โค้ดไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4) */
+export const PACK_COMMANDS: { code: string; label: string; en: string; hint: string }[] = [
+  { code: `${PACK_CMD_PREFIX}DONE`, label: "แพ็คเสร็จ", en: "Packing Done", hint: "จบออเดอร์นี้ เก็บคลิป" },
+  { code: `${PACK_CMD_PREFIX}PROBLEM`, label: "มีปัญหา", en: "Problem", hint: "จบแบบมีปัญหา (ของขาด/ผิด/เสีย)" },
+  { code: `${PACK_CMD_PREFIX}REDO`, label: "อัดใหม่", en: "Re-record", hint: "ทิ้งคลิปนี้ เริ่มอัดออเดอร์เดิมใหม่" },
+  { code: `${PACK_CMD_PREFIX}SKIP`, label: "ข้าม", en: "Skip", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" },
+  { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", en: "Undo Scan", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
+  { code: `${PACK_CMD_PREFIX}ACK`, label: "รับทราบ", en: "Acknowledged", hint: "รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนยิงสินค้า" },
 ];
+/** การ์ดกล่อง — บรรทัดรองภาษาอังกฤษ */
+export const BOX_CARD_EN = "Box";
 export const boxCommandCode = (box: string): string => `${PACK_CMD_PREFIX}BOX-${box}`;
 
 export function parsePackCommand(raw: string): PackCommand | null {
@@ -42,8 +48,58 @@ export function parsePackCommand(raw: string): PackCommand | null {
   if (up === "REDO") return { kind: "redo" };
   if (up === "SKIP") return { kind: "skip" };
   if (up === "UNDO") return { kind: "undo" };
+  if (up === "ACK") return { kind: "ack" };
   if (up.startsWith("BOX-") && rest.length > 4) return { kind: "box", box: rest.slice(4).trim() };
   return null;
+}
+
+// ── งานพิเศษ (สลักชื่อ/ห่อ/การ์ด) — ต้องรับทราบก่อนแพ็ค (สเปก 6 ธ.ค. · เจ้าของเลือกแบบบล็อก) ──
+export type SpecialKind = "engrave" | "wrap" | "card" | "size" | "other";
+export type SpecialItem = { kind: SpecialKind; label: string; text: string | null; todo: boolean };
+export type SpecialInstruction = { commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type?: string | null; engrave_position?: string | null; note?: string | null; status: string };
+export type SpecialGiftCard = { message: string | null; done: boolean };
+
+/** ชนิดงานจากชื่อคำสั่ง (หน้า /order-ops/instructions เก็บเป็นข้อความ เช่น "ห่อ" "การ์ดธรรมดา" "แก้ไซส์เข็มขัด") */
+export function specialKindOf(command: string): SpecialKind {
+  const c = String(command ?? "");
+  if (/สลัก/.test(c)) return "engrave";
+  if (/ห่อ/.test(c)) return "wrap";
+  if (/การ์ด|ข้อความ/.test(c)) return "card";
+  if (/ไซส์|ขนาด/.test(c)) return "size";
+  return "other";
+}
+
+/**
+ * รวมงานพิเศษทั้งหมดของออเดอร์ เป็นรายการเดียว (โชว์ครบก่อน แล้วรับทราบรวมครั้งเดียว)
+ *   todo = หน้าคำสั่งพิเศษยังไม่กด "เสร็จ" / การ์ดยังไม่พิมพ์ → กล่องเตือนขึ้นสีแดง "ยังไม่ได้ทำ" (ข้อเสนอ 1)
+ *   ไม่มีรายการ = ออเดอร์ธรรมดา ไม่ต้องรับทราบ
+ */
+export function packSpecialItems(ins: SpecialInstruction[], cards: SpecialGiftCard[] = [], cardWanted = false): SpecialItem[] {
+  const out: SpecialItem[] = [];
+  const seen = new Set<string>();
+  const push = (it: SpecialItem) => { const k = `${it.kind}|${it.label}|${it.text ?? ""}`; if (!seen.has(k)) { seen.add(k); out.push(it); } };
+  for (const i of ins) {
+    const todo = i.status !== "done";
+    if (i.engrave) {
+      const where = [i.engrave_type, i.engrave_position].filter((x) => x && String(x).trim()).join(" · ");
+      push({ kind: "engrave", label: "สลักชื่อ", text: [i.engrave_text?.trim() || null, where || null].filter(Boolean).join(" — ") || null, todo });
+    }
+    for (const c of i.commands ?? []) {
+      const kind = specialKindOf(c);
+      if (kind === "engrave" && i.engrave) continue;
+      push({ kind, label: String(c), text: null, todo });
+    }
+    if (i.note && i.note.trim()) push({ kind: "other", label: "หมายเหตุ", text: i.note.trim(), todo });
+  }
+  cards.forEach((c, n) => push({ kind: "card", label: cards.length > 1 ? `การ์ดใบที่ ${n + 1}` : "การ์ด", text: c.message?.trim() || null, todo: !c.done }));
+  if (!cards.length && cardWanted) push({ kind: "card", label: "ลูกค้าขอการ์ด/ห่อของขวัญ", text: "ยังไม่ได้เขียนการ์ด", todo: true });
+  return out;
+}
+
+/** ข้อความสั้นสำหรับแถบเล็ก/ฝังคลิป เช่น "สลักชื่อ SOMCHAI · ห่อ · การ์ด" */
+export function specialSummary(items: SpecialItem[], max = 80): string {
+  const s = items.map((i) => (i.kind === "engrave" && i.text ? `สลัก ${i.text.split(" — ")[0]}` : i.label)).join(" · ");
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 // ── รหัสที่ยิงมาเปิดออเดอร์ ─────────────────────────────────────────────

@@ -10,6 +10,7 @@
  * POST { action:"finish", session_id, status: done|problem|abandoned, box_used?, box_suggested?, checks?, problem?, problem_note?, finish_method?, clip? }
  *        done = บันทึก platform_orders.packed_at/packed_by (ช่องของเราเอง) · ไม่ตัดสต๊อก ไม่ส่งอะไรไปร้านค้า
  * POST { action:"reopen", session_id }  → ยกเลิกบันทึกนั้น (voided · เก็บประวัติ) แล้วเปิดออเดอร์กลับมาแพ็คใหม่ · { order_id }
+ * POST { action:"ack", session_id, method: card|button|key, items? } → รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนแพ็ค · บันทึกใคร/เมื่อไร/โต๊ะไหน + audit packing.special_ack
  * POST { action:"edit", session_id, status?: done|problem|voided, box_used?, problem?, problem_note? } → แก้บันทึก
  *        สิทธิ์แก้: คนแพ็คเจ้าของบันทึก ภายในวันเดียวกัน · packing.manage แก้ได้ทุกใบ (lib/packing canEditPackSession) · audit ทุกครั้ง
  *
@@ -290,16 +291,39 @@ async function queue(admin: Admin) {
   const ids = orders.map((o) => String(o.id));
   const items: Row[] = [];
   const locks: Row[] = [];
+  const insRows: Row[] = [];
+  const cardRows: Row[] = [];
+  // 🎁 ป้าย "งานพิเศษ" ในคิว (สเปก 6 ธ.ค.) — คำสั่งพิเศษผูกด้วย id ออเดอร์ หรือเลขออเดอร์ (แบบเดียวกับ lookup) + การ์ดของขวัญ
+  const noToId = new Map<string, string>();
+  for (const o of orders) for (const n of [str(o.order_no), str(o.external_order_id)]) if (n) noToId.set(n, String(o.id));
+  const nos = [...noToId.keys()];
+  for (let i = 0; i < nos.length; i += 200) {
+    const { data: ir } = await admin.from("order_instructions").select("platform_order_id, order_no, engrave, status, is_trial").in("order_no", nos.slice(i, i + 200)).is("deleted_at", null);
+    insRows.push(...((ir ?? []) as Row[]));
+  }
   for (let i = 0; i < ids.length; i += 200) {
     const part = ids.slice(i, i + 200);
-    const [{ data: it }, { data: lk }] = await Promise.all([
+    const [{ data: it }, { data: lk }, { data: ir }, { data: gc }] = await Promise.all([
       admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", part),
       admin.from("packing_sessions").select("order_id, packer_id, packer_name, station, started_at").eq("status", "packing").in("order_id", part)
         .gte("started_at", new Date(Date.now() - PACK_LOCK_MINUTES * 60_000).toISOString()),
+      admin.from("order_instructions").select("platform_order_id, order_no, engrave, status, is_trial").in("platform_order_id", part).is("deleted_at", null),
+      admin.from("order_gift_cards").select("platform_order_id, printed_at, hand_written_at").in("platform_order_id", part).is("deleted_at", null),
     ]);
     items.push(...((it ?? []) as Row[]));
     locks.push(...((lk ?? []) as Row[]));
+    insRows.push(...((ir ?? []) as Row[]));
+    cardRows.push(...((gc ?? []) as Row[]));
   }
+  const idSet = new Set(ids);
+  const special = new Map<string, { engrave: boolean; todo: boolean }>();
+  const markSpecial = (oid: string | undefined, engrave: boolean, todo: boolean) => {
+    if (!oid) return;
+    const p = special.get(oid) ?? { engrave: false, todo: false };
+    special.set(oid, { engrave: p.engrave || engrave, todo: p.todo || todo });
+  };
+  for (const r of insRows) markSpecial(str(r.platform_order_id) && idSet.has(String(r.platform_order_id)) ? String(r.platform_order_id) : noToId.get(String(r.order_no ?? "")), r.engrave === true, r.status !== "done");
+  for (const r of cardRows) markSpecial(String(r.platform_order_id), false, !(r.printed_at || r.hand_written_at));
   // กล่องแนะนำ = กล่องใหญ่สุดของสินค้าในออเดอร์ (สินค้าแม่ → parcel_sizes)
   const skuIds0 = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
   // 🖼 รูปในคิว (สเปก 6 ธ.ค. ข้อ 6.1): ชุดสินค้า → รูปของแต่ละชิ้นในชุด (lib/sku-set)
@@ -353,6 +377,7 @@ async function queue(admin: Admin) {
       carrier: str(o.carrier),
       pics: queuePics(its, setRecipes, skuInfo, skuParent, parentInfo),
       box: suggestBox(boxes)?.name ?? null,
+      special: special.get(String(o.id)) ?? null,
       lock: lk ? { packer_id: str(lk.packer_id), packer_name: str(lk.packer_name), station: str(lk.station), started_at: String(lk.started_at) } : null,
     };
   });
@@ -475,7 +500,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const id = str(body.session_id);
     const status = String(body.status ?? "") as PackFinishStatus;
     if (!id || !PACK_FINISH_STATUSES.includes(status)) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
-    const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, started_at").eq("id", id).maybeSingle();
+    const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, started_at, special_ack_at, special_ack_by_name").eq("id", id).maybeSingle();
     const sess = s as Row | null;
     if (!sess) return NextResponse.json({ error: "ไม่พบบันทึกการแพ็คนี้" }, { status: 404 });
     if (sess.status !== "packing") return NextResponse.json({ ok: true, already: true, error: null });   // ส่งซ้ำ (เน็ตกระตุก) = ไม่บันทึกซ้ำ
@@ -501,10 +526,31 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       await writeAudit(admin, {
         action: status === "done" ? "packing.done" : "packing.problem", entityType: "platform_orders", entityId: String(sess.order_id),
         actorId: me.id, actorName: me.name,
-        metadata: { session_id: id, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method },
+        metadata: { session_id: id, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method, special_ack_at: str(sess.special_ack_at), special_ack_by: str(sess.special_ack_by_name) },
       });
     }
     return NextResponse.json({ ok: true, duration_sec: patch.duration_sec, error: null });
+  }
+
+  // 🎁 รับทราบงานพิเศษ (สเปก 6 ธ.ค. · บล็อก: ยังไม่รับทราบ ยิงสินค้า/จบไม่ได้) — ครั้งเดียวต่อบันทึกการแพ็ค · ส่งซ้ำ = ไม่บันทึกซ้ำ
+  if (body.action === "ack") {
+    const id = str(body.session_id);
+    if (!id) return NextResponse.json({ error: "ไม่ได้ระบุบันทึกการแพ็ค" }, { status: 400 });
+    const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, station, special_ack_at").eq("id", id).maybeSingle();
+    const sess = s as Row | null;
+    if (!sess) return NextResponse.json({ error: "ไม่พบบันทึกการแพ็คนี้" }, { status: 404 });
+    if (sess.special_ack_at) return NextResponse.json({ ok: true, already: true, ack_at: String(sess.special_ack_at), error: null });
+    if (sess.status !== "packing") return NextResponse.json({ error: "ออเดอร์นี้จบไปแล้ว — รับทราบไม่ได้" }, { status: 409 });
+    const method = ["card", "button", "key"].includes(String(body.method)) ? String(body.method) : "button";
+    const items = Array.isArray(body.items) ? (body.items as unknown[]).slice(0, 20).map((x) => String(x).slice(0, 200)) : null;
+    const now = new Date().toISOString();
+    const { error } = await admin.from("packing_sessions").update({ special_ack_at: now, special_ack_by: me.id, special_ack_by_name: me.name, special_ack_method: method, special_ack_items: items, updated_at: now }).eq("id", id).is("special_ack_at", null);
+    if (error) return NextResponse.json({ error: "บันทึกการรับทราบไม่สำเร็จ ลองใหม่" }, { status: 500 });
+    await writeAudit(admin, {
+      action: "packing.special_ack", entityType: "platform_orders", entityId: String(sess.order_id), actorId: me.id, actorName: me.name,
+      metadata: { session_id: id, station: str(sess.station), method, items, changes: auditDiff({ special_ack_at: null }, { special_ack_at: now }) },
+    });
+    return NextResponse.json({ ok: true, ack_at: now, error: null });
   }
 
   if (body.action === "reopen") {

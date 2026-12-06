@@ -2,7 +2,8 @@
 
 /**
  * 🖨 การ์ดบาร์โค้ดคำสั่งสถานีแพ็ค — /print/packing-cards
- * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ข้าม + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
+ * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ข้าม · ย้อนการยิง · รับทราบ + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
+ * ทุกใบพิมพ์ไทย (บรรทัดหลัก) + อังกฤษ (บรรทัดรอง) ในใบเดียว · บาร์โค้ดตัวเดียว ค่าไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4)
  * รหัสขึ้นต้น *PK- (lib/packing PACK_CMD_PREFIX) · พิมพ์เป็น Code128 เท่านั้น (Code39 ใช้ * เป็นตัวคั่น อ่านเพี้ยน)
  */
 import { LoadingState } from "@/components/state-views";
@@ -10,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import JsBarcode from "jsbarcode";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
-import { PACK_COMMANDS, boxCommandCode, boxSizeText, type BoxSize } from "@/lib/packing";
+import { PACK_COMMANDS, BOX_CARD_EN, boxCommandCode, boxSizeText, type BoxSize } from "@/lib/packing";
 
 function Barcode({ value, height = 70 }: { value: string; height?: number }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -23,6 +24,7 @@ function Barcode({ value, height = 70 }: { value: string; height?: number }) {
 
 const CMD_TONE: Record<string, string> = {
   DONE: "border-emerald-600 text-emerald-700", PROBLEM: "border-red-600 text-red-700", REDO: "border-sky-600 text-sky-700", SKIP: "border-slate-500 text-slate-700",
+  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700",
 };
 
 export default function PackingCardsPrintPage() {
@@ -53,7 +55,8 @@ export default function PackingCardsPrintPage() {
             const key = c.code.replace("*PK-", "");
             return (
               <div key={c.code} className={`card rounded-xl border-4 p-4 text-center ${CMD_TONE[key] ?? "border-slate-400"}`}>
-                <p className="text-3xl font-black">{c.label}</p>
+                <p className="text-3xl font-black leading-tight">{c.label}</p>
+                <p className="text-xl font-semibold leading-tight opacity-80">{c.en}</p>
                 <p className="mb-3 text-sm text-slate-600">{c.hint}</p>
                 <Barcode value={c.code} height={80} />
                 <p className="mt-1 font-mono text-xs text-slate-500">{c.code}</p>
@@ -62,13 +65,14 @@ export default function PackingCardsPrintPage() {
           })}
         </div>
 
-        <h2 className="mt-6 mb-2 text-base font-bold text-slate-800">การ์ดกล่อง — ยิงเพื่อบอกว่าใช้กล่องไหนจริง</h2>
+        <h2 className="mt-6 mb-2 text-base font-bold text-slate-800">การ์ดกล่อง / Box cards — ยิงเพื่อบอกว่าใช้กล่องไหนจริง</h2>
         {err && <p className="no-print mb-2 text-sm text-red-600">{err}</p>}
         {boxes === null ? <LoadingState label="กำลังโหลดรายการกล่อง…" boxClassName="text-sm text-slate-400" /> : (
           <div className="grid grid-cols-3 gap-3">
             {boxes.map((b) => (
               <div key={b.name} className="card rounded-lg border-2 border-slate-300 p-2 text-center">
-                <p className="text-xl font-bold text-slate-900">{b.name}</p>
+                <p className="text-xl font-bold leading-tight text-slate-900">กล่อง {b.name}</p>
+                <p className="text-sm font-semibold leading-tight text-slate-600">{BOX_CARD_EN} {b.name}</p>
                 <p className="mb-1 text-[11px] text-slate-500">{boxSizeText(b) || " "}</p>
                 <Barcode value={boxCommandCode(b.name)} height={45} />
               </div>

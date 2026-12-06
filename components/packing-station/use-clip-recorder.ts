@@ -14,7 +14,8 @@ import { CLIP_MAX_SEC } from "@/lib/packing";
 
 export type CamStatus = "off" | "starting" | "on" | "error";
 /** label = คำนำหน้าชื่อคน (ค่าเดิม "แพ็คโดย") · title = คำนำหน้าเลขออเดอร์ (ค่าเดิม "ออเดอร์") — หน้ารับคืนใช้ "รับคืนโดย" / "คืน" */
-export type Overlay = { order: string; tracking: string; packer: string; station: string; label?: string; title?: string };
+/** extra = บรรทัดเพิ่มในภาพ เช่น งานพิเศษ + เวลารับทราบ (สเปก 6 ธ.ค. ข้อ 3 ฝังในคลิป) */
+export type Overlay = { order: string; tracking: string; packer: string; station: string; label?: string; title?: string; extra?: string };
 export type RecordedClip = { blob: Blob; mime: string; duration_sec: number; snapshot: Blob | null };
 
 const FPS = 15;
@@ -61,7 +62,7 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
     ctx.drawImage(v, 0, 0, w, h);
     const o = overlayRef.current;
     const fs = Math.max(16, Math.round(h / 26));
-    const lines = [thaiNow(), ...(o ? [`${o.title ?? "ออเดอร์"} ${o.order}${o.tracking ? `  ·  พัสดุ ${o.tracking}` : ""}`, `${o.label ?? "แพ็คโดย"} ${o.packer || "-"}${o.station ? `  ·  ${o.station}` : ""}`] : [])];
+    const lines = [thaiNow(), ...(o ? [`${o.title ?? "ออเดอร์"} ${o.order}${o.tracking ? `  ·  พัสดุ ${o.tracking}` : ""}`, `${o.label ?? "แพ็คโดย"} ${o.packer || "-"}${o.station ? `  ·  ${o.station}` : ""}`, ...(o.extra ? [o.extra] : [])] : [])];
     if (recRef.current?.state === "recording") lines.push(`● REC ${Math.floor((performance.now() - startedAtRef.current) / 1000)}s / ${cbRef.current.maxSec ?? CLIP_MAX_SEC}s`);
     ctx.font = `600 ${fs}px system-ui, sans-serif`;
     const pad = Math.round(fs * 0.4);

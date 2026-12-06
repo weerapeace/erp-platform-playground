@@ -6,6 +6,7 @@
  * โชว์ "ใครกำลังแพ็คอยู่" (กัน 2 โต๊ะแพ็คใบเดียวกัน) · กรอง: เลยกำหนด / ส่งวันนี้ / ร้าน · ค้นเลขออเดอร์ เลขพัสดุ สินค้า
  * 2026-12-06 (สเปก 6.1/6.3 · ข้อเสนอ 2, 3): รูปสินค้าต้นแถว (PackPics) · วันเวลาสั่งชิดขวา + "รอมา x ชม." + นับถอยหลัง Instant
  *   เรียง "สั่งก่อน" เป็นค่าเริ่ม (สลับเป็นกำหนดส่งได้) · กรอง Instant / สั่งวันนี้ / สั่งก่อนวันนี้ · ปุ่ม แสดงรูป/กะทัดรัด จำในเครื่อง
+ * สเปก 6 ธ.ค. (งานพิเศษ): แถวที่มีสลักชื่อ/ห่อ/การ์ด = ป้ายชมพู "งานพิเศษ" (แดง "ยังไม่ได้ทำ" ถ้าหน้าคำสั่งพิเศษยังไม่เสร็จ) + กรอง "เฉพาะงานพิเศษ" (ข้อเสนอ 3)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -22,6 +23,8 @@ export type QueueRow = {
   qty: number; items: { code: string | null; name: string | null; qty: number }[]; box: string | null;
   lock: { packer_id: string | null; packer_name: string | null; station: string | null; started_at: string } | null;
   ordered_at?: string | null; carrier?: string | null; pics?: PackPic[];
+  /** 🎁 มีงานพิเศษ (engrave = มีสลักชื่อ · todo = หน้าคำสั่งพิเศษ/การ์ดยังไม่เสร็จ) · null = ออเดอร์ธรรมดา */
+  special?: { engrave: boolean; todo: boolean } | null;
 };
 
 type Sort = "ordered" | "due";
@@ -31,8 +34,8 @@ function loadView(): { compact: boolean; sort: Sort } {
   catch { return { compact: false, sort: "ordered" }; }
 }
 
-type Filter = "all" | "late" | "today" | "instant" | "ord-today" | "ord-before" | string;
-const FIXED: Filter[] = ["all", "late", "today", "instant", "ord-today", "ord-before"];
+type Filter = "all" | "late" | "today" | "instant" | "special" | "ord-today" | "ord-before" | string;
+const FIXED: Filter[] = ["all", "late", "today", "instant", "special", "ord-today", "ord-before"];
 
 const DUE_TONE: Record<string, string> = { late: "bg-red-100 text-red-700", today: "bg-amber-100 text-amber-800", tomorrow: "bg-slate-100 text-slate-600", later: "bg-slate-100 text-slate-500" };
 
@@ -65,6 +68,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
       if (filter === "late" && shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now) !== "late") return false;
       if (filter === "today" && shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now) !== "today") return false;
       if (filter === "instant" && !isAlarmCarrier(r.carrier)) return false;
+      if (filter === "special" && !r.special) return false;
       if (filter === "ord-today" && bkkDay(r.ordered_at) !== todayKey) return false;
       if (filter === "ord-before" && (!r.ordered_at || bkkDay(r.ordered_at) === todayKey)) return false;
       if (!FIXED.includes(filter) && r.platform_code !== filter) return false;
@@ -79,8 +83,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
       : [...list].sort(instFirst);
   }, [rows, q, filter, now, view.sort]);
   const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
+  const specialCount = (rows ?? []).filter((r) => r.special).length;
 
-  const chips: [Filter, string][] = [["all", "ทั้งหมด"], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ["late", "เลยกำหนด"], ["today", "ส่งวันนี้"], ["ord-today", "สั่งวันนี้"], ["ord-before", "สั่งก่อนวันนี้"], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
+  const chips: [Filter, string][] = [["all", "ทั้งหมด"], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `งานพิเศษ ${specialCount}`] as [Filter, string]] : []), ["late", "เลยกำหนด"], ["today", "ส่งวันนี้"], ["ord-today", "สั่งวันนี้"], ["ord-before", "สั่งก่อนวันนี้"], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -120,6 +125,11 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-900">{r.order_no}</span>
                       {due !== "none" && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${DUE_TONE[due] ?? ""}`}>{SHIP_DUE_LABEL[due]}</span>}
+                      {r.special && (
+                        <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? "หน้าคำสั่งพิเศษยังไม่กดเสร็จ / การ์ดยังไม่พิมพ์" : "มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค"}>
+                          <Icon name="gift" /> {r.special.engrave ? "สลักชื่อ" : "งานพิเศษ"}{r.special.todo ? " · ยังไม่ได้ทำ" : ""}
+                        </span>
+                      )}
                     </div>
                     <p className="truncate text-xs text-slate-500">
                       {[r.platform, r.tracking_no ?? (r.platform_status === "READY_TO_SHIP" ? "ยังไม่กดจัดส่ง" : r.package_no), `${r.qty} ชิ้น`, r.box ? `กล่อง ${r.box}` : null, r.cod ? "เก็บปลายทาง" : null].filter(Boolean).join(" · ")}

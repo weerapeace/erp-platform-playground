@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { typedChar } from "@/lib/shortcut-key";
-import { parsePackCommand } from "@/lib/packing";
+import { parsePackCommand, PACK_COMMANDS } from "@/lib/packing";
 import { analyzeScan, type ScanKey, type ScanReport } from "@/lib/packing-scan-test";
 
 const IDLE_MS = 400;   // เงียบเกินนี้ = ยิงจบ (กรณีไม่มี Enter)
@@ -34,7 +34,11 @@ export function ScannerTest() {
       setReport(r); setCount((n) => n + 1); setFound(null);
       if (!r.text) return;
       const cmd = parsePackCommand(r.text);
-      if (cmd) { setFound(`การ์ดคำสั่ง: ${r.text}`); return; }
+      if (cmd) {   // การ์ดคำสั่ง (รวมการ์ด "รับทราบ" งานพิเศษ · สเปก 6 ธ.ค. ข้อเสนอ 5) → บอกชื่อการ์ด ไทย/อังกฤษ
+        const c = PACK_COMMANDS.find((x) => x.code.toUpperCase() === r.text.trim().toUpperCase());
+        setFound(c ? `การ์ดคำสั่ง: ${c.label} / ${c.en} (${c.code}) — ยิงติด ใช้ได้` : cmd.kind === "box" ? `การ์ดกล่อง ${cmd.box} — ยิงติด ใช้ได้` : `การ์ดคำสั่ง: ${r.text}`);
+        return;
+      }
       setFound("กำลังลองค้นออเดอร์…");
       apiFetch(`/api/packing?code=${encodeURIComponent(r.text)}`)
         .then(async (res) => { const j = await res.json().catch(() => ({})); setFound(res.ok ? `เจอออเดอร์ ${j.order?.order_no ?? ""}` : res.status === 404 ? "ไม่ใช่เลขออเดอร์/เลขพัสดุ (ถ้ายิงสินค้า ปกติ)" : "ค้นไม่ได้ตอนนี้"); })
@@ -59,7 +63,7 @@ export function ScannerTest() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm font-medium text-slate-800">ทดสอบเครื่องสแกน</p>
-          <p className="text-xs text-slate-500">ต่อเครื่องสแกนกับมือถือ/คอมใหม่ หรือยิงแล้วไม่ติด — กดเริ่ม แล้วยิงอะไรก็ได้ 1 ครั้ง</p>
+          <p className="text-xs text-slate-500">ต่อเครื่องสแกนกับมือถือ/คอมใหม่ หรือยิงแล้วไม่ติด — กดเริ่ม แล้วยิงอะไรก็ได้ 1 ครั้ง · ลองยิงการ์ดคำสั่งทุกใบ (รวม "รับทราบ") ว่าติดครบ</p>
         </div>
         <button type="button" onClick={() => { setOpen((v) => !v); setReport(null); setFound(null); setCount(0); (document.activeElement as HTMLElement | null)?.blur(); }}
           className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm ${open ? "border border-slate-300 text-slate-700" : "bg-slate-900 text-white"}`}>
