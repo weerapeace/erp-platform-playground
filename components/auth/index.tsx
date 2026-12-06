@@ -42,6 +42,7 @@ export type Permission =
   | "comments.view" | "comments.create" | "comments.edit"
   | "notification_rules.view" | "admin.notification_rules"
   | "admin.email_reports"
+  | "tv.manage"   // ทีวีโรงงาน: จัดจอ · ลิงก์ทีวี · ค่าตั้ง (/admin/tv)
   | "admin.paid_services"   // ศูนย์ AI / API ที่เสียเงิน (/admin/paid-services · lib/paid-services)
   | "so.view" | "so.create" | "so.edit" | "so.confirm" | "so.ship" | "so.complete" | "so.cancel" | "so.delete"
   | "qt.view" | "qt.create" | "qt.edit" | "qt.send" | "qt.accept" | "qt.reject" | "qt.cancel" | "qt.edit_sent"
@@ -128,7 +129,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "validation.view", "admin.validation",
     "roles.view", "admin.roles",
     "comments.view", "comments.create", "comments.edit",
-    "notification_rules.view", "admin.notification_rules", "admin.email_reports",
+    "notification_rules.view", "admin.notification_rules", "admin.email_reports", "tv.manage",
     "so.view", "so.create", "so.edit", "so.confirm", "so.ship", "so.complete", "so.cancel", "so.delete",
     "qt.view", "qt.create", "qt.edit", "qt.send", "qt.accept", "qt.reject", "qt.cancel", "qt.edit_sent",
     "cn.view", "cn.create", "cn.cancel",

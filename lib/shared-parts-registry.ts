@@ -609,6 +609,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "auto-rotate-tabs.md",
   },
   {
+    key: "tv-dashboard", label: "จอทีวีโรงงาน (วาดจอ + ตัวเล่น + ตัวจัดจอลากวาง)", code: "TvStage / TvScreenView / TvKiosk / TvLayoutEditor", category: "layout",
+    source: { path: "components/tv-dashboard/screen" },
+    what: "จอสถานะแผนกขนาด 1920×1080 ย่อพอดีกรอบ · ตาราง 16×9 ช่อง วางกล่อง ตัวเลข/กราฟ/รายการ/ปฏิทิน/พร้อม-ไม่พร้อม/นาฬิกา/ข้อความ/นับถอยหลัง/รูป · ข้อมูลจาก STATUS_SOURCES ชุดเดียวกับ /status · ตัวเล่น (kiosk) วนแผนก รีโมต กลางคืน กันจอค้าง เสียง แถบแดง · ตัวจัด (editor) ลากวาง/ปุ่มลูกศร ร่าง-เผยแพร่-เวอร์ชัน",
+    when: "จอที่ฉายค้างให้คนดูจากไกล (ทีวีโรงงาน /tv · ดูตัวอย่าง /admin/tv · จัดจอ /admin/tv/editor) · อยากได้จอใหม่ที่วางกล่องเองได้",
+    notWhen: "แดชบอร์ดที่คนกดใช้งานบนคอม/มือถือ → หน้า /status หรือ AutoRotateTabs · ห้ามให้ทีวีเขียนข้อมูล (โทเคนอ่านอย่างเดียว)",
+    doc: "tv-kiosk.md",
+  },
+  {
     key: "po-create-modal", label: "ป๊อปเปิดใบสั่งซื้อ (PO) ใหม่", code: "PoCreateModal", category: "popup",
     source: { path: "app/purchasing/po-list/create-modal" },
     what: "สร้างใบสั่งซื้อเองไม่ต้องผ่านใบขอซื้อ · เลือกร้าน (เดาสกุลหยวนจากร้านจีน) · เพิ่มสินค้าจากตัวเลือก SKU · บริษัท · กำหนดรับ · กรอกไว้ให้ได้ (initialSeller / initialLines / initialNote / initialCurrency) ผู้ใช้ตรวจแก้ก่อนบันทึก · บันทึกผ่าน /api/purchasing/po-manual (เลขเอกสารกลาง · สิทธิ์ products.edit)",

@@ -1,0 +1,361 @@
+/**
+ * 📺 ทีวีโรงงาน — ของกลาง (pure · ใช้ได้ทั้งเบราว์เซอร์และเซิร์ฟเวอร์ · มีเทสต์ lib/__tests__/tv-dashboard.test.ts)
+ *   จอทีวี = ตาราง 16 × 9 ช่อง (ช่องจัตุรัสพอดี 16:9) · 1 แผนก = 1 จอ = 1 layout · widget วางเป็นช่อง (เช่น กราฟ 3×3 · ตาราง 4×4)
+ *   ข้อมูลทุก widget มาจาก DeptSummary ก้อนเดียวกับหน้า /status/<แผนก> และที่ Claude ตอบ (lib/dept-status-server)
+ *   → ตัวเลขบนทีวี = บนโน้ตบุ๊ก = ที่ Claude ตอบ
+ *   ใช้ที่: /tv (จอทีวี) · /admin/tv (ตั้งค่า + ดูตัวอย่าง) · /admin/tv/editor (ลากวาง) · /api/tv/* · คู่มือ docs/tv-kiosk.md
+ */
+import { bangkokClock } from "@/lib/discord-events";
+import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusRow } from "@/lib/dept-status";
+
+export const TV_COLS = 16;
+export const TV_ROWS = 9;
+
+// ── widget ─────────────────────────────────────────────────
+
+export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos";
+export type TvMetric = "open" | "overdue" | "dueToday" | "noDue" | "status";
+export type TvColor = "blue" | "green" | "amber" | "purple" | "slate";
+
+export type TvWidget = {
+  id: string;
+  type: TvWidgetType;
+  x: number; y: number; w: number; h: number;
+  title?: string;
+  /** การ์ด (หน้าในเมนู) ที่ใช้ข้อมูล = href เช่น /master/manufacturing-orders · ว่าง = การ์ดแรกที่มีตัวเลข */
+  card?: string | null;
+  metric?: TvMetric;
+  /** ใช้กับ metric=status (นับสถานะนี้) และตัวกรองรายการ */
+  status?: string | null;
+  chart?: "bar" | "pie";
+  limit?: number;
+  overdueOnly?: boolean;
+  brand?: string | null;
+  /** เป็นสีแดงเมื่อค่ามากกว่าเลขนี้ (เช่น 0 = มีเลยกำหนดแม้ใบเดียวก็แดง) · null = ไม่เตือน */
+  alertOver?: number | null;
+  color?: TvColor;
+  text?: string;
+  /** นับถอยหลังถึงเวลานี้ (YYYY-MM-DDTHH:mm เวลาไทย) */
+  target?: string | null;
+  images?: string[];
+  /** ปฏิทิน: กี่วันข้างหน้า (รวมวันนี้) */
+  days?: number;
+};
+export type TvLayout = { widgets: TvWidget[] };
+
+export type WidgetDef = { label: string; icon: string; min: [number, number]; max: [number, number]; def: [number, number]; data: boolean };
+export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
+  kpi:       { label: "ตัวเลข (KPI)",       icon: "i:numbers",       min: [2, 2], max: [6, 4],   def: [3, 3], data: true },
+  chart:     { label: "กราฟ",              icon: "i:chart-bar",     min: [3, 3], max: [10, 9],  def: [4, 4], data: true },
+  list:      { label: "ตาราง / รายการ",     icon: "i:table",         min: [4, 3], max: [16, 9],  def: [6, 5], data: true },
+  calendar:  { label: "ปฏิทินกำหนดส่ง",     icon: "i:calendar",      min: [6, 3], max: [16, 9],  def: [8, 4], data: true },
+  ready:     { label: "พร้อม / ไม่พร้อม",    icon: "i:circle-check",    min: [4, 3], max: [16, 9],  def: [6, 5], data: true },
+  clock:     { label: "นาฬิกา",             icon: "i:clock",         min: [2, 1], max: [6, 3],   def: [3, 2], data: false },
+  text:      { label: "ข้อความ",            icon: "i:note",          min: [2, 1], max: [16, 4],  def: [4, 2], data: false },
+  countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [6, 4],   def: [3, 2], data: false },
+  photos:    { label: "แถบรูป",             icon: "i:photo",         min: [3, 2], max: [16, 9],  def: [6, 3], data: false },
+};
+export const WIDGET_TYPES = Object.keys(WIDGET_DEFS) as TvWidgetType[];
+export const METRIC_LABEL: Record<TvMetric, string> = {
+  open: "งานที่ยังเปิด", overdue: "เลยกำหนด", dueToday: "ครบวันนี้", noDue: "ไม่มีกำหนด", status: "นับสถานะ…",
+};
+export const COLOR_LABEL: Record<TvColor, string> = { blue: "น้ำเงิน", green: "เขียว", amber: "ส้ม", purple: "ม่วง", slate: "เทา" };
+
+const clampN = (v: unknown, lo: number, hi: number, d: number) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+};
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : undefined);
+
+/** ทำให้ขนาดอยู่ในช่วงที่ widget ชนิดนั้นยอม + ไม่ล้นจอ */
+export function clampWidget(w: TvWidget): TvWidget {
+  const d = WIDGET_DEFS[w.type];
+  const ww = clampN(w.w, d.min[0], Math.min(d.max[0], TV_COLS), d.def[0]);
+  const hh = clampN(w.h, d.min[1], Math.min(d.max[1], TV_ROWS), d.def[1]);
+  return { ...w, w: ww, h: hh, x: clampN(w.x, 0, TV_COLS - ww, 0), y: clampN(w.y, 0, TV_ROWS - hh, 0) };
+}
+
+/** อ่าน layout จาก DB/คำขอ แบบปลอดภัย (ช่องแปลก ๆ ตัดทิ้ง) */
+export function cleanLayout(v: unknown): TvLayout {
+  const arr = (v && typeof v === "object" && Array.isArray((v as TvLayout).widgets)) ? (v as TvLayout).widgets : [];
+  const out: TvWidget[] = [];
+  const seen = new Set<string>();
+  for (const raw of arr.slice(0, 40)) {
+    if (!raw || typeof raw !== "object") continue;
+    const o = raw as Record<string, unknown>;
+    const type = o.type as TvWidgetType;
+    if (!WIDGET_DEFS[type]) continue;
+    let id = str(o.id, 40) || newWidgetId();
+    if (seen.has(id)) id = newWidgetId();
+    seen.add(id);
+    const w: TvWidget = {
+      id, type,
+      x: Number(o.x) || 0, y: Number(o.y) || 0, w: Number(o.w) || WIDGET_DEFS[type].def[0], h: Number(o.h) || WIDGET_DEFS[type].def[1],
+      title: str(o.title, 80),
+      card: str(o.card, 200) ?? null,
+      metric: (o.metric && METRIC_LABEL[o.metric as TvMetric]) ? (o.metric as TvMetric) : undefined,
+      status: str(o.status, 80) ?? null,
+      chart: o.chart === "pie" ? "pie" : o.chart === "bar" ? "bar" : undefined,
+      limit: o.limit == null ? undefined : clampN(o.limit, 1, 30, 8),
+      overdueOnly: o.overdueOnly === true || undefined,
+      brand: str(o.brand, 80) ?? null,
+      alertOver: o.alertOver == null || o.alertOver === "" ? null : clampN(o.alertOver, 0, 100000, 0),
+      color: (o.color && COLOR_LABEL[o.color as TvColor]) ? (o.color as TvColor) : undefined,
+      text: str(o.text, 500),
+      target: str(o.target, 30) ?? null,
+      images: Array.isArray(o.images) ? o.images.filter((x): x is string => typeof x === "string" && /^(https:\/\/|\/)/.test(x)).slice(0, 12).map((x) => x.slice(0, 600)) : undefined,
+      days: o.days == null ? undefined : clampN(o.days, 3, 21, 14),
+    };
+    out.push(clampWidget(w));
+  }
+  return { widgets: out };
+}
+
+export function newWidgetId(): string {
+  return `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const overlaps = (a: Pick<TvWidget, "x" | "y" | "w" | "h">, b: Pick<TvWidget, "x" | "y" | "w" | "h">) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+export type LayoutProblem = { id: string; kind: "overlap" | "outside" | "small"; msg: string; blocking: boolean };
+
+/** ทับกัน / ล้นจอ (บันทึกไม่ได้) · ตัวหนังสือเล็กเกินอ่านจากไกล (เตือนอย่างเดียว) */
+export function layoutProblems(layout: TvLayout): LayoutProblem[] {
+  const out: LayoutProblem[] = [];
+  const ws = layout.widgets;
+  ws.forEach((w, i) => {
+    const name = w.title || WIDGET_DEFS[w.type].label;
+    if (w.x < 0 || w.y < 0 || w.x + w.w > TV_COLS || w.y + w.h > TV_ROWS) out.push({ id: w.id, kind: "outside", msg: `"${name}" ล้นขอบจอ`, blocking: true });
+    for (let j = i + 1; j < ws.length; j++) {
+      if (overlaps(w, ws[j])) out.push({ id: w.id, kind: "overlap", msg: `"${name}" ทับกับ "${ws[j].title || WIDGET_DEFS[ws[j].type].label}"`, blocking: true });
+    }
+    const rowsFit = rowsThatFit(w);
+    if ((w.type === "list" || w.type === "ready") && (w.limit ?? 8) > rowsFit)
+      out.push({ id: w.id, kind: "small", msg: `"${name}" ใส่ ${w.limit ?? 8} แถว แต่กล่องสูงพออ่านได้แค่ ${rowsFit} แถว — ตัวหนังสือจะเล็กหรือถูกตัด`, blocking: false });
+    if (w.type === "text" && (w.text ?? "").length > w.w * w.h * 6)
+      out.push({ id: w.id, kind: "small", msg: `"${name}" ข้อความยาวเกินกล่อง อ่านจากไกลไม่ได้`, blocking: false });
+  });
+  return out;
+}
+
+/** แถวรายการที่อ่านได้จากไกล (1 ช่อง = 120px บนจอ 1080p · แถวละ ~52px · หัวกล่อง 1 ช่อง) */
+export function rowsThatFit(w: Pick<TvWidget, "type" | "h" | "w">): number {
+  const usable = Math.max(0, w.h * 120 - 70);
+  const per = w.type === "ready" && w.w >= 8 ? 52 : 52;
+  return Math.max(1, Math.floor(usable / per));
+}
+
+/** หาที่ว่างแรก (ซ้ายบน → ขวาล่าง) ให้กล่องขนาด w×h · ไม่มีที่ = null */
+export function findSpot(layout: TvLayout, w: number, h: number, ignoreId?: string): { x: number; y: number } | null {
+  for (let y = 0; y + h <= TV_ROWS; y++) for (let x = 0; x + w <= TV_COLS; x++) {
+    const box = { x, y, w, h };
+    if (!layout.widgets.some((o) => o.id !== ignoreId && overlaps(o, box))) return { x, y };
+  }
+  return null;
+}
+
+// ── ข้อมูลของ widget (จาก DeptSummary) ─────────────────────
+
+/** การ์ดที่ widget ใช้ — ระบุ card = การ์ดนั้น · ไม่ระบุ = การ์ดแรกที่มีตัวเลข */
+export function cardFor(summary: DeptSummary | null | undefined, w: Pick<TvWidget, "card">): StatusCard | null {
+  if (!summary) return null;
+  const withData = summary.cards.filter((c) => c.hasData);
+  if (w.card) return summary.cards.find((c) => c.key === w.card || c.href === w.card) ?? null;
+  return withData[0] ?? null;
+}
+
+/** แถวหลังกรอง (เลยกำหนดเท่านั้น · แบรนด์ · สถานะ) เรียงเลยกำหนดก่อน */
+export function rowsFor(card: StatusCard | null, w: Pick<TvWidget, "overdueOnly" | "brand" | "status">): StatusRow[] {
+  if (!card) return [];
+  let rows = card.rows;
+  if (w.overdueOnly) rows = rows.filter((r) => (r.daysOverdue ?? -1) > 0);
+  if (w.brand) rows = rows.filter((r) => (r.brand ?? "") === w.brand);
+  if (w.status) rows = rows.filter((r) => r.statusKey === w.status || r.status === w.status);
+  return sortRows(rows);
+}
+
+/** ค่าของ widget ตัวเลข — ไม่มีข้อมูล = null · ถ้าไม่ระบุการ์ด: open/overdue/noDue = รวมทั้งแผนก */
+export function kpiValue(summary: DeptSummary | null | undefined, w: TvWidget): number | null {
+  if (!summary) return null;
+  const metric = w.metric ?? "open";
+  if (!w.card && !w.brand && !w.overdueOnly && metric !== "status" && metric !== "dueToday") {
+    if (!summary.totals.withData) return null;
+    return metric === "open" ? summary.totals.open : metric === "overdue" ? summary.totals.overdue : summary.totals.noDue;
+  }
+  const card = cardFor(summary, w);
+  if (!card) return null;
+  // ไม่มีตัวกรอง → ใช้ตัวเลขรวมของการ์ด (แถวที่ส่งให้ทีวีถูกตัดเหลือ 40 · นับจากแถวจะได้เลขต่ำกว่าจริง)
+  if (!w.brand && !w.overdueOnly) {
+    if (metric === "open") return card.totalRows;
+    if (metric === "overdue") return card.overdue;
+    if (metric === "noDue") return card.noDue;
+    if (metric === "status") {
+      const c = card.counts.find((x) => x.key === w.status || x.label === w.status);
+      if (c) return c.n;
+    }
+  }
+  const base = rowsFor(card, { overdueOnly: w.overdueOnly, brand: w.brand, status: null });
+  switch (metric) {
+    case "open": return base.length;
+    case "overdue": return base.filter((r) => (r.daysOverdue ?? -1) > 0).length;
+    case "dueToday": return base.filter((r) => r.daysOverdue === 0).length;
+    case "noDue": return base.filter((r) => r.daysOverdue === null).length;
+    case "status": return base.filter((r) => r.statusKey === w.status || r.status === w.status).length;
+  }
+}
+
+/** ค่าที่ใช้ตัดสิน "แดง" ของ widget (ตัวเลข = ค่านั้น · รายการ/ปฏิทิน/พร้อม = จำนวนเลยกำหนด/ไม่พร้อม) */
+export function alertValue(summary: DeptSummary | null | undefined, w: TvWidget): number | null {
+  if (w.type === "kpi") return kpiValue(summary, w);
+  const card = cardFor(summary, w);
+  if (!card) return null;
+  if (!w.brand && !w.status) {
+    if (w.type === "ready") return card.counts.length ? card.counts.filter((c) => c.tone !== "success").reduce((s, c) => s + c.n, 0) : rowsFor(card, w).filter((r) => r.tone !== "success").length;
+    return card.overdue;
+  }
+  const rows = rowsFor(card, w);
+  if (w.type === "ready") return rows.filter((r) => r.tone !== "success").length;
+  return rows.filter((r) => (r.daysOverdue ?? -1) > 0).length;
+}
+
+export function isAlert(summary: DeptSummary | null | undefined, w: TvWidget): boolean {
+  if (w.alertOver == null || !WIDGET_DEFS[w.type].data) return false;
+  const v = alertValue(summary, w);
+  return v != null && v > w.alertOver;
+}
+
+/** แผนกนี้ว่างไหม (ไม่มีการ์ดที่มีตัวเลขเลย) — ตั้ง "ข้ามจอที่ว่าง" แล้วจอนี้จะไม่ขึ้น */
+export const deptIsEmpty = (s: DeptSummary | null | undefined) => !s || s.totals.withData === 0;
+
+// ── แม่แบบตั้งต้น (ข้อเสนอ 2 · กดเดียวได้จอทั้งจอ) ─────────
+
+export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayout {
+  const cards = (summary?.cards ?? []).filter((c) => c.hasData);
+  const id = (s: string) => `t-${dept}-${s}`;
+  if (dept === "production") {
+    const mo = "/master/manufacturing-orders";
+    const mr = "/master/material-readiness";   // ตัวคำนวณเดียวกับหน้าความพร้อมวัตถุดิบ
+    return { widgets: [
+      { id: id("late"), type: "kpi", x: 0, y: 0, w: 4, h: 3, title: "เลยกำหนดส่ง", card: mo, metric: "overdue", alertOver: 0, color: "slate" },
+      { id: id("ready"), type: "kpi", x: 4, y: 0, w: 4, h: 3, title: "ของครบ พร้อมผลิต", card: mr, metric: "status", status: "ready", color: "green" },
+      { id: id("cal"), type: "calendar", x: 0, y: 3, w: 8, h: 6, title: "ปฏิทินส่งลูกค้า", card: mo, days: 14, alertOver: 0 },
+      { id: id("miss"), type: "ready", x: 8, y: 0, w: 8, h: 9, title: "ยังไม่พร้อม / ขาดอะไร", card: mr, limit: 14, alertOver: null },
+    ] };
+  }
+  const first = cards[0]?.key ?? null;
+  const second = cards[1]?.key ?? null;
+  const ws: TvWidget[] = [
+    { id: id("open"), type: "kpi", x: 0, y: 0, w: 4, h: 3, title: "งานที่ยังเปิด", metric: "open", color: "blue" },
+    { id: id("late"), type: "kpi", x: 4, y: 0, w: 4, h: 3, title: "เลยกำหนด", metric: "overdue", alertOver: 0, color: "slate" },
+    { id: id("clock"), type: "clock", x: 8, y: 0, w: 4, h: 3 },
+    { id: id("chart"), type: "chart", x: 12, y: 0, w: 4, h: 3, title: "ตามสถานะ", card: first, chart: "pie" },
+    { id: id("list"), type: "list", x: 0, y: 3, w: second ? 8 : 16, h: 6, title: cards[0]?.label ?? "รายการงาน", card: first, limit: 8, alertOver: 0 },
+  ];
+  if (second) ws.push({ id: id("list2"), type: "list", x: 8, y: 3, w: 8, h: 6, title: cards[1]?.label, card: second, limit: 8, alertOver: 0 });
+  return { widgets: ws };
+}
+
+// ── ค่าตั้งทีวี (china_app_settings skey = TV_SETTINGS_KEY) ──
+
+export const TV_SETTINGS_KEY = "tv_kiosk_settings";
+export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean };
+export type TvSettings = {
+  playlist: TvPlaylistItem[];
+  skipEmpty: boolean;
+  /** หยุดค้างไว้ (กด OK) แล้วเล่นต่อเองหลังกี่นาที */
+  resumeMin: number;
+  /** ข้อมูลเก่ากว่ากี่นาที → แถบ "ข้อมูลไม่อัปเดต" */
+  staleMin: number;
+  /** ทีวีเงียบ (ไม่ส่งสัญญาณ) เกินกี่นาที → แจ้ง Discord */
+  offlineMin: number;
+  night: { on: boolean; from: string; to: string; mode: "clock" | "dim" };
+  sound: { on: boolean; volume: number; newWork: boolean; doneWork: boolean };
+  /** มี widget แดง → แถบแดงตัวใหญ่ติดบนสุดทุกจอ */
+  alertBanner: boolean;
+  /** กันจอค้างภาพ: ขยับทั้งจอ 2 พิกเซลทุก 5 นาที */
+  burnIn: boolean;
+};
+// เจ้าของเลือก 2026-12-06: ทีวี 1 เครื่อง · วน ผลิต → ออกแบบ → QC → งาน WIP → คอนเทนต์ · 30 วินาที/จอ
+export const DEFAULT_TV_SETTINGS: TvSettings = {
+  playlist: (["production", "design", "qc", "production-wip", "content"] as DeptKey[]).map((dept) => ({ dept, seconds: 30, on: true })),
+  skipEmpty: true, resumeMin: 10, staleMin: 5, offlineMin: 10,
+  night: { on: true, from: "19:00", to: "07:30", mode: "clock" },
+  sound: { on: true, volume: 60, newWork: true, doneWork: true },
+  alertBanner: true, burnIn: true,
+};
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+export function cleanTvSettings(v: unknown): TvSettings {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const d = DEFAULT_TV_SETTINGS;
+  const seen = new Set<string>();
+  const playlist: TvPlaylistItem[] = [];
+  if (Array.isArray(o.playlist)) for (const it of o.playlist) {
+    const p = (it ?? {}) as Record<string, unknown>;
+    const dept = String(p.dept ?? "");
+    if (!deptByKey(dept) || seen.has(dept)) continue;
+    seen.add(dept);
+    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false });
+  }
+  for (const dd of DEPARTMENTS) if (!seen.has(dd.key)) playlist.push({ dept: dd.key, seconds: 30, on: !Array.isArray(o.playlist) && d.playlist.some((x) => x.dept === dd.key) });
+  if (!Array.isArray(o.playlist)) playlist.sort((a, b) => idxOr(d.playlist, a.dept) - idxOr(d.playlist, b.dept));
+  const n = (o.night ?? {}) as Record<string, unknown>;
+  const s = (o.sound ?? {}) as Record<string, unknown>;
+  return {
+    playlist,
+    skipEmpty: o.skipEmpty === undefined ? d.skipEmpty : o.skipEmpty === true,
+    resumeMin: clampN(o.resumeMin, 1, 120, d.resumeMin),
+    staleMin: clampN(o.staleMin, 2, 120, d.staleMin),
+    offlineMin: clampN(o.offlineMin, 5, 720, d.offlineMin),
+    night: {
+      on: n.on === undefined ? d.night.on : n.on === true,
+      from: typeof n.from === "string" && HHMM.test(n.from) ? n.from : d.night.from,
+      to: typeof n.to === "string" && HHMM.test(n.to) ? n.to : d.night.to,
+      mode: n.mode === "dim" ? "dim" : "clock",
+    },
+    sound: {
+      on: s.on === undefined ? d.sound.on : s.on === true,
+      volume: clampN(s.volume, 0, 100, d.sound.volume),
+      newWork: s.newWork !== false, doneWork: s.doneWork !== false,
+    },
+    alertBanner: o.alertBanner === undefined ? d.alertBanner : o.alertBanner === true,
+    burnIn: o.burnIn === undefined ? d.burnIn : o.burnIn === true,
+  };
+}
+const idxOr = (list: TvPlaylistItem[], k: string) => { const i = list.findIndex((x) => x.dept === k); return i < 0 ? 99 : i; };
+
+const toMin = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+/** ตอนนี้อยู่ในช่วงกลางคืนไหม (เวลาไทย · ข้ามเที่ยงคืนได้) */
+export function isNightAt(night: TvSettings["night"], d: Date): boolean {
+  if (!night.on) return false;
+  const m = bangkokClock(d).min, f = toMin(night.from), t = toMin(night.to);
+  if (f === t) return false;
+  return f < t ? m >= f && m < t : m >= f || m < t;
+}
+
+/** ช่วงกลางคืน + ช่วงผ่อนหลังเช้า (ทีวีเปิดเครื่อง/ต่อเน็ตอยู่) — ไม่นับว่า "ทีวีหลุด" (ทีวีปิดตามตั้งเวลาของทีวีเอง) */
+export function offlineCheckPaused(night: TvSettings["night"], d: Date, graceMin: number): boolean {
+  if (!night.on) return false;
+  if (isNightAt(night, d)) return true;
+  const m = bangkokClock(d).min, t = toMin(night.to);
+  const since = (m - t + 1440) % 1440;
+  return since < graceMin;
+}
+
+/** จอที่จะวน (ปิด/ไม่รู้จัก ตัดออก · ข้ามจอว่างถ้าตั้งไว้ · ว่างหมด = เอาจอแรกไว้ไม่ให้จอดำ) */
+export function activeScreens<T extends { dept: DeptKey; summary: DeptSummary | null }>(settings: TvSettings, screens: T[]): T[] {
+  const on = settings.playlist.filter((p) => p.on).map((p) => screens.find((s) => s.dept === p.dept)).filter((s): s is T => !!s);
+  if (!settings.skipEmpty) return on;
+  const full = on.filter((s) => !deptIsEmpty(s.summary));
+  return full.length ? full : on.slice(0, 1);
+}
+
+/** เทียบ 2 รอบดึงข้อมูล → งานใหม่ / งานที่หายไป (เสร็จ) — ใช้เล่นเสียงข่าวดี */
+export function workDiff(prev: Set<string> | null, next: Set<string>): { added: number; removed: number } {
+  if (!prev) return { added: 0, removed: 0 };
+  let added = 0, removed = 0;
+  for (const k of next) if (!prev.has(k)) added++;
+  for (const k of prev) if (!next.has(k)) removed++;
+  return { added, removed };
+}

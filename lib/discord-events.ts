@@ -10,7 +10,7 @@ export const DISCORD_EVENTS_KEY = "discord_event_rules";
 
 export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
-  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images";
+  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline";
 
 export type DiscordEventDef = {
   key: DiscordEventKey;
@@ -73,6 +73,13 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
   {
     key: "sample_images", no: 8, label: "SAMPLE Images: เพิ่มอัลบั้ม/รูป", where: "เมนู SAMPLE Images", kind: "card", live: true,
     vars: [], defaultTpl: "", sample: {},
+  },
+  {
+    // สเปก 7 ทีวีโรงงาน (2026-12-06): หน้าทีวีส่งสัญญาณทุก ~1 นาที · เงียบเกินเวลาที่ตั้ง (/admin/tv) → แจ้ง · ช่วงกลางคืนของทีวีไม่แจ้ง
+    key: "tv_offline", no: 9, label: "ทีวีโรงงานหลุด / ข้อมูลไม่อัปเดต", where: "ทีวีโรงงาน (/admin/tv)", kind: "text", live: true,
+    vars: [V("tv", "ชื่อทีวี"), V("last_seen", "เห็นล่าสุด"), V("minutes", "เงียบมากี่นาที"), V("link", "ลิงก์")],
+    defaultTpl: "📺 ทีวีโรงงานหลุด: {tv}\nไม่ได้รับสัญญาณมา {minutes} (เห็นล่าสุด {last_seen}) — จอค้างหรือเน็ตหลุด ลองถอดปลั๊กกล่องแล้วเสียบใหม่\n🔗 {link}",
+    sample: { tv: "ทีวีโรงงาน 1", last_seen: "6 ธ.ค. 14:32", minutes: "15 นาที" },
   },
 ];
 

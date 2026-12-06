@@ -76,6 +76,8 @@ export type StatusRow = {
   progress: number | null;      // 0-100
   href: string;                 // path ภายใน
   brand?: string | null;
+  /** บรรทัดอธิบายสั้น ๆ ใต้ชื่อ (เช่น MO: ต้องซื้อ x · รอของ y) */
+  note?: string | null;
 };
 
 export type StatusCount = { key: string; label: string; n: number; tone: StatusTone };

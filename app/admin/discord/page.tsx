@@ -8,7 +8,7 @@
  *         · PATCH /api/admin/email-reports/channels (สวิตช์) · /api/admin/discord (คนที่ผูก · ประวัติ · ส่งทดสอบ · ยกเลิกผูก)
  *         · ขอเพิ่ม (เขียนคำขอ → คัดลอกคำสั่งให้ Claude Code — ของกลาง components/app-change/page-requests · 2026-12-02)
  *   แจ้งเมื่อมีเหตุการณ์ (SAMPLE Image เพิ่มอัลบั้ม/รูป · [CH-c1925f]) = ./event-alerts ในแท็บห้องและรายงาน
- *   แจ้งตามเหตุการณ์ 8 เรื่อง + ช่วงเวลาเงียบ + ประวัติการส่ง = แท็บ "แจ้งเหตุการณ์" (./event-rules · lib/discord-events · 2026-12-06)
+ *   แจ้งตามเหตุการณ์ 9 เรื่อง + ช่วงเวลาเงียบ + ประวัติการส่ง = แท็บ "แจ้งเหตุการณ์" (./event-rules · lib/discord-events · 2026-12-06)
  *   ลิงก์แท็บ ?tab=overview|events|rooms|people|history|requests · สิทธิ์ admin.email_reports (ยกเลิกผูกต้อง admin.users)
  *   ทุกการแก้ลงประวัติ (audit) · แก้ห้อง/สวิตช์/ยกเลิกผูก มีปุ่ม "ย้อนกลับ"
  */
