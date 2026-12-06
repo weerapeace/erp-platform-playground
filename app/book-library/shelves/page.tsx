@@ -10,6 +10,7 @@
  * รอบ 2 (เจ้าของเลือก 2026-12-06 ข้อ 1-7): ย้อน/ทำซ้ำ Ctrl+Z/Ctrl+Y + คีย์ลัด · กล่องเครื่องมือกลาง (board-kit) + เต็มจอ
  *   จุดจับยืด/หด/หมุน (เครื่องมือ "ปรับขนาด" S) + กดค้างลากวน = หมุน · แบบตู้สำเร็จ + ทำสำเนา Ctrl+D · ผนัง/ประตู/หน้าต่าง + เฟอร์นิเจอร์
  *   Shift+คลิก / ตีกรอบ = เลือกหลายชิ้น → จัดแนว/เว้นระยะ · บอกระยะห่างตอนลาก
+ * รอบ 3: ป้ายชื่อโชว์เฉพาะชิ้นที่เลือก/ค้นเจอ + ปุ่ม "ป้ายชื่อ" เปิดทั้งหมดชั่วคราว · ลากกล่องไปปล่อยบนกล่อง = ซ้อน · ปล่อยบนตู้ = วางบนหลังตู้ · ลากลื่น
  * ข้อมูล: /api/book-library/places · ตัวช่วย lib/book-places · ภาพ components/book-library/shelf-3d-model · คู่มือ docs/book-shelves-3d.md
  */
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,7 +33,7 @@ import { clearBookNav, onBooksChanged, setBookNav } from "@/lib/book-nav-store";
 import { loadImage, toJpeg } from "@/app/book-library/cover-image";
 import {
   ALIGN_LABEL, FURNITURE, PLACE_DEFAULTS, PLACE_LABEL, SYSTEM_TEMPLATES, alignPlaces, booksAt, canPlaceAt, footprint, freeSpot, furnStyle, gapsAround,
-  isPart, isStorage, nextPlaceName, parseTemplates, placeTitle, placedAt, seriesLine, seriesOf,
+  boxWorld, isPart, isStorage, nextPlaceName, roomIdOf, stackAbove, parseTemplates, placeTitle, placedAt, seriesLine, seriesOf,
   type AlignMode, type BookPlace, type BookPlaceKind, type BookSpot, type PlaceTemplate, type ShelfBook,
 } from "@/lib/book-places";
 import { roomModel, type ShelfSel } from "@/components/book-library/shelf-3d-model";
@@ -75,7 +76,8 @@ function Inner() {
   const [tool, setTool] = useState<StageTool>("select");
   const [multi, setMulti] = useState<string[]>([]);
   // ระยะตอนลาก: ส่งตรงเข้าป้ายเล็ก (GapBadge) — ไม่ให้ทั้งหน้าวาดใหม่ทุกครั้งที่ขยับ (ลากลื่น · เจ้าของขอ 2026-12-06)
-  const setGap = useRef<(g: ReturnType<typeof gapsAround> | null) => void>(() => {});
+  const setGap = useRef<(g: DragInfo | null) => void>(() => {});
+  const [allLabels, setAllLabels] = useState(false);
   const past = useRef<HistEntry[]>([]), future = useRef<HistEntry[]>([]);
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const syncHist = () => setHist({ u: past.current.length, r: future.current.length });
@@ -147,7 +149,44 @@ function Inner() {
 
   const editable = edit && canEdit;
   useEffect(() => { if (!editable) { setMulti([]); setTool((t) => (EDIT_TOOLS.includes(t) ? "select" : t)); } }, [editable]);
-  const model = useMemo(() => (room ? roomModel(room, places, books, { editable, sel, hits, multi, handles: tool === "resize", boxSelect: editable }) : null), [room, places, books, editable, sel, hits, multi, tool]);
+  const model = useMemo(() => (room ? roomModel(room, places, books, { editable, sel, hits, multi, handles: tool === "resize", boxSelect: editable, labels: allLabels ? "all" : "focus" }) : null), [room, places, books, editable, sel, hits, multi, tool, allLabels]);
+  const world = useMemo(() => boxWorld(places), [places]);
+
+  /** ลากกล่องมาปล่อยตรงนี้ = ซ้อนบนกล่องไหน / วางบนหลังตู้ไหน (จุดกลางกล่องอยู่เหนือของนั้น) · null = วางพื้น */
+  const dropTarget = (id: string, x: number, y: number): { kind: "box" | "roof"; on: BookPlace } | null => {
+    const p = byId.get(id); if (!p || p.kind !== "box" || !room) return null;
+    const f = footprint(p), cx = x + f.w / 2, cy = y + f.d / 2;
+    const mine = new Set([id, ...stackAbove(id, active)]);
+    const inside = (r: { x: number; y: number; w: number; d: number }) => cx > r.x && cx < r.x + r.w && cy > r.y && cy < r.y + r.d;
+    const under = active.filter((b) => b.kind === "box" && !mine.has(b.id) && world.has(b.id) && roomIdOf(b, byId) === room.id && inside(world.get(b.id)!))
+      .sort((a, b) => world.get(b.id)!.z - world.get(a.id)!.z);
+    if (under[0]) {
+      let top = under[0];   // ไล่ขึ้นไปใบบนสุดของกองนั้น
+      for (let i = 0; i < 12; i++) { const up = active.find((b) => b.kind === "box" && b.parent_id === top.id && !mine.has(b.id)); if (!up) break; top = up; }
+      return { kind: "box", on: top };
+    }
+    const cs = active.find((c) => c.kind === "case" && c.parent_id === room.id && inside({ x: c.pos_x, y: c.pos_y, ...footprint(c) }));
+    return cs ? { kind: "roof", on: cs } : null;
+  };
+  /** ปล่อยกล่อง: ซ้อน / ขึ้นหลังตู้ / ลงพื้น (ทั้งกองข้างบนตามไปด้วย) */
+  const dropBox = async (p: BookPlace, x: number, y: number) => {
+    if (!room) return;
+    const t = dropTarget(p.id, x, y);
+    if (t) {
+      const lv = t.kind === "roof" ? 0 : null;
+      if (p.parent_id === t.on.id && p.parent_level === lv) { await load(); return; }
+      patchPlaces([{ id: p.id, parent_id: t.on.id, parent_level: lv }]);
+      const r = await post({ op: "save_place", place: { id: p.id, parent_id: t.on.id, parent_level: lv } });
+      if (!r) { await load(); return; }
+      await done(t.kind === "box" ? `ซ้อนกล่อง ${p.name} บนกล่อง ${t.on.name}` : `วางกล่อง ${p.name} บนหลังตู้ ${t.on.name}`, r.undo);
+      return;
+    }
+    if (p.parent_id === room.id) { await moveMany([{ id: p.id, pos_x: x, pos_y: y }], `ย้ายกล่อง ${p.name}`); return; }
+    patchPlaces([{ id: p.id, parent_id: room.id, parent_level: null, pos_x: x, pos_y: y }]);
+    const r = await post({ op: "save_place", place: { id: p.id, parent_id: room.id, parent_level: null, pos_x: x, pos_y: y } });
+    if (!r) { await load(); return; }
+    await done(`ยกกล่อง ${p.name} ลงพื้น`, r.undo);
+  };
 
   // ── บันทึก + ย้อนกลับ
   const post = useCallback(async (body: Record<string, unknown>) => {
@@ -548,14 +587,22 @@ function Inner() {
                   if (multi.length > 1 && multi.includes(id)) return;   // กดในกลุ่ม = คงกลุ่ม (ลากย้ายทั้งกลุ่มได้)
                   setMulti([]); setSel(next);
                 }}
-                canPlace={groupFits}
+                canPlace={(id, x, y) => {
+                  const p = byId.get(id);
+                  // กล่องเดี่ยว: ปล่อยบนกล่อง/ตู้ได้ (ซ้อน) หรือที่ว่างบนพื้น
+                  if (p?.kind === "box" && !(multi.length > 1 && multi.includes(id))) return !!dropTarget(id, x, y) || canPlaceAt({ ...p, parent_id: room.id }, x, y, room, active);
+                  return groupFits(id, x, y);
+                }}
                 onDragMove={(id, x, y) => {
                   const p = id ? byId.get(id) : null;
                   if (!p) { setGap.current(null); return; }
-                  const ign = multi.length > 1 && multi.includes(p.id) ? multi : [p.id];
+                  const solo = !(multi.length > 1 && multi.includes(p.id));
+                  const t = solo && p.kind === "box" ? dropTarget(p.id, x, y) : null;
+                  if (t) { setGap.current({ drop: t.kind === "box" ? `ปล่อย = ซ้อนบนกล่อง ${t.on.name}` : `ปล่อย = วางบนหลังตู้ ${t.on.name}` }); return; }
+                  const ign = solo ? [p.id, ...stackAbove(p.id, active)] : multi;
                   setGap.current(gapsAround({ x, y, ...footprint(p) }, room, active.filter((o) => !ign.includes(o.id))));
                 }}
-                onDragEnd={(id, x, y) => { void movePlace(id, x, y); }}
+                onDragEnd={(id, x, y) => { const p = byId.get(id); if (p?.kind === "box" && !(multi.length > 1 && multi.includes(id))) void dropBox(p, x, y); else void movePlace(id, x, y); }}
                 canResize={(id, r) => { const p = byId.get(id); if (!p) return false; const n = sized(p, r); return canPlaceAt(n, n.pos_x, n.pos_y, room, active); }}
                 onResize={(id, r) => { void resizePlace(id, r); }}
                 onRotate={(id) => { const p = byId.get(id); if (p) void rotatePlace(p); }}
@@ -580,7 +627,13 @@ function Inner() {
                   })();
                 }}
                 toolbox={<BoardToolbox prefKey="book_shelves_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "Shift+คลิก", label: "เลือกหลายชิ้น" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก 5 ซม. (Shift = 50 ซม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
-                corner={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
+                corner={<div className="flex gap-1">
+                  <button type="button" onClick={() => setAllLabels((v) => !v)} aria-pressed={allLabels} title={allLabels ? "ซ่อนป้าย (เหลือเฉพาะที่เลือก/ค้นเจอ)" : "โชว์ป้ายชื่อทุกตู้/กล่องชั่วคราว"}
+                    className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${allLabels ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+                    <Icon name="tag" />ป้ายชื่อ{allLabels ? ": เปิด" : ""}
+                  </button>
+                  <BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />
+                </div>}>
                 {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
                 {edit && !toolHint[tool] && <span className="rounded-md bg-blue-600/90 px-2 py-0.5 text-xs text-white">โหมดจัดผัง: ลากย้าย · กดค้างลากวน = หมุน · Shift+คลิก = เลือกหลายชิ้น</span>}
                 <GapBadge bind={setGap} />
@@ -671,14 +724,16 @@ function Inner() {
 
 /** ไม่ได้เลือกอะไร = สรุปทั้งห้อง: ตู้/กล่อง + ชุดที่อยู่ข้างใน (กดไปดูได้) */
 function RoomSummary({ room, places, books, hits, onPick }: { room: BookPlace; places: BookPlace[]; books: ShelfBook[]; hits: Set<string>; onPick: (s: ShelfSel) => void }) {
-  const items = places.filter((p) => p.parent_id === room.id && isStorage(p.kind)).sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, "th", { numeric: true }) : a.kind === "case" ? -1 : 1));
-  const boxesOn = (id: string) => places.filter((p) => p.kind === "box" && p.parent_id === id);
+  const byId = new Map(places.map((p) => [p.id, p]));
+  const byName = (a: BookPlace, b: BookPlace) => a.name.localeCompare(b.name, "th", { numeric: true });
+  const items = places.filter((p) => p.parent_id === room.id && p.kind === "case").sort(byName);
+  const boxes = places.filter((p) => p.kind === "box" && roomIdOf(p, byId) === room.id).sort(byName);
   return (
     <div>
       <h2 className="mb-1 font-semibold text-slate-800">{room.name}</h2>
       <p className="mb-3 text-xs text-slate-500">กดตู้/กล่องในภาพ หรือในรายการนี้ เพื่อดูหนังสือ</p>
       <div className="space-y-2">
-        {[...items, ...items.flatMap((p) => boxesOn(p.id))].map((p) => {
+        {[...items, ...boxes].map((p) => {
           const ser = seriesOf(books.filter((b) => b.place_id === p.id));
           return (
             <button key={p.id} onClick={() => onPick(p.kind === "case" ? { kind: "case", id: p.id, level: 1 } : { kind: "box", id: p.id })}
@@ -689,17 +744,20 @@ function RoomSummary({ room, places, books, hits, onPick }: { room: BookPlace; p
             </button>
           );
         })}
-        {!items.length && <div className="py-6 text-center text-sm text-slate-400">ยังไม่มีตู้/กล่อง</div>}
+        {!items.length && !boxes.length && <div className="py-6 text-center text-sm text-slate-400">ยังไม่มีตู้/กล่อง</div>}
       </div>
     </div>
   );
 }
 
-/** ป้ายระยะห่างตอนลาก — state ของตัวเอง (หน้าแม่ไม่ต้องวาดใหม่) */
-function GapBadge({ bind }: { bind: { current: (g: { left: number; right: number; back: number; front: number } | null) => void } }) {
-  const [g, setG] = useState<{ left: number; right: number; back: number; front: number } | null>(null);
-  useEffect(() => { bind.current = (v) => setG((o) => (o && v && o.left === v.left && o.right === v.right && o.back === v.back && o.front === v.front ? o : v)); return () => { bind.current = () => {}; }; }, [bind]);
+/** ระหว่างลาก: ระยะห่างรอบตัว หรือ "ปล่อย = ซ้อนบนกล่อง …" */
+type DragInfo = Partial<ReturnType<typeof gapsAround>> & { drop?: string };
+/** ป้ายระหว่างลาก — state ของตัวเอง (หน้าแม่ไม่ต้องวาดใหม่ = ลากลื่น) */
+function GapBadge({ bind }: { bind: { current: (g: DragInfo | null) => void } }) {
+  const [g, setG] = useState<DragInfo | null>(null);
+  useEffect(() => { bind.current = (v) => setG((o) => (o && v && JSON.stringify(o) === JSON.stringify(v) ? o : v)); return () => { bind.current = () => {}; }; }, [bind]);
   if (!g) return null;
+  if (g.drop) return <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">{g.drop}</span>;
   return <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs text-white">ซ้าย {g.left} · ขวา {g.right} · หลัง {g.back} · หน้า {g.front} ม.</span>;
 }
 

@@ -5,6 +5,8 @@
  * POST (books.edit) — ทุกคำสั่งคืน undo = ข้อมูลก่อนแก้ (หน้าจอส่งกลับมาที่ op "restore" = ปุ่ม "ย้อนกลับ")
  *   { op: "save_place", place }                   สร้าง (ไม่มี id) / แก้ ตู้ กล่อง ห้อง
  *   { op: "delete_place", id }                    ลงถังขยะ (ของข้างในลงด้วย) · เล่มที่อยู่ข้างในถูกเอาออกจากที่ (จำไว้ใน undo)
+ *                                                 ลบกล่องที่มีกล่องซ้อนอยู่ข้างบน = กล่องข้างบนลงมาแทนที่ (ไม่ลบตาม)
+ *   ที่วางกล่อง: พื้นห้อง · ช่องชั้นของตู้ (parent_level 1..) · หลังตู้ (parent_level 0) · บนกล่องอื่น (กองซ้อน)
  *   { op: "place_books", ids, place_id, level, at? }  ใส่เล่มเข้าชั้น/กล่อง (ต่อท้าย หรือแทรกที่ลำดับ at)
  *   { op: "reorder", place_id, level, ids }       เรียงลำดับในชั้น/กล่องใหม่ตาม ids
  *   { op: "unplace", ids }                        เอาออกจากชั้น (เล่มยังอยู่ในคลัง)
@@ -108,6 +110,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const clean = cleanPlaceInput(input);
       if (clean.parent_id && !uuid(clean.parent_id)) return err("ที่วางไม่ถูกต้อง");
       if (clean.parent_id && clean.parent_id === id) return err("วางของในตัวเองไม่ได้");
+      if (clean.parent_id) {
+        const { data: par } = await admin.from("book_places").select("kind, is_active").eq("id", clean.parent_id).maybeSingle();
+        if (!par || par.is_active === false) return err("ไม่พบที่วางนี้ (อาจถูกลบไปแล้ว)");
+        const myKind = clean.kind ?? (id ? (await admin.from("book_places").select("kind").eq("id", id).maybeSingle()).data?.kind : "case");
+        const ok = par.kind === "room" || (myKind === "box" && (par.kind === "case" || par.kind === "box"));
+        if (!ok) return err("วางตรงนั้นไม่ได้ (กล่องวางได้บนพื้น ในตู้ หลังตู้ หรือบนกล่องอื่น)");
+      }
       if (!id) {
         const kind = clean.kind ?? "case";
         const fd = kind === "furniture" ? FURNITURE[furnStyle(clean.style)] : null;
@@ -155,7 +164,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const id = uuid(body.id); if (!id) return err("ไม่ได้ระบุที่เก็บ");
       const all = ((await admin.from("book_places").select(PLACE_COLS)).data ?? []).map((r) => normPlace(r));
       const target = all.find((p) => p.id === id); if (!target) return err("ไม่พบที่เก็บนี้");
-      const ids = [id, ...descendants(id, all)].filter((x) => all.find((p) => p.id === x)?.is_active);
+      // กล่องที่ซ้อนอยู่บนกล่องที่ลบ = ลงมาวางแทนที่ (ไม่ลงถังขยะตาม · ย้อนกลับได้)
+      const dropDown = target.kind === "box" ? all.filter((p) => p.is_active && p.kind === "box" && p.parent_id === id) : [];
+      for (const c of dropDown) {
+        const { error: e2 } = await admin.from("book_places").update({ parent_id: target.parent_id, parent_level: target.parent_level, pos_x: target.pos_x, pos_y: target.pos_y, updated_at: now() }).eq("id", c.id);
+        if (e2) return err(e2.message);
+        await writeAudit(admin, { ...actor, action: "update", entityType: "book_places", entityId: c.id, metadata: { via: "book-shelves-delete-under", changes: auditDiff({ parent_id: c.parent_id }, { parent_id: target.parent_id }) } });
+      }
+      const keep = new Set(dropDown.flatMap((c) => [c.id, ...descendants(c.id, all)]));
+      const ids = [id, ...descendants(id, all)].filter((x) => !keep.has(x) && all.find((p) => p.id === x)?.is_active);
       const beforePlaces = all.filter((p) => ids.includes(p.id));
       const { data: inside } = await admin.from("book_library").select("id, place_id, place_level, place_pos").in("place_id", ids);
       const beforeBooks: BookSpot[] = (inside ?? []).map((r) => ({ id: String(r.id), place_id: r.place_id, place_level: r.place_level, place_pos: r.place_pos }));
@@ -163,7 +180,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (error) return err(error.message);
       await writeSpots(admin, actor, beforeBooks, beforeBooks.map((b) => ({ id: b.id, place_id: null, place_level: null, place_pos: null })), "book-shelves-delete-place");
       for (const p of beforePlaces) await writeAudit(admin, { ...actor, action: "delete", entityType: "book_places", entityId: p.id, metadata: { via: "book-shelves", name: p.name, changes: auditDiff({ is_active: true }, { is_active: false }) } });
-      return NextResponse.json({ removed: ids, books_out: beforeBooks.length, undo: { places: beforePlaces, books: beforeBooks }, error: null });
+      return NextResponse.json({ removed: ids, books_out: beforeBooks.length, undo: { places: [...beforePlaces, ...dropDown], books: beforeBooks }, error: null });
     }
 
     if (op === "place_books" || op === "reorder") {

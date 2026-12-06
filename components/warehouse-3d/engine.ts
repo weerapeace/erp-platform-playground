@@ -31,7 +31,9 @@ export type StageBox = {
 };
 export type StagePlate = { x: number; y: number; z: number; w: number; d: number; color: string; opacity?: number; outline?: "sel" | "hit" | null; pick?: string; dragId?: string; grid?: boolean; fade?: HandleEdge };
 export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
-export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number };
+export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
+  /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
+  carry?: string[] };
 export type HandleEdge = "n" | "s" | "e" | "w";
 export type StageHandles = {
   id: string; x: number; y: number; w: number; d: number; z: number; h: number;
@@ -666,7 +668,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     if (base && e.button === 0 && tool === "select") {
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base.z);
       const start = onPlane(e.clientX, e.clientY, plane);
-      const ids = model?.group && model.group.length > 1 && model.group.includes(base.id) ? model.group : [base.id];
+      const ids = model?.group && model.group.length > 1 && model.group.includes(base.id) ? model.group : [base.id, ...(base.carry ?? [])];
       if (start) {
         const o: Extract<Drag, { kind: "object" }> = { kind: "object", sx: e.clientX, sy: e.clientY, moved: false, id: base.id, ids, start, plane, base, nx: base.x, ny: base.y, pick, shift: e.shiftKey };
         drag = o;

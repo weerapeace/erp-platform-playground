@@ -17,7 +17,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { BOOK_PHOTO_THB, type BookPhotoDraft } from "@/lib/book-photo";
 import { loadImage, toJpeg } from "@/app/book-library/cover-image";
 import {
-  FURNITURE, FURNITURE_STYLES, PLACE_COLORS, PLACE_LABEL, furnStyle, isPart, locationText, matchSpine, templateSize, volNum,
+  FURNITURE, FURNITURE_STYLES, PLACE_COLORS, PLACE_LABEL, furnStyle, isPart, locationText, placedAt, roomIdOf, stackAbove, matchSpine, templateSize, volNum,
   type BookPlace, type BookPlaceKind, type PlaceTemplate, type ShelfBook,
 } from "@/lib/book-places";
 
@@ -131,7 +131,11 @@ export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete,
       <input className={inp} type="number" step="0.05" min="0.1" value={v[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? undefined : Number(e.target.value))} />
     </label>
   );
-  const where = v.parent_id ? (rooms.some((r) => r.id === v.parent_id) ? `r:${v.parent_id}` : `c:${v.parent_id}`) : "";
+  // กล่องวางบนกล่องอื่นได้ (กองซ้อน) — ยกเว้นตัวเองและกล่องที่ซ้อนอยู่บนตัวเอง
+  const mine = new Set(v.id ? [v.id, ...stackAbove(v.id, places)] : []);
+  const otherBoxes = places.filter((p) => p.is_active && p.kind === "box" && !mine.has(p.id));
+  const parentKind = places.find((p) => p.id === v.parent_id)?.kind;
+  const where = !v.parent_id ? "" : parentKind === "room" ? `r:${v.parent_id}` : parentKind === "box" ? `b:${v.parent_id}` : v.parent_level === 0 ? `t:${v.parent_id}` : `c:${v.parent_id}`;
   return (
     <ERPModal open={open} onClose={onClose} title={v.id ? `แก้${label} ${place.name ?? ""}` : `เพิ่ม${label}`} size="md" defaultExpanded={false} hasUnsavedChanges={dirty} storageKey="book-shelves-place"
       footer={<div className="flex w-full items-center gap-2">
@@ -187,10 +191,12 @@ export function PlaceEditModal({ open, onClose, place, places, onSave, onDelete,
           <label className={`${v.kind === "case" ? "" : "col-span-2"} text-xs text-slate-500`}>อยู่ที่
             <select className={inp} value={where} onChange={(e) => {
               const val = e.target.value;
-              setV((p) => ({ ...p, parent_id: val ? val.slice(2) : null, parent_level: val.startsWith("c:") ? (p.parent_level ?? 1) : null }));
+              setV((p) => ({ ...p, parent_id: val ? val.slice(2) : null, parent_level: val.startsWith("c:") ? (p.parent_level || 1) : val.startsWith("t:") ? 0 : null }));
             }}>
               {rooms.map((r) => <option key={r.id} value={`r:${r.id}`}>พื้น{r.name}</option>)}
-              {v.kind === "box" && cases.map((c) => <option key={c.id} value={`c:${c.id}`}>บนตู้ {c.name}</option>)}
+              {v.kind === "box" && cases.map((c) => <option key={c.id} value={`c:${c.id}`}>ในช่องตู้ {c.name}</option>)}
+              {v.kind === "box" && cases.map((c) => <option key={"t" + c.id} value={`t:${c.id}`}>บนหลังตู้ {c.name}</option>)}
+              {v.kind === "box" && otherBoxes.map((b) => <option key={"b" + b.id} value={`b:${b.id}`}>ซ้อนบนกล่อง {b.name}</option>)}
             </select>
           </label>
         )}
@@ -234,7 +240,8 @@ export function MovePickModal({ open, onClose, places, count, onPick }: {
       <div className="space-y-4">
         {rooms.map((r) => {
           const cases = act.filter((p) => p.kind === "case" && p.parent_id === r.id);
-          const boxes = act.filter((p) => p.kind === "box" && (p.parent_id === r.id || cases.some((c) => c.id === p.parent_id)));
+          const byId = new Map(act.map((p) => [p.id, p]));
+          const boxes = act.filter((p) => p.kind === "box" && roomIdOf(p, byId) === r.id);
           return (
             <div key={r.id}>
               <div className="mb-1.5 text-sm font-medium text-slate-700"><Icon name="home" className="mr-1" />{r.name}</div>
@@ -251,7 +258,7 @@ export function MovePickModal({ open, onClose, places, count, onPick }: {
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {boxes.map((b) => (
                       <button key={b.id} className="h-8 rounded-lg border border-amber-200 bg-amber-50 px-2 text-sm text-amber-800 hover:border-amber-400" onClick={() => onPick({ place_id: b.id, level: null })}>
-                        <Icon name="box" className="mr-1" />กล่อง {b.name}{b.parent_id && act.find((p) => p.id === b.parent_id)?.kind === "case" ? ` (บนตู้ ${nameOf(b.parent_id)})` : ""}
+                        <Icon name="box" className="mr-1" />กล่อง {b.name}{act.find((p) => p.id === b.parent_id)?.kind !== "room" ? ` (${placedAt(b, act)})` : ""}
                       </button>
                     ))}
                   </div>

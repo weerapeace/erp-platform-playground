@@ -132,7 +132,7 @@ export function cleanPlaceInput(p: Partial<BookPlace>): Partial<BookPlace> {
   if (p.style !== undefined) out.style = p.style ? furnStyle(p.style) : null;
   if (p.name != null) out.name = String(p.name).replace(/\s+/g, " ").trim().slice(0, 80);
   if (p.parent_id !== undefined) out.parent_id = p.parent_id ? String(p.parent_id) : null;
-  if (p.parent_level !== undefined) out.parent_level = p.parent_level == null ? null : clamp(Math.round(num(p.parent_level)), 1, 30);
+  if (p.parent_level !== undefined) out.parent_level = p.parent_level == null ? null : clamp(Math.round(num(p.parent_level)), 0, 30);   // 0 = บนหลังตู้
   if (p.pos_x != null) out.pos_x = Math.round(clamp(num(p.pos_x), -50, 100) * 100) / 100;
   if (p.pos_y != null) out.pos_y = Math.round(clamp(num(p.pos_y), -50, 100) * 100) / 100;
   if (p.rot != null) out.rot = ((Math.round(num(p.rot)) % 4) + 4) % 4;
@@ -194,21 +194,78 @@ export function locationText(book: Pick<ShelfBook, "place_id" | "place_level">, 
 
 function placePath(p: BookPlace, byId: Map<string, BookPlace>, level: number | null): string {
   const self = `${PLACE_LABEL[p.kind]} ${p.name || "ไม่มีชื่อ"}${level != null ? ` · ชั้น ${level}` : ""}`;
-  const parent = p.parent_id ? byId.get(p.parent_id) : undefined;
-  if (!parent || !parent.is_active) return self;
-  if (parent.kind === "room") return `${PLACE_LABEL.room} ${parent.name} · ${self}`;
-  // กล่องบนชั้นของตู้: "ห้อง X · กล่อง 01 (บนตู้ A ชั้น 5)"
-  const grand = parent.parent_id ? byId.get(parent.parent_id) : undefined;
-  const on = `${self} (บน${PLACE_LABEL[parent.kind]} ${parent.name}${p.parent_level != null ? ` ชั้น ${p.parent_level}` : ""})`;
-  return grand?.is_active && grand.kind === "room" ? `${PLACE_LABEL.room} ${grand.name} · ${on}` : on;
+  const on = onText(p, byId);
+  const room = roomIdOf(p, byId);
+  const r = room ? byId.get(room) : undefined;
+  const body = on ? `${self} (${on})` : self;
+  return r && r.is_active && r.id !== p.id ? `${PLACE_LABEL.room} ${r.name} · ${body}` : body;
 }
 
-/** ตู้/กล่องนี้วางอยู่ตรงไหน (ไม่รวมชื่อตัวเอง): "พื้นห้องนอน" / "บนตู้ A ชั้น 5" */
+/** "บนตู้ A ชั้น 5" · "บนหลังตู้ A" · "บนกล่อง 02" (กองซ้อน = บอกใบที่รองอยู่) · วางพื้น = "" */
+function onText(p: BookPlace, byId: Map<string, BookPlace>): string {
+  const parent = p.parent_id ? byId.get(p.parent_id) : undefined;
+  if (!parent || !parent.is_active || parent.kind === "room") return "";
+  if (parent.kind === "case") return p.parent_level === 0 ? `บนหลังตู้ ${parent.name}` : `บนตู้ ${parent.name}${p.parent_level != null ? ` ชั้น ${p.parent_level}` : ""}`;
+  return `บน${PLACE_LABEL[parent.kind]} ${parent.name}`;
+}
+
+/** ห้องที่ชิ้นนี้อยู่ (ไล่ขึ้นไปตามที่วาง) */
+export function roomIdOf(p: BookPlace | undefined, byId: Map<string, BookPlace>): string | null {
+  for (let i = 0; p && i < 12; i++) { if (p.kind === "room") return p.id; p = p.parent_id ? byId.get(p.parent_id) : undefined; }
+  return null;
+}
+
+/** ตู้/กล่องนี้วางอยู่ตรงไหน (ไม่รวมชื่อตัวเอง): "พื้นห้องนอน" / "บนตู้ A ชั้น 5" / "บนหลังตู้ A" / "บนกล่อง 02" */
 export function placedAt(p: BookPlace, places: BookPlace[]): string {
-  const parent = p.parent_id ? places.find((x) => x.id === p.parent_id && x.is_active) : undefined;
-  if (!parent) return "";
+  const byId = new Map(places.map((x) => [x.id, x]));
+  const parent = p.parent_id ? byId.get(p.parent_id) : undefined;
+  if (!parent || !parent.is_active) return "";
   if (parent.kind === "room") return `พื้น${parent.name}`;
-  return `บน${PLACE_LABEL[parent.kind]} ${parent.name}${p.parent_level != null ? ` ชั้น ${p.parent_level}` : ""}`;
+  return onText(p, byId);
+}
+
+/**
+ * ตำแหน่งในห้องของกล่องที่ลากได้ (กองซ้อน · ข้อเสนอรอบ 3): วางพื้น · บนหลังตู้ (parent_level 0) · บนกล่องอื่น (กองซ้อน)
+ * กล่องบนกล่อง = วางกึ่งกลางใบที่รอง · บนหลังตู้ = เรียงจากซ้ายตามแนวตู้ · กล่องในช่องชั้นของตู้ ไม่อยู่ในนี้ (วาดในตู้)
+ */
+export type BoxSpot3 = { x: number; y: number; z: number; w: number; d: number };
+export function boxWorld(places: BookPlace[]): Map<string, BoxSpot3> {
+  const byId = new Map(places.filter((p) => p.is_active).map((p) => [p.id, p]));
+  const out = new Map<string, BoxSpot3>();
+  const roofAt = new Map<string, number>();   // ตู้ → ระยะที่ใช้ไปแล้วบนหลังตู้
+  const roofBoxes = [...byId.values()].filter((b) => b.kind === "box" && b.parent_level === 0 && byId.get(b.parent_id ?? "")?.kind === "case")
+    .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, "th", { numeric: true }));
+  const calc = (b: BookPlace, depth = 0): BoxSpot3 | null => {
+    if (out.has(b.id)) return out.get(b.id)!;
+    if (depth > 10) return null;
+    const parent = b.parent_id ? byId.get(b.parent_id) : undefined;
+    if (!parent) return null;
+    const f = footprint(b);
+    let r: BoxSpot3 | null = null;
+    if (parent.kind === "room") r = { x: b.pos_x, y: b.pos_y, z: 0, ...f };
+    else if (parent.kind === "box") {
+      const base = calc(parent, depth + 1);
+      if (base) r = { x: r2(base.x + base.w / 2 - f.w / 2), y: r2(base.y + base.d / 2 - f.d / 2), z: r2(base.z + parent.height), ...f };
+    } else if (parent.kind === "case" && b.parent_level === 0) {
+      const cf = footprint(parent), along = parent.rot % 2 === 0;
+      const used = roofAt.get(parent.id) ?? 0;
+      const w = along ? f.w : f.w, d = f.d;
+      r = along ? { x: r2(parent.pos_x + used), y: r2(parent.pos_y + Math.max(0, (cf.d - d) / 2)), z: parent.height, w, d }
+        : { x: r2(parent.pos_x + Math.max(0, (cf.w - w) / 2)), y: r2(parent.pos_y + used), z: parent.height, w, d };
+      roofAt.set(parent.id, used + (along ? w : d) + 0.02);
+    }
+    if (r) out.set(b.id, r);
+    return r;
+  };
+  for (const b of roofBoxes) calc(b);
+  for (const b of byId.values()) if (b.kind === "box") calc(b);
+  return out;
+}
+const r2 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** กล่องที่ซ้อนอยู่บนกล่องนี้ (ทั้งกอง ไล่ขึ้นไป) */
+export function stackAbove(id: string, places: BookPlace[]): string[] {
+  return descendants(id, places.filter((p) => p.is_active && p.kind === "box"));
 }
 
 /** ของที่อยู่ข้างใน (ลูก หลาน …) — ใช้ตอนลบห้อง/ตู้ */

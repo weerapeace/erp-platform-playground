@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignPlaces, canPlaceAt, descendants, gapsAround, parseTemplates, placeTitle, freeSpot, locationText, matchSpine, nextPlaceName, normPlace, seriesOf, sortShelf, type BookPlace, type ShelfBook } from "@/lib/book-places";
+import { boxWorld, stackAbove, alignPlaces, canPlaceAt, descendants, gapsAround, parseTemplates, placeTitle, freeSpot, locationText, matchSpine, nextPlaceName, normPlace, seriesOf, sortShelf, type BookPlace, type ShelfBook } from "@/lib/book-places";
 import { roomModel } from "@/components/book-library/shelf-3d-model";
 
 const P = (o: Partial<BookPlace>): BookPlace => normPlace({ id: "x", kind: "case", name: "", is_active: true, ...o } as Record<string, unknown>);
@@ -67,5 +67,25 @@ describe("book-places", () => {
     expect(sp).toEqual([{ id: 'b1', pos_x: 1.5, pos_y: 0 }]);
     expect(gapsAround({ x: 1, y: 0, w: 0.5, d: 0.3 }, room, [a, P({ ...b, pos_y: 0 })])).toEqual({ left: 1, right: 0, back: 0, front: 2.7 });
     expect(parseTemplates([{ name: 'x', kind: 'case', width: 1, depth: 0.3, height: 2, levels: 4 }, { name: '', kind: 'case' }, { name: 'y', kind: 'room' }])?.length).toBe(1);
+  });
+  it('รอบ 3: กล่องซ้อน + บนหลังตู้ + ป้ายเฉพาะที่เลือก', () => {
+    const b1 = P({ id: 'b1', kind: 'box', name: '01', parent_id: 'r', pos_x: 2, pos_y: 1, width: 0.5, depth: 0.4, height: 0.3 });
+    const b2 = P({ id: 'b2', kind: 'box', name: '02', parent_id: 'b1', width: 0.3, depth: 0.2, height: 0.25 });
+    const b3 = P({ id: 'b3', kind: 'box', name: '03', parent_id: 'b2', width: 0.3, depth: 0.2, height: 0.2 });
+    const roof = P({ id: 'tp', kind: 'box', name: '09', parent_id: 'a', parent_level: 0, width: 0.4, depth: 0.3, height: 0.3 });
+    const all = [...places, b1, b2, b3, roof];
+    const w = boxWorld(all);
+    expect(w.get('b2')).toMatchObject({ x: 2.1, y: 1.1, z: 0.3 });
+    expect(w.get('b3')?.z).toBe(0.55);
+    expect(w.get('tp')).toMatchObject({ x: 0, z: 1.8 });
+    expect(w.has('x1')).toBe(false);
+    expect(stackAbove('b1', all).sort()).toEqual(['b2', 'b3']);
+    expect(locationText({ place_id: 'b3', place_level: null }, all)).toBe('ห้อง ห้องนอน · กล่อง 03 (บนกล่อง 02)');
+    expect(locationText({ place_id: 'tp', place_level: null }, all)).toBe('ห้อง ห้องนอน · กล่อง 09 (บนหลังตู้ A)');
+    const m = roomModel(room, all, [], { editable: true, sel: { kind: 'box', id: 'b2' }, hits: new Set() });
+    expect(m.labels.map((l) => l.text)).toEqual(['กล่อง 02 · ว่าง']);
+    expect(m.draggables.find((d) => d.id === 'b1')?.carry?.sort()).toEqual(['b2', 'b3']);
+    expect(m.draggables.find((d) => d.id === 'a')?.carry).toEqual(['tp']);
+    expect(roomModel(room, all, [], { editable: false, sel: null, hits: new Set(), labels: 'all' }).labels.length).toBeGreaterThan(4);
   });
 });
