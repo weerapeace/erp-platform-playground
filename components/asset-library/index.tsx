@@ -53,6 +53,7 @@ import { Popover } from "@/components/popover";
 import { AssetActionList, AssetContextMenu, type AssetActionItem, type AssetActionKey } from "./bulk-actions";
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
+const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
 const ContentAlbumsBoard = nextDynamic(() => import("./contents").then((m) => m.ContentAlbumsBoard), { ssr: false });
 
 // 📂 จัดรูปสินค้าหลายโฟลเดอร์ (ของกลาง — ตัวเดียวกับหน้า Parent SKU) · โหลดเมื่อกดปุ่ม
@@ -141,7 +142,7 @@ export function AssetLibrary() {
   const searching = search.trim().length > 0 && !folderFilter;
   const byBrand = source === "by-brand";
   const showBrandView = byBrand && !searching && !folderFilter;   // ค้นหา/ดูโฟลเดอร์ = ใช้กริดปกติ
-  const contentsView = source === "contents";   // แถบ Contents = หน้าอัลบั้มของมันเอง (ไม่ใช้กริด/ค้นหา/ตัวกรองของคลัง)
+  const contentsView = source === "contents" || source === "supabase";   // supabase = หน้าของมันเอง (supabase-source.tsx) เหมือน Contents   // แถบ Contents = หน้าอัลบั้มของมันเอง (ไม่ใช้กริด/ค้นหา/ตัวกรองของคลัง)
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
   // ลิงก์ตรง ?source=contents&album=<id> (เช่น ป้าย "จากอัลบั้ม" ในป๊อปโพสต์)
   useEffect(() => {
@@ -176,7 +177,7 @@ export function AssetLibrary() {
     const isSearch = search.trim().length > 0;
     // มุมมองแบรนด์: ถ้าไม่ได้ค้นหา ปล่อยให้ BrandAlbumBrowser จัดการ (API แยก)
     if (source === "by-brand" && !isSearch) { setRows([]); setTotal(0); setLoading(false); return; }
-    if (source === "contents") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
+    if (source === "contents" || source === "supabase") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
     setLoading(true);
     try {
       const p = new URLSearchParams();
@@ -547,6 +548,7 @@ export function AssetLibrary() {
             <Icon value={ic} />{label}
           </button>
         ))}
+        {can("assets.manage") && <button onClick={() => setSource("supabase")} className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] ${source === "supabase" ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-600"}`}><Icon name="database" />Supabase</button>}
       </div>
 
       {!byBrand && !contentsView && <div className="mb-3"><StorageCard canManage={can("assets.manage")} pushToast={(type, m) => toast[type](m)} /></div>}
@@ -608,6 +610,7 @@ export function AssetLibrary() {
             <SideItem active={source === "artwork"} onClick={() => setSource("artwork")} label="Artwork" icon="🎨" />
             <SideItem active={source === "print"} onClick={() => setSource("print")} label={t("งานพิมพ์", "Print jobs")} icon="🖨" />
             <SideItem active={source === "odoo_product"} onClick={() => setSource("odoo_product")} label={t("รูปสินค้า (Odoo)", "Product images (Odoo)")} icon="🛍️" />
+            {can("assets.manage") && <SideItem active={source === "supabase"} onClick={() => setSource("supabase")} label="Supabase" icon="i:database" />}
           </div>
           <div className="flex items-center justify-between mb-1.5">
             <p className="text-[11px] font-medium text-slate-400">{t("อัลบั้ม", "Albums")}</p>
@@ -649,7 +652,7 @@ export function AssetLibrary() {
 
         {/* grid */}
         <main className="flex-1 min-w-0">
-          {contentsView ? <ContentAlbumsBoard openAlbumId={openAlbumId} /> : (<>
+          {contentsView ? (source === "supabase" ? <SupabaseSource /> : <ContentAlbumsBoard openAlbumId={openAlbumId} />) : (<>
           {folderFilter && (
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2">
               <p className="text-[12px] text-indigo-700">{t("📁 รูปในโฟลเดอร์เดียวกับ", "📁 Images in the same folder as")} “<b>{folderFilter.label}</b>” · {total.toLocaleString("th-TH")} {t("รูป", "images")}</p>
