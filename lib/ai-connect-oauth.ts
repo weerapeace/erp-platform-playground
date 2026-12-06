@@ -1,10 +1,10 @@
 /**
  * 🔑 ประตู ERP ให้ Claude — รอบ 2: ล็อกอินด้วยบัญชี ERP (OAuth 2.1) — กติกา pure (เทสต์ได้ · ห้ามใส่ "use client")
  *
- * แอป Claude (เว็บ/มือถือ/Desktop) · Claude Code · Codex เชื่อมต่อแบบนี้:
+ * แอป Claude (เว็บ/มือถือ/Desktop) · Claude Code · Codex · ChatGPT (Developer mode) เชื่อมต่อแบบนี้:
  *   1) เรียก /api/mcp ไม่มีกุญแจ → 401 + WWW-Authenticate: resource_metadata="<origin>/.well-known/oauth-protected-resource"
  *   2) อ่าน /.well-known/oauth-protected-resource → /.well-known/oauth-authorization-server
- *   3) ลงทะเบียนตัวเอง POST /api/oauth/register (รับเฉพาะลิงก์ส่งกลับของ Claude หรือ localhost)
+ *   3) ลงทะเบียนตัวเอง POST /api/oauth/register (รับเฉพาะลิงก์ส่งกลับของ Claude / ChatGPT หรือ localhost)
  *   4) เปิดหน้า /auth/authorize (หน้าอนุญาต — ยังไม่ล็อกอินพาไปหน้า login ก่อน) → ผู้ใช้กด "อนุญาต"
  *   5) แลกรหัส POST /api/oauth/token (PKCE S256 บังคับ) → กุญแจใช้งาน erp_oat_ (1 ชม.) + กุญแจต่ออายุ erp_ort_ (หมุนทุกครั้ง)
  * เอกสาร: docs/ai-connect.md · สเปก claude.com/docs/connectors/building/authentication
@@ -32,17 +32,29 @@ export const OAUTH_SCOPE = "erp";
 /** ลิงก์ส่งกลับของแอป Claude (เว็บ · มือถือ · Desktop ใช้ลิงก์เดียวกัน) */
 export const CLAUDE_CALLBACKS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"] as const;
 
+/**
+ * ลิงก์ส่งกลับของ ChatGPT (Developer mode · "Add custom MCP server") — developers.openai.com/apps-sdk/build/auth
+ *   • ลิงก์ตายตัว connector_platform_oauth_redirect = ใช้เมื่อประตูล็อกอินประกาศ authorization_response_iss_parameter_supported (RFC 9207 · เราส่ง iss ทุกครั้งอยู่แล้ว)
+ *   • ลิงก์รายการเชื่อมต่อ /connector/oauth/{callback_id} = แบบสำรองที่ ChatGPT ใช้ถ้าประตูไม่รองรับ iss
+ *     รับเฉพาะ https://chatgpt.com + รูปแบบรหัสเข้ม (ไม่ใช่ wildcard ทั้งโดเมน)
+ */
+export const CHATGPT_CALLBACKS = ["https://chatgpt.com/connector_platform_oauth_redirect"] as const;
+const CHATGPT_CALLBACK_ID_RE = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/;
+export const isChatgptCallback = (uri: string): boolean =>
+  (CHATGPT_CALLBACKS as readonly string[]).includes(uri) || CHATGPT_CALLBACK_ID_RE.test(uri);
+
 function parse(u: string): URL | null {
   try { return new URL(u); } catch { return null; }
 }
 const isLoopbackHost = (h: string) => h === "localhost" || h === "127.0.0.1" || h === "[::1]";
 
 /**
- * ลิงก์ส่งกลับที่ยอมรับตอนลงทะเบียน: ของ Claude (ตรงตัว) หรือเครื่องตัวเอง http://localhost|127.0.0.1 (Claude Code/Codex)
+ * ลิงก์ส่งกลับที่ยอมรับตอนลงทะเบียน: ของ Claude / ChatGPT (ตรงตัว) หรือเครื่องตัวเอง http://localhost|127.0.0.1 (Claude Code/Codex)
  * ลิงก์อื่น = ไม่รับ (กันเว็บอื่นเอาหน้าอนุญาตของ ERP ไปหลอกขอสิทธิ์)
  */
 export function isAllowedRedirect(uri: string): boolean {
   if ((CLAUDE_CALLBACKS as readonly string[]).includes(uri)) return true;
+  if (isChatgptCallback(uri)) return true;
   const u = parse(uri);
   if (!u || u.hash || u.username || u.password) return false;
   return u.protocol === "http:" && isLoopbackHost(u.hostname);
@@ -63,6 +75,7 @@ export function redirectMatches(registered: readonly string[], given: string): b
 export function clientKindOf(name: string, redirects: readonly string[]): AiConnectClient {
   const n = name.toLowerCase();
   if (redirects.some((r) => (CLAUDE_CALLBACKS as readonly string[]).includes(r))) return "claude_app";
+  if (redirects.some(isChatgptCallback)) return "chatgpt";
   if (n.includes("codex") || n.includes("openai")) return "codex";
   if (n.includes("claude")) return "claude_code";
   return "other";
@@ -71,6 +84,7 @@ export function clientLabel(kind: AiConnectClient, name: string): string {
   if (kind === "claude_app") return "แอป Claude";
   if (kind === "claude_code") return "Claude Code";
   if (kind === "codex") return "Codex";
+  if (kind === "chatgpt") return "ChatGPT";
   return name.slice(0, 40) || "แอปภายนอก";
 }
 
@@ -131,6 +145,8 @@ export function authServerMetadata(origin: string) {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
+    // RFC 9207 — ทุกลิงก์ส่งกลับมี iss=<issuer> (app/api/oauth/authorize) · ChatGPT ใช้ลิงก์ส่งกลับตายตัวเมื่อเห็นช่องนี้
+    authorization_response_iss_parameter_supported: true,
     scopes_supported: [OAUTH_SCOPE],
     service_documentation: `${origin}/account/ai-connect`,
   };

@@ -150,7 +150,7 @@ export async function myAiConnectState(userId: string): Promise<{ mode: AiConnec
 
 /** ชื่อช่องทางตอนบันทึก/ลงประวัติ (claude_code → "Claude Code") */
 export function viaLabel(client: AiConnectClient): string {
-  return client === "claude_code" ? "Claude Code" : client === "codex" ? "Codex" : client === "claude_app" ? "แอป Claude" : "AI ภายนอก";
+  return client === "claude_code" ? "Claude Code" : client === "codex" ? "Codex" : client === "claude_app" ? "แอป Claude" : client === "chatgpt" ? "ChatGPT" : "AI ภายนอก";
 }
 
 /** ผู้ใช้ที่ล็อกอินผ่านเบราว์เซอร์ + ชื่อ/ตำแหน่ง (ใช้เป็นผู้ตรวจร่าง / เจ้าของรหัส) · null = ยังไม่ล็อกอิน */

@@ -21,7 +21,7 @@ type Draft = {
   status: DraftStatus; review_note: string | null; reviewed_by_name: string | null; created_at: string; updated_at: string; stale: string[];
 };
 
-const VIA: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", claude_app: "แอป Claude", other: "AI" };
+const VIA: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", claude_app: "แอป Claude", chatgpt: "ChatGPT", other: "AI" };
 const ago = (iso: string, en: boolean) => {
   const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   if (m < 60) return en ? `${m} min ago` : `${m} นาทีที่แล้ว`;

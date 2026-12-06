@@ -54,17 +54,40 @@
 - จัดการ: `/account/ai-connect` ส่วน **แอป Claude ที่เชื่อมต่อ** → แก้ชื่อ · สลับ "ดูอย่างเดียว" (มีปุ่มย้อนกลับ) · เพิกถอน · แอดมินเห็น/เพิกถอนของทุกคนในส่วนแอดมิน
 - ไม่ได้ใช้ **90 วัน หลุดเอง** (กด Connect ใหม่ในแอป) · กุญแจใช้งานอายุ 1 ชม. แอปต่ออายุเองเงียบ ๆ
 
+## ChatGPT (Developer mode) — ล็อกอินด้วยบัญชี ERP (2026-12-06)
+
+**ใครใช้ได้:** ChatGPT **บนเว็บ** แพ็ก Plus · Pro · Business · Enterprise · Edu (ตามเอกสาร OpenAI "ChatGPT Developer mode") · แพ็กฟรีเพิ่มไม่ได้
+- แพ็ก Business/Enterprise: ปกติให้แอดมินองค์กร ChatGPT เปิดให้ก่อน (Workspace settings) · มีรายงานว่า Plus/Pro บางบัญชีใช้ได้แค่เครื่องมืออ่านอย่างเดียว — ยังไม่ยืนยันจากเอกสารทางการ
+
+**วิธีเพิ่ม (ทำครั้งเดียวต่อคน · บนคอม):**
+1. เปิด **chatgpt.com** → ตั้งค่า → **Apps** (หรือ Apps & Connectors) → **Advanced settings** → เปิด **Developer mode** (ถ้าไม่มีสวิตช์ = บัญชีนี้เปิดให้แล้ว/ใช้ได้เลย หรือแพ็กไม่รองรับ)
+2. ไปที่ **chatgpt.com/plugins** (หรือในหน้า Apps) → ปุ่ม **+** → **Add custom MCP server** (บางบัญชีชื่อปุ่ม "Create" / "Create MCP App")
+3. ชื่อ: `ERP` · Server URL: `https://isgtrading.com/api/mcp` · Authentication: **OAuth** · ช่อง Client ID/Secret **เว้นว่าง** (ChatGPT ลงทะเบียนเอง)
+4. ติ๊ก **I understand and want to continue** → **Create** → หน้า ERP เด้งขึ้น "ให้ ChatGPT เข้าถึง ERP ของคุณ" → ล็อกอิน → กด **อนุญาต**
+5. ในแชต พิมพ์ `@ERP` (หรือกด + → เลือก ERP) แล้วสั่ง "ใครล็อกอินอยู่" → ChatGPT เรียก `whoami` → ตอบชื่อเรา = เชื่อมสำเร็จ
+- ChatGPT จะถามยืนยันก่อนใช้เครื่องมือที่บันทึกข้อมูล (ตั้งได้ในหน้าแอปของ ChatGPT) · ERP ยังมีด่าน "แสดงตัวอย่างก่อน + ยืนยัน" ของตัวเองเหมือนเดิม
+- ChatGPT ได้คำตอบเป็น **ข้อความธรรมดา** (กล่องแกลเลอรี/กล่องติ๊กในแชตทำไว้ให้แอป Claude เท่านั้น — `showsMcpApps` ใน `lib/mcp/app-resources.ts` ถอด `_meta.ui` + ไม่ประกาศ resources ให้ตัวอื่น · `structuredContent` ตัดใน `runTool` อยู่แล้ว)
+- จัดการ/เพิกถอน: `/account/ai-connect` ส่วนการเชื่อมต่อ (ป้าย "ChatGPT") เหมือนของ Claude ทุกอย่าง
+- ไม่ต้องมีเครื่องมือ `search`/`fetch` (เอกสาร OpenAI: custom MCP server ใน Developer mode ไม่บังคับ · บังคับเฉพาะถ้าจะเป็นแหล่ง "company knowledge")
+
+**เบื้องหลัง (คนดูแลระบบ):**
+- ลิงก์ส่งกลับที่รับ: `https://chatgpt.com/connector_platform_oauth_redirect` (ตรงตัว) + `https://chatgpt.com/connector/oauth/{callback_id}` (แบบสำรอง รหัสตัวอักษร/ตัวเลข/_-) — `CHATGPT_CALLBACKS` / `isChatgptCallback` ใน `lib/ai-connect-oauth.ts` · ไม่ใช้ wildcard โดเมน
+- ประตูล็อกอินประกาศ `authorization_response_iss_parameter_supported: true` (RFC 9207) → ChatGPT เลือกลิงก์ตายตัว · ทุกลิงก์ส่งกลับมี `iss` = issuer อยู่แล้ว
+- ChatGPT ส่ง `resource=<เว็บ>/api/mcp` ทั้งตอนขออนุญาต/แลกกุญแจ (ตรวจด้วย `resourceOk`) · PKCE S256 · ลงทะเบียนอัตโนมัติ (DCR) — ยังไม่รองรับ CIMD
+- ชนิดแอป `chatgpt` (migration `202701070200_ai_connect_chatgpt_client.sql` ขยาย check ของ `erp_oauth_clients.kind` + `erp_api_tokens.client`) · รหัสส่วนตัว (erp_pat_) เลือก ChatGPT ไม่ได้ เพราะ ChatGPT ไม่รับกุญแจแบบนี้
+- เอกสาร: developers.openai.com/apps-sdk/build/auth · developers.openai.com/api/docs/guides/developer-mode
+
 **ทำงานยังไง (สำหรับคนดูแลระบบ):**
 
 | ขั้น | ที่อยู่ | หมายเหตุ |
 |---|---|---|
 | 1 | `POST /api/mcp` ไม่มีกุญแจ → **401** + `WWW-Authenticate: Bearer resource_metadata="<เว็บ>/.well-known/oauth-protected-resource"` | ต้อง 401 เท่านั้น แอปถึงพาไปล็อกอิน |
 | 2 | `/.well-known/oauth-protected-resource` (RFC 9728) · `/.well-known/oauth-authorization-server` (RFC 8414) | rewrite ใน `next.config.ts` → `app/api/oauth/well-known/*` |
-| 3 | `POST /api/oauth/register` (DCR · RFC 7591) | รับเฉพาะ `https://claude.ai/api/mcp/auth_callback` (+claude.com) และ `http://localhost|127.0.0.1` · ไม่ออก secret · 30 ครั้ง/ชม./IP |
+| 3 | `POST /api/oauth/register` (DCR · RFC 7591) | รับเฉพาะ `https://claude.ai/api/mcp/auth_callback` (+claude.com) · ChatGPT (`chatgpt.com/connector_platform_oauth_redirect` + `/connector/oauth/{id}`) และ `http://localhost|127.0.0.1` · ไม่ออก secret · 30 ครั้ง/ชม./IP |
 | 4 | `/auth/authorize` (หน้าอนุญาต) ↔ `/api/oauth/authorize` | ยังไม่ล็อกอิน → `/login?next=` · PKCE S256 บังคับ · โชว์ระดับ+ภาษา · ติ๊กดูอย่างเดียว · รหัสอนุญาต 10 นาที ใช้ครั้งเดียว |
 | 5 | `POST /api/oauth/token` (form-urlencoded) | `authorization_code` → กุญแจ `erp_oat_` (1 ชม.) + `erp_ort_` · `refresh_token` → คู่ใหม่ ตัวเก่าใช้ไม่ได้ทันที · ผิด = `invalid_grant` |
 
-- การเชื่อมต่อ 1 ครั้ง = **แถวหนึ่งใน `erp_api_tokens`** (`oauth_client_id` มีค่า · `client` = claude_app/claude_code/codex) → `authenticateAiConnect` ตัวเดิมตรวจ (รับทั้ง `erp_pat_` และ `erp_oat_`)
+- การเชื่อมต่อ 1 ครั้ง = **แถวหนึ่งใน `erp_api_tokens`** (`oauth_client_id` มีค่า · `client` = claude_app/claude_code/codex/chatgpt) → `authenticateAiConnect` ตัวเดิมตรวจ (รับทั้ง `erp_pat_` และ `erp_oat_`)
 - สูงสุด 10 การเชื่อมต่อ/คน (เกิน = ถอดอันที่ไม่ได้ใช้นานสุด) · นับแยกจากรหัสส่วนตัว 10 ตัว
 - audit: `ai_connect.oauth_grant` (อนุญาต) · `ai_connect.token_scope` (สลับดูอย่างเดียว) · `ai_connect.token_revoke` · `ai_connect.tool` (ทุกการเรียกเครื่องมือ เหมือนเดิม)
 - ข้อจำกัด: ถ้าแอปต่ออายุแล้วไม่ได้รับคำตอบ (เน็ตหลุดพอดี) กุญแจต่ออายุตัวเก่าจะใช้ไม่ได้ → ต้องกด Connect ใหม่ · ยังไม่รองรับ CIMD (แอปจะใช้การลงทะเบียนอัตโนมัติแทน)

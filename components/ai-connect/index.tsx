@@ -215,7 +215,7 @@ export function AiConnectPage() {
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} maxLength={60}
               placeholder="ชื่อรหัส เช่น คอมออฟฟิศ — Claude Code" className="h-9 rounded-md border border-slate-300 px-2.5 text-sm" />
             <select value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value as AiConnectClient })} className="h-9 rounded-md border border-slate-300 px-2 text-sm">
-              {AI_CONNECT_CLIENTS.filter((c) => c.key !== "claude_app").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              {AI_CONNECT_CLIENTS.filter((c) => c.key !== "claude_app" && c.key !== "chatgpt").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
             <select value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value as "read" | "write" })} className="h-9 rounded-md border border-slate-300 px-2 text-sm">
               <option value="write">{st.mode === "draft" ? "อ่าน + บันทึกร่าง" : st.mode === "direct" ? "อ่าน + บันทึก" : "อ่าน"}</option>

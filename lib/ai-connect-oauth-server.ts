@@ -42,7 +42,7 @@ export async function registerClient(admin: Admin, body: Record<string, unknown>
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map((u) => String(u ?? "").trim()).filter(Boolean) : [];
   if (!uris.length || uris.length > 10) return { ok: false, err: oerr("invalid_redirect_uri", "ต้องระบุ redirect_uris 1-10 ลิงก์") };
   const bad = uris.find((u) => !isAllowedRedirect(u));
-  if (bad) return { ok: false, err: oerr("invalid_redirect_uri", `ERP รับเฉพาะลิงก์ส่งกลับของ Claude หรือ localhost — ไม่รับ ${bad.slice(0, 120)}`) };
+  if (bad) return { ok: false, err: oerr("invalid_redirect_uri", `ERP รับเฉพาะลิงก์ส่งกลับของ Claude / ChatGPT หรือ localhost — ไม่รับ ${bad.slice(0, 120)}`) };
   const grants = Array.isArray(body.grant_types) ? body.grant_types.map(String) : ["authorization_code", "refresh_token"];
   if (grants.some((g) => g !== "authorization_code" && g !== "refresh_token"))
     return { ok: false, err: oerr("invalid_client_metadata", "รองรับเฉพาะ authorization_code และ refresh_token") };

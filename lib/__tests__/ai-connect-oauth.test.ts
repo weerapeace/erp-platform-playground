@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  authServerMetadata, base64url, checkAuthorizeShape, clientKindOf, isAccessTokenShape, isAllowedRedirect, isRefreshTokenShape,
+  authServerMetadata, base64url, checkAuthorizeShape, clientKindOf, clientLabel, isChatgptCallback, isAccessTokenShape, isAllowedRedirect, isRefreshTokenShape,
   protectedResourceMetadata, readAuthorizeParams, redirectMatches, requestOrigin, resourceMetadataUrl, resourceOk, scopeOf, scopeString, withParams,
 } from "@/lib/ai-connect-oauth";
 
@@ -26,6 +26,33 @@ describe("ลิงก์ส่งกลับ (กันเว็บอื่�
     expect(redirectMatches(reg, "http://localhost:6123/other")).toBe(false);
     expect(redirectMatches(reg, "http://127.0.0.1:6123/callback")).toBe(false);
     expect(redirectMatches(reg, "https://claude.com/api/mcp/auth_callback")).toBe(false);
+  });
+});
+
+describe("ChatGPT (Developer mode)", () => {
+  it("รับลิงก์ส่งกลับของ ChatGPT ตรงตัว + แบบรายการเชื่อมต่อ /connector/oauth/{id} เท่านั้น", () => {
+    expect(isAllowedRedirect("https://chatgpt.com/connector_platform_oauth_redirect")).toBe(true);
+    expect(isAllowedRedirect("https://chatgpt.com/connector/oauth/abc_DEF-123")).toBe(true);
+    expect(isChatgptCallback("https://chatgpt.com/connector/oauth/abc")).toBe(true);
+    // ปลอม/เลี่ยง
+    expect(isAllowedRedirect("http://chatgpt.com/connector_platform_oauth_redirect")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com.evil.com/connector_platform_oauth_redirect")).toBe(false);
+    expect(isAllowedRedirect("https://evil.chatgpt.com/connector_platform_oauth_redirect")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/connector_platform_oauth_redirect?x=1")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/connector/oauth/")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/connector/oauth/a/b")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/connector/oauth/a?next=https://evil")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/connector/oauth/a#x")).toBe(false);
+    expect(isAllowedRedirect("https://chatgpt.com/other")).toBe(false);
+  });
+  it("ลงทะเบียนด้วยลิงก์ ChatGPT = ชนิด chatgpt ป้าย ChatGPT", () => {
+    expect(clientKindOf("ChatGPT", ["https://chatgpt.com/connector_platform_oauth_redirect"])).toBe("chatgpt");
+    expect(clientKindOf("x", ["https://chatgpt.com/connector/oauth/zz9"])).toBe("chatgpt");
+    expect(clientLabel("chatgpt", "whatever")).toBe("ChatGPT");
+  });
+  it("ประกาศรองรับ iss (RFC 9207) ให้ ChatGPT ใช้ลิงก์ส่งกลับตายตัว", () => {
+    expect(authServerMetadata(O).authorization_response_iss_parameter_supported).toBe(true);
+    expect(authServerMetadata(O).issuer).toBe(O);
   });
 });
 

@@ -60,7 +60,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   const deny = (desc: string) => NextResponse.json({ redirect: withParams(p.redirect_uri, { error: "access_denied", error_description: desc, state: p.state, iss: origin }) }, { headers: H });
   if (body.decision !== "allow") return deny("ผู้ใช้ไม่อนุญาต");
   const state = await myAiConnectState(me.id);
-  if (state.mode === "off") return deny("บัญชีนี้ยังไม่ได้เปิดให้ใช้ Claude/Codex");
+  if (state.mode === "off") return deny("บัญชีนี้ยังไม่ได้เปิดให้ใช้ AI (Claude/ChatGPT/Codex)");
   // ระดับ "อ่าน" อยู่แล้ว = read · ติ๊ก "ให้ดูอย่างเดียว" = read (ข้อเสนอ 2)
   const scope = scopeOf(body.read_only === true || state.mode === "read");
   try {

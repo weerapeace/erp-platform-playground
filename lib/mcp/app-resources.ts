@@ -16,6 +16,24 @@ const APPS = [
   { uri: PHOTO_GALLERY_URI, name: "photo-gallery", title: "ERP photo gallery", description: "Photos of a product / design sheet / Content album, grouped by kind, tap to enlarge.", html: PHOTO_GALLERY_HTML, images: true },
 ];
 
+/**
+ * กล่องในแชตส่งเฉพาะแอป Claude (MCP Apps host ที่เราเทสต์แล้ว) — ตัวอื่น (ChatGPT · Claude Code · Codex) ได้ข้อความธรรมดา
+ *   เพราะ structuredContent ถูกตัดทิ้งให้ตัวอื่นอยู่แล้ว (lib/mcp/erp-tools-server runTool) → ถ้ายังประกาศกล่องไว้ ChatGPT อาจเปิดกล่องเปล่า
+ */
+export const showsMcpApps = (client: string): boolean => client === "claude_app";
+
+/** ถอดช่อง _meta.ui / "ui/resourceUri" ออกจากรายการเครื่องมือ (ไม่แก้ของเดิม) */
+export function stripAppUi(tools: readonly object[]): Record<string, unknown>[] {
+  return tools.map((tool) => {
+    const t = tool as Record<string, unknown>;
+    const meta = t._meta as Record<string, unknown> | undefined;
+    if (!meta || typeof meta !== "object") return t;
+    const rest = Object.fromEntries(Object.entries(meta).filter(([k]) => k !== "ui" && k !== "ui/resourceUri"));
+    const base = Object.fromEntries(Object.entries(t).filter(([k]) => k !== "_meta"));
+    return Object.keys(rest).length ? { ...base, _meta: rest } : base;
+  });
+}
+
 export function mcpAppResources() {
   return APPS.map(({ uri, name, title, description }) => ({ uri, name, title, description, mimeType: MCP_APP_MIME }));
 }

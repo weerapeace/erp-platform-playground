@@ -20,7 +20,7 @@ export const AI_CONNECT_LANGS: { key: AiConnectLang; label: string; hint: string
 export const readsThai = (lang: AiConnectLang): boolean => lang === "th";
 /** ภาษาหน้าจอ/ข้อความระบบที่ใช้กับคนนี้ (พม่า → ใช้อังกฤษในข้อความระบบ) */
 export const uiLang = (lang: AiConnectLang): "th" | "en" => (lang === "th" ? "th" : "en");
-export type AiConnectClient = "claude_code" | "codex" | "claude_app" | "other";
+export type AiConnectClient = "claude_code" | "codex" | "claude_app" | "chatgpt" | "other";
 export type AiConnectScope = "read" | "write";
 
 export const AI_CONNECT_MODES: { key: AiConnectMode; th: string; en: string }[] = [
@@ -33,6 +33,7 @@ export const AI_CONNECT_CLIENTS: { key: AiConnectClient; label: string }[] = [
   { key: "claude_code", label: "Claude Code" },
   { key: "codex", label: "Codex" },
   { key: "claude_app", label: "แอป Claude" },
+  { key: "chatgpt", label: "ChatGPT" },
   { key: "other", label: "อื่น ๆ" },
 ];
 

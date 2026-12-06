@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 🔑 หน้าอนุญาต "ให้ Claude เข้าถึง ERP ของคุณ" (OAuth authorize) — เปิดจากแอป Claude / Claude Code / Codex ตอนกด Connect
+ * 🔑 หน้าอนุญาต "ให้ Claude เข้าถึง ERP ของคุณ" (OAuth authorize) — เปิดจากแอป Claude / Claude Code / Codex / ChatGPT ตอนกด Connect (ชื่อแอปมาจาก clientLabel)
  *   ยังไม่ล็อกอิน → พาไปหน้า /login แล้วพากลับมาหน้านี้ · โชว์ระดับของบัญชี + ภาษา (ข้อเสนอ 1) · ติ๊ก "ให้ดูอย่างเดียว" ได้ (ข้อเสนอ 2)
  *   อยู่ใต้ /auth = ไม่มีเมนู ERP + เปิดได้แม้ถูกล็อกแอป (lib/chromeless-routes · lib/app-lock)
  * หลังบ้าน /api/oauth/authorize · เอกสาร docs/ai-connect.md
@@ -64,7 +64,7 @@ function AuthorizeInner() {
       if (!r.ok) {
         // ผิดแบบส่งกลับได้ (เช่นไม่มี PKCE) → ส่งกลับแอปพร้อม error ตามมาตรฐาน · ผิดแบบส่งกลับไม่ได้ → โชว์บนหน้า
         if (j.redirect) { window.location.replace(j.redirect); return; }
-        setFail({ title: "เชื่อมต่อไม่ได้", hint: j.error_description || "คำขอไม่ถูกต้อง — ลองลบ connector ในแอป Claude แล้วเพิ่มใหม่" });
+        setFail({ title: "เชื่อมต่อไม่ได้", hint: j.error_description || "คำขอไม่ถูกต้อง — ลองลบการเชื่อมต่อ ERP ในแอป AI (Claude / ChatGPT) แล้วเพิ่มใหม่" });
         return;
       }
       setInfo(j.data as Info);
@@ -99,7 +99,7 @@ function AuthorizeInner() {
       <Card>
         <div className="flex items-center gap-2 text-base font-semibold text-rose-700"><Icon value="i:alert-triangle" /> {fail.title}</div>
         <p className="mt-2 text-sm text-slate-600">{fail.hint}</p>
-        <p className="mt-4 text-xs text-slate-500">ปิดหน้านี้แล้วกลับไปที่แอป Claude ได้เลย</p>
+        <p className="mt-4 text-xs text-slate-500">ปิดหน้านี้แล้วกลับไปที่แอป AI (Claude / ChatGPT) ได้เลย</p>
       </Card>
     );
   }
@@ -150,14 +150,14 @@ function AuthorizeInner() {
           {info.mode !== "read" && (
             <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} className="h-4 w-4 accent-violet-600" />
-              ให้ดูอย่างเดียว (Claude บันทึกอะไรไม่ได้)
+              ให้ดูอย่างเดียว ({info.client.label} บันทึกอะไรไม่ได้)
             </label>
           )}
         </>
       )}
 
       <p className="mt-3 text-xs leading-relaxed text-slate-500">
-        Claude ทำได้ไม่เกินสิทธิ์ของคุณใน ERP · เพิกถอนได้ทุกเมื่อที่ บัญชี → เชื่อมต่อ Claude/Codex · ไม่ได้ใช้ 90 วัน หลุดเอง
+        {info.client.label} ทำได้ไม่เกินสิทธิ์ของคุณใน ERP · เพิกถอนได้ทุกเมื่อที่ บัญชี → เชื่อมต่อ Claude/Codex · ไม่ได้ใช้ 90 วัน หลุดเอง
         · กดอนุญาตแล้วจะกลับไปที่ <span className="font-mono text-slate-700">{info.redirect_host}</span>
       </p>
 

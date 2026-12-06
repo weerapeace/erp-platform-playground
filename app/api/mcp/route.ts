@@ -1,5 +1,5 @@
 /**
- * 🔌 ประตู ERP สำหรับ Claude Code / Codex / แอป Claude (MCP · Streamable HTTP แบบไม่จำสถานะ — เหมาะกับ Vercel)
+ * 🔌 ประตู ERP สำหรับ Claude Code / Codex / แอป Claude / ChatGPT (MCP · Streamable HTTP แบบไม่จำสถานะ — เหมาะกับ Vercel)
  *
  *   POST /api/mcp   Authorization: Bearer erp_pat_…   (รหัสส่วนตัวจากหน้า /account/ai-connect)
  *                   หรือ Bearer erp_oat_…              (ล็อกอินด้วยบัญชี ERP — แอป Claude/Claude Code/Codex · lib/ai-connect-oauth)
@@ -16,7 +16,7 @@ import { authenticateAiConnect } from "@/lib/ai-connect-server";
 import { serverInstructions } from "@/lib/ai-connect";
 import { requestOrigin, resourceMetadataUrl } from "@/lib/ai-connect-oauth";
 import { ALL_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
-import { mcpAppResources, readMcpAppResource } from "@/lib/mcp/app-resources";
+import { mcpAppResources, readMcpAppResource, showsMcpApps, stripAppUi } from "@/lib/mcp/app-resources";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -75,7 +75,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         replies.push(ok(m.id, {}));
         break;
       case "tools/list":
-        replies.push(ok(m.id, { tools: ALL_TOOLS }));
+        // กล่องในแชตเฉพาะแอป Claude — ChatGPT/Claude Code/Codex ได้รายการเครื่องมือที่ไม่มีช่องกล่อง (ตอบเป็นข้อความธรรมดา)
+        replies.push(ok(m.id, { tools: showsMcpApps(ctx.token.client) ? ALL_TOOLS : stripAppUi(ALL_TOOLS) }));
         break;
       case "tools/call": {
         const name = String(m.params?.name ?? "");
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         replies.push(ok(m.id, await runTool(ctx, name, m.params?.arguments)));
         break;
       }
-      case "resources/list": replies.push(ok(m.id, { resources: mcpAppResources() })); break;
+      case "resources/list": replies.push(ok(m.id, { resources: showsMcpApps(ctx.token.client) ? mcpAppResources() : [] })); break;
       case "resources/templates/list": replies.push(ok(m.id, { resourceTemplates: [] })); break;
       case "resources/read": {
         const res = readMcpAppResource(String(m.params?.uri ?? ""), requestOrigin(request));

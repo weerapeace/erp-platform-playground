@@ -1,6 +1,6 @@
 /**
  * 🔑 POST /api/oauth/register — แอปลงทะเบียนตัวเองอัตโนมัติ (Dynamic Client Registration · RFC 7591)
- *   รับเฉพาะลิงก์ส่งกลับของ Claude (claude.ai/api/mcp/auth_callback) หรือ localhost (Claude Code/Codex)
+ *   รับเฉพาะลิงก์ส่งกลับของ Claude (claude.ai/api/mcp/auth_callback) · ChatGPT (chatgpt.com — lib/ai-connect-oauth CHATGPT_CALLBACKS) หรือ localhost (Claude Code/Codex)
  *   ไม่ออก client_secret (แอปเป็น public client · ป้องกันด้วย PKCE) · จำกัด 30 ครั้ง/ชม./IP
  * ตัวทำงาน lib/ai-connect-oauth-server · docs/ai-connect.md
  */
