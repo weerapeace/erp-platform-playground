@@ -9,7 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { writeAudit } from "@/lib/audit";
 import { isStockShop, type StockShop } from "@/lib/online-stock";
-import { suggestSku, normalizeShopCode, mapKey, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
+import { suggestSku, normalizeShopCode, mapKey, engraveBase, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
+import { loadEngraveRules } from "@/lib/online-stock-match-server";
 import { baseOfCode } from "@/lib/product-listing-context";
 import { platformIds, loadStockMappings } from "@/lib/online-stock-server";
 
@@ -44,7 +45,7 @@ async function unmatchedItems(admin: Admin, sinceIso: string): Promise<(Item & {
 }
 
 export async function loadOrderMatchQueue(admin: Admin): Promise<{ items: OrderMatchItem[]; email_pending_hint: string }> {
-  const [items, maps] = await Promise.all([unmatchedItems(admin, new Date(Date.now() - DAYS * 86400_000).toISOString()), loadStockMappings(admin)]);
+  const [items, maps, engrave] = await Promise.all([unmatchedItems(admin, new Date(Date.now() - DAYS * 86400_000).toISOString()), loadStockMappings(admin), loadEngraveRules(admin)]);
   const groups = new Map<string, OrderMatchItem & { _orders: Set<string> }>();
   for (const it of items) {
     const code = it.sku_code!.trim(); const k = mapKey(it.shop, code);
@@ -55,7 +56,7 @@ export async function loadOrderMatchQueue(admin: Admin): Promise<{ items: OrderM
   }
   // ตัวเดา: รหัสตรงหลังตัดช่องว่าง/ตัวเลขนำหน้า · ตัดไซซ์ท้าย (กติกาเดียวกับแท็บรหัสบนร้าน)
   const codes = new Set<string>();
-  for (const g of groups.values()) { const n = normalizeShopCode(g.code); codes.add(n); const b = baseOfCode(n); if (b) codes.add(b); }
+  for (const g of groups.values()) { const n = normalizeShopCode(g.code); codes.add(n); const b = baseOfCode(n); if (b) codes.add(b); const e = engraveBase(n, engrave); if (e) codes.add(e.base); }
   const byCode = new Map<string, MatchSku>();
   for (const part of chunks([...codes], 300)) {
     const { data } = await admin.from("skus_v2").select("id, code, color_th, parent_sku_id, is_active").in("code", part);
@@ -65,7 +66,7 @@ export async function loadOrderMatchQueue(admin: Admin): Promise<{ items: OrderM
   }
   const out: OrderMatchItem[] = [];
   for (const g of groups.values()) {
-    const sug = suggestSku(g.code, g.name, byCode, []);
+    const sug = suggestSku(g.code, g.name, byCode, [], undefined, engrave);   // รหัสสลักชื่อ (TTM131-03D/1) → ตัวฐาน
     const { _orders, ...rest } = g;
     out.push({ ...rest, orders: _orders.size, suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why } : null });
   }

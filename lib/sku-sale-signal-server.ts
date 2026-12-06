@@ -15,7 +15,8 @@ import { listingState } from "@/lib/sku-auto-match";
 type Admin = SupabaseClient<any, any, any>;
 const chunks = <T,>(xs: T[], n: number): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 
-export type Sold = { qty: number; last: string | null };
+/** qty = ในช่วง days วัน · qty30 = 30 วันล่าสุด (เรียงคิวจับคู่ตัวขายดีก่อน · สเปก 6 ธ.ค. ข้อ 4.4) */
+export type Sold = { qty: number; last: string | null; qty30?: number };
 
 /** ยอดขายย้อนหลัง (ค่าเริ่ม 365 วัน) ต่อ "ร้าน|รหัส" (รหัสตัดช่องว่างหัวท้าย) */
 export async function loadSoldMap(admin: Admin, days = 365): Promise<Map<string, Sold>> {
@@ -27,14 +28,16 @@ export async function loadSoldMap(admin: Admin, days = 365): Promise<Map<string,
     .select("sku_code, qty, po:platform_orders!inner(platform_id, ordered_at, source)")
     .not("sku_code", "is", null).gte("po.ordered_at", since).order("id", { ascending: true }).range(a, b) as unknown as PromiseLike<{ data: R[] | null; error: unknown }>);
   const out = new Map<string, Sold>();
+  const since30 = new Date(Date.now() - 30 * 86400_000).toISOString();
   for (const r of rows) {
     const o = Array.isArray(r.po) ? r.po[0] : r.po;
     if (!o || (o.source ?? "") === "email" || !r.sku_code?.trim()) continue;
     const shop = o.platform_id ? shopOf.get(o.platform_id) : undefined;
     if (!shop) continue;
     const k = `${shop}|${r.sku_code.trim()}`;
-    const s = out.get(k) ?? { qty: 0, last: null };
+    const s = out.get(k) ?? { qty: 0, last: null, qty30: 0 };
     s.qty += Number(r.qty) || 0;
+    if (o.ordered_at && o.ordered_at >= since30) s.qty30 = (s.qty30 ?? 0) + (Number(r.qty) || 0);
     if (o.ordered_at && (!s.last || o.ordered_at > s.last)) s.last = o.ordered_at;
     out.set(k, s);
   }

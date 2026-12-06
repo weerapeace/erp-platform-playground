@@ -3,6 +3,7 @@
  *   { parent_id, low_at }  → ตั้งรายรุ่น (low_at = null → กลับไปใช้ค่าเริ่ม)
  *   { default: n }         → เปลี่ยนค่าเริ่มของทุกรุ่นที่ไม่ได้ตั้งเอง
  *   { parent_id, float_qty } → ยอดลอยรายรุ่น (สินค้าสั่งผลิต · ส่งขึ้นร้านเป็นยอดนี้แทนยอดจริง) · null = เลิกใช้ยอดลอย (ui_config online_stock_float_rules)
+ *   { engrave: { enabled, letters, maxDigits } } → กฎรหัสสลักชื่อ (สเปก 6 ธ.ค. ข้อ 5 · ui_config online_stock_engrave_rules) ← { engrave, previous }
  *   ← { rules, previous } (previous = ค่าก่อนแก้ ไว้ให้ปุ่ม "ย้อนกลับ" ส่งกลับมา)
  * สิทธิ์ products.platforms.edit · เก็บที่ ui_config online_stock_low_rules · audit changes:auditDiff
  */
@@ -14,6 +15,8 @@ import { LOW_RULES_KEY, LOW_AT_MAX, setDefaultLowAt, setParentLowAt } from "@/li
 import { loadLowRules } from "@/lib/online-stock-server";
 import { loadFloatRules } from "@/lib/online-stock-sync-server";
 import { FLOAT_RULES_KEY, FLOAT_MAX, setParentFloat } from "@/lib/online-stock-sync";
+import { ENGRAVE_RULES_KEY, normalizeEngraveRules } from "@/lib/online-stock-match";
+import { loadEngraveRules } from "@/lib/online-stock-match-server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,9 +25,17 @@ const validQty = (v: unknown) => v === null || (Number.isInteger(Number(v)) && N
 
 export async function PATCH(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
-  let body: { parent_id?: string; low_at?: number | null; default?: number; float_qty?: number | null };
+  let body: { parent_id?: string; low_at?: number | null; default?: number; float_qty?: number | null; engrave?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
   const admin = supabaseAdmin();
+  if (body.engrave !== undefined) {
+    const before = await loadEngraveRules(admin);
+    const next = normalizeEngraveRules(body.engrave);
+    const { error: ee } = await admin.from("ui_config").upsert({ key: ENGRAVE_RULES_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    if (ee) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    await writeAuditFor(request, admin, { action: "update", entityType: "ui_config", entityId: null, metadata: { what: "online_stock.engrave_rules", changes: auditDiff(before as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>) } });
+    return NextResponse.json({ engrave: next, previous: before });
+  }
   if (body.float_qty !== undefined) {
     if (!body.parent_id || !UUID_RE.test(body.parent_id)) return NextResponse.json({ error: "ไม่พบรุ่นสินค้า" }, { status: 400 });
     const v = body.float_qty;

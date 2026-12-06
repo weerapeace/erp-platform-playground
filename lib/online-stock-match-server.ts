@@ -9,7 +9,7 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { shopVariantsOf } from "@/lib/platform-variant-match";
 import { countsAsDuplicate } from "@/lib/platform-listing-health";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, type StockShop } from "@/lib/online-stock";
-import { suggestSku, mapKey, normalizeShopCode, slashlessKey, type MatchSku, type MatchConfidence } from "@/lib/online-stock-match";
+import { suggestSku, mapKey, normalizeShopCode, slashlessKey, engraveBase, normalizeEngraveRules, ENGRAVE_RULES_KEY, type MatchSku, type MatchConfidence, type EngraveRules } from "@/lib/online-stock-match";
 import { baseOfCode } from "@/lib/product-listing-context";
 import { platformIds, rawFromSlim, loadStockMappings, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
@@ -35,16 +35,26 @@ const SELECT: Record<StockShop, string> = {
 export type MatchQueueItem = {
   key: string; shop: StockShop; code: string; brand_id: string | null;
   listing_id: string; title: string | null; label: string; stock: number | null; listings: number;
-  suggestion: { sku_id: string; code: string; color: string | null; confidence: MatchConfidence; why: string } | null;
+  suggestion: { sku_id: string; code: string; color: string | null; confidence: MatchConfidence; why: string; score: number } | null;
   /** ขายอยู่ไหม (เจ้าของเลือก 2026-12-02): สถานะรายการบนร้าน · ยอดขาย 1 ปี · ขายล่าสุด */
   listing_status: string | null; sold_365: number; last_sold: string | null;
+  /** ขาย 30 วันล่าสุด (เรียงตัวขายดีก่อน · สเปก 6 ธ.ค. ข้อ 4.4) */
+  sold_30: number;
 };
 export type MatchedItem = { key: string; shop: StockShop; code: string; sku_id: string | null; sku_code: string | null; ignored: boolean; method: string | null; updated_at: string | null };
 export type MatchQueue = {
   items: MatchQueueItem[];
   stats: Record<StockShop, { unmatched: number; high: number; medium: number; low: number; none: number; matched: number; ignored: number }>;
   matched: MatchedItem[];
+  /** กฎรหัสสลักชื่อที่ใช้อยู่ (ตั้งได้ในแท็บนี้) */
+  engrave: EngraveRules;
 };
+
+/** กฎรหัสสลักชื่อจาก ui_config (ไม่มี = ค่าเริ่ม D G N · เลข 1 หลัก) */
+export async function loadEngraveRules(admin: Admin): Promise<EngraveRules> {
+  const { data } = await admin.from("ui_config").select("value").eq("key", ENGRAVE_RULES_KEY).maybeSingle();
+  return normalizeEngraveRules((data as { value?: unknown } | null)?.value);
+}
 
 type Slim = { id: string; brand_id: string | null; status: string | null; title: string | null; matched_parent_sku_id: string | null } & Record<string, unknown>;
 
@@ -82,12 +92,12 @@ async function loadShopVariantsAndMaps(admin: Admin, withMaps: boolean) {
 }
 
 export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
-  const [{ vs, maps }, sold] = await Promise.all([loadShopVariantsAndMaps(admin, true), loadSoldMap(admin)]);
+  const [{ vs, maps }, sold, engrave] = await Promise.all([loadShopVariantsAndMaps(admin, true), loadSoldMap(admin), loadEngraveRules(admin)]);
 
   // SKU ด้วยรหัส (รหัสเดิม + รหัสที่ตัดตัวเลขนำหน้า) + SKU ของรุ่นที่รายการจับคู่ไว้
   type Sku = { id: string; code: string; color_th: string | null; parent_sku_id: string | null; is_active: boolean | null };
   const codes = new Set<string>();
-  for (const v of vs.values()) { const n = normalizeShopCode(v.code); codes.add(v.code); codes.add(n); const b = baseOfCode(n); if (b) codes.add(b); }
+  for (const v of vs.values()) { const n = normalizeShopCode(v.code); codes.add(v.code); codes.add(n); const b = baseOfCode(n); if (b) codes.add(b); const e = engraveBase(n, engrave); if (e) codes.add(e.base); }
   const skuRows = await inChunks([...codes], 300, async (part) => ((await admin.from("skus_v2").select("id, code, color_th, parent_sku_id, is_active").in("code", part)).data ?? []) as Sku[]);
   const parentIds = [...new Set([...vs.values()].map((v) => v.listing.matched_parent_sku_id).filter((x): x is string => !!x))];
   const parentSkuRows = await inChunks(parentIds, 200, async (part) => ((await admin.from("skus_v2").select("id, code, color_th, parent_sku_id, is_active").in("parent_sku_id", part)).data ?? []) as Sku[]);
@@ -108,17 +118,18 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
     const m = maps.get(k);
     if (m && m.is_active === false) { stats[v.shop].ignored++; continue; }
     if (m?.sku_id || byCode.has(v.code)) { stats[v.shop].matched++; continue; }
-    const sug = suggestSku(v.code, v.label, byCode, v.listing.matched_parent_sku_id ? byParent.get(v.listing.matched_parent_sku_id) ?? [] : [], bySlashless);
+    const sug = suggestSku(v.code, v.label, byCode, v.listing.matched_parent_sku_id ? byParent.get(v.listing.matched_parent_sku_id) ?? [] : [], bySlashless, engrave);
     stats[v.shop].unmatched++;
     stats[v.shop][sug ? sug.confidence : "none"]++;
     items.push({
       key: k, shop: v.shop, code: v.code, brand_id: v.brand, listing_id: v.listing.id, title: v.listing.title, label: v.label, stock: v.stock, listings: v.listings,
-      listing_status: v.listing_status, sold_365: sold.get(mapKey(v.shop, v.code.trim()))?.qty ?? 0, last_sold: sold.get(mapKey(v.shop, v.code.trim()))?.last ?? null,
-      suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why } : null,
+      listing_status: v.listing_status, sold_365: sold.get(mapKey(v.shop, v.code.trim()))?.qty ?? 0, sold_30: sold.get(mapKey(v.shop, v.code.trim()))?.qty30 ?? 0, last_sold: sold.get(mapKey(v.shop, v.code.trim()))?.last ?? null,
+      suggestion: sug ? { sku_id: sug.sku.id, code: sug.sku.code, color: sug.sku.color, confidence: sug.confidence, why: sug.why, score: sug.score } : null,
     });
   }
   const rank: Record<string, number> = { high: 0, medium: 1, low: 2, none: 3 };
-  items.sort((a, b) => rank[a.suggestion?.confidence ?? "none"] - rank[b.suggestion?.confidence ?? "none"] || (b.stock ?? -1) - (a.stock ?? -1) || a.code.localeCompare(b.code));
+  // ขายดี 30 วันก่อน (สเปก 6 ธ.ค. ข้อ 4.4) → ความมั่นใจ → ยอดขาย 1 ปี → ยอดบนร้าน
+  items.sort((a, b) => b.sold_30 - a.sold_30 || rank[a.suggestion?.confidence ?? "none"] - rank[b.suggestion?.confidence ?? "none"] || b.sold_365 - a.sold_365 || (b.stock ?? -1) - (a.stock ?? -1) || a.code.localeCompare(b.code));
 
   // คู่ที่บันทึกไว้แล้ว (ไว้ดู/แก้/ยกเลิก)
   const stored = [...maps.entries()].filter(([, m]) => m.sku_id || m.is_active === false);
@@ -129,7 +140,7 @@ export async function loadMatchQueue(admin: Admin): Promise<MatchQueue> {
     key: k, shop: m.platform as StockShop, code: m.marketplace_sku, sku_id: m.sku_id, sku_code: m.sku_id ? skuCodeOf.get(m.sku_id) ?? null : null,
     ignored: m.is_active === false, method: m.match_method ?? null, updated_at: m.updated_at ?? null,
   }));
-  return { items, stats, matched };
+  return { items, stats, matched, engrave };
 }
 
 // ───────── บันทึก ─────────

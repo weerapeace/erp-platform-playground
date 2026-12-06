@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { normalizeShopCode, suggestSku, resolveSku, mapKey, type MatchSku, type StoredMapping , slashlessKey } from "@/lib/online-stock-match";
+import { normalizeShopCode, suggestSku, resolveSku, mapKey, type MatchSku, type StoredMapping , slashlessKey, engraveBase, normalizeEngraveRules, DEFAULT_ENGRAVE_RULES, HIGH_SCORE } from "@/lib/online-stock-match";
 
 const sku = (code: string, color: string | null = null, parent = "p1"): MatchSku => ({ id: `id-${code}`, code, color, parent_id: parent });
 
@@ -62,5 +62,38 @@ describe("เดาแบบตัด /เลข", () => {
   it("ไซซ์ที่ยังไม่มี → เดาเป็นสีที่มี /1 (น่าจะใช่)", () => {
     const s = suggestSku("MGN236-02XXXL", null, new Map(), [], new Map([[slashlessKey("MGN236-02/1"), sku("MGN236-02/1")]]));
     expect(s?.sku.code).toBe("MGN236-02/1"); expect(s?.confidence).toBe("medium");
+  });
+});
+
+describe("รหัสสลักชื่อ (สเปก 6 ธ.ค. ข้อ 5)", () => {
+  it("ตัดตัวอักษรสลัก + /เลข 1 หลัก → ตัวฐาน (ตัวอย่างจริง)", () => {
+    expect(engraveBase("TTM131-03D/1")).toEqual({ base: "TTM131-03", suffix: "D/1" });
+    expect(engraveBase("WK45-01N/2")).toEqual({ base: "WK45-01", suffix: "N/2" });
+    expect(engraveBase("TTM130-04G/1")).toEqual({ base: "TTM130-04", suffix: "G/1" });
+    expect(engraveBase("MGN236-01/1M")).toEqual({ base: "MGN236-01M", suffix: "/1" });
+    expect(engraveBase("MGN350-01/1")).toEqual({ base: "MGN350-01", suffix: "/1" });
+  });
+  it("เลข 2 หลักขึ้นไปไม่ใช่สลัก (ไซซ์แหวน / ความยาวเข็มขัด) · ไม่มี / = ไม่ใช่", () => {
+    expect(engraveBase("LJRG27-01/55")).toBeNull();
+    expect(engraveBase("BPU03-02/120")).toBeNull();
+    expect(engraveBase("BELTA001-01")).toBeNull();
+    expect(engraveBase("SQ-5*38*15/38MM#NB")).toBeNull();
+  });
+  it("ปิดกฎ = ไม่ตัด · ตัวอักษรตั้งเองได้ · ค่าผิดรูป = ค่าเริ่ม", () => {
+    expect(engraveBase("TTM131-03D/1", { ...DEFAULT_ENGRAVE_RULES, enabled: false })).toBeNull();
+    expect(normalizeEngraveRules({ letters: ["d", " x ", "12", ""], maxDigits: 9 })).toEqual({ enabled: true, letters: ["D", "X"], maxDigits: 1 });
+    expect(normalizeEngraveRules(null)).toEqual(DEFAULT_ENGRAVE_RULES);
+  });
+  it("suggestSku: รหัสสลักชื่อจับกับตัวฐานที่มีจริง = มั่นใจสูง (อยู่ในชุด ≥ 95%) · ไม่มีตัวฐาน = ไม่เดา", () => {
+    const byCode = new Map([["TTM131-03", sku("TTM131-03", "น้ำตาล")]]);
+    const s = suggestSku("TTM131-03D/1", null, byCode, [], undefined, DEFAULT_ENGRAVE_RULES);
+    expect(s).toMatchObject({ confidence: "high", sku: { code: "TTM131-03" } });
+    expect(s!.score).toBeGreaterThanOrEqual(HIGH_SCORE);
+    expect(suggestSku("TTM131-03D/1", null, byCode, [])).toBeNull();   // ไม่ส่งกฎ = ไม่ใช้
+    expect(suggestSku("TTM999-03D/1", null, byCode, [], undefined, DEFAULT_ENGRAVE_RULES)).toBeNull();
+  });
+  it("ตัดไซซ์ = ไม่ถึงเกณฑ์ชุดมั่นใจสูง", () => {
+    const s = suggestSku("MGN150-03M", null, new Map([["MGN150-03", sku("MGN150-03")]]), []);
+    expect(s!.score).toBeLessThan(HIGH_SCORE);
   });
 });

@@ -13,7 +13,39 @@ import { baseOfCode } from "@/lib/product-listing-context";
 
 export type MatchSku = { id: string; code: string; color: string | null; parent_id: string | null };
 export type MatchConfidence = "high" | "medium" | "low";
-export type MatchSuggestion = { sku: MatchSku; confidence: MatchConfidence; why: string };
+/** score = คะแนนความมั่นใจ 0-100 (สเปก 6 ธ.ค. ข้อ 4.1) · ≥ HIGH_SCORE = ชุดมั่นใจสูง ยืนยันทั้งชุดได้ */
+export type MatchSuggestion = { sku: MatchSku; confidence: MatchConfidence; why: string; score: number };
+export const HIGH_SCORE = 95;
+
+// ───────── รหัสสลักชื่อ (สเปก 6 ธ.ค. ข้อ 5 · เจ้าของเลือกแบบ 1) ─────────
+/**
+ * รหัสสินค้าสลักชื่อ = รหัสฐาน + [ตัวอักษรแบบสลัก] + "/เลข 1 หลัก" (+ ไซซ์) เช่น TTM131-03D/1 → TTM131-03 · WK45-01N/2 → WK45-01
+ *   ถือเป็นสินค้าตัวเดียวกับตัวฐาน (จับคู่ + สต๊อกนับรวมที่ตัวฐาน) · ใช้เฉพาะเมื่อมี SKU ฐานจริงในระบบ (ไม่เดา)
+ *   ⚠️ เลข 2 หลักขึ้นไปไม่ใช่สลัก: LJRG27-01/55 = ไซซ์แหวน · BPU03-02/120 = ความยาวเข็มขัด → maxDigits ค่าเริ่ม 1
+ *   ตัวอักษรตั้งเองได้ที่แท็บจับคู่รหัสร้าน (ui_config online_stock_engrave_rules) · ไม่มีตัวอักษร ("/1" ล้วน) ก็นับ
+ */
+export const ENGRAVE_RULES_KEY = "online_stock_engrave_rules";
+export type EngraveRules = { enabled: boolean; letters: string[]; maxDigits: number };
+export const DEFAULT_ENGRAVE_RULES: EngraveRules = { enabled: true, letters: ["D", "G", "N"], maxDigits: 1 };
+export function normalizeEngraveRules(raw: unknown): EngraveRules {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const letters = Array.isArray(o.letters)
+    ? [...new Set(o.letters.map((x) => String(x).trim().toUpperCase()).filter((x) => /^[A-Z]{1,3}$/.test(x)))].slice(0, 26)
+    : DEFAULT_ENGRAVE_RULES.letters;
+  const md = Math.floor(Number(o.maxDigits));
+  return { enabled: o.enabled !== false, letters, maxDigits: md >= 1 && md <= 3 ? md : DEFAULT_ENGRAVE_RULES.maxDigits };
+}
+const ENGRAVE_SIZE = "(XS|S|M|L|XL|XXL|XXXL|2XL|3XL|4XL|5XL|F|FREE)?";
+/** รหัสฐานของรหัสสลักชื่อ (คงไซซ์ท้ายไว้: MGN236-01N/1M → MGN236-01M) · ไม่ใช่รูปแบบสลัก = null · ตัวอักษรเป็น A-Z ล้วน (normalize แล้ว) ไม่ต้อง escape */
+export function engraveBase(code: string, rules: EngraveRules = DEFAULT_ENGRAVE_RULES): { base: string; suffix: string } | null {
+  if (!rules.enabled) return null;
+  const c = code.trim().toUpperCase();
+  const letters = rules.letters.length ? `(${rules.letters.join("|")})?` : "()";
+  // prefix แบบสั้นสุด (lazy) → ตัวอักษรสลักไม่ถูกกลืนเข้ารหัสฐาน (TTM131-03D/1 → TTM131-03 ไม่ใช่ TTM131-03D)
+  const m = new RegExp(`^(.*?[A-Z0-9])${letters}/([0-9]{1,${rules.maxDigits}})${ENGRAVE_SIZE}$`).exec(c);
+  if (!m || !m[1] || m[1].includes("/")) return null;
+  return { base: m[1] + (m[4] ?? ""), suffix: `${m[2] ?? ""}/${m[3]}` };
+}
 
 /** ตัดช่องว่างหัวท้าย + จำนวนที่ร้านใส่นำหน้า ("6   THREAD-60#929" → "THREAD-60#929") */
 /** รหัสตัด "/เลข" ออก (ตัวแรก) + ตัวพิมพ์ใหญ่ — คีย์ของ bySlashless */
@@ -37,28 +69,33 @@ export function suggestSku(
   byCode: Map<string, MatchSku>, parentSkus: MatchSku[],
   /** SKU ที่รหัสมี "/เลข" คีย์ด้วย slashlessKey (MGN236-02L → MGN236-02/1L) */
   bySlashless?: Map<string, MatchSku>,
+  /** กฎรหัสสลักชื่อ (ไม่ส่ง = ไม่ใช้กฎนี้) */
+  engrave?: EngraveRules,
 ): MatchSuggestion | null {
   const code = shopCode ? normalizeShopCode(shopCode) : "";
   if (code) {
     const exact = byCode.get(code) ?? byCode.get(code.toUpperCase());
-    if (exact) return { sku: exact, confidence: "high", why: code === shopCode ? "รหัสตรง" : "รหัสตรง (ตัดช่องว่าง/ตัวเลขนำหน้า)" };
+    if (exact) return { sku: exact, confidence: "high", score: code === shopCode ? 100 : 99, why: code === shopCode ? "รหัสตรง" : "รหัสตรง (ตัดช่องว่าง/ตัวเลขนำหน้า)" };
     const lower = code.toLowerCase();
     const ci = parentSkus.find((s) => s.code.toLowerCase() === lower);
-    if (ci) return { sku: ci, confidence: "high", why: "รหัสตรง (ไม่สนตัวพิมพ์)" };
+    if (ci) return { sku: ci, confidence: "high", score: 98, why: "รหัสตรง (ไม่สนตัวพิมพ์)" };
     const sl = bySlashless?.get(slashlessKey(code));
-    if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})` };
+    if (sl && !/\/\d+/.test(code)) return { sku: sl, confidence: "high", score: 97, why: `รหัสตรง (ในระบบมี /เลข ต่อท้ายสี: ${sl.code})` };
+    const eb = engrave ? engraveBase(code, engrave) : null;
+    const e = eb ? byCode.get(eb.base) ?? parentSkus.find((s) => s.code.toUpperCase() === eb.base) : undefined;
+    if (eb && e) return { sku: e, confidence: "high", score: 96, why: `รหัสสลักชื่อ (${eb.suffix}) → ตัวฐาน ${e.code}` };
     const base = baseOfCode(code);
     const b = base ? byCode.get(base) ?? parentSkus.find((s) => s.code === base) : undefined;
-    if (b) return { sku: b, confidence: "medium", why: `ตัดไซซ์ท้ายรหัส (${code} → ${b.code})` };
+    if (b) return { sku: b, confidence: "medium", score: 80, why: `ตัดไซซ์ท้ายรหัส (${code} → ${b.code})` };
     const sb = base && !/\/\d+/.test(base) ? bySlashless?.get(slashlessKey(base)) : undefined;
-    if (sb) return { sku: sb, confidence: "medium", why: `ตัดไซซ์ท้ายรหัส (${code} → ${sb.code} · ในระบบมี /เลข ต่อท้ายสี)` };
+    if (sb) return { sku: sb, confidence: "medium", score: 78, why: `ตัดไซซ์ท้ายรหัส (${code} → ${sb.code} · ในระบบมี /เลข ต่อท้ายสี)` };
   }
   const lab = norm(label);
   if (lab && parentSkus.length) {
     const hits = parentSkus.filter((s) => s.color && norm(s.color).length >= 2 && lab.includes(norm(s.color)));
-    if (hits.length === 1) return { sku: hits[0], confidence: "medium", why: `ชื่อสีตรง (${hits[0].color})` };
+    if (hits.length === 1) return { sku: hits[0], confidence: "medium", score: 70, why: `ชื่อสีตรง (${hits[0].color})` };
   }
-  if (parentSkus.length === 1) return { sku: parentSkus[0], confidence: "low", why: "รุ่นนี้มี SKU เดียว" };
+  if (parentSkus.length === 1) return { sku: parentSkus[0], confidence: "low", score: 50, why: "รุ่นนี้มี SKU เดียว" };
   return null;
 }
 
