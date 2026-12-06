@@ -3,7 +3,7 @@
  *
  * ไฟล์นี้ไม่แตะฐานข้อมูล/เบราว์เซอร์ (ทดสอบได้ใน lib/__tests__/packing.test.ts) — ใช้ร่วมกันทั้ง API /api/packing และหน้า /packing
  *  - cleanScanCode   : รหัสที่ยิงมา → ปลอดภัยสำหรับค้นออเดอร์ (เลขออเดอร์ / เลขพัสดุ / เลขแพ็กเกจ)
- *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ข้าม / กล่อง / รับทราบ)
+ *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ยกเลิก / กล่อง / รับทราบ)
  *  - packSpecialItems: งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) → รายการที่ต้องโชว์ตัวใหญ่ + รับทราบก่อนแพ็ค
  *  - packGate        : ออเดอร์นี้แพ็คได้ไหม (ยกเลิก/ยังไม่จ่าย = ห้าม · ส่งแล้ว/เคยแพ็ค = เตือน)
  *  - suggestBox      : กล่องที่แนะนำ = กล่องใหญ่สุดของสินค้าในออเดอร์
@@ -30,7 +30,7 @@ export const PACK_COMMANDS: { code: string; label: string; en: string; hint: str
   { code: `${PACK_CMD_PREFIX}DONE`, label: "แพ็คเสร็จ", en: "Packing Done", hint: "จบออเดอร์นี้ เก็บคลิป" },
   { code: `${PACK_CMD_PREFIX}PROBLEM`, label: "มีปัญหา", en: "Problem", hint: "จบแบบมีปัญหา (ของขาด/ผิด/เสีย)" },
   { code: `${PACK_CMD_PREFIX}REDO`, label: "อัดใหม่", en: "Re-record", hint: "ทิ้งคลิปนี้ เริ่มอัดออเดอร์เดิมใหม่" },
-  { code: `${PACK_CMD_PREFIX}SKIP`, label: "ข้าม", en: "Skip", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" },
+  { code: `${PACK_CMD_PREFIX}SKIP`, label: "ยกเลิก", en: "Cancel", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" /* เดิม "ข้าม" — เจ้าของขอเปลี่ยน 2026-12-06 · รหัส *PK-SKIP เดิม การ์ดที่พิมพ์ไปแล้วยังยิงได้ */ },
   { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", en: "Undo Scan", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
   { code: `${PACK_CMD_PREFIX}ACK`, label: "รับทราบ", en: "Acknowledged", hint: "รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนยิงสินค้า" },
 ];
