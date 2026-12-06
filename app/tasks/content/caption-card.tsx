@@ -1,6 +1,7 @@
 "use client";
 // การ์ดแคปชันรายแพลตฟอร์ม + แถบเครื่องมือ + ป๊อปเขียนด้วย AI / ดึงแคปชัน + ช่องแฮชแท็ก (แยกจาก content.tsx — Y1)
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ruleSummary, type CaptionRule } from "@/lib/caption-platform-rules";
 import { renderCaption } from "@/lib/caption-template";
 import { ERPModal } from "@/components/modal";
 import { ERPTextarea } from "@/components/form";
@@ -166,7 +167,7 @@ export function postFormatLabel(platform: string, key: string | undefined, t: (t
 // caption ต่อ 1 แพลตฟอร์ม: แม่แบบ + แคปชั่น + hashtag typeahead + พรีวิว + ปุ่มไปโพสต์/คัดลอก
 // เคารพตั้งค่าแพลตฟอร์ม: แม่แบบเริ่มต้น / ปิดแคปชั่น-แฮชแท็ก / ลิงก์ไปโพสต์
 // draft = แคปชั่นร่างก่อนมีโพสต์ (หน้าอัลบั้ม Contents) → ซ่อนสถานะโพสต์ · path · รูปแบบโพสต์ · รูป · ปุ่มไปโพสต์ · ลิงก์ที่ลง (AI เขียนได้โดยไม่ต้องมี contentId)
-export function CaptionCard({ draft = false, paths = [], onAddPath, fallbackImages = [], onPullFrom, open = true, onToggle, contentId, canAi = false, aiBusy = false, onAiWrite, format, onSetFormat, cap, templates, sharedVars, brandId, setting, onChange, onOpenSettings, onApplyAll, postStatus = "todo", postedUrl = "", onSetStatus, onSetPostedUrl, onCommitPostedUrl, onRequestPost, canAuto = false, autoLabel, connInfo, postImages = [], selectedImages = [], onToggleImage, onSetMain, pushToast, pageName, avatarUrl }: { open?: boolean; pageName?: string | null; avatarUrl?: string | null; onToggle?: () => void; contentId?: string; canAi?: boolean; aiBusy?: boolean; onAiWrite?: () => void; format?: string; onSetFormat?: (v: string) => void; cap: ContentCaption; templates: CaptionTemplate[]; sharedVars: SharedVars; brandId: string | null; setting?: PlatformSetting; onChange: (p: Partial<ContentCaption>) => void; onOpenSettings?: () => void; onApplyAll?: (platform: string) => void; postStatus?: string; postedUrl?: string; onSetStatus?: (s: string) => void; onSetPostedUrl?: (url: string) => void; onCommitPostedUrl?: () => void; onRequestPost?: (captionText: string) => void; canAuto?: boolean; autoLabel?: string; connInfo?: { connected: boolean; label: string; href: string }; postImages?: PostImage[]; selectedImages?: string[]; onToggleImage?: (key: string) => void; onSetMain?: (key: string) => void; pushToast: (type: ToastVariant, m: string) => void;
+export function CaptionCard({ draft = false, paths = [], onAddPath, fallbackImages = [], onPullFrom, open = true, onToggle, contentId, canAi = false, aiBusy = false, onAiWrite, format, onSetFormat, cap, templates, sharedVars, brandId, setting, onChange, onOpenSettings, onApplyAll, postStatus = "todo", postedUrl = "", onSetStatus, onSetPostedUrl, onCommitPostedUrl, onRequestPost, canAuto = false, autoLabel, connInfo, postImages = [], selectedImages = [], onToggleImage, onSetMain, pushToast, pageName, avatarUrl, rule, footer }: { rule?: CaptionRule | null; footer?: ReactNode; open?: boolean; pageName?: string | null; avatarUrl?: string | null; onToggle?: () => void; contentId?: string; canAi?: boolean; aiBusy?: boolean; onAiWrite?: () => void; format?: string; onSetFormat?: (v: string) => void; cap: ContentCaption; templates: CaptionTemplate[]; sharedVars: SharedVars; brandId: string | null; setting?: PlatformSetting; onChange: (p: Partial<ContentCaption>) => void; onOpenSettings?: () => void; onApplyAll?: (platform: string) => void; postStatus?: string; postedUrl?: string; onSetStatus?: (s: string) => void; onSetPostedUrl?: (url: string) => void; onCommitPostedUrl?: () => void; onRequestPost?: (captionText: string) => void; canAuto?: boolean; autoLabel?: string; connInfo?: { connected: boolean; label: string; href: string }; postImages?: PostImage[]; selectedImages?: string[]; onToggleImage?: (key: string) => void; onSetMain?: (key: string) => void; pushToast: (type: ToastVariant, m: string) => void;
   paths?: PathItem[]; onAddPath?: (path: string) => Promise<void>;   // 📂 path ไฟล์ของโพสต์ (คัดลอกจากหัวการ์ด)
   fallbackImages?: string[];                                          // รูปที่จะลงเมื่อยังไม่ได้เลือกรูปให้แพลตฟอร์มนี้ (= รูปแนบของโพสต์ เหมือนตอนกดโพสต์จริง)
   onPullFrom?: () => void;                                            // ⇈ ดึงแคปชั่นจากแพลตฟอร์มอื่น
@@ -198,7 +199,7 @@ export function CaptionCard({ draft = false, paths = [], onAddPath, fallbackImag
   }, [open]);   // 👁 ป๊อปดูตัวอย่างโพสต์ (จากหัวการ์ด ไม่ต้องกาง)
   const previewImgKeys = selectedImages.length ? selectedImages : fallbackImages;   // รูปในตัวอย่าง: ที่เลือกไว้ ไม่งั้น = รูปแนบของโพสต์
   const canPreview = !!preview.trim() || previewImgKeys.length > 0;
-  const lim = captionLimitCheck(cap.platform, preview);   // ลิมิตตัวอักษร/แฮชแท็กของแพลตฟอร์ม (lib/caption-template PLATFORM_LIMITS)
+  const lim = captionLimitCheck(cap.platform, preview, rule);   // ลิมิตตัวอักษร/แฮชแท็กของแพลตฟอร์ม (rule = กฎที่เจ้าของตั้ง lib/caption-platform-rules · ไม่ส่ง = PLATFORM_LIMITS)
   const overLimit = lim.over > 0 || lim.hashtagsOver > 0;
   // ตัวอย่างโพสต์ในการ์ด (ข้าง ๆ / ใต้ช่องพิมพ์) + นับตัวอักษร/แฮชแท็กเทียบลิมิตแพลตฟอร์ม
   const sidePreview = (
@@ -370,6 +371,11 @@ export function CaptionCard({ draft = false, paths = [], onAddPath, fallbackImag
             ? <ERPTextarea value={cap.caption ?? ""} rows={3} onChange={(e) => onChange({ caption: e.target.value })} placeholder={t(`เขียน caption สำหรับ ${platformLabel(cap.platform)}...`, `Write caption for ${platformLabel(cap.platform)}...`)} />
             : <p className="text-[11px] text-slate-400 italic bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-2">{t("ปิดแคปชั่นสำหรับแพลตฟอร์มนี้ (เปิดได้ที่ปุ่มตั้งค่าแพลตฟอร์ม)", "Caption off for this platform (toggle in Platform settings)")}</p>}
           {useHashtags && <HashtagInput value={cap.hashtags} onChange={(v) => onChange({ hashtags: v })} brandId={brandId} platform={cap.platform} pushToast={pushToast} />}
+          {rule && useCaption && ruleSummary(rule) && (   /* กฎของแพลตฟอร์ม (ตัวนับสดอยู่หัวการ์ด/ตัวอย่าง) */
+            <p className="text-[11px] text-slate-500 leading-relaxed"><Icon value="i:info-circle" className="mr-1" />{ruleSummary(rule)}
+              {rule.hook && (cap.caption ?? "").split("\n")[0].length > rule.hook ? <span className="text-amber-700"> · {t("บรรทัดแรกยาวเกินที่เห็นก่อนกดดูเพิ่ม", "First line longer than what shows before “more”")}</span> : null}</p>
+          )}
+          {footer}
           {/* ตัวอย่างจริง — เฉพาะเมื่อแม่แบบเติมข้อความเพิ่ม (ไม่งั้นซ้ำกับช่องบน) */}
           {useCaption && tplAddsText && (cap.caption ?? "").trim() && (
             <details className="group">

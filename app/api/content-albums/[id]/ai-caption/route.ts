@@ -19,6 +19,8 @@ import { loadContentAlbums, loadAlbumFiles } from "@/lib/content-albums-server";
 import { isUuid } from "../../shared";
 import { PLATFORM_LIMITS } from "@/lib/caption-template";
 import { buttonPrompt } from "@/lib/ai-prompt-mode-server";
+import { captionContextLines, loadCaptionContext } from "@/lib/caption-context-server";
+import { codeList } from "../../shared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -31,7 +33,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "คุณยังไม่ได้รับสิทธิ์ใช้ AI เขียนแคปชั่น (ai.caption) — ขอสิทธิ์จากผู้ดูแลระบบ" }, { status: 401 });
   const { id } = await params;
   if (!isUuid(id)) return NextResponse.json({ error: "ไม่พบอัลบั้ม" }, { status: 404 });
-  let body: { extra?: string; platform?: string; prompt_only?: boolean };
+  let body: { extra?: string; platform?: string; prompt_only?: boolean; platforms?: string[] };
   try { body = await request.json(); } catch { body = {}; }
   // prompt_only = โหมด prompt (ฟรี · ไม่เรียก AI · ใช้ได้แม้ยังไม่ตั้งรหัส AI) → คืน prompt + รูปให้คัดลอกไปวาง ChatGPT / Gemini เอง
   const promptOnly = body.prompt_only === true;
@@ -49,7 +51,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const asked = typeof body.platform === "string" && /^[a-z0-9_-]{1,40}$/i.test(body.platform) ? body.platform : "";
   const platform = asked || (album.planned_platforms.length === 1 ? album.planned_platforms[0] : "");
-  const limit = asked ? PLATFORM_LIMITS[asked]?.chars : undefined;
+  // all = โหมดคัดลอกส่ง ChatGPT ทีเดียวทุกช่อง (prompt_only เท่านั้น) — ตอบกลับเป็นหัวข้อแพลตฟอร์ม แล้วหน้าจอแยกลงช่องเอง
+  const all = promptOnly && !asked ? codeList(body.platforms).slice(0, 10) : [];
+  const [ctx, labelOf] = await Promise.all([loadCaptionContext(admin, album.brand_id, asked ? [asked] : all, id), platformLabels(admin)]);
+  const limit = asked ? (ctx.rules[asked] ? ctx.rules[asked].chars : PLATFORM_LIMITS[asked]?.chars) ?? undefined : undefined;
   const [prompt, brandCard] = await Promise.all([loadPromptRows().then((rows) => pickPrompt(rows, album.brand_id, platform)), brandProfileBlock(admin, album.brand_id)]);
   const facts = [
     `ชื่ออัลบั้ม (ชุดถ่าย): ${album.name}`,
@@ -60,8 +65,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       : album.planned_platforms.length ? `จะลงที่: ${album.planned_platforms.join(", ")} (เขียนแคปชั่นกลางที่ใช้ได้ทุกแพลตฟอร์ม)` : "",
     files.some((f) => f.asset_type === "video") ? "อัลบั้มนี้มีวิดีโอด้วย" : "",
     (album.description ?? "").trim() ? `โน้ตของทีม: ${album.description}` : "",
+    asked ? captionContextLines(ctx, asked, labelOf(asked)) : "",
     (body.extra ?? "").trim() ? `คำสั่งเพิ่มจากผู้ใช้: ${body.extra}` : "",
   ].filter(Boolean).join("\n");
+  if (all.length) {
+    const blocks = all.map((p) => `### ${labelOf(p)}\n${captionContextLines(ctx, p, labelOf(p)) || "(ไม่มีกฎเพิ่ม)"}`).join("\n\n");
+    const format = all.map((p) => `## ${labelOf(p)}\n<แคปชั่น>\n#แฮชแท็ก #แฮชแท็ก`).join("\n\n");
+    const details = `${facts}\n\nรูปที่แนบมา = รูปรวมของอัลบั้ม (มีเลขกำกับทุกรูป)\nเขียนแคปชั่นภาษาไทยแยกแต่ละแพลตฟอร์ม ตามกฎด้านล่าง:\n\n${blocks}\n\nตอบในรูปแบบนี้เท่านั้น (หัวข้อละแพลตฟอร์ม · บรรทัดสุดท้ายของแต่ละหัวข้อ = แฮชแท็กล้วน):\n${format}`;
+    return NextResponse.json({ data: { prompt: await buttonPrompt(admin, "ai.caption", { role: prompt, details }), image_keys: imageKeys }, error: null });
+  }
   const ask = `${facts}\n\nตอบเป็น JSON: {"caption": "...", "hashtags": ["#...", "#..."]}\n- caption = แคปชั่นภาษาไทย (ไม่ต้องมีแฮชแท็ก)\n- hashtags = แฮชแท็กที่แนะนำ 5-10 อัน${(promptOnly ? imageKeys.length : images.length) === 0 ? "\n(หมายเหตุ: ไม่มีรูปที่อ่านได้ — เขียนจากข้อมูลข้อความเท่านั้น)" : ""}`;
   if (promptOnly) return NextResponse.json({ data: { prompt: await buttonPrompt(admin, "ai.caption", { role: prompt, details: ask }), image_keys: imageKeys }, error: null });
   try {
@@ -74,4 +86,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 });
   }
+}
+
+/** ชื่อแพลตฟอร์มจากหน้าแพลตฟอร์มกลาง (erp_platforms) — ไม่มี = ใช้รหัส */
+async function platformLabels(admin: ReturnType<typeof supabaseAdmin>): Promise<(code: string) => string> {
+  const { data } = await admin.from("erp_platforms").select("code, name_th");
+  const m = new Map(((data ?? []) as { code: string; name_th: string | null }[]).map((r) => [r.code, r.name_th || r.code]));
+  return (code: string) => m.get(code) ?? code;
 }

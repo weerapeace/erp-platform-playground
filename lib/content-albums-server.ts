@@ -10,7 +10,7 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { albumStatus, type AlbumPhase, type AlbumPostInput, type AlbumStatus } from "@/lib/content-album-status";
 import { applyFileOrder } from "@/lib/content-album-order";
-import { hasAnyCaption, normalizeCaptionDrafts, type AlbumCaptionDrafts } from "@/lib/content-album-captions";
+import { captionForPlatform, hasAnyCaption, normalizeCaptionDrafts, type AlbumCaptionDrafts } from "@/lib/content-album-captions";
 import type { CaptionSettings } from "@/lib/content-readiness";
 import { resolveBrandContentFolder, safeDriveName, driveFolderUrl } from "@/lib/content-drive";
 import { driveConfigured, driveCreateFolder, driveEnsureFolder, driveListChildFolders, driveFileState } from "@/lib/google-drive";
@@ -206,7 +206,7 @@ export async function loadContentAlbums(admin: Admin, opts: { ids?: string[]; tr
       preview_keys: files.filter((f) => f.id !== cover?.id).slice(0, 3).map((f) => f.r2_key),
       file_count: files.length, video_count: files.filter((f) => f.asset_type === "video").length,
       closed_at: r.closed_at, trashed_at: r.trashed_at, created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at,
-      status: albumStatus({ plannedPlatforms: r.planned_platforms ?? [], captionDraft: hasAnyCaption(capDrafts, r.caption_draft), fileCount: files.length, closed: !!r.closed_at, posts: inputs }, settings),
+      status: albumStatus({ plannedPlatforms: r.planned_platforms ?? [], captionDraft: hasAnyCaption(capDrafts, r.caption_draft), captionFor: (p) => !!(captionForPlatform(capDrafts, r.caption_draft, p)?.caption ?? "").trim(), fileCount: files.length, closed: !!r.closed_at, posts: inputs }, settings),
       posts: ps.map((p) => ({
         id: String(p.id), content_no: (p.content_no as string | null) ?? null, title: String(p.title ?? ""), status: String(p.status ?? "draft"),
         is_active: p.is_active !== false, scheduled_at: (p.scheduled_at as string | null) ?? null,

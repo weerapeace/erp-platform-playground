@@ -4,6 +4,7 @@
  */
 import { apiFetch } from "@/lib/api";
 import type { AlbumCaptionDrafts } from "@/lib/content-album-captions";
+import type { AlbumPreset, CaptionRule, CaptionRules } from "@/lib/caption-platform-rules";
 import { tr } from "@/lib/lang";
 import type { ContentAlbum, AlbumFile, AlbumRef } from "@/lib/content-albums-server";
 import { cleanRefUrl, refProvider } from "@/lib/content-album-refs";
@@ -143,4 +144,18 @@ export async function addRefsFromLibrary(albumId: string, libraryIds: string[]):
 /** โหมด prompt (ฟรี · ไม่เรียก AI): prompt + รูปของแคปชั่นอัลบั้ม ไว้คัดลอกไปวาง ChatGPT / Gemini เอง */
 export async function albumCaptionPrompt(id: string, platform?: string): Promise<{ prompt: string; image_keys: string[] }> {
   return (await json<{ data: { prompt: string; image_keys: string[] } }>(await send(`/api/content-albums/${id}/ai-caption`, "POST", { prompt_only: true, extra: "", ...(platform ? { platform } : {}) }))).data;
+}
+
+/** คัดลอกส่ง ChatGPT ทีเดียวทุกช่อง: prompt รวมทุกแพลตฟอร์ม (กฎ + ความชอบ + แคปชั่นเก่า) ตอบกลับเป็นหัวข้อแพลตฟอร์ม */
+export async function albumCaptionPromptAll(id: string, platforms: string[]): Promise<{ prompt: string; image_keys: string[] }> {
+  return (await json<{ data: { prompt: string; image_keys: string[] } }>(await send(`/api/content-albums/${id}/ai-caption`, "POST", { prompt_only: true, extra: "", platforms }))).data;
+}
+
+// ── ค่าตั้งอัลบั้ม: กฎแคปชั่นต่อแพลตฟอร์ม + ชุดช่องทาง + ชื่ออัลบั้มถัดไป (lib/caption-platform-rules) ──
+export type AlbumSettings = { rules: CaptionRules; overrides: Record<string, Partial<CaptionRule>>; presets: AlbumPreset[]; next_name?: string };
+export async function getAlbumSettings(parent?: string): Promise<{ data: AlbumSettings; can_manage: boolean }> {
+  return await json<{ data: AlbumSettings; can_manage: boolean }>(await apiFetch(`/api/content-albums/settings${parent ? `?parent=${encodeURIComponent(parent)}` : ""}`));
+}
+export async function saveAlbumSettings(patch: { rules?: Record<string, Partial<CaptionRule>>; presets?: AlbumPreset[] }): Promise<AlbumSettings> {
+  return (await json<{ data: AlbumSettings }>(await send("/api/content-albums/settings", "PUT", patch))).data;
 }

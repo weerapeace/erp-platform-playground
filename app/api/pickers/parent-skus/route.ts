@@ -46,11 +46,22 @@ export async function GET(request: NextRequest) {
   if (error) return NextResponse.json({ data: [], total: 0, error: error.message }, { status: 500 });
 
   const rows = ((data ?? []) as Row[]).map(toRow);
+  // พิมพ์รหัส SKU ลูก (เช่น MGN406-01M) → เจอ Parent ของมันด้วย (ขึ้นบนสุด) — เจ้าของขอ 2026-12-06 "เลือก SKU ลูก = ใช้ Parent ของมัน"
+  let childParentId: string | null = null;
+  if (offset === 0 && /^[a-z0-9][a-z0-9\-_.]{2,40}$/i.test(search)) {
+    const { data: kid } = await db.from("skus_v2").select("parent_sku_id").ilike("code", search.replace(/[%_]/g, "")).limit(1).maybeSingle();
+    childParentId = (kid as { parent_sku_id?: string | null } | null)?.parent_sku_id ?? null;
+    if (childParentId && !rows.some((r) => r.id === childParentId)) {
+      const { data: par } = await base().eq("id", childParentId).maybeSingle();
+      if (par) rows.push(toRow(par as Row));
+    }
+  }
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9ก-๙]/gi, "");
   const S = norm(search); const nTokens = tokens.map(norm).filter(Boolean);
-  const scoreOf = (r: { code: string; name: string }) => {
+  const scoreOf = (r: { id: string; code: string; name: string }) => {
     const code = norm(r.code), name = norm(r.name);
     if (S && code === S) return 1_000_000;
+    if (childParentId && r.id === childParentId) return 950_000;
     if (S && code.startsWith(S)) return 900_000 - code.length;
     if (S && code.includes(S)) return 800_000 - code.length;
     let s = 0; nTokens.forEach((t, i) => { if (code.startsWith(t)) s += 200 - i * 5; else if (code.includes(t)) s += 120 - i * 5; else if (name.includes(t)) s += 40; });

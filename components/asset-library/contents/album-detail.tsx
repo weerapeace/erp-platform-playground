@@ -53,6 +53,11 @@ import { getContentAlbum, getAlbumDriveInfo, updateContentAlbum, trashContentAlb
   type AlbumDetail, type AlbumDriveInfo, type AlbumFile, type AlbumUploadStep, type PendingUpload } from "./data";
 import { StageBadge, PlatChip, FileThumb, PickMediaButtons, isAlbumMedia, ALBUM_ACCEPT } from "./album-bits";
 import { AlbumInfoFields, albumInfoFrom, albumInfoPayload, type AlbumInfoForm } from "./album-info-fields";
+import { useAlbumSettings, CaptionRulesModal } from "./album-settings";
+import { CaptionFeedback, ChatGptCopyBar } from "./album-caption-tools";
+import { albumCaptionPromptAll } from "./api";
+import { useAiMemory, AiMemoryPanel } from "@/components/ai-memory";
+import { isCaptionPlatform, type PastedCaption } from "@/lib/caption-platform-rules";
 
 const ContentCreateModal = nextDynamic(() => import("@/app/tasks/content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
 const SYNC_ROUNDS = 15;   // ดึงไฟล์จาก Drive ครั้งละไม่กี่ไฟล์ → วนซ้ำจนครบ (กันค้างนานเกินในคำขอเดียว)
@@ -177,11 +182,30 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
     if (Object.keys(p).length) void saveFields(albumInfoPayload(p));
   };
 
-  // แคปชั่นแยกแพลตฟอร์ม — ตามแพลตฟอร์มที่เลือกไว้ (เรียงตามหน้าแพลตฟอร์มกลาง)
+  // แคปชั่นแยกแพลตฟอร์ม — ตามแพลตฟอร์มที่เลือกไว้ เฉพาะ 6 แพลตฟอร์มที่มีช่องแคปชั่น (เรียงตามหน้าแพลตฟอร์มกลาง)
+  //   Shopee/Lazada/เว็บ = ไม่มีช่อง (ข้อความอยู่ในหน้าสินค้า) — เจ้าของเลือกแบบ B 2026-12-06
   const capPlatforms = useMemo(() => {
     const order = platforms.map((p) => p.value);
-    return [...(info?.planned_platforms ?? [])].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    return [...(info?.planned_platforms ?? [])].filter(isCaptionPlatform).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   }, [info?.planned_platforms, platforms]);
+  const noCapPlatforms = (info?.planned_platforms ?? []).filter((p) => !isCaptionPlatform(p));
+  const { data: albumCfg } = useAlbumSettings();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const aiMem = useAiMemory("caption", album?.brand_id ?? null);
+  const filledCount = capPlatforms.filter((p) => (captionForPlatform(drafts, album?.caption_draft, p)?.caption ?? "").trim()).length;
+  // วางคำตอบ ChatGPT ทีเดียว → ใส่ทุกช่องที่เจอ (ช่องที่มีข้อความเดิม = ถามก่อน) · ย้อนกลับได้จากแจ้งเตือน
+  const applyPasted = async (parsed: Record<string, PastedCaption>) => {
+    const codes = capPlatforms.filter((p) => parsed[p]);
+    const filled = codes.filter((p) => (capOf(p).caption ?? "").trim());
+    if (filled.length && !(await askConfirm({ title: t("แทนที่แคปชั่นเดิม?", "Replace existing captions?"), message: t(`${filled.map(platLabel).join(", ")} มีข้อความอยู่แล้ว จะถูกแทนที่`, `${filled.map(platLabel).join(", ")} already have text`), confirmText: t("แทนที่", "Replace") }))) return;
+    const before = draftsRef.current;
+    for (const p of codes) setCap(p, { caption: parsed[p].caption || null, hashtags: parsed[p].hashtags || null });
+    setOpenPlats((cur) => new Set([...cur, ...codes]));
+    toast.undo(t(`ใส่แคปชั่นแล้ว ${codes.length} ช่อง (บันทึกให้แล้ว)`, `Filled ${codes.length} box(es) — saved`), () => {
+      draftsRef.current = before; setDrafts(before); setSaveState("saving");
+      void saveDrafts();
+    });
+  };
   const capOf = (p: string): ContentCaption => {
     const d = captionForPlatform(drafts, album?.caption_draft, p);
     return { platform: p, caption: d?.caption ?? null, hashtags: d?.hashtags ?? null, ...(d?.caption_type ? { caption_type: d.caption_type } : {}) };
@@ -701,7 +725,13 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
               <section className="space-y-2 border-t border-slate-200 pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-semibold text-slate-700">{t("แคปชั่นตามแพลตฟอร์ม", "Captions by platform")}</h3>
-                  <InfoHint side="right">{t("พิมพ์แล้วบันทึกให้เอง · ตอนส่งเข้าปฏิทิน แคปชั่นแต่ละแพลตฟอร์มติดไปกับโพสต์ให้", "Saves as you type · each platform's caption goes into the post")}</InfoHint>
+                  {capPlatforms.length > 0 && (
+                    <span className={`text-[11px] px-1.5 py-0.5 rounded-full border ${filledCount === capPlatforms.length ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"}`}
+                      title={t("เขียนครบทุกช่อง = อัลบั้มไปต่อจาก “รอหา Caption”", "All filled = album moves past “Needs caption”")}>{filledCount}/{capPlatforms.length}</span>
+                  )}
+                  <InfoHint side="right">{t("พิมพ์แล้วบันทึกให้เอง · ตอนส่งเข้าปฏิทิน แคปชั่นแต่ละแพลตฟอร์มติดไปกับโพสต์ให้ · ครบทุกช่องสถานะถึงไปต่อ · TikTok ระบบไม่โพสต์ให้ ต้องลงเองในแอป", "Saves as you type · goes into each post · all boxes filled = next stage · TikTok is never auto-posted")}</InfoHint>
+                  <button type="button" onClick={() => setRulesOpen(true)} title={t("กฎแคปชั่นแต่ละแพลตฟอร์ม", "Caption rules")} aria-label={t("กฎแคปชั่นแต่ละแพลตฟอร์ม", "Caption rules")}
+                    className="h-7 w-7 grid place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-violet-700"><Icon value="i:settings" /></button>
                   {canEdit && can("ai.caption") && capPlatforms.length > 0 && <span className="ml-auto"><AiModeSwitch ai={aiPrompt} /></span>}
                   {canEdit && can("ai.caption") && capPlatforms.length > 0 && (
                     <button onClick={() => void aiAll()} disabled={!!aiPlat || !files.length} title={t("AI ดูรูปที่เลือกใช้ (สูงสุด 4 รูป) + การ์ดรู้จักแบรนด์ แล้วเขียนให้ทีละแพลตฟอร์ม · มีค่าใช้จ่ายเล็กน้อยต่อครั้ง", "AI looks at up to 4 picked photos + the brand card, one call per platform")}
@@ -713,11 +743,24 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                   )}
                 </div>
                 {capPlatforms.length === 0 ? (
-                  <p className="text-sm text-slate-500">{t("เลือก “ตั้งใจลงที่ไหน” ด้านบนก่อน แล้วจะมีช่องแคปชั่นของแต่ละแพลตฟอร์ม", "Pick “Planned platforms” above first")}</p>
+                  <p className="text-sm text-slate-500">{noCapPlatforms.length
+                    ? t(`${noCapPlatforms.map(platLabel).join(", ")} ไม่มีช่องแคปชั่น (ข้อความอยู่ในหน้าสินค้า) — เลือกช่องทางที่ลงโพสต์ เช่น Instagram, TikTok แล้วจะมีช่องแคปชั่น`, `${noCapPlatforms.map(platLabel).join(", ")} have no caption box — pick a social platform`)
+                    : t("เลือก “ชนิดงาน / ช่องทาง” ด้านบนก่อน แล้วจะมีช่องแคปชั่นของแต่ละแพลตฟอร์ม", "Pick a content type above first")}</p>
                 ) : (
                   <div className="space-y-2">
+                    {canEdit && (
+                      <ChatGptCopyBar albumName={album.name} platforms={capPlatforms.map((p) => ({ code: p, label: platLabel(p) }))} onApply={applyPasted}
+                        imageKeys={[...files.filter((f) => album.picked_asset_ids.includes(f.id)), ...files.filter((f) => !album.picked_asset_ids.includes(f.id))].filter((f) => !f.r2_key.startsWith("drive:")).map((f) => f.r2_key)}
+                        loadPrompt={async () => (await albumCaptionPromptAll(albumId, capPlatforms)).prompt} />
+                    )}
+                    {noCapPlatforms.length > 0 && <p className="text-[11px] text-slate-400">{t(`${noCapPlatforms.map(platLabel).join(", ")} ไม่มีช่องแคปชั่น (ข้อความอยู่ในหน้าสินค้า)`, `${noCapPlatforms.map(platLabel).join(", ")}: no caption box`)}</p>}
                     {capPlatforms.map((p) => (
                       <CaptionCard key={p} draft open={openPlats.has(p)} onToggle={() => togglePlat(p)} cap={capOf(p)} templates={capTpl.templates}
+                        rule={albumCfg.rules[p] ?? null}
+                        footer={<>
+                          {!(capOf(p).caption ?? "").trim() && <span className="inline-block text-[11px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">{t("ยังไม่มี caption", "No caption yet")}</span>}
+                          {canEdit && can("ai.caption") && <CaptionFeedback platformLabel={platLabel(p)} caption={capOf(p).caption ?? ""} onCall={aiMem.call} />}
+                        </>}
                         sharedVars={{ shop: capTpl.shop, fake_price: null, real_price: null, price: null, color: null, sku: null, product: album.products[0]?.name ?? null, link: null }}
                         brandId={album.brand_id} setting={pset[p]} onChange={canEdit ? (change) => setCap(p, change) : () => {}}
                         canAi={canEdit && can("ai.caption")} aiBusy={aiPlat === p || aiPlat === "*"} onAiWrite={() => void aiFor(p)}
@@ -725,8 +768,14 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                         onPullFrom={canEdit && capPlatforms.length > 1 ? () => setPullTo(p) : undefined}
                         pushToast={(type, m) => toast.show(m, type)} />
                     ))}
+                    {can("ai.caption") && (
+                      <AiMemoryPanel mem={aiMem.mem} canManage={aiMem.canManage} onCall={aiMem.call}
+                        likedHint={t("ชอบ — AI เขียนให้เข้าสไตล์นี้ ([แพลตฟอร์ม] = ใช้เฉพาะแพลตฟอร์มนั้น)", "Liked — [platform] = that platform only")}
+                        ruleHint={t("เช่น [Instagram] สั้นกว่านี้ · ไม่ใส่ป้าย = ใช้ทุกแพลตฟอร์ม", "e.g. [Instagram] shorter · no tag = all platforms")} />
+                    )}
                   </div>
                 )}
+                <CaptionRulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
               </section>
 
               {/* Reference ที่ขอไว้ (ติดมาจากรายการที่อยากได้) — เทียบตอนคัดรูป */}

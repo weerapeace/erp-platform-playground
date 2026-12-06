@@ -100,10 +100,11 @@ export const PLATFORM_LIMITS: Record<string, { chars: number; hashtags?: number;
 };
 export type CaptionLimitCheck = { chars: number; max: number | null; over: number; hashtagCount: number; maxHashtags: number | null; hashtagsOver: number };
 /** นับตัวอักษร (ตาม code point — อีโมจิ/ไทยนับถูก) + แฮชแท็ก แล้วเทียบลิมิต · over > 0 = เกิน */
-export function captionLimitCheck(platform: string, text: string): CaptionLimitCheck {
+/** rule = กฎที่เจ้าของตั้งเอง (lib/caption-platform-rules resolveCaptionRules) — ส่งมา = ใช้แทนค่าคงที่ PLATFORM_LIMITS */
+export function captionLimitCheck(platform: string, text: string, rule?: { chars: number | null; hashtags: number | null } | null): CaptionLimitCheck {
   const lim = PLATFORM_LIMITS[platform];
   const chars = Array.from(text ?? "").length;
   const hashtagCount = (text.match(/(^|\s)#[^\s#]+/g) ?? []).length;
-  const max = lim?.chars ?? null; const maxHashtags = lim?.hashtags ?? null;
+  const max = rule ? rule.chars : lim?.chars ?? null; const maxHashtags = rule ? rule.hashtags : lim?.hashtags ?? null;
   return { chars, max, over: max != null ? Math.max(0, chars - max) : 0, hashtagCount, maxHashtags, hashtagsOver: maxHashtags != null ? Math.max(0, hashtagCount - maxHashtags) : 0 };
 }

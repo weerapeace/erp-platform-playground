@@ -42,6 +42,8 @@ export type AlbumStatusInput = {
   fileCount: number;
   closed: boolean;
   posts: AlbumPostInput[];
+  /** มีแคปชั่นร่างของแพลตฟอร์มนี้แล้วไหม (เจ้าของสั่ง 2026-12-06: ต้องครบทุกช่องที่ตั้งไว้ถึงไปต่อ) — ไม่ส่ง = ใช้ captionDraft รวม (แบบเดิม) */
+  captionFor?: (platform: string) => boolean;
 };
 
 export type AlbumPlatStatus = { code: string; state: AlbumPlatState; posts: number };
@@ -109,7 +111,8 @@ export function albumStatus(input: AlbumStatusInput, settings?: CaptionSettings 
   const hasDraft = !!(input.captionDraft ?? "").trim();
   for (const code of input.plannedPlatforms) {
     if (perPlat.has(code) || live.some((p) => p.platforms.includes(code))) continue;   // มีโพสต์แล้ว (รวมที่ตั้งข้าม)
-    perPlat.set(code, [hasDraft || !captionRequired(settings, code) ? "ready" : "caption"]);
+    const has = input.captionFor ? input.captionFor(code) : hasDraft;
+    perPlat.set(code, [has || !captionRequired(settings, code) ? "ready" : "caption"]);
   }
 
   const platforms: AlbumPlatStatus[] = [...perPlat.entries()].map(([code, states]) => ({
