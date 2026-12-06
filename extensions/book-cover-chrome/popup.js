@@ -1,4 +1,4 @@
-import { SHOPS, aiText, bestBooks, decodePair, fileText, htmlImg, matchFromTexts, norm, seriesWithMissing } from "./match.js";
+import { SHOPS, enabledShopIds, aiText, bestBooks, decodePair, fileText, htmlImg, matchFromTexts, norm, seriesWithMissing } from "./match.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => new Promise((r) => chrome.runtime.sendMessage(msg, r));
@@ -313,12 +313,12 @@ $("sUndo").onclick = async () => {
 
 // ───────── ตั้งค่า
 async function initSettings() {
-  const { shops } = await chrome.storage.local.get("shops");
-  const on = new Set(shops ?? SHOPS.map((s) => s.id));
+  const { shops, shopsKnown } = await chrome.storage.local.get(["shops", "shopsKnown"]);
+  const on = new Set(enabledShopIds(shops, shopsKnown));
   $("shopList").innerHTML = SHOPS.map((s) => `<label><input type="checkbox" value="${s.id}" ${on.has(s.id) ? "checked" : ""}> ${s.label}</label>`).join("");
   $("shopList").onchange = () => {
     const ids = [...$("shopList").querySelectorAll("input:checked")].map((i) => i.value);
-    void chrome.storage.local.set({ shops: ids });
+    void chrome.storage.local.set({ shops: ids, shopsKnown: SHOPS.map((s) => s.id) });
   };
 }
 $("unpair").onclick = async () => {

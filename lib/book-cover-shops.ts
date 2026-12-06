@@ -12,6 +12,7 @@ export type CoverShop = { id: string; label: string; /** ลิงก์ค้�
 
 export const DEFAULT_COVER_SHOPS: CoverShop[] = [
   { id: "naiin", label: "นายอินทร์", url: "https://www.naiin.com/search-result?title={q}" },
+  { id: "yaakz", label: "Yaakz (มังงะ)", url: "https://www.yaakz.com/search?q={q}" },
   { id: "seed", label: "SE-ED", url: "https://www.se-ed.com/search?keyword={q}" },
   { id: "meb", label: "MEB", url: "https://www.mebmarket.com/index.php?action=search_book&type=book_name&search={q}" },
   { id: "b2s", label: "B2S", url: "https://shop.b2s.co.th/search?q={q}" },
@@ -20,6 +21,9 @@ export const DEFAULT_COVER_SHOPS: CoverShop[] = [
 
 const SHOPS_KEY = "book-cover-shops:v1";
 const USES_KEY = "book-cover-shop-uses:v1";
+/** ร้านค่าเริ่มต้นที่เครื่องนี้เคยเห็นแล้ว — ร้านที่เพิ่มทีหลัง (เช่น Yaakz) จะต่อท้ายรายชื่อที่ผู้ใช้ตั้งเองให้ครั้งเดียว · ลบออกแล้วไม่เด้งกลับ */
+const SEEN_KEY = "book-cover-shops-seen:v1";
+const SEEN_BEFORE_V2 = ["naiin", "seed", "meb", "b2s", "gimg"];
 
 /** คำค้นของเล่ม — ชุด+เล่ม ("กู้บัลลังก์มังกรแดง เล่ม 5") · ไม่ใช่ชุด = ชื่อเรื่อง */
 export function coverSearchText(b: { title: string; series?: string | null; volume?: string | null }): string {
@@ -60,7 +64,19 @@ const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.st
 
 export function loadCoverShops(): CoverShop[] {
   const c = cleanShops(read(SHOPS_KEY));
-  return c && c.length ? c : DEFAULT_COVER_SHOPS;
+  if (!c || !c.length) return DEFAULT_COVER_SHOPS;
+  const merged = addNewDefaultShops(c, read(SEEN_KEY));
+  if (merged.length !== c.length) saveCoverShops(merged);
+  write(SEEN_KEY, DEFAULT_COVER_SHOPS.map((s) => s.id));
+  return merged;
+}
+
+/** ต่อร้านค่าเริ่มต้นที่ยังไม่เคยเห็นท้ายรายชื่อที่ผู้ใช้ตั้งเอง (seen ว่าง = เครื่องที่ตั้งไว้ก่อนมี Yaakz) */
+export function addNewDefaultShops(shops: CoverShop[], seen: unknown): CoverShop[] {
+  const known = new Set(Array.isArray(seen) ? seen.map(String) : SEEN_BEFORE_V2);
+  const have = new Set(shops.map((s) => s.id));
+  const add = DEFAULT_COVER_SHOPS.filter((d) => !known.has(d.id) && !have.has(d.id));
+  return add.length ? [...shops, ...add].slice(0, 12) : shops;
 }
 export function saveCoverShops(shops: CoverShop[]): void { write(SHOPS_KEY, shops); }
 export function resetCoverShops(): void { try { localStorage.removeItem(SHOPS_KEY); } catch { /* ignore */ } }

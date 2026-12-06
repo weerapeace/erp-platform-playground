@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodePairCode, encodePairCode, isExtTokenShape } from "@/lib/book-ext";
-import { bestBooks, decodePair, missingInSeries, pickResult, seriesWithMissing, shopUrl, SHOPS } from "../../extensions/book-cover-chrome/match.js";
+import { bestBooks, decodePair, missingInSeries, pickResult, seriesWithMissing, shopUrl, SHOPS, enabledShopIds } from "../../extensions/book-cover-chrome/match.js";
 
 const TOKEN = "erp_ext_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6";
 
@@ -92,3 +92,22 @@ describe("อ่านว่าเป็นเล่มไหน (ฟรีจ�
     expect(pickCoverDraft([d({ title: "A", kind: "spine", confidence: 0.99 }), d({ title: "B", confidence: 0.6 })])?.title).toBe("B");
   });
 });
+
+describe("ร้านหาปก — Yaakz (เพิ่ม 2026-12-06)", () => {
+  it("มีในส่วนเสริม + ลิงก์ค้นถูก", () => {
+    const y = SHOPS.find((s) => s.id === "yaakz")!;
+    expect(shopUrl(y, "One Piece เล่ม 6")).toBe("https://www.yaakz.com/search?q=One%20Piece%20%E0%B9%80%E0%B8%A5%E0%B9%88%E0%B8%A1%206");
+  });
+  it("เครื่องที่ติ๊กร้านไว้ก่อน v1.2 ได้ Yaakz เพิ่มเอง · ติ๊กออกหลังจากนั้นไม่เด้งกลับ", () => {
+    expect(enabledShopIds(undefined, undefined)).toContain("yaakz");
+    expect(enabledShopIds(["naiin"], undefined)).toEqual(["naiin", "yaakz"]);
+    expect(enabledShopIds(["naiin"], SHOPS.map((s) => s.id))).toEqual(["naiin"]);
+  });
+  it("ป๊อปเติมปกใน ERP: รายชื่อที่ตั้งเองได้ Yaakz ต่อท้ายครั้งเดียว", async () => {
+    const { addNewDefaultShops, DEFAULT_COVER_SHOPS } = await import("@/lib/book-cover-shops");
+    const mine = [{ id: "naiin", label: "นายอินทร์", url: "https://www.naiin.com/search-result?title={q}" }];
+    expect(addNewDefaultShops(mine, null).map((s) => s.id)).toEqual(["naiin", "yaakz"]);
+    expect(addNewDefaultShops(mine, DEFAULT_COVER_SHOPS.map((s) => s.id))).toBe(mine);
+  });
+});
+

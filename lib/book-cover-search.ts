@@ -168,7 +168,7 @@ export async function findShopCover(q: CoverQuery, ctx?: UseCtx): Promise<CoverH
   const { text, citations } = await aiWebSearch("ai.book_cover_web",
     "คุณช่วยหาหน้าสินค้าหนังสือฉบับภาษาไทยในร้านหนังสือออนไลน์ของไทย ตอบ JSON เท่านั้น",
     [
-      `หาหน้าสินค้าของหนังสือ "${want}" (ฉบับภาษาไทย) ในร้านหนังสือออนไลน์ไทย เช่น naiin.com, se-ed.com, b2s.co.th, เว็บสำนักพิมพ์`,
+      `หาหน้าสินค้าของหนังสือ "${want}" (ฉบับภาษาไทย) ในร้านหนังสือออนไลน์ไทย เช่น naiin.com, yaakz.com (มังงะ), se-ed.com, b2s.co.th, เว็บสำนักพิมพ์`,
       volume ? `ต้องเป็นเล่ม ${volume} เท่านั้น ไม่ใช่เล่มอื่นหรือบ็อกซ์เซ็ต` : "",
       'ตอบ {"urls":["ลิงก์หน้าสินค้า (ไม่ใช่หน้าค้นหา) เรียงจากตรงที่สุด สูงสุด 3 ลิงก์"]} · หาไม่เจอตอบ {"urls":[]} ห้ามแต่งลิงก์',
     ].filter(Boolean).join("\n"),

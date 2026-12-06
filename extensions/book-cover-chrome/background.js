@@ -4,7 +4,7 @@
  * - เมนูคลิกขวาที่รูป "ใช้เป็นปกหนังสือ…"
  * - หาปกทั้งชุด: เปิดหน้าค้นร้านในแท็บเบื้องหลังทีละเล่ม → อ่านผล → ตรวจชื่อ+เลขเล่ม → ใส่ปก · ย้อนกลับทั้งรอบได้
  */
-import { SHOPS, missingInSeries, pickResult, searchText, shopUrl, titleAccepts, baseName } from "./match.js";
+import { SHOPS, enabledShopIds, missingInSeries, pickResult, searchText, shopUrl, titleAccepts, baseName } from "./match.js";
 
 const ERP_TABS = ["https://isgtrading.com/*", "https://*.isgtrading.com/*", "https://erp-platform-playground.vercel.app/*", "http://localhost/*"];
 
@@ -137,7 +137,7 @@ async function runSeries(series, enabledShops) {
   if (j.error) return { error: j.error };
   const targets = missingInSeries(j.books ?? [], series);
   if (targets.length === 0) return { error: "ชุดนี้มีปกครบแล้ว" };
-  const shops = SHOPS.filter((s) => !enabledShops || enabledShops.includes(s.id));
+  const shops = SHOPS.filter((s) => enabledShops.includes(s.id));
   stopFlag = false;
   let run = await setRun({ series, running: true, startedAt: Date.now(), items: targets.map((b) => ({ id: b.id, label: b.volume ? `เล่ม ${b.volume}` : b.title, status: "wait" })) });
   void tellErp({ type: "run-start", series, total: targets.length });
@@ -190,8 +190,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     switch (msg?.type) {
       case "api": return api(msg.op, msg.body);
       case "run": {
-        const shops = (await chrome.storage.local.get("shops")).shops;
-        void runSeries(msg.series, shops).then((r) => { if (r?.error) void tellErp({ type: "run-error", series: msg.series, error: r.error }); });
+        const st = await chrome.storage.local.get(["shops", "shopsKnown"]);
+        void runSeries(msg.series, enabledShopIds(st.shops, st.shopsKnown)).then((r) => { if (r?.error) void tellErp({ type: "run-error", series: msg.series, error: r.error }); });
         return { ok: true };
       }
       case "stop": stopFlag = true; return { ok: true };
