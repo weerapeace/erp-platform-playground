@@ -7,7 +7,7 @@
 import { useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
-import { b64ToBytes, bytesToB64, readShopFile, SHOP_ACCEPT, SHOP_MAX_BYTES } from "@/lib/embroidery-shop";
+import { b64ToBytes, bytesToB64, compareNotes, fillDensity, readShopFile, SHOP_ACCEPT, SHOP_MAX_BYTES, type CompareNote } from "@/lib/embroidery-shop";
 import { planQuality, type EmbPlan } from "@/lib/embroidery";
 import { API, api, downloadShopFile, fmtNum, thaiDate, type Design } from "./shared";
 
@@ -30,9 +30,11 @@ export async function readShopUpload(file: File): Promise<{ name: string; b64: s
   return { name: file.name, b64: bytesToB64(bytes) };
 }
 
-export function ShopFilePanel({ design, canEdit, showing, onShow, onChange, ours }: {
+export function ShopFilePanel({ design, canEdit, showing, onShow, onChange, ours, ghost, onGhost, fullFill = false, onFix }: {
   design: Design; canEdit: boolean; showing: boolean; onShow: (v: boolean) => void; onChange: (d: Design) => void;
   /** แผนของเรา → ตารางเทียบกับไฟล์ช่าง (ชุด P) */ ours?: EmbPlan | null;
+  /** ซ้อนไฟล์ร้านจาง ๆ บนกระดาน (ชุด S) */ ghost?: boolean; onGhost?: (v: boolean) => void;
+  /** เปิดถมแน่นแบบร้านอยู่ไหม · ปุ่มแก้ในรายการ "ต่างตรงไหน" (ไม่ส่ง = ไม่มีปุ่ม) */ fullFill?: boolean; onFix?: (fix: NonNullable<CompareNote["fix"]>) => void;
 }) {
   const toast = useToast();
   const ref = useRef<HTMLInputElement>(null);
@@ -85,11 +87,16 @@ export function ShopFilePanel({ design, canEdit, showing, onShow, onChange, ours
                 <Icon name="view" /> {showing ? "กำลังดูไฟล์ร้าน" : "ดูภาพไฟล์ร้าน"}
               </button>
             )}
+            {plan && onGhost && (
+              <button type="button" onClick={() => onGhost(!ghost)} className={`${btn} ${ghost ? "border-rose-300 bg-rose-50 text-rose-700" : ""}`} title="วางฝีของไฟล์ร้านจาง ๆ ทับงานเรา">
+                <Icon value="i:stack-2" size={14} /> {ghost ? "ซ้อนอยู่" : "ซ้อนบนงาน"}
+              </button>
+            )}
             <button type="button" onClick={() => downloadShopFile(design)} className={btn}><Icon name="download" /> ดาวน์โหลด</button>
             {canEdit && <button type="button" disabled={busy} onClick={() => ref.current?.click()} className={btn}><Icon name="refresh" /> เปลี่ยนไฟล์</button>}
             {canEdit && <button type="button" disabled={busy} onClick={() => void remove()} className={`${btn} text-red-600`}><Icon name="trash" /> ลบ</button>}
           </div>
-          {plan && ours && <CompareTable shop={plan} ours={ours} />}
+          {plan && ours && <CompareTable shop={plan} ours={ours} fullFill={fullFill} onFix={onFix} />}
         </>
       ) : (
         <>
@@ -103,13 +110,18 @@ export function ShopFilePanel({ design, canEdit, showing, onShow, onChange, ours
 }
 
 /** ตารางเทียบไฟล์ช่าง vs ของเรา — ตัวเลขที่บอก "แน่น/สวย" ได้จริง */
-function CompareTable({ shop, ours }: { shop: EmbPlan; ours: EmbPlan }) {
+function CompareTable({ shop, ours, fullFill, onFix }: { shop: EmbPlan; ours: EmbPlan; fullFill: boolean; onFix?: (fix: NonNullable<CompareNote["fix"]>) => void }) {
   const a = useMemo(() => planQuality(shop), [shop]);
   const b = useMemo(() => planQuality(ours), [ours]);
+  const da = useMemo(() => fillDensity(shop), [shop]);
+  const db = useMemo(() => fillDensity(ours), [ours]);
+  const notes = useMemo(() => compareNotes(shop, ours, { fullFill }), [shop, ours, fullFill]);
+  const FIX_TH: Record<NonNullable<CompareNote["fix"]>, string> = { full_fill: "เปิดถมแน่นแบบร้าน", optimize: "จัดลำดับลดตัดด้าย", width: "ตั้งขนาดเท่าร้าน" };
   const rows: [string, string, string, boolean][] = [
     ["ฝีเข็ม", fmtNum(shop.stitches), fmtNum(ours.stitches), Math.abs(ours.stitches - shop.stitches) / Math.max(1, shop.stitches) > 0.25],
     ["ตัดด้าย", fmtNum(shop.trims), fmtNum(ours.trims), ours.trims > shop.trims * 1.5 + 5],
     ["ความยาวด้าย", `${a.threadM.toFixed(1)} ม.`, `${b.threadM.toFixed(1)} ม.`, b.threadM < a.threadM * 0.8],
+    ["ความแน่นพื้นถม", `${da}`, `${db}`, da > 0 && db < da * 0.8],
     ["ฝีเฉลี่ย", `${a.avg.toFixed(2)} มม.`, `${b.avg.toFixed(2)} มม.`, false],
     ["ฝียาวเกิน 7 มม.", fmtNum(a.long), fmtNum(b.long), b.long > a.long + 5],
     ["ขนาด", `${(shop.width / 10).toFixed(1)}×${(shop.height / 10).toFixed(1)} ซม.`, `${(ours.width / 10).toFixed(1)}×${(ours.height / 10).toFixed(1)} ซม.`, Math.abs(ours.width - shop.width) > 3],
@@ -129,7 +141,21 @@ function CompareTable({ shop, ours }: { shop: EmbPlan; ours: EmbPlan }) {
           ))}
         </tbody>
       </table>
-      <div className="border-t border-slate-100 px-2 py-1 text-[10px] text-slate-400">สีส้ม = ต่างจากไฟล์ร้านมาก · กด "ดูภาพไฟล์ร้าน" สลับดูฝีจริงบนกระดาน</div>
+      <div className="border-t border-slate-100 px-2 py-1.5">
+        <div className="mb-1 text-[11px] font-medium text-slate-600">ต่างจากร้านตรงไหน</div>
+        {notes.length ? (
+          <ul className="space-y-1.5">
+            {notes.map((n) => (
+              <li key={n.key} className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                <Icon value="i:circle-dot" size={12} className="mt-0.5 flex-shrink-0 text-amber-600" />
+                <span className="min-w-0 flex-1">{n.text}</span>
+                {n.fix && onFix && <button type="button" onClick={() => onFix(n.fix!)} className="flex-shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] text-indigo-700 hover:bg-indigo-100">{FIX_TH[n.fix]}</button>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-[11px] text-emerald-700">ใกล้เคียงไฟล์ร้านแล้ว</p>}
+        <p className="mt-1 text-[10px] text-slate-400">ความแน่น = ด้ายยาวกี่ มม. ต่อพื้นที่ 1 ตร.มม. ตรงพื้นถม · สีส้ม = ต่างจากร้านมาก</p>
+      </div>
     </div>
   );
 }

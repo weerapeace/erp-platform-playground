@@ -66,6 +66,7 @@ export type EmbSettings = {
   /** ทิศฝีถมอัตโนมัติ: diag = เฉียงตามรูปทรง (แบบเดิม) · along = ตามแนวยาวชิ้น ตั้ง/นอน (แบบช่าง · ชุด P) */ fill_dir: FillDir;
   /** ช่องไฟขั้นต่ำระหว่างชิ้นสีเดียวกันที่อยู่ชิดกัน (มม.) — หดขอบชิ้นเข้าเผื่อผ้าดึง · 0 = ปิด (ชุด P) */ gap_mm: number;
   /** รวมชิ้นสีเดียวกันที่ขอบติดกันเป็นผืนเดียวตอนปัก (ไม่แก้ชิ้นในงาน · ชิ้นที่ตั้งค่ารายชิ้น/ตัดด้วยมีดไม่ถูกรวม) (ชุด Q) */ merge_touch: boolean;
+  /** ถมแน่นแบบร้าน (ชุด S): พื้นถมถี่ขึ้นเกือบเท่าตัว · ชิ้นถมที่อยู่ใกล้กันใช้ทิศเดียวกัน (ดูเป็นก้อนเดียว) — ไม่รวมชิ้นที่ไม่แตะกันจริง (รวมแล้วต้องตัดด้ายในชิ้นเพิ่ม) */ full_fill: boolean;
 };
 export type FillDir = "diag" | "along";
 /**
@@ -139,6 +140,15 @@ const DST_MAX = 12.1;
 const TRAVEL_STITCH_MAX = 2;
 /** เดินด้ายซ่อนใต้ชิ้นที่จะปักทับได้ไกลสุด (มม.) */
 const HIDE_TRAVEL_MAX = 25;
+/** ถมแน่นแบบร้าน (ชุด S) — วัดจากไฟล์ร้านจริง: แถวห่าง ~0.2 มม. ฝียาว 2-5 มม. (เราใช้ 0.25 เผื่อผ้าย่น) */
+export const FULL_FILL_SPACING = 0.25;
+export const FULL_FILL_LEN = 4;
+/** แบบร้าน: ชิ้นถมสีเดียวกันห่างไม่ถึงนี้ (มม.) = กลุ่มเดียวกัน ใช้ทิศฝีของชิ้นใหญ่สุด (ผิวสะท้อนแสงเท่ากันทั้งก้อน) */
+export const FULL_CLUSTER_MM = 1.5;
+/** เดินด้ายอ้อมซ่อนใต้ชิ้นที่ยังไม่ปัก: ทางเดินยาวสุด (มม.) */
+const HIDE_PATH_MAX = 30;
+/** เดินด้ายซ่อน: ข้ามผ้าเปล่า (ช่องไฟระหว่างชิ้น) รวมได้ไม่เกิน (มม.) — ฝีสั้นขนาดนี้แทบไม่เห็น ดีกว่าตัดด้าย */
+const HIDE_BRIDGE_MM = 1.2;
 const TIE = 0.4;
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -166,7 +176,7 @@ export function defaultSettings(pieces: BlockPiece[], widthMm: number): EmbSetti
     fill_spacing: DEFAULTS.fill_spacing, satin_spacing: DEFAULTS.satin_spacing, fill_len: DEFAULTS.fill_len,
     run_len: DEFAULTS.run_len, pull_comp: DEFAULTS.pull_comp, colors, color_order: colorsOf(pieces), piece_types: {},
     underlay: true, trim_at: DEFAULTS.trim_at, fabric: DEFAULTS.fabric, satin_follow: true, border_mm: DEFAULTS.border_mm,
-    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard", fill_dir: "diag", gap_mm: 0, merge_touch: false,
+    fill_auto_angle: true, piece_opts: {}, sequence: [], fabric_kind: "", ul_layers: [], satin_split: DEFAULTS.satin_split, cut_overlap: true, hide_travel: true, fill_pattern: "standard", fill_dir: "diag", gap_mm: 0, merge_touch: false, full_fill: false,
   };
 }
 
@@ -215,6 +225,7 @@ export function cleanSettings(raw: unknown, pieces: BlockPiece[]): EmbSettings {
     fill_dir: o.fill_dir === "along" ? "along" : "diag",
     gap_mm: r2(clamp(num(o.gap_mm, 0), 0, LIMITS.gap_max)),
     merge_touch: o.merge_touch === true,
+    full_fill: o.full_fill === true,
   };
 }
 
@@ -396,7 +407,7 @@ export function proSettings(st: EmbSettings): EmbSettings {
   }
   return {
     ...st, colors, piece_types, piece_opts,
-    border_mm: 0, fill_dir: "along", gap_mm: PRO_GAP_MM, fill_spacing: Math.min(st.fill_spacing, 0.4), merge_touch: true,
+    border_mm: 0, fill_dir: "along", gap_mm: PRO_GAP_MM, fill_spacing: Math.min(st.fill_spacing, 0.4), merge_touch: true, full_fill: true,
     underlay: true, satin_follow: true, fill_auto_angle: true, fill_pattern: "standard",
   };
 }
@@ -823,11 +834,11 @@ function nearEdge(rings: Pt[][], x: number, y: number, tol: number): boolean {
 /** ทั้งงาน → คำสั่งเครื่องปัก (มม. · จุดกึ่งกลางงาน = 0,0 · แกน y ชี้ลง) — คิดเฉพาะชิ้นที่เลือกปัก */
 /** จุดเริ่มของแต่ละสี (ตัวหาลำดับลดตัดด้ายลองทุกมุม) · tl = ซ้ายบน (ค่าเริ่ม) */
 /** ชิ้นสีเดียวกันที่ขอบติดกัน (จุดขอบชิ้นหนึ่งห่างขอบอีกชิ้นไม่ถึง TOUCH_MM) → กลุ่ม index (เฉพาะกลุ่มที่มี ≥ 2 ชิ้น) · null = ไม่ร่วม */
-export function touchGroups(items: ({ rings: Pt[][]; color: string; b: BoxMm } | null)[]): number[][] {
+export function touchGroups(items: ({ rings: Pt[][]; color: string; b: BoxMm } | null)[], tol = TOUCH_MM): number[][] {
   const par = items.map((_, i) => i);
   const find = (i: number): number => (par[i] === i ? i : (par[i] = find(par[i])));
   const segD = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1]; const L = dx * dx + dy * dy || 1e-12; const u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)); return Math.hypot(a[0] + u * dx - p[0], a[1] + u * dy - p[1]); };
-  const T = TOUCH_MM;
+  const T = tol;
   /** เฉพาะจุด/ด้านที่อยู่ในช่วงซ้อนของกรอบสองชิ้น (เร็วขึ้นมากกับชิ้นจุดเยอะ) */
   const near = (A: Pt[][], B: Pt[][], x0: number, y0: number, x1: number, y1: number) => {
     const inBox = (p: Pt) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1;
@@ -863,6 +874,81 @@ export function unionRings(parts: { rings: Pt[][]; fill: FillRule }[]): Pt[][] {
     } else { const tot = rings.reduce((n, r) => n + sgn(r), 0); out.push(...(tot >= 0 ? rings : rings.map((r) => [...r].reverse()))); }
   }
   return stitchRings(out);
+}
+
+/**
+ * ทางเดินด้ายอ้อมซ่อน (ชุด S): หาทางจาก a → b ที่อยู่ใต้ชิ้นที่ยังไม่ปัก (ปักทับทีหลัง = มองไม่เห็น) แทนการตัดด้าย
+ *   ตาราง 0.5 มม. · หดขอบเข้า 1 ช่อง (ไม่ให้ฝีเดินโผล่ที่ขอบ) · A* 8 ทิศ · ตัดมุมเมื่อเห็นกันตรง ๆ · ยาวเกิน maxLen = null
+ *   over = ชิ้นสีเดียวกันที่ปักเสร็จแล้ว (ปกติชิ้นที่เพิ่งปัก): เดินบนชิ้นนี้ได้แต่คิดระยะแพงกว่า 3 เท่า (เส้นด้ายสีเดียวกันบนลายเดิม เห็นน้อย — งานร้านก็ทำ) · ห้ามข้ามผ้าเปล่า
+ */
+const HP_CELL = 0.5;
+export function hiddenPath(a: Pt, b: Pt, regions: { rings: Pt[][]; fill: FillRule; b: BoxMm }[], maxLen: number, over: { rings: Pt[][]; fill: FillRule }[] = []): Pt[] | null {
+  const C = HP_CELL, pad = 4;
+  const x0 = Math.min(a[0], b[0]) - pad, y0 = Math.min(a[1], b[1]) - pad;
+  const W = Math.ceil((Math.max(a[0], b[0]) + pad - x0) / C) + 1, H = Math.ceil((Math.max(a[1], b[1]) + pad - y0) / C) + 1;
+  const X1 = x0 + W * C, Y1 = y0 + H * C;
+  const near = regions.filter((r) => r.b.x <= X1 && r.b.x + r.b.w >= x0 && r.b.y <= Y1 && r.b.y + r.b.h >= y0);
+  if (!near.length) return null;
+  const mask = (rs: { rings: Pt[][]; fill: FillRule }[]) => {
+    const raw = new Uint8Array(W * H);
+    for (let j = 0; j < H; j++) { const y = y0 + j * C; for (const r of rs) for (const [s, e] of spansAtY(r.rings, r.fill, y)) for (let i = Math.max(0, Math.ceil((s - x0) / C)); i <= Math.min(W - 1, Math.floor((e - x0) / C)); i++) raw[j * W + i] = 1; }
+    const m = new Uint8Array(W * H);
+    for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) { const k = j * W + i; m[k] = raw[k] & raw[k - 1] & raw[k + 1] & raw[k - W] & raw[k + W]; }
+    return m;
+  };
+  const fut = mask(near);
+  const ok = over.length ? mask(over) : new Uint8Array(W * H);
+  // ชั้นของช่อง: 1 = ใต้ชิ้นที่ยังไม่ปัก (ดีสุด) · 2 = บนชิ้นที่เพิ่งปัก · 3 = ผ้าเปล่า (ข้ามได้สั้น ๆ ตามช่องไฟระหว่างชิ้น)
+  for (let k = 0; k < ok.length; k++) ok[k] = fut[k] ? 1 : ok[k] ? 2 : 3;
+  const COST = [0, 1, 3, 14];
+  const cellOf = (p: Pt) => Math.min(H - 1, Math.max(0, Math.round((p[1] - y0) / C))) * W + Math.min(W - 1, Math.max(0, Math.round((p[0] - x0) / C)));
+  const s = cellOf(a), g = cellOf(b);
+  const gx = g % W, gy = (g - gx) / W;
+  const dist = new Float32Array(W * H).fill(Infinity), from = new Int32Array(W * H).fill(-1);
+  const heap: [number, number][] = [];
+  const push = (f: number, k: number) => { heap.push([f, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop()!; if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  const h = (k: number) => { const x = k % W, y = (k - x) / W; return Math.hypot(x - gx, y - gy) * C; };
+  dist[s] = 0; push(h(s), s);
+  const lim = maxLen - Math.hypot(a[0] - (x0 + (s % W) * C), a[1] - (y0 + Math.floor(s / W) * C));
+  while (heap.length) {
+    const [f, k] = pop();
+    if (k === g) break;
+    if (f > lim * 3) return null;
+    const x = k % W, y = (k - x) / W;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const n = ny * W + nx;
+      const nd = dist[k] + (dx && dy ? Math.SQRT2 : 1) * C * COST[ok[n]];
+      if (nd < dist[n]) { dist[n] = nd; from[n] = k; push(nd + h(n), n); }
+    }
+  }
+  if (from[g] < 0 && g !== s) return null;
+  const cells: number[] = [];
+  for (let k = g; k >= 0; k = k === s ? -1 : from[k]) cells.push(k);
+  cells.reverse();
+  const pt = (k: number): Pt => [x0 + (k % W) * C, y0 + Math.floor(k / W) * C];
+  // ตัดมุม: ทางลัดต้องไม่ผ่านช่องที่แย่กว่าทางเดิมช่วงนั้น (ไม่ลัดข้ามผ้าเปล่า/ลายที่ปักแล้วเพิ่ม)
+  const see = (ci: number, cj: number) => {
+    let worst = 0; for (let k = ci; k <= cj; k++) worst = Math.max(worst, ok[cells[k]]);
+    const p = pt(cells[ci]), q = pt(cells[cj]), L = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.ceil(L / (C / 2)));
+    for (let t = 1; t < n; t++) { const i = Math.round((p[0] + ((q[0] - p[0]) * t) / n - x0) / C), j = Math.round((p[1] + ((q[1] - p[1]) * t) / n - y0) / C); if (ok[j * W + i] > worst) return false; }
+    return true;
+  };
+  const out: Pt[] = [pt(cells[0])];
+  let i = 0;
+  while (i < cells.length - 1) { let j = cells.length - 1; while (j > i + 1 && !see(i, j)) j--; out.push(pt(cells[j])); i = j; }
+  const path: Pt[] = [a, ...out.slice(1, -1), b];
+  // ตรวจจริงด้วยรูปทรง: ระยะที่โผล่บนผ้าเปล่ารวมต้องไม่เกิน HIDE_BRIDGE_MM · ความยาวรวมไม่เกิน maxLen
+  const all = [...near, ...over];
+  let len = 0, bare = 0;
+  for (let k = 1; k < path.length; k++) {
+    const p = path[k - 1], q = path[k], L = Math.hypot(q[0] - p[0], q[1] - p[1]); len += L;
+    const n = Math.max(1, Math.ceil(L / 0.15));
+    for (let t = 0; t < n; t++) { const x = p[0] + ((q[0] - p[0]) * (t + 0.5)) / n, y = p[1] + ((q[1] - p[1]) * (t + 0.5)) / n; if (!all.some((r) => pointInRings(r.rings, r.fill, x, y))) bare += L / n; }
+  }
+  return len <= maxLen && bare <= HIDE_BRIDGE_MM ? path : null;
 }
 
 export type PlanStart = "tl" | "tr" | "bl" | "br" | "l" | "t";
@@ -911,17 +997,23 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
    * ไปจุดเริ่มบล็อกถัดไป: ใกล้มาก + ทางเดินอยู่ในชิ้น = เย็บต่อ · ไม่ไกล = กระโดดไม่ตัด · ไกล = ล็อก → ตัด → กระโดด
    *   ทางเดินพาดออกนอกชิ้น (เช่น ข้ามรูตัว P) ห้ามเย็บ (จะเป็นเส้นลอย) · ในชิ้นเดียวกันข้ามช่องว่างเกิน 1.5 มม. = ตัดด้าย
    */
-  const travel = (start: Pt, next: Pt, newColor: boolean, area?: { rings: Pt[][]; fill: FillRule }[], samePiece = false, hide: { rings: Pt[][]; fill: FillRule; b: BoxMm }[] = []) => {
+  const travel = (start: Pt, next: Pt, newColor: boolean, area?: { rings: Pt[][]; fill: FillRule }[], samePiece = false, hide: { rings: Pt[][]; fill: FillRule; b: BoxMm }[] = [], target?: { rings: Pt[][]; fill: FillRule; b: BoxMm }, over: { rings: Pt[][]; fill: FillRule }[] = []) => {
     const d = Math.hypot(start[0] - pos[0], start[1] - pos[1]);
     const inside = !area?.length || segInside(pos, start, area);
     if (needle && !newColor && d <= TRAVEL_STITCH_MAX && inside) { stitchTo(start); return; }
     // B3 เดินด้ายซ่อนใต้ชิ้นสีเดียวกันที่จะปักทับทีหลัง (ไม่ต้องตัดด้าย) — ทางเดินต้องอยู่ในชิ้นเหล่านั้นทั้งเส้น
-    if (needle && !newColor && d > TRAVEL_STITCH_MAX && d <= HIDE_TRAVEL_MAX && hide.length) {
+    if (needle && !newColor && d > TRAVEL_STITCH_MAX && d <= HIDE_TRAVEL_MAX && (hide.length || over.length)) {
       const x0 = Math.min(pos[0], start[0]), x1 = Math.max(pos[0], start[0]), y0 = Math.min(pos[1], start[1]), y1 = Math.max(pos[1], start[1]);
       const near = hide.filter((h) => h.b.x <= x1 && h.b.x + h.b.w >= x0 && h.b.y <= y1 && h.b.y + h.b.h >= y0);
       if (near.length && segInside(pos, start, [...near, ...(area ?? [])])) {
         const a = pos, n = Math.ceil(d / TRAVEL_STITCH_MAX);
         for (let k = 1; k <= n; k++) stitchTo([a[0] + ((start[0] - a[0]) * k) / n, a[1] + ((start[1] - a[1]) * k) / n]);
+        hidden++; return;
+      }
+      // ชุด S: ทางตรงโผล่ → หาทางอ้อมใต้ชิ้นที่ยังไม่ปัก (ยาวไม่เกิน 2.5 เท่าระยะตรง)
+      const path = d <= HIDE_PATH_MAX ? hiddenPath(pos, start, [...hide, ...(target ? [target] : [])], Math.min(HIDE_PATH_MAX * 1.5, d * 2.5 + 4), over) : null;
+      if (path) {
+        for (let k = 1; k < path.length; k++) { const a = pos, b = path[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / TRAVEL_STITCH_MAX)); for (let m = 1; m <= n; m++) stitchTo([a[0] + ((b[0] - a[0]) * m) / n, a[1] + ((b[1] - a[1]) * m) / n]); }
         hidden++; return;
       }
     }
@@ -1012,19 +1104,32 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
   runs.forEach((r, i) => { for (const t of r.items) t.run = i; });
   // ตัดส่วนที่ซ้อน: ชิ้นถมเต็มที่มีชิ้นสีอื่น (ถม/ซิกแซก) ปักทับทีหลัง → ไม่ปักใต้ชิ้นนั้น
   const overlaps = (a: BoxMm, b: BoxMm) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // ชุด S ถมแน่นแบบร้าน: แถวถี่ขึ้น ฝียาวขึ้นนิด (จำนวนฝีไม่พุ่ง) — ความแน่นรายชิ้นที่ตั้งเองยังทับได้
+  const stB: EmbSettings = st.full_fill ? { ...st, fill_spacing: Math.min(st.fill_spacing, FULL_FILL_SPACING), fill_len: Math.max(st.fill_len, FULL_FILL_LEN) } : st;
+  const coversOf = (t: Prep): Cover[] => st.cut_overlap !== false && t.type === "fill" && !t.po.keep_under
+    ? prepAll.filter((q) => q.run > t.run && q.color !== t.color && (q.type === "fill" || q.type === "satin" || q.type === "applique") && overlaps(q.pb, t.pb)).map((q) => ({ rings: q.rings, fill: q.fill }))
+    : [];
+  const poOf = (t: Prep) => ({ lines: t.lines, spacing: t.po.spacing, underlay: t.po.underlay, edge: t.po.edge, edge_mm: t.po.edge_mm, ul: t.po.ul, pattern: t.po.pattern });
   for (const t of prepAll) {
     if (t.absorbed) continue;
-    const covers: Cover[] = st.cut_overlap !== false && t.type === "fill" && !t.po.keep_under
-      ? prepAll.filter((q) => q.run > t.run && q.color !== t.color && (q.type === "fill" || q.type === "satin" || q.type === "applique") && overlaps(q.pb, t.pb)).map((q) => ({ rings: q.rings, fill: q.fill }))
-      : [];
-    const po = { lines: t.lines, spacing: t.po.spacing, underlay: t.po.underlay, edge: t.po.edge, edge_mm: t.po.edge_mm, ul: t.po.ul, pattern: t.po.pattern };
-    Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, t.type, st, t.angle, po, covers));
+    const covers = coversOf(t);
+    const po = poOf(t);
+    Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, t.type, stB, t.angle, po, covers));
     // อัตโนมัติ: ซิกแซกที่มีฝียาวเกิน AUTO_SATIN_CAP → เปลี่ยนเป็นถมเต็ม (ชิ้นแคบโดยเฉลี่ยแต่บางช่วงกว้าง)
     const pro = st.fill_dir === "along";
     if (t.auto && t.type === "satin" && (maxStitch(t.blocks.top) > AUTO_SATIN_CAP || (pro && t.width > 1.5 && (maxStitch(t.blocks.top) > PRO_SATIN_CAP || (t.blocks.branches ?? 0) > PRO_SATIN_BRANCHES)))) {
       t.type = "fill";
       t.angle = pieceAngle(t.rings, "fill", st, st.colors[t.color]?.angle ?? DEFAULTS.angle, t.po, t.lines);
-      Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, "fill", st, t.angle, po, covers));
+      Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, "fill", stB, t.angle, po, covers));
+    }
+  }
+  // ชุด S: ชิ้นถมที่อยู่ใกล้กัน (ตึก+พื้น) = ทิศเดียวกับชิ้นใหญ่สุดของกลุ่ม → ดูเป็นก้อนเดียวแบบงานร้าน
+  if (st.full_fill) {
+    const can = (t: Prep) => !t.absorbed && t.type === "fill" && t.auto && !t.lines.length && t.po.angle == null && !t.po.pattern;
+    for (const grp of touchGroups(prepAll.map((t) => (can(t) ? { rings: t.rings, color: t.color, b: t.pb } : null)), FULL_CLUSTER_MM)) {
+      const ts = grp.map((i) => prepAll[i]);
+      const lead = ts.reduce((m, t) => (ringsArea(t.rings) > ringsArea(m.rings) ? t : m));
+      for (const t of ts) if (t !== lead && t.angle !== lead.angle) { t.angle = lead.angle; Object.assign(t.blocks, pieceBlocks(t.rings, t.fill, "fill", stB, t.angle, poOf(t), coversOf(t))); }
     }
   }
   // กันช่องไฟ (ชุด P): ถอยปลายฝีที่ชิดชิ้นสีเดียวกันข้างเคียง (หลังรู้ชนิดฝีจริงของทุกชิ้นแล้ว)
@@ -1075,7 +1180,7 @@ export function buildPlan(pieces: BlockPiece[], st: EmbSettings, opts: { start?:
           block = { color, thread: block.thread, stitches: 0, pieces: 0, applique: "cover" }; before = stitches;
           firstBlk = true;
         }
-        travel(blk[0], blk[1] ?? blk[0], !colorStarted && !first, firstBlk && prevArea ? [prevArea, here] : [here], !firstBlk, firstBlk ? hide : []);
+        travel(blk[0], blk[1] ?? blk[0], !colorStarted && !first, firstBlk && prevArea ? [prevArea, here] : [here], !firstBlk, hide, firstBlk ? { rings: t.rings, fill: t.fill, b: t.pb } : undefined, firstBlk ? (prevArea ? [prevArea] : []) : [here]);
         firstBlk = false;
         colorStarted = true;
         for (let i = 1; i < blk.length; i++) { last = pos; stitchTo(blk[i]); }

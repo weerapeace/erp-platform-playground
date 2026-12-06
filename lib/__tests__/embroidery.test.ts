@@ -6,7 +6,7 @@ import { buildExp, buildJef, readExpOrJef } from "@/lib/embroidery-formats";
 import {
   buildDst, buildPlan, cleanSettings, defaultSettings, dstDecode, dstFileName, dstRecord, flattenOps, meanWidth,
   pickGroups, pieceAt, pieceWarning, readDst, scanSegments, warningGroups, FILL_PATTERNS, type FillPattern,
-  alongAngle, isProSettings, planQuality, proSettings, PRO_GAP_MM, touchGroups, unionRings,
+  alongAngle, isProSettings, planQuality, proSettings, PRO_GAP_MM, touchGroups, unionRings, hiddenPath, FULL_FILL_SPACING,
 } from "@/lib/embroidery";
 import { applySplit, cutBaseId, mergeCut, splitPiece } from "@/lib/embroidery-edit";
 
@@ -676,5 +676,59 @@ describe("ชุด Q: ปักแน่น + รวมชิ้นที่ต
     expect(st.merge_touch).toBe(true);
     expect(cleanSettings(st, ps).merge_touch).toBe(true);
     expect(buildPlan(ps, st).stitches).toBeGreaterThan(buildPlan(ps, { ...st, underlay: false }).stitches);
+  });
+});
+
+describe("ชุด S — ถมแน่นแบบร้าน + เดินด้ายซ่อน", () => {
+  const sq = (x: number, y: number, w: number): [number, number][][] => [[[x, y], [x + w, y], [x + w, y + w], [x, y + w]]];
+  const box = (x: number, y: number, w: number) => ({ x, y, w, h: w });
+  it("หาทางอ้อมใต้ชิ้นที่ยังไม่ปักได้ · ข้ามผ้าเปล่ากว้างไม่ได้", () => {
+    const B = { rings: sq(12, 0, 10), fill: "nonzero" as const, b: box(12, 0, 10) };
+    const M = { rings: sq(9, 3, 4), fill: "nonzero" as const, b: box(9, 3, 4) };
+    const A = { rings: sq(0, 0, 10), fill: "nonzero" as const };
+    expect(hiddenPath([5, 5], [18, 5], [B, M], 30, [A])).not.toBeNull();
+    expect(hiddenPath([10, 5], [18, 5], [B], 30, [A])).toBeNull();   // ช่อง 2 มม. บนผ้าเปล่า
+  });
+  it("ข้ามช่องไฟแคบ (≤ 1.2 มม.) ได้ แทนการตัดด้าย", () => {
+    const B = { rings: sq(10.8, 0, 10), fill: "nonzero" as const, b: box(10.8, 0, 10) };
+    const A = { rings: sq(0, 0, 10), fill: "nonzero" as const };
+    expect(hiddenPath([8, 5], [16, 5], [B], 30, [A])).not.toBeNull();
+  });
+  it("full_fill: ถมถี่ขึ้น (ด้ายยาวขึ้น) · ปิดได้ · แบบช่างเปิดให้", () => {
+    const pieces = [rect("a", 0, 0, 40, 20, "#185fa5")];
+    const base = { ...defaultSettings(pieces, 40) };
+    const a = planQuality(buildPlan(pieces, base)).threadM;
+    const b = planQuality(buildPlan(pieces, { ...base, full_fill: true })).threadM;
+    expect(b).toBeGreaterThan(a * 1.3);
+    expect(cleanSettings({ ...base, full_fill: true }, pieces).full_fill).toBe(true);
+    expect(cleanSettings({}, pieces).full_fill).toBe(false);
+    expect(proSettings(base).full_fill).toBe(true);
+    expect(FULL_FILL_SPACING).toBeLessThan(0.4);
+  });
+  it("full_fill: ชิ้นถมใกล้กันใช้ทิศเดียวกับชิ้นใหญ่สุด", () => {
+    const pieces = [rect("big", 0, 0, 30, 30, "#000000"), rect("strip", 0, 31, 30, 6, "#000000")];
+    const st = { ...proSettings(defaultSettings(pieces, 37)), full_fill: true, merge_touch: false };
+    const off = { ...st, full_fill: false };
+    const dir = (plan: ReturnType<typeof buildPlan>, id: string) => {
+      const p = plan.pieces.find((q) => q.id === id)!;
+      const cs = plan.cmds.slice(p.cmdFrom, p.cmdTo).filter((c) => c.t === "stitch");
+      let h = 0, v = 0; for (let i = 1; i < cs.length; i++) { const dx = Math.abs(cs[i].x - cs[i - 1].x), dy = Math.abs(cs[i].y - cs[i - 1].y); if (Math.hypot(dx, dy) > 1.5) { if (dx > dy) h++; else v++; } }
+      return v > h ? "v" : "h";
+    };
+    expect(dir(buildPlan(pieces, off), "strip")).toBe("h");
+    expect(dir(buildPlan(pieces, st), "strip")).toBe(dir(buildPlan(pieces, st), "big"));
+  });
+});
+
+describe("ชุด S — เทียบไฟล์ร้าน", () => {
+  it("ความแน่น: ถมแน่นแบบร้าน > ปกติ · compareNotes เสนอปุ่มแก้", async () => {
+    const { fillDensity, compareNotes } = await import("@/lib/embroidery-shop");
+    const pieces = [rect("a", 0, 0, 40, 20, "#185fa5")];
+    const base = defaultSettings(pieces, 40);
+    const loose = buildPlan(pieces, base), dense = buildPlan(pieces, { ...base, full_fill: true });
+    expect(fillDensity(dense)).toBeGreaterThan(fillDensity(loose) * 1.3);
+    const notes = compareNotes(dense, loose, { fullFill: false });
+    expect(notes.find((n) => n.key === "dense")?.fix).toBe("full_fill");
+    expect(compareNotes(dense, dense, { fullFill: true })).toEqual([]);
   });
 });

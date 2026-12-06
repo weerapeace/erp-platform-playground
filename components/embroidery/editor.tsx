@@ -104,6 +104,8 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const [focus, setFocus] = useState<{ key: string; box: BoxMm } | null>(null);
   const [tool, setTool] = useState<EditTool>("select");
   const [compare, setCompare] = useState(false);
+  /** วางไฟล์ร้านซ้อนจาง ๆ บนกระดานตอนแก้ (ชุด S) */
+  const [ghost, setGhost] = useState(false);
   const [grid, setGrid] = useState(true);
   /** มุมมองกระดาน: ฝีเข็ม (แก้งาน) · บนผ้า (ด้ายนูน + เนื้อผ้า) · บนเสื้อ (ขนาดจริงบนโปโล/เสื้อยืด/หมวก) */
   const [boardView, setBoardView] = useState<"stitch" | "fabric" | "relief" | "garment">("stitch");
@@ -526,6 +528,16 @@ export function EmbroideryEditor({ id }: { id: string }) {
   const overlay = (v: PreviewView) => {
     const S = (fx: number, fy: number) => { const [px, py] = frame.toPlan(fx, fy); return v.toScreen(px, py); };
     const out: React.ReactNode[] = [];
+    // ชุด S: ไฟล์ร้านซ้อนจาง ๆ (ย่อ/ขยายให้กว้างเท่างานเรา จุดกึ่งกลางตรงกัน) — ไว้ลากจุด/ทิศตามของร้าน
+    if (ghost && shopPlan && !viewing && shopPlan.width > 0) {
+      const f = plan.width > 0 ? plan.width / shopPlan.width : 1;
+      let d = "", pen = false;
+      for (const c of shopPlan.cmds) {
+        if (c.t === "stitch") { const [sx, sy] = v.toScreen(c.x * f, c.y * f); d += `${pen ? "L" : "M"}${sx.toFixed(1)} ${sy.toFixed(1)}`; pen = true; }
+        else if (c.t === "jump" || c.t === "trim" || c.t === "color") { pen = false; const [sx, sy] = v.toScreen(c.x * f, c.y * f); d += `M${sx.toFixed(1)} ${sy.toFixed(1)}`; }
+      }
+      if (d) out.push(<path key="ghost" d={d} fill="none" stroke="#e11d48" strokeOpacity={0.45} strokeWidth={1} style={{ pointerEvents: "none" }} />);
+    }
     // ชี้แถวในลำดับปัก → ไฮไลต์ชิ้นบนกระดาน (วาดเป็น SVG ทับ — ไม่วาดภาพฝีเข็มใหม่)
     if (hoverIds?.length && !viewing) {
       const hs = new Set(hoverIds);
@@ -640,6 +652,10 @@ export function EmbroideryEditor({ id }: { id: string }) {
                 <button type="button" onClick={() => { setCompare((c) => !c); setShowShop(false); }}
                   className={`ml-auto h-8 rounded-lg border px-3 ${compare ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>เทียบ 2 ฝั่ง (ระบบ / ร้าน)</button>
               )}
+              {!viewing && (
+                <button type="button" onClick={() => { setGhost((g) => !g); setCompare(false); }} aria-pressed={ghost} title="วางฝีเข็มของไฟล์ร้านจาง ๆ ทับงานเรา — ลากจุด/ทิศให้ตรงของร้านได้"
+                  className={`h-8 rounded-lg border px-3 ${ghost ? "border-rose-300 bg-rose-50 font-medium text-rose-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>ซ้อนไฟล์ร้าน</button>
+              )}
             </div>
           )}
           {viewing && !shopOnly && (
@@ -698,6 +714,7 @@ export function EmbroideryEditor({ id }: { id: string }) {
               { key: "grid", label: "ตาราง มม.", on: grid, set: setGrid },
               { key: "jumps", label: "เส้นกระโดด", on: showJumps, set: setShowJumps },
               { key: "type", label: "ระบายสีตามชนิดฝี", on: typeView, set: setTypeView, hidden: viewing },
+              { key: "ghost", label: "ซ้อนไฟล์ร้าน (จาง)", on: ghost, set: setGhost, hidden: viewing || !shopPlan },
             ]} />
             <BoardHelp lines={[
               ["Ctrl + ลูกกลิ้ง", "ซูม"], ["กดลูกกลิ้งค้าง + ลาก", "เลื่อนภาพ"], ["คลิก", "เลือกชิ้น"], ["Shift + คลิก / ลากกรอบ", "เลือกหลายชิ้น"],
@@ -851,6 +868,11 @@ export function EmbroideryEditor({ id }: { id: string }) {
               <span className="font-medium text-slate-700">รวมชิ้นสีเดียวกันที่ติดกัน</span>
               <Hint>ลายที่แตกเป็นท่อน ๆ ปักเป็นก้อนเดียว ทิศเดียว ไม่มีรอยต่อ · ไม่แก้ชิ้นในงาน · ชิ้นที่ตั้งค่ารายชิ้น/ตัดด้วยมีดไม่ถูกรวม</Hint>
             </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" disabled={!canEdit} checked={st.full_fill} onChange={(e) => edit((s) => ({ ...s, full_fill: e.target.checked }))} />
+              <span className="font-medium text-slate-700">ถมแน่นแบบร้าน</span>
+              <Hint>พื้นถมถี่ขึ้นเกือบเท่าตัว (แถวห่าง 0.25 มม. แบบไฟล์ร้าน) ดูเต็มสวย · ชิ้นถมที่อยู่ใกล้กันใช้ทิศเดียวกันเหมือนเป็นก้อนเดียว · ฝีเข็ม/ด้ายเพิ่มขึ้น ผ้าบางมากอาจย่น</Hint>
+            </label>
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-3">
             <div className="mb-2 text-xs font-medium text-slate-500">สีด้าย → ชนิดฝีเข็ม (เรียงตามลำดับที่ปัก)</div>
@@ -980,7 +1002,13 @@ export function EmbroideryEditor({ id }: { id: string }) {
           </section>
           </>)}
           <div className={tabNow === "file" ? "space-y-4" : "hidden"}>
-          <ShopFilePanel design={design} canEdit={canEdit} ours={plan} showing={viewing} onShow={setShowShop} onChange={(d) => { setDesign(d); setUpto(null); }} />
+          <ShopFilePanel design={design} canEdit={canEdit} ours={plan} showing={viewing} onShow={setShowShop} onChange={(d) => { setDesign(d); setUpto(null); }}
+            ghost={ghost} onGhost={(g) => { setGhost(g); if (g) { setShowShop(false); setCompare(false); } }} fullFill={st.full_fill}
+            onFix={canEdit ? (fix) => {
+              if (fix === "full_fill") { edit((s) => ({ ...s, full_fill: true })); toast.undo("เปิดถมแน่นแบบร้านแล้ว", undo, { ms: 8000 }); }
+              else if (fix === "optimize") runOptimize();
+              else if (fix === "width" && shopPlan) { const w = Math.max(LIMITS.width_min, Math.min(LIMITS.width_max, Math.round(shopPlan.width * 10) / 10)); edit((s) => ({ ...s, width_mm: w })); toast.undo(`ตั้งกว้าง ${(w / 10).toFixed(1)} ซม. เท่าไฟล์ร้านแล้ว`, undo, { ms: 8000 }); }
+            } : undefined} />
           <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
             <div className="text-xs font-medium text-slate-500">ผูกกับสินค้า (Parent SKU)</div>
             <ParentSkuPicker value={meta.parent} onChange={(v) => setMeta((m) => ({ ...m, parent: v }))} disabled={!canEdit} disableCreate />

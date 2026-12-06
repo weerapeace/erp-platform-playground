@@ -61,3 +61,35 @@ export function readShopFile(bytes: Uint8Array, colorsHint: string[] = []): { ki
   if (kind === "dst") { const r = readDst(bytes); return { kind, plan: planFromCmds(r.cmds, colorsHint), label: r.label }; }
   throw new Error("ไฟล์นี้ไม่ใช่ .DST หรือ .PES");
 }
+
+/**
+ * ความแน่นพื้นถม (ชุด S): ด้ายยาวกี่ มม. ต่อพื้นที่ 1 ตร.มม. ตรงที่ปักเป็นพื้น (ตาราง 2 มม. · นับเฉพาะช่องที่ด้าย ≥ 1.5 มม./ตร.มม.) → ค่ากลาง
+ *   ถมห่าง 0.4 มม. ≈ 2.5-3 · งานร้านถมแน่น ≈ 5 (ห่าง ~0.2 มม.)
+ */
+export function fillDensity(plan: EmbPlan): number {
+  const C = 2, m = new Map<number, number>();
+  let px = 0, py = 0;
+  for (const c of plan.cmds) {
+    if (c.t === "stitch") {
+      const L = Math.hypot(c.x - px, c.y - py), n = Math.max(1, Math.ceil(L / 0.2));
+      for (let k = 0; k < n; k++) { const x = px + ((c.x - px) * (k + 0.5)) / n, y = py + ((c.y - py) * (k + 0.5)) / n; const key = Math.floor(x / C) * 100000 + Math.floor(y / C); m.set(key, (m.get(key) ?? 0) + L / n); }
+    }
+    px = c.x; py = c.y;
+  }
+  const ds = [...m.values()].map((v) => v / (C * C)).filter((d) => d >= 1.5).sort((a, b) => a - b);
+  return ds.length ? Math.round(ds[Math.floor(ds.length / 2)] * 10) / 10 : 0;
+}
+
+export type CompareNote = { key: string; text: string; fix?: "full_fill" | "optimize" | "width" };
+/** เทียบไฟล์ร้าน vs ของเรา → ข้อความ "ต่างตรงไหน" เป็นข้อ ๆ พร้อมปุ่มแก้ที่ทำได้ (fullFill = เปิดถมแน่นแบบร้านอยู่แล้วไหม) */
+export function compareNotes(shop: EmbPlan, ours: EmbPlan, opt: { fullFill: boolean }): CompareNote[] {
+  const out: CompareNote[] = [];
+  const a = fillDensity(shop), b = fillDensity(ours);
+  if (a > 0 && b < a * 0.8) out.push({ key: "dense", text: `พื้นถมของเราโปร่งกว่าร้าน (ด้าย ${b} เทียบ ${a} มม. ต่อ ตร.มม.)${opt.fullFill ? " — เปิดถมแน่นแบบร้านแล้ว ลองลดความห่างแถวในขั้นสูงเพิ่ม" : ""}`, ...(opt.fullFill ? {} : { fix: "full_fill" as const }) });
+  else if (a > 0 && b > a * 1.3) out.push({ key: "dense", text: `พื้นถมของเราแน่นกว่าร้านมาก (${b} เทียบ ${a}) — ผ้าบางอาจย่น` });
+  if (ours.trims > shop.trims * 1.5 + 5) out.push({ key: "trim", text: `ตัดด้ายมากกว่าร้าน (${ours.trims} เทียบ ${shop.trims} ครั้ง) — ลองจัดลำดับปักใหม่ หรือขยับชิ้นที่อยู่ห่างให้ใกล้กัน`, fix: "optimize" });
+  if (Math.abs(ours.width - shop.width) > 3) out.push({ key: "size", text: `ขนาดไม่เท่ากัน (ร้าน ${(shop.width / 10).toFixed(1)} ซม. · เรา ${(ours.width / 10).toFixed(1)} ซม.) — ตัวเลขอื่นจะเทียบได้ไม่ตรง`, fix: "width" });
+  const ds = (ours.stitches - shop.stitches) / Math.max(1, shop.stitches);
+  if (Math.abs(ds) > 0.25) out.push({ key: "stitch", text: `จำนวนฝีต่างกัน ${Math.round(Math.abs(ds) * 100)}% (${ds > 0 ? "เรามากกว่า = ปักนานขึ้น" : "เราน้อยกว่า = อาจโปร่งกว่า"})` });
+  return out;
+}
