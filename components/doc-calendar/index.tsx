@@ -25,7 +25,10 @@
  */
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
 import { useAuthOptional, type Permission } from "@/components/auth";
-import { CAL_DEFAULTS, CalSettingsPanel, lookOf, saveTeamLook, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra, type CalView } from "./settings";
+import dynamic from "next/dynamic";
+import { CAL_DEFAULTS, lookOf, saveTeamLook, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra, type CalView } from "./settings";
+// แผงตั้งค่าโหลดเมื่อกดปุ่มเฟืองเท่านั้น (ปฏิทินที่ไม่เปิดตั้งค่า เช่น พอร์ทัลลูกค้า ไม่ต้องโหลด)
+const CalSettingsPanel = dynamic(() => import("./settings-panel").then((m) => m.CalSettingsPanel), { ssr: false });
 export { useCalSettings, calExtra, type CalSettings, type CalExtra } from "./settings";
 
 export type CalDoc = {
