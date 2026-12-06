@@ -5,15 +5,21 @@ import { useEffect, useState } from "react";
 import { liffParam } from "@/lib/liff-client";
 import { isLineSelfPage } from "@/lib/line-self-view";
 import { isLineCustomerPage } from "@/lib/line-customer-view";
-import { ApproveView } from "./approve-view";
-import { CompanyQrView } from "./company-qr-view";
-import { CustomerView } from "./customer-view";
-import { DealerView } from "./dealer-view";
-import { PortalView } from "./portal-view";
-import { JoinView } from "./join-view";
-import { SelfView } from "./self-view";
-import { TasksView } from "./tasks-view";
 import { LINE_TASK_PAGE } from "@/lib/line-task-view";
+import dynamic from "next/dynamic";
+import { LoadingState } from "@/components/state-views";
+
+// แต่ละคนเปิดเห็นหน้าเดียว → โหลดเฉพาะหน้าที่เปิดจริง (เดิมโหลดทุกหน้ารวมกัน หน้าโตขึ้นทุกครั้งที่เพิ่มหน้าใหม่)
+// หน้าใหม่ใน /a ให้เพิ่มแบบนี้ ห้าม import ตรง
+const wait = () => <LoadingState className="py-16" />;
+const ApproveView = dynamic(() => import("./approve-view").then((m) => m.ApproveView), { ssr: false, loading: wait });
+const CompanyQrView = dynamic(() => import("./company-qr-view").then((m) => m.CompanyQrView), { ssr: false, loading: wait });
+const CustomerView = dynamic(() => import("./customer-view").then((m) => m.CustomerView), { ssr: false, loading: wait });
+const DealerView = dynamic(() => import("./dealer-view").then((m) => m.DealerView), { ssr: false, loading: wait });
+const PortalView = dynamic(() => import("./portal-view").then((m) => m.PortalView), { ssr: false, loading: wait });
+const JoinView = dynamic(() => import("./join-view").then((m) => m.JoinView), { ssr: false, loading: wait });
+const SelfView = dynamic(() => import("./self-view").then((m) => m.SelfView), { ssr: false, loading: wait });
+const TasksView = dynamic(() => import("./tasks-view").then((m) => m.TasksView), { ssr: false, loading: wait });
 
 export default function ApprovePage() {
   const [p, setP] = useState<{ join: string; cq: string; me: string } | null>(null);
