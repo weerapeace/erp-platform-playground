@@ -1,5 +1,13 @@
 # 🔥 เทรนด์ (Creative Trends)
 
+> ⚠️ **ตั้งแต่ 2026-12-06 เทรนด์ = ฟอร์มช่องจำกัด (ไม่ใช่กระดานวาดแล้ว)** — ส่วนกระดานด้านล่างเป็นประวัติ (ข้อมูลกระดานเดิมเก็บไว้ ไม่ลบ แต่หน้าเว็บไม่มีปุ่มเปิดกระดานแล้ว)
+>
+> **ฟอร์มใหม่** (`app/tasks/trends/trend-form.tsx` · `TrendFields`): ชื่อ · รูปอ้างอิง 3–6 รูป (`ref_images` · BriefRefSlots `imagesOnly`) · สี 3–5 สี (`colors` · ปุ่ม "ดูดสีจากรูปแรก" = `lib/image-colors-client`) · คืออะไร (`summary`) · เราจะใช้ยังไง (`how_to_use`) · เห็นที่ไหน (`platforms` + `source_url`) · เห็นเมื่อ (`start_date`) · ใช้ได้ถึง (`end_date`) · แบรนด์
+> - หน้ารายการ `/tasks/trends` (การ์ด `trend-card.tsx`) · หน้าแก้ `/tasks/trends/[id]` บันทึกอัตโนมัติ · เก็บเข้ากรุได้ + ย้อนกลับ/กู้คืน (audit `changes: auditDiff`)
+> - การ์ดเทรนด์ที่ยังใช้ได้บนแดชบอร์ด = `app/tasks/trends/trend-strip.tsx` (`<TrendStrip />` ไม่รับ props)
+> - "ยังใช้ได้" = ไม่เก็บเข้ากรุ และยังไม่เลยวัน "ใช้ได้ถึง" (`is_valid` ใน `lib/creative-trends-server.ts`)
+> - Claude อ่านได้ผ่านประตู ERP: `list_trends` / `get_trend` (`lib/mcp/erp-trend-plan-tools-server.ts`)
+
 > ที่เก็บ "เทรนด์" ของทีม Creative — 1 เทรนด์ = กระดานวาด 1 หน้า (16:9) + เช็คลิสต์ว่าเทรนด์นั้นต้องมีอะไรบ้าง
 > อยู่ข้าง ๆ 📚 คลังความรู้ ในแอปงาน (`/tasks` → ทางลัด 🔥 เทรนด์ → `/tasks/trends`)
 

@@ -53,12 +53,14 @@ export function advance(dateStr: string, frequency: string, interval: number): s
   return iso(addMonths(d, n)); // monthly
 }
 
-async function createTaskFromRule(admin: Admin, rule: RecurringRule, tpl: Template | null, runDate: string): Promise<string | null> {
+/** สร้างงาน 1 ใบจากกฎ + เทมเพลต (งานย่อย/คอนเทนต์พ่วง/คนตรวจ) — ใช้ซ้ำโดยงานประจำเดือนของหน้าวางแผน (lib/content-plan-recurring-server)
+ *  opts.title = ชื่องานเอง (ไม่ใส่ = "ชื่อกฎ — วันที่") · opts.dueDate = กำหนดส่งเอง · opts.audit = metadata เพิ่มใน audit */
+export async function createTaskFromRule(admin: Admin, rule: RecurringRule, tpl: Template | null, runDate: string, opts: { title?: string; dueDate?: string; audit?: Record<string, unknown> } = {}): Promise<string | null> {
   const taskNo = await nextTaskNo(admin);
   // ค่าจากกฎมาก่อน (section งาน) ถ้าไม่ตั้งค่อย fallback ไปเทมเพลต
-  const dueDate = rule.due_day ? withDayOfMonth(runDate, rule.due_day) : runDate;
+  const dueDate = opts.dueDate ?? (rule.due_day ? withDayOfMonth(runDate, rule.due_day) : runDate);
   const { data, error } = await admin.from("erp_creative_tasks").insert({
-    task_no: taskNo, title: `${rule.name} — ${runDate}`, task_type: rule.task_type ?? tpl?.task_type ?? null,
+    task_no: taskNo, title: opts.title ?? `${rule.name} — ${runDate}`, task_type: rule.task_type ?? tpl?.task_type ?? null,
     description: rule.description ?? null,
     brand_id: rule.brand_id ?? tpl?.brand_id ?? null, campaign_id: rule.campaign_id ?? null,
     priority: rule.priority ?? tpl?.default_priority ?? "normal", status: "backlog", progress_percent: 0,
@@ -87,7 +89,7 @@ async function createTaskFromRule(admin: Admin, rule: RecurringRule, tpl: Templa
     let { error: cErr } = await admin.from("erp_creative_content").insert(crow);
     if (cErr && /duplicate|unique/i.test(cErr.message)) { cno = await nextContentNo(admin); ({ error: cErr } = await admin.from("erp_creative_content").insert({ ...crow, content_no: cno })); }
   }
-  await writeAudit(admin, { action: "recurring:generate", entityType: "creative_task", entityId: data.id, actorId: rule.created_by ?? null, actorName: null, metadata: { rule: rule.id, due: dueDate } });
+  await writeAudit(admin, { action: "recurring:generate", entityType: "creative_task", entityId: data.id, actorId: rule.created_by ?? null, actorName: null, metadata: { rule: rule.id, due: dueDate, ...(opts.audit ?? {}) } });
   return data.id;
 }
 

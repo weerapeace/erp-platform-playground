@@ -12,13 +12,14 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "../../master-v2/[entity]/route";
-import { decorateTrends } from "@/lib/creative-trends-server";
+import { decorateTrends, TREND_COLS, cleanTrendRefs, cleanTrendColors } from "@/lib/creative-trends-server";
+import { auditDiff } from "@/lib/audit";
 import type { TrendChecklist } from "@/lib/creative-trends-meta";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const COLS = "id, title, summary, heat, brand_id, platforms, tags, source_url, start_date, end_date, checklist, is_active, updated_at";
+const COLS = TREND_COLS;
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
@@ -36,6 +37,7 @@ type PatchBody = {
   start_date?: string | null; end_date?: string | null;
   checklist?: TrendChecklist;          // ส่งมาทั้งก้อน (client ถือของล่าสุด)
   is_active?: boolean;
+  ref_images?: string[]; colors?: string[]; how_to_use?: string | null;
 };
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
@@ -60,6 +62,9 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (body.start_date !== undefined) patch.start_date = body.start_date || null;
   if (body.end_date !== undefined)   patch.end_date = body.end_date || null;
   if (body.is_active !== undefined)  patch.is_active = !!body.is_active;
+  if (body.ref_images !== undefined) patch.ref_images = cleanTrendRefs(body.ref_images);
+  if (body.colors !== undefined)     patch.colors = cleanTrendColors(body.colors);
+  if (body.how_to_use !== undefined) patch.how_to_use = body.how_to_use?.trim()?.slice(0, 300) || null;
   if (body.checklist !== undefined) {
     // sanitize: เก็บเฉพาะ { done: bool, note: string } กัน payload แปลกปลอม
     const clean: TrendChecklist = {};
@@ -71,13 +76,17 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   }
 
   const admin = supabaseAdmin();
+  const { data: before } = await admin.from("erp_creative_trends").select(COLS).eq("id", id).maybeSingle();
   const { data, error } = await admin.from("erp_creative_trends").update(patch).eq("id", id).select(COLS).maybeSingle();
   if (error || !data) return NextResponse.json({ error: error ? friendlyDbError(error.message) : "ไม่พบเทรนด์นี้" }, { status: 400 });
 
   await writeAudit(admin, {
     action: "update", entityType: "creative_trend", entityId: id,
     actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { fields: Object.keys(patch).filter((k) => k !== "updated_at") },
+    metadata: {
+      fields: Object.keys(patch).filter((k) => k !== "updated_at"),
+      changes: auditDiff(before as Record<string, unknown> | null, Object.fromEntries(Object.entries(patch).filter(([k]) => k !== "updated_at"))),
+    },
   });
   const [item] = await decorateTrends(admin, [data as Record<string, unknown>]);
   return NextResponse.json({ data: item, error: null });

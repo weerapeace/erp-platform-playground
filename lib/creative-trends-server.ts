@@ -5,6 +5,7 @@
 // ============================================================
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { trendProgress, type TrendChecklist } from "@/lib/creative-trends-meta";
+import { r2ImageUrl } from "@/lib/r2-image";
 
 export type TrendItem = {
   id: string; title: string; summary: string | null; heat: string;
@@ -13,7 +14,36 @@ export type TrendItem = {
   start_date: string | null; end_date: string | null;
   checklist: TrendChecklist; done: number; total: number; percent: number; missing_core: string[];
   cover_url: string | null; is_active: boolean; updated_at: string;
+  /** ฟอร์มช่องจำกัด (2026-12-06): รูปอ้างอิง r2 key 3–6 · สี hex 3–5 · "เราจะใช้ยังไง" (summary = "คืออะไร" · start_date = เห็นเมื่อ · end_date = ใช้ได้ถึง) */
+  ref_images: string[]; colors: string[]; how_to_use: string | null;
+  /** ยังใช้ได้ (ไม่เก็บเข้ากรุ และยังไม่เลยวัน "ใช้ได้ถึง") */
+  is_valid: boolean;
 };
+
+/** คอลัมน์ที่ใช้ทุกจุด (list/get/patch/MCP) */
+export const TREND_COLS = "id, title, summary, heat, brand_id, platforms, tags, source_url, start_date, end_date, checklist, is_active, updated_at, ref_images, colors, how_to_use";
+export const TREND_MAX_REFS = 6;
+export const TREND_MAX_COLORS = 5;
+
+/** วันนี้ (เวลาไทย) YYYY-MM-DD */
+export function bkkTodayKey(): string { return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10); }
+
+/** ล้างค่าที่ส่งมา: รูป = r2 key ไม่ซ้ำ ≤6 · สี = #rrggbb ไม่ซ้ำ ≤5 */
+export function cleanTrendRefs(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.map((x) => String(x ?? "").trim()).filter((x) => x && x.length < 500))].slice(0, TREND_MAX_REFS);
+}
+export function cleanTrendColors(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const x of v) {
+    let s = String(x ?? "").trim().toLowerCase(); if (!s) continue;
+    if (!s.startsWith("#")) s = `#${s}`;
+    if (/^#[0-9a-f]{3}$/.test(s)) s = `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+    if (/^#[0-9a-f]{6}$/.test(s) && !out.includes(s)) out.push(s);
+  }
+  return out.slice(0, TREND_MAX_COLORS);
+}
 
 type Row = Record<string, unknown>;
 
@@ -34,7 +64,10 @@ export async function decorateTrends(admin: ReturnType<typeof supabaseAdmin>, ro
     const { data: bs } = await admin.from("brands").select("id, name").in("id", brandIds);
     for (const b of ((bs ?? []) as { id: string; name: string }[])) brandName.set(String(b.id), b.name);
   }
+  const today = bkkTodayKey();
   return rows.map((r) => {
+    const refs = Array.isArray(r.ref_images) ? (r.ref_images as string[]) : [];
+    const endDate = (r.end_date as string) ?? null;
     const checklist = (r.checklist ?? {}) as TrendChecklist;
     const p = trendProgress(checklist);
     return {
@@ -47,8 +80,12 @@ export async function decorateTrends(admin: ReturnType<typeof supabaseAdmin>, ro
       start_date: (r.start_date as string) ?? null, end_date: (r.end_date as string) ?? null,
       checklist, done: p.done, total: p.total, percent: p.percent,
       missing_core: p.missingCore.map((c) => c.key),
-      cover_url: coverById.get(String(r.id)) ?? null,
+      // รูปปก = รูปอ้างอิงรูปแรก (ฟอร์มใหม่) · ไม่มี = ภาพถ่ายกระดานเดิม
+      cover_url: refs[0] ? r2ImageUrl(refs[0], 800) : (coverById.get(String(r.id)) ?? null),
       is_active: r.is_active !== false, updated_at: String(r.updated_at ?? ""),
+      ref_images: refs, colors: Array.isArray(r.colors) ? (r.colors as string[]) : [],
+      how_to_use: (r.how_to_use as string) ?? null,
+      is_valid: r.is_active !== false && (!endDate || endDate >= today),
     };
   });
 }

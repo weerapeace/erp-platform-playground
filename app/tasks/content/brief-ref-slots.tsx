@@ -25,7 +25,7 @@ const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^w
 const isTyping = (el: Element | null) => !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable);
 
 /** ช่อง Ref รูป + ลิงก์ (รวมกันไม่เกิน max) — ควบคุมจากข้างนอก: onImages/onLinks ได้รายการใหม่ทั้งชุด */
-export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max = MAX_BRIEF_REFS, title, disabled = false }: {
+export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max = MAX_BRIEF_REFS, title, disabled = false, imagesOnly = false }: {
   images: string[];
   links: BriefRefLink[];
   onImages: (next: string[]) => void | Promise<void>;
@@ -36,6 +36,8 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
   /** หัวข้อเหนือช่อง (ไม่ใส่ = ไม่มีหัว ใช้ป้ายของฟอร์มแทน) */
   title?: string;
   disabled?: boolean;
+  /** รับเฉพาะรูป (ไม่มีปุ่ม/วางลิงก์) — เช่น รูปอ้างอิงของเทรนด์ */
+  imagesOnly?: boolean;
 }) {
   const t = useT();
   const imgsRef = useRef(images); imgsRef.current = images;
@@ -106,14 +108,14 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
       const files = Array.from(e.clipboardData?.items ?? []).map((i) => i.getAsFile()).filter((f): f is File => !!f && f.type.startsWith("image/"));
       if (files.length) { e.preventDefault(); e.stopPropagation(); void pasteRef.current.addFiles(files); return; }
       const text = e.clipboardData?.getData("text/plain")?.trim() ?? "";
-      if (/^https?:\/\/\S+$/i.test(text)) {
+      if (!imagesOnly && /^https?:\/\/\S+$/i.test(text)) {
         e.preventDefault(); e.stopPropagation();
         void pasteRef.current.addLinkUrl(text).then((err) => { if (err) onMessage("info", err); });
       }
     };
     window.addEventListener("paste", onPaste, true);
     return () => window.removeEventListener("paste", onPaste, true);
-  }, [disabled, onMessage]);
+  }, [disabled, onMessage, imagesOnly]);
 
   // รูปตัวอย่างของลิงก์ที่มีอยู่แล้ว
   useEffect(() => {
@@ -164,7 +166,7 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
           <div className={`${tile} border border-dashed border-amber-300 bg-white flex flex-col`}>
             {up ? <div className="p-1 text-[10px]"><UploadProgress {...up} /></div> : <>
               <button type="button" onClick={() => fileRef.current?.click()} className="flex-1 flex items-center justify-center gap-1 text-[11px] text-amber-800 hover:bg-amber-50"><Icon name="add" /> {t("รูป", "Image")}</button>
-              <button type="button" onClick={() => { setLinkOpen(true); setLinkErr(null); }} className="flex-1 flex items-center justify-center gap-1 text-[11px] text-amber-800 border-t border-dashed border-amber-200 hover:bg-amber-50"><Icon name="link" /> {t("ลิงก์", "Link")}</button>
+              {!imagesOnly && <button type="button" onClick={() => { setLinkOpen(true); setLinkErr(null); }} className="flex-1 flex items-center justify-center gap-1 text-[11px] text-amber-800 border-t border-dashed border-amber-200 hover:bg-amber-50"><Icon name="link" /> {t("ลิงก์", "Link")}</button>}
             </>}
           </div>
         )}
@@ -186,8 +188,8 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
       )}
       {!disabled && !linkOpen && (
         <p className="text-[11px] text-slate-400 mt-1.5">
-          {used === 0 ? t("ใส่รูปหรือลิงก์ (TikTok / Pinterest / IG) ที่อยากให้ทำตาม · ", "Add images or links (TikTok / Pinterest / IG) to follow · ") : ""}
-          {t("ลากรูปมาวาง หรือชี้ที่ช่องแล้วกด Ctrl+V (วางรูปหรือลิงก์)", "Drop images, or point here and press Ctrl+V (image or link)")}
+          {used === 0 && !imagesOnly ? t("ใส่รูปหรือลิงก์ (TikTok / Pinterest / IG) ที่อยากให้ทำตาม · ", "Add images or links (TikTok / Pinterest / IG) to follow · ") : ""}
+          {imagesOnly ? t("ลากรูปมาวาง หรือชี้ที่ช่องแล้วกด Ctrl+V", "Drop images, or point here and press Ctrl+V") : t("ลากรูปมาวาง หรือชี้ที่ช่องแล้วกด Ctrl+V (วางรูปหรือลิงก์)", "Drop images, or point here and press Ctrl+V (image or link)")}
           {!title && <span className="ml-1">· {used}/{max}</span>}
         </p>
       )}
@@ -195,4 +197,4 @@ export function BriefRefSlots({ images, links, onImages, onLinks, onMessage, max
     </div>
   );
 }
-
+

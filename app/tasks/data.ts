@@ -384,6 +384,7 @@ export type TrendPatch = {
   title?: string; summary?: string | null; heat?: string; brand_id?: string | null;
   platforms?: string[]; tags?: string[]; source_url?: string | null;
   start_date?: string | null; end_date?: string | null; checklist?: TrendChecklist; is_active?: boolean;
+  ref_images?: string[]; colors?: string[]; how_to_use?: string | null;
 };
 export async function createTrend(body: TrendPatch): Promise<TrendItem> {
   const j = await jsonOrThrow(await apiFetch("/api/creative-trends", { method: "POST", body: JSON.stringify(body) }));
@@ -395,6 +396,30 @@ export async function updateTrend(id: string, patch: TrendPatch): Promise<TrendI
 }
 export async function deleteTrend(id: string): Promise<void> {
   await jsonOrThrow(await apiFetch(`/api/creative-trends/${id}`, { method: "DELETE" }));
+}
+
+// ---- งานประจำเดือน (หน้าวางแผน) — /api/marketing/content-plan/recurring ----
+import type { PlanRule, PlanOccurrence } from "@/lib/content-plan-recurring-rules";
+export type { PlanRule, PlanOccurrence };
+export const PLAN_RECURRING_SWR = "content-plan:recurring";
+export async function listPlanRecurring(opts: { from?: string; to?: string; manage?: boolean } = {}): Promise<{ from: string; to: string; rules: PlanRule[]; occurrences: PlanOccurrence[]; auto_created: number }> {
+  const sp = new URLSearchParams();
+  if (opts.from) sp.set("from", opts.from);
+  if (opts.to) sp.set("to", opts.to);
+  if (opts.manage) sp.set("manage", "1");
+  const j = await jsonOrThrow(await apiFetch(`/api/marketing/content-plan/recurring${sp.toString() ? `?${sp}` : ""}`));
+  return j.data as { from: string; to: string; rules: PlanRule[]; occurrences: PlanOccurrence[]; auto_created: number };
+}
+export async function savePlanRule(id: string | null, body: Partial<PlanRule> & { restore?: boolean }): Promise<PlanRule> {
+  const j = await jsonOrThrow(await apiFetch(id ? `/api/marketing/content-plan/recurring/${id}` : "/api/marketing/content-plan/recurring", { method: id ? "PATCH" : "POST", body: JSON.stringify(body) }));
+  return j.data as PlanRule;
+}
+export async function deletePlanRule(id: string): Promise<void> {
+  await jsonOrThrow(await apiFetch(`/api/marketing/content-plan/recurring/${id}`, { method: "DELETE" }));
+}
+export async function planOccurrenceAction(recurring_id: string, campaign_date: string, action: "create_task" | "skip" | "reset"): Promise<{ task_id?: string; task_no?: string | null; removed_task?: string | null }> {
+  const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/recurring/occurrence", { method: "POST", body: JSON.stringify({ recurring_id, campaign_date, action }) }));
+  return (j.data ?? {}) as { task_id?: string; task_no?: string | null; removed_task?: string | null };
 }
 
 // ---- Brands (ของกลาง /api/brands) ----

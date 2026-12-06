@@ -16,12 +16,12 @@ import { useT } from "@/components/i18n";
 import { ColorInput } from "@/components/color-picker";
 import { CardPreview } from "@/components/card-designer/preview";
 import { apiFetch } from "@/lib/api";
-import { r2ImageUrl } from "@/lib/r2-image";
+import { colorsFromImage } from "@/lib/image-colors-client";
 import type { CardDoc } from "@/lib/gift-card-design";
 import type { StudioSize } from "@/lib/creative-studio";
 import type { StudioRef } from "@/lib/creative-studio-refs";
 import {
-  cleanColorSwap, docColors, extractColors, matchPalette, normHex, parseHexList, recolorDoc, recolorDocs,
+  cleanColorSwap, docColors, matchPalette, normHex, parseHexList, recolorDoc, recolorDocs,
   type PaletteColor, type PaletteRow, type PaletteSource,
 } from "@/lib/creative-studio-palette";
 import { studioWrite } from "./use-studio";
@@ -31,21 +31,6 @@ const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-3
 const sw = (hex: string, on = false, big = false) => `${big ? "h-9 w-9" : "h-7 w-7"} shrink-0 rounded-lg border ${on ? "border-violet-500 ring-2 ring-violet-400" : "border-slate-300"}`;
 
 type Product = { id: string; code: string; name: string; image_key: string | null };
-
-/** ข้อ 6: ดึงสีหลักจากรูป (r2 key) — ย่อเหลือ ≤160px แล้วนับสีในเบราว์เซอร์ ไม่ส่งรูปออกไปไหน */
-async function colorsFromImage(key: string): Promise<string[]> {
-  const url = r2ImageUrl(key, 200);
-  if (!url) return [];
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error("โหลดรูปไม่ได้")); img.src = url; });
-  const k = Math.min(1, 160 / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-  const c = document.createElement("canvas");
-  c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
-  const ctx = c.getContext("2d"); if (!ctx) return [];
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  return extractColors(ctx.getImageData(0, 0, c.width, c.height).data, { k: 6 });
-}
 
 export function ToneModal({ open, onClose, sizes, docs, sizeKey, brandId, refs, fromRefId, products, phone, onApply, onSendPs }: {
   open: boolean; onClose: () => void; sizes: StudioSize[]; docs: Record<string, CardDoc>; sizeKey: string;

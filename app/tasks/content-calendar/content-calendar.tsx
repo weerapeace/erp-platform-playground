@@ -49,6 +49,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
 import { getContentAlbum, albumPostPreset, type ContentAlbum } from "@/components/asset-library/contents/api";
 import { CalendarAlbumsBox, useWaitingAlbums } from "./albums-box";
+import { RecurringPlanPanel } from "./recurring-plan-panel";
 
 // แท็บวางแผน โหลดเมื่อกดเข้า (ไม่ถ่วงแท็บคอนเทนต์/งาน)
 const ContentPlanView = dynamic(() => import("@/app/marketing/content-plan/view").then((m) => m.ContentPlanView), {
@@ -744,6 +745,7 @@ export function ContentCalendarView() {
           </div>
           <p className="text-slate-500 mt-1">{t("จะลงอะไร แนวไหน ลงที่ไหน · เตือนว่าที่ไหนถึงรอบต้องเปลี่ยน · ข้อมูลชุดเดียวกับแท็บคอนเทนต์", "What, which pillar, where · reminders for recurring refreshes")}</p>
         </div>
+        <RecurringPlanPanel canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} />
         <ContentPlanView embedded canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} canPillars={can("marketing.label.manage" as never)} />
       </StandaloneShell>
     );

@@ -14,7 +14,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "../master-v2/[entity]/route";
-import { decorateTrends } from "@/lib/creative-trends-server";
+import { decorateTrends, TREND_COLS, cleanTrendRefs, cleanTrendColors } from "@/lib/creative-trends-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   const admin = supabaseAdmin();
   let q = admin.from("erp_creative_trends")
-    .select("id, title, summary, heat, brand_id, platforms, tags, source_url, start_date, end_date, checklist, is_active, updated_at")
+    .select(TREND_COLS)
     .order("sort_order", { ascending: true }).order("updated_at", { ascending: false }).limit(300);
   if (idList.length) q = q.in("id", idList);
   else if (!all) q = q.eq("is_active", true);
@@ -58,8 +58,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     source_url: (body.source_url as string)?.trim() || null,
     start_date: (body.start_date as string) || null,
     end_date: (body.end_date as string) || null,
+    ref_images: cleanTrendRefs(body.ref_images),
+    colors: cleanTrendColors(body.colors),
+    how_to_use: (body.how_to_use as string)?.trim()?.slice(0, 300) || null,
     created_by: user?.id ?? null,
-  }).select("id, title, summary, heat, brand_id, platforms, tags, source_url, start_date, end_date, checklist, is_active, updated_at").single();
+  }).select(TREND_COLS).single();
   if (error) return NextResponse.json({ error: friendlyDbError(error.message) }, { status: 400 });
 
   await writeAudit(admin, {
