@@ -3,6 +3,7 @@
  *
  * Google บังคับให้ใส่ลิงก์หน้านี้ในหน้า Branding ก่อนกด "Publish app" (ปุ่มเชื่อม Gmail ของ App Subscription)
  * → ถ้าเพิ่มการใช้ข้อมูล Google แบบใหม่ (scope ใหม่) ต้องมาอัปเดตหน้านี้ด้วย · ดู docs/gmail-connect-setup.md
+ * TikTok (Content Posting API · ส่งร่างโพสต์) ก็ใช้หน้านี้ + หน้า /terms ตอนลงทะเบียนแอป — เพิ่มสิทธิ์ TikTok ใหม่ต้องอัปเดตข้อ 8
  * หน้าเต็มไม่ผูก PlaygroundShell เพื่อให้คนนอก (ผู้ตรวจของ Google) เปิดอ่านได้
  */
 import type { Metadata } from "next";
@@ -10,10 +11,10 @@ import { BRAND } from "@/components/brand";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
-  description: `${BRAND.name} — นโยบายความเป็นส่วนตัวและการใช้ข้อมูลจาก Google`,
+  description: `${BRAND.name} — นโยบายความเป็นส่วนตัวและการใช้ข้อมูลจาก Google และ TikTok`,
 };
 
-const UPDATED = "1 November 2026 / 1 พฤศจิกายน 2569";
+const UPDATED = "6 December 2026 / 6 ธันวาคม 2569";
 
 function Section({ title, th, en }: { title: string; th: React.ReactNode; en: React.ReactNode }) {
   return (
@@ -113,7 +114,21 @@ export default function PrivacyPage() {
         />
 
         <Section
-          title="8. ติดต่อ · Contact"
+          title="8. ข้อมูล TikTok · TikTok data"
+          th={<>
+            <p>เมื่อพนักงานกด &quot;เชื่อม TikTok&quot; ระบบขอสิทธิ์ <b>ดูข้อมูลโปรไฟล์พื้นฐาน</b> (<code className="text-xs">user.info.basic</code> — ชื่อและรูปโปรไฟล์ เพื่อแสดงว่าเชื่อมบัญชีไหน) และ <b>ส่งไฟล์เข้ากล่องร่าง</b> (<code className="text-xs">video.upload</code>) ของบัญชีนั้น</p>
+            <p>ระบบใช้เพื่อ <b>ส่งรูป/วิดีโอและแคปชั่นของคอนเทนต์บริษัทไปเป็น &quot;ร่าง&quot;</b> เมื่อพนักงานกดปุ่มเท่านั้น <b>ระบบไม่โพสต์เอง</b> — เจ้าของบัญชีต้องเปิดแจ้งเตือนในแอป TikTok แก้ไข แล้วกดโพสต์เอง</p>
+            <p>รหัสเชื่อมต่อเก็บแบบเข้ารหัสบนเซิร์ฟเวอร์ ไม่ขาย ไม่ส่งต่อ ไม่ใช้ทำโฆษณาหรือฝึก AI · เลิกเชื่อมได้ในระบบ (ลบรหัสทันที) หรือในแอป TikTok › การตั้งค่า › ความปลอดภัย › แอปที่มีสิทธิ์</p>
+          </>}
+          en={<>
+            <p>When staff click &quot;Connect TikTok&quot;, the app requests <b>basic profile info</b> (<code className="text-xs">user.info.basic</code> — display name and avatar, to show which account is connected) and <b>upload to drafts</b> (<code className="text-xs">video.upload</code>) for that account.</p>
+            <p>It is used only to <b>send the company&apos;s own content (photos/videos and caption) to the account as a draft</b> when a staff member clicks the button. <b>The app never publishes</b> — the account owner opens the TikTok inbox notification, edits, and posts themselves.</p>
+            <p>Tokens are encrypted and stored server-side. TikTok data is not sold, shared, used for advertising or used to train AI. Disconnect in the app (token deleted immediately) or in TikTok › Settings › Security › Manage app permissions.</p>
+          </>}
+        />
+
+        <Section
+          title="9. ติดต่อ · Contact"
           th={<p>ติดต่อผู้ดูแลระบบได้ที่อีเมลฝ่ายสนับสนุน (support email) ที่แสดงบนหน้าขออนุญาตของ Google</p>}
           en={<p>Contact the administrator at the support email shown on the Google consent screen.</p>}
         />
