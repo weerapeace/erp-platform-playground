@@ -141,7 +141,7 @@ export function DocCalendar({
           const picked = !!selectedDay && k === selectedDay;
           const tip = list.length ? list.map((o) => o.title ?? `${o.no ?? "—"}${o.sub ? ` · ${o.sub}` : ""}`).join("\n") : undefined;
           return (
-            <div key={k} title={listRows ? undefined : tip} {...dropProps(k)}
+            <div key={k} data-cal-day={k} title={listRows ? undefined : tip} {...dropProps(k)}
               {...(onPickDay ? { role: "button", tabIndex: 0, onClick: () => onPickDay(k), onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPickDay(k); } } } : {})}
               className={`${listRows ? "flex min-h-[44px] flex-col items-stretch gap-0.5 p-0.5" : "flex h-[30px] items-center gap-1 px-1"} min-w-0 rounded-md ${inMonth ? "bg-slate-50" : "opacity-40"} ${k === today ? "ring-1 ring-inset ring-indigo-400" : ""} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""} ${onPickDay ? "cursor-pointer hover:bg-indigo-50" : ""}`}>
               <span className={`w-4 shrink-0 text-[11px] font-semibold ${k === today ? "text-indigo-700" : "text-slate-500"}`}>{d.getDate()}</span>

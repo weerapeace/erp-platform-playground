@@ -381,7 +381,8 @@ export default function TasksPage() {
                 canUpload={can("files.upload")}
                 onThemeChange={saveTheme}
                 statuses={statuses}
-                viewSwitcher={<ViewSwitcher view={view} setView={setView} t={t} onHero />}
+                viewSwitcher={<ViewSwitcher view={view} setView={setView} t={t} onHero={ovTheme.kanban.view !== "wip"} />}
+                onSetDue={can("tasks.edit" as never) ? (task, d) => void setDueBatch([{ task, to: d }]) : undefined}
                 onMoveStatus={(taskId, to) => { const found = tasks.find((x) => x.id === taskId); if (found) applyMove(found, to); }}
                 onSetField={async (taskId, field, value) => { try { await updateTask(taskId, { [field]: value }); await reload(); } catch (e) { pushToast("error", (e as Error).message); } }}
                 isAdmin={user?.role === "admin"}

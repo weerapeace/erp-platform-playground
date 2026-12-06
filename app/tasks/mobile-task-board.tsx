@@ -20,6 +20,7 @@ import { DUE_GROUPS, groupByDue, matchesSearch, primaryNext } from "./mobile-boa
 import type { CreativeTask } from "./data";
 import { isOtherTask, otherTypesOf } from "@/lib/wip-board";
 import { TaskTypeIcon } from "./task-type-icon";
+import { WipDayStrip } from "./wip-calendar";
 
 export type MobileTab = "all" | "mine";
 type Group = "due" | "status";
@@ -89,6 +90,10 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
         {ordered.filter((s) => counts.m.get(s.key) || status === s.key).map((s) => (
           <Chip key={s.key} on={status === s.key} onClick={() => setStatus(s.key)} label={t(s.label, s.label_en || s.label)} n={counts.m.get(s.key) ?? 0} color={s.color} />
         ))}
+      </div>
+      {/* 📅 แถบ 14 วัน (แบบ A · เจ้าของเลือก 2026-12-06) — ช่องแรก = เลยกำหนด · กดวัน = รายการงาน · กดงาน = เปิดการ์ด */}
+      <div className="border-b border-slate-200 bg-white px-3 py-2">
+        <WipDayStrip tasks={searched.filter((x) => !isDone(x.status))} onOpen={onOpen} />
       </div>
       {/* รายการ */}
       <div className="flex-1 px-3 py-2">

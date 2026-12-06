@@ -280,7 +280,9 @@ function ClosedRow({ task, q, onOpen, onReopen }: { task: CreativeTask; q: strin
   );
 }
 
-export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus, onCardClick, onCfgChange, onCreate, onCreateOther, onReopen, searchClosedRemote }: {
+export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus, onCardClick, onCfgChange, onCreate, onCreateOther, onReopen, searchClosedRemote, onDropOutside }: {
+  /** ลากการ์ดไปปล่อยนอกบอร์ด (เช่น บนวันในปฏิทินกำหนดส่ง) — ส่งตำแหน่งจอที่ปล่อยให้หน้าแม่หาเอง */
+  onDropOutside?: (taskId: string, x: number, y: number) => void;
   tasks: CreativeTask[];
   cfg: KanbanTheme;
   accent: string;
@@ -441,6 +443,12 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
     setActiveId(null);
     const overId = e.over?.id ? String(e.over.id) : undefined;
     const task = tasks.find((x) => x.id === String(e.active.id));
+    if (!overId && task && onDropOutside) {
+      const a = e.activatorEvent as (PointerEvent | MouseEvent | TouchEvent | null);
+      const p = a && "touches" in a ? (a.touches[0] ?? a.changedTouches[0]) : (a as PointerEvent | null);
+      if (p) onDropOutside(task.id, p.clientX + e.delta.x, p.clientY + e.delta.y);
+      return;
+    }
     if (!overId || !task) return;
     const overTask = WIP_LANE_IDS.has(overId) ? null : tasks.find((x) => x.id === overId);
     const toLane = overTask ? laneOf(overTask) : overId;

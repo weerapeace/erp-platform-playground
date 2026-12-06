@@ -33,6 +33,8 @@ import type { UserPickerValue } from "@/components/pickers";
 import { subStatusDot, subStatusLabel } from "./subtask-status";
 import { SUBTASKS_RETIRED } from "@/lib/creative-tasks";
 import { otherTypesOf } from "@/lib/wip-board";
+import { WipCalendar } from "./wip-calendar";
+import { todayBangkok } from "@/lib/date";
 import dynamic from "next/dynamic";
 // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP) — โหลดเมื่อกด ＋
 const OtherTaskCreateModal = dynamic(() => import("./other-task-create-modal").then((m) => m.OtherTaskCreateModal), { ssr: false });
@@ -43,14 +45,30 @@ const CARD_GRID_LG: Record<number, string> = { 1: "lg:grid-cols-1", 2: "lg:grid-
 
 
 export type OvFilter = "all" | "mine" | "review" | "overdue";
+type WipTile = "overdue" | "today" | "week" | "review";
+const assigneeIdsOf = (tk: CreativeTask): string[] => (tk.assignees?.length ? tk.assignees.map((a) => a.id) : tk.assignee_id ? [tk.assignee_id] : []);
+/** งานนี้นับในช่องตัวเลขไหนบ้าง (กระดาน WIP) — วันที่เทียบแบบเวลาไทย (todayBangkok) */
+function wipTileOf(tk: CreativeTask, today: string): WipTile[] {
+  const out: WipTile[] = [];
+  if (tk.status === "need_review") out.push("review");
+  const due = tk.due_date ? String(tk.due_date).slice(0, 10) : null;
+  if (due && tk.status !== "need_review") {
+    if (due < today) out.push("overdue");
+    else if (due === today) out.push("today", "week");
+    else { const [y, m, d] = today.split("-").map(Number); const lim = new Date(Date.UTC(y, m - 1, d + 7)).toISOString().slice(0, 10); if (due <= lim) out.push("week"); }
+  }
+  return out;
+}
 type Counts = { total: number; mine: number; overdue: number; review: number };
 
 export function OverviewDashboard({
   userName, userId, counts, myTasks, mySubs, campaigns, tasks, brands, columns, filter, statusFilter = null, onClearStatusFilter, onStatusFilter, isAdmin, canSettings,
   theme, canUpload, onThemeChange, statuses, onMoveStatus, onSetField, viewSwitcher,
   onFilter, onOpenTask, onCreate, onCreateInCampaign, onQuickCreate, onOpenKnowledge, onChanged, metrics, onMetricsChange, mySubView = DEFAULT_MYSUB_VIEW,
-  canCreate = true, onReopenTask, onOtherCreated, searchClosedRemote,
+  canCreate = true, onReopenTask, onOtherCreated, searchClosedRemote, onSetDue,
 }: {
+  /** เลื่อนกำหนดส่ง (ปฏิทินบนกระดาน WIP · หน้าแม่บันทึก + แจ้งผลมีปุ่มย้อนกลับ) · ไม่ส่ง = ไม่มีสิทธิ์แก้ */
+  onSetDue?: (task: CreativeTask, ymd: string) => void;
   /** บอร์ด WIP: มีสิทธิ์สร้างงาน (ปุ่ม ＋ หัวช่อง) · เปิดงานที่ปิดอีกครั้ง · สร้างงานอื่นๆ เสร็จ · ค้นงานปิดย้อนหลัง */
   canCreate?: boolean;
   onReopenTask?: (task: CreativeTask, to: string) => void;
@@ -100,6 +118,10 @@ export function OverviewDashboard({
   const [typeFilter, setTypeFilter] = useState("");    // ประเภทงาน (Tab) — "" = ทั้งหมด
   const [brandFilter, setBrandFilter] = useState("");  // แบรนด์ (ชิป) — "" = ทั้งหมด
   const [kanbanSearch, setKanbanSearch] = useState(""); // ค้นหาในบอร์ด Kanban
+  const [personFilter, setPersonFilter] = useState("");  // คน (ผู้รับผิดชอบ) — "" = ทุกคน (ตัวกรองบนกระดาน WIP)
+  const [wipTile, setWipTile] = useState<WipTile | null>(null);   // ช่องตัวเลขบนกระดาน WIP ที่กดอยู่ (กรองบอร์ด)
+  const [scOpen, setScOpen] = useState(false);   // เมนู "ทางลัด" (กระดาน WIP)
+  const isWip = theme.kanban.view === "wip";
   const setKanbanView = (v: KanbanView) => onThemeChange({ ...theme, kanban: { ...theme.kanban, view: v } });
   // 🔍 Ctrl + ลูกกลิ้ง บนบอร์ด (เจ้าของขอ 2026-11-20 · ของกลาง useCtrlWheel)
   //   WIP = จำนวนการ์ดต่อแถวในช่องใหญ่ (1–6 · ค่าเดียวกับ ⚙️ คอลัมน์) · การ์ด = ขนาดการ์ด เล็ก/กลาง/ใหญ่ · จำต่อคนในธีมเดิม
@@ -169,8 +191,9 @@ export function OverviewDashboard({
     if (statusFilter) arr = arr.filter((tk) => tk.status === statusFilter);   // มาจากปุ่ม "ดูทั้งหมด" ในคอลัมน์ Kanban (เสร็จ/ยกเลิก)
     if (typeFilter) arr = arr.filter((tk) => tk.task_type === typeFilter);
     if (brandFilter) arr = arr.filter((tk) => tk.brand_id === brandFilter);
+    if (personFilter) arr = arr.filter((tk) => assigneeIdsOf(tk).includes(personFilter));
     return arr;
-  }, [activeMetricDef, filter, statusFilter, typeFilter, brandFilter, tasks, myTaskIds, metricCtx]);
+  }, [activeMetricDef, filter, statusFilter, typeFilter, brandFilter, personFilter, tasks, myTaskIds, metricCtx]);
   const filterLabel = statusFilter ? statusMeta(statusFilter).label : activeMetricDef ? activeMetricDef.label : filter === "mine" ? t("งานของฉัน", "My tasks") : filter === "review" ? t("รอตรวจ/อนุมัติ", "In review") : filter === "overdue" ? t("เกินกำหนด", "Overdue") : t("งานทั้งหมด", "All tasks");
 
   // มุมมอง "งานของฉัน" = 2 กลุ่ม: 🙋 ฉันทำ (เป็นผู้รับผิดชอบ/มีงานย่อย) · 📤 ฉันมอบหมายให้คนอื่น (ฉันสั่ง/สร้าง แต่ไม่ได้ทำเอง)
@@ -196,11 +219,31 @@ export function OverviewDashboard({
   }, [filter, activeMetric, tasks, myTaskIds, userId, typeFilter, brandFilter]);
 
   // Kanban: กรองข้อความเพิ่ม (เลขที่/ชื่อ/ผู้รับผิดชอบ/แบรนด์/SKU)
-  const kanbanTasks = useMemo(() => {
+  const searchedTasks = useMemo(() => {
     const q = kanbanSearch.trim().toLowerCase();
     if (!q) return filteredTasks;
     return filteredTasks.filter((tk) => `${tk.task_no ?? ""} ${tk.title} ${tk.assignee_label ?? ""} ${tk.brand_label ?? ""} ${tk.sku_code ?? ""}`.toLowerCase().includes(q));
   }, [filteredTasks, kanbanSearch]);
+  // 📅 กระดาน WIP: งานที่ยังเดินอยู่ (ปฏิทิน + ช่องตัวเลข) · กดช่องตัวเลข = กรองบอร์ด (กดซ้ำ = ล้าง)
+  const wipToday = todayBangkok();
+  const wipOpen = useMemo(() => searchedTasks.filter((tk) => isWipStatus(tk.status)), [searchedTasks]);
+  const wipCounts = useMemo(() => {
+    const c: Record<WipTile, number> = { overdue: 0, today: 0, week: 0, review: 0 };
+    for (const tk of wipOpen) { const k = wipTileOf(tk, wipToday); for (const x of k) c[x]++; }
+    return c;
+  }, [wipOpen, wipToday]);
+  const kanbanTasks = useMemo(() => (isWip && wipTile ? searchedTasks.filter((tk) => wipTileOf(tk, wipToday).includes(wipTile)) : searchedTasks), [searchedTasks, isWip, wipTile, wipToday]);
+  const personOptions = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const tk of tasks) { if (!isWipStatus(tk.status)) continue; for (const a of tk.assignees ?? []) m.set(a.id, a.label); if (!tk.assignees?.length && tk.assignee_id) m.set(tk.assignee_id, tk.assignee_label ?? tk.assignee_id); }
+    return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "th"));
+  }, [tasks]);
+  // ลากการ์ดจากบอร์ด (dnd-kit) ไปปล่อยบนวันในปฏิทิน → หา data-cal-day ใต้จุดที่ปล่อย → เลื่อนกำหนดส่ง
+  const dropOnCalendar = onSetDue ? (taskId: string, x: number, y: number) => {
+    const el = document.elementsFromPoint(x, y).map((n) => (n as HTMLElement).closest?.("[data-cal-day]")).find(Boolean) as HTMLElement | undefined;
+    const day = el?.dataset.calDay; const task = tasks.find((tk) => tk.id === taskId);
+    if (day && task && String(task.due_date ?? "").slice(0, 10) !== day) onSetDue(task, day);
+  } : undefined;
 
   // แก้หลายงานพร้อมกัน (bulk) — เฉพาะฟิลด์ที่แก้ตรงได้ปลอดภัย (ไม่รวมสถานะ เพราะต้องผ่าน workflow)
   const bulkEditFields = useMemo(() => [
@@ -262,6 +305,21 @@ export function OverviewDashboard({
   const filtersOpen = theme.show.filtersOpen === true;
   const setFiltersOpen = (v: boolean) => onThemeChange({ ...theme, show: { ...theme.show, filtersOpen: v } });
 
+  // ทางลัด (ปุ่มสีใน Hero / เมนู "ทางลัด ▾" บนกระดาน WIP) — ซ่อนทีละปุ่มได้ที่ "แต่งหน้า → การ์ด & มุมมอง" · คอนเทนต์ชี้ปฏิทินคอนเทนต์
+  const shortcutDefs = (() => {
+    const hidden = hiddenShortcutsOf(theme.show);
+    const defs: { k: ShortcutKey; icon: string; href?: string; onClick?: () => void; show?: boolean }[] = [
+      { k: "campaigns", icon: "i:ad", href: "/tasks/campaigns" },
+      { k: "content", icon: "i:calendar", href: "/tasks/content-calendar" },
+      { k: "templates", icon: "i:repeat", href: "/tasks/settings?tab=templates" },
+      { k: "review", icon: "i:hourglass", href: "/tasks/review" },
+      { k: "knowledge", icon: "i:books", onClick: onOpenKnowledge },
+      { k: "trends", icon: "i:flame", href: "/tasks/trends" },
+      { k: "samples", icon: "i:camera", href: "/tasks/samples" },
+      { k: "settings", icon: "i:settings", href: "/tasks/settings", show: canSettings ?? isAdmin },
+    ];
+    return defs.filter((x) => x.show !== false && !hidden.includes(x.k));
+  })();
   const heroImage = theme.hero.mode === "image" && !!theme.hero.imageUrl;
   const heroTitleCls = ({ sm: "text-base sm:text-lg", md: "text-lg sm:text-xl", lg: "text-xl sm:text-2xl", xl: "text-2xl sm:text-3xl" } as const)[theme.hero.titleSize ?? "lg"];
   const heroAlign = (theme.hero.align ?? "left") === "center" ? "text-center" : "";
@@ -295,8 +353,65 @@ export function OverviewDashboard({
     <div className={`relative ${hasPageBg ? "rounded-2xl p-3 sm:p-4" : ""}`} style={{ ...pageStyle(theme.page), fontFamily: fontFam, zoom } as CSSProperties}>
       {theme.page.mode === "image" && <div className="absolute inset-0 rounded-2xl bg-white/45 pointer-events-none" />}
       <div className={`relative ${density.space}`}>
-      {/* Hero (ธีมแต่งได้) — บนสุด: เมนูมุมมอง ☰ + ทักทาย + ปุ่ม + ทางลัด รวมในตัว */}
-      <div className={`relative rounded-2xl overflow-hidden shadow-sm text-white ${theme.anim?.heroGradient && theme.hero.mode === "gradient" ? "ov-anim-gradient" : ""}`} style={heroStyle(theme.hero)}>
+      {/* 🧱 กระดาน WIP = หัวขาวแถวเดียวแบบ Design Dashboard (เจ้าของเลือก 2026-12-06): ชื่อ + สรุป · ทางลัด ▾ (ปุ่มสีเดิมย่อเข้าเมนู) · ＋ เพิ่มงาน */}
+      {isWip && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="min-w-0">{viewSwitcher}</div>
+          <h1 className="shrink-0 text-lg font-semibold leading-tight text-slate-900">{theme.hero.title || t("งานทีมโปรดักชัน", "Production team tasks")}</h1>
+          <span className="shrink-0 text-xs text-slate-400">{wipOpen.length} {t("งานเดินอยู่", "active")}{wipCounts.overdue > 0 ? <> · <span className="text-rose-500">{wipCounts.overdue} {t("เลยกำหนด", "overdue")}</span></> : null}</span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <button type="button" onClick={() => setScOpen((v) => !v)} aria-haspopup="menu" aria-expanded={scOpen}
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 text-sm font-medium text-slate-600 shadow-sm hover:bg-slate-50">
+                {t("ทางลัด", "Shortcuts")} <Icon value="i:chevron-down" />
+              </button>
+              {scOpen && (<>
+                <div className="fixed inset-0 z-[30]" onClick={() => setScOpen(false)} aria-hidden />
+                <div role="menu" className="absolute right-0 top-10 z-[31] w-56 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                  {shortcutDefs.map((d) => d.href
+                    ? <Link key={d.k} href={d.href} role="menuitem" onClick={() => setScOpen(false)} className="flex items-center gap-2 rounded-md px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-50"><Icon value={d.icon} className="text-slate-400" />{t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])}</Link>
+                    : <button key={d.k} type="button" role="menuitem" onClick={() => { setScOpen(false); d.onClick?.(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value={d.icon} className="text-slate-400" />{t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])}</button>)}
+                  <div className="my-1 border-t border-slate-100" />
+                  {onQuickCreate && <button type="button" role="menuitem" onClick={() => { setScOpen(false); onQuickCreate(); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:bolt" className="text-slate-400" />{t("งานด่วน", "Quick task")}</button>}
+                  <button type="button" role="menuitem" onClick={() => { setScOpen(false); setGifOpen(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:gift" className="text-slate-400" />{t("ส่ง GIF", "Send GIF")}</button>
+                  <button type="button" role="menuitem" onClick={() => { setScOpen(false); setCustomizing(true); }} className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:palette" className="text-slate-400" />{t("แต่งหน้า", "Customize")}</button>
+                </div>
+              </>)}
+            </div>
+            {canCreate && <button type="button" onClick={onCreate} className="inline-flex h-9 items-center gap-1 rounded-md bg-slate-900 px-3 text-sm font-medium text-white shadow-sm hover:bg-slate-800">＋ {t("เพิ่มงาน", "Add task")}</button>}
+          </div>
+        </div>
+      )}
+      {isWip && (<>
+        {/* ช่องตัวเลข = ตัวกรองบอร์ด (กดซ้ำ = ล้าง) */}
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {([["overdue", t("เลยกำหนด", "Overdue"), "text-rose-600"], ["today", t("ครบวันนี้", "Due today"), "text-slate-900"], ["week", t("ภายใน 7 วัน", "Next 7 days"), "text-slate-900"], ["review", t("รอตรวจ", "In review"), "text-amber-600"]] as const).map(([k, label, cls]) => (
+            <button key={k} type="button" onClick={() => setWipTile((v) => (v === k ? null : k))} aria-pressed={wipTile === k}
+              className={`rounded-xl border bg-white px-3 py-2 text-left shadow-sm transition-colors ${wipTile === k ? "border-indigo-400 ring-2 ring-indigo-100" : "border-slate-200 hover:border-slate-300"}`}>
+              <div className="text-[11px] text-slate-500">{label}{wipTile === k ? <span className="ml-1 text-indigo-600">● {t("กรองอยู่", "filtering")}</span> : null}</div>
+              <div className={`text-xl font-semibold tabular-nums ${cls}`}>{wipCounts[k]}</div>
+            </button>
+          ))}
+        </div>
+        {/* ตัวกรอง แบรนด์ + คน (ใช้ทั้งปฏิทินและบอร์ด) */}
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} aria-label={t("แบรนด์", "Brand")} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700">
+            <option value="">{t("ทุกแบรนด์", "All brands")}</option>
+            {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+          <select value={personFilter} onChange={(e) => setPersonFilter(e.target.value)} aria-label={t("คน", "Person")} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-700">
+            <option value="">{t("ทุกคน", "Everyone")}</option>
+            {personOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {(brandFilter || personFilter || wipTile) && <button type="button" onClick={() => { setBrandFilter(""); setPersonFilter(""); setWipTile(null); }} className="h-8 rounded-lg px-2 text-xs text-violet-600 hover:bg-violet-50">✕ {t("ล้างตัวกรอง", "Clear filters")}</button>}
+        </div>
+        <WipCalendar tasks={wipOpen} onOpen={onOpenTask} onSetDue={onSetDue}
+          pinned={theme.kanban.wipCalPinned === true} collapsed={theme.kanban.wipCalCollapsed === true}
+          onPinned={(v) => onThemeChange({ ...theme, kanban: { ...theme.kanban, wipCalPinned: v } })}
+          onCollapsed={(v) => onThemeChange({ ...theme, kanban: { ...theme.kanban, wipCalCollapsed: v } })} />
+      </>)}
+      {/* Hero (ธีมแต่งได้) — บนสุด: เมนูมุมมอง ☰ + ทักทาย + ปุ่ม + ทางลัด รวมในตัว · กระดาน WIP ใช้หัวขาวด้านบนแทน */}
+      {!isWip && <div className={`relative rounded-2xl overflow-hidden shadow-sm text-white ${theme.anim?.heroGradient && theme.hero.mode === "gradient" ? "ov-anim-gradient" : ""}`} style={heroStyle(theme.hero)}>
         {heroImage && <div className="absolute inset-0 bg-black/35" />}
         {/* PET — แจ้งเตือนงาน (คลิกได้) หรือรูปลอยเฉย ๆ ถ้าปิดโหมดเตือน */}
         <DashboardPet petUrl={theme.hero.petUrl ?? null} lottieUrl={theme.hero.petLottieUrl ?? null} lottieData={theme.hero.petLottieData ?? null} frames={theme.hero.petFrames ?? null} cfg={theme.pet ?? { notify: false, overdue: true, review: true, dueToday: true, newTasks: true }} data={petData} onAlert={onPetAlert}
@@ -326,26 +441,14 @@ export function OverviewDashboard({
             <div className={`flex items-center gap-2 flex-wrap mt-4 ${theme.hero.align === "center" ? "justify-center" : ""}`}>
               <span className="text-xs font-semibold text-white/70 mr-0.5">{t("ทางลัด", "Shortcuts")}</span>
               {(() => {
-                // ซ่อนทีละปุ่มได้ที่ "แต่งหน้า → การ์ด & มุมมอง" · คอนเทนต์ชี้ปฏิทินคอนเทนต์ (หน้า /tasks/content เดิมยังอยู่)
-                const hidden = hiddenShortcutsOf(theme.show);
-                const defs: { k: ShortcutKey; icon: string; href?: string; onClick?: () => void; show?: boolean }[] = [
-                  { k: "campaigns", icon: "i:ad", href: "/tasks/campaigns" },
-                  { k: "content", icon: "i:calendar", href: "/tasks/content-calendar" },
-                  { k: "templates", icon: "i:repeat", href: "/tasks/settings?tab=templates" },
-                  { k: "review", icon: "i:hourglass", href: "/tasks/review" },
-                  { k: "knowledge", icon: "i:books", onClick: onOpenKnowledge },
-                  { k: "trends", icon: "i:flame", href: "/tasks/trends" },
-                  { k: "samples", icon: "i:camera", href: "/tasks/samples" },
-                  { k: "settings", icon: "i:settings", href: "/tasks/settings", show: canSettings ?? isAdmin },
-                ];
-                return defs.filter((d) => d.show !== false && !hidden.includes(d.k)).map((d) => (
+                return shortcutDefs.map((d) => (
                   <ShortcutPill key={d.k} icon={d.icon} label={t(SHORTCUT_LABELS[d.k][0], SHORTCUT_LABELS[d.k][1])} href={d.href} onClick={d.onClick} />
                 ));
               })()}
             </div>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* การ์ดสรุป = ตัวกรองตาราง (ไอคอน/สีแต่งได้) · ซ่อนรายใบได้ด้วยรูปตา (จำต่อคนในธีม show.hiddenCards — เจ้าของขอ 2026-10-26) */}
       {visibleCards.length > 0 && (
@@ -536,7 +639,7 @@ export function OverviewDashboard({
               <WipBoard tasks={kanbanTasks} cfg={theme.kanban} accent={theme.accent} statusColors={theme.statusColors} anim={theme.anim}
                 onMoveStatus={onMoveStatus} onCardClick={onOpenTask} onCfgChange={(k) => onThemeChange({ ...theme, kanban: k })}
                 onCreate={canCreate ? onCreate : undefined} onCreateOther={canCreate ? () => setOtherOpen(true) : undefined}
-                onReopen={onReopenTask} searchClosedRemote={searchClosedRemote} />
+                onReopen={onReopenTask} searchClosedRemote={searchClosedRemote} onDropOutside={dropOnCalendar} />
               {otherOpen && <OtherTaskCreateModal open={otherOpen} onClose={() => setOtherOpen(false)} brands={brands}
                 otherTypes={otherTypesOf(theme.kanban.wipOtherTypes)} onCreated={(r) => onOtherCreated?.(r)} />}
             </div>

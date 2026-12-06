@@ -62,6 +62,8 @@ export type KanbanTheme = { view: KanbanView; groupBy: KanbanGroupBy; cover: boo
   /** WIP (เจ้าของเลือก 2026-12-04 · lib/wip-board): wipShowClosed = โชว์ช่อง "ปิดแล้ว" · wipOtherTypes = ประเภทที่นับเป็นงานอื่นๆ (ไม่ตั้ง = ค่าเริ่มต้น)
    *  wipExpand = ช่องข้างที่ขยายอยู่ (รอตรวจ / งานอื่นๆ / ปิดแล้ว · จำต่อคน) */
   wipShowClosed?: boolean; wipOtherTypes?: string[]; wipExpand?: "need_review" | "other" | "closed" | null;
+  /** ปฏิทินกำหนดส่งบนกระดาน WIP (2026-12-06 · app/tasks/wip-calendar): ปักหมุดค้างจอ / พับเก็บ — จำต่อคน */
+  wipCalPinned?: boolean; wipCalCollapsed?: boolean;
   /** การ์ดในช่องงานอื่นๆ: แบบ · ขนาด · ข้อมูลที่โชว์ (ไม่ตั้ง = แบบ B · lib/wip-board otherCardOf) */
   wipOtherCard?: OtherCardCfg };
 import type { OtherCardCfg } from "@/lib/wip-board";
