@@ -59,14 +59,15 @@ export async function buildDeptSummary(dept: DeptDef, can: CanFn, opts: { rowLim
   }));
   cards.sort((a, b) => Number(b.hasData) - Number(a.hasData));
   const withData = cards.filter((c) => c.hasData);
+  const counted = withData.filter((c) => c.inTotals !== false);   // การ์ดที่เป็นมุมมองซ้ำของงานเดียวกัน (เช่น ความพร้อมวัตถุดิบ = MO ชุดเดิม) ไม่นับซ้ำในตัวเลขรวม
   return {
     dept: dept.key, label: dept.label, icon: dept.icon, path: deptPagePath(dept),
     generatedAt: new Date().toISOString(),
     totals: {
       cards: cards.length, withData: withData.length,
-      open: withData.reduce((s, c) => s + c.totalRows, 0),
-      overdue: withData.reduce((s, c) => s + c.overdue, 0),
-      noDue: withData.reduce((s, c) => s + c.noDue, 0),
+      open: counted.reduce((s, c) => s + c.totalRows, 0),
+      overdue: counted.reduce((s, c) => s + c.overdue, 0),
+      noDue: counted.reduce((s, c) => s + c.noDue, 0),
     },
     cards,
   };

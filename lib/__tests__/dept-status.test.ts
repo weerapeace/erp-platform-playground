@@ -74,3 +74,14 @@ describe("Part C — ผลิต", () => {
     expect(joinOwners(["A", "B", "C", "D"])).toBe("A, B +2");
   });
 });
+
+import { readinessStatus } from "@/lib/dept-status-sources-server";
+describe("Part C — ความพร้อมวัตถุดิบ", () => {
+  it("readinessStatus: ติดของหลักมาก่อนรอของ/กำลังเตรียม", () => {
+    expect(readinessStatus({ state: "ready", blocked: false }).key).toBe("ready");
+    expect(readinessStatus({ state: "no_bom", blocked: false }).key).toBe("no_bom");
+    expect(readinessStatus({ state: "waiting", blocked: true }).key).toBe("blocked");
+    expect(readinessStatus({ state: "waiting", blocked: false }).key).toBe("waiting");
+    expect(readinessStatus({ state: "preparing", blocked: false }).key).toBe("preparing");
+  });
+});

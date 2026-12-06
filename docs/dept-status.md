@@ -23,7 +23,11 @@
 | /master/design-dashboard | design_sheets + workflow design_sheet | ผู้สร้าง (ยังไม่มีช่องคนทำ) | deadline | PATCH /api/design-sheets/{id} (products.edit) |
 | /master/manufacturing-orders | manufacturing_orders (draft/confirmed) | ผู้รับงานจากใบจ่ายงานที่เปิดอยู่ | internal_due_date → due_date | POST /api/mo/set-due-date (internal_due_date, cascade:false) |
 | /master/work-board | mo_work_orders (dispatched) | assignee_name / แผนก | due_date | PATCH /api/mo/work-orders/{id} (work_board.dispatch) |
+| /master/qc-warehouse | mo_work_orders (received−qc_pulled>0) + qc_warehouse_items (defect/repairing) | ช่าง / คนซ่อม | due_date ของใบจ่ายงาน | — |
+| /master/material-readiness | lib/mo-material-readiness-server (ตัวเดียวกับหน้านั้น) · แถว = ใบที่ยังไม่พร้อม | — | due_date ของ MO | — (inTotals:false ไม่นับซ้ำกับ MO) |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
+
+ไม่ทำ: MRP (/master/material-requirements ตารางว่าง) · งานเหมา (= ใบจ่ายงานชุดเดียวกับบอร์ดจ่ายงาน) · การ์ด inTotals:false = ไม่นับในตัวเลขรวมแผนก
 
 bulkDue รองรับ method / idInBody / extra / perm — ค่าเดิมสำหรับย้อนกลับใช้ `row.editDue` ถ้าช่องที่แก้ต่างจากวันที่โชว์
 

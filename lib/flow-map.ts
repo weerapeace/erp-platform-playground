@@ -323,7 +323,7 @@ export const FLOW_EDGES: Record<string, FlowEdge> = {
     warn: "เฉพาะบรรทัดที่อยู่ในชุด · สถานะหัวใบไม่ขยับเอง · ใบผลิตเก่าก่อน 5 พ.ย. ยังไม่ผูกย้อนหลัง",
     files: ["lib/so-order-stage.ts", "lib/mo-so-rule.ts", "app/api/mo/so-link.ts", "components/mo-so-link/index.tsx"] },
   M9: { from: "mat", to: "ready", type: "live", title: "หน้าความพร้อมอ่านรายการวัตถุดิบ",
-    detail: "% พร้อม = ติ๊กพร้อม หรือ มีของ ≥ ต้องใช้ ถ่วงตามความสำคัญวัตถุดิบ", warn: "ไม่รู้ว่าใบไหนจ่ายงานแล้ว", files: ["app/api/mo/material-readiness/route.ts"] },
+    detail: "% พร้อม = ติ๊กพร้อม หรือ มีของ ≥ ต้องใช้ ถ่วงตามความสำคัญวัตถุดิบ", warn: "ไม่รู้ว่าใบไหนจ่ายงานแล้ว", files: ["app/api/mo/material-readiness/route.ts", "lib/mo-material-readiness-server.ts"] },
   M10: { from: "mo", to: "pr", type: "missing", title: "ยกเลิก MO → ใบขอซื้อยังค้าง",
     detail: "ระบบแค่ส่งรายชื่อใบขอซื้อกลับมาเตือน ไม่ยกเลิกให้", files: ["app/api/mo/bulk-status/route.ts"] },
   M11: { from: "so", to: "mo", type: "missing", title: "ยกเลิกใบสั่งขาย → MO ยังเปิด",

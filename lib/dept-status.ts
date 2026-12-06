@@ -94,6 +94,8 @@ export type StatusCard = {
   ownerKind?: "assignee" | "creator";
   /** ช่องที่แก้ได้จากหน้านี้ (ตอนนี้: ตั้งกำหนดส่งหลายใบ) */
   bulkDue?: BulkDue;
+  /** false = ไม่นับในตัวเลขรวมของแผนก (การ์ดนี้เป็นอีกมุมมองของงานที่การ์ดอื่นนับแล้ว) */
+  inTotals?: boolean;
   note?: string | null;
   error?: string | null;
 };
