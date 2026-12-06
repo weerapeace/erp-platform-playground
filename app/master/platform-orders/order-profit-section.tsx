@@ -112,7 +112,8 @@ export function OrderProfitSection({ orderId, platform, reloadKey = 0 }: { order
 
   if (orderId.startsWith("demo-")) return null;
   if (err) return <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">{err} <button type="button" onClick={() => void load()} className="ml-1 text-sky-700 hover:underline">ลองใหม่</button></div>;
-  if (!d) return <div className="h-40 animate-pulse rounded-xl border border-slate-200 bg-slate-50" aria-label="กำลังโหลดกำไร" />;
+  // ตอนคำนวณ (~1-2 วิ) บอกเป็นข้อความ — เดิมเป็นแท่งเทาว่าง ๆ ดูเหมือนกล่องว่างเปล่า (สเปก 6 ธ.ค. ภาคผนวกข้อ 1.2)
+  if (!d) return <div className="flex h-24 animate-pulse items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500" role="status"><Icon value="i:loader-2" className="animate-spin" />กำลังคำนวณกำไรของออเดอร์นี้…</div>;
   if (!d.counted) return <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500"><Icon value="i:info-circle" className="mr-1" />{d.reason}</p>;
 
   const { row, cats, lines, restricted } = d as Counted;
@@ -201,7 +202,7 @@ export function OrderProfitSection({ orderId, platform, reloadKey = 0 }: { order
               const lp = lineCost != null ? lineSales - lineCost : null;
               return (
                 <div key={l.id} className="flex gap-3 py-2">
-                  <HoverImage url={l.image} size={56} previewSize={320} rounded="rounded-lg" fallback="" />
+                  {l.image ? <HoverImage url={l.image} size={56} previewSize={320} rounded="rounded-lg" fallback="" /> : <span title="สินค้านี้ยังไม่มีรูปในระบบ — เพิ่มรูปที่หน้าสินค้า" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-400"><Icon value="i:photo-off" /></span>}
                   <div className="min-w-0 flex-1 text-xs">
                     <div className="truncate text-sm text-slate-800" title={l.name ?? ""}>{l.name ?? "—"}</div>
                     <div className="text-slate-400"><span className="font-mono">{l.code ?? "—"}</span> · ×{l.qty} · {srcLabel(l)}</div>

@@ -44,6 +44,15 @@ export function lazTime(v: unknown): string | null {
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
+/**
+ * กำหนดส่งจากข้อความ fulfillment_sla ของ Lazada (2026-12-06 ภาคผนวกข้อ 1.5 · ร้านไม่ส่ง promised_shipping_time มา)
+ *   "TTS before 2026-12-07 23:59:15 to comply with FFR+N+0_38.5 hrs_blue" → เวลาไทย 2026-12-07 23:59:15 · ไม่มีวันที่ ("null_null_null") = null
+ */
+export function lazSlaTime(v: unknown): string | null {
+  const m = String(v ?? "").match(/(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?)/);
+  return m ? lazTime(m[1]) : null;
+}
+
 const str = (v: unknown): string | null => { const s = v == null ? "" : String(v).trim(); return s ? s : null; };
 const RAW_KEYS = ["order_id", "order_number", "statuses", "created_at", "updated_at", "price", "payment_method", "items_count", "shipping_fee", "voucher", "voucher_platform", "voucher_seller", "warehouse_code", "delivery_info", "remarks", "gift_option"] as const;
 
@@ -68,7 +77,7 @@ export function lazOrderToPlatformOrder(o: Record<string, unknown>, items: Recor
     const prev = by.get(key);
     if (prev) { prev.qty += 1; prev.order_item_ids.push(String(it.order_item_id ?? "")); }
     else by.set(key, { sku_code: sku, name: str(it.name), qty: 1, price, variant: str(it.variation), shop_sku: str(it.shop_sku), order_item_ids: [String(it.order_item_id ?? "")], original_price: lazMoney(it.item_price), paid_price: lazMoney(it.paid_price) });
-    const promised = lazTime(it.promised_shipping_time) ?? lazTime(it.sla_time_stamp) ?? lazTime(it.fulfillment_sla);
+    const promised = lazTime(it.promised_shipping_time) ?? lazTime(it.sla_time_stamp) ?? lazSlaTime(it.fulfillment_sla);
     if (promised) { const t = Date.parse(promised); if (shipBy == null || t < shipBy) shipBy = t; }
     tracking = tracking ?? str(it.tracking_code);
     carrier = carrier ?? str(it.shipment_provider);

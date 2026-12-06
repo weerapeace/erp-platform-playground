@@ -100,3 +100,43 @@ export function usePageStickyTable(enabled: boolean, scrollRef: RefObject<HTMLEl
     };
   }, [enabled, scrollRef, rootRef, toolbarRef]);
 }
+
+/**
+ * แบบเดียวกันสำหรับตารางที่หัวเป็นแถวเดียว (ตารางเล็ก MiniTable stickyHeader="page" · 2026-12-06 ศูนย์ออเดอร์)
+ *   หัวคอลัมน์ (headRef) เลื่อนตามหน้าให้ติดใต้แถบเมนูบนสุด ไม่เลยแถวสุดท้ายของตาราง (boxRef = กรอบ overflow-x)
+ */
+export function usePageStickyHead(enabled: boolean, boxRef: RefObject<HTMLElement | null>, headRef: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!enabled) return;
+    const box = boxRef.current;
+    if (!box) return;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const head = headRef.current;
+      if (!head) return;
+      const r = box.getBoundingClientRect();
+      const headH = head.offsetHeight;
+      const room = Math.max(0, r.height - headH - 2);
+      const off = Math.min(room, Math.max(0, topChromeBottom() - r.top));
+      const v = off > 0.5 ? `translateY(${off}px)` : "";
+      if (head.style.transform !== v) head.style.transform = v;
+      head.classList.toggle(STUCK_CLASS, off > 0.5);
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true, capture: true });
+    window.addEventListener("resize", schedule);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    ro?.observe(box);
+    const mo = new MutationObserver(schedule);
+    mo.observe(box, { childList: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+      ro?.disconnect(); mo.disconnect();
+      if (headRef.current) headRef.current.style.transform = "";
+    };
+  }, [enabled, boxRef, headRef]);
+}

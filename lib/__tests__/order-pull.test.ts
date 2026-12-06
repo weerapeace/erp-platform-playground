@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { alertDue, countPullStates, pullAlerts, shopPullHealth, type ShopPullInput } from "@/lib/order-pull-health";
-import { lazFinanceRows, lazIncomeOf, lazMoney, lazOrderToPlatformOrder, lazTime } from "@/lib/lazada-orders";
+import { lazFinanceRows, lazIncomeOf, lazMoney, lazOrderToPlatformOrder, lazSlaTime, lazTime } from "@/lib/lazada-orders";
 import { lineOrderToPlatformOrder } from "@/lib/line-shopping-orders";
 import { shopeeIncomeOf } from "@/lib/shopee";
 import {
-  checkTransition, countsAsSale, isShopManaged, lazadaOrderStatus, offKey, toggleOffCircle, paymentState, isUrgentCarrier, shortOrderDate, orderMoney, lazadaToInternal, lineShoppingStatus, needsAction,
+  checkTransition, countsAsSale, isShopManaged, lazadaOrderStatus, offKey, toggleOffCircle, paymentState, isUrgentCarrier, carrierLabelTh, platformStatusExtra, shortOrderDate, orderMoney, lazadaToInternal, lineShoppingStatus, needsAction,
   platformStatusLabel, shopManagedName, webshopStatus, webshopToInternal,
 } from "@/lib/platform-order-status";
 
@@ -69,6 +69,9 @@ describe("Lazada → ออเดอร์ในระบบ", () => {
   it("เวลา/เงินแบบ Lazada", () => {
     expect(lazTime("2026-11-20 13:41:18 +0700")).toBe("2026-11-20T06:41:18.000Z");
     expect(lazTime("2026-11-20 13:41:18")).toBe("2026-11-20T06:41:18.000Z");
+    expect(lazSlaTime("TTS before 2026-12-07 23:59:15 to comply with FFR+N+0_38.5 hrs_blue")).toBe("2026-12-07T16:59:15.000Z");
+    expect(lazSlaTime("null_null_null")).toBeNull();
+    expect(lazSlaTime(null)).toBeNull();
     expect(lazMoney("1,299.00")).toBe(1299);
     expect(lazMoney("")).toBeNull();
   });
@@ -160,12 +163,33 @@ describe("ตาราง/หน้ารายละเอียดแบบ Zo
     expect(paymentState({ status: "cancelled" })).toBe("none");
     expect(paymentState({ status: "shipped", platform_status: "TO_RETURN" })).toBe("refund");
   });
-  it("ส่งด่วนดูจากชื่อขนส่ง", () => {
+  it("ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06)", () => {
     expect(isUrgentCarrier("Instant Delivery - ส่งทันที (แพ็ก 2 ชั่วโมง)")).toBe(true);
-    expect(isUrgentCarrier("Same Day")).toBe(true);
+    expect(isUrgentCarrier("Same Day")).toBe(false);
     expect(isUrgentCarrier("SPX Express")).toBe(false);
-    expect(isUrgentCarrier("Express Delivery (SPX)")).toBe(true);
+    expect(isUrgentCarrier("Express Delivery (SPX)")).toBe(false);
+    expect(isUrgentCarrier("Express Delivery - ส่งด่วน")).toBe(false);
     expect(isUrgentCarrier(null)).toBe(false);
+  });
+  it("ชื่อขนส่งภาษาไทย", () => {
+    expect(carrierLabelTh("Instant Delivery - ส่งทันที (แพ็ก 2 ชั่วโมง)")).toEqual({ label: "Instant ส่งทันที (แพ็กใน 2 ชม.)", instant: true });
+    expect(carrierLabelTh("Express Delivery (SPX)")?.label).toBe("SPX ส่งเร็ว (ไม่ใช่ Instant)");
+    expect(carrierLabelTh("Next-day delivery")?.label).toBe("ถึงวันถัดไป (ไม่ใช่ Instant)");
+    expect(carrierLabelTh("SPX Express")?.label).toBe("SPX ส่งธรรมดา");
+    expect(carrierLabelTh("Pickup: LEX TH, Delivery: Flash TH TAP")?.label).toBe("LEX รับ → Flash ส่ง");
+    expect(carrierLabelTh("Pickup: LEX TH, Delivery: LEX TH")?.label).toBe("LEX");
+    expect(carrierLabelTh("Standard Delivery - ส่งธรรมดาในประเทศ")?.label).toBe("ส่งธรรมดา");
+    expect(carrierLabelTh("Flash Express Bulky")?.label).toBe("Flash (ชิ้นใหญ่)");
+    expect(carrierLabelTh("Kerry X")?.label).toBe("Kerry X");
+    expect(carrierLabelTh(null)).toBeNull();
+  });
+  it("สถานะบนร้านไม่ขึ้นซ้ำ", () => {
+    expect(platformStatusExtra("new", "READY_TO_SHIP")).toBeNull();
+    expect(platformStatusExtra("new", "AWAITING_SHIPMENT")).toBeNull();
+    expect(platformStatusExtra("new", "toship")).toBe("รอขนส่งมารับ");
+    expect(platformStatusExtra("new", "IN_CANCEL")).toBe("ผู้ซื้อขอยกเลิก");
+    expect(platformStatusExtra("shipped", "COMPLETED")).toBeNull();
+    expect(platformStatusExtra("new", null)).toBeNull();
   });
   it("วันที่แบบ วันนี้/เมื่อวาน (เวลาไทย)", () => {
     const now = Date.parse("2026-11-23T10:00:00Z");   // 17:00 ไทย

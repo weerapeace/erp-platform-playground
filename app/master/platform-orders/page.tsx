@@ -31,7 +31,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { formatDateTime } from "@/lib/date";
 import { isSellingPlatform } from "@/lib/selling-platforms";
-import { SHIP_DUE_LABEL, platformStatusLabel, platformStatusWarning, shipDue, type PlatformOrderRow } from "@/lib/platform-order-status";
+import { SHIP_DUE_LABEL, carrierLabelTh, platformStatusExtra, platformStatusWarning, shipDue, type PlatformOrderRow } from "@/lib/platform-order-status";
 import { courierLabel, shippopStatusLabel } from "@/lib/shippop";
 import { manualChannelLabel } from "@/lib/order-shipping";
 import { StatusChip } from "./status-chip";
@@ -42,7 +42,7 @@ import { ShippingProfileModal } from "./shipping-profile-modal";
 import { BrandCards } from "./brand-cards";
 import { usePullAll } from "./use-pull-all";
 import { MenuBar, type MenuItem } from "@/components/menu-bar";
-import { PAYMENT_STATE_META, isUrgentCarrier, paymentState, shortOrderDate, type PlatformBrandCard } from "@/lib/platform-order-status";
+import { PAYMENT_STATE_META, paymentState, shortOrderDate, type PlatformBrandCard } from "@/lib/platform-order-status";
 import { ArrangeModal } from "@/components/ship-arrange/arrange-modal";
 import { canArrangeNow } from "@/lib/ship-arrange";
 import { RiskyBuyerChip, useOrderRisks, type OrderRisk } from "@/components/risky-buyer";
@@ -85,7 +85,9 @@ function ProductCell({ o }: { o: PlatformOrderRow }) {
   const more = Math.max(0, (o.item_count ?? o.products!.length) - 1);
   return (
     <div className="flex min-w-0 items-center gap-2" title={o.products!.map((p) => `${p.name ?? p.sku_code} ×${p.qty}`).join("\n")}>
-      <span onClick={(e) => e.stopPropagation()}><HoverImage url={r2ImageUrl(f.image_key, 480)} size={34} previewSize={280} rounded="rounded-md" fallback="" /></span>
+      {f.image_key
+        ? <span onClick={(e) => e.stopPropagation()}><HoverImage url={r2ImageUrl(f.image_key, 480)} size={34} previewSize={280} rounded="rounded-md" fallback="" /></span>
+        : <NoImageBox />}
       <div className="min-w-0">
         <div className="truncate text-xs text-slate-800">{f.name || f.sku_code || "สินค้า"} <span className="text-slate-500">×{f.qty}</span></div>
         <div className="truncate font-mono text-[11px] text-slate-400">{f.sku_code ?? ""}{more > 0 && <span className="ml-1 font-sans text-slate-500">· +{more} รายการ</span>}</div>
@@ -94,25 +96,39 @@ function ProductCell({ o }: { o: PlatformOrderRow }) {
   );
 }
 
-/** ป้ายเอกสารใต้เลขออเดอร์ (แบบ Zort · 2026-11-23): หยิบ · แพ็ก · ปะหน้า · กำกับ — เขียว = พิมพ์/ทำแล้ว */
-function DocChips({ o }: { o: PlatformOrderRow }) {
-  const d = o.docs ?? { pick: false, pack: !!o.packed_at, label: false };
-  const items: [string, boolean, string][] = [["หยิบ", d.pick, "ใบหยิบ"], ["แพ็ก", d.pack, o.packed_at ? "แพ็กเสร็จที่สถานีแพ็ค" : "ใบแพ็ก"], ["ปะหน้า", d.label, "ใบปะหน้า"], ["กำกับ", !!o.invoice_so_id, "ใบกำกับภาษี"]];
-  return (
-    <span className="mt-0.5 flex flex-wrap gap-1">
-      {items.map(([t, on, tip]) => <span key={t} title={`${tip}: ${on ? "ทำแล้ว" : "ยังไม่ทำ"}`} className={`rounded px-1 text-[10px] leading-4 ${on ? "bg-emerald-50 text-emerald-700" : "border border-slate-200 text-slate-300"}`}>{t}</span>)}
-    </span>
-  );
+/** สินค้าที่ยังไม่มีรูปในระบบ (2026-12-06 ภาคผนวกข้อ 1.2) — ไอคอนแทนช่องเทาเปล่า · เพิ่มรูปที่หน้าสินค้า */
+function NoImageBox({ size = 34 }: { size?: number }) {
+  return <span title="สินค้านี้ยังไม่มีรูปในระบบ — เพิ่มรูปที่หน้าสินค้า" className="flex shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400" style={{ width: size, height: size }}><Icon value="i:photo-off" /></span>;
+}
+
+/** ป้ายใต้เลขออเดอร์ — เจ้าของเลือก 2026-12-06 (แบบ X): เหลือ "แพ็กแล้ว" อย่างเดียว ขึ้นเฉพาะใบที่แพ็กเสร็จ (สถานีแพ็ค/กดแพ็กแล้ว) · ไม่ขึ้น = ยังไม่แพ็ก
+ *   ใบหยิบ/ใบปะหน้าที่พิมพ์แล้ว ดูได้ในลิ้นชักออเดอร์ (ประวัติ) */
+function PackedTag({ o }: { o: PlatformOrderRow }) {
+  if (!o.packed_at && o.status !== "packed") return null;
+  return <span className="mt-0.5 inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 text-[11px] leading-[18px] text-emerald-700" title={o.packed_at ? `แพ็กเสร็จ ${formatDateTime(o.packed_at)}` : "แพ็กแล้ว"}><Icon value="i:check" />แพ็กแล้ว</span>;
+}
+/** ขนส่งภาษาไทย (lib/platform-order-status carrierLabelTh) — Instant = ป้ายแดงสายฟ้า */
+function CarrierText({ carrier }: { carrier: string | null }) {
+  const c = carrierLabelTh(carrier);
+  if (!c) return <span className="text-slate-300">—</span>;
+  return c.instant
+    ? <span className="inline-block rounded bg-rose-50 px-1.5 text-[11px] font-medium leading-[18px] text-rose-700" title={carrier ?? undefined}><Icon value="i:bolt" className="mr-0.5" />{c.label}</span>
+    : <span title={carrier ?? undefined}>{c.label}</span>;
+}
+/** คอลัมน์สต๊อก — ยอดพร้อมใช้จากคลังกลาง (API ส่ง o.stock) */
+function StockCell({ o }: { o: PlatformOrderRow }) {
+  const s = o.stock;
+  if (!s || s.state === "nodata") return <span className="text-[11px] text-slate-400" title="คลังกลางยังไม่มียอดของสินค้านี้ (หรือยังไม่ได้จับคู่รหัส)">ยังไม่มียอด</span>;
+  if (s.state === "short") return <span className="text-xs font-medium text-rose-600" title="มีสินค้าในออเดอร์ที่ของในคลังไม่พอ">ไม่พอ ({s.min ?? 0})</span>;
+  return <span className={`text-xs tabular-nums ${s.state === "partial" ? "text-amber-700" : "text-emerald-700"}`} title={s.state === "partial" ? "รู้ยอดแค่บางรายการ" : "ของพอทุกรายการ"}>{s.state === "partial" ? "บางรายการ" : "พอ"} · {s.min}</span>;
 }
 /** ป้ายใต้แถว: ส่งด่วน · ข้อความถึงร้าน */
 function OrderTags({ o }: { o: PlatformOrderRow }) {
-  const urgent = isUrgentCarrier(o.carrier);
-  const opt = o.delivery_option && !/standard/i.test(o.delivery_option) ? o.delivery_option : null;
-  if (!urgent && !o.buyer_message && !opt) return null;
+  const opt = o.delivery_option && !/standard/i.test(o.delivery_option) ? carrierLabelTh(o.delivery_option) : null;
+  if (!o.buyer_message && !opt) return null;
   return (
     <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px]">
-      {urgent && <span className="text-rose-600"><Icon value="i:bolt" className="mr-0.5" />{o.carrier}</span>}
-      {opt && <span className="text-rose-600"><Icon value="i:tag" className="mr-0.5" />{opt}</span>}
+      {opt && <span className={opt.instant ? "text-rose-600" : "text-slate-500"} title={o.delivery_option ?? undefined}><Icon value={opt.instant ? "i:bolt" : "i:tag"} className="mr-0.5" />{opt.label}</span>}
       {/* 💌 ทางลัดไปหน้าเขียนการ์ด (ข้อความลูกค้าใส่ให้แล้ว) — /order-ops/gift-cards */}
       {o.buyer_message && <Link href={`/order-ops/gift-cards/edit?order=${o.id}`} onClick={(e) => e.stopPropagation()} className="max-w-[220px] truncate text-amber-700 hover:underline" title={`${o.buyer_message}\n— กดเพื่อเขียนการ์ดจากข้อความนี้`}><Icon value="i:message-circle" className="mr-0.5" />{o.buyer_message}</Link>}
     </span>
@@ -135,7 +151,8 @@ function OrderCard({ o, fresh, platform, onArrange, risk }: { o: PlatformOrderRo
         {platform ? <PlatformBadge code={platform.code} name={platform.name_th} iconKey={platform.icon_key} size="xs" /> : <span className="rounded-full border border-slate-200 px-1.5 text-[11px] text-slate-600">{manualChannelLabel(o.channel) || "สร้างเอง"}</span>}
       </div>
       <ProductCell o={o} />
-      <div className="flex items-center justify-between gap-2"><DocChips o={o} /><PayPill o={o} /></div>
+      <div className="flex items-center justify-between gap-2"><span className="flex flex-wrap items-center gap-1.5"><PackedTag o={o} /><span className="text-[11px] text-slate-500">สต๊อก</span> <StockCell o={o} /></span><PayPill o={o} /></div>
+      {(o.carrier || o.ship_by_at) && <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-600"><CarrierText carrier={o.carrier} />{o.ship_by_at && <span className="text-slate-500">ส่งภายใน {formatDateTime(o.ship_by_at)}</span>}</div>}
       <OrderTags o={o} />
       <RiskyBuyerChip risk={risk} />
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-slate-500">
@@ -248,7 +265,7 @@ function PlatformOrdersInner() {
       { key: "arrange", label: "รอนัดส่ง", n: summary?.arrange_need, tone: "text-sky-700" },
       { key: "toprint", label: "รอพิมพ์ใบปะหน้า", n: summary?.to_print },
       { key: "unpaid", label: "รอชำระ", n: summary?.unpaid },
-      { key: "urgent", label: "ส่งด่วน", n: summary?.urgent, tone: "text-rose-600" },
+      { key: "urgent", label: "Instant 2 ชม.", n: summary?.urgent, tone: "text-rose-600" },   // ส่งด่วน = Instant เท่านั้น (2026-12-06)
       { key: "late", label: "เลยกำหนดส่ง", n: summary?.late, tone: "text-rose-600" },
       { key: "today", label: "ต้องส่งวันนี้", n: summary?.today, tone: "text-amber-700" },
       { key: "booked", label: "จองขนส่งแล้ว", n: summary?.booked },
@@ -273,7 +290,7 @@ function PlatformOrdersInner() {
           <span className="truncate font-mono text-xs text-sky-700 hover:underline">{o.order_no || o.external_order_id || "—"}</span>
           {justBooked.has(o.id) && <span className="shrink-0 rounded bg-emerald-50 px-1.5 text-[10px] font-medium text-emerald-700">เพิ่งจอง</span>}
         </div>
-        <DocChips o={o} />
+        <PackedTag o={o} />
         <OrderTags o={o} />
       </div>
     ) },
@@ -295,7 +312,7 @@ function PlatformOrdersInner() {
       const booked = o.shipping_status && o.shipping_status !== "cancel";
       return (
         <div className="min-w-0 text-xs">
-          <div className="truncate text-slate-700">{booked ? (o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP") : o.carrier || <span className="text-slate-300">—</span>}{booked && o.shipping_mode === "sim" && <span className="ml-1 rounded bg-amber-50 px-1 text-[10px] text-amber-800">จำลอง</span>}</div>
+          <div className="truncate text-slate-700">{booked ? (o.shipping_courier ? courierLabel(o.shipping_courier) : "SHIPPOP") : <CarrierText carrier={o.carrier} />}{booked && o.shipping_mode === "sim" && <span className="ml-1 rounded bg-amber-50 px-1 text-[10px] text-amber-800">จำลอง</span>}</div>
           {o.tracking_no && <div className="truncate font-mono text-[11px] text-slate-400">{o.tracking_no}</div>}
           <div className="mt-0.5 flex flex-wrap gap-1">
             {(o.cod_amount ?? 0) > 0 && <span className="rounded-full bg-sky-50 px-1.5 text-[10px] text-sky-700">COD</span>}
@@ -308,16 +325,17 @@ function PlatformOrdersInner() {
     { key: "total", header: "มูลค่า", width: "0.7fr", align: "right", sortValue: (o) => o.total ?? -1, cell: (o) => o.total != null ? <span className="tabular-nums">{o.total.toLocaleString("th-TH")}</span> : "—" },
     { key: "st", header: "สถานะ", width: "1.1fr", sortValue: (o) => o.status, cell: (o) => {
       const w = platformStatusWarning(o.platform_status);
+      const extra = platformStatusExtra(o.status, o.platform_status);   // ข้อ 1.6: ความหมายเดียวกับสถานะในระบบ = ไม่ขึ้นซ้ำ
       return (
         <div className="flex flex-col items-start gap-0.5">
           <StatusChip s={o.status} />
-          {o.platform_status && <span className={`text-[11px] ${w ? "text-amber-700" : "text-slate-400"}`} title={w ?? undefined}>{w ? <Icon name="warning" className="mr-0.5" /> : null}บนร้าน: {platformStatusLabel(o.platform_status)}</span>}
+          {extra && <span className={`text-[11px] ${w ? "text-amber-700" : "text-slate-400"}`} title={w ?? undefined}>{w ? <Icon name="warning" className="mr-0.5" /> : null}บนร้าน: {extra}</span>}
         </div>
       );
     } },
     { key: "pay", header: "ชำระเงิน", width: "6rem", cell: (o) => <PayPill o={o} /> },
     { key: "due", header: "ส่งภายใน", width: "1fr", defaultHidden: true, sortValue: (o) => o.ship_by_at ?? "", cell: (o) => o.ship_by_at ? <span className="text-xs text-slate-700">{formatDateTime(o.ship_by_at)}</span> : <span className="text-slate-300">—</span> },
-    { key: "stock", header: "สต๊อก", width: "4.5rem", align: "center", defaultHidden: true, cell: (o) => o.stock_deducted ? <span className="text-emerald-600" title="ตัดสต๊อกแล้ว"><Icon value="i:check" /></span> : <span className="text-slate-300">—</span> },
+    { key: "stock", header: "สต๊อก", width: "6rem", align: "center", defaultHidden: true, cell: (o) => <StockCell o={o} /> },
     { key: "menu", header: "", width: "2.5rem", align: "center", cell: (o) => (
       <span onClick={(e) => e.stopPropagation()}>
         <MenuBar floating menus={[{ key: "row", label: "ตัวเลือก", icon: "dots-vertical", iconOnly: true, align: "end", width: 220, items: [
@@ -430,8 +448,8 @@ function PlatformOrdersInner() {
     { type: "toggle", key: "demo", label: "โหมดทดลอง", icon: "flask", on: demo, onSelect: toggleDemo },
   ];
 
-  const viewTab = (k: "todo" | "history", label: string, n: number | undefined) => (
-    <button type="button" onClick={() => { setView(k); setCard(k === "todo" ? "todo" : "all"); }}
+  const viewTab = (k: "todo" | "history", label: string, n: number | undefined, tip?: string) => (
+    <button type="button" title={tip} onClick={() => { setView(k); setCard(k === "todo" ? "todo" : "all"); }}
       className={`h-9 rounded-lg border px-3 text-sm ${view === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
       {label}{n != null ? <span className="ml-1.5 opacity-70">{n.toLocaleString("th-TH")}</span> : null}
     </button>
@@ -469,7 +487,8 @@ function PlatformOrdersInner() {
       {!demo && <BrandCards cards={summary?.brand_cards ?? []} platforms={pf} brandId={brandId} onBrand={setBrandId} off={off} onOff={setOff} />}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        {!demo && viewTab("todo", "ต้องจัดการ", summary?.view_total.todo)}
+        {/* 2026-12-06 ข้อ 1.4: เดิมชื่อ "ต้องจัดการ" แต่ตัวเลขคือทุกใบที่ดึงจากร้าน (ไม่ใช่งานค้าง — งานค้างอยู่แท็บ ต้องจัดส่ง) */}
+        {!demo && viewTab("todo", "ออเดอร์จากร้าน", summary?.view_total.todo, "ทุกออเดอร์ที่ดึงจากร้าน (ทุกสถานะ) · งานที่ต้องแพ็ก/ส่ง ดูแท็บ ต้องจัดส่ง")}
         {/* E2 (เจ้าของเลือก 2026-11-22): แท็บนี้โชว์เฉพาะร้านที่ยังไม่ได้ดึงจาก API (ตอนนี้ IG International · Shopee) — ร้านที่เชื่อม API แล้วซ่อนยอดจากเมล */}
         {!demo && viewTab("history", "ยอดขายจากเมล", summary?.view_total.history)}
         <div className="min-w-[180px] flex-1"><ERPInput value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="ค้นเลขออเดอร์ ชื่อลูกค้า หรือชื่อสินค้า/รหัส SKU" leftIcon={<Icon value="i:search" />} /></div>
@@ -500,7 +519,7 @@ function PlatformOrdersInner() {
       {view === "history" && <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"><Icon value="i:mail" className="mr-1" />ยอดขายที่อ่านจากอีเมลแจ้งของ Shopee/Lazada — ร้านส่งของไปแล้วผ่าน Seller Centre จึงดูได้อย่างเดียว (ไม่นับเป็นงานที่ต้องจัดส่ง ไม่ตัดสต๊อกจากหน้านี้)</p>}
 
       {error ? <ErrorState title={error} onRetry={() => void load()} /> : (
-        <MiniTable rows={rows} columns={cols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์"
+        <MiniTable rows={rows} columns={cols} rowKey={(o) => o.id} hideSearch dense countUnit="ออเดอร์" stickyHeader="page"
           layout={isPhone ? "cards" : "table"} renderCard={(o) => <OrderCard o={o} fresh={justBooked.has(o.id)} platform={o.platform_id ? pf.get(o.platform_id) ?? null : null} onArrange={canManage && view === "todo" ? (id) => setArrangeIds([id]) : undefined} risk={risks.get(o.id)} />}
           selectable={view === "todo"} selected={sel} onSelectedChange={setSel} onRowClick={(o) => openOrder(o.id)}
           emptyText={loading ? "กำลังโหลด…" : card === "todo" && view === "todo" && !demo ? "ไม่มีออเดอร์ที่ต้องจัดส่ง — ออเดอร์จะเข้ามาเองเมื่อเชื่อม Shopee แล้ว (ลองกด โหมดทดลอง เพื่อดูตัวอย่าง)" : "ไม่มีออเดอร์ในกลุ่มนี้"} />

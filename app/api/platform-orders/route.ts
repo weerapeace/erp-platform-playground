@@ -36,6 +36,7 @@ import { printSummaryOf } from "@/lib/print-log-server";
 import { markConvReturning } from "@/lib/chat/store";
 import { explodeOrderItemsForPrint } from "@/lib/sku-set-server";
 import { riskyOrderIds } from "@/lib/risky-buyers-server";
+import { loadSkuStock } from "@/lib/sku-stock";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -104,7 +105,8 @@ function applyFilters(q: any, p: ListParams) {
   if (p.status && isPlatformOrderStatus(p.status)) q = q.eq("status", p.status);
   if (p.unpaid) q = q.neq("status", "cancelled").in("platform_status", UNPAID_PS);
   if (p.riskyIds) q = q.in("id", p.riskyIds.length ? p.riskyIds : ["00000000-0000-0000-0000-000000000000"]);
-  if (p.urgent) q = q.in("status", OPEN_STATUSES).or("carrier.ilike.*instant*,carrier.ilike.*same*day*,carrier.ilike.*express*delivery*,carrier.ilike.*ส่งด่วน*");
+  // ส่งด่วน = Instant เท่านั้น (เจ้าของสั่ง 2026-12-06 · ตรงกับ isUrgentCarrier + เตือนในสถานีแพ็ค)
+  if (p.urgent) q = q.in("status", OPEN_STATUSES).ilike("carrier", "%instant%");
   // ต้องลงมือ = ยังไม่ส่ง/ไม่ยกเลิก และผู้ซื้อจ่ายแล้ว (ตรงกับ needsAction · TikTok ON_HOLD = ผู้ซื้อยังยกเลิกได้ ยังไม่นับ)
   if (p.active) q = q.in("status", OPEN_STATUSES).or(`platform_status.is.null,platform_status.not.in.(${NOT_ACTIVE_PS})`);
   const s = cleanQ(p.q);
@@ -315,8 +317,23 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     orderItemsWithMedia(admin, ids).catch(() => new Map()),   // คอลัมน์สินค้า — พลาด = แสดงรายการโดยไม่มีสินค้า
     printSummaryOf(admin, "po_pick", ids), printSummaryOf(admin, "po_pack", ids), printSummaryOf(admin, "po_label", ids),   // ป้ายเอกสารใต้เลขออเดอร์
   ]);
+  // คอลัมน์สต๊อก (2026-12-06 ภาคผนวกข้อ 1.5): ยอดพร้อมใช้จากคลังกลาง (lib/sku-stock) ของทุกรายการในออเดอร์ — แทน "ตัดสต๊อกแล้ว" ที่ไม่มีใบไหนใช้
+  const stockMap = await loadSkuStock(admin, [...media.values()].flat().map((m) => m.stock_sku_id ?? "").filter(Boolean)).catch(() => new Map());
+  const stockOf = (items: { qty: number; stock_sku_id?: string | null }[]): PlatformOrderRow["stock"] => {
+    if (!items.length) return null;
+    let known = 0, short = 0, minLeft: number | null = null;
+    for (const it of items) {
+      const s = it.stock_sku_id ? stockMap.get(it.stock_sku_id) : undefined;
+      if (!s) continue;
+      known += 1;
+      const left = s.onHand - s.reserved;
+      if (left < it.qty) short += 1;
+      minLeft = minLeft == null ? left : Math.min(minLeft, left);
+    }
+    return { state: known === 0 ? "nodata" : short > 0 ? "short" : known < items.length ? "partial" : "ok", min: minLeft };
+  };
   return NextResponse.json({
-    orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
+    orders: listRows.map((r) => ({ ...r, ...productSummary(media.get(r.id) ?? []), stock: stockOf(media.get(r.id) ?? []), docs: { pick: pk.has(r.id), pack: pc.has(r.id) || !!r.packed_at, label: lb.has(r.id) } })),
     total: list.count ?? 0, page, page_size: size,
     summary: { by_status: by, todo, late, today, invoice_requested: invReq, booked, view_total: { todo: viewTodo, history: viewHist }, brand_cards: brandCards, unpaid: unpaidN, urgent: urgentN, arrange_need: arrangeNeed, to_print: toPrint, risky: riskyN },
     error: null,

@@ -37,12 +37,65 @@ export type PlatformOrderRow = {
   /** ตัวเลือกจัดส่งของร้าน (TikTok เช่น Next-day delivery) — ป้ายใต้แถว */
   delivery_option?: string | null;
   docs?: { pick: boolean; pack: boolean; label: boolean };
+  /** สต๊อกคลังกลางของสินค้าในออเดอร์ (lib/sku-stock · 2026-12-06): ok พอทุกรายการ · short มีรายการไม่พอ · partial รู้ยอดบางรายการ · nodata ยังไม่มียอด · min = คงเหลือน้อยสุด */
+  stock?: { state: "ok" | "short" | "partial" | "nodata"; min: number | null } | null;
 };
 
 // ---- ตาราง/หน้ารายละเอียดแบบ Zort (เจ้าของเลือก 2026-11-23) — pure · มีเทสต์ ----
-/** ส่งด่วน (Instant / Same day / ส่งด่วน) — ดูจากชื่อขนส่ง */
-export const URGENT_CARRIER_RE = /instant|same.?day|express.?delivery|express.?2h|ส่งด่วน|ภายใน.?2.?ชม/i;   // Shopee "Express Delivery (SPX/SHP Food)" = ส่งด่วนในวัน · "SPX Express" เฉย ๆ = ส่งธรรมดา
+/**
+ * ส่งด่วน = Instant Delivery (แพ็กภายใน 2 ชม.) เท่านั้น — เจ้าของสั่ง 2026-12-06 (สเปก 6 ธ.ค. ภาคผนวกข้อ 1.4) ให้ตรงกับเตือนในสถานีแพ็ค (lib/packing-urgent isAlarmCarrier)
+ *   ข้อมูลจริง: Shopee "Instant Delivery - ส่งทันที (แพ็ก 2 ชั่วโมง)" ส่งภายใน = สั่ง+2 ชม. · "Express Delivery (SPX)" ส่งภายใน ~1.5 วัน (ไม่ใช่ด่วน)
+ *   คำ [ส่งด่วนฟรี] ในชื่อสินค้า = คำโฆษณาของร้าน ไม่นับ (ดูจากขนส่งเท่านั้น) · ตัวกรอง API = carrier ilike *instant* (app/api/platform-orders)
+ */
+export const URGENT_CARRIER_RE = /instant/i;
 export const isUrgentCarrier = (carrier: string | null | undefined) => URGENT_CARRIER_RE.test(String(carrier ?? ""));
+
+/**
+ * ชื่อขนส่ง/ตัวเลือกจัดส่งจากร้าน (อังกฤษ) → ภาษาไทยสั้น ๆ + บอกว่าเป็น Instant ไหม (2026-12-06 ภาคผนวกข้อ 1.3)
+ *   ไม่รู้จัก = คืนชื่อเดิม (ไม่เดา) · ค่าว่าง = null
+ */
+export function carrierLabelTh(carrier: string | null | undefined): { label: string; instant: boolean } | null {
+  const raw = String(carrier ?? "").trim();
+  if (!raw) return null;
+  const c = raw.toLowerCase();
+  if (/instant/.test(c)) return { label: "Instant ส่งทันที (แพ็กใน 2 ชม.)", instant: true };
+  // Lazada "Pickup: LEX TH, Delivery: Flash TH TAP" → "LEX รับ → Flash ส่ง"
+  const lz = raw.match(/pickup:\s*([^,]+),\s*delivery:\s*(.+)$/i);
+  if (lz) {
+    const short = (s: string) => s.replace(/\bTH\b|\bTAP\b|-|\bThailand\b/gi, " ").replace(/\s+/g, " ").trim();
+    const a = short(lz[1]), b = short(lz[2]);
+    return { label: a === b ? a : `${a} รับ → ${b} ส่ง`, instant: false };
+  }
+  if (/express delivery.*shp food|shopeefood|shp food/.test(c)) return { label: "ShopeeFood ส่งเร็ว (ไม่ใช่ Instant)", instant: false };
+  if (/express delivery/.test(c)) return { label: /spx/.test(c) ? "SPX ส่งเร็ว (ไม่ใช่ Instant)" : "ส่งเร็ว (ไม่ใช่ Instant)", instant: false };
+  if (/next.?day/.test(c)) return { label: "ถึงวันถัดไป (ไม่ใช่ Instant)", instant: false };
+  if (/same.?day/.test(c)) return { label: "ถึงภายในวัน (ไม่ใช่ Instant)", instant: false };
+  if (/standard delivery bulky/.test(c)) return { label: "ส่งของชิ้นใหญ่", instant: false };
+  if (/bulky/.test(c)) return { label: `${raw.replace(/\s*(express\s*)?bulky.*$/i, "").trim()} (ชิ้นใหญ่)`, instant: false };
+  if (/spx express.*จุดบริการ/i.test(raw)) return { label: "SPX · ผู้ซื้อรับที่จุดบริการ", instant: false };
+  if (/^spx express$/.test(c)) return { label: "SPX ส่งธรรมดา", instant: false };
+  if (/standard (delivery|shipping)/.test(c)) return { label: "ส่งธรรมดา", instant: false };
+  if (/^flash express( thailand)?$/.test(c)) return { label: "Flash ส่งธรรมดา", instant: false };
+  if (/^lex th$/.test(c)) return { label: "LEX ส่งธรรมดา", instant: false };
+  return { label: raw, instant: false };
+}
+
+/**
+ * สถานะบนร้าน "ที่ต้องโชว์เพิ่ม" ใต้ป้ายสถานะ (2026-12-06 ภาคผนวกข้อ 1.6) — ความหมายเดียวกับสถานะในระบบ = null (ไม่ขึ้นซ้ำ)
+ *   เช่น ต้องจัดส่ง + บนร้าน "ที่ต้องจัดส่ง" = ไม่ขึ้น · ต้องจัดส่ง + "รอขนส่งมารับ" = ขึ้น · มีคำเตือน (ยังไม่จ่าย/ขอยกเลิก) = ขึ้นเสมอ
+ */
+export function platformStatusExtra(status: string | null | undefined, platformStatus: string | null | undefined): string | null {
+  if (!platformStatus) return null;
+  const label = platformStatusLabel(platformStatus);
+  if (platformStatusWarning(platformStatus)) return label;
+  const same: Record<string, RegExp> = {
+    new: /^(ที่ต้องจัดส่ง|ต้องจัดส่ง)$/,
+    packed: /^แพ็กแล้ว$/,
+    shipped: /^(ส่งแล้ว|สำเร็จ|ส่งถึงแล้ว)$/,
+    cancelled: /^ยกเลิก(แล้ว)?$/,
+  };
+  return same[String(status ?? "")]?.test(label) ? null : label;
+}
 
 /**
  * ยอดเงินของออเดอร์แบบ Zort (หน้ารายละเอียด › การชำระเงิน) จากข้อมูลที่ดึงมากับออเดอร์ — pure · มีเทสต์ (เจ้าของขอ 2026-11-23 "มีของ Lazada, TikTok ด้วย")

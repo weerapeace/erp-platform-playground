@@ -51,6 +51,8 @@ export type OrderItemMedia = {
   id: string; order_id: string; sku_code: string | null; name: string | null; qty: number; price: number | null;
   matched_sku_id: string | null; matched_parent_sku_id: string | null;
   image_key: string | null; color: string | null; box_name: string | null; weight_g: number | null;
+  /** SKU ที่ใช้โชว์รูป/สต๊อก (รวมตัวที่เดาจากรหัสร้าน — ไม่ได้บันทึกการจับคู่) · null = ไม่รู้ว่าเป็น SKU ไหน */
+  stock_sku_id?: string | null;
 };
 
 const CHUNK = 150;
@@ -99,6 +101,7 @@ export async function orderItemsWithMedia(admin: Admin, orderIds: string[]): Pro
       color: sku?.color_th || sku?.color || null,
       box_name: par?.parcel_size_id ? boxName.get(par.parcel_size_id) ?? null : null,
       weight_g: par?.weight_g ? Number(par.weight_g) : null,
+      stock_sku_id: sku?.id ?? null,
     };
     (out.get(i.order_id) ?? out.set(i.order_id, []).get(i.order_id)!).push(row);
   }

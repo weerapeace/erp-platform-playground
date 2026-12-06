@@ -22,7 +22,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { formatDateTime } from "@/lib/date";
 import {
-  PAYMENT_STATE_META, SHIP_DUE_LABEL, isUrgentCarrier, orderMoney, paymentState, platformStatusLabel, platformStatusWarning, shipDue,
+  PAYMENT_STATE_META, SHIP_DUE_LABEL, carrierLabelTh, isUrgentCarrier, orderMoney, paymentState, platformStatusExtra, platformStatusWarning, shipDue,
   type PlatformOrderItemRow,
 } from "@/lib/platform-order-status";
 import { manualChannelLabel } from "@/lib/order-shipping";
@@ -113,6 +113,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
   const warn = platformStatusWarning(pStatus);
   const due = shipDue({ status: order.status, ship_by_at: (order.ship_by_at as string | null) ?? null });
   const carrier = (order.carrier as string | null) ?? null;
+  const carrierTh = carrierLabelTh(carrier);   // ชื่อขนส่งภาษาไทย (2026-12-06 ภาคผนวกข้อ 1.3)
+  const pExtra = platformStatusExtra(order.status, pStatus);   // สถานะบนร้านที่บอกอะไรเพิ่ม (ไม่ขึ้นซ้ำ · ข้อ 1.6)
   const pay = PAYMENT_STATE_META[paymentState({ status: order.status, platform_status: pStatus, cod_amount: Number(order.cod_amount) || 0 })];
   const printUrl = (kind: string) => `/print/platform-orders?kind=${kind}&ids=${encodeURIComponent(order.id)}`;
   const channel = order.platform_code
@@ -155,8 +157,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
             <StatusChip s={order.status} />
-            {pStatus && <span className="rounded-full border border-slate-200 px-2 py-0.5 text-slate-600">บนร้าน: {platformStatusLabel(pStatus)}</span>}
-            {isUrgentCarrier(carrier) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-700"><Icon value="i:bolt" className="mr-0.5" />{carrier}</span>}
+            {pExtra && <span className="rounded-full border border-slate-200 px-2 py-0.5 text-slate-600">บนร้าน: {pExtra}</span>}
+            {isUrgentCarrier(carrier) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-rose-700" title={carrier ?? undefined}><Icon value="i:bolt" className="mr-0.5" />{carrierTh?.label ?? carrier}</span>}
             {due !== "none" && due !== "later" && <span className={`rounded-full px-2 py-0.5 ${due === "late" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800"}`}>{SHIP_DUE_LABEL[due]}</span>}
             <span className={`rounded-full px-2 py-0.5 ${PAY_TONE[pay.tone]}`}>{pay.label}</span>
           </div>
@@ -203,7 +205,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
                 { key: "no", header: "#", width: "2rem", cell: (it) => <span className="text-xs text-slate-400">{items.indexOf(it) + 1}</span> },
                 { key: "product", header: "สินค้า", width: "minmax(220px, 1fr)", cell: (it) => (
                   <div className="flex gap-2">
-                    <HoverImage url={r2ImageUrl(it.image_key ?? null, 600)} size={40} previewSize={300} rounded="rounded-md" fallback="" />
+                    {it.image_key ? <HoverImage url={r2ImageUrl(it.image_key, 600)} size={40} previewSize={300} rounded="rounded-md" fallback="" />
+                      : <span title="สินค้านี้ยังไม่มีรูปในระบบ — เพิ่มรูปที่หน้าสินค้า" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400"><Icon value="i:photo-off" /></span>}
                     <div className="min-w-0 text-xs text-slate-800">
                       <div className="font-mono text-sky-700">{it.sku_code || "—"}{!it.matched_sku_id && !it.matched_parent_sku_id && <span className="ml-1 font-sans text-[10px] text-rose-500">ยังไม่จับคู่สินค้า</span>}</div>
                       <div className="truncate" title={it.name ?? undefined}>{it.name || "—"}</div>
@@ -234,8 +237,8 @@ export function OrderDetailView({ id, layout = "page", onChanged }: { id: string
             <Box icon="i:truck" title="การจัดส่ง">
               <KV rows={[
                 ["ต้องส่งภายใน", order.ship_by_at ? formatDateTime(order.ship_by_at) : "—"],
-                ["ขนส่ง", carrier ?? "—"],
-                ...(money.delivery ? [["ตัวเลือกจัดส่ง", money.delivery] as [string, string]] : []),
+                ["ขนส่ง", carrierTh ? <span key="cr" title={carrier ?? undefined} className={carrierTh.instant ? "font-medium text-rose-700" : ""}>{carrierTh.instant && <Icon value="i:bolt" className="mr-0.5" />}{carrierTh.label}</span> : "—"],
+                ...(money.delivery ? [["ตัวเลือกจัดส่ง", carrierLabelTh(money.delivery)?.label ?? money.delivery] as [string, string]] : []),
                 ["Tracking No.", order.tracking_no ? <span key="t" className="font-mono">{String(order.tracking_no)}</span> : "—"],
                 ["เลขพัสดุร้าน", raw.shopee?.packages?.[0]?.package_number ?? (order.package_no ? String(order.package_no) : "—")],
                 ["แพ็กเสร็จ", order.packed_at ? `${formatDateTime(order.packed_at)}${order.packed_by_name ? ` · ${order.packed_by_name}` : ""}` : "—"],
