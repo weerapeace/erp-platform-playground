@@ -6,9 +6,14 @@
  * จัดเล่มเป็น "ชั้น" ตามชุด/ซีรีส์ เรียงตามเล่มที่ · กดที่ปกเพื่อเปิดรายละเอียด/แก้ไข
  * ข้อมูลมาจาก API กลาง /api/master-v2/book_library (ไม่ยิง Supabase ตรง)
  * รายละเอียด/ฟอร์มใช้ของกลาง MasterRecordDrawer ตัวเดียวกับหน้าตาราง — แก้ที่เดียวเหมือนกันทั้งสองมุมมอง
+ *   หน้าดู = components/book-library/book-detail-view (ปกใหญ่ ไม่มีแท็บ) · ◀ ▶ = navIds ตามลำดับชั้น · ลำดับ/เปิดเล่มฝากไว้ที่ lib/book-nav-store
+ * 🗑 โหมดลบปก: ปุ่มบนหัว → ติ๊กปก (Shift = เป็นช่วง · "เลือกทั้งชุด") → ลบทีเดียว (รูปใน R2 ยังเก็บ · ย้อนกลับได้ทั้งรอบ · audit ทุกเล่ม)
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ConfirmDialog } from "@/components/modal";
+import { useSelectMode } from "@/components/select-mode";
+import { clearBookNav, onBooksChanged, setBookNav } from "@/lib/book-nav-store";
 import dynamic from "next/dynamic";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { usePermission, AccessDenied } from "@/components/auth";
@@ -124,7 +129,7 @@ const volumeOrder = (v: string) => {
  * ghostKey = ปกชั่วคราว: เล่มที่ยังไม่มีปก โชว์ปกเล่มแรกของชุดแบบจาง ๆ + เลขเล่ม (แค่โชว์ ไม่บันทึก)
  * onChangeCover = ปุ่ม "เปลี่ยนปก" มุมขวาบน (ชี้เมาส์ถึงเห็น · มือถือเห็นตลอด)
  */
-function Cover({ book, ghostKey, onChangeCover }: { book: Book; ghostKey?: string | null; onChangeCover?: () => void }) {
+function Cover({ book, ghostKey, onChangeCover, picking, picked }: { book: Book; ghostKey?: string | null; onChangeCover?: () => void; picking?: boolean; picked?: boolean }) {
   const src = r2ImageUrl(book.cover_r2_key, 220);
   const ghost = !src && ghostKey ? r2ImageUrl(ghostKey, 220) : null;
   const st = getStatusStyle(book.status, "book_library");
@@ -148,7 +153,12 @@ function Cover({ book, ghostKey, onChangeCover }: { book: Book; ghostKey?: strin
         {/* สันหนังสือจาง ๆ ให้ดูเป็นเล่มจริง */}
         <div className="absolute inset-y-0 left-0 w-1.5 bg-black/15" />
         <span className={`absolute top-1 left-2.5 w-2 h-2 rounded-full ${st.dot} ring-1 ring-white`} title={st.label} />
-        {onChangeCover && (
+        {picking && book.cover_r2_key && (
+          <span className={`absolute inset-0 ${picked ? "ring-4 ring-inset ring-rose-500 bg-rose-500/20" : ""}`}>
+            <span className={`absolute top-1 right-1 w-5 h-5 rounded border flex items-center justify-center text-xs font-bold ${picked ? "bg-rose-600 border-rose-600 text-white" : "bg-white/90 border-slate-300 text-transparent"}`}>✓</span>
+          </span>
+        )}
+        {onChangeCover && !picking && (
           <button type="button" onClick={(e) => { e.stopPropagation(); onChangeCover(); }}
             title={book.cover_r2_key ? "เปลี่ยนปก — หาเองจากร้าน แล้วลากรูป / วางลิงก์" : "เติมปก — หาเองจากร้าน แล้วลากรูป / วางลิงก์"}
             className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-white/90 text-[10px] text-slate-700 shadow ring-1 ring-black/10 hover:bg-white sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100">
@@ -199,8 +209,9 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
   const { view: display, setView: setDisplay, saveDefault: saveDisplay } = useViewPref<Display>("book_library_shelf_display", DISPLAYS, "covers");
   const goDisplay = useCallback((d: Display) => { setDisplay(d); void saveDisplay(d); }, [setDisplay, saveDisplay]);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError(null);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
+    setError(null);
     try {
       const res = await apiFetch("/api/master-v2/book_library?limit=2000");
       const j = await res.json();
@@ -212,6 +223,8 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
     setLoading(false);
   }, []);
   useEffect(() => { load(); }, [load]);
+  // หน้าดูหนังสือเปลี่ยน/ลบปก หรือแก้ช่อง → โหลดชั้นใหม่แบบเงียบ (ไม่กระพริบ)
+  useEffect(() => onBooksChanged(() => void load({ silent: true })), [load]);
 
   /**
    * หารูปปกให้เล่มที่ยังไม่มีปก — ยิงทีละเล่ม (ไม่ยิงรัวพร้อมกัน กันโดนจำกัดจาก Google
@@ -344,6 +357,45 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
 
   const shown = shelves.reduce((n, s) => n + s.books.length, 0);
 
+  // ◀ ▶ ในรายละเอียด = ตามลำดับที่เห็นบนชั้น (ชุด → เลขเล่ม)
+  const navOrder = useMemo(() => shelves.flatMap((sh) => sh.books.map((b) => b.id)), [shelves]);
+  // เปิดเล่มอื่นจากหน้าดู (แถวปกในชุด / ปัดที่ปก) — drawer กลางอ่านเล่มที่เปิดครั้งเดียวตอนเริ่ม → เปลี่ยน key ให้เปิดใหม่ที่เล่มนั้น
+  const [drawerKey, setDrawerKey] = useState(0);
+  useEffect(() => {
+    setBookNav({ books, order: navOrder, open: (id: string) => { setCreating(false); setOpenId(id); setDrawerKey((k) => k + 1); } });
+  }, [books, navOrder]);
+  useEffect(() => () => clearBookNav(), []);
+
+  // 🗑 โหมดลบปก
+  const [coverDel, setCoverDel] = useState(false);
+  const [delSel, setDelSel] = useState<Set<string>>(new Set());
+  const [delAsk, setDelAsk] = useState(false);
+  const [delBusy, setDelBusy] = useState(false);
+  const delOrder = useMemo(() => shelves.flatMap((sh) => sh.books.filter((b) => b.cover_r2_key).map((b) => b.id)), [shelves]);
+  const delSm = useSelectMode({ order: delOrder, selected: delSel, onChange: setDelSel, enabled: coverDel });
+  const leaveDel = useCallback(() => { setCoverDel(false); setDelSel(new Set()); }, []);
+  const coverPost = useCallback(async (body: unknown) => {
+    const res = await apiFetch("/api/book-library/set-cover", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return (await res.json().catch(() => ({ error: `HTTP ${res.status}` }))) as { error?: string | null; removed?: { id: string; before: { cover_r2_key: string } }[]; restored?: number };
+  }, []);
+  const doRemoveCovers = useCallback(async () => {
+    const ids = [...delSel];
+    if (ids.length === 0) return;
+    setDelBusy(true);
+    const j = await coverPost({ op: "remove", ids });
+    setDelBusy(false); setDelAsk(false);
+    if (j.error) { toast.error(j.error); return; }
+    const items = j.removed ?? [];
+    leaveDel();
+    await load({ silent: true });
+    toast.undo(`ลบปก ${items.length} เล่มแล้ว`, async () => {
+      const u = await coverPost({ op: "undo_many", items });
+      if (u.error) toast.error(u.error); else toast.success(`คืนปก ${u.restored ?? items.length} เล่มแล้ว`);
+      await load({ silent: true });
+    }, { ms: 15000 });
+  }, [delSel, coverPost, toast, leaveDel, load]);
+  const disp: Display = coverDel ? "covers" : display;
+
   if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
 
   return (
@@ -381,6 +433,11 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                   className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-50">
                   🔄 หาปกใหม่ทั้งหมด
                 </button>
+              )}
+              {books.some((b) => b.cover_r2_key) && (
+                <button onClick={() => (coverDel ? leaveDel() : setCoverDel(true))}
+                  title="เลือกปกที่จะลบ — ติ๊กทีละเล่ม / Shift = เป็นช่วง / เลือกทั้งชุด (ย้อนกลับได้)"
+                  className={`h-9 px-4 text-sm font-medium rounded-lg border ${coverDel ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>🗑 ลบปก</button>
               )}
               <button onClick={() => setSeriesOpen(true)}
                 className="h-9 px-4 text-sm font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">📚 เพิ่มทั้งชุด</button>
@@ -424,6 +481,17 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
           </div>
         </div>
 
+        {coverDel && (
+          <div className="sticky top-2 z-20 mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800 shadow-sm">
+            <b className="font-semibold">🗑 โหมดลบปก</b>
+            <span className="flex-1 min-w-[12rem] text-xs">{delSel.size ? `เลือกแล้ว ${delSel.size} เล่ม` : "กดที่ปกเพื่อติ๊ก · Shift+กด = เลือกเป็นช่วง · \"เลือกทั้งชุด\" ที่หัวชุด"} · ลบแล้วย้อนกลับได้</span>
+            <button onClick={() => setDelSel(new Set(delOrder))} className="h-8 px-3 text-xs rounded-md border border-rose-200 bg-white hover:bg-rose-100">เลือกทั้งหมด ({delOrder.length})</button>
+            {delSel.size > 0 && <button onClick={() => setDelSel(new Set())} className="h-8 px-3 text-xs rounded-md border border-rose-200 bg-white hover:bg-rose-100">ล้าง</button>}
+            <button onClick={() => setDelAsk(true)} disabled={delSel.size === 0} className="h-8 px-3 text-xs font-medium rounded-md bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40">ลบปก {delSel.size} เล่ม</button>
+            <button onClick={leaveDel} className="h-8 px-3 text-xs rounded-md border border-rose-200 bg-white hover:bg-rose-100">ออก</button>
+          </div>
+        )}
+
         {/* ชั้นหนังสือ */}
         {loading ? (
           <div className="py-20 text-center text-slate-400">กำลังโหลด…</div>
@@ -432,7 +500,7 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
             <div className="text-4xl mb-2">⚠️</div>
             <div className="text-slate-700 font-medium">โหลดข้อมูลไม่สำเร็จ</div>
             <div className="text-sm text-slate-400 mt-1">{error}</div>
-            <button onClick={load} className="mt-4 h-9 px-4 text-sm rounded-lg border border-slate-200 hover:bg-slate-50">ลองใหม่</button>
+            <button onClick={() => void load()} className="mt-4 h-9 px-4 text-sm rounded-lg border border-slate-200 hover:bg-slate-50">ลองใหม่</button>
           </div>
         ) : shown === 0 ? (
           <div className="py-16 text-center">
@@ -445,10 +513,10 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
             </div>
           </div>
         ) : (
-          <div className={display === "list" ? "space-y-1.5" : "space-y-8"}>
+          <div className={disp === "list" ? "space-y-1.5" : "space-y-8"}>
             {shelves.map((sh) => (
-              <div key={sh.key} className={display === "list" ? "rounded-lg border border-slate-200 bg-white px-2.5 py-2" : undefined}>
-                <div className={`flex flex-wrap items-baseline gap-x-2 ${display === "list" ? "gap-y-0.5 mb-1.5" : "gap-y-1 mb-2"}`}>
+              <div key={sh.key} className={disp === "list" ? "rounded-lg border border-slate-200 bg-white px-2.5 py-2" : undefined}>
+                <div className={`flex flex-wrap items-baseline gap-x-2 ${disp === "list" ? "gap-y-0.5 mb-1.5" : "gap-y-1 mb-2"}`}>
                   {/* กดชื่อชุด = จัดการทั้งชุด (เปลี่ยนชื่อ / จบหรือยัง / เพิ่ม-ลดจำนวนเล่ม / เล่มพิเศษ) */}
                   {canEdit && sh.key !== NO_SERIES ? (
                     <button onClick={() => setEditSeries(sh.key)} title="จัดการทั้งชุด — เปลี่ยนชื่อ / จบหรือยัง / เพิ่ม-ลดจำนวนเล่ม"
@@ -460,6 +528,14 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                     <h2 className="text-sm font-semibold text-slate-700">{sh.label}</h2>
                   )}
                   {sh.labelEn && <span className="text-xs text-slate-400 italic">({sh.labelEn})</span>}
+                  {coverDel && sh.books.some((b) => b.cover_r2_key) && (() => {
+                    const ids = sh.books.filter((b) => b.cover_r2_key).map((b) => b.id);
+                    const all = ids.every((id) => delSel.has(id));
+                    return (
+                      <button onClick={() => setDelSel((cur) => { const n = new Set(cur); for (const id of ids) { if (all) n.delete(id); else n.add(id); } return n; })}
+                        className="text-[11px] px-2 py-0.5 rounded border border-rose-200 text-rose-700 bg-white hover:bg-rose-50">{all ? "เอาออกทั้งชุด" : `เลือกทั้งชุด (${ids.length})`}</button>
+                    );
+                  })()}
                   <span className="text-xs text-slate-400">{sh.books.length} เล่ม</span>
                   {SERIES_BADGE[sh.seriesStatus] && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded border ${SERIES_BADGE[sh.seriesStatus].cls}`}>
@@ -523,7 +599,7 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                   </div>
                 )}
 
-                {display === "list" ? (
+                {disp === "list" ? (
                   /* รายชื่อแบบย่อ — เลขเล่มที่มี (สีตามสถานะ) + เล่มที่ขาด (กรอบประ) กดที่เลขเพื่อเปิด/แก้เล่มนั้น */
                   <div className="flex flex-wrap gap-[3px]">
                     {sh.books.map((b) => {
@@ -552,8 +628,9 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
                   <>
                     <div className="flex flex-wrap gap-x-4 gap-y-3 items-end pb-3">
                       {sh.books.map((b) => (
-                        <div key={b.id} onClick={() => setOpenId(b.id)}>
-                          <Cover book={b} ghostKey={sh.progress?.ghostKey}
+                        <div key={b.id} className={coverDel && !b.cover_r2_key ? "opacity-40" : undefined}
+                          onClick={(e) => { if (coverDel) { if (b.cover_r2_key) delSm.pick(b.id, e); } else setOpenId(b.id); }}>
+                          <Cover book={b} ghostKey={sh.progress?.ghostKey} picking={coverDel} picked={delSel.has(b.id)}
                             onChangeCover={canEdit ? () => setFill({ queue: [b], start: 0 }) : undefined} />
                         </div>
                       ))}
@@ -589,13 +666,20 @@ export function BookShelfView({ onSwitchToTable }: { onSwitchToTable: () => void
         />
       )}
 
+      <ConfirmDialog open={delAsk} onClose={() => !delBusy && setDelAsk(false)} onConfirm={() => void doRemoveCovers()} loading={delBusy}
+        variant="danger" title={`ลบปก ${delSel.size} เล่ม?`}
+        message="เอารูปปกออกจากเล่มที่เลือก (รูปเดิมยังเก็บไว้ · กด ย้อนกลับ ในแจ้งเตือนเพื่อคืนทั้งหมดได้)"
+        confirmText={`ลบปก ${delSel.size} เล่ม`} />
+
       {(openId || creating) && (
         <MasterRecordDrawer
+          key={drawerKey}
           moduleKey="book_library"
           apiPath="book_library"
           title="คลังหนังสือ"
           icon="📚"
           recordId={creating ? null : openId}
+          navIds={navOrder}
           createTitle="เพิ่มหนังสือ"
           permissions={{ view: "books.view", create: "books.edit", edit: "books.edit" }}
           onClose={() => { setOpenId(null); setCreating(false); }}

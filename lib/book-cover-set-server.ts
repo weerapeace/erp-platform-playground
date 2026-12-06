@@ -86,3 +86,25 @@ export async function undoBookCover(admin: SupabaseClient, actor: CoverActor, id
   });
   return { ok: true };
 }
+
+/**
+ * ลบปก (เล่มเดียว/หลายเล่ม · โหมดลบปก) — แค่เอา key ออกจากเล่ม · รูปใน R2 ยังเก็บไว้ (ย้อนกลับได้ด้วย undoBookCover)
+ * คืน before ต่อเล่ม ไว้ทำปุ่ม "ย้อนกลับ" ทั้งรอบ · audit ทุกเล่ม (via book-cover-remove)
+ */
+export async function removeBookCovers(admin: SupabaseClient, actor: CoverActor, ids: string[]): Promise<Res<{ removed: { id: string; before: { cover_r2_key: string } }[] }>> {
+  const list = [...new Set(ids.map((x) => String(x ?? "").trim()))].filter((x) => BOOK_UUID.test(x)).slice(0, 500);
+  if (list.length === 0) return { ok: false, error: "ไม่ได้เลือกเล่ม" };
+  const { data, error } = await admin.from("book_library").select("id, cover_r2_key").in("id", list);
+  if (error) return { ok: false, error: error.message };
+  const rows = ((data ?? []) as { id: string; cover_r2_key: string | null }[]).filter((r) => r.cover_r2_key);
+  if (rows.length === 0) return { ok: true, removed: [] };
+  const { error: upErr } = await admin.from("book_library").update({ cover_r2_key: null, updated_at: new Date().toISOString() }).in("id", rows.map((r) => r.id));
+  if (upErr) return { ok: false, error: upErr.message };
+  for (const r of rows) {
+    await writeAudit(admin, {
+      ...actor, action: "update", entityType: "book_library", entityId: r.id,
+      metadata: { via: "book-cover-remove", changes: auditDiff({ cover_r2_key: r.cover_r2_key }, { cover_r2_key: null }) },
+    });
+  }
+  return { ok: true, removed: rows.map((r) => ({ id: r.id, before: { cover_r2_key: r.cover_r2_key as string } })) };
+}

@@ -19,7 +19,14 @@ const MaterialDetailView = nextDynamic(
   { ssr: false, loading: () => <div className="py-10 text-center text-sm text-slate-400">⏳</div> },
 );
 
+const BookDetailView = nextDynamic(
+  () => import("@/components/book-library/book-detail-view").then((m) => m.BookDetailView),
+  { ssr: false, loading: () => <div className="py-10 text-center text-sm text-slate-400">⏳</div> },
+);
+
 export const RECORD_DETAIL_VIEWS: Record<string, (ctx: DetailViewCtx) => React.ReactNode> = {
   // 🧵 วัสดุ (หน้าวัสดุบนเว็บร้าน) — เจ้าของเลือกแบบร่าง 2026-10-17
   product_materials: (ctx) => <MaterialDetailView ctx={ctx} />,
+  // 📚 คลังหนังสือ — ไม่มีแท็บ ปกใหญ่ซ้าย แก้ในที่ · เจ้าของเลือกแบบร่าง 2026-12-06
+  book_library: (ctx) => <BookDetailView ctx={ctx} />,
 };
