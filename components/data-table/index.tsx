@@ -76,6 +76,8 @@ declare module "@tanstack/react-table" {
     summary?: "sum" | "count" | ((rows: unknown[]) => React.ReactNode);
     /** "image" = แสดงค่าเป็น thumbnail รูป + hover ขยาย */
     type?: "image";
+    /** คำอธิบายหัวคอลัมน์ภาษาคน — โชว์ไอคอน ? ข้างชื่อคอลัมน์ ชี้/แตะดูได้ (สเปก 6 ธ.ค. สต๊อกออนไลน์ ข้อ 2) */
+    help?: string;
   }
 }
 
@@ -346,6 +348,8 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   exportFilename?: string;
   /** entity_type สำหรับ audit log การ export — ถ้าไม่ระบุจะใช้ exportFilename */
   exportEntityType?: string;
+  /** คอลัมน์ที่ส่งออกเสมอแม้ไม่ได้โชว์ในตาราง (เช่น ยอดแต่ละร้านที่พับเก็บไว้) — key = ชื่อช่องในข้อมูลแถว */
+  exportExtraColumns?: { key: string; header: string }[];
   /** function check permission (จาก useAuth.can) — ใช้กรอง column ที่ user ไม่มีสิทธิ์ดูตอน export */
   canCheck?: (perm: string) => boolean;
   /** field ที่อนุญาตให้แก้แบบ bulk — ถ้าระบุจะมีปุ่ม "แก้หลายรายการ" */
@@ -529,6 +533,7 @@ export function DataTable<T extends Record<string, unknown>>({
   fieldRegistry = [],
   exportFilename = "export",
   exportEntityType,
+  exportExtraColumns,
   canCheck,
   bulkEditFields = [],
   onBulkEdit,
@@ -1539,6 +1544,7 @@ export function DataTable<T extends Record<string, unknown>>({
     });
     // ใส่คอลัมน์ ID ไว้บนสุดเสมอ → Export ออกไปแก้แล้วนำเข้ากลับ (อัปเดตด้วย ID) ได้
     if (!mapped.some(m => m.key === "id")) mapped.unshift({ key: "id", header: "ID", permission: undefined });
+    for (const x of exportExtraColumns ?? []) if (!mapped.some(m => m.key === x.key)) mapped.push({ key: x.key, header: x.header, permission: undefined });
     return mapped;
   };
   // server mode: ดึง "ทุกแถวที่ตรงตัวกรอง" ข้ามหน้า (ไล่ทีละ batch) — ไม่งั้น export ได้แค่หน้าปัจจุบัน
@@ -2224,6 +2230,10 @@ export function DataTable<T extends Record<string, unknown>>({
                             onClick={header.column.getToggleSortingHandler()}
                           >
                             {flexRender(header.column.columnDef.header, header.getContext())}
+                            {header.column.columnDef.meta?.help && (
+                              <span role="img" aria-label={header.column.columnDef.meta.help} title={header.column.columnDef.meta.help} onClick={e => e.stopPropagation()}
+                                className="inline-flex h-3.5 w-3.5 shrink-0 cursor-help items-center justify-center rounded-full border border-slate-300 text-[9px] font-medium normal-case text-slate-400">?</span>
+                            )}
                             {isFiltered && <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />}
                             {header.column.getCanSort() && (
                               <span className="text-slate-400 ml-0.5 flex items-center">

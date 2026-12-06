@@ -19,8 +19,9 @@ import { useAuth } from "@/components/auth";
 import { PrCreateModal, type PrCreateItem } from "@/components/pr-create-modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { toneClass } from "@/lib/tone";
 import {
-  ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, STOCK_VIEWS, FLAG_META, COVER_WARN_DAYS, deriveStock, inView, countViews, coverLabel, suggestRefillQty,
+  ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, STOCK_VIEWS, FLAG_META, COVER_WARN_DAYS, MISMATCH_TOLERANCE, deriveStock, inView, countViews, coverLabel, suggestRefillQty, centralStock, shopGaps, displayName,
   type OnlineStockRow, type StockView, type StockShop, type LowRules, type StockFlag,
 } from "@/lib/online-stock";
 import { OnlineStockDrawer } from "./sku-drawer";
@@ -50,6 +51,9 @@ type ApiResult = {
 /** แถวแบนสำหรับตาราง/ส่งออก Excel (คอลัมน์ต่อร้าน = ตัวเลขตรง ๆ) */
 type TableRow = OnlineStockRow & Record<StockShop, number | null> & {
   available: number | null;
+  /** สต๊อกกลาง = คลังออนไลน์ − จอง · null = ยังไม่ตั้งยอด */
+  central: number | null;
+  gaps: { shop: StockShop; diff: number }[]; gaps_text: string;
   ref: number | null; cover_days: number | null; flags: StockFlag[]; flags_text: string; name_text: string;
 } & Record<string, unknown>;
 
@@ -78,13 +82,18 @@ export function OnlineStockView() {
   // ลิงก์จากหน้าแรก "งานวันนี้" (ศูนย์ร้านออนไลน์): ?view=low → เปิดมาที่มุมมองนั้นเลย
   useEffect(() => {
     const v = new URLSearchParams(window.location.search).get("view");
-    if (v && STOCK_VIEWS.some((x) => x.key === v)) setView(v as StockView);
+    if (v && (v === "attention" || STOCK_VIEWS.some((x) => x.key === v))) setView(v as StockView);
   }, []);
   const [brandId, setBrandId] = useState("");
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
   const [open, setOpen] = useState<TableRow | null>(null);
   const [prItems, setPrItems] = useState<PrCreateItem[] | null>(null);
   const [resetKey, setResetKey] = useState(0);
+  // คอลัมน์ยอดแต่ละร้าน: พับเก็บไว้ก่อน มีปุ่มขยายทั้งตาราง (เจ้าของเลือกแบบ A 6 ธ.ค.) · จำในเครื่องของแต่ละคน
+  const SHOW_SHOPS_KEY = "online-stock-show-shops";
+  const [showShops, setShowShopsState] = useState(false);
+  useEffect(() => { try { setShowShopsState(localStorage.getItem(SHOW_SHOPS_KEY) === "1"); } catch { /* เปิดแบบส่วนตัว = ใช้ค่าเริ่ม */ } }, []);
+  const setShowShops = (v: boolean) => { setShowShopsState(v); try { localStorage.setItem(SHOW_SHOPS_KEY, v ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };
   const canAdjust = can("stock.adjust");
   const [adjustRows, setAdjustRows] = useState<AdjustRow[] | null>(null);
   const [transferRows, setTransferRows] = useState<AdjustRow[] | null>(null);
@@ -118,8 +127,10 @@ export function OnlineStockView() {
   const rows: TableRow[] = useMemo(() => byBrand.filter((r) => inView(view, r)).map((r) => {
     const d = deriveStock(r, data?.window_days);
     const shopVals = Object.fromEntries(ONLINE_STOCK_SHOPS.map((s) => [s, r.shops[s] ? r.shops[s]!.stock : null])) as Record<StockShop, number | null>;
-    return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
-      flags_text: d.flags.map((f) => FLAG_META[f].label).join(", "), name_text: [r.name, r.color].filter(Boolean).join(" · ") };
+    const gaps = shopGaps(r);
+    return { ...r, ...shopVals, available: r.erp == null ? null : r.erp - r.pending, central: centralStock(r), gaps,
+      gaps_text: gaps.map((g) => `${STOCK_SHOP_LABEL[g.shop]} ${g.diff > 0 ? "+" : ""}${g.diff}`).join(", "), ref: d.ref, cover_days: d.coverDays == null ? null : Math.floor(d.coverDays), flags: d.flags,
+      flags_text: d.flags.map((f) => FLAG_META[f].label).join(", "), name_text: displayName(r) };
   }), [byBrand, view, data]);
   // ?sku=<sku_id> → เปิดลิ้นชัก SKU นั้นทันทีหลังโหลด (ทางลัด "ดูสต๊อก" จากหน้าสินค้าที่ขายได้) · ครั้งเดียว
   const skuLinked = useRef(false);
@@ -150,6 +161,8 @@ export function OnlineStockView() {
       return <span title={c && c.listings > 1 ? `ลงไว้ ${c.listings} รายการ (โชว์ค่ามากสุด)` : undefined}><StockCell v={c ? c.stock : undefined} lowAt={row.original.low_at} />{c && c.listings > 1 && <span className="ml-0.5 text-[10px] text-slate-400">×{c.listings}</span>}</span>;
     },
   });
+  const hasFg = rows.some((r) => (r.fg ?? 0) !== 0);
+  const hasBin = rows.some((r) => !!r.bin);
   const columns: ColumnDef<TableRow>[] = [
     {
       id: "code", accessorKey: "code", header: "สินค้า", size: 300,
@@ -167,18 +180,46 @@ export function OnlineStockView() {
         );
       },
     },
-    { id: "sold", accessorKey: "sold", header: `ขาย ${data?.window_days ?? 30} วัน`, size: 86, cell: ({ row }) => <span className="tabular-nums">{row.original.sold ? n0(row.original.sold) : <span className="text-slate-300">0</span>}</span> },
-    { id: "pending", accessorKey: "pending", header: "รอส่ง", size: 70, cell: ({ row }) => row.original.pending ? <span className="tabular-nums font-medium text-blue-700" title={`${row.original.pending_orders} ออเดอร์`}>{n0(row.original.pending)}</span> : <span className="text-slate-300">–</span> },
-    ...ONLINE_STOCK_SHOPS.map(shopCol),
-    { id: "cover_days", accessorKey: "cover_days", header: "พอขายอีก", size: 86, cell: ({ row }) => {
+    {
+      id: "central", accessorKey: "central", header: "สต๊อกกลาง", size: 110,
+      meta: { help: `ของจริงที่ขายได้ตอนนี้ = มีในคลังออนไลน์ (${data?.erp_warehouse ?? "WH-ONLINE"}) − จองให้ออเดอร์รอส่ง · ตัวเลขเดียวที่ใช้เทียบกับร้านและใช้ส่งยอดขึ้นร้านเมื่อเปิดย้ายระบบ` },
+      cell: ({ row }) => {
+        const r = row.original;
+        if (r.central == null) return (
+          <div onClick={(e) => e.stopPropagation()}>
+            <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("neutral")}`}>ยังไม่ตั้งยอด</span>
+            {canAdjust && <button type="button" onClick={() => setTab("compare")} className="block text-[11px] text-blue-700 underline">ตั้งจาก Zort/BigSeller</button>}
+          </div>
+        );
+        return (
+          <div>
+            <span className={`tabular-nums font-semibold ${r.central <= 0 ? "text-rose-600" : r.central <= r.low_at ? "text-amber-700" : "text-slate-900"}`}>{n0(r.central)}</span>
+            <div className="text-[11px] text-slate-400">มี {n0(r.erp ?? 0)}{r.pending ? ` − จอง ${n0(r.pending)}` : ""}</div>
+          </div>
+        );
+      },
+    },
+    ...(showShops ? ONLINE_STOCK_SHOPS.map(shopCol) : []),
+    {
+      id: "gaps_text", accessorKey: "gaps_text", header: "ร้านไม่ตรง", size: 170,
+      meta: { help: `ร้านที่โชว์ยอดต่างจากสต๊อกกลางเกิน ${MISMATCH_TOLERANCE} ชิ้น · + = ร้านโชว์มากกว่าของจริง (เสี่ยงขายเกิน) · − = ร้านโชว์น้อยกว่า (เสียยอดขาย) · ยังไม่ตั้งยอดกลาง = เทียบร้านกันเอง` },
+      cell: ({ row }) => {
+        const r = row.original;
+        if (r.gaps.length) return <div className="flex flex-wrap gap-1">{r.gaps.slice(0, 2).map((g) => <span key={g.shop} className={`rounded px-1.5 py-px text-[11px] ${toneClass(g.diff > 0 ? "danger" : "warning")}`}>{STOCK_SHOP_LABEL[g.shop]} {g.diff > 0 ? "+" : ""}{n0(g.diff)}</span>)}{r.gaps.length > 2 && <span className="text-[11px] text-slate-400">+{r.gaps.length - 2}</span>}</div>;
+        if (r.central == null) return r.flags.includes("mismatch") ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("warning")}`}>ร้านโชว์ต่างกันเอง</span> : <span className="text-slate-300">–</span>;
+        return ONLINE_STOCK_SHOPS.some((s) => r.shops[s]) ? <span className={`rounded px-1.5 py-px text-[11px] ${toneClass("success")}`}>ตรงกัน</span> : <span className="text-slate-300">–</span>;
+      },
+    },
+    { id: "sold", accessorKey: "sold", header: `ขาย ${data?.window_days ?? 30} วัน`, size: 86, meta: { help: "จำนวนชิ้นที่ขายได้ทุกร้านรวมกันใน 30 วันล่าสุด (ไม่นับที่ยกเลิก)" }, cell: ({ row }) => <span className="tabular-nums">{row.original.sold ? n0(row.original.sold) : <span className="text-slate-300">0</span>}</span> },
+    { id: "pending", accessorKey: "pending", header: "รอส่ง", size: 74, meta: { help: "ชิ้นในออเดอร์ที่ยังไม่ได้ส่ง (ใหม่/ยืนยัน/แพ็กแล้ว) — ถูกจองไว้ หักออกจากสต๊อกกลางแล้ว" }, cell: ({ row }) => row.original.pending ? <span className="tabular-nums font-medium text-blue-700" title={`${row.original.pending_orders} ออเดอร์`}>{n0(row.original.pending)}</span> : <span className="text-slate-300">–</span> },
+    { id: "cover_days", accessorKey: "cover_days", header: "พอขายอีก", size: 90, meta: { help: `ของที่เหลือพอขายอีกกี่วันตามยอดขายเฉลี่ย 30 วัน · น้อยกว่า ${COVER_WARN_DAYS} วัน = ควรเติม` }, cell: ({ row }) => {
       const d = row.original.cover_days;
       return <span className={`tabular-nums ${d != null && d < COVER_WARN_DAYS ? "font-semibold text-amber-700" : "text-slate-600"}`}>{coverLabel(d)}</span>;
     } },
-    { id: "erp", accessorKey: "erp", header: "คลังออนไลน์", size: 84, cell: ({ row }) => row.original.erp == null ? <span className="text-slate-300" title={`คลัง ${data?.erp_warehouse ?? "WH-ONLINE"} ยังไม่มียอด`}>–</span> : <span className="tabular-nums">{n0(row.original.erp)}</span> },
-    { id: "fg", accessorKey: "fg", header: "คลังสินค้าสำเร็จ", size: 96, cell: ({ row }) => row.original.fg ? <span className="tabular-nums text-slate-600">{n0(row.original.fg)}</span> : <span className="text-slate-300">–</span> },
-    { id: "available", accessorKey: "available", header: "พร้อมขาย", size: 80, cell: ({ row }) => row.original.available == null ? <span className="text-slate-300">–</span> : <span className={`tabular-nums font-medium ${row.original.available <= 0 ? "text-rose-600" : row.original.available <= row.original.low_at ? "text-amber-700" : "text-slate-900"}`} title="คลังออนไลน์ − จองแล้ว (ออเดอร์ยังไม่ส่ง)">{n0(row.original.available)}</span> },
-    { id: "bin", accessorKey: "bin", header: "ช่องหลัก", size: 84, cell: ({ row }) => row.original.bin ? <span className="font-mono text-xs">{row.original.bin}</span> : <span className="text-slate-300">–</span> },
-    { id: "low_at", accessorKey: "low_at", header: "จุดเตือน", size: 72, cell: ({ row }) => <span className={`tabular-nums text-xs ${row.original.low_at_custom ? "font-medium text-slate-700" : "text-slate-400"}`} title={row.original.low_at_custom ? "ตั้งเองรายรุ่น" : "ค่าเริ่ม"}>≤ {row.original.low_at}</span> },
+    // คอลัมน์ที่ข้อมูลว่างทุกแถว = ซ่อนเอง (สเปก 6 ธ.ค. ข้อ 2) · ยังดูได้ในลิ้นชักเมื่อกดแถว
+    ...(hasFg ? [{ id: "fg", accessorKey: "fg", header: "คลังสินค้าสำเร็จ", size: 100, meta: { help: "สินค้าสำเร็จรูปในคลังผลิต (WH-FG) ที่ยังไม่ได้โอนมาคลังออนไลน์ — โอนเข้าได้จากปุ่มในแถว" }, cell: ({ row }) => row.original.fg ? <span className="tabular-nums text-slate-600">{n0(row.original.fg)}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
+    ...(hasBin ? [{ id: "bin", accessorKey: "bin", header: "ช่องหลัก", size: 84, meta: { help: "ชั้น/ช่องที่เก็บของ SKU นี้ในคลังออนไลน์ (ใช้ตอนหยิบของ)" }, cell: ({ row }) => row.original.bin ? <span className="font-mono text-xs">{row.original.bin}</span> : <span className="text-slate-300">–</span> } as ColumnDef<TableRow>] : []),
+    { id: "low_at", accessorKey: "low_at", header: "จุดเตือน", size: 76, meta: { help: "เหลือเท่านี้หรือน้อยกว่า = ขึ้นป้ายใกล้หมด · ตั้งเองรายรุ่นได้ในลิ้นชัก" }, cell: ({ row }) => <span className={`tabular-nums text-xs ${row.original.low_at_custom ? "font-medium text-slate-700" : "text-slate-400"}`} title={row.original.low_at_custom ? "ตั้งเองรายรุ่น" : "ค่าเริ่ม"}>≤ {row.original.low_at}</span> },
     { id: "flags_text", accessorKey: "flags_text", header: "ป้ายเตือน", size: 160, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.flags_text || "—"}</span> },
     { id: "parent_code", accessorKey: "parent_code", header: "รุ่น", size: 110 },
     { id: "name_text", accessorKey: "name_text", header: "ชื่อ/สี", size: 180 },
@@ -242,7 +283,7 @@ export function OnlineStockView() {
 
       {tab === "match" ? <OnlineStockMatchView onChanged={() => void load(true)} /> : tab === "sync" ? <OnlineStockSyncView onGoMatch={() => setTab("match")} />
         : tab === "adjust" ? <OnlineStockAdjustView onChanged={() => void load(true)} /> : tab === "compare" ? <OnlineStockCompareView onChanged={() => void load(true)} /> : (<>
-      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0 lg:grid-cols-7">
+      <div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 sm:mx-0 sm:grid sm:grid-cols-5 sm:overflow-visible sm:px-0 lg:grid-cols-9">
         {STOCK_VIEWS.map((v) => {
           const on = view === v.key;
           return (
@@ -268,6 +309,12 @@ export function OnlineStockView() {
         </div>
       )}
 
+      <div className="flex justify-end">
+        <button type="button" onClick={() => setShowShops(!showShops)} aria-expanded={showShops}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs ${showShops ? "border-blue-300 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+          {showShops ? <>ซ่อนยอดแต่ละร้าน <Icon value="i:chevron-left" /></> : <>แสดงยอดแต่ละร้าน ({ONLINE_STOCK_SHOPS.length}) <Icon value="i:chevron-right" /></>}
+        </button>
+      </div>
       <DataTable<TableRow>
         data={rows}
         columns={columns}
@@ -287,10 +334,11 @@ export function OnlineStockView() {
         tableId="online-stock"
         exportFilename="online-stock"
         exportEntityType="online_stock"
+        exportExtraColumns={[{ key: "central", header: "สต๊อกกลาง" }, ...ONLINE_STOCK_SHOPS.map((s) => ({ key: s, header: STOCK_SHOP_LABEL[s] })), { key: "gaps_text", header: "ร้านไม่ตรง" }, { key: "name_text", header: "ชื่อ/สี" }]}
         canCheck={(p) => can(p as Parameters<typeof can>[0])}
         pageSize={50}
         enableCards
-        cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["available", "erp", "fg", "pending", ...ONLINE_STOCK_SHOPS], lines: ["bin", "flags_text"] }}
+        cardConfig={{ primary: "code", subtitle: "name_text", metrics: ["central", "pending", ...(showShops ? ONLINE_STOCK_SHOPS : [])], lines: ["gaps_text", "flags_text"] }}
       />
       </>)}
 

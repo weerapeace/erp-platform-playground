@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   deriveStock, inView, countViews, matchesSearch, coverLabel, suggestRefillQty, normalizeLowRules, lowAtFor, setParentLowAt, setDefaultLowAt, sortEvents,
+  centralStock, shopGaps, stockTier, displayName,
   DEFAULT_LOW_AT, MISMATCH_TOLERANCE, type OnlineStockRow,
 } from "@/lib/online-stock";
 import { rawFromSlim } from "@/lib/online-stock-server";
@@ -118,5 +119,39 @@ describe("rawFromSlim → shopVariantsOf อ่านได้เหมือน
     expect(shopVariantsOf("shopee", rawFromSlim("shopee", { id: "1", brand_id: null, status: null, spm: [{ sku: "A-01", stock: 9, model_id: 5 }], spid: 1 }))[0]).toMatchObject({ sku: "A-01", stock: 9 });
     expect(shopVariantsOf("shopee", rawFromSlim("shopee", { id: "1", brand_id: null, status: null, spm: [], spsku: "B-01", spid: 2, spst: 3 }))[0]).toMatchObject({ sku: "B-01", stock: 3 });
     expect(shopVariantsOf("shopee", rawFromSlim("shopee", { id: "1", brand_id: null, status: null, spi: [{ sku: "C-01", stock: 1 }] }))[0]).toMatchObject({ sku: "C-01", stock: 1 });
+  });
+});
+
+describe("สต๊อกกลาง (สเปก 6 ธ.ค.)", () => {
+  it("สต๊อกกลาง = คลังออนไลน์ − จอง · ไม่มีแถวคลัง = ยังไม่ตั้งยอด (null)", () => {
+    expect(centralStock(row({ erp: 124, pending: 4 }))).toBe(120);
+    expect(centralStock(row({ erp: null, pending: 4 }))).toBeNull();
+  });
+  it("ร้านไม่ตรง: เทียบกับสต๊อกกลาง · บอกร้าน + ส่วนต่าง เรียงมากสุดก่อน", () => {
+    const r = row({ erp: 124, pending: 4, shops: { shopee: { stock: 0, listings: 1 }, tiktok: { stock: 122, listings: 1 }, line_shopping: { stock: 458, listings: 1 } } });
+    expect(shopGaps(r)).toEqual([{ shop: "line_shopping", diff: 338 }, { shop: "shopee", diff: -120 }]);
+    expect(deriveStock(r).flags).toContain("mismatch");
+  });
+  it("ยังไม่ตั้งยอดกลาง = ไม่มีส่วนต่าง แต่ยังเทียบร้านกันเองได้", () => {
+    const r = row({ shops: { shopee: { stock: 0, listings: 1 }, line_shopping: { stock: 458, listings: 1 } } });
+    expect(shopGaps(r)).toEqual([]);
+    expect(deriveStock(r).flags).toContain("mismatch");
+  });
+  it("ร้านตรงกับสต๊อกกลาง = ไม่ขึ้นไม่ตรง (แม้ร้านต่างกันเองนิดหน่อย)", () => {
+    const r = row({ erp: 38, pending: 2, shops: { shopee: { stock: 36, listings: 1 }, lazada: { stock: 35, listings: 1 } } });
+    expect(deriveStock(r).flags).not.toContain("mismatch");
+  });
+  it("แบ่ง 3 ระดับ: ขายได้แต่หมด = ด่วน · ไม่ตรงแต่มียอดขาย = ควรดู · ไม่มียอดขาย = ไว้ทีหลัง", () => {
+    expect(stockTier(row({ sold: 5, shops: { shopee: { stock: 0, listings: 1 }, lazada: { stock: 10, listings: 1 } } }))).toBe("urgent");
+    expect(stockTier(row({ erp: 3, pending: 5, shops: { shopee: { stock: 0, listings: 1 } } }))).toBe("urgent");
+    expect(stockTier(row({ sold: 2, shops: { shopee: { stock: 20, listings: 1 }, lazada: { stock: 60, listings: 1 } } }))).toBe("review");
+    expect(stockTier(row({ shops: { shopee: { stock: 20, listings: 1 }, lazada: { stock: 60, listings: 1 } } }))).toBe("later");
+    expect(stockTier(row({ shops: { shopee: { stock: 20, listings: 1 } } }))).toBeNull();
+    const c = countViews([row({ sold: 5, shops: { shopee: { stock: 0, listings: 1 }, lazada: { stock: 10, listings: 1 } } })]);
+    expect(c.urgent).toBe(1); expect(c.attention).toBe(1);
+  });
+  it("ชื่อที่โชว์: SKU มีแค่สี → ใช้ชื่อรุ่น", () => {
+    expect(displayName({ name: null, color: "ดำ", parent_name: "กระเป๋าสตางค์ TTM131", parent_code: "TTM131" })).toBe("กระเป๋าสตางค์ TTM131 · ดำ");
+    expect(displayName({ name: "เข็มขัด สีดำ", color: "ดำ", parent_name: null, parent_code: null })).toBe("เข็มขัด สีดำ");
   });
 });

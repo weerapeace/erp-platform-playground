@@ -257,12 +257,13 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
 
   // รหัสรุ่น + รูปรุ่น (SKU ไม่มีรูป) + แบรนด์จากรุ่น
   const parentIds = [...new Set([...rowsById.values()].map((r) => r.parent_id).filter((x): x is string => !!x))];
-  type Par = { id: string; code: string | null; cover_image_r2_key: string | null; brand_id: string | null };
-  const parents = new Map((await inChunks(parentIds, 300, async (part) => ((await admin.from("parent_skus_v2").select("id, code, cover_image_r2_key, brand_id").in("id", part)).data ?? []) as Par[])).map((p) => [p.id, p]));
+  type Par = { id: string; code: string | null; name_th: string | null; cover_image_r2_key: string | null; brand_id: string | null };
+  const parents = new Map((await inChunks(parentIds, 300, async (part) => ((await admin.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key, brand_id").in("id", part)).data ?? []) as Par[])).map((p) => [p.id, p]));
   for (const r of rowsById.values()) {
     const p = r.parent_id ? parents.get(r.parent_id) : undefined;
     if (!p) continue;
     r.parent_code = p.code;
+    r.parent_name = p.name_th && p.name_th !== p.code ? p.name_th.slice(0, 80) : null;   // ตัดยาวกันข้อมูลหน้าโต (~8 พันแถว)
     if (!r.image_key) r.image_key = p.cover_image_r2_key;
     if (p.brand_id) r.brand_id = p.brand_id;
   }

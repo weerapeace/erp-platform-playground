@@ -19,6 +19,7 @@ import { PLATFORM_ORDER_STATUS_META, isPlatformOrderStatus } from "@/lib/platfor
 import {
   ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, EVENT_META, LOW_AT_MAX, deriveStock, coverLabel, isStockShop,
   type OnlineStockRow, type StockEvent, type StockShop,
+  centralStock, shopGaps, displayName,
 } from "@/lib/online-stock";
 import type { OnlineStockSkuDetail } from "@/lib/online-stock-server";
 import { FlagBadges } from "./flag-badges";
@@ -41,6 +42,8 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
   const [lowInput, setLowInput] = useState(String(row.low_at));
   const [saving, setSaving] = useState(false);
   const d = deriveStock(row, windowDays);
+  const central = centralStock(row);
+  const gaps = shopGaps(row);
 
   const loadDetail = () => {
     setDetail(null); setErr(null);
@@ -91,7 +94,7 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
   };
 
   return (
-    <Drawer open onClose={onClose} title={row.code} description={[row.name, row.color].filter(Boolean).join(" · ") || undefined} size="lg" storageKey="online-stock-sku">
+    <Drawer open onClose={onClose} title={row.code} description={displayName(row) || undefined} size="lg" storageKey="online-stock-sku">
       <div className="space-y-4 text-sm">
         <div className="flex items-start gap-3">
           <HoverImage url={r2ImageUrl(row.image_key, 240)} size={64} previewSize={320} />
@@ -101,6 +104,19 @@ export function OnlineStockDrawer({ row, windowDays, canEdit, onClose, onLowAt, 
             {d.flags.length > 0 && <FlagBadges flags={d.flags} max={8} />}
           </div>
         </div>
+
+        {/* สต๊อกกลาง + ที่มาของเลข (สเปก 6 ธ.ค. ข้อ 1) · คลังสินค้าสำเร็จ/ช่องหลักย้ายจากตารางมาไว้ตรงนี้ */}
+        <section className="rounded-lg border border-slate-200 px-3 py-2">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="text-xs text-slate-500">สต๊อกกลาง (ขายได้ตอนนี้)</span>
+            {central == null
+              ? <span className="text-sm text-slate-500">ยังไม่ตั้งยอด — ตั้งจากไฟล์ Zort/BigSeller ที่แท็บ &quot;เทียบโปรแกรมเดิม&quot;</span>
+              : <span className={`text-xl font-semibold tabular-nums ${central <= 0 ? "text-rose-600" : "text-slate-900"}`}>{n0(central)}</span>}
+          </div>
+          {central != null && <div className="mt-0.5 text-xs text-slate-500">มีในคลังออนไลน์ {n0(row.erp ?? 0)} − จองให้ออเดอร์รอส่ง {n0(row.pending)} = {n0(central)}{row.float_qty != null ? ` · ยอดลอยที่ส่งขึ้นร้าน ${n0(row.float_qty)}` : ""}</div>}
+          {gaps.length > 0 && <div className="mt-1 text-xs text-amber-800">ร้านไม่ตรง: {gaps.map((g) => `${STOCK_SHOP_LABEL[g.shop]} ${g.diff > 0 ? `สูงกว่า ${n0(g.diff)}` : `ต่ำกว่า ${n0(-g.diff)}`} ชิ้น`).join(" · ")}</div>}
+          <div className="mt-1 text-[11px] text-slate-400">คลังสินค้าสำเร็จ (WH-FG) {row.fg ? n0(row.fg) : "–"} · ช่องหลัก {row.bin || "–"}</div>
+        </section>
 
         <section>
           <h3 className="mb-1.5 text-xs font-semibold text-slate-600">ยอดที่แต่ละร้านแสดง</h3>

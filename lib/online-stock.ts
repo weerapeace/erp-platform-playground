@@ -63,7 +63,38 @@ export type OnlineStockRow = {
   /** สต๊อกรวม (2026-12-03): คลังสินค้าสำเร็จ (WH-FG) · ช่องหลักในคลังออนไลน์ (location_code) */
   fg?: number | null;
   bin?: string | null;
+  /** ชื่อรุ่น (แถวที่ SKU มีแค่สี ให้โชว์ชื่อรุ่นเสมอ · สเปก 6 ธ.ค. ข้อ 3) */
+  parent_name?: string | null;
 };
+
+/**
+ * สต๊อกกลาง (สเปก 6 ธ.ค. ข้อ 1 · เจ้าของเลือกแบบ A) = ของจริงที่ขายได้ตอนนี้ = คลังออนไลน์ (WH-ONLINE) − จองให้ออเดอร์รอส่ง
+ *   null = ยังไม่ตั้งยอด (ไม่มีแถวในคลังออนไลน์) → หน้าจอขึ้น "ยังไม่ตั้งยอด" + ปุ่มตั้งจากไฟล์ Zort/BigSeller · ห้ามยืมยอดร้านมาแทน
+ *   ตัวเลขนี้ตัวเดียวใช้ทั้งหน้าสต๊อกรวม หน้าเทียบสต๊อก และตอนส่งยอดขึ้นร้าน
+ */
+export function centralStock(r: Pick<OnlineStockRow, "erp" | "pending">): number | null {
+  return r.erp == null ? null : r.erp - r.pending;
+}
+
+/** ร้านไหนโชว์ต่างจากสต๊อกกลางเกิน MISMATCH_TOLERANCE ชิ้น (+ = ร้านโชว์สูงกว่า เสี่ยงขายเกิน · − = ต่ำกว่า เสียยอด) */
+export function shopGaps(r: Pick<OnlineStockRow, "erp" | "pending" | "shops">): { shop: StockShop; diff: number }[] {
+  const c = centralStock(r);
+  if (c == null) return [];
+  const out: { shop: StockShop; diff: number }[] = [];
+  for (const s of ONLINE_STOCK_SHOPS) {
+    const v = r.shops[s]?.stock;
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    const diff = v - Math.max(0, c);
+    if (Math.abs(diff) > MISMATCH_TOLERANCE) out.push({ shop: s, diff });
+  }
+  return out.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+}
+
+/** ชื่อที่โชว์ใต้รหัส: ชื่อ SKU (ถ้าเป็นชื่อจริง) ไม่งั้นชื่อรุ่น · ต่อด้วยสี */
+export function displayName(r: Pick<OnlineStockRow, "name" | "color" | "parent_name" | "parent_code">): string {
+  const name = r.name || r.parent_name || r.parent_code || "";
+  return [name, r.color && !name.includes(r.color) ? r.color : null].filter(Boolean).join(" · ");
+}
 
 export type StockFlag = "out_all" | "out_some" | "mismatch" | "low" | "refill" | "sold_out" | "not_listed" | "placeholder";
 export const FLAG_META: Record<StockFlag, { label: string; tone: "danger" | "warning" | "muted" }> = {
@@ -104,7 +135,8 @@ export function deriveStock(r: OnlineStockRow, windowDays = SALES_WINDOW_DAYS): 
   if (vals.length && vals.every((n) => n <= 0)) flags.push("out_all");
   else if (vals.some((n) => n <= 0)) flags.push("out_some");
   if (r.sold > 0 && vals.some((n) => n <= 0)) flags.push("sold_out");
-  if (ref != null && min != null && ref - min > MISMATCH_TOLERANCE) flags.push("mismatch");
+  // มีสต๊อกกลางแล้ว = เทียบร้านกับสต๊อกกลาง · ยังไม่ตั้งยอด = เทียบร้านกันเอง (แบบเดิม)
+  if (centralStock(r) != null ? shopGaps(r).length > 0 : ref != null && min != null && ref - min > MISMATCH_TOLERANCE) flags.push("mismatch");
   if (ref != null && ref > 0 && ref <= r.low_at) flags.push("low");
   if (coverDays != null && coverDays < COVER_WARN_DAYS && !flags.includes("out_all")) flags.push("refill");
   if (vals.includes(PLACEHOLDER_QTY)) flags.push("placeholder");
@@ -112,10 +144,21 @@ export function deriveStock(r: OnlineStockRow, windowDays = SALES_WINDOW_DAYS): 
 }
 
 /** กลุ่มที่กดการ์ดตัวเลขด้านบนเพื่อกรอง */
-export type StockView = "all" | "attention" | "mismatch" | "sold_out" | "low" | "not_listed" | "pending";
+export type StockView = "all" | "attention" | "urgent" | "review" | "later" | "mismatch" | "sold_out" | "low" | "not_listed" | "pending";
+/** "ต้องดู" แบ่ง 3 ระดับ (สเปก 6 ธ.ค. ข้อ 3 · เจ้าของเลือกข้อเสนอ 1) — แต่ละ SKU อยู่ระดับเดียว (ระดับสูงสุดที่เข้าเงื่อนไข) */
+export type StockTier = "urgent" | "review" | "later";
+export function stockTier(r: OnlineStockRow, d: StockDerived = deriveStock(r)): StockTier | null {
+  const c = centralStock(r);
+  if (d.flags.includes("sold_out") || (r.pending > 0 && c != null && c < 0)) return "urgent";
+  if (d.flags.some((f) => f === "mismatch" || f === "low" || f === "refill" || f === "out_all" || f === "out_some")) return r.sold > 0 || r.pending > 0 ? "review" : "later";
+  if (d.flags.includes("not_listed")) return "later";
+  return null;
+}
 export const STOCK_VIEWS: { key: StockView; label: string; hint: string }[] = [
   { key: "all", label: "SKU ทั้งหมด", hint: "ทุกตัวที่อยู่บนร้าน หรือขาย/รอส่งใน 30 วัน" },
-  { key: "attention", label: "ต้องดู", hint: "มีป้ายเตือนอย่างน้อย 1 อย่าง" },
+  { key: "urgent", label: "ด่วน", hint: "ขายได้แต่บางร้านหมด หรือออเดอร์รอส่งมากกว่าของที่มี — ทำวันนี้" },
+  { key: "review", label: "ควรดู", hint: "มียอดขาย/รอส่ง แต่ร้านโชว์ไม่ตรง ใกล้หมด หรือควรเติม" },
+  { key: "later", label: "ไว้ทีหลัง", hint: "ไม่มียอดขาย 30 วัน หรือขายแต่ไม่อยู่บนร้าน" },
   { key: "mismatch", label: "ร้านโชว์ไม่ตรงกัน", hint: `ยอดต่างกันเกิน ${MISMATCH_TOLERANCE} ชิ้น — เสี่ยงขายเกิน/เสียยอด` },
   { key: "sold_out", label: "ขายได้แต่หมด", hint: "ขายใน 30 วัน แต่บางร้าน/ทุกร้านขึ้น 0" },
   { key: "low", label: "ใกล้หมด / ควรเติม", hint: `เหลือ ≤ จุดเตือน หรือพอขาย < ${COVER_WARN_DAYS} วัน` },
@@ -128,6 +171,7 @@ export function inView(view: StockView, r: OnlineStockRow, d: StockDerived = der
   switch (view) {
     case "all": return true;
     case "attention": return d.flags.some((f) => ATTENTION.includes(f));
+    case "urgent": case "review": case "later": return stockTier(r, d) === view;
     case "mismatch": return d.flags.includes("mismatch");
     case "sold_out": return d.flags.includes("sold_out");
     case "low": return d.flags.includes("low") || d.flags.includes("refill");
@@ -137,8 +181,9 @@ export function inView(view: StockView, r: OnlineStockRow, d: StockDerived = der
 }
 
 export function countViews(rows: OnlineStockRow[]): Record<StockView, number> {
-  const out = Object.fromEntries(STOCK_VIEWS.map((v) => [v.key, 0])) as Record<StockView, number>;
-  for (const r of rows) { const d = deriveStock(r); for (const v of STOCK_VIEWS) if (inView(v.key, r, d)) out[v.key]++; }
+  const keys: StockView[] = ["attention", ...STOCK_VIEWS.map((v) => v.key)];   // "ต้องดู" รวมไม่มีการ์ดแล้ว แต่ลิงก์ ?view=attention ยังใช้ได้
+  const out = Object.fromEntries(keys.map((k) => [k, 0])) as Record<StockView, number>;
+  for (const r of rows) { const d = deriveStock(r); for (const k of keys) if (inView(k, r, d)) out[k]++; }
   return out;
 }
 
