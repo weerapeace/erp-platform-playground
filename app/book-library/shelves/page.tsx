@@ -74,7 +74,8 @@ function Inner() {
   const firstLoad = useRef(true);
   const [tool, setTool] = useState<StageTool>("select");
   const [multi, setMulti] = useState<string[]>([]);
-  const [gap, setGap] = useState<ReturnType<typeof gapsAround> | null>(null);
+  // ระยะตอนลาก: ส่งตรงเข้าป้ายเล็ก (GapBadge) — ไม่ให้ทั้งหน้าวาดใหม่ทุกครั้งที่ขยับ (ลากลื่น · เจ้าของขอ 2026-12-06)
+  const setGap = useRef<(g: ReturnType<typeof gapsAround> | null) => void>(() => {});
   const past = useRef<HistEntry[]>([]), future = useRef<HistEntry[]>([]);
   const [hist, setHist] = useState({ u: 0, r: 0 });
   const syncHist = () => setHist({ u: past.current.length, r: future.current.length });
@@ -233,9 +234,18 @@ function Inner() {
     const out = Number(r.books_out ?? 0);
     await done(`ลบ${placeTitle(p)} แล้ว${out ? ` · เอาหนังสือออก ${out} เล่ม (ยังอยู่ในคลัง)` : ""}`, r.undo);
   };
+  const patchPlaces = (items: (Partial<BookPlace> & { id: string })[]) => {
+    const d = dataRef.current; if (!d) return;
+    const m = new Map(items.map((i) => [i.id, i]));
+    const next = { ...d, places: d.places.map((p) => (m.has(p.id) ? { ...p, ...m.get(p.id) } : p)) };
+    dataRef.current = next; setData(next);
+  };
   const moveMany = async (items: { id: string; pos_x: number; pos_y: number; rot?: number }[], msg: string) => {
     if (!items.length) return;
+    // ขยับในจอทันที (ไม่รอเซิร์ฟเวอร์) — เดิมปล่อยแล้วชิ้นเด้งกลับที่เดิมแวบหนึ่งก่อนไปที่ใหม่ = ดูกระตุก
+    patchPlaces(items);
     const r = await post({ op: "move_places", items });
+    if (!r) { await load(); return; }
     if (r) await done(msg, r.undo);
   };
   /** ย้ายกลุ่มที่เลือก (ลากตัวใดตัวหนึ่ง) ไปด้วยกัน — ทุกชิ้นต้องวางได้ */
@@ -273,7 +283,9 @@ function Inner() {
   const resizePlace = async (id: string, r: StageRect) => {
     const p = byId.get(id); if (!p) return;
     const n = sized(p, r);
+    patchPlaces([{ id, pos_x: n.pos_x, pos_y: n.pos_y, width: n.width, depth: n.depth }]);
     const res = await post({ op: "save_place", place: { id, pos_x: n.pos_x, pos_y: n.pos_y, width: n.width, depth: n.depth } });
+    if (!res) { await load(); return; }
     if (res) await done(`ปรับขนาด${placeTitle(p)} เป็น ${Math.round(n.width * 100)}×${Math.round(n.depth * 100)} ซม.`, res.undo);
   };
   /** ทำสำเนา (Ctrl+D) — ตู้/กล่องได้ชื่อถัดไป · วางขวามือตัวเดิม (เต็ม = ที่ว่างใกล้สุด) · หนังสือไม่ตามมา */
@@ -539,9 +551,9 @@ function Inner() {
                 canPlace={groupFits}
                 onDragMove={(id, x, y) => {
                   const p = id ? byId.get(id) : null;
-                  if (!p) { setGap(null); return; }
+                  if (!p) { setGap.current(null); return; }
                   const ign = multi.length > 1 && multi.includes(p.id) ? multi : [p.id];
-                  setGap(gapsAround({ x, y, ...footprint(p) }, room, active.filter((o) => !ign.includes(o.id))));
+                  setGap.current(gapsAround({ x, y, ...footprint(p) }, room, active.filter((o) => !ign.includes(o.id))));
                 }}
                 onDragEnd={(id, x, y) => { void movePlace(id, x, y); }}
                 canResize={(id, r) => { const p = byId.get(id); if (!p) return false; const n = sized(p, r); return canPlaceAt(n, n.pos_x, n.pos_y, room, active); }}
@@ -571,7 +583,7 @@ function Inner() {
                 corner={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}>
                 {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
                 {edit && !toolHint[tool] && <span className="rounded-md bg-blue-600/90 px-2 py-0.5 text-xs text-white">โหมดจัดผัง: ลากย้าย · กดค้างลากวน = หมุน · Shift+คลิก = เลือกหลายชิ้น</span>}
-                {gap && <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs text-white">ซ้าย {gap.left} · ขวา {gap.right} · หลัง {gap.back} · หน้า {gap.front} ม.</span>}
+                <GapBadge bind={setGap} />
                 {multi.length > 1 && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">เลือก {multi.length} ชิ้น — ลากตัวไหนก็ย้ายไปด้วยกัน</span>}
               </Warehouse3D>
             )}
@@ -681,6 +693,14 @@ function RoomSummary({ room, places, books, hits, onPick }: { room: BookPlace; p
       </div>
     </div>
   );
+}
+
+/** ป้ายระยะห่างตอนลาก — state ของตัวเอง (หน้าแม่ไม่ต้องวาดใหม่) */
+function GapBadge({ bind }: { bind: { current: (g: { left: number; right: number; back: number; front: number } | null) => void } }) {
+  const [g, setG] = useState<{ left: number; right: number; back: number; front: number } | null>(null);
+  useEffect(() => { bind.current = (v) => setG((o) => (o && v && o.left === v.left && o.right === v.right && o.back === v.back && o.front === v.front ? o : v)); return () => { bind.current = () => {}; }; }, [bind]);
+  if (!g) return null;
+  return <span className="rounded-md bg-orange-600 px-2 py-0.5 text-xs text-white">ซ้าย {g.left} · ขวา {g.right} · หลัง {g.back} · หน้า {g.front} ม.</span>;
 }
 
 /** เลือกหลายชิ้น → จัดแนว / เว้นระยะ (ข้อเสนอ 7) */
