@@ -481,7 +481,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   // ⚠️ Claude Code/Codex เอา structuredContent ไปแทนข้อความ+รูปที่ AI อ่าน → AI ไม่เห็นรูป/คำแนะนำ (เจอจริง 2026-11-30)
   if (res.structuredContent && ctx.token.client !== "claude_app") delete res.structuredContent;
   const brief: Record<string, unknown> = {};
-  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field", "department", "group_by", "rows"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field", "department", "group_by", "rows", "page", "owner", "overdue_only", "critical_only", "search"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {

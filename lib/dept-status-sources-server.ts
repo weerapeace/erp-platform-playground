@@ -11,7 +11,7 @@ import { bkkToday, daysOverdue, stageProgress, toneFromColor, type StatusCard, t
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type SourceResult = Pick<StatusCard, "counts" | "rows"> & Partial<Pick<StatusCard, "ownerKind" | "bulkDue" | "note" | "inTotals">>;
-export type StatusSource = { perm?: string; load: (ctx: { admin: Admin; can: CanFn }) => Promise<SourceResult> };
+export type StatusSource = { perm?: string; /** คำที่ผู้ใช้/AI อาจเรียกหน้านี้ (ใช้กับ list_page_items) */ aliases?: string[]; load: (ctx: { admin: Admin; can: CanFn }) => Promise<SourceResult> };
 
 /** path ของหน้า (ตัด ?query และ / ท้าย) */
 export const sourceKeyOf = (href: string) => (href.split("?")[0] || "/").replace(/\/+$/, "") || "/";
@@ -270,10 +270,10 @@ async function materialReadiness({ admin }: { admin: Admin }): Promise<SourceRes
 }
 
 export const STATUS_SOURCES: Record<string, StatusSource> = {
-  "/master/design-dashboard": { perm: "products.view", load: designSheets },
-  "/master/manufacturing-orders": { load: manufacturingOrders },
-  "/master/work-board": { load: workOrders },
-  "/design/pattern-tickets": { perm: "pattern.view", load: patternTickets },
-  "/master/qc-warehouse": { load: qcWarehouse },
-  "/master/material-readiness": { perm: "products.view", load: materialReadiness },
+  "/master/design-dashboard": { perm: "products.view", aliases: ["design sheet", "ใบงานออกแบบ", "ออกแบบ"], load: designSheets },
+  "/master/manufacturing-orders": { aliases: ["mo", "manufacturing order", "ใบสั่งผลิต"], load: manufacturingOrders },
+  "/master/work-board": { aliases: ["work board", "work order", "wo", "บอร์ดจ่ายงาน", "จ่ายงาน", "ช่าง"], load: workOrders },
+  "/design/pattern-tickets": { perm: "pattern.view", aliases: ["pattern", "แพทเทิร์น", "ตั๋วงาน"], load: patternTickets },
+  "/master/qc-warehouse": { aliases: ["qc", "คิวซี", "ของเสีย", "ซ่อม"], load: qcWarehouse },
+  "/master/material-readiness": { perm: "products.view", aliases: ["readiness", "material", "วัตถุดิบ", "ของขาด", "เตรียมของ"], load: materialReadiness },
 };

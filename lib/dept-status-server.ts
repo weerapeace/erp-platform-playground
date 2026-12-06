@@ -72,3 +72,45 @@ export async function buildDeptSummary(dept: DeptDef, can: CanFn, opts: { rowLim
     cards,
   };
 }
+
+/** หน้าที่มีตัวเลขและคนนี้เห็นได้ในเมนู — ใช้ให้ AI เลือกหน้า (list_page_items) */
+export async function statusPagesFor(can: CanFn): Promise<{ href: string; label: string; aliases: string[] }[]> {
+  const { rows, apps } = await loadMenuRegistry();
+  const appByKey = new Map(apps.map((a) => [a.key, a]));
+  const out: { href: string; label: string; aliases: string[] }[] = [];
+  const seen = new Set<string>();
+  for (const r of rows as MenuRow[]) {
+    const key = sourceKeyOf(r.href ?? "");
+    const src = STATUS_SOURCES[key];
+    if (!src || seen.has(key) || !menuAppsFor(r, can, appByKey)) continue;
+    if (src.perm && !can(src.perm)) continue;
+    seen.add(key);
+    out.push({ href: key, label: r.label, aliases: src.aliases ?? [] });
+  }
+  return out;
+}
+
+/** เลือกหน้าจากคำ (path · ชื่อเมนู · คำเรียก) — ตรงทั้งคำก่อน แล้วค่อยคำที่มีอยู่ในชื่อ */
+export function matchStatusPage<T extends { href: string; label: string; aliases: string[] }>(pages: T[], q: string): T | null {
+  const s = q.trim().toLowerCase();
+  if (!s) return null;
+  const words = (p: T) => [p.href, p.label, ...p.aliases].map((w) => w.toLowerCase());
+  return pages.find((p) => words(p).some((w) => w === s || sourceKeyOf(w) === sourceKeyOf(s)))
+    ?? pages.find((p) => words(p).some((w) => w.length >= 3 && (w.includes(s) || s.includes(w))))
+    ?? null;
+}
+
+/** โหลดตัวเลขของหน้าเดียว (เรียงเลยกำหนดก่อน) */
+export async function loadStatusPage(href: string, can: CanFn): Promise<StatusCard | null> {
+  const key = sourceKeyOf(href);
+  const src = STATUS_SOURCES[key];
+  if (!src || (src.perm && !can(src.perm))) return null;
+  const got = await src.load({ admin: supabaseAdmin(), can });
+  const rows = sortRows(got.rows);
+  return {
+    key, label: key, href: key, section: null, hasData: true, ...got, rows,
+    totalRows: rows.length,
+    overdue: rows.filter((r) => (r.daysOverdue ?? 0) > 0).length,
+    noDue: rows.filter((r) => r.daysOverdue === null).length,
+  };
+}

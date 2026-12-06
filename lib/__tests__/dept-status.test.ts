@@ -85,3 +85,19 @@ describe("Part C — ความพร้อมวัตถุดิบ", () =>
     expect(readinessStatus({ state: "preparing", blocked: false }).key).toBe("preparing");
   });
 });
+
+import { matchStatusPage } from "@/lib/dept-status-server";
+describe("list_page_items — เลือกหน้าจากคำ", () => {
+  const pages = [
+    { href: "/master/manufacturing-orders", label: "Manufacturing Orders", aliases: ["mo", "ใบสั่งผลิต"] },
+    { href: "/master/work-board", label: "บอร์ดจ่ายงาน", aliases: ["work board", "wo", "จ่ายงาน"] },
+    { href: "/master/material-readiness", label: "ความพร้อมวัตถุดิบ", aliases: ["วัตถุดิบ", "ของขาด"] },
+  ];
+  it("ตรงทั้งคำ / path / คำที่อยู่ในชื่อ", () => {
+    expect(matchStatusPage(pages, "MO")?.href).toBe("/master/manufacturing-orders");
+    expect(matchStatusPage(pages, "/master/work-board/")?.href).toBe("/master/work-board");
+    expect(matchStatusPage(pages, "งานที่จ่ายงานไป")?.href).toBe("/master/work-board");
+    expect(matchStatusPage(pages, "ความพร้อม")?.href).toBe("/master/material-readiness");
+    expect(matchStatusPage(pages, "promotion")).toBeNull();
+  });
+});

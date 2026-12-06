@@ -57,6 +57,8 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   search_erp: { topic: "find", label: "ค้นทุกอย่างในระบบ", example: "หาใบสั่งซื้อร้านเจริญผล" },
   open_dashboard: { topic: "briefing", label: "เปิดหน้าสถานะแผนกบนจอ (ออกแบบ · ผลิต · ขาย …)", example: "เช็คงานแผนกออกแบบให้หน่อย" },
   department_summary: { topic: "briefing", label: "สรุปสถานะแผนกในแชต (เลยกำหนดก่อน)", example: "แผนกออกแบบมีงานเลยกำหนดกี่ใบ" },
+  list_page_items: { topic: "briefing", label: "ดูรายการงานของหน้าเดียว (ใบสั่งผลิต · บอร์ดจ่ายงาน · โกดัง QC · วัตถุดิบ …) กรองตามคน/สถานะ/เลยกำหนด", example: "โต๊ะโด่งถืองานอะไรอยู่บ้าง" },
+  list_material_shortages: { topic: "briefing", label: "วัตถุดิบที่ขาดสำหรับใบสั่งผลิต (เรียงตามจำนวนใบที่รอ + สั่งซื้อไปแล้วหรือยัง)", example: "ตอนนี้ขาดวัตถุดิบอะไรบ้าง" },
   add_note: { topic: "task", label: "จดโน้ตในงาน/ใบออกแบบ", example: "จดในงาน CT-202611-0008 ว่ารอรูปจากโรงงาน", perm: "tasks.view" },
   add_subtask: { topic: "task", label: "เพิ่มงานย่อย", example: "เพิ่มงานย่อยถ่ายรูปสี Pink ให้มิ้นท์", perm: "tasks.view" },
   undo_last: { topic: "undo", label: "ย้อนสิ่งที่เพิ่งทำ (ภายใน 3 ชม.)", example: "ย้อนเมื่อกี้" },
