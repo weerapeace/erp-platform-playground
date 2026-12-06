@@ -15,6 +15,26 @@ import { DocCalendar, type CalDoc } from "@/components/doc-calendar";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { todayBangkok } from "@/lib/date";
 import type { CreativeTask } from "./data";
+import dynamic from "next/dynamic";
+
+// แท็บ "ปฏิทินคอนเทนต์" + การ์ดเทรนด์ (สเปก 2 · 2026-12-06) — โหลดเมื่อใช้ (ไม่หน่วงกระดาน WIP)
+const DashboardContentCalendar = dynamic(() => import("./content-calendar/dashboard-content-calendar").then((m) => m.DashboardContentCalendar), { ssr: false });
+const TrendStrip = dynamic(() => import("./trends/trend-strip").then((m) => m.TrendStrip), { ssr: false });
+type CalTab = "tasks" | "content";
+/** ปุ่มสลับ งาน | ปฏิทินคอนเทนต์ (เริ่มที่ "งาน" ทุกครั้ง) */
+function CalTabs({ tab, onTab }: { tab: CalTab; onTab: (v: CalTab) => void }) {
+  const t = useT();
+  const b = (on: boolean) => `h-7 rounded-lg px-3 text-xs font-medium ${on ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`;
+  return (
+    <div className="inline-flex rounded-xl bg-slate-100 p-0.5" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === "tasks"} onClick={() => onTab("tasks")} className={b(tab === "tasks")}>{t("งาน", "Tasks")}</button>
+      <button type="button" role="tab" aria-selected={tab === "content"} onClick={() => onTab("content")} className={b(tab === "content")}>{t("ปฏิทินคอนเทนต์", "Content calendar")}</button>
+    </div>
+  );
+}
+function ContentTab({ tabs }: { tabs: ReactNode }) {
+  return <div className="space-y-2">{tabs}<DashboardContentCalendar /><TrendStrip /></div>;
+}
 
 export const TASK_DRAG_MIME = "application/x-erp-task-id";
 const OVERDUE = "#e11d48";
@@ -70,6 +90,7 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
   const [cursor, setCursor] = useState(() => { const d = new Date(`${today}T00:00:00`); return new Date(d.getFullYear(), d.getMonth(), 1); });
   const [picked, setPicked] = useState<string | null>(null);   // วัน (YYYY-MM-DD) | "__before"
   const [full, setFull] = useState(false);
+  const [calTab, setCalTab] = useState<CalTab>("tasks");
   const [stuck, setStuck] = useState(false);
   const sentinel = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -114,8 +135,11 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
     </div>
   );
 
+  const tabs = <CalTabs tab={calTab} onTab={setCalTab} />;
+  if (calTab === "content") return <ContentTab tabs={tabs} />;
   return (
     <div className="space-y-2">
+      {tabs}
       {pinned && <div ref={sentinel} aria-hidden className="-mb-2 h-px" />}
       <div className={pinned ? `sticky z-[12] rounded-xl ${stuck ? "shadow-lg ring-2 ring-indigo-200" : ""}` : ""} style={pinned ? { top: stickyTop + 4 } : undefined}>
         <div className="grid gap-2 md:grid-cols-[120px_minmax(0,1fr)]">
@@ -139,6 +163,7 @@ export function WipCalendar({ tasks, onOpen, onSetDue, pinned, collapsed, onPinn
         </div>
       </div>
       {picked && <TaskList title={picked === "__before" ? t("เลยกำหนดก่อนหน้า", "Overdue earlier") : thDay(picked)} tasks={dayTasks} today={today} onOpen={onOpen} onClose={() => setPicked(null)} />}
+      <TrendStrip />
     </div>
   );
 }
@@ -152,9 +177,13 @@ export function WipDayStrip({ tasks, onOpen }: { tasks: CreativeTask[]; onOpen: 
   const overdue = useMemo(() => withDue.filter((x) => dueOf(x)! < today).sort((a, b) => dueOf(a)!.localeCompare(dueOf(b)!)), [withDue, today]);
   const days = useMemo(() => Array.from({ length: 14 }, (_, i) => { const d = new Date(`${today}T00:00:00`); d.setDate(d.getDate() + i); return ymdLocal(d); }), [today]);
   const count = useMemo(() => { const m = new Map<string, number>(); for (const x of withDue) { const k = dueOf(x)!; m.set(k, (m.get(k) ?? 0) + 1); } return m; }, [withDue]);
+  const [calTab, setCalTab] = useState<CalTab>("tasks");
   const list = picked === "__late" ? overdue : picked ? withDue.filter((x) => dueOf(x) === picked) : [];
+  const tabs = <CalTabs tab={calTab} onTab={setCalTab} />;
+  if (calTab === "content") return <ContentTab tabs={tabs} />;
   return (
     <div className="space-y-2">
+      {tabs}
       <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1">
         <button type="button" onClick={() => setPicked((p) => (p === "__late" ? null : "__late"))}
           className={`flex min-w-[64px] shrink-0 flex-col items-start rounded-xl border px-2 py-1 ${picked === "__late" ? "border-rose-400 bg-rose-50" : "border-rose-200 bg-white"}`}>
