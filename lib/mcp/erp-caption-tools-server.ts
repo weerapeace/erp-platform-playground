@@ -6,7 +6,7 @@
  *                                    เก็บเป็นข้อความ + แฮชแท็ก (เหมือนพิมพ์ในหน้าเว็บ) — แม่แบบแบรนด์ ราคา ลิงก์ร้าน ต่อท้ายตอนคัดลอก/โพสต์ตามเดิม
  *                                    สถานะ "รอหา Caption" ไปขั้นถัดไปเองเมื่อทุกช่องทางมีแคปชั่น (คิดสด lib/content-album-status)
  *   create_content_album          = สร้างอัลบั้ม Contents ชื่อ <ParentSKU>-N อัตโนมัติ (ตัวสร้างเดียวกับหน้าเว็บ) · undo_last = ย้ายไปถังขยะ
- * TikTok: บันทึกแคปชั่นอย่างเดียว ระบบไม่โพสต์ให้ · สร้างโพสต์จากอัลบั้ม = เครื่องมือของงานปฏิทิน (ไม่ทำซ้ำที่นี่)
+ * TikTok: บันทึกแคปชั่นอย่างเดียว ระบบไม่โพสต์ให้ · สร้างโพสต์จากอัลบั้ม = create_content_post (lib/mcp/erp-content-create-tools-server · ไม่ทำซ้ำที่นี่)
  * ถูกเรียกผ่าน lib/mcp/erp-content-edit-tools-server (ทะเบียน/undo เดียวกับเครื่องมือคอนเทนต์อื่น)
  */
 import { appBaseUrl } from "@/lib/app-url";
@@ -139,6 +139,7 @@ async function listMissing(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     totals: { albums: outAlbums.length, posts: outPosts.length },
     how_to_save: "Write one caption per missing channel following writing_guide (rules + liked/disliked + past captions). Show all drafts, then save_content_caption with items[] (preview first, confirm after a yes). Save caption body + hashtags only — the ERP adds template, price and links.",
     tiktok: "Caption only. The ERP never posts to TikTok — the team posts it by hand.",
+    album_has_no_post: "To turn an album into a calendar post use create_content_post (album=<target>, captions=[…]) — the shared post creator; posting itself stays with prepare_social_post.",
   });
 }
 
