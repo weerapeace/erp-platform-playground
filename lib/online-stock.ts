@@ -76,16 +76,23 @@ export function centralStock(r: Pick<OnlineStockRow, "erp" | "pending">): number
   return r.erp == null ? null : r.erp - r.pending;
 }
 
+/** สูตรเทียบเดียวของทั้งระบบ (หน้าสต๊อกรวม + หน้าซิงค์สต๊อก) — ร้านโชว์ − ยอดที่ควรโชว์ (สต๊อกกลาง − กันไว้ ไม่ต่ำกว่า 0)
+ *  + = ร้านโชว์สูงกว่า (เสี่ยงขายเกินของจริง) · − = ร้านโชว์ต่ำกว่า (เสียยอดขาย) · ไม่มีสต๊อกกลาง/ไม่มียอดร้าน = null (ไม่เทียบ) */
+export function gapVsCentral(central: number | null, shop: number | null | undefined, buffer = 0): number | null {
+  if (central == null || typeof shop !== "number" || !Number.isFinite(shop)) return null;
+  return shop - Math.max(0, central - Math.max(0, buffer));
+}
+/** ต่างกันเกินเกณฑ์ไหม (เกณฑ์เดียวกันทั้งระบบ = MISMATCH_TOLERANCE ชิ้น) */
+export const isRealGap = (gap: number | null): boolean => gap != null && Math.abs(gap) > MISMATCH_TOLERANCE;
+
 /** ร้านไหนโชว์ต่างจากสต๊อกกลางเกิน MISMATCH_TOLERANCE ชิ้น (+ = ร้านโชว์สูงกว่า เสี่ยงขายเกิน · − = ต่ำกว่า เสียยอด) */
 export function shopGaps(r: Pick<OnlineStockRow, "erp" | "pending" | "shops">): { shop: StockShop; diff: number }[] {
   const c = centralStock(r);
   if (c == null) return [];
   const out: { shop: StockShop; diff: number }[] = [];
   for (const s of ONLINE_STOCK_SHOPS) {
-    const v = r.shops[s]?.stock;
-    if (typeof v !== "number" || !Number.isFinite(v)) continue;
-    const diff = v - Math.max(0, c);
-    if (Math.abs(diff) > MISMATCH_TOLERANCE) out.push({ shop: s, diff });
+    const diff = gapVsCentral(c, r.shops[s]?.stock);
+    if (diff != null && isRealGap(diff)) out.push({ shop: s, diff });
   }
   return out.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
 }

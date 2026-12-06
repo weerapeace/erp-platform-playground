@@ -60,3 +60,12 @@
 - เฟส 2: ต่อ BigSeller Open API (บริการเสียเงิน) → ส่งยอดพร้อมขายเมื่อสต๊อกเปลี่ยน + ดึงออเดอร์มาจอง · ใช้ `sync_enabled` ราย SKU + โหมด dry_run ก่อน live
 - ไฟล์ export อาจเปลี่ยนรูปแบบ — ถ้าเดาคอลัมน์ไม่ได้ เลือกเองได้เสมอ
 - unique index เดิม `(platform, marketplace_sku)` → รหัสเดียวกันใช้ได้ปลายทาง BigSeller เดียว (API กันไม่ให้ทับข้ามปลายทาง)
+
+## หน้าตาใหม่ + สูตรเดียวกับหน้าสต๊อกรวม (2026-12-06 · สเปก 6 ธ.ค. ข้อ 6 + ข้อเสนอ 5)
+
+- หน้า `/master/stock-sync` ไม่ใช้ MasterCRUDPage แล้ว — ชิปร้าน แบรนด์ > ร้าน (โลโก้ + จำนวนไม่ตรง) · ป้ายสถานะ (คลัง/กันไว้/โหมด/อัปเดตล่าสุด) · ตารางกลาง 7 คอลัมน์ + ลิ้นชักกลาง · เรียงต่างมากสุดก่อน · ว่าง = คำแนะนำ + ป๊อปสอนส่งออกไฟล์ BigSeller
+- ข้อมูล = `GET /api/stock-sync/compare?channel_id=` → `lib/stock-sync/compare-server.ts` (loadSyncCompare)
+  - ฝั่งระบบ = **สต๊อกกลาง** (`centralStock` = มีในคลังออนไลน์ − จองออเดอร์รอส่ง) ตัวเดียวกับหน้าสต๊อกรวม · ยังไม่ตั้ง = สถานะ "ยังไม่ตั้งยอดกลาง" ไม่เทียบ
+  - ฝั่งร้าน: Shopee/Lazada/TikTok/LINE = ยอดที่ร้านโชว์ (รายการสินค้าบนร้านที่ดึงทุกชั่วโมง) · BigSeller = ยอดจากไฟล์ที่นำเข้า (มุมมอง v_channel_stock_compare)
+  - สูตร/สถานะ = `lib/stock-sync/compare.ts` (classifySync) ใช้ `gapVsCentral` + `isRealGap` จาก lib/online-stock (เกณฑ์ไม่ตรง > 5 ชิ้น เท่ากันทั้ง 2 หน้า) · เทสต์ `lib/__tests__/stock-sync-compare.test.ts`
+- มุมมอง `v_channel_stock_compare` ยังใช้ (คอลัมน์ available/diff/status เดิมในมุมมองไม่ได้ใช้ในหน้าแล้ว)

@@ -249,7 +249,7 @@ export function OnlineStockView() {
   ];
 
   const unmatchedTotal = Object.values(data?.unmatched ?? {}).reduce((a, b) => a + (b ?? 0), 0);
-  const stale = ONLINE_STOCK_SHOPS.filter((s) => data?.fresh[s] && Date.now() - Date.parse(data.fresh[s]!) > 2 * 86400_000);
+  const stale = ONLINE_STOCK_SHOPS.filter((s) => data?.fresh[s] && Date.now() - Date.parse(data.fresh[s]!) > 86400_000);
 
   return (
     <div className="space-y-3">
@@ -296,7 +296,12 @@ export function OnlineStockView() {
         })}
       </div>
 
-      {data && (unmatchedTotal > 0 || stale.length > 0) && (
+      {data && stale.length > 0 && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <Icon value="i:clock" className="mr-1" />ยอดจาก {stale.map((s) => `${STOCK_SHOP_LABEL[s]} (เช็กล่าสุด ${new Date(data.fresh[s]!).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })})`).join(", ")} เก่าเกิน 1 วัน — ปกติระบบดึงเองทุกชั่วโมง ถ้ายังเก่าอยู่แปลว่าตัวดึงของร้านนั้นมีปัญหา · กด &quot;ดึงยอดจากร้าน&quot; เพื่อลองดึงเอง
+        </div>
+      )}
+      {data && unmatchedTotal > 0 && (
         <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           {unmatchedTotal > 0 && (
             <div>
@@ -305,7 +310,6 @@ export function OnlineStockView() {
               {" · "}<button type="button" onClick={() => setTab("match")} className="underline">ไปจับคู่รหัสร้าน</button>
             </div>
           )}
-          {stale.length > 0 && <div><Icon value="i:clock" className="mr-1" />ยอดจาก {stale.map((s) => STOCK_SHOP_LABEL[s]).join(", ")} เก่าเกิน 2 วัน — กด &quot;ดึงยอดจากร้าน&quot; เพื่ออัปเดต</div>}
         </div>
       )}
 

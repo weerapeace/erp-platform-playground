@@ -1,49 +1,32 @@
 /**
- * 🔄 ตารางเทียบยอด (อ่านอย่างเดียว) — ป้อนตารางกลาง MasterCRUDPage (apiBase /api/stock-sync/, apiPath compare)
- * GET ?channel_id=<uuid>&limit= → { data, total, error }
+ * 🔄 ตารางเทียบยอด (อ่านอย่างเดียว) ของหน้า /master/stock-sync
+ * GET ?channel_id=<uuid> → { data: แถวของปลายทางนั้น, total, counts: นับสถานะทุกปลายทาง (ชิปร้าน), fresh: ร้านอัปเดตล่าสุด, error }
  *
- * ยอดพร้อมขาย = คลังต้นทางของปลายทาง − จอง − กันไว้ (คิดในมุมมอง v_channel_stock_compare)
- * ⚠️ ไม่มี POST/PATCH/DELETE — จับคู่ผ่าน /api/stock-sync/match · ยอดปลายทางมาจากการนำเข้าไฟล์
+ * ใช้สูตรเดียวกับหน้าสต๊อกรวม (ข้อเสนอ 5): ฝั่งระบบ = สต๊อกกลาง · ส่วนต่าง = ร้านโชว์ − (สต๊อกกลาง − กันไว้)
+ *   lib/stock-sync/compare-server (ข้อมูล) · lib/stock-sync/compare (กติกา + เทสต์)
+ * ⚠️ ไม่มี POST/PATCH/DELETE — จับคู่ผ่าน /api/stock-sync/match · ยอด BigSeller มาจากการนำเข้าไฟล์
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
-import { fetchAllPages } from "@/lib/fetch-all";
-import { COMPARE_STATUS } from "@/lib/stock-sync/bigseller";
+import { loadSyncCompare, type SyncChannelLite } from "@/lib/stock-sync/compare-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-// ลำดับในตาราง: เรื่องที่ต้องดูก่อนอยู่บน
-const STATUS_ORDER = ["erp_less", "erp_more", "duplicate", "unmatched", "not_in_channel", "no_data", "match", "combo"];
+export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
-  const sp = request.nextUrl.searchParams;
-  const channelId = sp.get("channel_id");
-  if (!channelId) return NextResponse.json({ data: [], total: 0, error: "เลือกปลายทางซิงค์ก่อน" }, { status: 400 });
-
+  const channelId = request.nextUrl.searchParams.get("channel_id");
   const admin = supabaseAdmin();
-  const rows = await fetchAllPages<Record<string, unknown>>((from, to) =>
-    admin.from("v_channel_stock_compare")
-      .select("id, channel_id, external_sku, external_name, sku_id, sku_code, sku_name, is_combo, match_method, sync_enabled, on_hand, reserved, buffer_qty, available, external_qty, external_on_hand, external_qty_at, external_warehouse, dup_count, diff, status")
-      .eq("channel_id", channelId)
-      .order("id", { ascending: true })
-      .range(from, to));
-
-  const num = (v: unknown) => (v == null ? null : Number(v));
-  const data = rows
-    .map((r): Record<string, unknown> => ({
-      ...r,
-      on_hand: num(r.on_hand), reserved: num(r.reserved), buffer_qty: num(r.buffer_qty),
-      available: num(r.available), external_qty: num(r.external_qty), external_on_hand: num(r.external_on_hand),
-      diff: num(r.diff),
-      status_label: COMPARE_STATUS[String(r.status)]?.label ?? String(r.status),
-      match_label: r.match_method === "code" ? "รหัสตรง" : r.match_method === "barcode" ? "บาร์โค้ด" : r.match_method === "manual" ? "จับคู่เอง" : "",
-    }))
-    .sort((a, b) =>
-      (STATUS_ORDER.indexOf(String(a.status)) - STATUS_ORDER.indexOf(String(b.status)))
-      || String(a.sku_code ?? a.external_sku ?? "").localeCompare(String(b.sku_code ?? b.external_sku ?? "")));
-
-  return NextResponse.json({ data, total: data.length, error: null });
+  const { data: chs, error } = await admin.from("stock_sync_channels").select("id, brand_id, provider, buffer_qty").eq("is_active", true);
+  if (error) return NextResponse.json({ data: [], total: 0, counts: {}, fresh: {}, error: "โหลดปลายทางซิงค์ไม่สำเร็จ" }, { status: 500 });
+  try {
+    const result = await loadSyncCompare(admin, (chs ?? []) as SyncChannelLite[]);
+    const data = channelId ? result.rows.get(channelId) ?? [] : [];
+    return NextResponse.json({ data, total: data.length, counts: result.counts, fresh: result.fresh, error: null });
+  } catch (e) {
+    console.error("[stock-sync/compare]", e);
+    return NextResponse.json({ data: [], total: 0, counts: {}, fresh: {}, error: "เกิดข้อผิดพลาดในการโหลดข้อมูล กรุณาลองใหม่" }, { status: 503 });
+  }
 }

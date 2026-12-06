@@ -22,6 +22,7 @@ import { resolveSku, mapKey, type StoredMapping } from "@/lib/online-stock-match
 import { normalizeFloatRules, FLOAT_RULES_KEY } from "@/lib/online-stock-sync";
 import type { ParentStockData, ParentStockRow } from "@/lib/parent-stock";
 import { loadSetRecipes, setStockFrom } from "@/lib/sku-set-server";
+import { catalogFreshness } from "@/app/api/platform-catalog/refresh-changed";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Admin = SupabaseClient<any, any, any>;
@@ -55,6 +56,23 @@ export function rawFromSlim(shop: StockShop, r: ListingSlim): Record<string, unk
   if (shop === "line_shopping") return { line: { variants: r.ln ?? [] } };
   if (r.spm != null || r.spsku != null || r.spid != null) return { shopee: { models: r.spm ?? [], item_sku: r.spsku ?? null, item_id: r.spid ?? null, stock: r.spst ?? null } };
   return { sales_info: { variations: r.spi ?? [] } };
+}
+
+/** ยอดร้านสดถึงเมื่อไร ต่อร้าน = เวลาที่ "เช็กกับร้านครบรอบ" ล่าสุด (ตัวตั้งเวลา catalog-refresh ทุกชั่วโมง · TikTok ทุก 15 นาที)
+ *  ไม่ใช่เวลาที่สินค้าเปลี่ยนล่าสุด (Lazada/Shopee ดึงเฉพาะตัวที่เปลี่ยน → last_imported_at เก่าได้ทั้งที่เพิ่งเช็ก) · หลายแบรนด์ = เอาร้านที่เก่าสุด
+ *  ไม่มีสถานะรอบดึงเลย = ถอยไปใช้ last_imported_at ล่าสุดแบบเดิม */
+async function loadShopFreshness(admin: Admin, pids: Map<StockShop, string>): Promise<(readonly [StockShop, string | null])[]> {
+  const { data: creds } = await admin.from("platform_credentials").select("brand_id, platform_id").in("platform_id", [...pids.values()]);
+  const brandIds = [...new Set(((creds ?? []) as { brand_id: string | null }[]).map((c) => c.brand_id).filter((b): b is string => !!b))];
+  const per = await Promise.all(brandIds.map((b) => catalogFreshness(admin as unknown as SupabaseClient, b).catch(() => ({} as Record<string, string | null>))));
+  return Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => {
+    const pid = pids.get(s); if (!pid) return [s, null] as const;
+    const brandsOnShop = new Set(((creds ?? []) as { brand_id: string | null; platform_id: string }[]).filter((c) => c.platform_id === pid).map((c) => c.brand_id));
+    const times = per.filter((_, i) => brandsOnShop.has(brandIds[i])).map((m) => m[s]).filter((t): t is string => !!t);
+    if (times.length) return [s, times.reduce((a, b) => (Date.parse(a) < Date.parse(b) ? a : b))] as const;
+    const { data } = await admin.from("platform_catalog_listings").select("last_imported_at").eq("platform_id", pid).not("last_imported_at", "is", null).order("last_imported_at", { ascending: false }).limit(1).maybeSingle();
+    return [s, (data as { last_imported_at?: string } | null)?.last_imported_at ?? null] as const;
+  }));
 }
 
 export async function platformIds(admin: Admin): Promise<Map<StockShop, string>> {
@@ -134,11 +152,7 @@ export async function loadOnlineStock(admin: Admin): Promise<OnlineStockResult> 
       .gte("ordered_at", since).neq("status", "cancelled").order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
     fetchAllPages<OrderLite>((from, to) => admin.from("platform_orders").select("id, status, source, order_no, ordered_at, platform_id")
       .in("status", PENDING_STATUSES).gte("ordered_at", pendingSince).order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: OrderLite[] | null; error: unknown }>),
-    Promise.all(ONLINE_STOCK_SHOPS.map(async (s) => {
-      const pid = pids.get(s); if (!pid) return [s, null] as const;
-      const { data } = await admin.from("platform_catalog_listings").select("last_imported_at").eq("platform_id", pid).not("last_imported_at", "is", null).order("last_imported_at", { ascending: false }).limit(1).maybeSingle();
-      return [s, (data as { last_imported_at?: string } | null)?.last_imported_at ?? null] as const;
-    })),
+    loadShopFreshness(admin, pids),
     loadStockMappings(admin),
     admin.from("ui_config").select("value").eq("key", FLOAT_RULES_KEY).maybeSingle(),
   ]);
