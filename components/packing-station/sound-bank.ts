@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { encodeWav, trimSamples, isPackSound, PACK_SOUND_KEYS, SOUND_MAX_SEC, SOUND_RATE, type PackSound } from "@/lib/packing-sound";
 import { decodeSound, getAudioCtx, setPackSoundEntry } from "./sounds";
 
@@ -60,7 +61,7 @@ export function usePackSoundBank() {
     try {
       const r = await apiFetch("/api/packing/sounds");
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { setError(j.error || "โหลดชุดเสียงไม่สำเร็จ — ใช้เสียงเดิมไปก่อน"); return; }
+      if (!r.ok) { setError(j.error || tr("โหลดชุดเสียงไม่สำเร็จ — ใช้เสียงเดิมไปก่อน", "Couldn't load sounds — using the default sounds for now")); return; }
       const rows = new Map<string, SoundMeta>(((j.sounds ?? []) as SoundMeta[]).filter((s) => isPackSound(s.key)).map((s) => [s.key, s]));
       const list = PACK_SOUND_KEYS.map((k) => rows.get(k) ?? blank(k));
       setSounds(list); setCanManage(!!j.can_manage); setError(null);
@@ -68,7 +69,7 @@ export function usePackSoundBank() {
         const audio = await audioFor(m).catch(() => null);
         setPackSoundEntry(m.key, { buffer: audio ? await decodeSound(audio) : null, volume: m.volume });
       }));
-    } catch { setError("เน็ตหลุด — ใช้เสียงเดิมไปก่อน"); }
+    } catch { setError(tr("เน็ตหลุด — ใช้เสียงเดิมไปก่อน", "Connection lost — using the default sounds for now")); }
     finally { setLoaded(true); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
@@ -77,7 +78,7 @@ export function usePackSoundBank() {
   const save = useCallback(async (key: PackSound, patch: { volume?: number; audio?: string | null; audio_name?: string; duration_ms?: number; restore_prev?: boolean }): Promise<string | null> => {
     const r = await apiFetch("/api/packing/sounds", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, ...patch }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return j.error || "บันทึกไม่สำเร็จ";
+    if (!r.ok) return j.error || tr("บันทึกไม่สำเร็จ", "Couldn't save — try again");
     await reload();
     return null;
   }, [reload]);
@@ -100,10 +101,10 @@ const toBase64 = (bytes: Uint8Array): string => {
 /** ไฟล์เสียงใด ๆ ที่เบราว์เซอร์เล่นได้ → WAV โมโน ≤2 วิ (ตัดเงียบหัว) · ถอดไม่ได้ = throw ข้อความภาษาคน */
 export async function toPackSoundWav(blob: Blob): Promise<{ dataUrl: string; durationMs: number }> {
   const c = getAudioCtx();
-  if (!c) throw new Error("เครื่องนี้เล่นเสียงไม่ได้");
+  if (!c) throw new Error(tr("เครื่องนี้เล่นเสียงไม่ได้", "This device can't play sound"));
   let decoded: AudioBuffer;
   try { decoded = await c.decodeAudioData(await blob.arrayBuffer()); }
-  catch { throw new Error("เปิดไฟล์เสียงนี้ไม่ได้ — ลองไฟล์ mp3 หรือ wav"); }
+  catch { throw new Error(tr("เปิดไฟล์เสียงนี้ไม่ได้ — ลองไฟล์ mp3 หรือ wav", "Can't open this sound file — try an mp3 or wav file")); }
   // ตัดเผื่อก่อนแปลง (ไฟล์ยาวมากจะได้ไม่หนัก) แล้วค่อยตัดละเอียดหลังข้ามเงียบหัว
   const len = Math.min(decoded.length, Math.round(decoded.sampleRate * (SOUND_MAX_SEC + 3)));
   const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(len * SOUND_RATE / decoded.sampleRate)), SOUND_RATE);
@@ -111,6 +112,6 @@ export async function toPackSoundWav(blob: Blob): Promise<{ dataUrl: string; dur
   src.buffer = decoded; src.connect(off.destination); src.start();
   const mono = (await off.startRendering()).getChannelData(0);
   const trimmed = trimSamples(mono, SOUND_RATE, SOUND_MAX_SEC);
-  if (!trimmed.length) throw new Error("ไฟล์นี้ไม่มีเสียง");
+  if (!trimmed.length) throw new Error(tr("ไฟล์นี้ไม่มีเสียง", "This file has no sound"));
   return { dataUrl: `data:audio/wav;base64,${toBase64(encodeWav(trimmed, SOUND_RATE))}`, durationMs: Math.round(trimmed.length / SOUND_RATE * 1000) };
 }

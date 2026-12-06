@@ -8,6 +8,8 @@
  *   ชื่อไฟล์ = pack_<เลขออเดอร์>_<วันเวลา>.webm (clipFileName) → ค้นในโฟลเดอร์ด้วยเลขออเดอร์ได้เลย
  *   เปิดเบราว์เซอร์ใหม่ เบราว์เซอร์อาจถามสิทธิ์ซ้ำ → หน้าตั้งค่ามีปุ่ม "อนุญาตอีกครั้ง" (ต้องกดเอง ระบบกดแทนไม่ได้)
  */
+import { tr } from "@/lib/lang";
+
 type Perm = "granted" | "denied" | "prompt";
 type DirHandle = FileSystemDirectoryHandle & {
   queryPermission?: (o: { mode: "readwrite" }) => Promise<Perm>;
@@ -25,7 +27,7 @@ function db(): Promise<IDBDatabase> {
     const req = indexedDB.open(DB, 1);
     req.onupgradeneeded = () => { req.result.createObjectStore("kv"); };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("เปิดที่จำโฟลเดอร์ไม่สำเร็จ"));
+    req.onerror = () => reject(req.error ?? new Error(tr("เปิดที่จำโฟลเดอร์ไม่สำเร็จ", "Couldn't open saved folder")));
   });
 }
 async function kv<T>(mode: IDBTransactionMode, run: (st: IDBObjectStore) => IDBRequest): Promise<T> {
@@ -33,7 +35,7 @@ async function kv<T>(mode: IDBTransactionMode, run: (st: IDBObjectStore) => IDBR
   return new Promise<T>((resolve, reject) => {
     const req = run(d.transaction("kv", mode).objectStore("kv"));
     req.onsuccess = () => resolve(req.result as T);
-    req.onerror = () => reject(req.error ?? new Error("ที่จำโฟลเดอร์มีปัญหา"));
+    req.onerror = () => reject(req.error ?? new Error(tr("ที่จำโฟลเดอร์มีปัญหา", "Saved folder has a problem")));
   });
 }
 
@@ -45,7 +47,7 @@ export async function getFolder(): Promise<DirHandle | null> {
 /** เปิดหน้าต่างเลือกโฟลเดอร์ (ต้องเรียกจากการกดปุ่ม) — คืนชื่อโฟลเดอร์ · ผู้ใช้กดยกเลิก = null */
 export async function pickFolder(): Promise<string | null> {
   const picker = (window as unknown as { showDirectoryPicker?: (o?: { mode?: string; id?: string }) => Promise<DirHandle> }).showDirectoryPicker;
-  if (!picker) throw new Error("เบราว์เซอร์นี้เลือกโฟลเดอร์ไม่ได้ — ใช้ Chrome หรือ Edge บนคอมพิวเตอร์");
+  if (!picker) throw new Error(tr("เบราว์เซอร์นี้เลือกโฟลเดอร์ไม่ได้ — ใช้ Chrome หรือ Edge บนคอมพิวเตอร์", "This browser can't pick folders — use Chrome or Edge on a computer"));
   try {
     const h = await picker({ mode: "readwrite", id: "erp-pack-clips" });
     await kv("readwrite", (st) => st.put(h, KEY));
@@ -93,22 +95,22 @@ export async function writeToFolder(name: string, blob: Blob): Promise<boolean> 
 export async function testFolder(): Promise<{ ok: boolean; message: string }> {
   try {
     const st = await folderState();
-    if (st.status === "unsupported") return { ok: false, message: "เบราว์เซอร์นี้เลือกโฟลเดอร์ไม่ได้ — เปิดหน้านี้ด้วย Chrome หรือ Edge บนคอมพิวเตอร์" };
-    if (st.status === "none") return { ok: false, message: "ยังไม่ได้เลือกโฟลเดอร์ — กด “เลือกโฟลเดอร์” ก่อน" };
-    if (st.status === "need-permission") return { ok: false, message: "เบราว์เซอร์ยังไม่อนุญาตให้เขียนโฟลเดอร์นี้ — กด “อนุญาตอีกครั้ง” แล้วเลือก “อนุญาต”" };
+    if (st.status === "unsupported") return { ok: false, message: tr("เบราว์เซอร์นี้เลือกโฟลเดอร์ไม่ได้ — เปิดหน้านี้ด้วย Chrome หรือ Edge บนคอมพิวเตอร์", "This browser can't pick folders — open this page in Chrome or Edge on a computer") };
+    if (st.status === "none") return { ok: false, message: tr("ยังไม่ได้เลือกโฟลเดอร์ — กด “เลือกโฟลเดอร์” ก่อน", "No folder picked yet — press “Pick folder” first") };
+    if (st.status === "need-permission") return { ok: false, message: tr("เบราว์เซอร์ยังไม่อนุญาตให้เขียนโฟลเดอร์นี้ — กด “อนุญาตอีกครั้ง” แล้วเลือก “อนุญาต”", "The browser hasn't allowed writing to this folder — press “Allow again” then choose “Allow”") };
     const h = (await getFolder())!;
     const name = `erp-test-${Date.now()}.txt`;
     const text = `ทดสอบที่เก็บคลิป ${new Date().toISOString()}`;
     await writeToFolder(name, new Blob([text], { type: "text/plain" }));
     const back = await (await (await h.getFileHandle(name)).getFile()).text();
     await h.removeEntry(name).catch(() => {});
-    return back === text ? { ok: true, message: `ผ่าน — เขียนไฟล์ลง “${h.name}” ได้` } : { ok: false, message: "เขียนได้แต่อ่านกลับไม่ตรง — ลองเลือกโฟลเดอร์ใหม่" };
+    return back === text ? { ok: true, message: tr(`ผ่าน — เขียนไฟล์ลง “${h.name}” ได้`, `Passed — can write files to “${h.name}”`) } : { ok: false, message: tr("เขียนได้แต่อ่านกลับไม่ตรง — ลองเลือกโฟลเดอร์ใหม่", "Wrote the file but it read back wrong — try picking the folder again") };
   } catch (e) {
     const n = (e as { name?: string })?.name;
-    if (n === "NotFoundError") return { ok: false, message: "หาโฟลเดอร์ไม่เจอ (ไดรฟ์ NAS หลุด/ถูกย้าย?) — เช็กว่าไดรฟ์ยังต่ออยู่ แล้วเลือกโฟลเดอร์ใหม่" };
-    if (n === "NoModificationAllowedError" || n === "NotAllowedError") return { ok: false, message: "โฟลเดอร์นี้เขียนไม่ได้ (สิทธิ์ไม่พอ) — เลือกโฟลเดอร์อื่น หรือขอสิทธิ์เขียนจากคนดูแล NAS" };
-    if (n === "QuotaExceededError") return { ok: false, message: "ที่เก็บเต็ม — ลบไฟล์เก่าหรือเลือกไดรฟ์อื่น" };
-    return { ok: false, message: "ทดสอบไม่ผ่าน — ลองเลือกโฟลเดอร์ใหม่" };
+    if (n === "NotFoundError") return { ok: false, message: tr("หาโฟลเดอร์ไม่เจอ (ไดรฟ์ NAS หลุด/ถูกย้าย?) — เช็กว่าไดรฟ์ยังต่ออยู่ แล้วเลือกโฟลเดอร์ใหม่", "Folder not found (NAS drive disconnected/moved?) — check the drive is connected, then pick the folder again") };
+    if (n === "NoModificationAllowedError" || n === "NotAllowedError") return { ok: false, message: tr("โฟลเดอร์นี้เขียนไม่ได้ (สิทธิ์ไม่พอ) — เลือกโฟลเดอร์อื่น หรือขอสิทธิ์เขียนจากคนดูแล NAS", "Can't write to this folder (no permission) — pick another folder or ask the NAS admin for write access") };
+    if (n === "QuotaExceededError") return { ok: false, message: tr("ที่เก็บเต็ม — ลบไฟล์เก่าหรือเลือกไดรฟ์อื่น", "Storage full — delete old files or pick another drive") };
+    return { ok: false, message: tr("ทดสอบไม่ผ่าน — ลองเลือกโฟลเดอร์ใหม่", "Test failed — try picking the folder again") };
   }
 }
 

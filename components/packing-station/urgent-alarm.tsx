@@ -13,6 +13,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
+import { useT, useLang } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { openInStandaloneApp } from "@/lib/app-go";
 import { dueLabel, URGENT_ALERT_DEFAULT, URGENT_POLL_MS, urgentAlertOn, type UrgentAlertConfig } from "@/lib/packing-urgent";
 import { getAudioCtx, playPackSound, setPackMasterVolume } from "./sounds";
@@ -21,10 +23,14 @@ import { ScreenFlash, type FlashPulse } from "./screen-flash";
 import { loadSettings } from "./settings";
 import { fetchUrgent, setUrgentAck, type UrgentOrder } from "./urgent-api";
 
-const shortCarrier = (c: string | null) => (/instant/i.test(c ?? "") ? "Instant" : /same.?day/i.test(c ?? "") ? "Same day" : /express/i.test(c ?? "") ? "Express" : "ส่งด่วน");
+const shortCarrier = (c: string | null) => (/instant/i.test(c ?? "") ? "Instant" : /same.?day/i.test(c ?? "") ? "Same day" : /express/i.test(c ?? "") ? "Express" : tr("ส่งด่วน", "Urgent"));
 
 export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
   const toast = useToast();
+  const t = useT();
+  const { lang } = useLang();
+  /** ป๊อปนี้โชว์ 2 ภาษาพร้อมกันเสมอ (เจ้าของเลือก) — ภาษาที่เลือกอยู่ขึ้นก่อน */
+  const both = (th: string, en: string) => (lang === "en" ? `${en} · ${th}` : `${th} · ${en}`);
   const [cfg, setCfg] = useState<UrgentAlertConfig>(URGENT_ALERT_DEFAULT);
   const [orders, setOrders] = useState<UrgentOrder[]>([]);
   const [allowed, setAllowed] = useState(true);   // ไม่มีสิทธิ์ packing.pack = เลิกถาม
@@ -90,11 +96,11 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
     setBusy(true);
     const res = await setUrgentAck("ack", ids);
     setBusy(false);
-    if (!res.ok) { toast.error(res.error ?? "บันทึกไม่สำเร็จ"); return; }
+    if (!res.ok) { toast.error(res.error ?? t("บันทึกไม่สำเร็จ", "Couldn't save — try again")); return; }
     setOrders([]);
-    toast.undo(`รับทราบงานด่วน ${ids.length} ใบแล้ว — หายจากทุกเครื่อง`, async () => {
+    toast.undo(t(`รับทราบงานด่วน ${ids.length} ใบแล้ว — หายจากทุกเครื่อง`, `Got ${ids.length} urgent order(s) — cleared on all devices`), async () => {
       const u = await setUrgentAck("unack", ids);
-      if (!u.ok) toast.error(u.error ?? "ย้อนกลับไม่สำเร็จ");
+      if (!u.ok) toast.error(u.error ?? t("ย้อนกลับไม่สำเร็จ", "Couldn't undo"));
       void refresh();
     }, { ms: 10000 });
   };
@@ -111,37 +117,37 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
       {!audioOk && (
         <button type="button" onClick={() => { const c = getAudioCtx(); void c?.resume().then(() => { setAudioOk(c.state === "running"); playPackSound("urgent"); }); }}
           className="fixed left-1/2 top-2 z-[80] flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500 px-4 py-2 text-sm font-medium text-white shadow-lg hover:bg-amber-600">
-          <Icon name="volume" /> แตะเพื่อเปิดเสียงเตือนงานด่วน
+          <Icon name="volume" /> {both("แตะเพื่อเปิดเสียงเตือนงานด่วน", "Tap to turn on urgent alert sound")}
         </button>
       )}
       <ERPModal open={ringing} onClose={() => { /* ปิดไม่ได้จนกว่าจะกดรับทราบ (เจ้าของสั่ง: ค้างจนมีคนรับ) */ }}
         closeOnBackdrop={false} size="md" draggable={false} resizable={false} defaultExpanded={false}
-        title={`งานส่งด่วนเข้า ${orders.length} ใบ`} description={`เสียงดังซ้ำทุก ${cfg.repeatSec} วิ จนกว่าจะกดรับทราบ — กดเครื่องเดียว หายทุกเครื่อง`}
+        title={both(`งานส่งด่วนเข้า ${orders.length} ใบ`, `Urgent order${orders.length > 1 ? "s" : ""} in: ${orders.length}`)} description={both(`เสียงดังซ้ำทุก ${cfg.repeatSec} วิ จนกว่าจะกดรับทราบ — กดเครื่องเดียว หายทุกเครื่อง`, `Sound repeats every ${cfg.repeatSec} s until someone presses Got it — one device clears all`)}
         footer={(
           <div className="flex w-full flex-wrap gap-2">
-            <button type="button" onClick={openOrders} className="h-11 flex-1 rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">ดูออเดอร์</button>
+            <button type="button" onClick={openOrders} className="h-11 flex-1 rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">{both("ดูออเดอร์", "View orders")}</button>
             <button type="button" onClick={() => void ack()} disabled={busy}
               className="h-11 flex-[2] rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-60">
-              <Icon name="check" className="mr-1" />{busy ? "กำลังบันทึก…" : "รับทราบ (หยุดเสียง)"}
+              <Icon name="check" className="mr-1" />{busy ? t("กำลังบันทึก…", "Saving…") : both("รับทราบ (หยุดเสียง)", "Got it (stop sound)")}
             </button>
           </div>
         )}>
         <div className="-mt-1 mb-2 flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          <Icon value="i:bell-ringing" className="text-lg" /> มีออเดอร์ส่งด่วนต้องแพ็คด่วน
-          {!audioOk && <span className="ml-auto text-xs text-amber-700">ยังไม่มีเสียง — แตะแถบเหลืองด้านบน</span>}
+          <Icon value="i:bell-ringing" className="text-lg" /> {both("มีออเดอร์ส่งด่วนต้องแพ็คด่วน", "Urgent orders need packing now")}
+          {!audioOk && <span className="ml-auto text-xs text-amber-700">{t("ยังไม่มีเสียง — แตะแถบเหลืองด้านบน", "No sound yet — tap the yellow bar above")}</span>}
         </div>
         <ul className="divide-y divide-slate-100">
           {orders.map((o) => {
-            const due = dueLabel(o.ship_by_at);
+            const due = dueLabel(o.ship_by_at, Date.now(), lang);
             const first = o.items[0];
             return (
               <li key={o.id} className="flex items-center gap-3 py-2.5">
                 <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-700">{shortCarrier(o.carrier)}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-800">{o.platform ?? "ออเดอร์"} · {o.order_no ?? "—"}</p>
+                  <p className="truncate text-sm font-medium text-slate-800">{o.platform ?? t("ออเดอร์", "Order")} · {o.order_no ?? "—"}</p>
                   <p className="truncate text-xs text-slate-500">
-                    {first ? `${first.name ?? first.sku_code ?? "สินค้า"} ×${first.qty}` : "ไม่มีรายการสินค้า"}
-                    {o.item_count > 1 ? ` + อีก ${o.item_count - 1} รายการ` : ""}{o.brand ? ` · ${o.brand}` : ""}
+                    {first ? `${first.name ?? first.sku_code ?? t("สินค้า", "Item")} ×${first.qty}` : t("ไม่มีรายการสินค้า", "No items")}
+                    {o.item_count > 1 ? t(` + อีก ${o.item_count - 1} รายการ`, ` + ${o.item_count - 1} more`) : ""}{o.brand ? ` · ${o.brand}` : ""}
                   </p>
                 </div>
                 {due && <span className={`shrink-0 text-xs ${due.late ? "font-medium text-rose-600" : "text-amber-700"}`}>{due.text}</span>}

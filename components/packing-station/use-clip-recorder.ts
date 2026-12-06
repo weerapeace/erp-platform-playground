@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getBarcodeDetector, type BarcodeDetectorLike } from "@/components/scan-input";
 import { CLIP_MAX_SEC } from "@/lib/packing";
+import { tr } from "@/lib/lang";
 
 export type CamStatus = "off" | "starting" | "on" | "error";
 /** label = คำนำหน้าชื่อคน (ค่าเดิม "แพ็คโดย") · title = คำนำหน้าเลขออเดอร์ (ค่าเดิม "ออเดอร์") — หน้ารับคืนใช้ "รับคืนโดย" / "คืน" */
@@ -94,7 +95,7 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
   }, []);
 
   const startCamera = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia) { setStatus("error"); setError("เบราว์เซอร์นี้เปิดกล้องไม่ได้ (ต้องเปิดผ่าน https)"); return; }
+    if (!navigator.mediaDevices?.getUserMedia) { setStatus("error"); setError(tr("เบราว์เซอร์นี้เปิดกล้องไม่ได้ (ต้องเปิดผ่าน https)", "This browser can't open the camera (needs https)")); return; }
     setStatus("starting"); setError(null);
     try {
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -114,7 +115,7 @@ export function useClipRecorder(opts: { deviceId?: string; enabled: boolean; rea
     } catch (e) {
       setStatus("error");
       const name = (e as { name?: string })?.name;
-      setError(name === "NotAllowedError" ? "ยังไม่ได้อนุญาตให้ใช้กล้อง — กดรูปกล้องที่แถบที่อยู่เว็บ แล้วเลือก 'อนุญาต'" : name === "NotFoundError" || name === "OverconstrainedError" ? "ไม่พบกล้อง — เสียบกล้อง USB หรือเลือกกล้องตัวอื่นในตั้งค่าสถานี" : "เปิดกล้องไม่สำเร็จ ลองใหม่");
+      setError(name === "NotAllowedError" ? tr("ยังไม่ได้อนุญาตให้ใช้กล้อง — กดรูปกล้องที่แถบที่อยู่เว็บ แล้วเลือก 'อนุญาต'", "Camera not allowed yet — click the camera icon in the address bar and choose 'Allow'") : name === "NotFoundError" || name === "OverconstrainedError" ? tr("ไม่พบกล้อง — เสียบกล้อง USB หรือเลือกกล้องตัวอื่นในตั้งค่าสถานี", "No camera found — plug in a USB camera or pick another camera in station settings") : tr("เปิดกล้องไม่สำเร็จ ลองใหม่", "Couldn't open the camera — try again"));
     }
   }, [deviceId, draw]);
 

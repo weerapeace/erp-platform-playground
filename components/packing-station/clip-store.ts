@@ -8,6 +8,8 @@
  * ตอนเชื่อม NAS: เปลี่ยนแค่ไฟล์นี้ให้ส่งขึ้น NAS (หน้าจอ/ข้อมูลเดิมไม่ต้องรื้อ)
  */
 
+import { tr } from "@/lib/lang";
+
 export type LocalClip = {
   id: string;
   session_id: string | null;
@@ -38,14 +40,14 @@ export function createClipStore(dbName: string) {
   const openDb = (): Promise<IDBDatabase> => {
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve, reject) => {
-      if (typeof indexedDB === "undefined") { reject(new Error("เบราว์เซอร์นี้เก็บคลิปในเครื่องไม่ได้")); return; }
+      if (typeof indexedDB === "undefined") { reject(new Error(tr("เบราว์เซอร์นี้เก็บคลิปในเครื่องไม่ได้", "This browser can't store clips on this device"))); return; }
       const req = indexedDB.open(dbName, 1);
       req.onupgradeneeded = () => {
         const st = req.result.createObjectStore(STORE, { keyPath: "id" });
         st.createIndex("created_at", "created_at");
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => { dbPromise = null; reject(req.error ?? new Error("เปิดที่เก็บคลิปไม่สำเร็จ")); };
+      req.onerror = () => { dbPromise = null; reject(req.error ?? new Error(tr("เปิดที่เก็บคลิปไม่สำเร็จ", "Couldn't open clip storage"))); };
     });
     return dbPromise;
   };
@@ -54,7 +56,7 @@ export function createClipStore(dbName: string) {
       const t = db.transaction(STORE, mode);
       const req = run(t.objectStore(STORE));
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error("ที่เก็บคลิปมีปัญหา"));
+      req.onerror = () => reject(req.error ?? new Error(tr("ที่เก็บคลิปมีปัญหา", "Clip storage has a problem")));
     }));
   const saveClip = (c: LocalClip): Promise<IDBValidKey> => tx("readwrite", (st) => st.put(c));
   const getClip = (id: string): Promise<LocalClip | undefined> => tx("readonly", (st) => st.get(id) as IDBRequest<LocalClip | undefined>);

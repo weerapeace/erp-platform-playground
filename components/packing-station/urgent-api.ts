@@ -2,6 +2,7 @@
 
 /** 🔔 เรียก API งานส่งด่วน (/api/packing/urgent) — ใช้ร่วม ป๊อปเตือน (urgent-alarm) + แผงตั้งค่า (urgent-settings) */
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import type { UrgentAlertConfig } from "@/lib/packing-urgent";
 
 export type UrgentOrder = {
@@ -23,5 +24,5 @@ export async function fetchUrgent(): Promise<UrgentResp | null | undefined> {
 export async function setUrgentAck(action: "ack" | "unack", ids: string[]): Promise<{ ok: boolean; error?: string; by?: string | null }> {
   const r = await apiFetch("/api/packing/urgent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ids }) });
   const j = await r.json().catch(() => ({}));
-  return r.ok ? { ok: true, by: j.by ?? null } : { ok: false, error: j.error || "บันทึกไม่สำเร็จ ลองใหม่" };
+  return r.ok ? { ok: true, by: j.by ?? null } : { ok: false, error: j.error || tr("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") };
 }
