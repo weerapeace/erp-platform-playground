@@ -108,35 +108,42 @@ export function usePageStickyTable(enabled: boolean, scrollRef: RefObject<HTMLEl
 export function usePageStickyHead(enabled: boolean, boxRef: RefObject<HTMLElement | null>, headRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!enabled) return;
-    const box = boxRef.current;
-    if (!box) return;
+    // กรอบตารางอาจยังไม่มีตอนเปิดหน้า (ตารางว่าง/กำลังโหลด) หรือถูกวาดใหม่ → หา ref ใหม่ทุกเฟรม แล้วผูกตัวสังเกตกับกรอบปัจจุบัน
     let raf = 0;
+    let watched: HTMLElement | null = null;
+    let lastHead: HTMLElement | null = null;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => schedule()) : null;
+    const mo = new MutationObserver(() => schedule());
     const apply = () => {
       raf = 0;
-      const head = headRef.current;
-      if (!head) return;
+      const box = boxRef.current, head = headRef.current;
+      if (box !== watched) {
+        ro?.disconnect(); mo.disconnect();
+        watched = box;
+        if (box) { ro?.observe(box); mo.observe(box, { childList: true }); }
+      }
+      lastHead = head;
+      if (!box || !head) return;
       const r = box.getBoundingClientRect();
-      const headH = head.offsetHeight;
-      const room = Math.max(0, r.height - headH - 2);
+      const room = Math.max(0, r.height - head.offsetHeight - 2);
       const off = Math.min(room, Math.max(0, topChromeBottom() - r.top));
       const v = off > 0.5 ? `translateY(${off}px)` : "";
       if (head.style.transform !== v) head.style.transform = v;
       head.classList.toggle(STUCK_CLASS, off > 0.5);
     };
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    function schedule() { if (!raf) raf = requestAnimationFrame(apply); }
     schedule();
     window.addEventListener("scroll", schedule, { passive: true, capture: true });
     window.addEventListener("resize", schedule);
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
-    ro?.observe(box);
-    const mo = new MutationObserver(schedule);
-    mo.observe(box, { childList: true });
+    // ตารางที่ยังไม่ขึ้น (กำลังโหลด) — เช็กซ้ำเบา ๆ จนเจอกรอบ
+    const poll = window.setInterval(() => { if (boxRef.current !== watched) schedule(); }, 500);
     return () => {
       if (raf) cancelAnimationFrame(raf);
+      window.clearInterval(poll);
       window.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
       ro?.disconnect(); mo.disconnect();
-      if (headRef.current) headRef.current.style.transform = "";
+      if (lastHead) { lastHead.style.transform = ""; lastHead.classList.remove(STUCK_CLASS); }
     };
   }, [enabled, boxRef, headRef]);
 }
