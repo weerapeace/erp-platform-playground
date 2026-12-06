@@ -358,6 +358,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "split-screen.md",
   },
   {
+    key: "list-detail-layout", label: "หน้าสองคอลัมน์ รายการซ้าย + รายละเอียดขวา (ล็อกติดจอ)", code: "ListDetailLayout · ListDetailBody · ListDetailFooter · ldItem", category: "layout",
+    source: { path: "components/list-detail-layout" },
+    what: "รายการซ้าย + รายละเอียดขวาเต็มความสูงจอ · ตัวกรองล็อกบน · ซ้าย/ขวาเลื่อนแยกกัน (ขวาไม่หนีตอนเลื่อนรายการ) · แถบล่างของขวาติดจอ (ช่องตอบ + ปุ่มส่ง) · เปลี่ยนรายการแล้วขวากลับบนสุด · ลูกศร ↑↓ เลื่อนรายการ (มีป๊อปเปิด/กำลังพิมพ์ = ไม่เลื่อน) + ▲ n/N ▼ · ลากเส้นแบ่งปรับกว้าง จำต่อคน · มือถือ = รายการเต็มหน้า แตะแล้วรายละเอียดเต็มจอ มีปุ่มกลับ",
+    when: "หน้าที่ไล่ทำทีละรายการ ดูรายละเอียด/ตอบข้างรายการ เช่น รีวิวสินค้า (/order-ops/reviews) · ต่อไป แชท · คำสั่งพิเศษ",
+    notWhen: "ในลิ้นชัก/ป๊อป ใช้ Drawer + nav · ตารางหลายคอลัมน์ ใช้ DataTable · 2 กล่องข้อมูลในฟอร์ม ใช้ SplitPanes · แบ่งทั้งจอ 2 หน้า ใช้ SplitScreen",
+    doc: "list-detail-layout.md",
+  },
+  {
     key: "footer-save", label: "ปุ่มบันทึกที่แถบล่างของป๊อปอัป", code: "FooterSave", category: "input",
     source: { path: "components/footer-save" },
     what: "ย้ายปุ่มบันทึกของแท็บย่อยไปอยู่แถบล่างของหน้าต่าง",

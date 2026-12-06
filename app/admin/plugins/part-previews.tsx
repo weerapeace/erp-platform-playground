@@ -11,6 +11,7 @@ import { applyListPrefix, textStyleCss, type TextStyle } from "@/lib/text-style"
 import { Drawer, DrawerSection, DrawerRow } from "@/components/modal";
 import { MiniTable } from "@/components/mini-table";
 import { PlatformIcon } from "@/components/platform-icon";
+import { ListDetailLayout, ListDetailBody, ListDetailFooter, ldItem } from "@/components/list-detail-layout";
 
 const DEMO_ITEMS = [
   { code: "PIN6-S#G", name: "หมุด 6x6 หัวเรียบ สีทอง", price: 8 },
@@ -113,10 +114,60 @@ function DrawerStandardPreview() {
   );
 }
 
+const DEMO_REVIEWS = [
+  { id: "r1", star: 1, text: "สีลอกหลังใช้ 2 สัปดาห์ ผิดหวังมาก", sku: "LM-BELT-01" },
+  { id: "r2", star: 5, text: "ของดี ส่งไว แพ็คแน่นมาก", sku: "LM-WAL-12" },
+  { id: "r3", star: 3, text: "หัวเข็มขัดหลวมนิดหน่อย", sku: "LM-BELT-07" },
+  { id: "r4", star: 5, text: "", sku: "LM-BAG-03" },
+  { id: "r5", star: 4, text: "หนังนุ่ม แต่กล่องบุบมา", sku: "LM-WAL-02" },
+  { id: "r6", star: 2, text: "ไซซ์เล็กกว่าที่คิด", sku: "LM-BELT-01" },
+  { id: "r7", star: 5, text: "ซื้อเป็นรอบที่ 3 แล้ว", sku: "LM-BELT-09" },
+  { id: "r8", star: 5, text: "ใส่สบาย สีตรงปก", sku: "LM-BELT-02" },
+];
+
+/** หน้าสองคอลัมน์กลาง — กดรายการซ้าย / ▲▼ · พิมพ์ร่างแล้วสลับรายการ (ร่างยังอยู่) · ลากเส้นแบ่ง · มือถือ = เต็มจอ + ปุ่มกลับ */
+function ListDetailPreview() {
+  const [id, setId] = useState<string | null>("r1");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const cur = DEMO_REVIEWS.find((r) => r.id === id) ?? null;
+  const stars = (n: number) => "★".repeat(n) + "☆".repeat(5 - n);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+      <ListDetailLayout ids={DEMO_REVIEWS.map((r) => r.id)} activeId={id} onActivate={setId} storageKey="admin-plugins-preview" fixedHeight={380}
+        detailWidth="minmax(240px,50%)" mobileTitle={cur ? stars(cur.star) : null}
+        toolbar={<div className="flex gap-1.5 text-xs"><span className="rounded-full border border-blue-300 bg-blue-50 px-3 py-1 text-blue-700">ทั้งหมด {DEMO_REVIEWS.length}</span><span className="rounded-full border border-slate-200 px-3 py-1 text-slate-500">ตัวกรองล็อกบน</span></div>}
+        list={<div className="space-y-1.5">{DEMO_REVIEWS.map((r) => (
+          <button key={r.id} type="button" {...ldItem(r.id)} onClick={() => setId(r.id)}
+            className={`block w-full rounded-lg border bg-white p-2 text-left text-xs ${r.id === id ? "border-blue-400 ring-1 ring-blue-200" : "border-slate-200"}`}>
+            <span className="text-amber-500">{stars(r.star)}</span>{drafts[r.id] ? <span className="ml-1 rounded bg-blue-50 px-1 text-blue-700">พิมพ์ค้าง</span> : null}
+            <span className="mt-0.5 block text-slate-700">{r.text || <span className="text-slate-400">(ให้แค่ดาว)</span>}</span>
+            <span className="block text-slate-400">{r.sku}</span>
+          </button>
+        ))}</div>}
+        detail={cur ? (
+          <>
+            <ListDetailBody className="space-y-2 p-3 text-sm">
+              <div className="text-amber-500">{stars(cur.star)}</div>
+              <p className="text-slate-800">{cur.text || "(ลูกค้าให้แค่ดาว)"}</p>
+              <p className="text-xs text-slate-400">เนื้อหายาวเลื่อนในแผงนี้เอง — แถบล่างไม่หาย</p>
+              <div className="h-64 rounded-md bg-slate-50" />
+            </ListDetailBody>
+            <ListDetailFooter className="space-y-1.5 p-2">
+              <textarea value={drafts[cur.id] ?? ""} onChange={(e) => setDrafts((d) => ({ ...d, [cur.id]: e.target.value }))} rows={2}
+                placeholder="พิมพ์ร่าง แล้วลองสลับรายการ" className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-xs" />
+              <button type="button" className="h-7 rounded-md bg-slate-900 px-3 text-xs text-white">ส่ง (ตัวอย่าง)</button>
+            </ListDetailFooter>
+          </>
+        ) : null} />
+    </div>
+  );
+}
+
 export const PART_PREVIEWS: Record<string, ComponentType> = {
   "gallery-columns": GalleryColumnsPreview,
   "text-style-control": TextStylePreview,
   "modal": DrawerStandardPreview,
+  "list-detail-layout": ListDetailPreview,
 };
 
 /** ส่วน "ลองเล่น" ใน drawer — ของกลางที่ยังไม่มีตัวอย่าง = ไม่แสดงอะไร */

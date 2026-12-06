@@ -204,9 +204,10 @@ export function replyProblem(text: string, platform: string | null | undefined):
 
 // ── ตัวกรองรายการ ─────────────────────────────────────────────
 
-export type ReviewStatusFilter = "open" | "low" | "draft" | "replied" | "all";
+export type ReviewStatusFilter = "open" | "stars" | "low" | "draft" | "replied" | "all";
 export const STATUS_FILTERS: { key: ReviewStatusFilter; label: string }[] = [
   { key: "open", label: "ยังไม่ตอบ" },
+  { key: "stars", label: "ให้แค่ดาว" },
   { key: "low", label: "1–3 ดาว" },
   { key: "draft", label: "มีร่างรอส่ง" },
   { key: "replied", label: "ตอบแล้ว" },
@@ -225,8 +226,21 @@ export type ReviewListRow = RuleReview & {
 export type ReviewFilter = { status: ReviewStatusFilter; platform: string; brand: string; parent: string; q: string; images: boolean; star: number };
 export const EMPTY_FILTER: ReviewFilter = { status: "open", platform: "", brand: "", parent: "", q: "", images: false, star: 0 };
 
+/**
+ * ค้างตอบ = ยังไม่ตอบ · ไม่ซ่อน · มีข้อความ (เจ้าของเลือก 2026-12-06: รีวิวที่ให้แค่ดาวแยกไปชิป "ให้แค่ดาว" ยังกดดู/ตอบได้)
+ * ตัวเดียวกับเลข "รีวิวรอตอบ" ในศูนย์ร้าน (lib/channel-portal-today-server)
+ */
+export function isOpenReview(r: Pick<RuleReview, "reply" | "hidden" | "comment">): boolean {
+  return !r.reply && !r.hidden && hasReviewText(r.comment);
+}
+/** ยังไม่ตอบ แต่ลูกค้าให้แค่ดาว (ไม่มีข้อความ) */
+export function isStarsOnlyOpen(r: Pick<RuleReview, "reply" | "hidden" | "comment">): boolean {
+  return !r.reply && !r.hidden && !hasReviewText(r.comment);
+}
+
 export function matchReview(r: ReviewListRow, f: ReviewFilter): boolean {
-  if (f.status === "open" && (r.reply || r.hidden)) return false;
+  if (f.status === "open" && !isOpenReview(r)) return false;
+  if (f.status === "stars" && !isStarsOnlyOpen(r)) return false;
   if (f.status === "low" && !(Number(r.rating) >= 1 && Number(r.rating) <= 3)) return false;
   if (f.status === "draft" && (r.reply || !(r.draft_reply ?? "").trim())) return false;
   if (f.status === "replied" && !r.reply) return false;
@@ -245,9 +259,10 @@ export function matchReview(r: ReviewListRow, f: ReviewFilter): boolean {
 
 /** ตัวนับบนปุ่มกรอง */
 export function statusCounts(rows: readonly ReviewListRow[]): Record<ReviewStatusFilter, number> {
-  const c: Record<ReviewStatusFilter, number> = { open: 0, low: 0, draft: 0, replied: 0, all: rows.length };
+  const c: Record<ReviewStatusFilter, number> = { open: 0, stars: 0, low: 0, draft: 0, replied: 0, all: rows.length };
   for (const r of rows) {
-    if (!r.reply && !r.hidden) c.open++;
+    if (isOpenReview(r)) c.open++;
+    if (isStarsOnlyOpen(r)) c.stars++;
     if (Number(r.rating) >= 1 && Number(r.rating) <= 3) c.low++;
     if (!r.reply && (r.draft_reply ?? "").trim()) c.draft++;
     if (r.reply) c.replied++;
@@ -323,3 +338,17 @@ export const needsAiTag = (r: { comment: string | null; rating: number | null; a
 
 /** AI อ่านรอบละไม่เกินกี่รีวิว (คุมค่าใช้จ่าย/เวลา) */
 export const AI_TAG_BATCH = 40;
+
+// ── แม่แบบคำตอบเริ่มต้น (เจ้าของเลือก 2026-12-06 ข้อเสนอ 3) ─────────────
+// เพิ่มลง "ข้อความสำเร็จรูป" ของแชต (ui_config chat_settings.quick_replies) ด้วยปุ่มในหน้ารีวิว · แก้/ลบที่ตั้งค่าหน้าแชท · ย้อนได้จากแจ้งผลมุมจอ
+// ไม่เปิดตอบอัตโนมัติให้ · {customer} = "คุณลูกค้า" · {brand} = ชื่อแบรนด์ของร้าน
+export const REVIEW_STARTER_TEMPLATES: { id: string; label: string; body: string; brand_id: null }[] = [
+  {
+    id: "rv_thanks", label: "รีวิว: ขอบคุณ (4–5 ดาว)", brand_id: null,
+    body: "ขอบคุณ{customer}มากค่ะ ที่เลือกซื้อสินค้าจาก {brand} และสละเวลารีวิวให้ ดีใจที่ถูกใจนะคะ หวังว่าจะได้ดูแลกันอีกค่ะ",
+  },
+  {
+    id: "rv_sorry", label: "รีวิว: ขอโทษ (1–3 ดาว)", brand_id: null,
+    body: "ขออภัย{customer}เป็นอย่างสูงค่ะ ที่สินค้ายังไม่เป็นไปตามที่คาดหวัง {brand} รับเรื่องไว้ปรับปรุงแล้ว รบกวนทักแชทร้านพร้อมเลขคำสั่งซื้อ ทีมงานยินดีดูแลเปลี่ยนหรือแก้ไขให้ค่ะ",
+  },
+];

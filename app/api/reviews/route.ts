@@ -20,10 +20,10 @@ import { apiCan, guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit } from "@/lib/audit";
 import { featureAccess } from "@/lib/paid-services-server";
-import { loadChatSettings } from "@/lib/chat/settings";
+import { loadChatSettings, saveChatSettings } from "@/lib/chat/settings";
 import { CONTENT_SYNC_KEY, syncMarketingContent } from "@/lib/marketing-content-server";
 import {
-  AUTO_MODE_TEXT, BULK_REPLY_MAX, cleanReviewSettings, groupIssues, isReplySource, needsAiTag, REVIEW_PLATFORMS,
+  AUTO_MODE_TEXT, BULK_REPLY_MAX, cleanReviewSettings, groupIssues, isReplySource, needsAiTag, REVIEW_PLATFORMS, REVIEW_STARTER_TEMPLATES,
   type ReviewSettings,
 } from "@/lib/review-center";
 import {
@@ -96,7 +96,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let body: Rec;
   try { body = await request.json(); } catch { return bad("invalid JSON"); }
   const action = String(body.action ?? "");
-  const need = action === "sync" ? "reviews.view" : action === "settings" || action === "lazada_probe" ? "reviews.settings" : "reviews.reply";
+  const need = action === "sync" ? "reviews.view" : action === "settings" || action === "lazada_probe" ? "reviews.settings"
+    : action === "seed_templates" || action === "unseed_templates" ? "chat.settings" : "reviews.reply";
   const denied = await guardApi(request, need); if (denied) return denied;
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
@@ -156,6 +157,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         if (!UUID.test(issueId)) return bad("ไม่พบรายการปัญหา");
         const ok = await unlinkReviewIssue(admin, issueId, reviewIds, who);
         return ok ? NextResponse.json({ ok, error: null }) : bad("ไม่พบรายการปัญหา", 404);
+      }
+      case "seed_templates":
+      case "unseed_templates": {
+        // แม่แบบคำตอบเริ่มต้น (ข้อเสนอ 3) → ข้อความสำเร็จรูปของแชต · ย้อน = เอาเฉพาะตัวที่เพิ่งเพิ่มออก
+        const chat = await loadChatSettings(admin);
+        const starterIds = new Set(REVIEW_STARTER_TEMPLATES.map((t) => t.id));
+        const before = chat.quick_replies;
+        let after = before;
+        if (action === "seed_templates") {
+          const have = new Set(before.map((q) => q.id));
+          after = [...before, ...REVIEW_STARTER_TEMPLATES.filter((t) => !have.has(t.id))];
+        } else {
+          const ids = new Set((Array.isArray(body.ids) ? body.ids : []).map(String).filter((x) => starterIds.has(x)));
+          after = before.filter((q) => !ids.has(q.id));
+        }
+        const added = after.filter((q) => !before.some((b) => b.id === q.id)).map((q) => q.id);
+        const removed = before.filter((q) => !after.some((a) => a.id === q.id)).map((q) => q.id);
+        if (!added.length && !removed.length) return NextResponse.json({ ok: true, added, removed, templates: before, error: null });
+        const err = await saveChatSettings(admin, { ...chat, quick_replies: after });
+        if (err) return bad(err, 500);
+        const names = (l: { label: string }[]) => l.map((q) => q.label).join(" · ") || "—";
+        await writeAudit(admin, { action: action === "seed_templates" ? "chat.quick_replies.seed_review" : "chat.quick_replies.unseed_review", entityType: "chat_settings", entityId: "chat_settings",
+          actorId: actor.id, actorName: actor.name, metadata: { changes: [{ field: "quick_replies", old: names(before), new: names(after), label: "ข้อความสำเร็จรูป" }], added, removed } });
+        return NextResponse.json({ ok: true, added, removed, templates: (await loadChatSettings(admin)).quick_replies, error: null });
       }
       case "sync": {
         const s = await syncMarketingContent(admin, { deadline: Date.now() + 40_000 });

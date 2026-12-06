@@ -5,7 +5,7 @@
  *
  * ใช้ตัวนับ/กติกาของหน้านั้น ๆ ตัวเดิมทั้งหมด (ไม่เขียนกฎใหม่ — แก้กฎที่หน้าไหน การ์ดนี้ตามเอง):
  *   ของใกล้หมด = loadOnlineStock + countViews (มุมมอง "low" / "sold_out" ตัวเดียวกับหน้า /master/online-stock)
- *   รีวิวรอตอบ = ยังไม่ตอบ + ไม่ซ่อน (ตัวเดียวกับ statusCounts.open ของ lib/review-center) · ดาว 1-3
+ *   รีวิวรอตอบ = ยังไม่ตอบ + ไม่ซ่อน + มีข้อความ (isOpenReview ของ lib/review-center) · ดาว 1-3
  *   คืนของ = listReturns (lib/order-returns-server) ที่ยังไม่ปิด (waiting/received/checked) + เกินวันเตือน (overdue)
  *   ซ่อม/เปลี่ยน = after_sales_cases kind repair ที่ isCaseOpen (lib/order-ops)
  * แต่ละตัวพังได้โดยไม่ลากตัวอื่น (ได้ null = การ์ดนั้นไม่โชว์) · แคชในโปรเซส 60 วิ ต่อชุดสิทธิ์ (หน้าแรกเปิดบ่อย)
@@ -15,6 +15,7 @@ import { loadOnlineStock } from "@/lib/online-stock-server";
 import { countViews } from "@/lib/online-stock";
 import { listReturns } from "@/lib/order-returns-server";
 import { isCaseOpen } from "@/lib/order-ops";
+import { isOpenReview } from "@/lib/review-center";
 import { EMPTY_PORTAL_TODAY, type PortalToday } from "@/lib/channel-portal";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { REPORT_ONLY_SOURCES, needsAction } from "@/lib/platform-order-status";
@@ -36,10 +37,11 @@ export async function loadPortalToday(admin: SupabaseClient, can: TodayCan, now 
   const [stock, reviews, returns, repairs] = await Promise.all([
     can.stock ? safe("stock", async () => countViews((await loadOnlineStock(admin)).rows)) : Promise.resolve(null),
     can.reviews ? safe("reviews", async () => {
-      const base = () => admin.from("marketing_reviews").select("id", { count: "exact", head: true }).is("reply", null).eq("hidden", false);
-      const [all, low] = await Promise.all([base(), base().gte("rating", 1).lte("rating", 3)]);
-      if (all.error) throw all.error;
-      return { open: all.count ?? 0, low: low.error ? null : low.count ?? 0 };
+      // ค้างตอบ = ยังไม่ตอบ · ไม่ซ่อน · มีข้อความ (isOpenReview — ให้แค่ดาวไม่นับ · เจ้าของเลือก 2026-12-06)
+      const { data, error } = await admin.from("marketing_reviews").select("rating, comment, reply, hidden").is("reply", null).eq("hidden", false).limit(5000);
+      if (error) throw error;
+      const open = ((data ?? []) as { rating: number | null; comment: string | null; reply: string | null; hidden: boolean }[]).filter(isOpenReview);
+      return { open: open.length, low: open.filter((r) => Number(r.rating) >= 1 && Number(r.rating) <= 3).length };
     }) : Promise.resolve(null),
     can.orderOps ? safe("returns", async () => {
       const { rows } = await listReturns(admin);

@@ -1,16 +1,21 @@
 "use client";
 
 /**
- * แท็บ "รีวิว" — ตัวกรอง (ยังไม่ตอบ / 1–3 ดาว / มีร่าง / ตอบแล้ว · ร้าน · แบรนด์ · ดาว · มีรูป · ค้น) + รายการการ์ด + แผงตอบ
- * PC = รายการซ้าย + แผงตอบขวา · มือถือ = แตะการ์ด → ป๊อปตอบ
- * ติ๊กหลายอัน (ของกลาง select-mode) → ตอบพร้อมกันด้วยแม่แบบเดียว / ส่งร่างที่ติ๊ก (ข้อเสนอ 6) · หน้ายืนยันรวมก่อนส่ง
+ * แท็บ "รีวิว" — ตัวกรอง (ยังไม่ตอบ / ให้แค่ดาว / 1–3 ดาว / มีร่าง / ตอบแล้ว · ร้าน · แบรนด์ · ดาว · รุ่น · มีรูป · ค้น) + รายการการ์ด + แผงตอบ
+ * เลย์เอาต์ = ของกลาง ListDetailLayout (เจ้าของเลือก 2026-12-06 สเปก 6 ธ.ค. ส่วน 4 ข้อ 1 + ข้อเสนอ 2, 4, 5):
+ *   PC = ตัวกรองล็อกบน · รายการซ้ายเลื่อนเอง · แผงขวาล็อกติดจอ ช่องตอบติดล่าง · ↑↓ เลื่อนรีวิว · ลากเส้นแบ่งปรับกว้าง
+ *   มือถือ = รายการเต็มหน้า → แตะ = รายละเอียดเต็มจอ มีปุ่มกลับ
+ *   ร่างที่พิมพ์ค้าง เก็บต่อรีวิว (ในหน้านี้ ยังไม่บันทึกจนกด เก็บร่าง)
+ * ติ๊กหลายอัน (ของกลาง select-mode) → ตอบพร้อมกันด้วยแม่แบบเดียว / ส่งร่างที่ติ๊ก (ข้อเสนอ 6 รอบแรก) · หน้ายืนยันรวมก่อนส่ง
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { EmptyState } from "@/components/state-views";
 import { PlatformIcon } from "@/components/platform-icon";
+import { SearchableSelect } from "@/components/searchable-select";
 import { SelectModeBar, useSelectMode } from "@/components/select-mode";
+import { ListDetailLayout, ldItem } from "@/components/list-detail-layout";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -33,28 +38,52 @@ export function ReviewList({ data, reload, initial }: { data: ReviewData; reload
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});   // ร่างที่พิมพ์ค้างต่อรีวิว (ยังไม่เก็บ)
 
   const counts = useMemo(() => statusCounts(data.rows.filter((r) => matchReview(r, { ...f, status: "all" }))), [data.rows, f]);
   const rows = useMemo(() => data.rows.filter((r) => matchReview(r, f)), [data.rows, f]);
   const shown = rows.slice(0, limit);
   const keys = useMemo(() => shown.map((r) => r.id), [shown]);
+  const allIds = useMemo(() => rows.map((r) => r.id), [rows]);
   const sm = useSelectMode({ order: keys, selected, onChange: setSelected, enabled: data.can.reply });
   useEffect(() => { if (!openId && wide && shown[0]) setOpenId(shown[0].id); }, [wide, shown, openId]);
   const open = data.rows.find((r) => r.id === openId) ?? null;
   const brandIds = Object.keys(data.brands).filter((id) => data.rows.some((r) => r.brand_id === id));
-  const parents = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const r of data.rows) if (r.parent_id && r.parent_code) m.set(r.parent_id, r.parent_code);
-    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  // ตัวเลือกรุ่น = เฉพาะรุ่นที่มีรีวิว + จำนวน (ข้อเสนอ 4 · พิมพ์ค้นได้ แทนรายการยาว 200+)
+  const parentOptions = useMemo(() => {
+    const m = new Map<string, { code: string; n: number }>();
+    for (const r of data.rows) if (r.parent_id && r.parent_code) {
+      const cur = m.get(r.parent_id);
+      m.set(r.parent_id, { code: r.parent_code, n: (cur?.n ?? 0) + 1 });
+    }
+    const list = [...m.entries()].sort((a, b) => a[1].code.localeCompare(b[1].code))
+      .map(([id, v]) => ({ value: id, label: v.code, sub: `${v.n} รีวิว` }));
+    return [{ value: "", label: "ทุกรุ่น" }, ...list];
   }, [data.rows]);
   const set = (p: Partial<ReviewFilter>) => { setF((x) => ({ ...x, ...p })); setLimit(PAGE); };
   const selRows = data.rows.filter((r) => selected.has(r.id));
 
-  return (
-    <div className="space-y-3">
+  // เลือกรีวิว (คลิก / ↑↓) — เลื่อนเกินที่โหลดไว้ = โหลดเพิ่มให้เอง
+  const activate = useCallback((id: string | null) => {
+    if (id) {
+      const i = allIds.indexOf(id);
+      if (i >= limit) setLimit(i + PAGE);
+    }
+    setOpenId(id);
+  }, [allIds, limit]);
+  const setDraft = useCallback((id: string, text: string | null) => {
+    setDrafts((d) => {
+      if (text == null) { if (!(id in d)) return d; const n = { ...d }; delete n[id]; return n; }
+      return { ...d, [id]: text };
+    });
+  }, []);
+
+  const toolbar = (
+    <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5">
         {STATUS_FILTERS.map((s) => (
           <button key={s.key} type="button" onClick={() => set({ status: s.key })}
+            title={s.key === "stars" ? "ยังไม่ตอบ แต่ลูกค้าให้แค่ดาว ไม่มีข้อความ — ไม่นับใน ยังไม่ตอบ" : undefined}
             className={`rounded-full border px-3 py-1 text-xs ${f.status === s.key ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
             {s.label} <span className="opacity-70">{counts[s.key].toLocaleString()}</span>
           </button>
@@ -72,13 +101,12 @@ export function ReviewList({ data, reload, initial }: { data: ReviewData; reload
         <select value={f.star} onChange={(e) => set({ star: Number(e.target.value) })} className="h-8 rounded-md border border-slate-200 px-2">
           <option value={0}>ทุกดาว</option>{[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} ดาว</option>)}
         </select>
-        <select value={f.parent} onChange={(e) => set({ parent: e.target.value })} className="h-8 max-w-[10rem] rounded-md border border-slate-200 px-2">
-          <option value="">ทุกรุ่น</option>{parents.map(([id, code]) => <option key={id} value={id}>{code}</option>)}
-        </select>
+        <div className="w-44 [&_button]:h-8 [&_button]:text-xs">
+          <SearchableSelect value={f.parent} options={parentOptions} onChange={(v) => set({ parent: v })} placeholder="ทุกรุ่น" />
+        </div>
         <label className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2"><input type="checkbox" checked={f.images} onChange={(e) => set({ images: e.target.checked })} /> มีรูป</label>
         <input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="ค้นข้อความ / รุ่น / เลขออเดอร์" className="h-8 min-w-[10rem] flex-1 rounded-md border border-slate-200 px-2" />
       </div>
-
       {sm.mode && (
         <div className="space-y-1.5">
           <SelectModeBar count={selected.size} total={rows.length} onAll={() => setSelected(new Set(rows.slice(0, BULK_REPLY_MAX).map((r) => r.id)))} onClear={() => setSelected(new Set())} />
@@ -88,34 +116,33 @@ export function ReviewList({ data, reload, initial }: { data: ReviewData; reload
           </div>
         </div>
       )}
-
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-        <div className="space-y-2">
-          {shown.length === 0 && <EmptyState title={f.status === "open" ? "ไม่มีรีวิวค้างตอบ" : "ไม่พบรีวิว"} hint="ลองเปลี่ยนตัวกรอง หรือกด ดึงรีวิวตอนนี้" onClearFilters={() => set({ ...EMPTY_FILTER, status: "all" })} />}
-          {shown.map((r) => <Card key={r.id} r={r} brand={r.brand_id ? data.brands[r.brand_id] : ""} active={r.id === openId && wide} checked={selected.has(r.id)}
-            selectable={data.can.reply && canReplyOn(r.platform) && !r.reply}
-            onOpen={(e) => (sm.mode ? sm.pick(r.id, e) : setOpenId(r.id))} onTick={(e) => { e.stopPropagation(); sm.pick(r.id, e); }} press={sm.pressProps(r.id)} />)}
-          {rows.length > limit && <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="w-full rounded-md border border-slate-200 py-2 text-xs text-slate-600 hover:bg-slate-50">ดูเพิ่ม ({(rows.length - limit).toLocaleString()} รีวิว)</button>}
-        </div>
-        {wide && (
-          <div className="sticky top-2 self-start rounded-xl border border-slate-200 bg-white p-3">
-            {open ? <ReplyPanel row={open} data={data} onChanged={reload} /> : <p className="py-10 text-center text-sm text-slate-400">เลือกรีวิวทางซ้ายเพื่อดู/ตอบ</p>}
-          </div>
-        )}
-      </div>
-
-      {!wide && (
-        <ERPModal open={!!open} onClose={() => setOpenId(null)} title="ตอบรีวิว" size="lg" storageKey="review-reply">
-          {open && <ReplyPanel row={open} data={data} onChanged={reload} />}
-        </ERPModal>
-      )}
-      <BulkReply open={bulkOpen} onClose={() => setBulkOpen(false)} rows={selRows} data={data} onDone={() => { setSelected(new Set()); reload(); }} toastErr={toast.error} />
     </div>
+  );
+
+  const list = (
+    <div className="space-y-2">
+      {shown.length === 0 && <EmptyState title={f.status === "open" ? "ไม่มีรีวิวค้างตอบ" : "ไม่พบรีวิว"} hint="ลองเปลี่ยนตัวกรอง หรือกด ดึงรีวิวตอนนี้" onClearFilters={() => set({ ...EMPTY_FILTER, status: "all" })} />}
+      {shown.map((r) => <Card key={r.id} r={r} brand={r.brand_id ? data.brands[r.brand_id] : ""} active={r.id === openId && wide} checked={selected.has(r.id)}
+        typing={!!(drafts[r.id] ?? "").trim()}
+        selectable={data.can.reply && canReplyOn(r.platform) && !r.reply}
+        onOpen={(e) => (sm.mode ? sm.pick(r.id, e) : activate(r.id))} onTick={(e) => { e.stopPropagation(); sm.pick(r.id, e); }} press={sm.pressProps(r.id)} />)}
+      {rows.length > limit && <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="w-full rounded-md border border-slate-200 py-2 text-xs text-slate-600 hover:bg-slate-50">ดูเพิ่ม ({(rows.length - limit).toLocaleString()} รีวิว)</button>}
+    </div>
+  );
+
+  return (
+    <>
+      <ListDetailLayout ids={allIds} activeId={open ? openId : null} onActivate={activate} storageKey="order-ops-reviews" keyboard={!bulkOpen}
+        toolbar={toolbar} list={list} emptyDetail="เลือกรีวิวทางซ้ายเพื่อดู/ตอบ"
+        mobileTitle={open ? <span className="text-amber-500">{stars(open.rating)}</span> : null}
+        detail={open ? <ReplyPanel row={open} data={data} onChanged={reload} draft={drafts[open.id]} onDraft={(t) => setDraft(open.id, t)} /> : null} />
+      <BulkReply open={bulkOpen} onClose={() => setBulkOpen(false)} rows={selRows} data={data} onDone={() => { setSelected(new Set()); reload(); }} toastErr={toast.error} />
+    </>
   );
 }
 
-function Card({ r, brand, active, checked, selectable, onOpen, onTick, press }: {
-  r: ReviewRow; brand: string; active: boolean; checked: boolean; selectable: boolean;
+function Card({ r, brand, active, checked, typing, selectable, onOpen, onTick, press }: {
+  r: ReviewRow; brand: string; active: boolean; checked: boolean; typing: boolean; selectable: boolean;
   onOpen: (e: React.MouseEvent) => void; onTick: (e: React.MouseEvent) => void; press: Record<string, unknown>;
 }) {
   const info = reviewPlatformInfo(r.platform);
@@ -124,13 +151,14 @@ function Card({ r, brand, active, checked, selectable, onOpen, onTick, press }: 
     : r.hidden ? { t: "ซ่อนอยู่", c: "bg-slate-100 text-slate-500" }
     : { t: "ยังไม่ตอบ", c: "bg-rose-50 text-rose-700" };
   return (
-    <div role="button" tabIndex={0} onClick={onOpen} {...press}
+    <div role="button" tabIndex={0} onClick={onOpen} {...press} {...ldItem(r.id)}
       className={`flex gap-2 rounded-lg border bg-white p-2.5 text-left ${active ? "border-blue-400 ring-1 ring-blue-200" : checked ? "border-blue-300 bg-blue-50/40" : "border-slate-200 hover:border-slate-300"}`}>
       {selectable && <input type="checkbox" checked={checked} onClick={onTick} onChange={() => {}} className="mt-1 shrink-0" aria-label="เลือกรีวิวนี้" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-sm tracking-wider text-amber-500">{stars(r.rating)}</span>
           <span className={`rounded px-1.5 py-0.5 text-[11px] ${state.c}`}>{state.t}</span>
+          {typing && !r.reply && <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-700" title="พิมพ์คำตอบค้างไว้ ยังไม่ได้เก็บร่าง">พิมพ์ค้าง</span>}
           {r.reply_error && !r.reply && <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] text-rose-700">ส่งไม่ผ่าน</span>}
           <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-slate-400"><PlatformIcon code={info?.platformCode ?? r.platform} size={12} />{brand ? `${brand} · ` : ""}{ago(r.created_at_shop)}</span>
         </div>

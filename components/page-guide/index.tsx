@@ -4,7 +4,8 @@
  *   usePageGuide(pathname)  → { row, open(), start() } ใช้ทำปุ่ม "หน้านี้ใช้ยังไง" ที่ไหนก็ได้ (เชลล์ใส่ไว้ในแถบซ้ายแล้ว)
  *   <PageGuideLayer state={…} /> → การ์ดทัวร์ลอยมุมขวาล่าง (เปิดหน้าครั้งแรก/กดเริ่ม) + ป๊อปคู่มือเต็ม (GuideReader ตัวเดียวกับคู่มือกลาง)
  * เนื้อหา = erp_help_guides guide_key "page:<path>" (แก้ที่ /master/help-guides) · กติกา lib/page-guide · ข้อมูล /api/page-guides
- * ไม่มีคู่มือของหน้านั้น = ไม่โชว์อะไรเลย · ดูแล้วจำต่อคน (user_ui_prefs) · กด "ข้าม" = จดว่าดูแล้ว
+ * ไม่มีคู่มือของหน้านั้น = ไม่โชว์อะไรเลย · ดูแล้วจำต่อคน (user_ui_prefs) · ทัวร์เด้งเอง = จดว่าดูแล้วทันที (โชว์ครั้งเดียว · 2026-12-06)
+ *   หน้าที่มีพื้นที่ทำงานมุมขวาล่าง (เช่น ช่องตอบของ ListDetailLayout) ใส่ data-page-guide-avoid → การ์ดย้ายไปมุมซ้ายล่างบนจอกว้าง
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -54,7 +55,14 @@ export function usePageGuide(pathname: string, enabled = true) {
   useEffect(() => {
     if (!row || dismissed === row.key || !shouldShowTour(row, seen)) return;
     let alive = true;
-    const t = setTimeout(() => { void load(row.key).then((g) => { if (alive && g && g.steps.length) setStep(0); }); }, 900);
+    const t = setTimeout(() => {
+      void load(row.key).then((g) => {
+        if (!alive || !g || !g.steps.length) return;
+        setStep(0);
+        setDismissed(row.key);
+        setSeen(markTourSeen(seen, row, new Date().toISOString()));   // เด้งเองครั้งเดียว — ปิดหน้าไปก่อนกดข้ามก็ไม่เด้งซ้ำ (ดูซ้ำได้จากปุ่ม หน้านี้ใช้ยังไง)
+      });
+    }, 900);
     return () => { alive = false; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row?.key, row?.updated_at, seen, dismissed]);
@@ -85,10 +93,19 @@ export function PageGuideLayer({ state, bottomOffset = false }: { state: PageGui
   const { row, guide, step, setStep, modal, setModal, finish, start } = state;
   const steps = guide?.steps ?? [];
   const cur = step != null ? steps[step] : null;
+  // หน้าที่มีพื้นที่ทำงานมุมขวา (data-page-guide-avoid) → การ์ดไปมุมซ้ายบนจอกว้าง ไม่ทับช่องตอบ/ปุ่ม
+  const [avoidRight, setAvoidRight] = useState(false);
+  useEffect(() => {
+    if (!cur) return;
+    const check = () => setAvoidRight(window.innerWidth >= 1024 && !!document.querySelector("[data-page-guide-avoid]"));
+    check();
+    const t = setTimeout(check, 1500);   // หน้ายังโหลดข้อมูลอยู่ → เช็กซ้ำ
+    return () => clearTimeout(t);
+  }, [cur]);
   return (
     <>
       {cur && (
-        <div role="dialog" aria-label="แนะนำหน้านี้" className={`fixed right-3 z-40 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-indigo-200 bg-white p-4 shadow-xl ${bottomOffset ? "bottom-[8.5rem] xl:bottom-20" : "bottom-20"}`}>
+        <div role="dialog" aria-label="แนะนำหน้านี้" className={`fixed ${avoidRight ? "left-3 xl:left-[15rem]" : "right-3"} z-40 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-indigo-200 bg-white p-4 shadow-xl ${bottomOffset ? "bottom-[8.5rem] xl:bottom-20" : "bottom-20"}`}>
           <div className="mb-1 flex items-center gap-2 text-[11px] text-indigo-600">
             <span>แนะนำหน้านี้ · ขั้น {step! + 1} / {steps.length}</span>
             <button type="button" onClick={finish} className="ml-auto rounded px-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600" aria-label="ปิดแนะนำ">✕</button>

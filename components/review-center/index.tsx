@@ -12,7 +12,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { REVIEW_PLATFORMS, type ReviewFilter } from "@/lib/review-center";
+import { isOpenReview, REVIEW_PLATFORMS, type ReviewFilter } from "@/lib/review-center";
 import { ReviewList } from "./review-list";
 import { IssuesTab } from "./issues-tab";
 import { AutoTab } from "./auto-tab";
@@ -63,7 +63,7 @@ export function ReviewCenter() {
     return REVIEW_PLATFORMS.map((p) => {
       const shops = data.shops.filter((s) => s.platform === p.key && s.connected);
       const n = data.rows.filter((r) => r.platform === p.key).length;
-      const open = data.rows.filter((r) => r.platform === p.key && !r.reply && !r.hidden).length;
+      const open = data.rows.filter((r) => r.platform === p.key && isOpenReview(r)).length;
       const tone = p.read === "api" && shops.length ? "ok" : p.read === "probe" && shops.length ? "warn" : "off";
       const text = p.read === "api" ? (shops.length ? `${n.toLocaleString()} รีวิว · ค้างตอบ ${open}` : "ยังไม่ได้เชื่อมร้าน")
         : p.read === "probe" ? (shops.length ? "ต้องลองสิทธิ์ก่อน" : "ยังไม่ได้เชื่อมร้าน") : "ยังดึงไม่ได้";

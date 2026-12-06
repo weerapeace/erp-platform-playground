@@ -62,7 +62,11 @@ describe("ข้อความตอบ", () => {
 
 describe("ตัวกรอง + นับ", () => {
   const list = [row({ id: "1", rating: 2 }), row({ id: "2", reply: "ok" }), row({ id: "3", draft_reply: "d" }), row({ id: "4", comment: "รูใหญ่", ai_tags: ["รูเข็มขัดใหญ่"] })];
-  it("นับปุ่ม", () => expect(statusCounts(list)).toEqual({ open: 3, low: 1, draft: 1, replied: 1, all: 4 }));
+  it("ให้แค่ดาวไม่นับค้างตอบ (แยกชิป)", () => {
+    expect(list.filter((r) => matchReview(r, { ...EMPTY_FILTER, status: "open" })).map((r) => r.id)).toEqual(["4"]);
+    expect(list.filter((r) => matchReview(r, { ...EMPTY_FILTER, status: "stars" })).map((r) => r.id)).toEqual(["1", "3"]);
+  });
+  it("นับปุ่ม", () => expect(statusCounts(list)).toEqual({ open: 1, stars: 2, low: 1, draft: 1, replied: 1, all: 4 }));
   it("ค้นป้าย AI ได้", () => expect(list.filter((r) => matchReview(r, { ...EMPTY_FILTER, status: "all", q: "รูเข็มขัด" })).map((r) => r.id)).toEqual(["4"]));
 });
 
