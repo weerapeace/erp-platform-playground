@@ -6,6 +6,7 @@
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
+import { PO_STATUS_LABEL } from "@/lib/po-status";
 import type { CanFn } from "@/lib/menu-pages-server";
 import { bkkToday, daysOverdue, stageProgress, toneFromColor, workflowProgress, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
@@ -265,11 +266,121 @@ async function materialReadiness({ admin }: { admin: Admin }): Promise<SourceRes
   };
 }
 
+// ── จัดซื้อ (Part D) ─────────────────────────────────────────
+
+/** อายุเอกสาร (วัน) นับจากวันที่สร้าง ตามเวลาไทย */
+export function ageDays(createdAt: string | null | undefined, today = bkkToday()): number | null {
+  if (!createdAt) return null;
+  const d = new Date(new Date(createdAt).getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+  return Math.max(0, Math.round((Date.parse(today) - Date.parse(d)) / 86_400_000));
+}
+
+/** ใบขอซื้อที่รออนุมัติ (หน้า สั่งซื้อ/ออก PO) — ยังไม่มีกำหนด → บอกอายุในชื่อแทน */
+async function purchaseRequests({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("purchase_requests_v2")
+    .select("id, pr_no, item_name, qty, uom, requester, seller_name, created_at")
+    .eq("is_active", true).eq("status", "waiting").order("created_at").limit(2000);
+  if (error) throw new Error(error.message);
+  type Pr = { id: string; pr_no: string | null; item_name: string | null; qty: number | null; uom: string | null; requester: string | null; seller_name: string | null; created_at: string | null };
+  const today = bkkToday();
+  const rows: StatusRow[] = ((data ?? []) as Pr[]).map((p) => {
+    const age = ageDays(p.created_at, today);
+    return {
+      id: p.id, code: p.pr_no, title: `${p.item_name || "(ไม่มีชื่อ)"}${p.qty ? ` × ${p.qty}${p.uom ? ` ${p.uom}` : ""}` : ""}${age !== null ? ` · ขอมา ${age} วัน` : ""}`,
+      owner: p.requester || null, status: "รออนุมัติ", statusKey: "waiting", tone: "warning",
+      due: null, daysOverdue: null, progress: null, href: "/purchasing/orders", brand: p.seller_name || null,
+    };
+  });
+  return { counts: rows.length ? [{ key: "waiting", label: "รออนุมัติ", n: rows.length, tone: "warning" }] : [], rows, ownerKind: "assignee", note: "คน = ผู้ขอซื้อ · แบรนด์ = ร้านที่จะซื้อ · ใบขอซื้อไม่มีกำหนดส่ง" };
+}
+
+const PO_OPEN = ["draft", "purchase", "confirmed", "partial"];
+const PO_TONE: Record<string, StatusCount["tone"]> = { draft: "neutral", purchase: "info", confirmed: "info", partial: "warning" };
+type PoHead = { id: string; po_no: string | null; seller_name: string | null; status: string; requester: string | null; expected_date: string | null; payment_status: string | null };
+
+/** ใบสั่งซื้อที่ยังเปิด + % รับของจากบรรทัด */
+async function openPurchaseOrders(admin: Admin, statuses: string[]): Promise<{ list: PoHead[]; got: Map<string, { qty: number; rec: number }> }> {
+  const { data, error } = await admin.from("purchase_orders_v2")
+    .select("id, po_no, seller_name, status, requester, expected_date, payment_status")
+    .eq("is_active", true).in("status", statuses).limit(3000);
+  if (error) throw new Error(error.message);
+  const list = (data ?? []) as PoHead[];
+  const got = new Map<string, { qty: number; rec: number }>();
+  const ids = list.map((p) => p.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: ln, error: le } = await admin.from("purchase_order_lines_v2").select("po_id, qty, qty_received, line_status").in("po_id", ids.slice(i, i + 200)).eq("is_active", true).limit(10000);
+    if (le) throw new Error(le.message);
+    for (const l of (ln ?? []) as { po_id: string; qty: number | null; qty_received: number | null; line_status: string | null }[]) {
+      if (l.line_status === "cancelled") continue;
+      const g = got.get(l.po_id) ?? { qty: 0, rec: 0 };
+      g.qty += Number(l.qty) || 0; g.rec += Number(l.qty_received) || 0; got.set(l.po_id, g);
+    }
+  }
+  return { list, got };
+}
+
+function poRows(list: PoHead[], got: Map<string, { qty: number; rec: number }>): StatusRow[] {
+  const today = bkkToday();
+  return list.map((p) => {
+    const g = got.get(p.id);
+    const pct = g && g.qty > 0 ? Math.round((g.rec / g.qty) * 100) : 0;
+    return {
+      id: p.id, code: p.po_no, title: p.seller_name || "(ไม่ระบุร้าน)",
+      owner: p.requester || null, status: PO_STATUS_LABEL[p.status] ?? p.status, statusKey: p.status, tone: PO_TONE[p.status] ?? "neutral",
+      due: p.expected_date, daysOverdue: daysOverdue(p.expected_date, today),
+      progress: p.status === "draft" ? null : Math.min(99, Math.max(5, pct)),
+      href: `/purchasing/po-list?open=${p.id}`, brand: null,
+    };
+  });
+}
+const poCounts = (rows: StatusRow[]): StatusCount[] => {
+  const m = new Map<string, StatusCount>();
+  for (const r of rows) { const c = m.get(r.status) ?? { key: r.statusKey, label: r.status, n: 0, tone: r.tone }; c.n++; m.set(r.status, c); }
+  return [...m.values()];
+};
+
+/** รายการใบสั่งซื้อ (PO) ที่ยังไม่จบ — ร่าง / สั่งแล้ว / รับบางส่วน */
+async function purchaseOrders({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { list, got } = await openPurchaseOrders(admin, PO_OPEN);
+  const rows = poRows(list, got);
+  return { counts: poCounts(rows), rows, ownerKind: "assignee", note: "คน = ผู้ขอซื้อ · กำหนด = วันที่คาดว่าของเข้า · คืบหน้า = จำนวนที่รับแล้ว / ที่สั่ง" };
+}
+
+/** รอของเข้า — ใบที่สั่งกับร้านแล้วแต่ยังรับไม่ครบ (มุมมองย่อยของรายการ PO → ไม่นับซ้ำในยอดรวม) */
+async function poReceiving({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { list, got } = await openPurchaseOrders(admin, ["purchase", "confirmed", "partial"]);
+  const rows = poRows(list, got);
+  return { counts: poCounts(rows), rows, ownerKind: "assignee", inTotals: false, note: "ใบที่สั่งแล้วรอรับของ (นับรวมอยู่ในการ์ดรายการใบสั่งซื้อแล้ว)" };
+}
+
+/** คำสั่งซื้อจากไลน์ที่ AI อ่านแล้วรอคนตรวจ */
+async function lineOrderCaptures({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("purchase_order_captures")
+    .select("id, platform, shop_name, order_no, order_date, total_paid, currency, created_at")
+    .eq("status", "pending").order("created_at").limit(1000);
+  if (error) throw new Error(error.message);
+  type C = { id: string; platform: string | null; shop_name: string | null; order_no: string | null; order_date: string | null; total_paid: number | null; currency: string | null; created_at: string | null };
+  const today = bkkToday();
+  const rows: StatusRow[] = ((data ?? []) as C[]).map((c) => {
+    const age = ageDays(c.created_at, today);
+    return {
+      id: c.id, code: c.order_no, title: `${c.shop_name || c.platform || "(ไม่ระบุร้าน)"}${age !== null ? ` · ส่งมา ${age} วัน` : ""}`,
+      owner: null, status: "รอตรวจ", statusKey: "pending", tone: "warning",
+      due: null, daysOverdue: null, progress: null, href: `/purchasing/line-orders?open=${c.id}`, brand: c.platform || null,
+    };
+  });
+  return { counts: rows.length ? [{ key: "pending", label: "รอตรวจ", n: rows.length, tone: "warning" }] : [], rows, ownerKind: "assignee" };
+}
+
 export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/master/design-dashboard": { perm: "products.view", aliases: ["design sheet", "ใบงานออกแบบ", "ออกแบบ"], load: designSheets },
   "/master/manufacturing-orders": { aliases: ["mo", "manufacturing order", "ใบสั่งผลิต"], load: manufacturingOrders },
   "/master/work-board": { aliases: ["work board", "work order", "wo", "บอร์ดจ่ายงาน", "จ่ายงาน", "ช่าง"], load: workOrders },
   "/design/pattern-tickets": { perm: "pattern.view", aliases: ["pattern", "แพทเทิร์น", "ตั๋วงาน"], load: patternTickets },
   "/master/qc-warehouse": { aliases: ["qc", "คิวซี", "ของเสีย", "ซ่อม"], load: qcWarehouse },
+  "/purchasing/orders": { aliases: ["pr", "purchase request", "ใบขอซื้อ", "ขอซื้อ", "รออนุมัติ"], load: purchaseRequests },
+  "/purchasing/po-list": { aliases: ["po", "purchase order", "ใบสั่งซื้อ"], load: purchaseOrders },
+  "/purchasing/receive": { aliases: ["receive", "รับของ", "รับสินค้า", "ของเข้า"], load: poReceiving },
+  "/purchasing/line-orders": { perm: "po.view", aliases: ["line order", "คำสั่งซื้อจากไลน์", "ซื้อจากไลน์"], load: lineOrderCaptures },
   "/master/material-readiness": { perm: "products.view", aliases: ["readiness", "material", "วัตถุดิบ", "ของขาด", "เตรียมของ"], load: materialReadiness },
 };

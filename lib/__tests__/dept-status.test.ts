@@ -116,3 +116,12 @@ describe("workflowProgress", () => {
     expect(workflowProgress(null, st)).toBeNull();
   });
 });
+
+import { ageDays } from "@/lib/dept-status-sources-server";
+describe("จัดซื้อ — ageDays", () => {
+  it("นับวันตามเวลาไทย", () => {
+    expect(ageDays("2026-12-01T18:00:00Z", "2026-12-06")).toBe(4);   // 02-12 เวลาไทย
+    expect(ageDays("2026-12-06T01:00:00Z", "2026-12-06")).toBe(0);
+    expect(ageDays(null)).toBeNull();
+  });
+});

@@ -26,6 +26,10 @@
 | /master/work-board | mo_work_orders (dispatched) | assignee_name / แผนก | due_date | PATCH /api/mo/work-orders/{id} (work_board.dispatch) |
 | /master/qc-warehouse | mo_work_orders (received−qc_pulled>0) + qc_warehouse_items (defect/repairing) | ช่าง / คนซ่อม | due_date ของใบจ่ายงาน | — |
 | /master/material-readiness | lib/mo-material-readiness-server (ตัวเดียวกับหน้านั้น) · แถว = ใบที่ยังไม่พร้อม | — | due_date ของ MO | — (inTotals:false ไม่นับซ้ำกับ MO) |
+| /purchasing/orders | purchase_requests_v2 status=waiting | ผู้ขอซื้อ | — (อายุในชื่อ) | — |
+| /purchasing/po-list | purchase_orders_v2 ร่าง/สั่งแล้ว/รับบางส่วน + % รับจากบรรทัด | ผู้ขอซื้อ | expected_date | — |
+| /purchasing/receive | PO สั่งแล้ว/รับบางส่วน (inTotals:false) | ผู้ขอซื้อ | expected_date | — |
+| /purchasing/line-orders | purchase_order_captures pending (สิทธิ์ po.view) | — | — | — |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
 
 ไม่ทำ: MRP (/master/material-requirements ตารางว่าง) · งานเหมา (= ใบจ่ายงานชุดเดียวกับบอร์ดจ่ายงาน) · การ์ด inTotals:false = ไม่นับในตัวเลขรวมแผนก
