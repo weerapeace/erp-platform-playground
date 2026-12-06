@@ -25,11 +25,16 @@ import { useToast } from "@/components/toast";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import {
-  applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, isFreshLock, CLIP_MAX_SEC, PACK_PROBLEMS,
+  applyItemScan, allChecked, boxSizeText, checkProgress, itemCount, parsePackCommand, undoItemScan, isFreshLock, PACK_PROBLEMS,
   type CheckItem, type FinishMethod, type PackFinishStatus, type PackGate, type BoxSize,
 } from "@/lib/packing";
 import { useClipRecorder, type RecordedClip } from "./use-clip-recorder";
-import { saveClip, sha256Hex, pruneClips, requestPersist } from "./clip-store";
+import { saveClip, sha256Hex, pruneClips, requestPersist, clipFileName } from "./clip-store";
+import { writeToFolder, pruneFolder } from "./clip-folder";
+import { usePackClipConfig } from "./use-pack-config";
+import { clipMinLabel, mmss } from "@/lib/packing-config";
+import { PackSummaryTab } from "./summary";
+import { OrderTimeCell } from "./pack-pics";
 import { playPackSound, setPackMasterVolume, type PackSound } from "./sounds";
 import { usePackSoundBank } from "./sound-bank";
 import { ScreenFlash, vibrateFor, type FlashPulse } from "./screen-flash";
@@ -47,7 +52,7 @@ import { TodayPacked, type TodaySession } from "./today-list";
 
 // ── ข้อมูลจาก /api/packing ──
 type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
-type ApiOrder = { id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; source?: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
+type ApiOrder = { ordered_at?: string | null; id: string; order_no: string | null; platform: string | null; platform_code: string | null; customer_name: string | null; status: string; platform_status: string | null; source?: string | null; ship_by_at: string | null; tracking_no: string | null; package_no: string | null; carrier: string | null; cod_amount: number; packed_at: string | null; packed_by_name: string | null; buyer_note: string | null };
 type ApiSession = { id: string; status: string; packer_id: string | null; packer_name: string | null; started_at: string };
 /** 💌 การ์ดของขวัญจากหน้า /order-ops/gift-cards (done = พิมพ์หรือเขียนมือแล้ว) */
 type PackGiftCard = { id: string; message: string | null; done: boolean };
@@ -68,7 +73,7 @@ type Active = {
   checkedAt: string | null;
 };
 type Flash = { tone: "ok" | "error" | "warn" | "info"; text: string; at: number };
-type Tab = "station" | "clips" | "packaging" | "settings";
+type Tab = "station" | "clips" | "packaging" | "settings" | "summary";
 type PhoneTab = "queue" | "pack" | "done";
 
 const toLines = (items: ApiItem[]): Line[] => items.map((it) => ({ key: it.id, qty: it.qty, codes: it.codes, scanned: 0, manual: 0, info: it, reason: null }));
@@ -134,14 +139,19 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     say("warn", riskWarnText(activeRisk.level, activeRisk.reason), "warn");
   }, [activeRisk, say]);
 
+  // ความยาวคลิป = ค่ากลาง (หัวหน้าตั้งในตั้งค่าสถานี · สเปก 6 ธ.ค. ข้อ 4.2) · ครบเวลา = หยุดอัด แพ็คต่อได้ (เจ้าของเลือก)
+  const clipConf = usePackClipConfig();
+  const clipSec = clipConf.maxSec;
+  const [clipsQuery, setClipsQuery] = useState<string | undefined>(undefined);
   const rec = useClipRecorder({
+    maxSec: clipSec,
     deviceId: settings.deviceId || undefined,
     enabled: settings.record && tab === "station",
     readBarcodes: settings.camScan,
     onBarcode: (code) => { setLastScanAt(Date.now()); void handleScanRef.current(code); },
     onAutoStop: () => {
       void rec.stop().then((clip) => { autoClipRef.current = clip; });
-      say("warn", `ครบ ${CLIP_MAX_SEC} วิ — หยุดอัดแล้ว (แพ็คต่อได้ ยิงจบตามปกติ)`, "warn");
+      say("warn", `ครบ ${clipMinLabel(clipSec / 60)} — หยุดอัดแล้ว (แพ็คต่อได้ ยิงจบตามปกติ)`, "warn");
     },
   });
   const recRef = useRef(rec);
@@ -153,7 +163,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     apiFetch("/api/packing?boxes=1").then((r) => r.json()).then((j: { boxes?: BoxSize[] }) => setBoxes(j.boxes ?? [])).catch(() => {});
     void requestPersist();
     void pruneClips(settings.keepDays).catch(() => {});
-  }, [settings.keepDays]);
+    if (settings.clipStore === "folder") void pruneFolder(settings.keepDays).catch(() => {});
+  }, [settings.keepDays, settings.clipStore]);
 
   useEffect(() => { if (flash) { const t = window.setTimeout(() => setFlash((f) => (f?.at === flash.at ? null : f)), 4500); return () => window.clearTimeout(t); } }, [flash]);
 
@@ -219,6 +230,12 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             mime: clip.mime, size: clip.blob.size, duration_sec: clip.duration_sec, sha256: sha, video: clip.blob, snapshot: clip.snapshot,
           });
           clipMeta = { store: "local", local_id: id, size: clip.blob.size, duration_sec: clip.duration_sec, mime: clip.mime, sha256: sha, snapshot: !!clip.snapshot };
+          // ข้อเสนอ 1 (2026-12-06): เก็บสำเนาเป็นไฟล์ลงโฟลเดอร์/ไดรฟ์ NAS ที่ตั้งไว้ (ไม่มีสิทธิ์/หลุด = เตือน แต่คลิปในเบราว์เซอร์ยังอยู่)
+          if (settings.clipStore === "folder") {
+            const name = clipFileName({ order_no: a.data.order.order_no, created_at: new Date().toISOString(), mime: clip.mime });
+            const ok = await writeToFolder(name, clip.blob).catch(() => false);
+            if (!ok) toast.warning("เก็บสำเนาลงโฟลเดอร์ไม่ได้ (ไดรฟ์หลุด/ต้องอนุญาตอีกครั้ง) — คลิปยังอยู่ในเครื่องนี้ · ไปที่ ตั้งค่าสถานี › ที่เก็บคลิป");
+          }
         }
       } catch {
         toast.error("เก็บคลิปในเครื่องไม่สำเร็จ (ที่เก็บเต็ม?) — การแพ็คยังบันทึกอยู่");
@@ -248,7 +265,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       setSavingCount((n) => Math.max(0, n - 1));
       bump();
     })();
-  }, [bump, packerName, setAct, settings.arrangeOnFinish, settings.station, toast]);
+  }, [bump, packerName, setAct, settings.arrangeOnFinish, settings.clipStore, settings.station, toast]);
 
   // ── ตรวจก่อนเปิด: ห้ามแพ็ค / เตือน / มีคนอื่นกำลังแพ็คอยู่ (ข้อเสนอ 4) ──
   const openOrder = useCallback(async (d: Lookup, confirmed = false) => {
@@ -458,8 +475,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         <canvas ref={rec.canvasRef} className="block aspect-video max-h-[28vh] w-full object-contain lg:max-h-none" />
         {rec.status === "starting" && <div className="absolute inset-0 grid place-items-center text-sm text-slate-200">กำลังเปิดกล้อง…</div>}
         {rec.recording && (
-          <div className={`absolute right-2 top-2 rounded-lg px-2.5 py-1 text-lg font-bold tabular-nums text-white ${CLIP_MAX_SEC - rec.elapsed <= 15 ? "bg-orange-500" : "bg-red-600"}`}>
-            ● {Math.max(0, CLIP_MAX_SEC - rec.elapsed)}
+          <div className={`absolute right-2 top-2 rounded-lg px-2.5 py-1 text-lg font-bold tabular-nums text-white ${clipSec - rec.elapsed <= 15 ? "bg-orange-500" : "bg-red-600"}`}>
+            ● {mmss(Math.max(0, clipSec - rec.elapsed))}
           </div>
         )}
       </div>
@@ -491,8 +508,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     <div className="flex flex-col gap-3 pb-28 lg:pb-4">
       <div className="flex flex-wrap items-center gap-2">
         <ScrollTabs activeKey={tab} className="min-w-0 flex-1">
-          {([["station", "สถานีแพ็ค"], ["clips", "คลิปในเครื่องนี้"], ["packaging", "บรรจุภัณฑ์"], ["settings", "ตั้งค่าสถานี"]] as [Tab, string][]).map(([k, label]) => (
-            <button key={k} data-tab-key={k} type="button" onClick={() => setTab(k)}
+          {([["station", "สถานีแพ็ค"], ["clips", "คลิปในเครื่องนี้"], ["packaging", "บรรจุภัณฑ์"], ["settings", "ตั้งค่าสถานี"], ["summary", "สรุปการทำงาน"]] as [Tab, string][]).map(([k, label]) => (
+            <button key={k} data-tab-key={k} type="button" onClick={() => { setTab(k); if (k === "clips") setClipsQuery(undefined); }}
               className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{label}</button>
           ))}
         </ScrollTabs>
@@ -502,9 +519,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         </Link>
       </div>
 
-      {tab === "clips" && <LocalClipsPanel keepDays={settings.keepDays} />}
+      {tab === "clips" && <LocalClipsPanel key={clipsQuery ?? ""} keepDays={settings.keepDays} initialQuery={clipsQuery} />}
       {tab === "packaging" && <PackagingTab />}
-      {tab === "settings" && <StationSettings value={settings} onChange={updateSettings} devices={rec.devices} canDetect={rec.canDetect} mime={rec.mime} soundBank={soundBank} />}
+      {tab === "settings" && <StationSettings value={settings} onChange={updateSettings} devices={rec.devices} canDetect={rec.canDetect} mime={rec.mime} soundBank={soundBank}
+        clipCfg={clipConf.config} canManage={clipConf.canManage} onClipCfg={clipConf.save} onOpenClips={() => { setClipsQuery(undefined); setTab("clips"); }} />}
+      {tab === "summary" && <PackSummaryTab onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
 
       {tab === "station" && <StationStatus lastScanAt={lastScanAt} record={settings.record} camStatus={rec.status} recording={rec.recording} elapsed={rec.elapsed} awake={awake} station={settings.station} />}
       {tab === "station" && <ScreenFlash pulse={pulse} />}
@@ -573,7 +592,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                     <div>
                       <Icon name="package" className="text-5xl text-slate-300" />
                       <p className="mt-2 text-xl font-semibold text-slate-700">ยิงใบปะหน้า หรือกดเลือกจากคิว</p>
-                      <p className="mt-1 text-sm text-slate-500">{camOk ? `กล้องจะเริ่มอัดทันที (ไม่เกิน ${CLIP_MAX_SEC} วิ) · ` : ""}ยิงใบถัดไป = จบใบเดิมอัตโนมัติ · เครื่องยิงเสียก็เลือกจากคิวได้</p>
+                      <p className="mt-1 text-sm text-slate-500">{camOk ? `กล้องจะเริ่มอัดทันที (ไม่เกิน ${clipMinLabel(clipSec / 60)}) · ` : ""}ยิงใบถัดไป = จบใบเดิมอัตโนมัติ · เครื่องยิงเสียก็เลือกจากคิวได้</p>
                       {isPhone && (
                         <div className="mt-3 flex flex-wrap justify-center gap-2">
                           <button type="button" onClick={() => setPhoneTab("queue")} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm">ไปที่คิวรอแพ็ค</button>
@@ -647,7 +666,7 @@ function OrderPanel({ a, boxes, showPack, onTogglePack, onManual, onMinus, onBox
       <div className="rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <p className="text-xl font-bold text-slate-900">{o.order_no}</p>
-          <span className="text-sm text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}</span>
+          <span className="flex items-center gap-2 text-sm text-slate-500">{[o.platform, o.carrier].filter(Boolean).join(" · ")}<OrderTimeCell orderedAt={o.ordered_at ?? null} carrier={o.carrier} /></span>
         </div>
         <p className="mt-0.5 text-sm text-slate-600">
           {o.customer_name ?? ""}{o.tracking_no ? ` · พัสดุ ${o.tracking_no}` : o.package_no ? ` · แพ็กเกจ ${o.package_no}` : ""}

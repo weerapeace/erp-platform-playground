@@ -18,6 +18,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { BulkActionBar } from "@/components/bulk-action-bar";
 import { SkuMultiPickerModal } from "@/components/sku-multi-picker";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { PACK_FLAG_PRESETS, PACK_NOTE_MAX, SET_QTY_MAX } from "@/lib/packaging";
 
 const API = "/api/packing/packaging";
@@ -94,16 +95,42 @@ function useSets() {
   return { data, error, reload };
 }
 
-// ── แท็บ "บรรจุภัณฑ์" ในหน้าแพ็ค ──
+// ── แท็บ "บรรจุภัณฑ์" ในหน้าแพ็ค — แยก 3 แท็บย่อย (สเปก 6 ธ.ค. ข้อ 5) · จำแท็บล่าสุด · ลิงก์ตรง #sets #sets-bulk #used ──
+type PkSub = "sets" | "sets-bulk" | "used";
+const PK_SUBS: PkSub[] = ["sets", "sets-bulk", "used"];
+const PK_SUB_KEY = "erp.packing.packaging.sub.v1";
+const readSub = (): PkSub => {
+  if (typeof window === "undefined") return "sets";
+  const h = window.location.hash.replace("#", "") as PkSub;
+  if (PK_SUBS.includes(h)) return h;
+  try { const v = localStorage.getItem(PK_SUB_KEY) as PkSub | null; if (v && PK_SUBS.includes(v)) return v; } catch { /* ไม่มีที่เก็บ */ }
+  return "sets";
+};
+
 export function PackagingTab() {
   const s = useSets();
-  if (s.error) return <ErrorState title="โหลด Set บรรจุภัณฑ์ไม่ได้" hint={s.error} onRetry={() => void s.reload()} />;
-  if (!s.data) return <LoadingState label="กำลังโหลด…" />;
+  const [sub, setSub] = useState<PkSub>("sets");
+  useEffect(() => { setSub(readSub()); }, []);
+  const pick = (k: string) => {
+    const v = k as PkSub;
+    setSub(v);
+    try { localStorage.setItem(PK_SUB_KEY, v); } catch { /* ไม่มีที่เก็บ */ }
+    if (typeof window !== "undefined") history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${v}`);
+  };
+  const activeSets = s.data?.sets.filter((x) => x.is_active) ?? [];
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      <SetsManager data={s.data} reload={s.reload} />
-      <ParentSetTable sets={s.data.sets.filter((x) => x.is_active)} canEdit={s.data.can_edit_parent} />
-      <UsageReport />
+      <ScrollTabs activeKey={sub} onChange={pick} ariaLabel="แท็บย่อยบรรจุภัณฑ์"
+        items={[
+          { key: "sets", label: "Set บรรจุภัณฑ์", icon: "i:gift", count: s.data ? activeSets.length : null },
+          { key: "sets-bulk", label: "ตั้ง Set ให้หลายรุ่น", icon: "list" },
+          { key: "used", label: "บรรจุภัณฑ์ที่ใช้ไปแล้ว", icon: "chart" },
+        ]} />
+      {sub === "used" ? <UsageReport />
+        : s.error ? <ErrorState title="โหลด Set บรรจุภัณฑ์ไม่ได้" hint={s.error} onRetry={() => void s.reload()} />
+        : !s.data ? <LoadingState label="กำลังโหลด…" />
+        : sub === "sets" ? <SetsManager data={s.data} reload={s.reload} />
+        : <ParentSetTable sets={activeSets} canEdit={s.data.can_edit_parent} />}
     </div>
   );
 }
@@ -369,7 +396,7 @@ function bkkStart(offsetDays: number): Date {
 }
 
 /** ข้อ 4: บรรจุภัณฑ์ที่ใช้ไป (จากออเดอร์ที่แพ็คเสร็จ · ไม่ตัดสต๊อก) */
-function UsageReport() {
+export function UsageReport() {
   const [range, setRange] = useState("7d");
   const [res, setRes] = useState<{ rows: { sku_id: string; code: string; name: string; qty: number }[]; orders: number } | null>(null);
   const [error, setError] = useState<string | null>(null);

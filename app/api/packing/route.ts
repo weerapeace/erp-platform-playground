@@ -36,7 +36,7 @@ export const revalidate = 0;
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
 
-const ORDER_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, ship_by_at, tracking_no, package_no, carrier, cod_amount, source, packed_at, packed_by, shipping, raw->>buyer_message, shopee_note:raw->shopee->>message_to_seller, ls_note:raw->line_shopping->>remarkBuyer, raw->>note";
+const ORDER_COLS = "id, platform_id, brand_id, external_order_id, order_no, customer_name, status, platform_status, ship_by_at, ordered_at, created_at, tracking_no, package_no, carrier, cod_amount, source, packed_at, packed_by, shipping, raw->>buyer_message, shopee_note:raw->shopee->>message_to_seller, ls_note:raw->line_shopping->>remarkBuyer, raw->>note";
 const str = (v: unknown): string | null => (v == null || v === "" ? null : String(v));
 
 async function whoAmI(request: Request, admin: Admin): Promise<{ id: string | null; name: string | null }> {
@@ -197,6 +197,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
       platform_status: str(order.platform_status),
       source: str(order.source),   // แพ็คเสร็จ → พร้อมส่ง (2026-11-30) ใช้เช็กว่าร้านนี้นัดส่งจากระบบได้ไหม
       ship_by_at: str(order.ship_by_at),
+      ordered_at: str(order.ordered_at) ?? str(order.created_at),
       tracking_no: str(order.tracking_no) ?? str((order.shipping as Row | null)?.trackingCode),
       package_no: str(order.package_no),
       carrier: str(order.carrier),
@@ -223,11 +224,62 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
   });
 }
 
+/** รูปต่อชิ้นของออเดอร์ในคิว (SKU → รูปรุ่น) · ชุดสินค้าแตกเป็นชิ้น · สูงสุด 8 รูป — ใช้ร่วม คิวรอแพ็ค + แพ็คแล้ววันนี้ */
+function queuePics(its: Row[], setRecipes: Map<string, SetRecipe>, skuInfo: Map<string, Row>, skuParent: Map<string, string>, parentInfo: Map<string, Row>) {
+  return its.flatMap((i) => {
+    const n = Math.max(1, Math.round(Number(i.qty) || 1));
+    const r = i.matched_sku_id ? setRecipes.get(String(i.matched_sku_id)) : undefined;
+    const parts = r?.items.length
+      ? r.items.map((p) => ({ sku: p.sku_id as string | null, parent: null as string | null, qty: n * p.qty, set: r.set_code as string | null }))
+      : [{ sku: str(i.matched_sku_id), parent: str(i.matched_parent_sku_id), qty: n, set: null as string | null }];
+    return parts.map((p) => {
+      const sk = p.sku ? skuInfo.get(p.sku) : undefined;
+      const pa = (p.sku ? skuParent.get(p.sku) : undefined) ?? p.parent;
+      const pr = pa ? parentInfo.get(pa) : undefined;
+      return {
+        image_key: str(sk?.cover_image_r2_key) ?? str(pr?.cover_image_r2_key),
+        code: str(sk?.code) ?? (p.set ? null : str(i.sku_code)),
+        name: p.set ? null : (str(i.name) ?? str(pr?.sku_name) ?? str(pr?.name_th)),
+        color: str(sk?.color_th) ?? str(sk?.color),
+        qty: p.qty, from_set: p.set,
+      };
+    });
+  }).slice(0, 8);
+}
+
+/** รูปสินค้าต่อออเดอร์ (สำหรับ "แพ็คแล้ววันนี้") — โหลดรายการ + ชุด + SKU + รุ่น แล้วใช้ queuePics */
+async function loadOrderPics(admin: Admin, orderIds: string[]): Promise<Map<string, ReturnType<typeof queuePics>>> {
+  const out = new Map<string, ReturnType<typeof queuePics>>();
+  if (!orderIds.length) return out;
+  const items: Row[] = [];
+  for (let i = 0; i < orderIds.length; i += 200) {
+    const { data } = await admin.from("platform_order_items").select("order_id, sku_code, name, qty, matched_sku_id, matched_parent_sku_id").in("order_id", orderIds.slice(i, i + 200));
+    items.push(...((data ?? []) as Row[]));
+  }
+  const skuIds0 = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
+  const setRecipes = await loadSetRecipes(admin, skuIds0).catch(() => new Map<string, SetRecipe>());
+  const skuIds = [...new Set([...skuIds0, ...[...setRecipes.values()].flatMap((r) => r.items.map((p) => p.sku_id))])];
+  const skuInfo = new Map<string, Row>(), skuParent = new Map<string, string>(), parentInfo = new Map<string, Row>();
+  for (let i = 0; i < skuIds.length; i += 200) {
+    const { data } = await admin.from("skus_v2").select("id, code, color_th, color, cover_image_r2_key, parent_sku_id").in("id", skuIds.slice(i, i + 200));
+    for (const s of (data ?? []) as Row[]) { skuInfo.set(String(s.id), s); if (s.parent_sku_id) skuParent.set(String(s.id), String(s.parent_sku_id)); }
+  }
+  const parentIds = [...new Set([...items.map((i) => str(i.matched_parent_sku_id)), ...skuParent.values()].filter((x): x is string => !!x))];
+  for (let i = 0; i < parentIds.length; i += 200) {
+    const { data } = await admin.from("parent_skus_v2").select("id, cover_image_r2_key, name_th, sku_name").in("id", parentIds.slice(i, i + 200));
+    for (const p of (data ?? []) as Row[]) parentInfo.set(String(p.id), p);
+  }
+  const byOrder = new Map<string, Row[]>();
+  for (const it of items) { const k = String(it.order_id); (byOrder.get(k) ?? byOrder.set(k, []).get(k)!).push(it); }
+  for (const [k, its] of byOrder) out.set(k, queuePics(its, setRecipes, skuInfo, skuParent, parentInfo));
+  return out;
+}
+
 // ── คิวรอแพ็ค (เลือกแทนการยิง · รอบ 3) ──
 // ต้องแพ็ค = ยังไม่ส่ง/ไม่ยกเลิก · ลูกค้าจ่ายแล้ว (ไม่นับ UNPAID/ON_HOLD) · ไม่ใช่ออเดอร์จากเมล · ยังไม่มีบันทึกแพ็คเสร็จ
 async function queue(admin: Admin) {
   const { data, error } = await admin.from("platform_orders")
-    .select("id, platform_id, order_no, external_order_id, tracking_no, package_no, ship_by_at, status, platform_status, cod_amount, shipping")
+    .select("id, platform_id, order_no, external_order_id, tracking_no, package_no, ship_by_at, ordered_at, created_at, carrier, status, platform_status, cod_amount, shipping")
     .in("status", ["new", "confirmed", "packed"]).is("packed_at", null)
     .gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString())   // ใบเก่ากว่า 30 วันที่ค้าง "ใหม่" (เช่น Lazada ทดสอบเดือน 7) ไม่ใช่งานแพ็ค
     .or("source.is.null,source.neq.email")
@@ -249,17 +301,22 @@ async function queue(admin: Admin) {
     locks.push(...((lk ?? []) as Row[]));
   }
   // กล่องแนะนำ = กล่องใหญ่สุดของสินค้าในออเดอร์ (สินค้าแม่ → parcel_sizes)
-  const skuIds = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
+  const skuIds0 = [...new Set(items.map((i) => str(i.matched_sku_id)).filter((x): x is string => !!x))];
+  // 🖼 รูปในคิว (สเปก 6 ธ.ค. ข้อ 6.1): ชุดสินค้า → รูปของแต่ละชิ้นในชุด (lib/sku-set)
+  const setRecipes = await loadSetRecipes(admin, skuIds0).catch(() => new Map<string, SetRecipe>());
+  const skuIds = [...new Set([...skuIds0, ...[...setRecipes.values()].flatMap((r) => r.items.map((p) => p.sku_id))])];
   const skuParent = new Map<string, string>();
+  const skuInfo = new Map<string, Row>();
   for (let i = 0; i < skuIds.length; i += 200) {
-    const { data: sk } = await admin.from("skus_v2").select("id, parent_sku_id").in("id", skuIds.slice(i, i + 200));
-    for (const s of (sk ?? []) as Row[]) if (s.parent_sku_id) skuParent.set(String(s.id), String(s.parent_sku_id));
+    const { data: sk } = await admin.from("skus_v2").select("id, code, color_th, color, cover_image_r2_key, parent_sku_id").in("id", skuIds.slice(i, i + 200));
+    for (const s of (sk ?? []) as Row[]) { skuInfo.set(String(s.id), s); if (s.parent_sku_id) skuParent.set(String(s.id), String(s.parent_sku_id)); }
   }
   const parentIds = [...new Set([...items.map((i) => str(i.matched_parent_sku_id)), ...skuParent.values()].filter((x): x is string => !!x))];
   const parentBox = new Map<string, string>();
+  const parentInfo = new Map<string, Row>();
   for (let i = 0; i < parentIds.length; i += 200) {
-    const { data: ps } = await admin.from("parent_skus_v2").select("id, parcel_size_id").in("id", parentIds.slice(i, i + 200));
-    for (const p of (ps ?? []) as Row[]) if (p.parcel_size_id) parentBox.set(String(p.id), String(p.parcel_size_id));
+    const { data: ps } = await admin.from("parent_skus_v2").select("id, parcel_size_id, cover_image_r2_key, name_th, sku_name").in("id", parentIds.slice(i, i + 200));
+    for (const p of (ps ?? []) as Row[]) { parentInfo.set(String(p.id), p); if (p.parcel_size_id) parentBox.set(String(p.id), String(p.parcel_size_id)); }
   }
   const sizeIds = [...new Set(parentBox.values())];
   const { data: sizeRows } = sizeIds.length ? await admin.from("parcel_sizes").select("id, name, width_cm, length_cm, height_cm").in("id", sizeIds) : { data: [] };
@@ -292,6 +349,9 @@ async function queue(admin: Admin) {
       cod: (Number(o.cod_amount) || 0) > 0,
       qty: its.reduce((a, i) => a + Math.max(1, Math.round(Number(i.qty) || 1)), 0),
       items: its.slice(0, 4).map((i) => ({ code: str(i.sku_code), name: str(i.name), qty: Math.max(1, Math.round(Number(i.qty) || 1)) })),
+      ordered_at: str(o.ordered_at) ?? str(o.created_at),   // เวลาลูกค้าสั่งจากร้าน (ไม่มี = เวลาที่ระบบดึงเข้า)
+      carrier: str(o.carrier),
+      pics: queuePics(its, setRecipes, skuInfo, skuParent, parentInfo),
       box: suggestBox(boxes)?.name ?? null,
       lock: lk ? { packer_id: str(lk.packer_id), packer_name: str(lk.packer_name), station: str(lk.station), started_at: String(lk.started_at) } : null,
     };
@@ -306,13 +366,15 @@ async function today(request: Request, admin: Admin) {
   const now = Date.now();
   const start = new Date(Date.UTC(new Date(now + 7 * 3600_000).getUTCFullYear(), new Date(now + 7 * 3600_000).getUTCMonth(), new Date(now + 7 * 3600_000).getUTCDate()) - 7 * 3600_000).toISOString();
   const { data, error } = await admin.from("packing_sessions")
-    .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, platform_orders(order_no, external_order_id)")
+    .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, platform_orders(order_no, external_order_id, ordered_at, created_at)")
     .gte("started_at", start).in("status", ["done", "problem", "voided"]).order("started_at", { ascending: false }).limit(300);
   if (error) return NextResponse.json({ sessions: [], error: "โหลดบันทึกวันนี้ไม่สำเร็จ" }, { status: 500 });
+  const pics = await loadOrderPics(admin, [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))]).catch(() => new Map<string, ReturnType<typeof queuePics>>());
   const sessions = ((data ?? []) as Row[]).map((r) => {
     const po = (Array.isArray(r.platform_orders) ? r.platform_orders[0] : r.platform_orders) as Row | null;
     return {
       id: String(r.id), order_id: String(r.order_id), order_no: str(po?.order_no) ?? str(po?.external_order_id),
+      ordered_at: str(po?.ordered_at) ?? str(po?.created_at), pics: pics.get(String(r.order_id)) ?? [],
       status: String(r.status), packer_id: str(r.packer_id), packer_name: str(r.packer_name), station: str(r.station),
       started_at: String(r.started_at), finished_at: str(r.finished_at), duration_sec: Number(r.duration_sec) || 0,
       box_used: str(r.box_used), box_suggested: str(r.box_suggested), problem: str(r.problem), problem_note: str(r.problem_note),

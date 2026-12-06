@@ -4,21 +4,35 @@
  * 📋 คิวรอแพ็ค — เลือกออเดอร์แทนการยิงใบปะหน้า (กรณีเครื่องยิงเสีย · เจ้าของสั่ง 2026-11-19)
  * ข้อมูล /api/packing?queue=1 · รีเฟรชเองทุก 60 วิ และทุกครั้งที่แพ็ค/แก้เสร็จ (refreshKey)
  * โชว์ "ใครกำลังแพ็คอยู่" (กัน 2 โต๊ะแพ็คใบเดียวกัน) · กรอง: เลยกำหนด / ส่งวันนี้ / ร้าน · ค้นเลขออเดอร์ เลขพัสดุ สินค้า
+ * 2026-12-06 (สเปก 6.1/6.3 · ข้อเสนอ 2, 3): รูปสินค้าต้นแถว (PackPics) · วันเวลาสั่งชิดขวา + "รอมา x ชม." + นับถอยหลัง Instant
+ *   เรียง "สั่งก่อน" เป็นค่าเริ่ม (สลับเป็นกำหนดส่งได้) · กรอง Instant / สั่งวันนี้ / สั่งก่อนวันนี้ · ปุ่ม แสดงรูป/กะทัดรัด จำในเครื่อง
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { shipDue, SHIP_DUE_LABEL } from "@/lib/platform-order-status";
+import { isAlarmCarrier } from "@/lib/packing-urgent";
+import { bkkDay } from "@/lib/packing-summary";
+import { PackPics, OrderTimeCell, type PackPic } from "./pack-pics";
 
 export type QueueRow = {
   id: string; order_no: string | null; platform: string | null; platform_code: string | null;
   tracking_no: string | null; package_no: string | null; ship_by_at: string | null; platform_status: string | null; cod: boolean;
   qty: number; items: { code: string | null; name: string | null; qty: number }[]; box: string | null;
   lock: { packer_id: string | null; packer_name: string | null; station: string | null; started_at: string } | null;
+  ordered_at?: string | null; carrier?: string | null; pics?: PackPic[];
 };
 
-type Filter = "all" | "late" | "today" | string;
+type Sort = "ordered" | "due";
+const VIEW_KEY = "erp.packing.queue.view.v1";
+function loadView(): { compact: boolean; sort: Sort } {
+  try { const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}") as { compact?: boolean; sort?: Sort }; return { compact: v.compact === true, sort: v.sort === "due" ? "due" : "ordered" }; }
+  catch { return { compact: false, sort: "ordered" }; }
+}
+
+type Filter = "all" | "late" | "today" | "instant" | "ord-today" | "ord-before" | string;
+const FIXED: Filter[] = ["all", "late", "today", "instant", "ord-today", "ord-before"];
 
 const DUE_TONE: Record<string, string> = { late: "bg-red-100 text-red-700", today: "bg-amber-100 text-amber-800", tomorrow: "bg-slate-100 text-slate-600", later: "bg-slate-100 text-slate-500" };
 
@@ -27,6 +41,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [view, setView] = useState<{ compact: boolean; sort: Sort }>({ compact: false, sort: "ordered" });
+  useEffect(() => { setView(loadView()); }, []);
+  const changeView = (patch: Partial<{ compact: boolean; sort: Sort }>) => setView((v) => { const n = { ...v, ...patch }; try { localStorage.setItem(VIEW_KEY, JSON.stringify(n)); } catch { /* ไม่เป็นไร */ } return n; });
 
   const load = useCallback(async () => {
     try {
@@ -43,22 +60,41 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
   const platforms = useMemo(() => [...new Map((rows ?? []).filter((r) => r.platform_code).map((r) => [r.platform_code!, r.platform ?? r.platform_code!])).entries()], [rows]);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (rows ?? []).filter((r) => {
+    const todayKey = bkkDay(new Date(now).toISOString());
+    const list = (rows ?? []).filter((r) => {
       if (filter === "late" && shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now) !== "late") return false;
       if (filter === "today" && shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now) !== "today") return false;
-      if (filter !== "all" && filter !== "late" && filter !== "today" && r.platform_code !== filter) return false;
+      if (filter === "instant" && !isAlarmCarrier(r.carrier)) return false;
+      if (filter === "ord-today" && bkkDay(r.ordered_at) !== todayKey) return false;
+      if (filter === "ord-before" && (!r.ordered_at || bkkDay(r.ordered_at) === todayKey)) return false;
+      if (!FIXED.includes(filter) && r.platform_code !== filter) return false;
       if (!s) return true;
       return `${r.order_no ?? ""} ${r.tracking_no ?? ""} ${r.package_no ?? ""} ${r.items.map((i) => `${i.code ?? ""} ${i.name ?? ""}`).join(" ")}`.toLowerCase().includes(s);
     });
-  }, [rows, q, filter, now]);
+    // เรียง "สั่งก่อน" = เวลาสั่งเก่าสุดก่อน (ไม่มีเวลาไว้ท้าย) · "กำหนดส่ง" = ลำดับจาก API (ใกล้ครบกำหนดก่อน)
+    // Instant ขึ้นบนสุดเสมอ (ต้องแพ็คใน 2 ชม.)
+    const instFirst = (a: QueueRow, b: QueueRow) => Number(isAlarmCarrier(b.carrier)) - Number(isAlarmCarrier(a.carrier));
+    return view.sort === "ordered"
+      ? [...list].sort((a, b) => instFirst(a, b) || (a.ordered_at ?? "9").localeCompare(b.ordered_at ?? "9"))
+      : [...list].sort(instFirst);
+  }, [rows, q, filter, now, view.sort]);
+  const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
 
-  const chips: [Filter, string][] = [["all", "ทั้งหมด"], ["late", "เลยกำหนด"], ["today", "ส่งวันนี้"], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
+  const chips: [Filter, string][] = [["all", "ทั้งหมด"], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ["late", "เลยกำหนด"], ["today", "ส่งวันนี้"], ["ord-today", "สั่งวันนี้"], ["ord-before", "สั่งก่อนวันนี้"], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="font-semibold text-slate-800">รอแพ็ค {rows ? `(${rows.length})` : ""}</p>
-        <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"><Icon name="refresh" /> รีเฟรช</button>
+        <div className="flex items-center gap-2 text-xs">
+          <select value={view.sort} onChange={(e) => changeView({ sort: e.target.value as Sort })} aria-label="เรียงคิว" className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-600">
+            <option value="ordered">เรียง: สั่งก่อน</option><option value="due">เรียง: กำหนดส่ง</option>
+          </select>
+          <button type="button" onClick={() => changeView({ compact: !view.compact })} className={`rounded-md border px-1.5 py-0.5 ${view.compact ? "border-sky-300 bg-sky-50 text-sky-800" : "border-slate-200 text-slate-600"}`} title="สลับ แสดงรูป / กะทัดรัด">
+            {view.compact ? "กะทัดรัด" : "แสดงรูป"}
+          </button>
+          <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"><Icon name="refresh" /> รีเฟรช</button>
+        </div>
       </div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นเลขออเดอร์ / เลขพัสดุ / สินค้า" className="mb-2 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
       <div className="mb-2 flex flex-wrap gap-1">
@@ -78,16 +114,20 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
               return (
                 <li key={r.id}>
                   <button type="button" onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); onPick(r); /* ปล่อยโฟกัสช่องค้น ไม่งั้นเครื่องสแกนยิงไม่ติด */ }}
-                    className={`w-full rounded-lg border px-3 py-2 text-left ${isActive ? "border-sky-500 bg-sky-50" : "border-slate-200 hover:border-slate-400"}`}>
-                    <div className="flex items-center justify-between gap-2">
+                    className={`flex w-full items-center gap-2.5 rounded-lg border text-left ${view.compact ? "px-2 py-1.5" : "px-2 py-2"} ${isActive ? "border-sky-500 bg-sky-50" : "border-slate-200 hover:border-slate-400"}`}>
+                    <PackPics pics={r.pics ?? []} size={view.compact ? 32 : 56} max={view.compact ? 1 : 3} />
+                    <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-900">{r.order_no}</span>
                       {due !== "none" && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${DUE_TONE[due] ?? ""}`}>{SHIP_DUE_LABEL[due]}</span>}
                     </div>
                     <p className="truncate text-xs text-slate-500">
                       {[r.platform, r.tracking_no ?? (r.platform_status === "READY_TO_SHIP" ? "ยังไม่กดจัดส่ง" : r.package_no), `${r.qty} ชิ้น`, r.box ? `กล่อง ${r.box}` : null, r.cod ? "เก็บปลายทาง" : null].filter(Boolean).join(" · ")}
                     </p>
-                    <p className="truncate text-xs text-slate-400">{r.items.map((i) => `${i.code ?? i.name ?? "?"}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", ")}</p>
+                    {!view.compact && <p className="truncate text-xs text-slate-400">{r.items.map((i) => `${i.code ?? i.name ?? "?"}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(", ")}</p>}
                     {lockedByOther && <p className="mt-0.5 text-xs font-medium text-amber-700"><Icon name="lock" /> {r.lock!.packer_name ?? "มีคน"}{r.lock!.station ? ` (${r.lock!.station})` : ""} กำลังแพ็คอยู่</p>}
+                    </div>
+                    <OrderTimeCell orderedAt={r.ordered_at ?? null} carrier={r.carrier} now={now} />
                   </button>
                 </li>
               );

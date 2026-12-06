@@ -1,0 +1,42 @@
+"use client";
+
+/**
+ * 🎬 ค่ากลางสถานีแพ็ค (ความยาวคลิป · เพดานเวลา) — อ่าน/บันทึกผ่าน /api/packing/config (lib/packing-config)
+ * บันทึกแล้วแจ้งผลมีปุ่ม "ย้อนกลับ" (ส่งค่าเดิมกลับไป · ลงประวัติทุกครั้ง)
+ */
+import { useCallback, useEffect, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useToast } from "@/components/toast";
+import { PACK_CLIP_DEFAULT, clipMaxSec, cleanPackClipConfig, clipMinLabel, type PackClipConfig } from "@/lib/packing-config";
+
+export function usePackClipConfig() {
+  const toast = useToast();
+  const [config, setConfig] = useState<PackClipConfig>(PACK_CLIP_DEFAULT);
+  const [canManage, setCanManage] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/api/packing/config").then((r) => r.json()).then((j: { config?: unknown; can_manage?: boolean }) => {
+      if (j.config) setConfig(cleanPackClipConfig(j.config));
+      setCanManage(j.can_manage === true);
+    }).catch(() => { /* ใช้ค่าเริ่ม 1 นาที */ });
+  }, []);
+
+  const put = useCallback(async (next: PackClipConfig): Promise<boolean> => {
+    const r = await apiFetch("/api/packing/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast.error(j.error || "บันทึกไม่สำเร็จ ลองใหม่"); return false; }
+    setConfig(cleanPackClipConfig(j.config));
+    return true;
+  }, [toast]);
+
+  const save = useCallback(async (next: PackClipConfig): Promise<boolean> => {
+    const before = config;
+    const ok = await put(next);
+    if (ok) toast.action(`ตั้งคลิป ${clipMinLabel(next.clipMin)} · เพดาน ${next.capMin} นาที ทุกโต๊ะแล้ว`, "ย้อนกลับ", () => {
+      void put(before).then((done) => { if (done) toast.success("ย้อนค่ากลับเป็นแบบเดิมแล้ว"); });
+    }, { ms: 10_000 });
+    return ok;
+  }, [config, put, toast]);
+
+  return { config, canManage, maxSec: clipMaxSec(config), save };
+}

@@ -11,12 +11,14 @@ import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { PackPics, OrderTimeCell, type PackPic } from "./pack-pics";
 import { PACK_PROBLEMS, PACK_STATUS_LABEL, type BoxSize, type PackEditStatus } from "@/lib/packing";
 
 export type TodaySession = {
   id: string; order_id: string; order_no: string | null; status: string; packer_id: string | null; packer_name: string | null; station: string | null;
   started_at: string; finished_at: string | null; duration_sec: number; box_used: string | null; box_suggested: string | null;
   problem: string | null; problem_note: string | null; has_clip: boolean; edited_at: string | null; can_edit: boolean;
+  /** 2026-12-06 สเปก 6.1/6.3: รูปสินค้า + เวลาลูกค้าสั่ง (เหมือนในคิว) */ ordered_at?: string | null; pics?: PackPic[];
 };
 
 const fmtSec = (s: number): string => (s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} นาที` : `${s} วิ`);
@@ -95,6 +97,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
           <ul className="max-h-[45vh] divide-y divide-slate-100 overflow-auto">
             {shown.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
+                <PackPics pics={s.pics ?? []} size={40} max={2} />
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-1 text-sm font-medium text-slate-900">
                     <span className="truncate">{s.order_no ?? "-"}</span>
@@ -104,6 +107,7 @@ export function TodayPacked({ refreshKey, boxes, onRepack, onChanged }: { refres
                   </p>
                   <p className="truncate text-xs text-slate-500">{hhmm(s.finished_at ?? s.started_at)} · {s.packer_name ?? "-"}{s.station ? ` · ${s.station}` : ""} · {fmtSec(s.duration_sec)}{s.box_used ? ` · กล่อง ${s.box_used}` : ""}{s.problem_note ? ` · ${s.problem_note}` : ""}</p>
                 </div>
+                <OrderTimeCell orderedAt={s.ordered_at ?? null} showAge={false} />
                 {s.can_edit && (
                   <div className="flex shrink-0 gap-1">
                     <button type="button" onClick={() => openEdit(s)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs"><Icon name="edit" /> แก้</button>

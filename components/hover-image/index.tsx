@@ -37,8 +37,10 @@ function useDelayedOpen(delay: number | undefined, openNow: () => void, closeNow
 }
 
 export function HoverImage({
-  url, size = 28, previewSize = 256, alt = "", rounded = "rounded", fallback = "📦", className = "", delay, wheelZoom = true, onOpen,
+  url, size = 28, previewSize = 256, alt = "", rounded = "rounded", fallback = "📦", className = "", delay, wheelZoom = true, onOpen, caption,
 }: {
+  /** ข้อความใต้รูปใหญ่ (ตอนชี้ และตอนแตะเปิดเต็มจอ) เช่น ชื่อ · รหัส · สี — เพิ่ม 2026-12-06 คิวรอแพ็ค */
+  caption?: ReactNode;
   /** กด/แตะรูป → ให้ผู้เรียกเปิดเอง (เช่น ป๊อปเลื่อนดูหลายรูป ImageLightbox) แทนรูปใหญ่รูปเดียว */
   onOpen?: () => void;
   /** หน่วงก่อนโชว์ (มิลลิวินาที) — ไม่ส่ง = ตามที่ผู้ใช้ตั้ง (ค่าเริ่ม 0) */
@@ -117,6 +119,7 @@ export function HoverImage({
               style={{ width: "100%", height: "100%", transform: scale > 1 ? `scale(${scale})` : undefined, transformOrigin: origin, transition: "transform 80ms ease-out" }}
               className="object-contain" />
           </div>
+          {caption && <div className="max-w-full px-1 pt-1 text-xs text-slate-700" style={{ width: `${previewSize}px` }}>{caption}</div>}
           {wheelZoom && <div className="pt-1 text-center text-[10px] text-slate-400">{scale > 1 ? `ซูม ${scale.toFixed(1)}×` : "หมุนล้อเมาส์ = ซูม"}</div>}
         </div>,
         document.body,
@@ -126,7 +129,8 @@ export function HoverImage({
         <div onClick={(e) => { e.stopPropagation(); setZoom(false); }}
           className="fixed inset-0 z-[10000] bg-black/70 flex items-center justify-center p-4 cursor-zoom-out">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={withImageWidth(url, 1024) ?? url} alt={alt} decoding="async" className="max-w-[92vw] max-h-[92vh] object-contain rounded-lg shadow-2xl" />
+          <img src={withImageWidth(url, 1024) ?? url} alt={alt} decoding="async" className={`max-w-[92vw] object-contain rounded-lg shadow-2xl ${caption ? "max-h-[80vh]" : "max-h-[92vh]"}`} />
+          {caption && <div className="absolute inset-x-0 bottom-4 mx-auto w-fit max-w-[92vw] rounded-lg bg-white px-3 py-1.5 text-sm text-slate-800">{caption}</div>}
         </div>,
         document.body,
       )}
