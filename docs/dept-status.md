@@ -15,7 +15,17 @@
 ## เพิ่มตัวเลขให้หน้าในเมนู
 เพิ่ม 1 รายการใน `STATUS_SOURCES` (key = path ของหน้า ไม่มี ?query) คืน `counts` + `rows`
 (แถวละ คนทำ · สถานะ · กำหนด · เลยกี่วัน · คืบหน้า · ลิงก์) — หน้าจอ/เครื่องมือ Claude ได้ตัวเลขเองโดยไม่ต้องแก้
-ตอนนี้มี: Design Dashboard (ใบงานออกแบบ) · หน้าอื่นเป็นการ์ดลิงก์
+ตอนนี้มี: ดูตารางข้างล่าง · หน้าอื่นเป็นการ์ดลิงก์
+
+### หน้าที่มีตัวเลขแล้ว
+| หน้า | อ่านจาก | คนทำ | กำหนด | ตั้งกำหนดส่งหลายใบ |
+|---|---|---|---|---|
+| /master/design-dashboard | design_sheets + workflow design_sheet | ผู้สร้าง (ยังไม่มีช่องคนทำ) | deadline | PATCH /api/design-sheets/{id} (products.edit) |
+| /master/manufacturing-orders | manufacturing_orders (draft/confirmed) | ผู้รับงานจากใบจ่ายงานที่เปิดอยู่ | internal_due_date → due_date | POST /api/mo/set-due-date (internal_due_date, cascade:false) |
+| /master/work-board | mo_work_orders (dispatched) | assignee_name / แผนก | due_date | PATCH /api/mo/work-orders/{id} (work_board.dispatch) |
+| /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
+
+bulkDue รองรับ method / idInBody / extra / perm — ค่าเดิมสำหรับย้อนกลับใช้ `row.editDue` ถ้าช่องที่แก้ต่างจากวันที่โชว์
 
 ## เปิดหน้าบนจอ (เจ้าของเลือกแบบ A · 2026-12-06)
 เซิร์ฟเวอร์ยิง Supabase Realtime Broadcast ห้อง private `screen:<user id>` (RLS `screen_owner_read` — ฟังได้เฉพาะเจ้าของบัญชี)

@@ -11,13 +11,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
-import { useAuth } from "@/components/auth";
+import { useAuth, type Permission } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { DateInput } from "@/components/date-input";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
 import { LoadingState, ErrorState, EmptyState } from "@/components/state-views";
-import { DEPARTMENTS, deptByKey, deptPagePath, dueText, groupRows, type DeptSummary, type GroupBy, type StatusCard, type StatusRow, type StatusTone } from "@/lib/dept-status";
+import { DEPARTMENTS, bulkDueRequest, deptByKey, deptPagePath, dueText, groupRows, type DeptSummary, type GroupBy, type StatusCard, type StatusRow, type StatusTone } from "@/lib/dept-status";
 
 const GROUP_KEY = "erp_dept_status_group";
 const GROUP_LABEL: Record<GroupBy, string> = { status: "ตามสถานะ", owner: "ตามคน", brand: "ตามแบรนด์" };
@@ -137,7 +137,7 @@ function Metric({ label, n, tone, suffix }: { label: string; n: number; tone?: "
 function DataCard({ card, group, overdueOnly, onChanged }: { card: StatusCard; group: GroupBy; overdueOnly: boolean; onChanged: () => Promise<void> | void }) {
   const { can } = useAuth();
   const toast = useToast();
-  const canEdit = !!card.bulkDue && can("products.edit");
+  const canEdit = !!card.bulkDue && can((card.bulkDue.perm ?? "products.edit") as Permission);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [noDueOnly, setNoDueOnly] = useState(false);
   const [date, setDate] = useState("");
@@ -162,8 +162,9 @@ function DataCard({ card, group, overdueOnly, onChanged }: { card: StatusCard; g
     let failed = 0;
     for (const r of picked) {
       try {
-        const res = await apiFetch(card.bulkDue.api.replace("{id}", r.id), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [card.bulkDue.field]: date }) });
-        if (res.ok) done.push({ id: r.id, old: r.due }); else failed++;
+        const q = bulkDueRequest(card.bulkDue, r.id, date);
+        const res = await apiFetch(q.url, { ...q.init, headers: { "Content-Type": "application/json" } });
+        if (res.ok) done.push({ id: r.id, old: r.editDue !== undefined ? r.editDue : r.due }); else failed++;
       } catch { failed++; }
     }
     setSaving(false);
@@ -172,7 +173,8 @@ function DataCard({ card, group, overdueOnly, onChanged }: { card: StatusCard; g
     if (failed) toast.error(`ตั้งกำหนดส่งไม่สำเร็จ ${failed} ใบ (สำเร็จ ${done.length})`);
     if (done.length) toast.undo(`ตั้งกำหนดส่ง ${done.length} ใบแล้ว`, async () => {
       for (const d of done) {
-        await apiFetch(card.bulkDue!.api.replace("{id}", d.id), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [card.bulkDue!.field]: d.old }) }).catch(() => null);
+        const q = bulkDueRequest(card.bulkDue!, d.id, d.old);
+        await apiFetch(q.url, { ...q.init, headers: { "Content-Type": "application/json" } }).catch(() => null);
       }
       await onChanged();
       toast.success("ย้อนกลับกำหนดส่งแล้ว");

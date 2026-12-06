@@ -66,6 +66,8 @@ export type StatusRow = {
   code: string | null;
   title: string;
   owner: string | null;         // คนทำ/ผู้รับผิดชอบ (ไม่มีช่องคนทำ = ผู้สร้าง — ownerKind บอก)
+  /** ค่าเดิมของช่องที่ปุ่มตั้งกำหนดส่งแก้ (ถ้าต่างจาก due ที่โชว์) — ใช้ตอนย้อนกลับ */
+  editDue?: string | null;
   status: string;               // ป้ายสถานะ (ไทย)
   statusKey: string;
   tone: StatusTone;
@@ -91,10 +93,21 @@ export type StatusCard = {
   noDue: number;
   ownerKind?: "assignee" | "creator";
   /** ช่องที่แก้ได้จากหน้านี้ (ตอนนี้: ตั้งกำหนดส่งหลายใบ) */
-  bulkDue?: { api: string; field: string };
+  bulkDue?: BulkDue;
   note?: string | null;
   error?: string | null;
 };
+
+/** วิธีตั้งกำหนดส่งหลายใบผ่านทางแก้เดิมของหน้านั้น (ลง audit ที่ API เอง)
+ *  api มี {id} = ใส่ id ใน path · idInBody = ส่ง { id } ใน body · extra = ค่าที่ส่งเพิ่มทุกครั้ง · perm = สิทธิ์ที่ต้องมี (ค่าเริ่มต้น products.edit) */
+export type BulkDue = { api: string; field: string; method?: "PATCH" | "POST"; idInBody?: boolean; extra?: Record<string, unknown>; perm?: string };
+
+/** body + url ของการตั้งกำหนดส่ง 1 ใบ */
+export function bulkDueRequest(b: BulkDue, id: string, value: string | null): { url: string; init: { method: string; body: string } } {
+  const body: Record<string, unknown> = { ...(b.extra ?? {}), [b.field]: value };
+  if (b.idInBody) body.id = id;
+  return { url: b.api.replace("{id}", encodeURIComponent(id)), init: { method: b.method ?? "PATCH", body: JSON.stringify(body) } };
+}
 
 export type DeptSummary = {
   dept: DeptKey;

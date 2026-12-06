@@ -48,3 +48,29 @@ describe("dept-status", () => {
     expect(safeInternalPath("/api/x")).toBeNull();
   });
 });
+
+import { bulkDueRequest } from "@/lib/dept-status";
+import { joinOwners, moProgress } from "@/lib/dept-status-sources-server";
+
+describe("Part C — ผลิต", () => {
+  it("bulkDueRequest: id ใน path (ค่าเริ่มต้น PATCH) และ id ใน body + ค่าเพิ่ม", () => {
+    const a = bulkDueRequest({ api: "/api/design-sheets/{id}", field: "deadline" }, "x1", "2026-12-10");
+    expect(a.url).toBe("/api/design-sheets/x1");
+    expect(a.init.method).toBe("PATCH");
+    expect(JSON.parse(a.init.body)).toEqual({ deadline: "2026-12-10" });
+    const b = bulkDueRequest({ api: "/api/mo/set-due-date", method: "POST", idInBody: true, field: "internal_due_date", extra: { cascade: false } }, "m9", null);
+    expect(b.url).toBe("/api/mo/set-due-date");
+    expect(b.init.method).toBe("POST");
+    expect(JSON.parse(b.init.body)).toEqual({ cascade: false, internal_due_date: null, id: "m9" });
+  });
+  it("moProgress: นับขั้นที่ติ๊ก/ข้าม", () => {
+    expect(moProgress({})).toBe(5);
+    expect(moProgress({ materials_issued: true, prep_done: true })).toBe(50);
+    expect(moProgress({ materials_issued: true, prep_done: true, cut_done: true, skipped_stages: { finished: true } })).toBe(100);
+  });
+  it("joinOwners: ตัดซ้ำ + ย่อเกิน 2 คน", () => {
+    expect(joinOwners([])).toBeNull();
+    expect(joinOwners(["A", "A", " "])).toBe("A");
+    expect(joinOwners(["A", "B", "C", "D"])).toBe("A, B +2");
+  });
+});
