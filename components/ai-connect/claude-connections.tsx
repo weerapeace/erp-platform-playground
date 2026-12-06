@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * 🔑 แอป Claude ที่เชื่อมต่อ (ล็อกอินด้วยบัญชี ERP · OAuth) — ส่วนหนึ่งของหน้า /account/ai-connect
- *   • วิธีเพิ่ม: แอป Claude (เว็บ/Desktop → ใช้บนมือถือได้) · Claude Code · Codex — ไม่ต้องคัดลอกรหัส
+ * 🔑 แอป AI ที่เชื่อมต่อ (ล็อกอินด้วยบัญชี ERP · OAuth) — ส่วนหนึ่งของหน้า /account/ai-connect
+ *   • วิธีเพิ่ม: แอป Claude (เว็บ/Desktop → ใช้บนมือถือได้) · ChatGPT (Developer mode · เจ้าของเลือก 2026-12-06 ข้อ 1-3) · Claude Code · Codex — ไม่ต้องคัดลอกรหัส
+ *   • ป้ายสีแยกแอปในรายการ (ToneChip) · ปุ่มคัดลอกคำทดสอบ · กล่องเตือนแพ็กที่ใช้ได้
  *   • รายการการเชื่อมต่อ: แก้ชื่อ · สลับ "ดูอย่างเดียว" (มีปุ่มย้อนกลับ) · เพิกถอน (ยืนยันก่อน · ย้อนไม่ได้ ต้องเชื่อมต่อใหม่)
  *   • หลุดเองถ้าไม่ได้ใช้ 90 วัน (refresh_expires_at)
  * API: /api/ai-connect (PATCH name/scope · DELETE) · เอกสาร docs/ai-connect.md
@@ -13,6 +14,8 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { CopyButton } from "@/components/copy-button";
 import { Icon } from "@/components/icon";
+import { ToneChip } from "@/components/tone-chip";
+import { toneClass, type Tone } from "@/lib/tone";
 import { AI_CONNECT_CLIENTS, type AiConnectClient, type AiConnectMode } from "@/lib/ai-connect";
 
 export type ConnRow = {
@@ -27,13 +30,23 @@ const fmt = (iso: string | null) => {
 };
 const lapsed = (c: ConnRow) => !!c.refresh_expires_at && Date.parse(c.refresh_expires_at) < Date.now();
 
-function howTo(url: string): { key: string; label: string; steps: { note: string; code?: string }[] }[] {
+/** ป้ายสีแยกแอปในรายการการเชื่อมต่อ (ข้อเสนอ 1) */
+const CLIENT_TONE: Record<AiConnectClient, Tone> = { claude_app: "warning", chatgpt: "success", claude_code: "info", codex: "neutral", other: "neutral" };
+
+type Guide = { key: string; label: string; notice?: string; steps: { note: string; code?: string; copyLabel?: string }[] };
+function howTo(url: string): Guide[] {
   return [
     { key: "app", label: "แอป Claude (เว็บ · มือถือ)", steps: [
       { note: "1) เปิด claude.ai บนคอม (หรือแอป Claude Desktop) → Settings → Connectors → Add custom connector" },
       { note: "2) ตั้งชื่อ ERP แล้ววางลิงก์นี้ → กด Add", code: url },
       { note: "3) กด Connect → หน้า ERP เด้งขึ้น → ล็อกอิน (ถ้ายังไม่ได้ล็อกอิน) → กด อนุญาต" },
       { note: "4) เพิ่มครั้งเดียว ใช้ในแอป Claude บนมือถือได้เลย (บัญชีเดียวกัน) · ในแชตกดปุ่ม + → เปิด ERP แล้วสั่ง \"ทำรายละเอียดสินค้า LY22\"" },
+    ] },
+    { key: "chatgpt", label: "ChatGPT", notice: "ใช้ได้กับ ChatGPT บนเว็บ แพ็ก Plus · Pro · Business · Enterprise · Edu (แพ็กฟรีเพิ่มไม่ได้ · แพ็กองค์กรอาจต้องให้แอดมิน ChatGPT เปิดให้ก่อน)", steps: [
+      { note: "1) เปิด chatgpt.com บนคอม → ตั้งค่า → Apps → Advanced settings → เปิด Developer mode (ถ้าไม่เห็นสวิตช์ ข้ามไปข้อ 2 ได้)" },
+      { note: "2) กด + → Add custom MCP server → ตั้งชื่อ ERP แล้ววางลิงก์นี้ · Authentication = OAuth (ช่อง Client ID / Secret เว้นว่าง)", code: url },
+      { note: "3) ติ๊ก I understand and want to continue → Create → หน้า ERP เด้งขึ้น \"ให้ ChatGPT เข้าถึง ERP ของคุณ\" → ล็อกอิน (ถ้ายังไม่ได้) → กด อนุญาต" },
+      { note: "4) ในแชตพิมพ์ @ERP แล้ววางคำทดสอบนี้ → ChatGPT ตอบชื่อคุณ = เชื่อมสำเร็จ", code: "@ERP ใครล็อกอินอยู่", copyLabel: "คัดลอกคำทดสอบ" },
     ] },
     { key: "claude_code", label: "Claude Code", steps: [
       { note: "1) วางใน PowerShell / Terminal ครั้งเดียว (ไม่ต้องมีรหัส)", code: `claude mcp add --transport http erp ${url} --scope user` },
@@ -92,7 +105,7 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex items-center gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:plug" /> แอป Claude ที่เชื่อมต่อ</h2>
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Icon value="i:plug" /> แอป AI ที่เชื่อมต่อ</h2>
         <span className="rounded-full bg-violet-50 px-2 py-px text-[11px] text-violet-700">แนะนำ · ล็อกอินด้วยบัญชี ERP ไม่ต้องคัดลอกรหัส</span>
         <span className="ml-auto text-xs text-slate-500">{live.length} รายการ</span>
       </div>
@@ -107,6 +120,9 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
                 className={`h-7 rounded-md border px-2.5 text-xs ${tab === g.key ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{g.label}</button>
             ))}
           </div>
+          {guides.find((g) => g.key === tab)?.notice && (
+            <p className={`mt-2 rounded-md border px-2.5 py-1.5 text-[11px] ${toneClass("warning", "card")}`}>{guides.find((g) => g.key === tab)?.notice}</p>
+          )}
           <ol className="mt-2 space-y-2">
             {guides.find((g) => g.key === tab)?.steps.map((s, i) => (
               <li key={i} className="text-xs text-slate-700">
@@ -114,7 +130,7 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
                 {s.code && (
                   <div className="mt-1 flex items-start gap-2">
                     <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-white px-2 py-1.5 font-mono text-[11px] text-slate-800">{s.code}</pre>
-                    <CopyButton value={s.code} label="คัดลอก" />
+                    <CopyButton value={s.code} label={s.copyLabel ?? "คัดลอก"} />
                   </div>
                 )}
               </li>
@@ -146,8 +162,8 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
                     </span>
                   </div>
                 )}
-                <div className="text-[11px] text-slate-500">
-                  {AI_CONNECT_CLIENTS.find((x) => x.key === c.client)?.label ?? "แอปภายนอก"} · เชื่อม {fmt(c.created_at)} · ใช้ล่าสุด {fmt(c.last_used_at)}
+                <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                  <ToneChip tone={CLIENT_TONE[c.client] ?? "neutral"} size="xs">{AI_CONNECT_CLIENTS.find((x) => x.key === c.client)?.label ?? "แอปภายนอก"}</ToneChip> เชื่อม {fmt(c.created_at)} · ใช้ล่าสุด {fmt(c.last_used_at)}
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
