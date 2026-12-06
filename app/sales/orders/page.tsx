@@ -40,6 +40,7 @@ import { MoGroupPicker, useMoGroups, rememberMoGroup, type MoGroupPick } from "@
 import { OrderBatchEntryModal } from "@/components/order-batch-entry";
 import { SoBatchView } from "./batch-view";
 import { SoOrderReadView } from "./order-read-view";
+import { CustomerFilesPanel } from "@/components/customer-files/so-panel";   // 📥 ไฟล์จากลูกค้า (กลุ่มแชต LINE)
 import { SoBillMatchModal } from "./bill-match-modal";
 import { SoBillModal, ShipResultPanel, type ShipResult } from "./bill-modal";
 import { SoMergeModal } from "./merge-modal";
@@ -716,6 +717,7 @@ export default function SoOrdersPage() {
             mergedLines={mergedLines}
             onUnmerge={canEdit ? () => setAskUnmerge(true) : undefined} />
         )}
+        {form && form.id && !editing && <CustomerFilesPanel soOrderId={form.id} partnerId={form.customer?.id ?? null} />}
         {form && (!form.id || editing) && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">

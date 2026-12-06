@@ -5,7 +5,7 @@
  * ใช้ของกลาง: guardApi (สิทธิ์) · supabaseAdmin · r2PutObject · writeAudit
  */
 import { NextRequest, NextResponse } from "next/server";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { r2PutObject, isR2Configured } from "@/lib/r2";
@@ -90,6 +90,8 @@ export async function GET(request: NextRequest) {
   let q = admin.from("assets").select(listCols, { count: "exact" }).eq("status", status);
   for (const j of tagJoins) q = j.ids.length === 1 ? q.eq(`${j.alias}.tag_id`, j.ids[0]) : q.in(`${j.alias}.tag_id`, j.ids);
   if (source !== "all") q = q.eq("source", source);
+  // ไฟล์จากลูกค้า (ข้อมูลส่วนตัวลูกค้า) — เห็นเฉพาะคนที่มีสิทธิ์ customer_files.view
+  if ((source === "all" || source === "customer_file") && !(await apiCan(request, "customer_files.view"))) q = q.neq("source", "customer_file");
   // ชนิด artwork (jsonb) — ต้องส่งเป็น JSON string '["x"]' ไม่ใช่ JS array (ไม่งั้น supabase-js ส่ง '{x}' แล้ว jsonb parse พัง)
   if (artworkType) q = q.contains("artwork_types", JSON.stringify([artworkType]));
   if (printType) q = q.eq("print_type", printType);

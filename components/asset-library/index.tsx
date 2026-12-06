@@ -64,6 +64,7 @@ import { useSplitDriveRetry, splitBulkItem, canSplitAsset } from "./split-action
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
 const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
 const ContentAlbumsBoard = nextDynamic(() => import("./contents").then((m) => m.ContentAlbumsBoard), { ssr: false });
+const CustomerFilesBoard = nextDynamic(() => import("@/components/customer-files/board").then((m) => m.CustomerFilesBoard), { ssr: false });   // 📥 ไฟล์จากลูกค้า (กลุ่มแชต LINE)
 
 // 📂 จัดรูปสินค้าหลายโฟลเดอร์ (ของกลาง — ตัวเดียวกับหน้า Parent SKU) · โหลดเมื่อกดปุ่ม
 const ProductImageRouter = nextDynamic(() => import("@/components/product-image-router").then((m) => m.ProductImageRouter), { ssr: false });
@@ -167,12 +168,15 @@ export function AssetLibrary() {
   const searchAll = searchIdx && !searchKind;
   const byBrand = source === "by-brand";
   const showBrandView = byBrand && !searching && !folderFilter;   // ค้นหา/ดูโฟลเดอร์ = ใช้กริดปกติ
-  const contentsView = source === "contents" || source === "supabase";   // supabase = หน้าของมันเอง (supabase-source.tsx) เหมือน Contents   // แถบ Contents = หน้าอัลบั้มของมันเอง (ไม่ใช้กริด/ค้นหา/ตัวกรองของคลัง)
+  const customerFilesView = source === "customer_files";   // 📥 ไฟล์จากลูกค้า = กระดานอัลบั้มของมันเอง
+  const [cfLink, setCfLink] = useState<{ album: string | null; setup: boolean }>({ album: null, setup: false });
+  const contentsView = source === "contents" || source === "supabase" || customerFilesView;   // supabase/ไฟล์จากลูกค้า = หน้าของมันเอง เหมือน Contents
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
   // ลิงก์ตรง ?source=contents&album=<id> (เช่น ป้าย "จากอัลบั้ม" ในป๊อปโพสต์)
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("source") === "contents" || sp.get("album")) { setSource("contents"); setOpenAlbumId(sp.get("album")); }
+    if (sp.get("source") === "customer_files") { setSource("customer_files"); setCfLink({ album: sp.get("cfalbum"), setup: sp.get("setup") === "1" }); }
     // ลิงก์ตรงเปิดการ์ด ?source=artwork&asset=<id> (เช่น ปุ่ม "เปิดการ์ดในคลัง" ของตัวแยกไฟล์ ERP)
     const assetId = sp.get("asset");
     if (assetId) { if (sp.get("source") === "artwork") setSource("artwork"); setDetailId(assetId); }
@@ -202,7 +206,7 @@ export function AssetLibrary() {
     const isSearch = search.trim().length > 0;
     // มุมมองแบรนด์: ถ้าไม่ได้ค้นหา ปล่อยให้ BrandAlbumBrowser จัดการ (API แยก)
     if (source === "by-brand" && !isSearch) { setRows([]); setTotal(0); setLoading(false); return; }
-    if (source === "contents" || source === "supabase") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
+    if (source === "contents" || source === "supabase" || source === "customer_files") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
     // ค้นหาทุกแหล่ง: "ทั้งหมด" = SearchGroups โหลดเอง · เลือกกลุ่ม = ดึงจากดัชนีแล้วใช้กริดเดิม (เลือกหลายไฟล์/zip ได้)
     if (isSearch && !trash) {
       if (!searchKind) { setRows([]); setTotal(0); setSearchHits([]); setLoading(false); return; }
@@ -690,6 +694,7 @@ export function AssetLibrary() {
           <p className="text-[11px] font-medium text-slate-400 mb-1.5">{t("ที่มา", "Source")}</p>
           <div className="flex flex-col gap-0.5 mb-4">
             <SideItem active={source === "contents"} onClick={() => setSource("contents")} label="Contents" icon="📚" />
+            {can("customer_files.view") && <SideItem active={customerFilesView} onClick={() => setSource("customer_files")} label={t("ไฟล์จากลูกค้า", "Customer files")} icon="📥" />}
             <SideItem active={source === "upload"} onClick={() => setSource("upload")} label={t("รูปที่อัปเอง", "My uploads")} icon="📤" />
             <SideItem active={source === "artwork"} onClick={() => setSource("artwork")} label="Artwork" icon="🎨" />
             <SideItem active={source === "print"} onClick={() => setSource("print")} label={t("งานพิมพ์", "Print jobs")} icon="🖨" />
@@ -721,7 +726,7 @@ export function AssetLibrary() {
 
         {/* grid */}
         <main className="flex-1 min-w-0">
-          {contentsView ? (source === "supabase" ? <SupabaseSource /> : <ContentAlbumsBoard openAlbumId={openAlbumId} />) : (<>
+          {customerFilesView ? <CustomerFilesBoard openAlbumId={cfLink.album} openSetup={cfLink.setup} onOpenAsset={setDetailId} reloadKey={brandReload} /> : contentsView ? (source === "supabase" ? <SupabaseSource /> : <ContentAlbumsBoard openAlbumId={openAlbumId} />) : (<>
           {folderFilter && (
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2">
               <p className="text-[12px] text-indigo-700">{t("📁 รูปในโฟลเดอร์เดียวกับ", "📁 Images in the same folder as")} “<b>{folderFilter.label}</b>” · {total.toLocaleString("th-TH")} {t("รูป", "images")}</p>

@@ -137,6 +137,10 @@
     {
       "path": "/api/cron/chat-sync",
       "schedule": "*/3 * * * *"
+    },
+    {
+      "path": "/api/cron/customer-files",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

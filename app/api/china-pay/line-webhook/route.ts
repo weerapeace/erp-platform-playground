@@ -38,10 +38,11 @@ import { pickLineChatEvents } from "@/lib/chat/line";
 import { ingestLineChatEvents } from "@/lib/chat/line-server";
 import { companyBot, companyBotKeyOf, handleCompanyEvents, pickCompanyEvents } from "@/lib/line-company-server";
 import { handleTaskGroupAsks, pickTaskGroupAsks } from "@/lib/line-task-group-server";
+import { handleCustomerFileEvents, lineBusyGroups, pickCustomerFileEvents } from "@/lib/customer-files-line";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-export const maxDuration = 60;   // งานอ่านรูปด้วย AI ใน after() ใช้เวลาหลายวินาที
+export const maxDuration = 300;   // งานอ่านรูปด้วย AI + ไฟล์ลูกค้าขนาดใหญ่ขึ้น Drive ใน after() ใช้เวลานาน (คิดเงินตามเวลาที่ใช้จริง)
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -135,6 +136,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const taskAsks = bot.token && lineBotKeyFor(cur, "creative") === bot.key ? pickTaskGroupAsks(cur.groups?.creative, events) : [];
     if (taskAsks.length > 0) {
       after(() => handleTaskGroupAsks(admin, String(bot.token), taskAsks).catch((e) => console.error("[line-webhook] task group ask", e)));
+    }
+
+    // งานที่ 8 "ไฟล์จากลูกค้า": กลุ่มแชตลูกค้าที่มีบอทไลน์บริษัทอยู่ → ไฟล์/รูปที่ลูกค้าส่งเข้าคลังไฟล์ (lib/customer-files-line)
+    //   ต้องตรวจลายเซ็นผ่าน · ไม่รับกลุ่มที่ระบบอื่นใช้อยู่ (line_config.groups)
+    if (secret && companyBotKeyOf(cur) === bot.key && bot.token) {
+      const fileEvents = pickCustomerFileEvents(events, lineBusyGroups(cur));
+      if (fileEvents.length > 0) {
+        after(() => handleCustomerFileEvents(admin, { key: bot.key, token: bot.token }, fileEvents).catch((e) => console.error("[line-webhook] customer files", e)));
+      }
     }
 
     // งานที่ 6 "ไลน์บริษัท": บอทที่ตั้งเป็นไลน์บริษัท → แยกคน (พนักงาน/ลูกค้า/ไม่รู้จัก) ตอบปุ่มเมนู สลับเมนูล่างจอ

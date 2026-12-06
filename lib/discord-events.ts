@@ -10,7 +10,7 @@ export const DISCORD_EVENTS_KEY = "discord_event_rules";
 
 export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
-  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline";
+  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files";
 
 export type DiscordEventDef = {
   key: DiscordEventKey;
@@ -80,6 +80,13 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
     vars: [V("tv", "ชื่อทีวี"), V("last_seen", "เห็นล่าสุด"), V("minutes", "เงียบมากี่นาที"), V("link", "ลิงก์")],
     defaultTpl: "📺 ทีวีโรงงานหลุด: {tv}\nไม่ได้รับสัญญาณมา {minutes} (เห็นล่าสุด {last_seen}) — จอค้างหรือเน็ตหลุด ลองถอดปลั๊กกล่องแล้วเสียบใหม่\n🔗 {link}",
     sample: { tv: "ทีวีโรงงาน 1", last_seen: "6 ธ.ค. 14:32", minutes: "15 นาที" },
+  },
+  {
+    // รอบ 6 คลังไฟล์ (2026-12-06): บอทในกลุ่มแชตลูกค้าเก็บไฟล์เข้าคลัง → แจ้ง 1 ครั้งต่ออัลบั้ม (lib/customer-files-server)
+    key: "customer_files", no: 10, label: "ลูกค้าส่งไฟล์ในกลุ่มแชต", where: "คลังไฟล์ · ไฟล์จากลูกค้า", kind: "text", live: true,
+    vars: [V("customer", "ลูกค้า"), V("count", "จำนวนไฟล์"), V("files", "ชื่อไฟล์"), V("sender", "คนส่ง"), V("text", "ข้อความที่ส่งมา"), V("link", "ลิงก์")],
+    defaultTpl: "📥 {customer} ส่งไฟล์ {count} ไฟล์ ({sender})\n{files}\n💬 {text}\n🔗 {link}",
+    sample: { customer: "ร้านสมใจ", count: "3", files: "logo-final.ai, ตัวอย่าง.jpg, mockup.psd", sender: "คุณแพร", text: "ทำแบบนี้ให้หน่อย สลักชื่อด้านหลัง" },
   },
 ];
 
