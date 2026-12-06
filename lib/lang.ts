@@ -10,14 +10,21 @@ const listeners = new Set<(l: Lang) => void>();
 
 export function getLang(): Lang { return current; }
 
+/** คุกกี้ erp-lang = ให้ API ฝั่งเซิร์ฟเวอร์ตอบข้อความภาษาเดียวกัน (lib/lang-server reqT) · จำต่อเครื่อง 1 ปี */
+function writeCookie(l: Lang): void {
+  try { if (typeof document !== "undefined") document.cookie = `${KEY}=${l}; path=/; max-age=31536000; samesite=lax`; } catch { /* ignore */ }
+}
+
 export function initLang(): Lang {
   try { const s = typeof localStorage !== "undefined" ? localStorage.getItem(KEY) : null; if (s === "en" || s === "th") current = s; } catch { /* ignore */ }
+  writeCookie(current);
   return current;
 }
 
 export function setLang(l: Lang): void {
   current = l;
   try { if (typeof localStorage !== "undefined") localStorage.setItem(KEY, l); } catch { /* ignore */ }
+  writeCookie(l);
   listeners.forEach((fn) => fn(l));
 }
 

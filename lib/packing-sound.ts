@@ -80,3 +80,20 @@ export function packAlertSound(o: { status: string | null; platform_status: stri
   if (o.packed_at || o.status === "shipped" || lockedByOther) return "dup";
   return null;
 }
+
+/** 🌐 โหมดอังกฤษ (2026-12-06) — ชื่อ/เมื่อไหร่ดัง ภาษาอังกฤษ · ไม่มี = ใช้ไทย */
+export const PACK_SOUND_INFO_EN: Partial<Record<string, { label: string; when: string; base: string }>> = {
+  ok:        { label: "Correct scan",          when: "Scanned item is in the order / order opened",       base: "Short beep" },
+  done:      { label: "Complete / packed",     when: "All items checked or order finished",               base: "Rising double beep" },
+  error:     { label: "Wrong",                 when: "Item not in this order / order not found",          base: "Long low beep" },
+  warn:      { label: "Warning / problem",     when: "Not all checked / problem pressed / camera not ready", base: "Two short beeps" },
+  dup:       { label: "Duplicate order",       when: "Already packed / already shipped / someone is packing it", base: "3 quick beeps" },
+  cancelled: { label: "Cancelled / do not pack", when: "Order cancelled / customer hasn't paid",           base: "Falling low tone" },
+  over:      { label: "Too many items",        when: "Scanned more than ordered",                         base: "High-low alternating beep" },
+  urgent:    { label: "Urgent order in",       when: "New urgent order (popup in Packing app · repeats until acknowledged)", base: "Two-tone bell" },
+  special:   { label: "Special instruction",   when: "Order has a special instruction to do before closing the box", base: "Alert chime" },
+};
+export function packSoundInfo(k: string, lang: "th" | "en" = "th"): { label: string; when: string; base: string } {
+  const th = (PACK_SOUND_INFO as Record<string, { label: string; when: string; base: string }>)[k] ?? { label: k, when: "", base: "" };
+  return lang === "en" ? PACK_SOUND_INFO_EN[k] ?? th : th;
+}

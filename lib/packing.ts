@@ -121,22 +121,27 @@ export type GateOrder = {
 // 2026-11-20: + รหัสยังไม่จ่ายของ LINE SHOPPING / เว็บไซต์ (ดึงเข้าศูนย์ออเดอร์แล้ว · lib/platform-order-status isUnpaidPlatformStatus) · Lazada "unpaid" ตัวพิมพ์เล็ก = เทียบแบบตัวใหญ่
 export const UNPAID_STATUSES = ["UNPAID", "ON_HOLD", "LINE_UNPAID", "LINE_EXPIRED", "WEB_UNPAID", "WEB_VERIFYING"];
 
-export function packGate(o: GateOrder): PackGate {
+/** lang = ภาษาของคนแพ็ค (🌐 โหมดอังกฤษ 2026-12-06) · "ห้ามแพ็ค" แสดง 2 ภาษาเสมอ (ภาษาที่เลือกขึ้นก่อน) กันพลาดตอนสำคัญ */
+export function packGate(o: GateOrder, lang: "th" | "en" = "th"): PackGate {
   const reasons: string[] = [];
-  if (o.status === "cancelled") return { level: "block", reasons: ["ออเดอร์ถูกยกเลิกแล้ว — ห้ามแพ็ค"] };
+  const t = (th: string, en: string) => (lang === "en" ? en : th);
+  const both = (th: string, en: string) => (lang === "en" ? [en, th] : [th, en]);
+  if (o.status === "cancelled") return { level: "block", reasons: both("ออเดอร์ถูกยกเลิกแล้ว — ห้ามแพ็ค", "Order was cancelled — do not pack") };
   if (o.platform_status && UNPAID_STATUSES.includes(o.platform_status.toUpperCase())) {
-    return { level: "block", reasons: ["ลูกค้ายังไม่จ่ายเงิน / ยังยกเลิกได้ — ยังไม่ต้องแพ็ค"] };
+    return { level: "block", reasons: both("ลูกค้ายังไม่จ่ายเงิน / ยังยกเลิกได้ — ยังไม่ต้องแพ็ค", "Customer hasn't paid yet / can still cancel — don't pack yet") };
   }
-  if (o.status === "shipped") reasons.push("ร้านค้าบอกว่าส่งไปแล้ว — แน่ใจว่าจะแพ็คซ้ำ?");
-  if (o.packed_at) reasons.push(`แพ็คไปแล้วเมื่อ ${fmtThaiTime(o.packed_at)}${o.packed_by_name ? ` โดย ${o.packed_by_name}` : ""}`);
+  if (o.status === "shipped") reasons.push(t("ร้านค้าบอกว่าส่งไปแล้ว — แน่ใจว่าจะแพ็คซ้ำ?", "The shop says this was already shipped — pack it again?"));
+  if (o.packed_at) reasons.push(lang === "en"
+    ? `Already packed at ${fmtThaiTime(o.packed_at, "en")}${o.packed_by_name ? ` by ${o.packed_by_name}` : ""}`
+    : `แพ็คไปแล้วเมื่อ ${fmtThaiTime(o.packed_at)}${o.packed_by_name ? ` โดย ${o.packed_by_name}` : ""}`);
   return { level: reasons.length ? "warn" : "ok", reasons };
 }
 
 /** "17 พ.ย. 10:42" เวลาไทย */
-export function fmtThaiTime(iso: string): string {
+export function fmtThaiTime(iso: string, lang: "th" | "en" = "th"): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  return d.toLocaleString(lang === "en" ? "en-GB" : "th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 // ── กล่องที่แนะนำ ───────────────────────────────────────────────────────
@@ -150,10 +155,10 @@ export function suggestBox(boxes: (BoxSize | null | undefined)[]): BoxSize | nul
   return list.reduce((best, b) => (volume(b) > volume(best) ? b : best), list[0]);
 }
 
-export function boxSizeText(b: BoxSize | null | undefined): string {
+export function boxSizeText(b: BoxSize | null | undefined, lang: "th" | "en" = "th"): string {
   if (!b) return "";
   const dims = [b.width_cm, b.length_cm, b.height_cm].map((n) => Number(n) || 0);
-  return dims.some((n) => n > 0) ? `${dims.map((n) => +n.toFixed(1)).join("×")} ซม.` : "";
+  return dims.some((n) => n > 0) ? `${dims.map((n) => +n.toFixed(1)).join("×")} ${lang === "en" ? "cm" : "ซม."}` : "";
 }
 
 // ── เดาสินค้าจากรหัสร้าน (ตอนออเดอร์ยังจับคู่ไม่ได้) ─────────────────────────
@@ -228,6 +233,8 @@ export type PackFinishStatus = (typeof PACK_FINISH_STATUSES)[number];
 export const PACK_EDIT_STATUSES = ["done", "problem", "voided"] as const;
 export type PackEditStatus = (typeof PACK_EDIT_STATUSES)[number];
 export const PACK_STATUS_LABEL: Record<string, string> = { packing: "กำลังแพ็ค", done: "เสร็จ", problem: "มีปัญหา", abandoned: "ข้าม", voided: "ยกเลิกการแพ็ค" };
+export const PACK_STATUS_LABEL_EN: Record<string, string> = { packing: "Packing", done: "Done", problem: "Problem", abandoned: "Skipped", voided: "Pack cancelled" };
+export const packStatusLabel = (s: string, lang: "th" | "en" = "th"): string => (lang === "en" ? PACK_STATUS_LABEL_EN : PACK_STATUS_LABEL)[s] ?? s;
 
 /** แถว "กำลังแพ็ค" ที่เก่ากว่านี้ = ทิ้งค้าง (ปิดแท็บ/เน็ตหลุด) ไม่นับว่ามีคนแพ็คอยู่ */
 export const PACK_LOCK_MINUTES = 15;
@@ -262,13 +269,20 @@ export function undoItemScan<T extends CheckItem>(items: T[], key: string, kind:
     return it;
   });
 }
-export const PACK_PROBLEMS: { key: string; label: string }[] = [
-  { key: "missing", label: "ของขาด" },
-  { key: "wrong", label: "ของผิด" },
-  { key: "damaged", label: "ของเสีย/ชำรุด" },
-  { key: "other", label: "อื่น ๆ" },
+export const PACK_PROBLEMS: { key: string; label: string; en: string }[] = [
+  { key: "missing", label: "ของขาด", en: "Missing item" },
+  { key: "wrong", label: "ของผิด", en: "Wrong item" },
+  { key: "damaged", label: "ของเสีย/ชำรุด", en: "Damaged item" },
+  { key: "other", label: "อื่น ๆ", en: "Other" },
 ];
+export const packProblemLabel = (k: string | null | undefined, lang: "th" | "en" = "th"): string | null => {
+  const p = PACK_PROBLEMS.find((x) => x.key === k);
+  return p ? (lang === "en" ? p.en : p.label) : null;
+};
+/** เหตุผลติ๊กมือ — ค่าที่บันทึก = ไทยเสมอ (รายงาน/ประวัติอ่านเหมือนเดิม) · โหมดอังกฤษโชว์ manualReasonLabel */
 export const MANUAL_REASONS = ["ไม่มีสติกเกอร์บาร์โค้ด", "สติกเกอร์อ่านไม่ออก", "เครื่องยิงเสีย", "สินค้าจับคู่ไม่ได้", "อื่น ๆ"];
+const MANUAL_REASON_EN: Record<string, string> = { "ไม่มีสติกเกอร์บาร์โค้ด": "No barcode sticker", "สติกเกอร์อ่านไม่ออก": "Sticker unreadable", "เครื่องยิงเสีย": "Scanner broken", "สินค้าจับคู่ไม่ได้": "Product not matched", "อื่น ๆ": "Other" };
+export const manualReasonLabel = (r: string, lang: "th" | "en" = "th"): string => (lang === "en" ? MANUAL_REASON_EN[r] ?? r : r);
 export const FINISH_METHODS = ["next_label", "card", "pedal", "button"] as const;
 export type FinishMethod = (typeof FINISH_METHODS)[number];
 

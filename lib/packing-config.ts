@@ -46,8 +46,9 @@ export const mmss = (sec: number): string => {
 };
 
 /** ป้ายความยาวคลิป เช่น 1 → "1 นาที" · 1.5 → "1 นาที 30 วิ" · 0.5 → "30 วิ" */
-export function clipMinLabel(min: number): string {
+export function clipMinLabel(min: number, lang: "th" | "en" = "th"): string {
   const s = Math.round(min * 60);
   const m = Math.floor(s / 60), r = s % 60;
+  if (lang === "en") return m && r ? `${m} min ${r} s` : m ? `${m} min` : `${r} s`;
   return m && r ? `${m} นาที ${r} วิ` : m ? `${m} นาที` : `${r} วิ`;
 }

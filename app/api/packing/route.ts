@@ -30,6 +30,8 @@ import {
   cleanScanCode, packGate, suggestBox, canEditPackSession, packedFromSessions, PACK_FINISH_STATUSES, PACK_PROBLEMS, FINISH_METHODS, PACK_EDIT_STATUSES, PACK_LOCK_MINUTES, UNPAID_STATUSES,
   type BoxSize, type PackFinishStatus, type PackEditStatus,
 } from "@/lib/packing";
+import { reqLang, reqT, langT } from "@/lib/lang-server";
+import type { Lang } from "@/lib/lang";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -65,19 +67,20 @@ async function findOrder(admin: Admin, code: string): Promise<Row | null> {
   return rows.find((r) => r.source !== "email") ?? rows[0];
 }
 
-async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
+async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, lang: Lang = "th") {
+  const t = langT(lang);   // 🌐 ข้อความตามภาษาคนแพ็ค (คุกกี้ erp-lang)
   let order: Row | null = null;
   let code = "";
   if (orderId0) {
     const { data } = await admin.from("platform_orders").select(ORDER_COLS).eq("id", orderId0).maybeSingle();
     order = (data as Row | null) ?? null;
-    if (!order) return NextResponse.json({ error: "ไม่พบออเดอร์นี้แล้ว — ลองรีเฟรชคิว", not_found: true }, { status: 404 });
+    if (!order) return NextResponse.json({ error: t("ไม่พบออเดอร์นี้แล้ว — ลองรีเฟรชคิว", "This order is no longer found — refresh the queue"), not_found: true }, { status: 404 });
     code = String(order.order_no ?? order.external_order_id ?? "");
   } else {
     code = cleanScanCode(rawCode);
-    if (!code) return NextResponse.json({ error: "รหัสที่ยิงมาอ่านไม่ออก ลองยิงใหม่" }, { status: 400 });
+    if (!code) return NextResponse.json({ error: t("รหัสที่ยิงมาอ่านไม่ออก ลองยิงใหม่", "Couldn't read the scanned code — scan again") }, { status: 400 });
     order = await findOrder(admin, code);
-    if (!order) return NextResponse.json({ error: `ไม่พบออเดอร์ "${code}" — อาจยังไม่ดึงเข้าระบบ (Shopee ดึงทุก 15 นาที) หรือยิงบาร์โค้ดผิดตัว`, not_found: true }, { status: 404 });
+    if (!order) return NextResponse.json({ error: t(`ไม่พบออเดอร์ "${code}" — อาจยังไม่ดึงเข้าระบบ (Shopee ดึงทุก 15 นาที) หรือยิงบาร์โค้ดผิดตัว`, `Order "${code}" not found — it may not be pulled in yet (Shopee syncs every 15 min) or the wrong barcode was scanned`), not_found: true }, { status: 404 });
   }
   const orderId = String(order.id);
 
@@ -218,7 +221,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null) {
     })),
     gift_cards: ((cardRows ?? []) as Row[]).map((r) => ({ id: String(r.id), message: str(r.message), done: !!(r.printed_at || r.hand_written_at) })),
     card_wanted: classifyNote(buyerNote).card,
-    gate: packGate({ status: String(order.status ?? ""), platform_status: str(order.platform_status), packed_at: str(order.packed_at), packed_by_name: packedByName }),
+    gate: packGate({ status: String(order.status ?? ""), platform_status: str(order.platform_status), packed_at: str(order.packed_at), packed_by_name: packedByName }, lang),
     sessions: sessRows ?? [],
     scanned_code: code,
     error: null,
@@ -278,7 +281,7 @@ async function loadOrderPics(admin: Admin, orderIds: string[]): Promise<Map<stri
 
 // ── คิวรอแพ็ค (เลือกแทนการยิง · รอบ 3) ──
 // ต้องแพ็ค = ยังไม่ส่ง/ไม่ยกเลิก · ลูกค้าจ่ายแล้ว (ไม่นับ UNPAID/ON_HOLD) · ไม่ใช่ออเดอร์จากเมล · ยังไม่มีบันทึกแพ็คเสร็จ
-async function queue(admin: Admin) {
+async function queue(admin: Admin, lang: Lang = "th") {
   const { data, error } = await admin.from("platform_orders")
     .select("id, platform_id, order_no, external_order_id, tracking_no, package_no, ship_by_at, ordered_at, created_at, carrier, status, platform_status, cod_amount, shipping")
     .in("status", ["new", "confirmed", "packed"]).is("packed_at", null)
@@ -286,7 +289,7 @@ async function queue(admin: Admin) {
     .or("source.is.null,source.neq.email")
     .or(`platform_status.is.null,platform_status.not.in.(${[...UNPAID_STATUSES, "unpaid"].join(",")})`)   // + Lazada/LINE/เว็บ (2026-11-20)
     .order("ship_by_at", { ascending: true, nullsFirst: false }).limit(300);
-  if (error) return NextResponse.json({ queue: [], error: "โหลดคิวรอแพ็คไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  if (error) return NextResponse.json({ queue: [], error: langT(lang)("โหลดคิวรอแพ็คไม่สำเร็จ กรุณาลองใหม่", "Couldn't load the packing queue — try again") }, { status: 500 });
   const orders = (data ?? []) as Row[];
   const ids = orders.map((o) => String(o.id));
   const items: Row[] = [];
@@ -393,7 +396,7 @@ async function today(request: Request, admin: Admin) {
   const { data, error } = await admin.from("packing_sessions")
     .select("id, order_id, status, packer_id, packer_name, station, started_at, finished_at, duration_sec, box_used, box_suggested, problem, problem_note, clip, edited_at, platform_orders(order_no, external_order_id, ordered_at, created_at)")
     .gte("started_at", start).in("status", ["done", "problem", "voided"]).order("started_at", { ascending: false }).limit(300);
-  if (error) return NextResponse.json({ sessions: [], error: "โหลดบันทึกวันนี้ไม่สำเร็จ" }, { status: 500 });
+  if (error) return NextResponse.json({ sessions: [], error: reqT(request)("โหลดบันทึกวันนี้ไม่สำเร็จ", "Couldn't load today's records") }, { status: 500 });
   const pics = await loadOrderPics(admin, [...new Set(((data ?? []) as Row[]).map((r) => String(r.order_id)))]).catch(() => new Map<string, ReturnType<typeof queuePics>>());
   const sessions = ((data ?? []) as Row[]).map((r) => {
     const po = (Array.isArray(r.platform_orders) ? r.platform_orders[0] : r.platform_orders) as Row | null;
@@ -418,13 +421,14 @@ async function syncPackedAt(admin: Admin, orderId: string) {
 }
 
 async function loadEditable(request: Request, admin: Admin, sessionId: string | null, me: { id: string | null }) {
-  if (!sessionId) return { error: NextResponse.json({ error: "ไม่ได้ระบุบันทึกที่จะแก้" }, { status: 400 }) };
+  const t = reqT(request);
+  if (!sessionId) return { error: NextResponse.json({ error: t("ไม่ได้ระบุบันทึกที่จะแก้", "No record chosen to edit") }, { status: 400 }) };
   const { data } = await admin.from("packing_sessions").select("id, order_id, status, packer_id, started_at, box_used, problem, problem_note").eq("id", sessionId).maybeSingle();
   const s = data as Row | null;
-  if (!s) return { error: NextResponse.json({ error: "ไม่พบบันทึกการแพ็คนี้" }, { status: 404 }) };
+  if (!s) return { error: NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 }) };
   const manager = await apiCan(request, "packing.manage");
   if (!canEditPackSession({ packer_id: str(s.packer_id), started_at: String(s.started_at), status: String(s.status) }, { id: me.id, manager })) {
-    return { error: NextResponse.json({ error: s.status === "packing" ? "บันทึกนี้ยังแพ็คอยู่ — จบก่อนค่อยแก้" : "แก้ได้เฉพาะบันทึกของตัวเองภายในวันนี้ (หัวหน้าแก้ได้ทุกใบ)" }, { status: 403 }) };
+    return { error: NextResponse.json({ error: s.status === "packing" ? t("บันทึกนี้ยังแพ็คอยู่ — จบก่อนค่อยแก้", "This record is still being packed — finish it first") : t("แก้ได้เฉพาะบันทึกของตัวเองภายในวันนี้ (หัวหน้าแก้ได้ทุกใบ)", "You can only edit your own records from today (leads can edit all)") }, { status: 403 }) };
   }
   return { s };
 }
@@ -433,14 +437,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
   const sp = new URL(request.url).searchParams;
   const admin = supabaseAdmin();
+  const lang = reqLang(request);
   if (sp.get("boxes") === "1") {
     const { data, error } = await admin.from("parcel_sizes").select("id, name, width_cm, length_cm, height_cm").not("is_active", "is", false).order("name");
-    if (error) return NextResponse.json({ boxes: [], error: "โหลดรายการกล่องไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ boxes: [], error: langT(lang)("โหลดรายการกล่องไม่สำเร็จ", "Couldn't load the box list") }, { status: 500 });
     return NextResponse.json({ boxes: data ?? [], error: null });
   }
-  if (sp.get("queue") === "1") return queue(admin);
+  if (sp.get("queue") === "1") return queue(admin, lang);
   if (sp.get("today") === "1") return today(request, admin);
-  return lookup(admin, sp.get("code") ?? "", sp.get("order_id"));
+  return lookup(admin, sp.get("code") ?? "", sp.get("order_id"), lang);
 }
 
 const clipMeta = (v: unknown): Row | null => {
@@ -478,13 +483,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const body = (await request.json().catch(() => ({}))) as Row;
   const admin = supabaseAdmin();
   const me = await whoAmI(request, admin);
+  const lang = reqLang(request), t = langT(lang);
 
   if (body.action === "start") {
     const orderId = str(body.order_id);
-    if (!orderId) return NextResponse.json({ error: "ไม่ได้ระบุออเดอร์" }, { status: 400 });
+    if (!orderId) return NextResponse.json({ error: t("ไม่ได้ระบุออเดอร์", "No order given") }, { status: 400 });
     const { data: o } = await admin.from("platform_orders").select("id, status, platform_status").eq("id", orderId).maybeSingle();
-    if (!o) return NextResponse.json({ error: "ไม่พบออเดอร์" }, { status: 404 });
-    const gate = packGate({ status: String((o as Row).status ?? ""), platform_status: str((o as Row).platform_status) });
+    if (!o) return NextResponse.json({ error: t("ไม่พบออเดอร์", "Order not found") }, { status: 404 });
+    const gate = packGate({ status: String((o as Row).status ?? ""), platform_status: str((o as Row).platform_status) }, lang);
     if (gate.level === "block") return NextResponse.json({ error: gate.reasons[0] }, { status: 409 });
     // บันทึก "กำลังแพ็ค" ค้างของคนเดิมในออเดอร์นี้ (รีเฟรช/เน็ตหลุด) = ปิดเป็นข้าม ไม่ให้คิวโชว์ว่ายังแพ็คอยู่
     if (me.id) await admin.from("packing_sessions").update({ status: "abandoned", updated_at: new Date().toISOString() }).eq("order_id", orderId).eq("packer_id", me.id).eq("status", "packing");
@@ -492,17 +498,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       order_id: orderId, scanned_code: cleanScanCode(String(body.scanned_code ?? "")) || null,
       packer_id: me.id, packer_name: me.name, station: str(body.station)?.slice(0, 60) ?? null,
     }).select("id, started_at").single();
-    if (error) return NextResponse.json({ error: "เริ่มบันทึกการแพ็คไม่สำเร็จ ลองยิงใหม่" }, { status: 500 });
+    if (error) return NextResponse.json({ error: t("เริ่มบันทึกการแพ็คไม่สำเร็จ ลองยิงใหม่", "Couldn't start the packing record — scan again") }, { status: 500 });
     return NextResponse.json({ session: data, error: null });
   }
 
   if (body.action === "finish") {
     const id = str(body.session_id);
     const status = String(body.status ?? "") as PackFinishStatus;
-    if (!id || !PACK_FINISH_STATUSES.includes(status)) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
+    if (!id || !PACK_FINISH_STATUSES.includes(status)) return NextResponse.json({ error: t("ข้อมูลไม่ครบ", "Missing information") }, { status: 400 });
     const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, started_at, special_ack_at, special_ack_by_name").eq("id", id).maybeSingle();
     const sess = s as Row | null;
-    if (!sess) return NextResponse.json({ error: "ไม่พบบันทึกการแพ็คนี้" }, { status: 404 });
+    if (!sess) return NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 });
     if (sess.status !== "packing") return NextResponse.json({ ok: true, already: true, error: null });   // ส่งซ้ำ (เน็ตกระตุก) = ไม่บันทึกซ้ำ
     const now = new Date();
     const problem = PACK_PROBLEMS.some((p) => p.key === body.problem) ? String(body.problem) : null;
@@ -518,7 +524,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       packaging: status === "done" ? packagingMeta(body.packaging) : null,
     };
     const { error } = await admin.from("packing_sessions").update(patch).eq("id", id).eq("status", "packing");
-    if (error) return NextResponse.json({ error: "บันทึกการแพ็คไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ error: t("บันทึกการแพ็คไม่สำเร็จ", "Couldn't save the packing record") }, { status: 500 });
     if (status === "done") {
       await admin.from("platform_orders").update({ packed_at: now.toISOString(), packed_by: me.id }).eq("id", String(sess.order_id));
     }
@@ -535,17 +541,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // 🎁 รับทราบงานพิเศษ (สเปก 6 ธ.ค. · บล็อก: ยังไม่รับทราบ ยิงสินค้า/จบไม่ได้) — ครั้งเดียวต่อบันทึกการแพ็ค · ส่งซ้ำ = ไม่บันทึกซ้ำ
   if (body.action === "ack") {
     const id = str(body.session_id);
-    if (!id) return NextResponse.json({ error: "ไม่ได้ระบุบันทึกการแพ็ค" }, { status: 400 });
+    if (!id) return NextResponse.json({ error: t("ไม่ได้ระบุบันทึกการแพ็ค", "No packing record given") }, { status: 400 });
     const { data: s } = await admin.from("packing_sessions").select("id, order_id, status, station, special_ack_at").eq("id", id).maybeSingle();
     const sess = s as Row | null;
-    if (!sess) return NextResponse.json({ error: "ไม่พบบันทึกการแพ็คนี้" }, { status: 404 });
+    if (!sess) return NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 });
     if (sess.special_ack_at) return NextResponse.json({ ok: true, already: true, ack_at: String(sess.special_ack_at), error: null });
-    if (sess.status !== "packing") return NextResponse.json({ error: "ออเดอร์นี้จบไปแล้ว — รับทราบไม่ได้" }, { status: 409 });
+    if (sess.status !== "packing") return NextResponse.json({ error: t("ออเดอร์นี้จบไปแล้ว — รับทราบไม่ได้", "This order is already finished — can't acknowledge") }, { status: 409 });
     const method = ["card", "button", "key"].includes(String(body.method)) ? String(body.method) : "button";
     const items = Array.isArray(body.items) ? (body.items as unknown[]).slice(0, 20).map((x) => String(x).slice(0, 200)) : null;
     const now = new Date().toISOString();
     const { error } = await admin.from("packing_sessions").update({ special_ack_at: now, special_ack_by: me.id, special_ack_by_name: me.name, special_ack_method: method, special_ack_items: items, updated_at: now }).eq("id", id).is("special_ack_at", null);
-    if (error) return NextResponse.json({ error: "บันทึกการรับทราบไม่สำเร็จ ลองใหม่" }, { status: 500 });
+    if (error) return NextResponse.json({ error: t("บันทึกการรับทราบไม่สำเร็จ ลองใหม่", "Couldn't save the acknowledgement — try again") }, { status: 500 });
     await writeAudit(admin, {
       action: "packing.special_ack", entityType: "platform_orders", entityId: String(sess.order_id), actorId: me.id, actorName: me.name,
       metadata: { session_id: id, station: str(sess.station), method, items, changes: auditDiff({ special_ack_at: null }, { special_ack_at: now }) },
@@ -560,7 +566,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const now = new Date().toISOString();
     if (s.status !== "voided") {
       const { error } = await admin.from("packing_sessions").update({ status: "voided", edited_at: now, edited_by: me.id, updated_at: now }).eq("id", String(s.id));
-      if (error) return NextResponse.json({ error: "ยกเลิกบันทึกเดิมไม่สำเร็จ" }, { status: 500 });
+      if (error) return NextResponse.json({ error: t("ยกเลิกบันทึกเดิมไม่สำเร็จ", "Couldn't cancel the old record") }, { status: 500 });
       await syncPackedAt(admin, String(s.order_id));
       await writeAudit(admin, {
         action: "packing.reopen", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
@@ -576,7 +582,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const s = r.s!;
     const patch: Row = {};
     if (body.status !== undefined) {
-      if (!(PACK_EDIT_STATUSES as readonly string[]).includes(String(body.status))) return NextResponse.json({ error: "สถานะไม่ถูกต้อง" }, { status: 400 });
+      if (!(PACK_EDIT_STATUSES as readonly string[]).includes(String(body.status))) return NextResponse.json({ error: t("สถานะไม่ถูกต้อง", "Invalid status") }, { status: 400 });
       patch.status = String(body.status) as PackEditStatus;
     }
     if (body.box_used !== undefined) patch.box_used = str(body.box_used)?.slice(0, 60) ?? null;
@@ -590,7 +596,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!changes.length) return NextResponse.json({ ok: true, unchanged: true, error: null });
     const now = new Date().toISOString();
     const { error } = await admin.from("packing_sessions").update({ ...patch, edited_at: now, edited_by: me.id, updated_at: now }).eq("id", String(s.id));
-    if (error) return NextResponse.json({ error: "บันทึกการแก้ไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ error: t("บันทึกการแก้ไม่สำเร็จ", "Couldn't save the edit") }, { status: 500 });
     if (patch.status !== undefined) await syncPackedAt(admin, String(s.order_id));
     await writeAudit(admin, {
       action: "packing.edit", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
@@ -599,5 +605,5 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: true, error: null });
   }
 
-  return NextResponse.json({ error: "ไม่รู้จักคำสั่งนี้" }, { status: 400 });
+  return NextResponse.json({ error: t("ไม่รู้จักคำสั่งนี้", "Unknown action") }, { status: 400 });
 }

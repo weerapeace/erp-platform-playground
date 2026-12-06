@@ -41,14 +41,15 @@ export const URGENT_SKIP_PLATFORM_STATUS = ["UNPAID", "ON_HOLD", "unpaid", "LINE
 export const URGENT_OPEN_STATUSES = ["new", "confirmed"];
 
 /** เวลาที่เหลือก่อนต้องส่ง (ข้อความสั้น) — null = ไม่รู้ */
-export function dueLabel(shipByIso: string | null | undefined, now = Date.now()): { text: string; late: boolean } | null {
+export function dueLabel(shipByIso: string | null | undefined, now = Date.now(), lang: "th" | "en" = "th"): { text: string; late: boolean } | null {
+  const en = lang === "en";
   if (!shipByIso) return null;
   const ms = new Date(shipByIso).getTime() - now;
   if (!Number.isFinite(ms)) return null;
-  if (ms <= 0) return { text: "เลยเวลาส่งแล้ว", late: true };
+  if (ms <= 0) return { text: en ? "Past ship time" : "เลยเวลาส่งแล้ว", late: true };
   const min = Math.floor(ms / 60000);
-  if (min < 60) return { text: `เหลือ ${min} นาที`, late: min < 30 };
+  if (min < 60) return { text: en ? `${min} min left` : `เหลือ ${min} นาที`, late: min < 30 };
   const h = Math.floor(min / 60);
-  if (h < 24) return { text: `เหลือ ${h}:${String(min % 60).padStart(2, "0")} ชม.`, late: false };
-  return { text: `เหลือ ${Math.floor(h / 24)} วัน`, late: false };
+  if (h < 24) return { text: en ? `${h}:${String(min % 60).padStart(2, "0")} h left` : `เหลือ ${h}:${String(min % 60).padStart(2, "0")} ชม.`, late: false };
+  return { text: en ? `${Math.floor(h / 24)} days left` : `เหลือ ${Math.floor(h / 24)} วัน`, late: false };
 }

@@ -12,6 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
+import { reqT } from "@/lib/lang-server";
 import {
   cleanUrgentConfig, isAlarmCarrier, URGENT_ALERT_CONFIG_KEY, URGENT_LOOKBACK_HOURS, URGENT_OPEN_STATUSES, URGENT_SKIP_PLATFORM_STATUS,
 } from "@/lib/packing-urgent";
@@ -80,6 +81,7 @@ async function decorate(admin: Admin, rows: OrderRow[]) {
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const config = await loadConfig(admin);
   const since = new Date(Date.now() - URGENT_LOOKBACK_HOURS * 3600_000).toISOString();
@@ -92,7 +94,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     base().is("urgent_ack_at", null).order("ordered_at", { ascending: true }).limit(50),
     base().gte("urgent_ack_at", new Date(Date.now() - 12 * 3600_000).toISOString()).order("urgent_ack_at", { ascending: false }).limit(10),
   ]);
-  if (open.error) return NextResponse.json({ orders: [], acked: [], config, error: "โหลดงานด่วนไม่สำเร็จ" }, { status: 500, headers: noStore });
+  if (open.error) return NextResponse.json({ orders: [], acked: [], config, error: t("โหลดงานด่วนไม่สำเร็จ", "Couldn't load urgent orders") }, { status: 500, headers: noStore });
   const keep = (rows: unknown) => ((rows ?? []) as OrderRow[]).filter((r) => isAlarmCarrier(r.carrier));
   const [orders, ackedList] = await Promise.all([decorate(admin, keep(open.data)), decorate(admin, keep(acked.data))]);
   return NextResponse.json({ config, orders, acked: ackedList, can_manage: await apiCan(request, "packing.manage"), error: null }, { headers: noStore });
@@ -100,15 +102,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const body = (await request.json().catch(() => ({}))) as { action?: string; ids?: unknown };
   const action = body.action === "unack" ? "unack" : body.action === "ack" ? "ack" : null;
   const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 50) : [];
-  if (!action || !ids.length) return NextResponse.json({ error: "ไม่มีออเดอร์ให้บันทึก" }, { status: 400 });
+  if (!action || !ids.length) return NextResponse.json({ error: t("ไม่มีออเดอร์ให้บันทึก", "No orders to save") }, { status: 400 });
 
   const me = await whoAmI(request, admin);
   const { data: cur, error: e1 } = await admin.from("platform_orders").select("id, order_no, external_order_id, urgent_ack_at, urgent_ack_by").in("id", ids);
-  if (e1) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่" }, { status: 500 });
+  if (e1) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") }, { status: 500 });
   const rows = (cur ?? []) as { id: string; order_no: string | null; external_order_id: string | null; urgent_ack_at: string | null; urgent_ack_by: string | null }[];
   // ack: ข้ามใบที่มีคนรับไปแล้ว (เครื่องอื่นกดก่อน) · unack: เฉพาะใบที่รับทราบไว้
   const target = rows.filter((r) => (action === "ack" ? !r.urgent_ack_at : !!r.urgent_ack_at));
@@ -116,7 +119,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const now = new Date().toISOString();
   const patch = action === "ack" ? { urgent_ack_at: now, urgent_ack_by: me.id } : { urgent_ack_at: null, urgent_ack_by: null };
   const { error } = await admin.from("platform_orders").update(patch).in("id", target.map((r) => r.id));
-  if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่" }, { status: 500 });
+  if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") }, { status: 500 });
   await Promise.all(target.map((r) => writeAudit(admin, {
     action: action === "ack" ? "platform_order.urgent_ack" : "platform_order.urgent_unack",
     entityType: "platform_orders", entityId: r.id, actorId: me.id, actorName: me.name,
@@ -130,6 +133,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.manage"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const old = await loadConfig(admin);
@@ -140,7 +144,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   );
   if (!changes.length) return NextResponse.json({ ok: true, config: next, unchanged: true, error: null });
   const { error } = await admin.from("ui_config").upsert({ key: URGENT_ALERT_CONFIG_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
-  if (error) return NextResponse.json({ error: "บันทึกค่าตั้งไม่สำเร็จ" }, { status: 500 });
+  if (error) return NextResponse.json({ error: t("บันทึกค่าตั้งไม่สำเร็จ", "Couldn't save settings") }, { status: 500 });
   const me = await whoAmI(request, admin);
   await writeAudit(admin, { action: "packing.urgent_config", entityType: "ui_config", entityId: URGENT_ALERT_CONFIG_KEY, actorId: me.id, actorName: me.name, metadata: { changes } });
   return NextResponse.json({ ok: true, config: next, error: null });

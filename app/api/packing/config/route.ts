@@ -10,6 +10,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { cleanPackClipConfig, PACK_CLIP_CONFIG_KEY } from "@/lib/packing-config";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -31,6 +32,7 @@ async function whoAmI(request: Request, admin: Admin): Promise<{ id: string | nu
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const [config, canManage] = await Promise.all([loadConfig(admin), apiCan(request, "packing.manage")]);
   return NextResponse.json({ config, can_manage: canManage, error: null });
@@ -38,6 +40,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.manage"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const old = await loadConfig(admin);
@@ -45,7 +48,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   const changes = auditDiff(old, next);
   if (!changes.length) return NextResponse.json({ ok: true, config: next, unchanged: true, error: null });
   const { error } = await admin.from("ui_config").upsert({ key: PACK_CLIP_CONFIG_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
-  if (error) return NextResponse.json({ error: "บันทึกค่าตั้งไม่สำเร็จ ลองใหม่" }, { status: 500 });
+  if (error) return NextResponse.json({ error: t("บันทึกค่าตั้งไม่สำเร็จ ลองใหม่", "Couldn't save settings — try again") }, { status: 500 });
   const me = await whoAmI(request, admin);
   await writeAudit(admin, { action: "packing.clip_config", entityType: "ui_config", entityId: PACK_CLIP_CONFIG_KEY, actorId: me.id, actorName: me.name, metadata: { changes } });
   return NextResponse.json({ ok: true, config: next, error: null });

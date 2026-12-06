@@ -11,7 +11,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { summarizePacking, type PackSummaryInput } from "@/lib/packing-summary";
 import { cleanPackClipConfig, PACK_CLIP_CONFIG_KEY } from "@/lib/packing-config";
-import { PACK_PROBLEMS } from "@/lib/packing";
+import { packProblemLabel } from "@/lib/packing";
+import { reqT, reqLang } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -72,17 +73,18 @@ function toInput(rows: Row[], codes: Map<string, string>, plat: Map<string, { co
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const sp = new URL(request.url).searchParams;
   const fromT = Date.parse(sp.get("from") ?? ""), toT = Date.parse(sp.get("to") ?? "");
-  if (!Number.isFinite(fromT) || !Number.isFinite(toT) || toT <= fromT) return NextResponse.json({ error: "ช่วงวันที่ไม่ถูกต้อง" }, { status: 400 });
-  if (toT - fromT > MAX_DAYS * 86_400_000) return NextResponse.json({ error: `เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน` }, { status: 400 });
+  if (!Number.isFinite(fromT) || !Number.isFinite(toT) || toT <= fromT) return NextResponse.json({ error: t("ช่วงวันที่ไม่ถูกต้อง", "Invalid date range") }, { status: 400 });
+  if (toT - fromT > MAX_DAYS * 86_400_000) return NextResponse.json({ error: t(`เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน`, `Pick a range of up to ${MAX_DAYS} days`) }, { status: 400 });
   const admin = supabaseAdmin();
   const [me, manager, cfgRow, platRes] = await Promise.all([
     meId(request), apiCan(request, "packing.manage"),
     admin.from("ui_config").select("value").eq("key", PACK_CLIP_CONFIG_KEY).maybeSingle(),
     admin.from("erp_platforms").select("id, code, name_th"),
   ]);
-  if (!manager && !me) return NextResponse.json({ error: "ไม่พบผู้ใช้ — ล็อกอินใหม่" }, { status: 401 });
+  if (!manager && !me) return NextResponse.json({ error: t("ไม่พบผู้ใช้ — ล็อกอินใหม่", "User not found — log in again") }, { status: 401 });
   const cfg = cleanPackClipConfig((cfgRow.data as { value?: unknown } | null)?.value);
   const plat = new Map(((platRes.data ?? []) as Row[]).map((p) => [String(p.id), { code: str(p.code), name: str(p.name_th) ?? str(p.code) }]));
   const packer = manager ? str(sp.get("packer")) : me;
@@ -97,11 +99,12 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       loadRows(admin, iso(fromT - span), iso(fromT), packer, station),
     ]);
     const codes = await manualCodes(admin, rows);
-    const label = (k: string | null) => PACK_PROBLEMS.find((p) => p.key === k)?.label ?? null;
+    const lang = reqLang(request);
+    const label = (k: string | null) => packProblemLabel(k, lang);
     const cur = toInput(rows, codes, plat);
     const prev = toInput(prevRows, new Map(), plat);
     const keep = <T extends { platform_code: string | null }>(xs: T[]) => (platform ? xs.filter((x) => x.platform_code === platform) : xs);
-    const opts = { capSec: cfg.capMin * 60, problemLabel: label };
+    const opts = { capSec: cfg.capMin * 60, problemLabel: label, lang };
     const summary = summarizePacking(keep(cur), opts);
     const p = summarizePacking(keep(prev), opts);
     // ตัวเลือกกรอง (จากข้อมูลช่วงนี้) — รายชื่อคนแพ็คให้เฉพาะหัวหน้า
@@ -110,13 +113,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       summary,
       prev: { count: p.count, done: p.done, totalSec: p.totalSec, avgSec: p.avgSec, instantPct: p.instant.onTimePct, manualPct: p.manual.pct },
       filters: {
-        packers: manager ? uniq(cur.filter((r) => r.packer_id), (r) => r.packer_id!).map((r) => ({ id: r.packer_id!, name: r.packer_name ?? "ไม่ทราบชื่อ" })) : [],
+        packers: manager ? uniq(cur.filter((r) => r.packer_id), (r) => r.packer_id!).map((r) => ({ id: r.packer_id!, name: r.packer_name ?? t("ไม่ทราบชื่อ", "Unknown") })) : [],
         platforms: uniq(cur.filter((r) => r.platform_code), (r) => r.platform_code!).map((r) => ({ code: r.platform_code!, name: r.platform ?? r.platform_code! })),
         stations: [...new Set(cur.map((r) => r.station).filter((x): x is string => !!x))],
       },
       me: { id: me, manager }, cap_min: cfg.capMin, truncated: rows.length >= MAX_ROWS, error: null,
     });
   } catch {
-    return NextResponse.json({ error: "โหลดสรุปการทำงานไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    return NextResponse.json({ error: t("โหลดสรุปการทำงานไม่สำเร็จ กรุณาลองใหม่", "Couldn't load the work summary — try again") }, { status: 500 });
   }
 }

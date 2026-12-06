@@ -18,6 +18,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { categorySetMap, cleanPackFlags, cleanPackNote, cleanSetItems, isUuid, sumUsage, PACKAGING_TAG, type PackagingSet, type SetItem } from "@/lib/packaging";
+import { reqT } from "@/lib/lang-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -71,6 +72,7 @@ const withInfo = (items: SetItem[], info: Map<string, SkuInfo>) => items.map((i)
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const sp = new URL(request.url).searchParams;
 
@@ -80,7 +82,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (from && !Number.isNaN(Date.parse(from))) q = q.gte("finished_at", new Date(from).toISOString());
     if (to && !Number.isNaN(Date.parse(to))) q = q.lt("finished_at", new Date(to).toISOString());
     const { data, error } = await q.limit(5000);
-    if (error) return NextResponse.json({ rows: [], orders: 0, error: "โหลดรายงานไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ rows: [], orders: 0, error: t("โหลดรายงานไม่สำเร็จ", "Couldn't load the report") }, { status: 500 });
     const list = (data ?? []) as { packaging: unknown }[];
     return NextResponse.json({ rows: sumUsage(list), orders: list.filter((r) => Array.isArray(r.packaging) && (r.packaging as unknown[]).length).length, error: null }, { headers: noStore });
   }
@@ -99,7 +101,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       if (covered.length) query = query.or(`category_id.is.null,category_id.not.in.(${covered.join(",")})`);
     }
     const { data, count, error } = await query.order("code").range(offset, offset + PAGE - 1);
-    if (error) return NextResponse.json({ rows: [], total: 0, error: "โหลดรายการรุ่นไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ rows: [], total: 0, error: t("โหลดรายการรุ่นไม่สำเร็จ", "Couldn't load the model list") }, { status: 500 });
     const rows = ((data ?? []) as Record<string, unknown>[]).map((r) => ({
       id: String(r.id), code: (r.code as string) ?? "", name: (r.name_th as string) || (r.sku_name as string) || "", image_key: (r.cover_image_r2_key as string) ?? null,
       category_name: (r.product_categories as { name?: string } | null)?.name ?? null,
@@ -112,9 +114,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const allSkuIds = sets.flatMap((s) => s.items.map((i) => i.sku_id));
   const parentId = sp.get("parent");
   if (parentId) {
-    if (!isUuid(parentId)) return NextResponse.json({ error: "รหัสรุ่นไม่ถูกต้อง" }, { status: 400 });
+    if (!isUuid(parentId)) return NextResponse.json({ error: t("รหัสรุ่นไม่ถูกต้อง", "Invalid model ID") }, { status: 400 });
     const { data, error } = await admin.from("parent_skus_v2").select("id, code, name_th, sku_name, category_id, pack_set_id, pack_extra, pack_note, pack_flags, product_categories ( name )").eq("id", parentId).maybeSingle();
-    if (error || !data) return NextResponse.json({ error: "ไม่พบรุ่นสินค้านี้" }, { status: 404 });
+    if (error || !data) return NextResponse.json({ error: t("ไม่พบรุ่นสินค้านี้", "Product model not found") }, { status: 404 });
     const r = data as Record<string, unknown>;
     const extra = cleanSetItems(r.pack_extra);
     const info = await skuInfo(admin, [...allSkuIds, ...extra.map((i) => i.sku_id)]);
@@ -145,6 +147,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "packing.pack"); if (denied) return denied;
+  const t = reqT(request);
   const admin = supabaseAdmin();
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action ?? "");
@@ -153,31 +156,31 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // ── Set (หัวหน้าแพ็ค) ──
   if (action === "set_save" || action === "set_copy" || action === "set_archive") {
-    if (!(await apiCan(request, "packing.manage"))) return NextResponse.json({ error: "ต้องเป็นหัวหน้าแพ็คถึงจะแก้ Set บรรจุภัณฑ์ได้" }, { status: 403 });
+    if (!(await apiCan(request, "packing.manage"))) return NextResponse.json({ error: t("ต้องเป็นหัวหน้าแพ็คถึงจะแก้ Set บรรจุภัณฑ์ได้", "Only packing leads can edit packaging sets") }, { status: 403 });
     const sets = await loadSets(admin);
     const cur = isUuid(body.id) ? sets.find((s) => s.id === body.id) : undefined;
-    if (body.id !== undefined && body.id !== null && !cur) return NextResponse.json({ error: "ไม่พบ Set นี้" }, { status: 404 });
+    if (body.id !== undefined && body.id !== null && !cur) return NextResponse.json({ error: t("ไม่พบ Set นี้", "Set not found") }, { status: 404 });
 
     if (action === "set_archive") {
-      if (!cur) return NextResponse.json({ error: "ไม่พบ Set นี้" }, { status: 404 });
+      if (!cur) return NextResponse.json({ error: t("ไม่พบ Set นี้", "Set not found") }, { status: 404 });
       const active = body.archived !== true;
       const { error } = await admin.from("packaging_sets").update({ is_active: active, updated_at: now, updated_by: me.id }).eq("id", cur.id);
-      if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ" }, { status: 500 });
+      if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ", "Couldn't save") }, { status: 500 });
       await writeAudit(admin, { action: active ? "packing.set_restore" : "packing.set_archive", entityType: "packaging_sets", entityId: cur.id, actorId: me.id, actorName: me.name, metadata: { name: cur.name, changes: auditDiff({ สถานะ: cur.is_active ? "ใช้งาน" : "ในถัง" }, { สถานะ: active ? "ใช้งาน" : "ในถัง" }) } });
       return NextResponse.json({ ok: true, error: null });
     }
     if (action === "set_copy") {
-      if (!cur) return NextResponse.json({ error: "ไม่พบ Set นี้" }, { status: 404 });
+      if (!cur) return NextResponse.json({ error: t("ไม่พบ Set นี้", "Set not found") }, { status: 404 });
       const { data, error } = await admin.from("packaging_sets").insert({ name: `${cur.name} (สำเนา)`.slice(0, 80), items: cur.items, category_ids: [], sort: Math.max(0, ...sets.map((s) => s.sort)) + 1, updated_by: me.id }).select("id").single();
-      if (error) return NextResponse.json({ error: "คัดลอกไม่สำเร็จ" }, { status: 500 });
+      if (error) return NextResponse.json({ error: t("คัดลอกไม่สำเร็จ", "Couldn't copy") }, { status: 500 });
       await writeAudit(admin, { action: "packing.set_create", entityType: "packaging_sets", entityId: String(data.id), actorId: me.id, actorName: me.name, metadata: { name: `${cur.name} (สำเนา)`, copied_from: cur.name } });
       return NextResponse.json({ ok: true, id: data.id, error: null });
     }
 
     // set_save
     const name = body.name !== undefined ? String(body.name ?? "").trim().slice(0, 80) : cur?.name ?? "";
-    if (!name) return NextResponse.json({ error: "ใส่ชื่อ Set ก่อน" }, { status: 400 });
-    if (sets.some((s) => s.is_active && s.id !== cur?.id && s.name === name)) return NextResponse.json({ error: "มีชื่อ Set นี้อยู่แล้ว" }, { status: 400 });
+    if (!name) return NextResponse.json({ error: t("ใส่ชื่อ Set ก่อน", "Enter a set name first") }, { status: 400 });
+    if (sets.some((s) => s.is_active && s.id !== cur?.id && s.name === name)) return NextResponse.json({ error: t("มีชื่อ Set นี้อยู่แล้ว", "A set with this name already exists") }, { status: 400 });
     let items = body.items !== undefined ? cleanSetItems(body.items) : cur?.items ?? [];
     const info = await skuInfo(admin, [...items.map((i) => i.sku_id), ...(cur?.items ?? []).map((i) => i.sku_id)]);
     items = items.filter((i) => info.has(i.sku_id));   // SKU ต้องมีจริง
@@ -186,10 +189,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     let id = cur?.id ?? null;
     if (cur) {
       const { error } = await admin.from("packaging_sets").update(patch).eq("id", cur.id);
-      if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ" }, { status: 500 });
+      if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ", "Couldn't save") }, { status: 500 });
     } else {
       const { data, error } = await admin.from("packaging_sets").insert({ ...patch, sort: Math.max(0, ...sets.map((s) => s.sort)) + 1 }).select("id").single();
-      if (error) return NextResponse.json({ error: "สร้าง Set ไม่สำเร็จ" }, { status: 500 });
+      if (error) return NextResponse.json({ error: t("สร้าง Set ไม่สำเร็จ", "Couldn't create the set") }, { status: 500 });
       id = String(data.id);
     }
     // ข้อ 2: 1 หมวด = 1 Set → เอาหมวดที่เพิ่งเลือกออกจาก Set อื่น
@@ -210,14 +213,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // ── ตั้งค่าต่อรุ่น (หัวหน้าแพ็ค หรือคนแก้สินค้าได้) ──
   if (action === "parent_set" || action === "parent_bulk") {
-    if (!(await canEditParent(request))) return NextResponse.json({ error: "ไม่มีสิทธิ์แก้การแพ็คของสินค้า" }, { status: 403 });
+    if (!(await canEditParent(request))) return NextResponse.json({ error: t("ไม่มีสิทธิ์แก้การแพ็คของสินค้า", "You don't have permission to edit product packing") }, { status: 403 });
     const sets = await loadSets(admin);
     const setName = (id: string | null) => (id ? sets.find((s) => s.id === id)?.name ?? "(ไม่พบ Set)" : "ไม่ตั้ง (ใช้ของหมวด)");
 
     if (action === "parent_bulk") {
       const list = (Array.isArray(body.items) ? body.items : []).slice(0, 200) as { parent_id?: unknown; pack_set_id?: unknown }[];
       const want = list.filter((x) => isUuid(x.parent_id)).map((x) => ({ id: String(x.parent_id), set: isUuid(x.pack_set_id) && sets.some((s) => s.id === x.pack_set_id) ? String(x.pack_set_id) : null }));
-      if (!want.length) return NextResponse.json({ error: "ไม่ได้เลือกรุ่น" }, { status: 400 });
+      if (!want.length) return NextResponse.json({ error: t("ไม่ได้เลือกรุ่น", "No model selected") }, { status: 400 });
       const { data: curRows } = await admin.from("parent_skus_v2").select("id, code, pack_set_id").in("id", want.map((w) => w.id));
       const curMap = new Map(((curRows ?? []) as { id: string; code: string; pack_set_id: string | null }[]).map((r) => [r.id, r]));
       const prev: { parent_id: string; pack_set_id: string | null }[] = [];
@@ -233,7 +236,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
       for (const [k, ids] of groups) {
         const { error } = await admin.from("parent_skus_v2").update({ pack_set_id: k || null }).in("id", ids);
-        if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ", prev }, { status: 500 });
+        if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ", "Couldn't save"), prev }, { status: 500 });
         changed += ids.length;
       }
       if (prev.length) {
@@ -245,13 +248,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ ok: true, changed, prev, error: null });
     }
 
-    if (!isUuid(body.parent_id)) return NextResponse.json({ error: "รหัสรุ่นไม่ถูกต้อง" }, { status: 400 });
+    if (!isUuid(body.parent_id)) return NextResponse.json({ error: t("รหัสรุ่นไม่ถูกต้อง", "Invalid model ID") }, { status: 400 });
     const { data: cur } = await admin.from("parent_skus_v2").select("id, code, pack_set_id, pack_extra, pack_note, pack_flags").eq("id", body.parent_id).maybeSingle();
-    if (!cur) return NextResponse.json({ error: "ไม่พบรุ่นสินค้านี้" }, { status: 404 });
+    if (!cur) return NextResponse.json({ error: t("ไม่พบรุ่นสินค้านี้", "Product model not found") }, { status: 404 });
     const c = cur as { id: string; code: string; pack_set_id: string | null; pack_extra: unknown; pack_note: string | null; pack_flags: string[] | null };
     const patch: Record<string, unknown> = {};
     if (body.pack_set_id !== undefined) {
-      if (body.pack_set_id !== null && !(isUuid(body.pack_set_id) && sets.some((s) => s.id === body.pack_set_id))) return NextResponse.json({ error: "ไม่พบ Set นี้" }, { status: 400 });
+      if (body.pack_set_id !== null && !(isUuid(body.pack_set_id) && sets.some((s) => s.id === body.pack_set_id))) return NextResponse.json({ error: t("ไม่พบ Set นี้", "Set not found") }, { status: 400 });
       patch.pack_set_id = body.pack_set_id;
     }
     const oldExtra = cleanSetItems(c.pack_extra);
@@ -271,11 +274,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
     if (!changes.length) return NextResponse.json({ ok: true, unchanged: true, error: null });
     const { error } = await admin.from("parent_skus_v2").update(patch).eq("id", c.id);
-    if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ" }, { status: 500 });
+    if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ", "Couldn't save") }, { status: 500 });
     const tagged = patch.pack_extra ? await ensureTagged(admin, newExtra.map((i) => i.sku_id)) : 0;
     await writeAudit(admin, { action: "packing.parent_packaging", entityType: "parent_skus_v2", entityId: c.id, actorId: me.id, actorName: me.name, metadata: { code: c.code, changes, tagged: tagged || undefined } });
     return NextResponse.json({ ok: true, tagged, error: null });
   }
 
-  return NextResponse.json({ error: "ไม่รู้จักคำสั่งนี้" }, { status: 400 });
+  return NextResponse.json({ error: t("ไม่รู้จักคำสั่งนี้", "Unknown action") }, { status: 400 });
 }

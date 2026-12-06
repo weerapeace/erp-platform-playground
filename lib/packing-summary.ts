@@ -58,7 +58,8 @@ export function instantOnTime(r: Pick<PackSummaryInput, "ordered_at" | "finished
   return f - o <= INSTANT_LIMIT_SEC * 1000;
 }
 
-export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: number; problemLabel?: (k: string | null) => string | null }): PackSummary {
+export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: number; problemLabel?: (k: string | null) => string | null; lang?: "th" | "en" }): PackSummary {
+  const t = (th: string, en: string) => (opts.lang === "en" ? en : th);
   const cap = Math.max(60, opts.capSec);
   const live = rows.filter((r) => r.status === "done" || r.status === "problem");
   const done = live.filter((r) => r.status === "done" && r.duration_sec > 0);
@@ -71,7 +72,7 @@ export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: numbe
   const dy = new Map<string, number[]>();
   for (const r of done) {
     const k = r.packer_id ?? `name:${r.packer_name ?? "-"}`;
-    const p = pk.get(k) ?? pk.set(k, { id: r.packer_id, name: r.packer_name ?? "ไม่ทราบชื่อ", secs: [] }).get(k)!;
+    const p = pk.get(k) ?? pk.set(k, { id: r.packer_id, name: r.packer_name ?? t("ไม่ทราบชื่อ", "Unknown"), secs: [] }).get(k)!;
     p.secs.push(secOf(r));
     const d = bkkDay(r.finished_at ?? r.started_at);
     if (d) (dy.get(d) ?? dy.set(d, []).get(d)!).push(secOf(r));
@@ -87,7 +88,7 @@ export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: numbe
   const codeCount = new Map<string, number>(), platCount = new Map<string, number>();
   for (const r of manualRows) {
     for (const c of new Set(r.manual_codes)) codeCount.set(c, (codeCount.get(c) ?? 0) + 1);
-    const p = r.platform ?? "ไม่ระบุร้าน";
+    const p = r.platform ?? t("ไม่ระบุร้าน", "No shop");
     platCount.set(p, (platCount.get(p) ?? 0) + 1);
   }
 
@@ -95,11 +96,12 @@ export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: numbe
   const review: PackSummaryOrder[] = [];
   for (const r of live) {
     const why: string[] = [];
-    if (r.status === "problem") why.push(`มีปัญหา${opts.problemLabel?.(r.problem) ? `: ${opts.problemLabel(r.problem)}` : ""}`);
-    if (r.duration_sec > cap) why.push("นานเกินเพดาน (เครื่องค้าง/พัก?)");
-    else if (r.status === "done" && med > 0 && r.duration_sec > med * 3 && r.duration_sec > 120) why.push("ช้ากว่าปกติมาก");
-    if (!r.has_clip) why.push("ไม่มีคลิป");
-    if (why.length && (why.length > 1 || why[0] !== "ไม่มีคลิป")) review.push(pick(r, why.join(" · ")));
+    const noClip = t("ไม่มีคลิป", "No clip");
+    if (r.status === "problem") why.push(`${t("มีปัญหา", "Problem")}${opts.problemLabel?.(r.problem) ? `: ${opts.problemLabel(r.problem)}` : ""}`);
+    if (r.duration_sec > cap) why.push(t("นานเกินเพดาน (เครื่องค้าง/พัก?)", "Over the time cap (device stuck / break?)"));
+    else if (r.status === "done" && med > 0 && r.duration_sec > med * 3 && r.duration_sec > 120) why.push(t("ช้ากว่าปกติมาก", "Much slower than usual"));
+    if (!r.has_clip) why.push(noClip);
+    if (why.length && (why.length > 1 || why[0] !== noClip)) review.push(pick(r, why.join(" · ")));
   }
   review.sort((a, b) => b.duration_sec - a.duration_sec);
 
@@ -109,7 +111,7 @@ export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: numbe
     slowest: sorted.length ? pick(sorted[sorted.length - 1]) : null, fastest: sorted.length ? pick(sorted[0]) : null,
     packers: [...pk.values()].map((p) => ({ id: p.id, name: p.name, count: p.secs.length, totalSec: p.secs.reduce((a, b) => a + b, 0), avgSec: avg(p.secs) })).sort((a, b) => b.count - a.count),
     daily: [...dy.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, xs]) => ({ day, count: xs.length, totalSec: xs.reduce((a, b) => a + b, 0), avgSec: avg(xs) })),
-    instant: { count: inst.length, avgSec: avg(inst.map(secOf)), onTime, onTimePct: instJudged.length ? Math.round((onTime / instJudged.length) * 100) : null, late: instJudged.filter((x) => !x.ok).map((x) => pick(x.r, "แพ็คเกิน 2 ชม.")) },
+    instant: { count: inst.length, avgSec: avg(inst.map(secOf)), onTime, onTimePct: instJudged.length ? Math.round((onTime / instJudged.length) * 100) : null, late: instJudged.filter((x) => !x.ok).map((x) => pick(x.r, t("แพ็คเกิน 2 ชม.", "Packed after 2 h"))) },
     shipToday: { count: today.length, avgSec: avg(today.map(secOf)) },
     normal: { count: normal.length, avgSec: avg(normal.map(secOf)) },
     manual: { count: manualRows.length, pct: live.length ? Math.round((manualRows.length / live.length) * 1000) / 10 : 0, topCodes: top(codeCount, 8).map(([code, count]) => ({ code, count })), topPlatforms: top(platCount, 5).map(([name, count]) => ({ name, count })), orders: manualRows.map((r) => pick(r)) },
@@ -118,31 +120,34 @@ export function summarizePacking(rows: PackSummaryInput[], opts: { capSec: numbe
 }
 
 /** ข้อความเวลารวม เช่น 67230 → "18 ชม. 40 น." · 300 → "5 น." */
-export function hoursText(sec: number): string {
+export function hoursText(sec: number, lang: "th" | "en" = "th"): string {
   const m = Math.round(Math.max(0, sec) / 60), h = Math.floor(m / 60);
+  if (lang === "en") return h ? `${h} h ${m % 60} min` : `${m} min`;
   return h ? `${h} ชม. ${m % 60} น.` : `${m} น.`;
 }
 /** ข้อความต่อออเดอร์ เช่น 52 → "52 วิ" · 370 → "6:10 นาที" */
-export const perOrderText = (sec: number): string => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")} นาที` : `${Math.round(sec)} วิ`);
+export const perOrderText = (sec: number, lang: "th" | "en" = "th"): string => (sec >= 60 ? `${Math.floor(sec / 60)}:${String(Math.round(sec) % 60).padStart(2, "0")} ${lang === "en" ? "min" : "นาที"}` : `${Math.round(sec)} ${lang === "en" ? "s" : "วิ"}`);
 
 /** % เปลี่ยนจากช่วงก่อน (null = ช่วงก่อนไม่มีข้อมูล) */
 export const pctChange = (now: number, prev: number): number | null => (prev > 0 ? Math.round(((now - prev) / prev) * 100) : null);
 
 /** คิวรอแพ็ค: อายุออเดอร์ "รอ 3 ชม." (ข้อ 6.3) — tone: warn ≥ 12 ชม. · late ≥ 24 ชม. */
-export function queueAge(orderedIso: string | null | undefined, now = Date.now()): { text: string; tone: "ok" | "warn" | "late" } | null {
+export function queueAge(orderedIso: string | null | undefined, now = Date.now(), lang: "th" | "en" = "th"): { text: string; tone: "ok" | "warn" | "late" } | null {
   const t = orderedIso ? Date.parse(orderedIso) : NaN;
   if (!Number.isFinite(t)) return null;
   const min = Math.max(0, Math.floor((now - t) / 60_000));
   const h = Math.floor(min / 60);
-  const text = min < 60 ? `รอ ${min} น.` : h < 48 ? `รอ ${h} ชม.` : `รอ ${Math.floor(h / 24)} วัน`;
+  const text = lang === "en"
+    ? (min < 60 ? `Waiting ${min} min` : h < 48 ? `Waiting ${h} h` : `Waiting ${Math.floor(h / 24)} days`)
+    : (min < 60 ? `รอ ${min} น.` : h < 48 ? `รอ ${h} ชม.` : `รอ ${Math.floor(h / 24)} วัน`);
   return { text, tone: h >= 24 ? "late" : h >= 12 ? "warn" : "ok" };
 }
 
 /** Instant: เหลือเวลาเท่าไหร่ก่อนครบ 2 ชม. นับจากลูกค้าสั่ง — tone: late = เลยแล้ว · warn = เหลือ < 30 นาที */
-export function instantLeft(orderedIso: string | null | undefined, now = Date.now()): { text: string; tone: "ok" | "warn" | "late" } | null {
+export function instantLeft(orderedIso: string | null | undefined, now = Date.now(), lang: "th" | "en" = "th"): { text: string; tone: "ok" | "warn" | "late" } | null {
   const t = orderedIso ? Date.parse(orderedIso) : NaN;
   if (!Number.isFinite(t)) return null;
   const left = Math.floor((t + INSTANT_LIMIT_SEC * 1000 - now) / 60_000);
-  if (left <= 0) return { text: "Instant เลย 2 ชม.", tone: "late" };
-  return { text: `Instant เหลือ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, tone: left < 30 ? "warn" : "ok" };
+  if (left <= 0) return { text: lang === "en" ? "Instant over 2 h" : "Instant เลย 2 ชม.", tone: "late" };
+  return { text: `Instant ${lang === "en" ? "left" : "เหลือ"} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`, tone: left < 30 ? "warn" : "ok" };
 }
