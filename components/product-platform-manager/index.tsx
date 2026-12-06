@@ -14,6 +14,7 @@ import { ERPInput, ERPTextarea } from "@/components/form";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { HoverImage } from "@/components/hover-image";
 import { useDrawerResize } from "@/lib/use-drawer-resize";
+import { DrawerShell } from "@/components/modal";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { apiFetch } from "@/lib/api";
 import { requiredChecks } from "@/lib/platform-required-fields";
@@ -496,8 +497,8 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
   if (!mounted) return null;
   return createPortal(
     <>
-      <div className="fixed inset-0 bg-black/20 z-40" onClick={() => { if (!dirty || window.confirm("มีข้อมูลที่ยังไม่ได้บันทึก — ออกโดยไม่บันทึก?")) onClose(); }} />
-      <div style={{ width }} className="fixed right-0 top-0 h-full max-w-[97vw] bg-white shadow-2xl z-50 flex flex-col border-l border-slate-200">
+      {/* ลิ้นชักกลาง (DrawerShell) — พื้นหลัง/Esc/โฟกัส/แอนิเมชันมาตรฐาน · ปิดผ่านด่าน "ยังไม่บันทึก" เดิม */}
+      <DrawerShell onClose={() => { if (!dirty || window.confirm("มีข้อมูลที่ยังไม่ได้บันทึก — ออกโดยไม่บันทึก?")) onClose(); }} width={width}>
         <div onMouseDown={startResize} title="ลากเพื่อปรับความกว้าง" className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize hover:bg-violet-400/40 z-[60]" />
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
           <div className="min-w-0">
@@ -802,7 +803,7 @@ export function ProductPlatformManager({ parentSkuId, onClose, canEdit = true, c
             <div key={t.id} className={`px-3 py-1.5 rounded-lg text-xs font-medium shadow-lg ${t.type === "error" ? "bg-rose-600 text-white" : t.type === "success" ? "bg-emerald-600 text-white" : "bg-slate-800 text-white"}`}>{t.msg}</div>
           ))}
         </div>
-      </div>
+      </DrawerShell>
       {/* ตัวแก้สินค้ากลาง (SKU) — แก้ราคา/สี/รูป หรือเพิ่มสีใหม่ (recordId null = สร้างใต้ parent นี้) · ปิดแล้วโหลดใหม่ */}
       {skuEditor && parent && (
         <MasterRecordDrawer moduleKey="skus-v2" apiPath="skus" recordId={skuEditor.recordId} startInEdit

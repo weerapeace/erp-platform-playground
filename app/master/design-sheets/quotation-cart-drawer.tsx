@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useToast } from "@/components/toast";
+import { DrawerShell } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
@@ -154,10 +155,9 @@ export function QuotationCartDrawer({
       )}
 
       {/* backdrop + drawer */}
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[60] bg-black/20" onClick={() => setOpen(false)} />
-          <div className="fixed right-0 top-0 z-[70] flex h-full w-[380px] max-w-[92vw] flex-col bg-white shadow-2xl">
+      {/* ลิ้นชักกลาง (DrawerShell) — เปิดทีหลังป๊อปอัปรายละเอียด = อยู่ชั้นบนกว่าเอง · Esc ปิด (ยกเว้นตอนเปิดป๊อปดูรายละเอียดซ้อน) */}
+      <DrawerShell open={open} onClose={() => setOpen(false)} closeOnEsc={!detailOpen} className="w-[380px]">
+          <div className="flex h-full flex-col">
             {/* หัว */}
             <div className="flex items-start justify-between gap-2 border-b border-slate-200 px-4 py-3">
               <div>
@@ -264,8 +264,7 @@ export function QuotationCartDrawer({
               </div>
             </div>
           </div>
-        </>
-      )}
+      </DrawerShell>
 
       {/* ป๊อปอัปดูรายละเอียด + พิมพ์ (z สูงกว่า drawer) */}
       {detailOpen && (

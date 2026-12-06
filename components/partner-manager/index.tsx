@@ -28,7 +28,7 @@ import { useOpenParam, useNewParam } from "@/lib/open-param";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { Spinner } from "@/components/spinner";
-import { ConfirmDialog } from "@/components/modal";
+import { ConfirmDialog, DrawerShell } from "@/components/modal";
 import { PurchaseCreditTermInput } from "@/components/purchase-credit-term-input";
 import { PurchaseLeadTimeInput } from "@/components/purchase-lead-time-input";
 import { formatCreditTerm, salesCreditTermOf } from "@/lib/credit-term";
@@ -549,11 +549,7 @@ function PartnerDrawer({ partner, mode, canEdit, others, onMode, onClose, onSave
 
   useEffect(() => { setForm(partner); setDirty(false); }, [partner, mode]);
   useEffect(() => { setFixDirty(false); }, [partner.id]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") tryClose(); };
-    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, dirty, fixDirty]);
+  // Esc ปิด = ลิ้นชักกลาง (DrawerShell) ทำให้ — เฉพาะชั้นบนสุด ไม่ปิดตอนกำลังพิมพ์
 
   const set = (k: string, v: unknown) => { setForm((f) => ({ ...f, [k]: v })); setDirty(true); };
   const tryClose = () => { if ((editing && dirty) || (!editing && fixDirty)) setConfirmClose(true); else onClose(); };
@@ -586,9 +582,8 @@ function PartnerDrawer({ partner, mode, canEdit, others, onMode, onClose, onSave
 
   const node = (
     <>
-      <div className="fixed inset-0 bg-slate-900/40 z-40" onClick={tryClose} />
-      <aside style={{ width }} className="fixed top-0 right-0 bottom-0 max-w-[97vw] bg-white shadow-2xl z-40 flex flex-col animate-[slidein_.25s_ease]">
-        <style>{`@keyframes slidein{from{transform:translateX(100%)}to{transform:none}}`}</style>
+      {/* ลิ้นชักกลาง (DrawerShell) — พื้นหลัง/Esc/โฟกัส/แอนิเมชันมาตรฐาน · ปิดผ่านด่าน "ยังไม่บันทึก" (tryClose) */}
+      <DrawerShell onClose={tryClose} width={width}>
         {/* จับลากปรับความกว้าง (ของกลาง useDrawerResize) */}
         <div onMouseDown={startResize} title="ลากเพื่อปรับความกว้าง"
           className="group absolute left-0 top-0 h-full w-1.5 cursor-ew-resize z-20 hover:bg-indigo-200/50 active:bg-indigo-300/60">
@@ -634,7 +629,7 @@ function PartnerDrawer({ partner, mode, canEdit, others, onMode, onClose, onSave
             <button onClick={save} disabled={saving} className="h-[38px] px-[18px] text-[13px] font-semibold bg-indigo-600 text-white rounded-[10px] hover:bg-indigo-700 disabled:opacity-50 inline-flex items-center gap-2">{saving && <Spinner />}💾 บันทึก</button>
           </div>
         )}
-      </aside>
+      </DrawerShell>
       <ConfirmDialog open={confirmOff} onClose={() => { if (!removing) setConfirmOff(false); }} onConfirm={() => void deactivate()} loading={removing}
         variant="danger" title="ปิดใช้งานคู่ค้านี้?" confirmText="ปิดใช้งาน" cancelText="ไม่ปิด"
         message={`"${nameOf(form)}" จะหายจากรายชื่อและตัวเลือกคู่ค้า — เอกสารเก่าที่อ้างถึงยังดูได้ตามเดิม · กู้คืนได้ที่แท็บ "ถังขยะ" ของหน้านี้`} />
