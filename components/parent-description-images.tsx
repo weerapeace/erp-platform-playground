@@ -201,9 +201,10 @@ export function ParentDescriptionImages({ parentId, readonly, actor }: { parentI
       onDragOver={(e) => { if (!readonly && dragIdx.current == null) { e.preventDefault(); setDragOver(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
       onDrop={(e) => { if (dragIdx.current == null) { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) void upload(e.dataTransfer.files); } }}>
-      <div className="flex items-center justify-between mb-2">
-        <p className="text-[13px] font-medium text-slate-700">📂 รูป Description <span className="text-slate-400 font-normal">({images.length})</span></p>
-        <div className="flex items-center gap-1.5">
+      {/* ช่องแคบ (เช่น คอลัมน์ข้าง) = ปุ่มขึ้นบรรทัดใหม่ทั้งปุ่ม ไม่บีบตัวหนังสือในปุ่มจนตกบรรทัด/ล้นกรอบ */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mb-2">
+        <p className="shrink-0 whitespace-nowrap text-[13px] font-medium text-slate-700">📂 รูป Description <span className="text-slate-400 font-normal">({images.length})</span></p>
+        <div className="flex flex-wrap items-center justify-end gap-1.5 [&>*]:shrink-0 [&_button]:whitespace-nowrap">
           {!readonly && images.length > 0 && <button type="button" onClick={() => setClearOpen(true)} disabled={busy || clearing}
             title="ลบรูป Description ทั้งหมด (ลบไฟล์ออกจากคลัง/R2 ด้วย)"
             className="h-8 px-2.5 text-[12px] border border-rose-200 text-rose-600 bg-rose-50 rounded-lg hover:bg-rose-100 disabled:opacity-50 flex items-center gap-1">
