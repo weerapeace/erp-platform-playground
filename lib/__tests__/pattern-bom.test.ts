@@ -81,6 +81,14 @@ describe("จัดวาง → ปริมาณเบิกจริง → 
     }
   });
 
+  it("กลุ่มที่ไม่คิดจากพื้นที่ (ตามยาว/นับชิ้น) ใช้ %เผื่อเสียของวัสดุ ไม่ใช้ค่าจากการจัดวาง", () => {
+    const strap: PBMat = { ...FABRIC, group: "สาย/เทป", loss_percent: 2 };
+    const ps = fab.map((p) => ({ ...p, mat: strap }));
+    const lines = buildPatternLines(ps, [{ ...iss, sku: strap.sku }], [], [{ name: "สาย/เทป", calc_method: "length", divisor: 90 }]);
+    expect(lines.every((l) => l.waste_percent === 2)).toBe(true);
+    expect(lines[0].qty).toBeCloseTo((22 * 1.02) / 90, 4);
+  });
+
   it("แนบรูปทรงได้ (ข้อเสนอ 3) และปิดได้", () => {
     const withShape = buildPatternLines(fab, [iss], [], RULES);
     expect((withShape[0].shape as { basis: string }).basis).toBe("area");

@@ -105,6 +105,7 @@ export function issueFromNest(pieces: PBPiece[], mat: PBMat, faceWidth: number, 
 }
 
 // ───────── บรรทัดสูตร ─────────
+const AREA_METHODS = new Set(["area_face", "area_100", "area_sheet"]);
 /** วิธีคิดของกลุ่มวัตถุดิบ (ตาราง material_groups) — ไม่รู้จัก = area_face ตัวหาร 90 (แบบผ้าม้วนทั่วไป) */
 export function ruleFor(mat: PBMat, rules: PBGroupRule[]): { calc_method: string; divisor: number } {
   const g = rules.find((r) => r.name === mat.group);
@@ -117,7 +118,10 @@ export function buildPatternLines(pieces: PBPiece[], issues: MatIssue[], trims: 
   for (const p of pieces) {
     if (!p.mat) continue;
     const st = pieceStats(p), iss = issues.find((x) => x.sku === p.mat!.sku), rule = ruleFor(p.mat, rules);
-    const face = iss?.faceWidth || p.mat.face_width_cm || 0, waste = iss ? iss.lineWaste : (p.mat.loss_percent ?? 0);
+    // เผื่อเสียจากการจัดวางใช้ได้กับกลุ่มที่คิดจากพื้นที่ (area_face/area_100/area_sheet) เท่านั้น
+    //   กลุ่มคิดตามยาว (สาย/เทป) / นับชิ้น (อะไหล่) สูตรไม่ได้ใช้พื้นที่ → ใช้ %เผื่อเสียของวัสดุเอง (เช็กกับ material_groups จริง 2026-12-07)
+    const byArea = AREA_METHODS.has(rule.calc_method);
+    const face = iss?.faceWidth || p.mat.face_width_cm || 0, waste = iss && byArea ? iss.lineWaste : (p.mat.loss_percent ?? 0);
     const shape: LineShape | null = opts.attachShape === false ? null : cleanLineShape({ v: 1, shape: p.shape, basis: "area", allow: p.allow, ...(p.holes?.length ? { holes: p.holes } : {}), ...(p.grain ? { grain: p.grain } : {}), ...(p.notches?.length ? { notches: p.notches } : {}), name: p.name });
     const qty = fabricQty({ calc_method: rule.calc_method, divisor: rule.divisor, waste_percent: waste, pieces: p.count, cut_width: st.cutW, cut_length: st.cutH, face_width_cm: face, sheet_width: p.mat.sheet_width_cm ?? null, sheet_length: p.mat.sheet_length_cm ?? null, area_cm2: st.cutArea });
     out.push({
