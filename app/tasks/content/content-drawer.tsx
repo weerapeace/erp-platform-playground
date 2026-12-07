@@ -832,6 +832,11 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 <a href={`/tasks?task=${d.task_id}`} target="_blank" rel="noreferrer" title={t("เปิดงานที่ผูกกับคอนเทนต์นี้ (แท็บใหม่)", "Open the linked task (new tab)")}
                   className="inline-flex items-center gap-1 text-[11px] font-medium text-violet-700 hover:underline whitespace-nowrap"><Icon value="i:eye" />{t("ดูงาน", "View task")} ↗</a>
               )}
+              {/* มาจากแผนโปรโมท (หน้าวางแผน) → กดเปิดแผนนั้น (แท็บใหม่) */}
+              {d.campaign_id && d.campaign_kind === "plan" && (
+                <a href={`/tasks/content-calendar?cal=plan&plan=${d.campaign_id}`} target="_blank" rel="noreferrer" title={t("เปิดแผนที่โพสต์นี้มาจาก (แท็บใหม่)", "Open the plan this post came from (new tab)")}
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 hover:underline max-w-[220px]"><Icon value="i:target" /><span className="truncate">{t("มาจากแผน", "From plan")} {d.campaign_label}</span> ↗</a>
+              )}
               {/* สร้างจากอัลบั้ม Contents (คลังไฟล์) → กดกลับไปดูไฟล์ทั้งชุดในอัลบั้ม */}
               {d.album_id && (
                 <a href={`/master/assets?source=contents&album=${d.album_id}`} target="_blank" rel="noreferrer" title={t("เปิดอัลบั้มที่โพสต์นี้มาจาก (แท็บใหม่)", "Open the album this post came from (new tab)")}

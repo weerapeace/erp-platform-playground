@@ -733,7 +733,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                   {!isHidden(dth, "assigned_by") && (<div style={{ order: tOrderOf("assigned_by") }}><QuickField label={t("ผู้มอบหมาย", "Assigned by")} value={d.assigned_by_label}
                     active={qf === "assigned_by"} onOpen={() => setQf("assigned_by")} onClose={() => setQf(null)}
                     editor={<UserPicker value={d.assigned_by_id ? ({ id: d.assigned_by_id, name: d.assigned_by_label ?? "" } as UserPickerValue) : null} onChange={(v) => saveQuick({ assigned_by_id: v?.id ?? null })} disableCreate />} /></div>)}
-                  {!isHidden(dth, "campaign") && (<div style={{ order: tOrderOf("campaign") }}><QuickField label={t("แคมเปญ", "Campaign")} value={campaignName}
+                  {!isHidden(dth, "campaign") && (<div style={{ order: tOrderOf("campaign") }}><QuickField label={campaigns.find((c) => c.id === d.campaign_id)?.kind === "plan" ? t("มาจากแผน", "From plan") : t("แคมเปญ", "Campaign")} value={campaignName}
                     active={qf === "campaign"} onOpen={() => setQf("campaign")} onClose={() => setQf(null)}
                     editor={<ERPSelect value={d.campaign_id ?? ""} options={[{ value: "", label: t("— ไม่ระบุ —", "— None —") }, ...campaigns.map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => saveQuick({ campaign_id: e.target.value || null })} />} /></div>)}
                   {/* มีสินค้าแล้ว = อยู่ในกล่อง "สินค้า" ด้านบน (ไม่ซ้ำ) · ยังไม่มี = เพิ่มจากตรงนี้ได้ */}

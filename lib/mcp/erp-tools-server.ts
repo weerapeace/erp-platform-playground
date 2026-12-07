@@ -33,6 +33,7 @@ import { CONTENT_EDIT_TOOLS, isContentEditTool, runContentEditTool } from "@/lib
 import { STOCK_TOOLS, isStockTool, runStockTool } from "@/lib/mcp/erp-stock-tools-server";
 import { BOM_TOOLS, isBomTool, runBomTool } from "@/lib/mcp/erp-bom-tools-server";
 import { TREND_PLAN_TOOLS, isTrendPlanTool, runTrendPlanTool } from "@/lib/mcp/erp-trend-plan-tools-server";
+import { PLAN_ITEM_TOOLS, isPlanItemTool, runPlanItemTool } from "@/lib/mcp/erp-plan-item-tools-server";
 import { SOCIAL_POST_TOOLS, isSocialPostTool, runSocialPostTool } from "@/lib/mcp/erp-social-post-tools-server";
 import { CONTENT_CREATE_TOOLS, isContentCreateTool, runContentCreateTool } from "@/lib/mcp/erp-content-create-tools-server";
 import { DOC_TOOLS, isDocTool, runDocTool } from "@/lib/mcp/erp-doc-tools-server";
@@ -140,7 +141,7 @@ export const ERP_TOOLS = [
 export type ToolName = (typeof ERP_TOOLS)[number]["name"];
 export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.name === v);
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
-export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...BOM_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS];
+export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...BOM_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS, ...PLAN_ITEM_TOOLS];
 
 const TOOL_BY_NAME = new Map<string, (typeof ALL_TOOLS)[number]>(ALL_TOOLS.map((t) => [t.name, t]));
 
@@ -507,7 +508,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
 /** เรียกเครื่องมือ + ลง audit ทุกครั้ง (ไม่จดข้อความยาว ๆ) */
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
-  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isBomTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name)) return err(`Unknown tool: ${name}`);
+  if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isBomTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name) && !isPlanItemTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   // ระดับของแอป AI (เต็ม / อ่าน + ร่าง / อ่าน) — ตัดก่อนเรียกเครื่องมือจริง (lib/mcp/tool-access)
   const access = toolAccess(TOOL_BY_NAME.get(name), args);
@@ -521,6 +522,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
       : isStockTool(name) ? await runStockTool(ctx, name, args)
       : isBomTool(name) ? await runBomTool(ctx, name, args)
       : isTrendPlanTool(name) ? await runTrendPlanTool(ctx, name, args)
+      : isPlanItemTool(name) ? await runPlanItemTool(ctx, name, args)
       : isSocialPostTool(name) ? await runSocialPostTool(ctx, name, args)
       : isContentCreateTool(name) ? await runContentCreateTool(ctx, name, args)
       : isDocTool(name) ? await runDocTool(ctx, name, args)
@@ -541,7 +543,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   // ⚠️ Claude Code/Codex เอา structuredContent ไปแทนข้อความ+รูปที่ AI อ่าน → AI ไม่เห็นรูป/คำแนะนำ (เจอจริง 2026-11-30)
   if (res.structuredContent && ctx.token.client !== "claude_app") delete res.structuredContent;
   const brief: Record<string, unknown> = {};
-  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field", "department", "group_by", "rows", "page", "owner", "overdue_only", "critical_only", "search"]) if (k in args) brief[k] = args[k];
+  for (const k of ["job", "target", "confirm", "sheet", "album", "quotation", "po", "customer", "supplier", "from", "to", "title", "id", "code", "query", "missing_description_only", "brand", "max", "status", "scope", "task", "field", "department", "group_by", "rows", "page", "owner", "overdue_only", "critical_only", "search", "plan", "month", "undo"]) if (k in args) brief[k] = args[k];
   if ((name === "save_product_text" || name === "save_product_fields") && args.fields && typeof args.fields === "object") brief.fields = Object.keys(args.fields as object);
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   // ความจำ: ไม่จดข้อความ/คำค้นลงประวัติเครื่องมือ (ลบความจำแล้วต้องไม่เหลือข้อความค้าง)

@@ -36,6 +36,7 @@ import { undoContentEdit } from "@/lib/mcp/erp-content-edit-tools-server";
 import { undoStock } from "@/lib/mcp/erp-stock-tools-server";
 import { undoDocChange, describeDocUndo } from "@/lib/mcp/erp-doc-tools-server";
 import { canEditTeam, categoryLabel, FORGET_HOURS, isMemoryCategory, MEMORY_POLICY, memoryLine, memoryPerms, sourceFromClient, type MemoryCategory, type MemoryScope } from "@/lib/assistant-memory";
+import { describePlanUndo, undoPlanAudit } from "@/lib/mcp/erp-plan-item-tools-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -333,7 +334,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const since = new Date(Date.now() - UNDO_WINDOW_MS).toISOString();
   const { data } = await ctx.admin.from("audit_logs").select("id, action, entity_type, entity_id, metadata, created_at")
     .eq("actor_user_id", ctx.user.id).gte("created_at", since)
-    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.stock_set", "ai_connect.stock_buffer", "ai_connect.undo", "version_restore", "delete"])
+    .in("action", ["update", "ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.stock_set", "ai_connect.stock_buffer", "ai_connect.plan", "ai_connect.undo", "version_restore", "delete"])
     .order("created_at", { ascending: false }).limit(60);
   const rows = (data ?? []) as AuditRow[];
   const undone = new Set(rows.filter((r) => r.action === "ai_connect.undo").map((r) => String(r.metadata?.undo_of ?? "")));
@@ -343,7 +344,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     // แอปที่ถูกจำกัด (ไม่ใช่ "เต็ม") ย้อนได้แค่ร่าง/ความจำ — ไม่ไปย้อนงานจริงที่แอปอื่นทำ (lib/mcp/tool-access)
     if (ctx.clientPolicy !== "full" && !UNDO_ACTIONS_LIMITED.includes(r.action)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
-    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.stock_set", "ai_connect.stock_buffer"].includes(r.action);
+    return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.stock_set", "ai_connect.stock_buffer", "ai_connect.plan"].includes(r.action);
   });
   if (!pick) return json({ say: T(ctx, "ไม่มีอะไรให้ย้อนใน 3 ชั่วโมงที่ผ่านมาครับ", "Nothing to undo from the last 3 hours."), result: "nothing" });
   const m = pick.metadata ?? {};
@@ -371,6 +372,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     "ai_connect.subtask": T(ctx, `งานย่อย "${String(m.title ?? "")}" ใน ${label(m.target)}`, `the sub-task "${String(m.title ?? "")}" on ${label(m.target)}`),
   };
   if (pick.action === "ai_connect.doc_create" || pick.action === "ai_connect.doc_edit") what[pick.action] = describeDocUndo(ctx, pick.action, m);
+  if (pick.action === "ai_connect.plan") what[pick.action] = describePlanUndo(ctx, m);
   if (pick.action === "ai_connect.listing_publish" && m.shop === "tiktok" && m.display !== "onsale") what[pick.action] = T(ctx, `ร่าง TikTok ของ ${String(m.code ?? "")} (จะลบออกจาก Seller Center · เก็บสำเนาในถังขยะ กู้คืนได้)`, `the TikTok draft of ${String(m.code ?? "")} (it will be deleted from Seller Center · a copy stays in the trash, recoverable)`);
   if (pick.action === "ai_connect.listing_update") what[pick.action] = T(ctx, `การแก้ ${String(m.code ?? "")} บน ${String(m.shop_name ?? m.shop ?? "")} (ส่งค่าเดิมกลับขึ้นร้าน)`, `the edit of ${String(m.code ?? "")} on ${String(m.shop_name ?? m.shop ?? "")} (the old values are sent back to the shop)`);
   const desc = what[pick.action] ?? pick.action;
@@ -404,6 +406,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
     const r = await undoContentEdit(ctx, pick.entity_id, m); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.doc_create" || pick.action === "ai_connect.doc_edit") {
     const r = await undoDocChange(ctx, pick.action, pick.entity_id, m); ok = r.ok; note = r.note;
+  } else if (pick.action === "ai_connect.plan") {
+    const r = await undoPlanAudit(ctx, pick); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.images") {
     const r = await undoImages(ctx, m); ok = r.ok; note = r.note;
   } else if (pick.action === "ai_connect.sku_add") {

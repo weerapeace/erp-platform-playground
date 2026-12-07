@@ -344,3 +344,23 @@
 - **ง ลบร่าง TikTok:** `undo_last` ภายใน 1 ชม. ของร่างใน Seller Center = ลบด้วยตัวลบสินค้าบนร้านกลาง (`runListingRemove` · เก็บสำเนาลงถังขยะ · TikTok กู้คืนได้) · ต้องมีสิทธิ์ `products.platforms.delete` (แอดมิน) · ร่างยังไม่เข้ารายการร้านใน ERP = ให้รอซิงก์
 - **ไม่ทำ (เจ้าของไม่เลือก):** ตั้งสต๊อก TikTok จากแชต (ตีกับ BigSeller)
 - **สต๊อกบนร้าน (2026-12-04 · `lib/mcp/erp-stock-tools-server.ts`):** `listed_stock` op view / set / buffer — ตัวอ่าน `loadOnlineStockSku` + ตัวส่ง `pushListingStock` ของหน้าสต๊อกออนไลน์ (ไม่มีตัวที่ 2) · "erp" = WH-ONLINE − ออเดอร์ค้าง − ยอดกันไว้ (สูตร buildSyncPlan) · ส่งได้เฉพาะเมื่อ `ONLINE_STOCK_LIVE=1` + แบรนด์ปิดซิงก์ Zort/BigSeller แล้ว (เจ้าของเลือก: ยังซิงก์ = ดูได้แต่ไม่ส่ง) · ครั้งแรกต่อร้าน = 1 รหัส (ui_config `online_stock_claude_trial`) · ยอดกันไว้ = `stock_sync_channels.buffer_qty` · undo_last 1 ชม. ส่งยอดเดิมกลับ · LINE ดูอย่างเดียว (ไม่มีคู่มือ API สต๊อก LINE ที่อ่านได้ — ไม่เดาคำสั่ง)
+
+## แผนโปรโมท — หน้าวางแผนคอนเทนต์ (สเปกภาคผนวก รอบ 6 · 2026-12-07 · เจ้าของเลือกแบบ A + ข้อ 1 2 3 4 6)
+
+แผน = แถว `erp_creative_campaigns` ที่ `kind='plan'` (ไม่มีตารางแผนตัวที่ 2) · แคมเปญใหญ่เดิม = `kind='campaign'` · แผนย่อยอยู่ใต้แคมเปญใหญ่ด้วย `parent_id`
+โพสต์/งานผูกแผนผ่าน `campaign_id` เดิม → ช่อง "แคมเปญ" ในโพสต์/งานเลือกแผนได้ (ชื่อขึ้นต้น "แผน · ") · หน้า /tasks/campaigns ซ่อนแผน
+
+| เครื่องมือ | ทำอะไร | สิทธิ์ |
+|---|---|---|
+| `list_plan_items` | แผนในเดือน/ช่วง + ความคืบหน้าโพสต์/งาน + เลยกำหนด (`overdue_only`) + ยังไม่มีโพสต์ | tasks.view |
+| `models_without_plan` | รุ่นที่ยังไม่มีแผนเปิด (วางแผน/กำลังทำ) ในช่วงนั้น + ขาย 30 วัน + สต็อกร้าน/ระบบ (ไม่มีต้นทุน) | tasks.view |
+| `model_sales_stock` | ยอดขาย 30/14 วัน · รอส่ง · สต็อกร้าน (lib/online-stock) · สต็อกระบบ (lib/sku-stock) · วันของหมด · แผนที่มี | tasks.view |
+| `create_plan_item` | แผน + `posts` (โพสต์ร่างในปฏิทิน: สัปดาห์ละกี่โพสต์) + `tasks` (งานทีม) — ดูตัวอย่างก่อน ยืนยันครั้งเดียวสร้างครบ | tasks.create |
+| `update_plan_item` | แก้ช่อง (เก่า → ใหม่) + `add_posts` / `add_tasks` | tasks.edit |
+| `delete_plan_item` | ลบแบบเก็บไว้ (โพสต์/งานที่ผูกไว้ไม่ถูกลบ) | tasks.delete |
+
+- ไม่ใส่ `confirm` = ดูตัวอย่าง · `confirm=true` หลังผู้ใช้ตกลง (กติกาอยู่ในเครื่องมือเอง ไม่พึ่งโมเดลจำ)
+- ย้อน: `undo="<ชื่อ/ id แผน>"` ภายใน 24 ชม. หรือ `undo_last` (3 ชม.) — สร้าง → ลบแผน + ย้ายโพสต์/งานชุดนั้นไปถัง · แก้ → คืนค่าเดิม + ย้ายโพสต์/งานที่เพิ่มไปถัง · ลบ → กู้คืน
+- audit: action `ai_connect.plan` (op create/update/delete + post_ids/task_ids + ai_client) · โพสต์สร้างผ่าน `runContentCreate` · งานผ่าน `createCreativeTask` (+ แม่แบบงาน)
+- โพสต์ร่าง: ข้ามวันที่ผ่านมาแล้ว + วัน/แพลตฟอร์มที่แผนนี้มีโพสต์อยู่แล้ว (สั่งซ้ำไม่สร้างซ้ำ) · สูงสุด 60 โพสต์/ครั้ง · `share=true` (ค่าเริ่ม) = 1 โพสต์ลงทุกแพลตฟอร์มของแผน
+- โค้ด: `lib/mcp/erp-plan-item-tools-server.ts` · ตรรกะกลาง `lib/content-plan-items(.ts|-server.ts)` · ยอดขาย/สต็อก `lib/model-sales-stock-server.ts` · คู่มือหน้าเว็บ `docs/content-plan-items.md`

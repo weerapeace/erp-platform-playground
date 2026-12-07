@@ -54,7 +54,7 @@ export function DesignSheetPresentPanel({ sheetId, open, onClose }: { sheetId: s
   // รายชื่อแคมเปญ (เฉพาะตอนเปิดตัวเลือก "จากกระดานแคมเปญ")
   useEffect(() => {
     if (picker !== "canvas" || campaigns.length) return;
-    apiFetch("/api/creative-campaigns?limit=100").then((r) => r.json())
+    apiFetch("/api/creative-campaigns?limit=100&kind=campaign").then((r) => r.json())
       .then((j) => setCampaigns(Array.isArray(j.data) ? (j.data as Campaign[]) : []))
       .catch(() => setCampaigns([]));
   }, [picker, campaigns.length]);

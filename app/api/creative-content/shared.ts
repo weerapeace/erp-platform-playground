@@ -47,7 +47,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
   is_template, template_icon, is_active, created_at, updated_at, assignee_id, assignee_ids,
   pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id,
   brand:brands!brand_id(name, color, shop_channels),
-  campaign:erp_creative_campaigns!campaign_id(name),
+  campaign:erp_creative_campaigns!campaign_id(name, kind),
   sku:skus_v2!sku_id(code, name_th, color, color_th, list_price, fake_price),
   parent:parent_skus_v2!parent_sku_id(code, name_th, cover_image_r2_key, shopee_url, lazada_url, tiktok_url),
   task:erp_creative_tasks!task_id(title, task_no, cover_image_r2_key),
@@ -55,7 +55,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
 
 export function flattenContent(r: Record<string, unknown>): Record<string, unknown> {
   const b = (Array.isArray(r.brand) ? r.brand[0] : r.brand) as { name?: string; color?: string | null; shop_channels?: { label: string; value: string }[] } | null;
-  const c = (Array.isArray(r.campaign) ? r.campaign[0] : r.campaign) as { name?: string } | null;
+  const c = (Array.isArray(r.campaign) ? r.campaign[0] : r.campaign) as { name?: string; kind?: string } | null;
   const s = (Array.isArray(r.sku) ? r.sku[0] : r.sku) as { code?: string; name_th?: string; color?: string | null; color_th?: string | null; list_price?: number | null; fake_price?: number | null } | null;
   const par = (Array.isArray(r.parent) ? r.parent[0] : r.parent) as { code?: string; name_th?: string; cover_image_r2_key?: string | null; shopee_url?: string | null; lazada_url?: string | null; tiktok_url?: string | null } | null;
   const tk = (Array.isArray(r.task) ? r.task[0] : r.task) as { title?: string; task_no?: string; cover_image_r2_key?: string | null } | null;
@@ -75,6 +75,7 @@ export function flattenContent(r: Record<string, unknown>): Record<string, unkno
   // ลิงก์ร้านที่เก็บไว้ที่ Parent SKU (คอลัมน์ shopee_url/lazada_url/tiktok_url) — drawer ใช้เติม "ลิงก์สินค้า" ให้เมื่อคอนเทนต์ยังไม่มี
   out.parent_links = par ? PARENT_LINK_PLATFORMS.map((pf) => ({ platform: pf, url: (par[`${pf}_url` as "shopee_url"] ?? "").trim() })).filter((l) => l.url) : [];
   out.campaign_label = c?.name ?? null;
+  out.campaign_kind = c?.kind ?? null;   // plan = มาจากแผนโปรโมท (หน้าวางแผน)
   out.ref_image_urls = Array.isArray(r.ref_image_keys) ? (r.ref_image_keys as string[]).map((k) => r2ImageUrl(String(k), 480)) : [];   // รูปอ้างอิง (บรีฟ)
   out.sku_code = s?.code ?? null;
   out.sku_name = s?.name_th ?? null;

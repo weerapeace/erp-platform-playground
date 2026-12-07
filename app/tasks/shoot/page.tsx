@@ -64,7 +64,7 @@ function CampaignList({ onPick }: { onPick: (id: string) => void }) {
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const r = await apiFetch("/api/creative-campaigns");
+      const r = await apiFetch("/api/creative-campaigns?kind=campaign");
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "โหลดไม่สำเร็จ");
       setRows(((j.data ?? []) as CampRow[]).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))));

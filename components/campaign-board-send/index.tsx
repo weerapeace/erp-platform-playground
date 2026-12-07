@@ -54,7 +54,7 @@ export function CampaignBoardPicker({ open, onClose, sheetIds, trendIds }: {
   useEffect(() => {
     if (!open || campaigns !== null) return;
     let alive = true;
-    apiFetch("/api/creative-campaigns").then((r) => r.json())
+    apiFetch("/api/creative-campaigns?kind=campaign").then((r) => r.json())
       .then((j) => {
         if (!alive) return;
         const rows = Array.isArray(j?.data) ? j.data as Array<Record<string, unknown>> : [];

@@ -66,6 +66,9 @@ const CreateTaskModal = dynamic(() => import("../create-task-modal").then((m) =>
 // วางแผนแบบ Mass (ให้ AI ร่างหลายวันหลายแพลตฟอร์ม → ตรวจ → ลงเป็นร่างทีเดียว) — โหลดเมื่อกดเปิด
 const MassPlanModal = dynamic(() => import("./mass-plan-modal").then((m) => m.MassPlanModal), { ssr: false });
 const PublishQueueModal = dynamic(() => import("../content/publish-queue").then((m) => m.PublishQueueModal), { ssr: false });
+// 📌 แผนโปรโมท: แผงบนแท็บวางแผน + แถบแผนบนปฏิทินคอนเทนต์ (โหลดแยก ไม่ถ่วงหน้า)
+const PlanItemsPanel = dynamic(() => import("./plan-items/plan-items-panel").then((m) => m.PlanItemsPanel), { ssr: false, loading: () => <div className="h-40 animate-pulse border-b border-slate-200 bg-slate-50" /> });
+const PlanStrip = dynamic(() => import("./plan-items/plan-strip").then((m) => m.PlanStrip), { ssr: false });
 
 type CalMode = "content" | "task" | "plan";
 /** รายการบนปฏิทิน (รูปกลางของทั้งคอนเทนต์และงาน) — แผงปฏิทินไม่ต้องรู้ว่าเป็นชนิดไหน */
@@ -772,6 +775,7 @@ export function ContentCalendarView() {
           </div>
           <p className="text-slate-500 mt-1">{t("จะลงอะไร แนวไหน ลงที่ไหน · เตือนว่าที่ไหนถึงรอบต้องเปลี่ยน · ข้อมูลชุดเดียวกับแท็บคอนเทนต์", "What, which pillar, where · reminders for recurring refreshes")}</p>
         </div>
+        <PlanItemsPanel brands={brands} canCreate={can("tasks.create" as never)} />
         <RecurringPlanPanel canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} />
         <ContentPlanView embedded canCreate={can("tasks.create" as never)} canEdit={can("tasks.edit" as never)} canPillars={can("marketing.label.manage" as never)} />
       </StandaloneShell>
@@ -922,6 +926,8 @@ export function ContentCalendarView() {
           </div>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100 text-xs"><Icon value={L.icon} />{t("เดือนนี้", "This month")} {scheduledThisMonth}</span>
         </div>
+        {/* 📌 แผนโปรโมทของเดือนที่ดูอยู่ — กดเปิดแผน */}
+        {mode === "content" && <PlanStrip ym={ym} brandId={brandFilter === "all" ? null : brandFilter} brands={brands} />}
 
         <div className="flex gap-4 items-start flex-col lg:flex-row">
           {/* ตารางปฏิทิน */}

@@ -115,7 +115,11 @@ export type Campaign = {
   owner_id: string | null; owner_label: string | null; note: string | null; detail_html?: string | null;
   visibility?: string;   // team | private | shared
   shared_user_ids?: string[]; shared_users?: { id: string; name: string }[];
+  kind?: "campaign" | "plan";   // plan = แผนโปรโมท (หน้าวางแผน) — ชื่อในรายการขึ้นต้น "แผน · " · หน้าแคมเปญซ่อนแผน
+  parent_id?: string | null;    // แผนย่อยอยู่ใต้แคมเปญใหญ่ไหน
+  raw_name?: string;            // ชื่อจริง (ไม่มีคำนำหน้า "แผน · ")
 };
+export const PLAN_NAME_PREFIX = "แผน · ";
 
 export type BrandOption = { id: string; name: string; color: string | null; logo_url?: string | null };
 
@@ -330,7 +334,8 @@ export type CampaignDetail = {
 
 export async function listCampaigns(includeInactive = false): Promise<Campaign[]> {
   const j = await jsonOrThrow(await apiFetch(`/api/creative-campaigns${includeInactive ? "?include_inactive=1" : ""}`));
-  return (j.data as Campaign[]) ?? [];
+  // แผนโปรโมทเลือกเป็น "แคมเปญ" ของโพสต์/งานได้ — ติดคำนำหน้าให้รู้ว่าเป็นแผน (หน้าแคมเปญกรองแผนออกเอง)
+  return ((j.data as Campaign[]) ?? []).map((c) => (c.kind === "plan" ? { ...c, raw_name: c.name, name: PLAN_NAME_PREFIX + c.name } : { ...c, raw_name: c.name }));
 }
 export async function getCampaign(id: string): Promise<CampaignDetail> {
   const j = await jsonOrThrow(await apiFetch(`/api/creative-campaigns/${id}`));
@@ -455,7 +460,7 @@ export type ContentItem = {
   [key: string]: unknown;
   id: string; content_no: string | null; title: string;
   task_id?: string | null; task_label?: string | null; task_no?: string | null; task_cover_url?: string | null;   // งานที่ผูก (ชื่อ/เลข/รูปปกงาน)
-  campaign_id: string | null; campaign_label: string | null;
+  campaign_id: string | null; campaign_label: string | null; campaign_kind?: string | null;   // plan = มาจากแผนโปรโมท
   brand_id: string | null; brand_label: string | null; brand_color: string | null;
   sku_id: string | null; sku_code: string | null; sku_name: string | null; sku_color: string | null; sku_color_en?: string | null; sku_color_th?: string | null; sku_price: number | null; sku_fake_price?: number | null; product_name: string | null;
   color_source?: string | null;   // 'th' | 'en' — ภาษาที่ใช้แสดง {color}

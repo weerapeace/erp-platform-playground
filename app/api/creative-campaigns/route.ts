@@ -1,7 +1,8 @@
 /**
  * Creative Campaigns API — แคมเปญที่ครอบงาน creative
  *
- * GET  /api/creative-campaigns?search=&status=&include_inactive=1
+ * GET  /api/creative-campaigns?search=&status=&include_inactive=1&kind=campaign|plan
+ *      kind: campaign = แคมเปญใหญ่ · plan = แผนโปรโมท (หน้าวางแผน) · ไม่ใส่ = ทั้งคู่ (ช่องเลือกแคมเปญในโพสต์/งานเลือกแผนได้)
  * POST /api/creative-campaigns  body = { name, brand_id?, objective?, status?, start_date?, end_date?, owner_id?, note? }
  *
  * ของกลาง: guardApi (tasks.view/tasks.create) + writeAudit → audit_logs
@@ -23,6 +24,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const search = (searchParams.get("search") ?? "").trim();
   const status = (searchParams.get("status") ?? "").trim();
   const includeInactive = searchParams.get("include_inactive") === "1";
+  const kind = searchParams.get("kind");
 
   const admin = supabaseAdmin();
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
@@ -32,12 +34,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const isManager = ["admin", "manager"].includes((prof as { role?: string } | null)?.role ?? "");
 
   let q = admin.from("erp_creative_campaigns")
-    .select("id, name, brand_id, objective, status, start_date, end_date, owner_id, note, is_active, updated_at, visibility, category_id, brand:brands!brand_id(name, color), category:erp_campaign_categories!category_id(name_th, color, icon)", { count: "exact" })
+    .select("id, name, kind, parent_id, brand_id, objective, status, start_date, end_date, owner_id, note, is_active, updated_at, visibility, category_id, brand:brands!brand_id(name, color), category:erp_campaign_categories!category_id(name_th, color, icon)", { count: "exact" })
     .order("updated_at", { ascending: false })
     .limit(500);
   if (!includeInactive) q = q.eq("is_active", true);
   if (search) q = q.ilike("name", `%${search}%`);
   if (status) q = q.eq("status", status);
+  if (kind === "campaign" || kind === "plan") q = q.eq("kind", kind);
   if (!isManager && me) q = q.or(`visibility.eq.team,owner_id.eq.${me},created_by.eq.${me},shared_user_ids.cs.{${me}}`);
 
   const { data, error, count } = await q;
@@ -49,7 +52,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const b = (Array.isArray(r.brand) ? r.brand[0] : r.brand) as { name?: string; color?: string | null } | null;
     const cat = (Array.isArray(r.category) ? r.category[0] : r.category) as { name_th?: string; color?: string | null; icon?: string | null } | null;
     return {
-      id: String(r.id), name: String(r.name),
+      id: String(r.id), name: String(r.name), kind: r.kind === "plan" ? "plan" : "campaign", parent_id: (r.parent_id as string) ?? null,
       brand_id: (r.brand_id as string) ?? null, brand_label: b?.name ?? null, brand_color: b?.color ?? null,
       category_id: (r.category_id as string) ?? null, category_label: cat?.name_th ?? null, category_color: cat?.color ?? null, category_icon: cat?.icon ?? null,
       objective: (r.objective as string) ?? null, status: String(r.status ?? "active"),

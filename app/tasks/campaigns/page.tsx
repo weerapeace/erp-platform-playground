@@ -54,7 +54,8 @@ export default function CampaignsPage() {
   // หมวดแคมเปญ (ของกลาง creative-options kind=campaign_category · เพิ่ม/แก้/เรียงที่ /tasks/settings → 📁 หมวดแคมเปญ)
   const catsSWR = useSWRLite("creative:campaign_categories", () => listOptions("campaign_category"));
   const categories: Option[] = useMemo(() => (catsSWR.data ?? []).filter((o) => o.is_active !== false).sort((a, b) => a.sort_order - b.sort_order), [catsSWR.data]);
-  const campaigns = campaignsSWR.data ?? [];
+  // แผนโปรโมท (kind=plan) อยู่หน้าวางแผนคอนเทนต์ — หน้านี้โชว์เฉพาะแคมเปญใหญ่
+  const campaigns = useMemo(() => (campaignsSWR.data ?? []).filter((c) => c.kind !== "plan"), [campaignsSWR.data]);
   const loading = campaignsSWR.loading;
   const load = useCallback(async () => { await campaignsSWR.revalidate(true); }, [campaignsSWR]);
 
