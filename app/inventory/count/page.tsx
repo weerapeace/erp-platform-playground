@@ -73,19 +73,27 @@ export default function CountPage() {
   const reload = useCallback(async () => { if (active) await openSession(active.session.id); }, [active, openSession]);
 
   // ลิงก์ ?id= / ?count= (+ &loc=) → เปิดรอบนั้นทันที (ผังคลัง 3D · ซิงก์สต๊อก "ใช้เป็นยอดตั้งต้น")
+  //   ไม่มีรอบเปิดของโซนนั้น → ผังส่ง ?wh=<คลัง>&loc= มา: มีรอบกำลังนับของคลังนั้น = เปิดเลย · ไม่มี = ชวนเปิดรอบ
+  const [linkWh, setLinkWh] = useState<string | null>(null);
   useEffect(() => {
     if (!canView) return;
     const q = new URLSearchParams(window.location.search);
     const id = q.get("count") || q.get("id");
     if (q.has("loc")) setLinkLoc(normBin(q.get("loc")));
     if (id) void openSession(id);
+    else if (q.get("wh")) setLinkWh(q.get("wh"));
   }, [canView, openSession]);
+  useEffect(() => {
+    if (!linkWh || loading) return;
+    const s = sessions.find((x) => x.status === "counting" && x.warehouse_id === linkWh);
+    if (s) { setLinkWh(null); void openSession(s.id); }
+  }, [linkWh, loading, sessions, openSession]);
 
-  const openNew = async (warehouseCode?: string) => {
-    if (!openWh && !warehouseCode) { setError("เลือกคลังก่อน"); return; }
+  const openNew = async (warehouseCode?: string, warehouseId?: string) => {
+    if (!openWh && !warehouseCode && !warehouseId) { setError("เลือกคลังก่อน"); return; }
     setOpening(true); setError(null);
     try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: openWh!.id }) });
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: warehouseId ?? openWh!.id }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
       toast.success("เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
@@ -172,6 +180,13 @@ export default function CountPage() {
 
         {!active ? (
           <>
+            {linkWh && !loading && (
+              <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+                <span className="min-w-0 flex-1">มาจากผังคลัง: ช่อง <b className="font-mono">{linkLoc ?? "ยังไม่มีบนผัง"}</b> — คลังนี้ยังไม่มีรอบที่กำลังนับ</span>
+                <button onClick={() => { const w = linkWh; setLinkWh(null); void openNew(undefined, w); }} disabled={opening}
+                  className="h-9 rounded-lg bg-blue-600 px-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50">{opening ? "กำลังเปิด…" : "เปิดรอบนับคลังนี้"}</button>
+              </div>
+            )}
             <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
               <div className="mb-2 text-sm font-medium text-slate-700">เปิดรอบนับใหม่</div>
               <div className="flex flex-wrap items-end gap-2">

@@ -11,7 +11,6 @@
  *   รูป SKU เดิม = POST /api/attachments (skus_v2) + PATCH /api/attachments/[id] ตั้งรูปหลัก · รูปสินค้าใหม่ = uploadPreparedImage
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import dynamic from "next/dynamic";
 import { SkuPicker } from "@/components/pickers";
 import { ScanInput } from "@/components/scan-input";
 import { PhotoCapture } from "@/components/photo-capture";
@@ -23,10 +22,11 @@ import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { playTone } from "@/components/sound-slot/player";
 import { apiFetch } from "@/lib/api";
+import { layoutBinHref } from "@/lib/warehouse-layout";
+import { openBarcodePrint } from "@/components/barcode-print/open";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, savedRows, type SavedRow } from "./count-helpers";
 
-const BarcodePrintModal = dynamic(() => import("@/components/barcode-print/modal").then((m) => m.BarcodePrintModal), { ssr: false });
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const img = (key: string, w = 240) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
@@ -108,7 +108,6 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const newItemKeyRef = useRef<string | null>(null);
   const countSavedFor = useRef<string | null>(null);    // "qty|loc" ที่บันทึกสำเร็จแล้ว → ลองใหม่ไม่ส่งซ้ำ
   const [pendingSwitch, setPendingSwitch] = useState<null | (() => void)>(null);
-  const [printSku, setPrintSku] = useState<string | null>(null);
   const [delNewItem, setDelNewItem] = useState(false);
 
   const itemKey = target?.kind === "sku" ? { product_id: target.sku.id } : target?.kind === "new" && target.item ? { new_item_id: target.item.id } : null;
@@ -425,7 +424,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
             className={`h-10 rounded-lg border px-3 text-sm ${offMap ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
             {offMap ? <><Icon name="check" /> ยังไม่มีบนผัง</> : "ยังไม่มีบนผัง"}
           </button>
-          <a href={`/inventory/layout${loc ? `?loc=${encodeURIComponent(loc)}` : ""}`} className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">
+          <a href={loc ? layoutBinHref(loc, session.id) : `/inventory/layout?count=${encodeURIComponent(session.id)}`} className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">
             <Icon name="map" /> ดูบนผัง
           </a>
         </div>
@@ -608,7 +607,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                     ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">ข้อมูลขายครบ</span>
                     : <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">ขาด{row.missing.join("/")}</span>}
                   {row.labelReady
-                    ? <button type="button" onClick={() => row.line.product_id && setPrintSku(row.line.product_id)} className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-100"><Icon name="printer" /> พิมพ์ฉลาก</button>
+                    ? <button type="button" onClick={() => openBarcodePrint([{ skuId: row.line.product_id, qty: Math.max(1, Number(row.line.counted_qty) || 1) }])} title="เปิดหน้าพิมพ์ฉลาก (จำนวนดวง = จำนวนที่นับ · แก้ได้)" className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-100"><Icon name="printer" /> พิมพ์ฉลาก</button>
                     : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">รอรหัส SKU</span>}
                   {!locked && <button type="button" onClick={() => openRow(row)} title="แก้" className="p-1 text-slate-400 hover:text-blue-600"><Icon name="pencil" /></button>}
                   {!locked && <button type="button" onClick={() => void deleteRow(row)} title="ลบผลนับนี้ (ย้อนกลับได้)" className="p-1 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>}
@@ -628,7 +627,6 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       <ConfirmDialog open={delNewItem} onClose={() => setDelNewItem(false)} onConfirm={() => void deleteNewItem()}
         title="ลบสินค้าใหม่นี้?" message="สินค้าใหม่และผลนับของมันในรอบนี้จะถูกเอาออก — กดย้อนกลับได้ทันทีหลังลบ หรือให้แอดมินคืนจากประวัติ"
         confirmText="ลบ" variant="danger" />
-      {printSku && <BarcodePrintModal open onClose={() => setPrintSku(null)} ids={[printSku]} entity="skus" />}
     </div>
   );
 }
