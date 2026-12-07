@@ -157,3 +157,37 @@ describe("นำเข้า DXF — CLO3D (AAMA) งานหนังไม่
     expect(a.grain && Math.abs(a.grain[0][1] - a.grain[1][1])).toBeCloseTo(18, 3);   // ลูกศรอยู่ในชิ้นอยู่แล้ว = คงยาวเดิม
   });
 });
+
+describe("นำเข้า DXF — ชิ้นรู้ขนาดจริงหลายขนาด หลายหน่วย + ชื่อวัสดุ (สเปก BOM §2)", () => {
+  // ชิ้นสำเร็จ (เส้นเย็บ) กว้าง×สูง ซม. + เผื่อเย็บ ซม. — เส้นตัด = เส้นเย็บ + เผื่อรอบด้าน
+  const sizes = [[32, 24.5, 1], [10, 24.5, 1], [20, 12, 0.8], [61, 43.2, 1.2]];
+  const build = (unit: "mm" | "cm" | "inch", ins: number) => {
+    const k = unit === "mm" ? 10 : unit === "cm" ? 1 : 1 / 2.54;
+    const blocks = sizes.map(([w, h, a], i) => block(`P${i}`, [
+      ...poly("1", rect(0, 0, (w + 2 * a) * k, (h + 2 * a) * k)), ...poly("14", rect(a * k, a * k, w * k, h * k)),
+      ...text("1", `Piece Name: P${i}`), ...text("1", `Quantity: ${i + 1}`), ...text("1", i % 2 ? "Fabric: PU Leather Black" : "Material: ผ้าซับ 210D"),
+    ]));
+    return file(blocks, sizes.map((_, i) => E(0, "INSERT", 8, 0, 2, `P${i}`, 10, i * 700 * k / 10, 20, 0)).flat(), E(9, "$INSUNITS", 70, ins));
+  };
+  for (const [unit, ins] of [["mm", 4], ["cm", 5], ["inch", 1]] as const) {
+    it(`หน่วย ${unit}: ขนาดสำเร็จตรง · เผื่อเย็บจากไฟล์ (ไม่บวกซ้ำ) · จำนวน · วัสดุ`, () => {
+      const imp = parseDxfPattern(build(unit, ins))!;
+      expect(imp.detected).toBe(unit);
+      expect(imp.pieces).toHaveLength(sizes.length);
+      sizes.forEach(([w, h, a], i) => {
+        const p = imp.pieces.find((x) => x.name === `P${i}`)!;
+        expect(p.w).toBeCloseTo(w, 1); expect(p.h).toBeCloseTo(h, 1);
+        expect(p.allow).toBeCloseTo(a, 1);
+        expect(p.cutOnly).toBeFalsy();
+        expect(p.count).toBe(i + 1);
+        expect(p.material).toBe(i % 2 ? "PU Leather Black" : "ผ้าซับ 210D");
+      });
+    });
+  }
+  it("หน่วยผิด (ไฟล์ไม่บอกหน่วย เป็นนิ้ว) → ผู้ใช้เลือกหน่วยใหม่แล้วขนาดถูก", () => {
+    const txt = build("inch", 1).replace(/\r\n9\r\n\$INSUNITS\r\n70\r\n1/, "");
+    expect(parseDxfPattern(txt)!.detected).toBeNull();
+    expect(parseDxfPattern(txt)!.pieces.find((x) => x.name === "P0")!.w).toBeCloseTo(32 / 25.4, 1);   // ถือเป็น มม. = เล็กผิดปกติ
+    expect(parseDxfPattern(txt, "inch")!.pieces.find((x) => x.name === "P0")!.w).toBeCloseTo(32, 1);
+  });
+});

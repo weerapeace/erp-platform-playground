@@ -23,6 +23,7 @@ export type DxfPiece = {
   /** มุมซ้ายบนของกรอบเส้นเย็บ ในพื้นที่ของไฟล์ (ซม. · y ลง · ชิ้นซ้ายบนสุดเริ่มที่ 0,0) + ขนาดสำเร็จ */
   at: [number, number]; w: number; h: number; edges: number;
   /** ชิ้นนี้มีแต่เส้นตัด (ไม่มีเส้นเย็บในไฟล์) — หน้าจอถามระยะเผื่อก่อนวาง (รอบ H) */ cutOnly?: boolean;
+  /** ชื่อวัสดุที่ไฟล์เขียนไว้ ("Material:" / "Fabric:" / "วัสดุ:") — ใช้เสนอวัสดุในคลังให้เลือกเท่านั้น ไม่ผูกเอง (สเปก BOM §2 ข้อเสนอ 4) */ material?: string;
 };
 /** spline = มีเส้นแบบ SPLINE (ใช้จุดควบคุมแทน) · uneven = เผื่อเย็บไม่เท่ากันทุกด้าน (ใช้ค่าน้อยสุด) · open = มีเส้นที่ต่อไม่ครบวง (ข้ามไป) · nocut = ไม่มีเส้นตัด ใช้เส้นเย็บเป็นรูปชิ้น */
 export type DxfNote = "spline" | "uneven" | "open" | "nocut";
@@ -355,6 +356,7 @@ export function parseDxfPattern(text: string, unit?: DxfUnit): DxfImport | null 
     if (f.sew) { const ax = (cb.w - sb.w) / 2, ay = (cb.h - sb.h) / 2; allow = Math.min(MAX_ALLOW, Math.max(0, Math.round(Math.min(ax, ay) * 10) / 10)); if (Math.abs(ax - ay) > 0.15) notes.add("uneven"); }
     const name = f.texts.map((s) => /piece\s*name\s*:\s*(.+)/i.exec(s)?.[1]?.trim()).find(Boolean) ?? "";
     const qty = f.texts.map((s) => /quantity\s*:\s*(\d+)/i.exec(s)?.[1] ?? /\sx(\d+)\s*$/i.exec(s)?.[1]).find(Boolean);
+    const mat = f.texts.map((s) => /(?:material|fabric(?:\s*name)?|วัสดุ|ผ้า)\s*:\s*(.+)/i.exec(s)?.[1]?.trim()).find(Boolean) ?? "";
     const g = f.grain.sort((a, b) => lenOf(b) - lenOf(a))[0];
     const outline = base.map(sh);
     pieces.push({
@@ -366,6 +368,7 @@ export function parseDxfPattern(text: string, unit?: DxfUnit): DxfImport | null 
       at: [r3(sb.x - x0), r3(sb.y - y0)], w: Math.round(sb.w * 10) / 10, h: Math.round(sb.h * 10) / 10,
       edges: shape.k === "rect" ? 4 : shape.k === "ellipse" ? 1 : shape.nodes.length,
       ...(!f.sew && !notes.has("nocut") ? { cutOnly: true } : {}),
+      ...(mat ? { material: mat.slice(0, 80) } : {}),
     });
     width = Math.max(width, cb.x - x0 + cb.w); height = Math.max(height, cb.y - y0 + cb.h);
     n++;
