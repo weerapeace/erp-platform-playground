@@ -89,6 +89,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/print-uploads-purge/route.ts"],
   },
   {
+    id: "vector-trash-purge", zone: "control", kind: "auto", icon: "🧹",
+    title: "ผู้ล้างถังขยะ Vector Editor", titleEn: "Vector Editor trash cleanup",
+    does: "ลบไฟล์งานเวกเตอร์ที่อยู่ในถังขยะครบ 30 วัน (ไฟล์ใน Google Drive ย้ายไปถังขยะของ Drive ยังกู้ได้อีกระยะ)",
+    trigger: `${DAILY} 10:35`, cron: "/api/cron/vector-trash-purge", everyHours: 24,
+    can: ["ลบรายการไฟล์ที่อยู่ในถังขยะเกิน 30 วัน", "ย้ายไฟล์ใน Drive ของงานนั้นไปถังขยะ Drive"], cannot: ["ลบไฟล์ที่ยังไม่อยู่ในถังขยะ", "ลบไฟล์ใน Drive ถาวร"],
+    source: "บันทึกรอบล่าสุด (จำนวนงานที่ล้าง)",
+    files: ["app/api/cron/vector-trash-purge/route.ts", "lib/vector-editor/server.ts"],
+  },
+  {
     id: "photo-relay-purge", zone: "control", kind: "auto", icon: "🧹",
     title: "ผู้ล้างรูปถ่ายจากมือถือที่ค้าง", titleEn: "Phone photo relay cleanup",
     does: "ลบรูปที่ส่งจากมือถือมาจอ PC แต่ไม่มีใครรับ (ปิดหน้าต่าง QR ก่อน) เมื่อค้างเกิน 1 วัน",

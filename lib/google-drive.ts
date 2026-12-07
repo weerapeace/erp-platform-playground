@@ -216,6 +216,21 @@ export async function driveTrashFolder(id: string): Promise<boolean> {
 export async function driveTrashFile(id: string): Promise<boolean> { return driveTrashFolder(id); }
 
 /**
+ * ล็อกไฟล์ "อ่านอย่างเดียว" ด้วยตัวล็อกของ Drive เอง (contentRestrictions) — ใครเปิดใน Drive ก็แก้เนื้อไฟล์ไม่ได้
+ * locked=false = ปลดล็อก (ปลดก่อนย้ายลงถังขยะ) · คืน true ถ้าสำเร็จ · ใช้กับไฟล์ต้นฉบับลูกค้า (Vector Editor)
+ */
+export async function driveSetReadOnly(id: string, locked: boolean, reason = "ต้นฉบับลูกค้า — ห้ามแก้"): Promise<boolean> {
+  const fid = (id || "").trim(); if (!/^[a-zA-Z0-9_-]+$/.test(fid)) return false;
+  const token = await getAccessToken();
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fid)}?supportsAllDrives=true&fields=id`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ contentRestrictions: [locked ? { readOnly: true, reason } : { readOnly: false }] }),
+  });
+  return res.ok;
+}
+
+/**
  * เปิดลิงก์แชร์ "ทุกคนที่มีลิงก์ดูได้" ให้ไฟล์/โฟลเดอร์ (เช่น ส่งงานให้ร้านพิมพ์) — เปิดซ้ำได้ (Drive ไม่สร้างสิทธิ์ซ้ำ)
  * Shared drive ที่ตั้งห้ามแชร์นอกองค์กร = ไม่สำเร็จ → คืน { ok:false, error } (ผู้เรียกแจ้งผู้ใช้ ไม่ทำให้งานหลักพัง)
  */

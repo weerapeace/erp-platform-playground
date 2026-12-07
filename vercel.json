@@ -31,6 +31,10 @@
       "schedule": "15 3 * * *"
     },
     {
+      "path": "/api/cron/vector-trash-purge",
+      "schedule": "35 3 * * *"
+    },
+    {
       "path": "/api/cron/photo-relay-purge",
       "schedule": "25 3 * * *"
     },

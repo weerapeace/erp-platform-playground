@@ -763,6 +763,14 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "ใบสั่งแพทเทิร์น / คลัง Contents ยังมีปุ่มอัป Drive ของตัวเอง — ย้ายมาใช้ตัวนี้ได้ภายหลัง · prop list / actions = รายการแบบของโมดูล + ปุ่มเสริม (ไฟล์แนบสินค้าใช้)",
   },
   {
+    key: "vector-upload-box", label: "กล่องอัปไฟล์งาน Vector (ต้นฉบับล็อกใน Drive)", code: "VectorUploadBox", category: "file",
+    source: { path: "components/vector-editor/upload-box" },
+    what: "ประกอบจาก DriveUploadBox · ตรวจชนิด/ขนาด/หัวไฟล์ + sha256 ใน Web Worker · ไฟล์ซ้ำถามก่อน · อัปเสร็จลงรายการ erp_vector_files (ต้นฉบับล็อกอ่านอย่างเดียว) หรือเพิ่มเวอร์ชันใหม่",
+    when: "รับไฟล์งานลูกค้า (SVG/PDF/AI/EPS/DXF/PNG/JPG) เข้า Vector Editor — คลังไฟล์ · ใบสั่งขาย · ตัวแก้ไข",
+    notWhen: "ไฟล์งานทั่วไปของรายการอื่น → DriveUploadBox ตรง ๆ · รูปเว็บ/รูปสินค้า → ImageManager",
+    doc: "vector-editor.md",
+  },
+  {
     key: "drive-folder-files", label: "รายการไฟล์ในโฟลเดอร์ Drive", code: "DriveFolderFiles", category: "file",
     source: { path: "components/drive-folder-files" },
     what: "โชว์ว่าในโฟลเดอร์ Google Drive มีไฟล์อะไร + ปุ่มเปิดใน Drive (โหลดแบบไม่บล็อกป๊อปอัป) · เสริม thumbs = ภาพตัวอย่างที่ Drive ทำไว้ (รูป/PDF/PSD/AI) · badge · onRemove · files ส่งมาเอง · ส่งออก DriveThumb + driveThumbUrl",

@@ -8,7 +8,8 @@
  * ใช้: <DriveUploadBox folderUrl={…} startUpload={(file) => …} onUploaded={…} />
  *   startUpload = ให้ API ของโมดูลนั้น หา/สร้างโฟลเดอร์ + เปิด resumable session → คืน { upload_url, folder_url }
  *     (โมดูลคุมเองว่าโฟลเดอร์อยู่ไหน + ใครอัปได้ + ลงประวัติ — เช่น /api/design-sheets/[id]/drive)
- * ใช้ที่: ใบงานออกแบบ (แท็บข้อมูลงาน) · doc: docs/drive-upload-box.md
+ * เสริม (ไม่ส่ง = เหมือนเดิม): accept · multiple · prepareFiles (ตรวจ/คัดไฟล์ก่อนอัป) · onFileUploaded (ได้รหัสไฟล์ Drive ทีละไฟล์)
+ * ใช้ที่: ใบงานออกแบบ (แท็บข้อมูลงาน) · Vector Editor (คลังไฟล์ + กล่องในใบสั่งขาย) · doc: docs/drive-upload-box.md
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
@@ -21,7 +22,7 @@ import { uploadFileToDrive } from "@/lib/drive-chunk-upload";
 
 export type DriveUploadStart = { upload_url: string; folder_url: string };
 
-export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload = true, title, hint, emptyText, list, actions }: {
+export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload = true, title, hint, emptyText, list, actions, accept, prepareFiles, onFileUploaded, multiple = true }: {
   /** ลิงก์โฟลเดอร์ที่รู้อยู่แล้ว (โชว์รายการไฟล์) · ว่าง = ยังไม่มี (สร้างตอนอัปไฟล์แรก) */
   folderUrl?: string | null;
   /** เริ่มอัป 1 ไฟล์: หา/สร้างโฟลเดอร์ + เปิด session ที่ API ของโมดูล · โยน Error = แจ้งข้อความนั้น */
@@ -38,6 +39,14 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
   list?: ReactNode;
   /** ปุ่มเสริมข้างปุ่ม "แนบไฟล์" (เช่น เลือกจากโฟลเดอร์กลาง) */
   actions?: ReactNode;
+  /** ชนิดไฟล์ในหน้าต่างเลือกไฟล์ (เช่น ".svg,.pdf,.ai") · ไม่ส่ง = ทุกชนิด */
+  accept?: string;
+  /** ก่อนอัป: ตรวจ/คัดไฟล์ (ชนิด ขนาด ไฟล์ซ้ำ) → คืนไฟล์ที่จะอัปจริง · [] = ไม่อัป · ไม่ส่ง = อัปทุกไฟล์ */
+  prepareFiles?: (files: File[]) => Promise<File[]>;
+  /** อัปขึ้น Drive เสร็จทีละไฟล์ — ได้รหัสไฟล์ Drive ไว้ลงรายการในตารางของโมดูล · โยน Error = แจ้งว่าไฟล์นั้นไม่สำเร็จ */
+  onFileUploaded?: (info: { file: File; driveFileId: string }) => Promise<void> | void;
+  /** false = เลือกได้ทีละไฟล์ */
+  multiple?: boolean;
 }) {
   const t = useT();
   const toast = useToast();
@@ -48,7 +57,10 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
   useEffect(() => { if (folderUrl) setFolder(folderUrl); }, [folderUrl]);
 
   const uploadFiles = async (files: File[]) => {
-    const list = files.filter((f) => f.size > 0);
+    let list = files.filter((f) => f.size > 0);
+    if (prepareFiles && list.length) {
+      try { list = await prepareFiles(list); } catch (e) { toast.error((e as Error).message); return; }
+    }
     if (!list.length) return;
     let ok = 0;
     let lastFolder = folder;
@@ -58,7 +70,8 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
       try {
         const s = await startUpload(f);
         lastFolder = s.folder_url || lastFolder;
-        await uploadFileToDrive(f, s.upload_url, (sent, total) => setUp((u) => (u ? { ...u, pct: total ? Math.round((sent / total) * 100) : 0 } : u)));
+        const driveFileId = await uploadFileToDrive(f, s.upload_url, (sent, total) => setUp((u) => (u ? { ...u, pct: total ? Math.round((sent / total) * 100) : 0 } : u)));
+        if (onFileUploaded) await onFileUploaded({ file: f, driveFileId });
         ok++;
       } catch (e) {
         toast.error(t(`อัป ${f.name} ไม่สำเร็จ: ${(e as Error).message}`, `Upload of ${f.name} failed: ${(e as Error).message}`));
@@ -95,7 +108,7 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
               {actions}
             </div>
           )}
-          <input ref={fileRef} type="file" multiple hidden onChange={(e) => { void uploadFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+          <input ref={fileRef} type="file" multiple={multiple} accept={accept} hidden onChange={(e) => { void uploadFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
         </div>
       )}
     </div>

@@ -436,3 +436,20 @@ export const CreativeTaskPicker = createMasterPicker<CreativeTaskPickerValue>({
   allowCreate: false,
   verifyRecent: true,
 });
+
+// ใบสั่งขาย (so_orders · /sales/orders) — code = เลขใบ · name = ลูกค้า · ไม่โชว์ใบยกเลิก/ถูกรวม
+// ใช้ที่: Vector Editor (ผูกไฟล์กับใบสั่งขาย) · API /api/pickers/so-orders
+export type SoOrderPickerValue = MasterValue & { status?: string | null; customer_id?: string | null; due_date?: string | null };
+export const SoOrderPicker = createMasterPicker<SoOrderPickerValue>({
+  apiPath:    "so-orders",
+  listEndpoint: "/api/pickers/so-orders",
+  storageKey: "erp-recent-so-orders",
+  label:      "ใบสั่งขาย",
+  emptyLabel: "ไม่พบใบสั่งขาย",
+  searchPlaceholder: "ค้นหา เลขใบสั่งขาย / ลูกค้า / เลข PO ลูกค้า...",
+  label_en: "sales order", emptyLabel_en: "No sales orders found", searchPlaceholder_en: "Search order no. / customer / customer PO...",
+  createPermission: "so.create",
+  allowCreate: false,
+  verifyRecent: true,
+  secondaryRender: (v) => v.due_date ? <span>ส่ง {new Date(v.due_date).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</span> : null,
+});

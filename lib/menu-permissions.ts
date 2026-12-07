@@ -59,6 +59,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/cost-calculator", keys: ["products.view", "products.edit", "products.cost.view"] },   // เครื่องคิดต้นทุน — ต้องมี "ดูต้นทุน" (2026-11-12)
   // ตั๋วงานช่าง Pattern — ดู / เปิดตั๋ว (ฝ่ายออกแบบ) / รับทำ (ช่าง) / จัดการทั้งหมด
   { href: "/design/pattern-tickets", prefixes: ["pattern."] },
+  { href: "/design/vector", prefixes: ["vector."] },   // Vector Editor — ดู / อัป-แก้-ลบลงถัง / ส่งออก / ลบถาวร (docs/vector-editor/HANDOFF.md)
   // 📚 Design Library — ดู / สร้าง-แก้สูตร + อัปรูปจาก GPT / จัดการแม่แบบ+ตัวเลือก (2026-11-13)
   { href: "/master/design-library", prefixes: ["design_library."] },
   // 🧱 บล็อกพิมพ์ — ดู+ดาวน์โหลด PDF / เปิดไฟล์ .ai สร้าง-แก้-ลบงาน (2026-11-24)

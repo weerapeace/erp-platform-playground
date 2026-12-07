@@ -52,6 +52,17 @@
 - สิทธิ์: ดูรายการ = `products.view` · อัป = `products.edit` · ประวัติ `design_sheet.drive_upload`
 - โค้ด: `lib/design-sheet-drive-server.ts` (`findDesignSheetFolder` ดูอย่างเดียว · `ensureDesignSheetFolder` สร้าง+เติมลิงก์)
 
+## ค่าเสริม (เพิ่ม 2026-12-07 สำหรับ Vector Editor — ไม่ส่ง = ทำงานเหมือนเดิม)
+
+| prop | ใช้ทำอะไร |
+|---|---|
+| `accept` | จำกัดชนิดไฟล์ในหน้าต่างเลือกไฟล์ เช่น `".svg,.pdf,.ai"` |
+| `multiple` | `false` = ทีละไฟล์ (ค่าเริ่ม `true`) |
+| `prepareFiles(files)` | ตรวจ/คัดไฟล์ก่อนอัป (ชนิด ขนาด ไฟล์ซ้ำ) — คืนรายการที่จะอัปจริง · คืน `[]` = ไม่อัป |
+| `onFileUploaded({ file, driveFileId })` | อัปเสร็จทีละไฟล์ ได้รหัสไฟล์ใน Drive — ใช้ลงรายการในตารางของโมดูล (โยน Error = แจ้งไม่สำเร็จ) |
+
+ตัวอย่างใช้จริง: `components/vector-editor/upload-box.tsx` (ดู `docs/vector-editor.md`)
+
 ## ข้อจำกัด
 
 - ยังไม่มีปุ่มยกเลิกกลางทาง / ส่งต่อจากที่ค้าง (เน็ตหลุด = อัปไฟล์นั้นใหม่)
