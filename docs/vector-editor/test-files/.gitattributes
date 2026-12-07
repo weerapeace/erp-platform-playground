@@ -1,0 +1,5 @@
+# ไฟล์ทดสอบ: ห้าม git แปลงท้ายบรรทัด (PDF มีตำแหน่งไบต์ใน xref — แปลงแล้วไฟล์เพี้ยน)
+*.pdf binary
+*.eps binary
+*.dxf binary
+*.ai binary
