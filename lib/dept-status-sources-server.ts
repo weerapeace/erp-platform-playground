@@ -8,6 +8,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadMaterialReadiness, type ReadinessMo } from "@/lib/mo-material-readiness-server";
 import { PO_STATUS_LABEL } from "@/lib/po-status";
 import { SO_STATUS } from "@/lib/so-status";
+import { openLink } from "@/lib/open-link";
 import { PLATFORM_ORDER_STATUS_META, REPORT_ONLY_SOURCES, isPlatformOrderStatus, needsAction } from "@/lib/platform-order-status";
 import { taskAssigneesMap } from "@/lib/creative-tasks-server";
 import type { CanFn } from "@/lib/menu-pages-server";
@@ -619,6 +620,129 @@ async function orderInstructions({ admin }: { admin: Admin }): Promise<SourceRes
   return { counts: rows.length ? [{ key: "todo", label: "ยังไม่ทำ", n: rows.length, tone: "warning" }] : [], rows, ownerKind: "assignee", note: "คน = คนที่บันทึกคำสั่ง · คำสั่งพิเศษไม่มีกำหนดของตัวเอง (ไปตามออเดอร์)" };
 }
 
+// ── บัญชี / การเงิน (กติกา "ยังค้างจ่าย/ค้างเก็บ" ตรงกับกระดานเงินสด lib/cashflow-server) ──
+
+const baht = (n: number) => `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 0 })}`;
+const numOf = (v: unknown) => Number(v) || 0;
+/** วันที่ (YYYY-MM-DD) + n วัน */
+function addDays(day: string, n: number): string {
+  const t = Date.parse(`${day}T00:00:00Z`) + n * 86_400_000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/** ใบวางบิล: ยังไม่วางบิล + วางบิลแล้วรอเก็บเงิน · กำหนด = วันครบชำระ */
+async function billingNotes({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("erp_playground_billing_notes")
+    .select("id, bill_number, status, customer_name, due_date, grand_total, amount_due")
+    .in("status", ["draft", "issued"]).order("due_date", { nullsFirst: false }).limit(3000);
+  if (error) throw new Error(error.message);
+  type Bn = { id: string; bill_number: string | null; status: string; customer_name: string | null; due_date: string | null; grand_total: number | null; amount_due: number | null };
+  const today = bkkToday();
+  const LABEL: Record<string, string> = { draft: "ยังไม่วางบิล", issued: "วางบิลแล้ว รอเก็บเงิน" };
+  const list = (data ?? []) as Bn[];
+  const rows: StatusRow[] = list.map((b) => ({
+    id: b.id, code: b.bill_number, title: `${b.customer_name || "(ไม่ระบุลูกค้า)"} · ${baht(numOf(b.amount_due) || numOf(b.grand_total))}`,
+    owner: null, status: LABEL[b.status] ?? b.status, statusKey: b.status, tone: b.status === "issued" ? "info" : "neutral",
+    due: b.due_date, daysOverdue: daysOverdue(b.due_date, today), progress: b.status === "issued" ? 50 : null,
+    href: openLink("/billing-notes", b.id), brand: null,
+  }));
+  return {
+    counts: statusCounts(list.map((b) => b.status), ["draft", "issued"], (k) => LABEL[k] ?? k, (k) => (k === "issued" ? "info" : "neutral")),
+    rows, note: "กำหนด = วันครบชำระของลูกค้า · ยังไม่วางบิลแต่เลยกำหนด = ควรรีบวางบิล",
+  };
+}
+
+/** งวดผ่อนเงินกู้ที่ยังไม่ได้ตัดว่าจ่าย (ตารางผ่อนที่ใช้งานอยู่) — เลยกำหนด + ครบภายใน 30 วัน */
+async function loanInstallments({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const ver = await admin.from("loan_schedule_versions").select("id").eq("status", "active").limit(2000);
+  if (ver.error) throw new Error(ver.error.message);
+  const versions = (ver.data ?? []).map((v) => String(v.id));
+  if (!versions.length) return { counts: [], rows: [] };
+  const today = bkkToday();
+  const [inst, con] = await Promise.all([
+    admin.from("loan_installments").select("id, loan_contract_id, installment_no, due_date, total_due, total_paid")
+      .in("schedule_version_id", versions).eq("is_active", true).or("payment_status.is.null,payment_status.neq.paid")
+      .lte("due_date", addDays(today, 30)).order("due_date").limit(5000),
+    admin.from("loan_contracts").select("id, loan_code, loan_name, lender_name, responsible").limit(2000),
+  ]);
+  if (inst.error) throw new Error(inst.error.message);
+  type C = { id: string; loan_code: string | null; loan_name: string | null; lender_name: string | null; responsible: string | null };
+  const cons = new Map(((con.data ?? []) as C[]).map((c) => [c.id, c]));
+  type I = { id: string; loan_contract_id: string; installment_no: number | null; due_date: string | null; total_due: number | null; total_paid: number | null };
+  const rows: StatusRow[] = [];
+  for (const i of (inst.data ?? []) as I[]) {
+    const left = numOf(i.total_due) - numOf(i.total_paid);
+    if (left <= 0 || !i.due_date) continue;
+    const c = cons.get(i.loan_contract_id);
+    const late = i.due_date < today;
+    rows.push({
+      id: i.id, code: c?.loan_code ?? null, title: `${c?.loan_name || c?.lender_name || "สัญญาเงินกู้"} · งวด ${i.installment_no ?? "-"} · ${baht(left)}`,
+      owner: c?.responsible || null, status: late ? "เลยกำหนด ยังไม่ตัดยอด" : "ครบใน 30 วัน", statusKey: late ? "overdue" : "soon", tone: late ? "danger" : "warning",
+      due: i.due_date, daysOverdue: daysOverdue(i.due_date, today), progress: numOf(i.total_paid) > 0 ? Math.round((numOf(i.total_paid) / numOf(i.total_due)) * 100) : null,
+      href: openLink("/loan-installments", i.id), brand: c?.lender_name || null,
+    });
+  }
+  return {
+    counts: statusCounts(rows.map((r) => r.statusKey), ["overdue", "soon"], (k) => (k === "overdue" ? "เลยกำหนด ยังไม่ตัดยอด" : "ครบใน 30 วัน"), (k) => (k === "overdue" ? "danger" : "warning")),
+    rows, ownerKind: "assignee",
+    note: "เฉพาะงวดที่ครบภายใน 30 วันหรือเลยมาแล้ว · เลยกำหนด = ยังไม่ได้ตัดว่าจ่ายในระบบ (ถ้าจ่ายแล้ว ไปกด \"ตัดยอดให้ตรง\" ที่กระดานเงินสด) · คน = ผู้รับผิดชอบสัญญา · แบรนด์ = ผู้ให้กู้",
+  };
+}
+
+/** บัตรเครดิต/วงเงินหมุนเวียน: ยอดตามใบแจ้งยอดที่ยังไม่จ่าย */
+async function debtCards({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("debt_cards")
+    .select("id, card_name, lender_name, statement_balance, paid_amount, minimum_due, due_date, status")
+    .eq("is_active", true).or("status.is.null,status.neq.paid").order("due_date", { nullsFirst: false }).limit(500);
+  if (error) throw new Error(error.message);
+  type D = { id: string; card_name: string | null; lender_name: string | null; statement_balance: number | null; paid_amount: number | null; minimum_due: number | null; due_date: string | null };
+  const today = bkkToday();
+  const rows: StatusRow[] = [];
+  for (const k of (data ?? []) as D[]) {
+    const left = Math.max(0, numOf(k.statement_balance) - numOf(k.paid_amount));
+    if (left <= 0) continue;
+    rows.push({
+      id: k.id, code: null, title: `${k.card_name || "บัตรเครดิต"} · ค้าง ${baht(left)}${numOf(k.minimum_due) > 0 ? ` (ขั้นต่ำ ${baht(numOf(k.minimum_due))})` : ""}`,
+      owner: null, status: "ยังไม่จ่าย", statusKey: "unpaid", tone: "warning",
+      due: k.due_date, daysOverdue: daysOverdue(k.due_date, today), progress: numOf(k.paid_amount) > 0 ? Math.round((numOf(k.paid_amount) / numOf(k.statement_balance)) * 100) : null,
+      href: openLink("/debt-cards", k.id), brand: k.lender_name || null,
+    });
+  }
+  return {
+    counts: rows.length ? [{ key: "unpaid", label: "ยังไม่จ่าย", n: rows.length, tone: "warning" }] : [], rows,
+    note: "ยอดตามใบแจ้งยอดล่าสุด − ที่จ่ายแล้ว · เลยกำหนดนาน = อาจยังไม่ได้อัปเดตรอบบิลใหม่/บันทึกจ่าย · แบรนด์ = ธนาคาร",
+  };
+}
+
+/** บิลโอนเงินจีนที่ยังไม่โอน (ไม่นับยกเลิก) */
+async function chinaBills({ admin }: { admin: Admin }): Promise<SourceResult> {
+  const { data, error } = await admin.from("china_bills")
+    .select("id, supplier_id, amount_rmb, fee_rmb, bill_date, transfer_date, status, is_shipping")
+    .eq("is_active", true).not("status", "in", "(โอนแล้ว,ยกเลิก)").order("bill_date").limit(2000);
+  if (error) throw new Error(error.message);
+  type B = { id: string; supplier_id: string | null; amount_rmb: number | null; fee_rmb: number | null; bill_date: string | null; transfer_date: string | null; status: string | null; is_shipping: boolean | null };
+  const list = (data ?? []) as B[];
+  const ids = [...new Set(list.map((b) => b.supplier_id).filter(Boolean))] as string[];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: ps } = await admin.from("partners_v2").select("id, display_name, name_th").in("id", ids.slice(0, 500));
+    for (const p of (ps ?? []) as { id: string; display_name: string | null; name_th: string | null }[]) names.set(p.id, p.display_name || p.name_th || "");
+  }
+  const today = bkkToday();
+  const rows: StatusRow[] = list.map((b) => {
+    const age = ageDays(b.bill_date, today);
+    return {
+      id: b.id, code: null, title: `${b.is_shipping ? "ค่าขนส่งจีน · " : ""}${(b.supplier_id && names.get(b.supplier_id)) || "ร้านจีน"} · ¥${(numOf(b.amount_rmb) + numOf(b.fee_rmb)).toLocaleString("th-TH")}${age !== null ? ` · บิลมา ${age} วัน` : ""}`,
+      owner: null, status: b.status || "รอโอน", statusKey: "waiting", tone: "warning",
+      due: b.transfer_date, daysOverdue: daysOverdue(b.transfer_date, today), progress: null, href: "/app/china-pay", brand: null,
+    };
+  });
+  return {
+    counts: rows.length ? [{ key: "waiting", label: "รอโอน", n: rows.length, tone: "warning" }] : [], rows,
+    note: "กำหนด = วันที่ตั้งใจจะโอน (ถ้าตั้งไว้) · ยอด = หยวนรวมค่าธรรมเนียม",
+  };
+}
+
 /** นับตามสถานะ เรียงตามลำดับที่ให้ (ตัดสถานะที่ไม่มีงาน) */
 function statusCounts(statuses: string[], order: string[], label: (k: string) => string, tone: (k: string) => StatusCount["tone"]): StatusCount[] {
   const n = new Map<string, number>();
@@ -651,4 +775,8 @@ export const STATUS_SOURCES: Record<string, StatusSource> = {
   "/quotations": { perm: "qt.view", aliases: ["quotation", "qt", "ใบเสนอราคา", "เสนอราคา"], load: quotations },
   "/master/platform-orders": { perm: "platform_orders.view", aliases: ["platform order", "ออเดอร์ร้าน", "ออเดอร์ออนไลน์", "ต้องจัดส่ง", "รอส่ง", "shopee", "lazada", "tiktok"], load: platformOrdersToShip },
   "/order-ops/instructions": { perm: "order_ops.view", aliases: ["instruction", "engrave", "คำสั่งพิเศษ", "สลัก", "การ์ด"], load: orderInstructions },
+  "/billing-notes": { perm: "so.view", aliases: ["billing note", "วางบิล", "ใบวางบิล", "ลูกหนี้", "เก็บเงิน"], load: billingNotes },
+  "/loan-installments": { perm: "loan_installments.view", aliases: ["loan", "installment", "งวดผ่อน", "ผ่อน", "เงินกู้"], load: loanInstallments },
+  "/debt-cards": { perm: "loan_contracts.view", aliases: ["credit card", "บัตรเครดิต", "วงเงินหมุนเวียน"], load: debtCards },
+  "/app/china-pay": { perm: "app.china_pay", aliases: ["china pay", "โอนเงินจีน", "บิลจีน", "รอโอน"], load: chinaBills },
 };

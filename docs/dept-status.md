@@ -38,6 +38,10 @@
 | /quotations | erp_playground_quotations ร่าง/ส่งแล้ว | พนักงานขาย | valid_until (วันหมดอายุราคา) | — |
 | /master/platform-orders | platform_orders ที่ needsAction (กติกาเดียวกับศูนย์ร้านออนไลน์) | — | ship_by_at → วันที่ไทย | แบรนด์ |
 | /order-ops/instructions | order_instructions ยังไม่ทำ (ไม่นับลบ/ทดลอง) | คนบันทึก | — | — |
+| /billing-notes | erp_playground_billing_notes ยังไม่วางบิล/วางบิลแล้ว | — | due_date (วันครบชำระ) | — |
+| /loan-installments | loan_installments ยังไม่ตัดจ่าย ในตารางผ่อนที่ active (ครบใน 30 วัน + เลยกำหนด) — กติกาเดียวกับกระดานเงินสด | ผู้รับผิดชอบสัญญา | due_date | ผู้ให้กู้ |
+| /debt-cards | debt_cards ยอดใบแจ้งยอด − จ่ายแล้ว > 0 | — | due_date | ธนาคาร |
+| /app/china-pay | china_bills ที่ยังไม่โอน (ไม่นับยกเลิก) | — | transfer_date (วันที่ตั้งใจโอน) | — |
 | /design/pattern-tickets | pattern_tickets (new/doing/fix/review) | assignee_name | due_date | — (เมนูปิดอยู่ ยังไม่โชว์) |
 
 แผนกที่ไม่มีแอปของตัวเอง (DeptDef.page เช่น production-wip → /tasks) = การ์ดเดียวของหน้านั้น ถ้าคนนี้เห็นเมนู
