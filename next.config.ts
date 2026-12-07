@@ -64,6 +64,7 @@ const nextConfig: NextConfig = {
   transpilePackages: [
     "@supabase/supabase-js", "@supabase/auth-js", "@supabase/realtime-js", "@supabase/postgrest-js",
     "@supabase/storage-js", "@supabase/functions-js", "@supabase/phoenix",
+    "iceberg-js",   // storage-js ดึงมาใช้ (มี ?. ??) — ตรวจหลัง deploy: ทุกไฟล์ของ /tv ต้องอ่านได้ระดับ ES2018
   ],
   eslint:     { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors:  true },
