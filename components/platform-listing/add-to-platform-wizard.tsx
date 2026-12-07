@@ -8,7 +8,10 @@
  *   1 เลือกร้าน — ร้านที่ลงจริงได้ (LINE) เด่น · ร้านอื่น (บันทึกร่าง) พับไว้ พร้อมตัวเลือกราคา/ร่างเดิม
  *   2 ดูและแก้รายละเอียด — LINE: LineCreatePreviewEditor (ทุกช่องที่จะส่ง + มาจากไหน + แก้ได้ · ราคาแก้ = ราคาในระบบ)
  *       ร้านอื่น: ความครบ + แก้เลย / สร้างงานเติม / ข้าม (เหมือนเดิม)
- *   3 ยืนยัน + ติดตามผล
+ *   3 สต๊อก (เจ้าของเลือก 2026-12-07 แบบ A) — หลังลงเสร็จ ปิดไว้ก่อน/เปิดขายเลย ต่อร้าน (TikTok: ร่างใน Seller Center/เปิดขายเลย)
+ *       + ยอดที่จะใส่ = ยอดพร้อมขายจากสต๊อกรวม + เพิ่มสต๊อกในหน้านี้ (./open-stock-step) · ไม่มีร้านลงจริง = ข้ามขั้นนี้
+ *       เปิดขาย = ส่ง stock:"erp" ให้ตัวส่งของ (คิดยอดใหม่ฝั่ง server · ยอด 0 ทั้งหมด = ลงแบบปิด/ร่างแทน · lib/listing-open-stock)
+ *   4 ยืนยัน + ติดตามผล (ผล: ปุ่ม "จัดการในระบบ" + "เปิดในหลังร้าน")
  *   เข้าขั้น 2 = บันทึกร่าง LINE ให้ก่อน (เติมเฉพาะช่องที่ว่าง) เพื่อให้เห็นหมวด/รูปที่ระบบเติมให้ และแก้ลงร่างได้ · ตอนลงจริงไม่เขียนทับสิ่งที่แก้
  *
  * ของเดิมที่ใช้ (ไม่ทำซ้ำ):
@@ -44,7 +47,8 @@ import type { ShopeeCreatePreview } from "@/lib/shopee-create-plan";
 import { isSellingPlatform } from "@/lib/selling-platforms";
 import { normalizePriceRule } from "@/lib/platform-listing-builder";
 import { creatorOf, hasCreatePreview, liveCreateEndpoint, type CreateStep } from "@/lib/platform-create-registry";
-import { listingLinks } from "@/lib/platform-links";
+import { erpListingUrl, listingLinks } from "@/lib/platform-links";
+import { afterDisplayLabels, isOpenStockShop, openStockFallbackLabel, type OpenStockApiParent } from "@/lib/listing-open-stock";
 import { useUserPref } from "@/lib/use-user-pref";
 import { PushOpenGearButton, usePushOpen } from "@/components/push-open";
 import type { PushedState } from "@/lib/push-open";
@@ -67,6 +71,8 @@ const LazadaCreatePreviewEditor = dynamic(() => import("./lazada-create-preview"
 // หน้าดูก่อนส่งของ TikTok (ลงเป็นฉบับร่าง) — โหลดเมื่อเลือก TikTok เท่านั้น
 const TiktokCreatePreviewEditor = dynamic(() => import("./tiktok-create-preview").then((m) => m.TiktokCreatePreviewEditor), { ssr: false });
 const ShopeeCreatePreviewEditor = dynamic(() => import("./shopee-create-preview").then((m) => m.ShopeeCreatePreviewEditor), { ssr: false });
+// ขั้น "สต๊อก" (ตาราง + ป๊อปเพิ่มสต๊อก) — โหลดเมื่อถึงขั้นนี้
+const OpenStockStep = dynamic(() => import("./open-stock-step").then((m) => m.OpenStockStep), { ssr: false });
 const ShopeeBulkCategoryDialog = dynamic(() => import("./shopee-bulk-category").then((m) => m.ShopeeBulkCategoryDialog), { ssr: false });
 // ตั้งหมวดกลางทีเดียวหลายตัว (ป๊อปเดิมของหน้าลงสินค้าบนแพลตฟอร์ม) — เปิดจากรายการ "ตัวที่ข้อมูลยังไม่ครบ"
 const BulkCategoryDialog = dynamic(() => import("./bulk-category-dialog").then((m) => m.BulkCategoryDialog), { ssr: false });
@@ -78,8 +84,8 @@ export type CopySourceRef = { listing_id: string; platform_code: string; platfor
 /** code + product_id = ลงบนร้านแล้ว → ปุ่ม "เปิดในหลังร้าน" (เจ้าของเลือก 2026-11-21 ข้อ 3 · ลิงก์จาก lib/platform-links) */
 type Outcome = { parent_id: string; platform: string; ok: boolean; text: string; steps?: CreateStep[]; code?: string; productId?: string | null; state?: PushedState };
 
-/** ร้านที่เลือก "หลังลงเสร็จ เปิด/ปิดขาย" ได้ = มีตัวสร้างที่ลงขายจริง (LINE · Shopee · Lazada) — TikTok ลงเป็นร่างเสมอ */
-const hasDisplayChoice = (code: string): boolean => { const c = creatorOf(code); return !!c && c.mode !== "draft"; };
+/** ร้านที่เลือก "หลังลงเสร็จ เปิด/ปิดขาย" ได้ = มีตัวสร้างที่ลงขายจริง (LINE · Shopee · Lazada) + TikTok (ร่างใน Seller Center / เปิดขายเลย · เจ้าของเลือก 2026-12-07 ข้อ 4) */
+const hasDisplayChoice = (code: string): boolean => { const c = creatorOf(code); return !!c && (c.mode !== "draft" || code === "tiktok"); };
 
 /** ตัวเลือก "หลังลงร้านเสร็จ" ของร้านหนึ่ง (ปิดไว้ก่อน / เปิดขายทันที) */
 function AfterDisplayChoice({ value, onChange, label }: { value: AfterDisplay; onChange: (v: AfterDisplay) => void; label: string }) {
@@ -94,7 +100,7 @@ function AfterDisplayChoice({ value, onChange, label }: { value: AfterDisplay; o
     </div>
   );
 }
-const STEPS = ["เลือกร้าน", "ดูและแก้รายละเอียด", "ยืนยัน"];
+const STEPS = ["เลือกร้าน", "ดูและแก้รายละเอียด", "สต๊อก", "ยืนยัน"];
 
 export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, initialPlatformCodes = [], sources }: {
   open: boolean;
@@ -146,7 +152,8 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   const [afterDisplayBy, setAfterDisplayBy] = useUserPref<Record<string, AfterDisplay>>("platform_add_after_display", {}, parseAfterDisplayPref);
   const displayOf = (code: string): AfterDisplay => (afterDisplayBy[code] === "onsale" ? "onsale" : "hide");
   const setDisplayOf = (code: string, v: AfterDisplay) => setAfterDisplayBy({ ...afterDisplayBy, [code]: v });
-  const [previewFor, setPreviewFor] = useState<string | null>(null);              // ขั้น 3: ดูแบบหน้าร้าน (parent id)
+  const [previewFor, setPreviewFor] = useState<string | null>(null);
+  const [stockData, setStockData] = useState<OpenStockApiParent[]>([]);           // ขั้น 3: ยอดสต๊อกล่าสุด (สรุปในขั้นยืนยัน + แบรนด์ของลิงก์จัดการในระบบ)              // ขั้น 3: ดูแบบหน้าร้าน (parent id)
   const preparedRef = useRef<Set<string>>(new Set());                      // บันทึกร่าง LINE ไปแล้ว (ไม่ทำซ้ำตอนย้อนไปมา)
   const stopRef = useRef(false);
   // ลงร้านอื่นจากรายการบนร้าน: คัดลอกลงร่าง LINE แล้ว (ไม่ทำซ้ำ — ไม่ทับที่ผู้ใช้เลือกใหม่ในตาราง) · ผลต่อสินค้า · ความคืบหน้า
@@ -163,7 +170,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   // เปิดใหม่ = เริ่มขั้น 1 · ติ๊กร้านที่ส่งมาให้ · ร้านลงจริงได้ + มีสิทธิ์ = ติ๊ก "ลงจริง" ไว้ให้
   useEffect(() => {
     if (!open) return;
-    setStep(1); setRows({}); setSkipped(new Set()); setTyped(""); setOutcomes(null); setCheckErr(null); setProgress({ done: 0, total: 0, label: "" });
+    setStep(1); setRows({}); setSkipped(new Set()); setTyped(""); setStockData([]); setOutcomes(null); setCheckErr(null); setProgress({ done: 0, total: 0, label: "" });
     setFocus(null); setTab(null); setPvState({}); preparedRef.current = new Set(); setOthersOpen(false); setPreviewFor(null);   // เปิด/ปิดขายหลังลง = จำค่าล่าสุดต่อร้าน (ไม่รีเซ็ต)
     copiedRef.current = new Set(); setCopyErr({}); setCopying(null);
     let alive = true;
@@ -266,6 +273,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
       if (m) setStep(3);
       return;
     }
+    if (step === 3) setStep(4);
   };
 
   // ---------- แผน (ต่อร้าน × สินค้า) ----------
@@ -278,6 +286,11 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   // เปิดขายทันที (ร้านที่ลงจริงได้ + เลือกเปิดขาย) — เกิน 5 ตัวต้องพิมพ์ยืนยัน (ข้อ 4)
   const onsaleCount = plan.filter((x) => x.decision === "publish" && hasDisplayChoice(x.pf.code) && displayOf(x.pf.code) === "onsale").length;
   const needTyped = needsTypedConfirm(summary.publish, onsaleCount);
+  // ขั้น "สต๊อก": ร้านที่ลงจริงรอบนี้ + สินค้าที่จะลงจริง · ไม่มีร้านลงจริง (บันทึกร่างอย่างเดียว) = ข้ามขั้นนี้ทั้งไปและกลับ
+  const stockShops = useMemo(() => pickedPfs.filter((p) => isOpenStockShop(p.code) && hasDisplayChoice(p.code) && !!liveCreateEndpoint(p.code) && plan.some((x) => x.pf === p && x.decision === "publish")), [pickedPfs, plan]);
+  const stockParents = useMemo(() => { const ids = new Set(plan.filter((x) => x.decision === "publish" && stockShops.includes(x.pf)).map((x) => x.row.id)); return list.filter((p) => ids.has(p.id)); }, [plan, stockShops, list]);
+  useEffect(() => { if (step === 3 && !checking && !outcomes && stockShops.length === 0) setStep(4); }, [step, checking, outcomes, stockShops.length]);
+  const goBack = () => setStep((s) => (s === 4 && stockShops.length === 0 ? 2 : Math.max(1, s - 1)));
   // คำต้องห้าม (2026-12-01 ข้อ 8): ขั้นยืนยัน → ตรวจชื่อ/รายละเอียดของตัวที่จะลง · คำที่ร้านแบน = ต้องติ๊กยอมรับก่อนลง
   const [wordHits, setWordHits] = useState<Record<string, WordHit[]>>({});
   const [wordsOk, setWordsOk] = useState(false);
@@ -402,7 +415,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
         setProgress({ done: i, total: toCreate.length, label: "กำลังลงบนร้าน", current: `${nameOf(id)} → ${pf.name_th}`, hint: creatorOf(pf.code)?.mode === "draft" ? "ตรวจข้อมูล → ฝากรูป → สร้างฉบับร่าง → บันทึกในระบบ (ประมาณ 10–20 วินาทีต่อสินค้า)"
           : pf.code === "shopee" ? `ตรวจข้อมูล → ฝากรูป → สร้างสินค้า (ปิดขาย) → รอ Shopee 6 วิ → สร้างตัวเลือก → บันทึกในระบบ (ประมาณ 20–30 วินาทีต่อสินค้า · เหลือ ${toCreate.length - i} ตัว ≈ ${Math.ceil(((toCreate.length - i) * 25) / 60)} นาที · เปิดหน้านี้ค้างไว้)` : undefined });
         try {
-          const r = await apiFetch(endpoint, { method: "POST", body: JSON.stringify({ parent_sku_id: id, display: displayOf(pf.code) }) });
+          const r = await apiFetch(endpoint, { method: "POST", body: JSON.stringify({ parent_sku_id: id, display: displayOf(pf.code), ...(displayOf(pf.code) === "onsale" ? { stock: "erp" } : {}) }) });
           const j = await r.json();
           const steps = Array.isArray(j.steps) ? (j.steps as CreateStep[]) : undefined;
           if (j.error || j.ok === false) res.push({ parent_id: id, platform: pf.name_th, ok: false, text: `ลงไม่สำเร็จ: ${j.error ?? "ไม่ทราบสาเหตุ"}`, steps });
@@ -414,12 +427,15 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
             const gf = j.gift as { manual?: boolean; want?: { status: string; categories: string[] } } | null | undefined;
             const gfText = gf?.manual && gf.want ? ` · ของขวัญ: ไปติ๊กเองใน LINE (${gf.want.status === "gift_only" ? "เฉพาะของขวัญ" : "เปิด"}${gf.want.categories.length ? ` · ${gf.want.categories.join(", ")}` : ""})` : "";
             const dp = j.display as { ok: boolean; status: "onsale" | "hide"; error?: string | null } | null | undefined;
-            const dpText = dp ? (dp.ok ? (dp.status === "onsale" ? " · เปิดขายแล้ว" : " · ปิดขายไว้") : ` · เปิดขายไม่สำเร็จ (ยังปิดขายอยู่)${dp.error ? `: ${dp.error}` : ""}`) : "";
+            const dpText = dp ? (dp.ok ? (dp.status === "onsale" ? (pf.code === "tiktok" ? " · ส่งเปิดขายแล้ว (TikTok ตรวจสินค้าก่อนขึ้นขาย)" : " · เปิดขายแล้ว") : " · ปิดขายไว้") : ` · เปิดขายไม่สำเร็จ (ยังปิดขายอยู่)${dp.error ? `: ${dp.error}` : ""}`) : "";
             // สถานะบนร้านหลังส่ง → หน้าสินค้าพร้อมไหม (ร่าง/ปิดขาย/Lazada รอตรวจ = เปิด Seller Center แทน)
-            const state: PushedState = j.draft ? "draft" : pf.code === "lazada" ? "review" : !dp ? "live" : dp.ok && dp.status === "onsale" ? "live" : "hidden";
+            // สต๊อกจากระบบ (ขั้น "สต๊อก") — ใช้ยอดเท่าไร / ทำไมไม่ได้เปิดขาย
+            const os = j.open_stock as { used: boolean; summary: string; reason: string | null } | null | undefined;
+            const osText = os ? (os.used ? ` · สต๊อกจากระบบ: ${os.summary}` : ` · ไม่ได้เปิดขาย: ${os.reason ?? "ยอดสต๊อกไม่พอ"}`) : "";
+            const state: PushedState = j.draft ? "draft" : pf.code === "lazada" || pf.code === "tiktok" ? "review" : !dp ? "live" : dp.ok && dp.status === "onsale" ? "live" : "hidden";
             const link = { code: pf.code, productId: j.product_id ? String(j.product_id) : null, state };
-            if (j.draft) { res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `สร้างฉบับร่างบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""} · ยังไม่ขึ้นขาย — ตรวจ/กรอกช่องที่เหลือ/แก้สต๊อกเป็นจำนวนจริง (ร่างใส่ไว้ 1 ชิ้น) แล้วกดเผยแพร่ในหลังร้าน${Array.isArray(j.warnings) && j.warnings.length ? ` · ${(j.warnings as string[]).slice(0, 2).join(" · ")}` : ""}` }); }
-            else res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `ลงบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""}${dpText}${gfText}${diText}` });
+            if (j.draft) { res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `สร้างฉบับร่างบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""} · ยังไม่ขึ้นขาย — ตรวจ/กรอกช่องที่เหลือ/แก้สต๊อกเป็นจำนวนจริง (ร่างใส่ไว้ 1 ชิ้น) แล้วกดเผยแพร่ในหลังร้าน${osText}${Array.isArray(j.warnings) && j.warnings.length ? ` · ${(j.warnings as string[]).slice(0, 2).join(" · ")}` : ""}` }); }
+            else res.push({ parent_id: id, platform: pf.name_th, ok: true, steps, ...link, text: `ลงบนร้านแล้ว${j.product_id ? ` (#${j.product_id})` : ""}${dpText}${osText}${gfText}${diText}` });
           }
         } catch (e) { res.push({ parent_id: id, platform: pf.name_th, ok: false, text: `ลงไม่สำเร็จ: ${(e as Error).message}` }); }
         setProgress({ done: i + 1, total: toCreate.length, label: "กำลังลงบนร้าน" });
@@ -436,6 +452,7 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
   };
 
   // ---------- แสดงผล ----------
+  const brandOf = (id: string) => stockData.find((d) => d.parent_id === id)?.brand_id ?? brandId ?? null;
   const nameOf = (id: string) => { const p = list.find((x) => x.id === id); return p ? `${p.code}${p.name ? ` · ${p.name}` : ""}` : id; };
   const fails = outcomes?.filter((o) => !o.ok) ?? [];
   const lineFail = fails.some((o) => o.text.startsWith("ลงไม่สำเร็จ"));
@@ -445,10 +462,10 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
     <div className="flex justify-end"><button type="button" onClick={onClose} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700">ปิด</button></div>
   ) : (
     <div className="flex items-center justify-between gap-2">
-      <button type="button" onClick={() => setStep((s) => Math.max(1, s - 1))} disabled={step === 1 || running} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:invisible">ย้อนกลับ</button>
+      <button type="button" onClick={goBack} disabled={step === 1 || running} className="h-9 px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50 disabled:invisible">ย้อนกลับ</button>
       <span className="text-xs text-slate-500">ขั้น {step}/{STEPS.length} · {STEPS[step - 1]}</span>
       {step < STEPS.length ? (
-        <button type="button" onClick={() => void goNext()} disabled={checking || preparing || !!copying || (step === 1 && !pfs)} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">{step === 2 ? "ถัดไป: ยืนยัน" : "ถัดไป"}</button>
+        <button type="button" onClick={() => void goNext()} disabled={checking || preparing || !!copying || (step === 1 && !pfs)} className="h-9 px-4 text-sm rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">{step === 2 ? (stockShops.length ? "ถัดไป: สต๊อก" : "ถัดไป: ยืนยัน") : step === 3 ? "ถัดไป: ยืนยัน" : "ถัดไป"}</button>
       ) : running ? (
         <button type="button" onClick={() => { stopRef.current = true; }} className="h-9 px-4 text-sm rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50">หยุด</button>
       ) : (
@@ -498,11 +515,18 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                     {o.steps && o.steps.length > 0 && <CreateStepsLine steps={o.steps} />}
                     {o.code && o.productId && (() => {
                       const lk = listingLinks(o.code, o.productId);
-                      return lk.sellerCenter ? (
-                        <a href={lk.sellerCenter} target="_blank" rel="noreferrer" className="mt-1 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs text-slate-700 hover:bg-slate-50">
-                          <Icon name="open" />เปิดในหลังร้าน{lk.sellerExact ? "" : ` (ค้นรหัส #${o.productId})`}
-                        </a>
-                      ) : null;
+                      return (
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          <a href={erpListingUrl(o.code, o.productId, brandOf(o.parent_id))} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 px-2 text-xs text-violet-700 hover:bg-violet-50">
+                            <Icon name="list" />จัดการในระบบ
+                          </a>
+                          {lk.sellerCenter && (
+                            <a href={lk.sellerCenter} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-xs text-slate-700 hover:bg-slate-50">
+                              <Icon name="open" />เปิดในหลังร้าน{lk.sellerExact ? "" : ` (ค้นรหัส #${o.productId})`}
+                            </a>
+                          )}
+                        </div>
+                      );
                     })()}
                   </div>
                 </div>
@@ -749,6 +773,8 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
               )}
             </div>
           )
+        ) : step === 3 ? (
+          <OpenStockStep parents={stockParents} shops={stockShops} displayOf={displayOf} setDisplayOf={setDisplayOf} onData={setStockData} />
         ) : (
           <div className="space-y-3 text-sm">
             {running ? (
@@ -776,18 +802,27 @@ export function AddToPlatformWizard({ open, onClose, onDone, parents, brandId, i
                         {s.skip_listed > 0 && <span className="text-slate-500">มีบนร้านแล้ว {s.skip_listed.toLocaleString()}</span>}
                         {s.skip_missing > 0 && <span className="text-rose-700">ข้าม (ไม่ครบ) {s.skip_missing.toLocaleString()}</span>}
                         {s.skip_user > 0 && <span className="text-slate-500">เลือกไม่ลง {s.skip_user.toLocaleString()}</span>}
-                        {/* หลังลงร้านเสร็จ: ปิดไว้ก่อน / เปิดขายทันที — ทุกร้านที่ลงขายจริงได้ (แบบ A) · ยังไม่เปิดลงจริง = เลือกเก็บไว้ใช้ทีหลัง */}
-                        {hasDisplayChoice(p.code) && (s.publish > 0 || (s.prepare > 0 && !creatorOf(p.code)!.live)) && (
+                        {/* หลังลงร้านเสร็จ: ร้านที่ลงจริง = เลือกในขั้น "สต๊อก" (สรุป + ปุ่มแก้) · ร้านที่ยังไม่เปิดลงจริง = เลือกเก็บไว้ใช้ทีหลัง */}
+                        {s.publish > 0 && stockShops.includes(p) && (() => {
+                          const on = displayOf(p.code) === "onsale";
+                          const mineStock = stockData.filter((d) => mine.some((x) => x.decision === "publish" && x.row.id === d.parent_id));
+                          const blocked = on ? mineStock.filter((d) => d.plans[p.code] && !d.plans[p.code].canOpen) : [];
+                          const pieces = mineStock.reduce((a, d) => a + (d.plans[p.code]?.canOpen ? d.plans[p.code].total : 0), 0);
+                          return (
+                            <div className="basis-full flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 text-xs">
+                              <span className="text-slate-500">หลังลงร้านเสร็จ:</span>
+                              <span className={on ? "font-medium text-emerald-700" : "text-violet-700"}>{afterDisplayLabels(p.code)[displayOf(p.code)]}</span>
+                              {on && mineStock.length > 0 && <span className="text-slate-500">· ใส่สต๊อกจากระบบ รวม {pieces.toLocaleString()} ชิ้น</span>}
+                              <button type="button" onClick={() => setStep(3)} className="h-6 rounded-md border border-slate-200 px-2 text-[11px] hover:bg-slate-50">แก้</button>
+                              {blocked.length > 0 && <span className="basis-full text-amber-800"><Icon name="warning" /> {blocked.length.toLocaleString()} สินค้ายังไม่มียอดพอ — {openStockFallbackLabel(p.code)}</span>}
+                            </div>
+                          );
+                        })()}
+                        {hasDisplayChoice(p.code) && !stockShops.includes(p) && s.prepare > 0 && !creatorOf(p.code)!.live && (
                           <div className="basis-full space-y-1 pt-1">
                             <div className="text-xs text-slate-500">หลังลงร้านเสร็จ</div>
                             <AfterDisplayChoice value={displayOf(p.code)} onChange={(v) => setDisplayOf(p.code, v)} label={p.name_th} />
-                            {!creatorOf(p.code)!.live && <p className="text-[11px] text-slate-400">ใช้ได้เมื่อ {p.name_th} เปิดให้สร้างสินค้า · รอบนี้ยังบันทึกร่าง (ระบบจำค่าที่เลือกไว้)</p>}
-                            {/* ข้อ 2: Shopee ลงสต๊อก 0 เสมอ (BigSeller คุมสต๊อก) → เปิดขาย = ลูกค้าเห็นสินค้าหมด */}
-                            {p.code === "shopee" && displayOf(p.code) === "onsale" && s.publish > 0 && (
-                              <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
-                                <Icon name="warning" />สต๊อกยัง 0 — ลูกค้าเห็น &quot;สินค้าหมด&quot; จนกว่า BigSeller ส่งสต๊อก (ระบบไม่ส่งสต๊อกเอง) · เปิดขายไม่ผ่าน = สินค้ายังปิดขาย ไม่เสียหาย
-                              </p>
-                            )}
+                            <p className="text-[11px] text-slate-400">ใช้ได้เมื่อ {p.name_th} เปิดให้สร้างสินค้า · รอบนี้ยังบันทึกร่าง (ระบบจำค่าที่เลือกไว้)</p>
                           </div>
                         )}
                       </div>

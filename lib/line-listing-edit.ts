@@ -326,6 +326,8 @@ export type ListingDetail = {
   shop_ref?: string | null;
   /** ที่มาของรายการ (platform_catalog_listings.source: "api" = ดึงผ่าน API · "import" = ไฟล์) — Shopee: ลิ้นชักดึงสด/แก้ได้เฉพาะ "api" */
   source?: string | null;
+  /** สต๊อกดูแลโดยระบบ (raw.erp_stock — ลงขายด้วยยอดจากสต๊อกรวม · lib/listing-open-stock) · null = ไม่ใช่ */
+  erp_stock?: { initial: Record<string, number>; at: string | null } | null;
   /** ข้อมูลบนร้าน LINE (null = ร้านอื่น หรือยังไม่ได้ดึงจาก LINE) */
   line: {
     images: string[];

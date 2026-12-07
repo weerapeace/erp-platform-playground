@@ -132,10 +132,11 @@ function readLast(): { platformId?: string; brandId?: string } {
   try { return JSON.parse(localStorage.getItem(LAST_KEY) ?? "{}") as { platformId?: string; brandId?: string }; } catch { return {}; }
 }
 /** ลิงก์จากหน้าแบรนด์ (/brand-hub): ?brand=<id>&platform=<code> — ชนะค่าที่จำไว้ (เปิดมาเห็นแบรนด์/ร้านนั้นเลย) */
-function readUrlPick(): { brandId?: string; platformCode?: string } {
+/** ?brand= &platform= · pid = รหัสสินค้าบนร้าน → เปิดลิ้นชักของรายการนั้น (ลิงก์ "จัดการในระบบ" หลังลงสินค้า · lib/platform-links erpListingUrl) */
+function readUrlPick(): { brandId?: string; platformCode?: string; pid?: string } {
   if (typeof window === "undefined") return {};
   const sp = new URLSearchParams(window.location.search);
-  return { brandId: sp.get("brand") || undefined, platformCode: sp.get("platform") || undefined };
+  return { brandId: sp.get("brand") || undefined, platformCode: sp.get("platform") || undefined, pid: sp.get("pid") || undefined };
 }
 
 export default function PlatformCatalogPage() {
@@ -148,6 +149,7 @@ export default function PlatformCatalogPage() {
   const [addPick, setAddPick] = useState(false);              // ป๊อปเลือกสินค้าที่ยังไม่ลง
   const [addFor, setAddFor] = useState<AddWizardParent[] | null>(null);
   const [pendingOpen, setPendingOpen] = useState<string | null>(null);
+  const urlPidRef = useRef<string | null>(null);   // ?pid= รอเปิดลิ้นชักเมื่อรายการโหลดเสร็จ
   // เมนูตั้งค่าร้าน (ปุ่ม "ตั้งค่า" หัวหน้า) + ยืนยันก่อนส่งราคาทั้งหมด
   const [toolsOpen, setToolsOpen] = useState(false);
   const toolsRef = useRef<HTMLButtonElement>(null);
@@ -277,6 +279,7 @@ export default function PlatformCatalogPage() {
       const pref = lastPrefRef.current;
       const last = pref.platformId || pref.brandId ? pref : readLast();
       const url = readUrlPick();
+      urlPidRef.current = url.pid ?? null;
       const wantBrand = url.brandId ?? last.brandId;
       const urlPf = url.platformCode ? pfs.find((p) => p.code === url.platformCode)?.id : undefined;
       setPlatforms(pfs); setBrands(brs);
@@ -636,6 +639,15 @@ export default function PlatformCatalogPage() {
     if (l) { setPendingOpen(null); openRow(l); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingOpen, listings]);
+  // ลิงก์ "จัดการในระบบ" (?pid=) → เปิดลิ้นชักของรายการนั้นครั้งเดียวหลังโหลดเสร็จ · ไม่พบ = บอกให้ดึงสินค้าจากร้าน
+  useEffect(() => {
+    const pid = urlPidRef.current;
+    if (!pid || loading || !listings.length) return;
+    urlPidRef.current = null;
+    const l = listings.find((x) => String(x.external_product_id ?? "") === pid);
+    if (l) openRow(l); else toast.info(`ยังไม่พบรายการ #${pid} ในหน้านี้ — กด "ดึงสินค้าจากร้าน" แล้วลองใหม่`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listings, loading]);
   // ลบรายการที่นำเข้าผิด (สำเนาในระบบเรา — ของบนร้านจริงไม่ถูกแตะ)
   const deleteListing = async () => {
     if (!openListing) return;

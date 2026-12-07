@@ -31,7 +31,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.edit"); if (denied) return denied;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  let body: { parent_sku_id?: string; display?: string };
+  // stock "erp" + display "onsale" = ใส่ยอดพร้อมขายจากสต๊อกรวม (คิดใหม่ฝั่ง server · ยอด 0 ทั้งหมด = ลงแบบปิดขายแทน · lib/listing-open-stock · เจ้าของเลือก 2026-12-07)
+  let body: { parent_sku_id?: string; display?: string; stock?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const parent_sku_id = (body.parent_sku_id ?? "").trim();
   if (!parent_sku_id) return NextResponse.json({ error: "ต้องระบุ parent_sku_id" }, { status: 400 });
@@ -39,6 +40,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const afterDisplay: "onsale" | "hide" = body.display === "onsale" ? "onsale" : "hide";
 
   const admin = supabaseAdmin();
-  const r = await runLineCreate(admin, { parent_sku_id, user: user ? { id: user.id, email: user.email ?? null } : null, afterDisplay });
+  const r = await runLineCreate(admin, { parent_sku_id, user: user ? { id: user.id, email: user.email ?? null } : null, afterDisplay, stock: body.stock === "erp" ? "erp" : null });
   return NextResponse.json(r.body, { status: r.status });
 }

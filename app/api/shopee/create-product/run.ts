@@ -14,6 +14,8 @@ import { refetchShopeeLive, shopeeUploadRef, shopeeWriteEcho } from "../shared";
 import { guardNotOnShop } from "../../platform-catalog/refresh-changed";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { CreateRunResult } from "@/lib/platform-create-registry";
+import { applyShopeeOpenStock, openStockResult, openStockSummary, type OpenStockPlan } from "@/lib/listing-open-stock";
+import { loadOpenStockPlan, markErpStock } from "@/lib/listing-open-stock-server";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Shopee: รออย่างน้อย 5 วิ หลังสร้างสินค้า ก่อนสร้างตัวเลือก */
@@ -22,8 +24,9 @@ const TIER_WAIT_MS = 6000;
 const surelyNotCreated = (e: unknown) => e instanceof ShopeeApiError && !!e.code && !/^(error_server|error_inner|error_network|error_unknown|http_5|http_0)/i.test(e.code) && e.httpStatus < 500;
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
 
-export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; wantOnSale: boolean }): Promise<CreateRunResult> {
-  const { parentId, actorId, actorName, wantOnSale } = a;
+export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; wantOnSale: boolean; stock?: "erp" | null }): Promise<CreateRunResult> {
+  const { parentId, actorId, actorName } = a;
+  let wantOnSale = a.wantOnSale;
 
   // สถานะทีละขั้น (ตัวช่วยลงสินค้าโชว์ให้เห็นว่าผ่าน/ไม่ผ่านขั้นไหน)
   const steps: CreateStep[] = [];
@@ -44,7 +47,15 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
   if (!r.token || !r.brandId) { const e = "แบรนด์นี้ยังเชื่อม Shopee ไม่ได้"; bad("check", "ตรวจข้อมูล", e); return stop(e, 400); }
   const { platformId, brandId, token } = r;
   const pv = r.preview;
-  done("check", "ตรวจข้อมูล", `${pv.variants.length} ตัวเลือก · หมวด ${pv.category.id} · ปิดขาย + สต๊อก 0`);
+  // เปิดขายเลย + ยอดจากสต๊อกรวม (เจ้าของเลือก 2026-12-07 ข้อ 2): ยอด 0 ทุกตัว = ลงแบบปิดไว้ (ไม่ล้มงาน) · ตัวที่ 0 = ขึ้นหมด
+  let openStock: OpenStockPlan | null = null;
+  let payload = r.payload;
+  if (wantOnSale && a.stock === "erp") {
+    openStock = (await loadOpenStockPlan(admin, { shop: "shopee", brandId, codes: pv.variants.map((v) => v.code) })).plan;
+    if (openStock.canOpen) payload = applyShopeeOpenStock(r.payload, openStock.bySku);
+    else { steps.push({ key: "stock", label: "สต๊อกจากระบบ", state: "skip", detail: `${openStock.reason} — ลงแบบปิดขายไว้ก่อน` }); wantOnSale = false; }
+  }
+  done("check", "ตรวจข้อมูล", `${pv.variants.length} ตัวเลือก · หมวด ${pv.category.id} · ${openStock?.canOpen ? `สต๊อกจากระบบ (${openStockSummary(openStock)})` : "ปิดขาย + สต๊อก 0"}`);
 
   // 🔒 ล็อก (กันกดซ้ำ/ลงพร้อมกัน) — ช่องเดิมของร่าง · ค้างเกิน 3 นาที = หลุด ลองใหม่ได้ (แบบเดียวกับ TikTok/LINE)
   await admin.from("platform_listing_drafts").upsert({ parent_sku_id: parentId, platform_id: platformId }, { onConflict: "parent_sku_id,platform_id", ignoreDuplicates: true });
@@ -68,7 +79,7 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
 
   // 1) ฝากรูปสินค้า (บังคับ) → รูปตัวเลือก (ไม่บังคับ — ไม่ครบ = ไม่ใส่รูปตัวเลือก)
   const idOf = new Map<string, string>();
-  const mainRefs = shopeeCreateMainImageRefs(r.payload);
+  const mainRefs = shopeeCreateMainImageRefs(payload);
   for (const ref of mainRefs) {
     try { idOf.set(ref, (await shopeeUploadRef(ref)).imageId); }
     catch (e) {
@@ -77,14 +88,14 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
     }
   }
   done("images", `ฝากรูป ${idOf.size}/${mainRefs.length}`);
-  const optRefs = shopeeCreateOptionImageRefs(r.payload).filter((ref) => !idOf.has(ref));
+  const optRefs = shopeeCreateOptionImageRefs(payload).filter((ref) => !idOf.has(ref));
   let optErr: string | null = null;
   for (const ref of optRefs) {
     try { idOf.set(ref, (await shopeeUploadRef(ref)).imageId); }
     catch (e) { optErr = (e as Error).message; break; }
   }
   // รูปในรายละเอียด (ไม่บังคับ) — ฝากไม่ได้ = ตัดรูปนั้น · ไม่เหลือ = ส่งข้อความอย่างเดียว
-  const descRefs = shopeeCreateDescImageRefs(r.payload);
+  const descRefs = shopeeCreateDescImageRefs(payload);
   let descErr: string | null = null;
   for (const ref of descRefs.filter((x) => !idOf.has(x))) {
     try { idOf.set(ref, (await shopeeUploadRef(ref, "raw")).imageId); }   // คงสัดส่วนเดิม (ไม่บีบจัตุรัส)
@@ -95,8 +106,8 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
     if (descOk === descRefs.length) done("desc_images", `ฝากรูปในรายละเอียด ${descOk}/${descRefs.length}`);
     else steps.push({ key: "desc_images", label: `ฝากรูปในรายละเอียด ${descOk}/${descRefs.length}`, state: "skip", detail: descOk ? `ฝากไม่ได้บางรูป (${descErr ?? "ไม่ทราบสาเหตุ"}) — ส่งเท่าที่ฝากได้` : `ฝากไม่ได้ (${descErr ?? "ไม่ทราบสาเหตุ"}) — ส่งเป็นข้อความอย่างเดียว` });
   }
-  const resolved = shopeeCreateResolve(r.payload, idOf);
-  if (r.payload.tier && shopeeCreateOptionImageRefs(r.payload).length) {
+  const resolved = shopeeCreateResolve(payload, idOf);
+  if (payload.tier && shopeeCreateOptionImageRefs(payload).length) {
     if (resolved.optionImages) done("option_images", "รูปตัวเลือก (สี)");
     else steps.push({ key: "option_images", label: "รูปตัวเลือก (สี)", state: "skip", detail: `ไม่ใส่รูปตัวเลือก${optErr ? ` (${optErr})` : ""} — เติมทีหลังใน Seller Centre ได้` });
   }
@@ -142,7 +153,7 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
       const errs = shopeeUnlistErrors(await shopeeUnlistItems(token.accessToken, token.shopId, [{ itemId, unlist: false }]), itemId);
       displayRes = errs.length ? { ok: false, status: "hide", error: errs.join(" · ") } : { ok: true, status: "onsale", error: null };
     } catch (e) { displayRes = { ok: false, status: "hide", error: shopeeErrorText(e) }; }
-    if (displayRes.ok) done("display", "เปิดขาย", "สต๊อกยัง 0 จนกว่า BigSeller ส่งสต๊อก");
+    if (displayRes.ok) done("display", "เปิดขาย", openStock?.canOpen ? `สต๊อกจากระบบ · ${openStockSummary(openStock)}` : "สต๊อกยัง 0 จนกว่า BigSeller ส่งสต๊อก");
     else steps.push({ key: "display", label: "เปิดขาย", state: "skip", detail: `ไม่สำเร็จ — สินค้ายังปิดขาย (${displayRes.error ?? "ไม่ทราบสาเหตุ"}) · เปิดเองได้ในลิ้นชักสินค้าบนร้าน` });
   }
 
@@ -156,6 +167,7 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
       items: [slim ?? { external_product_id: itemId, title: pv.name.value, skus: pv.variants.map((v) => v.code), price: pv.variants[0]?.price ?? null, status: displayRes.status === "onsale" ? "normal" : "unlist", raw: { shopee: { item_id: itemId, status: displayRes.status === "onsale" ? "NORMAL" : "UNLIST", created_by_erp: true } } }],
     });
     await admin.from("platform_catalog_listings").update({ matched_parent_sku_id: parentId }).eq("platform_id", platformId).eq("external_product_id", itemId);
+    if (openStock?.canOpen) await markErpStock(admin, { platformId, brandId, externalId: itemId, bySku: openStock.bySku, by: actorName });
     done("save", "บันทึกในระบบ + จับคู่สินค้า", live ? undefined : "ดึงกลับจาก Shopee ไม่ได้ — เก็บเท่าที่รู้");
   } catch (e) {
     steps.push({ key: "save", label: "บันทึกในระบบ + จับคู่สินค้า", state: "skip", detail: `ยังไม่ได้ (${(e as Error).message}) — จะมาตอนดึงสินค้าจาก Shopee รอบถัดไป` });
@@ -165,7 +177,8 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
   await audit({
     ok: !tierError, item_id: itemId, variants: pv.variants.length, option_images: resolved.optionImages, uploaded: idOf.size,
     category_id: pv.category.id, error: tierError, shopee_warning: addEcho.warning, shopee_response: addEcho.response, tier_response: tierResp,
-    display: { wanted: wantOnSale ? "onsale" : "hide", ...displayRes },
+    display: { wanted: a.wantOnSale ? "onsale" : "hide", ...displayRes },
+    ...(openStock ? { open_stock: { by_sku: openStock.bySku, can_open: openStock.canOpen, reason: openStock.reason } } : {}),
   });
   if (tierError) {
     return J({
@@ -173,6 +186,6 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
       error: `สร้างสินค้า #${itemId} บน Shopee แล้ว (ปิดขาย · ลูกค้ายังไม่เห็น) แต่สร้างตัวเลือกไม่สำเร็จ: ${tierError} — เพิ่มตัวเลือกใน Seller Centre หรือลบสินค้านี้แล้วลงใหม่ (ระบบไม่สร้างซ้ำให้อัตโนมัติ)`,
     }, { status: 502 });
   }
-  return J({ ok: true, product_id: itemId, display: displayRes, warnings, uploaded: idOf.size, steps, error: null,
+  return J({ ok: true, product_id: itemId, display: displayRes, warnings, uploaded: idOf.size, steps, error: null, open_stock: openStockResult(openStock),
     desc_images: descRefs.length ? { ok: descOk > 0, present: descOk, total: descRefs.length, error: descOk ? null : descErr } : null });
 }

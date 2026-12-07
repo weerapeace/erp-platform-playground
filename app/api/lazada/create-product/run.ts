@@ -14,12 +14,15 @@ import { lazWithRetry } from "../shared";
 import { guardNotOnShop } from "../../platform-catalog/refresh-changed";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { CreateRunResult } from "@/lib/platform-create-registry";
+import { applyLazadaOpenStock, openStockResult, type OpenStockPlan } from "@/lib/listing-open-stock";
+import { loadOpenStockPlan, markErpStock } from "@/lib/listing-open-stock-server";
 
 const migrateUrlOf = (ref: string) => (ref.startsWith("r2:") ? `${publicImageUrl(ref.slice(3))}&w=1500&sq=1` : ref);
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
 
-export async function runLazadaCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; display: "hide" | "onsale" }): Promise<CreateRunResult> {
-  const { parentId, actorId, actorName, display } = a;
+export async function runLazadaCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; display: "hide" | "onsale"; stock?: "erp" | null }): Promise<CreateRunResult> {
+  const { parentId, actorId, actorName } = a;
+  let display = a.display;
 
   // 🛡️ กันลงซ้ำ (เจ้าของเลือก 2026-11-21 · บั๊ก LY22): เช็กกับร้านก่อน — ดึงเฉพาะตัวที่เปลี่ยนแล้วจับคู่ (ลงทางอื่น เช่น BigSeller แล้วระบบยังไม่รู้) · app/api/platform-catalog/refresh-changed
   const shopGuard = await guardNotOnShop(admin, "lazada", "Lazada", parentId);
@@ -32,6 +35,12 @@ export async function runLazadaCreate(admin: ReturnType<typeof supabaseAdmin>, a
   if (r.preview.missing.length) return J({ ok: false, error: `ข้อมูลยังไม่ครบ: ${r.preview.missing.join(" · ")}` }, { status: 400 });
   if (!r.token || !r.brandId) return J({ ok: false, error: "แบรนด์นี้ยังเชื่อม Lazada ไม่ได้" }, { status: 400 });
   const { platformId, brandId, token } = r;
+  // เปิดขายเลย + ยอดจากสต๊อกรวม (เจ้าของเลือก 2026-12-07 ข้อ 2) · ยอด 0 ทุกตัว = ลงแบบปิดไว้ (ไม่ล้มงาน) · ตัวที่ 0 = ขึ้นหมด
+  let openStock: OpenStockPlan | null = null;
+  if (display === "onsale" && a.stock === "erp") {
+    openStock = (await loadOpenStockPlan(admin, { shop: "lazada", brandId, codes: r.preview.variants.map((v) => v.code) })).plan;
+    if (!openStock.canOpen) display = "hide";
+  }
 
   // 🔒 ล็อก (กันกดซ้ำ/ลงพร้อมกัน) — ช่องเดิมของร่าง · ค้างเกิน 3 นาที = หลุด ลองใหม่ได้ (แบบเดียวกับ LINE)
   await admin.from("platform_listing_drafts").upsert({ parent_sku_id: parentId, platform_id: platformId }, { onConflict: "parent_sku_id,platform_id", ignoreDuplicates: true });
@@ -62,7 +71,7 @@ export async function runLazadaCreate(admin: ReturnType<typeof supabaseAdmin>, a
   };
   await Promise.all([worker(), worker(), worker()]);
   if (migrateErr) return fail(`ฝากรูปกับ Lazada ไม่สำเร็จ: ${lazErrorText(migrateErr)}`);
-  const payload = lazCreateResolveImages(r.payload, migrated);
+  const payload = lazCreateResolveImages(openStock?.canOpen ? applyLazadaOpenStock(r.payload, openStock.bySku) : r.payload, migrated);
 
   // 2) สร้างสินค้า — ไม่ลองซ้ำอัตโนมัติ (กันสร้างซ้ำ) · ⚠️ เฟส C ตรวจ: คู่มือบอก brand จะเลิกใช้ → ถ้า Lazada ไม่รับ "No Brand" ต้องหา brand_id (GetBrandByPages)
   let created: Awaited<ReturnType<typeof lazCreateProduct>>;
@@ -90,11 +99,12 @@ export async function runLazadaCreate(admin: ReturnType<typeof supabaseAdmin>, a
       items: [slim ?? { external_product_id: itemId, title: prev.name.value, skus: prev.variants.map((v) => v.code), price: prev.variants[0]?.price ?? null, status: displayRes.status === "hide" ? "inactive" : "active", raw: { lazada: { item_id: itemId, created_by_erp: true } } }],
     });
     await admin.from("platform_catalog_listings").update({ matched_parent_sku_id: parentId }).eq("platform_id", platformId).eq("external_product_id", itemId);
+    if (openStock?.canOpen) await markErpStock(admin, { platformId, brandId, externalId: itemId, bySku: openStock.bySku, by: actorName });
   } catch { /* สินค้าสร้างแล้ว — รายการบนร้านจะมาตอนดึงสินค้าจาก Lazada รอบถัดไป */ }
 
   await writeAudit(admin, {
     action: "create", entityType: "platform_catalog", entityId: null, actorId, actorName,
-    metadata: { source: "lazada_create", ok: true, item_id: itemId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, migrated: migrated.size, display: displayRes },
+    metadata: { source: "lazada_create", ok: true, item_id: itemId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, migrated: migrated.size, display: displayRes, ...(openStock ? { open_stock: { by_sku: openStock.bySku, can_open: openStock.canOpen, reason: openStock.reason } } : {}) },
   });
-  return J({ ok: true, product_id: itemId, skus: created.skus, display: displayRes, migrated: migrated.size, error: null });
+  return J({ ok: true, product_id: itemId, skus: created.skus, display: displayRes, migrated: migrated.size, open_stock: openStockResult(openStock), error: null });
 }

@@ -91,6 +91,15 @@ export function listingLinks(platformCode: string, externalProductId: string | n
   return { ...none, storefrontHint: "ร้านนี้ยังไม่รองรับลิงก์สินค้า" };
 }
 
+/** หน้าจัดการรายการบนร้านในระบบ (สินค้าบนแพลตฟอร์ม) — เปิดลิ้นชักของรายการนั้นให้เลย (?pid=รหัสสินค้าบนร้าน)
+ *  ใช้ที่: ผลหลังลงสินค้า (ตัวช่วยลงสินค้า) · MCP publish_listing · brandId ไม่รู้ = ทุกแบรนด์ */
+export function erpListingUrl(platformCode: string, externalProductId: string | null | undefined, brandId?: string | null): string {
+  const q = new URLSearchParams({ platform: platformCode, brand: brandId || "all" });
+  const id = String(externalProductId ?? "").trim();
+  if (id) q.set("pid", id);
+  return `/master/platform-catalog?${q}`;
+}
+
 /** หน้าแรกหลังร้านของแพลตฟอร์ม (ไม่ผูกสินค้า) — เช่น ปุ่ม "เปิดหลังร้าน" ในแท็บหมวดในร้าน · ไม่รู้จัก = null */
 export function sellerCenterHome(platformCode: string): { url: string; label: string } | null {
   const code = (platformCode || "").toLowerCase();

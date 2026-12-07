@@ -14,13 +14,17 @@ import { ttsGetProductRetry, ttsUploadRef, ttsUploadRefFull } from "../shared";
 import { guardNotOnShop } from "../../platform-catalog/refresh-changed";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { CreateRunResult } from "@/lib/platform-create-registry";
+import { openStockResult, type OpenStockPlan } from "@/lib/listing-open-stock";
+import { loadOpenStockPlan, markErpStock } from "@/lib/listing-open-stock-server";
 
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
 
-export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; live?: { stockBySku: Record<string, number> } }): Promise<CreateRunResult> {
+export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; live?: { stockBySku: Record<string, number> }; wantLive?: boolean; stock?: "erp" | null }): Promise<CreateRunResult> {
   const { parentId, actorId, actorName } = a;
-  // ขายจริง (สเปก MCP เต็ม C1 · ผ่าน Claude เท่านั้น): save_mode LISTING + สต๊อกจริงต่อตัวเลือก — ปุ่มในเว็บยังลงเป็นร่าง (ไม่ส่ง live)
-  const live = !!a.live;
+  // ขายจริง: save_mode LISTING + สต๊อกจริงต่อตัวเลือก — live = ยอดที่ส่งมา (MCP) · wantLive + stock "erp" = ปุ่มในเว็บ (เจ้าของเลือก 2026-12-07 ข้อ 4) คิดยอดจากสต๊อกรวม
+  let live = !!a.live;
+  let liveStock: Record<string, number> | null = a.live?.stockBySku ?? null;
+  let openStock: OpenStockPlan | null = null;
 
   // สถานะทีละขั้น (ตัวช่วยลงสินค้าโชว์ให้เห็นว่าเกิดอะไรขึ้น — ผ่าน/ไม่ผ่านขั้นไหน)
   const steps: CreateStep[] = [];
@@ -40,6 +44,12 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
   if (r.preview.missing.length) { const e = `ข้อมูลยังไม่ครบ: ${r.preview.missing.join(" · ")}`; bad("check", "ตรวจข้อมูล", e); return stop(e, 400); }
   if (!r.token || !r.brandId) { const e = "แบรนด์นี้ยังเชื่อม TikTok ไม่ได้"; bad("check", "ตรวจข้อมูล", e); return stop(e, 400); }
   const { platformId, brandId, token } = r;
+  if (!live && a.wantLive && a.stock === "erp") {
+    // TikTok บังคับสต๊อก ≥ 1 ทุกตัวเลือก → ขาดตัวไหน = ลงเป็นร่างใน Seller Center แทน (ไม่ล้มงาน)
+    openStock = (await loadOpenStockPlan(admin, { shop: "tiktok", brandId, codes: r.preview.variants.map((v) => v.code), requireAll: true })).plan;
+    if (openStock.canOpen) { live = true; liveStock = openStock.bySku; }
+    else steps.push({ key: "stock", label: "สต๊อกจากระบบ", state: "skip", detail: `${openStock.reason} — ลงเป็นร่างใน Seller Center แทน` });
+  }
   done("check", "ตรวจข้อมูล", `${r.preview.variants.length} ตัวเลือก · หมวด ${r.preview.category.id}`);
 
   // 🔒 ล็อก (กันกดซ้ำ/ลงพร้อมกัน) — ช่องเดิมของร่าง · ค้างเกิน 3 นาที = หลุด ลองใหม่ได้ (แบบเดียวกับ LINE/Lazada)
@@ -98,10 +108,10 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
     else steps.push({ key: "desc_images", label: "ฝากรูปในรายละเอียด", state: "skip", detail: `ไม่ใส่รูปในรายละเอียด${descErr ? ` (${descErr})` : ""} — แทรกทีหลังในลิ้นชักได้` });
   }
   const payload = withDesc.payload;
-  if (live && a.live) {
+  if (live && liveStock) {
     payload.save_mode = "LISTING";
     payload.skus = ((payload.skus ?? []) as Record<string, unknown>[]).map((s) => ({
-      ...s, inventory: ((s.inventory ?? []) as Record<string, unknown>[]).map((inv) => ({ ...inv, quantity: a.live!.stockBySku[String(s.seller_sku ?? "")] ?? inv.quantity })),
+      ...s, inventory: ((s.inventory ?? []) as Record<string, unknown>[]).map((inv) => ({ ...inv, quantity: liveStock![String(s.seller_sku ?? "")] ?? inv.quantity })),
     }));
   }
   // รูปตารางขนาด (ถ้าเลือกไว้) → ฝากแบบ SIZE_CHART_IMAGE
@@ -137,6 +147,7 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
       items: [slim ?? { external_product_id: productId, title: prev.name.value, skus: prev.variants.map((v) => v.code), price: prev.variants[0]?.price ?? null, status: live ? "pending" : "draft", raw: { tiktok: { id: productId, title: prev.name.value, status: live ? "PENDING" : "DRAFT", created_by_erp: true } } }],
     });
     await admin.from("platform_catalog_listings").update({ matched_parent_sku_id: parentId }).eq("platform_id", platformId).eq("external_product_id", productId);
+    if (live && liveStock) await markErpStock(admin, { platformId, brandId, externalId: productId, bySku: liveStock, by: actorName });
     done("save", "บันทึกในระบบ + จับคู่สินค้า", slim ? undefined : "ดึงกลับจาก TikTok ไม่ได้ — เก็บเท่าที่รู้");
   } catch (e) {
     steps.push({ key: "save", label: "บันทึกในระบบ + จับคู่สินค้า", state: "skip", detail: `ยังไม่ได้ (${(e as Error).message}) — จะมาตอนดึงสินค้าจาก TikTok รอบถัดไป` });
@@ -144,7 +155,7 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
 
   await writeAudit(admin, {
     action: "create", entityType: "platform_catalog", entityId: null, actorId, actorName,
-    metadata: { source: "tiktok_create", ok: true, draft: !live, live_stock: live ? a.live?.stockBySku : undefined, product_id: productId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, uploaded: uriOf.size, tiktok_warnings: created.warnings, steps },
+    metadata: { source: "tiktok_create", ok: true, draft: !live, live_stock: live ? liveStock : undefined, ...(openStock ? { open_stock: { by_sku: openStock.bySku, can_open: openStock.canOpen, reason: openStock.reason } } : {}), product_id: productId, parent_sku_id: parentId, brand_id: brandId, skus: created.skus.length, uploaded: uriOf.size, tiktok_warnings: created.warnings, steps },
   });
-  return J({ ok: true, product_id: productId, draft: !live, display: live ? { status: "onsale", ok: true } : null, skus: created.skus, warnings: created.warnings, uploaded: uriOf.size, steps, error: null });
+  return J({ ok: true, product_id: productId, draft: !live, display: live ? { status: "onsale", ok: true } : null, skus: created.skus, warnings: created.warnings, uploaded: uriOf.size, steps, open_stock: openStockResult(openStock), error: null });
 }

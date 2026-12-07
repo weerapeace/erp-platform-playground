@@ -12,11 +12,14 @@ import { appendDescImages, countPresent, lineHostImagesViaGallery } from "@/lib/
 import { guardNotOnShop } from "../../platform-catalog/refresh-changed";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { CreateRunResult } from "@/lib/platform-create-registry";
+import { openStockResult, type OpenStockPlan } from "@/lib/listing-open-stock";
+import { loadOpenStockPlan, markErpStock } from "@/lib/listing-open-stock-server";
 
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
 
-export async function runLineCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parent_sku_id: string; user: { id: string; email: string | null } | null; afterDisplay: "onsale" | "hide" }): Promise<CreateRunResult> {
-  const { parent_sku_id, user, afterDisplay } = a;
+export async function runLineCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parent_sku_id: string; user: { id: string; email: string | null } | null; afterDisplay: "onsale" | "hide"; stock?: "erp" | null }): Promise<CreateRunResult> {
+  const { parent_sku_id, user } = a;
+  let afterDisplay = a.afterDisplay;
   // 🛡️ กันลงซ้ำ (เจ้าของอนุมัติ 2026-11-22 "เพิ่ม LINE ด้วย"): ข้อมูลร้านเก่ากว่า 2 ชม. → ดึงทั้งร้านก่อน แล้วดูว่าสินค้านี้อยู่บน LINE แล้วไหม · app/api/platform-catalog/refresh-changed
   const shopGuard = await guardNotOnShop(admin, "line_shopping", "LINE SHOPPING", parent_sku_id, 25_000);
   if (shopGuard) return J({ error: shopGuard.error }, { status: shopGuard.status });
@@ -46,6 +49,13 @@ export async function runLineCreate(admin: ReturnType<typeof supabaseAdmin>, a: 
   if (!claimed?.length) return J({ error: "กำลังสร้างสินค้านี้บน LINE อยู่ (มีการกดไปแล้ว) — รอ 1-2 นาที แล้วกดดึงสินค้าจาก LINE เพื่อตรวจก่อนลองใหม่" }, { status: 409 });
 
   const variants = (payload.variants ?? []) as Record<string, unknown>[];
+  // เปิดขายเลย + ยอดจากสต๊อกรวม (เจ้าของเลือก 2026-12-07 ข้อ 2) · ยอด 0 ทุกตัว = ลงแบบปิดไว้ · ตัวที่ 0 = ขึ้นหมด
+  let openStock: OpenStockPlan | null = null;
+  if (afterDisplay === "onsale" && a.stock === "erp") {
+    openStock = (await loadOpenStockPlan(admin, { shop: "line_shopping", brandId: brand_id, codes: variants.map((v) => String(v.sku ?? "")) })).plan;
+    if (openStock.canOpen) for (const v of variants) v.onHandNumber = openStock.bySku[String(v.sku ?? "")] ?? 0;
+    else afterDisplay = "hide";
+  }
   const imageUrls = (payload.imageUrls ?? []) as string[];
   const res = await lineCreateProduct(apiKey, payload);
   if (!res.ok) {
@@ -103,6 +113,7 @@ export async function runLineCreate(admin: ReturnType<typeof supabaseAdmin>, a: 
       await admin.from("platform_catalog_listings").update({ raw: { created_by_erp: true, line: fresh.row }, ...(typeof fresh.row.name === "string" && fresh.row.name.trim() ? { title: fresh.row.name.trim() } : {}), updated_at: new Date().toISOString() }).eq("id", listingRowId);
     }
   }
-  await writeAudit(admin, { action: "create", entityType: "platform_catalog", entityId: productId || null, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { source: "line_create", parent_sku_id, brand_id, product_id: productId, ...(descImages ? { desc_images: descImages } : {}), ...(gift ? { gift } : {}), ...(display ? { display } : {}) } });
-  return J({ ok: true, product_id: productId, desc_images: descImages, gift, display, error: null });
+  if (productId && openStock?.canOpen) await markErpStock(admin, { platformId: platform_id, brandId: brand_id, externalId: productId, bySku: openStock.bySku, by: user?.email ?? null });
+  await writeAudit(admin, { action: "create", entityType: "platform_catalog", entityId: productId || null, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { source: "line_create", parent_sku_id, brand_id, product_id: productId, ...(descImages ? { desc_images: descImages } : {}), ...(gift ? { gift } : {}), ...(display ? { display } : {}), ...(openStock ? { open_stock: { by_sku: openStock.bySku, can_open: openStock.canOpen, reason: openStock.reason } } : {}) } });
+  return J({ ok: true, product_id: productId, desc_images: descImages, gift, display, open_stock: openStockResult(openStock), error: null });
 }

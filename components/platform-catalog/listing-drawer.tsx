@@ -56,6 +56,7 @@ import type { ListingVariantsResponse } from "@/lib/platform-variant-match";
 import { copySourceName, isCopySourcePlatform } from "@/lib/listing-copy-source";
 import { isRemoveShop } from "@/lib/platform-listing-remove";
 import { useListingRemove } from "./listing-remove";
+import { ToneChip } from "@/components/tone-chip";
 
 // ตัวช่วยลงสินค้า (ลงร้านอื่นจากรายการนี้) — โหลดเมื่อกดปุ่มเท่านั้น
 const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
@@ -377,6 +378,10 @@ export function ListingDrawer({ listingId, onClose, onChanged, canPublish, match
           <span className="font-mono">#{detail.external_product_id ?? "—"}</span>
           {detail.matched_code ? <span className="font-mono text-emerald-700">จับคู่ {detail.matched_code}</span> : <span className="text-amber-700">ยังไม่จับคู่</span>}
           {detail.status === "removed" && <span className="rounded bg-slate-100 px-1.5 text-slate-500">ไม่อยู่บนร้านแล้ว</span>}
+          {/* ข้อ 5 (2026-12-07): ลงขายด้วยยอดจากสต๊อกรวม — วันย้ายระบบจะซิงก์สต๊อกตัวนี้อัตโนมัติ (ตอนนี้ยังปิด) */}
+          {detail.erp_stock && detail.status !== "removed" && (
+            <ToneChip tone="info" size="xs" title={`ลงขายด้วยยอดจากสต๊อกรวม${detail.erp_stock.at ? ` เมื่อ ${new Date(detail.erp_stock.at).toLocaleDateString("th-TH")}` : ""} · ยอดตอนลง: ${Object.entries(detail.erp_stock.initial).map(([k, v]) => `${k} ${v}`).join(", ") || "—"} · ซิงก์อัตโนมัติยังปิดจนกว่าจะย้ายระบบ`}>สต๊อกดูแลโดยระบบ</ToneChip>
+          )}
         </div>
         {/* ดูหน้าร้าน / หลังร้าน — ทุกแพลตฟอร์ม (lib/platform-links) */}
         {detail.status !== "removed" && <ListingLinks platformCode={detail.platform_code} externalProductId={detail.external_product_id} shopRef={detail.shop_ref} className="mt-1.5" />}
