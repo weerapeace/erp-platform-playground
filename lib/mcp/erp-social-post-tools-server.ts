@@ -274,7 +274,7 @@ async function publishSocialPost(ctx: AiConnectCtx, picked: Picked, wantRaw: str
         p_ctx: { label: picked.label, actor: ctx.user.name, via, platforms: auto.map((p) => POST_PLATFORM_TH[p as keyof typeof POST_PLATFORM_TH] ?? p).join(" + "), when: at ? `เวลา ${at.replace("T", " ")}` : "ทันที", link: postConfirmPath(picked.id, intent) },
       });
     } catch { return err("Couldn't send the approval request. Try again, or give the user confirm_link."); }
-    await writeAudit(ctx.admin, { action: "social_publish:requested", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { platforms: auto, at, via } });
+    await writeAudit(ctx.admin, { action: "social_publish:requested", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { platforms: auto, at, via: viaLabel(ctx.token.client) } });
     return json({ requested: true, say: "Sent to the managers' bell for approval — they check the photos/caption and post it in the web.", confirm_link: confirmLink });
   }
 
@@ -285,7 +285,7 @@ async function publishSocialPost(ctx: AiConnectCtx, picked: Picked, wantRaw: str
   const runAt = at ? thToUtc(at) : new Date().toISOString();
   const q = await enqueueJobs(ctx.admin, picked.id, plans.map((p) => ({ platform: p.platform, format: p.format || null, caption_text: p.caption, media: p.media, run_at: runAt })), actor);
   if ("error" in q) return err(`Not posted: ${q.error}`);
-  await writeAudit(ctx.admin, { action: "social_publish:ai", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { platforms: auto, at, via, job_ids: q.jobs.map((j) => j.id), modes } });
+  await writeAudit(ctx.admin, { action: "social_publish:ai", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { platforms: auto, at, via: viaLabel(ctx.token.client), job_ids: q.jobs.map((j) => j.id), modes } });
   if (at) return json({ queued: true, say: `Queued ${auto.join(" + ")} for ${at.replace("T", " ")} (Thai time).`, jobs: q.jobs.map((j) => ({ job_id: j.id, platform: j.platform })), undo: "cancel_social_post cancels it before it runs.", queue_link: link("/tasks/content-calendar?queue=1") });
 
   try { await runDueJobs(ctx.admin, Math.min(5, q.jobs.length + 2)); } catch { /* คิวรอบถัดไป (≤5 นาที) จะโพสต์ให้ */ }

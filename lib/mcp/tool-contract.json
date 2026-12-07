@@ -59,6 +59,14 @@
     ]
    }
   },
+  "brand_hashtags": {
+   "params": [
+    "brand",
+    "platform"
+   ],
+   "required": [],
+   "enums": {}
+  },
   "cancel_social_post": {
    "params": [
     "confirm",
@@ -86,6 +94,16 @@
    "required": [
     "task",
     "to"
+   ],
+   "enums": {}
+  },
+  "check_post_readiness": {
+   "params": [
+    "content",
+    "platforms"
+   ],
+   "required": [
+    "content"
    ],
    "enums": {}
   },
@@ -626,6 +644,24 @@
     "display": [
      "hide",
      "onsale"
+    ]
+   }
+  },
+  "publish_social_post": {
+   "params": [
+    "confirm",
+    "confirm_phrase",
+    "content",
+    "platforms",
+    "when"
+   ],
+   "required": [
+    "content"
+   ],
+   "enums": {
+    "platforms": [
+     "facebook",
+     "instagram"
     ]
    }
   },
