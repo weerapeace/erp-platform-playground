@@ -38,6 +38,20 @@ const nextConfig: NextConfig = {
       { source: "/.well-known/oauth-authorization-server/:path*", destination: "/api/oauth/well-known/server" },
     ];
   },
+  // 🛡 กันเว็บอื่นเอาหน้า ERP ไปฝังใน iframe แล้วหลอกให้กดปุ่ม (clickjacking) — ตรวจทั้งระบบ 2026-12-07
+  //    ฝังกันเองในระบบได้เหมือนเดิม (?embed=1 · /solo · /app/[appKey] · ตัวอย่างหน้า) ทั้ง 2 โดเมนของ ERP
+  //    ไม่ใส่กับ /api/* (ไม่ใช่หน้าเว็บ + บาง route ตั้ง CSP ของตัวเอง เช่น r2-image sandbox)
+  //    ต้องให้เว็บนอกฝังหน้าไหนจริง → เพิ่มโดเมนใน FRAME_ANCESTORS (อย่าลบทั้งบรรทัด)
+  async headers() {
+    const FRAME_ANCESTORS = ["'self'", "https://isgtrading.com", "https://www.isgtrading.com", "https://erp-platform-playground.vercel.app"];
+    return [{
+      source: "/((?!api/).*)",
+      headers: [
+        { key: "Content-Security-Policy", value: `frame-ancestors ${FRAME_ANCESTORS.join(" ")}` },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+      ],
+    }];
+  },
   async redirects() {
     if (!IMG_WORKER || IMG_WORKER === "off") return [];
     return [{
