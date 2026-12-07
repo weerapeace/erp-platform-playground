@@ -3,10 +3,12 @@
 /**
  * /fabric-calc — คำนวณผ้า (App "งานอื่นๆ") · ไม่บันทึก
  *   แท็บ 1 "คิดผ้าก่อนซื้อ" (เพิ่ม 2026-11-13) — วางชิ้นบนผ้าจริง + หักริม/เผื่อ/ปัดม้วน/ราคา/สต็อก/เทียบหน้ากว้าง → ตะกร้าขอซื้อ (buy-calc.tsx)
+ *   แท็บ 3 "แพตเทิร์น → สูตร BOM" (2026-12-07) — ไฟล์ CLO3D/AI/PDF/DXF หรือรูปถ่ายแบบกระดาษ → ตรวจชิ้น → จัดวางผ้า → ส่งเข้าคิวขอแก้สูตร (pattern-bom.tsx)
  *   แท็บ 2 "สูตร BOM (แบบเดิม)" — เครื่องคิดเลขเดิม ใช้สูตรเดียวกับ BOM (พื้นที่ ÷ หน้ากว้าง ฯลฯ) ใช้กับวัตถุดิบทุกชนิด (classic-calc.tsx)
  * ต่างจาก /master/fabric-plan: หน้านั้นวางแผนตัดจากใบสั่งผลิตที่มีอยู่แล้ว · หน้านี้คิดก่อนมีใบสั่งผลิต/ก่อนซื้อผ้า
  */
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
@@ -14,17 +16,21 @@ import { FabricBuyCalc } from "./buy-calc";
 import { ClassicFabricCalc } from "./classic-calc";
 import { QuickFabricCalc, QUICK_HANDOFF_KEY, type QuickSend } from "./quick-calc";
 
-type Tab = "buy" | "classic";
+// แท็บแพตเทิร์น → สูตร BOM (หนัก: ตัวอ่านไฟล์/ตัววาด/ตัวจัดวาง) — โหลดเมื่อเปิดแท็บ
+const PatternBomTab = dynamic(() => import("./pattern-bom").then((m) => m.PatternBomTab), { ssr: false });
+
+type Tab = "buy" | "classic" | "pattern";
 const TAB_KEY = "fabric-calc.tab";
 const TABS: { key: Tab; label: string; hint: string }[] = [
   { key: "buy", label: "คิดผ้าก่อนซื้อ", hint: "วางชิ้นบนผ้าจริง · ต้องซื้อกี่หลา/ม้วน · งบ · เทียบสต็อก" },
   { key: "classic", label: "สูตร BOM (แบบเดิม)", hint: "คิดเร็วด้วยสูตรเดียวกับ BOM · ใช้กับวัตถุดิบทุกชนิด" },
+  { key: "pattern", label: "แพตเทิร์น → สูตร BOM", hint: "ไฟล์แพตเทิร์น/รูปถ่ายแบบกระดาษ → ชิ้นขนาดจริง → จัดวางผ้า → ร่างสูตรเข้าคิวอนุมัติ" },
 ];
 
 export default function FabricCalcPage() {
   const [tab, setTab] = useState<Tab>("buy");
   useEffect(() => {
-    try { const t = localStorage.getItem(TAB_KEY); if (t === "classic" || t === "buy") setTab(t); } catch { /* ignore */ }
+    try { const t = localStorage.getItem(TAB_KEY); if (t === "classic" || t === "buy" || t === "pattern") setTab(t); } catch { /* ignore */ }
   }, []);
   const choose = (t: Tab) => { setTab(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* ignore */ } };
   const cur = TABS.find((t) => t.key === tab)!;
@@ -36,7 +42,7 @@ export default function FabricCalcPage() {
       <div className="min-h-full bg-gradient-to-b from-indigo-50 to-slate-50">
         <div className="mx-auto max-w-[1840px] p-3 sm:p-4 lg:px-6">
           <h1 className="mb-1 flex items-center gap-2 text-2xl font-bold text-indigo-700"><Icon name="calc" /> คำนวณผ้า</h1>
-          <p className="mb-3 text-sm text-indigo-400">{cur.hint} — ไม่บันทึก</p>
+          <p className="mb-3 text-sm text-indigo-400">{cur.hint}{tab === "pattern" ? "" : " — ไม่บันทึก"}</p>
           <ScrollTabs activeKey={tab} className="mb-4 border-b border-indigo-100">
             {TABS.map((t) => (
               <button key={t.key} type="button" data-tab-key={t.key} onClick={() => choose(t.key)}
@@ -45,7 +51,7 @@ export default function FabricCalcPage() {
               </button>
             ))}
           </ScrollTabs>
-          {tab === "buy" ? <FabricBuyCalc /> : <div className="max-w-5xl"><ClassicFabricCalc /><QuickFabricCalc onSend={quickToBuy} /></div>}
+          {tab === "buy" ? <FabricBuyCalc /> : tab === "pattern" ? <PatternBomTab /> : <div className="max-w-5xl"><ClassicFabricCalc /><QuickFabricCalc onSend={quickToBuy} /></div>}
         </div>
       </div>
     </PlaygroundShell>
