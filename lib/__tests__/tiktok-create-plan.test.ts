@@ -168,3 +168,10 @@ describe("คุณลักษณะ: ร่าง → ย้ายค่าต
     expect(preview.attrs.required).toEqual(["Contains batteries or cells?"]);
   });
 });
+
+test("ค่าเริ่มต้น No ใช้กับตัวเลือกภาษาไทย ใช่ / ไม่ ได้ (TikTok ไทย · PK40 2026-12-07)", () => {
+  const attrFields = [{ id: "300001", name: "Contains Dangerous Goods?", required: false, multiple: false, customizable: false, numeric: false, options: [{ id: "a", name: "ใช่" }, { id: "b", name: "ไม่" }] }];
+  const { preview } = planTiktokCreate({ ...base, attrFields, rules: { codSupported: true, sizeChartSupported: false, sizeChartRequired: false }, skus: [sku("X1")] });
+  expect(preview.attrs.values["300001"]).toEqual([{ id: "b", name: "ไม่" }]);
+  expect(preview.attrs.sources["300001"]).toBe("default");
+});

@@ -97,12 +97,23 @@ export function warrantyEn(w: string | null | undefined): string {
 }
 const isWarrantyTypeField = (field: string) => /ประเภท.*ประกัน|warranty\s*type/i.test(field);
 /** ค่าที่ได้จากกติกา เรียงจากที่อยากได้ก่อน (ลองจับตัวเลือกของร้านทีละค่า) · ไม่มีข้อมูล = [] (ไม่เติม) */
+/** ค่าที่มีหลายภาษา/หลายแบบ — TikTok ไทยใช้ "ใช่ / ไม่" แทน Yes / No (เจอจริง PK40 2026-12-07) · ค่าที่พิมพ์มาอยู่ก่อนเสมอ */
+const VALUE_SYNONYMS: string[][] = [
+  ["No", "ไม่", "ไม่ใช่", "ไม่มี"],
+  ["Yes", "ใช่", "มี"],
+  ["ไทย", "Thailand", "ประเทศไทย"],
+];
+export function attrValueSynonyms(v: string): string[] {
+  const k = v.trim().toLowerCase();
+  const g = VALUE_SYNONYMS.find((s) => s.some((x) => x.toLowerCase() === k));
+  return g ? [v, ...g.filter((x) => x.toLowerCase() !== k)] : [v];
+}
 export function attrRuleValues(rule: AttrDefaultRule, p: AttrDefaultProduct): string[] {
   // สินค้าไม่มีรับประกัน → ช่องประเภทการประกันต้องเป็น "ไม่มีประกัน" (ไม่ใช้ค่าตายตัว เช่น ประกันจากผู้ผลิต)
   if (isWarrantyTypeField(rule.field) && isNoWarranty(p.warranty)) return NO_WARRANTY_VALUES;
   if (rule.source === "fixed") {
     const v = (rule.value ?? "").replace(/\{warranty_en\}/g, warrantyEn(p.warranty) || "-").replace(/\{warranty\}/g, (p.warranty ?? "").trim() || "-").trim();
-    return v ? [v] : [];
+    return v ? attrValueSynonyms(v) : [];
   }
   if (rule.source === "warranty") {
     const w = (p.warranty ?? "").trim(); if (!w) return [];
