@@ -26,6 +26,8 @@ import { layoutBinHref } from "@/lib/warehouse-layout";
 import dynamic from "next/dynamic";
 import { findNextUncountedBin, useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
+import { NewProductForm, loadSticky, saveSticky } from "./new-product-form";
+import { EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
 import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, type SavedRow } from "./count-helpers";
 import { CountSavedPanel } from "./count-saved-panel";
 // ป๊อปเลือกช่องจากคลัง 3D (ของกลาง) — โหลดตอนกดเปิดเท่านั้น หน้านับไม่หนักขึ้น
@@ -123,6 +125,10 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const [salesOpen, setSalesOpen] = useState(true);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [pickerKey, setPickerKey] = useState(0);
+  // ฟอร์มสินค้าใหม่ (session 2 · new-product-form.tsx) — ค่าทั้งหมดเก็บใน data ของสินค้าใหม่
+  const [np, setNp] = useState<NpDraft>(EMPTY_DRAFT);
+  const [npOrig, setNpOrig] = useState<NpDraft>(EMPTY_DRAFT);
+  const [lastNp, setLastNp] = useState<NpDraft | null>(null);
 
   // ── บันทึก (กันส่งซ้ำ + ลองใหม่เฉพาะส่วนที่พลาด) ──
   const [saving, setSaving] = useState(false);
@@ -140,13 +146,14 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const qtyValid = qtyNum != null && isFinite(qtyNum) && qtyNum >= 0;
   const diff = summary && qtyValid ? summary.otherTotal + (qtyNum as number) - summary.systemQty : null;
 
-  const formDirty = useMemo(() => Object.keys(changedFields(orig, form)).length > 0, [orig, form]);
+  const npDirty = target?.kind === "new" && JSON.stringify(np) !== JSON.stringify(npOrig);
+  const formDirty = useMemo(() => Object.keys(changedFields(orig, form)).length > 0, [orig, form]) || npDirty;
   const photosDirty = photos.some((p) => p.status !== "done") || primaryId !== origPrimaryId;
   const qtyDirty = !!target && qty !== "" && (here?.counted_qty == null || Number(here.counted_qty) !== qtyNum);
   const unsaved = !!target && (formDirty || photosDirty || qtyDirty);
 
   const resetItem = useCallback(() => {
-    setTarget(null); setQty(""); setForm(EMPTY_FORM); setOrig(EMPTY_FORM);
+    setTarget(null); setQty(""); setForm(EMPTY_FORM); setOrig(EMPTY_FORM); setNp(EMPTY_DRAFT); setNpOrig(EMPTY_DRAFT);
     photos.forEach((p) => { if (p.file) URL.revokeObjectURL(p.url); });
     setPhotos([]); setPrimaryId(null); setOrigPrimaryId(null); setResult(NO_RESULT); setNotFound(null);
     countKeyRef.current = null; newItemKeyRef.current = null; countSavedFor.current = null;
@@ -195,7 +202,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     } finally { setLoadingItem(false); }
   }, [lines, loc, toast]);
 
-  const loadNewItem = useCallback((item: CountNewItem | null, opts: { scannedCode?: string; qtyFrom?: number | null; atLoc?: string | null } = {}) => {
+  const loadNewItem = useCallback((item: CountNewItem | null, opts: { scannedCode?: string; qtyFrom?: number | null; atLoc?: string | null; draft?: NpDraft } = {}) => {
     const d = (item?.data ?? {}) as Record<string, unknown>;
     const f: Form = {
       name: s(item?.name), color: s(d.color), hardware: s(d.hardware), sizeL: s(d.size_l), sizeH: s(d.size_h), sizeT: s(d.size_t),
@@ -205,6 +212,8 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const prim = (item?.images ?? []).findIndex((im) => im.primary);
     setTarget({ kind: "new", item, scannedCode: opts.scannedCode ?? s(d.scanned_code) });
     setForm(f); setOrig(item ? f : EMPTY_FORM); setPhotos(ph);
+    const dr: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
+    setNp(dr); setNpOrig(dr);
     const pid = prim >= 0 ? ph[prim].id : ph[0]?.id ?? null;
     setPrimaryId(pid); setOrigPrimaryId(item ? pid : null);
     const at = opts.atLoc !== undefined ? opts.atLoc : loc;
@@ -264,7 +273,8 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     if (!target || saving || locked) return;
     if (!binReady) { toast.warning("ใส่ช่องเก็บก่อน หรือกด \"ยังไม่มีบนผัง\""); return; }
     if (!qtyValid) { toast.warning("ใส่จำนวนที่นับได้ (0 ขึ้นไป)"); return; }
-    if (target.kind === "new" && !form.name.trim()) { toast.warning("สินค้าใหม่ต้องมีชื่อ"); return; }
+    if (target.kind === "new" && !form.name.trim()) { toast.warning("สินค้าใหม่ต้องมีชื่อ (เลือกประเภท/สี แล้วชื่อขึ้นเอง หรือพิมพ์เอง)"); return; }
+    if (target.kind === "new" && invalidNumbers(np).length) { toast.warning("ขนาด/น้ำหนัก/ราคา ต้องเป็นตัวเลข 0 ขึ้นไป (ช่องที่ขอบแดง)"); return; }
     for (const [k, label] of [["price", "ราคา"], ["sizeL", "ขนาด (ยาว)"], ["sizeH", "ขนาด (สูง)"], ["sizeT", "ขนาด (หนา)"]] as const) {
       const n = numOrNull(form[k]); if (n != null && (!isFinite(n) || n < 0)) { toast.warning(`${label} ต้องเป็นตัวเลข 0 ขึ้นไป`); return; }
     }
@@ -276,7 +286,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (cur.kind === "new" && !cur.item) {
         newItemKeyRef.current ??= newClientKey();
         try {
-          const j = await post({ action: "save_new_item", count_id: session.id, client_key: newItemKeyRef.current, item: { name: form.name.trim(), data: newItemData(form, cur.scannedCode), images: [] } });
+          const j = await post({ action: "save_new_item", count_id: session.id, client_key: newItemKeyRef.current, item: { name: form.name.trim(), data: newItemData(form, cur.scannedCode, np), images: [] } });
           cur = { kind: "new", item: j.item as CountNewItem, scannedCode: cur.scannedCode };
           setTarget(cur);
         } catch (e) {
@@ -366,11 +376,12 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
         const ch = changedFields(orig, form);
         const imgs = allPhotos.filter((p) => p.status === "done" && p.key).map((p) => ({ key: p.key as string, primary: p.id === primaryId }));
         const imgsChanged = done.size > 0 || primaryId !== origPrimaryId;
-        if (Object.keys(ch).length || imgsChanged) {
+        const npCh = JSON.stringify(np) !== JSON.stringify(npOrig) ? 1 : 0;
+        if (Object.keys(ch).length || imgsChanged || npCh) {
           try {
-            const j = await post({ action: "save_new_item", item: { id: cur.item.id, name: form.name.trim(), data: newItemData(form, cur.scannedCode), images: imgs } });
+            const j = await post({ action: "save_new_item", item: { id: cur.item.id, name: form.name.trim(), data: newItemData(form, cur.scannedCode, np), images: imgs } });
             setTarget({ kind: "new", item: j.item as CountNewItem, scannedCode: cur.scannedCode });
-            salesChanged = Object.keys(ch).length; setOrigPrimaryId(primaryId);
+            salesChanged = Object.keys(ch).length + npCh; setOrigPrimaryId(primaryId); setNpOrig(np);
           } catch (e) { salesErr.push(e instanceof Error ? e.message : "บันทึกข้อมูลสินค้าใหม่ไม่สำเร็จ"); }
         }
       }
@@ -388,6 +399,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       if (allOk) {
         toast.success(`บันทึกแล้ว · ${cur.kind === "sku" ? cur.sku.code : cur.item?.temp_code ?? ""} = ${fmt(qtyNum as number)} ที่ ${binLabel(loc)}`);
         // ข้อเสนอ 1: ล้างแค่สินค้า · รอบ/คลัง/ช่องค้างไว้ · สแกนตัวถัดไปได้เลย
+        if (cur.kind === "new") { saveSticky(np); setLastNp(cloneForNewColor(np)); }
         resetItem();
       } else {
         feedback(false);
@@ -464,6 +476,8 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
               <div className="min-w-[200px] flex-1"><SkuPicker key={pickerKey} value={null} disabled={locked} placeholder="หรือค้นหาจากชื่อ / รหัส…" onChange={(v) => { if (v) guard(() => { void loadSku(v.id); }); }} /></div>
               <button type="button" disabled={locked} onClick={() => guard(() => loadNewItem(null, { scannedCode: notFound ?? undefined }))}
                 className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="plus" /> เพิ่มสินค้าใหม่</button>
+              {lastNp && <button type="button" disabled={locked} title="ใช้ค่าชิ้นล่าสุด (ประเภท ขนาด ร้าน แท็ก…) ล้างสีและรหัสให้ใส่ใหม่" onClick={() => guard(() => loadNewItem(null, { draft: lastNp }))}
+                className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="copy" /> อีกชิ้นแบบเดิม เปลี่ยนสี</button>}
             </div>
             {notFound && (
               <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -550,24 +564,40 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           )}
         </div>
 
-        {target && (
+        {target?.kind === "new" && (
           <div className="space-y-3">
-            {/* ข้อมูลขาย — มือถือพับได้ (ข้อเสนอ 2) */}
+            {/* ข้อมูลสินค้า (สินค้าใหม่) — ฟอร์มเต็ม session 2 */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="mb-2 text-sm font-medium text-slate-700">ข้อมูลสินค้า <span className="text-[11px] font-normal text-slate-400">เก็บไว้กับรหัสชั่วคราว จนกว่าหัวหน้าอนุมัติ</span></div>
+              <NewProductForm draft={np} onDraft={setNp} name={form.name} onName={(n) => setForm((f) => ({ ...f, name: n }))}
+                itemId={target.item?.id ?? null} tempCode={target.item?.temp_code ?? null} disabled={locked} dirty={unsaved} qty={qtyNum}
+                onOpenSku={(id) => guard(() => { void loadSku(id); })}
+                onOpenNewItem={(id) => { const n = newItems.find((x) => x.id === id); if (n) guard(() => loadNewItem(n)); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
+                onApproved={() => { resetItem(); void reload(); }} />
+              {target.item && !locked && (
+                <button type="button" onClick={() => setDelNewItem(true)} className="mt-3 text-xs text-red-600 hover:underline"><Icon name="trash" /> ลบสินค้าใหม่นี้ (ผลนับของมันจะถูกเอาออก · ย้อนกลับได้)</button>
+              )}
+            </div>
+          </div>
+        )}
+        {target?.kind === "sku" && (
+          <div className="space-y-3">
+            {/* ข้อมูลสินค้า — มือถือพับได้ (ข้อเสนอ 2) */}
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <button type="button" onClick={() => setSalesOpen((v) => !v)} className="flex w-full items-center justify-between text-left lg:pointer-events-none">
-                <span className="text-sm font-medium text-slate-700">ข้อมูลสำหรับขาย <span className="text-[11px] font-normal text-slate-400">{target.kind === "sku" ? "ดึงค่าเดิมมาให้แล้ว" : "เก็บไว้กับรหัสชั่วคราว"}</span></span>
+                <span className="text-sm font-medium text-slate-700">ข้อมูลสินค้า <span className="text-[11px] font-normal text-slate-400">ดึงค่าเดิมมาให้แล้ว</span></span>
                 <span className="text-xs text-slate-400 lg:hidden">{salesOpen ? "พับ" : "เปิด"}</span>
               </button>
               <div className={`${salesOpen ? "" : "hidden"} mt-2 space-y-2 lg:block`}>
                 {salesLocked && <div className="rounded bg-slate-50 px-2 py-1 text-[11px] text-slate-500">คุณไม่มีสิทธิ์แก้ข้อมูลสินค้า — ดูได้อย่างเดียว ส่งผลนับได้ตามปกติ</div>}
-                <label className="block"><span className="text-xs text-slate-500">ชื่อสินค้า{target.kind === "new" && " *"}</span>
+                <label className="block"><span className="text-xs text-slate-500">ชื่อสินค้า</span>
                   <input value={form.name} onChange={set("name")} disabled={salesLocked || locked} className={`${inputCls} mt-1`} /></label>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block"><span className="text-xs text-slate-500">ตัวเลือก / สีสินค้า</span><input value={form.color} onChange={set("color")} disabled={salesLocked || locked} className={`${inputCls} mt-1`} /></label>
                   <label className="block"><span className="text-xs text-slate-500">สีอะไหล่</span><input value={form.hardware} onChange={set("hardware")} disabled={salesLocked || locked} placeholder="ทอง / เงิน / รมดำ" className={`${inputCls} mt-1`} /></label>
                 </div>
                 <div>
-                  <span className="text-xs text-slate-500">ขนาด ยาว × สูง × หนา (ซม.) {target.kind === "sku" && <span className="ml-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">ใช้ร่วมทุกสีของรุ่นนี้</span>}</span>
+                  <span className="text-xs text-slate-500">ขนาด ยาว × สูง × หนา (ซม.) <span className="ml-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">ใช้ร่วมทุกสีของรุ่นนี้</span></span>
                   <div className="mt-1 grid grid-cols-3 gap-2">
                     <input inputMode="decimal" value={form.sizeL} onChange={set("sizeL")} disabled={salesLocked || locked} placeholder="ยาว" className={inputCls} />
                     <input inputMode="decimal" value={form.sizeH} onChange={set("sizeH")} disabled={salesLocked || locked} placeholder="สูง" className={inputCls} />
@@ -581,9 +611,6 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                 </div>
                 <label className="block"><span className="text-xs text-slate-500">รายละเอียด</span>
                   <textarea value={form.description} onChange={set("description")} disabled={salesLocked || locked} rows={3} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50" /></label>
-                {target.kind === "new" && target.item && !locked && (
-                  <button type="button" onClick={() => setDelNewItem(true)} className="text-xs text-red-600 hover:underline"><Icon name="trash" /> ลบสินค้าใหม่นี้ (ผลนับของมันจะถูกเอาออก · ย้อนกลับได้)</button>
-                )}
               </div>
             </div>
           </div>
@@ -600,7 +627,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
           {result.count !== "idle" && (
             <div className="mt-2 grid gap-1 text-[13px]">
               <PartLine label="ผลนับ" state={result.count} msg={result.countMsg} />
-              <PartLine label="ข้อมูลขาย" state={result.sales} msg={result.salesMsg} />
+              <PartLine label="ข้อมูลสินค้า" state={result.sales} msg={result.salesMsg} />
               <PartLine label="รูป" state={result.photos} msg={result.photosMsg} />
             </div>
           )}
@@ -631,12 +658,13 @@ function PartLine({ label, state, msg }: { label: string; state: PartState; msg?
   return <div className={cls}><Icon name={icon} /> {label}: {word}{msg ? ` — ${msg}` : ""}</div>;
 }
 
-function newItemData(f: Form, scannedCode?: string): Record<string, unknown> {
+function newItemData(f: Form, scannedCode?: string, np?: NpDraft): Record<string, unknown> {
   return {
     color: f.color.trim() || null, hardware: f.hardware.trim() || null,
     size_l: numOrNull(f.sizeL), size_h: numOrNull(f.sizeH), size_t: numOrNull(f.sizeT),
     uom_id: f.uomId || null, price: numOrNull(f.price), description: f.description.trim() || null,
     ...(scannedCode ? { scanned_code: scannedCode } : {}),
+    ...(np ? draftToData(np) : {}),   // ฟอร์มสินค้าใหม่ (ทับช่องเดิมที่ชื่อซ้ำ: color/size_l/uom_id/price)
   };
 }
 

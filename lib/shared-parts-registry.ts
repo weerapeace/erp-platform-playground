@@ -533,6 +533,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ห้ามสร้างหน่วยใหม่ที่ความหมายเดียวกับหน่วยเดิม (หลา/Yard) — ใส่เป็นชื่ออังกฤษ/ชื่ออื่นของหน่วยเดิม หรือกด \"รวมหน่วยซ้ำ\" ที่ /master/uoms",
   },
   {
+    key: "option-manager", label: "ตัวเลือก + จัดการตัวเลือก (แท็ก · ประเภท · สี · หน่วย)", code: "OptionPicker · OptionManagerModal · useOptions · bulkTag", category: "pick",
+    source: { path: "components/option-manager" },
+    what: "ช่องเลือกตัวเดียว/หลายตัว ค้นได้ · พิมพ์ชื่อใหม่ + Enter = สร้างทันที (เตือนชื่อคล้ายก่อน กันซ้ำ) · ป๊อป \"จัดการ\" เพิ่ม/เปลี่ยนชื่อ/รวมตัวซ้ำ (ย้ายสินค้าให้)/ลบเข้าถังขยะ (เตือนจำนวนสินค้าที่ใช้)/ตั้งสี/ตั้งรหัสนำหน้า SKU ของประเภท · ทุกการแก้ลง audit + ย้อนกลับได้ · ข้อมูลจริง: product_families (แท็ก/ประเภท) · erp_color_dictionary (สี) · uoms (หน่วย) ผ่าน /api/options",
+    when: "ฟอร์มที่ต้องเลือกแท็กสินค้า ประเภท สี หน่วย แล้วอยากให้เพิ่ม/แก้ตัวเลือกได้ในที่เดียว (ใช้ที่ฟอร์มสินค้าใหม่หน้านับสต๊อก)",
+    notWhen: "เลือกแท็กแบบไล่หมวดซ้าย-ขวา ใช้ tag-columns · กรองตารางด้วยแท็ก ใช้ tag-filter · แท็กคลังไฟล์ (asset_tags) ใช้ asset-tag-picker · เพิ่มหน่วยใหม่ทำที่ /master/uoms (ตัวนี้เลือก/รวม/เปลี่ยนชื่อหน่วยได้ แต่ไม่สร้างหน่วย)",
+    doc: "option-manager.md",
+    note: "สิทธิ์: สร้างใหม่ = products.edit · เปลี่ยนชื่อ/รวม/ลบ/ตั้งสี = products.options.manage (แอดมิน/ผู้จัดการ) · ประเภท = แท็กในกลุ่ม วัตถุดิบ / หมวดหมู่สินค้า",
+  },
+  {
     key: "real-employee-picker", label: "เลือกพนักงานจริง (HR)", code: "RealEmployeePicker", category: "pick",
     source: { path: "components/real-employee-picker" },
     what: "เลือกพนักงานจากตารางพนักงานจริงของ HR / เงินเดือน",
