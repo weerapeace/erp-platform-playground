@@ -563,19 +563,21 @@ export function AssetLibrary() {
             {t("อัปไฟล์ครั้งเดียว เก็บที่เดียว ค้น/แท็ก/จัดอัลบั้ม แล้วหยิบไปใช้ซ้ำได้ทุกที่", "Upload once, store once, search/tag/organize into albums, then reuse anywhere")} · {total} {t("ไฟล์", "files")}
           </p>
         </div>
-        <div className={`flex items-center gap-2 ${contentsView ? "hidden" : ""}`}>
+        {/* ช่องค้นหากลางโชว์ทุกหน้า (รวม Contents / Supabase / ไฟล์จากลูกค้า) · ปุ่มอื่นซ่อนในหน้าพวกนั้น */}
+        <div className="flex items-center gap-2">
           <div className="relative">
             <input
               value={search}
               onChange={(e) => { setSearch(e.target.value); setSuggestOpen(true); }}
               onFocus={() => setSuggestOpen(true)}
               onBlur={() => setSuggestOpen(false)}
-              onKeyDown={(e) => { if (e.key === "Enter") { setSuggestOpen(false); load(); } else if (e.key === "Escape") setSuggestOpen(false); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { setSuggestOpen(false); if (contentsView) setSource("all"); else load(); } else if (e.key === "Escape") setSuggestOpen(false); }}
               placeholder={t("ค้นหาทุกอย่าง: รหัส SKU · ชื่อ · แคปชั่น · แท็ก…", "Search everything: SKU code · name · caption · tag…")}
               className="w-56 sm:w-72 h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
-            {!trash && <SearchSuggest q={search} open={suggestOpen} onClose={() => setSuggestOpen(false)} onOpen={openSearchHit} onSeeAll={() => setSearchKind("")} />}
+            {!trash && <SearchSuggest q={search} open={suggestOpen} onClose={() => setSuggestOpen(false)} onOpen={openSearchHit} onSeeAll={() => { setSearchKind(""); if (contentsView) setSource("all"); }} />}
           </div>
+          <div className={`flex items-center gap-2 ${contentsView ? "hidden" : ""}`}>
           {source === "artwork" && can("assets.manage") && (
             <button onClick={() => setFileSortOpen(true)}
               title={t("ตั้งว่าโปรแกรมตัวแยกไฟล์ส่งไฟล์แต่ละนามสกุลไปคลัง / Google Drive / Z:", "Set where the File Sorter app sends each file type: library / Google Drive / Z:")}
@@ -612,6 +614,7 @@ export function AssetLibrary() {
             }}
             className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 whitespace-nowrap"
           >{source === "artwork" ? t("🎨 เพิ่ม Artwork", "🎨 Add Artwork") : source === "print" ? t("🖨 เพิ่มงานพิมพ์", "🖨 Add print job") : t("⬆ อัปโหลด", "⬆ Upload")}</button>
+          </div>
         </div>
       </div>
 
