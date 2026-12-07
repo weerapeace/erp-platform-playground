@@ -18,6 +18,9 @@ import { decidePublish, normalizePostPolicy, policyFor, CONFIRM_PHRASE, POST_POL
 import { writeAudit } from "@/lib/audit";
 import { viaLabel } from "@/lib/ai-connect-server";
 import { memoryAttachment } from "@/lib/assistant-memory-server";
+import { loadStorySettings, queueStory, resolveStorySettings, saveStorySettings, storyMedia, storyPreviewUrls, storyLink } from "@/lib/social-publish/story-server";
+import { sanitizeStorySettings, STORY_MAX_IMAGES, type StorySettings } from "@/lib/social-publish/story-overlay";
+import { loadDetail } from "@/lib/social-publish/post-build-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -99,6 +102,28 @@ export const SOCIAL_POST_TOOLS = [
     },
   },
   {
+    name: "publish_story",
+    title: "Post a Story to Facebook / Instagram (really posts)",
+    description: "Posts a Content Calendar post as a Facebook and/or Instagram Story (photos 1-5 in order, 1 minute apart), now or at a Thai time. The API can't add a clickable link sticker, so in mode \"auto\" the ERP draws a white bar near the bottom of each photo with text + a short shop link (default = the brand shop link of the product). mode \"manual\" = nothing is posted: at the time the user gets a bell + LINE message with the photo and link, posts it in the app themselves (with a real link sticker) and ticks it as posted in the web. ALWAYS call WITHOUT confirm first: the preview returns the settings, numbered photos, link options and preview_urls (the real rendered images — give them to the user). Same confirmation rules as publish_social_post (needs=\"confirm_phrase\" → the user types \"ยืนยันโพสต์\" themselves; needs=\"approval\" → confirm=true sends a request to the managers). Stories can't be deleted through the system (only in the app); queued ones can be cancelled with cancel_social_post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        content: { type: "string", description: "Content id, content number (CT-…), title words, product name or parent SKU code" },
+        platforms: { type: "array", items: { type: "string", enum: ["facebook", "instagram"] }, description: "Default both" },
+        text: { type: "string", description: "Text on the photo (max 80 chars). Omit = keep the saved text." },
+        link: { type: "string", description: "Shop for the link: shopee, website, lazada, tiktok, line_shopping · \"none\" = no link · or a full https link. Omit = saved/default shop link." },
+        images: { type: "array", items: { type: "number" }, description: "Photo numbers from the preview, in posting order (1-5). Omit = saved/first photo." },
+        position: { type: "number", description: "Vertical position of the white bar, 0.08 (top) – 0.92 (bottom). Default 0.84." },
+        mode: { type: "string", enum: ["auto", "manual"], description: "auto = the system posts · manual = remind the user to post it in the app" },
+        when: { type: "string", description: "Optional 'YYYY-MM-DDTHH:mm' Thai time. Omit = now." },
+        confirm: { type: "boolean", description: "true = really post/queue (only after the user agreed to the preview)" },
+        confirm_phrase: { type: "string", description: "What the user typed to confirm (must be \"ยืนยันโพสต์\" when needs=\"confirm_phrase\"). Never fill this yourself." },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "brand_hashtags",
     title: "Brand hashtag library",
     description: "The brand's saved hashtags (most used first) grouped by category, plus shared ones. Use when writing captions so hashtags match what the team already uses. Read only.",
@@ -132,9 +157,10 @@ export async function runSocialPostTool(ctx: AiConnectCtx, name: SocialPostToolN
   const q = str(args.content, 120);
   if (!q) return err("Say which content post (title, CT- number, product name or code).");
 
-  if (name === "check_post_readiness" || name === "publish_social_post") {
+  if (name === "check_post_readiness" || name === "publish_social_post" || name === "publish_story") {
     const picked = await resolveOne(ctx, q);
     if ("result" in picked) return picked.result;
+    if (name === "publish_story") return publishStory(ctx, picked, args);
     const wantRaw = Array.isArray(args.platforms) ? (args.platforms as unknown[]).map((p) => str(p, 30)).filter(Boolean) : [];
     if (name === "check_post_readiness") {
       const r = await loadReadiness(ctx.admin, picked.id, { platforms: wantRaw, userId: ctx.user.id });
@@ -302,6 +328,100 @@ async function publishSocialPost(ctx: AiConnectCtx, picked: Picked, wantRaw: str
       url: j.result_url, reason: j.last_error,
     })),
     erp_link: link(`/tasks/content-calendar?content=${picked.id}`),
+  });
+}
+
+/** publish_story — ตัวทำงานเดียวกับป๊อป "ลง Story" ในเว็บ (lib/social-publish/story-server) · สเปกโพสต์ทุกแพลตฟอร์ม รอบ 2 */
+async function publishStory(ctx: AiConnectCtx, picked: Picked, args: Record<string, unknown>): Promise<Result> {
+  if (!ctx.can("tasks.edit")) return err("This account can't post content (needs tasks.edit) — ask an admin.");
+  if (ctx.mode === "read") return err("This connection is read-only.");
+  const at = normalizePostWhen(args.when);
+  if (str(args.when) && !at) return err("That time isn't usable (format YYYY-MM-DDTHH:mm Thai time, at least 1 minute ahead, within 180 days). Ask the user again or leave it out.");
+  const plats = normalizePostPlatforms(args.platforms ?? []).filter((p) => p === "facebook" || p === "instagram");
+  if (!plats.length) return err("Stories go to Facebook and/or Instagram only.");
+
+  // ค่าที่บันทึกไว้ + สิ่งที่ผู้ใช้สั่งเปลี่ยน
+  const saved = await loadStorySettings(ctx.admin, picked.id);
+  const first = await resolveStorySettings(ctx.admin, picked.id, saved, { userId: ctx.user.id });
+  const images = first.images.filter((i) => i.type === "image" || i.type === "video");
+  const next: Record<string, unknown> = { ...first.settings };
+  if (typeof args.text === "string") next.text = args.text;
+  if (typeof args.position === "number") next.y = args.position;
+  if (args.mode === "auto" || args.mode === "manual") next.mode = args.mode;
+  const lk = str(args.link, 200);
+  if (lk) {
+    if (/^https?:\/\//i.test(lk)) { next.link_url = lk; next.link_platform = null; }
+    else { next.link_platform = lk === "none" ? "none" : lk.toLowerCase(); next.link_url = null; }
+  }
+  if (Array.isArray(args.images) && args.images.length) {
+    const nums = (args.images as unknown[]).map((n) => Math.round(Number(n))).filter((n) => n >= 1 && n <= images.length);
+    if (!nums.length) return err(`Photo numbers must be 1-${images.length} (see the preview list).`);
+    next.keys = [...new Set(nums)].slice(0, STORY_MAX_IMAGES).map((n) => images[n - 1].key);
+  }
+  const r = await resolveStorySettings(ctx.admin, picked.id, sanitizeStorySettings(next), { userId: ctx.user.id });
+  const st: StorySettings = r.settings;
+  if (!st.keys.length) return err(`This post has no photo or video yet — add one first: ${link(`/tasks/content-calendar?content=${picked.id}`)}`);
+  const manual = st.mode === "manual";
+  const webLink = storyLink(picked.id);
+
+  const { data: polRow } = await ctx.admin.from("ui_config").select("value").eq("key", POST_POLICY_KEY).maybeSingle();
+  const policy = normalizePostPolicy((polRow as { value?: unknown } | null)?.value);
+  const detail = await loadDetail(ctx.admin, picked.id);
+  const brandId = ((detail as Record<string, unknown> | null)?.brand_id as string | null) ?? null;
+  // โหมดกดเอง = แค่เตือนตัวเอง ไม่มีอะไรขึ้นเพจ → ตกลงครั้งเดียวพอ
+  const modes: Record<string, PostPolicyMode> = Object.fromEntries(plats.map((p) => [p, manual ? "auto" : policyFor(policy, brandId, p)]));
+  const canApprove = manual || (ctx.mode === "direct" && ctx.token.client !== "chatgpt" && ctx.can("tasks.approve"));
+  const decision = decidePublish({ modes, canApprove, confirm: args.confirm === true, phrase: args.confirm_phrase });
+  const needs = decision.kind === "off" ? "web" : !canApprove ? "approval" : Object.values(modes).includes("confirm") ? "confirm_phrase" : "yes";
+  const whenLabel = at ? `${manual ? "remind" : "queue"} for ${at.replace("T", " ")} (Thai time)` : manual ? "remind now" : "post now";
+
+  if (decision.kind === "off")
+    return json({ needs: "web", content: picked.label, note: `AI posting is turned off for ${decision.platforms.join(", ")} of this brand. Give the user web_link — they post the Story in the web.`, web_link: webLink });
+
+  if (decision.kind === "preview") {
+    return json({
+      preview: true, content: picked.label, brand: picked.brand, will: whenLabel, mode: st.mode, needs,
+      ask_user: needs === "confirm_phrase" ? `Show the preview images. To post, the user must type exactly "${CONFIRM_PHRASE}". Pass their words in confirm_phrase with confirm=true.`
+        : needs === "approval" ? "This account can't post directly. With confirm=true an approval request goes to the managers' bell."
+          : "Show the preview images and ask for a yes, then call again with confirm=true.",
+      platforms: plats, text: st.text, link: st.link_url, link_shop: st.link_platform, position: st.y,
+      photos_in_order: st.keys.map((k) => images.findIndex((i) => i.key === k) + 1),
+      all_photos: images.map((i, n) => ({ number: n + 1, type: i.type, label: i.label ?? null })),
+      link_options: r.linkOptions.map((o) => o.platform).concat("none"),
+      preview_urls: storyPreviewUrls(storyMedia(st, r.images)),
+      note: manual ? "Manual mode: nothing is posted — the user gets a bell + LINE reminder with the photo and link." : "The link on the photo can't be tapped (API limit) — viewers type it.",
+      warning: manual ? undefined : "Stories can't be deleted through the system once posted (only in the app).",
+      web_link: webLink,
+    });
+  }
+
+  const actor = { id: ctx.user.id, name: ctx.user.name };
+  if (decision.kind === "request") {
+    try {
+      await ctx.admin.rpc("erp_notify_for_event", {
+        p_event_type: "social_post.requested", p_entity_type: "creative_content", p_entity_id: picked.id, p_actor_id: ctx.user.id,
+        p_ctx: { label: `Story: ${picked.label}`, actor: ctx.user.name, via: viaLabel(ctx.token.client), platforms: plats.map((p) => `${POST_PLATFORM_TH[p as keyof typeof POST_PLATFORM_TH] ?? p} Story`).join(" + "), when: at ? `เวลา ${at.replace("T", " ")}` : "ทันที", link: `/tasks/content-calendar?content=${picked.id}&story=1` },
+      });
+    } catch { return err("Couldn't send the approval request. Try again, or give the user web_link."); }
+    await saveStorySettings(ctx.admin, picked.id, st, actor);
+    await writeAudit(ctx.admin, { action: "social_publish:requested", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { story: true, platforms: plats, at, via: viaLabel(ctx.token.client) } });
+    return json({ requested: true, say: "Sent to the managers' bell — they check the Story and post it in the web.", web_link: webLink });
+  }
+  if (decision.kind === "need_phrase")
+    return json({ needs: "confirm_phrase", posted: false, ask_user: `Not posted. The user has to type exactly "${CONFIRM_PHRASE}" themselves — pass it in confirm_phrase.` });
+
+  await saveStorySettings(ctx.admin, picked.id, st, actor);
+  const qr = await queueStory(ctx.admin, picked.id, { platforms: plats, settings: st, images: r.images, runAtIso: at ? thToUtc(at) : null, actor });
+  if ("error" in qr) return err(`Not posted: ${qr.error}`);
+  await writeAudit(ctx.admin, { action: "social_publish:ai", entityType: "creative_content", entityId: picked.id, actorId: actor.id, actorName: actor.name, metadata: { story: true, mode: st.mode, platforms: plats, at, via: viaLabel(ctx.token.client), job_ids: qr.jobs.map((j) => j.id) } });
+  const { data: after } = await ctx.admin.from("social_publish_jobs").select("id, platform, status, result_url, last_error, run_at").in("id", qr.jobs.map((j) => j.id));
+  const rows = (after ?? []) as { id: string; platform: string; status: string; result_url: string | null; last_error: string | null; run_at: string }[];
+  return json({
+    say: manual ? (at ? `Reminder set for ${at.replace("T", " ")} — bell + LINE with the photo and link.` : "Sent the photo + link to the user's bell/LINE — post it in the app, then tick it as posted.")
+      : at ? `Story queued for ${at.replace("T", " ")} (Thai time).` : "Story sent.",
+    results: rows.map((j) => ({ job_id: j.id, platform: j.platform, status: j.status, runs_at_thai: runAtTh(j.run_at), url: j.result_url, reason: j.last_error })),
+    undo: at ? "cancel_social_post cancels it before it runs." : undefined,
+    web_link: webLink,
   });
 }
 

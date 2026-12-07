@@ -61,10 +61,11 @@ export const MasterRecordDrawer = dynamic(() => import("@/components/master-crud
 // Content detail drawer — caption หลายแพลตฟอร์ม + คลัง hashtag + ลิงก์
 // ============================================================
 // หมายเหตุ: export ไว้เพราะ tasks/campaigns ฝังใช้ (.next/types route-export warning 1 จุด — ไม่กระทบ build)
-export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete, onDeleted, pushToast, autoPost }: {
+export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete, onDeleted, pushToast, autoPost, autoStory }: {
   contentId: string; brands: BrandOption[];
   /** เปิดป๊อปยืนยันโพสต์ให้เลยตอนโหลดเสร็จ (ลิงก์จากผู้ช่วยเสียง/LINE/Claude ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm) · คนกดโพสต์/ตั้งคิวเอง */
   autoPost?: { platforms: string[]; at?: string | null } | null;
+  autoStory?: boolean;   // ลิงก์ ?story=1 (เตือน Story แบบกดเอง) → เปิดป๊อป Story ให้
   onClose: () => void; onChanged: () => void; onDelete?: (c: ContentItem) => void;
   onDeleted?: (contentId: string) => void;   // ลบสำเร็จแล้ว → ให้ผู้เรียกจัดการต่อ (เช่น เอาการ์ดออกจากกระดาน)
   pushToast: (type: ToastVariant, m: string) => void;
@@ -619,6 +620,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const captionVars = useMemo(() => ({ ...sharedVars, short_links: shortMap }), [sharedVars, shortMap]);
   const latestCaptions = useMemo(() => Object.fromEntries(caps.map((c) => [c.platform, assembleCaption(c, pset[c.platform], templates, captionVars)])), [caps, pset, templates, captionVars]);
   // 🎙 ลิงก์สั่งโพสต์ (ผู้ช่วยเสียง/LINE/Claude) → เปิดป๊อปยืนยันให้ครั้งเดียว หลังโหลดแคปชั่น/แม่แบบเสร็จ (รอสั้น ๆ ให้ลิงก์สั้น/แม่แบบเข้าที่) · ไม่โพสต์เอง
+  const autoStoryDone = useRef(false);
+  useEffect(() => { if (autoStory && d && !autoStoryDone.current) { autoStoryDone.current = true; setStoryOpen(true); } }, [autoStory, d]);
   const latestCaptionsRef = useRef(latestCaptions); latestCaptionsRef.current = latestCaptions;
   const autoPostDone = useRef(false);
   const capsReady = !!d && caps.length > 0;
@@ -1007,7 +1010,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => setLineOpen(true)} title={t("ระบบร่างข้อความ+รูปให้ แล้วคัดลอกไปส่งเองใน LINE OA", "Draft text + images to send in LINE OA")}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100"><Icon value="i:message-circle" />{t("ร่าง LINE Broadcast", "Draft LINE broadcast")}</button>
-                  {(autoConnected("facebook") || autoConnected("instagram")) && <button type="button" onClick={() => setStoryOpen(true)}
+                  {(autoConnected("facebook") || autoConnected("instagram") || caps.some((c) => c.platform === "facebook" || c.platform === "instagram")) && <button type="button" onClick={() => setStoryOpen(true)}
                     className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-pink-200 bg-pink-50 px-3 text-xs font-medium text-pink-700 hover:bg-pink-100"><Icon value="i:device-mobile" />{t("ลง Story (Facebook + Instagram)", "Post Story (Facebook + Instagram)")}</button>}
                   {(["facebook", "instagram"] as const).filter((pp) => postStatus[`${pp}_story`] === "posted").map((pp) => (
                     <a key={pp} href={postedLinks[`${pp}_story`] || undefined} target="_blank" rel="noreferrer" className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] text-emerald-700">✓ {pp === "facebook" ? "FB" : "IG"} Story</a>

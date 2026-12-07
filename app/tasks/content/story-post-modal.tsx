@@ -1,21 +1,37 @@
 "use client";
 
 // ============================================================
-// 📲 ลง Story (Facebook + Instagram) — ปุ่มในลิ้นชักคอนเทนต์ (เจ้าของขอ 2026-11-20)
-//   ลง Story "เพิ่ม" จากโพสต์ปกติ: เลือกรูป/คลิป 1 ไฟล์ + ติ๊ก FB / IG → ลงทันที (Story ตั้งเวลาไม่ได้)
-//   ผลเก็บแยกที่ post_status["facebook_story" / "instagram_story"] → ไม่ทับสถานะโพสต์ปกติ
-//   ตัวยิงจริง = ของกลาง lib/social-publish/meta (format "story") ผ่าน publishToPlatform
-//   ⚠ ลงแล้วดึงกลับจากระบบไม่ได้ (ลบได้ในแอป FB/IG เท่านั้น) → ป๊อปนี้คือหน้ายืนยัน
+// 📲 ลง Story (Facebook + Instagram) — ปุ่มในลิ้นชักคอนเทนต์
+//   รอบ 2 สเปกโพสต์ทุกแพลตฟอร์ม (เจ้าของเลือกแบบ A + ข้อเสนอ 1, 2, 3, 4, 6 · 2026-12-07):
+//   · ข้อความ + ลิงก์สั้นบน "แถบขาวล่าง" (API ใส่สติกเกอร์ลิงก์ไม่ได้) · ลากขึ้น-ลงได้ (ข้อ 1)
+//   · ลิงก์ตั้งต้น = ลิงก์ร้านของแบรนด์ ย่อเป็นลิงก์สั้นให้เอง (ข้อ 2)
+//   · โหมด "กดเองในแอป" = ถึงเวลาเตือนกระดิ่ง + LINE พร้อมรูป/ลิงก์ แล้วติ๊ก "ลงแล้ว" (ข้อ 3)
+//   · ตั้งเวลาผ่านคิวเดียวกับโพสต์ปกติ ยกเลิกได้ในการ์ดคิว (ข้อ 4) · หลายรูปเรียงกัน 2-5 รูป (ข้อ 6)
+//   ตัวทำงาน = /api/social-publish/story → lib/social-publish/story-server (ตัวเดียวกับผู้ช่วย AI)
+//   ⚠ ลงแล้วระบบดึงกลับไม่ได้ (ลบได้ในแอป FB/IG เท่านั้น) → ป๊อปนี้คือหน้ายืนยัน
 // ============================================================
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
+import { ERPDateTime24 } from "@/components/form";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { publishToPlatform } from "../data";
+import { apiFetch } from "@/lib/api";
+import { displayLink, STORY_MAX_IMAGES, STORY_TEXT_MAX, DEFAULT_STORY_SETTINGS, type StorySettings } from "@/lib/social-publish/story-overlay";
+import { updateContent } from "../data";
 import type { PostImage } from "./post-confirm-modal";
 import { Icon } from "@/components/icon";
 
 type Plat = "facebook" | "instagram";
 const LABEL: Record<Plat, string> = { facebook: "Facebook", instagram: "Instagram" };
+const LINK_LABEL: Record<string, string> = { shopee: "Shopee", website: "เว็บไซต์", lazada: "Lazada", tiktok: "TikTok Shop", line_shopping: "LINE Shopping" };
+type LinkOpt = { platform: string; url: string };
+
+async function call(method: "GET" | "PUT" | "POST", body?: unknown, contentId?: string) {
+  const url = method === "GET" ? `/api/social-publish/story?content_id=${contentId}` : "/api/social-publish/story";
+  const res = await apiFetch(url, method === "GET" ? undefined : { method, body: JSON.stringify(body) });
+  const j = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown>; error?: string | null };
+  if (!res.ok || j.error) throw new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง");
+  return j.data ?? {};
+}
 
 export function StoryPostModal({ open, contentId, media, canPost, storyStatus, onClose, onDone, pushToast }: {
   open: boolean;
@@ -27,81 +43,245 @@ export function StoryPostModal({ open, contentId, media, canPost, storyStatus, o
   onDone: () => void;
   pushToast: (kind: "success" | "error" | "info", msg: string) => void;
 }) {
-  const [pick, setPick] = useState<string | null>(null);
+  const [s, setS] = useState<StorySettings>(DEFAULT_STORY_SETTINGS);
+  const [linkOpts, setLinkOpts] = useState<LinkOpt[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
   const [plats, setPlats] = useState<Record<Plat, boolean>>({ facebook: true, instagram: true });
+  const [when, setWhen] = useState<"now" | "later">("now");
+  const [runAt, setRunAt] = useState("");
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [status, setStatus] = useState<Record<string, string>>(storyStatus);
+  const frame = useRef<HTMLDivElement | null>(null);
+  const dragging = useRef(false);
+
   useEffect(() => {
     if (!open) return;
-    setPick(media[0]?.key ?? null); setErr(null);
+    setErr(null); setDirty(false); setWhen("now"); setRunAt(""); setStatus(storyStatus);
     setPlats({ facebook: canPost.facebook, instagram: canPost.instagram });
-  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
+    setLoading(true);
+    call("GET", undefined, contentId)
+      .then((d) => { setS(d.settings as StorySettings); setLinkOpts((d.link_options as LinkOpt[]) ?? []); setPreviews((d.preview_urls as string[]) ?? []); })
+      .catch((e) => setErr((e as Error).message))
+      .finally(() => setLoading(false));
+  }, [open, contentId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const patch = (p: Partial<StorySettings>) => { setS((x) => ({ ...x, ...p })); setDirty(true); };
   const chosen = (Object.keys(plats) as Plat[]).filter((p) => plats[p] && canPost[p]);
-  const m = media.find((x) => x.key === pick) ?? null;
+  const pickable = media;
+  const first = media.find((m) => m.key === s.keys[0]) ?? null;
+  const firstSrc = first ? (first.src ?? (first.key.startsWith("drive:") ? null : r2ImageUrl(first.key, 540))) : null;
+  const link = s.link_url ? displayLink(s.link_url) : "";
+  const manual = s.mode === "manual";
 
-  const submit = async () => {
-    if (!m) { setErr("เลือกรูปหรือคลิปที่จะลง Story ก่อน"); return; }
-    if (!chosen.length) { setErr("ติ๊กอย่างน้อย 1 แพลตฟอร์ม"); return; }
-    setBusy(true); setErr(null);
-    const ok: string[] = [], fail: string[] = [];
-    for (const p of chosen) {
-      try {
-        // ต้นฉบับบน Drive (ถ้ามี) ชัดกว่า · รูปย่อในระบบเป็นตัวสำรอง
-        await publishToPlatform(contentId, p, "", [{ key: m.original ?? m.key, type: m.type ?? "image", fallback: m.original ? m.key : null }], 0, "story", { extraStory: true });
-        ok.push(LABEL[p]);
-      } catch (e) { fail.push(`${LABEL[p]}: ${(e as Error).message}`); }
-    }
-    setBusy(false);
-    if (ok.length) pushToast("success", `ลง Story แล้ว: ${ok.join(" + ")}`);
-    if (fail.length) { setErr(fail.join(" · ")); onDone(); return; }
-    onDone(); onClose();
+  // เปลี่ยนลิงก์ → ให้เซิร์ฟเวอร์ย่อเป็นลิงก์สั้น (บันทึกค่าตั้งไปด้วย)
+  const changeLink = async (platform: string) => {
+    const next = { ...s, link_platform: platform, link_url: null };
+    setS(next); setBusy(true);
+    try { const d = await call("PUT", { content_id: contentId, settings: next }); setS(d.settings as StorySettings); setPreviews((d.preview_urls as string[]) ?? []); setDirty(false); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
   };
 
+  const toggleKey = (k: string) => {
+    if (s.keys.includes(k)) { if (s.keys.length > 1) patch({ keys: s.keys.filter((x) => x !== k) }); return; }
+    if (s.keys.length >= STORY_MAX_IMAGES) { setErr(`ลงได้สูงสุด ${STORY_MAX_IMAGES} รูปต่อครั้ง`); return; }
+    patch({ keys: [...s.keys, k] });
+  };
+  const move = (i: number, d: -1 | 1) => { const k = [...s.keys]; const j = i + d; if (j < 0 || j >= k.length) return; [k[i], k[j]] = [k[j], k[i]]; patch({ keys: k }); };
+
+  const setYFromPointer = (clientY: number) => {
+    const r = frame.current?.getBoundingClientRect(); if (!r) return;
+    const y = Math.min(0.92, Math.max(0.08, (clientY - r.top) / r.height));
+    patch({ y: Math.round(y * 1000) / 1000 });
+  };
+
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try { const d = await call("PUT", { content_id: contentId, settings: s }); setS(d.settings as StorySettings); setPreviews((d.preview_urls as string[]) ?? []); setDirty(false); pushToast("success", "บันทึกค่าตั้ง Story แล้ว"); return true; }
+    catch (e) { setErr((e as Error).message); return false; }
+    finally { setBusy(false); }
+  };
+
+  const openRealPreview = async () => {
+    if (dirty && !(await save())) return;
+    const url = previews[0]; if (url) window.open(url, "_blank", "noopener");
+  };
+
+  const submit = async () => {
+    if (!s.keys.length) { setErr("เลือกรูปหรือคลิปที่จะลง Story ก่อน"); return; }
+    if (!chosen.length) { setErr("ติ๊กอย่างน้อย 1 แพลตฟอร์ม"); return; }
+    let runIso: string | null = null;
+    if (when === "later") {
+      if (runAt.length < 16) { setErr("เลือกวันและเวลาที่จะลงก่อน"); return; }
+      const t = Date.parse(`${runAt}:00+07:00`);
+      if (!Number.isFinite(t) || t < Date.now() - 60_000) { setErr("เวลาที่เลือกผ่านไปแล้ว"); return; }
+      runIso = new Date(t).toISOString();
+    }
+    setBusy(true); setErr(null);
+    try {
+      const d = await call("POST", { content_id: contentId, settings: s, platforms: chosen, run_at: runIso });
+      const jobs = (d.jobs as { platform: string; status: string; last_error: string | null }[]) ?? [];
+      const failed = jobs.filter((j) => j.status === "failed");
+      if (runIso) pushToast("success", manual ? "ตั้งเตือนแล้ว — ถึงเวลาจะเด้งกระดิ่ง + LINE พร้อมรูปและลิงก์" : `ตั้งคิว Story แล้ว ${jobs.length} รายการ (ยกเลิกได้ในการ์ดคิวโพสต์)`);
+      else if (manual) pushToast("success", "ส่งรูป + ลิงก์ไปที่กระดิ่ง/LINE แล้ว — ลงในแอปเสร็จกด \"ลงแล้ว\"");
+      else if (!failed.length) pushToast("success", `ลง Story แล้ว: ${chosen.map((p) => LABEL[p]).join(" + ")}`);
+      onDone();
+      if (failed.length) { setErr(failed.map((j) => `${j.platform}: ${j.last_error ?? "ลงไม่สำเร็จ"}`).join(" · ")); return; }
+      if (!manual || runIso) onClose();
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const markPosted = async (p: Plat) => {
+    const next = { ...status, [`${p}_story`]: status[`${p}_story`] === "posted" ? "" : "posted" };
+    if (!next[`${p}_story`]) delete (next as Record<string, string>)[`${p}_story`];
+    setBusy(true);
+    try { await updateContent(contentId, { post_status: next }); setStatus(next); onDone(); pushToast("success", next[`${p}_story`] ? `ติ๊กว่าลง ${LABEL[p]} Story แล้ว` : "ยกเลิกติ๊กแล้ว"); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const submitLabel = busy ? "กำลังทำ…" : when === "later" ? (manual ? "ตั้งเตือน" : "ตั้งคิว Story") : manual ? "ส่งรูป + ลิงก์ให้ฉัน" : `ลง Story ${chosen.map((p) => LABEL[p]).join(" + ")}`;
+
   return (
-    <ERPModal open={open} onClose={onClose} size="md" title="ลง Story" closeOnBackdrop={!busy}
+    <ERPModal open={open} onClose={onClose} size="lg" title="ลง Story" closeOnBackdrop={!busy && !dirty}
       footer={<>
-        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
-        <button type="button" onClick={() => void submit()} disabled={busy} className="h-9 rounded-lg bg-pink-600 px-4 text-sm font-medium text-white hover:bg-pink-700 disabled:opacity-50">
-          {busy ? "กำลังลง…" : `ลง Story ${chosen.map((p) => LABEL[p]).join(" + ") || ""}`}
-        </button>
+        <button type="button" onClick={onClose} disabled={busy} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ปิด</button>
+        <button type="button" onClick={() => void save()} disabled={busy || loading || !dirty} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50 disabled:opacity-40">บันทึกค่าตั้ง</button>
+        <button type="button" onClick={() => void submit()} disabled={busy || loading || !media.length} className="h-9 rounded-lg bg-pink-600 px-4 text-sm font-medium text-white hover:bg-pink-700 disabled:opacity-50">{submitLabel}</button>
       </>}>
-      <div className="space-y-3 text-sm">
-        <div>
-          <div className="mb-1 text-xs font-medium text-slate-600">เลือกรูป / คลิป 1 ไฟล์ <span className="font-normal text-slate-400">(แนวตั้ง 9:16 สวยสุด · Story ไม่โชว์แคปชั่น ใส่ข้อความในรูปแทน)</span></div>
-          {media.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-4 text-center text-xs text-amber-700">ยังไม่มีรูปหรือคลิปในโพสต์นี้ — เพิ่มที่การ์ด "รูป/วิดีโอ" ก่อน</p>
-          ) : (
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-              {media.map((x) => {
-                const src = x.src ?? (x.key.startsWith("drive:") ? null : r2ImageUrl(x.key, 200));
+      {loading ? <p className="py-10 text-center text-sm text-slate-400">กำลังโหลด…</p> : (
+        <div className="grid gap-4 text-sm md:grid-cols-[220px_1fr]">
+          {/* ตัวอย่าง 9:16 — ลากแถบขาวขึ้น-ลงได้ */}
+          <div className="mx-auto w-[180px] md:w-full">
+            <div ref={frame}
+              className="relative aspect-[9/16] touch-none select-none overflow-hidden rounded-xl bg-slate-800"
+              onPointerMove={(e) => { if (dragging.current) setYFromPointer(e.clientY); }}
+              onPointerUp={() => { dragging.current = false; }} onPointerLeave={() => { dragging.current = false; }}>
+              {firstSrc && first?.type !== "video"
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={firstSrc} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
+                : <span className="absolute inset-0 flex items-center justify-center text-xs text-slate-300">{first?.type === "video" ? "คลิป (ไม่แปะข้อความ)" : "ยังไม่ได้เลือกรูป"}</span>}
+              {!manual && (s.text || link) && first?.type !== "video" && (
+                <div onPointerDown={(e) => { dragging.current = true; (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId); }}
+                  onPointerMove={(e) => { if (dragging.current) setYFromPointer(e.clientY); }}
+                  onPointerUp={() => { dragging.current = false; }}
+                  style={{ top: `${s.y * 100}%` }}
+                  className="absolute left-[5%] right-[5%] -translate-y-1/2 cursor-ns-resize rounded-md bg-white/95 px-2 py-1.5 text-center shadow"
+                  title="ลากขึ้น-ลงเพื่อย้ายตำแหน่ง">
+                  {s.text && <div className="text-[11px] font-medium leading-snug text-[#1f1f1f]">{s.text}</div>}
+                  {link && <div className="text-[10px] font-medium text-[#185FA5]">{link}</div>}
+                </div>
+              )}
+              {s.keys.length > 1 && <span className="absolute left-1.5 top-1.5 rounded-full bg-black/60 px-2 py-px text-[10px] text-white">1/{s.keys.length}</span>}
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+              <span>{manual ? "โหมดกดเอง ไม่แปะบนภาพ" : "ลากแถบขาวเพื่อย้าย"}</span>
+              {!manual && previews.length > 0 && <button type="button" onClick={() => void openRealPreview()} className="text-sky-700 hover:underline">ดูภาพจริง ↗</button>}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {/* โหมด */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+              {([["auto", "ระบบลงให้"], ["manual", "กดเองในแอป"]] as const).map(([v, t]) => (
+                <button key={v} type="button" onClick={() => patch({ mode: v })}
+                  className={`h-8 rounded-md text-sm ${s.mode === v ? "bg-white font-medium shadow-sm" : "text-slate-500"}`}>{t}</button>
+              ))}
+            </div>
+            <p className="-mt-1 text-[11px] text-slate-500">
+              {manual ? "ถึงเวลาระบบส่งรูป + ลิงก์ให้ทางกระดิ่งและ LINE → คุณลงในแอปเอง (ใส่สติกเกอร์ลิงก์กดได้) แล้วกลับมาติ๊ก \"ลงแล้ว\"" : "ระบบแปะข้อความ + ลิงก์สั้นบนภาพ แล้วลงให้อัตโนมัติ (ลิงก์บนภาพกดไม่ได้ คนดูพิมพ์ตามเอง)"}
+            </p>
+
+            {/* ข้อความ + ลิงก์ */}
+            <label className="block">
+              <span className="mb-1 flex justify-between text-xs font-medium text-slate-600">ข้อความบนภาพ <span className="font-normal text-slate-400">{s.text.length}/{STORY_TEXT_MAX}</span></span>
+              <input value={s.text} maxLength={STORY_TEXT_MAX} onChange={(e) => patch({ text: e.target.value })} placeholder="เช่น ลด 20% วันนี้วันเดียว"
+                className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-slate-600">ลิงก์</span>
+              <select value={s.link_platform ?? (linkOpts[0]?.platform ?? "none")} disabled={busy} onChange={(e) => void changeLink(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-200 px-2 text-sm">
+                {linkOpts.map((o) => <option key={o.platform} value={o.platform}>ร้าน {LINK_LABEL[o.platform] ?? o.platform}</option>)}
+                <option value="none">ไม่ใส่ลิงก์</option>
+              </select>
+              {link && <span className="mt-0.5 block text-[11px] text-sky-700">{link}</span>}
+              {!linkOpts.length && <span className="mt-0.5 block text-[11px] text-amber-700">สินค้าในโพสต์นี้ยังไม่มีลิงก์ร้าน</span>}
+            </label>
+
+            {/* รูป (เรียงลำดับ) */}
+            <div>
+              <div className="mb-1 text-xs font-medium text-slate-600">รูป / คลิป <span className="font-normal text-slate-400">(เลือกได้ 1-{STORY_MAX_IMAGES} · ลงเรียงตามเลข ห่างกันรูปละ 1 นาที)</span></div>
+              {media.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-4 text-center text-xs text-amber-700">ยังไม่มีรูปหรือคลิปในโพสต์นี้ — เพิ่มที่การ์ด &quot;รูป/วิดีโอ&quot; ก่อน</p>
+              ) : (
+                <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-6">
+                  {pickable.map((x) => {
+                    const src = x.src ?? (x.key.startsWith("drive:") ? null : r2ImageUrl(x.key, 200));
+                    const idx = s.keys.indexOf(x.key);
+                    return (
+                      <div key={x.key} className={`relative aspect-[9/16] overflow-hidden rounded-lg border-2 bg-slate-100 ${idx >= 0 ? "border-pink-500" : "border-transparent"}`}>
+                        <button type="button" onClick={() => toggleKey(x.key)} title={x.label ?? ""} className="absolute inset-0">
+                          {src && x.type !== "video"
+                            // eslint-disable-next-line @next/next/no-img-element
+                            ? <img src={src} alt="" className="h-full w-full object-cover" />
+                            : <span className="flex h-full items-center justify-center text-[10px] text-slate-500">{x.type === "video" ? <><Icon value="i:movie" className="mr-0.5" />คลิป</> : "Drive"}</span>}
+                        </button>
+                        {idx >= 0 && <span className="pointer-events-none absolute right-0.5 top-0.5 h-5 w-5 rounded-full bg-pink-600 text-center text-[11px] leading-5 text-white">{idx + 1}</span>}
+                        {idx >= 0 && s.keys.length > 1 && (
+                          <span className="absolute inset-x-0 bottom-0 flex justify-between bg-black/50">
+                            <button type="button" onClick={() => move(idx, -1)} disabled={idx === 0} className="px-1 text-xs text-white disabled:opacity-30" aria-label="เลื่อนขึ้นก่อน">‹</button>
+                            <button type="button" onClick={() => move(idx, 1)} disabled={idx === s.keys.length - 1} className="px-1 text-xs text-white disabled:opacity-30" aria-label="เลื่อนไปหลัง">›</button>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* แพลตฟอร์ม */}
+            <div className="space-y-1.5">
+              {(Object.keys(LABEL) as Plat[]).map((p) => {
+                const posted = status[`${p}_story`] === "posted";
                 return (
-                  <button key={x.key} type="button" onClick={() => setPick(x.key)} title={x.label ?? ""}
-                    className={`relative aspect-[9/16] overflow-hidden rounded-lg border-2 bg-slate-100 ${pick === x.key ? "border-pink-500" : "border-transparent hover:border-slate-300"}`}>
-                    {src && x.type !== "video"
-                      // eslint-disable-next-line @next/next/no-img-element
-                      ? <img src={src} alt="" className="h-full w-full object-cover" />
-                      : <span className="absolute inset-0 flex items-center justify-center text-xs text-slate-500">{x.type === "video" ? <><Icon value="i:movie" className="mr-1" />คลิป</> : "Drive"}</span>}
-                    {pick === x.key && <span className="absolute right-1 top-1 h-5 w-5 rounded-full bg-pink-600 text-center text-xs leading-5 text-white">✓</span>}
-                  </button>
+                  <div key={p} className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 ${canPost[p] || manual ? "border-slate-200" : "border-slate-100 bg-slate-50 text-slate-400"}`}>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={plats[p] && (canPost[p] || manual)} disabled={(!canPost[p] && !manual) || busy} onChange={(e) => setPlats((x) => ({ ...x, [p]: e.target.checked }))} />
+                      <span className="font-medium">{LABEL[p]} Story</span>
+                    </label>
+                    {posted && <span className="rounded-full bg-emerald-100 px-2 py-px text-[11px] text-emerald-700">ลง Story แล้ว</span>}
+                    {!canPost[p] && !manual && <span className="text-[11px]">ยังไม่ได้เชื่อม{p === "instagram" ? " IG กับเพจ" : "เพจ"}ของแบรนด์นี้</span>}
+                    {manual && (
+                      <button type="button" onClick={() => void markPosted(p)} disabled={busy}
+                        className={`ml-auto h-7 rounded-md border px-2 text-xs ${posted ? "border-emerald-300 text-emerald-700" : "border-slate-200 hover:bg-slate-50"}`}>
+                        {posted ? "✓ ลงแล้ว (กดยกเลิก)" : "ติ๊กว่าลงแล้ว"}
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
-          )}
+
+            {/* เวลา */}
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5"><input type="radio" checked={when === "now"} onChange={() => setWhen("now")} /> {manual ? "ส่งให้เลย" : "ลงเลย"}</label>
+              <label className="flex items-center gap-1.5"><input type="radio" checked={when === "later"} onChange={() => setWhen("later")} /> ตั้งเวลา</label>
+              {when === "later" && <ERPDateTime24 value={runAt} onChange={setRunAt} />}
+            </div>
+
+            <p className="text-[11px] text-slate-400">
+              {manual ? "โหมดกดเอง: ระบบไม่ได้ลงให้ — แค่เตือนพร้อมรูปและลิงก์" : "ลงแล้วระบบดึงกลับไม่ได้ ถ้าจะลบต้องลบในแอป Facebook / Instagram · Story อยู่ 24 ชม. · ตั้งเวลาแล้วยกเลิกได้ในการ์ดคิวโพสต์"}
+            </p>
+            {err && <p className="text-sm text-rose-600">{err}</p>}
+          </div>
         </div>
-        <div className="space-y-1.5">
-          {(Object.keys(LABEL) as Plat[]).map((p) => (
-            <label key={p} className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${canPost[p] ? "border-slate-200" : "border-slate-100 bg-slate-50 text-slate-400"}`}>
-              <input type="checkbox" checked={plats[p] && canPost[p]} disabled={!canPost[p] || busy} onChange={(e) => setPlats((s) => ({ ...s, [p]: e.target.checked }))} />
-              <span className="font-medium">{LABEL[p]} Story</span>
-              {storyStatus[`${p}_story`] === "posted" && <span className="rounded-full bg-emerald-100 px-2 py-px text-[11px] text-emerald-700">เคยลง Story แล้ว</span>}
-              {!canPost[p] && <span className="ml-auto text-[11px]">ยังไม่ได้เชื่อม{p === "instagram" ? " IG กับเพจ" : "เพจ"}ของแบรนด์นี้</span>}
-            </label>
-          ))}
-        </div>
-        <p className="text-[11px] text-slate-400">ลงทันที (Story ตั้งเวลาไม่ได้) · ลงแล้วระบบดึงกลับไม่ได้ ถ้าจะลบต้องลบในแอป Facebook / Instagram · Story อยู่ 24 ชม.</p>
-        {err && <p className="text-sm text-rose-600">{err}</p>}
-      </div>
+      )}
     </ERPModal>
   );
 }

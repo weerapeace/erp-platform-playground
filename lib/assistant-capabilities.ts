@@ -53,6 +53,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   social_posts_today: { topic: "design", label: "วันนี้โพสต์อะไรไปแล้ว", example: "วันนี้ลงอะไรไปแล้วบ้าง" },
   check_post_readiness: { topic: "design", label: "เช็คความพร้อมก่อนโพสต์ (ขาดอะไร + ข้อความที่จะโพสต์จริง)", example: "โพสต์ Ma tote พร้อมลงไอจีหรือยัง" },
   publish_social_post: { topic: "design", label: "โพสต์ Facebook/Instagram จริง (ดูตัวอย่างก่อน · พิมพ์ “ยืนยันโพสต์” · พนักงาน = ส่งขออนุมัติ)", example: "โพสต์ Ma tote ลงเฟซเลย", perm: "tasks.edit" },
+  publish_story: { topic: "design", label: "ลง Story Facebook/Instagram (ข้อความ + ลิงก์สั้นบนภาพ · หลายรูป · ตั้งเวลา · โหมดกดเองในแอป)", example: "ลง Story Ma tote พร้อมลิงก์ Shopee พรุ่งนี้ 2 ทุ่ม", perm: "tasks.edit" },
   brand_hashtags: { topic: "design", label: "ดูแฮชแท็กที่แบรนด์ใช้บ่อย", example: "แฮชแท็ก JEAN10 ที่ใช้บ่อย" },
   cancel_social_post: { topic: "undo", label: "ยกเลิกคิวโพสต์ที่ยังไม่ถึงเวลา", example: "ยกเลิกคิวโพสต์ Ma tote", perm: "tasks.edit" },
   list_content_albums: { topic: "design", label: "ดูอัลบั้มคอนเทนต์", example: "อัลบั้มคอนเทนต์ JEAN10" },

@@ -665,6 +665,33 @@
     ]
    }
   },
+  "publish_story": {
+   "params": [
+    "confirm",
+    "confirm_phrase",
+    "content",
+    "images",
+    "link",
+    "mode",
+    "platforms",
+    "position",
+    "text",
+    "when"
+   ],
+   "required": [
+    "content"
+   ],
+   "enums": {
+    "platforms": [
+     "facebook",
+     "instagram"
+    ],
+    "mode": [
+     "auto",
+     "manual"
+    ]
+   }
+  },
   "recall_memories": {
    "params": [
     "brand",

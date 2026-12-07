@@ -11,7 +11,8 @@ import { bellAllowed } from "@/lib/bell-switch";
 import { enqueueDiscordEvent } from "@/lib/discord-events-server";
 import { appBaseUrl } from "@/lib/app-url";
 import { checkMetaReady, finalizeIgReel, normalizeMedia, publishMeta, setContentPostStatus, type Actor } from "./meta";
-import type { PostMedia } from "./media";
+import { platformMediaUrl, type PostMedia } from "./media";
+import { loadLineConfig, linePush, lineText, type LineMessage } from "@/lib/line-send";
 
 export type JobStatus = "queued" | "running" | "processing" | "posted" | "failed" | "cancelled";
 export type PublishJob = {
@@ -25,7 +26,13 @@ export const ACTIVE_STATUSES: JobStatus[] = ["queued", "running", "processing"];
 const STALE_RUNNING_MIN = 15;     // running ค้างนานเกินนี้ = ตัวเดินพังกลางทาง
 const PROCESSING_GIVE_UP_MIN = 60; // IG ประมวลผลวิดีโอนานเกินนี้ = ถือว่าล้ม
 const SYSTEM: Actor = { id: null, name: "ระบบ (คิวโพสต์)" };
-const PLATFORM_TH: Record<string, string> = { facebook: "Facebook", instagram: "Instagram" };
+const PLATFORM_TH: Record<string, string> = { facebook: "Facebook", instagram: "Instagram", facebook_story: "Facebook Story", instagram_story: "Instagram Story" };
+
+// ── Story (รอบ 2) ── งาน platform "facebook_story"/"instagram_story" = ลง Story (ผลเก็บ post_status คีย์เดียวกัน ไม่ทับโพสต์ปกติ)
+//   ลงหลายภาพต่อกันได้ (หลายงานของแพลตฟอร์มเดียวกัน เวลาห่างกันทีละนาที) · format "story_manual" = ไม่ยิง แต่เตือนคนตั้งให้ไปลงเองในแอป
+export const isStoryPlatform = (p: string) => /^(facebook|instagram)_story$/.test(p);
+export const storyBase = (p: string) => p.replace(/_story$/, "");
+export const STORY_MANUAL_FORMAT = "story_manual";
 
 /** ตั้งคิวหลายแพลตฟอร์มของคอนเทนต์เดียว — ตรวจครบก่อน (ไม่ผ่านสักอัน = ไม่ตั้งเลย) · คิวเดิมของแพลตฟอร์มเดียวกันถูกแทน */
 export async function enqueueJobs(admin: SupabaseClient, contentId: string, items: EnqueueItem[], actor: Actor): Promise<{ jobs: PublishJob[] } | { error: string }> {
@@ -34,12 +41,15 @@ export async function enqueueJobs(admin: SupabaseClient, contentId: string, item
   const rows: Record<string, unknown>[] = [];
   for (const it of items) {
     const platform = (it.platform ?? "").trim();
-    if (seen.has(platform)) return { error: `เลือก ${platform} ซ้ำ` };
+    const story = isStoryPlatform(platform);
+    if (seen.has(platform) && !story) return { error: `เลือก ${platform} ซ้ำ` };
+    const format = story ? ((it.format ?? "").trim() === STORY_MANUAL_FORMAT ? STORY_MANUAL_FORMAT : "story") : ((it.format ?? "").trim() || null);
+    if (!seen.has(platform) && format !== STORY_MANUAL_FORMAT) {   // กดเองในแอป = ไม่ต้องเชื่อมเพจ
+      const notReady = await checkMetaReady(admin, contentId, story ? storyBase(platform) : platform);
+      if (notReady) return { error: notReady };
+    }
     seen.add(platform);
-    const notReady = await checkMetaReady(admin, contentId, platform);
-    if (notReady) return { error: notReady };
-    const format = (it.format ?? "").trim() || null;
-    const nm = normalizeMedia(format ?? "", it.media ?? []);
+    const nm = normalizeMedia(story ? "story" : (format ?? ""), it.media ?? []);
     if ("error" in nm) return { error: `${PLATFORM_TH[platform] ?? platform}: ${nm.error}` };
     const t = Date.parse(it.run_at);
     if (!Number.isFinite(t)) return { error: "เวลาโพสต์ไม่ถูกต้อง" };
@@ -80,7 +90,7 @@ export async function retryJob(admin: SupabaseClient, id: string, actor: Actor, 
   const job = data as PublishJob | null;
   if (!job) return { error: "ไม่พบคิวนี้" };
   if (job.status !== "failed") return { error: "ลองใหม่ได้เฉพาะคิวที่ล้ม" };
-  const notReady = await checkMetaReady(admin, job.content_id, job.platform);
+  const notReady = job.format === STORY_MANUAL_FORMAT ? null : await checkMetaReady(admin, job.content_id, isStoryPlatform(job.platform) ? storyBase(job.platform) : job.platform);
   if (notReady) return { error: notReady };
   const t = runAt ? Date.parse(runAt) : Date.now();
   const { data: upd, error } = await admin.from("social_publish_jobs")
@@ -129,6 +139,35 @@ async function failJob(admin: SupabaseClient, job: PublishJob, message: string):
   }
 }
 
+/** Story กดเอง: ถึงเวลา → กระดิ่ง (กฎ social_story.manual_due) + LINE ส่วนตัวถ้าผูกไว้ · พลาดไม่ขวางคิว */
+async function remindManualStory(admin: SupabaseClient, job: PublishJob): Promise<void> {
+  if (!job.created_by) return;
+  const { data: c } = await admin.from("erp_creative_content").select("title, content_no, story_settings").eq("id", job.content_id).maybeSingle();
+  const row = (c ?? {}) as { title?: string | null; content_no?: string | null; story_settings?: { link_url?: string | null } | null };
+  const label = row.title || row.content_no || "คอนเทนต์";
+  const link = row.story_settings?.link_url ?? "-";
+  const open = `/tasks/content-calendar?content=${job.content_id}&story=1`;
+  const img = (job.media ?? [])[0];
+  try {
+    await admin.rpc("erp_notify_for_event", { p_event_type: "social_story.manual_due", p_entity_type: "creative_content", p_entity_id: job.content_id, p_actor_id: null,
+      p_ctx: { label, platforms: PLATFORM_TH[job.platform] ?? job.platform, link, open, mentioned_user_ids: [job.created_by] } });
+  } catch { /* กระดิ่งล้มไม่ขวาง */ }
+  try {
+    const { data: me } = await admin.from("user_profiles").select("line_user_id").eq("id", job.created_by).maybeSingle();
+    const lineId = (me as { line_user_id?: string | null } | null)?.line_user_id;
+    if (lineId) {
+      const cfg = await loadLineConfig(admin);
+      const imgUrl = img ? platformMediaUrl(img) : null;
+      if (cfg.token) await linePush(cfg, { to: lineId, messages: [
+        lineText(`ถึงเวลาลง ${PLATFORM_TH[job.platform] ?? job.platform}: ${label}
+ลิงก์ใส่สติกเกอร์: ${link}
+ลงแล้วกดติ๊กที่นี่: ${appBaseUrl()}${open}`),
+        ...(imgUrl ? [{ type: "image", originalContentUrl: imgUrl, previewImageUrl: imgUrl } as LineMessage] : []),
+      ] });
+    }
+  } catch { /* LINE ล้มไม่ขวาง */ }
+}
+
 /** ตัวเดินคิว (เรียกจาก cron) — งานที่ถึงเวลา + งาน IG ที่รอประมวลผล · ทีละ ≤ limit งาน */
 export async function runDueJobs(admin: SupabaseClient, limit = 5): Promise<{ claimed: number; results: { id: string; platform: string; outcome: string; error?: string }[] }> {
   // 1) running ค้าง = ตัวเดินรอบก่อนพังกลางทาง → ไม่ยิงซ้ำเอง (อาจโพสต์ไปแล้ว) ให้คนเช็กแล้วกดลองใหม่
@@ -158,8 +197,17 @@ export async function runDueJobs(admin: SupabaseClient, limit = 5): Promise<{ cl
         } else { await failJob(admin, job, res.error); results.push({ id: job.id, platform: job.platform, outcome: "failed", error: res.error }); }
         continue;
       }
-      // ถึงเวลา → ยิง
-      const res = await publishMeta(admin, { contentId: job.content_id, platform: job.platform, caption: job.caption_text, media: job.media ?? [], format: job.format, actor: SYSTEM, via: "queue" });
+      // Story โหมดกดเอง → เตือนคนตั้ง (กระดิ่ง + LINE) แทนการโพสต์
+      if (job.format === STORY_MANUAL_FORMAT) {
+        await remindManualStory(admin, job);
+        await admin.from("social_publish_jobs").update({ status: "posted", last_error: null, posted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", job.id);
+        await setContentPostStatus(admin, job.content_id, job.platform, null, ["scheduled"]);
+        results.push({ id: job.id, platform: job.platform, outcome: "reminded" });
+        continue;
+      }
+      // ถึงเวลา → ยิง (Story = แพลตฟอร์มหลัก + รูปแบบ story · ผลเก็บคีย์ _story)
+      const story = isStoryPlatform(job.platform);
+      const res = await publishMeta(admin, { contentId: job.content_id, platform: story ? storyBase(job.platform) : job.platform, caption: job.caption_text, media: job.media ?? [], format: story ? "story" : job.format, actor: SYSTEM, via: "queue", ...(story ? { statusKey: job.platform } : {}) });
       if (!res.ok) { await failJob(admin, job, res.error); results.push({ id: job.id, platform: job.platform, outcome: "failed", error: res.error }); continue; }
       if (res.state === "processing") {
         await admin.from("social_publish_jobs").update({ status: "processing", remote_id: res.creationId, updated_at: new Date().toISOString() }).eq("id", job.id);

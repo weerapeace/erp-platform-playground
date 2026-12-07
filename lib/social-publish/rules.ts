@@ -5,6 +5,7 @@
 // ============================================================
 import type { PostMedia } from "./media";
 import { sanitizeFit } from "./fit";
+import { sanitizeOverlay } from "./story-overlay";
 
 const label = (platform: string) => (platform === "instagram" ? "Instagram" : "Facebook");
 
@@ -15,7 +16,8 @@ export function normalizeMedia(format: string, input: PostMedia[]): { media: Pos
     const type = m.type === "video" ? "video" : "image";
     const fit = type === "image" ? sanitizeFit(m.fit) : null;
     const fallback = type === "image" && typeof m.fallback === "string" && /^[a-zA-Z0-9._/-]+$/.test(m.fallback) ? m.fallback : null;
-    return { key: m.key, type, ...(fit ? { fit } : {}), ...(fallback ? { fallback } : {}) };
+    const overlay = type === "image" ? sanitizeOverlay(m.overlay) : null;
+    return { key: m.key, type, ...(fit ? { fit } : {}), ...(fallback ? { fallback } : {}), ...(overlay ? { overlay } : {}) };
   });
   if (format === "story" && media.length === 0) return { error: "Story นี้ยังไม่มีไฟล์ (รูปหรือวิดีโอ) — ใส่ไฟล์ก่อนแล้วค่อยโพสต์" };
   if (format === "story") media = media.slice(0, 1);   // Story = 1 ชิ้นต่อครั้ง

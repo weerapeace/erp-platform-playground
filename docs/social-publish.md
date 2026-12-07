@@ -86,3 +86,17 @@ pg_cron ทุก 5 นาที (เรียกเว็บเฉพาะต�
   - คนอื่น → ส่งคำขอเข้ากระดิ่ง (กฎแจ้งเตือน `social_post.requested` → admin + manager · แก้คนรับได้ที่หน้ากฎแจ้งเตือน) ลิงก์เปิดป๊อปยืนยันโพสต์ให้หัวหน้ากดเอง
 - **แจ้ง Discord** เรื่องที่ 11 `social_post_failed` — คิวโพสต์ล้ม (รวมการเชื่อมต่อหมดอายุ) · เปิด/เลือกห้องที่ `/admin/discord`
 - ย้อนกลับ: คิวที่ยังไม่ถึงเวลา = `cancel_social_post` · โพสต์ Instagram ที่ขึ้นแล้วลบ/แก้ผ่านระบบไม่ได้ (บอกในตัวอย่างก่อนโพสต์) · แก้/ลบโพสต์ Facebook ที่ขึ้นแล้วผ่าน AI = ยกไปรอบ 5
+
+## รอบ 2 — Story ผ่าน AI + ข้อความ/ลิงก์บนภาพ (2026-12-07)
+
+ทำไม: API ของ Meta ใส่ "สติกเกอร์ลิงก์" ใน Story ไม่ได้ → วาดแถบขาวล่าง (แบบ A) มีข้อความ + ลิงก์สั้นลงบนภาพแทน แล้วลงอัตโนมัติ
+
+- ค่าตั้งต่อคอนเทนต์ = `erp_creative_content.story_settings` (`StorySettings`: text · link_platform/link_url · y · mode auto/manual · keys 1-5 รูป)
+- ของกลาง pure = `lib/social-publish/story-overlay.ts` (sanitize · overlayQuery · overlaySvg · wrapText ไทย)
+- ตัวทำงานเซิร์ฟเวอร์ = `lib/social-publish/story-server.ts` (ลิงก์ตั้งต้น = ลิงก์ร้านของสินค้า → ย่อด้วย `ensureShortLinks` · `queueStory` ตั้งคิวรูปละ 1 นาที)
+- ตัววาดภาพ = `/api/post-image?...&ot=ข้อความ&ol=ลิงก์&oy=0.84` (ภาพ 9:16 พื้นเบลอ · ฟอนต์ไทย Prompt โหลดลง /tmp ผ่าน `story-font-server.ts`)
+- คิว: แพลตฟอร์ม `facebook_story` / `instagram_story` ใช้คิวเดียวกับโพสต์ปกติ (ยกเลิกได้) · format `story_manual` = โหมดกดเอง → ถึงเวลาเด้งกระดิ่ง (`social_story.manual_due`) + LINE รูป/ลิงก์ ให้ผู้สร้าง แล้วผู้ใช้ติ๊ก "ลงแล้ว" ในป๊อป
+- หน้าเว็บ = ป๊อป "ลง Story" ในลิ้นชักคอนเทนต์ (`app/tasks/content/story-post-modal.tsx`) · ลิงก์ `?content=<id>&story=1` เปิดป๊อปให้เลย
+- API = `/api/social-publish/story` (GET ดู/PUT บันทึก/POST ลงหรือตั้งคิว)
+- ผู้ช่วย AI = เครื่องมือ `publish_story` (ดูตัวอย่างก่อนเสมอ · กติกายืนยันเหมือน `publish_social_post` · โหมดกดเอง = ตกลงครั้งเดียว)
+- ⚠ ลง Story แล้วดึงกลับจากระบบไม่ได้ (ลบในแอปเท่านั้น) · ลิงก์บนภาพกดไม่ได้ คนดูต้องพิมพ์ตาม

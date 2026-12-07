@@ -8,6 +8,7 @@
  * - &w=<px> = ย่อผลลัพธ์ (ตัวอย่างในป๊อปโพสต์ · ไม่ใส่ = 2048)
  * - &meta=1 = คืน JSON { width, height, bytes, original } ขนาดไฟล์จริง (Drive = ต้นฉบับ อ่านจาก Drive โดยไม่โหลดไฟล์)
  * - &fb=<r2 key> = รูปสำรอง (รูปย่อในระบบ) — ต้นฉบับบน Drive โหลด/แปลงไม่ได้ (เช่น HEIC) → ใช้ตัวนี้แทน โพสต์ไม่ล้ม
+ * - &ot=<ข้อความ>&ol=<ลิงก์>&oy=<0-1> = วางข้อความ + ลิงก์บนภาพ Story (แบบ A กล่องขาว · lib/social-publish/story-overlay) · ไม่ได้ส่ง fit = เติมขอบเบลอเป็น 9:16 ให้เอง
  * - รูปบน Google Drive ดึงตรงจาก Drive ตอนแพลตฟอร์มขอ (ไม่ก็อปลง R2)
  * - ไม่ต้องล็อกอิน (เซิร์ฟเวอร์ Meta เรียก) — ปลอดภัยเท่า "ต้องรู้ key" เหมือน /api/r2-image และ /api/drive-video
  */
@@ -15,6 +16,8 @@ import { NextRequest } from "next/server";
 import { isSafeR2Key, r2GetObject } from "@/lib/r2";
 import { driveConfigured, driveDownloadFile, driveImageSize } from "@/lib/google-drive";
 import { parseFitQuery, fitTargetRatio, padBox, cropBox } from "@/lib/social-publish/fit";
+import { overlaySvg, parseOverlayQuery } from "@/lib/social-publish/story-overlay";
+import { ensureStoryFont, STORY_FONT_FAMILY } from "@/lib/social-publish/story-font-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -74,7 +77,9 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
   try { src = await loadBytes(k); } catch (e) { return bad(`โหลดรูปไม่สำเร็จ: ${(e as Error).message}`, 502); }
   if (src instanceof Response) return src;
 
-  const fit = parseFitQuery(sp);
+  const ov = sp.get("meta") === "1" ? null : parseOverlayQuery(sp);
+  const fit = parseFitQuery(sp) ?? (ov ? { mode: "pad" as const, ratio: 9 / 16, bg: "blur" } : null);
+  if (ov) await ensureStoryFont();
   const maxW = Math.min(MAX_W, Math.max(200, Number(sp.get("w")) || MAX_W));
   let out: Uint8Array = src.bytes; let ct = src.type || "image/jpeg";
   try {
@@ -86,7 +91,7 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
 
     const target = fit && W0 && H0 ? fitTargetRatio(W0 / H0, fit) : null;
     // ไม่ต้องปรับ + JPEG อยู่แล้ว + ไม่เกินขนาด + ไม่ต้องหมุน → ส่งไฟล์เดิมเป๊ะ (ไม่บีบอัดซ้ำ คมเท่าต้นฉบับในระบบ)
-    const keep = !target && meta.format === "jpeg" && (meta.width ?? 0) <= maxW && (!meta.orientation || meta.orientation === 1);
+    const keep = !ov && !target && meta.format === "jpeg" && (meta.width ?? 0) <= maxW && (!meta.orientation || meta.orientation === 1);
     if (!keep) {
       const rotated = await sharp(src.bytes).rotate().toBuffer({ resolveWithObject: true });
       let buf: Buffer = rotated.data; const W = rotated.info.width, H = rotated.info.height;
@@ -101,6 +106,12 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
             : await sharp({ create: { width: g.width, height: g.height, channels: 3, background: bgColor(fit.bg) } }).jpeg().toBuffer();
           buf = await sharp(bgBuf).composite([{ input: buf, left: g.left, top: g.top }]).toBuffer();
         }
+      }
+      if (ov) {
+        // วางกล่องข้อความหลังปรับสัดส่วนแล้ว (ตำแหน่งเทียบกับภาพที่โพสต์จริง)
+        const m2 = await sharp(buf).metadata();
+        const W2 = m2.width ?? 1080, H2 = m2.height ?? 1920;
+        buf = await sharp(buf).composite([{ input: Buffer.from(overlaySvg(W2, H2, ov, STORY_FONT_FAMILY)), left: 0, top: 0 }]).toBuffer();
       }
       out = new Uint8Array(await sharp(buf).resize({ width: maxW, withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 92, mozjpeg: true }).toBuffer());
     }

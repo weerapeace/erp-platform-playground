@@ -306,6 +306,7 @@ export function ContentCalendarView() {
     try { const u = new URL(window.location.href); if (m !== "content") u.searchParams.set("cal", m); else u.searchParams.delete("cal"); window.history.replaceState(null, "", u.toString()); } catch { /* noop */ }
   };
   const [detail, setDetail] = useState<{ kind: CalMode; id: string } | null>(null);
+  const [autoStory, setAutoStory] = useState(false);   // ?story=1 → เปิดป๊อป Story (เตือน Story แบบกดเอง)
   const [autoPost, setAutoPost] = useState<PostIntent | null>(null);   // ลิงก์สั่งโพสต์ ?post=&at= (ครั้งเดียวต่อการเปิด)
   const [albumOpen, setAlbumOpen] = useState<string | null>(null);   // ป๊อปอัลบั้ม (กดในกล่อง "อัลบั้มรอลง")
   const [brandFilter, setBrandFilter] = useState<string>("all");   // "all" | brandId
@@ -394,6 +395,7 @@ export function ContentCalendarView() {
     else if (sp.get("cal") === "plan" && !cid) setModeState("plan");
     if (cid) setDetail({ kind: "content", id: cid }); else if (tid) setDetail({ kind: "task", id: tid });
     // ?post=facebook,instagram&at=YYYY-MM-DDTHH:mm (ลิงก์จากผู้ช่วยเสียง/LINE/Claude) → เปิดป๊อปยืนยันโพสต์ให้ คนกดเอง · lib/voice-post
+    if (cid && sp.get("story") === "1") setAutoStory(true);
     if (cid && sp.get("post")) setAutoPost(parsePostIntent(sp.get("post"), sp.get("at")));
     // ?new=1&parent=CODE → ฟอร์มสร้างโพสต์พร้อมสินค้า (ทางลัด "ลงปฏิทินคอนเทนต์" จากหน้าสินค้าที่ขายได้ · ฟอร์มรับสินค้าหลักได้ 1 ตัว = ตัวแรก)
     if (!cid && !tid && sp.get("new") === "1" && sp.get("parent")) void parentsFromParam(sp.get("parent")).then((p) => { setCreatePreset(p[0] ? { parent: p[0] } : null); setCreateDate(null); setCreateOpen(true); });
@@ -1147,7 +1149,7 @@ export function ContentCalendarView() {
         )}
       </ERPModal>
 
-      {detail?.kind === "content" && <ContentDrawer contentId={detail.id} brands={brands} autoPost={autoPost} onClose={() => { setDetail(null); setAutoPost(null); }} onChanged={reload} pushToast={pushToast} />}
+      {detail?.kind === "content" && <ContentDrawer contentId={detail.id} brands={brands} autoPost={autoPost} autoStory={autoStory} onClose={() => { setDetail(null); setAutoPost(null); setAutoStory(false); }} onChanged={reload} pushToast={pushToast} />}
       {detail?.kind === "task" && (
         <TaskDetailDrawer taskId={detail.id} brands={brands} campaigns={campaigns} onClose={() => setDetail(null)} onChanged={() => tasksSWR.revalidate(true)}
           onMove={async (task, toKey) => { const ok = await applyTaskTransition(task, toKey, { pushToast }); if (ok) await tasksSWR.revalidate(true); }}

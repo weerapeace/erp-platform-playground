@@ -8,9 +8,11 @@
 // ============================================================
 import { baseUrl } from "@/app/api/meta/shared";
 import { fitQuery, type FitSpec } from "./fit";
+import { overlayQuery, type StoryOverlay } from "./story-overlay";
 
 // fallback = รูปย่อใน R2 ของรูปเดียวกัน — ใช้เมื่อ key เป็นต้นฉบับบน Drive แล้วเปิด/แปลงไม่ได้ (เช่น HEIC)
-export type PostMedia = { key: string; type: string; fit?: FitSpec | null; fallback?: string | null };
+// overlay = ข้อความ + ลิงก์บนภาพ Story (รอบ 2 · lib/social-publish/story-overlay) — รูปเท่านั้น
+export type PostMedia = { key: string; type: string; fit?: FitSpec | null; fallback?: string | null; overlay?: StoryOverlay | null };
 
 export const isDriveKey = (k: string): boolean => k.startsWith("drive:");
 
@@ -20,5 +22,5 @@ export function platformMediaUrl(m: PostMedia): string {
       ? `${baseUrl()}/api/drive-video/${encodeURIComponent(m.key.slice(6))}`
       : `${baseUrl()}/api/r2-image?key=${encodeURIComponent(m.key)}`;
   }
-  return `${baseUrl()}/api/post-image?k=${encodeURIComponent(m.key)}${m.fit ? `&${fitQuery(m.fit)}` : ""}${m.fallback ? `&fb=${encodeURIComponent(m.fallback)}` : ""}`;
+  return `${baseUrl()}/api/post-image?k=${encodeURIComponent(m.key)}${m.fit ? `&${fitQuery(m.fit)}` : ""}${m.fallback ? `&fb=${encodeURIComponent(m.fallback)}` : ""}${m.overlay ? `&${overlayQuery(m.overlay)}` : ""}`;
 }
