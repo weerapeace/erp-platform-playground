@@ -9,6 +9,7 @@ import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { loadShopBrandSetting, resolveShopBrand } from "@/lib/shop-brand-names";
 import { ttsErrorText, ttsGetBrands, ttsShopWarehouseId } from "@/lib/tiktok-shop";
 import { planTiktokCreate, ttsCategoryIdOf, type TtsAttrDef, type TtsCreatePreview, type TtsCreateSku } from "@/lib/tiktok-create-plan";
+import { loadDescriptionImageKeys } from "@/lib/description-images";
 import type { TtsAttrField, TtsCategoryRules } from "@/lib/tiktok-attrs";
 import { getPlatformId, ttsCategoryMeta, ttsTokenOrReason } from "../shared";
 
@@ -48,12 +49,14 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   ]);
   const it = items[0];
   if (!it) return { ok: false, status: 400, error: "ไม่พบสินค้า" };
-  const [{ data: pRow }, descHist, nameThHist, namePfHist, descMainHist] = await Promise.all([
+  const [{ data: pRow }, descHist, nameThHist, namePfHist, descMainHist, descImgs] = await Promise.all([
     admin.from("parent_skus_v2").select("brand_id, description, platform_description, weight_g").eq("id", parentId).maybeSingle(),
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "platform_description"),   // ร่างที่ตรงค่าเก่า = สำเนา (lib/listing-description)
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "name_th"),               // ชื่อเก่า = สำเนา (lib/listing-title)
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "name_platform"),
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "description"),            // รายละเอียดสินค้าเวอร์ชันเก่า = สำเนา (BSAC008)
+    // รูป Description ของ Parent SKU → ต่อท้ายรายละเอียดบน TikTok (เจ้าของบอก 2026-12-07 "รูปรายละเอียดไม่ลง")
+    loadDescriptionImageKeys(admin, [parentId]).then((m) => m[parentId] ?? [], (e) => { console.warn("[tiktok create] desc images", (e as Error).message); return [] as string[]; }),
   ]);
   const pr = (pRow ?? {}) as Row;
   const brandId = str(pr.brand_id) || null;
@@ -116,6 +119,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
       id: parentId, code: str(p.code), name_th: str(p.name_th) || null, name_platform: str(p.name_platform) || null,
       description: pr.description == null ? null : String(pr.description), platform_description: pr.platform_description == null ? null : String(pr.platform_description), platform_description_history: descHist, description_history: descMainHist, name_history: [...nameThHist, ...namePfHist],
       weight_g: pr.weight_g == null ? null : Number(pr.weight_g), box: { l: p.box_length, w: p.box_width, h: p.box_height },
+      desc_image_keys: descImgs,
     },
     skus: ((skus ?? []) as Row[]).map((s): TtsCreateSku => ({
       id: str(s.id), code: str(s.code), color_th: (s.color_th as string) ?? null, color: (s.color as string) ?? null, color_platform_th: (s.color_platform_th as string) ?? null,

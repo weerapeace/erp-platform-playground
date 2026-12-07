@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { planTiktokCreate, ttsAttrDefsOf, ttsCategoryIdOf, ttsCreateDescriptionHtml, ttsCreateImageRefs, ttsCreateResolveImages, ttsCreateResolveSkuImages, ttsCreateSkuImageRefs, type TtsCreateSku } from "@/lib/tiktok-create-plan";
+import { planTiktokCreate, ttsAttrDefsOf, ttsCreateAppendDescImages, ttsCreateDescImageRefs, ttsCategoryIdOf, ttsCreateDescriptionHtml, ttsCreateImageRefs, ttsCreateResolveImages, ttsCreateResolveSkuImages, ttsCreateSkuImageRefs, type TtsCreateSku } from "@/lib/tiktok-create-plan";
 
 const sku = (code: string, over: Partial<TtsCreateSku> = {}): TtsCreateSku => ({
   id: `id-${code}`, code, color_th: null, color: null, list_price: 690, fake_price: 1390, cover_image_r2_key: `img/${code}.jpg`,
@@ -111,5 +111,29 @@ describe("สร้างฉบับร่างบน TikTok", () => {
     // ช่องที่ห้ามพิมพ์เอง แต่ร่างมีค่ากำหนดเอง → ขาด
     const bad = planTiktokCreate({ ...base, draft: { ...draft, extra: { tiktok_attrs: { "100107": [{ name: "อื่น ๆ" }] } } }, attrFields, rules, skus: [sku("X1")] });
     expect(bad.preview.missing.join(" ")).toContain("ต้องเลือกจากรายการ");
+  });
+});
+
+describe("รูปในรายละเอียด (รูป Description ของ Parent SKU · 2026-12-07)", () => {
+  test("อัตโนมัติ = รูป Description ของ Parent · เลือกในร่างมาก่อน · [] = ไม่ใส่", () => {
+    const auto = planTiktokCreate({ ...base, parent: { ...parent, desc_image_keys: ["d/1.jpg", "d/2.jpg", "d/1.jpg"] }, skus: [sku("X1")] });
+    expect(auto.preview.descImages).toMatchObject({ refs: ["r2:d/1.jpg", "r2:d/2.jpg"], custom: false });
+    expect(auto.preview.descImages.src).toContain("Parent SKU (2 รูป)");
+    expect(ttsCreateDescImageRefs(auto.payload)).toEqual(["r2:d/1.jpg", "r2:d/2.jpg"]);
+    const picked = planTiktokCreate({ ...base, parent: { ...parent, desc_image_keys: ["d/1.jpg"] }, draft: { title: null, description: null, category_path: null, image_keys: null, extra: { tiktok_desc_images: ["r2:x.jpg"] }, platform_product_id: null }, skus: [sku("X1")] });
+    expect(picked.preview.descImages).toMatchObject({ refs: ["r2:x.jpg"], custom: true });
+    const none = planTiktokCreate({ ...base, parent: { ...parent, desc_image_keys: ["d/1.jpg"] }, draft: { title: null, description: null, category_path: null, image_keys: null, extra: { tiktok_desc_images: [] }, platform_product_id: null }, skus: [sku("X1")] });
+    expect(none.preview.descImages.refs).toEqual([]);
+    expect(none.preview.descImages.src).toBe("เลือกไม่ใส่รูป");
+    expect(planTiktokCreate({ ...base, skus: [sku("X1")] }).preview.descImages.src).toContain("ยังไม่มีรูป Description");
+  });
+  test("ต่อรูปที่ฝากแล้วท้ายรายละเอียด (ลิงก์ TikTok + width/height) · เอาช่องภายในออก · ข้ามรูปที่ไม่มีขนาด", () => {
+    const out = ttsCreateAppendDescImages({ description: "<p>กระเป๋า</p>", desc_image_refs: ["r2:a"] }, [
+      { url: "https://p16-oec-sg.ibyteimg.com/a.jpeg?x=1&y=2", width: 1500, height: 2000 },
+      { url: "https://p16-oec-sg.ibyteimg.com/b.jpeg", width: 0, height: 0 },
+    ]);
+    expect(out.added).toBe(1);
+    expect(out.payload.desc_image_refs).toBeUndefined();
+    expect(out.payload.description).toBe("<p>กระเป๋า</p><p><img src=\"https://p16-oec-sg.ibyteimg.com/a.jpeg?x=1&amp;y=2\" width=\"1500\" height=\"2000\" /></p>");
   });
 });

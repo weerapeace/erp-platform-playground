@@ -28,6 +28,7 @@ import { TiktokSizeChartBox } from "@/components/platform-catalog/tiktok-size-ch
 import { TiktokDeliveryBox } from "@/components/platform-catalog/tiktok-delivery";
 import { sameDelivery, type TtsDeliveryValue } from "@/lib/tiktok-delivery";
 import { suggestAttrsFromText, suggestText, type SuggestHit } from "@/lib/attr-suggest";
+import { ListingDescriptionBox } from "@/components/platform-listing/listing-description-box";
 
 type LastAttempt = { status: string | null; at: string | null; error: string | null; product_id: string | null };
 type Resp = { preview: TtsCreatePreview | null; blockers?: string[]; live?: boolean; mode?: "draft"; platform_id?: string; brand_id?: string | null; last_attempt?: LastAttempt | null; error: string | null };
@@ -81,6 +82,7 @@ export function TiktokCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
     finally { setSaving(false); }
   };
   const patchExtra = (partial: Record<string, unknown>, okMsg: string) => patch({ extra: { ...(pv?.draft_extra ?? {}), ...partial } }, okMsg);
+  const dropExtra = (keys: string[], okMsg: string) => { const ex = { ...(pv?.draft_extra ?? {}) }; for (const k of keys) delete ex[k]; return patch({ extra: ex }, okMsg); };
 
   if (err) return <ErrorState title="โหลดข้อมูลที่จะส่ง TikTok ไม่สำเร็จ" hint={err} onRetry={() => void load()} className="py-6" />;
   if (!pv || !data) return <LoadingState label="กำลังเตรียมข้อมูลที่จะส่ง TikTok…" className="py-6" />;
@@ -160,8 +162,17 @@ export function TiktokCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
           <span className="text-xs text-slate-500">แบรนด์</span>
           <div><div className="text-sm text-slate-800">{pv.brand.name ?? <span className="text-slate-400">ไม่ใส่</span>}</div><div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.brand.src}</div></div>
         </div>
-        {fieldRow("desc", "รายละเอียด", pv.description.value ? <div className="line-clamp-6 whitespace-pre-line text-slate-700">{noteToText(pv.description.value)}</div> : <span className="text-rose-600">ยังไม่มี (TikTok ต้องมี)</span>, pv.description.src, noteToText(pv.description.value),
-          { multiline: true, bad: !pv.description.value, save: (v) => void patch({ description: v.trim() || null }, "บันทึกรายละเอียดแล้ว") })}
+        {/* รายละเอียด + รูปในรายละเอียด (กล่องกลาง ListingDescriptionBox แบบเดียวกับ Lazada/Shopee · รูป Description ของ Parent SKU ต่อท้ายข้อความ · 2026-12-07) */}
+        <div className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
+          <span className="text-xs text-slate-500">รายละเอียด</span>
+          <div className="min-w-0">
+            <ListingDescriptionBox platformName="TikTok" text={noteToText(pv.description.value)} html={pv.description.value} src={pv.description.src} canEdit={canEdit} saving={saving} required maxLen={10_000}
+              onSave={(v) => void patch({ description: v.trim() || null }, "บันทึกรายละเอียดแล้ว")}
+              images={{ ...pv.descImages, parentId, parentCode: pv.parent_code,
+                onSave: (refs) => void patchExtra({ tiktok_desc_images: refs }, refs.length ? "บันทึกรูปในรายละเอียดแล้ว" : "เอารูปในรายละเอียดออกแล้ว"),
+                onReset: () => void dropExtra(["tiktok_desc_images"], "กลับไปใช้รูป Description อัตโนมัติ") }} />
+          </div>
+        </div>
       </div>
 
       {/* พัสดุ */}

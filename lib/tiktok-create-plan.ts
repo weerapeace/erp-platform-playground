@@ -56,6 +56,8 @@ export type TtsCreateParent = {
   /** ชื่อเวอร์ชันเก่า (name_th/name_platform จากประวัติเวอร์ชัน) — ร่างที่ตรงค่าเหล่านี้ = สำเนาเก่า (lib/listing-title) */
   name_history?: string[] | null;
   weight_g: number | null; box: { l: number | null; w: number | null; h: number | null } | null;
+  /** รูป Description ของ Parent SKU (r2 key · ลำดับตามที่จัด) — ต่อท้ายรายละเอียดบน TikTok (2026-12-07) */
+  desc_image_keys?: string[] | null;
 };
 export type TtsCreateDraft = {
   title: string | null; description: string | null; category_path: string | null; image_keys: string[] | null;
@@ -77,6 +79,8 @@ export type TtsCreatePreview = {
   name: TtsCreateField<string>;
   category: { id: string | null; label: string | null; src: string };
   description: TtsCreateField<string>;
+  /** รูปในรายละเอียด (ต่อท้ายข้อความ) — ร่าง extra.tiktok_desc_images [ref] ([] = ไม่ใส่) → รูป Description ของ Parent SKU · ฝากกับ TikTok ตอนส่ง */
+  descImages: { refs: string[]; custom: boolean; src: string; max: number };
   brand: { id: string | null; name: string | null; src: string };
   images: { refs: string[]; src: string; custom: boolean; /** จำนวนชุดรูปหลัก (รูปในร่าง + แกลเลอรี) ก่อนเติมรูปปกตัวสี — ตัวตรวจร้าน↔ระบบใช้ (2026-11-24) */ core?: number };
   package: { weight: number | null; l: number | null; w: number | null; h: number | null; src: string };
@@ -103,6 +107,10 @@ export type TtsCreatePreview = {
 const str = (v: unknown) => (v == null ? "" : String(v)).trim();
 const pos = (v: unknown): number | null => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
 const r2 = (k: string) => `r2:${k}`;
+/** รูปในรายละเอียดสูงสุดที่ส่ง (กันรายละเอียดยาวเกิน 10,000 ตัวอักษร — รูปละ ~250 ตัวอักษร) */
+export const TTS_DESC_MAX_IMAGES = 20;
+/** ความยาวที่กันไว้ต่อรูปในรายละเอียด (ลิงก์ TikTok + width/height) */
+const DESC_IMG_LEN = 260;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** "{id} · ชื่อ" / "{id}" → id หมวด */
@@ -169,6 +177,14 @@ export function planTiktokCreate(input: {
   const desc = descRaw.trim() ? ttsCreateDescriptionHtml(descRaw) : { html: "", cut: 0 };
   const descSrc = pick.src;
   if (!desc.html.replace(/<[^>]+>/g, "").trim()) missing.push("รายละเอียดสินค้า");
+  // รูปในรายละเอียด (เจ้าของบอก 2026-12-07 "รูปที่ไม่เจอคือรูปรายละเอียดสินค้า Description Image"): ร่าง → รูป Description ของ Parent SKU · ไม่มี = ไม่ใส่
+  const descPicked = Array.isArray(extra.tiktok_desc_images) ? [...new Set((extra.tiktok_desc_images as unknown[]).map(str).filter(Boolean))] : null;
+  const parentDescRefs = [...new Set((p.desc_image_keys ?? []).map(str).filter(Boolean))].map(r2);
+  const descRefs = (descPicked ?? parentDescRefs).slice(0, TTS_DESC_MAX_IMAGES);
+  const descImgSrc = descPicked ? (descPicked.length ? "เลือกไว้สำหรับ TikTok" : "เลือกไม่ใส่รูป")
+    : parentDescRefs.length ? `รูป Description ของ Parent SKU (${parentDescRefs.length} รูป)` : "สินค้านี้ยังไม่มีรูป Description";
+  if ((descPicked ?? parentDescRefs).length > TTS_DESC_MAX_IMAGES) warnings.push(`รูปในรายละเอียดส่งได้ ${TTS_DESC_MAX_IMAGES} รูปแรก`);
+  if (desc.html.length + descRefs.length * DESC_IMG_LEN > TTS_DESC_MAX) missing.push(`รายละเอียด + รูปในรายละเอียดยาวเกิน ${TTS_DESC_MAX.toLocaleString()} ตัวอักษร — ลดรูปในรายละเอียด`);
   if (desc.html.length > TTS_DESC_MAX) missing.push(`รายละเอียดยาวเกิน ${TTS_DESC_MAX.toLocaleString()} ตัวอักษร (รวมโค้ดจัดรูปแบบ)`);
   if (desc.cut) warnings.push(`รูปในรายละเอียด ${desc.cut} รูปไม่ได้ส่ง (TikTok รับเฉพาะรูปที่ฝากกับ TikTok) — เพิ่มทีหลังได้ในลิ้นชักสินค้าบนร้าน`);
 
@@ -277,6 +293,8 @@ export function planTiktokCreate(input: {
     save_mode: "AS_DRAFT",
     title: name,
     description: desc.html,
+    // ภายใน: รูปในรายละเอียดที่ route ต้องฝากกับ TikTok แล้วต่อท้าย description (ttsCreateAppendDescImages) — ไม่ส่ง TikTok
+    desc_image_refs: descRefs,
     category_id: categoryId ?? "",
     category_version: "v2",
     main_images: refs,
@@ -302,6 +320,7 @@ export function planTiktokCreate(input: {
       name: { value: name, src: nameSrc },
       category: { id: categoryId, label: catPath || null, src: catSrc },
       description: { value: desc.html, src: descSrc },
+      descImages: { refs: descRefs, custom: !!descPicked, src: descImgSrc, max: TTS_DESC_MAX_IMAGES },
       brand: { id: input.brand?.id ?? null, name: input.brand?.name ?? null, src: brandSrc },
       images: { refs, src: imgSrc, custom: picked.length > 0, core: picked.length ? refs.length : Math.min(refs.length, listingDefaultImages(input.galleryCoreCount != null ? input.galleryKeys.slice(0, input.galleryCoreCount) : input.galleryKeys, draftKeysRaw, TTS_MAX_IMAGES).length) },
       package: { weight, ...box, src: pkgSrc },
@@ -363,3 +382,26 @@ function attrStateFromExtra(v: unknown): TtsAttrState {
 }
 /** รูปตารางขนาดที่ต้องฝาก (route แทนด้วย size_chart{ image{ uri } }) */
 export const ttsCreateSizeChartRef = (payload: Record<string, unknown>): string | null => (typeof payload.size_chart_ref === "string" && payload.size_chart_ref ? payload.size_chart_ref : null);
+
+/** รูปในรายละเอียดที่ต้องฝาก (DESCRIPTION_IMAGE) — payload.desc_image_refs (ภายใน) */
+export const ttsCreateDescImageRefs = (payload: Record<string, unknown>): string[] =>
+  (Array.isArray(payload.desc_image_refs) ? payload.desc_image_refs : []).map((x) => String(x ?? "").trim()).filter(Boolean);
+
+/**
+ * ต่อรูปในรายละเอียดที่ฝากแล้วท้าย description (TikTok บังคับลิงก์ของ TikTok + width/height) · เอาช่องภายใน desc_image_refs ออก
+ * uploaded = ตามลำดับ ref (ฝากไม่ผ่าน = ข้ามรูปนั้น) · เกิน 10,000 ตัวอักษร = หยุดต่อ (คืนจำนวนที่ไม่ได้ใส่)
+ */
+export function ttsCreateAppendDescImages(payload: Record<string, unknown>, uploaded: { url: string; width: number; height: number }[]): { payload: Record<string, unknown>; added: number; dropped: number } {
+  const copy = { ...payload };
+  delete copy.desc_image_refs;
+  let html = String(copy.description ?? "");
+  let added = 0;
+  for (const im of uploaded) {
+    if (!im.url || !im.width || !im.height) continue;
+    const tag = `<p><img src="${im.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}" width="${Math.round(im.width)}" height="${Math.round(im.height)}" /></p>`;
+    if (html.length + tag.length > TTS_DESC_MAX) break;
+    html += tag; added++;
+  }
+  copy.description = html;
+  return { payload: copy, added, dropped: uploaded.length - added };
+}

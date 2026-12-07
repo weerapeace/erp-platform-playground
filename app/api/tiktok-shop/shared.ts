@@ -167,8 +167,12 @@ export async function ttsViewWithReview(accessToken: string, cipher: string, det
  * โยน Error ข้อความภาษาคน (ผู้เรียกบันทึกประวัติ/หยุดเอง)
  */
 export async function ttsUploadRef(accessToken: string, ref: string, useCase = "MAIN_IMAGE"): Promise<string> {
+  return (await ttsUploadRefFull(accessToken, ref, useCase)).uri;
+}
+/** เหมือน ttsUploadRef แต่คืนลิงก์ + ขนาดด้วย (รูปในรายละเอียด DESCRIPTION_IMAGE ต้องใช้ลิงก์ + width/height · 2026-12-07) */
+export async function ttsUploadRefFull(accessToken: string, ref: string, useCase = "MAIN_IMAGE"): Promise<{ uri: string; url: string | null; width: number | null; height: number | null }> {
   const key = ref.startsWith("r2:") ? ref.slice(3) : null;
-  const src = key ? `${publicImageUrl(key)}&w=1500&sq=1` : ref;
+  const src = key ? `${publicImageUrl(key)}&w=1500${useCase === "DESCRIPTION_IMAGE" ? "" : "&sq=1"}` : ref;
   if (!/^https?:\/\//i.test(src)) throw new Error("รูปไม่ใช่รูปในระบบหรือลิงก์");
   const res = await fetch(src, { cache: "no-store" });
   const ct = (res.headers.get("content-type") ?? "").split(";")[0].trim();
@@ -177,7 +181,7 @@ export async function ttsUploadRef(accessToken: string, ref: string, useCase = "
   if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) throw new Error(`ขนาดรูป ${(bytes.byteLength / 1048576).toFixed(1)}MB ไม่อยู่ในช่วงที่ TikTok รับ (≤ 10MB)`);
   const base = (key ?? new URL(src).pathname).split("/").pop()?.replace(/\.[a-z0-9]+$/i, "") || "image";
   const name = `${base}.${ct === "image/png" ? "png" : ct === "image/webp" ? "webp" : "jpg"}`;
-  try { return (await ttsUploadImage(accessToken, bytes, name, ct, useCase)).uri; }
+  try { return await ttsUploadImage(accessToken, bytes, name, ct, useCase); }
   catch (e) { throw new Error(ttsErrorText(e)); }
 }
 

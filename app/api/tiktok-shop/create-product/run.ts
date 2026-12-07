@@ -5,12 +5,12 @@
  */
 import { writeAudit } from "@/lib/audit";
 import { ttsCreateProduct, ttsDetailExtras, ttsErrorText, ttsProductToCatalogItem } from "@/lib/tiktok-shop";
-import { ttsCreateImageRefs, ttsCreateResolveImages, ttsCreateResolveSkuImages, ttsCreateSizeChartRef, ttsCreateSkuImageRefs } from "@/lib/tiktok-create-plan";
+import { ttsCreateAppendDescImages, ttsCreateDescImageRefs, ttsCreateImageRefs, ttsCreateResolveImages, ttsCreateResolveSkuImages, ttsCreateSizeChartRef, ttsCreateSkuImageRefs } from "@/lib/tiktok-create-plan";
 import { tiktokTemplateIdOfRef } from "@/lib/tiktok-size-chart";
 import { upsertCatalogListings } from "@/lib/platform-catalog-sync";
 import { type CreateStep } from "@/lib/platform-create-registry";
 import { loadTiktokCreate } from "./load";
-import { ttsGetProductRetry, ttsUploadRef } from "../shared";
+import { ttsGetProductRetry, ttsUploadRef, ttsUploadRefFull } from "../shared";
 import { guardNotOnShop } from "../../platform-catalog/refresh-changed";
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import type { CreateRunResult } from "@/lib/platform-create-registry";
@@ -82,7 +82,22 @@ export async function runTiktokCreate(admin: ReturnType<typeof supabaseAdmin>, a
     if (skuErr) steps.push({ key: "sku_images", label: "ฝากรูปตัวเลือก", state: "skip", detail: `ไม่ใส่รูปตัวเลือก (${skuErr}) — เติมทีหลังในลิ้นชักได้` });
     else done("sku_images", `ฝากรูปตัวเลือก ${skuUri.size}/${skuRefs.length}`);
   }
-  const payload = ttsCreateResolveSkuImages(ttsCreateResolveImages(r.payload, uriOf), skuUri);
+  // รูปในรายละเอียด (รูป Description ของ Parent SKU / ที่เลือกในร่าง) → ฝากแบบ DESCRIPTION_IMAGE แล้วต่อท้ายรายละเอียด
+  // ฝากไม่ผ่าน = ข้ามรูปนั้น (ยังสร้างร่างต่อ — แทรกรูปเพิ่มทีหลังในลิ้นชักได้)
+  const descRefs = ttsCreateDescImageRefs(r.payload);
+  const descUp: { url: string; width: number; height: number }[] = [];
+  let descErr: string | null = null;
+  for (const ref of descRefs) {
+    try { const u = await ttsUploadRefFull(token.accessToken, ref, "DESCRIPTION_IMAGE"); if (u.url && u.width && u.height) descUp.push({ url: u.url, width: u.width, height: u.height }); else descErr = "TikTok ไม่ส่งลิงก์/ขนาดรูปกลับมา"; }
+    catch (e) { descErr = (e as Error).message; }
+  }
+  const withDesc = ttsCreateAppendDescImages(ttsCreateResolveSkuImages(ttsCreateResolveImages(r.payload, uriOf), skuUri), descUp);
+  if (descRefs.length) {
+    const miss = descRefs.length - withDesc.added;
+    if (withDesc.added) done("desc_images", `ฝากรูปในรายละเอียด ${withDesc.added}/${descRefs.length}`, miss ? `ข้าม ${miss} รูป${descErr ? ` (${descErr})` : ""} — แทรกเพิ่มในลิ้นชักได้` : undefined);
+    else steps.push({ key: "desc_images", label: "ฝากรูปในรายละเอียด", state: "skip", detail: `ไม่ใส่รูปในรายละเอียด${descErr ? ` (${descErr})` : ""} — แทรกทีหลังในลิ้นชักได้` });
+  }
+  const payload = withDesc.payload;
   if (live && a.live) {
     payload.save_mode = "LISTING";
     payload.skus = ((payload.skus ?? []) as Record<string, unknown>[]).map((s) => ({
