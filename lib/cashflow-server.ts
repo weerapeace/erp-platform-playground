@@ -597,7 +597,8 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
     const cbRes = await db
       .from("china_bills")
       .select("id, supplier_id, amount_rmb, fee_rmb, rate, amount_thb, bill_date, transfer_date, status, is_shipping, company_id")
-      .eq("is_active", true).neq("status", "โอนแล้ว").limit(2000);
+      // ไม่นับใบที่โอนแล้ว และใบที่ยกเลิก (ยกเลิก = ไม่ต้องจ่าย · เดิมนับเป็นเงินออก)
+      .eq("is_active", true).not("status", "in", "(โอนแล้ว,ยกเลิก)").limit(2000);
 
     let noRate = 0;
     for (const b of cbRes.data ?? []) {
