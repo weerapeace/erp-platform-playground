@@ -8,7 +8,7 @@
  *
  * ใช้ของกลาง: apiFetch · useToast · ERPModal · ConfirmDialog · R2 (ผ่าน /api/assets)
  */
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import nextDynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
@@ -131,7 +131,8 @@ export function AssetLibrary() {
   const [albumAct, setAlbumAct] = useState<{ kind: AlbumAction; album: AssetCollection } | null>(null);   // เมนู ⋯ ของอัลบั้มในแถบซ้าย
   const [albumTrashOpen, setAlbumTrashOpen] = useState(false);
   const [splitter, setSplitter] = useState<{ file: File | null; assets?: AssetRow[] } | null>(null);   // ✂️ แยกชิ้นจากไฟล์ออกแบบ (assets = เลือกจากคลัง)
-  useSplitDriveRetry();   // ✂️ PNG ชิ้นที่อัป Drive ค้าง/พัง → ลองให้เองตอนเปิดคลัง (ครั้งเดียวต่อรอบเปิดเว็บ)
+  const loadRef = useRef<(() => unknown) | null>(null);   // ✂️ ลองอัป Drive สำเร็จ → โหลดรายการใหม่ (load ประกาศด้านล่าง)
+  useSplitDriveRetry(() => void loadRef.current?.());   // ✂️ PNG ชิ้นที่อัป Drive ค้าง/พัง → ลองให้เองตอนเปิดคลัง (ครั้งเดียวต่อรอบเปิดเว็บ)
   const [metaMgr, setMetaMgr] = useState<"albums" | "tags" | null>(null);   // หน้าต่างจัดการ อัลบั้ม / แท็ก (เปลี่ยนชื่อ + ลบ)
   const [artworkAddOpen, setArtworkAddOpen] = useState(false);
   const [massOpen, setMassOpen] = useState(false);   // โหมด MASS: เพิ่ม Artwork หลายรายการแบบตาราง inline
@@ -244,6 +245,7 @@ export function AssetLibrary() {
     } catch (e) { toast.error(e instanceof Error ? e.message : t("โหลดคลังไม่สำเร็จ", "Failed to load the library")); }
     finally { setLoading(false); }
   }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter, searchKind, searchFilters]);
+  loadRef.current = load;
   useEffect(() => { setPage(0); }, [sizeFilter]);
 
   const loadMeta = useCallback(async () => {

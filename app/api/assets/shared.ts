@@ -88,7 +88,7 @@ export type AssetRow = {
   parent_sku_codes: string[];   // Parent SKU ที่ใช้ artwork นี้
   vector_key?: string | null;      // SVG เวกเตอร์คู่กับ PNG (เปลี่ยนสีได้ · lib/svg-recolor vectorUrl)
   source_asset_id?: string | null; // ไฟล์ต้นฉบับ (.ai/.pdf/.svg) ที่ PNG นี้ถูกแยกออกมา (ตัวแยกชิ้น components/vector-splitter)
-  piece_drive?: { status: "ok" | "pending" | "failed"; url?: string | null; name?: string | null; folder_url?: string | null; error?: string | null } | null; // PNG ชิ้นนี้บน Google Drive (lib/split-pieces-server)
+  piece_drive?: { status: "ok" | "pending" | "failed"; url?: string | null; name?: string | null; folder_url?: string | null; error?: string | null; kind?: "piece" | "original" } | null; // PNG ชิ้น / ไฟล์ต้นฉบับ (kind original) บน Google Drive (lib/split-pieces-server)
   split_at?: string | null;        // ไฟล์ต้นทางนี้แยกชิ้นล่าสุดเมื่อไร (ป้าย "แยกชิ้นแล้ว")
   tags: string[];
   usage_count: number;

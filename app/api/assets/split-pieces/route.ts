@@ -7,6 +7,10 @@
  *   { action: "retry" }                                 → ลองอัปชิ้นที่ค้าง/พังให้เอง (สูงสุด 8 ชิ้น/ครั้ง · พังเกิน 5 ครั้ง = รอกดเอง)
  *   { action: "trash_set", source_id }                  → ย้ายชิ้นทั้งชุดของไฟล์นี้ลงถังขยะ (ข้ามชิ้นที่ถูกใช้อยู่) → { ids, skipped }
  *   { action: "restore", ids }                          → ย้อนกลับ (กู้ชิ้นจากถังขยะ)
+ *   { action: "original_start", brand_id?, folder_name, name, size, sha256?, mime? }
+ *        → ไฟล์ต้นฉบับที่ลากจากเครื่องขึ้น Drive โฟลเดอร์เดียวกับชิ้น · เนื้อไฟล์ซ้ำ = { reused:true, file_id } · ไม่ซ้ำ = { upload_url } (ส่งต่อ lib/drive-chunk-upload)
+ *   { action: "original_done", id, file_id, name, folder_id, size, reused? } → บันทึกลิงก์ต้นฉบับบนการ์ดต้นทาง (piece_drive kind original + master_url)
+ *   { action: "original_failed", id, folder_name, error } → ป้าย "Drive รอลองใหม่" (ลองใหม่จากเครื่องที่ลากไฟล์)
  * ทุกการเปลี่ยนแปลงลง audit log
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -14,7 +18,7 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { driveConfigured } from "@/lib/google-drive";
-import { pushPieceToDrive, PIECE_DRIVE_MAX_AUTO_TRIES, type PieceDrive } from "@/lib/split-pieces-server";
+import { pushPieceToDrive, startOriginalUpload, driveFileUrl, driveFolderUrl, PIECE_DRIVE_MAX_AUTO_TRIES, type PieceDrive } from "@/lib/split-pieces-server";
 import { actorId } from "../shared";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +26,8 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 const UUID = /^[0-9a-f-]{36}$/i;
-type Body = { action?: string; name?: string; parent_id?: string | null; source_id?: string | null; piece_ids?: string[]; ids?: string[]; id?: string; drive?: boolean; folder_name?: string; link_source?: boolean };
+type Body = { action?: string; name?: string; parent_id?: string | null; source_id?: string | null; piece_ids?: string[]; ids?: string[]; id?: string; drive?: boolean; folder_name?: string; link_source?: boolean;
+  brand_id?: string | null; size?: number; sha256?: string | null; mime?: string | null; file_id?: string; folder_id?: string; reused?: boolean; error?: string };
 
 export async function POST(request: NextRequest) {
   let b: Body;
@@ -70,11 +75,42 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ data: pd, error: null });
   }
 
+  if (action === "original_start") {
+    if (!driveConfigured()) return NextResponse.json({ error: "ยังไม่ได้ต่อ Google Drive ของบริษัท" }, { status: 503 });
+    const size = Number(b.size);
+    if (!b.name || !Number.isFinite(size) || size <= 0) return NextResponse.json({ error: "ข้อมูลไฟล์ไม่ครบ" }, { status: 400 });
+    const brandId = b.brand_id && UUID.test(b.brand_id) ? b.brand_id : null;
+    const sha = typeof b.sha256 === "string" && /^[0-9a-f]{64}$/i.test(b.sha256) ? b.sha256 : null;
+    try {
+      const r = await startOriginalUpload(admin, { brandId, folderName: String(b.folder_name || b.name), name: String(b.name), size, sha256: sha, mime: b.mime ?? null });
+      return NextResponse.json({ data: r, error: null });
+    } catch (e) { return NextResponse.json({ error: `เตรียมอัปขึ้น Drive ไม่ได้: ${e instanceof Error ? e.message : String(e)}` }, { status: 502 }); }
+  }
+
+  if (action === "original_done" || action === "original_failed") {
+    if (!b.id || !UUID.test(b.id)) return NextResponse.json({ error: "ไม่พบการ์ดต้นฉบับ" }, { status: 400 });
+    const { data: a } = await admin.from("assets").select("id, master_url, piece_drive").eq("id", b.id).maybeSingle();
+    if (!a) return NextResponse.json({ error: "ไม่พบการ์ดต้นฉบับ" }, { status: 404 });
+    const prev = (a.piece_drive ?? {}) as PieceDrive;
+    const now = new Date().toISOString();
+    if (action === "original_failed") {
+      const pd: PieceDrive = { ...prev, kind: "original", status: "failed", folder_name: String(b.folder_name ?? prev.folder_name ?? "").slice(0, 200) || null, size: Number(b.size) || prev.size || null, error: String(b.error ?? "").slice(0, 300) || null, tries: (prev.tries ?? 0) + 1, at: now };
+      await admin.from("assets").update({ piece_drive: pd }).eq("id", b.id);
+      return NextResponse.json({ data: pd, error: null });
+    }
+    if (!b.file_id || !b.folder_id) return NextResponse.json({ error: "ไม่มีรหัสไฟล์ Drive" }, { status: 400 });
+    const pd: PieceDrive = { kind: "original", status: "ok", file_id: b.file_id, url: driveFileUrl(b.file_id), name: String(b.name ?? "").slice(0, 200), folder_id: b.folder_id, folder_url: driveFolderUrl(b.folder_id), folder_name: String(b.folder_name ?? prev.folder_name ?? "").slice(0, 200) || null, size: Number(b.size) || null, reused: !!b.reused, error: null, tries: prev.tries ?? 0, at: now };
+    const masterEmpty = !a.master_url || !/drive.google.com/.test(String(a.master_url));
+    await admin.from("assets").update({ piece_drive: pd, ...(masterEmpty ? { master_url: pd.folder_url } : {}) }).eq("id", b.id);
+    await writeAudit(admin, { action: "drive_upload", entityType: "asset", entityId: b.id, actorId: who, metadata: { original: true, file: pd.name, folder: pd.folder_url, reused: pd.reused, ...(masterEmpty ? { changes: { master_url: { from: a.master_url ?? null, to: pd.folder_url } } } : {}) } });
+    return NextResponse.json({ data: pd, error: null });
+  }
+
   if (action === "retry") {
     if (!driveConfigured()) return NextResponse.json({ data: { tried: 0, ok: 0, left: 0 }, error: null });
     const { data: rows } = await admin.from("assets").select("id, piece_drive").eq("status", "active")
       .not("piece_drive", "is", null).neq("piece_drive->>status", "ok").order("created_at", { ascending: true }).limit(40);
-    const due = ((rows ?? []) as { id: string; piece_drive: PieceDrive }[]).filter((r) => (r.piece_drive?.tries ?? 0) < PIECE_DRIVE_MAX_AUTO_TRIES);
+    const due = ((rows ?? []) as { id: string; piece_drive: PieceDrive }[]).filter((r) => r.piece_drive?.kind !== "original" && (r.piece_drive?.tries ?? 0) < PIECE_DRIVE_MAX_AUTO_TRIES);
     const t0 = Date.now();
     let tried = 0, ok = 0;
     for (const r of due.slice(0, 8)) {

@@ -26,18 +26,20 @@ export type QItem = {
 export type SplitCarry = {
   spec: SplitSizeSpec; gapPct: number; pad: number; keepVector: boolean; artworkType: string;
   drive: boolean; web512: boolean; albumId: string; subAlbum: boolean; whiteMode?: "all" | "bg" | "none";
+  /** แบรนด์ของไฟล์ที่ลากจากเครื่อง (จำแบรนด์ล่าสุด · ไฟล์จากคลังใช้แบรนด์ของการ์ดเอง) */
+  brandId: string;
 };
 const CARRY_KEY = "erp.split.carry";
 export function loadCarry(defaultAlbum?: string | null): SplitCarry {
-  const base: SplitCarry = { spec: DEFAULT_SIZE, gapPct: 2.5, pad: 10, keepVector: true, artworkType: "", drive: true, web512: true, albumId: defaultAlbum ?? "", subAlbum: true };
+  const base: SplitCarry = { spec: DEFAULT_SIZE, gapPct: 2.5, pad: 10, keepVector: true, artworkType: "", drive: true, web512: true, albumId: defaultAlbum ?? "", subAlbum: true, brandId: "" };
   try {
     const s = JSON.parse(localStorage.getItem(CARRY_KEY) || "{}") as Partial<SplitCarry>;
     return { ...base, spec: isValidSpec(s.spec) ? s.spec : base.spec, artworkType: typeof s.artworkType === "string" ? s.artworkType : "",
-      drive: s.drive !== false, web512: s.web512 !== false, keepVector: s.keepVector !== false, pad: Number.isFinite(s.pad) ? Number(s.pad) : 10, subAlbum: s.subAlbum !== false };
+      drive: s.drive !== false, web512: s.web512 !== false, keepVector: s.keepVector !== false, pad: Number.isFinite(s.pad) ? Number(s.pad) : 10, subAlbum: s.subAlbum !== false, brandId: typeof s.brandId === "string" ? s.brandId : "" };
   } catch { return base; }
 }
 export function saveCarry(c: SplitCarry) {
-  try { const { spec, artworkType, drive, web512, keepVector, pad, subAlbum } = c; localStorage.setItem(CARRY_KEY, JSON.stringify({ spec, artworkType, drive, web512, keepVector, pad, subAlbum })); } catch { /* ไม่จำ */ }
+  try { const { spec, artworkType, drive, web512, keepVector, pad, subAlbum, brandId } = c; localStorage.setItem(CARRY_KEY, JSON.stringify({ spec, artworkType, drive, web512, keepVector, pad, subAlbum, brandId })); } catch { /* ไม่จำ */ }
 }
 
 let qk = 0;

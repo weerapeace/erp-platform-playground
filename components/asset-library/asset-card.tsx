@@ -70,7 +70,7 @@ export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSame
       </button>
       <div className={`${GALLERY_LABEL} px-2 py-1.5 cursor-pointer`} title={a.title} onClick={(e) => (selectionMode || e.shiftKey ? onToggle(e) : onOpen())}>
         <p className="text-[12px] font-medium text-slate-700 truncate">{a.title}</p>
-        {(a.split_at || (a.piece_drive && a.piece_drive.status !== "ok")) && <div className="mt-0.5"><SplitBadge a={a} /></div>}
+        {(a.split_at || (a.piece_drive && (a.piece_drive.status !== "ok" || a.piece_drive.kind === "original"))) && <div className="mt-0.5 flex flex-wrap gap-1"><SplitBadge a={a} /></div>}
         <div className="flex items-center justify-between gap-1 mt-0.5">
           <p className="text-[10px] text-slate-400 truncate">
             {formatBytes(a.size_bytes)}

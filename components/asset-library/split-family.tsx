@@ -12,6 +12,7 @@ import { CopyButton } from "@/components/copy-button";
 import { withImageWidth } from "@/lib/r2-image";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { pushPieceDrive } from "@/components/vector-splitter/piece-results";
+import { retryOriginal } from "@/components/vector-splitter/original-stash";
 import { isImage, TYPE_ICON } from "./asset-shared";
 
 export function SplitFamily({ asset, onOpen, onChanged }: {
@@ -32,8 +33,19 @@ export function SplitFamily({ asset, onOpen, onChanged }: {
   const [askDel, setAskDel] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const isOriginal = drive?.kind === "original";
   const retryDrive = async () => {
     setPushing(true);
+    if (isOriginal) {
+      // ไฟล์ต้นฉบับ: ไบต์อยู่ในเครื่องที่ลากไฟล์ (original-stash) — เครื่องอื่นลองแทนไม่ได้
+      const r = await retryOriginal(asset.id);
+      setPushing(false);
+      if (r.status === "missing") { toast.warning(t("ไฟล์ต้นฉบับอยู่ในเครื่องที่ลากไฟล์ — เปิดคลังบนเครื่องนั้น ระบบลองให้เอง หรือลากไฟล์เดิมเข้าตัวแยกชิ้นอีกครั้ง", "The original lives on the computer it was dropped from — open the library there, or drop the file into the splitter again")); return; }
+      setDrive({ kind: "original", status: r.status, url: r.url ?? null, name: r.name ?? null, folder_url: r.folder_url ?? null, error: r.error ?? null });
+      if (r.status === "ok") { toast.success(t("อัปไฟล์ต้นฉบับขึ้น Google Drive แล้ว", "Original uploaded to Google Drive")); onChanged?.(); }
+      else toast.warning(t("ยังอัปไฟล์ต้นฉบับขึ้น Drive ไม่ได้", "Original still can't upload to Drive") + (r.error ? `: ${r.error}` : ""));
+      return;
+    }
     const r = await pushPieceDrive(asset.id);
     setPushing(false);
     setDrive({ status: r.status, url: r.url ?? null, name: r.name ?? null, folder_url: r.folder_url ?? null, error: r.error ?? null });
@@ -82,7 +94,7 @@ export function SplitFamily({ asset, onOpen, onChanged }: {
     return () => { alive = false; };
   }, [asset.id, asset.source_asset_id, reload]);
 
-  if (!asset.source_asset_id && !pieces.length) return null;
+  if (!asset.source_asset_id && !pieces.length && !isOriginal) return null;
   const Thumb = ({ a, current }: { a: AssetRow; current?: boolean }) => (
     <button type="button" onClick={() => onOpen?.(a.id)} disabled={!onOpen || current} title={a.title}
       className={`w-14 h-14 shrink-0 rounded-lg border overflow-hidden bg-white flex items-center justify-center ${current ? "border-indigo-500 ring-2 ring-indigo-200" : "border-slate-200 hover:border-indigo-400"}`}>
@@ -106,9 +118,9 @@ export function SplitFamily({ asset, onOpen, onChanged }: {
           ) : <p className="text-[12px] text-slate-400">{t("ไฟล์ต้นฉบับถูกลบหรือย้ายลงถังขยะแล้ว", "The original was deleted or trashed")}</p>}
         </div>
       )}
-      {asset.source_asset_id && drive && (
+      {drive && (asset.source_asset_id || isOriginal) && (
         <div className="mb-2 rounded-lg border border-slate-200 px-2 py-1.5 text-[12px]">
-          <p className="font-medium text-slate-600 mb-0.5">Google Drive</p>
+          <p className="font-medium text-slate-600 mb-0.5">{isOriginal ? t("ไฟล์ต้นฉบับใน Google Drive", "Original in Google Drive") : "Google Drive"}</p>
           {drive.status === "ok" && drive.url ? (
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="min-w-0 flex-1 truncate text-slate-700" title={drive.name ?? ""}>{drive.name}</span>
@@ -118,7 +130,7 @@ export function SplitFamily({ asset, onOpen, onChanged }: {
           ) : (
             <div className="flex items-center gap-1.5">
               <span className="min-w-0 flex-1 text-amber-700">
-                {drive.status === "pending" ? t("รออัปขึ้น Drive", "Waiting to upload") : t("อัปขึ้น Drive ไม่สำเร็จ — PNG ยังอยู่ในคลัง", "Drive upload failed — PNG kept in library")}
+                {drive.status === "pending" ? t("รออัปขึ้น Drive", "Waiting to upload") : isOriginal ? t("อัปไฟล์ต้นฉบับขึ้น Drive ไม่สำเร็จ — ลองใหม่ได้จากเครื่องที่ลากไฟล์", "Original upload failed — retry from the computer it was dropped from") : t("อัปขึ้น Drive ไม่สำเร็จ — PNG ยังอยู่ในคลัง", "Drive upload failed — PNG kept in library")}
                 {drive.error && <span className="block text-[11px] text-slate-400 truncate" title={drive.error}>{drive.error}</span>}
               </span>
               <button type="button" onClick={() => void retryDrive()} disabled={pushing}

@@ -41,6 +41,8 @@ import { pieceScale } from "@/lib/split-size";
 import type { SplitSourceInfo } from "@/lib/split-source-client";
 import { SplitSizePanel } from "./size-panel";
 import { pushPieceDrive, type PieceResult } from "./piece-results";
+import { uploadOriginalToDrive } from "./original-stash";
+import { BrandSelect, type BrandSelectOption } from "@/components/brand-select";
 import {
   QueueStrip, QueueWaitModal, QueueResultModal, finalizePsdPieces, itemOfAsset, itemOfFile, loadCarry, saveCarry, useQueueFetcher,
   type QItem, type SplitCarry,
@@ -168,6 +170,14 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
   const [whiteMode, setWhiteModeRaw] = useState<WhiteMode>("none");   // ไฟล์มีแผ่นขาวรองพื้น → ตั้ง "ขาวทุกจุด" ให้เอง (เจ้าของเลือกแบบ B)
   // ค่าที่ใช้ต่อกับไฟล์ถัดไป (ข้อ 1) — เก็บที่ตัวคิว
   const set = (patch: Partial<SplitCarry>) => onCarry({ ...carry, ...patch });
+  // แบรนด์ของไฟล์ที่ลากจากเครื่อง → โฟลเดอร์ Drive ของแบรนด์ (ไฟล์จากคลังใช้แบรนด์ของการ์ดเอง)
+  const [brands, setBrands] = useState<BrandSelectOption[]>([]);
+  useEffect(() => {
+    if (source) return;
+    apiFetch("/api/brands").then((r) => r.json()).then((j) => setBrands(((j.data ?? []) as (BrandSelectOption & { hide_in_artwork?: boolean })[]).filter((b) => !b.hide_in_artwork).map((b) => ({ id: b.id, name: b.name })))).catch(() => {});
+  }, [source]);
+  const brandId = source?.asset.brand_id ?? (carry.brandId || null);
+  const brandName = source ? (source.asset.brand_id ? t("แบรนด์", "Brand") : null) : (brands.find((b) => b.id === carry.brandId)?.name ?? null);
   const gapPct = carry.gapPct, setGapPct = (v: number) => set({ gapPct: v });   // % ของด้านยาว — ขีดประดับรอบชิ้นนับรวมเป็นชิ้นเดียว
   const pad = carry.pad, setPad = (v: number) => set({ pad: v });
   const keepVector = carry.keepVector, setKeepVector = (v: boolean) => set({ keepVector: v });   // 🎨 เก็บ SVG คู่ PNG — เปลี่ยนสีได้ทีหลัง
@@ -355,21 +365,26 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
     const artFields: Record<string, string> = {
       source: "artwork",
       ...(carry.artworkType ? { artwork_types: JSON.stringify([carry.artworkType]) } : {}),
-      ...(source?.asset.brand_id ? { brand_id: source.asset.brand_id } : {}),
+      ...(brandId ? { brand_id: brandId } : {}),
       ...(source?.asset.master_path ? { master_path: source.asset.master_path } : {}),
     };
     try {
       if (withOriginal) {
         step++;
         setProgress({ name: file.name, size: file.size, pct: null, label: t("เก็บไฟล์ต้นฉบับ", "Saving original"), count: { current: step, total } });
-        const common: Record<string, string> = { tags: "ไฟล์ต้นฉบับ", ...(originalInAlbum && albumIds ? { collection_ids: albumIds } : {}) };
+        // กฎที่เก็บไฟล์ (artwork_source): ต้นฉบับ .ai/.psd/.pdf/.eps/.svg = Google Drive · คลังเก็บแค่การ์ด = ภาพย่อทั้งแผ่น + ลิงก์ Drive
+        const base = file.name.replace(/\.[^.]+$/, "");
+        const common: Record<string, string> = { tags: "ไฟล์ต้นฉบับ", source: "artwork", ...(brandId ? { brand_id: brandId } : {}), ...(carry.artworkType ? { artwork_types: JSON.stringify([carry.artworkType]) } : {}), ...(originalInAlbum && albumIds ? { collection_ids: albumIds } : {}) };
         try {
-          if (file.size <= SMALL_UPLOAD_BYTES) sourceId = (await postAsset(file, { ...common, title: file.name }))?.id ?? null;
-          else {
-            // ไฟล์จริงใหญ่เกินที่เว็บรับ (4MB) → เก็บภาพรวมแผ่นแทน (ผูกชิ้นได้เหมือนกัน · ไฟล์จริงเก็บ NAS/Drive แล้วใส่ path ในรายละเอียด)
-            const sheet = await canvasToPng(await src.renderRegion({ x: 0, y: 0, w: src.width, h: src.height }, preview.scale));
-            sourceId = (await postAsset(new File([sheet], `${file.name.replace(/\.[^.]+$/, "")}_sheet.png`, { type: "image/png" }),
-              { ...common, title: `${file.name} (${t("ภาพรวมแผ่น — ไฟล์จริงใหญ่เกิน 4MB", "sheet preview — original over 4MB")})` }))?.id ?? null;
+          const sheet = await canvasToPng(await src.renderRegion({ x: 0, y: 0, w: src.width, h: src.height }, preview.scale));
+          sourceId = (await postAsset(new File([sheet], `${base}_sheet.png`, { type: "image/png" }), { ...common, title: base }))?.id ?? null;
+          if (sourceId) {
+            const cardId = sourceId;
+            setProgress({ name: file.name, size: file.size, pct: 0, label: t("อัปไฟล์ต้นฉบับขึ้น Google Drive", "Uploading original to Google Drive"), count: { current: step, total } });
+            const od = await uploadOriginalToDrive({ assetId: cardId, file, brandId, folderName: sourceName,
+              onPct: (pct) => setProgress({ name: file.name, size: file.size, pct, label: t("อัปไฟล์ต้นฉบับขึ้น Google Drive", "Uploading original to Google Drive"), count: { current: step, total } }) });
+            if (od.status === "failed") failed.push({ name: `${file.name} → Drive`, error: `${od.error ?? ""} — ${t("การ์ดอยู่ในคลังแล้ว ระบบจะลองใหม่เมื่อเปิดคลังบนเครื่องนี้", "card saved; retries when the library opens on this computer")}` });
+            else if (od.reused) toast.info(t("ไฟล์ต้นฉบับนี้มีใน Drive แล้ว — ใช้ไฟล์เดิม ไม่อัปซ้ำ", "This original is already in Drive — reused, not uploaded again"));
           }
         } catch (e) { failed.push({ name: file.name, error: e instanceof Error ? e.message : String(e) }); }
       }
@@ -435,7 +450,7 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
               const sb = await canvasToPng(sm);
               const wr = await postAsset(new File([sb], `${name}_web512.png`, { type: "image/png" }), {
                 title: `${name}_web512`, width: String(sm.width), height: String(sm.height), tags: `${tags},รูปย่อเว็บ`,
-                ...(source?.asset.brand_id ? { brand_id: source.asset.brand_id } : {}),
+                ...(brandId ? { brand_id: brandId } : {}),
                 ...(albumIds ? { collection_ids: albumIds } : {}), ...(sourceId ? { source_asset_id: sourceId } : {}),
               });
               if (wr) results.push({ id: wr.id, name: `${name}_web512`, source: sourceName, bytes: sb.size, w: sm.width, h: sm.height, drive: null, webCopy: true });
@@ -638,6 +653,12 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
                 <p className="text-[12px] text-slate-500 mb-1">{t("ขอบใสรอบชิ้น", "Transparent padding")} · {pad} px</p>
                 <input type="range" min={0} max={60} step={1} value={pad} onChange={(e) => setPad(Number(e.target.value))} className="w-full" />
               </div>
+              {!source && (
+                <div>
+                  <p className="text-[12px] text-slate-500 mb-1">{t("แบรนด์", "Brand")} <span className="text-slate-400">· {t("ใช้จัดโฟลเดอร์ Drive + ติดแบรนด์ให้ชิ้น", "sets the Drive folder + tags pieces with the brand")}</span></p>
+                  <BrandSelect brands={brands} value={carry.brandId} onChange={(id) => set({ brandId: id })} emptyLabel={t("— ไม่ระบุ (โฟลเดอร์กลาง) —", "— None (main folder) —")} />
+                </div>
+              )}
               <div>
                 <p className="text-[12px] text-slate-500 mb-1">{t("บันทึกเข้าอัลบั้ม", "Save into album")}</p>
                 <AlbumSelect albums={cols} value={albumId} onChange={setAlbumId} noneLabel={t("— ไม่ใส่อัลบั้ม —", "— No album —")} onCreated={(a) => setExtraCols((x) => [...x, { id: a.id, name: a.name, description: null, count: 0, parent_id: a.parent_id ?? null }])} />
@@ -653,21 +674,24 @@ function VectorSplitterInner({ initialFile, collections, actor, onClose, onPsd, 
                 </label>
                 {carry.drive && (
                   <p className="text-[11px] text-slate-500 mt-0.5 pl-5">
-                    {source?.asset.brand_id ? t("แบรนด์", "Brand") : t("โฟลเดอร์กลาง (ไม่มีแบรนด์)", "Main folder (no brand)")} › {t("ชิ้นจากไฟล์ออกแบบ", "ชิ้นจากไฟล์ออกแบบ")} › {(source?.asset.file_name || file.name).replace(/\.[^.]+$/, "")}
+                    {brandName ?? t("โฟลเดอร์กลาง (ไม่มีแบรนด์)", "Main folder (no brand)")} › {t("ชิ้นจากไฟล์ออกแบบ", "ชิ้นจากไฟล์ออกแบบ")} › {(source?.asset.file_name || file.name).replace(/\.[^.]+$/, "")}
                     <span className="block">{t("ชื่อไฟล์", "File name")}: {safeFileName(autoNames[0] ?? "piece_01")}_{t("กว้าง", "W")}x{t("สูง", "H")}.png · {t("ชื่อซ้ำเติม _v2 ไม่ทับของเดิม", "duplicates get _v2, never overwritten")}</span>
                   </p>
                 )}
               </div>
               {!source && <label className="flex items-start gap-2 text-[12px] text-slate-600">
                 <input type="checkbox" checked={keepOriginal} onChange={(e) => setKeepOriginal(e.target.checked)} className="mt-0.5" />
-                <span>{t("เก็บไฟล์ต้นฉบับ + ผูกกับ PNG ทุกชิ้น", "Keep original + link every PNG to it")}
-                  {file.size > SMALL_UPLOAD_BYTES && <span className="block text-[11px] text-amber-600">{t("ไฟล์นี้ใหญ่เกิน 4MB — จะเก็บเป็นภาพรวมแผ่นแทน", "Over 4MB — a sheet preview is stored instead")}</span>}
+                <span>{t("เก็บไฟล์ต้นฉบับใน Google Drive + การ์ดในคลัง", "Keep the original in Google Drive + a card in the library")}
+                  <span className="block text-[11px] text-slate-400">
+                    {brandName ?? t("โฟลเดอร์กลาง", "Main folder")} › {t("ชิ้นจากไฟล์ออกแบบ", "ชิ้นจากไฟล์ออกแบบ")} › {file.name.replace(/\.[^.]+$/, "")} › {file.name}
+                    {" · "}{t("ไฟล์ตัวจริงทุกขนาด · การ์ด = ภาพย่อทั้งแผ่น ผูกกับ PNG ทุกชิ้น · ไฟล์เดียวกันมีใน Drive แล้ว = ใช้ไฟล์เดิม", "full file, any size · card = sheet thumbnail linked to every PNG · same file already in Drive = reused")}
+                  </span>
                 </span>
               </label>}
               {!source && keepOriginal && albumId && (
                 <label className="flex items-center gap-2 text-[12px] text-slate-600 -mt-2 pl-5">
                   <input type="checkbox" checked={originalInAlbum} onChange={(e) => setOriginalInAlbum(e.target.checked)} />
-                  {t("ใส่ไฟล์ต้นฉบับในอัลบั้มด้วย", "Also put the original in the album")}
+                  {t("ใส่การ์ดต้นฉบับในอัลบั้มด้วย", "Also put the original card in the album")}
                 </label>
               )}
               <label className="flex items-start gap-2 text-[12px] text-slate-600">

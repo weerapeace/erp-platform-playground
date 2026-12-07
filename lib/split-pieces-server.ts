@@ -8,12 +8,15 @@
  * 2) driveReadChunk — อ่านไฟล์ Drive ทีละท่อน (Vercel ส่งกลับได้ไม่เกิน ~4.5MB ต่อครั้ง)
  * 3) pushPieceToDrive — อัป PNG ชิ้นขึ้น Drive บริษัท: [แบรนด์] › ชิ้นจากไฟล์ออกแบบ › [ชื่อไฟล์ต้นทาง] (โครง A)
  *      ชื่อซ้ำในโฟลเดอร์ = เติม _v2, _v3 (ไม่ทับเงียบ) · พัง = assets.piece_drive.status 'failed' ลองใหม่ได้ (PNG ยังอยู่ในคลัง)
- * doc: docs/split-pieces.md
+ * 4) startOriginalUpload — ไฟล์ต้นฉบับที่ลากจากเครื่องขึ้น Drive (กฎ artwork_source = Drive) โฟลเดอร์เดียวกับชิ้น
+ *      เนื้อไฟล์ (sha256) ตรงกับไฟล์ที่มีในโฟลเดอร์แล้ว = ใช้ไฟล์เดิม ไม่อัปซ้ำ · ชื่อซ้ำแต่เนื้อต่าง = _v2 · อัปจริงผ่าน lib/drive-chunk-upload
+ *      ต้นฉบับพัง = piece_drive.kind "original" (เซิร์ฟเวอร์ลองใหม่เองไม่ได้ — ไฟล์อยู่ในเครื่องผู้ใช้ · components/vector-splitter/original-stash)
+ * doc: docs/vector-splitter.md (รอบ 5)
  */
 import { supabaseAdmin } from "./supabase-admin";
 import { r2GetObject } from "./r2";
 import {
-  DRIVE_ROOT_FOLDER_ID, driveAccessToken, driveEnsureFolder, driveFileMeta, driveListFiles, driveUploadFile,
+  DRIVE_ROOT_FOLDER_ID, driveAccessToken, driveCreateResumableSession, driveEnsureFolder, driveFileMeta, driveListFiles, driveUploadFile,
   parseDriveFileId, parseDriveFolderId,
 } from "./google-drive";
 
@@ -31,6 +34,8 @@ export type PieceDrive = {
   file_id?: string | null; url?: string | null; name?: string | null;
   folder_id?: string | null; folder_url?: string | null; folder_name?: string | null;
   error?: string | null; tries?: number; at?: string;
+  /** original = ไฟล์ต้นฉบับ (.ai ฯลฯ) ของการ์ดต้นทาง — ลองใหม่ได้จากเครื่องที่ลากไฟล์เท่านั้น · ไม่มี = ชิ้น PNG */
+  kind?: "piece" | "original"; size?: number | null; reused?: boolean;
 };
 
 export type DesignSource =
@@ -119,6 +124,7 @@ export async function pushPieceToDrive(admin: Admin, assetId: string): Promise<P
   if (!a) throw new Error("ไม่พบชิ้นนี้ในคลัง");
   const prev = (a.piece_drive ?? {}) as PieceDrive;
   if (prev.status === "ok" && prev.file_id) return prev;   // อัปแล้ว ไม่อัปซ้ำ
+  if (prev.kind === "original") return prev;                // ต้นฉบับ: ไบต์อยู่ในเครื่องผู้ใช้ เซิร์ฟเวอร์อัปแทนไม่ได้
   let folderName = prev.folder_name ?? null;
   if (!folderName && a.source_asset_id) {
     const { data: s } = await admin.from("assets").select("title, file_name").eq("id", a.source_asset_id).maybeSingle();
@@ -147,4 +153,24 @@ export async function pushPieceToDrive(admin: Admin, assetId: string): Promise<P
     await admin.from("assets").update({ piece_drive: failed }).eq("id", assetId);
     return failed;
   }
+}
+
+export const driveFileUrl = (id: string) => `https://drive.google.com/file/d/${id}/view`;
+export const driveFolderUrl = (id: string) => `https://drive.google.com/drive/folders/${id}`;
+
+export type OriginalStart =
+  | { reused: true; file_id: string; url: string; name: string; folder_id: string; folder_url: string }
+  | { reused: false; upload_url: string; name: string; folder_id: string; folder_url: string };
+
+/** เตรียมอัปไฟล์ต้นฉบับขึ้นโฟลเดอร์ของชิ้น (โครง A) — เนื้อไฟล์ตรงกับที่มีอยู่ = คืนไฟล์เดิม · ไม่ตรง = เปิด resumable session (ชื่อซ้ำเติม _vN) */
+export async function startOriginalUpload(admin: Admin, o: { brandId: string | null; folderName: string; name: string; size: number; sha256?: string | null; mime?: string | null }): Promise<OriginalStart> {
+  const folderId = await resolveSplitDriveFolder(admin, o.brandId, o.folderName);
+  const files = await driveListFiles(folderId);
+  const sha = (o.sha256 ?? "").toLowerCase();
+  const same = sha ? files.find((f) => (f.sha256 ?? "").toLowerCase() === sha && (f.size == null || f.size === o.size)) : undefined;
+  if (same) return { reused: true, file_id: same.id, url: same.webViewLink || driveFileUrl(same.id), name: same.name, folder_id: folderId, folder_url: driveFolderUrl(folderId) };
+  const clean = (o.name || "original").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 180);
+  const name = nextFreeName(clean, files.map((f) => f.name));
+  const upload_url = await driveCreateResumableSession(name, o.mime || "application/octet-stream", folderId);
+  return { reused: false, upload_url, name, folder_id: folderId, folder_url: driveFolderUrl(folderId) };
 }
