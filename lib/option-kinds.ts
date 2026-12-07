@@ -49,7 +49,8 @@ export type OptionOp =
   | { op: "set_color"; kind: OptionKind; id: string; color: string | null }
   | { op: "set_prefix"; kind: "type"; id: string; code_prefix: string | null }
   | { op: "bulk_tag"; sku_ids?: string[]; new_item_ids?: string[]; add?: string[]; remove?: string[] }
-  | { op: "undo"; audit_id: string };
+  | { op: "undo"; audit_id: string }
+  | { op: "tags_of"; sku_ids: string[] };
 
 /** สีพื้นจาง/ตัวอักษรของชิปจาก #hex (ไม่มีสี = เทา) */
 export function chipStyle(hex: string | null | undefined): { background: string; color: string; borderColor: string } {

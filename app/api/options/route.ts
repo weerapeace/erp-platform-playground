@@ -148,6 +148,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const audit = (action: string, kind: string, id: string | null, metadata: Record<string, unknown>) =>
     writeAuditId(admin, { action, entityType: `options.${kind}`, entityId: id, actorId: actor.id, actorName: actor.name, metadata });
 
+  // ── อ่านแท็กของ SKU หลายตัว (ตัวกรองตามแท็กในหน้านับ) ──
+  if (body.op === "tags_of") {
+    const ids = [...new Set((Array.isArray(body.sku_ids) ? body.sku_ids : []).map(String).filter((x) => UUID.test(x)))].slice(0, 5000);
+    const map: Record<string, string[]> = {};
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data } = await admin.from(SKU_J).select("src_id, tgt_id").in("src_id", ids.slice(i, i + 300));
+      for (const r of (data ?? []) as { src_id: string; tgt_id: string }[]) (map[r.src_id] ??= []).push(r.tgt_id);
+    }
+    return NextResponse.json({ sku: map, error: null });
+  }
+
   // ── สร้างตัวเลือกใหม่ (ชื่อเหมือนของเดิม = คืนตัวเดิม ไม่สร้างซ้ำ) ──
   if (body.op === "create") {
     if (!canEdit) return bad("ต้องมีสิทธิ์แก้สินค้าจึงสร้างตัวเลือกใหม่ได้", 403);
