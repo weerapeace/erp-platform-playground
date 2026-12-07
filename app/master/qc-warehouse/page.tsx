@@ -1090,6 +1090,8 @@ export default function QcWarehousePage() {
         <div className="space-y-2">
           {reasons.map((r) => (
             <div key={r.id} className="flex items-center gap-2">
+              {/* รหัส D… ใช้ร่วมหน้าแพ็ค (การ์ดยิง *PK-Dxx) — เปลี่ยนชื่อได้ รหัสคงเดิม */}
+              <span title="รหัสของเสีย ใช้ร่วมกับหน้าแพ็ค" className="w-10 shrink-0 rounded bg-slate-100 py-1 text-center font-mono text-xs text-slate-600">{r.code ?? "—"}</span>
               <input value={r.name} onChange={(e) => editReason(r.id, e.target.value)} onBlur={(e) => saveReason(r.id, e.target.value)} className="flex-1 h-9 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
               <button onClick={() => removeReason(r.id)} className="text-slate-400 hover:text-rose-600 px-1">🗑️</button>
             </div>

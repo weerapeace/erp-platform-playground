@@ -2,7 +2,7 @@
 
 /**
  * 🖨 การ์ดบาร์โค้ดคำสั่งสถานีแพ็ค — /print/packing-cards
- * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ข้าม · ย้อนการยิง · รับทราบ + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
+ * พิมพ์ A4 แล้วตัด/เคลือบติดโต๊ะ: แพ็คเสร็จ · มีปัญหา · อัดใหม่ · ยกเลิก · ย้อนการยิง · รับทราบ · ของเสีย · บันทึก + การ์ดรหัสของเสีย D… + การ์ดกล่องทุกขนาด (ยิงการ์ดกล่อง = ตั้งกล่องที่ใช้จริง)
  * ทุกใบพิมพ์ไทย (บรรทัดหลัก) + อังกฤษ (บรรทัดรอง) ในใบเดียว · บาร์โค้ดตัวเดียว ค่าไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4)
  * รหัสขึ้นต้น *PK- (lib/packing PACK_CMD_PREFIX) · พิมพ์เป็น Code128 เท่านั้น (Code39 ใช้ * เป็นตัวคั่น อ่านเพี้ยน)
  */
@@ -11,7 +11,8 @@ import { useEffect, useRef, useState } from "react";
 import JsBarcode from "jsbarcode";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
-import { PACK_COMMANDS, BOX_CARD_EN, boxCommandCode, boxSizeText, type BoxSize } from "@/lib/packing";
+import { PACK_COMMANDS, BOX_CARD_EN, boxCommandCode, boxSizeText, defectCommandCode, type BoxSize } from "@/lib/packing";
+import { defectCodeEn } from "@/lib/packing-defect";
 
 function Barcode({ value, height = 70 }: { value: string; height?: number }) {
   const ref = useRef<SVGSVGElement>(null);
@@ -24,12 +25,17 @@ function Barcode({ value, height = 70 }: { value: string; height?: number }) {
 
 const CMD_TONE: Record<string, string> = {
   DONE: "border-emerald-600 text-emerald-700", PROBLEM: "border-red-600 text-red-700", REDO: "border-sky-600 text-sky-700", SKIP: "border-slate-500 text-slate-700",
-  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700",
+  UNDO: "border-amber-500 text-amber-700", ACK: "border-pink-600 text-pink-700", DEFECT: "border-orange-600 text-orange-700", SAVE: "border-orange-600 text-orange-700",
 };
 
 export default function PackingCardsPrintPage() {
   const [boxes, setBoxes] = useState<BoxSize[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // 🧯 การ์ดรหัสของเสีย D01… (รายการเดียวกับ QC) — สเปก 7 ธ.ค.
+  const [codes, setCodes] = useState<{ code: string; name: string }[] | null>(null);
+  useEffect(() => {
+    apiFetch("/api/packing/defects?codes=1").then(async (r) => { const j = await r.json().catch(() => ({})); setCodes(r.ok ? j.codes ?? [] : []); }).catch(() => setCodes([]));
+  }, []);
   useEffect(() => {
     apiFetch("/api/packing?boxes=1").then(async (r) => {
       const j = await r.json().catch(() => ({}));
@@ -64,6 +70,21 @@ export default function PackingCardsPrintPage() {
             );
           })}
         </div>
+
+        <h2 className="mt-6 mb-1 text-base font-bold text-slate-800">การ์ดรหัสของเสีย / Defect code cards</h2>
+        <p className="mb-2 text-xs text-slate-500">ยิง &quot;ของเสีย&quot; → ยิงสินค้าที่เสีย → ยิงรหัส → ยิง &quot;บันทึก&quot; · รายการเดียวกับ QC (เพิ่ม/แก้ชื่อที่โกดัง QC → จัดการสาเหตุของเสีย)</p>
+        {codes === null ? <LoadingState label="กำลังโหลดรหัสของเสีย…" boxClassName="text-sm text-slate-400" /> : (
+          <div className="grid grid-cols-3 gap-3">
+            {codes.map((c) => (
+              <div key={c.code} className="card rounded-lg border-2 border-orange-400 p-2 text-center">
+                <p className="text-xl font-black leading-tight text-orange-700">{c.code}</p>
+                <p className="text-sm font-bold leading-tight text-slate-900">{c.name}</p>
+                <p className="mb-1 text-xs font-semibold leading-tight text-slate-600">{defectCodeEn(c.code)}</p>
+                <Barcode value={defectCommandCode(c.code)} height={45} />
+              </div>
+            ))}
+          </div>
+        )}
 
         <h2 className="mt-6 mb-2 text-base font-bold text-slate-800">การ์ดกล่อง / Box cards — ยิงเพื่อบอกว่าใช้กล่องไหนจริง</h2>
         {err && <p className="no-print mb-2 text-sm text-red-600">{err}</p>}

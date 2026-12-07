@@ -54,6 +54,9 @@ import { StationSettings, loadSettings, saveSettings, type StationSettingsValue 
 import { PackQueue, type QueueRow } from "./queue";
 import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
+import { DefectReportPanel, OrderDefectBlock, newDefectDraft, useDefectCodes, type DefectDraft } from "./defect-report";
+import { DefectsTab } from "./defects-tab";
+import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrderAction } from "@/lib/packing-defect";
 
 // ── ข้อมูลจาก /api/packing ──
 type ApiItem = { id: string; name: string; shop_code: string | null; sku_code: string | null; color: string | null; qty: number; image_key: string | null; matched: boolean; level: "sku" | "parent" | "none"; guessed?: "code" | "listing" | null; guess_code?: string | null; box: string | null; codes: string[]; packaging?: { id: string; code: string; name: string; image_key: string | null; qty: number }[]; pack_set?: { id: string; name: string } | null; /** 🎁 ชิ้นนี้แตกมาจากชุดสินค้า (รหัส/ชื่อชุด) */ from_set?: string | null; from_set_name?: string | null };
@@ -79,9 +82,11 @@ type Active = {
   /** 🎁 รับทราบงานพิเศษเมื่อไร/ใคร (null = ยังไม่รับทราบ · ออเดอร์ไม่มีงานพิเศษไม่ต้องรับทราบ) */
   ackAt: string | null;
   ackBy: string | null;
+  /** 🧯 ของเสียของออเดอร์นี้ (โหลดตอนเปิด + ที่แจ้งระหว่างแพ็ค) — ค้าง = จบไม่ได้ */
+  defects: DefectCase[];
 };
 type Flash = { tone: "ok" | "error" | "warn" | "info"; text: string; at: number };
-type Tab = "station" | "clips" | "packaging" | "settings" | "summary";
+type Tab = "station" | "defects" | "clips" | "packaging" | "settings" | "summary";
 type PhoneTab = "queue" | "pack" | "done";
 
 const toLines = (items: ApiItem[]): Line[] => items.map((it) => ({ key: it.id, qty: it.qty, codes: it.codes, scanned: 0, manual: 0, info: it, reason: null }));
@@ -90,6 +95,7 @@ const specialOf = (d: Lookup): SpecialItem[] => packSpecialItems(d.instructions 
 /** ยังต้องรับทราบงานพิเศษอยู่ไหม (บล็อกการยิงสินค้า/จบ) */
 const needsAck = (a: Active | null): boolean => !!a && !a.ackAt && specialOf(a.data).length > 0;
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
+const defectBlockText = () => tr("ออเดอร์นี้มีของเสีย — เลือก \"ส่งชิ้นใหม่แทน\" หรือ \"แจ้งลูกค้า (รอของ)\" ก่อนจบ", "This order has a defect — choose \"Replace\" or \"Tell customer\" before finishing");
 const ackBlockText = () => tr("ยังไม่รับทราบงานพิเศษ — อ่านกล่องสีชมพู แล้วยิงการ์ด \"รับทราบ\" ก่อน", "Special work not acknowledged — read the pink box, then scan the \"Acknowledged\" card first");
 const jpost = (body: Record<string, unknown>) => apiFetch("/api/packing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -108,6 +114,21 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   const [busy, setBusy] = useState(false);
   const [problemOpen, setProblemOpen] = useState(false);
   const [problemNote, setProblemNote] = useState("");
+  // 🧯 แจ้งของเสีย (สเปก 7 ธ.ค.) — แผงฝังในหน้า เครื่องยิงยิงเข้าแผงได้
+  const [defectDraft, setDefectDraftState] = useState<DefectDraft | null>(null);
+  const defectDraftRef = useRef<DefectDraft | null>(null);
+  const setDefectDraft = useCallback((d: DefectDraft | null) => { defectDraftRef.current = d; setDefectDraftState(d); }, []);
+  const [defectSaving, setDefectSaving] = useState(false);
+  const [defectBusy, setDefectBusy] = useState(false);
+  const defectCodes = useDefectCodes();
+  const [defectsCount, setDefectsCount] = useState<number | null>(null);
+  const [deepCase, setDeepCase] = useState<string | null>(null);
+  // ตัวเลขบนแท็บ "ของเสียรอจัดการ" + ลิงก์จากกระดิ่ง (/packing?tab=defects&case=<id>)
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("tab") === "defects") { setTab("defects"); setDeepCase(sp.get("case")); }
+    void apiFetch("/api/packing/defects?stats=1").then((r) => r.json()).then((j) => { if (j.stats) setDefectsCount(j.stats.open); }).catch(() => {});
+  }, []);
   const [typed, setTyped] = useState("");
   const [savingCount, setSavingCount] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -213,8 +234,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       if (!r.ok) { say("error", j.error || tr("เริ่มแพ็คไม่สำเร็จ", "Couldn't start packing"), "error"); return; }
       sessionId = j.session?.id ?? null;
     } catch { say("error", tr("เน็ตหลุด — เริ่มแพ็คไม่ได้ ลองใหม่", "Connection lost — couldn't start packing, try again"), "error"); return; }
-    setAct({ sessionId, data: d, lines: restore?.lines ?? toLines(d.items), history: restore?.history ?? [], boxUsed: restore?.boxUsed ?? null, wrongScans: [], overScans: 0, checkedAt: restore?.checkedAt ?? null, ackAt: null, ackBy: null });
+    setAct({ sessionId, data: d, lines: restore?.lines ?? toLines(d.items), history: restore?.history ?? [], boxUsed: restore?.boxUsed ?? null, wrongScans: [], overScans: 0, checkedAt: restore?.checkedAt ?? null, ackAt: null, ackBy: null, defects: [] });
     setPhoneTab("pack");
+    // ของเสียที่เคยแจ้งไว้ของออเดอร์นี้ (เปิดกลับมาแพ็ค = ยังบล็อกอยู่ถ้ายังไม่เลือกทางไปต่อ)
+    void apiFetch(`/api/packing/defects?order_id=${encodeURIComponent(d.order.id)}`).then((r) => r.json()).then((j) => {
+      const cur = activeRef.current;
+      if (cur && cur.data.order.id === d.order.id && Array.isArray(j.cases) && j.cases.length) setAct({ ...cur, defects: j.cases as DefectCase[] });
+    }).catch(() => {});
     autoClipRef.current = null;
     const started = settings.record ? recRef.current.start(overlayFor(d)) : false;
     const sp = specialOf(d);
@@ -347,6 +373,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     const a = activeRef.current;
     if (!a) return;
     if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }   // บล็อก: ยังไม่รับทราบงานพิเศษ จบไม่ได้
+    if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }   // 🧯 บล็อก: ของเสียยังไม่เลือกทางไปต่อ
+    if (defectDraftRef.current) { say("warn", tr("ยังเปิดแผงแจ้งของเสียอยู่ — บันทึกหรือยกเลิกก่อน", "The defect form is still open — save or cancel it first"), "warn"); return; }
     if (allChecked(a.lines)) { sound("done"); void finish("done", method); return; }
     const now = Date.now();
     if (now - doneConfirmAt.current < 4000) { sound("warn"); void finish("problem", method, "missing", "จบทั้งที่เช็กไม่ครบ"); return; }
@@ -391,14 +419,95 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setAct({ ...a, lines, history: idx >= 0 ? [...a.history.slice(0, idx), ...a.history.slice(idx + 1)] : a.history, checkedAt: allChecked(lines) ? a.checkedAt : null });
   };
 
+  // ── 🧯 ของเสีย: เปิดแผง · บันทึก · เลือกทางไปต่อของออเดอร์ ──
+  const openDefect = useCallback((sku = "") => {
+    const a = activeRef.current;
+    if (defectDraftRef.current) { say("info", tr("แผงแจ้งของเสียเปิดอยู่แล้ว — ยิงสินค้าที่เสีย", "The defect form is already open — scan the defective item")); return; }
+    setProblemOpen(false);
+    setDefectDraft(newDefectDraft(a ? "packing" : "warehouse", sku));
+    setPhoneTab("pack");
+    say("warn", tr("แจ้งของเสีย — ยิงสินค้าที่เสีย แล้วยิงการ์ดรหัส D…", "Report defect — scan the defective item, then a D-code card"), "warn");
+  }, [say, setDefectDraft]);
+
+  const saveDefect = useCallback(async () => {
+    const d = defectDraftRef.current;
+    if (!d || defectSaving) return;
+    const err = validateDefectInput({ sku: d.sku, qty: d.qty, defect_code: d.code, found_at: d.found_at }, getLang());
+    if (err) { say("error", err, "error"); return; }
+    const a = activeRef.current;
+    setDefectSaving(true);
+    try {
+      const r = await apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        action: "create", sku: d.sku, qty: d.qty, defect_code: d.code, found_at: d.found_at, images: d.images, note: d.note,
+        platform_order_id: d.found_at === "packing" && a ? a.data.order.id : null, packing_session_id: d.found_at === "packing" && a ? a.sessionId : null, station: settings.station,
+      }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.case) { say("error", j.error || tr("บันทึกของเสียไม่สำเร็จ", "Couldn't save the defect"), "error"); return; }
+      const c = j.case as DefectCase;
+      setDefectDraft(null);
+      const cur = activeRef.current;
+      if (cur && c.platform_order_id === cur.data.order.id) setAct({ ...cur, defects: [...cur.defects, c] });
+      setDefectsCount((n) => (n == null ? n : n + 1));
+      say("warn", tr(`บันทึกของเสีย ${c.case_no ?? ""} แล้ว — แจ้งทีมผลิต/QC แล้ว`, `Defect ${c.case_no ?? ""} saved — production/QC notified`), "warn");
+      toast.action(tr(`บันทึกของเสีย ${c.case_no ?? ""}`, `Defect ${c.case_no ?? ""} saved`), tr("ย้อนกลับ", "Undo"), () => {
+        void apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete", id: c.id }) }).then((rr) => {
+          if (!rr.ok) { toast.error(tr("ย้อนกลับไม่สำเร็จ", "Couldn't undo")); return; }
+          const now = activeRef.current;
+          if (now) setAct({ ...now, defects: now.defects.filter((x) => x.id !== c.id) });
+          setDefectsCount((n) => (n == null ? n : Math.max(0, n - 1)));
+          toast.success(tr("ย้ายเคสลงถังขยะแล้ว", "Case moved to trash"));
+        });
+      }, { variant: "warning", ms: 10_000 });
+    } catch { say("error", tr("เน็ตหลุด — บันทึกของเสียไม่สำเร็จ ลองใหม่", "Connection lost — defect not saved, try again"), "error"); }
+    finally { setDefectSaving(false); }
+  }, [defectSaving, say, setAct, setDefectDraft, settings.station, toast]);
+  const saveDefectRef = useRef(saveDefect);
+  useEffect(() => { saveDefectRef.current = saveDefect; }, [saveDefect]);
+
+  const defectOrderAction = useCallback(async (c: DefectCase, oa: DefectOrderAction) => {
+    setDefectBusy(true);
+    try {
+      const r = await apiFetch("/api/packing/defects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "order_action", id: c.id, order_action: oa }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.case) { say("error", j.error || tr("บันทึกไม่สำเร็จ", "Couldn't save"), "error"); return; }
+      const cur = activeRef.current;
+      if (cur) setAct({ ...cur, defects: cur.defects.map((x) => (x.id === c.id ? (j.case as DefectCase) : x)) });
+      if (oa === "replace") say("ok", tr("ส่งชิ้นใหม่แทน — หยิบชิ้นใหม่มาแพ็คต่อได้เลย", "Replacing — grab a new piece and keep packing"), "ok");
+      else {
+        say("warn", tr("เข้ารายการรอของแล้ว — ปิดออเดอร์นี้ไว้ก่อน (บันทึกเป็น \"มีปัญหา: ของเสีย\")", "Added to the wait list — closing this order for now (saved as \"Problem: damaged\")"), "warn");
+        const still = activeRef.current;
+        if (still && !blockingDefects(still.defects).length) void finish("problem", "button", "damaged", `ของเสีย ${c.case_no ?? ""} · รอของ`);
+      }
+    } catch { say("error", tr("เน็ตหลุด ลองใหม่", "Connection lost, try again"), "error"); }
+    finally { setDefectBusy(false); }
+  }, [finish, say, setAct]);
+
   // ── ตัวรับรหัสทุกทาง (เครื่องยิง / กล้อง / พิมพ์) ──
   const handleScan = useCallback(async (raw: string) => {
     const code = raw.trim();
     if (!code || busyRef.current) return;
     const cmd = parsePackCommand(code);
     const a = activeRef.current;
+    // 🧯 แผงแจ้งของเสียเปิดอยู่: ของที่ยิง (ไม่ใช่การ์ดคำสั่ง) = สินค้าที่เสีย
+    const dd = defectDraftRef.current;
+    if (dd && !cmd) {
+      const line = a?.lines.find((l) => l.codes.some((c) => c.toUpperCase() === code.toUpperCase()));
+      const sku = line?.info.sku_code ?? line?.info.shop_code ?? code;
+      setDefectDraft({ ...dd, sku }); say("ok", tr(`ของเสีย: ${sku} — ยิงการ์ดรหัส D… ต่อ`, `Defect: ${sku} — now scan a D-code card`), "ok"); return;
+    }
     if (cmd) {
       if (cmd.kind === "ack") { ackSpecial("card"); return; }
+      if (cmd.kind === "defect") { openDefect(); return; }
+      if (cmd.kind === "defect_code") {
+        const opt = defectCodes.codes.find((c) => c.code === cmd.code);
+        if (!opt) { say("error", tr(`ไม่รู้จักรหัส ${cmd.code}`, `Unknown code ${cmd.code}`), "error"); return; }
+        const base = defectDraftRef.current ?? newDefectDraft(a ? "packing" : "warehouse");
+        setDefectDraft({ ...base, code: opt.code }); say("ok", `${opt.code} ${opt.name}${base.sku ? tr(" — ยิงการ์ด \"บันทึก\"", " — scan the \"Save\" card") : tr(" — ยิงสินค้าที่เสีย", " — scan the defective item")}`, "ok"); return;
+      }
+      if (cmd.kind === "save") {
+        if (!defectDraftRef.current) { say("info", tr("การ์ด \"บันทึก\" ใช้ตอนแจ้งของเสีย — ยิงการ์ด \"ของเสีย\" ก่อน", "The \"Save\" card is for defect reports — scan the \"Defect\" card first")); return; }
+        void saveDefectRef.current(); return;
+      }
       if (cmd.kind === "box") {
         if (!a) { say("info", tr(`การ์ดกล่อง ${cmd.box} — เปิดออเดอร์ก่อน`, `Box card ${cmd.box} — open an order first`)); return; }
         setAct({ ...a, boxUsed: cmd.box }); say("ok", tr(`ใช้กล่อง ${cmd.box}`, `Using box ${cmd.box}`), "ok"); return;
@@ -447,6 +556,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         const p = pendingRef.current;
         if (!a && p && p.order.id === d.order.id) { await openOrder(d, true); return; }   // ยิงใบเดิมซ้ำ = ยืนยันแพ็คต่อ
         if (a) {
+          if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }
           if (allChecked(a.lines)) { sound("done"); await finish("done", "next_label"); }
           else { await finish("problem", "next_label", "missing", "ยิงใบถัดไปทั้งที่เช็กไม่ครบ"); toast.warning(tr(`ออเดอร์ ${a.data.order.order_no ?? ""} ยังเช็กไม่ครบ — บันทึกเป็น "มีปัญหา: ของขาด" (แก้ได้ใน "แพ็คแล้ววันนี้")`, `Order ${a.data.order.order_no ?? ""} wasn't fully checked — saved as "Problem: missing item" (edit in "Packed today")`)); }
         }
@@ -460,7 +570,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       if (res.notFound) { say("error", res.error ?? tr("ไม่พบออเดอร์", "Order not found"), "error"); return; }
       say("error", res.error ?? tr("ค้นไม่สำเร็จ", "Search failed"), "error");
     } finally { busyRef.current = false; setBusy(false); }
-  }, [ackSpecial, finish, lookup, openOrder, overlayFor, requestDone, say, setAct, settings.record, sound, toast, undoLast]);
+  }, [ackSpecial, defectCodes.codes, finish, lookup, openOrder, openDefect, overlayFor, requestDone, say, setAct, setDefectDraft, settings.record, sound, toast, undoLast]);
   const handleScanRef = useRef(handleScan);
   useEffect(() => { handleScanRef.current = handleScan; }, [handleScan]);
 
@@ -482,6 +592,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       if (["Space", "Enter", "NumpadEnter", "F9"].includes(e.code) && gap > 150 && !e.repeat && needsAck(activeRef.current)) { e.preventDefault(); ackSpecial("key"); return; }
       if ((e.code === "Space" || e.code === "F9") && gap > 150 && !e.repeat) {
         if (!activeRef.current && !pendingRef.current) return;
+        if (defectDraftRef.current) return;   // 🧯 แผงของเสียเปิดอยู่ — Space ไม่จบออเดอร์
         e.preventDefault();
         if (activeRef.current) requestDone(e.code === "F9" ? "pedal" : "button");
         else if (pendingRef.current) void openOrder(pendingRef.current, true);
@@ -563,7 +674,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     <div className="flex flex-col gap-3 pb-28 lg:pb-4">
       <div className="flex flex-wrap items-center gap-2">
         <ScrollTabs activeKey={tab} className="min-w-0 flex-1">
-          {([["station", t("สถานีแพ็ค", "Packing station")], ["clips", t("คลิปในเครื่องนี้", "Clips on this device")], ["packaging", t("บรรจุภัณฑ์", "Packaging")], ["settings", t("ตั้งค่าสถานี", "Station settings")], ["summary", t("สรุปการทำงาน", "Work summary")]] as [Tab, string][]).map(([k, label]) => (
+          {([["station", t("สถานีแพ็ค", "Packing station")], ["defects", `${t("ของเสียรอจัดการ", "Defects")}${defectsCount ? ` (${defectsCount})` : ""}`], ["clips", t("คลิปในเครื่องนี้", "Clips on this device")], ["packaging", t("บรรจุภัณฑ์", "Packaging")], ["settings", t("ตั้งค่าสถานี", "Station settings")], ["summary", t("สรุปการทำงาน", "Work summary")]] as [Tab, string][]).map(([k, label]) => (
             <button key={k} data-tab-key={k} type="button" onClick={() => { setTab(k); if (k === "clips") setClipsQuery(undefined); }}
               className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium ${tab === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{label}</button>
           ))}
@@ -576,6 +687,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 
       {tab === "clips" && <LocalClipsPanel key={clipsQuery ?? ""} keepDays={settings.keepDays} initialQuery={clipsQuery} />}
       {tab === "packaging" && <PackagingTab />}
+      {tab === "defects" && <DefectsTab onCount={setDefectsCount} initialCaseId={deepCase} onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
       {tab === "settings" && <StationSettings value={settings} onChange={updateSettings} devices={rec.devices} canDetect={rec.canDetect} mime={rec.mime} soundBank={soundBank}
         clipCfg={clipConf.config} canManage={clipConf.canManage} onClipCfg={clipConf.save} onOpenClips={() => { setClipsQuery(undefined); setTab("clips"); }} />}
       {tab === "summary" && <PackSummaryTab onOpenClip={(orderNo) => { setClipsQuery(orderNo); setTab("clips"); }} />}
@@ -648,6 +760,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                     <div>
                       <Icon name="package" className="text-5xl text-slate-300" />
                       <p className="mt-2 text-xl font-semibold text-slate-700">{t("ยิงใบปะหน้า หรือกดเลือกจากคิว", "Scan a shipping label or pick from the queue")}</p>
+                      <button type="button" onClick={() => openDefect()} className="mt-3 inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 text-sm text-orange-800"><Icon name="warning" /> {t("แจ้งของเสีย (เจอในคลัง/ลูกค้าคืน)", "Report a defect (warehouse / customer return)")}</button>
                       <p className="mt-1 text-sm text-slate-500">{camOk ? t(`กล้องจะเริ่มอัดทันที (ไม่เกิน ${clipMinLabel(clipSec / 60)}) · `, `The camera starts recording right away (up to ${clipMinLabel(clipSec / 60, "en")}) · `) : ""}{t("ยิงใบถัดไป = จบใบเดิมอัตโนมัติ · เครื่องยิงเสียก็เลือกจากคิวได้", "Scanning the next label finishes the current one · if the scanner breaks, pick from the queue")}</p>
                       {isPhone && (
                         <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -668,6 +781,13 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                   </div>
                 )}
 
+                {defectDraft && (
+                  <DefectReportPanel draft={defectDraft} onChange={setDefectDraft} codes={defectCodes.codes} orderNo={defectDraft.found_at === "packing" ? active?.data.order.order_no ?? null : null}
+                    items={active ? active.lines.filter((l) => l.info.sku_code || l.info.shop_code).map((l) => ({ sku: (l.info.sku_code ?? l.info.shop_code)!, name: l.info.name, image_key: l.info.image_key })) : []}
+                    saving={defectSaving} onSave={() => void saveDefect()} onCancel={() => setDefectDraft(null)} snap={camOk ? () => recRef.current.snapshot() : undefined} />
+                )}
+                {active && <OrderDefectBlock cases={blockingDefects(active.defects)} busy={defectBusy} onAction={(c, oa) => void defectOrderAction(c, oa)} />}
+
                 {active && problemOpen && (
                   <div className="rounded-xl border-2 border-red-300 bg-red-50 p-4">
                     <p className="font-semibold text-red-800">{t("มีปัญหาอะไร? (กดเลือก = จบออเดอร์นี้ · แก้ทีหลังได้ใน \"แพ็คแล้ววันนี้\")", "What's the problem? (choosing one finishes this order · edit later in \"Packed today\")")}</p>
@@ -687,6 +807,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                     <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${allChecked(active.lines) ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
                       {t("แพ็คเสร็จ", "Done packing")} <span className="hidden text-sm font-normal lg:inline">{t("(Space / แป้นเหยียบ / การ์ด)", "(Space / pedal / card)")}</span>
                     </button>
+                    <button type="button" onClick={() => openDefect()} className="rounded-xl border-2 border-orange-300 px-3 text-sm font-semibold text-orange-700">{t("ของเสีย", "Defect")}</button>
                     <button type="button" onClick={() => setProblemOpen((v) => !v)} className="rounded-xl border-2 border-red-300 px-4 text-sm font-semibold text-red-700">{t("มีปัญหา", "Problem")}</button>
                   </div>
                 )}

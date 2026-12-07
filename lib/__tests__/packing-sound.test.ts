@@ -5,7 +5,7 @@ import {
 
 describe("packing-sound", () => {
   it("ทุกเสียงมีชื่อ/คำอธิบาย และตรงกับรายการใน DB check", () => {
-    expect(PACK_SOUND_KEYS).toEqual(["ok", "done", "error", "warn", "dup", "cancelled", "over", "urgent"]);
+    expect(PACK_SOUND_KEYS).toEqual(["ok", "done", "error", "warn", "dup", "cancelled", "over", "urgent", "special"]);   // special = งานพิเศษ (migration 202701062300)
     for (const k of PACK_SOUND_KEYS) expect(PACK_SOUND_INFO[k].label).toBeTruthy();
     expect(isPackSound("dup")).toBe(true);
     expect(isPackSound("boom")).toBe(false);

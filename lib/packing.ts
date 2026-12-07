@@ -3,7 +3,7 @@
  *
  * ไฟล์นี้ไม่แตะฐานข้อมูล/เบราว์เซอร์ (ทดสอบได้ใน lib/__tests__/packing.test.ts) — ใช้ร่วมกันทั้ง API /api/packing และหน้า /packing
  *  - cleanScanCode   : รหัสที่ยิงมา → ปลอดภัยสำหรับค้นออเดอร์ (เลขออเดอร์ / เลขพัสดุ / เลขแพ็กเกจ)
- *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ยกเลิก / กล่อง / รับทราบ)
+ *  - parsePackCommand: การ์ดบาร์โค้ดคำสั่ง `*PK-...` (เสร็จ / มีปัญหา / อัดใหม่ / ยกเลิก / กล่อง / รับทราบ / ของเสีย / รหัส D / บันทึก)
  *  - packSpecialItems: งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) → รายการที่ต้องโชว์ตัวใหญ่ + รับทราบก่อนแพ็ค
  *  - packGate        : ออเดอร์นี้แพ็คได้ไหม (ยกเลิก/ยังไม่จ่าย = ห้าม · ส่งแล้ว/เคยแพ็ค = เตือน)
  *  - suggestBox      : กล่องที่แนะนำ = กล่องใหญ่สุดของสินค้าในออเดอร์
@@ -23,6 +23,9 @@ export type PackCommand =
   | { kind: "skip" }
   | { kind: "undo" }
   | { kind: "ack" }
+  | { kind: "defect" }
+  | { kind: "defect_code"; code: string }
+  | { kind: "save" }
   | { kind: "box"; box: string };
 
 /** label = บรรทัดหลัก (ไทย) · en = บรรทัดรอง (อังกฤษ) — การ์ดใบเดียวพิมพ์ทั้งสองภาษา บาร์โค้ดไม่เปลี่ยนตามภาษา (สเปก 6 ธ.ค. ข้อ 4) */
@@ -33,7 +36,12 @@ export const PACK_COMMANDS: { code: string; label: string; en: string; hint: str
   { code: `${PACK_CMD_PREFIX}SKIP`, label: "ยกเลิก", en: "Cancel", hint: "ปิดออเดอร์นี้โดยไม่บันทึกว่าแพ็คแล้ว" /* เดิม "ข้าม" — เจ้าของขอเปลี่ยน 2026-12-06 · รหัส *PK-SKIP เดิม การ์ดที่พิมพ์ไปแล้วยังยิงได้ */ },
   { code: `${PACK_CMD_PREFIX}UNDO`, label: "ย้อนการยิง", en: "Undo Scan", hint: "ยิงสินค้าผิดชิ้น — ลบการยิงครั้งล่าสุด" },
   { code: `${PACK_CMD_PREFIX}ACK`, label: "รับทราบ", en: "Acknowledged", hint: "รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนยิงสินค้า" },
+  // 🧯 ของเสีย (สเปก 7 ธ.ค.): ของเสีย → ยิงสินค้า → ยิงการ์ดรหัส D01… → บันทึก · การ์ดรหัส D พิมพ์จากรายการรหัสของเสีย (QC)
+  { code: `${PACK_CMD_PREFIX}DEFECT`, label: "ของเสีย", en: "Defect", hint: "เปิดหน้าแจ้งของเสีย แล้วยิงสินค้าที่เสีย + การ์ดรหัส D" },
+  { code: `${PACK_CMD_PREFIX}SAVE`, label: "บันทึก", en: "Save", hint: "บันทึกแจ้งของเสีย" },
 ];
+/** การ์ดรหัสของเสีย → *PK-D01 */
+export const defectCommandCode = (code: string): string => `${PACK_CMD_PREFIX}${code.toUpperCase()}`;
 /** การ์ดกล่อง — บรรทัดรองภาษาอังกฤษ */
 export const BOX_CARD_EN = "Box";
 export const boxCommandCode = (box: string): string => `${PACK_CMD_PREFIX}BOX-${box}`;
@@ -49,6 +57,9 @@ export function parsePackCommand(raw: string): PackCommand | null {
   if (up === "SKIP") return { kind: "skip" };
   if (up === "UNDO") return { kind: "undo" };
   if (up === "ACK") return { kind: "ack" };
+  if (up === "DEFECT") return { kind: "defect" };
+  if (up === "SAVE") return { kind: "save" };
+  if (/^D\d{2}$/.test(up)) return { kind: "defect_code", code: up };
   if (up.startsWith("BOX-") && rest.length > 4) return { kind: "box", box: rest.slice(4).trim() };
   return null;
 }

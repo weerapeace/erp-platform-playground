@@ -20,7 +20,7 @@ export type QcItem = {
   created_at?: string | null;    // วันที่ของเข้าชั้นนี้ = วันรับเข้า
   image_key?: string | null; brand_color?: string | null; brand_name?: string | null; is_customer_job?: boolean;
 };
-export type QcReason = { id: string; name: string };
+export type QcReason = { id: string; name: string; code?: string | null };
 export type QcSource = { id: string; name: string };
 export type QcQueueCard = {
   wo_id: string; mo_no: string | null; sku: string | null; name: string | null;
@@ -99,7 +99,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const [sh, it, rs, wo, sc, ad] = await Promise.all([
     admin.from("qc_shelves").select("id,name,kind,sort_order").eq("is_active", true).order("sort_order"),
     onlyQueue ? Promise.resolve(noRows) : admin.from("qc_warehouse_items").select("id,shelf_id,wo_id,mo_no,sku,sku_name,worker,qty,status,reason,repair_by,source,created_at").order("created_at").limit(10000),   // กันโตแบบไร้เพดาน (เดิมไม่มี limit)
-    admin.from("qc_defect_reasons").select("id,name").eq("is_active", true).order("sort_order"),
+    admin.from("qc_defect_reasons").select("id,name,code").eq("is_active", true).order("sort_order"),
     admin.from("mo_work_orders").select("id,mo_no,product_sku,product_name,assignee_name,assignee_id,assignee_type,received_qty,qc_pulled_qty,due_date").eq("is_active", true).gt("received_qty", 0),
     onlyQueue ? Promise.resolve(noRows) : admin.from("qc_sources").select("id,name").eq("is_active", true).order("sort_order"),
     // "จ่ายไปที่โต๊ะ" — ใบจ่ายงาน active ที่ยังไม่ done (ยังทำ/ส่งไม่ครบที่โต๊ะ)

@@ -28,6 +28,7 @@ import { SwapBox } from "../command-boxes";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { WaitView } from "../wait-view";
+import { DefectsTab } from "@/components/packing-station/defects-tab";
 import { caseStatusInfo, caseStatusList, defaultCaseStatus, nextCaseStatuses, type CaseKind } from "@/lib/order-ops";
 import {
   Field, HistoryList, OptionChips, OptionsManager, OrderEntry, Pill, TrashToggle, TrialBanner, TrialPill,
@@ -60,17 +61,18 @@ export default function AfterSalesPage() {
   );
 }
 
-type Tab = "wait" | "repair" | "return";
+type Tab = "wait" | "repair" | "return" | "defect";
 /** หัวหน้า + แท็บ รอของ · ซ่อม · เปลี่ยน/คืน (ตัวเลขงานค้างบนแท็บ) */
 function Body() {
   const router = useRouter();
   const sp = useSearchParams();
   const k = sp.get("kind");
   // เปิดหน้ามา = แท็บแรก "รอของ" เสมอ (สเปก 6 ธ.ค. ภาคผนวก 3.1) · ?kind=repair / ?kind=return = ลิงก์ตรงแท็บ
-  const tab: Tab = k === "repair" ? "repair" : k === "return" ? "return" : "wait";
-  const [counts, setCounts] = useState<{ wait?: number; repair?: number; ret?: number }>({});
+  const tab: Tab = k === "repair" ? "repair" : k === "return" ? "return" : k === "defect" ? "defect" : "wait";
+  const [counts, setCounts] = useState<{ wait?: number; repair?: number; ret?: number; defect?: number }>({});
   const [bump, setBump] = useState(0);
   useEffect(() => {
+    void opsJson<{ stats: { open?: number } | null }>("/api/packing/defects?stats=1").then((r) => setCounts((c) => ({ ...c, defect: r.stats?.open }))).catch(() => {});
     void opsJson<{ summary: { waiting?: number } }>("/api/order-ops?t=waitlist&page=1&page_size=10").then((r) => setCounts((c) => ({ ...c, wait: r.summary.waiting }))).catch(() => {});
     void opsJson<{ summary: Summary }>("/api/order-ops?t=cases&kind=repair&page=1&page_size=1").then((r) => setCounts((c) => ({ ...c, repair: (r.summary.repairing ?? 0) + (r.summary.ready ?? 0), ret: r.summary.returns_open }))).catch(() => {});
   }, [bump, tab]);
@@ -78,6 +80,7 @@ function Body() {
     { key: "wait", label: "รอของ", icon: "clock", badge: counts.wait },
     { key: "repair", label: "ซ่อม", icon: "tool", badge: counts.repair },
     { key: "return", label: "เปลี่ยน / คืน", icon: "arrows-exchange", badge: counts.ret },
+    { key: "defect", label: "ของเสีย", icon: "warning", badge: counts.defect },   // 🧯 ของเสียจากหน้าแพ็ค (สเปก 7 ธ.ค. · ตัวเดียวกับแท็บในหน้าแพ็ค)
   ];
   return (
     <>
@@ -94,7 +97,8 @@ function Body() {
           </button>
         ))}
       </ScrollTabs>
-      {tab === "wait" ? <WaitView bump={bump} onSummary={(s) => setCounts((c) => ({ ...c, wait: s.waiting }))} />
+      {tab === "defect" ? <DefectsTab onCount={(n) => setCounts((c) => ({ ...c, defect: n }))} initialCaseId={sp.get("case")} />
+        : tab === "wait" ? <WaitView bump={bump} onSummary={(s) => setCounts((c) => ({ ...c, wait: s.waiting }))} />
         : <CasesView key={tab} onSummary={(x) => setCounts((c) => ({ ...c, repair: (x.repairing ?? 0) + (x.ready ?? 0), ret: x.returns_open }))} />}
     </>
   );

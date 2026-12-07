@@ -39,7 +39,7 @@ export function ScannerTest() {
       const cmd = parsePackCommand(r.text);
       if (cmd) {   // การ์ดคำสั่ง (รวมการ์ด "รับทราบ" งานพิเศษ · สเปก 6 ธ.ค. ข้อเสนอ 5) → บอกชื่อการ์ด ไทย/อังกฤษ
         const c = PACK_COMMANDS.find((x) => x.code.toUpperCase() === r.text.trim().toUpperCase());
-        setFound(c ? `${t("การ์ดคำสั่ง", "Command card")}: ${c.label} / ${c.en} (${c.code}) — ${t("ยิงติด ใช้ได้", "scans OK")}` : cmd.kind === "box" ? `${t("การ์ดกล่อง", "Box card")} ${cmd.box} — ${t("ยิงติด ใช้ได้", "scans OK")}` : `${t("การ์ดคำสั่ง", "Command card")}: ${r.text}`);
+        setFound(c ? `${t("การ์ดคำสั่ง", "Command card")}: ${c.label} / ${c.en} (${c.code}) — ${t("ยิงติด ใช้ได้", "scans OK")}` : cmd.kind === "defect_code" ? `${t("การ์ดรหัสของเสีย", "Defect code card")} ${cmd.code} — ${t("ยิงติด ใช้ได้", "scans OK")}` : cmd.kind === "box" ? `${t("การ์ดกล่อง", "Box card")} ${cmd.box} — ${t("ยิงติด ใช้ได้", "scans OK")}` : `${t("การ์ดคำสั่ง", "Command card")}: ${r.text}`);
         return;
       }
       setFound(t("กำลังลองค้นออเดอร์…", "Looking up order…"));

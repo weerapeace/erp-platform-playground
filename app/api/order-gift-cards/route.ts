@@ -3,6 +3,7 @@
  *
  * GET  ?view=notes&tab=card|engrave|engrave_missing|other|all&q=&days=   ออเดอร์ที่ลูกค้าเขียนหมายเหตุ + ออเดอร์สินค้าสลักชื่อ (ทุกร้านในศูนย์ออเดอร์) + การ์ด + คำสั่งสลัก
  *      ?view=cards&q=&status=                           การ์ดทั้งหมด (รวมการ์ดไม่ผูกออเดอร์)
+ *      ?view=fill&exclude=a,b                          การ์ดวันนี้ที่ยังไม่พิมพ์ (เติมช่องว่างตอนพิมพ์ A5 แผ่นละ 4 ใบ)
  *      ?view=templates                                  แม่แบบ (ในตัว + ที่ออกแบบเอง) · ?view=fonts ฟอนต์ที่อัปโหลด
  *      ?id=<การ์ด> · ?order=<platform_order_id>          ข้อมูลหน้าเขียนการ์ด · ?template=<id> แม่แบบ 1 ใบ · ?ids=a,b การ์ดหลายใบ (หน้าพิมพ์)
  * POST {action:"save_card"} สร้าง/แก้การ์ด · "printed"/"unprint" ติ๊กพิมพ์แล้ว · "written" ติ๊กเขียนมือแล้ว · "revert" ย้อนการบันทึกครั้งก่อน
@@ -195,6 +196,15 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   // รายการการ์ดทั้งหมด
+  // 🧾 เติมช่องว่างตอนพิมพ์ A5 แผ่นละ 4 ใบ (สเปก 7 ธ.ค.) — การ์ดที่ยังไม่พิมพ์/ยังไม่เขียนมือ ที่สร้างวันนี้ (เวลาไทย) · ไม่รวมใบที่เลือกอยู่แล้ว
+  if (view === "fill") {
+    const exclude = new Set((sp.get("exclude") ?? "").split(",").filter((x) => uuidRe.test(x)));
+    const now = new Date(Date.now() + 7 * 3_600_000);
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 7 * 3_600_000).toISOString();
+    const { data } = await admin.from("order_gift_cards").select(`${CARD_COLS}, doc`).is("deleted_at", null).is("printed_at", null).is("hand_written_at", null)
+      .gte("created_at", dayStart).order("created_at").limit(60);
+    return NextResponse.json({ cards: ((data ?? []) as Row[]).filter((c) => !exclude.has(String(c.id))).map((c) => ({ ...c, doc: cleanDoc(c.doc) })) });
+  }
   if (view === "cards") {
     const trash = sp.get("trash") === "1";
     let q = admin.from("order_gift_cards").select(CARD_COLS).order("updated_at", { ascending: false }).limit(300);

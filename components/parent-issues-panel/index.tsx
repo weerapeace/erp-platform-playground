@@ -107,7 +107,7 @@ export function ParentIssuesPanel({ sku, parentSkuId, editable = false, bare = f
             </div>
           ) : (
             <div key={it.id} className="text-[12px] flex items-center justify-between gap-2 rounded-md bg-amber-50/60 border border-amber-100 px-2 py-1">
-              <span className="text-amber-800 truncate">⚠️ {it.problem_text}{it.source === "qc" ? <span className="text-[10px] text-amber-500"> · จาก QC</span> : null}
+              <span className="text-amber-800 truncate">⚠️ {it.problem_text}{it.source === "qc" ? <span className="text-[10px] text-amber-500"> · จาก QC</span> : it.source === "packing" ? <span className="text-[10px] text-amber-500"> · จากหน้าแพ็ค</span> : null}
                 {/* จากลูกค้า = เรื่องปัญหาหน้ารับคืน (ไม่จดซ้ำ นับเป็นครั้ง) · ลิงก์เรื่องล่าสุด */}
                 {(it.case_ids?.length ?? 0) > 0 && (
                   <a href={`/order-ops/returns?tab=problems&case=${encodeURIComponent(it.case_ids[it.case_ids.length - 1])}`} target="_blank" rel="noreferrer"
@@ -127,7 +127,7 @@ export function ParentIssuesPanel({ sku, parentSkuId, editable = false, bare = f
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
                 {it.created_by_name && delAsk !== it.id && <span className="text-[10px] text-slate-400 whitespace-nowrap">{it.created_by_name.split("@")[0]}</span>}
-                {editable && it.source !== "qc" && delAsk !== it.id && <button onClick={() => setEd({ id: it.id, text: it.problem_text })} title="แก้ข้อความ" className="text-slate-300 hover:text-blue-600 text-xs leading-none">✏️</button>}
+                {editable && it.source !== "qc" && it.source !== "packing" && delAsk !== it.id && <button onClick={() => setEd({ id: it.id, text: it.problem_text })} title="แก้ข้อความ" className="text-slate-300 hover:text-blue-600 text-xs leading-none">✏️</button>}
                 {editable && (delAsk === it.id ? (
                   <>
                     <button onClick={() => void remove(it.id)} className="h-5 px-1.5 text-[10px] bg-rose-600 text-white rounded hover:bg-rose-700">ยืนยันลบ</button>

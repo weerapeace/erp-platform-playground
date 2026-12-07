@@ -792,6 +792,61 @@ export function cardsPrintHtml(docs: CardDoc[], mode: CardPrintMode, opts: { r2T
   return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"/><title>${esc(opts.title ?? "การ์ดของขวัญ")}</title>${href ? `<link rel="stylesheet" href="${href}"/>` : ""}<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap"/><style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}${uploadFontFaces(fonts, (id) => `${opts.origin ?? ""}/api/order-gift-cards/fonts/${id}`)}@media screen{body{background:#e2e8f0;padding:6mm 0}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 1px 4px rgba(0,0,0,.15)}}.pg{break-after:page}.pg:last-child{break-after:auto}${pageRules}${pageCss.join("")}</style></head><body>${body}</body></html>`;
 }
 
+/**
+ * 🧾 A5 แผ่นละ 4 ใบ (สเปก 7 ธ.ค. ข้อการ์ด) — กระดาษ A5 แนวตั้ง แบ่ง 2×2 ช่องละ 69×100 มม. (ขอบ 5 มม.)
+ *   ช่องว่าง (null) = เว้นไว้ · การ์ดใหญ่กว่าช่อง = ย่อให้พอดี (คงสัดส่วน) อยู่กลางช่อง · การ์ดพับไม่ลงช่องนี้ (พิมพ์แบบเดิม)
+ *   เส้นตัดชัด: เส้นประเข้มกลางแผ่น 2 เส้น + ขีดตัดที่ขอบกระดาษ
+ */
+export const A5X4 = { pageW: 148, pageH: 210, margin: 5, cellW: 69, cellH: 100, per: 4 } as const;
+/** ย่อการ์ดลงช่อง — หมุน 90° ถ้าได้ใหญ่กว่า (การ์ด A6 แนวนอน 148×105 → หมุนแล้วใหญ่ขึ้น ~40%) */
+export function a5x4Fit(w: number, h: number): { scale: number; left: number; top: number; rotate: boolean } {
+  const s1 = Math.min(1, A5X4.cellW / w, A5X4.cellH / h);
+  const s2 = Math.min(1, A5X4.cellW / h, A5X4.cellH / w);
+  const rotate = s2 > s1 + 0.001;
+  const scale = rotate ? s2 : s1;
+  const bw = (rotate ? h : w) * scale, bh = (rotate ? w : h) * scale;
+  return { scale, left: (A5X4.cellW - bw) / 2, top: (A5X4.cellH - bh) / 2, rotate };
+}
+/** ช่องบนแผ่น A5: ใบที่เลือก · การ์ดค้างของวันนี้ (เติม) · ข้อความสำเร็จรูป (เติม) · ว่าง */
+export type A5Slot<T> = { kind: "picked"; card: T } | { kind: "extra"; card: T } | { kind: "preset"; text: string } | { kind: "empty" };
+/** วางใบที่เลือกก่อน แล้วเติมช่องที่เหลือของแผ่นสุดท้าย: การ์ดค้างของวันนี้ → ข้อความสำเร็จรูป (วนซ้ำได้) → ว่าง */
+export function planA5Slots<T>(picked: T[], extras: T[], presets: string[]): A5Slot<T>[] {
+  const out: A5Slot<T>[] = picked.map((card) => ({ kind: "picked", card }));
+  let need = (A5X4.per - (out.length % A5X4.per)) % A5X4.per;
+  for (const card of extras) { if (need <= 0) break; out.push({ kind: "extra", card }); need--; }
+  for (let i = 0; need > 0 && presets.length; i++, need--) out.push({ kind: "preset", text: presets[i % presets.length] });
+  for (; need > 0; need--) out.push({ kind: "empty" });
+  return out;
+}
+export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: string) => string | null; title?: string; origin?: string }): string {
+  const { pageW, pageH, margin, cellW, cellH, per } = A5X4;
+  const pages: string[] = [];
+  for (let i = 0; i < slots.length; i += per) {
+    const cells = Array.from({ length: per }, (_, k) => {
+      const d = slots[i + k] ?? null;
+      const x = margin + (k % 2) * cellW, y = margin + Math.floor(k / 2) * cellH;
+      if (!d || isFolded(d)) return `<div class="c4" style="left:${x}mm;top:${y}mm"></div>`;
+      const f = a5x4Fit(d.w, d.h);
+      const tf = f.rotate ? `translate(${f.left + d.h * f.scale}mm,${f.top}mm) rotate(90deg) scale(${f.scale})` : `translate(${f.left}mm,${f.top}mm) scale(${f.scale})`;
+      return `<div class="c4" style="left:${x}mm;top:${y}mm"><div style="position:absolute;left:0;top:0;width:${d.w}mm;height:${d.h}mm;transform:${tf};transform-origin:0 0">${cardHtml(d, { r2ToUrl: opts.r2ToUrl })}</div></div>`;
+    }).join("");
+    const mid = margin + cellW, midY = margin + cellH;
+    const marks = [
+      `<div class="cv" style="left:${mid}mm;top:0;height:${pageH}mm"></div>`, `<div class="ch" style="top:${midY}mm;left:0;width:${pageW}mm"></div>`,
+      ...[margin, margin + cellW * 2].map((xx) => `<div class="tk" style="left:${xx}mm;top:0;width:0;height:${margin - 1}mm;border-left:0.3mm solid #333"></div><div class="tk" style="left:${xx}mm;top:${pageH - margin + 1}mm;width:0;height:${margin - 1}mm;border-left:0.3mm solid #333"></div>`),
+      ...[margin, margin + cellH * 2].map((yy) => `<div class="tk" style="top:${yy}mm;left:0;height:0;width:${margin - 1}mm;border-top:0.3mm solid #333"></div><div class="tk" style="top:${yy}mm;left:${pageW - margin + 1}mm;height:0;width:${margin - 1}mm;border-top:0.3mm solid #333"></div>`),
+      `<div class="sc" style="left:${mid - 1.6}mm;top:0.4mm">✂</div><div class="sc" style="left:0.4mm;top:${midY - 2.2}mm">✂</div>`,
+    ].join("");
+    pages.push(`<div class="pg a5" data-size="a5">${cells}${marks}</div>`);
+  }
+  const docs = slots.filter((d): d is CardDoc => !!d);
+  const fonts = docFonts(docs);
+  const href = googleFontsHref(fonts);
+  const css = `@page a5{size:A5 portrait;margin:0}.pg[data-size="a5"]{page:a5}.a5{position:relative;width:${pageW}mm;height:${pageH}mm;overflow:hidden}.c4{position:absolute;width:${cellW}mm;height:${cellH}mm;overflow:hidden}.cv{position:absolute;width:0;border-left:0.35mm dashed #555}.ch{position:absolute;height:0;border-top:0.35mm dashed #555}.tk{position:absolute}.sc{position:absolute;font:9pt sans-serif;color:#555;line-height:1}`;
+  const body = pages.length ? pages.join("") : `<p style="padding:20mm;font-family:sans-serif;color:#94a3b8;text-align:center">ไม่มีการ์ดที่ต้องพิมพ์</p>`;
+  return `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"/><title>${esc(opts.title ?? "การ์ด A5 แผ่นละ 4 ใบ")}</title>${href ? `<link rel="stylesheet" href="${href}"/>` : ""}<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap"/><style>*,*::before,*::after{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff}${uploadFontFaces(fonts, (id) => `${opts.origin ?? ""}/api/order-gift-cards/fonts/${id}`)}@media screen{body{background:#e2e8f0;padding:6mm 0}.pg{background:#fff;margin:0 auto 6mm;box-shadow:0 1px 4px rgba(0,0,0,.15)}}.pg{break-after:page}.pg:last-child{break-after:auto}${css}</style></head><body>${body}</body></html>`;
+}
+
 /** ป้ายสถานะการ์ด */
 export function cardStatus(c: { printed_at?: string | null; hand_written_at?: string | null } | null | undefined): { key: "none" | "draft" | "printed" | "written"; label: string; tone: "danger" | "accent" | "success" } {
   if (!c) return { key: "none", label: "ยังไม่เขียน", tone: "danger" };
