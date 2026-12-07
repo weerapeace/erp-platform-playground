@@ -46,6 +46,9 @@ export const openStockFallbackLabel = (code: string): string => (code === "tikto
 export const OPEN_STOCK_ADJUST_HREF = "/master/online-stock?tab=stock";
 /** เหตุผลที่ลงสมุดสต๊อกกลางเมื่อเพิ่มจากหน้าลงสินค้า (ยอดตั้งต้น — ร้านส่วนใหญ่ยังไม่เคยตั้งยอดในระบบ) */
 export const OPEN_STOCK_ADJUST_REASON = "opening" as const;
+/** ป้ายที่มาในประวัติการปรับสต๊อก (หน้าสต๊อกรวม › ปรับ/นำเข้า) + หมายเหตุเริ่มต้น */
+export const OPEN_STOCK_ADJUST_SOURCE = "listing_open";
+export const OPEN_STOCK_ADJUST_NOTE = "เพิ่มจากหน้าลงสินค้า (ก่อนเปิดขาย)";
 
 /**
  * codes = ตัวเลือกที่ร้านนี้จะส่งจริง (ตามแผนของร้าน) · requireAll = TikTok เปิดขาย (ทุกตัวต้อง ≥ 1)

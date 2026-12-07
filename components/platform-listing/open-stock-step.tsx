@@ -20,7 +20,7 @@ import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { StockAdjustModal, type AdjustRow } from "@/components/online-stock/adjust-modal";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { OPEN_STOCK_ADJUST_HREF, OPEN_STOCK_ADJUST_REASON, afterDisplayLabels, isOpenStockShop, openStockFallbackLabel, openStockSummary, type OpenStockApiParent, type OpenStockApiRow } from "@/lib/listing-open-stock";
+import { OPEN_STOCK_ADJUST_HREF, OPEN_STOCK_ADJUST_NOTE, OPEN_STOCK_ADJUST_REASON, OPEN_STOCK_ADJUST_SOURCE, afterDisplayLabels, isOpenStockShop, openStockFallbackLabel, openStockSummary, type OpenStockApiParent, type OpenStockApiRow } from "@/lib/listing-open-stock";
 import type { AfterDisplay } from "@/lib/platform-add-plan";
 
 export type OpenStockShopRef = { code: string; name_th: string; icon_key: string | null };
@@ -204,7 +204,7 @@ export function OpenStockStep({ parents, shops, displayOf, setDisplayOf, onData 
       </section>
 
       {adjust && (
-        <StockAdjustModal rows={adjust} defaultReason={OPEN_STOCK_ADJUST_REASON} onClose={() => setAdjust(null)} onDone={() => void load()} />
+        <StockAdjustModal rows={adjust} defaultReason={OPEN_STOCK_ADJUST_REASON} defaultMode="add" defaultNote={OPEN_STOCK_ADJUST_NOTE} source={OPEN_STOCK_ADJUST_SOURCE} onClose={() => setAdjust(null)} onDone={() => void load()} />
       )}
     </div>
   );
