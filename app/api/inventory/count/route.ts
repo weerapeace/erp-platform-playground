@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
-import { writeAudit } from "@/lib/audit";
+import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 
 export const dynamic = "force-dynamic";
@@ -14,9 +14,23 @@ export type CountSession = {
   status: string; note: string | null; created_at: string; applied_at: string | null;
 };
 export type CountLine = {
-  id: string; product_id: string; product_sku: string | null; product_name: string | null;
+  id: string; product_id: string | null; product_sku: string | null; product_name: string | null;
   system_qty: number; counted_qty: number | null;
+  /** รหัสช่องจากผังคลัง 3D (เช่น A-2F-A-03-2-1) · null = ยังไม่ระบุ / ยังไม่มีบนผัง */
+  location_code?: string | null;
+  /** สินค้าใหม่ที่ยังไม่มี SKU (รหัสชั่วคราว NEW-xxxx อยู่ใน product_sku) · เชื่อม SKU แล้ว = product_id มีค่า */
+  new_item_id?: string | null;
+  note?: string | null; counted_by?: string | null; counted_at?: string | null;
 };
+/** สินค้าใหม่ที่เจอตอนนับ (ยังไม่มี SKU) — ตาราง erp_stock_count_new_items */
+export type CountNewItem = {
+  id: string; count_id: string | null; temp_code: string; name: string | null;
+  data: Record<string, unknown>; images: { key: string; primary?: boolean }[];
+  status: "pending" | "linked" | "cancelled"; linked_sku_id: string | null; linked_at: string | null;
+  created_by: string | null; created_at: string; updated_at: string; deleted_at: string | null;
+};
+const NEW_ITEM_FIELDS = ["name", "data", "images"] as const;
+const pickNewItem = (r: Record<string, unknown>) => Object.fromEntries(NEW_ITEM_FIELDS.map((k) => [k, r[k]]));
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -56,10 +70,14 @@ export async function GET(request: NextRequest) {
     if (!s) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 404 });
     const wm = await whMap(admin, [s.warehouse_id as string]);
     const w = wm.get(s.warehouse_id as string);
-    const { data: lines } = await admin.from("erp_stock_count_lines").select("*").eq("count_id", id).order("product_sku", { ascending: true });
+    const [lines, { data: newItems }] = await Promise.all([
+      fetchAllPages<CountLine>((from, to) => admin.from("erp_stock_count_lines").select("*").eq("count_id", id)
+        .order("product_sku", { ascending: true }).order("location_code", { ascending: true }).order("id", { ascending: true }).range(from, to)),
+      admin.from("erp_stock_count_new_items").select("*").eq("count_id", id).is("deleted_at", null).order("created_at", { ascending: true }),
+    ]);
     return NextResponse.json({
       session: { ...s, warehouse_code: w?.code ?? null, warehouse_name: w?.name ?? null } as CountSession,
-      lines: (lines ?? []) as CountLine[], error: null,
+      lines, new_items: (newItems ?? []) as CountNewItem[], error: null,
     });
   }
 
@@ -72,7 +90,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ sessions, error: null });
 }
 
-// POST { action: open | save | apply | scan | add_line | add_needed | import_lines | delete_line | cancel | reopen }
+// POST { action: open | save | apply | scan | add_line | add_needed | import_lines | put_line | save_new_item | delete_new_item | restore_new_item | link_new_item | delete_line | cancel | reopen }
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
@@ -122,7 +140,12 @@ export async function POST(request: NextRequest) {
     if (!body.count_id || !body.code) return NextResponse.json({ error: "ต้องมี count_id + code" }, { status: 400 });
     const locked = await lockedReason(admin, body.count_id);
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
-    const { data, error } = await admin.rpc("erp_stock_count_scan", { p_count_id: body.count_id, p_code: String(body.code).trim() });
+    const { data, error } = await admin.rpc("erp_stock_count_scan", {
+      p_count_id: body.count_id, p_code: String(body.code).trim(),
+      p_location_code: typeof body.location_code === "string" ? body.location_code : null,
+      p_client_key: typeof body.client_key === "string" && body.client_key ? body.client_key : null,
+      p_actor: actor,
+    });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
     if (!row?.found) return NextResponse.json({ found: false, error: null });
@@ -136,7 +159,10 @@ export async function POST(request: NextRequest) {
     if (!count_id || !product_id) return NextResponse.json({ error: "ต้องมี count_id + product_id" }, { status: 400 });
     const locked = await lockedReason(admin, count_id);
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
-    const { data: exist } = await admin.from("erp_stock_count_lines").select("id, product_sku, product_name, system_qty, counted_qty").eq("count_id", count_id).eq("product_id", product_id).maybeSingle();
+    const loc = typeof body.location_code === "string" && body.location_code.trim() ? body.location_code.trim() : null;
+    let q = admin.from("erp_stock_count_lines").select("id, product_sku, product_name, system_qty, counted_qty, location_code").eq("count_id", count_id).eq("product_id", product_id);
+    q = loc ? q.eq("location_code", loc) : q.is("location_code", null);
+    const { data: exist } = await q.limit(1).maybeSingle();
     if (exist) return NextResponse.json({ line: exist, error: null });
     const { data: sku } = await admin.from("skus_v2").select("code, name_th").eq("id", product_id).maybeSingle();
     const { data: c } = await admin.from("erp_stock_counts").select("warehouse_id").eq("id", count_id).maybeSingle();
@@ -145,8 +171,8 @@ export async function POST(request: NextRequest) {
     if (whId) { const { data: bal } = await admin.from("erp_playground_stock_balances").select("qty_on_hand").eq("product_id", product_id).eq("warehouse_id", whId).maybeSingle(); sysQty = Number((bal as { qty_on_hand?: number } | null)?.qty_on_hand ?? 0); }
     const skuRow = sku as { code?: string; name_th?: string } | null;
     const { data: inserted, error } = await admin.from("erp_stock_count_lines")
-      .insert({ count_id, product_id, product_sku: skuRow?.code ?? null, product_name: skuRow?.name_th ?? skuRow?.code ?? null, system_qty: sysQty, counted_qty: null })
-      .select("id, product_sku, product_name, system_qty, counted_qty").single();
+      .insert({ count_id, product_id, product_sku: skuRow?.code ?? null, product_name: skuRow?.name_th ?? skuRow?.code ?? null, system_qty: sysQty, counted_qty: null, location_code: loc })
+      .select("id, product_sku, product_name, system_qty, counted_qty, location_code").single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ line: inserted, error: null });
   }
@@ -249,8 +275,9 @@ export async function POST(request: NextRequest) {
       for (const r of (b.data ?? []) as { product_id: string; qty_on_hand: number }[]) bal.set(r.product_id, Number(r.qty_on_hand) || 0);
     }
 
+    // เติมจากไฟล์ = ยอดรวมไม่แยกช่อง → จับคู่เฉพาะบรรทัดที่ไม่มีช่อง (บรรทัดที่นับแยกช่องไว้ไม่ถูกทับ)
     const existing = await fetchAllPages<{ id: string; product_id: string }>((from, to) =>
-      admin.from("erp_stock_count_lines").select("id, product_id").eq("count_id", count_id).order("id", { ascending: true }).range(from, to));
+      admin.from("erp_stock_count_lines").select("id, product_id").eq("count_id", count_id).is("location_code", null).not("product_id", "is", null).order("id", { ascending: true }).range(from, to));
     const lineOf = new Map(existing.map((e) => [String(e.product_id), String(e.id)]));
 
     let updated = 0, added = 0;
@@ -279,6 +306,117 @@ export async function POST(request: NextRequest) {
       metadata: { source: typeof body.source === "string" ? body.source : null, added, updated, not_found: notFound },
     });
     return NextResponse.json({ added, updated, not_found: notFound, error: null });
+  }
+
+  // บันทึกผลนับ 1 บรรทัด (ของกลางของหน้านับ / ผังคลัง 3D) — แยกตาม สินค้า × ช่องเก็บ
+  // body { count_id, product_id | new_item_id, location_code?, qty, mode?: "set"|"add", client_key?, note? }
+  // client_key = กันกดซ้ำ/เน็ตส่งซ้ำ: key เดิม = ได้ผลเดิม ไม่บวกยอดซ้ำ (หน้าเว็บสร้างใหม่ทุกครั้งที่ผู้ใช้กดบันทึก)
+  if (action === "put_line") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const count_id = body.count_id as string | undefined;
+    const product_id = typeof body.product_id === "string" && body.product_id ? body.product_id : null;
+    const new_item_id = typeof body.new_item_id === "string" && body.new_item_id ? body.new_item_id : null;
+    const qty = Number(body.qty);
+    if (!count_id) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 400 });
+    if (!product_id === !new_item_id) return NextResponse.json({ error: "เลือกสินค้าก่อน" }, { status: 400 });
+    if (body.qty === null || body.qty === "" || !isFinite(qty) || qty < 0) return NextResponse.json({ error: "จำนวนที่นับต้องเป็น 0 ขึ้นไป" }, { status: 400 });
+    const locked = await lockedReason(admin, count_id);
+    if (locked) return NextResponse.json({ error: locked }, { status: 400 });
+    const { data, error } = await admin.rpc("erp_stock_count_put_line", {
+      p_count_id: count_id, p_product_id: product_id, p_new_item_id: new_item_id,
+      p_location_code: typeof body.location_code === "string" ? body.location_code : null,
+      p_qty: qty, p_mode: body.mode === "add" ? "add" : "set",
+      p_client_key: typeof body.client_key === "string" && body.client_key ? body.client_key : null,
+      p_actor: actor, p_note: typeof body.note === "string" && body.note.trim() ? body.note.trim() : null,
+    });
+    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+    return NextResponse.json({
+      line: row ? { id: row.line_id, product_sku: row.product_sku, product_name: row.product_name, location_code: row.location_code, system_qty: Number(row.sys_qty), counted_qty: Number(row.cnt_qty) } : null,
+      replayed: !!row?.replayed, error: null,
+    });
+  }
+
+  // สินค้าใหม่ที่ยังไม่มี SKU — สร้าง/แก้ (ชื่อ · ข้อมูลขาย · รูป) · ได้รหัสชั่วคราว NEW-xxxx ไว้ผูกผลนับ
+  // body { count_id, item?: { id?, name?, data?, images? }, client_key? }
+  if (action === "save_new_item") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const item = (body.item ?? {}) as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    for (const k of NEW_ITEM_FIELDS) if (k in item) patch[k] = item[k];
+    if ("name" in patch) patch.name = String(patch.name ?? "").trim() || null;
+    if ("data" in patch && (typeof patch.data !== "object" || patch.data === null || Array.isArray(patch.data))) return NextResponse.json({ error: "ข้อมูลสินค้าไม่ถูกต้อง" }, { status: 400 });
+    if ("images" in patch && !Array.isArray(patch.images)) return NextResponse.json({ error: "รูปไม่ถูกต้อง" }, { status: 400 });
+
+    if (typeof item.id === "string" && item.id) {
+      const { data: before } = await admin.from("erp_stock_count_new_items").select("*").eq("id", item.id).is("deleted_at", null).maybeSingle();
+      if (!before) return NextResponse.json({ error: "ไม่พบสินค้าใหม่ (อาจถูกลบไปแล้ว)" }, { status: 404 });
+      if (before.status !== "pending") return NextResponse.json({ error: "สินค้านี้เชื่อมกับ SKU จริงแล้ว — แก้ที่หน้าสินค้าแทน" }, { status: 400 });
+      const { data: after, error } = await admin.from("erp_stock_count_new_items").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", item.id).select("*").single();
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      if (patch.name !== undefined && patch.name !== before.name) {
+        await admin.from("erp_stock_count_lines").update({ product_name: (patch.name as string | null) ?? before.temp_code }).eq("new_item_id", item.id).is("product_id", null);
+      }
+      await writeAudit(admin, { action: "update", entityType: "erp_stock_count_new_items", entityId: String(item.id), actorId: user?.id ?? null, actorName: actor, metadata: { temp_code: before.temp_code, changes: auditDiff(pickNewItem(before), pickNewItem(after)) } });
+      return NextResponse.json({ item: after as CountNewItem, error: null });
+    }
+
+    const count_id = body.count_id as string | undefined;
+    if (!count_id) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 400 });
+    const locked = await lockedReason(admin, count_id);
+    if (locked) return NextResponse.json({ error: locked }, { status: 400 });
+    // กดสร้างซ้ำ (เน็ตส่งซ้ำ) = คืนตัวเดิม
+    const key = typeof body.client_key === "string" && body.client_key ? body.client_key : null;
+    if (key) {
+      const { data: op } = await admin.from("erp_stock_count_ops").select("line_id").eq("count_id", count_id).eq("client_key", key).maybeSingle();
+      const prevId = (op as { line_id?: string } | null)?.line_id;
+      if (prevId) {
+        const { data: prev } = await admin.from("erp_stock_count_new_items").select("*").eq("id", prevId).maybeSingle();
+        if (prev) return NextResponse.json({ item: prev as CountNewItem, replayed: true, error: null });
+      }
+    }
+    const { data: created, error } = await admin.from("erp_stock_count_new_items").insert({ ...patch, count_id, created_by: actor }).select("*").single();
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (key) await admin.from("erp_stock_count_ops").insert({ count_id, client_key: key, line_id: created.id }).then(() => {}, () => {});
+    await writeAudit(admin, { action: "create", entityType: "erp_stock_count_new_items", entityId: String(created.id), actorId: user?.id ?? null, actorName: actor, metadata: { temp_code: created.temp_code, count_id } });
+    return NextResponse.json({ item: created as CountNewItem, error: null });
+  }
+
+  // ลบสินค้าใหม่ (ลบแบบเก็บไว้ · ผลนับของมันถูกลบออกจากรอบที่ยังนับอยู่) · restore = คืนกลับ
+  if (action === "delete_new_item" || action === "restore_new_item") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const id = typeof body.id === "string" ? body.id : "";
+    const { data: before } = await admin.from("erp_stock_count_new_items").select("*").eq("id", id).maybeSingle();
+    if (!before) return NextResponse.json({ error: "ไม่พบสินค้าใหม่" }, { status: 404 });
+    if (before.status === "linked") return NextResponse.json({ error: "สินค้านี้เชื่อมกับ SKU จริงแล้ว ลบไม่ได้" }, { status: 400 });
+    if (before.count_id) { const locked = await lockedReason(admin, before.count_id); if (locked) return NextResponse.json({ error: locked }, { status: 400 }); }
+    const del = action === "delete_new_item";
+    // เก็บผลนับไว้ใน audit → คืนกลับได้ครบ
+    let removedLines: Record<string, unknown>[] = [];
+    if (del) {
+      const { data: ls } = await admin.from("erp_stock_count_lines").select("*").eq("new_item_id", id).is("product_id", null);
+      removedLines = (ls ?? []) as Record<string, unknown>[];
+      if (removedLines.length) await admin.from("erp_stock_count_lines").delete().eq("new_item_id", id).is("product_id", null);
+    } else {
+      const { data: last } = await admin.from("audit_logs").select("metadata").eq("entity_type", "erp_stock_count_new_items").eq("entity_id", id).eq("action", "delete").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const lines = ((last as { metadata?: { lines?: Record<string, unknown>[] } } | null)?.metadata?.lines ?? []);
+      if (lines.length) await admin.from("erp_stock_count_lines").upsert(lines, { onConflict: "id", ignoreDuplicates: true });
+    }
+    const { error } = await admin.from("erp_stock_count_new_items").update({ deleted_at: del ? new Date().toISOString() : null, status: del ? "cancelled" : "pending", updated_at: new Date().toISOString() }).eq("id", id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await writeAudit(admin, { action: del ? "delete" : "restore", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { temp_code: before.temp_code, ...(del ? { lines: removedLines } : {}) } });
+    return NextResponse.json({ error: null });
+  }
+
+  // เชื่อมสินค้าใหม่กับ SKU จริง → ผลนับทุกช่องย้ายไปที่ SKU (ช่องที่ SKU นับไว้แล้ว = รวมยอด) · กดซ้ำได้ผลเดิม
+  if (action === "link_new_item") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const id = typeof body.id === "string" ? body.id : "", sku_id = typeof body.sku_id === "string" ? body.sku_id : "";
+    if (!id || !sku_id) return NextResponse.json({ error: "ต้องมีสินค้าใหม่ + SKU" }, { status: 400 });
+    const { data, error } = await admin.rpc("erp_stock_count_link_new_item", { p_new_item_id: id, p_sku_id: sku_id, p_actor: actor });
+    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    await writeAudit(admin, { action: "link_sku", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { sku_id, moved_lines: data } });
+    return NextResponse.json({ moved: data, error: null });
   }
 
   // ลบรายการออกจากรอบนับ (เช่นสแกน/เพิ่มผิด)

@@ -1,0 +1,43 @@
+# นับสต๊อกแยกช่อง + เตรียมข้อมูลขาย (S0 — ฐานข้อมูล)
+
+สเปกเจ้าของ: นับสต๊อกจบในหน้าเดียว (สแกน · นับ · ถ่ายรูป · ข้อมูลขาย · ช่องเก็บ · พิมพ์ฉลาก) แบ่งงาน 6 เซสชัน
+S0 ฐานข้อมูล (เอกสารนี้) → S1 หน้านับ · S2 เชื่อมผัง 3D · S3 พิมพ์ฉลาก → S4 สินค้าใหม่ → SKU · S5 ตรวจผลต่าง/ปรับยอด
+
+## คำตัดสินของเจ้าของ (2026-12-07)
+- บาร์โค้ดฉลาก = **Code128** (รหัส SKU มี `#` `/` เว้นวรรค — Code 39 ใส่ `#` ไม่ได้)
+- ช่องเก็บ = รหัสช่องจากผังคลัง 3D (`holderBinCode` เช่น `A-2F-A-03-2-1`) · ยอมให้นับแบบ "ยังไม่มีบนผัง" (`location_code = null`)
+- ของในช่องบนผัง 3D อัปเดตตาม **ตอนหัวหน้าอนุมัติ** (S5) — ระหว่างนับไม่แตะ
+- ลิงก์ใช้เว็บ ERP ปัจจุบัน · ข้อเสนอที่เอา: สแกนซ้ำ = +1 · ย่อรูปก่อนอัปโหลด · ระบายสีความคืบหน้าบนผัง 3D (S2)
+
+## ตาราง
+| ตาราง | ใช้ทำอะไร |
+| --- | --- |
+| `erp_stock_counts` | รอบนับ (เดิม) · สถานะ `counting` → `applied` / `cancelled` |
+| `erp_stock_count_lines` | ผลนับ **1 บรรทัด = รอบ × สินค้า × ช่อง** (unique `uq_scl_item_location`) · เพิ่ม `location_code` `new_item_id` `note` `counted_by` `counted_at` `updated_at` |
+| `erp_stock_count_new_items` | สินค้าใหม่ที่ยังไม่มี SKU · รหัสชั่วคราว `NEW-0001` · `data` (ข้อมูลขาย jsonb) · `images` (`[{key, primary}]`) · `status` pending/linked/cancelled · ลบแบบเก็บไว้ `deleted_at` |
+| `erp_stock_count_ops` | กันส่งซ้ำ — `client_key` ที่ใช้แล้วต่อรอบ |
+
+- `system_qty` = ยอดในระบบระดับ **SKU × คลัง** (ถ่ายไว้ตอนเปิดรอบ) — ทุกบรรทัดของ SKU เดียวกันมีค่าเดียวกัน · ผลต่าง = **ผลรวมทุกช่อง − system_qty**
+- บรรทัดตั้งต้นตอนเปิดรอบ (ไม่มีช่อง · ยังไม่นับ) ถูก "จอง" เข้าช่องแรกที่นับ → ไม่มีบรรทัดซ้ำ
+
+## ฟังก์ชันฐานข้อมูล (service role เท่านั้น — เรียกผ่าน API)
+- `erp_stock_count_put_line(count, product | new_item, location, qty, mode 'set'|'add', client_key, actor, note)` — ตัวเดียวที่ใช้บันทึกผลนับ
+- `erp_stock_count_scan(count, code, location?, client_key?, actor?)` — สแกน = put_line mode add +1
+- `erp_stock_count_link_new_item(new_item, sku)` — ย้ายผลนับทุกช่องไป SKU จริง (ช่องที่ SKU นับไว้แล้ว = รวมยอด) · กดซ้ำได้ผลเดิม
+- `erp_stock_count_apply(count)` — **รวมยอดทุกช่องต่อ SKU ก่อน** แล้ว adjust ผ่าน `erp_stock_post_internal` · สินค้าใหม่ที่ยังไม่เชื่อม SKU ถูกข้าม
+
+## API `/api/inventory/count` (POST action)
+| action | body | หมายเหตุ |
+| --- | --- | --- |
+| `put_line` | `count_id, product_id \| new_item_id, location_code?, qty, mode?, client_key?, note?` | หน้าเว็บสร้าง `client_key` ใหม่ทุกครั้งที่ผู้ใช้กดบันทึก แล้วส่ง key เดิมตอนลองใหม่ |
+| `scan` | `count_id, code, location_code?, client_key?` | เดิม + ช่อง/กันซ้ำ |
+| `save_new_item` | `count_id, item {id?, name?, data?, images?}, client_key?` | ไม่มี id = สร้าง (ได้ `temp_code`) · มี id = แก้ (audit changes) |
+| `delete_new_item` / `restore_new_item` | `id` | ลบแบบเก็บไว้ · ผลนับเก็บใน audit แล้วคืนกลับได้ |
+| `link_new_item` | `id, sku_id` | ใช้หลังสร้าง SKU จริง (S4) |
+| GET `?id=` | | คืน `lines` (มี `location_code`) + `new_items` |
+
+`add_line` รับ `location_code` เพิ่ม · `import_lines` (ยอดจากไฟล์) จับคู่เฉพาะบรรทัดที่ไม่มีช่อง ไม่ทับยอดที่นับแยกช่อง
+
+## ยังไม่ทำ (เซสชันต่อไป)
+- ข้อมูลขายของ **SKU เดิม** บันทึกที่ไหน → S1 ใช้ทางบันทึกสินค้าเดิมของ ERP (ไม่ทำตารางใหม่)
+- ยอดอ้างอิงรายช่อง (จากของในช่องบนผัง 3D) · รายการรับ/จ่ายระหว่างนับ → S5
