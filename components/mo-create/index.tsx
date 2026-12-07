@@ -104,13 +104,16 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
   const [multiNeeds, setMultiNeeds] = useState<Record<string, { need: SoNeed; brand: BrandInfo | null }>>({});
   // รายการใบสั่งขายที่หยิบมา (โหมดใบเดียว) — โหมดหลายรายการเก็บใน rows[].so
   const [pendOne, setPendOne] = useState<SoPendingLine | null>(null);
+  // จำนวนผลิตเติมจากยอดที่เหลือในใบสั่งขาย (เจ้าของสั่ง 2026-12-07) — พิมพ์เองแล้วไม่ทับ · prev = ค่าก่อนเติม (ปุ่ม "ใช้ค่าเดิม")
+  const [qtyTouched, setQtyTouched] = useState(false);
+  const [qtyAuto, setQtyAuto] = useState<{ from: string; prev: number } | null>(null);
 
   // เปิดใหม่ = ล้างฟอร์ม (เผื่อสร้างต่อหลายใบ)
   useEffect(() => {
     if (!open) return;
     setSoLink(emptySoLink()); setSoSt(null); setMultiNeeds({}); setPendOne(null);
     setSku(defaultProductSku ?? ""); setName(defaultProductName ?? ""); setImage(defaultProductImage ?? null);
-    setQty(1); setDue(""); setStatus("draft"); setNote("");
+    setQty(1); setDue(""); setStatus("draft"); setNote(""); setQtyTouched(false); setQtyAuto(null);
     setVersions([]); setVerId(""); setBomCode(null); setBomVersion(null); setSizes([]); setSizeQty({}); setErr(null);
     setOrderDate(todayLocal()); setMulti(false); setRows([emptyRow(), emptyRow(), emptyRow()]); setProgress(""); setPasteOpen(false); setPasteText("");
     if (defaultLines && defaultLines.length > 0) {
@@ -130,7 +133,7 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
   /** เลือกสินค้า → หาสูตรของสินค้านั้น แล้วเลือกสูตรหลักให้อัตโนมัติ */
   const pickProduct = async (code: string, label: string, img: string | null) => {
     setSku(code); setName(label); setImage(img);
-    if (code !== sku) { setSoLink(emptySoLink()); setSoSt(null); }
+    if (code !== sku) { setSoLink(emptySoLink()); setSoSt(null); setQtyTouched(false); setQtyAuto(null); }
     setVersions([]); setVerId(""); setBomCode(null); setBomVersion(null); setSizes([]); setSizeQty({});
     setLoadingBom(true);
     try {
@@ -167,6 +170,15 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
     if (soSt?.dueHint && !due) setDue(soSt.dueHint.slice(0, 10));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soSt?.dueHint]);
+
+  // เลือกรายการในใบสั่งขาย → เติมจำนวนผลิต = ยอดที่เหลือ (เฉพาะสูตรไม่มีไซส์ และยังไม่ได้พิมพ์จำนวนเอง)
+  const remaining = soSt && soSt.sku === sku ? soSt.remainingHint : null;
+  useEffect(() => {
+    if (pendOne || qtyTouched || sizes.length > 0 || remaining == null || !(remaining > 0)) return;
+    setQtyAuto((a) => ({ from: soLink.order_no ?? "ใบสั่งขาย", prev: a ? a.prev : qty }));
+    setQty(remaining);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remaining, soLink.so_line_id, sizes.length]);
 
   const save = async () => {
     if (!sku) { setErr("กรุณาเลือกสินค้าที่จะผลิต"); return; }
@@ -208,7 +220,7 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
   const pendSelected = multi ? rows.filter((r) => r.so).map((r) => r.so!.line_id) : pendOne ? [pendOne.line_id] : [];
   /** ล้างของที่หยิบมาในโหมดใบเดียว (สินค้า/จำนวน/กำหนดส่ง/ใบสั่งขาย กลับเป็นค่าว่าง) */
   const clearPendOne = () => {
-    setPendOne(null); setSku(""); setName(""); setImage(null); setQty(1); setDue("");
+    setPendOne(null); setSku(""); setName(""); setImage(null); setQty(1); setDue(""); setQtyTouched(false); setQtyAuto(null);
     setVersions([]); setVerId(""); setBomCode(null); setBomVersion(null); setSizes([]); setSizeQty({});
     setSoLink(emptySoLink()); setSoSt(null);
   };
@@ -216,7 +228,7 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
     if (!x.sku) return;
     setPendOne(x);
     void pickProduct(x.sku, x.product_name, x.image_key);
-    setQty(x.remaining); setDue(x.due_date ? x.due_date.slice(0, 10) : "");
+    setQty(x.remaining); setQtyTouched(true); setQtyAuto(null); setDue(x.due_date ? x.due_date.slice(0, 10) : "");
     setSoLink({ ...emptySoLink(), mode: "pick", so_order_id: x.order_id, so_line_id: x.line_id, order_no: x.order_no });
     setErr(null);
   };
@@ -554,7 +566,7 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
         <div className="grid grid-cols-3 gap-2">
           <label className="block">
             <span className={lblCls}>จำนวนผลิต{sizes.length > 0 ? " (รวมไซส์)" : ""}</span>
-            <input type="number" min={0} step="any" value={qty} onChange={(e) => setQty(Number(e.target.value))}
+            <input type="number" min={0} step="any" value={qty} onChange={(e) => { setQty(Number(e.target.value)); setQtyTouched(true); setQtyAuto(null); }}
               readOnly={sizes.length > 0} title={sizes.length > 0 ? "คิดจากผลบวกจำนวนต่อไซส์ด้านล่าง" : undefined}
               className={`${inCls} text-right ${sizes.length > 0 ? "bg-slate-50 text-slate-500" : ""}`} />
           </label>
@@ -581,6 +593,25 @@ export function MoCreateModal({ open, onClose, onCreated, defaultProductSku, def
             </div>
           </div>
         </div>
+
+        {/* ยอดจากใบสั่งขาย: เติมให้ / เตือนเกิน / มีไซส์ = บอกยอดให้แบ่งเอง */}
+        {!pendOne && remaining != null && (
+          <div className="-mt-1 space-y-0.5 text-[11px]">
+            {sizes.length > 0
+              ? <div className="text-slate-500">ใบสั่งขาย{soLink.order_no ? ` ${soLink.order_no}` : ""} เหลือ <b className="font-medium text-emerald-700">{fmt(remaining)}</b> · ตอนนี้ใส่ไซส์รวม {fmt(qty)}</div>
+              : qtyAuto && remaining > 0 && qty === remaining && (
+                <div className="text-emerald-700">
+                  เติมจำนวนจาก {qtyAuto.from}: เหลือ {fmt(remaining)}{" "}
+                  <button type="button" onClick={() => { setQty(qtyAuto.prev); setQtyTouched(true); setQtyAuto(null); }} className="text-blue-600 hover:underline">ใช้ค่าเดิม ({fmt(qtyAuto.prev)})</button>
+                </div>
+              )}
+            {qty > remaining + 0.0001 && (
+              <div className="text-amber-700">
+                {remaining > 0 ? `เกินยอดที่เหลือ ${fmt(qty - remaining)} · ส่วนเกินนับเป็นเปิดเพิ่ม` : "รายการนี้เปิดผลิตครบแล้ว · ใบนี้ทั้งหมดนับเป็นเปิดเพิ่ม"}
+              </div>
+            )}
+          </div>
+        )}
 
         {sku && versions.length === 0 && !loadingBom && (
           <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">

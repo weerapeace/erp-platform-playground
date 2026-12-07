@@ -40,6 +40,8 @@ export type SoLinkState = {
   brandCustomerIds: string[]; loading: boolean;
   /** วันส่งลูกค้าของใบ/รายการที่เลือก — ไว้เติมกำหนดส่งใบผลิต */
   dueHint: string | null;
+  /** ยอดที่ยังเปิดผลิตไม่ครบของรายการที่เลือก (null = ยังไม่ได้เลือกรายการ / ใบยังไม่มีสินค้านี้) — ไว้เติมจำนวนผลิต + เตือนเกิน */
+  remainingHint: number | null;
 };
 
 export const emptySoLink = (): MoSoLinkValue => ({
@@ -80,6 +82,8 @@ const lblCls = "text-[11px] text-slate-500";
 
 /** รายการที่ควรผูก: รายการสินค้านี้ที่ยังเปิดผลิตไม่ครบก่อน */
 const bestLine = (o: SoOption) => o.lines.find((l) => l.opened + 0.0001 < l.qty) ?? o.lines[0] ?? null;
+/** ใบที่มีสินค้านี้และเปิดผลิตครบทุกรายการแล้ว — ซ่อนไว้ก่อน (เจ้าของสั่ง 2026-12-07) */
+const fullyOpened = (o: SoOption) => o.lines.length > 0 && o.lines.every((l) => l.opened + 0.0001 >= l.qty);
 
 export function MoSoLinkSection({ sku, productName, value, onChange, onState, note }: {
   sku: string;
@@ -96,6 +100,7 @@ export function MoSoLinkSection({ sku, productName, value, onChange, onState, no
   const data = raw && raw.sku === sku ? raw.res : null;
   const [loading, setLoading] = useState(false);
   const [all, setAll] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [brands, setBrands] = useState<BrandOpt[]>([]);
   const [brandPick, setBrandPick] = useState("");
@@ -129,11 +134,12 @@ export function MoSoLinkSection({ sku, productName, value, onChange, onState, no
   const picked = data?.orders.find((o) => o.id === value.so_order_id) ?? null;
   const pickedLine = picked?.lines.find((l) => l.id === value.so_line_id) ?? null;
   const dueHint = value.mode === "pick" ? (pickedLine?.due_date || picked?.due_date || null) : value.mode === "new" ? (value.due || null) : null;
+  const remainingHint = value.mode === "pick" && pickedLine ? Math.max(0, Math.round((pickedLine.qty - pickedLine.opened) * 100) / 100) : null;
   useEffect(() => {
     onState?.({ sku, need, brandId: brand?.brand_id ?? null, brandName: brand?.brand_name ?? null,
-      brandCustomerIds: brandCustIds ? brandCustIds.split(",") : [], loading: loading || !data, dueHint });
+      brandCustomerIds: brandCustIds ? brandCustIds.split(",") : [], loading: loading || !data, dueHint, remainingHint });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sku, need, brand, brandCustIds, loading, dueHint, onState]);
+  }, [sku, need, brand, brandCustIds, loading, dueHint, remainingHint, onState]);
 
   // ค่าตั้งต้นเมื่อรู้แบรนด์แล้ว: แบรนด์เรา = ไม่ผูก · งานลูกค้า = เลือกใบ (ถ้ามีใบเดียวที่รายการนี้ยังเปิดผลิตไม่ครบ เลือกให้)
   useEffect(() => {
@@ -227,7 +233,9 @@ export function MoSoLinkSection({ sku, productName, value, onChange, onState, no
     );
   }
 
-  const orders = data.orders;
+  // ใบที่เปิดครบแล้วซ่อนไว้ก่อน (ยกเว้นใบที่เลือกอยู่)
+  const doneCount = data.orders.filter((o) => fullyOpened(o) && o.id !== value.so_order_id).length;
+  const orders = showDone ? data.orders : data.orders.filter((o) => !fullyOpened(o) || o.id === value.so_order_id);
   const required = need === "required";
   return (
     <div className={`rounded-lg border px-3 py-2 space-y-2 ${required ? "border-blue-200 bg-blue-50/40" : "border-slate-200"}`}>
@@ -259,7 +267,7 @@ export function MoSoLinkSection({ sku, productName, value, onChange, onState, no
           </div>
           {orders.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-white px-3 py-3 text-center text-[11px] text-slate-400">
-              ยังไม่มีใบสั่งขายที่เลือกได้ — กด “ยังไม่มี สร้างใหม่”{!all ? " หรือติ๊ก “แสดงทุกใบ”" : ""}
+              {doneCount > 0 ? "ใบที่มีสินค้านี้เปิดผลิตครบแล้วทุกใบ — กด “ยังไม่มี สร้างใหม่” หรือดูใบที่เปิดครบแล้วด้านล่าง" : <>ยังไม่มีใบสั่งขายที่เลือกได้ — กด “ยังไม่มี สร้างใหม่”{!all ? " หรือติ๊ก “แสดงทุกใบ”" : ""}</>}
             </div>
           ) : (
             <div className="max-h-48 overflow-y-auto space-y-1">
@@ -300,6 +308,11 @@ export function MoSoLinkSection({ sku, productName, value, onChange, onState, no
                 );
               })}
             </div>
+          )}
+          {(doneCount > 0 || showDone) && (
+            <button type="button" onClick={() => setShowDone((v) => !v)} className="text-[11px] text-blue-600 hover:underline">
+              {showDone ? "ซ่อนใบที่เปิดครบแล้ว" : `แสดงใบที่เปิดครบแล้ว (${doneCount})`}
+            </button>
           )}
         </div>
       )}
