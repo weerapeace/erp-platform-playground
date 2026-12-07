@@ -13,8 +13,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
-  activeAnnounce, activeScreens, alertSoundDue, alertValue, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
-  TV_GOAL_SOURCES, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvSettings, type TvSoundKind, type TvTodayCounts,
+  activeAnnounce, activeScreens, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
+  NO_OVERSCAN, TV_GOAL_SOURCES, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -23,6 +23,7 @@ import { TvAnnounceBar, TvMorningView, TvPopCard, type TvPopItem, type TvPopKind
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, HEAD_H } from "./screen";
+import { OverscanBox, OverscanGuide } from "./overscan";
 
 type Feed = TvFeed & { device?: { id?: string; name: string } };
 /** ลองดูจอซ้อนจากหน้าตั้งค่า (เปลี่ยน at ทุกครั้งที่กด) */
@@ -45,7 +46,8 @@ function redKeys(screens: TvScreenData[]): Map<string, DeptKey> {
   return m;
 }
 
-export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo }: { fetcher: Fetcher; soundFetcher?: TvSoundFetcher; preview?: boolean; onError?: (msg: string) => void; demo?: TvDemo | null }) {
+/** showGuide = โชว์กรอบเล็งขอบจอค้างไว้ (หน้าตั้งค่า · ดูตัวอย่าง) */
+export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo, showGuide = false }: { fetcher: Fetcher; soundFetcher?: TvSoundFetcher; preview?: boolean; onError?: (msg: string) => void; demo?: TvDemo | null; showGuide?: boolean }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [fatal, setFatal] = useState<{ msg: string; code?: string } | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
@@ -62,6 +64,8 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
   // จอแจ้งเตือนเด้ง · ประกาศ · ทดสอบเสียง · สรุปเช้า
   const [pops, setPops] = useState<TvPopItem[]>([]);
   const [morningUntil, setMorningUntil] = useState(0);
+  // กรอบเล็งขอบจอ (สั่งจากหน้าตั้งค่า · โชว์ถึงเวลานี้)
+  const [guideUntil, setGuideUntil] = useState(0);
   const prevRows = useRef<Map<string, Map<string, StatusRow>>>(new Map());
   const prevToday = useRef<TvTodayCounts | null>(null);
   const seenAnnounce = useRef<string | null>(null);
@@ -161,6 +165,9 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
           seenTests.current.add(test.id);
           if (old && (!test.device || test.device === r.data.device?.id)) { playTvSound(test.kind, test.dept, s.sound.volume); newPops.push({ id: `t${test.id}`, kind: "test", dept: null, deptLabel: "", text: "ทดสอบเสียงจากหน้าตั้งค่า", sub: "ได้ยินเสียง = ทีวีพร้อมเตือนแล้ว" }); }
         }
+        // กรอบเล็งขอบจอ (ทางสำรองเมื่อช่องสดหลุด)
+        const gd = freshGuide(r.data.live, nowD, r.data.device?.id);
+        if (gd && !seenTests.current.has(gd.id)) { seenTests.current.add(gd.id); setGuideUntil(gd.seconds ? Date.now() + gd.seconds * 1000 : 0); }
         const show = newPops.filter((p) => s.popup.on || p.kind === "announce" || p.kind === "test").sort((a, b) => POP_ORDER[a.kind] - POP_ORDER[b.kind]);
         if (show.length) {
           const take = show.slice(0, s.popup.max);
@@ -241,6 +248,14 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
         const p = msg.payload ?? {};
         if (p.type === "refresh") {
           if (Date.now() - lastRefresh.current > 10_000) { lastRefresh.current = Date.now(); void load(); }
+          return;
+        }
+        if (p.type === "guide") {
+          const gid = typeof p.id === "string" ? p.id : null;
+          if (gid) { if (seenTests.current.has(gid)) return; seenTests.current.add(gid); }
+          if (p.device && p.device !== myDevice) return;
+          const sec = Number(p.seconds) || 0;
+          setGuideUntil(sec > 0 ? Date.now() + sec * 1000 : 0);
           return;
         }
         if (p.type !== "sound" || !(TV_SOUND_KINDS as readonly string[]).includes(String(p.kind))) return;
@@ -336,6 +351,9 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
   const showCheer = cheer && now.getTime() < cheer.until;
   const announce = activeAnnounce(feed?.live, now);
   const pop = !night && pops.length ? pops[0] : null;
+  const inset = settings?.overscan ?? NO_OVERSCAN;
+  const guideLeft = guideUntil > now.getTime() ? Math.ceil((guideUntil - now.getTime()) / 1000) : null;
+  const guide = settings && (showGuide || guideLeft != null) ? <OverscanGuide inset={inset} secondsLeft={guideLeft} title={feed?.device?.name ?? null} /> : null;
 
   if (fatal) {
     return (
@@ -368,8 +386,8 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
   const next = screens[(i + 1) % screens.length];
 
   return (
-    <Full preview={preview}>
-      <TvStage fit={preview ? "width" : "contain"}>
+    <Full preview={preview} inset={inset} guide={guide}>
+      <TvStage fit="contain">
         {night ? (
           <NightView now={now} mode={settings.night.mode} screen={cur} look={lookFlags(settings.look, "off")} />
         ) : (
@@ -432,9 +450,12 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
   );
 }
 
-function Full({ children, preview }: { children: React.ReactNode; preview?: boolean }) {
-  if (preview) return <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-900">{children}</div>;
-  return <div className="fixed inset-0 cursor-none select-none overflow-hidden bg-black">{children}</div>;
+/** inset = เว้นขอบจอ % (overscan) → จอย่อเข้าไปอยู่ในกรอบที่เหลือ · guide = กรอบเล็งทับเต็มจอ (นอกกรอบที่ย่อ) */
+function Full({ children, preview, inset = NO_OVERSCAN, guide }: { children: React.ReactNode; preview?: boolean; inset?: TvOverscan; guide?: React.ReactNode }) {
+  const body = <><OverscanBox inset={inset}>{children}</OverscanBox>{guide}</>;
+  // ตัวอย่างใน ERP = กรอบ 16:9 เท่าจอทีวี (ส่วนที่เว้นขอบเห็นเป็นสีดำ)
+  if (preview) return <div className="relative overflow-hidden rounded-xl border border-slate-300 bg-black" style={{ paddingTop: "56.25%" }}><div className="absolute left-0 top-0 h-full w-full">{body}</div></div>;
+  return <div className="fixed inset-0 cursor-none select-none overflow-hidden bg-black">{body}</div>;
 }
 
 /** กลางคืน: นาฬิกาใหญ่ลอยไปมาช้า ๆ บนจอดำ (กันจอค้างภาพ) หรือหรี่จอแผนกปัจจุบัน */

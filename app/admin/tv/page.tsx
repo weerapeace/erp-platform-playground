@@ -20,13 +20,14 @@ import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
+import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
-type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "preview";
+type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "screen" | "preview";
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
@@ -64,6 +65,8 @@ export default function TvAdminPage() {
   const [annText, setAnnText] = useState("");
   const [annFor, setAnnFor] = useState<number | null>(60);
   const [test, setTest] = useState<{ kind: TvSoundKind; dept: string; device: string }>({ kind: "new", dept: "", device: "" });
+  const [guideDev, setGuideDev] = useState("");
+  const [previewGuide, setPreviewGuide] = useState(false);
   const allowed = can("tv.manage");
 
   const load = useCallback(async () => {
@@ -76,7 +79,7 @@ export default function TvAdminPage() {
   useEffect(() => {
     if (permsReady && allowed) void load();
     const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "look", "alerts", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
+    if (sp && ["devices", "playlist", "look", "alerts", "sound", "options", "screen", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
   const targetDev = target ? data?.devices.find((d) => d.id === target) ?? null : null;
@@ -225,6 +228,15 @@ export default function TvAdminPage() {
     toast.success(j.live ? "ส่งเสียงไปที่ทีวีแล้ว — ควรได้ยินภายในไม่กี่วินาที" : "ช่องสดไม่ติด — ทีวีจะดังในรอบดึงข้อมูลถัดไป (≤1 นาที)");
   };
 
+  // กรอบเล็งขอบจอบนทีวีจริง (ไม่แตะข้อมูล · ช่องสด + ทางสำรองในรอบดึงข้อมูล)
+  const sendGuide = async (seconds: number) => {
+    const dev = guideDev || target || null;
+    const j = await postLive({ action: "guide", device: dev, seconds });
+    if (!j) return;
+    if (!seconds) { toast.success("สั่งปิดกรอบเล็งแล้ว"); return; }
+    toast.success(j.live ? "ทีวีโชว์กรอบเล็งแล้ว 1 นาที — ปรับค่าแล้วกดบันทึก ทีวีเปลี่ยนตามทันที" : "ช่องสดไม่ติด — ทีวีจะโชว์กรอบในรอบดึงข้อมูลถัดไป (≤1 นาที)");
+  };
+
   const previewFetcher = useCallback(async () => {
     const r = await apiFetch(target ? `/api/tv/preview?device=${encodeURIComponent(target)}` : "/api/tv/preview", { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
@@ -265,6 +277,7 @@ export default function TvAdminPage() {
             { key: "alerts", label: "แจ้งเตือน", icon: "i:bell", count: curAnnounce ? 1 : undefined },
             { key: "sound", label: "เสียง", icon: "i:volume" },
             { key: "options", label: "ตัวเลือก", icon: "i:settings" },
+            { key: "screen", label: "ขอบจอ", icon: "i:maximize" },
             { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
           ]} />
 
@@ -599,6 +612,26 @@ export default function TvAdminPage() {
             </div>
           )}
 
+          {/* ── ขอบจอ (overscan · เจ้าของเลือก 2026-12-07) ── */}
+          {tab === "screen" && (
+            <div className="space-y-3">
+              <p className="text-sm text-slate-600">ทีวีบางรุ่นขยายภาพเกินกรอบ ทำให้หัวจอ/มุมโดนตัด → เว้นขอบเป็น % แล้วจอทั้งหมดจะย่อเข้ามาอยู่ในกรอบที่เหลือ · ปกติตั้ง <b>แยกทีละเครื่อง</b> (กดชื่อเครื่องด้านบน แล้วเลือก &quot;ตั้งเอง&quot;)</p>
+              {gate("screen", <OverscanPanel key={target || "central"} value={draft.overscan} onChange={(o) => set({ overscan: o })} />)}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
+              <Section title="กรอบเล็งบนทีวีจริง" hint="ทีวีโชว์เส้นเขียว (ขอบที่ตั้งไว้) + มุมเล็ง 4 มุม + ไม้บรรทัดเลข 1–10% จากขอบ นาน 1 นาที — ยืนดูหน้าทีวี: เห็นมุมเขียวครบ 4 มุม = พอดี · เลขเหลืองที่เห็นใกล้ขอบสุด = ทีวีตัดไปเท่านั้น">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <select value={guideDev || target} onChange={(e) => setGuideDev(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" aria-label="โชว์กรอบเล็งที่ทีวีเครื่องไหน">
+                    <option value="">ทีวีทุกเครื่อง</option>
+                    {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                  <button type="button" className={`${btn} border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} onClick={() => void sendGuide(60)}><Icon value="i:target" size={14} />โชว์กรอบเล็งบนทีวี 1 นาที</button>
+                  <button type="button" className={btn} onClick={() => void sendGuide(0)}>ปิดกรอบเล็ง</button>
+                </div>
+                <p className="text-xs text-slate-500">วิธีปรับ: กดโชว์กรอบ → ดูเลขที่ทีวี → ใส่ค่าด้านที่โดนตัดตามเลขนั้น → กดบันทึก (ทีวีที่โชว์กรอบอยู่เปลี่ยนตามทันที) → ทำซ้ำจนเห็นมุมเขียวครบ</p>
+              </Section>
+            </div>
+          )}
+
           {/* ── ดูตัวอย่าง ── */}
           {tab === "preview" && (
             <div className="space-y-2">
@@ -606,8 +639,9 @@ export default function TvAdminPage() {
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={btn} onClick={() => setDemo({ kind: "popup", at: Date.now() })}><Icon value="i:bell" size={16} />ลองจอเด้ง</button>
                 <button type="button" className={btn} onClick={() => setDemo({ kind: "morning", at: Date.now() })}><Icon value="i:sun" size={16} />ลองสรุปตอนเช้า</button>
+                <label className={`${btn} cursor-pointer`}><input type="checkbox" checked={previewGuide} onChange={(e) => setPreviewGuide(e.target.checked)} />โชว์กรอบเล็งขอบจอ</label>
               </div>
-              <TvKiosk key={target || "central"} fetcher={previewFetcher} preview demo={demo} />
+              <TvKiosk key={target || "central"} fetcher={previewFetcher} preview demo={demo} showGuide={previewGuide} />
             </div>
           )}
         </>}
@@ -652,6 +686,41 @@ function GroupGate({ group, device, own, onToggle, owners, children }: {
     </div>
     <div className={own ? "space-y-3" : "pointer-events-none select-none space-y-3 opacity-60"} aria-disabled={!own}>{children}</div>
   </>;
+}
+
+/** ตั้งระยะเว้นขอบจอ — ทุกด้านเท่ากัน (แถบเดียว) หรือแยก บน/ล่าง/ซ้าย/ขวา · รูปจำลองจอเห็นผลทันทีก่อนบันทึก */
+function OverscanPanel({ value, onChange }: { value: TvOverscan; onChange: (o: TvOverscan) => void }) {
+  const allSame = value.top === value.right && value.right === value.bottom && value.bottom === value.left;
+  const [split, setSplit] = useState(!allSame);
+  const setAll = (v: number) => onChange({ top: v, right: v, bottom: v, left: v });
+  return (
+    <Section title="ระยะเว้นขอบจอ" hint={`0–${TV_OVERSCAN_MAX}% ของจอ (ทีละ 0.5) · ตอนนี้: ${overscanLabel(value)}`}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="inline-flex overflow-hidden rounded-lg border border-slate-300" role="group" aria-label="ตั้งทุกด้านเท่ากัน หรือ แยกด้าน">
+          <button type="button" aria-pressed={!split} onClick={() => { setSplit(false); if (!allSame) setAll(Math.max(value.top, value.right, value.bottom, value.left)); }} className={`px-3 py-1.5 ${!split ? "bg-blue-50 text-blue-800" : "bg-white hover:bg-slate-50"}`}>ทุกด้านเท่ากัน</button>
+          <button type="button" aria-pressed={split} onClick={() => setSplit(true)} className={`border-l border-slate-300 px-3 py-1.5 ${split ? "bg-blue-50 text-blue-800" : "bg-white hover:bg-slate-50"}`}>แยก บน/ล่าง/ซ้าย/ขวา</button>
+        </div>
+        <span className="text-xs text-slate-500">ตั้งเร็ว:</span>
+        {[0, 2, 3, 5].map((v) => <button key={v} type="button" className={btn} onClick={() => setAll(v)}>{v === 0 ? "ไม่เว้น" : `${v}%`}</button>)}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-[1fr_240px]">
+        <div className="space-y-2">
+          {split
+            ? TV_OVERSCAN_SIDES.map(([k, l]) => <RangeInput key={k} label={`ขอบ${l}`} value={value[k]} min={0} max={TV_OVERSCAN_MAX} step={0.5} unit="%" onChange={(v) => onChange({ ...value, [k]: v })} />)
+            : <RangeInput label="ทุกด้าน" value={value.top} min={0} max={TV_OVERSCAN_MAX} step={0.5} unit="%" onChange={setAll} />}
+        </div>
+        {/* รูปจำลองจอ: ดำ = ส่วนที่เว้น · ฟ้า = ที่จอย่อเข้าไปอยู่ */}
+        <div>
+          <div className="relative w-full overflow-hidden rounded-md border-4 border-slate-700 bg-black" style={{ paddingTop: "56.25%" }} aria-label="รูปจำลองจอทีวี">
+            <div className="absolute border border-dashed border-emerald-400 bg-sky-900/70" style={{ top: `${value.top}%`, bottom: `${value.bottom}%`, left: `${value.left}%`, right: `${value.right}%` }}>
+              <div className="flex h-full items-center justify-center text-[11px] text-sky-100">จอทีวี</div>
+            </div>
+          </div>
+          <div className="mt-1 text-center text-xs text-slate-500">ดำ = ขอบที่เว้นไว้</div>
+        </div>
+      </div>
+    </Section>
+  );
 }
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {

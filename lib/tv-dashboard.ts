@@ -311,11 +311,14 @@ export const TV_LIVE_KEY = "tv_kiosk_live";
 /** devices = ขึ้นเฉพาะเครื่องเหล่านี้ (ไม่มี = ทุกเครื่อง) */
 export type TvAnnounce = { id: string; text: string; until: string | null; by: string | null; at: string; devices?: string[] };
 export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
-export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null };
+/** กรอบเล็งขอบจอ (overscan) — ทีวีเครื่องนั้นโชว์กรอบ + ไม้บรรทัด % ทับจอ seconds วินาที (0 = ปิดกรอบ) */
+export type TvGuide = { id: string; device: string | null; seconds: number; at: string };
+export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null };
 export function cleanTvLive(v: unknown): TvLive {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const a = (o.announce && typeof o.announce === "object" ? o.announce : null) as Record<string, unknown> | null;
   const t = (o.soundTest && typeof o.soundTest === "object" ? o.soundTest : null) as Record<string, unknown> | null;
+  const g = (o.guide && typeof o.guide === "object" ? o.guide : null) as Record<string, unknown> | null;
   return {
     announce: a && typeof a.text === "string" && a.text.trim() && typeof a.id === "string"
       ? { id: a.id.slice(0, 40), text: a.text.slice(0, 300), until: typeof a.until === "string" ? a.until : null, by: typeof a.by === "string" ? a.by.slice(0, 60) : null, at: typeof a.at === "string" ? a.at : new Date(0).toISOString(),
@@ -324,8 +327,14 @@ export function cleanTvLive(v: unknown): TvLive {
     soundTest: t && typeof t.id === "string" && (TV_SOUND_KINDS as readonly string[]).includes(String(t.kind))
       ? { id: t.id.slice(0, 40), kind: t.kind as TvSoundKind, dept: typeof t.dept === "string" && deptByKey(t.dept) ? (t.dept as DeptKey) : null, device: typeof t.device === "string" ? t.device.slice(0, 60) : null, at: typeof t.at === "string" ? t.at : new Date(0).toISOString() }
       : null,
+    ...(g && typeof g.id === "string"
+      ? { guide: { id: g.id.slice(0, 40), device: typeof g.device === "string" ? g.device.slice(0, 60) : null, seconds: clampN(g.seconds, 0, 300, 60), at: typeof g.at === "string" ? g.at : new Date(0).toISOString() } }
+      : {}),
   };
 }
+/** คำสั่งกรอบเล็งที่ยังสด (ส่งมาไม่เกิน 2 นาที) ของเครื่องนี้ — ทางสำรองเมื่อช่องสดหลุด */
+export const freshGuide = (live: TvLive | null | undefined, now: Date, deviceId: string | null | undefined): TvGuide | null =>
+  live?.guide && now.getTime() - Date.parse(live.guide.at) < 120_000 && (!live.guide.device || live.guide.device === deviceId) ? live.guide : null;
 /** ประกาศที่ยังไม่หมดเวลา (until = null = จนกว่าจะเอาลง) */
 export const activeAnnounce = (live: TvLive | null | undefined, now: Date): TvAnnounce | null =>
   live?.announce && (!live.announce.until || Date.parse(live.announce.until) > now.getTime()) ? live.announce : null;
@@ -450,7 +459,26 @@ export type TvSettings = {
   popup: { on: boolean; seconds: number; max: number };
   /** สรุปงานตอนเช้า (จอเต็ม ทุกแผนก) */
   morning: { on: boolean; at: string; seconds: number };
+  /** ระยะเว้นขอบจอ (overscan) เป็น % ของจอ แต่ละด้าน 0–10 — ทีวีบางรุ่นขยายภาพเกินกรอบ ขอบ/มุมโดนตัด → ย่อทั้งจอให้อยู่ในกรอบที่เหลือ */
+  overscan: TvOverscan;
 };
+export type TvOverscan = { top: number; right: number; bottom: number; left: number };
+export const TV_OVERSCAN_MAX = 10;
+export const NO_OVERSCAN: TvOverscan = { top: 0, right: 0, bottom: 0, left: 0 };
+export const TV_OVERSCAN_SIDES: [keyof TvOverscan, string][] = [["top", "บน"], ["bottom", "ล่าง"], ["left", "ซ้าย"], ["right", "ขวา"]];
+/** ทีละ 0.5% · 0–10 · ค่าเสีย = 0 */
+const pct = (v: unknown) => { const n = Math.round(Number(v) * 2) / 2; return Number.isFinite(n) ? Math.min(TV_OVERSCAN_MAX, Math.max(0, n)) : 0; };
+export function cleanOverscan(v: unknown): TvOverscan {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return { top: pct(o.top), right: pct(o.right), bottom: pct(o.bottom), left: pct(o.left) };
+}
+export const hasOverscan = (o: TvOverscan | null | undefined) => !!o && (o.top > 0 || o.right > 0 || o.bottom > 0 || o.left > 0);
+/** ข้อความสั้น เช่น "ทุกด้าน 3%" / "บน 2% · ซ้าย 3%" / "ไม่เว้นขอบ" */
+export function overscanLabel(o: TvOverscan): string {
+  if (!hasOverscan(o)) return "ไม่เว้นขอบ";
+  if (o.top === o.right && o.right === o.bottom && o.bottom === o.left) return `ทุกด้าน ${o.top}%`;
+  return TV_OVERSCAN_SIDES.filter(([k]) => o[k] > 0).map(([k, l]) => `${l} ${o[k]}%`).join(" · ");
+}
 // เจ้าของเลือก 2026-12-06: ทีวี 1 เครื่อง · วน ผลิต → ออกแบบ → QC → งาน WIP → คอนเทนต์ · 30 วินาที/จอ
 export const DEFAULT_TV_SETTINGS: TvSettings = {
   playlist: (["production", "design", "qc", "production-wip", "content"] as DeptKey[]).map((dept) => ({ dept, seconds: 30, on: true })),
@@ -460,6 +488,7 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   alertBanner: true, burnIn: true, look: DEFAULT_TV_LOOK,
   popup: { on: true, seconds: 8, max: 3 },
   morning: { on: true, at: "08:00", seconds: 60 },
+  overscan: NO_OVERSCAN,
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -507,19 +536,21 @@ export function cleanTvSettings(v: unknown): TvSettings {
     burnIn: o.burnIn === undefined ? d.burnIn : o.burnIn === true,
     look: cleanLook(o.look),
     popup: (() => { const p = (o.popup ?? {}) as Record<string, unknown>; return { on: p.on === undefined ? d.popup.on : p.on === true, seconds: clampN(p.seconds, 3, 30, d.popup.seconds), max: clampN(p.max, 1, 10, d.popup.max) }; })(),
+    overscan: cleanOverscan(o.overscan),
     morning: (() => { const m = (o.morning ?? {}) as Record<string, unknown>; return { on: m.on === undefined ? d.morning.on : m.on === true, at: typeof m.at === "string" && HHMM.test(m.at) ? m.at : d.morning.at, seconds: clampN(m.seconds, 15, 600, d.morning.seconds) }; })(),
   };
 }
 // ── ตั้งค่าแยกทีละเครื่อง (เจ้าของเลือก 2026-12-07) ──
 // ค่ากลาง = ค่าเริ่มต้นของทุกเครื่อง · แต่ละเครื่องเลือก "ตั้งเอง" เป็นหัวข้อ ๆ — เก็บเฉพาะหัวข้อที่ตั้งเองใน erp_tv_devices.settings_override
 // หัวข้อที่ไม่ได้ตั้งเอง = ตามค่ากลางเสมอ (แก้ค่ากลางแล้วเปลี่ยนตาม) · offlineMin (แจ้ง Discord ทีวีหลุด) = ค่าเดียวทุกเครื่อง
-export type TvSettingGroup = "playlist" | "look" | "sound" | "alerts" | "options";
+export type TvSettingGroup = "playlist" | "look" | "sound" | "alerts" | "options" | "screen";
 export const TV_SETTING_GROUPS: Record<TvSettingGroup, { label: string; keys: (keyof TvSettings)[] }> = {
   playlist: { label: "รายการวน", keys: ["playlist", "skipEmpty"] },
   look: { label: "หน้าตาจอ", keys: ["look"] },
   sound: { label: "เสียง", keys: ["sound"] },
   alerts: { label: "จอเด้ง + สรุปเช้า", keys: ["popup", "morning"] },
   options: { label: "กลางคืน + ตัวเลือก", keys: ["night", "alertBanner", "burnIn", "resumeMin", "staleMin"] },
+  screen: { label: "ขอบจอ", keys: ["overscan"] },
 };
 export const TV_SETTING_GROUP_KEYS = Object.keys(TV_SETTING_GROUPS) as TvSettingGroup[];
 export type TvDeviceOverride = Partial<TvSettings>;

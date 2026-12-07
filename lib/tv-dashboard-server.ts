@@ -165,7 +165,7 @@ export function tvChannelTopic(): string | null {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   return key ? `tv-cmd-${createHash("sha256").update(`tvcmd|${key}`).digest("hex").slice(0, 32)}` : null;
 }
-export type TvCommand = ({ type: "refresh" } | { type: "sound"; kind: string; dept: string | null; device: string | null }) & { id?: string };
+export type TvCommand = ({ type: "refresh" } | { type: "sound"; kind: string; dept: string | null; device: string | null } | { type: "guide"; device: string | null; seconds: number }) & { id?: string };
 /** ส่งคำสั่งถึงทีวีทุกเครื่องที่เปิดอยู่ (ไม่มีใครฟัง = ไม่ error · ทีวีมีทางสำรองจากรอบดึงข้อมูลปกติ) */
 export async function sendTvCommand(cmd: TvCommand) {
   const topic = tvChannelTopic();

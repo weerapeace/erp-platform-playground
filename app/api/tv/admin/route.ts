@@ -10,6 +10,7 @@
  *         { action:"announce", text, minutes? }        → ประกาศขึ้นทีวีทันที (minutes ว่าง = จนกว่าจะเอาลง)
  *         { action:"announce_clear" }                  → เอาประกาศลง
  *         { action:"test_sound", kind, dept?, device? } → ให้ทีวีเล่นเสียงทดสอบ (ช่องสด + ทางสำรองในรอบดึงข้อมูล)
+ *         { action:"guide", device?, seconds? }       → ทีวีโชว์กรอบเล็งขอบจอ (overscan) seconds วินาที (0 = ปิด · ไม่แตะข้อมูล ไม่ลง audit)
  *   ทุกการแก้ลง audit (entity tv_device / tv_settings / tv_announce)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -66,15 +67,22 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
-  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null; devices?: string[] | null; override?: unknown } | null;
+  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null; devices?: string[] | null; override?: unknown; seconds?: number } | null;
   if (!body?.action) return bad("คำสั่งไม่ถูกต้อง");
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
   const now = new Date().toISOString();
 
   // ── ประกาศ / ทดสอบเสียง (สถานะสด · ไม่แตะค่าตั้ง) ──
-  if (body.action === "announce" || body.action === "announce_clear" || body.action === "test_sound") {
+  if (body.action === "announce" || body.action === "announce_clear" || body.action === "test_sound" || body.action === "guide") {
     const live = await loadTvLive(admin);
+    if (body.action === "guide") {
+      const seconds = body.seconds === 0 ? 0 : Math.min(300, Math.max(10, Math.round(Number(body.seconds)) || 60));
+      const guide = { id: `g${Date.now()}`, device: body.device || null, seconds, at: now };
+      await saveTvLive(admin, { ...live, guide });
+      const r = await sendTvCommand({ type: "guide", device: guide.device, seconds, id: guide.id });
+      return NextResponse.json({ ok: true, live: r.ok });
+    }
     if (body.action === "test_sound") {
       const k = parseTvSoundKey(body.dept ? `${body.kind}@${body.dept}` : body.kind);
       if (!k) return bad("เลือกเสียงที่จะทดสอบ");
