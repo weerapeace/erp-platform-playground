@@ -23,9 +23,13 @@ import { Icon } from "@/components/icon";
 import { playTone } from "@/components/sound-slot/player";
 import { apiFetch } from "@/lib/api";
 import { layoutBinHref } from "@/lib/warehouse-layout";
+import dynamic from "next/dynamic";
+import { findNextUncountedBin, useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, type SavedRow } from "./count-helpers";
 import { CountSavedPanel } from "./count-saved-panel";
+// ป๊อปเลือกช่องจากคลัง 3D (ของกลาง) — โหลดตอนกดเปิดเท่านั้น หน้านับไม่หนักขึ้น
+const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
@@ -87,6 +91,25 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const loc = offMap ? null : normBin(binText);
   const binReady = offMap || !!loc;
   useEffect(() => { try { if (!offMap) localStorage.setItem(binStoreKey, binText); } catch { /* */ } }, [binText, offMap, binStoreKey]);
+  // เลือกช่องจากคลัง 3D (สเปกข้อ 1) + ช่องถัดไปที่ยังไม่นับ (ข้อเสนอ 4) — ตัวรับค่าแค่ใส่รหัสลงช่องเก็บ
+  const [mapOpen, setMapOpen] = useState(false);
+  const [nextBusy, setNextBusy] = useState(false);
+  const [diffRule] = useCountDiffRule();
+  const takeBin = useCallback((code: string) => { setOffMap(false); setBinText(code); }, []);
+  const skuImageOf = useMemo(() => {
+    const m = new Map(skus.filter((x) => x.cover_image_r2_key).map((x) => [x.code.toUpperCase(), img(x.cover_image_r2_key!, 120)]));
+    return (code: string) => m.get(code.toUpperCase()) ?? null;
+  }, [skus]);
+  const goNextBin = async () => {
+    setNextBusy(true);
+    try {
+      const r = await findNextUncountedBin({ warehouseId: session.warehouse_id, lines, current: loc, rule: diffRule });
+      if (!r.total) toast.warning("คลังนี้ยังไม่มีชั้นวางบนผังคลัง 3D — พิมพ์/สแกนรหัสช่องเองได้");
+      else if (!r.code) toast.success("นับครบทุกช่องของคลังนี้แล้ว");
+      else { takeBin(r.code); toast.info(`ไปช่อง ${r.code} · เหลือยังไม่นับ ${r.left.toLocaleString("th-TH")} ช่อง`); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : "หาช่องถัดไปไม่ได้"); }
+    finally { setNextBusy(false); }
+  };
 
   // ── สินค้าที่กำลังนับ + ฟอร์ม ──
   const [target, setTarget] = useState<Target | null>(null);
@@ -411,10 +434,22 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
             className={`h-10 rounded-lg border px-3 text-sm ${offMap ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
             {offMap ? <><Icon name="check" /> ยังไม่มีบนผัง</> : "ยังไม่มีบนผัง"}
           </button>
+          <button type="button" disabled={locked} onClick={() => setMapOpen(true)}
+            className="h-10 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50">
+            <Icon name="map-pin" /> เลือกจากคลัง 3D
+          </button>
+          <button type="button" disabled={locked || nextBusy} onClick={() => void goNextBin()} title="ไปช่องถัดไปที่ยังไม่มีใครนับ"
+            className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+            <Icon name="arrow-right" /> ช่องถัดไป
+          </button>
           <a href={loc ? layoutBinHref(loc, session.id) : `/inventory/layout?count=${encodeURIComponent(session.id)}`} className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">
             <Icon name="map" /> ดูบนผัง
           </a>
         </div>
+        {mapOpen && (
+          <WarehouseBinPickerModal open onClose={() => setMapOpen(false)} onPick={takeBin} warehouseId={session.warehouse_id}
+            countLines={lines} currentCode={loc} suggestEmpty={target?.kind === "new"} imageOf={skuImageOf} />
+        )}
       </div>
 
       {locked && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">รอบนี้{session.status === "applied" ? "ปรับสต๊อกแล้ว" : "ถูกยกเลิก"} — ดูผลได้อย่างเดียว</div>}

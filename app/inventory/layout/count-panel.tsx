@@ -2,7 +2,8 @@
 
 /**
  * คลัง 3D × นับสต๊อก (S2 · 2026-12-07 · เจ้าของเลือกข้อเสนอ 1-4)
- *   - เลือกรอบนับ → ช่องชั้นวางในภาพ 3D ระบายสี: เทา = ยังไม่นับ · เขียว = นับแล้วตรง · ส้ม = มีผลต่าง (+ คำอธิบายสี)
+ *   - เลือกรอบนับ → ช่องชั้นวางในภาพ 3D ระบายสี: เทา = ยังไม่นับ · ฟ้า = กำลังนับ · เขียว = นับแล้ว · ส้ม = ต่างจากระบบมาก (+ คำอธิบายสี)
+ *     สี/เกณฑ์ "ต่างมาก" เดียวกับป๊อปเลือกช่องในหน้านับ (components/warehouse-bin-picker · binCountStatus · จำเกณฑ์ต่อคน) — 2026-12-07
  *   - แถบ "นับแล้ว x / y ช่อง" ของชั้นที่ดูอยู่ (ข้อ 1) · ติ๊ก "โชว์เฉพาะช่องที่ยังไม่นับ" = ช่องที่นับแล้วจาง (ข้อ 4)
  *   - เลือกช่อง → เห็นผลนับในช่องนั้น (ข้อ 2) + ปุ่ม "นับช่องนี้" เปิดหน้านับที่ช่องนั้น
  *     ไม่มีรอบที่เปิดอยู่ของโซนนี้ = ไปหน้านับเพื่อเปิดรอบเอง ไม่สร้างรอบจากผัง (ข้อ 3)
@@ -13,8 +14,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
-import { COUNT_TINT } from "@/components/warehouse-3d";
-import { binCountStatus, countBinHref, holderBinCode, type WhBinCountStatus, type WhCountLineLite, type WhHolder } from "@/lib/warehouse-layout";
+import { COUNT_TINT, COUNT_TINT_LABEL } from "@/components/warehouse-3d";
+import { CountLegend, DiffRuleField } from "@/components/warehouse-bin-picker";
+import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
+import { binBusyBy, binCountStatus, countBinHref, holderBinCode, type WhBinCountStatus, type WhCountLineLite, type WhHolder } from "@/lib/warehouse-layout";
 
 type CountSessionLite = { id: string; count_no: string | null; warehouse_id: string | null; warehouse_code: string | null; warehouse_name: string | null; status: string; created_at: string };
 type CountLineRow = WhCountLineLite & { id: string; product_name: string | null; counted_by?: string | null; counted_at?: string | null };
@@ -65,10 +68,15 @@ export function useCountOverlay() {
   }, [setCountId]);
   useEffect(() => { if (countId) void loadLines(countId); else setLines([]); }, [countId, loadLines]);
 
-  const status = useMemo<Map<string, WhBinCountStatus>>(() => (countId ? binCountStatus(lines) : new Map()), [countId, lines]);
+  const [rule, setRule] = useCountDiffRule();
+  // "กำลังนับ" หมดเวลาเอง → คำนวณใหม่ทุกนาที
+  const [tick, setTick] = useState(0);
+  useEffect(() => { if (!countId) return; const t = window.setInterval(() => setTick((n) => n + 1), 60_000); return () => window.clearInterval(t); }, [countId]);
+  const status = useMemo<Map<string, WhBinCountStatus>>(() => (countId ? binCountStatus(lines, { rule }) : new Map()), [countId, lines, rule, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const busyBy = useMemo(() => (countId ? binBusyBy(lines) : new Map<string, { by: string; at: string }>()), [countId, lines, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const reload = useCallback(() => { void loadSessions(); if (countId) void loadLines(countId); }, [countId, loadLines, loadSessions]);
 
-  return { sessions, countId, setCountId, lines, status, pendingOnly, setPendingOnly, loading, error, reload, active: !!countId };
+  return { sessions, countId, setCountId, lines, status, busyBy, rule, setRule, pendingOnly, setPendingOnly, loading, error, reload, active: !!countId };
 }
 export type CountOverlay = ReturnType<typeof useCountOverlay>;
 
@@ -85,7 +93,7 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
   /** ช่องที่เลือกอยู่ (ไม่มี = ยังไม่ได้เลือกช่อง) */
   holder: WhHolder | null; level?: number; bin?: number;
 }) {
-  const { sessions, countId, setCountId, lines, status, pendingOnly, setPendingOnly, loading, error, reload } = overlay;
+  const { sessions, countId, setCountId, lines, status, busyBy, rule, setRule, pendingOnly, setPendingOnly, loading, error, reload } = overlay;
   const counting = (sessions ?? []).filter((s) => s.status === "counting");
   const others = (sessions ?? []).filter((s) => s.status !== "counting").slice(0, 10);
   const picked = (sessions ?? []).find((s) => s.id === countId) ?? null;
@@ -95,6 +103,7 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
   const code = holder && level && bin ? holderBinCode(prefix, holder, level, bin) : null;
   const binLines = code ? lines.filter((l) => (l.location_code ?? "").toUpperCase() === code.toUpperCase()) : [];
   const binStatus = code ? status.get(code.toUpperCase()) : undefined;
+  const binBusy = code ? busyBy.get(code.toUpperCase()) : undefined;
   // รอบที่จะใช้นับช่องนี้: รอบที่เลือกไว้ (ถ้ายังนับอยู่และโซนตรง) → รอบที่เปิดอยู่ของโซนนี้ → ไม่มี = ไปเปิดรอบที่หน้านับ
   const target = holder
     ? (picked && picked.status === "counting" && (!holder.warehouse_id || picked.warehouse_id === holder.warehouse_id) ? picked : null)
@@ -123,11 +132,8 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
 
       {countId && (
         <>
-          <div className="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
-            {([["no", "ยังไม่นับ"], ["ok", "นับแล้ว ตรง"], ["diff", "มีผลต่าง"]] as const).map(([k, t]) => (
-              <span key={k} className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-3 rounded-sm border border-black/10" style={{ background: COUNT_TINT[k] }} />{t}</span>
-            ))}
-          </div>
+          <CountLegend className="mb-1.5" />
+          <div className="mb-1.5"><DiffRuleField rule={rule} onChange={setRule} /></div>
           <div className="mb-1 flex items-center justify-between text-xs text-slate-600">
             <span>นับแล้ว {countedBins.toLocaleString("th-TH")} / {totalBins.toLocaleString("th-TH")} ช่อง (ชั้นนี้)</span><span>{pct}%</span>
           </div>
@@ -145,7 +151,8 @@ export function CountCard({ overlay, prefix, totalBins, countedBins, holder, lev
           <div className="text-xs text-slate-500">ช่องที่เลือก</div>
           <div className="mb-2 flex items-center gap-2">
             <span className="font-mono text-base font-medium text-slate-900">{code}</span>
-            {countId && <span className="inline-block h-3 w-3 rounded-sm border border-black/10" title={binStatus === "diff" ? "มีผลต่าง" : binStatus === "ok" ? "นับแล้ว ตรง" : "ยังไม่นับ"} style={{ background: COUNT_TINT[binStatus ?? "no"] }} />}
+            {countId && <span className="inline-block h-3 w-3 rounded-sm border border-black/10" title={COUNT_TINT_LABEL[binStatus ?? "no"]} style={{ background: COUNT_TINT[binStatus ?? "no"] }} />}
+            {countId && binBusy && <span className="text-xs text-blue-700">กำลังนับ · {binBusy.by}</span>}
           </div>
           {countId && (binLines.length ? (
             <div className="mb-2 divide-y divide-slate-100 rounded-lg border border-slate-100">

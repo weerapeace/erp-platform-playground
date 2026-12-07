@@ -373,7 +373,7 @@ export function WarehouseView() {
   const binIndex = useMemo(() => (data && building && floor ? floorBinIndex(pickTree(data), building, floor) : null), [data, building, floor]);
   const countTint = useMemo(() => {
     if (!countOv.active || !binIndex) return null;
-    const bins: Record<string, "ok" | "diff"> = {};
+    const bins: Record<string, "ok" | "diff" | "busy"> = {};
     let counted = 0;
     for (const [code, b] of binIndex) { const st = countOv.status.get(code); if (st) { bins[`${b.holder.id}:${b.level}:${b.bin}`] = st; counted++; } }
     return { bins, pendingOnly: countOv.pendingOnly, counted, total: binIndex.size };

@@ -1489,26 +1489,68 @@ export function countBinHref(code: string, countId: string | null, warehouseId?:
 }
 
 /** บรรทัดผลนับเท่าที่ต้องใช้ระบายสี (ตรงกับ CountLine ของ /api/inventory/count) */
-export type WhCountLineLite = { product_id: string | null; new_item_id?: string | null; product_sku: string | null; system_qty: number; counted_qty: number | null; location_code?: string | null };
-export type WhBinCountStatus = "ok" | "diff";
+export type WhCountLineLite = { product_id: string | null; new_item_id?: string | null; product_sku: string | null; system_qty: number; counted_qty: number | null; location_code?: string | null; counted_by?: string | null; counted_at?: string | null };
+/** ok = นับแล้ว (ตรง หรือต่างนิดเดียว) · diff = ต่างจากยอดระบบมาก (ตามเกณฑ์) · busy = กำลังนับ (มีคนบันทึกในช่องนี้ภายใน 10 นาที) */
+export type WhBinCountStatus = "ok" | "diff" | "busy";
+/** เกณฑ์ "ต่างมาก" (เจ้าของเลือก 2026-12-07 ข้อเสนอ 1): ต่าง ≥ pct% หรือ ≥ qty ชิ้น · 0 = ไม่ใช้เกณฑ์นั้น · ตั้งทั้งคู่เป็น 0 = ต่างเท่าไหร่ก็นับว่ามาก */
+export type CountDiffRule = { pct: number; qty: number };
+export const COUNT_DIFF_DEFAULT: CountDiffRule = { pct: 10, qty: 5 };
+/** "กำลังนับ" = มีคนบันทึกในช่องภายในกี่นาที (ข้อเสนอ 2) */
+export const COUNT_BUSY_MIN = 10;
+export function cleanDiffRule(v: unknown): CountDiffRule | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const n = (x: unknown) => (x !== null && x !== "" && Number.isFinite(Number(x)) ? Math.max(0, Math.min(100000, Number(x))) : null);
+  const pct = n(o.pct), qty = n(o.qty);
+  return pct == null || qty == null ? null : { pct, qty };
+}
+/** ต่างจากยอดระบบ "มาก" ไหม (ยอดระบบ 0 แต่นับได้ = มากเสมอเมื่อใช้เกณฑ์ %) */
+export function isBigDiff(counted: number, system: number, rule: CountDiffRule = COUNT_DIFF_DEFAULT): boolean {
+  const d = Math.abs(counted - system);
+  if (d < 1e-9) return false;
+  if (rule.qty <= 0 && rule.pct <= 0) return true;
+  if (rule.qty > 0 && d >= rule.qty - 1e-9) return true;
+  if (rule.pct > 0) return system <= 0 || (d / Math.abs(system)) * 100 >= rule.pct - 1e-9;
+  return false;
+}
+type CountStatusOpts = { rule?: CountDiffRule; now?: number; busyMin?: number };
+const countKeyOf = (l: WhCountLineLite) => l.product_id ?? l.new_item_id ?? l.product_sku ?? "";
+const isRecent = (l: WhCountLineLite, now: number, min: number) => {
+  const t = l.counted_at ? Date.parse(l.counted_at) : NaN;
+  return Number.isFinite(t) && now - t >= -60_000 && now - t <= min * 60_000;
+};
 
-/** สถานะต่อช่อง: นับแล้วตรง / มีผลต่าง (ช่องที่ไม่อยู่ในผล = ยังไม่นับ)
- *  ผลต่างคิดระดับ SKU = ผลรวมที่นับทุกช่อง − system_qty → SKU ที่ต่าง ทำให้ทุกช่องที่มี SKU นั้นเป็น "มีผลต่าง" */
-export function binCountStatus(lines: WhCountLineLite[]): Map<string, WhBinCountStatus> {
-  const keyOf = (l: WhCountLineLite) => l.product_id ?? l.new_item_id ?? l.product_sku ?? "";
+/** สถานะต่อช่อง: กำลังนับ / นับแล้ว / ต่างมาก (ช่องที่ไม่อยู่ในผล = ยังไม่นับ)
+ *  ผลต่างคิดระดับ SKU = ผลรวมที่นับทุกช่อง − system_qty → SKU ที่ต่างมาก ทำให้ทุกช่องที่มี SKU นั้นเป็น "ต่างมาก"
+ *  กำลังนับ มาก่อน (ยังนับไม่จบ ผลต่างยังเชื่อไม่ได้) · ป๊อปเลือกช่องในหน้านับ กับหน้าผังคลัง ใช้กติกาตัวนี้ตัวเดียวกัน */
+export function binCountStatus(lines: WhCountLineLite[], o: CountStatusOpts = {}): Map<string, WhBinCountStatus> {
+  const rule = o.rule ?? COUNT_DIFF_DEFAULT, now = o.now ?? Date.now(), busyMin = o.busyMin ?? COUNT_BUSY_MIN;
   const sum = new Map<string, { counted: number; system: number }>();
   for (const l of lines) {
     if (l.counted_qty == null) continue;
-    const k = keyOf(l); const s = sum.get(k) ?? { counted: 0, system: Number(l.system_qty) || 0 };
+    const k = countKeyOf(l); const s = sum.get(k) ?? { counted: 0, system: Number(l.system_qty) || 0 };
     s.counted += Number(l.counted_qty) || 0; sum.set(k, s);
   }
   const out = new Map<string, WhBinCountStatus>();
   for (const l of lines) {
     if (l.counted_qty == null || !l.location_code) continue;
     const code = l.location_code.trim().toUpperCase();
-    const s = sum.get(keyOf(l));
-    const diff = !!s && Math.abs(s.counted - s.system) > 1e-9;
-    if (diff) out.set(code, "diff"); else if (!out.has(code)) out.set(code, "ok");
+    if (isRecent(l, now, busyMin)) { out.set(code, "busy"); continue; }
+    if (out.get(code) === "busy") continue;
+    const s = sum.get(countKeyOf(l));
+    if (s && isBigDiff(s.counted, s.system, rule)) out.set(code, "diff"); else if (!out.has(code)) out.set(code, "ok");
+  }
+  return out;
+}
+
+/** ใครกำลังนับช่องไหน (บันทึกล่าสุดภายใน 10 นาที) → รหัสช่อง → ชื่อ + เวลา */
+export function binBusyBy(lines: WhCountLineLite[], o: { now?: number; busyMin?: number } = {}): Map<string, { by: string; at: string }> {
+  const now = o.now ?? Date.now(), busyMin = o.busyMin ?? COUNT_BUSY_MIN;
+  const out = new Map<string, { by: string; at: string }>();
+  for (const l of lines) {
+    if (!l.location_code || !isRecent(l, now, busyMin)) continue;
+    const code = l.location_code.trim().toUpperCase(), cur = out.get(code);
+    if (!cur || Date.parse(l.counted_at!) > Date.parse(cur.at)) out.set(code, { by: (l.counted_by ?? "").split("@")[0] || "มีคน", at: l.counted_at! });
   }
   return out;
 }

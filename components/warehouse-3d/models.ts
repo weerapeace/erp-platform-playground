@@ -70,17 +70,21 @@ type Opts = {
   park?: boolean;
   /** โหมดแสงจริง: โคมที่เปิด (สวิตช์ไม่อยู่ใน off) = เรืองแสง · null = ภาพปกติ (โคมสีขาวธรรมดา) */
   lit?: { off: string[] } | null;
-  /** ระบายสีความคืบหน้ารอบนับ (S2): "<ที่เก็บ>:<ระดับ>:<ช่อง>" → นับแล้วตรง / มีผลต่าง · ช่องที่ไม่มีใน map = ยังไม่นับ · null = ไม่ระบาย */
-  countTint?: { bins: Record<string, "ok" | "diff">; pendingOnly?: boolean } | null;
+  /** ระบายสีความคืบหน้ารอบนับ (S2): "<ที่เก็บ>:<ระดับ>:<ช่อง>" → นับแล้ว / ต่างมาก / กำลังนับ · ช่องที่ไม่มีใน map = ยังไม่นับ · null = ไม่ระบาย */
+  countTint?: { bins: Record<string, "ok" | "diff" | "busy">; pendingOnly?: boolean } | null;
 };
 /** สีก้อนของที่วางตรงในช่อง */
 const GOODS = "#5DCAA5";
-/** สีความคืบหน้ารอบนับ: เทา = ยังไม่นับ · เขียว = นับแล้วตรง · ส้ม = มีผลต่าง (คำอธิบายสีใน app/inventory/layout/count-panel.tsx ใช้ค่านี้) */
-export const COUNT_TINT = { no: "#B4B2A9", ok: "#639922", diff: "#EF9F27" } as const;
+/** สีความคืบหน้ารอบนับ: เทา = ยังไม่นับ · ฟ้า = กำลังนับ · เขียว = นับแล้ว · ส้ม = ต่างจากยอดระบบมาก
+ *  (คำอธิบายสีใช้ค่านี้ทั้ง app/inventory/layout/count-panel.tsx และป๊อปเลือกช่อง components/warehouse-bin-picker) */
+export const COUNT_TINT = { no: "#B4B2A9", busy: "#378ADD", ok: "#639922", diff: "#EF9F27" } as const;
+export const COUNT_TINT_LABEL = { no: "ยังไม่นับ", busy: "กำลังนับ", ok: "นับแล้ว", diff: "ต่างจากระบบมาก" } as const;
 function countTintOf(o: Opts, holderId: string, level: number, bin: number): { color: string; opacity: number } | null {
   if (!o.countTint) return null;
   const st = o.countTint.bins[`${holderId}:${level}:${bin}`];
   if (!st) return { color: COUNT_TINT.no, opacity: o.countTint.pendingOnly ? 0.5 : 0.3 };
+  // กำลังนับ = ยังไม่จบ → ไม่จางแม้ติ๊ก "เฉพาะช่องที่ยังไม่นับ"
+  if (st === "busy") return { color: COUNT_TINT.busy, opacity: 0.55 };
   return { color: COUNT_TINT[st], opacity: o.countTint.pendingOnly ? 0.06 : 0.5 };
 }
 const zoneById = (o: Opts) => new Map(o.stockZones.map((z) => [z.id, z]));
