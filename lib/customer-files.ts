@@ -31,12 +31,16 @@ export type CustomerFilesSettings = {
   notify_bell: boolean;
   /** โฟลเดอร์ Drive ฐาน (ว่าง = งาน ERP › ไฟล์จากลูกค้า) · ข้างในแยกโฟลเดอร์ตามชื่อลูกค้า */
   drive_folder_id: string;
+  /** ข้อความแนะนำให้ใส่ในคำอธิบายกลุ่ม (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต) */
+  group_note: string;
 };
 
 export const DEFAULT_ALLOWED_EXTS = ["ai", "psd", "pdf", "eps", "svg", "png", "jpg", "jpeg", "webp", "gif", "heic", "tif", "tiff", "zip", "cdr", "dxf", "dst"];
 export const DEFAULT_DRIVE_EXTS = ["ai", "psd", "pdf", "eps", "svg", "zip", "cdr", "tif", "tiff", "dxf", "dst"];
 /** ห้ามเก็บเด็ดขาด (ไฟล์ที่รันได้) — ต่อให้แอดมินพิมพ์ใส่รายการก็ไม่รับ */
 export const BLOCKED_EXTS = ["exe", "bat", "cmd", "com", "msi", "scr", "js", "vbs", "ps1", "jar", "apk", "app", "dll", "sh", "lnk", "html", "htm", "hta", "reg"];
+
+export const DEFAULT_GROUP_NOTE = "ไฟล์ที่ส่งในกลุ่มนี้ บริษัทจะเก็บไว้ใช้ทำงานให้ท่าน";
 
 export const CUSTOMER_FILES_DEFAULTS: CustomerFilesSettings = {
   enabled: true,
@@ -49,6 +53,7 @@ export const CUSTOMER_FILES_DEFAULTS: CustomerFilesSettings = {
   reply_on: true,
   notify_bell: true,
   drive_folder_id: "",
+  group_note: DEFAULT_GROUP_NOTE,
 };
 
 const cleanExts = (v: unknown, fallback: string[]): string[] => {
@@ -76,6 +81,7 @@ export function normalizeCustomerFilesSettings(raw: unknown): CustomerFilesSetti
     reply_on: o.reply_on === undefined ? d.reply_on : o.reply_on === true,
     notify_bell: o.notify_bell === undefined ? d.notify_bell : o.notify_bell === true,
     drive_folder_id: /^[A-Za-z0-9_-]{10,80}$/.test(String(o.drive_folder_id ?? "")) ? String(o.drive_folder_id) : "",
+    group_note: typeof o.group_note === "string" && o.group_note.trim() ? o.group_note.trim().slice(0, 300) : d.group_note,
   };
 }
 

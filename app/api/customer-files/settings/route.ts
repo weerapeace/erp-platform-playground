@@ -9,6 +9,22 @@ import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { driveConfigured, driveFolderAccess } from "@/lib/google-drive";
 import { loadCustomerFilesSettings, saveCustomerFilesSettings } from "@/lib/customer-files-server";
 import { normalizeCustomerFilesSettings } from "@/lib/customer-files";
+import { lineBot, loadLineConfig } from "@/lib/line-send";
+
+/** ?check=1 → ถามไลน์ว่าโทเคนบอทบริษัทยังใช้ได้ไหม (GET /v2/bot/info — อ่านอย่างเดียว ไม่เสียโควตา) */
+async function checkCompanyBot(admin: ReturnType<typeof supabaseAdmin>): Promise<{ ok: boolean; name: string | null; basic_id: string | null; error: string | null }> {
+  const cfg = await loadLineConfig(admin);
+  const key = String(cfg.company_bot ?? "");
+  const bot = key ? lineBot(cfg, key) : null;
+  if (!bot) return { ok: false, name: null, basic_id: null, error: "ยังไม่ได้เลือกบอทบริษัท — ตั้งที่ /admin/line" };
+  if (!bot.token) return { ok: false, name: bot.label, basic_id: bot.basic_id || null, error: "บอทนี้ยังไม่มีโทเคน — ใส่ที่ /admin/line" };
+  try {
+    const r = await fetch("https://api.line.me/v2/bot/info", { headers: { Authorization: `Bearer ${bot.token}` }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return { ok: false, name: bot.label, basic_id: bot.basic_id || null, error: r.status === 401 ? "โทเคนบอทหมดอายุหรือไม่ถูกต้อง — แก้ที่ /admin/line" : `ไลน์ตอบกลับผิดปกติ (${r.status})` };
+    const j = (await r.json().catch(() => ({}))) as { displayName?: string; basicId?: string };
+    return { ok: true, name: j.displayName || bot.label, basic_id: j.basicId || bot.basic_id || null, error: null };
+  } catch { return { ok: false, name: bot.label, basic_id: bot.basic_id || null, error: "ติดต่อไลน์ไม่ได้ ลองใหม่อีกครั้ง" }; }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +35,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const { data: line } = await admin.from("china_app_settings").select("sval").eq("skey", "line_config").maybeSingle();
   const cfg = (line?.sval ?? {}) as { company_bot?: string; bots?: Record<string, { label?: string; basic_id?: string }> };
   const bot = cfg.company_bot ? cfg.bots?.[cfg.company_bot] : undefined;
+  const bot_check = request.nextUrl.searchParams.get("check") === "1" ? await checkCompanyBot(admin) : undefined;
   return NextResponse.json({
-    settings, drive_on: driveConfigured(),
+    settings, drive_on: driveConfigured(), bot_check,
     bot: cfg.company_bot ? { label: bot?.label ?? "บอทไลน์บริษัท", basic_id: bot?.basic_id ?? null } : null,
   }, { headers: { "Cache-Control": "no-store" } });
 }

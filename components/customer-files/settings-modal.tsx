@@ -1,6 +1,7 @@
 "use client";
 /**
  * ⚙️ ตั้งค่า "ไฟล์จากลูกค้า" — 3 แท็บ
+ *   กลุ่มแชต มีกล่อง "เริ่มใช้ N/4 ขั้น" ติ๊กเขียวตามสถานะจริง (บอทต่อได้ · มีกลุ่มแรก · ผูกลูกค้าครบ · คัดลอกคำอธิบายกลุ่ม)
  *   กลุ่มแชต: ผูกกลุ่ม → ลูกค้า (+ ใบสั่งขาย) ครั้งเดียว · เปิด/ปิดตอบรับในกลุ่ม · หยุดเก็บกลุ่มนี้ — ย้อนกลับได้
  *   ตั้งค่า: เปิด/ปิดทั้งระบบ · ชนิดไฟล์ที่รับ · ชนิดที่ไป Drive · ขนาดที่ตัดไป Drive · รวบอัลบั้มกี่นาที · รูปธรรมดา · แจ้งเตือน
  *   บันทึก: บอทเก็บ/ไม่เก็บอะไร เพราะอะไร · ลองเก็บใหม่
@@ -14,6 +15,8 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { fileSizeText, ITEM_STATUS_LABEL, type CustomerFilesSettings } from "@/lib/customer-files";
 import { SoSelect } from "./album-actions";
+import { Icon } from "@/components/icon";
+import { copyText } from "@/components/copy-button";
 
 type Group = {
   id: string; name: string | null; partner_id: string | null; so_order_id: string | null; partner_name: string | null; order_no: string | null;
@@ -73,23 +76,94 @@ function GroupRow({ g, canManage, onSaved }: { g: Group; canManage: boolean; onS
   );
 }
 
-function GroupsTab({ canManage, bot }: { canManage: boolean; bot: { label: string; basic_id: string | null } | null }) {
+type BotCheck = { ok: boolean; name: string | null; basic_id: string | null; error: string | null };
+const NOTE_COPIED_KEY = "customer-files:group-note-copied";
+
+/** กล่อง "เริ่มใช้" — 4 ขั้น ติ๊กเขียวตามสถานะจริง (บอทต่อได้ · มีกลุ่มแรก · ผูกลูกค้าครบ · คัดลอกคำอธิบายกลุ่มแล้ว) */
+function SetupSteps({ groups, groupNote, onRecheck }: { groups: Group[]; groupNote: string; onRecheck: () => void }) {
+  const toast = useToast();
+  const [bot, setBot] = useState<BotCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(true);
+  const check = useCallback(() => {
+    setChecking(true);
+    apiFetch("/api/customer-files/settings?check=1").then((r) => r.json()).then((j) => setBot(j.bot_check ?? null)).catch(() => setBot({ ok: false, name: null, basic_id: null, error: "ตรวจไม่ได้ ลองใหม่อีกครั้ง" })).finally(() => setChecking(false));
+  }, []);
+  useEffect(() => { check(); try { setCopied(localStorage.getItem(NOTE_COPIED_KEY) === "1"); } catch { /* ไม่มี storage */ } }, [check]);
+
+  const active = groups.filter((g) => g.active);
+  const unlinked = active.filter((g) => !g.partner_id).length;
+  const hasGroup = groups.length > 0;
+  const done = [!!bot?.ok, hasGroup, hasGroup && unlinked === 0, copied];
+  const count = done.filter(Boolean).length;
+  useEffect(() => { if (count === 4) setOpen(false); }, [count]);
+  const oaUrl = bot?.basic_id ? `https://manager.line.biz/account/${encodeURIComponent(bot.basic_id)}/setting` : "https://manager.line.biz/";
+  const copyNote = async () => {
+    if (!(await copyText(groupNote))) { toast.error("คัดลอกไม่ได้ — เลือกข้อความแล้วคัดลอกเอง"); return; }
+    setCopied(true); try { localStorage.setItem(NOTE_COPIED_KEY, "1"); } catch { /* ไม่มี storage */ }
+    toast.success("คัดลอกข้อความแล้ว — วางในคำอธิบายกลุ่มไลน์");
+  };
+  const dot = (ok: boolean, n: number) => (
+    <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${ok ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{ok ? <Icon name="check" /> : n}</span>
+  );
+  const btn = "inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-[12px] font-medium text-slate-700 hover:bg-slate-50";
+  const sub = "text-[12px] text-slate-500";
+
+  return (
+    <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => setOpen((v) => !v)} className="flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] font-semibold text-indigo-900">
+          <Icon name={open ? "chevron-down" : "chevron-right"} /> เริ่มใช้ {count}/4 ขั้น{count === 4 && <span className="font-normal text-emerald-700"> · พร้อมใช้แล้ว</span>}
+        </button>
+        <button type="button" disabled={checking} onClick={() => { check(); onRecheck(); }} className={btn}><Icon name="refresh" /> {checking ? "กำลังตรวจ…" : "ตรวจอีกครั้ง"}</button>
+      </div>
+      {open && (
+        <div className="mt-2 divide-y divide-indigo-100 text-[13px] text-slate-800">
+          <div className="flex gap-2.5 py-2.5">
+            {dot(done[0], 1)}
+            <div className="min-w-0 flex-1">บอทเชื่อมต่อได้
+              <p className={sub}>{!bot ? "กำลังตรวจ…" : bot.ok ? `${bot.name ?? "บอทบริษัท"}${bot.basic_id ? ` (${bot.basic_id})` : ""} ตอบกลับปกติ` : bot.error}</p>
+            </div>
+          </div>
+          <div className="flex gap-2.5 py-2.5">
+            {dot(done[1], 2)}
+            <div className="min-w-0 flex-1">เปิด <b>"อนุญาตให้บัญชีเข้าร่วมกลุ่มแชต"</b> ใน LINE
+              <p className={sub}>{done[1] ? "เปิดแล้ว — บอทเข้ากลุ่มได้" : "LINE ไม่ให้ระบบกดแทน: กดปุ่ม › ตั้งค่าบัญชี › เปิดข้อนี้ · ระบบติ๊กเขียวให้เองเมื่อบอทเข้ากลุ่มแรกได้"}</p>
+              {!done[1] && <a href={oaUrl} target="_blank" rel="noreferrer" className={`${btn} mt-1.5`}><Icon name="external-link" /> เปิดหน้าตั้งค่า LINE</a>}
+            </div>
+          </div>
+          <div className="flex gap-2.5 py-2.5">
+            {dot(done[2], 3)}
+            <div className="min-w-0 flex-1">เชิญบอทเข้ากลุ่มลูกค้า แล้วเลือกลูกค้าของกลุ่ม
+              <p className={sub}>{!hasGroup ? "ในกลุ่มไลน์กด เชิญ › เลือกบอทบริษัท — กลุ่มจะโผล่ด้านล่างเอง" : unlinked ? `ยังไม่เลือกลูกค้า ${unlinked} กลุ่ม (กรอบสีส้มด้านล่าง)` : `ผูกลูกค้าครบ ${active.length} กลุ่ม`}</p>
+            </div>
+          </div>
+          <div className="flex gap-2.5 py-2.5">
+            {dot(done[3], 4)}
+            <div className="min-w-0 flex-1">ใส่คำอธิบายกลุ่ม (แนะนำ)
+              <p className="mt-1 rounded-lg bg-white px-2.5 py-1.5 text-[12px] text-slate-700">{groupNote}</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void copyNote()} className={btn}><Icon name="copy" /> {copied ? "คัดลอกอีกครั้ง" : "คัดลอกข้อความ"}</button>
+                <span className="text-[11px] text-slate-400">แก้ข้อความได้ในแท็บ "ตั้งค่า"</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupsTab({ canManage, groupNote }: { canManage: boolean; groupNote: string }) {
   const [groups, setGroups] = useState<Group[] | null>(null);
   const load = useCallback(() => { apiFetch("/api/customer-files/groups").then((r) => r.json()).then((j) => setGroups(j.groups ?? [])).catch(() => setGroups([])); }, []);
   useEffect(load, [load]);
   if (!groups) return <LoadingState variant="list" />;
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-xl bg-indigo-50 p-3 text-[12.5px] leading-relaxed text-indigo-900">
-        <p className="font-semibold">วิธีเริ่มใช้ (ทำครั้งเดียว)</p>
-        <ol className="ml-4 mt-1 list-decimal">
-          <li>LINE Official Account Manager → ตั้งค่า → เปิด <b>"อนุญาตให้บัญชีเข้าร่วมกลุ่มแชต"</b> ของ {bot ? `${bot.label}${bot.basic_id ? ` (${bot.basic_id})` : ""}` : "บอทไลน์บริษัท (ยังไม่ได้ตั้งบอทบริษัท — ไปที่ /admin/line)"}</li>
-          <li>เชิญบอทเข้ากลุ่มแชตลูกค้า → กลุ่มจะโผล่ในรายการนี้เอง</li>
-          <li>เลือกลูกค้าของกลุ่ม (และใบสั่งขายถ้ามี) แล้วกดบันทึก — ไฟล์ต่อไปเข้าลูกค้านั้นอัตโนมัติ</li>
-          <li>แนะนำ: ใส่ในคำอธิบายกลุ่มว่า "ไฟล์ที่ส่งในกลุ่มนี้ บริษัทจะเก็บไว้ใช้ทำงานให้ท่าน"</li>
-        </ol>
-      </div>
-      {!groups.length ? <EmptyState icon="💬" title="บอทยังไม่ได้อยู่ในกลุ่มลูกค้าไหน" hint="เชิญบอทเข้ากลุ่มตามขั้นตอนด้านบน แล้วกลับมาที่หน้านี้" />
+      <SetupSteps groups={groups} groupNote={groupNote} onRecheck={load} />
+      {!groups.length ? <EmptyState icon="💬" title="บอทยังไม่ได้อยู่ในกลุ่มลูกค้าไหน" hint="เชิญบอทเข้ากลุ่มตามขั้นตอนด้านบน แล้วกด ตรวจอีกครั้ง" />
         : groups.map((g) => <GroupRow key={`${g.id}:${g.partner_id}:${g.so_order_id}:${g.reply_on}:${g.active}`} g={g} canManage={canManage} onSaved={load} />)}
     </div>
   );
@@ -135,6 +209,7 @@ function SettingsTab({ canManage, initial, driveOn, onSaved }: { canManage: bool
             <option value="none">ไม่เก็บรูปธรรมดา (เก็บแค่ไฟล์งาน)</option>
           </select></div>
         <div className="md:col-span-2"><span className={lbl}>โฟลเดอร์ Google Drive (ไม่ใส่ = "ไฟล์จากลูกค้า" ในโฟลเดอร์หลักของบริษัท)</span><input className={field} placeholder="รหัสโฟลเดอร์ หรือเว้นว่าง" value={s.drive_folder_id} disabled={dis} onChange={(e) => set("drive_folder_id", e.target.value.trim())} /></div>
+        <div className="md:col-span-2"><span className={lbl}>ข้อความแนะนำให้ใส่ในคำอธิบายกลุ่ม (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต)</span><textarea rows={2} maxLength={300} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-[13px] disabled:bg-slate-50" value={s.group_note} disabled={dis} onChange={(e) => set("group_note", e.target.value)} /></div>
       </div>
       <div className="flex flex-col gap-1.5 text-[13px]">
         <label className="inline-flex items-center gap-2"><input type="checkbox" checked={s.reply_on} disabled={dis} onChange={(e) => set("reply_on", e.target.checked)} /> บอทตอบในกลุ่ม "รับไฟล์ N ไฟล์แล้ว" (ปิดรายกลุ่มได้ในแท็บกลุ่มแชต)</label>
@@ -194,7 +269,7 @@ export function CustomerFilesSettingsModal({ canManage, onClose }: { canManage: 
     <ERPModal open onClose={onClose} size="lg" title="ตั้งค่าไฟล์จากลูกค้า" description="บอทไลน์บริษัทเก็บไฟล์ที่ลูกค้าส่งในกลุ่มแชต เข้าคลังอัตโนมัติ" storageKey="customer-files-settings" defaultExpanded={false}>
       <ScrollTabs items={[{ key: "groups", label: "กลุ่มแชต", icon: "chat" }, { key: "settings", label: "ตั้งค่า", icon: "settings" }, { key: "log", label: "บันทึกการเก็บ", icon: "history" }]} activeKey={tab} onChange={setTab} className="mb-3" />
       {!data ? <LoadingState variant="list" />
-        : tab === "groups" ? <GroupsTab canManage={canManage} bot={data.bot} />
+        : tab === "groups" ? <GroupsTab canManage={canManage} groupNote={data.settings.group_note} />
         : tab === "settings" ? <SettingsTab canManage={canManage} initial={data.settings} driveOn={data.drive_on} onSaved={(s) => setData({ ...data, settings: s })} />
         : <LogTab canManage={canManage} />}
     </ERPModal>

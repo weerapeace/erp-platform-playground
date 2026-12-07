@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CUSTOMER_FILES_DEFAULTS as D, decideFile, normalizeCustomerFilesSettings, albumTitle, isNewJobText, thaiDate, fileSizeText } from "@/lib/customer-files";
+import { CUSTOMER_FILES_DEFAULTS as D, decideFile, normalizeCustomerFilesSettings, albumTitle, isNewJobText, thaiDate, fileSizeText, DEFAULT_GROUP_NOTE } from "@/lib/customer-files";
 
 const base = { sizeBytes: 1024 * 1024, isImageMessage: false, fromStaff: false, groupHasOrder: false };
 
@@ -31,6 +31,7 @@ describe("normalizeCustomerFilesSettings", () => {
   });
   it("ค่าตัวเลขถูกจำกัดช่วง", () => expect(normalizeCustomerFilesSettings({ burst_min: 9999 }).burst_min).toBe(120));
   it("รหัสโฟลเดอร์แปลก = ว่าง", () => expect(normalizeCustomerFilesSettings({ drive_folder_id: "../x" }).drive_folder_id).toBe(""));
+  it("ข้อความคำอธิบายกลุ่ม ว่าง = ค่าเริ่ม · ยาวเกิน = ตัด 300", () => { expect(normalizeCustomerFilesSettings({ group_note: "  " }).group_note).toBe(DEFAULT_GROUP_NOTE); expect(normalizeCustomerFilesSettings({ group_note: "ก".repeat(400) }).group_note).toHaveLength(300); });
 });
 
 describe("ชื่ออัลบั้ม / งานใหม่", () => {
