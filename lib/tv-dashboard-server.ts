@@ -13,6 +13,7 @@ import { enqueueDiscordEvent, loadDiscordEventSettings } from "@/lib/discord-eve
 import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
+import { attachItemImages } from "@/lib/order-ops-server";
 import { cleanLayout, cleanTvSettings, offlineCheckPaused, templateFor, TV_SETTINGS_KEY, type TvLayout, type TvSettings } from "@/lib/tv-dashboard";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -98,21 +99,34 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     const row = layouts.get(k);
     const layout = (opts.draft ? row?.draft : row?.published) ?? row?.published ?? null;
     const workIds = summary ? summary.cards.filter((c) => c.hasData).flatMap((c) => c.rows.map((r) => `${c.key}|${r.id}`)) : [];
-    if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: c.rows.slice(0, ROWS_PER_CARD) })) };
+    // สำเนาแถว (ไม่แก้ก้อนที่แคชของหน้าสถานะ) — ช่อง image เติมทีหลัง
+    if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: c.rows.slice(0, ROWS_PER_CARD).map((r) => ({ ...r })) })) };
     return {
       dept: dept.key, label: dept.label, icon: dept.icon,
       layout: layout && layout.widgets.length ? layout : templateFor(dept.key, summary),
       summary, workIds, error,
     };
   }));
+  const okScreens = screens.filter((s): s is TvScreenData => !!s);
+  if (settings.look.images) await attachRowImages(admin, okScreens);
   const feed: TvFeed = {
-    settings, screens: screens.filter((s): s is TvScreenData => !!s),
+    settings, screens: okScreens,
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
   };
   if (!opts.noCache) feedCache = { at: Date.now(), key: cacheKey, feed };
   return feed;
+}
+
+/** รูปสินค้าในแถว (ข้อเสนอ 3) — รูปปก SKU ก่อน ไม่มีใช้รูปปกรุ่น (ของกลาง attachItemImages) · หาไม่ได้ = ไม่มีรูป (จอขึ้นไอคอน) */
+async function attachRowImages(admin: Admin, screens: TvScreenData[]): Promise<void> {
+  const rows = screens.flatMap((s) => s.summary?.cards.flatMap((c) => c.rows) ?? []).filter((r) => r.sku && String(r.sku).trim());
+  if (!rows.length) return;
+  const items = rows.map((r) => ({ sku: String(r.sku).trim(), sku_id: null as string | null, image_key: null as string | null }));
+  try { await attachItemImages(admin, items); }
+  catch (e) { console.error("[tv] images", e); return; }
+  rows.forEach((r, i) => { r.image = items[i].image_key ?? null; });
 }
 
 // ── ทีวีหลุด → Discord เหตุการณ์ที่ 9 (เรียกจาก /api/cron/discord-events ทุก 5 นาที) ──

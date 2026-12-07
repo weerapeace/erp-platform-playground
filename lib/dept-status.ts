@@ -78,6 +78,10 @@ export type StatusRow = {
   brand?: string | null;
   /** บรรทัดอธิบายสั้น ๆ ใต้ชื่อ (เช่น MO: ต้องซื้อ x · รอของ y) */
   note?: string | null;
+  /** รหัสสินค้าของงานนี้ (ถ้ามี) — ทีวีใช้หารูปสินค้า */
+  sku?: string | null;
+  /** R2 key รูปสินค้า (เติมเฉพาะข้อมูลที่ส่งให้ทีวี · lib/tv-dashboard-server) */
+  image?: string | null;
 };
 
 export type StatusCount = { key: string; label: string; n: number; tone: StatusTone };

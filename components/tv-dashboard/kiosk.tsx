@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
-import { activeScreens, alertSoundDue, isAlert, isNightAt, workDiff, type TvSettings } from "@/lib/tv-dashboard";
+import { activeScreens, alertSoundDue, isAlert, isNightAt, lookFlags, lookForDept, workDiff, type TvLookFlags, type TvSettings } from "@/lib/tv-dashboard";
 import type { DeptKey } from "@/lib/dept-status";
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
@@ -233,11 +233,11 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
     <Full preview={preview}>
       <TvStage fit={preview ? "width" : "contain"}>
         {night ? (
-          <NightView now={now} mode={settings.night.mode} screen={cur} />
+          <NightView now={now} mode={settings.night.mode} screen={cur} look={lookFlags(settings.look, "off")} />
         ) : (
           <div className="absolute inset-0" style={{ transform: `translate(${shift[0]}px, ${shift[1]}px)` }}>
             <TvScreenView
-              title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now}
+              title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now} look={lookForDept(settings, cur.dept)}
               updatedAt={cur.summary?.generatedAt ?? feed.serverTime}
               headerExtra={paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}
             />
@@ -251,7 +251,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
             {/* จุดบอกตำแหน่งจอ (เล็ก มุมล่าง) */}
             {screens.length > 1 && (
               <div className="absolute bottom-3 right-6 flex gap-2">
-                {screens.map((s, k) => <span key={s.dept} className={`rounded-full ${k === i ? "bg-slate-700" : "bg-slate-400/60"}`} style={{ width: 16, height: 16 }} />)}
+                {screens.map((s, k) => <span key={s.dept} className="rounded-full" style={{ width: 16, height: 16, marginLeft: 8, background: k === i ? (settings.look.theme === "digital" ? "#38bdf8" : "#334155") : "rgba(148,163,184,0.6)" }} />)}
               </div>
             )}
           </div>
@@ -291,7 +291,7 @@ function Full({ children, preview }: { children: React.ReactNode; preview?: bool
 }
 
 /** กลางคืน: นาฬิกาใหญ่ลอยไปมาช้า ๆ บนจอดำ (กันจอค้างภาพ) หรือหรี่จอแผนกปัจจุบัน */
-function NightView({ now, mode, screen }: { now: Date; mode: "clock" | "dim"; screen: TvScreenData }) {
+function NightView({ now, mode, screen, look }: { now: Date; mode: "clock" | "dim"; screen: TvScreenData; look: TvLookFlags }) {
   const m = Math.floor(now.getTime() / 60_000);
   const x = 200 + ((m * 137) % 1100), y = 160 + ((m * 89) % 560);
   const time = now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
@@ -299,7 +299,7 @@ function NightView({ now, mode, screen }: { now: Date; mode: "clock" | "dim"; sc
   if (mode === "dim") {
     return (
       <div className="absolute inset-0">
-        <TvScreenView title={screen.label} icon={screen.icon} widgets={screen.layout.widgets} summary={screen.summary} now={now} />
+        <TvScreenView title={screen.label} icon={screen.icon} widgets={screen.layout.widgets} summary={screen.summary} now={now} look={look} />
         <div className="absolute inset-0 bg-black/75" />
       </div>
     );

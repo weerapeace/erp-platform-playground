@@ -23,10 +23,10 @@ import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import type { TvSettings } from "@/lib/tv-dashboard";
+import { TV_ANIM_LABEL, type TvAnimMode, type TvLook, type TvSettings } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
-type Tab = "devices" | "playlist" | "sound" | "options" | "preview";
+type Tab = "devices" | "playlist" | "look" | "sound" | "options" | "preview";
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum> };
 
@@ -62,7 +62,7 @@ export default function TvAdminPage() {
   useEffect(() => {
     if (permsReady && allowed) void load();
     const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
+    if (sp && ["devices", "playlist", "look", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
   const settingsDirty = !!data && !!draft && !same(data.settings, draft);
@@ -144,6 +144,7 @@ export default function TvAdminPage() {
 
   const set = (patch: Partial<TvSettings>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setSound = (patch: Partial<TvSettings["sound"]>) => setDraft((d) => (d ? { ...d, sound: { ...d.sound, ...patch } } : d));
+  const setLook = (patch: Partial<TvLook>) => setDraft((d) => (d ? { ...d, look: { ...d.look, ...patch } } : d));
   const offlineMin = data?.settings.offlineMin ?? 10;
 
   return (
@@ -164,6 +165,7 @@ export default function TvAdminPage() {
           <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="แท็บทีวีโรงงาน" items={[
             { key: "devices", label: "เครื่องทีวี", icon: "i:device-tv", count: active.length },
             { key: "playlist", label: "รายการวน", icon: "i:refresh", count: draft.playlist.filter((p) => p.on).length },
+            { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
             { key: "sound", label: "เสียง", icon: "i:volume" },
             { key: "options", label: "ตัวเลือก", icon: "i:settings" },
             { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
@@ -245,6 +247,10 @@ export default function TvAdminPage() {
                       <label className="flex items-center gap-2"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /><Icon value={dd.icon} size={18} /><span className="font-medium">{dd.label}</span></label>
                       <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
                       <div className="ml-auto flex items-center gap-2">
+                        <select value={p.anim ?? ""} onChange={(e) => upd({ anim: (e.target.value || undefined) as TvAnimMode | undefined })} title="แอนิเมชันของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                          <option value="">แอนิเมชัน: ตามค่าหลัก</option>
+                          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>แอนิเมชัน: {TV_ANIM_LABEL[m]}</option>)}
+                        </select>
                         <select value={p.seconds} onChange={(e) => upd({ seconds: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
                           {[10, 15, 20, 30, 45, 60, 90, 120, 180, 300].map((s) => <option key={s} value={s}>{s < 60 ? `${s} วินาที` : `${s / 60} นาที`}</option>)}
                           {![10, 15, 20, 30, 45, 60, 90, 120, 180, 300].includes(p.seconds) && <option value={p.seconds}>{p.seconds} วินาที</option>}
@@ -256,6 +262,51 @@ export default function TvAdminPage() {
               }} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.skipEmpty} onChange={(e) => set({ skipEmpty: e.target.checked })} />ข้ามจอที่ยังไม่มีข้อมูล (เช่น แผนกที่ยังไม่มีหน้าส่งตัวเลข)</label>
               <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+            </div>
+          )}
+
+          {/* ── หน้าตาจอ (เจ้าของเลือก 2026-12-07) ── */}
+          {tab === "look" && (
+            <div className="space-y-3">
+              <Section title="หน้าตา">
+                <div className="flex flex-wrap gap-2 text-sm">
+                  {([["digital", "ดิจิทัลมืด", "พื้นมืด เส้นฟ้า ตัวเลขแบบจอควบคุม"], ["classic", "ขาวแบบเดิม", "กล่องขาวบนพื้นเทา"]] as const).map(([k, label, hint]) => (
+                    <button key={k} type="button" onClick={() => setLook({ theme: k })}
+                      className={`rounded-xl border px-4 py-2 text-left ${draft.look.theme === k ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`}>
+                      <div className="font-medium">{label}</div><div className="text-xs text-slate-500">{hint}</div>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+              <Section title="แอนิเมชัน (ค่าหลัก)" hint="ตั้งแยกจอได้ที่แท็บ รายการวน · ถ้ากล่องทีวีกระตุก ให้เลือก ประหยัดเครื่อง หรือ ปิด">
+                <div className="flex flex-wrap gap-2 text-sm">
+                  {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => (
+                    <button key={m} type="button" onClick={() => setLook({ mode: m })}
+                      className={`rounded-lg border px-3 py-1.5 ${draft.look.mode === m ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`}>{TV_ANIM_LABEL[m]}</button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-500">ประหยัดเครื่อง = ไม่มีเส้นสแกนกับพื้นหลังขยับ (สองอย่างที่กินเครื่องสุด) · ปิด = จอนิ่งทั้งหมด แต่ยังมีรูปสินค้าและแถบข่าว (แบบข้อความนิ่ง)</p>
+              </Section>
+              <Section title="เลือกทีละอย่าง">
+                {([
+                  ["seconds", "นาฬิกามีวินาที (โคลอนกะพริบ)"],
+                  ["countUp", "ตัวเลขวิ่งนับขึ้น/ลง เมื่อข้อมูลเปลี่ยน"],
+                  ["images", "รูปสินค้าในแถวตาราง (ไม่มีรูป = ไอคอนกล่อง)"],
+                  ["bigImages", "รูปสินค้าใหญ่ขึ้น (เห็นชัดจากไกล แต่แถวต่อจอลดลง)"],
+                  ["scroll", "รายการเลื่อนขึ้นเองวนไป เมื่องานเกินกล่อง (เห็นครบทุกแถว สูงสุด 30)"],
+                  ["pulse", "กล่องสีแดงกะพริบขอบ"],
+                  ["bars", "แถบความคืบหน้าใต้แถว"],
+                  ["ticker", "แถบข่าววิ่งบนหัวจอ (งานเลยกำหนดของจอนั้น)"],
+                  ["scan", "เส้นสแกนวิ่งผ่านจอ (กินเครื่องนิดหน่อย)"],
+                  ["grid", "พื้นหลังตารางเส้นขยับ (กินเครื่องนิดหน่อย)"],
+                ] as [keyof TvLook, string][]).map(([k, label]) => (
+                  <label key={k} className={`flex items-center gap-2 text-sm ${k === "bigImages" && !draft.look.images ? "opacity-50" : ""}`}>
+                    <input type="checkbox" checked={draft.look[k] === true} disabled={k === "bigImages" && !draft.look.images} onChange={(e) => setLook({ [k]: e.target.checked } as Partial<TvLook>)} />{label}
+                  </label>
+                ))}
+              </Section>
+              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              <p className="text-xs text-slate-500">บันทึกแล้วดูผลได้ที่แท็บ ดูตัวอย่าง · ทีวีจริงเปลี่ยนตามภายใน 1 นาที</p>
             </div>
           )}
 

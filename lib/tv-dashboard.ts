@@ -262,7 +262,71 @@ export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayo
 // ── ค่าตั้งทีวี (china_app_settings skey = TV_SETTINGS_KEY) ──
 
 export const TV_SETTINGS_KEY = "tv_kiosk_settings";
-export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean };
+/** anim = ระดับแอนิเมชันเฉพาะจอนี้ (ไม่ใส่ = ตามค่าหลัก look.mode) */
+export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode };
+
+// ── หน้าตา + แอนิเมชันจอ (เจ้าของเลือก 2026-12-07: ดิจิทัลมืด + ข้อ 1-8, 10-12) ──
+/** full = เต็ม · lite = ประหยัดเครื่อง (ตัดเส้นสแกน + พื้นหลังขยับ) · off = นิ่งทั้งจอ */
+export type TvAnimMode = "full" | "lite" | "off";
+export const TV_ANIM_LABEL: Record<TvAnimMode, string> = { full: "เต็ม", lite: "ประหยัดเครื่อง", off: "ปิด (นิ่ง)" };
+export type TvLook = {
+  theme: "digital" | "classic";
+  mode: TvAnimMode;
+  /** นาฬิกามีวินาที + โคลอนกะพริบ */
+  seconds: boolean;
+  /** ตัวเลขวิ่งนับขึ้น/ลง */
+  countUp: boolean;
+  /** รูปสินค้าในแถวรายการ · bigImages = รูปใหญ่ */
+  images: boolean;
+  bigImages: boolean;
+  /** รายการเลื่อนขึ้นเองวนไป เมื่อแถวเกินกล่อง */
+  scroll: boolean;
+  /** กล่องแดงกะพริบขอบ */
+  pulse: boolean;
+  /** แถบความคืบหน้าใต้แถว (วิ่งตอนขึ้นจอ) */
+  bars: boolean;
+  /** แถบข่าววิ่งบนหัวจอ (งานเลยกำหนดของจอนั้น) */
+  ticker: boolean;
+  /** เส้นสแกนวิ่งผ่านจอ */
+  scan: boolean;
+  /** พื้นหลังตารางเส้นขยับ */
+  grid: boolean;
+};
+export const DEFAULT_TV_LOOK: TvLook = {
+  theme: "digital", mode: "full", seconds: true, countUp: true, images: true, bigImages: true,
+  scroll: true, pulse: true, bars: true, ticker: true, scan: true, grid: true,
+};
+/** สิ่งที่จอจะทำจริง (รวมระดับแอนิเมชันของจอนั้นแล้ว) — motion=false = ไม่มีอะไรขยับ */
+export type TvLookFlags = Omit<TvLook, "mode"> & { motion: boolean };
+export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFlags {
+  const motion = mode !== "off";
+  const heavy = mode === "full";
+  return {
+    theme: look.theme, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker,
+    motion, countUp: motion && look.countUp, scroll: motion && look.scroll, pulse: motion && look.pulse,
+    scan: heavy && look.scan, grid: heavy && look.grid,
+  };
+}
+/** ระดับแอนิเมชันของจอแผนกนี้ (ค่าเฉพาะจอ → ค่าหลัก) */
+export function lookForDept(s: TvSettings, dept: DeptKey | null | undefined): TvLookFlags {
+  const own = dept ? s.playlist.find((p) => p.dept === dept)?.anim : undefined;
+  return lookFlags(s.look, own ?? s.look.mode);
+}
+/** หน้าแก้ layout: หน้าตาเหมือนทีวี แต่นิ่ง (ลากวางได้สบายตา) */
+export const editorLook = (look: TvLook | null | undefined): TvLookFlags => lookFlags(look ?? DEFAULT_TV_LOOK, "off");
+const ANIM_MODES: TvAnimMode[] = ["full", "lite", "off"];
+const animOf = (v: unknown): TvAnimMode | undefined => (ANIM_MODES.includes(v as TvAnimMode) ? (v as TvAnimMode) : undefined);
+function cleanLook(v: unknown): TvLook {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const d = DEFAULT_TV_LOOK;
+  const b = (k: keyof TvLook) => (o[k] === undefined ? (d[k] as boolean) : o[k] === true);
+  return {
+    theme: o.theme === "classic" ? "classic" : o.theme === "digital" ? "digital" : d.theme,
+    mode: animOf(o.mode) ?? d.mode,
+    seconds: b("seconds"), countUp: b("countUp"), images: b("images"), bigImages: b("bigImages"), scroll: b("scroll"),
+    pulse: b("pulse"), bars: b("bars"), ticker: b("ticker"), scan: b("scan"), grid: b("grid"),
+  };
+}
 export type TvSettings = {
   playlist: TvPlaylistItem[];
   skipEmpty: boolean;
@@ -280,6 +344,8 @@ export type TvSettings = {
   alertBanner: boolean;
   /** กันจอค้างภาพ: ขยับทั้งจอ 2 พิกเซลทุก 5 นาที */
   burnIn: boolean;
+  /** หน้าตา + แอนิเมชัน */
+  look: TvLook;
 };
 // เจ้าของเลือก 2026-12-06: ทีวี 1 เครื่อง · วน ผลิต → ออกแบบ → QC → งาน WIP → คอนเทนต์ · 30 วินาที/จอ
 export const DEFAULT_TV_SETTINGS: TvSettings = {
@@ -287,7 +353,7 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   skipEmpty: true, resumeMin: 10, staleMin: 5, offlineMin: 10,
   night: { on: true, from: "19:00", to: "07:30", mode: "clock" },
   sound: { on: true, volume: 60, newWork: true, doneWork: true, alert: true, alertRepeatMin: 15, alertIgnoreQuiet: true, stale: false },
-  alertBanner: true, burnIn: true,
+  alertBanner: true, burnIn: true, look: DEFAULT_TV_LOOK,
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -301,7 +367,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     const dept = String(p.dept ?? "");
     if (!deptByKey(dept) || seen.has(dept)) continue;
     seen.add(dept);
-    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false });
+    const anim = animOf(p.anim);
+    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}) });
   }
   for (const dd of DEPARTMENTS) if (!seen.has(dd.key)) playlist.push({ dept: dd.key, seconds: 30, on: !Array.isArray(o.playlist) && d.playlist.some((x) => x.dept === dd.key) });
   if (!Array.isArray(o.playlist)) playlist.sort((a, b) => idxOr(d.playlist, a.dept) - idxOr(d.playlist, b.dept));
@@ -330,6 +397,7 @@ export function cleanTvSettings(v: unknown): TvSettings {
     },
     alertBanner: o.alertBanner === undefined ? d.alertBanner : o.alertBanner === true,
     burnIn: o.burnIn === undefined ? d.burnIn : o.burnIn === true,
+    look: cleanLook(o.look),
   };
 }
 const idxOr = (list: TvPlaylistItem[], k: string) => { const i = list.findIndex((x) => x.dept === k); return i < 0 ? 99 : i; };

@@ -3,7 +3,31 @@ import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, clampWidget, cleanLayout, layoutProblems, findSpot, overlaps,
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
   activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
+  DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook,
 } from "@/lib/tv-dashboard";
+
+describe("หน้าตา + แอนิเมชันจอ", () => {
+  it("ค่าตั้งเก่าที่ไม่มี look → ได้ค่าที่เจ้าของเลือก (ดิจิทัล · เต็ม)", () => {
+    expect(cleanTvSettings({}).look).toEqual(DEFAULT_TV_LOOK);
+    expect(cleanTvSettings({ look: { theme: "classic", mode: "lite", grid: false, weird: 1 } }).look).toMatchObject({ theme: "classic", mode: "lite", grid: false, scan: true });
+    expect(cleanTvSettings({ look: { theme: "x", mode: "y" } }).look).toMatchObject({ theme: "digital", mode: "full" });
+  });
+  it("ประหยัดเครื่อง = ตัดเส้นสแกน + พื้นหลังขยับ · ปิด = นิ่งทั้งจอ แต่รูปยังอยู่", () => {
+    const lite = lookFlags(DEFAULT_TV_LOOK, "lite");
+    expect(lite).toMatchObject({ motion: true, scan: false, grid: false, scroll: true, pulse: true, countUp: true });
+    const off = lookFlags(DEFAULT_TV_LOOK, "off");
+    expect(off).toMatchObject({ motion: false, scan: false, grid: false, scroll: false, pulse: false, countUp: false, images: true, ticker: true });
+    expect(lookFlags({ ...DEFAULT_TV_LOOK, images: false }).bigImages).toBe(false);
+  });
+  it("จอแผนกตั้งแอนิเมชันแยกได้ · หน้าแก้ layout นิ่งเสมอ", () => {
+    const s = cleanTvSettings({ playlist: [{ dept: "production", seconds: 30, on: true, anim: "off" }, { dept: "design", seconds: 30, on: true, anim: "bad" }] });
+    expect(s.playlist.find((p) => p.dept === "production")?.anim).toBe("off");
+    expect(s.playlist.find((p) => p.dept === "design")?.anim).toBeUndefined();
+    expect(lookForDept(s, "production").motion).toBe(false);
+    expect(lookForDept(s, "design").scan).toBe(true);
+    expect(editorLook(null)).toMatchObject({ theme: "digital", motion: false });
+  });
+});
 import type { DeptSummary, StatusCard, StatusRow } from "@/lib/dept-status";
 
 const row = (id: string, p: Partial<StatusRow> = {}): StatusRow => ({

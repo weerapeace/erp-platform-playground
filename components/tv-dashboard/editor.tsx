@@ -23,7 +23,8 @@ import {
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor,
 } from "@/lib/tv-dashboard";
 import type { TvFeed } from "@/lib/tv-dashboard-server";
-import { TvStage, TvHeader, TvWidgetBody, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
+import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
+import { editorLook, type TvLook } from "@/lib/tv-dashboard";
 
 type Version = { id: string; version: number; layout: TvLayout; published_by: string | null; published_at: string; note: string | null };
 type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version: number; published_at: string | null; published_by: string | null; versions: Version[] };
@@ -37,6 +38,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [dept, setDept] = useState<DeptKey>(initialDept);
   const [info, setInfo] = useState<LayoutInfo | null>(null);
   const [summary, setSummary] = useState<DeptSummary | null>(null);
+  /** หน้าตาจอจากค่าตั้งทีวี (ธีมเดียวกับทีวี แต่นิ่ง) */
+  const [lookSet, setLookSet] = useState<TvLook | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [layout, setLayout] = useState<TvLayout>({ widgets: [] });
   const [saved, setSaved] = useState<TvLayout>({ widgets: [] });
@@ -68,6 +71,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       const feed = fj.data as TvFeed | undefined;
       const sum = feed?.screens.find((s) => s.dept === d)?.summary ?? null;
       setSummary(sum);
+      setLookSet(feed?.settings?.look ?? null);
       const start: TvLayout = lj.draft ?? lj.published ?? templateFor(d, sum);
       setInfo(lj as LayoutInfo);
       setLayout(start); setSaved(lj.draft ?? lj.published ?? { widgets: [] });
@@ -364,7 +368,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
         <div className={`${tvLook ? "lg:col-span-3" : ""} min-w-0`}>
           <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-900 shadow-sm" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
             <TvStage onScale={setScale}>
-              <div className="absolute inset-0 bg-slate-200" onPointerDown={() => setSel(null)}>
+              <TvLookProvider look={editorLook(lookSet)}>
+              <div className="absolute inset-0" style={{ background: tvPageBg(editorLook(lookSet)) }} onPointerDown={() => setSel(null)}>
+                <TvLookStyles />
                 <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now} />
                 {!tvLook && <GridLines />}
                 {layout.widgets.map((w) => {
@@ -384,6 +390,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                   <div className="absolute inset-0 flex items-center justify-center text-slate-500" style={{ top: HEAD_H, fontSize: 40 }}>จอว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม หรือ เพิ่มเติม › ใช้แม่แบบตั้งต้น</div>
                 )}
               </div>
+              </TvLookProvider>
             </TvStage>
           </div>
           {!tvLook && <p className="mt-1.5 text-xs text-slate-500">ลากกล่องเพื่อย้าย · ลากจุดน้ำเงินมุมขวาล่างเพื่อปรับขนาด · ลูกศร = ย้าย · Shift+ลูกศร = ขยาย/ย่อ · Delete = ลบ · มือถือ: แตะกล่องแล้วใช้ปุ่มลูกศรด้านล่าง</p>}

@@ -4,14 +4,19 @@
  *   ใช้ที่: /tv (ทีวีจริง) · /admin/tv (ดูตัวอย่าง) · /admin/tv/editor (ลากวาง — เห็นเหมือนทีวีทุกพิกเซล)
  *   ตาราง 16 × 9 ช่อง ใต้แถบหัว · widget วาดจาก DeptSummary (lib/tv-dashboard) · กดอะไรไม่ได้ (จอดูอย่างเดียว)
  *   กราฟใช้กราฟกลาง components/charts (ขยาย 2 เท่าให้อ่านจากไกล)
+ *   หน้าตา + แอนิเมชัน (2026-12-07) = TvLookFlags จากค่าตั้งทีวี (lib/tv-dashboard lookForDept) ส่งผ่าน TvLookProvider
+ *     ธีม ดิจิทัลมืด / ขาวแบบเดิม · นาฬิกามีวินาที · ตัวเลขวิ่ง · รูปสินค้าในแถว · รายการเลื่อนวน · กล่องแดงกะพริบ
+ *     แถบความคืบหน้า · แถบข่าววิ่งบนหัวจอ · เส้นสแกน · พื้นหลังตารางขยับ
+ *   ⚠️ กล่อง Android TV รุ่นเก่า (Chrome 64+): ขยับด้วย transform/opacity เท่านั้น · ไม่ใช้ flex gap ในส่วนใหม่ · สีธีมเป็น hex/rgba ตรง
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { DonutChart, HBarChart } from "@/components/charts";
+import { r2ImageUrl } from "@/lib/r2-image";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  TV_COLS, TV_ROWS, WIDGET_DEFS, alertValue, cardFor, isAlert, kpiValue, rowsFor, rowsThatFit,
-  type TvColor, type TvWidget,
+  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_ROWS, WIDGET_DEFS, alertValue, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
+  type TvColor, type TvLookFlags, type TvWidget,
 } from "@/lib/tv-dashboard";
 
 export const STAGE_W = 1920;
@@ -53,162 +58,347 @@ export const cellBox = (w: Pick<TvWidget, "x" | "y" | "w" | "h">): CSSProperties
   width: w.w * CELL_W - PAD, height: w.h * CELL_H - PAD,
 });
 
-const ACCENT: Record<TvColor, string> = { blue: "#2563eb", green: "#059669", amber: "#d97706", purple: "#7c3aed", slate: "#334155" };
-const TONE_HEX: Record<StatusTone, string> = { neutral: "#64748b", info: "#3b82f6", warning: "#f59e0b", success: "#10b981", danger: "#ef4444", muted: "#cbd5e1" };
-const TONE_PILL: Record<StatusTone, string> = {
-  neutral: "bg-slate-100 text-slate-700", info: "bg-blue-100 text-blue-800", warning: "bg-amber-100 text-amber-900",
-  success: "bg-emerald-100 text-emerald-800", danger: "bg-red-100 text-red-800", muted: "bg-slate-100 text-slate-500",
+// ── หน้าตา (ธีม) ───────────────────────────────────────────
+
+/** ค่าเดิมก่อนมีค่าตั้งหน้าตา (ขาว · นิ่ง · ไม่มีรูป) — ใช้เมื่อไม่ได้ส่ง look มา */
+const PLAIN_LOOK: TvLookFlags = lookFlags({ ...DEFAULT_TV_LOOK, theme: "classic", images: false, bars: false, ticker: false, seconds: false }, "off");
+const LookCtx = createContext<TvLookFlags>(PLAIN_LOOK);
+export function TvLookProvider({ look, children }: { look: TvLookFlags; children: ReactNode }) {
+  return <LookCtx.Provider value={look}>{children}</LookCtx.Provider>;
+}
+const useLook = () => useContext(LookCtx);
+
+type Pair = [bg: string, fg: string];
+type Pal = {
+  page: string; head: string; headText: string; headSub: string; headLine: string | null;
+  card: string; cardBorder: string | null; cardTitle: string; text: string; sub: string;
+  row: string; rowLate: string; muted: string; ok: string; thumbBg: string; thumbIcon: string; bar: string;
+  pill: Record<StatusTone, Pair>; due: { late: string; today: string; soon: string; far: string; none: string };
+  accent: Record<TvColor, string>; calToday: Pair; calItem: string; calEmpty: string;
+  readyOk: string; readyNot: string; readyOkLabel: string; readyNotLabel: string; readyNote: string;
+  lateStrip: Pair; ticker: string; mono: boolean;
 };
+const PAL: Record<"classic" | "digital", Pal> = {
+  classic: {
+    page: "#e2e8f0", head: "#0f172a", headText: "#ffffff", headSub: "#cbd5e1", headLine: null,
+    card: "#ffffff", cardBorder: null, cardTitle: "#64748b", text: "#0f172a", sub: "#64748b",
+    row: "#f8fafc", rowLate: "#fef2f2", muted: "#94a3b8", ok: "#059669", thumbBg: "#e2e8f0", thumbIcon: "#94a3b8", bar: "#3b82f6",
+    pill: { neutral: ["#f1f5f9", "#334155"], info: ["#dbeafe", "#1e40af"], warning: ["#fef3c7", "#78350f"], success: ["#d1fae5", "#065f46"], danger: ["#fee2e2", "#991b1b"], muted: ["#f1f5f9", "#64748b"] },
+    due: { late: "#dc2626", today: "#1d4ed8", soon: "#b45309", far: "#475569", none: "#94a3b8" },
+    accent: { blue: "#2563eb", green: "#059669", amber: "#d97706", purple: "#7c3aed", slate: "#334155" },
+    calToday: ["#2563eb", "#ffffff"], calItem: "#fffbeb", calEmpty: "#f8fafc",
+    readyOk: "#ecfdf5", readyNot: "#fffbeb", readyOkLabel: "#047857", readyNotLabel: "#b45309", readyNote: "#92400e",
+    lateStrip: ["#dc2626", "#ffffff"], ticker: "#dc2626", mono: false,
+  },
+  digital: {
+    page: "#020617", head: "#0b1220", headText: "#e0f2fe", headSub: "#7dd3fc", headLine: "#0ea5e9",
+    card: "#0b1626", cardBorder: "rgba(56,189,248,0.35)", cardTitle: "#7dd3fc", text: "#e2f3ff", sub: "#94a3b8",
+    row: "rgba(148,163,184,0.10)", rowLate: "rgba(239,68,68,0.22)", muted: "#64748b", ok: "#34d399", thumbBg: "rgba(148,163,184,0.16)", thumbIcon: "#64748b", bar: "#22d3ee",
+    pill: { neutral: ["#334155", "#f1f5f9"], info: ["#0c4a6e", "#bae6fd"], warning: ["#78350f", "#fde68a"], success: ["#064e3b", "#a7f3d0"], danger: ["#7f1d1d", "#fecaca"], muted: ["#1e293b", "#94a3b8"] },
+    due: { late: "#f87171", today: "#7dd3fc", soon: "#fcd34d", far: "#cbd5e1", none: "#64748b" },
+    accent: { blue: "#38bdf8", green: "#34d399", amber: "#fbbf24", purple: "#a78bfa", slate: "#e2e8f0" },
+    calToday: ["#0284c7", "#ffffff"], calItem: "rgba(245,158,11,0.18)", calEmpty: "rgba(148,163,184,0.08)",
+    readyOk: "rgba(16,185,129,0.16)", readyNot: "rgba(245,158,11,0.16)", readyOkLabel: "#6ee7b7", readyNotLabel: "#fcd34d", readyNote: "#fde68a",
+    lateStrip: ["#b91c1c", "#ffffff"], ticker: "#991b1b", mono: true,
+  },
+};
+const usePal = () => PAL[useLook().theme];
+/** สีพื้นจอตามธีม (หน้าแก้ layout ใช้วาดพื้น) */
+export const tvPageBg = (look: TvLookFlags) => PAL[look.theme].page;
+const MONO = "'Roboto Mono', 'DejaVu Sans Mono', 'Droid Sans Mono', ui-monospace, monospace";
+const ALERT_ROW = "rgba(185,28,28,0.5)";
+const FILL: CSSProperties = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 };
+
+/** keyframes + สีกราฟกลางบนพื้นมืด — วางครั้งเดียวในจอ */
+export function TvLookStyles() {
+  return <style>{`
+@keyframes tvBlink{0%,49%{opacity:1}50%,100%{opacity:.15}}
+@keyframes tvPulse{0%,100%{opacity:0}50%{opacity:1}}
+@keyframes tvRoll{from{transform:translateY(0)}to{transform:translateY(-50%)}}
+@keyframes tvMarquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes tvScan{from{transform:translateY(-220px)}to{transform:translateY(1100px)}}
+@keyframes tvGrid{from{transform:translate(0,0)}to{transform:translate(-60px,-60px)}}
+@keyframes tvGrow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.tvd-chart [class*="text-slate"]{color:#cbd5e1!important}
+.tvd-chart [class*="bg-slate-50"],.tvd-chart [class*="bg-slate-100"]{background-color:rgba(148,163,184,.15)!important}
+.tvd-chart svg text{fill:#e2e8f0}
+.tvd-chart svg circle[stroke="#f1f5f9"]{stroke:#1e293b}
+`}</style>;
+}
+
 const fmtN = (n: number) => n.toLocaleString("th-TH");
 const TH_DOW = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 const TH_MON = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+/** HH:MM:SS เวลาไทย (คำนวณเอง — Intl ของเบราว์เซอร์เก่าบางรุ่นขึ้น 24:xx ตอนเที่ยงคืน) */
+const hhmmss = (d: Date) => {
+  const b = new Date(d.getTime() + 7 * 3600_000);
+  const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${p(b.getUTCHours())}:${p(b.getUTCMinutes())}:${p(b.getUTCSeconds())}`;
+};
 
-/** หัวจอ: ชื่อแผนก · เวลาอัปเดต · นาฬิกา */
-export function TvHeader({ title, icon, updatedAt, now, extra }: { title: string; icon?: string; updatedAt?: string | null; now: Date; extra?: ReactNode }) {
+/** เวลาแบบดิจิทัล — มีวินาทีถ้าตั้งไว้ · โคลอนกะพริบเมื่อเปิดแอนิเมชัน */
+function ClockText({ now }: { now: Date }) {
+  const L = useLook();
+  const parts = hhmmss(now).split(":").slice(0, L.seconds ? 3 : 2);
+  const out: ReactNode[] = [];
+  parts.forEach((p, k) => {
+    if (k) out.push(<span key={`c${k}`} style={L.seconds && L.motion ? { animation: "tvBlink 1s steps(1) infinite" } : undefined}>:</span>);
+    out.push(<span key={k}>{p}</span>);
+  });
+  return <>{out}</>;
+}
+
+/** แถบข่าววิ่ง (ข้อเสนอ 8) — ข้อความวนซ้ายเรื่อย ๆ · ไม่มีแอนิเมชัน = ข้อความนิ่ง */
+function Ticker({ text }: { text: string }) {
+  const L = useLook(), P = usePal();
+  const dur = Math.max(18, Math.round(text.length * 0.22));
+  return (
+    <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-xl" style={{ height: 58, background: P.ticker, color: "#fff", fontSize: 30, fontWeight: 600 }}>
+      <span className="flex shrink-0 items-center px-4" style={{ background: "rgba(0,0,0,0.25)", height: "100%" }}><Icon value="i:alert-triangle" size={32} /><span style={{ marginLeft: 8 }}>เลยกำหนด</span></span>
+      <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+        {L.motion
+          ? <div className="inline-block whitespace-nowrap" style={{ animation: `tvMarquee ${dur}s linear infinite` }}><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span></div>
+          : <div className="truncate" style={{ paddingLeft: 20 }}>{text}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** หัวจอ: ชื่อแผนก · (แถบข่าววิ่ง) · เวลาอัปเดต · นาฬิกา */
+export function TvHeader({ title, icon, updatedAt, now, extra, ticker }: { title: string; icon?: string; updatedAt?: string | null; now: Date; extra?: ReactNode; ticker?: string | null }) {
+  const P = usePal();
   const t = (d: Date) => d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
   return (
-    <div className="absolute inset-x-0 top-0 flex items-center justify-between bg-slate-900 px-8 text-white" style={{ height: HEAD_H }}>
-      <div className="flex items-center gap-4" style={{ fontSize: 44, fontWeight: 600 }}>
-        {icon && <Icon value={icon} size={46} />}<span>{title}</span>
+    <div className="flex items-center justify-between px-8" style={{ position: "absolute", left: 0, right: 0, top: 0, height: HEAD_H, background: P.head, color: P.headText, borderBottom: P.headLine ? `3px solid ${P.headLine}` : undefined, zIndex: 2 }}>
+      <div className="flex shrink-0 items-center" style={{ fontSize: 44, fontWeight: 600 }}>
+        {icon && <span style={{ marginRight: 16, display: "inline-flex" }}><Icon value={icon} size={46} /></span>}<span>{title}</span>
       </div>
-      <div className="flex items-center gap-8" style={{ fontSize: 30 }}>
-        {extra}
-        {updatedAt && <span className="text-slate-300">อัปเดต {t(new Date(updatedAt))}</span>}
-        <span className="tabular-nums" style={{ fontSize: 44, fontWeight: 600 }}>{t(now)}</span>
+      {ticker ? <div className="flex min-w-0 flex-1" style={{ margin: "0 32px" }}><Ticker text={ticker} /></div> : <div className="flex-1" />}
+      <div className="flex shrink-0 items-center" style={{ fontSize: 30 }}>
+        {extra && <span style={{ marginRight: 32 }}>{extra}</span>}
+        {updatedAt && <span style={{ color: P.headSub, marginRight: 32 }}>อัปเดต {t(new Date(updatedAt))}</span>}
+        <span className="tabular-nums" style={{ fontSize: 44, fontWeight: 600, fontFamily: P.mono ? MONO : undefined }}><ClockText now={now} /></span>
       </div>
+    </div>
+  );
+}
+
+/** ตัวเลขวิ่งนับขึ้น/ลง (ข้อเสนอ 2) — ขึ้นจอใหม่นับจาก 0 · ข้อมูลเปลี่ยนนับจากค่าเดิม */
+function CountNum({ value }: { value: number }) {
+  const on = useLook().countUp;
+  const [shown, setShown] = useState(on ? 0 : value);
+  const from = useRef(on ? 0 : value);
+  useEffect(() => {
+    if (!on || typeof requestAnimationFrame !== "function") { setShown(value); from.current = value; return; }
+    const start = from.current, t0 = Date.now(), dur = 900;
+    let raf = 0;
+    const step = () => {
+      const k = Math.min(1, (Date.now() - t0) / dur);
+      const v = Math.round(start + (value - start) * (1 - Math.pow(1 - k, 3)));
+      setShown(v); from.current = v;
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value, on]);
+  return <>{fmtN(shown)}</>;
+}
+
+/** รูปสินค้าในแถว (ข้อเสนอ 3-4) — ไม่มีรูป/โหลดไม่ได้ = ไอคอนกล่อง */
+function Thumb({ image, size }: { image?: string | null; size: number }) {
+  const P = usePal();
+  const [bad, setBad] = useState(false);
+  const src = image && !bad ? r2ImageUrl(image, Math.round(size * 1.5)) : null;
+  return (
+    <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: size, height: size, borderRadius: 10, background: P.thumbBg, color: P.thumbIcon, marginRight: 14 }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {src ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value="i:package" size={Math.round(size * 0.55)} />}
+    </div>
+  );
+}
+
+/** ความสูงแถว (รวมรูป) → จำนวนแถวที่ใส่ได้พอดีกล่อง */
+const rowMetrics = (L: TvLookFlags) => (L.images ? (L.bigImages ? { list: 72, thumb: 60, ready: 80, rthumb: 64 } : { list: 58, thumb: 46, ready: 71, rthumb: 52 }) : { list: 50, thumb: 0, ready: 71, rthumb: 0 });
+const ROW_GAP = 6;
+const boxPx = (w: Pick<TvWidget, "h">) => w.h * TV_CELL_PX - 14 - 80;
+const fitList = (w: Pick<TvWidget, "h">, rowH: number) => Math.max(1, Math.floor((boxPx(w) + ROW_GAP) / (rowH + ROW_GAP)));
+const fitReady = (w: Pick<TvWidget, "h">, rowH: number) => Math.max(1, Math.floor((boxPx(w) - 40 + ROW_GAP) / (rowH + ROW_GAP)));
+const MAX_ROLL = 30;
+
+/** รายการเลื่อนขึ้นวน (ข้อเสนอ 5) — แถวเกินกล่อง + เปิดแอนิเมชัน = ต่อแถวซ้ำ 2 ชุดแล้วเลื่อนครึ่งหนึ่งวนไป · ไม่งั้นตัดเท่าที่พอดี */
+function Roll<T>({ items, fit, render }: { items: T[]; fit: number; render: (r: T, key: string) => ReactNode }) {
+  const L = useLook();
+  if (!L.scroll || items.length <= fit) return <>{items.slice(0, fit).map((r, k) => render(r, `a${k}`))}</>;
+  const list = items.slice(0, MAX_ROLL);
+  return (
+    <div style={{ animation: `tvRoll ${list.length * 3}s linear infinite` }}>
+      {list.map((r, k) => render(r, `a${k}`))}
+      {list.map((r, k) => render(r, `b${k}`))}
     </div>
   );
 }
 
 /** widget 1 กล่อง (ไม่มีตำแหน่ง — ตัวเรียกวางเอง) */
 export function TvWidgetBody({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
+  const L = useLook(), P = usePal();
   const alert = isAlert(summary, w);
   const title = w.title || WIDGET_DEFS[w.type].label;
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
-    <div className={`flex h-full w-full flex-col overflow-hidden rounded-3xl ${alert ? "bg-red-600 text-white ring-8 ring-red-300" : "bg-white text-slate-900"}`} style={{ padding: "18px 24px" }}>
+    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{
+      padding: "18px 24px",
+      background: alert ? "#dc2626" : P.card, color: alert ? "#fff" : P.text,
+      boxShadow: alert ? "0 0 0 8px #fca5a5" : P.cardBorder ? `inset 0 0 0 2px ${P.cardBorder}` : undefined,
+    }}>
+      {alert && L.pulse && <div className="pointer-events-none rounded-3xl" style={{ ...FILL, border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
       {!opts.noTitle && (
-        <div className={`flex shrink-0 items-center justify-between gap-3 ${alert ? "text-red-50" : "text-slate-500"}`} style={{ fontSize: 30, fontWeight: 600, lineHeight: 1.2 }}>
+        <div className="flex shrink-0 items-center justify-between" style={{ fontSize: 30, fontWeight: 600, lineHeight: 1.2, color: alert ? "#fef2f2" : P.cardTitle }}>
           <span className="truncate">{title}</span>
           {alert && <Icon value="i:alert-triangle" size={36} />}
         </div>
       )}
-      <div className="relative min-h-0 flex-1">{body}</div>
+      <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
     </div>
   );
   const needsData = WIDGET_DEFS[w.type].data;
   const card = needsData ? cardFor(summary, w) : null;
   if (needsData && w.type !== "kpi" && !card) return shell(<Muted>ยังไม่มีข้อมูลจากหน้านี้</Muted>);
+  const M = rowMetrics(L);
 
   switch (w.type) {
     case "kpi": {
       const v = kpiValue(summary, w);
       const px = Math.min(w.h * CELL_H * 0.55, w.w * CELL_W * 0.42, 260);
       return shell(
-        <div className="flex h-full items-center justify-center tabular-nums" style={{ fontSize: px, fontWeight: 700, lineHeight: 1, color: alert ? "#fff" : ACCENT[w.color ?? "blue"] }}>
-          {v == null ? "–" : fmtN(v)}
+        <div className="flex h-full items-center justify-center tabular-nums" style={{ fontSize: px, fontWeight: 700, lineHeight: 1, color: alert ? "#fff" : P.accent[w.color ?? "blue"], fontFamily: P.mono ? MONO : undefined }}>
+          {v == null ? "–" : <CountNum value={v} />}
         </div>,
       );
     }
     case "list": {
-      const rows = rowsFor(card, w).slice(0, Math.min(w.limit ?? 8, rowsThatFit(w)));
+      const all = rowsFor(card, w);
+      const fit = fitList(w, M.list);
+      // เลื่อนวน = เห็นครบทุกแถว (สูงสุด 30) · ไม่เลื่อน = ตามจำนวนที่ตั้ง (ไม่เกินที่กล่องพอดี)
+      const rows = L.scroll ? all : all.slice(0, Math.min(w.limit ?? 8, fit));
       if (!rows.length) return shell(<Muted ok>{w.overdueOnly ? "ไม่มีงานเลยกำหนด" : "ไม่มีงานค้าง"}</Muted>);
-      return shell(<div className="flex flex-col gap-1.5 pt-2">{rows.map((r) => <RowLine key={r.id} r={r} wide={w.w >= 8} alert={alert} />)}</div>);
+      return shell(<div style={{ paddingTop: 8 }}><Roll items={rows} fit={fit} render={(r, key) => <RowLine key={key} r={r} wide={w.w >= 8} alert={alert} h={M.list} thumb={M.thumb} />} /></div>);
     }
     case "ready": {
       const rows = rowsFor(card, w);
       const ok = rows.filter((r) => r.tone === "success");
       const not = rows.filter((r) => r.tone !== "success");
-      const fit = rowsThatFit(w);
+      const fit = fitReady(w, M.ready);
       if (w.w >= 8) {
         return shell(
-          <div className="grid h-full grid-cols-2 gap-5 pt-2">
-            <ReadyCol label="ยังไม่ครบ" n={not.length} rows={not.slice(0, fit)} tone="warning" alert={alert} />
-            <ReadyCol label="ของครบ พร้อมผลิต" n={ok.length} rows={ok.slice(0, fit)} tone="success" alert={alert} />
+          <div className="flex h-full" style={{ paddingTop: 8 }}>
+            <div className="min-w-0 flex-1" style={{ marginRight: 20 }}><ReadyCol label="ยังไม่ครบ" n={not.length} rows={not} fit={fit} tone="warning" alert={alert} /></div>
+            <div className="min-w-0 flex-1"><ReadyCol label="ของครบ พร้อมผลิต" n={ok.length} rows={ok} fit={fit} tone="success" alert={alert} /></div>
           </div>,
         );
       }
-      return shell(<ReadyCol label={`ยังไม่ครบ ${not.length} · ครบ ${ok.length}`} n={null} rows={[...not, ...ok].slice(0, fit)} tone="warning" alert={alert} />);
+      return shell(<ReadyCol label={`ยังไม่ครบ ${not.length} · ครบ ${ok.length}`} n={null} rows={[...not, ...ok]} fit={fit} tone="warning" alert={alert} />);
     }
     case "calendar": return shell(<CalendarBody w={w} rows={rowsFor(card, w)} now={now} alert={alert} />);
     case "chart": {
       const counts = card!.counts.filter((c) => c.n > 0);
       if (!counts.length) return shell(<Muted ok>ไม่มีงานค้าง</Muted>);
       return shell(
-        <div className="h-full overflow-hidden pt-2" style={{ zoom: 2 } as CSSProperties}>
+        <div className={`h-full overflow-hidden pt-2 ${L.theme === "digital" ? "tvd-chart" : ""}`} style={{ zoom: 2 } as CSSProperties}>
           {w.chart === "bar"
-            ? <HBarChart rows={counts.map((c) => ({ key: c.key, label: c.label, value: c.n }))} color={ACCENT[w.color ?? "blue"]} showImages={false} rank={false} format={(v) => fmtN(v)} />
+            ? <HBarChart rows={counts.map((c) => ({ key: c.key, label: c.label, value: c.n }))} color={P.accent[w.color ?? "blue"]} showImages={false} rank={false} format={(v) => fmtN(v)} />
             : <DonutChart slices={counts.map((c) => ({ key: c.key, label: c.label, value: c.n, color: TONE_HEX[c.tone] }))} size={Math.max(90, Math.min(w.h * CELL_H, w.w * CELL_W) / 2 - 60)} />}
         </div>,
       );
     }
     case "clock": {
-      const time = now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
       const date = now.toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Bangkok" });
+      const big = Math.min(w.h * CELL_H * 0.5, w.w * CELL_W * (L.seconds ? 0.2 : 0.3));
       return shell(
         <div className="flex h-full flex-col items-center justify-center">
-          <div className="tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.5, w.w * CELL_W * 0.3), fontWeight: 700, lineHeight: 1 }}>{time}</div>
-          {w.h >= 2 && <div className="text-slate-500" style={{ fontSize: 30 }}>{date}</div>}
+          <div className="tabular-nums" style={{ fontSize: big, fontWeight: 700, lineHeight: 1, fontFamily: P.mono ? MONO : undefined, color: P.mono ? P.accent.blue : undefined }}><ClockText now={now} /></div>
+          {w.h >= 2 && <div style={{ fontSize: 30, color: P.sub, marginTop: 8 }}>{date}</div>}
         </div>, { noTitle: !w.title });
     }
     case "text":
-      return shell(<div className="whitespace-pre-wrap" style={{ fontSize: w.h >= 2 ? 44 : 34, lineHeight: 1.3, fontWeight: 500, color: ACCENT[w.color ?? "slate"] }}>{w.text || "พิมพ์ข้อความในแผงตั้งค่า"}</div>, { noTitle: !w.title });
+      return shell(<div className="whitespace-pre-wrap" style={{ fontSize: w.h >= 2 ? 44 : 34, lineHeight: 1.3, fontWeight: 500, color: P.accent[w.color ?? "slate"] }}>{w.text || "พิมพ์ข้อความในแผงตั้งค่า"}</div>, { noTitle: !w.title });
     case "countdown": {
       const t = w.target ? Date.parse(`${w.target.length === 10 ? `${w.target}T00:00` : w.target}:00+07:00`) : NaN;
       const left = Number.isFinite(t) ? t - now.getTime() : NaN;
       const txt = !Number.isFinite(left) ? "ตั้งวันเวลาในแผงตั้งค่า" : left <= 0 ? "ถึงเวลาแล้ว"
         : left >= 86400000 ? `${Math.floor(left / 86400000)} วัน ${Math.floor((left % 86400000) / 3600000)} ชม.`
         : `${Math.floor(left / 3600000)} ชม. ${Math.floor((left % 3600000) / 60000)} นาที`;
-      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96), fontWeight: 700, color: ACCENT[w.color ?? "purple"] }}>{txt}</div>);
+      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96), fontWeight: 700, color: P.accent[w.color ?? "purple"] }}>{txt}</div>);
     }
     case "photos": return shell(<PhotoStrip images={w.images ?? []} />, { noTitle: !w.title });
   }
 }
 
+const TONE_HEX: Record<StatusTone, string> = { neutral: "#64748b", info: "#3b82f6", warning: "#f59e0b", success: "#10b981", danger: "#ef4444", muted: "#cbd5e1" };
+
 function Muted({ children, ok }: { children: ReactNode; ok?: boolean }) {
-  return <div className={`flex h-full items-center justify-center text-center ${ok ? "text-emerald-600" : "text-slate-400"}`} style={{ fontSize: 34, fontWeight: 500 }}>{ok && <Icon value="i:circle-check" size={40} className="mr-3" />}{children}</div>;
+  const P = usePal();
+  return <div className="flex h-full items-center justify-center text-center" style={{ fontSize: 34, fontWeight: 500, color: ok ? P.ok : P.muted }}>{ok && <span style={{ marginRight: 12, display: "inline-flex" }}><Icon value="i:circle-check" size={40} /></span>}{children}</div>;
 }
 
-function dueColor(r: StatusRow, alert: boolean) {
-  if (alert) return "text-white";
-  if (r.daysOverdue === null) return "text-slate-400";
-  if (r.daysOverdue > 0) return "text-red-600";
-  if (r.daysOverdue === 0) return "text-blue-700";
-  return r.daysOverdue >= -2 ? "text-amber-700" : "text-slate-600";
+function dueColor(P: Pal, r: StatusRow, alert: boolean) {
+  if (alert) return "#ffffff";
+  if (r.daysOverdue === null) return P.due.none;
+  if (r.daysOverdue > 0) return P.due.late;
+  if (r.daysOverdue === 0) return P.due.today;
+  return r.daysOverdue >= -2 ? P.due.soon : P.due.far;
 }
 
-function RowLine({ r, wide, alert }: { r: StatusRow; wide: boolean; alert: boolean }) {
+/** แถบความคืบหน้า (ข้อเสนอ 7) — บาง ๆ ชิดล่างแถว · วิ่งตอนขึ้นจอ */
+function ProgressBar({ pct }: { pct: number }) {
+  const L = useLook(), P = usePal();
+  return <div className="pointer-events-none" style={{ position: "absolute", left: 0, bottom: 0, height: 5, width: `${Math.max(3, Math.min(100, pct))}%`, background: P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.4s ease-out" : undefined }} />;
+}
+
+function RowLine({ r, wide, alert, h, thumb }: { r: StatusRow; wide: boolean; alert: boolean; h: number; thumb: number }) {
+  const L = useLook(), P = usePal();
   const late = (r.daysOverdue ?? 0) > 0;
+  const pill = P.pill[r.tone];
   return (
-    <div className={`flex items-center gap-4 rounded-xl px-3 ${alert ? "bg-red-700/50" : late ? "bg-red-50" : "bg-slate-50"}`} style={{ height: 50, fontSize: 28 }}>
-      {r.code && <span className="shrink-0 font-semibold tabular-nums">{r.code}</span>}
-      <span className="min-w-0 flex-1 truncate">{r.title}{wide && r.note && <span className={alert ? "text-red-100" : "text-slate-500"}> · {r.note}</span>}</span>
-      {wide && <span className={`shrink-0 rounded-lg px-2 ${alert ? "bg-white/20" : TONE_PILL[r.tone]}`} style={{ fontSize: 24 }}>{r.status}</span>}
-      <span className={`shrink-0 font-semibold ${dueColor(r, alert)}`}>{dueText(r)}</span>
+    <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: 28, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : late ? P.rowLate : P.row }}>
+      {thumb > 0 && <Thumb image={r.image} size={thumb} />}
+      {r.code && <span className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 16, fontFamily: P.mono ? MONO : undefined }}>{r.code}</span>}
+      <span className="min-w-0 flex-1 truncate">{r.title}{wide && r.note && <span style={{ color: alert ? "#fee2e2" : P.sub }}> · {r.note}</span>}</span>
+      {wide && <span className="shrink-0 rounded-lg px-2" style={{ fontSize: 24, marginLeft: 16, background: alert ? "rgba(255,255,255,0.2)" : pill[0], color: alert ? "#fff" : pill[1] }}>{r.status}</span>}
+      <span className="shrink-0 font-semibold" style={{ marginLeft: 16, color: dueColor(P, r, alert) }}>{dueText(r)}</span>
+      {L.bars && r.progress != null && <ProgressBar pct={r.progress} />}
     </div>
   );
 }
 
-function ReadyCol({ label, n, rows, tone, alert }: { label: string; n: number | null; rows: StatusRow[]; tone: StatusTone; alert: boolean }) {
+function ReadyCol({ label, n, rows, fit, tone, alert }: { label: string; n: number | null; rows: StatusRow[]; fit: number; tone: StatusTone; alert: boolean }) {
+  const L = useLook(), P = usePal();
+  const M = rowMetrics(L);
   return (
-    <div className="flex min-h-0 flex-col gap-1.5">
-      <div className={`flex items-center gap-2 font-semibold ${alert ? "text-white" : tone === "success" ? "text-emerald-700" : "text-amber-700"}`} style={{ fontSize: 28 }}>
-        <Icon value={tone === "success" ? "i:circle-check" : "i:alert-triangle"} size={32} />{label}{n != null && <span className="tabular-nums">({fmtN(n)})</span>}
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center font-semibold" style={{ fontSize: 28, marginBottom: ROW_GAP, color: alert ? "#fff" : tone === "success" ? P.readyOkLabel : P.readyNotLabel }}>
+        <span style={{ marginRight: 8, display: "inline-flex" }}><Icon value={tone === "success" ? "i:circle-check" : "i:alert-triangle"} size={32} /></span>{label}{n != null && <span className="tabular-nums" style={{ marginLeft: 6 }}>({fmtN(n)})</span>}
       </div>
-      {rows.map((r) => (
-        <div key={r.id} className={`rounded-xl px-3 py-1 ${alert ? "bg-red-700/50" : r.tone === "success" ? "bg-emerald-50" : "bg-amber-50"}`} style={{ fontSize: 26, lineHeight: 1.25 }}>
-          <div className="flex items-center gap-3">
-            {r.code && <span className="shrink-0 font-semibold tabular-nums">{r.code}</span>}
-            <span className="min-w-0 flex-1 truncate">{r.title}</span>
-            <span className={`shrink-0 font-semibold ${dueColor(r, alert)}`}>{dueText(r)}</span>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <Roll items={rows} fit={fit} render={(r, key) => (
+          <div key={key} className="relative flex items-center overflow-hidden rounded-xl px-3 py-1" style={{ minHeight: M.ready, marginBottom: ROW_GAP, fontSize: 26, lineHeight: 1.25, background: alert ? ALERT_ROW : r.tone === "success" ? P.readyOk : P.readyNot }}>
+            {M.rthumb > 0 && <Thumb image={r.image} size={M.rthumb} />}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center">
+                {r.code && <span className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 12, fontFamily: P.mono ? MONO : undefined }}>{r.code}</span>}
+                <span className="min-w-0 flex-1 truncate">{r.title}</span>
+                <span className="shrink-0 font-semibold" style={{ marginLeft: 12, color: dueColor(P, r, alert) }}>{dueText(r)}</span>
+              </div>
+              {r.tone !== "success" && (r.note || r.status) && <div className="truncate" style={{ fontSize: 22, color: alert ? "#fee2e2" : P.readyNote }}>{r.note || r.status}</div>}
+            </div>
+            {L.bars && r.progress != null && <ProgressBar pct={r.progress} />}
           </div>
-          {r.tone !== "success" && (r.note || r.status) && <div className={`truncate ${alert ? "text-red-100" : "text-amber-800"}`} style={{ fontSize: 22 }}>{r.note || r.status}</div>}
-        </div>
-      ))}
+        )} />
+      </div>
     </div>
   );
 }
 
 function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean }) {
+  const P = usePal();
   const days = w.days ?? 14;
   const today = new Date(now.getTime() + 7 * 3600000);
   const late = rows.filter((r) => (r.daysOverdue ?? -1) > 0);
@@ -221,13 +411,13 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
   return (
     <div className="flex h-full flex-col gap-2 pt-2">
       {late.length > 0 && (
-        <div className={`truncate rounded-xl px-3 py-1 font-semibold ${alert ? "bg-white text-red-700" : "bg-red-600 text-white"}`} style={{ fontSize: 28 }}>
+        <div className="truncate rounded-xl px-3 py-1 font-semibold" style={{ fontSize: 28, background: alert ? "#fff" : P.lateStrip[0], color: alert ? "#b91c1c" : P.lateStrip[1] }}>
           เลยกำหนด {late.length} · {late.slice(0, 4).map((r) => r.code || r.title).join(", ")}{late.length > 4 ? " …" : ""}
         </div>
       )}
       <div className="grid min-h-0 flex-1 gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 1fr)" }}>
         {cells.map(({ d, i, items }) => (
-          <div key={i} className={`min-h-0 overflow-hidden rounded-xl px-2 py-1 ${i === 0 ? "bg-blue-600 text-white" : alert ? "bg-red-700/40" : items.length ? "bg-amber-50" : "bg-slate-50"}`} style={{ fontSize: 22, lineHeight: 1.2 }}>
+          <div key={i} className="min-h-0 overflow-hidden rounded-xl px-2 py-1" style={{ fontSize: 22, lineHeight: 1.2, background: i === 0 ? P.calToday[0] : alert ? "rgba(185,28,28,0.4)" : items.length ? P.calItem : P.calEmpty, color: i === 0 ? P.calToday[1] : undefined }}>
             <div className="flex items-baseline justify-between font-semibold" style={{ fontSize: 24 }}>
               <span>{i === 0 ? "วันนี้" : `${TH_DOW[d.getUTCDay()]} ${d.getUTCDate()}`}</span>
               {d.getUTCDate() === 1 && <span style={{ fontSize: 18 }}>{TH_MON[d.getUTCMonth()]}</span>}
@@ -253,16 +443,45 @@ function PhotoStrip({ images }: { images: string[] }) {
   return <img src={images[i % images.length]} alt="" className="h-full w-full rounded-2xl object-cover" />;
 }
 
-/** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra }: {
-  title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode;
+/** ข้อความแถบข่าววิ่ง = งานเลยกำหนดของจอนี้ (เลยนานสุดก่อน · ไม่นับการ์ดที่เป็นมุมมองซ้ำ) · ไม่มี = null */
+export function tickerTextOf(summary: DeptSummary | null): string | null {
+  if (!summary) return null;
+  const seen = new Set<string>();
+  const late: StatusRow[] = [];
+  for (const c of summary.cards) {
+    if (!c.hasData || c.inTotals === false) continue;
+    for (const r of c.rows) if ((r.daysOverdue ?? 0) > 0 && !seen.has(r.id)) { seen.add(r.id); late.push(r); }
+  }
+  if (!late.length) return null;
+  late.sort((a, b) => (b.daysOverdue ?? 0) - (a.daysOverdue ?? 0));
+  return late.slice(0, 15).map((r) => `${r.code ? `${r.code} ` : ""}${r.title} (${r.daysOverdue} วัน)`).join("   ·   ");
+}
+
+/** ชั้นตกแต่งดิจิทัล — พื้นหลังตารางขยับ (ข้อเสนอ 11) ใต้กล่อง · เส้นสแกน (ข้อเสนอ 10) ทับกล่อง · ขยับด้วย transform (เบาเครื่อง) */
+function GridLayer() {
+  return <div className="pointer-events-none" style={{ position: "absolute", left: 0, top: HEAD_H, width: STAGE_W + 60, height: STAGE_H + 60, backgroundImage: "linear-gradient(rgba(56,189,248,0.07) 2px, transparent 2px), linear-gradient(90deg, rgba(56,189,248,0.07) 2px, transparent 2px)", backgroundSize: "60px 60px", animation: "tvGrid 8s linear infinite", willChange: "transform" }} />;
+}
+function ScanLayer() {
+  return <div className="pointer-events-none" style={{ position: "absolute", left: 0, top: 0, width: STAGE_W, height: 200, background: "linear-gradient(to bottom, rgba(56,189,248,0), rgba(56,189,248,0.10), rgba(56,189,248,0))", animation: "tvScan 7s linear infinite", willChange: "transform", zIndex: 3 }} />;
+}
+
+/** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look }: {
+  title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
 }) {
+  const L = look ?? PLAIN_LOOK;
+  const P = PAL[L.theme];
   return (
-    <div className="absolute inset-0 bg-slate-200" style={{ fontFamily: "inherit" }}>
-      <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} />
-      {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
-      {!widgets.length && <div className="absolute inset-0 flex items-center justify-center text-slate-500" style={{ top: HEAD_H, fontSize: 40 }}>ยังไม่ได้วาง widget บนจอนี้</div>}
-    </div>
+    <TvLookProvider look={L}>
+      <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: "inherit" }}>
+        <TvLookStyles />
+        {L.grid && <GridLayer />}
+        <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} />
+        {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
+        {!widgets.length && <div className="flex items-center justify-center" style={{ ...FILL, top: HEAD_H, fontSize: 40, color: P.muted }}>ยังไม่ได้วาง widget บนจอนี้</div>}
+        {L.scan && <ScanLayer />}
+      </div>
+    </TvLookProvider>
   );
 }
 
