@@ -483,6 +483,44 @@ export function lazAttrDisplay(d: LazadaAttrDef, v: string | null | undefined): 
   return MULTI_INPUTS.has(d.input_type) ? t.split(",").map((x) => x.trim()).filter(Boolean).map(one).join(", ") : one(t);
 }
 
+/** หาช่องของหมวดจากชื่อที่ส่งมา — ชื่อในระบบ Lazada (material) หรือชื่อที่โชว์ (Material / วัสดุ) · ไม่สนตัวพิมพ์ */
+export function lazAttrFindDef(defs: LazadaAttrDef[], key: string): LazadaAttrDef | null {
+  const k = ci(key);
+  if (!k) return null;
+  return defs.find((d) => d.name === key) ?? defs.find((d) => ci(d.name) === k) ?? defs.find((d) => ci(d.label) === k) ?? null;
+}
+/** ค่าที่ Lazada จะไม่รับ — ช่องเลือกจากรายการ (singleSelect/multiSelect) ต้องตรงตัวเลือก · ตัวเลข · ว่าง = null (ไม่ใช่ปัญหาของค่า) */
+export function lazAttrValueProblem(d: LazadaAttrDef, v: string | null | undefined): string | null {
+  const t = String(v ?? "").trim();
+  if (!t) return null;
+  if (SELECT_INPUTS.has(d.input_type) && d.choices.length) {
+    const parts = MULTI_INPUTS.has(d.input_type) ? t.split(",").map((x) => x.trim()).filter(Boolean) : [t];
+    const bad = parts.find((x) => !findChoice(d, x));
+    if (bad) {
+      const opts = d.choices.slice(0, 12).map((c) => c.name || c.en).join(", ");
+      return `${d.label}: “${bad}” ไม่มีในตัวเลือกของ Lazada — เลือกจาก ${opts}${d.choices.length > 12 ? ` … (${d.choices.length} ตัวเลือก)` : ""}`;
+    }
+  }
+  if (d.input_type === "numeric" && !/^-?\d+(\.\d+)?(\s+\S.*)?$/.test(t)) return `${d.label}: ต้องเป็นตัวเลข (ได้ “${t}”)`;
+  return null;
+}
+/**
+ * ค่าในร่างที่เก็บด้วยชื่อที่โชว์ (เช่น "Material" ที่ Claude/ตัวเชื่อมเคยบันทึก) → ย้ายไปไว้ใต้ชื่อในระบบ (material)
+ * ชื่อในระบบมีค่าอยู่แล้ว = ใช้ของเดิม · คีย์ที่ไม่ตรงช่องไหนเลย = คงไว้ (ไม่ทิ้งข้อมูล)
+ */
+export function lazAttrRekey(defs: LazadaAttrDef[], raw: Record<string, unknown> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const src = raw && typeof raw === "object" ? raw : {};
+  for (const [k, v] of Object.entries(src)) if (typeof v === "string" && defs.some((d) => d.name === k)) out[k] = v;
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v !== "string" || defs.some((d) => d.name === k)) continue;
+    const d = lazAttrFindDef(defs, k);
+    if (d) { if (!String(out[d.name] ?? "").trim()) out[d.name] = v; }
+    else out[k] = v;
+  }
+  return out;
+}
+
 export type LazadaAttrPlan = { attrs: Record<string, string>; changes: LazadaEditChange[]; errors: string[]; warnings: string[]; missingRequired: string[] };
 /** เทียบค่าคุณสมบัติในฟอร์มกับของบนร้าน → ส่งอะไร (en_name) / ตรวจไม่ผ่าน / ช่องจำเป็นที่ขาด (หน้าเว็บกับ API ใช้ตัวเดียวกัน) */
 export function planLazadaAttrs(defs: LazadaAttrDef[], before: Record<string, string>, after: Record<string, string>): LazadaAttrPlan {

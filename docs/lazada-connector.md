@@ -191,3 +191,11 @@ env บนโฮสต์: `LAZADA_APP_KEY` + `LAZADA_APP_SECRET` · callback `h
   - แหล่งภายนอก (ยังไม่ยืนยันกับคู่มือทางการ): แอปโหมดทดสอบ = access 7 วัน · แอปเปิดใช้จริง (live) = access 30 วัน / refresh 180 วัน → ถ้าส่งแอปให้ Lazada ตรวจผ่าน จะเชื่อมใหม่แค่ทุก 6 เดือน (เจ้าของต้องเช็กสถานะแอปที่ open.lazada.com)
 - **แจ้งเตือน** (เจ้าของเลือก widget ข้อ 1–4): `lib/platform-connection-alerts.ts` (pure + เทสต์) — เหลือ 7 · 3 · 1 · 0 วัน = เตือนครั้งเดียวต่อเกณฑ์ · ต่ออายุไม่สำเร็จ = เตือนทุกวัน · Lazada + Shopee (Shopee ใช้ `refresh_expires_at` = ตัวที่หมดก่อนระหว่างตัวต่ออายุกับสิทธิ์ร้าน ≤ 365 วัน) · TikTok ไม่หมด
   - ส่ง: กระดิ่ง `platform.connection_expiring` (กฎแจ้งเตือน · ไม่ตั้ง = แอดมิน) + LINE กลุ่มหลัก ข้อความเดียว (สวิตช์ `platform_connection_expiring` ในศูนย์ LINE) · ลิงก์ `/admin/platform-accounts` · `?dry=1` ไม่ส่ง
+
+## 🐛 PK40 (2026-12-07): ข้อมูลเฉพาะของหมวดบันทึกแล้วแต่ตัวตรวจยังบอกขาด + Claude บอก "Lazada ยังไม่เปิด"
+- **สาเหตุ 1:** ตัวเชื่อม Claude (edit_listing_draft) บันทึกค่าตามชื่อที่ส่งมา (`Material` = ชื่อที่โชว์) แต่ตัวตรวจ/ตัวส่งอ่านด้วยชื่อในระบบ (`material`) → หาไม่เจอ · listing_draft_fields ของ Lazada ไม่บอกชื่อในระบบ/ตัวเลือก
+- **สาเหตุ 2:** ค่าในช่องเลือกจากรายการ (singleSelect/multiSelect) ที่ไม่ตรงตัวเลือก ถูกส่งดิบ (lazNormAttr คืนค่าเดิม) → นับว่ากรอกแล้ว แต่ Lazada จะปัดตอนสร้าง
+- **สาเหตุ 3:** prepare_listing บอก "พร้อม" จากตัวตรวจพื้นฐานของตัวสร้างร่าง (ไม่รู้ช่องบังคับของหมวด) · คำอธิบาย publish_listing ยังเขียน "Lazada: not open yet" ทั้งที่ประตูส่งอ่าน `LAZADA_CREATE_LIVE` (เปิดแล้ว)
+- **แก้:** `lib/lazada-listing-edit` เพิ่ม `lazAttrFindDef` (ชื่อในระบบ/ชื่อที่โชว์ ไม่สนตัวพิมพ์) · `lazAttrValueProblem` (ไม่อยู่ในตัวเลือก → บอกตัวเลือก · ตัวเลข) · `lazAttrRekey` (ย้ายคีย์ชื่อที่โชว์ → ชื่อในระบบ)
+  - `planLazadaCreate`: อ่านร่างผ่าน `lazAttrRekey` (PK40 ใช้ได้ทันทีไม่ต้องบันทึกใหม่) · ค่าที่ Lazada ไม่รับ = ไม่ส่ง + ช่องบังคับขึ้นเป็นข้อขาด (บอกตัวเลือก) / ช่องไม่บังคับ = เตือน · `preview.attrs.invalid`
+  - ตัวเชื่อม Claude: listing_draft_fields ส่งช่อง Lazada ครบ (name/label/ตัวเลือก/ค่าปัจจุบัน/ปัญหา) · edit_listing_draft ตรวจชื่อ+ค่ากับช่องจริงก่อนบันทึก (แบบ Shopee/TikTok) · prepare_listing ใช้ตัวตรวจเดียวกับตอนส่ง (≤ 10 สินค้าต่อร้าน) · คำอธิบาย publish_listing อัปเดต

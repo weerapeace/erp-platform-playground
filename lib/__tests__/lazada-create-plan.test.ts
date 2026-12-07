@@ -34,6 +34,18 @@ describe("planLazadaCreate — IG-PROP001", () => {
     expect(prod.Attributes).toMatchObject({ name: "IG International พร็อพถาดกระจก IG-PROP001", brand: "No Brand", material: "Resin" });
     expect(prod.Images.Image[0]).toBe("r2:img/IG-PROP001-01.jpg");
   });
+  it("ค่าที่บันทึกด้วยชื่อที่โชว์ (Material/วัสดุ) = ตัวตรวจ+ตัวส่งเห็น · ค่าไม่อยู่ในตัวเลือก = ขาดพร้อมบอกตัวเลือก ไม่ส่งค่าดิบ (PK40)", () => {
+    const draft = (attrs: Record<string, string>) => ({ title: null, description: null, category_path: null, image_keys: null, extra: { lazada_attrs: attrs }, platform_product_id: null });
+    const ok = planLazadaCreate({ ...base, parent: parent(), skus, draft: draft({ "วัสดุ": "เรซิน" }) });
+    expect(ok.preview.missing).toEqual([]);
+    expect(ok.preview.attrs.values.material).toBe("เรซิน");
+    expect((ok.payload.Request as { Product: Record<string, any> }).Product.Attributes.material).toBe("Resin");
+    const bad = planLazadaCreate({ ...base, parent: parent(), skus, draft: draft({ Material: "PU" }) });
+    expect(bad.preview.missing.some((m) => m.includes("“PU” ไม่มีในตัวเลือกของ Lazada") && m.includes("เรซิน"))).toBe(true);
+    expect(bad.preview.missing.some((m) => m.startsWith("ข้อมูลเฉพาะของหมวด"))).toBe(false);
+    expect(bad.preview.attrs.invalid).toHaveLength(1);
+    expect((bad.payload.Request as { Product: Record<string, any> }).Product.Attributes.material).toBeUndefined();
+  });
   it("ขาดน้ำหนัก/กล่อง/ช่องบังคับ/หมวด = บอกเป็นข้อ", () => {
     const { preview: p } = planLazadaCreate({ ...base, mappedCategory: null, parent: parent({ weight_g: 0, box: null }), skus });
     expect(p.missing).toEqual(expect.arrayContaining(["หมวด Lazada", "น้ำหนักพัสดุ", "ขนาดกล่องพัสดุ"]));

@@ -5,7 +5,7 @@
  *                     + กฎราคา "บวก 10%" · ทีละ ≤ 50 ตัว · ไม่ส่งอะไรขึ้นร้าน · ย้อนได้ (ร่างกลับเป็นแบบเดิม)
  *   publish_listing = ส่งขึ้นร้านด้วยตัวส่งเดิมของแต่ละร้าน (app/api/<ร้าน>/create-product/run) — ไม่มีตัวส่งตัวที่ 2
  *                     บันทึกร่างก่อนเสมอ แล้วโชว์ "การ์ดร่าง" ให้ดู · ปิดขาย = confirm · เปิดขาย = พิมพ์/พูด "ยืนยันเปิดขาย" + ร่างต้องพร้อม 100%
- *                     เปิดขายทีละ ≤ 10 ตัว · Shopee ปิด/เปิดขาย (สต๊อก 0) · LINE ปิด/เปิดขาย · TikTok = ฉบับร่างในหลังร้านเท่านั้น · Lazada ยังปิด
+ *                     เปิดขายทีละ ≤ 10 ตัว · Shopee ปิด/เปิดขาย (สต๊อก 0) · LINE ปิด/เปิดขาย · TikTok = ฉบับร่างในหลังร้านเท่านั้น · Lazada ทีละ 1 ตัว (เปิดแล้ว 2026-12-03 · LAZADA_CREATE_LIVE)
  *   ย้อน (undo_last): ร่าง = คืนค่าเดิม/ลบร่างที่เพิ่งสร้าง · ส่งขึ้นร้านแล้ว ภายใน 1 ชม. = สั่ง "ปิดขาย" (ไม่ลบ) · ร่าง TikTok = ลบ (ถังขยะ · กู้ได้ · สิทธิ์ลบร้าน)
  * สิทธิ์: ดู products.platforms.view · ร่าง products.platforms.edit · ส่งขึ้นร้าน products.platforms.publish + การเชื่อมต่อแบบบันทึกตรง
  * คู่มือ docs/ai-connect.md (รอบ 11)
@@ -96,7 +96,7 @@ export const LISTING_TOOLS = [
   {
     name: "publish_listing",
     title: "Send products to a shop (after showing the draft)",
-    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: display='hide' = draft in Seller Center; display='onsale' = live listing (TikTok reviews it) and needs stock (a number or 'erp' — each option ≥ 1). Lazada: not open yet. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete); a TikTok Seller Center draft is deleted instead (kept in the ERP shop trash, TikTok can recover it; admin only).",
+    description: "Send products (≤10) to one shop with the ERP's own creator. Step 1 — call WITHOUT confirm: it saves the draft first and returns a draft card per product (title, images, category, options + price, stock, how it will be sent, missing items, erp_link). SHOW THE CARD to the user. Step 2 — display='hide' (on the shop but closed) needs confirm=true after a yes; display='onsale' (customers can buy) needs confirm_phrase='ยืนยันเปิดขาย' typed/spoken by the user (a plain 'ok/ใช่' is NOT enough) and every product 100% ready. Shopee: stock 0 (BigSeller sends stock). LINE: hide/onsale. TikTok: display='hide' = draft in Seller Center; display='onsale' = live listing (TikTok reviews it) and needs stock (a number or 'erp' — each option ≥ 1). Lazada: one product per call; display='hide' (on the shop but closed) or 'onsale'; stock 0 (the stock system sends stock); the first real Lazada listing is not tested yet — prefer display='hide' and check it in Seller Center. Only users with publish permission. undo_last within 1 hour closes the sale (does not delete); a TikTok Seller Center draft is deleted instead (kept in the ERP shop trash, TikTok can recover it; admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -294,7 +294,19 @@ async function prepareTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
         .eq("platform_id", pf.id).eq("parent_sku_id", t.pid).is("platform_product_id", null);
     }
     snaps.push({ platform_id: pf.id, code: pf.code, rows: before.filter((b) => r.results.some((x) => x.parent_sku_id === b.parent_sku_id && (x.result === "created" || x.result === "updated"))) });
-    out.push({ shop: pf.name_th, summary: r.summary, items: r.results.map((x) => ({ product: x.code, result: x.result, ready: x.ready, missing: x.blockers.length ? x.blockers : undefined })) });
+    // พร้อม/ขาด = ตัวตรวจเดียวกับตอนส่งจริง (listing_status / publish_listing) — ตัวสร้างร่างตรวจแค่ข้อมูลพื้นฐาน ไม่รู้ช่องบังคับของหมวด (PK40 2026-12-07: เตรียมร่างบอก "พร้อม" แต่ตัวตรวจบอกขาด Material)
+    //   ตรวจเต็มได้ ≤ 10 สินค้าต่อร้านต่อครั้ง (ตัวตรวจถามร้านสด) · เกินนั้น = ผลตรวจพื้นฐาน + บอกให้ใช้ listing_status
+    const full = new Map<string, { ready: boolean; missing: string[] }>();
+    for (const x of r.results.filter((y) => y.result === "created" || y.result === "updated").slice(0, 10)) {
+      const [rd] = await checkCreateReadiness(ctx.admin, x.parent_sku_id, [pf.code], ctx.user.id).catch(() => [null]);
+      if (rd && !rd.error) full.set(x.parent_sku_id, { ready: !rd.on_shop && rd.missing.length === 0, missing: rd.missing });
+    }
+    out.push({ shop: pf.name_th, summary: r.summary, items: r.results.map((x) => {
+      const f = full.get(x.parent_sku_id);
+      return f
+        ? { product: x.code, result: x.result, ready: f.ready, missing: f.missing.length ? f.missing : undefined }
+        : { product: x.code, result: x.result, ready: x.ready, missing: x.blockers.length ? x.blockers : undefined, check: "basic only — listing_status gives the full shop check" };
+    }) });
   }
   await writeAudit(ctx.admin, {
     action: "ai_connect.listing_prepare", entityType: "platform_listing_draft", entityId: ids[0] ?? null, actorId: ctx.user.id, actorName: ctx.user.name,
@@ -331,7 +343,7 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   if (ctx.mode !== "direct") return err("This connection can't send to shops (save mode is not direct). Offer prepare_listing instead.");
   const code = shopCode(args.shop);
   const cr = code ? creatorOf(code) : null;
-  if (!code || !cr) return err("Unknown shop. Use shopee / tiktok / line.");
+  if (!code || !cr) return err("Unknown shop. Use shopee / tiktok / line / lazada.");
   if (!cr.live) return err(`${cr.label}: ${cr.notLiveReason ?? "sending is not open yet"} — prepare_listing still works.`);
   const pf = await loadPlatformByCode(ctx.admin, code);
   if (!pf) return err(`${cr.label} is switched off in the ERP.`);

@@ -35,7 +35,7 @@ import { pickListingDescription } from "@/lib/listing-description";
 import { pickListingTitle } from "@/lib/listing-title";
 import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { noteToHtml, isHtmlNote } from "@/lib/rich-note";
-import { lazAttrEditable, lazNormAttr, linesToHighlights, type LazadaAttrDef } from "@/lib/lazada-listing-edit";
+import { lazAttrEditable, lazAttrRekey, lazAttrValueProblem, lazNormAttr, linesToHighlights, type LazadaAttrDef } from "@/lib/lazada-listing-edit";
 import { skuImageKeys, type SkuImageSource } from "@/lib/sku-gallery-images";
 import { applyAttrDefaults, defaultAttrRules, type AttrDefaultRule } from "@/lib/listing-attr-defaults";
 import { lazAttrFieldOf, lazAttrStateOf, lazAttrTextOf } from "@/lib/lazada-attr-fields";
@@ -143,6 +143,8 @@ export type LazCreatePreview = {
   descImages: { refs: string[]; custom: boolean; src: string; max: number };
   attrs: {
     values: Record<string, string>; missingRequired: string[]; loaded: boolean;
+    /** ค่าที่ Lazada จะไม่รับ (ไม่อยู่ในตัวเลือก / ไม่ใช่ตัวเลข) — ข้อความพร้อมตัวเลือกที่ใช้ได้ · ช่องบังคับ = นับเป็นขาดด้วย */
+    invalid?: string[];
     sources: Record<string, LazAttrSource>; rules: AttrDefaultRule[]; rulesCustom: boolean;
     /** เดาไว้แล้วเมื่อไหร่ (AI ไหม) · null = ยังไม่เคยเดา */
     guess: { at: string | null; ai: boolean } | null;
@@ -355,7 +357,8 @@ export function planLazadaCreate(input: {
 
   // ---------- ข้อมูลเฉพาะของหมวด ----------
   // ร่าง (ยืนยันแล้ว) → ค่าเริ่มต้นของร้าน/ข้อมูลสินค้า → ที่ AI/จับคำเดาไว้ — เติมเฉพาะช่องที่ยังว่าง
-  const draftAttrs = (extra.lazada_attrs && typeof extra.lazada_attrs === "object" ? extra.lazada_attrs : {}) as Record<string, string>;
+  // ค่าที่เก็บด้วยชื่อที่โชว์ (เช่น "Material" จากตัวเชื่อม Claude 2026-12-07 · PK40) → ย้ายไปใต้ชื่อในระบบ (material) ให้ตัวตรวจ/ตัวส่งเห็นตรงกัน
+  const draftAttrs = (input.attrDefs ? lazAttrRekey(input.attrDefs, recOf(extra.lazada_attrs)) : (extra.lazada_attrs && typeof extra.lazada_attrs === "object" ? extra.lazada_attrs : {})) as Record<string, string>;
   const editable = (input.attrDefs ?? []).filter(lazAttrEditable);
   const attrVals: Record<string, string> = { ...draftAttrs };
   const attrSources: Record<string, LazAttrSource> = {};
@@ -371,8 +374,14 @@ export function planLazadaCreate(input: {
     if (g && !lazNormAttr(def, attrVals[def.name]) && lazNormAttr(def, g)) { attrVals[def.name] = g; attrSources[def.name] = guessBy[def.name] === "text" ? "text" : guessBy[def.name] === "ai" || guessRaw.ai === true ? "ai" : "text"; }
   }
   const attrOut: Record<string, string> = {};
-  for (const def of editable) { const v = lazNormAttr(def, attrVals[def.name]); if (v) attrOut[def.name] = v; }
-  const missingRequired = editable.filter((def) => def.required && !attrOut[def.name]).map((def) => def.label);
+  // ค่าที่ Lazada ไม่รับ (ไม่อยู่ในตัวเลือก) — ไม่ส่ง · ช่องบังคับ = ขาด (บอกตัวเลือกที่ใช้ได้) · ช่องไม่บังคับ = เตือน (เดิมส่งค่าดิบไป แล้ว Lazada ปัดทั้งสินค้า)
+  const attrInvalid: string[] = [];
+  for (const def of editable) {
+    const prob = lazAttrValueProblem(def, attrVals[def.name]);
+    if (prob) { attrInvalid.push(prob); if (def.required) missing.push(prob); else warnings.push(`${prob} (ไม่ส่งช่องนี้)`); continue; }
+    const v = lazNormAttr(def, attrVals[def.name]); if (v) attrOut[def.name] = v;
+  }
+  const missingRequired = editable.filter((def) => def.required && !attrOut[def.name] && !lazAttrValueProblem(def, attrVals[def.name])).map((def) => def.label);
   if (missingRequired.length) missing.push(`ข้อมูลเฉพาะของหมวด ${missingRequired.length} ช่อง (${missingRequired.slice(0, 3).join(", ")}${missingRequired.length > 3 ? " …" : ""})`);
   if (!input.attrDefs && categoryId) warnings.push("ดึงช่องบังคับของหมวดจาก Lazada ไม่ได้ — ตรวจช่องข้อมูลเฉพาะไม่ได้");
 
@@ -431,7 +440,7 @@ export function planLazadaCreate(input: {
       colorChoices: [...new Set(act.flatMap((s) => [str(s.color_platform_th), str(s.color_th)]).filter(Boolean))],
       descImages: { refs: descRefs, custom: !!descPicked, src: descImgSrc, max: LAZADA_DESC_MAX_IMAGES },
       attrs: {
-        values: attrVals, missingRequired, loaded: !!input.attrDefs, sources: attrSources, rules, rulesCustom: !!input.attrRules,
+        values: attrVals, missingRequired, ...(attrInvalid.length ? { invalid: attrInvalid } : {}), loaded: !!input.attrDefs, sources: attrSources, rules, rulesCustom: !!input.attrRules,
         guess: Object.keys(guessRaw).length ? { at: str(guessRaw.at) || null, ai: guessRaw.ai === true } : null,
       },
       missing, warnings,

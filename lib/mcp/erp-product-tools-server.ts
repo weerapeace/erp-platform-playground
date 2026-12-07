@@ -22,6 +22,7 @@ import { normalizePriceRule, platformPrice } from "@/lib/platform-listing-builde
 import { loadPlatformByCode } from "@/app/api/product-platforms/shared";
 import { prepareListings } from "@/app/api/product-platforms/prepare/run";
 import { loadLazadaCreate } from "@/app/api/lazada/create-product/load";
+import { lazAttrDisplay, lazAttrEditable, lazAttrFindDef, lazAttrValueProblem, type LazadaAttrDef } from "@/lib/lazada-listing-edit";
 import { loadShopeeCreate } from "@/app/api/shopee/create-product/load";
 import { SHOPEE_BRAND_NONE } from "@/lib/shopee-create-plan";
 import { SHOP_BRAND_NONE, isNoBrandName } from "@/lib/shop-brand-names";
@@ -364,6 +365,8 @@ type ShopLoad = {
   code: string; platformId: string; category: { id: string | null; label: string | null; src: string };
   missing: string[]; fields: TtsAttrField[] | null; values: TtsAttrState | Record<string, string>;
   lazadaMissingAttrs?: string[]; weightKg: number | null;
+  /** Lazada: ช่องของหมวดที่กรอกได้ (ดึงสด · null = ดึงไม่ได้) + ค่าที่ Lazada จะไม่รับ */
+  lazDefs?: LazadaAttrDef[] | null; lazadaInvalid?: string[];
   /** Shopee: แบรนด์ที่จะส่ง (id 0 = ไม่มีแบรนด์) · Lazada: id 1 = มีชื่อ / 0 = No Brand */ brand?: { id: number; name: string; src: string } | null;
 };
 async function loadShop(ctx: AiConnectCtx, code: string, parentId: string): Promise<ShopLoad | { error: string }> {
@@ -371,7 +374,11 @@ async function loadShop(ctx: AiConnectCtx, code: string, parentId: string): Prom
     const r = await loadLazadaCreate(ctx.admin, parentId, ctx.user.id);
     if (!r.ok) return { error: r.error };
     const b = r.preview.brand;
-    return { code, platformId: r.platformId, category: r.preview.category, missing: [...r.blockers, ...r.preview.missing], fields: null, values: r.preview.attrs.values, lazadaMissingAttrs: r.preview.attrs.missingRequired, weightKg: r.preview.package.weight, brand: { id: b.noBrand ? 0 : 1, name: b.value, src: b.src } };
+    return {
+      code, platformId: r.platformId, category: r.preview.category, missing: [...r.blockers, ...r.preview.missing], fields: null, values: r.preview.attrs.values,
+      lazadaMissingAttrs: r.preview.attrs.missingRequired, lazadaInvalid: r.preview.attrs.invalid ?? [], lazDefs: r.attrDefs ? r.attrDefs.filter(lazAttrEditable) : null,
+      weightKg: r.preview.package.weight, brand: { id: b.noBrand ? 0 : 1, name: b.value, src: b.src },
+    };
   }
   if (code === "shopee") {
     const r = await loadShopeeCreate(ctx.admin, parentId, ctx.user.id);
@@ -406,11 +413,23 @@ async function draftFields(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     const cur = attrValText((s.values as TtsAttrState)[f.id]);
     return { name: f.name, required: f.required || undefined, multiple: f.multiple || undefined, free_text: f.customizable || undefined, number: f.numeric || undefined, current: cur || "EMPTY", options: f.options.length ? f.options.slice(0, 40).map((o) => o.name) : undefined, more_options: f.options.length > 40 ? f.options.length - 40 : undefined };
   }).sort((a, b) => Number(!!b.required && b.current === "EMPTY") - Number(!!a.required && a.current === "EMPTY")) : undefined;
+  // Lazada: ช่องของหมวดจริง (ชื่อในระบบ + ชื่อที่โชว์ + ตัวเลือก) — เดิมส่งแค่ค่าปัจจุบัน → Claude ใช้ชื่อที่โชว์ ("Material") บันทึก ตัวตรวจหาไม่เจอ (PK40 · 2026-12-07)
+  const lazVals = s.values as Record<string, string>;
+  const lazFields = code === "lazada" && s.lazDefs ? s.lazDefs.map((d) => {
+    const strict = (d.input_type === "singleSelect" || d.input_type === "multiSelect") && d.choices.length > 0;
+    return {
+      name: d.name, label: d.label, required: d.required || undefined, multiple: /multi/i.test(d.input_type) || undefined,
+      pick_from_options: strict || undefined, free_text: !strict && d.input_type !== "numeric" ? true : undefined, number: d.input_type === "numeric" || undefined,
+      current: lazAttrDisplay(d, lazVals[d.name]) || "EMPTY", problem: lazAttrValueProblem(d, lazVals[d.name]) ?? undefined,
+      options: d.choices.length ? d.choices.slice(0, 40).map((c) => c.name || c.en) : undefined, more_options: d.choices.length > 40 ? d.choices.length - 40 : undefined,
+    };
+  }).sort((a, b) => Number(!!b.required && (b.current === "EMPTY" || !!b.problem)) - Number(!!a.required && (a.current === "EMPTY" || !!a.problem))) : undefined;
   return json({
     product: p.code, shop: creatorOf(code)?.label, category: s.category, weight_kg: s.weightKg,
     brand: s.brand ? { sends: s.brand.id > 0 ? s.brand.name : "No brand", why: s.brand.src, change: code === "lazada" ? "edit_listing_draft brand='none' (No Brand), 'auto', or an exact Lazada brand name" : "edit_listing_draft brand='none' (No brand) or 'auto'" } : undefined,
     missing: s.missing.length ? s.missing : "nothing — ready to list",
-    category_fields: fields ?? (code === "lazada" ? { current: s.values, still_empty_required: s.lazadaMissingAttrs } : undefined),
+    category_fields: fields ?? lazFields ?? (code === "lazada" ? { current: s.values, still_empty_required: s.lazadaMissingAttrs, note: "Couldn't load Lazada's field list right now — retry later before filling" } : undefined),
+    invalid_values: code === "lazada" && s.lazadaInvalid?.length ? s.lazadaInvalid : undefined,
     no_draft_yet: /ยังไม่ได้ดึงเข้าร่าง/.test(s.category.src) ? "The central category is already mapped to this shop — prepare_listing pulls it into the draft." : undefined,
     how: "Fill with edit_listing_draft (category = shop category name/id; attrs [{name, value}] using these names/options; weight_kg). Product data itself (sizes, weight, prices, photos) is fixed on the product with save_product_fields / image tools.",
   });
@@ -459,9 +478,22 @@ async function editDraft(ctx: AiConnectCtx, args: Record<string, unknown>): Prom
   const attrsIn = (Array.isArray(args.attrs) ? args.attrs : []) as { name?: unknown; value?: unknown }[];
   if (attrsIn.length) {
     if (code === "lazada") {
+      // ตรวจกับช่องของหมวดจริงเหมือน Shopee/TikTok (PK40 2026-12-07: เดิมบันทึกตามชื่อที่ส่งมา "Material" → ตัวตรวจหาไม่เจอ · ค่าไม่อยู่ในตัวเลือกก็ผ่าน)
       const cur = { ...(s.values as Record<string, string>) };
-      for (const a of attrsIn) { const n = str(a.name, 80); const v = str(a.value, 300); if (!n || !v) continue; changes[`attr:${n}`] = { old: cur[n] ?? null, new: v }; cur[n] = v; }
-      extraPatch.lazada_attrs = cur;
+      const defs = s.lazDefs ?? null;
+      let changed = 0;
+      for (const a of attrsIn) {
+        const n = str(a.name, 80); const v = str(a.value, 300); if (!n || !v) continue;
+        if (!defs) { problems.push(`ดึงช่องของหมวด Lazada ไม่ได้ตอนนี้ — ยังไม่บันทึก "${n}" (ลองใหม่อีกครั้ง)`); continue; }
+        const d = lazAttrFindDef(defs, n);
+        if (!d) { problems.push(`ไม่มีช่อง "${n}" ในหมวดนี้ — ช่องที่มี: ${defs.slice(0, 30).map((x) => `${x.label} (${x.name})`).join(", ")}`); continue; }
+        const prob = lazAttrValueProblem(d, v);
+        if (prob) { problems.push(prob); continue; }
+        changes[`attr:${d.label}`] = { old: cur[d.name] ?? null, new: v };
+        cur[d.name] = v; changed++;
+        if (n !== d.name) delete cur[n];
+      }
+      if (changed) extraPatch.lazada_attrs = cur;
     } else if (s.fields) {
       const state: TtsAttrState = { ...(s.values as TtsAttrState) };
       for (const a of attrsIn) {

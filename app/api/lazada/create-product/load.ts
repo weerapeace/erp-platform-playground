@@ -8,7 +8,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadListingContexts } from "@/lib/product-listing-context";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { lazErrorText, type LazGateway } from "@/lib/lazada";
-import { lazAttrDefsWithExtras } from "@/lib/lazada-listing-edit";
+import { lazAttrDefsWithExtras, type LazadaAttrDef } from "@/lib/lazada-listing-edit";
 import { planLazadaCreate, lazCategoryIdOf, type LazCreatePreview, type LazCreateSku } from "@/lib/lazada-create-plan";
 import { loadSkuGalleryKeys } from "@/lib/sku-gallery-images";
 import { attrRulesOf, listingAttrDefaultsKey } from "@/lib/listing-attr-defaults";
@@ -26,6 +26,8 @@ export type LazCreateLoad =
   | {
       ok: true; preview: LazCreatePreview; payload: Record<string, unknown>; blockers: string[];
       platformId: string; brandId: string | null; token: { accessToken: string; gateway: LazGateway } | null; draftExists: boolean;
+      /** ช่องของหมวด (ดึงสดจาก Lazada · null = ดึงไม่ได้/ยังไม่มีหมวด) — ตัวเชื่อม Claude ใช้บอกชื่อช่อง/ตัวเลือก + ตรวจค่าก่อนบันทึก */
+      attrDefs: LazadaAttrDef[] | null;
     };
 
 export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, userId: string | null): Promise<LazCreateLoad> {
@@ -108,5 +110,5 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
     onShop: exOnShop ? str(exOnShop.external_product_id) : null, attrRules, brandInfo,
   });
   if (preview.on_shop) blockers.push(`มีบน Lazada แล้ว (#${preview.on_shop}) — ไม่สร้างซ้ำ`);
-  return { ok: true, preview, payload, blockers, platformId, brandId, token, draftExists: !!d };
+  return { ok: true, preview, payload, blockers, platformId, brandId, token, draftExists: !!d, attrDefs };
 }

@@ -6,7 +6,7 @@ import {
   lazUpdateProductXml, lazDeactivateXml, planLazadaDisplay, lazViewAfterWrite, lazRawAfterStatus,
   lazadaPriceRowsFromView, planLazadaPrices, lazPriceQuantityXml, applyLazadaBulkPrice, lazSaleDateText,
   lazadaSkuMediaFromView, planLazadaSkuMedia, lazMigrateImageXml, lazResolveRefs, lazImageRefOk, lazApplyImagesToGroup,
-  lazAttrDefsWithExtras, lazAttrEditable, lazAttrGroup, lazNormAttr, lazAttrDisplay, planLazadaAttrs, lazAttrFill, lazAttrValues, type LazadaAttrDef,
+  lazAttrDefsWithExtras, lazAttrEditable, lazAttrGroup, lazNormAttr, lazAttrDisplay, planLazadaAttrs, lazAttrFill, lazAttrValues, lazAttrFindDef, lazAttrValueProblem, lazAttrRekey, type LazadaAttrDef,
 } from "./lazada-listing-edit";
 
 // รูปแบบตามคู่มือ /product/item/get (open.lazada.com · สำรวจ 2026-11-10)
@@ -489,5 +489,31 @@ describe("เฟส B: ข้อมูลเฉพาะ + ประกัน + 
   });
   it("อ่านค่าคุณสมบัติจากสินค้า (ข้าม HTML/รูป · รายการคั่น ,)", () => {
     expect(lazAttrValues({ name: "x", material: "Genuine Leather", tags: ["a", "b"], description: "<p>x</p>", promotion_square_image: ["u"] })).toEqual({ name: "x", material: "Genuine Leather", tags: "a,b" });
+  });
+});
+
+describe("ช่องของหมวด: หาชื่อ · ตรวจค่า · ย้ายคีย์ (PK40 2026-12-07)", () => {
+  const mat: LazadaAttrDef = { name: "material", label: "Material", required: true, input_type: "singleSelect", is_sale_prop: false, attribute_type: "normal", is_key_prop: true, options: ["หนัง PU", "หนังแท้"], choices: [{ name: "หนัง PU", en: "PU Leather" }, { name: "หนังแท้", en: "Genuine Leather" }] };
+  const tag: LazadaAttrDef = { ...mat, name: "style", label: "สไตล์", required: false, input_type: "enumInput" };
+  const num: LazadaAttrDef = { ...mat, name: "capacity", label: "ความจุ", required: false, input_type: "numeric", choices: [], options: [] };
+  it("หาช่องจากชื่อในระบบหรือชื่อที่โชว์ ไม่สนตัวพิมพ์", () => {
+    expect(lazAttrFindDef([mat, tag], "Material")?.name).toBe("material");
+    expect(lazAttrFindDef([mat, tag], "MATERIAL")?.name).toBe("material");
+    expect(lazAttrFindDef([mat, tag], "สไตล์")?.name).toBe("style");
+    expect(lazAttrFindDef([mat, tag], "color")).toBeNull();
+  });
+  it("ช่องเลือกจากรายการ: ค่าไม่อยู่ในตัวเลือก = บอกพร้อมตัวเลือก · พิมพ์เองได้ / ตรง en / ตรงชื่อไทย = ผ่าน", () => {
+    expect(lazAttrValueProblem(mat, "PU")).toMatch(/“PU” ไม่มีในตัวเลือกของ Lazada — เลือกจาก หนัง PU, หนังแท้/);
+    expect(lazAttrValueProblem(mat, "pu leather")).toBeNull();
+    expect(lazAttrValueProblem(mat, "หนัง PU")).toBeNull();
+    expect(lazAttrValueProblem(tag, "อะไรก็ได้")).toBeNull();
+    expect(lazAttrValueProblem(num, "12 ลิตร")).toBeNull();
+    expect(lazAttrValueProblem(num, "สิบ")).toMatch(/ต้องเป็นตัวเลข/);
+    expect(lazAttrValueProblem(mat, "")).toBeNull();
+  });
+  it("ย้ายคีย์ชื่อที่โชว์ไปชื่อในระบบ · มีค่าเดิมใต้ชื่อในระบบ = ใช้ของเดิม · คีย์แปลก = คงไว้", () => {
+    expect(lazAttrRekey([mat], { Material: "PU", condition: "New" })).toEqual({ material: "PU", condition: "New" });
+    expect(lazAttrRekey([mat], { material: "หนังแท้", Material: "PU" })).toEqual({ material: "หนังแท้" });
+    expect(lazAttrRekey([mat], null)).toEqual({});
   });
 });
