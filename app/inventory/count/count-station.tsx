@@ -23,9 +23,9 @@ import { Icon } from "@/components/icon";
 import { playTone } from "@/components/sound-slot/player";
 import { apiFetch } from "@/lib/api";
 import { layoutBinHref } from "@/lib/warehouse-layout";
-import { openBarcodePrint } from "@/components/barcode-print/open";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
-import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, savedRows, type SavedRow } from "./count-helpers";
+import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, type SavedRow } from "./count-helpers";
+import { CountSavedPanel } from "./count-saved-panel";
 
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
@@ -372,8 +372,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       }
     } finally { setSaving(false); }
   };
-  // ── รายการที่บันทึกแล้ว ──
-  const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
+  // ── รายการที่บันทึกแล้ว (รายการ/แก้/Parent/ต้องเติม อยู่ใน count-saved-panel) — โหลดสินค้าใหม่กลับขึ้นฟอร์มนับ ──
   const openRow = (row: SavedRow) => guard(() => {
     const l = row.line;
     if (l.location_code) { setOffMap(false); setBinText(l.location_code); } else setOffMap(true);
@@ -382,18 +381,6 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; loadNewItem(n, { qtyFrom: l.counted_qty, atLoc: at }); }
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
-  const deleteRow = async (row: SavedRow) => {
-    try {
-      await post({ action: "delete_line", line_id: row.line.id });
-      await reload();
-      const l = row.line;
-      toast.undo(`ลบผลนับ ${row.code} ที่ ${binLabel(l.location_code)} แล้ว`, async () => {
-        await post({ action: "put_line", count_id: session.id, product_id: l.product_id ?? undefined, new_item_id: l.product_id ? undefined : l.new_item_id ?? undefined, location_code: l.location_code ?? null, qty: l.counted_qty, mode: "set", client_key: newClientKey() });
-        await reload();
-        toast.success("คืนผลนับแล้ว");
-      });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); }
-  };
   const deleteNewItem = async () => {
     if (target?.kind !== "new" || !target.item) return;
     const it = target.item;
@@ -585,39 +572,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
         </div>
       )}
 
-      {/* รายการที่บันทึกแล้ว */}
-      <div className="rounded-xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 px-3 py-2 text-sm font-medium text-slate-700">บันทึกแล้วในรอบนี้ ({rows.length})</div>
-        {rows.length === 0 ? (
-          <div className="px-3 py-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่นับ — เริ่มจากใส่ช่องเก็บแล้วสแกนสินค้า</div>
-        ) : (
-          <ul className="divide-y divide-slate-50">
-            {rows.slice(0, 200).map((row) => (
-              <li key={row.line.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-                <button type="button" onClick={() => openRow(row)} disabled={locked} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                  <div className="h-10 w-10 shrink-0 overflow-hidden rounded bg-slate-100">{row.imageKey && <img src={img(row.imageKey, 96)} alt="" className="h-full w-full object-cover" />}</div>
-                  <div className="min-w-0">
-                    <div className="truncate"><span className="font-mono text-xs text-slate-500">{row.code}</span> <span className="text-slate-700">{row.name}</span></div>
-                    <div className="text-xs text-slate-500">{binLabel(row.line.location_code)} · นับ <b className="font-semibold text-slate-700">{fmt(Number(row.line.counted_qty))}</b></div>
-                  </div>
-                </button>
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">นับแล้ว</span>
-                  {row.missing.length === 0
-                    ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">ข้อมูลขายครบ</span>
-                    : <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">ขาด{row.missing.join("/")}</span>}
-                  {row.labelReady
-                    ? <button type="button" onClick={() => openBarcodePrint([{ skuId: row.line.product_id, qty: Math.max(1, Number(row.line.counted_qty) || 1) }])} title="เปิดหน้าพิมพ์ฉลาก (จำนวนดวง = จำนวนที่นับ · แก้ได้)" className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-100"><Icon name="printer" /> พิมพ์ฉลาก</button>
-                    : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">รอรหัส SKU</span>}
-                  {!locked && <button type="button" onClick={() => openRow(row)} title="แก้" className="p-1 text-slate-400 hover:text-blue-600"><Icon name="pencil" /></button>}
-                  {!locked && <button type="button" onClick={() => void deleteRow(row)} title="ลบผลนับนี้ (ย้อนกลับได้)" className="p-1 text-slate-400 hover:text-red-600"><Icon name="trash" /></button>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {rows.length > 200 && <div className="px-3 py-2 text-xs text-slate-400">แสดง 200 รายการล่าสุด</div>}
-      </div>
+      {/* รายการที่บันทึกแล้ว + ต้องเติม + แก้/อัปเดต SKU หลัก/Parent (count-saved-panel · สเปกข้อ 4-5 · ภาคผนวก D) */}
+      <CountSavedPanel session={session} lines={lines} newItems={newItems} skus={skus} reload={reload}
+        onOpenInStation={(l) => openRow({ line: l, kind: l.product_id ? "sku" : "new" } as SavedRow)} />
 
       <ConfirmDialog open={!!pendingSwitch} onClose={() => setPendingSwitch(null)}
         onConfirm={() => { const fn = pendingSwitch; setPendingSwitch(null); fn?.(); }}

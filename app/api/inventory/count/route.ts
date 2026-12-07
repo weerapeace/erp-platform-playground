@@ -4,6 +4,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
+import { applyNewItemParent } from "@/lib/count-item-edit-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -446,7 +447,9 @@ export async function POST(request: NextRequest) {
     const { data, error } = await admin.rpc("erp_stock_count_link_new_item", { p_new_item_id: id, p_sku_id: sku_id, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     await writeAudit(admin, { action: "link_sku", entityType: "erp_stock_count_new_items", entityId: id, actorId: user?.id ?? null, actorName: actor, metadata: { sku_id, moved_lines: data } });
-    return NextResponse.json({ moved: data, error: null });
+    // Parent ที่จำไว้ตอนนับ (สเปกข้อ 5 · count-parent-tools) → ใส่ให้ SKU จริง (ไม่ทับแม่เดิม)
+    const parent = await applyNewItemParent(admin, id, sku_id, { id: user?.id ?? null, name: actor });
+    return NextResponse.json({ moved: data, parent_applied: parent.applied, error: null });
   }
 
   // ลบรายการออกจากรอบนับ (เช่นสแกน/เพิ่มผิด)
