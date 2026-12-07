@@ -302,7 +302,7 @@ export function ItemsPanel({
     </>
   );
   const qtyCtl = (it: NestingItem, labels: boolean) => (
-    <div className={`flex items-center gap-2 text-xs ${labels ? "flex-wrap" : ""}`}>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
       {labels && <span className="text-slate-500">{fill ? t("จำนวนเป๊ะ", "Exact qty") : t("จำนวน", "Qty")}</span>}
       <NumInput className="h-7 w-16 rounded border border-slate-300 px-1" value={String(it.qty)} integer
         onChange={(v) => patch(it.key, { qty: Math.max(0, Math.floor(v ?? 0)) })} />
@@ -320,8 +320,9 @@ export function ItemsPanel({
               title={t("พิมพ์เอง (คงไว้) — กดเพื่อให้ระบบแบ่งให้แทน", "Typed by you (kept) — click to let the system share it out")}
               aria-label={t("เลิกปักหมุด % นี้", "Unpin this %")} className="rounded px-0.5 text-[13px] leading-none hover:bg-violet-50"><Icon value="i:pin" /></button>
           )}
-          <span className="flex items-center gap-1" title={t("เติมลายนี้ได้ไม่เกินกี่ชิ้นทั้งงาน — เว้นว่าง = ไม่จำกัด (ครบแล้วลายอื่นเติมที่ว่างต่อ)", "At most this many extras of this artwork in the whole job — blank = no limit (once reached, other artwork fills the gaps)")}>
-            <span className="text-slate-500">{labels ? t("เติมสูงสุด", "Max extras") : t("สูงสุด", "max")}</span>
+          {/* ตาราง (หน้าต่างใหญ่): คอลัมน์แคบ → ขึ้นบรรทัดใหม่ใต้ช่อง % ไม่ล้นไปทับคอลัมน์ล็อก */}
+          <span className={`flex items-center gap-1 ${labels ? "" : "basis-full"}`} title={t("เติมลายนี้ได้ไม่เกินกี่ชิ้นทั้งงาน — เว้นว่าง = ไม่จำกัด (ครบแล้วลายอื่นเติมที่ว่างต่อ)", "At most this many extras of this artwork in the whole job — blank = no limit (once reached, other artwork fills the gaps)")}>
+            <span className="text-slate-500">{t("เติมสูงสุด", "Max extras")}</span>
             <NumInput className={`h-7 w-14 rounded border px-1 ${it.fill_max != null ? "border-violet-400 font-semibold text-slate-800" : "border-slate-300 text-slate-500"}`} integer
               value={it.fill_max == null ? "" : String(it.fill_max)} placeholder="∞"
               onChange={(v) => patch(it.key, { fill_max: v == null ? null : Math.max(0, Math.floor(v)) })} />
