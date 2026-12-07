@@ -439,9 +439,10 @@ function SizeFormula({ base0, onApply }: { base0?: number; onApply: (base: numbe
 // BomLineEditor
 // ============================================================
 export function BomLineEditor({
-  lines, onChange, readonly, sizes = [], allowFreeText = false,
+  lines, onChange, readonly, sizes = [], allowFreeText = false, skuCode = null,
 }: {
   lines: EditorLine[]; onChange: (lines: EditorLine[]) => void; readonly?: boolean; sizes?: string[];
+  /** SKU สินค้าของสูตรนี้ — กระดานวาดชิ้นใช้เรียงตั๋วงาน Pattern ของ SKU เดียวกันขึ้นก่อน */ skuCode?: string | null;
   /** เปิดปุ่ม "✏️ พิมพ์ชื่อเอง" — ใช้เฉพาะหน้า "ขอแก้สูตร" (คนหน้างานไม่รู้รหัส)
    *  ห้ามเปิดในหน้า /master/bom ของจริง ไม่งั้นสูตรจริงจะมีบรรทัดที่ระบบคำนวณต่อไม่ได้ */
   allowFreeText?: boolean;
@@ -1212,7 +1213,7 @@ export function BomLineEditor({
         </div>
       )}
       {mode === "draw" && board ? (
-        <PatternStudio key={`bom-board-${board.nonce}`} readonly={readonly}
+        <PatternStudio key={`bom-board-${board.nonce}`} readonly={readonly} skuCode={skuCode}
           initial={board.initial} initialBasis={board.basis}
           materials={boardMaterials}
           onChange={applyBoard}

@@ -372,7 +372,7 @@ export function PatternProjectEditor({ id }: { id: string }) {
           <button type="button" data-draft-discard onClick={discardDraft} className="h-7 rounded-md px-2.5 text-amber-800 hover:bg-amber-100">{t("ทิ้ง", "Discard")}</button>
         </div>
       )}
-      <PatternStudio key={`board-${boardNonce}`} imageName={`${patternNo ?? ""} ${name}`.trim() || undefined} readonly={!canEdit} initial={initial} initialBasis={basis} onChange={onBoard} onTemplateInsert={onTemplate} materials={matOptions}
+      <PatternStudio key={`board-${boardNonce}`} skuCode={sku || null} imageName={`${patternNo ?? ""} ${name}`.trim() || undefined} readonly={!canEdit} initial={initial} initialBasis={basis} onChange={onBoard} onTemplateInsert={onTemplate} materials={matOptions}
         onMaterialCreated={canEdit ? (m) => setMaterials((l) => (l.some((x) => x.id === m.id) ? l : [...l, { id: m.id, name: m.name, group: m.group ?? null }])) : undefined}
         startDraft={pieces.length === 0 ? dlDraftOf(template) : null}
         sew={{ seams, onChange: onSeams, attaches, onAttachesChange: canEdit ? onAttaches : undefined, pieceStiff,

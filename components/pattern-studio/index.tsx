@@ -51,7 +51,7 @@ import { gradeSeamReport, type GradeSpec } from "@/lib/pattern-grading";
 import type { CoachInput } from "@/lib/pattern-coach";
 import { LENGTH_UNITS, formatLength, isLengthUnit, type LengthUnit } from "@/lib/length-units";
 import { DEFAULT_SEAM_TOL, SEAM_TOL_CHOICES, checkPattern, describeIssue, summarize, type CheckIssue } from "@/lib/pattern-check";
-import { PIECE_ROLES, type PieceRole } from "@/lib/pattern-project";
+import { MAX_PROJECT_PIECES, PIECE_ROLES, type PieceRole } from "@/lib/pattern-project";
 import type { Guide, LessonCtx, LessonDemo } from "@/lib/pattern-lessons";
 import type { CopySource, LessonRef } from "./learn-panel";
 import { LEVEL_NUM, PATTERN_TOOLS, STUDIO_LEVELS, TOOL_GROUPS, isStudioLevel, searchTools, visibleAt, type StudioLevel, type ToolDef } from "@/lib/pattern-tools";
@@ -60,7 +60,9 @@ import { useUserPref } from "@/lib/use-user-pref";
 const Pattern3D = dynamic(() => import("@/components/pattern-3d").then((m) => m.Pattern3D), { ssr: false });               // โหลดเมื่อเปิดดู 3D
 const PhotoModal = dynamic(() => import("./photo-modal").then((m) => m.PhotoModal), { ssr: false });                        // โหลดเมื่อกดแกะจากรูป
 const PocketModal = dynamic(() => import("./pocket-modal").then((m) => m.PocketModal), { ssr: false });                     // โหลดเมื่อกดเพิ่มช่อง
-const DxfModal = dynamic(() => import("./dxf-modal").then((m) => m.DxfModal), { ssr: false });                              // โหลดเมื่อกดนำเข้า DXF
+const DxfModal = dynamic(() => import("./dxf-modal").then((m) => m.DxfModal), { ssr: false });                              // โหลดเมื่อนำเข้าไฟล์ .dxf
+const ImportFileModal = dynamic(() => import("./import-file-modal").then((m) => m.ImportFileModal), { ssr: false });       // ป๊อป "นำเข้าไฟล์" (เครื่อง / ตั๋วงาน Pattern / สตูดิโอ)
+const PatternImportModal = dynamic(() => import("@/components/fabric-lay/import-modal").then((m) => m.PatternImportModal), { ssr: false });   // เลือกชิ้นบนภาพไฟล์ AI/EPS/PDF/SVG
 const BagTemplateWizard = dynamic(() => import("./template-wizard").then((m) => m.BagTemplateWizard), { ssr: false });      // โหลดเมื่อกดสร้างจากแม่แบบ
 const BagPartsModal = dynamic(() => import("./bag-parts-modal").then((m) => m.BagPartsModal), { ssr: false });             // โหลดเมื่อกดชิ้นกระเป๋า (รอบ F2)
 
@@ -120,7 +122,7 @@ export type StudioSew = { seams: Seam[]; onChange: (next: Seam[]) => void; start
 /** ชิ้นที่ล็อก (แก้/ลากไม่ได้) และซ่อน (จาง กดไม่ได้ แต่ยังถูกตรวจ) */
 export type PieceView = { lock: string[]; hide: string[] };
 
-export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ...props }: Omit<EditorProps, "open" | "embedded" | "inject" | "onSelChange" | "selectPid" | "onLive" | "hidePids" | "innerLines" | "pieceLinks" | "unit" | "seamTol" | "lockPids" | "flagged" | "focusEdge"> & {
+export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, skuCode, ...props }: Omit<EditorProps, "open" | "embedded" | "inject" | "onSelChange" | "selectPid" | "onLive" | "hidePids" | "innerLines" | "pieceLinks" | "unit" | "seamTol" | "lockPids" | "flagged" | "focusEdge"> & {
   /** ชื่อไฟล์ของปุ่ม "บันทึกรูป" บนภาพ 3 มิติ (เช่น เลขที่ + ชื่อแพทเทิร์น) */
   imageName?: string;
   /** แจ้งเมื่อวางชิ้นจากแม่แบบ (ไว้สร้างตะเข็บตั้งต้น) — ไม่ส่ง = ไม่ทำอะไรเพิ่ม */
@@ -129,6 +131,8 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
   sew?: StudioSew;
   /** เปิดตัวสร้างจากแม่แบบทันทีด้วยค่านี้ (เช่น ขนาดจากสูตรใน Design Library) — เปิดครั้งเดียวตอนเปิดกระดาน */
   startDraft?: { params: Partial<BagParams>; notice: string } | null;
+  /** SKU ของงานนี้ (ถ้ามี) — ป๊อป "นำเข้าไฟล์" เรียงตั๋วงาน Pattern / โปรเจกต์ของ SKU เดียวกันขึ้นก่อน */
+  skuCode?: string | null;
 }) {
   const t = useT();
   const { readonly = false } = props;
@@ -162,6 +166,9 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
   const [handlesOpen, setHandlesOpen] = useState(false);             // หูหิ้วและห่วง (รอบ J2)
   const [overlay, setOverlay] = useState<CompareRef | null>(null);   // ชิ้นกระเป๋า: สาย/หู · กุ๊น · ช่องโชว์ (รอบ F2)
   const [dxf, setDxf] = useState(false);
+  const [impOpen, setImpOpen] = useState(false);                                   // ป๊อป "นำเข้าไฟล์"
+  const [dxfFile, setDxfFile] = useState<File | null>(null);                       // ไฟล์ .dxf ที่เลือกมาแล้ว → DxfModal
+  const [vecFile, setVecFile] = useState<{ file: File; from: string } | null>(null);   // ไฟล์ AI/EPS/PDF/SVG → เลือกชิ้นบนภาพ
   const [notice, setNotice] = useState<string | null>(null);
   const [live, setLive] = useState<ResultPiece[]>([]);
   const [selPid, setSelPid] = useState<string | null>(null);
@@ -432,7 +439,7 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
       else if (id === "learn") { if (sew?.lesson) setLearnOpen(true); else setCatalog(true); }
       else if (id === "template" && !readonly) { setDraft(null); setWizard(true); }
       else if (id === "photo" && !readonly) setPhoto(true);
-      else if (id === "dxf" && !readonly) setDxf(true);
+      else if (id === "dxf" && !readonly) setImpOpen(true);
       else if (id === "bagparts" && !readonly) setBagParts(true);
       else if (id === "compare") { setCmpOpen(true); later("[data-studio-compare]"); }
       else if (id === "grading") { setGradeOpen(true); later("[data-studio-grading]"); }
@@ -504,8 +511,8 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
           </button>
         )}
         {!readonly && lvNum >= 2 && (
-          <button type="button" data-studio-dxf onClick={() => setDxf(true)} title={t("นำเข้าแพทเทิร์นจากไฟล์ DXF เช่น ที่ส่งออกจาก CLO3D", "Import a pattern from a DXF file, e.g. exported from CLO3D")} className={`${btn} border-blue-200 bg-white text-blue-700 hover:bg-blue-50`}>
-            <Icon value="i:file-import" className="text-sm" />{t("นำเข้า DXF", "Import DXF")}
+          <button type="button" data-studio-dxf data-studio-import onClick={() => setImpOpen(true)} title={t("นำเข้าชิ้นจากไฟล์ AI · EPS · PDF · SVG · DXF — จากเครื่อง / ตั๋วงานช่าง Pattern / สตูดิโอแพทเทิร์น", "Import pieces from AI · EPS · PDF · SVG · DXF — from this device, a pattern ticket or Pattern Studio")} className={`${btn} border-blue-200 bg-white text-blue-700 hover:bg-blue-50`}>
+            <Icon value="i:file-import" className="text-sm" />{t("นำเข้าไฟล์", "Import file")}
           </button>
         )}
         {!readonly && sew && lvNum >= 2 && <>
@@ -749,8 +756,8 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
         bindPieces={live as unknown as ProjectPiece[]} bindSeams={sew?.seams ?? []} />}
       {pocket && <PocketModal open onClose={() => setPocket(false)} defaultPid={pocketHost()} onInsert={addPocket}
         hosts={live.map((p, i) => ({ pid: p.pid, name: p.name || `P${i + 1}`, box: shapeBox(p.shape), lining: liningPids.has(p.pid) }))} />}
-      {dxf && <DxfModal open tol={tol} onClose={() => setDxf(false)} onInsert={(list, plan) => {
-        setDxf(false);
+      {(dxf || dxfFile) && <DxfModal open tol={tol} initialFile={dxfFile} onClose={() => { setDxf(false); setDxfFile(null); }} onInsert={(list, plan) => {
+        setDxf(false); setDxfFile(null);
         // ชิ้นจากไฟล์วางต่อจากขวาสุดของชิ้นเดิม เรียงตามตำแหน่งในไฟล์ · เส้นในเก็บเฉพาะหน้าที่มีงานเส้นใน (แอปสตูดิโอแพทเทิร์น)
         // รอบ J1: ผลหน้าตรวจ → ชื่อไทย + รหัสชิ้นเดิม · ผูกชิ้นเหมือนกัน · จุดติดหู · ตะเข็บที่รับ · เปิดภาพ 3D
         const stamp = Date.now().toString(36), pids = list.map((_, i) => `dx${stamp}p${i}`);
@@ -769,6 +776,34 @@ export function PatternStudio({ onTemplateInsert, sew, imageName, startDraft, ..
         setNotice(plan ? t(`นำเข้าแล้ว ${list.length} ชิ้น · รับ ${nSeam} ตะเข็บ · ผูกชิ้นเหมือนกัน ${nLink} ชิ้น${plan.tol && sew?.onTolChange && plan.tol > tol ? ` · ค่าคลาดตะเข็บ ${Math.round(plan.tol * 100) / 10} มม.` : ""} — ตะเข็บเป็นการเดาจากความยาวขอบ ตรวจด้วย "ตรวจแบบ" + ภาพ 3D · เลือกวัสดุเอง · ตรวจขนาดเทียบของจริงอย่างน้อย 1 ชิ้น`, `Imported ${list.length} pieces · ${nSeam} seams · ${nLink} linked — seams are guessed from edge lengths, check with Pattern check + 3D · pick materials · check at least one size`)
           : t(`นำเข้าแล้ว ${list.length} ชิ้น — ไฟล์ DXF ไม่มีตะเข็บและวัสดุ ต้องเย็บขอบและเลือกวัสดุเอง · ตรวจขนาดเทียบกับของจริงอย่างน้อย 1 ชิ้น`, `Imported ${list.length} pieces — DXF has no seams or materials, so sew the edges and pick materials yourself · check at least one size against the original`));
       }} />}
+      {impOpen && <ImportFileModal open skuCode={skuCode} onClose={() => setImpOpen(false)}
+        onFile={(file, from) => { setImpOpen(false); if (/\.dxf$/i.test(file.name)) setDxfFile(file); else setVecFile({ file, from }); }}
+        onProject={(pick) => {
+          // ชิ้นจากโปรเจกต์สตูดิโอ: รหัสชิ้นใหม่ทั้งหมด (กันชนกับชิ้นบนกระดาน) · ผูกชิ้น/ตะเข็บ เฉพาะที่ทั้ง 2 ฝั่งถูกเลือก · วางต่อจากขวาสุดตามตำแหน่งเดิม
+          setImpOpen(false);
+          const stamp = Date.now().toString(36), map = new Map(pick.pieces.map((p, i) => [p.pid, `pj${stamp}p${i}`]));
+          setInject({ nonce: Date.now(), pieces: pick.pieces.map((p) => {
+            const to = p.link ? map.get(p.link.to) : undefined;
+            return { pid: map.get(p.pid), shape: p.shape, holes: p.holes, count: p.count, allow: p.allow, allowEdges: p.allowEdges ?? null, foldEdges: p.foldEdges ?? null, edgeMeta: p.edgeMeta ?? null,
+              name: p.name, at: p.at, grain: p.grain, notches: p.notches, info: p.info ?? null, ...(p.mats ? { mats: p.mats } : {}),
+              ...(sew && p.inner?.length ? { inner: p.inner } : {}), ...(p.link && to ? { link: { ...p.link, to } } : {}) };
+          }), ...(sew && pick.seams.length ? { seams: [...sew.seams, ...pick.seams.map((s, k) => ({ ...s, id: `s${stamp}j${k}`, a: { ...s.a, pid: map.get(s.a.pid)! }, b: { ...s.b, pid: map.get(s.b.pid)! } }))] } : {}) });
+          const nSeam = sew ? pick.seams.length : 0;
+          setNotice(t(`นำเข้าแล้ว ${pick.pieces.length} ชิ้นจาก "${pick.name}"${nSeam ? ` พร้อม ${nSeam} ตะเข็บ` : ""} — กดย้อนกลับ (Ctrl+Z) ได้ถ้าไม่ใช่`, `Imported ${pick.pieces.length} pieces from "${pick.name}"${nSeam ? ` with ${nSeam} seams` : ""} — press Undo (Ctrl+Z) if wrong`));
+        }} />}
+      {vecFile && <PatternImportModal file={vecFile.file} sizeLabel="" into={t("กระดานวาดชิ้น", "the board")} takenBodies={0} room={Math.max(0, MAX_PROJECT_PIECES - live.length)}
+        onClose={() => setVecFile(null)}
+        onImport={(ps) => {
+          // ชิ้นจากไฟล์ (ซม. · มุมซ้ายบน 0,0) → วางเรียงต่อจากขวาสุดของชิ้นเดิม · เส้นในจากไฟล์ = เส้นตำแหน่ง (เฉพาะหน้าที่มีงานเส้นใน)
+          const from = vecFile.from, name = vecFile.file.name;
+          setVecFile(null);
+          const stamp = Date.now().toString(36);
+          setInject({ nonce: Date.now(), pieces: ps.map((p, i) => ({
+            pid: `vf${stamp}p${i}`, shape: p.shape, holes: p.holes ?? [], count: p.count, allow: p.allow, name: p.name,
+            ...(sew && p.inner?.length ? { inner: p.inner.map((pts, k) => ({ id: `vf${stamp}p${i}l${k}`, kind: "mark" as const, pts })) } : {}),
+          })) });
+          setNotice(t(`นำเข้าแล้ว ${ps.length} ชิ้นจาก ${name} (${from}) — ไฟล์ไม่มีตะเข็บและวัสดุ ต้องเย็บขอบและเลือกวัสดุเอง · ตรวจขนาดเทียบของจริงอย่างน้อย 1 ชิ้น · กดย้อนกลับ (Ctrl+Z) ได้`, `Imported ${ps.length} pieces from ${name} (${from}) — no seams or materials in the file; sew edges and pick materials · check one size against the original · Undo with Ctrl+Z`));
+        }} />}
       {photo && <PhotoModal open onClose={() => setPhoto(false)}
         materials={props.materials} onMaterialCreated={props.onMaterialCreated}
         onPieces={(pieces, aiSeams) => {

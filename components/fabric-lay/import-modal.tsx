@@ -1,12 +1,13 @@
 "use client";
 /**
  * ✂️ โยนไฟล์แพทเทิร์น → เลือกชิ้นบนภาพไฟล์ + เช็กขนาด ก่อนเพิ่มเข้าแบบตัด (เจ้าของขอ 2026-11-30 · รอบ 2 "เลือกเองบนภาพ")
- *   อ่านได้: .ai (บันทึกแบบ PDF Compatible) · .pdf (ทุกหน้า สูงสุด 10) · .dxf (AAMA/ASTM จาก CLO3D หรือเส้นล้วน) · .svg
+ *   อ่านได้: .ai (บันทึกแบบ PDF Compatible · .ai รุ่นเก่าแปลงผ่าน Ghostscript ให้เอง) · .eps · .pdf (ทุกหน้า สูงสุด 10) · .dxf (AAMA/ASTM จาก CLO3D หรือเส้นล้วน) · .svg
+ *     .eps / .ai รุ่นเก่า → lib/eps-convert (Ghostscript ในเบราว์เซอร์ · โหลด ~16MB ครั้งแรก) → PDF → ทางเดียวกับ .pdf
  *     .ai/.pdf → lib/pdf-to-svg (MuPDF · โหลดตอนใช้) → lib/pattern-shape parseSvgShapes (ได้รูปปิด + เส้นเปิด) · .dxf → lib/pattern-dxf-import
  *   ภาพไฟล์ทั้งแผ่น: กดที่ชิ้นเพื่อเลือก/เอาออก · ลากกรอบ (เมาส์) = เลือก/เอาออกหลายชิ้น · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว/ปุ่ม = ซูม (useCanvasZoom)
  *   รูปที่อยู่ในชิ้นที่เลือก (ช่องสอดหู · รูหมุด) = รูเจาะของชิ้นนั้นให้เอง · เส้นเปิดในชิ้น (เส้นพับ/เส้นกลาง) = เส้นใน (piece.inner)
  *   ขนาดอ่านจากไฟล์ (1:1) · ปรับ % ทั้งไฟล์ · "วัดเส้นจริง 1 ชิ้น" · แก้ทีละชิ้น · ชื่อชิ้นเลือก/พิมพ์ · ส่วนของกระเป๋าเดาจากชื่อแล้วจากรูปทรง
- * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่ม "โยนไฟล์")
+ * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่ม "โยนไฟล์") · components/pattern-studio/import-file-modal (ปุ่ม "นำเข้าไฟล์" ในเครื่องมือวาดชิ้น)
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ERPModal } from "@/components/modal";
@@ -34,7 +35,7 @@ const SMALL = 3;          // ด้านยาวไม่ถึง 3 ซม. =
 const PAGE_GAP = 6;       // ซม. ระหว่างหน้า (PDF หลายหน้า วางเรียงลงล่าง)
 const DXF_UNITS: { key: DxfUnit; th: string }[] = [{ key: "mm", th: "มิลลิเมตร" }, { key: "cm", th: "เซนติเมตร" }, { key: "inch", th: "นิ้ว" }];
 const extOf = (f: File) => f.name.split(".").pop()?.toLowerCase() ?? "";
-export const IMPORT_EXTS = ["ai", "pdf", "dxf", "svg"];
+export const IMPORT_EXTS = ["ai", "eps", "pdf", "dxf", "svg"];
 
 type RawPage = { pieces: { shape: Shape; holes: Shape[]; name?: string; count?: number; allow?: number }[]; lines: Pt[][] };
 
@@ -55,18 +56,23 @@ async function readPages(file: File, unit: DxfUnit | null): Promise<{ pages: Raw
     const r = parseSvgShapes(await file.text());
     return { pages: [{ pieces: r?.pieces ?? [], lines: r?.lines ?? [] }], dxf: null };
   }
-  if (ext === "ai" || ext === "pdf") {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+  if (ext === "ai" || ext === "pdf" || ext === "eps") {
+    const raw = new Uint8Array(await file.arrayBuffer());
     const { pdfPagesToSvg } = await import("@/lib/pdf-to-svg");
+    const viaGs = async () => { const { epsToPdf } = await import("@/lib/eps-convert"); return pdfPagesToSvg(await epsToPdf(raw), 10); };
     let svgs;
-    try { svgs = await pdfPagesToSvg(bytes, 10); }
+    try { svgs = ext === "eps" ? await viaGs() : await pdfPagesToSvg(raw, 10); }
     catch (e) {
-      const m = e instanceof Error ? e.message : "";
-      throw new Error(m.startsWith("โหลดตัวแปลง") ? m : ext === "ai" ? "เปิดไฟล์ .ai นี้ไม่ได้ — ใน Illustrator ให้ Save As แล้วติ๊ก \"Create PDF Compatible File\" หรือส่งออกเป็น PDF/SVG" : "เปิดไฟล์ PDF นี้ไม่ได้ — ไฟล์อาจเสียหรือมีรหัสผ่าน");
+      let m = e instanceof Error ? e.message : "";
+      // .ai รุ่นเก่า (ไม่ได้ติ๊ก PDF Compatible) = ไฟล์ PostScript → ลองแปลงผ่าน Ghostscript อีกทาง
+      if (ext === "ai" && !m.startsWith("โหลดตัวแปลง")) {
+        try { svgs = await viaGs(); } catch (e2) { m = e2 instanceof Error && e2.message.startsWith("โหลดตัวแปลง") ? e2.message : ""; }
+      }
+      if (!svgs) throw new Error(m.startsWith("โหลดตัวแปลง") ? m : ext === "ai" ? "เปิดไฟล์ .ai นี้ไม่ได้ — ใน Illustrator ให้ Save As แล้วติ๊ก \"Create PDF Compatible File\" หรือส่งออกเป็น PDF/SVG" : ext === "eps" ? "เปิดไฟล์ .eps นี้ไม่ได้ — ลองส่งออกจาก Illustrator เป็น PDF หรือ SVG" : "เปิดไฟล์ PDF นี้ไม่ได้ — ไฟล์อาจเสียหรือมีรหัสผ่าน");
     }
     return { pages: svgs.map((pg) => { const r = parseSvgShapes(pg.svg); return { pieces: r?.pieces ?? [], lines: r?.lines ?? [] }; }), dxf: null };
   }
-  throw new Error("รองรับไฟล์ AI · PDF · DXF · SVG");
+  throw new Error("รองรับไฟล์ AI · EPS · PDF · DXF · SVG");
 }
 
 /** รวมทุกหน้าเป็นแผ่นเดียว (เรียงลงล่าง) + หาว่ารูปไหนอยู่ในรูปไหน + เดาชื่อ/ส่วน */
@@ -143,8 +149,9 @@ function piecesOf(data: Data, sel: Set<string>) {
   return order.map((it) => ({ it, holes: [...it.holes, ...(holes.get(it.id) ?? [])], inner: inner.get(it.id) ?? [] }));
 }
 
-export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose, onImport }: {
+export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose, onImport, into }: {
   file: File | null; sizeLabel: string; takenBodies: number;
+  /** ข้อความปลายทาง (ไม่ส่ง = "ไซส์ {sizeLabel}") เช่น "กระดานวาดชิ้น" */ into?: string;
   /** เพิ่มได้อีกกี่ชิ้น (เพดานต่อแบบตัด) */ room: number;
   onClose: () => void; onImport: (ps: LayPiece[]) => void;
 }) {
@@ -247,17 +254,18 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   };
 
   const title = file ? `เลือกชิ้นจาก ${file.name}` : "เลือกชิ้น";
+  const dest = into ?? `ไซส์ ${sizeLabel}`;
   const sw = data ? Math.max(data.W, data.H) / 500 : 0.1;
   const drawOrder = data ? [...data.items].sort((a, b) => b.area - a.area) : [];
   const holeIds = new Set(data ? data.items.filter((it) => !sel.has(it.id) && !it.frame && it.parent && sel.has(it.parent)).map((it) => it.id) : []);
   return (
     <ERPModal open={!!file} onClose={onClose} title={title} size="xl"
-      description={`เพิ่มเข้าไซส์ ${sizeLabel} · กดที่ชิ้นบนภาพเพื่อเลือก/เอาออก · รูข้างในชิ้น = รูเจาะของชิ้นนั้นให้เอง · เส้นแดง = เส้นพับ/เส้นใน`}
+      description={`เพิ่มเข้า${dest} · กดที่ชิ้นบนภาพเพื่อเลือก/เอาออก · รูข้างในชิ้น = รูเจาะของชิ้นนั้นให้เอง · เส้นแดง = เส้นพับ/เส้นใน`}
       footer={<div className="flex w-full flex-wrap items-center justify-between gap-2">
         <span className={`text-xs ${over ? "text-rose-600" : "text-slate-500"}`}>{over ? `แบบตัดนี้เพิ่มได้อีก ${room} ชิ้น — เอาออกบ้าง` : `เลือก ${rows.length} ชิ้น`}</span>
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm hover:bg-slate-50">ยกเลิก</button>
-          <button type="button" disabled={!rows.length || over} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">เพิ่ม {rows.length} ชิ้นเข้าไซส์ {sizeLabel}</button>
+          <button type="button" disabled={!rows.length || over} onClick={confirm} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">เพิ่ม {rows.length} ชิ้นเข้า{dest}</button>
         </div>
       </div>}>
       {err ? <ErrorState title={err} onRetry={file ? () => void load(file, data?.dxf?.unit ?? null) : undefined} /> : !data ? <LoadingState label={file && ["ai", "pdf"].includes(extOf(file)) ? "กำลังอ่านเส้นจากไฟล์ (ครั้งแรกโหลดตัวแปลง ~10MB)…" : "กำลังอ่านไฟล์…"} /> : (

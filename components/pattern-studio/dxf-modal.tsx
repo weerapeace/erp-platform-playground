@@ -36,8 +36,9 @@ export type DxfPlan = {
 
 const TOL_STEPS = [0.05, 0.1, 0.2, 0.5];
 
-export function DxfModal({ open, onClose, onInsert, tol = 0.05 }: {
+export function DxfModal({ open, onClose, onInsert, tol = 0.05, initialFile }: {
   open: boolean;
+  /** ไฟล์ที่เลือกมาแล้ว (จากป๊อป "นำเข้าไฟล์") — เปิดมาอ่านให้เลย */ initialFile?: File | null;
   /** ค่าคลาดตะเข็บตอนนี้ของแพทเทิร์น (ซม.) */ tol?: number;
   onClose: () => void;
   /** วางชิ้นลงกระดาน (ชิ้นอยู่ในพิกัดของไฟล์ ซม. · at = มุมซ้ายบนของแต่ละชิ้น) + ผลหน้าตรวจ (ไฟล์ 2 ชิ้นขึ้นไป) */
@@ -113,6 +114,8 @@ export function DxfModal({ open, onClose, onInsert, tol = 0.05 }: {
     finally { setBusy(false); }
   };
   const drop = useFileDrop((files) => void load(files[0]), { disabled: busy });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && initialFile) void load(initialFile); }, [open, initialFile]);
 
   const place = () => {
     if (!ready || !shaped) return;

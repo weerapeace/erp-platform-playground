@@ -2863,7 +2863,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                 cutPiecesPerUnit={cutLaborSummary(cutRows).pieces} onChange={setOrderQty} />
 
               {costView === "draw" && board ? (
-                <PatternStudio key={`board-${costParent}-${board.nonce}`} readonly={!canEdit}
+                <PatternStudio key={`board-${costParent}-${board.nonce}`} readonly={!canEdit} skuCode={costParent || null}
                   initial={board.initial} initialRefs={board.refs} initialBasis={board.basis} initialSel={board.sel}
                   materials={priceItems.map((p) => ({ id: p.id, name: p.name, sub: p.group_name }))}
                   refPicker={form.id ? (pick) => <SheetImagePicker sheetId={form.id!} usedKeys={new Set<string>()} onPick={(im) => pick({ url: im.url, label: im.source_label })} /> : undefined}

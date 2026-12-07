@@ -595,7 +595,7 @@ export default function BomWorkspacePage() {
                   </div>
                 )}
               </div>
-              <BomLineEditor lines={form.lines} onChange={(lines) => patchForm({ lines })} readonly={!canEdit} sizes={form.sizes.map((s) => s.label)} />
+              <BomLineEditor lines={form.lines} onChange={(lines) => patchForm({ lines })} readonly={!canEdit} sizes={form.sizes.map((s) => s.label)} skuCode={form.product_sku || null} />
             </section>
 
             <section id="bom-sec-size" className="scroll-mt-14 pt-3 border-t border-slate-100">
