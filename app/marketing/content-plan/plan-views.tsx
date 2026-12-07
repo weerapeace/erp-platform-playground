@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * มุมมองของหน้าวางแผนคอนเทนต์: การ์ด · สัปดาห์ (แถว = ช่องทาง) · เดือน · บอร์ดตามขั้น · กล่องไอเดียยังไม่ลงวัน
+ * มุมมองของหน้าวางแผนคอนเทนต์: การ์ด · สัปดาห์ (แถว = ช่องทาง) · บอร์ดตามขั้น · กล่องไอเดียยังไม่ลงวัน (มุมมองเดือน = ปฏิทินกลาง ScheduleBoard ใน view.tsx)
  * ลากการ์ด (HTML5 drag) → วางช่องวัน = เปลี่ยนวัน (คงเวลาเดิม) · วางกล่องไอเดีย = เอาวันออก · วางคอลัมน์บอร์ด = เปลี่ยนขั้น
  */
 import { useState, type DragEvent, type ReactNode } from "react";
@@ -10,7 +10,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { POST_TYPES, splitPostTypes, type ContentItem } from "@/app/tasks/data";
 import { labelName, type MarketingSkuLabel } from "@/lib/marketing/sku-list";
 import {
-  PLAN_STAGES, STAGE_META, GOAL_META, stageOf, dateKeyOf, timeOf, addDays, localDateKey, parseDateKey, dowLabel, shortThaiDate,
+  PLAN_STAGES, STAGE_META, GOAL_META, stageOf, dateKeyOf, timeOf, addDays, localDateKey, dowLabel, shortThaiDate,
   placementLabelsFor, type PlanStage, type PlacementType,
 } from "@/lib/marketing/content-plan";
 import type { PlatformOpt } from "./plan-modal";
@@ -156,37 +156,6 @@ function DayCell({ today, items, pillarOf, canEdit, onOpen, onAdd, onDrop, label
         <button type="button" onClick={onAdd} title={t("เพิ่มไอเดียลงช่องนี้", "Add an idea to this cell")}
           className="w-full rounded-md border border-dashed border-transparent py-0.5 text-[11px] text-slate-300 hover:border-slate-300 hover:text-slate-500 group-hover/cell:text-slate-400 max-sm:text-slate-400">＋</button>
       )}
-    </div>
-  );
-}
-
-// ── เดือน ──
-export function MonthView({ ym, items, pillarOf, canEdit, onOpen, onAdd, onMove }: {
-  ym: string; items: ContentItem[]; pillarOf: (c: ContentItem) => MarketingSkuLabel | undefined;
-  canEdit: boolean; onOpen: (c: ContentItem) => void; onAdd: (date: string, platform: string | null) => void;
-  onMove: (id: string, date: string | null, platform: string | null) => void;
-}) {
-  const t = useT();
-  const first = parseDateKey(`${ym}-01`);
-  const gridStart = addDays(`${ym}-01`, -((first.getDay() + 6) % 7));
-  const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
-  const today = localDateKey(new Date());
-  const byDay = new Map<string, ContentItem[]>();
-  for (const c of items) { const k = dateKeyOf(c.scheduled_at); if (k) (byDay.get(k) ?? byDay.set(k, []).get(k)!).push(c); }
-  return (
-    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-      <div className="grid min-w-[760px] grid-cols-7">
-        {[t("จ.", "Mon"), t("อ.", "Tue"), t("พ.", "Wed"), t("พฤ.", "Thu"), t("ศ.", "Fri"), t("ส.", "Sat"), t("อา.", "Sun")].map((d) => <div key={d} className="border-b border-slate-200 bg-slate-50 py-1.5 text-center text-xs text-slate-600">{d}</div>)}
-        {days.map((d) => {
-          const inMonth = d.startsWith(ym);
-          return (
-            <DayCell key={d} today={d === today} items={(byDay.get(d) ?? []).sort((a, b) => (a.scheduled_at ?? "").localeCompare(b.scheduled_at ?? ""))}
-              pillarOf={pillarOf} canEdit={canEdit} onOpen={onOpen} onAdd={() => onAdd(d, null)} onDrop={(id) => onMove(id, d, null)} minH="min-h-[6.5rem]">
-              <div className={`text-right text-[11px] ${d === today ? "font-bold text-blue-700" : inMonth ? "text-slate-500" : "text-slate-300"}`}>{parseDateKey(d).getDate()}</div>
-            </DayCell>
-          );
-        })}
-      </div>
     </div>
   );
 }

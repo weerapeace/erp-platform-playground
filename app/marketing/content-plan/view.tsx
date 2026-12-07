@@ -27,7 +27,9 @@ import { PlanModal, type PlatformOpt } from "./plan-modal";
 import { PlanSettingsModal, type PlanSettingsTab } from "./plan-settings-modal";
 import { TargetsPanel, GenerateModal } from "./plan-targets-slots";
 import { DEFAULT_PLACEMENTS, type PlanTarget, type PlacementType } from "@/lib/marketing/content-plan";
-import { WeekView, MonthView, BoardView, BacklogPanel } from "./plan-views";
+import { WeekView, BoardView, BacklogPanel, PlanCard } from "./plan-views";
+import { ScheduleBoard } from "@/components/schedule-board";
+import { useViewportLayout } from "@/components/device-view";
 import { RefreshPanel, useRefreshRules, refreshRuleLabel } from "./plan-refresh";
 import { refreshStatuses, bangkokDateKey, placementId, type RefreshStatus } from "@/lib/marketing/content-plan";
 import { Icon } from "@/components/icon";
@@ -132,6 +134,10 @@ export function ContentPlanView({ canCreate, canEdit, canPillars, embedded = fal
   const refresh = useMemo(() => refreshStatuses(refreshRules, live, bangkokDateKey(new Date())), [refreshRules, live]);
   const backlog = useMemo(() => filtered.filter((c) => !c.scheduled_at && stageOf(c) !== "published")
     .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")), [filtered]);
+  // มุมมองเดือน (ScheduleBoard): ลงวันแล้วทั้งหมด + ไอเดียยังไม่ลงวัน (ไม่รวมที่โพสต์แล้วแต่ไม่มีวัน — เหมือนกล่องไอเดียเดิม)
+  const monthItems = useMemo(() => filtered.filter((c) => c.scheduled_at || stageOf(c) !== "published")
+    .sort((a, b) => (a.scheduled_at ?? "").localeCompare(b.scheduled_at ?? "") || (b.updated_at ?? "").localeCompare(a.updated_at ?? "")), [filtered]);
+  const layout = useViewportLayout();
 
   // ช่วงที่ดูอยู่ → สรุปแนวคอนเทนต์ (ช่วยดูว่าแผนสมดุลไหม)
   const range = view === "week" ? [anchorWeek, addDays(anchorWeek, 6)]
@@ -165,7 +171,30 @@ export function ContentPlanView({ canCreate, canEdit, canPillars, embedded = fal
       toast.error(e instanceof Error ? e.message : t("ย้ายไม่สำเร็จ", "Couldn't move"));
     }
   };
-  const changeStage = async (id: string, stage: PlanStage) => {
+  // เลือกหลายใบในปฏิทินเดือน → เลื่อนทั้งชุด ±วัน (null = เอาวันออก) · แจ้งครั้งเดียว + ย้อนกลับได้
+  const setDates = async (list: { id: string; at: string | null; before: string | null }[]) => {
+    for (const x of list) patchLocal(x.id, { scheduled_at: x.at });
+    const res = await Promise.allSettled(list.map((x) => updateContent(x.id, { scheduled_at: x.at })));
+    const failed = list.filter((_, i) => res[i].status === "rejected");
+    for (const x of failed) patchLocal(x.id, { scheduled_at: x.before });
+    return list.length - failed.length;
+  };
+  const moveMany = async (list: ContentItem[], delta: number | null) => {
+    const ch = list.map((c) => {
+      const k = dateKeyOf(c.scheduled_at);
+      const at = delta === null || !k ? null : toScheduledIso(addDays(k, delta), timeOf(c.scheduled_at));
+      return { id: c.id, at, before: c.scheduled_at };
+    }).filter((x) => x.at !== x.before);
+    if (!ch.length) return;
+    const ok = await setDates(ch);
+    if (ok < ch.length) toast.error(t(`ย้ายไม่สำเร็จ ${ch.length - ok} ใบ`, `${ch.length - ok} couldn't be moved`));
+    if (!ok) return;
+    toast.undo(t(`ย้ายแล้ว ${ok} ใบ`, `Moved ${ok}`), async () => {
+      const back = await setDates(ch.map((x) => ({ id: x.id, at: x.before, before: x.at })));
+      if (back < ch.length) toast.error(t("ย้อนกลับไม่ครบ ลองรีเฟรช", "Undo incomplete — try refreshing"));
+    });
+  };
+  const changeStage =async (id: string, stage: PlanStage) => {
     const c = items?.find((x) => x.id === id);
     if (!c || stageOf(c) === stage) return;
     if (stage === "making") {
@@ -260,7 +289,7 @@ export function ContentPlanView({ canCreate, canEdit, canPillars, embedded = fal
                   <button key={v} type="button" onClick={() => pickView(v)} aria-pressed={view === v} className={seg(view === v)}>{t}</button>
                 ))}
               </div>
-              {view !== "board" && (
+              {view === "week" && (
                 <div className="flex items-center gap-1">
                   <button type="button" onClick={() => shift(-1)} className={navBtn} aria-label={t("ก่อนหน้า", "Previous")}>‹</button>
                   <button type="button" onClick={goToday} className={navBtn}>{t("วันนี้", "Today")}</button>
@@ -310,21 +339,36 @@ export function ContentPlanView({ canCreate, canEdit, canPillars, embedded = fal
 
             {view === "board" ? (
               <BoardView items={filtered} pillarOf={pillarOf} canEdit={canEdit} onOpen={openItem} onStage={(id, s) => void changeStage(id, s)} />
+            ) : view === "month" ? (
+              // เดือน = ปฏิทินกลาง ScheduleBoard (กล่องไอเดียยังไม่ลงวัน · ลากวาง · +N · วันหยุด · พิมพ์ · เลือกหลายใบเลื่อนวัน)
+              <ScheduleBoard<ContentItem>
+                items={monthItems}
+                layout={layout}
+                maxPerDay={3}
+                backlogTitle={t("💡 ไอเดียยังไม่ลงวัน", "💡 Unscheduled ideas")}
+                printTitle={t("แผนคอนเทนต์", "Content plan")}
+                getDate={(c) => dateKeyOf(c.scheduled_at)}
+                onSchedule={(c, d) => { if (canEdit) void move(c.id, d, null); else toast.warning(t("คุณไม่มีสิทธิ์ย้ายวัน", "You can't change dates")); }}
+                onScheduleMany={canEdit ? (list, delta) => void moveMany(list, delta) : undefined}
+                onAddOnDay={canCreate ? (d) => openNew(d) : undefined}
+                onMonthChange={(y, m) => setAnchorMonth(`${y}-${String(m + 1).padStart(2, "0")}`)}
+                getDotColor={(c) => pillarOf(c)?.color ?? "#94a3b8"}
+                hint={canEdit ? t("ลากการ์ดไปวางวันอื่นเพื่อเปลี่ยนวัน (เวลาเดิมคงไว้) · ลากเข้ากล่องไอเดีย = เอาวันออก · กด ＋ ในช่องวันเพื่อเพิ่มไอเดีย", "Drag a card to another day to change its date (time is kept) · drop it in the idea box to remove the date · press ＋ on a day to add an idea") : undefined}
+                renderChip={(c) => <PlanCard item={c} pillar={pillarOf(c)} compact canEdit={false} onOpen={openItem} />}
+                renderCard={(c) => <PlanCard item={c} pillar={pillarOf(c)} showDate canEdit={false} onOpen={openItem} />}
+              />
             ) : (
               <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
                 <div className="min-w-0">
-                  {view === "week"
-                    ? <WeekView start={anchorWeek} items={filtered} platforms={rowPlatforms} allPlatforms={platforms} placementTypes={placementTypes} pillarOf={pillarOf} canEdit={canEdit}
-                        onOpen={openItem} onAdd={(d, p) => openNew(d, p)} onMove={(id, d, p) => void move(id, d, p)} />
-                    : <MonthView ym={anchorMonth} items={filtered} pillarOf={pillarOf} canEdit={canEdit}
-                        onOpen={openItem} onAdd={(d) => openNew(d)} onMove={(id, d) => void move(id, d, null)} />}
+                  <WeekView start={anchorWeek} items={filtered} platforms={rowPlatforms} allPlatforms={platforms} placementTypes={placementTypes} pillarOf={pillarOf} canEdit={canEdit}
+                    onOpen={openItem} onAdd={(d, p) => openNew(d, p)} onMove={(id, d, p) => void move(id, d, p)} />
                 </div>
                 <BacklogPanel items={backlog} pillarOf={pillarOf} canEdit={canEdit} onOpen={openItem} onAdd={() => openNew()}
                   onDrop={(id) => void move(id, null, null)} />
               </div>
             )}
             {view === "week" && brandFiltered && <p className="text-xs text-slate-400">{t(`แสดงเฉพาะช่องทางที่แบรนด์นี้ลง (${rowPlatforms.length}) · ปรับได้ที่ ⚙️ ตั้งค่า → ช่องทาง → ตั้งค่าต่อแบรนด์`, `Showing only channels this brand posts to (${rowPlatforms.length}) · change in ⚙️ Settings → Channels → Per-brand settings`)}</p>}
-            {canEdit && view !== "board" && <p className="text-xs text-slate-400">{t("ลากการ์ดไปวางช่องวันเพื่อเปลี่ยนวัน (เวลาเดิมคงไว้) · ลากกลับกล่องไอเดีย = เอาวันออก · กด ＋ ในช่องเพื่อเพิ่มไอเดียลงวันนั้น", "Drag a card onto a day to change its date (time is kept) · drag back to the idea box to remove the date · press ＋ in a cell to add an idea on that day")}</p>}
+            {canEdit && view === "week" && <p className="text-xs text-slate-400">{t("ลากการ์ดไปวางช่องวันเพื่อเปลี่ยนวัน (เวลาเดิมคงไว้) · ลากกลับกล่องไอเดีย = เอาวันออก · กด ＋ ในช่องเพื่อเพิ่มไอเดียลงวันนั้น", "Drag a card onto a day to change its date (time is kept) · drag back to the idea box to remove the date · press ＋ in a cell to add an idea on that day")}</p>}
           </>
         )}
       </div>
