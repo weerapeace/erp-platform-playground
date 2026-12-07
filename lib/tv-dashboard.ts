@@ -278,7 +278,7 @@ export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayo
 
 export const TV_SETTINGS_KEY = "tv_kiosk_settings";
 /** anim = ระดับแอนิเมชันเฉพาะจอนี้ (ไม่ใส่ = ตามค่าหลัก look.mode) · pop = เหตุการณ์ที่เด้งจอแจ้งเตือน (ไม่ใส่ = ค่าเริ่มต้น) */
-export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode; pop?: TvPopEvent[] };
+export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode; pop?: TvPopEvent[]; look?: TvLookOverride };
 
 // ── จอแจ้งเตือนเด้ง (เจ้าของเลือก 2026-12-07 รอบ 2) ──
 export type TvPopEvent = "new" | "done" | "late" | "alert";
@@ -364,6 +364,33 @@ export const DEFAULT_TV_LOOK: TvLook = {
   theme: "digital", mode: "full", seconds: true, countUp: true, images: true, bigImages: true,
   scroll: true, pulse: true, bars: true, ticker: true, scan: true, grid: true, qr: true,
 };
+/** สวิตช์เปิด-ปิดทีละอย่าง (ป้ายใช้ร่วม: แท็บหน้าตาจอ + แผงแอนิเมชันในหน้าจัดจอ) */
+export type TvLookToggle = Exclude<keyof TvLook, "theme" | "mode">;
+export const TV_LOOK_TOGGLES: [TvLookToggle, string][] = [
+  ["seconds", "นาฬิกามีวินาที (โคลอนกะพริบ)"],
+  ["countUp", "ตัวเลขวิ่งนับขึ้น/ลง เมื่อข้อมูลเปลี่ยน"],
+  ["images", "รูปสินค้าในแถวตาราง (ไม่มีรูป = ไอคอนกล่อง)"],
+  ["bigImages", "รูปสินค้าใหญ่ขึ้น (เห็นชัดจากไกล แต่แถวต่อจอลดลง)"],
+  ["scroll", "รายการเลื่อนขึ้นเองวนไป เมื่องานเกินกล่อง (สูงสุด 30)"],
+  ["pulse", "กล่องสีแดงกะพริบขอบ"],
+  ["bars", "แถบความคืบหน้าใต้แถว"],
+  ["ticker", "แถบข่าววิ่งบนหัวจอ (งานเลยกำหนดของจอนั้น)"],
+  ["scan", "เส้นสแกนวิ่งผ่านจอ (กินเครื่องนิดหน่อย)"],
+  ["grid", "พื้นหลังตารางเส้นขยับ (กินเครื่องนิดหน่อย)"],
+  ["qr", "QR บนจอ (หัวจอ = หน้าสถานะแผนก · จอเด้ง = เปิดงานนั้น)"],
+];
+/** ค่าเฉพาะจอ (ว่าง = ตามค่าหลัก) */
+export type TvLookOverride = Partial<Record<TvLookToggle, boolean>>;
+function cleanLookOverride(v: unknown): TvLookOverride | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const out: TvLookOverride = {};
+  for (const [k] of TV_LOOK_TOGGLES) if (typeof o[k] === "boolean") out[k] = o[k] as boolean;
+  return Object.keys(out).length ? out : undefined;
+}
+/** ค่าหลัก + ค่าเฉพาะจอ */
+export const mergeLook = (look: TvLook, own?: TvLookOverride | null): TvLook => (own ? { ...look, ...own } : look);
+
 /** สิ่งที่จอจะทำจริง (รวมระดับแอนิเมชันของจอนั้นแล้ว) — motion=false = ไม่มีอะไรขยับ */
 export type TvLookFlags = Omit<TvLook, "mode"> & { motion: boolean };
 export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFlags {
@@ -377,8 +404,8 @@ export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFla
 }
 /** ระดับแอนิเมชันของจอแผนกนี้ (ค่าเฉพาะจอ → ค่าหลัก) */
 export function lookForDept(s: TvSettings, dept: DeptKey | null | undefined): TvLookFlags {
-  const own = dept ? s.playlist.find((p) => p.dept === dept)?.anim : undefined;
-  return lookFlags(s.look, own ?? s.look.mode);
+  const p = dept ? s.playlist.find((x) => x.dept === dept) : undefined;
+  return lookFlags(mergeLook(s.look, p?.look), p?.anim ?? s.look.mode);
 }
 /** หน้าแก้ layout: หน้าตาเหมือนทีวี แต่นิ่ง (ลากวางได้สบายตา) */
 export const editorLook = (look: TvLook | null | undefined): TvLookFlags => lookFlags(look ?? DEFAULT_TV_LOOK, "off");
@@ -443,7 +470,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     seen.add(dept);
     const anim = animOf(p.anim);
     const pop = cleanPop(p.pop);
-    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}), ...(pop ? { pop } : {}) });
+    const look = cleanLookOverride(p.look);
+    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}), ...(pop ? { pop } : {}), ...(look ? { look } : {}) });
   }
   for (const dd of DEPARTMENTS) if (!seen.has(dd.key)) playlist.push({ dept: dd.key, seconds: 30, on: !Array.isArray(o.playlist) && d.playlist.some((x) => x.dept === dd.key) });
   if (!Array.isArray(o.playlist)) playlist.sort((a, b) => idxOr(d.playlist, a.dept) - idxOr(d.playlist, b.dept));

@@ -23,7 +23,7 @@ import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SOUND_KINDS, activeAnnounce, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SOUND_KINDS, activeAnnounce, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "preview";
@@ -329,19 +329,7 @@ export default function TvAdminPage() {
                 <p className="text-xs text-slate-500">ประหยัดเครื่อง = ไม่มีเส้นสแกนกับพื้นหลังขยับ (สองอย่างที่กินเครื่องสุด) · ปิด = จอนิ่งทั้งหมด แต่ยังมีรูปสินค้าและแถบข่าว (แบบข้อความนิ่ง)</p>
               </Section>
               <Section title="เลือกทีละอย่าง">
-                {([
-                  ["seconds", "นาฬิกามีวินาที (โคลอนกะพริบ)"],
-                  ["countUp", "ตัวเลขวิ่งนับขึ้น/ลง เมื่อข้อมูลเปลี่ยน"],
-                  ["images", "รูปสินค้าในแถวตาราง (ไม่มีรูป = ไอคอนกล่อง)"],
-                  ["bigImages", "รูปสินค้าใหญ่ขึ้น (เห็นชัดจากไกล แต่แถวต่อจอลดลง)"],
-                  ["scroll", "รายการเลื่อนขึ้นเองวนไป เมื่องานเกินกล่อง (เห็นครบทุกแถว สูงสุด 30)"],
-                  ["pulse", "กล่องสีแดงกะพริบขอบ"],
-                  ["bars", "แถบความคืบหน้าใต้แถว"],
-                  ["ticker", "แถบข่าววิ่งบนหัวจอ (งานเลยกำหนดของจอนั้น)"],
-                  ["scan", "เส้นสแกนวิ่งผ่านจอ (กินเครื่องนิดหน่อย)"],
-                  ["grid", "พื้นหลังตารางเส้นขยับ (กินเครื่องนิดหน่อย)"],
-                  ["qr", "QR บนจอ (มุมหัวจอ = เปิดหน้าสถานะแผนก · บนจอเด้ง = เปิดงานนั้นในมือถือ)"],
-                ] as [keyof TvLook, string][]).map(([k, label]) => (
+                {TV_LOOK_TOGGLES.map(([k, label]) => (
                   <label key={k} className={`flex items-center gap-2 text-sm ${k === "bigImages" && !draft.look.images ? "opacity-50" : ""}`}>
                     <input type="checkbox" checked={draft.look[k] === true} disabled={k === "bigImages" && !draft.look.images} onChange={(e) => setLook({ [k]: e.target.checked } as Partial<TvLook>)} />{label}
                   </label>

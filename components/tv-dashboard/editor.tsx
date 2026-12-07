@@ -23,8 +23,11 @@ import {
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
 } from "@/lib/tv-dashboard";
 import type { TvFeed } from "@/lib/tv-dashboard-server";
-import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
-import { editorLook, type TvLook } from "@/lib/tv-dashboard";
+import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, GridLayer, ScanLayer, tickerTextOf, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
+import { DEFAULT_TV_LOOK, TV_ANIM_LABEL, TV_LOOK_TOGGLES, lookFlags, mergeLook, type TvAnimMode, type TvLook, type TvLookToggle, type TvSettings } from "@/lib/tv-dashboard";
+import { TvPopCard, type TvPopItem } from "./overlays";
+import { playTvSound } from "./tv-sound";
+import { absoluteUrl } from "@/lib/app-url";
 
 type Version = { id: string; version: number; layout: TvLayout; published_by: string | null; published_at: string; note: string | null };
 type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version: number; published_at: string | null; published_by: string | null; versions: Version[] };
@@ -52,10 +55,52 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [busy, setBusy] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  /** ▶ ดูแอนิเมชัน (ค่าเริ่ม = หยุด จัดวางง่าย) · แผงตั้งค่าแอนิเมชัน · ค่าตั้งทีวี (ที่บันทึก + ร่างที่กำลังลอง) */
+  const [playAnim, setPlayAnim] = useState(false);
+  const [animPanel, setAnimPanel] = useState(false);
+  const [tvSet, setTvSet] = useState<TvSettings | null>(null);
+  const [animDraft, setAnimDraft] = useState<TvSettings | null>(null);
+  const [demoPop, setDemoPop] = useState<TvPopItem | null>(null);
   const dirty = !same(layout, saved);
+  const animDirty = !!tvSet && !!animDraft && JSON.stringify(tvSet) !== JSON.stringify(animDraft);
   const def = deptByKey(dept)!;
 
-  useEffect(() => { const t = setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), playAnim ? 1000 : 30_000); return () => clearInterval(t); }, [playAnim]);
+  useEffect(() => { if (!demoPop) return; const t = setTimeout(() => setDemoPop(null), (animDraft?.popup.seconds ?? 8) * 1000); return () => clearTimeout(t); }, [demoPop, animDraft]);
+
+  // ค่าตั้งทีวี (ใช้ชุดเดียวกับหน้า /admin/tv แท็บ หน้าตาจอ)
+  const loadTvSet = useCallback(async () => {
+    const r = await apiFetch("/api/tv/admin", { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.settings) { setTvSet(j.settings); setAnimDraft(j.settings); }
+  }, []);
+  useEffect(() => { void loadTvSet(); }, [loadTvSet]);
+
+  /** หน้าตาของจอนี้: ร่างค่าตั้ง (เห็นผลทันทีก่อนบันทึก) · กด ▶ = ขยับเหมือนทีวี · ไม่กด = นิ่ง */
+  const own = animDraft?.playlist.find((p) => p.dept === dept);
+  const baseLook: TvLook = mergeLook(animDraft?.look ?? lookSet ?? DEFAULT_TV_LOOK, own?.look);
+  const shownLook = lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off");
+
+  const saveAnim = async (): Promise<boolean> => {
+    if (!animDraft || !tvSet) return false;
+    const before = tvSet;
+    const r = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: animDraft }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return false; }
+    setTvSet(j.settings); setAnimDraft(j.settings); setLookSet(j.settings.look);
+    toast.undo("บันทึกแอนิเมชันแล้ว (ทีวีเปลี่ยนภายใน 1 นาที)", async () => {
+      const rr = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: before }) });
+      const jj = await rr.json().catch(() => ({}));
+      if (rr.ok) { setTvSet(jj.settings); setAnimDraft(jj.settings); setLookSet(jj.settings.look); }
+    });
+    return true;
+  };
+
+  const tryPop = () => {
+    const row = summary?.cards.find((c) => c.hasData && c.rows.length)?.rows[0] ?? null;
+    setDemoPop({ id: `demo${Date.now()}`, kind: "new", dept, deptLabel: def.label, deptIcon: def.icon, row, text: row ? undefined : "ตัวอย่างจอแจ้งเตือน" });
+    playTvSound("new", dept, animDraft?.sound.volume ?? 60);
+  };
 
   // ── โหลด layout + ข้อมูลจริงของแผนก ──
   const load = useCallback(async (d: DeptKey) => {
@@ -82,11 +127,11 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
   // เตือนก่อนปิดหน้า ถ้ายังไม่บันทึก
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !animDirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
+  }, [dirty, animDirty]);
 
   // ── แก้ + ย้อนกลับ ──
   const commit = useCallback((next: TvLayout) => {
@@ -312,6 +357,15 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
           <button type="button" onClick={() => setTvLook((v) => !v)} className={`rounded-lg border px-3 py-2 text-sm ${tvLook ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white"}`}>
             <Icon value="i:device-tv" size={16} className="mr-1" />ดูแบบทีวี
           </button>
+          <button type="button" onClick={() => setPlayAnim((v) => !v)} title="ให้จอขยับเหมือนทีวีจริง (ยังลากวางได้)" className={`rounded-lg border px-3 py-2 text-sm ${playAnim ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white"}`}>
+            <Icon value={playAnim ? "i:player-pause" : "i:player-play"} size={16} className="mr-1" />{playAnim ? "หยุดแอนิเมชัน" : "ดูแอนิเมชัน"}
+          </button>
+          <button type="button" onClick={() => { setAnimPanel((v) => !v); if (!animPanel) setPlayAnim(true); }} className={`rounded-lg border px-3 py-2 text-sm ${animPanel ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white"}`}>
+            <Icon value="i:adjustments" size={16} className="mr-1" />แอนิเมชัน{animDirty ? " •" : ""}
+          </button>
+          <button type="button" onClick={tryPop} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+            <Icon value="i:bell" size={16} className="mr-1" />ลองจอเด้ง
+          </button>
           <Menu label="เพิ่มเติม" icon="i:settings" items={[
             { label: "ใช้แม่แบบตั้งต้น", icon: "i:refresh", onClick: useTemplate },
             ...DEPARTMENTS.filter((d) => d.key !== dept).map((d) => ({ label: `คัดลอกจาก "${d.label}"`, icon: "i:copy", onClick: () => void copyFrom(d.key) })),
@@ -368,11 +422,13 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
         <div className={`${tvLook ? "lg:col-span-3" : ""} min-w-0`}>
           <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-900 shadow-sm" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
             <TvStage onScale={setScale}>
-              <TvLookProvider look={editorLook(lookSet)}>
-              <div className="absolute inset-0" style={{ background: tvPageBg(editorLook(lookSet)) }} onPointerDown={() => setSel(null)}>
+              <TvLookProvider look={shownLook}>
+              <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
                 <TvLookStyles />
-                <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now} />
-                {!tvLook && <GridLines />}
+                {shownLook.grid && <GridLayer />}
+                <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
+                  ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                {!tvLook && !playAnim && <GridLines />}
                 {layout.widgets.map((w) => {
                   const live = drag?.id === w.id ? drag.cur : w;
                   const isSel = sel === w.id && !tvLook;
@@ -388,6 +444,12 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 })}
                 {!layout.widgets.length && (
                   <div className="absolute inset-0 flex items-center justify-center text-slate-500" style={{ top: HEAD_H, fontSize: 40 }}>จอว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม หรือ เพิ่มเติม › ใช้แม่แบบตั้งต้น</div>
+                )}
+                {shownLook.scan && <ScanLayer />}
+                {demoPop && (
+                  <div onPointerDown={(e) => { e.stopPropagation(); setDemoPop(null); }}>
+                    <TvPopCard item={demoPop} look={shownLook} qrUrl={shownLook.qr && demoPop.row?.href ? absoluteUrl(demoPop.row.href) : null} />
+                  </div>
                 )}
               </div>
               </TvLookProvider>
@@ -410,7 +472,10 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
         {/* แผงตั้งค่ากล่อง */}
         {!tvLook && (
           <div className="rounded-xl border border-slate-200 bg-white p-3 lg:self-start">
-            {!selected ? (
+            {animPanel ? (
+              <AnimPanel dept={dept} deptLabel={def.label} draft={animDraft} dirty={animDirty} onChange={setAnimDraft}
+                onReset={() => setAnimDraft(tvSet)} onSave={saveAnim} onClose={() => setAnimPanel(false)} />
+            ) : !selected ? (
               <div className="text-sm text-slate-500">
                 <div className="mb-1 font-semibold text-slate-700">ตั้งค่ากล่อง</div>
                 กดกล่องบนจอเพื่อแก้ชื่อ ข้อมูล สี และกฎสีแดง
@@ -660,6 +725,77 @@ function Pad({ label, onMove }: { label: string; onMove: (dx: number, dy: number
       <button type="button" className={b} onClick={() => onMove(-1, 0)} aria-label="ซ้าย">◀</button><span />
       <button type="button" className={b} onClick={() => onMove(1, 0)} aria-label="ขวา">▶</button>
       <span /><button type="button" className={b} onClick={() => onMove(0, 1)} aria-label="ลง">▼</button><span />
+    </div>
+  );
+}
+
+/** แผงแอนิเมชันในหน้าจัดจอ — ใช้ค่าตั้งชุดเดียวกับ /admin/tv แท็บ หน้าตาจอ · ติ๊กแล้วจอเปลี่ยนทันที (ยังไม่บันทึก) */
+function AnimPanel({ dept, deptLabel, draft, dirty, onChange, onReset, onSave, onClose }: {
+  dept: DeptKey; deptLabel: string; draft: TvSettings | null; dirty: boolean;
+  onChange: (s: TvSettings) => void; onReset: () => void; onSave: () => Promise<boolean>; onClose: () => void;
+}) {
+  if (!draft) return <div className="text-sm text-slate-500">กำลังโหลดค่าตั้งทีวี…</div>;
+  const i = draft.playlist.findIndex((p) => p.dept === dept);
+  const own = i >= 0 ? draft.playlist[i] : null;
+  const setLook = (patch: Partial<TvLook>) => onChange({ ...draft, look: { ...draft.look, ...patch } });
+  const setOwn = (patch: Partial<TvSettings["playlist"][number]>) => {
+    if (i < 0) return;
+    onChange({ ...draft, playlist: draft.playlist.map((p, k) => (k === i ? { ...p, ...patch } : p)) });
+  };
+  const setOwnToggle = (k: TvLookToggle, v: "" | "on" | "off") => {
+    const next = { ...(own?.look ?? {}) };
+    if (v === "") delete next[k]; else next[k] = v === "on";
+    setOwn({ look: Object.keys(next).length ? next : undefined });
+  };
+  const pill = (on: boolean) => `rounded-lg border px-2.5 py-1 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`;
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="flex items-center justify-between">
+        <div className="font-semibold text-slate-700">แอนิเมชันจอ {deptLabel}</div>
+        <button type="button" onClick={onClose} className="text-xs text-slate-500 hover:text-slate-800">ปิดแผง</button>
+      </div>
+      <div>
+        <div className="mb-1 text-xs text-slate-500">หน้าตา (ทุกจอ)</div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={pill(draft.look.theme === "digital")} onClick={() => setLook({ theme: "digital" })}>ดิจิทัลมืด</button>
+          <button type="button" className={pill(draft.look.theme === "classic")} onClick={() => setLook({ theme: "classic" })}>ขาวแบบเดิม</button>
+        </div>
+      </div>
+      <div>
+        <div className="mb-1 text-xs text-slate-500">ระดับแอนิเมชัน — ค่าหลัก (ทุกจอ)</div>
+        <div className="flex flex-wrap gap-1.5">
+          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <button key={m} type="button" className={pill(draft.look.mode === m)} onClick={() => setLook({ mode: m })}>{TV_ANIM_LABEL[m]}</button>)}
+        </div>
+        <div className="mb-1 mt-2 text-xs text-slate-500">ระดับแอนิเมชัน — จอนี้</div>
+        <select value={own?.anim ?? ""} onChange={(e) => setOwn({ anim: (e.target.value || undefined) as TvAnimMode | undefined })} className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+          <option value="">ตามค่าหลัก ({TV_ANIM_LABEL[draft.look.mode]})</option>
+          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>{TV_ANIM_LABEL[m]}</option>)}
+        </select>
+      </div>
+      <div>
+        <div className="mb-1 flex text-xs text-slate-500"><span className="flex-1">ทีละอย่าง</span><span className="w-12 text-center">ทุกจอ</span><span className="w-24 text-center">จอนี้</span></div>
+        <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {TV_LOOK_TOGGLES.map(([k, label]) => {
+            const ov = own?.look?.[k];
+            return (
+              <div key={k} className="flex items-center gap-1 px-2 py-1">
+                <span className="min-w-0 flex-1 truncate text-xs" title={label}>{label.split(" (")[0]}</span>
+                <span className="w-12 text-center"><input type="checkbox" aria-label={`${label} ทุกจอ`} checked={draft.look[k] === true} onChange={(e) => setLook({ [k]: e.target.checked } as Partial<TvLook>)} /></span>
+                <select aria-label={`${label} จอนี้`} value={ov === undefined ? "" : ov ? "on" : "off"} onChange={(e) => setOwnToggle(k, e.target.value as "" | "on" | "off")}
+                  className={`w-24 rounded border px-1 py-0.5 text-xs ${ov === undefined ? "border-slate-200 text-slate-500" : "border-blue-400 text-blue-800"}`}>
+                  <option value="">ตามทุกจอ</option><option value="on">เปิด</option><option value="off">ปิด</option>
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        {dirty && <span className="mr-auto text-xs text-amber-700">ลองอยู่ ยังไม่บันทึก</span>}
+        <button type="button" disabled={!dirty} onClick={onReset} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs disabled:opacity-40">คืนค่า</button>
+        <SaveButton onSave={async () => { await onSave(); }} disabled={!dirty} label="บันทึก" />
+      </div>
+      <div className="text-xs text-slate-400">ค่าชุดเดียวกับหน้า ตั้งค่าทีวี › หน้าตาจอ · บันทึกแล้วย้อนได้จากแจ้งผล</div>
     </div>
   );
 }

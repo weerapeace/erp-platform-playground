@@ -489,10 +489,10 @@ export function tickerTextOf(summary: DeptSummary | null): string | null {
 }
 
 /** ชั้นตกแต่งดิจิทัล — พื้นหลังตารางขยับ (ข้อเสนอ 11) ใต้กล่อง · เส้นสแกน (ข้อเสนอ 10) ทับกล่อง · ขยับด้วย transform (เบาเครื่อง) */
-function GridLayer() {
+export function GridLayer() {
   return <div className="pointer-events-none" style={{ position: "absolute", left: 0, top: HEAD_H, width: STAGE_W + 60, height: STAGE_H + 60, backgroundImage: "linear-gradient(rgba(56,189,248,0.07) 2px, transparent 2px), linear-gradient(90deg, rgba(56,189,248,0.07) 2px, transparent 2px)", backgroundSize: "60px 60px", animation: "tvGrid 8s linear infinite", willChange: "transform" }} />;
 }
-function ScanLayer() {
+export function ScanLayer() {
   return <div className="pointer-events-none" style={{ position: "absolute", left: 0, top: 0, width: STAGE_W, height: 200, background: "linear-gradient(to bottom, rgba(56,189,248,0), rgba(56,189,248,0.10), rgba(56,189,248,0))", animation: "tvScan 7s linear infinite", willChange: "transform", zIndex: 3 }} />;
 }
 

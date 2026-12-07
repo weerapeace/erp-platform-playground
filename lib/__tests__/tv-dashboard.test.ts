@@ -4,10 +4,24 @@ import {
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
   activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook,
-  rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP,
+  rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
+
+describe("แอนิเมชันทีละอย่างแยกจอ", () => {
+  it("ค่าเฉพาะจอทับค่าหลัก · ค่าเพี้ยนทิ้ง · ว่าง = ไม่เก็บ", () => {
+    const base = cleanTvSettings({});
+    const dept = base.playlist[0].dept;
+    const s = cleanTvSettings({ ...base, playlist: base.playlist.map((p, i) => (i === 0 ? { ...p, look: { scan: false, grid: "x", nope: true } } : i === 1 ? { ...p, look: {} } : p)) });
+    expect(s.playlist[0].look).toEqual({ scan: false });
+    expect(s.playlist[1].look).toBeUndefined();
+    expect(lookForDept(s, dept).scan).toBe(false);
+    expect(lookForDept(s, dept).grid).toBe(true);
+    expect(lookForDept(s, s.playlist[1].dept).scan).toBe(true);
+    expect(mergeLook(DEFAULT_TV_LOOK, null)).toBe(DEFAULT_TV_LOOK);
+  });
+});
 
 describe("ทีวีรอบ 2: จอเด้ง · ประกาศ · สรุปเช้า", () => {
   it("rowEvents: โหลดแรกไม่เด้ง · งานใหม่ · งานหาย(เสร็จ) · เพิ่งเลยกำหนด", () => {
