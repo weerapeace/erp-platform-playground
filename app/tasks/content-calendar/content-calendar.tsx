@@ -15,6 +15,7 @@ import { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { useSWRLite } from "@/lib/swr-lite";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { ERPModal } from "@/components/modal";
+import { PostReadinessBox } from "@/components/post-readiness-box";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { todayBangkok } from "@/lib/date";   // วันนี้ตามเวลาไทย (ไม่ใช่เวลาสากล)
@@ -163,6 +164,8 @@ type QvActions = { texts: Record<string, string> | "error" | undefined; busy: st
   onGo?: (code: string) => void; canGo?: (code: string) => boolean };
 function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onFull }: { e: CalEntry; plats: PlatReady[]; open: boolean; anchor: HTMLElement | null; rect?: DOMRect | null; actions?: QvActions; onClose: () => void; onOpen: () => void; onFull?: () => void }) {
   const t = useT();
+  const [deepCheck, setDeepCheck] = useState(false);   // ✅ เช็คความพร้อมเต็ม (สินค้า/ราคา/ลิงก์ร้าน/การเชื่อมต่อ) — กดถึงโหลด ไม่หน่วงการ์ด
+  useEffect(() => { setDeepCheck(false); }, [e.id]);
   if (!open || !anchor || typeof document === "undefined") return null;
   // การ์ดในปฏิทินถูกสร้างใหม่ทุกครั้งที่หน้าอัปเดต (เช่น หลังติ๊กโพสต์แล้ว/ขึ้นแจ้งเตือน) → ปุ่มเดิมหลุดจากหน้า ใช้ตำแหน่งที่จำไว้ตอนเปิดแทน
   const r = anchor.isConnected || !rect ? anchor.getBoundingClientRect() : rect;
@@ -274,6 +277,13 @@ function QuickView({ e, plats, open, anchor, rect, actions, onClose, onOpen, onF
           ))}
         </div>
       )}
+      {e.kind === "content" && (deepCheck
+        ? <div className="mt-2"><PostReadinessBox contentId={e.id} compact /></div>
+        : <button type="button" onClick={() => setDeepCheck(true)}
+            className="mt-2 w-full h-6 inline-flex items-center justify-center gap-1 rounded-md border border-slate-200 text-[11px] text-slate-600 hover:bg-violet-50 hover:text-violet-700 hover:border-violet-200"
+            title={t("เช็คครบ: สินค้า · ราคา · สี · ลิงก์ร้าน · ความยาวแคปชั่น · การเชื่อมต่อเพจ", "Full check: product · price · colour · shop links · caption length · page connection")}>
+            <Icon value="i:list-check" />{t("เช็คความพร้อมก่อนโพสต์", "Check post readiness")}
+          </button>)}
       <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
         <span>{missingAny.length ? <><Icon value="i:alert-triangle" className="mr-1" />{t("ยังขาด", "Missing")} {missingAny.length}/{plats.length} {t("แพลตฟอร์ม", "platforms")}</> : plats.length ? t("✓ ครบทุกแพลตฟอร์ม", "✓ All platforms ready") : t("ยังไม่เลือกแพลตฟอร์ม", "No platform selected")}</span>
         {onFull

@@ -787,14 +787,7 @@ export async function saveCaptionConfig(config: CaptionConfig): Promise<void> {
   await jsonOrThrow(await apiFetch("/api/creative-caption-config", { method: "PUT", body: JSON.stringify({ config }) }));
 }
 // แฮชแท็กเริ่มต้น = ของแบรนด์ + ของแพลตฟอร์ม (ตัดซ้ำ) · พรอมต์ = ของแบรนด์ ไม่งั้นตัวรวม
-export function defaultHashtags(cfg: CaptionConfig, brandId: string | null, platform: string): string {
-  const parts: string[] = [];
-  if (brandId && cfg.hashtags_by_brand?.[brandId]) parts.push(cfg.hashtags_by_brand[brandId]);
-  if (cfg.hashtags_by_platform?.[platform]) parts.push(cfg.hashtags_by_platform[platform]);
-  const seen = new Set<string>(); const out: string[] = [];
-  for (const tag of parts.join(" ").split(/\s+/).filter(Boolean)) { const k = tag.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(tag); } }
-  return out.join(" ");
-}
+export { defaultHashtags } from "@/lib/content-caption-core";   // ตัวเดียวกับที่เซิร์ฟเวอร์ใช้ตอนประกอบโพสต์
 export function resolvePrompt(cfg: CaptionConfig, brandId: string | null): string {
   return (brandId && cfg.prompt_by_brand?.[brandId]) || cfg.prompt || "";
 }

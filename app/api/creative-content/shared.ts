@@ -1,6 +1,7 @@
 /** ของใช้ร่วมของ creative-content API (แยกจาก route.ts — route ต้อง export แค่ handler) */
 import { employeeLabelMap } from "@/lib/creative-tasks-server";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { friendlyDbError } from "../master-v2/[entity]/route";
 
 // ── ตรวจข้อมูลคอนเทนต์ก่อนบันทึก (ใช้ทั้ง POST/PATCH) — คืนข้อความ error หรือ null ──
 const CONTENT_STATUSES = new Set(["draft", "ready", "scheduled", "published", "cancelled"]);
@@ -206,4 +207,31 @@ export async function syncPrimaryProduct(admin: Admin, contentId: string, parent
   if (error) return;
   if (!parentSkuId && !skuId) return;
   await admin.from(PRODUCTS_TABLE).insert({ content_id: contentId, parent_sku_id: parentSkuId, sku_id: skuId, sku_ids: keepIds, sort_order: 0, is_primary: true });
+}
+
+// รูปหน้าปกของคอนเทนต์ (ให้การ์ดบนกระดานแคมเปญโชว์รูป) — ลำดับ: สื่อที่แนบ(รูป) → รูป SKU → รูปงานที่ผูก
+async function resolveContentCover(admin: Admin, contentId: string, flat: Record<string, unknown>): Promise<string | null> {
+  const { data: att } = await admin.from("erp_creative_attachments").select("r2_key").eq("content_id", contentId).eq("kind", "image").not("r2_key", "is", null).order("created_at", { ascending: true }).limit(1);
+  if (att?.[0]?.r2_key) return r2ImageUrl(String(att[0].r2_key), 480);
+  const skuId = flat.sku_id as string | null;
+  if (skuId) { const { data: sk } = await admin.from("skus_v2").select("cover_image_r2_key").eq("id", skuId).maybeSingle(); if (sk?.cover_image_r2_key) return r2ImageUrl(String(sk.cover_image_r2_key), 480); }
+  const taskId = flat.task_id as string | null;
+  if (taskId) { const { data: tk } = await admin.from("erp_creative_tasks").select("cover_image_r2_key").eq("id", taskId).maybeSingle(); if (tk?.cover_image_r2_key) return r2ImageUrl(String(tk.cover_image_r2_key), 480); }
+  return null;
+}
+
+/**
+ * คอนเทนต์ 1 ชิ้นแบบเต็ม (ตัวเดียวกับ GET /api/creative-content/[id]) — แคปชั่น + ผู้รับผิดชอบ + รูปปก + สินค้าทุกตัว
+ * ใช้ทั้ง API ของหน้าเว็บ และตัวประกอบโพสต์ฝั่งเซิร์ฟเวอร์ (lib/social-publish/post-build-server)
+ */
+export async function loadContentDetail(admin: Admin, id: string): Promise<{ detail: Record<string, unknown> & { captions: Record<string, unknown>[]; products: Record<string, unknown>[] } } | { error: string; status: number }> {
+  const { data, error } = await admin.from("erp_creative_content").select(SELECT).eq("id", id).maybeSingle();
+  if (error) return { error: friendlyDbError(error.message), status: 500 };
+  if (!data) return { error: "ไม่พบคอนเทนต์", status: 404 };
+  const { data: caps } = await admin.from("erp_creative_content_captions").select("*").eq("content_id", id).order("sort_order", { ascending: true });
+  const flat = flattenContent(data as Record<string, unknown>);
+  await attachAssignees(admin, [flat]);
+  const cover_image_url = await resolveContentCover(admin, id, flat);
+  const products = (await loadContentProducts(admin, [id])).get(id) ?? [];   // สินค้าทุกตัวในโพสต์ (ตัวหลัก + เพิ่มเติม)
+  return { detail: { ...flat, captions: (caps ?? []) as Record<string, unknown>[], cover_image_url, products } };
 }

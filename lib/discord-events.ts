@@ -10,7 +10,7 @@ export const DISCORD_EVENTS_KEY = "discord_event_rules";
 
 export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
-  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files";
+  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed";
 
 export type DiscordEventDef = {
   key: DiscordEventKey;
@@ -87,6 +87,13 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
     vars: [V("customer", "ลูกค้า"), V("count", "จำนวนไฟล์"), V("files", "ชื่อไฟล์"), V("sender", "คนส่ง"), V("text", "ข้อความที่ส่งมา"), V("link", "ลิงก์")],
     defaultTpl: "📥 {customer} ส่งไฟล์ {count} ไฟล์ ({sender})\n{files}\n💬 {text}\n🔗 {link}",
     sample: { customer: "ร้านสมใจ", count: "3", files: "logo-final.ai, ตัวอย่าง.jpg, mockup.psd", sender: "คุณแพร", text: "ทำแบบนี้ให้หน่อย สลักชื่อด้านหลัง" },
+  },
+  {
+    // สเปกโพสต์ทุกแพลตฟอร์ม รอบ 1 (2026-12-07 ข้อเสนอ 2): คิวโพสต์ FB/IG ล้ม หรือการเชื่อมต่อเพจหมดอายุ (lib/social-publish/queue)
+    key: "social_post_failed", no: 11, label: "โพสต์โซเชียลล้ม / การเชื่อมต่อหมดอายุ", where: "คิวโพสต์ Facebook / Instagram", kind: "text", live: true,
+    vars: [V("title", "ชื่อโพสต์"), V("platform", "ช่องทาง"), V("reason", "สาเหตุ"), V("by", "คนตั้งคิว"), V("link", "ลิงก์")],
+    defaultTpl: "⚠️ โพสต์ {platform} ไม่สำเร็จ: {title}\nสาเหตุ: {reason}\nตั้งคิวโดย {by}\n🔗 {link}",
+    sample: { title: "รีวิวกระเป๋ารุ่นใหม่", platform: "Instagram", reason: "การเชื่อมต่อเพจหมดอายุ — เชื่อมต่อใหม่ที่หน้าบัญชีแพลตฟอร์ม", by: "Mint" },
   },
 ];
 

@@ -15,28 +15,11 @@ import { useT } from "@/components/i18n";
 import { getParentSkuChildren, type ParentSkuChild, type ContentProduct } from "../data";
 import { platformLabel } from "../use-options";
 import { Icon } from "@/components/icon";
+import { activeChildren, multiProductVars as coreMultiProductVars, type ExtraProduct, type PrimaryProductVars } from "@/lib/content-caption-core";
 
-export type ProductLink = { platform: string; url: string };
-export type ExtraProduct = {
-  key: string;
-  parent: ParentSkuPickerValue | null;
-  sku: ParentSkuChild | null;          // เลือกสีเดียว (null = ทุกสีของ Parent หรือตาม skuIds)
-  skuIds: string[];                    // เลือกหลายสี (ว่าง = ทุกสี) — ใช้เมื่อ sku เป็น null
-  children: ParentSkuChild[];          // SKU ลูกของ Parent (โหลดให้เองเมื่อยังไม่มี)
-  childrenLoaded?: boolean;
-  links: ProductLink[];                // ลิงก์ร้านที่เก็บไว้ที่ Parent (shopee/lazada/tiktok) — ใช้ใน {link}
-};
-
-/** แปลงแถวจาก API (products) → รายการ "สินค้าเพิ่มเติม" (ตัดตัวหลักออก — ตัวหลักอยู่ที่ช่อง SKU/Parent เดิม) */
-export function extrasFromDetail(products: ContentProduct[] | null | undefined): ExtraProduct[] {
-  return (products ?? []).filter((p) => !p.is_primary).map((p) => ({
-    key: p.id ?? `${p.parent_sku_id ?? ""}|${p.sku_id ?? ""}`,
-    parent: p.parent_sku_id ? { id: p.parent_sku_id, code: p.parent_code ?? "", name: p.parent_name ?? "", image_url: p.parent_image_url ?? null } : null,
-    sku: p.sku_id ? { id: p.sku_id, code: p.sku_code ?? "", name: p.sku_name ?? "", color_en: p.sku_color_en ?? null, color_th: p.sku_color_th ?? null, list_price: p.sku_price ?? null, fake_price: p.sku_fake_price ?? null, image_key: null } : null,
-    skuIds: p.sku_id ? [] : (p.sku_ids ?? []),
-    children: [], childrenLoaded: false, links: p.parent_links ?? [],
-  }));
-}
+// ชนิดข้อมูล + ตัวคิดสี/ราคา/ลิงก์หลายสินค้า = แกนกลาง lib/content-caption-core (เซิร์ฟเวอร์ใช้ตัวเดียวกันตอน AI โพสต์)
+export type { ProductLink, ExtraProduct, PrimaryProductVars } from "@/lib/content-caption-core";
+export { extrasFromDetail, activeChildren } from "@/lib/content-caption-core";
 
 /** payload ที่ API รับ (ตัวหลักต้องอยู่หน้าสุด — ผู้เรียกใส่เอง) */
 export const extraToPayload = (e: ExtraProduct) => ({ parent_sku_id: e.parent?.id ?? null, sku_id: e.sku?.id ?? null, sku_ids: e.sku ? [] : e.skuIds });
@@ -48,9 +31,6 @@ export function toggleChildSelection(cur: { sku: ParentSkuChild | null; skuIds: 
   if (next.length === 1) return { sku: children.find((x) => x.id === next[0]) ?? null, skuIds: [] };
   return { sku: null, skuIds: next };
 }
-/** สีลูกที่ "ใช้จริง" ของรายการ (ทุกสี / ที่เลือก) */
-export const activeChildren = (children: ParentSkuChild[], skuIds: string[]) => (skuIds.length ? children.filter((c) => skuIds.includes(c.id)) : children);
-
 /** SKU ลูก → ค่าของ SkuPicker (ตอนสลับขึ้นเป็นตัวหลัก) */
 export function childToSkuValue(c: ParentSkuChild, parent: ParentSkuPickerValue | null): SkuPickerValue {
   return { id: c.id, code: c.code, name: c.name, color: c.color_th ?? c.color_en ?? null, list_price: c.list_price, fake_price: c.fake_price, image_key: c.image_key, image_url: c.image_key ? r2ImageUrl(c.image_key, 80) : null,
@@ -62,40 +42,8 @@ export function skuValueToChild(s: SkuPickerValue): ParentSkuChild {
   return { id: s.id, code: s.code, name: s.name, color_en: sv.color_en ?? null, color_th: sv.color_th ?? s.color ?? null, list_price: s.list_price ?? null, fake_price: s.fake_price ?? null, image_key: s.image_key ?? null };
 }
 
-const money = (n: number | null | undefined) => (n == null ? "" : Number(n).toLocaleString("th-TH"));
-const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => (x ?? "").trim()).filter(Boolean))];
-
-export type PrimaryProductVars = { code: string | null; name: string | null; color: string | null; price: number | null; fake: number | null; links: ProductLink[] };
-/**
- * ตัวแปรแคปชั่นเมื่อมีหลายสินค้า — คืน null ถ้าไม่มีสินค้าเพิ่มเติม (ใช้ค่าเดิมของตัวหลักตามปกติ หน้าตาเหมือนเดิมเป๊ะ)
- * มีหลายตัว: {product} = ชื่อคั่น " / " · {color}/{price}/{fake_price}/{real_price} = บรรทัดละสินค้า "ชื่อ: ค่า" (ขึ้นบรรทัดใหม่หลังป้าย เช่น "Colors:")
- * {link} = "แพลตฟอร์ม (ชื่อสินค้า): ลิงก์" ต่อบรรทัด
- */
-export function multiProductVars(primary: PrimaryProductVars, extras: ExtraProduct[], colorSource: "th" | "en") {
-  if (extras.length === 0) return null;
-  type Row = { code: string; name: string; color: string | null; price: number | null; fake: number | null; links: ProductLink[] };
-  const rows: Row[] = [
-    { code: primary.code ?? "", name: primary.name ?? "", color: primary.color, price: primary.price, fake: primary.fake, links: primary.links },
-    ...extras.map((e): Row => {
-      const pick = (c: ParentSkuChild) => (colorSource === "en" ? c.color_en : c.color_th) ?? c.color_th ?? c.color_en ?? null;
-      const subset = activeChildren(e.children, e.skuIds);   // เลือกหลายสี → เฉพาะสีที่เลือก
-      const color = e.sku ? pick(e.sku) : (uniq(subset.map(pick)).join(", ") || null);
-      const priceFrom = e.sku ?? subset[0] ?? null;
-      return { code: e.sku?.code ?? e.parent?.code ?? "", name: e.sku?.name ?? e.parent?.name ?? "", color, price: priceFrom?.list_price ?? null, fake: priceFrom?.fake_price ?? null, links: e.links };
-    }),
-  ];
-  const label = (r: Row) => r.name || r.code;
-  const lines = (f: (r: Row) => string | null) => { const ls = rows.map((r) => { const v = f(r); return v ? `${label(r)}: ${v}` : null; }).filter(Boolean) as string[]; return ls.length ? (ls.length > 1 ? "\n" : "") + ls.join("\n") : null; };
-  return {
-    product: rows.map(label).filter(Boolean).join(" / ") || null,
-    sku: rows.map((r) => r.code).filter(Boolean).join(", ") || null,
-    color: lines((r) => r.color),
-    price: lines((r) => (r.price != null ? money(r.price) : null)),
-    real_price: lines((r) => (r.price != null ? money(r.price) : null)),
-    fake_price: lines((r) => (r.fake != null ? money(r.fake) : null)),
-    link: rows.flatMap((r) => r.links.filter((l) => l.url.trim()).map((l) => `${platformLabel(l.platform)} (${label(r)}): ${l.url.trim()}`)).join("\n") || null,
-  };
-}
+/** ตัวแปรแคปชั่นเมื่อมีหลายสินค้า — ชื่อแพลตฟอร์มตามที่โหลดไว้ในหน้า (ตัวคิดจริงอยู่ที่แกนกลาง) */
+export const multiProductVars = (primary: PrimaryProductVars, extras: ExtraProduct[], colorSource: "th" | "en") => coreMultiProductVars(primary, extras, colorSource, platformLabel);
 
 export function ExtraProductsEditor({ items, onChange, colorSource = "th", onMakePrimary, onOpenParent, excludeParentIds = [], onDuplicate, hint }: {
   items: ExtraProduct[];

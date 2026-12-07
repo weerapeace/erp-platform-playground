@@ -22,6 +22,7 @@ import { buildCaptionVars, captionsForDetail, assembleCaption, loadTplLinks } fr
 import { extractUrls, SHORT_LINK_DISPLAY } from "@/lib/short-links";
 import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { PublishQueueBox, QueueAllModal, type QueuePlatformOption } from "./publish-queue";
+import { PostReadinessBox } from "@/components/post-readiness-box";
 import { StoryPostModal } from "./story-post-modal";
 import { LineBroadcastModal } from "./line-broadcast-modal";
 import type { FitSpec } from "@/lib/social-publish/fit";
@@ -996,6 +997,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                   ))}
                 </div>
               )}
+              {/* ✅ เช็คความพร้อมก่อนโพสต์ (ตัวเดียวกับผู้ช่วย AI) — เช็คจากข้อมูลที่บันทึกแล้ว · โหลดใหม่เมื่อบันทึก/คิวเปลี่ยน */}
+              <div className="mt-2"><PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} /></div>
               <PublishQueueBox jobs={jobs} latestCaptions={latestCaptions} canEdit={can("tasks.edit")} canQueueAll={queueOptions.some((o) => !o.blocked)}
                 onChanged={() => { void loadJobs(); void getContent(contentId).then((dd) => setPostStatus((dd.post_status ?? {}) as Record<string, string>)).catch(() => {}); }}
                 onQueueAll={() => setQueueAllOpen(true)} pushToast={pushToast} />

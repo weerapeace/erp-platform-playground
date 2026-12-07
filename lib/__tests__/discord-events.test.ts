@@ -11,7 +11,7 @@ const Q: DiscordQuiet = { on: true, from: "22:00", to: "07:00", days: [0, 1, 2, 
 describe("ค่าตั้ง", () => {
   it("ค่าเริ่ม: ทุกเรื่องปิด · เงียบ 22:00-07:00 ทุกวัน · เตือน 3 วันก่อน + วันนั้น", () => {
     const s = cleanDiscordEventSettings(null);
-    expect(Object.keys(s.rules)).toHaveLength(10);
+    expect(Object.keys(s.rules)).toHaveLength(11);
     expect(Object.values(s.rules).every((r) => !r.enabled)).toBe(true);
     expect(s.quiet).toEqual(Q);
     expect(s.remind_days).toEqual([3, 0]);

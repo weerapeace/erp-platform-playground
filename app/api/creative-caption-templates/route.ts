@@ -13,6 +13,7 @@ import { guardApi } from "@/lib/api-auth";
 import { TASKS_SETTINGS_PERM } from "@/lib/creative-perms";   // ตั้งค่าแอป = หัวหน้า/แอดมิน
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "../master-v2/[entity]/route";
+import { loadCaptionTemplatesServer } from "@/lib/social-publish/post-build-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -20,27 +21,12 @@ export const revalidate = 0;
 type Tpl = { key: string; label: string; body: string; sort_order?: number };
 type Channel = { label: string; value: string };
 
-const TPL_COLS = "id, brand_id, key, label, body, sort_order";
-
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tasks.view"); if (denied) return denied;
   const brandId = (new URL(request.url).searchParams.get("brand_id") ?? "").trim() || null;
-  const admin = supabaseAdmin();
-
-  const [{ data: brandRows }, { data: globalRows }] = await Promise.all([
-    brandId ? admin.from("erp_creative_caption_templates").select(TPL_COLS).eq("brand_id", brandId).eq("is_active", true).order("sort_order", { ascending: true }) : Promise.resolve({ data: [] as Record<string, unknown>[] }),
-    admin.from("erp_creative_caption_templates").select(TPL_COLS).is("brand_id", null).eq("is_active", true).order("sort_order", { ascending: true }),
-  ]);
-  const brandT = (brandRows ?? []) as Record<string, unknown>[];
-  const globalT = (globalRows ?? []) as Record<string, unknown>[];
-  const templates = brandT.length ? brandT : globalT; // แบรนด์มีของตัวเอง → ใช้ของแบรนด์ ไม่งั้นค่ากลาง
-
-  let shop_channels: Channel[] = [];
-  if (brandId) {
-    const { data: b } = await admin.from("brands").select("shop_channels").eq("id", brandId).maybeSingle();
-    shop_channels = (b?.shop_channels as Channel[]) ?? [];
-  }
-  return NextResponse.json({ data: { templates, shop_channels, is_brand_specific: brandT.length > 0 }, error: null });
+  // แบรนด์มีของตัวเอง → ใช้ของแบรนด์ ไม่งั้นค่ากลาง — ตัวเดียวกับที่ตัวประกอบโพสต์ฝั่งเซิร์ฟเวอร์ใช้
+  const data = await loadCaptionTemplatesServer(supabaseAdmin(), brandId);
+  return NextResponse.json({ data, error: null });
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {

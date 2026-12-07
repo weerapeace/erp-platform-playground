@@ -20,6 +20,7 @@ import { BackButton } from "@/components/back-button";
 import { formatDateTime } from "@/lib/date";
 import { platformShopUrl } from "@/lib/platform-links";
 import { LazadaAppPanel } from "./lazada-app-panel";
+import { AiPostPolicyPanel } from "./ai-post-policy";
 import { useFullWidthAppAttr } from "@/lib/use-full-width-app";
 
 type Platform ={ id: string; code: string; name_th: string; icon_key: string | null };
@@ -931,6 +932,12 @@ export default function PlatformAccountsPage() {
                       </div>
                     )}
                   </Section>
+
+                  {(cur.code === "facebook" || cur.code === "instagram") && brandId && (
+                    <Section title="ผู้ช่วย AI โพสต์ได้แค่ไหน" desc={`เมื่อสั่ง Claude โพสต์ ${cur.name_th} ของ ${brand?.name ?? "แบรนด์นี้"}`}>
+                      <AiPostPolicyPanel brandId={brandId} platform={cur.code} canManage={canManage} say={say} />
+                    </Section>
+                  )}
 
                   {INVOICE_CODES.includes(cur.code) && companies.length > 0 && (
                     <Section title="ใบกำกับภาษี" desc="บริษัทที่ออกใบกำกับภาษีให้ลูกค้าของร้านนี้ (ศูนย์ออเดอร์ออนไลน์ › ออกใบกำกับ) — ออกผ่านใบขาย ใช้เลขชุดของบริษัทนี้ และเข้ารายงานภาษีขายเอง">
