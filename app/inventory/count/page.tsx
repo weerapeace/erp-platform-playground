@@ -1,19 +1,24 @@
 "use client";
 
 /**
- * เพิ่ม = เปิดรอบนับ · แก้ = กรอก/สแกน/เพิ่ม-ลบรายการ · ลบ = "ยกเลิกรอบนับ" (ไม่ลบทิ้ง เก็บประวัติ · เปิดกลับมานับต่อได้)
- * นับสต๊อก (/inventory/count) — เปิดรอบนับ → ถ่ายยอดปัจจุบัน → กรอกจำนวนจริง → เทียบส่วนต่าง → ปรับอัตโนมัติ
+ * นับสต๊อก (/inventory/count)
+ *   เพิ่ม = เปิดรอบนับ · ลบ = "ยกเลิกรอบนับ" (ไม่ลบทิ้ง เปิดกลับได้)
+ *   ในรอบ = นับหน้าเดียว (count-station.tsx · S1): ช่องเก็บ → สแกน → จำนวน → รูป → ข้อมูลขาย → บันทึกครั้งเดียว
+ *   ลิงก์: ?id=<รอบ> หรือ ?count=<รอบ>&loc=<รหัสช่อง> (จากผังคลัง 3D · loc= ว่าง = "ยังไม่มีบนผัง")
+ *   ตรวจผลต่างรวมต่อ SKU + ยืนยันปรับยอด = ตารางสรุปด้านล่าง (S5 จะทำหน้าตรวจเต็ม)
  */
 import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
-import { WarehousePicker, SkuPicker } from "@/components/pickers";
+import { WarehousePicker } from "@/components/pickers";
 import type { WarehousePickerValue } from "@/components/pickers";
 import { usePermission, AccessDenied } from "@/components/auth";
-import { ScanInput } from "@/components/scan-input";
+import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import type { CountSession, CountLine } from "@/app/api/inventory/count/route";
+import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
+import { CountStation } from "./count-station";
+import { normBin } from "./count-helpers";
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 
@@ -23,29 +28,27 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   cancelled:{ label: "ยกเลิก",  cls: "bg-slate-100 text-slate-500 border-slate-200" },
 };
 
+type Active = { session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[] };
+
 export default function CountPage() {
   const canView = usePermission("stock.view");
   const canAdjust = usePermission("stock.adjust");
+  const toast = useToast();
 
   const [sessions, setSessions] = useState<CountSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(null), 2500); };
 
-  // เปิดรอบใหม่
   const [openWh, setOpenWh] = useState<WarehousePickerValue | null>(null);
   const [opening, setOpening] = useState(false);
 
-  // รอบที่กำลังดู
-  const [active, setActive] = useState<{ session: CountSession; lines: CountLine[] } | null>(null);
-  const [counted, setCounted] = useState<Record<string, string>>({});
+  const [active, setActive] = useState<Active | null>(null);
+  /** ช่องจากลิงก์ ?loc= · undefined = ไม่ได้ส่งมา · null = "ยังไม่มีบนผัง" */
+  const [linkLoc, setLinkLoc] = useState<string | null | undefined>(undefined);
   const [confirmApply, setConfirmApply] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [lastLineId, setLastLineId] = useState<string | null>(null);   // ตัวที่สแกนล่าสุด — โชว์ตัวใหญ่ + ปุ่ม −1/+1 (มือถือ)
-  const [addKey, setAddKey] = useState(0);
   const [addingNeeded, setAddingNeeded] = useState(false);
-  // ยกเลิกรอบนับ / เปิดกลับ
+  const [showSummary, setShowSummary] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<CountSession | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
 
@@ -62,19 +65,19 @@ export default function CountPage() {
   useEffect(() => { if (canView) loadSessions(); }, [canView, loadSessions]);
 
   const openSession = useCallback(async (id: string) => {
-    const res = await apiFetch(`/api/inventory/count?id=${id}`);
+    const res = await apiFetch(`/api/inventory/count?id=${encodeURIComponent(id)}&with_sku=1`);
     const j = await res.json();
     if (j.error) { setError(j.error); return; }
-    setActive({ session: j.session, lines: j.lines });
-    const init: Record<string, string> = {};
-    (j.lines as CountLine[]).forEach((l) => { init[l.id] = l.counted_qty == null ? "" : String(l.counted_qty); });
-    setCounted(init);
+    setActive({ session: j.session, lines: j.lines, newItems: j.new_items ?? [], skus: j.skus ?? [] });
   }, []);
+  const reload = useCallback(async () => { if (active) await openSession(active.session.id); }, [active, openSession]);
 
-  // ลิงก์ /inventory/count?id=<รอบนับ> → เปิดรอบนั้นทันที (เช่นมาจาก 🔄 ซิงค์สต๊อก "ใช้เป็นยอดตั้งต้น")
+  // ลิงก์ ?id= / ?count= (+ &loc=) → เปิดรอบนั้นทันที (ผังคลัง 3D · ซิงก์สต๊อก "ใช้เป็นยอดตั้งต้น")
   useEffect(() => {
     if (!canView) return;
-    const id = new URLSearchParams(window.location.search).get("id");
+    const q = new URLSearchParams(window.location.search);
+    const id = q.get("count") || q.get("id");
+    if (q.has("loc")) setLinkLoc(normBin(q.get("loc")));
     if (id) void openSession(id);
   }, [canView, openSession]);
 
@@ -85,18 +88,26 @@ export default function CountPage() {
       const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(warehouseCode ? { action: "open", warehouse_code: warehouseCode } : { action: "open", warehouse_id: openWh!.id }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      flash("เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
+      toast.success("เปิดรอบนับแล้ว — ถ่ายยอดปัจจุบันเรียบร้อย");
       await loadSessions();
       await openSession(j.id);
     } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }
     finally { setOpening(false); }
   };
 
-  const saveLine = async (line: CountLine, raw: string) => {
-    const val = raw.trim() === "" ? null : Number(raw);
-    if (val != null && !isFinite(val)) return;
-    await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "save", line_id: line.id, counted_qty: val }) }).catch(() => {});
-  };
+  // สรุปต่อ SKU (รวมทุกช่อง) — ใช้ตรวจก่อนปรับยอด
+  const perSku = useMemo(() => {
+    if (!active) return [];
+    const m = new Map<string, { key: string; sku: string; name: string; system: number; counted: number | null; bins: number }>();
+    for (const l of active.lines) {
+      const key = l.product_id ?? `new:${l.new_item_id}`;
+      const cur = m.get(key) ?? { key, sku: l.product_sku ?? "—", name: l.product_name ?? "", system: Number(l.system_qty ?? 0), counted: null, bins: 0 };
+      if (l.counted_qty != null) { cur.counted = (cur.counted ?? 0) + Number(l.counted_qty); cur.bins += 1; }
+      m.set(key, cur);
+    }
+    return [...m.values()].sort((a, b) => a.sku.localeCompare(b.sku));
+  }, [active]);
+  const diffCount = perSku.filter((r) => !r.key.startsWith("new:") && r.counted != null && r.counted !== r.system).length;
 
   const applyCount = async () => {
     if (!active) return;
@@ -105,22 +116,20 @@ export default function CountPage() {
       const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "apply", count_id: active.session.id }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      flash(`ปรับสต๊อกแล้ว ${j.adjusted} รายการ`);
+      toast.success(`ปรับสต๊อกแล้ว ${j.adjusted} รายการ`);
       setConfirmApply(false);
-      await loadSessions();
-      await openSession(active.session.id);
+      await loadSessions(); await openSession(active.session.id);
     } catch (e) { setError(e instanceof Error ? e.message : "ปรับไม่สำเร็จ"); }
     finally { setApplying(false); }
   };
 
-  // ยกเลิกรอบนับ (เปิดผิด/เปิดซ้ำ) หรือเปิดรอบที่ยกเลิกกลับมานับต่อ
   const setSessionStatus = async (s: CountSession, action: "cancel" | "reopen") => {
     setStatusBusy(true); setError(null);
     try {
       const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, count_id: s.id }) });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      flash(action === "cancel" ? `ยกเลิกรอบนับ ${s.count_no ?? ""} แล้ว` : `เปิดรอบนับ ${s.count_no ?? ""} กลับมานับต่อแล้ว`);
+      toast.success(action === "cancel" ? `ยกเลิกรอบนับ ${s.count_no ?? ""} แล้ว` : `เปิดรอบนับ ${s.count_no ?? ""} กลับมานับต่อแล้ว`);
       setCancelTarget(null);
       await loadSessions();
       if (active?.session.id === s.id) await openSession(s.id);
@@ -128,43 +137,7 @@ export default function CountPage() {
     finally { setStatusBusy(false); }
   };
 
-  const upsertLine = (line: CountLine) => {
-    setActive((a) => {
-      if (!a) return a;
-      const has = a.lines.some((l) => l.id === line.id);
-      return { ...a, lines: has ? a.lines.map((l) => (l.id === line.id ? line : l)) : [line, ...a.lines] };
-    });
-    setCounted((m) => ({ ...m, [line.id]: line.counted_qty == null ? "" : String(line.counted_qty) }));
-  };
-  const doScan = async (raw: string) => {
-    const code = raw.trim();
-    if (!code || !active) return;
-    try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "scan", count_id: active.session.id, code }) });
-      const j = await res.json();
-      if (j.error) { setError(j.error); return; }
-      if (!j.found) { setError(`ไม่พบบาร์โค้ด/รหัส: ${code}`); return; }
-      upsertLine(j.line); setError(null); setLastLineId(j.line.id);
-      flash(`✓ ${j.line.product_sku} — นับแล้ว ${fmt(j.line.counted_qty)}`);
-    } catch { setError("สแกนไม่สำเร็จ"); }
-  };
-  /** ปรับจำนวนของตัวล่าสุด ±1 (สแกนเกิน/พลาด แก้ได้ทันที) */
-  const bumpLine = async (line: CountLine, next: number) => {
-    const v = Math.max(0, next);
-    setCounted((m) => ({ ...m, [line.id]: String(v) }));
-    setActive((a) => (a ? { ...a, lines: a.lines.map((l) => (l.id === line.id ? { ...l, counted_qty: v } : l)) } : a));
-    await saveLine(line, String(v));
-  };
-  const addLine = async (productId: string) => {
-    if (!active) return;
-    try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "add_line", count_id: active.session.id, product_id: productId }) });
-      const j = await res.json();
-      if (j.error) { setError(j.error); return; }
-      upsertLine(j.line); setAddKey((k) => k + 1); flash("เพิ่มสินค้าแล้ว");
-    } catch { setError("เพิ่มไม่สำเร็จ"); }
-  };
-  // เฟส 0: เติมวัตถุดิบที่ใบสั่งผลิตต้องใช้เข้ารอบนับทีเดียว (ไม่ต้องไล่เพิ่มทีละตัว)
+  // เฟส 0: เติมวัตถุดิบที่ใบสั่งผลิตต้องใช้เข้ารอบนับทีเดียว
   const addNeeded = async () => {
     if (!active || addingNeeded) return;
     setAddingNeeded(true);
@@ -172,238 +145,163 @@ export default function CountPage() {
       const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "add_needed", count_id: active.session.id }) });
       const j = await res.json();
       if (j.error) { setError(j.error); return; }
-      if (j.added > 0) { await openSession(active.session.id); flash(`เพิ่ม ${j.added} รายการเข้ารอบนับแล้ว`); }
-      else flash(j.skipped > 0 ? "อยู่ในรอบนับครบแล้ว" : "ไม่มีวัตถุดิบที่ต้องเติม");
-      setError(null);
+      if (j.added > 0) { await reload(); toast.success(`เพิ่ม ${j.added} รายการเข้ารอบนับแล้ว`); }
+      else toast.info(j.skipped > 0 ? "อยู่ในรอบนับครบแล้ว" : "ไม่มีวัตถุดิบที่ต้องเติม");
     } catch { setError("เติมรายการไม่สำเร็จ"); }
     finally { setAddingNeeded(false); }
-  };
-  const deleteLine = async (lineId: string) => {
-    if (!active) return;
-    setActive((a) => (a ? { ...a, lines: a.lines.filter((l) => l.id !== lineId) } : a));
-    setCounted((m) => { const n = { ...m }; delete n[lineId]; return n; });
-    try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete_line", line_id: lineId }) });
-      const j = await res.json();
-      if (j.error) { setError(j.error); await openSession(active.session.id); }
-    } catch { await openSession(active.session.id); }
   };
 
   if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
 
-  // ส่วนต่างของรอบที่กำลังดู
-  const diffCount = active ? active.lines.filter((l) => { const c = counted[l.id]; return c !== "" && c != null && Number(c) !== l.system_qty; }).length : 0;
-  // ล็อกการแก้ไขเมื่อรอบ "ปรับแล้ว" หรือ "ยกเลิก" (ชื่อตัวแปรเดิม isApplied = แก้ไม่ได้แล้ว)
-  const isApplied = !!active && active.session.status !== "counting";
+  const isLocked = !!active && active.session.status !== "counting";
   const isCancelled = active?.session.status === "cancelled";
+  const counting = sessions.filter((s) => s.status === "counting");
 
   return (
     <PlaygroundShell>
-      <div className="max-w-5xl mx-auto px-3 py-4 sm:px-6 sm:py-6">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-slate-800">🔢 นับสต๊อก</h1>
-            <p className="text-sm text-slate-500 mt-0.5">เปิดรอบนับ → ถ่ายยอด → กรอกจำนวนจริง → ปรับให้ตรง (อัตโนมัติ + มีประวัติ)</p>
+      <div className="mx-auto max-w-6xl px-3 py-4 sm:px-6 sm:py-6">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold text-slate-800 sm:text-2xl">นับสต๊อก</h1>
+            <p className="mt-0.5 hidden text-sm text-slate-500 sm:block">นับจบที่ชั้นในหน้าเดียว: ช่องเก็บ → สแกน → จำนวน → รูป → ข้อมูลขาย → บันทึกครั้งเดียว</p>
           </div>
-          <a href="/inventory" className="h-9 px-3 inline-flex items-center text-sm border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600">📦 รายการสต๊อก</a>
+          <a href="/inventory" className="inline-flex h-9 shrink-0 items-center rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">รายการสต๊อก</a>
         </div>
 
-        {error && <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">⚠ {error}</div>}
+        {error && <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
         {!active ? (
           <>
-            {/* เปิดรอบใหม่ */}
-            <div className="mb-5 p-4 bg-white border border-slate-200 rounded-xl">
-              <div className="text-sm font-medium text-slate-700 mb-2">เปิดรอบนับใหม่</div>
-              <div className="flex items-end gap-2 flex-wrap">
-                <div className="w-64">
+            <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="mb-2 text-sm font-medium text-slate-700">เปิดรอบนับใหม่</div>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="w-full sm:w-64">
                   <span className="text-xs text-slate-500">เลือกคลังที่จะนับ</span>
                   <div className="mt-1"><WarehousePicker value={openWh} onChange={setOpenWh} /></div>
                 </div>
                 <button onClick={() => void openNew()} disabled={opening || !openWh}
-                  className="h-9 px-4 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                  className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
                   {opening ? "กำลังเปิด…" : "เปิดรอบนับ"}
                 </button>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-2">💡 ระบบจะ &ldquo;ถ่ายยอดปัจจุบัน&rdquo; ของคลังไว้ แล้วให้เดินนับกรอกจำนวนจริง</p>
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
                 <button onClick={() => void openNew("WH-ONLINE")} disabled={opening}
-                  className="h-9 px-3 text-sm font-medium rounded-lg border border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">
-                  ＋ เปิดรอบนับคลังออนไลน์ (WH-ONLINE)
+                  className="h-10 rounded-lg border border-blue-300 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50">
+                  ＋ รอบนับคลังออนไลน์ (WH-ONLINE)
                 </button>
-                <span className="text-[11px] text-slate-400">ตั้งยอดตั้งต้นของที่ขายออนไลน์ก่อนเปิดซิงก์สต็อกขึ้นร้าน · สแกนด้วยกล้องมือถือ/เครื่องยิงได้</span>
               </div>
+              <p className="mt-2 text-[11px] text-slate-400">ระบบจะถ่ายยอดปัจจุบันของคลังไว้เป็นยอดอ้างอิง แล้วเดินนับทีละช่อง</p>
             </div>
 
-            {/* ลิสต์รอบนับ */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <table className="w-full text-sm">
-                <thead><tr className="text-[11px] text-slate-400 border-b border-slate-100 bg-slate-50/50">
-                  <th className="text-left font-medium px-3 py-2">เลขรอบ</th>
-                  <th className="text-left font-medium px-3 py-2">คลัง</th>
-                  <th className="text-left font-medium px-3 py-2">สถานะ</th>
-                  <th className="text-left font-medium px-3 py-2">วันที่</th>
-                  <th className="px-3 py-2"></th>
-                </tr></thead>
-                <tbody>
-                  {loading ? (
-                    <tr><td colSpan={5}><LoadingState rows={3} /></td></tr>
-                  ) : sessions.length === 0 ? (
-                    <tr><td colSpan={5} className="px-3 py-10 text-center text-slate-400">ยังไม่มีรอบนับ — เปิดรอบใหม่ด้านบน</td></tr>
-                  ) : sessions.map((s) => {
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              {loading ? <LoadingState rows={3} /> : sessions.length === 0 ? (
+                <div className="px-3 py-10 text-center text-sm text-slate-400">ยังไม่มีรอบนับ — เปิดรอบใหม่ด้านบน</div>
+              ) : (
+                <ul className="divide-y divide-slate-50">
+                  {sessions.map((s) => {
                     const st = STATUS[s.status] ?? STATUS.counting;
                     return (
-                      <tr key={s.id} className="border-b border-slate-50 hover:bg-slate-50/60">
-                        <td className="px-3 py-2 font-mono text-xs">{s.count_no}</td>
-                        <td className="px-3 py-2">{s.warehouse_name ?? s.warehouse_code ?? "—"}</td>
-                        <td className="px-3 py-2"><span className={`text-[11px] px-2 py-0.5 rounded border ${st.cls}`}>{st.label}</span></td>
-                        <td className="px-3 py-2 text-xs text-slate-500">{s.created_at?.slice(0, 10)}</td>
-                        <td className="px-3 py-2 text-right">
-                          <span className="inline-flex items-center gap-1.5">
-                            {s.status === "counting" && (
-                              <button onClick={() => setCancelTarget(s)} disabled={statusBusy} title="เปิดผิดคลัง / เปิดซ้ำ — ยกเลิกรอบนี้ (ไม่กระทบสต๊อก)"
-                                className="text-xs px-2.5 py-1 rounded-md border border-red-200 text-red-600 hover:bg-red-50 disabled:opacity-50">ยกเลิกรอบ</button>
-                            )}
-                            {s.status === "cancelled" && (
-                              <button onClick={() => void setSessionStatus(s, "reopen")} disabled={statusBusy}
-                                className="text-xs px-2.5 py-1 rounded-md border border-amber-300 text-amber-700 hover:bg-amber-50 disabled:opacity-50">↩ เปิดกลับ</button>
-                            )}
-                            <button onClick={() => openSession(s.id)} className="text-xs px-2.5 py-1 rounded-md border border-blue-200 text-blue-700 hover:bg-blue-50">
-                              {s.status === "counting" ? "นับต่อ" : "ดู"}
-                            </button>
-                          </span>
-                        </td>
-                      </tr>
+                      <li key={s.id} className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm">
+                        <span className="font-mono text-xs">{s.count_no}</span>
+                        <span className="min-w-0 flex-1 truncate">{s.warehouse_name ?? s.warehouse_code ?? "—"} <span className="text-xs text-slate-400">{s.created_at?.slice(0, 10)}</span></span>
+                        <span className={`rounded border px-2 py-0.5 text-[11px] ${st.cls}`}>{st.label}</span>
+                        {s.status === "counting" && (
+                          <button onClick={() => setCancelTarget(s)} disabled={statusBusy} className="rounded-md border border-red-200 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">ยกเลิกรอบ</button>
+                        )}
+                        {s.status === "cancelled" && (
+                          <button onClick={() => void setSessionStatus(s, "reopen")} disabled={statusBusy} className="rounded-md border border-amber-300 px-2.5 py-1 text-xs text-amber-700 hover:bg-amber-50 disabled:opacity-50">เปิดกลับ</button>
+                        )}
+                        <button onClick={() => void openSession(s.id)} className="rounded-md border border-blue-200 px-2.5 py-1 text-xs text-blue-700 hover:bg-blue-50">
+                          {s.status === "counting" ? "นับต่อ" : "ดู"}
+                        </button>
+                      </li>
                     );
                   })}
-                </tbody>
-              </table>
+                </ul>
+              )}
             </div>
           </>
         ) : (
           <>
-            {/* หัวรอบนับ */}
-            <div className="flex items-center justify-between mb-3">
-              <button onClick={() => { setActive(null); loadSessions(); }} className="text-sm text-slate-500 hover:text-slate-700">← กลับรายการรอบนับ</button>
+            {/* หัวรอบนับ: สลับรอบได้ทันที */}
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
+              <button onClick={() => { setActive(null); void loadSessions(); }} className="text-sm text-slate-500 hover:text-slate-700">← รอบทั้งหมด</button>
+              <select value={active.session.id} onChange={(e) => void openSession(e.target.value)}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm sm:flex-none">
+                {[active.session, ...counting.filter((s) => s.id !== active.session.id)].map((s) => (
+                  <option key={s.id} value={s.id}>{s.count_no} · {s.warehouse_name ?? s.warehouse_code ?? "—"}</option>
+                ))}
+              </select>
+              <span className={`rounded border px-2 py-0.5 text-[11px] ${(STATUS[active.session.status] ?? STATUS.counting).cls}`}>{(STATUS[active.session.status] ?? STATUS.counting).label}</span>
               <span className="flex-1" />
-              {!isApplied && (
-                <button onClick={() => setCancelTarget(active.session)} disabled={statusBusy}
-                  className="h-9 px-3 mr-2 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50">ยกเลิกรอบนับ</button>
+              {!isLocked && (
+                <button onClick={() => setCancelTarget(active.session)} disabled={statusBusy} className="h-9 rounded-lg border border-red-200 px-3 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50">ยกเลิกรอบ</button>
               )}
               {isCancelled && (
-                <button onClick={() => void setSessionStatus(active.session, "reopen")} disabled={statusBusy}
-                  className="h-9 px-3 text-sm font-medium border border-amber-300 text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 disabled:opacity-50">↩ เปิดกลับมานับต่อ</button>
+                <button onClick={() => void setSessionStatus(active.session, "reopen")} disabled={statusBusy} className="h-9 rounded-lg border border-amber-300 bg-amber-50 px-3 text-sm font-medium text-amber-700 hover:bg-amber-100 disabled:opacity-50">เปิดกลับมานับต่อ</button>
               )}
-              {!isApplied && canAdjust && (
-                <button onClick={() => setConfirmApply(true)} disabled={diffCount === 0}
-                  className="h-9 px-4 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-40">
-                  ✔ ยืนยันปรับตามนับ {diffCount > 0 && `(${diffCount} รายการต่าง)`}
-                </button>
-              )}
-            </div>
-            <div className="mb-3 p-3 bg-white border border-slate-200 rounded-xl flex items-center gap-4 flex-wrap">
-              <div><span className="text-[11px] text-slate-400">เลขรอบ</span><div className="font-mono text-sm">{active.session.count_no}</div></div>
-              <div><span className="text-[11px] text-slate-400">คลัง</span><div className="text-sm">{active.session.warehouse_name ?? active.session.warehouse_code}</div></div>
-              <div><span className="text-[11px] text-slate-400">สถานะ</span><div><span className={`text-[11px] px-2 py-0.5 rounded border ${(STATUS[active.session.status] ?? STATUS.counting).cls}`}>{(STATUS[active.session.status] ?? STATUS.counting).label}</span></div></div>
-              <div><span className="text-[11px] text-slate-400">รายการ</span><div className="text-sm">{active.lines.length} SKU</div></div>
             </div>
 
-            {/* สแกนบาร์โค้ด + เพิ่มสินค้า */}
-            {!isApplied && (
-              <div className="mb-3 p-3 bg-blue-50/60 border border-blue-200 rounded-xl flex items-end gap-3 flex-wrap">
-                <div className="flex-1 min-w-[240px]">
-                  <span className="text-xs font-medium text-slate-600">📷 สแกนบาร์โค้ด (นับ +1 อัตโนมัติ) — กล้องมือถือ / เครื่องยิง / พิมพ์รหัส</span>
-                  <div className="mt-1"><ScanInput onScan={(c) => void doScan(c)} allowTypedRepeat scanGun placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter" /></div>
-                </div>
-                <div className="w-60">
-                  <span className="text-xs font-medium text-slate-600">➕ หรือค้นหาเพิ่มสินค้า</span>
-                  <div className="mt-1"><SkuPicker key={addKey} value={null} onChange={(v) => { if (v) void addLine(v.id); }} /></div>
-                </div>
-                {/* เฟส 0: ตั้งยอดตั้งต้นวัตถุดิบ — เติมทุกตัวที่ใบสั่งผลิตต้องใช้ทีเดียว */}
-                <div>
-                  <span className="text-xs font-medium text-slate-600">🧵 ตั้งยอดตั้งต้นวัตถุดิบ</span>
-                  <button onClick={() => void addNeeded()} disabled={addingNeeded}
-                    title="เติมวัตถุดิบทุกตัวที่ใบสั่งผลิต (ที่ยังไม่จบ) ต้องใช้ เข้ารอบนับนี้ทีเดียว — กดซ้ำได้ ไม่เพิ่มซ้ำ"
-                    className="mt-1 h-10 px-3 text-sm font-medium rounded-lg border border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap">
+            <CountStation key={active.session.id} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
+              reload={reload} initialLoc={linkLoc} />
+
+            {/* สรุปต่อ SKU + ยืนยันปรับยอด (หน้าตรวจเต็ม = S5) */}
+            <div className="mt-3 rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                <button onClick={() => setShowSummary((v) => !v)} className="text-sm font-medium text-slate-700">
+                  {showSummary ? "▾" : "▸"} สรุปทั้งรอบต่อ SKU ({perSku.length}) · ต่างจากระบบ {diffCount}
+                </button>
+                <span className="flex-1" />
+                {!isLocked && (
+                  <button onClick={() => void addNeeded()} disabled={addingNeeded} title="เติมวัตถุดิบทุกตัวที่ใบสั่งผลิตต้องใช้ เข้ารอบนับนี้ทีเดียว — กดซ้ำได้ ไม่เพิ่มซ้ำ"
+                    className="h-9 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
                     {addingNeeded ? "กำลังเติม…" : "＋ เติมวัตถุดิบที่ใบสั่งผลิตใช้"}
                   </button>
-                </div>
+                )}
+                {!isLocked && canAdjust && (
+                  <button onClick={() => setConfirmApply(true)} disabled={diffCount === 0}
+                    className="h-9 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
+                    ยืนยันปรับตามนับ {diffCount > 0 && `(${diffCount})`}
+                  </button>
+                )}
               </div>
-            )}
-
-            {/* ตัวที่สแกนล่าสุด — ตัวใหญ่ + แก้ ±1 (สแกนเกิน/พลาด) */}
-            {!isApplied && (() => {
-              const last = active.lines.find((l) => l.id === lastLineId);
-              if (!last) return null;
-              const cur = Number(counted[last.id] || 0);
-              return (
-                <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] text-slate-500">สแกนล่าสุด</div>
-                    <div className="font-mono text-sm text-slate-800">{last.product_sku}</div>
-                    <div className="truncate text-xs text-slate-500">{last.product_name}</div>
-                  </div>
-                  <div className="text-right"><div className="text-[11px] text-slate-500">นับแล้ว</div><div className="text-3xl font-semibold tabular-nums text-emerald-700">{fmt(cur)}</div></div>
-                  <div className="flex gap-2">
-                    <button onClick={() => void bumpLine(last, cur - 1)} className="h-11 w-14 rounded-lg border border-slate-300 bg-white text-lg hover:bg-slate-50" aria-label="ลบ 1">−1</button>
-                    <button onClick={() => void bumpLine(last, cur + 1)} className="h-11 w-14 rounded-lg border border-emerald-300 bg-white text-lg text-emerald-700 hover:bg-emerald-50" aria-label="เพิ่ม 1">+1</button>
-                  </div>
+              {showSummary && (
+                <div className="overflow-x-auto border-t border-slate-100">
+                  <table className="w-full text-sm">
+                    <thead><tr className="bg-slate-50/50 text-[11px] text-slate-400">
+                      <th className="px-3 py-2 text-left font-medium">SKU</th>
+                      <th className="px-3 py-2 text-left font-medium">สินค้า</th>
+                      <th className="px-3 py-2 text-right font-medium">ยอดระบบ</th>
+                      <th className="px-3 py-2 text-right font-medium">นับรวม (ช่อง)</th>
+                      <th className="px-3 py-2 text-right font-medium">ผลต่าง</th>
+                    </tr></thead>
+                    <tbody>
+                      {perSku.map((r) => {
+                        const d = r.counted == null ? null : r.counted - r.system;
+                        const isNew = r.key.startsWith("new:");
+                        return (
+                          <tr key={r.key} className="border-t border-slate-50">
+                            <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{r.sku}</td>
+                            <td className="px-3 py-1.5">{r.name}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{isNew ? "—" : fmt(r.system)}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums">{r.counted == null ? <span className="text-slate-300">ยังไม่นับ</span> : <>{fmt(r.counted)} <span className="text-[11px] text-slate-400">({r.bins})</span></>}</td>
+                            <td className={`px-3 py-1.5 text-right font-mono text-xs tabular-nums ${d == null || isNew ? "text-slate-300" : d === 0 ? "text-slate-400" : d > 0 ? "text-emerald-600" : "text-red-600"}`}>
+                              {d == null || isNew ? "—" : d > 0 ? `+${fmt(d)}` : fmt(d)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <p className="px-3 py-2 text-[11px] text-slate-400">สินค้าใหม่ที่ยังไม่มี SKU ไม่ถูกปรับยอด จนกว่าจะเชื่อมกับ SKU จริง · ตัวที่ยังไม่นับไม่ถูกปรับ</p>
                 </div>
-              );
-            })()}
-
-            {/* ตารางนับ */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead><tr className="text-[11px] text-slate-400 border-b border-slate-100 bg-slate-50/50">
-                  <th className="text-left font-medium px-3 py-2">SKU</th>
-                  <th className="text-left font-medium px-3 py-2">สินค้า</th>
-                  <th className="text-right font-medium px-3 py-2">ยอดระบบ</th>
-                  <th className="text-right font-medium px-3 py-2 w-28">นับได้จริง</th>
-                  <th className="text-right font-medium px-3 py-2">ส่วนต่าง</th>
-                  <th className="px-2 py-2 w-8"></th>
-                </tr></thead>
-                <tbody>
-                  {active.lines.length === 0 ? (
-                    <tr><td colSpan={6} className="px-3 py-10 text-center text-slate-400">คลังนี้ไม่มีสินค้าให้นับ</td></tr>
-                  ) : active.lines.map((l) => {
-                    const c = counted[l.id];
-                    const has = c !== "" && c != null;
-                    const diff = has ? Number(c) - l.system_qty : 0;
-                    return (
-                      <tr key={l.id} className={`border-b border-slate-50 ${l.id === lastLineId ? "bg-emerald-50/60" : ""}`}>
-                        <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{l.product_sku}</td>
-                        <td className="px-3 py-1.5">{l.product_name}</td>
-                        <td className="px-3 py-1.5 text-right tabular-nums font-mono text-slate-600">{fmt(l.system_qty)}</td>
-                        <td className="px-3 py-1.5 text-right">
-                          <input type="number" step="any" disabled={isApplied}
-                            value={c ?? ""}
-                            onChange={(e) => setCounted((m) => ({ ...m, [l.id]: e.target.value }))}
-                            onBlur={(e) => saveLine(l, e.target.value)}
-                            className="w-24 h-8 px-2 text-right text-sm border border-slate-200 rounded tabular-nums disabled:bg-slate-50 focus:border-blue-400 focus:ring-1 focus:ring-blue-100 outline-none" />
-                        </td>
-                        <td className={`px-3 py-1.5 text-right tabular-nums font-mono text-xs ${!has ? "text-slate-300" : diff === 0 ? "text-slate-400" : diff > 0 ? "text-emerald-600" : "text-red-600"}`}>
-                          {has ? (diff > 0 ? `+${fmt(diff)}` : fmt(diff)) : "—"}
-                        </td>
-                        <td className="px-2 py-1.5 text-right">
-                          {!isApplied && <button onClick={() => deleteLine(l.id)} title="ลบรายการนี้ออกจากรอบนับ" className="text-slate-300 hover:text-red-500 transition-colors p-1">🗑</button>}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              )}
             </div>
-            {!isApplied && <p className="text-[11px] text-slate-400 mt-2">💡 กรอกจำนวนจริงที่นับได้ในแต่ละช่อง (บันทึกอัตโนมัติ) แล้วกด &ldquo;ยืนยันปรับตามนับ&rdquo; — ระบบจะปรับเฉพาะรายการที่ต่าง + บันทึกประวัติ</p>}
           </>
         )}
-
-        {toast && <div className="fixed bottom-6 right-6 px-4 py-3 bg-emerald-600 text-white rounded-lg shadow-lg text-sm">✓ {toast}</div>}
       </div>
 
       <ConfirmDialog open={confirmApply} onClose={() => setConfirmApply(false)} onConfirm={applyCount} loading={applying}
         title="ยืนยันปรับสต๊อกตามที่นับ?"
-        message={`ระบบจะปรับยอดคงเหลือให้ตรงกับที่นับ เฉพาะ ${diffCount} รายการที่ต่างจากระบบ · การกระทำนี้จะสร้างประวัติการปรับ (ย้อนกลับได้ด้วยการปรับใหม่)`}
+        message={`ระบบจะรวมยอดทุกช่องต่อ SKU แล้วปรับให้ตรง เฉพาะ ${diffCount} รายการที่ต่างจากระบบ · สร้างประวัติการปรับ (ย้อนกลับได้ด้วยการปรับใหม่)`}
         confirmText="ยืนยันปรับ" variant="default" />
 
       <ConfirmDialog open={cancelTarget !== null} onClose={() => { if (!statusBusy) setCancelTarget(null); }} loading={statusBusy}

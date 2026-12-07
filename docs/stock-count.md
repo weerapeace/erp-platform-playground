@@ -46,3 +46,16 @@ S0 ฐานข้อมูล (เอกสารนี้) → S1 หน้า
 ## ยังไม่ทำ (เซสชันต่อไป)
 - ข้อมูลขายของ **SKU เดิม** บันทึกที่ไหน → S1 ใช้ทางบันทึกสินค้าเดิมของ ERP (ไม่ทำตารางใหม่)
 - ยอดอ้างอิงรายช่อง (จากของในช่องบนผัง 3D) · รายการรับ/จ่ายระหว่างนับ → S5
+
+## S1 — หน้านับหน้าเดียว (`/inventory/count` · 2026-12-07)
+เจ้าของเลือก: แบบตัวอย่าง + ข้อเสนอ 1 (บันทึกแล้วล้างแค่สินค้า ช่องค้าง) · 2 (มือถือพับข้อมูลขาย) · 3 (เสียง/สั่นตอนสแกน) · 4 (เตือนเมื่อนับไว้ช่องอื่นแล้ว)
+
+- ไฟล์: `app/inventory/count/page.tsx` (รายการรอบ · หัวรอบ · สรุปต่อ SKU + ยืนยันปรับ) · `count-station.tsx` (หน้านับ) · `count-helpers.ts` (กติกา pure + เทสต์ `__tests__/count-helpers.test.ts`)
+- ลิงก์เข้า: `?count=<id>&loc=<รหัสช่อง>` (หรือ `?id=`) · `loc=` ว่าง = "ยังไม่มีบนผัง" · ไม่ส่ง loc = ใช้ช่องล่าสุดที่จำในเครื่อง (localStorage `stock_count_bin_<count>`)
+- สแกน: หารหัสตรงตัวผ่าน `POST /api/pickers/skus {codes}` (รหัส/บาร์โค้ด) · ตัวเดิมซ้ำ = +1 ในฟอร์ม · ตัวใหม่ = ยอดเดิมของช่องนี้ +1 · `NEW-xxxx` = เปิดสินค้าใหม่ · **ยังไม่บันทึกจนกดปุ่ม** (ไม่ใช้ action `scan` แล้ว)
+- ปุ่มเดียวบันทึกตามลำดับ: (0) สินค้าใหม่ → `save_new_item` (client_key) → (1) ผลนับ `put_line mode=set` (client_key ใหม่ต่อการกด · ใช้ตัวเดิมตอนลองใหม่) → (2) รูป → (3) ข้อมูลขาย · แจ้งผลแยก 3 ส่วน · ส่วนที่สำเร็จแล้วไม่ส่งซ้ำตอนลองใหม่
+- ข้อมูลขาย SKU เดิม = `PATCH /api/master-v2/skus/[id]` (name_th · color(+color_th ถ้าเท่าเดิม) · hardware = สีอะไหล่ · uom_id · list_price · description) · ขนาด = `PATCH /api/master-v2/parent-skus/[id]` (size_length/height/thickness_cm — ใช้ร่วมทุกสี) · ต้องมีสิทธิ์ `products.edit` (ไม่มี = ส่งผลนับได้อย่างเดียว)
+- รูป SKU เดิม = `POST /api/attachments` (entity `skus_v2`, image_gallery) + `PATCH /api/attachments/[id]` ตั้งรูปหลัก · รูปสินค้าใหม่ = `uploadPreparedImage` folder `stock-count` → `images[{key,primary}]` · ย่อ ≤1600px ก่อนส่ง (`prepareResizedImage`)
+- สินค้าใหม่ `data` = `{color, hardware, size_l, size_h, size_t, uom_id, price, description, scanned_code}` ← S4 ใช้ค่าพวกนี้ตอนสร้าง SKU จริง
+- API เพิ่ม: GET `?id=&with_sku=1` คืน `skus` (สรุป SKU ของบรรทัดที่นับแล้ว) · `put_line` ลง audit `count_line_set/update` (changes จาก→เป็น) · `delete_line` ลง audit + คืนบรรทัดเดิม (หน้าเว็บกดย้อนกลับ = put_line ค่าเดิม)
+- ยังไม่ทำ (S4/S5): สร้าง SKU จริงจากสินค้าใหม่ + `link_new_item` · หน้าตรวจผลต่างเต็ม/รายการเคลื่อนไหวระหว่างนับ (ตอนนี้มีตารางสรุปต่อ SKU + ปุ่มยืนยันปรับเดิม) · ลบรูปที่บันทึกแล้วทำที่หน้าสินค้า
