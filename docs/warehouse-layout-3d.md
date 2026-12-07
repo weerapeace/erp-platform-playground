@@ -165,6 +165,14 @@
 **ค่าดูต่อคน** (useUserPref): `warehouse3d_light_on` · `warehouse3d_light` (hour/month/heat/luxMin) · `warehouse3d_quality` · `warehouse3d_light_off` (สวิตช์ที่ปิด ต่อชั้น)
 **ตัวช่วย** `lib/warehouse-layout`: isLamp · lampWatts · lampLumen · lampZone · lightZones · nextZoneName · sunPosition · sunPlanDir · outdoorLight · windowsOf · indirectLux · illuminanceAt · floorLux · luxColor · darkBins · lightScene · DEFAULT_LUX_MIN · ฉาก `components/warehouse-3d/engine.ts` (StageModel.lighting / heat / quality) · การ์ด `app/inventory/layout/lighting-panel.tsx`
 
+## เชื่อมนับสต๊อก (S2 · 2026-12-07 · เจ้าของเลือกข้อเสนอ 1-4)
+- แผง **นับสต๊อก** (`app/inventory/layout/count-panel.tsx`) บนสุดของแผงขวาเมื่อดูระดับชั้น (ทั้งโหมดดูของและจัดผัง) · อ่านอย่างเดียว (`GET /api/inventory/count`)
+- เลือกรอบนับ → ช่องชั้นวางในภาพ 3D ระบายสี เทา = ยังไม่นับ · เขียว = นับแล้วตรง · ส้ม = มีผลต่าง (`COUNT_TINT` ใน models.ts) + คำอธิบายสี · แถบ "นับแล้ว x / y ช่อง (ชั้นนี้)" · ติ๊ก "โชว์เฉพาะช่องที่ยังไม่นับ" = ช่องที่นับแล้วจาง · รอบที่เลือกจำในเครื่อง
+- ผลต่างคิดระดับ SKU (ผลรวมทุกช่อง − system_qty) → SKU ที่ต่างทำให้ทุกช่องที่มี SKU นั้นเป็นสีส้ม (`binCountStatus`)
+- ตู้/ชั้นเลื่อน ยังไม่ระบายสีในภาพ (เลือกช่องในภาพไม่ได้) → ดูผลนับในแผงเมื่อเลือกช่องจากแผงของในช่อง
+- เลือกช่อง → ผลนับในช่องนั้น (SKU · จำนวน · คนนับ) + ปุ่ม **นับช่องนี้** → `/inventory/count?count=<รอบ>&loc=<รหัสช่อง>` (`countBinHref`) · รอบ = รอบที่เลือก (ถ้ายังนับและโซนตรง) → รอบที่เปิดอยู่ของโซนชั้นวาง · ไม่มี = `?wh=<โซน>&loc=` ให้หน้านับชวนเปิดรอบ (ไม่สร้างรอบจากผัง)
+- ลิงก์กลับมาผัง: `layoutBinHref(code, countId?)` → `/inventory/layout?loc=<รหัส>&count=<รอบ>` เปิดชั้น + เลือกช่อง + กรอบส้ม (`findBinByCode` แปลงรหัสกลับ) · หาไม่เจอ = แถบเหลือง "ไม่พบช่อง"
+
 ## โซนสต็อก
 แต่ละชั้นวางเลือกโซนเอง (เจ้าของเลือกแบบ 2 · 2026-12-02) → ชั้นเดียวกันวางวัตถุดิบกับสินค้าสำเร็จปนกันได้
 โซน = `erp_playground_warehouses` (WH-FG / WH-RAW / WH-WIP …) ตัวเดียวกับระบบสต็อก

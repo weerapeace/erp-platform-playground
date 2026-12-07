@@ -9,6 +9,7 @@ import {
   boxColor, searchBoxes, cleanBoxFields, boxSummary, boxesOfStack, boxesInBin, stackHeight, CARDBOARD, snapWallItem, isRaisedWallItem, itemBlockers, stairRailings, nogoHits, type WhBox,
   parkArea, parkSpot, toStage, inPark, canParkItem, parkedOfFloor, withFloorSnapshot, nextDraftLabel, compareDraft, draftSummary, draftHasChanges, draftApplyCheck, goodsCount, PARK_GAP, PARK_MIN_W,
   lightScene, lightZones, nextZoneName, lampLumen, illuminanceAt, sunPosition, sunPlanDir, outdoorLight, windowsOf, floorLux, luxColor, darkBins,
+  findBinByCode, floorBinIndex, layoutBinHref, countBinHref, binCountStatus,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
 import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, shrinkBlock, orphanLines, type WhBinItem, type WhHolder } from "@/lib/warehouse-layout";
@@ -635,5 +636,45 @@ describe("ลดระดับ/ช่องที่ยังมีของ (�
   });
   it("ของที่หลุดออกนอกช่องแล้ว = ยังเห็นในรายการ", () => {
     expect(orphanLines(H(2, 3), [L(1, 1), L(4, 1), L(1, 5)], []).map((x) => x.kind === "bin" && x.line.id)).toEqual(["i41", "i15"]);
+  });
+});
+
+describe("เชื่อมนับสต๊อก (S2): รหัสช่อง ↔ ผัง · ลิงก์ · สีความคืบหน้า", () => {
+  const rack = { id: "r1", floor_id: "f1", code: "A-03", pos_x: 0, pos_y: 0, width: 2, depth: 0.6, levels: 3, bins: 2, warehouse_id: "FG" } as unknown as import("@/lib/warehouse-layout").WhRack;
+  const mob = { id: "m1", floor_id: "f1", kind: "mobile_shelf", label: "M-01", pos_x: 5, pos_y: 0, width: 3, depth: 2.4, height: 2, elev: 0, rot: 0, color: null, levels: 5, bins: 3, warehouse_id: null } as import("@/lib/warehouse-layout").WhFloorItem;
+  const tree = {
+    buildings: [{ id: "b1", site_id: "s1", code: "A" }], floors: [{ id: "f1", building_id: "b1", name: "2F" }, { id: "f2", building_id: "b1", name: "3F" }],
+    racks: [rack], items: [mob],
+  } as unknown as Pick<import("@/lib/warehouse-layout").WhLayoutTree, "buildings" | "floors" | "racks" | "items">;
+  it("findBinByCode แปลงกลับได้ตรงกับ holderBinCode (ชั้นวาง + ชั้นเลื่อน) · ตัวพิมพ์เล็กก็เจอ", () => {
+    const hit = findBinByCode(tree, "a-2f-a-03-2-1")!;
+    expect(hit).toMatchObject({ floorId: "f1", buildingId: "b1", siteId: "s1", level: 2, bin: 1, code: "A-2F-A-03-2-1" });
+    expect(hit.holder.id).toBe("r1");
+    const idx = floorBinIndex(tree, { code: "A" }, { id: "f1", name: "2F" });
+    for (const [code, b] of idx) expect(holderBinCode("A-2F-", b.holder, b.level, b.bin).toUpperCase()).toBe(code);
+    const m = findBinByCode(tree, "A-2F-M-01B-2-1")!;
+    expect(m).toMatchObject({ level: 2, bin: 4 });
+    expect(findBinByCode(tree, "A-2F-A-03-9-1")).toBeNull();
+    expect(findBinByCode(tree, "A-3F-A-03-2-1")).toBeNull();
+    expect(findBinByCode(tree, "")).toBeNull();
+  });
+  it("ลิงก์ไปผัง / ไปหน้านับ", () => {
+    expect(layoutBinHref("A-2F-A-03-2-1")).toBe("/inventory/layout?loc=A-2F-A-03-2-1");
+    expect(layoutBinHref("A-2F-A-03-2-1", "c9")).toBe("/inventory/layout?loc=A-2F-A-03-2-1&count=c9");
+    expect(countBinHref("A-2F-A-03-2-1", "c9", "FG")).toBe("/inventory/count?count=c9&loc=A-2F-A-03-2-1");
+    expect(countBinHref("A-2F-A-03-2-1", null, "FG")).toBe("/inventory/count?wh=FG&loc=A-2F-A-03-2-1");
+  });
+  it("binCountStatus: ผลต่างคิดรวมทุกช่องของ SKU · ยังไม่กรอก = ไม่นับ", () => {
+    const L = (p: string, loc: string | null, sys: number, qty: number | null) => ({ product_id: p, product_sku: p, system_qty: sys, counted_qty: qty, location_code: loc });
+    const st = binCountStatus([
+      L("p1", "A-2F-A-03-1-1", 10, 6), L("p1", "A-2F-A-03-1-2", 10, 4),   // รวม 10 = ตรง
+      L("p2", "A-2F-A-03-1-2", 5, 3),                                        // ขาด 2 → ช่อง 1-2 มีผลต่าง
+      L("p3", "A-2F-A-03-2-1", 1, null),                                     // ยังไม่นับ
+      L("p4", null, 2, 2),                                                   // ไม่มีช่อง ไม่ระบาย
+    ]);
+    expect(st.get("A-2F-A-03-1-1")).toBe("ok");
+    expect(st.get("A-2F-A-03-1-2")).toBe("diff");
+    expect(st.has("A-2F-A-03-2-1")).toBe(false);
+    expect(st.size).toBe(2);
   });
 });

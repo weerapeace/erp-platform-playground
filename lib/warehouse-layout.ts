@@ -1401,3 +1401,75 @@ export const ITEM_PRESETS: Partial<Record<WhItemKind, { key: string; label: stri
   glass_cabinet: [{ key: "tall", label: "สูง 1.85 ม.", height: 1.85, levels: 4, glass: 3 }, { key: "low", label: "เตี้ย 0.9 ม.", height: 0.9, levels: 2, glass: 1 }],
   bookcase: [{ key: "tall", label: "สูง 2.0 ม.", height: 2.02, levels: 6 }, { key: "mid", label: "กลาง 1.06 ม.", height: 1.06, levels: 3 }],
 };
+
+/* ───────────── เชื่อมนับสต๊อก (S2) ─────────────
+ * รหัสช่องที่หน้านับเก็บใน erp_stock_count_lines.location_code = ผลของ holderBinCode เสมอ
+ * เลยแปลงกลับได้ด้วยการไล่ทุกช่องของทุกที่เก็บในชั้นที่ prefix ตรง (ผังหนึ่งชั้นมีไม่กี่ร้อยช่อง เร็วพอ) */
+
+/** ช่องที่หาเจอจากรหัส */
+export type WhBinRef = { floorId: string; buildingId: string; siteId: string; holder: WhHolder; level: number; bin: number; code: string };
+
+/** ทุกช่องของชั้น: รหัสช่อง → ที่เก็บ/ระดับ/ช่อง (ใช้ทั้งแปลงรหัสกลับและระบายสีความคืบหน้า) */
+export function floorBinIndex(tree: Pick<WhLayoutTree, "racks" | "items">, building: Pick<WhBuilding, "code">, floor: Pick<WhFloor, "id" | "name">): Map<string, { holder: WhHolder; level: number; bin: number }> {
+  const prefix = `${building.code}-${floor.name}-`;
+  const out = new Map<string, { holder: WhHolder; level: number; bin: number }>();
+  for (const h of holdersOfFloor(tree, floor.id))
+    for (let level = 1; level <= h.levels; level++)
+      for (let bin = 1; bin <= holderBinTotal(h); bin++) out.set(holderBinCode(prefix, h, level, bin).toUpperCase(), { holder: h, level, bin });
+  return out;
+}
+
+/** แปลงรหัสช่อง (เช่น A-2F-A-03-2-1) กลับเป็นที่เก็บ + ระดับ + ช่อง · ไม่เจอ = null (ช่องถูกลบ/รหัสพิมพ์ผิด) */
+export function findBinByCode(tree: Pick<WhLayoutTree, "buildings" | "floors" | "racks" | "items">, code: string): WhBinRef | null {
+  const want = code.trim().toUpperCase();
+  if (!want) return null;
+  for (const f of tree.floors) {
+    const b = tree.buildings.find((x) => x.id === f.building_id);
+    if (!b || !want.startsWith(`${b.code}-${f.name}-`.toUpperCase())) continue;
+    const hit = floorBinIndex(tree, b, f).get(want);
+    if (hit) return { floorId: f.id, buildingId: b.id, siteId: b.site_id, ...hit, code: holderBinCode(`${b.code}-${f.name}-`, hit.holder, hit.level, hit.bin) };
+  }
+  return null;
+}
+
+/** ลิงก์เปิดผังคลัง 3D ไปที่ช่องนั้น (กรอบส้ม + เลือกช่อง) · ใส่ countId = ระบายสีความคืบหน้าของรอบนั้นด้วย
+ *  ใช้จากหน้านับ/หน้าตรวจผลต่าง: <a href={layoutBinHref(line.location_code, count.id)}> */
+export function layoutBinHref(code: string, countId?: string | null): string {
+  const q = new URLSearchParams({ loc: code });
+  if (countId) q.set("count", countId);
+  return `/inventory/layout?${q.toString()}`;
+}
+
+/** ลิงก์ไปหน้านับที่ช่องนี้ · ไม่มีรอบที่เปิดอยู่ของโซนนี้ = ส่ง wh (โซนสต็อก) ไปให้หน้านับชวนเปิดรอบ */
+export function countBinHref(code: string, countId: string | null, warehouseId?: string | null): string {
+  const q = new URLSearchParams();
+  if (countId) q.set("count", countId);
+  else if (warehouseId) q.set("wh", warehouseId);
+  q.set("loc", code);
+  return `/inventory/count?${q.toString()}`;
+}
+
+/** บรรทัดผลนับเท่าที่ต้องใช้ระบายสี (ตรงกับ CountLine ของ /api/inventory/count) */
+export type WhCountLineLite = { product_id: string | null; new_item_id?: string | null; product_sku: string | null; system_qty: number; counted_qty: number | null; location_code?: string | null };
+export type WhBinCountStatus = "ok" | "diff";
+
+/** สถานะต่อช่อง: นับแล้วตรง / มีผลต่าง (ช่องที่ไม่อยู่ในผล = ยังไม่นับ)
+ *  ผลต่างคิดระดับ SKU = ผลรวมที่นับทุกช่อง − system_qty → SKU ที่ต่าง ทำให้ทุกช่องที่มี SKU นั้นเป็น "มีผลต่าง" */
+export function binCountStatus(lines: WhCountLineLite[]): Map<string, WhBinCountStatus> {
+  const keyOf = (l: WhCountLineLite) => l.product_id ?? l.new_item_id ?? l.product_sku ?? "";
+  const sum = new Map<string, { counted: number; system: number }>();
+  for (const l of lines) {
+    if (l.counted_qty == null) continue;
+    const k = keyOf(l); const s = sum.get(k) ?? { counted: 0, system: Number(l.system_qty) || 0 };
+    s.counted += Number(l.counted_qty) || 0; sum.set(k, s);
+  }
+  const out = new Map<string, WhBinCountStatus>();
+  for (const l of lines) {
+    if (l.counted_qty == null || !l.location_code) continue;
+    const code = l.location_code.trim().toUpperCase();
+    const s = sum.get(keyOf(l));
+    const diff = !!s && Math.abs(s.counted - s.system) > 1e-9;
+    if (diff) out.set(code, "diff"); else if (!out.has(code)) out.set(code, "ok");
+  }
+  return out;
+}

@@ -33,7 +33,7 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
-  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock,
+  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, findBinByCode, floorBinIndex,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -43,6 +43,7 @@ import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
+import { CountCard, useCountOverlay } from "./count-panel";
 
 const SNAP_KEY = "wh3d.snap";
 const MIN_AISLE = 1;   // ทางเดินแคบกว่านี้ (เมตร) = เตือน (รถเข็นผ่านไม่ได้)
@@ -84,6 +85,8 @@ export function WarehouseView() {
   const [nav, setNav] = useState<Nav>({ level: "site", siteId: null, buildingId: null, floorId: null });
   const [mode, setMode] = useState<"view" | "edit">("view");
   const [sel, setSel] = useState<Sel>(null);
+  // ลิงก์ ?loc= ที่หาช่องบนผังไม่เจอ (ช่องถูกลบ/ย้าย) → แจ้งในแผงนับสต๊อก
+  const [locMissing, setLocMissing] = useState<string | null>(null);
   /** เลือกหลายตัว (ชั้นวาง/โซนพื้นในชั้นเดียวกัน) — ว่าง = เลือกตัวเดียวตาม sel */
   const [multi, setMulti] = useState<string[]>([]);
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง · เจ้าของเลือก 2026-12-04 แบบ A) */
@@ -178,6 +181,16 @@ export function WarehouseView() {
         const rfl = rk ? json.floors.find((f) => f.id === rk.floor_id) : undefined;
         const rbd = rfl ? json.buildings.find((b) => b.id === rfl.building_id) : undefined;
         if (rk && rfl && rbd) { setNav({ level: "floor", siteId: rbd.site_id, buildingId: rbd.id, floorId: rfl.id }); setSel({ kind: json.racks.some((r) => r.id === rk.id) ? "rack" : "item", id: rk.id }); setSearchHits([rk.id]); return; }
+        // ลิงก์จากหน้านับ: ?loc=A-2F-A-03-2-1 (layoutBinHref) → เปิดชั้นนั้น + เลือกช่อง + กรอบส้ม
+        const loc = new URLSearchParams(window.location.search).get("loc");
+        const hit = loc ? findBinByCode({ buildings: json.buildings, floors: json.floors, racks: json.racks, items: json.items ?? [] }, loc) : null;
+        if (hit) {
+          setNav({ level: "floor", siteId: hit.siteId, buildingId: hit.buildingId, floorId: hit.floorId });
+          setSel({ kind: hit.holder.kind, id: hit.holder.id, level: hit.level, bin: hit.bin });
+          setSearchHits([`bin:${hit.holder.id}:${hit.level}:${hit.bin}`, hit.holder.id]);
+          return;
+        }
+        if (loc) setLocMissing(loc);
       }
       setNav((n) => {
         // ครั้งแรก = เปิดตามลิงก์ (?site=&b=&f=) · ครั้งต่อไป = อยู่ที่เดิม ถ้าที่เดิมหายไป (ถูกลบ) ถอยขึ้นหนึ่งระดับ
@@ -352,10 +365,21 @@ export function WarehouseView() {
   const lightActive = lightOn && nav.level === "floor" && !!floor && !!building && !preview;
   const offZones = useMemo(() => (floor ? lightOffMap[floor.id] ?? [] : []), [floor, lightOffMap]);
 
+  // ── นับสต๊อก (S2): ระบายสีช่องตามรอบนับ ──
+  const countOv = useCountOverlay();
+  const binIndex = useMemo(() => (data && building && floor ? floorBinIndex(pickTree(data), building, floor) : null), [data, building, floor]);
+  const countTint = useMemo(() => {
+    if (!countOv.active || !binIndex) return null;
+    const bins: Record<string, "ok" | "diff"> = {};
+    let counted = 0;
+    for (const [code, b] of binIndex) { const st = countOv.status.get(code); if (st) { bins[`${b.holder.id}:${b.level}:${b.bin}`] = st; counted++; } }
+    return { bins, pendingOnly: countOv.pendingOnly, counted, total: binIndex.size };
+  }, [countOv.active, countOv.status, countOv.pendingOnly, binIndex]);
+
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: searchHits, fullWalls, lit: lightActive ? { off: offZones } : null };
+    const o = { editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: searchHits, fullWalls, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -376,7 +400,7 @@ export function WarehouseView() {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, o);
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones]);
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint]);
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -2282,6 +2306,14 @@ export function WarehouseView() {
                   <div className="mb-2 hidden justify-end lg:flex">
                     <button type="button" onClick={() => setPanelFolded(true)} title="พับแผงเก็บข้าง (ภาพกว้างขึ้น)" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right" />พับแผง</button>
                   </div>
+                  {nav.level === "floor" && floor && building && !preview && (() => {
+                    const h = tree && sel && (sel.kind === "rack" || sel.kind === "item") ? holderOf(tree, sel.id) : null;
+                    return <>
+                      {locMissing && <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">ไม่พบช่อง {locMissing} บนผัง (ช่องอาจถูกลบหรือย้าย)</p>}
+                      <CountCard overlay={countOv} prefix={`${building.code}-${floor.name}-`} totalBins={binIndex?.size ?? 0} countedBins={countTint?.counted ?? 0}
+                        holder={h} level={h ? sel?.level : undefined} bin={h ? sel?.bin : undefined} />
+                    </>;
+                  })()}
                   {nav.level === "floor" && floor && building && !preview && (() => {
                     const zones = lightZones(floorItems);
                     const lamps = floorItems.filter(isLamp);

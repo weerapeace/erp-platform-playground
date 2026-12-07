@@ -70,9 +70,19 @@ type Opts = {
   park?: boolean;
   /** โหมดแสงจริง: โคมที่เปิด (สวิตช์ไม่อยู่ใน off) = เรืองแสง · null = ภาพปกติ (โคมสีขาวธรรมดา) */
   lit?: { off: string[] } | null;
+  /** ระบายสีความคืบหน้ารอบนับ (S2): "<ที่เก็บ>:<ระดับ>:<ช่อง>" → นับแล้วตรง / มีผลต่าง · ช่องที่ไม่มีใน map = ยังไม่นับ · null = ไม่ระบาย */
+  countTint?: { bins: Record<string, "ok" | "diff">; pendingOnly?: boolean } | null;
 };
 /** สีก้อนของที่วางตรงในช่อง */
 const GOODS = "#5DCAA5";
+/** สีความคืบหน้ารอบนับ: เทา = ยังไม่นับ · เขียว = นับแล้วตรง · ส้ม = มีผลต่าง (คำอธิบายสีใน app/inventory/layout/count-panel.tsx ใช้ค่านี้) */
+export const COUNT_TINT = { no: "#B4B2A9", ok: "#639922", diff: "#EF9F27" } as const;
+function countTintOf(o: Opts, holderId: string, level: number, bin: number): { color: string; opacity: number } | null {
+  if (!o.countTint) return null;
+  const st = o.countTint.bins[`${holderId}:${level}:${bin}`];
+  if (!st) return { color: COUNT_TINT.no, opacity: o.countTint.pendingOnly ? 0.5 : 0.3 };
+  return { color: COUNT_TINT[st], opacity: o.countTint.pendingOnly ? 0.06 : 0.5 };
+}
 const zoneById = (o: Opts) => new Map(o.stockZones.map((z) => [z.id, z]));
 const dimmed = (o: Opts, r: WhRack) => !!o.zoneFilter && r.warehouse_id !== o.zoneFilter;
 /** ความสูงทั้งตัวของชั้นวาง (เมตร) */
@@ -177,7 +187,8 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
       const d = along ? r.depth - g * 2 : seg - g * 2;
       const binSel = o.selected?.kind === "rack" && o.selected.id === r.id && o.selected.level === l + 1 && o.selected.bin === bi + 1;
       const binHit = o.hits?.includes(`bin:${r.id}:${l + 1}:${bi + 1}`);
-      out.push({ x, y, z: base, w, d, h: Math.max(0.05, lh - PLATE - 0.02), color: "#378ADD", opacity: binSel ? 0.35 : 0, edges: false, outline: binSel ? "sel" : binHit ? "hit" : null, pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag });
+      const tint = binSel ? null : countTintOf(o, r.id, l + 1, bi + 1);
+      out.push({ x, y, z: base, w, d, h: Math.max(0.05, lh - PLATE - 0.02), color: tint?.color ?? "#378ADD", opacity: binSel ? 0.35 : tint?.opacity ?? 0, edges: false, outline: binSel ? "sel" : binHit ? "hit" : null, pick: `r:${r.id}:${l + 1}:${bi + 1}`, dragId: drag });
       // กล่องในช่องนี้ (ข้อเสนอ 5) — ย่อให้พอดีช่อง ซ้อนไม่เกินความสูงระดับ
       let bz = base;
       for (const b of boxesInBin(o.boxes ?? [], r.id, l + 1, bi + 1)) {
