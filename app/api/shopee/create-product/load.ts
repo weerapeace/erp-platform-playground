@@ -20,6 +20,7 @@ import {
 } from "@/lib/shopee-create-plan";
 import type { TtsAttrField } from "@/lib/tiktok-attrs";
 import { getPlatformId, shopeeTokenOrReason } from "../shared";
+import { memoQuery, memoTtl } from "@/lib/server-memo";
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (v == null ? "" : String(v)).trim();
@@ -102,12 +103,17 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   const pr = (pRow ?? {}) as Row;
   const brandId = str(pr.brand_id) || null;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ไม่เคยตั้ง = ค่าเริ่มต้นของระบบ) — ดึงคู่กับกุญแจร้าน
+  //   ค่าตั้งร้าน 2 ตัวนี้: คนเปิดดูเอง = อ่านสดเสมอ (เพิ่งแก้ต้องเห็นทันที) · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo · เดิมถามตัวเดิมทุกสินค้า)
+  const readCfg = (key: string): Promise<{ data: Row | null; error: unknown }> => {
+    const run = () => admin.from("ui_config").select("value").eq("key", key).maybeSingle();
+    return userId ? Promise.resolve(run()) : memoQuery<Row>(`ui_config:${key}`, 60_000, run);
+  };
   const rulesP = brandId
-    ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("shopee", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
+    ? readCfg(listingAttrDefaultsKey("shopee", brandId)).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
   // ชื่อแบรนด์บน Shopee ที่ตั้งไว้ต่อแบรนด์ (lib/shop-brand-names · ป๊อป "ชื่อบนร้าน" หน้าแบรนด์) — ใช้หาสินค้าแบบที่แบรนด์ตรง (Shopee ต้องรหัสแบรนด์จากสินค้าแบบ) · ไม่ตั้ง = ชื่อแบรนด์ ERP
   const brandSetP: Promise<string | null> = brandId
-    ? Promise.resolve(admin.from("ui_config").select("value").eq("key", SHOP_BRAND_NAMES_KEY).maybeSingle()).then((r) => shopBrandNamesOf((r.data as Row | null)?.value)[brandId]?.shopee ?? null, () => null)
+    ? readCfg(SHOP_BRAND_NAMES_KEY).then((r) => shopBrandNamesOf((r.data as Row | null)?.value)[brandId]?.shopee ?? null, () => null)
     : Promise.resolve(null);
   // Platform Description ที่ Parent SKU โชว์ (คำนวณสด — คอลัมน์เป็นค่าเก่า) + รูป Description · พลาด = ใช้ค่าเดิม (ไม่ล้มทั้งหน้า)
   const liveDescP = loadParentComputedTexts(admin, [parentId], "platform_description").then((m) => m[parentId]?.th ?? null, (e) => { console.warn("[shopee create] platform description", (e as Error).message); return null; });
@@ -166,12 +172,17 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     const [lim, tree, tplId] = await Promise.all([
       catId ? shopeeGetCategoryLimit(t.accessToken, t.shopId, catId) : Promise.resolve(null),
       catId ? cached(`tree:${t.shopId}:${catId}`, () => shopeeGetAttributeTree(t.accessToken, t.shopId, catId)).catch((e) => { console.warn(`[shopee create] ช่องของหมวดไม่ได้: ${shopeeErrorText(e)}`); return null; }) : Promise.resolve(null),
-      (async () => {
-        const a = catId ? ((await tplQuery(true)).data ?? []) as Row[] : [];
-        if (a[0]) return str(a[0].external_product_id);
-        const b = ((await tplQuery(false)).data ?? []) as Row[];
+      // สินค้าแบบ = รายการบนร้านล่าสุดที่แบรนด์/หมวดตรง — จำในเครื่อง 10 นาทีต่อ (แบรนด์ × ชื่อแบรนด์ × หมวด)
+      //   เดิมถามทุกสินค้า (~100k ครั้ง/คืน · อันดับต้นของฐานข้อมูล) ทั้งที่ได้คำตอบเดิม · พัง = ไม่จำ ไม่มีสินค้าแบบ (เหมือนเดิม)
+      memoTtl(`shp-tpl:${platformId}:${brandId ?? ""}:${brandName}:${catId ?? ""}`, TTL, async () => {
+        if (catId) {
+          const r = await tplQuery(true); if (r.error) throw r.error;
+          const a = (r.data ?? []) as Row[]; if (a[0]) return str(a[0].external_product_id);
+        }
+        const r2 = await tplQuery(false); if (r2.error) throw r2.error;
+        const b = (r2.data ?? []) as Row[];
         return b[0] ? str(b[0].external_product_id) : null;
-      })(),
+      }).catch(() => null),
     ]);
     limitsRaw = lim;
     attrFields = tree ? shopeeAttrFieldsOf(tree) : null;
@@ -188,8 +199,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   // รูปในรายละเอียด: ชุดที่เลือกไว้ในร่าง Lazada (ข้อ 3) + ความกว้างรูปจากคลังรูป (ข้อ 2 เตือนรูปไม่คม) — พลาด = ไม่มีปุ่ม/ไม่เตือน
   const [lazadaDescImages, imageWidths] = await Promise.all([
     (async () => {
-      const { data: lzPf } = await admin.from("erp_platforms").select("id").eq("code", "lazada").maybeSingle();
-      const lzId = (lzPf as { id?: string } | null)?.id; if (!lzId) return null;
+      const lzId = await getPlatformId(admin, "lazada"); if (!lzId) return null;
       const { data: lzDraft } = await admin.from("platform_listing_drafts").select("extra").eq("parent_sku_id", parentId).eq("platform_id", lzId).maybeSingle();
       const v = ((lzDraft as { extra?: Record<string, unknown> } | null)?.extra ?? {}).lazada_desc_images;
       return Array.isArray(v) ? v.map((x) => String(x ?? "")).filter(Boolean) : null;

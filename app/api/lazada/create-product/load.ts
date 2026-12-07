@@ -17,6 +17,7 @@ import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { loadShopBrandSetting } from "@/lib/shop-brand-names";
 import { getPlatformId, lazCategoryAttrsCached, lazTokenOrReason } from "../shared";
+import { memoQuery } from "@/lib/server-memo";
 
 type Row = Record<string, unknown>;
 const str = (v: unknown) => (v == null ? "" : String(v)).trim();
@@ -51,7 +52,11 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
   const brandId = str(pr.brand_id) || null;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ไม่เคยตั้ง = ค่าเริ่มต้นของระบบ) — ดึงคู่กับกุญแจร้าน
   const rulesP = brandId
-    ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("lazada", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
+    // คนเปิดดูเอง = อ่านสด · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo)
+    ? (userId
+        ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("lazada", brandId)).maybeSingle())
+        : memoQuery<Row>(`ui_config:${listingAttrDefaultsKey("lazada", brandId)}`, 60_000, () => admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("lazada", brandId)).maybeSingle())
+      ).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
   const brandInfoP = loadShopBrandSetting(admin, { shop: "lazada", brandId, platformId, learnPath: "raw->lazada->>brand" }).catch(() => null);
   const numOr = (v: unknown) => (v == null || v === "" ? null : Number(v) || null);

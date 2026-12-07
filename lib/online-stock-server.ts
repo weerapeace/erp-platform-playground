@@ -82,10 +82,29 @@ export async function platformIds(admin: Admin): Promise<Map<StockShop, string>>
   return out;
 }
 
+/**
+ * รายการบนร้าน 1 ร้าน + ก้อนตัวเลือก (ของกลาง — หน้าสต็อก + จับคู่รหัสใช้ตัวเดียวกัน)
+ *   ① ไล่ id อย่างเดียว (แถวแคบ เรียงในหน่วยความจำ)  ② ดึงก้อนตัวเลือกตาม id ทีละ 200 พร้อมกัน
+ *   → แกะ raw แถวละครั้งเดียว ไม่ต้องเรียงแถวอ้วนลงดิสก์
+ *   (เดิม order+range บนแถวที่แกะ raw แล้ว = แกะทุกแถวทุกหน้า + เรียงลงดิสก์ ~3MB ต่อครั้ง · LINE ช้าสุด · ตรวจ 2026-12-07)
+ *   ดึงไม่ครบ = โยน error (ยอดสต็อกจากข้อมูลไม่ครบ = ตัวเลขผิด)
+ */
+export async function loadListingVariants<T extends { id: string }>(admin: Admin, shop: StockShop, platformId: string, cols: string): Promise<T[]> {
+  const ids = await fetchAllPages<{ id: string }>((from, to) => admin.from("platform_catalog_listings").select("id").eq("platform_id", platformId)
+    .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: { id: string }[] | null; error: unknown }>, { strict: true });
+  const sel = `${cols}, ${VARIANT_SELECT[shop]}`;
+  const rows = await inChunks(ids.map((r) => r.id), CHUNK, async (part) => {
+    let res = await admin.from("platform_catalog_listings").select(sel).in("id", part);
+    if (res.error) res = await admin.from("platform_catalog_listings").select(sel).in("id", part);   // ฐานข้อมูลช้าชั่วคราว → ลองซ้ำ 1 ครั้ง
+    if (res.error) throw new Error(`โหลดรายการบนร้านไม่ครบ (${shop}): ${res.error.message}`);
+    return (res.data ?? []) as unknown as T[];
+  });
+  const order = new Map(ids.map((r, i) => [r.id, i]));
+  return rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+}
+
 async function loadShopListings(admin: Admin, shop: StockShop, platformId: string, extra = ""): Promise<ListingSlim[]> {
-  return fetchAllPages<ListingSlim>((from, to) => admin.from("platform_catalog_listings")
-    .select(`id, brand_id, status${extra}, ${VARIANT_SELECT[shop]}`).eq("platform_id", platformId)
-    .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: ListingSlim[] | null; error: unknown }>, { page: 500 });
+  return loadListingVariants<ListingSlim>(admin, shop, platformId, `id, brand_id, status${extra}`);
 }
 
 /** คู่ "รหัสบนร้าน → SKU" ที่ยืนยันแล้ว (ตารางกลาง marketplace_sku_mappings · เฉพาะแถวของร้าน×แบรนด์ = มี channel_id) */

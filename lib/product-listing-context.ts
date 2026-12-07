@@ -13,6 +13,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { isGoneStatus, listingShopDetail, summarizeListing, type ListingShopSummary, type ListingShopVariant } from "@/lib/platform-listing-health";
 import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap } from "@/lib/listing-hidden-platforms";
+import { memoQuery } from "@/lib/server-memo";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
@@ -278,11 +279,16 @@ export async function loadListingContexts(admin: Admin, parentIds: string[], pla
   const brandIds = [...new Set(parents.map((p) => p.brand_id as string).filter(Boolean))];
   const parcelIds = [...new Set(parents.map((p) => p.parcel_size_id as string).filter(Boolean))];
   const centralIds = [...new Set(parents.map((p) => p.platform_category_id as string).filter(Boolean))];
+  // ตารางอ้างอิงเล็ก ๆ (แบรนด์/ขนาดกล่อง/หมวดกลาง/จับคู่หมวด) — จำในเครื่อง 60 วิ (lib/server-memo)
+  //   รอบตรวจกลางคืนเรียกทีละ 1 สินค้า × 4 ร้าน → เดิมถามแบรนด์/กล่องตัวเดิมซ้ำเป็นหมื่นครั้งต่อคืน
+  const k = (xs: string[]) => [...xs].sort().join(",");
+  const M = 60_000;
   const [{ data: brands }, { data: parcels }, { data: centrals }, { data: maps }] = await Promise.all([
-    brandIds.length ? admin.from("brands").select("id, name").in("id", brandIds) : Promise.resolve({ data: [] }),
-    parcelIds.length ? admin.from("parcel_sizes").select("id, width_cm, length_cm, height_cm").in("id", parcelIds) : Promise.resolve({ data: [] }),
-    centralIds.length ? admin.from("platform_central_categories").select("id, name").in("id", centralIds) : Promise.resolve({ data: [] }),
-    centralIds.length ? admin.from("platform_category_mappings").select("central_category_id, platform_category_path").eq("platform_id", platformId).in("central_category_id", centralIds) : Promise.resolve({ data: [] }),
+    brandIds.length ? memoQuery<Row[]>(`plc:brands:${k(brandIds)}`, M, () => admin.from("brands").select("id, name").in("id", brandIds)) : Promise.resolve({ data: [] }),
+    parcelIds.length ? memoQuery<Row[]>(`plc:parcels:${k(parcelIds)}`, M, () => admin.from("parcel_sizes").select("id, width_cm, length_cm, height_cm").in("id", parcelIds)) : Promise.resolve({ data: [] }),
+    centralIds.length ? memoQuery<Row[]>(`plc:centrals:${k(centralIds)}`, M, () => admin.from("platform_central_categories").select("id, name").in("id", centralIds)) : Promise.resolve({ data: [] }),
+    // จับคู่หมวด = ผู้ใช้แก้แล้วมักเปิดดูต่อทันที → จำแค่ 15 วิ
+    centralIds.length ? memoQuery<Row[]>(`plc:maps:${platformId}:${k(centralIds)}`, 15_000, () => admin.from("platform_category_mappings").select("central_category_id, platform_category_path").eq("platform_id", platformId).in("central_category_id", centralIds)) : Promise.resolve({ data: [] }),
   ]);
   const brandName = new Map(((brands ?? []) as Row[]).map((b) => [String(b.id), String(b.name ?? "")]));
   const parcelById = new Map(((parcels ?? []) as Row[]).map((p) => [String(p.id), p]));

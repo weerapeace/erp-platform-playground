@@ -25,6 +25,8 @@ export type PickerOption = {
 
 const SAFE_TABLE = /^[a-z_][a-z0-9_]*$/i;
 const SAFE_FIELD = /^[a-z_][a-z0-9_]*$/i;
+/** ตารางที่ไม่มีคอลัมน์ is_active — จำไว้ในเครื่อง จะได้ไม่ยิงคำถามที่พังซ้ำทุกครั้ง (หน่วยนับใช้คอลัมน์ active แทน) */
+const NO_IS_ACTIVE = new Set<string>(["uoms"]);
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const { searchParams } = new URL(request.url);
@@ -69,8 +71,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return q;
   };
 
-  let { data, error } = await buildQuery(true);
-  if (error && error.message.includes("is_active")) {   // ตารางไม่มี is_active → ลองใหม่ไม่เอา
+  let { data, error } = await buildQuery(!NO_IS_ACTIVE.has(table));
+  if (error && error.message.includes("is_active")) {   // ตารางไม่มี is_active → ลองใหม่ไม่เอา + จำไว้ รอบหน้าไม่ลองอีก
+    NO_IS_ACTIVE.add(table);
     const fallback = await buildQuery(false);
     data = fallback.data; error = fallback.error;
   }

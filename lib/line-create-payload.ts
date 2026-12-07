@@ -28,6 +28,7 @@ import { pickListingTitle } from "@/lib/listing-title";
 import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { loadListingContexts } from "@/lib/product-listing-context";
 import { loadFieldHistoryValues } from "@/lib/field-history";
+import { memoTtl } from "@/lib/server-memo";
 import { MAX_LINE_DESC_IMAGES } from "@/lib/line-listing-edit";
 import { giftFromExtra, type GiftSetting } from "@/lib/line-gift";
 import { appBaseUrl } from "@/lib/app-url";
@@ -96,8 +97,13 @@ const str = (v: unknown) => String(v ?? "").trim();
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : 0; };
 
 export async function buildLineCreate(admin: Admin, parentSkuId: string): Promise<LineCreateBuild> {
-  const { data: pf } = await admin.from("erp_platforms").select("id").eq("code", "line_shopping").maybeSingle();
-  const platform_id = (pf as { id?: string } | null)?.id;
+  // id แพลตฟอร์มแทบไม่เปลี่ยน — จำในเครื่อง 10 นาที (key เดียวกับ getPlatformId · ไม่เจอ = ไม่จำ)
+  const platform_id = await memoTtl(`erp_platforms:id:line_shopping`, 10 * 60_000, async () => {
+    const { data: pf, error } = await admin.from("erp_platforms").select("id").eq("code", "line_shopping").maybeSingle();
+    const id = (pf as { id?: string } | null)?.id;
+    if (error || !id) throw error ?? new Error("not found");
+    return id;
+  }).catch(() => undefined);
   if (!platform_id) return { ok: false, status: 400, error: "ยังไม่มีแพลตฟอร์ม LINE SHOPPING" };
 
   const [{ data: parent }, { data: draft }, { data: skus }, { data: onShop }, descHist, nameThHist, namePfHist, ctx, descMainHist] = await Promise.all([

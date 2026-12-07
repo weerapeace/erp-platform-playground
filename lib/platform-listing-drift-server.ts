@@ -36,6 +36,7 @@ import {
 import { lazErrorText, lazMigrateImage, type LazGateway } from "@/lib/lazada";
 import { ttsErrorText, ttsUploadImage } from "@/lib/tiktok-shop";
 import { publicImageUrl } from "@/lib/line-shopping-server";
+import { memoTtl } from "@/lib/server-memo";
 import { planTiktokDescription, planTiktokMedia, planTiktokPrices, planTiktokTitle, tiktokDescImageSrc, tiktokMediaBase, tiktokPriceBlock, tiktokPriceRowsFromView, type TiktokListingView } from "@/lib/tiktok-listing-edit";
 import { planTiktokSkuEdit, tiktokOptNameKey, tiktokOptionGroups, tiktokSkuFormOf, tiktokSkuSignature } from "@/lib/tiktok-sku-edit";
 import { lineGetProduct } from "@/lib/line-shopping";
@@ -454,14 +455,25 @@ function lineCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, state: LineEditSt
 // ───────── ประกอบทั้งหมด ─────────
 type ListingRowLite = { id: string; platform_id: string; external_product_id: string | null; brand_id: string | null; matched_parent_sku_id: string | null; status: string | null; raw: Record<string, unknown> | null };
 
+/** id แพลตฟอร์ม → รหัส (แทบไม่เปลี่ยน · จำในเครื่อง 10 นาที — รอบตรวจกลางคืนถามทุกรายการ) · ไม่เจอ/พัง = "" และไม่จำ */
+async function platformCodeOf(admin: Admin, platformId: string): Promise<string> {
+  try {
+    return await memoTtl(`erp_platforms:code:${platformId}`, 10 * 60_000, async () => {
+      const { data, error } = await admin.from("erp_platforms").select("code").eq("id", platformId).maybeSingle();
+      const code = String((data as { code?: string } | null)?.code ?? "");
+      if (error || !code) throw error ?? new Error("not found");
+      return code;
+    });
+  } catch { return ""; }
+}
+
 async function loadCtx(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
   const { data: l } = await admin.from("platform_catalog_listings").select("id, platform_id, external_product_id, brand_id, matched_parent_sku_id, status, raw").eq("id", listingId).maybeSingle();
   const row = l as ListingRowLite | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน (อาจถูกลบไปแล้ว)", status: 404 };
   if (isGoneStatus(row.status)) return { ok: false, error: "สินค้านี้ไม่อยู่บนร้านแล้ว", status: 400 };
   if (!row.matched_parent_sku_id) return { ok: false, error: "ยังไม่ได้จับคู่กับสินค้าในระบบ — จับคู่ก่อนถึงจะเทียบได้", status: 400 };
-  const { data: pf } = await admin.from("erp_platforms").select("code").eq("id", row.platform_id).maybeSingle();
-  const code = String((pf as { code?: string } | null)?.code ?? "");
+  const code = await platformCodeOf(admin, row.platform_id);
   if (!isDriftPlatform(code)) return { ok: false, error: "ร้านนี้ไม่ต้องตรวจ (เว็บของเราใช้ข้อมูลจากระบบอยู่แล้ว)", status: 400 };
   const sysR = await systemValues(admin, code, row.matched_parent_sku_id, userId);
   if (!sysR.ok) return { ok: false, error: `อ่านข้อมูลสินค้าในระบบไม่ได้: ${sysR.error}`, status: 400 };
@@ -599,8 +611,7 @@ export async function checkListingDrift(admin: Admin, listingId: string, userId:
     if (!r.ok) {
       if (r.status !== 404) {
         const { data } = await admin.from("platform_catalog_listings").select("matched_parent_sku_id, platform_id").eq("id", listingId).maybeSingle();
-        const { data: pf } = data ? await admin.from("erp_platforms").select("code").eq("id", (data as { platform_id: string }).platform_id).maybeSingle() : { data: null };
-        const code = String((pf as { code?: string } | null)?.code ?? "");
+        const code = data ? await platformCodeOf(admin, (data as { platform_id: string }).platform_id) : "";
         if (isDriftPlatform(code)) await saveCheck(admin, { listing_id: listingId, parent_sku_id: (data as { matched_parent_sku_id: string | null } | null)?.matched_parent_sku_id ?? null, platform_code: code, items: null, issues: [], error: r.error });
       }
       return r;
@@ -653,8 +664,7 @@ export async function listingSysVariants(admin: Admin, listingId: string, userId
   const row = l as { platform_id: string; matched_parent_sku_id: string | null; status: string | null } | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน", status: 404 };
   if (!row.matched_parent_sku_id) return { ok: false, error: "ยังไม่ได้จับคู่กับสินค้าในระบบ", status: 400 };
-  const { data: pf } = await admin.from("erp_platforms").select("code").eq("id", row.platform_id).maybeSingle();
-  const code = String((pf as { code?: string } | null)?.code ?? "");
+  const code = await platformCodeOf(admin, row.platform_id);
   if (!isDriftPlatform(code)) return { ok: false, error: "ร้านนี้ไม่รองรับ", status: 400 };
   const [sysR, skuR] = await Promise.all([
     systemValues(admin, code, row.matched_parent_sku_id, userId),
@@ -739,8 +749,7 @@ export async function undoAdopt(admin: Admin, listingId: string, key: DriftKey, 
   const { data: l } = await admin.from("platform_catalog_listings").select("platform_id, matched_parent_sku_id").eq("id", listingId).maybeSingle();
   const row = l as { platform_id: string; matched_parent_sku_id: string | null } | null;
   if (!row?.matched_parent_sku_id) return { ok: false, error: "ไม่พบสินค้าที่จับคู่ไว้", status: 404 };
-  const { data: pf } = await admin.from("erp_platforms").select("code").eq("id", row.platform_id).maybeSingle();
-  const code = String((pf as { code?: string } | null)?.code ?? "");
+  const code = await platformCodeOf(admin, row.platform_id);
   const w = await writeDraftField(admin, row.matched_parent_sku_id, row.platform_id, code, key, before ?? null, userId, { listing_id: listingId, direction: "undo_adopt" });
   if ("error" in w) return { ok: false, error: w.error, status: 400 };
   return { ok: true, check: await checkListingDrift(admin, listingId, userId) };

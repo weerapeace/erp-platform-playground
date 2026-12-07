@@ -13,6 +13,7 @@ import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { attrRulesOf, listingAttrDefaultsKey } from "@/lib/listing-attr-defaults";
 import type { TtsAttrField, TtsCategoryRules } from "@/lib/tiktok-attrs";
 import { getPlatformId, ttsCategoryMeta, ttsTokenOrReason } from "../shared";
+import { memoQuery } from "@/lib/server-memo";
 
 type Row = Record<string, unknown>;
 const numOrNull = (v: unknown): number | null => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) || n <= 0 ? null : n; };
@@ -64,7 +65,11 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   const brandId = str(pr.brand_id) || null;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ป๊อป "ค่าเริ่มต้นของร้าน" · lib/listing-attr-defaults) — ยังไม่ตั้ง = null → ของระบบ
   const attrRules = brandId
-    ? await Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("tiktok", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
+    // คนเปิดดูเอง = อ่านสด · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo)
+    ? await (userId
+        ? Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("tiktok", brandId)).maybeSingle())
+        : memoQuery<Row>(`ui_config:${listingAttrDefaultsKey("tiktok", brandId)}`, 60_000, () => admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("tiktok", brandId)).maybeSingle())
+      ).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : null;
   // ชื่อที่ใช้ค้นแบรนด์บน TikTok = ของกลาง lib/shop-brand-names (ตั้งค่าต่อแบรนด์ → ชื่อ ERP ตัดวงเล็บ) · แบรนด์ใน ERP ไม่เปลี่ยน
   const bInfo = await loadShopBrandSetting(admin, { shop: "tiktok", brandId }).catch(() => null);

@@ -750,12 +750,13 @@ async function _GET(
   let cursor = offset;
   const stopAt = offset + limit;
 
+  // F27: sort — ใช้ sort_by ถ้า valid column ไม่งั้นใช้คอลัมน์ default ที่มีจริง (กัน error)
+  let orderCol = sortBy && SAFE_COL.test(sortBy) ? sortBy : (cfg.orderColumn ?? "updated_at");
+  let orderAsc = sortBy ? sortDir : false;
+  let sortRetried = false;
+
   while (allRows.length < limit) {
     const batchEnd = Math.min(cursor + BATCH - 1, stopAt - 1);
-
-    // F27: sort — ใช้ sort_by ถ้า valid column ไม่งั้นใช้คอลัมน์ default ที่มีจริง (กัน error)
-    const orderCol = sortBy && SAFE_COL.test(sortBy) ? sortBy : (cfg.orderColumn ?? "updated_at");
-    const orderAsc = sortBy ? sortDir : false;
 
     let q = supabase
       .from(cfg.table)
@@ -771,6 +772,12 @@ async function _GET(
     if (includeIds) q = q.in("id", includeIds);
 
     const { data, error, count } = await q;
+    // ตารางนี้ไม่มีคอลัมน์ที่ขอเรียง (เช่น รายการลูก "ใบขอซื้อ" ใต้ SKU ขอเรียงตาม name_th) → เรียงตามค่าเริ่มต้นแทน ไม่ให้รายการว่าง
+    if (error && !sortRetried && sortBy && error.code === "42703" && error.message.includes(orderCol)) {
+      sortRetried = true;
+      orderCol = cfg.orderColumn ?? "updated_at"; orderAsc = false;
+      continue;
+    }
     if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
 
     const batchRows = (data ?? []) as unknown as Record<string, unknown>[];

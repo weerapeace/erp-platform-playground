@@ -4,6 +4,7 @@ import { encryptSecret, decryptSecret } from "@/lib/secret-box";
 import { lazRefreshToken, lazGateway, lazTarget, lazConnHealth, lazErrorText, lazGetCategoryAttributes, lazGetItem, lazProductToCatalogItem, type LazAttribute, type LazCredRow, type LazApp, type LazGateway } from "@/lib/lazada";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import { platformOAuthBaseUrl } from "@/lib/app-url";
+import { memoTtl } from "@/lib/server-memo";
 
 export function baseUrl(): string {
   return platformOAuthBaseUrl();
@@ -22,9 +23,16 @@ export async function parseState(state: string): Promise<string | null> {
   } catch { return null; }
 }
 
+/** รหัสแพลตฟอร์ม → id (แทบไม่เปลี่ยน · จำในเครื่อง 10 นาที — รอบตรวจกลางคืนเคยถามซ้ำ ~43k ครั้ง/คืน) · ไม่เจอ = ไม่จำ */
 export async function getPlatformId(admin: SupabaseClient, code: string): Promise<string | null> {
-  const { data } = await admin.from("erp_platforms").select("id").eq("code", code).maybeSingle();
-  return (data as { id?: string } | null)?.id ?? null;
+  try {
+    return await memoTtl(`erp_platforms:id:${code}`, 10 * 60_000, async () => {
+      const { data, error } = await admin.from("erp_platforms").select("id").eq("code", code).maybeSingle();
+      const id = (data as { id?: string } | null)?.id ?? null;
+      if (error || !id) throw error ?? new Error("not found");   // ไม่จำค่าว่าง/พัง
+      return id;
+    });
+  } catch { return null; }
 }
 
 export type LazConnMeta = {

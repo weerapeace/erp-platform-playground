@@ -11,7 +11,7 @@ import { countsAsDuplicate } from "@/lib/platform-listing-health";
 import { ONLINE_STOCK_SHOPS, STOCK_SHOP_LABEL, type StockShop } from "@/lib/online-stock";
 import { suggestSku, mapKey, normalizeShopCode, slashlessKey, engraveBase, normalizeEngraveRules, ENGRAVE_RULES_KEY, type MatchSku, type MatchConfidence, type EngraveRules } from "@/lib/online-stock-match";
 import { baseOfCode } from "@/lib/product-listing-context";
-import { platformIds, rawFromSlim, loadStockMappings, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
+import { platformIds, rawFromSlim, loadStockMappings, loadListingVariants, ONLINE_WAREHOUSE_CODE } from "@/lib/online-stock-server";
 import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
 import { loadSoldMap } from "@/lib/sku-sale-signal-server";
 import { listingState } from "@/lib/sku-auto-match";
@@ -25,12 +25,6 @@ async function inChunks<T, R>(xs: T[], size: number, fn: (part: T[]) => PromiseL
   return out;
 }
 
-const SELECT: Record<StockShop, string> = {
-  lazada: "lz:raw->lazada->skus",
-  tiktok: "tt:raw->tiktok->skus",
-  line_shopping: "ln:raw->line->variants",
-  shopee: "spm:raw->shopee->models, spsku:raw->shopee->item_sku, spid:raw->shopee->item_id, spst:raw->shopee->stock, spi:raw->sales_info->variations",
-};
 
 export type MatchQueueItem = {
   key: string; shop: StockShop; code: string; brand_id: string | null;
@@ -68,9 +62,8 @@ async function loadShopVariantsAndMaps(admin: Admin, withMaps: boolean) {
   const [sets, maps] = await Promise.all([
     Promise.all(ONLINE_STOCK_SHOPS.map(async (shop) => {
       const pid = pids.get(shop); if (!pid) return [shop, [] as Slim[]] as const;
-      const rows = await fetchAllPages<Slim>((from, to) => admin.from("platform_catalog_listings")
-        .select(`id, brand_id, status, title, matched_parent_sku_id, ${SELECT[shop]}`).eq("platform_id", pid)
-        .order("id", { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: Slim[] | null; error: unknown }>, { page: 500 });
+      // ตัวโหลดกลางเดียวกับหน้าสต็อก (ไล่ id ก่อน แล้วดึงก้อนตัวเลือกตาม id — ไม่แกะ raw ซ้ำ/ไม่เรียงลงดิสก์)
+      const rows = await loadListingVariants<Slim>(admin, shop, pid, "id, brand_id, status, title, matched_parent_sku_id");
       return [shop, rows] as const;
     })),
     withMaps ? loadStockMappings(admin) : Promise.resolve(new Map() as Awaited<ReturnType<typeof loadStockMappings>>),

@@ -34,7 +34,8 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Nex
 
   const cols = "id, code, name, brand_id, drive_link";
   const [a, b] = await Promise.all([
-    admin.from("design_sheets").select(cols).contains("parent_sku_codes", [code]).limit(20),
+    // parent_sku_codes เป็น jsonb → ต้องส่งเป็น JSON ["รหัส"] (ส่ง array ตรง ๆ = {รหัส} ฐานข้อมูลอ่านไม่ออก ใบงานหาไม่เจอ)
+    admin.from("design_sheets").select(cols).contains("parent_sku_codes", JSON.stringify([code])).limit(20),
     admin.from("design_sheets").select(cols).eq("parent_sku_code", code).limit(20),
   ]);
   const byId = new Map<string, DesignSheetDriveRow>();
