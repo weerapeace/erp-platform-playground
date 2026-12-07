@@ -67,6 +67,7 @@ export default function BomSkuSyncPage() {
     <PlaygroundShell>
       <div className="mx-auto max-w-[1100px] p-3 sm:p-5 space-y-4">
         <div>
+          <a href="/master/bom/health" className="float-right ml-2 inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] text-slate-600 hover:bg-slate-50">{t("ตรวจสุขภาพ BOM ทั้งหมด", "Full BOM health check")} →</a>
           <h1 className="text-lg font-semibold text-slate-800">{t("BOM ที่ต้องอัปเดตตาม SKU", "BOMs out of date with SKUs")}</h1>
           <p className="text-sm text-slate-500">{t("เปลี่ยนรหัส/ชื่อ SKU แล้วสูตรตามเองอัตโนมัติ · ค่าที่กระทบการคำนวณ (หน้ากว้าง/ขนาดผืน/หน่วย) ต้องกดยืนยันเองที่หน้าแก้สูตร · ใบสั่งผลิตที่เปิดไปแล้วไม่เปลี่ยน",
             "SKU code/name changes flow into BOMs automatically · values that affect calculation (width/sheet/unit) need your OK in the BOM editor · existing MOs don't change")}</p>

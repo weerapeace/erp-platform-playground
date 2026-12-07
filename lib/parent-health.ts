@@ -8,7 +8,8 @@
  *   field = ช่องในฟอร์ม (หน้าจอหาแท็บของช่องนี้เองจาก layout) · tab = แท็บพิเศษ (prices / platforms)
  */
 export type HealthLevel = "required" | "suggest";
-export type HealthItem = { key: string; level: HealthLevel; label: string; field?: string; tab?: string };
+/** href = เปิดหน้าอื่นในแท็บใหม่ (เช่น หน้าตรวจสุขภาพ BOM ของรุ่นนี้) */
+export type HealthItem = { key: string; level: HealthLevel; label: string; field?: string; tab?: string; href?: string };
 
 export type ParentHealthFacts = {
   hasCover: boolean;
@@ -21,6 +22,11 @@ export type ParentHealthFacts = {
   hasBom: boolean;             // มีสูตรผลิตอย่างน้อย 1 SKU
   hasBuyPrice: boolean;        // มีราคาซื้ออย่างน้อย 1 SKU (สินค้าซื้อมาขาย)
   notListedOn: string[];       // ร้านขายที่แบรนด์เชื่อมแล้ว แต่รุ่นนี้ยังไม่ลง (ชื่อร้าน)
+  /** ปัญหาในสูตรผลิตของรุ่น (lib/bom-health · ไม่นับที่ยกเว้น) — ไม่ส่ง = ไม่เช็ก */
+  bomErrors?: number;
+  bomWarnings?: number;
+  /** ลิงก์หน้าตรวจสุขภาพ BOM ของรุ่นนี้ */
+  bomHealthHref?: string;
 };
 
 export function parentHealthChecks(f: ParentHealthFacts): HealthItem[] {
@@ -35,6 +41,9 @@ export function parentHealthChecks(f: ParentHealthFacts): HealthItem[] {
   if (!f.hasWeight) out.push({ key: "no_weight", level: "suggest", label: "ยังไม่ใส่น้ำหนัก (ใช้คิดค่าส่ง)", field: "weight_g" });
   if (!f.hasPlatformCategory && !noCategory) out.push({ key: "no_platform_category", level: "suggest", label: "ยังไม่เลือกหมวดกลางสำหรับลงขาย", tab: "platforms" });
   if (f.skuCount > 0 && !f.hasBom && !f.hasBuyPrice) out.push({ key: "no_cost", level: "suggest", label: "ยังไม่มีต้นทุน (ไม่มีสูตรผลิตและราคาซื้อ)", tab: "prices" });
+  // สูตรผลิต (เจ้าของเลือก 2026-12-07): ต้องแก้ = แดง · ควรดู = เหลือง → กดแล้วเปิดหน้าตรวจสุขภาพ BOM เฉพาะรุ่น
+  if ((f.bomErrors ?? 0) > 0) out.push({ key: "bom_errors", level: "required", label: `สูตรผลิตมีจุดต้องแก้ ${f.bomErrors} รายการ`, href: f.bomHealthHref });
+  else if ((f.bomWarnings ?? 0) > 0) out.push({ key: "bom_warnings", level: "suggest", label: `สูตรผลิตมีจุดควรดู ${f.bomWarnings} รายการ`, href: f.bomHealthHref });
   if (f.notListedOn.length > 0) out.push({ key: "not_listed", level: "suggest", label: `ยังไม่ลงขายที่ ${f.notListedOn.join(", ")}`, tab: "platforms" });
   return out;
 }

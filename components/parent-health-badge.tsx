@@ -46,6 +46,14 @@ export function ParentHealthBadge({ parentId, version, goto }: {
         <div className="text-sm">
           <div className="px-1 pb-1.5 mb-1 border-b border-slate-100 text-[11.5px] text-slate-500">สิ่งที่ยังขาด — กดเพื่อไปแก้</div>
           {items.map((it) => {
+            if (it.href) return (
+              <a key={it.key} href={it.href} target="_blank" rel="noreferrer" onClick={() => close()}
+                className="w-full flex items-center gap-2 px-1.5 py-1.5 rounded text-left hover:bg-slate-50">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${it.level === "required" ? "bg-rose-500" : "bg-amber-400"}`} />
+                <span className="flex-1 text-slate-700">{it.label}</span>
+                <span className="text-slate-300">↗</span>
+              </a>
+            );
             const canGo = !!(it.tab || it.field);
             return (
               <button key={it.key} type="button" disabled={!canGo}

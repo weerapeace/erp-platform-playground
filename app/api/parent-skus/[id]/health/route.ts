@@ -8,6 +8,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { parentHealthChecks, healthSummary } from "@/lib/parent-health";
 import { isSellingPlatform } from "@/lib/selling-platforms";
+import { healthTotals } from "@/lib/bom-health";
+import { parentBomScope, readHealthRows, toIssues } from "@/lib/bom-health-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -49,6 +51,13 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     notListedOn = ((pf ?? []) as Row[]).filter((x) => isSellingPlatform(String(x.code ?? ""))).map((x) => String(x.name_th ?? x.code));
   }
 
+  // สูตรผลิต: นับปัญหาจากตัวตรวจสุขภาพ BOM (โหลดไม่ได้ = ไม่เช็ก ไม่ล้มทั้งป้าย)
+  let bomTotals: ReturnType<typeof healthTotals> | null = null;
+  if ((bomCount ?? 0) > 0) {
+    try { bomTotals = healthTotals(await toIssues(a, await readHealthRows(a, await parentBomScope(a, id)))); }
+    catch { bomTotals = null; }
+  }
+
   const active = skus.filter((s) => s.is_active !== false);
   const items = parentHealthChecks({
     hasCover: filled(parent.cover_image_r2_key),
@@ -61,6 +70,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     hasBom: (bomCount ?? 0) > 0,
     hasBuyPrice: skus.some((s) => Number(s.standard_price) > 0),
     notListedOn,
+    bomErrors: bomTotals?.error,
+    bomWarnings: bomTotals?.warning,
+    bomHealthHref: `/master/bom/health?parent=${encodeURIComponent(id)}`,
   });
   return NextResponse.json({ items, summary: healthSummary(items), error: null }, { headers: { "Cache-Control": "no-store" } });
 }
