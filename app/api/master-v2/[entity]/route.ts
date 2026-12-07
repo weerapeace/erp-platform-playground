@@ -449,6 +449,8 @@ export const ENTITIES: Record<string, EntityConfig> = {
 // TTL สั้น 20s — ถ้า admin เพิ่ม/แก้ field ใหม่ จะเห็นภายใน 20 วิ
 const _entityCache = new Map<string, { cfg: EntityConfig; at: number }>();
 const ENTITY_TTL = 20_000;
+/** "ตาราง.คอลัมน์" ที่ขอเรียงแล้วตารางไม่มีคอลัมน์นั้น — จำในเครื่อง รอบหน้าเรียงค่าเริ่มต้นเลย ไม่ยิงคำถามพังซ้ำ */
+const _missingSortCols = new Set<string>();
 
 /** เลือกคอลัมน์เรียงลำดับที่ "มีจริง" ในตาราง — กัน query error เมื่อไม่มี updated_at */
 async function pickOrderColumn(admin: ReturnType<typeof supabaseAdmin>, table: string): Promise<string> {
@@ -751,9 +753,10 @@ async function _GET(
   const stopAt = offset + limit;
 
   // F27: sort — ใช้ sort_by ถ้า valid column ไม่งั้นใช้คอลัมน์ default ที่มีจริง (กัน error)
-  let orderCol = sortBy && SAFE_COL.test(sortBy) ? sortBy : (cfg.orderColumn ?? "updated_at");
-  let orderAsc = sortBy ? sortDir : false;
-  let sortRetried = false;
+  const sortKnownMissing = !!sortBy && _missingSortCols.has(`${cfg.table}.${sortBy}`);
+  let orderCol = sortBy && SAFE_COL.test(sortBy) && !sortKnownMissing ? sortBy : (cfg.orderColumn ?? "updated_at");
+  let orderAsc = sortBy && !sortKnownMissing ? sortDir : false;
+  let sortRetried = sortKnownMissing;
 
   while (allRows.length < limit) {
     const batchEnd = Math.min(cursor + BATCH - 1, stopAt - 1);
@@ -775,6 +778,7 @@ async function _GET(
     // ตารางนี้ไม่มีคอลัมน์ที่ขอเรียง (เช่น รายการลูก "ใบขอซื้อ" ใต้ SKU ขอเรียงตาม name_th) → เรียงตามค่าเริ่มต้นแทน ไม่ให้รายการว่าง
     if (error && !sortRetried && sortBy && error.code === "42703" && error.message.includes(orderCol)) {
       sortRetried = true;
+      _missingSortCols.add(`${cfg.table}.${orderCol}`);
       orderCol = cfg.orderColumn ?? "updated_at"; orderAsc = false;
       continue;
     }
