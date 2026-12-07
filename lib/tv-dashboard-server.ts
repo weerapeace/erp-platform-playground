@@ -79,7 +79,7 @@ export const tvCan = (key: string | null | undefined): boolean => {
 export type TvScreenData = { dept: DeptKey; label: string; icon: string; layout: TvLayout; summary: DeptSummary | null; workIds: string[]; error?: string | null };
 /** sounds = ช่องเสียงที่ตั้งไว้ (ไม่มีตัวไฟล์ — ทีวีโหลดไฟล์ทีละช่องจาก /api/tv/sounds?key= แล้วเก็บแคชตาม updated_at) */
 /** live = ประกาศ + ทดสอบเสียงล่าสุด · today = ยอดวันนี้ (เฉพาะที่มีกล่องเป้าใช้) · channel = ห้องคำสั่งสด (ส่งเฉพาะคนถือโทเคน/แอดมิน) */
-export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null };
+export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null; build?: string | null };
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
 const ROWS_PER_CARD = 40;
@@ -123,6 +123,8 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
     live, today, channel: tvChannelTopic(),
+    // เวอร์ชันเว็บที่กำลังเสิร์ฟ — ทีวีเปิดค้างเห็นค่าเปลี่ยน = รีโหลดตัวเองเพื่อใช้โปรแกรมใหม่ (หน้าตา/แอนิเมชันใหม่)
+    build: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? null,
   };
   if (!opts.noCache) feedCache = { at: Date.now(), key: cacheKey, feed };
   return feed;

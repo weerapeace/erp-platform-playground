@@ -68,12 +68,19 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
   const seenTests = useRef<Set<string>>(new Set());
   const lastRefresh = useRef(0);
   const morningDay = useRef<string | null>(null);
+  const firstBuild = useRef<string | null>(null);
   const settings: TvSettings | null = feed?.settings ?? null;
 
   // ── ดึงข้อมูล (วนเอง) ──
   const load = useCallback(async () => {
     const r = await fetcher().catch(() => ({ ok: false as const, status: 0, error: "เชื่อมต่อไม่ได้" }));
     if (r.ok) {
+      // เว็บขึ้นเวอร์ชันใหม่ → ทีวีรีโหลดเอง (ไม่งั้นค้างโปรแกรมเก่าจนถึงกลางคืน)
+      const build = r.data.build ?? null;
+      if (build && !preview) {
+        if (!firstBuild.current) firstBuild.current = build;
+        else if (firstBuild.current !== build) { window.location.reload(); return; }
+      }
       setFatal(null);
       setLastOk(Date.now());
       setFeed((old) => {
@@ -168,7 +175,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo 
     if (r.status === 401 || r.status === 403) { setFatal({ msg: r.error, code: (r as { code?: string }).code }); }
     onError?.(r.error);
     return false;
-  }, [fetcher, soundFetcher, onError]);
+  }, [fetcher, soundFetcher, onError, preview]);
 
   useEffect(() => {
     let alive = true;
