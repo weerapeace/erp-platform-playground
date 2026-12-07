@@ -4,6 +4,7 @@
  *   โหลดเฉพาะตอนมีคนโยน .eps (ครั้งแรก ~16MB แล้วเบราว์เซอร์จำไว้) · ไม่ผ่าน webpack (กัน build หนัก — กฎไลบรารีหนักอยู่ public/vendor)
  *   ไฟล์ไม่ออกจากเครื่องผู้ใช้
  * ใช้โดย: components/vector-splitter/render.ts (ตัวแยกชิ้น) — .eps แปลงเป็น PDF แล้วเข้าทางเดียวกับ .ai/.pdf
+ *         · lib/vector-editor/import.ts (เปิดไฟล์ใน Vector Editor — รันใน Web Worker ได้ ใช้ importScripts แทนแท็ก script)
  * ⚠️ ห้าม import จาก API route
  */
 const GS_BASE = "/vendor/ghostscript-wasm-0.0.2/";
@@ -22,6 +23,18 @@ function loadFactory(): Promise<GsFactory> {
     const g = globalThis as unknown as { exports?: { Module?: GsFactory } };
     const prev = g.exports;
     g.exports = {};   // gs.js (โหมดเบราว์เซอร์) ฝากตัวสร้างไว้ที่ exports.Module
+    // ใน Web Worker (Vector Editor เปิดไฟล์ไม่ให้หน้าค้าง) ไม่มี document → importScripts
+    if (typeof document === "undefined") {
+      const imp = (globalThis as unknown as { importScripts?: (u: string) => void }).importScripts;
+      try {
+        if (!imp) throw new Error("no importScripts");
+        imp(`${GS_BASE}gs.js`);
+        const f = g.exports?.Module;
+        g.exports = prev;
+        if (typeof f === "function") resolve(f); else reject(new Error("โหลดตัวแปลง .eps ไม่สำเร็จ"));
+      } catch { g.exports = prev; reject(new Error("โหลดตัวแปลง .eps ไม่สำเร็จ — เช็กอินเทอร์เน็ตแล้วลองใหม่")); }
+      return;
+    }
     const s = document.createElement("script");
     s.src = `${GS_BASE}gs.js`;
     s.async = true;

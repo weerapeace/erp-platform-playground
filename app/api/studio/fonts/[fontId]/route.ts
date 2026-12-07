@@ -1,17 +1,16 @@
 /**
  * 🎨 Creative Studio รอบ 5 — แก้ / ลบ ฟอนต์แบรนด์ 1 ตัว
- * PATCH  /api/studio/fonts/<fontId>  { name?, license?, license_note?, ps_name? }  หรือ { restore: true } (กู้จากถังขยะ)
+ * PATCH  /api/studio/fonts/<fontId>  { name?, license?, license_note?, ps_name?, uses? }  หรือ { restore: true } (กู้จากถังขยะ)
  * DELETE /api/studio/fonts/<fontId>  → ย้ายเข้าถังขยะ (กู้คืนได้)
  *   ไม่มีลบถาวร: การ์ด/แบบร่างเก่าที่ใช้ฟอนต์นี้ยังต้องโหลดไฟล์ได้ (ไฟล์ในถังขยะยังเสิร์ฟอยู่)
- * สิทธิ์ studio.edit · audit (changes: auditDiff)
+ * สิทธิ์ studio.edit หรือ vector.edit · audit (changes: auditDiff)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { STUDIO_EDIT, isUuid } from "@/lib/creative-studio";
-import { BRAND_FONTS_TABLE, cleanPsName, isFontLicense } from "@/lib/creative-studio-type";
-import { loadBrandFonts } from "@/lib/brand-fonts-server";
+import { isUuid } from "@/lib/creative-studio";
+import { BRAND_FONTS_TABLE, cleanFontUses, cleanPsName, isFontLicense } from "@/lib/creative-studio-type";
+import { guardFontAccess, loadBrandFonts } from "@/lib/brand-fonts-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -26,7 +25,7 @@ async function current(ctx: Ctx) {
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
-  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   const f = await current(ctx);
   if (!f) return bad("ไม่พบฟอนต์นี้", 404);
   let body: Record<string, unknown>;
@@ -46,6 +45,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
     if ("license" in body) { if (!isFontLicense(body.license)) return bad("สิทธิ์การใช้ไม่ถูกต้อง"); patch.license = body.license; }
     if ("license_note" in body) patch.license_note = String(body.license_note ?? "").trim().slice(0, 500) || null;
     if ("ps_name" in body) patch.ps_name = cleanPsName(body.ps_name);
+    if ("uses" in body) patch.uses = cleanFontUses(body.uses);
   }
   const admin = supabaseAdmin();
   const { error } = await admin.from(BRAND_FONTS_TABLE).update(patch).eq("id", f.id);
@@ -59,7 +59,7 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
 }
 
 export async function DELETE(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
-  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   const f = await current(ctx);
   if (!f) return bad("ไม่พบฟอนต์นี้", 404);
   if (f.deleted_at) return bad("ฟอนต์นี้อยู่ในถังขยะแล้ว");

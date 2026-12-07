@@ -140,6 +140,9 @@ export function VectorLibraryView() {
           <p className="text-sm text-slate-500">คลังไฟล์งานลูกค้า — ต้นฉบับเก็บใน Google Drive แบบล็อก ไม่ถูกแก้ทับ · ทุกการแก้เป็นเวอร์ชันใหม่</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <a href="/design/vector/fonts" className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
+            <Icon name="typography" /> คลังฟอนต์
+          </a>
           <a href="/design/vector/trash" className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
             <Icon value="i:trash" /> ถังขยะ
           </a>

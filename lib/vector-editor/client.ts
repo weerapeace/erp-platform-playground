@@ -38,10 +38,11 @@ export const vectorRawUrl = (id: string, versionId?: string) => `/api/vector-fil
 /** ปลายทางของไฟล์ที่อัป: งานใหม่ (ต้นฉบับ) หรือ เวอร์ชันใหม่ของงานเดิม */
 export type VectorUploadTarget =
   | { kind: "original"; soOrderId?: string | null; brandId?: string | null; customerId?: string | null; designSheetId?: string | null; skuId?: string | null; tags?: string[] }
-  | { kind: "version"; fileId: string };
+  | { kind: "version"; fileId: string }
+  | { kind: "export"; fileId: string };
 
-const targetBody = (t: VectorUploadTarget) => t.kind === "version"
-  ? { kind: "version", file_id: t.fileId }
+const targetBody = (t: VectorUploadTarget) => t.kind !== "original"
+  ? { kind: t.kind, file_id: t.fileId }
   : { kind: "original", so_order_id: t.soOrderId ?? null, brand_id: t.brandId ?? null, customer_id: t.customerId ?? null, design_sheet_id: t.designSheetId ?? null, sku_id: t.skuId ?? null, tags: t.tags ?? [] };
 
 /** ขั้น 1: ขอที่อัปใน Drive (ใช้กับ DriveUploadBox startUpload) */
@@ -132,6 +133,17 @@ export async function createBlankVectorFile(target: Extract<VectorUploadTarget, 
   const file = new File([svg], fname, { type: "image/svg+xml" });
   const s = await startVectorUpload(file, target);
   const driveId = await uploadFileToDrive(file, s.upload_url);
+  return finishVectorUpload(file, driveId, target, null);
+}
+
+/**
+ * อัปไฟล์ที่สร้างในเบราว์เซอร์ (เช่น รูปที่แยกออกจากไฟล์) ขึ้น Drive ทั้งก้อน: ขอที่อัป → ส่งทีละชิ้น → ลงรายการ
+ *   target kind=export = โฟลเดอร์ "ส่งออก" ของงาน (ไม่นับเป็นเวอร์ชัน)
+ */
+export async function uploadVectorBlob(file: File, target: VectorUploadTarget, onProgress?: (pct: number) => void): Promise<VectorFileRow> {
+  const { uploadFileToDrive } = await import("@/lib/drive-chunk-upload");
+  const s = await startVectorUpload(file, target);
+  const driveId = await uploadFileToDrive(file, s.upload_url, onProgress ? (sent: number, total: number) => onProgress(total ? Math.round((sent / total) * 100) : 0) : undefined);
   return finishVectorUpload(file, driveId, target, null);
 }
 

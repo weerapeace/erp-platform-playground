@@ -1,7 +1,9 @@
 /**
  * /api/vector-files/[id]/file?v=<version id>&as=thumb|raw — ดูไฟล์ใน Drive ผ่านแอป (ต้องล็อกอิน + vector.view)
  *   as=thumb (ค่าเริ่ม) → ภาพตัวอย่างที่ Drive ทำไว้ (รูป · PDF · AI แบบ PDF compatible) &w=ความกว้าง
- *   as=raw              → ตัวไฟล์ (เฉพาะ SVG/PNG/JPG ไม่เกิน 4MB — ไฟล์ใหญ่/ชนิดอื่นรอตัวแปลงเซสชัน 1)
+ *   as=raw              → ตัวไฟล์ (เฉพาะ SVG/PNG/JPG ไม่เกิน 4MB) · ไว้แสดงด้วย <img>
+ *   as=raw&range=a-b    → ตัวไฟล์ทีละช่วง (ทุกชนิด · ช่วงละไม่เกิน 4MB) → เซสชัน 1: ตัวแก้ไขโหลดไฟล์ใหญ่ทีละชิ้นมาแปลงในเบราว์เซอร์
+ *                         ส่งหัว X-Total-Size = ขนาดไฟล์ทั้งหมด
  *   ไม่ส่ง v = เวอร์ชันล่าสุด (เวอร์ชันใหม่สุด ถ้าไม่มี = ต้นฉบับ)
  * ไม่ใช้ /api/drive/thumb (ตัวนั้นไม่ต้องล็อกอิน) เพราะไฟล์ลูกค้าเป็นความลับ (สเปกข้อ 13)
  * SVG ส่งพร้อม Content-Security-Policy ห้ามรันสคริปต์ — หน้าเว็บเปิดผ่าน <img> เท่านั้น
@@ -15,6 +17,9 @@ import { isUuid } from "@/lib/vector-editor/server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+/** ช่วงละไม่เกินนี้ (ทางออกของ Vercel ~4.5MB) */
+const RANGE_MAX = 4 * 1024 * 1024;
 
 type Params = { params: Promise<{ id: string }> };
 type Ver = { id: string; kind: string; drive_file_id: string; file_name: string; size_bytes: number | null };
@@ -31,6 +36,28 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Res
   const { data } = await q.order("version_no", { ascending: false }).limit(1).maybeSingle();
   const ver = data as Ver | null;
   if (!ver) return NextResponse.json({ error: "ไม่พบไฟล์" }, { status: 404 });
+
+  const range = sp.get("range");
+  if (sp.get("as") === "raw" && range) {
+    const m = /^(\d+)-(\d+)$/.exec(range);
+    if (!m) return NextResponse.json({ error: "ช่วงไฟล์ไม่ถูกต้อง" }, { status: 400 });
+    const a = Number(m[1]), b = Math.min(Number(m[2]), a + RANGE_MAX - 1);
+    const total = ver.size_bytes ?? null;
+    const empty = (t: number) => new Response(new Uint8Array(0), { headers: { "Content-Type": "application/octet-stream", "X-Total-Size": String(t) } });
+    if (total != null && a >= total) return empty(total);
+    const token = await driveAccessToken();
+    const dl = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(ver.drive_file_id)}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${token}`, Range: `bytes=${a}-${b}` } });
+    if (dl.status === 416) return empty(total ?? a);
+    if (!dl.ok) return NextResponse.json({ error: "โหลดไฟล์จาก Drive ไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 502 });
+    const cr = /\/(\d+)$/.exec(dl.headers.get("content-range") ?? "");
+    const buf = new Uint8Array(await dl.arrayBuffer());
+    // Drive ไม่ตัดช่วงให้ (ตอบ 200 ทั้งไฟล์) → ตัดเอง
+    const body = dl.status === 200 ? buf.subarray(a, b + 1) : buf;
+    return new Response(body, { headers: {
+      "Content-Type": "application/octet-stream", "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff",
+      "X-Total-Size": String(cr ? Number(cr[1]) : total ?? buf.length),
+    } });
+  }
 
   if (sp.get("as") === "raw") {
     const kind = vectorKindOf(ver.file_name);

@@ -1,0 +1,60 @@
+%PDF-1.5
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [7 0 R 8 0 R] /D << /Order [7 0 R 8 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 140] /Contents 5 0 R /Resources 9 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 140] /Contents 6 0 R /Resources 9 0 R >>
+endobj
+5 0 obj
+<< /Length 137 >>
+stream
+/OC /L1 BDC
+/CS0 CS 1 SCN 1 w 20 20 m 180 20 l 180 120 l 20 120 l h S
+EMC
+/OC /L2 BDC
+0 0 0 rg BT /F1 18 Tf 30 60 Td (Page one) Tj ET
+EMC
+endstream
+endobj
+6 0 obj
+<< /Length 127 >>
+stream
+/OC /L1 BDC
+/CS0 CS 1 SCN 1 w 100 70 m 100 97.6 77.6 120 50 120 c 22.4 120 0 97.6 0 70 c S
+EMC
+0.2 0.4 0.8 rg 120 20 60 40 re f
+endstream
+endobj
+7 0 obj
+<< /Type /OCG /Name (CutLines) >>
+endobj
+8 0 obj
+<< /Type /OCG /Name (Artwork) >>
+endobj
+9 0 obj
+<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /ColorSpace << /CS0 [/Separation /CutContour /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>] >> /Properties << /L1 7 0 R /L2 8 0 R >> >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000134 00000 n 
+0000000197 00000 n 
+0000000301 00000 n 
+0000000405 00000 n 
+0000000593 00000 n 
+0000000771 00000 n 
+0000000820 00000 n 
+0000000868 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1128
+%%EOF

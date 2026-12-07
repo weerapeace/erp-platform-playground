@@ -7,6 +7,8 @@
  *          ดาวน์โหลดลงคอม ทีละตัว / ทั้งหมด .zip + วิธีติดตั้ง · 2 ภาษา (useT)
  *   compact = การ์ดย่อในแท็บตัวหนังสือ · full = หน้า /tasks/studio/fonts
  *   ลบ = ถังขยะ (ย้อนได้) · แก้ชื่อ/สิทธิ์ ย้อนได้ · ทุกอย่าง audit ที่ API
+ *   ใช้ร่วม Vector Editor (/design/vector/fonts): หมวด สลัก/ปัก/พิมพ์ (กรอง + ติดหมวดตอนแก้ · อัปตอนกรองหมวดไหน = ติดหมวดนั้นให้)
+ *   ป้าย "ฟอนต์ไทยเก่า วรรณยุกต์อาจลอย" = ฟอนต์ไทยไม่มีตาราง GPOS (ตรวจตอนอัป — lib/font-tables)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -24,7 +26,7 @@ import { apiFetch } from "@/lib/api";
 import { buildZip } from "@/lib/zip";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { fontStack } from "@/lib/gift-card-design";
-import { FONT_LICENSES, licenseInfo, type BrandFont } from "@/lib/creative-studio-type";
+import { FONT_LICENSES, FONT_USES, licenseInfo, type BrandFont, type FontUse } from "@/lib/creative-studio-type";
 import {
   FONT_GROUP_LABEL, GOOGLE_PICK_MAX, GOOGLE_THAI_FONTS, defaultWeights, googleFontName, type FontGroup, type GooglePick,
 } from "@/lib/brand-fonts-catalog";
@@ -48,7 +50,14 @@ async function fontBytes(id: string): Promise<Uint8Array> {
 }
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "font";
 
-export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typeof useBrandFonts>; phone: boolean; full?: boolean }) {
+/** ป้ายฟอนต์ไทยเก่า (ไม่มี GPOS) — ใช้ในคลังฟอนต์ + Vector Editor */
+export function ThaiOldFontChip({ font }: { font: Pick<BrandFont, "thai_no_gpos"> }) {
+  const t = useT();
+  if (!font.thai_no_gpos) return null;
+  return <span title={t("ฟอนต์ไทยรุ่นเก่า ไม่มีข้อมูลจัดตำแหน่งวรรณยุกต์ (GPOS) — สระบน/วรรณยุกต์อาจลอยหรือทับกัน", "Old Thai font without GPOS — tone marks may float or overlap")}><ToneChip tone="warning">{t("ฟอนต์ไทยเก่า วรรณยุกต์อาจลอย", "Old Thai font: marks may float")}</ToneChip></span>;
+}
+
+export function FontRegistry({ api, phone, full = false, fullHref = "/tasks/studio/fonts" }: { api: ReturnType<typeof useBrandFonts>; phone: boolean; full?: boolean; fullHref?: string }) {
   const t = useT();
   const toast = useToast();
   const [open, setOpen] = useState(full || !phone);
@@ -57,6 +66,7 @@ export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typ
   const [editing, setEditing] = useState<BrandFont | null>(null);
   const [progress, setProgress] = useState<UploadProgressState | null>(null);
   const [q, setQ] = useState("");
+  const [useFilter, setUseFilter] = useState<FontUse | "none" | "all">("all");
   const [zipping, setZipping] = useState(false);
   const cancelRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -77,6 +87,7 @@ export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typ
       setProgress({ name: f.name, size: f.size, pct: Math.round((i / files.length) * 100), count: { current: i + 1, total: files.length } });
       try {
         const fd = new FormData(); fd.append("file", f);
+        if (useFilter !== "all" && useFilter !== "none") fd.append("uses", useFilter);
         const j = await sendForm("/api/studio/fonts", fd);
         api.upsert(j.data as BrandFont); have.add(`${name.trim().toLowerCase()}|${f.size}`); added++;
       } catch { failed.push(f.name); }
@@ -123,7 +134,11 @@ export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typ
   };
 
   const base = trash ? trashApi.fonts : api.fonts;
-  const list = useMemo(() => { const s = q.trim().toLowerCase(); return s ? base.filter((f) => f.name.toLowerCase().includes(s) || (f.ps_name ?? "").toLowerCase().includes(s)) : base; }, [base, q]);
+  const list = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return base.filter((f) => (!s || f.name.toLowerCase().includes(s) || (f.ps_name ?? "").toLowerCase().includes(s))
+      && (useFilter === "all" || (useFilter === "none" ? !f.uses.length : f.uses.includes(useFilter))));
+  }, [base, q, useFilter]);
 
   return (
     <div className={full ? "space-y-3" : card}>
@@ -148,10 +163,21 @@ export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typ
               </div>
             )}
             {full && !trash && <button type="button" className={btn} disabled={zipping || !list.length} onClick={() => void downloadAll(list)}><Icon name="file-zip" /> {zipping ? t("กำลังรวมไฟล์…", "Zipping…") : t(`ดาวน์โหลด${q ? "ที่ค้นได้" : "ทั้งหมด"} .zip (${list.length})`, `Download ${q ? "matches" : "all"} .zip (${list.length})`)}</button>}
-            {!full && <Link href="/tasks/studio/fonts" className="text-[12px] text-violet-700 hover:underline"><Icon name="external-link" /> {t("คลังฟอนต์เต็ม + ดาวน์โหลด + Google Fonts", "Full font library + download + Google Fonts")}</Link>}
+            {!full && <Link href={fullHref} className="text-[12px] text-violet-700 hover:underline"><Icon name="external-link" /> {t("คลังฟอนต์เต็ม + ดาวน์โหลด + Google Fonts", "Full font library + download + Google Fonts")}</Link>}
             <button type="button" className="ml-auto text-[12px] text-slate-500 hover:text-slate-800" onClick={() => setTrash((v) => !v)}><Icon name={trash ? "arrow-left" : "trash"} /> {trash ? t("กลับ", "Back") : t("ถังขยะ", "Trash")}</button>
           </div>
           {full && <ERPInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อฟอนต์ / ชื่อ Photoshop", "Search font / Photoshop name")} />}
+          {full && (
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("หมวดการใช้งาน", "Usage category")}>
+              {([["all", t("ทั้งหมด", "All")], ...FONT_USES.map((u) => [u.key, t(u.th, u.en)]), ["none", t("ยังไม่ติดหมวด", "No category")]] as [FontUse | "none" | "all", string][]).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setUseFilter(k)} aria-pressed={useFilter === k}
+                  className={`h-7 rounded-full border px-2.5 text-[12px] ${useFilter === k ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  {label} <span className="text-slate-400">{k === "all" ? base.length : base.filter((f) => (k === "none" ? !f.uses.length : f.uses.includes(k))).length}</span>
+                </button>
+              ))}
+              {useFilter !== "all" && useFilter !== "none" && api.can.edit && !trash && <span className="text-[11px] text-slate-500">{t("ฟอนต์ที่อัปตอนนี้จะติดหมวดนี้ให้", "Fonts uploaded now get this category")}</span>}
+            </div>
+          )}
           {api.loading ? <LoadingState rows={2} /> : api.error ? <ErrorState title={t("โหลดฟอนต์ไม่ได้", "Couldn't load fonts")} hint={api.error} onRetry={() => void api.reload()} /> : (
             <ul className={full ? "grid gap-1.5 sm:grid-cols-2" : "max-h-[360px] space-y-1 overflow-auto"}>
               {!list.length && <li className="py-2 text-center text-[12px] text-slate-500">{trash ? t("ถังขยะว่าง", "Trash is empty") : q ? t("ไม่พบฟอนต์ที่ค้น", "No fonts match") : t("ยังไม่มีฟอนต์แบรนด์ — อัปโหลด หรือเพิ่มจาก Google Fonts", "No brand fonts yet — upload or add from Google Fonts")}</li>}
@@ -162,6 +188,12 @@ export function FontRegistry({ api, phone, full = false }: { api: ReturnType<typ
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[16px] text-slate-800" style={{ fontFamily: fontStack(`upload:${f.id}`) }}>{f.name} <span className="text-[13px]">กขค Aa 123</span></div>
                       <div className="truncate text-[11px] text-slate-500">{f.format.toUpperCase()}{f.ps_name ? ` · Photoshop: ${f.ps_name}` : t(" · ยังไม่ตั้งชื่อ Photoshop", " · no Photoshop name")}{f.license_note ? ` · ${f.license_note}` : ""}</div>
+                      {(f.uses.length > 0 || f.thai_no_gpos) && (
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {FONT_USES.filter((u) => f.uses.includes(u.key)).map((u) => <ToneChip key={u.key} tone="info">{t(u.th, u.en)}</ToneChip>)}
+                          <ThaiOldFontChip font={f} />
+                        </div>
+                      )}
                     </div>
                     <ToneChip tone={lic.tone}>{t(lic.th, lic.en)}</ToneChip>
                     {!trash && <button type="button" className="rounded p-1 text-slate-500 hover:text-slate-800" title={t("ดาวน์โหลดลงคอม", "Download")} onClick={() => void downloadOne(f)}><Icon name="download" /></button>}
@@ -283,10 +315,10 @@ export function FontInstallGuide() {
 function FontEditModal({ font, phone, onClose, onSaved }: { font: BrandFont | null; phone: boolean; onClose: () => void; onSaved: (f: BrandFont) => void }) {
   const t = useT();
   const toast = useToast();
-  const [v, setV] = useState({ name: "", license: "unknown", license_note: "", ps_name: "" });
+  const [v, setV] = useState<{ name: string; license: string; license_note: string; ps_name: string; uses: FontUse[] }>({ name: "", license: "unknown", license_note: "", ps_name: "", uses: [] });
   const [saving, setSaving] = useState(false);
   const opened = useRef<string | null>(null);
-  const initial = (f: BrandFont) => ({ name: f.name, license: f.license, license_note: f.license_note ?? "", ps_name: f.ps_name ?? "" });
+  const initial = (f: BrandFont) => ({ name: f.name, license: f.license as string, license_note: f.license_note ?? "", ps_name: f.ps_name ?? "", uses: FONT_USES.map((u) => u.key).filter((k) => f.uses.includes(k)) });
   if (font && opened.current !== font.id) { opened.current = font.id; setV(initial(font)); }
   if (!font && opened.current) opened.current = null;
   const dirty = !!font && JSON.stringify(v) !== JSON.stringify(initial(font));
@@ -313,6 +345,20 @@ function FontEditModal({ font, phone, onClose, onSaved }: { font: BrandFont | nu
       </ERPFormField>
       <ERPFormField label={t("โน้ตเรื่องสิทธิ์", "License note")} hint={t("เช่น ซื้อไลเซนส์ Desktop 2026 · ใช้ได้เฉพาะสื่อออนไลน์", "e.g. Desktop license bought 2026 · online media only")}>
         <ERPTextarea value={v.license_note} maxLength={500} rows={2} onChange={(e) => setV({ ...v, license_note: e.target.value })} />
+      </ERPFormField>
+      <ERPFormField label={t("หมวดการใช้งาน", "Usage category")} hint={t("ติดได้หลายหมวด · Vector Editor กรองฟอนต์ตามหมวดนี้", "Pick any · Vector Editor filters fonts by this")}>
+        <div className="flex flex-wrap gap-1.5">
+          {FONT_USES.map((u) => {
+            const on = v.uses.includes(u.key);
+            return (
+              <button key={u.key} type="button" aria-pressed={on} onClick={() => setV({ ...v, uses: on ? v.uses.filter((x) => x !== u.key) : FONT_USES.map((x) => x.key).filter((k) => k === u.key || v.uses.includes(k)) })}
+                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-[13px] ${on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
+                <Icon name={on ? "square-check" : "square"} /> {t(u.th, u.en)}
+              </button>
+            );
+          })}
+        </div>
+        {font && <div className="mt-1"><ThaiOldFontChip font={font} /></div>}
       </ERPFormField>
       <ERPFormField label={t("ชื่อฟอนต์ใน Photoshop (PostScript name)", "Photoshop font name (PostScript name)")} hint={t("ให้แผง ISG Studio ใช้ฟอนต์นี้ตอนสร้าง PSD · ว่าง = ใช้ Kanit แทน", "Used by the ISG Studio panel when building the PSD · empty = Kanit")}>
         <ERPInput value={v.ps_name} maxLength={63} placeholder="LouisSerif-BoldItalic" onChange={(e) => setV({ ...v, ps_name: e.target.value })} />

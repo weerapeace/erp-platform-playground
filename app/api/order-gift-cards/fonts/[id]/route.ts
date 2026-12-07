@@ -1,5 +1,5 @@
 /**
- * 💌 ส่งไฟล์ฟอนต์ที่อัปโหลด (โดเมนเดียวกับเว็บ → ใช้ใน @font-face ได้ ไม่ติด CORS) — สิทธิ์ order_ops.view หรือ studio.view
+ * 💌 ส่งไฟล์ฟอนต์ที่อัปโหลด (โดเมนเดียวกับเว็บ → ใช้ใน @font-face ได้ ไม่ติด CORS) — สิทธิ์ order_ops.view · studio.view · vector.view
  * ฟอนต์ที่อยู่ในถังขยะยังเปิดได้ (การ์ดเก่าที่ใช้ฟอนต์นั้นจะได้ไม่เพี้ยน)
  */
 import { NextResponse } from "next/server";
@@ -13,7 +13,7 @@ const TYPES: Record<string, string> = { ttf: "font/ttf", otf: "font/otf", woff: 
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<NextResponse> {
   // ฟอนต์แบรนด์ใช้ร่วมกับ Creative Studio (รอบ 5) → คนที่ดู Studio ได้ก็โหลดฟอนต์ได้
-  if (!(await apiCan(request, "studio.view"))) { const denied = await guardApi(request, "order_ops.view"); if (denied) return denied; }
+  if (!(await apiCan(request, "studio.view")) && !(await apiCan(request, "vector.view"))) { const denied = await guardApi(request, "order_ops.view"); if (denied) return denied; }
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "ไม่พบฟอนต์" }, { status: 404 });
   const { data } = await supabaseAdmin().from("gift_card_fonts").select("r2_key, format, name").eq("id", id).maybeSingle();

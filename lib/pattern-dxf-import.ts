@@ -399,3 +399,276 @@ export function applyCutOnly(pieces: DxfPiece[], mode: "cut" | "sew" | "none", a
   });
   return { pieces: out, skipped };
 }
+
+// ═════════════════════════ 5) DXF ทั่วไป → ภาพวาด (Vector Editor เซสชัน 1 · สเปก 24.1 นำเข้า) ═════════════════════════
+//   ใช้ตัวแตกไฟล์ (readRecords) ตัวเดียวกับแพทเทิร์น — ห้ามสร้างตัวอ่าน DXF ตัวที่ 2
+//   ต่างจากแบบแพทเทิร์น: เก็บ "ทุกเส้นตามเลเยอร์" ไม่หาชิ้น · โค้งเก็บเป็นโค้งจริงใน SVG (ARC/CIRCLE/bulge/ELLIPSE = คำสั่ง A ·
+//   SPLINE = เบซิเยร์จากการแทรกปม ไม่แตกเป็นเส้นสั้น ๆ) · ข้อความ TEXT/MTEXT · บล็อก (INSERT) ใส่ transform ทั้งก้อน
+//   หน่วย: $INSUNITS (1 นิ้ว · 2 ฟุต · 4 มม. · 5 ซม. · 6 เมตร) · 0/ไม่มี = ต้องถามผู้ใช้ (unitMm = null)
+//   ตรวจ: เส้นที่ปลายเกือบชนกัน (ช่องว่างเล็ก ๆ — dxfGaps) · เส้นซ้ำ · ไฟล์ไบนารี (อ่านไม่ได้ → แจ้ง)
+
+export type DxfMatrix = [number, number, number, number, number, number];
+export type DxfDrawEntity = { layer: string; d: string; color: string | null; m: DxfMatrix | null; closed: boolean; kind: string };
+export type DxfDrawText = { layer: string; x: number; y: number; h: number; rot: number; s: string; color: string | null };
+export type DxfDrawing = {
+  entities: DxfDrawEntity[]; texts: DxfDrawText[];
+  layers: { name: string; color: string }[];
+  /** มม. ต่อ 1 หน่วยของไฟล์ ตามหัวไฟล์ · null = ไฟล์ไม่บอก (ต้องถาม) */
+  unitMm: number | null;
+  box: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  /** ปลายของเส้นเปิด (หลัง transform · หน่วยไฟล์) — ใช้หาช่องว่าง */
+  ends: Pt[];
+  duplicates: number; splines: number; skipped: number;
+};
+
+const INSUNITS_MM: Record<number, number> = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
+/** สี ACI พื้นฐาน (1-9) · 7 = ดำ/ขาว → ดำ · อื่น ๆ = ดำ */
+const ACI: Record<number, string> = { 1: "#ff0000", 2: "#ffff00", 3: "#00ff00", 4: "#00ffff", 5: "#0000ff", 6: "#ff00ff", 7: "#000000", 8: "#808080", 9: "#c0c0c0" };
+export const aciColor = (n: number | null | undefined): string | null => (n == null || n === 0 || n === 256 ? null : ACI[Math.abs(n)] ?? "#000000");
+const f6 = (v: number) => { const r = Math.round(v * 1e6) / 1e6; return Object.is(r, -0) ? "0" : String(r); };
+const mul = (A: DxfMatrix, B: DxfMatrix): DxfMatrix => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
+const apply = (m: DxfMatrix | null, p: Pt): Pt => (m ? [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]] : p);
+const isIdentity = (m: DxfMatrix) => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0;
+const MIRROR_X: DxfMatrix = [-1, 0, 0, 1, 0, 0];   // ระบบพิกัดวัตถุ (OCS) ที่ extrusion ชี้ลง (0,0,-1) = กลับแกน x
+
+/** ส่วนโค้งตาม bulge → คำสั่ง A ของ SVG (พิกัดของไฟล์ y ชี้ขึ้น: bulge บวก = ทวนเข็ม = sweep 1) */
+function bulgeArc(a: Pt, b: Pt, bulge: number): string {
+  const th = 4 * Math.atan(bulge), d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (Math.abs(bulge) < 1e-9 || !(d > 1e-12)) return `L${f6(b[0])} ${f6(b[1])}`;
+  const r = Math.abs(d / (2 * Math.sin(th / 2)));
+  return `A${f6(r)} ${f6(r)} 0 ${Math.abs(th) > Math.PI ? 1 : 0} ${bulge > 0 ? 1 : 0} ${f6(b[0])} ${f6(b[1])}`;
+}
+function polyD(V: { p: Pt; b: number }[], closed: boolean): string {
+  let d = `M${f6(V[0].p[0])} ${f6(V[0].p[1])}`;
+  for (let i = 1; i < V.length; i++) d += bulgeArc(V[i - 1].p, V[i].p, V[i - 1].b);
+  if (closed) { const last = V[V.length - 1]; if (last.b) d += bulgeArc(last.p, V[0].p, last.b); d += "Z"; }
+  return d;
+}
+
+/** B-spline → เบซิเยร์ (แทรกปมแบบ Boehm จนทุกปมซ้ำ p ครั้ง) · คืน null = ทำไม่ได้ (ปลายไม่หนีบ / ดีกรี > 3) */
+export function bsplineToBezier(p: number, knots: number[], ctrl: Pt[]): Pt[][] | null {
+  if (p < 1 || p > 3 || ctrl.length < p + 1 || knots.length !== ctrl.length + p + 1) return null;
+  const eq = (x: number, y: number) => Math.abs(x - y) < 1e-10;
+  const U = knots.slice(), P = ctrl.map((q) => [q[0], q[1]] as Pt);
+  for (let i = 1; i <= p; i++) if (!eq(U[i], U[0]) || !eq(U[U.length - 1 - i], U[U.length - 1])) return null;   // ปลายไม่หนีบ
+  const insert = (u: number) => {
+    let k = p; while (k + 1 < U.length - p - 1 && U[k + 1] <= u + 1e-12) k++;
+    const Q: Pt[] = [];
+    for (let i = 0; i <= P.length; i++) {
+      if (i <= k - p) Q.push(P[i]);
+      else if (i > k) Q.push(P[i - 1]);
+      else { const den = U[i + p] - U[i], al = den > 1e-14 ? (u - U[i]) / den : 0; Q.push([(1 - al) * P[i - 1][0] + al * P[i][0], (1 - al) * P[i - 1][1] + al * P[i][1]]); }
+    }
+    U.splice(k + 1, 0, u); P.splice(0, P.length, ...Q);
+  };
+  const inner = [...new Set(U.slice(p + 1, U.length - p - 1).map((u) => Math.round(u * 1e10) / 1e10))];
+  for (const u of inner) { let mult = U.filter((x) => eq(x, u)).length; while (mult < p) { insert(u); mult++; } }
+  const segs: Pt[][] = [];
+  for (let i = 0; i + p < P.length; i += p) segs.push(P.slice(i, i + p + 1));
+  return segs;
+}
+/** จุดบนเส้น B-spline (มีน้ำหนักได้) แบบ de Boor — ใช้ตอนแปลงเป็นเบซิเยร์ไม่ได้ */
+function deBoor(p: number, U: number[], P: Pt[], W: number[], t: number): Pt {
+  let k = p; while (k < P.length - 1 && U[k + 1] <= t) k++;
+  const d = Array.from({ length: p + 1 }, (_, j) => { const w = W[j + k - p] ?? 1; const q = P[j + k - p]; return [q[0] * w, q[1] * w, w]; });
+  for (let r = 1; r <= p; r++) for (let j = p; j >= r; j--) {
+    const i = j + k - p, den = U[i + p - r + 1] - U[i], al = den > 1e-14 ? (t - U[i]) / den : 0;
+    for (let c = 0; c < 3; c++) d[j][c] = (1 - al) * d[j - 1][c] + al * d[j][c];
+  }
+  return [d[p][0] / d[p][2], d[p][1] / d[p][2]];
+}
+
+/** เส้นโค้งผ่านจุดที่กำหนด (fit points) → เบซิเยร์ (Catmull-Rom) */
+function fitPointsD(F: Pt[], closed: boolean): string {
+  let d = `M${f6(F[0][0])} ${f6(F[0][1])}`;
+  const n = F.length, at = (i: number) => (closed ? F[(i + n) % n] : F[Math.max(0, Math.min(n - 1, i))]);
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    d += `C${f6(p1[0] + (p2[0] - p0[0]) / 6)} ${f6(p1[1] + (p2[1] - p0[1]) / 6)} ${f6(p2[0] - (p3[0] - p1[0]) / 6)} ${f6(p2[1] - (p3[1] - p1[1]) / 6)} ${f6(p2[0])} ${f6(p2[1])}`;
+  }
+  return closed ? `${d}Z` : d;
+}
+
+/** MTEXT: ตัดรหัสจัดรูปแบบ (\P ขึ้นบรรทัด · {\fArial;…} · \H2; ฯลฯ) */
+export function mtextPlain(s: string): string {
+  return s.replace(/\\P/g, "\n").replace(/\\[fFhHwWqQaAcCtTpP][^;]*;/g, "").replace(/\\[LlOoKk]/g, "").replace(/\\S([^;]*);/g, "$1").replace(/[{}]/g, "").replace(/\\\\/g, "\\").trim();
+}
+
+/** อ่าน DXF แบบข้อความเป็นภาพวาด · ไฟล์ไบนารี / ไม่ใช่ DXF = null */
+export function parseDxfDrawing(text: string): DxfDrawing | null {
+  if (text.startsWith("AutoCAD Binary DXF")) return null;
+  if (!/(^|\n)\s*0\s*\r?\n\s*SECTION/i.test(text)) return null;
+  const R = readRecords(text);
+  type Item = { layer: string; color: string | null; kind: string; d?: string; closed?: boolean; pts?: Pt[]; ocs?: boolean; text?: Omit<DxfDrawText, "layer" | "color"> } | { insert: string; layer: string; m: DxfMatrix; color: string | null };
+  const blocks = new Map<string, { base: Pt; items: Item[] }>();
+  const top: Item[] = [];
+  const layerColor = new Map<string, string>();
+  let section = "", table = "", block: { base: Pt; items: Item[] } | null = null, insunits: number | null = null, splines = 0, skipped = 0;
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i];
+    if (r.type === "SECTION") { section = (one(r, 2) ?? "").toUpperCase(); if (section === "HEADER") { const k = r.g.findIndex(([c, v]) => c === 9 && v.toUpperCase() === "$INSUNITS"); if (k >= 0) insunits = num(r.g.slice(k + 1).find(([c]) => c === 70)?.[1]); } continue; }
+    if (r.type === "ENDSEC") { section = ""; continue; }
+    if (section === "TABLES") {
+      if (r.type === "TABLE") table = (one(r, 2) ?? "").toUpperCase();
+      else if (r.type === "LAYER" && table === "LAYER") { const nm = one(r, 2) ?? "0"; layerColor.set(nm.toUpperCase(), aciColor(Math.abs(num(one(r, 62)) || 7)) ?? "#000000"); }
+      continue;
+    }
+    if (r.type === "BLOCK") { block = { base: [num(one(r, 10)), num(one(r, 20))], items: [] }; blocks.set((one(r, 2) ?? "").toUpperCase(), block); continue; }
+    if (r.type === "ENDBLK") { block = null; continue; }
+    const into = block?.items ?? (section === "ENTITIES" ? top : null);
+    if (!into) continue;
+    const layer = one(r, 8) ?? "0";
+    const t420 = one(r, 420);
+    const color = t420 != null ? `#${(Number(t420) & 0xffffff).toString(16).padStart(6, "0")}` : aciColor(one(r, 62) != null ? num(one(r, 62)) : null);
+    const ocs = num(one(r, 230)) < 0;
+    const xs = all(r, 10), ys = all(r, 20);
+    const P = (k: number): Pt => [xs[k] ?? 0, ys[k] ?? 0];
+    if (r.type === "LINE") { const b: Pt = [num(one(r, 11)), num(one(r, 21))]; into.push({ layer, color, kind: "line", d: `M${f6(xs[0] ?? 0)} ${f6(ys[0] ?? 0)}L${f6(b[0])} ${f6(b[1])}`, closed: false, pts: [P(0), b] }); }
+    else if (r.type === "LWPOLYLINE") {
+      const V: { p: Pt; b: number }[] = [];
+      for (const [c, v] of r.g) { if (c === 10) V.push({ p: [num(v), 0], b: 0 }); else if (c === 20 && V.length) V[V.length - 1].p[1] = num(v); else if (c === 42 && V.length) V[V.length - 1].b = num(v); }
+      const closed = (num(one(r, 70)) & 1) === 1;
+      if (V.length >= 2) into.push({ layer, color, kind: "polyline", d: polyD(V, closed), closed, pts: withBulges(V, closed), ocs });
+    } else if (r.type === "POLYLINE") {
+      const flags = num(one(r, 70)), closed = (flags & 1) === 1, V: { p: Pt; b: number }[] = [];
+      for (i++; i < R.length && R[i].type === "VERTEX"; i++) { if ((num(one(R[i], 70)) & 16) === 16) continue; V.push({ p: [num(one(R[i], 10)), num(one(R[i], 20))], b: num(one(R[i], 42)) }); }
+      if (i < R.length && R[i].type !== "SEQEND") i--;
+      if (V.length >= 2) into.push({ layer, color, kind: "polyline", d: polyD(V, closed), closed, pts: withBulges(V, closed), ocs: ocs && (flags & 8) === 0 });
+    } else if (r.type === "CIRCLE") {
+      const c = P(0), rad = num(one(r, 40));
+      if (rad > 0) into.push({ layer, color, kind: "circle", d: `M${f6(c[0] + rad)} ${f6(c[1])}A${f6(rad)} ${f6(rad)} 0 1 1 ${f6(c[0] - rad)} ${f6(c[1])}A${f6(rad)} ${f6(rad)} 0 1 1 ${f6(c[0] + rad)} ${f6(c[1])}Z`, closed: true, pts: arcPts(c[0], c[1], rad, rad, 0, 2 * Math.PI), ocs });
+    } else if (r.type === "ARC") {
+      const c = P(0), rad = num(one(r, 40)), a0 = (num(one(r, 50)) * Math.PI) / 180, a1 = (num(one(r, 51)) * Math.PI) / 180;
+      let sw = a1 - a0; while (sw <= 0) sw += 2 * Math.PI;
+      const s: Pt = [c[0] + rad * Math.cos(a0), c[1] + rad * Math.sin(a0)], e: Pt = [c[0] + rad * Math.cos(a1), c[1] + rad * Math.sin(a1)];
+      if (rad > 0) into.push({ layer, color, kind: "arc", d: `M${f6(s[0])} ${f6(s[1])}A${f6(rad)} ${f6(rad)} 0 ${sw > Math.PI ? 1 : 0} 1 ${f6(e[0])} ${f6(e[1])}`, closed: false, pts: arcPts(c[0], c[1], rad, rad, a0, a1), ocs });
+    } else if (r.type === "ELLIPSE") {
+      const c = P(0), mx = num(one(r, 11)), my = num(one(r, 21)), ratio = num(one(r, 40)) || 1, t0 = num(one(r, 41)), t1 = one(r, 42) != null ? num(one(r, 42)) : 2 * Math.PI;
+      const dir = ocs ? -1 : 1, rx = Math.hypot(mx, my), ry = rx * ratio, rot = (Math.atan2(my, mx) * 180) / Math.PI;
+      const at = (t: number): Pt => [c[0] + mx * Math.cos(t) - dir * my * ratio * Math.sin(t), c[1] + my * Math.cos(t) + dir * mx * ratio * Math.sin(t)];
+      let sw = t1 - t0; while (sw <= 1e-12) sw += 2 * Math.PI;
+      const full = Math.abs(sw - 2 * Math.PI) < 1e-6, sweep = dir > 0 ? 1 : 0, A = (p: Pt, large: number) => `A${f6(rx)} ${f6(ry)} ${f6(rot)} ${large} ${sweep} ${f6(p[0])} ${f6(p[1])}`;
+      const s = at(t0), pts = Array.from({ length: 33 }, (_, k) => at(t0 + (sw * k) / 32));
+      if (rx > 0) into.push({ layer, color, kind: "ellipse", d: full ? `M${f6(s[0])} ${f6(s[1])}${A(at(t0 + Math.PI), 1)}${A(s, 1)}Z` : `M${f6(s[0])} ${f6(s[1])}${A(at(t1), sw > Math.PI ? 1 : 0)}`, closed: full, pts });
+    } else if (r.type === "SPLINE") {
+      splines++;
+      const deg = num(one(r, 71)) || 3, flags = num(one(r, 70)), closed = (flags & 1) === 1;
+      const U = all(r, 40), W = all(r, 41), C: Pt[] = xs.map((x, k) => [x, ys[k] ?? 0]);
+      const F: Pt[] = all(r, 11).map((x, k) => [x, all(r, 21)[k] ?? 0]);
+      const rational = W.length > 0 && W.some((w) => Math.abs(w - W[0]) > 1e-9);
+      const segs = !rational && C.length ? bsplineToBezier(deg, U, C) : null;
+      let d = "", pts: Pt[] = [];
+      if (segs && segs.length) {
+        d = `M${f6(segs[0][0][0])} ${f6(segs[0][0][1])}`;
+        for (const s of segs) { const q = s.slice(1).map((p) => `${f6(p[0])} ${f6(p[1])}`).join(" "); d += (deg === 1 ? "L" : deg === 2 ? "Q" : "C") + q; pts.push(...s); }
+      } else if (C.length > deg && U.length === C.length + deg + 1) {
+        const lo = U[deg], hi = U[U.length - deg - 1], n = Math.max(16, (C.length - deg) * 16);
+        pts = Array.from({ length: n + 1 }, (_, k) => deBoor(deg, U, C, W, lo + ((hi - lo) * k) / n - (k === n ? 1e-9 : 0)));
+        d = pts.map((p, k) => `${k ? "L" : "M"}${f6(p[0])} ${f6(p[1])}`).join("");
+      } else if (F.length >= 2) { d = fitPointsD(F, closed); pts = F; }
+      else if (C.length >= 2) { pts = C; d = C.map((p, k) => `${k ? "L" : "M"}${f6(p[0])} ${f6(p[1])}`).join(""); }
+      if (d) into.push({ layer, color, kind: "spline", d: closed && !d.endsWith("Z") ? `${d}Z` : d, closed, pts });
+    } else if (r.type === "TEXT" || r.type === "MTEXT") {
+      const raw = r.type === "MTEXT" ? mtextPlain(r.g.filter(([c]) => c === 3 || c === 1).map(([, v]) => v).join("")) : (one(r, 1) ?? "").trim();
+      if (raw) into.push({ layer, color, kind: "text", text: { x: xs[0] ?? 0, y: ys[0] ?? 0, h: num(one(r, 40)) || 2.5, rot: num(one(r, 50)), s: raw }, pts: [P(0)] });
+    } else if (r.type === "INSERT") {
+      const ins: Pt = P(0), sx = one(r, 41) != null ? num(one(r, 41)) : 1, sy = one(r, 42) != null ? num(one(r, 42)) : 1, rot = (num(one(r, 50)) * Math.PI) / 180;
+      const c = Math.cos(rot), s = Math.sin(rot);
+      into.push({ insert: (one(r, 2) ?? "").toUpperCase(), layer, color, m: [c * sx, s * sx, -s * sy, c * sy, ins[0], ins[1]] });
+    } else if (r.type !== "SEQEND" && r.type !== "VERTEX" && r.type !== "ATTRIB" && r.type !== "ATTDEF") skipped++;
+  }
+
+  const entities: DxfDrawEntity[] = [], texts: DxfDrawText[] = [], ends: Pt[] = [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const grow = (p: Pt) => { if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0]; if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1]; };
+  const place = (list: Item[], m: DxfMatrix | null, inheritLayer: string | null, inheritColor: string | null, depth: number) => {
+    for (const it of list) {
+      // เลเยอร์ "0" ในบล็อก = ใช้เลเยอร์ของ INSERT · สี BYBLOCK = สีของ INSERT
+      const layer = inheritLayer && it.layer === "0" ? inheritLayer : it.layer;
+      const color = it.color ?? inheritColor;
+      if ("insert" in it) {
+        const b = blocks.get(it.insert); if (!b || depth > 6) continue;
+        const local = mul(it.m, [1, 0, 0, 1, -b.base[0], -b.base[1]]);
+        place(b.items, m ? mul(m, local) : local, layer, color, depth + 1);
+        continue;
+      }
+      const mm = it.ocs ? (m ? mul(m, MIRROR_X) : MIRROR_X) : m;
+      for (const p of it.pts ?? []) grow(apply(mm, p));
+      if (it.text) { const p = apply(mm, [it.text.x, it.text.y]); texts.push({ layer, color, ...it.text, x: p[0], y: p[1], h: it.text.h * (mm ? Math.hypot(mm[0], mm[1]) : 1) }); continue; }
+      if (!it.d) continue;
+      entities.push({ layer, d: it.d, color, m: mm && !isIdentity(mm) ? mm : null, closed: !!it.closed, kind: it.kind });
+      if (!it.closed && it.pts && it.pts.length >= 2) { ends.push(apply(mm, it.pts[0]), apply(mm, it.pts[it.pts.length - 1])); }
+    }
+  };
+  place(top, null, null, null, 0);
+  if (!entities.length && !texts.length) {
+    // ไฟล์ที่มีแต่บล็อก ไม่ได้วางลงพื้นที่ → แสดงทุกบล็อกที่จุดเดิม
+    for (const [name, b] of blocks) if (!name.startsWith("*")) place(b.items, null, null, null, 1);
+  }
+  // เส้นซ้ำ: เลเยอร์ + รูป + ตำแหน่งเดียวกัน
+  const seen = new Set<string>(); let duplicates = 0;
+  for (const e of entities) { const k = `${e.layer}|${e.d}|${e.m?.join(",") ?? ""}`; if (seen.has(k)) duplicates++; else seen.add(k); }
+  const names = [...new Set([...entities.map((e) => e.layer), ...texts.map((t) => t.layer)])];
+  return {
+    entities, texts, ends, duplicates, splines, skipped,
+    layers: names.map((name) => ({ name, color: layerColor.get(name.toUpperCase()) ?? "#000000" })),
+    unitMm: insunits != null ? INSUNITS_MM[insunits] ?? null : null,
+    box: minX === Infinity ? null : { minX, minY, maxX, maxY },
+  };
+}
+
+/** ปลายเส้นที่ห่างกันไม่เกิน tol (หน่วยไฟล์) แต่ไม่ชนกันพอดี = ช่องว่างที่ควรเชื่อม → จุดกึ่งกลางของแต่ละช่องว่าง */
+export function dxfGaps(ends: Pt[], tol: number): Pt[] {
+  if (!(tol > 0) || ends.length < 2) return [];
+  const eps = tol * 1e-3, cell = tol, grid = new Map<string, number[]>();
+  const key = (x: number, y: number) => `${Math.floor(x / cell)}_${Math.floor(y / cell)}`;
+  ends.forEach((p, i) => { const k = key(p[0], p[1]); (grid.get(k) ?? grid.set(k, []).get(k)!).push(i); });
+  // ปลายที่ชนกับปลายอื่นพอดีแล้ว = ต่อกันแล้ว ไม่นับ
+  const joined = new Array(ends.length).fill(false);
+  const near = (i: number, f: (j: number, d: number) => void) => {
+    const [x, y] = ends[i], cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const j of grid.get(`${cx + dx}_${cy + dy}`) ?? []) {
+      if (j === i || (i ^ 1) === j) continue;   // ปลายอีกข้างของเส้นเดียวกัน
+      f(j, Math.hypot(ends[j][0] - x, ends[j][1] - y));
+    }
+  };
+  ends.forEach((_, i) => near(i, (_j, d) => { if (d <= eps) joined[i] = true; }));
+  const out: Pt[] = [], used = new Set<number>();
+  ends.forEach((p, i) => {
+    if (joined[i] || used.has(i)) return;
+    let best = -1, bd = Infinity;
+    near(i, (j, d) => { if (!joined[j] && !used.has(j) && d > eps && d <= tol && d < bd) { best = j; bd = d; } });
+    if (best >= 0) { used.add(i); used.add(best); out.push([(p[0] + ends[best][0]) / 2, (p[1] + ends[best][1]) / 2]); }
+  });
+  return out;
+}
+
+const escXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+/**
+ * ภาพวาด DXF → SVG หน่วยมิลลิเมตร (viewBox = มม. · width/height = มม. ขนาดจริง)
+ *   แต่ละเลเยอร์ = <g data-layer> · เส้นอยู่ในกลุ่มกลับแกน y (DXF y ชี้ขึ้น) · ข้อความวางนอกกลุ่มกลับแกน (ตัวอักษรไม่กลับหัว)
+ *   unitMm = มม. ต่อหน่วยไฟล์ (จากหัวไฟล์ หรือที่ผู้ใช้เลือก)
+ */
+export function dxfDrawingToSvg(dr: DxfDrawing, unitMm: number): string {
+  const b = dr.box ?? { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+  const k = unitMm, W = Math.max(1e-3, (b.maxX - b.minX) * k), H = Math.max(1e-3, (b.maxY - b.minY) * k);
+  const flip = `matrix(${f6(k)},0,0,${f6(-k)},${f6(-b.minX * k)},${f6(b.maxY * k)})`;
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" width="${f6(W)}mm" height="${f6(H)}mm" viewBox="0 0 ${f6(W)} ${f6(H)}">`;
+  for (const L of dr.layers) {
+    const ents = dr.entities.filter((e) => e.layer === L.name), txt = dr.texts.filter((t) => t.layer === L.name);
+    if (!ents.length && !txt.length) continue;
+    out += `<g data-layer="${escXml(L.name)}" inkscape:label="${escXml(L.name)}" inkscape:groupmode="layer" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">`;
+    if (ents.length) {
+      out += `<g transform="${flip}" fill="none" stroke="${L.color}">`;
+      for (const e of ents) out += `<path d="${e.d}"${e.m ? ` transform="matrix(${e.m.map(f6).join(",")})"` : ""}${e.color ? ` stroke="${e.color}"` : ""} stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+      out += "</g>";
+    }
+    for (const t of txt) {
+      const x = (t.x - b.minX) * k, y = (b.maxY - t.y) * k;
+      const lines = t.s.split("\n");
+      out += `<text x="${f6(x)}" y="${f6(y)}" font-size="${f6(t.h * k)}" fill="${t.color ?? L.color}"${t.rot ? ` transform="rotate(${f6(-t.rot)} ${f6(x)} ${f6(y)})"` : ""}>${lines.length === 1 ? escXml(lines[0]) : lines.map((ln, i) => `<tspan x="${f6(x)}" dy="${i ? f6(t.h * k * 1.2) : 0}">${escXml(ln)}</tspan>`).join("")}</text>`;
+    }
+    out += "</g>";
+  }
+  return `${out}</svg>`;
+}

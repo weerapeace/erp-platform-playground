@@ -8,14 +8,14 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { driveConfigured, driveEnsureFolder, driveGetFolder, driveSetReadOnly, driveTrashFile } from "@/lib/google-drive";
 import { brandBaseFolder } from "@/lib/design-sheet-drive-server";
 import {
-  VECTOR_DRIVE_ROOT, VECTOR_SUBFOLDER, vectorOrderFolderName,
+  VECTOR_DRIVE_ROOT, VECTOR_SUBFOLDER, vectorOrderFolderName, cleanFontMap,
   type VectorFileRow, type VectorVersionKind, type VectorVersionRow, type VectorKind,
 } from "@/lib/vector-editor/shared";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 export const VECTOR_FILE_SELECT =
-  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, " +
+  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, font_map, " +
   "created_by_name, updated_by_name, created_at, updated_at, deleted_at, deleted_by_name, " +
   "brands(name), so_orders(order_no, customer_name), partners_v2(display_name, name_th), design_sheets(code, name), skus_v2(code), " +
   "erp_vector_file_versions(kind, sha256)";
@@ -43,6 +43,7 @@ export function toVectorFileRow(r: Record<string, unknown>): VectorFileRow {
     sku_id: (r.sku_id as string | null) ?? null, sku_code: sku?.code ?? null,
     drive_folder_url: (r.drive_folder_url as string | null) ?? null,
     version_count: Number(r.version_count ?? 0), size_bytes: r.size_bytes == null ? null : Number(r.size_bytes),
+    font_map: cleanFontMap(r.font_map),
     original_sha256: vers.find((v) => v.kind === "original")?.sha256 ?? null,
     created_by_name: (r.created_by_name as string | null) ?? null, updated_by_name: (r.updated_by_name as string | null) ?? null,
     created_at: String(r.created_at), updated_at: String(r.updated_at),

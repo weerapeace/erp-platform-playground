@@ -1,7 +1,7 @@
 /**
  * /api/vector-files/[id] — ไฟล์งาน 1 ชิ้นของ Vector Editor
  *   GET  ?open=1                 → { data: VectorFileDetail } (รวมเวอร์ชันทั้งหมด) — vector.view · open=1 = ลงประวัติ "เปิดไฟล์"
- *   PATCH { name?, tags?, note?, brand_id?, so_order_id?, customer_id?, design_sheet_id?, sku_id? } → แก้ข้อมูลไฟล์ — vector.edit
+ *   PATCH { name?, tags?, note?, brand_id?, so_order_id?, customer_id?, design_sheet_id?, sku_id?, font_map? } → แก้ข้อมูลไฟล์ — vector.edit
  *        (ลงประวัติค่าเดิม→ใหม่ auditDiff · ไม่ย้ายไฟล์ใน Drive — ต้นฉบับอยู่ที่เดิมเสมอ)
  *   DELETE                       → ย้ายลงถังขยะ (deleted_at) — vector.edit · ไฟล์ใน Drive ยังอยู่ครบ
  *   POST { action:"restore" }    → กู้จากถังขยะ — vector.edit
@@ -14,7 +14,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requestActor } from "@/lib/request-actor";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { safeDriveName } from "@/lib/content-drive";
-import { cleanTags, vectorKindOf } from "@/lib/vector-editor/shared";
+import { cleanTags, vectorKindOf, cleanFontMap } from "@/lib/vector-editor/shared";
 import { VECTOR_FILE_SELECT, VECTOR_VERSION_SELECT, isUuid, loadOrder, purgeVectorFile, toVectorFileRow, toVersionRow } from "@/lib/vector-editor/server";
 
 export const dynamic = "force-dynamic";
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Nex
   return NextResponse.json({ data: d, error: null });
 }
 
-const EDITABLE = ["name", "tags", "note", "brand_id", "so_order_id", "customer_id", "design_sheet_id", "sku_id"] as const;
+const EDITABLE = ["name", "tags", "note", "brand_id", "so_order_id", "customer_id", "design_sheet_id", "sku_id", "font_map"] as const;
 
 export async function PATCH(request: NextRequest, { params }: Params): Promise<NextResponse> {
   const denied = await guardApi(request, "vector.edit"); if (denied) return denied;
@@ -54,7 +54,7 @@ export async function PATCH(request: NextRequest, { params }: Params): Promise<N
   let b: Record<string, unknown>;
   try { b = await request.json(); } catch { return err("invalid JSON"); }
   const admin = supabaseAdmin();
-  const { data: before } = await admin.from("erp_vector_files").select("id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, deleted_at").eq("id", id).maybeSingle();
+  const { data: before } = await admin.from("erp_vector_files").select("id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, font_map, deleted_at").eq("id", id).maybeSingle();
   if (!before) return err("ไม่พบไฟล์", 404);
   if ((before as { deleted_at: string | null }).deleted_at) return err("ไฟล์นี้อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้");
 
@@ -67,6 +67,7 @@ export async function PATCH(request: NextRequest, { params }: Params): Promise<N
       if (!n) return err("ใส่ชื่อไฟล์ก่อนบันทึก");
       patch.name = vectorKindOf(n) ? n : `${n}.${(before as { file_kind: string }).file_kind}`;   // คงนามสกุลไว้
     } else if (k === "tags") patch.tags = cleanTags(v);
+    else if (k === "font_map") patch.font_map = cleanFontMap(v);
     else if (k === "note") patch.note = v == null ? null : String(v).slice(0, 2000) || null;
     else {
       if (v != null && v !== "" && !isUuid(v)) return err(`ค่า ${k} ไม่ถูกต้อง`);

@@ -107,11 +107,31 @@ export type VectorFileRow = {
   design_sheet_id: string | null; design_sheet_code: string | null; design_sheet_name: string | null;
   sku_id: string | null; sku_code: string | null;
   drive_folder_url: string | null; version_count: number; size_bytes: number | null;
+  /** ฟอนต์ที่หายในไฟล์ → ผู้ใช้เลือกแทนด้วยอะไร (เปิดครั้งหน้าไม่ถามซ้ำ) */
+  font_map: VectorFontMap;
   /** ลายนิ้วมือของต้นฉบับ (ตรวจไฟล์ซ้ำ) */
   original_sha256: string | null;
   created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string;
   deleted_at: string | null; deleted_by_name: string | null;
 };
+
+/** ฟอนต์ที่หาย → แทนด้วยฟอนต์ (font = "upload:<id>" หรือชื่อ Google font) หรือเก็บเป็นเส้น */
+export type VectorFontChoice = { action: "substitute"; font: string } | { action: "outline" };
+export type VectorFontMap = Record<string, VectorFontChoice>;
+
+/** ตรวจ/ทำความสะอาด font_map (รับจากผู้ใช้หรือฐานข้อมูล) — ไม่เกิน 200 ฟอนต์ ชื่อไม่เกิน 120 ตัว */
+export function cleanFontMap(v: unknown): VectorFontMap {
+  const out: VectorFontMap = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>).slice(0, 200)) {
+    const name = String(k).trim().slice(0, 120);
+    if (!name || !raw || typeof raw !== "object") continue;
+    const c = raw as { action?: unknown; font?: unknown };
+    if (c.action === "outline") out[name] = { action: "outline" };
+    else if (c.action === "substitute" && typeof c.font === "string" && c.font.trim()) out[name] = { action: "substitute", font: c.font.trim().slice(0, 160) };
+  }
+  return out;
+}
 
 export type VectorFileDetail = VectorFileRow & { versions: VectorVersionRow[] };
 

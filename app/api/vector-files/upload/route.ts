@@ -1,7 +1,8 @@
 /**
  * /api/vector-files/upload — อัปไฟล์เข้า Vector Editor (ไฟล์ลง Google Drive · ตารางเก็บแค่รายการ + ลิงก์)
  *
- * POST { action:"start", name, size, mime, kind:"original"|"version", file_id?, so_order_id?, brand_id? }
+ * POST { action:"start", name, size, mime, kind:"original"|"version"|"export", file_id?, so_order_id?, brand_id? }
+ *   kind=export + file_id = บันทึกไฟล์ที่ได้จากงาน (เช่น รูปที่แยกออกจากไฟล์) ลงโฟลเดอร์ "ส่งออก" — ไม่นับเป็นเวอร์ชัน
  *   → { upload_url, folder_url }   หา/สร้างโฟลเดอร์ <แบรนด์>/Vector Editor/<ใบสั่งขาย>/ต้นฉบับ|เวอร์ชัน แล้วเปิด resumable session
  *   ตัวไฟล์ส่งทีละชิ้นจากเบราว์เซอร์ผ่าน /api/drive/upload-chunk (lib/drive-chunk-upload) → ได้รหัสไฟล์ Drive
  * POST { action:"finish", drive_file_id, name, size, mime, sha256?, kind, file_id?, so_order_id?, brand_id?, customer_id?,
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const size = Number(b.size);
   const problem = vectorFileProblem(name, size);
   if (problem) return err(problem);
-  const kind = b.kind === "version" ? "version" : "original";
+  const kind = b.kind === "version" ? "version" : b.kind === "export" ? "export" : "original";
   const fileKind = vectorKindOf(name)!;
   const mime = typeof b.mime === "string" && b.mime ? b.mime : MIME_OF[fileKind];
 
@@ -55,6 +56,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (existing.deleted_at) return err("ไฟล์นี้อยู่ในถังขยะ — กู้คืนก่อนจึงอัปเวอร์ชันใหม่ได้");
   }
   if (kind === "version" && !existing) return err("อัปเวอร์ชันใหม่ต้องระบุไฟล์เดิม");
+  if (kind === "export" && !existing) return err("บันทึกลงโฟลเดอร์ส่งออกต้องระบุไฟล์เดิม");
   if (kind === "original" && existing) return err("ไฟล์ต้นฉบับของงานนี้มีแล้ว — ห้ามทับ (อัปเป็นเวอร์ชันใหม่แทน)");
 
   const order = await loadOrder(admin, existing ? existing.so_order_id : uuidOrNull(b.so_order_id));
@@ -64,7 +66,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let folders;
   try { folders = await ensureVectorFolders(admin, { order, brandId, orderFolderId: existing?.drive_folder_id }); }
   catch (e) { return err(`เชื่อม Google Drive ไม่สำเร็จ: ${(e as Error).message}`, 502); }
-  const target = kind === "version" ? folders.version : folders.original;
+  const target = kind === "version" ? folders.version : kind === "export" ? folders.export : folders.original;
 
   if (b.action === "start") {
     try {
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     fileId = (f as { id: string }).id;
   } else {
     fileId = existing.id;
-    const { data: last } = await admin.from("erp_vector_file_versions").select("version_no").eq("file_id", fileId).eq("kind", "version")
+    const { data: last } = await admin.from("erp_vector_file_versions").select("version_no").eq("file_id", fileId).eq("kind", kind)
       .order("version_no", { ascending: false }).limit(1).maybeSingle();
     versionNo = Number((last as { version_no?: number } | null)?.version_no ?? 0) + 1;
   }
@@ -115,13 +117,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!existing) await admin.from("erp_vector_files").delete().eq("id", fileId);
     return err("บันทึกเวอร์ชันไม่สำเร็จ กรุณาลองใหม่", 500);
   }
-  const { count } = await admin.from("erp_vector_file_versions").select("id", { count: "exact", head: true }).eq("file_id", fileId).neq("kind", "export");
-  await admin.from("erp_vector_files").update({
-    version_count: count ?? 1, size_bytes: size, updated_at: now, updated_by: actor.id, updated_by_name: actor.name,
-  }).eq("id", fileId);
+  // ไฟล์ส่งออก (เช่น รูปที่แยกออกจากไฟล์) ไม่นับเป็นเวอร์ชัน และไม่เปลี่ยนขนาดของงาน
+  if (kind === "export") {
+    await admin.from("erp_vector_files").update({ updated_at: now, updated_by: actor.id, updated_by_name: actor.name }).eq("id", fileId);
+  } else {
+    const { count } = await admin.from("erp_vector_file_versions").select("id", { count: "exact", head: true }).eq("file_id", fileId).neq("kind", "export");
+    await admin.from("erp_vector_files").update({
+      version_count: count ?? 1, size_bytes: size, updated_at: now, updated_by: actor.id, updated_by_name: actor.name,
+    }).eq("id", fileId);
+  }
 
   await writeAudit(admin, {
-    action: existing ? "vector.version" : "vector.upload", entityType: "erp_vector_files", entityId: fileId,
+    action: kind === "export" ? "vector.export" : existing ? "vector.version" : "vector.upload", entityType: "erp_vector_files", entityId: fileId,
     actorId: actor.id, actorName: actor.name,
     metadata: { name: existing?.name ?? name, file: name, size, kind, version_no: versionNo, order_no: order?.order_no ?? null, drive_file_id: driveId, locked },
   });

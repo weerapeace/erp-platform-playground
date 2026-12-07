@@ -7,11 +7,9 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
-import { STUDIO_EDIT } from "@/lib/creative-studio";
 import { BRAND_FONTS_TABLE, type BrandFont } from "@/lib/creative-studio-type";
-import { loadBrandFonts, saveBrandFontBytes } from "@/lib/brand-fonts-server";
+import { guardFontAccess, loadBrandFonts, saveBrandFontBytes } from "@/lib/brand-fonts-server";
 import { cleanGooglePicks, findGoogleFont, GOOGLE_FONT_LICENSE_NOTE, googleFontName, googleFontUrl, googlePsName } from "@/lib/brand-fonts-catalog";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 
@@ -29,7 +27,7 @@ async function fetchFont(url: string): Promise<Uint8Array | null> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const denied = await guardApi(request, STUDIO_EDIT); if (denied) return denied;
+  const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
   const picks = cleanGooglePicks(body.items);

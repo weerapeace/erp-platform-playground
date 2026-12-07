@@ -52,3 +52,51 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - `components/vector-editor/edit-modal.tsx` — ป๊อปแก้ข้อมูลไฟล์ (มีย้อนกลับ)
 - `components/vector-editor/so-panel.tsx` — กล่องในใบสั่งขาย + ปุ่ม "เปิดใน Vector Editor"
 - `lib/vector-editor/shared.ts` (ค่าคงที่ + ตัวตรวจไฟล์ pure) · `server.ts` (โฟลเดอร์ Drive + ลบถาวร) · `client.ts` (เรียก API + ตรวจไฟล์) · `file-check.worker.ts`
+
+## เปิดไฟล์ในเบราว์เซอร์ (เซสชัน 1)
+
+ไฟล์ทุกชนิดเปิดในเครื่องผู้ใช้ ไม่ส่งไปเซิร์ฟเวอร์แปลง (D1)
+
+1. โหลดจาก Drive ทีละชิ้น ≤ 3.5 MB: `/api/vector-files/[id]/file?as=raw&v=&range=a-b` (Vercel ตอบได้ ~4.5 MB ต่อครั้ง) — `lib/vector-editor/open.ts`
+2. แปลงใน Web Worker `lib/vector-editor/import.worker.ts` + แถบคืบหน้า · Worker/ตัวแปลงโหลดไม่ได้ → แปลงในหน้าแทน
+3. ตัวแปลงตามชนิด — `lib/vector-editor/import.ts` `importVectorBytes()`
+
+| ชนิด | ทาง | หมายเหตุ |
+|---|---|---|
+| SVG | `import-svg.ts` ตรง | กลุ่มชั้นบนสุดที่มีชื่อ = เลเยอร์ · ไม่มี = "เลเยอร์ 1" |
+| PDF / AI (PDF-compatible) | `lib/pdf-to-svg.ts` `pdfToSvgPages()` (MuPDF · เปิดครั้งเดียววนทุกหน้า ≤ 30 หน้า) | อ่านชื่อสี spot + ชื่อเลเยอร์ + ฟอนต์ ด้วย `mupdf.Device` · .ai แจ้ง "เลเยอร์มาครบ แต่กลุ่ม/ชื่อชิ้นจะถูกจัดใหม่" |
+| EPS / AI รุ่นเก่า | `lib/eps-convert.ts` (Ghostscript → PDF) แล้วเหมือน PDF | ใน Worker ใช้ `importScripts` · .ai ที่ไม่ใช่ PDF แปลงไม่ได้ → ข้อความ `AI_NOT_PDF_MESSAGE` |
+| DXF | `lib/pattern-dxf-import.ts` `parseDxfDrawing()` + `dxfDrawingToSvg()` (ตัวอ่านเดิม ต่อยอด) | เส้น/โค้ง/วงกลม/spline/bulge/วงรี/ข้อความ/block · ไม่บอกหน่วย = ถาม · นับเส้นไม่เชื่อม (ค่าเริ่ม 0.1 มม.) + เส้นซ้ำ · DXF ไบนารียังไม่รองรับ |
+| PNG / JPG | รูปอ้างอิง 1 ชิ้น | แปลงเป็นเส้น = เซสชัน Trace |
+
+ความปลอดภัย (SVG ลูกค้า): ตัด `<script>` · `foreignObject` · แอนิเมชัน · `on*=` · `javascript:` · ลิงก์ภายนอก · CSS `@import`/`url(http…)` — ตัดแล้วแจ้งเป็นข้อมูล (ไม่ใช่ข้อผิดพลาด)
+
+### รูปแบบข้อมูลหลังเปิดไฟล์ (ให้เซสชัน 2 ใช้ต่อ)
+
+`VectorImportDoc` = `{ kind, pages[], pageCount, images[], fonts[], spots[], layers[], missingLinks[], issues[], dxf?, ms }`
+
+- `pages[i].svg` — SVG ที่กรองแล้ว · **ทุกชิ้นมี `data-vid="v<หน้า>-<n>"`** (ไม่ซ้ำ) · เลเยอร์ = `<g data-layer="ชื่อ">` · ชื่อชิ้น = `data-name` · สี spot = `data-spot` · รูปฝัง = `href="vector-img:<id>"` (แทนด้วย blob URL ตอนแสดง `resolveImageRefs`)
+- `pages[i].tree` — `VTreeNode` หน้า > เลเยอร์ > กลุ่ม > ชิ้น (`vid` ตรงกับ `data-vid`) · `named` = ชื่อมาจากไฟล์ · `spot` / `font` / `text` / `imageId` / `missingLink` / `nodes`
+- `pages[i].width/height` หน่วย SVG · `mmPerUnit` = มม. ต่อหน่วย (DXF = 1 มม.)
+- `images[]` — `{ id, mime, bytes, width, height, page, name }` (bytes จริง ไม่ใช่ base64 — SVG เบาลงมาก)
+- `issues[]` — `{ code, level: info|warn|error, title, detail?, items? }` ภาษาคน พร้อมโชว์
+- แนวทางเซสชัน 2: Paper.js `importSVG(page.svg)` = ข้อมูล · วาดด้วย Canvas2D · อ้างชิ้นด้วย `data-vid`
+
+### ฟอนต์
+
+- คลังฟอนต์ = **คลังกลางเดียวกับ Creative Studio** (`gift_card_fonts` · ไฟล์ R2) — เจ้าของเลือกแบบ A (2026-12-07) · หน้า `/design/vector/fonts`
+- หมวด `uses`: `engrave` สลัก · `embroider` ปัก · `print` พิมพ์ (`FONT_USES` ใน `lib/creative-studio-type.ts`) · กรองในคลัง + ติ๊กในป๊อปแก้ฟอนต์
+- ป้าย "ฟอนต์ไทยเก่า วรรณยุกต์อาจลอย" = `thai_no_gpos` ตรวจตอนอัป (`lib/font-tables.ts` — ไทย + ไม่มีตาราง GPOS · .woff2 ตรวจไม่ได้ = null)
+- ฟอนต์ในไฟล์ที่ไม่มีในคลัง (`missingFonts`) → ป๊อปเลือก: ฟอนต์แทน / อัปฟอนต์นั้น / เก็บเป็นเส้น → `erp_vector_files.font_map` (PATCH · audit · ย้อนกลับได้)
+- จัดเรียงข้อความไทยตอนแก้ข้อความ = harfbuzzjs (เซสชัน 3b) ไม่ใช้ opentype.js
+- สิทธิ์ API ฟอนต์: `studio.*` หรือ `vector.*` (`guardFontAccess` ใน `lib/brand-fonts-server.ts`)
+
+### รูปฝัง
+
+ดาวน์โหลด (ทีละรูป/ทั้งหมด) · บันทึกลงโฟลเดอร์ "ส่งออก" ของงาน (`uploadVectorBlob` + `kind:"export"` — ไม่นับเป็นเวอร์ชัน · audit `vector.export`)
+
+### ชิ้นส่วนเซสชัน 1
+
+- `lib/vector-editor/svg-xml.ts` (อ่าน/เขียน XML ไม่ต้องใช้ DOM — ใช้ได้ใน Worker/Node) · `import-svg.ts` · `import.ts` · `import.worker.ts` · `open.ts`
+- `components/vector-editor/use-vector-open.ts` · `structure-tree.tsx` · `vector-preview.tsx` · `import-panels.tsx` (แจ้งเตือน · สรุปไฟล์ · รูปฝัง) · `missing-font-modal.tsx` · `dxf-unit-modal.tsx`
+- ทดสอบ: `lib/__tests__/vector-import.test.ts` (ไฟล์ใน `docs/vector-editor/test-files/`)

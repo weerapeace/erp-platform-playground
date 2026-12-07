@@ -106,9 +106,23 @@ export const FONT_LICENSES: { key: FontLicense; th: string; en: string; tone: "s
 export const isFontLicense = (v: unknown): v is FontLicense => FONT_LICENSES.some((l) => l.key === v);
 export const licenseInfo = (v: unknown) => FONT_LICENSES.find((l) => l.key === v) ?? FONT_LICENSES[2];
 
+/** หมวดการใช้งานฟอนต์ (คลังกลางใช้ร่วม Studio + Vector Editor) — ติดได้หลายหมวด */
+export type FontUse = "engrave" | "embroider" | "print";
+export const FONT_USES: { key: FontUse; th: string; en: string }[] = [
+  { key: "engrave", th: "สลัก", en: "Engrave" },
+  { key: "embroider", th: "ปัก", en: "Embroider" },
+  { key: "print", th: "พิมพ์", en: "Print" },
+];
+export const cleanFontUses = (v: unknown): FontUse[] =>
+  Array.isArray(v) ? FONT_USES.map((u) => u.key).filter((k) => v.includes(k)) : [];
+
 export type BrandFont = {
   id: string; name: string; format: string; size_bytes: number | null;
   license: FontLicense; license_note: string | null; ps_name: string | null;
+  /** หมวด สลัก/ปัก/พิมพ์ */
+  uses: FontUse[];
+  /** true = ฟอนต์ไทยไม่มีตาราง GPOS (รุ่นเก่า) วรรณยุกต์อาจลอย · null = ตรวจไม่ได้ */
+  thai_no_gpos: boolean | null;
   created_by_name: string | null; deleted_at: string | null; created_at: string; updated_at: string;
 };
 /** ชื่อ PostScript ที่ Photoshop ใช้ได้ (ตัวอักษร ตัวเลข - _ เท่านั้น) · ว่าง = null */

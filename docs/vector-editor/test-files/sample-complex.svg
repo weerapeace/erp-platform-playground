@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ไฟล์ทดสอบสร้างเอง: สคริปต์ · ลิงก์ภายนอก · รูปลิงก์หาย · รูปฝัง · ฟอนต์ · กลุ่มมีชื่อ · เลเยอร์ Inkscape -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+     width="200mm" height="120mm" viewBox="0 0 200 120" onload="alert(1)">
+  <script>alert("ห้ามรัน")</script>
+  <style>@import url("https://evil.example/x.css"); .t{font-family:'Louis Serif',serif}</style>
+  <g inkscape:groupmode="layer" inkscape:label="เส้นตัด">
+    <g id="badge-outline" inkscape:label="กรอบป้าย">
+      <rect x="10" y="10" width="80" height="50" rx="6" fill="none" stroke="#e11d48" stroke-width="0.5"/>
+      <circle cx="140" cy="35" r="25" fill="none" stroke="#e11d48" stroke-width="0.5"/>
+    </g>
+    <path id="path123" d="M10 80 C40 60 70 100 100 80 S160 60 190 80" fill="none" stroke="#000"/>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="ข้อความ">
+    <text x="12" y="105" class="t" font-size="10">สวัสดี ISG</text>
+    <text x="110" y="105" font-family="Kanit" font-size="10">Kanit OK</text>
+  </g>
+  <g inkscape:groupmode="layer" inkscape:label="รูป">
+    <image x="150" y="70" width="20" height="20" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg=="/>
+    <image x="175" y="70" width="20" height="20" xlink:href="file:///C:/Users/customer/Desktop/logo-final.png"/>
+    <image x="175" y="95" width="20" height="20" href="https://evil.example/track.png"/>
+    <a href="javascript:alert(2)"><rect x="0" y="0" width="1" height="1"/></a>
+    <foreignObject x="0" y="0" width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>
+  </g>
+</svg>
