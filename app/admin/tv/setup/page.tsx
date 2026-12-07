@@ -21,7 +21,7 @@ const STEPS: { title: string; items: string[] }[] = [
     "Keep Screen On = เปิด · Launch on Boot = เปิด",
     "Auto Reload on Network Reconnect = เปิด · Reload on Error = เปิด",
     "Enable Back Button = ปิด · ซ่อน Address Bar / Status Bar",
-    "Kiosk Mode = เปิด + ตั้ง Kiosk Exit PIN (จดเก็บไว้กับหัวหน้า อย่าเขียนลงแชต/ไฟล์)",
+    "Kiosk Mode = เปิด + ตั้ง Kiosk Exit PIN (จดเก็บไว้กับหัวหน้า อย่าเขียนลงแชต/ไฟล์) — ข้อนี้ต้องซื้อ Fully PLUS · ไม่ซื้อก็ข้ามได้ ทีวียังโชว์ปกติ แค่เก็บรีโมตไว้กับหัวหน้า",
   ] },
   { title: "4. ตั้งค่ากล่องและทีวี", items: [
     "Settings › Device Preferences › Screen saver = Never · Put device to sleep = Never",
@@ -36,6 +36,7 @@ const STEPS: { title: string; items: string[] }[] = [
 ];
 
 const FIXES: [string, string][] = [
+  ["จอขาว / ขึ้น 'เปิดจอทีวีไม่สำเร็จ'", "อัปเดต Android System WebView ใน Play Store แล้วถอดปลั๊กกล่องเสียบใหม่ · ถ้ายังขึ้น ถ่ายรูปจอ (มีเลข Chrome + สาเหตุ) ส่งผู้ดูแล"],
   ["จอขึ้น 'ลิงก์ทีวีนี้ถูกยกเลิกแล้ว'", "หน้าตั้งค่าทีวี › คืนสิทธิ์ หรือ ออกลิงก์ใหม่ แล้วใส่ Start URL ใหม่"],
   ["แถบส้ม 'ข้อมูลไม่อัปเดต' ค้าง", "เช็ก Wi-Fi กล่อง · ระบบลองใหม่เองทุก 20 วินาที"],
   ["ไม่มีเสียง", "กดรีโมตปุ่มใดก็ได้ 1 ครั้งหลังเปิดเครื่อง · เช็กเสียงทีวี และค่าตั้ง 'เสียงข่าวดี'"],

@@ -13,6 +13,8 @@ const LS_KEY = "erp_tv_key";
 function TvInner() {
   const sp = useSearchParams();
   const [key, setKey] = useState<string | null | undefined>(undefined);
+  // บอกตัวเฝ้าจอ (app/tv/layout.tsx) ว่าหน้าขึ้นแล้ว → ไม่ต้องโชว์ "เปิดจอทีวีไม่สำเร็จ"
+  useEffect(() => { (window as unknown as { __tvReady?: () => void }).__tvReady?.(); }, []);
   useEffect(() => {
     const fromUrl = sp.get("k");
     if (fromUrl) { try { localStorage.setItem(LS_KEY, fromUrl); } catch { /* ignore */ } setKey(fromUrl); return; }

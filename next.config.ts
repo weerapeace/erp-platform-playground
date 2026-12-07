@@ -59,6 +59,12 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // 📺 ไลบรารี Supabase ส่งโค้ดรุ่นใหม่ (เช่น ??) มาตรง ๆ → WebView เก่า (กล่องทีวี Mi Box · Chrome < 80) อ่านไม่ออกทั้งไฟล์ = จอขาวทุกหน้า
+  //    ให้ Next แปลงเป็นรุ่นที่เบราว์เซอร์เก่าอ่านได้ (เหมือนโค้ดเราเอง) · คู่มือ docs/tv-mi-box-setup.md
+  transpilePackages: [
+    "@supabase/supabase-js", "@supabase/auth-js", "@supabase/realtime-js", "@supabase/postgrest-js",
+    "@supabase/storage-js", "@supabase/functions-js", "@supabase/phoenix",
+  ],
   eslint:     { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors:  true },
   experimental: {

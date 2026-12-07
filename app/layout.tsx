@@ -15,6 +15,7 @@ import { BRAND } from "@/components/brand";
 import { SplitScreenHost } from "@/components/split-screen";
 import { ThemePreviewBridge } from "@/components/erp-theme/preview-bridge";
 import { ScreenOpenListener } from "@/components/screen-open-listener";
+import { LEGACY_POLYFILLS } from "@/lib/legacy-polyfills";
 
 export const metadata: Metadata = {
   title: {
@@ -53,6 +54,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="th" suppressHydrationWarning>
       <head>
+        {/* เติมคำสั่งรุ่นใหม่ให้เบราว์เซอร์เก่า (กล่องทีวี Mi Box / Android TV 9) — ต้องอยู่บนสุด รันก่อนโค้ดเว็บ · เบราว์เซอร์ใหม่ไม่โดนอะไร */}
+        <script dangerouslySetInnerHTML={{ __html: LEGACY_POLYFILLS }} />
         {/* อยู่ในกรอบแอปเดี่ยว (/app/<key> → iframe ?embed=1) → ซ่อนเมนูซ้าย/แถบบนของเชลล์ตั้งแต่ก่อนหน้าวาด
             (เดิมเชลล์รู้ตัวหลังวาดเสร็จ → เปลี่ยนหน้าในแอปแล้วเมนูซ้ายแว็บขึ้นมา) · กฎเดียวกับ embed ใน playground-shell */}
         <script dangerouslySetInnerHTML={{ __html: EMBED_BOOT }} />
