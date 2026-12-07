@@ -51,3 +51,4 @@
 - ยอดขึ้นร้าน **ต้องมาจาก** `lib/online-stock-available-server.ts` → `getOnlineAvailable(admin, skuIds, { shop, brand_id })` (คลังออนไลน์ − รอส่ง − ยอดกันไว้ · ชุดสินค้าคิดจากชิ้น) — สูตรเดียวกับ buildSyncPlan
 - ⚠️ **ห้ามใช้** `loadSkuStock` (lib/sku-stock) เป็นยอดขึ้นร้าน: รวมทุกคลัง (วัตถุดิบ/ผลิต/สินค้าสำเร็จ + ตารางเก่า) และไม่หักออเดอร์รอส่ง — ตัวอย่างจริง CTL006-01 ได้ −154
 - ส่งยอดขึ้นร้าน = `pushListingStock` (lib/online-stock-push-server) ผ่านล็อกเดิมเท่านั้น · ตัด/คืนสต๊อก = ledger กลาง (`erp_stock_post_internal` · lib/online-stock-ledger-server · lib/stock-adjust-server)
+- รายการที่ลงใหม่แล้วเปิดขายด้วยยอด ERP มีป้ายใน `platform_catalog_listings.raw.erp_stock` = {managed, initial, at, by} (เขียนโดย lib/listing-open-stock-server markErpStock · อ่านด้วย `isErpStockManaged(raw)` จาก lib/listing-open-stock) — วันย้าย: รายการเหล่านี้ใช้ยอดระบบเราอยู่แล้ว · ยอดเปิดขาย = `getOnlineAvailable(..., { shop, brand_id }).send` (หักยอดกันไว้แล้วในตัว ห้ามหักซ้ำ)
