@@ -18,6 +18,7 @@ import { SaveButton } from "@/components/save-button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
+import { TvHeadControls } from "@/components/tv-dashboard/head-controls";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { RangeInput } from "@/components/range-input";
@@ -448,6 +449,9 @@ export default function TvAdminPage() {
                   </label>
                 ))}
               </Section>
+              <Section title="หัวจอกลาง" hint="แถบบนค้างทุกจอ — โลโก้ · ชื่อแผนก · รายชื่อจอในรอบ · นับถอยหลังจอถัดไป · วันที่ · นาฬิกา · ติ๊กเลือกทีละชิ้น">
+                <TvHeadControls head={draft.head} onChange={(head) => set({ head })} />
+              </Section>
               </>)}
               <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
               <p className="text-xs text-slate-500">บันทึกแล้วดูผลได้ที่แท็บ ดูตัวอย่าง · ทีวีจริงเปลี่ยนตามภายใน 1 นาที</p>
@@ -457,7 +461,7 @@ export default function TvAdminPage() {
           {/* ── แจ้งเตือน: จอเด้ง · ประกาศ · สรุปเช้า · ทดสอบเสียง (เจ้าของเลือก 2026-12-07 รอบ 2) ── */}
           {tab === "alerts" && (
             <div className="space-y-3">
-              <Section title="ประกาศขึ้นทีวี" hint="ขึ้นแถบสีเหลืองล่างจอทุกจอทันที · หมดเวลาแล้วหายเอง · ทุกครั้งลงประวัติ">
+              <Section title="ประกาศขึ้นทีวี" hint="ขึ้นทุกจอทันที (บนหัวจอกลาง หรือแถบล่างจอ — เลือกที่แท็บ หน้าตาจอ) · หมดเวลาแล้วหายเอง · ทุกครั้งลงประวัติ">
                 {curAnnounce ? (
                   <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
                     <Icon value="i:speakerphone" size={18} className="text-amber-700" />

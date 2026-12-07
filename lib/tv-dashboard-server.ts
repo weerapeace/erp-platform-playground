@@ -81,7 +81,10 @@ export const tvCan = (key: string | null | undefined): boolean => {
 export type TvScreenData = { dept: DeptKey; label: string; icon: string; layout: TvLayout; summary: DeptSummary | null; workIds: string[]; error?: string | null };
 /** sounds = ช่องเสียงที่ตั้งไว้ (ไม่มีตัวไฟล์ — ทีวีโหลดไฟล์ทีละช่องจาก /api/tv/sounds?key= แล้วเก็บแคชตาม updated_at) */
 /** live = ประกาศ + ทดสอบเสียงล่าสุด · today = ยอดวันนี้ (เฉพาะที่มีกล่องเป้าใช้) · channel = ห้องคำสั่งสด (ส่งเฉพาะคนถือโทเคน/แอดมิน) */
-export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null; build?: string | null };
+export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null; build?: string | null;
+  /** โลโก้หัวจอกลาง = บริษัทตั้งต้นในทะเบียนบริษัท (companies.is_default · logo_key = R2) · ไม่มี = null */
+  brand?: TvBrand | null };
+export type TvBrand = { name: string; logo: string | null };
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
 const ROWS_PER_CARD = 40;
@@ -120,8 +123,9 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
   }));
   const okScreens = screens.filter((s): s is TvScreenData => !!s);
   const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").map((w) => w.goalSource ?? "mo_finished")));
-  const [today] = await Promise.all([
+  const [today, brand] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
+    settings.head.on && settings.head.logo ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
     settings.look.images ? attachRowImages(admin, okScreens) : Promise.resolve(),
   ]);
   const feed: TvFeed = {
@@ -129,7 +133,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
-    live, today, channel: tvChannelTopic(),
+    live, today, brand, channel: tvChannelTopic(),
     // เวอร์ชันเว็บที่กำลังเสิร์ฟ — ทีวีเปิดค้างเห็นค่าเปลี่ยน = รีโหลดตัวเองเพื่อใช้โปรแกรมใหม่ (หน้าตา/แอนิเมชันใหม่)
     build: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? null,
   };
@@ -138,6 +142,18 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     feedCache.set(cacheKey, { at: Date.now(), feed });
   }
   return feed;
+}
+
+/** บริษัทตั้งต้น (ทะเบียนบริษัท /admin/companies) → ชื่อสั้น + โลโก้ บนหัวจอกลาง · ไม่สร้างที่เก็บโลโก้ใหม่ */
+async function loadTvBrand(admin: Admin): Promise<TvBrand | null> {
+  const { data } = await admin.from("companies").select("name, name_th, logo_key, is_default, status, sort_order");
+  const rows = ((data ?? []) as { name?: string | null; name_th?: string | null; logo_key?: string | null; is_default?: boolean | null; status?: string | null; sort_order?: number | null }[])
+    .filter((c) => c.status !== "inactive")
+    .sort((a, b) => Number(!!b.is_default) - Number(!!a.is_default) || (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  const c = rows[0];
+  if (!c) return null;
+  const logo = (c.logo_key ?? "").trim();
+  return { name: (c.name || c.name_th || "").trim(), logo: logo || null };
 }
 
 /** รูปสินค้าในแถว (ข้อเสนอ 3) — รูปปก SKU ก่อน ไม่มีใช้รูปปกรุ่น (ของกลาง attachItemImages) · หาไม่ได้ = ไม่มีรูป (จอขึ้นไอคอน) */

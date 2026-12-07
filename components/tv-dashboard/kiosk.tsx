@@ -15,6 +15,7 @@ import { Icon } from "@/components/icon";
 import {
   activeAnnounce, activeScreens, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, TV_GOAL_SOURCES, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
+  announceAt, secondsToNext,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -22,8 +23,9 @@ import { absoluteUrl } from "@/lib/app-url";
 import { TvAnnounceBar, TvMorningView, TvPopCard, type TvPopItem, type TvPopKind } from "./overlays";
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
-import { TvStage, TvScreenView, alertsOf, HEAD_H } from "./screen";
+import { TvStage, TvScreenView, alertsOf, tickerTextOf, HEAD_H } from "./screen";
 import { OverscanBox, OverscanGuide } from "./overscan";
+import { TvTopBar } from "./top-bar";
 
 type Feed = TvFeed & { device?: { id?: string; name: string } };
 /** ลองดูจอซ้อนจากหน้าตั้งค่า (เปลี่ยน at ทุกครั้งที่กด) */
@@ -384,6 +386,13 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const i = idx % screens.length;
   const prev = screens[(i - 1 + screens.length) % screens.length];
   const next = screens[(i + 1) % screens.length];
+  // หัวจอกลาง (ค้างทุกจอ) — ปิด = หัวจอเดิมในแต่ละจอแผนก
+  const head = settings.head;
+  const deptLook = lookForDept(settings, cur.dept);
+  const qrUrl = deptLook.qr ? absoluteUrl(`/status/${cur.dept}`) : null;
+  const updatedAt = cur.summary?.generatedAt ?? feed.serverTime;
+  const annTop = announce && announceAt(head) === "top" ? announce.text : null;
+  const annBottom = announce && announceAt(head) === "bottom" ? announce : null;
 
   return (
     <Full preview={preview} inset={inset} guide={guide}>
@@ -393,11 +402,20 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
         ) : (
           <div className="absolute inset-0" style={{ transform: `translate(${shift[0]}px, ${shift[1]}px)` }}>
             <TvScreenView
-              title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now} look={lookForDept(settings, cur.dept)}
+              title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now} look={deptLook}
               today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)}
-              updatedAt={cur.summary?.generatedAt ?? feed.serverTime}
+              updatedAt={updatedAt} noHeader={head.on}
               headerExtra={paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}
             />
+            {head.on && (
+              <TvTopBar
+                look={lookForDept(settings, null)} head={head} brand={feed.brand} now={now}
+                cur={cur} screens={screens} paused={paused}
+                nextIn={screens.length > 1 ? secondsToNext(slideAt, seconds, now.getTime()) : null}
+                updatedAt={updatedAt} qr={qrUrl}
+                ticker={deptLook.ticker ? tickerTextOf(cur.summary) : null} announce={annTop}
+              />
+            )}
             {/* แถบแดงตัวใหญ่ (ติดบนสุดทุกจอ) */}
             {alerts.length > 0 && (
               <div className="absolute inset-x-0 flex items-center gap-4 overflow-hidden bg-red-600 px-8 text-white" style={{ top: HEAD_H, height: 70, fontSize: 36, fontWeight: 700 }}>
@@ -406,14 +424,14 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
               </div>
             )}
             {/* จุดบอกตำแหน่งจอ (เล็ก มุมล่าง) */}
-            {screens.length > 1 && (
+            {screens.length > 1 && !(head.on && head.rotation) && (
               <div className="absolute bottom-3 right-6 flex gap-2">
                 {screens.map((s, k) => <span key={s.dept} className="rounded-full" style={{ width: 16, height: 16, marginLeft: 8, background: k === i ? (settings.look.theme === "digital" ? "#38bdf8" : "#334155") : "rgba(148,163,184,0.6)" }} />)}
               </div>
             )}
           </div>
         )}
-        {!night && announce && <TvAnnounceBar text={announce.text} look={lookForDept(settings, cur.dept)} />}
+        {!night && annBottom && <TvAnnounceBar text={annBottom.text} look={deptLook} />}
         {!night && now.getTime() < morningUntil && <TvMorningView screens={screens} now={now} look={lookForDept(settings, null)} />}
         {pop && (
           <TvPopCard

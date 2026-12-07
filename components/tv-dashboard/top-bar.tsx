@@ -1,0 +1,121 @@
+"use client";
+/**
+ * 📺 หัวจอกลางของทีวี (ของกลางของตัวเล่นทีวี · kiosk.tsx + หน้าจัดจอ editor.tsx) — เจ้าของเลือก 2026-12-07 รอบ 3
+ *   แถบบน 1 แถบ ค้างทุกจอ (วาดนอกจอแผนก → ไม่กระพริบ/ไม่วาดใหม่ตอนวนแผนก)
+ *   ซ้าย: โลโก้บริษัท (บริษัทตั้งต้นในทะเบียนบริษัท) · ชื่อแผนกที่กำลังโชว์
+ *   กลาง: รายชื่อจอในรอบ + "ถัดไป … ใน N วิ" · แถบวิ่ง (ประกาศ ถ้าเลือกไว้บนหัว → ไม่มีก็งานเลยกำหนดของจอนั้น)
+ *   ขวา: เวลาอัปเดต · QR หน้าสถานะแผนก · วันที่ไทย · นาฬิกา
+ *   เลือกชิ้นที่โชว์ = TvSettings.head (TV_HEAD_TOGGLES) · สี/แอนิเมชัน = TvLookFlags เดิม (lookForDept)
+ *   ⚠️ กล่องทีวีรุ่นเก่า: ไม่ใช้ flex gap (ใช้ margin) · ขยับด้วย opacity/transform เท่านั้น
+ */
+import { useState } from "react";
+import { Icon } from "@/components/icon";
+import { QrCode } from "@/components/qr-code";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { thaiDateText, type TvHead, type TvLookFlags } from "@/lib/tv-dashboard";
+import { ClockText, HEAD_H, Ticker, TvLookProvider, tvPalette, TV_MONO } from "./screen";
+
+export type TvTopBarBrand = { name: string; logo: string | null };
+
+const hm = (iso: string) => {
+  const b = new Date(Date.parse(iso) + 7 * 3600_000);
+  const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  return `${p(b.getUTCHours())}:${p(b.getUTCMinutes())}`;
+};
+
+export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused, updatedAt, ticker, announce, qr }: {
+  /** หน้าตาของหัวจอ (ใช้ค่ากลาง lookForDept(settings, null) เพื่อไม่เปลี่ยนตามจอ) */
+  look: TvLookFlags;
+  head: TvHead;
+  brand?: TvTopBarBrand | null;
+  now: Date;
+  cur: { dept: string; label: string; icon?: string };
+  screens: { dept: string; label: string }[];
+  /** วินาทีถึงจอถัดไป (null = ไม่วน) */
+  nextIn: number | null;
+  paused?: boolean;
+  updatedAt?: string | null;
+  /** งานเลยกำหนดของจอนี้ (look.ticker) · announce = ประกาศ (ถ้าเลือกขึ้นบนหัว) */
+  ticker?: string | null;
+  announce?: string | null;
+  qr?: string | null;
+}) {
+  const P = tvPalette(look);
+  const [badLogo, setBadLogo] = useState(false);
+  const logoSrc = head.logo && brand?.logo && !badLogo ? r2ImageUrl(brand.logo, 480) : null;
+  const brandText = head.logo && !logoSrc && brand?.name ? brand.name : null;
+
+  const i = Math.max(0, screens.findIndex((s) => s.dept === cur.dept));
+  const next = screens.length > 1 ? screens[(i + 1) % screens.length] : null;
+  const showChips = head.rotation && screens.length > 1;
+  const showNext = paused || (head.countdown && !!next && nextIn != null);
+  const rot = showChips || showNext;
+  const tick = announce
+    ? { text: announce, label: "ประกาศ", icon: "i:speakerphone", bg: "#b45309" }
+    : ticker ? { text: ticker, label: "เลยกำหนด", icon: "i:alert-triangle", bg: undefined } : null;
+  const both = rot && !!tick;
+  const rotFont = both ? 20 : 26;
+  const fade = look.motion ? { animation: "tvHeadIn .5s ease-out" } : undefined;
+
+  return (
+    <TvLookProvider look={look}>
+      <div className="flex items-center" style={{ position: "absolute", left: 0, right: 0, top: 0, height: HEAD_H, padding: "0 28px", background: P.head, color: P.headText, borderBottom: P.headLine ? `3px solid ${P.headLine}` : undefined, zIndex: 5 }}>
+        {/* ซ้าย: โลโก้ + ชื่อแผนก */}
+        <div className="flex shrink-0 items-center">
+          {logoSrc && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoSrc} alt="" onError={() => setBadLogo(true)} style={{ height: 54, maxWidth: 220, objectFit: "contain", marginRight: 20 }} />
+          )}
+          {brandText && <span className="truncate" style={{ fontSize: 26, fontWeight: 600, color: P.headSub, maxWidth: 260, marginRight: 20 }}>{brandText}</span>}
+          {(logoSrc || brandText) && <span style={{ width: 2, height: 48, background: P.headSub, opacity: 0.4, marginRight: 20 }} />}
+          <div key={cur.dept} className="flex items-center" style={{ fontSize: 42, fontWeight: 600, ...fade }}>
+            {cur.icon && <span style={{ marginRight: 14, display: "inline-flex" }}><Icon value={cur.icon} size={44} /></span>}<span className="whitespace-nowrap">{cur.label}</span>
+          </div>
+        </div>
+
+        {/* กลาง: รายชื่อจอ + นับถอยหลัง · แถบวิ่ง */}
+        <div className="flex min-w-0 flex-1 flex-col justify-center" style={{ margin: "0 28px" }}>
+          {rot && (
+            <div className="flex items-center overflow-hidden whitespace-nowrap" style={{ fontSize: rotFont, height: both ? 30 : 50 }}>
+              {showChips && (
+                <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+                  {screens.map((s, k) => (
+                    <span key={s.dept} className="inline-block rounded-full" style={{
+                      padding: both ? "1px 12px" : "4px 16px", marginRight: 8,
+                      background: k === i ? P.accent.blue : "transparent", color: k === i ? (look.theme === "digital" ? "#020617" : "#ffffff") : P.headSub,
+                      fontWeight: k === i ? 700 : 500, boxShadow: k === i ? undefined : `inset 0 0 0 2px ${look.theme === "digital" ? "rgba(125,211,252,0.35)" : "rgba(203,213,225,0.35)"}`,
+                    }}>{s.label}</span>
+                  ))}
+                </div>
+              )}
+              {!showChips && <div className="flex-1" />}
+              {showNext && (
+                paused
+                  ? <span className="flex shrink-0 items-center rounded-full" style={{ background: "#f59e0b", color: "#0f172a", padding: "1px 14px", fontWeight: 700, marginLeft: 12 }}><Icon value="i:hourglass" size={rotFont + 4} /><span style={{ marginLeft: 6 }}>หยุดอยู่</span></span>
+                  : <span className="shrink-0" style={{ color: P.headSub, marginLeft: 12 }}>ถัดไป <b style={{ color: P.headText }}>{next!.label}</b> ใน <span className="tabular-nums" style={{ fontFamily: P.mono ? TV_MONO : undefined, color: P.headText, fontWeight: 700 }}>{nextIn}</span> วิ</span>
+              )}
+            </div>
+          )}
+          {tick && (
+            <div className="flex" style={{ marginTop: both ? 4 : 0 }}>
+              <Ticker text={tick.text} label={tick.label} icon={tick.icon} bg={tick.bg} height={both ? 40 : 58} fontSize={both ? 24 : 30} />
+            </div>
+          )}
+        </div>
+
+        {/* ขวา: อัปเดต · QR · วันที่ + นาฬิกา */}
+        <div className="flex shrink-0 items-center">
+          {head.updated && updatedAt && <span style={{ fontSize: 22, color: P.headSub, marginRight: 22 }}>อัปเดต {hm(updatedAt)}</span>}
+          {qr && <span style={{ marginRight: 20, display: "inline-flex" }}><QrCode text={qr} size={68} alt="สแกนเปิดหน้าสถานะแผนก" /></span>}
+          {(head.date || head.clock) && (
+            <div className="flex flex-col items-end" style={{ lineHeight: 1.05 }}>
+              {head.date && <span className="whitespace-nowrap" style={{ fontSize: head.clock ? 22 : 30, color: P.headSub }}>{thaiDateText(now)}</span>}
+              {head.clock && <span className="tabular-nums" style={{ fontSize: head.date ? 40 : 44, fontWeight: 600, fontFamily: P.mono ? TV_MONO : undefined }}><ClockText now={now} /></span>}
+            </div>
+          )}
+        </div>
+        <style>{`@keyframes tvHeadIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}`}</style>
+      </div>
+    </TvLookProvider>
+  );
+}

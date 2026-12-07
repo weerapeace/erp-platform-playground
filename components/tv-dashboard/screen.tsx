@@ -146,7 +146,7 @@ const hhmmss = (d: Date) => {
 };
 
 /** เวลาแบบดิจิทัล — มีวินาทีถ้าตั้งไว้ · โคลอนกะพริบเมื่อเปิดแอนิเมชัน */
-function ClockText({ now }: { now: Date }) {
+export function ClockText({ now }: { now: Date }) {
   const L = useLook();
   const parts = hhmmss(now).split(":").slice(0, L.seconds ? 3 : 2);
   const out: ReactNode[] = [];
@@ -158,12 +158,12 @@ function ClockText({ now }: { now: Date }) {
 }
 
 /** แถบข่าววิ่ง (ข้อเสนอ 8) — ข้อความวนซ้ายเรื่อย ๆ · ไม่มีแอนิเมชัน = ข้อความนิ่ง */
-function Ticker({ text }: { text: string }) {
+export function Ticker({ text, label = "เลยกำหนด", icon = "i:alert-triangle", bg, height = 58, fontSize = 30 }: { text: string; label?: string; icon?: string; bg?: string; height?: number; fontSize?: number }) {
   const L = useLook(), P = usePal();
   const dur = Math.max(18, Math.round(text.length * 0.22));
   return (
-    <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-xl" style={{ height: 58, background: P.ticker, color: "#fff", fontSize: 30, fontWeight: 600 }}>
-      <span className="flex shrink-0 items-center px-4" style={{ background: "rgba(0,0,0,0.25)", height: "100%" }}><Icon value="i:alert-triangle" size={32} /><span style={{ marginLeft: 8 }}>เลยกำหนด</span></span>
+    <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-xl" style={{ height, background: bg ?? P.ticker, color: "#fff", fontSize, fontWeight: 600 }}>
+      <span className="flex shrink-0 items-center px-4" style={{ background: "rgba(0,0,0,0.25)", height: "100%" }}><Icon value={icon} size={Math.round(fontSize * 1.07)} /><span style={{ marginLeft: 8 }}>{label}</span></span>
       <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
         {L.motion
           ? <div className="inline-block whitespace-nowrap" style={{ animation: `tvMarquee ${dur}s linear infinite` }}><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span></div>
@@ -497,10 +497,12 @@ export function ScanLayer() {
 }
 
 /** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr }: {
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader }: {
   title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
   /** ยอดวันนี้ (กล่องเป้า) · qr = ลิงก์เต็มที่หัวจอ (หน้าสถานะแผนก) */
   today?: TvTodayCounts; qr?: string | null;
+  /** ไม่วาดหัวจอของแผนก (ตัวเล่นวาดหัวจอกลาง TvTopBar ทับแทน — ค้างทุกจอ ไม่กระพริบตอนวน) */
+  noHeader?: boolean;
 }) {
   const L = look ?? PLAIN_LOOK;
   const P = PAL[L.theme];
@@ -510,7 +512,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
       <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: "inherit" }}>
         <TvLookStyles />
         {L.grid && <GridLayer />}
-        <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} qr={L.qr ? qr : null} />
+        {!noHeader && <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} qr={L.qr ? qr : null} />}
         {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
         {!widgets.length && <div className="flex items-center justify-center" style={{ ...FILL, top: HEAD_H, fontSize: 40, color: P.muted }}>ยังไม่ได้วาง widget บนจอนี้</div>}
         {L.scan && <ScanLayer />}

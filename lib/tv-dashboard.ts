@@ -436,6 +436,40 @@ function cleanLook(v: unknown): TvLook {
     pulse: b("pulse"), bars: b("bars"), ticker: b("ticker"), scan: b("scan"), grid: b("grid"), qr: b("qr"),
   };
 }
+// ── หัวจอกลาง (เจ้าของเลือก 2026-12-07 รอบ 3) — แถบบนค้างทุกจอ ไม่กระพริบตอนวนแผนก ──
+/** on = ใช้หัวจอกลาง (ปิด = หัวจอเดิมในแต่ละจอแผนก) · announce = ประกาศขึ้นบนหัวจอ หรือแถบล่างเดิม */
+export type TvHead = { on: boolean; logo: boolean; clock: boolean; date: boolean; rotation: boolean; countdown: boolean; updated: boolean; announce: "top" | "bottom" };
+export const DEFAULT_TV_HEAD: TvHead = { on: true, logo: true, clock: true, date: true, rotation: true, countdown: true, updated: true, announce: "top" };
+export type TvHeadToggle = Exclude<keyof TvHead, "on" | "announce">;
+export const TV_HEAD_TOGGLES: [TvHeadToggle, string][] = [
+  ["logo", "โลโก้บริษัท (บริษัทตั้งต้นที่หน้า ตั้งค่า › บริษัท · ยังไม่อัปโลโก้ = ขึ้นชื่อบริษัท)"],
+  ["clock", "นาฬิกา (มีวินาทีตามสวิตช์ นาฬิกามีวินาที)"],
+  ["date", "วันที่ไทย"],
+  ["rotation", "รายชื่อจอในรอบ (จอที่กำลังโชว์เป็นสีเด่น)"],
+  ["countdown", "จอถัดไปใน N วินาที"],
+  ["updated", "เวลาอัปเดตข้อมูลล่าสุด"],
+];
+export function cleanHead(v: unknown): TvHead {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const d = DEFAULT_TV_HEAD;
+  const b = (k: Exclude<keyof TvHead, "announce">) => (o[k] === undefined ? d[k] : o[k] === true);
+  return {
+    on: b("on"), logo: b("logo"), clock: b("clock"), date: b("date"), rotation: b("rotation"), countdown: b("countdown"), updated: b("updated"),
+    announce: o.announce === "bottom" ? "bottom" : o.announce === "top" ? "top" : d.announce,
+  };
+}
+/** อีกกี่วินาทีถึงจอถัดไป (ปัดขึ้น · ไม่ติดลบ) */
+export const secondsToNext = (slideAt: number, seconds: number, nowMs: number): number => Math.max(0, Math.ceil((slideAt + seconds * 1000 - nowMs) / 1000));
+const TH_DAY_FULL = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+const TH_MON_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+/** "จันทร์ 7 ธ.ค. 2569" เวลาไทย (คำนวณเอง ไม่พึ่ง Intl ของเบราว์เซอร์กล่องเก่า) */
+export function thaiDateText(d: Date): string {
+  const b = new Date(d.getTime() + 7 * 3600_000);
+  return `${TH_DAY_FULL[b.getUTCDay()]} ${b.getUTCDate()} ${TH_MON_SHORT[b.getUTCMonth()]} ${b.getUTCFullYear() + 543}`;
+}
+/** ประกาศขึ้นที่ไหน: หัวจอ (ใช้หัวจอกลาง + เลือก "บน") หรือแถบล่างเดิม */
+export const announceAt = (head: TvHead): "top" | "bottom" => (head.on && head.announce === "top" ? "top" : "bottom");
+
 export type TvSettings = {
   playlist: TvPlaylistItem[];
   skipEmpty: boolean;
@@ -461,6 +495,8 @@ export type TvSettings = {
   morning: { on: boolean; at: string; seconds: number };
   /** ระยะเว้นขอบจอ (overscan) เป็น % ของจอ แต่ละด้าน 0–10 — ทีวีบางรุ่นขยายภาพเกินกรอบ ขอบ/มุมโดนตัด → ย่อทั้งจอให้อยู่ในกรอบที่เหลือ */
   overscan: TvOverscan;
+  /** หัวจอกลาง (ค้างทุกจอ) — อยู่หัวข้อ หน้าตาจอ (ตั้งแยกเครื่องได้) */
+  head: TvHead;
 };
 export type TvOverscan = { top: number; right: number; bottom: number; left: number };
 export const TV_OVERSCAN_MAX = 10;
@@ -489,6 +525,7 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   popup: { on: true, seconds: 8, max: 3 },
   morning: { on: true, at: "08:00", seconds: 60 },
   overscan: NO_OVERSCAN,
+  head: DEFAULT_TV_HEAD,
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -538,6 +575,7 @@ export function cleanTvSettings(v: unknown): TvSettings {
     popup: (() => { const p = (o.popup ?? {}) as Record<string, unknown>; return { on: p.on === undefined ? d.popup.on : p.on === true, seconds: clampN(p.seconds, 3, 30, d.popup.seconds), max: clampN(p.max, 1, 10, d.popup.max) }; })(),
     overscan: cleanOverscan(o.overscan),
     morning: (() => { const m = (o.morning ?? {}) as Record<string, unknown>; return { on: m.on === undefined ? d.morning.on : m.on === true, at: typeof m.at === "string" && HHMM.test(m.at) ? m.at : d.morning.at, seconds: clampN(m.seconds, 15, 600, d.morning.seconds) }; })(),
+    head: cleanHead(o.head),
   };
 }
 // ── ตั้งค่าแยกทีละเครื่อง (เจ้าของเลือก 2026-12-07) ──
@@ -546,7 +584,7 @@ export function cleanTvSettings(v: unknown): TvSettings {
 export type TvSettingGroup = "playlist" | "look" | "sound" | "alerts" | "options" | "screen";
 export const TV_SETTING_GROUPS: Record<TvSettingGroup, { label: string; keys: (keyof TvSettings)[] }> = {
   playlist: { label: "รายการวน", keys: ["playlist", "skipEmpty"] },
-  look: { label: "หน้าตาจอ", keys: ["look"] },
+  look: { label: "หน้าตาจอ", keys: ["look", "head"] },
   sound: { label: "เสียง", keys: ["sound"] },
   alerts: { label: "จอเด้ง + สรุปเช้า", keys: ["popup", "morning"] },
   options: { label: "กลางคืน + ตัวเลือก", keys: ["night", "alertBanner", "burnIn", "resumeMin", "staleMin"] },

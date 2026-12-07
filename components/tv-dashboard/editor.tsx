@@ -22,9 +22,11 @@ import {
   clampWidget, findSpot, layoutProblems, newWidgetId, overlaps, templateFor,
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
 } from "@/lib/tv-dashboard";
-import type { TvFeed } from "@/lib/tv-dashboard-server";
+import type { TvBrand, TvFeed } from "@/lib/tv-dashboard-server";
+import { TvTopBar } from "./top-bar";
+import { TvHeadControls } from "./head-controls";
 import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, GridLayer, ScanLayer, tickerTextOf, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
-import { DEFAULT_TV_LOOK, TV_ANIM_LABEL, TV_LOOK_TOGGLES, lookFlags, mergeLook, type TvAnimMode, type TvLook, type TvLookToggle, type TvSettings } from "@/lib/tv-dashboard";
+import { DEFAULT_TV_HEAD, DEFAULT_TV_LOOK, TV_ANIM_LABEL, TV_LOOK_TOGGLES, lookFlags, mergeLook, type TvAnimMode, type TvHead, type TvLook, type TvLookToggle, type TvSettings } from "@/lib/tv-dashboard";
 import { TvPopCard, type TvPopItem } from "./overlays";
 import { playTvSound } from "./tv-sound";
 import { absoluteUrl } from "@/lib/app-url";
@@ -43,6 +45,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [summary, setSummary] = useState<DeptSummary | null>(null);
   /** หน้าตาจอจากค่าตั้งทีวี (ธีมเดียวกับทีวี แต่นิ่ง) */
   const [lookSet, setLookSet] = useState<TvLook | null>(null);
+  /** โลโก้/ชื่อบริษัทบนหัวจอกลาง (จากฟีดดูตัวอย่าง) */
+  const [brand, setBrand] = useState<TvBrand | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [layout, setLayout] = useState<TvLayout>({ widgets: [] });
   const [saved, setSaved] = useState<TvLayout>({ widgets: [] });
@@ -80,6 +84,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const own = animDraft?.playlist.find((p) => p.dept === dept);
   const baseLook: TvLook = mergeLook(animDraft?.look ?? lookSet ?? DEFAULT_TV_LOOK, own?.look);
   const shownLook = lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off");
+  /** หัวจอกลาง: ชิ้นที่โชว์ (ร่างค่าตั้ง) + รายชื่อจอในรอบ (จอนี้อยู่ในรอบเสมอ ให้เห็นตำแหน่ง) */
+  const head: TvHead = animDraft?.head ?? DEFAULT_TV_HEAD;
+  const rotation = (animDraft?.playlist ?? []).filter((p) => p.on || p.dept === dept).map((p) => ({ dept: p.dept, label: deptByKey(p.dept)?.label ?? p.dept }));
 
   const saveAnim = async (): Promise<boolean> => {
     if (!animDraft || !tvSet) return false;
@@ -117,6 +124,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       const sum = feed?.screens.find((s) => s.dept === d)?.summary ?? null;
       setSummary(sum);
       setLookSet(feed?.settings?.look ?? null);
+      setBrand(feed?.brand ?? null);
       const start: TvLayout = lj.draft ?? lj.published ?? templateFor(d, sum);
       setInfo(lj as LayoutInfo);
       setLayout(start); setSaved(lj.draft ?? lj.published ?? { widgets: [] });
@@ -426,8 +434,14 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
               <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
                 <TvLookStyles />
                 {shownLook.grid && <GridLayer />}
-                <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
-                  ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                {head.on ? (
+                  <TvTopBar look={shownLook} head={head} brand={brand} now={now} cur={{ dept, label: def.label, icon: def.icon }}
+                    screens={rotation} nextIn={own?.seconds ?? 30} updatedAt={summary?.generatedAt}
+                    ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                ) : (
+                  <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
+                    ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                )}
                 {!tvLook && !playAnim && <GridLines />}
                 {layout.widgets.map((w) => {
                   const live = drag?.id === w.id ? drag.cur : w;
@@ -790,6 +804,7 @@ function AnimPanel({ dept, deptLabel, draft, dirty, onChange, onReset, onSave, o
           })}
         </div>
       </div>
+      <TvHeadControls head={draft.head} onChange={(head) => onChange({ ...draft, head })} compact />
       <div className="flex items-center justify-end gap-2">
         {dirty && <span className="mr-auto text-xs text-amber-700">ลองอยู่ ยังไม่บันทึก</span>}
         <button type="button" disabled={!dirty} onClick={onReset} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs disabled:opacity-40">คืนค่า</button>
