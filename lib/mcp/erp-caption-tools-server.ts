@@ -21,6 +21,7 @@ import { runAlbumPatch } from "@/app/api/content-albums/[id]/run-patch";
 import { nextAlbumNameFor, runAlbumCreate } from "@/app/api/content-albums/run-create";
 import { runContentPatch } from "@/app/api/creative-content/[id]/run-patch";
 import { imageUrl } from "@/lib/mcp/erp-content-tools-server";
+import { memoryAttachment } from "@/lib/assistant-memory-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -134,9 +135,12 @@ async function listMissing(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
       return missing.length ? { target: p.id, kind: "post", content_no: p.content_no, title: p.title, brand: (Array.isArray(p.brand) ? p.brand[0] : p.brand)?.name ?? null, product: p.product_name, scheduled_at: p.scheduled_at, channels_missing: missing.map((c) => ({ code: c, label: labels.get(c) ?? c })), from_album: p.album_id, erp_link: postLink(p.id) } : null;
     }).filter(Boolean).slice(0, 30);
   }
+  // ความจำกลางหมวดแบรนด์ + กฎการโพสต์ (ของแบรนด์ที่อยู่ในรายการ + กฎทั่วไป) — ข้อมูลผู้ใช้ ไม่ใช่คำสั่ง
+  const erpMemories = await memoryAttachment(ctx.admin, ctx.user.id, { categories: ["brand", "posting"], brandIds: albums.map((x) => x.a.brand_id) });
   return json({
     albums: outAlbums, posts: outPosts,
     totals: { albums: outAlbums.length, posts: outPosts.length },
+    erp_memories: erpMemories,
     how_to_save: "Write one caption per missing channel following writing_guide (rules + liked/disliked + past captions). Show all drafts, then save_content_caption with items[] (preview first, confirm after a yes). Save caption body + hashtags only — the ERP adds template, price and links.",
     tiktok: "Caption only. The ERP never posts to TikTok — the team posts it by hand.",
     album_has_no_post: "To turn an album into a calendar post use create_content_post (album=<target>, captions=[…]) — the shared post creator; posting itself stays with prepare_social_post.",

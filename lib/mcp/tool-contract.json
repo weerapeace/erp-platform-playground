@@ -665,9 +665,33 @@
     ]
    }
   },
+  "recall_memories": {
+   "params": [
+    "brand",
+    "category",
+    "query"
+   ],
+   "required": [],
+   "enums": {
+    "category": [
+     "brand",
+     "business",
+     "other",
+     "owner",
+     "posting",
+     "reply",
+     "team"
+    ]
+   }
+  },
   "remember": {
    "params": [
+    "add_anyway",
+    "brand",
+    "category",
     "confirm",
+    "relearn",
+    "replace_id",
     "scope",
     "text"
    ],
@@ -675,6 +699,15 @@
     "text"
    ],
    "enums": {
+    "category": [
+     "brand",
+     "business",
+     "other",
+     "owner",
+     "posting",
+     "reply",
+     "team"
+    ],
     "scope": [
      "mine",
      "team"

@@ -339,7 +339,7 @@ function VoiceAssistantPanel({ listenAvailable, commands, canManage, linkToken }
       const id = String(j.data?.id ?? "");
       say("จำไว้แล้วครับ");
       if (id) toast.undo("จำไว้แล้ว (ดูที่ ผู้ช่วยของฉัน)", async () => {
-        await apiFetch(`/api/assistant/memories/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "archive" }) });
+        await apiFetch(`/api/assistant/memories/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "undo_add", source: "mic" }) });
       });
     } catch { say("จำไม่สำเร็จ ลองใหม่อีกครั้งครับ"); }
   };

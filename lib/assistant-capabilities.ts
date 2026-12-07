@@ -93,7 +93,8 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   save_quotation_draft: { topic: "find", label: "สร้าง/แก้ใบเสนอราคา \"ร่าง\" (ลูกค้า + รหัส SKU + จำนวน · ราคาตั้งต้นจากราคาขาย) — คนส่งลูกค้าเองใน ERP", example: "ทำใบเสนอราคาให้ร้านเจริญผล KR62-01 50 ชิ้น", perm: "qt.create" },
   save_po_draft: { topic: "find", label: "สร้าง/แก้ใบสั่งซื้อ \"ร่าง\" (ร้าน + รหัส SKU + จำนวน + ราคา) — คนกด \"สั่งกับร้านแล้ว\" เองใน ERP", example: "เปิด PO ร่างกับร้าน KAYAN ซิป 100 เส้น เส้นละ 3 หยวน", perm: "products.edit" },
   remember: { topic: "memory", label: "จำเรื่องที่บอก (ทวนก่อนจำ)", example: "จำไว้ว่า Eva ดูแลแบรนด์ JEAN10" },
-  forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ", example: "ลืมเรื่องสีชมพู" },
+  forget: { topic: "memory", label: "ลืมเรื่องที่เคยให้จำ (ซ่อนทันที ลบจริงใน 24 ชม.)", example: "ลืมเรื่องสีชมพู" },
+  recall_memories: { topic: "memory", label: "เปิดดูความจำตามหมวด/แบรนด์", example: "กฎการโพสต์ของ JEAN10 มีอะไรบ้าง" },
 };
 
 /** หมวดของคำสั่งไมค์/LINE */

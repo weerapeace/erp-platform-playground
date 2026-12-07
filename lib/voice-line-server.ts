@@ -16,6 +16,7 @@ import { appBaseUrl } from "@/lib/app-url";
 import { postIntentLabel } from "@/lib/voice-post";
 import { writeAudit } from "@/lib/audit";
 import { addMemory } from "@/lib/assistant-memory-server";
+import { NO_TEAM_PERMS } from "@/lib/assistant-memory";
 import { aiAvailable } from "@/lib/paid-services-server";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
@@ -238,7 +239,7 @@ async function pick(ctx: Ctx, c: VoiceChoice | null, pending: Pending): Promise<
   if (pending.kind === "remember") {
     if (!c) return say("ไม่จำแล้วครับ");
     if (ctx.dry) return say(`(ลอง) จะจำว่า "${pending.text}" — ของจริงจะบันทึกลงหน้า ผู้ช่วยของฉัน`);
-    const r = await addMemory(ctx.admin, { id: ctx.user.userId, name: ctx.user.name || null }, { text: pending.text, source: "line", canTeam: false });
+    const r = await addMemory(ctx.admin, { id: ctx.user.userId, name: ctx.user.name || null }, { text: pending.text, source: "line", perms: NO_TEAM_PERMS, via: "LINE" });
     return say(r.ok ? `จำไว้แล้วครับ ดู/แก้ได้ที่ ${link(ctx, ASSISTANT_PAGE)}` : r.error);
   }
   if (!c) return say("ยกเลิกแล้วครับ");

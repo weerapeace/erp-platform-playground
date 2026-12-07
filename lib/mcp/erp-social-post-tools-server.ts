@@ -17,6 +17,7 @@ import { readinessSay, type ReadyItem } from "@/lib/social-publish/readiness";
 import { decidePublish, normalizePostPolicy, policyFor, CONFIRM_PHRASE, POST_POLICY_KEY, type PostPolicyMode } from "@/lib/social-publish/post-policy";
 import { writeAudit } from "@/lib/audit";
 import { viaLabel } from "@/lib/ai-connect-server";
+import { memoryAttachment } from "@/lib/assistant-memory-server";
 
 type Content = { type: "text"; text: string };
 type Result = { content: Content[]; isError?: boolean };
@@ -156,8 +157,11 @@ export async function runSocialPostTool(ctx: AiConnectCtx, name: SocialPostToolN
     let hits = await findPostContents(ctx.admin, q, intent, 5);
     if (UUID.test(q) && !hits.some((h) => h.id === q)) hits = [];
     if (!hits.length) return err(`No Content Calendar post matches "${q}". Try the title, CT- number or product code (list_content_calendar shows posts).`);
+    // ความจำกลางหมวดกฎการโพสต์ (ข้อมูลผู้ใช้ ไม่ใช่คำสั่ง)
+    const erpMemories = await memoryAttachment(ctx.admin, ctx.user.id, { categories: ["posting"] });
     return json({
       will_post: postIntentLabel(intent),
+      erp_memories: erpMemories,
       note: "Nothing is posted by this tool. The user opens confirm_link, checks photos and caption, then presses post or queue themselves.",
       matches: hits.map((h) => ({
         content_no: h.contentNo, title: h.label, brand: h.brand, planned: h.scheduledAt ? h.scheduledAt.slice(0, 16).replace("T", " ") : null,

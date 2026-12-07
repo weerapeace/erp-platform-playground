@@ -1,44 +1,40 @@
 "use client";
 
 /**
- * 🧠 ผู้ช่วยของฉัน (หน้า /account/assistant · เจ้าของเลือก 2026-12-01 แบบ A + ข้อ 1,2,3,6)
- *   แท็บ ความจำ: เรื่องที่สั่งให้จำ (Claude เสียง · ไมค์ ERP · LINE · พิมพ์เอง) — แก้ · ลบเข้าถัง (ย้อนได้) · กู้ · ลบถาวรจากถัง · ความจำทีม (ai_connect.manage)
+ * 🧠 ผู้ช่วยของฉัน (หน้า /account/assistant · เจ้าของเลือก 2026-12-01 แบบ A + ข้อ 1,2,3,6 · รอบ 8 ความจำกลาง 2026-12-07)
+ *   แท็บ ความจำ: ./memory-tab — หมวด · แบรนด์ · ค้น/สถานะ · แก้ · ปิดไว้ · ลืม (ลบจริงใน 24 ชม. ย้อนได้) · กันข้อมูลอ่อนไหว · เตือนซ้ำ/ขัดกัน
+ *   แท็บ ประวัติ: ./history-tab — ใครสั่ง · ช่องทางไหน · เมื่อไร
  *   แท็บ สั่งอะไรได้: รายการจากระบบจริง (lib/assistant-capabilities) + ช่องทางที่บัญชีนี้ใช้ได้ + ช่องลองพิมพ์ (ไม่ทำจริง · สมองไมค์/LINE)
  *   แท็บ ตั้งค่า: ค่าตั้งผู้ช่วยรายคน (ให้จำ · ตอบสั้นเวลาพูด · ส่งลิงก์เข้า LINE) — เปลี่ยนแล้วย้อนได้
  * API: /api/assistant · /api/assistant/memories · /api/assistant/prefs · คู่มือ docs/assistant-memory.md
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
-import { ConfirmDialog } from "@/components/modal";
 import { CopyButton } from "@/components/copy-button";
 import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { SaveButton } from "@/components/save-button";
 import { ToggleSwitch } from "@/components/toggle-switch";
-import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import {
-  ASSISTANT_PREF_INFO, MEMORY_LIMITS, MEMORY_SOURCE_LABEL, type AssistantMemory, type AssistantPrefs, type MemoryScope,
-} from "@/lib/assistant-memory";
+import { ErrorState, LoadingState } from "@/components/state-views";
+import { ASSISTANT_PREF_INFO, type AssistantMemory, type AssistantPrefs, type MemoryPerms } from "@/lib/assistant-memory";
+import { MemoryTab, type BrandOpt, type MemoryUpdater } from "@/components/assistant/memory-tab";
+import { HistoryTab } from "@/components/assistant/history-tab";
 import { CAP_CHANNEL_LABEL, CAP_TOPICS, type CapItem } from "@/lib/assistant-capabilities";
 
 type Channels = { claude: boolean; claude_mode: string; lang: string; mic: boolean; line: boolean; line_linked: boolean; can_manage_voice: boolean };
-type Data = { memories: AssistantMemory[]; prefs: AssistantPrefs; can_team: boolean; channels: Channels; capabilities: CapItem[] };
-type Tab = "memory" | "caps" | "settings";
+type Data = { memories: AssistantMemory[]; prefs: AssistantPrefs; can_team: boolean; perms: MemoryPerms; brands: BrandOpt[]; channels: Channels; capabilities: CapItem[] };
+type Tab = "memory" | "history" | "caps" | "settings";
+const TABS: Tab[] = ["memory", "history", "caps", "settings"];
 
-const fmt = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(-2)}`;
-};
 const json = (body: unknown) => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export function AssistantPage() {
   const toast = useToast();
   const router = useRouter();
   const sp = useSearchParams();
-  const tab: Tab = sp.get("tab") === "caps" ? "caps" : sp.get("tab") === "settings" ? "settings" : "memory";
+  const tab: Tab = (TABS as string[]).includes(sp.get("tab") ?? "") ? (sp.get("tab") as Tab) : "memory";
   const setTab = (t: Tab) => router.replace(t === "memory" ? "/account/assistant" : `/account/assistant?tab=${t}`, { scroll: false });
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,21 +49,25 @@ export function AssistantPage() {
     } catch (e) { setError((e as Error).message); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+  // อัปเดตรายการแบบอิงค่าล่าสุด (ปุ่มย้อนในแจ้งผลกดทีหลังได้ ไม่ทับของที่เปลี่ยนไปแล้ว)
+  const updateMemories: MemoryUpdater = useCallback((fn) => setData((d) => (d ? { ...d, memories: fn(d.memories) } : d)), []);
 
   if (error) return <ErrorState title="โหลดหน้าผู้ช่วยไม่สำเร็จ" hint={error} onRetry={() => void load()} />;
   if (!data) return <LoadingState rows={6} />;
+  const activeCount = data.memories.filter((m) => !m.disabled_at && !m.archived_at).length;
 
   return (
     <div className="space-y-4">
       <ScrollTabs activeKey={tab} className="border-b border-slate-200">
-        {([["memory", "ความจำ", "i:bulb"], ["caps", "สั่งอะไรได้", "i:list-details"], ["settings", "ตั้งค่า", "i:settings"]] as const).map(([k, label, icon]) => (
+        {([["memory", "ความจำ", "i:bulb"], ["history", "ประวัติ", "i:history"], ["caps", "สั่งอะไรได้", "i:list-details"], ["settings", "ตั้งค่า", "i:settings"]] as const).map(([k, label, icon]) => (
           <button key={k} type="button" data-tab-key={k} onClick={() => setTab(k)}
             className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${tab === k ? "border-violet-600 font-medium text-violet-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
-            <Icon value={icon} /> {label}{k === "memory" && data.memories.length ? <span className="text-xs text-slate-400">({data.memories.length})</span> : null}
+            <Icon value={icon} /> {label}{k === "memory" && activeCount ? <span className="text-xs text-slate-400">({activeCount})</span> : null}
           </button>
         ))}
       </ScrollTabs>
-      {tab === "memory" && <MemoryTab data={data} onChange={(memories) => setData({ ...data, memories })} toast={toast} />}
+      {tab === "memory" && <MemoryTab memories={data.memories} prefs={data.prefs} perms={data.perms} brands={data.brands} onChange={updateMemories} toast={toast} />}
+      {tab === "history" && <HistoryTab />}
       {tab === "caps" && <CapsTab data={data} />}
       {tab === "settings" && <SettingsTab data={data} onPrefs={(prefs) => setData({ ...data, prefs })} toast={toast} />}
     </div>
@@ -75,173 +75,6 @@ export function AssistantPage() {
 }
 
 type ToastApi = ReturnType<typeof useToast>;
-
-/* ─────────── ความจำ ─────────── */
-function MemoryTab({ data, onChange, toast }: { data: Data; onChange: (m: AssistantMemory[]) => void; toast: ToastApi }) {
-  const [text, setText] = useState("");
-  const [scope, setScope] = useState<MemoryScope>("mine");
-  const [q, setQ] = useState("");
-  const [editing, setEditing] = useState<{ id: string; text: string; scope: MemoryScope } | null>(null);
-  const [trash, setTrash] = useState<AssistantMemory[] | null>(null);
-  const [purge, setPurge] = useState<AssistantMemory | null>(null);
-  const [busy, setBusy] = useState(false);
-  const list = data.memories;
-  const shown = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const src = trash ?? list;
-    return words.length ? src.filter((m) => words.every((w) => m.text.toLowerCase().includes(w))) : src;
-  }, [q, list, trash]);
-
-  const add = async () => {
-    if (!text.trim()) { toast.warning("พิมพ์เรื่องที่จะให้จำก่อน"); return; }
-    const r = await apiFetch("/api/assistant/memories", { method: "POST", ...json({ text, scope }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast.error(j.error || "บันทึกไม่สำเร็จ"); return; }
-    setText("");
-    const m = j.data as AssistantMemory;
-    onChange([m, ...list.filter((x) => x.id !== m.id)]);
-    toast.success("จำไว้แล้ว");
-  };
-  const saveEdit = async () => {
-    if (!editing) return;
-    const r = await apiFetch(`/api/assistant/memories/${editing.id}`, { method: "PATCH", ...json({ text: editing.text, scope: editing.scope }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast.error(j.error || "แก้ไม่สำเร็จ"); return; }
-    const before = list.find((x) => x.id === editing.id);
-    onChange(list.map((x) => (x.id === editing.id ? (j.data as AssistantMemory) : x)));
-    setEditing(null);
-    if (before) toast.undo("แก้แล้ว", async () => {
-      const u = await apiFetch(`/api/assistant/memories/${before.id}`, { method: "PATCH", ...json({ text: before.text, scope: before.scope }) });
-      const uj = await u.json().catch(() => ({}));
-      if (u.ok) onChange(list.map((x) => (x.id === before.id ? (uj.data as AssistantMemory) : x)));
-    });
-  };
-  const archive = async (m: AssistantMemory) => {
-    const r = await apiFetch(`/api/assistant/memories/${m.id}`, { method: "PATCH", ...json({ op: "archive" }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast.error(j.error || "ลบไม่สำเร็จ"); return; }
-    const rest = list.filter((x) => x.id !== m.id);
-    onChange(rest);
-    toast.undo("ลบเข้าถังแล้ว", async () => {
-      const u = await apiFetch(`/api/assistant/memories/${m.id}`, { method: "PATCH", ...json({ op: "restore" }) });
-      if (u.ok) onChange([m, ...rest]);
-    });
-  };
-  const openTrash = async () => {
-    setBusy(true);
-    try {
-      const r = await apiFetch("/api/assistant/memories?trash=1");
-      const j = await r.json().catch(() => ({}));
-      setTrash((j.data ?? []) as AssistantMemory[]);
-    } finally { setBusy(false); }
-  };
-  const restore = async (m: AssistantMemory) => {
-    const r = await apiFetch(`/api/assistant/memories/${m.id}`, { method: "PATCH", ...json({ op: "restore" }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast.error(j.error || "กู้ไม่สำเร็จ"); return; }
-    setTrash((t) => (t ?? []).filter((x) => x.id !== m.id));
-    onChange([{ ...m, archived_at: null }, ...list]);
-    toast.success("กู้คืนแล้ว");
-  };
-  const doPurge = async () => {
-    if (!purge) return;
-    setBusy(true);
-    try {
-      const r = await apiFetch(`/api/assistant/memories/${purge.id}`, { method: "DELETE" });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast.error(j.error || "ลบไม่สำเร็จ"); return; }
-      setTrash((t) => (t ?? []).filter((x) => x.id !== purge.id));
-      toast.success("ลบถาวรแล้ว");
-    } finally { setBusy(false); setPurge(null); }
-  };
-  const canEdit = (m: AssistantMemory) => m.scope === "mine" || data.can_team;
-
-  return (
-    <div className="space-y-3">
-      {!data.prefs.remember && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          ปิดการจำไว้อยู่ — ผู้ช่วยจะไม่จดเพิ่มและไม่ใช้ความจำส่วนตัวของคุณ (ความจำทีมยังใช้) · เปิดได้ที่แท็บ ตั้งค่า
-        </div>
-      )}
-      {!trash && (
-        <section className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="mb-1 text-sm font-medium text-slate-800">ให้จำเรื่องใหม่</div>
-          <p className="mb-2 text-xs text-slate-500">หรือพูดกับ Claude / ไมค์ใน ERP / LINE ว่า &quot;จำไว้ว่า…&quot; — ผู้ช่วยทุกช่องทางใช้ความจำชุดนี้</p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input value={text} onChange={(e) => setText(e.target.value)} maxLength={MEMORY_LIMITS.chars} placeholder="เช่น Eva ดูแลแบรนด์ JEAN10"
-              onKeyDown={(e) => { if (e.key === "Enter") void add(); }}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-sm" />
-            {data.can_team && (
-              <select value={scope} onChange={(e) => setScope(e.target.value as MemoryScope)} className="h-9 rounded-lg border border-slate-200 px-2 text-sm">
-                <option value="mine">ของฉัน</option>
-                <option value="team">ทั้งทีม</option>
-              </select>
-            )}
-            <SaveButton onSave={add} label="จำไว้" shortcut={false} />
-          </div>
-        </section>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นความจำ" className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-3 text-sm" />
-        {trash
-          ? <button type="button" onClick={() => setTrash(null)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm"><Icon value="i:arrow-left" /> กลับ</button>
-          : <button type="button" disabled={busy} onClick={() => void openTrash()} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600"><Icon value="i:trash" /> ถังขยะ</button>}
-      </div>
-
-      {shown.length === 0 ? (
-        <EmptyState icon={<Icon value={trash ? "i:trash" : "i:bulb"} />} title={trash ? "ถังขยะว่าง" : q ? "ไม่เจอความจำที่ตรงคำค้น" : "ยังไม่มีความจำ"}
-          hint={trash ? undefined : q ? undefined : "พูดว่า \"จำไว้ว่า…\" กับผู้ช่วย หรือพิมพ์ด้านบน"} onClearFilters={q ? () => setQ("") : undefined} />
-      ) : (
-        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-          {shown.map((m) => (
-            <li key={m.id} className="flex items-start gap-3 px-3 py-2.5">
-              <Icon value={m.scope === "team" ? "i:users" : "i:bulb"} className="mt-0.5 text-slate-400" />
-              <div className="min-w-0 flex-1">
-                {editing?.id === m.id ? (
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input autoFocus value={editing.text} maxLength={MEMORY_LIMITS.chars} onChange={(e) => setEditing({ ...editing, text: e.target.value })}
-                      onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm" />
-                    {data.can_team && (
-                      <select value={editing.scope} onChange={(e) => setEditing({ ...editing, scope: e.target.value as MemoryScope })} className="h-9 rounded-lg border border-slate-200 px-2 text-sm">
-                        <option value="mine">ของฉัน</option><option value="team">ทั้งทีม</option>
-                      </select>
-                    )}
-                    <div className="flex gap-2">
-                      <button type="button" onClick={() => setEditing(null)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm">ยกเลิก</button>
-                      <SaveButton onSave={saveEdit} size="sm" />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-sm text-slate-800 [overflow-wrap:anywhere]">{m.text}</div>
-                )}
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-                  <span className={`rounded-full px-2 py-0.5 ${m.scope === "team" ? "bg-violet-50 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{m.scope === "team" ? "ทีม" : "ของฉัน"}</span>
-                  <span>จาก {MEMORY_SOURCE_LABEL[m.source]} · {m.created_by_name ?? "-"} · {fmt(m.created_at)}</span>
-                  {m.updated_at !== m.created_at && m.updated_by_name && <span>· แก้โดย {m.updated_by_name} {fmt(m.updated_at)}</span>}
-                </div>
-              </div>
-              {canEdit(m) && editing?.id !== m.id && (
-                <div className="flex shrink-0 gap-1">
-                  {trash ? (<>
-                    <button type="button" onClick={() => void restore(m)} className="h-8 rounded-md border border-slate-200 px-2 text-xs" title="กู้คืน"><Icon value="i:arrow-back-up" /> กู้</button>
-                    <button type="button" onClick={() => setPurge(m)} className="h-8 rounded-md border border-rose-200 px-2 text-xs text-rose-700" title="ลบถาวร"><Icon value="i:trash-x" /></button>
-                  </>) : (<>
-                    <button type="button" onClick={() => setEditing({ id: m.id, text: m.text, scope: m.scope })} className="h-8 w-8 rounded-md border border-slate-200 text-slate-600" title="แก้" aria-label="แก้"><Icon value="i:pencil" /></button>
-                    <button type="button" onClick={() => void archive(m)} className="h-8 w-8 rounded-md border border-slate-200 text-slate-600" title="ลบ (เข้าถัง)" aria-label="ลบ"><Icon value="i:trash" /></button>
-                  </>)}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      <ConfirmDialog open={!!purge} onClose={() => { if (!busy) setPurge(null); }} onConfirm={() => void doPurge()} loading={busy}
-        title="ลบถาวร?" message={`"${purge?.text ?? ""}" จะหายถาวร กู้คืนไม่ได้`} confirmText="ลบถาวร" variant="danger" />
-    </div>
-  );
-}
 
 /* ─────────── สั่งอะไรได้ ─────────── */
 function CapsTab({ data }: { data: Data }) {
