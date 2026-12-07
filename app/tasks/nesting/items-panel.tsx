@@ -320,6 +320,12 @@ export function ItemsPanel({
               title={t("พิมพ์เอง (คงไว้) — กดเพื่อให้ระบบแบ่งให้แทน", "Typed by you (kept) — click to let the system share it out")}
               aria-label={t("เลิกปักหมุด % นี้", "Unpin this %")} className="rounded px-0.5 text-[13px] leading-none hover:bg-violet-50"><Icon value="i:pin" /></button>
           )}
+          <span className="flex items-center gap-1" title={t("เติมลายนี้ได้ไม่เกินกี่ชิ้นทั้งงาน — เว้นว่าง = ไม่จำกัด (ครบแล้วลายอื่นเติมที่ว่างต่อ)", "At most this many extras of this artwork in the whole job — blank = no limit (once reached, other artwork fills the gaps)")}>
+            <span className="text-slate-500">{labels ? t("เติมสูงสุด", "Max extras") : t("สูงสุด", "max")}</span>
+            <NumInput className={`h-7 w-14 rounded border px-1 ${it.fill_max != null ? "border-violet-400 font-semibold text-slate-800" : "border-slate-300 text-slate-500"}`} integer
+              value={it.fill_max == null ? "" : String(it.fill_max)} placeholder="∞"
+              onChange={(v) => patch(it.key, { fill_max: v == null ? null : Math.max(0, Math.floor(v)) })} />
+          </span>
         </>
       )}
     </div>

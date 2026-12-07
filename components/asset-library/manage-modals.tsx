@@ -240,6 +240,13 @@ export function ManagePrintTypesModal({ types, onClose, onChanged }: { types: Pr
                 onBlur={(e) => { const v = e.target.value.trim(); if (v !== (pt.drive_subpath ?? "")) void patch(pt, { drive_subpath: v }); }}
                 className={`${inp} flex-1 font-mono`} />
             </div>
+            <div className="flex items-center gap-1.5 mt-1 pl-[5.5rem]">
+              <span className="text-[10px] text-slate-400 shrink-0">{t("ราคาต่อหลา (บาท)", "Price per yard (THB)")}</span>
+              <input defaultValue={pt.price_per_yard ?? ""} inputMode="decimal" placeholder={t("ว่าง = ไม่คิดราคา", "blank = no price")}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(pt.price_per_yard ?? "")) void patch(pt, { price_per_yard: v === "" ? null : v }); }}
+                className={`${inp} w-28 text-right`} />
+              <span className="text-[10px] text-slate-400 truncate">{t("ใช้คิดราคาโดยประมาณในหน้าจัดเรียงพิมพ์", "for the price estimate on the nesting page")}</span>
+            </div>
           </div>
         ))}
       </div>

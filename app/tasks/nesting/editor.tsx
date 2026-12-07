@@ -21,7 +21,7 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { usePushToast } from "@/components/toast";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
-import { HELPER_CLOUD_VERSION, HELPER_ROWS_VERSION, HELPER_SPLIT_VERSION, helperApi, helperDownload, helperLink, versionAtLeast, type SplitResult } from "@/lib/nesting-helper";
+import { HELPER_CLOUD_VERSION, HELPER_FILL_LEVEL_VERSION, HELPER_ROWS_VERSION, HELPER_SPLIT_VERSION, helperApi, helperDownload, helperLink, versionAtLeast, type SplitResult } from "@/lib/nesting-helper";
 import type { AssetDetail, AssetRow, AssetSize } from "@/app/api/assets/shared";
 import {
   ROTATE_LOCK_ANGLES, addAssetSize, confirmPrintUpload, createNestingJob, getAssetPrints, getAssetSplits, getNestingJob, listPrintTypes,
@@ -32,7 +32,7 @@ import { HelperChip, HelperSetupCard, useHelperStatus } from "./helper-status";
 import { ItemsPanel, type AssetPreview, type MissWhy } from "./items-panel";
 import { DrivePrintPicker, type PrintFile } from "@/components/asset-library/print-file-slot";
 import { STATUS_STYLE } from "./list-view";
-import { SETTINGS_DEFAULTS, fmt, fmtLen, natural, newKey, readSettings, rebalanceFill, sizeOf, type FileInfo, type Settings, type Unit } from "./nest-utils";
+import { SETTINGS_DEFAULTS, fmt, fmtLen, fmtYards, materialLengthMm, natural, newKey, readSettings, rebalanceFill, sizeOf, yardPrice, yardsOf, type FileInfo, type Settings, type Unit } from "./nest-utils";
 import { SettingsPanel, sheetFromPrintType } from "./settings-panel";
 import { SheetView, rotated90, type HelperPart, type Placed } from "./sheet-view";
 import { PublishModal } from "./publish-modal";
@@ -74,8 +74,8 @@ function makeDraft(name: string, status: NestingStatus, printTypeId: string | nu
 
 /** สิ่งที่มีผลกับผลจัดเรียง (เปลี่ยนแล้วผลบนจอ "เก่า") — ไม่รวมข้อความหัวงาน/หน่วยที่แสดง */
 function nestSnapshot(settings: Settings, items: NestingItem[]): string {
-  const { header_text: _h, unit: _u, ...rest } = settings;
-  return JSON.stringify({ rest, items: items.map((i) => [i.file?.sha, i.title, i.size, i.qty, i.fill_pct, i.lock ?? null, !!i.rows]) });
+  const { header_text: _h, unit: _u, yard_round: _y, ...rest } = settings;
+  return JSON.stringify({ rest, items: items.map((i) => [i.file?.sha, i.title, i.size, i.qty, i.fill_pct, i.lock ?? null, !!i.rows, i.fill_max ?? null]) });
 }
 
 const stem = (name: string) => name.replace(/\.[^.]+$/, "");
@@ -646,7 +646,11 @@ export function NestingEditor({ id }: { id: string }) {
         `Locking needs helper v${HELPER_SPLIT_VERSION} or later — right-click the scissors icon next to the clock → “Check for updates”`);
     if (settings.fill) {
       const total = items.reduce((a, it) => a + (it.fill_pct || 0), 0);
-      if (Math.abs(total - 100) > 0.01) return t(`เปอร์เซ็นต์ที่เติมรวมกันต้องได้ 100% (ตอนนี้ ${Math.round(total * 100) / 100}%)`, `Fill percentages must add up to 100% (now ${Math.round(total * 100) / 100}%)`);
+      if (Math.abs(total - 100) > 0.01) return t(`สัดส่วนการเติมของแต่ละลายรวมกันต้องได้ 100% (ตอนนี้ ${Math.round(total * 100) / 100}%) — อยากเติมไม่เต็ม ให้ลด “ปริมาณการเติม” แทน`, `Each artwork's fill share must add up to 100% (now ${Math.round(total * 100) / 100}%) — to fill less, lower “Fill amount” instead`);
+      const partial = (settings.fill_level ?? 100) < 100 || items.some((it) => it.fill_max != null);
+      if (partial && !(helper.state === "ready" && versionAtLeast(helper.version, HELPER_FILL_LEVEL_VERSION)))
+        return t(`ปริมาณการเติม / เติมสูงสุดต่อลาย ต้องใช้ตัวช่วย v${HELPER_FILL_LEVEL_VERSION} ขึ้นไป — คลิกขวาไอคอนกรรไกรข้างนาฬิกา → “ตรวจหาเวอร์ชันใหม่”`,
+          `Fill amount / max extras per artwork need helper v${HELPER_FILL_LEVEL_VERSION} or later — right-click the scissors icon next to the clock → “Check for updates”`);
     }
     return null;
   };
@@ -662,6 +666,7 @@ export function NestingEditor({ id }: { id: string }) {
         sha: it.file!.sha, name: `${it.title || stem(it.file!.name)}.png`, qty: it.qty,
         size: { mode: it.size.mode, value: it.size.mode === "natural" ? null : it.size.value },
         fill_pct: settings.fill ? it.fill_pct : 0,
+        fill_max: settings.fill && it.fill_max != null ? it.fill_max : null,
         lock_box: !!it.lock?.box, rotate: it.lock ? ROTATE_LOCK_ANGLES[it.lock.rotate] : null,
         rows: settings.layout !== "rows" && !!it.rows,   // ไม่ได้ล็อกการหมุน = ตัวช่วยเลือก 0° / 90° ให้เอง
       })),
@@ -719,6 +724,24 @@ export function NestingEditor({ id }: { id: string }) {
     setResult({ used_length_mm: summary.used_length_mm, sheets: summary.sheets.length, placed: summary.placed,
       total: summary.total, utilization: summary.utilization, filled: summary.filled });
   }, [summary, stale]);
+
+  // สรุปเป็นหลา (ร้านพิมพ์คิดเป็นหลา) — ม้วน = ยาวที่ใช้ · แผ่นกำหนด = แผ่น × ยาวแผ่น · ราคา = หลา × ราคาต่อหลาของประเภทแผ่น
+  const yardInfo = useMemo(() => {
+    if (!summary || stale) return null;
+    const n = summary.sheets.length;
+    const mm = materialLengthMm(summary.used_length_mm, n, settings.sheet_height_mm);
+    const y = yardsOf(mm, settings.yard_round ?? "half");
+    const ppy = Number(printTypes.find((p) => p.id === printTypeId)?.price_per_yard) || null;
+    const un = settings.unit;   // (ตัวแปร u ประกาศทีหลังในไฟล์ — ใช้ตรงนี้จะพัง)
+    const how = settings.sheet_height_mm != null
+      ? t(`${n} แผ่น × ${fmtLen(settings.sheet_height_mm, un, lang)} = ${fmtLen(mm, un, lang)}`, `${n} sheet(s) × ${fmtLen(settings.sheet_height_mm, un, lang)} = ${fmtLen(mm, un, lang)}`)
+      : t(`ยาวจริง ${fmtLen(mm, un, lang)}`, `Actual length ${fmtLen(mm, un, lang)}`);
+    const exact = t(`${fmt(y.exact, 2, lang)} หลา`, `${fmt(y.exact, 2, lang)} yd`);
+    const rnd = { none: t("ไม่ปัด", "not rounded"), half: t("ปัดขึ้นทีละครึ่งหลา", "rounded up to ½ yd"), whole: t("ปัดขึ้นเต็มหลา", "rounded up to whole yd") }[settings.yard_round ?? "half"];
+    const price = yardPrice(y.billed, ppy);
+    const priceTxt = price != null ? ` · ${fmtYards(y.billed, lang)} × ฿${fmt(ppy, 2, lang)}` : "";
+    return { billed: y.billed, price, detail: `${how} = ${exact} · ${rnd}${priceTxt}` };
+  }, [summary, stale, settings.sheet_height_mm, settings.yard_round, settings.unit, printTypes, printTypeId, lang, t]);
 
   const sheets = run?.edit ?? null;
   const idx = sheets && sheetIdx < sheets.length ? sheetIdx : 0;
@@ -992,6 +1015,24 @@ export function NestingEditor({ id }: { id: string }) {
             </ul>
           )}
 
+          {yardInfo && (
+            <div className="rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <div>
+                  <div className="text-xs text-violet-700">{t("ต้องใช้ทั้งหมด", "Total needed")}</div>
+                  <div className="text-2xl font-semibold text-violet-900">{fmtYards(yardInfo.billed, lang)}</div>
+                </div>
+                {yardInfo.price != null && (
+                  <div className="text-right">
+                    <div className="text-xs text-violet-700">{t("ราคาโดยประมาณ", "Estimated price")}</div>
+                    <div className="text-lg font-semibold text-violet-900">฿{fmt(yardInfo.price, yardInfo.price % 1 ? 2 : 0, lang)}</div>
+                  </div>
+                )}
+              </div>
+              <div className="mt-1 text-xs text-violet-800/80">{yardInfo.detail}</div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
             {[
               [t("ยาวที่ใช้", "Length used"), summary ? `${fmtLen(summary.used_length_mm, u, lang)}${summary.sheets.length > 1 ? ` · ${t(`${summary.sheets.length} แผ่น`, `${summary.sheets.length} sheets`)}` : ""}` : "—"],
@@ -1009,7 +1050,7 @@ export function NestingEditor({ id }: { id: string }) {
 
           {summary && !stale && !run?.running && sheets && parts.length > 0 && (
             <JobSummary parts={parts} titles={(run?.keys ?? []).map((k) => items.find((x) => x.key === k)?.title ?? "")}
-              perPart={summary.per_part ?? []} sheets={sheets} unit={u} />
+              perPart={summary.per_part ?? []} sheets={sheets} unit={u} yardsText={yardInfo ? fmtYards(yardInfo.billed, lang) : undefined} />
           )}
 
           {run?.running && (

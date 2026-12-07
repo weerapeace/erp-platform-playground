@@ -51,7 +51,8 @@ export async function saveAssetSplit(assetId: string, split: SplitParams | null)
   await json(await apiFetch("/api/nesting-jobs/asset-split", { method: "PUT", body: JSON.stringify({ asset_id: assetId, split }) }));
 }
 
-export type PrintType = { id: string; code: string; name: string; default_w: number | null; default_h: number | null; unit: string };
+/** price_per_yard = ราคาต่อหลา (บาท) — ส่งมาเฉพาะคนที่มีสิทธิ์ assets.manage คนอื่นได้ null */
+export type PrintType = { id: string; code: string; name: string; default_w: number | null; default_h: number | null; unit: string; price_per_yard?: number | string | null };
 
 export type JobDraft = {
   name: string;

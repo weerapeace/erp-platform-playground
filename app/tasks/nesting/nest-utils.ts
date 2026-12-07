@@ -28,7 +28,38 @@ export const SETTINGS_DEFAULTS = {
   fill_roll: "used" as "used" | "length",   // แผ่นม้วน + เติม: เติมช่องว่างไม่ยืดม้วน / เติมถึงความยาว
   layout: "nest" as "nest" | "rows", rows_new_row: true, header: false, header_text: true, unit: "cm" as Unit,
   fill_auto: true,   // % เติม: ลายที่ไม่ได้พิมพ์เอง แบ่งที่เหลือให้เองทันที (งานเก่าก่อนมีระบบนี้ = false จนเปิดครั้งแรก)
+  fill_level: 100,   // ปริมาณการเติม (% ของที่เติมได้) — 100 = เติมจนเต็ม (แบบเดิม) · ต้องใช้ตัวช่วย v1.6.0 ถ้า < 100
+  yard_round: "half" as YardRound,   // สรุปความยาวเป็นหลา: ปัดขึ้นทีละ ไม่ปัด / ครึ่งหลา / เต็มหลา (แค่การแสดง ไม่กระทบผลจัดเรียง)
 };
+
+// ---------------------------------------------------------------- ความยาวเป็นหลา (ร้านพิมพ์คิดเงินเป็นหลา)
+export type YardRound = "none" | "half" | "whole";
+export const MM_PER_YARD = 914.4;
+
+/** ความยาวที่ต้องซื้อ (mm): ม้วน = ยาวที่ใช้จริง · แผ่นกำหนดขนาด = จำนวนแผ่น × ยาวแผ่น (ซื้อเต็มแผ่น) */
+export function materialLengthMm(usedLengthMm: number, sheets: number, sheetHeightMm: number | null): number {
+  return sheetHeightMm != null && sheetHeightMm > 0 ? Math.max(1, sheets) * sheetHeightMm : usedLengthMm;
+}
+
+/** mm → หลา: exact = ยาวจริง · billed = ปัดขึ้นตามที่ตั้ง (ไม่ปัด = ทศนิยม 2 ตำแหน่ง) */
+export function yardsOf(mm: number, round: YardRound): { exact: number; billed: number } {
+  const exact = mm / MM_PER_YARD;
+  const step = round === "whole" ? 1 : round === "half" ? 0.5 : 0;
+  // ลบเศษจิ๋วก่อนปัด (4.5000001 หลา จากการคำนวณทศนิยม ไม่ควรกลายเป็น 5)
+  const billed = step ? Math.ceil(exact / step - 1e-6) * step : Math.round(exact * 100) / 100;
+  return { exact, billed };
+}
+
+/** "4.67 หลา" / "5 หลา" */
+export function fmtYards(y: number, lang: "th" | "en" = "th"): string {
+  const d = Number.isInteger(y) ? 0 : Number.isInteger(y * 2) ? 1 : 2;
+  return `${fmt(y, d, lang)} ${lang === "en" ? "yd" : "หลา"}`;
+}
+
+/** ราคาโดยประมาณ = หลาที่ต้องซื้อ × ราคาต่อหลา (ไม่มีราคา = null) */
+export function yardPrice(billedYards: number, pricePerYard: number | null | undefined): number | null {
+  return pricePerYard && pricePerYard > 0 ? Math.round(billedYards * pricePerYard * 100) / 100 : null;
+}
 export type Settings = typeof SETTINGS_DEFAULTS;
 
 export function readSettings(raw: Record<string, unknown> | null | undefined): Settings {

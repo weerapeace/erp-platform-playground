@@ -9,6 +9,7 @@ import { toMm, type NestingItem, type PrintType } from "./data";
 import { unitScale, type Settings } from "./nest-utils";
 import { NumInput } from "./num-input";
 import { StepInput } from "@/components/step-input";
+import { RangeInput } from "@/components/range-input";
 
 type Rot = "none" | "flip" | "four" | "step";
 
@@ -109,6 +110,12 @@ export function SettingsPanel({ settings, onChange, printTypes, printTypeId, onP
       </div>
 
       <div>
+        <span className="mb-1 block text-xs text-slate-500">{t("สรุปเป็นหลา: ปัดขึ้น", "Yards summary: round up")}</span>
+        <Seg value={s.yard_round ?? "half"} options={[["none", t("ไม่ปัด", "None")], ["half", t("ครึ่งหลา", "½ yd")], ["whole", t("เต็มหลา", "Whole yd")]]}
+          onChange={(v) => onChange({ yard_round: v })} />
+      </div>
+
+      <div>
         <span className="mb-1 block text-xs text-slate-500">{t("จำนวนชิ้น", "Quantity")}</span>
         <Seg value={s.fill ? "fill" : "qty"} options={[["qty", t("ตามจำนวนที่ใส่", "Exact count")], ["fill", t("ตามจำนวน + เติมที่ว่าง (%)", "Exact + fill gaps (%)")]]}
           onChange={(v) => onChange({ fill: v === "fill" })} />
@@ -116,6 +123,17 @@ export function SettingsPanel({ settings, onChange, printTypes, printTypeId, onP
           <div className="mt-1 text-[11px] text-slate-500">
             {t("ทุกแผ่นได้ตามจำนวนที่ใส่ก่อน แล้วเติมที่ว่างตาม % ในการ์ดลาย (ไม่ใส่ = แบ่งเท่า ๆ กัน · พิมพ์ลายไหน ลายอื่นแบ่งที่เหลือให้เอง) · หัวงานบอกจำนวนที่เติมเป็น (+N)",
               "Every sheet gets the exact quantities first, then the gaps are filled by the % on each artwork card (none typed = shared equally · type one and the others share the rest) · the header shows extras as (+N)")}
+          </div>
+        )}
+        {s.fill && (
+          <div className="mt-2">
+            <RangeInput label={<span className="text-xs text-slate-500">{t("ปริมาณการเติม", "Fill amount")}</span>}
+              value={s.fill_level ?? 100} min={0} max={100} step={5} unit="%" onChange={(v) => onChange({ fill_level: Math.min(100, Math.max(0, Math.round(v))) })} />
+            <div className="mt-1 text-[11px] text-slate-500">
+              {(s.fill_level ?? 100) >= 100 ? t("เติมจนเต็ม (แบบเดิม)", "Fill to the brim (as before)")
+                : (s.fill_level ?? 100) <= 0 ? t("ไม่เติมเลย = ได้ตามจำนวนที่สั่ง", "No extras = exact quantities only")
+                : t(`เติมแค่ประมาณ ${s.fill_level}% ของชิ้นที่ลงได้ — ที่ว่างที่เหลือรวมอยู่ท้ายแผ่น/ท้ายม้วน`, `Adds only about ${s.fill_level}% of the extras that would fit — the leftover space stays at the end of the sheet/roll`)}
+            </div>
           </div>
         )}
         {s.fill && roll && (

@@ -16,7 +16,8 @@ type Row = { tid: number; title: string; w: number; h: number; exact: number; fi
 
 const n0 = (n: number, lang: "th" | "en") => fmt(n, 0, lang);
 
-export function JobSummary({ parts, titles, perPart, sheets, unit }: {
+export function JobSummary({ parts, titles, perPart, sheets, unit, yardsText }: {
+  yardsText?: string;                                // "5 หลา" — ความยาวที่ต้องใช้ทั้งงาน (ร้านคิดเป็นหลา)
   parts: HelperPart[];
   titles: string[];                                  // ชื่อลายตามลำดับชิ้นในตัวช่วย
   perPart: { exact: number; filled: number }[];
@@ -67,7 +68,7 @@ export function JobSummary({ parts, titles, perPart, sheets, unit }: {
       searchText={rows.length > 5 ? (r) => r.title : undefined}
       dense
       title={<span><Icon value="i:chart-bar" className="mr-1" />{t("สรุปทั้งงาน", "Whole-job summary")} <span className="font-normal text-slate-500">
-        · {t(`${sheets.length} แผ่น`, `${sheets.length} sheet(s)`)} · {t(`รวม ${n0(tot.exact + tot.filled, lang)} ชิ้น`, `${n0(tot.exact + tot.filled, lang)} pcs total`)}
+        · {t(`${sheets.length} แผ่น`, `${sheets.length} sheet(s)`)}{yardsText ? ` · ${t(`ใช้ ${yardsText}`, `${yardsText} needed`)}` : ""} · {t(`รวม ${n0(tot.exact + tot.filled, lang)} ชิ้น`, `${n0(tot.exact + tot.filled, lang)} pcs total`)}
         {tot.filled ? ` (${t(`สั่ง ${n0(tot.exact, lang)} + เติม ${n0(tot.filled, lang)}`, `ordered ${n0(tot.exact, lang)} + filled ${n0(tot.filled, lang)}`)})` : ""}</span></span>}
       countUnit={t("ลาย", "designs")}
       footnote={sheets.length > 1 ? perSheetTotal.map((c, s) => t(`แผ่น ${s + 1}: ${n0(c, lang)} ชิ้น`, `Sheet ${s + 1}: ${n0(c, lang)} pcs`)).join(" · ") : undefined}

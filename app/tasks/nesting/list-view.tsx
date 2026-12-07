@@ -15,7 +15,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { usePushToast } from "@/components/toast";
 import { HelperChip, HelperSetupCard, useHelperStatus } from "./helper-status";
 import { deleteNestingJob, listNestingJobs, type NestingJobRow, type NestingStatus } from "./data";
-import { fmtLen, type Unit } from "./nest-utils";
+import { fmtLen, fmtYards, materialLengthMm, yardsOf, type Unit, type YardRound } from "./nest-utils";
 import { DesignThumbs, jobDesigns } from "./design-thumbs";
 
 export const STATUS_STYLE: Record<NestingStatus, { th: string; en: string; cls: string }> = {
@@ -72,13 +72,16 @@ export function NestingListView() {
       },
     },
     {
-      id: "length", header: t("ยาวที่ใช้", "Length used"), size: 110,
+      id: "length", header: t("ยาวที่ใช้", "Length used"), size: 140,
       accessorFn: (r) => r.result?.used_length_mm ?? null,
       cell: ({ row }) => {
         const r = row.original.result;
-        const u: Unit = (row.original.settings as { unit?: Unit }).unit === "mm" ? "mm" : "cm";
-        return r ? <span>{fmtLen(r.used_length_mm, u, lang)}{r.sheets > 1 ? <span className="text-xs text-slate-400"> · {r.sheets} {t("แผ่น", "sheets")}</span> : null}</span>
-          : <span className="text-slate-300">—</span>;
+        const s = row.original.settings as { unit?: Unit; sheet_height_mm?: number | null; yard_round?: YardRound };
+        const u: Unit = s.unit === "mm" ? "mm" : "cm";
+        if (!r) return <span className="text-slate-300">—</span>;
+        const yd = yardsOf(materialLengthMm(r.used_length_mm, r.sheets, s.sheet_height_mm ?? null), s.yard_round ?? "half").billed;
+        return <span>{fmtLen(r.used_length_mm, u, lang)}{r.sheets > 1 ? <span className="text-xs text-slate-400"> · {r.sheets} {t("แผ่น", "sheets")}</span> : null}
+          <span className="block text-xs font-medium text-violet-700">{fmtYards(yd, lang)}</span></span>;
       },
     },
     {
