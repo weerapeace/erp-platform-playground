@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  LazApiError, lazConnHealth, lazErrorText, lazProductToCatalogItem, lazShopConflict, type LazCredRow,
+  LazApiError, lazConnHealth, lazErrorText, lazProductToCatalogItem, lazIsImageDownloadFail, lazMigrateUrlOf, lazShopConflict, type LazCredRow,
   LazTarget, lazTarget, lazApiGet, lazAuthUrl, lazConfigured, lazAppLocked, planLazAppSave, planLazAppClear,
 } from "./lazada";
 
@@ -187,5 +187,19 @@ describe("lazErrorText", () => {
     const e = new LazApiError("boom", "E1");
     expect(e).toBeInstanceOf(Error);
     expect(e.message).toBe("boom");
+  });
+});
+
+describe("ฝากรูป: Lazada ดึงรูปไม่ทัน (KCPB018 · E307)", () => {
+  const e307 = new LazApiError("E307: Fail to download image. — https://x/api/r2-image?key=a&w=1500&sq=1 - DOWNLOAD_RESOURCE_IO_EXCEPTION", "E307");
+  it("จับ E307 / DOWNLOAD_RESOURCE ได้ (ลองใหม่) · error อื่นไม่ลองซ้ำ", () => {
+    expect(lazIsImageDownloadFail(e307)).toBe(true);
+    expect(lazIsImageDownloadFail(new Error("DOWNLOAD_RESOURCE_IO_EXCEPTION"))).toBe(true);
+    expect(lazIsImageDownloadFail(new LazApiError("303 image too large", "303"))).toBe(false);
+  });
+  it("แปลเป็นภาษาคน (ไม่ใช่ให้ไปตั้งค่าลิงก์รูป)", () => expect(lazErrorText(e307)).toMatch(/ดึงรูปจากระบบไม่ทัน/));
+  it("อ่านลิงก์รูปจาก payload ของ /image/migrate", () => {
+    expect(lazMigrateUrlOf('<?xml version="1.0"?><Request><Image><Url><![CDATA[https://isgtrading.com/api/r2-image?key=a%2Fb.jpg&w=1500&sq=1]]></Url></Image></Request>')).toBe("https://isgtrading.com/api/r2-image?key=a%2Fb.jpg&w=1500&sq=1");
+    expect(lazMigrateUrlOf("<Request></Request>")).toBeNull();
   });
 });

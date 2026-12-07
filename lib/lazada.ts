@@ -141,6 +141,7 @@ export function lazErrorText(e: unknown): string {
   if (/IncompleteSignature|InvalidSignature/i.test(all)) return "ลายเซ็นคำขอไม่ผ่าน (เวลาเครื่องเพี้ยนหรือกุญแจแอปผิด) — แจ้งผู้ดูแลระบบ";
   if (/E0501|SELLER_NOT_PERMITTED|SellerNotActive/i.test(all)) return "ร้านถูก Lazada จำกัดสิทธิ์ — ตรวจสถานะร้านใน Lazada Seller Center";
   if (/\b4137\b|not.{0,20}(exist|found)/i.test(all)) return "ไม่พบสินค้านี้ในร้าน Lazada (อาจถูกลบไปแล้ว)";
+  if (/E307|DOWNLOAD_RESOURCE|Fail to download image/i.test(all)) return "Lazada ดึงรูปจากระบบไม่ทัน (ลองแล้ว 3 ครั้ง) — รูปเปิดได้ตามปกติ ไม่ต้องตั้งค่าอะไร ลองส่งใหม่อีกครั้งในอีกสักครู่ · ยังไม่มีอะไรขึ้นร้าน";
   return msg ? `Lazada ตอบว่า: ${msg}` : "Lazada ไม่ตอบ — ลองใหม่อีกครั้ง";
 }
 
@@ -346,12 +347,33 @@ export async function lazUpdatePriceQuantity(gateway: LazGateway, accessToken: s
  * กติกา: jpg/png · ≤ 3MB · ด้านละ 330–5000px · Lazada ดาวน์โหลดภายใน 5 วิ · ไม่ได้ = LazApiError (เช่น 303 รูปเกินขนาด)
  */
 export async function lazMigrateImage(gateway: LazGateway, accessToken: string, payloadXml: string): Promise<string> {
-  const j = await lazApiPost(gateway, "/image/migrate", accessToken, { payload: payloadXml });
-  const d = (j.data && typeof j.data === "object" ? j.data : {}) as Record<string, unknown>;
-  const img = (d.image && typeof d.image === "object" ? d.image : {}) as Record<string, unknown>;
-  const url = s0(img.url) ?? s0(d.url);
-  if (!url) throw new LazApiError("Lazada ฝากรูปแล้วไม่ส่งลิงก์กลับ", "NO_URL");
-  return url;
+  // 🐛 KCPB018 (2026-12-07 ผ่าน ChatGPT): E307 Fail to download image — ตัวย่อรูปของเรา (/api/r2-image) ย่อครั้งแรกช้า (~0.8 วิ+ · ช่วงเพิ่ง deploy/ย่อหลายรูปพร้อมกันนานกว่านั้น)
+  //   Lazada รอแค่ 5 วิ → ดึงไม่ทัน · แก้ที่นี่ที่เดียว (ทุกจุดที่ฝากรูปเรียกตัวนี้): อุ่นรูปให้อยู่ในแคชก่อน + Lazada ดึงไม่ได้ = รอแล้วลองใหม่ (รวม 3 ครั้ง)
+  const src = lazMigrateUrlOf(payloadXml);
+  if (src && /\/api\/r2-image/.test(src)) await warmImageUrl(src);
+  for (let i = 0; ; i++) {
+    try {
+      const j = await lazApiPost(gateway, "/image/migrate", accessToken, { payload: payloadXml });
+      const d = (j.data && typeof j.data === "object" ? j.data : {}) as Record<string, unknown>;
+      const img = (d.image && typeof d.image === "object" ? d.image : {}) as Record<string, unknown>;
+      const url = s0(img.url) ?? s0(d.url);
+      if (!url) throw new LazApiError("Lazada ฝากรูปแล้วไม่ส่งลิงก์กลับ", "NO_URL");
+      return url;
+    } catch (e) {
+      if (i >= 2 || !lazIsImageDownloadFail(e)) throw e;
+      console.warn(`[lazada] ฝากรูป: Lazada ดึงรูปไม่ได้ (${(e as Error).message?.slice(0, 80)}) — อุ่นรูปแล้วลองใหม่ครั้งที่ ${i + 2}`);
+      if (src) await warmImageUrl(src);
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+}
+/** Lazada ดึงรูปจากลิงก์ไม่ได้ (E307 / DOWNLOAD_RESOURCE_IO_EXCEPTION) — มักเป็นชั่วคราว (ลิงก์ช้า) ลองใหม่ได้ */
+export const lazIsImageDownloadFail = (e: unknown): boolean => /E307|DOWNLOAD_RESOURCE|Fail to download image/i.test(`${(e as { code?: string })?.code ?? ""} ${(e as Error)?.message ?? ""}`);
+/** ลิงก์รูปใน payload ของ /image/migrate (lazMigrateImageXml) */
+export const lazMigrateUrlOf = (xml: string): string | null => xml.match(/<Url>\s*(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?\s*<\/Url>/i)?.[1]?.trim() || null;
+/** โหลดรูปจากตัวย่อรูปของเราให้ครบ 1 รอบ (ย่อ + เข้าแคช CDN) ก่อนให้ Lazada ดึง · อ่านจนจบ · ล้ม/ช้าเกิน 15 วิ = ข้าม (ไม่ทำให้การฝากล้ม) */
+async function warmImageUrl(url: string): Promise<void> {
+  try { const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15_000) }); await r.arrayBuffer(); } catch { /* อุ่นไม่ได้ก็ให้ Lazada ลองดึงเอง */ }
 }
 /** ปิดขาย ทั้งสินค้า/บาง SKU — body จาก lazDeactivateXml · แก้ร้านจริง */
 export async function lazDeactivateProduct(gateway: LazGateway, accessToken: string, bodyXml: string): Promise<Record<string, unknown>> {
