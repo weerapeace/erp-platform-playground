@@ -10,10 +10,12 @@ import { loadShopBrandSetting, resolveShopBrand } from "@/lib/shop-brand-names";
 import { ttsErrorText, ttsGetBrands, ttsShopWarehouseId } from "@/lib/tiktok-shop";
 import { planTiktokCreate, ttsCategoryIdOf, type TtsAttrDef, type TtsCreatePreview, type TtsCreateSku } from "@/lib/tiktok-create-plan";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
+import { attrRulesOf, listingAttrDefaultsKey } from "@/lib/listing-attr-defaults";
 import type { TtsAttrField, TtsCategoryRules } from "@/lib/tiktok-attrs";
 import { getPlatformId, ttsCategoryMeta, ttsTokenOrReason } from "../shared";
 
 type Row = Record<string, unknown>;
+const numOrNull = (v: unknown): number | null => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) || n <= 0 ? null : n; };
 const str = (v: unknown) => (v == null ? "" : String(v)).trim();
 
 // แคชในเครื่อง 10 นาที (ช่องของหมวด/แบรนด์เปลี่ยนไม่บ่อย · กันยิง TikTok ทุกครั้งที่เปิดหน้าดูก่อนส่ง)
@@ -50,7 +52,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   const it = items[0];
   if (!it) return { ok: false, status: 400, error: "ไม่พบสินค้า" };
   const [{ data: pRow }, descHist, nameThHist, namePfHist, descMainHist, descImgs] = await Promise.all([
-    admin.from("parent_skus_v2").select("brand_id, description, platform_description, weight_g").eq("id", parentId).maybeSingle(),
+    admin.from("parent_skus_v2").select("brand_id, description, platform_description, weight_g, warranty, size_length_cm, size_thickness_cm, size_height_cm").eq("id", parentId).maybeSingle(),
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "platform_description"),   // ร่างที่ตรงค่าเก่า = สำเนา (lib/listing-description)
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "name_th"),               // ชื่อเก่า = สำเนา (lib/listing-title)
     loadFieldHistoryValues(admin, "parent_skus_v2", parentId, "name_platform"),
@@ -60,6 +62,10 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   ]);
   const pr = (pRow ?? {}) as Row;
   const brandId = str(pr.brand_id) || null;
+  // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ป๊อป "ค่าเริ่มต้นของร้าน" · lib/listing-attr-defaults) — ยังไม่ตั้ง = null → ของระบบ
+  const attrRules = brandId
+    ? await Promise.resolve(admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("tiktok", brandId)).maybeSingle()).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
+    : null;
   // ชื่อที่ใช้ค้นแบรนด์บน TikTok = ของกลาง lib/shop-brand-names (ตั้งค่าต่อแบรนด์ → ชื่อ ERP ตัดวงเล็บ) · แบรนด์ใน ERP ไม่เปลี่ยน
   const bInfo = await loadShopBrandSetting(admin, { shop: "tiktok", brandId }).catch(() => null);
   const bChoice = bInfo ? resolveShopBrand({ shop: "tiktok", erpName: bInfo.erpName, setting: bInfo.setting }) : null;
@@ -120,6 +126,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
       description: pr.description == null ? null : String(pr.description), platform_description: pr.platform_description == null ? null : String(pr.platform_description), platform_description_history: descHist, description_history: descMainHist, name_history: [...nameThHist, ...namePfHist],
       weight_g: pr.weight_g == null ? null : Number(pr.weight_g), box: { l: p.box_length, w: p.box_width, h: p.box_height },
       desc_image_keys: descImgs,
+      warranty: pr.warranty == null ? null : String(pr.warranty), size: { l: numOrNull(pr.size_length_cm), w: numOrNull(pr.size_thickness_cm), h: numOrNull(pr.size_height_cm) },
     },
     skus: ((skus ?? []) as Row[]).map((s): TtsCreateSku => ({
       id: str(s.id), code: str(s.code), color_th: (s.color_th as string) ?? null, color: (s.color as string) ?? null, color_platform_th: (s.color_platform_th as string) ?? null,
@@ -128,7 +135,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
       is_active: s.is_active !== false, sale_ok: s.sale_ok == null ? null : s.sale_ok !== false,
     })),
     draft, mappedCategory: it.platformCategory || null,
-    galleryKeys: it.images.map((x) => x.key), galleryCoreCount: it.images.filter((x) => !/^(สี |SKU )/.test(x.source)).length, attrDefs, attrFields, rules, brand, brandNote, warehouseId,
+    galleryKeys: it.images.map((x) => x.key), galleryCoreCount: it.images.filter((x) => !/^(สี |SKU )/.test(x.source)).length, attrDefs, attrFields, rules, attrRules, brand, brandNote, warehouseId,
     onShop: exOnShop ? str(exOnShop.external_product_id) : null,
   });
   if (preview.on_shop) blockers.push(`มีบน TikTok แล้ว (#${preview.on_shop}) — ไม่สร้างซ้ำ`);

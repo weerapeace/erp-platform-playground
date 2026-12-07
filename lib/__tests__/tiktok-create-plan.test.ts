@@ -137,3 +137,34 @@ describe("รูปในรายละเอียด (รูป Description �
     expect(out.payload.description).toBe("<p>กระเป๋า</p><p><img src=\"https://p16-oec-sg.ibyteimg.com/a.jpeg?x=1&amp;y=2\" width=\"1500\" height=\"2000\" /></p>");
   });
 });
+
+describe("คุณลักษณะ: ร่าง → ย้ายค่าตามชื่อช่อง → ค่าเริ่มต้นของร้าน (2026-12-07 ข้อ 3 · 6)", () => {
+  const attrFields = [
+    { id: "200001", name: "Contains batteries or cells?", required: true, multiple: false, customizable: false, numeric: false, options: [{ id: "y", name: "Yes" }, { id: "n", name: "No" }] },
+    { id: "200002", name: "ประเทศต้นกำเนิด", required: false, multiple: false, customizable: false, numeric: false, options: [{ id: "th", name: "ไทย" }, { id: "cn", name: "จีน" }] },
+    { id: "200003", name: "วัสดุ", required: false, multiple: true, customizable: true, numeric: false, options: [] },
+    { id: "200004", name: "สไตล์", required: false, multiple: false, customizable: false, numeric: false, options: [{ id: "s1", name: "ลำลอง" }] },
+  ];
+  const rules = { codSupported: true, sizeChartSupported: false, sizeChartRequired: false };
+  // ร่างเดิมอยู่หมวดเก่า: id ช่องเก่า (100198) ไม่มีในหมวดใหม่ · คู่ชื่อ→ค่า มี "วัสดุ" (ชื่อตรง) + "ความจุ" (หมวดใหม่ไม่มี)
+  const draft = { title: null, description: null, category_path: null, image_keys: null, platform_product_id: null, extra: { tiktok_attrs: { "100198": [{ name: "PU" }], "200004": [{ id: "s1", name: "ลำลอง" }] }, tiktok_attrs_by_name: { "วัสดุ": "PU", "ความจุ": "10L", "สไตล์": "ลำลอง" } } };
+
+  test("ค่าในร่างก่อน · ช่องชื่อเดียวกันย้ายตาม · ช่องที่หายแจ้งเตือน · ที่เหลือเติมค่าเริ่มต้น", () => {
+    const { preview, payload } = planTiktokCreate({ ...base, draft, attrFields, rules, skus: [sku("X1")] });
+    expect(preview.attrs.sources).toEqual({ "200004": "draft", "200003": "carried", "200001": "default", "200002": "default" });
+    expect(preview.attrs.values["200001"]).toEqual([{ id: "n", name: "No" }]);
+    expect(preview.attrs.values["200002"]).toEqual([{ id: "th", name: "ไทย" }]);
+    expect(preview.attrs.lost).toEqual(["ความจุ"]);
+    expect(preview.warnings.join(" ")).toContain("หมวดใหม่ไม่มีช่อง ความจุ");
+    expect(preview.attrs.required).toEqual([]);
+    // id ช่องของหมวดเก่าไม่ถูกส่ง
+    const sent = (payload.product_attributes as { id: string }[]).map((a) => a.id).sort();
+    expect(sent).toEqual(["200001", "200002", "200003", "200004"]);
+  });
+  test("ร้านตั้งค่าเริ่มต้นเป็นว่าง = ไม่เติมอะไร · ช่องบังคับยังขาด", () => {
+    const { preview } = planTiktokCreate({ ...base, draft: { ...draft, extra: {} }, attrFields, rules, attrRules: [], skus: [sku("X1")] });
+    expect(preview.attrs.sources).toEqual({});
+    expect(preview.attrs.rulesCustom).toBe(true);
+    expect(preview.attrs.required).toEqual(["Contains batteries or cells?"]);
+  });
+});

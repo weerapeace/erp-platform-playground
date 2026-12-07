@@ -2282,6 +2282,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "lazada-connector.md",
   },
   {
+    key: "listing-attrs-panel", label: "แผงคุณลักษณะสินค้าบนร้าน (แบ่งกลุ่ม · คำแนะนำ · AI · ค่าเริ่มต้นร้าน)", code: "ListingAttrsPanel", category: "feature",
+    source: { path: "components/platform-catalog/listing-attrs-panel" },
+    what: "ช่องคุณลักษณะตามหมวดของร้าน แบ่ง 3 กลุ่ม (ช่องบังคับ · ข้อมูลทั่วไป · แบตเตอรี่/สินค้าอันตราย พับได้) · ปุ่ม \"คำแนะนำ N รายการ\" (ฟรี: ค่าเริ่มต้นร้าน + จับคำจากชื่อ/รายละเอียด) · \"ให้ AI ช่วยเติม\" · \"ค่าเริ่มต้นของร้าน\" (AttrDefaultsDialog) · ป้ายที่มาของค่าแต่ละช่อง (ร่าง / ย้ายจากหมวดเดิม / ค่าเริ่มต้น / ข้อมูลสินค้า) · แจ้งช่องที่หายเมื่อเปลี่ยนหมวด · กติกา pure lib/listing-attr-panel (attrGroupOf · attrsByName · carryAttrsByName · freeAttrHits)",
+    when: "ทุกที่ที่กรอกคุณลักษณะของหมวดร้าน: ตัวช่วยสร้างสินค้า TikTok + ลิ้นชักสินค้าบนร้าน TikTok (เริ่ม 2026-12-07 · Shopee/Lazada ย้ายมาได้)",
+    notWhen: "ห้ามเขียนกล่องคุณลักษณะ/ปุ่มแนะนำของร้านใหม่เอง — ใช้ตัวนี้ · ช่องเดี่ยวใช้ LazadaAttrField · ข้อมูลจำเพาะของสินค้ากลาง (ไม่ผูกร้าน) ไม่ใช่ตัวนี้",
+    doc: "platform-catalog.md",
+  },
+  {
     key: "attr-defaults-dialog", label: "ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ป๊อปตั้งค่า)", code: "AttrDefaultsDialog", category: "feature",
     source: { path: "components/platform-catalog/attr-defaults-dialog" },
     what: "ป๊อปตั้งกติกา \"ชื่อช่อง → ใส่ค่าอะไร\" ต่อร้าน×แบรนด์ (ค่าตายตัว เช่น ประเทศ = ไทย · หรือดึงจากสินค้า: รับประกัน / ขนาด ยาว×กว้าง×สูง / น้ำหนัก) · เก็บ ui_config listingAttrDefaultsKey · กติกา pure lib/listing-attr-defaults (matchAttrRule · attrRuleValue · attrDefaultVals) · ยังไม่ตั้ง = DEFAULT_ATTR_RULES · บันทึกแล้วย้อนกลับได้",

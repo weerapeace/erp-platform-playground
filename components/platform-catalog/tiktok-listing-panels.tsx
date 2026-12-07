@@ -40,15 +40,16 @@ import {
 import type { VariantMatchRow } from "@/lib/platform-variant-match";
 import type { CreateStep } from "@/lib/platform-create-registry";
 import { ListingImageGrid, ListingImagePicker, listingImgSrc, useSystemImages } from "./listing-images";
-import { LazadaAttrField } from "./lazada-listing-panels";
 import { useWeightUnit } from "./weight-unit";
-import { kgToUnit, planTiktokAttrs, planTiktokCod, planTiktokSizeChart, ttsAttrDef, ttsAttrFromText, ttsAttrToText, unitToKg, type TtsAttrField, type TtsAttrPlan, type TtsAttrState, type TtsAttrVal, type TtsCategoryRules, type WeightUnit } from "@/lib/tiktok-attrs";
+import { kgToUnit, planTiktokAttrs, planTiktokCod, planTiktokSizeChart, unitToKg, type TtsAttrField, type TtsAttrPlan, type TtsAttrState, type TtsAttrVal, type TtsCategoryRules, type WeightUnit } from "@/lib/tiktok-attrs";
 import { planTiktokSkuEdit, tiktokOptNameKey, tiktokOptionGroups, tiktokSkuFormOf, tiktokSkuSignature, type TiktokOptGroup, type TiktokSkuAdd, type TiktokSkuForm, type TiktokSkuPlan } from "@/lib/tiktok-sku-edit";
 import { TiktokOptionEditor } from "./tiktok-option-editor";
 import { TiktokSizeChartBox } from "./tiktok-size-chart-picker";
 import { TiktokPromotionsBox } from "./tiktok-promotions";
 import { TiktokDeliveryBox } from "./tiktok-delivery";
-import { suggestAttrsFromText, suggestText, type SuggestHit } from "@/lib/attr-suggest";
+import { suggestText } from "@/lib/attr-suggest";
+import { ListingAttrsPanel } from "./listing-attrs-panel";
+import type { AttrDefaultRule } from "@/lib/listing-attr-defaults";
 import { planTiktokDelivery, type TtsDeliveryValue } from "@/lib/tiktok-delivery";
 
 const RichTextEditor = dynamic(() => import("@/components/rich-text").then((m) => m.RichTextEditor), { ssr: false, loading: () => <div className="h-40 rounded-lg bg-slate-50" /> });
@@ -150,7 +151,8 @@ export type TiktokEditApi = {
   /** ฝากรูปที่แทรกในรายละเอียดกับ TikTok → ลิงก์ (กล่องแก้ข้อความเรียกเอง) */
   uploadDescImage: (file: File) => Promise<string>;
   /** คุณลักษณะของหมวด / COD / ตารางขนาด — ช่องและกติกาของหมวดโหลดจาก TikTok (meta) */
-  meta: { fields: TtsAttrField[] | null; rules: TtsCategoryRules | null; error: string | null; loading: boolean };
+  /** ช่อง/กติกาของหมวด + ค่าเริ่มต้นช่องคุณลักษณะของร้าน (attrRules · ปุ่มคำแนะนำ/ป๊อปค่าเริ่มต้น) */
+  meta: { fields: TtsAttrField[] | null; rules: TtsCategoryRules | null; error: string | null; loading: boolean; attrRules?: AttrDefaultRule[] | null; attrRulesCustom?: boolean; brandId?: string | null; reload?: () => void };
   attrs: TtsAttrState | null;
   setAttr: (fieldId: string, vals: TtsAttrVal[]) => void;
   cod: boolean | null;
@@ -807,74 +809,21 @@ function useTiktokCategoryMeta(listingId: string | null, categoryId: string | nu
   return { fields: mine ? st.fields : null, rules: mine ? st.rules : null, error: mine ? st.error : null, loading: !!key && !mine };
 }
 
-/** กล่องคุณลักษณะ — ช่องกรอกกลาง LazadaAttrField (แปลงช่อง TikTok ด้วย ttsAttrDef) · ช่องบังคับ + ที่มีค่าขึ้นก่อน */
+/** กล่องคุณลักษณะ — ของกลาง ListingAttrsPanel (แบบ A · เจ้าของเลือก 2026-12-07 ข้อ 1-6) · ค่าบนร้าน = base · แก้แล้วส่งพร้อมปุ่ม "บันทึกขึ้น TikTok" */
 function TiktokAttrsBox({ v, edit, can }: { v: TiktokListingView; edit: TiktokEditApi; can: boolean }) {
-  const [more, setMore] = useState(false);
-  const fields = edit.meta.fields;
   const cur = edit.attrs ?? v.attrs;
-  const filled = (f: TtsAttrField) => (cur[f.id] ?? []).length > 0;
-  // ค่าที่ระบบแนะนำ (จับคำจากชื่อ + รายละเอียด · lib/attr-suggest) — ใส่แล้วติดป้าย "แนะนำ" จนกว่าจะเปิดลิ้นชักใหม่
-  const [hits, setHits] = useState<SuggestHit[] | null>(null);
-  const [sug, setSug] = useState<Record<string, string[]>>({});
-  const main = (fields ?? []).filter((f) => f.required || filled(f) || (v.attrs[f.id] ?? []).length > 0 || !!sug[f.id]);
-  const rest = (fields ?? []).filter((f) => !main.includes(f));
-  const missing = edit.attrPlan?.missingRequired ?? [];
-  const findSuggest = () => {
-    if (!fields) return;
-    const text = suggestText(v.pendingTitle ?? v.title, edit.description ?? v.pendingDescription ?? v.description);
-    setHits(suggestAttrsFromText(fields, text, { skip: (id) => (cur[id] ?? []).length > 0 }));
-  };
-  const applySuggest = () => {
-    if (!hits) return;
-    const next = { ...sug };
-    for (const h of hits) { edit.setAttr(h.fieldId, h.values.map((x) => ({ id: x.id, name: x.name }))); next[h.fieldId] = h.values.map((x) => x.id); }
-    setSug(next); setHits(null);
-  };
+  const sources = Object.fromEntries(Object.keys(v.attrs).map((id) => [id, "shop"]));
   return (
-    <div className="rounded-xl border border-slate-200 p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
-        คุณลักษณะของหมวด
-        {missing.length > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-normal text-rose-700">ช่องบังคับยังว่าง {missing.length}</span>}
-        {can && !!fields?.length && (
-          <button type="button" onClick={findSuggest} className="ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 text-[11px] font-normal text-amber-800 hover:bg-amber-100"
-            title="อ่านชื่อ + รายละเอียดสินค้า แล้วหาคำที่ตรงกับตัวเลือกของ TikTok (เติมเฉพาะช่องที่ว่าง · ตรวจก่อนใส่)"><Icon name="ai" />ติ๊กอันที่แนะนำ (อ่านจากรายละเอียด)</button>
-        )}
-      </div>
-      {hits && (
-        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          {hits.length === 0 ? <span>ไม่เจอคำที่ตรงกับตัวเลือกในชื่อ/รายละเอียด (หรือช่องที่เจอมีค่าอยู่แล้ว)</span> : (
-            <>
-              <div className="mb-1 font-medium">เจอคำในชื่อ/รายละเอียด {hits.length} ช่อง — ตรวจก่อนใส่ (เติมเฉพาะช่องที่ว่าง)</div>
-              <ul className="space-y-0.5">{hits.map((h) => <li key={h.fieldId}><span className="text-amber-700">{h.fieldName}:</span> {h.values.map((x) => x.name).join(", ")}</li>)}</ul>
-            </>
-          )}
-          <div className="mt-1.5 flex gap-2">
-            {hits.length > 0 && <button type="button" onClick={applySuggest} className="h-7 rounded-md bg-amber-600 px-2.5 text-white hover:bg-amber-700">ใส่ทั้งหมด</button>}
-            <button type="button" onClick={() => setHits(null)} className="h-7 rounded-md border border-amber-300 px-2.5 hover:bg-amber-100">{hits.length ? "ไม่ใช้" : "ปิด"}</button>
-          </div>
-        </div>
-      )}
-      {!v.categoryId ? <p className="text-xs text-slate-500">ไม่รู้หมวดของสินค้านี้ — กดดึงตัวนี้จาก TikTok</p>
-        : edit.meta.loading ? <LoadingState label="กำลังโหลดช่องของหมวดจาก TikTok…" className="py-3" />
-        : !fields ? <p className="text-xs text-rose-600">{edit.meta.error ?? "โหลดช่องของหมวดไม่สำเร็จ"}</p>
-        : fields.length === 0 ? <p className="text-xs text-slate-500">หมวดนี้ไม่มีช่องคุณลักษณะ</p>
-        : (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {(more ? fields : main).map((f) => {
-                const def = ttsAttrDef(f);
-                return (
-                  <LazadaAttrField key={f.id} def={def} value={ttsAttrToText(cur[f.id])} base={ttsAttrToText(v.attrs[f.id])} can={can}
-                    suggested={sug[f.id]?.filter((id) => (cur[f.id] ?? []).some((x) => x.id === id))}
-                    onChange={(text) => edit.setAttr(f.id, ttsAttrFromText(f, text))} />
-                );
-              })}
-            </div>
-            {rest.length > 0 && <button type="button" onClick={() => setMore((x) => !x)} className="mt-2 text-xs text-violet-700 hover:underline">{more ? "ซ่อนช่องเพิ่มเติม" : `แสดงเพิ่มเติม (${rest.length} ช่อง)`}</button>}
-            <p className="mt-2 text-[11px] text-slate-400">ตัวเลือกมาจาก TikTok ตามหมวด · ช่องที่มี * = บังคับ{can ? " · แก้แล้วกดบันทึกขึ้น TikTok (TikTok ตรวจใหม่)" : ""}</p>
-          </>
-        )}
-    </div>
+    <ListingAttrsPanel platform="tiktok" platformName="TikTok"
+      fields={edit.meta.fields} loading={edit.meta.loading} error={edit.meta.error} noCategory={!v.categoryId}
+      values={cur} base={v.attrs} sources={sources} canEdit={can}
+      onSet={(id, vals) => edit.setAttr(id, vals)}
+      onApply={(patch) => { for (const [id, vals] of Object.entries(patch)) edit.setAttr(id, vals); }}
+      text={() => suggestText(v.pendingTitle ?? v.title, edit.description ?? v.pendingDescription ?? v.description)}
+      ai={{ platform: "tiktok", name: v.pendingTitle ?? v.title, description: suggestText(edit.description ?? v.pendingDescription ?? v.description), category: v.category ?? null, imageKeys: [] }}
+      defaults={edit.meta.attrRules ? { rules: edit.meta.attrRules, custom: !!edit.meta.attrRulesCustom, brandId: edit.meta.brandId ?? null, onSaved: edit.meta.reload ?? (() => {}), suggest: true } : null}
+      resetKey={JSON.stringify(v.attrs)}
+      note={can ? "แก้แล้วกดบันทึกขึ้น TikTok (TikTok ตรวจใหม่)" : undefined} />
   );
 }
 

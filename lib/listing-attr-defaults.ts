@@ -43,6 +43,12 @@ export const DEFAULT_ATTR_RULES_BY_PLATFORM: Record<string, AttrDefaultRule[]> =
     { field: "Warranty Period", source: "warranty" },
     { field: "Warranty Policy*", source: "fixed", value: WARRANTY_POLICY_TEMPLATE },
   ],
+  // TikTok (เจ้าของเลือก 2026-12-07 ข้อ 3): สินค้าส่วนใหญ่เป็นกระเป๋า/เข็มขัด/พวงกุญแจ = ไม่มีแบต · ไม่ใช่สินค้าอันตราย · แก้ต่อร้านได้ในป๊อป
+  tiktok: [
+    { field: "Contains batteries*", source: "fixed", value: "No" },
+    { field: "Contains Dangerous Goods*", source: "fixed", value: "No" },
+    { field: "ประเทศ*", source: "fixed", value: "ไทย" },
+  ],
 };
 export const defaultAttrRules = (platform: string): AttrDefaultRule[] => DEFAULT_ATTR_RULES_BY_PLATFORM[platform] ?? DEFAULT_ATTR_RULES;
 

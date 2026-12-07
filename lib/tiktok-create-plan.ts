@@ -31,6 +31,8 @@ import { pickListingTitle } from "@/lib/listing-title";
 import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { ttsAttrPayload, type TtsAttrField, type TtsAttrState, type TtsAttrVal, type TtsCategoryRules } from "@/lib/tiktok-attrs";
 import type { TtsSizeMeta } from "@/lib/tiktok-size-chart";
+import { applyAttrDefaults, defaultAttrRules, type AttrDefaultRule } from "@/lib/listing-attr-defaults";
+import { carryAttrsByName } from "@/lib/listing-attr-panel";
 import { isTiktokImageUrl, TTS_DESC_MAX, TTS_MAX_IMAGES, TTS_PRICE_MAX, TTS_PRICE_MIN, TTS_TITLE_MAX, TTS_TITLE_MIN, ttsTitleLength } from "@/lib/tiktok-listing-edit";
 
 /** สต๊อกตั้งต้นต่อตัวเลือกในฉบับร่าง (TikTok บังคับ 1–99,999 แม้เป็นร่าง) — แก้เป็นจำนวนจริงใน Seller Center ก่อนเผยแพร่ */
@@ -58,6 +60,8 @@ export type TtsCreateParent = {
   weight_g: number | null; box: { l: number | null; w: number | null; h: number | null } | null;
   /** รูป Description ของ Parent SKU (r2 key · ลำดับตามที่จัด) — ต่อท้ายรายละเอียดบน TikTok (2026-12-07) */
   desc_image_keys?: string[] | null;
+  /** ข้อมูลสินค้าสำหรับค่าเริ่มต้นแบบดึงจากสินค้า (รับประกัน / ขนาด) — lib/listing-attr-defaults */
+  warranty?: string | null; size?: { l: number | null; w: number | null; h: number | null } | null;
 };
 export type TtsCreateDraft = {
   title: string | null; description: string | null; category_path: string | null; image_keys: string[] | null;
@@ -88,7 +92,8 @@ export type TtsCreatePreview = {
   variants: TtsCreateVariantRow[];
   /** ช่องบังคับของหมวด (ฉบับร่างยังไม่บังคับ — ต้องกรอกใน Seller Center ก่อนเผยแพร่) · loaded=false = ดึงไม่ได้/ยังไม่เลือกหมวด */
   /** ช่องคุณลักษณะของหมวด: required = ช่องบังคับที่ยังว่าง · fields/values = ช่อง + ค่าที่กรอกในร่าง (extra.tiktok_attrs) */
-  attrs: { required: string[]; loaded: boolean; fields: TtsAttrField[]; values: TtsAttrState };
+  /** sources: draft = บันทึกในร่าง · carried = ย้ายมาจากหมวดเดิม (ชื่อช่องตรง) · default/product = ค่าเริ่มต้นของร้าน/ข้อมูลสินค้า · lost = ช่องที่หมวดใหม่ไม่มี (ค่าเดิมไม่ส่ง) */
+  attrs: { required: string[]; loaded: boolean; fields: TtsAttrField[]; values: TtsAttrState; sources: Record<string, "draft" | "carried" | "default" | "product">; rules: AttrDefaultRule[]; rulesCustom: boolean; lost: string[] };
   /** เก็บเงินปลายทาง (extra.tiktok_cod) + หมวดรองรับไหม */
   cod: { value: boolean | null; supported: boolean | null };
   /** รูปตารางขนาด (extra.tiktok_size_chart · ref r2:) + หมวดรองรับ/บังคับไหม */
@@ -146,6 +151,8 @@ export function planTiktokCreate(input: {
   mappedCategory: string | null; galleryKeys: string[]; /** จำนวนรูปหลัก (ปก + แกลเลอรี) ที่อยู่หน้า galleryKeys — ไม่นับปกตัวสี/รูปตัวขายที่ต่อท้าย (ตัวตรวจร้าน↔ระบบใช้ · 2026-11-24) */ galleryCoreCount?: number; attrDefs: TtsAttrDef[] | null;
   /** ช่องคุณลักษณะเต็ม (มีตัวเลือก) + กติกาของหมวด — ttsCategoryMeta · ไม่ส่ง = ใช้ attrDefs (นับช่องบังคับอย่างเดียว) */
   attrFields?: TtsAttrField[] | null; rules?: TtsCategoryRules | null;
+  /** ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ui_config listingAttrDefaultsKey("tiktok", แบรนด์)) · null = ยังไม่ตั้ง → ของระบบ */
+  attrRules?: AttrDefaultRule[] | null;
   brand: { id: string; name: string } | null; brandNote?: string | null; onShop: string | null;
   /** คลังสินค้าของร้าน (ttsShopWarehouseId) — undefined = ยังไม่รู้ (ไม่มีกุญแจ) · null = หาไม่เจอ */
   warehouseId?: string | null;
@@ -266,8 +273,24 @@ export function planTiktokCreate(input: {
 
   // ---------- แบรนด์ + ช่องของหมวด ----------
   const brandSrc = input.brand ? "แบรนด์ในระบบ (ร้านมีสิทธิ์ใช้บน TikTok)" : (input.brandNote || "ไม่ใส่แบรนด์ — ตั้งใน Seller Center ได้");
-  const attrVals = attrStateFromExtra(extra.tiktok_attrs);
+  // ช่องของหมวด: ร่าง → ย้ายค่าตามเมื่อเปลี่ยนหมวด (ชื่อช่องตรง · ข้อ 6) → ค่าเริ่มต้นของร้าน/ข้อมูลสินค้า (ข้อ 3) — ทุกขั้นเติมเฉพาะช่องที่ว่าง
   const fields = input.attrFields ?? null;
+  const draftVals = attrStateFromExtra(extra.tiktok_attrs);
+  const attrSources: Record<string, "draft" | "carried" | "default" | "product"> = {};
+  const attrVals: TtsAttrState = {};
+  if (fields) { for (const f of fields) if ((draftVals[f.id] ?? []).length) { attrVals[f.id] = draftVals[f.id]; attrSources[f.id] = "draft"; } }
+  else Object.assign(attrVals, draftVals);
+  let attrLost: string[] = [];
+  const attrRules = input.attrRules ?? defaultAttrRules("tiktok");
+  if (fields) {
+    const byName = extra.tiktok_attrs_by_name && typeof extra.tiktok_attrs_by_name === "object" ? extra.tiktok_attrs_by_name as Record<string, string> : null;
+    const carry = carryAttrsByName(fields, attrVals, byName);
+    for (const id of carry.carried) { attrVals[id] = carry.values[id]; attrSources[id] = "carried"; }
+    attrLost = carry.lost.filter((n) => !fields.some((f) => f.name === n));
+    const filled = applyAttrDefaults(fields, attrVals, attrRules, { warranty: p.warranty ?? null, size: p.size ?? null, weightKg: weight });
+    Object.assign(attrVals, filled.values); Object.assign(attrSources, filled.sources);
+    if (attrLost.length) warnings.push(`หมวดใหม่ไม่มีช่อง ${attrLost.slice(0, 3).join(", ")}${attrLost.length > 3 ? " …" : ""} — ค่าเดิมไม่ส่ง`);
+  }
   const required = fields
     ? fields.filter((f) => f.required && !(attrVals[f.id] ?? []).length).map((f) => f.name)
     : (input.attrDefs ?? []).filter((a) => a.type === "PRODUCT_PROPERTY" && a.required).map((a) => a.name);
@@ -325,7 +348,7 @@ export function planTiktokCreate(input: {
       images: { refs, src: imgSrc, custom: picked.length > 0, core: picked.length ? refs.length : Math.min(refs.length, listingDefaultImages(input.galleryCoreCount != null ? input.galleryKeys.slice(0, input.galleryCoreCount) : input.galleryKeys, draftKeysRaw, TTS_MAX_IMAGES).length) },
       package: { weight, ...box, src: pkgSrc },
       dims, variants,
-      attrs: { required, loaded: !!(fields ?? input.attrDefs), fields: fields ?? [], values: attrVals },
+      attrs: { required, loaded: !!(fields ?? input.attrDefs), fields: fields ?? [], values: attrVals, sources: attrSources, rules: attrRules, rulesCustom: !!input.attrRules, lost: attrLost },
       cod: { value: codVal, supported: input.rules?.codSupported ?? null },
       sizeChart: { ref: sizeRef, supported: input.rules?.sizeChartSupported ?? null, required: input.rules?.sizeChartRequired ?? null, size: input.rules?.size ?? null },
       delivery: { ids: deliveryIds?.length ? deliveryIds : null },

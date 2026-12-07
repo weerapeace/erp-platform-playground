@@ -30,6 +30,8 @@ import { loadTiktokCreate } from "@/app/api/tiktok-shop/create-product/load";
 import { buildLineCreate } from "@/lib/line-create-payload";
 import { shopeeAttrStateOf } from "@/lib/shopee-listing-edit";
 import type { TtsAttrField, TtsAttrState, TtsAttrVal } from "@/lib/tiktok-attrs";
+import { attrGroupOf, attrsByName, freeAttrHits } from "@/lib/listing-attr-panel";
+import { suggestText } from "@/lib/attr-suggest";
 import { shopCode } from "@/lib/mcp/erp-listing-tools-server";
 
 type Content = { type: "text"; text: string };
@@ -82,7 +84,7 @@ export const PRODUCT_TOOLS = [
   {
     name: "listing_draft_fields",
     title: "What a shop still needs for this product (fields you can fill)",
-    description: "For one product × one shop (shopee / tiktok / lazada / line): the shop category, the required category fields (attributes) still empty with their allowed options, current values, weight, and every missing item — read from the same checker as the ERP listing wizard. Then fill them with edit_listing_draft.",
+    description: "For one product × one shop (shopee / tiktok / lazada / line): the shop category, the required category fields (attributes) still empty with their allowed options, current values, weight, and every missing item — read from the same checker as the ERP listing wizard. TikTok fields also carry source (where the current value came from: saved in draft / carried from the old category / shop default / product data), group 'safety' (batteries · dangerous goods) and suggested (free matches from the product name/description for EMPTY fields — a hint, not a fact). Before filling: tell the user each value you propose AND its source, wait for a yes, then edit_listing_draft. Never guess a value you can't back up from the product data, photos or the user — leave it EMPTY and say so.",
     inputSchema: { type: "object", properties: { product: { type: "string" }, shop: { type: "string" } }, required: ["product", "shop"], additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -368,6 +370,8 @@ type ShopLoad = {
   /** Lazada: ช่องของหมวดที่กรอกได้ (ดึงสด · null = ดึงไม่ได้) + ค่าที่ Lazada จะไม่รับ */
   lazDefs?: LazadaAttrDef[] | null; lazadaInvalid?: string[];
   /** Shopee: แบรนด์ที่จะส่ง (id 0 = ไม่มีแบรนด์) · Lazada: id 1 = มีชื่อ / 0 = No Brand */ brand?: { id: number; name: string; src: string } | null;
+  /** TikTok: ค่าแต่ละช่องมาจากไหน (draft · carried · default · product) · ช่องที่หมวดใหม่ไม่มี · ข้อความชื่อ+รายละเอียด (ไว้จับคำแนะนำ) */
+  attrSources?: Record<string, string>; attrLost?: string[]; attrText?: string;
 };
 async function loadShop(ctx: AiConnectCtx, code: string, parentId: string): Promise<ShopLoad | { error: string }> {
   if (code === "lazada") {
@@ -389,8 +393,11 @@ async function loadShop(ctx: AiConnectCtx, code: string, parentId: string): Prom
   if (code === "tiktok") {
     const r = await loadTiktokCreate(ctx.admin, parentId, ctx.user.id);
     if (!r.ok) return { error: r.error };
-    const pv = r.preview as unknown as { category: ShopLoad["category"]; missing: string[]; attrs: { fields: TtsAttrField[]; values: TtsAttrState }; package?: { weight?: number | null } };
-    return { code, platformId: r.platformId, category: pv.category, missing: [...r.blockers, ...pv.missing], fields: pv.attrs.fields, values: pv.attrs.values, weightKg: pv.package?.weight ?? null };
+    const pv = r.preview as unknown as { category: ShopLoad["category"]; missing: string[]; name?: { value?: string }; description?: { value?: string }; attrs: { fields: TtsAttrField[]; values: TtsAttrState; sources?: Record<string, string>; lost?: string[] }; package?: { weight?: number | null } };
+    return {
+      code, platformId: r.platformId, category: pv.category, missing: [...r.blockers, ...pv.missing], fields: pv.attrs.fields, values: pv.attrs.values, weightKg: pv.package?.weight ?? null,
+      attrSources: pv.attrs.sources ?? {}, attrLost: pv.attrs.lost ?? [], attrText: suggestText(pv.name?.value, pv.description?.value),
+    };
   }
   if (code === "line_shopping") {
     const b = await buildLineCreate(ctx.admin, parentId);
@@ -409,9 +416,19 @@ async function draftFields(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
   if (!p) return err(`Product "${str(args.product, 80)}" not found.`);
   const s = await loadShop(ctx, code, p.id);
   if ("error" in s) return err(s.error);
+  // TikTok: ค่ามาจากไหน + คำแนะนำฟรี (จับคำจากชื่อ/รายละเอียด · เฉพาะช่องว่าง) — ให้ AI ในแชตบอกแหล่งที่มาก่อนให้ผู้ใช้ยืนยัน (เจ้าของเลือก 2026-12-07 ข้อ 5)
+  const SRC_LABEL: Record<string, string> = { draft: "saved in draft", carried: "carried from the previous category (same field name)", default: "shop default", product: "from product data" };
+  const hints = code === "tiktok" && s.fields && s.attrText ? new Map(freeAttrHits(s.fields, s.values as TtsAttrState, s.attrText).map((h) => [h.fieldId, h.values.map((v) => v.name).join(", ")])) : null;
   const fields = s.fields ? s.fields.map((f) => {
     const cur = attrValText((s.values as TtsAttrState)[f.id]);
-    return { name: f.name, required: f.required || undefined, multiple: f.multiple || undefined, free_text: f.customizable || undefined, number: f.numeric || undefined, current: cur || "EMPTY", options: f.options.length ? f.options.slice(0, 40).map((o) => o.name) : undefined, more_options: f.options.length > 40 ? f.options.length - 40 : undefined };
+    const src = cur && s.attrSources ? SRC_LABEL[s.attrSources[f.id] ?? ""] : undefined;
+    const sug = !cur ? hints?.get(f.id) : undefined;
+    return {
+      name: f.name, required: f.required || undefined, multiple: f.multiple || undefined, free_text: f.customizable || undefined, number: f.numeric || undefined, current: cur || "EMPTY",
+      source: src, group: code === "tiktok" && attrGroupOf({ name: f.name, required: false }) === "safety" ? "safety" : undefined,
+      suggested: sug ? { value: sug, source: "matched in the product name/description" } : undefined,
+      options: f.options.length ? f.options.slice(0, 40).map((o) => o.name) : undefined, more_options: f.options.length > 40 ? f.options.length - 40 : undefined,
+    };
   }).sort((a, b) => Number(!!b.required && b.current === "EMPTY") - Number(!!a.required && a.current === "EMPTY")) : undefined;
   // Lazada: ช่องของหมวดจริง (ชื่อในระบบ + ชื่อที่โชว์ + ตัวเลือก) — เดิมส่งแค่ค่าปัจจุบัน → Claude ใช้ชื่อที่โชว์ ("Material") บันทึก ตัวตรวจหาไม่เจอ (PK40 · 2026-12-07)
   const lazVals = s.values as Record<string, string>;
@@ -430,6 +447,8 @@ async function draftFields(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
     missing: s.missing.length ? s.missing : "nothing — ready to list",
     category_fields: fields ?? lazFields ?? (code === "lazada" ? { current: s.values, still_empty_required: s.lazadaMissingAttrs, note: "Couldn't load Lazada's field list right now — retry later before filling" } : undefined),
     invalid_values: code === "lazada" && s.lazadaInvalid?.length ? s.lazadaInvalid : undefined,
+    lost_fields: s.attrLost?.length ? { fields: s.attrLost, note: "The category changed: these old values have no matching field in the new category and will NOT be sent — tell the user." } : undefined,
+    attr_rules: code === "tiktok" ? "Propose a value only with its source (product name/description, photos, product data, shop default, or the user). Bags, belts, wallets and other non-electric items: batteries / dangerous goods = 'No' (say it is the usual default for non-electric goods). Anything you can't back up (e.g. exact material %, certificates, origin when unknown) → leave EMPTY and ask the user. Show the list, wait for a yes, then edit_listing_draft." : undefined,
     no_draft_yet: /ยังไม่ได้ดึงเข้าร่าง/.test(s.category.src) ? "The central category is already mapped to this shop — prepare_listing pulls it into the draft." : undefined,
     how: "Fill with edit_listing_draft (category = shop category name/id; attrs [{name, value}] using these names/options; weight_kg). Product data itself (sizes, weight, prices, photos) is fixed on the product with save_product_fields / image tools.",
   });
@@ -511,6 +530,8 @@ async function editDraft(ctx: AiConnectCtx, args: Record<string, unknown>): Prom
         if (vals.length) { changes[`attr:${f.name}`] = { old: attrValText(state[f.id]) || null, new: vals.map((x) => x.name ?? x.id).join(", ") }; state[f.id] = vals; }
       }
       extraPatch[code === "shopee" ? "shopee_attrs" : "tiktok_attrs"] = state;
+      // TikTok: เก็บค่าตามชื่อช่องด้วย — เปลี่ยนหมวดแล้วช่องชื่อเดียวกันได้ค่าเดิม (lib/listing-attr-panel carryAttrsByName)
+      if (code === "tiktok") extraPatch.tiktok_attrs_by_name = attrsByName(s.fields, state);
     } else problems.push(`${pf.name_th} ไม่มีช่องเฉพาะหมวดให้กรอกที่นี่`);
   }
   const w = args.weight_kg == null ? null : Number(args.weight_kg);

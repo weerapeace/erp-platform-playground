@@ -73,7 +73,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   rename_sku_code: { topic: "product", label: "แก้รหัส SKU (เฉพาะตัวที่ยังไม่ถูกใช้)", example: "เปลี่ยนรหัส TTM004-03 เป็น TTM004-PK", perm: "products.edit" },
   check_shop_prices: { topic: "platform", label: "เทียบราคาบนร้านกับ ERP", example: "ราคา KCPB014 บนร้านตรงไหม", perm: "products.view" },
   describe_fields: { topic: "product", label: "ดูทุกช่องของหน้าสินค้า + ช่องไหนกรอกได้/ว่าง", example: "MGN387 ยังว่างช่องไหนบ้าง", perm: "products.view" },
-  listing_draft_fields: { topic: "platform", label: "ดูช่องที่ร้านยังขอ (หมวดร้าน · ช่องเฉพาะหมวด · น้ำหนัก)", example: "Shopee ยังขออะไรสำหรับ KR62", perm: "products.platforms.view" },
+  listing_draft_fields: { topic: "platform", label: "ดูช่องที่ร้านยังขอ (หมวดร้าน · ช่องเฉพาะหมวด · น้ำหนัก) + คุณลักษณะ TikTok ที่แนะนำพร้อมบอกที่มา", example: "ช่วยเติมคุณลักษณะ TikTok ของ PK40", perm: "products.platforms.view" },
   edit_listing_draft: { topic: "platform", label: "กรอกช่องที่ร้านขอลงร่าง (หมวด LINE · Material · น้ำหนักพัสดุ)", example: "ตั้งหมวด LINE ของ KR62 เป็นพวงกุญแจ", perm: "products.platforms.edit" },
   manage_product_images: { topic: "product", label: "จัดรูปสินค้า: เรียง · ตั้งปก · ผูกรูปกับ SKU · เอาออก · เพิ่มจากอัลบั้ม/ใบออกแบบ/ลิงก์", example: "ตั้งรูปที่ 3 เป็นปกของ KR62", perm: "products.edit" },
   find_partners: { topic: "find", label: "หาลูกค้า / ซัพพลายเออร์", example: "หาลูกค้าร้านเจริญผล", perm: "customers.view" },
