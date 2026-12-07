@@ -22,12 +22,16 @@ export async function postAdjust(body: Record<string, unknown>) {
   return j;
 }
 
-export function StockAdjustModal({ rows, onClose, onDone, defaultReason }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void; defaultReason?: AdjustReason }) {
+/**
+ * ของกลาง: ใช้ได้จากหน้าอื่น (เช่น ตัวช่วยลงสินค้า › เพิ่มสต๊อก) — defaultMode/defaultReason/defaultNote ตั้งค่าเริ่ม · source = ป้ายในประวัติการปรับ
+ *   ผลลง ledger กลาง · แจ้งผลมุมจอมีปุ่มย้อน · ประวัติดูที่หน้าสต๊อกรวม › ปรับ/นำเข้า
+ */
+export function StockAdjustModal({ rows, onClose, onDone, defaultReason, defaultMode, defaultNote, source }: { rows: AdjustRow[]; onClose: () => void; onDone: () => void; defaultReason?: AdjustReason; defaultMode?: AdjustMode; defaultNote?: string; source?: string }) {
   const toast = useToast();
-  const [mode, setMode] = useState<AdjustMode>(rows.length > 1 ? "set" : "add");
+  const [mode, setMode] = useState<AdjustMode>(defaultMode ?? (rows.length > 1 ? "set" : "add"));
   const [wh, setWh] = useState("WH-ONLINE");
   const [reason, setReason] = useState<AdjustReason | "">(defaultReason ?? "");
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(defaultNote ?? "");
   const [qty, setQty] = useState<Record<string, string>>({});
   const [allQty, setAllQty] = useState("");
   const [before, setBefore] = useState<Record<string, number>>({});
@@ -58,7 +62,7 @@ export function StockAdjustModal({ rows, onClose, onDone, defaultReason }: { row
     if (!ready.length) { setErr("ยังไม่มีรายการที่เปลี่ยนยอด"); return; }
     setBusy(true); setErr(null);
     try {
-      const j = await postAdjust({ action: "apply", reason, note: note || null, source: rows.length > 1 ? "bulk" : "manual", lines: ready.map((l) => ({ sku_id: l.r.sku_id, warehouse: wh, mode, qty: l.q })) }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
+      const j = await postAdjust({ action: "apply", reason, note: note || null, source: source ?? (rows.length > 1 ? "bulk" : "manual"), lines: ready.map((l) => ({ sku_id: l.r.sku_id, warehouse: wh, mode, qty: l.q })) }) as { batch: string | null; applied: number; skipped: { code: string; error: string }[] };
       if (j.batch) toast.undo(`ปรับสต๊อกแล้ว ${n0(j.applied)} รายการ${j.skipped.length ? ` · ข้าม ${j.skipped.length}` : ""}`, async () => {
         const u = await postAdjust({ action: "undo", batch: j.batch }) as { undone: number; skipped: { code: string; error: string }[] };
         if (u.skipped.length) toast.error(`ย้อนได้ ${u.undone} · ย้อนไม่ได้ ${u.skipped.length}: ${u.skipped.slice(0, 2).map((s) => `${s.code} ${s.error}`).join(" · ")}`); else toast.success("ย้อนกลับแล้ว");

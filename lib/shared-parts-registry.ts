@@ -422,6 +422,14 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "ตัวที่ใช้จริงทั้งระบบ — ProductPicker ตัวเก่า (สินค้าชุดทดลอง) ลบแล้ว 2026-11-07",
   },
   {
+    key: "stock-adjust-modal", label: "ป๊อปปรับสต๊อก / โอนเข้าคลังออนไลน์", code: "StockAdjustModal · StockTransferModal", category: "popup",
+    source: { path: "components/online-stock/adjust-modal", names: ["StockAdjustModal", "StockTransferModal"] },
+    what: "เพิ่ม/ลด/ตั้งยอดสต๊อก (คลังออนไลน์ หรือคลังสินค้าสำเร็จ) ทีละตัวหรือหลายตัว · เหตุผลบังคับ · ดูยอดเดิม→ใหม่ก่อนบันทึก · กันติดลบ · ลง ledger กลาง (erp_stock_post_internal) เป็นชุด → ปุ่มย้อนในแจ้งผล + ประวัติ · ป๊อปโอน = คลังสินค้าสำเร็จ → คลังออนไลน์ (ย้อน = โอนกลับ)",
+    when: "ทุกที่ที่ต้องเพิ่ม/แก้ยอดสต๊อกขายออนไลน์ — หน้าสต๊อกรวม · ตัวช่วยลงสินค้า (เพิ่มสต๊อกก่อนเปิดขาย) · ส่ง defaultMode/defaultReason/defaultNote/source ได้",
+    notWhen: "ยอดที่ส่งขึ้นร้านให้อ่านจาก getOnlineAvailable (lib/online-stock-available-server) · ชุดสินค้าปรับไม่ได้ (ปรับที่ชิ้น) · ห้ามเขียน stock_balances เอง",
+    doc: "online-stock.md",
+  },
+  {
     key: "sku-matcher", label: "ตัวจับคู่สินค้า (รหัสจากที่อื่น ↔ SKU)", code: "SkuMatchDialog · lib/sku-matcher", category: "pick",
     source: { path: "components/sku-matcher", names: ["SkuMatchDialog"] },
     what: "ป๊อปจับคู่รหัสจากที่อื่น (รหัสบนร้าน / ไฟล์ BigSeller / รายการออเดอร์) กับ SKU ในระบบ — ยืนยันตามที่ระบบเดา · เลือก SKU เอง (SkuPicker) · ＋ สร้าง SKU ใหม่ด้วยฟอร์ม SKU กลาง (SkuFormModal คัดลอกจาก SKU ที่ใกล้สุด · ไซซ์ใส่ในชื่อ) แล้วจับคู่ทันที · สร้างครบทุกไซซ์ของสีนั้นผ่าน /api/skus/variant-matrix (แกน = lib/sku-variant-create ตัวเดียวกับจับคู่อัตโนมัติ) · ไม่ต้องจับคู่ / ยกเลิกจับคู่ (ถ้าหน้าส่ง callback มา) · ปุ่ม \"จับคู่อัตโนมัติ\" (components/sku-matcher/auto-match · กติกา lib/sku-auto-match) จับคู่ทั้งก้อน + สร้าง SKU ไซซ์ทีละส่วน ย้อนทั้งชุดได้",
