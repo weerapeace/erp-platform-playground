@@ -29,6 +29,7 @@ import { AI_PATTERN_PROMPT, parseAiPattern, type AiImport, type AiSeam } from "@
 import { shapePathD } from "@/lib/pattern-shape";
 import type { EditorPiece } from "@/components/pattern-sheet/shape-editor";
 import { CameraButton } from "@/components/photo-capture";
+import { MarkerPanel, type MarkerApply, type MarkerPiece } from "@/components/pattern-studio/marker-panel";
 
 type Loaded = { url: string; w: number; h: number; gray: Uint8Array };
 export type AiDraftInfo = { style: string; notes: string; confidence: number; fits: boolean; /** ค่าไหน AI เห็นจากภาพ / ประมาณ (รอบ I3) */ sources?: Record<string, "seen" | "estimated"> };
@@ -234,6 +235,10 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
   const [editFix, setEditFix] = useState<{ ci: number; quad: PPt[]; w: number; h: number; name: string; count: number; mats: FixMat[]; split: boolean; idx: number | null } | null>(null);
   const lastMats = useRef<{ mats: FixMat[]; split: boolean }>({ mats: [], split: false });   // วัสดุชุดล่าสุด → ใส่ให้ชิ้นถัดไป
   const [showSettings, setShowSettings] = useState(false);
+  // marker อัตโนมัติ (สเปก BOM §5): รูปเต็มความละเอียด + ผลแก้รูปด้วย marker (ตำแหน่ง marker ในรูปที่แก้แล้ว → ปิดชิ้นที่เป็นแผ่น/การ์ดให้เอง)
+  const [hi, setHi] = useState<{ gray: Uint8Array; w: number; h: number } | null>(null);
+  const [mk, setMk] = useState<{ markerPx: PPt[]; box: { x: number; y: number; w: number; h: number } } | null>(null);
+  const mkAutoOff = useRef(false);
   // กระดานสูงพอดีพื้นที่ที่เหลือในป๊อป (ไม่ต้องเลื่อนลง · เจ้าของเจอ 2026-11-16) — วัดจากกล่องเลื่อนของป๊อปจริง ไม่เดาด้วย vh
   const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null);
   const [boardH, setBoardH] = useState(0);
@@ -281,6 +286,11 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
       for (let i = 0; i < gray.length; i++) gray[i] = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
       setImg({ url: c.toDataURL("image/jpeg", 0.8), w: c.width, h: c.height, gray }); setOff(new Set());
       setOrig(null); setFixedScale(null); setQuad([]); setChecks([]); setClickMode(null); resetEdits(); setZoom(1);
+      // รูปเต็มความละเอียด (ด้านยาว ≤ 3200) ไว้หา marker + แก้มุมเอียงแบบแม่น — รูปที่ลอกเส้นปกติย่อเหลือ 900 (สเปก BOM §5)
+      setMk(null); setHi(null);
+      const c2 = await toCanvas(f, 3200), d2 = c2.getContext("2d")!.getImageData(0, 0, c2.width, c2.height).data, g2 = new Uint8Array(c2.width * c2.height);
+      for (let i = 0; i < g2.length; i++) g2[i] = Math.round(0.299 * d2[i * 4] + 0.587 * d2[i * 4 + 1] + 0.114 * d2[i * 4 + 2]);
+      setHi({ gray: g2, w: c2.width, h: c2.height }); setShowSettings(true);
     } catch (e) { setErr((e as Error).message); }
   };
   const pickBag = async (f: File | undefined) => {
@@ -347,7 +357,7 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
     if (!img || !crop) return;
     const r = cropGray(img.gray, img.w, img.h, crop);
     if (!r) { setErr(t("กรอบเล็กเกินไป ลากกรอบใหม่", "The frame is too small — drag a new one")); return; }
-    setOrig(orig ?? img); setImg({ url: grayUrl(r.gray, r.w, r.h), w: r.w, h: r.h, gray: r.gray });   // ขนาดจุดภาพเท่าเดิม มาตราส่วนไม่เปลี่ยน
+    setOrig(orig ?? img); setImg({ url: grayUrl(r.gray, r.w, r.h), w: r.w, h: r.h, gray: r.gray }); setMk(null);   // ขนาดจุดภาพเท่าเดิม มาตราส่วนไม่เปลี่ยน · ครอปแล้วตำแหน่ง marker เดิมไม่ตรง → เลิกตรวจครอบคลุม
     setQuad([]); setChecks([]); setOff(new Set()); setErr(null); resetEdits(); setZoom(1); setTool("pick");
   };
   const onBrushDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -456,7 +466,22 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
     setOrig(orig ?? img); setImg({ url: grayUrl(r.gray, r.w, r.h), w: r.w, h: r.h, gray: r.gray }); setFixedScale(r.cmPerPx);
     setQuad([]); setChecks([]); setOff(new Set()); setErr(null); resetEdits(); setZoom(1);   // รูปเปลี่ยนรูปร่าง → รอยลบเดิมไม่ตรงแล้ว ล้างทิ้ง
   };
-  const undoRectify = () => { if (!orig) return; setImg(orig); setOrig(null); setFixedScale(null); setChecks([]); setOff(new Set()); resetEdits(); setZoom(1); };
+  const undoRectify = () => { if (!orig) return; setImg(orig); setOrig(null); setFixedScale(null); setChecks([]); setOff(new Set()); resetEdits(); setZoom(1); setMk(null); };
+  /** แก้รูปด้วย marker → รูปมองตรง + มาตราส่วนจริง (เหมือนแก้มุมเอียง แต่ไม่ต้องคลิกมุม) */
+  const applyMarkers = (r: MarkerApply) => {
+    setOrig(orig ?? img); setImg({ url: grayUrl(r.gray, r.w, r.h), w: r.w, h: r.h, gray: r.gray }); setFixedScale(r.cmPerPx);
+    setMk({ markerPx: r.markerPx, box: r.box }); mkAutoOff.current = true;
+    setQuad([]); setChecks([]); setOff(new Set()); setErr(null); resetEdits(); setZoom(1); setClickMode(null);
+  };
+  // หลังแก้ด้วย marker: ชิ้นที่มี marker อยู่ข้างใน = แผ่น/การ์ดอ้างอิง ไม่ใช่แพตเทิร์น → ไม่เอาให้เอง (กดเอากลับได้)
+  useEffect(() => {
+    if (!mk || !mkAutoOff.current || !traced) return;
+    mkAutoOff.current = false;
+    const skip = new Set<number>();
+    traced.contours.forEach((c, i) => { if (mk.markerPx.some((p) => pointInPoly(p, c.pts as PPt[]))) skip.add(i); });
+    if (skip.size) setOff(skip);
+  }, [mk, traced]);
+  const mkPieces = useMemo<MarkerPiece[]>(() => (mk && cmPerPx > 0 ? chosen.map(({ c, i }) => ({ n: i + 1, box: { x: mk.box.x + c.box.x * cmPerPx, y: mk.box.y + c.box.y * cmPerPx, w: c.box.w * cmPerPx, h: c.box.h * cmPerPx }, shape: contourShape(c, cmPerPx) })) : []), [mk, chosen, cmPerPx]);
   const toggle = (i: number) => setOff((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; });
 
   const place = () => {
@@ -512,6 +537,7 @@ export function PhotoModal({ open, onClose, onPieces, onDraft, materials, onMate
   );
   /** แผงตั้งค่าการแยกชิ้น (เดิมคอลัมน์ขวา → กล่องลอยมุมขวาบน · รอบ 4) */
   const settingsPanel = img ? (<>
+              <MarkerPanel hi={hi} applied={!!mk} pieces={mkPieces} onApply={applyMarkers} onUndo={undoRectify} />
               <div className="space-y-1">
                 <div className="font-medium text-slate-600">{t("ชิ้นกับพื้น", "Pieces vs background")}</div>
                 <div className="flex rounded-lg border border-slate-200 bg-white p-0.5" role="group">
