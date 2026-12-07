@@ -12,7 +12,7 @@ import {
   findBinByCode, floorBinIndex, layoutBinHref, countBinHref, binCountStatus,
 } from "@/lib/warehouse-layout";
 import { buildFloorPlanPrint, buildBoxLabels, buildRackLabels } from "@/lib/warehouse-layout-print";
-import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, shrinkBlock, orphanLines, type WhBinItem, type WhHolder } from "@/lib/warehouse-layout";
+import { rackLines, binCounts, searchBinItems, cleanBinFields, sameProduct, floorContents, cleanImageUrl, cleanBoxLines, holderOf, holderBinLabel, holderBinCode, locatedQty, stockBadge, unlocatedRows, primaryLocation, isLayoutLocation, stockKey, openingVert, cleanOpeningHeights, glassLevelsOf, ITEM_PRESETS, shrinkBlock, orphanLines, rackTotalHeight, levelHeightsForTotal, rackTotalLimit, toLenUnit, fromLenUnit, type WhBinItem, type WhHolder } from "@/lib/warehouse-layout";
 
 const r = (x: number, y: number, w: number, d: number, id?: string) => ({ id, pos_x: x, pos_y: y, width: w, depth: d });
 
@@ -676,5 +676,34 @@ describe("เชื่อมนับสต๊อก (S2): รหัสช่อ
     expect(st.get("A-2F-A-03-1-2")).toBe("diff");
     expect(st.has("A-2F-A-03-2-1")).toBe(false);
     expect(st.size).toBe(2);
+  });
+});
+
+describe("ความสูงรวมชั้นวาง + หน่วย (เจ้าของเลือก 2026-12-07 แบบ A)", () => {
+  const R = (levels: number, level_heights: number[] | null) => ({ levels, level_heights });
+  it("ความสูงรวม = ผลรวมระดับ + ขาตั้ง/แผ่นบน 0.11", () => {
+    expect(rackTotalHeight(R(4, null))).toBe(1.91);
+    expect(rackTotalHeight(R(2, [0.6, 0.4]))).toBe(1.11);
+  });
+  it("ตั้งความสูงรวม → แบ่งตามสัดส่วนเดิม ผลรวมตรงเป๊ะ", () => {
+    const h = levelHeightsForTotal(R(4, [0.6, 0.4, 0.4, 0.4]), 2.11)!;
+    expect(Math.round(h.reduce((s, x) => s + x, 0) * 100) / 100).toBe(2);
+    expect(h[0]).toBeGreaterThan(h[1]);
+    const eq = levelHeightsForTotal(R(4, null), 1.61)!;
+    expect(Math.max(...eq) - Math.min(...eq)).toBeLessThanOrEqual(0.0101);
+    expect(Math.round(eq.reduce((s, x) => s + x, 0) * 100)).toBe(150);
+  });
+  it("กลับมาเท่าค่าเริ่ม = null · เกินขอบเขต = ตัดที่ขอบ", () => {
+    expect(levelHeightsForTotal(R(4, [0.5, 0.5, 0.5, 0.5]), 1.91)).toBeNull();
+    const [lo, hi] = rackTotalLimit(2);
+    expect(rackTotalHeight(R(2, levelHeightsForTotal(R(2, null), 99)))).toBe(hi);
+    expect(rackTotalHeight(R(2, levelHeightsForTotal(R(2, null), 0)))).toBe(lo);
+  });
+  it("แปลงหน่วย ม. ↔ ซม./มม. ไม่มีเศษทศนิยมเพี้ยน · ละเอียด 1 ซม.", () => {
+    expect(toLenUnit(0.6, "cm")).toBe(60);
+    expect(toLenUnit(1.23, "mm")).toBe(1230);
+    expect(toLenUnit(0.07, "m")).toBe(0.07);
+    expect(fromLenUnit(75, "cm")).toBe(0.75);
+    expect(fromLenUnit(1234, "mm")).toBe(1.23);
   });
 });

@@ -304,6 +304,45 @@ export function rackLevelHeights(r: Pick<WhRack, "levels" | "level_heights">): n
   if (Array.isArray(h) && h.length === r.levels && h.every((x) => Number.isFinite(x) && x > 0)) return h;
   return Array.from({ length: r.levels }, () => DEFAULT_LEVEL_H);
 }
+/** ขาตั้งใต้ระดับล่าง + แผ่นบนสุด (ม.) — ความสูงรวมชั้นวาง = ผลรวมทุกระดับ + ส่วนนี้ (ตรงกับภาพ 3D) */
+export const RACK_FRAME_H = 0.11;
+/** ความสูงรวมของชั้นวาง (ม.) */
+export const rackTotalHeight = (r: Pick<WhRack, "levels" | "level_heights">) => Math.round((RACK_FRAME_H + rackLevelHeights(r).reduce((s, h) => s + h, 0)) * 1000) / 1000;
+/** ความสูงรวมต่ำสุด/สูงสุดที่ตั้งได้ตามจำนวนระดับ */
+export const rackTotalLimit = (levels: number): [number, number] => [Math.round((levels * LEVEL_H_LIMIT[0] + RACK_FRAME_H) * 100) / 100, Math.min(6, Math.round((levels * LEVEL_H_LIMIT[1] + RACK_FRAME_H) * 100) / 100)];
+/** ปุ่มความสูงสำเร็จรูป (ม.) — เจ้าของเลือกข้อเสนอ 4 (2026-12-07) */
+export const RACK_HEIGHT_PRESETS = [1.5, 1.8, 2.0, 2.4] as const;
+/** ตั้งความสูงรวม → แบ่งให้แต่ละระดับตามสัดส่วนเดิม (เจ้าของเลือกแบบ A) · ปัดทีละ 1 ซม. · เศษไปไว้ระดับบน · ทุกระดับเท่าค่าเริ่ม = null */
+export function levelHeightsForTotal(r: Pick<WhRack, "levels" | "level_heights">, total: number): number[] | null {
+  const cur = rackLevelHeights(r);
+  const [lo, hi] = rackTotalLimit(r.levels);
+  const target = Math.round((Math.min(hi, Math.max(lo, total)) - RACK_FRAME_H) * 100);   // หน่วย ซม.
+  const sum = cur.reduce((s, h) => s + h, 0);
+  const cm = cur.map((h) => Math.min(LEVEL_H_LIMIT[1] * 100, Math.max(LEVEL_H_LIMIT[0] * 100, Math.round((h / sum) * target))));
+  let left = target - cm.reduce((s, h) => s + h, 0);
+  // เศษเกลี่ยทีละ 1 ซม. จากระดับบนลงล่าง (ไม่กองไว้ระดับเดียว) · ติดขอบเขตแล้วข้าม
+  for (let guard = 0; left !== 0 && guard < 2000; guard++) {
+    let moved = false;
+    for (let i = cm.length - 1; left !== 0 && i >= 0; i--) {
+      const d = left > 0 ? 1 : -1;
+      if (cm[i] + d > LEVEL_H_LIMIT[1] * 100 || cm[i] + d < LEVEL_H_LIMIT[0] * 100) continue;
+      cm[i] += d; left -= d; moved = true;
+    }
+    if (!moved) break;
+  }
+  const next = cm.map((x) => x / 100);
+  return next.every((x) => Math.abs(x - DEFAULT_LEVEL_H) < 1e-6) ? null : next;
+}
+/** หน่วยความยาวที่ผู้ใช้เลือกดู/กรอก (ในระบบเก็บเป็นเมตรเสมอ · เจ้าของเลือก 2026-12-07) · step = ปุ่ม −/+ ขยับทีละ (หน่วยนั้น) */
+export type LenUnit = "mm" | "cm" | "m";
+export const LEN_UNITS: Record<LenUnit, { f: number; label: string; step: number }> = {
+  mm: { f: 1000, label: "มม.", step: 10 }, cm: { f: 100, label: "ซม.", step: 5 }, m: { f: 1, label: "ม.", step: 0.1 },
+};
+export const isLenUnit = (v: unknown): v is LenUnit => v === "mm" || v === "cm" || v === "m";
+/** เมตร → ตัวเลขในหน่วยที่เลือก (ปัด 1 ซม. กันเศษทศนิยม) */
+export const toLenUnit = (m: number, u: LenUnit) => Math.round(Math.round(m * 100) * LEN_UNITS[u].f) / 100;
+/** ตัวเลขในหน่วยที่เลือก → เมตร (ปัด 1 ซม.) */
+export const fromLenUnit = (v: number, u: LenUnit) => Math.round((v / LEN_UNITS[u].f) * 100) / 100;
 /** ปรับรายการความสูงเมื่อเปลี่ยนจำนวนระดับ (ตัดบน / เติมบนด้วยค่าของระดับบนสุด) · ทุกระดับเท่าค่าเริ่ม = null */
 export function resizeLevelHeights(r: Pick<WhRack, "levels" | "level_heights">, levels: number): number[] | null {
   const cur = rackLevelHeights(r);

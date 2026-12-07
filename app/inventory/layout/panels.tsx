@@ -4,7 +4,7 @@
  * แผงข้างของหน้าผังคลัง 3D (/inventory/layout) — โหมด "ดูของ" กับ "จัดผัง" ตามระดับที่ดูอยู่ (สาขา / ตึก / ชั้น)
  * ทุกการแก้เรียกฟังก์ชันจาก page.tsx (ซึ่งบันทึกอัตโนมัติ + ย้อนกลับได้) — แผงนี้ไม่ยิง API เอง
  */
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
@@ -24,6 +24,7 @@ const HOME_SECS: JumpSection[] = [
   { id: "whs-trash", label: "ถังขยะ", tone: "slate" },
 ];
 import {
+  rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
@@ -172,10 +173,36 @@ function ZoneColorsCard({ stockZones, zoneColors, api }: { stockZones: WhStockZo
 }
 
 /** ช่องตัวเลขแก้แล้วกด Enter/คลิกออก ถึงบันทึก + ปุ่ม −/+ · ชี้ช่องแล้วหมุนลูกกลิ้ง = เพิ่ม/ลดทีละขั้น (Shift = ทีละ 10 ขั้น · เจ้าของขอ 2026-12-02) */
-function NumField({ label, value, step = 1, min, max, onCommit, unit }: { label: string; value: number; step?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
+/** หน่วยความยาวที่ผู้ใช้เลือก (มม./ซม./ม.) — warehouse-view ส่งค่าลงมา · จำต่อคน (useUserPref) */
+export const LenUnitCtx = createContext<{ unit: LenUnit; setUnit: (u: LenUnit) => void }>({ unit: "m", setUnit: () => {} });
+/** ปุ่มเลือกหน่วย มม. / ซม. / ม. (ใช้กับทุกช่องขนาดในหน้านี้ · เจ้าของเลือก 2026-12-07) */
+function SizeHead({ title = "ขนาด" }: { title?: string }) {
+  const { unit, setUnit } = useContext(LenUnitCtx);
+  return (
+    <div className="mt-1 flex items-center justify-between border-t border-slate-100 pt-2">
+      <span className="text-sm font-medium text-slate-700">{title}</span>
+      <span className="inline-flex overflow-hidden rounded-lg border border-slate-200 text-xs" role="group" aria-label="หน่วยความยาว">
+        {(Object.keys(LEN_UNITS) as LenUnit[]).map((u) => (
+          <button key={u} type="button" onClick={() => setUnit(u)} aria-pressed={unit === u}
+            className={`h-7 px-2 ${unit === u ? "bg-blue-50 font-medium text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{LEN_UNITS[u].label}</button>
+        ))}
+      </span>
+    </div>
+  );
+}
+/** ช่องความยาว: รับ/ส่งเป็นเมตร แต่โชว์/กรอกในหน่วยที่เลือก · พิมพ์เองละเอียด 1 ซม. · ปุ่ม −/+ ตามหน่วย (ม. stepM หรือ 0.1 · ซม. 5 · มม. 10) */
+function LenField({ label, value, min, max, onCommit, stepM }: { label: string; value: number; min: number; max: number; onCommit: (m: number) => void; stepM?: number }) {
+  const { unit } = useContext(LenUnitCtx);
+  const U = LEN_UNITS[unit];
+  const step = unit === "m" ? (stepM ?? U.step) : Math.max(U.step, Math.round((stepM ?? 0) * U.f));
+  return <NumField label={label} unit={U.label} value={toLenUnit(value, unit)} step={step} precision={0.01 * U.f} min={toLenUnit(min, unit)} max={toLenUnit(max, unit)} onCommit={(v) => onCommit(fromLenUnit(v, unit))} />;
+}
+/** precision = ปัดค่าที่พิมพ์เอง/กดปุ่ม (ไม่ใส่ = เท่ากับ step) · ช่องความยาวใช้ LenField (ละเอียด 1 ซม. ไม่ล็อกทีละ 0.5) */
+function NumField({ label, value, step = 1, precision, min, max, onCommit, unit }: { label: string; value: number; step?: number; precision?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
   const [txt, setTxt] = useState(String(value));
   useEffect(() => setTxt(String(value)), [value]);
-  const round = (v: number) => Math.round(Math.round(v / step) * step * 1000) / 1000;
+  const pr = precision ?? step;
+  const round = (v: number) => Math.round(Math.round(v / pr) * pr * 1000) / 1000;
   const commit = (v: number) => { const c = Math.min(max, Math.max(min, round(v))); setTxt(String(value)); if (c !== value) onCommit(c); };   // ถ้าระบบไม่รับ (เช่น ชนตึกอื่น) ช่องกลับเป็นค่าเดิม · รับแล้วค่าใหม่ตามมาเอง
   // ลูกกลิ้ง: ต้องผูกแบบ passive:false ถึงกันหน้าเลื่อนได้ · รวมหลายคลิกในช่วงสั้น ๆ แล้วบันทึกครั้งเดียว (ไม่ยิงบันทึกทุกคลิก)
   const wheelRef = useRef<HTMLInputElement>(null);
@@ -204,7 +231,7 @@ function NumField({ label, value, step = 1, min, max, onCommit, unit }: { label:
         <input ref={wheelRef} title="หมุนลูกกลิ้งเพื่อเพิ่ม/ลด (Shift = ทีละ 10)" className="h-8 w-16 rounded-lg border border-slate-200 px-1 text-center text-sm" inputMode="decimal" value={txt}
           onChange={(e) => setTxt(e.target.value)} onBlur={() => commit(Number(txt) || value)} onKeyDown={(e) => { if (e.key === "Enter") commit(Number(txt) || value); }} />
         <button type="button" className={`${btn} w-8 px-0`} onClick={() => commit(value + step)} aria-label={`เพิ่ม${label}`}><Icon name="plus" /></button>
-        {unit && <span className="w-4 text-xs text-slate-400">{unit}</span>}
+        {unit && <span className="min-w-4 text-xs text-slate-400">{unit}</span>}
       </span>
     </label>
   );
@@ -391,8 +418,9 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
           <TextField label="ชื่อตึก" value={b.name} onCommit={(v) => api.updateBuilding(b.id, { name: v })} />
         </div>
       )}
-      <NumField label="กว้าง" unit="ม." value={b.width} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { width: v })} />
-      <NumField label="ลึก" unit="ม." value={b.depth} step={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { depth: v })} />
+      <SizeHead />
+      <LenField label="กว้าง" value={b.width} stepM={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { width: v })} />
+      <LenField label="ลึก" value={b.depth} stepM={0.5} min={LIMITS.buildingSize[0]} max={LIMITS.buildingSize[1]} onCommit={(v) => api.updateBuilding(b.id, { depth: v })} />
       <p className="text-xs text-slate-500">ขนาดตึก = ขนาดพื้นของทุกชั้น · ย่อไม่ได้ถ้าชั้นวางจะล้นขอบ</p>
     </>
   );
@@ -437,8 +465,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         <div className={card}>
           <div className="text-sm font-semibold text-slate-800">สาขา</div>
           <TextField label="ชื่อสาขา" value={site.name} onCommit={(v) => api.updateSite({ name: v })} />
-          <NumField label="พื้นที่กว้าง" unit="ม." value={site.grid_w} step={1} min={LIMITS.siteSize[0]} max={LIMITS.siteSize[1]} onCommit={(v) => api.updateSite({ grid_w: v })} />
-          <NumField label="พื้นที่ลึก" unit="ม." value={site.grid_d} step={1} min={LIMITS.siteSize[0]} max={LIMITS.siteSize[1]} onCommit={(v) => api.updateSite({ grid_d: v })} />
+          <SizeHead title="ขนาดพื้นที่" />
+          <LenField label="พื้นที่กว้าง" value={site.grid_w} stepM={1} min={LIMITS.siteSize[0]} max={LIMITS.siteSize[1]} onCommit={(v) => api.updateSite({ grid_w: v })} />
+          <LenField label="พื้นที่ลึก" value={site.grid_d} stepM={1} min={LIMITS.siteSize[0]} max={LIMITS.siteSize[1]} onCommit={(v) => api.updateSite({ grid_d: v })} />
           <div className="mt-2 flex gap-2">
             <button type="button" className={`${btn} flex-1`} onClick={api.addSite}><Icon name="plus" />เพิ่มสาขา</button>
             <button type="button" className={`${btnDanger} flex-1`} onClick={api.deleteSite}><Icon name="trash" />ลบสาขานี้</button>
@@ -575,8 +604,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             {zone.kind === "lift" && zone.style !== "elevator" && (
               <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(zone.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>
             )}
-            <NumField label="กว้าง" unit="ม." value={zone.width} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
-            <NumField label="ลึก" unit="ม." value={zone.depth} step={snap} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
+            <SizeHead />
+            <LenField label="กว้าง" value={zone.width} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
+            <LenField label="ลึก" value={zone.depth} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
             <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · วงกลมเพื่อหมุน</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
               <button type="button" className={btn} onClick={() => api.rotateZone(zone.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>
@@ -644,6 +674,7 @@ function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
 }) {
   const [showHeights, setShowHeights] = useState(!!rack.level_heights);
   const heights = rackLevelHeights(rack);
+  const { unit: lenUnit } = useContext(LenUnitCtx);
   const setHeight = (i: number, v: number) => {
     const next = heights.map((h, j) => (j === i ? v : h));
     api.updateRack(rack.id, { level_heights: next.every((h) => Math.abs(h - DEFAULT_LEVEL_H) < 1e-6) ? null : next });
@@ -663,21 +694,31 @@ function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
       <Swatches value={rack.color ?? null} onPick={(c) => api.updateRack(rack.id, { color: c })} auto={{ label: "ตามโซน", color: stockZoneColor(zone, zoneColors) }} />
       <NumField label="ระดับ (ชั้นของชั้นวาง)" value={rack.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateRack(rack.id, { levels: v, level_heights: resizeLevelHeights(rack, v) })} />
       <NumField label="ช่องต่อระดับ" value={rack.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateRack(rack.id, { bins: v })} />
+      <SizeHead />
+      <LenField label="สูงรวม" value={rackTotalHeight(rack)} stepM={0.1} min={rackTotalLimit(rack.levels)[0]} max={rackTotalLimit(rack.levels)[1]} onCommit={(v) => api.updateRack(rack.id, { level_heights: levelHeightsForTotal(rack, v) })} />
+      <div className="flex flex-wrap items-center gap-1 pb-1">
+        <span className="text-[11px] text-slate-400">สำเร็จรูป</span>
+        {RACK_HEIGHT_PRESETS.filter((h) => h >= rackTotalLimit(rack.levels)[0] && h <= rackTotalLimit(rack.levels)[1]).map((h) => {
+          const on = Math.abs(rackTotalHeight(rack) - h) < 0.005;
+          return <button key={h} type="button" onClick={() => api.updateRack(rack.id, { level_heights: levelHeightsForTotal(rack, h) })}
+            className={`h-6 rounded-md border px-1.5 text-xs ${on ? "border-blue-400 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{toLenUnit(h, lenUnit)} {LEN_UNITS[lenUnit].label}</button>;
+        })}
+      </div>
       <button type="button" className="flex w-full items-center justify-between py-1 text-left text-sm text-slate-500" onClick={() => setShowHeights(!showHeights)}>
-        <span>ความสูงแต่ละระดับ {rack.level_heights ? "(ตั้งเอง)" : `(เท่ากัน ${DEFAULT_LEVEL_H} ม.)`}</span>
+        <span>ความสูงแต่ละระดับ {rack.level_heights ? "(ตั้งเอง)" : `(เท่ากัน ${toLenUnit(DEFAULT_LEVEL_H, lenUnit)} ${LEN_UNITS[lenUnit].label})`}</span>
         <Icon name={showHeights ? "chevron-up" : "chevron-down"} />
       </button>
       {showHeights && (
         <div className="mb-1 rounded-lg bg-slate-50 px-2 py-1">
           {heights.map((h, i) => heights.length - 1 - i).map((i) => (
-            <NumField key={i} label={`ระดับ ${i + 1}${i === 0 ? " (ล่าง)" : ""}`} unit="ม." value={heights[i]} step={0.05} min={LEVEL_H_LIMIT[0]} max={LEVEL_H_LIMIT[1]} onCommit={(v) => setHeight(i, v)} />
+            <LenField key={i} label={`ระดับ ${i + 1}${i === 0 ? " (ล่าง)" : ""}`} value={heights[i]} stepM={0.05} min={LEVEL_H_LIMIT[0]} max={LEVEL_H_LIMIT[1]} onCommit={(v) => setHeight(i, v)} />
           ))}
           {rack.level_heights && <button type="button" className="py-1 text-xs text-blue-700 underline" onClick={() => api.updateRack(rack.id, { level_heights: null })}>ให้ทุกระดับสูงเท่ากัน</button>}
         </div>
       )}
-      <NumField label="ยาว" unit="ม." value={rack.width} step={0.5} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { width: v })} />
-      <NumField label="ลึก" unit="ม." value={rack.depth} step={0.5} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { depth: v })} />
-      <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · วงกลมเพื่อหมุน</p>
+      <LenField label="ยาว" value={rack.width} stepM={0.1} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { width: v })} />
+      <LenField label="ลึก" value={rack.depth} stepM={0.1} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { depth: v })} />
+      <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · จุดบนสุด (เครื่องมือปรับขนาด S) ลากขึ้นลง = ปรับความสูง · สูงรวมเปลี่ยน = แบ่งให้แต่ละระดับตามสัดส่วนเดิม</p>
       <div className="mt-2 grid grid-cols-3 gap-2">
         <button type="button" className={btn} onClick={() => api.rotateRack(rack.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>
         <button type="button" className={btn} onClick={api.duplicate} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
@@ -699,7 +740,7 @@ function RowCard({ api, fromRack }: { api: EditApi; fromRack: string | null }) {
       <p className="text-xs text-slate-500">{fromRack ? `แบบเดียวกับ ${fromRack} · วางใกล้ตัวนี้` : "ชั้นวาง 3×1 ม. 4 ระดับ · วางที่ว่างแรก"}</p>
       <NumField label="ตัวต่อแถว" value={perRow} min={1} max={20} onCommit={setPerRow} />
       <NumField label="จำนวนแถว" value={rows} min={1} max={10} onCommit={setRows} />
-      <NumField label="ทางเดินระหว่างแถว" unit="ม." value={aisle} step={0.1} min={0} max={6} onCommit={(v) => setAisle(Math.round(v * 10) / 10)} />
+      <LenField label="ทางเดินระหว่างแถว" value={aisle} stepM={0.1} min={0} max={6} onCommit={(v) => setAisle(Math.round(v * 100) / 100)} />
       <button type="button" className={`${btn} mt-1 w-full`} onClick={() => api.addRow({ perRow, rows, aisle })}><Icon name="layout-list" />เพิ่ม {perRow * rows} ตัว</button>
     </div>
   );
@@ -778,19 +819,20 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
     <div className={card}>
       {head(`แก้${PART_KIND_LABEL[part.kind]}`)}
       <TextField label="ชื่อ/ป้าย (ไม่ใส่ก็ได้)" value={part.label || ""} maxLength={40} onCommit={(v) => api.updatePart(part.id, { label: v })} />
+      <SizeHead />
       {opening || part.kind === "wall" ? (
-        <NumField label={opening ? "กว้างช่อง" : "ยาว"} unit="ม." value={opening ? openingLen(part) : horiz ? part.width : part.depth} step={Math.min(snap, 0.1)} min={0.5} max={60}
+        <LenField label={opening ? "กว้างช่อง" : "ยาว"} value={opening ? openingLen(part) : horiz ? part.width : part.depth} stepM={Math.min(snap, 0.1)} min={0.5} max={60}
           onCommit={(v) => api.updatePart(part.id, horiz ? { width: v } : { depth: v })} />
       ) : (
         <>
-          <NumField label="กว้าง" unit="ม." value={part.width} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { width: v })} />
-          <NumField label="ลึก" unit="ม." value={part.depth} step={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { depth: v })} />
+          <LenField label="กว้าง" value={part.width} stepM={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { width: v })} />
+          <LenField label="ลึก" value={part.depth} stepM={0.1} min={0.2} max={60} onCommit={(v) => api.updatePart(part.id, { depth: v })} />
         </>
       )}
       {part.kind === "window" && (
         <>
-          <NumField label="ขอบล่างสูงจากพื้น" unit="ม." value={ov.sill} step={0.05} min={0} max={2.6} onCommit={(v) => api.updatePart(part.id, { sill_h: v, height: Math.min(ov.top - ov.sill, OPENING_MAX_TOP - v) }, "ปรับความสูงหน้าต่าง")} />
-          <NumField label="ความสูงหน้าต่าง" unit="ม." value={Math.round((ov.top - ov.sill) * 100) / 100} step={0.05} min={0.2} max={OPENING_MAX_TOP - ov.sill} onCommit={(v) => api.updatePart(part.id, { sill_h: ov.sill, height: v }, "ปรับความสูงหน้าต่าง")} />
+          <LenField label="ขอบล่างสูงจากพื้น" value={ov.sill} stepM={0.05} min={0} max={2.6} onCommit={(v) => api.updatePart(part.id, { sill_h: v, height: Math.min(ov.top - ov.sill, OPENING_MAX_TOP - v) }, "ปรับความสูงหน้าต่าง")} />
+          <LenField label="ความสูงหน้าต่าง" value={Math.round((ov.top - ov.sill) * 100) / 100} stepM={0.05} min={0.2} max={OPENING_MAX_TOP - ov.sill} onCommit={(v) => api.updatePart(part.id, { sill_h: ov.sill, height: v }, "ปรับความสูงหน้าต่าง")} />
           <div className="mt-1 flex flex-wrap gap-1">
             {WINDOW_PRESETS.map((pr) => (
               <button key={pr.key} type="button" className={`${btn} h-7 px-2 text-xs ${Math.abs(ov.sill - pr.sill) < 0.01 && Math.abs(ov.top - ov.sill - pr.h) < 0.01 ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`}
@@ -801,7 +843,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
         </>
       )}
       {part.kind === "door" && (
-        <NumField label="ความสูงประตู" unit="ม." value={ov.top} step={0.05} min={1.5} max={OPENING_MAX_TOP} onCommit={(v) => api.updatePart(part.id, { height: v }, "ปรับความสูงประตู")} />
+        <LenField label="ความสูงประตู" value={ov.top} stepM={0.05} min={1.5} max={OPENING_MAX_TOP} onCommit={(v) => api.updatePart(part.id, { height: v }, "ปรับความสูงประตู")} />
       )}
       {opening && !fullWalls && ov.top > 1.2 + 1e-6 && (
         <div className="mt-1 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
@@ -934,9 +976,10 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
       <div className="pt-1 text-sm text-slate-500">สี</div>
       <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: def.color }} />
-      <NumField label="กว้าง" unit="ม." value={item.width} step={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
-      <NumField label="ลึก" unit="ม." value={item.depth} step={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
-      <NumField label="สูง" unit="ม." value={item.height} step={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
+      <SizeHead />
+      <LenField label="กว้าง" value={item.width} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
+      <LenField label="ลึก" value={item.depth} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
+      <LenField label="สูง" value={item.height} stepM={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
       {storage && (
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
@@ -969,11 +1012,11 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
           </select>
         </label>
       )}
-      {def.wall && <NumField label="สูงจากพื้น" unit="ม." value={item.elev} step={0.05} min={0} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
+      {def.wall && <LenField label="สูงจากพื้น" value={item.elev} stepM={0.05} min={0} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
       {def.light && (
         <>
           <NumField label="กำลังไฟ" unit="วัตต์" value={item.watts ?? def.light.watts} step={1} min={1} max={2000} onCommit={(v) => api.updateItem(item.id, { watts: v }, "ตั้งวัตต์โคมไฟ")} />
-          <NumField label="ความสูงติดตั้ง" unit="ม." value={item.elev} step={0.1} min={1.5} max={15} onCommit={(v) => api.updateItem(item.id, { elev: v }, "ตั้งความสูงโคมไฟ")} />
+          <LenField label="ความสูงติดตั้ง" value={item.elev} stepM={0.1} min={1.5} max={15} onCommit={(v) => api.updateItem(item.id, { elev: v }, "ตั้งความสูงโคมไฟ")} />
           <label className="mt-1 block text-sm text-slate-500">สวิตช์ (เปิด-ปิดพร้อมกัน)
             <select className={`${input} mt-0.5`} value={item.light_zone ?? ""} onChange={(e) => api.updateItem(item.id, { light_zone: e.target.value === "__new" ? nextZoneName(zones) : e.target.value || null }, "ตั้งสวิตช์โคมไฟ")}>
               <option value="">— ไม่อยู่ในสวิตช์ไหน —</option>

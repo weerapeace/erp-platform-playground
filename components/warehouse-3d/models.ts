@@ -9,7 +9,7 @@
  */
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles } from "./engine";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -86,7 +86,7 @@ function countTintOf(o: Opts, holderId: string, level: number, bin: number): { c
 const zoneById = (o: Opts) => new Map(o.stockZones.map((z) => [z.id, z]));
 const dimmed = (o: Opts, r: WhRack) => !!o.zoneFilter && r.warehouse_id !== o.zoneFilter;
 /** ความสูงทั้งตัวของชั้นวาง (เมตร) */
-export const rackHeight = (r: WhRack) => BASE_H + rackLevelHeights(r).reduce((s, h) => s + h, 0) + PLATE;
+export const rackHeight = (r: WhRack) => rackTotalHeight(r);   // = ขาตั้ง (BASE_H) + ผลรวมระดับ + แผ่นบน (PLATE) · RACK_FRAME_H ใน lib
 const isPicked = (o: Opts, kind: string, id: string) => (o.selected?.kind === kind && o.selected.id === id) || !!o.multi?.includes(id);
 
 /** ภาพรวมทุกตึกในสาขา */
@@ -376,7 +376,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
     if (o.editable) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0 });
     if (o.editable && single && !o.noHandles && !r.parked && o.selected?.kind === "rack" && o.selected.id === r.id)
-      handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
+      handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5,
+        // จุดจับบนสุด: ลากขึ้นลงปรับความสูงรวม (เจ้าของเลือกข้อเสนอ 1 · 2026-12-07) — ใช้ตัวลากเดียวกับหน้าต่าง/ประตู
+        vert: { cx: r.pos_x + r.width / 2, cy: r.pos_y + r.depth / 2, sill: 0, top: H, canSill: false, minH: rackTotalLimit(r.levels)[0], maxTop: rackTotalLimit(r.levels)[1] } };
   }
   // พรีวิวเวอร์ชัน: ตัวที่จะเปลี่ยน/ได้คืน = กรอบส้ม · ตัวที่จะหายไป = แผ่นแดงจาง
   for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01, w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });

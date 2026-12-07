@@ -33,12 +33,12 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
-  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, findBinByCode, floorBinIndex,
+  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
 import { DraftBar, DraftEntry, ParkStrip } from "./draft-park";
-import { ViewPanel, EditPanel, BoxSearch, holdKey, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
+import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
@@ -357,6 +357,9 @@ export function WarehouseView() {
   const [lightOn, setLightOn] = useUserPref<boolean>("warehouse3d_light_on", false, (v) => (typeof v === "boolean" ? v : null));
   const [lightP, setLightP] = useUserPref<Omit<LightPrefs, "quality">>("warehouse3d_light", { hour: 19, month: new Date().getMonth() + 1, heat: true, luxMin: DEFAULT_LUX_MIN },
     (v) => { const o = v as Partial<LightPrefs> | null; return o && typeof o === "object" && typeof o.hour === "number" ? { hour: Math.min(23.5, Math.max(0, o.hour)), month: Math.min(12, Math.max(1, Number(o.month) || 1)), heat: o.heat !== false, luxMin: Math.min(500, Math.max(100, Number(o.luxMin) || DEFAULT_LUX_MIN)) } : null; });
+  // หน่วยความยาวในแผงจัดผัง (มม./ซม./ม.) จำต่อคน · ในระบบเก็บเป็นเมตรเสมอ (เจ้าของเลือก 2026-12-07)
+  const [lenUnit, setLenUnit] = useUserPref<LenUnit>("warehouse3d_len_unit", "m", (v) => (isLenUnit(v) ? v : null));
+  const lenCtx = useMemo(() => ({ unit: lenUnit, setUnit: setLenUnit }), [lenUnit, setLenUnit]);
   const [qualityPref, setQualityPref] = useUserPref<StageQuality | null>("warehouse3d_quality", null, (v) => (v === "low" || v === "mid" || v === "high" ? v : null));
   const [lightOffMap, setLightOffMap] = useUserPref<Record<string, string[]>>("warehouse3d_light_off", {}, (v) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string[]> : null));
   const [coarse, setCoarse] = useState(false);
@@ -2256,7 +2259,7 @@ export function WarehouseView() {
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
-                  onOpeningHeight={(id, sill, top) => { const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
+                  onOpeningHeight={(id, sill, top) => { const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   bottomBar={held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
@@ -2334,10 +2337,10 @@ export function WarehouseView() {
                       dark={dark} />;
                   })()}
                   {editable
-                    ? <EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
+                    ? <LenUnitCtx.Provider value={lenCtx}><EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
-                        boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)} />
+                        boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)} /></LenUnitCtx.Provider>
                     : <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
                         binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
