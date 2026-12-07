@@ -53,6 +53,7 @@ import { linkAlbumProduct, reorderAlbumsFlat, loadAlbumZipFiles, saveAlbumKeywor
 import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { fetchR2Blob } from "@/lib/r2-image";
+import { downloadBlob } from "@/lib/image-clipboard";
 import { createSubAlbum, deleteEmptyAlbum, ensureTodayAlbum, loadSamples, moveAlbumTo, movePhotosTo, moveToSheet, renameAlbum, reorderAlbums, reorderPhotos, restoreSample, saveAlbumNote, setAlbumBrand, trashSample, uploadSample } from "./api";
 
 /** ลากสลับลำดับ: ตำแหน่งที่ชี้บนรูป/การ์ด — ขอบซ้าย 30% = วางก่อน · ขอบขวา 30% = วางหลัง · กลาง = รวม/ย้ายเข้า (แบบเดิม) */
@@ -148,6 +149,7 @@ export function SampleImagesPage() {
   const [massOnly, setMassOnly] = useState(false);          // Mass: เฉพาะที่ยังไม่เชื่อม
   const [chipFor, setChipFor] = useState<SampleAlbum | null>(null);   // Mass: ติ๊ก SKU ลูกของอัลบั้มนี้
   const [organize, setOrganize] = useState(false);   // ⇆ จัดเรียง 2 ฝั่ง
+  const [savingOrig, setSavingOrig] = useState(false);   // ปุ่ม "ไฟล์ต้นฉบับ" ในป๊อปดูรูป
   const [viewAt, setViewAt] = useState(-1);   // ดูรูปใหญ่ (ImageLightbox) — ลำดับในรายการรูปที่เห็น
   const [paneL, setPaneL] = useState<string | null>(null);
   const [paneR, setPaneR] = useState<string | null>(null);
@@ -425,6 +427,14 @@ export function SampleImagesPage() {
   const trashCount = (photos ?? []).filter((p) => p.trashed).length;
   const selected = list.filter((p) => sel.has(p.id));
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  // โหลดไฟล์ตามที่เก็บไว้ ชื่อเดิม (ไม่แปลงเป็น JPG ใหม่) · ดึงจากตัวเสิร์ฟรูปตรง ไม่ผ่าน Vercel
+  const downloadOriginal = async (p: { r2_key: string; file_name: string }) => {
+    if (savingOrig) return;
+    setSavingOrig(true);
+    try { downloadBlob(await fetchR2Blob(sampleImgUrl(p.r2_key)), p.file_name || "sample.jpg"); }
+    catch (e) { pushToast("error", t(`โหลดไฟล์ไม่ได้ — ${(e as Error).message}`, `Download failed — ${(e as Error).message}`)); }
+    finally { setSavingOrig(false); }
+  };
   const allOn = list.length > 0 && list.every((p) => sel.has(p.id));
   // ลากกรอบจากที่ว่าง = เลือกหลายรูป + การ์ดอัลบั้มย่อย (เจ้าของขอ 2026-11-17 · ของกลาง lib/use-marquee-select) · id = "p:<รูป>" / "a:<อัลบั้ม>"
   const mq = useMarqueeSelect({
@@ -1099,7 +1109,7 @@ export function SampleImagesPage() {
                         const over = zone === "merge";
                         const idx = list.indexOf(p);
                         return (
-                          <SamplePhotoTile key={p.id} photo={p} on={on} onToggle={() => toggle(p.id)} faded={trashView} highlight={over} thumbW={thumbW(480)} onView={() => setViewAt(idx)} onKeyword={(k) => setQuery(k)}
+                          <SamplePhotoTile key={p.id} photo={p} on={on} onToggle={() => toggle(p.id)} faded={trashView} highlight={over} thumbW={thumbW(480)} onView={() => setViewAt(idx)} onKeyword={(k) => setQuery(k)} clickToView selecting={sel.size > 0}
                             extra={{ ...dragProps(() => photoDrag(p.id)), ...(trashView ? {} : photoDrop(p.id)), ...selAttr(`p:${p.id}`) }}>
                             {over && <span className="pointer-events-none absolute inset-x-1.5 top-1.5 rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-center text-[11px] text-white">{t("ปล่อย = รวมเป็นอัลบั้มใหม่", "Drop to make an album")}</span>}
                             {(zone === "before" || zone === "after") && <span aria-hidden className={`pointer-events-none absolute inset-y-1 z-10 w-1.5 rounded-full bg-violet-500 ${zone === "before" ? "left-0" : "right-0"}`} />}
@@ -1232,7 +1242,21 @@ export function SampleImagesPage() {
 
       {/* ดูรูปใหญ่: เลื่อนซ้าย/ขวา (ลูกศร · ปัดนิ้ว) · ซูม · แถบรูปเล็ก — ของกลาง ImageLightbox */}
       <ImageLightbox index={viewAt} onClose={() => setViewAt(-1)} onIndex={setViewAt} thumbnails
-        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key), thumbUrl: sampleImgUrl(p.r2_key, 240), label: p.file_name }))} />
+        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key), thumbUrl: sampleImgUrl(p.r2_key, 240), label: p.file_name }))}
+        footer={(i) => {
+          const p = list[i];
+          if (!p) return null;
+          const on = sel.has(p.id);
+          return (<>
+            <button type="button" onClick={() => toggle(p.id)} className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] ${on ? "bg-violet-600 text-white hover:bg-violet-700" : "bg-white/15 text-white hover:bg-white/30"}`}>
+              <Icon value="i:circle-check" />{on ? t(`เลือกแล้ว (${sel.size})`, `Selected (${sel.size})`) : t("เลือกรูปนี้", "Select this photo")}
+            </button>
+            <button type="button" onClick={() => void downloadOriginal(p)} disabled={savingOrig} title={t(`โหลดไฟล์ ${p.file_name} ตามที่เก็บไว้ (ไม่แปลงไฟล์)`, `Download ${p.file_name} as stored`)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-4 text-[13px] text-white hover:bg-white/30 disabled:opacity-50">
+              <Icon value="i:download" />{savingOrig ? t("กำลังโหลด…", "Downloading…") : t("ไฟล์ต้นฉบับ", "Original file")}
+            </button>
+          </>);
+        }} />
 
       {/* 🔗 ใส่ SKU แบบ Mass: แผงสินค้า + ติ๊ก SKU ลูก */}
       {massMode && !organize && (() => {
