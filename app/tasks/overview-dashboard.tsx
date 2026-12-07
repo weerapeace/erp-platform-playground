@@ -25,9 +25,8 @@ import { isOverdue, updateTask, bulkUpdateTasks, PRIORITY_META, priorityLabel, t
 import { matchMetric, type MetricDef } from "./metrics";
 import { MetricCardsManager } from "./metric-cards-manager";
 import { CAMPAIGN_STATUS } from "./campaigns/campaign-status";
-import { OverviewCustomizer, CARD_COLORS, hiddenCardsOf, hiddenShortcutsOf, SHORTCUT_LABELS, SHORTCUT_DEFAULT_ICONS, animIconOf, type ShortcutKey, type ShortcutAnim, heroStyle, pageStyle, fontStack, fontGoogleHref, OV_ZOOM, OV_DENSITY, type OverviewTheme, type CardKey, type CardTheme, type CardAlign, type KanbanView } from "./overview-customizer";
+import { CARD_COLORS, hiddenCardsOf, hiddenShortcutsOf, SHORTCUT_LABELS, SHORTCUT_DEFAULT_ICONS, animIconOf, type ShortcutKey, type ShortcutAnim, heroStyle, pageStyle, fontStack, fontGoogleHref, OV_ZOOM, OV_DENSITY, type OverviewTheme, type CardKey, type CardTheme, type CardAlign, type KanbanView } from "./overview-theme";
 import { DashboardPet, type PetAlertKind } from "./dashboard-pet";
-import { GifPokeModal } from "./gif-poke-modal";
 import { GifPokeLayer } from "./gif-poke-layer";
 import type { UserPickerValue } from "@/components/pickers";
 import { subStatusDot, subStatusLabel } from "./subtask-status";
@@ -37,6 +36,10 @@ import { WipCalendar } from "./wip-calendar";
 import { todayBangkok } from "@/lib/date";
 import dynamic from "next/dynamic";
 // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP) — โหลดเมื่อกด ＋
+// ⚡ ป๊อปส่ง GIF โหลดตอนกดเปิดครั้งแรก (ตรวจความเร็ว 2026-12-07)
+// ⚡ ป๊อปแต่งหน้าภาพรวม (~60KB) โหลดตอนกดแต่งหน้าครั้งแรก — ค่าธีมอยู่ ./overview-theme (ตรวจความเร็ว 2026-12-07)
+const OverviewCustomizer = dynamic(() => import("./overview-customizer").then((m) => m.OverviewCustomizer), { ssr: false });
+const GifPokeModal = dynamic(() => import("./gif-poke-modal").then((m) => m.GifPokeModal), { ssr: false });
 const OtherTaskCreateModal = dynamic(() => import("./other-task-create-modal").then((m) => m.OtherTaskCreateModal), { ssr: false });
 
 const CSTATUS = Object.fromEntries(CAMPAIGN_STATUS.map((s) => [s.value, s]));
@@ -110,7 +113,9 @@ export function OverviewDashboard({
 }) {
   const t = useT();
   const [customizing, setCustomizing] = useState(false);
+  const customizerSeen = useRef(false); if (customizing) customizerSeen.current = true;   // ⚡ โหลดป๊อปตอนเปิดครั้งแรก แล้วค้างไว้
   const [gifOpen, setGifOpen] = useState(false);
+  const gifSeen = useRef(false); if (gifOpen) gifSeen.current = true;   // ⚡ โหลดป๊อปตอนเปิดครั้งแรก แล้วค้างไว้
   const [otherOpen, setOtherOpen] = useState(false);   // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP)   // หน้าต่างส่ง GIF จิ้มเพื่อน
   const [gifReplyTo, setGifReplyTo] = useState<UserPickerValue | null>(null);   // ตอบกลับ → เติมผู้รับ
   const [metricsOpen, setMetricsOpen] = useState(false);
@@ -729,11 +734,11 @@ export function OverviewDashboard({
         )}
       </div>
 
-      <OverviewCustomizer open={customizing} theme={theme} canUpload={canUpload} isAdmin={isAdmin} onChange={onThemeChange} onClose={() => setCustomizing(false)} />
+      {customizerSeen.current && <OverviewCustomizer open={customizing} theme={theme} canUpload={canUpload} isAdmin={isAdmin} onChange={onThemeChange} onClose={() => setCustomizing(false)} />}
       <MetricCardsManager open={metricsOpen} metrics={metrics ?? []} onChange={onMetricsChange} onClose={() => setMetricsOpen(false)}
         typeOptions={typeOptions} brands={brands} statusOptions={statusOptions} priorityOptions={priorityOptions} />
       {/* ส่ง GIF จิ้มเพื่อน — หน้าต่างส่ง + ตัว GIF ที่คนอื่นส่งมาวิ่งบนจอ (คลิกตอบกลับ = เติมผู้รับ) */}
-      <GifPokeModal open={gifOpen} onClose={() => { setGifOpen(false); setGifReplyTo(null); }} isAdmin={isAdmin} prefillRecipient={gifReplyTo} />
+      {gifSeen.current && <GifPokeModal open={gifOpen} onClose={() => { setGifOpen(false); setGifReplyTo(null); }} isAdmin={isAdmin} prefillRecipient={gifReplyTo} />}
       <GifPokeLayer userId={userId ?? null} onReply={(p) => { setGifReplyTo({ id: p.from_user_id, code: null, name: p.from_name ?? "" }); setGifOpen(true); }} />
       </div>
     </div>

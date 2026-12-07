@@ -12,8 +12,10 @@ import { AssigneeAvatar } from "./assignee-avatar";
 import { updateSubtask, deleteSubtask, listSubtaskTypes, subtaskTypeHint, POST_TYPES, postTypeLabel, listContentTemplates, type CreativeSubtask, type SubtaskType, type SubtaskAssignee, type ContentItem } from "./data";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import type { PushToast } from "@/components/toast";
-import { ContentTemplateModal } from "./subtask-content-modals";
 import { Icon } from "@/components/icon";
+import dynamic from "next/dynamic";
+// ⚡ ป๊อปแม่แบบคอนเทนต์ โหลดตอนกดเปิด (ตรวจความเร็ว 2026-12-07)
+const ContentTemplateModal = dynamic(() => import("./subtask-content-modals").then((m) => m.ContentTemplateModal), { ssr: false });
 
 // ฟอร์มเพิ่มงานย่อย — เลือก "ชนิดงานย่อย" ก่อน (งานรูปภาพ/เขียนคำอธิบาย/ฯลฯ) → เพิ่ม 1 งานย่อยของชนิดนั้น (ค่าตั้งครบ) · หรือ "เพิ่มเอง" (ชื่อ+ผู้รับผิดชอบ)
 export function AddSubtaskForm({ onAdd, onAddType, pushToast }: {

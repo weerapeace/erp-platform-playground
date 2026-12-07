@@ -11,7 +11,9 @@
  */
 import { useMemo, useState } from "react";
 import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
-import { ParentSkuCreateModal } from "@/components/parent-sku-create-modal";
+import dynamic from "next/dynamic";
+// ⚡ ป๊อปสร้าง Parent โหลดตอนกดสร้าง (ตรวจความเร็ว 2026-12-07)
+const ParentSkuCreateModal = dynamic(() => import("@/components/parent-sku-create-modal").then((m) => m.ParentSkuCreateModal), { ssr: false });
 import { ConfirmDialog } from "@/components/modal";
 import { HoverImage } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";

@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { useT } from "@/components/i18n";
-import { CARD_COLORS } from "./overview-customizer";
+import { CARD_COLORS } from "./overview-theme";
 import { describeCond, type MetricDef, type MetricCond, type MetricDue } from "./metrics";
 import { BrandSelect } from "@/components/brand-select";
 import { Icon } from "@/components/icon";

@@ -19,9 +19,11 @@ import type { AssetSize } from "@/app/api/assets/shared";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import type { PushToast } from "@/components/toast";
 import { isSubDone, subStatusDot, subStatusLabel } from "./subtask-status";
-import { ContentDetailsModal, ContentSubmitModal } from "./subtask-content-modals";
 import { ReviseModal, EditSubtaskModal } from "./subtask-forms";
-import { SubmitWorkModal } from "./subtask-submit-modal";
+// ⚡ ป๊อปส่งงาน/คอนเทนต์ โหลดตอนกดเปิด (ตรวจความเร็ว 2026-12-07 · หน้า /tasks)
+const ContentDetailsModal = dynamic(() => import("./subtask-content-modals").then((m) => m.ContentDetailsModal), { ssr: false });
+const ContentSubmitModal = dynamic(() => import("./subtask-content-modals").then((m) => m.ContentSubmitModal), { ssr: false });
+const SubmitWorkModal = dynamic(() => import("./subtask-submit-modal").then((m) => m.SubmitWorkModal), { ssr: false });
 
 /** 🔁 ข้อมูลที่การ์ดงานย่อยต้องใช้ตัดสินว่าใช้โหมดใหม่ (แก้ที่สินค้า) ไหม + สินค้าของงาน */
 export type DirectCtx = { modeCfg: ProductModeCfg | null; taskType: string | null; taskCreatedAt: string | null; parents: TaskParentRef[]; skus: TaskSkuRef[]; onAddParent?: (p: ParentSkuPickerValue) => Promise<void> };

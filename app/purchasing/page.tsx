@@ -16,10 +16,12 @@ import { isChinaShop, type ShopCurrencyInfo } from "@/lib/po-currency";
 import { RejectedPanel } from "./orders/approval";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import { SkuFormModal } from "@/components/sku-form-modal";
-import { SkuWizard } from "@/app/master/skus/sku-wizard";
-import { SkuTagBrowser } from "@/components/sku-tag-browser";
 import nextDynamic from "next/dynamic";
+// ⚡ ป๊อป/แท็บที่ยังไม่ได้เปิด ไม่ต้องโหลดพร้อมหน้า (ตรวจความเร็ว 2026-12-07) — หน้าตา/การทำงานเหมือนเดิม
+const SkuFormModal = nextDynamic(() => import("@/components/sku-form-modal").then((m) => m.SkuFormModal), { ssr: false });
+const SkuWizard = nextDynamic(() => import("@/app/master/skus/sku-wizard").then((m) => m.SkuWizard), { ssr: false });
+const SkuTagBrowser = nextDynamic(() => import("@/components/sku-tag-browser").then((m) => m.SkuTagBrowser), { ssr: false });
+const PoDetailModal = nextDynamic(() => import("@/components/po-detail-modal").then((m) => m.PoDetailModal), { ssr: false });
 import type { PrCreateItem } from "@/components/pr-create-modal";
 // แท็บ "แผงผ้า" — ของกลาง SwatchBrowser (โหมดเลือกใส่ตะกร้า) โหลดเมื่อเปิดแท็บเท่านั้น
 const SwatchBrowser = nextDynamic(() => import("@/components/sku-swatch-browser").then((m) => m.SwatchBrowser), { ssr: false });
@@ -35,7 +37,6 @@ import type { PurchaseNeedRow, PurchaseNeedMo } from "@/app/api/mo/purchase-need
 import { MoShortageList, useMoShortage, shortMos, ceil2, oddMos, type MoPick } from "@/components/mo-shortage-picker";
 import { HoverImage } from "@/components/hover-image";
 import type { MoMaterialStatus, MoMaterialStatusResult, MatPurchaseLink } from "@/app/api/mo/material-status/route";
-import { PoDetailModal } from "@/components/po-detail-modal";
 import { ReceiveLineModal, type ReceiveLine } from "@/components/receive-line-modal";
 import { StockMovementHistory } from "@/components/stock-movement-history";
 import type { MoListItem } from "@/app/api/mo/route";
@@ -191,6 +192,8 @@ export default function PurchasingShopPage() {
   // ฟอร์มเพิ่ม/แก้ไขสินค้า (SKU) แบบ popup — initial/copyFromCode ใช้ตอน "คัดลอกสินค้า"
   const [skuForm, setSkuForm] = useState<{ mode: "create" | "edit"; id?: string; initial?: Record<string, unknown>; copyFromCode?: string } | null>(null);
   const [skuWizard, setSkuWizard] = useState(false);      // Wizard เพิ่ม SKU (ของกลาง — ตัวเดียวกับหน้า SKU)
+  const skuWizardSeen = useRef(false);                     // ⚡ โหลด Wizard ครั้งแรกตอนกดเปิด แล้วค้างไว้ (ร่างไม่หายตอนปิด-เปิด)
+  if (skuWizard) skuWizardSeen.current = true;
   // ตัวเลือกสินค้าที่จะคัดลอก (เลือกจากรายการในหน้านี้)
   const [copyPickerOpen, setCopyPickerOpen] = useState(false);
   const [copyQuery, setCopyQuery] = useState("");
@@ -1623,8 +1626,8 @@ export default function PurchasingShopPage() {
 
       {/* เพิ่มสินค้าใหม่ (SKU) — ใช้ Wizard ของกลาง (ตัวเดียวกับหน้า /master/skus): เลือกประเภท+ตัวช่วยรหัส
           สร้างเสร็จ → รีเฟรชการ์ด แล้วผู้ใช้กดการ์ดใส่ตะกร้าได้ */}
-      <SkuWizard open={skuWizard} onClose={() => setSkuWizard(false)}
-        onCreated={() => { setSkuWizard(false); setPage(0); void fetchCards(0); }} />
+      {skuWizardSeen.current && <SkuWizard open={skuWizard} onClose={() => setSkuWizard(false)}
+        onCreated={() => { setSkuWizard(false); setPage(0); void fetchCards(0); }} />}
 
       {/* แก้ไข/คัดลอกสินค้า (SKU) — ยังใช้ฟอร์มเดิม (Wizard ยังไม่รองรับแก้ไข/คัดลอก) */}
       {skuForm && (

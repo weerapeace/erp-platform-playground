@@ -28,7 +28,7 @@ import { TaskCard as CardBody, cardGapPx, coverKey, type CardExtra } from "./tas
 export { coverKey, cardGapPx };
 import type { KanbanTheme, KanbanGroupBy, StatusColorMap, AnimTheme, WipGroup } from "./overview-customizer";
 import { dueDiffDays } from "./task-card";
-import { ovStatusBg } from "./overview-customizer";
+import { ovStatusBg } from "./overview-theme";
 
 const NONE = "__none__";
 

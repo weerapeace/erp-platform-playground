@@ -69,7 +69,7 @@ import type { DesignSheetLinkedSku } from "@/app/api/design-sheets/[id]/route";
 import dynamic from "next/dynamic";
 import { DblClickToEdit } from "@/components/dbl-click-edit";
 import { DriveUploadBox } from "@/components/drive-upload-box";
-import { PartsCartModal, type SkuCartEntry } from "@/components/parts-cart-modal";
+import type { SkuCartEntry } from "@/components/parts-cart-modal";
 import { applyCartToLines, type CartEntry } from "@/lib/parts-cart";
 import { fetchSheetDriveFolder, startSheetDriveUpload } from "@/lib/design-sheet-drive-client";
 // แผงใบนำเสนอ A4 — โหลดเฉพาะตอนกด (ไม่ถ่วงป๊อปอัป)
@@ -103,6 +103,7 @@ const BomToCostWizard = dynamic(() => import("./bom-to-cost-wizard").then((m) =>
 const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
 const WorkflowStatusManager = dynamic(() => import("@/components/workflow-status-manager").then((m) => m.WorkflowStatusManager), { ssr: false });
 const BrandCanvasRefs = dynamic(() => import("./brand-canvas-refs").then((m) => m.BrandCanvasRefs), { ssr: false });
+const PartsCartModal = dynamic(() => import("@/components/parts-cart-modal").then((m) => m.PartsCartModal), { ssr: false });   // ⚡ ตะกร้าอะไหล่ โหลดตอนกดเปิด (ตรวจความเร็ว 2026-12-07)
 // 🧩 จัดการอะไหล่ (ตีราคา): ร่าง → ผูกของจริง · ./parts-manager
 const PartsManagerModal = dynamic(() => import("./parts-manager").then((m) => m.PartsManagerModal), { ssr: false });
 const PatternTicketLinks = dynamic(() => import("@/components/pattern-ticket-links").then((m) => m.PatternTicketLinks), { ssr: false });

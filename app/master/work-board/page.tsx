@@ -82,7 +82,8 @@ import { useScanGun } from "@/components/scan-input/use-scan-gun";
 import { parseScanned } from "@/lib/scan-code";
 import { DispatchLines, dispLinesCheck, type DispLine } from "./dispatch-lines";
 import type { Assignee } from "@/app/api/mo/assignees/route";
-import { DeskStaffPanel } from "./desk-staff-panel";
+// ⚡ แผงจัดช่างประจำโต๊ะ (เปิดจากป๊อปจัดโต๊ะ/จ่ายงาน) โหลดตอนใช้ (ตรวจความเร็ว 2026-12-07)
+const DeskStaffPanel = dynamicImport(() => import("./desk-staff-panel").then((m) => m.DeskStaffPanel), { ssr: false });
 import { CrewPick, crewFields, crewList, crewIdsOf, lastCrewIds } from "./crew-pick";
 import { DispatchDatePick } from "./dispatch-date-pick";
 import type { LaborRate } from "@/app/api/bom/labor-rates/route";

@@ -8,7 +8,9 @@ import { apiFetch } from "@/lib/api";
 import { withImageWidth } from "@/lib/r2-image";
 import { uploadGalleryFile } from "@/lib/gallery-upload";
 import { useUploadResize } from "@/components/upload-resize";
-import { AssetPicker } from "@/components/asset-picker";
+import dynamic from "next/dynamic";
+// ⚡ ตัวเลือกจากคลังกลาง (~38KB) โหลดตอนกดปุ่ม "คลัง" ครั้งแรก — ไม่ถ่วงทุกหน้าที่มีช่องรูป (ตรวจความเร็ว 2026-12-07)
+const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 import { ConfirmDialog } from "@/components/modal";
 import { useAuth } from "@/components/auth";
 import { canDeleteAttachment } from "@/lib/attachment-delete-perm";
@@ -107,6 +109,8 @@ export function ImageManager({
   const maxSizeMb = Math.round((maxSizeBytes / 1024 / 1024) * 10) / 10;
   const atMaxItems = maxItems > 0 && items.length >= maxItems;
   const [pickerOpen, setPickerOpen] = useState(false);   // เลือกไฟล์จากคลังกลาง
+  const pickerSeen = useRef(false);                      // ⚡ โหลดตัวเลือกคลังครั้งแรกตอนกดเปิด แล้วค้างไว้ (2026-12-07)
+  if (pickerOpen) pickerSeen.current = true;
   // 🗑 ปุ่มลบ/ล้างทั้งหมด เฉพาะคนที่ลบได้จริง (กฎเดียวกับ DB — lib/attachment-delete-perm) · เดิมปุ่มขึ้นแต่กดแล้วขึ้น "ไม่มีสิทธิ์"
   const { can } = useAuth();
   const canDelete = !readonly && canDeleteAttachment(can, entityType);
@@ -471,7 +475,7 @@ export function ImageManager({
         </>
       )}
 
-      {!readonly && (
+      {!readonly && pickerSeen.current && (
         <AssetPicker open={pickerOpen} onClose={() => setPickerOpen(false)} multiple
           typeFilter={imageOnly ? "image" : undefined}
           title="เลือกไฟล์จากคลังกลาง"

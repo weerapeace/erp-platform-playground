@@ -43,7 +43,7 @@ import { OverviewDashboard } from "./overview-dashboard";
 import { ConnectionError } from "@/components/connection-error";
 import { BgJobsDock } from "@/components/bg-jobs-dock";
 import { arrangeMySubtasks, loadMySubView, DEFAULT_MYSUB_VIEW, type MySubView } from "./my-subtasks-view";
-import { DEFAULT_THEME, mergeTheme, type OverviewTheme } from "./overview-customizer";
+import { DEFAULT_THEME, mergeTheme, type OverviewTheme } from "./overview-theme";
 import { type MetricDef } from "./metrics";
 import { taskTypeLabel } from "./use-options";
 import { TaskTypeChip } from "./task-type-chip";
