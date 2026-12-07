@@ -408,7 +408,7 @@ export async function undoDocChange(ctx: AiConnectCtx, action: string, id: strin
     if (cur.status !== "draft") return { ok: false, note: `it is no longer a draft (${String(cur.status)}) — change it in the ERP` };
     const rpc = rpcAsUser(ctx.admin, ctx.user.id);
     if (action === "ai_connect.doc_create") {
-      const { error } = await rpc("erp_playground_quote_transition", { p_id: id, p_action: "cancel", p_actor: ctx.user.name, p_reason: "undo (Claude)" });
+      const { error } = await rpc("erp_playground_quote_transition", { p_id: id, p_action: "cancel", p_actor: ctx.user.name, p_reason: `undo (${viaLabel(ctx.token.client)})` });
       return error ? { ok: false, note: error.message } : { ok: true, note: "draft quotation cancelled (kept in the ERP)" };
     }
     const header = (before.header && typeof before.header === "object" ? before.header : {}) as Record<string, unknown>;
@@ -424,7 +424,7 @@ export async function undoDocChange(ctx: AiConnectCtx, action: string, id: strin
   if (action === "ai_connect.doc_create") {
     const { error } = await ctx.admin.from("purchase_orders_v2").update({ status: "cancelled" }).eq("id", id).eq("status", PO_DRAFT);
     if (error) return { ok: false, note: error.message };
-    await writeAudit(ctx.admin, { action: "cancel", entityType: "purchase_orders_v2", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { po_no: cur.po_no, reason: "undo (Claude)", changes: { status: { old: PO_DRAFT, new: "cancelled" } } } });
+    await writeAudit(ctx.admin, { action: "cancel", entityType: "purchase_orders_v2", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { po_no: cur.po_no, reason: `undo (${viaLabel(ctx.token.client)})`, via: viaLabel(ctx.token.client), changes: { status: { old: PO_DRAFT, new: "cancelled" } } } });
     return { ok: true, note: "draft PO cancelled (kept in the ERP)" };
   }
   const header = (before.header && typeof before.header === "object" ? before.header : {}) as Record<string, unknown>;

@@ -204,7 +204,7 @@ export async function undoSkuAdd(ctx: AiConnectCtx, m: Record<string, unknown>):
   if (!ids.length) return { ok: false, note: "nothing to undo" };
   const { error } = await ctx.admin.from("skus_v2").update({ is_active: false, updated_at: new Date().toISOString() }).in("id", ids);
   if (error) return { ok: false, note: "couldn't switch the SKUs off" };
-  await writeAudit(ctx.admin, { action: "update", entityType: "skus_v2", entityId: ids[0], actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via: "ai_connect undo_last", skus: m.skus, changes: { is_active: { old: true, new: false } } } });
+  await writeAudit(ctx.admin, { action: "update", entityType: "skus_v2", entityId: ids[0], actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), skus: m.skus, changes: { is_active: { old: true, new: false } } } });
   return { ok: true, note: `${ids.length} SKU(s) switched off (restorable on the SKU page)` };
 }
 
@@ -262,7 +262,7 @@ export async function undoSkuRename(ctx: AiConnectCtx, id: string | null, m: Rec
   if ((taken ?? []).length) return { ok: false, note: `${oldCode} is now used by another SKU` };
   const { error } = await ctx.admin.from("skus_v2").update({ code: oldCode, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) return { ok: false, note: "couldn't restore the code" };
-  await writeAudit(ctx.admin, { action: "update", entityType: "skus_v2", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via: "ai_connect undo_last", changes: { code: { old: m.new_code, new: oldCode } } } });
+  await writeAudit(ctx.admin, { action: "update", entityType: "skus_v2", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), changes: { code: { old: m.new_code, new: oldCode } } } });
   return { ok: true, note: `code back to ${oldCode}` };
 }
 

@@ -1,0 +1,887 @@
+{
+ "_note": "สัญญาชื่อ+พารามิเตอร์เครื่องมือ MCP (ห้ามแก้มือ) — อัปเดตด้วย npm run mcp:contract · เทสต์ lib/__tests__/mcp-tool-contract.test.ts",
+ "tools": {
+  "add_note": {
+   "params": [
+    "confirm",
+    "target",
+    "text"
+   ],
+   "required": [
+    "target",
+    "text"
+   ],
+   "enums": {}
+  },
+  "add_skus": {
+   "params": [
+    "confirm",
+    "product",
+    "skus"
+   ],
+   "required": [
+    "product",
+    "skus"
+   ],
+   "enums": {}
+  },
+  "add_subtask": {
+   "params": [
+    "assignee",
+    "confirm",
+    "task",
+    "title"
+   ],
+   "required": [
+    "task",
+    "title"
+   ],
+   "enums": {}
+  },
+  "bom_draft": {
+   "params": [
+    "base_product",
+    "changes",
+    "confirm",
+    "items",
+    "note",
+    "op",
+    "product"
+   ],
+   "required": [
+    "op"
+   ],
+   "enums": {
+    "op": [
+     "search",
+     "submit",
+     "view"
+    ]
+   }
+  },
+  "cancel_social_post": {
+   "params": [
+    "confirm",
+    "content",
+    "platform"
+   ],
+   "required": [
+    "content"
+   ],
+   "enums": {
+    "platform": [
+     "facebook",
+     "instagram"
+    ]
+   }
+  },
+  "change_task_status": {
+   "params": [
+    "close_open_subtasks",
+    "comment",
+    "confirm",
+    "task",
+    "to"
+   ],
+   "required": [
+    "task",
+    "to"
+   ],
+   "enums": {}
+  },
+  "check_shop_prices": {
+   "params": [
+    "product"
+   ],
+   "required": [
+    "product"
+   ],
+   "enums": {}
+  },
+  "create_content_album": {
+   "params": [
+    "brand",
+    "confirm",
+    "content_type",
+    "description",
+    "due_date",
+    "name",
+    "platforms",
+    "product"
+   ],
+   "required": [
+    "product"
+   ],
+   "enums": {}
+  },
+  "create_content_post": {
+   "params": [
+    "album",
+    "album_files",
+    "brand",
+    "brief",
+    "captions",
+    "confirm",
+    "note",
+    "platforms",
+    "products",
+    "scheduled_at",
+    "status",
+    "title",
+    "undo"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "create_plan_task": {
+   "params": [
+    "campaign_date",
+    "confirm",
+    "job",
+    "undo"
+   ],
+   "required": [
+    "campaign_date",
+    "job"
+   ],
+   "enums": {}
+  },
+  "create_product_draft": {
+   "params": [
+    "as_draft",
+    "brand",
+    "central_category",
+    "code",
+    "confirm",
+    "name_en",
+    "name_th",
+    "note",
+    "skus",
+    "task"
+   ],
+   "required": [
+    "code",
+    "name_th"
+   ],
+   "enums": {}
+  },
+  "create_task": {
+   "params": [
+    "assignees",
+    "brand",
+    "confirm",
+    "description",
+    "due_date",
+    "priority",
+    "products",
+    "task_type",
+    "template",
+    "title"
+   ],
+   "required": [
+    "title"
+   ],
+   "enums": {
+    "priority": [
+     "high",
+     "low",
+     "normal",
+     "urgent"
+    ]
+   }
+  },
+  "daily_briefing": {
+   "params": [],
+   "required": [],
+   "enums": {}
+  },
+  "department_summary": {
+   "params": [
+    "department",
+    "rows"
+   ],
+   "required": [
+    "department"
+   ],
+   "enums": {}
+  },
+  "describe_fields": {
+   "params": [
+    "product"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "edit_listing_draft": {
+   "params": [
+    "attrs",
+    "brand",
+    "category",
+    "confirm",
+    "description",
+    "highlights",
+    "product",
+    "shop",
+    "title",
+    "weight_kg"
+   ],
+   "required": [
+    "product",
+    "shop"
+   ],
+   "enums": {}
+  },
+  "find_partners": {
+   "params": [
+    "include_archived",
+    "query",
+    "role"
+   ],
+   "required": [
+    "query"
+   ],
+   "enums": {
+    "role": [
+     "customer",
+     "supplier"
+    ]
+   }
+  },
+  "find_products": {
+   "params": [
+    "brand",
+    "limit",
+    "missing_description_only",
+    "query"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "forget": {
+   "params": [
+    "confirm",
+    "id",
+    "query"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "get_content_album_images": {
+   "params": [
+    "album",
+    "max",
+    "offset",
+    "picked_only"
+   ],
+   "required": [
+    "album"
+   ],
+   "enums": {}
+  },
+  "get_design_sheet": {
+   "params": [
+    "sheet",
+    "with_images"
+   ],
+   "required": [
+    "sheet"
+   ],
+   "enums": {}
+  },
+  "get_field_options": {
+   "params": [
+    "field",
+    "query"
+   ],
+   "required": [
+    "field"
+   ],
+   "enums": {
+    "field": [
+     "category",
+     "collection",
+     "engrave_mode",
+     "parcel_size",
+     "platform_category",
+     "size_description",
+     "special_description",
+     "warranty"
+    ]
+   }
+  },
+  "get_product": {
+   "params": [
+    "code",
+    "id"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "get_product_images": {
+   "params": [
+    "id",
+    "kinds",
+    "max",
+    "offset"
+   ],
+   "required": [
+    "id"
+   ],
+   "enums": {
+    "kinds": [
+     "cover",
+     "desc",
+     "gallery",
+     "sku"
+    ]
+   }
+  },
+  "get_task_readiness": {
+   "params": [
+    "task"
+   ],
+   "required": [
+    "task"
+   ],
+   "enums": {}
+  },
+  "get_trend": {
+   "params": [
+    "trend"
+   ],
+   "required": [
+    "trend"
+   ],
+   "enums": {}
+  },
+  "link_design_sheet_album": {
+   "params": [
+    "album",
+    "confirm",
+    "op",
+    "sheet"
+   ],
+   "required": [
+    "album",
+    "op",
+    "sheet"
+   ],
+   "enums": {
+    "op": [
+     "link",
+     "unlink"
+    ]
+   }
+  },
+  "list_content_albums": {
+   "params": [
+    "brand",
+    "limit",
+    "search"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_content_calendar": {
+   "params": [
+    "brand",
+    "from",
+    "limit",
+    "platform",
+    "to"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_content_missing_captions": {
+   "params": [
+    "brand",
+    "include_posts",
+    "limit",
+    "platform"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_content_plan": {
+   "params": [
+    "from",
+    "to"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_design_sheets": {
+   "params": [
+    "brand",
+    "include_finished",
+    "limit",
+    "overdue_only",
+    "search",
+    "status"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "listed_stock": {
+   "params": [
+    "brand",
+    "confirm",
+    "op",
+    "product",
+    "qty",
+    "shop",
+    "skus",
+    "target"
+   ],
+   "required": [
+    "op"
+   ],
+   "enums": {
+    "op": [
+     "buffer",
+     "set",
+     "view"
+    ]
+   }
+  },
+  "listing_draft_fields": {
+   "params": [
+    "product",
+    "shop"
+   ],
+   "required": [
+    "product",
+    "shop"
+   ],
+   "enums": {}
+  },
+  "listing_status": {
+   "params": [
+    "product",
+    "shops"
+   ],
+   "required": [
+    "product"
+   ],
+   "enums": {}
+  },
+  "list_material_shortages": {
+   "params": [
+    "critical_only",
+    "limit",
+    "search"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_my_drafts": {
+   "params": [
+    "status"
+   ],
+   "required": [],
+   "enums": {
+    "status": [
+     "all",
+     "open"
+    ]
+   }
+  },
+  "list_page_items": {
+   "params": [
+    "limit",
+    "no_due_only",
+    "overdue_only",
+    "owner",
+    "page",
+    "status"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "list_tasks": {
+   "params": [
+    "brand",
+    "limit",
+    "scope"
+   ],
+   "required": [],
+   "enums": {
+    "scope": [
+     "in_progress",
+     "mine",
+     "wip"
+    ]
+   }
+  },
+  "list_trends": {
+   "params": [
+    "include_expired",
+    "limit",
+    "search"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "manage_product_images": {
+   "params": [
+    "album",
+    "as_cover",
+    "confirm",
+    "files",
+    "from",
+    "image",
+    "images",
+    "op",
+    "order",
+    "product",
+    "sheet",
+    "sku",
+    "target",
+    "urls"
+   ],
+   "required": [
+    "op",
+    "product"
+   ],
+   "enums": {
+    "op": [
+     "add",
+     "copy_to_sku",
+     "list",
+     "remove",
+     "reorder",
+     "set_cover"
+    ],
+    "from": [
+     "album",
+     "design_sheet",
+     "url"
+    ]
+   }
+  },
+  "open_dashboard": {
+   "params": [
+    "department",
+    "group_by",
+    "overdue_only"
+   ],
+   "required": [
+    "department"
+   ],
+   "enums": {
+    "group_by": [
+     "brand",
+     "owner",
+     "status"
+    ]
+   }
+  },
+  "prepare_listing": {
+   "params": [
+    "brand",
+    "confirm",
+    "only_not_listed",
+    "overwrite",
+    "price_pct",
+    "products",
+    "shops",
+    "texts"
+   ],
+   "required": [
+    "shops"
+   ],
+   "enums": {}
+  },
+  "prepare_social_post": {
+   "params": [
+    "content",
+    "platforms",
+    "when"
+   ],
+   "required": [
+    "content"
+   ],
+   "enums": {
+    "platforms": [
+     "facebook",
+     "instagram"
+    ]
+   }
+  },
+  "publish_listing": {
+   "params": [
+    "confirm",
+    "confirm_phrase",
+    "display",
+    "products",
+    "shop",
+    "stock"
+   ],
+   "required": [
+    "products",
+    "shop"
+   ],
+   "enums": {
+    "display": [
+     "hide",
+     "onsale"
+    ]
+   }
+  },
+  "remember": {
+   "params": [
+    "confirm",
+    "scope",
+    "text"
+   ],
+   "required": [
+    "text"
+   ],
+   "enums": {
+    "scope": [
+     "mine",
+     "team"
+    ]
+   }
+  },
+  "rename_sku_code": {
+   "params": [
+    "confirm",
+    "new_code",
+    "sku"
+   ],
+   "required": [
+    "new_code",
+    "sku"
+   ],
+   "enums": {}
+  },
+  "save_content_caption": {
+   "params": [
+    "caption",
+    "confirm",
+    "hashtags",
+    "items",
+    "only",
+    "platform",
+    "target"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "save_partner": {
+   "params": [
+    "archive",
+    "confirm",
+    "fields",
+    "partner",
+    "restore"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "save_po_draft": {
+   "params": [
+    "confirm",
+    "currency",
+    "expected_date",
+    "lines",
+    "note",
+    "order_date",
+    "po",
+    "supplier",
+    "vat_included",
+    "vat_rate"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "save_product_fields": {
+   "params": [
+    "accept_price_warnings",
+    "fields",
+    "id",
+    "skus",
+    "task",
+    "user_confirmed"
+   ],
+   "required": [
+    "id",
+    "user_confirmed"
+   ],
+   "enums": {}
+  },
+  "save_product_text": {
+   "params": [
+    "fields",
+    "id",
+    "meanings",
+    "note",
+    "user_confirmed"
+   ],
+   "required": [
+    "fields",
+    "id",
+    "user_confirmed"
+   ],
+   "enums": {}
+  },
+  "save_quotation_draft": {
+   "params": [
+    "confirm",
+    "customer",
+    "discount_pct",
+    "lines",
+    "note",
+    "quotation",
+    "quote_date",
+    "shipping_fee",
+    "valid_until",
+    "vat_included",
+    "vat_rate"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "search_erp": {
+   "params": [
+    "query"
+   ],
+   "required": [
+    "query"
+   ],
+   "enums": {}
+  },
+  "search_files": {
+   "params": [
+    "limit",
+    "query",
+    "sources"
+   ],
+   "required": [
+    "query"
+   ],
+   "enums": {}
+  },
+  "send_to_me": {
+   "params": [
+    "links",
+    "text",
+    "title"
+   ],
+   "required": [
+    "title"
+   ],
+   "enums": {}
+  },
+  "social_posts_today": {
+   "params": [],
+   "required": [],
+   "enums": {}
+  },
+  "start_job": {
+   "params": [
+    "code",
+    "id",
+    "job"
+   ],
+   "required": [
+    "job"
+   ],
+   "enums": {}
+  },
+  "undo_create_task": {
+   "params": [
+    "task"
+   ],
+   "required": [
+    "task"
+   ],
+   "enums": {}
+  },
+  "undo_last": {
+   "params": [
+    "confirm"
+   ],
+   "required": [],
+   "enums": {}
+  },
+  "update_content_album": {
+   "params": [
+    "album",
+    "confirm",
+    "fields"
+   ],
+   "required": [
+    "album",
+    "fields"
+   ],
+   "enums": {}
+  },
+  "update_content_post": {
+   "params": [
+    "confirm",
+    "fields",
+    "post"
+   ],
+   "required": [
+    "fields",
+    "post"
+   ],
+   "enums": {}
+  },
+  "update_design_sheet": {
+   "params": [
+    "confirm",
+    "fields",
+    "sheet"
+   ],
+   "required": [
+    "fields",
+    "sheet"
+   ],
+   "enums": {}
+  },
+  "update_listed_product": {
+   "params": [
+    "confirm",
+    "parts",
+    "product",
+    "shop"
+   ],
+   "required": [
+    "product"
+   ],
+   "enums": {
+    "parts": [
+     "desc_images",
+     "description",
+     "images",
+     "price",
+     "title"
+    ]
+   }
+  },
+  "update_task": {
+   "params": [
+    "confirm",
+    "description",
+    "due_date",
+    "products_add",
+    "products_remove",
+    "task",
+    "title"
+   ],
+   "required": [
+    "task"
+   ],
+   "enums": {}
+  },
+  "whoami": {
+   "params": [],
+   "required": [],
+   "enums": {}
+  }
+ }
+}

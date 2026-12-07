@@ -15,6 +15,7 @@
     "parts:scan": "node scripts/shared-parts-scan.mjs",
     "test": "vitest",
     "test:run": "vitest run",
+    "mcp:contract": "cross-env UPDATE_MCP_CONTRACT=1 vitest run lib/__tests__/mcp-tool-contract.test.ts",
     "test:coverage": "vitest run --coverage",
     "cf:build": "npx @opennextjs/cloudflare@latest build",
     "cf:preview": "npx @opennextjs/cloudflare@latest preview",

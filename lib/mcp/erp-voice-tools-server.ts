@@ -12,7 +12,8 @@
  */
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
-import type { AiConnectCtx } from "@/lib/ai-connect-server";
+import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
+import { UNDO_ACTIONS_LIMITED } from "@/lib/mcp/tool-access";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { globalSearch } from "@/lib/global-search-server";
 import { searchAssetIndex } from "@/lib/asset-search-server";
@@ -103,14 +104,14 @@ export const VOICE_TOOLS = [
   {
     name: "undo_last",
     title: "Undo what I just did ('ย้อนเมื่อกี้')",
-    description: "Undo the most recent change THIS user made through Claude in the last 3 hours: a product save (all fields of that save), a draft, a created task, a note or a sub-task. Call without confirm first — it says what would be undone; read that to the user; call again with confirm=true after a yes.",
+    description: "Undo the most recent change THIS user made through the ERP AI connection (any AI app) in the last 3 hours: a product save (all fields of that save), a draft, a created task, a note or a sub-task. Call without confirm first — it says what would be undone; read that to the user; call again with confirm=true after a yes.",
     inputSchema: { type: "object", properties: { confirm: { type: "boolean" } }, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
   {
     name: "remember",
     title: "Remember something for this user ('จำไว้ว่า…')",
-    description: "Save a short fact the user asks you to remember (e.g. 'จำไว้ว่า Eva ดูแลแบรนด์ JEAN10') into the ERP assistant memory — shared by Claude, the ERP mic and LINE, shown on the user's 'ผู้ช่วยของฉัน' page. whoami.memories returns them next time. Write it as one short sentence the user would recognise later (their language). Call WITHOUT confirm first (it reads it back), then confirm=true after a yes. scope='team' = everyone sees it (only for users allowed to manage). undo_last removes it.",
+    description: "Save a short fact the user asks you to remember (e.g. 'จำไว้ว่า Eva ดูแลแบรนด์ JEAN10') into the ERP assistant memory — shared by every AI app connected to the ERP, the ERP mic and LINE, shown on the user's 'ผู้ช่วยของฉัน' page. whoami.memories returns them next time. Write it as one short sentence the user would recognise later (their language). Call WITHOUT confirm first (it reads it back), then confirm=true after a yes. scope='team' = everyone sees it (only for users allowed to manage). undo_last removes it.",
     inputSchema: { type: "object", properties: { text: { type: "string" }, scope: { type: "string", enum: ["mine", "team"] }, confirm: { type: "boolean" } }, required: ["text"], additionalProperties: false },
     annotations: { readOnlyHint: false },
   },
@@ -261,7 +262,7 @@ async function addNote(ctx: AiConnectCtx, args: Record<string, unknown>): Promis
   }
   await writeAudit(ctx.admin, {
     action: "ai_connect.note", entityType: tg.kind === "task" ? "creative_task" : "design_sheet", entityId: tg.id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { kind: tg.kind, comment_id: commentId, target: tg.code, body: text.slice(0, 200), changes: { comment: { old: null, new: text.slice(0, 200) } } },
+    metadata: { kind: tg.kind, comment_id: commentId, target: tg.code, body: text.slice(0, 200), via: viaLabel(ctx.token.client), changes: { comment: { old: null, new: text.slice(0, 200) } } },
   });
   const url = tg.kind === "task" ? link(`/tasks?task=${tg.id}`) : link(`/master/design-sheets?open=${tg.id}`);
   return json({ say: T(ctx, `จดใน ${tg.code} แล้วครับ`, `Noted on ${tg.code}.`), result: "saved", target: tg.code, erp_link: url, undo: "undo_last removes it." });
@@ -292,7 +293,7 @@ async function addSubtask(ctx: AiConnectCtx, args: Record<string, unknown>): Pro
   if (person) await setSubtaskAssignees(ctx.admin, sid, [person.id]);
   await writeAudit(ctx.admin, {
     action: "ai_connect.subtask", entityType: "creative_task", entityId: tg.id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { subtask_id: sid, target: tg.code, title, changes: { subtask: { old: null, new: title } } },
+    metadata: { subtask_id: sid, target: tg.code, title, via: viaLabel(ctx.token.client), changes: { subtask: { old: null, new: title } } },
   });
   return json({ say: T(ctx, `เพิ่มงานย่อยใน ${tg.code} แล้วครับ`, `Sub-task added to ${tg.code}.`), result: "saved", erp_link: link(`/tasks?task=${tg.id}`), undo: "undo_last removes it." });
 }
@@ -311,6 +312,8 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   const restoredRounds = new Set(rows.filter((r) => r.action === "version_restore").map((r) => String(r.metadata?.round_id ?? "")));
   const pick = rows.find((r) => {
     if (undone.has(r.id)) return false;
+    // แอปที่ถูกจำกัด (ไม่ใช่ "เต็ม") ย้อนได้แค่ร่าง/ความจำ — ไม่ไปย้อนงานจริงที่แอปอื่นทำ (lib/mcp/tool-access)
+    if (ctx.clientPolicy !== "full" && !UNDO_ACTIONS_LIMITED.includes(r.action)) return false;
     if (r.action === "update") return r.entity_type === "parent_skus_v2" && r.metadata?.source === "ai_connect" && !!r.metadata?.round && !restoredRounds.has(String(r.metadata.round));
     return ["ai_draft.create", "ai_connect.product_create", "ai_connect.task_create", "ai_connect.task_update", "ai_connect.task_status", "ai_connect.note", "ai_connect.subtask", "ai_connect.remember", "ai_connect.forget", "ai_connect.listing_prepare", "ai_connect.listing_publish", "ai_connect.listing_update", "ai_connect.sku_add", "ai_connect.sku_rename", "ai_connect.images", "ai_connect.partner_create", "ai_connect.partner_update", "ai_connect.content_edit", "ai_connect.doc_create", "ai_connect.doc_edit", "ai_connect.stock_set", "ai_connect.stock_buffer"].includes(r.action);
   });
@@ -394,7 +397,7 @@ async function undoLast(ctx: AiConnectCtx, confirm: boolean): Promise<Result> {
   }
   if (ok) await writeAudit(ctx.admin, {
     action: "ai_connect.undo", entityType: pick.entity_type ?? "ai_connect", entityId: pick.entity_id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { undo_of: pick.id, undone_action: pick.action, note, changes: { undone: { old: pick.action, new: null } } },
+    metadata: { undo_of: pick.id, undone_action: pick.action, note, via: viaLabel(ctx.token.client), changes: { undone: { old: pick.action, new: null } } },
   });
   return ok ? json({ say: T(ctx, `ย้อน${desc}แล้วครับ`, `Undone: ${desc}.`), result: "undone", note }) : err(`Couldn't undo: ${note}`);
 }
@@ -417,13 +420,13 @@ async function sendToMe(ctx: AiConnectCtx, args: Record<string, unknown>): Promi
   if (!ok) {
     if (await bellAllowed(ctx.admin, "ai_connect.send_to_me")) {
       const { error } = await ctx.admin.from("erp_notifications").insert({
-        user_id: ctx.user.id, event_type: "ai_connect.send_to_me", title: `Claude: ${title}`, body: text.slice(0, 1000),
+        user_id: ctx.user.id, event_type: "ai_connect.send_to_me", title: `${viaLabel(ctx.token.client)}: ${title}`, body: text.slice(0, 1000),
         link_url: links[0]?.startsWith(appBaseUrl()) ? links[0].slice(appBaseUrl().length) : "/account/ai-connect", entity_type: "ai_connect", priority: "normal",
       });
       ok = !error;
     }
   }
-  await writeAudit(ctx.admin, { action: "ai_connect.send_to_me", entityType: "ai_connect", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via, ok, title, links: links.length } });
+  await writeAudit(ctx.admin, { action: "ai_connect.send_to_me", entityType: "ai_connect", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { via, ai_client: viaLabel(ctx.token.client), ok, title, links: links.length } });
   if (!ok) return err("Couldn't send it. Tell the user to open the ERP instead.");
   return json({
     say: via === "line" ? T(ctx, "ส่งเข้าไลน์แล้วครับ", "Sent to your LINE.") : T(ctx, "ส่งเข้ากระดิ่งใน ERP แล้วครับ (บัญชียังไม่ได้ผูกไลน์)", "Sent to your ERP bell (your account isn't linked to LINE yet)."),
@@ -443,7 +446,7 @@ async function rememberTool(ctx: AiConnectCtx, args: Record<string, unknown>): P
   }
   const r = await addMemory(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, { text, scope: team ? "team" : "mine", source: "claude", canTeam: ctx.can(TEAM_MEMORY_PERM) });
   if (!r.ok) return err(r.error);
-  await writeAudit(ctx.admin, { action: "ai_connect.remember", entityType: "erp_assistant_memories", entityId: r.data.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: r.data.id, text: r.data.text, scope: r.data.scope } });
+  await writeAudit(ctx.admin, { action: "ai_connect.remember", entityType: "erp_assistant_memories", entityId: r.data.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: r.data.id, text: r.data.text, scope: r.data.scope, via: viaLabel(ctx.token.client) } });
   return json({ say: T(ctx, "จำไว้แล้วครับ", "Got it — remembered."), result: "saved", memory: r.data.text, page: link("/account/assistant"), undo: "undo_last removes it." });
 }
 
@@ -467,6 +470,6 @@ async function forgetTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pro
   if (args.confirm !== true) return json({ say: T(ctx, `จะลืมเรื่อง "${h.text}" ยืนยันไหมครับ`, `I'll forget "${h.text}". OK?`), would_forget: h.text, id: h.id, next: "Call again with id and confirm=true after a yes." });
   const r = await setMemoryState(ctx.admin, { id: ctx.user.id, name: ctx.user.name }, h.id, "archive", canTeam);
   if (!r.ok) return err(r.error);
-  await writeAudit(ctx.admin, { action: "ai_connect.forget", entityType: "erp_assistant_memories", entityId: h.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: h.id, text: h.text } });
+  await writeAudit(ctx.admin, { action: "ai_connect.forget", entityType: "erp_assistant_memories", entityId: h.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { memory_id: h.id, text: h.text, via: viaLabel(ctx.token.client) } });
   return json({ say: T(ctx, "ลืมแล้วครับ (กู้คืนได้ในถังขยะ)", "Forgotten (restorable from the trash)."), result: "forgotten", undo: "undo_last brings it back." });
 }

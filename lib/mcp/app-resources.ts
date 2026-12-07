@@ -12,7 +12,7 @@ import { PHOTO_GALLERY_HTML, PHOTO_GALLERY_URI } from "@/lib/mcp/photo-gallery-v
 const IMG_WORKER = (process.env.IMG_WORKER_URL ?? "https://erp-img.weerapeace.workers.dev").trim().replace(/\/+$/, "");
 
 const APPS = [
-  { uri: JOB_CHECKLIST_URI, name: "job-checklist", title: "ERP job checklist", description: "Tick which fields Claude should fill for an ERP job (start_job).", html: JOB_CHECKLIST_HTML, images: false },
+  { uri: JOB_CHECKLIST_URI, name: "job-checklist", title: "ERP job checklist", description: "Tick which fields the AI should fill for an ERP job (start_job).", html: JOB_CHECKLIST_HTML, images: false },
   { uri: PHOTO_GALLERY_URI, name: "photo-gallery", title: "ERP photo gallery", description: "Photos of a product / design sheet / Content album, grouped by kind, tap to enlarge.", html: PHOTO_GALLERY_HTML, images: true },
 ];
 

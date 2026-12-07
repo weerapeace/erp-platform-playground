@@ -12,8 +12,8 @@ import { loadUserAccess, type CanFn } from "@/lib/menu-pages-server";
 import { hitRateLimit } from "@/lib/rate-limit";
 import {
   AI_CONNECT_SETTINGS_KEY, DEFAULT_TOKEN_DAYS, MAX_TOKENS_PER_USER, RATE_PER_MIN, TOKEN_PREFIX,
-  effectiveMode, isTokenShape, normalizeSettings, tokenHint, userLang,
-  type AiConnectClient, type AiConnectLang, type AiConnectMode, type AiConnectScope, type AiConnectSettings,
+  clientPolicyOf, effectiveMode, isTokenShape, normalizeSettings, tokenHint, userLang,
+  type AiConnectClient, type AiConnectClientPolicy, type AiConnectLang, type AiConnectMode, type AiConnectScope, type AiConnectSettings,
 } from "@/lib/ai-connect";
 import { isAccessTokenShape } from "@/lib/ai-connect-oauth";
 
@@ -79,6 +79,8 @@ export type AiConnectCtx = {
   user: { id: string; name: string; role: string };
   can: CanFn; isAdmin: boolean;
   mode: AiConnectMode; lang: AiConnectLang;
+  /** ระดับของแอป AI นี้ (ตั้งในหน้า /account/ai-connect › ตั้งค่าแอดมิน) — runTool ตัดเครื่องมือตามนี้ (lib/mcp/tool-access) */
+  clientPolicy: AiConnectClientPolicy;
 };
 export type AuthFail = { ok: false; status: 401 | 403 | 429 | 503; message: string };
 
@@ -88,7 +90,7 @@ export async function authenticateAiConnect(request: Request): Promise<{ ok: tru
   // รับ 2 แบบ: รหัสส่วนตัว erp_pat_ (รอบ 1) · กุญแจจากการล็อกอิน erp_oat_ (รอบ 2 — แอป Claude/Claude Code/Codex · lib/ai-connect-oauth-server)
   const oauth = isAccessTokenShape(token);
   if (!token || (!oauth && !isTokenShape(token)))
-    return { ok: false, status: 401, message: "ต้องเชื่อมต่อด้วยบัญชี ERP หรือใส่รหัสส่วนตัว (erp_pat_…) — ดูวิธีที่หน้า เชื่อมต่อ Claude/Codex (/account/ai-connect)" };
+    return { ok: false, status: 401, message: "ต้องเชื่อมต่อด้วยบัญชี ERP หรือใส่รหัสส่วนตัว (erp_pat_…) — ดูวิธีที่หน้า เชื่อมต่อ AI (/account/ai-connect)" };
   const admin = supabaseAdmin();
   const { data: row, error } = await admin.from("erp_api_tokens")
     .select("id, user_id, name, client, scope, expires_at, revoked_at, last_used_at, use_count")
@@ -96,7 +98,7 @@ export async function authenticateAiConnect(request: Request): Promise<{ ok: tru
   if (error) return { ok: false, status: 503, message: "ระบบตรวจรหัสใช้ไม่ได้ชั่วคราว ลองใหม่อีกครั้ง" };
   const t = row as (TokenRow & { use_count: number }) | null;
   if (!t) return { ok: false, status: 401, message: oauth ? "กุญแจนี้ใช้ไม่ได้แล้ว — แอปจะต่ออายุเอง หรือกดเชื่อมต่อใหม่" : "รหัสนี้ไม่ถูกต้อง หรือถูกลบไปแล้ว" };
-  if (t.revoked_at) return { ok: false, status: 401, message: oauth ? "การเชื่อมต่อนี้ถูกเพิกถอนแล้ว — กดเชื่อมต่อใหม่ในแอป Claude" : "รหัสนี้ถูกเพิกถอนแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
+  if (t.revoked_at) return { ok: false, status: 401, message: oauth ? "การเชื่อมต่อนี้ถูกเพิกถอนแล้ว — กดเชื่อมต่อใหม่ในแอป AI ที่ใช้" : "รหัสนี้ถูกเพิกถอนแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
   // กุญแจล็อกอินหมดอายุทุก 1 ชม. → ตอบ 401 แล้วแอปต่ออายุเอง (ไม่ต้องให้ผู้ใช้ทำอะไร)
   if (t.expires_at && Date.parse(t.expires_at) < Date.now())
     return { ok: false, status: 401, message: oauth ? "กุญแจหมดอายุ — แอปจะต่ออายุเอง" : "รหัสนี้หมดอายุแล้ว — สร้างรหัสใหม่ที่ /account/ai-connect" };
@@ -115,8 +117,10 @@ export async function authenticateAiConnect(request: Request): Promise<{ ok: tru
   ]);
   const p = (prof ?? {}) as { display_name?: string | null; username?: string | null; role?: string | null };
   const role = p.role ?? "viewer";
-  const mode = effectiveMode(settings, { id: t.user_id, role }, (k) => access.can(k), t.scope);
-  if (mode === "off") return { ok: false, status: 403, message: "บัญชีนี้ยังไม่ได้เปิดให้ใช้ Claude/Codex — ขอผู้ดูแลเปิดที่หน้า เชื่อมต่อ Claude/Codex" };
+  const clientPolicy = clientPolicyOf(settings, t.client);
+  if (clientPolicy === "off") return { ok: false, status: 403, message: `ผู้ดูแลปิดการใช้ ${viaLabel(t.client)} กับ ERP ไว้ — เปิดได้ที่หน้า เชื่อมต่อ AI (/account/ai-connect) ส่วนตั้งค่าแอดมิน` };
+  const mode = effectiveMode(settings, { id: t.user_id, role }, (k) => access.can(k), t.scope, t.client);
+  if (mode === "off") return { ok: false, status: 403, message: "บัญชีนี้ยังไม่ได้เปิดให้ใช้ AI ภายนอก — ขอผู้ดูแลเปิดที่หน้า เชื่อมต่อ AI (/account/ai-connect)" };
 
   // จดว่าใช้ล่าสุดเมื่อไร (ไม่ถี่กว่า 1 นาที · ไม่ขวางคำขอ)
   if (!t.last_used_at || Date.now() - Date.parse(t.last_used_at) > 60_000) {
@@ -129,13 +133,13 @@ export async function authenticateAiConnect(request: Request): Promise<{ ok: tru
       admin,
       token: { id: t.id, name: t.name, client: t.client, scope: t.scope },
       user: { id: t.user_id, name: p.display_name || p.username || "ผู้ใช้", role },
-      can: access.can, isAdmin: access.isAdmin, mode, lang: userLang(settings, t.user_id),
+      can: access.can, isAdmin: access.isAdmin, mode, lang: userLang(settings, t.user_id), clientPolicy,
     },
   };
 }
 
 /** ระดับ + ภาษา ของผู้ใช้ที่ล็อกอินผ่านเบราว์เซอร์ (หน้า /account/ai-connect) */
-export async function myAiConnectState(userId: string): Promise<{ mode: AiConnectMode; lang: AiConnectLang; role: string; canManage: boolean }> {
+export async function myAiConnectState(userId: string): Promise<{ mode: AiConnectMode; lang: AiConnectLang; role: string; canManage: boolean; clients: Record<AiConnectClient, AiConnectClientPolicy> }> {
   const admin = supabaseAdmin();
   const [access, settings, { data: prof }] = await Promise.all([
     loadUserAccess(userId), loadAiConnectSettings(admin),
@@ -145,6 +149,7 @@ export async function myAiConnectState(userId: string): Promise<{ mode: AiConnec
   return {
     mode: access.active ? effectiveMode(settings, { id: userId, role }, (k) => access.can(k)) : "off",
     lang: userLang(settings, userId), role, canManage: access.can("ai_connect.manage"),
+    clients: settings.clients,   // ระดับต่อแอปที่ผู้ดูแลตั้ง (ป้ายในแท็บวิธีเพิ่มแอป · ข้อเสนอ 3)
   };
 }
 

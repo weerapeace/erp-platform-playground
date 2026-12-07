@@ -52,7 +52,7 @@ function T(th,en){return data&&data.lang==="th"?th:en}
 function render(){var el=document.getElementById("app");if(!data)return;
  var groups=data.groups||[],items=data.items;
  var html='<div class="h">'+esc(data.product.code||"")+' · '+esc(data.job.name)+'</div>'
- +'<div class="s">'+esc(T("ติ๊กช่องที่จะให้ Claude ทำรอบนี้ · ","Tick the fields Claude should do this time · "))+esc(data.overwrite_label)+(data.theme?' · Theme: '+esc(data.theme):'')+(data.applied&&data.applied.length?' · '+esc(data.applied.join(", ")):'')+'</div>';
+ +'<div class="s">'+esc(T("ติ๊กช่องที่จะให้ AI ทำรอบนี้ · ","Tick the fields the AI should do this time · "))+esc(data.overwrite_label)+(data.theme?' · Theme: '+esc(data.theme):'')+(data.applied&&data.applied.length?' · '+esc(data.applied.join(", ")):'')+'</div>';
  var hidden=[];
  groups.forEach(function(g){var rows=items.filter(function(it){return it.group===g.key&&it.action!=="skip"});
   items.filter(function(it){return it.group===g.key&&it.action==="skip"}).forEach(function(it){hidden.push(it)});
@@ -63,7 +63,7 @@ function render(){var el=document.getElementById("app");if(!data)return;
   hidden.forEach(function(it){html+='<label class="r off"><input type="checkbox" data-k="'+esc(it.key)+'"'+(sent?" disabled":"")+'><span>'+esc(it.label)+'</span><span class="n">'+esc(it.note)+'</span></label>'});html+='</details>'}
  var n=count();
  html+='<div class="f"><span class="s" id="cnt"></span><button id="go" class="p"'+(sent||!n?" disabled":"")+'>'+esc(sent?T("ส่งแล้ว","Sent"):T("เริ่มทำ ","Start ")+n+T(" ช่อง"," fields"))+'</button></div>';
- if(sent)html+='<div class="note">'+esc(T("ส่งรายการให้ Claude แล้ว — ดูพรีวิวในแชตก่อนบันทึก","Sent to Claude — check the preview in the chat before saving"))+'</div>';
+ if(sent)html+='<div class="note">'+esc(T("ส่งรายการให้ AI แล้ว — ดูพรีวิวในแชตก่อนบันทึก","Sent to the AI — check the preview in the chat before saving"))+'</div>';
  el.innerHTML=html;
  el.querySelectorAll("input[data-k]").forEach(function(c){c.addEventListener("change",function(){var it=items.find(function(x){return x.key===c.getAttribute("data-k")});if(it)it.checked=c.checked;var b=document.getElementById("go");var k=count();b.disabled=!k;b.textContent=T("เริ่มทำ ","Start ")+k+T(" ช่อง"," fields")})});
  el.querySelectorAll("a[data-all]").forEach(function(a){a.addEventListener("click",function(){var g=a.getAttribute("data-all");items.forEach(function(it){if(it.group===g&&it.action!=="skip")it.checked=true});render()})});

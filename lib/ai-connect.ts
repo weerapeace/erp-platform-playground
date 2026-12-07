@@ -37,10 +37,37 @@ export const AI_CONNECT_CLIENTS: { key: AiConnectClient; label: string }[] = [
   { key: "other", label: "อื่น ๆ" },
 ];
 
+/**
+ * ระดับต่อ "แอป AI" (สเปกภาคผนวก 2 · เจ้าของเลือก 2026-12-07: ChatGPT เริ่มที่อ่าน + ร่าง จนกว่าจะลองครบ)
+ *   full  = ตามระดับของคน (ไม่ตัดเพิ่ม) · draft = อ่าน + ร่าง (งานที่ต้องมีคนตรวจก่อนมีผล) · read = อ่านอย่างเดียว · off = ใช้ไม่ได้
+ *   ตัดสินที่ประตู ERP ทุกครั้งที่เรียก (lib/mcp/tool-access + runTool) — AI เปลี่ยนเองไม่ได้
+ */
+export type AiConnectClientPolicy = "full" | "draft" | "read" | "off";
+export const AI_CONNECT_CLIENT_POLICIES: { key: AiConnectClientPolicy; th: string; en: string; hint: string }[] = [
+  { key: "full", th: "เต็ม", en: "Full", hint: "ทำได้เท่าที่ระดับและสิทธิ์ของคนนั้นอนุญาต" },
+  { key: "draft", th: "อ่าน + ร่าง", en: "Read + drafts", hint: "อ่านได้ทุกอย่าง · บันทึกได้แค่งานที่ต้องมีคนตรวจก่อนมีผล (ร่าง)" },
+  { key: "read", th: "อ่านอย่างเดียว", en: "Read only", hint: "ดู/ค้นได้ · บันทึกอะไรไม่ได้" },
+  { key: "off", th: "ปิด", en: "Off", hint: "แอปนี้เรียก ERP ไม่ได้เลย" },
+];
+/** ค่าเริ่มต้น: ChatGPT = อ่าน + ร่าง จนกว่าเจ้าของจะสลับเป็นเต็ม · ตัวอื่นเต็ม (พฤติกรรมเดิม) */
+export const DEFAULT_CLIENT_POLICIES: Record<AiConnectClient, AiConnectClientPolicy> = {
+  claude_code: "full", codex: "full", claude_app: "full", chatgpt: "draft", other: "full",
+};
+const CLIENT_POLICY_SET = new Set<AiConnectClientPolicy>(["full", "draft", "read", "off"]);
+export const isClientPolicy = (v: unknown): v is AiConnectClientPolicy => typeof v === "string" && CLIENT_POLICY_SET.has(v as AiConnectClientPolicy);
+export const clientPolicyLabel = (p: AiConnectClientPolicy, lang: "th" | "en" = "th"): string => {
+  const x = AI_CONNECT_CLIENT_POLICIES.find((c) => c.key === p);
+  return x ? (lang === "th" ? x.th : x.en) : p;
+};
+
 /** ui_config key ที่เก็บการตั้งค่า (ไม่ทำตารางใหม่) */
 export const AI_CONNECT_SETTINGS_KEY = "ai_connect_settings";
 export type AiConnectUserSetting = { mode?: AiConnectMode; lang?: AiConnectLang };
-export type AiConnectSettings = { roles: Record<string, AiConnectMode>; users: Record<string, AiConnectUserSetting> };
+export type AiConnectSettings = {
+  roles: Record<string, AiConnectMode>; users: Record<string, AiConnectUserSetting>;
+  /** ระดับต่อแอป AI (ไม่มีในค่าที่เก็บ = ค่าเริ่มต้น DEFAULT_CLIENT_POLICIES) */
+  clients: Record<AiConnectClient, AiConnectClientPolicy>;
+};
 
 /** ค่าเริ่มต้นตามที่เจ้าของเลือก — แอดมิน/ผู้จัดการ บันทึกตรง · ตำแหน่งอื่นที่แก้สินค้าได้ = ร่าง · ผู้ชม = อ่าน */
 export const DEFAULT_ROLE_MODES: Record<string, AiConnectMode> = {
@@ -54,7 +81,7 @@ export const isMode = (v: unknown): v is AiConnectMode => typeof v === "string" 
 export const isLang = (v: unknown): v is AiConnectLang => v === "th" || v === "en" || v === "my";
 
 export function normalizeSettings(raw: unknown): AiConnectSettings {
-  const r = (raw && typeof raw === "object" ? raw : {}) as { roles?: unknown; users?: unknown };
+  const r = (raw && typeof raw === "object" ? raw : {}) as { roles?: unknown; users?: unknown; clients?: unknown };
   const roles: Record<string, AiConnectMode> = { ...DEFAULT_ROLE_MODES };
   if (r.roles && typeof r.roles === "object")
     for (const [k, v] of Object.entries(r.roles as Record<string, unknown>)) if (isMode(v)) roles[k] = v;
@@ -67,27 +94,41 @@ export function normalizeSettings(raw: unknown): AiConnectSettings {
       if (isLang(o.lang)) u.lang = o.lang;
       if (u.mode || u.lang) users[id] = u;
     }
-  return { roles, users };
+  const clients: Record<AiConnectClient, AiConnectClientPolicy> = { ...DEFAULT_CLIENT_POLICIES };
+  if (r.clients && typeof r.clients === "object")
+    for (const [k, v] of Object.entries(r.clients as Record<string, unknown>)) if (k in clients && isClientPolicy(v)) clients[k as AiConnectClient] = v;
+  return { roles, users, clients };
+}
+/** ระดับของแอป AI หนึ่งตัว (ไม่รู้จัก/ไม่ส่ง = เต็ม เหมือนเดิม) */
+export function clientPolicyOf(settings: Pick<AiConnectSettings, "clients"> | null | undefined, client: AiConnectClient | null | undefined): AiConnectClientPolicy {
+  if (!client) return "full";
+  return settings?.clients?.[client] ?? DEFAULT_CLIENT_POLICIES[client] ?? "full";
 }
 
 const RANK: Record<AiConnectMode, number> = { off: 0, read: 1, draft: 2, direct: 3 };
 const minMode = (a: AiConnectMode, b: AiConnectMode): AiConnectMode => (RANK[a] <= RANK[b] ? a : b);
 
 /**
- * ระดับที่ใช้จริงของคนหนึ่ง = ค่ารายคน (ถ้ามี) ไม่งั้นตามตำแหน่ง → ตัดลงตามสิทธิ์จริง → ตัดลงตามขอบเขตรหัส
+ * ระดับที่ใช้จริงของคนหนึ่ง = ค่ารายคน (ถ้ามี) ไม่งั้นตามตำแหน่ง → ตัดลงตามสิทธิ์จริง → ตัดลงตามขอบเขตรหัส → ตัดลงตามระดับของแอป AI
  *   ไม่มี products.view = ปิด · ไม่มี products.edit = อ่านอย่างเดียว · รหัสแบบ read = อ่านอย่างเดียว
+ *   แอป draft = ไม่เกินร่าง · แอป read = อ่านอย่างเดียว · แอป off = ปิด (ไม่ส่ง client = ไม่ตัด เช่นหน้าเว็บของผู้ใช้เอง)
  */
 export function effectiveMode(
   settings: AiConnectSettings,
   user: { id: string; role: string | null | undefined },
   can: (key: string) => boolean,
   scope: AiConnectScope = "write",
+  client?: AiConnectClient | null,
 ): AiConnectMode {
   const set = settings.users[user.id]?.mode ?? settings.roles[user.role ?? ""] ?? FALLBACK_MODE;
   let m = set;
   if (!can("products.view")) m = "off";
   else if (!can("products.edit")) m = minMode(m, "read");
   if (scope === "read") m = minMode(m, "read");
+  const p = clientPolicyOf(settings, client);
+  if (p === "off") m = "off";
+  else if (p === "read") m = minMode(m, "read");
+  else if (p === "draft") m = minMode(m, "draft");
   return m;
 }
 export const userLang = (settings: AiConnectSettings, userId: string): AiConnectLang => settings.users[userId]?.lang ?? "th";
@@ -341,6 +382,7 @@ export function serverInstructions(): string {
     "If whoami.lang is 'en' or 'my' (the user cannot read Thai): under every Thai field show a line 'Meaning: <faithful back-translation of the Thai>' written in the language the user is currently using (English or Burmese). Send those back-translations in save_product_text.meanings.",
     "Never invent facts you cannot see in the photos or data (materials, sizes, weight). Ask the user instead.",
     "Never write platform_description or size_summary: the ERP computes them from the fields above.",
+    "App limits: the ERP owner can limit each AI app (whoami.client_policy). If a tool result has error='blocked_by_client_policy', tell the user in one sentence that this app is limited for that kind of change and give the erp_link so they can do it in the ERP. Do not retry, and do not use another tool to make the same change.",
     "Save modes: 'direct' saves into the product (old values are kept in version history and can be undone in the ERP); 'draft' only creates a draft that a reviewer must approve; 'read' cannot save. The ERP decides the mode — tell the user which one applies after saving.",
     "If a draft was sent back (list_my_drafts shows review_note, possibly in Thai), translate the note for the user if needed and revise from that draft.",
   ].join("\n");

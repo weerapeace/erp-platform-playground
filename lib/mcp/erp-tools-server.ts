@@ -1,6 +1,8 @@
 /**
- * 🧰 เครื่องมือของประตู ERP ที่ Claude / Codex เรียกได้ (MCP tools) — เรียกจาก app/api/mcp/route.ts
- *   ทุกเครื่องมือทำได้เท่าสิทธิ์ของเจ้าของรหัส (ctx.can · สิทธิ์ระดับฟิลด์ตามตำแหน่ง) · ทุกครั้งลง audit (ai_connect.tool)
+ * 🧰 เครื่องมือของประตู ERP ที่ AI ภายนอกเรียกได้ (MCP tools · Claude / ChatGPT / Codex ใช้ชุดเดียวกัน) — เรียกจาก app/api/mcp/route.ts
+ *   ทุกเครื่องมือทำได้เท่าสิทธิ์ของเจ้าของรหัส (ctx.can · สิทธิ์ระดับฟิลด์ตามตำแหน่ง) · ทุกครั้งลง audit (ai_connect.tool + แอปไหน)
+ *   ระดับต่อแอป (เต็ม / อ่าน + ร่าง / อ่าน / ปิด) ตัดที่ runTool ก่อนเรียกเครื่องมือ — lib/mcp/tool-access
+ *   ชื่อ + พารามิเตอร์ล็อกด้วยเทสต์ lib/__tests__/mcp-tool-contract.test.ts (เปลี่ยนชื่อ/ลบ = เทสต์ล้ม · อัปเดต: npm run mcp:contract)
  *   ไม่เรียก GPT ของ ERP เลย — AI ภายนอกคิด/เขียนเองด้วยแพ็กเกจของผู้ใช้ (ไม่กินเครดิตศูนย์ AI)
  * เพิ่มเครื่องมือใหม่ → เพิ่มใน ERP_TOOLS + handler ใน runTool (+ docs/ai-connect.md)
  */
@@ -16,7 +18,8 @@ import { DESC_AI_MEMORY_KEY, memoryFor, normalizeMemory } from "@/lib/desc-ai-me
 import { saveProductText } from "@/lib/product-text-save-server";
 import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
-import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, readsThai, uiLang } from "@/lib/ai-connect";
+import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, clientPolicyLabel, readsThai, uiLang } from "@/lib/ai-connect";
+import { blockedTools, policyAllows, toolAccess, type ToolAccess } from "@/lib/mcp/tool-access";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
 import { CONTENT_TOOLS, imageUrl, isContentTool, runContentTool } from "@/lib/mcp/erp-content-tools-server";
 import { VOICE_TOOLS, isVoiceTool, runVoiceTool } from "@/lib/mcp/erp-voice-tools-server";
@@ -137,6 +140,8 @@ export const isToolName = (v: string): v is ToolName => ERP_TOOLS.some((t) => t.
 /** ทุกเครื่องมือที่ประกาศให้ AI (tools/list) — สินค้า (รอบ 1) + งาน WIP/ความพร้อม (รอบ 3 · lib/mcp/erp-task-tools-server) */
 export const ALL_TOOLS = [...ERP_TOOLS, ...TASK_TOOLS, ...JOB_TOOLS, ...CONTENT_TOOLS, ...VOICE_TOOLS, ...LISTING_TOOLS, ...PRODUCT_TOOLS, ...IMAGE_TOOLS, ...PARTNER_TOOLS, ...CONTENT_EDIT_TOOLS, ...DOC_TOOLS, ...STOCK_TOOLS, ...BOM_TOOLS, ...STATUS_TOOLS, ...TREND_PLAN_TOOLS, ...SOCIAL_POST_TOOLS, ...CONTENT_CREATE_TOOLS];
 
+const TOOL_BY_NAME = new Map<string, (typeof ALL_TOOLS)[number]>(ALL_TOOLS.map((t) => [t.name, t]));
+
 const json = (v: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(v, null, 1) }] });
 const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: msg }], isError: true });
 const link = (path: string) => `${appBaseUrl()}${path}`;
@@ -146,6 +151,38 @@ const MODE_MEANING: Record<string, string> = {
   draft: "Saving creates a draft only. A reviewer opens the ERP and approves, edits, sends back or discards it.",
   read: "Read only — this account/token cannot save. Show the text to the user so they can paste it themselves.",
 };
+const CLIENT_POLICY_MEANING: Record<string, string> = {
+  full: "No extra app limit — the user's save mode applies.",
+  draft: "This app is limited to reading and drafts: product text/fields become drafts for a reviewer, listing drafts/quotation/PO drafts and BOM change requests are allowed; tools that change live data or shops are refused (blocked_tools).",
+  read: "This app is limited to reading: every tool that saves is refused.",
+  off: "This app is switched off.",
+};
+
+/** หน้าที่ผู้ใช้ไปทำเองใน ERP เมื่อแอปถูกจำกัด (ลิงก์ที่มีอยู่จริงเท่านั้น · ไม่รู้ = หน้าแรก) */
+function manualPath(name: string): string {
+  if (/listing|sku|product|images|stock|shop/.test(name)) return PARENT_PAGE;
+  if (/task|note|subtask/.test(name)) return "/tasks";
+  if (/design_sheet/.test(name)) return "/master/design-sheets";
+  return "/";
+}
+
+/** แอปนี้ถูกจำกัดระดับ (ตั้งในหน้า /account/ai-connect) → ปฏิเสธก่อนเรียกเครื่องมือจริง พร้อมเหตุผล + ลิงก์ */
+function blockedByClientPolicy(ctx: AiConnectCtx, name: string, access: ToolAccess): ToolResult {
+  const app = viaLabel(ctx.token.client);
+  const th = uiLang(ctx.lang) === "th";
+  const level = clientPolicyLabel(ctx.clientPolicy, th ? "th" : "en");
+  return {
+    content: [{ type: "text", text: JSON.stringify({
+      error: "blocked_by_client_policy", tool: name, app, app_level: ctx.clientPolicy, needs: access === "draft" ? "drafts" : "live changes",
+      say: th
+        ? `ERP ตั้ง ${app} ไว้ที่ "${level}" — คำสั่งนี้${access === "draft" ? "บันทึกร่าง" : "แก้ข้อมูลจริง"} จึงทำจากแชตนี้ไม่ได้ · ทำเองได้ใน ERP หรือให้ผู้ดูแลสลับ ${app} เป็น "เต็ม"`
+        : `The ERP limits ${app} to "${level}" — this ${access === "draft" ? "saves a draft" : "changes live data"}, so it can't be done from this chat. Do it in the ERP, or ask an admin to switch ${app} to "Full".`,
+      erp_link: link(manualPath(name)), settings_link: link("/account/ai-connect"),
+      next: "Tell the user in one sentence and give erp_link. Do not retry and do not use another tool for the same change.",
+    }, null, 1) }],
+    isError: true,
+  };
+}
 
 /** ช่องสเปกของ Parent สำหรับ get_product — null = ว่างใน ERP · ช่องรายการแปลงเป็นชื่อ */
 async function specFields(ctx: AiConnectCtx, p: Record<string, unknown>, hidden: Set<string>): Promise<Record<string, unknown>> {
@@ -240,6 +277,10 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
         : lang === "my" ? "Burmese (Myanmar) — the user may switch to English; reply in the language they write. Show 'Meaning:' back-translation under every Thai field in that language"
         : "Thai",
       save_mode: ctx.mode, save_mode_meaning: MODE_MEANING[ctx.mode], token: ctx.token.name, via: viaLabel(ctx.token.client),
+      client_policy: {
+        app: viaLabel(ctx.token.client), level: ctx.clientPolicy, meaning: CLIENT_POLICY_MEANING[ctx.clientPolicy],
+        blocked_tools: ctx.clientPolicy === "full" ? undefined : blockedTools(ALL_TOOLS, ctx.clientPolicy).map((b) => (b.partial ? `${b.name} (view ops only)` : b.name)),
+      },
       erp: appBaseUrl(),
       jobs: jobs.length ? jobs.map(jobBrief) : undefined,
       jobs_hint: jobs.length ? "If the user asks for one of these jobs (by name or shortcut, e.g. 'ทำรายละเอียด KCPB018'), call start_job first and follow its field plan." : undefined,
@@ -397,7 +438,7 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 
   if (name === "save_product_text") {
     if (args.user_confirmed !== true) return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
-    if (ctx.mode === "read") return err("This account/token is read-only. Give the text to the user to paste, or ask an admin to change the mode in the ERP (Connect Claude/Codex page).");
+    if (ctx.mode === "read") return err("This account/token is read-only. Give the text to the user to paste, or ask an admin to change the mode in the ERP (Connect AI page, /account/ai-connect).");
     const id = await resolveParent(ctx, args);
     if (!id) return notFoundWithSuggestions(ctx, args, "Product not found. Use find_products first.");
     const { patch, rejected } = cleanTextPatch(args.fields);
@@ -457,8 +498,12 @@ async function runToolInner(ctx: AiConnectCtx, name: ToolName, args: Record<stri
 export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown): Promise<ToolResult> {
   if (!isToolName(name) && !isTaskTool(name) && !isJobTool(name) && !isContentTool(name) && !isVoiceTool(name) && !isListingTool(name) && !isProductTool(name) && !isImageTool(name) && !isPartnerTool(name) && !isContentEditTool(name) && !isDocTool(name) && !isStockTool(name) && !isBomTool(name) && !isStatusTool(name) && !isTrendPlanTool(name) && !isSocialPostTool(name) && !isContentCreateTool(name)) return err(`Unknown tool: ${name}`);
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
+  // ระดับของแอป AI (เต็ม / อ่าน + ร่าง / อ่าน) — ตัดก่อนเรียกเครื่องมือจริง (lib/mcp/tool-access)
+  const access = toolAccess(TOOL_BY_NAME.get(name), args);
+  const blocked = !policyAllows(ctx.clientPolicy, access);
   let res: ToolResult;
-  try {
+  if (blocked) res = blockedByClientPolicy(ctx, name, access);
+  else try {
     res = isStatusTool(name) ? await runStatusTool(ctx, name, args)
       : isPartnerTool(name) ? await runPartnerTool(ctx, name, args)
       : isContentEditTool(name) ? await runContentEditTool(ctx, name, args)
@@ -490,7 +535,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   if (name === "save_product_fields" && Array.isArray(args.skus)) brief.skus = (args.skus as { sku?: unknown }[]).map((s) => String(s?.sku ?? ""));
   await writeAudit(ctx.admin, {
     action: "ai_connect.tool", entityType: "erp_api_tokens", entityId: ctx.token.id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { tool: name, via: viaLabel(ctx.token.client), token: ctx.token.name, mode: ctx.mode, args: brief, ok: !res.isError },
+    metadata: { tool: name, via: viaLabel(ctx.token.client), client: ctx.token.client, client_policy: ctx.clientPolicy, access, token: ctx.token.name, mode: ctx.mode, args: brief, ok: !res.isError, blocked: blocked ? "client_policy" : undefined },
   });
   return res;
 }

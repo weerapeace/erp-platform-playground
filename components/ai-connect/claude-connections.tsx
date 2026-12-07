@@ -2,7 +2,8 @@
 
 /**
  * 🔑 แอป AI ที่เชื่อมต่อ (ล็อกอินด้วยบัญชี ERP · OAuth) — ส่วนหนึ่งของหน้า /account/ai-connect
- *   • วิธีเพิ่ม: แอป Claude (เว็บ/Desktop → ใช้บนมือถือได้) · ChatGPT (Developer mode · เจ้าของเลือก 2026-12-06 ข้อ 1-3) · Claude Code · Codex — ไม่ต้องคัดลอกรหัส
+ *   • วิธีเพิ่ม: แอป Claude (เว็บ/Desktop → ใช้บนมือถือได้) · ChatGPT (เพิ่มจากเว็บ · เมนู Plugins · เจ้าของเลือก 2026-12-06 ข้อ 1-3) · Claude Code · Codex — ไม่ต้องคัดลอกรหัส
+ *   • ป้าย "ตอนนี้ ChatGPT: อ่าน + ร่าง (ผู้ดูแลตั้ง)" ในแท็บของแอปที่ถูกจำกัด + ในรายการ (เจ้าของเลือก 2026-12-07 ข้อ 3) — ค่าจาก settings.clients
  *   • ป้ายสีแยกแอปในรายการ (ToneChip) · ปุ่มคัดลอกคำทดสอบ · กล่องเตือนแพ็กที่ใช้ได้
  *   • รายการการเชื่อมต่อ: แก้ชื่อ · สลับ "ดูอย่างเดียว" (มีปุ่มย้อนกลับ) · เพิกถอน (ยืนยันก่อน · ย้อนไม่ได้ ต้องเชื่อมต่อใหม่)
  *   • หลุดเองถ้าไม่ได้ใช้ 90 วัน (refresh_expires_at)
@@ -16,7 +17,7 @@ import { CopyButton } from "@/components/copy-button";
 import { Icon } from "@/components/icon";
 import { ToneChip } from "@/components/tone-chip";
 import { toneClass, type Tone } from "@/lib/tone";
-import { AI_CONNECT_CLIENTS, type AiConnectClient, type AiConnectMode } from "@/lib/ai-connect";
+import { AI_CONNECT_CLIENTS, AI_CONNECT_CLIENT_POLICIES, type AiConnectClient, type AiConnectClientPolicy, type AiConnectMode } from "@/lib/ai-connect";
 
 export type ConnRow = {
   id: string; name: string; client: AiConnectClient; scope: "read" | "write";
@@ -31,35 +32,43 @@ const fmt = (iso: string | null) => {
 const lapsed = (c: ConnRow) => !!c.refresh_expires_at && Date.parse(c.refresh_expires_at) < Date.now();
 
 /** ป้ายสีแยกแอปในรายการการเชื่อมต่อ (ข้อเสนอ 1) */
-const CLIENT_TONE: Record<AiConnectClient, Tone> = { claude_app: "warning", chatgpt: "success", claude_code: "info", codex: "neutral", other: "neutral" };
+export const CLIENT_TONE: Record<AiConnectClient, Tone> = { claude_app: "warning", chatgpt: "success", claude_code: "info", codex: "neutral", other: "neutral" };
 
-type Guide = { key: string; label: string; notice?: string; steps: { note: string; code?: string; copyLabel?: string }[] };
+type Guide = { key: string; client: AiConnectClient; label: string; notice?: string; steps: { note: string; code?: string; copyLabel?: string }[] };
 function howTo(url: string): Guide[] {
   return [
-    { key: "app", label: "แอป Claude (เว็บ · มือถือ)", steps: [
+    { key: "app", client: "claude_app", label: "แอป Claude (เว็บ · มือถือ)", steps: [
       { note: "1) เปิด claude.ai บนคอม (หรือแอป Claude Desktop) → Settings → Connectors → Add custom connector" },
       { note: "2) ตั้งชื่อ ERP แล้ววางลิงก์นี้ → กด Add", code: url },
       { note: "3) กด Connect → หน้า ERP เด้งขึ้น → ล็อกอิน (ถ้ายังไม่ได้ล็อกอิน) → กด อนุญาต" },
       { note: "4) เพิ่มครั้งเดียว ใช้ในแอป Claude บนมือถือได้เลย (บัญชีเดียวกัน) · ในแชตกดปุ่ม + → เปิด ERP แล้วสั่ง \"ทำรายละเอียดสินค้า LY22\"" },
     ] },
-    { key: "chatgpt", label: "ChatGPT", notice: "ใช้ได้กับ ChatGPT บนเว็บ แพ็ก Plus · Pro · Business · Enterprise · Edu (แพ็กฟรีเพิ่มไม่ได้ · แพ็กองค์กรอาจต้องให้แอดมิน ChatGPT เปิดให้ก่อน)", steps: [
-      { note: "1) เปิด chatgpt.com บนคอม → ตั้งค่า → Apps → Advanced settings → เปิด Developer mode (ถ้าไม่เห็นสวิตช์ ข้ามไปข้อ 2 ได้)" },
-      { note: "2) กด + → Add custom MCP server → ตั้งชื่อ ERP แล้ววางลิงก์นี้ · Authentication = OAuth (ช่อง Client ID / Secret เว้นว่าง)", code: url },
+    { key: "chatgpt", client: "chatgpt", label: "ChatGPT", notice: "เพิ่มได้จาก chatgpt.com บนคอมเท่านั้น (เพิ่มแล้วใช้บนมือถือได้) · แพ็กฟรีเพิ่มไม่ได้ · บางแพ็กใช้ได้แค่อ่าน (OpenAI เปลี่ยนเงื่อนไขบ่อย) · แพ็กองค์กรอาจต้องให้แอดมิน ChatGPT เปิดให้ก่อน", steps: [
+      { note: "1) เปิด chatgpt.com บนคอม → ตั้งค่า → Plugins (เดิมชื่อ Apps / Connectors) → กด + (ถ้าไม่เห็นปุ่ม + ให้เปิด Developer mode ใน Advanced settings ก่อน)" },
+      { note: "2) เลือก Add custom MCP server → ตั้งชื่อ ERP แล้ววางลิงก์นี้ · Authentication = OAuth (ช่อง Client ID / Secret เว้นว่าง)", code: url },
       { note: "3) ติ๊ก I understand and want to continue → Create → หน้า ERP เด้งขึ้น \"ให้ ChatGPT เข้าถึง ERP ของคุณ\" → ล็อกอิน (ถ้ายังไม่ได้) → กด อนุญาต" },
       { note: "4) ในแชตพิมพ์ @ERP แล้ววางคำทดสอบนี้ → ChatGPT ตอบชื่อคุณ = เชื่อมสำเร็จ", code: "@ERP ใครล็อกอินอยู่", copyLabel: "คัดลอกคำทดสอบ" },
     ] },
-    { key: "claude_code", label: "Claude Code", steps: [
+    { key: "claude_code", client: "claude_code", label: "Claude Code", steps: [
       { note: "1) วางใน PowerShell / Terminal ครั้งเดียว (ไม่ต้องมีรหัส)", code: `claude mcp add --transport http erp ${url} --scope user` },
       { note: "2) เปิด Claude Code พิมพ์ /mcp → เลือก erp → Authenticate → เบราว์เซอร์เปิดหน้า ERP → กด อนุญาต", code: "/mcp" },
     ] },
-    { key: "codex", label: "Codex", steps: [
+    { key: "codex", client: "codex", label: "Codex", steps: [
       { note: "1) เพิ่มท้ายไฟล์ ~/.codex/config.toml", code: `[mcp_servers.erp]\nurl = "${url}"` },
       { note: "2) วางใน PowerShell → เบราว์เซอร์เปิดหน้า ERP → กด อนุญาต (Codex รุ่นเก่าที่ยังไม่รองรับ ใช้ \"รหัสส่วนตัว\" ด้านล่างแทน)", code: "codex mcp login erp" },
     ] },
   ];
 }
 
-export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mode: AiConnectMode; reload: () => Promise<void> }) {
+/** ป้ายระดับที่ผู้ดูแลตั้งให้แอปนี้ (โชว์เฉพาะแอปที่ถูกจำกัด) */
+function policyText(p: AiConnectClientPolicy | undefined): string | null {
+  if (!p || p === "full") return null;
+  return AI_CONNECT_CLIENT_POLICIES.find((x) => x.key === p)?.th ?? p;
+}
+
+export function ClaudeConnections({ rows, mode, clients, reload }: {
+  rows: ConnRow[]; mode: AiConnectMode; clients?: Partial<Record<AiConnectClient, AiConnectClientPolicy>>; reload: () => Promise<void>;
+}) {
   const toast = useToast();
   const [tab, setTab] = useState("app");
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
@@ -111,7 +120,7 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
       </div>
 
       {mode === "off" ? (
-        <p className="mt-2 text-xs text-slate-500">บัญชีนี้ยังไม่ได้เปิดให้ใช้ Claude/Codex — ขอผู้ดูแลเปิดให้ก่อน</p>
+        <p className="mt-2 text-xs text-slate-500">บัญชีนี้ยังไม่ได้เปิดให้ใช้ AI กับ ERP — ขอผู้ดูแลเปิดให้ก่อน</p>
       ) : (
         <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="flex flex-wrap gap-1.5">
@@ -120,6 +129,18 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
                 className={`h-7 rounded-md border px-2.5 text-xs ${tab === g.key ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-600"}`}>{g.label}</button>
             ))}
           </div>
+          {(() => {
+            const g = guides.find((x) => x.key === tab);
+            const p = g ? clients?.[g.client] : undefined;
+            const t = policyText(p);
+            if (!g || !t) return null;
+            return (
+              <p className={`mt-2 rounded-md border px-2.5 py-1.5 text-[11px] ${toneClass(p === "off" ? "danger" : "info", "card")}`}>
+                <b>ตอนนี้ {g.label}: {t}</b> (ผู้ดูแลตั้ง) — {AI_CONNECT_CLIENT_POLICIES.find((x) => x.key === p)?.hint}
+                {p !== "off" && " · งานที่แก้ข้อมูลจริง (เช่น ส่งขึ้นร้าน · สร้างงาน) ให้ทำในหน้า ERP — AI จะส่งลิงก์ให้"}
+              </p>
+            );
+          })()}
           {guides.find((g) => g.key === tab)?.notice && (
             <p className={`mt-2 rounded-md border px-2.5 py-1.5 text-[11px] ${toneClass("warning", "card")}`}>{guides.find((g) => g.key === tab)?.notice}</p>
           )}
@@ -163,7 +184,9 @@ export function ClaudeConnections({ rows, mode, reload }: { rows: ConnRow[]; mod
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
-                  <ToneChip tone={CLIENT_TONE[c.client] ?? "neutral"} size="xs">{AI_CONNECT_CLIENTS.find((x) => x.key === c.client)?.label ?? "แอปภายนอก"}</ToneChip> เชื่อม {fmt(c.created_at)} · ใช้ล่าสุด {fmt(c.last_used_at)}
+                  <ToneChip tone={CLIENT_TONE[c.client] ?? "neutral"} size="xs">{AI_CONNECT_CLIENTS.find((x) => x.key === c.client)?.label ?? "แอปภายนอก"}</ToneChip>
+                  {policyText(clients?.[c.client]) && <ToneChip tone={clients?.[c.client] === "off" ? "danger" : "info"} size="xs">{policyText(clients?.[c.client])} (ผู้ดูแลตั้ง)</ToneChip>}
+                  เชื่อม {fmt(c.created_at)} · ใช้ล่าสุด {fmt(c.last_used_at)}
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">

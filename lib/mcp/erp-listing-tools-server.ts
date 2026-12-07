@@ -541,7 +541,7 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
       const errs = tiktokDisplayErrors(res, pid);
       if (errs.length) return { ok: false, note: errs.join(" · ") };
     } catch (e) { return { ok: false, note: (e as Error).message }; }
-    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "tiktok_listing_display", via: "ai_connect undo_last", product_id: pid, open: false, changes: [{ field: "status", old: "ACTIVATE", new: "SELLER_DEACTIVATED" }] } });
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "tiktok_listing_display", via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), product_id: pid, open: false, changes: [{ field: "status", old: "ACTIVATE", new: "SELLER_DEACTIVATED" }] } });
     return { ok: true, note: `TikTok #${pid} closed (not deleted)` };
   }
   const { data: row } = await ctx.admin.from("platform_catalog_listings").select("id, brand_id, raw").eq("platform_id", platformId).eq("external_product_id", pid).maybeSingle();
@@ -555,14 +555,14 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
       if (errs.length) return { ok: false, note: errs.join(" · ") };
     } catch (e) { return { ok: false, note: shopeeErrorText(e) }; }
     await ctx.admin.from("platform_catalog_listings").update({ status: "unlist", updated_at: new Date().toISOString() }).eq("id", listing.id);
-    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "shopee_listing_display", via: "ai_connect undo_last", item_id: pid, open: false, changes: [{ field: "item_status", label: "สถานะขาย", old: "NORMAL", new: "UNLIST" }] } });
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing.id, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "shopee_listing_display", via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), item_id: pid, open: false, changes: [{ field: "item_status", label: "สถานะขาย", old: "NORMAL", new: "UNLIST" }] } });
     return { ok: true, note: `Shopee #${pid} closed (not deleted)` };
   }
   if (shop === "lazada") {
     const r = await loadLazadaCreate(ctx.admin, String(m.parent_sku_id ?? ""), ctx.user.id);
     if (!r.ok || !r.token) return { ok: false, note: r.ok ? "Lazada not connected for this brand" : r.error };
     try { await lazDeactivateProduct(r.token.gateway, r.token.accessToken, lazDeactivateXml(pid)); } catch (e) { return { ok: false, note: (e as Error).message }; }
-    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "lazada_listing_display", via: "ai_connect undo_last", item_id: pid, open: false, changes: [{ field: "status", old: "active", new: "inactive" }] } });
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "lazada_listing_display", via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), item_id: pid, open: false, changes: [{ field: "status", old: "active", new: "inactive" }] } });
     return { ok: true, note: `Lazada #${pid} closed (not deleted)` };
   }
   if (shop === "line_shopping") {
@@ -574,7 +574,7 @@ export async function undoListingPublish(ctx: AiConnectCtx, m: Record<string, un
       const line = (listing.raw?.line && typeof listing.raw.line === "object") ? listing.raw.line as Record<string, unknown> : {};
       await ctx.admin.from("platform_catalog_listings").update({ raw: { ...(listing.raw ?? {}), line: { ...line, isDisplay: false } }, updated_at: new Date().toISOString() }).eq("id", listing.id);
     }
-    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "line_listing_display", via: "ai_connect undo_last", status: "hide", external_product_id: pid, changes: [{ field: "display", old: true, new: false }] } });
+    await writeAudit(ctx.admin, { action: "update", entityType: "platform_catalog", entityId: listing?.id ?? null, actorId: ctx.user.id, actorName: ctx.user.name, metadata: { source: "line_listing_display", via: "ai_connect undo_last", ai_client: viaLabel(ctx.token.client), status: "hide", external_product_id: pid, changes: [{ field: "display", old: true, new: false }] } });
     return { ok: true, note: `LINE #${pid} closed (not deleted)` };
   }
   return { ok: false, note: "unknown shop" };

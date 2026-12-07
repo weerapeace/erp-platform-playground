@@ -12,7 +12,7 @@ import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { notifyEvent } from "@/lib/board-notify";
 import { COST_PERM } from "@/lib/cost-access";
-import type { AiConnectCtx } from "@/lib/ai-connect-server";
+import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { candidatesForOps, loadBaseBom, materialsByCode } from "@/lib/bom-ai-draft-server";
 import type { DraftOp } from "@/lib/bom-ai-draft";
 
@@ -168,7 +168,7 @@ export async function runBomTool(ctx: AiConnectCtx, _name: BomToolName, args: Re
   };
   if (args.confirm !== true) return json({ preview, next: "Show this to the user. After a yes, call again with confirm=true. It becomes a REQUEST for a manager to approve (the real recipe does not change yet)." });
 
-  const note = [str(args.note, 500), `✨ ร่างผ่าน Claude${base ? ` · ฐานจากสูตร ${base.product_sku} (${base.bom_code})` : ""}`].filter(Boolean).join("\n");
+  const note = [str(args.note, 500), `✨ ร่างผ่าน ${viaLabel(ctx.token.client)}${base ? ` · ฐานจากสูตร ${base.product_sku} (${base.bom_code})` : ""}`].filter(Boolean).join("\n");
   const { data, error } = await ctx.admin.from("bom_change_requests").insert({
     bom_id: cur?.id ?? null, bom_code: cur?.bom_code ?? null, bom_version: cur?.version ?? null,
     product_sku: cur?.product_sku ?? product, product_name: cur?.product_name ?? null, mo_no: null,
@@ -178,7 +178,7 @@ export async function runBomTool(ctx: AiConnectCtx, _name: BomToolName, args: Re
   const id = (data as { id: string }).id;
   await writeAudit(ctx.admin, {
     action: "create", entityType: "bom_change_requests", entityId: id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { product_sku: product, bom_code: cur?.bom_code ?? null, lines: lines.length, via: `claude:${ctx.token.client}` },
+    metadata: { product_sku: product, bom_code: cur?.bom_code ?? null, lines: lines.length, via: viaLabel(ctx.token.client), ai_client: ctx.token.client },
   }).catch(() => { /* audit ห้ามบล็อกงานหลัก */ });
   await notifyEvent(ctx.admin, "bom_request.created", "bom_change_requests", id, ctx.user.id, {
     sku: product, actor: ctx.user.name, lines: String(lines.length), note: args.note ? ` · ${str(args.note, 200)}` : "",

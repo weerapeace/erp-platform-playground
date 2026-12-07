@@ -6,7 +6,7 @@
  * ถูกเรียกจาก runTool (lib/mcp/erp-tools-server · audit เดียว) · ตรรกะรอบ = lib/content-plan-recurring-server (ชุดเดียวกับหน้าเว็บ)
  */
 import { appBaseUrl } from "@/lib/app-url";
-import type { AiConnectCtx } from "@/lib/ai-connect-server";
+import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { decorateTrends, TREND_COLS } from "@/lib/creative-trends-server";
 import { loadPlanOccurrences, loadPlanRules, createTaskForOccurrence, resetOccurrence, bkkToday } from "@/lib/content-plan-recurring-server";
 import { addDaysKey, campaignDatesFor, occurrenceTaskTitle, OCC_STATUS_META, ruleLabel } from "@/lib/content-plan-recurring-rules";
@@ -167,7 +167,7 @@ export async function runTrendPlanTool(ctx: AiConnectCtx, name: TrendPlanToolNam
       next: "Show this to the user. Call again with confirm=true only after they say yes.",
     });
   }
-  const r = await createTaskForOccurrence(ctx.admin, rule, date, ctx.user.id, { via: "ai_connect" });
+  const r = await createTaskForOccurrence(ctx.admin, rule, date, ctx.user.id, { via: `ai_connect · ${viaLabel(ctx.token.client)}` });
   if (!r.ok) return err(r.error);
   return json({ ok: true, task_no: r.task_no, title: r.title, due_date: r.due_date, erp_link: link(`/tasks?task=${r.task_id}`), undo: "create_plan_task with undo=true within 24 h" });
 }

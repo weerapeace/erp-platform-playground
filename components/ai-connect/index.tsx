@@ -23,7 +23,7 @@ import { ClaudeConnections } from "./claude-connections";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import {
   AI_CONNECT_CLIENTS, AI_CONNECT_LANGS, AI_CONNECT_MODES, DEFAULT_TOKEN_DAYS, DRAFT_STATUS_LABEL, TOKEN_DAYS_CHOICES, aiFieldLabel,
-  type AiConnectClient, type AiConnectLang, type AiConnectMode, type DraftStatus,
+  type AiConnectClient, type AiConnectClientPolicy, type AiConnectLang, type AiConnectMode, type DraftStatus,
 } from "@/lib/ai-connect";
 
 const JobsPanel = dynamic(() => import("./jobs-panel").then((m) => m.AiConnectJobsPanel), { ssr: false, loading: () => <LoadingState rows={6} /> });
@@ -38,7 +38,7 @@ type MyDraft = {
   id: string; entity_id: string; entity_type?: string; base?: Record<string, unknown>; fields: Record<string, string>; status: DraftStatus; review_note: string | null;
   reviewed_by_name: string | null; created_at: string; product: { code: string | null; name: string | null } | null;
 };
-type State = { mode: AiConnectMode; lang: AiConnectLang; role: string; canManage: boolean; me: { id: string; name: string }; tokens: Token[]; drafts: MyDraft[] };
+type State = { mode: AiConnectMode; lang: AiConnectLang; role: string; canManage: boolean; me: { id: string; name: string }; tokens: Token[]; drafts: MyDraft[]; clients?: Partial<Record<AiConnectClient, AiConnectClientPolicy>> };
 
 const fmt = (iso: string | null) => {
   if (!iso) return "—";
@@ -205,7 +205,7 @@ export function AiConnectPage() {
         )}
       </section>
 
-      <ClaudeConnections rows={st.tokens.filter((t) => !!t.oauth_client_id)} mode={st.mode} reload={load} />
+      <ClaudeConnections rows={st.tokens.filter((t) => !!t.oauth_client_id)} mode={st.mode} clients={st.clients} reload={load} />
 
       {/* สร้างรหัส */}
       {st.mode !== "off" && (

@@ -1,7 +1,10 @@
 "use client";
 
 /**
- * 🛡 ตั้งค่าเชื่อมต่อ Claude/Codex สำหรับแอดมิน (สิทธิ์ ai_connect.manage) — อยู่ท้ายหน้า /account/ai-connect
+ * 🛡 ตั้งค่าเชื่อมต่อ AI สำหรับแอดมิน (สิทธิ์ ai_connect.manage) — อยู่ท้ายหน้า /account/ai-connect
+ *   • แต่ละแอป AI ทำอะไรใน ERP ได้: เต็ม / อ่าน + ร่าง / อ่านอย่างเดียว / ปิด (ค่าเริ่ม ChatGPT = อ่าน + ร่าง · เจ้าของเลือก 2026-12-07 แบบ A)
+ *     ใต้แต่ละแอป: ใช้ล่าสุด · เรียกกี่ครั้งใน 7 วัน · ถูกปฏิเสธกี่ครั้ง (ข้อ 1) + ปุ่มดูรายชื่อเครื่องมือที่ถูกปิด จากโค้ดจริง (ข้อ 2)
+ *     ประตู /api/mcp บังคับเอง (lib/mcp/tool-access) — AI เปลี่ยนเองไม่ได้
  *   • ระดับตามตำแหน่ง: บันทึกตรง / ร่าง / อ่านอย่างเดียว / ปิด (ตำแหน่งใหม่ที่ไม่ได้ตั้ง = ร่าง)
  *   • ยกเว้นรายคน: ระดับ + ภาษาที่คุยกับ AI (เพิ่ม/แก้/เอาออกได้)
  *   • รหัสของทุกคน: ดูว่าใครใช้ล่าสุดเมื่อไร + เพิกถอนได้
@@ -13,11 +16,26 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { UserPicker } from "@/components/pickers";
-import { AI_CONNECT_CLIENTS, AI_CONNECT_LANGS, AI_CONNECT_MODES, FALLBACK_MODE, type AiConnectLang, type AiConnectMode, type AiConnectSettings } from "@/lib/ai-connect";
+import { ToneChip } from "@/components/tone-chip";
+import { toneClass } from "@/lib/tone";
+import { CLIENT_TONE } from "./claude-connections";
+import {
+  AI_CONNECT_CLIENTS, AI_CONNECT_CLIENT_POLICIES, AI_CONNECT_LANGS, AI_CONNECT_MODES, FALLBACK_MODE,
+  type AiConnectClient, type AiConnectClientPolicy, type AiConnectLang, type AiConnectMode, type AiConnectSettings,
+} from "@/lib/ai-connect";
 
 type Person = { id: string; display_name: string | null; username: string | null; role: string | null };
 type Tok = { id: string; user_id: string; name: string; client: string; scope: string; token_hint: string; last_used_at: string | null; expires_at: string | null; revoked_at: string | null; refresh_expires_at?: string | null };
-type Data = { settings: AiConnectSettings; roles: { key: string; label: string }[]; people: Person[]; tokens: Tok[] };
+type ClientStat = { last_used: string | null; calls_7d: number; blocked_7d: number };
+type BlockedTool = { name: string; label: string; partial: boolean };
+type Data = {
+  settings: AiConnectSettings; roles: { key: string; label: string }[]; people: Person[]; tokens: Tok[];
+  clientStats: Record<AiConnectClient, ClientStat> | null;
+  blocked: { total: number; draft: BlockedTool[]; read: BlockedTool[]; off: BlockedTool[] };
+};
+/** ลำดับแอปในหน้าตั้งค่า (ตัวที่คนใช้บ่อยขึ้นก่อน) */
+const CLIENT_ORDER: AiConnectClient[] = ["chatgpt", "claude_app", "claude_code", "codex", "other"];
+const POLICY_ACTIVE: Record<AiConnectClientPolicy, string> = { full: "bg-violet-600 text-white", draft: "bg-amber-500 text-white", read: "bg-slate-600 text-white", off: "bg-rose-600 text-white" };
 
 const fmt = (iso: string | null) => {
   if (!iso) return "—";
@@ -32,6 +50,64 @@ function ModeSeg({ value, onChange }: { value: AiConnectMode; onChange: (m: AiCo
         <button key={m.key} type="button" onClick={() => onChange(m.key)}
           className={`px-2 py-1 ${value === m.key ? "bg-violet-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{m.th}</button>
       ))}
+    </div>
+  );
+}
+
+function PolicySeg({ value, onChange }: { value: AiConnectClientPolicy; onChange: (p: AiConnectClientPolicy) => void }) {
+  return (
+    <div className="inline-flex flex-wrap overflow-hidden rounded-md border border-slate-300 text-[11px]">
+      {AI_CONNECT_CLIENT_POLICIES.map((p) => (
+        <button key={p.key} type="button" onClick={() => onChange(p.key)} title={p.hint}
+          className={`px-2 py-1 ${value === p.key ? POLICY_ACTIVE[p.key] : "bg-white text-slate-600 hover:bg-slate-50"}`}>{p.th}</button>
+      ))}
+    </div>
+  );
+}
+
+/** หนึ่งแถวต่อแอป AI: ระดับ + ตัวเลข 7 วัน + รายชื่อเครื่องมือที่ถูกปิด */
+function ClientPolicyRow({ client, value, saved, stat, blocked, onChange }: {
+  client: AiConnectClient; value: AiConnectClientPolicy; saved: AiConnectClientPolicy; stat: ClientStat | null;
+  blocked: Data["blocked"]; onChange: (p: AiConnectClientPolicy) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const list = value === "full" ? [] : blocked[value];
+  const meta = AI_CONNECT_CLIENT_POLICIES.find((p) => p.key === value);
+  const label = AI_CONNECT_CLIENTS.find((c) => c.key === client)?.label ?? client;
+  return (
+    <div className="border-b border-slate-100 px-3 py-2.5 last:border-0">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+        <span className="flex items-center gap-1.5 text-sm text-slate-700">
+          <ToneChip tone={CLIENT_TONE[client] ?? "neutral"} size="xs">{label}</ToneChip>
+          {value !== saved && <span className="text-[11px] text-amber-600">ยังไม่บันทึก</span>}
+        </span>
+        <PolicySeg value={value} onChange={onChange} />
+      </div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+        {stat ? (
+          <>
+            <span>ใช้ล่าสุด {fmt(stat.last_used)}</span>
+            <span>· เรียก {stat.calls_7d.toLocaleString()} ครั้งใน 7 วัน</span>
+            <span className={stat.blocked_7d > 0 ? "font-medium text-rose-600" : ""}>· ถูกปฏิเสธ {stat.blocked_7d.toLocaleString()} ครั้ง</span>
+          </>
+        ) : <span>ยังโหลดตัวเลขการใช้ไม่ได้</span>}
+      </div>
+      <div className="mt-0.5 text-[11px] text-slate-500">{meta?.hint}</div>
+      {value !== "full" && value !== "off" && (
+        <div className="mt-1">
+          <button type="button" onClick={() => setOpen((v) => !v)} className="text-[11px] text-violet-700 hover:underline">
+            {open ? "ซ่อน" : "ดู"}รายชื่อเครื่องมือที่ถูกปิด ({list.length} จาก {blocked.total}) {open ? "▲" : "▼"}
+          </button>
+          {open && (
+            <ul className="mt-1 grid gap-x-3 gap-y-0.5 rounded-md bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 sm:grid-cols-2">
+              {list.map((t) => (
+                <li key={t.name}>{t.label}{t.partial && <span className="text-slate-400"> (ดูได้ · แก้ไม่ได้)</span>} <span className="font-mono text-[10px] text-slate-400">{t.name}</span></li>
+              ))}
+              <li className="text-slate-400 sm:col-span-2">เครื่องมือใหม่ที่ยังไม่จัดกลุ่ม = ปิดไว้ก่อนเสมอ</li>
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -63,6 +139,7 @@ export function AiConnectAdminPanel() {
   const roleOf = (id: string) => data.people.find((x) => x.id === id)?.role ?? "";
   const dirty = JSON.stringify(draft) !== JSON.stringify(data.settings);
   const setRole = (k: string, m: AiConnectMode) => setDraft({ ...draft, roles: { ...draft.roles, [k]: m } });
+  const setClient = (k: AiConnectClient, p: AiConnectClientPolicy) => setDraft({ ...draft, clients: { ...draft.clients, [k]: p } });
   const setUser = (id: string, patch: { mode?: AiConnectMode | null; lang?: AiConnectLang | null }) => {
     const cur = { ...(draft.users[id] ?? {}) };
     if (patch.mode !== undefined) { if (patch.mode === null) delete cur.mode; else cur.mode = patch.mode; }
@@ -106,10 +183,24 @@ export function AiConnectAdminPanel() {
   return (
     <section className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/30 p-4">
       <div>
-        <h2 className="text-sm font-semibold text-slate-800">ตั้งค่าแอดมิน · ใครบันทึกจาก Claude/Codex ได้แค่ไหน</h2>
-        <p className="text-[11px] text-slate-500">ERP เป็นคนตัดสินจากบัญชีของเจ้าของรหัส · AI เปลี่ยนเองไม่ได้ · คนที่ไม่มีสิทธิ์แก้สินค้าจะได้แค่อ่านอย่างเดียวเสมอ</p>
+        <h2 className="text-sm font-semibold text-slate-800">ตั้งค่าแอดมิน · แต่ละแอป AI ทำอะไรใน ERP ได้</h2>
+        <p className="text-[11px] text-slate-500">ERP ตัดสินเองทุกครั้งที่ AI เรียก · AI เปลี่ยนเองไม่ได้ · ระดับจริง = ต่ำสุดของ &quot;แอป&quot; กับ &quot;สิทธิ์ของคน&quot;</p>
       </div>
 
+      {draft.clients.chatgpt !== "full" && (data.clientStats?.chatgpt.blocked_7d ?? 0) > 0 && (
+        <p className={`rounded-md border px-2.5 py-1.5 text-[11px] ${toneClass("warning", "card")}`}>
+          ChatGPT ถูกปฏิเสธ {data.clientStats?.chatgpt.blocked_7d} ครั้งใน 7 วัน — งานที่แก้ข้อมูลจริง (เช่น ส่งขึ้นร้าน) ทำไม่ได้จากแชต จนกว่าจะสลับ ChatGPT เป็น &quot;เต็ม&quot;
+        </p>
+      )}
+
+      <div className="rounded-lg border border-slate-200 bg-white">
+        {CLIENT_ORDER.map((k) => (
+          <ClientPolicyRow key={k} client={k} value={draft.clients[k]} saved={data.settings.clients[k]}
+            stat={data.clientStats?.[k] ?? null} blocked={data.blocked} onChange={(p) => setClient(k, p)} />
+        ))}
+      </div>
+
+      <h3 className="text-xs font-semibold text-slate-700">ใครบันทึกได้แค่ไหน (ตามตำแหน่ง)</h3>
       <div className="rounded-lg border border-slate-200 bg-white">
         {data.roles.map((r) => (
           <div key={r.key} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 last:border-0">
@@ -154,7 +245,7 @@ export function AiConnectAdminPanel() {
       </div>
 
       <div>
-        <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสและการเชื่อมต่อแอป Claude ของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
+        <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสและการเชื่อมต่อแอป AI ของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
         {activeTokens.length === 0 ? <p className="text-[11px] text-slate-500">ยังไม่มีใครสร้างรหัสหรือเชื่อมต่อ</p> : (
           <ul className="rounded-lg border border-slate-200 bg-white">
             {activeTokens.map((t) => (

@@ -27,7 +27,7 @@ export const STATUS_TOOLS = [
   {
     name: "open_dashboard",
     title: "Open a department status dashboard on the user's screen",
-    description: `Use when the user says "เช็คสถานะ…", "เช็คงานแผนก…", "เปิดงาน…" for a department. Opens that department's status dashboard in the ERP browser tab the user already has open (the tab switches by itself; if they are typing in a form it shows an "open" button instead) and returns the link. Screen only — no need to read the numbers aloud unless asked (use department_summary for that). Departments: ${DEPT_DESC}. If the result says screen_sent=false or the user says nothing changed, give them the link (or, in Claude Code on their computer, open the url with the system browser).`,
+    description: `Use when the user says "เช็คสถานะ…", "เช็คงานแผนก…", "เปิดงาน…" for a department. Opens that department's status dashboard in the ERP browser tab the user already has open (the tab switches by itself; if they are typing in a form it shows an "open" button instead) and returns the link. Screen only — no need to read the numbers aloud unless asked (use department_summary for that). Departments: ${DEPT_DESC}. If the result says screen_sent=false or the user says nothing changed, give them the link (or, if you run on the user's own computer and can open a browser, open the url).`,
     inputSchema: {
       type: "object",
       properties: {

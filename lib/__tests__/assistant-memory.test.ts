@@ -25,7 +25,7 @@ describe("รายการสั่งอะไรได้", () => {
     const { ALL_TOOLS } = await import("@/lib/mcp/erp-tools-server");
     const missing = ALL_TOOLS.map((t) => t.name).filter((n) => !CLAUDE_TOOL_INFO[n]);
     expect(missing).toEqual([]);
-  });
+  }, 30_000);   // โหลดเครื่องมือทั้งหมดครั้งแรกใช้ ~7 วิ (เกินค่าเริ่ม 5 วิ)
   it("ช่องทาง + สิทธิ์", () => {
     const items = buildCapabilities({
       claudeTools: ["create_task", "whoami", "remember"], can: (p) => p !== "products.create", voiceSettings: DEFAULT_VOICE_SETTINGS,

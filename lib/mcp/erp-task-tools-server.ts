@@ -57,7 +57,7 @@ export const TASK_TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false },
+    annotations: { readOnlyHint: true },   // อ่านอย่างเดียว (แค่อัปเดตตัวเลขความพร้อมที่เก็บไว้ — ไม่ใช่การแก้ข้อมูล · ChatGPT ไม่ต้องถามยืนยัน)
   },
   {
     name: "get_task_readiness",
@@ -472,7 +472,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
 
   // save_product_fields
   if (args.user_confirmed !== true) return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
-  if (ctx.mode === "read") return err("This account/token is read-only. Ask an admin to change the mode in the ERP (Connect Claude/Codex page).");
+  if (ctx.mode === "read") return err("This account/token is read-only. Ask an admin to change the mode in the ERP (Connect AI page, /account/ai-connect).");
   const parentId = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
   if (!parentId) return err("id must be the Parent SKU id (from get_task_readiness).");
   const f = { ...((args.fields && typeof args.fields === "object" ? args.fields : {}) as Record<string, unknown>) };
