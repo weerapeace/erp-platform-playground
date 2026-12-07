@@ -9,7 +9,7 @@ import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import {
-  LABEL_PRESETS, getPreset, PRINT_PAYLOAD_KEY, QR_LOGO_KEY, MAX_LABELS,
+  LABEL_PRESETS, ROLL_PRESETS, getPreset, PRINT_PAYLOAD_KEY, QR_LOGO_KEY, MAX_LABELS,
   DEFAULT_CUSTOM, LAYOUT_TEMPLATES_KEY, DEFAULT_TEMPLATE_KEY, rollDriverSize,
   type PrintOpts, type CustomLayout, type SavedTemplate,
 } from "./labels";
@@ -259,6 +259,15 @@ export function BarcodePrintModal({ open, onClose, ids, entity }: {
                   <button onClick={() => setCustom({ mode: "roll" })} className={`h-8 px-3 border-l border-slate-200 ${c.mode === "roll" ? "bg-indigo-50 text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>Roll sticker</button>
                 </div>
               </div>
+              {/* แบบม้วนสำเร็จรูป — กดแล้วเติมค่าครบชุด (จูนต่อได้) */}
+              <label className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] text-slate-500">แบบม้วนสำเร็จรูป</span>
+                <select value="" onChange={(e) => { const r = ROLL_PRESETS.find((x) => x.key === e.target.value); if (r) setOpts((o) => ({ ...o, custom: { ...r.layout } })); e.currentTarget.value = ""; }}
+                  className="h-8 px-2 text-sm border border-slate-200 rounded-md bg-white">
+                  <option value="">เลือกเพื่อใช้ค่า…</option>
+                  {ROLL_PRESETS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+                </select>
+              </label>
               {/* ขนาดสติ๊กเกอร์ + ต่อแถว */}
               <div className="grid grid-cols-3 gap-2">
                 {num("กว้าง (mm)", c.labelW, (v) => setCustom({ labelW: v }))}

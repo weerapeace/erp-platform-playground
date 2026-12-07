@@ -1032,6 +1032,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "list-print.md",
   },
   {
+    key: "barcode-print", label: "พิมพ์ฉลากบาร์โค้ด / QR (A4 + ม้วน)", code: "BarcodePrintModal · openBarcodePrint · ROLL_PRESETS", category: "print",
+    source: { path: "components/barcode-print" },
+    what: "ตั้งค่าและพิมพ์ฉลาก Code128/Code39/QR ของ SKU · A4 สำเร็จรูป หรือกำหนดเอง/ม้วนสติกเกอร์ (เครื่องพิมพ์ความร้อน แยกทีละแถว) · แม่แบบ ⭐ · หน้าพิมพ์แก้จำนวน + พิมพ์ทดสอบ 1 แถว · openBarcodePrint เปิดหน้าพิมพ์จากหน้าอื่นด้วยรายการ {skuId, qty} (ไม่มี SKU = รอรหัส ข้าม)",
+    when: "ทุกปุ่มพิมพ์ฉลาก/สติกเกอร์บาร์โค้ดสินค้า (หน้า SKU · หน้านับสต๊อก)",
+    notWhen: "ใบปะหน้าขนส่ง → shipping label · เอกสาร/ตาราง → แผงพิมพ์ (print-panels)",
+    doc: "barcode-print.md",
+  },
+  {
     key: "doc-print-settings", label: "แถบตั้งค่าการพิมพ์เอกสาร", code: "DocPrintSettings", category: "print",
     source: { path: "components/doc-print-settings" },
     what: "เลือกแม่แบบ + ติ๊กคอลัมน์ที่จะโชว์ บนหน้าพิมพ์เอกสาร + สวิตช์พิมพ์ต้นฉบับ+สำเนา (CopiesSwitch · withCopies · ช่อง {{copy_label}} ในแม่แบบ · หลายใบเรียงทีละใบ) · ตัวเลือกเฉพาะเอกสาร (DOC_OPTIONS — ติ๊ก/ปุ่มเลือก · แผงวาดให้เอง เก็บใน prefs.options) · แถวหัวกลุ่มในตาราง ({ __group, __sum })",

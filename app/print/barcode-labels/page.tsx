@@ -10,12 +10,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
 import JsBarcode from "jsbarcode";
 import {
-  getPreset, autoCodeMetrics, resolveSizes, rollDriverSize, DEFAULT_CUSTOM, LABEL_PRESETS,
+  getPreset, autoCodeMetrics, resolveSizes, rollDriverSize, DEFAULT_CUSTOM, LABEL_PRESETS, ROLL_PRESETS, countLabelOpts,
   PRINT_PAYLOAD_KEY, LAYOUT_TEMPLATES_KEY, DEFAULT_TEMPLATE_KEY, MAX_LABELS,
   type PrintPayload, type PrintItem, type PrintOpts, type CustomLayout, type SavedTemplate, type ElemSizes,
 } from "@/components/barcode-print/labels";
 import { TemplateMenu } from "@/components/barcode-print/template-menu";
 import { scanUrl } from "@/lib/scan-code";
+import { apiFetch } from "@/lib/api";
 
 const loadImg = (src: string): Promise<HTMLImageElement> =>
   new Promise((res, rej) => { const im = new Image(); im.crossOrigin = "anonymous"; /* โลโก้จาก /api/r2-image ถูกส่งต่อไป erp-img (คนละโดเมน) — ไม่ใส่ = โลโก้กลาง QR หาย */ im.onload = () => res(im); im.onerror = rej; im.src = src; });
@@ -129,12 +130,42 @@ export default function BarcodeLabelsPrintPage() {
   const [missing, setMissing] = useState(false);
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   useEffect(() => {
+    let stored: PrintPayload | null = null;
+    try { const raw = sessionStorage.getItem(PRINT_PAYLOAD_KEY); if (raw) stored = JSON.parse(raw) as PrintPayload; } catch { /* ignore */ }
+    // เปิดจากลิงก์ ?skus=<id>:<qty>,… (openBarcodePrint — เช่น หน้านับสต๊อก) → ดึงข้อมูล SKU เอง
+    const sp = new URLSearchParams(window.location.search);
+    const skusParam = sp.get("skus");
+    if (!skusParam) { if (stored) setPayload(stored); else setMissing(true); return; }
+    const src = window.location.search;
+    if (stored?.src === src) { setPayload(stored); return; }   // refresh หน้าเดิม → จำจำนวนที่แก้ไว้
+    const qtyById = new Map<string, number>();
+    for (const part of skusParam.split(",")) {
+      const [rawId, rawQ] = part.split(":");
+      const id = decodeURIComponent(rawId ?? "").trim();
+      if (id) qtyById.set(id, Math.max(1, Math.min(999, Math.floor(Number(rawQ) || 1))));
+    }
+    if (qtyById.size === 0) { setMissing(true); return; }
+    // ค่าตั้งต้น = แม่แบบ ⭐ ของผู้ใช้ (ถ้ามี) ไม่งั้น = แบบม้วนสำหรับหน้านับ (countLabelOpts)
+    let opts = countLabelOpts(sp.get("roll") ?? undefined);
     try {
-      const raw = sessionStorage.getItem(PRINT_PAYLOAD_KEY);
-      if (!raw) { setMissing(true); return; }
-      setPayload(JSON.parse(raw) as PrintPayload);
-    } catch { setMissing(true); }
+      const def = localStorage.getItem(DEFAULT_TEMPLATE_KEY);
+      const tpls = JSON.parse(localStorage.getItem(LAYOUT_TEMPLATES_KEY) ?? "[]") as SavedTemplate[];
+      const t = def ? tpls.find((x) => x.name === def) : undefined;
+      if (t?.opts) opts = { ...t.opts };
+      else if (t?.layout) opts = { ...opts, custom: { ...t.layout } };
+    } catch { /* ignore */ }
+    apiFetch("/api/skus/for-print", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [...qtyById.keys()], entity: "skus" }) })
+      .then((r) => r.json())
+      .then((j: { data?: { id: string; code: string; barcode: string; name: string; price: number | null; brandLogo: string | null }[]; error?: string | null }) => {
+        if (j.error) throw new Error(j.error);
+        const items: PrintItem[] = (j.data ?? []).map((d) => ({ code: d.code, barcode: d.barcode, name: d.name, price: d.price, qty: qtyById.get(d.id) ?? 1, brandLogo: d.brandLogo }));
+        if (items.length === 0) { setLoadError("ไม่พบสินค้าที่เลือก (อาจถูกลบหรือเปลี่ยนรหัสแล้ว)"); return; }
+        setPayload({ items, opts, src });
+      })
+      .catch(() => setLoadError("โหลดข้อมูลสินค้าไม่สำเร็จ — ลองกดรีเฟรชหน้านี้อีกครั้ง"));
   }, []);
 
   // สร้าง QR ใหม่เฉพาะเมื่อค่าที่เกี่ยว QR เปลี่ยน (ปรับ layout/จูนตำแหน่ง จะไม่ต้อง regen)
@@ -210,16 +241,32 @@ export default function BarcodeLabelsPrintPage() {
     else if (t.layout) updateCustom({ ...t.layout });
   };
 
+  // พิมพ์ทดสอบ 1 แถว — เช็กแนววางกับม้วนจริงโดยไม่เปลืองฉลาก (แสดงแค่แถวแรก → สั่งพิมพ์ → คืนค่าหลังพิมพ์)
+  const [testRow, setTestRow] = useState(false);
+  useEffect(() => {
+    if (!testRow) return;
+    const done = () => setTestRow(false);
+    window.addEventListener("afterprint", done);
+    const t = window.setTimeout(() => window.print(), 150);
+    return () => { window.clearTimeout(t); window.removeEventListener("afterprint", done); };
+  }, [testRow]);
+  const [showItems, setShowItems] = useState(true);
+  const setItemQty = (idx: number, q: number) =>
+    setPayload((p) => (p ? { ...p, items: p.items.map((it, i) => (i === idx ? { ...it, qty: Math.max(0, Math.min(999, Math.floor(q || 0))) } : it)) } : p));
+
+  const rowCols = payload ? (payload.opts.custom ? Math.max(1, Math.floor(payload.opts.custom.cols)) : getPreset(payload.opts.preset).cols) : 1;
   const labels = useMemo(() => {
     if (!payload) return [];
     const out: PrintItem[] = [];
+    const cap = testRow ? rowCols : MAX_LABELS;
     for (const it of payload.items) {
-      const q = Math.max(1, Math.min(999, Math.floor(it.qty || 1)));
-      for (let i = 0; i < q && out.length < MAX_LABELS; i++) out.push(it);
+      const q = Math.max(0, Math.min(999, Math.floor(it.qty ?? 1)));   // 0 = ไม่พิมพ์ตัวนี้
+      for (let i = 0; i < q && out.length < cap; i++) out.push(it);
     }
     return out;
-  }, [payload]);
+  }, [payload, testRow, rowCols]);
 
+  if (loadError) return <div style={{ padding: 40, textAlign: "center", color: "#b91c1c" }}>{loadError}</div>;
   if (missing) return <div style={{ padding: 40, textAlign: "center", color: "#64748b" }}>ไม่พบข้อมูลสำหรับพิมพ์ — กรุณากลับไปเลือกสินค้าแล้วกด “พิมพ์บาร์โค้ด” ใหม่</div>;
   if (!payload) return <div style={{ padding: 40, textAlign: "center", color: "#94a3b8" }}>กำลังเตรียม…</div>;
 
@@ -357,12 +404,32 @@ export default function BarcodeLabelsPrintPage() {
         </span>
         {capped && <span style={{ color: "#b45309", fontSize: 12 }}>⚠️ เกิน {MAX_LABELS} ดวง — พิมพ์แค่ {MAX_LABELS} ดวงแรก</span>}
         <div style={{ flex: 1 }} />
+        <button onClick={() => setShowItems((s) => !s)} style={{ height: 34, padding: "0 14px",
+          background: showItems ? "#eef2ff" : "#fff", color: showItems ? "#4338ca" : "#475569",
+          border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>📋 รายการ ({payload.items.length})</button>
+        <button onClick={() => setTestRow(true)} disabled={labels.length === 0} title={`พิมพ์แค่แถวแรก (${rowCols} ดวง) เพื่อเช็กว่าตรงรอยตัดกับม้วนจริงก่อนพิมพ์ทั้งหมด`}
+          style={{ height: 34, padding: "0 14px", background: "#fff", color: "#475569",
+          border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>🧪 พิมพ์ทดสอบ 1 แถว</button>
         <button onClick={() => setShowSettings((s) => !s)} style={{ height: 34, padding: "0 14px",
           background: showSettings ? "#eef2ff" : "#fff", color: showSettings ? "#4338ca" : "#475569",
           border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>⚙️ ตั้งค่า</button>
-        <button onClick={() => window.print()} style={{ height: 34, padding: "0 16px", background: "#4f46e5", color: "#fff",
-          border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer" }}>🖨️ พิมพ์ / บันทึก PDF</button>
+        <button onClick={() => window.print()} disabled={labels.length === 0} style={{ height: 34, padding: "0 16px", background: "#4f46e5", color: "#fff",
+          border: "none", borderRadius: 8, fontSize: 14, cursor: "pointer", opacity: labels.length === 0 ? 0.4 : 1 }}>🖨️ พิมพ์ / บันทึก PDF</button>
       </div>
+
+      {showItems && (
+        <div className="no-print" style={{ background: "#fff", borderBottom: "1px solid #e2e8f0", padding: "8px 16px", maxHeight: 220, overflowY: "auto" }}>
+          <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>จำนวนดวงต่อสินค้า (0 = ไม่พิมพ์ตัวนี้) · แก้แล้วตัวอย่างด้านล่างเปลี่ยนทันที</div>
+          {payload.items.map((it, i) => (
+            <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "3px 0", borderTop: i ? "1px solid #f1f5f9" : "none" }}>
+              <span style={{ fontFamily: "monospace", fontSize: 12, color: "#334155", flexShrink: 0 }}>{it.barcode || it.code}</span>
+              <span style={{ fontSize: 12, color: "#94a3b8", flex: 1, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{it.name}</span>
+              <input type="number" min={0} max={999} value={it.qty} onChange={(e) => setItemQty(i, Number(e.target.value))}
+                aria-label={`จำนวนดวง ${it.code}`} style={{ ...inputStyle, width: 64, flexShrink: 0 }} />
+            </div>
+          ))}
+        </div>
+      )}
 
       {showSettings && (
         <div className="no-print" style={{ background: "#fff", borderBottom: "1px solid #e2e8f0", padding: "12px 16px",
@@ -402,6 +469,13 @@ export default function BarcodeLabelsPrintPage() {
             {opts.showPrice && numF("อักษร ราคา (pt)", rs.fontPrice, (v) => updateSizes({ fontPrice: v }))}
             <button onClick={() => updateOpts({ sizes: undefined })} style={{ height: 30, padding: "0 10px", fontSize: 12, borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#64748b", cursor: "pointer" }}>↺ ขนาดอัตโนมัติ</button>
           </div>
+          <label style={{ fontSize: 13, color: "#334155", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>แบบม้วนสำเร็จรูป
+            <select value="" onChange={(e) => { const r = ROLL_PRESETS.find((x) => x.key === e.target.value); if (r) updateOpts({ custom: { ...r.layout } }); e.currentTarget.value = ""; }}
+              style={{ ...inputStyle, width: "auto" }}>
+              <option value="">เลือกเพื่อใช้ค่า…</option>
+              {ROLL_PRESETS.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+            </select>
+          </label>
           {custom ? (
             <>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>

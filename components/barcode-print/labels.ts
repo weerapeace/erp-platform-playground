@@ -42,6 +42,24 @@ export const DEFAULT_CUSTOM: CustomLayout = {
   offsetX: 0, offsetY: 0,
 };
 
+// แบบม้วนสำเร็จรูป (Roll) — กดเลือกแล้วได้ค่าเลย์เอาต์กำหนดเองครบชุด (ยังจูนต่อได้)
+// เครื่องพิมพ์ความร้อน (WELLTECH X3/4B-2054L · Direct Thermal · margins none) พิมพ์ทีละแถว = 1 หน้า
+export type RollPreset = { key: string; label: string; layout: CustomLayout };
+export const ROLL_PRESETS: RollPreset[] = [
+  {
+    key: "roll3-40x25",
+    label: "ม้วน 3 ดวง 40×25 มม. ช่องห่าง 2 มม. (ทดลอง)",
+    // ค่าทดลอง — ยังไม่ได้เทียบกับม้วนจริง · กว้างม้วน = 3×40 + 2×2 = 124 มม. · ขอบ 0 (ถ้าเลื่อน ให้จูน offsetX/Y)
+    layout: {
+      mode: "roll", labelW: 40, labelH: 25, cols: 3, gapX: 2, gapY: 2,
+      mTop: 0, mBottom: 0, mLeft: 0, mRight: 0, rollWidth: 124, rollSplit: "row",
+      offsetX: 0, offsetY: 0,
+    },
+  },
+];
+export const getRollPreset = (key: string | null | undefined): RollPreset | undefined =>
+  ROLL_PRESETS.find((p) => p.key === key);
+
 // ขนาด QR/บาร์โค้ด + ฟอนต์ อัตโนมัติจากความสูงสติ๊กเกอร์ (เลย์เอาต์กำหนดเอง)
 export function autoCodeMetrics(labelH: number): { codeH: number; font: number } {
   return {
@@ -105,7 +123,22 @@ export type PrintOpts = {
 };
 
 export type PrintItem = { code: string; barcode: string; name: string; price: number | null; qty: number; brandLogo?: string | null };
-export type PrintPayload = { items: PrintItem[]; opts: PrintOpts };
+/** src = ลิงก์ที่สร้าง payload นี้ (?skus=…) — refresh หน้าแล้วยังจำจำนวนที่แก้ไว้ ไม่ดึงใหม่ทับ */
+export type PrintPayload = { items: PrintItem[]; opts: PrintOpts; src?: string };
+
+/**
+ * ค่าเริ่มต้นตอนเปิดหน้าพิมพ์จากหน้านับสต๊อก (openBarcodePrint) — ถ้าผู้ใช้ตั้งแม่แบบ ⭐ ไว้ จะใช้แม่แบบนั้นแทน
+ * ดวงเล็ก 40×25 → ไม่ใส่ QR (บาร์โค้ด Code128 + รหัส + ชื่อ สแกนง่ายกว่า) · ไม่มีเส้นตัด (พิมพ์ลงม้วนที่ไดคัทแล้ว)
+ */
+export function countLabelOpts(rollKey = "roll3-40x25"): PrintOpts {
+  const layout = getRollPreset(rollKey)?.layout ?? ROLL_PRESETS[0].layout;
+  return {
+    showQR: false, qrLink: false, showBarcode: true, barcodeFormat: "CODE128", labelStyle: "center",
+    showCode: true, showName: true, showPrice: false, preset: "a4-3x8", custom: { ...layout },
+    logoMode: "none", logo: null, codeColor: "#000000", showBorder: false,
+    sizes: { barcodeH: 10, fontCode: 7, fontName: 6 },
+  };
+}
 
 export const PRINT_PAYLOAD_KEY = "barcode_print_payload";   // sessionStorage — ส่ง payload ไปหน้าพิมพ์
 export const QR_LOGO_KEY = "barcode_qr_logo";                // localStorage — จำโลโก้ล่าสุด
