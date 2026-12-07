@@ -19,8 +19,9 @@ from (
       coalesce(l.cut_block_code,''), coalesce(l.piece_name,''), coalesce(l.slot_code,''), coalesce(l.size_dim,'') order by l.sequence nulls last, l.id) as dup_rank
   from public.bom_lines l
   join public.bom_headers h on h.bom_code = l.bom_code and h.is_active is not false
-  left join public.skus_v2 p on p.code = h.product_sku
-  left join public.skus_v2 s on s.code = l.component_sku and coalesce(l.component_sku,'') <> ''
+  -- skus_v2.code is not unique (4 codes exist twice) -> pick ONE row per code, active first, or every line doubles
+  left join lateral (select x.parent_sku_id from public.skus_v2 x where x.code = h.product_sku order by x.is_active desc nulls first, x.created_at limit 1) p on true
+  left join lateral (select x.id, x.is_active from public.skus_v2 x where x.code = l.component_sku and coalesce(l.component_sku,'') <> '' order by x.is_active desc nulls first, x.created_at limit 1) s on true
   where l.is_active is not false
 ) b
 cross join lateral (values
@@ -37,13 +38,14 @@ select 'drift:' || st.id::text, 'drift', 'warning', st.id, st.bom_code, h.id, h.
 from public.bom_lines_sku_status st
 join public.bom_lines l on l.id = st.id
 join public.bom_headers h on h.bom_code = st.bom_code and h.is_active is not false
-left join public.skus_v2 p on p.code = h.product_sku
+left join lateral (select x.parent_sku_id from public.skus_v2 x where x.code = h.product_sku order by x.is_active desc nulls first, x.created_at limit 1) p on true
 where st.drift
 union all
 select 'family_missing:' || c.code, 'family_missing', 'warning', null, null, null, c.code, c.name_th,
   c.parent_sku_id, null, null, null, null
 from public.skus_v2 c
 where c.is_active is not false and c.parent_sku_id is not null
+  and not exists (select 1 from public.skus_v2 c3 where c3.code = c.code and c3.id < c.id and c3.is_active is not false)
   and not exists (select 1 from public.bom_headers h where h.product_sku = c.code and h.is_active is not false)
   and exists (select 1 from public.skus_v2 c2 join public.bom_headers h2 on h2.product_sku = c2.code and h2.is_active is not false
               where c2.parent_sku_id = c.parent_sku_id and c2.id <> c.id);
