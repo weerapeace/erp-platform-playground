@@ -16,19 +16,21 @@ import { useToast } from "@/components/toast";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
-import { TvKiosk } from "@/components/tv-dashboard/kiosk";
+import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { TV_ANIM_LABEL, type TvAnimMode, type TvLook, type TvSettings } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SOUND_KINDS, activeAnnounce, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
-type Tab = "devices" | "playlist" | "look" | "sound" | "options" | "preview";
+type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "preview";
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
-type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum> };
+type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
+const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
+const ANNOUNCE_FOR: [number | null, string][] = [[30, "30 นาที"], [60, "1 ชั่วโมง"], [120, "2 ชั่วโมง"], [240, "4 ชั่วโมง"], [480, "ทั้งกะ (8 ชม.)"], [1440, "1 วัน"], [null, "จนกว่าจะเอาลง"]];
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-40";
 const ago = (s: string | null) => {
@@ -50,6 +52,10 @@ export default function TvAdminPage() {
   const [draft, setDraft] = useState<TvSettings | null>(null);
   const [newLink, setNewLink] = useState<{ id: string; url: string } | null>(null);
   const [showTrash, setShowTrash] = useState(false);
+  const [demo, setDemo] = useState<TvDemo | null>(null);
+  const [annText, setAnnText] = useState("");
+  const [annFor, setAnnFor] = useState<number | null>(60);
+  const [test, setTest] = useState<{ kind: TvSoundKind; dept: string; device: string }>({ kind: "new", dept: "", device: "" });
   const allowed = can("tv.manage");
 
   const load = useCallback(async () => {
@@ -62,7 +68,7 @@ export default function TvAdminPage() {
   useEffect(() => {
     if (permsReady && allowed) void load();
     const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "look", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
+    if (sp && ["devices", "playlist", "look", "alerts", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
   const settingsDirty = !!data && !!draft && !same(data.settings, draft);
@@ -130,6 +136,39 @@ export default function TvAdminPage() {
     try { await navigator.clipboard.writeText(s); toast.success("คัดลอกลิงก์แล้ว"); } catch { toast.error("คัดลอกไม่ได้ — กดค้างที่ลิงก์แล้วคัดลอกเอง"); }
   };
 
+  const postLive = async (body: Record<string, unknown>) => {
+    const r = await apiFetch("/api/tv/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast.error(j.error ?? "ทำรายการไม่สำเร็จ"); return null; }
+    return j as { announce?: TvAnnounce | null; previous?: TvAnnounce | null; ok?: boolean; live?: boolean };
+  };
+  const setAnnounce = (a: TvAnnounce | null) => setData((d) => (d ? { ...d, live: { announce: a, soundTest: d.live?.soundTest ?? null } } : d));
+  /** ใส่ประกาศเดิมกลับ (ย้อนกลับ) — เวลาที่เหลือคิดจากของเดิม · หมดเวลาไปแล้ว = เอาลงเฉย ๆ */
+  const restoreAnnounce = async (prev: TvAnnounce | null | undefined) => {
+    const left = prev?.until ? Math.round((new Date(prev.until).getTime() - Date.now()) / 60_000) : null;
+    const j = prev && (left === null || left > 0)
+      ? await postLive({ action: "announce", text: prev.text, minutes: left === null ? null : Math.max(5, left) })
+      : await postLive({ action: "announce_clear" });
+    if (j) setAnnounce(j.announce ?? null);
+  };
+  const sendAnnounce = async () => {
+    const j = await postLive({ action: "announce", text: annText, minutes: annFor });
+    if (!j) return;
+    setAnnounce(j.announce ?? null); setAnnText("");
+    toast.undo("ขึ้นประกาศบนทีวีแล้ว (ช่องสดไม่ติด = ขึ้นภายใน 1 นาที)", () => { void restoreAnnounce(j.previous); });
+  };
+  const clearAnnounce = async () => {
+    const j = await postLive({ action: "announce_clear" });
+    if (!j) return;
+    setAnnounce(null);
+    toast.undo("เอาประกาศลงแล้ว", () => { void restoreAnnounce(j.previous); });
+  };
+  const testSound = async () => {
+    const j = await postLive({ action: "test_sound", kind: test.kind, dept: test.dept || null, device: test.device || null });
+    if (!j) return;
+    toast.success(j.live ? "ส่งเสียงไปที่ทีวีแล้ว — ควรได้ยินภายในไม่กี่วินาที" : "ช่องสดไม่ติด — ทีวีจะดังในรอบดึงข้อมูลถัดไป (≤1 นาที)");
+  };
+
   const previewFetcher = useCallback(async () => {
     const r = await apiFetch("/api/tv/preview", { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
@@ -145,6 +184,7 @@ export default function TvAdminPage() {
   const set = (patch: Partial<TvSettings>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const setSound = (patch: Partial<TvSettings["sound"]>) => setDraft((d) => (d ? { ...d, sound: { ...d.sound, ...patch } } : d));
   const setLook = (patch: Partial<TvLook>) => setDraft((d) => (d ? { ...d, look: { ...d.look, ...patch } } : d));
+  const curAnnounce = activeAnnounce(data?.live, new Date());
   const offlineMin = data?.settings.offlineMin ?? 10;
 
   return (
@@ -166,6 +206,7 @@ export default function TvAdminPage() {
             { key: "devices", label: "เครื่องทีวี", icon: "i:device-tv", count: active.length },
             { key: "playlist", label: "รายการวน", icon: "i:refresh", count: draft.playlist.filter((p) => p.on).length },
             { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
+            { key: "alerts", label: "แจ้งเตือน", icon: "i:bell", count: curAnnounce ? 1 : undefined },
             { key: "sound", label: "เสียง", icon: "i:volume" },
             { key: "options", label: "ตัวเลือก", icon: "i:settings" },
             { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
@@ -183,7 +224,7 @@ export default function TvAdminPage() {
                     <a className={btn} href={newLink.url} target="_blank" rel="noreferrer"><Icon value="i:link" size={16} />ลองเปิด</a>
                     <button type="button" className={btn} onClick={() => setNewLink(null)}>ปิด</button>
                   </div>
-                  <p className="text-xs text-emerald-800">ใส่ลิงก์นี้เป็น "หน้าเริ่มต้น" ของแอปเบราว์เซอร์บนกล่อง (ดูขั้นตอนที่ วิธีตั้งกล่อง Mi Box) · ลิงก์ให้ดูได้อย่างเดียว ไม่เห็นราคา/ต้นทุน/เงินเดือน</p>
+                  <p className="text-xs text-emerald-800">ใส่ลิงก์นี้เป็น &quot;หน้าเริ่มต้น&quot; ของแอปเบราว์เซอร์บนกล่อง (ดูขั้นตอนที่ วิธีตั้งกล่อง Mi Box) · ลิงก์ให้ดูได้อย่างเดียว ไม่เห็นราคา/ต้นทุน/เงินเดือน</p>
                 </div>
               )}
 
@@ -299,6 +340,7 @@ export default function TvAdminPage() {
                   ["ticker", "แถบข่าววิ่งบนหัวจอ (งานเลยกำหนดของจอนั้น)"],
                   ["scan", "เส้นสแกนวิ่งผ่านจอ (กินเครื่องนิดหน่อย)"],
                   ["grid", "พื้นหลังตารางเส้นขยับ (กินเครื่องนิดหน่อย)"],
+                  ["qr", "QR บนจอ (มุมหัวจอ = เปิดหน้าสถานะแผนก · บนจอเด้ง = เปิดงานนั้นในมือถือ)"],
                 ] as [keyof TvLook, string][]).map(([k, label]) => (
                   <label key={k} className={`flex items-center gap-2 text-sm ${k === "bigImages" && !draft.look.images ? "opacity-50" : ""}`}>
                     <input type="checkbox" checked={draft.look[k] === true} disabled={k === "bigImages" && !draft.look.images} onChange={(e) => setLook({ [k]: e.target.checked } as Partial<TvLook>)} />{label}
@@ -307,6 +349,88 @@ export default function TvAdminPage() {
               </Section>
               <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
               <p className="text-xs text-slate-500">บันทึกแล้วดูผลได้ที่แท็บ ดูตัวอย่าง · ทีวีจริงเปลี่ยนตามภายใน 1 นาที</p>
+            </div>
+          )}
+
+          {/* ── แจ้งเตือน: จอเด้ง · ประกาศ · สรุปเช้า · ทดสอบเสียง (เจ้าของเลือก 2026-12-07 รอบ 2) ── */}
+          {tab === "alerts" && (
+            <div className="space-y-3">
+              <Section title="ประกาศขึ้นทีวี" hint="ขึ้นแถบสีเหลืองล่างจอทุกจอทันที · หมดเวลาแล้วหายเอง · ทุกครั้งลงประวัติ">
+                {curAnnounce ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+                    <Icon value="i:speakerphone" size={18} className="text-amber-700" />
+                    <span className="min-w-0 flex-1 break-words font-medium text-amber-900">{curAnnounce.text}</span>
+                    <span className="text-xs text-amber-700">{curAnnounce.until ? `ถึง ${new Date(curAnnounce.until).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}` : "จนกว่าจะเอาลง"}{curAnnounce.by ? ` · ${curAnnounce.by}` : ""}</span>
+                    <button type="button" className={btn} onClick={() => { setAnnText(curAnnounce.text); }}><Icon value="i:edit" size={14} />แก้</button>
+                    <button type="button" className={btn} onClick={() => void clearAnnounce()}><Icon value="i:trash" size={14} />เอาลง</button>
+                  </div>
+                ) : <div className="text-sm text-slate-400">ตอนนี้ไม่มีประกาศ</div>}
+                <textarea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={300} rows={2} placeholder="เช่น บ่ายนี้ 14:00 ประชุมหัวหน้าไลน์ที่ห้องตัด" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  แสดงนาน
+                  <select value={annFor ?? ""} onChange={(e) => setAnnFor(e.target.value ? Number(e.target.value) : null)} className="rounded-lg border border-slate-300 px-2 py-1">
+                    {ANNOUNCE_FOR.map(([m, l]) => <option key={l} value={m ?? ""}>{l}</option>)}
+                  </select>
+                  <span className="text-xs text-slate-400">{annText.length}/300</span>
+                  <button type="button" className={`${btn} ml-auto border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} disabled={!annText.trim()} onClick={() => void sendAnnounce()}><Icon value="i:send" size={14} />{curAnnounce ? "ขึ้นแทนประกาศเดิม" : "ขึ้นทีวีเลย"}</button>
+                </div>
+              </Section>
+
+              <Section title="ทดสอบเสียงบนทีวี" hint="ทีวีเล่นเสียงที่เลือก + ขึ้นจอเด้ง 'ทดสอบเสียง' ภายในไม่กี่วินาที (ไม่ติดช่องสด = ภายใน 1 นาที) · กล่องบางรุ่นต้องกดรีโมต 1 ครั้งหลังเปิดเครื่องเสียงถึงจะดัง">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <select value={test.kind} onChange={(e) => setTest({ ...test, kind: e.target.value as TvSoundKind })} className="rounded-lg border border-slate-300 px-2 py-1">
+                    {TV_SOUND_KINDS.map((k) => <option key={k} value={k}>{SOUND_LABEL[k]}</option>)}
+                  </select>
+                  <select value={test.dept} onChange={(e) => setTest({ ...test, dept: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1">
+                    <option value="">เสียงกลาง</option>
+                    {draft.playlist.map((p) => <option key={p.dept} value={p.dept}>เสียงแผนก {deptByKey(p.dept)?.label ?? p.dept}</option>)}
+                  </select>
+                  <select value={test.device} onChange={(e) => setTest({ ...test, device: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1">
+                    <option value="">ทีวีทุกเครื่อง</option>
+                    {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                  <button type="button" className={btn} onClick={() => playTvSound(test.kind, (test.dept || null) as Parameters<typeof playTvSound>[1], draft.sound.volume)}><Icon value="i:volume" size={14} />ฟังที่เครื่องนี้</button>
+                  <button type="button" className={`${btn} border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} onClick={() => void testSound()}><Icon value="i:device-tv" size={14} />ส่งเสียงไปทีวี</button>
+                </div>
+                {!draft.sound.on && <div className="text-xs text-amber-700">เสียงทีวีปิดอยู่ (แท็บ เสียง) — ปุ่มทดสอบยังดัง แต่เสียงเตือนปกติจะเงียบ</div>}
+              </Section>
+
+              <Section title="จอเด้งแจ้งเตือน" hint="เด้งเต็มจอพร้อมรูปสินค้า · ใครเปิด · เสียงของแผนก — แล้วกลับจอเดิมเอง">
+                <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={draft.popup.on} onChange={(e) => set({ popup: { ...draft.popup, on: e.target.checked } })} />เปิดจอเด้ง</label>
+                <div className={`space-y-2 ${draft.popup.on ? "" : "pointer-events-none opacity-50"}`}>
+                  <NumRow label="ค้างจอใบละ" unit="วินาที" value={draft.popup.seconds} min={3} max={30} onChange={(v) => set({ popup: { ...draft.popup, seconds: v } })} />
+                  <NumRow label="เด้งพร้อมกันได้สูงสุด" unit="ใบ (ที่เหลือรวมเป็น '+อีก N งาน')" value={draft.popup.max} min={1} max={10} onChange={(v) => set({ popup: { ...draft.popup, max: v } })} />
+                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
+                    <div className="px-3 py-2 text-xs font-medium text-slate-500">ติ๊กว่าแต่ละแผนกให้เด้งเมื่อไหร่</div>
+                        {draft.playlist.map((p, i) => {
+                          const evs = p.pop ?? DEFAULT_POP;
+                          const dd = deptByKey(p.dept);
+                          return (
+                            <div key={p.dept} className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 ${p.on ? "" : "opacity-50"}`}>
+                              <span className="flex w-40 min-w-0 items-center gap-1.5 font-medium"><Icon value={dd?.icon ?? "i:building"} size={16} /><span className="truncate">{dd?.label ?? p.dept}</span></span>
+                              {(Object.keys(TV_POP_EVENTS) as TvPopEvent[]).map((ev) => (
+                                <label key={ev} className="flex items-center gap-1.5" title={TV_POP_EVENTS[ev].hint}>
+                                  <input type="checkbox" checked={evs.includes(ev)}
+                                    onChange={(e) => set({ playlist: draft.playlist.map((x, k) => (k === i ? { ...x, pop: e.target.checked ? [...evs, ev] : evs.filter((v) => v !== ev) } : x)) })} />{TV_POP_EVENTS[ev].label}
+                                </label>
+                              ))}
+                            </div>
+                          );
+                        })}
+                  </div>
+                  <div className="text-xs text-slate-500">{(Object.keys(TV_POP_EVENTS) as TvPopEvent[]).map((ev) => `${TV_POP_EVENTS[ev].label} = ${TV_POP_EVENTS[ev].hint}`).join(" · ")}</div>
+                </div>
+              </Section>
+
+              <Section title="สรุปงานตอนเช้า" hint="เต็มจอรวมทุกแผนก: งานค้าง · เลยกำหนด · ครบกำหนดวันนี้ — วันละครั้งตามเวลาที่ตั้ง">
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.morning.on} onChange={(e) => set({ morning: { ...draft.morning, on: e.target.checked } })} />เปิดสรุปตอนเช้า</label>
+                <div className={`flex flex-wrap items-center gap-2 text-sm ${draft.morning.on ? "" : "pointer-events-none opacity-50"}`}>
+                  เวลา <input type="time" value={draft.morning.at} onChange={(e) => set({ morning: { ...draft.morning, at: e.target.value } })} className="rounded-lg border border-slate-300 px-2 py-1" />
+                  <NumRow label="ค้างจอ" unit="วินาที" value={draft.morning.seconds} min={15} max={600} onChange={(v) => set({ morning: { ...draft.morning, seconds: v } })} />
+                </div>
+              </Section>
+              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              <p className="text-xs text-slate-500">อยากเห็นหน้าตาจอเด้ง/สรุปเช้า → แท็บ ดูตัวอย่าง มีปุ่มลอง</p>
             </div>
           )}
 
@@ -374,7 +498,11 @@ export default function TvAdminPage() {
           {tab === "preview" && (
             <div className="space-y-2">
               <p className="text-sm text-slate-500">เหมือนทีวีจริงทุกอย่าง (แบบที่เผยแพร่แล้ว) · ลองกดคีย์บอร์ดแทนรีโมต: ← → เปลี่ยนแผนก · Enter/Space หยุด/เล่นต่อ{settingsDirty ? " · ค่าตั้งที่ยังไม่บันทึกยังไม่มีผลในตัวอย่าง" : ""}</p>
-              <TvKiosk fetcher={previewFetcher} preview />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={btn} onClick={() => setDemo({ kind: "popup", at: Date.now() })}><Icon value="i:bell" size={16} />ลองจอเด้ง</button>
+                <button type="button" className={btn} onClick={() => setDemo({ kind: "morning", at: Date.now() })}><Icon value="i:sun" size={16} />ลองสรุปตอนเช้า</button>
+              </div>
+              <TvKiosk fetcher={previewFetcher} preview demo={demo} />
             </div>
           )}
         </>}

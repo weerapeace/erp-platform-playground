@@ -28,7 +28,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   await touchDevice(admin, device, ip, request.headers.get("user-agent")).catch(() => { /* จดเวลาไม่ได้ ไม่ทำให้จอดับ */ });
   try {
     const feed = await buildTvFeed(admin);
-    return NextResponse.json({ data: { ...feed, device: { name: device.name } } }, { headers: NO_STORE });
+    return NextResponse.json({ data: { ...feed, device: { id: device.id, name: device.name } } }, { headers: NO_STORE });
   } catch (e) {
     console.error("[tv/feed]", e);
     return NextResponse.json({ error: "โหลดข้อมูลไม่สำเร็จ กำลังลองใหม่" }, { status: 503, headers: NO_STORE });

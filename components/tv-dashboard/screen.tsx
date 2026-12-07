@@ -13,10 +13,11 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Icon } from "@/components/icon";
 import { DonutChart, HBarChart } from "@/components/charts";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { QrCode } from "@/components/qr-code";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_ROWS, WIDGET_DEFS, alertValue, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
-  type TvColor, type TvLookFlags, type TvWidget,
+  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
+  type TvColor, type TvLookFlags, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 
 export const STAGE_W = 1920;
@@ -67,6 +68,9 @@ export function TvLookProvider({ look, children }: { look: TvLookFlags; children
   return <LookCtx.Provider value={look}>{children}</LookCtx.Provider>;
 }
 const useLook = () => useContext(LookCtx);
+/** ยอดวันนี้ (กล่องเป้า) — ส่งผ่าน TvScreenView */
+const TodayCtx = createContext<TvTodayCounts>({});
+export const TvTodayProvider = TodayCtx.Provider;
 
 type Pair = [bg: string, fg: string];
 type Pal = {
@@ -105,8 +109,13 @@ const PAL: Record<"classic" | "digital", Pal> = {
 const usePal = () => PAL[useLook().theme];
 /** สีพื้นจอตามธีม (หน้าแก้ layout ใช้วาดพื้น) */
 export const tvPageBg = (look: TvLookFlags) => PAL[look.theme].page;
+/** ชุดสีของธีม (ใช้ในจอซ้อน: แจ้งเตือนเด้ง · ประกาศ · สรุปเช้า — overlays.tsx) */
+export const tvPalette = (look: TvLookFlags): Pal => PAL[look.theme];
+export type TvPal = Pal;
+export const TV_MONO = "'Roboto Mono', 'DejaVu Sans Mono', 'Droid Sans Mono', ui-monospace, monospace";
 const MONO = "'Roboto Mono', 'DejaVu Sans Mono', 'Droid Sans Mono', ui-monospace, monospace";
 const ALERT_ROW = "rgba(185,28,28,0.5)";
+const NO_TODAY: TvTodayCounts = {};
 const FILL: CSSProperties = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 };
 
 /** keyframes + สีกราฟกลางบนพื้นมืด — วางครั้งเดียวในจอ */
@@ -165,7 +174,7 @@ function Ticker({ text }: { text: string }) {
 }
 
 /** หัวจอ: ชื่อแผนก · (แถบข่าววิ่ง) · เวลาอัปเดต · นาฬิกา */
-export function TvHeader({ title, icon, updatedAt, now, extra, ticker }: { title: string; icon?: string; updatedAt?: string | null; now: Date; extra?: ReactNode; ticker?: string | null }) {
+export function TvHeader({ title, icon, updatedAt, now, extra, ticker, qr }: { title: string; icon?: string; updatedAt?: string | null; now: Date; extra?: ReactNode; ticker?: string | null; qr?: string | null }) {
   const P = usePal();
   const t = (d: Date) => d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
   return (
@@ -177,6 +186,7 @@ export function TvHeader({ title, icon, updatedAt, now, extra, ticker }: { title
       <div className="flex shrink-0 items-center" style={{ fontSize: 30 }}>
         {extra && <span style={{ marginRight: 32 }}>{extra}</span>}
         {updatedAt && <span style={{ color: P.headSub, marginRight: 32 }}>อัปเดต {t(new Date(updatedAt))}</span>}
+        {qr && <span style={{ marginRight: 24, display: "inline-flex" }}><QrCode text={qr} size={68} alt="สแกนเปิดหน้าสถานะแผนก" /></span>}
         <span className="tabular-nums" style={{ fontSize: 44, fontWeight: 600, fontFamily: P.mono ? MONO : undefined }}><ClockText now={now} /></span>
       </div>
     </div>
@@ -241,8 +251,9 @@ function Roll<T>({ items, fit, render }: { items: T[]; fit: number; render: (r: 
 /** widget 1 กล่อง (ไม่มีตำแหน่ง — ตัวเรียกวางเอง) */
 export function TvWidgetBody({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
   const L = useLook(), P = usePal();
+  const today = useContext(TodayCtx);
   const alert = isAlert(summary, w);
-  const title = w.title || WIDGET_DEFS[w.type].label;
+  const title = w.title || (w.type === "goal" ? TV_GOAL_SOURCES[w.goalSource ?? "mo_finished"].label : WIDGET_DEFS[w.type].label);
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
     <div className="relative flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{
       padding: "18px 24px",
@@ -329,6 +340,26 @@ export function TvWidgetBody({ w, summary, now }: { w: TvWidget; summary: DeptSu
       return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96), fontWeight: 700, color: P.accent[w.color ?? "purple"] }}>{txt}</div>);
     }
     case "photos": return shell(<PhotoStrip images={w.images ?? []} />, { noTitle: !w.title });
+    case "goal": {
+      const src = w.goalSource ?? "mo_finished";
+      const v = today[src];
+      const target = w.goalTarget ?? 100;
+      const pct = v == null ? 0 : Math.min(100, Math.round((v / target) * 100));
+      const done = v != null && v >= target;
+      return shell(
+        <div className="flex h-full flex-col justify-center">
+          <div className="flex items-baseline" style={{ fontFamily: P.mono ? MONO : undefined }}>
+            <span className="tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.42, 120), fontWeight: 700, lineHeight: 1, color: done ? P.ok : P.accent[w.color ?? "blue"] }}>{v == null ? "–" : <CountNum value={v} />}</span>
+            <span className="tabular-nums" style={{ fontSize: 34, marginLeft: 12, color: P.sub }}>/ {fmtN(target)} {TV_GOAL_SOURCES[src].unit}</span>
+            <span className="tabular-nums" style={{ marginLeft: "auto", fontSize: 40, fontWeight: 700, color: done ? P.ok : P.text }}>{pct}%</span>
+          </div>
+          <div className="overflow-hidden rounded-full" style={{ height: 26, marginTop: 14, background: P.row }}>
+            <div className="h-full rounded-full" style={{ width: `${pct}%`, background: done ? P.ok : P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.6s ease-out" : undefined }} />
+          </div>
+          {done && <div style={{ fontSize: 28, fontWeight: 600, marginTop: 8, color: P.ok }}>ครบเป้าแล้ว</div>}
+        </div>,
+      );
+    }
   }
 }
 
@@ -466,21 +497,25 @@ function ScanLayer() {
 }
 
 /** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look }: {
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr }: {
   title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
+  /** ยอดวันนี้ (กล่องเป้า) · qr = ลิงก์เต็มที่หัวจอ (หน้าสถานะแผนก) */
+  today?: TvTodayCounts; qr?: string | null;
 }) {
   const L = look ?? PLAIN_LOOK;
   const P = PAL[L.theme];
   return (
     <TvLookProvider look={L}>
+      <TodayCtx.Provider value={today ?? NO_TODAY}>
       <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: "inherit" }}>
         <TvLookStyles />
         {L.grid && <GridLayer />}
-        <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} />
+        <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} qr={L.qr ? qr : null} />
         {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
         {!widgets.length && <div className="flex items-center justify-center" style={{ ...FILL, top: HEAD_H, fontSize: 40, color: P.muted }}>ยังไม่ได้วาง widget บนจอนี้</div>}
         {L.scan && <ScanLayer />}
       </div>
+      </TodayCtx.Provider>
     </TvLookProvider>
   );
 }

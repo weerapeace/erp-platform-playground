@@ -14,7 +14,8 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { cleanLayout, cleanTvSettings, offlineCheckPaused, templateFor, TV_SETTINGS_KEY, type TvLayout, type TvSettings } from "@/lib/tv-dashboard";
+import { cleanLayout, cleanTvLive, cleanTvSettings, offlineCheckPaused, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -77,18 +78,21 @@ export const tvCan = (key: string | null | undefined): boolean => {
 
 export type TvScreenData = { dept: DeptKey; label: string; icon: string; layout: TvLayout; summary: DeptSummary | null; workIds: string[]; error?: string | null };
 /** sounds = ช่องเสียงที่ตั้งไว้ (ไม่มีตัวไฟล์ — ทีวีโหลดไฟล์ทีละช่องจาก /api/tv/sounds?key= แล้วเก็บแคชตาม updated_at) */
-export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[] };
+/** live = ประกาศ + ทดสอบเสียงล่าสุด · today = ยอดวันนี้ (เฉพาะที่มีกล่องเป้าใช้) · channel = ห้องคำสั่งสด (ส่งเฉพาะคนถือโทเคน/แอดมิน) */
+export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null };
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
 const ROWS_PER_CARD = 40;
 let feedCache: { at: number; key: string; feed: TvFeed } | null = null;
+/** ล้างแคชข้อมูลทีวี — หลังบันทึกค่าตั้ง/ประกาศ ทีวีที่ดึงใหม่ได้ค่าล่าสุดทันที */
+export const clearTvFeedCache = () => { feedCache = null; };
 const FEED_TTL = 25_000;   // ทีวีหลายเครื่อง/รีโหลดถี่ = ใช้ก้อนเดียวกัน (ทีวีดึงทุก ~60 วิ)
 
 /** ประกอบข้อมูลทุกจอใน playlist — draft = ใช้ร่าง (หน้าดูตัวอย่างใน ERP) · onlyDept = ดูจอเดียว */
 export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean } = {}): Promise<TvFeed> {
   const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}`;
   if (!opts.noCache && feedCache && feedCache.key === cacheKey && Date.now() - feedCache.at < FEED_TTL) return feedCache.feed;
-  const [settings, layouts, discord, sounds] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null)]);
+  const [settings, layouts, discord, sounds, live] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null), loadTvLive(admin).catch(() => cleanTvLive(null))]);
   const keys = opts.onlyDept ? [opts.onlyDept] : settings.playlist.filter((p) => p.on).map((p) => p.dept);
   const screens = await Promise.all(keys.map(async (k): Promise<TvScreenData | null> => {
     const dept = deptByKey(k);
@@ -108,12 +112,17 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     };
   }));
   const okScreens = screens.filter((s): s is TvScreenData => !!s);
-  if (settings.look.images) await attachRowImages(admin, okScreens);
+  const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").map((w) => w.goalSource ?? "mo_finished")));
+  const [today] = await Promise.all([
+    goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
+    settings.look.images ? attachRowImages(admin, okScreens) : Promise.resolve(),
+  ]);
   const feed: TvFeed = {
     settings, screens: okScreens,
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
+    live, today, channel: tvChannelTopic(),
   };
   if (!opts.noCache) feedCache = { at: Date.now(), key: cacheKey, feed };
   return feed;
@@ -127,6 +136,53 @@ async function attachRowImages(admin: Admin, screens: TvScreenData[]): Promise<v
   try { await attachItemImages(admin, items); }
   catch (e) { console.error("[tv] images", e); return; }
   rows.forEach((r, i) => { r.image = items[i].image_key ?? null; });
+}
+
+// ── สถานะสด + คำสั่งสดถึงทีวี ──────────────────────────────
+export async function loadTvLive(admin: Admin): Promise<TvLive> {
+  const { data } = await admin.from("china_app_settings").select("sval").eq("skey", TV_LIVE_KEY).maybeSingle();
+  return cleanTvLive((data as { sval?: unknown } | null)?.sval ?? null);
+}
+export async function saveTvLive(admin: Admin, live: TvLive) {
+  const { error } = await admin.from("china_app_settings").upsert({ skey: TV_LIVE_KEY, sval: live, updated_at: new Date().toISOString() }, { onConflict: "skey" });
+  if (error) throw new Error("บันทึกไม่สำเร็จ กรุณาลองใหม่");
+  clearTvFeedCache();
+}
+/** ห้องคำสั่งสด (Realtime public · ชื่อลับ = ได้จาก service key · ส่งให้เฉพาะทีวีที่มีโทเคน/แอดมิน) */
+export function tvChannelTopic(): string | null {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return key ? `tv-cmd-${createHash("sha256").update(`tvcmd|${key}`).digest("hex").slice(0, 32)}` : null;
+}
+export type TvCommand = ({ type: "refresh" } | { type: "sound"; kind: string; dept: string | null; device: string | null }) & { id?: string };
+/** ส่งคำสั่งถึงทีวีทุกเครื่องที่เปิดอยู่ (ไม่มีใครฟัง = ไม่ error · ทีวีมีทางสำรองจากรอบดึงข้อมูลปกติ) */
+export async function sendTvCommand(cmd: TvCommand) {
+  const topic = tvChannelTopic();
+  if (!topic) return { ok: false as const, error: "ยังไม่ได้ตั้งค่า Supabase" };
+  return realtimeBroadcast([{ topic, event: "cmd", payload: { ...cmd, id: cmd.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } }]);
+}
+
+/** ยอดวันนี้ (เวลาไทย) สำหรับกล่องเป้า — นับเฉพาะที่มีกล่องใช้ */
+export async function loadTodayCounts(admin: Admin, sources: Set<TvGoalSource>): Promise<TvTodayCounts> {
+  const b = new Date(Date.now() + 7 * 3600_000);
+  const start = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) - 7 * 3600_000).toISOString();
+  const sum = (rows: Record<string, unknown>[] | null, f: (r: Record<string, unknown>) => unknown) => (rows ?? []).reduce((s, r) => s + (Number(f(r)) || 0), 0);
+  const out: TvTodayCounts = {};
+  await Promise.all([...sources].map(async (src) => {
+    if (src === "mo_finished") {
+      const { data } = await admin.from("manufacturing_orders").select("good_qty, qty").gte("finished_received_at", start).limit(5000);
+      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.good_qty ?? r.qty);
+    } else if (src === "mo_cut") {
+      const { data } = await admin.from("manufacturing_orders").select("cut_qty").gte("cut_done_at", start).limit(5000);
+      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.cut_qty);
+    } else if (src === "mo_new") {
+      const { count } = await admin.from("manufacturing_orders").select("id", { count: "exact", head: true }).gte("created_at", start).eq("is_active", true);
+      out[src] = count ?? 0;
+    } else if (src === "qc_in") {
+      const { data } = await admin.from("qc_warehouse_items").select("qty").gte("created_at", start).limit(5000);
+      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.qty);
+    }
+  }));
+  return out;
 }
 
 // ── ทีวีหลุด → Discord เหตุการณ์ที่ 9 (เรียกจาก /api/cron/discord-events ทุก 5 นาที) ──

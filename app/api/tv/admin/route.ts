@@ -5,7 +5,10 @@
  *   POST  { action:"create", name }                     → สร้างลิงก์ทีวีใหม่ (คืนโทเคนครั้งเดียว — เก็บแค่แฮช)
  *         { action:"rename"|"revoke"|"restore"|"delete"|"undelete", id, name? }
  *         { action:"rotate", id }                       → ออกลิงก์ใหม่ให้เครื่องเดิม (ลิงก์เก่าใช้ไม่ได้ทันที)
- *   ทุกการแก้ลง audit (entity tv_device / tv_settings)
+ *         { action:"announce", text, minutes? }        → ประกาศขึ้นทีวีทันที (minutes ว่าง = จนกว่าจะเอาลง)
+ *         { action:"announce_clear" }                  → เอาประกาศลง
+ *         { action:"test_sound", kind, dept?, device? } → ให้ทีวีเล่นเสียงทดสอบ (ช่องสด + ทางสำรองในรอบดึงข้อมูล)
+ *   ทุกการแก้ลง audit (entity tv_device / tv_settings / tv_announce)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -13,8 +16,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvSettings } from "@/lib/tv-dashboard";
-import { hashTvToken, loadLayoutRows, loadTvSettings, newTvToken, saveTvSettings, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
+import { cleanTvSettings, parseTvSoundKey } from "@/lib/tv-dashboard";
+import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -24,13 +27,14 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
   const admin = supabaseAdmin();
-  const [settings, devices, layouts] = await Promise.all([
+  const [settings, devices, layouts, live] = await Promise.all([
     loadTvSettings(admin),
     admin.from("erp_tv_devices").select(TV_DEVICE_COLS).order("created_at"),
     loadLayoutRows(admin),
+    loadTvLive(admin),
   ]);
   return NextResponse.json({
-    settings,
+    settings, live,
     devices: (devices.data ?? []) as TvDevice[],
     layouts: Object.fromEntries([...layouts.values()].map((r) => [r.dept_key, {
       version: r.version, published_at: r.published_at, published_by: r.published_by, updated_at: r.updated_at,
@@ -53,16 +57,46 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     action: "update", entityType: "tv_settings", actorId: actor.id, actorName: actor.name,
     metadata: { label: "ค่าตั้งทีวีโรงงาน", changes: auditDiff(prev as Record<string, unknown>, next as unknown as Record<string, unknown>) },
   });
+  clearTvFeedCache();
+  void sendTvCommand({ type: "refresh" });   // ทีวีที่เปิดอยู่ดึงค่าตั้งใหม่ทันที (ไม่ถึงก็ได้ในรอบ 1 นาที)
   return NextResponse.json({ settings: next });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
-  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string } | null;
+  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null } | null;
   if (!body?.action) return bad("คำสั่งไม่ถูกต้อง");
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
   const now = new Date().toISOString();
+
+  // ── ประกาศ / ทดสอบเสียง (สถานะสด · ไม่แตะค่าตั้ง) ──
+  if (body.action === "announce" || body.action === "announce_clear" || body.action === "test_sound") {
+    const live = await loadTvLive(admin);
+    if (body.action === "test_sound") {
+      const k = parseTvSoundKey(body.dept ? `${body.kind}@${body.dept}` : body.kind);
+      if (!k) return bad("เลือกเสียงที่จะทดสอบ");
+      const test = { id: `${Date.now()}`, kind: k.kind, dept: k.dept, device: body.device || null, at: now };
+      await saveTvLive(admin, { ...live, soundTest: test });
+      const r = await sendTvCommand({ type: "sound", kind: k.kind, dept: k.dept, device: test.device, id: test.id });
+      return NextResponse.json({ ok: true, live: r.ok });
+    }
+    const before = live.announce;
+    let next = null;
+    if (body.action === "announce") {
+      const text = (body.text ?? "").trim().slice(0, 300);
+      if (!text) return bad("พิมพ์ข้อความประกาศก่อน");
+      const mins = body.minutes == null ? null : Math.min(7 * 24 * 60, Math.max(5, Math.round(Number(body.minutes)) || 60));
+      next = { id: `${Date.now()}`, text, until: mins ? new Date(Date.now() + mins * 60_000).toISOString() : null, by: actor.name, at: now };
+    }
+    await saveTvLive(admin, { ...live, announce: next });
+    await writeAudit(admin, {
+      action: next ? "update" : "delete", entityType: "tv_announce", actorId: actor.id, actorName: actor.name,
+      metadata: { label: "ประกาศบนทีวี", changes: auditDiff({ text: before?.text ?? null, until: before?.until ?? null }, { text: next?.text ?? null, until: next?.until ?? null }) },
+    });
+    void sendTvCommand({ type: "refresh" });
+    return NextResponse.json({ announce: next, previous: before });
+  }
   const audit = (action: string, id: string, meta: Record<string, unknown>) =>
     writeAudit(admin, { action, entityType: "tv_device", entityId: id, actorId: actor.id, actorName: actor.name, metadata: meta });
 

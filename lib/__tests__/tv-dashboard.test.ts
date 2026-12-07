@@ -4,7 +4,55 @@ import {
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
   activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook,
+  rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP,
 } from "@/lib/tv-dashboard";
+const R = (id: string, daysOverdue: number | null = null): StatusRow =>
+  ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
+
+describe("ทีวีรอบ 2: จอเด้ง · ประกาศ · สรุปเช้า", () => {
+  it("rowEvents: โหลดแรกไม่เด้ง · งานใหม่ · งานหาย(เสร็จ) · เพิ่งเลยกำหนด", () => {
+    const next = new Map([["a", R("a", 1)], ["c", R("c")]]);
+    expect(rowEvents(null, next)).toEqual({ added: [], removed: [], late: [] });
+    const prev = new Map([["a", R("a", 0)], ["b", R("b")]]);
+    const ev = rowEvents(prev, next);
+    expect(ev.added.map((r) => r.id)).toEqual(["c"]);
+    expect(ev.removed.map((r) => r.id)).toEqual(["b"]);
+    expect(ev.late.map((r) => r.id)).toEqual(["a"]);
+    expect(rowEvents(new Map([["a", R("a", 2)]]), new Map([["a", R("a", 3)]])).late).toEqual([]);
+  });
+  it("cleanTvLive: ของเสียทิ้ง · ประกาศว่างทิ้ง", () => {
+    expect(cleanTvLive(null)).toEqual({ announce: null, soundTest: null });
+    expect(cleanTvLive({ announce: { id: "1", text: "  " } }).announce).toBeNull();
+    expect(cleanTvLive({ announce: { id: "1", text: "x".repeat(400), until: null } }).announce?.text.length).toBe(300);
+    expect(cleanTvLive({ soundTest: { id: "1", kind: "boom" } }).soundTest).toBeNull();
+  });
+  it("activeAnnounce: หมดเวลา = หาย · ไม่มีเวลา = ค้าง", () => {
+    const now = new Date("2026-12-07T05:00:00Z");
+    const a = { id: "1", text: "hi", until: "2026-12-07T06:00:00Z", by: null, at: "" };
+    expect(activeAnnounce({ announce: a, soundTest: null }, now)?.text).toBe("hi");
+    expect(activeAnnounce({ announce: { ...a, until: "2026-12-07T04:00:00Z" }, soundTest: null }, now)).toBeNull();
+    expect(activeAnnounce({ announce: { ...a, until: null }, soundTest: null }, now)?.text).toBe("hi");
+    expect(activeAnnounce(null, now)).toBeNull();
+  });
+  it("freshSoundTest: เกิน 2 นาที = เก่า", () => {
+    const now = new Date("2026-12-07T05:00:00Z");
+    const t = (at: string) => ({ announce: null, soundTest: { id: "1", kind: "new" as const, dept: null, device: null, at } });
+    expect(freshSoundTest(t("2026-12-07T04:59:00Z"), now)).not.toBeNull();
+    expect(freshSoundTest(t("2026-12-07T04:50:00Z"), now)).toBeNull();
+  });
+  it("ค่าตั้งจอเด้ง/สรุปเช้า: ค่าเริ่ม + กรองค่าเพี้ยน · เหตุการณ์ต่อแผนก", () => {
+    const d = cleanTvSettings({});
+    expect(d.popup).toEqual({ on: true, seconds: 8, max: 3 });
+    expect(d.morning).toEqual({ on: true, at: "08:00", seconds: 60 });
+    const c = cleanTvSettings({ popup: { on: false, seconds: 99, max: 0 }, morning: { at: "25:99", seconds: 1 } });
+    expect(c.popup).toEqual({ on: false, seconds: 30, max: 1 });
+    expect(c.morning).toMatchObject({ at: "08:00", seconds: 15 });
+    const dept = d.playlist[0].dept;
+    expect(popEventsFor(d, dept)).toEqual(DEFAULT_POP);
+    const s2 = cleanTvSettings({ ...d, playlist: d.playlist.map((p, i) => (i === 0 ? { ...p, pop: ["late"] } : p)) });
+    expect(popEventsFor(s2, dept)).toEqual(["late"]);
+  });
+});
 
 describe("หน้าตา + แอนิเมชันจอ", () => {
   it("ค่าตั้งเก่าที่ไม่มี look → ได้ค่าที่เจ้าของเลือก (ดิจิทัล · เต็ม)", () => {

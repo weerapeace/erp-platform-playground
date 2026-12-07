@@ -13,7 +13,16 @@ export const TV_ROWS = 9;
 
 // ── widget ─────────────────────────────────────────────────
 
-export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos";
+export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos" | "goal";
+/** ยอดวันนี้เทียบเป้า (widget goal) — นับจากฐานข้อมูลตามเวลาไทย (lib/tv-dashboard-server loadTodayCounts) */
+export type TvGoalSource = "mo_finished" | "mo_cut" | "mo_new" | "qc_in";
+export const TV_GOAL_SOURCES: Record<TvGoalSource, { label: string; unit: string }> = {
+  mo_finished: { label: "ผลิตเสร็จ รับเข้าคลังวันนี้", unit: "ชิ้น" },
+  mo_cut: { label: "ตัดเสร็จวันนี้", unit: "ชิ้น" },
+  mo_new: { label: "เปิดใบสั่งผลิตวันนี้", unit: "ใบ" },
+  qc_in: { label: "เข้าโกดัง QC วันนี้", unit: "ชิ้น" },
+};
+export type TvTodayCounts = Partial<Record<TvGoalSource, number>>;
 export type TvMetric = "open" | "overdue" | "dueToday" | "noDue" | "status";
 export type TvColor = "blue" | "green" | "amber" | "purple" | "slate";
 
@@ -40,6 +49,9 @@ export type TvWidget = {
   images?: string[];
   /** ปฏิทิน: กี่วันข้างหน้า (รวมวันนี้) */
   days?: number;
+  /** ยอดวันนี้เทียบเป้า: นับอะไร + เป้า */
+  goalSource?: TvGoalSource;
+  goalTarget?: number;
 };
 export type TvLayout = { widgets: TvWidget[] };
 
@@ -54,6 +66,7 @@ export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
   text:      { label: "ข้อความ",            icon: "i:note",          min: [2, 1], max: [16, 4],  def: [4, 2], data: false },
   countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [6, 4],   def: [3, 2], data: false },
   photos:    { label: "แถบรูป",             icon: "i:photo",         min: [3, 2], max: [16, 9],  def: [6, 3], data: false },
+  goal:      { label: "ยอดวันนี้เทียบเป้า",   icon: "i:target",        min: [3, 2], max: [16, 4],  def: [6, 2], data: false },
 };
 export const WIDGET_TYPES = Object.keys(WIDGET_DEFS) as TvWidgetType[];
 export const METRIC_LABEL: Record<TvMetric, string> = {
@@ -105,6 +118,8 @@ export function cleanLayout(v: unknown): TvLayout {
       target: str(o.target, 30) ?? null,
       images: Array.isArray(o.images) ? o.images.filter((x): x is string => typeof x === "string" && /^(https:\/\/|\/)/.test(x)).slice(0, 12).map((x) => x.slice(0, 600)) : undefined,
       days: o.days == null ? undefined : clampN(o.days, 3, 21, 14),
+      goalSource: o.goalSource && TV_GOAL_SOURCES[o.goalSource as TvGoalSource] ? (o.goalSource as TvGoalSource) : undefined,
+      goalTarget: o.goalTarget == null || o.goalTarget === "" ? undefined : clampN(o.goalTarget, 1, 1000000, 100),
     };
     out.push(clampWidget(w));
   }
@@ -262,8 +277,59 @@ export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayo
 // ── ค่าตั้งทีวี (china_app_settings skey = TV_SETTINGS_KEY) ──
 
 export const TV_SETTINGS_KEY = "tv_kiosk_settings";
-/** anim = ระดับแอนิเมชันเฉพาะจอนี้ (ไม่ใส่ = ตามค่าหลัก look.mode) */
-export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode };
+/** anim = ระดับแอนิเมชันเฉพาะจอนี้ (ไม่ใส่ = ตามค่าหลัก look.mode) · pop = เหตุการณ์ที่เด้งจอแจ้งเตือน (ไม่ใส่ = ค่าเริ่มต้น) */
+export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode; pop?: TvPopEvent[] };
+
+// ── จอแจ้งเตือนเด้ง (เจ้าของเลือก 2026-12-07 รอบ 2) ──
+export type TvPopEvent = "new" | "done" | "late" | "alert";
+export const TV_POP_EVENTS: Record<TvPopEvent, { label: string; hint: string }> = {
+  new: { label: "งานใหม่เข้า", hint: "เช่น ผลิตเปิดใบสั่งงาน · มีงานใหม่ในรายการ" },
+  done: { label: "งานเสร็จ", hint: "งานหายจากรายการ = ปิดแล้ว" },
+  late: { label: "เพิ่งเลยกำหนด", hint: "งานที่เพิ่งเลยวันส่งวันนี้" },
+  alert: { label: "กล่องเป็นสีแดง", hint: "ตัวเลขเกินเกณฑ์ที่ตั้งในกล่อง" },
+};
+export const TV_POP_KEYS = Object.keys(TV_POP_EVENTS) as TvPopEvent[];
+export const DEFAULT_POP: TvPopEvent[] = ["new", "done", "late", "alert"];
+export const popEventsFor = (s: TvSettings, dept: DeptKey): TvPopEvent[] => s.playlist.find((p) => p.dept === dept)?.pop ?? DEFAULT_POP;
+const cleanPop = (v: unknown): TvPopEvent[] | undefined => (Array.isArray(v) ? TV_POP_KEYS.filter((k) => v.includes(k)) : undefined);
+
+/** เทียบแถวงานของจอ 2 รอบ → งานใหม่ / งานที่หายไป (เสร็จ) / งานที่เพิ่งเลยกำหนด — รอบแรก (prev = null) ไม่มีเหตุการณ์ */
+export function rowEvents(prev: Map<string, StatusRow> | null, next: Map<string, StatusRow>): { added: StatusRow[]; removed: StatusRow[]; late: StatusRow[] } {
+  if (!prev) return { added: [], removed: [], late: [] };
+  const added: StatusRow[] = [], removed: StatusRow[] = [], late: StatusRow[] = [];
+  for (const [k, r] of next) {
+    const old = prev.get(k);
+    if (!old) added.push(r);
+    else if ((r.daysOverdue ?? 0) > 0 && !((old.daysOverdue ?? 0) > 0)) late.push(r);
+  }
+  for (const [k, r] of prev) if (!next.has(k)) removed.push(r);
+  return { added, removed, late };
+}
+
+// ── สถานะสด: ประกาศ + ทดสอบเสียง (china_app_settings skey = TV_LIVE_KEY · แยกจากค่าตั้งเพื่อไม่ให้ร่างค่าตั้งทับ) ──
+export const TV_LIVE_KEY = "tv_kiosk_live";
+export type TvAnnounce = { id: string; text: string; until: string | null; by: string | null; at: string };
+export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
+export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null };
+export function cleanTvLive(v: unknown): TvLive {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const a = (o.announce && typeof o.announce === "object" ? o.announce : null) as Record<string, unknown> | null;
+  const t = (o.soundTest && typeof o.soundTest === "object" ? o.soundTest : null) as Record<string, unknown> | null;
+  return {
+    announce: a && typeof a.text === "string" && a.text.trim() && typeof a.id === "string"
+      ? { id: a.id.slice(0, 40), text: a.text.slice(0, 300), until: typeof a.until === "string" ? a.until : null, by: typeof a.by === "string" ? a.by.slice(0, 60) : null, at: typeof a.at === "string" ? a.at : new Date(0).toISOString() }
+      : null,
+    soundTest: t && typeof t.id === "string" && (TV_SOUND_KINDS as readonly string[]).includes(String(t.kind))
+      ? { id: t.id.slice(0, 40), kind: t.kind as TvSoundKind, dept: typeof t.dept === "string" && deptByKey(t.dept) ? (t.dept as DeptKey) : null, device: typeof t.device === "string" ? t.device.slice(0, 60) : null, at: typeof t.at === "string" ? t.at : new Date(0).toISOString() }
+      : null,
+  };
+}
+/** ประกาศที่ยังไม่หมดเวลา (until = null = จนกว่าจะเอาลง) */
+export const activeAnnounce = (live: TvLive | null | undefined, now: Date): TvAnnounce | null =>
+  live?.announce && (!live.announce.until || Date.parse(live.announce.until) > now.getTime()) ? live.announce : null;
+/** ทดสอบเสียงที่ยังสด (ส่งมาไม่เกิน 2 นาที) — ทางสำรองเมื่อช่องสดหลุด */
+export const freshSoundTest = (live: TvLive | null | undefined, now: Date): TvSoundTest | null =>
+  live?.soundTest && now.getTime() - Date.parse(live.soundTest.at) < 120_000 ? live.soundTest : null;
 
 // ── หน้าตา + แอนิเมชันจอ (เจ้าของเลือก 2026-12-07: ดิจิทัลมืด + ข้อ 1-8, 10-12) ──
 /** full = เต็ม · lite = ประหยัดเครื่อง (ตัดเส้นสแกน + พื้นหลังขยับ) · off = นิ่งทั้งจอ */
@@ -291,10 +357,12 @@ export type TvLook = {
   scan: boolean;
   /** พื้นหลังตารางเส้นขยับ */
   grid: boolean;
+  /** QR บนจอ (หัวจอ = หน้าสถานะแผนก · จอแจ้งเตือน = เปิดงานนั้น) */
+  qr: boolean;
 };
 export const DEFAULT_TV_LOOK: TvLook = {
   theme: "digital", mode: "full", seconds: true, countUp: true, images: true, bigImages: true,
-  scroll: true, pulse: true, bars: true, ticker: true, scan: true, grid: true,
+  scroll: true, pulse: true, bars: true, ticker: true, scan: true, grid: true, qr: true,
 };
 /** สิ่งที่จอจะทำจริง (รวมระดับแอนิเมชันของจอนั้นแล้ว) — motion=false = ไม่มีอะไรขยับ */
 export type TvLookFlags = Omit<TvLook, "mode"> & { motion: boolean };
@@ -302,7 +370,7 @@ export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFla
   const motion = mode !== "off";
   const heavy = mode === "full";
   return {
-    theme: look.theme, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker,
+    theme: look.theme, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker, qr: look.qr,
     motion, countUp: motion && look.countUp, scroll: motion && look.scroll, pulse: motion && look.pulse,
     scan: heavy && look.scan, grid: heavy && look.grid,
   };
@@ -324,7 +392,7 @@ function cleanLook(v: unknown): TvLook {
     theme: o.theme === "classic" ? "classic" : o.theme === "digital" ? "digital" : d.theme,
     mode: animOf(o.mode) ?? d.mode,
     seconds: b("seconds"), countUp: b("countUp"), images: b("images"), bigImages: b("bigImages"), scroll: b("scroll"),
-    pulse: b("pulse"), bars: b("bars"), ticker: b("ticker"), scan: b("scan"), grid: b("grid"),
+    pulse: b("pulse"), bars: b("bars"), ticker: b("ticker"), scan: b("scan"), grid: b("grid"), qr: b("qr"),
   };
 }
 export type TvSettings = {
@@ -346,6 +414,10 @@ export type TvSettings = {
   burnIn: boolean;
   /** หน้าตา + แอนิเมชัน */
   look: TvLook;
+  /** จอแจ้งเตือนเด้ง (เปิด/ปิด · ค้างกี่วินาที · เด้งรอบละไม่เกินกี่ใบ) — เลือกเหตุการณ์รายแผนกที่ playlist[].pop */
+  popup: { on: boolean; seconds: number; max: number };
+  /** สรุปงานตอนเช้า (จอเต็ม ทุกแผนก) */
+  morning: { on: boolean; at: string; seconds: number };
 };
 // เจ้าของเลือก 2026-12-06: ทีวี 1 เครื่อง · วน ผลิต → ออกแบบ → QC → งาน WIP → คอนเทนต์ · 30 วินาที/จอ
 export const DEFAULT_TV_SETTINGS: TvSettings = {
@@ -354,6 +426,8 @@ export const DEFAULT_TV_SETTINGS: TvSettings = {
   night: { on: true, from: "19:00", to: "07:30", mode: "clock" },
   sound: { on: true, volume: 60, newWork: true, doneWork: true, alert: true, alertRepeatMin: 15, alertIgnoreQuiet: true, stale: false },
   alertBanner: true, burnIn: true, look: DEFAULT_TV_LOOK,
+  popup: { on: true, seconds: 8, max: 3 },
+  morning: { on: true, at: "08:00", seconds: 60 },
 };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -368,7 +442,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     if (!deptByKey(dept) || seen.has(dept)) continue;
     seen.add(dept);
     const anim = animOf(p.anim);
-    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}) });
+    const pop = cleanPop(p.pop);
+    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}), ...(pop ? { pop } : {}) });
   }
   for (const dd of DEPARTMENTS) if (!seen.has(dd.key)) playlist.push({ dept: dd.key, seconds: 30, on: !Array.isArray(o.playlist) && d.playlist.some((x) => x.dept === dd.key) });
   if (!Array.isArray(o.playlist)) playlist.sort((a, b) => idxOr(d.playlist, a.dept) - idxOr(d.playlist, b.dept));
@@ -398,6 +473,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     alertBanner: o.alertBanner === undefined ? d.alertBanner : o.alertBanner === true,
     burnIn: o.burnIn === undefined ? d.burnIn : o.burnIn === true,
     look: cleanLook(o.look),
+    popup: (() => { const p = (o.popup ?? {}) as Record<string, unknown>; return { on: p.on === undefined ? d.popup.on : p.on === true, seconds: clampN(p.seconds, 3, 30, d.popup.seconds), max: clampN(p.max, 1, 10, d.popup.max) }; })(),
+    morning: (() => { const m = (o.morning ?? {}) as Record<string, unknown>; return { on: m.on === undefined ? d.morning.on : m.on === true, at: typeof m.at === "string" && HHMM.test(m.at) ? m.at : d.morning.at, seconds: clampN(m.seconds, 15, 600, d.morning.seconds) }; })(),
   };
 }
 const idxOr = (list: TvPlaylistItem[], k: string) => { const i = list.findIndex((x) => x.dept === k); return i < 0 ? 99 : i; };

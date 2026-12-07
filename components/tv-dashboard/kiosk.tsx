@@ -12,13 +12,23 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
-import { activeScreens, alertSoundDue, isAlert, isNightAt, lookFlags, lookForDept, workDiff, type TvLookFlags, type TvSettings } from "@/lib/tv-dashboard";
-import type { DeptKey } from "@/lib/dept-status";
+import {
+  activeAnnounce, activeScreens, alertSoundDue, alertValue, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
+  TV_GOAL_SOURCES, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvSettings, type TvSoundKind, type TvTodayCounts,
+} from "@/lib/tv-dashboard";
+import type { DeptKey, StatusRow } from "@/lib/dept-status";
+import { supabaseBrowser } from "@/lib/supabase-browser";
+import { absoluteUrl } from "@/lib/app-url";
+import { TvAnnounceBar, TvMorningView, TvPopCard, type TvPopItem, type TvPopKind } from "./overlays";
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, HEAD_H } from "./screen";
 
-type Feed = TvFeed & { device?: { name: string } };
+type Feed = TvFeed & { device?: { id?: string; name: string } };
+/** ลองดูจอซ้อนจากหน้าตั้งค่า (เปลี่ยน at ทุกครั้งที่กด) */
+export type TvDemo = { kind: "popup" | "morning"; at: number };
+const POP_ORDER: Record<TvPopKind, number> = { announce: 0, test: 0, alert: 1, late: 2, new: 3, goal: 4, done: 5 };
+const bkkDay = (d: Date) => { const b = new Date(d.getTime() + 7 * 3600_000); return { day: b.toISOString().slice(0, 10), hm: b.toISOString().slice(11, 16) }; };
 type Fetcher = () => Promise<{ ok: true; data: Feed } | { ok: false; status: number; error: string; code?: string }>;
 
 const POLL_MS = 60_000;
@@ -35,7 +45,7 @@ function redKeys(screens: TvScreenData[]): Map<string, DeptKey> {
   return m;
 }
 
-export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { fetcher: Fetcher; soundFetcher?: TvSoundFetcher; preview?: boolean; onError?: (msg: string) => void }) {
+export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo }: { fetcher: Fetcher; soundFetcher?: TvSoundFetcher; preview?: boolean; onError?: (msg: string) => void; demo?: TvDemo | null }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [fatal, setFatal] = useState<{ msg: string; code?: string } | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
@@ -49,6 +59,15 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
   const prevRed = useRef<Set<string> | null>(null);
   const lastAlertAt = useRef<number | null>(null);
   const bootAt = useRef(Date.now());
+  // จอแจ้งเตือนเด้ง · ประกาศ · ทดสอบเสียง · สรุปเช้า
+  const [pops, setPops] = useState<TvPopItem[]>([]);
+  const [morningUntil, setMorningUntil] = useState(0);
+  const prevRows = useRef<Map<string, Map<string, StatusRow>>>(new Map());
+  const prevToday = useRef<TvTodayCounts | null>(null);
+  const seenAnnounce = useRef<string | null>(null);
+  const seenTests = useRef<Set<string>>(new Set());
+  const lastRefresh = useRef(0);
+  const morningDay = useRef<string | null>(null);
   const settings: TvSettings | null = feed?.settings ?? null;
 
   // ── ดึงข้อมูล (วนเอง) ──
@@ -60,6 +79,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
       setFeed((old) => {
         const s = r.data.settings;
         const nowD = new Date();
+        const prevRedBefore = prevRed.current;
         const silentNight = isNightAt(s.night, nowD);
         if (soundFetcher) void syncTvSounds(r.data.sounds ?? [], soundFetcher);
         let played = false;
@@ -84,8 +104,61 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
             if (d.removed && !doneDept) doneDept = sc.dept;
             if (d.added && !newDept) newDept = sc.dept;
           }
-          if (removed > 0 && s.sound.doneWork) { if (!played) playTvSound("done", doneDept, s.sound.volume); setCheer({ text: `ปิดงานแล้ว ${removed} งาน`, until: Date.now() + 8000 }); }
-          else if (added > 0 && s.sound.newWork) { if (!played) playTvSound("new", newDept, s.sound.volume); setCheer({ text: `งานใหม่เข้า ${added} งาน`, until: Date.now() + 8000 }); }
+          // เปิดจอแจ้งเตือนเด้ง = การ์ดใหญ่แทนป้ายเล็ก (ป้ายเล็กใช้เมื่อปิดจอแจ้งเตือน)
+          if (removed > 0 && s.sound.doneWork) { if (!played) playTvSound("done", doneDept, s.sound.volume); if (!s.popup.on) setCheer({ text: `ปิดงานแล้ว ${removed} งาน`, until: Date.now() + 8000 }); }
+          else if (added > 0 && s.sound.newWork) { if (!played) playTvSound("new", newDept, s.sound.volume); if (!s.popup.on) setCheer({ text: `งานใหม่เข้า ${added} งาน`, until: Date.now() + 8000 }); }
+        }
+        // ── จอแจ้งเตือนเด้ง (แยกแผนก · เลือกเหตุการณ์ได้) ──
+        const stamp = Date.now();
+        const newPops: TvPopItem[] = [];
+        for (const sc of r.data.screens) {
+          const next = new Map<string, StatusRow>();
+          for (const c of sc.summary?.cards ?? []) if (c.hasData && c.inTotals !== false) for (const row of c.rows) if (!next.has(row.id)) next.set(row.id, row);
+          const prevMap = prevRows.current.get(sc.dept) ?? null;
+          prevRows.current.set(sc.dept, next);
+          if (!old || !prevMap || silentNight) continue;
+          // แถวที่ส่งมาถูกตัดเหลือ 40/การ์ด → เช็กกับรายการเต็ม (workIds) กันงานหลุดอันดับแล้วนึกว่าเสร็จ/งานใหม่
+          const allNow = new Set(sc.workIds.map((k) => k.slice(k.lastIndexOf("|") + 1)));
+          const allPrev = new Set([...(prevIds.current.get(sc.dept) ?? [])].map((k) => k.slice(k.lastIndexOf("|") + 1)));
+          const ev = rowEvents(prevMap, next);
+          const allow = popEventsFor(s, sc.dept);
+          const base = { dept: sc.dept, deptLabel: sc.label, deptIcon: sc.icon };
+          if (allow.includes("new")) for (const row of ev.added) if (!allPrev.has(row.id)) newPops.push({ ...base, id: `n${stamp}-${sc.dept}-${row.id}`, kind: "new", row });
+          if (allow.includes("late")) for (const row of ev.late) newPops.push({ ...base, id: `l${stamp}-${sc.dept}-${row.id}`, kind: "late", row });
+          if (allow.includes("done")) for (const row of ev.removed) if (!allNow.has(row.id)) newPops.push({ ...base, id: `d${stamp}-${sc.dept}-${row.id}`, kind: "done", row });
+          if (allow.includes("alert") && prevRedBefore) for (const w of sc.layout.widgets) {
+            const key = `${sc.dept}|${w.id}`;
+            if (!redSet.has(key) || prevRedBefore.has(key)) continue;
+            const v = alertValue(sc.summary, w);
+            newPops.push({ ...base, id: `a${stamp}-${key}`, kind: "alert", text: `${w.title || WIDGET_DEFS[w.type].label}${v == null ? "" : ` ${v.toLocaleString("th-TH")}`}`, sub: `เกินเกณฑ์ที่ตั้งไว้ (${w.alertOver ?? 0})` });
+          }
+          // ครบเป้าวันนี้ (ข้ามเส้นเป้ารอบนี้)
+          if (prevToday.current) for (const w of sc.layout.widgets) {
+            if (w.type !== "goal") continue;
+            const src = w.goalSource ?? "mo_finished", target = w.goalTarget ?? 100;
+            const a = prevToday.current[src] ?? 0, b = r.data.today?.[src] ?? 0;
+            if (a < target && b >= target) newPops.push({ ...base, id: `g${stamp}-${w.id}`, kind: "goal", text: `${w.title || TV_GOAL_SOURCES[src].label} ${b.toLocaleString("th-TH")} / ${target.toLocaleString("th-TH")} ${TV_GOAL_SOURCES[src].unit}` });
+          }
+        }
+        prevToday.current = r.data.today ?? {};
+        // ประกาศใหม่ → เด้ง + เสียง (ประกาศเด้งเสมอ แม้ปิดจอแจ้งเตือน)
+        const ann = activeAnnounce(r.data.live, nowD);
+        if (ann && ann.id !== seenAnnounce.current) {
+          newPops.push({ id: `p${ann.id}`, kind: "announce", dept: null, deptLabel: "", text: ann.text, sub: ann.by ? `โดย ${ann.by}` : undefined });
+          if (s.sound.on && !silentNight && !played) playTvSound("new", null, s.sound.volume);
+        }
+        seenAnnounce.current = ann?.id ?? null;
+        // ทดสอบเสียง (ทางสำรองเมื่อช่องสดหลุด) — รอบแรกหลังเปิดจอ จดว่าเห็นแล้วเฉย ๆ
+        const test = freshSoundTest(r.data.live, nowD);
+        if (test && !seenTests.current.has(test.id)) {
+          seenTests.current.add(test.id);
+          if (old && (!test.device || test.device === r.data.device?.id)) { playTvSound(test.kind, test.dept, s.sound.volume); newPops.push({ id: `t${test.id}`, kind: "test", dept: null, deptLabel: "", text: "ทดสอบเสียงจากหน้าตั้งค่า", sub: "ได้ยินเสียง = ทีวีพร้อมเตือนแล้ว" }); }
+        }
+        const show = newPops.filter((p) => s.popup.on || p.kind === "announce" || p.kind === "test").sort((a, b) => POP_ORDER[a.kind] - POP_ORDER[b.kind]);
+        if (show.length) {
+          const take = show.slice(0, s.popup.max);
+          if (show.length > take.length) take[take.length - 1] = { ...take[take.length - 1], more: show.length - take.length };
+          setPops((q) => [...q, ...take].slice(-10));
         }
         for (const sc of r.data.screens) prevIds.current.set(sc.dept, new Set(sc.workIds));
         return r.data;
@@ -138,6 +211,62 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
     const t = setTimeout(() => { setPausedAt(null); setSlideAt(Date.now()); setHintUntil(Date.now() + HINT_MS); }, Math.max(0, left));
     return () => clearTimeout(t);
   }, [pausedAt, settings]);
+
+  // จอแจ้งเตือนเด้ง: ใบละ popup.seconds แล้วใบถัดไป
+  const popSec = settings?.popup.seconds ?? 8;
+  useEffect(() => {
+    if (!pops.length) return;
+    const t = setTimeout(() => setPops((q) => q.slice(1)), popSec * 1000);
+    return () => clearTimeout(t);
+  }, [pops, popSec]);
+
+  // ช่องคำสั่งสด (Realtime): ทดสอบเสียง · ดึงข้อมูลใหม่ทันที (หลังบันทึกค่าตั้ง/ประกาศ) — หลุด = ทางสำรองในรอบดึงข้อมูลปกติ
+  const topic = feed?.channel ?? null;
+  const myDevice = feed?.device?.id ?? null;
+  const volRef = useRef(60);
+  volRef.current = settings?.sound.volume ?? 60;
+  useEffect(() => {
+    if (!topic) return;
+    let ch: ReturnType<typeof supabaseBrowser.channel> | null = null;
+    try {
+      ch = supabaseBrowser.channel(topic, { config: { broadcast: { self: false } } });
+      ch.on("broadcast", { event: "cmd" }, (msg: { payload?: Record<string, unknown> }) => {
+        const p = msg.payload ?? {};
+        if (p.type === "refresh") {
+          if (Date.now() - lastRefresh.current > 10_000) { lastRefresh.current = Date.now(); void load(); }
+          return;
+        }
+        if (p.type !== "sound" || !(TV_SOUND_KINDS as readonly string[]).includes(String(p.kind))) return;
+        const id = typeof p.id === "string" ? p.id : null;
+        if (id) { if (seenTests.current.has(id)) return; seenTests.current.add(id); }
+        if (p.device && p.device !== myDevice) return;   // สั่งเครื่องอื่น
+        playTvSound(p.kind as TvSoundKind, (typeof p.dept === "string" ? p.dept : null) as DeptKey | null, volRef.current);
+        setPops((q) => [...q, { id: `t${id ?? Date.now()}`, kind: "test", dept: null, deptLabel: "", text: "ทดสอบเสียงจากหน้าตั้งค่า", sub: "ได้ยินเสียง = ทีวีพร้อมเตือนแล้ว" }]);
+      }).subscribe();
+    } catch { /* ช่องสดใช้ไม่ได้ = ใช้ทางสำรอง */ }
+    return () => { if (ch) void supabaseBrowser.removeChannel(ch).catch(() => {}); };
+  }, [topic, myDevice, load]);
+
+  // สรุปงานตอนเช้า (ตามเวลาที่ตั้ง · วันละครั้ง)
+  useEffect(() => {
+    if (!settings?.morning.on) return;
+    const { day, hm } = bkkDay(now);
+    if (hm === settings.morning.at && morningDay.current !== day && !isNightAt(settings.night, now)) {
+      morningDay.current = day;
+      setMorningUntil(Date.now() + settings.morning.seconds * 1000);
+    }
+  }, [now, settings]);
+
+  // ลองดูจากหน้าตั้งค่า
+  useEffect(() => {
+    if (!demo || !feed) return;
+    if (demo.kind === "morning") { setMorningUntil(Date.now() + 20_000); return; }
+    const sc = feed.screens.find((x) => x.summary?.cards.some((c) => c.hasData && c.rows.length)) ?? feed.screens[0];
+    const row = sc?.summary?.cards.find((c) => c.hasData && c.rows.length)?.rows[0] ?? null;
+    setPops((q) => [...q, { id: `demo${demo.at}`, kind: "new", dept: sc?.dept ?? null, deptLabel: sc?.label ?? "", deptIcon: sc?.icon, row, text: row ? undefined : "ตัวอย่างจอแจ้งเตือน" }]);
+    if (settings) playTvSound("new", sc?.dept ?? null, settings.sound.volume);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demo?.at]);
 
   // ── รีโมต ──
   const step = useCallback((d: number) => {
@@ -198,6 +327,8 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
   const alerts = useMemo(() => (feed && settings?.alertBanner ? alertsOf(feed.screens) : []), [feed, settings]);
   const showHint = now.getTime() < hintUntil;
   const showCheer = cheer && now.getTime() < cheer.until;
+  const announce = activeAnnounce(feed?.live, now);
+  const pop = !night && pops.length ? pops[0] : null;
 
   if (fatal) {
     return (
@@ -238,6 +369,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
           <div className="absolute inset-0" style={{ transform: `translate(${shift[0]}px, ${shift[1]}px)` }}>
             <TvScreenView
               title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now} look={lookForDept(settings, cur.dept)}
+              today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)}
               updatedAt={cur.summary?.generatedAt ?? feed.serverTime}
               headerExtra={paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}
             />
@@ -255,6 +387,14 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError }: { f
               </div>
             )}
           </div>
+        )}
+        {!night && announce && <TvAnnounceBar text={announce.text} look={lookForDept(settings, cur.dept)} />}
+        {!night && now.getTime() < morningUntil && <TvMorningView screens={screens} now={now} look={lookForDept(settings, null)} />}
+        {pop && (
+          <TvPopCard
+            key={pop.id} item={pop} look={lookForDept(settings, pop.dept)}
+            qrUrl={settings.look.qr && pop.row?.href ? absoluteUrl(pop.row.href) : null}
+          />
         )}
         {stale && (
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-4 bg-amber-500 text-slate-900" style={{ height: 76, fontSize: 38, fontWeight: 700 }}>

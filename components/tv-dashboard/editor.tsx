@@ -18,9 +18,9 @@ import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { DEPARTMENTS, deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import {
-  TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL,
+  TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL, TV_GOAL_SOURCES,
   clampWidget, findSpot, layoutProblems, newWidgetId, overlaps, templateFor,
-  type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor,
+  type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
 } from "@/lib/tv-dashboard";
 import type { TvFeed } from "@/lib/tv-dashboard-server";
 import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
@@ -595,6 +595,20 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
         <Field label="นับถอยหลังถึง (เวลาไทย)">
           <input type="datetime-local" className={inputCls} value={w.target ?? ""} onChange={(e) => onPatch({ target: e.target.value || null })} />
         </Field>
+      )}
+
+      {w.type === "goal" && (
+        <>
+          <Field label="นับอะไร (ตั้งแต่เที่ยงคืนวันนี้)" hint="นับจากที่พนักงานบันทึกในระบบ — ยังไม่มีใครบันทึก = 0">
+            <select className={inputCls} value={w.goalSource ?? "mo_finished"} onChange={(e) => onPatch({ goalSource: e.target.value as TvGoalSource })}>
+              {(Object.keys(TV_GOAL_SOURCES) as TvGoalSource[]).map((k) => <option key={k} value={k}>{TV_GOAL_SOURCES[k].label} ({TV_GOAL_SOURCES[k].unit})</option>)}
+            </select>
+          </Field>
+          <Field label="เป้าวันนี้" hint="ถึงเป้า = จอฉลอง (เด้งครั้งเดียวต่อวัน)">
+            <input type="number" min={1} className={inputCls} value={w.goalTarget ?? ""} placeholder="เช่น 300"
+              onChange={(e) => onPatch({ goalTarget: e.target.value === "" ? undefined : Math.max(1, Number(e.target.value) || 1) })} />
+          </Field>
+        </>
       )}
 
       {w.type === "photos" && (
