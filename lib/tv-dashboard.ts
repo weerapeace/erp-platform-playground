@@ -308,7 +308,8 @@ export function rowEvents(prev: Map<string, StatusRow> | null, next: Map<string,
 
 // ── สถานะสด: ประกาศ + ทดสอบเสียง (china_app_settings skey = TV_LIVE_KEY · แยกจากค่าตั้งเพื่อไม่ให้ร่างค่าตั้งทับ) ──
 export const TV_LIVE_KEY = "tv_kiosk_live";
-export type TvAnnounce = { id: string; text: string; until: string | null; by: string | null; at: string };
+/** devices = ขึ้นเฉพาะเครื่องเหล่านี้ (ไม่มี = ทุกเครื่อง) */
+export type TvAnnounce = { id: string; text: string; until: string | null; by: string | null; at: string; devices?: string[] };
 export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
 export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null };
 export function cleanTvLive(v: unknown): TvLive {
@@ -317,7 +318,8 @@ export function cleanTvLive(v: unknown): TvLive {
   const t = (o.soundTest && typeof o.soundTest === "object" ? o.soundTest : null) as Record<string, unknown> | null;
   return {
     announce: a && typeof a.text === "string" && a.text.trim() && typeof a.id === "string"
-      ? { id: a.id.slice(0, 40), text: a.text.slice(0, 300), until: typeof a.until === "string" ? a.until : null, by: typeof a.by === "string" ? a.by.slice(0, 60) : null, at: typeof a.at === "string" ? a.at : new Date(0).toISOString() }
+      ? { id: a.id.slice(0, 40), text: a.text.slice(0, 300), until: typeof a.until === "string" ? a.until : null, by: typeof a.by === "string" ? a.by.slice(0, 60) : null, at: typeof a.at === "string" ? a.at : new Date(0).toISOString(),
+          ...(Array.isArray(a.devices) && a.devices.length ? { devices: a.devices.filter((x): x is string => typeof x === "string").slice(0, 50).map((x) => x.slice(0, 60)) } : {}) }
       : null,
     soundTest: t && typeof t.id === "string" && (TV_SOUND_KINDS as readonly string[]).includes(String(t.kind))
       ? { id: t.id.slice(0, 40), kind: t.kind as TvSoundKind, dept: typeof t.dept === "string" && deptByKey(t.dept) ? (t.dept as DeptKey) : null, device: typeof t.device === "string" ? t.device.slice(0, 60) : null, at: typeof t.at === "string" ? t.at : new Date(0).toISOString() }
@@ -327,6 +329,9 @@ export function cleanTvLive(v: unknown): TvLive {
 /** ประกาศที่ยังไม่หมดเวลา (until = null = จนกว่าจะเอาลง) */
 export const activeAnnounce = (live: TvLive | null | undefined, now: Date): TvAnnounce | null =>
   live?.announce && (!live.announce.until || Date.parse(live.announce.until) > now.getTime()) ? live.announce : null;
+/** ประกาศนี้ขึ้นที่เครื่องนี้ไหม (deviceId ว่าง = ดูตัวอย่างรวมใน ERP → เห็นทุกประกาศ) */
+export const announceForDevice = (a: TvAnnounce | null, deviceId: string | null | undefined): TvAnnounce | null =>
+  !a || !a.devices?.length || !deviceId || a.devices.includes(deviceId) ? a : null;
 /** ทดสอบเสียงที่ยังสด (ส่งมาไม่เกิน 2 นาที) — ทางสำรองเมื่อช่องสดหลุด */
 export const freshSoundTest = (live: TvLive | null | undefined, now: Date): TvSoundTest | null =>
   live?.soundTest && now.getTime() - Date.parse(live.soundTest.at) < 120_000 ? live.soundTest : null;
@@ -505,6 +510,44 @@ export function cleanTvSettings(v: unknown): TvSettings {
     morning: (() => { const m = (o.morning ?? {}) as Record<string, unknown>; return { on: m.on === undefined ? d.morning.on : m.on === true, at: typeof m.at === "string" && HHMM.test(m.at) ? m.at : d.morning.at, seconds: clampN(m.seconds, 15, 600, d.morning.seconds) }; })(),
   };
 }
+// ── ตั้งค่าแยกทีละเครื่อง (เจ้าของเลือก 2026-12-07) ──
+// ค่ากลาง = ค่าเริ่มต้นของทุกเครื่อง · แต่ละเครื่องเลือก "ตั้งเอง" เป็นหัวข้อ ๆ — เก็บเฉพาะหัวข้อที่ตั้งเองใน erp_tv_devices.settings_override
+// หัวข้อที่ไม่ได้ตั้งเอง = ตามค่ากลางเสมอ (แก้ค่ากลางแล้วเปลี่ยนตาม) · offlineMin (แจ้ง Discord ทีวีหลุด) = ค่าเดียวทุกเครื่อง
+export type TvSettingGroup = "playlist" | "look" | "sound" | "alerts" | "options";
+export const TV_SETTING_GROUPS: Record<TvSettingGroup, { label: string; keys: (keyof TvSettings)[] }> = {
+  playlist: { label: "รายการวน", keys: ["playlist", "skipEmpty"] },
+  look: { label: "หน้าตาจอ", keys: ["look"] },
+  sound: { label: "เสียง", keys: ["sound"] },
+  alerts: { label: "จอเด้ง + สรุปเช้า", keys: ["popup", "morning"] },
+  options: { label: "กลางคืน + ตัวเลือก", keys: ["night", "alertBanner", "burnIn", "resumeMin", "staleMin"] },
+};
+export const TV_SETTING_GROUP_KEYS = Object.keys(TV_SETTING_GROUPS) as TvSettingGroup[];
+export type TvDeviceOverride = Partial<TvSettings>;
+/** ทำความสะอาดค่าเฉพาะเครื่อง — หัวข้อที่มีอย่างน้อย 1 ช่อง = ตั้งเอง (เก็บครบทุกช่องของหัวข้อนั้น) · ช่องที่ไม่รู้จัก/offlineMin ทิ้ง */
+export function cleanTvOverride(v: unknown): TvDeviceOverride {
+  const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const full = cleanTvSettings(o);
+  const out: Record<string, unknown> = {};
+  for (const g of TV_SETTING_GROUP_KEYS) {
+    const keys = TV_SETTING_GROUPS[g].keys;
+    if (keys.some((k) => o[k] !== undefined)) for (const k of keys) out[k] = full[k];
+  }
+  return out as TvDeviceOverride;
+}
+/** หัวข้อที่เครื่องนี้ตั้งเอง */
+export const overrideGroups = (ov: TvDeviceOverride | null | undefined): TvSettingGroup[] =>
+  ov ? TV_SETTING_GROUP_KEYS.filter((g) => TV_SETTING_GROUPS[g].keys.some((k) => ov[k] !== undefined)) : [];
+/** ค่าที่เครื่องนี้ใช้จริง = ค่ากลาง + หัวข้อที่ตั้งเอง */
+export function mergeTvSettings(base: TvSettings, ov: unknown): TvSettings {
+  return { ...base, ...cleanTvOverride(ov) };
+}
+/** ตัดค่าเฉพาะหัวข้อที่เลือกตั้งเอง จากค่าที่รวมแล้ว (หน้า /admin/tv ใช้ตอนบันทึก) */
+export function pickOverride(s: TvSettings, groups: Iterable<TvSettingGroup>): TvDeviceOverride {
+  const out: Record<string, unknown> = {};
+  for (const g of groups) for (const k of TV_SETTING_GROUPS[g].keys) out[k] = s[k];
+  return out as TvDeviceOverride;
+}
+
 const idxOr = (list: TvPlaylistItem[], k: string) => { const i = list.findIndex((x) => x.dept === k); return i < 0 ? 99 : i; };
 
 const toMin = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));

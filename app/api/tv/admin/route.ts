@@ -5,6 +5,8 @@
  *   POST  { action:"create", name }                     → สร้างลิงก์ทีวีใหม่ (คืนโทเคนครั้งเดียว — เก็บแค่แฮช)
  *         { action:"rename"|"revoke"|"restore"|"delete"|"undelete", id, name? }
  *         { action:"rotate", id }                       → ออกลิงก์ใหม่ให้เครื่องเดิม (ลิงก์เก่าใช้ไม่ได้ทันที)
+ *         { action:"settings", id, override }           → ค่าตั้งเฉพาะเครื่อง (เฉพาะหัวข้อที่ตั้งเอง · {} = ใช้ค่ากลางทั้งหมด)
+ *         announce รับ devices: [id] = ขึ้นเฉพาะเครื่องนั้น
  *         { action:"announce", text, minutes? }        → ประกาศขึ้นทีวีทันที (minutes ว่าง = จนกว่าจะเอาลง)
  *         { action:"announce_clear" }                  → เอาประกาศลง
  *         { action:"test_sound", kind, dept?, device? } → ให้ทีวีเล่นเสียงทดสอบ (ช่องสด + ทางสำรองในรอบดึงข้อมูล)
@@ -16,7 +18,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvSettings, parseTvSoundKey } from "@/lib/tv-dashboard";
+import { cleanTvOverride, cleanTvSettings, parseTvSoundKey } from "@/lib/tv-dashboard";
 import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
@@ -64,7 +66,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
-  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null } | null;
+  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null; devices?: string[] | null; override?: unknown } | null;
   if (!body?.action) return bad("คำสั่งไม่ถูกต้อง");
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
@@ -87,12 +89,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const text = (body.text ?? "").trim().slice(0, 300);
       if (!text) return bad("พิมพ์ข้อความประกาศก่อน");
       const mins = body.minutes == null ? null : Math.min(7 * 24 * 60, Math.max(5, Math.round(Number(body.minutes)) || 60));
-      next = { id: `${Date.now()}`, text, until: mins ? new Date(Date.now() + mins * 60_000).toISOString() : null, by: actor.name, at: now };
+      const devices = Array.isArray(body.devices) ? body.devices.filter((x): x is string => typeof x === "string" && !!x).slice(0, 50) : [];
+      next = { id: `${Date.now()}`, text, until: mins ? new Date(Date.now() + mins * 60_000).toISOString() : null, by: actor.name, at: now, ...(devices.length ? { devices } : {}) };
     }
     await saveTvLive(admin, { ...live, announce: next });
     await writeAudit(admin, {
       action: next ? "update" : "delete", entityType: "tv_announce", actorId: actor.id, actorName: actor.name,
-      metadata: { label: "ประกาศบนทีวี", changes: auditDiff({ text: before?.text ?? null, until: before?.until ?? null }, { text: next?.text ?? null, until: next?.until ?? null }) },
+      metadata: { label: "ประกาศบนทีวี", changes: auditDiff({ text: before?.text ?? null, until: before?.until ?? null, devices: before?.devices ?? null }, { text: next?.text ?? null, until: next?.until ?? null, devices: next?.devices ?? null }) },
     });
     void sendTvCommand({ type: "refresh" });
     return NextResponse.json({ announce: next, previous: before });
@@ -129,6 +132,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     case "delete": patch = { deleted_at: now }; break;     // ลบแบบเก็บไว้ (ถังขยะ) — ลิงก์ใช้ไม่ได้ทันที
     case "undelete": patch = { deleted_at: null }; break;
     case "rotate": token = newTvToken(); patch = { token_hash: hashTvToken(token), token_hint: token.slice(-4), revoked_at: null }; break;
+    // ค่าตั้งเฉพาะเครื่อง — เก็บเฉพาะหัวข้อที่ "ตั้งเอง" ({} = กลับไปใช้ค่ากลางทั้งหมด)
+    case "settings": patch = { settings_override: cleanTvOverride(body.override) }; break;
     default: return bad("คำสั่งไม่ถูกต้อง");
   }
   const { data, error } = await admin.from("erp_tv_devices").update({ ...patch, updated_at: now }).eq("id", d.id).select(TV_DEVICE_COLS).single();
@@ -138,6 +143,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     label: d.name,
     changes: auditDiff(d as unknown as Record<string, unknown>, visible),
     ...(token ? { note: "ออกลิงก์ใหม่ ลิงก์เก่าใช้ไม่ได้แล้ว" } : {}),
+    ...(body.action === "settings" ? { note: "ค่าตั้งเฉพาะเครื่อง" } : {}),
   });
+  if (body.action === "settings") { clearTvFeedCache(); void sendTvCommand({ type: "refresh" }); }
   return NextResponse.json({ device: data, token });
 }

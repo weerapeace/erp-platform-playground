@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { cleanLayout, cleanTvLive, cleanTvSettings, offlineCheckPaused, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { announceForDevice, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -26,8 +26,10 @@ export const newTvToken = () => randomBytes(24).toString("base64url");
 export type TvDevice = {
   id: string; name: string; token_hint: string | null; last_seen_at: string | null; last_agent: string | null;
   offline_alerted_at: string | null; revoked_at: string | null; deleted_at: string | null; created_at: string;
+  /** ค่าตั้งเฉพาะเครื่อง (เฉพาะหัวข้อที่ "ตั้งเอง") — ว่าง = ใช้ค่ากลางทั้งหมด */
+  settings_override: TvDeviceOverride | null;
 };
-export const TV_DEVICE_COLS = "id, name, token_hint, last_seen_at, last_agent, offline_alerted_at, revoked_at, deleted_at, created_at";
+export const TV_DEVICE_COLS = "id, name, token_hint, last_seen_at, last_agent, offline_alerted_at, revoked_at, deleted_at, created_at, settings_override";
 
 /** หาเครื่องจากโทเคน — ยกเลิก/ลบแล้ว = คืนสถานะบอก (หน้าทีวีขึ้นข้อความแทน) */
 export async function deviceByToken(admin: Admin, token: string): Promise<{ device: TvDevice | null; state: "ok" | "revoked" | "unknown" }> {
@@ -83,16 +85,21 @@ export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boo
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
 const ROWS_PER_CARD = 40;
-let feedCache: { at: number; key: string; feed: TvFeed } | null = null;
+// แคชแยกตามเครื่อง (แต่ละเครื่องตั้งรายการวน/หน้าตาต่างกันได้) · เครื่องไม่มาก → เก็บไม่เกิน 30 ก้อน
+const feedCache = new Map<string, { at: number; feed: TvFeed }>();
 /** ล้างแคชข้อมูลทีวี — หลังบันทึกค่าตั้ง/ประกาศ ทีวีที่ดึงใหม่ได้ค่าล่าสุดทันที */
-export const clearTvFeedCache = () => { feedCache = null; };
+export const clearTvFeedCache = () => { feedCache.clear(); };
 const FEED_TTL = 25_000;   // ทีวีหลายเครื่อง/รีโหลดถี่ = ใช้ก้อนเดียวกัน (ทีวีดึงทุก ~60 วิ)
 
-/** ประกอบข้อมูลทุกจอใน playlist — draft = ใช้ร่าง (หน้าดูตัวอย่างใน ERP) · onlyDept = ดูจอเดียว */
-export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean } = {}): Promise<TvFeed> {
-  const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}`;
-  if (!opts.noCache && feedCache && feedCache.key === cacheKey && Date.now() - feedCache.at < FEED_TTL) return feedCache.feed;
-  const [settings, layouts, discord, sounds, live] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null), loadTvLive(admin).catch(() => cleanTvLive(null))]);
+/** ประกอบข้อมูลทุกจอใน playlist — draft = ใช้ร่าง (หน้าดูตัวอย่างใน ERP) · onlyDept = ดูจอเดียว
+ *  device = เครื่องที่ขอ → ค่ากลาง + หัวข้อที่เครื่องนั้นตั้งเอง · ประกาศเฉพาะเครื่องอื่นไม่ส่งมา (ไม่มี device = ดูตัวอย่างรวม) */
+export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDept?: DeptKey | null; noCache?: boolean; device?: Pick<TvDevice, "id" | "settings_override"> | null } = {}): Promise<TvFeed> {
+  const cacheKey = `${opts.draft ? 1 : 0}|${opts.onlyDept ?? ""}|${opts.device ? `${opts.device.id}|${JSON.stringify(opts.device.settings_override ?? {})}` : ""}`;
+  const hit = opts.noCache ? null : feedCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < FEED_TTL) return hit.feed;
+  const [central, layouts, discord, sounds, live] = await Promise.all([loadTvSettings(admin), loadLayoutRows(admin), loadDiscordEventSettings(admin).catch(() => null), listSoundSlots(admin, TV_SOUND_TABLE).catch(() => null), loadTvLive(admin).catch(() => cleanTvLive(null))]);
+  const settings = opts.device ? mergeTvSettings(central, opts.device.settings_override) : central;
+  if (opts.device) live.announce = announceForDevice(live.announce, opts.device.id);
   const keys = opts.onlyDept ? [opts.onlyDept] : settings.playlist.filter((p) => p.on).map((p) => p.dept);
   const screens = await Promise.all(keys.map(async (k): Promise<TvScreenData | null> => {
     const dept = deptByKey(k);
@@ -126,7 +133,10 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     // เวอร์ชันเว็บที่กำลังเสิร์ฟ — ทีวีเปิดค้างเห็นค่าเปลี่ยน = รีโหลดตัวเองเพื่อใช้โปรแกรมใหม่ (หน้าตา/แอนิเมชันใหม่)
     build: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? null,
   };
-  if (!opts.noCache) feedCache = { at: Date.now(), key: cacheKey, feed };
+  if (!opts.noCache) {
+    if (feedCache.size >= 30) feedCache.clear();
+    feedCache.set(cacheKey, { at: Date.now(), feed });
+  }
   return feed;
 }
 

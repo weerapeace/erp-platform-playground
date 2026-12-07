@@ -6,7 +6,7 @@
  *   ทีวีหลุด → Discord เหตุการณ์ที่ 9 (ตั้งห้องที่ /admin/discord?tab=events) · วิธีตั้งกล่อง Mi Box = /admin/tv/setup
  *   ทุกการแก้ลงประวัติ (audit) · ลบ/ยกเลิก/แก้ค่าตั้ง ย้อนกลับได้จากแจ้งผล
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { useAuth, AccessDenied } from "@/components/auth";
@@ -23,7 +23,7 @@ import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SOUND_KINDS, activeAnnounce, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "preview";
@@ -49,7 +49,15 @@ export default function TvAdminPage() {
   const [tab, setTab] = useState<Tab>("devices");
   const [data, setData] = useState<AdminData | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [draft, setDraft] = useState<TvSettings | null>(null);
+  // ตั้งค่าแยกเครื่อง (เจ้าของเลือก 2026-12-07): target "" = ค่ากลาง · id = เครื่องนั้น (devDraft = ค่าที่รวมแล้ว · devOwn = หัวข้อที่ตั้งเอง)
+  const [centralDraft, setCentralDraft] = useState<TvSettings | null>(null);
+  const [target, setTarget] = useState("");
+  const targetRef = useRef("");
+  const [devDraft, setDevDraft] = useState<TvSettings | null>(null);
+  const [devOwn, setDevOwn] = useState<TvSettingGroup[]>([]);
+  const draft = target ? devDraft : centralDraft;
+  const setDraft = target ? setDevDraft : setCentralDraft;
+  const [annDev, setAnnDev] = useState("");
   const [newLink, setNewLink] = useState<{ id: string; url: string } | null>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [demo, setDemo] = useState<TvDemo | null>(null);
@@ -63,7 +71,7 @@ export default function TvAdminPage() {
     const r = await apiFetch("/api/tv/admin", { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setErr(j.error ?? "โหลดไม่สำเร็จ"); return; }
-    setData(j as AdminData); setDraft((j as AdminData).settings);
+    setData(j as AdminData); setCentralDraft((j as AdminData).settings);
   }, []);
   useEffect(() => {
     if (permsReady && allowed) void load();
@@ -71,7 +79,10 @@ export default function TvAdminPage() {
     if (sp && ["devices", "playlist", "look", "alerts", "sound", "options", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
-  const settingsDirty = !!data && !!draft && !same(data.settings, draft);
+  const targetDev = target ? data?.devices.find((d) => d.id === target) ?? null : null;
+  const settingsDirty = target
+    ? !!devDraft && !same(cleanTvOverride(targetDev?.settings_override), cleanTvOverride(pickOverride(devDraft, devOwn)))
+    : !!data && !!centralDraft && !same(data.settings, centralDraft);
   useEffect(() => {
     if (!settingsDirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
@@ -85,11 +96,11 @@ export default function TvAdminPage() {
     const r = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: next }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return false; }
-    setData({ ...data, settings: j.settings }); setDraft(j.settings);
-    toast.undo("บันทึกค่าตั้งทีวีแล้ว (ทีวีเปลี่ยนในรอบถัดไป ≤1 นาที)", async () => {
+    setData({ ...data, settings: j.settings }); setCentralDraft(j.settings);
+    toast.undo("บันทึกค่ากลางแล้ว (ทีวีที่ใช้ค่ากลางเปลี่ยนในรอบถัดไป ≤1 นาที)", async () => {
       const rr = await apiFetch("/api/tv/admin", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ settings: before }) });
       const jj = await rr.json().catch(() => ({}));
-      if (rr.ok) { setData((d) => (d ? { ...d, settings: jj.settings } : d)); setDraft(jj.settings); }
+      if (rr.ok) { setData((d) => (d ? { ...d, settings: jj.settings } : d)); setCentralDraft(jj.settings); }
     });
     return true;
   };
@@ -136,6 +147,51 @@ export default function TvAdminPage() {
     try { await navigator.clipboard.writeText(s); toast.success("คัดลอกลิงก์แล้ว"); } catch { toast.error("คัดลอกไม่ได้ — กดค้างที่ลิงก์แล้วคัดลอกเอง"); }
   };
 
+  // ── ตั้งค่าแยกเครื่อง ──
+  const loadDevDraft = (ov: unknown) => {
+    if (!data) return;
+    setDevDraft(mergeTvSettings(data.settings, ov));
+    setDevOwn(overrideGroups(cleanTvOverride(ov)));
+  };
+  const pickTarget = async (id: string): Promise<boolean> => {
+    if (!data) return false;
+    if (id === target) return true;
+    if (settingsDirty && !(await askConfirm({ title: "ค่าที่แก้ยังไม่ได้บันทึก", message: "เปลี่ยนเครื่องแล้วค่าที่แก้ไว้จะหาย", confirmText: "เปลี่ยนเครื่อง", variant: "danger" }))) return false;
+    setCentralDraft(data.settings);
+    if (id) loadDevDraft(data.devices.find((d) => d.id === id)?.settings_override);
+    targetRef.current = id; setTarget(id);
+    return true;
+  };
+  const setOwn = (g: TvSettingGroup, on: boolean) => {
+    setDevOwn((o) => (on ? [...new Set([...o, g])] : o.filter((x) => x !== g)));
+    // กลับไปใช้ค่ากลาง → โชว์ค่ากลางของหัวข้อนั้นทันที
+    if (!on && data) setDevDraft((d) => (d ? { ...d, ...pickOverride(data.settings, [g]) } : d));
+  };
+  const copyFrom = (srcId: string) => {
+    if (!data || !srcId) return;
+    const src = srcId === "central" ? null : data.devices.find((d) => d.id === srcId);
+    loadDevDraft(src?.settings_override ?? {});
+    toast.info(`คัดลอกค่าจาก ${src ? `"${src.name}"` : "ค่ากลาง"} แล้ว — กดบันทึกเพื่อใช้`);
+  };
+  const saveDevice = async (): Promise<boolean> => {
+    if (!targetDev || !devDraft) return false;
+    const id = targetDev.id, name = targetDev.name, before = targetDev.settings_override ?? {};
+    const j = await device({ action: "settings", id, override: pickOverride(devDraft, devOwn) });
+    if (!j) return false;
+    toast.undo(`บันทึกค่าของ "${name}" แล้ว (ทีวีเครื่องนี้เปลี่ยนในรอบถัดไป ≤1 นาที)`, async () => {
+      const jj = await device({ action: "settings", id, override: before });
+      if (jj && targetRef.current === id && data) { setDevDraft(mergeTvSettings(data.settings, jj.device.settings_override)); setDevOwn(overrideGroups(cleanTvOverride(jj.device.settings_override))); }
+    });
+    return true;
+  };
+  const saveAny = () => (target ? saveDevice() : saveSettings());
+  const resetDraft = () => { if (!data) return; if (target) loadDevDraft(targetDev?.settings_override); else setCentralDraft(data.settings); };
+  /** เครื่องที่ตั้งหัวข้อนี้เอง (ไม่เปลี่ยนตามค่ากลาง) */
+  const ownersOf = (g: TvSettingGroup) => (data?.devices ?? []).filter((d) => !d.deleted_at && overrideGroups(cleanTvOverride(d.settings_override)).includes(g)).map((d) => d.name);
+  const gate = (g: TvSettingGroup, children: React.ReactNode) => (
+    <GroupGate group={g} device={targetDev?.name ?? null} own={devOwn.includes(g)} onToggle={(on) => setOwn(g, on)} owners={target ? [] : ownersOf(g)}>{children}</GroupGate>
+  );
+
   const postLive = async (body: Record<string, unknown>) => {
     const r = await apiFetch("/api/tv/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
@@ -147,12 +203,12 @@ export default function TvAdminPage() {
   const restoreAnnounce = async (prev: TvAnnounce | null | undefined) => {
     const left = prev?.until ? Math.round((new Date(prev.until).getTime() - Date.now()) / 60_000) : null;
     const j = prev && (left === null || left > 0)
-      ? await postLive({ action: "announce", text: prev.text, minutes: left === null ? null : Math.max(5, left) })
+      ? await postLive({ action: "announce", text: prev.text, minutes: left === null ? null : Math.max(5, left), devices: prev.devices ?? null })
       : await postLive({ action: "announce_clear" });
     if (j) setAnnounce(j.announce ?? null);
   };
   const sendAnnounce = async () => {
-    const j = await postLive({ action: "announce", text: annText, minutes: annFor });
+    const j = await postLive({ action: "announce", text: annText, minutes: annFor, devices: annDev ? [annDev] : null });
     if (!j) return;
     setAnnounce(j.announce ?? null); setAnnText("");
     toast.undo("ขึ้นประกาศบนทีวีแล้ว (ช่องสดไม่ติด = ขึ้นภายใน 1 นาที)", () => { void restoreAnnounce(j.previous); });
@@ -170,11 +226,11 @@ export default function TvAdminPage() {
   };
 
   const previewFetcher = useCallback(async () => {
-    const r = await apiFetch("/api/tv/preview", { cache: "no-store" });
+    const r = await apiFetch(target ? `/api/tv/preview?device=${encodeURIComponent(target)}` : "/api/tv/preview", { cache: "no-store" });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false as const, status: r.status === 401 || r.status === 403 ? 0 : r.status, error: j.error ?? "โหลดไม่ได้" };
     return { ok: true as const, data: j.data };
-  }, []);
+  }, [target]);
 
   const active = useMemo(() => (data?.devices ?? []).filter((d) => !d.deleted_at), [data]);
   const trash = useMemo(() => (data?.devices ?? []).filter((d) => d.deleted_at), [data]);
@@ -212,6 +268,36 @@ export default function TvAdminPage() {
             { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
           ]} />
 
+          {/* ── ตั้งค่า/ดูตัวอย่างให้เครื่องไหน (ค่ากลาง = ค่าเริ่มต้นทุกเครื่อง) ── */}
+          {tab !== "devices" && active.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+                {[{ id: "", name: "ค่ากลาง (ทุกเครื่อง)", icon: "i:world", note: "" }, ...active.map((d) => {
+                  const n = overrideGroups(cleanTvOverride(d.settings_override)).length;
+                  return { id: d.id, name: d.name, icon: "i:device-tv", note: n ? `ตั้งเอง ${n}` : "ใช้ค่ากลาง" };
+                })].map((c) => (
+                  <button key={c.id || "central"} type="button" onClick={() => void pickTarget(c.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${target === c.id ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
+                    <Icon value={c.icon} size={16} />{c.name}{c.note && <span className="text-xs opacity-70">· {c.note}</span>}
+                  </button>
+                ))}
+              </div>
+              {targetDev ? (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
+                  <span className="min-w-0 flex-1">กำลังตั้งเฉพาะ <b>{targetDev.name}</b> — หัวข้อที่ &quot;ตั้งเอง&quot; ไม่เปลี่ยนตามค่ากลาง</span>
+                  <select value="" onChange={(e) => copyFrom(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" aria-label="คัดลอกค่าจากเครื่องอื่น">
+                    <option value="">คัดลอกค่าจากเครื่องอื่น…</option>
+                    {active.filter((d) => d.id !== targetDev.id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    <option value="central">กลับไปใช้ค่ากลางทั้งหมด</option>
+                  </select>
+                  {tab !== "preview" && <button type="button" className={btn} onClick={() => setTab("preview")}><Icon value="i:eye" size={14} />ดูตัวอย่างเครื่องนี้</button>}
+                </div>
+              ) : tab !== "preview" && (
+                <div className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">กำลังแก้ <b>ค่ากลาง</b> — ทุกเครื่องที่ &quot;ใช้ค่ากลาง&quot; จะเปลี่ยนตาม · อยากให้เครื่องไหนต่างออกไป กดชื่อเครื่องด้านบน</div>
+              )}
+            </div>
+          )}
+
           {/* ── เครื่องทีวี ── */}
           {tab === "devices" && (
             <div className="space-y-3">
@@ -241,6 +327,17 @@ export default function TvAdminPage() {
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-slate-800">{d.name} <span className="text-xs text-slate-400">ลิงก์ลงท้าย …{d.token_hint}</span></div>
                           <div className="text-xs text-slate-500">เห็นล่าสุด {ago(d.last_seen_at)}{d.last_agent ? ` · ${d.last_agent.slice(0, 60)}` : ""}</div>
+                          {(() => {
+                            const own = overrideGroups(cleanTvOverride(d.settings_override));
+                            return (
+                              <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
+                                {own.length
+                                  ? own.map((g) => <span key={g} className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">ตั้งเอง: {TV_SETTING_GROUPS[g].label}</span>)
+                                  : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">ใช้ค่ากลางทั้งหมด</span>}
+                                <button type="button" className="text-blue-700 underline-offset-2 hover:underline" onClick={() => { void pickTarget(d.id).then((ok) => { if (ok) setTab("playlist"); }); }}>ตั้งค่าเครื่องนี้</button>
+                              </div>
+                            );
+                          })()}
                         </div>
                         <span className={`rounded-full px-2.5 py-1 text-xs ${state.c}`}>{state.t}</span>
                         <div className="flex flex-wrap gap-1">
@@ -278,6 +375,7 @@ export default function TvAdminPage() {
           {/* ── รายการวน ── */}
           {tab === "playlist" && (
             <div className="space-y-3">
+              {gate("playlist", <>
               <PlaylistRows draft={draft} set={set} render={(p, i, rowProps, handle) => {
                   const dd = deptByKey(p.dept)!;
                   const ls = data.layouts[p.dept];
@@ -302,13 +400,15 @@ export default function TvAdminPage() {
                   );
               }} />
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.skipEmpty} onChange={(e) => set({ skipEmpty: e.target.checked })} />ข้ามจอที่ยังไม่มีข้อมูล (เช่น แผนกที่ยังไม่มีหน้าส่งตัวเลข)</label>
-              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              </>)}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
             </div>
           )}
 
           {/* ── หน้าตาจอ (เจ้าของเลือก 2026-12-07) ── */}
           {tab === "look" && (
             <div className="space-y-3">
+              {gate("look", <>
               <Section title="หน้าตา">
                 <div className="flex flex-wrap gap-2 text-sm">
                   {([["digital", "ดิจิทัลมืด", "พื้นมืด เส้นฟ้า ตัวเลขแบบจอควบคุม"], ["classic", "ขาวแบบเดิม", "กล่องขาวบนพื้นเทา"]] as const).map(([k, label, hint]) => (
@@ -335,7 +435,8 @@ export default function TvAdminPage() {
                   </label>
                 ))}
               </Section>
-              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              </>)}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
               <p className="text-xs text-slate-500">บันทึกแล้วดูผลได้ที่แท็บ ดูตัวอย่าง · ทีวีจริงเปลี่ยนตามภายใน 1 นาที</p>
             </div>
           )}
@@ -348,8 +449,8 @@ export default function TvAdminPage() {
                   <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
                     <Icon value="i:speakerphone" size={18} className="text-amber-700" />
                     <span className="min-w-0 flex-1 break-words font-medium text-amber-900">{curAnnounce.text}</span>
-                    <span className="text-xs text-amber-700">{curAnnounce.until ? `ถึง ${new Date(curAnnounce.until).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}` : "จนกว่าจะเอาลง"}{curAnnounce.by ? ` · ${curAnnounce.by}` : ""}</span>
-                    <button type="button" className={btn} onClick={() => { setAnnText(curAnnounce.text); }}><Icon value="i:edit" size={14} />แก้</button>
+                    <span className="text-xs text-amber-700">{curAnnounce.until ? `ถึง ${new Date(curAnnounce.until).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}` : "จนกว่าจะเอาลง"}{curAnnounce.by ? ` · ${curAnnounce.by}` : ""}{curAnnounce.devices?.length ? ` · เฉพาะ ${curAnnounce.devices.map((id) => data.devices.find((d) => d.id === id)?.name ?? "เครื่องที่ลบแล้ว").join(", ")}` : " · ทุกเครื่อง"}</span>
+                    <button type="button" className={btn} onClick={() => { setAnnText(curAnnounce.text); setAnnDev(curAnnounce.devices?.[0] ?? ""); }}><Icon value="i:edit" size={14} />แก้</button>
                     <button type="button" className={btn} onClick={() => void clearAnnounce()}><Icon value="i:trash" size={14} />เอาลง</button>
                   </div>
                 ) : <div className="text-sm text-slate-400">ตอนนี้ไม่มีประกาศ</div>}
@@ -358,6 +459,11 @@ export default function TvAdminPage() {
                   แสดงนาน
                   <select value={annFor ?? ""} onChange={(e) => setAnnFor(e.target.value ? Number(e.target.value) : null)} className="rounded-lg border border-slate-300 px-2 py-1">
                     {ANNOUNCE_FOR.map(([m, l]) => <option key={l} value={m ?? ""}>{l}</option>)}
+                  </select>
+                  ขึ้นที่
+                  <select value={annDev} onChange={(e) => setAnnDev(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" aria-label="ขึ้นประกาศที่ทีวีเครื่องไหน">
+                    <option value="">ทีวีทุกเครื่อง</option>
+                    {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                   <span className="text-xs text-slate-400">{annText.length}/300</span>
                   <button type="button" className={`${btn} ml-auto border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} disabled={!annText.trim()} onClick={() => void sendAnnounce()}><Icon value="i:send" size={14} />{curAnnounce ? "ขึ้นแทนประกาศเดิม" : "ขึ้นทีวีเลย"}</button>
@@ -383,12 +489,15 @@ export default function TvAdminPage() {
                 {!draft.sound.on && <div className="text-xs text-amber-700">เสียงทีวีปิดอยู่ (แท็บ เสียง) — ปุ่มทดสอบยังดัง แต่เสียงเตือนปกติจะเงียบ</div>}
               </Section>
 
+              {gate("alerts", <>
               <Section title="จอเด้งแจ้งเตือน" hint="เด้งเต็มจอพร้อมรูปสินค้า · ใครเปิด · เสียงของแผนก — แล้วกลับจอเดิมเอง">
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={draft.popup.on} onChange={(e) => set({ popup: { ...draft.popup, on: e.target.checked } })} />เปิดจอเด้ง</label>
                 <div className={`space-y-2 ${draft.popup.on ? "" : "pointer-events-none opacity-50"}`}>
                   <NumRow label="ค้างจอใบละ" unit="วินาที" value={draft.popup.seconds} min={3} max={30} onChange={(v) => set({ popup: { ...draft.popup, seconds: v } })} />
                   <NumRow label="เด้งพร้อมกันได้สูงสุด" unit="ใบ (ที่เหลือรวมเป็น '+อีก N งาน')" value={draft.popup.max} min={1} max={10} onChange={(v) => set({ popup: { ...draft.popup, max: v } })} />
-                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm">
+                  {/* เหตุการณ์ต่อแผนกเก็บในรายการวน → เครื่องที่ใช้รายการวนของค่ากลาง แก้ตรงนี้ไม่ได้ */}
+                  {target && !devOwn.includes("playlist") && <div className="text-xs text-amber-700">เหตุการณ์ต่อแผนกเก็บรวมกับ &quot;รายการวน&quot; — เครื่องนี้ใช้รายการวนของค่ากลางอยู่ · อยากตั้งเอง ให้เปลี่ยนแท็บ รายการวน เป็น &quot;ตั้งเอง&quot; ก่อน</div>}
+                  <div className={`divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm ${target && !devOwn.includes("playlist") ? "pointer-events-none opacity-50" : ""}`}>
                     <div className="px-3 py-2 text-xs font-medium text-slate-500">ติ๊กว่าแต่ละแผนกให้เด้งเมื่อไหร่</div>
                         {draft.playlist.map((p, i) => {
                           const evs = p.pop ?? DEFAULT_POP;
@@ -417,7 +526,8 @@ export default function TvAdminPage() {
                   <NumRow label="ค้างจอ" unit="วินาที" value={draft.morning.seconds} min={15} max={600} onChange={(v) => set({ morning: { ...draft.morning, seconds: v } })} />
                 </div>
               </Section>
-              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              </>)}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
               <p className="text-xs text-slate-500">อยากเห็นหน้าตาจอเด้ง/สรุปเช้า → แท็บ ดูตัวอย่าง มีปุ่มลอง</p>
             </div>
           )}
@@ -425,6 +535,7 @@ export default function TvAdminPage() {
           {/* ── เสียง ── */}
           {tab === "sound" && (
             <div className="space-y-3">
+              {gate("sound", <>
               <Section title="เมื่อไหร่ให้ดัง" hint="กลางคืนเงียบทุกเสียง · กล่องบางรุ่นต้องกดรีโมต 1 ครั้งหลังเปิดเครื่องเสียงถึงจะดัง">
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={draft.sound.on} onChange={(e) => setSound({ on: e.target.checked })} />เปิดเสียงทีวี</label>
                 <div className={`space-y-2 ${draft.sound.on ? "" : "pointer-events-none opacity-50"}`}>
@@ -450,7 +561,9 @@ export default function TvAdminPage() {
                   </div>
                 </div>
               </Section>
-              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              </>)}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
+              {target && <p className="text-xs text-slate-500">ไฟล์เสียงที่อัด/อัปข้างล่าง ใช้ร่วมกันทุกเครื่อง</p>}
               <TvSoundPanel masterVolume={draft.sound.volume} depts={draft.playlist.map((p) => p.dept)} />
             </div>
           )}
@@ -458,6 +571,7 @@ export default function TvAdminPage() {
           {/* ── ตัวเลือก ── */}
           {tab === "options" && (
             <div className="space-y-3">
+              {gate("options", <>
               <Section title="กลางคืน" hint="ช่วงนี้ทีวีไม่วนจอ และไม่แจ้งว่าทีวีหลุด">
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.night.on} onChange={(e) => set({ night: { ...draft.night, on: e.target.checked } })} />เปิดโหมดกลางคืน</label>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -476,9 +590,12 @@ export default function TvAdminPage() {
               <Section title="เวลา">
                 <NumRow label="กด OK หยุดดูจอแล้ว เล่นต่อเองหลัง" unit="นาที" value={draft.resumeMin} min={1} max={120} onChange={(v) => set({ resumeMin: v })} />
                 <NumRow label="ขึ้นแถบ 'ข้อมูลไม่อัปเดต' เมื่อดึงข้อมูลไม่ได้เกิน" unit="นาที" value={draft.staleMin} min={2} max={120} onChange={(v) => set({ staleMin: v })} />
-                <NumRow label="แจ้ง Discord ว่าทีวีหลุด เมื่อเงียบเกิน" unit="นาที" value={draft.offlineMin} min={5} max={720} onChange={(v) => set({ offlineMin: v })} />
+                {/* แจ้งทีวีหลุด = ค่าเดียวทุกเครื่อง (ตั้งที่ค่ากลางเท่านั้น) */}
+                {!target && <NumRow label="แจ้ง Discord ว่าทีวีหลุด เมื่อเงียบเกิน" unit="นาที" value={draft.offlineMin} min={5} max={720} onChange={(v) => set({ offlineMin: v })} />}
               </Section>
-              <SaveBar dirty={settingsDirty} onSave={() => saveSettings()} onReset={() => setDraft(data.settings)} />
+              </>)}
+              {target && <p className="text-xs text-slate-500">แจ้ง Discord ว่าทีวีหลุด (เงียบเกิน {offlineMin} นาที · นับช่วงกลางคืนของค่ากลาง) ใช้ค่าเดียวทุกเครื่อง — แก้ที่ ค่ากลาง</p>}
+              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
             </div>
           )}
 
@@ -490,7 +607,7 @@ export default function TvAdminPage() {
                 <button type="button" className={btn} onClick={() => setDemo({ kind: "popup", at: Date.now() })}><Icon value="i:bell" size={16} />ลองจอเด้ง</button>
                 <button type="button" className={btn} onClick={() => setDemo({ kind: "morning", at: Date.now() })}><Icon value="i:sun" size={16} />ลองสรุปตอนเช้า</button>
               </div>
-              <TvKiosk fetcher={previewFetcher} preview demo={demo} />
+              <TvKiosk key={target || "central"} fetcher={previewFetcher} preview demo={demo} />
             </div>
           )}
         </>}
@@ -510,6 +627,31 @@ function PlaylistRows({ draft, set, render }: {
       {draft.playlist.map((p, i) => render(p, i, { ...rowProps(i), className: rowCls(i) }, <DragHandle {...handleProps(i)} title="ลากเพื่อเรียงลำดับ" />))}
     </div>
   );
+}
+
+/** หัวข้อค่าตั้งของแต่ละแท็บ — โหมดเครื่อง: สลับ "ใช้ค่ากลาง / ตั้งเอง" (ใช้ค่ากลาง = โชว์ค่ากลางแบบแก้ไม่ได้)
+ *  โหมดค่ากลาง: บอกว่าเครื่องไหนตั้งเองอยู่ (แก้ค่ากลางแล้วเครื่องนั้นไม่เปลี่ยนตาม) */
+function GroupGate({ group, device, own, onToggle, owners, children }: {
+  group: TvSettingGroup; device: string | null; own: boolean; onToggle: (own: boolean) => void; owners: string[]; children: React.ReactNode;
+}) {
+  const label = TV_SETTING_GROUPS[group].label;
+  if (!device) return <>
+    {owners.length > 0 && <div className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800">&quot;{label}&quot; ตั้งเองอยู่ที่ {owners.join(", ")} — แก้ค่ากลางตรงนี้แล้วเครื่องนั้นไม่เปลี่ยนตาม</div>}
+    {children}
+  </>;
+  return <>
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-slate-800">{label} ของ {device}</div>
+        <div className="text-xs text-slate-500">{own ? "ตั้งเอง — ไม่เปลี่ยนตามค่ากลาง" : "ใช้ค่ากลาง — แก้ค่ากลางแล้วเครื่องนี้เปลี่ยนตาม"}</div>
+      </div>
+      <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 text-sm" role="group" aria-label={`${label}: ใช้ค่ากลาง หรือ ตั้งเอง`}>
+        <button type="button" aria-pressed={!own} onClick={() => onToggle(false)} className={`px-3 py-1.5 ${!own ? "bg-blue-50 text-blue-800" : "bg-white hover:bg-slate-50"}`}>ใช้ค่ากลาง</button>
+        <button type="button" aria-pressed={own} onClick={() => onToggle(true)} className={`border-l border-slate-300 px-3 py-1.5 ${own ? "bg-blue-50 text-blue-800" : "bg-white hover:bg-slate-50"}`}>ตั้งเอง</button>
+      </div>
+    </div>
+    <div className={own ? "space-y-3" : "pointer-events-none select-none space-y-3 opacity-60"} aria-disabled={!own}>{children}</div>
+  </>;
 }
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {

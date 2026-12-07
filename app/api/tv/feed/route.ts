@@ -27,7 +27,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!device) return NextResponse.json({ error: "ลิงก์ทีวีไม่ถูกต้อง", code: "unknown" }, { status: 401, headers: NO_STORE });
   await touchDevice(admin, device, ip, request.headers.get("user-agent")).catch(() => { /* จดเวลาไม่ได้ ไม่ทำให้จอดับ */ });
   try {
-    const feed = await buildTvFeed(admin);
+    const feed = await buildTvFeed(admin, { device });   // ค่ากลาง + หัวข้อที่เครื่องนี้ตั้งเอง
     return NextResponse.json({ data: { ...feed, device: { id: device.id, name: device.name } } }, { headers: NO_STORE });
   } catch (e) {
     console.error("[tv/feed]", e);
