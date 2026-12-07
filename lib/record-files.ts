@@ -22,6 +22,7 @@ export const RECORD_FILE_PERMS: Record<string, { view: string[]; edit: string[] 
   erp_playground_quote: { view: ["qt.view"], edit: ["qt.create"] },      // ใบเสนอราคา
   erp_playground_so: { view: ["so.view"], edit: ["so.create"] },          // ใบสั่งขาย
   team_plan: { view: ["tasks.view"], edit: ["tasks.edit"] },
+  bom_change_requests: { view: ["products.view"], edit: ["products.view"] },   // รูปโน้ตช่าง = หลักฐานของคำขอแก้สูตร (คนที่ขอแก้สูตรได้ ต้องแนบรูปได้)
   fabric_lay_patterns: { view: ["fabric_lay.view"], edit: ["fabric_lay.edit"] },   // ไฟล์ต้นฉบับแพทเทิร์นที่โยนเข้าแบบตัด (วางแบบบนผ้าลาย)               // แผนงานทีม (รูป/ไฟล์แนบในงาน · lib/team-plan TEAM_PLAN_FILES)
 };
 

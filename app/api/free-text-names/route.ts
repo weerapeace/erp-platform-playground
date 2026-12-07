@@ -13,6 +13,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { isReservedFreeTextKind } from "@/lib/bom-ai-draft";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,6 +24,11 @@ export type FreeTextName = {
 };
 
 const COLS = "id, kind, name, note, use_count, created_by_name, created_at";
+/** แถวนี้เป็นชนิดที่จองไว้ (เช่น คำเรียกช่าง) ไหม */
+async function reservedRow(admin: ReturnType<typeof supabaseAdmin>, id: string): Promise<boolean> {
+  const { data } = await admin.from("free_text_names").select("kind").eq("id", id).maybeSingle();
+  return !!data && isReservedFreeTextKind(String((data as { kind?: string }).kind ?? ""));
+}
 const KIND = (v: string | null) => (v ?? "bom_material").trim() || "bom_material";
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -50,6 +56,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   const admin = supabaseAdmin();
   const kind = KIND(body.kind ?? null);
+  // คำเรียกช่าง (bom_alias) มีขั้นอนุมัติ → แก้ผ่าน /api/bom/aliases เท่านั้น
+  if (isReservedFreeTextKind(kind)) return NextResponse.json({ error: "ชนิดนี้แก้ที่หน้าคำเรียกช่าง" }, { status: 400 });
   // ชื่อซ้ำ (ไม่สนตัวพิมพ์ใหญ่เล็ก) → คืนตัวเดิม ไม่ต้องให้ผู้ใช้เจอ error
   const { data: dup } = await admin.from("free_text_names").select(COLS)
     .eq("kind", kind).eq("is_active", true).ilike("name", name).limit(1);
@@ -78,6 +86,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   if (!id) return NextResponse.json({ error: "ไม่ระบุรายการ" }, { status: 400 });
 
   const admin = supabaseAdmin();
+  if (await reservedRow(admin, id)) return NextResponse.json({ error: "ชนิดนี้แก้ที่หน้าคำเรียกช่าง" }, { status: 400 });
 
   // นับว่าถูกใช้ (ให้ชื่อที่ใช้บ่อยลอยขึ้นบน) — ไม่ใช่การแก้ข้อมูล จึงใช้แค่สิทธิ์ดู
   if (body.bump && body.name === undefined && body.note === undefined) {
@@ -115,6 +124,7 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
   if (!id) return NextResponse.json({ error: "ไม่ระบุรายการ" }, { status: 400 });
 
   const admin = supabaseAdmin();
+  if (await reservedRow(admin, id)) return NextResponse.json({ error: "ชนิดนี้แก้ที่หน้าคำเรียกช่าง" }, { status: 400 });
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   // ลบแบบซ่อน (is_active=false) — คำขอเก่าที่เคยใช้ชื่อนี้ยังอ่านได้เหมือนเดิม
   const { error } = await admin.from("free_text_names").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", id);
