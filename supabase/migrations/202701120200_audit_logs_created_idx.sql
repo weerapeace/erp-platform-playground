@@ -10,7 +10,9 @@
 --   concurrently = ไม่ล็อกการเขียนประวัติระหว่างสร้าง แต่ "ห้ามรันใน transaction" → รันทีละคำสั่งผ่าน execute_sql (ไม่ใช่ apply_migration)
 --   vacuum ต่อท้าย = ตั้งแผนที่ "หน้าที่อ่านจากดัชนีได้เลย" (ตอนนี้ 62%) ให้การนับไม่ต้องย้อนไปอ่านตาราง · ไม่ล็อกการใช้งาน
 --
--- ย้อนกลับ: drop index concurrently if exists public.idx_audit_logs_created;
+-- ย้อนกลับ: supabase/security/20261207_audit_logs_created_idx_ROLLBACK.sql
+--   (drop index concurrently if exists public.idx_audit_logs_created;)
+-- ลำดับ: รันหลัง 202701100200 ของ session ตรวจความปลอดภัยลงเสร็จ + เว้น 2–3 นาที (ไม่รวมไฟล์ แต่ละไฟล์ย้อนเองได้)
 
 create index concurrently if not exists idx_audit_logs_created
   on public.audit_logs (created_at desc) include (action, entity_type);
