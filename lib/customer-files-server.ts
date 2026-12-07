@@ -42,11 +42,13 @@ export async function saveCustomerFilesSettings(admin: Admin, next: CustomerFile
 export type CustomerFileGroup = {
   id: string; channel: string; bot_key: string | null; external_id: string; name: string | null;
   partner_id: string | null; so_order_id: string | null; reply_on: boolean; active: boolean;
+  /** 'intake' = กลุ่มรับไฟล์ของทีม (เก็บ) · 'customer' = กลุ่มอื่น (เห็นในรายการ แต่ไม่เก็บไฟล์) */
+  kind: "customer" | "intake";
 };
 
 /** กลุ่มแชต (สร้างให้เองครั้งแรกที่บอทเห็นไฟล์/ข้อความ · กลุ่มใหม่ยังไม่ผูกลูกค้า → แจ้งทีม) */
 export async function ensureCustomerFileGroup(admin: Admin, g: { channel: string; botKey: string | null; externalId: string; name?: string | null }): Promise<{ group: CustomerFileGroup; created: boolean } | null> {
-  const cols = "id, channel, bot_key, external_id, name, partner_id, so_order_id, reply_on, active";
+  const cols = "id, channel, bot_key, external_id, name, partner_id, so_order_id, reply_on, active, kind";
   const { data: found } = await admin.from("customer_file_groups").select(cols).eq("channel", g.channel).eq("external_id", g.externalId).maybeSingle();
   if (found) {
     if (g.name && !s(found.name)) await admin.from("customer_file_groups").update({ name: g.name, updated_at: new Date().toISOString() }).eq("id", found.id);
@@ -86,12 +88,40 @@ export type QueueInput = {
   replyToken: string | null;
   fromStaff: boolean;
   forceNew: boolean;
+  /** กลุ่มรับไฟล์: อัลบั้มแยกตามคนส่ง + ลูกค้าที่พนักงานพิมพ์ไว้ */
+  intake?: { partnerId: string | null; soOrderId: string | null };
 };
+
+export type IntakeTarget = { partner_id: string | null; so_order_id: string | null; label: string };
+
+/**
+ * กลุ่มรับไฟล์: หาลูกค้าจากคำที่พนักงานพิมพ์ — เลขใบสั่งขาย → รหัสลูกค้า → ชื่อลูกค้าตรงเป๊ะ → ชื่อที่มีคำนี้ (ต้องเจอคนเดียว)
+ *   ไม่เจอ / เจอหลายคน = null (ไฟล์ไป "ไม่ระบุลูกค้า" ให้เลือกทีหลัง)
+ */
+export async function matchIntakeTarget(admin: Admin, query: string): Promise<IntakeTarget | null> {
+  const q = query.trim().slice(0, 80);
+  if (q.length < 2) return null;
+  const like = q.replace(/[%_\\]/g, (c) => "\\" + c);
+  const pName = (p: Rec) => s(p.display_name) || s(p.code) || "ลูกค้า";
+  const { data: so } = await admin.from("so_orders").select("id, order_no, customer_id, partners_v2(display_name, code)").ilike("order_no", like).neq("status", "cancelled").limit(2);
+  if (so?.length === 1 && so[0].customer_id) {
+    const p = (Array.isArray(so[0].partners_v2) ? so[0].partners_v2[0] : so[0].partners_v2) as Rec | null;
+    return { partner_id: so[0].customer_id as string, so_order_id: so[0].id as string, label: `${p ? pName(p) : "ลูกค้า"} (${s(so[0].order_no)})` };
+  }
+  // รหัสตรงเป๊ะ → ชื่อตรงเป๊ะ → ชื่อมีคำนี้ · แต่ละขั้นต้องเจอคนเดียว (เจอหลายคน = ไม่เดา)
+  for (const [col, pat] of [["code", like], ["display_name", like], ["display_name", `%${like}%`]] as const) {
+    const { data } = await admin.from("partners_v2").select("id, display_name, code, is_active").ilike(col, pat).limit(3);
+    const rows = ((data ?? []) as Rec[]).filter((p) => p.is_active !== false);
+    if (rows.length > 1) return null;
+    if (rows.length === 1) return { partner_id: rows[0].id as string, so_order_id: null, label: pName(rows[0]) };
+  }
+  return null;
+}
 
 /** จด log ไฟล์ 1 ชิ้น + ตัดสินว่าเก็บไหม · ไลน์ส่งซ้ำ (id เดิม) = คืน null · เก็บ = เปิด/ต่ออัลบั้มให้ */
 export async function queueCustomerFile(admin: Admin, s0: CustomerFilesSettings, q: QueueInput): Promise<{ itemId: string; keep: boolean; submissionId: string | null } | null> {
-  const hasOrder = q.fromStaff ? false : await groupHasOrder(admin, q.group);
-  const d = decideFile(s0, { ext: q.ext, sizeBytes: q.sizeBytes, isImageMessage: q.messageType === "image", fromStaff: q.fromStaff, groupHasOrder: hasOrder });
+  const hasOrder = q.fromStaff || q.intake ? false : await groupHasOrder(admin, q.group);
+  const d = decideFile(s0, { ext: q.ext, sizeBytes: q.sizeBytes, isImageMessage: q.messageType === "image", fromStaff: q.fromStaff, groupHasOrder: hasOrder, intake: !!q.intake });
   const row = {
     channel: q.channel, group_id: q.group.id, external_message_id: q.externalMessageId, message_type: q.messageType,
     original_name: q.originalName, ext: q.ext || null, mime: q.mime, size_bytes: q.sizeBytes,
@@ -104,6 +134,7 @@ export async function queueCustomerFile(admin: Admin, s0: CustomerFilesSettings,
   if (!d.keep) return { itemId: data.id as string, keep: false, submissionId: null };
   const { data: sub, error: e2 } = await admin.rpc("customer_file_submission_for", {
     p_group: q.group.id, p_window_min: s0.burst_min, p_force_new: q.forceNew, p_sender: q.senderName ?? "", p_text: q.messageText ?? "",
+    ...(q.intake ? { p_sender_ref: q.senderRef ?? "", p_partner: q.intake.partnerId, p_so: q.intake.soOrderId } : {}),
   });
   if (e2) console.error("[customer-files] submission", e2.message);
   const submissionId = (sub as string | null) ?? null;
@@ -161,7 +192,14 @@ async function readR2(key: string): Promise<Uint8Array | null> {
   } catch { return null; }
 }
 
-async function partnerNameOf(admin: Admin, groupId: string | null): Promise<string> {
+async function partnerNameOf(admin: Admin, groupId: string | null, submissionId: string | null): Promise<string> {
+  // อัลบั้มมีลูกค้าของตัวเอง (กลุ่มรับไฟล์ = ลูกค้าตามที่พนักงานพิมพ์) → ใช้ชื่อนั้นก่อน
+  if (submissionId) {
+    const { data: sub } = await admin.from("customer_file_submissions").select("partner_id, partners_v2(display_name, code)").eq("id", submissionId).maybeSingle();
+    const sp = (Array.isArray(sub?.partners_v2) ? sub?.partners_v2[0] : sub?.partners_v2) as Rec | null | undefined;
+    if (sp) return s(sp.display_name) || s(sp.code) || "";
+    if (sub) return "";
+  }
   if (!groupId) return "";
   const { data } = await admin.from("customer_file_groups").select("name, partner_id, partners_v2(display_name, code)").eq("id", groupId).maybeSingle();
   const p = (Array.isArray(data?.partners_v2) ? data?.partners_v2[0] : data?.partners_v2) as Rec | null | undefined;
@@ -207,7 +245,7 @@ export async function processCustomerFile(admin: Admin, itemId: string, fetcher:
   if (storage === "r2" && size > st.drive_cutoff_mb * 1024 * 1024) storage = "drive";
   const mime = type || MIME_FOR_EXT[ext] || "application/octet-stream";
   const name = safeFileName(it.original_name, `${it.external_message_id}.${ext || "bin"}`);
-  const partnerName = await partnerNameOf(admin, it.group_id);
+  const partnerName = await partnerNameOf(admin, it.group_id, it.submission_id);
 
   // 2) เก็บ
   let r2Key: string | null = it.temp_r2_key;
@@ -276,7 +314,7 @@ async function notifyDriveProblem(admin: Admin, customer: string, file: string, 
 export async function notifyUnlinkedGroup(admin: Admin, groupName: string | null): Promise<void> {
   const st = await loadCustomerFilesSettings(admin);
   if (!st.notify_bell) return;
-  await notifyBell(admin, CUSTOMER_FILES_UNLINKED_BELL, `กลุ่มแชตใหม่ยังไม่ผูกลูกค้า: ${groupName || "(ไม่มีชื่อกลุ่ม)"}`, "ไฟล์จากกลุ่มนี้เก็บไว้ที่ \"ยังไม่ระบุลูกค้า\" — กดเพื่อผูกกลุ่มกับลูกค้า", `${CUSTOMER_FILES_LINK}&setup=1`, null).catch(() => {});
+  await notifyBell(admin, CUSTOMER_FILES_UNLINKED_BELL, `บอทเข้ากลุ่มแชตใหม่: ${groupName || "(ไม่มีชื่อกลุ่ม)"}`, "ถ้าเป็นกลุ่มรับไฟล์ของทีม กดแล้วเลือก \"ตั้งเป็นกลุ่มรับไฟล์\" — ยังไม่ตั้ง = บอทไม่เก็บไฟล์จากกลุ่มนี้", `${CUSTOMER_FILES_LINK}&setup=1`, null).catch(() => {});
 }
 
 /**
@@ -287,7 +325,7 @@ export async function finishCustomerFileBatch(admin: Admin, submissionId: string
   const { data: last } = await admin.from("customer_file_items").select("id").eq("submission_id", submissionId).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (last?.id !== myItemId) return;   // มีชิ้นใหม่ตามมา — ให้ชิ้นนั้นสรุป
   const [{ data: sub }, { data: items }] = await Promise.all([
-    admin.from("customer_file_submissions").select("id, group_id, partner_id, sender_name, message_text, replied_count, notified_at, started_at, title, customer_file_groups(name, reply_on), partners_v2(display_name, code)").eq("id", submissionId).maybeSingle(),
+    admin.from("customer_file_submissions").select("id, group_id, partner_id, sender_name, message_text, replied_count, notified_at, started_at, title, customer_file_groups(name, reply_on, kind), partners_v2(display_name, code)").eq("id", submissionId).maybeSingle(),
     admin.from("customer_file_items").select("original_name, status").eq("submission_id", submissionId),
   ]);
   if (!sub) return;
@@ -300,7 +338,11 @@ export async function finishCustomerFileBatch(admin: Admin, submissionId: string
   const customer = s(p?.display_name) || s(p?.code) || "ยังไม่ระบุลูกค้า";
 
   if (reply && st.reply_on && grp?.reply_on !== false && n > Number(sub.replied_count ?? 0)) {
-    await reply(`รับไฟล์ ${n} ไฟล์แล้ว ทีมงานจะดูให้นะคะ`).catch(() => {});
+    const url = absoluteUrl(`${CUSTOMER_FILES_LINK}&cfalbum=${submissionId}`);
+    const text = grp?.kind === "intake"
+      ? (sub.partner_id ? `รับ ${n} ไฟล์แล้ว → ${customer}\nเปิดใน ERP: ${url}` : `รับ ${n} ไฟล์แล้ว · ยังไม่ระบุลูกค้า\nกดเลือกลูกค้า: ${url}\n(ครั้งหน้าพิมพ์ชื่อลูกค้าก่อนส่งไฟล์)`)
+      : `รับไฟล์ ${n} ไฟล์แล้ว ทีมงานจะดูให้นะคะ`;
+    await reply(text).catch(() => {});
     await admin.from("customer_file_submissions").update({ replied_count: n }).eq("id", submissionId);
   }
   if (sub.notified_at) return;

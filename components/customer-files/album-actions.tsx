@@ -94,7 +94,7 @@ export function AlbumActionModals({ action, onClose, onDone }: { action: AlbumAc
   );
   if (action.kind === "customer") return (
     <ERPModal open onClose={onClose} size="md" title={a.partner ? "ย้ายไปลูกค้าอื่น" : "ระบุลูกค้า"}
-      description="เปลี่ยนเฉพาะอัลบั้มนี้ — ถ้าจะให้ไฟล์ต่อไปจากกลุ่มนี้เข้าลูกค้าอัตโนมัติ ให้ผูกกลุ่มในหน้าตั้งค่า"
+      description="เปลี่ยนเฉพาะอัลบั้มนี้ — ครั้งหน้าพิมพ์ชื่อลูกค้าในกลุ่มรับไฟล์ก่อนส่งไฟล์ บอทจะเข้าลูกค้าให้เอง"
       footer={footer(() => run({ partner_id: cust?.id ?? null, so_order_id: cust?.id === a.partner?.id ? (a.so?.id ?? null) : null }, "ย้ายลูกค้าแล้ว"), true)}>
       <CustomerPicker value={cust} onChange={(v) => setCust(v)} placeholder="ค้นหาลูกค้า…" />
     </ERPModal>

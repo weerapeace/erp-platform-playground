@@ -9,9 +9,9 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { isLineMessageId, lineMemberName, lineReply } from "@/lib/line-intake";
 import { lineBot, loadLineConfig, type LineConfig } from "@/lib/line-send";
 import { resolveLineIdentity } from "@/lib/line-identity";
-import { extOf, isNewJobText } from "@/lib/customer-files";
+import { extOf, isNewJobText, parseIntakeText } from "@/lib/customer-files";
 import {
-  ensureCustomerFileGroup, finishCustomerFileBatch, loadCustomerFilesSettings, notifyUnlinkedGroup, processCustomerFile, queueCustomerFile,
+  ensureCustomerFileGroup, finishCustomerFileBatch, loadCustomerFilesSettings, matchIntakeTarget, notifyUnlinkedGroup, processCustomerFile, queueCustomerFile,
   type CustomerFileFetcher,
 } from "@/lib/customer-files-server";
 
@@ -26,6 +26,10 @@ export type LineGroupEvent = {
   source?: { type?: string; groupId?: string; roomId?: string; userId?: string };
   message?: { id?: string; type?: string; text?: string; fileName?: string; fileSize?: number; contentProvider?: { type?: string } };
 };
+
+/** กลุ่มรับไฟล์: ลูกค้าที่พนักงานแต่ละคนพิมพ์ล่าสุด (fresh = ไฟล์ถัดไปเริ่มอัลบั้มใหม่) · ใช้ได้ 3 ชม. แล้วต้องพิมพ์ใหม่ */
+type IntakeTargetState = { partner_id: string | null; so_order_id: string | null; label: string; at: string; fresh: boolean };
+const INTAKE_TARGET_TTL_MS = 3 * 3600_000;
 
 const groupIdOf = (e: LineGroupEvent) => s(e.source?.groupId || e.source?.roomId);
 
@@ -115,15 +119,65 @@ export async function handleCustomerFileEvents(admin: Admin, bot: { key: string;
     const ensured = await ensureCustomerFileGroup(admin, { channel: "line", botKey: bot.key, externalId: gid, name: await groupName(bot.token, gid, isRoom) });
     if (!ensured) continue;
     const { group } = ensured;
-    if (ensured.created && !group.partner_id) await notifyUnlinkedGroup(admin, group.name);
+    if (ensured.created) await notifyUnlinkedGroup(admin, group.name);
     if (e.type === "join") {
       if (!group.active) await admin.from("customer_file_groups").update({ active: true, updated_at: now() }).eq("id", group.id);
       continue;
     }
-    if (!group.active || !st.enabled) continue;
+    // เจ้าของเลือก 2026-12-07: เก็บเฉพาะ "กลุ่มรับไฟล์" ของทีม · กลุ่มอื่นที่บอทอยู่ = แค่บันทึกให้เห็นในรายการ ไม่เก็บไฟล์
+    if (!group.active || !st.enabled || group.kind !== "intake") continue;
 
     const m = e.message ?? {};
     const fromStaff = await isStaff(admin, e.source?.userId, staffCache);
+    if (group.kind === "intake") {
+      const uid = s(e.source?.userId);
+      if (!fromStaff || !uid) {
+        // คนนอก (ยังไม่ผูกไลน์กับพนักงาน) = ไม่เก็บ แต่จด log ไฟล์ไว้ให้เห็นเหตุผล
+        if (m.type !== "text" && isLineMessageId(m.id)) {
+          await queueCustomerFile(admin, st, {
+            channel: "line", group, externalMessageId: s(m.id), messageType: s(m.type), originalName: m.type === "file" ? s(m.fileName) || null : null,
+            ext: m.type === "file" ? extOf(s(m.fileName)) : "jpg", mime: null, sizeBytes: typeof m.fileSize === "number" ? m.fileSize : null,
+            senderRef: uid || null, senderName: await lineMemberName(bot.token, gid, uid).catch(() => null), messageText: null, replyToken: null,
+            fromStaff: false, forceNew: false, intake: { partnerId: null, soOrderId: null },
+          });
+        }
+        continue;
+      }
+      const { data: gi } = await admin.from("customer_file_groups").select("intake_targets").eq("id", group.id).maybeSingle();
+      const targets = ((gi?.intake_targets ?? {}) as Record<string, IntakeTargetState>);
+      if (m.type === "text") {
+        // พนักงานพิมพ์ชื่อ/รหัสลูกค้า หรือเลขใบสั่งขาย → จำไว้ว่าไฟล์ต่อไปของคนนี้เป็นของลูกค้านั้น
+        const parsed = parseIntakeText(m.text);
+        if (!parsed) continue;
+        const hit = parsed.query ? await matchIntakeTarget(admin, parsed.query) : null;
+        if (!hit && !parsed.explicit) continue;   // แชตทั่วไป ไม่ใช่การระบุลูกค้า
+        // พิมพ์แค่ "งานใหม่" (ไม่มีชื่อ) = ลูกค้าเดิม แต่เริ่มอัลบั้มใหม่
+        const prevT = targets[uid];
+        targets[uid] = !parsed.query && prevT ? { ...prevT, at: now(), fresh: true }
+          : { partner_id: hit?.partner_id ?? null, so_order_id: hit?.so_order_id ?? null, label: hit?.label ?? parsed.query, at: now(), fresh: true };
+        await admin.from("customer_file_groups").update({ intake_targets: targets, updated_at: now() }).eq("id", group.id);
+        continue;
+      }
+      if (!isLineMessageId(m.id)) continue;
+      const t0 = targets[uid];
+      const target = t0 && Date.now() - Date.parse(t0.at) < INTAKE_TARGET_TTL_MS ? t0 : null;
+      const name = m.type === "file" ? s(m.fileName) || null : null;
+      const q = await queueCustomerFile(admin, st, {
+        channel: "line", group, externalMessageId: s(m.id), messageType: s(m.type), originalName: name, ext: m.type === "file" ? extOf(name) : "jpg",
+        mime: null, sizeBytes: typeof m.fileSize === "number" ? m.fileSize : null,
+        senderRef: uid, senderName: await lineMemberName(bot.token, gid, uid).catch(() => null),
+        messageText: target && !target.partner_id && target.label ? `พิมพ์ว่า "${target.label}" (หาลูกค้าไม่เจอ)` : null, replyToken: e.replyToken ?? null,
+        fromStaff: true, forceNew: !!target?.fresh, intake: { partnerId: target?.partner_id ?? null, soOrderId: target?.so_order_id ?? null },
+      });
+      if (target?.fresh && q?.keep) {
+        targets[uid] = { ...target, fresh: false };
+        await admin.from("customer_file_groups").update({ intake_targets: targets }).eq("id", group.id);
+      }
+      if (!q || !q.keep) continue;
+      await processCustomerFile(admin, q.itemId, fetcher).catch((err) => console.error("[customer-files] process", err));
+      if (q.submissionId) toFinish.push({ submissionId: q.submissionId, itemId: q.itemId, replyToken: e.replyToken });
+      continue;
+    }
     if (m.type === "text") {
       // ข้อความลูกค้า = จำไว้แนบกับไฟล์ที่ตามมา (ข้อความทีมเราไม่จำ)
       if (!fromStaff && s(m.text)) {

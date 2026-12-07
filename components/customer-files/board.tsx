@@ -97,14 +97,14 @@ export function CustomerFilesBoard({ openAlbumId, openSetup, onOpenAsset, reload
             <span className="pointer-events-none absolute left-2.5 top-2.5 text-slate-400"><Icon name="search" /></span>
           </div>
           {focusAlbum && <button type="button" onClick={() => setFocusAlbum(null)} className="h-9 rounded-lg border border-slate-300 px-3 text-[13px] text-slate-600">ดูทั้งหมด</button>}
-          <button type="button" onClick={() => setSetup(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-[13px] text-slate-700 hover:bg-slate-50"><Icon name="settings" /> ตั้งค่า / ผูกกลุ่ม</button>
+          <button type="button" onClick={() => setSetup(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-[13px] text-slate-700 hover:bg-slate-50"><Icon name="settings" /> ตั้งค่า</button>
         </div>
         {filter.kind === "trash" && !focusAlbum && <p className="mb-2 text-[12px] text-slate-500">อัลบั้มที่ลบแล้ว — กด ⋯ → กู้คืน</p>}
         {err ? <ErrorState title="โหลดไฟล์จากลูกค้าไม่สำเร็จ" hint={err} onRetry={() => void load()} />
           : albums === null ? <LoadingState label="กำลังโหลด…" variant="cards" />
           : noData ? (
             <EmptyState icon="📥" title="ยังไม่มีไฟล์จากลูกค้า"
-              hint="เชิญบอทไลน์บริษัทเข้ากลุ่มแชตลูกค้า แล้วผูกกลุ่มกับลูกค้าในหน้าตั้งค่า — ลูกค้าส่งไฟล์เมื่อไหร่ จะมาอยู่ที่นี่เอง"
+              hint="ตั้งกลุ่มไลน์ &quot;รับไฟล์ลูกค้า&quot; ของทีมในหน้าตั้งค่า — ทีมพิมพ์ชื่อลูกค้าแล้วส่งไฟล์เข้ากลุ่ม ไฟล์จะมาอยู่ที่นี่เอง"
               action={{ label: "ดูวิธีตั้งค่า", onClick: () => setSetup(true) }} />
           ) : !albums.length ? <EmptyState icon="🔍" title="ไม่พบอัลบั้ม" hint="ลองเปลี่ยนคำค้นหรือเลือกลูกค้าอื่น" />
           : (

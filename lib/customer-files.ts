@@ -31,7 +31,7 @@ export type CustomerFilesSettings = {
   notify_bell: boolean;
   /** โฟลเดอร์ Drive ฐาน (ว่าง = งาน ERP › ไฟล์จากลูกค้า) · ข้างในแยกโฟลเดอร์ตามชื่อลูกค้า */
   drive_folder_id: string;
-  /** ข้อความแนะนำให้ใส่ในคำอธิบายกลุ่ม (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต) */
+  /** ข้อความวิธีส่งไฟล์ ไว้ปักหมุด/ใส่คำอธิบายกลุ่มรับไฟล์ (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต) */
   group_note: string;
 };
 
@@ -40,7 +40,7 @@ export const DEFAULT_DRIVE_EXTS = ["ai", "psd", "pdf", "eps", "svg", "zip", "cdr
 /** ห้ามเก็บเด็ดขาด (ไฟล์ที่รันได้) — ต่อให้แอดมินพิมพ์ใส่รายการก็ไม่รับ */
 export const BLOCKED_EXTS = ["exe", "bat", "cmd", "com", "msi", "scr", "js", "vbs", "ps1", "jar", "apk", "app", "dll", "sh", "lnk", "html", "htm", "hta", "reg"];
 
-export const DEFAULT_GROUP_NOTE = "ไฟล์ที่ส่งในกลุ่มนี้ บริษัทจะเก็บไว้ใช้ทำงานให้ท่าน";
+export const DEFAULT_GROUP_NOTE = "วิธีส่งไฟล์ลูกค้าเข้า ERP: พิมพ์ชื่อ/รหัสลูกค้า หรือเลขใบสั่งขาย 1 บรรทัด แล้วส่งไฟล์ตามมา · เปลี่ยนลูกค้า = พิมพ์ชื่อใหม่";
 
 export const CUSTOMER_FILES_DEFAULTS: CustomerFilesSettings = {
   enabled: true,
@@ -122,9 +122,10 @@ export type FileDecision =
  * - fromStaff: คนส่งเป็นพนักงาน/แอดมินที่ผูกไลน์แล้ว → ไม่เก็บ (เจ้าของเลือก)
  * - groupHasOrder: กลุ่มผูกใบสั่งขาย หรือลูกค้าของกลุ่มมีใบสั่งขายที่ยังไม่ส่ง
  */
-export function decideFile(s: CustomerFilesSettings, f: { ext: string; sizeBytes: number | null; isImageMessage: boolean; fromStaff: boolean; groupHasOrder: boolean }): FileDecision {
+export function decideFile(s: CustomerFilesSettings, f: { ext: string; sizeBytes: number | null; isImageMessage: boolean; fromStaff: boolean; groupHasOrder: boolean; /** กลุ่มรับไฟล์ของทีม: รับเฉพาะพนักงาน · รับรูปทุกรูป */ intake?: boolean }): FileDecision {
   if (!s.enabled) return { keep: false, reason: "ปิดการเก็บไฟล์อยู่ (ค่าตั้ง)" };
-  if (f.fromStaff) return { keep: false, reason: "ส่งโดยทีมเรา — ไม่เก็บ" };
+  if (f.intake && !f.fromStaff) return { keep: false, reason: "กลุ่มรับไฟล์รับเฉพาะพนักงานที่ผูกไลน์แล้ว — ไม่เก็บ" };
+  if (!f.intake && f.fromStaff) return { keep: false, reason: "ส่งโดยทีมเรา — ไม่เก็บ" };
   const ext = f.ext;
   if (!ext) return { keep: false, reason: "ไม่รู้ชนิดไฟล์ (ไม่มีนามสกุล)" };
   if (BLOCKED_EXTS.includes(ext)) return { keep: false, reason: `ชนิด .${ext} เป็นไฟล์ที่รันได้ — ไม่รับเพื่อความปลอดภัย` };
@@ -132,13 +133,28 @@ export function decideFile(s: CustomerFilesSettings, f: { ext: string; sizeBytes
   const mb = (f.sizeBytes ?? 0) / (1024 * 1024);
   if (f.sizeBytes != null && mb > s.max_mb) return { keep: false, reason: `ไฟล์ใหญ่ ${mb.toFixed(1)} MB เกินที่ตั้งไว้ ${s.max_mb} MB` };
   const plain = f.isImageMessage || (isPlainImageExt(ext) && !s.drive_exts.includes(ext));
-  if (plain) {
+  if (plain && !f.intake) {
     if (s.image_rule === "none") return { keep: false, reason: "รูปธรรมดา — ตั้งไว้ไม่เก็บรูป" };
     if (s.image_rule === "order" && !f.groupHasOrder) return { keep: false, reason: "รูปธรรมดา — กลุ่มนี้ยังไม่ผูกใบสั่งขาย/ลูกค้าไม่มีใบสั่งขายค้าง" };
   }
   const toDrive = s.drive_exts.includes(ext) || (f.sizeBytes != null && mb > s.drive_cutoff_mb);
   if (toDrive) return { keep: true, storage: "drive", reason: s.drive_exts.includes(ext) ? `ไฟล์ออกแบบ .${ext} → Google Drive` : `ไฟล์ใหญ่ ${mb.toFixed(1)} MB → Google Drive` };
+  if (f.intake) return { keep: true, storage: "r2", reason: plain ? "รูปจากกลุ่มรับไฟล์" : `ไฟล์ .${ext} จากกลุ่มรับไฟล์` };
   return { keep: true, storage: "r2", reason: plain ? (s.image_rule === "all" ? "รูปจากลูกค้า (ตั้งเก็บทุกรูป)" : "รูปจากลูกค้า กลุ่มผูกใบสั่งขาย") : `ไฟล์ .${ext} จากลูกค้า` };
+}
+
+/**
+ * ข้อความพนักงานในกลุ่มรับไฟล์ → คำค้นลูกค้า/ใบสั่งขาย (null = แชตทั่วไป ไม่ใช่การระบุลูกค้า)
+ *   "ลูกค้า บ.สยาม" / "งานใหม่ สยาม" → explicit (ขึ้นต้นด้วยคำสั่ง: หาไม่เจอ = ไฟล์ต่อไปไป "ไม่ระบุลูกค้า")
+ *   "SO-2026-0012" / "สยามยูนิฟอร์ม" (บรรทัดเดียว สั้น) → ลองจับคู่ · ไม่เจอ = ไม่สนใจ (กันแชตคุยกันทั่วไป)
+ */
+export function parseIntakeText(text: string | null | undefined): { query: string; explicit: boolean } | null {
+  const line = String(text ?? "").trim().split(/\r?\n/)[0].trim();
+  if (!line || line.length > 80) return null;
+  const m = line.match(/^(ลูกค้า|งานใหม่|customer|new\s*job)\s*[:：-]?\s*(.*)$/i);
+  const q = (m ? m[2] : line).replace(/^["“”']+|["“”'.,!?]+$/g, "").trim();
+  if (q.length < 2) return m ? { query: "", explicit: true } : null;
+  return { query: q, explicit: !!m };
 }
 
 /** ข้อความที่ขึ้นต้น "งานใหม่" = เริ่มอัลบั้มใหม่ (กติกาเดียวกับงานออกแบบจากไลน์) */

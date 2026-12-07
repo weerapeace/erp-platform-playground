@@ -1,26 +1,24 @@
 "use client";
 /**
  * ⚙️ ตั้งค่า "ไฟล์จากลูกค้า" — 3 แท็บ
- *   กลุ่มแชต มีกล่อง "เริ่มใช้ N/4 ขั้น" ติ๊กเขียวตามสถานะจริง (บอทต่อได้ · มีกลุ่มแรก · ผูกลูกค้าครบ · คัดลอกคำอธิบายกลุ่ม)
- *   กลุ่มแชต: ผูกกลุ่ม → ลูกค้า (+ ใบสั่งขาย) ครั้งเดียว · เปิด/ปิดตอบรับในกลุ่ม · หยุดเก็บกลุ่มนี้ — ย้อนกลับได้
+ *   กลุ่มแชต มีกล่อง "เริ่มใช้ N/4 ขั้น" ติ๊กเขียวตามสถานะจริง · แต่ละกลุ่มกด "ตั้งเป็นกลุ่มรับไฟล์" ได้ (เก็บเฉพาะกลุ่มรับไฟล์ของทีม · เจ้าของเลือก 2026-12-07)
+ *   กลุ่มแชต: ตั้ง/เลิกกลุ่มรับไฟล์ · เปิด/ปิดตอบรับในกลุ่ม · หยุดเก็บกลุ่มนี้ — ย้อนกลับได้ (ลูกค้า = ตามที่พนักงานพิมพ์ก่อนส่งไฟล์)
  *   ตั้งค่า: เปิด/ปิดทั้งระบบ · ชนิดไฟล์ที่รับ · ชนิดที่ไป Drive · ขนาดที่ตัดไป Drive · รวบอัลบั้มกี่นาที · รูปธรรมดา · แจ้งเตือน
  *   บันทึก: บอทเก็บ/ไม่เก็บอะไร เพราะอะไร · ลองเก็บใหม่
  */
 import { useCallback, useEffect, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
-import { CustomerPicker, type CustomerPickerValue } from "@/components/pickers";
 import { LoadingState, EmptyState } from "@/components/state-views";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { fileSizeText, ITEM_STATUS_LABEL, type CustomerFilesSettings } from "@/lib/customer-files";
-import { SoSelect } from "./album-actions";
 import { Icon } from "@/components/icon";
 import { copyText } from "@/components/copy-button";
 
 type Group = {
   id: string; name: string | null; partner_id: string | null; so_order_id: string | null; partner_name: string | null; order_no: string | null;
-  reply_on: boolean; active: boolean; linked_by: string | null; last_file_at: string | null; created_at: string; albums: number;
+  reply_on: boolean; active: boolean; kind: "customer" | "intake"; linked_by: string | null; last_file_at: string | null; created_at: string; albums: number;
 };
 type LogRow = { id: string; created_at: string; status: string; reason: string | null; last_error: string | null; attempts: number; original_name: string | null; ext: string | null; size_bytes: number | null; sender_name: string | null; group_name: string | null; customer: string | null };
 
@@ -29,10 +27,8 @@ const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("th-TH", 
 
 function GroupRow({ g, canManage, onSaved }: { g: Group; canManage: boolean; onSaved: () => void }) {
   const toast = useToast();
-  const [cust, setCust] = useState<CustomerPickerValue | null>(g.partner_id ? ({ id: g.partner_id, code: null, name: g.partner_name ?? "ลูกค้า" } as CustomerPickerValue) : null);
-  const [so, setSo] = useState(g.so_order_id ?? "");
   const [busy, setBusy] = useState(false);
-  const dirty = (cust?.id ?? null) !== g.partner_id || (so || null) !== g.so_order_id;
+  const intake = g.kind === "intake";
 
   const patch = async (body: Record<string, unknown>, msg: string) => {
     setBusy(true);
@@ -43,8 +39,8 @@ function GroupRow({ g, canManage, onSaved }: { g: Group; canManage: boolean; onS
       onSaved();
       const prev = { ...(j.prev ?? {}) } as Record<string, unknown>;
       delete prev.linked_at; delete prev.linked_by;
-      toast.undo(msg + (j.moved_albums?.length ? ` · ย้ายอัลบั้มเดิม ${j.moved_albums.length} อัลบั้มไปที่ลูกค้านี้` : ""), async () => {
-        await apiFetch("/api/customer-files/groups", jsonReq("PATCH", { id: g.id, ...prev, restore_album_ids: j.moved_albums ?? [] }));
+      toast.undo(msg, async () => {
+        await apiFetch("/api/customer-files/groups", jsonReq("PATCH", { id: g.id, ...prev }));
         onSaved();
       });
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
@@ -52,24 +48,28 @@ function GroupRow({ g, canManage, onSaved }: { g: Group; canManage: boolean; onS
   };
 
   return (
-    <div className={`rounded-xl border p-3 ${g.partner_id ? "border-slate-200" : "border-amber-300 bg-amber-50/40"} ${g.active ? "" : "opacity-60"}`}>
+    <div className={`rounded-xl border p-3 ${intake ? "border-indigo-300 bg-indigo-50/30" : "border-slate-200"} ${g.active ? "" : "opacity-60"}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 truncate text-[14px] font-semibold text-slate-800">💬 {g.name || "กลุ่มไม่มีชื่อ"}</p>
-        <span className="text-[11px] text-slate-500">{g.albums} อัลบั้ม · ไฟล์ล่าสุด {dt(g.last_file_at)}</span>
-        {!g.active && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-600">หยุดเก็บ</span>}
+        <p className="min-w-0 flex-1 truncate text-[14px] font-semibold text-slate-800"><Icon name="chat" /> {g.name || "กลุ่มไม่มีชื่อ"}</p>
+        {intake
+          ? <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-700">กลุ่มรับไฟล์</span>
+          : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">ไม่เก็บไฟล์</span>}
+        {intake && !g.active && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-600">หยุดเก็บ</span>}
       </div>
-      <div className="mt-2 grid gap-2 md:grid-cols-[1fr_1fr_auto]">
-        <CustomerPicker value={cust} onChange={(v) => { setCust(v); setSo(""); }} placeholder="เลือกลูกค้าของกลุ่มนี้…" disabled={!canManage} />
-        <SoSelect partnerId={cust?.id ?? null} value={so} onChange={setSo} />
-        {canManage && (
-          <button type="button" disabled={!dirty || busy} onClick={() => patch({ partner_id: cust?.id ?? null, so_order_id: so || null }, cust ? `ผูกกลุ่มกับ ${cust.name} แล้ว` : "เลิกผูกกลุ่มแล้ว")}
-            className="h-9 rounded-lg bg-indigo-600 px-4 text-[13px] font-medium text-white disabled:opacity-40">{busy ? "…" : "บันทึก"}</button>
-        )}
-      </div>
+      <p className="mt-1 text-[11px] text-slate-500">
+        {intake ? `${g.albums} อัลบั้ม · ไฟล์ล่าสุด ${dt(g.last_file_at)}` : "บอทอยู่ในกลุ่มนี้ แต่ไม่เก็บไฟล์ — ถ้าเป็นกลุ่มที่ทีมใช้ส่งไฟล์ลูกค้า กด ตั้งเป็นกลุ่มรับไฟล์"}
+      </p>
       {canManage && (
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={g.reply_on} disabled={busy} onChange={(e) => patch({ reply_on: e.target.checked }, e.target.checked ? "เปิดตอบรับในกลุ่มแล้ว" : "ปิดตอบรับในกลุ่มแล้ว")} /> บอทตอบ "รับไฟล์ N ไฟล์แล้ว" ในกลุ่ม</label>
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={g.active} disabled={busy} onChange={(e) => patch({ active: e.target.checked }, e.target.checked ? "เก็บไฟล์กลุ่มนี้ต่อแล้ว" : "หยุดเก็บไฟล์กลุ่มนี้แล้ว")} /> เก็บไฟล์จากกลุ่มนี้</label>
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-slate-600">
+          {intake ? (
+            <>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={g.reply_on} disabled={busy} onChange={(e) => patch({ reply_on: e.target.checked }, e.target.checked ? "เปิดให้บอทตอบในกลุ่มแล้ว" : "ปิดให้บอทตอบในกลุ่มแล้ว")} /> บอทตอบ "รับ N ไฟล์แล้ว" + ลิงก์</label>
+              <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={g.active} disabled={busy} onChange={(e) => patch({ active: e.target.checked }, e.target.checked ? "เก็บไฟล์กลุ่มนี้ต่อแล้ว" : "หยุดเก็บไฟล์กลุ่มนี้แล้ว")} /> เก็บไฟล์จากกลุ่มนี้</label>
+              <button type="button" disabled={busy} onClick={() => patch({ kind: "customer" }, `เลิกใช้ "${g.name || "กลุ่มนี้"}" เป็นกลุ่มรับไฟล์แล้ว`)} className="ml-auto h-8 rounded-lg border border-slate-300 bg-white px-3 text-[12px] text-slate-600 hover:bg-slate-50">เลิกเป็นกลุ่มรับไฟล์</button>
+            </>
+          ) : (
+            <button type="button" disabled={busy} onClick={() => patch({ kind: "intake", active: true }, `ตั้ง "${g.name || "กลุ่มนี้"}" เป็นกลุ่มรับไฟล์แล้ว`)} className="h-8 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white disabled:opacity-50">{busy ? "…" : "ตั้งเป็นกลุ่มรับไฟล์"}</button>
+          )}
         </div>
       )}
     </div>
@@ -79,7 +79,7 @@ function GroupRow({ g, canManage, onSaved }: { g: Group; canManage: boolean; onS
 type BotCheck = { ok: boolean; name: string | null; basic_id: string | null; error: string | null };
 const NOTE_COPIED_KEY = "customer-files:group-note-copied";
 
-/** กล่อง "เริ่มใช้" — 4 ขั้น ติ๊กเขียวตามสถานะจริง (บอทต่อได้ · มีกลุ่มแรก · ผูกลูกค้าครบ · คัดลอกคำอธิบายกลุ่มแล้ว) */
+/** กล่อง "เริ่มใช้" — 4 ขั้น ติ๊กเขียวตามสถานะจริง (บอทต่อได้ · บอทเข้ากลุ่มได้ · ตั้งกลุ่มรับไฟล์แล้ว · คัดลอกวิธีส่งแล้ว) */
 function SetupSteps({ groups, groupNote, onRecheck }: { groups: Group[]; groupNote: string; onRecheck: () => void }) {
   const toast = useToast();
   const [bot, setBot] = useState<BotCheck | null>(null);
@@ -92,17 +92,16 @@ function SetupSteps({ groups, groupNote, onRecheck }: { groups: Group[]; groupNo
   }, []);
   useEffect(() => { check(); try { setCopied(localStorage.getItem(NOTE_COPIED_KEY) === "1"); } catch { /* ไม่มี storage */ } }, [check]);
 
-  const active = groups.filter((g) => g.active);
-  const unlinked = active.filter((g) => !g.partner_id).length;
   const hasGroup = groups.length > 0;
-  const done = [!!bot?.ok, hasGroup, hasGroup && unlinked === 0, copied];
+  const intakeOn = groups.some((g) => g.kind === "intake" && g.active);
+  const done = [!!bot?.ok, hasGroup, intakeOn, copied];
   const count = done.filter(Boolean).length;
   useEffect(() => { if (count === 4) setOpen(false); }, [count]);
   const oaUrl = bot?.basic_id ? `https://manager.line.biz/account/${encodeURIComponent(bot.basic_id)}/setting` : "https://manager.line.biz/";
   const copyNote = async () => {
     if (!(await copyText(groupNote))) { toast.error("คัดลอกไม่ได้ — เลือกข้อความแล้วคัดลอกเอง"); return; }
     setCopied(true); try { localStorage.setItem(NOTE_COPIED_KEY, "1"); } catch { /* ไม่มี storage */ }
-    toast.success("คัดลอกข้อความแล้ว — วางในคำอธิบายกลุ่มไลน์");
+    toast.success("คัดลอกข้อความแล้ว — วางในกลุ่มรับไฟล์แล้วปักหมุดไว้");
   };
   const dot = (ok: boolean, n: number) => (
     <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold ${ok ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{ok ? <Icon name="check" /> : n}</span>
@@ -135,13 +134,14 @@ function SetupSteps({ groups, groupNote, onRecheck }: { groups: Group[]; groupNo
           </div>
           <div className="flex gap-2.5 py-2.5">
             {dot(done[2], 3)}
-            <div className="min-w-0 flex-1">เชิญบอทเข้ากลุ่มลูกค้า แล้วเลือกลูกค้าของกลุ่ม
-              <p className={sub}>{!hasGroup ? "ในกลุ่มไลน์กด เชิญ › เลือกบอทบริษัท — กลุ่มจะโผล่ด้านล่างเอง" : unlinked ? `ยังไม่เลือกลูกค้า ${unlinked} กลุ่ม (กรอบสีส้มด้านล่าง)` : `ผูกลูกค้าครบ ${active.length} กลุ่ม`}</p>
+            <div className="min-w-0 flex-1">สร้างกลุ่มไลน์ "รับไฟล์ลูกค้า" ของทีม เชิญบอทเข้า แล้วกด <b>ตั้งเป็นกลุ่มรับไฟล์</b>
+              <p className={sub}>{intakeOn ? "ตั้งกลุ่มรับไฟล์แล้ว" : !hasGroup ? "ในกลุ่มไลน์กด เชิญ › เลือกบอทบริษัท — กลุ่มจะโผล่ด้านล่าง (ถ้ายังไม่โผล่ ให้พิมพ์อะไรก็ได้ในกลุ่ม แล้วกด ตรวจอีกครั้ง)" : "กดปุ่ม ตั้งเป็นกลุ่มรับไฟล์ ที่กลุ่มด้านล่าง"}</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">บอทเก็บเฉพาะไฟล์ที่พนักงานซึ่งผูกไลน์กับบัญชีพนักงานแล้วส่ง</p>
             </div>
           </div>
           <div className="flex gap-2.5 py-2.5">
             {dot(done[3], 4)}
-            <div className="min-w-0 flex-1">ใส่คำอธิบายกลุ่ม (แนะนำ)
+            <div className="min-w-0 flex-1">บอกทีมวิธีส่ง (คัดลอกไปปักหมุดในกลุ่ม)
               <p className="mt-1 rounded-lg bg-white px-2.5 py-1.5 text-[12px] text-slate-700">{groupNote}</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => void copyNote()} className={btn}><Icon name="copy" /> {copied ? "คัดลอกอีกครั้ง" : "คัดลอกข้อความ"}</button>
@@ -164,7 +164,7 @@ function GroupsTab({ canManage, groupNote }: { canManage: boolean; groupNote: st
     <div className="flex flex-col gap-3">
       <SetupSteps groups={groups} groupNote={groupNote} onRecheck={load} />
       {!groups.length ? <EmptyState icon="💬" title="บอทยังไม่ได้อยู่ในกลุ่มลูกค้าไหน" hint="เชิญบอทเข้ากลุ่มตามขั้นตอนด้านบน แล้วกด ตรวจอีกครั้ง" />
-        : groups.map((g) => <GroupRow key={`${g.id}:${g.partner_id}:${g.so_order_id}:${g.reply_on}:${g.active}`} g={g} canManage={canManage} onSaved={load} />)}
+        : [...groups].sort((a, b) => Number(b.kind === "intake") - Number(a.kind === "intake")).map((g) => <GroupRow key={`${g.id}:${g.kind}:${g.reply_on}:${g.active}`} g={g} canManage={canManage} onSaved={load} />)}
     </div>
   );
 }
@@ -201,18 +201,12 @@ function SettingsTab({ canManage, initial, driveOn, onSaved }: { canManage: bool
         <div><span className={lbl}>ชนิดที่ส่งไฟล์จริงไป Google Drive</span><input className={field} value={drive} disabled={dis} onChange={(e) => setDrive(e.target.value)} /><p className="mt-1 text-[11px] text-slate-500">คลังเก็บแค่รูปตัวอย่าง + ลิงก์ Drive</p></div>
         <div><span className={lbl}>ไฟล์ใหญ่กว่า (MB) ไป Drive ด้วย</span><input type="number" min={1} className={field} value={s.drive_cutoff_mb} disabled={dis} onChange={(e) => set("drive_cutoff_mb", Number(e.target.value))} /></div>
         <div><span className={lbl}>ไม่รับไฟล์ใหญ่กว่า (MB)</span><input type="number" min={1} className={field} value={s.max_mb} disabled={dis} onChange={(e) => set("max_mb", Number(e.target.value))} /></div>
-        <div><span className={lbl}>ส่งรัวภายในกี่นาที = อัลบั้มเดียว</span><input type="number" min={1} className={field} value={s.burst_min} disabled={dis} onChange={(e) => set("burst_min", Number(e.target.value))} /><p className="mt-1 text-[11px] text-slate-500">ลูกค้าพิมพ์ขึ้นต้นว่า "งานใหม่" = เริ่มอัลบั้มใหม่ทันที</p></div>
-        <div><span className={lbl}>รูปธรรมดา (jpg/png)</span>
-          <select className={field} value={s.image_rule} disabled={dis} onChange={(e) => set("image_rule", e.target.value as CustomerFilesSettings["image_rule"])}>
-            <option value="order">เก็บเฉพาะกลุ่มที่ผูกใบสั่งขาย / ลูกค้ามีใบสั่งขายค้าง</option>
-            <option value="all">เก็บทุกรูป</option>
-            <option value="none">ไม่เก็บรูปธรรมดา (เก็บแค่ไฟล์งาน)</option>
-          </select></div>
+        <div><span className={lbl}>ส่งรัวภายในกี่นาที = อัลบั้มเดียว</span><input type="number" min={1} className={field} value={s.burst_min} disabled={dis} onChange={(e) => set("burst_min", Number(e.target.value))} /><p className="mt-1 text-[11px] text-slate-500">พิมพ์ชื่อลูกค้าใหม่ หรือ "งานใหม่" ในกลุ่ม = เริ่มอัลบั้มใหม่ทันที</p></div>
         <div className="md:col-span-2"><span className={lbl}>โฟลเดอร์ Google Drive (ไม่ใส่ = "ไฟล์จากลูกค้า" ในโฟลเดอร์หลักของบริษัท)</span><input className={field} placeholder="รหัสโฟลเดอร์ หรือเว้นว่าง" value={s.drive_folder_id} disabled={dis} onChange={(e) => set("drive_folder_id", e.target.value.trim())} /></div>
-        <div className="md:col-span-2"><span className={lbl}>ข้อความแนะนำให้ใส่ในคำอธิบายกลุ่ม (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต)</span><textarea rows={2} maxLength={300} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-[13px] disabled:bg-slate-50" value={s.group_note} disabled={dis} onChange={(e) => set("group_note", e.target.value)} /></div>
+        <div className="md:col-span-2"><span className={lbl}>ข้อความวิธีส่งไฟล์ ไว้ปักหมุดในกลุ่มรับไฟล์ (ปุ่ม "คัดลอกข้อความ" ในแท็บกลุ่มแชต)</span><textarea rows={2} maxLength={300} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-[13px] disabled:bg-slate-50" value={s.group_note} disabled={dis} onChange={(e) => set("group_note", e.target.value)} /></div>
       </div>
       <div className="flex flex-col gap-1.5 text-[13px]">
-        <label className="inline-flex items-center gap-2"><input type="checkbox" checked={s.reply_on} disabled={dis} onChange={(e) => set("reply_on", e.target.checked)} /> บอทตอบในกลุ่ม "รับไฟล์ N ไฟล์แล้ว" (ปิดรายกลุ่มได้ในแท็บกลุ่มแชต)</label>
+        <label className="inline-flex items-center gap-2"><input type="checkbox" checked={s.reply_on} disabled={dis} onChange={(e) => set("reply_on", e.target.checked)} /> บอทตอบในกลุ่ม "รับ N ไฟล์แล้ว" พร้อมลิงก์เปิดใน ERP (ปิดรายกลุ่มได้ในแท็บกลุ่มแชต)</label>
         <label className="inline-flex items-center gap-2"><input type="checkbox" checked={s.notify_bell} disabled={dis} onChange={(e) => set("notify_bell", e.target.checked)} /> แจ้งกระดิ่งทีมเมื่อลูกค้าส่งไฟล์</label>
         <p className="text-[11px] text-slate-500">แจ้ง Discord: เปิดที่ /admin/discord แท็บเหตุการณ์ → "ลูกค้าส่งไฟล์ในกลุ่มแชต" (ค่าเริ่ม = ปิด)</p>
       </div>
