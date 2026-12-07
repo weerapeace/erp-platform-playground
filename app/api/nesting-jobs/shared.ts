@@ -59,9 +59,18 @@ export type NestingJobRow = {
   asset_id: string | null; drive_folder_url: string | null; published_at: string | null;
   // เฉพาะหน้ารายการ: รูปลายจากคลัง (asset_id → url) ไว้โชว์รูปจิ๋วหน้าชื่องาน
   thumbs?: Record<string, string>;
+  // เฉพาะหน้ารายละเอียด: ตำแหน่งชิ้นงานที่บันทึกไว้ (เปิดงานแล้ววาดกลับได้ไม่ต้องจัดเรียงใหม่ · ตัวช่วย v1.6.1+)
+  layout?: NestingLayout | null;
 };
 
+/** ชิ้นที่วางแล้ว 1 ชิ้น (mm) — รูปแบบเดียวกับที่ตัวช่วยส่งมา */
+export type PlacedPiece = { inst: number; tid: number; rot: number; x: number; y: number };
+/** snap = ลายนิ้วมือค่าตั้ง+ลายตอนจัดเรียง (ตรงกับตอนนี้ = ใช้ผลเดิมได้) · keys = ลำดับแถวลาย (tid → แถว) */
+export type NestingLayout = { snap: string; keys: string[]; sheets: PlacedPiece[][] };
+
 export const SELECT = "id, name, status, print_type_id, settings, items, result, created_by_name, updated_by_name, created_at, updated_at, asset_id, drive_folder_url, published_at, print_type:erp_print_types(code, name)";
+/** รายละเอียด 1 งาน = SELECT + ตำแหน่งชิ้นงาน (หน้ารายการไม่ดึง — ข้อมูลใหญ่) */
+export const SELECT_DETAIL = `${SELECT}, layout`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA = /^[0-9a-f]{16}$/;
@@ -162,6 +171,37 @@ export function cleanResult(v: unknown): NestingResult | null {
   };
 }
 
+const MAX_LAYOUT_PIECES = 20000;
+const MAX_SNAP = 200_000;
+
+/** ตำแหน่งชิ้นงาน: ตรวจรูปแบบ + จำกัดขนาด · ผิดรูป/ใหญ่เกิน = null (ไม่เก็บ แค่ต้องจัดเรียงใหม่ตอนเปิด) */
+export function cleanLayout(v: unknown): NestingLayout | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.snap !== "string" || !o.snap || o.snap.length > MAX_SNAP) return null;
+  if (!Array.isArray(o.keys) || o.keys.length > MAX_ITEMS || !o.keys.every((k) => typeof k === "string" && k.length <= 80)) return null;
+  if (!Array.isArray(o.sheets) || o.sheets.length > 500) return null;
+  let total = 0;
+  const sheets: PlacedPiece[][] = [];
+  for (const s of o.sheets) {
+    if (!Array.isArray(s)) return null;
+    total += s.length;
+    if (total > MAX_LAYOUT_PIECES) return null;
+    const row: PlacedPiece[] = [];
+    for (const p of s) {
+      if (!p || typeof p !== "object") return null;
+      const q = p as Record<string, unknown>;
+      const inst = num(q.inst), tid = num(q.tid), rot = num(q.rot), x = num(q.x), y = num(q.y);
+      if (inst == null || tid == null || rot == null || x == null || y == null) return null;
+      if (!Number.isInteger(inst) || !Number.isInteger(tid) || inst < 0 || tid < 0) return null;
+      row.push({ inst, tid, rot: Math.round(rot * 100) / 100, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+    }
+    sheets.push(row);
+  }
+  if (total === 0) return null;
+  return { snap: o.snap, keys: o.keys as string[], sheets };
+}
+
 /** ผู้ทำ — ชื่อจาก user_profiles (ไม่มีใช้อีเมล) */
 export async function actorOf(request: NextRequest, admin: Admin): Promise<{ id: string | null; name: string | null }> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
@@ -181,5 +221,6 @@ export function toJob(r: Record<string, unknown>): NestingJobRow {
     created_at: String(r.created_at), updated_at: String(r.updated_at),
     asset_id: (r.asset_id as string | null) ?? null, drive_folder_url: (r.drive_folder_url as string | null) ?? null,
     published_at: (r.published_at as string | null) ?? null,
+    ...("layout" in r ? { layout: cleanLayout(r.layout) } : {}),
   };
 }

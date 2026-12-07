@@ -9,7 +9,7 @@ import { writeAuditFor } from "@/lib/audit";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { urlFor } from "@/app/api/assets/shared";
 import {
-  SELECT, actorOf, cleanItems, cleanName, cleanResult, cleanSettings, cleanStatus, cleanUuid, toJob,
+  SELECT, SELECT_DETAIL, actorOf, cleanItems, cleanLayout, cleanName, cleanResult, cleanSettings, cleanStatus, cleanUuid, toJob,
 } from "./shared";
 
 export const dynamic = "force-dynamic";
@@ -58,8 +58,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     status: cleanStatus(b.status) ?? "draft",
     print_type_id: cleanUuid(b.print_type_id),
     result: b.result ? cleanResult(b.result) : null,
+    layout: b.layout ? cleanLayout(b.layout) : null,
     created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name,
-  }).select(SELECT).single();
+  }).select(SELECT_DETAIL).single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   const job = toJob(data as Record<string, unknown>);
   await writeAuditFor(request, admin, { action: "create", entityType: "erp_nesting_jobs", entityId: job.id,

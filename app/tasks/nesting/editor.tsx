@@ -21,12 +21,12 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { usePushToast } from "@/components/toast";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
-import { HELPER_CLOUD_VERSION, HELPER_FILL_LEVEL_VERSION, HELPER_ROWS_VERSION, HELPER_SPLIT_VERSION, helperApi, helperDownload, helperLink, versionAtLeast, type SplitResult } from "@/lib/nesting-helper";
+import { HELPER_CLOUD_VERSION, HELPER_FILL_LEVEL_VERSION, HELPER_RESTORE_VERSION, HELPER_ROWS_VERSION, HELPER_SPLIT_VERSION, helperApi, helperDownload, helperLink, versionAtLeast, type SplitResult } from "@/lib/nesting-helper";
 import type { AssetDetail, AssetRow, AssetSize } from "@/app/api/assets/shared";
 import {
   ROTATE_LOCK_ANGLES, addAssetSize, confirmPrintUpload, createNestingJob, getAssetPrints, getAssetSplits, getNestingJob, listPrintTypes,
   openPrintUpload, printDownloadUrl, saveAssetSplit, toMm, updateNestingJob, type CloudPrint,
-  type JobDraft, type NestingItem, type NestingJobRow, type NestingResult, type NestingStatus, type PrintType, type PublishResult, type SplitParams,
+  type JobDraft, type NestingItem, type NestingJobRow, type NestingLayout, type NestingResult, type NestingStatus, type PrintType, type PublishResult, type SplitParams,
 } from "./data";
 import { HelperChip, HelperSetupCard, useHelperStatus } from "./helper-status";
 import { ItemsPanel, type AssetPreview, type MissWhy } from "./items-panel";
@@ -64,13 +64,24 @@ type HelperJob = {
 type Run = {
   hid: string; job: HelperJob | null; base: Placed[][] | null; edit: Placed[][] | null; summary: Summary | null;
   check: CheckResult | null; version: number; running: boolean; keys: string[]; snap: string; error: string | null;
+  restored?: boolean;   // ผลนี้วาดกลับจากที่บันทึกไว้ (ไม่ได้จัดเรียงใหม่)
 };
 
 const BG = [["#ffffff", "พื้นขาว", "White background"], ["#1b1b1b", "พื้นดำ", "Black background"], ["#d32f2f", "พื้นแดง", "Red background"], ["#2e7d32", "พื้นเขียว", "Green background"]] as const;
 
-function makeDraft(name: string, status: NestingStatus, printTypeId: string | null, settings: Settings, items: NestingItem[], result: NestingResult | null): JobDraft {
-  return { name: name.trim(), status, print_type_id: printTypeId, settings: settings as unknown as Record<string, unknown>, items, result };
+function makeDraft(name: string, status: NestingStatus, printTypeId: string | null, settings: Settings, items: NestingItem[], result: NestingResult | null, layout: NestingLayout | null = null): JobDraft {
+  return { name: name.trim(), status, print_type_id: printTypeId, settings: settings as unknown as Record<string, unknown>, items, result, layout };
 }
+
+/** ตำแหน่งบนจอ → รูปแบบที่เก็บ (ปัด 0.01 mm) */
+const toSaved = (sheets: Placed[][]): Placed[][] =>
+  sheets.map((s) => s.map((p) => ({ inst: p.inst, tid: p.tid, rot: round2(p.rot), x: round2(p.x), y: round2(p.y) })));
+/** ตำแหน่งเท่าเดิม (คลาดได้ไม่เกิน 0.02 mm — กันงานขึ้น "ยังไม่บันทึก" ทั้งที่ไม่ได้ขยับ หลังวาดกลับ) */
+const sameSheets = (a: Placed[][], b: Placed[][]) =>
+  a.length === b.length && a.every((s, i) => s.length === b[i].length && s.every((p, j) => {
+    const q = b[i][j];
+    return p.inst === q.inst && p.tid === q.tid && Math.abs(p.rot - q.rot) < 0.02 && Math.abs(p.x - q.x) < 0.02 && Math.abs(p.y - q.y) < 0.02;
+  }));
 
 /** สิ่งที่มีผลกับผลจัดเรียง (เปลี่ยนแล้วผลบนจอ "เก่า") — ไม่รวมข้อความหัวงาน/หน่วยที่แสดง */
 function nestSnapshot(settings: Settings, items: NestingItem[]): string {
@@ -120,6 +131,7 @@ export function NestingEditor({ id }: { id: string }) {
   const [settings, setSettings] = useState<Settings>(SETTINGS_DEFAULTS);
   const [items, setItems] = useState<NestingItem[]>([]);
   const [result, setResult] = useState<NestingResult | null>(null);
+  const [layout, setLayout] = useState<NestingLayout | null>(null);   // ตำแหน่งชิ้นงานที่จะบันทึกพร้อมงาน
   const [savedSnap, setSavedSnap] = useState(() => JSON.stringify(makeDraft("", "draft", null, SETTINGS_DEFAULTS, [], null)));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -131,7 +143,7 @@ export function NestingEditor({ id }: { id: string }) {
   const [itemsBig, setItemsBig] = useState(false);   // หน้าต่างใหญ่จัดการลาย (ตารางแถวละลาย)
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const draft = useMemo(() => makeDraft(name, status, printTypeId, settings, items, result), [name, status, printTypeId, settings, items, result]);
+  const draft = useMemo(() => makeDraft(name, status, printTypeId, settings, items, result, layout), [name, status, printTypeId, settings, items, result, layout]);
   const dirty = JSON.stringify(draft) !== savedSnap;
 
   const applyJob = useCallback((job: NestingJobRow) => {
@@ -141,8 +153,9 @@ export function NestingEditor({ id }: { id: string }) {
       its = its.map((i) => ({ ...i, fill_pin: (i.fill_pct || 0) > 0 }));
       s.fill_auto = true;
     }
-    setName(job.name); setStatus(job.status); setPrintTypeId(job.print_type_id); setSettings(s); setItems(its); setResult(job.result);
-    setSavedSnap(JSON.stringify(makeDraft(job.name, job.status, job.print_type_id, s, its, job.result)));
+    const lay = job.layout ?? null;
+    setName(job.name); setStatus(job.status); setPrintTypeId(job.print_type_id); setSettings(s); setItems(its); setResult(job.result); setLayout(lay);
+    setSavedSnap(JSON.stringify(makeDraft(job.name, job.status, job.print_type_id, s, its, job.result, lay)));
     setPub({ asset_id: job.asset_id, drive_folder_url: job.drive_folder_url, published_at: job.published_at });
   }, []);
 
@@ -655,11 +668,8 @@ export function NestingEditor({ id }: { id: string }) {
     return null;
   };
 
-  const startNest = async () => {
-    if (needHelper()) return;
-    const err = validate();
-    if (err) { toast("error", err); return; }
-    const body = {
+  /** ค่าที่ส่งให้ตัวช่วย — ใช้ทั้งจัดเรียงใหม่ และวาดผลที่บันทึกไว้กลับ (ต้องตรงกันทุกตัว) */
+  const nestBody = () => ({
       settings: { ...settings, job_name: name.trim(), resample_to_dpi: settings.resample_to_dpi || null,
         fill_length_mm: settings.fill_roll === "used" && settings.sheet_height_mm == null ? null : settings.fill_length_mm },
       items: items.map((it) => ({
@@ -670,7 +680,13 @@ export function NestingEditor({ id }: { id: string }) {
         lock_box: !!it.lock?.box, rotate: it.lock ? ROTATE_LOCK_ANGLES[it.lock.rotate] : null,
         rows: settings.layout !== "rows" && !!it.rows,   // ไม่ได้ล็อกการหมุน = ตัวช่วยเลือก 0° / 90° ให้เอง
       })),
-    };
+  });
+
+  const startNest = async () => {
+    if (needHelper()) return;
+    const err = validate();
+    if (err) { toast("error", err); return; }
+    const body = nestBody();
     try {
       const { id: hid } = await helperApi<{ id: string }>("/api/nest", lang, { method: "POST", body });
       setRun({ hid, job: null, base: null, edit: null, summary: null, check: null, version: -1, running: true,
@@ -678,6 +694,34 @@ export function NestingEditor({ id }: { id: string }) {
       setSheetIdx(0); setSelected(null);
     } catch (e) { toast("error", (e as Error).message); }
   };
+
+  // เปิดงานที่เคยจัดเรียงแล้ว → วาดผลที่บันทึกไว้กลับเอง (ไม่ต้องกดจัดเรียงใหม่)
+  // ทำเมื่อ: ตัวช่วย 1.6.1+ · ค่าตั้ง/ลายตรงกับตอนบันทึก · ไฟล์ลายครบในเครื่อง · ทำครั้งเดียวต่องาน
+  const restoreTried = useRef<string | null>(null);
+  const canRestore = helper.state === "ready" && versionAtLeast(helper.version, HELPER_RESTORE_VERSION);
+  const filesReady = items.length > 0 && items.every((it) => !!it.file && !!infos[it.file.sha] && !infos[it.file.sha].error && !missing[it.file.sha]);
+  useEffect(() => {
+    if (!canRestore || loading || !jobId || run || !layout || !filesReady) return;
+    if (restoreTried.current === jobId || layout.snap !== curSnap) return;
+    restoreTried.current = jobId;
+    const lay = layout;
+    void (async () => {
+      try {
+        const { id: hid } = await helperApi<{ id: string }>("/api/restore", lang, { method: "POST", body: { ...nestBody(), sheets: lay.sheets } });
+        setRun((prev) => prev ?? { hid, job: null, base: null, edit: null, summary: null, check: null, version: -1, running: true,
+          keys: lay.keys, snap: lay.snap, error: null, restored: true });
+      } catch { /* วาดกลับไม่ได้ = เหมือนงานเก่า กดจัดเรียงใหม่ได้ตามปกติ */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nestBody อ่านจาก settings/items ซึ่งอยู่ใน curSnap แล้ว
+  }, [canRestore, loading, jobId, run, layout, filesReady, curSnap, lang]);
+
+  // ผลบนจอล่าสุด (รวมที่ลากแก้เอง) → เก็บไว้บันทึกพร้อมงาน — เฉพาะผลที่ตรงกับค่าตั้งปัจจุบัน
+  useEffect(() => {
+    if (!run?.edit || run.running || run.error || run.snap !== curSnap) return;
+    const sheetsNow = toSaved(run.edit);
+    setLayout((prev) => (prev && prev.snap === run.snap && prev.keys.join("\n") === run.keys.join("\n") && sameSheets(prev.sheets, sheetsNow)
+      ? prev : { snap: run.snap, keys: run.keys, sheets: sheetsNow }));
+  }, [run, curSnap]);
 
   // รอผลจากตัวช่วย (ถามทุกครึ่งวินาทีระหว่างคิด — ได้ผลรอบแรกเร็ว แล้วดีขึ้นเรื่อย ๆ)
   const runningHid = run?.running ? run.hid : null;
@@ -706,8 +750,14 @@ export function NestingEditor({ id }: { id: string }) {
         });
         if (data.status === "running") timer = window.setTimeout(tick, 500);
         else if (data.status === "done") {
-          toast("success", t(`จัดเรียงเสร็จ · ${data.progress.stop_reason}`, `Nesting finished · ${data.progress.stop_reason}`));
+          toast("success", r.restored
+            ? t("เปิดผลจัดเรียงที่บันทึกไว้แล้ว (ไม่ต้องจัดเรียงใหม่)", "Opened the saved layout (no need to nest again)")
+            : t(`จัดเรียงเสร็จ · ${data.progress.stop_reason}`, `Nesting finished · ${data.progress.stop_reason}`));
           requestCheck(0);
+        } else if (data.status === "error" && r.restored) {
+          // ผลที่บันทึกไว้ใช้ไม่ได้แล้ว → ไม่โชว์ผลเสีย ให้กดจัดเรียงใหม่ตามปกติ
+          setRun((prev) => (prev && prev.hid === runningHid ? null : prev));
+          toast("warning", data.message || t("เปิดผลที่บันทึกไว้ไม่ได้ — กดจัดเรียงใหม่", "Could not open the saved layout — press Nest again"));
         }
       } catch (e) {
         if (alive) setRun((prev) => (prev ? { ...prev, running: false, error: (e as Error).message } : prev));
@@ -850,6 +900,7 @@ export function NestingEditor({ id }: { id: string }) {
   const discard = () => {
     const d = JSON.parse(savedSnap) as JobDraft;
     setName(d.name); setStatus(d.status); setPrintTypeId(d.print_type_id); setSettings(readSettings(d.settings)); setItems(d.items); setResult(d.result);
+    setLayout(d.layout ?? null);
   };
 
   // ---------------------------------------------------------------- ส่วนแสดงผล

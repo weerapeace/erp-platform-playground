@@ -6,10 +6,10 @@
  */
 import { apiFetch } from "@/lib/api";
 import type {
-  NestingItem, NestingJobRow, NestingLock, NestingPiece, NestingResult, NestingStatus, RotateLock, SplitParams,
+  NestingItem, NestingJobRow, NestingLayout, NestingLock, NestingPiece, NestingResult, NestingStatus, PlacedPiece, RotateLock, SplitParams,
 } from "@/app/api/nesting-jobs/shared";
 
-export type { NestingItem, NestingJobRow, NestingLock, NestingPiece, NestingResult, NestingStatus, RotateLock, SplitParams };
+export type { NestingItem, NestingJobRow, NestingLayout, NestingLock, NestingPiece, NestingResult, NestingStatus, PlacedPiece, RotateLock, SplitParams };
 
 /** มุมหมุนของลายที่ล็อก → รายการมุมที่ส่งให้ตัวช่วย (ตามแผ่น = ไม่ส่ง) */
 export const ROTATE_LOCK_ANGLES: Record<RotateLock, number[] | null> = { sheet: null, none: [0], flip: [0, 180], quad: [0, 90, 180, 270] };
@@ -61,6 +61,7 @@ export type JobDraft = {
   settings: Record<string, unknown>;
   items: NestingItem[];
   result: NestingResult | null;
+  layout: NestingLayout | null;   // ตำแหน่งชิ้นงานล่าสุด (เปิดงานแล้ววาดกลับได้ · ตัวช่วย 1.6.1+)
 };
 
 async function json<T>(res: Response): Promise<T> {

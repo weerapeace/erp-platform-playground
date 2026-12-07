@@ -1,7 +1,7 @@
 /**
  * /api/nesting-jobs/[id] — งานจัดเรียงงานพิมพ์ 1 งาน
  *   GET    → รายละเอียด — nesting.view
- *   PATCH  { name?, status?, print_type_id?, settings?, items?, result? } → แก้ — nesting.run
+ *   PATCH  { name?, status?, print_type_id?, settings?, items?, result?, layout? } → แก้ — nesting.run
  *   DELETE → ซ่อนงาน (is_active=false กู้คืนได้) — nesting.delete
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -9,7 +9,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import {
-  SELECT, actorOf, cleanItems, cleanName, cleanResult, cleanSettings, cleanStatus, cleanUuid, toJob,
+  SELECT_DETAIL as SELECT, actorOf, cleanItems, cleanLayout, cleanName, cleanResult, cleanSettings, cleanStatus, cleanUuid, toJob,
 } from "../shared";
 
 export const dynamic = "force-dynamic";
@@ -57,6 +57,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx): Promise<Next
     patch.items = items;
   }
   if (b.result !== undefined) patch.result = b.result ? cleanResult(b.result) : null;
+  if (b.layout !== undefined) patch.layout = b.layout ? cleanLayout(b.layout) : null;
   if (Object.keys(patch).length === 0) return NextResponse.json({ error: "ไม่มีอะไรเปลี่ยน" }, { status: 400 });
 
   const admin = supabaseAdmin();

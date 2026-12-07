@@ -21,6 +21,8 @@ export const HELPER_SPLIT_VERSION = "1.3.0";
 export const HELPER_ROWS_VERSION = "1.4.0";
 /** ปริมาณการเติม < 100% + เติมสูงสุดต่อลาย ได้ตั้งแต่รุ่นนี้ */
 export const HELPER_FILL_LEVEL_VERSION = "1.6.0";
+/** เปิดงานแล้ววาดผลจัดเรียงที่บันทึกไว้กลับ (POST /api/restore) ไม่ต้องจัดเรียงใหม่ */
+export const HELPER_RESTORE_VERSION = "1.6.1";
 /** ส่ง/โหลดไฟล์พิมพ์กับคลังกลาง (R2) ได้ตั้งแต่รุ่นนี้ */
 export const HELPER_CLOUD_VERSION = "1.5.0";
 

@@ -16,7 +16,7 @@ import { isR2Configured, r2MoveToTrash, r2PutObject } from "@/lib/r2";
 import { ASSET_MAX_BYTES, extOf, sha256Hex } from "@/lib/assets";
 import { printPreviewProblem } from "@/lib/print-file-policy";
 import { normalizePrintItems, normalizeSizes } from "@/app/api/assets/shared";
-import { SELECT, actorOf, cleanUuid, toJob } from "../../shared";
+import { SELECT_DETAIL as SELECT, actorOf, cleanUuid, toJob } from "../../shared";
 import { RootMissingError, RootNoWriteError, dateFolderOf, printTypeByCode, resolveJobFolder, safeName } from "../../publish-shared";
 
 export const dynamic = "force-dynamic";
