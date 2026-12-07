@@ -8,7 +8,8 @@
  *   - แท็กสินค้า (product_families) กรอง + ติด/ถอดหลายรายการ = count-tag-tools ของ session ฟอร์มสินค้าใหม่
  * ข้อมูลเสริม (SKU หลัก/ร่าง/Parent) = GET /api/inventory/count/edit · โหลดใหม่ทุกครั้งที่ผลนับเปลี่ยน
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
@@ -18,11 +19,20 @@ import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/a
 import { MISSING_LABEL, draftPending, newItemMissingData, parseNote, skuMissingData } from "@/lib/count-item-edit";
 import { binLabel, savedRows, type SavedRow } from "./count-helpers";
 import { fmtQty, getEditBundle, r2img, type EditBundle } from "./count-edit-api";
-import { CountItemEditor, type EditorTarget } from "./count-item-editor";
-import { CountMasterSyncDialog, type SyncItem } from "./count-master-sync";
-import { CountParentActions, type ParentPick } from "./count-parent-tools";
-import { CountFillList, type FillItem } from "./count-fill-list";
-import { BulkTagButtons, CountTagFilter, matchTags, useCountLineTags } from "./count-tag-tools";
+import type { EditorTarget } from "./count-item-editor";
+import type { SyncItem } from "./count-master-sync";
+import type { ParentPick } from "./count-parent-tools";
+import type { FillItem } from "./count-fill-list";
+
+// ส่วนที่ใช้ตอนกดเท่านั้น → โหลดทีหลัง (หน้านับเปิดเร็ว · perf-check 2026-12-07 โค้ดหน้าโต 25%)
+const CountItemEditor = dynamic(() => import("./count-item-editor").then((m) => m.CountItemEditor), { ssr: false });
+const CountMasterSyncDialog = dynamic(() => import("./count-master-sync").then((m) => m.CountMasterSyncDialog), { ssr: false });
+const CountParentActions = dynamic(() => import("./count-parent-tools").then((m) => m.CountParentActions), { ssr: false });
+const CountFillList = dynamic(() => import("./count-fill-list").then((m) => m.CountFillList), { ssr: false, loading: () => <div className="px-3 py-6 text-center text-sm text-slate-400">กำลังโหลด…</div> });
+const BulkTagButtons = dynamic(() => import("./count-tag-tools").then((m) => m.BulkTagButtons), { ssr: false });
+const CountTagBridge = dynamic(() => import("./count-tag-bridge"), { ssr: false, loading: () => <div className="h-9 max-w-sm rounded-lg border border-slate-200 bg-slate-50" /> });
+/** ต้องมีแท็กครบทุกอันที่เลือก (กติกาเดียวกับ matchTags ของ count-tag-tools) */
+const hasAllTags = (lineTags: string[] | undefined, filter: string[]) => !filter.length || filter.every((t) => (lineTags ?? []).includes(t));
 
 const EMPTY: EditBundle = { masters: [], drafts: [], new_parents: {}, uom_names: {}, partner_names: {} };
 const itemKey = (l: CountLine) => (l.product_id ? `sku:${l.product_id}` : `new:${l.new_item_id}`);
@@ -39,7 +49,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const [tab, setTab] = useState<"saved" | "fill">("saved");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
-  const { byLine: lineTags, reload: reloadTags } = useCountLineTags(lines, newItems);
+  const [lineTags, setLineTags] = useState<Record<string, string[]>>({});
+  const tagReloadRef = useRef<(() => Promise<void>) | null>(null);
+  const reloadTags = useCallback(async () => { await tagReloadRef.current?.(); }, []);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [syncAll, setSyncAll] = useState(false);
@@ -62,7 +74,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const allTags = useMemo(() => [...new Set(rows.flatMap((r) => parseNote(r.line.note).tags))].sort(), [rows]);
   const shownRows = useMemo(() => rows
     .filter((r) => !tagFilter || parseNote(r.line.note).tags.includes(tagFilter))
-    .filter((r) => matchTags(lineTags[r.line.id], tagIds))
+    .filter((r) => hasAllTags(lineTags[r.line.id], tagIds))
     .slice(0, 300), [rows, tagFilter, lineTags, tagIds]);
 
   // ── ร่างที่รออัปเดต SKU หลัก ──
@@ -146,7 +158,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
       ) : (
         <>
           <div className="space-y-2 px-3 pt-2">
-            <CountTagFilter value={tagIds} onChange={setTagIds} className="max-w-sm" />
+            <CountTagBridge lines={lines} newItems={newItems} value={tagIds} onChange={setTagIds} onLineTags={setLineTags} reloadRef={tagReloadRef} />
             {allTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 text-xs">
                 <span className="text-slate-500">โน้ต:</span>
