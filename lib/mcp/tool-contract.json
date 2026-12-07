@@ -151,6 +151,30 @@
    "required": [],
    "enums": {}
   },
+  "create_plan_item": {
+   "params": [
+    "brand",
+    "confirm",
+    "end_date",
+    "goal",
+    "month",
+    "note",
+    "owner",
+    "platforms",
+    "post_target",
+    "posts",
+    "products",
+    "start_date",
+    "status",
+    "tasks",
+    "title",
+    "under_campaign",
+    "undo",
+    "upcoming"
+   ],
+   "required": [],
+   "enums": {}
+  },
   "create_plan_task": {
    "params": [
     "campaign_date",
@@ -210,6 +234,15 @@
   },
   "daily_briefing": {
    "params": [],
+   "required": [],
+   "enums": {}
+  },
+  "delete_plan_item": {
+   "params": [
+    "confirm",
+    "plan",
+    "undo"
+   ],
    "required": [],
    "enums": {}
   },
@@ -517,6 +550,21 @@
    "required": [],
    "enums": {}
   },
+  "list_plan_items": {
+   "params": [
+    "brand",
+    "from",
+    "include_campaigns",
+    "month",
+    "overdue_only",
+    "search",
+    "status",
+    "to",
+    "without_posts_only"
+   ],
+   "required": [],
+   "enums": {}
+  },
   "list_tasks": {
    "params": [
     "brand",
@@ -575,6 +623,40 @@
      "album",
      "design_sheet",
      "url"
+    ]
+   }
+  },
+  "model_sales_stock": {
+   "params": [
+    "brand",
+    "limit",
+    "products",
+    "sort"
+   ],
+   "required": [],
+   "enums": {
+    "sort": [
+     "best",
+     "slow",
+     "stock"
+    ]
+   }
+  },
+  "models_without_plan": {
+   "params": [
+    "brand",
+    "from",
+    "limit",
+    "month",
+    "sort",
+    "to"
+   ],
+   "required": [],
+   "enums": {
+    "sort": [
+     "best",
+     "slow",
+     "stock"
     ]
    }
   },
@@ -958,6 +1040,33 @@
      "title"
     ]
    }
+  },
+  "update_plan_item": {
+   "params": [
+    "add_posts",
+    "add_tasks",
+    "brand",
+    "confirm",
+    "end_date",
+    "goal",
+    "month",
+    "note",
+    "owner",
+    "plan",
+    "platforms",
+    "post_target",
+    "products",
+    "products_add",
+    "products_remove",
+    "start_date",
+    "status",
+    "title",
+    "under_campaign",
+    "undo",
+    "upcoming"
+   ],
+   "required": [],
+   "enums": {}
   },
   "update_task": {
    "params": [

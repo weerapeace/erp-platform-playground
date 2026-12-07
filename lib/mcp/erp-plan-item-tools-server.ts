@@ -693,7 +693,7 @@ async function undoByRef(ctx: AiConnectCtx, ref: string): Promise<Result> {
   if (!r.ok) return err(`Couldn't undo: ${r.note}`);
   await writeAudit(ctx.admin, {
     action: "ai_connect.undo", entityType: "creative_campaign", entityId: pick.entity_id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { undo_of: pick.id, undone_action: PLAN_ACTION, note: r.note, changes: [{ field: "undone", old: PLAN_ACTION, new: null }] },
+    metadata: { undo_of: pick.id, undone_action: PLAN_ACTION, via: viaLabel(ctx.token.client), note: r.note, changes: [{ field: "undone", old: PLAN_ACTION, new: null }] },
   });
   return json({ say: T(ctx, `ย้อน${desc}แล้วครับ`, `Undone: ${desc}.`), result: "undone", note: r.note, erp_link: planLink(String(pick.entity_id)) });
 }
