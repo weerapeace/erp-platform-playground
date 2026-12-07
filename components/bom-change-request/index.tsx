@@ -31,7 +31,7 @@ const toEditorLine = (l: Record<string, unknown>): EditorLine => ({
   material_group_id: null, material_type: (l.material_type as string) ?? "",
   qty: Number(l.qty) || 0, uom: (l.uom as string) ?? "", uom_id: (l.uom_id as string) ?? null,
   waste_percent: Number(l.waste_percent) || 0, is_optional: !!l.is_optional,
-  cut_block_id: (l.cut_block_id as number) ?? null, cut_block_code: (l.cut_block_code as string) ?? "",
+  cut_block_id: (l.cut_block_id as number) ?? null, cut_block_code: (l.cut_block_code as string) ?? "", piece_name: (l.piece_name as string) ?? "",
   pieces: Number(l.pieces) || 1, cut_width: Number(l.cut_width) || 0, cut_length: Number(l.cut_length) || 0,
   face_width_cm: Number(l.face_width_cm) || 0,
   sheet_width: Number(l.sheet_width) || 0, sheet_length: Number(l.sheet_length) || 0,
@@ -65,10 +65,12 @@ const sameLine = (a: BomReqLine, b: BomReqLine) =>
   a.component_sku === b.component_sku && n2(a.qty) === n2(b.qty) && (a.uom ?? "") === (b.uom ?? "");
 
 /** ตัวแก้สูตร (ฉบับง่าย) — ดึงสูตรปัจจุบันมาให้แก้ แล้วส่งเป็นคำขอ */
-export function BomChangeRequestEditor({ open, onClose, productSku, productName, moNo, onSent }: {
+export function BomChangeRequestEditor({ open, onClose, productSku, productName, moNo, onSent, initialNote }: {
   open: boolean; onClose: () => void;
   productSku: string; productName?: string | null; moNo?: string | null;
   onSent?: () => void;
+  /** หมายเหตุตั้งต้น (เช่น ยอดแนะนำจากแท็บใช้จริง) — ผู้ขอแก้ต่อได้ */
+  initialNote?: string | null;
 }) {
   const toast = useToast();
   const [vers, setVers] = useState<Ver[]>([]);
@@ -83,7 +85,7 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
   // 1) หาเวอร์ชันสูตรของสินค้านี้
   useEffect(() => {
     if (!open || !productSku) return;
-    setLoading(true); setLines([]); setBaseSnap("[]"); setNote("");
+    setLoading(true); setLines([]); setBaseSnap("[]"); setNote(initialNote ?? "");
     apiFetch(`/api/bom/versions?product_sku=${encodeURIComponent(productSku)}`).then((r) => r.json())
       .then((j) => {
         const list = (j.data ?? []) as Ver[];
@@ -92,6 +94,7 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
         if (list.length === 0) setLoading(false);
       })
       .catch(() => { setVers([]); setVer(null); setLoading(false); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, productSku]);
 
   // 2) โหลดสูตรของเวอร์ชันที่เลือก → แปลงเป็น EditorLine (ตัวเดียวกับหน้า /master/bom ใช้)

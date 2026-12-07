@@ -7,6 +7,7 @@
  *
  * ใช้: <MoMaterialChecklist moId={id} moNo="MO-xxxx" productLabel="..." onSaved={reload} />
  * บันทึก: PATCH /api/mo/material (เตรียม/จำนวนที่มี/ต้องซื้อ) · PATCH /api/mo/material-line (ตัดครบ)
+ * แท็บ "ใช้จริง" (เบิก/คืน/เศษ/ของเสีย + ประวัติ) = MoActualUsagePanel
  * ของกลางที่ใช้ต่อ: MoMaterialsTable · addToPrCart · usePermission · useToast · apiFetch
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import { usePermission } from "@/components/auth";
 import { addToPrCart } from "@/lib/pr-cart";
 import { MoMaterialsTable, type MoMatSummary, type MoMatPreview } from "@/components/mo-materials";
 import { BomChangeRequestButton } from "@/components/bom-change-request";
+import { MoActualUsagePanel } from "@/components/mo-actual-usage";
 
 const n2 = (v: unknown) => Number(v ?? 0) || 0;
 const num = (v: unknown) => (v == null ? null : Number(v) || 0);
@@ -119,6 +121,7 @@ export function MoMaterialChecklist({
       summary={d.summary} materials={d.materials} qty={d.qty} sizeQty={d.sizeQty} requested={d.requested}
       editable canEdit={canEdit}
       extraActions={productSku ? <BomChangeRequestButton productSku={productSku} productName={productLabel} moNo={moNo} /> : undefined}
+      extraTab={{ label: "ใช้จริง", render: () => <MoActualUsagePanel moId={moId} moNo={moNo} productSku={productSku} productLabel={productLabel} /> }}
       onChangeSummary={onChangeSummary}
       onToggleCut={onToggleCut}
       onAddToCart={canEdit ? (row) => {

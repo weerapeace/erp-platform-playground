@@ -991,6 +991,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "page-guide.md",
   },
 
+  {
+    key: "mo-actual-usage", label: "แท็บใช้จริงของใบสั่งผลิต (เบิก/คืน/เศษ/ของเสีย)", code: "MoActualUsagePanel · lib/mo-usage", category: "feature",
+    source: { path: "components/mo-actual-usage" },
+    what: "บันทึกเบิก · คืน · เศษใช้ต่อได้ · ของเสีย · ล็อต · หน้ากว้างจริง ต่อใบสั่งผลิต (กันกดซ้ำ · ลบแล้วย้อนกลับได้ · ปรับสต็อกได้) → ใช้จริงต่อใบเทียบมาตรฐาน + ประวัติงานก่อนหน้า + ยอดแนะนำ (ไม่แก้สูตรเอง ส่งผ่านคำขอแก้สูตร) · ผ้าที่ครบส่งผลไปป้าย วัดจริงแล้ว หน้าคิดผ้า",
+    when: "ทุกที่ที่ต้องบันทึก/ดูการใช้วัสดุจริงของใบสั่งผลิต — ตอนนี้เป็นแท็บที่ 3 ของ MoMaterialChecklist (ความพร้อมวัตถุดิบ · สแกนเตรียม/ตัด)",
+    notWhen: "วัดผ้าก่อนผลิตจากหน้าคิดผ้า (ไม่ผูกใบ) ใช้ MeasureModal ใน app/fabric-calc/cut-check · คิดสุทธิ/ต่อใบ/ยอดแนะนำ ต้องเรียก lib/mo-usage ห้ามคิดเอง · material_requests คือคิวขอเปิด SKU วัตถุดิบใหม่ ไม่เกี่ยว",
+    doc: "mo-actual-usage.md",
+  },
   // ───────── พิมพ์ ─────────
   {
     key: "fabric-cut-sheet", label: "ใบวิธีตัดผ้า", code: "lib/fabric-cut-sheet", category: "print",

@@ -33,7 +33,7 @@ const needsCutLine = (m: { cut_block_code: string | null; cut_length: number | n
 
 export function MoMaterialsTable({
   summary, materials, qty, sizeQty = {}, requested = {}, editable, canEdit,
-  onChangeSummary, onToggleCut, onCreatePR, onAddToCart, emptyText, extraActions,
+  onChangeSummary, onToggleCut, onCreatePR, onAddToCart, emptyText, extraActions, extraTab,
 }: {
   summary: MoMatSummary[];
   materials: MoMatPreview[];
@@ -50,8 +50,10 @@ export function MoMaterialsTable({
   emptyText?: string;
   /** ปุ่มเสริมบนแถบเครื่องมือ (เช่น 🔄 อัพเดตวัตถุดิบตาม BOM) */
   extraActions?: ReactNode;
+  /** แท็บที่ 3 (เช่น "ใช้จริง" — components/mo-actual-usage) · render ตอนเปิดแท็บเท่านั้น */
+  extraTab?: { label: string; render: () => ReactNode };
 }) {
-  const [matTab, setMatTab] = useState<"sum" | "block">("sum");
+  const [matTab, setMatTab] = useState<"sum" | "block" | "extra">("sum");
   const [editBuy, setEditBuy] = useState<Set<string>>(new Set());
   const [added, setAdded] = useState<Set<string>>(new Set());   // key แถวที่กดใส่ตะกร้าแล้ว (โชว์ "✓ ในตะกร้า")
   const [buyRow, setBuyRow] = useState<MatRow | null>(null);    // ป๊อปยืนยันจำนวนก่อนใส่ตะกร้าขอซื้อ
@@ -163,10 +165,11 @@ export function MoMaterialsTable({
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <div className="flex border border-slate-200 rounded-lg overflow-hidden text-sm">
           <button type="button" onClick={() => setMatTab("sum")} className={`h-7 px-3 ${matTab === "sum" ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}>วัตถุดิบที่ต้องใช้</button>
           <button type="button" onClick={() => setMatTab("block")} className={`h-7 px-3 border-l border-slate-200 ${matTab === "block" ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}>รายละเอียด (บล็อก)</button>
+          {extraTab && <button type="button" onClick={() => setMatTab("extra")} className={`h-7 px-3 border-l border-slate-200 ${matTab === "extra" ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}>{extraTab.label}</button>}
         </div>
         <div className="flex items-center gap-1.5">
           {extraActions}
@@ -181,7 +184,7 @@ export function MoMaterialsTable({
           )}
         </div>
       </div>
-      {materials.length === 0 && summary.length === 0 ? (
+      {matTab === "extra" && extraTab ? extraTab.render() : materials.length === 0 && summary.length === 0 ? (
         <div className="text-center py-4 text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg">{emptyText ?? "ยังไม่มีวัตถุดิบ"}</div>
       ) : (
         <LineItemsGrid<MatRow>
