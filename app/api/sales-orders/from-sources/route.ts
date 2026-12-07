@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import type { SOLine } from "../route";
 
 // ---- POST — สร้าง SO จากหลายแหล่ง ----
@@ -15,6 +16,7 @@ type Body = {
 };
 
 export async function POST(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   let body: Body;
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
@@ -25,6 +27,6 @@ export async function POST(request: NextRequest) {
     p_quote_ids: body.quote_ids ?? [],
     p_actor:     body.actor ?? null,
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ id: data, error: null });
 }

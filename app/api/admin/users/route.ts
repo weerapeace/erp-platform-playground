@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 
 // ---- Types ----
 
@@ -30,9 +31,10 @@ export type AdminUsersResponse = {
 // ---- GET /api/admin/users — list ผ่าน RPC (ตรวจ admin.users ใน erp_can) ----
 
 export async function GET(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: [] }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (erp_can ในฐานข้อมูลตรวจ admin.users ต่อ · audit 2026-12-07)
   const { data, error } = await supabaseFromRequest(request).rpc("erp_admin_users_list");
   if (error) {
-    return NextResponse.json({ data: [], error: error.message } satisfies AdminUsersResponse, { status: 500 });
+    return rpcAccessDenied(error, { data: [] }) ?? NextResponse.json({ data: [], error: error.message } satisfies AdminUsersResponse, { status: 500 });
   }
   const users = (data as AdminUser[]) ?? [];
   // เติมสีประจำตัว + พนักงานที่ผูกไว้ (RPC เดิมไม่มี 2 คอลัมน์นี้)

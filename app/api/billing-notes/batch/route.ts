@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 /**
@@ -23,6 +24,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_SO = 300;
 
 export async function POST(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   let body: Body;
   try { body = await request.json(); }
   catch { return NextResponse.json({ data: null, error: "invalid JSON" }, { status: 400 }); }
@@ -71,6 +73,6 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_billing_note_create_batch", {
     p_groups: pGroups, p_actor: body.actor ?? null,
   });
-  if (error) return NextResponse.json({ data: null, error: error.message }, { status: 400 });
+  if (error) return rpcAccessDenied(error, { data: null }) ?? NextResponse.json({ data: null, error: error.message }, { status: 400 });
   return NextResponse.json({ data, error: null });
 }

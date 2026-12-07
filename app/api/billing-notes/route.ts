@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { checkSameCompanySOs } from "@/lib/company-check";
 import { creditNotesForSoIds, sumCredit, type LinkedCreditNote } from "@/lib/credit-note-link";
@@ -67,6 +68,7 @@ export type BillingNoteListResponse = { data: BillingNoteListItem[]; total: numb
 // ---- GET — list ----
 
 export async function GET(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: [], total: 0 }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search") ?? "";
   const status = searchParams.get("status") ?? "";
@@ -76,7 +78,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_billing_note_list", {
     p_search: search || null, p_status: status || null, p_limit: limit, p_offset: offset,
   });
-  if (error) return NextResponse.json({ data: [], total: 0, error: error.message } satisfies BillingNoteListResponse, { status: 500 });
+  if (error) return rpcAccessDenied(error, { data: [], total: 0 }) ?? NextResponse.json({ data: [], total: 0, error: error.message } satisfies BillingNoteListResponse, { status: 500 });
   const rows = (data as BillingNoteListItem[]) ?? [];
 
   // หักใบลดหนี้: หา SO ของแต่ละบิล → หาใบลดหนี้ที่ผูกกับ SO เหล่านั้น → หักออกจากยอดที่ต้องเก็บ
@@ -108,6 +110,7 @@ export async function GET(request: NextRequest) {
 type CreateBody = { header: Record<string, unknown>; so_ids: string[]; actor?: string };
 
 export async function POST(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   let body: CreateBody;
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
@@ -123,6 +126,6 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_billing_note_create", {
     p_header: body.header ?? {}, p_so_ids: body.so_ids ?? [], p_actor: body.actor ?? null,
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ id: data, error: null });
 }

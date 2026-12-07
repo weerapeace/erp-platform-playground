@@ -890,6 +890,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "รับข้อความที่พิมพ์ (ต้องการตัวอักษรตามภาษา) → ใช้ e.key ตามเดิม",
   },
   {
+    key: "served-file-headers", label: "หัวความปลอดภัยไฟล์ที่ส่งต่อ (กันไฟล์ HTML/สคริปต์รันบนโดเมน ERP)", code: "lib/served-file-headers", category: "system",
+    source: { path: "lib/served-file-headers" },
+    what: "servedFileSafetyHeaders(ชนิดไฟล์) → nosniff ทุกไฟล์ + CSP sandbox ให้ไฟล์ที่รันได้ (HTML/SVG/XML/JS) หรือไม่รู้ชนิด · isPassThroughImageType() = รูปจริงที่ส่งไฟล์เดิมได้ (ไม่รวม SVG)",
+    when: "route ที่ส่งไฟล์จาก R2 / Google Drive / ที่เก็บอื่นต่อให้เบราว์เซอร์ (r2-image · drive-video · post-image) — โดยเฉพาะเส้นที่เปิดได้โดยไม่ล็อกอิน",
+    notWhen: "หน้าเว็บของ ERP เอง (หัวกลางอยู่ใน next.config) · คำตอบ JSON ของ API ทั่วไป",
+  },
+  {
     key: "erp-theme", label: "ธีมกลาง ERP (ตัวแปรสีหลัก/สีเน้น)", code: "lib/erp-theme", category: "system",
     source: { path: "lib/erp-theme" },
     what: "คลาส blue-* / brand-* (สีหลัก) และ violet-* (สีเน้นรอง) ทั้งระบบอ่านสีจากตัวแปร --tm-* แทนสีตายตัว · ค่าเริ่ม = ส้ม/ม่วงเดิม · themeVars() ได้ชุดตัวแปรไปวางที่กล่องครอบเพื่อเปลี่ยนสีทั้งก้อน · scaleFromHex() สร้าง 11 เฉดจากสีเดียว · status-blue-* / status-violet-* = ชุดล็อกสีสถานะ (ไม่ตามธีม)",

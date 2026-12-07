@@ -11,9 +11,13 @@
  * - &ot=<ข้อความ>&ol=<ลิงก์>&oy=<0-1> = วางข้อความ + ลิงก์บนภาพ Story (แบบ A กล่องขาว · lib/social-publish/story-overlay) · ไม่ได้ส่ง fit = เติมขอบเบลอเป็น 9:16 ให้เอง
  * - รูปบน Google Drive ดึงตรงจาก Drive ตอนแพลตฟอร์มขอ (ไม่ก็อปลง R2)
  * - ไม่ต้องล็อกอิน (เซิร์ฟเวอร์ Meta เรียก) — ปลอดภัยเท่า "ต้องรู้ key" เหมือน /api/r2-image และ /api/drive-video
+ * - 🔒 audit 2026-12-07: ส่งออกเฉพาะรูป (ไฟล์ไม่ใช่รูป/แปลงไม่ได้ = 415 · เดิมส่งไฟล์เดิมกลับทั้งชนิด) · หัวกันไฟล์รันได้ (lib/served-file-headers)
+ *     · จำกัด 120 ครั้ง/นาที/IP (แปลงรูปกิน CPU · ตัวนับล่ม = ปล่อยผ่าน)
  */
 import { NextRequest } from "next/server";
 import { isSafeR2Key, r2GetObject } from "@/lib/r2";
+import { clientIp, hitRateLimit } from "@/lib/rate-limit";
+import { isPassThroughImageType, servedFileSafetyHeaders } from "@/lib/served-file-headers";
 import { driveConfigured, driveDownloadFile, driveImageSize } from "@/lib/google-drive";
 import { parseFitQuery, fitTargetRatio, padBox, cropBox } from "@/lib/social-publish/fit";
 import { overlaySvg, parseOverlayQuery } from "@/lib/social-publish/story-overlay";
@@ -26,6 +30,9 @@ export const maxDuration = 60;
 const SAFE_KEY = /^[a-zA-Z0-9._/-]+$/;
 const DRIVE_ID = /^[a-zA-Z0-9_-]{10,}$/;
 const MAX_W = 2048;
+const RATE_PER_MIN = 120;   // ป๊อปโพสต์ 1 ครั้ง ≈ 10–20 รูป · Meta ดึงรูปละครั้ง → เผื่อออฟฟิศใช้ IP เดียวกันหลายคน
+/** ชนิดที่ยอมลองแปลง: รูป · ไม่รู้ชนิด · ไฟล์ไบนารีทั่วไป (บางไฟล์ใน Drive/R2 ไม่ได้ติดชนิดไว้) — นอกนั้นไม่ใช่รูปแน่นอน */
+const tryableType = (t: string) => !t || /^image\//i.test(t) || /^application\/octet-stream\b/i.test(t);
 const bad = (msg: string, status = 400) => new Response(JSON.stringify({ error: msg }), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const json = (o: unknown) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json", "Cache-Control": "private, max-age=300" } });
 
@@ -51,6 +58,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const sp = new URL(request.url).searchParams;
   const k = (sp.get("k") ?? "").trim();
   if (!k) return bad("ต้องมี k");
+  if (!(await hitRateLimit("post-image:ip", clientIp(request) || "none", RATE_PER_MIN, 60))) return bad("เรียกถี่เกินไป รอสักครู่", 429);
   const fb = (sp.get("fb") ?? "").trim();
   const res = await render(k, sp);
   // ต้นฉบับใช้ไม่ได้ → ลองรูปสำรอง (รูปย่อใน R2) แทน
@@ -76,6 +84,7 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
   let src: { bytes: Uint8Array; type: string } | Response;
   try { src = await loadBytes(k); } catch (e) { return bad(`โหลดรูปไม่สำเร็จ: ${(e as Error).message}`, 502); }
   if (src instanceof Response) return src;
+  if (!tryableType(src.type)) return bad("ไฟล์นี้ไม่ใช่รูป", 415);
 
   const ov = sp.get("meta") === "1" ? null : parseOverlayQuery(sp);
   const fit = parseFitQuery(sp) ?? (ov ? { mode: "pad" as const, ratio: 9 / 16, bg: "blur" } : null);
@@ -116,8 +125,12 @@ async function render(k: string, sp: URLSearchParams): Promise<Response> {
       out = new Uint8Array(await sharp(buf).resize({ width: maxW, withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 92, mozjpeg: true }).toBuffer());
     }
     ct = "image/jpeg";
-  } catch { /* แปลงไม่ได้ → ส่งไฟล์เดิม (แพลตฟอร์มอาจปฏิเสธเองถ้าไม่ใช่ JPEG) */ }
+  } catch {
+    // แปลงไม่ได้ → ส่งไฟล์เดิมเฉพาะ "รูปจริง" (เช่น HEIC — แพลตฟอร์มอาจปฏิเสธเอง แล้วตัวเรียกใช้รูปสำรอง fb)
+    // ไม่ใช่รูป / SVG / ไม่รู้ชนิด = ไม่ส่งไฟล์เดิม (กันไฟล์ HTML/สคริปต์หลุดออกทางลิงก์นี้)
+    if (!isPassThroughImageType(src.type)) return bad("แปลงไฟล์นี้เป็นรูปไม่ได้", 415);
+  }
   return new Response(out as BodyInit, {
-    headers: { "Content-Type": ct, "Content-Length": String(out.byteLength), "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" },
+    headers: { "Content-Type": ct, "Content-Length": String(out.byteLength), "Cache-Control": "public, max-age=3600", ...servedFileSafetyHeaders(ct) },
   });
 }

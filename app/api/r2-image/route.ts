@@ -22,17 +22,13 @@ import { isSafeR2Key, r2GetObject, r2GetRange, r2HeadSize } from "@/lib/r2";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { IMGSET_RE } from "@/lib/website-image-sets";
 import { imageSetKeyNow } from "@/lib/website-image-sets-db";
+import { servedFileSafetyHeaders } from "@/lib/served-file-headers";
 
 const SAFE_KEY = /^[a-zA-Z0-9._/-]+$/;
 
-/* 🔒 ไฟล์ที่เบราว์เซอร์ "รันได้" (HTML/SVG/XML/JS) ถ้ามีคนเปิดตรง ๆ → ห้ามรันสคริปต์ (CSP sandbox)
- *    ทุกไฟล์ห้ามให้เบราว์เซอร์เดาชนิดเอง (nosniff) · <img src> แสดงผลเหมือนเดิม (หัวพวกนี้มีผลเฉพาะตอนเปิดเป็นหน้า) */
-const ACTIVE_TYPE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript|application\/x-javascript)\b/i;
-function activeTypeHeaders(contentType: string): Record<string, string> {
-  return ACTIVE_TYPE.test(contentType)
-    ? { "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" }
-    : {};
-}
+/* 🔒 ไฟล์ที่เบราว์เซอร์ "รันได้" (HTML/SVG/XML/JS) ถ้ามีคนเปิดตรง ๆ → ห้ามรันสคริปต์ (CSP sandbox) + nosniff
+ *    ของกลาง lib/served-file-headers (ใช้ร่วม drive-video / post-image) · <img src> แสดงผลเหมือนเดิม */
+const activeTypeHeaders = servedFileSafetyHeaders;
 
 /* 🎬 วิดีโอ: เสิร์ฟทีละช่วง (Range) ตรงจาก R2 — ไม่โหลดทั้งไฟล์ · ก้อนละ ≤ 4 MB (เพดานขนาดตอบกลับของ Vercel)
  *    → คลิปที่อัปโหลดเองขนาดหลายสิบ MB เล่น/กรอได้ (Safari/iPhone ต้องการ Range เสมอ) */

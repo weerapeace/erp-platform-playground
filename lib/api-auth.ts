@@ -14,6 +14,7 @@
  */
 import { NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { ACCESS_TEXT, classifyAccessError, type DbErrorLike } from "@/lib/api-access-errors";
 
 // แคชผล erp_can ใน isolate (token+permission) อายุสั้น ~60วิ — ลดการยิง RPC ตรวจสิทธิ์ซ้ำทุก API call
 // (1 หน้าเรียกหลาย endpoint ด้วยสิทธิ์เดิม → เดิมยิง erp_can ทุกครั้ง = หลายรอบ Supabase ที่โตเกียว)
@@ -55,4 +56,24 @@ export async function apiCan(request: Request, permission: string): Promise<bool
 export async function guardApi(request: Request, permission: string): Promise<NextResponse | null> {
   const ok = await apiCan(request, permission);
   return ok ? null : deny(permission);
+}
+
+/**
+ * ด่านล็อกอินแบบเบา — ไม่มีบัตรผ่าน (Bearer) = 401 ทันที ไม่ยิงฐานข้อมูล
+ * ใช้กับเส้นที่ "ฐานข้อมูลตรวจสิทธิ์ละเอียดเองอยู่แล้ว" (RPC ที่เรียกด้วยตัวตนผู้ใช้ผ่าน supabaseFromRequest)
+ *   → บัตรผ่านปลอม/หมดอายุ ฐานข้อมูลปฏิเสธอีกชั้น แล้วใช้ rpcAccessDenied() แปลงเป็นข้อความภาษาคน
+ * เส้นที่ใช้ supabaseAdmin ห้ามใช้ตัวนี้แทน guardApi (ไม่มีชั้นฐานข้อมูลตรวจซ้ำ)
+ * `empty` = ค่า data ตอนไม่ผ่าน ให้ตรงกับรูปคำตอบเดิมของ route (เช่น { data: [], total: 0 })
+ */
+export function requireSignedIn(request: Request, empty: Record<string, unknown> = { data: null }): NextResponse | null {
+  const auth = request.headers.get("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  return token ? null : NextResponse.json({ ...empty, error: ACCESS_TEXT.login }, { status: 401 });
+}
+
+/** error จาก RPC/ตารางเป็นเรื่องล็อกอิน/สิทธิ์ → คำตอบ 401/403 ภาษาคน (ไม่บอกชื่อฟังก์ชัน/ตาราง) · ไม่ใช่ → null */
+export function rpcAccessDenied(error: DbErrorLike, empty: Record<string, unknown> = { data: null }): NextResponse | null {
+  const problem = classifyAccessError(error);
+  if (!problem) return null;
+  return NextResponse.json({ ...empty, error: ACCESS_TEXT[problem] }, { status: problem === "login" ? 401 : 403 });
 }

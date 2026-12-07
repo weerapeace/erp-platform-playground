@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { runQuoteCreate, quoteRpcFromClient, type QuoteCreateBody } from "./run";
 
 // ---- Types ----
@@ -77,6 +78,7 @@ export type QuoteListResponse = { data: QuoteListItem[]; total: number; error: s
 // ---- GET — list ----
 
 export async function GET(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: [], total: 0 }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search") ?? "";
   const status = searchParams.get("status") ?? "";
@@ -86,7 +88,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_quote_list", {
     p_search: search || null, p_status: status || null, p_limit: limit, p_offset: offset,
   });
-  if (error) return NextResponse.json({ data: [], total: 0, error: error.message } satisfies QuoteListResponse, { status: 500 });
+  if (error) return rpcAccessDenied(error, { data: [], total: 0 }) ?? NextResponse.json({ data: [], total: 0, error: error.message } satisfies QuoteListResponse, { status: 500 });
   const rows = (data as QuoteListItem[]) ?? [];
   return NextResponse.json({ data: rows, total: Number(rows[0]?.total_count ?? 0), error: null } satisfies QuoteListResponse);
 }
@@ -95,6 +97,7 @@ export async function GET(request: NextRequest) {
 
 // ตัวสร้างจริงอยู่ที่ ./run (ใช้ร่วมกับประตู Claude)
 export async function POST(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   let body: QuoteCreateBody;
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }

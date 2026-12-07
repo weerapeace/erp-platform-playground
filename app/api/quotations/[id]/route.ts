@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { guardApi } from "@/lib/api-auth";
+import { guardApi, requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { deleteDraftSalesDoc } from "@/lib/sales-doc-delete";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { runQuoteUpdate, quoteRpcFromClient, type QuotePatchBody } from "../run";
@@ -64,9 +64,10 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { id } = await params;
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_quote_get", { p_id: id });
-  if (error) return NextResponse.json({ data: null, error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, { data: null }) ?? NextResponse.json({ data: null, error: error.message }, { status: 500 });
   const [enriched, so_orders, design_sheets] = await Promise.all([
     enrichQuoteCustomer(request, data),
     data ? quoteSoOrders(id) : Promise.resolve([]),

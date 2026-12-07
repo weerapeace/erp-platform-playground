@@ -12,6 +12,7 @@
  */
 import { NextRequest } from "next/server";
 import { driveAccessToken } from "@/lib/google-drive";
+import { servedFileSafetyHeaders } from "@/lib/served-file-headers";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -42,6 +43,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
   if (!h.has("accept-ranges")) h.set("accept-ranges", "bytes");
   h.set("cache-control", "public, max-age=3600");
+  // 🔒 ไฟล์ HTML/SVG/JS บน Drive เปิดตรง ๆ ต้องไม่รันสคริปต์บนโดเมน ERP (ของกลาง · audit 2026-12-07) · <video> เล่นเหมือนเดิม
+  for (const [k, v] of Object.entries(servedFileSafetyHeaders(h.get("content-type")))) h.set(k, v);
   // ?dl=<ชื่อไฟล์> = ให้เบราว์เซอร์ดาวน์โหลดเป็นไฟล์ (ปุ่ม "ดาวน์โหลดต้นฉบับ" ในป๊อปโพสต์)
   const dl = request.nextUrl.searchParams.get("dl");
   if (dl != null) {

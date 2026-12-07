@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 
 // ---- Types ----
 
@@ -71,6 +72,7 @@ export type SOListResponse = { data: SOListItem[]; total: number; error: string 
 // ---- GET — list ----
 
 export async function GET(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: [], total: 0 }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { searchParams } = new URL(request.url);
   const search = searchParams.get("search") ?? "";
   const status = searchParams.get("status") ?? "";
@@ -80,7 +82,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_so_list", {
     p_search: search || null, p_status: status || null, p_limit: limit, p_offset: offset,
   });
-  if (error) return NextResponse.json({ data: [], total: 0, error: error.message } satisfies SOListResponse, { status: 500 });
+  if (error) return rpcAccessDenied(error, { data: [], total: 0 }) ?? NextResponse.json({ data: [], total: 0, error: error.message } satisfies SOListResponse, { status: 500 });
   const rows = (data as SOListItem[]) ?? [];
   return NextResponse.json({ data: rows, total: Number(rows[0]?.total_count ?? 0), error: null } satisfies SOListResponse);
 }
@@ -90,6 +92,7 @@ export async function GET(request: NextRequest) {
 type CreateBody = { header: Record<string, unknown>; lines: SOLine[]; actor?: string };
 
 export async function POST(request: NextRequest) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   let body: CreateBody;
   try { body = await request.json(); }
   catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
@@ -97,6 +100,6 @@ export async function POST(request: NextRequest) {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_so_create", {
     p_header: body.header ?? {}, p_lines: body.lines ?? [], p_actor: body.actor ?? null,
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ id: data, error: null });
 }

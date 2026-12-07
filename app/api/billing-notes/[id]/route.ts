@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { checkSameCompanySOs } from "@/lib/company-check";
-import { guardApi } from "@/lib/api-auth";
+import { guardApi, requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { deleteDraftSalesDoc } from "@/lib/sales-doc-delete";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { formatThaiAddress, formatTaxId } from "@/lib/thai-address";
@@ -39,10 +39,11 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { id } = await params;
   const client = supabaseFromRequest(request);
   const { data, error } = await client.rpc("erp_playground_billing_note_get", { p_id: id });
-  if (error) return NextResponse.json({ data: null, error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, { data: null }) ?? NextResponse.json({ data: null, error: error.message }, { status: 500 });
   const enriched = await enrichCustomer(request, data) as Record<string, unknown> | null;
 
   // หักใบลดหนี้ของใบกำกับที่อยู่ในบิลนี้ (คิดสดตอนอ่าน — ออกใบลดหนี้หลังวางบิลได้)
@@ -75,6 +76,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const gate = requireSignedIn(request, { data: null }); if (gate) return gate;   // 🔒 ต้องล็อกอิน (ฐานข้อมูลตรวจสิทธิ์ละเอียดต่อ · audit 2026-12-07)
   const { id } = await params;
   let body: { header?: Record<string, unknown>; so_ids?: string[]; actor?: string };
   try { body = await request.json(); }
@@ -91,7 +93,7 @@ export async function PATCH(
   const { data, error } = await supabaseFromRequest(request).rpc("erp_playground_billing_note_update", {
     p_id: id, p_header: body.header ?? {}, p_so_ids: body.so_ids ?? null, p_actor: body.actor ?? null,
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ id: data, error: null });
 }
 
