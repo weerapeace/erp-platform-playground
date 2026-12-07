@@ -8,6 +8,7 @@
  * ใช้ที่: หน้าแก้ BOM, ใบสั่งผลิต (MO), (ภายหลัง) ใบจ่ายงาน/พิมพ์
  */
 import { useEffect, useState, useCallback } from "react";
+import { BomEditorModal } from "@/components/bom-editor-modal";
 import { apiFetch } from "@/lib/api";
 import { cachedJson, invalidateCache } from "@/lib/client-cache";
 import { ERPModal } from "@/components/modal";
@@ -275,10 +276,8 @@ export function WorkInstructionPanel({ sku, editable = false, bomSkus, onAddMate
         />
       )}
       {bomOpen && sku && (
-        <ERPModal open onClose={() => { setBomOpen(false); reloadSpecFresh(); onAfterBomEdit?.(); }} size="xl" title={`✎ แก้ BOM (สูตร) — ${sku}`}>
-          {/* หน้า BOM ในโหมด embed = ฟอร์มเต็มกรอบ ไม่เด้ง modal ตัวเองซ้อน (กรอบเดียว = ป๊อปนี้) */}
-          <iframe src={`/master/bom?embed=1&open=${encodeURIComponent(sku)}`} className="w-full border-0 rounded-lg bg-white" style={{ height: "80vh" }} title={`BOM ${sku}`} />
-        </ERPModal>
+        // ป๊อปกลางตัวทำ BOM (ลากขยายได้ · ถามก่อนปิดถ้ายังไม่บันทึก) — 2026-12-07
+        <BomEditorModal sku={sku} onClose={() => { setBomOpen(false); reloadSpecFresh(); onAfterBomEdit?.(); }} />
       )}
     </div>
     </>

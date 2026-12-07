@@ -6,8 +6,10 @@
 // - ระหว่างลาก: คลุม overlay โปร่งใส กันไม่ให้ iframe ข้างในแย่ง mouse (drag ไม่หลุด)
 // - Esc / คลิกฉากหลัง = ปิด
 // ใช้ซ้ำได้ทุกที่: <ResizableModal onClose title headerActions>{เนื้อหา/iframe}</ResizableModal>
+// - เปิดจากใน drawer/ป๊อปอื่น → portal + zClass (เช่น "z-[260]") ให้อยู่บนสุด (2026-12-07 · ตัวทำ BOM)
 // ============================================================
 import { useEffect, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 
 type Props = {
   onClose: () => void;
@@ -20,12 +22,18 @@ type Props = {
   minWidth?: number;
   minHeight?: number;
   bodyClassName?: string;
+  /** ชั้นซ้อน (ค่าเริ่ม z-50) — เปิดทับ drawer ที่ z-[200] ใช้ "z-[260]" */
+  zClass?: string;
+  /** วาดไว้ท้าย body (กันโดนกรอบ drawer/transform ตัด) */
+  portal?: boolean;
+  /** ของลอยในกรอบ (เช่น ป๊อปถามก่อนปิด) — วางทับเนื้อหาในกรอบเดียวกัน */
+  overlay?: React.ReactNode;
 };
 
 export function ResizableModal({
   onClose, children, title, headerActions,
   storageKey, defaultWidth = 1150, defaultHeight = 780,
-  minWidth = 360, minHeight = 320, bodyClassName,
+  minWidth = 360, minHeight = 320, bodyClassName, zClass = "z-50", portal = false, overlay,
 }: Props) {
   const [size, setSize] = useState<{ w: number; h: number }>(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
@@ -81,8 +89,8 @@ export function ResizableModal({
     setDragging(true);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={onClose}>
+  const node = (
+    <div className={`fixed inset-0 ${zClass} flex items-center justify-center bg-black/50 p-2 sm:p-4`} onClick={onClose}>
       <div className="bg-white rounded-2xl shadow-xl flex flex-col overflow-hidden relative max-w-[98vw] max-h-[96vh]"
         style={{ width: size.w, height: size.h }}
         onClick={(e) => e.stopPropagation()}>
@@ -108,7 +116,9 @@ export function ResizableModal({
 
         {/* ตอนลาก: overlay โปร่งใสคลุมทั้งจอ กันไม่ให้ iframe แย่ง mouse */}
         {dragging && <div className="fixed inset-0 z-[60] cursor-nwse-resize" />}
+        {overlay}
       </div>
     </div>
   );
+  return portal && typeof document !== "undefined" ? createPortal(node, document.body) : node;
 }
