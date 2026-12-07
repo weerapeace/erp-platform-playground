@@ -19,9 +19,10 @@ import { BgJobsDock } from "@/components/bg-jobs-dock";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { formatDate } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, type VectorFileRow } from "@/lib/vector-editor/shared";
-import { createBlankVectorFile, deleteVectorFile, listVectorFiles, loadVectorBrands, restoreVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { createBlankVectorFile, deleteVectorFile, listVectorFiles, loadVectorBrands, restoreVectorFile } from "@/lib/vector-editor/client";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
+import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
 
 type Row = VectorFileRow & { tags_text: string } & Record<string, unknown>;
 
@@ -93,9 +94,7 @@ export function VectorLibraryView() {
     { id: "thumb", header: "", size: 72, enableSorting: false,
       cell: ({ row }) => (
         <div className="flex h-12 w-14 items-center justify-center overflow-hidden rounded bg-slate-50">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={vectorThumbUrl(row.original.id, 160)} alt="" loading="lazy" className="max-h-full max-w-full object-contain"
-            onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }} />
+          <VectorImage srcs={thumbSrcs(row.original, 160)} className="max-h-full max-w-full object-contain" fallback={<span className="text-[10px] text-slate-400">ไม่มีภาพ</span>} />
         </div>
       ) },
     { accessorKey: "name", header: "ชื่อไฟล์",

@@ -16,6 +16,7 @@ import { fmtBytes, VECTOR_INLINE_KINDS, VECTOR_INLINE_MAX_BYTES, VECTOR_KIND_LAB
 import { deleteVectorFile, getVectorFile, restoreVectorFile, vectorRawUrl, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
+import { VectorImage } from "@/components/vector-editor/vector-image";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
 
@@ -86,10 +87,9 @@ export function VectorEditorView({ id }: { id: string }) {
           <div className="flex min-h-full min-w-full items-center justify-center p-6">
             {current ? (
               <div className="bg-white shadow-md" style={{ transform: `scale(${zoom})`, transformOrigin: "center" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img key={current.id} alt={current.file_name} className="block max-h-[70vh] max-w-[70vw]"
-                  src={inline ? vectorRawUrl(file.id, current.id) : vectorThumbUrl(file.id, 1600, current.id)}
-                  onError={(e) => { (e.currentTarget as HTMLImageElement).alt = "ยังไม่มีภาพตัวอย่าง (Drive กำลังสร้าง ลองรีเฟรชอีกครู่)"; }} />
+                <VectorImage key={current.id} eager alt={current.file_name} className="block max-h-[70vh] max-w-[70vw]"
+                  srcs={inline ? [vectorRawUrl(file.id, current.id), vectorThumbUrl(file.id, 1600, current.id)] : [vectorThumbUrl(file.id, 1600, current.id)]}
+                  fallback={<div className="p-8 text-sm text-slate-500">ยังไม่มีภาพตัวอย่างจาก Drive — ลองรีเฟรชอีกครู่ หรือเปิดใน Drive</div>} />
               </div>
             ) : (
               <div className="text-sm text-slate-500">ยังไม่มีไฟล์ในงานนี้</div>

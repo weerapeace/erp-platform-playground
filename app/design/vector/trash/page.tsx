@@ -13,7 +13,8 @@ import { ConfirmDialog } from "@/components/modal";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, trashDaysLeft, VECTOR_KIND_LABEL, VECTOR_TRASH_DAYS, type VectorFileRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, listVectorFiles, purgeVectorFile, restoreVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { deleteVectorFile, listVectorFiles, purgeVectorFile, restoreVectorFile } from "@/lib/vector-editor/client";
+import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
 
 function VectorTrashView() {
   const { can, permsReady } = useAuth();
@@ -72,9 +73,7 @@ function VectorTrashView() {
             return (
               <li key={r.id} className="flex flex-wrap items-center gap-3 p-3">
                 <div className="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded bg-slate-50">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={vectorThumbUrl(r.id, 160)} alt="" loading="lazy" className="max-h-full max-w-full object-contain"
-                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }} />
+                  <VectorImage srcs={thumbSrcs(r, 160)} className="max-h-full max-w-full object-contain" fallback={<span className="text-[10px] text-slate-400">ไม่มีภาพ</span>} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-slate-800">{r.name}</div>

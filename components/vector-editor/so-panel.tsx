@@ -9,7 +9,8 @@ import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { fmtBytes, VECTOR_KIND_LABEL, type VectorFileRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, listVectorFiles, restoreVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { deleteVectorFile, listVectorFiles, restoreVectorFile } from "@/lib/vector-editor/client";
+import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
 import { VectorUploadBox } from "./upload-box";
 
 export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: string; customerId?: string | null }) {
@@ -77,9 +78,7 @@ export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: strin
             <li key={r.id} className="group relative overflow-hidden rounded-lg border border-slate-200">
               <a href={`/design/vector/${r.id}`} className="block">
                 <div className="flex aspect-[4/3] items-center justify-center bg-slate-50">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={vectorThumbUrl(r.id, 320)} alt="" loading="lazy" className="max-h-full max-w-full object-contain"
-                    onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
+                  <VectorImage srcs={thumbSrcs(r, 320)} className="max-h-full max-w-full object-contain" fallback={<span className="text-[10px] text-slate-400">ไม่มีภาพ</span>} />
                 </div>
                 <div className="p-1.5">
                   <div className="truncate text-[12px] font-medium text-slate-800" title={r.name}>{r.name}</div>
