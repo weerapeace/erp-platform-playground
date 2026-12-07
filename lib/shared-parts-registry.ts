@@ -136,6 +136,22 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "mini-table.md",
   },
   {
+    key: "bom-where-used", label: "ใช้ที่ไหน (ย้อน BOM)", code: "BomWhereUsed", category: "feature",
+    source: { path: "components/bom-where-used" },
+    what: "วัตถุดิบชิ้นนี้อยู่ในสูตรของสินค้าไหน · แท็บ สูตรปัจจุบัน (จัดกลุ่มตามรุ่น · เวอร์ชัน) / ใบสั่งผลิตที่เปิดอยู่ / ประวัติ (สูตรที่ปิด + ใบที่ปิด) · หลายรหัสพร้อมกันได้ (skuCodes)",
+    when: "แท็บ BOM ในหน้า SKU · แผงผ้า · ที่ไหนก็ได้ที่ต้องรู้ว่าวัตถุดิบถูกใช้ที่ไหนก่อนเปลี่ยน/เลิกใช้",
+    notWhen: "ดูสูตรของสินค้าตัวนี้ (มันผลิตจากอะไร) — ใช้หน้า /master/bom หรือ /master/bom/view",
+    doc: "bom-health.md",
+  },
+  {
+    key: "bom-health", label: "ตรวจสุขภาพ BOM", code: "BomHealthBadge / lib/bom-health", category: "feature",
+    source: { path: "components/bom-health-badge" },
+    what: "หาจุดผิดในสูตรผลิต: จำนวน 0/ติดลบ · รหัสหาไม่เจอ · วัตถุดิบเลิกใช้ (ต้องแก้) · หน่วย/ขนาดไม่ตรง SKU · บรรทัดซ้ำ · สีในรุ่นยังไม่มีสูตร (ควรดู) · ยกเว้นพร้อมเหตุผลได้ · ป้ายต่อสูตร BomHealthBadge · หน้ารวม /master/bom/health · ป้ายในลิ้นชักรุ่น",
+    when: "จุดที่ต้องบอกว่าสูตรนี้/รุ่นนี้มีปัญหาไหม (หัวสูตร · ลิ้นชักรุ่น · ก่อนเปิดใบสั่งผลิต)",
+    notWhen: "ตรวจข้อมูลใบรวมทั้งรุ่นตอนพิมพ์ใบสั่งผลิต — ใช้ lib/family-checks (ตรวจชั้นใบสั่งผลิต) · ค่าไม่ตรง SKU รายบรรทัดในหน้าแก้สูตร — lib/bom-sku-drift",
+    doc: "bom-health.md",
+  },
+  {
     key: "line-items-grid", label: "ตารางบรรทัดเอกสาร", code: "LineItemsGrid", category: "table",
     source: { path: "components/line-items-grid" },
     what: "ตารางรายการในเอกสาร (สินค้า จำนวน ราคา) แก้ในตารางได้ เพิ่ม/ลบบรรทัด",
