@@ -19,7 +19,17 @@ import { useAuth, usePermission } from "@/components/auth";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { BomLineEditor, emptyLine, type EditorLine } from "@/app/master/bom/line-editor";
 import { ComponentPicker } from "@/components/material-picker";
+import { cleanLineShape } from "@/lib/pattern-shape";
 import type { BomChangeRequest, BomReqLine } from "@/app/api/bom/change-requests/route";
+import dynamicImport from "next/dynamic";
+import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
+import type { AiApplyMeta, AiLineMeta } from "@/components/bom-ai-draft";
+
+// ✨ ร่างสูตรด้วย AI + คำเรียกช่าง — โหลดเมื่อกดเท่านั้น (ป๊อปนี้เป็นของกลางหลายหน้า ไม่อยากให้หนักขึ้น)
+const BomAiDraftModal = dynamicImport(() => import("@/components/bom-ai-draft").then((m) => m.BomAiDraftModal), { ssr: false });
+const BomAliasManager = dynamicImport(() => import("@/components/bom-ai-draft").then((m) => m.BomAliasManager), { ssr: false });
+/** ชนิดไฟล์แนบของคำขอแก้สูตร (รูปโน้ตช่าง = หลักฐาน) — สิทธิ์ใน lib/record-files RECORD_FILE_PERMS */
+const EVIDENCE_ENTITY = "bom_change_requests";
 
 type Ver = { id: string; bom_code: string; version: string | null; status: string | null; is_default: boolean };
 
@@ -40,6 +50,10 @@ const toEditorLine = (l: Record<string, unknown>): EditorLine => ({
   size_variant: !!l.size_variant, size_dim: (l.size_dim as EditorLine["size_dim"]) ?? "cut_length",
   size_values: (l.size_values ?? {}) as Record<string, number>,
   no_rotate: !!l.no_rotate,
+  // ชุดเดียวกับ mapLines ของหน้า /master/bom — ขาดตัวไหน อนุมัติแล้วค่านั้นหายจากสูตร (PATCH ลบ+ใส่บรรทัดใหม่ทั้งชุด)
+  supply_form: l.supply_form === "roll" || l.supply_form === "sheet" ? l.supply_form : null,
+  shape: cleanLineShape(l.shape),
+  sku_ack: (l.sku_ack as EditorLine["sku_ack"]) ?? null,
 });
 
 /** EditorLine → รูปที่ PATCH /api/bom/[id] รับ (ชุดเดียวกับที่หน้า /master/bom ส่งตอนเซฟ)
@@ -48,11 +62,14 @@ const toSaveLine = (l: EditorLine, i: number) => ({
   slot_code: l.slot_code, component_sku: l.component_sku || null, component_name: l.component_name || null,
   qty: l.qty, uom: l.uom || null, waste_percent: l.waste_percent, is_optional: l.is_optional,
   sequence: i + 1, source: l.source ?? "manual", odoo_bom_line_id: l.odoo_bom_line_id ?? null,
-  calc_mode: l.cut_block_id ? "block" : "manual", cut_block_id: l.cut_block_id, cut_block_code: l.cut_block_code || null,
+  calc_mode: l.cut_block_id ? "block" : "manual", cut_block_id: l.cut_block_id, cut_block_code: l.cut_block_code || null, piece_name: l.piece_name?.trim() || null,
   pieces: l.pieces, cut_width: l.cut_width, cut_length: l.cut_length,
-  face_width_cm: l.face_width_cm, material_type: l.material_type || null,
+  face_width_cm: l.face_width_cm, sheet_width: l.sheet_width || null, sheet_length: l.sheet_length || null, material_type: l.material_type || null,
   size_variant: l.size_variant, size_dim: l.size_dim, size_values: l.size_values,
   no_rotate: !!l.no_rotate,
+  supply_form: l.supply_form ?? null,
+  shape: l.shape ?? null,
+  sku_ack: l.sku_ack ?? null,
   // บรรทัดพิมพ์ชื่อเอง (ยังไม่รู้รหัส) — lineToRow ของ /api/bom/[id] คัดเฉพาะคอลัมน์จริง คีย์นี้จึงไม่ไปโผล่ในสูตร
   free_text: !!l.free_text,
 });
@@ -81,11 +98,15 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // ✨ ร่างด้วย AI: ข้อมูล AI รายบรรทัด (ติดไปในคำขอ — ตัวบันทึกสูตรตัดทิ้งเอง) + รูปโน้ตที่จะแนบเป็นหลักฐาน
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMeta, setAiMeta] = useState<Record<string, AiLineMeta>>({});
+  const [aiInfo, setAiInfo] = useState<{ source: "chat" | "note"; evidence: File | null; summary: string; baseFrom: string | null } | null>(null);
 
   // 1) หาเวอร์ชันสูตรของสินค้านี้
   useEffect(() => {
     if (!open || !productSku) return;
-    setLoading(true); setLines([]); setBaseSnap("[]"); setNote(initialNote ?? "");
+    setLoading(true); setLines([]); setBaseSnap("[]"); setNote(initialNote ?? ""); setAiMeta({}); setAiInfo(null);
     apiFetch(`/api/bom/versions?product_sku=${encodeURIComponent(productSku)}`).then((r) => r.json())
       .then((j) => {
         const list = (j.data ?? []) as Ver[];
@@ -118,11 +139,21 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
   const dirty = JSON.stringify(proposed) !== baseSnap;
   const freeCount = lines.filter((l) => l.free_text && l.component_name.trim()).length;
 
-  const submit = async () => {
+  /** ส่งคำขอ — override = ส่งตรงจากป๊อปร่างด้วย AI (ยังไม่ทันลงตารางในป๊อปนี้) */
+  const submit = async (override?: { lines: EditorLine[]; meta: Record<string, AiLineMeta>; info: NonNullable<typeof aiInfo> }): Promise<boolean> => {
+    const useLines = override?.lines ?? lines;
+    const meta = override?.meta ?? aiMeta;
+    const info = override?.info ?? aiInfo;
     // เก็บทั้งบรรทัดที่เลือกของจริง และบรรทัด "พิมพ์ชื่อเอง" ที่พิมพ์ชื่อไว้แล้ว (ทิ้งเฉพาะแถวว่างเปล่า)
-    const clean = lines.filter((l) => l.component_sku || (l.free_text && l.component_name.trim())).map(toSaveLine);
-    if (clean.length === 0 && !note.trim()) { toast.error("ยังไม่มีวัตถุดิบในสูตร (หรือเขียนหมายเหตุบอกก็ได้)"); return; }
-    if (!dirty && !note.trim()) { toast.error("ยังไม่ได้แก้อะไรเลย"); return; }
+    // ข้อมูล AI (ai_raw / ai_confidence …) ติดไปกับบรรทัด — PATCH /api/bom/[id] (lineToRow) คัดเฉพาะคอลัมน์จริง จึงไม่ลงสูตร
+    const clean = useLines.map((l, i) => ({ l, row: toSaveLine(l, i) }))
+      .filter(({ l }) => l.component_sku || (l.free_text && l.component_name.trim()))
+      .map(({ l, row }) => (meta[l.key] ? { ...row, ...meta[l.key] } : row));
+    const aiNote = info ? `✨ ร่างด้วย AI (${info.source === "note" ? "อ่านจากรูปโน้ตช่าง" : "พิมพ์สั่ง"}${info.baseFrom ? ` · ฐานจากสูตร ${info.baseFrom}` : ""})${info.summary ? ` — ${info.summary}` : ""}` : "";
+    const fullNote = [note.trim(), aiNote].filter(Boolean).join("\n");
+    const isDirty = override ? JSON.stringify(useLines.map(toSaveLine)) !== baseSnap : dirty;
+    if (clean.length === 0 && !fullNote) { toast.error("ยังไม่มีวัตถุดิบในสูตร (หรือเขียนหมายเหตุบอกก็ได้)"); return false; }
+    if (!isDirty && !note.trim()) { toast.error("ยังไม่ได้แก้อะไรเลย"); return false; }
     setSaving(true);
     try {
       const res = await apiFetch("/api/bom/change-requests", {
@@ -130,15 +161,32 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
         body: JSON.stringify({
           bom_id: ver?.id ?? null, bom_code: ver?.bom_code ?? null, bom_version: ver?.version ?? null,
           product_sku: productSku, product_name: productName ?? null, mo_no: moNo ?? null,
-          base_lines: JSON.parse(baseSnap), lines: clean, note: note.trim() || null,
+          base_lines: JSON.parse(baseSnap), lines: clean, note: fullNote || null,
         }),
       });
       const j = await res.json();
       if (!res.ok || j?.error) throw new Error(j?.error || "ส่งคำขอไม่สำเร็จ");
+      // แนบรูปโน้ตเป็นหลักฐาน (ข้อ 1) — คำขอเข้าคิวแล้ว ถ้าแนบไม่ผ่านแค่เตือน
+      if (info?.evidence && j?.id) {
+        await uploadRecordFile({ entityType: EVIDENCE_ENTITY, entityId: String(j.id), file: info.evidence })
+          .catch(() => toast.warning("ส่งคำขอแล้ว แต่แนบรูปโน้ตไม่สำเร็จ — แนบเพิ่มเองได้ที่คิวคำขอ"));
+      }
       toast.success("ส่งคำขอแก้สูตรแล้ว — รออนุมัติ (สูตรจริงยังไม่เปลี่ยน)");
       onSent?.(); onClose();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งคำขอไม่สำเร็จ"); }
+      return true;
+    } catch (e) { toast.error(e instanceof Error ? e.message : "ส่งคำขอไม่สำเร็จ"); return false; }
     finally { setSaving(false); }
+  };
+
+  /** ผลจากป๊อปร่างด้วย AI → ลงตัวแก้ (ตรวจต่อเอง) หรือส่งเข้าคิวเลย */
+  const applyAi = async (next: EditorLine[], m: AiApplyMeta, sendNow: boolean) => {
+    const info = { source: m.source, evidence: m.evidence, summary: m.summary, baseFrom: m.baseFrom };
+    if (sendNow) {
+      if (await submit({ lines: next, meta: m.byKey, info })) setAiOpen(false);
+      return;
+    }
+    setLines(next); setAiMeta(m.byKey); setAiInfo(info); setAiOpen(false);
+    toast.success("ใส่ร่างลงตัวแก้แล้ว — ตรวจ แล้วกด \"ส่งคำขอ\"");
   };
 
   return (
@@ -187,7 +235,21 @@ export function BomChangeRequestEditor({ open, onClose, productSku, productName,
             className="h-9 px-3 text-[13px] font-medium border border-amber-300 text-amber-800 bg-amber-50 rounded-lg hover:bg-amber-100">
             ✏️ พิมพ์ชื่อเอง <span className="text-amber-600 font-normal">(ไม่รู้รหัส)</span>
           </button>
+          <button onClick={() => setAiOpen(true)} disabled={loading}
+            title="พิมพ์สั่งเป็นภาษาคน หรือถ่ายรูปโน้ตช่าง — AI ร่างให้ แล้วเลือกวัตถุดิบจากคลัง (ผลยังเป็นคำขอ รออนุมัติ)"
+            className="h-9 px-3 text-[13px] font-medium border border-violet-300 text-violet-700 bg-violet-50 rounded-lg hover:bg-violet-100 disabled:opacity-50">
+            ✨ ร่างด้วย AI <span className="text-violet-500 font-normal">(พิมพ์สั่ง / รูปโน้ต)</span>
+          </button>
         </div>
+        {aiInfo && (
+          <div className="text-[11px] text-violet-800 bg-violet-50 border border-violet-200 rounded-lg px-2.5 py-1.5">
+            ✨ รายการนี้ร่างด้วย AI ({aiInfo.source === "note" ? "รูปโน้ต — จะแนบรูปเป็นหลักฐาน" : "พิมพ์สั่ง"}) · ตรวจให้ถูกก่อนส่ง
+          </div>
+        )}
+        {aiOpen && (
+          <BomAiDraftModal open onClose={() => setAiOpen(false)} productSku={productSku}
+            lines={lines} toEditorLine={toEditorLine} onApply={applyAi} />
+        )}
 
         {freeCount > 0 && (
           <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
@@ -227,6 +289,9 @@ export function BomChangeRequestQueue({ open, onClose, onChanged }: {
    * ไม่ได้บันทึกลงคำขอ เพราะจับคู่เสร็จก็กดอนุมัติต่อเลย · ปิดป๊อปก่อนกดอนุมัติ = ต้องจับคู่ใหม่
    */
   const [mapped, setMapped] = useState<Record<string, { sku: string; name: string }>>({});
+  const [aliasOpen, setAliasOpen] = useState(false);
+  /** คำขอที่มาจากรูปโน้ต (มีรูปหลักฐานแนบ) */
+  const fromNote = (r: BomChangeRequest) => (r.lines ?? []).some((l) => l.ai_source === "note");
   const mapKey = (reqId: string, idx: number) => `${reqId}:${idx}`;
 
   const load = useCallback(() => {
@@ -344,7 +409,10 @@ export function BomChangeRequestQueue({ open, onClose, onChanged }: {
   return (
     <>
       <ERPModal open={open} onClose={onClose} size="xl" storageKey="bom-change-queue" title="📐 คำขอแก้สูตร (BOM)"
-        footer={<button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ปิด</button>}>
+        footer={<>
+          <button onClick={() => setAliasOpen(true)} className="h-9 px-3 text-sm border border-slate-200 rounded-lg mr-auto">📖 คำเรียกช่าง</button>
+          <button onClick={onClose} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ปิด</button>
+        </>}>
         <div className="space-y-2">
           <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
             <button onClick={() => setTab("pending")} className={`h-8 px-3 text-[12px] ${tab === "pending" ? "bg-indigo-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>รออนุมัติ</button>
@@ -379,6 +447,12 @@ export function BomChangeRequestQueue({ open, onClose, onChanged }: {
                                   </span>
                                   {!x.line.component_sku && <span className="px-1 py-0.5 rounded text-[9px] bg-amber-100 text-amber-700 shrink-0">พิมพ์เอง</span>}
                                   <span className="text-slate-700 truncate">{x.line.component_name ?? x.line.component_sku}</span>
+                                  {typeof x.line.ai_raw === "string" && (
+                                    <span title={`AI ${x.line.ai_source === "note" ? "อ่านจากโน้ต" : "จากคำสั่ง"}: ${x.line.ai_raw}`}
+                                      className={`px-1 py-0.5 rounded text-[9px] shrink-0 ${Number(x.line.ai_confidence) < 0.7 ? "bg-rose-100 text-rose-700" : "bg-violet-100 text-violet-700"}`}>
+                                      ✨ {x.line.ai_source === "note" ? `โน้ต ${Math.round(Number(x.line.ai_confidence) * 100)}%` : "AI"}{x.line.ai_confirmed ? " · ยืนยันแล้ว" : ""}
+                                    </span>
+                                  )}
                                   <span className="text-slate-500 tabular-nums">
                                     {x.kind === "edit" && x.from ? <>{fmt(x.from.qty)} → <b>{fmt(x.line.qty)}</b></> : fmt(x.line.qty)} {x.line.uom}
                                   </span>
@@ -418,7 +492,13 @@ export function BomChangeRequestQueue({ open, onClose, onChanged }: {
                             <div className="mt-1 text-[11px] text-amber-700">✏️ มี {freeLines(r).length} รายการที่พิมพ์ชื่อมา (รอคนอนุมัติระบุของจริง)</div>
                           )}
 
-                          {r.note && <div className="text-[11px] text-slate-600 mt-1">📝 {r.note}</div>}
+                          {r.note && <div className="text-[11px] text-slate-600 mt-1 whitespace-pre-line">📝 {r.note}</div>}
+                          {fromNote(r) && (
+                            <div className="mt-1.5">
+                              <RecordFilesField entityType={EVIDENCE_ENTITY} entityId={r.id} title="รูปโน้ตช่าง (หลักฐาน)"
+                                readonly={r.status !== "pending"} maxItems={5} />
+                            </div>
+                          )}
                           <div className="text-[10px] text-slate-400 mt-0.5">
                             ขอโดย {r.requested_by_name ?? "—"} · {thDT(r.created_at)}
                             {r.status === "rejected" && r.reject_reason && <span> · {r.reject_reason}</span>}
@@ -457,6 +537,8 @@ export function BomChangeRequestQueue({ open, onClose, onChanged }: {
           </p>
         </div>
       </ERPModal>
+
+      {aliasOpen && <BomAliasManager open onClose={() => setAliasOpen(false)} />}
 
       {/* ผู้ขอยกเลิกคำขอของตัวเอง */}
       <ConfirmDialog open={!!cancelling} onClose={() => setCancelling(null)} variant="danger"
