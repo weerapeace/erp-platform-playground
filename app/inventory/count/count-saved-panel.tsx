@@ -5,6 +5,7 @@
  *   - กดแถว/ดินสอ = ป๊อปแก้ (count-item-editor) · ติ๊กแถว = โหมดเลือก (components/select-mode) → สร้าง/ใส่/เอาออก Parent
  *   - ปุ่มรวม "อัปเดต SKU หลักที่ค้าง (N)" (สิทธิ์แก้สินค้า) → หน้ายืนยัน เก่า → ใหม่ ทีเดียว
  *   - โน้ต/แท็กต่อผลนับ (ชำรุด/ตัวอย่าง/รอตรวจ QC) กรองได้ · แท็บ "ต้องเติม" = ข้อมูลไม่ครบ
+ *   - แท็กสินค้า (product_families) กรอง + ติด/ถอดหลายรายการ = count-tag-tools ของ session ฟอร์มสินค้าใหม่
  * ข้อมูลเสริม (SKU หลัก/ร่าง/Parent) = GET /api/inventory/count/edit · โหลดใหม่ทุกครั้งที่ผลนับเปลี่ยน
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,6 +22,7 @@ import { CountItemEditor, type EditorTarget } from "./count-item-editor";
 import { CountMasterSyncDialog, type SyncItem } from "./count-master-sync";
 import { CountParentActions, type ParentPick } from "./count-parent-tools";
 import { CountFillList, type FillItem } from "./count-fill-list";
+import { BulkTagButtons, CountTagFilter, matchTags, useCountLineTags } from "./count-tag-tools";
 
 const EMPTY: EditBundle = { masters: [], drafts: [], new_parents: {}, uom_names: {}, partner_names: {} };
 const itemKey = (l: CountLine) => (l.product_id ? `sku:${l.product_id}` : `new:${l.new_item_id}`);
@@ -36,6 +38,8 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const [bundleErr, setBundleErr] = useState<string | null>(null);
   const [tab, setTab] = useState<"saved" | "fill">("saved");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const { byLine: lineTags, reload: reloadTags } = useCountLineTags(lines, newItems);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [syncAll, setSyncAll] = useState(false);
@@ -56,7 +60,10 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
 
   const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
   const allTags = useMemo(() => [...new Set(rows.flatMap((r) => parseNote(r.line.note).tags))].sort(), [rows]);
-  const shownRows = useMemo(() => (tagFilter ? rows.filter((r) => parseNote(r.line.note).tags.includes(tagFilter)) : rows).slice(0, 300), [rows, tagFilter]);
+  const shownRows = useMemo(() => rows
+    .filter((r) => !tagFilter || parseNote(r.line.note).tags.includes(tagFilter))
+    .filter((r) => matchTags(lineTags[r.line.id], tagIds))
+    .slice(0, 300), [rows, tagFilter, lineTags, tagIds]);
 
   // ── ร่างที่รออัปเดต SKU หลัก ──
   const pending: SyncItem[] = useMemo(() => bundle.drafts
@@ -138,27 +145,30 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
         <div className="px-3 py-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่นับ — เริ่มจากใส่ช่องเก็บแล้วสแกนสินค้า</div>
       ) : (
         <>
-          {(allTags.length > 0 || sm.mode) && (
-            <div className="space-y-2 px-3 pt-2">
-              {allTags.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 text-xs">
-                  <span className="text-slate-500">โน้ต:</span>
-                  <button type="button" onClick={() => setTagFilter(null)} className={`rounded-full border px-2 py-0.5 ${tagFilter == null ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>ทั้งหมด</button>
-                  {allTags.map((t) => (
-                    <button key={t} type="button" onClick={() => setTagFilter(tagFilter === t ? null : t)} className={`rounded-full border px-2 py-0.5 ${tagFilter === t ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600"}`}>{t}</button>
-                  ))}
+          <div className="space-y-2 px-3 pt-2">
+            <CountTagFilter value={tagIds} onChange={setTagIds} className="max-w-sm" />
+            {allTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="text-slate-500">โน้ต:</span>
+                <button type="button" onClick={() => setTagFilter(null)} className={`rounded-full border px-2 py-0.5 ${tagFilter == null ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>ทั้งหมด</button>
+                {allTags.map((t) => (
+                  <button key={t} type="button" onClick={() => setTagFilter(tagFilter === t ? null : t)} className={`rounded-full border px-2 py-0.5 ${tagFilter === t ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600"}`}>{t}</button>
+                ))}
+              </div>
+            )}
+            {sm.mode && (
+              <div className="space-y-1.5">
+                <SelectModeBar count={selected.size} total={order.length} onAll={sm.selectAll} onClear={sm.exit} unit="รายการ" />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <CountParentActions picks={picks} locked={locked} onDone={async () => { setSelected(new Set()); await reloadAll(); }} />
+                  <BulkTagButtons disabled={locked}
+                    skuIds={[...selected].filter((k) => k.startsWith("sku:")).map((k) => k.slice(4))}
+                    newItemIds={[...selected].filter((k) => k.startsWith("new:")).map((k) => k.slice(4))}
+                    onDone={async () => { await reloadAll(); await reloadTags(); }} />
                 </div>
-              )}
-              {sm.mode && (
-                <div className="space-y-1.5">
-                  <SelectModeBar count={selected.size} total={order.length} onAll={sm.selectAll} onClear={sm.exit} unit="รายการ" />
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CountParentActions picks={picks} locked={locked} onDone={async () => { setSelected(new Set()); await reloadAll(); }} />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
           <ul className="divide-y divide-slate-50">
             {shownRows.map((row) => {
               const k = itemKey(row.line);
@@ -196,7 +206,8 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
               );
             })}
           </ul>
-          {rows.length > shownRows.length && <div className="px-3 py-2 text-xs text-slate-400">แสดง {shownRows.length} รายการล่าสุด</div>}
+          {shownRows.length === 0 && <div className="px-3 py-6 text-center text-sm text-slate-400">ไม่มีรายการตรงตัวกรอง</div>}
+          {rows.length > shownRows.length && shownRows.length >= 300 && <div className="px-3 py-2 text-xs text-slate-400">แสดง {shownRows.length} รายการล่าสุด</div>}
         </>
       )}
 
