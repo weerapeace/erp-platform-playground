@@ -79,6 +79,7 @@ export const CLAUDE_TOOL_INFO: Record<string, ToolInfo> = {
   find_partners: { topic: "find", label: "หาลูกค้า / ซัพพลายเออร์", example: "หาลูกค้าร้านเจริญผล", perm: "customers.view" },
   save_partner: { topic: "find", label: "เพิ่ม/แก้ลูกค้า-ซัพพลายเออร์ (เบอร์ ที่อยู่ เลขภาษี เครดิต) · เก็บเข้าคลัง", example: "แก้เบอร์ร้านเจริญผลเป็น 0812345678", perm: "customers.edit" },
   update_content_post: { topic: "design", label: "แก้โพสต์ในปฏิทินคอนเทนต์ (วันลง สถานะ ผูกสินค้า)", example: "เลื่อนโพสต์นี้ไปวันศุกร์", perm: "tasks.edit" },
+  bom_draft: { topic: "product", label: "ร่างแก้สูตรการผลิต (BOM): ดูสูตร · ค้นวัตถุดิบในคลัง · ส่งคำขอแก้สูตรเข้าคิวรออนุมัติ (ไม่แตะสูตรจริง)", example: "สูตร CTL110-02 เปลี่ยนซิปเป็น 30 ซม.", perm: "products.view" },
   listed_stock: { topic: "platform", label: "ดู/ตั้งสต๊อกบนร้าน (Shopee/TikTok/Lazada · LINE ดูอย่างเดียว) + ยอดกันไว้ต่อร้าน — ส่งได้เฉพาะแบรนด์ที่ปิดซิงก์ BigSeller/Zort แล้ว", example: "สต๊อก KCPB018 บนร้านเท่าไหร่", perm: "products.platforms.view" },
   update_content_album: { topic: "design", label: "แก้อัลบั้มคอนเทนต์ (ชื่อ วันที่ต้องลง สินค้าที่ติด แคปชั่นร่าง)", example: "ตั้งวันลงอัลบั้มนี้เป็น 10 ธ.ค.", perm: "assets.upload" },
   link_design_sheet_album: { topic: "design", label: "เชื่อม/เลิกเชื่อมอัลบั้ม SAMPLE หรือ Contents กับใบงานออกแบบ (ผ่านสินค้า)", example: "เชื่อมอัลบั้ม Product 027 กับ DS-2026-0012", perm: "assets.edit" },
