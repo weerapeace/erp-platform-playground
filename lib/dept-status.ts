@@ -80,6 +80,8 @@ export type StatusRow = {
   note?: string | null;
   /** รหัสสินค้าของงานนี้ (ถ้ามี) — ทีวีใช้หารูปสินค้า */
   sku?: string | null;
+  /** จำนวน (ชิ้น) ของงานนี้ ถ้ามี — ทีวีปฏิทินโชว์คู่รูป */
+  qty?: number | null;
   /** R2 key รูปสินค้า (เติมเฉพาะข้อมูลที่ส่งให้ทีวี · lib/tv-dashboard-server) */
   image?: string | null;
 };

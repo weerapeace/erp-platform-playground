@@ -119,7 +119,7 @@ async function manufacturingOrders({ admin }: { admin: Admin }): Promise<SourceR
       owner: m.mo_no ? joinOwners(owners.get(m.mo_no) ?? []) : null, editDue: m.internal_due_date,
       status: st?.label ?? m.status, statusKey: m.status, tone: st?.tone ?? "neutral",
       due, daysOverdue: daysOverdue(due, today), progress: moProgress(m),
-      href: `/master/work-board?mo=${m.id}`, brand: null, sku: m.product_sku,
+      href: `/master/work-board?mo=${m.id}`, brand: null, sku: m.product_sku, qty: m.qty ?? null,
     };
   });
   const counts: StatusCount[] = Object.entries(MO_STATUS).map(([key, v]) => ({ key, label: v.label, n: list.filter((m) => m.status === key).length, tone: v.tone })).filter((c) => c.n > 0);
@@ -156,7 +156,7 @@ async function workOrders({ admin }: { admin: Admin }): Promise<SourceResult> {
       status: got > 0 ? "ส่งคืนบางส่วน" : "อยู่กับช่าง", statusKey: got > 0 ? "partial" : "dispatched", tone: got > 0 ? "warning" : "info",
       due: w.due_date, daysOverdue: daysOverdue(w.due_date, today),
       progress: w.qty ? Math.min(95, Math.max(5, Math.round((got / w.qty) * 100))) : null,
-      href: id ? `/master/work-board?mo=${id}` : "/master/work-board", brand: null, sku: w.product_sku,
+      href: id ? `/master/work-board?mo=${id}` : "/master/work-board", brand: null, sku: w.product_sku, qty: w.qty ?? null,
     };
   });
   const n = (k: string) => rows.filter((r) => r.statusKey === k).length;
@@ -216,7 +216,7 @@ async function qcWarehouse({ admin }: { admin: Admin }): Promise<SourceResult> {
       owner: w.assignee_name || w.department_name || null,
       status: "รอตรวจ QC", statusKey: "queue", tone: "warning",
       due: w.due_date, daysOverdue: daysOverdue(w.due_date, today), progress: null,
-      href: "/master/qc-warehouse", brand: null, sku: w.product_sku,
+      href: "/master/qc-warehouse", brand: null, sku: w.product_sku, qty: left,
     };
   });
   type It = { id: string; mo_no: string | null; sku: string | null; sku_name: string | null; worker: string | null; qty: number | null; status: string; reason: string | null; repair_by: string | null };
@@ -226,7 +226,7 @@ async function qcWarehouse({ admin }: { admin: Admin }): Promise<SourceResult> {
       id: `qc-${i.id}`, code: i.mo_no, title: `${i.sku_name || i.sku || "(ไม่มีชื่อ)"} × ${i.qty ?? 0}${i.reason ? ` · ${i.reason}` : ""}`,
       owner: (repairing ? i.repair_by : i.worker) || i.worker || null,
       status: repairing ? "กำลังซ่อม" : "ของเสีย รอจัดการ", statusKey: i.status, tone: repairing ? "info" : "danger",
-      due: null, daysOverdue: null, progress: null, href: "/master/qc-warehouse", brand: null, sku: i.sku,
+      due: null, daysOverdue: null, progress: null, href: "/master/qc-warehouse", brand: null, sku: i.sku, qty: i.qty ?? null,
     });
   }
   const n = (k: string) => rows.filter((r) => r.statusKey === k).length;
@@ -256,7 +256,7 @@ async function materialReadiness({ admin }: { admin: Admin }): Promise<SourceRes
     owner: null, status: st.label, statusKey: st.key, tone: st.tone,
     due: m.due_date, daysOverdue: daysOverdue(m.due_date, today),
     progress: m.state === "no_bom" ? null : m.pct,
-    href: "/master/material-readiness", brand: null, sku: m.product_sku,
+    href: "/master/material-readiness", brand: null, sku: m.product_sku, qty: m.qty ?? null,
   }));
   const order = ["blocked", "waiting", "preparing", "no_bom", "ready"];
   const counts: StatusCount[] = order.map((k) => {

@@ -47,13 +47,19 @@ export type TvWidget = {
   /** นับถอยหลังถึงเวลานี้ (YYYY-MM-DDTHH:mm เวลาไทย) */
   target?: string | null;
   images?: string[];
-  /** ปฏิทิน: กี่วันข้างหน้า (รวมวันนี้) */
+  /** ปฏิทิน (แบบเก่า): กี่วันข้างหน้า — เลิกใช้แล้ว (เก็บไว้ไม่ให้ layout เก่าพัง) · ตอนนี้ใช้ calMode */
   days?: number;
+  /** ปฏิทิน: "month" = ทั้งเดือน (ค่าเริ่มต้น) · "week" = สัปดาห์นี้แถวเดียว · เริ่มวันจันทร์ทั้งคู่ */
+  calMode?: TvCalMode;
+  /** ปฏิทิน: โชว์รหัส / ชื่อสินค้าใต้รูป (ค่าเริ่มต้น = ปิด · รูป + จำนวนอย่างเดียว) */
+  showCode?: boolean;
+  showName?: boolean;
   /** ยอดวันนี้เทียบเป้า: นับอะไร + เป้า */
   goalSource?: TvGoalSource;
   goalTarget?: number;
 };
 export type TvLayout = { widgets: TvWidget[] };
+export type TvCalMode = "week" | "month";
 
 export type WidgetDef = { label: string; icon: string; min: [number, number]; max: [number, number]; def: [number, number]; data: boolean };
 export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
@@ -118,6 +124,9 @@ export function cleanLayout(v: unknown): TvLayout {
       target: str(o.target, 30) ?? null,
       images: Array.isArray(o.images) ? o.images.filter((x): x is string => typeof x === "string" && /^(https:\/\/|\/)/.test(x)).slice(0, 12).map((x) => x.slice(0, 600)) : undefined,
       days: o.days == null ? undefined : clampN(o.days, 3, 21, 14),
+      calMode: o.calMode === "week" ? "week" : o.calMode === "month" ? "month" : undefined,
+      showCode: o.showCode === true || undefined,
+      showName: o.showName === true || undefined,
       goalSource: o.goalSource && TV_GOAL_SOURCES[o.goalSource as TvGoalSource] ? (o.goalSource as TvGoalSource) : undefined,
       goalTarget: o.goalTarget == null || o.goalTarget === "" ? undefined : clampN(o.goalTarget, 1, 1000000, 100),
     };
@@ -148,6 +157,11 @@ export function layoutProblems(layout: TvLayout): LayoutProblem[] {
     const rowsFit = rowsThatFit(w);
     if ((w.type === "list" || w.type === "ready") && (w.limit ?? 8) > rowsFit)
       out.push({ id: w.id, kind: "small", msg: `"${name}" ใส่ ${w.limit ?? 8} แถว แต่กล่องสูงพออ่านได้แค่ ${rowsFit} แถว — ตัวหนังสือจะเล็กหรือถูกตัด`, blocking: false });
+    if (w.type === "calendar") {
+      const f = calendarFit(w, (w.calMode ?? "month") === "week" ? 1 : 5);
+      if (f.size < 56) out.push({ id: w.id, kind: "small", msg: `"${name}" รูปสินค้าในปฏิทินเล็กเกินอ่านจากไกล — ขยายกล่อง${(w.calMode ?? "month") === "month" ? ` หรือเปลี่ยนเป็น "สัปดาห์เดียว"` : ""}`, blocking: false });
+      else if ((w.showCode || w.showName) && !f.text) out.push({ id: w.id, kind: "small", msg: `"${name}" กล่องเล็กเกินโชว์รหัส/ชื่อใต้รูป — ซ่อนให้อัตโนมัติ (ขยายกล่องถ้าอยากเห็น)`, blocking: false });
+    }
     if (w.type === "text" && (w.text ?? "").length > w.w * w.h * 6)
       out.push({ id: w.id, kind: "small", msg: `"${name}" ข้อความยาวเกินกล่อง อ่านจากไกลไม่ได้`, blocking: false });
   });
@@ -171,6 +185,122 @@ export function findSpot(layout: TvLayout, w: number, h: number, ignoreId?: stri
     if (!layout.widgets.some((o) => o.id !== ignoreId && overlaps(o, box))) return { x, y };
   }
   return null;
+}
+
+// ── ปฏิทิน (ทั้งเดือน / สัปดาห์ · เริ่มวันจันทร์ · เวลาไทย) ──
+
+/** 1 ช่องวันในปฏิทิน · dow 0 = จันทร์ … 6 = อาทิตย์ */
+export type TvCalDay = { ymd: string; day: number; month: number; year: number; dow: number; inMonth: boolean; isToday: boolean; isPast: boolean };
+const BKK_MS = 7 * 3600_000;
+
+/** วันในปฏิทินตามเวลาไทย (UTC+7 · คำนวณด้วย Date.UTC ทั้งหมด — กันวันเพี้ยนตามเขตเวลาเครื่อง)
+ *  month = จันทร์ของสัปดาห์ที่มีวันที่ 1 → อาทิตย์ของสัปดาห์ที่มีวันสิ้นเดือน (4-6 แถว × 7) · ช่องนอกเดือน inMonth=false
+ *  week = จันทร์ → อาทิตย์ ของสัปดาห์นี้ (inMonth=true ทั้งหมด) */
+export function calendarDays(now: Date, mode: TvCalMode = "month"): TvCalDay[] {
+  const t = new Date(now.getTime() + BKK_MS);
+  const y = t.getUTCFullYear(), m = t.getUTCMonth(), d = t.getUTCDate();
+  const todayUtc = Date.UTC(y, m, d);
+  let start: number, count: number;
+  if (mode === "week") {
+    const dow = (new Date(todayUtc).getUTCDay() + 6) % 7;
+    start = Date.UTC(y, m, d - dow); count = 7;
+  } else {
+    const lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7;
+    const dim = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    start = Date.UTC(y, m, 1 - lead); count = Math.ceil((lead + dim) / 7) * 7;
+  }
+  const out: TvCalDay[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = new Date(start + i * 86400_000);
+    const ms = x.getTime();
+    out.push({
+      ymd: x.toISOString().slice(0, 10), day: x.getUTCDate(), month: x.getUTCMonth(), year: x.getUTCFullYear(), dow: i % 7,
+      inMonth: mode === "week" || x.getUTCMonth() === m, isToday: ms === todayUtc, isPast: ms < todayUtc,
+    });
+  }
+  return out;
+}
+
+/** ช่วงวันที่ปฏิทินโชว์ (YYYY-MM-DD) — เซิร์ฟเวอร์ใช้เลือกแถวที่ต้องส่งให้ทีวี */
+export function calendarRange(now: Date, mode: TvCalMode = "month"): { from: string; to: string } {
+  const ds = calendarDays(now, mode);
+  return { from: ds[0].ymd, to: ds[ds.length - 1].ymd };
+}
+
+/** จัดงานลงวัน (ตาม due) · งานที่ครบก่อนช่องแรก = before (โชว์แถบเลยกำหนด) */
+export function bucketByDue(rows: StatusRow[], days: TvCalDay[]): { byDay: Map<string, StatusRow[]>; before: StatusRow[] } {
+  const byDay = new Map<string, StatusRow[]>();
+  for (const d of days) byDay.set(d.ymd, []);
+  const before: StatusRow[] = [];
+  const first = days[0]?.ymd ?? "";
+  for (const r of rows) {
+    const due = r.due ? r.due.slice(0, 10) : null;
+    if (!due) continue;
+    const list = byDay.get(due);
+    if (list) list.push(r);
+    else if (due < first) before.push(r);
+  }
+  return { byDay, before };
+}
+
+/** ขนาดรูปในช่องวัน — หาจำนวนรูปมากสุด (≤ maxN) ที่รูปยังใหญ่ ≥ minThumb แล้วเลือกที่รูปใหญ่สุด
+ *  textH = ความสูงตัวหนังสือใต้รูป (รหัส/ชื่อ) ต่อ 1 รูป */
+export function calItemFit(cellW: number, cellH: number, maxN: number, textH = 0, minThumb = 44): { n: number; cols: number; size: number } {
+  let best = { n: 1, cols: 1, size: Math.max(16, Math.floor(Math.min(cellW - 6, cellH - textH - 6))) };
+  for (let n = 1; n <= maxN; n++) for (let cols = 1; cols <= n; cols++) {
+    const rws = Math.ceil(n / cols);
+    const size = Math.floor(Math.min(cellW / cols - 6, cellH / rws - textH - 6));
+    if (size < minThumb) continue;
+    if (n > best.n || (n === best.n && size > best.size)) best = { n, cols, size };
+  }
+  return best;
+}
+
+/** ขนาดช่องวัน + รูปในกล่องปฏิทินบนเวที 1920×1080 (ตัวเดียวกับที่จอทีวีวาด · ใช้เตือนในหน้าจัดจอด้วย)
+ *  กล่อง = w×(1906/16) − 14 · ขอบใน 24/18 · หัวกล่อง 36 · แถบเดือน 44 · หัววัน 34 (เฉพาะเดือน) · ช่องละ ขอบ 3+6/4+6 · แถววันที่ 32/38
+ *  ตัวหนังสือใต้รูปไม่พอที่ = ซ่อนอัตโนมัติ (รูปต้องอ่านออกก่อน) */
+export const CAL_TOP_PX = 44;
+export function calendarFit(w: Pick<TvWidget, "w" | "h" | "calMode" | "showCode" | "showName">, weeks: number) {
+  const mode = w.calMode ?? "month";
+  const cellWpx = (1920 - 14) / TV_COLS;
+  const bodyW = w.w * cellWpx - 14 - 48, bodyH = w.h * TV_CELL_PX - 14 - 36 - 36;
+  const dowH = mode === "month" ? 34 : 0, dateH = mode === "month" ? 32 : 38;
+  const cellW = bodyW / 7 - 6 - 12;
+  const cellH = (bodyH - CAL_TOP_PX - dowH) / weeks - 6 - 10 - dateH;
+  const textFs = cellW >= 150 ? 20 : 17;
+  const want = (w.showCode ? textFs + 4 : 0) + (w.showName ? textFs + 4 : 0);
+  // มีตัวหนังสือใต้รูป = รูปน้อยลง 1 ให้ตัวหนังสือกว้างพออ่าน (3 รูปเล็ก ๆ รหัสโดนตัดเหลือ "MO-1…")
+  const maxN = (mode === "week" ? 4 : 3) - (want > 0 ? 1 : 0);
+  let fit = calItemFit(cellW, cellH, maxN, want, 40);
+  let text = want > 0;
+  if (want > 0 && fit.size < 48) { fit = calItemFit(cellW, cellH, maxN + 1, 0, 40); text = false; }
+  // ความกว้างต่อ 1 งาน: มีตัวหนังสือ = เต็มคอลัมน์ (รหัส/ชื่อไม่โดนตัดตามขนาดรูป) · ไม่มี = เท่ารูป
+  const itemW = text ? Math.max(fit.size, Math.floor(cellW / fit.cols - 6)) : fit.size;
+  return { mode, dowH, dateH, textFs, text, itemW, ...fit };
+}
+
+/** การ์ดที่กล่องปฏิทินในจอนี้ใช้ → ช่วงวันที่ (เซิร์ฟเวอร์เก็บแถวในช่วงนี้เพิ่ม ไม่ตัดเหลือ 40 แถวแรก) */
+export function calendarCardRanges(summary: DeptSummary | null | undefined, layout: TvLayout, now: Date): Map<string, { from: string; to: string }> {
+  const out = new Map<string, { from: string; to: string }>();
+  for (const w of layout.widgets) {
+    if (w.type !== "calendar") continue;
+    const card = cardFor(summary, w);
+    if (!card) continue;
+    const r = calendarRange(now, w.calMode ?? "month");
+    const old = out.get(card.key);
+    out.set(card.key, old ? { from: old.from < r.from ? old.from : r.from, to: old.to > r.to ? old.to : r.to } : r);
+  }
+  return out;
+}
+
+/** แถวที่ส่งให้ทีวีต่อการ์ด: limit แถวแรก + (ถ้ามีปฏิทิน) แถวที่ครบในช่วงปฏิทิน (รวมไม่เกิน cap) · ลำดับเดิม */
+export function rowsForTv(rows: StatusRow[], limit: number, range?: { from: string; to: string } | null, cap = 160): StatusRow[] {
+  if (!range) return rows.slice(0, limit);
+  return rows.filter((r, i) => {
+    if (i < limit) return true;
+    const due = r.due ? r.due.slice(0, 10) : null;
+    return !!due && due >= range.from && due <= range.to;
+  }).slice(0, cap);
 }
 
 // ── ข้อมูลของ widget (จาก DeptSummary) ─────────────────────
@@ -257,7 +387,7 @@ export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayo
     return { widgets: [
       { id: id("late"), type: "kpi", x: 0, y: 0, w: 4, h: 3, title: "เลยกำหนดส่ง", card: mo, metric: "overdue", alertOver: 0, color: "slate" },
       { id: id("ready"), type: "kpi", x: 4, y: 0, w: 4, h: 3, title: "ของครบ พร้อมผลิต", card: mr, metric: "status", status: "ready", color: "green" },
-      { id: id("cal"), type: "calendar", x: 0, y: 3, w: 8, h: 6, title: "ปฏิทินส่งลูกค้า", card: mo, days: 14, alertOver: 0 },
+      { id: id("cal"), type: "calendar", x: 0, y: 3, w: 8, h: 6, title: "ปฏิทินส่งลูกค้า", card: mo, calMode: "month", alertOver: 0 },
       { id: id("miss"), type: "ready", x: 8, y: 0, w: 8, h: 9, title: "ยังไม่พร้อม / ขาดอะไร", card: mr, limit: 14, alertOver: null },
     ] };
   }

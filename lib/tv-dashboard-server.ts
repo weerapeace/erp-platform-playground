@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { announceForDevice, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { announceForDevice, calendarCardRanges, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -113,11 +113,14 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     const row = layouts.get(k);
     const layout = (opts.draft ? row?.draft : row?.published) ?? row?.published ?? null;
     const workIds = summary ? summary.cards.filter((c) => c.hasData).flatMap((c) => c.rows.map((r) => `${c.key}|${r.id}`)) : [];
+    const finalLayout = layout && layout.widgets.length ? layout : templateFor(dept.key, summary);
     // สำเนาแถว (ไม่แก้ก้อนที่แคชของหน้าสถานะ) — ช่อง image เติมทีหลัง
-    if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: c.rows.slice(0, ROWS_PER_CARD).map((r) => ({ ...r })) })) };
+    // การ์ดที่มีกล่องปฏิทิน: เก็บงานที่ครบในเดือน/สัปดาห์ที่โชว์เพิ่ม (40 แถวแรกเป็นงานเลยกำหนดเกือบหมด → ปฏิทินโล่ง)
+    const calRanges = calendarCardRanges(summary, finalLayout, new Date());
+    if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: rowsForTv(c.rows, ROWS_PER_CARD, calRanges.get(c.key)).map((r) => ({ ...r })) })) };
     return {
       dept: dept.key, label: dept.label, icon: dept.icon,
-      layout: layout && layout.widgets.length ? layout : templateFor(dept.key, summary),
+      layout: finalLayout,
       summary, workIds, error,
     };
   }));
@@ -126,7 +129,8 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
   const [today, brand] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
     settings.head.on && settings.head.logo ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
-    settings.look.images ? attachRowImages(admin, okScreens) : Promise.resolve(),
+    // ปฏิทินโชว์รูปสินค้าเสมอ (เป็นหัวใจของกล่อง) — ปิด "รูปในแถว" ไว้ก็ยังเติมรูปให้จอที่มีปฏิทิน
+    settings.look.images ? attachRowImages(admin, okScreens) : attachRowImages(admin, okScreens.filter((s) => s.layout.widgets.some((w) => w.type === "calendar"))),
   ]);
   const feed: TvFeed = {
     settings, screens: okScreens,

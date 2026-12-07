@@ -16,8 +16,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { QrCode } from "@/components/qr-code";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
-  type TvColor, type TvLookFlags, type TvTodayCounts, type TvWidget,
+  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
+  type TvCalDay, type TvColor, type TvLookFlags, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 
 export const STAGE_W = 1920;
@@ -428,36 +428,102 @@ function ReadyCol({ label, n, rows, fit, tone, alert }: { label: string; n: numb
   );
 }
 
+/** ปฏิทิน (ทั้งเดือน / สัปดาห์ · เริ่มวันจันทร์ · เวลาไทย) — ต่อวันโชว์รูปสินค้า + จำนวน (เกินแสดง +N)
+ *  วันนี้ขอบฟ้า · มีงานเลยกำหนดขอบแดง · วันที่ผ่านแล้วจาง · นอกเดือนจางมาก · ห้าม flex gap (WebView เก่า) ใช้ margin แทน */
+const CAL_DOW = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
+const CAL_TODAY = "#0ea5e9", CAL_LATE = "#ef4444";
 function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean }) {
   const P = usePal();
-  const days = w.days ?? 14;
-  const today = new Date(now.getTime() + 7 * 3600000);
-  const late = rows.filter((r) => (r.daysOverdue ?? -1) > 0);
-  const cols = Math.min(7, Math.max(3, Math.floor(w.w * CELL_W / 210)));
-  const cells = Array.from({ length: days }, (_, i) => {
-    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + i));
-    const items = rows.filter((r) => r.daysOverdue === -i);
-    return { d, i, items };
-  });
+  const mode = w.calMode ?? "month";
+  const days = calendarDays(now, mode);
+  const { byDay, before } = bucketByDue(rows, days);
+  const weeks = days.length / 7;
+  // ขนาดช่องวัน → ขนาดรูป (lib calendarFit · ตัวหนังสือไม่พอที่ = ซ่อนเอง)
+  const fit = calendarFit(w, weeks);
+  const TOP = CAL_TOP_PX, DOWH = fit.dowH, DATE = fit.dateH, textFs = fit.textFs;
+  const cw: TvWidget = fit.text ? w : { ...w, showCode: false, showName: false };
+  const head = mode === "month"
+    ? now.toLocaleDateString("th-TH", { month: "long", year: "numeric", timeZone: "Asia/Bangkok" })
+    : `สัปดาห์ ${days[0].day} ${TH_MON[days[0].month]} – ${days[6].day} ${TH_MON[days[6].month]}`;
+  const lateBefore = before.filter((r) => (r.daysOverdue ?? -1) > 0);
+  const cell = (d: TvCalDay) => {
+    const items = byDay.get(d.ymd) ?? [];
+    const late = items.some((r) => (r.daysOverdue ?? -1) > 0);
+    const over = items.length > fit.n;
+    const shown = over ? items.slice(0, Math.max(1, fit.n - 1)) : items;
+    const extra = items.length - shown.length;
+    const opacity = !d.inMonth ? 0.3 : d.isPast ? (late ? 0.9 : 0.4) : 1;
+    const border = d.isToday ? CAL_TODAY : late ? CAL_LATE : null;
+    return (
+      <div key={d.ymd} className="min-w-0 flex-1" style={{ padding: 3 }}>
+        <div className="relative h-full overflow-hidden rounded-xl" style={{
+          padding: "4px 6px 6px", opacity,
+          background: alert ? "rgba(255,255,255,0.14)" : items.length ? P.calItem : P.calEmpty,
+          boxShadow: border ? `inset 0 0 0 4px ${border}` : undefined,
+        }}>
+          <div className="flex items-center font-semibold tabular-nums" style={{ height: DATE, fontSize: mode === "month" ? 26 : 30, lineHeight: 1 }}>
+            <span className="rounded-lg" style={d.isToday ? { background: CAL_TODAY, color: "#fff", padding: "2px 8px" } : undefined}>
+              {mode === "week" && <span style={{ marginRight: 8 }}>{CAL_DOW[d.dow]}</span>}{d.day}
+            </span>
+            {(d.day === 1 || (mode === "week" && d.dow === 0)) && <span style={{ fontSize: 18, marginLeft: 6, color: alert ? "#fee2e2" : P.sub }}>{TH_MON[d.month]}</span>}
+            {d.isToday && <span style={{ fontSize: 18, marginLeft: 6, color: alert ? "#fff" : CAL_TODAY }}>วันนี้</span>}
+          </div>
+          <div className="flex flex-wrap" style={{ width: fit.cols * (fit.itemW + 6) }}>
+            {shown.map((r, k) => <CalItem key={r.id} r={r} size={fit.size} itemW={fit.itemW} w={cw} fs={textFs} badge={extra > 0 && fit.n === 1 && k === 0 ? extra : 0} alert={alert} />)}
+            {extra > 0 && fit.n > 1 && (
+              <div className="flex items-center justify-center rounded-xl font-bold tabular-nums" style={{ width: fit.size, height: fit.size, margin: 3, fontSize: Math.max(22, Math.min(48, fit.size * 0.36)), background: alert ? "rgba(255,255,255,0.2)" : P.thumbBg, color: alert ? "#fff" : P.text }}>+{extra}</div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
   return (
-    <div className="flex h-full flex-col gap-2 pt-2">
-      {late.length > 0 && (
-        <div className="truncate rounded-xl px-3 py-1 font-semibold" style={{ fontSize: 28, background: alert ? "#fff" : P.lateStrip[0], color: alert ? "#b91c1c" : P.lateStrip[1] }}>
-          เลยกำหนด {late.length} · {late.slice(0, 4).map((r) => r.code || r.title).join(", ")}{late.length > 4 ? " …" : ""}
+    <div className="flex h-full flex-col" style={{ paddingTop: 6 }}>
+      <div className="flex shrink-0 items-center" style={{ height: TOP }}>
+        <span className="shrink-0 font-semibold" style={{ fontSize: 28, color: alert ? "#fff" : P.text }}>{head}</span>
+        {lateBefore.length > 0 && (
+          <span className="min-w-0 truncate rounded-xl font-semibold" style={{ marginLeft: 16, padding: "2px 12px", fontSize: 24, background: alert ? "#fff" : P.lateStrip[0], color: alert ? "#b91c1c" : P.lateStrip[1] }}>
+            เลยกำหนดก่อนหน้านี้ {lateBefore.length} · {lateBefore.slice(0, 4).map((r) => r.code || r.title).join(", ")}{lateBefore.length > 4 ? " …" : ""}
+          </span>
+        )}
+      </div>
+      {mode === "month" && (
+        <div className="flex shrink-0" style={{ height: DOWH }}>
+          {CAL_DOW.map((x, i) => <div key={x} className="min-w-0 flex-1 text-center font-semibold" style={{ fontSize: 24, lineHeight: `${DOWH}px`, color: alert ? "#fee2e2" : i >= 5 ? P.due.late : P.sub }}>{x}</div>)}
         </div>
       )}
-      <div className="grid min-h-0 flex-1 gap-2" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 1fr)" }}>
-        {cells.map(({ d, i, items }) => (
-          <div key={i} className="min-h-0 overflow-hidden rounded-xl px-2 py-1" style={{ fontSize: 22, lineHeight: 1.2, background: i === 0 ? P.calToday[0] : alert ? "rgba(185,28,28,0.4)" : items.length ? P.calItem : P.calEmpty, color: i === 0 ? P.calToday[1] : undefined }}>
-            <div className="flex items-baseline justify-between font-semibold" style={{ fontSize: 24 }}>
-              <span>{i === 0 ? "วันนี้" : `${TH_DOW[d.getUTCDay()]} ${d.getUTCDate()}`}</span>
-              {d.getUTCDate() === 1 && <span style={{ fontSize: 18 }}>{TH_MON[d.getUTCMonth()]}</span>}
-              {items.length > 0 && <span className="tabular-nums">{items.length}</span>}
-            </div>
-            {items.slice(0, 3).map((r) => <div key={r.id} className="truncate">{r.code || r.title}</div>)}
-          </div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        {Array.from({ length: weeks }, (_, wk) => (
+          <div key={wk} className="flex min-h-0 flex-1">{days.slice(wk * 7, wk * 7 + 7).map(cell)}</div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** 1 งานในช่องวัน = รูปสินค้า + จำนวนมุมขวาล่าง (+ รหัส/ชื่อ ถ้าเปิด) · ไม่มีรูป = รหัสแทนรูป */
+function CalItem({ r, size, itemW, w, fs, badge, alert }: { r: StatusRow; size: number; itemW: number; w: TvWidget; fs: number; badge: number; alert: boolean }) {
+  const P = usePal();
+  const [bad, setBad] = useState(false);
+  const src = r.image && !bad ? r2ImageUrl(r.image, Math.round(size * 1.5)) : null;
+  const late = (r.daysOverdue ?? -1) > 0;
+  const name = r.title.replace(/\s×\s[\d,.]+$/, "");
+  return (
+    <div style={{ width: itemW, margin: 3 }}>
+      <div className="relative overflow-hidden" style={{ width: size, height: size, borderRadius: 10, background: P.thumbBg, color: P.text }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {src ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)}
+          // โหลดพังก่อน React พร้อม (onError หลุด) → เช็กตอนติดจอ
+          ref={(el) => { if (el && el.complete && el.naturalWidth === 0) setTimeout(() => setBad(true), 0); }} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          : <div className="flex h-full w-full items-center justify-center overflow-hidden text-center font-semibold" style={{ fontSize: Math.max(13, Math.min(22, size * 0.17)), lineHeight: 1.15, padding: 4, wordBreak: "break-all" }}>{(w.showCode && r.code ? name : r.code) || name}</div>}
+        {r.qty != null && r.qty > 0 && (
+          <span className="tabular-nums font-bold" style={{ position: "absolute", right: 0, bottom: 0, padding: "1px 7px", borderTopLeftRadius: 10, fontSize: Math.max(18, Math.min(40, size * 0.3)), lineHeight: 1.1, background: late ? CAL_LATE : "rgba(15,23,42,0.78)", color: "#fff" }}>{fmtN(r.qty)}</span>
+        )}
+        {badge > 0 && <span className="font-bold tabular-nums" style={{ position: "absolute", right: 0, top: 0, padding: "1px 6px", borderBottomLeftRadius: 10, fontSize: Math.max(16, Math.min(30, size * 0.24)), background: "rgba(15,23,42,0.78)", color: "#fff" }}>+{badge}</span>}
+      </div>
+      {w.showCode && r.code && <div className="truncate font-semibold tabular-nums" style={{ fontSize: fs, lineHeight: `${fs + 4}px`, color: alert ? "#fff" : P.text, fontFamily: P.mono ? MONO : undefined }}>{r.code}</div>}
+      {w.showName && <div className="truncate" style={{ fontSize: fs, lineHeight: `${fs + 4}px`, color: alert ? "#fee2e2" : P.sub }}>{name}</div>}
     </div>
   );
 }

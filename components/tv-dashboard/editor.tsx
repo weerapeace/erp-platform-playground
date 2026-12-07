@@ -195,7 +195,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
       ...(type === "kpi" ? { metric: "open" as TvMetric, color: "blue" as TvColor } : {}),
       ...(type === "chart" ? { chart: "pie" as const } : {}),
       ...(type === "list" || type === "ready" ? { limit: 6 } : {}),
-      ...(type === "calendar" ? { days: 14 } : {}),
+      ...(type === "calendar" ? { calMode: "month" as const } : {}),
       ...(type === "text" ? { text: "ข้อความประกาศ" } : {}),
     });
     commit({ widgets: [...layout.widgets, w] });
@@ -657,11 +657,23 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
       )}
 
       {w.type === "calendar" && (
-        <Field label="แสดงกี่วันข้างหน้า">
-          <select className={inputCls} value={w.days ?? 14} onChange={(e) => onPatch({ days: Number(e.target.value) })}>
-            {[7, 14, 21, 28].map((n) => <option key={n} value={n}>{n} วัน</option>)}
-          </select>
-        </Field>
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-slate-600">แสดงแบบ (เริ่มวันจันทร์)</span>
+            <div className="flex overflow-hidden rounded-lg border border-slate-300 text-sm">
+              {([["month", "ทั้งเดือน"], ["week", "สัปดาห์เดียว"]] as const).map(([k, label]) => {
+                const on = (w.calMode ?? "month") === k;
+                return <button key={k} type="button" onClick={() => onPatch({ calMode: k })} className={`flex-1 px-2 py-1.5 ${on ? "bg-sky-600 font-medium text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>;
+              })}
+            </div>
+            <span className="block text-[11px] text-slate-400">{(w.calMode ?? "month") === "month" ? "ตาราง 1 – สิ้นเดือน · ข้ามเดือนเปลี่ยนเอง · ควรสูงอย่างน้อย 5 ช่อง" : "7 ช่องเรียงแถวเดียว จันทร์ – อาทิตย์ ของสัปดาห์นี้ · รูปใหญ่กว่า"}</span>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-slate-600">ใต้รูปสินค้า (รูป + จำนวน โชว์เสมอ)</span>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showCode} onChange={(e) => onPatch({ showCode: e.target.checked || undefined })} />โชว์รหัส</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showName} onChange={(e) => onPatch({ showName: e.target.checked || undefined })} />โชว์ชื่อสินค้า</label>
+          </div>
+        </div>
       )}
 
       {w.type === "text" && (

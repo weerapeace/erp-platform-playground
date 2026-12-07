@@ -5,6 +5,7 @@ import {
   activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook,
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
+  calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
@@ -250,5 +251,69 @@ describe("settings", () => {
   it("workDiff counts new and finished work", () => {
     expect(workDiff(null, new Set(["a"]))).toEqual({ added: 0, removed: 0 });
     expect(workDiff(new Set(["a", "b"]), new Set(["b", "c", "d"]))).toEqual({ added: 2, removed: 1 });
+  });
+});
+
+describe("ปฏิทินทีวี (เริ่มวันจันทร์ · เวลาไทย)", () => {
+  // 2026-12-07 = จันทร์ · ธ.ค. 2569 เริ่มวันอังคาร 1 → ช่องแรก = จ 30 พ.ย.
+  it("ทั้งเดือน: เริ่มจันทร์ ครบสัปดาห์ · ช่องนอกเดือนจาง · วันนี้ถูกต้อง", () => {
+    const ds = calendarDays(new Date("2026-12-07T05:00:00Z"), "month");
+    expect(ds.length % 7).toBe(0);
+    expect(ds[0]).toMatchObject({ ymd: "2026-11-30", dow: 0, inMonth: false });
+    expect(ds[1]).toMatchObject({ ymd: "2026-12-01", day: 1, dow: 1, inMonth: true });
+    expect(ds[ds.length - 1].dow).toBe(6);
+    expect(ds.filter((d) => d.inMonth).length).toBe(31);
+    expect(ds.find((d) => d.isToday)?.ymd).toBe("2026-12-07");
+    expect(ds.filter((d) => d.isPast && d.inMonth).map((d) => d.day)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(ds.length).toBe(35);
+  });
+  it("timezone: 23:30 UTC = เช้าวันใหม่ไทย → ข้ามเดือนตามเวลาไทย", () => {
+    // 2026-11-30T17:30Z = 1 ธ.ค. 00:30 ไทย → ต้องเป็นเดือน ธ.ค. แล้ว
+    const ds = calendarDays(new Date("2026-11-30T17:30:00Z"), "month");
+    expect(ds.find((d) => d.isToday)?.ymd).toBe("2026-12-01");
+    expect(ds.filter((d) => d.inMonth)[0].ymd).toBe("2026-12-01");
+    // 16:59Z = 23:59 ไทย ยังเป็น 30 พ.ย.
+    expect(calendarDays(new Date("2026-11-30T16:59:00Z"), "month").find((d) => d.isToday)?.ymd).toBe("2026-11-30");
+  });
+  it("เดือนที่เริ่มวันจันทร์ / ก.พ. 28 วันพอดี 4 แถว", () => {
+    const feb = calendarDays(new Date("2027-02-10T03:00:00Z"), "month"); // 1 ก.พ. 2027 = จันทร์
+    expect(feb[0].ymd).toBe("2027-02-01");
+    expect(feb.length).toBe(28);
+    const aug = calendarDays(new Date("2026-08-15T03:00:00Z"), "month"); // 1 ส.ค. 2026 = เสาร์ → 6 แถว
+    expect(aug.length).toBe(42);
+    expect(aug[0].ymd).toBe("2026-07-27");
+  });
+  it("สัปดาห์เดียว: จันทร์-อาทิตย์ของสัปดาห์นี้ แม้วันนี้เป็นอาทิตย์ · ข้ามเดือน", () => {
+    const wk = calendarDays(new Date("2026-12-06T05:00:00Z"), "week"); // อาทิตย์ 6 ธ.ค.
+    expect(wk.map((d) => d.ymd)).toEqual(["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"]);
+    expect(wk.every((d) => d.inMonth)).toBe(true);
+    expect(wk[6].isToday).toBe(true);
+    expect(calendarRange(new Date("2026-12-07T05:00:00Z"), "week")).toEqual({ from: "2026-12-07", to: "2026-12-13" });
+  });
+  it("จัดงานลงวันตาม due · ก่อนช่องแรก = before · ไม่มีกำหนด = ข้าม", () => {
+    const ds = calendarDays(new Date("2026-12-07T05:00:00Z"), "week");
+    const rows = [{ ...R("a", 0), due: "2026-12-07" }, { ...R("b", -3), due: "2026-12-10" }, { ...R("c", 20), due: "2026-11-17" }, R("d")];
+    const { byDay, before } = bucketByDue(rows, ds);
+    expect(byDay.get("2026-12-07")!.map((r) => r.id)).toEqual(["a"]);
+    expect(byDay.get("2026-12-10")!.map((r) => r.id)).toEqual(["b"]);
+    expect(before.map((r) => r.id)).toEqual(["c"]);
+  });
+  it("ขนาดรูป: ช่องกว้างใส่ได้หลายรูป · ช่องเล็กเหลือ 1 · ไม่เกิน maxN", () => {
+    expect(calItemFit(240, 120, 3).n).toBe(3);
+    expect(calItemFit(60, 60, 3)).toMatchObject({ n: 1 });
+    const tall = calItemFit(180, 600, 4);
+    expect(tall.n).toBe(4);
+    expect(tall.size).toBeGreaterThanOrEqual(80);
+    expect(calItemFit(240, 120, 3, 48).n).toBeLessThanOrEqual(3);
+  });
+  it("แถวส่งทีวี: 40 แถวแรก + งานในช่วงปฏิทิน · cleanLayout เก็บโหมด/เปิดปิดชื่อรหัส", () => {
+    const rows = Array.from({ length: 60 }, (_, i) => ({ ...R(`r${i}`), due: i < 50 ? "2026-10-01" : "2026-12-15" }));
+    expect(rowsForTv(rows, 40).length).toBe(40);
+    expect(rowsForTv(rows, 40, { from: "2026-11-30", to: "2027-01-03" }).length).toBe(50);
+    const l = cleanLayout({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 5, calMode: "week", showCode: true, showName: "yes" }] });
+    expect(l.widgets[0]).toMatchObject({ calMode: "week", showCode: true });
+    expect(l.widgets[0].showName).toBeUndefined();
+    expect(cleanLayout({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 5, calMode: "year" }] }).widgets[0].calMode).toBeUndefined();
+    expect(layoutProblems({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 4 } as TvWidget] }).some((p) => p.kind === "small")).toBe(true);
   });
 });
