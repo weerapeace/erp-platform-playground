@@ -5,10 +5,10 @@
  *   เพิ่ม = เปิดรอบนับ · ลบ = "ยกเลิกรอบนับ" (ไม่ลบทิ้ง เปิดกลับได้)
  *   ในรอบ = นับหน้าเดียว (count-station.tsx · S1): ช่องเก็บ → สแกน → จำนวน → รูป → ข้อมูลขาย → บันทึกครั้งเดียว
  *   ลิงก์: ?id=<รอบ> หรือ ?count=<รอบ>&loc=<รหัสช่อง> (จากผังคลัง 3D · loc= ว่าง = "ยังไม่มีบนผัง")
- *   ตรวจผลต่างรวมต่อ SKU + ยืนยันปรับยอด = ตารางสรุปด้านล่าง (S5 จะทำหน้าตรวจเต็ม)
+ *   ขั้นตอนรอบนับ (พัก/นับต่อ · ครบทุกช่อง · ผลต่าง → นับซ้ำ → อนุมัติ → ปรับยอด → สรุป/ปรับกลับ) = round-panel.tsx
  */
 import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
 import { WarehousePicker } from "@/components/pickers";
@@ -19,8 +19,7 @@ import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { CountStation } from "./count-station";
 import { normBin } from "./count-helpers";
-
-const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+import { RoundPanel, RoundResumeList } from "./round-panel";
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   counting: { label: "กำลังนับ", cls: "bg-amber-50 text-amber-700 border-amber-200" },
@@ -32,7 +31,6 @@ type Active = { session: CountSession; lines: CountLine[]; newItems: CountNewIte
 
 export default function CountPage() {
   const canView = usePermission("stock.view");
-  const canAdjust = usePermission("stock.adjust");
   const toast = useToast();
 
   const [sessions, setSessions] = useState<CountSession[]>([]);
@@ -45,10 +43,9 @@ export default function CountPage() {
   const [active, setActive] = useState<Active | null>(null);
   /** ช่องจากลิงก์ ?loc= · undefined = ไม่ได้ส่งมา · null = "ยังไม่มีบนผัง" */
   const [linkLoc, setLinkLoc] = useState<string | null | undefined>(undefined);
-  const [confirmApply, setConfirmApply] = useState(false);
-  const [applying, setApplying] = useState(false);
   const [addingNeeded, setAddingNeeded] = useState(false);
-  const [showSummary, setShowSummary] = useState(false);
+  /** เปลี่ยน = เปิดหน้านับใหม่ที่ช่องที่เลือก (กดช่องจากขั้นตอนรอบนับ / ไปช่องถัดไป) */
+  const [stationKey, setStationKey] = useState(0);
   const [cancelTarget, setCancelTarget] = useState<CountSession | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
 
@@ -101,34 +98,6 @@ export default function CountPage() {
       await openSession(j.id);
     } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }
     finally { setOpening(false); }
-  };
-
-  // สรุปต่อ SKU (รวมทุกช่อง) — ใช้ตรวจก่อนปรับยอด
-  const perSku = useMemo(() => {
-    if (!active) return [];
-    const m = new Map<string, { key: string; sku: string; name: string; system: number; counted: number | null; bins: number }>();
-    for (const l of active.lines) {
-      const key = l.product_id ?? `new:${l.new_item_id}`;
-      const cur = m.get(key) ?? { key, sku: l.product_sku ?? "—", name: l.product_name ?? "", system: Number(l.system_qty ?? 0), counted: null, bins: 0 };
-      if (l.counted_qty != null) { cur.counted = (cur.counted ?? 0) + Number(l.counted_qty); cur.bins += 1; }
-      m.set(key, cur);
-    }
-    return [...m.values()].sort((a, b) => a.sku.localeCompare(b.sku));
-  }, [active]);
-  const diffCount = perSku.filter((r) => !r.key.startsWith("new:") && r.counted != null && r.counted !== r.system).length;
-
-  const applyCount = async () => {
-    if (!active) return;
-    setApplying(true);
-    try {
-      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "apply", count_id: active.session.id }) });
-      const j = await res.json();
-      if (j.error) throw new Error(j.error);
-      toast.success(`ปรับสต๊อกแล้ว ${j.adjusted} รายการ`);
-      setConfirmApply(false);
-      await loadSessions(); await openSession(active.session.id);
-    } catch (e) { setError(e instanceof Error ? e.message : "ปรับไม่สำเร็จ"); }
-    finally { setApplying(false); }
   };
 
   const setSessionStatus = async (s: CountSession, action: "cancel" | "reopen") => {
@@ -187,6 +156,9 @@ export default function CountPage() {
                   className="h-9 rounded-lg bg-blue-600 px-3 font-medium text-white hover:bg-blue-700 disabled:opacity-50">{opening ? "กำลังเปิด…" : "เปิดรอบนับคลังนี้"}</button>
               </div>
             )}
+            <RoundResumeList refreshKey={sessions.length}
+              onResume={(id, loc) => { setLinkLoc(loc ? normBin(loc) : undefined); void openSession(id); }}
+              onCancel={(id) => setCancelTarget(sessions.find((x) => x.id === id) ?? null)} />
             <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
               <div className="mb-2 text-sm font-medium text-slate-700">เปิดรอบนับใหม่</div>
               <div className="flex flex-wrap items-end gap-2">
@@ -255,69 +227,20 @@ export default function CountPage() {
               )}
             </div>
 
-            <CountStation key={active.session.id} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
+            <CountStation key={`${active.session.id}:${stationKey}`} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
               reload={reload} initialLoc={linkLoc} />
 
-            {/* สรุปต่อ SKU + ยืนยันปรับยอด (หน้าตรวจเต็ม = S5) */}
-            <div className="mt-3 rounded-xl border border-slate-200 bg-white">
-              <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-                <button onClick={() => setShowSummary((v) => !v)} className="text-sm font-medium text-slate-700">
-                  {showSummary ? "▾" : "▸"} สรุปทั้งรอบต่อ SKU ({perSku.length}) · ต่างจากระบบ {diffCount}
+            <RoundPanel session={active.session} lines={active.lines} reload={reload} onStatusChange={() => void loadSessions()}
+              onGoBin={(code) => { setLinkLoc(code); setStationKey((k) => k + 1); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+              extraActions={!isLocked && (
+                <button onClick={() => void addNeeded()} disabled={addingNeeded} title="เติมวัตถุดิบทุกตัวที่ใบสั่งผลิตต้องใช้ เข้ารอบนับนี้ทีเดียว — กดซ้ำได้ ไม่เพิ่มซ้ำ"
+                  className="h-8 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
+                  {addingNeeded ? "กำลังเติม…" : "＋ เติมวัตถุดิบที่ใบสั่งผลิตใช้"}
                 </button>
-                <span className="flex-1" />
-                {!isLocked && (
-                  <button onClick={() => void addNeeded()} disabled={addingNeeded} title="เติมวัตถุดิบทุกตัวที่ใบสั่งผลิตต้องใช้ เข้ารอบนับนี้ทีเดียว — กดซ้ำได้ ไม่เพิ่มซ้ำ"
-                    className="h-9 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50">
-                    {addingNeeded ? "กำลังเติม…" : "＋ เติมวัตถุดิบที่ใบสั่งผลิตใช้"}
-                  </button>
-                )}
-                {!isLocked && canAdjust && (
-                  <button onClick={() => setConfirmApply(true)} disabled={diffCount === 0}
-                    className="h-9 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
-                    ยืนยันปรับตามนับ {diffCount > 0 && `(${diffCount})`}
-                  </button>
-                )}
-              </div>
-              {showSummary && (
-                <div className="overflow-x-auto border-t border-slate-100">
-                  <table className="w-full text-sm">
-                    <thead><tr className="bg-slate-50/50 text-[11px] text-slate-400">
-                      <th className="px-3 py-2 text-left font-medium">SKU</th>
-                      <th className="px-3 py-2 text-left font-medium">สินค้า</th>
-                      <th className="px-3 py-2 text-right font-medium">ยอดระบบ</th>
-                      <th className="px-3 py-2 text-right font-medium">นับรวม (ช่อง)</th>
-                      <th className="px-3 py-2 text-right font-medium">ผลต่าง</th>
-                    </tr></thead>
-                    <tbody>
-                      {perSku.map((r) => {
-                        const d = r.counted == null ? null : r.counted - r.system;
-                        const isNew = r.key.startsWith("new:");
-                        return (
-                          <tr key={r.key} className="border-t border-slate-50">
-                            <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{r.sku}</td>
-                            <td className="px-3 py-1.5">{r.name}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums text-slate-600">{isNew ? "—" : fmt(r.system)}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums">{r.counted == null ? <span className="text-slate-300">ยังไม่นับ</span> : <>{fmt(r.counted)} <span className="text-[11px] text-slate-400">({r.bins})</span></>}</td>
-                            <td className={`px-3 py-1.5 text-right font-mono text-xs tabular-nums ${d == null || isNew ? "text-slate-300" : d === 0 ? "text-slate-400" : d > 0 ? "text-emerald-600" : "text-red-600"}`}>
-                              {d == null || isNew ? "—" : d > 0 ? `+${fmt(d)}` : fmt(d)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                  <p className="px-3 py-2 text-[11px] text-slate-400">สินค้าใหม่ที่ยังไม่มี SKU ไม่ถูกปรับยอด จนกว่าจะเชื่อมกับ SKU จริง · ตัวที่ยังไม่นับไม่ถูกปรับ</p>
-                </div>
-              )}
-            </div>
+              )} />
           </>
         )}
       </div>
-
-      <ConfirmDialog open={confirmApply} onClose={() => setConfirmApply(false)} onConfirm={applyCount} loading={applying}
-        title="ยืนยันปรับสต๊อกตามที่นับ?"
-        message={`ระบบจะรวมยอดทุกช่องต่อ SKU แล้วปรับให้ตรง เฉพาะ ${diffCount} รายการที่ต่างจากระบบ · สร้างประวัติการปรับ (ย้อนกลับได้ด้วยการปรับใหม่)`}
-        confirmText="ยืนยันปรับ" variant="default" />
 
       <ConfirmDialog open={cancelTarget !== null} onClose={() => { if (!statusBusy) setCancelTarget(null); }} loading={statusBusy}
         onConfirm={() => { if (cancelTarget) void setSessionStatus(cancelTarget, "cancel"); }}

@@ -15,6 +15,7 @@ import { recordWorkerRun } from "@/lib/ai-office-runs";
 import { loadOnlineStock } from "@/lib/online-stock-server";
 import { shopStockQty } from "@/lib/dead-stock";
 import { STOCK_DAILY_TABLE } from "@/lib/reorder-server";
+import { notifyStaleCounts } from "@/lib/stock-count-round-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -37,6 +38,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: true, dry: true, today, today_rows: todayRows ?? 0, first_date: (first as { snap_date: string }[] | null)?.[0]?.snap_date ?? null, error: null },
       { headers: { "Cache-Control": "no-store" } });
   }
+
+  // พ่วง: เตือนรอบนับสต๊อกที่เปิดค้างเกิน 7 วัน (กระดิ่งกลาง · วันละครั้งต่อรอบ · lib/stock-count-round-server) — พังก็ไม่กระทบการจดสต๊อก
+  await notifyStaleCounts(admin).catch((e) => console.error("[cron/stock-daily] stale counts", e));
 
   try {
     const stock = await loadOnlineStock(admin);
