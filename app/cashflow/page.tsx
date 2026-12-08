@@ -35,6 +35,7 @@ import { CashflowTodo, type CashflowTab } from "@/components/cashflow/todo-list"
 import { CashflowPartyTab } from "@/components/cashflow/party-tab";
 import { CashflowDebtTab, NEW_DEBT, summarizeDebts, type NewDebtKey } from "@/components/cashflow/debt-tab";
 import { CashflowAlertSettings } from "@/components/cashflow/alert-settings";
+import { CashSourcesPanel } from "@/components/cashflow/cash-sources-panel";
 import { DEFAULT_CASHFLOW_SETTINGS, type CashflowSettings } from "@/lib/cashflow-settings";
 import { apiFetch } from "@/lib/api";
 import { formatDate } from "@/lib/date";
@@ -52,7 +53,6 @@ import type { ManualItem } from "@/app/api/cashflow/manual-items/route";
 import type { AssignResult } from "@/app/api/cashflow/assign-company/route";
 import type { DebtItem } from "@/app/api/bank-debts/route";
 
-const ALL_SOURCES = Object.keys(CASHFLOW_SOURCE) as CashflowSource[];
 const RANGES = [
   { days: 30,  label: "30 วัน" },
   { days: 90,  label: "3 เดือน" },
@@ -183,7 +183,11 @@ export default function CashflowPage() {
   const debtSum = useMemo(() => summarizeDebts(myDebts), [myDebts]);
 
   // ---- กรองตามแหล่งที่ผู้ใช้เปิดไว้ + บริษัท แล้วคำนวณเส้นเงินคงเหลือ ----
-  const offSet = useMemo(() => new Set(prefs.off), [prefs.off]);
+  // ที่มาของเงินที่ไม่นับ — เลือกที่ ตั้งค่า › ที่มาของเงินเข้า-ออก (ชุดเดียวทั้งกลุ่ม · เซิร์ฟเวอร์กรองให้แล้ว) · prefs.off ต่อเครื่องเลิกใช้ 2026-12-08
+  const offSet = useMemo(
+    () => new Set((data?.meta.sources ?? []).filter((s) => s.state !== "counted" && !s.waiting).map((s) => s.id as CashflowSource)),
+    [data],
+  );
   const sourceEvents = useMemo(
     () => (data?.events ?? []).filter((e) => !offSet.has(e.source)),
     [data, offSet],
@@ -1025,27 +1029,8 @@ function SettingsPanel({
           {/* ---- รายการที่กรอกเอง ---- */}
           <ManualItemsSection canManage={canManage} companies={companies} onChanged={onSaved} />
 
-          {/* ---- แหล่งที่นับ ---- */}
-          <section>
-            <div className="flex items-center gap-2 mb-1">
-              <h3 className="font-semibold text-slate-800">นับแหล่งไหนบ้าง</h3>
-              <InfoHint>ปิดแหล่งที่ไม่อยากนับชั่วคราว (เช่น ดูเฉพาะเงินธุรกิจไม่รวมเงินกู้) · จำไว้เฉพาะเครื่องของคุณ · การ์ดสรุป กราฟ และทุกแท็บเปลี่ยนตาม</InfoHint>
-            </div>
-            <div className="flex items-center gap-2 mt-2 flex-wrap">
-              {ALL_SOURCES.map((s) => {
-                const meta = CASHFLOW_SOURCE[s];
-                const on = !prefs.off.includes(s);
-                return (
-                  <button key={s} type="button"
-                          onClick={() => onPrefsChange({ ...prefs, off: on ? [...prefs.off, s] : prefs.off.filter((x) => x !== s) })}
-                          className={`h-8 px-3 text-xs rounded-full border transition-colors ${on ? "text-white" : "bg-white text-slate-400 border-slate-200"}`}
-                          style={on ? { background: meta.color, borderColor: meta.color } : undefined}>
-                    <Icon value={meta.icon} /> {meta.label}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          {/* ---- ที่มาของเงินเข้า-ออก (ชุดเดียวทั้งกลุ่ม · components/cashflow/cash-sources-panel) ---- */}
+          <CashSourcesPanel canManage={canManage} query={prefs} onChanged={onSaved} />
         </div>
       </div>
 

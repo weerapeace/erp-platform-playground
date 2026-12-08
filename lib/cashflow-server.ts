@@ -15,6 +15,11 @@ import {
   type CashflowEvent,
 } from "@/lib/cashflow";
 import type { CompanyRef } from "@/lib/company-filter";
+import { toTHB, type Currency } from "@/lib/subscriptions";
+import {
+  BASE_SOURCES, SOURCE_MAP_KEY, SOURCE_REQUESTS_KEY, applySourceMap, buildSourceRows, cleanSourceMap, cleanSourceRequests,
+  renewalDatesBetween, shopOrderSources, type SourceRequest, type SourceRow,
+} from "@/lib/cashflow-sources";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -36,6 +41,10 @@ export type CashflowMeta = {
   /** บริษัทในกลุ่ม (เรียงตามทะเบียน) — ใช้ทำปุ่มสลับบริษัท + สีป้ายบนการ์ด */
   companies: CompanyRef[];
   warnings: CashflowWarning[];
+  /** ที่มาของเงินเข้า-ออก (หน้าตั้งค่า) — ยอดดิบในช่วงนี้ + ที่เลือก · events ข้างบนกรอง/กลับทิศตามนี้แล้ว (lib/cashflow-sources) */
+  sources: SourceRow[];
+  /** คำขอเพิ่มที่มาของเงินที่ยังรอคนทำระบบ */
+  sourceRequests: SourceRequest[];
 };
 
 export type CashflowApiData = { from: string; to: string; events: CashflowEvent[]; meta: CashflowMeta };
@@ -711,6 +720,87 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
     }
   }
 
+  // ------------------------------------------------------------
+  // 9) ค่าสมัครแอป (Subscription) — รอบต่ออายุของรายการงานที่ใช้อยู่ (สเปกการเงินข้อ 1.5)
+  //    แหล่งใหม่: ยังไม่เลือกที่ "ที่มาของเงินเข้า-ออก" = ไม่นับ (applySourceMap ด้านล่าง)
+  //    เริ่มนับจากวันนี้ — รอบก่อนหน้าตัดบัตรอัตโนมัติไปแล้ว ไม่ใช่ของค้างจ่าย
+  // ------------------------------------------------------------
+  const subMonthly = { total: 0 };
+  {
+    const [subRes, rateRes] = await Promise.all([
+      db.from("subscriptions")
+        .select("id, name, category, billing_cycle, cost, currency, billing_date, pending_cancel, card_statement_name, plan_name, updated_at")
+        .eq("active", true).eq("want_to_buy", false).neq("type", "personal")
+        .in("billing_cycle", ["monthly", "yearly"]).limit(1000),
+      db.from("app_settings").select("exchange_rate, eur_rate").eq("id", 1).maybeSingle(),
+    ]);
+    const rates = {
+      exchange_rate: num((rateRes.data as { exchange_rate?: unknown } | null)?.exchange_rate) || 32,
+      eur_rate: num((rateRes.data as { eur_rate?: unknown } | null)?.eur_rate) || 39,
+    };
+    const start = from > today ? from : today;
+    let noDate = 0;
+    for (const s of subRes.data ?? []) {
+      const thb = Math.round(toTHB(num(s.cost), (s.currency ?? "THB") as Currency, rates) * 100) / 100;
+      if (thb <= 0) continue;
+      subMonthly.total += s.billing_cycle === "yearly" ? thb / 12 : thb;
+      if (!s.billing_date) { noDate++; continue; }
+      const cycleLabel = s.billing_cycle === "yearly" ? "รายปี" : "รายเดือน";
+      for (const date of renewalDatesBetween(String(s.billing_date), String(s.billing_cycle), start, to)) {
+        events.push({
+          id: `subscription:${s.id}:${date}`,
+          date, direction: "out", source: "subscription", certainty: "expected",
+          ref: "Subscription",
+          party: String(s.name ?? "ค่าสมัครแอป"),
+          amount: thb,
+          dateConfident: true,
+          dateNote: `ต่ออายุ${cycleLabel} (ตัดบัตรอัตโนมัติ)`,
+          note: s.pending_cancel ? "กำลังยกเลิก — ยังโดนตัดจนกว่าจะยกเลิกจริง" : undefined,
+          href: "/subscriptions",
+          movable: false,
+          companyId: null,   // แอป Subscription ยังไม่มีช่องบริษัท → "ยังไม่ระบุ" (ห้ามเดา)
+          updatedAt: (s.updated_at as string | null) ?? null,
+          details: [
+            { label: "รอบ", value: cycleLabel, kind: "text" },
+            { label: "ราคา", value: `${num(s.cost)} ${s.currency ?? "THB"}`, kind: "text" },
+            ...(s.plan_name ? [{ label: "แพ็กเกจ", value: String(s.plan_name), kind: "text" as const }] : []),
+            ...(s.card_statement_name ? [{ label: "ชื่อในบิลบัตร", value: String(s.card_statement_name), kind: "text" as const }] : []),
+          ],
+          raw: { subscriptionId: String(s.id) },
+        });
+      }
+    }
+    if (noDate) {
+      warnings.push({ code: "subscription_no_date", message: `ค่าสมัครแอป ${noDate} รายการยังไม่ได้ใส่วันตัดบัตร — ไม่ถูกนับในกระแสเงินสด`, count: noDate, href: "/subscriptions" });
+    }
+  }
+
+  // ------------------------------------------------------------
+  // ที่มาของเงินเข้า-ออก — กรอง/กลับทิศตามที่เลือก (ชุดเดียวทั้งกลุ่ม · ทุกหน้าที่ใช้ loadCashflow ได้ยอดเดียวกัน)
+  // ------------------------------------------------------------
+  const [mapRes, reqRes] = await Promise.all([
+    db.from("china_app_settings").select("sval").eq("skey", SOURCE_MAP_KEY).maybeSingle(),
+    db.from("china_app_settings").select("sval").eq("skey", SOURCE_REQUESTS_KEY).maybeSingle(),
+  ]);
+  const sourceMap = cleanSourceMap((mapRes.data as { sval?: unknown } | null)?.sval);
+  const sourceRequests = cleanSourceRequests((reqRes.data as { sval?: unknown } | null)?.sval).filter((r) => r.status === "pending");
+  const sourceDefs = [
+    ...BASE_SOURCES,
+    ...shopOrderSources(allCompanies.filter((c) => c.active).map((c) => ({ id: c.ref.id, name: c.ref.name }))),
+  ];
+  const sources = buildSourceRows(sourceDefs, sourceMap, events, { subscription: { monthly: Math.round(subMonthly.total) } });
+  const counted = applySourceMap(events, sourceDefs, sourceMap);
+  events.length = 0;
+  events.push(...counted);
+  const pendingWrong = sources.filter((s) => s.state === "wrong_pending");
+  if (pendingWrong.length) {
+    warnings.push({
+      code: "source_wrong_direction",
+      message: `ที่มาของเงิน ${pendingWrong.length} แหล่งเลือกทิศตรงข้ามกับปกติและยังไม่ยืนยัน — ยังไม่นับ (${pendingWrong.map((s) => s.label).join(", ")})`,
+      count: pendingWrong.length, href: "/cashflow",
+    });
+  }
+
   events.sort((a, b) => (a.date === b.date ? b.amount - a.amount : a.date.localeCompare(b.date)));
 
   // ส่งออกบริษัทที่ใช้อยู่ + บริษัทที่ปิดไปแล้วแต่ยังมีเงินค้าง (ไม่งั้นรายการพวกนั้นจะหายจากทุกปุ่ม)
@@ -725,7 +815,7 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
     events,
     meta: {
       rmbRate, rmbRateSource, customerDefaultDays, supplierDefaultDays,
-      openingBalance, openingAsOf, openingAccounts, companies, warnings,
+      openingBalance, openingAsOf, openingAccounts, companies, warnings, sources, sourceRequests,
     },
   };
   return data;

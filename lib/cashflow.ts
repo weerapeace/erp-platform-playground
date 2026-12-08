@@ -37,6 +37,7 @@ export type CashflowSource =
   | "od_interest"     // ดอกเบี้ย OD (เงินออก)
   | "card"            // บัตรเครดิต / วงเงินหมุนเวียน — ยอดตามใบแจ้งยอด (เงินออก)
   | "china"           // โอนเงินจีน (เงินออก)
+  | "subscription"   // รอบต่ออายุค่าสมัครแอป /subscriptions (เงินออก) — แหล่งใหม่ ต้องเลือกที่ "ที่มาของเงินเข้า-ออก" ก่อนจึงนับ (lib/cashflow-sources)
   | "manual";         // รายการที่กรอกเอง — ค่าเช่า ค่าน้ำไฟ ภาษี ประกันสังคม (เข้าหรือออกก็ได้)
 
 export type CashflowEvent = {
@@ -110,6 +111,7 @@ export const CASHFLOW_SOURCE: Record<CashflowSource, { label: string; icon: stri
   card:           { label: "บัตร / หนี้อื่น", icon: "💳", color: "#9333EA", href: "/debt-cards" },
   china:          { label: "เงินจีน",     icon: "🇨🇳", color: "#DB2777", href: "/app/china-pay" },
   manual:         { label: "รายการประจำ", icon: "📌", color: "#0F766E", href: "/cashflow" },
+  subscription:   { label: "ค่าสมัครแอป", icon: "i:repeat", color: "#2563EB", href: "/subscriptions" },
 };
 
 /**
@@ -576,6 +578,7 @@ export function companyEditHint(source: CashflowSource): string {
     case "billing_note": return "ตามใบขายที่อยู่ในใบวางบิลอัตโนมัติ";
     case "payroll":      return "ตามงวดเงินเดือน";
     case "manual":       return "แก้ได้ที่ ⚙️ ตั้งค่า → รายจ่าย/รายรับประจำ";
+    case "subscription": return "แอป Subscription ยังไม่มีช่องบริษัท";
     default:             return "";
   }
 }
