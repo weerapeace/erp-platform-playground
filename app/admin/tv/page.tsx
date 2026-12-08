@@ -20,6 +20,7 @@ import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { TvHeadControls } from "@/components/tv-dashboard/head-controls";
 import { TvUrgentPanel, UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
+import { TvThemePicker, TvCustomThemeEditor, TvDecoPicker, TvCdStylePicker, TvLookPreview } from "@/components/tv-dashboard/theme-editor";
 import { AnnounceStylePicker, TvAnnouncePreview, announceStyleLabel } from "@/components/tv-dashboard/announce-style";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
@@ -28,6 +29,7 @@ import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
 import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, type TvAnnounceStyle, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, activeUrgent, urgentAnimOf, DEFAULT_URGENT_ANIM, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "announce" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
@@ -444,6 +446,10 @@ export default function TvAdminPage() {
                       <label className="flex items-center gap-2"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /><Icon value={dd.icon} size={18} /><span className="font-medium">{dd.label}</span></label>
                       <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
                       <div className="ml-auto flex items-center gap-2">
+                        <select value={p.theme ?? ""} onChange={(e) => upd({ theme: (e.target.value || undefined) as TvThemeKey | undefined })} title="ธีมของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                          <option value="">ธีม: ตามค่าหลัก</option>
+                          {([...TV_THEME_KEYS, "custom"] as TvThemeKey[]).map((k) => <option key={k} value={k}>ธีม: {themeLabel(k)}</option>)}
+                        </select>
                         <select value={p.anim ?? ""} onChange={(e) => upd({ anim: (e.target.value || undefined) as TvAnimMode | undefined })} title="แอนิเมชันของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
                           <option value="">แอนิเมชัน: ตามค่าหลัก</option>
                           {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>แอนิเมชัน: {TV_ANIM_LABEL[m]}</option>)}
@@ -467,16 +473,28 @@ export default function TvAdminPage() {
           {tab === "look" && (
             <div className="space-y-3">
               {gate("look", <>
-              <Section title="หน้าตา">
-                <div className="flex flex-wrap gap-2 text-sm">
-                  {([["digital", "ดิจิทัลมืด", "พื้นมืด เส้นฟ้า ตัวเลขแบบจอควบคุม"], ["classic", "ขาวแบบเดิม", "กล่องขาวบนพื้นเทา"]] as const).map(([k, label, hint]) => (
-                    <button key={k} type="button" onClick={() => setLook({ theme: k })}
-                      className={`rounded-xl border px-4 py-2 text-left ${draft.look.theme === k ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`}>
-                      <div className="font-medium">{label}</div><div className="text-xs text-slate-500">{hint}</div>
-                    </button>
-                  ))}
+              <div className="grid gap-3 xl:grid-cols-[1fr_auto]">
+                <div className="min-w-0 space-y-3">
+                  <Section title="ธีม" hint="ชุดสีเดียวกับแถบประกาศ · ขาวสะอาด / มืดทันสมัย = หน้าตาเดิมทุกอย่าง · ตั้งแยกแผนกได้ที่แท็บ รายการวน">
+                    <TvThemePicker value={draft.look.theme} custom={draft.look.custom} onChange={(theme) => setLook({ theme })} />
+                  </Section>
+                  {draft.look.theme === "custom" && (
+                    <Section title="ธีมแต่งเอง" hint="สี · ไล่เฉด · ลายพื้น · การ์ด · ฟอนต์ · มุมโค้ง · ภาพพื้นหลังของเรา">
+                      <TvCustomThemeEditor value={draft.look.custom} onChange={(custom) => setLook({ custom })} />
+                    </Section>
+                  )}
+                  <Section title="ลายตกแต่งการ์ด" hint="ตามธีม = ใช้ลายที่ธีมตั้งไว้">
+                    <TvDecoPicker value={draft.look.deco} onChange={(deco) => setLook({ deco })} />
+                  </Section>
+                  <Section title="แบบนับถอยหลังจอถัดไป" hint={draft.head.countdown ? "อยู่มุมขวาของหัวจอ" : "ปิดอยู่ — เปิดได้ที่ หัวจอกลาง ด้านล่าง"}>
+                    <TvCdStylePicker value={draft.look.cdStyle} onChange={(cdStyle) => setLook({ cdStyle })} disabled={!draft.head.countdown} />
+                  </Section>
                 </div>
-              </Section>
+                <div className="xl:sticky xl:top-2 xl:self-start">
+                  <div className="mb-1 text-xs font-medium text-slate-500">ตัวอย่างบนทีวี (เปลี่ยนตามที่เลือกทันที · ยังไม่บันทึก)</div>
+                  <TvLookPreview theme={draft.look.theme} custom={draft.look.custom} deco={draft.look.deco} cdStyle={draft.look.cdStyle} countdown={draft.head.on && draft.head.countdown} motion={draft.look.mode !== "off"} />
+                </div>
+              </div>
               <Section title="แอนิเมชัน (ค่าหลัก)" hint="ตั้งแยกจอได้ที่แท็บ รายการวน · ถ้ากล่องทีวีกระตุก ให้เลือก ประหยัดเครื่อง หรือ ปิด">
                 <div className="flex flex-wrap gap-2 text-sm">
                   {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => (
