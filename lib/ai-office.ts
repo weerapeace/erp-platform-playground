@@ -434,6 +434,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/cashflow-alert/route.ts"],
   },
   {
+    id: "debt-due", zone: "finance", kind: "auto", icon: "🏦",
+    title: "ผู้เตือนหนี้ครบกำหนด", titleEn: "Debt due reminder",
+    does: "เตือนก่อนหนี้ครบกำหนด 7 วัน · 1 วัน · วันครบ และเตือนซ้ำทุกสัปดาห์ถ้าเลยแล้ว",
+    trigger: `${DAILY} 08:10`, cron: "/api/cron/debt-due", everyHours: 24,
+    can: ["อ่านงวดผ่อน / ใบแจ้งยอดบัตร / วันต่ออายุ OD", "ส่งแจ้งเตือนในระบบ (LINE เฉพาะเมื่อเปิดในศูนย์ LINE)"], cannot: ["จ่ายเงิน", "แก้ยอดหนี้"],
+    source: "บันทึกรอบล่าสุด + แจ้งเตือน debt.due_soon", href: "/bank-debts",
+    files: ["app/api/cron/debt-due/route.ts", "lib/debt-reminders.ts"],
+  },
+  {
     id: "subscriptions", zone: "finance", kind: "auto", icon: "🗓️",
     title: "ผู้เตือนต่ออายุบริการ", titleEn: "Renewal reminder",
     does: "เตือนก่อนถึงวันต่ออายุบริการรายเดือน/รายปี",

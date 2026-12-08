@@ -116,6 +116,7 @@ export const LINE_SYSTEMS: LineSystemDef[] = [
     key: "system", label: "ระบบ / แอดมิน", icon: "⚙️", slots: [],
     events: [
       { key: "subscription_renewal", label: "บริการใกล้ต่ออายุ (ทุกเช้า 08:00)", slot: "main", icon: "⏰" },
+      { key: "debt_due", label: "หนี้ครบกำหนด 7/1/0 วัน + ซ้ำทุกสัปดาห์ถ้าเลย (ทุกเช้า 08:10 · ตั้งต้นปิด เพราะมีตัวเลขหนี้)", slot: "main", icon: "🏦" },
       { key: "platform_connection_expiring", label: "สิทธิ์เชื่อมร้าน Lazada/Shopee ใกล้หมด · ต่ออายุไม่สำเร็จ (ทุกเช้า 07:30)", slot: "main", icon: "🔑" },
     ],
   },
