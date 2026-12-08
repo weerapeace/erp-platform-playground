@@ -97,7 +97,7 @@ export function TvLookSettings(p: TvLookSettingsProps) {
 
       {gate("look", <>
         <Sec title="1. ธีมจอ" hint="เลือกได้ 10 แบบ · เปลี่ยนแล้วดูที่ตัวอย่างด้านบน">
-          <div className="grid gap-3 px-[18px] py-4" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))" }}>
+          <div className="grid gap-3 px-[18px] py-4" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(200px,calc(50% - 6px)),1fr))" }}>
             {themeKeys.map((k) => {
               const s = seedOf(k, look.custom);
               const label = k === "custom" ? "ธีมแต่งเอง" : TV_THEMES[k].label;
