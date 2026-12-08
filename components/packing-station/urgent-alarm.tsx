@@ -4,7 +4,7 @@
  * 🔔 ป๊อปเตือน "งานส่งด่วน" (เจ้าของเลือก 2026-12-01 แบบตัวอย่าง + ข้อเสนอ 1, 2, 3, 6)
  *   ติดที่เชลล์แอปเดี่ยว /app/<key> (ชั้นนอก iframe) → เด้งได้ไม่ว่าอยู่เมนูไหนในแอป · เด้งเฉพาะแอปที่ตั้งไว้ (ค่าเริ่ม = แพ็คกิ้ง)
  *   ถามงานด่วนทุก 30 วิ → มีใบที่ยังไม่มีคนรับทราบ = ป๊อปค้าง + เสียง "งานส่งด่วนเข้า" ดังซ้ำทุก N วิ + ขอบจอกะพริบแดง (ข้อ 3)
- *   กด "รับทราบ" เครื่องเดียว → บันทึกในระบบ หายทุกเครื่อง (ข้อ 1) · แจ้งผลมีปุ่ม "ย้อนกลับ" (ยกเลิกรับทราบ)
+ *   กด "รับทราบ" → จำเฉพาะบัญชีที่กด (คนอื่นที่ยังไม่กดยังเด้ง · เจ้าของสั่ง 2026-12-08) · แจ้งผลมีปุ่ม "ย้อนกลับ" (ยกเลิกรับทราบ)
  *   เบราว์เซอร์ไม่ให้เว็บมีเสียงจนกว่าจะแตะจอ → แถบ "แตะเพื่อเปิดเสียงเตือน" ค้างจนกว่าจะเปิดเสียงได้ (ข้อ 2)
  *     (แตะในหน้าเมนูด้านใน = กรอบ iframe ไม่นับ ต้องแตะแถบนี้/ชั้นนอก 1 ครั้ง)
  *   กติกา lib/packing-urgent · API /api/packing/urgent · เสียงตั้งที่ ⚙️ สถานีแพ็ค › เสียงตอบรับ (แถว "งานส่งด่วนเข้า")
@@ -98,7 +98,7 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
     setBusy(false);
     if (!res.ok) { toast.error(res.error ?? t("บันทึกไม่สำเร็จ", "Couldn't save — try again")); return; }
     setOrders([]);
-    toast.undo(t(`รับทราบงานด่วน ${ids.length} ใบแล้ว — หายจากทุกเครื่อง`, `Got ${ids.length} urgent order(s) — cleared on all devices`), async () => {
+    toast.undo(t(`รับทราบงานด่วน ${ids.length} ใบแล้ว — เงียบเฉพาะบัญชีคุณ คนอื่นที่ยังไม่กดยังเด้งอยู่`, `Got ${ids.length} urgent order(s) — silenced for your account only; others still get the alert`), async () => {
       const u = await setUrgentAck("unack", ids);
       if (!u.ok) toast.error(u.error ?? t("ย้อนกลับไม่สำเร็จ", "Couldn't undo"));
       void refresh();
@@ -122,7 +122,7 @@ export function UrgentOrderAlarm({ appKey }: { appKey: string }) {
       )}
       <ERPModal open={ringing} onClose={() => { /* ปิดไม่ได้จนกว่าจะกดรับทราบ (เจ้าของสั่ง: ค้างจนมีคนรับ) */ }}
         closeOnBackdrop={false} size="md" draggable={false} resizable={false} defaultExpanded={false}
-        title={both(`งานส่งด่วนเข้า ${orders.length} ใบ`, `Urgent order${orders.length > 1 ? "s" : ""} in: ${orders.length}`)} description={both(`เสียงดังซ้ำทุก ${cfg.repeatSec} วิ จนกว่าจะกดรับทราบ — กดเครื่องเดียว หายทุกเครื่อง`, `Sound repeats every ${cfg.repeatSec} s until someone presses Got it — one device clears all`)}
+        title={both(`งานส่งด่วนเข้า ${orders.length} ใบ`, `Urgent order${orders.length > 1 ? "s" : ""} in: ${orders.length}`)} description={both(`เสียงดังซ้ำทุก ${cfg.repeatSec} วิ จนกว่าคุณจะกดรับทราบ — เงียบเฉพาะบัญชีคุณ`, `Sound repeats every ${cfg.repeatSec} s until you press Got it — silences your account only`)}
         footer={(
           <div className="flex w-full flex-wrap gap-2">
             <button type="button" onClick={openOrders} className="h-11 flex-1 rounded-lg border border-slate-300 px-4 text-sm font-medium text-slate-700 hover:bg-slate-50">{both("ดูออเดอร์", "View orders")}</button>

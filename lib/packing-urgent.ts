@@ -2,7 +2,7 @@
  * 🔔 กติกาเตือน "งานส่งด่วน" ในแอปแพ็คกิ้ง (ไม่มี UI · ทดสอบได้) — เจ้าของเลือก 2026-12-01 แบบตัวอย่าง + ข้อเสนอ 1, 2, 3, 6
  *   งานส่งด่วน = ขนส่ง Instant (isAlarmCarrier · เจ้าของสั่ง 2026-12-01 เอาแค่ Instant — Express/Same day ไม่เด้ง)
  *     + ยังต้องแพ็ค (status new/confirmed · packed_at ว่าง) + จ่ายแล้ว + ไม่ใช่ยอดขายจากเมล + สั่งภายใน URGENT_LOOKBACK_HOURS
- *     + ยังไม่มีใครกดรับทราบ (platform_orders.urgent_ack_at ว่าง — กดเครื่องเดียว หายทุกเครื่อง)
+ *     + บัญชีนี้ยังไม่กดรับทราบ (ตาราง platform_order_urgent_acks — รับทราบเฉพาะคน · คนอื่นที่ยังไม่กดยังเด้ง · เจ้าของสั่ง 2026-12-08)
  *   เสียง = ชุดเสียงสถานีแพ็ค key "urgent" (lib/packing-sound · หัวหน้าอัป/อัดเองได้) ดังซ้ำทุก repeatSec จนกว่าจะกดรับทราบ
  *   ค่าตั้ง (ใช้ร่วมทุกเครื่อง) = ui_config URGENT_ALERT_CONFIG_KEY · แอปที่เตือน = appKeys (ค่าเริ่ม = แอปแพ็คกิ้ง)
  *   API: /api/packing/urgent · ป๊อป: components/packing-station/urgent-alarm.tsx (ติดที่เชลล์แอปเดี่ยว /app/<key>)

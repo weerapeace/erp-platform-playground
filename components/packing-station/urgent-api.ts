@@ -10,6 +10,8 @@ export type UrgentOrder = {
   platform: string | null; platform_code: string | null; brand: string | null;
   items: { sku_code: string | null; name: string | null; qty: number }[]; item_count: number; qty_total: number;
   ack_at: string | null; ack_by_name: string | null;
+  /** รับทราบเฉพาะคน: ชื่อทุกคนที่กดแล้ว (ล่าสุดก่อน) · จำนวน · บัญชีนี้กดแล้วหรือยัง */
+  ack_names?: string[]; ack_count?: number; me_acked?: boolean;
 };
 export type UrgentResp = { config: UrgentAlertConfig; orders: UrgentOrder[]; acked: UrgentOrder[]; can_manage: boolean; error: string | null };
 

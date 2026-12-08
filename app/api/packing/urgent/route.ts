@@ -1,10 +1,10 @@
 /**
  * 🔔 เตือนงานส่งด่วนในแอปแพ็คกิ้ง — /api/packing/urgent   (กติกา lib/packing-urgent · ป๊อป components/packing-station/urgent-alarm)
  *
- * GET                       (packing.pack)   → { config, orders: [งานด่วนที่ยังไม่มีคนรับทราบ], acked: [รับทราบใน 12 ชม. ล่าสุด ≤10], can_manage }
+ * GET                       (packing.pack)   → { config, orders: [งานด่วนที่ "บัญชีนี้" ยังไม่รับทราบ], acked: [มีคนรับทราบใน 12 ชม. ≤10 + ชื่อทุกคน], can_manage }
  * POST { action: "ack" | "unack", ids: string[] }   (packing.pack)
- *        ack = บันทึกว่าใครรับทราบเมื่อไหร่ (platform_orders.urgent_ack_at/by) → ป๊อปหายทุกเครื่อง
- *        unack = ยกเลิกรับทราบ (กดพลาด) → ป๊อปกลับมา · audit platform_order.urgent_ack / urgent_unack
+ *        ack = บัญชีนี้รับทราบ (ตาราง platform_order_urgent_acks) → ป๊อปหายเฉพาะบัญชีนี้ · บัญชีอื่นที่ยังไม่กดยังเด้ง (เจ้าของสั่ง 2026-12-08)
+ *        unack = ยกเลิกรับทราบของตัวเอง (กดพลาด) → ป๊อปกลับมา · audit platform_order.urgent_ack / urgent_unack
  * PUT { enabled?, repeatSec?, appKeys? }            (packing.manage) → ค่าตั้งใช้ร่วมทุกเครื่อง (ui_config) · audit packing.urgent_config
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -24,8 +24,9 @@ const noStore = { "Cache-Control": "no-store" };
 type Admin = ReturnType<typeof supabaseAdmin>;
 type OrderRow = {
   id: string; order_no: string | null; external_order_id: string | null; carrier: string | null; ship_by_at: string | null; ordered_at: string | null;
-  platform_id: string | null; brand_id: string | null; urgent_ack_at: string | null; urgent_ack_by: string | null;
+  platform_id: string | null; brand_id: string | null;
 };
+type AckRow = { order_id: string; user_id: string; acked_at: string };
 
 async function whoAmI(request: Request, admin: Admin): Promise<{ id: string | null; name: string | null }> {
   try {
@@ -43,15 +44,15 @@ async function loadConfig(admin: Admin) {
 }
 
 const URGENT_OR = "carrier.ilike.*instant*";   // เฉพาะ Instant (isAlarmCarrier)
-const SELECT = "id, order_no, external_order_id, carrier, ship_by_at, ordered_at, platform_id, brand_id, urgent_ack_at, urgent_ack_by";
+const SELECT = "id, order_no, external_order_id, carrier, ship_by_at, ordered_at, platform_id, brand_id";
 
 /** ใส่ชื่อแพลตฟอร์ม/แบรนด์/สินค้า/คนรับทราบ ให้ป๊อปอ่านง่าย */
-async function decorate(admin: Admin, rows: OrderRow[]) {
+async function decorate(admin: Admin, rows: OrderRow[], acks: AckRow[], meId: string | null) {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const pfIds = [...new Set(rows.map((r) => r.platform_id).filter(Boolean))] as string[];
   const brIds = [...new Set(rows.map((r) => r.brand_id).filter(Boolean))] as string[];
-  const ackIds = [...new Set(rows.map((r) => r.urgent_ack_by).filter(Boolean))] as string[];
+  const ackIds = [...new Set(acks.map((a) => a.user_id))];
   const [items, pfs, brs, users] = await Promise.all([
     admin.from("platform_order_items").select("order_id, sku_code, name, qty").in("order_id", ids),
     pfIds.length ? admin.from("erp_platforms").select("id, code, name_th").in("id", pfIds) : Promise.resolve({ data: [] }),
@@ -67,14 +68,19 @@ async function decorate(admin: Admin, rows: OrderRow[]) {
     list.push({ sku_code: it.sku_code, name: it.name, qty: Number(it.qty) || 0 });
     byOrder.set(it.order_id, list);
   }
+  const acksOf = new Map<string, AckRow[]>();
+  for (const a of [...acks].sort((x, y) => (x.acked_at < y.acked_at ? 1 : -1))) acksOf.set(a.order_id, [...(acksOf.get(a.order_id) ?? []), a]);
   return rows.map((r) => {
+    const ra = acksOf.get(r.id) ?? [];
+    const names = ra.map((a) => us.get(a.user_id) ?? "ไม่ทราบชื่อ");
     const its = byOrder.get(r.id) ?? [];
     const p = r.platform_id ? pf.get(r.platform_id) : undefined;
     return {
       id: r.id, order_no: r.order_no || r.external_order_id, carrier: r.carrier, ship_by_at: r.ship_by_at, ordered_at: r.ordered_at,
       platform: p?.name_th || p?.code || null, platform_code: p?.code ?? null, brand: r.brand_id ? br.get(r.brand_id) ?? null : null,
       items: its.slice(0, 3), item_count: its.length, qty_total: its.reduce((s, x) => s + x.qty, 0),
-      ack_at: r.urgent_ack_at, ack_by_name: r.urgent_ack_by ? us.get(r.urgent_ack_by) ?? null : null,
+      ack_at: ra[0]?.acked_at ?? null, ack_by_name: names.length ? names.join(", ") : null, ack_names: names, ack_count: ra.length,
+      me_acked: !!meId && ra.some((a) => a.user_id === meId),
     };
   });
 }
@@ -90,13 +96,21 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     .or("source.is.null,source.neq.email")
     .or(`platform_status.is.null,platform_status.not.in.(${URGENT_SKIP_PLATFORM_STATUS.join(",")})`)
     .or(URGENT_OR);
-  const [open, acked] = await Promise.all([
-    base().is("urgent_ack_at", null).order("ordered_at", { ascending: true }).limit(50),
-    base().gte("urgent_ack_at", new Date(Date.now() - 12 * 3600_000).toISOString()).order("urgent_ack_at", { ascending: false }).limit(10),
-  ]);
-  if (open.error) return NextResponse.json({ orders: [], acked: [], config, error: t("โหลดงานด่วนไม่สำเร็จ", "Couldn't load urgent orders") }, { status: 500, headers: noStore });
-  const keep = (rows: unknown) => ((rows ?? []) as OrderRow[]).filter((r) => isAlarmCarrier(r.carrier));
-  const [orders, ackedList] = await Promise.all([decorate(admin, keep(open.data)), decorate(admin, keep(acked.data))]);
+  const [open, me] = await Promise.all([base().order("ordered_at", { ascending: true }).limit(200), whoAmI(request, admin)]);
+  const fail = () => NextResponse.json({ orders: [], acked: [], config, error: t("โหลดงานด่วนไม่สำเร็จ", "Couldn't load urgent orders") }, { status: 500, headers: noStore });
+  if (open.error) return fail();
+  const all = ((open.data ?? []) as OrderRow[]).filter((r) => isAlarmCarrier(r.carrier));
+  const ackRes = all.length ? await admin.from("platform_order_urgent_acks").select("order_id, user_id, acked_at").in("order_id", all.map((r) => r.id)) : { data: [], error: null };
+  if (ackRes.error) return fail();
+  const acks = (ackRes.data ?? []) as AckRow[];
+  // รับทราบเฉพาะคน: ป๊อปของบัญชีนี้ = ใบที่บัญชีนี้ยังไม่กด (ใบที่คนอื่นกดแล้วก็ยังเด้ง)
+  const mine = new Set(acks.filter((a) => a.user_id === me.id).map((a) => a.order_id));
+  const since12 = new Date(Date.now() - 12 * 3600_000).toISOString();
+  const lastAck = new Map<string, string>();
+  for (const a of acks) if (a.acked_at >= since12 && a.acked_at > (lastAck.get(a.order_id) ?? "")) lastAck.set(a.order_id, a.acked_at);
+  const openRows = all.filter((r) => !mine.has(r.id)).slice(0, 50);
+  const ackedRows = all.filter((r) => lastAck.has(r.id)).sort((x, y) => (lastAck.get(x.id)! < lastAck.get(y.id)! ? 1 : -1)).slice(0, 10);
+  const [orders, ackedList] = await Promise.all([decorate(admin, openRows, acks, me.id), decorate(admin, ackedRows, acks, me.id)]);
   return NextResponse.json({ config, orders, acked: ackedList, can_manage: await apiCan(request, "packing.manage"), error: null }, { headers: noStore });
 }
 
@@ -110,22 +124,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!action || !ids.length) return NextResponse.json({ error: t("ไม่มีออเดอร์ให้บันทึก", "No orders to save") }, { status: 400 });
 
   const me = await whoAmI(request, admin);
-  const { data: cur, error: e1 } = await admin.from("platform_orders").select("id, order_no, external_order_id, urgent_ack_at, urgent_ack_by").in("id", ids);
-  if (e1) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") }, { status: 500 });
-  const rows = (cur ?? []) as { id: string; order_no: string | null; external_order_id: string | null; urgent_ack_at: string | null; urgent_ack_by: string | null }[];
-  // ack: ข้ามใบที่มีคนรับไปแล้ว (เครื่องอื่นกดก่อน) · unack: เฉพาะใบที่รับทราบไว้
-  const target = rows.filter((r) => (action === "ack" ? !r.urgent_ack_at : !!r.urgent_ack_at));
+  if (!me.id) return NextResponse.json({ error: t("กรุณาเข้าสู่ระบบใหม่", "Please sign in again") }, { status: 401 });
+  const fail = () => NextResponse.json({ error: t("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") }, { status: 500 });
+  const [cur, myAcks] = await Promise.all([
+    admin.from("platform_orders").select("id, order_no, external_order_id").in("id", ids),
+    admin.from("platform_order_urgent_acks").select("order_id, acked_at").eq("user_id", me.id).in("order_id", ids),
+  ]);
+  if (cur.error || myAcks.error) return fail();
+  const rows = (cur.data ?? []) as { id: string; order_no: string | null; external_order_id: string | null }[];
+  const myAt = new Map(((myAcks.data ?? []) as { order_id: string; acked_at: string }[]).map((a) => [a.order_id, a.acked_at]));
+  // ack: เฉพาะใบที่บัญชีนี้ยังไม่กด · unack: เฉพาะใบที่บัญชีนี้กดไว้ (ไม่แตะของคนอื่น)
+  const target = rows.filter((r) => (action === "ack" ? !myAt.has(r.id) : myAt.has(r.id)));
   if (!target.length) return NextResponse.json({ ok: true, changed: 0, error: null });
   const now = new Date().toISOString();
-  const patch = action === "ack" ? { urgent_ack_at: now, urgent_ack_by: me.id } : { urgent_ack_at: null, urgent_ack_by: null };
-  const { error } = await admin.from("platform_orders").update(patch).in("id", target.map((r) => r.id));
-  if (error) return NextResponse.json({ error: t("บันทึกไม่สำเร็จ ลองใหม่", "Couldn't save — try again") }, { status: 500 });
+  const tIds = target.map((r) => r.id);
+  const { error } = action === "ack"
+    ? await admin.from("platform_order_urgent_acks").upsert(tIds.map((order_id) => ({ order_id, user_id: me.id, acked_at: now })), { onConflict: "order_id,user_id", ignoreDuplicates: true })
+    : await admin.from("platform_order_urgent_acks").delete().eq("user_id", me.id).in("order_id", tIds);
+  if (error) return fail();
   await Promise.all(target.map((r) => writeAudit(admin, {
     action: action === "ack" ? "platform_order.urgent_ack" : "platform_order.urgent_unack",
     entityType: "platform_orders", entityId: r.id, actorId: me.id, actorName: me.name,
     metadata: {
       order_no: r.order_no || r.external_order_id,
-      changes: auditDiff({ urgent_ack_at: r.urgent_ack_at }, { urgent_ack_at: action === "ack" ? now : null }),
+      changes: auditDiff({ my_urgent_ack_at: myAt.get(r.id) ?? null }, { my_urgent_ack_at: action === "ack" ? now : null }),
     },
   })));
   return NextResponse.json({ ok: true, changed: target.length, by: me.name, at: now, error: null });

@@ -68,7 +68,7 @@ export function UrgentAlertSettings() {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="flex items-center gap-1.5 text-sm font-medium text-slate-800"><Icon value="i:bell-ringing" className="text-rose-600" /> {t("เตือนงานส่งด่วน", "Urgent order alerts")}</p>
-          <p className="text-xs text-slate-500">{t("ออเดอร์ Instant (แพ็กใน 2 ชม.) ใหม่ → ป๊อปค้าง + เสียงดังซ้ำจนกดรับทราบ (กดเครื่องเดียว หายทุกเครื่อง) · ใช้ร่วมทุกเครื่อง", "New Instant order (pack within 2 hrs) → popup stays + sound repeats until acknowledged (ack on one device clears all) · Shared by all devices")}{canManage ? "" : t(" · หัวหน้าเป็นคนตั้ง", " · Set by a supervisor")}</p>
+          <p className="text-xs text-slate-500">{t("ออเดอร์ Instant (แพ็กใน 2 ชม.) ใหม่ → ป๊อปค้าง + เสียงดังซ้ำจนกดรับทราบ (รับทราบเฉพาะคน — ใครกดคนนั้นเงียบ คนอื่นที่ยังไม่กดยังเด้ง) · ใช้ร่วมทุกเครื่อง", "New Instant order (pack within 2 hrs) → popup stays + sound repeats until acknowledged (per person — only whoever presses it is silenced) · Shared by all devices")}{canManage ? "" : t(" · หัวหน้าเป็นคนตั้ง", " · Set by a supervisor")}</p>
         </div>
         <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
           <input type="checkbox" checked={cfg.enabled} disabled={!canManage} onChange={(e) => void save({ enabled: e.target.checked })} className="h-4 w-4" /> {t("เปิดเตือน", "Alerts on")}
@@ -107,8 +107,10 @@ export function UrgentAlertSettings() {
               {acked.map((o) => (
                 <li key={o.id} className="flex flex-wrap items-center gap-2 py-1.5 text-xs">
                   <span className="min-w-0 flex-1 truncate text-slate-700">{o.platform ?? ""} · {o.order_no ?? "—"}</span>
-                  <span className="text-slate-500">{o.ack_by_name ?? t("ไม่ทราบชื่อ", "Unknown")} · {fmtTime(o.ack_at, lang)}</span>
-                  <button type="button" onClick={() => void unack(o)} className="rounded border border-slate-200 px-2 py-0.5 text-slate-600 hover:bg-slate-50">{t("ยกเลิกรับทราบ", "Undo acknowledge")}</button>
+                  <span className="text-slate-500" title={(o.ack_names ?? []).join(", ")}>{(o.ack_count ?? 0) > 1 ? t(`รับทราบแล้ว ${o.ack_count} คน: `, `${o.ack_count} acknowledged: `) : ""}{o.ack_by_name ?? t("ไม่ทราบชื่อ", "Unknown")} · {fmtTime(o.ack_at, lang)}</span>
+                  {o.me_acked
+                    ? <button type="button" onClick={() => void unack(o)} className="rounded border border-slate-200 px-2 py-0.5 text-slate-600 hover:bg-slate-50">{t("ยกเลิกรับทราบของฉัน", "Undo my acknowledge")}</button>
+                    : <span className="rounded bg-rose-50 px-2 py-0.5 text-rose-700">{t("คุณยังไม่รับทราบ", "Not acknowledged by you")}</span>}
                 </li>
               ))}
             </ul>}
