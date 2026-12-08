@@ -42,6 +42,9 @@ import { TvPopCard, type TvPopItem } from "./overlays";
 import { playTvSound } from "./tv-sound";
 import { absoluteUrl } from "@/lib/app-url";
 import { TvPageLayer } from "./page-layer";
+import { TvCustomThemeEditor } from "./theme-editor";
+import { seedOf, themeLabel, type TvCustomTheme, type TvThemeKey } from "@/lib/tv-themes";
+import { TV_HO_MAX_COLORS, TV_HO_MAX_REFS, TV_HO_QUICK_COLORS, TV_HO_REF_PX, TV_HO_REFRESH, cleanHandoff, handoffHeader, handoffSpec, type TvHandoff } from "@/lib/tv-handoff";
 
 type Version = { id: string; version: number; layout: TvLayout; published_by: string | null; published_at: string; note: string | null };
 type LayoutInfo = { draft: TvLayout | null; published: TvLayout | null; version: number; published_at: string | null; published_by: string | null; versions: Version[] };
@@ -84,7 +87,11 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const [playing, setPlaying] = useState(false);
   const [remain, setRemain] = useState(0);
   const [pageAnim, setPageAnim] = useState(false);
+  /** แผงขวา "แต่งธีมเอง" · เพิ่งเผยแพร่ (ป้ายสถานะ "เผยแพร่แล้ว" จนกว่าจะแก้ต่อ) */
+  const [themePanel, setThemePanel] = useState(false);
+  const [justPublished, setJustPublished] = useState(false);
   const dirty = !same(layout, saved);
+  useEffect(() => { if (dirty) setJustPublished(false); }, [dirty]);
   const animDirty = !!tvSet && !!animDraft && JSON.stringify(tvSet) !== JSON.stringify(animDraft);
   const def = deptByKey(dept)!;
 
@@ -101,7 +108,9 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
   /** หน้าตาของจอนี้: ร่างค่าตั้ง (เห็นผลทันทีก่อนบันทึก) · กด ▶ = ขยับเหมือนทีวี · ไม่กด = นิ่ง */
   const own = animDraft?.playlist.find((p) => p.dept === dept);
-  const baseLook: TvLook = mergeLook(animDraft?.look ?? lookSet ?? DEFAULT_TV_LOOK, own?.look);
+  const mergedLook: TvLook = mergeLook(animDraft?.look ?? lookSet ?? DEFAULT_TV_LOOK, own?.look);
+  /** ธีมของจอนี้ = ธีมที่ตั้งเฉพาะแผนก (รายการวน) ถ้ามี · ไม่มี = ธีมทุกแผนก (เหมือน lookForDept ของทีวี) */
+  const baseLook: TvLook = own?.theme ? { ...mergedLook, theme: own.theme } : mergedLook;
   const shownLook = { ...lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off"), frozen: !playAnim };
   /** หัวจอกลาง: ชิ้นที่โชว์ (ร่างค่าตั้ง) + รายชื่อจอในรอบ (จอนี้อยู่ในรอบเสมอ ให้เห็นตำแหน่ง) */
   const head: TvHead = animDraft?.head ?? DEFAULT_TV_HEAD;
@@ -130,7 +139,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
   // ── โหลด layout + ข้อมูลจริงของแผนก ──
   const load = useCallback(async (d: DeptKey) => {
-    setLoadErr(null); setInfo(null);
+    setLoadErr(null); setInfo(null); setJustPublished(false);
     try {
       const [lr, fr] = await Promise.all([
         apiFetch(`/api/tv/layouts/${d}`, { cache: "no-store" }),
@@ -296,6 +305,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     toast.undo(`ลบหน้า "${pages[cp].name}" แล้ว`, () => { commit(before); goPage(cp); });
   };
   const pagePatch = (patch: Partial<TvPage>) => commit(patchPage(layout, cp, patch));
+  /** "การเปลี่ยนหน้า" (ดีไซน์ = ค่าเดียวทั้งจอ) → ตั้งให้ทุกหน้าของจอนี้พร้อมกัน */
+  const pageTransAll = (transition: TvPageTransition) => commit(pages.reduce((l, _, i) => patchPage(l, i, { transition }), layout));
   const pageMove = (dir: -1 | 1) => {
     const to = cp + dir;
     if (to < 0 || to >= pages.length) return;
@@ -370,7 +381,8 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     const j = await post({ action: "publish", note: note || null });
     if (!j) return;
     toast.success(`เผยแพร่แล้ว (เวอร์ชัน ${j.version})`);
-    void load(dept);
+    await load(dept);
+    setJustPublished(true);
   };
 
   const rollback = async (v: Version) => {
@@ -455,50 +467,86 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const draftDiffersFromTv = !same(saved, info.published);
   const cards = (summary?.cards ?? []).filter((c) => c.hasData);
 
+  // ── ป้ายสถานะ (ตามดีไซน์: ไม่มีการแก้ไข · มีการแก้ · บันทึกร่างแล้ว · เผยแพร่แล้ว) ──
+  const st: "dirty" | "saved" | "published" | "clean" = dirty ? "dirty" : justPublished ? "published" : draftDiffersFromTv ? "saved" : "clean";
+  const statusText = { dirty: "มีการแก้ · ยังไม่บันทึก", saved: "บันทึกร่างแล้ว · ยังไม่เผยแพร่", published: "เผยแพร่แล้ว · ทีวีเปลี่ยนใน 1 นาที", clean: "ไม่มีการแก้ไข" }[st];
+  const statusCls = { dirty: "bg-[#FEF3C7] text-[#92400E]", saved: "bg-[#DBEAFE] text-[#1E40AF]", published: "bg-[#DCFCE7] text-[#166534]", clean: "bg-[#F3F4F6] text-[#4B5563]" }[st];
+  const statusTitle = info.version ? `ทีวีใช้เวอร์ชัน ${info.version} · เผยแพร่ ${fmtTime(info.published_at)}` : "ยังไม่เคยเผยแพร่ (ทีวีใช้แม่แบบ)";
+  const canPublish = !busy && !blocking.length && (dirty || draftDiffersFromTv || info.version === 0);
+
+  // ── ธีมของจอนี้ (ชุดธีมกลาง lib/tv-themes · ตั้งต่อแผนกในรายการวน หรือ "ทุกแผนก") ──
+  const allTheme = !own?.theme;
+  const curTheme: TvThemeKey = own?.theme ?? animDraft?.look.theme ?? lookSet?.theme ?? "digital";
+  const setOwnTheme = (k: TvThemeKey | undefined) => {
+    if (!animDraft) return;
+    setAnimDraft({ ...animDraft, playlist: animDraft.playlist.map((p) => {
+      if (p.dept !== dept) return p;
+      const n = { ...p }; if (k) n.theme = k; else delete n.theme; return n;
+    }) });
+  };
+  const pickTheme = (k: TvThemeKey) => {
+    if (!animDraft) return;
+    if (allTheme) setAnimDraft({ ...animDraft, look: { ...animDraft.look, theme: k } });
+    else setOwnTheme(k);
+  };
+  const toggleAllTheme = () => {
+    if (!animDraft || !own) return;
+    if (allTheme) setOwnTheme(animDraft.look.theme);
+    else setAnimDraft({ ...animDraft, look: { ...animDraft.look, theme: own.theme ?? animDraft.look.theme }, playlist: animDraft.playlist.map((p) => { if (p.dept !== dept) return p; const n = { ...p }; delete n.theme; return n; }) });
+  };
+  const openThemePanel = () => { setThemePanel(true); setAnimPanel(false); setSel(null); };
+  const panelOpen = !!selected || animPanel || themePanel;
+
+  const extraMenu = [
+    { label: tvLook ? "กลับโหมดจัดวาง" : "ดูแบบทีวี (ซ่อนเส้นช่อง)", icon: "i:device-tv", onClick: () => setTvLook((v) => !v) },
+    { label: "ตั้งค่าแอนิเมชันจอนี้", icon: "i:adjustments", onClick: () => { setAnimPanel(true); setThemePanel(false); setSel(null); setPlayAnim(true); } },
+    { label: "ลองจอเด้ง", icon: "i:bell", onClick: tryPop },
+    { label: `ประวัติเวอร์ชัน (${info.versions.length})`, icon: "i:history", onClick: () => setShowVersions((v) => !v) },
+    { label: "ทำซ้ำ (Ctrl+Shift+Z)", icon: "i:arrow-forward-up", onClick: redo },
+    { label: "ใช้แม่แบบตั้งต้น", icon: "i:refresh", onClick: useTemplate },
+    ...DEPARTMENTS.filter((d) => d.key !== dept).map((d) => ({ label: `คัดลอกจาก "${d.label}"`, icon: "i:copy", onClick: () => void copyFrom(d.key) })),
+    { label: "ทิ้งร่าง (กลับเป็นแบบที่ทีวีเห็น)", icon: "i:trash", onClick: () => void discard(), danger: true },
+  ];
+
   return (
-    <div className="space-y-3">
-      {/* แถบบน: เลือกจอ + สถานะ + ปุ่ม */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3">
-        <select value={dept} onChange={(e) => void switchDept(e.target.value as DeptKey)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium">
-          {DEPARTMENTS.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
-        </select>
-        <span className={`rounded-full px-2.5 py-1 text-xs ${dirty ? "bg-amber-100 text-amber-900" : draftDiffersFromTv ? "bg-blue-100 text-blue-800" : "bg-emerald-100 text-emerald-800"}`}>
-          {dirty ? "ยังไม่บันทึก" : draftDiffersFromTv ? "บันทึกร่างแล้ว · ยังไม่เผยแพร่" : info.version ? `ทีวีเห็นแบบนี้ (เวอร์ชัน ${info.version})` : "ยังไม่เคยเผยแพร่ (ทีวีใช้แม่แบบ)"}
-        </span>
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+    <div className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-[#F6F7F9] text-[#111827] max-lg:pb-[72px]">
+      {/* ── แถบบน (ดีไซน์: ชื่อ + แท็บแผนก | สถานะ · ย้อนกลับ · ของกลางที่ใช้ · ดูแอนิเมชัน · บันทึกร่าง · เผยแพร่ขึ้นทีวี) ── */}
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-[#E5E7EB] bg-white px-4 py-3 lg:min-h-16 lg:px-6">
+        <div className="flex min-w-0 items-center gap-5 max-lg:w-full">
+          <h1 className="m-0 shrink-0 text-lg font-semibold">จัดจอทีวี</h1>
+          <span title={statusTitle} className={`rounded-full px-2.5 py-1 text-xs lg:hidden ${statusCls}`}>{statusText}</span>
+          <div className="ml-auto flex items-center gap-2 lg:hidden">
+            <IconBtn icon="i:arrow-back-up" label="ย้อนกลับ (Ctrl+Z)" onClick={undo} disabled={!past.length} />
+            <button type="button" onClick={() => void publish()} disabled={!canPublish} className="h-10 rounded-[10px] bg-[#2563EB] px-4 text-sm font-semibold text-white disabled:opacity-40">เผยแพร่</button>
+          </div>
+          <div className="min-w-0 max-lg:hidden">
+            <ScrollTabs ariaLabel="เลือกจอแผนก" activeKey={dept} onChange={(k) => void switchDept(k as DeptKey)} items={DEPARTMENTS.map((d) => ({ key: d.key, label: d.label }))} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 max-lg:hidden">
+          <span title={statusTitle} className={`rounded-full px-3 py-1.5 text-[13px] ${statusCls}`}>{statusText}</span>
           <IconBtn icon="i:arrow-back-up" label="ย้อนกลับ (Ctrl+Z)" onClick={undo} disabled={!past.length} />
-          <IconBtn icon="i:arrow-forward-up" label="ทำซ้ำ (Ctrl+Shift+Z)" onClick={redo} disabled={!future.length} />
-          <button type="button" onClick={() => setTvLook((v) => !v)} className={`rounded-lg border px-3 py-2 text-sm ${tvLook ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white"}`}>
-            <Icon value="i:device-tv" size={16} className="mr-1" />ดูแบบทีวี
+          <SharedPartsButton />
+          <button type="button" onClick={() => setPlayAnim((v) => !v)} title="ให้จอขยับเหมือนทีวีจริง (ยังลากวางได้)"
+            className={`h-10 rounded-[10px] border px-3.5 text-sm ${playAnim ? "border-[#2563EB] bg-[#EFF6FF] font-semibold text-[#1D4ED8]" : "border-[#E5E7EB] bg-white text-[#374151]"}`}>
+            {playAnim ? "หยุดแอนิเมชัน" : "ดูแอนิเมชัน"}
           </button>
-          <button type="button" onClick={() => setPlayAnim((v) => !v)} title="ให้จอขยับเหมือนทีวีจริง (ยังลากวางได้)" className={`rounded-lg border px-3 py-2 text-sm ${playAnim ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white"}`}>
-            <Icon value={playAnim ? "i:player-pause" : "i:player-play"} size={16} className="mr-1" />{playAnim ? "หยุดแอนิเมชัน" : "ดูแอนิเมชัน"}
-          </button>
-          <button type="button" onClick={() => { setAnimPanel((v) => !v); if (!animPanel) setPlayAnim(true); }} className={`rounded-lg border px-3 py-2 text-sm ${animPanel ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white"}`}>
-            <Icon value="i:adjustments" size={16} className="mr-1" />แอนิเมชัน{animDirty ? " •" : ""}
-          </button>
-          <button type="button" onClick={tryPop} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-            <Icon value="i:bell" size={16} className="mr-1" />ลองจอเด้ง
-          </button>
-          <Menu label="เพิ่มเติม" icon="i:settings" items={[
-            { label: "ใช้แม่แบบตั้งต้น", icon: "i:refresh", onClick: useTemplate },
-            ...DEPARTMENTS.filter((d) => d.key !== dept).map((d) => ({ label: `คัดลอกจาก "${d.label}"`, icon: "i:copy", onClick: () => void copyFrom(d.key) })),
-            { label: "ทิ้งร่าง (กลับเป็นแบบที่ทีวีเห็น)", icon: "i:trash", onClick: () => void discard(), danger: true },
-          ]} />
-          <button type="button" onClick={() => setShowVersions((v) => !v)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-            <Icon value="i:history" size={16} className="mr-1" />ประวัติ ({info.versions.length})
-          </button>
-          <SaveButton onSave={async () => { await saveDraft(); }} disabled={!dirty || busy} label="บันทึกร่าง" />
-          <button type="button" onClick={() => void publish()} disabled={busy || !!blocking.length || (!dirty && !draftDiffersFromTv && info.version > 0)}
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+          <Menu label="เพิ่มเติม" icon="i:settings" items={extraMenu} />
+          <SaveButton onSave={async () => { await saveDraft(); }} disabled={!dirty || busy} label="บันทึกร่าง" variant="subtle" noIcon className="h-10 rounded-[10px] px-3.5" />
+          <button type="button" onClick={() => void publish()} disabled={!canPublish} className="h-10 rounded-[10px] bg-[#2563EB] px-[18px] text-sm font-semibold text-white disabled:opacity-40">
             เผยแพร่ขึ้นทีวี
           </button>
+        </div>
+        <div className="w-full lg:hidden">
+          <ScrollTabs ariaLabel="เลือกจอแผนก" activeKey={dept} onChange={(k) => void switchDept(k as DeptKey)} items={DEPARTMENTS.map((d) => ({ key: d.key, label: d.label }))} />
         </div>
       </div>
 
       {showVersions && (
-        <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="mb-2 text-sm font-semibold text-slate-700">เวอร์ชันที่เคยเผยแพร่ (20 ล่าสุด)</div>
+        <div className="border-b border-[#E5E7EB] bg-white p-3">
+          <div className="mb-2 flex items-center text-sm font-semibold text-slate-700">เวอร์ชันที่เคยเผยแพร่ (20 ล่าสุด)
+            <button type="button" onClick={() => setShowVersions(false)} aria-label="ปิดประวัติ" className="ml-auto rounded-lg p-1 text-slate-500 hover:bg-slate-100"><Icon value="i:x" size={16} /></button>
+          </div>
           {!info.versions.length && <div className="text-sm text-slate-500">ยังไม่เคยเผยแพร่จอนี้</div>}
           <div className="divide-y divide-slate-100">
             {info.versions.map((v) => (
@@ -516,77 +564,125 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
         </div>
       )}
 
-      <div className="grid gap-3 lg:grid-cols-[180px_minmax(0,1fr)_340px]">
-        {/* คลังกล่อง */}
+      <div className="lg:flex lg:min-h-[760px]">
+        {/* ── ซ้าย: เพิ่มกล่อง (PC) ── */}
         {!tvLook && (
-          <div className="rounded-xl border border-slate-200 bg-white p-2 lg:self-start">
-            <div className="px-1 pb-1 text-xs font-semibold text-slate-500">กดเพื่อเพิ่มกล่อง</div>
-            <div className="grid grid-cols-3 gap-1.5 lg:grid-cols-1">
+          <div className="flex w-[220px] flex-none flex-col gap-3 border-r border-[#E5E7EB] bg-white px-4 py-5 max-lg:hidden">
+            <div className="text-[13px] font-semibold text-[#6B7280]">เพิ่มกล่อง · กดแล้วขึ้นบนจอ</div>
+            <div className="flex flex-col gap-1.5">
               {WIDGET_TYPES.map((t) => (
-                <button key={t} type="button" onClick={() => addWidget(t)} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-2 text-left text-xs hover:border-blue-400 hover:bg-blue-50 lg:text-sm">
-                  <Icon value={WIDGET_DEFS[t].icon} size={18} className="shrink-0 text-slate-500" />
+                <button key={t} type="button" onClick={() => addWidget(t)} className="flex items-center gap-2.5 rounded-[10px] border border-[#E5E7EB] bg-white px-3 py-2.5 text-left text-sm text-[#111827] hover:border-[#93C5FD] hover:bg-[#F8FBFF]">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Icon value={WIDGET_DEFS[t].icon} size={16} /></span>
                   <span className="truncate">{WIDGET_DEFS[t].label}</span>
                 </button>
               ))}
             </div>
+            <div className="mt-auto rounded-[10px] bg-[#F9FAFB] p-3 text-[13px] leading-relaxed text-[#6B7280]">คลิกกล่องบนจอเพื่อตั้งค่า<br />ลากกล่องเพื่อย้าย · ลากจุดน้ำเงินมุมขวาล่างเพื่อปรับขนาด หรือใช้ปุ่มลูกศรในแท็บ ตำแหน่ง</div>
           </div>
         )}
 
-        {/* จอ */}
-        <div className={`${tvLook ? "lg:col-span-3" : ""} min-w-0`}>
-          <PageBar pages={pages} cp={cp} counts={pages.map((_, i) => pageWidgets(layout, i).length)} rotate={layout.rotate !== false}
-            playing={playing} remain={remain} playlistSec={own?.seconds ?? 30} cycleSec={deptCycleSeconds(layout, own?.seconds ?? 30)}
-            onPick={goPage} onAdd={pageAdd} onDup={pageDup} onDel={() => void pageDel()} onMove={pageMove} onPatch={pagePatch}
-            onRotate={(on) => commit(setRotate(layout, on))} onPlay={togglePlay} />
-          <div className="overflow-hidden rounded-xl border border-slate-300 bg-slate-900 shadow-sm" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
-            <TvStage onScale={setScale}>
-              <TvLookProvider look={shownLook}>
-              <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
-                <TvLookStyles />
-                {shownLook.grid && <GridLayer />}
-                {head.on ? (
-                  <TvTopBar look={shownLook} head={head} brand={brand} now={now} cur={{ dept, label: def.label, icon: def.icon }}
-                    screens={rotation} nextIn={multiPage ? (playing ? remain : pages[cp].seconds) : own?.seconds ?? 30} updatedAt={summary?.generatedAt}
-                    page={multiPage ? { at: cp + 1, total: pages.length, name: pages[cp].name } : null} nextLabel={multiPage && cp + 1 < pages.length ? pages[cp + 1].name : null}
-                    ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
-                ) : (
-                  <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
-                    ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
-                )}
-                {!tvLook && !playAnim && !playing && <GridLines />}
-                <TvPageLayer pageKey={`${dept}|${cp}`} transition={pages[cp].transition} animate={playing && pageAnim}>
-                {shown.map((w) => {
-                  const live = drag?.id === w.id ? drag.cur : w;
-                  const isSel = sel === w.id && !tvLook;
+        {/* ── กลาง: จอ ── */}
+        <div className="flex min-w-0 flex-1 flex-col gap-3 p-3 lg:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#6B7280]">
+            <span className="flex items-center gap-3"><span>จอแผนก{def.label} · {TV_COLS}×{TV_ROWS} ช่อง</span></span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="whitespace-nowrap text-[#374151]">ธีม</span>
+              <div className="flex max-w-[300px] gap-1.5 overflow-x-auto p-0.5">
+                {THEME_DOTS.map((k) => {
+                  const seed = seedOf(k, animDraft?.look.custom);
+                  const on = k === curTheme;
                   return (
-                    <div key={w.id} style={cellBox(live)} onPointerDown={(e) => onPointerDown(e, w, "move")}
-                      className={`${tvLook ? "" : "cursor-move"} ${isSel ? (drag?.id === w.id && dragHits ? "outline outline-[8px] outline-red-500" : "outline outline-[8px] outline-blue-500") : ""} rounded-3xl`}>
-                      <div className="pointer-events-none h-full w-full"><TvWidgetBody w={live} summary={summary} now={now} /></div>
-                      {isSel && (
-                        <div onPointerDown={(e) => onPointerDown(e, w, "resize")} className="absolute -bottom-4 -right-4 h-14 w-14 cursor-nwse-resize rounded-full border-[6px] border-white bg-blue-500 shadow-lg" title="ลากเพื่อปรับขนาด" />
-                      )}
-                    </div>
+                    <button key={k} type="button" onClick={() => pickTheme(k)} disabled={!animDraft} aria-label={themeLabel(k)} title={themeLabel(k)} aria-pressed={on}
+                      className="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-clip-padding p-0"
+                      style={{ background: seed.bg, border: on ? "3px solid #2563EB" : "1px solid #D1D5DB" }}>
+                      <span className="block h-2.5 w-2.5 rounded-full" style={{ background: seed.accent }} />
+                    </button>
                   );
                 })}
-                {!shown.length && (
-                  <div className="absolute inset-0 flex items-center justify-center text-slate-500" style={{ top: HEAD_H, fontSize: 40 }}>{multiPage ? `"${pages[cp].name}" ยังว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม` : "จอว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม หรือ เพิ่มเติม › ใช้แม่แบบตั้งต้น"}</div>
-                )}
-                </TvPageLayer>
-                {shownLook.scan && <ScanLayer />}
-                {demoPop && (
-                  <div onPointerDown={(e) => { e.stopPropagation(); setDemoPop(null); }}>
-                    <TvPopCard item={demoPop} look={shownLook} qrUrl={shownLook.qr && demoPop.row?.href ? absoluteUrl(demoPop.row.href) : null} />
-                  </div>
-                )}
               </div>
-              </TvLookProvider>
-            </TvStage>
+              <button type="button" onClick={toggleAllTheme} disabled={!animDraft || !own} title={allTheme ? "ทุกแผนกใช้ธีมนี้ · กดเพื่อตั้งธีมเฉพาะจอนี้" : "ธีมนี้ใช้เฉพาะจอนี้ · กดเพื่อใช้กับทุกแผนก"}
+                className={`h-7 rounded-lg border px-2.5 text-xs ${allTheme ? "border-[#2563EB] bg-[#EFF6FF] font-semibold text-[#1D4ED8]" : "border-[#E5E7EB] bg-white text-[#374151]"}`}>ทุกแผนก</button>
+              <button type="button" onClick={openThemePanel} disabled={!animDraft} className="h-7 rounded-lg border border-dashed border-[#93C5FD] bg-[#F8FBFF] px-2.5 text-xs text-[#1D4ED8]">+ แต่งธีมเอง</button>
+            </span>
           </div>
-          {!tvLook && <p className="mt-1.5 text-xs text-slate-500">ลากกล่องเพื่อย้าย · ลากจุดน้ำเงินมุมขวาล่างเพื่อปรับขนาด · ลูกศร = ย้าย · Shift+ลูกศร = ขยาย/ย่อ · Delete = ลบ · มือถือ: แตะกล่องแล้วใช้ปุ่มลูกศรด้านล่าง</p>}
+          {animDirty && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[10px] bg-[#FEF3C7] px-3 py-2 text-[13px] text-[#92400E]">
+              ธีม/แอนิเมชันที่ลองอยู่ยังไม่บันทึก — บันทึกแล้วทีวีเปลี่ยนภายใน 1 นาที (ไม่ต้องกดเผยแพร่)
+              <span className="ml-auto flex gap-2">
+                <button type="button" onClick={() => setAnimDraft(tvSet)} className="h-8 rounded-lg border border-[#E5E7EB] bg-white px-3 text-[13px] text-[#374151]">คืนค่า</button>
+                <SaveButton onSave={async () => { await saveAnim(); }} label="บันทึกธีม" shortcut={false} />
+              </span>
+            </div>
+          )}
+
+          <PageBar pages={pages} cp={cp} counts={pages.map((_, i) => pageWidgets(layout, i).length)} rotate={layout.rotate !== false}
+            playing={playing} remain={remain} playlistSec={own?.seconds ?? 30} cycleSec={deptCycleSeconds(layout, own?.seconds ?? 30)}
+            onPick={goPage} onAdd={pageAdd} onDup={pageDup} onDel={() => void pageDel()} onMove={pageMove} onPatch={pagePatch} onTransAll={pageTransAll}
+            onRotate={(on) => commit(setRotate(layout, on))} onPlay={togglePlay}>
+            <div className="overflow-hidden rounded-[14px] border border-[#E5E7EB] bg-slate-900" onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}>
+              <TvStage onScale={setScale}>
+                <TvLookProvider look={shownLook}>
+                <div className="absolute inset-0 overflow-hidden" style={{ background: tvPageBg(shownLook) }} onPointerDown={() => setSel(null)}>
+                  <TvLookStyles />
+                  {shownLook.grid && <GridLayer />}
+                  {head.on ? (
+                    <TvTopBar look={shownLook} head={head} brand={brand} now={now} cur={{ dept, label: def.label, icon: def.icon }}
+                      screens={rotation} nextIn={multiPage ? (playing ? remain : pages[cp].seconds) : own?.seconds ?? 30} updatedAt={summary?.generatedAt}
+                      page={multiPage ? { at: cp + 1, total: pages.length, name: pages[cp].name } : null} nextLabel={multiPage && cp + 1 < pages.length ? pages[cp + 1].name : null}
+                      ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                  ) : (
+                    <TvHeader title={def.label} icon={def.icon} updatedAt={summary?.generatedAt} now={now}
+                      ticker={shownLook.ticker ? tickerTextOf(summary) : null} qr={shownLook.qr ? absoluteUrl(`/status/${dept}`) : null} />
+                  )}
+                  {!tvLook && !playAnim && !playing && <GridLines />}
+                  <TvPageLayer pageKey={`${dept}|${cp}`} transition={pages[cp].transition} animate={playing && pageAnim}>
+                  {shown.map((w) => {
+                    const live = drag?.id === w.id ? drag.cur : w;
+                    const isSel = sel === w.id && !tvLook;
+                    return (
+                      <div key={w.id} style={cellBox(live)} onPointerDown={(e) => onPointerDown(e, w, "move")}
+                        className={`${tvLook ? "" : "cursor-move"} ${isSel ? (drag?.id === w.id && dragHits ? "outline outline-[8px] outline-red-500" : "outline outline-[8px] outline-blue-500") : ""} rounded-3xl`}>
+                        <div className="pointer-events-none h-full w-full"><TvWidgetBody w={live} summary={summary} now={now} /></div>
+                        {isSel && (
+                          <div onPointerDown={(e) => onPointerDown(e, w, "resize")} className="absolute -bottom-4 -right-4 h-14 w-14 cursor-nwse-resize rounded-full border-[6px] border-white bg-blue-500 shadow-lg" title="ลากเพื่อปรับขนาด" />
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!shown.length && (
+                    <div className="absolute inset-0 flex items-center justify-center text-slate-500" style={{ top: HEAD_H, fontSize: 40 }}>{multiPage ? `"${pages[cp].name}" ยังว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม` : "จอว่าง — กดกล่องทางซ้ายเพื่อเพิ่ม หรือ เพิ่มเติม › ใช้แม่แบบตั้งต้น"}</div>
+                  )}
+                  </TvPageLayer>
+                  {shownLook.scan && <ScanLayer />}
+                  {demoPop && (
+                    <div onPointerDown={(e) => { e.stopPropagation(); setDemoPop(null); }}>
+                      <TvPopCard item={demoPop} look={shownLook} qrUrl={shownLook.qr && demoPop.row?.href ? absoluteUrl(demoPop.row.href) : null} />
+                    </div>
+                  )}
+                </div>
+                </TvLookProvider>
+              </TvStage>
+            </div>
+          </PageBar>
+
+          <div className="text-xs text-[#6B7280]">กล่องในจอ {shown.length} กล่อง · ลากกล่องเพื่อย้าย · ลากมุมเพื่อปรับขนาด · ลูกศร = ย้าย · Shift+ลูกศร = ขยาย/ย่อ · Delete = ลบ</div>
+
+          {/* มือถือ: เพิ่มกล่อง (แถวเลื่อนแนวนอน) */}
+          {!tvLook && (
+            <div className="lg:hidden">
+              <div className="mb-1.5 text-[13px] text-[#6B7280]">เพิ่มกล่อง</div>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {WIDGET_TYPES.map((t) => (
+                  <button key={t} type="button" onClick={() => addWidget(t)} className="h-10 flex-none whitespace-nowrap rounded-[10px] border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]">+ {WIDGET_DEFS[t].label}</button>
+                ))}
+              </div>
+              {!panelOpen && <div className="py-6 text-center text-[13px] leading-relaxed text-[#6B7280]">แตะกล่องบนจอเพื่อตั้งค่า<br />แผงตั้งค่าจะเลื่อนขึ้นจากด้านล่าง</div>}
+            </div>
+          )}
 
           {/* ปัญหา */}
           {problems.length > 0 && !tvLook && (
-            <div className="mt-2 space-y-1">
+            <div className="space-y-1">
               {problems.map((p, i) => (
                 <button key={i} type="button" onClick={() => { const w = layout.widgets.find((x) => x.id === p.id); if (w && pageOf(w) !== cp) goPage(pageOf(w)); setSel(p.id); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm ${p.blocking ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
                   <Icon value="i:alert-triangle" size={16} className="shrink-0" />{p.msg}{p.blocking && <span className="ml-auto text-xs">ต้องแก้ก่อนบันทึก</span>}
@@ -596,22 +692,25 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
           )}
         </div>
 
-        {/* แผงตั้งค่ากล่อง — PC: ข้างจอ (ติดตามตอนเลื่อน) · มือถือ: เลือกกล่องแล้วเด้งเป็นแผ่นล่างจอ */}
+        {/* ── ขวา: แผงตั้งค่า — PC: คอลัมน์ 340px · มือถือ: แผ่นเลื่อนขึ้นจากล่าง ── */}
         {!tvLook && (
-          <div className={`rounded-xl border border-slate-200 bg-white p-3 lg:sticky lg:top-3 lg:max-h-[calc(100vh-24px)] lg:self-start lg:overflow-y-auto ${
-            selected || animPanel ? "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[65vh] max-lg:overflow-y-auto max-lg:rounded-b-none max-lg:rounded-t-2xl max-lg:shadow-[0_-8px_30px_rgba(0,0,0,0.18)]" : ""}`}>
-            {(selected || animPanel) && <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-slate-300 lg:hidden" />}
-            {animPanel ? (
+          <div className={`flex w-full flex-col gap-4 bg-white p-5 lg:sticky lg:top-0 lg:max-h-screen lg:w-[340px] lg:flex-none lg:self-start lg:overflow-y-auto lg:border-l lg:border-[#E5E7EB] ${
+            panelOpen ? "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[65vh] max-lg:overflow-y-auto max-lg:rounded-t-2xl max-lg:shadow-[0_-8px_30px_rgba(0,0,0,0.18)]" : "max-lg:hidden"} lg:min-h-[760px]`}>
+            {panelOpen && <div className="mx-auto -mb-2 h-1.5 w-10 rounded-full bg-slate-300 lg:hidden" />}
+            {themePanel && animDraft ? (
+              <ThemePanel value={animDraft.look.custom} selected={curTheme === "custom"} dirty={animDirty}
+                onChange={(custom) => { setAnimDraft({ ...animDraft, look: { ...animDraft.look, custom } }); if (curTheme !== "custom") pickTheme("custom"); }}
+                onReset={() => setAnimDraft(tvSet)} onSave={saveAnim} onClose={() => setThemePanel(false)} />
+            ) : animPanel ? (
               <AnimPanel dept={dept} deptLabel={def.label} draft={animDraft} dirty={animDirty} onChange={setAnimDraft}
                 onReset={() => setAnimDraft(tvSet)} onSave={saveAnim} onClose={() => setAnimPanel(false)} />
             ) : !selected ? (
-              <div className="text-sm text-slate-500">
-                <div className="mb-1 font-semibold text-slate-700">ตั้งค่ากล่อง</div>
-                กดกล่องบนจอเพื่อแก้ชื่อ ข้อมูล สี และกฎสีแดง
-                <div className="mt-3 text-xs text-slate-400">ข้อมูลบนจอเป็นตัวเลขจริงตอนนี้ (ชุดเดียวกับหน้า /status และที่ทีวีเห็น)</div>
+              <div className="my-auto text-center text-sm leading-[1.7] text-[#6B7280]">
+                <div className="mx-auto mb-3 h-12 w-12 rounded-[14px] bg-[#F3F4F6]" />
+                เลือกกล่องบนจอ<br />หรือกด เพิ่มกล่อง ทางซ้าย
               </div>
             ) : (
-              <WidgetPanel key={selected.id} w={selected} dept={dept} cards={cards} summary={summary}
+              <WidgetPanel key={selected.id} w={selected} dept={dept} deptLabel={def.label} cards={cards} summary={summary} layout={layout}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
                 onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
                 pages={pages} onMovePage={(to) => widgetToPage(selected.id, to)}
@@ -619,6 +718,70 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
             )}
           </div>
         )}
+      </div>
+
+      {/* มือถือ: แถบล่าง บันทึกร่าง · เผยแพร่ขึ้นทีวี */}
+      <div className="fixed inset-x-0 bottom-0 z-30 flex gap-2 border-t border-[#E5E7EB] bg-white p-3 lg:hidden">
+        <SaveButton onSave={async () => { await saveDraft(); }} disabled={!dirty || busy} label="บันทึกร่าง" variant="subtle" noIcon shortcut={false} className="h-12 flex-1 rounded-[10px]" />
+        <button type="button" onClick={() => void publish()} disabled={!canPublish} className="h-12 flex-1 rounded-[10px] bg-[#2563EB] text-sm font-semibold text-white disabled:opacity-40">เผยแพร่ขึ้นทีวี</button>
+      </div>
+    </div>
+  );
+}
+
+/** ลำดับจุดธีมตามดีไซน์: ขาวสะอาด · มินิมอล · มืดทันสมัย · แฟนตาซี · นีออน · หนัง · วินเทจ · พิกซี่ · อวกาศ · แร็กนาร็อก · ธีมแต่งเอง */
+const THEME_DOTS: TvThemeKey[] = ["classic", "minimal", "digital", "fantasy", "neon", "leather", "vintage", "pixie", "space", "ragnarok", "custom"];
+
+/** ปุ่ม "ของกลางที่ใช้" — รายชื่อชิ้นส่วนกลางที่หน้านี้ประกอบขึ้นมา (ทะเบียนเต็ม = /admin/plugins) */
+const SHARED_PARTS: [string, string][] = [
+  ["ScrollTabs", "แท็บแผนก · แท็บหน้า · แท็บตั้งค่ากล่อง"],
+  ["StepInput", "วินาทีต่อหน้า · ขนาดกล่อง"],
+  ["SearchableSelect", "เลือกข้อมูล · ไอคอน · กรองหลายตัว"],
+  ["Popover", "เมนูเพิ่มเติม · คัดลอกไปจออื่น"],
+  ["ColorInput", "สีพื้น/ตัวหนังสือกล่อง · สีธีม (ส่งต่อ)"],
+  ["SaveButton", "บันทึกร่าง · บันทึกธีม (Ctrl+S)"],
+  ["Toast", "แจ้งผล + ปุ่มย้อนกลับ"],
+  ["askConfirm / askText", "ยืนยันลบหน้า · เผยแพร่ · ย้อนเวอร์ชัน"],
+  ["ชุดธีมกลาง (lib/tv-themes)", "จุดธีม · แต่งธีมเอง"],
+];
+function SharedPartsButton() {
+  return (
+    <Popover align="right" panelClassName="w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
+      trigger={(toggle) => (
+        <button type="button" onClick={toggle} className="h-10 rounded-[10px] border border-[#BBF7D0] bg-[#F0FDF4] px-3.5 text-sm text-[#166534]">ของกลางที่ใช้</button>
+      )}>
+      {() => (
+        <div className="space-y-2 text-sm">
+          <div className="font-semibold text-slate-800">ของกลางที่หน้านี้ใช้</div>
+          <div className="divide-y divide-slate-100">
+            {SHARED_PARTS.map(([n, use]) => (
+              <div key={n} className="py-1.5"><div className="font-medium text-slate-700">{n}</div><div className="text-xs text-slate-500">{use}</div></div>
+            ))}
+          </div>
+          <a href="/admin/plugins" className="block text-xs text-blue-700 underline">ดูทะเบียนของกลางทั้งหมด</a>
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** แผงขวา "แต่งธีมเอง" — ใช้ตัวแต่งธีมกลาง (theme-editor) · ค่าเดียวกับหน้า ตั้งค่าทีวี › หน้าตาจอ */
+function ThemePanel({ value, selected, dirty, onChange, onReset, onSave, onClose }: {
+  value: TvCustomTheme; selected: boolean; dirty: boolean;
+  onChange: (t: TvCustomTheme) => void; onReset: () => void; onSave: () => Promise<boolean>; onClose: () => void;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex items-start justify-between">
+        <div><div className="text-xs text-[#6B7280]">แต่งธีมจอ · เห็นผลบนจอทันที</div><div className="text-base font-semibold">ธีมของเรา</div></div>
+        <button type="button" aria-label="ปิดแผงแต่งธีม" onClick={onClose} className="h-8 w-8 rounded-lg bg-[#F3F4F6] text-base text-[#4B5563]">×</button>
+      </div>
+      {!selected && <div className="rounded-[10px] bg-[#F9FAFB] px-3 py-2 text-xs text-[#4B5563]">แก้ค่าแล้วจอนี้จะเปลี่ยนเป็น &quot;ธีมแต่งเอง&quot; ทันที</div>}
+      <TvCustomThemeEditor value={value} onChange={onChange} />
+      <div className="mt-auto flex items-center justify-end gap-2">
+        {dirty && <span className="mr-auto text-xs text-amber-700">ลองอยู่ ยังไม่บันทึก</span>}
+        <button type="button" disabled={!dirty} onClick={onReset} className="h-10 rounded-[10px] border border-[#E5E7EB] px-3 text-sm disabled:opacity-40">คืนค่า</button>
+        <SaveButton onSave={async () => { await onSave(); }} disabled={!dirty} label="บันทึกธีม" shortcut={false} />
       </div>
     </div>
   );
@@ -643,7 +806,7 @@ function Menu({ label, icon, items, up }: { label: string; icon: string; up?: bo
   return (
     <Popover align="right" panelClassName="w-64 rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
       trigger={(toggle) => (
-        <button type="button" onClick={toggle} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+        <button type="button" onClick={toggle} className="h-10 rounded-[10px] border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#374151]">
           <Icon value={icon} size={16} className="mr-1" />{label}
         </button>
       )}>
@@ -669,9 +832,11 @@ function Field({ label, children, hint }: { label: string; children: React.React
 
 /** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
  *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
-function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage }: {
+function WidgetPanel({ w, dept, deptLabel, layout, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose, pages, onMovePage }: {
   /** หลายหน้า: ย้ายกล่องไปหน้าอื่น */
   pages: TvPage[]; onMovePage: (pg: number) => void;
+  /** แท็บส่งต่อ: ชื่อแผนก + ทั้งจอ (ปุ่ม คัดลอกทั้งจอ) */
+  deptLabel: string; layout: TvLayout;
   w: TvWidget; dept: DeptKey; cards: { key: string; label: string; counts: { key: string; label: string }[] }[]; summary: DeptSummary | null;
   onPatch: (p: Partial<TvWidget>) => void; onNudge: (dx: number, dy: number, dw: number, dh: number) => void; onRemove: () => void; onDuplicate: () => void;
   onCopyTo: (d: DeptKey) => void; onClose: () => void;
@@ -680,7 +845,7 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
   const [title, setTitle] = useState(w.title ?? "");
   const [text, setText] = useState(w.text ?? "");
   const [imgs, setImgs] = useState((w.images ?? []).join("\n"));
-  const [tab, setTab] = useState<"data" | "look" | "pos">("data");   // แผงแบ่ง 3 แท็บ — ไม่ให้ยาวจนงง (เจ้าของสั่ง 2026-12-08)
+  const [tab, setTab] = useState<PanelTab>("data");   // แผง 4 แท็บ (ดีไซน์ล่าสุด: ข้อมูล · หน้าตา · ตำแหน่ง · ส่งต่อ)
   const card = cards.find((c) => c.key === w.card) ?? null;
   const statuses = (card ?? cards[0])?.counts ?? [];
   const brands = useMemo(() => {
@@ -695,15 +860,19 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
   const filterable = d.data;
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Icon value={d.icon} size={18} className="text-slate-500" />
-        <span className="font-semibold text-slate-800">{d.label}</span>
-        <span className="ml-auto text-xs text-slate-400">{w.w}×{w.h} ช่อง</span>
-        <button type="button" onClick={onClose} aria-label="ปิดแผงตั้งค่า" title="ปิด (Esc)" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><Icon value="i:x" size={18} /></button>
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs text-[#6B7280]">กำลังตั้งค่า · {d.label} {w.w}×{w.h} ช่อง</div>
+          <div className="truncate text-base font-semibold">{w.title || (w.type === "goal" ? goalTitle(w) : d.label)}</div>
+        </div>
+        <button type="button" onClick={onClose} aria-label="ปิดแผงตั้งค่า" title="ปิด (Esc)" className="h-8 w-8 flex-none rounded-lg bg-[#F3F4F6] text-base text-[#4B5563]">×</button>
       </div>
 
-      <ScrollTabs items={[{ key: "data", label: "ข้อมูล" }, { key: "look", label: "หน้าตา" }, { key: "pos", label: "ตำแหน่ง" }]} activeKey={tab} onChange={(k) => setTab(k as "data" | "look" | "pos")} />
+      <ScrollTabs items={PANEL_TABS.map(([key, label]) => ({ key, label }))} activeKey={tab} onChange={(k) => setTab(k as PanelTab)} />
+
+      <div className="min-h-0 flex-1 space-y-3">
+      {tab === "hand" && <HandoffTab w={w} dept={dept} deptLabel={deptLabel} layout={layout} pages={pages} cards={cards} onPatch={onPatch} />}
 
       {tab === "data" && (<>
       <Section title="ข้อมูล" icon="i:database">
@@ -903,13 +1072,168 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
             </select>
           </label>
         )}
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          คัดลอกกล่องนี้ไปร่างจออื่น
+          <Menu up label="เลือกจอ" icon="i:share" items={DEPARTMENTS.filter((x) => x.key !== dept).map((x) => ({ label: `ไปจอ "${x.label}"`, icon: x.icon || "i:device-tv", onClick: () => onCopyTo(x.key) }))} />
+        </div>
       </Section>
       )}
+      </div>
 
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={onDuplicate} className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"><Icon value="i:copy" size={14} className="mr-1" />ทำซ้ำ</button>
-        <Menu up label="คัดลอกไปจออื่น" icon="i:share" items={DEPARTMENTS.filter((x) => x.key !== dept).map((x) => ({ label: `ไปจอ "${x.label}"`, icon: x.icon || "i:device-tv", onClick: () => onCopyTo(x.key) }))} />
-        <button type="button" onClick={onRemove} className="flex-1 rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700"><Icon value="i:trash" size={14} className="mr-1" />ลบกล่อง</button>
+      <div className="mt-auto flex gap-2">
+        <button type="button" onClick={onDuplicate} className="h-10 flex-1 rounded-[10px] border border-[#E5E7EB] bg-white text-sm text-[#374151]">ทำสำเนา</button>
+        <button type="button" onClick={onRemove} className="h-10 flex-1 rounded-[10px] border border-[#FECACA] bg-white text-sm text-[#DC2626]">ลบกล่อง</button>
+      </div>
+    </div>
+  );
+}
+
+type PanelTab = "data" | "look" | "pos" | "hand";
+const PANEL_TABS: [PanelTab, string][] = [["data", "ข้อมูล"], ["look", "หน้าตา"], ["pos", "ตำแหน่ง"], ["hand", "ส่งต่อ"]];
+const WIDGET_KIND_LABEL = (t: TvWidgetType) => WIDGET_DEFS[t].label;
+
+/** ย่อรูปอ้างอิงเหลือด้านยาว TV_HO_REF_PX แล้วเป็น dataURL jpeg (ไม่ต้องอัปโหลด · เก็บในร่าง layout) */
+function shrinkRef(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const rd = new FileReader();
+    rd.onerror = () => reject(new Error("อ่านไฟล์ไม่ได้"));
+    rd.onload = () => {
+      const im = new Image();
+      im.onerror = () => reject(new Error("ไฟล์นี้ไม่ใช่รูป"));
+      im.onload = () => {
+        const k = TV_HO_REF_PX / Math.max(im.width, im.height, TV_HO_REF_PX);
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+        c.getContext("2d")?.drawImage(im, 0, 0, c.width, c.height);
+        resolve(c.toDataURL("image/jpeg", 0.7));
+      };
+      im.src = String(rd.result);
+    };
+    rd.readAsDataURL(file);
+  });
+}
+
+/** แท็บ "ส่งต่อ" (สเปก §2.4) — ข้อมูลมาจากไหน · ดีไซน์ที่อยากได้ · คำสั่งที่จะคัดลอก (Markdown) · ไม่กระทบจอจริง */
+function HandoffTab({ w, dept, deptLabel, layout, pages, cards, onPatch }: {
+  w: TvWidget; dept: DeptKey; deptLabel: string; layout: TvLayout; pages: TvPage[];
+  cards: { key: string; label: string }[]; onPatch: (p: Partial<TvWidget>) => void;
+}) {
+  const toast = useToast();
+  const ho: TvHandoff = w.ho ?? {};
+  const [table, setTable] = useState(ho.table ?? "");
+  const [filter, setFilter] = useState(ho.filter ?? "");
+  const [note, setNote] = useState(ho.note ?? "");
+  const [style, setStyle] = useState(ho.style ?? "");
+  const [pick, setPick] = useState("#2563eb");
+  const set =(p: Partial<TvHandoff>) => onPatch({ ho: cleanHandoff({ ...ho, ...p }) });
+  const blurSet = (k: "table" | "filter" | "note" | "style", v: string) => { if (v !== (ho[k] ?? "")) set({ [k]: v }); };
+  const srcOf = (x: TvWidget) => {
+    const dd = WIDGET_DEFS[x.type];
+    if (!dd.data) return null;
+    const c = x.card ? cards.find((k) => k.key === x.card) : null;
+    return c ? c.label : x.card ? x.card : x.type === "kpi" ? "ทั้งแผนก (รวมทุกหน้า)" : null;
+  };
+  const specOf = (x: TvWidget) => handoffSpec(x, { deptLabel, kindLabel: WIDGET_KIND_LABEL(x.type), sourceLabel: srcOf(x), usesData: WIDGET_DEFS[x.type].data, pageName: x.pg ? pages[x.pg]?.name : null });
+  const one = handoffHeader() + specOf(w);
+  const all = () => handoffHeader() + layout.widgets.map(specOf).join("\n\n");
+  const copy = async (text: string, msg: string) => {
+    try { await navigator.clipboard.writeText(text); toast.success(msg); }
+    catch { toast.warning("คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความในกล่องแล้วกดคัดลอกเอง"); }
+  };
+  const addRef = async (f: File | undefined) => {
+    if (!f) return;
+    if ((ho.refs ?? []).length >= TV_HO_MAX_REFS) { toast.warning(`แนบได้สูงสุด ${TV_HO_MAX_REFS} รูป`); return; }
+    try { const src = await shrinkRef(f); set({ refs: [...(ho.refs ?? []), { name: f.name.slice(0, 120), src }] }); }
+    catch (e) { toast.error((e as Error).message); }
+  };
+  const addColor = (c: string) => {
+    const cur = ho.colors ?? [];
+    if (cur.length >= TV_HO_MAX_COLORS) { toast.warning(`เลือกสีได้สูงสุด ${TV_HO_MAX_COLORS} สี`); return; }
+    if (!cur.includes(c.toLowerCase())) set({ colors: [...cur, c] });
+  };
+  const lbl = "flex flex-col gap-1 text-[13px] text-[#374151]";
+  const inp = "h-[38px] rounded-[9px] border border-[#D1D5DB] px-2.5 text-[13px]";
+  const area = "rounded-[9px] border border-[#D1D5DB] px-2.5 py-2 text-[13px]";
+  const head = "text-xs font-semibold tracking-wide text-[#6B7280]";
+  const src = srcOf(w);
+  void dept;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="rounded-[10px] bg-[#F9FAFB] px-3 py-2.5 text-xs leading-relaxed text-[#4B5563]">กรอกให้คนทำระบบ / Claude Code เห็นภาพตรงกัน — ไม่กระทบจอจริง กรอกแล้วกด &quot;คัดลอกคำสั่ง&quot; ด้านล่างไปวางได้เลย</div>
+
+      <div className="flex flex-col gap-2">
+        <div className={head}>ข้อมูลมาจากไหน</div>
+        <div className="text-[13px] text-[#374151]">แหล่งข้อมูล: <b>{src ?? (WIDGET_DEFS[w.type].data ? "ยังไม่ได้เลือกแหล่งข้อมูล (ไปแท็บ “ข้อมูล”)" : "ไม่ใช้ข้อมูลจากระบบ")}</b></div>
+        <label className={lbl}>ตาราง / ฟิลด์ในระบบ
+          <input value={table} maxLength={300} onChange={(e) => setTable(e.target.value)} onBlur={() => blurSet("table", table)} placeholder="เช่น ตาราง manufacturing_orders · ฟิลด์ status, due_date" className={inp} />
+        </label>
+        <label className={lbl}>เงื่อนไขกรอง
+          <input value={filter} maxLength={300} onChange={(e) => setFilter(e.target.value)} onBlur={() => blurSet("filter", filter)} placeholder="เช่น เฉพาะที่ยังไม่เสร็จ และกำหนดส่ง ≤ วันนี้" className={inp} />
+        </label>
+        <div className={lbl}>รีเฟรชบ่อยแค่ไหน
+          <div className="flex flex-wrap gap-1.5">
+            {TV_HO_REFRESH.map((r) => {
+              const on = (ho.refresh ?? TV_HO_REFRESH[0]) === r;
+              return <button key={r} type="button" onClick={() => set({ refresh: r })} aria-pressed={on}
+                className={`h-[34px] rounded-full border px-3 text-[13px] ${on ? "border-[#2563EB] bg-[#EFF6FF] text-[#1E40AF]" : "border-[#D1D5DB] bg-white text-[#374151]"}`}>{r}</button>;
+            })}
+          </div>
+        </div>
+        <label className={lbl}>หมายเหตุเรื่องข้อมูล
+          <textarea rows={2} value={note} maxLength={600} onChange={(e) => setNote(e.target.value)} onBlur={() => blurSet("note", note)} placeholder="เช่น นับเฉพาะงานของแผนกนี้ ไม่นับงานที่ยกเลิก" className={area} />
+        </label>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className={head}>ดีไซน์ที่อยากได้</div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] text-[#374151]">รูปอ้างอิง <span className="text-xs text-[#9CA3AF]">(สูงสุด {TV_HO_MAX_REFS})</span></span>
+          {!!ho.refs?.length && (
+            <div className="flex flex-wrap gap-2">
+              {ho.refs.map((r, i) => (
+                <div key={i} className="relative w-[84px]">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- dataURL รูปย่อในร่าง ไม่ผ่านตัวย่อรูป */}
+                  <img alt={r.name} title={r.name} src={r.src} className="h-16 w-[84px] rounded-lg border border-[#E5E7EB] object-cover" />
+                  <button type="button" aria-label="เอารูปออก" onClick={() => set({ refs: ho.refs!.filter((_, k) => k !== i) })}
+                    className="absolute -right-1.5 -top-1.5 h-[22px] w-[22px] rounded-full bg-[#111827] text-xs text-white">✕</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <label className={`inline-flex h-[38px] cursor-pointer items-center justify-center rounded-[9px] border border-dashed border-[#93C5FD] bg-[#F8FBFF] text-[13px] text-[#1D4ED8] ${(ho.refs ?? []).length >= TV_HO_MAX_REFS ? "pointer-events-none opacity-40" : ""}`}>
+            + แนบรูปที่อยากได้
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => { void addRef(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] text-[#374151]">สีธีม <span className="text-xs text-[#9CA3AF]">(สูงสุด {TV_HO_MAX_COLORS})</span></span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(ho.colors ?? []).map((c, i) => (
+              <button key={c} type="button" aria-label={`เอาสี ${c} ออก`} title="กดเพื่อเอาออก" onClick={() => set({ colors: ho.colors!.filter((_, k) => k !== i) })}
+                className="h-[34px] w-[34px] rounded-[10px] border border-[#D1D5DB]" style={{ background: c }} />
+            ))}
+            {(ho.colors ?? []).length < TV_HO_MAX_COLORS && <>
+              <ColorInput value={pick} onChange={setPick} allowText={false} />
+              <button type="button" onClick={() => addColor(pick)} className="h-[34px] rounded-[10px] border border-[#D1D5DB] bg-white px-2.5 text-xs text-[#374151]">+ เพิ่มสีนี้</button>
+            </>}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs text-[#9CA3AF]">สีด่วน
+            {TV_HO_QUICK_COLORS.map((c) => <button key={c} type="button" aria-label={`เพิ่มสี ${c}`} onClick={() => addColor(c)} className="h-7 w-7 rounded-full border border-[#D1D5DB]" style={{ background: c }} />)}
+          </div>
+        </div>
+        <label className={lbl}>สไตล์ที่อยากได้ (อธิบายเป็นคำ)
+          <textarea rows={3} value={style} maxLength={600} onChange={(e) => setStyle(e.target.value)} onBlur={() => blurSet("style", style)} placeholder="เช่น ตัวเลขใหญ่ เด่นจากไกล ขอบมน มีไอคอนเตือนสีแดงเมื่อเกินกำหนด" className={area} />
+        </label>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className={head}>คำสั่งที่จะคัดลอก (กล่องนี้)</div>
+        <textarea readOnly rows={8} value={one} className="w-full rounded-[9px] border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-2 font-mono text-xs" />
+        <div className="flex gap-2">
+          <button type="button" onClick={() => void copy(one, "คัดลอกคำสั่งของกล่องนี้แล้ว")} className="h-[42px] flex-1 rounded-[10px] bg-[#2563EB] text-sm font-semibold text-white">คัดลอกกล่องนี้</button>
+          <button type="button" onClick={() => void copy(all(), "คัดลอกคำสั่งทั้งจอแล้ว")} className="h-[42px] flex-1 rounded-[10px] border border-[#2563EB] bg-white text-sm font-semibold text-[#1D4ED8]">คัดลอกทั้งจอ ({layout.widgets.length} กล่อง)</button>
+        </div>
+        <div className="text-[11px] text-[#9CA3AF]">รูปอ้างอิงไม่ติดไปกับข้อความ (มีแค่ชื่อไฟล์) — แนบรูปจริงในแชทเอง · ค่าในแท็บนี้บันทึกไปกับร่างจอ (กด บันทึกร่าง)</div>
       </div>
     </div>
   );
@@ -1131,73 +1455,88 @@ function AnimPanel({ dept, deptLabel, draft, dirty, onChange, onReset, onSave, o
   );
 }
 
-/** แถบหน้าของจอแผนก (รอบ 1 หลายหน้า · ตามดีไซน์ "หน้าจัดจอทีวี") — แท็บหน้า + เพิ่ม · เล่นทดลอง · ชื่อ/วินาที/การเปลี่ยนหน้า · ทำสำเนา/ลบ/สลับลำดับ · เปิด/ปิดวน
+/** หลายหน้าของจอแผนก (รอบ 1 · ตามดีไซน์ "หน้าจัดจอทีวี")
+ *  แถวบน: แท็บหน้า (ชื่อ · วิ) + เพิ่มหน้า · ดูตัวอย่างสไลด์ → จอ (children) → แถบเล่น → ชื่อหน้า/แสดงนาน/ทำสำเนา/ลบ/สรุป → วนอัตโนมัติ + การเปลี่ยนหน้า
  *  ทุกปุ่มผ่าน commit ของหน้าจัดจอ → ย้อนกลับ (Ctrl+Z) ได้ทุกอย่าง */
-function PageBar({ pages, cp, counts, rotate, playing, remain, playlistSec, cycleSec, onPick, onAdd, onDup, onDel, onMove, onPatch, onRotate, onPlay }: {
+function PageBar({ pages, cp, counts, rotate, playing, remain, playlistSec, cycleSec, onPick, onAdd, onDup, onDel, onMove, onPatch, onTransAll, onRotate, onPlay, children }: {
   pages: TvPage[]; cp: number; counts: number[]; rotate: boolean; playing: boolean; remain: number;
   /** วินาทีในรายการวน (ใช้เมื่อหน้าเดียว) · cycleSec = เวลาจอนี้ทั้งรอบบนทีวี */
   playlistSec: number; cycleSec: number;
   onPick: (i: number) => void; onAdd: () => void; onDup: () => void; onDel: () => void; onMove: (dir: -1 | 1) => void;
-  onPatch: (p: Partial<TvPage>) => void; onRotate: (on: boolean) => void; onPlay: () => void;
+  onPatch: (p: Partial<TvPage>) => void; onTransAll: (t: TvPageTransition) => void; onRotate: (on: boolean) => void; onPlay: () => void;
+  children: React.ReactNode;
 }) {
   const p = pages[cp];
   const multi = pages.length > 1;
   const [name, setName] = useState(p.name);
   useEffect(() => { setName(p.name); }, [p.name, cp]);
   const saveName = () => { const v = name.trim(); if (v && v !== p.name) onPatch({ name: v }); else setName(p.name); };
-  const btn = "rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm disabled:opacity-40";
+  const btn = "h-[34px] rounded-lg border border-[#E5E7EB] bg-white px-3 text-[13px] text-[#374151] disabled:opacity-40";
+  const card = "flex flex-wrap items-center gap-3.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5";
+  const sec = multi ? p.seconds : playlistSec;
   return (
-    <div className="mb-2 space-y-2 rounded-xl border border-slate-200 bg-white p-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <ScrollTabs ariaLabel="หน้าของจอนี้" activeKey={String(cp)} onChange={(k) => onPick(Number(k))}
-            items={pages.map((q, i) => ({ key: String(i), label: multi ? `${q.name} · ${q.seconds} วิ` : q.name, count: counts[i], title: `${counts[i]} กล่อง` }))} />
+    <>
+      <div className="flex items-center gap-2">
+        <div className="min-w-0">
+          <ScrollTabs ariaLabel="หน้าของจอนี้" activeKey={String(cp)} onChange={(k) => { if (!playing) onPick(Number(k)); }}
+            items={pages.map((q, i) => ({ key: String(i), label: `${q.name} · ${multi ? q.seconds : playlistSec} วิ`, title: `${counts[i]} กล่อง` }))} />
         </div>
-        <button type="button" onClick={onAdd} disabled={playing || pages.length >= TV_MAX_PAGES} className={btn}><Icon value="i:plus" size={14} className="mr-1" />เพิ่มหน้า</button>
+        <button type="button" aria-label="เพิ่มหน้า" onClick={onAdd} disabled={playing || pages.length >= TV_MAX_PAGES}
+          className="h-[34px] flex-none rounded-[9px] border border-dashed border-[#93C5FD] bg-[#F8FBFF] px-3 text-[13px] text-[#1D4ED8] disabled:opacity-40">+ เพิ่มหน้า</button>
+        <span className="flex-1" />
         {multi && (
-          <button type="button" onClick={onPlay} className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${playing ? "border-red-300 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
-            <Icon value={playing ? "i:player-stop" : "i:player-play"} size={14} className="mr-1" />{playing ? "หยุดเล่น" : "ดูตัวอย่างสไลด์ (เร็ว 5 เท่า)"}
+          <button type="button" onClick={onPlay}
+            className={`h-[34px] flex-none rounded-[9px] border px-3.5 text-[13px] font-semibold ${playing ? "border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]" : "border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]"}`}>
+            {playing ? "■ หยุดเล่น" : "▶ ดูตัวอย่างสไลด์ (เร็ว 5 เท่า)"}
           </button>
         )}
       </div>
+
+      {children}
+
       {playing && (
-        <div className="flex items-center gap-3 text-xs text-slate-600">
-          <span className="shrink-0">กำลังเล่น · หน้า {cp + 1}/{pages.length} · {p.name}</span>
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600 transition-[width] duration-200 ease-linear" style={{ width: `${Math.round((100 * remain) / p.seconds)}%` }} /></div>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex justify-between text-[13px] text-[#166534]"><span>กำลังเล่น · หน้า {cp + 1}/{pages.length} · {p.name}</span><span>หน้าถัดไปเลื่อนอัตโนมัติ</span></div>
+          <div className="h-1.5 rounded-full bg-[#E5E7EB]"><div className="h-1.5 rounded-full bg-[#2563EB] transition-[width] duration-200 ease-linear" style={{ width: `${Math.round((100 * remain) / p.seconds)}%` }} /></div>
         </div>
       )}
-      {!multi && !playing && (
-        <div className="px-1 text-xs text-slate-500">จอนี้มีหน้าเดียว — ทีวีโชว์ {playlistSec} วิ ตามรายการวน · กด &quot;เพิ่มหน้า&quot; ถ้าอยากให้จอนี้เลื่อนหลายหน้า (เช่น ภาพรวม → กราฟและคิว)</div>
-      )}
-      {multi && !playing && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-slate-100 pt-2 text-sm">
-          <label className="flex items-center gap-1.5 text-slate-600">ชื่อหน้า
-            <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-              className="w-36 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
-          </label>
-          <div className="flex items-center gap-1.5 text-slate-600">แสดงนาน
-            <StepInput value={p.seconds} onChange={(v) => { if (v != null) onPatch({ seconds: v }); }} step={5} min={TV_PAGE_MIN_SEC} max={TV_PAGE_MAX_SEC} integer unit="วิ" className="h-8 w-28" ariaLabel="วินาทีที่หน้านี้โชว์" />
-          </div>
-          <div className="flex items-center gap-1.5 text-slate-600">เปลี่ยนเข้าหน้านี้
-            <div className="inline-flex overflow-hidden rounded-lg border border-slate-300">
-              {(Object.keys(TV_PAGE_TRANSITION_LABEL) as TvPageTransition[]).map((t) => (
-                <button key={t} type="button" onClick={() => onPatch({ transition: t })} className={`px-2.5 py-1 text-sm ${p.transition === t ? "bg-blue-600 text-white" : "bg-white text-slate-700"}`}>{TV_PAGE_TRANSITION_LABEL[t]}</button>
-              ))}
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <IconBtn icon="i:chevron-left" label="เลื่อนหน้านี้ไปซ้าย" onClick={() => onMove(-1)} disabled={cp === 0} />
-            <IconBtn icon="i:chevron-right" label="เลื่อนหน้านี้ไปขวา" onClick={() => onMove(1)} disabled={cp === pages.length - 1} />
-            <button type="button" onClick={onDup} disabled={pages.length >= TV_MAX_PAGES} className={btn}><Icon value="i:copy" size={14} className="mr-1" />ทำสำเนาหน้า</button>
-            <button type="button" onClick={onDel} className={`${btn} border-red-200 text-red-700`}><Icon value="i:trash" size={14} className="mr-1" />ลบหน้า</button>
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-slate-700">
-            <input type="checkbox" checked={rotate} onChange={(e) => onRotate(e.target.checked)} className="h-4 w-4" />
-            {rotate ? "ทีวีวนทุกหน้าอัตโนมัติ" : "ทีวีค้างที่หน้า 1"}
-          </label>
-          <span className="ml-auto text-xs text-slate-500">{pages.length} หน้า · {rotate ? `จอนี้โชว์รวม ${cycleSec} วินาที แล้วไปแผนกถัดไป` : `ทีวีโชว์หน้า 1 นาน ${playlistSec} วิ (ตามรายการวน)`}</span>
+
+      <div className={card}>
+        <label className="flex items-center gap-2 text-[13px] text-[#374151]">ชื่อหน้า
+          <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+            className="h-[34px] w-[140px] rounded-lg border border-[#D1D5DB] px-2.5 text-[13px]" />
+        </label>
+        <div className="flex items-center gap-2 text-[13px] text-[#374151]">แสดงนาน
+          <StepInput value={sec} onChange={(v) => { if (v != null) onPatch({ seconds: v }); }} step={5} min={TV_PAGE_MIN_SEC} max={TV_PAGE_MAX_SEC} integer unit="วิ"
+            disabled={!multi} className="h-[34px] w-28" ariaLabel="วินาทีที่หน้านี้โชว์" />
         </div>
-      )}
-    </div>
+        <button type="button" onClick={onDup} disabled={playing || pages.length >= TV_MAX_PAGES} className={btn}>ทำสำเนาหน้า</button>
+        <button type="button" onClick={onDel} disabled={playing || !multi} className="h-[34px] rounded-lg border border-[#FECACA] bg-white px-3 text-[13px] text-[#DC2626] disabled:opacity-40">ลบหน้า</button>
+        {multi && <>
+          <IconBtn icon="i:chevron-left" label="เลื่อนหน้านี้ไปซ้าย" onClick={() => onMove(-1)} disabled={playing || cp === 0} />
+          <IconBtn icon="i:chevron-right" label="เลื่อนหน้านี้ไปขวา" onClick={() => onMove(1)} disabled={playing || cp === pages.length - 1} />
+        </>}
+        <span className="flex-1" />
+        <span className="text-xs text-[#6B7280]" title={multi ? (rotate ? `จอนี้โชว์รวม ${cycleSec} วินาที แล้วไปแผนกถัดไป` : `ทีวีค้างหน้า 1 นาน ${playlistSec} วิ (ตามรายการวน)`) : "หน้าเดียว — เวลาตามรายการวน"}>
+          {pages.length} หน้า · วนครบรอบ {multi ? (rotate ? cycleSec : playlistSec) : playlistSec} วินาที
+        </span>
+      </div>
+
+      <div className={card}>
+        <button type="button" role="switch" aria-checked={rotate} onClick={() => onRotate(!rotate)} disabled={!multi}
+          className="flex items-center gap-2.5 border-0 bg-transparent p-0 text-[13px] text-[#374151] disabled:opacity-50">
+          <span className={`relative h-6 w-10 flex-none rounded-full ${rotate ? "bg-[#2563EB]" : "bg-[#D1D5DB]"}`}>
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow ${rotate ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+          {rotate ? "ทีวีวนทุกหน้าอัตโนมัติ" : "ทีวีค้างที่หน้า 1"}
+        </button>
+        <span className="flex-1" />
+        <span className="text-[13px] text-[#374151]">การเปลี่ยนหน้า</span>
+        <div className="w-60">
+          <ScrollTabs ariaLabel="การเปลี่ยนหน้า" activeKey={p.transition} onChange={(k) => onTransAll(k as TvPageTransition)}
+            items={(Object.keys(TV_PAGE_TRANSITION_LABEL) as TvPageTransition[]).map((t) => ({ key: t, label: TV_PAGE_TRANSITION_LABEL[t] }))} />
+        </div>
+      </div>
+    </>
   );
 }

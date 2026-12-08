@@ -7,6 +7,7 @@
  */
 import { bangkokClock } from "@/lib/discord-events";
 import { DEFAULT_CUSTOM_THEME, cleanCdStyle, cleanCustomTheme, cleanDeco, cleanThemeKey, isThemeKey, type TvCdStyle, type TvCustomTheme, type TvDeco, type TvThemeKey } from "@/lib/tv-themes";
+import { cleanHandoff, type TvHandoff } from "@/lib/tv-handoff";
 import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
@@ -118,6 +119,8 @@ export type TvWidget = {
   icon?: string;
   /** อยู่หน้าที่เท่าไรของจอแผนก (0 = หน้า 1 · ว่าง = หน้า 1 — layout เก่าทุกอันเป็นหน้า 1) */
   pg?: number;
+  /** แท็บ "ส่งต่อ" — โน้ตถึงคนทำระบบ (ข้อมูลมาจากไหน · ดีไซน์ที่อยากได้) · ทีวีไม่ใช้ (lib/tv-handoff stripHandoff) */
+  ho?: TvHandoff;
 };
 export type TvRadius = "none" | "sm" | "md" | "lg";
 export type TvEdge = "none" | "thin" | "thick";
@@ -246,6 +249,7 @@ export function cleanLayout(v: unknown): TvLayout {
       align: typeof o.align === "string" && o.align in TV_ALIGN_LABEL ? (o.align as TvAlign) : undefined,
       hideTitle: o.hideTitle === true ? true : undefined,
       icon: typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? o.icon : undefined,
+      ho: cleanHandoff(o.ho),
     };
     const pg = pages.length > 1 ? clampN(o.pg, 0, pages.length - 1, 0) : 0;
     if (pg > 0) w.pg = pg;
