@@ -16,7 +16,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { QrCode } from "@/components/qr-code";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
+  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_RADIUS_PX, TV_EDGE_PX, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, ownerBoard, dueTimeline, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
   type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 import type { TvPageTransition } from "@/lib/tv-dashboard";
@@ -72,6 +72,7 @@ export function TvLookProvider({ look, children }: { look: TvLookFlags; children
 const useLook = () => useContext(LookCtx);
 /** ยอดวันนี้ (กล่องเป้า) — ส่งผ่าน TvScreenView */
 const TodayCtx = createContext<TvTodayCounts>({});
+const QrCtx = createContext<string | null>(null);   // ลิงก์ QR ของจอ (หน้าสถานะแผนก) ให้กล่อง QR ใช้
 export const TvTodayProvider = TodayCtx.Provider;
 
 type Pair = [bg: string, fg: string];
@@ -260,22 +261,25 @@ export function TvWidgetBody(props: { w: TvWidget; summary: DeptSummary | null; 
 function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
   const L = useLook(), P = usePal();
   const today = useContext(TodayCtx);
+  const qrLink = useContext(QrCtx);
   const k = TV_FONT_SCALE[w.font ?? "m"].k;
+  const kn = TV_FONT_SCALE[w.numFont ?? w.font ?? "m"].k;   // ตัวเลขใหญ่ แยกขนาดจากตัวหนังสือได้
   const goal = w.type === "goal" ? goalState(today, w, now) : null;
   // กล่องเป้า: ช้ากว่าแผนเกินที่ตั้ง = แดง (เหมือนกล่องเกินเกณฑ์)
   const alert = isAlert(summary, w) || !!goal?.behind;
   const title = w.title || (w.type === "goal" ? goalTitle(w) : WIDGET_DEFS[w.type].label);
-  const titleColor = alert ? "#fef2f2" : w.color && w.type !== "kpi" && w.type !== "text" && w.type !== "countdown" ? P.accent[w.color] : P.cardTitle;
+  const titleColor = alert ? "#fef2f2" : w.fg ? w.fg : w.color && w.type !== "kpi" && w.type !== "text" && w.type !== "countdown" ? P.accent[w.color] : P.cardTitle;
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
-    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{
+    <div className="relative flex h-full w-full flex-col overflow-hidden" style={{
       padding: "18px 24px",
-      background: alert ? "#dc2626" : P.card, color: alert ? "#fff" : P.text,
-      boxShadow: alert ? "0 0 0 8px #fca5a5" : P.cardBorder ? `inset 0 0 0 2px ${P.cardBorder}` : undefined,
+      borderRadius: TV_RADIUS_PX[w.radius ?? "md"], textAlign: w.align,
+      background: alert ? "#dc2626" : w.bg ?? P.card, color: alert ? "#fff" : w.fg ?? P.text,
+      boxShadow: alert ? "0 0 0 8px #fca5a5" : w.edge ? (w.edge === "none" ? undefined : `inset 0 0 0 ${TV_EDGE_PX[w.edge]}px ${w.fg ?? P.cardBorder ?? "#cbd5e1"}`) : P.cardBorder ? `inset 0 0 0 2px ${P.cardBorder}` : undefined,
     }}>
-      {alert && L.pulse && <div className="pointer-events-none rounded-3xl" style={{ ...FILL, border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
-      {!opts.noTitle && (
+      {alert && L.pulse && <div className="pointer-events-none" style={{ ...FILL, borderRadius: TV_RADIUS_PX[w.radius ?? "md"], border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
+      {!opts.noTitle && !w.hideTitle && (
         <div className="flex shrink-0 items-center justify-between" style={{ fontSize: Math.round(30 * k), fontWeight: 600, lineHeight: 1.2, color: titleColor }}>
-          <span className="truncate">{title}</span>
+          <span className="flex min-w-0 items-center gap-2">{w.icon && <Icon value={w.icon} size={Math.round(32 * k)} />}<span className="truncate">{title}</span></span>
           {alert && <Icon value="i:alert-triangle" size={Math.round(36 * k)} />}
         </div>
       )}
@@ -290,9 +294,9 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
   switch (w.type) {
     case "kpi": {
       const v = kpiValue(summary, w);
-      const px = Math.min(w.h * CELL_H * 0.55 * k, w.w * CELL_W * 0.42 * k, 260 * k, w.h * CELL_H - 90);
+      const px = Math.min(w.h * CELL_H * 0.55 * kn, w.w * CELL_W * 0.42 * kn, 260 * kn, w.h * CELL_H - 90);
       return shell(
-        <div className="flex h-full items-center justify-center tabular-nums" style={{ fontSize: px, fontWeight: 700, lineHeight: 1, color: alert ? "#fff" : P.accent[w.color ?? "blue"], fontFamily: P.mono ? MONO : undefined }}>
+        <div className="flex h-full items-center justify-center tabular-nums" style={{ fontSize: px, fontWeight: 700, lineHeight: 1, color: alert ? "#fff" : w.fg ?? P.accent[w.color ?? "blue"], fontFamily: P.mono ? MONO : undefined }}>
           {v == null ? "–" : <CountNum value={v} />}
         </div>,
       );
@@ -352,7 +356,45 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
       const txt = !Number.isFinite(left) ? "ตั้งวันเวลาในแผงตั้งค่า" : left <= 0 ? "ถึงเวลาแล้ว"
         : left >= 86400000 ? `${Math.floor(left / 86400000)} วัน ${Math.floor((left % 86400000) / 3600000)} ชม.`
         : `${Math.floor(left / 3600000)} ชม. ${Math.floor((left % 3600000) / 60000)} นาที`;
-      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96) * k, fontWeight: 700, color: P.accent[w.color ?? "purple"] }}>{txt}</div>);
+      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96) * kn, fontWeight: 700, color: w.fg ?? P.accent[w.color ?? "purple"] }}>{txt}</div>);
+    }
+    case "board": {
+      const list = ownerBoard(rowsFor(card, w), Math.max(3, Math.floor((w.h * CELL_H - 90) / Math.round(64 * k))));
+      const max = Math.max(1, ...list.map((x) => x.total));
+      if (!list.length) return shell(<Muted>ไม่มีงานค้าง</Muted>);
+      return shell(
+        <div className="flex h-full flex-col justify-around">
+          {list.map((x, i) => (
+            <div key={x.owner} className="flex items-center gap-4" style={{ fontSize: Math.round(30 * k) }}>
+              <span className="w-10 shrink-0 text-center tabular-nums" style={{ fontWeight: 700, color: i === 0 ? P.accent.amber : P.sub }}>{i + 1}</span>
+              <span className="w-44 shrink-0 truncate" style={{ fontWeight: 600 }}>{x.owner}</span>
+              <span className="relative h-5 min-w-0 flex-1 overflow-hidden rounded-full" style={{ background: P.cardBorder ?? "rgba(148,163,184,.25)" }}>
+                <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${Math.round((x.total / max) * 100)}%`, background: P.accent[w.color ?? "blue"] }} />
+              </span>
+              <span className="w-14 shrink-0 text-right tabular-nums" style={{ fontWeight: 700 }}>{x.total}</span>
+              {x.overdue > 0 && <span className="shrink-0 rounded-full px-3 tabular-nums" style={{ background: "#dc2626", color: "#fff", fontSize: Math.round(24 * k) }}>เลย {x.overdue}</span>}
+            </div>
+          ))}
+        </div>);
+    }
+    case "timeline": {
+      const bs = dueTimeline(rowsFor(card, w), Math.max(1, Math.floor((w.h * CELL_H - 190) / Math.round(44 * k))));
+      return shell(
+        <div className="flex h-full gap-3">
+          {bs.map((b) => (
+            <div key={b.key} className="flex min-w-0 flex-1 flex-col gap-2 rounded-2xl p-3" style={{ background: b.red && b.n > 0 ? "rgba(220,38,38,.12)" : "rgba(148,163,184,.12)" }}>
+              <div className="flex items-baseline justify-between" style={{ fontSize: Math.round(26 * k), fontWeight: 600, color: b.red && b.n > 0 ? "#dc2626" : P.sub }}>
+                <span className="truncate">{b.label}</span><span className="tabular-nums" style={{ fontSize: Math.round(44 * k), fontWeight: 700, color: b.red && b.n > 0 ? "#dc2626" : P.text }}>{b.n}</span>
+              </div>
+              {b.items.map((r) => <div key={r.id} className="truncate" style={{ fontSize: Math.round(24 * k) }}>{r.title || r.code}</div>)}
+            </div>
+          ))}
+        </div>);
+    }
+    case "qr": {
+      if (!qrLink) return shell(<Muted>ยังไม่มีลิงก์ (เปิด QR ที่หน้าตาจอ)</Muted>);
+      const size = Math.max(96, Math.min(w.h * CELL_H - (w.title ? 110 : 40), w.w * CELL_W - 60));
+      return shell(<div className="flex h-full items-center justify-center"><QrCode text={qrLink} size={size} alt="สแกนเปิดหน้าสถานะแผนก" /></div>);
     }
     case "photos": return shell(<PhotoStrip images={w.images ?? []} />, { noTitle: !w.title });
     case "goal":
@@ -728,6 +770,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
   const P = PAL[L.theme];
   return (
     <TvLookProvider look={L}>
+      <QrCtx.Provider value={qr ?? null}>
       <TodayCtx.Provider value={today ?? NO_TODAY}>
       <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: "inherit" }}>
         <TvLookStyles />
@@ -740,6 +783,7 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
         {L.scan && <ScanLayer />}
       </div>
       </TodayCtx.Provider>
+      </QrCtx.Provider>
     </TvLookProvider>
   );
 }

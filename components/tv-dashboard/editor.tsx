@@ -13,6 +13,11 @@ import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { StepInput } from "@/components/step-input";
+import { SearchableSelect, SearchableMultiSelect } from "@/components/searchable-select";
+import { Popover } from "@/components/popover";
+import { ColorInput } from "@/components/color-picker";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -32,11 +37,10 @@ import { TvTopBar } from "./top-bar";
 import { TvHeadControls } from "./head-controls";
 import { TvStage, TvHeader, TvWidgetBody, TvLookProvider, TvLookStyles, GridLayer, ScanLayer, tickerTextOf, tvPageBg, cellBox, CELL_W, CELL_H, HEAD_H } from "./screen";
 import { DEFAULT_TV_HEAD, DEFAULT_TV_LOOK, TV_ANIM_LABEL, TV_LOOK_TOGGLES, lookFlags, mergeLook, type TvAnimMode, type TvHead, type TvLook, type TvLookToggle, type TvSettings } from "@/lib/tv-dashboard";
+import { TV_RADIUS_LABEL, TV_EDGE_LABEL, TV_ALIGN_LABEL, TV_BOX_ICONS, type TvRadius, type TvEdge, type TvAlign } from "@/lib/tv-dashboard";
 import { TvPopCard, type TvPopItem } from "./overlays";
 import { playTvSound } from "./tv-sound";
 import { absoluteUrl } from "@/lib/app-url";
-import { ScrollTabs } from "@/components/scroll-tabs";
-import { StepInput } from "@/components/step-input";
 import { TvPageLayer } from "./page-layer";
 
 type Version = { id: string; version: number; layout: TvLayout; published_by: string | null; published_at: string; note: string | null };
@@ -635,29 +639,20 @@ function IconBtn({ icon, label, onClick, disabled }: { icon: string; label: stri
 }
 
 function Menu({ label, icon, items, up }: { label: string; icon: string; up?: boolean; items: { label: string; icon: string; onClick: () => void; danger?: boolean }[] }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
+  void up;   // Popover เลือกขึ้น/ลงเองตามที่ว่างของจอ
   return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
-        <Icon value={icon} size={16} className="mr-1" />{label}
-      </button>
-      {open && (
-        <div className={`absolute right-0 z-30 ${up ? "bottom-full mb-1" : "mt-1"} max-h-80 w-64 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl`}>
-          {items.map((it, i) => (
-            <button key={i} type="button" onClick={() => { setOpen(false); it.onClick(); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50 ${it.danger ? "text-red-700" : ""}`}>
-              <Icon value={it.icon} size={16} />{it.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Popover align="right" panelClassName="w-64 rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
+      trigger={(toggle) => (
+        <button type="button" onClick={toggle} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+          <Icon value={icon} size={16} className="mr-1" />{label}
+        </button>
+      )}>
+      {(close) => items.map((it, i) => (
+        <button key={i} type="button" onClick={() => { close(); it.onClick(); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50 ${it.danger ? "text-red-700" : ""}`}>
+          <Icon value={it.icon} size={16} />{it.label}
+        </button>
+      ))}
+    </Popover>
   );
 }
 
@@ -685,6 +680,7 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
   const [title, setTitle] = useState(w.title ?? "");
   const [text, setText] = useState(w.text ?? "");
   const [imgs, setImgs] = useState((w.images ?? []).join("\n"));
+  const [tab, setTab] = useState<"data" | "look" | "pos">("data");   // แผงแบ่ง 3 แท็บ — ไม่ให้ยาวจนงง (เจ้าของสั่ง 2026-12-08)
   const card = cards.find((c) => c.key === w.card) ?? null;
   const statuses = (card ?? cards[0])?.counts ?? [];
   const brands = useMemo(() => {
@@ -707,6 +703,9 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
         <button type="button" onClick={onClose} aria-label="ปิดแผงตั้งค่า" title="ปิด (Esc)" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><Icon value="i:x" size={18} /></button>
       </div>
 
+      <ScrollTabs items={[{ key: "data", label: "ข้อมูล" }, { key: "look", label: "หน้าตา" }, { key: "pos", label: "ตำแหน่ง" }]} activeKey={tab} onChange={(k) => setTab(k as "data" | "look" | "pos")} />
+
+      {tab === "data" && (<>
       <Section title="ข้อมูล" icon="i:database">
         <Field label="ชื่อบนกล่อง" hint={w.type === "goal" ? `ว่าง = "${goalTitle(w)}"` : undefined}>
           <input className={inputCls} value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== (w.title ?? "") && onPatch({ title })} />
@@ -714,10 +713,8 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
 
         {d.data && (
           <Field label="ใช้ข้อมูลจากหน้า" hint={!cards.length ? "แผนกนี้ยังไม่มีหน้าที่ส่งตัวเลขได้" : undefined}>
-            <select className={inputCls} value={w.card ?? ""} onChange={(e) => onPatch({ card: e.target.value || null, status: null, brand: null, statuses: undefined, brands: undefined })}>
-              {w.type === "kpi" && <option value="">ทั้งแผนก (รวมทุกหน้า)</option>}
-              {cards.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-            </select>
+            <SearchableSelect value={w.card ?? ""} onChange={(v) => onPatch({ card: v || null, status: null, brand: null, statuses: undefined, brands: undefined })}
+              options={[...(w.type === "kpi" ? [{ value: "", label: "ทั้งแผนก (รวมทุกหน้า)" }] : []), ...cards.map((c) => ({ value: c.key, label: c.label }))]} />
           </Field>
         )}
 
@@ -820,9 +817,44 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
         </Field>
       )}
 
+      </>)}
+
+      {tab === "look" && (
       <Section title="หน้าตา" icon="i:palette">
         <Field label="ขนาดตัวอักษรกล่องนี้">
           <Seg options={(Object.keys(TV_FONT_SCALE) as TvFontScale[]).map((f) => [f, TV_FONT_SCALE[f].label])} value={w.font ?? "m"} onChange={(f) => onPatch({ font: f === "m" ? undefined : (f as TvFontScale) })} />
+        </Field>
+        {(w.type === "kpi" || w.type === "countdown") && (
+          <Field label="ขนาดตัวเลขใหญ่" hint="แยกจากขนาดตัวหนังสือด้านบน · ว่าง = ตามตัวหนังสือ">
+            <Seg options={[["", "ตามตัวหนังสือ"], ...(Object.keys(TV_FONT_SCALE) as TvFontScale[]).map((f): [string, string] => [f, TV_FONT_SCALE[f].label])]} value={w.numFont ?? ""} onChange={(f) => onPatch({ numFont: f ? (f as TvFontScale) : undefined })} />
+          </Field>
+        )}
+        <Field label="สีพื้นหลังกล่อง" hint="ว่าง = ตามธีมจอ">
+          <div className="flex items-center gap-2">
+            <ColorInput value={w.bg ?? "#ffffff"} onChange={(v) => onPatch({ bg: v })} />
+            {w.bg && <button type="button" onClick={() => onPatch({ bg: undefined })} className="text-xs text-slate-500 underline">ใช้ตามธีม</button>}
+          </div>
+        </Field>
+        <Field label="สีตัวหนังสือ / ตัวเลข" hint="ว่าง = ตามธีมจอ · ถ้ากล่องเตือนเป็นสีแดง จะใช้สีขาวเสมอ">
+          <div className="flex items-center gap-2">
+            <ColorInput value={w.fg ?? "#111827"} onChange={(v) => onPatch({ fg: v })} />
+            {w.fg && <button type="button" onClick={() => onPatch({ fg: undefined })} className="text-xs text-slate-500 underline">ใช้ตามธีม</button>}
+          </div>
+        </Field>
+        <Field label="ความโค้งมุม">
+          <Seg options={(Object.keys(TV_RADIUS_LABEL) as TvRadius[]).map((r): [string, string] => [r, TV_RADIUS_LABEL[r]])} value={w.radius ?? "md"} onChange={(r) => onPatch({ radius: r === "md" ? undefined : (r as TvRadius) })} />
+        </Field>
+        <Field label="เส้นขอบ" hint="ใช้สีตัวหนังสือเป็นสีเส้น ถ้าตั้งไว้">
+          <Seg options={[["", "ตามธีม"], ...(Object.keys(TV_EDGE_LABEL) as TvEdge[]).map((e): [string, string] => [e, TV_EDGE_LABEL[e]])]} value={w.edge ?? ""} onChange={(e) => onPatch({ edge: e ? (e as TvEdge) : undefined })} />
+        </Field>
+        <Field label="จัดตัวหนังสือ">
+          <Seg options={[["", "ตามเดิม"], ...(Object.keys(TV_ALIGN_LABEL) as TvAlign[]).map((a): [string, string] => [a, TV_ALIGN_LABEL[a]])]} value={w.align ?? ""} onChange={(a) => onPatch({ align: a ? (a as TvAlign) : undefined })} />
+        </Field>
+        <Field label="หัวกล่อง">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.hideTitle} onChange={(e) => onPatch({ hideTitle: e.target.checked ? true : undefined })} />ซ่อนชื่อหัวกล่อง</label>
+        </Field>
+        <Field label="ไอคอนหน้าชื่อ">
+          <SearchableSelect value={w.icon ?? ""} onChange={(v) => onPatch({ icon: v || undefined })} options={[{ value: "", label: "ไม่ใส่ไอคอน" }, ...TV_BOX_ICONS.map(([value, label]) => ({ value, label }))]} />
         </Field>
         <Field label={w.type === "kpi" || w.type === "goal" ? "สีตัวเลข" : w.type === "text" || w.type === "countdown" ? "สีตัวหนังสือ" : "สีหัวกล่อง / แท่งกราฟ"}>
           <div className="flex flex-wrap gap-1">
@@ -850,8 +882,10 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
           </Field>
         )}
       </Section>
+      )}
 
       {/* ย้าย/ขนาด — มือถือใช้ปุ่มแทนการลาก · พิมพ์เลขได้ (ชนกล่องอื่น = ไม่เปลี่ยน) */}
+      {tab === "pos" && (
       <Section title="ตำแหน่ง / ขนาด" icon="i:maximize">
         <div className="flex items-start gap-4">
           <Pad label="ย้าย" onMove={(dx, dy) => onNudge(dx, dy, 0, 0)} />
@@ -870,6 +904,7 @@ function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDu
           </label>
         )}
       </Section>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={onDuplicate} className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"><Icon value="i:copy" size={14} className="mr-1" />ทำซ้ำ</button>
@@ -891,33 +926,16 @@ function Section({ title, icon, children }: { title: string; icon: string; child
   );
 }
 
-/** ปุ่มเลือกหลายตัว (ชิป) — ไม่เลือกเลย = ทั้งหมด */
+/** เลือกหลายตัว (ของกลาง SearchableMultiSelect) — ไม่เลือกเลย = ทั้งหมด */
 function Chips({ options, value, onChange }: { options: [string, string][]; value: string[]; onChange: (v: string[]) => void }) {
   return (
-    <div className="flex flex-wrap gap-1">
-      {options.map(([k, label]) => {
-        const on = value.includes(k);
-        return (
-          <button key={k} type="button" onClick={() => onChange(on ? value.filter((x) => x !== k) : [...value, k])}
-            className={`rounded-full border px-2.5 py-1 text-xs ${on ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-400"}`}>
-            {on && <Icon value="i:check" size={12} className="mr-0.5" />}{label}
-          </button>
-        );
-      })}
-      {value.length > 0 && <button type="button" onClick={() => onChange([])} className="rounded-full px-2 py-1 text-xs text-slate-500 underline">ล้าง</button>}
-    </div>
+    <SearchableMultiSelect values={value} options={options.map(([k, label]) => ({ value: k, label }))} onChange={onChange} placeholder="ทั้งหมด" maxChips={3} />
   );
 }
 
-/** ปุ่มเลือก 1 ตัว (แถบติดกัน) */
+/** ปุ่มเลือก 1 ตัว (ของกลาง ScrollTabs) */
 function Seg({ options, value, onChange }: { options: [string, string][]; value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="flex overflow-hidden rounded-lg border border-slate-300 text-sm">
-      {options.map(([k, label]) => (
-        <button key={k} type="button" onClick={() => onChange(k)} className={`flex-1 px-2 py-1.5 ${value === k ? "bg-sky-600 font-medium text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>
-      ))}
-    </div>
-  );
+  return <ScrollTabs items={options.map(([k, label]) => ({ key: k, label }))} activeKey={value} onChange={onChange} />;
 }
 
 /** ช่องในแถวตาราง: ติ๊กเลือก + ลูกศรเรียง · ไม่เคยตั้ง = แบบเดิม */
@@ -962,16 +980,10 @@ function ColPicker({ value, onChange }: { value?: TvRowField[]; onChange: (v: Tv
 }
 
 function NumRow({ label, value, min, max, onSet }: { label: string; value: number; min: number; max: number; onSet: (v: number) => void }) {
-  const [t, setT] = useState(String(value));
-  useEffect(() => { setT(String(value)); }, [value]);
-  const commit = () => { const n = Math.round(Number(t)); if (!Number.isFinite(n)) { setT(String(value)); return; } const v = Math.max(min, Math.min(max, n)); setT(String(v)); if (v !== value) onSet(v); };
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-2">
       <span className="w-9">{label}</span>
-      <SmallBtn onClick={() => value > min && onSet(value - 1)}>−</SmallBtn>
-      <input type="text" inputMode="numeric" value={t} onChange={(e) => setT(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-        className="h-8 w-10 rounded-lg border border-slate-300 text-center text-sm tabular-nums" aria-label={label} />
-      <SmallBtn onClick={() => value < max && onSet(value + 1)}>+</SmallBtn>
+      <StepInput value={value} min={min} max={max} integer ariaLabel={label} className="h-9 w-32" onChange={(v) => { if (v != null && v !== value) onSet(Math.max(min, Math.min(max, v))); }} />
     </div>
   );
 }
