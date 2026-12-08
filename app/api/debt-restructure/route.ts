@@ -9,6 +9,8 @@
  *   cancel  { id }   กำลังเจรจา → ยกเลิก
  *   revert  { id }   OD/บัตร: คืนค่าเดิม (เฉพาะรายการที่ใช้อยู่ล่าสุด และช่องยังไม่ถูกแก้ทับ)
  *   delete  { id }   ลบแบบเก็บไว้ (is_active=false) — ลบไม่ได้ถ้าใช้เงื่อนไขใหม่อยู่ · restore { id } กู้คืน
+ *   meta    { id, restructure_kind?, new_debt_module?, new_debt_id? }  รูปแบบ + ผูกก้อนเดิม↔ก้อนใหม่ (แก้ได้ทุกสถานะ · new_debt_id=null = เลิกผูก)
+ * GET คืน linked_from ด้วย = รายการปรับโครงสร้างของก้อนอื่นที่ผูกมาหาก้อนนี้ (ก้อนนี้คือ "ก้อนใหม่")
  *
  * สิทธิ์: ดู = loan_contracts.view · แก้ = loan_contracts.edit (หน้าหนี้ใช้ชุดเดียวกันทั้ง 3 ประเภท)
  * audit: debt_restructure.<action> (metadata.changes = auditDiff)
@@ -18,7 +20,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { auditDiff, writeAudit } from "@/lib/audit";
-import { APPLY_DIRECT, DEBT_TABLE, TERM_FIELDS, cleanTerms, isModule, snapshotTerms, type DebtModule } from "@/lib/debt-restructure";
+import { APPLY_DIRECT, DEBT_TABLE, TERM_FIELDS, cleanTerms, isModule, isRestructureKind, snapshotTerms, type DebtModule } from "@/lib/debt-restructure";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -26,7 +28,7 @@ export const revalidate = 0;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_KEY = /^[A-Za-z0-9/_\-.]+$/;
-const COLS = "id, debt_module, debt_id, status, effective_date, old_terms, new_terms, fee_amount, note, attachment_keys, new_debt_id, loan_restructuring_id, applied_at, reverted_at, created_by_name, created_at, updated_at";
+const COLS = "id, debt_module, debt_id, status, restructure_kind, effective_date, old_terms, new_terms, fee_amount, note, attachment_keys, new_debt_id, loan_restructuring_id, applied_at, reverted_at, created_by_name, created_at, updated_at";
 
 type RsRow = {
   id: string; debt_module: DebtModule; debt_id: string; status: string; is_active: boolean; created_at: string;
@@ -43,10 +45,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = request.nextUrl.searchParams;
   const module = sp.get("module"); const id = sp.get("id") ?? "";
   if (!isModule(module) || !UUID_RE.test(id)) return bad("ข้อมูลไม่ครบ");
-  const { data, error } = await supabaseAdmin().from("debt_restructures").select(COLS)
-    .eq("debt_module", module).eq("debt_id", id).eq("is_active", true).order("created_at", { ascending: false }).limit(100);
-  if (error) return bad("โหลดประวัติไม่สำเร็จ", 500);
-  return NextResponse.json({ items: data ?? [] }, { headers: { "Cache-Control": "no-store" } });
+  const db = supabaseAdmin();
+  const [own, from] = await Promise.all([
+    db.from("debt_restructures").select(COLS)
+      .eq("debt_module", module).eq("debt_id", id).eq("is_active", true).order("created_at", { ascending: false }).limit(100),
+    db.from("debt_restructures").select(COLS).eq("new_debt_id", id).eq("is_active", true).order("created_at", { ascending: false }).limit(50),
+  ]);
+  if (own.error) return bad("โหลดประวัติไม่สำเร็จ", 500);
+  return NextResponse.json({ items: own.data ?? [], linked_from: from.data ?? [] }, { headers: { "Cache-Control": "no-store" } });
 }
 
 function cleanKeys(v: unknown): string[] {
@@ -83,12 +89,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       debt_module: module, debt_id: debtId, status: "negotiating",
       effective_date: DATE_RE.test(eff) ? eff : null,
       old_terms: snapshotTerms(module, debt as unknown as Record<string, unknown>),
+      restructure_kind: isRestructureKind(body.restructure_kind) ? body.restructure_kind : null,
       new_terms: newTerms, fee_amount: Math.max(0, Number(body.fee_amount) || 0), note: note || null,
       attachment_keys: cleanKeys(body.attachment_keys), created_by: user?.id ?? null, created_by_name: actorName || null,
     };
     const { data, error } = await admin.from("debt_restructures").insert(row).select(COLS).single();
     if (error) return bad("บันทึกไม่สำเร็จ: " + error.message, 500);
-    await audit("create", module, debtId, {}, { status: "negotiating", new_terms: newTerms, fee_amount: row.fee_amount });
+    await audit("create", module, debtId, {}, { status: "negotiating", restructure_kind: row.restructure_kind, new_terms: newTerms, fee_amount: row.fee_amount });
     return NextResponse.json({ item: data });
   }
 
@@ -117,11 +124,37 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if ("note" in body) patch.note = String(body.note ?? "").trim().slice(0, 2000) || null;
     if ("effective_date" in body) { const e = String(body.effective_date ?? ""); patch.effective_date = DATE_RE.test(e) ? e : null; }
     if ("attachment_keys" in body) patch.attachment_keys = cleanKeys(body.attachment_keys);
+    if ("restructure_kind" in body) patch.restructure_kind = isRestructureKind(body.restructure_kind) ? body.restructure_kind : null;
     const { data, error } = await admin.from("debt_restructures").update(patch).eq("id", id).select(COLS).single();
     if (error) return bad("บันทึกไม่สำเร็จ: " + error.message, 500);
     const before = Object.fromEntries(Object.keys(patch).filter((k) => k !== "updated_at").map((k) => [k, rs[k]]));
     const after = Object.fromEntries(Object.keys(before).map((k) => [k, patch[k]]));
     await audit("update", module, rs.debt_id, before, after);
+    return NextResponse.json({ item: data });
+  }
+
+  // ---------- รูปแบบ + ผูกก้อนเดิม↔ก้อนใหม่ (แก้ได้ทุกสถานะ — ข้อมูลประกอบ ไม่เปลี่ยนตัวเลขหนี้) ----------
+  if (action === "meta") {
+    const patch: Record<string, unknown> = { updated_at: now };
+    if ("restructure_kind" in body) patch.restructure_kind = isRestructureKind(body.restructure_kind) ? body.restructure_kind : null;
+    if ("new_debt_id" in body) {
+      const nid = body.new_debt_id == null || body.new_debt_id === "" ? null : String(body.new_debt_id);
+      if (nid) {
+        if (!UUID_RE.test(nid)) return bad("ก้อนใหม่ไม่ถูกต้อง");
+        if (nid === rs.debt_id) return bad("ผูกกับก้อนเดิมของตัวเองไม่ได้");
+        const nm = body.new_debt_module;
+        if (!isModule(nm)) return bad("ไม่รู้ว่าก้อนใหม่เป็นหนี้ประเภทไหน");
+        const { data: exists } = await admin.from(DEBT_TABLE[nm]).select("id").eq("id", nid).maybeSingle();
+        if (!exists) return bad("ไม่พบหนี้ก้อนใหม่", 404);
+      }
+      patch.new_debt_id = nid;
+    }
+    if (Object.keys(patch).length === 1) return bad("ไม่มีอะไรเปลี่ยน");
+    const { data, error } = await admin.from("debt_restructures").update(patch).eq("id", id).select(COLS).single();
+    if (error) return bad("บันทึกไม่สำเร็จ: " + error.message, 500);
+    const before = Object.fromEntries(Object.keys(patch).filter((k) => k !== "updated_at").map((k) => [k, rs[k] ?? null]));
+    const after = Object.fromEntries(Object.keys(before).map((k) => [k, patch[k]]));
+    await audit("meta", module, rs.debt_id, before, after, { restructure_id: id });
     return NextResponse.json({ item: data });
   }
 

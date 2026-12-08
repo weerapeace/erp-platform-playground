@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysBetween, pickReminders, shouldRemind, todayBangkok, whenLabel } from "@/lib/debt-reminders";
+import { DEFAULT_DEBT_REMINDER_SETTINGS, cleanDebtReminderSettings, daysBetween, pickReminders, shouldRemind, todayBangkok, whenLabel } from "@/lib/debt-reminders";
 
 describe("debt-reminders", () => {
   it("นับวันข้ามเดือน/ปีถูก", () => {
@@ -26,5 +26,19 @@ describe("debt-reminders", () => {
   });
   it("วันไทยตอนเช้ามืด UTC = วันถัดไป", () => {
     expect(todayBangkok(new Date("2026-12-07T18:30:00Z"))).toBe("2026-12-08");
+  });
+});
+
+describe("debt-reminders · ค่าตั้งจากการ์ดตั้งค่าการเตือน", () => {
+  it("ปิดบางเกณฑ์แล้วไม่เตือน", () => {
+    const s = cleanDebtReminderSettings({ before7: false, repeatOverdue: false });
+    expect(shouldRemind(7, s)).toBe(false);
+    expect(shouldRemind(1, s)).toBe(true);
+    expect(shouldRemind(0, s)).toBe(true);
+    expect(shouldRemind(-7, s)).toBe(false);
+  });
+  it("ค่าแปลก ๆ ใช้ค่าเริ่ม", () => {
+    expect(cleanDebtReminderSettings({ before1: "no", line: false })).toEqual({ ...DEFAULT_DEBT_REMINDER_SETTINGS, line: false });
+    expect(cleanDebtReminderSettings(null)).toEqual(DEFAULT_DEBT_REMINDER_SETTINGS);
   });
 });

@@ -6,8 +6,10 @@
  *   บัตร    = วันครบกำหนดของใบแจ้งยอดที่ยังจ่ายไม่ครบ
  *   OD      = วันหมดอายุวงเงิน (ต้องต่ออายุ)
  *
- * ช่องทาง: กระดิ่ง (erp_notify "debt.due_soon" → คนรับตามกฎแจ้งเตือน · ไม่มีกฎ = แอดมินทุกคน · ปิดกฎ = ไม่ส่ง)
- *   + LINE กลุ่มหลัก เฉพาะเมื่อเปิดเหตุการณ์ "debt_due" ในศูนย์ LINE (ตั้งต้นปิด — ตัวเลขหนี้ไม่ควรเข้ากลุ่มพนักงาน)
+ * เปิด/ปิดเกณฑ์และช่องทางที่การ์ด "ตั้งค่าการเตือน" หน้า /bank-debts (china_app_settings "debt_reminder_settings")
+ * ช่องทาง: ในแอป = กระดิ่ง (erp_notify "debt.due_soon" → คนรับตามกฎแจ้งเตือน · ไม่มีกฎ = แอดมินทุกคน · ปิดกฎ = ไม่ส่ง)
+ *   LINE = ส่งตรงถึงคนรับชุดเดียวกันที่ผูก LINE กับบัญชี ERP แล้ว
+ *        + กลุ่มหลัก เฉพาะเมื่อเปิดเหตุการณ์ "debt_due" ในศูนย์ LINE (ตัวเลขหนี้ไม่ควรเข้ากลุ่มพนักงานโดยไม่ตั้งใจ)
  * เรียกได้: Vercel Cron (lib/cron-auth) · แอดมินกดทดสอบ (guardApi loan_contracts.edit) · ?dry=1 = ดูอย่างเดียวไม่ส่ง
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -19,7 +21,7 @@ import { ruleRecipients } from "@/lib/notify-recipients";
 import { lineEventEnabled } from "@/lib/line-registry";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { appBaseUrl } from "@/lib/app-url";
-import { pickReminders, todayBangkok, whenLabel, type DebtDue } from "@/lib/debt-reminders";
+import { DEBT_REMINDER_SETTINGS_KEY, cleanDebtReminderSettings, pickReminders, todayBangkok, whenLabel, type DebtDue } from "@/lib/debt-reminders";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -80,14 +82,17 @@ async function collect(db: ReturnType<typeof supabaseAdmin>): Promise<DebtDue[]>
 async function run(dry: boolean) {
   const db = supabaseAdmin();
   const today = todayBangkok();
+  // ค่าตั้งจากการ์ด "ตั้งค่าการเตือน" หน้า /bank-debts (เกณฑ์ 7/1/0/ซ้ำทุกสัปดาห์ + ช่องทาง ในแอป · LINE)
+  const { data: setRow } = await db.from("china_app_settings").select("sval").eq("skey", DEBT_REMINDER_SETTINGS_KEY).maybeSingle();
+  const settings = cleanDebtReminderSettings((setRow as { sval?: unknown } | null)?.sval);
   const all = await collect(db);
-  const due = pickReminders(all, today);
-  let bellSent = 0, lineSent = false, bellSource = "";
+  const due = pickReminders(all, today, settings);
+  let bellSent = 0, lineSent = false, lineDm = 0, bellSource = "";
 
-  if (!dry && due.length) {
+  if (!dry && due.length && (settings.inApp || settings.line)) {
     const { ids, source } = await ruleRecipients(db, EVENT);
     bellSource = source;
-    if (ids.length) {
+    if (settings.inApp && ids.length) {
       for (const x of due) {
         const { error } = await db.rpc("erp_notify", {
           p_user_ids: ids, p_event_type: EVENT,
@@ -99,15 +104,25 @@ async function run(dry: boolean) {
         if (!error) bellSent++;
       }
     }
-    try {
-      const cfg = await loadLineConfig(db);
-      if (cfg.token && cfg.group_id && lineEventEnabled(cfg.disabled_events, LINE_EVENT)) {
+    if (settings.line) {
+      try {
+        const cfg = await loadLineConfig(db);
         const lines = due.map((x) => `• ${x.name} — ${x.what}${x.amount > 0 ? ` ${baht(x.amount)}` : ""}\n  ${x.due_date} (${whenLabel(x.days)})`).join("\n");
-        lineSent = (await linePush(cfg, { to: cfg.group_id, messages: [lineText(`หนี้ครบกำหนด (${due.length} รายการ)\n${lines}\n${appBaseUrl()}/bank-debts`)] })).ok;
-      }
-    } catch { /* LINE ล้มไม่กระทบกระดิ่ง */ }
+        const text = `หนี้ครบกำหนด (${due.length} รายการ)\n${lines}\n${appBaseUrl()}/bank-debts`;
+        if (cfg.token && ids.length) {
+          // ส่งตรงถึงคนรับเตือนหนี้ (คนเดียวกับกระดิ่ง) ที่ผูก LINE กับบัญชี ERP แล้ว (/account/line)
+          const { data: profs } = await db.from("user_profiles").select("line_user_id").in("id", ids).eq("active", true).not("line_user_id", "is", null);
+          const uids = [...new Set((profs ?? []).map((p) => String((p as { line_user_id?: string | null }).line_user_id ?? "")).filter(Boolean))];
+          for (const uid of uids) if ((await linePush(cfg, { to: uid, messages: [lineText(text)] })).ok) lineDm++;
+        }
+        // กลุ่มหลัก — เฉพาะเมื่อเปิดเหตุการณ์ "debt_due" ในศูนย์ LINE (ตัวเลขหนี้ไม่ควรเข้ากลุ่มพนักงานโดยไม่ตั้งใจ)
+        if (cfg.token && cfg.group_id && lineEventEnabled(cfg.disabled_events, LINE_EVENT)) {
+          lineSent = (await linePush(cfg, { to: cfg.group_id, messages: [lineText(text)] })).ok;
+        }
+      } catch { /* LINE ล้มไม่กระทบกระดิ่ง */ }
+    }
   }
-  return { today, checked: all.length, due, bellSent, bellSource, lineSent, dry };
+  return { today, checked: all.length, due, settings, bellSent, bellSource, lineSent, lineDm, dry };
 }
 
 export async function GET(request: NextRequest) {
@@ -120,7 +135,7 @@ export async function GET(request: NextRequest) {
     const r = await run(dry);
     if (!dry) await recordWorkerRun(supabaseAdmin(), "debt-due", {
       ok: true,
-      summary: r.due.length ? `หนี้ถึงเกณฑ์เตือน ${r.due.length} รายการ · กระดิ่ง ${r.bellSent}${r.lineSent ? " · LINE" : ""}` : `ตรวจ ${r.checked} รายการ วันนี้ไม่มีหนี้ถึงเกณฑ์เตือน`,
+      summary: r.due.length ? `หนี้ถึงเกณฑ์เตือน ${r.due.length} รายการ · กระดิ่ง ${r.bellSent}${r.lineDm ? ` · LINE ${r.lineDm} คน` : ""}${r.lineSent ? " · LINE กลุ่ม" : ""}` : `ตรวจ ${r.checked} รายการ วันนี้ไม่มีหนี้ถึงเกณฑ์เตือน`,
     });
     return NextResponse.json({ ok: true, ...r, error: null });
   } catch (e) {

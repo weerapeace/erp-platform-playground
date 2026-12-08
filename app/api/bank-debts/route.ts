@@ -1,5 +1,7 @@
 /**
- * GET /api/bank-debts — ทะเบียนหนี้ธนาคารภาพรวม (หน้า /bank-debts)
+ * GET /api/bank-debts — ทะเบียนหนี้ภาพรวม (หน้า "หนี้" /bank-debts)
+ *   หมวดในหน้า (category): เงินกู้ธนาคาร/สถาบัน · เงินกู้คนรู้จัก (loan_contracts.lender_category) · OD · บัตร
+ *   checks = "ข้อมูลที่ควรตรวจ" (สเปก 7.7) แยกจากป้ายสถานะ (flags) — ใช้ทั้งกล่อง "ต้องจัดการก่อน" และ "ควรตรวจ" ใน drawer
  *
  * รวมหนี้ 3 ชนิดให้เป็น "รายการหนี้ 1 บรรทัด" หน้าตาเดียวกัน (DebtItem):
  *   • เงินกู้        ← loan_contracts (ยอดคงเหลือ/ค่างวด/งวดถัดไป/ปรับโครงสร้าง มาจากระบบเงินกู้เดิม)
@@ -16,6 +18,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export type DebtKind = "loan" | "od" | "card";
+/** bank = เงินกู้ธนาคาร/สถาบัน · person = เงินกู้คนรู้จัก · od · card */
+export type DebtCategory = "bank" | "person" | "od" | "card";
 export type DebtItem = {
   id: string;
   kind: DebtKind;
@@ -49,6 +53,16 @@ export type DebtItem = {
   flags: { key: string; label: string; tone: "good" | "warn" | "bad" | "grey" | "od" }[];
   end_date: string | null;
   note: string;
+  /** หมวดในหน้า "หนี้อยู่ที่ไหนบ้าง" */
+  category: DebtCategory;
+  /** ข้อมูลที่ควรตรวจ/แก้ (สเปก 7.7) — key: card_stale · vehicle_no_monthly · stale_due · od_interest_mismatch · no_company */
+  checks: { key: string; label: string }[];
+  /** บัตร: วันที่ใบแจ้งยอดล่าสุด */
+  statement_date: string | null;
+  /** ยอดต่อเดือนมาจากไหน: schedule/history/interest (ระบบประมาณ) · stated (ตามสัญญาที่กรอกเอง) · "" */
+  monthly_source: string;
+  /** รูปแบบการปรับโครงสร้างที่เคยบันทึก (ไม่ซ้ำ) */
+  restructure_kinds: string[];
   /** กล่อง "ในหน้ากระแสเงินสด" (สเปกข้อ 7.6) — ก้อนนี้ถูกนับในหน้า /cashflow หรือยัง และเพราะอะไร (ตรรกะเดียวกับ lib/cashflow-server) */
   cashflow: CashflowStatus;
 };
@@ -78,7 +92,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const today = todayISO();
   const [loansRes, odRes, cardsRes, compRes] = await Promise.all([
     db.from("loan_contracts")
-      .select("id, loan_code, loan_name, lender_name, loan_type, contract_no, lifecycle_status, repayment_health, owner_type, company_id, interest_rate, outstanding_principal, contracted_principal, approved_limit, principal_paid_amount, estimated_monthly_payment, monthly_estimate_source, next_due_date, next_due_amount, total_installment_count, paid_installment_count, restructure_count, last_restructure_date, end_date, lump_sum_due_date, note")
+      .select("id, loan_code, loan_name, lender_name, loan_type, contract_no, lifecycle_status, repayment_health, owner_type, company_id, interest_rate, outstanding_principal, contracted_principal, approved_limit, principal_paid_amount, estimated_monthly_payment, monthly_estimate_source, next_due_date, next_due_amount, total_installment_count, paid_installment_count, restructure_count, last_restructure_date, end_date, lump_sum_due_date, note, lender_category, stated_monthly_payment")
       .eq("is_active", true).limit(500),
     db.from("od_facilities")
       .select("id, od_code, lender_name, bank_account, lifecycle_status, owner_type, company_id, interest_rate, limit_amount, current_used_amount, available_limit, utilization_percent, estimated_interest_this_month, expiry_date, review_date, note")
@@ -145,13 +159,27 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (num(c.restructure_count) > 0) flags.push({ key: "restructured", label: `ปรับโครงสร้าง ${num(c.restructure_count)} ครั้ง`, tone: "od" });
     if (flags.length === 0) flags.push({ key: "ok", label: "ปกติ", tone: "good" });
 
+    // ยอดต่อเดือน: ระบบประมาณ (ตารางผ่อน/ประวัติ/ดอก) ก่อน · ไม่มี → ยอดตามสัญญาที่กรอกเอง
+    const est = num(c.estimated_monthly_payment), stated = num(c.stated_monthly_payment);
+    const monthly = lumpSum ? 0 : est > 0 ? est : stated;
+    const monthlySrc = lumpSum ? "lump_sum" : est > 0 ? String(c.monthly_estimate_source ?? "") : stated > 0 ? "stated" : "";
+    const checks: DebtItem["checks"] = [];
+    const isVehicle = ["vehicle", "leasing"].includes(String(c.loan_type ?? ""));
+    if (isVehicle && !lumpSum && monthly <= 0 && outstanding > 0)
+      checks.push({ key: "vehicle_no_monthly", label: "สินเชื่อรถยังไม่มียอดต่อเดือน — กรอก \"ยอดผ่อนต่อเดือน (ตามสัญญา)\" หรือนำเข้าตารางผ่อน" });
+    if (nextDue && nextDue < addDays(today, -90))
+      checks.push({ key: "stale_due", label: `งวดค้างนานผิดปกติ (งวดถัดไป ${thd(nextDue)} เลยมา ${daysAgo(today, nextDue)} วัน) ตรวจว่าจ่ายแล้วแต่ยังไม่บันทึก` });
+    if (!c.company_id) checks.push({ key: "no_company", label: "ยังไม่ใส่บริษัท" });
+
     items.push({
+      category: String(c.lender_category ?? "") === "person" ? "person" : "bank",
+      checks, statement_date: null, monthly_source: monthlySrc, restructure_kinds: [],
       id: String(c.id), kind: "loan", module: "loan-contracts",
       code: String(c.loan_code ?? ""), name: String(c.loan_name ?? ""), lender: String(c.lender_name ?? "ไม่ระบุผู้ให้กู้"),
       product: LOAN_TYPE[String(c.loan_type)] ?? String(c.loan_type ?? ""),
       owner_type: String(c.owner_type ?? "company"), company_id: c.company_id ? String(c.company_id) : null, company_name: compName(c.company_id),
       outstanding, limit: num(c.approved_limit) > 0 ? num(c.approved_limit) : null,
-      monthly: lumpSum ? 0 : num(c.estimated_monthly_payment), rate: c.interest_rate == null ? null : num(c.interest_rate),
+      monthly, rate: c.interest_rate == null ? null : num(c.interest_rate),
       next_due_date: nextDue, next_due_amount: num(c.next_due_amount),
       progress: base > 0 ? Math.max(0, Math.min(100, Math.round((paidPri / base) * 100))) : null,
       progress_label: lumpSum ? "ชำระทั้งหมดครั้งเดียว" : hasSchedule ? `ผ่อนแล้ว ${paidN}/${totalN} งวด` : (base > 0 ? `ผ่อนแล้ว ${Math.round((paidPri / base) * 100)}% ของ ${fmtM(base)}` : ""),
@@ -172,7 +200,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (o.expiry_date && String(o.expiry_date) < today) flags.push({ key: "expired", label: "เลยวันต่ออายุ", tone: "bad" });
     else if (o.expiry_date && String(o.expiry_date) <= addDays(today, 30)) flags.push({ key: "renew_soon", label: "ใกล้ต่ออายุ", tone: "warn" });
     if (flags.length === 1) flags.push({ key: "ok", label: "ปกติ", tone: "good" });
+    const odChecks: DebtItem["checks"] = [];
+    // ดอกเบี้ยเดือนนี้ในระบบ vs อัตรา×ยอดใช้ (ประมาณ 1 เดือน) — ต่างเกิน 30% = ควรตรวจวิธีคิด
+    const odInt = num(o.estimated_interest_this_month), odRate = num(o.interest_rate);
+    const expectInt = used > 0 && odRate > 0 ? used * odRate / 100 / 12 : 0;
+    if (expectInt > 0 && Math.abs(odInt - expectInt) / expectInt > 0.3)
+      odChecks.push({ key: "od_interest_mismatch", label: `ดอกเบี้ยเดือนนี้ในระบบ ${B(odInt)} แต่ ${odRate}%/ปี ของยอดใช้ ${fmtM(used)} ≈ ${B(expectInt)} — ตรวจวิธีคิด / วันที่ของยอดสเตทเมนต์` });
+    if (!o.company_id) odChecks.push({ key: "no_company", label: "ยังไม่ใส่บริษัท" });
     items.push({
+      category: "od", checks: odChecks, statement_date: null, monthly_source: "", restructure_kinds: [],
       id: String(o.id), kind: "od", module: "od-facilities",
       code: String(o.od_code ?? ""), name: `วงเงิน OD${o.bank_account ? ` (บัญชี ${String(o.bank_account)})` : ""}`, lender: String(o.lender_name ?? "ไม่ระบุธนาคาร"),
       product: "วงเงินเบิกเกินบัญชี (OD)",
@@ -198,7 +234,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     else if (due && due <= addDays(today, 7)) flags.push({ key: "due_soon", label: "ใกล้ครบกำหนด", tone: "warn" });
     else flags.push({ key: "unpaid", label: status === "partial" ? "จ่ายบางส่วน" : "รอจ่าย", tone: "warn" });
     if (limit > 0 && bal / limit >= 0.9) flags.push({ key: "near_limit", label: "ใกล้เต็มวงเงิน", tone: "warn" });
+    const stmt = k.statement_date ? String(k.statement_date).slice(0, 10) : null;
+    const cardChecks: DebtItem["checks"] = [];
+    // ใบแจ้งยอดเก่ากว่า 1 เดือน = ยังไม่อัปเดตรอบล่าสุด (บัตรออกใบแจ้งยอดทุกเดือน)
+    if (stmt && stmt < addMonths(today, -1))
+      cardChecks.push({ key: "card_stale", label: `ใบแจ้งยอดล่าสุด ${thd(stmt)} เก่ากว่า 1 เดือน — แก้ยอด/วันครบกำหนดตามใบแจ้งยอดรอบล่าสุด` });
+    if (!k.company_id) cardChecks.push({ key: "no_company", label: "ยังไม่ใส่บริษัท" });
     items.push({
+      category: "card", checks: cardChecks, statement_date: stmt, monthly_source: "", restructure_kinds: [],
       id: String(k.id), kind: "card", module: "debt-cards",
       code: String(k.card_no ?? ""), name: String(k.card_name ?? ""), lender: String(k.lender_name ?? "ไม่ระบุผู้ออกบัตร"),
       product: CARD_KIND[String(k.card_kind)] ?? String(k.card_kind ?? ""),
@@ -216,9 +259,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   // ก้อนที่กำลังเจรจา/ปรับโครงสร้าง (สเปก 7.3 · ตาราง debt_restructures) → ป้ายนำหน้า
-  const { data: neg } = await db.from("debt_restructures").select("debt_id").eq("status", "negotiating").eq("is_active", true).limit(1000);
-  const negSet = new Set((neg ?? []).map((r) => String(r.debt_id)));
+  const { data: neg } = await db.from("debt_restructures").select("debt_id, status, restructure_kind").in("status", ["negotiating", "applied"]).eq("is_active", true).limit(2000);
+  const negSet = new Set((neg ?? []).filter((r) => r.status === "negotiating").map((r) => String(r.debt_id)));
+  const kindsBy = new Map<string, Set<string>>();
+  for (const r of neg ?? []) {
+    if (!r.restructure_kind) continue;
+    const k = String(r.debt_id);
+    if (!kindsBy.has(k)) kindsBy.set(k, new Set());
+    kindsBy.get(k)!.add(String(r.restructure_kind));
+  }
   for (const it of items) {
+    it.restructure_kinds = [...(kindsBy.get(it.id) ?? [])];
     if (!negSet.has(it.id)) continue;
     it.flags = [{ key: "negotiating", label: "กำลังเจรจา", tone: "warn" }, ...it.flags.filter((f) => f.key !== "ok")];
   }
@@ -272,6 +323,17 @@ function cardCashflow(status: string, due: string | null, outstanding: number, s
 function addDays(iso: string, d: number): string {
   const [y, m, dd] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, dd + d)).toISOString().slice(0, 10);
+}
+/** เลื่อนเดือนแบบปฏิทิน (วันที่เกินสิ้นเดือน = วันสุดท้ายของเดือนนั้น) · คิดเป็น UTC กันวันเลื่อน */
+function addMonths(iso: string, m: number): string {
+  const [y, mo, d] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, mo - 1 + m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, mo - 1 + m, Math.min(d, last))).toISOString().slice(0, 10);
+}
+function daysAgo(today: string, iso: string): number {
+  const t = Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10));
+  const d = Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+  return Math.round((t - d) / 86400000);
 }
 function fmtM(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)} ล้าน`;

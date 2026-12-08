@@ -311,7 +311,7 @@ export const FLOW_PAGE_DATA: Record<string, FlowPageInfo> = {
     ],
   },
 
-  // ---------------- หนี้ธนาคาร (ตารางกลาง MasterCRUD) ----------------
+  // ---------------- หนี้ (ตารางกลาง MasterCRUD) ----------------
   "/loan-contracts": {
     summary: "ทะเบียนสัญญาเงินกู้ทั้งหมด พร้อมตารางผ่อน การจ่าย และเอกสารสัญญา",
     parts: [
@@ -486,7 +486,7 @@ export const FLOW_API_DATA: Record<string, FlowApiHuman> = {
   "/api/cashflow/plan": { write: "ยืนยันการเลื่อนวันจ่าย/รับจากกระดานเงินสด" },
   "/api/cashflow/notes": { read: "อ่านโน้ตที่แปะบนวันในกระดานเงินสด", write: "แปะ / แก้ / ลบโน้ต" },
   "/api/cashflow/credit-terms": { read: "อ่านคู่ค้าที่มีเอกสารค้าง พร้อมเครดิตที่ตั้งไว้", write: "บันทึกเครดิตหลายรายพร้อมกัน" },
-  "/api/bank-debts": { read: "อ่านภาพรวมหนี้ธนาคาร: เงินกู้ วงเงิน OD บัตรเครดิต" },
+  "/api/bank-debts": { read: "อ่านภาพรวมหนี้: เงินกู้ วงเงิน OD บัตรเครดิต" },
   "/api/accounting/accounts": { read: "อ่านผังบัญชี", write: "เพิ่ม / แก้บัญชี" },
   "/api/accounting/journals": { read: "อ่านรายการสมุดรายวัน", write: "บันทึกรายการสมุดรายวันใหม่" },
   "/api/accounting/journals/[id]": { read: "อ่านสมุดรายวัน 1 ใบ พร้อมบรรทัดเดบิต/เครดิต", write: "แก้ใบร่าง / ผ่านรายการ / ยกเลิก / กลับรายการ" },
@@ -514,7 +514,7 @@ export const FLOW_API_DATA: Record<string, FlowApiHuman> = {
   "/api/payroll/payment-batches/[id]": { read: "อ่านรอบจ่าย 1 รอบ พร้อมรายชื่อและบัญชี", write: "แก้รอบ / อนุมัติ / จ่ายแล้ว / ยกเลิก / ลบรอบจ่าย" },
   "/api/payroll/period-status": { write: "เปลี่ยนสถานะงวดเงินเดือน (เช่น ปิดงวดเป็นจ่ายแล้ว)" },
 
-  // หนี้ธนาคาร
+  // หนี้
   "/api/master-v2/loan-contracts": { read: "อ่านสัญญาเงินกู้", write: "เพิ่ม / แก้สัญญาเงินกู้ (ตาราง loan_contracts)" },
   "/api/master-v2/loan-installments": { read: "อ่านงวดผ่อนชำระ (ตาราง loan_installments)", write: "แก้ยอดรายงวด" },
   "/api/master-v2/loan-payments": { read: "อ่านการจ่ายเงินกู้ (ตาราง loan_payments)", write: "แก้รายการจ่าย" },

@@ -39,6 +39,10 @@ function checkLines(it: DebtItem): string[] {
     }
   }
   if (it.rate == null && it.outstanding > 0) out.push("ยังไม่มีอัตราดอกเบี้ย ถ้ามีดอกต้องใส่ ไม่เช่นนั้นยอดต้องจ่ายจะต่ำกว่าจริง");
+  // ข้อมูลที่ควรตรวจ (สเปก 7.7 · คำนวณที่ /api/bank-debts): ใบแจ้งยอดเก่า · รถไม่มียอดต่อเดือน · งวดค้างนาน · ดอก OD ไม่ตรง · ไม่มีบริษัท
+  for (const c of it.checks ?? []) out.push(c.label);
+  if (it.kind === "loan" && it.monthly_source === "interest" && it.monthly > 0 && it.rate)
+    out.push(`ยอดต่อเดือน ${THB(it.monthly)} คิดจากดอกเบี้ย ${it.rate}%/ปี อย่างเดียว (น่าจะจ่ายแต่ดอก) — ให้เจ้าของยืนยัน หรือนำเข้าตารางผ่อน`);
   return out;
 }
 

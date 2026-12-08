@@ -103,3 +103,18 @@ export function formatTerm(kind: TermKind, v: unknown): string {
   if (kind === "int") return n.toLocaleString("th-TH");
   return `฿${n.toLocaleString("th-TH", { maximumFractionDigits: 2 })}`;
 }
+
+/** รูปแบบการปรับโครงสร้าง (สเปก 7.3 · คอลัมน์ debt_restructures.restructure_kind) */
+export type RestructureKind = "extend" | "reduce_installment" | "payment_holiday" | "consolidate" | "convert" | "reduce_limit" | "rate_change";
+export const RESTRUCTURE_KINDS: { key: RestructureKind; label: string; hint: string }[] = [
+  { key: "extend", label: "ขยายเวลา", hint: "ยืดจำนวนงวด/วันสิ้นสุดออกไป" },
+  { key: "reduce_installment", label: "ลดค่างวด", hint: "จ่ายต่อเดือนน้อยลง" },
+  { key: "payment_holiday", label: "พักชำระ", hint: "พักชำระเงินต้น (จ่ายแต่ดอก) ชั่วคราว" },
+  { key: "consolidate", label: "รวมหนี้", hint: "รวมหลายก้อนเป็นก้อนใหม่ก้อนเดียว — ผูกก้อนใหม่ด้านล่าง" },
+  { key: "convert", label: "แปลงหนี้", hint: "เช่น แปลงบัตร/OD เป็นเงินกู้ผ่อนรายเดือน — ผูกก้อนใหม่ด้านล่าง" },
+  { key: "reduce_limit", label: "ลดวงเงิน", hint: "OD / บัตร ลดวงเงินลง" },
+  { key: "rate_change", label: "เปลี่ยนอัตราดอกเบี้ย", hint: "ปรับดอกเบี้ยขึ้น/ลง" },
+];
+export const RESTRUCTURE_KIND_LABEL: Record<RestructureKind, string> =
+  Object.fromEntries(RESTRUCTURE_KINDS.map((k) => [k.key, k.label])) as Record<RestructureKind, string>;
+export const isRestructureKind = (v: unknown): v is RestructureKind => RESTRUCTURE_KINDS.some((k) => k.key === v);

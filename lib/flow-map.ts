@@ -438,7 +438,7 @@ export const FLOW_EDGES: Record<string, FlowEdge> = {
   F15: { from: "payrun", to: "bank", type: "missing", title: "จ่ายเงินเดือนแล้ว ยอดบัญชีไม่ลด",
     detail: "กด “จ่ายแล้ว” เปลี่ยนแค่สถานะรอบจ่าย ไม่หักเงินจากบัญชี", warn: "รอบที่อนุมัติแล้วไม่กด “จ่ายแล้ว” ยังนับเป็นเงินที่ต้องจ่าย",
     files: ["app/api/payroll/payment-batches/[id]/mark-paid/route.ts"], metrics: ["fin_payrun_unmarked"] },
-  F16: { from: "lpay", to: "bank", type: "missing", title: "จ่ายหนี้ธนาคาร (เงินกู้ · OD · บัตร) ยอดบัญชีไม่ลด",
+  F16: { from: "lpay", to: "bank", type: "missing", title: "จ่ายหนี้ (เงินกู้ · OD · บัตร) ยอดบัญชีไม่ลด",
     detail: "บันทึกจ่ายงวด / จ่ายบัตร อยู่ที่หน้าของมันเอง ไม่หักเงินจากบัญชีไหน", files: ["app/api/loan-payment/record/route.ts"] },
   F17: { from: "loan", to: "inst", type: "auto", title: "สร้างตารางผ่อน", detail: "คำนวณงวดจากสัญญา (หรือกรอกตารางเอง) เป็นเวอร์ชัน · ปรับโครงสร้าง = เวอร์ชันใหม่",
     warn: "สัญญาที่ไม่มีตารางผ่อน ตัดยอดไม่ได้", files: ["app/api/loan-schedule/generate/route.ts", "app/api/loan-schedule/manual/route.ts"] },
@@ -495,7 +495,7 @@ export const FLOW_VIEWS: FlowView[] = [
       ["S3", "b", 0, "t", 0], ["X10", "l", 0, "r", 0, { bf: 0.25 }], ["S4", "l", 12, "t", 20], ["S5", "b", -12, "t", -12], ["S6", "t", 12, "b", 12], ["S7", "r", 12, "t", -20],
       ["S10", "t", 20, "r", -10], ["S8", "r", -10, "l", -10], ["S9", "l", 10, "r", 10], ["S11", "t", 0, "b", 0], ["S12", "l", 0, "b", 0]] },
   // ── ผังการเงิน (เห็นเฉพาะผู้มีสิทธิ์ FLOW_FINANCE_PERM) ──
-  { key: "cash", label: "หมุนเงิน", height: 400, finance: true, gray: [], heads: ["เงินเข้า (ขาย)", "กระเป๋าเงิน", "เงินออก (ซื้อ / จ่าย)", "หนี้ธนาคาร"],
+  { key: "cash", label: "หมุนเงิน", height: 400, finance: true, gray: [], heads: ["เงินเข้า (ขาย)", "กระเป๋าเงิน", "เงินออก (ซื้อ / จ่าย)", "หนี้"],
     pos: { bill: [0, 0], bn: [0, 1], rc: [0, 2], cn: [0, 3], cf: [1, 0], bank: [1, 1, 3], gl: [1, 4],
       po: [2, 0], paypo: [2, 1], china: [2, 2], payrun: [2, 3], fixed: [2, 4], lpay: [3, 1], od: [3, 2], card: [3, 3] },
     edges: [["S7", "b", 0, "t", 0], ["S8", "b", 0, "t", 0], ["F8", "r", 0, "l", 0], ["S12", "l", 0, "l", 0, { c: 10, b: "bill" }], ["F9", "t", 0, "b", 0], ["F10", "b", 0, "t", 0],
