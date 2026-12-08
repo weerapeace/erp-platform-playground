@@ -39,7 +39,7 @@
 
 รายการที่ไม่รู้บัญชี: ใช้จับคู่ได้ แต่ไม่ถูกตั้ง "สเตทเมนต์ไม่มี" (กรองบริษัทให้ตรงถ้ารู้)
 
-## ตาราง (migration `202701170300_reconcile_statements.sql` · RLS เปิด · anon/authenticated ถูกตัด · เขียนผ่าน API)
+## ตาราง (migration `202701170320_reconcile_statements.sql` · RLS เปิด · anon/authenticated ถูกตัด · เขียนผ่าน API)
 `statement_files` · `statement_lines` · `reconcile_results` (การตัดสินของคน) · `reconcile_edit_log` · `reconcile_status_colors`
 
 ## API
