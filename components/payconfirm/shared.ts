@@ -29,3 +29,25 @@ export async function readJson(res: Response): Promise<Record<string, unknown> &
   const txt = await res.text();
   try { return txt ? JSON.parse(txt) : {}; } catch { return { error: res.status === 413 ? "ไฟล์ใหญ่เกินไป" : `ระบบตอบผิดพลาด (${res.status})` }; }
 }
+
+/** ฿54,941 (เต็มบาทไม่มีทศนิยม · มีสตางค์โชว์ 2 หลัก) — ตามภาพดีไซน์ 12 */
+export const baht = (n: number | string | null | undefined): string => {
+  const v = Number(n ?? 0);
+  const frac = Math.abs(Math.round(v * 100) % 100) !== 0;
+  return `฿${v.toLocaleString("th-TH", { minimumFractionDigits: frac ? 2 : 0, maximumFractionDigits: 2 })}`;
+};
+
+/** "วันนี้ 10:40" / "เมื่อวาน 09:12" / "08/12 14:32" (เวลาไทย) */
+export function whenLabel(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const t = Date.parse(iso); if (!Number.isFinite(t)) return "";
+  const day = (ms: number) => new Date(ms + 7 * 3600_000).toISOString().slice(0, 10);
+  const d = day(t), today = day(Date.now()), yest = day(Date.now() - 86400_000);
+  const hm = new Date(t + 7 * 3600_000).toISOString().slice(11, 16);
+  if (d === today) return `วันนี้ ${hm}`;
+  if (d === yest) return `เมื่อวาน ${hm}`;
+  return `${d.slice(8, 10)}/${d.slice(5, 7)} ${hm}`;
+}
+
+/** ชื่อธนาคารสั้น ๆ "ธนาคารกสิกรไทย (KBank)" → "กสิกรไทย" */
+export const bankShort = (s: string | null | undefined): string => String(s ?? "").replace(/^ธนาคาร/, "").replace(/\s*\(.*\)\s*$/, "").trim();

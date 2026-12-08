@@ -14,11 +14,11 @@ import type { CashflowEvent, CashflowSource } from "@/lib/cashflow";
 /** สถานะของสลิป 1 ใบ */
 export type PayMatchStatus = "waiting" | "auto_done" | "confirmed" | "not_found" | "failed" | "hidden" | "handoff" | "undone" | "incoming";
 
-/** 3 แท็บบนหัวหน้า (ข้อ 5.1) — "หักไม่สำเร็จ" รวมใน รอยืนยัน (ป้ายแดง) */
+/** 3 แท็บบนหัวหน้า (ข้อ 5.1 · ชื่อตามภาพดีไซน์ 12) — "หักไม่สำเร็จ" รวมใน รอคุณยืนยัน (ป้ายแดง) · "ตัดอัตโนมัติแล้ว" รวมที่คนกดยืนยันตัดด้วย */
 export type PayTab = "waiting" | "done" | "not_found" | "incoming";
 export const PAY_TABS: { key: PayTab; label: string; statuses: PayMatchStatus[] }[] = [
-  { key: "waiting",   label: "รอยืนยัน",        statuses: ["waiting", "failed"] },
-  { key: "done",      label: "ตัดยอดแล้ว",       statuses: ["auto_done", "confirmed", "handoff"] },
+  { key: "waiting",   label: "รอคุณยืนยัน",     statuses: ["waiting", "failed"] },
+  { key: "done",      label: "ตัดอัตโนมัติแล้ว", statuses: ["auto_done", "confirmed", "handoff"] },
   { key: "not_found", label: "หาคู่ไม่เจอ",      statuses: ["not_found"] },
   /** เฟส 2 ข้อ 5: เมลเงินเข้า เก็บไว้ดูแยก (ไม่จับคู่ ไม่ตัด) — ไว้ใช้กับหน้ารับชำระภายหลัง */
   { key: "incoming",  label: "เงินเข้า (จากเมล)", statuses: ["incoming"] },
@@ -26,7 +26,7 @@ export const PAY_TABS: { key: PayTab; label: string; statuses: PayMatchStatus[] 
 export const tabOfStatus = (s: PayMatchStatus): PayTab | null => PAY_TABS.find((t) => t.statuses.includes(s))?.key ?? null;
 
 export const PAY_STATUS_LABEL: Record<PayMatchStatus, { label: string; tone: "success" | "warning" | "danger" | "neutral" | "accent" }> = {
-  waiting:   { label: "รอยืนยัน",          tone: "warning" },
+  waiting:   { label: "รอคุณยืนยัน",       tone: "warning" },
   auto_done: { label: "ตัดอัตโนมัติแล้ว",   tone: "success" },
   confirmed: { label: "ตัดยอดแล้ว",        tone: "success" },
   handoff:   { label: "แนบสลิปแล้ว รอกดที่หน้าต้นทาง", tone: "accent" },
@@ -253,4 +253,56 @@ export function bankAccountLabel(a: { account_no?: string | null; nickname?: str
   const co = a.company_code === "LOUIS" ? "LM" : a.company_code || "";   // ป้ายสั้นตามสเปก (LM / ISG)
   const parts = [co, [bank, tail ? `xxx-${tail}` : ""].filter(Boolean).join(" ")].filter(Boolean);
   return parts.join(" · ") + (a.nickname ? ` (${a.nickname})` : "");
+}
+
+/**
+ * เตือนล่วงหน้า "เงินในบัญชีจะไม่พอวันตัด" (ข้อ 5.5) — คิดจากข้อมูลจริงเท่านั้น ไม่เดา
+ *   ยอดเงินของบัญชี = แถวยอดเงินตั้งต้นในกระแสเงินสด (cashflow_opening_balances) ที่ผูกกับบัญชีนี้ (bank_account_id)
+ *   งวดหักอัตโนมัติ = รายการต้องจ่ายในกระแสเงินสด (ตัวคิดเดียวกับ /cashflow) ของหนี้ที่ตั้ง "หักจากบัญชี" (debit_account_id)
+ *   ไล่ตามวัน: ยอดคงเหลือ − งวดก่อนหน้า (ตั้งแต่วันที่ของยอดตั้งต้น) → ถ้าเหลือน้อยกว่างวดนี้ = เตือน
+ *   ไม่มียอดตั้งต้นที่ผูกบัญชี / ไม่มีหนี้ที่ตั้งบัญชีหัก = ไม่เตือน (ไม่สร้างตัวเลขเอง)
+ *   หมายเหตุ: รายจ่ายอื่นที่ไม่ได้ผูกบัญชีไม่ถูกหัก → ยอด "คาดว่าเหลือ" อาจสูงกว่าจริง
+ */
+export type DebitWatchDebit = { accountId: string; date: string; amount: number; label: string };
+export type DebitWatchBalance = { bankAccountId: string | null; amount: number; asOf: string };
+export type DebitWarning = { accountId: string; accountLabel: string; date: string; need: number; expected: number; label: string };
+
+export function computeDebitWarnings(o: {
+  accounts: { id: string; label: string }[];
+  balances: DebitWatchBalance[];
+  debits: DebitWatchDebit[];
+  today: string;
+  horizonDays?: number;
+}): DebitWarning[] {
+  const horizon = o.horizonDays ?? 30;
+  const end = new Date(Date.parse(`${o.today}T00:00:00Z`) + horizon * 86400_000).toISOString().slice(0, 10);
+  const out: DebitWarning[] = [];
+  for (const acc of o.accounts) {
+    const bals = o.balances.filter((b) => b.bankAccountId === acc.id);
+    if (!bals.length) continue;
+    const asOf = bals.reduce((m, b) => (b.asOf > m ? b.asOf : m), "");
+    let running = round2(bals.reduce((s, b) => s + (Number(b.amount) || 0), 0));
+    const list = o.debits.filter((d) => d.accountId === acc.id && d.amount > 0 && d.date >= asOf).sort((a, b) => a.date.localeCompare(b.date));
+    for (const d of list) {
+      if (d.date > end) break;
+      if (d.date >= o.today && running < d.amount) {
+        out.push({ accountId: acc.id, accountLabel: acc.label, date: d.date, need: round2(d.amount), expected: round2(running), label: d.label });
+      }
+      running = round2(running - d.amount);
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** สมาชิกกลุ่มรับสลิป (ข้อ 5.3) — ใช้เสนอบัญชีต้นทาง: คนที่อัปโหลด/ส่งสลิป ใช้บัญชีไหนบ้าง */
+export type SlipGroupMember = { id: string; name: string; role: string; user_email: string | null; note: string; sort_order: number; is_active: boolean; account_ids: string[] };
+
+/** บัญชีที่ควรถาม "จ่ายจากบัญชีนี้ใช่ไหม" — ผู้ส่งตรงกับสมาชิก (อีเมลผู้ใช้) → บัญชีที่ติ๊กไว้ (เฉพาะที่ยังใช้งาน) */
+export function suggestFromAccounts(sender: string | null | undefined, members: SlipGroupMember[], activeAccountIds: string[]): { member: SlipGroupMember | null; accountIds: string[] } {
+  const s = String(sender ?? "").trim().toLowerCase();
+  if (!s) return { member: null, accountIds: [] };
+  const m = members.find((x) => x.is_active && x.user_email && x.user_email.trim().toLowerCase() === s) ?? null;
+  if (!m) return { member: null, accountIds: [] };
+  const live = new Set(activeAccountIds);
+  return { member: m, accountIds: m.account_ids.filter((id) => live.has(id)) };
 }

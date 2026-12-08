@@ -81,3 +81,35 @@ describe("ตัวช่วยอื่น", () => {
     expect(bankAccountLabel({ account_no: "123-4-51234", bank_name: "ธนาคารกสิกรไทย (Kasikornbank)", company_code: "LM" })).toBe("LM · กสิกรไทย xxx-1234");
   });
 });
+
+import { computeDebitWarnings, suggestFromAccounts } from "@/lib/payconfirm";
+
+describe("computeDebitWarnings — เตือนล่วงหน้าเงินไม่พอวันตัด (ข้อ 5.5)", () => {
+  const accounts = [{ id: "a1", label: "LM · กสิกร xxx-1234" }, { id: "a2", label: "ISG · กรุงเทพ xxx-9999" }];
+  it("ไม่มียอดตั้งต้นที่ผูกบัญชี = ไม่เตือน", () => {
+    expect(computeDebitWarnings({ accounts, balances: [{ bankAccountId: null, amount: 10, asOf: "2026-12-01" }], debits: [{ accountId: "a1", date: "2026-12-09", amount: 50000, label: "UOB" }], today: "2026-12-08" })).toEqual([]);
+  });
+  it("หักงวดก่อนหน้าแล้วเหลือไม่พอ = เตือนพร้อมยอดที่ต้องมี/คาดว่าเหลือ", () => {
+    const w = computeDebitWarnings({
+      accounts, today: "2026-12-08",
+      balances: [{ bankAccountId: "a1", amount: 100000, asOf: "2026-12-01" }],
+      debits: [{ accountId: "a1", date: "2026-12-05", amount: 59000, label: "งวดก่อน" }, { accountId: "a1", date: "2026-12-09", amount: 64445, label: "UOB" }, { accountId: "a2", date: "2026-12-09", amount: 1, label: "x" }],
+    });
+    expect(w).toEqual([{ accountId: "a1", accountLabel: "LM · กสิกร xxx-1234", date: "2026-12-09", need: 64445, expected: 41000, label: "UOB" }]);
+  });
+  it("เงินพอ / งวดเกินช่วงที่ดู = ไม่เตือน", () => {
+    expect(computeDebitWarnings({ accounts, today: "2026-12-08", balances: [{ bankAccountId: "a1", amount: 100000, asOf: "2026-12-01" }],
+      debits: [{ accountId: "a1", date: "2026-12-09", amount: 5000, label: "A" }, { accountId: "a1", date: "2027-03-01", amount: 999999, label: "B" }] })).toEqual([]);
+  });
+});
+
+describe("suggestFromAccounts — เสนอบัญชีต้นทางจากสมาชิกกลุ่ม", () => {
+  const m = { id: "m1", name: "นิด", role: "บัญชี", user_email: "Nid@x.com", note: "", sort_order: 0, is_active: true, account_ids: ["a1", "a9"] };
+  it("ผู้ส่งตรงอีเมลสมาชิก → บัญชีที่ยังใช้งาน", () => {
+    expect(suggestFromAccounts("nid@x.com", [m], ["a1"])).toEqual({ member: m, accountIds: ["a1"] });
+  });
+  it("ไม่รู้ผู้ส่ง / สมาชิกถูกลบ → ไม่เสนอ", () => {
+    expect(suggestFromAccounts(null, [m], ["a1"]).accountIds).toEqual([]);
+    expect(suggestFromAccounts("nid@x.com", [{ ...m, is_active: false }], ["a1"]).member).toBeNull();
+  });
+});

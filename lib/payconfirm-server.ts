@@ -13,7 +13,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CashflowEvent } from "@/lib/cashflow";
 import { addDaysISO, todayISO } from "@/lib/cashflow";
 import { loadCashflow } from "@/lib/cashflow-server";
-import { payableEvents, parseManualTarget, PAY_TARGETS, PAYCONFIRM_SETTINGS_KEY, cleanPayConfirmSettings, bankAccountLabel, type PayConfirmSettings } from "@/lib/payconfirm";
+import { payableEvents, parseManualTarget, PAY_TARGETS, PAYCONFIRM_SETTINGS_KEY, cleanPayConfirmSettings, bankAccountLabel, computeDebitWarnings, type PayConfirmSettings, type SlipGroupMember, type DebitWarning } from "@/lib/payconfirm";
 
 type Admin = SupabaseClient;
 
@@ -179,3 +179,67 @@ export async function loadBankAccounts(admin: Admin, opts: { includeInactive?: b
 
 /** ช่องที่หน้า PayConfirm ใช้ */
 export const PAY_MATCH_SELECT = "id, evidence_kind, channel, slip_file_id, file_name, amount, paid_at, to_name, to_account, from_bank, to_bank, ref_no, from_account_id, status, confidence, match_reason, target_source, target_id, target_label, candidates, cut_result, error, cut_at, cut_by, undone_at, undone_by, created_by, created_at, updated_at, mail_box, mail_subject, mail_from, mail_body, direction";
+
+/** สมาชิกกลุ่ม LINE รับสลิป + บัญชีที่แต่ละคนใช้ (ข้อ 5.3) */
+export async function loadSlipGroupMembers(admin: Admin, opts: { includeInactive?: boolean } = {}): Promise<SlipGroupMember[]> {
+  let q = admin.from("slip_group_members").select("id, name, role, user_email, note, sort_order, is_active").order("sort_order").order("created_at");
+  if (!opts.includeInactive) q = q.eq("is_active", true);
+  const [{ data: rows }, { data: links }] = await Promise.all([q.limit(500), admin.from("member_accounts").select("member_id, account_id").limit(5000)]);
+  const byMember = new Map<string, string[]>();
+  for (const l of links ?? []) { const k = String(l.member_id); byMember.set(k, [...(byMember.get(k) ?? []), String(l.account_id)]); }
+  return (rows ?? []).map((r) => ({
+    id: String(r.id), name: String(r.name ?? ""), role: String(r.role ?? ""), user_email: (r.user_email as string | null) ?? null,
+    note: String(r.note ?? ""), sort_order: Number(r.sort_order ?? 0), is_active: r.is_active !== false, account_ids: byMember.get(String(r.id)) ?? [],
+  }));
+}
+
+export type DebitWatchData = {
+  warnings: DebitWarning[];
+  balances: { id: string; label: string; amount: number; as_of_date: string; company_id: string | null; bank_account_id: string | null }[];
+  debts: { kind: "loan" | "card"; id: string; label: string; company_id: string | null; debit_account_id: string | null }[];
+  /** สิ่งที่ยังต้องตั้งก่อนเตือนได้ (บอกเจ้าของในตั้งค่า) */
+  missing: string[];
+};
+
+/**
+ * เตือนล่วงหน้าเงินในบัญชีไม่พอวันตัด (ข้อ 5.5) — ยอดบัญชี = ยอดตั้งต้นในกระแสเงินสดที่ผูกบัญชี · งวด = รายการต้องจ่ายของหนี้ที่ตั้งบัญชีหัก
+ * โหลดกระแสเงินสดเฉพาะเมื่อตั้งครบทั้ง 2 ฝั่งแล้ว (ไม่ตั้ง = ไม่เปลืองเวลา ไม่เตือน)
+ */
+export async function loadDebitWatch(admin: Admin): Promise<DebitWatchData> {
+  const [accounts, balRes, loanRes, cardRes] = await Promise.all([
+    loadBankAccounts(admin),
+    admin.from("cashflow_opening_balances").select("id, label, amount, as_of_date, company_id, bank_account_id").eq("is_active", true).order("sort_order").limit(200),
+    admin.from("loan_contracts").select("id, loan_code, loan_name, lender_name, company_id, debit_account_id").eq("is_active", true).order("loan_code").limit(500),
+    admin.from("debt_cards").select("id, card_name, lender_name, company_id, debit_account_id").eq("is_active", true).order("card_name").limit(500),
+  ]);
+  const balances = (balRes.data ?? []).map((b) => ({
+    id: String(b.id), label: String(b.label ?? ""), amount: Number(b.amount ?? 0), as_of_date: String(b.as_of_date ?? "").slice(0, 10),
+    company_id: (b.company_id as string | null) ?? null, bank_account_id: (b.bank_account_id as string | null) ?? null,
+  }));
+  const debts: DebitWatchData["debts"] = [
+    ...(loanRes.data ?? []).map((l) => ({ kind: "loan" as const, id: String(l.id), label: [l.loan_code, l.loan_name || l.lender_name].filter(Boolean).join(" · "), company_id: (l.company_id as string | null) ?? null, debit_account_id: (l.debit_account_id as string | null) ?? null })),
+    ...(cardRes.data ?? []).map((c) => ({ kind: "card" as const, id: String(c.id), label: [c.card_name, c.lender_name].filter(Boolean).join(" · "), company_id: (c.company_id as string | null) ?? null, debit_account_id: (c.debit_account_id as string | null) ?? null })),
+  ];
+  const live = new Set(accounts.map((a) => a.id));
+  const linkedBal = balances.filter((b) => b.bank_account_id && live.has(b.bank_account_id));
+  const linkedDebt = debts.filter((d) => d.debit_account_id && live.has(d.debit_account_id));
+  const missing: string[] = [];
+  if (!accounts.length) missing.push("เพิ่มบัญชีธนาคารบริษัท");
+  if (!linkedBal.length) missing.push("ผูกบัญชีธนาคารกับยอดเงินตั้งต้นในกระแสเงินสด");
+  if (!linkedDebt.length) missing.push("ตั้งว่าหนี้ไหนหักบัญชีอัตโนมัติจากบัญชีไหน");
+  if (missing.length) return { warnings: [], balances, debts, missing };
+
+  const debtAcc = new Map(linkedDebt.map((d) => [`${d.kind}:${d.id}`, d.debit_account_id as string]));
+  const events = await loadPayables(admin);
+  const debits = events.flatMap((e) => {
+    const key = e.source === "loan" ? `loan:${String(e.raw?.contractId ?? "")}` : e.source === "card" ? `card:${e.docId ?? ""}` : "";
+    const acc = key ? debtAcc.get(key) : undefined;
+    return acc ? [{ accountId: acc, date: e.date, amount: e.amount, label: `${e.party} · ${e.ref}` }] : [];
+  });
+  const warnings = computeDebitWarnings({
+    accounts: accounts.map((a) => ({ id: a.id, label: a.label })),
+    balances: linkedBal.map((b) => ({ bankAccountId: b.bank_account_id, amount: b.amount, asOf: b.as_of_date })),
+    debits, today: todayISO(),
+  });
+  return { warnings, balances, debts, missing };
+}

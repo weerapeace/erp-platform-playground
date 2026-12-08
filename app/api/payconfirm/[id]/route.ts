@@ -22,7 +22,7 @@ import { UUID_RE, OPEN, getRow, slipOf, matchPatch, duplicateOf, doConfirm, appl
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const DATE_RE = /^d{4}-d{2}-d{2}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const err = (error: string, status = 400) => NextResponse.json({ error }, { status });
 

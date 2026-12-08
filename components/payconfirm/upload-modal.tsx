@@ -3,9 +3,11 @@
  * ป๊อปอัปโหลดสลิป (PayConfirm ข้อ 5.3) — ลากวาง / Ctrl+V / เลือกไฟล์ หลายไฟล์ (รูป หรือ PDF)
  *   ต่อไฟล์: สร้างแถวสลิป → อัปเข้าไฟล์แนบกลาง (uploadRecordFile · entity payment_matches · ที่เก็บส่วนตัว)
  *            → ให้ระบบอ่านสลิป + จับคู่ (ตรงชัด + เปิดตัดเอง = ตัดให้) → โชว์ผล + ปุ่ม "ไปยืนยันรายการนี้"
- * ของกลางที่ใช้: useFileDrop (ไม่ใช้ FileDropHint เพราะมีอีโมจิ — หน้านี้ห้ามอีโมจิ) · uploadRecordFile · UploadProgress · ERPModal
+ *   + "เลือกจากคลัง" = คลังรูปกลาง (AssetPicker) → ดึงรูปมาเป็นไฟล์ แล้วเข้าขั้นตอนเดียวกัน (สลิปที่เคยเก็บในคลังไว้แล้ว)
+ * ของกลางที่ใช้: useFileDrop (ไม่ใช้ FileDropHint เพราะมีอีโมจิ — หน้านี้ห้ามอีโมจิ) · uploadRecordFile · UploadProgress · ERPModal · AssetPicker
  */
 import { useRef, useState } from "react";
+import nextDynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
 import { useFileDrop } from "@/components/file-drop";
 import { uploadRecordFile } from "@/components/record-files";
@@ -14,6 +16,9 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { PAY_STATUS_LABEL, type PayMatchStatus } from "@/lib/payconfirm";
 import { money, readJson } from "./shared";
+import type { AssetRow } from "@/app/api/assets/shared";
+
+const AssetPicker = nextDynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 
 type Item = { key: string; name: string; size: number; step: "upload" | "read" | "done" | "error"; id?: string; status?: PayMatchStatus; amount?: number | null; to?: string; reason?: string; error?: string; auto?: boolean };
 
@@ -23,6 +28,8 @@ const MAX = 20 * 1024 * 1024;
 export function UploadSlipsModal({ open, onClose, onGoTo }: { open: boolean; onClose: () => void; onGoTo: (id: string, status: PayMatchStatus) => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [running, setRunning] = useState(false);
+  const [libOpen, setLibOpen] = useState(false);
+  const [libBusy, setLibBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const patch = (key: string, p: Partial<Item>) => setItems((list) => list.map((x) => (x.key === key ? { ...x, ...p } : x)));
@@ -58,6 +65,26 @@ export function UploadSlipsModal({ open, onClose, onGoTo }: { open: boolean; onC
     setRunning(false);
   };
 
+  /** เลือกจากคลังรูปกลาง → ดึงไฟล์มาแล้วเข้าขั้นตอนอัป/อ่าน/จับคู่เดียวกับไฟล์จากเครื่อง */
+  const pickLibrary = async (assets: AssetRow[]) => {
+    setLibOpen(false);
+    if (!assets.length) return;
+    setLibBusy(true);
+    const files: File[] = [];
+    for (const a of assets) {
+      try {
+        const res = await fetch(a.url);
+        if (!res.ok) throw new Error();
+        const blob = await res.blob();
+        files.push(new File([blob], a.file_name || `${a.title || "slip"}.jpg`, { type: blob.type || a.content_type || "image/jpeg" }));
+      } catch {
+        setItems((list) => [{ key: `lib-${a.id}-${Date.now()}`, name: a.file_name || a.title, size: 0, step: "error", error: "โหลดรูปจากคลังไม่สำเร็จ ลองใหม่อีกครั้ง" }, ...list]);
+      }
+    }
+    setLibBusy(false);
+    if (files.length) await run(files);
+  };
+
   const drop = useFileDrop((files) => run(files), { accept: ACCEPT, disabled: running });
   const current = items.find((x) => x.step === "upload" || x.step === "read");
   const total = items.length;
@@ -74,6 +101,13 @@ export function UploadSlipsModal({ open, onClose, onGoTo }: { open: boolean; onC
           <span className="text-xs text-slate-500">หลายไฟล์ได้ · รูป (jpg / png / webp) หรือ PDF · ไม่เกิน 20 MB ต่อไฟล์</span>
           <input ref={inputRef} type="file" multiple accept="image/*,application/pdf" className="hidden"
             onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; run(fs); }} />
+        </div>
+
+        <div className="flex justify-center">
+          <button type="button" disabled={running || libBusy} onClick={() => setLibOpen(true)}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-md border border-slate-300 px-4 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+            <Icon value="i:photo" size={16} /> {libBusy ? "กำลังดึงรูปจากคลัง" : "เลือกจากคลัง"}
+          </button>
         </div>
 
         {current && (
@@ -108,6 +142,7 @@ export function UploadSlipsModal({ open, onClose, onGoTo }: { open: boolean; onC
           </div>
         )}
       </div>
+      {libOpen && <AssetPicker open multiple typeFilter="image" title="เลือกสลิปจากคลังรูป" contextLabel="ระบบจะอ่านสลิปและหารายการที่จ่ายให้ เหมือนอัปจากเครื่อง" favoriteKey="payconfirm-slips" rememberAlbum onClose={() => setLibOpen(false)} onSelect={(a) => void pickLibrary(a)} />}
     </ERPModal>
   );
 }
