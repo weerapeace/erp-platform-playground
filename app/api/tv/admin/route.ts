@@ -9,6 +9,7 @@
  *         announce รับ devices: [id] = ขึ้นเฉพาะเครื่องนั้น
  *         { action:"announce", text, minutes? }        → ประกาศขึ้นทีวีทันที (minutes ว่าง = จนกว่าจะเอาลง)
  *         { action:"announce_clear" }                  → เอาประกาศลง
+ *         { action:"announce_style", item }            → หน้าตาแถบประกาศ (ธีม · แอนิเมชันเข้า · ตัววิ่ง · ความเร็ว) ใช้กับประกาศที่ขึ้นอยู่ทันที
  *         { action:"test_sound", kind, dept?, device? } → ให้ทีวีเล่นเสียงทดสอบ (ช่องสด + ทางสำรองในรอบดึงข้อมูล)
  *         { action:"guide", device?, seconds? }       → ทีวีโชว์กรอบเล็งขอบจอ (overscan) seconds วินาที (0 = ปิด · ไม่แตะข้อมูล ไม่ลง audit)
  *   ทุกการแก้ลง audit (entity tv_device / tv_settings / tv_announce)
@@ -19,7 +20,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
+import { cleanAnnounceStyle, cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
 import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
@@ -83,6 +84,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     await writeAudit(admin, { action: "update", entityType: "tv_urgent", actorId: actor.id, actorName: actor.name, metadata: { label: "ค่าเริ่มต้นแอนิเมชันประกาศด่วน", changes: auditDiff({ anim: before }, { anim }) } });
     void sendTvCommand({ type: "refresh" });
     return NextResponse.json({ urgentAnim: anim, previous: before });
+  }
+
+  // ── หน้าตาแถบประกาศขึ้นทีวี (ธีม · แอนิเมชันเข้า · ตัวหนังสือวิ่ง · ความเร็ว) — ใช้กับประกาศที่ขึ้นอยู่ทันที ──
+  if (body.action === "announce_style") {
+    const live = await loadTvLive(admin);
+    const style = cleanAnnounceStyle(body.item);
+    if (!style) return bad("ค่าหน้าตาประกาศไม่ถูกต้อง");
+    const before = live.announceStyle ?? null;
+    await saveTvLive(admin, { ...live, announceStyle: style });
+    await writeAudit(admin, { action: "update", entityType: "tv_announce", actorId: actor.id, actorName: actor.name, metadata: { label: "หน้าตาแถบประกาศบนทีวี", changes: auditDiff({ style: before }, { style }) } });
+    void sendTvCommand({ type: "refresh" });
+    return NextResponse.json({ announceStyle: style, previous: before });
   }
 
   // ── ประกาศด่วน (ป๊อปค้างกลางจอ) · สร้าง/แก้ · เอาลง · ลง/กู้ถังขยะ · ลบถาวร (จากถังขยะเท่านั้น) ──

@@ -125,14 +125,19 @@ export function ClockText({ now }: { now: Date }) {
 }
 
 /** แถบข่าววิ่ง (ข้อเสนอ 8) — ข้อความวนซ้ายเรื่อย ๆ · ไม่มีแอนิเมชัน = ข้อความนิ่ง */
-export function Ticker({ text, label = "เลยกำหนด", icon = "i:alert-triangle", bg, height = 58, fontSize = 30 }: { text: string; label?: string; icon?: string; bg?: string; height?: number; fontSize?: number }) {
+export function Ticker({ text, label = "เลยกำหนด", icon = "i:alert-triangle", bg, height = 58, fontSize = 30, skin }: {
+  text: string; label?: string; icon?: string; bg?: string; height?: number; fontSize?: number;
+  /** หน้าตาแถบประกาศตามธีม (lib/tv-theme-pal announceColors) · run = วิ่งไหม · dur = วินาทีต่อรอบ · anim = แอนิเมชันตอนเข้า */
+  skin?: { fg: string; badgeBg: string; badgeFg: string; border: string | null; font?: string; run: boolean; dur: number; anim?: string };
+}) {
   const L = useLook(), P = usePal();
-  const dur = Math.max(18, Math.round(text.length * 0.22));
+  const dur = skin?.dur ?? Math.max(18, Math.round(text.length * 0.22));
+  const run = skin ? skin.run : L.motion;
   return (
-    <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-xl" style={{ height, background: bg ?? P.ticker, color: "#fff", fontSize, fontWeight: 600 }}>
-      <span className="flex shrink-0 items-center px-4" style={{ background: "rgba(0,0,0,0.25)", height: "100%" }}><Icon value={icon} size={Math.round(fontSize * 1.07)} /><span style={{ marginLeft: 8 }}>{label}</span></span>
+    <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-xl" style={{ height, background: bg ?? P.ticker, color: skin?.fg ?? "#fff", fontSize, fontWeight: 600, ...(skin ? { border: skin.border ?? undefined, fontFamily: skin.font, animation: skin.anim } : {}) }}>
+      <span className="flex shrink-0 items-center px-4" style={{ background: skin?.badgeBg ?? "rgba(0,0,0,0.25)", color: skin?.badgeFg, height: "100%" }}><Icon value={icon} size={Math.round(fontSize * 1.07)} /><span style={{ marginLeft: 8 }}>{label}</span></span>
       <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
-        {L.motion
+        {run
           ? <div className="inline-block whitespace-nowrap" style={{ animation: `tvMarquee ${dur}s linear infinite` }}><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span><span style={{ paddingLeft: 40, paddingRight: 80 }}>{text}</span></div>
           : <div className="truncate" style={{ paddingLeft: 20 }}>{text}</div>}
       </div>

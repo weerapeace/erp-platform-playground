@@ -12,8 +12,9 @@ import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { dueText, type DeptKey, type DeptSummary, type StatusRow } from "@/lib/dept-status";
-import type { TvLookFlags, TvPopEvent, TvUrgent, TvUrgentAnim } from "@/lib/tv-dashboard";
-import { tvPalette, TV_MONO } from "./screen";
+import { DEFAULT_ANNOUNCE_STYLE, announceRuns, marqueeSeconds, type TvAnnounceStyle, type TvLookFlags, type TvPopEvent, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
+import { announceColors, announceEnterCss, TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
+import { tvPalette, TV_MONO, useThemeFont } from "./screen";
 
 export type TvPopKind = TvPopEvent | "goal" | "announce" | "test";
 export type TvPopItem = {
@@ -73,17 +74,34 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
   );
 }
 
-/** แถบประกาศล่างจอ — ข้อความยาวเกิน + เปิดแอนิเมชัน = วิ่ง */
-export function TvAnnounceBar({ text, look }: { text: string; look: TvLookFlags }) {
-  const run = look.motion && text.length > 60;
+/** หน้าตาแถบประกาศที่ใช้จริง (ธีม · วิ่งไหม · ความเร็ว · แอนิเมชันเข้า) — ใช้ร่วม: แถบล่าง · หัวจอกลาง · ตัวอย่างในหน้าตั้งค่า */
+export function announceSkin(text: string, look: TvLookFlags, style: TvAnnounceStyle | null | undefined, at: "top" | "bottom") {
+  const st = style ?? DEFAULT_ANNOUNCE_STYLE;
+  const c = announceColors(st.theme, look);
+  const original = st.theme === "original";
+  return {
+    colors: c,
+    // แบบเดิม: ความเร็วตามสูตรเดิม (แถบล่าง 0.25 วิ/ตัว · หัวจอ 0.22) เว้นแต่เลือกความเร็วเอง
+    dur: original && st.speed === "normal" ? Math.max(at === "bottom" ? 16 : 18, Math.round(text.length * (at === "bottom" ? 0.25 : 0.22))) : marqueeSeconds(text, st.speed),
+    run: announceRuns(st, text, look.motion),
+    anim: announceEnterCss(st.enter, at, look.motion),
+  };
+}
+
+/** แถบประกาศล่างจอ — หน้าตาตามธีมประกาศ (live.announceStyle) · ตัวหนังสือวิ่ง · แอนิเมชันตอนเข้า (เล่นใหม่เมื่อประกาศ/หน้าตาเปลี่ยน) */
+export function TvAnnounceBar({ text, look, style, id }: { text: string; look: TvLookFlags; style?: TvAnnounceStyle | null; id?: string }) {
+  const k = announceSkin(text, look, style, "bottom");
+  const c = k.colors;
+  useThemeFont(c.googleFont);
   return (
-    <div className="flex items-center overflow-hidden" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 72, background: "#b45309", color: "#fff", fontSize: 38, fontWeight: 700, zIndex: 6 }}>
-      <span className="flex shrink-0 items-center" style={{ padding: "0 24px", height: "100%", background: "rgba(0,0,0,0.2)" }}><Icon value="i:speakerphone" size={42} /><span style={{ marginLeft: 10 }}>ประกาศ</span></span>
+    <div key={`${id ?? ""}|${JSON.stringify(style ?? null)}`} className="flex items-center overflow-hidden" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: 72, background: c.bg, color: c.fg, borderTop: c.border ?? undefined, fontFamily: c.font, fontSize: 38, fontWeight: 700, zIndex: 6, animation: k.anim }}>
+      <span className="flex shrink-0 items-center" style={{ padding: "0 24px", height: "100%", background: c.badgeBg, color: c.badgeFg }}><Icon value="i:speakerphone" size={42} /><span style={{ marginLeft: 10 }}>ประกาศ</span></span>
       <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">
-        {run
-          ? <div className="inline-block whitespace-nowrap" style={{ animation: `tvMarquee ${Math.max(16, Math.round(text.length * 0.25))}s linear infinite` }}><span style={{ padding: "0 80px 0 40px" }}>{text}</span><span style={{ padding: "0 80px 0 40px" }}>{text}</span></div>
+        {k.run
+          ? <div className="inline-block whitespace-nowrap" style={{ animation: `tvMarquee ${k.dur}s linear infinite` }}><span style={{ padding: "0 80px 0 40px" }}>{text}</span><span style={{ padding: "0 80px 0 40px" }}>{text}</span></div>
           : <div className="truncate" style={{ paddingLeft: 28 }}>{text}</div>}
       </div>
+      <style>{`${TV_ANN_KEYFRAMES}@keyframes tvMarquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}`}</style>
     </div>
   );
 }

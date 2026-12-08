@@ -331,7 +331,7 @@ function UrgentForm({ form, setForm, tvs, defAnim, busy, dirty, onSave, onClose 
 }
 
 /** ย่อจอทีวี 1920×1080 ให้พอดีกล่อง */
-function UrgentPreview({ item, anim }: { item: TvUrgent; anim: TvUrgentAnim }) {
+export function UrgentPreview({ item, anim }: { item: TvUrgent; anim: TvUrgentAnim }) {
   const [round, setRound] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(480);

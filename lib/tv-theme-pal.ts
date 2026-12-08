@@ -6,7 +6,7 @@
  */
 import type { CSSProperties } from "react";
 import type { StatusTone } from "@/lib/dept-status";
-import type { TvColor, TvLookFlags } from "@/lib/tv-dashboard";
+import type { TvAnnEnter, TvAnnTheme, TvColor, TvLookFlags } from "@/lib/tv-dashboard";
 import {
   effectiveCard, headColorOf, isLegacyTheme, mixHex, readableOn, rgba, seedOf, themeFontFamily, TV_THEMES,
   type TvCustomTheme, type TvDeco, type TvThemeImage, type TvThemeKey, type TvThemeSeed,
@@ -162,3 +162,23 @@ export function palOf(theme: TvThemeKey, custom?: TvCustomTheme | null, deco: Tv
   return pal;
 }
 export const palForLook = (look: Pick<TvLookFlags, "theme" | "custom" | "deco">): TvPal => palOf(look.theme, look.custom, look.deco ?? "auto");
+
+// ── สีแถบประกาศขึ้นทีวี (ธีมประกาศ · lib/tv-dashboard TvAnnounceStyle) ──
+export type TvAnnColors = { bg: string; fg: string; badgeBg: string; badgeFg: string; border: string | null; font?: string; googleFont: string | null };
+/** original = แถบส้มเดิม · follow = ตามธีมจอ · อื่น ๆ = ธีมกลางแบบนั้น (custom = ธีมแต่งเองของจอ) */
+export function announceColors(theme: TvAnnTheme, look: Pick<TvLookFlags, "theme" | "custom">): TvAnnColors {
+  if (theme === "original") return { bg: "#b45309", fg: "#ffffff", badgeBg: "rgba(0,0,0,0.2)", badgeFg: "#ffffff", border: null, googleFont: null };
+  const s = theme === "follow" ? seedOf(look.theme, look.custom) : seedOf(theme, look.custom);
+  return {
+    bg: effectiveCard(s), fg: s.text, badgeBg: s.accent, badgeFg: readableOn(s.accent),
+    border: s.borderW > 0 ? `${Math.min(3, s.borderW)}px ${s.borderStyle === "double" && s.borderW < 3 ? "solid" : s.borderStyle} ${s.border}` : null,
+    font: themeFontFamily(s.font), googleFont: s.font && s.font !== "serif" ? s.font : null,
+  };
+}
+/** CSS animation ตอนแถบประกาศเข้า (at = ขึ้นบนหัวจอ / แถบล่าง) — keyframes อยู่ใน TV_ANN_KEYFRAMES */
+export function announceEnterCss(enter: TvAnnEnter, at: "top" | "bottom", motion: boolean): string | undefined {
+  if (!motion || enter === "none") return undefined;
+  return { slide: at === "top" ? "tvAnnDown .6s ease-out both" : "tvAnnUp .6s ease-out both", zoom: "tvAnnZoom .55s ease-out both", bounce: "tvAnnBounce .9s ease-out both", fade: "tvAnnFade .8s ease-out both" }[enter];
+}
+/** keyframes ของแถบประกาศ (transform/opacity เท่านั้น — กล่องทีวีเก่า) */
+export const TV_ANN_KEYFRAMES = "@keyframes tvAnnDown{from{transform:translateY(-110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnUp{from{transform:translateY(110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnZoom{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvAnnBounce{0%{transform:translateY(-60%);opacity:0}55%{transform:translateY(12%);opacity:1}75%{transform:translateY(-5%)}100%{transform:translateY(0)}}@keyframes tvAnnFade{from{opacity:0}to{opacity:1}}";

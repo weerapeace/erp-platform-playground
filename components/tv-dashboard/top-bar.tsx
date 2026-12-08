@@ -12,7 +12,9 @@ import { useState } from "react";
 import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { thaiDateText, type TvHead, type TvLookFlags } from "@/lib/tv-dashboard";
+import { thaiDateText, type TvAnnounceStyle, type TvHead, type TvLookFlags } from "@/lib/tv-dashboard";
+import { TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
+import { announceSkin } from "./overlays";
 import { readableOn, type TvCdStyle } from "@/lib/tv-themes";
 import { ClockText, HEAD_H, Ticker, TvLookProvider, tvPalette, TV_MONO, type TvPal } from "./screen";
 
@@ -54,7 +56,7 @@ export function TvCountdown({ n, total, style, pal: P, size, motion }: { n: numb
   return <span className="tabular-nums" style={{ fontFamily: mono, color: P.headText, fontWeight: 700 }}>{n}</span>;
 }
 
-export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSeconds, paused, updatedAt, ticker, announce, qr }: {
+export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSeconds, paused, updatedAt, ticker, announce, announceId, announceStyle, qr }: {
   /** หน้าตาของหัวจอ (ใช้ค่ากลาง lookForDept(settings, null) เพื่อไม่เปลี่ยนตามจอ) */
   look: TvLookFlags;
   head: TvHead;
@@ -70,6 +72,9 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
   /** งานเลยกำหนดของจอนี้ (look.ticker) · announce = ประกาศ (ถ้าเลือกขึ้นบนหัว) */
   ticker?: string | null;
   announce?: string | null;
+  /** หน้าตาแถบประกาศ (live.announceStyle) · announceId = เล่นแอนิเมชันเข้าใหม่เมื่อประกาศเปลี่ยน */
+  announceId?: string | null;
+  announceStyle?: TvAnnounceStyle | null;
   qr?: string | null;
 }) {
   const P = tvPalette(look);
@@ -82,9 +87,11 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
   const showChips = head.rotation && screens.length > 1;
   const showNext = paused || (head.countdown && !!next && nextIn != null);
   const rot = showChips || showNext;
-  const tick = announce
-    ? { text: announce, label: "ประกาศ", icon: "i:speakerphone", bg: "#b45309" }
-    : ticker ? { text: ticker, label: "เลยกำหนด", icon: "i:alert-triangle", bg: undefined } : null;
+  const ann = announce ? announceSkin(announce, look, announceStyle, "top") : null;
+  const tick = announce && ann
+    ? { text: announce, label: "ประกาศ", icon: "i:speakerphone", bg: ann.colors.bg, key: `a${announceId ?? ""}|${JSON.stringify(announceStyle ?? null)}`,
+        skin: { fg: ann.colors.fg, badgeBg: ann.colors.badgeBg, badgeFg: ann.colors.badgeFg, border: ann.colors.border, font: ann.colors.font, run: ann.run, dur: ann.dur, anim: ann.anim } }
+    : ticker ? { text: ticker, label: "เลยกำหนด", icon: "i:alert-triangle", bg: undefined, key: "t", skin: undefined } : null;
   const both = rot && !!tick;
   const rotFont = both ? 20 : 26;
   const fade = look.motion ? { animation: "tvHeadIn .5s ease-out" } : undefined;
@@ -130,7 +137,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
           )}
           {tick && (
             <div className="flex" style={{ marginTop: both ? 4 : 0 }}>
-              <Ticker text={tick.text} label={tick.label} icon={tick.icon} bg={tick.bg} height={both ? 40 : 58} fontSize={both ? 24 : 30} />
+              <Ticker key={tick.key} text={tick.text} label={tick.label} icon={tick.icon} bg={tick.bg} height={both ? 40 : 58} fontSize={both ? 24 : 30} skin={tick.skin} />
             </div>
           )}
         </div>
@@ -146,7 +153,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
             </div>
           )}
         </div>
-        <style>{`@keyframes tvHeadIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}@keyframes tvFlip{from{transform:scaleY(.2);opacity:.4}to{transform:scaleY(1);opacity:1}}@keyframes tvSand{0%,80%{transform:rotate(0)}100%{transform:rotate(180deg)}}`}</style>
+        <style>{`@keyframes tvHeadIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}@keyframes tvFlip{from{transform:scaleY(.2);opacity:.4}to{transform:scaleY(1);opacity:1}}@keyframes tvSand{0%,80%{transform:rotate(0)}100%{transform:rotate(180deg)}}${TV_ANN_KEYFRAMES}`}</style>
       </div>
     </TvLookProvider>
   );

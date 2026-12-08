@@ -115,3 +115,40 @@ describe("ค่าตั้งทีวี — ธีมต่อแผนก /
     expect(cleanCdStyle("x")).toBe("digits");
   });
 });
+
+import { cleanAnnounceStyle, announceRuns, marqueeSeconds, cleanTvLive, DEFAULT_ANNOUNCE_STYLE } from "@/lib/tv-dashboard";
+import { announceColors, announceEnterCss } from "@/lib/tv-theme-pal";
+
+describe("แถบประกาศขึ้นทีวี — ธีม/แอนิเมชัน/ตัววิ่ง", () => {
+  const look = lookFlags({ ...DEFAULT_TV_LOOK, theme: "neon" });
+  it("ค่าตั้งต้น = หน้าตาเดิม (แถบส้ม · ไม่มีแอนิเมชันเข้า)", () => {
+    expect(DEFAULT_ANNOUNCE_STYLE).toEqual({ theme: "original", enter: "none", marquee: true, speed: "normal" });
+    expect(announceColors("original", look).bg).toBe("#b45309");
+    expect(announceEnterCss("none", "bottom", true)).toBeUndefined();
+  });
+  it("ทำความสะอาดค่า · ธีมไม่รู้จัก → แบบเดิม", () => {
+    expect(cleanAnnounceStyle({ theme: "pandora", enter: "spin", marquee: "yes", speed: "warp" })).toEqual(DEFAULT_ANNOUNCE_STYLE);
+    expect(cleanAnnounceStyle({ theme: "vintage", enter: "bounce", marquee: false, speed: "fast" })).toEqual({ theme: "vintage", enter: "bounce", marquee: false, speed: "fast" });
+    expect(cleanAnnounceStyle(null)).toBeNull();
+    expect(cleanTvLive({ announce: null, soundTest: null, announceStyle: { theme: "follow" } }).announceStyle?.theme).toBe("follow");
+  });
+  it("วิ่งไหม: แบบเดิมวิ่งเมื่อยาว >60 · ธีมอื่นวิ่งเสมอ · ปิดแอนิเมชัน = นิ่ง", () => {
+    const short = "ประชุม 14:00";
+    expect(announceRuns(DEFAULT_ANNOUNCE_STYLE, short, true)).toBe(false);
+    expect(announceRuns(DEFAULT_ANNOUNCE_STYLE, "x".repeat(61), true)).toBe(true);
+    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon" }, short, true)).toBe(true);
+    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon", marquee: false }, short, true)).toBe(false);
+    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon" }, short, false)).toBe(false);
+  });
+  it("ความเร็ว: ช้า > ปานกลาง > เร็ว", () => {
+    const t = "ข้อความประกาศยาวพอสมควรสำหรับทดสอบความเร็ว".repeat(2);
+    expect(marqueeSeconds(t, "calm")).toBeGreaterThan(marqueeSeconds(t, "normal"));
+    expect(marqueeSeconds(t, "normal")).toBeGreaterThan(marqueeSeconds(t, "fast"));
+  });
+  it("ตามธีมจอ = ใช้สีธีมจอ · แอนิเมชันเข้า slide บน/ล่างคนละทาง", () => {
+    expect(announceColors("follow", look).badgeBg).toBe(TV_THEMES.neon.seed.accent);
+    expect(announceEnterCss("slide", "top", true)).toContain("tvAnnDown");
+    expect(announceEnterCss("slide", "bottom", true)).toContain("tvAnnUp");
+    expect(announceEnterCss("zoom", "top", false)).toBeUndefined();
+  });
+});

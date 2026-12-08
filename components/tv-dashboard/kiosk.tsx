@@ -432,7 +432,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
                 cur={cur} screens={screens} paused={paused}
                 nextIn={screens.length > 1 ? secondsToNext(slideAt, seconds, now.getTime()) : null} slideSeconds={seconds}
                 updatedAt={updatedAt} qr={qrUrl}
-                ticker={deptLook.ticker ? tickerTextOf(cur.summary) : null} announce={annTop}
+                ticker={deptLook.ticker ? tickerTextOf(cur.summary) : null} announce={annTop} announceId={announce?.id ?? null} announceStyle={feed.live?.announceStyle ?? null}
               />
             )}
             {/* แถบแดงตัวใหญ่ (ติดบนสุดทุกจอ) */}
@@ -450,7 +450,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             )}
           </div>
         )}
-        {!night && annBottom && <TvAnnounceBar text={annBottom.text} look={deptLook} />}
+        {!night && annBottom && <TvAnnounceBar text={annBottom.text} look={deptLook} style={feed?.live?.announceStyle ?? null} id={annBottom.id} />}
         {!night && now.getTime() < morningUntil && <TvMorningView screens={screens} now={now} look={lookForDept(settings, null)} />}
         {pop && (
           <TvPopCard

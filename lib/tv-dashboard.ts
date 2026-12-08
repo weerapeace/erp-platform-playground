@@ -631,7 +631,38 @@ export type TvAnnounce = { id: string; text: string; until: string | null; by: s
 export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
 /** กรอบเล็งขอบจอ (overscan) — ทีวีเครื่องนั้นโชว์กรอบ + ไม้บรรทัด % ทับจอ seconds วินาที (0 = ปิดกรอบ) */
 export type TvGuide = { id: string; device: string | null; seconds: number; at: string };
-export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[]; urgentAnim?: TvUrgentAnim };
+export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[]; urgentAnim?: TvUrgentAnim; announceStyle?: TvAnnounceStyle };
+
+// ── หน้าตาแถบประกาศขึ้นทีวี (สเปกรอบ 2 §3.2 — แยกจากประกาศด่วน) ──
+// ธีม: original = แถบส้มแบบเดิม · follow = ตามธีมจอ · หรือธีมกลางแบบใดก็ได้ (lib/tv-themes · custom = ธีมแต่งเองของจอ)
+// แอนิเมชันเข้า เลือกได้ 1 แบบ + ตัวหนังสือวิ่ง + ความเร็ว · เก็บใน live.announceStyle (ใช้กับประกาศที่ขึ้นอยู่ทันที)
+export const TV_ANN_ENTER = [["slide", "เลื่อนเข้า"], ["zoom", "ซูมเข้า"], ["bounce", "เด้งดึ๋ง"], ["fade", "ค่อย ๆ ชัด"], ["none", "ไม่มี"]] as const;
+export const TV_ANN_SPEED = [["calm", "ช้า"], ["normal", "ปานกลาง"], ["fast", "เร็ว"]] as const;
+export type TvAnnEnter = (typeof TV_ANN_ENTER)[number][0];
+export type TvAnnSpeed = (typeof TV_ANN_SPEED)[number][0];
+export type TvAnnTheme = "original" | "follow" | TvThemeKey;
+export type TvAnnounceStyle = { theme: TvAnnTheme; enter: TvAnnEnter; marquee: boolean; speed: TvAnnSpeed };
+/** ค่าตั้งต้น = หน้าตาเดิม (แถบส้ม · ไม่มีแอนิเมชันเข้า · วิ่งเมื่อข้อความยาว) */
+export const DEFAULT_ANNOUNCE_STYLE: TvAnnounceStyle = { theme: "original", enter: "none", marquee: true, speed: "normal" };
+export function cleanAnnounceStyle(v: unknown): TvAnnounceStyle | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const d = DEFAULT_ANNOUNCE_STYLE;
+  return {
+    theme: o.theme === "original" || o.theme === "follow" ? o.theme : isThemeKey(o.theme) ? o.theme : d.theme,
+    enter: TV_ANN_ENTER.find(([k]) => k === o.enter)?.[0] ?? d.enter,
+    marquee: typeof o.marquee === "boolean" ? o.marquee : d.marquee,
+    speed: TV_ANN_SPEED.find(([k]) => k === o.speed)?.[0] ?? d.speed,
+  };
+}
+/** วินาทีต่อรอบของตัวหนังสือวิ่ง (ยาวมาก = นานขึ้น อ่านทัน) */
+export function marqueeSeconds(text: string, speed: TvAnnSpeed): number {
+  const [per, min] = speed === "calm" ? [0.35, 22] : speed === "fast" ? [0.14, 8] : [0.24, 14];
+  return Math.max(min, Math.round(text.length * per));
+}
+/** วิ่งไหม: ปิดแอนิเมชันจอ = นิ่ง · แบบเดิม (original) วิ่งเมื่อยาวเกิน 60 ตัว · เปิดตัวหนังสือวิ่ง = วิ่งเสมอ */
+export const announceRuns = (st: TvAnnounceStyle, text: string, motion: boolean): boolean =>
+  motion && st.marquee && (st.theme !== "original" || text.length > 60);
 
 // ── ประกาศด่วน (เจ้าของเลือก 2026-12-08 ข้อ 1-4): ป๊อปค้างกลางจอ · ตั้งเวลา · แนบสินค้า+จำนวน · รูป · เลือกเครื่อง ──
 export type TvUrgentItem = { sku_id: string | null; code: string | null; name: string; image: string | null; qty: number | null; unit: string | null };
@@ -726,6 +757,7 @@ export function cleanTvLive(v: unknown): TvLive {
       : {}),
     ...(Array.isArray(o.urgent) ? { urgent: o.urgent.map(cleanTvUrgent).filter((u): u is TvUrgent => !!u).slice(0, TV_URGENT_MAX) } : {}),
     ...(cleanUrgentAnim(o.urgentAnim) ? { urgentAnim: cleanUrgentAnim(o.urgentAnim)! } : {}),
+    ...(cleanAnnounceStyle(o.announceStyle) ? { announceStyle: cleanAnnounceStyle(o.announceStyle)! } : {}),
   };
 }
 /** คำสั่งกรอบเล็งที่ยังสด (ส่งมาไม่เกิน 2 นาที) ของเครื่องนี้ — ทางสำรองเมื่อช่องสดหลุด */
