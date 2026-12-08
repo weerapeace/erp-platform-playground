@@ -4,6 +4,7 @@
  *   1 สินค้า = 1 แบบตัด — เลือกสินค้าที่มีแบบตัดแล้ว → เปิดตัวเดิมให้
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/data-table";
@@ -53,26 +54,33 @@ export function PatternList() {
   };
 
   const columns = useMemo<ColumnDef<PatternRow>[]>(() => [
-    { id: "img", header: "", size: 60, cell: ({ row }) => row.original.bag_image
+    { id: "img", header: "", size: 64, enableSorting: false, cell: ({ row }) => row.original.bag_image
       // eslint-disable-next-line @next/next/no-img-element
-      ? <img src={bagImgUrl(row.original.bag_image, 120) ?? ""} alt="" className="h-10 w-10 rounded object-cover" /> : <span className="text-slate-300">—</span> },
-    { accessorKey: "code", header: "รหัส", size: 90, cell: ({ row }) => <span className="font-mono text-xs text-slate-600">{row.original.code}</span> },
-    { accessorKey: "name", header: "ชื่อแบบตัด", size: 240, cell: ({ row }) => <span className="font-medium text-slate-900">{row.original.name}</span> },
-    { id: "link", header: "ผูกกับ", size: 170, accessorFn: (r) => r.parent_code ?? r.design_sheet_code ?? "", cell: ({ row }) => row.original.parent_code
-      ? <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">{row.original.parent_code}</span>
-      : row.original.design_sheet_code ? <span className="text-xs text-violet-700">ใบงาน {row.original.design_sheet_code}</span> : <span className="text-xs text-slate-400">—</span> },
+      ? <img src={bagImgUrl(row.original.bag_image, 120) ?? ""} alt="" className="h-9 w-9 rounded-lg bg-slate-100 object-cover" /> : <span className="text-slate-300">—</span> },
+    { accessorKey: "code", header: "รหัส", size: 100, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.code}</span> },
+    { accessorKey: "name", header: "ชื่อแบบตัด", size: 320, cell: ({ row }) => trash
+      ? <span className="font-semibold text-slate-900">{row.original.name}</span>
+      : <Link href={patternHref(row.original.id)} onClick={(e) => e.stopPropagation()} className="font-semibold text-slate-900 hover:text-indigo-700 hover:underline">{row.original.name}</Link> },
+    { id: "link", header: "ผูกกับ", size: 190, accessorFn: (r) => r.parent_code ?? r.design_sheet_code ?? "", cell: ({ row }) => {
+      const r = row.original;
+      if (r.parent_code) return <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">{r.parent_code}</span>;
+      if (!r.design_sheet_code) return <span className="text-xs text-slate-400">—</span>;
+      return r.design_sheet_id
+        ? <Link href={`/master/design-dashboard/sheet/${r.design_sheet_id}`} onClick={(e) => e.stopPropagation()} className="text-sm text-violet-700 hover:underline">ใบงาน {r.design_sheet_code}</Link>
+        : <span className="text-sm text-violet-700">ใบงาน {r.design_sheet_code}</span>;
+    } },
     { accessorKey: "piece_count", header: "ชิ้น", size: 70 },
-    { accessorKey: trash ? "deleted_at" : "updated_at", header: trash ? "ลบเมื่อ" : "แก้ล่าสุด", size: 140, cell: ({ row }) => <span className="text-xs text-slate-500">{thaiDate(trash ? row.original.deleted_at : row.original.updated_at)}</span> },
+    { accessorKey: trash ? "deleted_at" : "updated_at", header: trash ? "ลบเมื่อ" : "แก้ล่าสุด", size: 150, cell: ({ row }) => <span className="text-sm text-slate-600">{thaiDate(trash ? row.original.deleted_at : row.original.updated_at)}</span> },
   ], [trash]);
 
   const rowActions = trash
     ? (canEdit ? [
-        { id: "restore", label: "กู้คืน", onClick: (r: PatternRow) => void restore(r), variant: "success" as const },
-        { id: "hard", label: "ลบถาวร", onClick: (r: PatternRow) => setHardDel(r), variant: "danger" as const },
+        { id: "restore", label: "กู้คืน", onClick: (r: PatternRow) => void restore(r), variant: "success" as const, defaultPlacement: "menu" as const },
+        { id: "hard", label: "ลบถาวร", onClick: (r: PatternRow) => setHardDel(r), variant: "danger" as const, defaultPlacement: "menu" as const },
       ] : [])
     : [
-        { id: "open", label: "เปิด", onClick: (r: PatternRow) => router.push(patternHref(r.id)) },
-        ...(canEdit ? [{ id: "trash", label: "ย้ายเข้าถังขยะ", onClick: (r: PatternRow) => void archive(r), variant: "danger" as const }] : []),
+        { id: "open", label: "เปิด / แก้แบบตัด", onClick: (r: PatternRow) => router.push(patternHref(r.id)), defaultPlacement: "menu" as const },
+        ...(canEdit ? [{ id: "trash", label: "ย้ายเข้าถังขยะ", onClick: (r: PatternRow) => void archive(r), variant: "danger" as const, defaultPlacement: "menu" as const }] : []),
       ];
 
   return (
@@ -87,7 +95,7 @@ export function PatternList() {
         emptyMessage={trash ? "ถังขยะว่าง" : "ยังไม่มีแบบตัด — กด \"แบบตัดใหม่\" แล้วเลือกสินค้า"}
         searchPlaceholder="ค้นรหัส / ชื่อ / Parent SKU" searchableKeys={["code", "name", "parent_code", "design_sheet_code"]}
         rowActions={rowActions} onRowClick={trash ? undefined : (r) => router.push(patternHref(r.id))}
-        pageSize={25} exportFilename="fabric-lay-patterns" exportEntityType="fabric_lay_patterns" />
+        pageSize={10} exportFilename="fabric-lay-patterns" exportEntityType="fabric_lay_patterns" />
       <NewPatternModal open={creating} existing={rows ?? []} onClose={() => setCreating(false)} onOpen={(id) => router.push(patternHref(id))} />
       <ConfirmDialog open={!!hardDel} onClose={() => setHardDel(null)} onConfirm={() => void destroy()} variant="danger"
         title="ลบแบบตัดนี้ถาวร?" message={<>ลบ <b>{hardDel?.code} {hardDel?.name}</b> ถาวร — แผนวางที่ใช้แบบนี้จะไม่เห็นชิ้นของใบนั้นอีก · พิมพ์รหัสเพื่อยืนยัน</>} confirmText="ลบถาวร" requireTyped={hardDel?.code} />
