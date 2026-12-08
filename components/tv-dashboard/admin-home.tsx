@@ -34,13 +34,13 @@ export const TV_DETAIL_TITLE: Record<string, [string, string]> = {
 };
 
 /** หัวหน้าย่อย: ‹ กลับหน้าแรก + ชื่อ + คำอธิบาย */
-export function TvDetailHeader({ tab, onBack }: { tab: string; onBack: () => void }) {
+export function TvDetailHeader({ tab, onBack, backOnly = false }: { tab: string; onBack: () => void; backOnly?: boolean }) {
   const [title, hint] = TV_DETAIL_TITLE[tab] ?? ["ทีวีโรงงาน", ""];
   return (
     <div className="flex flex-col gap-1.5">
       <button type="button" onClick={onBack} className="self-start py-1 text-sm text-blue-700 hover:underline">‹ กลับหน้าแรก</button>
-      <h1 className="m-0 text-[26px] font-bold text-slate-900">{title}</h1>
-      {hint && <p className="m-0 text-sm text-slate-500">{hint}</p>}
+      {!backOnly && <h1 className="m-0 text-[26px] font-bold text-slate-900">{title}</h1>}
+      {!backOnly && hint && <p className="m-0 text-sm text-slate-500">{hint}</p>}
     </div>
   );
 }

@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { useAuth, AccessDenied } from "@/components/auth";
 import { Icon } from "@/components/icon";
@@ -49,6 +50,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export default function TvAdminPage() {
   const { can, permsReady } = useAuth();
   const toast = useToast();
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("devices");
   const [data, setData] = useState<AdminData | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -295,16 +297,11 @@ export default function TvAdminPage() {
     <PlaygroundShell>
       <div className="mx-auto max-w-[1080px] space-y-5 px-3 py-4 sm:px-5 sm:py-7">
         {/* หน้าแรก = TvAdminHome (หัวเรื่องในตัว) · หน้าย่อย = ‹ กลับหน้าแรก + ชื่อหน้า (ตามดีไซน์) */}
-        {tab !== "devices" && <TvDetailHeader tab={tab} onBack={() => goTab("devices")} />}
+        {/* หน้าประกาศ (announce/urgent) มีชื่อหน้า + ปุ่ม 2 แท็บในตัว (TvAnnouncePage) → ที่นี่ใส่แค่ ‹ กลับหน้าแรก */}
+        {tab !== "devices" && <TvDetailHeader tab={tab} onBack={() => goTab("devices")} backOnly={tab === "announce" || tab === "urgent"} />}
 
         {err ? <ErrorState title={err} onRetry={() => void load()} /> : !data || !draft ? <LoadingState variant="cards" rows={3} /> : <>
-          {/* ชั่วคราว: หน้าย่อยที่ดีไซน์รวมเป็นหน้าเดียว (ประกาศ 2 แท็บ · หน้าตาจอ+ขอบจอ) ยังเป็นแท็บแยก — session ประกาศ/หน้าตาจอจะรวมเอง */}
-          {(tab === "announce" || tab === "urgent") && (
-            <ScrollTabs activeKey={tab} onChange={(k) => goTab(k as Tab)} ariaLabel="แท็บประกาศ" items={[
-              { key: "announce", label: "ประกาศขึ้นทีวี (แถบข้อความ)", icon: "i:speakerphone", count: curAnnounce ? 1 : undefined },
-              { key: "urgent", label: "ประกาศด่วน (ป๊อปกลางจอ)", icon: "i:alert-triangle", count: urgentLive || undefined },
-            ]} />
-          )}
+          {/* ชั่วคราว: หน้าตาจอ+ขอบจอ ดีไซน์รวมเป็นหน้าเดียว ยังเป็นแท็บแยก — session หน้าตาจอจะรวมเอง */}
           {(tab === "look" || tab === "screen") && (
             <ScrollTabs activeKey={tab} onChange={(k) => goTab(k as Tab)} ariaLabel="แท็บหน้าตาจอ" items={[
               { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
@@ -350,9 +347,9 @@ export default function TvAdminPage() {
               newLink={newLink} onCopyLink={(u) => void copy(u)} onCloseLink={() => setNewLink(null)}
               announce={curAnnounce} announceStyle={savedAnnStyle} announceLook={annLook} announceAt={announceAt(data.settings.head)}
               urgentNow={urgentNow} urgentAnim={urgentNow ? urgentAnimOf(urgentNow, data.live) : null} urgentLive={urgentLive} urgentScheduled={urgentScheduled}
-              onOpen={(t) => goTab(t)} onAdd={() => void createDevice()}
+              onOpen={(t) => { if (t === "playlist") router.push("/admin/tv/playlist"); else goTab(t); }} onAdd={() => void createDevice()}
               onPreview={(d) => { void pickTarget(d.id).then((ok) => { if (ok) goTab("preview"); }); }}
-              onSetup={(d) => { void pickTarget(d.id).then((ok) => { if (ok) goTab("playlist"); }); }}
+              onSetup={(d) => router.push(`/admin/tv/playlist?device=${encodeURIComponent(d.id)}`)}
               onRename={(d) => void rename(d)} onRevoke={(d) => void revoke(d)} onRestore={(d) => void device({ action: "restore", id: d.id })}
               onRotate={(d) => void rotate(d)} onDelete={(d) => void remove(d)} onUndelete={(d) => void device({ action: "undelete", id: d.id })}
             />
