@@ -13,7 +13,8 @@ import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { thaiDateText, type TvHead, type TvLookFlags } from "@/lib/tv-dashboard";
-import { ClockText, HEAD_H, Ticker, TvLookProvider, tvPalette, TV_MONO } from "./screen";
+import { readableOn, type TvCdStyle } from "@/lib/tv-themes";
+import { ClockText, HEAD_H, Ticker, TvLookProvider, tvPalette, TV_MONO, type TvPal } from "./screen";
 
 export type TvTopBarBrand = { name: string; logo: string | null };
 
@@ -23,7 +24,37 @@ const hm = (iso: string) => {
   return `${p(b.getUTCHours())}:${p(b.getUTCMinutes())}`;
 };
 
-export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused, updatedAt, ticker, announce, qr }: {
+/** ตัวนับถอยหลังเปลี่ยนจอ 4 แบบ (look.cdStyle) — ใช้ในหัวจอกลาง + ตัวอย่างในหน้าตั้งค่า · total = วินาทีทั้งหมดของจอนี้ (วงแหวน) */
+export function TvCountdown({ n, total, style, pal: P, size, motion }: { n: number; total?: number | null; style: TvCdStyle; pal: TvPal; size: number; motion: boolean }) {
+  const mono = P.mono ? TV_MONO : undefined;
+  if (style === "ring") {
+    const r = size * 0.42, c = 2 * Math.PI * r, frac = Math.max(0, Math.min(1, n / Math.max(1, total ?? 60)));
+    return (
+      <span className="inline-flex items-center" style={{ verticalAlign: "middle" }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ marginRight: 6 }}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={P.headSub} strokeOpacity={0.3} strokeWidth={size * 0.14} />
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={P.accent.blue} strokeWidth={size * 0.14} strokeDasharray={c} strokeDashoffset={c * (1 - frac)} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={motion ? { transition: "stroke-dashoffset 1s linear" } : undefined} />
+        </svg>
+        <span className="tabular-nums" style={{ fontFamily: mono, color: P.headText, fontWeight: 700 }}>{n}</span>
+      </span>
+    );
+  }
+  if (style === "flip") {
+    const tile = { display: "inline-block", minWidth: size * 0.62, padding: "0 4px", marginLeft: 3, borderRadius: 6, textAlign: "center" as const, background: P.accent.blue, color: readableOn(P.accent.blue), fontWeight: 700, fontFamily: mono, lineHeight: 1.15 };
+    return <span>{String(n).split("").map((d, k) => <span key={`${k}${d}`} style={{ ...tile, ...(motion ? { animation: "tvFlip .35s ease-out" } : {}) }}>{d}</span>)}</span>;
+  }
+  if (style === "hourglass") {
+    return (
+      <span className="inline-flex items-center">
+        <span className="inline-flex" style={{ marginRight: 6, color: P.accent.blue, ...(motion ? { animation: "tvSand 2s ease-in-out infinite" } : {}) }}><Icon value="i:hourglass" size={size} /></span>
+        <span className="tabular-nums" style={{ fontFamily: mono, color: P.headText, fontWeight: 700 }}>{n}</span>
+      </span>
+    );
+  }
+  return <span className="tabular-nums" style={{ fontFamily: mono, color: P.headText, fontWeight: 700 }}>{n}</span>;
+}
+
+export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSeconds, paused, updatedAt, ticker, announce, qr }: {
   /** หน้าตาของหัวจอ (ใช้ค่ากลาง lookForDept(settings, null) เพื่อไม่เปลี่ยนตามจอ) */
   look: TvLookFlags;
   head: TvHead;
@@ -31,8 +62,9 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused,
   now: Date;
   cur: { dept: string; label: string; icon?: string };
   screens: { dept: string; label: string }[];
-  /** วินาทีถึงจอถัดไป (null = ไม่วน) */
+  /** วินาทีถึงจอถัดไป (null = ไม่วน) · slideSeconds = วินาทีทั้งหมดของจอนี้ (นับถอยหลังแบบวงแหวน) */
   nextIn: number | null;
+  slideSeconds?: number | null;
   paused?: boolean;
   updatedAt?: string | null;
   /** งานเลยกำหนดของจอนี้ (look.ticker) · announce = ประกาศ (ถ้าเลือกขึ้นบนหัว) */
@@ -59,7 +91,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused,
 
   return (
     <TvLookProvider look={look}>
-      <div className="flex items-center" style={{ position: "absolute", left: 0, right: 0, top: 0, height: HEAD_H, padding: "0 28px", background: P.head, color: P.headText, borderBottom: P.headLine ? `3px solid ${P.headLine}` : undefined, zIndex: 5 }}>
+      <div className="flex items-center" style={{ position: "absolute", left: 0, right: 0, top: 0, height: HEAD_H, padding: "0 28px", fontFamily: P.skin.font, background: P.head, color: P.headText, borderBottom: P.headLine ? `3px solid ${P.headLine}` : undefined, zIndex: 5 }}>
         {/* ซ้าย: โลโก้ + ชื่อแผนก */}
         <div className="flex shrink-0 items-center">
           {logoSrc && (
@@ -82,8 +114,8 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused,
                   {screens.map((s, k) => (
                     <span key={s.dept} className="inline-block rounded-full" style={{
                       padding: both ? "1px 12px" : "4px 16px", marginRight: 8,
-                      background: k === i ? P.accent.blue : "transparent", color: k === i ? (look.theme === "digital" ? "#020617" : "#ffffff") : P.headSub,
-                      fontWeight: k === i ? 700 : 500, boxShadow: k === i ? undefined : `inset 0 0 0 2px ${look.theme === "digital" ? "rgba(125,211,252,0.35)" : "rgba(203,213,225,0.35)"}`,
+                      background: k === i ? P.accent.blue : "transparent", color: k === i ? (look.theme === "digital" ? "#020617" : look.theme === "classic" ? "#ffffff" : readableOn(P.accent.blue)) : P.headSub,
+                      fontWeight: k === i ? 700 : 500, boxShadow: k === i ? undefined : `inset 0 0 0 2px ${look.theme === "digital" ? "rgba(125,211,252,0.35)" : look.theme === "classic" ? "rgba(203,213,225,0.35)" : P.headSub + "59"}`,
                     }}>{s.label}</span>
                   ))}
                 </div>
@@ -92,7 +124,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused,
               {showNext && (
                 paused
                   ? <span className="flex shrink-0 items-center rounded-full" style={{ background: "#f59e0b", color: "#0f172a", padding: "1px 14px", fontWeight: 700, marginLeft: 12 }}><Icon value="i:hourglass" size={rotFont + 4} /><span style={{ marginLeft: 6 }}>หยุดอยู่</span></span>
-                  : <span className="shrink-0" style={{ color: P.headSub, marginLeft: 12 }}>ถัดไป <b style={{ color: P.headText }}>{next!.label}</b> ใน <span className="tabular-nums" style={{ fontFamily: P.mono ? TV_MONO : undefined, color: P.headText, fontWeight: 700 }}>{nextIn}</span> วิ</span>
+                  : <span className="shrink-0" style={{ color: P.headSub, marginLeft: 12 }}>ถัดไป <b style={{ color: P.headText }}>{next!.label}</b> ใน <TvCountdown n={nextIn ?? 0} total={slideSeconds} style={look.cdStyle ?? "digits"} pal={P} size={rotFont + 6} motion={look.motion} />{(look.cdStyle ?? "digits") === "digits" || look.cdStyle === "hourglass" ? " วิ" : ""}</span>
               )}
             </div>
           )}
@@ -114,7 +146,7 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, paused,
             </div>
           )}
         </div>
-        <style>{`@keyframes tvHeadIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}`}</style>
+        <style>{`@keyframes tvHeadIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}@keyframes tvFlip{from{transform:scaleY(.2);opacity:.4}to{transform:scaleY(1);opacity:1}}@keyframes tvSand{0%,80%{transform:rotate(0)}100%{transform:rotate(180deg)}}`}</style>
       </div>
     </TvLookProvider>
   );

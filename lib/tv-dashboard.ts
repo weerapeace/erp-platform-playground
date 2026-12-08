@@ -6,6 +6,7 @@
  *   ใช้ที่: /tv (จอทีวี) · /admin/tv (ตั้งค่า + ดูตัวอย่าง) · /admin/tv/editor (ลากวาง) · /api/tv/* · คู่มือ docs/tv-kiosk.md
  */
 import { bangkokClock } from "@/lib/discord-events";
+import { DEFAULT_CUSTOM_THEME, cleanCdStyle, cleanCustomTheme, cleanDeco, cleanThemeKey, isThemeKey, type TvCdStyle, type TvCustomTheme, type TvDeco, type TvThemeKey } from "@/lib/tv-themes";
 import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
@@ -594,7 +595,8 @@ export function templateFor(dept: DeptKey, summary?: DeptSummary | null): TvLayo
 
 export const TV_SETTINGS_KEY = "tv_kiosk_settings";
 /** anim = ระดับแอนิเมชันเฉพาะจอนี้ (ไม่ใส่ = ตามค่าหลัก look.mode) · pop = เหตุการณ์ที่เด้งจอแจ้งเตือน (ไม่ใส่ = ค่าเริ่มต้น) */
-export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode; pop?: TvPopEvent[]; look?: TvLookOverride };
+/** theme = ธีมเฉพาะจอนี้ (ไม่ใส่ = ตามธีมหลัก look.theme) */
+export type TvPlaylistItem = { dept: DeptKey; seconds: number; on: boolean; anim?: TvAnimMode; pop?: TvPopEvent[]; look?: TvLookOverride; theme?: TvThemeKey };
 
 // ── จอแจ้งเตือนเด้ง (เจ้าของเลือก 2026-12-07 รอบ 2) ──
 export type TvPopEvent = "new" | "done" | "late" | "alert";
@@ -744,7 +746,12 @@ export const freshSoundTest = (live: TvLive | null | undefined, now: Date): TvSo
 export type TvAnimMode = "full" | "lite" | "off";
 export const TV_ANIM_LABEL: Record<TvAnimMode, string> = { full: "เต็ม", lite: "ประหยัดเครื่อง", off: "ปิด (นิ่ง)" };
 export type TvLook = {
-  theme: "digital" | "classic";
+  /** ธีม (ของกลาง lib/tv-themes) · custom = ธีมแต่งเอง (ค่าอยู่ที่ custom) */
+  theme: TvThemeKey;
+  custom: TvCustomTheme;
+  /** ลวดลายประดับการ์ด (auto = ตามธีม) · สไตล์นับถอยหลังเปลี่ยนจอบนหัวจอกลาง */
+  deco: TvDeco | "auto";
+  cdStyle: TvCdStyle;
   mode: TvAnimMode;
   /** นาฬิกามีวินาที + โคลอนกะพริบ */
   seconds: boolean;
@@ -769,11 +776,11 @@ export type TvLook = {
   qr: boolean;
 };
 export const DEFAULT_TV_LOOK: TvLook = {
-  theme: "digital", mode: "full", seconds: true, countUp: true, images: true, bigImages: true,
+  theme: "digital", custom: DEFAULT_CUSTOM_THEME, deco: "auto", cdStyle: "digits", mode: "full", seconds: true, countUp: true, images: true, bigImages: true,
   scroll: true, pulse: true, bars: true, ticker: true, scan: true, grid: true, qr: true,
 };
 /** สวิตช์เปิด-ปิดทีละอย่าง (ป้ายใช้ร่วม: แท็บหน้าตาจอ + แผงแอนิเมชันในหน้าจัดจอ) */
-export type TvLookToggle = Exclude<keyof TvLook, "theme" | "mode">;
+export type TvLookToggle = Exclude<keyof TvLook, "theme" | "mode" | "custom" | "deco" | "cdStyle">;
 export const TV_LOOK_TOGGLES: [TvLookToggle, string][] = [
   ["seconds", "นาฬิกามีวินาที (โคลอนกะพริบ)"],
   ["countUp", "ตัวเลขวิ่งนับขึ้น/ลง เมื่อข้อมูลเปลี่ยน"],
@@ -805,7 +812,7 @@ export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFla
   const motion = mode !== "off";
   const heavy = mode === "full";
   return {
-    theme: look.theme, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker, qr: look.qr,
+    theme: look.theme, custom: look.custom, deco: look.deco, cdStyle: look.cdStyle, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker, qr: look.qr,
     motion, countUp: motion && look.countUp, scroll: motion && look.scroll, pulse: motion && look.pulse,
     scan: heavy && look.scan, grid: heavy && look.grid, base: look,
   };
@@ -813,12 +820,13 @@ export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFla
 /** หน้าตาของกล่อง: กล่องตั้งแอนิเมชันเอง → ใช้ระดับนั้น (หน้าจัดจอตอนหยุด = นิ่งเสมอ) */
 export function boxLook(L: TvLookFlags, w: Pick<TvWidget, "anim">): TvLookFlags {
   if (!w.anim || !L.base || L.frozen) return L;
-  return { ...lookFlags(L.base, w.anim), theme: L.theme };
+  return { ...lookFlags(L.base, w.anim), theme: L.theme, custom: L.custom, deco: L.deco };
 }
 /** ระดับแอนิเมชันของจอแผนกนี้ (ค่าเฉพาะจอ → ค่าหลัก) */
 export function lookForDept(s: TvSettings, dept: DeptKey | null | undefined): TvLookFlags {
   const p = dept ? s.playlist.find((x) => x.dept === dept) : undefined;
-  return lookFlags(mergeLook(s.look, p?.look), p?.anim ?? s.look.mode);
+  const look = mergeLook(s.look, p?.look);
+  return lookFlags(p?.theme ? { ...look, theme: p.theme } : look, p?.anim ?? s.look.mode);
 }
 /** หน้าแก้ layout: หน้าตาเหมือนทีวี แต่นิ่ง (ลากวางได้สบายตา) */
 export const editorLook = (look: TvLook | null | undefined): TvLookFlags => lookFlags(look ?? DEFAULT_TV_LOOK, "off");
@@ -829,7 +837,7 @@ function cleanLook(v: unknown): TvLook {
   const d = DEFAULT_TV_LOOK;
   const b = (k: keyof TvLook) => (o[k] === undefined ? (d[k] as boolean) : o[k] === true);
   return {
-    theme: o.theme === "classic" ? "classic" : o.theme === "digital" ? "digital" : d.theme,
+    theme: cleanThemeKey(o.theme, d.theme), custom: cleanCustomTheme(o.custom), deco: o.deco === undefined ? d.deco : cleanDeco(o.deco), cdStyle: cleanCdStyle(o.cdStyle),
     mode: animOf(o.mode) ?? d.mode,
     seconds: b("seconds"), countUp: b("countUp"), images: b("images"), bigImages: b("bigImages"), scroll: b("scroll"),
     pulse: b("pulse"), bars: b("bars"), ticker: b("ticker"), scan: b("scan"), grid: b("grid"), qr: b("qr"),
@@ -941,7 +949,8 @@ export function cleanTvSettings(v: unknown): TvSettings {
     const anim = animOf(p.anim);
     const pop = cleanPop(p.pop);
     const look = cleanLookOverride(p.look);
-    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}), ...(pop ? { pop } : {}), ...(look ? { look } : {}) });
+    const theme = isThemeKey(p.theme) ? p.theme : undefined;
+    playlist.push({ dept: dept as DeptKey, seconds: clampN(p.seconds, 10, 600, 30), on: p.on !== false, ...(anim ? { anim } : {}), ...(pop ? { pop } : {}), ...(look ? { look } : {}), ...(theme ? { theme } : {}) });
   }
   for (const dd of DEPARTMENTS) if (!seen.has(dd.key)) playlist.push({ dept: dd.key, seconds: 30, on: !Array.isArray(o.playlist) && d.playlist.some((x) => x.dept === dd.key) });
   if (!Array.isArray(o.playlist)) playlist.sort((a, b) => idxOr(d.playlist, a.dept) - idxOr(d.playlist, b.dept));

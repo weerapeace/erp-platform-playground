@@ -23,7 +23,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { TvAnnounceBar, TvMorningView, TvPopCard, TvUrgentCard, type TvPopItem, type TvPopKind } from "./overlays";
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
-import { TvStage, TvScreenView, alertsOf, tickerTextOf, HEAD_H } from "./screen";
+import { TvStage, TvScreenView, alertsOf, tickerTextOf, tvPalette, HEAD_H } from "./screen";
 import { OverscanBox, OverscanGuide } from "./overscan";
 import { TvTopBar } from "./top-bar";
 
@@ -430,7 +430,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
               <TvTopBar
                 look={lookForDept(settings, null)} head={head} brand={feed.brand} now={now}
                 cur={cur} screens={screens} paused={paused}
-                nextIn={screens.length > 1 ? secondsToNext(slideAt, seconds, now.getTime()) : null}
+                nextIn={screens.length > 1 ? secondsToNext(slideAt, seconds, now.getTime()) : null} slideSeconds={seconds}
                 updatedAt={updatedAt} qr={qrUrl}
                 ticker={deptLook.ticker ? tickerTextOf(cur.summary) : null} announce={annTop}
               />
@@ -445,7 +445,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             {/* จุดบอกตำแหน่งจอ (เล็ก มุมล่าง) */}
             {screens.length > 1 && !(head.on && head.rotation) && (
               <div className="absolute bottom-3 right-6 flex gap-2">
-                {screens.map((s, k) => <span key={s.dept} className="rounded-full" style={{ width: 16, height: 16, marginLeft: 8, background: k === i ? (settings.look.theme === "digital" ? "#38bdf8" : "#334155") : "rgba(148,163,184,0.6)" }} />)}
+                {screens.map((s, k) => <span key={s.dept} className="rounded-full" style={{ width: 16, height: 16, marginLeft: 8, background: k === i ? (settings.look.theme === "classic" ? "#334155" : tvPalette(lookForDept(settings, null)).accent.blue) : "rgba(148,163,184,0.6)" }} />)}
               </div>
             )}
           </div>

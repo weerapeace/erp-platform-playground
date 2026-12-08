@@ -14,6 +14,7 @@ import { Icon } from "@/components/icon";
 import { DonutChart, HBarChart } from "@/components/charts";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { QrCode } from "@/components/qr-code";
+import { palForLook, type TvPal } from "@/lib/tv-theme-pal";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
   DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
@@ -72,46 +73,12 @@ const useLook = () => useContext(LookCtx);
 const TodayCtx = createContext<TvTodayCounts>({});
 export const TvTodayProvider = TodayCtx.Provider;
 
-type Pair = [bg: string, fg: string];
-type Pal = {
-  page: string; head: string; headText: string; headSub: string; headLine: string | null;
-  card: string; cardBorder: string | null; cardTitle: string; text: string; sub: string;
-  row: string; rowLate: string; muted: string; ok: string; thumbBg: string; thumbIcon: string; bar: string;
-  pill: Record<StatusTone, Pair>; due: { late: string; today: string; soon: string; far: string; none: string };
-  accent: Record<TvColor, string>; calToday: Pair; calItem: string; calEmpty: string;
-  readyOk: string; readyNot: string; readyOkLabel: string; readyNotLabel: string; readyNote: string;
-  lateStrip: Pair; ticker: string; mono: boolean;
-};
-const PAL: Record<"classic" | "digital", Pal> = {
-  classic: {
-    page: "#e2e8f0", head: "#0f172a", headText: "#ffffff", headSub: "#cbd5e1", headLine: null,
-    card: "#ffffff", cardBorder: null, cardTitle: "#64748b", text: "#0f172a", sub: "#64748b",
-    row: "#f8fafc", rowLate: "#fef2f2", muted: "#94a3b8", ok: "#059669", thumbBg: "#e2e8f0", thumbIcon: "#94a3b8", bar: "#3b82f6",
-    pill: { neutral: ["#f1f5f9", "#334155"], info: ["#dbeafe", "#1e40af"], warning: ["#fef3c7", "#78350f"], success: ["#d1fae5", "#065f46"], danger: ["#fee2e2", "#991b1b"], muted: ["#f1f5f9", "#64748b"] },
-    due: { late: "#dc2626", today: "#1d4ed8", soon: "#b45309", far: "#475569", none: "#94a3b8" },
-    accent: { blue: "#2563eb", green: "#059669", amber: "#d97706", purple: "#7c3aed", slate: "#334155" },
-    calToday: ["#2563eb", "#ffffff"], calItem: "#fffbeb", calEmpty: "#f8fafc",
-    readyOk: "#ecfdf5", readyNot: "#fffbeb", readyOkLabel: "#047857", readyNotLabel: "#b45309", readyNote: "#92400e",
-    lateStrip: ["#dc2626", "#ffffff"], ticker: "#dc2626", mono: false,
-  },
-  digital: {
-    page: "#020617", head: "#0b1220", headText: "#e0f2fe", headSub: "#7dd3fc", headLine: "#0ea5e9",
-    card: "#0b1626", cardBorder: "rgba(56,189,248,0.35)", cardTitle: "#7dd3fc", text: "#e2f3ff", sub: "#94a3b8",
-    row: "rgba(148,163,184,0.10)", rowLate: "rgba(239,68,68,0.22)", muted: "#64748b", ok: "#34d399", thumbBg: "rgba(148,163,184,0.16)", thumbIcon: "#64748b", bar: "#22d3ee",
-    pill: { neutral: ["#334155", "#f1f5f9"], info: ["#0c4a6e", "#bae6fd"], warning: ["#78350f", "#fde68a"], success: ["#064e3b", "#a7f3d0"], danger: ["#7f1d1d", "#fecaca"], muted: ["#1e293b", "#94a3b8"] },
-    due: { late: "#f87171", today: "#7dd3fc", soon: "#fcd34d", far: "#cbd5e1", none: "#64748b" },
-    accent: { blue: "#38bdf8", green: "#34d399", amber: "#fbbf24", purple: "#a78bfa", slate: "#e2e8f0" },
-    calToday: ["#0284c7", "#ffffff"], calItem: "rgba(245,158,11,0.18)", calEmpty: "rgba(148,163,184,0.08)",
-    readyOk: "rgba(16,185,129,0.16)", readyNot: "rgba(245,158,11,0.16)", readyOkLabel: "#6ee7b7", readyNotLabel: "#fcd34d", readyNote: "#fde68a",
-    lateStrip: ["#b91c1c", "#ffffff"], ticker: "#991b1b", mono: true,
-  },
-};
-const usePal = () => PAL[useLook().theme];
+const usePal = () => palForLook(useLook());
 /** สีพื้นจอตามธีม (หน้าแก้ layout ใช้วาดพื้น) */
-export const tvPageBg = (look: TvLookFlags) => PAL[look.theme].page;
-/** ชุดสีของธีม (ใช้ในจอซ้อน: แจ้งเตือนเด้ง · ประกาศ · สรุปเช้า — overlays.tsx) */
-export const tvPalette = (look: TvLookFlags): Pal => PAL[look.theme];
-export type TvPal = Pal;
+export const tvPageBg = (look: TvLookFlags) => palForLook(look).page;
+/** ชุดสีของธีม (ใช้ในจอซ้อน: แจ้งเตือนเด้ง · ประกาศ · สรุปเช้า — overlays.tsx · หัวจอกลาง) — ของกลาง lib/tv-theme-pal */
+export const tvPalette = (look: TvLookFlags): TvPal => palForLook(look);
+export type { TvPal };
 export const TV_MONO = "'Roboto Mono', 'DejaVu Sans Mono', 'Droid Sans Mono', ui-monospace, monospace";
 const MONO = "'Roboto Mono', 'DejaVu Sans Mono', 'Droid Sans Mono', ui-monospace, monospace";
 const ALERT_ROW = "rgba(185,28,28,0.5)";
@@ -265,12 +232,14 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
   const title = w.title || (w.type === "goal" ? goalTitle(w) : WIDGET_DEFS[w.type].label);
   const titleColor = alert ? "#fef2f2" : w.color && w.type !== "kpi" && w.type !== "text" && w.type !== "countdown" ? P.accent[w.color] : P.cardTitle;
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
-    <div className="relative flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{
-      padding: "18px 24px",
-      background: alert ? "#dc2626" : P.card, color: alert ? "#fff" : P.text,
+    <div className="relative flex h-full w-full flex-col overflow-hidden" style={{
+      padding: "18px 24px", borderRadius: P.skin.radius,
+      backgroundColor: alert ? "#dc2626" : P.card, color: alert ? "#fff" : P.text,
       boxShadow: alert ? "0 0 0 8px #fca5a5" : P.cardBorder ? `inset 0 0 0 2px ${P.cardBorder}` : undefined,
+      // ธีม: ขอบ · ลวดลายประดับ · เรืองแสง (กล่องแดงใช้หน้าตาเตือนเดิม)
+      ...(alert ? {} : P.skin.card),
     }}>
-      {alert && L.pulse && <div className="pointer-events-none rounded-3xl" style={{ ...FILL, border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
+      {alert && L.pulse && <div className="pointer-events-none" style={{ ...FILL, borderRadius: P.skin.radius, border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
       {!opts.noTitle && (
         <div className="flex shrink-0 items-center justify-between" style={{ fontSize: Math.round(30 * k), fontWeight: 600, lineHeight: 1.2, color: titleColor }}>
           <span className="truncate">{title}</span>
@@ -326,7 +295,7 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
       const counts = chartCounts(card, w);
       if (!counts.length) return shell(<Muted ok>ไม่มีงานค้าง</Muted>);
       return shell(
-        <div className={`h-full overflow-hidden pt-2 ${L.theme === "digital" ? "tvd-chart" : ""}`} style={{ zoom: 2 * k } as CSSProperties}>
+        <div className={`h-full overflow-hidden pt-2 ${P.skin.dark ? "tvd-chart" : ""}`} style={{ zoom: 2 * k } as CSSProperties}>
           {w.chart === "bar"
             ? <HBarChart rows={counts.map((c) => ({ key: c.key, label: c.label, value: c.n }))} color={P.accent[w.color ?? "blue"]} showImages={false} rank={false} format={(v) => fmtN(v)} />
             : <DonutChart slices={counts.map((c) => ({ key: c.key, label: c.label, value: c.n, color: TONE_HEX[c.tone] }))} size={Math.max(90, Math.min(w.h * CELL_H, w.w * CELL_W) / 2 - 60)} />}
@@ -437,7 +406,7 @@ function Muted({ children, ok }: { children: ReactNode; ok?: boolean }) {
   return <div className="flex h-full items-center justify-center text-center" style={{ fontSize: 34, fontWeight: 500, color: ok ? P.ok : P.muted }}>{ok && <span style={{ marginRight: 12, display: "inline-flex" }}><Icon value="i:circle-check" size={40} /></span>}{children}</div>;
 }
 
-function dueColor(P: Pal, r: StatusRow, alert: boolean) {
+function dueColor(P: TvPal, r: StatusRow, alert: boolean) {
   if (alert) return "#ffffff";
   if (r.daysOverdue === null) return P.due.none;
   if (r.daysOverdue > 0) return P.due.late;
@@ -704,7 +673,40 @@ export function tickerTextOf(summary: DeptSummary | null): string | null {
   return late.slice(0, 15).map((r) => `${r.code ? `${r.code} ` : ""}${r.title} (${r.daysOverdue} วัน)`).join("   ·   ");
 }
 
-/** ชั้นตกแต่งดิจิทัล — พื้นหลังตารางขยับ (ข้อเสนอ 11) ใต้กล่อง · เส้นสแกน (ข้อเสนอ 10) ทับกล่อง · ขยับด้วย transform (เบาเครื่อง) */
+/** พื้นจอตามธีม: สี + ไล่เฉด + ลาย + ภาพพื้นหลังของเรา (ความจาง/เบลอ) + โหลดฟอนต์ Google ของธีม — วางเป็นชั้นล่างสุด
+ *  ธีมเดิม (ขาวสะอาด/มืดทันสมัย) = ไม่วาดอะไรเพิ่ม (พื้นสีเดิมจากกรอบนอก) */
+export function TvBackdrop({ pal }: { pal: TvPal }) {
+  const { backdrop, image, googleFont } = pal.skin;
+  useThemeFont(googleFont);
+  const plain = !image && Object.keys(backdrop).length === 1 && backdrop.background === pal.page;
+  if (plain) return null;
+  const src = image ? (/^https:\/\//i.test(image.src) ? image.src : r2ImageUrl(image.src, 1920)) : null;
+  return (
+    <div className="pointer-events-none" style={{ ...FILL, ...backdrop }}>
+      {src && image && (
+        <div style={{
+          ...FILL, backgroundImage: `url("${src}")`, opacity: image.opacity / 100,
+          backgroundSize: image.fit === "tile" ? "auto" : image.fit, backgroundRepeat: image.fit === "tile" ? "repeat" : "no-repeat", backgroundPosition: "center",
+          ...(image.blur ? { filter: `blur(${image.blur}px)`, transform: "scale(1.04)" } : {}),
+        }} />
+      )}
+    </div>
+  );
+}
+/** โหลดฟอนต์ Google ของธีม (ครั้งเดียวต่อชื่อ) — ทีวีต้องต่อเน็ตได้ · โหลดไม่ได้ = ใช้ฟอนต์ปกติ */
+export function useThemeFont(name: string | null) {
+  useEffect(() => {
+    if (!name || typeof document === "undefined") return;
+    const id = `tvfont-${name.replace(/[^a-z0-9]/gi, "")}`;
+    if (document.getElementById(id)) return;
+    const el = document.createElement("link");
+    el.id = id; el.rel = "stylesheet";
+    el.href = `https://fonts.googleapis.com/css2?family=${name.trim().replace(/ /g, "+")}:wght@400;600;700&display=swap`;
+    document.head.appendChild(el);
+  }, [name]);
+}
+
+/** ชั้นตกแต่งดิจิทัล —พื้นหลังตารางขยับ (ข้อเสนอ 11) ใต้กล่อง · เส้นสแกน (ข้อเสนอ 10) ทับกล่อง · ขยับด้วย transform (เบาเครื่อง) */
 export function GridLayer() {
   return <div className="pointer-events-none" style={{ position: "absolute", left: 0, top: HEAD_H, width: STAGE_W + 60, height: STAGE_H + 60, backgroundImage: "linear-gradient(rgba(56,189,248,0.07) 2px, transparent 2px), linear-gradient(90deg, rgba(56,189,248,0.07) 2px, transparent 2px)", backgroundSize: "60px 60px", animation: "tvGrid 8s linear infinite", willChange: "transform" }} />;
 }
@@ -721,11 +723,12 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
   noHeader?: boolean;
 }) {
   const L = look ?? PLAIN_LOOK;
-  const P = PAL[L.theme];
+  const P = palForLook(L);
   return (
     <TvLookProvider look={L}>
       <TodayCtx.Provider value={today ?? NO_TODAY}>
-      <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: "inherit" }}>
+      <div className="overflow-hidden" style={{ ...FILL, background: P.page, fontFamily: P.skin.font ?? "inherit" }}>
+        <TvBackdrop pal={P} />
         <TvLookStyles />
         {L.grid && <GridLayer />}
         {!noHeader && <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} qr={L.qr ? qr : null} />}
