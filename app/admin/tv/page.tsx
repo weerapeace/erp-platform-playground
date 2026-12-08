@@ -30,7 +30,7 @@ import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type Tv
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
-type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
+type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean; pages?: number; cycleSec?: number | null };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
 const ANNOUNCE_FOR: [number | null, string][] = [[30, "30 นาที"], [60, "1 ชั่วโมง"], [120, "2 ชั่วโมง"], [240, "4 ชั่วโมง"], [480, "ทั้งกะ (8 ชม.)"], [1440, "1 วัน"], [null, "จนกว่าจะเอาลง"]];
@@ -405,13 +405,14 @@ export default function TvAdminPage() {
                     <div key={p.dept} {...rowProps} className={`flex flex-wrap items-center gap-2 p-3 ${p.on ? "" : "opacity-60"} ${rowProps.className}`}>
                       {handle}
                       <label className="flex items-center gap-2"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /><Icon value={dd.icon} size={18} /><span className="font-medium">{dd.label}</span></label>
-                      <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
+                      <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${(ls.pages ?? 1) > 1 ? `${ls.pages} หน้า รวม ${ls.cycleSec} วิ · ` : ""}${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
                       <div className="ml-auto flex items-center gap-2">
                         <select value={p.anim ?? ""} onChange={(e) => upd({ anim: (e.target.value || undefined) as TvAnimMode | undefined })} title="แอนิเมชันของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
                           <option value="">แอนิเมชัน: ตามค่าหลัก</option>
                           {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>แอนิเมชัน: {TV_ANIM_LABEL[m]}</option>)}
                         </select>
-                        <select value={p.seconds} onChange={(e) => upd({ seconds: Number(e.target.value) })} className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
+                        <select value={p.seconds} onChange={(e) => upd({ seconds: Number(e.target.value) })} disabled={(ls?.pages ?? 1) > 1}
+                          title={(ls?.pages ?? 1) > 1 ? "จอนี้มีหลายหน้า — ทีวีใช้วินาทีของแต่ละหน้า (ตั้งที่ จัดจอ)" : undefined} className="rounded-lg border border-slate-300 px-2 py-1 text-sm disabled:opacity-50">
                           {[10, 15, 20, 30, 45, 60, 90, 120, 180, 300].map((s) => <option key={s} value={s}>{s < 60 ? `${s} วินาที` : `${s / 60} นาที`}</option>)}
                           {![10, 15, 20, 30, 45, 60, 90, 120, 180, 300].includes(p.seconds) && <option value={p.seconds}>{p.seconds} วินาที</option>}
                         </select>

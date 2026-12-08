@@ -19,6 +19,8 @@ import {
   DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
   type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
+import type { TvPageTransition } from "@/lib/tv-dashboard";
+import { TvPageLayer } from "./page-layer";
 
 export const STAGE_W = 1920;
 export const STAGE_H = 1080;
@@ -713,12 +715,14 @@ export function ScanLayer() {
 }
 
 /** จอเต็ม 1 แผนก (หัว + widget ทั้งหมด) — ใช้ใน TvStage · look = หน้าตา/แอนิเมชันของจอนี้ (ไม่ส่ง = ขาวนิ่งแบบเดิม) */
-export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader }: {
+export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, headerExtra, look, today, qr, noHeader, page }: {
   title: string; icon?: string; widgets: TvWidget[]; summary: DeptSummary | null; now: Date; updatedAt?: string | null; headerExtra?: ReactNode; look?: TvLookFlags;
   /** ยอดวันนี้ (กล่องเป้า) · qr = ลิงก์เต็มที่หัวจอ (หน้าสถานะแผนก) */
   today?: TvTodayCounts; qr?: string | null;
   /** ไม่วาดหัวจอของแผนก (ตัวเล่นวาดหัวจอกลาง TvTopBar ทับแทน — ค้างทุกจอ ไม่กระพริบตอนวน) */
   noHeader?: boolean;
+  /** หลายหน้า: key ของหน้า + แอนิเมชันเข้า (widgets = กล่องของหน้านี้แล้ว) — page-layer.tsx */
+  page?: { key: string; transition: TvPageTransition; animate: boolean };
 }) {
   const L = look ?? PLAIN_LOOK;
   const P = PAL[L.theme];
@@ -729,8 +733,10 @@ export function TvScreenView({ title, icon, widgets, summary, now, updatedAt, he
         <TvLookStyles />
         {L.grid && <GridLayer />}
         {!noHeader && <TvHeader title={title} icon={icon} updatedAt={updatedAt} now={now} extra={headerExtra} ticker={L.ticker ? tickerTextOf(summary) : null} qr={L.qr ? qr : null} />}
-        {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
-        {!widgets.length && <div className="flex items-center justify-center" style={{ ...FILL, top: HEAD_H, fontSize: 40, color: P.muted }}>ยังไม่ได้วาง widget บนจอนี้</div>}
+        <TvPageLayer pageKey={page?.key ?? "p0"} transition={page?.transition} animate={!!page?.animate && L.motion}>
+          {widgets.map((w) => <div key={w.id} style={cellBox(w)}><TvWidgetBody w={w} summary={summary} now={now} /></div>)}
+          {!widgets.length && <div className="flex items-center justify-center" style={{ ...FILL, top: HEAD_H, fontSize: 40, color: P.muted }}>ยังไม่ได้วาง widget บนจอนี้</div>}
+        </TvPageLayer>
         {L.scan && <ScanLayer />}
       </div>
       </TodayCtx.Provider>

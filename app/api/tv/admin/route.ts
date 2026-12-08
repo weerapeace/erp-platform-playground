@@ -19,7 +19,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
+import { deptCycleSeconds, tvPageCount, cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
 import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +41,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     devices: (devices.data ?? []) as TvDevice[],
     layouts: Object.fromEntries([...layouts.values()].map((r) => [r.dept_key, {
       version: r.version, published_at: r.published_at, published_by: r.published_by, updated_at: r.updated_at,
-      widgets: r.published?.widgets.length ?? 0, draftChanged: JSON.stringify(r.draft) !== JSON.stringify(r.published ?? { widgets: [] }),
+      widgets: r.published?.widgets.length ?? 0,
+      // หลายหน้า: ทีวีใช้เวลารวมทุกหน้าแทนวินาทีในรายการวน
+      pages: tvPageCount(r.published), cycleSec: tvPageCount(r.published) > 1 ? deptCycleSeconds(r.published, 0) : null,
+      draftChanged: JSON.stringify(r.draft) !== JSON.stringify(r.published ?? { widgets: [] }),
     }])),
   }, { headers: { "Cache-Control": "no-store" } });
 }
