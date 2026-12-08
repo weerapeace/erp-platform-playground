@@ -34,6 +34,7 @@ import { lineConnectedBrandIds } from "../../line-shopping/orders-sync";
 import { pullShop, type PullOutcome } from "../../platform-orders/pull-runner";
 import { loadPullInputs, recordShopPull, sendPullAlerts } from "@/lib/order-pull-server";
 import { pullAllBoxes } from "@/lib/platform-email/pull";
+import { runPayConfirmAutoPull } from "@/lib/payconfirm-mail-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -148,6 +149,8 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     ? await pullAllBoxes(admin, mailBudget).catch((e) => ({ boxes: 0, created: 0, failed: [String(e instanceof Error ? e.message : e)], alerts: 0 }))
     : { boxes: 0, created: 0, failed: [] as string[], alerts: 0 };
   const mailNote = mail.boxes ? ` · เมล ${mail.boxes} กล่อง ใหม่ ${mail.created}${mail.failed.length ? ` ⚠️ ${mail.failed.join(" · ").slice(0, 160)}` : ""}` : "";
+  // ── PayConfirm ดึงเมลแจ้งโอนธนาคาร (สวิตช์ในหน้า /cashflow/payconfirm เริ่มปิด · ทำเองทุก ~30 นาที · พลาดไม่กระทบส่วนอื่น) ──
+  const payMail = extraLeft() > 25_000 ? await runPayConfirmAutoPull(request, admin) : { ran: false };
   // ร้านที่มีปัญหา → กระดิ่ง (เรื่องเดิมวันละครั้ง)
   const alerts = await sendPullAlerts(admin, (await loadPullInputs(admin).catch(() => ({ shops: [] }))).shops);
 
@@ -166,7 +169,7 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     summary: (brands.length === 0 ? "ยังไม่มีแบรนด์ไหนเชื่อม TikTok" : `ออเดอร์ใหม่ ${created} · อัปเดตสถานะ ${updated} · สินค้าที่เปลี่ยน ${results.reduce((a, x) => a + (x.products ?? 0), 0)}`) + spNote + exNote + mailNote,
     ...(failed.length ? { error: failed.map((f) => f.error).join(" · ").slice(0, 300) } : {}),
   });
-  return NextResponse.json({ ok: failed.length === 0, brands: brands.length, created, updated, results, shopee: { ok: spFailed.length === 0, brands: shopeeBrands.length, created: spCreated, updated: spUpdated, results: shopee }, extra, mail, alerts });
+  return NextResponse.json({ ok: failed.length === 0, brands: brands.length, created, updated, results, shopee: { ok: spFailed.length === 0, brands: shopeeBrands.length, created: spCreated, updated: spUpdated, results: shopee }, extra, mail, payMail, alerts });
 }
 
 export const GET = handle;

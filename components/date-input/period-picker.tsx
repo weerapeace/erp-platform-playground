@@ -12,6 +12,8 @@
  * ใช้ที่: app/master/platform-dashboard (ใช้ ≥ 3 ที่ → ลงทะเบียน lib/shared-parts-registry)
  */
 import { DateRangeInput } from "@/components/date-input/range";
+import { DateInput } from "@/components/date-input";
+import { UnderlineChoices } from "@/components/underline-choices";
 import { TH_MONTHS } from "@/lib/date-range";
 
 export type Period = { from: string; to: string };
@@ -45,11 +47,58 @@ function monthOptions(now: Date, count = 24): { value: string; label: string }[]
   return out;
 }
 
-export function PeriodPicker({ value, onChange, className = "", minYear = 2024 }: {
+/** เดือนนี้ทั้งเดือน (วันที่ 1 ถึงสิ้นเดือน · เวลาเครื่องผู้ใช้) — ค่าเริ่มของตัวกรองวันที่แบบ underline */
+export function thisMonthPeriod(now = new Date()): Period {
+  const y = now.getFullYear(), m = now.getMonth() + 1;
+  return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDay(y, m))}` };
+}
+/** "ทั้งหมด" = ไม่จำกัดวัน (from/to ว่าง) */
+export const ALL_PERIOD: Period = { from: "", to: "" };
+
+/** แบบตัวหนังสือขีดเส้นใต้: เดือนนี้ / วันนี้ / เมื่อวาน / ทั้งหมด + ตั้งแต่-ถึง + ล้างวันที่ (หน้าคลังสินค้า 2026-12-08) */
+function UnderlinePeriod({ value, onChange, className = "" }: { value: Period; onChange: (p: Period) => void; className?: string }) {
+  const now = new Date();
+  const p = periodPresets(now);
+  const opts: { key: string; label: string; range: Period }[] = [
+    { key: "month", label: "เดือนนี้", range: thisMonthPeriod(now) },
+    p[0], p[1],
+    { key: "all", label: "ทั้งหมด", range: ALL_PERIOD },
+  ];
+  const active = opts.find((o) => o.range.from === value.from && o.range.to === value.to)?.key ?? null;
+  return (
+    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`}>
+      <UnderlineChoices label="วันที่" ariaLabel="ช่วงวันที่ลัด" options={opts.map((o) => ({ key: o.key, label: o.label }))}
+        value={active} onChange={(k) => { const o = opts.find((x) => x.key === k); if (o) onChange(o.range); }} />
+      <label className="flex items-center gap-1 text-xs text-slate-500">ตั้งแต่
+        <DateInput value={value.from} onChange={(iso) => onChange({ ...value, from: iso })} className="w-36" />
+      </label>
+      <label className="flex items-center gap-1 text-xs text-slate-500">ถึง
+        <DateInput value={value.to} onChange={(iso) => onChange({ ...value, to: iso })} className="w-36" />
+      </label>
+      {(value.from || value.to) && (
+        <button type="button" onClick={() => onChange(ALL_PERIOD)} className="h-8 px-2 text-xs text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline">ล้างวันที่</button>
+      )}
+    </div>
+  );
+}
+
+export function PeriodPicker({ value, onChange, className = "", minYear = 2024, look = "boxed" }: {
   value: Period;
   onChange: (p: Period) => void;
   className?: string;
   /** ปีแรกในตัวเลือกปี (ค.ศ.) */
+  minYear?: number;
+  /** "underline" = ตัวหนังสือขีดเส้นใต้ เดือนนี้/วันนี้/เมื่อวาน/ทั้งหมด + ตั้งแต่-ถึง (ค่าว่าง = ไม่จำกัด) */
+  look?: "boxed" | "underline";
+}) {
+  if (look === "underline") return <UnderlinePeriod value={value} onChange={onChange} className={className} />;
+  return <BoxedPeriod value={value} onChange={onChange} className={className} minYear={minYear} />;
+}
+
+function BoxedPeriod({ value, onChange, className = "", minYear = 2024 }: {
+  value: Period;
+  onChange: (p: Period) => void;
+  className?: string;
   minYear?: number;
 }) {
   const now = new Date();

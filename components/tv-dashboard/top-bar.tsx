@@ -56,7 +56,7 @@ export function TvCountdown({ n, total, style, pal: P, size, motion }: { n: numb
   return <span className="tabular-nums" style={{ fontFamily: mono, color: P.headText, fontWeight: 700 }}>{n}</span>;
 }
 
-export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSeconds, paused, updatedAt, ticker, announce, announceId, announceStyle, qr }: {
+export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSeconds, paused, updatedAt, ticker, announce, announceId, announceStyle, qr, page, nextLabel }: {
   /** หน้าตาของหัวจอ (ใช้ค่ากลาง lookForDept(settings, null) เพื่อไม่เปลี่ยนตามจอ) */
   look: TvLookFlags;
   head: TvHead;
@@ -76,6 +76,9 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
   announceId?: string | null;
   announceStyle?: TvAnnounceStyle | null;
   qr?: string | null;
+  /** จอแผนกหลายหน้า: หน้าที่กำลังโชว์ (null = หน้าเดียว) · nextLabel = ชื่อหน้าถัดไปในแผนกนี้ (null = ถัดไปคือแผนกถัดไป) */
+  page?: { at: number; total: number; name: string } | null;
+  nextLabel?: string | null;
 }) {
   const P = tvPalette(look);
   const [badLogo, setBadLogo] = useState(false);
@@ -83,7 +86,8 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
   const brandText = head.logo && !logoSrc && brand?.name ? brand.name : null;
 
   const i = Math.max(0, screens.findIndex((s) => s.dept === cur.dept));
-  const next = screens.length > 1 ? screens[(i + 1) % screens.length] : null;
+  const nextDept = screens.length > 1 ? screens[(i + 1) % screens.length] : null;
+  const next = nextLabel ? { label: nextLabel } : nextDept;
   const showChips = head.rotation && screens.length > 1;
   const showNext = paused || (head.countdown && !!next && nextIn != null);
   const rot = showChips || showNext;
@@ -110,6 +114,15 @@ export function TvTopBar({ look, head, brand, now, cur, screens, nextIn, slideSe
           <div key={cur.dept} className="flex items-center" style={{ fontSize: 42, fontWeight: 600, ...fade }}>
             {cur.icon && <span style={{ marginRight: 14, display: "inline-flex" }}><Icon value={cur.icon} size={44} /></span>}<span className="whitespace-nowrap">{cur.label}</span>
           </div>
+          {page && (
+            <div key={`${cur.dept}|${page.at}`} className="flex flex-col justify-center" style={{ marginLeft: 18, lineHeight: 1.1, ...fade }}>
+              <span className="whitespace-nowrap" style={{ fontSize: 24, fontWeight: 600, maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis" }}>{page.name}</span>
+              <span className="whitespace-nowrap" style={{ fontSize: 18, color: P.headSub }}>
+                {Array.from({ length: page.total }, (_, k) => <span key={k} className="inline-block rounded-full" style={{ width: 10, height: 10, marginRight: 5, background: k + 1 === page.at ? P.accent.blue : P.headSub, opacity: k + 1 === page.at ? 1 : 0.45 }} />)}
+                <span style={{ marginLeft: 4 }}>หน้า {page.at}/{page.total}</span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* กลาง: รายชื่อจอ + นับถอยหลัง · แถบวิ่ง */}

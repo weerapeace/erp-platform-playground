@@ -14,7 +14,7 @@ export const TV_ROWS = 9;
 
 // ── widget ─────────────────────────────────────────────────
 
-export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos" | "goal";
+export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos" | "goal" | "board" | "timeline" | "qr";
 /** ยอดวันนี้เทียบเป้า (widget goal) — นับจากฐานข้อมูลตามเวลาไทย (lib/tv-dashboard-server loadTodayCounts) */
 export type TvGoalSource = "mo_finished" | "mo_cut" | "mo_new" | "qc_in";
 export const TV_GOAL_SOURCES: Record<TvGoalSource, { label: string; unit: string }> = {
@@ -105,8 +105,41 @@ export type TvWidget = {
   sort?: TvRowSort;
   /** ขนาดตัวอักษรของกล่องนี้ */
   font?: TvFontScale;
+  /** ขนาดตัวเลขใหญ่แยกจากตัวหนังสือ (ตัวเลข KPI · นับถอยหลัง) · ว่าง = ตาม font */
+  numFont?: TvFontScale;
+  /** สีพื้นหลัง / สีตัวหนังสือ แบบเลือกเอง (#rrggbb) · ว่าง = ตามธีมจอ */
+  bg?: string;
+  fg?: string;
+  /** ความโค้งมุม · เส้นขอบ · ชิดซ้าย/กลาง/ขวา · ซ่อนหัวกล่อง · ไอคอนหน้าชื่อ (i:ชื่อ) */
+  radius?: TvRadius;
+  edge?: TvEdge;
+  align?: TvAlign;
+  hideTitle?: boolean;
+  icon?: string;
+  /** อยู่หน้าที่เท่าไรของจอแผนก (0 = หน้า 1 · ว่าง = หน้า 1 — layout เก่าทุกอันเป็นหน้า 1) */
+  pg?: number;
 };
-export type TvLayout = { widgets: TvWidget[] };
+export type TvRadius = "none" | "sm" | "md" | "lg";
+export type TvEdge = "none" | "thin" | "thick";
+export type TvAlign = "left" | "center" | "right";
+export const TV_RADIUS_PX: Record<TvRadius, number> = { none: 0, sm: 12, md: 24, lg: 48 };
+export const TV_RADIUS_LABEL: Record<TvRadius, string> = { none: "เหลี่ยม", sm: "โค้งน้อย", md: "โค้งกลาง", lg: "โค้งมาก" };
+export const TV_EDGE_PX: Record<TvEdge, number> = { none: 0, thin: 2, thick: 6 };
+export const TV_EDGE_LABEL: Record<TvEdge, string> = { none: "ไม่มีเส้น", thin: "เส้นบาง", thick: "เส้นหนา" };
+export const TV_ALIGN_LABEL: Record<TvAlign, string> = { left: "ชิดซ้าย", center: "กลาง", right: "ชิดขวา" };
+export const TV_BOX_ICONS: [string, string][] = [["i:clock", "นาฬิกา"], ["i:target", "เป้า"], ["i:alert-triangle", "เตือน"], ["i:circle-check", "เสร็จ"], ["i:truck", "ส่งของ"], ["i:package", "พัสดุ"], ["i:star", "ดาว"], ["i:flame", "ด่วน"]];
+export const cleanHex = (v: unknown): string | undefined => (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined);
+/** การเปลี่ยนเข้าหน้านี้ (ทีวีขยับด้วย transform/opacity เท่านั้น) */
+export type TvPageTransition = "slide" | "fade" | "none";
+export const TV_PAGE_TRANSITION_LABEL: Record<TvPageTransition, string> = { slide: "เลื่อน", fade: "จางหาย", none: "ไม่มี" };
+/** 1 หน้าของจอแผนก — ชื่อ · โชว์นานกี่วินาที (10–600) · การเปลี่ยนเข้าหน้านี้ */
+export type TvPage = { name: string; seconds: number; transition: TvPageTransition };
+export const TV_PAGE_MIN_SEC = 10;
+export const TV_PAGE_MAX_SEC = 600;
+export const TV_MAX_PAGES = 10;
+export const TV_MAX_WIDGETS = 120;
+/** pages ว่าง = จอหน้าเดียวแบบเดิม (ใช้วินาทีของรายการวน) · rotate false = ทีวีค้างหน้า 1 (เก็บหน้าอื่นไว้ ไม่ลบ) */
+export type TvLayout = { widgets: TvWidget[]; pages?: TvPage[]; rotate?: boolean };
 export type TvCalMode = "week" | "month";
 
 export type WidgetDef = { label: string; icon: string; min: [number, number]; max: [number, number]; def: [number, number]; data: boolean };
@@ -120,6 +153,9 @@ export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
   text:      { label: "ข้อความ",            icon: "i:note",          min: [2, 1], max: [16, 4],  def: [4, 2], data: false },
   countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [6, 4],   def: [3, 2], data: false },
   photos:    { label: "แถบรูป",             icon: "i:photo",         min: [3, 2], max: [16, 9],  def: [6, 3], data: false },
+  board:     { label: "งานในมือแต่ละคน",    icon: "i:users",         min: [3, 3], max: [10, 9],  def: [5, 5], data: true },
+  timeline:  { label: "ไทม์ไลน์งานตามกำหนดส่ง", icon: "i:timeline",     min: [6, 2], max: [16, 6],  def: [10, 3], data: true },
+  qr:        { label: "QR ไปหน้าสถานะแผนก",   icon: "i:qrcode",        min: [2, 2], max: [5, 5],   def: [3, 3], data: false },
   goal:      { label: "ยอดวันนี้เทียบเป้า",   icon: "i:target",        min: [3, 2], max: [16, 4],  def: [6, 2], data: false },
 };
 export const WIDGET_TYPES = Object.keys(WIDGET_DEFS) as TvWidgetType[];
@@ -152,9 +188,10 @@ export function clampWidget(w: TvWidget): TvWidget {
 /** อ่าน layout จาก DB/คำขอ แบบปลอดภัย (ช่องแปลก ๆ ตัดทิ้ง) */
 export function cleanLayout(v: unknown): TvLayout {
   const arr = (v && typeof v === "object" && Array.isArray((v as TvLayout).widgets)) ? (v as TvLayout).widgets : [];
+  const pages = cleanPages(v && typeof v === "object" ? (v as TvLayout).pages : undefined);
   const out: TvWidget[] = [];
   const seen = new Set<string>();
-  for (const raw of arr.slice(0, 40)) {
+  for (const raw of arr.slice(0, TV_MAX_WIDGETS)) {
     if (!raw || typeof raw !== "object") continue;
     const o = raw as Record<string, unknown>;
     const type = o.type as TvWidgetType;
@@ -202,11 +239,125 @@ export function cleanLayout(v: unknown): TvLayout {
       brands: listOf(o.brands, (x) => x.length <= 80, 20),
       sort: o.sort && TV_ROW_SORT_LABEL[o.sort as TvRowSort] ? (o.sort as TvRowSort) : undefined,
       font: o.font && TV_FONT_SCALE[o.font as TvFontScale] ? (o.font as TvFontScale) : undefined,
+      numFont: o.numFont && TV_FONT_SCALE[o.numFont as TvFontScale] ? (o.numFont as TvFontScale) : undefined,
+      bg: cleanHex(o.bg), fg: cleanHex(o.fg),
+      radius: typeof o.radius === "string" && o.radius in TV_RADIUS_PX ? (o.radius as TvRadius) : undefined,
+      edge: typeof o.edge === "string" && o.edge in TV_EDGE_PX ? (o.edge as TvEdge) : undefined,
+      align: typeof o.align === "string" && o.align in TV_ALIGN_LABEL ? (o.align as TvAlign) : undefined,
+      hideTitle: o.hideTitle === true ? true : undefined,
+      icon: typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? o.icon : undefined,
     };
+    const pg = pages.length > 1 ? clampN(o.pg, 0, pages.length - 1, 0) : 0;
+    if (pg > 0) w.pg = pg;
     out.push(clampWidget(w));
   }
-  return { widgets: out };
+  return withPages({ rotate: (v as TvLayout | null)?.rotate }, pages, out);
 }
+
+/** อ่านรายการหน้า (ช่องแปลก ๆ ตัดทิ้ง · ไม่มี = []) */
+export function cleanPages(v: unknown): TvPage[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, TV_MAX_PAGES).filter((p) => p && typeof p === "object").map((raw, i) => {
+    const o = raw as Record<string, unknown>;
+    const t = o.transition;
+    return {
+      name: str(o.name, 40) || `หน้า ${i + 1}`,
+      seconds: clampN(o.seconds, TV_PAGE_MIN_SEC, TV_PAGE_MAX_SEC, 15),
+      transition: t === "fade" || t === "none" || t === "slide" ? t : "slide",
+    };
+  });
+}
+
+// ── หลายหน้าต่อจอแผนก (รอบ 1 · 2026-12-08) ──
+// layout เก่า (ไม่มี pages) = จอหน้าเดียว ใช้วินาทีของรายการวนเหมือนเดิม · มีหลายหน้า = ทีวีเลื่อนหน้าเองตามวินาทีของแต่ละหน้า แล้วค่อยไปแผนกถัดไป
+
+export const DEFAULT_TV_PAGE: TvPage = { name: "หน้า 1", seconds: 15, transition: "slide" };
+/** หน้าทั้งหมดของจอ (layout เก่า = หน้าเดียว "หน้า 1") */
+export const layoutPages = (l: Pick<TvLayout, "pages"> | null | undefined): TvPage[] => (l?.pages?.length ? l.pages : [DEFAULT_TV_PAGE]);
+export const pageOf = (w: Pick<TvWidget, "pg">): number => w.pg ?? 0;
+/** กล่องของหน้านั้น */
+export const pageWidgets = (l: Pick<TvLayout, "widgets">, pg: number): TvWidget[] => l.widgets.filter((w) => pageOf(w) === pg);
+/** จำนวนหน้าที่ทีวีวนจริง (ปิดวน = 1) */
+export const tvPageCount = (l: Pick<TvLayout, "pages" | "rotate"> | null | undefined): number => (l?.rotate === false ? 1 : layoutPages(l).length);
+/** เวลาโชว์จอแผนกนี้ทั้งรอบ: หลายหน้า = รวมวินาทีทุกหน้า · หน้าเดียว = วินาทีในรายการวน (แบบเดิม) */
+export function deptCycleSeconds(l: Pick<TvLayout, "pages" | "rotate"> | null | undefined, playlistSeconds: number): number {
+  if (tvPageCount(l) < 2) return playlistSeconds;
+  return layoutPages(l).reduce((a, p) => a + p.seconds, 0);
+}
+/** วินาทีที่หน้านี้โชว์บนทีวี (หน้าเดียว = วินาทีในรายการวน) */
+export function pageSeconds(l: Pick<TvLayout, "pages" | "rotate"> | null | undefined, pg: number, playlistSeconds: number): number {
+  if (tvPageCount(l) < 2) return playlistSeconds;
+  const ps = layoutPages(l);
+  return ps[Math.min(Math.max(0, pg), ps.length - 1)].seconds;
+}
+/** ถัดไปของตัวเล่น: หน้าถัดไปในแผนกเดิม หรือ ไปแผนกถัดไป (เริ่มหน้า 1) */
+export function nextSlide(pg: number, pageCount: number, deptIdx: number, deptCount: number): { pg: number; dept: number; newDept: boolean } {
+  if (pg + 1 < pageCount) return { pg: pg + 1, dept: deptIdx, newDept: false };
+  if (deptCount < 2) return { pg: 0, dept: deptIdx, newDept: false };
+  return { pg: 0, dept: (deptIdx + 1) % deptCount, newDept: true };
+}
+
+function withPages(l: Pick<TvLayout, "rotate">, pages: TvPage[], widgets: TvWidget[]): TvLayout {
+  const res: TvLayout = { widgets };
+  if (pages.length) res.pages = pages;
+  if (pages.length > 1 && l.rotate === false) res.rotate = false;
+  return res;
+}
+const setPg = (w: TvWidget, pg: number): TvWidget => { const c = { ...w }; if (pg > 0) c.pg = pg; else delete c.pg; return c; };
+
+/** เพิ่มหน้าว่างต่อท้าย (layout เก่าที่ยังไม่มี pages → ได้ "หน้า 1" + หน้าใหม่) · ครบ TV_MAX_PAGES = null */
+export function addPage(l: TvLayout, name?: string): TvLayout | null {
+  const ps = layoutPages(l);
+  if (ps.length >= TV_MAX_PAGES) return null;
+  return withPages(l, [...ps, { name: name || `หน้า ${ps.length + 1}`, seconds: 15, transition: ps[ps.length - 1].transition }], l.widgets);
+}
+/** ทำสำเนาหน้า (ค่าหน้า + กล่องทุกใบ id ใหม่) แทรกต่อจากหน้านั้น · เกินจำนวนกล่อง/หน้า = null */
+export function duplicatePage(l: TvLayout, pg: number): TvLayout | null {
+  const ps = layoutPages(l);
+  if (ps.length >= TV_MAX_PAGES || !ps[pg]) return null;
+  const src = pageWidgets(l, pg);
+  if (l.widgets.length + src.length > TV_MAX_WIDGETS) return null;
+  const at = pg + 1;
+  const shifted = l.widgets.map((w) => (pageOf(w) >= at ? setPg(w, pageOf(w) + 1) : w));
+  const copies = src.map((w) => setPg({ ...w, id: newWidgetId() }, at));
+  const pages = [...ps.slice(0, at), { ...ps[pg], name: `${ps[pg].name} (สำเนา)`.slice(0, 40) }, ...ps.slice(at)];
+  return withPages(l, pages, [...shifted, ...copies]);
+}
+/** ลบหน้า (กล่องในหน้านั้นหายด้วย · หน้าหลังเลื่อนขึ้น) · เหลือหน้าเดียว = ลบไม่ได้ (null) */
+export function removePage(l: TvLayout, pg: number): TvLayout | null {
+  const ps = layoutPages(l);
+  if (ps.length < 2 || !ps[pg]) return null;
+  const widgets = l.widgets.filter((w) => pageOf(w) !== pg).map((w) => (pageOf(w) > pg ? setPg(w, pageOf(w) - 1) : w));
+  return withPages(l, ps.filter((_, i) => i !== pg), widgets);
+}
+/** แก้ค่าหน้า (ชื่อ · วินาที · การเปลี่ยนหน้า) — ค่าถูกตรวจด้วย cleanPages */
+export function patchPage(l: TvLayout, pg: number, patch: Partial<TvPage>): TvLayout {
+  const ps = layoutPages(l);
+  if (!ps[pg]) return l;
+  return withPages(l, cleanPages(ps.map((p, i) => (i === pg ? { ...p, ...patch } : p))), l.widgets);
+}
+/** สลับลำดับหน้า (from → to) กล่องย้ายตามหน้า */
+export function movePage(l: TvLayout, from: number, to: number): TvLayout {
+  const ps = layoutPages(l);
+  if (!ps[from] || !ps[to] || from === to) return l;
+  const order = ps.map((_, i) => i);
+  order.splice(to, 0, order.splice(from, 1)[0]);
+  const newIdx = new Map(order.map((old, i) => [old, i] as const));
+  return withPages(l, order.map((i) => ps[i]), l.widgets.map((w) => setPg(w, newIdx.get(pageOf(w)) ?? 0)));
+}
+/** ย้ายกล่องไปหน้าอื่น (ตำแหน่งเดิมถ้าว่าง ไม่งั้นที่ว่างแรก) · ไม่มีที่ = null */
+export function moveWidgetToPage(l: TvLayout, id: string, pg: number): TvLayout | null {
+  const w = l.widgets.find((x) => x.id === id);
+  const ps = layoutPages(l);
+  if (!w || !ps[pg]) return null;
+  if (pageOf(w) === pg) return l;
+  const free = !pageWidgets(l, pg).some((o) => overlaps(o, w));
+  const spot = free ? { x: w.x, y: w.y } : findSpot(l, w.w, w.h, w.id, pg);
+  if (!spot) return null;
+  return withPages(l, ps, l.widgets.map((x) => (x.id === id ? setPg({ ...x, ...spot }, pg) : x)));
+}
+/** เปิด/ปิดวนหน้าบนทีวี (ปิด = ค้างหน้า 1 · หน้าอื่นยังเก็บไว้) */
+export const setRotate = (l: TvLayout, on: boolean): TvLayout => withPages({ rotate: on ? undefined : false }, l.pages ?? [], l.widgets);
 
 export function newWidgetId(): string {
   return `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -221,11 +372,12 @@ export type LayoutProblem = { id: string; kind: "overlap" | "outside" | "small";
 export function layoutProblems(layout: TvLayout): LayoutProblem[] {
   const out: LayoutProblem[] = [];
   const ws = layout.widgets;
+  const ps = layoutPages(layout);
   ws.forEach((w, i) => {
-    const name = w.title || WIDGET_DEFS[w.type].label;
+    const name = (ps.length > 1 ? `${ps[pageOf(w)]?.name ?? ""} › ` : "") + (w.title || WIDGET_DEFS[w.type].label);
     if (w.x < 0 || w.y < 0 || w.x + w.w > TV_COLS || w.y + w.h > TV_ROWS) out.push({ id: w.id, kind: "outside", msg: `"${name}" ล้นขอบจอ`, blocking: true });
     for (let j = i + 1; j < ws.length; j++) {
-      if (overlaps(w, ws[j])) out.push({ id: w.id, kind: "overlap", msg: `"${name}" ทับกับ "${ws[j].title || WIDGET_DEFS[ws[j].type].label}"`, blocking: true });
+      if (pageOf(w) === pageOf(ws[j]) && overlaps(w, ws[j])) out.push({ id: w.id, kind: "overlap", msg: `"${name}" ทับกับ "${ws[j].title || WIDGET_DEFS[ws[j].type].label}"`, blocking: true });
     }
     const rowsFit = rowsThatFit(w);
     if ((w.type === "list" || w.type === "ready") && (w.limit ?? 8) > rowsFit)
@@ -251,11 +403,11 @@ export function rowsThatFit(w: Pick<TvWidget, "type" | "h" | "w">): number {
   return Math.max(1, n);
 }
 
-/** หาที่ว่างแรก (ซ้ายบน → ขวาล่าง) ให้กล่องขนาด w×h · ไม่มีที่ = null */
-export function findSpot(layout: TvLayout, w: number, h: number, ignoreId?: string): { x: number; y: number } | null {
+/** หาที่ว่างแรก (ซ้ายบน → ขวาล่าง) ให้กล่องขนาด w×h ในหน้า pg (ว่าง = หน้า 1) · ไม่มีที่ = null */
+export function findSpot(layout: TvLayout, w: number, h: number, ignoreId?: string, pg = 0): { x: number; y: number } | null {
   for (let y = 0; y + h <= TV_ROWS; y++) for (let x = 0; x + w <= TV_COLS; x++) {
     const box = { x, y, w, h };
-    if (!layout.widgets.some((o) => o.id !== ignoreId && overlaps(o, box))) return { x, y };
+    if (!layout.widgets.some((o) => o.id !== ignoreId && pageOf(o) === pg && overlaps(o, box))) return { x, y };
   }
   return null;
 }
@@ -298,6 +450,35 @@ export function calendarDays(now: Date, mode: TvCalMode = "month"): TvCalDay[] {
 export function calendarRange(now: Date, mode: TvCalMode = "month"): { from: string; to: string } {
   const ds = calendarDays(now, mode);
   return { from: ds[0].ymd, to: ds[ds.length - 1].ymd };
+}
+
+/** งานในมือแต่ละคน: เรียงคนที่มีงานเปิดมากสุดก่อน · overdue = เลยกำหนดกี่งาน (ไม่ระบุคน = "ยังไม่ระบุ") */
+export function ownerBoard(rows: StatusRow[], limit = 8): { owner: string; total: number; overdue: number }[] {
+  const m = new Map<string, { owner: string; total: number; overdue: number }>();
+  for (const r of rows) {
+    const k = (r.owner || "").trim() || "ยังไม่ระบุ";
+    const e = m.get(k) ?? { owner: k, total: 0, overdue: 0 };
+    e.total += 1;
+    if ((r.daysOverdue ?? -1) > 0) e.overdue += 1;
+    m.set(k, e);
+  }
+  return [...m.values()].sort((a, b) => b.total - a.total || b.overdue - a.overdue || a.owner.localeCompare(b.owner, "th")).slice(0, Math.max(1, limit));
+}
+
+/** ไทม์ไลน์ตามกำหนดส่ง: เลยกำหนด · วันนี้ · พรุ่งนี้ · 2–7 วัน · หลังจากนั้น (งานไม่มีกำหนดไม่นับ) */
+export const TIMELINE_BUCKETS: { key: string; label: string; red?: boolean }[] = [
+  { key: "late", label: "เลยกำหนด", red: true }, { key: "today", label: "วันนี้" }, { key: "tomorrow", label: "พรุ่งนี้" }, { key: "week", label: "2–7 วัน" }, { key: "later", label: "หลังจากนั้น" },
+];
+export function dueTimeline(rows: StatusRow[], perBucket = 3): { key: string; label: string; red?: boolean; n: number; items: StatusRow[] }[] {
+  const out = TIMELINE_BUCKETS.map((b) => ({ ...b, n: 0, items: [] as StatusRow[] }));
+  for (const r of rows) {
+    const d = r.daysOverdue;
+    if (d == null) continue;
+    const i = d > 0 ? 0 : d === 0 ? 1 : d === -1 ? 2 : d >= -7 ? 3 : 4;
+    out[i].n += 1;
+    if (out[i].items.length < perBucket) out[i].items.push(r);
+  }
+  return out;
 }
 
 /** จัดงานลงวัน (ตาม due) · งานที่ครบก่อนช่องแรก = before (โชว์แถบเลยกำหนด) */

@@ -12,14 +12,16 @@
 import type { CashflowEvent, CashflowSource } from "@/lib/cashflow";
 
 /** สถานะของสลิป 1 ใบ */
-export type PayMatchStatus = "waiting" | "auto_done" | "confirmed" | "not_found" | "failed" | "hidden" | "handoff" | "undone";
+export type PayMatchStatus = "waiting" | "auto_done" | "confirmed" | "not_found" | "failed" | "hidden" | "handoff" | "undone" | "incoming";
 
 /** 3 แท็บบนหัวหน้า (ข้อ 5.1) — "หักไม่สำเร็จ" รวมใน รอยืนยัน (ป้ายแดง) */
-export type PayTab = "waiting" | "done" | "not_found";
+export type PayTab = "waiting" | "done" | "not_found" | "incoming";
 export const PAY_TABS: { key: PayTab; label: string; statuses: PayMatchStatus[] }[] = [
   { key: "waiting",   label: "รอยืนยัน",        statuses: ["waiting", "failed"] },
   { key: "done",      label: "ตัดยอดแล้ว",       statuses: ["auto_done", "confirmed", "handoff"] },
   { key: "not_found", label: "หาคู่ไม่เจอ",      statuses: ["not_found"] },
+  /** เฟส 2 ข้อ 5: เมลเงินเข้า เก็บไว้ดูแยก (ไม่จับคู่ ไม่ตัด) — ไว้ใช้กับหน้ารับชำระภายหลัง */
+  { key: "incoming",  label: "เงินเข้า (จากเมล)", statuses: ["incoming"] },
 ];
 export const tabOfStatus = (s: PayMatchStatus): PayTab | null => PAY_TABS.find((t) => t.statuses.includes(s))?.key ?? null;
 
@@ -32,6 +34,7 @@ export const PAY_STATUS_LABEL: Record<PayMatchStatus, { label: string; tone: "su
   failed:    { label: "ตัดยอดไม่สำเร็จ",    tone: "danger" },
   hidden:    { label: "ไม่ใช่รายการบริษัท",  tone: "neutral" },
   undone:    { label: "ยกเลิกการตัดแล้ว",    tone: "neutral" },
+  incoming:  { label: "เงินเข้า",            tone: "accent" },
 };
 
 /**

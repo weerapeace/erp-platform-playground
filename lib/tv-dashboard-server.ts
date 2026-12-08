@@ -16,6 +16,8 @@ import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
 import { announceForDevice, urgentForFeed, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
+import { loadDoneToday } from "@/lib/tv-done-today-server";
+import type { TvDoneToday } from "@/lib/tv-done-today";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -83,7 +85,9 @@ export type TvScreenData = { dept: DeptKey; label: string; icon: string; layout:
 /** live = ประกาศ + ทดสอบเสียงล่าสุด · today = ยอดวันนี้ (เฉพาะที่มีกล่องเป้าใช้) · channel = ห้องคำสั่งสด (ส่งเฉพาะคนถือโทเคน/แอดมิน) */
 export type TvFeed = { settings: TvSettings; screens: TvScreenData[]; quiet: boolean; serverTime: string; sounds: SoundSlotMeta[]; live: TvLive; today: TvTodayCounts; channel: string | null; build?: string | null;
   /** โลโก้หัวจอกลาง = บริษัทตั้งต้นในทะเบียนบริษัท (companies.is_default · logo_key = R2) · ไม่มี = null */
-  brand?: TvBrand | null };
+  brand?: TvBrand | null;
+  /** งานที่ปิดแล้ววันนี้ (lib/tv-done-today) — ยอดต่อแผนก · อันดับคน · ล่าสุดพร้อมรูป · โหลดไม่ได้ = null */
+  done?: TvDoneToday | null };
 export type TvBrand = { name: string; logo: string | null };
 export const TV_SOUND_TABLE = "erp_tv_sounds";
 
@@ -127,18 +131,20 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
   }));
   const okScreens = screens.filter((s): s is TvScreenData => !!s);
   const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").flatMap((w) => goalSourcesOf(w).sources)));
-  const [today, brand] = await Promise.all([
+  const [today, brand, , done] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
     settings.head.on && settings.head.logo ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
     // ปฏิทินโชว์รูปสินค้าเสมอ (เป็นหัวใจของกล่อง) — ปิด "รูปในแถว" ไว้ก็ยังเติมรูปให้จอที่มีปฏิทิน
     settings.look.images ? attachRowImages(admin, okScreens) : attachRowImages(admin, okScreens.filter((s) => s.layout.widgets.some((w) => w.type === "calendar"))),
+    // งานที่ปิดแล้ววันนี้ (2 คำค้นเล็ก · แคชพร้อม feed 25 วิ) — พังได้ ไม่ทำให้จอดับ
+    loadDoneToday(admin).catch((e) => { console.error("[tv] done", e); return null; }),
   ]);
   const feed: TvFeed = {
     settings, screens: okScreens,
     quiet: discord ? isQuietAt(discord.quiet, new Date()) : false,
     serverTime: new Date().toISOString(),
     sounds: (sounds ?? []).filter((x) => x.has_audio || x.volume !== 1),
-    live, today, brand, channel: tvChannelTopic(),
+    live, today, brand, done, channel: tvChannelTopic(),
     // เวอร์ชันเว็บที่กำลังเสิร์ฟ — ทีวีเปิดค้างเห็นค่าเปลี่ยน = รีโหลดตัวเองเพื่อใช้โปรแกรมใหม่ (หน้าตา/แอนิเมชันใหม่)
     build: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.VERCEL_DEPLOYMENT_ID ?? null,
   };

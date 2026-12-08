@@ -15,7 +15,7 @@ import { Icon } from "@/components/icon";
 import {
   activeAnnounce, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
-  announceAt, secondsToNext,
+  announceAt, secondsToNext, layoutPages, nextSlide, pageSeconds, pageWidgets, tvPageCount,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -59,6 +59,9 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const [hintUntil, setHintUntil] = useState(0);
   const [cheer, setCheer] = useState<{ text: string; until: number } | null>(null);
   const [slideAt, setSlideAt] = useState(() => Date.now());
+  /** หน้าที่กำลังโชว์ในจอแผนก (หลายหน้า) · pageAnim = เพิ่งเลื่อนหน้าในแผนกเดิม → เล่นแอนิเมชันเข้า */
+  const [page, setPage] = useState(0);
+  const [pageAnim, setPageAnim] = useState(false);
   const prevIds = useRef<Map<string, Set<string>>>(new Map());
   const prevRed = useRef<Set<string> | null>(null);
   const lastAlertAt = useRef<number | null>(null);
@@ -212,6 +215,10 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const screens = useMemo(() => (feed && settings ? activeScreens(settings, feed.screens) : []), [feed, settings]);
   const cur: TvScreenData | null = screens.length ? screens[idx % screens.length] : null;
   const seconds = settings?.playlist.find((p) => p.dept === cur?.dept)?.seconds ?? 30;
+  // หลายหน้า: เลื่อนหน้าเองตามวินาทีของแต่ละหน้า ครบทุกหน้าแล้วค่อยไปแผนกถัดไป (เวลาจอแผนก = รวมทุกหน้า) · หน้าเดียว = วินาทีรายการวนแบบเดิม
+  const pageCount = cur ? tvPageCount(cur.layout) : 1;
+  const pg = Math.min(page, pageCount - 1);
+  const slideSec = cur ? pageSeconds(cur.layout, pg, seconds) : seconds;
   const night = !!settings && isNightAt(settings.night, now);
   const paused = pausedAt != null;
 
@@ -232,12 +239,16 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
     try { localStorage.setItem("tv-urgent-seen", JSON.stringify([...fresh, ...seen].slice(0, 60))); } catch { /* เต็ม */ }
   }, [urgentIds, preview, settings]);
 
-  // วนจอ
+  // วนจอ (หน้าถัดไปในแผนกเดิม → ครบทุกหน้าแล้วไปแผนกถัดไปหน้า 1)
   useEffect(() => {
-    if (paused || screens.length < 2 || night) return;
-    const t = setTimeout(() => { setIdx((i) => (i + 1) % screens.length); setSlideAt(Date.now()); }, seconds * 1000);
+    if (paused || night || (screens.length < 2 && pageCount < 2)) return;
+    const t = setTimeout(() => {
+      const n = nextSlide(pg, pageCount, idx % Math.max(1, screens.length), screens.length);
+      if (n.newDept) setIdx(n.dept);
+      setPage(n.pg); setPageAnim(!n.newDept && pageCount > 1); setSlideAt(Date.now());
+    }, slideSec * 1000);
     return () => clearTimeout(t);
-  }, [idx, paused, screens.length, seconds, night, slideAt]);
+  }, [idx, pg, pageCount, paused, screens.length, slideSec, night, slideAt]);
 
   // หยุดค้างนานเกิน → เล่นต่อเอง
   useEffect(() => {
@@ -315,6 +326,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const step = useCallback((d: number) => {
     if (!screens.length) return;
     setIdx((i) => (i + d + screens.length) % screens.length);
+    setPage(0); setPageAnim(false);
     setSlideAt(Date.now());
     setHintUntil(Date.now() + HINT_MS);
   }, [screens.length]);
@@ -412,6 +424,13 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const updatedAt = cur.summary?.generatedAt ?? feed.serverTime;
   const annTop = announce && announceAt(head) === "top" ? announce.text : null;
   const annBottom = announce && announceAt(head) === "bottom" ? announce : null;
+  // หลายหน้า: ชื่อ/ลำดับหน้าบนหัวจอ · "ถัดไป" = หน้าถัดไปในแผนกนี้ (หน้าสุดท้าย = แผนกถัดไป)
+  const pages = layoutPages(cur.layout);
+  const multiPage = pageCount > 1;
+  const pageInfo = multiPage ? { at: pg + 1, total: pageCount, name: pages[pg].name } : null;
+  const lastPage = !multiPage || pg + 1 >= pageCount;
+  const nextLabel = lastPage ? null : pages[pg + 1].name;
+  const pageChip = pageInfo ? <span className="rounded-full bg-slate-900/70 px-4 py-1 text-white" style={{ fontSize: 26, fontWeight: 600, marginLeft: 12 }}>{pageInfo.name} · หน้า {pageInfo.at}/{pageInfo.total}</span> : null;
 
   return (
     <Full preview={preview} inset={inset} guide={guide}>
@@ -421,16 +440,18 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
         ) : (
           <div className="absolute inset-0" style={{ transform: `translate(${shift[0]}px, ${shift[1]}px)` }}>
             <TvScreenView
-              title={cur.label} icon={cur.icon} widgets={cur.layout.widgets} summary={cur.summary} now={now} look={deptLook}
+              title={cur.label} icon={cur.icon} widgets={multiPage ? pageWidgets(cur.layout, pg) : cur.layout.widgets} summary={cur.summary} now={now} look={deptLook}
+              page={{ key: `${cur.dept}|${pg}`, transition: pages[pg].transition, animate: pageAnim }}
               today={feed.today} qr={absoluteUrl(`/status/${cur.dept}`)}
               updatedAt={updatedAt} noHeader={head.on}
-              headerExtra={paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}
+              headerExtra={paused || pageChip ? <>{paused ? <span className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-1 text-slate-900" style={{ fontSize: 28, fontWeight: 600 }}><Icon value="i:hourglass" size={30} />หยุดอยู่</span> : null}{pageChip}</> : null}
             />
             {head.on && (
               <TvTopBar
                 look={lookForDept(settings, null)} head={head} brand={feed.brand} now={now}
                 cur={cur} screens={screens} paused={paused}
-                nextIn={screens.length > 1 ? secondsToNext(slideAt, seconds, now.getTime()) : null} slideSeconds={seconds}
+                nextIn={screens.length > 1 || !lastPage ? secondsToNext(slideAt, slideSec, now.getTime()) : null} slideSeconds={slideSec}
+                page={pageInfo} nextLabel={nextLabel}
                 updatedAt={updatedAt} qr={qrUrl}
                 ticker={deptLook.ticker ? tickerTextOf(cur.summary) : null} announce={annTop} announceId={announce?.id ?? null} announceStyle={feed.live?.announceStyle ?? null}
               />
@@ -483,7 +504,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           <div className="absolute bottom-24 left-1/2 flex -translate-x-1/2 flex-col items-center gap-3 rounded-full bg-black/80 px-12 py-5 text-white" style={{ fontSize: 40 }}>
             <div className="flex items-center gap-6">
               <span className="text-slate-300">◀ {prev.label}</span>
-              <span style={{ fontWeight: 700 }}>{cur.label}</span>
+              <span style={{ fontWeight: 700 }}>{cur.label}{pageInfo ? ` · หน้า ${pageInfo.at}/${pageInfo.total}` : ""}</span>
               <span className="text-slate-300">{next.label} ▶</span>
             </div>
             <div className="flex items-center gap-3" style={{ fontSize: 26 }}>
@@ -515,7 +536,7 @@ function NightView({ now, mode, screen, look }: { now: Date; mode: "clock" | "di
   if (mode === "dim") {
     return (
       <div className="absolute inset-0">
-        <TvScreenView title={screen.label} icon={screen.icon} widgets={screen.layout.widgets} summary={screen.summary} now={now} look={look} />
+        <TvScreenView title={screen.label} icon={screen.icon} widgets={tvPageCount(screen.layout) > 1 ? pageWidgets(screen.layout, 0) : screen.layout.widgets} summary={screen.summary} now={now} look={look} />
         <div className="absolute inset-0 bg-black/75" />
       </div>
     );

@@ -23,7 +23,11 @@ export const revalidate = 0;
 
 type Ctx = { params: Promise<{ dept: string }> };
 const bad = (error: string, status = 400, extra?: Record<string, unknown>) => NextResponse.json({ error, ...extra }, { status });
-const summary = (l: TvLayout | null | undefined) => (l?.widgets ?? []).map((w) => `${w.title || w.type} ${w.w}×${w.h}@${w.x},${w.y}`).join(" · ").slice(0, 280);
+const summary = (l: TvLayout | null | undefined) => {
+  const pages = l?.pages ?? [];
+  const head = pages.length > 1 ? `${pages.length} หน้า (${pages.map((p) => `${p.name} ${p.seconds}วิ`).join(", ")})${l?.rotate === false ? " ค้างหน้า 1" : ""} · ` : "";
+  return (head + (l?.widgets ?? []).map((w) => `${pages.length > 1 ? `[${(w.pg ?? 0) + 1}]` : ""}${w.title || w.type} ${w.w}×${w.h}@${w.x},${w.y}`).join(" · ")).slice(0, 400);
+};
 
 async function current(dept: string) {
   const rows = await loadLayoutRows(supabaseAdmin());
@@ -110,7 +114,7 @@ export async function POST(request: NextRequest, { params }: Ctx): Promise<NextR
       const src = (await loadLayoutRows(admin)).get(from);
       const layout = src?.published ?? src?.draft;
       if (!layout?.widgets.length) return bad("จอต้นทางยังไม่มี layout");
-      const copy = cleanLayout({ widgets: layout.widgets.map((w) => ({ ...w, id: undefined })) });
+      const copy = cleanLayout({ ...layout, widgets: layout.widgets.map((w) => ({ ...w, id: undefined })) });
       await admin.from("erp_tv_layouts").upsert({ dept_key: dept, draft: copy, updated_at: now, updated_by: actor.name }, { onConflict: "dept_key" });
       await audit("copy", { from, changes: [{ field: "draft", old: summary(before?.draft), new: summary(copy) }] });
       return NextResponse.json({ draft: copy, previousDraft: before?.draft ?? null });
