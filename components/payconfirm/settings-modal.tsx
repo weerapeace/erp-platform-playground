@@ -1,6 +1,7 @@
 "use client";
 /**
  * ตั้งค่า PayConfirm (ข้อ 5.3) — บัญชีธนาคารบริษัท (เพิ่ม / แก้ / ลบแบบเก็บไว้ / กู้คืน · เลือกบริษัท LM / ISG) + สวิตช์ตัดเองเมื่อตรงชัด
+ *   + เฟส 2: เมลแจ้งโอน (กล่อง Gmail · ผู้ส่งของธนาคาร · สวิตช์ดึงอัตโนมัติ เริ่มปิด)
  *   สมาชิกกลุ่ม LINE + บอทถามบัญชี = เฟส 3
  *   ทุกการบันทึกมีกล่องยืนยัน · audit ที่ API (/api/payconfirm/bank-accounts · /api/payconfirm/settings)
  */
@@ -11,6 +12,7 @@ import { Icon } from "@/components/icon";
 import { LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import type { PayConfirmSettings } from "@/lib/payconfirm";
+import type { PayConfirmMailSettings } from "@/lib/payconfirm-mail";
 import { AccountChip } from "./index";
 import { readJson, type BankAccount } from "./shared";
 
@@ -179,12 +181,93 @@ export function PayConfirmSettingsModal({ open, onClose, mayManage, settings }: 
           </button>
         </section>
 
+        <MailSettingsSection mayManage={mayManage} />
+
         <section className="rounded-md bg-slate-50 p-3 text-xs text-slate-500">
-          สมาชิกกลุ่ม LINE รับสลิป + บอทถามว่าจ่ายจากบัญชีไหน จะเปิดในเฟส 3 · ดึงเมลแจ้งโอนในเฟส 2
+          สมาชิกกลุ่ม LINE รับสลิป + บอทถามว่าจ่ายจากบัญชีไหน จะเปิดในเฟส 3
         </section>
       </div>
 
       {ask && <ConfirmDialog open onClose={() => { if (!busy) setAsk(null); }} onConfirm={runAsk} title={ask.title} message={ask.message} confirmText={ask.confirmText} cancelText="ยกเลิก" variant={ask.danger ? "danger" : "default"} loading={busy} />}
     </ERPModal>
+  );
+}
+
+/** เฟส 2 — ตั้งค่าดึงเมลแจ้งโอน (บันทึกแยกปุ่ม · กล่องยืนยัน · audit ที่ API) */
+function MailSettingsSection({ mayManage }: { mayManage: boolean }) {
+  const toast = useToast();
+  const [conns, setConns] = useState<string[]>([]);
+  const [saved, setSaved] = useState<PayConfirmMailSettings | null>(null);
+  const [form, setForm] = useState<PayConfirmMailSettings | null>(null);
+  const [senders, setSenders] = useState<Record<string, string>>({});
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await apiFetch("/api/payconfirm/mail");
+    const j = await readJson(res);
+    if (!res.ok || j.error) return;
+    const s = j.settings as PayConfirmMailSettings;
+    setConns(((j.connections ?? []) as { email: string }[]).map((c) => c.email.toLowerCase()));
+    setSaved(s); setForm(s); setSenders(Object.fromEntries(s.banks.map((b) => [b.key, b.from.join(", ")])));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!form || !saved) return null;
+
+  const next: PayConfirmMailSettings = { ...form, banks: form.banks.map((b) => ({ ...b, from: (senders[b.key] ?? "").split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean) })) };
+  const dirty = JSON.stringify(next) !== JSON.stringify(saved);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch("/api/payconfirm/mail", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
+      const j = await readJson(res);
+      if (!res.ok || j.error) throw new Error(String(j.error || "บันทึกไม่สำเร็จ"));
+      toast.success("บันทึกค่าตั้งเมลแล้ว"); setAsk(false); await load();
+    } catch (e) { toast.error((e as Error).message); setAsk(false); } finally { setBusy(false); }
+  };
+  const toggle = (e: string) => setForm({ ...form, boxes: form.boxes.includes(e) ? form.boxes.filter((x) => x !== e) : [...form.boxes, e] });
+
+  return (
+    <section className="space-y-3 border-t border-slate-100 pt-4">
+      <h3 className="font-medium">เมลแจ้งโอนจากธนาคาร</h3>
+      <div>
+        <div className="mb-1 text-xs text-slate-500">กล่องที่ดึงเมลอัตโนมัติ</div>
+        {conns.length === 0 ? <div className="text-xs text-slate-500">ยังไม่มีกล่องที่เชื่อม Gmail — เชื่อมได้จากปุ่ม &quot;ดึงเมล&quot;</div> : (
+          <div className="flex flex-wrap gap-1.5">
+            {conns.map((e) => (
+              <button key={e} type="button" disabled={!mayManage} onClick={() => toggle(e)}
+                className={`rounded-full border px-2.5 py-1 text-xs ${form.boxes.includes(e) ? "border-blue-300 bg-blue-50 text-blue-800" : "border-slate-300 text-slate-700"}`}>{e}</button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-xs text-slate-500">ผู้ส่งของแต่ละธนาคาร (โดเมนหรืออีเมล คั่นด้วยจุลภาค)</div>
+        {form.banks.map((b) => (
+          <label key={b.key} className="flex items-center gap-2">
+            <span className="w-16 shrink-0 text-xs">{b.label}</span>
+            <input value={senders[b.key] ?? ""} disabled={!mayManage} onChange={(e) => setSenders({ ...senders, [b.key]: e.target.value })} className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-xs" placeholder="เช่น kasikornbank.com" />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-sm">ดึงเมลอัตโนมัติทุก 30 นาที</div>
+          <div className="text-xs text-slate-500">ดึงจากกล่องที่เลือกข้างบน · หาคู่ให้รอกดยืนยัน (รอบอัตโนมัติไม่ตัดยอดเอง)</div>
+        </div>
+        <button type="button" role="switch" aria-checked={form.autoPull} disabled={!mayManage} onClick={() => setForm({ ...form, autoPull: !form.autoPull })}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition ${form.autoPull ? "bg-emerald-500" : "bg-slate-300"}`}>
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${form.autoPull ? "left-5" : "left-0.5"}`} />
+        </button>
+      </div>
+      {mayManage && dirty && (
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => { setForm(saved); setSenders(Object.fromEntries(saved.banks.map((b) => [b.key, b.from.join(", ")]))); }} className="rounded-md border border-slate-300 px-3 py-1.5 text-xs">ยกเลิกการแก้</button>
+          <button type="button" onClick={() => { if (next.autoPull && !next.boxes.length) { toast.warning("เลือกกล่องเมลก่อนเปิดดึงอัตโนมัติ"); return; } setAsk(true); }} className="rounded-md px-3 py-1.5 text-xs text-white" style={{ background: "#E8590C" }}>บันทึกค่าตั้งเมล</button>
+        </div>
+      )}
+      {ask && <ConfirmDialog open onClose={() => { if (!busy) setAsk(false); }} onConfirm={save} loading={busy} title="บันทึกค่าตั้งเมลแจ้งโอน?" confirmText="บันทึก" cancelText="ยกเลิก"
+        message={next.autoPull ? `ระบบจะดึงเมลจาก ${next.boxes.join(", ")} เองทุก ~30 นาที` : "ดึงเมลเฉพาะตอนกดปุ่ม ดึงเมล"} />}
+    </section>
   );
 }

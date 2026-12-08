@@ -11,6 +11,7 @@ export type PayRow = {
   target_source: string | null; target_id: string | null; target_label: string; candidates: PayCandidate[];
   error: string; cut_at: string | null; cut_by: string | null; undone_at: string | null; undone_by: string | null;
   created_by: string | null; created_at: string; slip_url: string | null; slip_mime: string;
+  mail_box: string | null; mail_subject: string; mail_from: string; mail_body: string; direction: "in" | "out";
 };
 
 export type BankAccount = {

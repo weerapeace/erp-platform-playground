@@ -9,7 +9,6 @@
  *   เงินเดือน → ไม่ตัด แค่แนบสลิปเข้ารอบจ่าย แล้วให้ไปกดที่หน้าเงินเดือน (status handoff)
  * แนบสลิปเข้าเอกสารต้นทาง = POST /api/record-files/copy (ไฟล์แนบกลาง)
  */
-import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CashflowEvent } from "@/lib/cashflow";
 import { addDaysISO, todayISO } from "@/lib/cashflow";
@@ -47,12 +46,12 @@ export async function readRecordFileBytes(admin: Admin, fileId: string): Promise
 type InternalResult = { ok: boolean; status: number; data: Record<string, unknown>; error: string };
 
 /** เรียก API ของระบบเองโดยส่งตัวตนผู้ใช้ต่อ (สิทธิ์ + audit ของปลายทางทำงานตามปกติ) */
-export async function callInternal(request: NextRequest, path: string, body: unknown): Promise<InternalResult> {
+export async function callInternal(request: Request, path: string, body: unknown): Promise<InternalResult> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const auth = request.headers.get("authorization"); if (auth) headers.authorization = auth;
   const cookie = request.headers.get("cookie"); if (cookie) headers.cookie = cookie;
   try {
-    const res = await fetch(new URL(path, request.nextUrl.origin), { method: "POST", headers, body: JSON.stringify(body), cache: "no-store" });
+    const res = await fetch(new URL(path, new URL(request.url).origin), { method: "POST", headers, body: JSON.stringify(body), cache: "no-store" });
     const txt = await res.text();
     let data: Record<string, unknown> = {};
     try { data = txt ? JSON.parse(txt) : {}; } catch { data = {}; }
@@ -82,7 +81,7 @@ export function paidDateOf(paidAt: string | null | undefined): string {
 
 /** ตัดยอด 1 รายการตามแหล่ง · ผิดพลาด = { ok:false, error } (ยังไม่ได้ตัดอะไร) */
 export async function executeCut(
-  request: NextRequest, admin: Admin, event: CashflowEvent,
+  request: Request, admin: Admin, event: CashflowEvent,
   slip: { amount: number; paidAt: string | null; refNo: string; fromLabel: string },
 ): Promise<{ ok: true; cut: CutResult; attach?: { entity: string; id: string } } | { ok: false; error: string }> {
   const cfg = PAY_TARGETS[event.source];
@@ -130,7 +129,7 @@ export async function executeCut(
 }
 
 /** ยกเลิกการตัดยอด (คืนยอด) ตามที่บันทึกไว้ใน cut_result */
-export async function executeUndo(request: NextRequest, cut: CutResult, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function executeUndo(request: Request, cut: CutResult, reason: string): Promise<{ ok: true } | { ok: false; error: string }> {
   let r: InternalResult | null = null;
   if (cut.kind === "po") r = await callInternal(request, "/api/purchasing/mark-paid", { id: cut.id, paid: false });
   else if (cut.kind === "card") r = await callInternal(request, `/api/debt-cards/${cut.id}/unpay`, { amount: cut.amount, restore_paid_date: cut.restore_paid_date, reason });
@@ -142,7 +141,7 @@ export async function executeUndo(request: NextRequest, cut: CutResult, reason: 
 }
 
 /** แนบสลิปเข้าเอกสารต้นทาง (ไฟล์แนบกลาง) — พลาดไม่ทำให้การตัดยอดล้ม แต่คืนข้อความเตือน */
-export async function attachSlipTo(request: NextRequest, slipFileId: string | null, target: { entity: string; id: string } | undefined): Promise<string> {
+export async function attachSlipTo(request: Request, slipFileId: string | null, target: { entity: string; id: string } | undefined): Promise<string> {
   if (!slipFileId || !target?.id) return "";
   const r = await callInternal(request, "/api/record-files/copy", { from_id: slipFileId, targets: [{ entity_type: target.entity, entity_id: target.id }] });
   return r.ok ? "" : `ตัดยอดแล้ว แต่แนบสลิปเข้าเอกสารต้นทางไม่สำเร็จ (${r.error})`;
@@ -179,4 +178,4 @@ export async function loadBankAccounts(admin: Admin, opts: { includeInactive?: b
 }
 
 /** ช่องที่หน้า PayConfirm ใช้ */
-export const PAY_MATCH_SELECT = "id, evidence_kind, channel, slip_file_id, file_name, amount, paid_at, to_name, to_account, from_bank, to_bank, ref_no, from_account_id, status, confidence, match_reason, target_source, target_id, target_label, candidates, cut_result, error, cut_at, cut_by, undone_at, undone_by, created_by, created_at, updated_at";
+export const PAY_MATCH_SELECT = "id, evidence_kind, channel, slip_file_id, file_name, amount, paid_at, to_name, to_account, from_bank, to_bank, ref_no, from_account_id, status, confidence, match_reason, target_source, target_id, target_label, candidates, cut_result, error, cut_at, cut_by, undone_at, undone_by, created_by, created_at, updated_at, mail_box, mail_subject, mail_from, mail_body, direction";

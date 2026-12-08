@@ -21,6 +21,7 @@ import { PAY_TABS, PAY_STATUS_LABEL, PAY_TARGETS, type PayMatchStatus, type PayT
 import { COMPANY_COLORS, type PayRow, type BankAccount, type Payable, money, readJson } from "./shared";
 
 const UploadSlipsModal = nextDynamic(() => import("./upload-modal").then((m) => m.UploadSlipsModal), { ssr: false });
+const MailPullModal = nextDynamic(() => import("./mail-pull-modal").then((m) => m.MailPullModal), { ssr: false });
 const SettingsModal = nextDynamic(() => import("./settings-modal").then((m) => m.PayConfirmSettingsModal), { ssr: false });
 const PayablesPickerModal = nextDynamic(() => import("./payables-picker").then((m) => m.PayablesPickerModal), { ssr: false });
 const EditReadModal = nextDynamic(() => import("./edit-read-modal").then((m) => m.EditReadModal), { ssr: false });
@@ -31,7 +32,8 @@ type Ask =
   | { kind: "undo" }
   | { kind: "hide" }
   | { kind: "unhide" }
-  | { kind: "new_expense" };
+  | { kind: "new_expense" }
+  | { kind: "as_out" };
 
 const TONE: Record<string, string> = {
   success: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -81,6 +83,7 @@ export function PayConfirmPage() {
   const [expenseLabel, setExpenseLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
+  const [showMail, setShowMail] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
@@ -187,7 +190,7 @@ export function PayConfirmPage() {
 
       {/* ① การ์ดสลิป */}
       <section className="rounded-lg border border-slate-200 p-3">
-        <div className="mb-2 text-xs text-slate-500">① สลิปที่ได้รับ</div>
+        <div className="mb-2 text-xs text-slate-500">{sel.channel === "email" ? "① เมลแจ้งโอนที่ได้รับ" : "① สลิปที่ได้รับ"}</div>
         <div className="flex gap-3">
           {sel.slip_url && sel.slip_mime.startsWith("image/") ? (
             <HoverImage url={sel.slip_url} size={84} previewSize={520} rounded="rounded-md" />
@@ -216,12 +219,32 @@ export function PayConfirmPage() {
             </div>
           </div>
         </div>
+        {sel.channel === "email" && (
+          <details className="mt-2 rounded border border-slate-200 text-xs">
+            <summary className="flex cursor-pointer items-center gap-1.5 px-2 py-1.5 text-slate-600"><Icon value="i:mail" size={14} /><span className="min-w-0 flex-1 truncate">{sel.mail_subject || "(ไม่มีหัวเรื่อง)"}</span></summary>
+            <div className="space-y-1 border-t border-slate-100 px-2 py-1.5">
+              <div className="text-slate-500">จาก {sel.mail_from} · กล่อง {sel.mail_box}</div>
+              <div className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-slate-700">{sel.mail_body || "(ไม่มีเนื้อความ)"}</div>
+            </div>
+          </details>
+        )}
         {sel.match_reason && <div className="mt-2 rounded bg-slate-50 px-2 py-1.5 text-xs text-slate-600">ผลเช็ก: {sel.match_reason}</div>}
         {sel.error && <div className="mt-2 rounded border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-700">{sel.error}</div>}
       </section>
 
       {/* ② เลือกบิล / ผลการตัด */}
-      {isCut || sel.status === "hidden" ? (
+      {sel.status === "incoming" ? (
+        <section className="rounded-lg border border-slate-200 p-3 text-sm">
+          <div className="mb-2 text-xs text-slate-500">② เงินเข้า</div>
+          <div className="text-slate-600">เมลแจ้งเงินเข้าบัญชี — เก็บไว้ดูแยก ไม่จับคู่กับรายการต้องจ่าย (ไว้ใช้กับหน้ารับชำระภายหลัง)</div>
+          {mayManage && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" onClick={() => setAsk({ kind: "as_out" })} className="rounded-md border border-slate-300 px-3 py-1.5 hover:bg-slate-50">จริง ๆ เป็นเงินออก · หาคู่</button>
+              <button type="button" onClick={() => setAsk({ kind: "hide" })} className="rounded-md border border-slate-300 px-3 py-1.5 hover:bg-slate-50">ซ่อน</button>
+            </div>
+          )}
+        </section>
+      ) : isCut || sel.status === "hidden" ? (
         <section className="rounded-lg border border-slate-200 p-3">
           <div className="mb-2 text-xs text-slate-500">② รายการที่ตัดยอด</div>
           {sel.status === "hidden" ? <div className="text-slate-600">ซ่อนไว้ว่าไม่ใช่รายการจ่ายของบริษัท</div> : (
@@ -332,6 +355,7 @@ export function PayConfirmPage() {
       confirmText: "ซ่อน", variant: "default" as const,
       run: () => act({ action: "hide", reason }, "ซ่อนสลิปแล้ว"),
     };
+    if (ask.kind === "as_out") return { title: "ย้ายไปหาคู่เป็นเงินออก?", message: `ระบบจะหารายการต้องจ่ายที่ตรงกับยอด ${amt} ให้ (ยังไม่ตัดยอด · ต้องกดยืนยันอีกที)`, confirmText: "ย้ายไปหาคู่", variant: "default" as const, run: () => act({ action: "as_out" }, "ย้ายไปหาคู่แล้ว") };
     if (ask.kind === "unhide") return { title: "เอาสลิปกลับมา?", message: "สลิปจะกลับไปที่รายการรอยืนยันหรือหาคู่ไม่เจอ", confirmText: "เอากลับมา", variant: "default" as const, run: () => act({ action: "unhide" }, "เอากลับมาแล้ว") };
     return {
       title: "บันทึกเป็นรายจ่ายใหม่?",
@@ -358,9 +382,9 @@ export function PayConfirmPage() {
             <Icon value="i:upload" size={16} /> อัปโหลดสลิป
           </button>
         )}
-        <button type="button" onClick={() => toast.info("ดึงเมลแจ้งโอน จะเปิดในเฟส 2")} className="flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
+        {mayManage && <button type="button" onClick={() => setShowMail(true)} className="flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">
           <Icon value="i:mail" size={16} /> ดึงเมล
-        </button>
+        </button>}
         <button type="button" onClick={() => setShowSettings(true)} className="rounded-md border border-slate-300 p-2 text-slate-600 hover:bg-slate-50" aria-label="ตั้งค่า" title="ตั้งค่า">
           <Icon value="i:settings" size={16} title="ตั้งค่า" />
         </button>
@@ -393,6 +417,10 @@ export function PayConfirmPage() {
       {showUpload && (
         <UploadSlipsModal open onClose={() => { setShowUpload(false); load(tab); }}
           onGoTo={(id, status) => { setShowUpload(false); const t = PAY_TABS.find((x) => x.statuses.includes(status))?.key ?? "waiting"; setTab(t); setSelId(id); setMobileDetail(true); load(t); }} />
+      )}
+      {showMail && (
+        <MailPullModal open onClose={() => { setShowMail(false); load(tab); }}
+          onDone={() => { setShowMail(false); setTab("waiting"); load("waiting"); }} />
       )}
       {showSettings && <SettingsModal open onClose={() => { setShowSettings(false); load(tab); }} mayManage={mayManage} settings={settings} />}
       {showPicker && sel && (
