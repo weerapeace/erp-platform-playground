@@ -15,7 +15,7 @@ export type Db = ReturnType<typeof supabaseAdmin>;
 export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
   "parent-skus": "สินค้า (Parent)", "skus": "สินค้า (SKU)",
   "app-icons": "ไอคอนแอป", "erp-icons": "ไอคอนระบบ", "section-icons": "ไอคอนหมวด", "overview-theme": "ธีมภาพรวม",
-  "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป",
+  "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป", "tv-urgent": "ประกาศด่วนทีวี",
   "storefront-hero": "รูปเปิดหน้าสินค้า (เว็บ)", "storefront-products": "รูปสินค้า (เว็บ)",
   "storefront-videos": "วิดีโอเว็บ", "storefront-images": "รูปเว็บ", "storefront-drops": "ปกชุดมาใหม่ (เว็บ)",
   "color-swatches": "จุดสี (ทะเบียนสี)",

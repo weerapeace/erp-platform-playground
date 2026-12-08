@@ -6,6 +6,7 @@ import {
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook, boxLook, calendarFit,
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
+  cleanTvUrgent, urgentState, activeUrgent, urgentForFeed, type TvUrgent,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
@@ -334,5 +335,37 @@ describe("ปฏิทินทีวี (เริ่มวันจันท�
     expect(l.widgets[0].showName).toBeUndefined();
     expect(cleanLayout({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 5, calMode: "year" }] }).widgets[0].calMode).toBeUndefined();
     expect(layoutProblems({ widgets: [{ id: "c", type: "calendar", x: 0, y: 0, w: 8, h: 4 } as TvWidget] }).some((p) => p.kind === "small")).toBe(true);
+  });
+});
+
+describe("ประกาศด่วน", () => {
+  const now = new Date("2026-12-08T05:00:00Z");
+  const U = (p: Partial<TvUrgent>): TvUrgent => cleanTvUrgent({ id: "u1", title: "ด่วน", startAt: "2026-12-08T04:00:00Z", by: "เอ", ...p })!;
+  it("ทำความสะอาด: ไม่มีหัวข้อ = ทิ้ง · จำนวนติดลบ/ตัวอักษรเป็นว่าง · จำกัดจำนวน", () => {
+    expect(cleanTvUrgent({ id: "x", title: "  " })).toBeNull();
+    const u = cleanTvUrgent({ id: "x", title: "ส่งของ", items: [{ code: "A1", name: "กระเป๋า", qty: "120", unit: "ใบ" }, { name: "", code: "" }, { name: "ผ้า", qty: -3 }], images: ["k1", "", 5], devices: ["d1", 2] })!;
+    expect(u.items).toHaveLength(2);
+    expect(u.items[0].qty).toBe(120);
+    expect(u.items[1].qty).toBeNull();
+    expect(u.images).toEqual(["k1"]);
+    expect(u.devices).toEqual(["d1"]);
+    expect(cleanTvUrgent({ id: "x", title: "t", items: Array.from({ length: 12 }, (_, i) => ({ name: `n${i}` })) })!.items).toHaveLength(8);
+  });
+  it("สถานะ: ตั้งเวลา / ขึ้นจอ / หมดเวลา / เอาลง / ถังขยะ", () => {
+    expect(urgentState(U({}), now)).toBe("live");
+    expect(urgentState(U({ startAt: "2026-12-08T06:00:00Z" }), now)).toBe("scheduled");
+    expect(urgentState(U({ until: "2026-12-08T04:30:00Z" }), now)).toBe("ended");
+    expect(urgentState(U({ endedAt: "2026-12-08T04:10:00Z" }), now)).toBe("ended");
+    expect(urgentState(U({ deletedAt: "2026-12-08T04:10:00Z", endedAt: "2026-12-08T04:10:00Z" }), now)).toBe("trash");
+  });
+  it("ขึ้นเฉพาะเครื่องที่เลือก · ดูตัวอย่างรวมเห็นทุกอัน · ล่าสุดก่อน · ส่งไปทีวีเก็บอันตั้งเวลาไว้", () => {
+    const live = cleanTvLive({ announce: null, soundTest: null, urgent: [
+      U({ id: "a", devices: ["d1"] }), U({ id: "b", startAt: "2026-12-08T04:30:00Z" }), U({ id: "c", startAt: "2026-12-08T09:00:00Z" }), U({ id: "d", endedAt: "2026-12-08T04:40:00Z" }),
+    ] });
+    expect(activeUrgent(live, now, "d2").map((u) => u.id)).toEqual(["b"]);
+    expect(activeUrgent(live, now, "d1").map((u) => u.id)).toEqual(["b", "a"]);
+    expect(activeUrgent(live, now, null).map((u) => u.id)).toEqual(["b", "a"]);
+    expect(urgentForFeed(live.urgent, "d2", now).map((u) => u.id)).toEqual(["b", "c"]);
+    expect(cleanTvLive({ announce: null, soundTest: null }).urgent).toBeUndefined();
   });
 });

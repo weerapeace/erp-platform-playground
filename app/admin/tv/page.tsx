@@ -19,16 +19,17 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { TvHeadControls } from "@/components/tv-dashboard/head-controls";
+import { TvUrgentPanel } from "@/components/tv-dashboard/urgent-panel";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
-type Tab = "devices" | "playlist" | "look" | "alerts" | "sound" | "options" | "screen" | "preview";
+type Tab = "devices" | "playlist" | "look" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
@@ -80,7 +81,7 @@ export default function TvAdminPage() {
   useEffect(() => {
     if (permsReady && allowed) void load();
     const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "look", "alerts", "sound", "options", "screen", "preview"].includes(sp)) setTab(sp as Tab);
+    if (sp && ["devices", "playlist", "look", "urgent", "alerts", "sound", "options", "screen", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
 
   const targetDev = target ? data?.devices.find((d) => d.id === target) ?? null : null;
@@ -202,7 +203,8 @@ export default function TvAdminPage() {
     if (!r.ok) { toast.error(j.error ?? "ทำรายการไม่สำเร็จ"); return null; }
     return j as { announce?: TvAnnounce | null; previous?: TvAnnounce | null; ok?: boolean; live?: boolean };
   };
-  const setAnnounce = (a: TvAnnounce | null) => setData((d) => (d ? { ...d, live: { announce: a, soundTest: d.live?.soundTest ?? null } } : d));
+  const setAnnounce = (a: TvAnnounce | null) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { soundTest: null }), announce: a } } : d));
+  const setUrgent = (urgent: TvUrgent[]) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), urgent } } : d));
   /** ใส่ประกาศเดิมกลับ (ย้อนกลับ) — เวลาที่เหลือคิดจากของเดิม · หมดเวลาไปแล้ว = เอาลงเฉย ๆ */
   const restoreAnnounce = async (prev: TvAnnounce | null | undefined) => {
     const left = prev?.until ? Math.round((new Date(prev.until).getTime() - Date.now()) / 60_000) : null;
@@ -254,6 +256,7 @@ export default function TvAdminPage() {
   const setSound = (patch: Partial<TvSettings["sound"]>) => setDraft((d) => (d ? { ...d, sound: { ...d.sound, ...patch } } : d));
   const setLook = (patch: Partial<TvLook>) => setDraft((d) => (d ? { ...d, look: { ...d.look, ...patch } } : d));
   const curAnnounce = activeAnnounce(data?.live, new Date());
+  const urgentLive = (data?.live?.urgent ?? []).filter((u) => urgentState(u, new Date()) === "live").length;
   const offlineMin = data?.settings.offlineMin ?? 10;
 
   return (
@@ -275,6 +278,7 @@ export default function TvAdminPage() {
             { key: "devices", label: "เครื่องทีวี", icon: "i:device-tv", count: active.length },
             { key: "playlist", label: "รายการวน", icon: "i:refresh", count: draft.playlist.filter((p) => p.on).length },
             { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
+            { key: "urgent", label: "ประกาศด่วน", icon: "i:alert-triangle", count: urgentLive || undefined },
             { key: "alerts", label: "แจ้งเตือน", icon: "i:bell", count: curAnnounce ? 1 : undefined },
             { key: "sound", label: "เสียง", icon: "i:volume" },
             { key: "options", label: "ตัวเลือก", icon: "i:settings" },
@@ -283,7 +287,7 @@ export default function TvAdminPage() {
           ]} />
 
           {/* ── ตั้งค่า/ดูตัวอย่างให้เครื่องไหน (ค่ากลาง = ค่าเริ่มต้นทุกเครื่อง) ── */}
-          {tab !== "devices" && active.length > 0 && (
+          {tab !== "devices" && tab !== "urgent" && active.length > 0 && (
             <div className="space-y-2">
               <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
                 {[{ id: "", name: "ค่ากลาง (ทุกเครื่อง)", icon: "i:world", note: "" }, ...active.map((d) => {
@@ -459,6 +463,8 @@ export default function TvAdminPage() {
           )}
 
           {/* ── แจ้งเตือน: จอเด้ง · ประกาศ · สรุปเช้า · ทดสอบเสียง (เจ้าของเลือก 2026-12-07 รอบ 2) ── */}
+          {tab === "urgent" && <TvUrgentPanel list={data.live?.urgent ?? []} devices={data.devices} look={data.settings.look} onChange={setUrgent} />}
+
           {tab === "alerts" && (
             <div className="space-y-3">
               <Section title="ประกาศขึ้นทีวี" hint="ขึ้นทุกจอทันที (บนหัวจอกลาง หรือแถบล่างจอ — เลือกที่แท็บ หน้าตาจอ) · หมดเวลาแล้วหายเอง · ทุกครั้งลงประวัติ">

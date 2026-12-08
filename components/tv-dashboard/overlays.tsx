@@ -4,6 +4,7 @@
  *   · TvPopCard     = จอแจ้งเตือนเด้งแยกแผนก (งานใหม่ · งานเสร็จ · เพิ่งเลยกำหนด · กล่องแดง · ครบเป้า · ประกาศ) + รูปสินค้า + QR เปิดงาน
  *   · TvAnnounceBar = แถบประกาศจากหัวหน้า (ล่างจอ · ยาวเกินวิ่ง)
  *   · TvMorningView = สรุปงานตอนเช้า ทุกแผนกในจอเดียว
+ *   · TvUrgentCard  = ประกาศด่วน ป๊อปค้างกลางจอ (สินค้า+จำนวน · รูปแนบ) — 2026-12-08
  *   สี/ฟอนต์ตามธีมทีวี (tvPalette) · ขยับด้วย transform/opacity เท่านั้น (กล่องทีวีรุ่นเก่า)
  */
 import { useState } from "react";
@@ -11,7 +12,7 @@ import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { dueText, type DeptKey, type DeptSummary, type StatusRow } from "@/lib/dept-status";
-import type { TvLookFlags, TvPopEvent } from "@/lib/tv-dashboard";
+import type { TvLookFlags, TvPopEvent, TvUrgent } from "@/lib/tv-dashboard";
 import { tvPalette, TV_MONO } from "./screen";
 
 export type TvPopKind = TvPopEvent | "goal" | "announce" | "test";
@@ -130,6 +131,70 @@ export function TvMorningView({ screens, now, look }: { screens: { dept: DeptKey
         })}
         {!list.length && <div style={{ fontSize: 40, color: P.muted }}>ยังไม่มีข้อมูลจากแผนกในรายการวน</div>}
       </div>
+    </div>
+  );
+}
+
+/** รูปจากคีย์ R2 หรือลิงก์เต็ม */
+const urgentImg = (v: string, w: number) => (/^(https?:)?\/\//.test(v) || v.startsWith("/") ? v : r2ImageUrl(v, w) ?? undefined);
+
+function UrgentThumb({ src, size }: { src: string | null; size: number }) {
+  const [bad, setBad] = useState(false);
+  return (
+    <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: size, height: size, borderRadius: 20, background: "#f1f5f9", color: "#94a3b8" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {src && !bad ? <img src={urgentImg(src, 400)} alt="" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value="i:package" size={Math.round(size * 0.5)} />}
+    </div>
+  );
+}
+
+/** ประกาศด่วน — ป๊อปค้างกลางจอทับทุกแผนก (จอแผนกยังหมุนอยู่ข้างหลัง) · หลายอัน = สลับทุก ~10 วิ (pos/total) */
+export function TvUrgentCard({ item, pos, total, look }: { item: TvUrgent; pos: number; total: number; look: TvLookFlags }) {
+  const RED = "#dc2626";
+  const items = item.items.slice(0, 8);
+  const imgs = item.images.slice(0, 6);
+  const many = items.length > 4;
+  const thumb = many ? 130 : items.length > 2 ? 170 : 210;
+  const t = new Date(item.startAt);
+  const hm = Number.isNaN(t.getTime()) ? "" : t.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
+  return (
+    <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,0.6)", zIndex: 25 }}>
+      <div className="tv-urg-ring" style={{ position: "absolute", left: 114, right: 114, top: 54, bottom: 54, borderRadius: 50, border: `8px solid ${RED}`, pointerEvents: "none" }} />
+      <div key={item.id} className="tv-urg flex flex-col overflow-hidden" style={{ position: "absolute", left: 130, right: 130, top: 70, bottom: 70, borderRadius: 36, background: "#ffffff", color: "#0f172a", boxShadow: `0 0 0 8px ${RED}`, padding: "30px 44px" }}>
+        <div className="flex shrink-0 items-center" style={{ fontSize: 34, fontWeight: 700 }}>
+          <span className="flex items-center rounded-2xl" style={{ background: RED, color: "#fff", padding: "6px 22px" }}><Icon value="i:alert-triangle" size={40} /><span style={{ marginLeft: 10 }}>ประกาศด่วน</span></span>
+          {hm && <span style={{ marginLeft: 20, color: "#64748b", fontSize: 30 }}>เริ่ม {hm} น.</span>}
+          {total > 1 && <span style={{ marginLeft: "auto", fontSize: 30, color: "#64748b" }}>{pos}/{total}</span>}
+        </div>
+        <div className="shrink-0" style={{ fontSize: items.length || imgs.length ? 60 : 76, fontWeight: 800, lineHeight: 1.2, marginTop: 20, wordBreak: "break-word" }}>{item.title}</div>
+        {item.detail && <div className="shrink-0 overflow-hidden" style={{ fontSize: 34, lineHeight: 1.4, marginTop: 10, color: "#334155", whiteSpace: "pre-wrap", maxHeight: items.length || imgs.length ? 150 : 520 }}>{item.detail}</div>}
+        {items.length > 0 && (
+          <div className="flex shrink-0 flex-wrap" style={{ marginTop: 18, marginLeft: -10, marginRight: -10 }}>
+            {items.map((it, i) => (
+              <div key={i} className="flex items-center" style={{ width: many ? "25%" : "50%", padding: "8px 10px", boxSizing: "border-box" }}>
+                <div className="flex min-w-0 flex-1 items-center rounded-3xl" style={{ background: "#fef2f2", padding: 12 }}>
+                  <UrgentThumb src={it.image} size={thumb} />
+                  <div className="min-w-0 flex-1" style={{ marginLeft: 18 }}>
+                    {it.code && <div className="truncate" style={{ fontSize: many ? 24 : 30, fontWeight: 700, color: "#1d4ed8", fontFamily: TV_MONO }}>{it.code}</div>}
+                    <div style={{ fontSize: many ? 24 : 30, lineHeight: 1.25, maxHeight: many ? 60 : 76, overflow: "hidden" }}>{it.name}</div>
+                    {it.qty != null && <div style={{ fontSize: many ? 40 : 56, fontWeight: 800, color: RED, fontFamily: TV_MONO, lineHeight: 1.1, marginTop: 4 }}>{it.qty.toLocaleString("th-TH")}<span style={{ fontSize: many ? 24 : 30, marginLeft: 8, fontFamily: "inherit" }}>{it.unit ?? ""}</span></div>}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {imgs.length > 0 && (
+          <div className="flex min-h-0 flex-1" style={{ marginTop: 16 }}>
+            {imgs.map((k, i) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={i} src={urgentImg(k, 900)} alt="" style={{ minWidth: 0, flex: "1 1 0", height: "100%", objectFit: "contain", borderRadius: 18, background: "#f8fafc", marginLeft: i ? 14 : 0 }} />
+            ))}
+          </div>
+        )}
+        {item.by && <div className="shrink-0" style={{ marginTop: "auto", paddingTop: 12, fontSize: 26, color: "#64748b", textAlign: "right" }}>ประกาศโดย {item.by}</div>}
+      </div>
+      <style>{`.tv-urg{animation:${look.motion ? "tvPopIn .45s ease-out" : "none"}}.tv-urg-ring{animation:${look.motion ? "tvUrgPulse 1.6s ease-in-out infinite" : "none"}}@keyframes tvPopIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvUrgPulse{0%,100%{opacity:0}50%{opacity:.9;transform:scale(1.012)}}`}</style>
     </div>
   );
 }

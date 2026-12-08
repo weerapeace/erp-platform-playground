@@ -19,7 +19,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvOverride, cleanTvSettings, parseTvSoundKey } from "@/lib/tv-dashboard";
+import { cleanTvOverride, cleanTvSettings, cleanTvUrgent, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
 import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
@@ -67,11 +67,57 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "tv.manage"); if (denied) return denied;
-  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null; devices?: string[] | null; override?: unknown; seconds?: number } | null;
+  const body = await request.json().catch(() => null) as { action?: string; id?: string; name?: string; text?: string; minutes?: number | null; kind?: string; dept?: string | null; device?: string | null; devices?: string[] | null; override?: unknown; seconds?: number; item?: unknown; reopen?: boolean } | null;
   if (!body?.action) return bad("คำสั่งไม่ถูกต้อง");
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
   const now = new Date().toISOString();
+
+  // ── ประกาศด่วน (ป๊อปค้างกลางจอ) · สร้าง/แก้ · เอาลง · ลง/กู้ถังขยะ · ลบถาวร (จากถังขยะเท่านั้น) ──
+  if (body.action === "urgent_save" || body.action === "urgent_end" || body.action === "urgent_delete" || body.action === "urgent_restore" || body.action === "urgent_purge") {
+    const live = await loadTvLive(admin);
+    const list = [...(live.urgent ?? [])];
+    const snap = (u: TvUrgent | null) => u ? { title: u.title, detail: u.detail, items: u.items.map((i) => `${i.code ?? i.name} × ${i.qty ?? "-"}`).join(", "), images: u.images.length, startAt: u.startAt, until: u.until, devices: u.devices ?? null, endedAt: u.endedAt ?? null, deletedAt: u.deletedAt ?? null } : {};
+    let before: TvUrgent | null = null, next: TvUrgent | null = null;
+    if (body.action === "urgent_save") {
+      const raw = (body.item && typeof body.item === "object" ? body.item : {}) as Record<string, unknown>;
+      const oldIdx = typeof raw.id === "string" ? list.findIndex((u) => u.id === raw.id) : -1;
+      before = oldIdx >= 0 ? list[oldIdx] : null;
+      const cleaned = cleanTvUrgent({ ...raw, id: before?.id ?? `u${Date.now()}`, startAt: raw.startAt || now, by: before?.by ?? actor.name, at: before?.at ?? now, updatedAt: before ? now : undefined, endedAt: before?.endedAt ?? null, deletedAt: before?.deletedAt ?? null });
+      if (!cleaned) return bad("พิมพ์หัวข้อประกาศก่อน");
+      if (cleaned.until && Date.parse(cleaned.until) <= Date.parse(cleaned.startAt)) return bad("เวลาเอาลงต้องหลังเวลาเริ่ม");
+      next = cleaned;
+      if (oldIdx >= 0) list[oldIdx] = next; else list.unshift(next);
+    } else {
+      const idx = list.findIndex((u) => u.id === body.id);
+      if (idx < 0) return bad("ไม่พบประกาศนี้ (อาจถูกลบไปแล้ว)");
+      before = list[idx];
+      if (body.action === "urgent_purge") {
+        if (!before.deletedAt) return bad("ลบถาวรได้เฉพาะอันที่อยู่ในถังขยะ");
+        list.splice(idx, 1);
+      } else {
+        next = body.action === "urgent_end" ? { ...before, endedAt: now }
+          : body.action === "urgent_delete" ? { ...before, deletedAt: now }
+          : { ...before, deletedAt: null, ...(body.reopen ? { endedAt: null } : {}) };
+        list[idx] = next;
+      }
+    }
+    // เกินเพดาน → ทิ้งอันเก่าสุดที่จบ/อยู่ถังขยะก่อน
+    const d = new Date();
+    while (list.length > TV_URGENT_MAX) {
+      let drop = -1;
+      for (let i = list.length - 1; i >= 0; i--) { const st = urgentState(list[i], d); if (st === "ended" || st === "trash") { drop = i; break; } }
+      list.splice(drop >= 0 ? drop : list.length - 1, 1);
+    }
+    await saveTvLive(admin, { ...live, urgent: list });
+    const act = body.action === "urgent_save" ? (before ? "update" : "create") : body.action === "urgent_purge" ? "delete" : body.action === "urgent_delete" ? "archive" : body.action === "urgent_restore" ? "restore" : "update";
+    await writeAudit(admin, {
+      action: act, entityType: "tv_urgent", entityId: (next ?? before)?.id, actorId: actor.id, actorName: actor.name,
+      metadata: { label: `ประกาศด่วน: ${(next ?? before)?.title ?? ""}`, urgentId: (next ?? before)?.id, ...(body.action === "urgent_end" ? { note: "เอาลงจากจอ" } : body.action === "urgent_purge" ? { note: "ลบถาวร" } : {}), changes: auditDiff(snap(before), snap(next)) },
+    });
+    void sendTvCommand({ type: "refresh" });
+    return NextResponse.json({ urgent: list, item: next, previous: before });
+  }
 
   // ── ประกาศ / ทดสอบเสียง (สถานะสด · ไม่แตะค่าตั้ง) ──
   if (body.action === "announce" || body.action === "announce_clear" || body.action === "test_sound" || body.action === "guide") {

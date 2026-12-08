@@ -13,14 +13,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
-  activeAnnounce, activeScreens, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
+  activeAnnounce, activeScreens, activeUrgent, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
   announceAt, secondsToNext,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { absoluteUrl } from "@/lib/app-url";
-import { TvAnnounceBar, TvMorningView, TvPopCard, type TvPopItem, type TvPopKind } from "./overlays";
+import { TvAnnounceBar, TvMorningView, TvPopCard, TvUrgentCard, type TvPopItem, type TvPopKind } from "./overlays";
 import { playTvSound, syncTvSounds, unlockTvSound, type TvSoundFetcher } from "./tv-sound";
 import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, tickerTextOf, HEAD_H } from "./screen";
@@ -214,6 +214,19 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const seconds = settings?.playlist.find((p) => p.dept === cur?.dept)?.seconds ?? 30;
   const night = !!settings && isNightAt(settings.night, now);
   const paused = pausedAt != null;
+
+  // ประกาศด่วน — ป๊อปค้างกลางจอ (ขึ้นแม้กลางคืน) · หลายอันสลับทุก 10 วิ · อันใหม่ดังเสียงเตือน 1 ครั้ง (จำในเครื่อง กันดังซ้ำตอนรีโหลด)
+  const urgents = useMemo(() => activeUrgent(feed?.live, now, feed?.device?.id ?? null), [feed?.live, feed?.device?.id, now]);
+  const urgentIds = urgents.map((u) => u.id).join(",");
+  useEffect(() => {
+    if (!urgentIds || preview || !settings) return;
+    let seen: string[] = [];
+    try { seen = JSON.parse(localStorage.getItem("tv-urgent-seen") || "[]") as string[]; } catch { /* ไม่มีที่เก็บ */ }
+    const fresh = urgentIds.split(",").filter((id) => !seen.includes(id));
+    if (!fresh.length) return;
+    if (settings.sound.on && !isNightAt(settings.night, new Date())) playTvSound("alert", null, settings.sound.volume);
+    try { localStorage.setItem("tv-urgent-seen", JSON.stringify([...fresh, ...seen].slice(0, 60))); } catch { /* เต็ม */ }
+  }, [urgentIds, preview, settings]);
 
   // วนจอ
   useEffect(() => {
@@ -441,6 +454,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             qrUrl={settings.look.qr && pop.row?.href ? absoluteUrl(pop.row.href) : null}
           />
         )}
+        {urgents.length > 0 && (() => { const k = Math.floor(now.getTime() / 10_000) % urgents.length; return <TvUrgentCard item={urgents[k]} pos={k + 1} total={urgents.length} look={lookForDept(settings, null)} />; })()}
         {stale && (
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-4 bg-amber-500 text-slate-900" style={{ height: 76, fontSize: 38, fontWeight: 700 }}>
             <Icon value="i:alert-triangle" size={44} />ข้อมูลไม่อัปเดต {staleMin} นาที — กำลังลองใหม่
