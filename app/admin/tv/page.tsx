@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { useAuth, AccessDenied } from "@/components/auth";
 import { Icon } from "@/components/icon";
@@ -15,13 +16,14 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { useToast } from "@/components/toast";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { SaveButton } from "@/components/save-button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
+import { ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { TvUrgentPanel, UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
 import { TvLookSettings } from "@/components/tv-dashboard/look-settings";
 import { AnnounceStylePicker, TvAnnouncePreview, announceStyleLabel } from "@/components/tv-dashboard/announce-style";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
+import { TvAdminHome, TvDetailHeader } from "@/components/tv-dashboard/admin-home";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
@@ -32,6 +34,7 @@ import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "announce" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
+const TABS: Tab[] = ["devices", "playlist", "look", "announce", "urgent", "alerts", "sound", "options", "screen", "preview"];
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean; pages?: number; cycleSec?: number | null };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
@@ -41,19 +44,12 @@ const btnBase = "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 
 const btn = `${btnBase} border-slate-300 bg-white hover:bg-slate-50`;
 /** ปุ่มหลักสีทึบ — ห้ามต่อท้าย btn (bg-white ชนกับสีทึบ ทำให้ปุ่มขาวตัวหนังสือหาย) */
 const btnBlue = `${btnBase} border-blue-600 bg-blue-600 text-white hover:bg-blue-700`;
-const ago = (s: string | null) => {
-  if (!s) return "ยังไม่เคยเปิด";
-  const m = Math.round((Date.now() - new Date(s).getTime()) / 60_000);
-  if (m < 1) return "เมื่อสักครู่";
-  if (m < 60) return `${m} นาทีที่แล้ว`;
-  if (m < 1440) return `${Math.round(m / 60)} ชม.ที่แล้ว`;
-  return `${Math.round(m / 1440)} วันที่แล้ว`;
-};
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export default function TvAdminPage() {
   const { can, permsReady } = useAuth();
   const toast = useToast();
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("devices");
   const [data, setData] = useState<AdminData | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -87,9 +83,26 @@ export default function TvAdminPage() {
   }, []);
   useEffect(() => {
     if (permsReady && allowed) void load();
-    const sp = new URLSearchParams(window.location.search).get("tab");
-    if (sp && ["devices", "playlist", "look", "announce", "urgent", "alerts", "sound", "options", "screen", "preview"].includes(sp)) setTab(sp as Tab);
   }, [permsReady, allowed, load]);
+  // หน้าแรก (ไม่มี ?tab) = devices · หน้าย่อย = ?tab=... (ปุ่มย้อนกลับของเบราว์เซอร์ = กลับหน้าแรก)
+  useEffect(() => {
+    const fromUrl = () => {
+      const sp = new URLSearchParams(window.location.search).get("tab");
+      // แท็บรายการวนเดิมย้ายไปหน้า /admin/tv/playlist แล้ว — ลิงก์เก่า ?tab=playlist พาไปหน้าใหม่
+      if (sp === "playlist") { window.location.replace("/admin/tv/playlist"); return; }
+      setTab(sp && TABS.includes(sp as Tab) ? (sp as Tab) : "devices");
+    };
+    fromUrl();
+    window.addEventListener("popstate", fromUrl);
+    return () => window.removeEventListener("popstate", fromUrl);
+  }, []);
+  const goTab = useCallback((t: Tab) => {
+    setTab(t);
+    const u = new URL(window.location.href);
+    if (t === "devices") u.searchParams.delete("tab"); else u.searchParams.set("tab", t);
+    if (u.href !== window.location.href) window.history.pushState(null, "", u.href);
+    window.scrollTo({ top: 0 });
+  }, []);
 
   const targetDev = target ? data?.devices.find((d) => d.id === target) ?? null : null;
   const settingsDirty = target
@@ -303,7 +316,7 @@ export default function TvAdminPage() {
             {active.filter((d) => d.id !== targetDev.id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             <option value="central">กลับไปใช้ค่ากลางทั้งหมด</option>
           </select>
-          {tab !== "preview" && <button type="button" className={btn} onClick={() => setTab("preview")}><Icon value="i:eye" size={14} />ดูตัวอย่างเครื่องนี้</button>}
+          {tab !== "preview" && <button type="button" className={btn} onClick={() => goTab("preview")}><Icon value="i:eye" size={14} />ดูตัวอย่างเครื่องนี้</button>}
         </div>
       ) : tab !== "preview" && (
         <div className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">กำลังแก้ <b>ค่ากลาง</b> — ทุกเครื่องที่ &quot;ใช้ค่ากลาง&quot; จะเปลี่ยนตาม · อยากให้เครื่องไหนต่างออกไป กดชื่อเครื่องด้านบน</div>
@@ -313,163 +326,37 @@ export default function TvAdminPage() {
 
   return (
     <PlaygroundShell>
-      <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon value="i:device-tv" /> ทีวีโรงงาน</h1>
-            <p className="mt-0.5 text-sm text-slate-500">จอสถานะแผนกบนทีวี (ตัวเลขชุดเดียวกับหน้า /status) · ทีวีดูอย่างเดียว ไม่ต้องล็อกอิน</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href="/admin/tv/setup" className={btn}><Icon value="i:note" size={16} />วิธีตั้งกล่อง Mi Box</Link>
-            <Link href="/admin/tv/editor" className={btn}><Icon value="i:table" size={16} />จัดจอ (ลากวาง)</Link>
-          </div>
-        </div>
+      <div className="mx-auto max-w-[1080px] space-y-5 px-3 py-4 sm:px-5 sm:py-7">
+        {/* หน้าแรก = TvAdminHome (หัวเรื่องในตัว) · หน้าย่อย = ‹ กลับหน้าแรก + ชื่อหน้า (ตามดีไซน์) */}
+        {/* หน้าประกาศ (announce/urgent) มีชื่อหน้า + ปุ่ม 2 แท็บในตัว (TvAnnouncePage) → ที่นี่ใส่แค่ ‹ กลับหน้าแรก */}
+        {tab !== "devices" && <TvDetailHeader tab={tab} onBack={() => goTab("devices")} backOnly={tab === "announce" || tab === "urgent"} />}
 
         {err ? <ErrorState title={err} onRetry={() => void load()} /> : !data || !draft ? <LoadingState variant="cards" rows={3} /> : <>
-          <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} ariaLabel="แท็บทีวีโรงงาน" items={[
-            { key: "devices", label: "เครื่องทีวี", icon: "i:device-tv", count: active.length },
-            { key: "playlist", label: "รายการวน", icon: "i:refresh", count: draft.playlist.filter((p) => p.on).length },
-            { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
-            { key: "announce", label: "ประกาศขึ้นทีวี", icon: "i:speakerphone", count: curAnnounce ? 1 : undefined },
-            { key: "urgent", label: "ประกาศด่วน", icon: "i:alert-triangle", count: urgentLive || undefined },
-            { key: "alerts", label: "แจ้งเตือน", icon: "i:bell" },
-            { key: "sound", label: "เสียง", icon: "i:volume" },
-            { key: "options", label: "ตัวเลือก", icon: "i:settings" },
-            { key: "screen", label: "ขอบจอ", icon: "i:maximize" },
-            { key: "preview", label: "ดูตัวอย่าง", icon: "i:eye" },
-          ]} />
+          {/* ชั่วคราว: หน้าตาจอ+ขอบจอ ดีไซน์รวมเป็นหน้าเดียว ยังเป็นแท็บแยก — session หน้าตาจอจะรวมเอง */}
+          {(tab === "look" || tab === "screen") && (
+            <ScrollTabs activeKey={tab} onChange={(k) => goTab(k as Tab)} ariaLabel="แท็บหน้าตาจอ" items={[
+              { key: "look", label: "หน้าตาจอ", icon: "i:palette" },
+              { key: "screen", label: "ขอบจอ", icon: "i:maximize" },
+            ]} />
+          )}
 
           {/* ── ตั้งค่า/ดูตัวอย่างให้เครื่องไหน (ค่ากลาง = ค่าเริ่มต้นทุกเครื่อง) ── */}
           {tab !== "devices" && tab !== "urgent" && tab !== "announce" && tab !== "look" && active.length > 0 && scopeBar}
 
-          {/* ── เครื่องทีวี ── */}
+          {/* ── หน้าแรก (ดีไซน์ใหม่ · components/tv-dashboard/admin-home) ── */}
           {tab === "devices" && (
-            <div className="space-y-3">
-              {newLink && (
-                <div className="space-y-2 rounded-xl border-2 border-emerald-400 bg-emerald-50 p-4">
-                  <div className="font-semibold text-emerald-900">ลิงก์ทีวี (โชว์ครั้งเดียว — คัดลอกเก็บไว้ตอนนี้)</div>
-                  <div className="break-all rounded-lg bg-white p-2 font-mono text-sm">{newLink.url}</div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" className={btn} onClick={() => void copy(newLink.url)}><Icon value="i:copy" size={16} />คัดลอกลิงก์</button>
-                    <a className={btn} href={newLink.url} target="_blank" rel="noreferrer"><Icon value="i:link" size={16} />ลองเปิด</a>
-                    <button type="button" className={btn} onClick={() => setNewLink(null)}>ปิด</button>
-                  </div>
-                  <p className="text-xs text-emerald-800">ใส่ลิงก์นี้เป็น &quot;หน้าเริ่มต้น&quot; ของแอปเบราว์เซอร์บนกล่อง (ดูขั้นตอนที่ วิธีตั้งกล่อง Mi Box) · ลิงก์ให้ดูได้อย่างเดียว ไม่เห็นราคา/ต้นทุน/เงินเดือน</p>
-                </div>
-              )}
-
-              {/* ตัวอย่างจริงบนจอ: แถบประกาศ + ประกาศด่วน (สเปกรอบ 2 §3.1) */}
-              <div className="grid gap-3 md:grid-cols-2">
-                <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="flex items-center gap-2 text-sm"><Icon value="i:speakerphone" size={16} className="text-amber-700" /><span className="font-medium text-slate-700">ประกาศขึ้นทีวี · ตัวอย่างบนจอ</span><button type="button" className={`${btn} ml-auto`} onClick={() => setTab("announce")}>{curAnnounce ? "แก้ประกาศ" : "ขึ้นประกาศ"}</button></div>
-                  {curAnnounce ? <>
-                    <TvAnnouncePreview text={curAnnounce.text} style={savedAnnStyle} look={annLook} at={announceAt(data.settings.head)} />
-                    <div className="text-xs text-slate-500">{curAnnounce.until ? `ถึง ${new Date(curAnnounce.until).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}` : "จนกว่าจะเอาลง"} · {announceStyleLabel(savedAnnStyle)}</div>
-                  </> : <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-400">ตอนนี้ไม่มีประกาศขึ้นทีวี</div>}
-                </div>
-                <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="flex items-center gap-2 text-sm"><Icon value="i:alert-triangle" size={16} className="text-red-600" /><span className="font-medium text-slate-700">ประกาศด่วน · ตัวอย่างบนจอ</span><button type="button" className={`${btn} ml-auto`} onClick={() => setTab("urgent")}>จัดการ</button></div>
-                  {urgentNow ? <>
-                    <UrgentPreview item={urgentNow} anim={urgentAnimOf(urgentNow, data.live)} />
-                  </> : <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-400">ตอนนี้ไม่มีประกาศด่วนบนจอ</div>}
-                  <div className="text-xs text-slate-500">{urgentLive} ขึ้นจออยู่ · {urgentScheduled} ตั้งเวลาไว้</div>
-                </div>
-              </div>
-
-              {!active.length ? (
-                <EmptyState icon={<Icon value="i:device-tv" size={32} />} title="ยังไม่มีทีวี" hint="สร้างลิงก์ 1 อันต่อทีวี 1 เครื่อง แล้วเอาไปเปิดบนกล่อง Mi Box" onCreate={() => void createDevice()} createLabel="สร้างลิงก์ทีวี" />
-              ) : (
-                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-                  {active.map((d) => {
-                    const mins = d.last_seen_at ? (Date.now() - new Date(d.last_seen_at).getTime()) / 60_000 : Infinity;
-                    const state = d.revoked_at ? { t: "ยกเลิกลิงก์แล้ว", c: "bg-slate-200 text-slate-600" } : mins <= 3 ? { t: "เปิดอยู่", c: "bg-emerald-100 text-emerald-800" } : mins <= offlineMin ? { t: "เงียบไปสักพัก", c: "bg-amber-100 text-amber-900" } : { t: d.last_seen_at ? "หลุด / ปิดอยู่" : "ยังไม่เคยเปิด", c: "bg-red-100 text-red-800" };
-                    return (
-                      <div key={d.id} className="flex flex-wrap items-center gap-2 p-3">
-                        <Icon value="i:device-tv" size={22} className="text-slate-500" />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium text-slate-800">{d.name} <span className="text-xs text-slate-400">ลิงก์ลงท้าย …{d.token_hint}</span></div>
-                          <div className="text-xs text-slate-500">เห็นล่าสุด {ago(d.last_seen_at)}{d.last_agent ? ` · ${d.last_agent.slice(0, 60)}` : ""}</div>
-                          {(() => {
-                            const own = overrideGroups(cleanTvOverride(d.settings_override));
-                            return (
-                              <div className="mt-1 flex flex-wrap items-center gap-1 text-xs">
-                                {own.length
-                                  ? own.map((g) => <span key={g} className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">ตั้งเอง: {TV_SETTING_GROUPS[g].label}</span>)
-                                  : <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">ใช้ค่ากลางทั้งหมด</span>}
-                                <button type="button" className="text-blue-700 underline-offset-2 hover:underline" onClick={() => { void pickTarget(d.id).then((ok) => { if (ok) setTab("playlist"); }); }}>ตั้งค่าเครื่องนี้</button>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                        <span className={`rounded-full px-2.5 py-1 text-xs ${state.c}`}>{state.t}</span>
-                        <div className="flex flex-wrap gap-1">
-                          <button type="button" className={btn} onClick={() => void rename(d)}>เปลี่ยนชื่อ</button>
-                          {d.revoked_at
-                            ? <button type="button" className={btn} onClick={() => void device({ action: "restore", id: d.id })}>คืนสิทธิ์</button>
-                            : <button type="button" className={btn} onClick={() => void revoke(d)}>ยกเลิกลิงก์</button>}
-                          <button type="button" className={btn} onClick={() => void rotate(d)}>ออกลิงก์ใหม่</button>
-                          <button type="button" className={`${btn} text-red-700`} onClick={() => void remove(d)} aria-label="ลบ"><Icon value="i:trash" size={16} /></button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {active.length > 0 && <button type="button" className={btn} onClick={() => void createDevice()}><Icon value="i:plus" size={16} />เพิ่มทีวีอีกเครื่อง</button>}
-                {trash.length > 0 && <button type="button" className={btn} onClick={() => setShowTrash((v) => !v)}><Icon value="i:trash" size={16} />ถังขยะ ({trash.length})</button>}
-                <Link href="/admin/discord?tab=events" className={`${btn} ml-auto`}><Icon value="i:alert-triangle" size={16} />แจ้ง Discord เมื่อทีวีหลุด (เหตุการณ์ที่ 9)</Link>
-              </div>
-              {showTrash && trash.length > 0 && (
-                <div className="divide-y divide-slate-100 rounded-xl border border-dashed border-slate-300 bg-slate-50">
-                  {trash.map((d) => (
-                    <div key={d.id} className="flex items-center gap-2 p-3 text-sm">
-                      <span className="flex-1 text-slate-600">{d.name} <span className="text-xs text-slate-400">ลบเมื่อ {ago(d.deleted_at)}</span></span>
-                      <button type="button" className={btn} onClick={() => void device({ action: "undelete", id: d.id })}>กู้คืน</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <p className="text-xs text-slate-500">ทีวีส่งสัญญาณทุกครั้งที่ดึงข้อมูล (ทุก 1 นาที) · เงียบเกิน {offlineMin} นาทีนอกช่วงกลางคืน → แจ้ง Discord (ต้องเลือกห้องก่อนที่หน้า Discord)</p>
-            </div>
-          )}
-
-          {/* ── รายการวน ── */}
-          {tab === "playlist" && (
-            <div className="space-y-3">
-              {gate("playlist", <>
-              <PlaylistRows draft={draft} set={set} render={(p, i, rowProps, handle) => {
-                  const dd = deptByKey(p.dept)!;
-                  const ls = data.layouts[p.dept];
-                  const upd = (patch: Partial<typeof p>) => set({ playlist: draft.playlist.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
-                  return (
-                    <div key={p.dept} {...rowProps} className={`flex flex-wrap items-center gap-2 p-3 ${p.on ? "" : "opacity-60"} ${rowProps.className}`}>
-                      {handle}
-                      <label className="flex items-center gap-2"><input type="checkbox" checked={p.on} onChange={(e) => upd({ on: e.target.checked })} /><Icon value={dd.icon} size={18} /><span className="font-medium">{dd.label}</span></label>
-                      <span className="text-xs text-slate-400">{ls?.version ? `เวอร์ชัน ${ls.version} · ${(ls.pages ?? 1) > 1 ? `${ls.pages} หน้า รวม ${ls.cycleSec} วิ · ` : ""}${ls.widgets} กล่อง${ls.draftChanged ? " · มีร่างยังไม่เผยแพร่" : ""}` : "ใช้แม่แบบตั้งต้น"}</span>
-                      <div className="ml-auto flex items-center gap-2">
-                        <select value={p.theme ?? ""} onChange={(e) => upd({ theme: (e.target.value || undefined) as TvThemeKey | undefined })} title="ธีมของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                          <option value="">ธีม: ตามค่าหลัก</option>
-                          {([...TV_THEME_KEYS, "custom"] as TvThemeKey[]).map((k) => <option key={k} value={k}>ธีม: {themeLabel(k)}</option>)}
-                        </select>
-                        <select value={p.anim ?? ""} onChange={(e) => upd({ anim: (e.target.value || undefined) as TvAnimMode | undefined })} title="แอนิเมชันของจอนี้" className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
-                          <option value="">แอนิเมชัน: ตามค่าหลัก</option>
-                          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>แอนิเมชัน: {TV_ANIM_LABEL[m]}</option>)}
-                        </select>
-                        <select value={p.seconds} onChange={(e) => upd({ seconds: Number(e.target.value) })} disabled={(ls?.pages ?? 1) > 1}
-                          title={(ls?.pages ?? 1) > 1 ? "จอนี้มีหลายหน้า — ทีวีใช้วินาทีของแต่ละหน้า (ตั้งที่ จัดจอ)" : undefined} className="rounded-lg border border-slate-300 px-2 py-1 text-sm disabled:opacity-50">
-                          {[10, 15, 20, 30, 45, 60, 90, 120, 180, 300].map((s) => <option key={s} value={s}>{s < 60 ? `${s} วินาที` : `${s / 60} นาที`}</option>)}
-                          {![10, 15, 20, 30, 45, 60, 90, 120, 180, 300].includes(p.seconds) && <option value={p.seconds}>{p.seconds} วินาที</option>}
-                        </select>
-                        <Link href={`/admin/tv/editor?dept=${p.dept}`} className={btn}>จัดจอ</Link>
-                      </div>
-                    </div>
-                  );
-              }} />
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.skipEmpty} onChange={(e) => set({ skipEmpty: e.target.checked })} />ข้ามจอที่ยังไม่มีข้อมูล (เช่น แผนกที่ยังไม่มีหน้าส่งตัวเลข)</label>
-              </>)}
-              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
-            </div>
+            <TvAdminHome
+              settings={data.settings} devices={active} trash={trash}
+              showTrash={showTrash} onToggleTrash={() => setShowTrash((v) => !v)}
+              newLink={newLink} onCopyLink={(u) => void copy(u)} onCloseLink={() => setNewLink(null)}
+              announce={curAnnounce} announceStyle={savedAnnStyle} announceLook={annLook} announceAt={announceAt(data.settings.head)}
+              urgentNow={urgentNow} urgentAnim={urgentNow ? urgentAnimOf(urgentNow, data.live) : null} urgentLive={urgentLive} urgentScheduled={urgentScheduled}
+              onOpen={(t) => { if (t === "playlist") router.push("/admin/tv/playlist"); else goTab(t); }} onAdd={() => void createDevice()}
+              onPreview={(d) => { void pickTarget(d.id).then((ok) => { if (ok) goTab("preview"); }); }}
+              onSetup={(d) => router.push(`/admin/tv/playlist?device=${encodeURIComponent(d.id)}`)}
+              onRename={(d) => void rename(d)} onRevoke={(d) => void revoke(d)} onRestore={(d) => void device({ action: "restore", id: d.id })}
+              onRotate={(d) => void rotate(d)} onDelete={(d) => void remove(d)} onUndelete={(d) => void device({ action: "undelete", id: d.id })}
+            />
           )}
 
           {/* ── หน้าตาจอและขอบจอ (ดีไซน์ Patty 2026-12-08 · components/tv-dashboard/look-settings) ── */}
@@ -478,7 +365,7 @@ export default function TvAdminPage() {
               draft={draft} setLook={setLook} setHead={(head) => set({ head })} setOverscan={(overscan) => set({ overscan })}
               gate={gate} scope={active.length > 0 ? scopeBar : null} announceText={curAnnounce?.text ?? null}
               devices={active.filter((d) => !d.revoked_at)} guideDevice={guideDev || target} onGuideDevice={setGuideDev} onGuide={(sec) => void sendGuide(sec)}
-              dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} onBack={() => setTab("devices")}
+              dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} onBack={() => goTab("devices")}
             />
           )}
 
