@@ -108,6 +108,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (valid.length === 0) return NextResponse.json({ error: "แผนนี้ยังไม่มีรายการที่จ่ายได้" }, { status: 400 });
     const planDue = (plan as { end_date?: string | null }).end_date || null;   // กำหนดเสร็จของแผน → ใส่เป็นกำหนดเสร็จของใบจ่ายงาน
     let created = 0;
+    const dispatchedMos = new Set<string>();
     for (const l of valid) {
       const woNo = await nextWoNo(admin);
       const { error } = await admin.from("mo_work_orders").insert({
@@ -119,10 +120,22 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         dispatch_date: new Date().toISOString().slice(0, 10), due_date: planDue, status: "dispatched",
         note: `จากแผนจ่ายงาน`, created_by: user?.id ?? null, is_active: true,
       });
-      if (!error) created += 1;
+      if (!error) { created += 1; dispatchedMos.add(l.mo_no as string); }
+    }
+    // เหมือนจ่ายงานทีละใบ (/api/mo/work-orders): MO ที่ยังไม่เบิก → ย้ายวัตถุดิบตาม BOM WH-RAW → WH-WIP (ครั้งเดียวต่อ MO · best-effort ไม่บล็อค)
+    const issued: string[] = [];
+    if (dispatchedMos.size > 0) {
+      const { data: mos } = await admin.from("manufacturing_orders").select("id, mo_no, materials_issued").in("mo_no", [...dispatchedMos]);
+      for (const m of (mos ?? []) as { id: string; mo_no: string; materials_issued: boolean | null }[]) {
+        if (m.materials_issued) continue;
+        try {
+          const { error } = await admin.rpc("erp_mo_issue_to_wip", { p_mo_id: m.id, p_actor: user?.email ?? null });
+          if (error) console.error("[dispatch-plan] ย้ายวัตถุดิบเข้า WIP ไม่สำเร็จ:", m.mo_no, error.message); else issued.push(m.mo_no);
+        } catch (e) { console.error("[dispatch-plan] ย้ายวัตถุดิบเข้า WIP ไม่สำเร็จ:", m.mo_no, e instanceof Error ? e.message : e); }
+      }
     }
     await admin.from("mo_dispatch_plans").update({ status: "applied", applied_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", id);
-    await writeAudit(admin, { action: "update", entityType: "mo_dispatch_plan", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { applied: created } });
+    await writeAudit(admin, { action: "update", entityType: "mo_dispatch_plan", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { applied: created, materials_issued: issued } });
     return NextResponse.json({ data: { applied: created }, error: null });
   }
 
