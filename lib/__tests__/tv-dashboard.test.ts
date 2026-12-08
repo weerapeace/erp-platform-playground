@@ -7,6 +7,7 @@ import {
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
   cleanTvUrgent, urgentState, activeUrgent, urgentForFeed, type TvUrgent, cleanUrgentAnim, urgentAnimOf, DEFAULT_URGENT_ANIM,
+  layoutPages, pageWidgets, tvPageCount, deptCycleSeconds, pageSeconds, nextSlide, addPage, duplicatePage, removePage, patchPage, movePage, moveWidgetToPage, setRotate, DEFAULT_TV_PAGE,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
@@ -381,5 +382,85 @@ describe("แอนิเมชันประกาศด่วน", () => {
     expect(urgentAnimOf({}, null)).toBe(DEFAULT_URGENT_ANIM);
     expect(cleanTvUrgent({ id: "a", title: "t", anim: own })!.anim).toEqual(own);
     expect(cleanTvLive({ announce: null, soundTest: null, urgentAnim: mid }).urgentAnim).toEqual(mid);
+  });
+});
+
+describe("หลายหน้าต่อจอแผนก (pages + pg)", () => {
+  const k = (id: string, x: number, pg?: number) => ({ id, type: "kpi", x, y: 0, w: 3, h: 2, pg });
+  it("layout เก่า (ไม่มี pages) = หน้าเดียว · JSON เหมือนเดิม · pg ที่ค้างอยู่ถูกตัดทิ้ง", () => {
+    const old = cleanLayout({ widgets: [k("a", 0), k("b", 4, 3)] });
+    expect(old.pages).toBeUndefined();
+    expect(old.rotate).toBeUndefined();
+    expect(old.widgets.every((w) => w.pg === undefined)).toBe(true);
+    expect(layoutPages(old)).toEqual([DEFAULT_TV_PAGE]);
+    expect(tvPageCount(old)).toBe(1);
+    expect(deptCycleSeconds(old, 45)).toBe(45);
+    expect(pageSeconds(old, 0, 45)).toBe(45);
+  });
+  it("cleanLayout ตรวจหน้า: วินาที 10–600 · การเปลี่ยนหน้าแปลก = slide · ชื่อว่าง = หน้า N · pg เกินหน้า = หน้าสุดท้าย", () => {
+    const l = cleanLayout({
+      pages: [{ name: "ภาพรวม", seconds: 3, transition: "fade" }, { name: "", seconds: 9999, transition: "spin" }, "x"],
+      widgets: [k("a", 0, 0), k("b", 0, 1), k("c", 0, 7), k("d", 4, -2)],
+      rotate: false,
+    });
+    expect(l.pages).toEqual([{ name: "ภาพรวม", seconds: 10, transition: "fade" }, { name: "หน้า 2", seconds: 600, transition: "slide" }]);
+    expect(l.widgets.map((w) => w.pg)).toEqual([undefined, 1, 1, undefined]);
+    expect(l.rotate).toBe(false);
+    expect(tvPageCount(l)).toBe(1);
+    expect(deptCycleSeconds(l, 30)).toBe(30);
+  });
+  it("ทับกันได้ถ้าอยู่คนละหน้า · หน้าเดียวกันยังห้าม · findSpot ดูเฉพาะหน้านั้น", () => {
+    const l = cleanLayout({ pages: [{ name: "1", seconds: 15 }, { name: "2", seconds: 20 }], widgets: [k("a", 0, 0), k("b", 0, 1)] });
+    expect(layoutProblems(l).filter((p) => p.blocking)).toEqual([]);
+    const bad = cleanLayout({ pages: [{ name: "1" }, { name: "2" }], widgets: [k("a", 0, 1), k("b", 1, 1)] });
+    expect(layoutProblems(bad).some((p) => p.kind === "overlap" && p.msg.startsWith('"2 › '))).toBe(true);
+    expect(findSpot(l, 3, 2, undefined, 1)).toEqual({ x: 3, y: 0 });
+    expect(findSpot(l, 3, 2, undefined, 0)).toEqual({ x: 3, y: 0 });
+    expect(findSpot({ widgets: [] }, 3, 2, undefined, 1)).toEqual({ x: 0, y: 0 });
+  });
+  it("เวลา: หลายหน้า = รวมทุกหน้า · หน้าถัดไป/แผนกถัดไป", () => {
+    const l = cleanLayout({ pages: [{ name: "a", seconds: 20 }, { name: "b", seconds: 15 }, { name: "c", seconds: 25 }], widgets: [] });
+    expect(deptCycleSeconds(l, 30)).toBe(60);
+    expect(pageSeconds(l, 1, 30)).toBe(15);
+    expect(pageSeconds(l, 9, 30)).toBe(25);
+    expect(nextSlide(0, 3, 0, 4)).toEqual({ pg: 1, dept: 0, newDept: false });
+    expect(nextSlide(2, 3, 3, 4)).toEqual({ pg: 0, dept: 0, newDept: true });
+    expect(nextSlide(2, 3, 0, 1)).toEqual({ pg: 0, dept: 0, newDept: false });
+    expect(nextSlide(0, 1, 1, 2)).toEqual({ pg: 0, dept: 0, newDept: true });
+  });
+  it("เพิ่ม · ทำสำเนา · ลบ · เปลี่ยนชื่อ/วินาที · สลับลำดับ · ย้ายกล่องไปหน้าอื่น", () => {
+    const base = cleanLayout({ widgets: [k("a", 0), k("b", 4)] });
+    const two = addPage(base)!;
+    expect(layoutPages(two).map((p) => p.name)).toEqual(["หน้า 1", "หน้า 2"]);
+    expect(pageWidgets(two, 1)).toEqual([]);
+    const dup = duplicatePage(two, 0)!;
+    expect(layoutPages(dup).map((p) => p.name)).toEqual(["หน้า 1", "หน้า 1 (สำเนา)", "หน้า 2"]);
+    expect(pageWidgets(dup, 1).length).toBe(2);
+    expect(pageWidgets(dup, 1).some((w) => w.id === "a")).toBe(false);
+    expect(cleanLayout(dup)).toEqual(dup);
+    const moved = moveWidgetToPage(dup, "a", 2)!;
+    expect(pageWidgets(moved, 2).map((w) => [w.id, w.x])).toEqual([["a", 0]]);
+    const del = removePage(moved, 1)!;
+    expect(layoutPages(del).length).toBe(2);
+    expect(del.widgets.map((w) => [w.id, w.pg ?? 0])).toEqual([["a", 1], ["b", 0]]);
+    expect(removePage(base, 0)).toBeNull();
+    const named = patchPage(del, 1, { name: "กราฟ", seconds: 5, transition: "none" });
+    expect(layoutPages(named)[1]).toEqual({ name: "กราฟ", seconds: 10, transition: "none" });
+    const swapped = movePage(named, 1, 0);
+    expect(layoutPages(swapped).map((p) => p.name)).toEqual(["กราฟ", "หน้า 1"]);
+    expect(swapped.widgets.map((w) => [w.id, w.pg ?? 0])).toEqual([["a", 0], ["b", 1]]);
+    const off = setRotate(swapped, false);
+    expect(off.rotate).toBe(false);
+    expect(setRotate(off, true).rotate).toBeUndefined();
+  });
+  it("ย้ายไปหน้าที่ตำแหน่งเดิมไม่ว่าง → ที่ว่างแรก · เต็ม = null · ครบ 10 หน้า = เพิ่มไม่ได้", () => {
+    const l = cleanLayout({ pages: [{ name: "1" }, { name: "2" }], widgets: [k("a", 0, 0), k("b", 0, 1)] });
+    expect(pageWidgets(moveWidgetToPage(l, "a", 1)!, 1).find((w) => w.id === "a")).toMatchObject({ x: 3, y: 0 });
+    const full = cleanLayout({ pages: [{ name: "1" }, { name: "2" }], widgets: [k("a", 0, 0), { id: "big", type: "list", x: 0, y: 0, w: 16, h: 9, pg: 1 }] });
+    expect(moveWidgetToPage(full, "a", 1)).toBeNull();
+    let many = cleanLayout({ widgets: [] });
+    for (let i = 0; i < 20; i++) many = addPage(many) ?? many;
+    expect(layoutPages(many).length).toBe(10);
+    expect(addPage(many)).toBeNull();
   });
 });
