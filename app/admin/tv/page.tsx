@@ -28,7 +28,7 @@ import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, activeUrgent, urgentAnimOf, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, urgentState, activeUrgent, urgentAnimOf, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
