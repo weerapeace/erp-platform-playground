@@ -7,6 +7,7 @@ import { tr } from "@/lib/lang";   // ข้อความระบบ 2 ภา
 import { autoLayoutKey, getLayoutPref, prefetchLayoutPrefs, setLayoutPref, syncLayoutPrefs } from "@/lib/modal-layout-pref";
 import { useEscLayer } from "./esc-layer";
 import { MinimizedModalBar, useMinimizedSlot } from "./minimized";
+import { DrawerTabs, type DrawerTabDef } from "./drawer-parts";
 
 // ตั้งขนาดป๊อปตามที่จำไว้ "ก่อนวาดจอ" (ไม่กระพริบ) — ฝั่ง server ไม่มีจอ ใช้ useEffect แทน
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -240,6 +241,16 @@ export interface DrawerProps {
    * (ลิ้นชักคำสั่งพิเศษ สเปก 1.4 · 2026-12-06) · ลูกต้องใส่ h-full + overflow-y-auto เอง
    */
   bodyFlush?: boolean;
+  /** บรรทัดเล็กเหนือชื่อ เช่น "SUP-0142 · ร้านค้า" (กรอบสำเร็จรูป สเปกการเงิน 0.1 · 2026-12-08) */
+  subtitle?: React.ReactNode;
+  /** ป้ายใต้ชื่อ เช่น สถานะ / บริษัท */
+  badges?: React.ReactNode;
+  /** แท็บใต้หัว (มีตัวเลขได้) — ต้องส่ง activeTab + onTabChange · เนื้อหาแต่ละแท็บหน้าที่เรียกสลับเอง */
+  tabs?: DrawerTabDef[];
+  activeTab?: string;
+  onTabChange?: (key: string) => void;
+  /** [กว้างปกติ, กว้างตอนกดขยาย] px เช่น [540, 860] · ไม่ส่ง = ขยาย 80% ของจอ (แบบเดิม) */
+  expandWidths?: [number, number];
 }
 
 // ---- Size map ----
@@ -946,6 +957,12 @@ export function Drawer({
   nav,
   expandable = true,
   bodyFlush = false,
+  subtitle,
+  badges,
+  tabs,
+  activeTab,
+  onTabChange,
+  expandWidths,
 }: DrawerProps) {
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -956,7 +973,7 @@ export function Drawer({
 
   // F22: resizable width — ลากขอบซ้าย · จำต่อคน ต่อ drawer (lib/modal-layout-pref เดียวกับ ERPModal)
   // ไม่ส่ง storageKey = จำต่อหน้า+ขนาด (หัว drawer มักเป็นชื่อรายการ เลยไม่ใช้ตั้งชื่อ) · ดับเบิลคลิกขอบ = คืนความกว้างเดิม
-  const defaultW = defaultWidth ?? (size === "sm" ? 360 : size === "lg" ? 560 : size === "xl" ? 760 : 440);
+  const defaultW = defaultWidth ?? expandWidths?.[0] ?? (size === "sm" ? 360 : size === "lg" ? 560 : size === "xl" ? 760 : 440);
   const [width, setWidth] = useState(defaultW);
   const widthRef = useRef(width);
   widthRef.current = width;
@@ -1041,7 +1058,7 @@ export function Drawer({
       {/* Drawer panel (from right) — F22: resizable width */}
       <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} data-tm-pop="drawer"
         className="relative ml-auto flex flex-col bg-white shadow-2xl h-full outline-none"
-        style={{ width: expanded ? "80vw" : width, maxWidth: "100vw" }}>
+        style={{ width: expanded ? (expandWidths ? expandWidths[1] : "80vw") : width, maxWidth: "100vw" }}>
         {/* F22: resize handle (ขอบซ้าย) */}
         <div
           onMouseDown={(e) => {
@@ -1064,10 +1081,12 @@ export function Drawer({
         />
 
         {/* Header — มือถือ (< sm) ขอบแคบ + ชื่อยาวตัดบรรทัดเดียว (เจ้าของขอ 2026-11-12 "drawer เป็น phone responsive") */}
-        <div data-tm-pop-head="" className="flex items-start justify-between px-3 pt-3 pb-2 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100">
+        <div data-tm-pop-head="" className={`flex items-start justify-between px-3 pt-3 pb-2 sm:px-6 sm:pt-5 sm:pb-4 ${tabs && tabs.length > 0 && onTabChange ? "sm:pb-2" : "border-b border-slate-100"}`}>
           <div className="min-w-0">
+            {subtitle && <div className="text-xs text-slate-500 truncate">{subtitle}</div>}
             <h2 className="text-base font-semibold text-slate-900 truncate sm:whitespace-normal">{title}</h2>
             {description && <p className="text-sm text-slate-500 mt-0.5">{description}</p>}
+            {badges && <div className="mt-1 flex flex-wrap items-center gap-1.5">{badges}</div>}
           </div>
           <div className="ml-2 sm:ml-4 flex-shrink-0 flex items-center gap-1">
             {headerActions?.()}
@@ -1075,7 +1094,7 @@ export function Drawer({
             {expandable && (
               <button type="button" onClick={() => setExpanded((v) => !v)}
                 className="hidden sm:inline-flex p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-                title={expanded ? tr("ย่อกลับ", "Restore width") : tr("ขยายเต็ม (80% ของจอ)", "Expand (80% of screen)")}
+                title={expanded ? tr("ย่อกลับ", "Restore width") : (expandWidths ? tr(`ขยาย (${expandWidths[1]}px)`, `Expand (${expandWidths[1]}px)`) : tr("ขยายเต็ม (80% ของจอ)", "Expand (80% of screen)"))}
                 aria-label={expanded ? tr("ย่อกลับ", "Restore width") : tr("ขยายเต็ม", "Expand")}>
                 {expanded ? <IconShrink /> : <IconExpand />}
               </button>
@@ -1090,6 +1109,12 @@ export function Drawer({
             </button>
           </div>
         </div>
+
+        {tabs && tabs.length > 0 && onTabChange && (
+          <div className="px-1 sm:px-3 border-b border-slate-100">
+            <DrawerTabs tabs={tabs} active={activeTab ?? tabs[0].key} onChange={onTabChange} />
+          </div>
+        )}
 
         {/* Body — แถบเลื่อนอยู่ขอบนอก ไม่ดันเนื้อหาไปมา (scrollbar-gutter) */}
         {bodyFlush ? <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
@@ -1299,4 +1324,4 @@ export function ApprovalDialog({
 
 // แผ่นเลื่อนจากล่าง (มือถือ) — ไฟล์แยก ไม่ให้ index ใหญ่ขึ้น
 export { BottomSheet } from "./bottom-sheet";
-export { DrawerSection, DrawerRow } from "./drawer-parts";
+export { DrawerSection, DrawerRow, DrawerTabs, DrawerFooterBar, type DrawerTabDef } from "./drawer-parts";

@@ -52,6 +52,7 @@ import { ProductDriveFiles } from "@/components/product-drive-files";
 import { FieldCreatorModal } from "@/components/field-creator";
 import { LayoutEditorModal } from "@/components/layout-editor";
 import { RelationMany2Many, RelationOne2Many, MasterDetailRelation } from "@/components/relation-multi";
+import { Related360Grid, useRelated360Count } from "./related-360";   // 🧩 แท็บ "ข้อมูลที่เกี่ยวข้อง (360)" + ตัวเลข
 import { ImportWizard } from "@/components/import-wizard";
 import { buildImportSchemaFromRegistry } from "@/lib/import";
 import { useToast } from "@/components/toast";
@@ -1434,6 +1435,17 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
     }).catch(() => {});
     return () => { alive = false; };
   }, [config.moduleKey]);
+  // ตัดอันที่ตั้งเป็น one2many field ไว้แล้วในโมดูลนี้ (กันซ้ำ เช่น Parent SKU → SKUs)
+  const rels360 = useMemo(() => {
+    const explicit = new Set(
+      effectiveFields.filter((f) => f.type === "one2many").map((f) => {
+        const rc = (f.relationConfig ?? {}) as Record<string, unknown>;
+        return `${rc.target_module_key ?? rc.target_table}|${rc.target_fk_column}`;
+      }),
+    );
+    return reverseRels.filter((rr) => !explicit.has(`${rr.source_module_key}|${rr.fk_column}`));
+  }, [reverseRels, effectiveFields]);
+  const related360Count = useRelated360Count(rels360, editingId ? String(editingId) : null, modalOpen && drawerMode === "view");
 
   // F11B: Studio v1 (drag-drop layout builder)
   const [studioOpen, setStudioOpen] = useState(false);
@@ -3217,6 +3229,9 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   // (ผู้ใช้กดมาจาก context ที่ดูได้อยู่แล้ว · เปิดได้ทุกโมดูลโดยไม่ต้องตั้ง permission รายโมดูล)
   if (!canView && !embedded) return <Wrap><AccessDenied /></Wrap>;
 
+  // 🧩 แท็บ 360 ถูกวางในแถบแท็บของหน้าดูแล้วหรือยัง (ตั้งระหว่าง render ส่วนเนื้อหา → ก้อนสำรองท้ายหน้าเช็กค่านี้ · JSX ประเมินตามลำดับ)
+  let related360InTab = false;
+
   return (
     <TabPrefScope.Provider value={config.moduleKey ?? config.tableId ?? null}>
     <Wrap>
@@ -3438,7 +3453,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
         headerActions={config.moduleKey && canEdit && drawerMode === "view" && !isPhone ? () => (
           <button type="button" onClick={() => setStudioOpen(true)}
             title={tr("ออกแบบฟิลด์/ฟอร์มของโมดูลนี้ (เพิ่ม/แก้/ซ่อนฟิลด์ · แอดมิน)", "Design this module's fields/form (add/edit/hide · admin)")}
-            className="h-8 px-2.5 text-xs font-medium rounded-md border border-orange-200 text-orange-600 hover:bg-orange-50 inline-flex items-center gap-1 whitespace-nowrap">{tr("🎨 ออกแบบฟิลด์", "🎨 Field designer")}</button>
+            className="h-8 px-2.5 text-xs font-medium rounded-md border border-orange-200 text-orange-600 hover:bg-orange-50 inline-flex items-center gap-1 whitespace-nowrap"><Icon name="palette" size={14} />{tr("ออกแบบฟิลด์", "Field designer")}</button>
         ) : undefined}
         title={
           drawerMode === "view"
@@ -3457,9 +3472,9 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <div className="mr-auto flex items-center gap-1">
                     {/* 📱 มือถือ: ปุ่มลูกศรสี่เหลี่ยม 44px กดง่าย (ไม่มีคำ) */}
                     <button onClick={() => go(-1)} disabled={idx <= 0} aria-label={tr("รายการก่อนหน้า", "Previous record")}
-                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการก่อนหน้า (ปุ่ม ←)", "Previous record (←)")}>{isPhone ? "◀" : tr("◀ ก่อนหน้า", "◀ Previous")}</button>
+                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการก่อนหน้า (ปุ่ม ←)", "Previous record (←)")}>{isPhone ? <Icon name="chevron-right" size={18} className="rotate-180" /> : <><Icon name="chevron-right" size={16} className="mr-1 rotate-180" />{tr("ก่อนหน้า", "Previous")}</>}</button>
                     <button onClick={() => go(1)} disabled={idx < 0 || idx >= list.length - 1} aria-label={tr("รายการถัดไป", "Next record")}
-                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการถัดไป (ปุ่ม →)", "Next record (→)")}>{isPhone ? "▶" : tr("ถัดไป ▶", "Next ▶")}</button>
+                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการถัดไป (ปุ่ม →)", "Next record (→)")}>{isPhone ? <Icon name="chevron-right" size={18} /> : <>{tr("ถัดไป", "Next")}<Icon name="chevron-right" size={16} className="ml-1" /></>}</button>
                     {idx >= 0 && <span className="text-xs text-slate-400 ml-1">{idx + 1}/{list.length}</span>}
                   </div>
                 );
@@ -3473,7 +3488,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   <Popover align="left" panelClassName="w-56 p-1"
                     trigger={(toggle, open) => (
                       <button type="button" onClick={toggle} aria-label={tr("คำสั่งเพิ่มเติม", "More actions")} title={tr("คำสั่งเพิ่มเติม", "More actions")}
-                        className={`h-11 w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 text-lg leading-none text-slate-600 ${open ? "bg-slate-100" : "hover:bg-slate-50"}`}>⋯</button>
+                        className={`h-11 w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 text-lg leading-none text-slate-600 ${open ? "bg-slate-100" : "hover:bg-slate-50"}`}><Icon name="dots-vertical" size={18} /></button>
                     )}>
                     {(close) => (
                       <div className="text-sm">
@@ -3485,11 +3500,11 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                         ))}
                         {canDuplicate && (
                           <button type="button" onClick={() => { close(); startDuplicate(); }}
-                            className="w-full text-left px-3 py-2.5 rounded-md text-slate-700 hover:bg-slate-50">{tr("⧉ ทำสำเนา", "⧉ Duplicate")}</button>
+                            className="w-full text-left px-3 py-2.5 rounded-md text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
                         )}
                         {canDel && (
                           <button type="button" onClick={() => { close(); openDelete({ ...form, id: editingId }); }}
-                            className="w-full text-left px-3 py-2.5 rounded-md text-rose-600 hover:bg-rose-50">{tr("🗑 ลบ (กู้คืนได้)", "🗑 Delete (restorable)")}</button>
+                            className="w-full text-left px-3 py-2.5 rounded-md text-rose-600 hover:bg-rose-50 inline-flex items-center gap-2"><Icon name="trash" size={16} />{tr("ลบ (กู้คืนได้)", "Delete (restorable)")}</button>
                         )}
                       </div>
                     )}
@@ -3506,11 +3521,11 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 ))}
               {editingId && canDuplicate && !isPhone && (
                 <button onClick={startDuplicate} title={tr("สร้างรายการใหม่จากรายการนี้ (รหัสเว้นว่างให้ใส่ใหม่)", "Create a new record from this one (code left blank)")}
-                  className="h-9 px-3 text-sm border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1">{tr("⧉ ทำสำเนา", "⧉ Duplicate")}</button>
+                  className="h-9 px-3 text-sm border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
               )}
               {editingId && canEdit && !config.hideActiveStatus && !isPhone && (
                 <button onClick={() => openDelete({ ...form, id: editingId })} title={tr("ลบ (เก็บในถังขยะ · กู้คืนได้)", "Delete (goes to trash · restorable)")}
-                  className="h-9 px-3 text-sm border border-rose-300 text-rose-600 rounded-lg hover:bg-rose-50 inline-flex items-center gap-1.5">{tr("🗑 ลบ", "🗑 Delete")}</button>
+                  className="h-9 px-3 text-sm border border-rose-300 text-rose-600 rounded-lg hover:bg-rose-50 inline-flex items-center gap-1.5"><Icon name="trash" size={16} />{tr("ลบ", "Delete")}</button>
               )}
               {/* 📱 มือถือ: ไม่มีปุ่ม "ปิด" (ใช้ ✕ มุมบน) · ปุ่มแก้ไขกว้างเต็มที่เหลือ สูง 44px */}
               {!isPhone && (
@@ -3522,7 +3537,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   className={`${isPhone ? "h-11 flex-1 justify-center" : "h-9"} px-4 text-sm rounded-lg inline-flex items-center gap-1.5 ${footerSave.has
                     ? "border border-slate-200 text-slate-700 hover:bg-slate-50"
                     : "bg-blue-600 text-white hover:bg-blue-700"}`}>
-                  ✎ {tr("แก้ไข", "Edit")}
+                  <Icon name="pencil" size={16} />{tr("แก้ไข", "Edit")}
                 </button>
               )}
               {/* 💾 บันทึกของแท็บที่เปิดอยู่ (เช่น 🛍 เว็บไซต์) — ปุ่มหลักตัวขวาสุดเมื่อมี */}
@@ -3824,7 +3839,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
           // ปุ่มลบรูป (เฉพาะตอนดู + มีสิทธิ์แก้ + มีรูป) — โผล่ตอน hover
           const coverDeleteBtn = (coverKey && drawerMode === "view" && canEdit) ? (
             <button type="button" onClick={() => setCoverDeleteOpen(true)} title={tr("ลบรูป (ย้ายไปถังขยะ R2)", "Delete image (moved to R2 trash)")}
-              className="absolute top-2 right-2 z-10 h-8 w-8 flex items-center justify-center rounded-lg bg-white/90 border border-slate-200 text-rose-500 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:bg-rose-50 hover:border-rose-300">🗑</button>
+              className="absolute top-2 right-2 z-10 h-8 w-8 flex items-center justify-center rounded-lg bg-white/90 border border-slate-200 text-rose-500 shadow-sm opacity-0 group-hover:opacity-100 transition-opacity hover:bg-rose-50 hover:border-rose-300"><Icon name="trash" size={16} /></button>
           ) : null;
           // layout=gallery (เช่น Parent SKU) → ย้าย "รูปสินค้า" + Description ขึ้นคอลัมน์ซ้ายให้เห็นเด่น (ไม่ต้องเลื่อนหา)
           const galleryLeft = config.mediaGallery?.layout === "gallery";
@@ -3874,6 +3889,12 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
               onNextIncomplete={isRest && navRowsRef.current.length > 1 ? () => void nextIncompleteInMode() : undefined}
               scanning={modeScanning} />
           ) : null;
+          // 🧩 แท็บ "ข้อมูลที่เกี่ยวข้อง (360)" (มีตัวเลข) — เฉพาะหน้าดูที่มีแถบแท็บของช่องข้อมูล · ไม่เข้าเงื่อนไข = ก้อนสำรองท้ายหน้า
+          related360InTab = drawerMode === "view" && !!editingId && rels360.length > 0 && !modePanelEl && visibleFields.length > 0;
+          const relatedTab: BoundTab | undefined = related360InTab ? {
+            key: "__related360", label: tr("ข้อมูลที่เกี่ยวข้อง (360)", "Related records (360)"), icon: "i:hierarchy-2",
+            count: related360Count, node: <Related360Grid rels={rels360} recordId={String(editingId)} />,
+          } : undefined;
 
           // กลุ่ม B: ถ้าจัด Layout ไว้ "และไม่มีรูปปก" → รูป/field เต็มกว้างตาม Layout
           // (โมดูลที่มีรูปปก เช่น Parent SKU/SKU → ใช้เลย์เอาต์ "รูปซ้าย" ด้านล่างเสมอ)
@@ -3901,7 +3922,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
-                  ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} />)
+                  ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} relatedTab={relatedTab} sectionMode={config.formLayout === "sections"} />)
                   : <FormSections fields={visibleFields} renderField={renderField} layout={registryLayout} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} sectionAction={sectionAction} />}
               </div>
             );
@@ -3920,7 +3941,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 {aiDraftEl}
                 {createHeaderEl}
                 {drawerMode === "view"
-                  ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} />)
+                  ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} relatedTab={relatedTab} sectionMode={config.formLayout === "sections"} />)
                   : <FormSections fields={visibleFields} renderField={renderField} layout={registryLayout} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} sectionAction={sectionAction} />}
               </div>
             );
@@ -4106,7 +4127,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                 {createHeaderEl}
                 {visibleFields.length > 0 ? (
                   drawerMode === "view"
-                    ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} />)
+                    ? (modePanelEl ?? <DetailSections fields={visibleFields} renderValue={renderDetailValue} layout={registryLayout} values={form} extraTabs={boundExtraTabs} relatedTab={relatedTab} sectionMode={config.formLayout === "sections"} />)
                     : <FormSections fields={visibleFields} renderField={renderField} layout={registryLayout} extraTabs={boundExtraTabs} sectionMode={config.formLayout === "sections"} sectionAction={sectionAction} />
                 ) : (
                   <div className="text-sm text-slate-300 py-8 text-center">{tr("ไม่มีข้อมูลเพิ่มเติม", "No extra details")}</div>
@@ -4117,36 +4138,13 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
         })()}
         </>)}
 
-        {/* reverse one2many อัตโนมัติ — รายการจากโมดูลอื่นที่ชี้กลับมาหาระเบียนนี้ (ของกลาง) */}
-        {drawerMode === "view" && editingId && (() => {
-          // ตัดอันที่ตั้งเป็น one2many field ไว้แล้วในโมดูลนี้ (กันซ้ำ เช่น Parent SKU → SKUs)
-          const explicit = new Set(
-            effectiveFields.filter((f) => f.type === "one2many").map((f) => {
-              const rc = (f.relationConfig ?? {}) as Record<string, unknown>;
-              return `${rc.target_module_key ?? rc.target_table}|${rc.target_fk_column}`;
-            }),
-          );
-          const rels = reverseRels.filter((rr) => !explicit.has(`${rr.source_module_key}|${rr.fk_column}`));
-          if (rels.length === 0) return null;
-          return (
-            <div className="mt-6 pt-4 border-t border-slate-100 space-y-4">
-              <div className="text-sm font-semibold text-slate-700">{tr("🧩 ข้อมูลที่เกี่ยวข้อง (360)", "🧩 Related records (360)")}</div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {rels.map((rr) => (
-                  <div key={`${rr.source_module_key}|${rr.fk_column}`} className="border border-slate-150 rounded-lg p-3 bg-slate-50/40">
-                    <RelationOne2Many recordId={editingId} title={rr.source_label} config={{
-                      target_module_key: rr.source_module_key,
-                      target_fk_column: rr.fk_column,
-                      list_title_field: rr.label_field,
-                      list_image_field: rr.image_field ?? undefined,
-                      list_sub_fields: rr.sub_fields,
-                    }} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
+        {/* reverse one2many อัตโนมัติ (ของกลาง) — ปกติอยู่ในแท็บ "ข้อมูลที่เกี่ยวข้อง (360)" · ตรงนี้ = สำรองเมื่อหน้านั้นไม่มีแถบแท็บ (หน้าดูเฉพาะโมดูล / โหมดลงรายละเอียด / ไม่มีช่อง) */}
+        {drawerMode === "view" && editingId && !related360InTab && rels360.length > 0 && (
+          <div className="mt-6 pt-4 border-t border-slate-100 space-y-4">
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-700"><Icon name="hierarchy-2" size={16} />{tr("ข้อมูลที่เกี่ยวข้อง (360)", "Related records (360)")}{related360Count != null && <span className="rounded-full bg-slate-100 px-1.5 text-[11px] font-medium tabular-nums text-slate-500">{related360Count}</span>}</div>
+            <Related360Grid rels={rels360} recordId={String(editingId)} />
+          </div>
+        )}
 
         {/* recordSections — section พิเศษต่อโมดูล (ของกลาง) เช่น ตารางร้านที่จำหน่ายในหน้า SKU */}
         {drawerMode === "view" && editingId && config.recordSections?.map((s) => (
@@ -4866,6 +4864,7 @@ function LayoutTabs({
                 o.t.key === active ? "border-orange-500 text-orange-600 font-medium" : "border-transparent text-slate-500 hover:text-slate-700"
               }`}>
               {sectionIconNode(o.t.icon)}<span>{o.t.label}</span>
+              {o.kind === "extra" && o.t.count != null && <TabCount n={o.t.count} on={o.t.key === active} />}
             </button>
           ))}
         </ScrollTabs>
@@ -4962,7 +4961,7 @@ export function requestFormTab(scope: string | null, key: string): void {
   gotoFormTab(scope, key);
 }
 // แท็บพิเศษที่ผูก ctx แล้ว (พร้อม node) — ใช้ส่งเข้า LayoutTabs
-type BoundTab ={ key: string; label: string; icon?: string; node: React.ReactNode; inTab?: string; after?: string };
+type BoundTab ={ key: string; label: string; icon?: string; node: React.ReactNode; inTab?: string; after?: string; /** ป้ายตัวเลขท้ายชื่อแท็บ (null/undefined = ไม่โชว์) */ count?: number | null };
 // แท็บว่างใน layout ที่จำตำแหน่ง/ซ่อน ของแท็บพิเศษ (ตั้งในตัวออกแบบหน้า) — key "x:<key>"
 const isExtraLayoutTab = (t: { key: string; extra?: boolean }) => !!t.extra || t.key.startsWith("x:");
 const extraKeyOf = (t: { key: string }) => t.key.replace(/^x:/, "");
@@ -5039,11 +5038,13 @@ function FormSections({
 // ============================================================
 
 function SectionTabBar({
-  grouped, active, onSelect,
+  grouped, active, onSelect, extra,
 }: {
   grouped: [string, FieldDef[]][];
   active: string;
   onSelect: (k: string) => void;
+  /** แท็บพิเศษต่อท้าย (เช่น ข้อมูลที่เกี่ยวข้อง 360) */
+  extra?: BoundTab;
 }) {
   return (
     <ScrollTabs activeKey={active} className="border-b border-slate-200">
@@ -5068,8 +5069,21 @@ function SectionTabBar({
           </button>
         );
       })}
+      {extra && (
+        <button key={extra.key} data-tab-key={extra.key} type="button" onClick={() => onSelect(extra.key)}
+          className={`flex items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap border-b-2 transition-colors ${
+            extra.key === active ? "border-orange-500 text-orange-600 font-medium" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+          {sectionIconNode(extra.icon)}<span>{extra.label}</span>
+          {extra.count != null && <TabCount n={extra.count} on={extra.key === active} />}
+        </button>
+      )}
     </ScrollTabs>
   );
+}
+
+/** ป้ายตัวเลขบนแท็บ (แท็บที่เลือก = พื้นส้ม) */
+function TabCount({ n, on }: { n: number; on: boolean }) {
+  return <span className={`min-w-[18px] rounded-full px-1.5 text-center text-[11px] font-medium leading-[18px] tabular-nums ${on ? "bg-orange-500 text-white" : "bg-slate-100 text-slate-500"}`}>{n}</span>;
 }
 
 // ============================================================
@@ -5123,13 +5137,15 @@ function CompletenessBar({ fields, values }: { fields: FieldDef[]; values: Recor
 }
 
 function DetailSections({
-  fields, renderValue, layout, values, extraTabs, sectionMode,
+  fields, renderValue, layout, values, extraTabs, sectionMode, relatedTab,
 }: {
   fields: FieldDef[];
   renderValue: (f: FieldDef) => React.ReactNode;
   layout?: FormLayout;
   values?: Record<string, unknown>;
   extraTabs?: BoundTab[];
+  /** แท็บ "ข้อมูลที่เกี่ยวข้อง (360)" — ต่อท้ายแถบแท็บ (แบบหัวข้อเรียงลง = ต่อท้ายเป็นหัวข้อ) */
+  relatedTab?: BoundTab;
   /** true = แสดงทุกกลุ่มเรียงลงมาเป็นหัวข้อ (หน้าเดียว เลื่อนดู) แทนแท็บ — ให้ตรงกับหน้าแก้ไข */
   sectionMode?: boolean;
 }) {
@@ -5139,8 +5155,8 @@ function DetailSections({
   [byGroup]);
   const [activeTab, setActiveTab] = useState<string>(grouped[0]?.[0] ?? "");
   useEffect(() => {
-    if (grouped.length > 0 && !grouped.some(([k]) => k === activeTab)) setActiveTab(grouped[0][0]);
-  }, [grouped, activeTab]);
+    if (grouped.length > 0 && !grouped.some(([k]) => k === activeTab) && activeTab !== relatedTab?.key) setActiveTab(grouped[0][0]);
+  }, [grouped, activeTab, relatedTab?.key]);
 
   // dl grid ตามจำนวน column
   const renderDl = (fs: FieldDef[], cols: number) => (
@@ -5168,7 +5184,7 @@ function DetailSections({
     return (
       <div className="space-y-4">
         {values && <CompletenessBar fields={fields} values={values} />}
-        <LayoutTabs layout={layout} byGroup={byGroup} extraTabs={extraTabs} renderGrid={renderDl} />
+        <LayoutTabs layout={layout} byGroup={byGroup} extraTabs={relatedTab ? [...(extraTabs ?? []), relatedTab] : extraTabs} renderGrid={renderDl} />
       </div>
     );
   }
@@ -5191,20 +5207,31 @@ function DetailSections({
               </section>
             );
           })}
+          {relatedTab && (
+            <section>
+              <div className="flex items-center gap-1.5 pb-2 mb-3 border-b border-slate-100">
+                {sectionIconNode(relatedTab.icon)}
+                <span className="text-sm font-semibold text-slate-700">{relatedTab.label}</span>
+                {relatedTab.count != null && <TabCount n={relatedTab.count} on={false} />}
+              </div>
+              {relatedTab.node}
+            </section>
+          )}
         </div>
       </div>
     );
   }
 
   // fallback (เดิม)
-  const single = grouped.length <= 1;
+  const single = grouped.length <= 1 && !relatedTab;
+  const onRelated = !!relatedTab && (activeTab === relatedTab.key || grouped.length === 0);
   const current = grouped.find(([k]) => k === activeTab) ?? grouped[0];
   return (
     <div className="space-y-4">
       {values && <CompletenessBar fields={fields} values={values} />}
       <div>
-        {!single && <SectionTabBar grouped={grouped} active={activeTab} onSelect={setActiveTab} />}
-        {current && <div className="pt-4">{renderDl(current[1], 2)}</div>}
+        {!single && <SectionTabBar grouped={grouped} active={activeTab} onSelect={setActiveTab} extra={relatedTab} />}
+        {onRelated ? <div className="pt-4">{relatedTab!.node}</div> : current && <div className="pt-4">{renderDl(current[1], 2)}</div>}
       </div>
     </div>
   );

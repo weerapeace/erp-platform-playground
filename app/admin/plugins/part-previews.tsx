@@ -8,7 +8,8 @@ import { EmptyState } from "@/components/state-views";
 import type { MiniLayout } from "@/components/mini-table/layout-switch";
 import { TextStyleControl } from "@/components/text-style-control";
 import { applyListPrefix, textStyleCss, type TextStyle } from "@/lib/text-style";
-import { Drawer, DrawerSection, DrawerRow } from "@/components/modal";
+import { Drawer, DrawerSection, DrawerRow, DrawerFooterBar, ConfirmDialog } from "@/components/modal";
+import { DrawerRelated360, related360Count, type Related360Group } from "@/components/modal/drawer-related-360";
 import { MiniTable } from "@/components/mini-table";
 import { PlatformIcon } from "@/components/platform-icon";
 import { ListDetailLayout, ListDetailBody, ListDetailFooter, ldItem } from "@/components/list-detail-layout";
@@ -91,6 +92,7 @@ function DrawerStandardPreview() {
     <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
       <button type="button" onClick={() => setOpen("1")} className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50">เปิดลิ้นชักตัวอย่าง</button>
       <p className="mt-1.5 text-xs text-slate-500">ลองลากขอบซ้าย (400px – 80% จอ) · ปุ่มขยาย · ▲▼ หรือลูกศร ↑↓ · Esc / X / กดนอกเพื่อปิด</p>
+      <DrawerFramePreview />
       {cur && (
         <Drawer open onClose={() => setOpen(null)} title={cur.no} storageKey="admin-plugins-drawer-demo"
           nav={{ ids: DEMO_ORDERS.map((o) => o.id), id: cur.id, onNavigate: setOpen }}
@@ -110,6 +112,62 @@ function DrawerStandardPreview() {
           </DrawerSection>
         </Drawer>
       )}
+    </div>
+  );
+}
+
+/** กรอบ drawer สำเร็จรูป (สเปกการเงิน 0.1/9.1) — หัว+ป้าย · แท็บมีตัวเลข · 360 สลับ ตาราง/รูปภาพ · แถบล่างครบชุด · ขยาย 540/860 */
+const DEMO_CREDITORS = [
+  { id: "c1", code: "SUP-0142", name: "ร้านกวางโจว ซิปเปอร์", type: "ร้านค้า (PO จีน)", total: 184320, bills: 12, overdue: 42100, days: 12 },
+  { id: "c2", code: "LOAN-0009", name: "เงินกู้ธนาคาร A", type: "งวดเงินกู้", total: 62500, bills: 1, overdue: 0, days: 0 },
+  { id: "c3", code: "PAY-1225", name: "เงินเดือน (สิ้นเดือน)", type: "เงินเดือน", total: 486000, bills: 3, overdue: 0, days: 0 },
+];
+type DemoPo = { id: string; no: string; item: string; cny: number };
+const DEMO_POS: DemoPo[] = [
+  { id: "p1", no: "PO-6912", item: "ซิป YKK #5", cny: 4000 },
+  { id: "p2", no: "PO-6898", item: "หัวซิปทอง", cny: 5150 },
+  { id: "p3", no: "PO-6871", item: "หางซิป #5", cny: 2380 },
+];
+function DrawerFramePreview() {
+  const [open, setOpen] = useState<string | null>(null);
+  const [tab, setTab] = useState("main");
+  const [askDel, setAskDel] = useState(false);
+  const idx = DEMO_CREDITORS.findIndex((c) => c.id === open);
+  const cur = DEMO_CREDITORS[idx];
+  const groups: Related360Group<DemoPo>[] = [{
+    key: "po", label: "ใบสั่งซื้อ (PO)", rows: DEMO_POS, rowKey: (r) => r.id, titleOf: (r) => r.no, imageOf: () => null,
+    columns: [
+      { key: "no", header: "เลขที่", width: "6rem", cell: (r) => <span className="font-mono text-xs">{r.no}</span> },
+      { key: "item", header: "สินค้า", width: "minmax(6rem,1fr)", cell: (r) => r.item },
+      { key: "cny", header: "ยอด", width: "5rem", align: "right", cell: (r) => <span className="tabular-nums">¥{r.cny.toLocaleString()}</span> },
+    ],
+  }];
+  const go = (d: number) => { const n = DEMO_CREDITORS[idx + d]; if (n) setOpen(n.id); };
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-3">
+      <button type="button" onClick={() => { setTab("main"); setOpen("c1"); }} className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50">เปิดกรอบสำเร็จรูป (เจ้าหนี้ตัวอย่าง)</button>
+      <p className="mt-1.5 text-xs text-slate-500">หัว+ป้าย · แท็บมีตัวเลข · แท็บ 360 สลับ ตาราง/รูปภาพ · ปุ่มขยาย 540 ↔ 860px · แถบล่าง ก่อนหน้า/ถัดไป/ทำสำเนา/ลบ/ปิด/แก้ไข</p>
+      {cur && (
+        <Drawer open onClose={() => setOpen(null)} title={cur.name} subtitle={`${cur.code} · ${cur.type}`} storageKey="admin-plugins-drawer-frame"
+          expandWidths={[540, 860]}
+          badges={<>{cur.overdue > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">เลยกำหนด {cur.days} วัน</span>}<span className="rounded-full bg-orange-50 px-2 py-0.5 text-[11px] text-orange-800">ISG Trading</span></>}
+          tabs={[{ key: "main", label: "ข้อมูลหลัก" }, { key: "list", label: "รายการ", count: cur.bills }, { key: "related", label: "ข้อมูลที่เกี่ยวข้อง (360)", count: related360Count(groups) }]}
+          activeTab={tab} onTabChange={setTab}
+          footer={<DrawerFooterBar nav={{ index: idx, total: DEMO_CREDITORS.length, onPrev: () => go(-1), onNext: () => go(1) }}
+            onDuplicate={() => {}} onDelete={() => setAskDel(true)} onClose={() => setOpen(null)} onEdit={() => {}} />}>
+          {tab === "main" && (
+            <DrawerSection title="สรุป">
+              <DrawerRow label="ยอดรวม" value={`฿${cur.total.toLocaleString()}`} strong />
+              <DrawerRow label="จำนวนใบ" value={cur.bills} />
+              <DrawerRow label="เลยกำหนด" value={`฿${cur.overdue.toLocaleString()}`} tone={cur.overdue > 0 ? "bad" : undefined} hint={cur.overdue > 0 ? `นานสุด ${cur.days} วัน` : undefined} />
+            </DrawerSection>
+          )}
+          {tab === "list" && <p className="py-6 text-center text-sm text-slate-400">รายการรายใบ (หน้าที่เรียกใช้ใส่เอง)</p>}
+          {tab === "related" && <DrawerRelated360 groups={groups} storageKey="admin-plugins-demo" />}
+        </Drawer>
+      )}
+      <ConfirmDialog open={askDel} onClose={() => setAskDel(false)} title="ลบ (ตัวอย่าง)" message="หน้าจริงต้องเปิดกล่องยืนยันแบบนี้ก่อนลบ (ลบแบบเก็บไว้ก่อน + บันทึกประวัติ)"
+        confirmText="เข้าใจแล้ว" cancelText="ปิด" variant="danger" onConfirm={() => setAskDel(false)} />
     </div>
   );
 }

@@ -11,6 +11,10 @@
 //   </Drawer>
 
 import type { ReactNode } from "react";
+import { Icon } from "@/components/icon";
+import { Popover } from "@/components/popover";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { tr } from "@/lib/lang";
 
 export function DrawerSection({ title, right, children, className = "", tone = "plain" }: {
   title?: ReactNode;
@@ -54,5 +58,101 @@ export function DrawerRow({ label, value, hint, strong, tone }: {
       </div>
       <div className={`shrink-0 text-right tabular-nums ${color}`}>{value}</div>
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 🧩 กรอบ drawer สำเร็จรูป (สเปกการเงิน ข้อ 0.1 + 9.1 · เจ้าของเลือก 2026-12-08)
+//   ใช้กับ drawer ที่ "ไม่ได้ดึงจากตารางหลัก" (เจ้าหนี้ในกระแสเงินสด · หนี้ · ฯลฯ) ให้หน้าตาเดียวกับ drawer หน้าข้อมูลหลัก
+//   <Drawer title subtitle badges tabs activeTab onTabChange expandWidths={[540,860]}
+//           footer={<DrawerFooterBar nav={...} onDuplicate onDelete onClose onEdit />}>
+//     {tab === "related" ? <DrawerRelated360 (import จาก "@/components/modal/drawer-related-360") groups={...} storageKey="cashflow-creditor" /> : ...}
+//   </Drawer>
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** แท็บของ drawer — count = ป้ายตัวเลขท้ายชื่อ (null/undefined = ไม่โชว์) */
+export type DrawerTabDef = { key: string; label: string; count?: number | string | null; icon?: string | null; hidden?: boolean };
+
+/** แถวแท็บใต้หัว drawer (เลื่อนแนวนอนได้ · มือถือปัดได้ด้วย ScrollTabs กลาง) */
+export function DrawerTabs({ tabs, active, onChange }: { tabs: DrawerTabDef[]; active: string; onChange: (key: string) => void }) {
+  const items = tabs.filter((t) => !t.hidden).map((t) => ({ key: t.key, label: t.label, icon: t.icon ?? null, count: t.count ?? null }));
+  if (items.length === 0) return null;
+  return <ScrollTabs items={items} activeKey={active} onChange={onChange} ariaLabel={tr("แท็บข้อมูล", "Record tabs")} />;
+}
+
+const BTN = "inline-flex items-center gap-1.5 rounded-lg border text-sm disabled:opacity-40";
+const BTN_PC = `${BTN} h-9 px-3`;
+const BTN_PHONE = `${BTN} h-11 w-11 justify-center`;
+
+/**
+ * แถบล่างมาตรฐาน: ◀ ก่อนหน้า / ถัดไป ▶ (3/20) · ทำสำเนา · ลบ · ปิด · แก้ไข (ปุ่มส้ม)
+ * ไม่ส่ง handler ตัวไหน = ไม่มีปุ่มนั้น · มือถือ: ลูกศรสี่เหลี่ยม 44px + ทำสำเนา/ลบ อยู่ในปุ่ม ⋯ + ไม่มีปุ่มปิด (ใช้ ✕ ที่หัว) + แก้ไขกว้างเต็ม
+ * ลบ = ให้หน้าที่เรียกเปิด ConfirmDialog เอง (ลบแบบเก็บไว้ก่อน + audit log)
+ */
+export function DrawerFooterBar({
+  nav, onDuplicate, onDelete, onClose, onEdit, editLabel, deleteLabel, extra,
+}: {
+  /** index เริ่ม 0 · total = จำนวนในรายการที่เห็นอยู่ */
+  nav?: { index: number; total: number; onPrev: () => void; onNext: () => void };
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+  onClose?: () => void;
+  onEdit?: () => void;
+  editLabel?: string;
+  deleteLabel?: string;
+  /** ปุ่มเพิ่มเติมของหน้า (วางก่อนปุ่มทำสำเนา) */
+  extra?: ReactNode;
+}) {
+  const hasMore = !!onDuplicate || !!onDelete;
+  return (
+    <>
+      {nav && nav.total > 0 && (
+        <div className="mr-auto flex items-center gap-1">
+          <button type="button" onClick={nav.onPrev} disabled={nav.index <= 0} aria-label={tr("รายการก่อนหน้า", "Previous record")}
+            className={`${BTN_PHONE} border-slate-200 text-slate-600 hover:bg-slate-50 sm:hidden`}><Icon name="chevron-right" size={18} className="rotate-180" /></button>
+          <button type="button" onClick={nav.onNext} disabled={nav.index >= nav.total - 1} aria-label={tr("รายการถัดไป", "Next record")}
+            className={`${BTN_PHONE} border-slate-200 text-slate-600 hover:bg-slate-50 sm:hidden`}><Icon name="chevron-right" size={18} /></button>
+          <button type="button" onClick={nav.onPrev} disabled={nav.index <= 0} title={tr("รายการก่อนหน้า", "Previous record")}
+            className={`${BTN_PC} border-slate-200 text-slate-600 hover:bg-slate-50 max-sm:hidden`}><Icon name="chevron-right" size={16} className="rotate-180" />{tr("ก่อนหน้า", "Previous")}</button>
+          <button type="button" onClick={nav.onNext} disabled={nav.index >= nav.total - 1} title={tr("รายการถัดไป", "Next record")}
+            className={`${BTN_PC} border-slate-200 text-slate-600 hover:bg-slate-50 max-sm:hidden`}>{tr("ถัดไป", "Next")}<Icon name="chevron-right" size={16} /></button>
+          {nav.index >= 0 && <span className="ml-1 text-xs tabular-nums text-slate-400 max-sm:hidden">{nav.index + 1}/{nav.total}</span>}
+        </div>
+      )}
+      {extra}
+      {hasMore && (
+        <span className="sm:hidden">
+          <Popover align="left" panelClassName="w-52 p-1"
+            trigger={(toggle, open) => (
+              <button type="button" onClick={toggle} aria-label={tr("คำสั่งเพิ่มเติม", "More actions")}
+                className={`${BTN_PHONE} border-slate-200 text-slate-600 ${open ? "bg-slate-100" : "hover:bg-slate-50"}`}><Icon name="dots-vertical" size={18} /></button>
+            )}>
+            {(close) => (
+              <div className="text-sm">
+                {onDuplicate && <button type="button" onClick={() => { close(); onDuplicate(); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>}
+                {onDelete && <button type="button" onClick={() => { close(); onDelete(); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-rose-600 hover:bg-rose-50"><Icon name="trash" size={16} />{deleteLabel ?? tr("ลบ (กู้คืนได้)", "Delete (restorable)")}</button>}
+              </div>
+            )}
+          </Popover>
+        </span>
+      )}
+      {onDuplicate && (
+        <button type="button" onClick={onDuplicate} title={tr("สร้างรายการใหม่จากรายการนี้", "Create a new record from this one")}
+          className={`${BTN_PC} border-slate-200 text-slate-700 hover:bg-slate-50 max-sm:hidden`}><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
+      )}
+      {onDelete && (
+        <button type="button" onClick={onDelete} title={tr("ลบ (เก็บในถังขยะ · กู้คืนได้)", "Delete (goes to trash · restorable)")}
+          className={`${BTN_PC} border-rose-300 text-rose-600 hover:bg-rose-50 max-sm:hidden`}><Icon name="trash" size={16} />{deleteLabel ?? tr("ลบ", "Delete")}</button>
+      )}
+      {onClose && (
+        <button type="button" onClick={onClose} className={`${BTN_PC} border-slate-200 px-4 text-slate-700 hover:bg-slate-50 max-sm:hidden`}>{tr("ปิด", "Close")}</button>
+      )}
+      {onEdit && (
+        <button type="button" onClick={onEdit}
+          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#E8590C] px-4 text-sm text-white hover:bg-[#C2410C] max-sm:h-11 max-sm:flex-1">
+          <Icon name="pencil" size={16} />{editLabel ?? tr("แก้ไข", "Edit")}
+        </button>
+      )}
+    </>
   );
 }
