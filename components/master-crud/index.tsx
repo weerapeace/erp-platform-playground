@@ -4412,7 +4412,7 @@ function prettifyModuleKey(k: string): string {
 export function MasterRecordDrawer({
   moduleKey, recordId, onClose, onChanged, startInEdit, createDefaults, createTitle,
   apiPath, apiBase, title, icon, mediaGallery, permissions, extraRowActions, cellRenderers, navIds,
-  formRenderers, fileAttachments, entryMode, initialTab,
+  formRenderers, fileAttachments, entryMode, initialTab, configExtra,
 }: {
   moduleKey: string;
   recordId: string | null;        // null = สร้างใหม่
@@ -4437,6 +4437,12 @@ export function MasterRecordDrawer({
   entryMode?: string | null;
   /** เปิดมาที่แท็บนี้เลย (key ของแท็บ เช่น "platforms") — ไม่มีแท็บนี้/ซ่อนไว้ = แท็บแรกตามปกติ */
   initialTab?: string;
+  /**
+   * ค่าตั้งเพิ่มของโมดูล (ทับค่าที่ drawer เดาเอง) — ให้ drawer ที่เปิดจากหน้าอื่นหน้าตาเหมือนหน้าโมดูลจริง
+   * เช่น หน้าหนี้เปิดสัญญาเงินกู้ → ส่ง recordSections / sectionActions / mediaGallery ชุดเดียวกับหน้า /loan-contracts
+   * ⚠️ ควร useMemo ฝั่งผู้เรียก (ค่าใหม่ทุกรอบ = drawer ประกอบ config ใหม่ทุกรอบ)
+   */
+  configExtra?: Partial<MasterCRUDConfig>;
 }) {
   const { user } = useAuth();
   // ฝากแท็บไว้ก่อน LayoutTabs โผล่ (ข้อมูลยังโหลด) — LayoutTabs หยิบไปใช้ตอนมีแท็บนั้นแล้ว
@@ -4536,8 +4542,9 @@ export function MasterRecordDrawer({
               : <div className="p-3 text-sm text-slate-400">{tr("บันทึกสินค้าก่อน แล้วประวัติจะมาแสดงที่นี่", "Save the product first — history shows up here")}</div> },
           ]
         : undefined,
+      ...(configExtra ?? {}),
     };
-  }, [apiBase, apiPath, moduleKey, title, createTitle, icon, permissions, mediaGallery, extraRowActions, cellRenderers, createDefaults, actor, formRenderers, fileAttachments]);
+  }, [apiBase, apiPath, moduleKey, title, createTitle, icon, permissions, mediaGallery, extraRowActions, cellRenderers, createDefaults, actor, formRenderers, fileAttachments, configExtra]);
 
   // ผูก drawer กับปุ่มย้อนกลับเบราว์เซอร์ (ของกลาง): กด Back ปิด drawer ทีละชั้น ไม่หลุดออกจากหน้า
   // ปุ่มปิด/Esc/แตะนอก → requestClose() (วิ่งผ่านประวัติ) → ปิดชั้นบนสุด

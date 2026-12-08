@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * 🏦 หนี้ธนาคาร — ทะเบียนหนี้ทุกก้อนในหน้าเดียว (ดูง่าย · กดแล้วลงละเอียดได้)
+ * หนี้ — ทะเบียนหนี้ทุกก้อนในหน้าเดียว (ธนาคาร + คนรู้จัก · ดูง่าย · กดแล้วลงละเอียดได้)
  * URL: /bank-debts (หน้าแรกของแอปการเงิน)
  *
  * เป็น "หน้าครอบ" ของเดิม: อ่านจาก /api/bank-debts ที่รวม สัญญาเงินกู้ + วงเงิน OD + บัตรเครดิต/วงเงินหมุนเวียน
- * ไม่มีตารางหนี้ใหม่ · กดบรรทัด = MasterRecordDrawer ของโมดูลนั้น (ฟอร์มเต็ม/ปุ่มบันทึกจ่าย/ปรับโครงสร้าง อยู่ในนั้น)
+ * ไม่มีตารางหนี้ใหม่ · กดบรรทัด = MasterRecordDrawer ของโมดูลนั้น + configExtra ชุดเดียวกับหน้าโมดูลจริง
+ *   (เงินกู้: ปุ่มตารางผ่อน/บันทึกจ่าย/ปรับโครงสร้าง/เอกสาร · บัตร: ใบแจ้งยอด) + กล่อง "ในหน้ากระแสเงินสด" ทุก drawer (สเปกข้อ 7.6)
  * "เพิ่มหนี้ใหม่" = เปิดฟอร์มสร้างของโมดูลที่เลือก (สัญญาเงินกู้ / OD / บัตร) ไม่เขียนฟอร์มซ้ำ
  * จำมุมมอง (จัดกลุ่ม/บริษัท) ต่อคนใน localStorage
  */
@@ -16,7 +17,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
+import { Icon } from "@/components/icon";
+import type { MasterCRUDConfig } from "@/components/master-crud";
 import type { DebtItem, DebtKind } from "@/app/api/bank-debts/route";
+import { LOAN_CONTRACTS_CONFIG } from "@/app/loan-contracts/config";
+import { DEBT_CARDS_CONFIG } from "@/app/debt-cards/config";
+import { CashflowBox } from "@/components/bank-debts/cashflow-box";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -30,7 +36,7 @@ const GROUPS: { key: GroupBy; label: string }[] = [
   { key: "lender", label: "ธนาคาร" }, { key: "company", label: "บริษัท" }, { key: "kind", label: "ชนิดหนี้" }, { key: "owner", label: "ใครกู้" },
 ];
 const KIND_LABEL: Record<DebtKind, string> = { loan: "เงินกู้", od: "วงเงิน OD", card: "บัตรเครดิต / วงเงินหมุนเวียน" };
-const KIND_ICON: Record<DebtKind, string> = { loan: "🏦", od: "💠", card: "💳" };
+const KIND_ICON: Record<DebtKind, string> = { loan: "building-bank", od: "cash", card: "credit-card" };
 const TONE: Record<string, string> = {
   good: "bg-emerald-50 text-emerald-700 border-emerald-200",
   warn: "bg-amber-50 text-amber-700 border-amber-200",
@@ -110,6 +116,39 @@ export default function BankDebtsPage() {
       .sort((a, b) => b.total - a.total);
   }, [items, groupBy]);
 
+  // drawer ของแต่ละโมดูล = ค่าตั้งชุดเดียวกับหน้าโมดูลจริง + กล่อง "ในหน้ากระแสเงินสด" ไว้บนสุดของแผงท้าย
+  const drawerExtra = useMemo((): Partial<MasterCRUDConfig> | undefined => {
+    if (!open || !open.id) return undefined;
+    const box: NonNullable<MasterCRUDConfig["recordSections"]>[number] = {
+      key: "cashflow-status", title: "ในหน้ากระแสเงินสด",
+      render: ({ recordId, row, refresh }) => {
+        const it = data?.items.find((x) => x.id === recordId);
+        return (
+          <CashflowBox
+            status={it?.cashflow ?? null}
+            contractId={it?.kind === "loan" ? recordId : undefined}
+            contractLabel={String(row?.loan_name ?? it?.name ?? "")}
+            principalHint={Number(row?.contracted_principal ?? 0) || undefined}
+            onChanged={async () => { await refresh(); load(); }}
+          />
+        );
+      },
+    };
+    if (open.module === "loan-contracts") {
+      const c = LOAN_CONTRACTS_CONFIG;
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: [box, ...(c.recordSections ?? [])] };
+    }
+    if (open.module === "debt-cards") {
+      const c = DEBT_CARDS_CONFIG;
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: [box] };
+    }
+    return { recordSections: [box] };
+  }, [open, data, load]);
+  const countedLoans = useMemo(() => {
+    const loans = items.filter((i) => i.kind === "loan" && i.outstanding > 0);
+    return { counted: loans.filter((i) => i.cashflow.counted).length, total: loans.length };
+  }, [items]);
+
   if (!canView) return <PlaygroundShell><AccessDenied message="ต้องมีสิทธิ์ loan_contracts.view" /></PlaygroundShell>;
 
   return (
@@ -117,18 +156,18 @@ export default function BankDebtsPage() {
       {/* หัวหน้า */}
       <div className="bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex items-start justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><span className="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 grid place-items-center text-lg">฿</span>หนี้ธนาคาร</h1>
-          <p className="text-slate-500 mt-1 text-sm">ทุกก้อนที่ติดธนาคาร รวมไว้ที่เดียว — กดที่บรรทัดเพื่อดูรายละเอียด บันทึกจ่าย หรือปรับโครงสร้าง</p>
+          <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><span className="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 grid place-items-center text-lg"><Icon name="building-bank" /></span>หนี้</h1>
+          <p className="text-slate-500 mt-1 text-sm">หนี้ทุกก้อน (ธนาคาร · คนรู้จัก · OD · บัตร) รวมไว้ที่เดียว — กดที่บรรทัดเพื่อดูรายละเอียด บันทึกจ่าย นำเข้าตารางผ่อน หรือปรับโครงสร้าง</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <Link href="/loan-contracts" className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50">📊 มุมมองตาราง</Link>
-          <button type="button" onClick={load} className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50">🔄 โหลดใหม่</button>
+          <Link href="/loan-contracts" className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50"><Icon name="table" />มุมมองตาราง</Link>
+          <button type="button" onClick={load} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50"><Icon name="refresh" />โหลดใหม่</button>
           {canCreate && (
             <div className="relative">
-              <button type="button" onClick={() => setAddMenu((v) => !v)} className="h-9 px-3 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800">＋ เพิ่มหนี้ใหม่</button>
+              <button type="button" onClick={() => setAddMenu((v) => !v)} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800"><Icon name="plus" />เพิ่มหนี้ใหม่</button>
               {addMenu && (
                 <div className="absolute right-0 mt-1 w-64 bg-white border border-slate-200 rounded-lg shadow-lg z-20 overflow-hidden text-sm">
-                  {([["loan-contracts", "🏦 สัญญาเงินกู้ (ผ่อนเป็นงวด / คืนก้อนเดียว)"], ["od-facilities", "💠 วงเงิน OD"], ["debt-cards", "💳 บัตรเครดิต / วงเงินหมุนเวียน"]] as const).map(([m, l]) => (
+                  {([["loan-contracts", "สัญญาเงินกู้ (ผ่อนเป็นงวด / คืนก้อนเดียว)"], ["od-facilities", "วงเงิน OD"], ["debt-cards", "บัตรเครดิต / วงเงินหมุนเวียน"]] as const).map(([m, l]) => (
                     <button key={m} type="button" onClick={() => { setAddMenu(false); setOpen({ module: m, id: null }); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 text-slate-700">{l}</button>
                   ))}
                 </div>
@@ -159,7 +198,7 @@ export default function BankDebtsPage() {
 
         {err && (
           <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            <span>⚠️ {err}</span>
+            <span className="inline-flex items-center gap-1.5"><Icon name="alert-triangle" />{err}</span>
             <button type="button" onClick={load} className="h-8 px-3 rounded-md bg-red-600 text-white text-xs">ลองใหม่</button>
           </div>
         )}
@@ -169,9 +208,9 @@ export default function BankDebtsPage() {
           <Tile label="หนี้คงเหลือรวม" value={loading ? "…" : short(summary.total)}
             sub={loading ? "" : `เงินกู้ ${short(summary.loanOut)} · OD ${short(summary.odOut)} · บัตร ${short(summary.cardOut)}`} />
           <Tile label="ต้องจ่ายต่อเดือน (ประมาณ)" value={loading ? "…" : THB(summary.monthly)}
-            sub={loading ? "" : `งวดผ่อน + ดอกเบี้ย OD${summary.cardMonthly > 0 ? ` · บัตรรอบนี้อีก ${THB(summary.cardMonthly)}` : ""}`} />
+            sub={loading ? "" : `งวดผ่อน + ดอกเบี้ย OD${summary.cardMonthly > 0 ? ` · บัตรรอบนี้อีก ${THB(summary.cardMonthly)}` : ""} · เงินกู้นับในกระแสเงินสดจริง ${countedLoans.counted}/${countedLoans.total} ก้อน`} />
           <Tile label="ครบกำหนดใน 30 วัน" value={loading ? "…" : `${summary.in30.length} รายการ · ${THB(summary.in30Amount)}`}
-            sub={loading ? "" : summary.overdue.length > 0 ? `⚠️ เกินกำหนดแล้ว ${summary.overdue.length} รายการ` : summary.nextDue ? `ถัดไป ${thDate(summary.nextDue.next_due_date)} — ${summary.nextDue.lender}` : "ไม่มี"}
+            sub={loading ? "" : summary.overdue.length > 0 ? `เกินกำหนดแล้ว ${summary.overdue.length} รายการ` : summary.nextDue ? `ถัดไป ${thDate(summary.nextDue.next_due_date)} — ${summary.nextDue.lender}` : "ไม่มี"}
             tone={summary.overdue.length > 0 ? "bad" : summary.in30.length > 0 ? "warn" : "good"} />
           <Tile label="วงเงินที่ยังเบิกได้" value={loading ? "…" : THB(summary.avail)} sub={loading ? "" : "OD + บัตร (วงเงิน − ที่ใช้อยู่)"} />
         </div>
@@ -181,7 +220,7 @@ export default function BankDebtsPage() {
           <LoadingState label="กำลังโหลดหนี้ทุกก้อน..." boxClassName="rounded-xl border border-slate-200 bg-white p-10 text-center text-slate-400 text-sm" />
         ) : items.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500">
-            ยังไม่มีหนี้ในระบบ{company !== "all" ? "สำหรับบริษัทนี้" : ""} — กด "＋ เพิ่มหนี้ใหม่" เพื่อลงสัญญาเงินกู้ วงเงิน OD หรือบัตรเครดิต
+            ยังไม่มีหนี้ในระบบ{company !== "all" ? "สำหรับบริษัทนี้" : ""} — กด "เพิ่มหนี้ใหม่" เพื่อลงสัญญาเงินกู้ วงเงิน OD หรือบัตรเครดิต
           </div>
         ) : groups.map((g) => (
           <section key={g.label} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
@@ -194,7 +233,7 @@ export default function BankDebtsPage() {
               <button key={it.id} type="button" onClick={() => setOpen({ module: it.module, id: it.id })}
                 className="w-full text-left grid grid-cols-1 md:grid-cols-[minmax(240px,1.5fr)_1fr_1fr_1.1fr_1fr] gap-x-3 gap-y-1 items-center px-4 py-3 border-t border-slate-100 first:border-t-0 hover:bg-teal-50/40 transition-colors">
                 <div className="min-w-0">
-                  <div className="font-semibold text-slate-800 truncate">{KIND_ICON[it.kind]} {it.name} {it.code && <span className="font-mono text-[11px] text-slate-400 font-normal">{it.code}</span>}</div>
+                  <div className="font-semibold text-slate-800 truncate"><Icon name={KIND_ICON[it.kind]} className="text-slate-500 mr-1" />{it.name} {it.code && <span className="font-mono text-[11px] text-slate-400 font-normal">{it.code}</span>}</div>
                   <div className="text-xs text-slate-500 truncate">{groupBy !== "lender" && <>{it.lender} · </>}{it.company_name || "ยังไม่เลือกบริษัท"} · {it.product}{it.rate != null && it.rate > 0 ? ` · ดอกเบี้ย ${it.rate}%` : ""}</div>
                 </div>
                 <div>
@@ -244,6 +283,7 @@ export default function BankDebtsPage() {
           onClose={() => setOpen(null)}
           onChanged={load}
           permissions={{ view: "loan_contracts.view", create: "loan_contracts.create", edit: "loan_contracts.edit" }}
+          configExtra={drawerExtra}
         />
       )}
     </PlaygroundShell>

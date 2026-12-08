@@ -49,6 +49,16 @@ export type DebtItem = {
   flags: { key: string; label: string; tone: "good" | "warn" | "bad" | "grey" | "od" }[];
   end_date: string | null;
   note: string;
+  /** กล่อง "ในหน้ากระแสเงินสด" (สเปกข้อ 7.6) — ก้อนนี้ถูกนับในหน้า /cashflow หรือยัง และเพราะอะไร (ตรรกะเดียวกับ lib/cashflow-server) */
+  cashflow: CashflowStatus;
+};
+export type CashflowStatus = {
+  counted: boolean;
+  tone: "good" | "warn" | "bad" | "grey";
+  title: string;
+  detail: string;
+  /** สิ่งที่ควรทำต่อ (ไม่มี = ไม่ต้องทำอะไร) */
+  fix?: "import_schedule" | "record_payment" | "import_statement" | "new_statement";
 };
 
 const num = (v: unknown): number => { const n = Number(v); return isFinite(n) ? n : 0; };
@@ -78,6 +88,32 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       .eq("is_active", true).limit(200),
     db.from("companies").select("id, name, company_code").limit(50),
   ]);
+  // งวดที่ยังไม่จ่ายของตารางผ่อน "เวอร์ชันที่ใช้อยู่" (= ที่หน้ากระแสเงินสดนับ) · ยอด OD ล่าสุดมาจากสเตทเมนต์วันไหน
+  const [verRes, odBalRes] = await Promise.all([
+    db.from("loan_schedule_versions").select("id, loan_contract_id").eq("status", "active").limit(2000),
+    db.from("od_daily_balances").select("od_facility_id, balance_date").eq("is_active", true).order("balance_date", { ascending: false }).limit(400),
+  ]);
+  const activeVer = (verRes.data ?? []).map((v) => String(v.id));
+  const instRes = activeVer.length
+    ? await db.from("loan_installments").select("loan_contract_id, due_date, total_due, total_paid, payment_status")
+        .in("schedule_version_id", activeVer).eq("is_active", true).limit(10000)
+    : { data: [] as Record<string, unknown>[], error: null };
+  const instBy = new Map<string, { rows: number; open: number; openAmt: number; overdue: number; next: string | null }>();
+  for (const i of instRes.data ?? []) {
+    const k = String(i.loan_contract_id);
+    const g = instBy.get(k) ?? { rows: 0, open: 0, openAmt: 0, overdue: 0, next: null };
+    g.rows++;
+    const left = num(i.total_due) - num(i.total_paid);
+    if (String(i.payment_status ?? "") !== "paid" && left > 0) {
+      g.open++; g.openAmt += left;
+      const d = String(i.due_date ?? "").slice(0, 10);
+      if (d && d < today) g.overdue++;
+      if (d && d >= today && (!g.next || d < g.next)) g.next = d;
+    }
+    instBy.set(k, g);
+  }
+  const odLastDate = new Map<string, string>();
+  for (const b of odBalRes.data ?? []) { const k = String(b.od_facility_id); if (!odLastDate.has(k)) odLastDate.set(k, String(b.balance_date)); }
   const firstErr = loansRes.error ?? odRes.error ?? cardsRes.error ?? compRes.error;
   if (firstErr) {
     console.error("[bank-debts]", firstErr.message);
@@ -121,6 +157,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       progress_label: lumpSum ? "ชำระทั้งหมดครั้งเดียว" : hasSchedule ? `ผ่อนแล้ว ${paidN}/${totalN} งวด` : (base > 0 ? `ผ่อนแล้ว ${Math.round((paidPri / base) * 100)}% ของ ${fmtM(base)}` : ""),
       has_schedule: hasSchedule, lump_sum: lumpSum, restructure_count: num(c.restructure_count), lifecycle: status,
       flags, end_date: c.end_date ? String(c.end_date) : null, note: String(c.note ?? ""),
+      cashflow: loanCashflow(instBy.get(String(c.id)), num(c.estimated_monthly_payment), String(c.monthly_estimate_source ?? ""), outstanding),
     });
   }
 
@@ -145,6 +182,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       progress: util, progress_label: `ใช้ไป ${util}% ของวงเงิน · เหลือ ${fmtM(Math.max(0, limit - used))}`,
       has_schedule: false, lump_sum: false, restructure_count: 0, lifecycle: status, flags,
       end_date: o.expiry_date ? String(o.expiry_date) : null, note: String(o.note ?? ""),
+      cashflow: odCashflow(num(o.estimated_interest_this_month), odLastDate.get(String(o.id)) ?? null, today),
     });
   }
 
@@ -173,10 +211,55 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       progress_label: limit > 0 ? `ใช้ไป ${Math.round((bal / limit) * 100)}% ของวงเงิน${k.statement_date ? ` · ใบแจ้งยอด ${String(k.statement_date)}` : ""}` : (k.statement_date ? `ใบแจ้งยอด ${String(k.statement_date)}` : ""),
       has_schedule: false, lump_sum: false, restructure_count: 0, lifecycle: status, flags,
       end_date: null, note: String(k.note ?? ""),
+      cashflow: cardCashflow(status, due, outstanding, k.statement_date ? String(k.statement_date) : null, today),
     });
   }
 
   return NextResponse.json({ data: { as_of: today, companies, items }, error: null });
+}
+
+const B = (n: number) => "฿" + Math.round(n).toLocaleString("th-TH");
+const thd = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }); };
+
+/** เงินกู้: กระแสเงินสดนับ "งวดที่ยังไม่จ่าย" ของตารางผ่อนเวอร์ชันที่ใช้อยู่เท่านั้น */
+function loanCashflow(g: { rows: number; open: number; openAmt: number; overdue: number; next: string | null } | undefined, monthly: number, src: string, outstanding: number): CashflowStatus {
+  if (!g || g.rows === 0) {
+    if (outstanding <= 0) return { counted: false, tone: "grey", title: "ไม่นับ", detail: "ไม่มียอดคงเหลือ" };
+    return {
+      counted: false, tone: "warn", title: "ยังไม่นับ",
+      detail: "เพราะยังไม่มีตารางผ่อน" + (monthly > 0 ? ` — ยอดต่อเดือน ${B(monthly)} เป็นแค่การประมาณ${src === "interest" ? " (คิดจากดอกเบี้ยอย่างเดียว)" : src === "history" ? " (จากประวัติที่จ่าย)" : ""} ไม่ได้ไหลเข้ากระแสเงินสด` : ""),
+      fix: "import_schedule",
+    };
+  }
+  if (g.open === 0) return { counted: false, tone: "good", title: "ไม่มีงวดค้าง", detail: `ตารางผ่อน ${g.rows} งวด จ่ายครบตามที่บันทึกแล้ว` };
+  const parts = [`นับ ${g.open} งวดที่ยังไม่จ่าย รวม ${B(g.openAmt)}`];
+  if (g.next) parts.push(`งวดถัดไป ${thd(g.next)}`);
+  if (g.overdue > 0) {
+    parts.push(`มี ${g.overdue} งวดเลยกำหนดที่ยังไม่ถูกตัด — ถ้าจ่ายแล้วให้บันทึกการจ่าย (หรือกด "ตัดยอดให้ตรง" ในหน้ากระแสเงินสด)`);
+    return { counted: true, tone: "bad", title: "นับแล้ว · มีงวดค้าง", detail: parts.join(" · "), fix: "record_payment" };
+  }
+  return { counted: true, tone: "good", title: "นับแล้ว", detail: parts.join(" · ") };
+}
+
+/** OD: นับเฉพาะ "ดอกเบี้ยประมาณเดือนนี้" (ยอดใช้ไปไม่ใช่เงินออก) — ดอกคิดจากยอดสเตทเมนต์ล่าสุด */
+function odCashflow(interest: number, lastDate: string | null, today: string): CashflowStatus {
+  const stale = !lastDate || lastDate < addDays(today, -35);
+  const src = lastDate ? `ยอดล่าสุดจากสเตทเมนต์ ${thd(lastDate)}` : "ยังไม่เคยนำเข้าสเตทเมนต์";
+  if (interest <= 0) return { counted: false, tone: "warn", title: "ยังไม่นับ", detail: `ดอกเบี้ยเดือนนี้เป็น 0 · ${src}`, fix: "import_statement" };
+  if (stale) return { counted: true, tone: "warn", title: "นับแล้ว · ข้อมูลเก่า", detail: `นับดอกเบี้ยประมาณ ${B(interest)}/เดือน แต่${src} — นำเข้าสเตทเมนต์ใหม่เพื่อให้ยอดใช้และดอกถูก`, fix: "import_statement" };
+  return { counted: true, tone: "good", title: "นับแล้ว", detail: `นับดอกเบี้ยประมาณ ${B(interest)}/เดือน · ${src}` };
+}
+
+/** บัตร: นับ "ยอดใบแจ้งยอด − จ่ายแล้ว" ที่วันครบกำหนด (ยังไม่จ่ายครบ + มีวันครบกำหนด) */
+function cardCashflow(status: string, due: string | null, outstanding: number, stmt: string | null, today: string): CashflowStatus {
+  if (status === "paid" || outstanding <= 0) return { counted: false, tone: "good", title: "ไม่นับ", detail: "จ่ายรอบนี้ครบแล้ว — มีใบแจ้งยอดใหม่ให้แก้ยอด/วันครบกำหนด", fix: "new_statement" };
+  if (!due) return { counted: false, tone: "warn", title: "ยังไม่นับ", detail: "เพราะยังไม่มีวันครบกำหนด", fix: "new_statement" };
+  const old = stmt && stmt < addDays(today, -45);
+  return {
+    counted: true, tone: old || due < today ? "warn" : "good", title: old ? "นับแล้ว · ใบแจ้งยอดเก่า" : "นับแล้ว",
+    detail: `นับยอดค้าง ${B(outstanding)} วันครบ ${thd(due)}` + (old ? ` · ใบแจ้งยอดล่าสุด ${thd(stmt!)} — ถ้ามีรอบใหม่ให้แก้ยอดตามใบใหม่` : due < today ? " · เลยกำหนดแล้ว ถ้าจ่ายแล้วกรอกช่อง จ่ายแล้ว" : ""),
+    fix: old || due < today ? "new_statement" : undefined,
+  };
 }
 
 function addDays(iso: string, d: number): string {
