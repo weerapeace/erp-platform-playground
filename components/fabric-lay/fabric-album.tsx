@@ -69,15 +69,18 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
     setHardDel(null);
   };
 
-  const chip = (on: boolean) => `h-7 shrink-0 rounded-full border px-2.5 text-xs ${on ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const chip = (on: boolean) => `h-8 shrink-0 rounded-full border px-3 text-xs ${on ? "border-indigo-300 bg-indigo-100 font-semibold text-indigo-700" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`;
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสผ้า" className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm sm:w-64" />
+        <label className="relative w-full sm:w-52">
+          <Icon name="search" size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสผ้า" className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-sm" />
+        </label>
         <span className="flex-1" />
-        {!onPick && <button type="button" onClick={() => setTrash((t) => !t)} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm ${trash ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="trash" /> {trash ? "กลับไปอัลบั้ม" : "ถังขยะ"}</button>}
-        {canEdit && !trash && <button type="button" onClick={() => setEdit("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> เพิ่มผ้า</button>}
+        {!onPick && <button type="button" onClick={() => setTrash((t) => !t)} className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-sm ${trash ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="trash" /> {trash ? "กลับไปอัลบั้ม" : "ถังขยะ"}</button>}
+        {canEdit && !trash && <button type="button" onClick={() => setEdit("new")} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700"><Icon name="add" /> เพิ่มผ้า</button>}
       </div>
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         <span className="shrink-0 self-center text-xs text-slate-500">ประเภท:</span>
@@ -95,35 +98,37 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
         : rows === null ? <LoadingState />
         : !shown.length ? <EmptyState title={trash ? "ถังขยะว่าง" : rows.length ? "ไม่พบผ้าที่ตรงตัวกรอง" : "ยังไม่มีผ้าในอัลบั้ม"} hint={!trash && !rows.length && canEdit ? "กด \"เพิ่มผ้า\" ถ่ายรูปผ้าจากด้านบน แล้วใส่ขนาดจริง" : undefined} />
         : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
             {shown.map((r) => {
               const left = fabricLeftPct(r.width_cm, r.height_cm, r.used_area_cm2);
               const ready = !!(r.image_key && r.width_cm && r.height_cm);
               return (
-                <div key={r.id} className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-sm">
+                <div key={r.id} className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-sm shadow-sm">
                   <button type="button" onClick={() => (onPick ? onPick(r) : trash ? undefined : void openEdit(r))} className="block w-full">
-                    <div className="aspect-[4/3] bg-slate-100">
+                    <div className="aspect-[8/5] bg-slate-100">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {r.image_key ? <img src={imgUrl(r.image_key, 480) ?? ""} alt="" loading="lazy" className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center text-slate-300"><Icon value="i:photo" size={32} /></div>}
+                      {r.image_key ? <img src={imgUrl(r.image_key, 480) ?? ""} alt="" loading="lazy" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-slate-300"><Icon value="i:photo" size={32} /></div>}
                     </div>
                   </button>
-                  <div className="space-y-0.5 p-2">
-                    <div className="truncate font-medium text-slate-900">{r.name}</div>
-                    <div className="truncate text-xs text-slate-500">{r.code} · {r.kind || "ไม่ระบุประเภท"}</div>
-                    <div className="text-xs text-slate-600">{sizeText(r.width_cm, r.height_cm)}</div>
-                    <div className={`text-xs ${!ready ? "text-amber-700" : left != null && left < 100 ? "text-indigo-700" : "text-emerald-700"}`}>
-                      {!ready ? "ยังไม่ตั้งสเกล" : left != null && left < 100 ? `ตัดไปแล้ว · เหลือ ~${left}%` : "ผ้าเต็มผืน"}
+                  <div className="space-y-1 p-2.5">
+                    <div className="truncate font-semibold text-slate-900">{r.name}</div>
+                    <div className="truncate text-[11px] text-slate-500">{r.code} · {r.kind || "ไม่ระบุประเภท"}</div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700">
+                      <span>{sizeText(r.width_cm, r.height_cm)}</span>
+                      <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${!ready ? "bg-amber-50 text-amber-700" : left != null && left < 100 ? "bg-indigo-50 text-indigo-700" : "bg-emerald-50 text-emerald-700"}`}>
+                        {!ready ? "ยังไม่ตั้งสเกล" : left != null && left < 100 ? `เหลือ ~${left}%` : "ผ้าเต็มผืน"}
+                      </span>
                     </div>
                     {trash && <div className="text-[11px] text-slate-400">ลบเมื่อ {thaiDate(r.deleted_at)}</div>}
                     {!onPick && canEdit && (
-                      <div className="flex flex-wrap gap-1 pt-1">
+                      <div className="flex gap-1.5 pt-1">
                         {trash ? <>
-                          <button type="button" onClick={() => void restore(r)} className="h-7 rounded-md border border-emerald-200 px-2 text-xs text-emerald-700 hover:bg-emerald-50">กู้คืน</button>
-                          <button type="button" onClick={() => setHardDel(r)} className="h-7 rounded-md px-2 text-xs text-red-600 hover:bg-red-50">ลบถาวร</button>
+                          <button type="button" onClick={() => void restore(r)} className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 text-xs text-emerald-700 hover:bg-emerald-50"><Icon name="history" size={13} /> กู้คืน</button>
+                          <button type="button" onClick={() => setHardDel(r)} className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-2 text-xs text-red-600 hover:bg-red-50"><Icon name="trash" size={13} /> ลบถาวร</button>
                         </> : <>
-                          <button type="button" disabled={!ready} onClick={() => setPlanFor(r)} className="h-7 rounded-md bg-indigo-50 px-2 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-40">วางแบบบนผ้านี้</button>
-                          <button type="button" onClick={() => void openEdit(r)} className="h-7 rounded-md px-2 text-xs text-slate-600 hover:bg-slate-100">แก้</button>
-                          <button type="button" onClick={() => void archive(r)} className="h-7 rounded-md px-2 text-xs text-red-600 hover:bg-red-50">ลบ</button>
+                          <button type="button" disabled={!ready} title={!ready ? "ตั้งสเกลผ้าก่อน (กด แก้)" : undefined} onClick={() => setPlanFor(r)} className="min-h-[38px] flex-1 rounded-lg bg-indigo-600 px-1.5 py-1 text-xs font-semibold leading-tight text-white hover:bg-indigo-700 disabled:opacity-40">วางแบบบนผ้านี้</button>
+                          <button type="button" aria-label="แก้" onClick={() => void openEdit(r)} className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"><Icon name="edit" size={13} /><span className="hidden sm:inline">แก้</span></button>
+                          <button type="button" aria-label="ลบ" onClick={() => void archive(r)} className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1 rounded-lg border border-red-200 bg-white px-2 text-xs text-red-600 hover:bg-red-50"><Icon name="trash" size={13} /><span className="hidden sm:inline">ลบ</span></button>
                         </>}
                       </div>
                     )}
