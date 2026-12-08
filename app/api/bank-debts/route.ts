@@ -215,6 +215,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
   }
 
+  // ก้อนที่กำลังเจรจา/ปรับโครงสร้าง (สเปก 7.3 · ตาราง debt_restructures) → ป้ายนำหน้า
+  const { data: neg } = await db.from("debt_restructures").select("debt_id").eq("status", "negotiating").eq("is_active", true).limit(1000);
+  const negSet = new Set((neg ?? []).map((r) => String(r.debt_id)));
+  for (const it of items) {
+    if (!negSet.has(it.id)) continue;
+    it.flags = [{ key: "negotiating", label: "กำลังเจรจา", tone: "warn" }, ...it.flags.filter((f) => f.key !== "ok")];
+  }
   return NextResponse.json({ data: { as_of: today, companies, items }, error: null });
 }
 

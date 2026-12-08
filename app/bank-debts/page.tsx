@@ -24,6 +24,7 @@ import { LOAN_CONTRACTS_CONFIG } from "@/app/loan-contracts/config";
 import { DEBT_CARDS_CONFIG } from "@/app/debt-cards/config";
 import { CashflowBox } from "@/components/bank-debts/cashflow-box";
 import { AddDebtModal } from "@/components/bank-debts/add-debt-modal";
+import { DebtRestructurePanel } from "@/components/bank-debts/debt-restructure-panel";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -136,16 +137,25 @@ export default function BankDebtsPage() {
         );
       },
     };
+    // แผงเจรจา/ปรับโครงสร้าง ทุกประเภท (สเปก 7.3) — เงินกู้วางเหนือแผง 4 ขั้นเดิม
+    const negotiate: NonNullable<MasterCRUDConfig["recordSections"]>[number] = {
+      key: "debt-negotiate", title: "เจรจา / ปรับโครงสร้างหนี้",
+      render: ({ recordId, row, refresh, readonly }) => (
+        <DebtRestructurePanel module={open.module} debtId={recordId} row={row} readonly={readonly}
+          onChanged={async () => { await refresh(); load(); }} />
+      ),
+    };
+    const head = open.id ? [box, negotiate] : [];
     if (open.module === "loan-contracts") {
       const c = LOAN_CONTRACTS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: open.id ? [box, ...(c.recordSections ?? [])] : c.recordSections, createDefaults };
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: [...head, ...(c.recordSections ?? [])], createDefaults };
     }
     if (open.module === "debt-cards") {
       const c = DEBT_CARDS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: open.id ? [box] : undefined, createDefaults };
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: head.length ? head : undefined, createDefaults };
     }
     return {
-      recordSections: open.id ? [box] : undefined, createDefaults,
+      recordSections: head.length ? head : undefined, createDefaults,
       mediaGallery: { entityType: "od_facility", title: "เอกสารวงเงิน", description: "แนบหนังสืออนุมัติวงเงิน / สัญญา / สเตทเมนต์ (PDF หรือรูป)", maxItems: 20, maxSizeBytes: 10 * 1024 * 1024, imageOnly: false, layout: "grid" },
     };
   }, [open, data, load]);
