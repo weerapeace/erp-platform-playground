@@ -12,8 +12,7 @@
  * กดบรรทัด = MasterRecordDrawer ของโมดูลนั้น + configExtra ชุดเดียวกับหน้าโมดูลจริง + ภาพรวม/ควรตรวจ/ในหน้ากระแสเงินสด (สเปก 7.6)
  * "เพิ่มหนี้ใหม่" = ป๊อปเลือกประเภท + ฟอร์มตามประเภท (AddDebtModal) บันทึกผ่าน API โมดูลเดิม แล้วเปิด drawer ก้อนนั้นต่อ
  *
- * TODO (สเปก 12.3 · เจ้าของตอบ "เอา"): การ์ดปรับแต่งได้ (ซ่อน/ย้าย/เพิ่มการ์ด ต่อผู้ใช้) — รอของกลาง "ตั้งค่าการ์ด"
- *   ที่อีกรอบกำลังสร้างให้กระดานเงินสด แล้วค่อยครอบการ์ด 4 ใบ + กล่องด้านล่างด้วยตัวนั้น (ห้ามเขียนตัวปรับแต่งเองที่นี่)
+ * การ์ด 4 ใบแต่งหน้าตาได้ต่อผู้ใช้ (สเปก 12.3) ด้วยของกลาง components/card-prefs (scope "bank_debts") — ปุ่ม "ตั้งค่าการ์ด"
  */
 import { LoadingState } from "@/components/state-views";
 import dynamic from "next/dynamic";
@@ -28,6 +27,15 @@ import type { DebtItem, DebtKind } from "@/app/api/bank-debts/route";
 import { LOAN_CONTRACTS_CONFIG } from "@/app/loan-contracts/config";
 import { DEBT_CARDS_CONFIG } from "@/app/debt-cards/config";
 import { DebtOverview } from "@/components/bank-debts/debt-overview";
+import { CardPrefsModal, CardPrefsProvider, useCardPrefs, useCardLook, type CardPrefType } from "@/components/card-prefs";
+
+/** ประเภทการ์ดบนหน้าหนี้ (สีประเภท = ป้ายด้านบนการ์ด · ปรับได้ใน "ตั้งค่าการ์ด") */
+const TILE_TYPES: CardPrefType[] = [
+  { key: "total", label: "หนี้รวม", color: "#1F4E79" },
+  { key: "monthly", label: "ต่อเดือน", color: "#C2410C" },
+  { key: "due", label: "ครบกำหนด", color: "#B26A00" },
+  { key: "avail", label: "วงเงินเหลือ", color: "#15803D" },
+];
 import { COMPANY_COLORS } from "@/components/payconfirm/shared";
 import { AddDebtModal } from "@/components/bank-debts/add-debt-modal";
 import { DebtRestructurePanel, type DebtLinkOption } from "@/components/bank-debts/debt-restructure-panel";
@@ -71,6 +79,8 @@ export default function BankDebtsPage() {
   const [company, setCompany] = useState<string>("all");
   const [focus, setFocus] = useState<Focus | null>(null);
   const [open, setOpen] = useState<{ module: DebtItem["module"]; id: string | null; defaults?: Record<string, unknown> } | null>(null);
+  const cardPrefs = useCardPrefs("bank_debts");  // การ์ด 4 ใบแต่งได้ต่อผู้ใช้ (สเปก 12.3)
+  const [cardPrefsOpen, setCardPrefsOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);  // ป๊อปเพิ่มหนี้ใหม่ (สเปก 7.1 · ภาพ 2)
 
   useEffect(() => {
@@ -235,15 +245,27 @@ export default function BankDebtsPage() {
           </div>
         )}
 
-        {/* การ์ด 4 ใบ (12.3: จุดนี้จะครอบด้วยตัวตั้งค่าการ์ดกลางในรอบถัดไป) */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Tile label="หนี้คงเหลือรวม" value={dash ? "…" : shortTHB(summary.total)}
-            sub={dash ? "" : `เงินกู้ ${mil(summary.loanOut)} · OD ${mil(summary.odOut)} · บัตร ${mil(summary.cardOut)} (ล้าน)`} />
-          <Tile label="ต้องจ่ายต่อเดือน (ประมาณ)" value={dash ? "…" : THB(summary.monthly)}
-            sub={dash ? "" : summary.noSched > 0 ? `อาจต่ำกว่าจริง · ${summary.noSched} ก้อนยังไม่มีตารางผ่อน` : "งวดผ่อน + ดอกเบี้ย OD"} warnSub={summary.noSched > 0} />
-          <Tile label="ครบกำหนดใน 30 วัน" value={dash ? "…" : THB(summary.in30Amount)} sub={dash ? "" : `${summary.in30.length} รายการ`} />
-          <Tile label="วงเงินที่ยังเบิกได้" value={dash ? "…" : THB(summary.avail)} sub={dash ? "" : `OD เหลือ ${Math.round(summary.odAvail).toLocaleString("th-TH")} + บัตร`} />
+        {/* การ์ด 4 ใบ — แต่งหน้าตาได้ต่อผู้ใช้ (ของกลาง card-prefs) */}
+        <CardPrefsProvider prefs={cardPrefs.prefs} types={TILE_TYPES}>
+        <div className="flex justify-end -mb-1">
+          <button type="button" onClick={() => setCardPrefsOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-700"><Icon name="settings" />ตั้งค่าการ์ด</button>
         </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Tile type="total" label="หนี้คงเหลือรวม" value={dash ? "…" : shortTHB(summary.total)}
+            sub={dash ? "" : `เงินกู้ ${mil(summary.loanOut)} · OD ${mil(summary.odOut)} · บัตร ${mil(summary.cardOut)} (ล้าน)`} />
+          <Tile type="monthly" label="ต้องจ่ายต่อเดือน (ประมาณ)" value={dash ? "…" : THB(summary.monthly)}
+            sub={dash ? "" : summary.noSched > 0 ? `อาจต่ำกว่าจริง · ${summary.noSched} ก้อนยังไม่มีตารางผ่อน` : "งวดผ่อน + ดอกเบี้ย OD"} warnSub={summary.noSched > 0} />
+          <Tile type="due" label="ครบกำหนดใน 30 วัน" value={dash ? "…" : THB(summary.in30Amount)} sub={dash ? "" : `${summary.in30.length} รายการ`} />
+          <Tile type="avail" label="วงเงินที่ยังเบิกได้" value={dash ? "…" : THB(summary.avail)} sub={dash ? "" : `OD เหลือ ${Math.round(summary.odAvail).toLocaleString("th-TH")} + บัตร`} />
+        </div>
+        <CardPrefsModal open={cardPrefsOpen} onClose={() => setCardPrefsOpen(false)} types={TILE_TYPES} prefs={cardPrefs.prefs} onSave={cardPrefs.save}
+          title="ตั้งค่าการ์ดหน้าหนี้"
+          samples={[
+            { typeKey: "total", title: "หนี้คงเหลือรวม", amount: dash ? "฿0" : shortTHB(summary.total), direction: "out" },
+            { typeKey: "monthly", title: "ต้องจ่ายต่อเดือน", amount: dash ? "฿0" : THB(summary.monthly), direction: "out" },
+            { typeKey: "avail", title: "วงเงินที่ยังเบิกได้", amount: dash ? "฿0" : THB(summary.avail), direction: "in" },
+          ]} />
+        </CardPrefsProvider>
 
         {dash ? (
           <LoadingState label="กำลังโหลดหนี้ทุกก้อน..." boxClassName="rounded-2xl border border-[#ECE7DA] bg-white p-10 text-center text-slate-400 text-sm" />
@@ -307,12 +329,13 @@ export default function BankDebtsPage() {
   );
 }
 
-function Tile({ label, value, sub, warnSub }: { label: string; value: string; sub?: string; warnSub?: boolean }) {
+function Tile({ type, label, value, sub, warnSub }: { type: string; label: string; value: string; sub?: string; warnSub?: boolean }) {
+  const look = useCardLook(type);
   return (
-    <div className="rounded-2xl border border-[#ECE7DA] bg-white px-4 py-4 md:px-5">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 md:text-3xl">{value}</div>
-      {sub && <div className={`mt-1 truncate text-[11px] ${warnSub ? "text-[#B26A00]" : "text-slate-500"}`} title={sub}>{sub}</div>}
+    <div className={look.className} style={{ ...look.style, padding: look.values.density === "compact" ? "10px 12px" : "16px 18px" }}>
+      <div className="text-[0.95em] text-slate-500">{label}</div>
+      <div className="mt-1 text-[2em] font-bold tabular-nums text-slate-900 md:text-[2.4em] leading-tight">{value}</div>
+      {sub && <div className={`mt-1 truncate text-[0.9em] ${warnSub ? "text-[#B26A00]" : "text-slate-500"}`} title={sub}>{sub}</div>}
     </div>
   );
 }

@@ -147,7 +147,7 @@ export default function CashflowPage() {
 
   useEffect(() => { if (canView) load(); }, [canView, load]);
 
-  // ---- หนี้ธนาคาร (ทะเบียนเดียวกับ /bank-debts) — เฉพาะคนที่ดูหนี้ได้ ----
+  // ---- หนี้ (ทะเบียนเดียวกับ /bank-debts) — เฉพาะคนที่ดูหนี้ได้ ----
   const [debts, setDebts] = useState<DebtItem[]>([]);
   const [debtsLoading, setDebtsLoading] = useState(false);
   const [debtsErr, setDebtsErr] = useState<string | null>(null);
@@ -657,7 +657,7 @@ export default function CashflowPage() {
             ) : (
               <div className="space-y-3">
                 <LoanReconcilePanel onDone={load} />
-                <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-6 text-center">ดูรายละเอียดหนี้ธนาคารต้องมีสิทธิ์ “ดูสัญญาเงินกู้”</p>
+                <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl px-4 py-6 text-center">ดูรายละเอียดหนี้ต้องมีสิทธิ์ “ดูสัญญาเงินกู้”</p>
               </div>
             ))}
             {tab === "all" && (

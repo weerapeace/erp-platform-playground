@@ -136,7 +136,7 @@ export function CashflowDebtTab({ items, loading, error, canCreate, onChanged, s
         tableId="cashflow-debts"
         data={items as Row[]}
         columns={columns}
-        title="หนี้ธนาคารทั้งหมด"
+        title="หนี้ทั้งหมด"
         loading={loading}
         error={error ?? undefined}
         emptyMessage="ยังไม่มีหนี้ในระบบ — กด “ลงหนี้ใหม่” เพื่อลงสัญญาเงินกู้ วงเงิน OD หรือบัตร"

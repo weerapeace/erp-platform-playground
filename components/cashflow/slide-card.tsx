@@ -241,7 +241,7 @@ function TopSlide({ events, today, onOpenPay }: { events: CashflowEvent[]; today
 // ---------- 5 ----------
 function OdSlide({ cashNow, od }: { cashNow: number | null; od: { limit: number; used: number; headroom: number } | null }) {
   if (!od || od.limit <= 0) {
-    return <Empty text={od ? "ยังไม่มีวงเงิน OD ในระบบ" : "ดูวงเงิน OD ต้องมีสิทธิ์ดูหนี้ธนาคาร"} />;
+    return <Empty text={od ? "ยังไม่มีวงเงิน OD ในระบบ" : "ดูวงเงิน OD ต้องมีสิทธิ์ดูหนี้"} />;
   }
   const usedPct = Math.min(100, Math.max(0, (od.used / od.limit) * 100));
   return (

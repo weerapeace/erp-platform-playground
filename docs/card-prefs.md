@@ -5,8 +5,7 @@
 
 - โค้ด: `components/card-prefs` (หน้าจอ) · `lib/card-prefs.ts` (ค่า · ชุดสำเร็จรูป · ตัวคิด ไม่มี React)
 - ที่เก็บ: ตาราง `card_prefs` (user_id + scope → prefs jsonb) ผ่าน `GET/PUT /api/card-prefs` (guardApi ตามสิทธิ์ของ scope · audit `card_prefs.save` พร้อม `changes`)
-- ใช้อยู่ที่: กระดานเงินสด `/cashflow/board` (scope `cashflow_board`)
-- เตรียมไว้แล้ว: หน้าหนี้ `/bank-debts` (scope `bank_debts` · สิทธิ์ `loan_contracts.view`)
+- ใช้อยู่ที่: กระดานเงินสด `/cashflow/board` (scope `cashflow_board`) · การ์ด 4 ใบหน้าหนี้ `/bank-debts` (scope `bank_debts`)
 
 ## ตั้งค่าอะไรได้
 

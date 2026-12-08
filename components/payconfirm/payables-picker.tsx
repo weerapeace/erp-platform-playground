@@ -57,7 +57,7 @@ export function PayablesPickerModal({ open, onClose, onPick, slipAmount }: { ope
             <button key={k} type="button" onClick={() => setSrc(k)} className={`rounded-full border px-2.5 py-1 text-xs ${src === k ? "border-orange-300 bg-orange-50 text-orange-800" : "border-slate-200"}`}>{v?.label}</button>
           ))}
         </div>
-        <div className="text-xs text-slate-400">หนี้ธนาคาร (เงินกู้) / บัตร / ร้านค้า / ค่าใช้จ่ายประจำ / เงินเดือน · โอนจีนและ Subscription เปิดในเฟสถัดไป</div>
+        <div className="text-xs text-slate-400">หนี้ (เงินกู้) / บัตร / ร้านค้า / ค่าใช้จ่ายประจำ / เงินเดือน · โอนจีนและ Subscription เปิดในเฟสถัดไป</div>
         {loading ? <LoadingState rows={5} /> : error ? <div className="text-red-700">{error}</div> : list.length === 0 ? (
           <EmptyState title="ไม่พบรายการที่ค้นหา" hint="ลองเปลี่ยนคำค้นหรือประเภท" />
         ) : (
