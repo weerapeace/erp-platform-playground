@@ -39,7 +39,7 @@ const TONE: Record<StatTone, { label: string; on: string }> = {
 // Tailwind ต้องเห็นชื่อคลาสเต็ม — จำนวนการ์ด → คอลัมน์บนจอกว้าง
 const COLS: Record<number, string> = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-4", 5: "sm:grid-cols-5", 6: "sm:grid-cols-6" };
 
-export function StatFilterCards({ cards, value, onChange, className = "", showZero = false, compact = false }: {
+export function StatFilterCards({ cards, value, onChange, className = "", showZero = false, compact = false, iconTiles = false }: {
   cards: StatFilterCard[];
   /** key ของการ์ดที่เลือกอยู่ */
   value: string;
@@ -49,9 +49,33 @@ export function StatFilterCards({ cards, value, onChange, className = "", showZe
   showZero?: boolean;
   /** แถวเดียวแบบเตี้ย: ป้าย + ตัวเลขบรรทัดเดียว · คำอธิบายขึ้นตอนชี้ · ล้นแถว = เลื่อนข้าง (2026-11-19 สินค้าบนแพลตฟอร์ม) */
   compact?: boolean;
+  /** การ์ดไอคอนใหญ่: ไอคอนตัวใหญ่ + ตัวเลข + ป้ายตรงกลาง (ใช้กรอง "ชนิดงาน" ที่จำด้วยภาพง่ายกว่าตัวหนังสือ · 2026-12-08 หน้าคำสั่งพิเศษ)
+   *  มือถือ 3 ใบต่อแถว · จอกว้างเรียงตามจำนวนการ์ด · การ์ดควรมี icon ทุกใบ */
+  iconTiles?: boolean;
 }) {
   const first = cards[0]?.key ?? "";
   const shown = showZero ? cards : cards.filter((c) => c.key === first || c.key === value || c.value == null || c.value !== 0 || c.keep);
+  if (iconTiles) {
+    return (
+      <div className={`grid grid-cols-3 ${COLS[shown.length] ?? "sm:grid-cols-5"} gap-2 ${className}`}>
+        {shown.map((c) => {
+          const tone = TONE[c.tone ?? "neutral"];
+          const on = c.key === value;
+          return (
+            <button key={c.key} type="button" aria-pressed={on} title={typeof c.hint === "string" ? c.hint : undefined}
+              onClick={() => onChange(on && c.key !== first ? first : c.key)}
+              className={`flex min-w-0 flex-col items-center gap-0.5 rounded-xl border px-1.5 py-2.5 transition ${on ? `ring-2 ${tone.on}` : "border-slate-200 bg-white hover:border-slate-300"}`}>
+              <span className={`text-[28px] leading-none sm:text-[32px] ${tone.label}`} aria-hidden>{c.icon}</span>
+              <span className="text-lg font-semibold leading-tight tabular-nums text-slate-900">
+                {c.value == null ? <span className="inline-block h-5 w-8 animate-pulse rounded bg-slate-100 align-middle" /> : c.value.toLocaleString()}
+              </span>
+              <span className="w-full truncate text-center text-[11px] text-slate-500 sm:text-xs">{c.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   if (compact) {
     return (
       <div className={`scrollbar-hide flex gap-2 overflow-x-auto ${className}`}>

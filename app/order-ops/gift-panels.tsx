@@ -31,6 +31,7 @@ import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { ENGRAVE_MODE_LABEL, ENGRAVE_SOURCE_LABEL, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
+import { EngravePrintPreview } from "./engrave-print-preview";
 import { useOpsOptions } from "./shared";
 
 type CardMini = { id: string; message: string | null; printed_at: string | null; hand_written_at: string | null; updated_at: string };
@@ -91,7 +92,14 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
-  const kinds: [GiftInboxKind, string, number | undefined][] = [["", "ทุกชนิด", counts.all], ["card", "การ์ด / ห่อ", counts.card], ["engrave", "สลักชื่อ", counts.engrave], ["chat", "แจ้งทางแชท", counts.chat], ["other", "หมายเหตุอื่น", counts.other]];
+  // ชนิดงาน = การ์ดไอคอนใหญ่ (เจ้าของเลือก 2026-12-08 แทนปุ่มเม็ดยาเล็ก) · ของกลาง StatFilterCards iconTiles
+  const kindCards: StatFilterCard[] = [
+    { key: "", label: "ทุกชนิด", value: counts.all ?? null, tone: "neutral", icon: <Icon value="i:stack-2" />, keep: true },
+    { key: "card", label: "การ์ด / ห่อ", value: counts.card ?? null, tone: "danger", icon: <Icon value="i:gift" />, keep: true },
+    { key: "engrave", label: "สลักชื่อ", value: counts.engrave ?? null, tone: "info", icon: <Icon value="i:signature" />, keep: true },
+    { key: "chat", label: "แจ้งทางแชท", value: counts.chat ?? null, tone: "warning", icon: <Icon value="i:message-circle" />, keep: true },
+    { key: "other", label: "หมายเหตุอื่น", value: counts.other ?? null, tone: "neutral", icon: <Icon value="i:notes" />, keep: true },
+  ];
   return (
     <>
       {/* ตัวเลขแบบ B (เจ้าของเลือก 2026-11-27): 3 การ์ดงานที่ต้องทำ + "ดูทั้งหมด" ขยายตัวที่เหลือเป็นแถวเตี้ย · ตัวที่เป็น 0 ไม่โชว์ (ยกเว้นตัวที่เลือกอยู่) */}
@@ -126,11 +134,8 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
           </div>
         );
       })()}
+      <StatFilterCards iconTiles showZero className="mb-2" value={kind} onChange={(k) => onKind(k as GiftInboxKind)} cards={kindCards} />
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <span className="text-[12px] text-slate-500">ชนิด:</span>
-        {kinds.map(([k, l, n]) => (
-          <button key={k || "all"} type="button" onClick={() => onKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-sky-300 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}{n != null && k ? ` ${n}` : ""}</button>
-        ))}
         {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
         <span className="flex-1" />
         {tab === "hidden"
@@ -356,10 +361,12 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   // ── ทำหลายรายการ (ข้อ 5) ──
   const selRows = (rows ?? []).filter((r) => sel.has(r.id));
   const selIns = selRows.flatMap((r) => r.instructions);
+  // พิมพ์ใบสลัก = เปิดหน้าต่างตรวจก่อนพิมพ์ (รวมออเดอร์ที่ยังไม่มีคำสั่ง · แก้ได้ในตัว · เจ้าของเลือก 2026-12-08)
+  const [engravePreview, setEngravePreview] = useState<NoteRow[] | null>(null);
   const printEngrave = () => {
-    const ids = selIns.filter((i) => i.engrave && i.engrave_text).map((i) => i.id);
-    if (!ids.length) { toast.error("ที่เลือกยังไม่มีคำสั่งสลักที่มีชื่อ — กดแถวเพื่อสร้างคำสั่งก่อน"); return; }
-    window.open(`/print/engrave-sheets?ids=${ids.join(",")}`, "_blank");
+    const list = selRows.filter((r) => r.instructions.some((i) => i.engrave) || r.engrave.items.length > 0 || r.kind.engrave);
+    if (!list.length) { toast.error("แถวที่เลือกไม่มีงานสลักชื่อ"); return; }
+    setEngravePreview(list);
   };
   const printCards = () => {
     const ids = selRows.flatMap((r) => r.cards.map((c) => c.id));
@@ -524,6 +531,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
           } : undefined}
           onClose={closeIns} onSaved={() => { closeIns(); void load(); }} />
       )}
+      <EngravePrintPreview open={!!engravePreview} rows={engravePreview ?? []} canEdit={canEdit} onClose={() => setEngravePreview(null)} onSaved={() => void load()} />
       <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title="ทักแชทลูกค้า" size="sm"
         footer={<button type="button" onClick={() => setChatFor(null)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">ปิด</button>}>
         {chatFor && (
