@@ -16,6 +16,7 @@ import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
 import { announceForDevice, urgentForFeed, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
+import { stripHandoff } from "@/lib/tv-handoff";
 import { loadDoneToday } from "@/lib/tv-done-today-server";
 import type { TvDoneToday } from "@/lib/tv-done-today";
 
@@ -125,7 +126,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     if (summary) summary = { ...summary, cards: summary.cards.map((c) => ({ ...c, rows: rowsForTv(c.rows, ROWS_PER_CARD, calRanges.get(c.key)).map((r) => ({ ...r })) })) };
     return {
       dept: dept.key, label: dept.label, icon: dept.icon,
-      layout: finalLayout,
+      layout: stripHandoff(finalLayout),
       summary, workIds, error,
     };
   }));
