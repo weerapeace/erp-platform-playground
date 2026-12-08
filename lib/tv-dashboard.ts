@@ -6,7 +6,7 @@
  *   ใช้ที่: /tv (จอทีวี) · /admin/tv (ตั้งค่า + ดูตัวอย่าง) · /admin/tv/editor (ลากวาง) · /api/tv/* · คู่มือ docs/tv-kiosk.md
  */
 import { bangkokClock } from "@/lib/discord-events";
-import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusRow } from "@/lib/dept-status";
+import { DEPARTMENTS, deptByKey, sortRows, type DeptKey, type DeptSummary, type StatusCard, type StatusCount, type StatusRow } from "@/lib/dept-status";
 
 export const TV_COLS = 16;
 export const TV_ROWS = 9;
@@ -22,7 +22,26 @@ export const TV_GOAL_SOURCES: Record<TvGoalSource, { label: string; unit: string
   mo_new: { label: "เปิดใบสั่งผลิตวันนี้", unit: "ใบ" },
   qc_in: { label: "เข้าโกดัง QC วันนี้", unit: "ชิ้น" },
 };
-export type TvTodayCounts = Partial<Record<TvGoalSource, number>>;
+/** ยอดวันนี้: `<src>` = จำนวนชิ้น (ผลรวม qty) · `<src>_docs` = จำนวนใบ */
+export type TvGoalKey = TvGoalSource | `${TvGoalSource}_docs`;
+export type TvTodayCounts = Partial<Record<TvGoalKey, number>>;
+/** ช่องที่โชว์ในแถวตาราง (เลือก + เรียงได้ต่อกล่อง · ว่าง = แบบเดิม) */
+export type TvRowField = "image" | "code" | "title" | "note" | "owner" | "status" | "due" | "qty" | "progress" | "brand";
+export const TV_ROW_FIELDS: [TvRowField, string][] = [
+  ["image", "รูปสินค้า"], ["code", "รหัส"], ["title", "ชื่องาน"], ["note", "หมายเหตุ"], ["owner", "คนทำ"],
+  ["status", "สถานะ"], ["due", "กำหนดส่ง"], ["qty", "จำนวน"], ["progress", "ความคืบหน้า"], ["brand", "แบรนด์"],
+];
+/** ค่าเริ่มของกล่องที่ยังไม่เคยเลือกช่อง (หน้าตาเหมือนก่อนมีตัวเลือก) */
+export const DEFAULT_ROW_FIELDS: TvRowField[] = ["image", "code", "title", "note", "status", "due", "progress"];
+export type TvRowSort = "late" | "code" | "progress" | "qty";
+export const TV_ROW_SORT_LABEL: Record<TvRowSort, string> = {
+  late: "เลยกำหนดนานสุดก่อน → ใกล้ครบ (ค่าเริ่ม)", code: "รหัส ก → ฮ / A → Z", progress: "คืบหน้าน้อยสุดก่อน", qty: "จำนวนมากสุดก่อน",
+};
+export type TvFontScale = "s" | "m" | "l";
+export const TV_FONT_SCALE: Record<TvFontScale, { label: string; k: number }> = { s: { label: "เล็ก", k: 0.85 }, m: { label: "กลาง", k: 1 }, l: { label: "ใหญ่", k: 1.2 } };
+export type TvGoalStyle = "bar" | "ring" | "big";
+export const TV_GOAL_STYLE_LABEL: Record<TvGoalStyle, string> = { bar: "แถบยาว", ring: "วงกลม %", big: "ตัวเลขใหญ่" };
+export const TH_DOW_SHORT = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 export type TvMetric = "open" | "overdue" | "dueToday" | "noDue" | "status";
 export type TvColor = "blue" | "green" | "amber" | "purple" | "slate";
 
@@ -61,9 +80,30 @@ export type TvWidget = {
   calQty?: number;
   /** แอนิเมชันของกล่องนี้ (ว่าง = ตามจอ) */
   anim?: TvAnimMode;
-  /** ยอดวันนี้เทียบเป้า: นับอะไร + เป้า */
+  /** ยอดวันนี้เทียบเป้า: นับอะไร + เป้า (goalSources = หลายยอดรวมกัน · ว่าง = goalSource ตัวเดียวแบบเดิม) */
   goalSource?: TvGoalSource;
   goalTarget?: number;
+  goalSources?: TvGoalSource[];
+  /** นับเป็นชิ้น (qty) หรือใบ (docs) · ว่าง = ตามชนิดยอด (เปิดใบสั่งผลิต = ใบ · อื่น ๆ = ชิ้น) */
+  goalUnit?: "qty" | "docs";
+  /** เป้าแยกวัน อา–ส (index 0 = อาทิตย์ · 0 = วันหยุด) · ว่าง = ใช้ goalTarget ทุกวัน */
+  goalByDow?: number[];
+  /** ช่วงเวลาทำงาน (HH:MM) — ใช้วาดเส้น "ควรถึงตอนนี้" และเทียบช้ากว่าแผน (ยอดยังนับทั้งวันตั้งแต่เที่ยงคืน) */
+  goalFrom?: string;
+  goalTo?: string;
+  goalStyle?: TvGoalStyle;
+  /** false = ไม่โชว์เส้น "ควรถึงตอนนี้" · goalCelebrate false = ถึงเป้าไม่เด้งฉลอง */
+  goalPace?: boolean;
+  goalCelebrate?: boolean;
+  /** ช้ากว่าแผนเกินกี่ % ของเป้า → กล่องสีแดง (null = ไม่เตือน) */
+  goalBehindPct?: number | null;
+  /** ตาราง: ช่องที่โชว์ (เรียงตามลำดับ) · กรองหลายสถานะ/แบรนด์ (ใช้กับตัวเลข/กราฟด้วย) · วิธีเรียง */
+  cols?: TvRowField[];
+  statuses?: string[];
+  brands?: string[];
+  sort?: TvRowSort;
+  /** ขนาดตัวอักษรของกล่องนี้ */
+  font?: TvFontScale;
 };
 export type TvLayout = { widgets: TvWidget[] };
 export type TvCalMode = "week" | "month";
@@ -92,6 +132,13 @@ const clampN = (v: unknown, lo: number, hi: number, d: number) => {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
 };
 const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : undefined);
+/** รายการข้อความไม่ซ้ำ (ว่าง = undefined) */
+const listOf = (v: unknown, ok: (x: string) => boolean, max: number): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((x): x is string => typeof x === "string" && x !== "" && ok(x)))].slice(0, max);
+  return out.length ? out : undefined;
+};
+const hhmm = (v: unknown) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : undefined);
 
 /** ทำให้ขนาดอยู่ในช่วงที่ widget ชนิดนั้นยอม + ไม่ล้นจอ */
 export function clampWidget(w: TvWidget): TvWidget {
@@ -140,6 +187,20 @@ export function cleanLayout(v: unknown): TvLayout {
       anim: animOf(o.anim),
       goalSource: o.goalSource && TV_GOAL_SOURCES[o.goalSource as TvGoalSource] ? (o.goalSource as TvGoalSource) : undefined,
       goalTarget: o.goalTarget == null || o.goalTarget === "" ? undefined : clampN(o.goalTarget, 1, 1000000, 100),
+      goalSources: listOf(o.goalSources, (x) => !!TV_GOAL_SOURCES[x as TvGoalSource], 4) as TvGoalSource[] | undefined,
+      goalUnit: o.goalUnit === "qty" || o.goalUnit === "docs" ? o.goalUnit : undefined,
+      goalByDow: Array.isArray(o.goalByDow) && o.goalByDow.length === 7 ? o.goalByDow.map((n) => clampN(n, 0, 1000000, 0)) : undefined,
+      goalFrom: hhmm(o.goalFrom),
+      goalTo: hhmm(o.goalTo),
+      goalStyle: o.goalStyle && TV_GOAL_STYLE_LABEL[o.goalStyle as TvGoalStyle] ? (o.goalStyle as TvGoalStyle) : undefined,
+      goalPace: o.goalPace === false ? false : undefined,
+      goalCelebrate: o.goalCelebrate === false ? false : undefined,
+      goalBehindPct: o.goalBehindPct == null || o.goalBehindPct === "" ? undefined : clampN(o.goalBehindPct, 1, 100, 20),
+      cols: listOf(o.cols, (x) => TV_ROW_FIELDS.some(([k]) => k === x), 10) as TvRowField[] | undefined,
+      statuses: listOf(o.statuses, (x) => x.length <= 80, 20),
+      brands: listOf(o.brands, (x) => x.length <= 80, 20),
+      sort: o.sort && TV_ROW_SORT_LABEL[o.sort as TvRowSort] ? (o.sort as TvRowSort) : undefined,
+      font: o.font && TV_FONT_SCALE[o.font as TvFontScale] ? (o.font as TvFontScale) : undefined,
     };
     out.push(clampWidget(w));
   }
@@ -327,43 +388,89 @@ export function cardFor(summary: DeptSummary | null | undefined, w: Pick<TvWidge
   return withData[0] ?? null;
 }
 
-/** แถวหลังกรอง (เลยกำหนดเท่านั้น · แบรนด์ · สถานะ) เรียงเลยกำหนดก่อน */
-export function rowsFor(card: StatusCard | null, w: Pick<TvWidget, "overdueOnly" | "brand" | "status">): StatusRow[] {
+type RowFilter = Pick<TvWidget, "overdueOnly" | "brand" | "status" | "brands" | "statuses" | "sort">;
+/** สถานะที่กล่องกรอง (หลายสถานะ = statuses · แบบเก่า = status ตัวเดียว) · null = ไม่กรอง */
+export function statusFilterOf(w: Pick<TvWidget, "status" | "statuses">): string[] | null {
+  if (w.statuses?.length) return w.statuses;
+  return w.status ? [w.status] : null;
+}
+export function brandFilterOf(w: Pick<TvWidget, "brand" | "brands">): string[] | null {
+  if (w.brands?.length) return w.brands;
+  return w.brand ? [w.brand] : null;
+}
+const rowInStatus = (r: StatusRow, st: string[]) => st.includes(r.statusKey) || st.includes(r.status);
+
+/** เรียงแถวตามที่กล่องตั้ง (ค่าเริ่ม = เลยกำหนดนานสุดก่อน → ใกล้ครบ → ไม่มีกำหนด) */
+export function sortRowsBy(rows: StatusRow[], sort: TvRowSort | undefined): StatusRow[] {
+  if (!sort || sort === "late") return sortRows(rows);
+  const base = sortRows(rows);   // ค่าเท่ากัน → ลำดับเดิม (stable)
+  if (sort === "code") return base.sort((a, b) => (a.code ?? a.title).localeCompare(b.code ?? b.title, "th", { numeric: true }));
+  if (sort === "progress") return base.sort((a, b) => (a.progress ?? 101) - (b.progress ?? 101));
+  return base.sort((a, b) => (b.qty ?? -1) - (a.qty ?? -1));
+}
+
+/** แถวหลังกรอง (เลยกำหนดเท่านั้น · แบรนด์ · สถานะ) แล้วเรียงตามที่ตั้ง */
+export function rowsFor(card: StatusCard | null, w: RowFilter): StatusRow[] {
   if (!card) return [];
   let rows = card.rows;
   if (w.overdueOnly) rows = rows.filter((r) => (r.daysOverdue ?? -1) > 0);
-  if (w.brand) rows = rows.filter((r) => (r.brand ?? "") === w.brand);
-  if (w.status) rows = rows.filter((r) => r.statusKey === w.status || r.status === w.status);
-  return sortRows(rows);
+  const br = brandFilterOf(w);
+  if (br) rows = rows.filter((r) => br.includes(r.brand ?? ""));
+  const st = statusFilterOf(w);
+  if (st) rows = rows.filter((r) => rowInStatus(r, st));
+  return sortRowsBy(rows, w.sort);
+}
+
+/** ตัวเลขต่อสถานะสำหรับกราฟ — กรองเฉพาะสถานะที่เลือก · มีกรองแบรนด์/เลยกำหนด = นับจากแถว */
+export function chartCounts(card: StatusCard | null, w: Pick<TvWidget, "overdueOnly" | "brand" | "brands" | "statuses">): StatusCount[] {
+  if (!card) return [];
+  const st = w.statuses?.length ? w.statuses : null;
+  const keep = (c: StatusCount) => c.n > 0 && (!st || st.includes(c.key) || st.includes(c.label));
+  if (!brandFilterOf(w) && !w.overdueOnly && card.counts.length) return card.counts.filter(keep);
+  const rows = rowsFor(card, { overdueOnly: w.overdueOnly, brand: w.brand, brands: w.brands });
+  const m = new Map<string, StatusCount>();
+  for (const r of rows) {
+    const c = m.get(r.statusKey) ?? { key: r.statusKey, label: r.status, n: 0, tone: r.tone };
+    c.n++; m.set(r.statusKey, c);
+  }
+  const order = card.counts.map((c) => c.key);
+  return [...m.values()].filter(keep).sort((a, b) => (order.indexOf(a.key) + 1 || 999) - (order.indexOf(b.key) + 1 || 999));
 }
 
 /** ค่าของ widget ตัวเลข — ไม่มีข้อมูล = null · ถ้าไม่ระบุการ์ด: open/overdue/noDue = รวมทั้งแผนก */
 export function kpiValue(summary: DeptSummary | null | undefined, w: TvWidget): number | null {
   if (!summary) return null;
   const metric = w.metric ?? "open";
-  if (!w.card && !w.brand && !w.overdueOnly && metric !== "status" && metric !== "dueToday") {
+  const br = brandFilterOf(w);
+  const multiSt = w.statuses?.length ? w.statuses : null;
+  if (!w.card && !br && !multiSt && !w.overdueOnly && metric !== "status" && metric !== "dueToday") {
     if (!summary.totals.withData) return null;
     return metric === "open" ? summary.totals.open : metric === "overdue" ? summary.totals.overdue : summary.totals.noDue;
   }
   const card = cardFor(summary, w);
   if (!card) return null;
   // ไม่มีตัวกรอง → ใช้ตัวเลขรวมของการ์ด (แถวที่ส่งให้ทีวีถูกตัดเหลือ 40 · นับจากแถวจะได้เลขต่ำกว่าจริง)
-  if (!w.brand && !w.overdueOnly) {
-    if (metric === "open") return card.totalRows;
-    if (metric === "overdue") return card.overdue;
-    if (metric === "noDue") return card.noDue;
-    if (metric === "status") {
-      const c = card.counts.find((x) => x.key === w.status || x.label === w.status);
-      if (c) return c.n;
+  const st = statusFilterOf(w);
+  if (!br && !w.overdueOnly) {
+    if (!multiSt) {
+      if (metric === "open") return card.totalRows;
+      if (metric === "overdue") return card.overdue;
+      if (metric === "noDue") return card.noDue;
+    }
+    // นับสถานะ (ตัวเดียวหรือหลายตัวรวมกัน) / "งานที่ยังเปิด" เฉพาะสถานะที่เลือก → รวมตัวเลขของการ์ด
+    if ((metric === "status" || (metric === "open" && multiSt)) && st && card.counts.length) {
+      const hits = card.counts.filter((x) => st.includes(x.key) || st.includes(x.label));
+      if (hits.length) return hits.reduce((s, c) => s + c.n, 0);
     }
   }
-  const base = rowsFor(card, { overdueOnly: w.overdueOnly, brand: w.brand, status: null });
+  // metric อื่นที่เลือกหลายสถานะ = นับเฉพาะงานในสถานะนั้น · metric=status = นับสถานะที่เลือก
+  const base = rowsFor(card, { overdueOnly: w.overdueOnly, brand: w.brand, brands: w.brands, statuses: multiSt ?? undefined });
   switch (metric) {
     case "open": return base.length;
     case "overdue": return base.filter((r) => (r.daysOverdue ?? -1) > 0).length;
     case "dueToday": return base.filter((r) => r.daysOverdue === 0).length;
     case "noDue": return base.filter((r) => r.daysOverdue === null).length;
-    case "status": return base.filter((r) => r.statusKey === w.status || r.status === w.status).length;
+    case "status": return st ? base.filter((r) => rowInStatus(r, st)).length : base.length;
   }
 }
 
@@ -372,7 +479,7 @@ export function alertValue(summary: DeptSummary | null | undefined, w: TvWidget)
   if (w.type === "kpi") return kpiValue(summary, w);
   const card = cardFor(summary, w);
   if (!card) return null;
-  if (!w.brand && !w.status) {
+  if (!brandFilterOf(w) && !statusFilterOf(w)) {
     if (w.type === "ready") return card.counts.length ? card.counts.filter((c) => c.tone !== "success").reduce((s, c) => s + c.n, 0) : rowsFor(card, w).filter((r) => r.tone !== "success").length;
     return card.overdue;
   }
@@ -385,6 +492,71 @@ export function isAlert(summary: DeptSummary | null | undefined, w: TvWidget): b
   if (w.alertOver == null || !WIDGET_DEFS[w.type].data) return false;
   const v = alertValue(summary, w);
   return v != null && v > w.alertOver;
+}
+
+// ── ยอดวันนี้เทียบเป้า (widget goal) ──────────────────────
+
+/** ยอดที่กล่องนับ (หลายยอดรวมกัน) + นับเป็นชิ้นหรือใบ */
+export function goalSourcesOf(w: Pick<TvWidget, "goalSource" | "goalSources" | "goalUnit">): { sources: TvGoalSource[]; unit: "qty" | "docs" } {
+  const sources = w.goalSources?.length ? w.goalSources : [w.goalSource ?? "mo_finished"];
+  const unit = w.goalUnit ?? (sources.every((s) => TV_GOAL_SOURCES[s].unit === "ใบ") ? "docs" : "qty");
+  return { sources, unit };
+}
+/** ชื่อกล่องเป้าเมื่อไม่ได้ตั้งชื่อ (หลายยอด = ต่อด้วย " + ") */
+export function goalTitle(w: Pick<TvWidget, "goalSource" | "goalSources" | "goalUnit">): string {
+  return goalSourcesOf(w).sources.map((s) => TV_GOAL_SOURCES[s].label.replace(/วันนี้$/, "").trim()).join(" + ") + " วันนี้";
+}
+/** คีย์ใน TvTodayCounts ที่เซิร์ฟเวอร์ต้องนับให้กล่องนี้ */
+export function goalKeysOf(w: Pick<TvWidget, "goalSource" | "goalSources" | "goalUnit">): TvGoalKey[] {
+  const { sources, unit } = goalSourcesOf(w);
+  return sources.map((s) => (unit === "docs" ? (`${s}_docs` as TvGoalKey) : s));
+}
+/** ยอดวันนี้ของกล่อง · ยังไม่มีข้อมูลเลย = null */
+export function goalValue(today: TvTodayCounts | null | undefined, w: TvWidget): number | null {
+  if (!today) return null;
+  let sum = 0, any = false;
+  for (const k of goalKeysOf(w)) { const v = today[k]; if (typeof v === "number") { sum += v; any = true; } }
+  return any ? sum : null;
+}
+/** วันในสัปดาห์ตามเวลาไทย (0 = อาทิตย์) + นาทีตั้งแต่เที่ยงคืน */
+function bkkDayMin(now: Date): { dow: number; min: number } {
+  const t = new Date(now.getTime() + 7 * 3600_000);
+  return { dow: t.getUTCDay(), min: t.getUTCHours() * 60 + t.getUTCMinutes() };
+}
+/** เป้าของวันนี้ (แยกวันได้ · 0 = วันหยุด ไม่มีเป้า) */
+export function goalTargetFor(w: Pick<TvWidget, "goalTarget" | "goalByDow">, now: Date): number {
+  if (w.goalByDow?.length === 7) return Math.max(0, w.goalByDow[bkkDayMin(now).dow] ?? 0);
+  return w.goalTarget ?? 100;
+}
+export const DEFAULT_GOAL_FROM = "08:00";
+export const DEFAULT_GOAL_TO = "17:00";
+/** ผ่านช่วงเวลาทำงานไปแล้วกี่ส่วน (0-1) — ก่อนเริ่ม = 0 · เลยเลิก = 1 */
+export function goalPaceFrac(w: Pick<TvWidget, "goalFrom" | "goalTo">, now: Date): number {
+  const a = toMin(w.goalFrom ?? DEFAULT_GOAL_FROM), b = toMin(w.goalTo ?? DEFAULT_GOAL_TO);
+  if (b <= a) return 1;
+  const m = bkkDayMin(now).min;
+  return Math.min(1, Math.max(0, (m - a) / (b - a)));
+}
+export type TvGoalState = {
+  value: number | null; target: number; unit: string;
+  /** % ของเป้า (ไม่ตัดที่ 100) */ pct: number;
+  /** ตำแหน่งเส้น "ควรถึงตอนนี้" 0-1 · null = ไม่โชว์ */ pace: number | null;
+  /** ยอดที่ควรได้ตอนนี้ */ shouldBe: number | null;
+  behind: boolean; done: boolean; holiday: boolean;
+};
+export function goalState(today: TvTodayCounts | null | undefined, w: TvWidget, now: Date): TvGoalState {
+  const value = goalValue(today, w);
+  const target = goalTargetFor(w, now);
+  const { unit } = goalSourcesOf(w);
+  const holiday = target <= 0;
+  const v = value ?? 0;
+  const pct = holiday ? 0 : Math.round((v / target) * 100);
+  const pace = holiday || w.goalPace === false ? null : goalPaceFrac(w, now);
+  const shouldBe = holiday ? null : Math.round(goalPaceFrac(w, now) * target);
+  const done = !holiday && v >= target;
+  const behind = !holiday && !done && value != null && w.goalBehindPct != null && shouldBe != null
+    && ((shouldBe - v) / target) * 100 > w.goalBehindPct;
+  return { value, target, unit: unit === "docs" ? "ใบ" : "ชิ้น", pct, pace, shouldBe, behind, done, holiday };
 }
 
 /** แผนกนี้ว่างไหม (ไม่มีการ์ดที่มีตัวเลขเลย) — ตั้ง "ข้ามจอที่ว่าง" แล้วจอนี้จะไม่ขึ้น */

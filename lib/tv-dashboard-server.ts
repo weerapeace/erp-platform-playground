@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { announceForDevice, calendarCardRanges, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { announceForDevice, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -125,7 +125,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
     };
   }));
   const okScreens = screens.filter((s): s is TvScreenData => !!s);
-  const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").map((w) => w.goalSource ?? "mo_finished")));
+  const goalSources = new Set(okScreens.flatMap((s) => s.layout.widgets.filter((w) => w.type === "goal").flatMap((w) => goalSourcesOf(w).sources)));
   const [today, brand] = await Promise.all([
     goalSources.size ? loadTodayCounts(admin, goalSources).catch((e) => { console.error("[tv] today", e); return {}; }) : Promise.resolve({}),
     settings.head.on && settings.head.logo ? loadTvBrand(admin).catch(() => null) : Promise.resolve(null),
@@ -199,19 +199,24 @@ export async function loadTodayCounts(admin: Admin, sources: Set<TvGoalSource>):
   const start = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) - 7 * 3600_000).toISOString();
   const sum = (rows: Record<string, unknown>[] | null, f: (r: Record<string, unknown>) => unknown) => (rows ?? []).reduce((s, r) => s + (Number(f(r)) || 0), 0);
   const out: TvTodayCounts = {};
+  // แต่ละยอดเก็บ 2 แบบ: <src> = ผลรวมชิ้น · <src>_docs = จำนวนใบ (กล่องเลือกนับแบบไหนก็ได้)
+  const put = (src: TvGoalSource, rows: Record<string, unknown>[] | null, f: (r: Record<string, unknown>) => unknown) => {
+    out[src] = sum(rows, f);
+    out[`${src}_docs`] = (rows ?? []).length;
+  };
   await Promise.all([...sources].map(async (src) => {
     if (src === "mo_finished") {
       const { data } = await admin.from("manufacturing_orders").select("good_qty, qty").gte("finished_received_at", start).limit(5000);
-      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.good_qty ?? r.qty);
+      put(src, data as Record<string, unknown>[] | null, (r) => r.good_qty ?? r.qty);
     } else if (src === "mo_cut") {
       const { data } = await admin.from("manufacturing_orders").select("cut_qty").gte("cut_done_at", start).limit(5000);
-      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.cut_qty);
+      put(src, data as Record<string, unknown>[] | null, (r) => r.cut_qty);
     } else if (src === "mo_new") {
-      const { count } = await admin.from("manufacturing_orders").select("id", { count: "exact", head: true }).gte("created_at", start).eq("is_active", true);
-      out[src] = count ?? 0;
+      const { data } = await admin.from("manufacturing_orders").select("qty").gte("created_at", start).eq("is_active", true).limit(5000);
+      put(src, data as Record<string, unknown>[] | null, (r) => r.qty);
     } else if (src === "qc_in") {
       const { data } = await admin.from("qc_warehouse_items").select("qty").gte("created_at", start).limit(5000);
-      out[src] = sum(data as Record<string, unknown>[] | null, (r) => r.qty);
+      put(src, data as Record<string, unknown>[] | null, (r) => r.qty);
     }
   }));
   return out;

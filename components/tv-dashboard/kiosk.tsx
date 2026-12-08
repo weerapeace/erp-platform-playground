@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
   activeAnnounce, activeScreens, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
-  NO_OVERSCAN, TV_GOAL_SOURCES, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
+  NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
   announceAt, secondsToNext,
 } from "@/lib/tv-dashboard";
 import type { DeptKey, StatusRow } from "@/lib/dept-status";
@@ -147,10 +147,12 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           }
           // ครบเป้าวันนี้ (ข้ามเส้นเป้ารอบนี้)
           if (prevToday.current) for (const w of sc.layout.widgets) {
-            if (w.type !== "goal") continue;
-            const src = w.goalSource ?? "mo_finished", target = w.goalTarget ?? 100;
-            const a = prevToday.current[src] ?? 0, b = r.data.today?.[src] ?? 0;
-            if (a < target && b >= target) newPops.push({ ...base, id: `g${stamp}-${w.id}`, kind: "goal", text: `${w.title || TV_GOAL_SOURCES[src].label} ${b.toLocaleString("th-TH")} / ${target.toLocaleString("th-TH")} ${TV_GOAL_SOURCES[src].unit}` });
+            if (w.type !== "goal" || w.goalCelebrate === false) continue;
+            const target = goalTargetFor(w, nowD);
+            if (target <= 0) continue;   // วันหยุด
+            const a = goalValue(prevToday.current, w) ?? 0, b = goalValue(r.data.today, w) ?? 0;
+            const g = goalState(r.data.today, w, nowD);
+            if (a < target && b >= target) newPops.push({ ...base, id: `g${stamp}-${w.id}`, kind: "goal", text: `${w.title || goalTitle(w)} ${b.toLocaleString("th-TH")} / ${target.toLocaleString("th-TH")} ${g.unit}` });
           }
         }
         prevToday.current = r.data.today ?? {};

@@ -19,9 +19,12 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { DEPARTMENTS, deptByKey, type DeptKey, type DeptSummary } from "@/lib/dept-status";
 import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, METRIC_LABEL, COLOR_LABEL, TV_GOAL_SOURCES,
-  clampWidget, findSpot, layoutProblems, newWidgetId, overlaps, templateFor,
+  DEFAULT_GOAL_FROM, DEFAULT_GOAL_TO, DEFAULT_ROW_FIELDS, TH_DOW_SHORT, TV_FONT_SCALE, TV_GOAL_STYLE_LABEL, TV_ROW_FIELDS, TV_ROW_SORT_LABEL,
+  clampWidget, cleanLayout, findSpot, goalSourcesOf, goalTitle, layoutProblems, newWidgetId, overlaps, templateFor,
   type TvLayout, type TvWidget, type TvWidgetType, type TvMetric, type TvColor, type TvGoalSource,
+  type TvFontScale, type TvGoalStyle, type TvRowField, type TvRowSort,
 } from "@/lib/tv-dashboard";
+import { ERPDateTime24, ERPTime24 } from "@/components/form";
 import type { TvBrand, TvFeed } from "@/lib/tv-dashboard-server";
 import { TvTopBar } from "./top-bar";
 import { TvHeadControls } from "./head-controls";
@@ -318,6 +321,33 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
     });
   };
 
+  /** คัดลอกกล่องนี้ (พร้อมค่าตั้งทั้งหมด) ไปร่างของจออื่น — วางที่ว่างแรก · ทีวีจอนั้นยังไม่เปลี่ยนจนกว่าจะเผยแพร่ · ย้อนได้ */
+  const copyWidgetTo = async (to: DeptKey) => {
+    const w = layout.widgets.find((x) => x.id === sel);
+    if (!w) return;
+    const toLabel = deptByKey(to)?.label ?? to;
+    setBusy(true);
+    try {
+      const r = await apiFetch(`/api/tv/layouts/${to}`, { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toast.error(j.error ?? "โหลดจอปลายทางไม่สำเร็จ"); return; }
+      const base: TvLayout = cleanLayout(j.draft ?? j.published ?? templateFor(to, null));
+      const d = WIDGET_DEFS[w.type];
+      let size: [number, number] = [w.w, w.h];
+      let spot = findSpot(base, size[0], size[1]);
+      if (!spot) { size = d.min; spot = findSpot(base, size[0], size[1]); }
+      if (!spot) { toast.warning(`จอ "${toLabel}" ไม่มีที่ว่างพอ — ย่อหรือลบกล่องในจอนั้นก่อน`); return; }
+      const copy = clampWidget({ ...w, id: newWidgetId(), x: spot.x, y: spot.y, w: size[0], h: size[1] });
+      const pr = await apiFetch(`/api/tv/layouts/${to}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout: { widgets: [...base.widgets, copy] } }) });
+      const pj = await pr.json().catch(() => ({}));
+      if (!pr.ok) { toast.error(pj.error ?? "คัดลอกไม่สำเร็จ"); return; }
+      const sameCard = !d.data || !w.card;
+      toast.undo(`คัดลอกไปร่างจอ "${toLabel}" แล้ว${size[0] !== w.w || size[1] !== w.h ? " (ย่อให้พอดีที่ว่าง)" : ""}${sameCard ? "" : " · ถ้าจอนั้นไม่มีหน้าข้อมูลเดียวกัน ให้เปิดจอนั้นแล้วเลือกข้อมูลใหม่"} — กดเผยแพร่ที่จอนั้นเพื่อขึ้นทีวี`, async () => {
+        await apiFetch(`/api/tv/layouts/${to}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ layout: base }) });
+      });
+    } finally { setBusy(false); }
+  };
+
   const useTemplate = () => {
     commit(templateFor(dept, summary));
     setSel(null);
@@ -410,7 +440,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
         </div>
       )}
 
-      <div className="grid gap-3 lg:grid-cols-[180px_minmax(0,1fr)_300px]">
+      <div className="grid gap-3 lg:grid-cols-[180px_minmax(0,1fr)_340px]">
         {/* คลังกล่อง */}
         {!tvLook && (
           <div className="rounded-xl border border-slate-200 bg-white p-2 lg:self-start">
@@ -483,9 +513,11 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
           )}
         </div>
 
-        {/* แผงตั้งค่ากล่อง */}
+        {/* แผงตั้งค่ากล่อง — PC: ข้างจอ (ติดตามตอนเลื่อน) · มือถือ: เลือกกล่องแล้วเด้งเป็นแผ่นล่างจอ */}
         {!tvLook && (
-          <div className="rounded-xl border border-slate-200 bg-white p-3 lg:self-start">
+          <div className={`rounded-xl border border-slate-200 bg-white p-3 lg:sticky lg:top-3 lg:max-h-[calc(100vh-24px)] lg:self-start lg:overflow-y-auto ${
+            selected || animPanel ? "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[65vh] max-lg:overflow-y-auto max-lg:rounded-b-none max-lg:rounded-t-2xl max-lg:shadow-[0_-8px_30px_rgba(0,0,0,0.18)]" : ""}`}>
+            {(selected || animPanel) && <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-slate-300 lg:hidden" />}
             {animPanel ? (
               <AnimPanel dept={dept} deptLabel={def.label} draft={animDraft} dirty={animDirty} onChange={setAnimDraft}
                 onReset={() => setAnimDraft(tvSet)} onSave={saveAnim} onClose={() => setAnimPanel(false)} />
@@ -496,9 +528,10 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
                 <div className="mt-3 text-xs text-slate-400">ข้อมูลบนจอเป็นตัวเลขจริงตอนนี้ (ชุดเดียวกับหน้า /status และที่ทีวีเห็น)</div>
               </div>
             ) : (
-              <WidgetPanel key={selected.id} w={selected} cards={cards} summary={summary}
+              <WidgetPanel key={selected.id} w={selected} dept={dept} cards={cards} summary={summary}
                 onPatch={(p) => patchWidget(selected.id, p)} onNudge={(dx, dy, dw, dh) => nudge(selected.id, dx, dy, dw, dh)}
-                onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)} />
+                onRemove={() => removeWidget(selected.id)} onDuplicate={() => duplicate(selected.id)}
+                onCopyTo={(d) => void copyWidgetTo(d)} onClose={() => setSel(null)} />
             )}
           </div>
         )}
@@ -521,7 +554,7 @@ function IconBtn({ icon, label, onClick, disabled }: { icon: string; label: stri
   );
 }
 
-function Menu({ label, icon, items }: { label: string; icon: string; items: { label: string; icon: string; onClick: () => void; danger?: boolean }[] }) {
+function Menu({ label, icon, items, up }: { label: string; icon: string; up?: boolean; items: { label: string; icon: string; onClick: () => void; danger?: boolean }[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -536,7 +569,7 @@ function Menu({ label, icon, items }: { label: string; icon: string; items: { la
         <Icon value={icon} size={16} className="mr-1" />{label}
       </button>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 max-h-80 w-64 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl">
+        <div className={`absolute right-0 z-30 ${up ? "bottom-full mb-1" : "mt-1"} max-h-80 w-64 overflow-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl`}>
           {items.map((it, i) => (
             <button key={i} type="button" onClick={() => { setOpen(false); it.onClick(); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50 ${it.danger ? "text-red-700" : ""}`}>
               <Icon value={it.icon} size={16} />{it.label}
@@ -559,10 +592,12 @@ function Field({ label, children, hint }: { label: string; children: React.React
   );
 }
 
-/** แผงตั้งค่ากล่องที่เลือก (ชื่อ · ข้อมูล · สี · กฎสีแดง · ตำแหน่ง/ขนาดแบบปุ่ม) */
-function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicate }: {
-  w: TvWidget; cards: { key: string; label: string; counts: { key: string; label: string }[] }[]; summary: DeptSummary | null;
+/** แผงตั้งค่ากล่องที่เลือก (เจ้าของเลือก 2026-12-08 ข้อ 1-5,7)
+ *  ข้อมูล · แสดงอะไร (ช่องในแถว + เรียง + กรองหลายสถานะ/แบรนด์) · เป้า · หน้าตา (ขนาดตัวอักษร/สี) · ตำแหน่ง/ขนาด (ปุ่ม + พิมพ์เลข) · คัดลอกไปจออื่น */
+function WidgetPanel({ w, dept, cards, summary, onPatch, onNudge, onRemove, onDuplicate, onCopyTo, onClose }: {
+  w: TvWidget; dept: DeptKey; cards: { key: string; label: string; counts: { key: string; label: string }[] }[]; summary: DeptSummary | null;
   onPatch: (p: Partial<TvWidget>) => void; onNudge: (dx: number, dy: number, dw: number, dh: number) => void; onRemove: () => void; onDuplicate: () => void;
+  onCopyTo: (d: DeptKey) => void; onClose: () => void;
 }) {
   const d = WIDGET_DEFS[w.type];
   const [title, setTitle] = useState(w.title ?? "");
@@ -571,9 +606,15 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
   const card = cards.find((c) => c.key === w.card) ?? null;
   const statuses = (card ?? cards[0])?.counts ?? [];
   const brands = useMemo(() => {
-    const c = summary?.cards.find((x) => x.key === w.card);
+    const c = summary?.cards.find((x) => x.key === w.card) ?? (w.card ? null : summary?.cards.find((x) => x.hasData));
     return [...new Set((c?.rows ?? []).map((r) => r.brand).filter(Boolean) as string[])].slice(0, 30);
   }, [summary, w.card]);
+  // ค่ากรองแบบเก่า (ตัวเดียว) แสดงเป็นชิปที่เลือกไว้ · แก้แล้วเขียนเป็นแบบหลายตัว
+  const selStatuses = w.statuses ?? (w.status ? [w.status] : []);
+  const selBrands = w.brands ?? (w.brand ? [w.brand] : []);
+  const setStatuses = (v: string[]) => onPatch({ statuses: v.length ? v : undefined, status: null });
+  const setBrands = (v: string[]) => onPatch({ brands: v.length ? v : undefined, brand: null });
+  const filterable = d.data;
 
   return (
     <div className="space-y-3">
@@ -581,91 +622,77 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
         <Icon value={d.icon} size={18} className="text-slate-500" />
         <span className="font-semibold text-slate-800">{d.label}</span>
         <span className="ml-auto text-xs text-slate-400">{w.w}×{w.h} ช่อง</span>
+        <button type="button" onClick={onClose} aria-label="ปิดแผงตั้งค่า" title="ปิด (Esc)" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><Icon value="i:x" size={18} /></button>
       </div>
 
-      <Field label="ชื่อบนกล่อง">
-        <input className={inputCls} value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== (w.title ?? "") && onPatch({ title })} />
-      </Field>
-
-      {d.data && (
-        <Field label="ใช้ข้อมูลจากหน้า" hint={!cards.length ? "แผนกนี้ยังไม่มีหน้าที่ส่งตัวเลขได้" : undefined}>
-          <select className={inputCls} value={w.card ?? ""} onChange={(e) => onPatch({ card: e.target.value || null, status: null, brand: null })}>
-            {w.type === "kpi" && <option value="">ทั้งแผนก (รวมทุกหน้า)</option>}
-            {cards.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select>
+      <Section title="ข้อมูล" icon="i:database">
+        <Field label="ชื่อบนกล่อง" hint={w.type === "goal" ? `ว่าง = "${goalTitle(w)}"` : undefined}>
+          <input className={inputCls} value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} onBlur={() => title !== (w.title ?? "") && onPatch({ title })} />
         </Field>
-      )}
 
-      {w.type === "kpi" && (
-        <>
-          <Field label="นับอะไร">
-            <select className={inputCls} value={w.metric ?? "open"} onChange={(e) => onPatch({ metric: e.target.value as TvMetric })}>
-              {(Object.keys(METRIC_LABEL) as TvMetric[]).filter((m) => m !== "status" || !!w.card).map((m) => <option key={m} value={m}>{METRIC_LABEL[m]}</option>)}
+        {d.data && (
+          <Field label="ใช้ข้อมูลจากหน้า" hint={!cards.length ? "แผนกนี้ยังไม่มีหน้าที่ส่งตัวเลขได้" : undefined}>
+            <select className={inputCls} value={w.card ?? ""} onChange={(e) => onPatch({ card: e.target.value || null, status: null, brand: null, statuses: undefined, brands: undefined })}>
+              {w.type === "kpi" && <option value="">ทั้งแผนก (รวมทุกหน้า)</option>}
+              {cards.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
           </Field>
-          {w.metric === "status" && (
-            <Field label="สถานะ">
-              <select className={inputCls} value={w.status ?? ""} onChange={(e) => onPatch({ status: e.target.value || null })}>
-                <option value="">— เลือก —</option>
-                {statuses.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-              </select>
-            </Field>
-          )}
-          <Field label="สีตัวเลข">
-            <div className="flex flex-wrap gap-1">
-              {(Object.keys(COLOR_LABEL) as TvColor[]).map((c) => (
-                <button key={c} type="button" onClick={() => onPatch({ color: c })} className={`rounded-full border px-2.5 py-1 text-xs ${w.color === c ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300"}`}>{COLOR_LABEL[c]}</button>
-              ))}
-            </div>
+        )}
+
+        {w.type === "kpi" && (
+          <Field label="นับอะไร">
+            <select className={inputCls} value={w.metric ?? "open"} onChange={(e) => onPatch({ metric: e.target.value as TvMetric })}>
+              {(Object.keys(METRIC_LABEL) as TvMetric[]).filter((m) => m !== "status" || !!w.card).map((m) => <option key={m} value={m}>{m === "status" ? "นับตามสถานะที่เลือก" : METRIC_LABEL[m]}</option>)}
+            </select>
           </Field>
-        </>
+        )}
+
+        {filterable && statuses.length > 0 && (w.type !== "kpi" || !!w.card) && (
+          <Field label={w.type === "kpi" ? (w.metric === "status" ? "นับสถานะไหนบ้าง (รวมกัน)" : "นับเฉพาะสถานะ") : w.type === "chart" ? "โชว์สถานะไหนบนกราฟ" : "แสดงเฉพาะสถานะ"}
+            hint={selStatuses.length ? `เลือกแล้ว ${selStatuses.length} สถานะ` : "ไม่เลือก = ทุกสถานะ"}>
+            <Chips options={statuses.map((s) => [s.key, s.label])} value={selStatuses} onChange={setStatuses} />
+          </Field>
+        )}
+        {filterable && brands.length > 0 && (
+          <Field label="แสดงเฉพาะแบรนด์" hint={selBrands.length ? `เลือกแล้ว ${selBrands.length} แบรนด์` : "ไม่เลือก = ทุกแบรนด์"}>
+            <Chips options={brands.map((b) => [b, b])} value={selBrands} onChange={setBrands} />
+          </Field>
+        )}
+        {(w.type === "list" || w.type === "chart" || w.type === "kpi") && d.data && (
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.overdueOnly} onChange={(e) => onPatch({ overdueOnly: e.target.checked || undefined })} />เฉพาะงานเลยกำหนด</label>
+        )}
+        {w.type === "kpi" && !w.card && (
+          <p className="text-[11px] text-slate-400">อยากเลือกสถานะ → เลือก &quot;ใช้ข้อมูลจากหน้า&quot; เป็นหน้าเดียวก่อน</p>
+        )}
+      </Section>
+
+      {(w.type === "list" || w.type === "ready") && (
+        <Section title="แสดงอะไรในตาราง" icon="i:table">
+          {w.type === "list" && <ColPicker value={w.cols} onChange={(cols) => onPatch({ cols })} />}
+          <Field label="เรียงลำดับ">
+            <select className={inputCls} value={w.sort ?? "late"} onChange={(e) => onPatch({ sort: e.target.value === "late" ? undefined : (e.target.value as TvRowSort) })}>
+              {(Object.keys(TV_ROW_SORT_LABEL) as TvRowSort[]).map((s) => <option key={s} value={s}>{TV_ROW_SORT_LABEL[s]}</option>)}
+            </select>
+          </Field>
+          <Field label="จำนวนแถว" hint="เปิด &quot;รายการเลื่อนวน&quot; ในแอนิเมชัน = เห็นครบทุกแถว">
+            <input type="number" min={1} max={20} className={inputCls} value={w.limit ?? 8} onChange={(e) => onPatch({ limit: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })} />
+          </Field>
+        </Section>
       )}
 
       {w.type === "chart" && (
-        <Field label="แบบกราฟ">
-          <div className="flex gap-1">
-            {(["pie", "bar"] as const).map((c) => (
-              <button key={c} type="button" onClick={() => onPatch({ chart: c })} className={`rounded-lg border px-3 py-1.5 text-sm ${(w.chart ?? "pie") === c ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300"}`}>{c === "pie" ? "วงกลม" : "แท่ง"}</button>
-            ))}
-          </div>
-        </Field>
+        <Section title="แบบกราฟ" icon="i:chart-bar">
+          <Seg options={[["pie", "วงกลม"], ["bar", "แท่ง"]]} value={w.chart ?? "pie"} onChange={(c) => onPatch({ chart: c as "pie" | "bar" })} />
+        </Section>
       )}
 
-      {(w.type === "list" || w.type === "ready") && (
-        <>
-          <Field label="จำนวนแถว">
-            <input type="number" min={1} max={20} className={inputCls} value={w.limit ?? 8} onChange={(e) => onPatch({ limit: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })} />
-          </Field>
-          {w.type === "list" && (
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.overdueOnly} onChange={(e) => onPatch({ overdueOnly: e.target.checked })} />แสดงเฉพาะงานเลยกำหนด</label>
-          )}
-          <Field label="กรองสถานะ">
-            <select className={inputCls} value={w.status ?? ""} onChange={(e) => onPatch({ status: e.target.value || null })}>
-              <option value="">ทุกสถานะ</option>
-              {statuses.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </select>
-          </Field>
-          {brands.length > 0 && (
-            <Field label="กรองแบรนด์">
-              <select className={inputCls} value={w.brand ?? ""} onChange={(e) => onPatch({ brand: e.target.value || null })}>
-                <option value="">ทุกแบรนด์</option>
-                {brands.map((b) => <option key={b} value={b}>{b}</option>)}
-              </select>
-            </Field>
-          )}
-        </>
-      )}
+      {w.type === "goal" && <GoalSettings w={w} onPatch={onPatch} />}
 
       {w.type === "calendar" && (
-        <div className="space-y-2">
+        <Section title="ปฏิทิน" icon="i:calendar">
           <div className="space-y-1">
             <span className="text-xs font-medium text-slate-600">แสดงแบบ (เริ่มวันจันทร์)</span>
-            <div className="flex overflow-hidden rounded-lg border border-slate-300 text-sm">
-              {([["month", "ทั้งเดือน"], ["week", "สัปดาห์เดียว"]] as const).map(([k, label]) => {
-                const on = (w.calMode ?? "month") === k;
-                return <button key={k} type="button" onClick={() => onPatch({ calMode: k })} className={`flex-1 px-2 py-1.5 ${on ? "bg-sky-600 font-medium text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>;
-              })}
-            </div>
+            <Seg options={[["month", "ทั้งเดือน"], ["week", "สัปดาห์เดียว"]]} value={w.calMode ?? "month"} onChange={(k) => onPatch({ calMode: k as "month" | "week" })} />
             <span className="block text-[11px] text-slate-400">{(w.calMode ?? "month") === "month" ? "ตาราง 1 – สิ้นเดือน · ข้ามเดือนเปลี่ยนเอง · ควรสูงอย่างน้อย 5 ช่อง" : "7 ช่องเรียงแถวเดียว จันทร์ – อาทิตย์ ของสัปดาห์นี้ · รูปใหญ่กว่า"}</span>
           </div>
           <div className="space-y-1">
@@ -689,7 +716,7 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
               <input type="range" min={40} max={150} step={5} value={w.calQty ?? 70} onChange={(e) => onPatch({ calQty: Number(e.target.value) })} className="min-w-0 flex-1" /><span className="w-10 text-right text-xs tabular-nums">{w.calQty ?? 70}%</span></label>
             <span className="block text-[11px] text-slate-400">รูปใหญ่ขึ้น = งานต่อช่องลดลง (เกินแสดง +N)</span>
           </div>
-        </div>
+        </Section>
       )}
 
       {w.type === "text" && (
@@ -700,22 +727,8 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
 
       {w.type === "countdown" && (
         <Field label="นับถอยหลังถึง (เวลาไทย)">
-          <input type="datetime-local" className={inputCls} value={w.target ?? ""} onChange={(e) => onPatch({ target: e.target.value || null })} />
+          <ERPDateTime24 value={w.target ?? ""} onChange={(v) => onPatch({ target: v || null })} />
         </Field>
-      )}
-
-      {w.type === "goal" && (
-        <>
-          <Field label="นับอะไร (ตั้งแต่เที่ยงคืนวันนี้)" hint="นับจากที่พนักงานบันทึกในระบบ — ยังไม่มีใครบันทึก = 0">
-            <select className={inputCls} value={w.goalSource ?? "mo_finished"} onChange={(e) => onPatch({ goalSource: e.target.value as TvGoalSource })}>
-              {(Object.keys(TV_GOAL_SOURCES) as TvGoalSource[]).map((k) => <option key={k} value={k}>{TV_GOAL_SOURCES[k].label} ({TV_GOAL_SOURCES[k].unit})</option>)}
-            </select>
-          </Field>
-          <Field label="เป้าวันนี้" hint="ถึงเป้า = จอฉลอง (เด้งครั้งเดียวต่อวัน)">
-            <input type="number" min={1} className={inputCls} value={w.goalTarget ?? ""} placeholder="เช่น 300"
-              onChange={(e) => onPatch({ goalTarget: e.target.value === "" ? undefined : Math.max(1, Number(e.target.value) || 1) })} />
-          </Field>
-        </>
       )}
 
       {w.type === "photos" && (
@@ -725,41 +738,207 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
         </Field>
       )}
 
-      <Field label="แอนิเมชันกล่องนี้" hint="ว่าง = ตามจอ · ปิด = กล่องนี้นิ่ง แม้จอขยับ">
-        <select className={inputCls} value={w.anim ?? ""} onChange={(e) => onPatch({ anim: (e.target.value || undefined) as TvAnimMode | undefined })}>
-          <option value="">ตามจอ</option>
-          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>{TV_ANIM_LABEL[m]}</option>)}
-        </select>
-      </Field>
-
-      {d.data && (
-        <Field label="เป็นสีแดงเมื่อ…" hint="แดง = ขึ้นแถบเตือนตัวใหญ่บนทีวีด้วย">
-          <select className={inputCls} value={w.alertOver == null ? "" : String(w.alertOver)} onChange={(e) => onPatch({ alertOver: e.target.value === "" ? null : Number(e.target.value) })}>
-            <option value="">ไม่เตือน</option>
-            <option value="0">มีงานเลยกำหนดแม้ 1 งาน</option>
-            {[2, 5, 10, 20].map((n) => <option key={n} value={n}>{w.type === "kpi" ? `ตัวเลขเกิน ${n}` : `เลยกำหนดเกิน ${n} งาน`}</option>)}
+      <Section title="หน้าตา" icon="i:palette">
+        <Field label="ขนาดตัวอักษรกล่องนี้">
+          <Seg options={(Object.keys(TV_FONT_SCALE) as TvFontScale[]).map((f) => [f, TV_FONT_SCALE[f].label])} value={w.font ?? "m"} onChange={(f) => onPatch({ font: f === "m" ? undefined : (f as TvFontScale) })} />
+        </Field>
+        <Field label={w.type === "kpi" || w.type === "goal" ? "สีตัวเลข" : w.type === "text" || w.type === "countdown" ? "สีตัวหนังสือ" : "สีหัวกล่อง / แท่งกราฟ"}>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" onClick={() => onPatch({ color: undefined })} className={`rounded-full border px-2.5 py-1 text-xs ${!w.color ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300"}`}>ค่าเริ่ม</button>
+            {(Object.keys(COLOR_LABEL) as TvColor[]).map((c) => (
+              <button key={c} type="button" onClick={() => onPatch({ color: c })} className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${w.color === c ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300"}`}>
+                <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: SWATCH[c] }} />{COLOR_LABEL[c]}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="แอนิเมชันกล่องนี้" hint="ว่าง = ตามจอ · ปิด = กล่องนี้นิ่ง แม้จอขยับ">
+          <select className={inputCls} value={w.anim ?? ""} onChange={(e) => onPatch({ anim: (e.target.value || undefined) as TvAnimMode | undefined })}>
+            <option value="">ตามจอ</option>
+            {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>{TV_ANIM_LABEL[m]}</option>)}
           </select>
         </Field>
-      )}
+        {d.data && (
+          <Field label="เป็นสีแดงเมื่อ…" hint="แดง = ขึ้นแถบเตือนตัวใหญ่บนทีวีด้วย">
+            <select className={inputCls} value={w.alertOver == null ? "" : String(w.alertOver)} onChange={(e) => onPatch({ alertOver: e.target.value === "" ? null : Number(e.target.value) })}>
+              <option value="">ไม่เตือน</option>
+              <option value="0">{w.type === "kpi" ? "ตัวเลขมากกว่า 0" : "มีงานเลยกำหนดแม้ 1 งาน"}</option>
+              {[2, 5, 10, 20].map((n) => <option key={n} value={n}>{w.type === "kpi" ? `ตัวเลขเกิน ${n}` : `เลยกำหนดเกิน ${n} งาน`}</option>)}
+            </select>
+          </Field>
+        )}
+      </Section>
 
-      {/* ปุ่มย้าย/ขนาด — มือถือใช้ตัวนี้แทนการลาก (ข้อเสนอ 3) */}
-      <div className="rounded-lg bg-slate-50 p-2">
-        <div className="mb-1 text-xs font-medium text-slate-600">ย้าย / ขนาด</div>
+      {/* ย้าย/ขนาด — มือถือใช้ปุ่มแทนการลาก · พิมพ์เลขได้ (ชนกล่องอื่น = ไม่เปลี่ยน) */}
+      <Section title="ตำแหน่ง / ขนาด" icon="i:maximize">
         <div className="flex items-start gap-4">
           <Pad label="ย้าย" onMove={(dx, dy) => onNudge(dx, dy, 0, 0)} />
-          <div className="space-y-1 text-xs">
-            <div className="flex items-center gap-1">กว้าง <SmallBtn onClick={() => onNudge(0, 0, -1, 0)}>−</SmallBtn><span className="w-5 text-center tabular-nums">{w.w}</span><SmallBtn onClick={() => onNudge(0, 0, 1, 0)}>+</SmallBtn></div>
-            <div className="flex items-center gap-1">สูง&nbsp;&nbsp; <SmallBtn onClick={() => onNudge(0, 0, 0, -1)}>−</SmallBtn><span className="w-5 text-center tabular-nums">{w.h}</span><SmallBtn onClick={() => onNudge(0, 0, 0, 1)}>+</SmallBtn></div>
-            <div className="text-[11px] text-slate-400">ช่วงที่ยอม {d.min[0]}×{d.min[1]} – {d.max[0]}×{d.max[1]}</div>
+          <div className="space-y-1.5 text-xs">
+            <NumRow label="กว้าง" value={w.w} min={d.min[0]} max={Math.min(d.max[0], TV_COLS)} onSet={(v) => onNudge(0, 0, v - w.w, 0)} />
+            <NumRow label="สูง" value={w.h} min={d.min[1]} max={Math.min(d.max[1], TV_ROWS)} onSet={(v) => onNudge(0, 0, 0, v - w.h)} />
+            <div className="text-[11px] text-slate-400">ช่วงที่ยอม {d.min[0]}×{d.min[1]} – {d.max[0]}×{d.max[1]} ช่อง (จอ {TV_COLS}×{TV_ROWS})</div>
           </div>
         </div>
-      </div>
+      </Section>
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="button" onClick={onDuplicate} className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"><Icon value="i:copy" size={14} className="mr-1" />ทำซ้ำ</button>
+        <Menu up label="คัดลอกไปจออื่น" icon="i:share" items={DEPARTMENTS.filter((x) => x.key !== dept).map((x) => ({ label: `ไปจอ "${x.label}"`, icon: x.icon || "i:device-tv", onClick: () => onCopyTo(x.key) }))} />
         <button type="button" onClick={onRemove} className="flex-1 rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700"><Icon value="i:trash" size={14} className="mr-1" />ลบกล่อง</button>
       </div>
     </div>
+  );
+}
+
+const SWATCH: Record<TvColor, string> = { blue: "#2563eb", green: "#059669", amber: "#d97706", purple: "#7c3aed", slate: "#334155" };
+
+function Section({ title, icon, children }: { title: string; icon: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-2 border-t border-slate-100 pt-3">
+      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500"><Icon value={icon} size={14} />{title}</div>
+      {children}
+    </div>
+  );
+}
+
+/** ปุ่มเลือกหลายตัว (ชิป) — ไม่เลือกเลย = ทั้งหมด */
+function Chips({ options, value, onChange }: { options: [string, string][]; value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {options.map(([k, label]) => {
+        const on = value.includes(k);
+        return (
+          <button key={k} type="button" onClick={() => onChange(on ? value.filter((x) => x !== k) : [...value, k])}
+            className={`rounded-full border px-2.5 py-1 text-xs ${on ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:border-blue-400"}`}>
+            {on && <Icon value="i:check" size={12} className="mr-0.5" />}{label}
+          </button>
+        );
+      })}
+      {value.length > 0 && <button type="button" onClick={() => onChange([])} className="rounded-full px-2 py-1 text-xs text-slate-500 underline">ล้าง</button>}
+    </div>
+  );
+}
+
+/** ปุ่มเลือก 1 ตัว (แถบติดกัน) */
+function Seg({ options, value, onChange }: { options: [string, string][]; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex overflow-hidden rounded-lg border border-slate-300 text-sm">
+      {options.map(([k, label]) => (
+        <button key={k} type="button" onClick={() => onChange(k)} className={`flex-1 px-2 py-1.5 ${value === k ? "bg-sky-600 font-medium text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** ช่องในแถวตาราง: ติ๊กเลือก + ลูกศรเรียง · ไม่เคยตั้ง = แบบเดิม */
+function ColPicker({ value, onChange }: { value?: TvRowField[]; onChange: (v: TvRowField[] | undefined) => void }) {
+  const cur = value ?? DEFAULT_ROW_FIELDS;
+  const order: TvRowField[] = [...cur, ...TV_ROW_FIELDS.map(([k]) => k).filter((k) => !cur.includes(k))];
+  const label = (k: TvRowField) => TV_ROW_FIELDS.find(([x]) => x === k)?.[1] ?? k;
+  const move = (k: TvRowField, dir: -1 | 1) => {
+    const i = cur.indexOf(k), j = i + dir;
+    if (i < 0 || j < 0 || j >= cur.length) return;
+    const next = [...cur]; [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center text-xs font-medium text-slate-600">
+        ช่องที่โชว์ในแต่ละแถว (เรียงซ้าย → ขวา)
+        {value && <button type="button" onClick={() => onChange(undefined)} className="ml-auto text-[11px] font-normal text-blue-600 underline">คืนค่าเริ่ม</button>}
+      </div>
+      <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        {order.map((k) => {
+          const on = cur.includes(k);
+          const i = cur.indexOf(k);
+          return (
+            <div key={k} className={`flex items-center gap-2 px-2 py-1 text-sm ${on ? "" : "text-slate-400"}`}>
+              <input type="checkbox" checked={on} onChange={(e) => {
+                const next = e.target.checked ? [...cur, k] : cur.filter((x) => x !== k);
+                onChange(next.length ? next : ["title"]);
+              }} />
+              <span className="min-w-0 flex-1">{label(k)}</span>
+              {on && <>
+                <button type="button" disabled={i === 0} onClick={() => move(k, -1)} aria-label={`เลื่อน ${label(k)} ขึ้น`} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-25"><Icon value="i:chevron-up" size={14} /></button>
+                <button type="button" disabled={i === cur.length - 1} onClick={() => move(k, 1)} aria-label={`เลื่อน ${label(k)} ลง`} className="rounded p-0.5 hover:bg-slate-100 disabled:opacity-25"><Icon value="i:chevron-down" size={14} /></button>
+              </>}
+            </div>
+          );
+        })}
+      </div>
+      <span className="block text-[11px] text-slate-400">ช่องที่ไม่มีข้อมูลในแถวนั้นจะไม่โชว์เอง · &quot;รูปสินค้า&quot; ติ๊กแล้วโชว์แม้ปิดรูปในหน้าตาจอ</span>
+    </div>
+  );
+}
+
+function NumRow({ label, value, min, max, onSet }: { label: string; value: number; min: number; max: number; onSet: (v: number) => void }) {
+  const [t, setT] = useState(String(value));
+  useEffect(() => { setT(String(value)); }, [value]);
+  const commit = () => { const n = Math.round(Number(t)); if (!Number.isFinite(n)) { setT(String(value)); return; } const v = Math.max(min, Math.min(max, n)); setT(String(v)); if (v !== value) onSet(v); };
+  return (
+    <div className="flex items-center gap-1">
+      <span className="w-9">{label}</span>
+      <SmallBtn onClick={() => value > min && onSet(value - 1)}>−</SmallBtn>
+      <input type="text" inputMode="numeric" value={t} onChange={(e) => setT(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        className="h-8 w-10 rounded-lg border border-slate-300 text-center text-sm tabular-nums" aria-label={label} />
+      <SmallBtn onClick={() => value < max && onSet(value + 1)}>+</SmallBtn>
+    </div>
+  );
+}
+
+/** ตั้งค่ากล่องเป้า: หลายยอด · ชิ้น/ใบ · เป้าแยกวัน · ช่วงเวลา · แบบแสดง · เส้นควรถึง · ฉลอง · แดงเมื่อช้า */
+function GoalSettings({ w, onPatch }: { w: TvWidget; onPatch: (p: Partial<TvWidget>) => void }) {
+  const { sources, unit } = goalSourcesOf(w);
+  const byDow = w.goalByDow;
+  const base = w.goalTarget ?? 100;
+  return (
+    <Section title="เป้า" icon="i:target">
+      <Field label="นับอะไร (เลือกได้หลายยอด รวมกัน · ตั้งแต่เที่ยงคืนวันนี้)" hint="นับจากที่พนักงานบันทึกในระบบ — ยังไม่มีใครบันทึก = 0">
+        <Chips options={(Object.keys(TV_GOAL_SOURCES) as TvGoalSource[]).map((k) => [k, TV_GOAL_SOURCES[k].label])} value={sources}
+          onChange={(v) => { const s = (v.length ? v : ["mo_finished"]) as TvGoalSource[]; onPatch({ goalSources: s.length > 1 ? s : undefined, goalSource: s[0] }); }} />
+      </Field>
+      <Field label="นับเป็น">
+        <Seg options={[["qty", "จำนวนชิ้น"], ["docs", "จำนวนใบ"]]} value={unit} onChange={(u) => onPatch({ goalUnit: u as "qty" | "docs" })} />
+      </Field>
+      <Field label="เป้า">
+        <Seg options={[["same", "เท่ากันทุกวัน"], ["dow", "แยกวัน"]]} value={byDow ? "dow" : "same"}
+          onChange={(m) => onPatch({ goalByDow: m === "dow" ? [0, base, base, base, base, base, 0] : undefined })} />
+      </Field>
+      {byDow ? (
+        <div className="grid grid-cols-7 gap-1">
+          {TH_DOW_SHORT.map((lb, i) => (
+            <label key={lb} className="space-y-0.5 text-center text-[11px] text-slate-500">
+              <span className={i === 0 || i === 6 ? "text-red-500" : ""}>{lb}</span>
+              <input type="text" inputMode="numeric" value={byDow[i] || ""} placeholder="หยุด"
+                onChange={(e) => { const n = [...byDow]; n[i] = Math.max(0, Math.round(Number(e.target.value.replace(/[^\d]/g, "")) || 0)); onPatch({ goalByDow: n }); }}
+                className="w-full rounded border border-slate-300 px-0.5 py-1 text-center text-xs tabular-nums" />
+            </label>
+          ))}
+          <span className="col-span-7 text-[11px] text-slate-400">ว่าง / 0 = วันหยุด (กล่องขึ้น &quot;วันนี้ไม่มีเป้า&quot;)</span>
+        </div>
+      ) : (
+        <input type="number" min={1} className={inputCls} value={w.goalTarget ?? ""} placeholder="เช่น 300"
+          onChange={(e) => onPatch({ goalTarget: e.target.value === "" ? undefined : Math.max(1, Number(e.target.value) || 1) })} />
+      )}
+      <Field label="ช่วงเวลาทำงาน" hint="ใช้วาดเส้น &quot;ควรถึงตอนนี้&quot; · ยอดยังนับทั้งวัน">
+        <div className="flex items-center gap-2 text-sm">
+          <ERPTime24 value={w.goalFrom ?? DEFAULT_GOAL_FROM} onChange={(v) => onPatch({ goalFrom: v })} />
+          <span className="text-slate-400">ถึง</span>
+          <ERPTime24 value={w.goalTo ?? DEFAULT_GOAL_TO} onChange={(v) => onPatch({ goalTo: v })} />
+        </div>
+      </Field>
+      <Field label="แบบแสดง">
+        <Seg options={(Object.keys(TV_GOAL_STYLE_LABEL) as TvGoalStyle[]).map((s) => [s, TV_GOAL_STYLE_LABEL[s]])} value={w.goalStyle ?? "bar"} onChange={(s) => onPatch({ goalStyle: s === "bar" ? undefined : (s as TvGoalStyle) })} />
+      </Field>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={w.goalPace !== false} onChange={(e) => onPatch({ goalPace: e.target.checked ? undefined : false })} />โชว์เส้น &quot;ควรถึงตอนนี้&quot;</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={w.goalCelebrate !== false} onChange={(e) => onPatch({ goalCelebrate: e.target.checked ? undefined : false })} />ถึงเป้าแล้วเด้งฉลองบนจอ</label>
+      <Field label="กล่องเป็นสีแดงเมื่อ…">
+        <select className={inputCls} value={w.goalBehindPct == null ? "" : String(w.goalBehindPct)} onChange={(e) => onPatch({ goalBehindPct: e.target.value === "" ? null : Number(e.target.value) })}>
+          <option value="">ไม่เตือน</option>
+          {[10, 20, 30, 50].map((n) => <option key={n} value={n}>ช้ากว่าแผนเกิน {n}% ของเป้า</option>)}
+        </select>
+      </Field>
+    </Section>
   );
 }
 

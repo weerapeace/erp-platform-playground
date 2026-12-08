@@ -16,8 +16,8 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { QrCode } from "@/components/qr-code";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
-  type TvCalDay, type TvColor, type TvLookFlags, type TvTodayCounts, type TvWidget,
+  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_FONT_SCALE, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, chartCounts, goalState, goalTitle, isAlert, kpiValue, lookFlags, rowsFor,
+  type TvCalDay, type TvColor, type TvGoalState, type TvLookFlags, type TvRowField, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 
 export const STAGE_W = 1920;
@@ -258,8 +258,12 @@ export function TvWidgetBody(props: { w: TvWidget; summary: DeptSummary | null; 
 function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
   const L = useLook(), P = usePal();
   const today = useContext(TodayCtx);
-  const alert = isAlert(summary, w);
-  const title = w.title || (w.type === "goal" ? TV_GOAL_SOURCES[w.goalSource ?? "mo_finished"].label : WIDGET_DEFS[w.type].label);
+  const k = TV_FONT_SCALE[w.font ?? "m"].k;
+  const goal = w.type === "goal" ? goalState(today, w, now) : null;
+  // กล่องเป้า: ช้ากว่าแผนเกินที่ตั้ง = แดง (เหมือนกล่องเกินเกณฑ์)
+  const alert = isAlert(summary, w) || !!goal?.behind;
+  const title = w.title || (w.type === "goal" ? goalTitle(w) : WIDGET_DEFS[w.type].label);
+  const titleColor = alert ? "#fef2f2" : w.color && w.type !== "kpi" && w.type !== "text" && w.type !== "countdown" ? P.accent[w.color] : P.cardTitle;
   const shell = (body: ReactNode, opts: { noTitle?: boolean } = {}) => (
     <div className="relative flex h-full w-full flex-col overflow-hidden rounded-3xl" style={{
       padding: "18px 24px",
@@ -268,9 +272,9 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
     }}>
       {alert && L.pulse && <div className="pointer-events-none rounded-3xl" style={{ ...FILL, border: "8px solid #fee2e2", animation: "tvPulse 1.6s ease-in-out infinite" }} />}
       {!opts.noTitle && (
-        <div className="flex shrink-0 items-center justify-between" style={{ fontSize: 30, fontWeight: 600, lineHeight: 1.2, color: alert ? "#fef2f2" : P.cardTitle }}>
+        <div className="flex shrink-0 items-center justify-between" style={{ fontSize: Math.round(30 * k), fontWeight: 600, lineHeight: 1.2, color: titleColor }}>
           <span className="truncate">{title}</span>
-          {alert && <Icon value="i:alert-triangle" size={36} />}
+          {alert && <Icon value="i:alert-triangle" size={Math.round(36 * k)} />}
         </div>
       )}
       <div className="relative min-h-0 flex-1 overflow-hidden">{body}</div>
@@ -284,7 +288,7 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
   switch (w.type) {
     case "kpi": {
       const v = kpiValue(summary, w);
-      const px = Math.min(w.h * CELL_H * 0.55, w.w * CELL_W * 0.42, 260);
+      const px = Math.min(w.h * CELL_H * 0.55 * k, w.w * CELL_W * 0.42 * k, 260 * k, w.h * CELL_H - 90);
       return shell(
         <div className="flex h-full items-center justify-center tabular-nums" style={{ fontSize: px, fontWeight: 700, lineHeight: 1, color: alert ? "#fff" : P.accent[w.color ?? "blue"], fontFamily: P.mono ? MONO : undefined }}>
           {v == null ? "–" : <CountNum value={v} />}
@@ -293,11 +297,14 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
     }
     case "list": {
       const all = rowsFor(card, w);
-      const fit = fitList(w, M.list);
+      const cols = w.cols;
+      const thumb = cols ? (cols.includes("image") ? M.thumb || 40 : 0) : M.thumb;
+      const rowH = Math.round(Math.max(M.list, thumb + 4) * k);
+      const fit = fitList(w, rowH);
       // เลื่อนวน = เห็นครบทุกแถว (สูงสุด 30) · ไม่เลื่อน = ตามจำนวนที่ตั้ง (ไม่เกินที่กล่องพอดี)
       const rows = L.scroll ? all : all.slice(0, Math.min(w.limit ?? 8, fit));
       if (!rows.length) return shell(<Muted ok>{w.overdueOnly ? "ไม่มีงานเลยกำหนด" : "ไม่มีงานค้าง"}</Muted>);
-      return shell(<div style={{ paddingTop: 8 }}><Roll items={rows} fit={fit} render={(r, key) => <RowLine key={key} r={r} wide={w.w >= 8} alert={alert} h={M.list} thumb={M.thumb} />} /></div>);
+      return shell(<div style={{ paddingTop: 8 }}><Roll items={rows} fit={fit} render={(r, key) => <RowLine key={key} r={r} wide={w.w >= 8} alert={alert} h={rowH} thumb={Math.round(thumb * k)} cols={cols} fs={Math.round(28 * k)} />} /></div>);
     }
     case "ready": {
       const rows = rowsFor(card, w);
@@ -316,10 +323,10 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
     }
     case "calendar": return shell(<CalendarBody w={w} rows={rowsFor(card, w)} now={now} alert={alert} />);
     case "chart": {
-      const counts = card!.counts.filter((c) => c.n > 0);
+      const counts = chartCounts(card, w);
       if (!counts.length) return shell(<Muted ok>ไม่มีงานค้าง</Muted>);
       return shell(
-        <div className={`h-full overflow-hidden pt-2 ${L.theme === "digital" ? "tvd-chart" : ""}`} style={{ zoom: 2 } as CSSProperties}>
+        <div className={`h-full overflow-hidden pt-2 ${L.theme === "digital" ? "tvd-chart" : ""}`} style={{ zoom: 2 * k } as CSSProperties}>
           {w.chart === "bar"
             ? <HBarChart rows={counts.map((c) => ({ key: c.key, label: c.label, value: c.n }))} color={P.accent[w.color ?? "blue"]} showImages={false} rank={false} format={(v) => fmtN(v)} />
             : <DonutChart slices={counts.map((c) => ({ key: c.key, label: c.label, value: c.n, color: TONE_HEX[c.tone] }))} size={Math.max(90, Math.min(w.h * CELL_H, w.w * CELL_W) / 2 - 60)} />}
@@ -336,37 +343,91 @@ function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | 
         </div>, { noTitle: !w.title });
     }
     case "text":
-      return shell(<div className="whitespace-pre-wrap" style={{ fontSize: w.h >= 2 ? 44 : 34, lineHeight: 1.3, fontWeight: 500, color: P.accent[w.color ?? "slate"] }}>{w.text || "พิมพ์ข้อความในแผงตั้งค่า"}</div>, { noTitle: !w.title });
+      return shell(<div className="whitespace-pre-wrap" style={{ fontSize: Math.round((w.h >= 2 ? 44 : 34) * k), lineHeight: 1.3, fontWeight: 500, color: P.accent[w.color ?? "slate"] }}>{w.text || "พิมพ์ข้อความในแผงตั้งค่า"}</div>, { noTitle: !w.title });
     case "countdown": {
       const t = w.target ? Date.parse(`${w.target.length === 10 ? `${w.target}T00:00` : w.target}:00+07:00`) : NaN;
       const left = Number.isFinite(t) ? t - now.getTime() : NaN;
       const txt = !Number.isFinite(left) ? "ตั้งวันเวลาในแผงตั้งค่า" : left <= 0 ? "ถึงเวลาแล้ว"
         : left >= 86400000 ? `${Math.floor(left / 86400000)} วัน ${Math.floor((left % 86400000) / 3600000)} ชม.`
         : `${Math.floor(left / 3600000)} ชม. ${Math.floor((left % 3600000) / 60000)} นาที`;
-      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96), fontWeight: 700, color: P.accent[w.color ?? "purple"] }}>{txt}</div>);
+      return shell(<div className="flex h-full items-center justify-center text-center tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.35, 96) * k, fontWeight: 700, color: P.accent[w.color ?? "purple"] }}>{txt}</div>);
     }
     case "photos": return shell(<PhotoStrip images={w.images ?? []} />, { noTitle: !w.title });
-    case "goal": {
-      const src = w.goalSource ?? "mo_finished";
-      const v = today[src];
-      const target = w.goalTarget ?? 100;
-      const pct = v == null ? 0 : Math.min(100, Math.round((v / target) * 100));
-      const done = v != null && v >= target;
-      return shell(
-        <div className="flex h-full flex-col justify-center">
-          <div className="flex items-baseline" style={{ fontFamily: P.mono ? MONO : undefined }}>
-            <span className="tabular-nums" style={{ fontSize: Math.min(w.h * CELL_H * 0.42, 120), fontWeight: 700, lineHeight: 1, color: done ? P.ok : P.accent[w.color ?? "blue"] }}>{v == null ? "–" : <CountNum value={v} />}</span>
-            <span className="tabular-nums" style={{ fontSize: 34, marginLeft: 12, color: P.sub }}>/ {fmtN(target)} {TV_GOAL_SOURCES[src].unit}</span>
-            <span className="tabular-nums" style={{ marginLeft: "auto", fontSize: 40, fontWeight: 700, color: done ? P.ok : P.text }}>{pct}%</span>
-          </div>
-          <div className="overflow-hidden rounded-full" style={{ height: 26, marginTop: 14, background: P.row }}>
-            <div className="h-full rounded-full" style={{ width: `${pct}%`, background: done ? P.ok : P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.6s ease-out" : undefined }} />
-          </div>
-          {done && <div style={{ fontSize: 28, fontWeight: 600, marginTop: 8, color: P.ok }}>ครบเป้าแล้ว</div>}
-        </div>,
-      );
-    }
+    case "goal":
+      return shell(goal!.holiday ? <Muted>วันนี้ไม่มีเป้า (วันหยุด)</Muted> : <GoalBody w={w} g={goal!} k={k} alert={alert} />);
   }
+}
+
+/** กล่องเป้า 3 แบบ (แถบยาว / วงกลม % / ตัวเลขใหญ่) + เส้น "ควรถึงตอนนี้" · ห้าม flex gap (WebView เก่า) */
+function GoalBody({ w, g, k, alert }: { w: TvWidget; g: TvGoalState; k: number; alert: boolean }) {
+  const L = useLook(), P = usePal();
+  const style = w.goalStyle ?? "bar";
+  const boxH = w.h * CELL_H - PAD - 36 - 40, boxW = w.w * CELL_W - PAD - 48;
+  const shown = Math.min(100, Math.max(0, g.pct));
+  const main = alert ? "#fff" : g.done ? P.ok : P.accent[w.color ?? "blue"];
+  const sub = alert ? "#fee2e2" : P.sub;
+  const mono = P.mono ? MONO : undefined;
+  const value = g.value == null ? "–" : <CountNum value={g.value} />;
+  const paceTxt = g.pace != null && !g.done && g.shouldBe != null ? `ควรถึง ${fmtN(g.shouldBe)} ตอนนี้` : null;
+  const bar = (hgt: number) => (
+    <div className="relative" style={{ height: hgt, marginTop: Math.round(12 * k) }}>
+      <div className="h-full overflow-hidden rounded-full" style={{ background: alert ? "rgba(255,255,255,0.25)" : P.row }}>
+        <div className="h-full rounded-full" style={{ width: `${shown}%`, background: alert ? "#fff" : g.done ? P.ok : P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.6s ease-out" : undefined }} />
+      </div>
+      {g.pace != null && !g.done && (
+        <div style={{ position: "absolute", top: -6, bottom: -6, left: `${g.pace * 100}%`, width: 4, marginLeft: -2, borderRadius: 2, background: alert ? "#fde68a" : P.text, opacity: 0.85 }} />
+      )}
+    </div>
+  );
+  const foot = (
+    <div className="flex items-center" style={{ fontSize: Math.round(26 * k), marginTop: Math.round(8 * k), color: sub }}>
+      {g.done ? <span style={{ fontWeight: 600, color: alert ? "#fff" : P.ok }}>ครบเป้าแล้ว</span> : paceTxt && <span>{paceTxt}</span>}
+      {g.behind && <span style={{ marginLeft: 16, fontWeight: 700, color: "#fff" }}>ช้ากว่าแผน</span>}
+    </div>
+  );
+  if (style === "ring") {
+    const d = Math.max(80, Math.min(boxH, boxW * 0.45));
+    const sw = Math.max(10, Math.round(d * 0.11)), rad = (d - sw) / 2, C = 2 * Math.PI * rad;
+    const pa = g.pace != null && !g.done ? g.pace * 2 * Math.PI - Math.PI / 2 : null;
+    return (
+      <div className="flex h-full items-center">
+        <div className="relative shrink-0" style={{ width: d, height: d }}>
+          <svg width={d} height={d} style={{ transform: "rotate(-90deg)" }}>
+            <circle cx={d / 2} cy={d / 2} r={rad} fill="none" stroke={alert ? "rgba(255,255,255,0.25)" : P.row} strokeWidth={sw} />
+            <circle cx={d / 2} cy={d / 2} r={rad} fill="none" stroke={alert ? "#fff" : g.done ? P.ok : P.bar} strokeWidth={sw} strokeLinecap="round" strokeDasharray={`${(C * shown) / 100} ${C}`} />
+          </svg>
+          {pa != null && <div style={{ position: "absolute", width: sw + 8, height: 4, borderRadius: 2, background: alert ? "#fde68a" : P.text, left: d / 2 + Math.cos(pa) * rad - (sw + 8) / 2, top: d / 2 + Math.sin(pa) * rad - 2, transform: `rotate(${pa}rad)` }} />}
+          <div className="flex items-center justify-center tabular-nums" style={{ ...FILL, fontSize: Math.round(d * 0.24), fontWeight: 700, color: main, fontFamily: mono }}>{g.pct}%</div>
+        </div>
+        <div className="min-w-0 flex-1" style={{ marginLeft: Math.round(28 * k) }}>
+          <div className="tabular-nums" style={{ fontSize: Math.min(boxH * 0.4, 110) * k, fontWeight: 700, lineHeight: 1, color: main, fontFamily: mono }}>{value}</div>
+          <div className="tabular-nums" style={{ fontSize: Math.round(32 * k), marginTop: 6, color: sub }}>เป้า {fmtN(g.target)} {g.unit}</div>
+          {foot}
+        </div>
+      </div>
+    );
+  }
+  if (style === "big") {
+    return (
+      <div className="flex h-full flex-col items-center justify-center text-center">
+        <div className="tabular-nums" style={{ fontSize: Math.min(boxH * 0.62, boxW * 0.3, 220) * k, fontWeight: 700, lineHeight: 1, color: main, fontFamily: mono }}>{value}</div>
+        <div className="tabular-nums" style={{ fontSize: Math.round(34 * k), marginTop: 8, color: sub }}>/ {fmtN(g.target)} {g.unit} · <span style={{ fontWeight: 700, color: main }}>{g.pct}%</span></div>
+        <div style={{ width: "80%" }}>{bar(Math.round(12 * k))}</div>
+        {foot}
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full flex-col justify-center">
+      <div className="flex items-baseline" style={{ fontFamily: mono }}>
+        <span className="tabular-nums" style={{ fontSize: Math.min(boxH * 0.45, 120) * k, fontWeight: 700, lineHeight: 1, color: main }}>{value}</span>
+        <span className="tabular-nums" style={{ fontSize: Math.round(34 * k), marginLeft: 12, color: sub }}>/ {fmtN(g.target)} {g.unit}</span>
+        <span className="tabular-nums" style={{ marginLeft: "auto", fontSize: Math.round(40 * k), fontWeight: 700, color: alert ? "#fff" : g.done ? P.ok : P.text }}>{g.pct}%</span>
+      </div>
+      {bar(Math.round(26 * k))}
+      {foot}
+    </div>
+  );
 }
 
 const TONE_HEX: Record<StatusTone, string> = { neutral: "#64748b", info: "#3b82f6", warning: "#f59e0b", success: "#10b981", danger: "#ef4444", muted: "#cbd5e1" };
@@ -390,12 +451,38 @@ function ProgressBar({ pct }: { pct: number }) {
   return <div className="pointer-events-none" style={{ position: "absolute", left: 0, bottom: 0, height: 5, width: `${Math.max(3, Math.min(100, pct))}%`, background: P.bar, transformOrigin: "left", animation: L.motion ? "tvGrow 1.4s ease-out" : undefined }} />;
 }
 
-function RowLine({ r, wide, alert, h, thumb }: { r: StatusRow; wide: boolean; alert: boolean; h: number; thumb: number }) {
+/** แถวรายการ — cols = ช่องที่เลือกเอง (เรียงตามลำดับ) · ไม่ได้เลือก = แบบเดิม (ช่องตามความกว้างกล่อง) */
+function RowLine({ r, wide, alert, h, thumb, cols, fs = 28 }: { r: StatusRow; wide: boolean; alert: boolean; h: number; thumb: number; cols?: TvRowField[]; fs?: number }) {
   const L = useLook(), P = usePal();
   const late = (r.daysOverdue ?? 0) > 0;
   const pill = P.pill[r.tone];
+  const sub = alert ? "#fee2e2" : P.sub;
+  if (cols) {
+    const hasTitle = cols.includes("title");
+    const cell = (f: TvRowField): ReactNode => {
+      switch (f) {
+        case "image": return thumb > 0 ? <Thumb key={f} image={r.image} size={thumb} /> : null;
+        case "code": return r.code ? <span key={f} className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 16, fontFamily: P.mono ? MONO : undefined }}>{r.code}</span> : null;
+        case "title": return <span key={f} className="min-w-0 flex-1 truncate" style={{ marginRight: 8 }}>{r.title}{cols.includes("note") && r.note && <span style={{ color: sub }}> · {r.note}</span>}</span>;
+        case "note": return hasTitle || !r.note ? null : <span key={f} className="min-w-0 flex-1 truncate" style={{ color: sub, marginRight: 8 }}>{r.note}</span>;
+        case "owner": return r.owner ? <span key={f} className="shrink-0 truncate" style={{ maxWidth: "22%", marginLeft: 12, color: sub }}>{r.owner}</span> : null;
+        case "brand": return r.brand ? <span key={f} className="shrink-0 truncate" style={{ maxWidth: "18%", marginLeft: 12, color: sub }}>{r.brand}</span> : null;
+        case "status": return <span key={f} className="shrink-0 rounded-lg px-2" style={{ fontSize: Math.round(fs * 0.86), marginLeft: 12, background: alert ? "rgba(255,255,255,0.2)" : pill[0], color: alert ? "#fff" : pill[1] }}>{r.status}</span>;
+        case "due": return <span key={f} className="shrink-0 font-semibold" style={{ marginLeft: 12, color: dueColor(P, r, alert) }}>{dueText(r)}</span>;
+        case "qty": return r.qty != null ? <span key={f} className="shrink-0 tabular-nums" style={{ marginLeft: 12 }}>× {fmtN(r.qty)}</span> : null;
+        case "progress": return null;   // แถบบาง ๆ ชิดล่างแถว (วาดด้านล่าง)
+      }
+    };
+    return (
+      <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: fs, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : late ? P.rowLate : P.row }}>
+        {cols.map(cell)}
+        {!hasTitle && !(cols.includes("note") && r.note) && <span className="flex-1" />}
+        {cols.includes("progress") && r.progress != null && <ProgressBar pct={r.progress} />}
+      </div>
+    );
+  }
   return (
-    <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: 28, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : late ? P.rowLate : P.row }}>
+    <div className="relative flex items-center overflow-hidden rounded-xl px-3" style={{ height: h, fontSize: fs, marginBottom: ROW_GAP, background: alert ? ALERT_ROW : late ? P.rowLate : P.row }}>
       {thumb > 0 && <Thumb image={r.image} size={thumb} />}
       {r.code && <span className="shrink-0 font-semibold tabular-nums" style={{ marginRight: 16, fontFamily: P.mono ? MONO : undefined }}>{r.code}</span>}
       <span className="min-w-0 flex-1 truncate">{r.title}{wide && r.note && <span style={{ color: alert ? "#fee2e2" : P.sub }}> · {r.note}</span>}</span>
