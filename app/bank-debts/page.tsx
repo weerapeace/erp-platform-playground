@@ -23,6 +23,7 @@ import type { DebtItem, DebtKind } from "@/app/api/bank-debts/route";
 import { LOAN_CONTRACTS_CONFIG } from "@/app/loan-contracts/config";
 import { DEBT_CARDS_CONFIG } from "@/app/debt-cards/config";
 import { CashflowBox } from "@/components/bank-debts/cashflow-box";
+import { AddDebtModal } from "@/components/bank-debts/add-debt-modal";
 
 const MasterRecordDrawer = dynamic(
   () => import("@/components/master-crud").then((m) => m.MasterRecordDrawer),
@@ -68,8 +69,8 @@ export default function BankDebtsPage() {
   const [err, setErr] = useState("");
   const [groupBy, setGroupBy] = useState<GroupBy>("lender");
   const [company, setCompany] = useState<string>("all");
-  const [open, setOpen] = useState<{ module: DebtItem["module"]; id: string | null } | null>(null);
-  const [addMenu, setAddMenu] = useState(false);
+  const [open, setOpen] = useState<{ module: DebtItem["module"]; id: string | null; defaults?: Record<string, unknown> } | null>(null);
+  const [addMenu, setAddMenu] = useState(false);  // ป๊อปเลือก 6 ประเภท (สเปก 7.1)
 
   useEffect(() => {
     try {
@@ -118,7 +119,8 @@ export default function BankDebtsPage() {
 
   // drawer ของแต่ละโมดูล = ค่าตั้งชุดเดียวกับหน้าโมดูลจริง + กล่อง "ในหน้ากระแสเงินสด" ไว้บนสุดของแผงท้าย
   const drawerExtra = useMemo((): Partial<MasterCRUDConfig> | undefined => {
-    if (!open || !open.id) return undefined;
+    if (!open) return undefined;
+    const createDefaults = open.id ? undefined : open.defaults;
     const box: NonNullable<MasterCRUDConfig["recordSections"]>[number] = {
       key: "cashflow-status", title: "ในหน้ากระแสเงินสด",
       render: ({ recordId, row, refresh }) => {
@@ -136,13 +138,16 @@ export default function BankDebtsPage() {
     };
     if (open.module === "loan-contracts") {
       const c = LOAN_CONTRACTS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: [box, ...(c.recordSections ?? [])] };
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: open.id ? [box, ...(c.recordSections ?? [])] : c.recordSections, createDefaults };
     }
     if (open.module === "debt-cards") {
       const c = DEBT_CARDS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: [box] };
+      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: open.id ? [box] : undefined, createDefaults };
     }
-    return { recordSections: [box] };
+    return {
+      recordSections: open.id ? [box] : undefined, createDefaults,
+      mediaGallery: { entityType: "od_facility", title: "เอกสารวงเงิน", description: "แนบหนังสืออนุมัติวงเงิน / สัญญา / สเตทเมนต์ (PDF หรือรูป)", maxItems: 20, maxSizeBytes: 10 * 1024 * 1024, imageOnly: false, layout: "grid" },
+    };
   }, [open, data, load]);
   const countedLoans = useMemo(() => {
     const loans = items.filter((i) => i.kind === "loan" && i.outstanding > 0);
@@ -163,16 +168,7 @@ export default function BankDebtsPage() {
           <Link href="/loan-contracts" className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50"><Icon name="table" />มุมมองตาราง</Link>
           <button type="button" onClick={load} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 hover:bg-slate-50"><Icon name="refresh" />โหลดใหม่</button>
           {canCreate && (
-            <div className="relative">
-              <button type="button" onClick={() => setAddMenu((v) => !v)} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800"><Icon name="plus" />เพิ่มหนี้ใหม่</button>
-              {addMenu && (
-                <div className="absolute right-0 mt-1 w-64 bg-white border border-slate-200 rounded-lg shadow-lg z-20 overflow-hidden text-sm">
-                  {([["loan-contracts", "สัญญาเงินกู้ (ผ่อนเป็นงวด / คืนก้อนเดียว)"], ["od-facilities", "วงเงิน OD"], ["debt-cards", "บัตรเครดิต / วงเงินหมุนเวียน"]] as const).map(([m, l]) => (
-                    <button key={m} type="button" onClick={() => { setAddMenu(false); setOpen({ module: m, id: null }); }} className="w-full text-left px-3 py-2 hover:bg-slate-50 text-slate-700">{l}</button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <button type="button" onClick={() => setAddMenu(true)} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 text-white text-sm font-medium hover:bg-teal-800"><Icon name="plus" />เพิ่มหนี้ใหม่</button>
           )}
         </div>
       </div>
@@ -276,8 +272,10 @@ export default function BankDebtsPage() {
         </p>
       </div>
 
+      <AddDebtModal open={addMenu} onClose={() => setAddMenu(false)} onPick={(t) => { setAddMenu(false); setOpen({ module: t.module, id: null, defaults: t.defaults }); }} />
       {open && (
         <MasterRecordDrawer
+          key={`${open.module}:${open.id ?? "new"}`}
           moduleKey={open.module}
           recordId={open.id}
           onClose={() => setOpen(null)}
