@@ -1,55 +1,33 @@
 "use client";
 /**
- * 📺 หน้าตาแถบประกาศขึ้นทีวี (สเปกรอบ 2 §3.2 · แท็บ "ประกาศขึ้นทีวี" — แยกจากประกาศด่วน ห้ามรวมฟอร์ม)
- *   · AnnounceStylePicker = เลือกธีมประกาศ (แบบเดิม/ตามจอ/ธีมกลาง 10 แบบ/ธีมแต่งเอง) · แอนิเมชันเข้า 1 แบบ · ตัวหนังสือวิ่ง · ความเร็ว
- *   · TvAnnouncePreview   = ตัวอย่างจริงขนาดทีวี (ย่อให้พอดีกล่อง) — ใช้ในแท็บประกาศ + หน้าแรกตั้งค่าทีวี
+ * 📺 หน้าตาแถบประกาศขึ้นทีวี (ดีไซน์ artifact 61452100… หน้า "ประกาศ" · แท็บ "ประกาศขึ้นทีวี" — แยกจากประกาศด่วน ห้ามรวมฟอร์ม)
+ *   · ANN_THEME_CHIPS / annThemeName = ปุ่มธีม 10 แบบตามดีไซน์ (ตามธีมจอ + 9 ธีม) + ชื่อธีมที่ใช้จริง
+ *   · TvAnnouncePreview = ตัวอย่างจริงขนาดทีวี (ย่อให้พอดีกล่อง) — ใช้ในหน้าประกาศ + หน้าแรกตั้งค่าทีวี
+ *   · announceStyleLabel = สรุปหน้าตาสั้น ๆ
  *   วาดด้วยชิ้นเดียวกับทีวีจริง (TvAnnounceBar / Ticker + announceSkin) → หน้าตาตรงกันทุกพิกเซล
+ *   ตัวเลือกธีม/แอนิเมชัน อยู่ที่ components/tv-dashboard/announce-page.tsx (AnnStyleSection)
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
-import { TV_ANN_ENTER, TV_ANN_SPEED, type TvAnnounceStyle, type TvAnnTheme, type TvLookFlags } from "@/lib/tv-dashboard";
-import { TV_THEME_KEYS, TV_THEMES } from "@/lib/tv-themes";
-import { announceColors, TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
+import { TV_ANN_ENTER, TV_ANN_LOOP, TV_ANN_SPEED, type TvAnnounceStyle, type TvAnnTheme, type TvLookFlags } from "@/lib/tv-dashboard";
+import { TV_THEMES } from "@/lib/tv-themes";
+import { TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
 import { Ticker, TvLookProvider, tvPalette } from "./screen";
 import { TvAnnounceBar, announceSkin } from "./overlays";
 
-const chip = (on: boolean) => `inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${on ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white hover:bg-slate-50"}`;
-
-/** สีตัวอย่างเล็ก ๆ ของธีมประกาศ */
-function Swatch({ theme, look }: { theme: TvAnnTheme; look: TvLookFlags }) {
-  const c = announceColors(theme, look);
-  return (
-    <span className="inline-flex h-4 w-7 shrink-0 overflow-hidden rounded" style={{ border: "1px solid rgba(15,23,42,.15)" }} aria-hidden="true">
-      <span style={{ width: "40%", background: c.badgeBg }} /><span style={{ flex: 1, background: c.bg }} />
-    </span>
-  );
-}
-
-export function AnnounceStylePicker({ value, onChange, look }: { value: TvAnnounceStyle; onChange: (v: TvAnnounceStyle) => void; look: TvLookFlags }) {
-  const themes: [TvAnnTheme, string][] = [["original", "ส้มแบบเดิม"], ["follow", "ตามธีมจอ"], ...TV_THEME_KEYS.map((k) => [k, TV_THEMES[k].label] as [TvAnnTheme, string]), ["custom", "ธีมแต่งเองของจอ"]];
-  const row = (label: string, body: ReactNode, hint?: string) => (
-    <div className="flex flex-wrap items-start gap-1.5">
-      <span className="w-28 shrink-0 pt-1 text-xs text-slate-500">{label}{hint && <span className="block text-[11px] text-slate-400">{hint}</span>}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">{body}</div>
-    </div>
-  );
-  return (
-    <div className="space-y-2.5">
-      {row("ธีมประกาศ", themes.map(([k, l]) => (
-        <button key={k} type="button" className={chip(value.theme === k)} onClick={() => onChange({ ...value, theme: k })}><Swatch theme={k} look={look} />{l}</button>
-      )))}
-      {row("ตอนขึ้นจอ", TV_ANN_ENTER.map(([k, l]) => (
-        // เลือกได้อย่างเดียว · แตะซ้ำ = ไม่มี
-        <button key={k} type="button" className={chip(value.enter === k)} onClick={() => onChange({ ...value, enter: value.enter === k ? "none" : k })}>{value.enter === k ? "✓ " : ""}{l}</button>
-      )), "เลือกได้ 1 แบบ")}
-      {row("ตัวหนังสือวิ่ง", <>
-        <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={value.marquee} onChange={(e) => onChange({ ...value, marquee: e.target.checked })} />วิ่งจากขวาไปซ้าย{value.theme === "original" ? " (แบบเดิม: วิ่งเมื่อข้อความยาวเกิน 60 ตัว)" : ""}</label>
-        <select value={value.speed} disabled={!value.marquee} onChange={(e) => onChange({ ...value, speed: e.target.value as TvAnnounceStyle["speed"] })} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm disabled:opacity-50" aria-label="ความเร็วตัวหนังสือวิ่ง">
-          {TV_ANN_SPEED.map(([k, l]) => <option key={k} value={k}>ความเร็ว: {l}</option>)}
-        </select>
-      </>)}
-    </div>
-  );
+/** ปุ่มธีมตามดีไซน์ (TH): ตามธีมจอ · คลีน · มินิมอล · มืด · แฟนตาซี · นีออน · หนัง · วินเทจ · พิกซี่ · แร็กนาร็อก
+ *  (ธีม "อวกาศ" / "ธีมแต่งเอง" / "ส้มแบบเดิม" ไม่มีปุ่มในดีไซน์ — ค่าที่บันทึกไว้ยังแสดงผลได้ตามเดิม) */
+export const ANN_THEME_CHIPS: [Exclude<TvAnnTheme, "original">, string][] = [
+  ["follow", "ตามธีมจอ"], ["classic", "คลีน"], ["minimal", "มินิมอล"], ["digital", "มืด"], ["fantasy", "แฟนตาซี"],
+  ["neon", "นีออน"], ["leather", "หนัง"], ["vintage", "วินเทจ"], ["pixie", "พิกซี่"], ["ragnarok", "แร็กนาร็อก"],
+];
+const SHORT: Partial<Record<string, string>> = Object.fromEntries(ANN_THEME_CHIPS);
+/** ชื่อธีมที่ขึ้นจริง ("ตามธีมจอ" = ชื่อธีมของจอ) — ใช้ในหัวตัวอย่าง "ตัวอย่างบนทีวี · ธีม …" */
+export function annThemeName(theme: TvAnnTheme | undefined, look: Pick<TvLookFlags, "theme">, original = "ส้มแบบเดิม"): string {
+  if (!theme || theme === "original") return original;
+  const k: string = theme === "follow" ? look.theme : theme;
+  if (k === "custom") return "ธีมแต่งเอง";
+  return SHORT[k] ?? (TV_THEMES as Record<string, { label: string } | undefined>)[k]?.label ?? k;
 }
 
 /** ย่อกล่องขนาดจอ (กว้าง 1920) ให้พอดีความกว้าง */
@@ -71,23 +49,25 @@ function Scaled({ h, children, onReplay }: { h: number; children: ReactNode; onR
   );
 }
 
-/** ตัวอย่างแถบประกาศตามที่จะขึ้นบนทีวี — at = บนหัวจอกลาง / แถบล่างจอ (ตามที่ตั้งในหน้าตาจอ) */
-export function TvAnnouncePreview({ text, style, look, at }: { text: string; style: TvAnnounceStyle; look: TvLookFlags; at: "top" | "bottom" }) {
+/** ตัวอย่างแถบประกาศตามที่จะขึ้นบนทีวี — at = บนหัวจอกลาง / แถบล่างจอ (ตามที่ตั้งในหน้าตาจอ)
+ *  replayKey = เปลี่ยนค่าเพื่อเล่นซ้ำจากข้างนอก (ปุ่ม "▶ เล่นซ้ำ" ที่หัวการ์ด) · showReplay=false = ซ่อนปุ่มในกล่อง */
+export function TvAnnouncePreview({ text, style, look, at, replayKey = 0, showReplay = true }: { text: string; style: TvAnnounceStyle; look: TvLookFlags; at: "top" | "bottom"; replayKey?: number; showReplay?: boolean }) {
   const [round, setRound] = useState(0);
   const P = tvPalette(look);
-  const key = `${round}|${JSON.stringify(style)}`;
+  const key = `${round}|${replayKey}|${JSON.stringify(style)}`;
+  const replay = showReplay ? () => setRound((r) => r + 1) : undefined;
   if (at === "bottom") {
     return (
-      <Scaled h={150} onReplay={() => setRound((r) => r + 1)}>
+      <Scaled h={150} onReplay={replay}>
         <div style={{ position: "absolute", inset: 0, background: P.page }}>
-          <TvAnnounceBar key={key} text={text} look={look} style={style} id={String(round)} />
+          <TvAnnounceBar key={key} text={text} look={look} style={style} id={`${round}.${replayKey}`} />
         </div>
       </Scaled>
     );
   }
   const k = announceSkin(text, look, style, "top");
   return (
-    <Scaled h={84} onReplay={() => setRound((r) => r + 1)}>
+    <Scaled h={84} onReplay={replay}>
       <TvLookProvider look={look}>
         <div className="flex items-center" style={{ position: "absolute", inset: 0, background: P.head, padding: "0 28px" }}>
           <Ticker key={key} text={text} label="ประกาศ" icon="i:speakerphone" bg={k.colors.bg} height={58} fontSize={30}
@@ -99,9 +79,10 @@ export function TvAnnouncePreview({ text, style, look, at }: { text: string; sty
   );
 }
 
-/** ข้อความสั้นสรุปหน้าตาประกาศ เช่น "ธีมนีออน · ซูมเข้า · วิ่งปานกลาง" */
+/** ข้อความสั้นสรุปหน้าตาประกาศ เช่น "นีออน · ซูมเข้า · ข้อความวิ่งปานกลาง" */
 export function announceStyleLabel(st: TvAnnounceStyle): string {
-  const th = st.theme === "original" ? "ส้มแบบเดิม" : st.theme === "follow" ? "ตามธีมจอ" : st.theme === "custom" ? "ธีมแต่งเอง" : TV_THEMES[st.theme].label;
-  const en = TV_ANN_ENTER.find(([k]) => k === st.enter)?.[1] ?? "";
-  return [th, st.enter === "none" ? "ไม่มีแอนิเมชันเข้า" : en, st.marquee ? `วิ่ง${TV_ANN_SPEED.find(([k]) => k === st.speed)?.[1] ?? ""}` : "ไม่วิ่ง"].join(" · ");
+  const th = st.theme === "original" ? "ส้มแบบเดิม" : st.theme === "follow" ? "ตามธีมจอ" : st.theme === "custom" ? "ธีมแต่งเอง" : SHORT[st.theme] ?? TV_THEMES[st.theme].label;
+  const en = st.enter === "none" ? "ไม่มีท่าขึ้น" : TV_ANN_ENTER.find(([k]) => k === st.enter)?.[1] ?? "";
+  const lp = st.loop === "marquee" ? `ข้อความวิ่ง${TV_ANN_SPEED.find(([k]) => k === st.speed)?.[1] ?? ""}` : st.loop === "none" ? "ไม่ขยับระหว่างค้าง" : TV_ANN_LOOP.find(([k]) => k === st.loop)?.[1] ?? "";
+  return [th, en, lp].join(" · ");
 }

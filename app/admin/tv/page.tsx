@@ -19,16 +19,17 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
 import { TvHeadControls } from "@/components/tv-dashboard/head-controls";
-import { TvUrgentPanel, UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
+import { UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
+import { TvAnnouncePage } from "@/components/tv-dashboard/announce-page";
 import { TvThemePicker, TvCustomThemeEditor, TvDecoPicker, TvCdStylePicker, TvLookPreview } from "@/components/tv-dashboard/theme-editor";
-import { AnnounceStylePicker, TvAnnouncePreview, announceStyleLabel } from "@/components/tv-dashboard/announce-style";
+import { TvAnnouncePreview, announceStyleLabel } from "@/components/tv-dashboard/announce-style";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, type TvAnnounceStyle, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, activeUrgent, urgentAnimOf, DEFAULT_URGENT_ANIM, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, urgentState, activeUrgent, urgentAnimOf, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
@@ -36,7 +37,6 @@ type Tab = "devices" | "playlist" | "look" | "announce" | "urgent" | "alerts" | 
 type LayoutSum = { version: number; published_at: string | null; published_by: string | null; widgets: number; draftChanged: boolean; pages?: number; cycleSec?: number | null };
 type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<string, LayoutSum>; live?: TvLive };
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
-const ANNOUNCE_FOR: [number | null, string][] = [[30, "30 นาที"], [60, "1 ชั่วโมง"], [120, "2 ชั่วโมง"], [240, "4 ชั่วโมง"], [480, "ทั้งกะ (8 ชม.)"], [1440, "1 วัน"], [null, "จนกว่าจะเอาลง"]];
 
 const btnBase = "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40";
 const btn = `${btnBase} border-slate-300 bg-white hover:bg-slate-50`;
@@ -66,13 +66,9 @@ export default function TvAdminPage() {
   const [devOwn, setDevOwn] = useState<TvSettingGroup[]>([]);
   const draft = target ? devDraft : centralDraft;
   const setDraft = target ? setDevDraft : setCentralDraft;
-  const [annDev, setAnnDev] = useState("");
   const [newLink, setNewLink] = useState<{ id: string; url: string } | null>(null);
   const [showTrash, setShowTrash] = useState(false);
   const [demo, setDemo] = useState<TvDemo | null>(null);
-  const [annText, setAnnText] = useState("");
-  const [annFor, setAnnFor] = useState<number | null>(60);
-  const [annStyle, setAnnStyle] = useState<TvAnnounceStyle>(DEFAULT_ANNOUNCE_STYLE);
   const [test, setTest] = useState<{ kind: TvSoundKind; dept: string; device: string }>({ kind: "new", dept: "", device: "" });
   const [guideDev, setGuideDev] = useState("");
   const [previewGuide, setPreviewGuide] = useState(false);
@@ -84,7 +80,6 @@ export default function TvAdminPage() {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { setErr(j.error ?? "โหลดไม่สำเร็จ"); return; }
     setData(j as AdminData); setCentralDraft((j as AdminData).settings);
-    setAnnStyle((j as AdminData).live?.announceStyle ?? DEFAULT_ANNOUNCE_STYLE);
   }, []);
   useEffect(() => {
     if (permsReady && allowed) void load();
@@ -211,39 +206,7 @@ export default function TvAdminPage() {
     if (!r.ok) { toast.error(j.error ?? "ทำรายการไม่สำเร็จ"); return null; }
     return j as { announce?: TvAnnounce | null; previous?: TvAnnounce | null; ok?: boolean; live?: boolean };
   };
-  const setAnnounce = (a: TvAnnounce | null) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { soundTest: null }), announce: a } } : d));
-  const setUrgent = (urgent: TvUrgent[]) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), urgent } } : d));
-  /** ใส่ประกาศเดิมกลับ (ย้อนกลับ) — เวลาที่เหลือคิดจากของเดิม · หมดเวลาไปแล้ว = เอาลงเฉย ๆ */
-  const restoreAnnounce = async (prev: TvAnnounce | null | undefined) => {
-    const left = prev?.until ? Math.round((new Date(prev.until).getTime() - Date.now()) / 60_000) : null;
-    const j = prev && (left === null || left > 0)
-      ? await postLive({ action: "announce", text: prev.text, minutes: left === null ? null : Math.max(5, left), devices: prev.devices ?? null })
-      : await postLive({ action: "announce_clear" });
-    if (j) setAnnounce(j.announce ?? null);
-  };
-  const sendAnnounce = async () => {
-    const j = await postLive({ action: "announce", text: annText, minutes: annFor, devices: annDev ? [annDev] : null });
-    if (!j) return;
-    setAnnounce(j.announce ?? null); setAnnText("");
-    toast.undo("ขึ้นประกาศบนทีวีแล้ว (ช่องสดไม่ติด = ขึ้นภายใน 1 นาที)", () => { void restoreAnnounce(j.previous); });
-  };
-  /** หน้าตาแถบประกาศ (live.announceStyle) — บันทึกแล้วทีวีเปลี่ยนทันที · ย้อนกลับได้จากแจ้งผล */
   const savedAnnStyle = data?.live?.announceStyle ?? DEFAULT_ANNOUNCE_STYLE;
-  const annStyleDirty = !same(annStyle, savedAnnStyle);
-  const saveAnnStyle = async (st: TvAnnounceStyle, undo = true) => {
-    const j = await postLive({ action: "announce_style", item: st }) as { announceStyle?: TvAnnounceStyle; previous?: TvAnnounceStyle | null } | null;
-    if (!j?.announceStyle) return;
-    const saved = j.announceStyle, prev = j.previous ?? DEFAULT_ANNOUNCE_STYLE;
-    setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), announceStyle: saved } } : d));
-    setAnnStyle(saved);
-    if (undo) toast.undo(`บันทึกหน้าตาประกาศแล้ว (${announceStyleLabel(saved)})`, () => { void saveAnnStyle(prev, false); });
-  };
-  const clearAnnounce = async () => {
-    const j = await postLive({ action: "announce_clear" });
-    if (!j) return;
-    setAnnounce(null);
-    toast.undo("เอาประกาศลงแล้ว", () => { void restoreAnnounce(j.previous); });
-  };
   const testSound = async () => {
     const j = await postLive({ action: "test_sound", kind: test.kind, dept: test.dept || null, device: test.device || null });
     if (!j) return;
@@ -521,56 +484,12 @@ export default function TvAdminPage() {
             </div>
           )}
 
-          {/* ── ประกาศขึ้นทีวี (แถบข้อความ) — แยกจากประกาศด่วน (สเปกรอบ 2 §3.2) ── */}
-          {tab === "announce" && (
-            <div className="space-y-3">
-              <Section title="ประกาศขึ้นทีวี" hint="ขึ้นทุกจอทันที (บนหัวจอกลาง หรือแถบล่างจอ — เลือกที่แท็บ หน้าตาจอ) · หมดเวลาแล้วหายเอง · ทุกครั้งลงประวัติ">
-                {curAnnounce ? (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
-                    <Icon value="i:speakerphone" size={18} className="text-amber-700" />
-                    <span className="min-w-0 flex-1 break-words font-medium text-amber-900">{curAnnounce.text}</span>
-                    <span className="text-xs text-amber-700">{curAnnounce.until ? `ถึง ${new Date(curAnnounce.until).toLocaleString("th-TH", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short", timeZone: "Asia/Bangkok" })}` : "จนกว่าจะเอาลง"}{curAnnounce.by ? ` · ${curAnnounce.by}` : ""}{curAnnounce.devices?.length ? ` · เฉพาะ ${curAnnounce.devices.map((id) => data.devices.find((d) => d.id === id)?.name ?? "เครื่องที่ลบแล้ว").join(", ")}` : " · ทุกเครื่อง"}</span>
-                    <button type="button" className={btn} onClick={() => { setAnnText(curAnnounce.text); setAnnDev(curAnnounce.devices?.[0] ?? ""); }}><Icon value="i:edit" size={14} />แก้</button>
-                    <button type="button" className={btn} onClick={() => void clearAnnounce()}><Icon value="i:trash" size={14} />เอาลง</button>
-                  </div>
-                ) : <div className="text-sm text-slate-400">ตอนนี้ไม่มีประกาศ</div>}
-                <textarea value={annText} onChange={(e) => setAnnText(e.target.value)} maxLength={300} rows={2} placeholder="เช่น บ่ายนี้ 14:00 ประชุมหัวหน้าไลน์ที่ห้องตัด" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  แสดงนาน
-                  <select value={annFor ?? ""} onChange={(e) => setAnnFor(e.target.value ? Number(e.target.value) : null)} className="rounded-lg border border-slate-300 px-2 py-1">
-                    {ANNOUNCE_FOR.map(([m, l]) => <option key={l} value={m ?? ""}>{l}</option>)}
-                  </select>
-                  ขึ้นที่
-                  <select value={annDev} onChange={(e) => setAnnDev(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1" aria-label="ขึ้นประกาศที่ทีวีเครื่องไหน">
-                    <option value="">ทีวีทุกเครื่อง</option>
-                    {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                  </select>
-                  <span className="text-xs text-slate-400">{annText.length}/300</span>
-                  <button type="button" className={`${btnBlue} ml-auto`} disabled={!annText.trim()} onClick={() => void sendAnnounce()}><Icon value="i:send" size={14} />{curAnnounce ? "ขึ้นแทนประกาศเดิม" : "ขึ้นทีวีเลย"}</button>
-                </div>
-              </Section>
-
-              <Section title="หน้าตาแถบประกาศ" hint="ธีมประกาศ · แอนิเมชันตอนขึ้น (เลือกได้ 1 แบบ) · ตัวหนังสือวิ่ง — ใช้กับประกาศที่ขึ้นอยู่ทันทีหลังบันทึก · ประกาศด่วนตั้งหน้าตาแยกที่แท็บ ประกาศด่วน">
-                <div className="grid gap-4 lg:grid-cols-2">
-                  <AnnounceStylePicker value={annStyle} onChange={setAnnStyle} look={annLook} />
-                  <div className="space-y-1.5 lg:sticky lg:top-2 lg:self-start">
-                    <div className="text-xs font-medium text-slate-500">ตัวอย่างบนทีวี ({announceAt(centralDraft?.head ?? draft.head) === "top" ? "บนหัวจอกลาง" : "แถบล่างจอ"})</div>
-                    <TvAnnouncePreview text={annText.trim() || curAnnounce?.text || "บ่ายนี้ 14:00 ประชุมหัวหน้าไลน์ที่ห้องประชุมใหญ่ · ทุกคนเตรียมรายงานยอดผลิต"} style={annStyle} look={annLook} at={announceAt(centralDraft?.head ?? draft.head)} />
-                    <div className="text-[11px] text-slate-400">ตัวอย่างเล่นแอนิเมชันเสมอ · ทีวีที่ตั้งแอนิเมชัน &quot;ปิด (นิ่ง)&quot; จะไม่ขยับ · ตำแหน่งบน/ล่างเลือกที่แท็บ หน้าตาจอ › หัวจอกลาง</div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {annStyleDirty && <span className="mr-auto text-sm text-amber-700">หน้าตาประกาศยังไม่บันทึก</span>}
-                  <button type="button" className={btn} onClick={() => setAnnStyle(DEFAULT_ANNOUNCE_STYLE)}>กลับเป็นแบบเดิม</button>
-                  <button type="button" className={btn} disabled={!annStyleDirty} onClick={() => setAnnStyle(savedAnnStyle)}>คืนค่าที่บันทึกไว้</button>
-                  <button type="button" className={btnBlue} disabled={!annStyleDirty} onClick={() => void saveAnnStyle(annStyle)}><Icon value="i:device-floppy" size={14} />บันทึกหน้าตาประกาศ</button>
-                </div>
-              </Section>
-            </div>
+          {/* ── ประกาศ: 2 แท็บแยกกัน (แถบข้อความ · ประกาศด่วน) — ตามดีไซน์ 2026-12-08 (components/tv-dashboard/announce-page.tsx) ── */}
+          {(tab === "announce" || tab === "urgent") && (
+            <TvAnnouncePage live={data.live} devices={data.devices} look={annLook} at={announceAt(centralDraft?.head ?? draft.head)}
+              kind={tab === "urgent" ? "urgent" : "tv"} onKind={(k) => setTab(k === "urgent" ? "urgent" : "announce")}
+              onLive={(patch) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), ...patch } } : d))} />
           )}
-
-          {/* ── แจ้งเตือน: จอเด้ง · ประกาศ · สรุปเช้า · ทดสอบเสียง (เจ้าของเลือก 2026-12-07 รอบ 2) ── */}
-          {tab === "urgent" && <TvUrgentPanel list={data.live?.urgent ?? []} devices={data.devices} defAnim={data.live?.urgentAnim ?? DEFAULT_URGENT_ANIM} onChange={setUrgent} onDefAnim={(urgentAnim) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), urgentAnim } } : d))} />}
 
           {tab === "alerts" && (
             <div className="space-y-3">

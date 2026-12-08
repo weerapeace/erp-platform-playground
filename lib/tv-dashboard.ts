@@ -817,14 +817,22 @@ export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | nul
 // ── หน้าตาแถบประกาศขึ้นทีวี (สเปกรอบ 2 §3.2 — แยกจากประกาศด่วน) ──
 // ธีม: original = แถบส้มแบบเดิม · follow = ตามธีมจอ · หรือธีมกลางแบบใดก็ได้ (lib/tv-themes · custom = ธีมแต่งเองของจอ)
 // แอนิเมชันเข้า เลือกได้ 1 แบบ + ตัวหนังสือวิ่ง + ความเร็ว · เก็บใน live.announceStyle (ใช้กับประกาศที่ขึ้นอยู่ทันที)
-export const TV_ANN_ENTER = [["slide", "เลื่อนเข้า"], ["zoom", "ซูมเข้า"], ["bounce", "เด้งดึ๋ง"], ["fade", "ค่อย ๆ ชัด"], ["none", "ไม่มี"]] as const;
+// ป้ายตามดีไซน์ (artifact 61452100… ENT.tv) · "none" ไม่โชว์เป็นปุ่ม (แตะซ้ำ = ไม่เลือก)
+export const TV_ANN_ENTER = [["slide", "เลื่อนลงมา"], ["zoom", "ซูมเข้า"], ["bounce", "เด้งดึ๋ง"], ["fade", "ค่อยๆ ชัด"], ["none", "ไม่มี"]] as const;
+/** ระหว่างค้างจอ — เลือกได้อย่างเดียว (ดีไซน์ LV.tv) · none = นิ่ง */
+export const TV_ANN_LOOP = [["marquee", "ข้อความวิ่งเลื่อน (ขวา → ซ้าย)"], ["blink", "กะพริบ"], ["pulse", "เต้นตุบ"], ["glow", "เรืองแสง"], ["shake", "สั่นเป็นช่วง"], ["none", "ไม่มี"]] as const;
+/** ความแรง (ดีไซน์ CALMO) — วินาทีแรกที่ทำท่า แล้วเบาลง · 0 = แรงตลอด · -1 = ไม่ทำท่าซ้ำเลย (ประหยัดเครื่อง) */
+export const TV_ANIM_CALM: [number, string][] = [[0, "แรงตลอด"], [10, "10 วิแรกแรง แล้วเหลือแค่ขอบกะพริบ"], [30, "30 วิแรกแรง แล้วเบาลง"], [60, "1 นาทีแรกแรง แล้วเบาลง"], [-1, "ไม่ทำท่าซ้ำเลย (ประหยัดเครื่อง)"]];
+const cleanCalm = (v: unknown, d: number): number => { const c = Number(v); return !Number.isFinite(c) ? d : c < 0 ? -1 : Math.min(600, Math.round(c)); };
 export const TV_ANN_SPEED = [["calm", "ช้า"], ["normal", "ปานกลาง"], ["fast", "เร็ว"]] as const;
 export type TvAnnEnter = (typeof TV_ANN_ENTER)[number][0];
 export type TvAnnSpeed = (typeof TV_ANN_SPEED)[number][0];
+export type TvAnnLoop = (typeof TV_ANN_LOOP)[number][0];
 export type TvAnnTheme = "original" | "follow" | TvThemeKey;
-export type TvAnnounceStyle = { theme: TvAnnTheme; enter: TvAnnEnter; marquee: boolean; speed: TvAnnSpeed };
+/** loop = ระหว่างค้างจอ (1 แบบ) · calmAfter = ความแรง (TV_ANIM_CALM) · ของเก่ามีแค่ marquee:boolean → แปลงใน cleanAnnounceStyle */
+export type TvAnnounceStyle = { theme: TvAnnTheme; enter: TvAnnEnter; loop: TvAnnLoop; speed: TvAnnSpeed; calmAfter: number };
 /** ค่าตั้งต้น = หน้าตาเดิม (แถบส้ม · ไม่มีแอนิเมชันเข้า · วิ่งเมื่อข้อความยาว) */
-export const DEFAULT_ANNOUNCE_STYLE: TvAnnounceStyle = { theme: "original", enter: "none", marquee: true, speed: "normal" };
+export const DEFAULT_ANNOUNCE_STYLE: TvAnnounceStyle = { theme: "original", enter: "none", loop: "marquee", speed: "normal", calmAfter: 0 };
 export function cleanAnnounceStyle(v: unknown): TvAnnounceStyle | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
@@ -832,8 +840,9 @@ export function cleanAnnounceStyle(v: unknown): TvAnnounceStyle | null {
   return {
     theme: o.theme === "original" || o.theme === "follow" ? o.theme : isThemeKey(o.theme) ? o.theme : d.theme,
     enter: TV_ANN_ENTER.find(([k]) => k === o.enter)?.[0] ?? d.enter,
-    marquee: typeof o.marquee === "boolean" ? o.marquee : d.marquee,
+    loop: TV_ANN_LOOP.find(([k]) => k === o.loop)?.[0] ?? (o.marquee === false ? "none" : d.loop),
     speed: TV_ANN_SPEED.find(([k]) => k === o.speed)?.[0] ?? d.speed,
+    calmAfter: cleanCalm(o.calmAfter, d.calmAfter),
   };
 }
 /** วินาทีต่อรอบของตัวหนังสือวิ่ง (ยาวมาก = นานขึ้น อ่านทัน) */
@@ -843,7 +852,7 @@ export function marqueeSeconds(text: string, speed: TvAnnSpeed): number {
 }
 /** วิ่งไหม: ปิดแอนิเมชันจอ = นิ่ง · แบบเดิม (original) วิ่งเมื่อยาวเกิน 60 ตัว · เปิดตัวหนังสือวิ่ง = วิ่งเสมอ */
 export const announceRuns = (st: TvAnnounceStyle, text: string, motion: boolean): boolean =>
-  motion && st.marquee && (st.theme !== "original" || text.length > 60);
+  motion && st.loop === "marquee" && (st.theme !== "original" || text.length > 60);
 
 // ── ประกาศด่วน (เจ้าของเลือก 2026-12-08 ข้อ 1-4): ป๊อปค้างกลางจอ · ตั้งเวลา · แนบสินค้า+จำนวน · รูป · เลือกเครื่อง ──
 export type TvUrgentItem = { sku_id: string | null; code: string | null; name: string; image: string | null; qty: number | null; unit: string | null };
@@ -861,20 +870,24 @@ export type TvUrgent = {
 };
 export const TV_URGENT_MAX = 60;
 // แอนิเมชันประกาศด่วน (เจ้าของเลือก 2026-12-08): ตอนขึ้น 1 แบบ + ระหว่างค้างหลายแบบ · ต่อประกาศ หรือใช้ค่าเริ่มต้นกลาง (live.urgentAnim)
-export const TV_URGENT_ENTER = [["pop", "เด้งขยาย"], ["drop", "ตกลงจากบน+เด้ง"], ["slide", "สไลด์จากขวา"], ["zoom", "พุ่งเข้าหาจอ"], ["none", "ไม่ขยับ"]] as const;
-export const TV_URGENT_LOOP = [["ring", "ขอบแดงกะพริบ"], ["shake", "ป้าย ประกาศด่วน สั่นทุก 4 วิ"], ["beat", "ตัวเลขจำนวนเต้น"], ["siren", "จอแดงวูบแบบไซเรน"], ["bar", "แถบไฟวิ่งบนสุด"]] as const;
+// ป้ายตามดีไซน์ (ENT.u / LV.u) · ตอนขึ้นเลือกได้หลายแบบ (2026-12-08 รอบดีไซน์) · "none" = ของเก่า ไม่โชว์เป็นปุ่ม
+export const TV_URGENT_ENTER = [["pop", "เด้งขยาย"], ["drop", "ตกลงจากบน+เด้ง"], ["slide", "สไลด์จากขวา"], ["zoom", "พุ่งเข้าหาจอ"], ["fade", "ค่อยๆ ชัด"], ["none", "ไม่ขยับ"]] as const;
+export const TV_URGENT_LOOP = [["ring", "ขอบแดงกะพริบ"], ["shake", "ป้ายสั่นทุก 4 วิ"], ["beat", "ตัวเลขจำนวนเต้น"], ["siren", "จอแดงวูบแบบไซเรน"], ["bar", "แถบไฟวิ่งบนสุด"]] as const;
 export type TvUrgentEnter = (typeof TV_URGENT_ENTER)[number][0];
 export type TvUrgentLoop = (typeof TV_URGENT_LOOP)[number][0];
-/** calmAfter = วินาทีแรกที่เล่นแรง แล้วเหลือแค่ขอบกะพริบ (0 = แรงตลอด) */
-export type TvUrgentAnim = { enter: TvUrgentEnter; loop: TvUrgentLoop[]; calmAfter: number };
-export const DEFAULT_URGENT_ANIM: TvUrgentAnim = { enter: "pop", loop: ["ring", "shake", "beat", "siren", "bar"], calmAfter: 10 };
+/** enter = ตอนขึ้น (หลายแบบพร้อมกัน · ว่าง = ไม่ขยับ) · calmAfter = TV_ANIM_CALM (0 แรงตลอด · -1 ไม่ทำท่าซ้ำ)
+ *  theme = ธีมป๊อป (ไม่มี = การ์ดขาวขอบแดงแบบเดิม · follow = ตามธีมจอ) */
+export type TvUrgentAnim = { enter: TvUrgentEnter[]; loop: TvUrgentLoop[]; calmAfter: number; theme?: TvAnnTheme };
+export const DEFAULT_URGENT_ANIM: TvUrgentAnim = { enter: ["pop"], loop: ["ring", "shake", "beat", "siren", "bar"], calmAfter: 10 };
 export function cleanUrgentAnim(v: unknown): TvUrgentAnim | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
-  const enter = TV_URGENT_ENTER.find(([k]) => k === o.enter)?.[0] ?? DEFAULT_URGENT_ANIM.enter;
+  // ของเก่า enter เป็นข้อความเดียว ("none" = ไม่ขยับ) → อาร์เรย์
+  const rawEn: unknown[] = Array.isArray(o.enter) ? o.enter : typeof o.enter === "string" ? [o.enter] : DEFAULT_URGENT_ANIM.enter;
+  const enter = TV_URGENT_ENTER.map(([k]) => k).filter((k) => k !== "none" && rawEn.includes(k));
   const loop = Array.isArray(o.loop) ? TV_URGENT_LOOP.map(([k]) => k).filter((k) => (o.loop as unknown[]).includes(k)) : DEFAULT_URGENT_ANIM.loop;
-  const c = Number(o.calmAfter);
-  return { enter, loop, calmAfter: Number.isFinite(c) ? Math.min(600, Math.max(0, Math.round(c))) : DEFAULT_URGENT_ANIM.calmAfter };
+  const theme = o.theme === "original" || o.theme === "follow" ? o.theme : isThemeKey(o.theme) ? o.theme : undefined;
+  return { enter, loop, calmAfter: cleanCalm(o.calmAfter, DEFAULT_URGENT_ANIM.calmAfter), ...(theme && theme !== "original" ? { theme } : {}) };
 }
 /** แอนิเมชันที่ใช้จริงของประกาศนี้ — ตั้งเอง > ค่าเริ่มต้นกลาง > ค่าระบบ */
 export const urgentAnimOf = (u: Pick<TvUrgent, "anim">, live: Pick<TvLive, "urgentAnim"> | null | undefined): TvUrgentAnim => u.anim ?? live?.urgentAnim ?? DEFAULT_URGENT_ANIM;

@@ -488,7 +488,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           const calm = a.calmAfter > 0 && now.getTime() - seen.get(u.id)! > a.calmAfter * 1000;
           if (urgentPrev.current !== u.id) { urgentSwitched.current = urgentPrev.current != null && urgents.length > 1 && now.getTime() - seen.get(u.id)! > 1500; urgentPrev.current = u.id; }
           const switched = urgentSwitched.current;
-          return <TvUrgentCard key={u.id} item={u} pos={k + 1} total={urgents.length} anim={a} calm={calm} switched={switched} />;
+          return <TvUrgentCard key={u.id} item={u} pos={k + 1} total={urgents.length} look={lookForDept(settings, null)} anim={a} calm={calm} switched={switched} />;
         })()}
         {stale && (
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-4 bg-amber-500 text-slate-900" style={{ height: 76, fontSize: 38, fontWeight: 700 }}>

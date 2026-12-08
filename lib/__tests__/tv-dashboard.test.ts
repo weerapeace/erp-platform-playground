@@ -373,10 +373,16 @@ describe("ประกาศด่วน", () => {
 
 describe("แอนิเมชันประกาศด่วน", () => {
   it("ค่าเพี้ยนทิ้ง · เรียงตามลำดับมาตรฐาน · ตั้งเอง > ค่ากลาง > ค่าระบบ", () => {
-    expect(cleanUrgentAnim({ enter: "zzz", loop: ["bar", "x", "ring"], calmAfter: 9999 })).toEqual({ enter: "pop", loop: ["ring", "bar"], calmAfter: 600 });
+    expect(cleanUrgentAnim({ enter: "zzz", loop: ["bar", "x", "ring"], calmAfter: 9999 })).toEqual({ enter: [], loop: ["ring", "bar"], calmAfter: 600 });
+    // ของเก่า enter ข้อความเดียว → อาร์เรย์ · "none" ทิ้ง · ตอนขึ้นหลายแบบเรียงตามลำดับมาตรฐาน · ธีม original = ไม่เก็บ
+    expect(cleanUrgentAnim({ enter: "drop", loop: [], calmAfter: 0 })!.enter).toEqual(["drop"]);
+    expect(cleanUrgentAnim({ enter: "none", loop: [], calmAfter: 0 })!.enter).toEqual([]);
+    expect(cleanUrgentAnim({ enter: ["fade", "pop", "x"], loop: [], calmAfter: -1, theme: "neon" })).toEqual({ enter: ["pop", "fade"], loop: [], calmAfter: -1, theme: "neon" });
+    expect(cleanUrgentAnim({ enter: ["pop"], loop: [], theme: "original" })).not.toHaveProperty("theme");
+    expect(cleanUrgentAnim({})!.enter).toEqual(DEFAULT_URGENT_ANIM.enter);
     expect(cleanUrgentAnim(null)).toBeNull();
-    const own = { enter: "drop" as const, loop: [], calmAfter: 0 };
-    const mid = { enter: "slide" as const, loop: ["ring" as const], calmAfter: 30 };
+    const own = { enter: ["drop" as const], loop: [], calmAfter: 0 };
+    const mid = { enter: ["slide" as const], loop: ["ring" as const], calmAfter: 30 };
     expect(urgentAnimOf({ anim: own }, { urgentAnim: mid })).toBe(own);
     expect(urgentAnimOf({}, { urgentAnim: mid })).toBe(mid);
     expect(urgentAnimOf({}, null)).toBe(DEFAULT_URGENT_ANIM);
