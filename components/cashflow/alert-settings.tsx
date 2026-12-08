@@ -15,7 +15,7 @@ import { ALERT_DAY_OPTIONS, type CashflowSettings } from "@/lib/cashflow-setting
 
 type TestResult = {
   skipped?: string; first?: { date: string; balance: number } | null; low?: { date: string; balance: number };
-  shortfall?: number; odHeadroom?: number; error?: string | null;
+  shortfall?: number; odHeadroom?: number; error?: string | null; summary?: string | null;
 };
 
 export function CashflowAlertSettings({ value, canManage, onSaved }: { value: CashflowSettings; canManage: boolean; onSaved: (s: CashflowSettings) => void }) {
@@ -24,7 +24,7 @@ export function CashflowAlertSettings({ value, canManage, onSaved }: { value: Ca
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
-  const dirty = draft.safetyBuffer !== value.safetyBuffer || draft.alertEnabled !== value.alertEnabled || draft.alertDays !== value.alertDays;
+  const dirty = draft.safetyBuffer !== value.safetyBuffer || draft.alertEnabled !== value.alertEnabled || draft.alertDays !== value.alertDays || draft.dailySummary !== value.dailySummary;
 
   const save = async () => {
     setSaving(true);
@@ -69,6 +69,12 @@ export function CashflowAlertSettings({ value, canManage, onSaved }: { value: Ca
           เตือนแอดมินทุกเช้า 8 โมง (กระดิ่ง)
         </label>
       </div>
+      <label className="flex items-start gap-2 text-sm text-slate-700 mt-3">
+        <input type="checkbox" className="mt-0.5" checked={draft.dailySummary} disabled={!canManage} onChange={(e) => setDraft({ ...draft, dailySummary: e.target.checked })} />
+        <span>ส่งสรุปเงินสดทุกเช้า 8 โมง (กระดิ่ง · ส่งทุกวันแม้เงินไม่ต่ำ)
+          <span className="block text-xs text-slate-500">วันนี้ต้องจ่ายเท่าไร · 7 วันข้างหน้าต้องจ่าย/ต้องรับเท่าไร (แยกต้องจ่ายแน่/เลื่อนได้) · กดแล้วเปิดหน้านี้ · คนรับตั้งได้ที่แผนผังแจ้งเตือน หัวข้อ "สรุปเงินสดทุกเช้า"</span>
+        </span>
+      </label>
       <div className="flex items-center gap-2 mt-3 flex-wrap">
         {canManage && (
           <button type="button" onClick={save} disabled={!dirty || saving} className="h-9 px-4 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-40">
@@ -88,7 +94,8 @@ export function CashflowAlertSettings({ value, canManage, onSaved }: { value: Ca
           {test.error ? test.error
             : test.skipped ? `ยังไม่เตือน: ${test.skipped}`
             : test.first ? `ถ้าเป็นเช้าวันนี้จะเตือน: วันที่ ${formatDayMonthTH(test.first.date)} เงินเหลือ ${THB(test.first.balance)} · ต่ำสุด ${THB(test.low?.balance ?? 0)} · ต้องหาเงินเพิ่ม ${THB(test.shortfall ?? 0)}${test.odHeadroom ? ` · OD ยังเบิกได้ ${THB(test.odHeadroom)}` : ""}`
-            : "ช่วงที่มองล่วงหน้า เงินไม่ต่ำกว่าเงินกันขั้นต่ำ — เช้านี้จะไม่ส่งอะไร"}
+            : "ช่วงที่มองล่วงหน้า เงินไม่ต่ำกว่าเงินกันขั้นต่ำ — เช้านี้จะไม่เตือนเงินต่ำ"}
+          {test.summary && <span className="block mt-1.5 text-slate-600">ตัวอย่างสรุปเงินสดเช้านี้: {test.summary}</span>}
         </div>
       )}
     </section>

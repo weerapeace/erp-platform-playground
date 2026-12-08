@@ -29,7 +29,8 @@ import { usePwaInstall } from "@/components/pwa-install-button";
 import { usePermission, AccessDenied, useAuth } from "@/components/auth";
 import { CompanyFilterChips, CompanySelect, CompanyTag, useCompanyFilter } from "@/components/company-filter";
 import { UnassignedNotice } from "@/components/cashflow/unassigned-notice";
-import { CashflowPeriodChart } from "@/components/cashflow/period-chart";
+import { CashflowSlideCard } from "@/components/cashflow/slide-card";
+import { WHAT_IF_LATE_OPTIONS, cashflowTrust, shiftIncoming, splitMustMovable } from "@/lib/cashflow-insights";
 import { CashflowTodo, type CashflowTab } from "@/components/cashflow/todo-list";
 import { CashflowPartyTab } from "@/components/cashflow/party-tab";
 import { CashflowDebtTab, NEW_DEBT, summarizeDebts, type NewDebtKey } from "@/components/cashflow/debt-tab";
@@ -191,9 +192,13 @@ export default function CashflowPage() {
   const unassigned = useMemo(() => unassignedBySource(sourceEvents, to), [sourceEvents, to]);
   const unassignedCount = unassigned.reduce((s, u) => s + u.count, 0);
 
+  // ลองสมมติ "ลูกค้าจ่ายช้า X วัน" — เลื่อนเฉพาะวันเงินเข้าในหน้าจอ (ไม่บันทึก · ไม่จำ · ตารางต้องจ่าย/ต้องรับยังเป็นวันจริง)
+  const [lateDays, setLateDays] = useState(0);
+  const planEvents = useMemo(() => shiftIncoming(events, lateDays), [events, lateDays]);
+
   const series = useMemo(
-    () => buildDailySeries(events, opening, from, to),
-    [events, opening, from, to],
+    () => buildDailySeries(planEvents, opening, from, to),
+    [planEvents, opening, from, to],
   );
   const summary = useMemo(() => summarizeDays(series.days, series.startBalance), [series]);
   const buckets = useMemo(() => bucketSeries(series, from, to, prefs.rangeDays <= 180 ? "week" : "month"), [series, from, to, prefs.rangeDays]);
@@ -224,6 +229,9 @@ export default function CashflowPage() {
   const inEvents = useMemo(() => events.filter((e) => e.direction === "in" && e.date <= to), [events, to]);
   const owedOut = series.carriedOut + outTotal;
   const owedIn = series.carriedIn + inTotal;
+  // ต้องจ่ายแน่ vs เลื่อนได้ (ทะเบียน MOVABLE_SOURCES ชุดเดียวกับกระดาน) · ตัวเลขเชื่อได้แค่ไหน (สัดส่วนยอดตามความแน่นอน)
+  const mustMovable = useMemo(() => splitMustMovable(outEvents), [outEvents]);
+  const trust = useMemo(() => cashflowTrust(series.days.flatMap((d) => d.events)), [series]);
 
   /**
    * ตั้งบริษัทหลายใบพร้อมกัน — ใช้ "แก้หลายรายการ" ของตารางกลาง (มีหน้ายืนยัน + ดูก่อนบันทึกให้แล้ว)
@@ -375,6 +383,10 @@ export default function CashflowPage() {
                   className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
               <Icon value="🧲" /> กระดาน (ลากเลื่อนวัน)
             </Link>
+            <Link href="/cashflow/credit-terms"
+                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
+              <Icon value="i:calendar-event" size={15} /> ตั้งเครดิตร้านค้า/ลูกค้า
+            </Link>
             <button onClick={reloadAll} disabled={loading}
                     className="h-9 px-3.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
               {loading ? "กำลังโหลด…" : "โหลดใหม่"}
@@ -460,7 +472,7 @@ export default function CashflowPage() {
                     sub={`ในช่วงนี้ ${THB(inTotal)} · ค้างจากก่อนวันนี้ ${THB(series.carriedIn)}`}
                     tone="text-emerald-600" onClick={() => goTab("recv")} />
               <Card label="ต้องจ่าย (ค้างทั้งหมดถึงปลายช่วง)" value={THB(owedOut)}
-                    sub={`ในช่วงนี้ ${THB(outTotal)} · ค้างจากก่อนวันนี้ ${THB(series.carriedOut)}`}
+                    sub={`ต้องจ่ายแน่ ${THB(mustMovable.must)} · เลื่อนได้ ${THB(mustMovable.movable)}`}
                     tone="text-rose-600" onClick={() => goTab("pay")} />
               <Card label="เงินคงเหลือปลายช่วง" value={THB(endBalance)}
                     sub={summary.lowDay ? `ต่ำสุด ${THB(summary.low)} วันที่ ${formatDate(summary.lowDay)}` : `สุทธิ ${THB(inTotal - outTotal)}`}
@@ -471,6 +483,26 @@ export default function CashflowPage() {
                         tone="text-slate-900" onClick={() => goTab("debt")} />
                 : <Card label="สุทธิในช่วงนี้" value={THB(inTotal - outTotal)} sub="เงินเข้า − เงินออก" tone={inTotal - outTotal < 0 ? "text-red-600" : "text-slate-900"} />}
             </div>
+
+            {/* ---------- ตัวเลขเชื่อได้แค่ไหน (สัดส่วนยอดตามความแน่นอน + ยอดเงินในบัญชี) ---------- */}
+            {trust.total > 0 && (
+              <div className={`rounded-xl border px-4 py-2.5 flex items-center gap-x-4 gap-y-1.5 flex-wrap text-sm ${
+                !accounts.length || trust.pct.estimate >= 30 ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-slate-50 border-slate-200 text-slate-700"}`}>
+                <span className="font-semibold flex items-center gap-1.5"><Icon value="i:alert-triangle" size={15} /> ตัวเลขเชื่อได้แค่ไหน</span>
+                <span className="text-xs">
+                  {(["actual", "expected", "estimate"] as const).map((k, i) => (
+                    <span key={k} title={CASHFLOW_CERTAINTY[k].hint}>{i > 0 && " · "}{CASHFLOW_CERTAINTY[k].label} <b className="tabular-nums">{trust.pct[k]}%</b></span>
+                  ))}
+                  <span className="text-slate-500"> ของยอดในช่วงนี้</span>
+                </span>
+                {!accounts.length && (
+                  <button type="button" onClick={() => goTab("settings")} className="text-xs font-medium underline">
+                    ยังไม่กรอกยอดเงินในบัญชี — เส้นเงินคงเหลือเป็นค่าประมาณ · กรอกยอดเงิน
+                  </button>
+                )}
+                {warnings.length > 0 && <span className="text-xs">· มี {warnings.length} เรื่องที่ทำให้ตัวเลขคลาดเคลื่อน (ดูด้านล่าง)</span>}
+              </div>
+            )}
 
             {/* ---------- ต้องจัดการก่อนเชื่อตัวเลข ---------- */}
             <CashflowTodo warnings={warnings} onTab={(t) => goTab(t)} />
@@ -516,25 +548,35 @@ export default function CashflowPage() {
               </div>
             )}
 
-            {/* ---------- กราฟ ---------- */}
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-              <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
-                <h2 className="text-sm font-semibold text-slate-700">เงินเข้า-ออก{prefs.rangeDays <= 180 ? "รายสัปดาห์" : "รายเดือน"} · เงินคงเหลือ</h2>
-                <div className="flex items-center gap-3 text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" /> เงินเข้า</span>
-                  <span className="flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> เงินออก</span>
-                  <span className="flex items-center gap-1"><i className="w-4 h-0.5 bg-blue-600 inline-block" /> เงินคงเหลือ</span>
-                  {canDebtView && debtSum.odLimit > 0 && <span className="flex items-center gap-1"><i className="w-4 border-t border-dashed border-violet-600 inline-block" /> วงเงิน OD</span>}
-                  {buffer > 0 && <span className="flex items-center gap-1"><i className="w-4 border-t border-dashed border-amber-600 inline-block" /> เงินกันขั้นต่ำ</span>}
-                </div>
+            {/* ---------- ลองสมมติ: ลูกค้าจ่ายช้า (ไม่บันทึก) ---------- */}
+            <div className={`rounded-xl border px-4 py-2.5 flex items-center gap-3 flex-wrap ${lateDays ? "bg-violet-50 border-violet-200" : "bg-white border-slate-200"}`}>
+              <span className="text-sm text-slate-700 flex items-center gap-1.5"><Icon value="i:adjustments" size={15} /> ลองสมมติ ลูกค้าจ่ายช้า</span>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                {WHAT_IF_LATE_OPTIONS.map((d) => (
+                  <button key={d} type="button" onClick={() => setLateDays(d)}
+                          className={`h-7 px-2.5 text-sm rounded-md ${lateDays === d ? "bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
+                    {d === 0 ? "ตามจริง" : `${d} วัน`}
+                  </button>
+                ))}
               </div>
-              <CashflowPeriodChart buckets={buckets} startBalance={series.startBalance}
-                odHeadroom={canDebtView && debtSum.odLimit > 0 ? debtSum.odHeadroom : null} buffer={buffer}
-                picked={picked?.start ?? null} onPick={(b) => { setPicked(b); if (b) goTab("all"); }} />
-              <p className="text-[11px] text-slate-400 mt-1">
-                กดแท่งเพื่อดูรายการของช่วงนั้น · จุดแดง = ช่วงที่เงินติดลบ · เส้นเริ่มที่ {THB(series.startBalance)} (ยอดในบัญชี + ค้างรับ − ค้างจ่ายจากก่อนวันนี้)
-              </p>
+              <span className="text-xs text-slate-500">
+                {lateDays ? `กำลังสมมติ: เงินเข้าทุกรายการเลื่อนไป ${lateDays} วัน — กราฟ การ์ด และแถบเตือนคิดใหม่ทั้งหมด (ไม่บันทึกอะไร)` : "เลือกจำนวนวันเพื่อดูว่าเงินจะตึงแค่ไหนถ้าลูกค้าจ่ายช้า"}
+              </span>
             </div>
+
+            {/* ---------- การ์ดกราฟแบบสไลด์ (7 สไลด์) ---------- */}
+            <CashflowSlideCard series={series} buckets={buckets} outEvents={outEvents} today={from}
+              unitLabel={prefs.rangeDays <= 180 ? "รายสัปดาห์" : "รายเดือน"} buffer={buffer}
+              cashNow={accounts.length ? opening : null}
+              od={canDebtView ? { limit: debtSum.odLimit, used: debtSum.odUsed, headroom: debtSum.odHeadroom } : null}
+              picked={picked?.start ?? null}
+              onPickBucket={(b) => { setPicked(b); if (b) goTab("all"); }}
+              onPickDay={(day) => {
+                const d = series.days.find((x) => x.date === day);
+                setPicked({ start: day, end: day, label: formatDate(day), in: d?.in ?? 0, out: d?.out ?? 0, balance: d?.balance ?? 0, events: d?.events ?? [] });
+                goTab("all");
+              }}
+              onOpenPay={() => goTab("pay")} />
 
             {/* ---------- แท็บจัดการ ---------- */}
             <div ref={tabsRef} className="scroll-mt-4 border-b border-slate-200 flex gap-1 overflow-x-auto">

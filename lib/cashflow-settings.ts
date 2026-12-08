@@ -13,9 +13,11 @@ export type CashflowSettings = {
   alertEnabled: boolean;
   /** มองล่วงหน้ากี่วัน */
   alertDays: number;
+  /** ส่งสรุปเงินสดทุกเช้า (กระดิ่ง · ส่งทุกวันแม้เงินไม่ต่ำ) — ตั้งต้นปิด เจ้าของเปิดเองที่แท็บตั้งค่า */
+  dailySummary: boolean;
 };
 
-export const DEFAULT_CASHFLOW_SETTINGS: CashflowSettings = { safetyBuffer: 0, alertEnabled: true, alertDays: 14 };
+export const DEFAULT_CASHFLOW_SETTINGS: CashflowSettings = { safetyBuffer: 0, alertEnabled: true, alertDays: 14, dailySummary: false };
 export const ALERT_DAY_OPTIONS = [7, 14, 30, 60];
 
 /** ตรวจ/ทำความสะอาดค่าที่รับมา (ผิดรูปแบบ = ใช้ค่าตั้งต้น) */
@@ -27,5 +29,6 @@ export function cleanCashflowSettings(raw: unknown): CashflowSettings {
     safetyBuffer: Number.isFinite(buf) && buf >= 0 ? Math.min(Math.round(buf * 100) / 100, 1e12) : DEFAULT_CASHFLOW_SETTINGS.safetyBuffer,
     alertEnabled: typeof r.alertEnabled === "boolean" ? r.alertEnabled : DEFAULT_CASHFLOW_SETTINGS.alertEnabled,
     alertDays: ALERT_DAY_OPTIONS.includes(days) ? days : DEFAULT_CASHFLOW_SETTINGS.alertDays,
+    dailySummary: typeof r.dailySummary === "boolean" ? r.dailySummary : DEFAULT_CASHFLOW_SETTINGS.dailySummary,
   };
 }

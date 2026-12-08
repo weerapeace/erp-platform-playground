@@ -10,6 +10,7 @@
  * เรียกได้ 2 ทาง: Vercel Cron (lib/cron-auth) · คนมีสิทธิ์ cashflow.manage กดทดสอบ ?dry=1 = ดูผลอย่างเดียว ไม่ส่ง (ปุ่มในแท็บตั้งค่า)
  * ⚠️ ถ้ายังไม่ตั้ง env CRON_SECRET ใน Vercel → header x-vercel-cron ใครก็ปลอมได้ — จึง (1) ทาง cron ไม่ส่งตัวเลขเงินกลับ (2) ส่งกระดิ่งวันละครั้งพอ
  * ค่าตั้ง: /api/cashflow/settings (lib/cashflow-settings)
+ * สรุปเงินสดทุกเช้า (dailySummary · ตั้งต้นปิด · 2026-12-08): ส่งกระดิ่ง "cashflow.daily_summary" วันละครั้งแม้เงินไม่ต่ำ — ต้องจ่ายวันนี้/7 วัน (ต้องจ่ายแน่/เลื่อนได้) · ต้องรับ 7 วัน
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -20,6 +21,10 @@ import { THB, addDaysISO, buildDailySeries, findLowCash, formatDayMonthTH, today
 import { CASHFLOW_SETTINGS_KEY, cleanCashflowSettings } from "@/lib/cashflow-settings";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import { recordWorkerRun } from "@/lib/ai-office-runs";
+import { splitMustMovable } from "@/lib/cashflow-insights";
+
+/** เริ่มวันนี้ตามเวลาไทย (ISO) — ใช้กันส่งซ้ำวันละครั้ง */
+const thDayStartISO = () => new Date(Date.parse(`${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -39,16 +44,50 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const settings = cleanCashflowSettings((st as { sval?: unknown } | null)?.sval);
     // จดผลรอบให้หน้าออฟฟิศทีม AI เฉพาะรอบจริงของตัวตั้งเวลา (ปุ่มทดสอบ = ดูผลอย่างเดียว ไม่นับ) — ไม่จดตัวเลขเงิน
     const note = (r: { ok: boolean; summary?: string; error?: string; warn?: boolean }) => (cron && !dry ? recordWorkerRun(admin, "cashflow-alert", r) : Promise.resolve());
-    if (!settings.alertEnabled) {
+    if (!settings.alertEnabled && !settings.dailySummary) {
       await note({ ok: true, summary: "ข้าม: ปิดการแจ้งเตือนไว้ (เปิดได้ที่หน้ากระแสเงินสด)" });
       return NextResponse.json({ ok: true, dry, skipped: "ปิดการแจ้งเตือนไว้", ...(cron ? {} : { settings }), error: null });
     }
 
     const from = todayISO(), to = addDaysISO(from, settings.alertDays);
     const cf = await loadCashflow(admin, { from, to, incomeBasis: "both", customerDefaultDays: GUESS_DAYS, supplierDefaultDays: GUESS_DAYS, rmbRateParam: 0 });
+
+    // ---- สรุปเงินสดทุกเช้า (ส่งทุกวัน · วันละครั้ง) ----
+    const d7 = addDaysISO(from, 7);
+    const dueToday = cf.events.filter((e) => e.direction === "out" && e.date <= from).reduce((t, e) => t + e.amount, 0);
+    const out7 = cf.events.filter((e) => e.direction === "out" && e.date <= d7);
+    const in7 = cf.events.filter((e) => e.direction === "in" && e.date >= from && e.date <= d7).reduce((t, e) => t + e.amount, 0);
+    const mm = splitMustMovable(out7);
+    const hasCash = cf.meta.openingAccounts.length > 0;
+    const bal7 = hasCash ? (buildDailySeries(cf.events, cf.meta.openingBalance, from, d7).days.slice(-1)[0]?.balance ?? null) : null;
+    const summaryBody = `ถึงกำหนดจ่ายวันนี้ (รวมที่เลยกำหนด) ${THB(dueToday)} · 7 วันข้างหน้าต้องจ่าย ${THB(mm.must + mm.movable)} (ต้องจ่ายแน่ ${THB(mm.must)} · เลื่อนได้ ${THB(mm.movable)}) · ต้องรับ ${THB(in7)}`
+      + (bal7 !== null ? ` · เงินคงเหลือวันที่ ${formatDayMonthTH(d7)} ประมาณ ${THB(bal7)}` : " · ยังไม่กรอกยอดเงินในบัญชี");
+    let summarySent = 0, summaryAlready = false;
+    if (settings.dailySummary && !dry) {
+      const { count } = await admin.from("erp_notifications").select("id", { count: "exact", head: true })
+        .eq("event_type", "cashflow.daily_summary").gte("created_at", thDayStartISO());
+      summaryAlready = (count ?? 0) > 0;
+      if (!summaryAlready) {
+        const { ids } = await ruleRecipients(admin, "cashflow.daily_summary");
+        if (ids.length) {
+          const { error } = await admin.rpc("erp_notify", {
+            p_user_ids: ids, p_event_type: "cashflow.daily_summary", p_title: `สรุปเงินสดเช้านี้ (${formatDayMonthTH(from)})`, p_body: summaryBody,
+            p_link_url: "/cashflow", p_entity_type: "cashflow", p_entity_id: null, p_priority: "normal",
+          });
+          if (!error) summarySent = ids.length;
+          else console.error("[cron/cashflow-alert] erp_notify summary:", error.message);
+        }
+      }
+    }
+    const summaryNote = settings.dailySummary ? (summaryAlready ? " · สรุปเช้า: ส่งไปแล้ววันนี้" : ` · สรุปเช้า: ส่ง ${summarySent} คน`) : "";
+    if (!settings.alertEnabled) {
+      await note({ ok: true, summary: `เตือนเงินต่ำปิดอยู่${summaryNote}` });
+      if (cron) return NextResponse.json({ ok: true, summarySent, error: null });
+      return NextResponse.json({ ok: true, dry, skipped: "ปิดการเตือนเงินต่ำไว้", settings, summary: settings.dailySummary ? summaryBody : null, error: null });
+    }
     if (!cf.meta.openingAccounts.length) {
-      await note({ ok: true, warn: true, summary: "ข้าม: ยังไม่ได้กรอกยอดเงินในบัญชี จึงเตือนไม่ได้" });
-      return NextResponse.json({ ok: true, dry, skipped: "ยังไม่ได้กรอกยอดเงินในบัญชี — เตือนไม่ได้ (เส้นเริ่มจากศูนย์)", ...(cron ? {} : { settings }), error: null });
+      await note({ ok: true, warn: true, summary: `ข้าม: ยังไม่ได้กรอกยอดเงินในบัญชี จึงเตือนเงินต่ำไม่ได้${summaryNote}` });
+      return NextResponse.json({ ok: true, dry, skipped: "ยังไม่ได้กรอกยอดเงินในบัญชี — เตือนเงินต่ำไม่ได้ (เส้นเริ่มจากศูนย์)", ...(cron ? { summarySent } : { settings, summary: settings.dailySummary ? summaryBody : null }), error: null });
     }
     const series = buildDailySeries(cf.events, cf.meta.openingBalance, from, to);
     const check = findLowCash(series, settings.safetyBuffer, from);
@@ -60,7 +99,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     let sent = 0, already = false;
     if (check.first && !dry) {
       // ส่งวันละครั้งพอ — กันคนยิงซ้ำ (ถ้ายังไม่ได้ตั้ง CRON_SECRET header ของ cron ปลอมได้) แล้วกระดิ่งแอดมินท่วม
-      const thStart = new Date(Date.parse(`${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
+      const thStart = thDayStartISO();
       const { count } = await admin.from("erp_notifications").select("id", { count: "exact", head: true })
         .eq("event_type", "cashflow.low_cash").gte("created_at", thStart);
       already = (count ?? 0) > 0;
@@ -81,12 +120,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         else console.error("[cron/cashflow-alert] erp_notify:", error.message);
       }
     }
-    await note({ ok: true, summary: !check.first ? "เงินสดพอ ไม่ต้องเตือน" : already ? "เงินจะต่ำ (เตือนไปแล้ววันนี้)" : `เงินจะต่ำ เตือนแอดมิน ${sent} คน` });
+    await note({ ok: true, summary: (!check.first ? "เงินสดพอ ไม่ต้องเตือน" : already ? "เงินจะต่ำ (เตือนไปแล้ววันนี้)" : `เงินจะต่ำ เตือนแอดมิน ${sent} คน`) + summaryNote });
     // ตัวเลขเงินส่งกลับเฉพาะคนที่ล็อกอิน + มีสิทธิ์ (ปุ่มทดสอบ) — ทาง cron ตอบแค่ส่งแล้วกี่คน (กันเลขหลุดถ้า header cron ถูกปลอม)
-    if (cron) return NextResponse.json({ ok: true, sent, already, error: null });
+    if (cron) return NextResponse.json({ ok: true, sent, already, summarySent, error: null });
     return NextResponse.json({
       ok: true, dry, from, to, settings, opening: cf.meta.openingBalance, startBalance: series.startBalance,
-      first: check.first, low: check.low, shortfall: check.shortfall, odHeadroom, sent, error: null,
+      first: check.first, low: check.low, shortfall: check.shortfall, odHeadroom, sent,
+      summary: settings.dailySummary ? summaryBody : null, error: null,
     });
   } catch (e) {
     console.error("[cron/cashflow-alert]", e instanceof Error ? e.message : e);

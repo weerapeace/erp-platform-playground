@@ -47,6 +47,8 @@ describe("ค่าตั้งกลาง — cleanCashflowSettings", () => {
   it("ค่าผิดรูปแบบใช้ค่าตั้งต้น · ติดลบไม่ได้ · วันต้องอยู่ในตัวเลือก", () => {
     expect(cleanCashflowSettings(null)).toEqual(DEFAULT_CASHFLOW_SETTINGS);
     expect(cleanCashflowSettings({ safetyBuffer: -5, alertDays: 9, alertEnabled: "yes" })).toEqual(DEFAULT_CASHFLOW_SETTINGS);
-    expect(cleanCashflowSettings({ safetyBuffer: "300000", alertDays: 30, alertEnabled: false })).toEqual({ safetyBuffer: 300000, alertDays: 30, alertEnabled: false });
+    expect(cleanCashflowSettings({ safetyBuffer: "300000", alertDays: 30, alertEnabled: false })).toEqual({ safetyBuffer: 300000, alertDays: 30, alertEnabled: false, dailySummary: false });
+    expect(cleanCashflowSettings({ dailySummary: true }).dailySummary).toBe(true);
+    expect(cleanCashflowSettings({ dailySummary: "yes" }).dailySummary).toBe(false);
   });
 });
