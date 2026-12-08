@@ -1324,4 +1324,4 @@ export function ApprovalDialog({
 
 // แผ่นเลื่อนจากล่าง (มือถือ) — ไฟล์แยก ไม่ให้ index ใหญ่ขึ้น
 export { BottomSheet } from "./bottom-sheet";
-export { DrawerSection, DrawerRow, DrawerTabs, DrawerFooterBar, type DrawerTabDef } from "./drawer-parts";
+export { DrawerSection, DrawerRow, DrawerTabs, DrawerFooterBar, type DrawerTabDef, type DrawerMoreAction } from "./drawer-parts";

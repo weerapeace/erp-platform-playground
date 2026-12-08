@@ -22,7 +22,8 @@ import type { MasterCRUDConfig } from "@/components/master-crud";
 import type { DebtItem, DebtKind } from "@/app/api/bank-debts/route";
 import { LOAN_CONTRACTS_CONFIG } from "@/app/loan-contracts/config";
 import { DEBT_CARDS_CONFIG } from "@/app/debt-cards/config";
-import { CashflowBox } from "@/components/bank-debts/cashflow-box";
+import { DebtOverview } from "@/components/bank-debts/debt-overview";
+import { COMPANY_COLORS } from "@/components/payconfirm/shared";
 import { AddDebtModal } from "@/components/bank-debts/add-debt-modal";
 import { DebtRestructurePanel } from "@/components/bank-debts/debt-restructure-panel";
 
@@ -122,21 +123,38 @@ export default function BankDebtsPage() {
   const drawerExtra = useMemo((): Partial<MasterCRUDConfig> | undefined => {
     if (!open) return undefined;
     const createDefaults = open.id ? undefined : open.defaults;
-    const box: NonNullable<MasterCRUDConfig["recordSections"]>[number] = {
-      key: "cashflow-status", title: "ในหน้ากระแสเงินสด",
-      render: ({ recordId, row, refresh }) => {
-        const it = data?.items.find((x) => x.id === recordId);
-        return (
-          <CashflowBox
-            status={it?.cashflow ?? null}
-            contractId={it?.kind === "loan" ? recordId : undefined}
-            contractLabel={String(row?.loan_name ?? it?.name ?? "")}
-            principalHint={Number(row?.contracted_principal ?? 0) || undefined}
-            onChanged={async () => { await refresh(); load(); }}
-          />
-        );
-      },
+    // กรอบ drawer กลาง (สเปก 0.1 · เจ้าของเลือก 2026-12-08): หัว = ชื่อหนี้ + รหัส·ประเภท + ป้ายสถานะ/บริษัท · กว้าง 540 ขยาย 860
+    //   บนสุด = การ์ดยอด + ควรตรวจ + ในหน้ากระแสเงินสด + ข้อมูลสำคัญ (ป้ายต่อช่อง)
+    const itemOf = (id: unknown) => data?.items.find((x) => x.id === String(id ?? ""));
+    const drawerHeader: MasterCRUDConfig["drawerHeader"] = (row) => {
+      const it = itemOf(row.id);
+      if (!it) return null;
+      const comp = data?.companies.find((c) => c.id === it.company_id);
+      const color = comp ? COMPANY_COLORS[String(comp.code ?? "").toUpperCase()] : undefined;
+      return {
+        title: it.name,
+        subtitle: [it.code, it.kind === "loan" ? (it.lump_sum ? "เงินกู้ระยะสั้น (คืนก้อนเดียว)" : (it.product || "เงินกู้")) : KIND_LABEL[it.kind]].filter(Boolean).join(" · "),
+        badges: (
+          <>
+            {it.flags.filter((f) => f.key !== "od").map((f) => <span key={f.key} className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ${TONE[f.tone]}`}>{f.label}</span>)}
+            {it.company_name && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border border-slate-200 bg-white text-slate-700">
+                {color && <span className="h-2 w-2 rounded-full" style={{ background: color }} />}{it.company_name}
+              </span>
+            )}
+          </>
+        ),
+      };
     };
+    const overview: NonNullable<MasterCRUDConfig["drawerTopSections"]>[number] = {
+      key: "debt-overview",
+      render: ({ recordId, row, refresh }) => (
+        <DebtOverview item={itemOf(recordId)} row={row} onChanged={async () => { await refresh(); load(); }} />
+      ),
+    };
+    const frame: Partial<MasterCRUDConfig> = open.id
+      ? { drawerHeader, drawerTopSections: [overview], drawerExpandWidths: [540, 860] }
+      : { drawerExpandWidths: [540, 860] };
     // แผงเจรจา/ปรับโครงสร้าง ทุกประเภท (สเปก 7.3) — เงินกู้วางเหนือแผง 4 ขั้นเดิม
     const negotiate: NonNullable<MasterCRUDConfig["recordSections"]>[number] = {
       key: "debt-negotiate", title: "เจรจา / ปรับโครงสร้างหนี้",
@@ -145,16 +163,17 @@ export default function BankDebtsPage() {
           onChanged={async () => { await refresh(); load(); }} />
       ),
     };
-    const head = open.id ? [box, negotiate] : [];
+    const head = open.id ? [negotiate] : [];
     if (open.module === "loan-contracts") {
       const c = LOAN_CONTRACTS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: [...head, ...(c.recordSections ?? [])], createDefaults };
+      return { ...frame, formLayout: c.formLayout, mediaGallery: c.mediaGallery, sectionActions: c.sectionActions, cellRenderers: c.cellRenderers, recordSections: [...head, ...(c.recordSections ?? [])], createDefaults };
     }
     if (open.module === "debt-cards") {
       const c = DEBT_CARDS_CONFIG;
-      return { formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: head.length ? head : undefined, createDefaults };
+      return { ...frame, formLayout: c.formLayout, mediaGallery: c.mediaGallery, cellRenderers: c.cellRenderers, recordSections: head.length ? head : undefined, createDefaults };
     }
     return {
+      ...frame,
       recordSections: head.length ? head : undefined, createDefaults,
       mediaGallery: { entityType: "od_facility", title: "เอกสารวงเงิน", description: "แนบหนังสืออนุมัติวงเงิน / สัญญา / สเตทเมนต์ (PDF หรือรูป)", maxItems: 20, maxSizeBytes: 10 * 1024 * 1024, imageOnly: false, layout: "grid" },
     };

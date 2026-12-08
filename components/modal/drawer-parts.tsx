@@ -89,8 +89,11 @@ const BTN_PHONE = `${BTN} h-11 w-11 justify-center`;
  * ไม่ส่ง handler ตัวไหน = ไม่มีปุ่มนั้น · มือถือ: ลูกศรสี่เหลี่ยม 44px + ทำสำเนา/ลบ อยู่ในปุ่ม ⋯ + ไม่มีปุ่มปิด (ใช้ ✕ ที่หัว) + แก้ไขกว้างเต็ม
  * ลบ = ให้หน้าที่เรียกเปิด ConfirmDialog เอง (ลบแบบเก็บไว้ก่อน + audit log)
  */
+/** ปุ่มเพิ่มเติมของหน้า — คอม = ปุ่มก่อน "ทำสำเนา" · มือถือ = อยู่ในเมนู ⋯ (แถบล่างไม่ล้นหลายแถว) */
+export type DrawerMoreAction = { key: string; label: ReactNode; icon?: string; danger?: boolean; onClick: () => void };
+
 export function DrawerFooterBar({
-  nav, onDuplicate, onDelete, onClose, onEdit, editLabel, deleteLabel, extra,
+  nav, onDuplicate, onDelete, onClose, onEdit, editLabel, deleteLabel, extra, moreActions, editVariant = "primary",
 }: {
   /** index เริ่ม 0 · total = จำนวนในรายการที่เห็นอยู่ */
   nav?: { index: number; total: number; onPrev: () => void; onNext: () => void };
@@ -100,10 +103,15 @@ export function DrawerFooterBar({
   onEdit?: () => void;
   editLabel?: string;
   deleteLabel?: string;
-  /** ปุ่มเพิ่มเติมของหน้า (วางก่อนปุ่มทำสำเนา) */
+  /** ปุ่มเพิ่มเติมของหน้า (วางก่อนปุ่มทำสำเนา · โชว์ทั้งคอมและมือถือ) */
   extra?: ReactNode;
+  /** ปุ่มเพิ่มเติมแบบรายการ — คอมเป็นปุ่ม · มือถือย้ายเข้าเมนู ⋯ */
+  moreActions?: DrawerMoreAction[];
+  /** secondary = ปุ่มแก้ไขขอบเทา (ใช้เมื่อมีปุ่มบันทึกของแท็บเป็นปุ่มหลักแทน) */
+  editVariant?: "primary" | "secondary";
 }) {
-  const hasMore = !!onDuplicate || !!onDelete;
+  const more = moreActions ?? [];
+  const hasMore = !!onDuplicate || !!onDelete || more.length > 0;
   return (
     <>
       {nav && nav.total > 0 && (
@@ -129,6 +137,12 @@ export function DrawerFooterBar({
             )}>
             {(close) => (
               <div className="text-sm">
+                {more.map((a) => (
+                  <button key={a.key} type="button" onClick={() => { close(); a.onClick(); }}
+                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left ${a.danger ? "text-rose-600 hover:bg-rose-50" : "text-slate-700 hover:bg-slate-50"}`}>
+                    {a.icon && <Icon name={a.icon} size={16} />}{a.label}
+                  </button>
+                ))}
                 {onDuplicate && <button type="button" onClick={() => { close(); onDuplicate(); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>}
                 {onDelete && <button type="button" onClick={() => { close(); onDelete(); }} className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-rose-600 hover:bg-rose-50"><Icon name="trash" size={16} />{deleteLabel ?? tr("ลบ (กู้คืนได้)", "Delete (restorable)")}</button>}
               </div>
@@ -136,6 +150,12 @@ export function DrawerFooterBar({
           </Popover>
         </span>
       )}
+      {more.map((a) => (
+        <button key={a.key} type="button" onClick={a.onClick}
+          className={`${BTN_PC} max-sm:hidden ${a.danger ? "border-rose-300 text-rose-600 hover:bg-rose-50" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+          {a.icon && <Icon name={a.icon} size={16} />}{a.label}
+        </button>
+      ))}
       {onDuplicate && (
         <button type="button" onClick={onDuplicate} title={tr("สร้างรายการใหม่จากรายการนี้", "Create a new record from this one")}
           className={`${BTN_PC} border-slate-200 text-slate-700 hover:bg-slate-50 max-sm:hidden`}><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
@@ -149,7 +169,9 @@ export function DrawerFooterBar({
       )}
       {onEdit && (
         <button type="button" onClick={onEdit}
-          className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#E8590C] px-4 text-sm text-white hover:bg-[#C2410C] max-sm:h-11 max-sm:flex-1">
+          className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-4 text-sm max-sm:h-11 max-sm:flex-1 ${editVariant === "secondary"
+            ? "border border-slate-200 text-slate-700 hover:bg-slate-50"
+            : "bg-[#E8590C] text-white hover:bg-[#C2410C]"}`}>
           <Icon name="pencil" size={16} />{editLabel ?? tr("แก้ไข", "Edit")}
         </button>
       )}

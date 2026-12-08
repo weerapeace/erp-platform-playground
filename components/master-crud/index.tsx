@@ -21,7 +21,7 @@ import { takeVoicePrefill } from "@/components/voice-assistant/page-handlers";
 import { matchFormFields } from "@/lib/voice-assistant";
 import { DataTable, StatusModuleContext, type CardConfig, type DataTableView, type RowAction, type BulkAction, type BulkEditField, type BulkEditResult, type ServerFetchParams, type FilterFieldOption } from "@/components/data-table";
 import { getStatusStyle } from "@/lib/status-config";
-import { Drawer, ConfirmDialog, ERPModal } from "@/components/modal";
+import { Drawer, ConfirmDialog, ERPModal, DrawerFooterBar } from "@/components/modal";
 import { FooterSaveProvider, FooterSaveButton, FooterSaveRegistrar, useFooterSaveHost } from "@/components/footer-save";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { escLayerCount } from "@/lib/esc-stack";
@@ -644,6 +644,15 @@ export type MasterCRUDConfig = {
   extraFormSection?: (ctx: { recordId: string | null; readonly: boolean }) => React.ReactNode;
   /** section พิเศษเต็มความกว้าง ใต้ฟอร์ม (โหมดดู) — เช่น ตารางร้านที่จำหน่ายในหน้า SKU (ของกลาง) */
   recordSections?: { key: string; title?: string; render: (ctx: { recordId: string; row: Record<string, unknown>; readonly: boolean; refresh: () => Promise<void> }) => React.ReactNode }[];
+  /** section พิเศษ "บนสุด" ของหน้าดู (เหนือแท็บ) — เช่น การ์ดยอดหนี้ + ควรตรวจ + ในหน้ากระแสเงินสด (สเปกการเงิน 0.1) */
+  drawerTopSections?: { key: string; render: (ctx: { recordId: string; row: Record<string, unknown>; readonly: boolean; refresh: () => Promise<void> }) => React.ReactNode }[];
+  /**
+   * หัว drawer ตอนดูระเบียน (สเปกการเงิน 0.1) — title = ชื่อรายการแทนชื่อโมดูล · subtitle = รหัส · ประเภท · badges = ป้ายสถานะ/บริษัท
+   * ไม่ส่ง = หัวเดิม (ชื่อโมดูล)
+   */
+  drawerHeader?: (row: Record<string, unknown>) => { title?: string; subtitle?: React.ReactNode; badges?: React.ReactNode } | null;
+  /** ความกว้าง drawer [ปกติ, ตอนกดขยาย] px เช่น [540, 860] · ไม่ส่ง = ขนาดเดิม + ขยาย 80% จอ */
+  drawerExpandWidths?: [number, number];
   /** แท็บพิเศษต่อโมดูล — โผล่ในแถบแท็บ (ต่อจากแท็บจาก Field Registry) เช่น "🛍 เว็บไซต์" ของ Parent SKU */
   //   after = ตำแหน่งตั้งต้นเมื่อตัวออกแบบหน้ายังไม่ได้วาง (ต่อท้ายแท็บ key นี้ · ไม่ใส่ = ต่อท้ายสุด)
   extraTabs?: { key: string; label: string; icon?: string; inTab?: string; after?: string; render: (ctx: { recordId: string | null; readonly: boolean }) => React.ReactNode }[];
@@ -3207,6 +3216,8 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   };
   const detailTitle = (pickRowLabel(form) || config.title) as string;
   const detailCode  = (form["code"] ?? form["sku"] ?? "") as string;
+  // หัว drawer ที่โมดูลกำหนดเอง (ชื่อรายการ + รหัส · ประเภท + ป้าย) — ไม่กำหนด = หัวเดิม
+  const customHead  = editingId && config.drawerHeader ? config.drawerHeader({ ...form, id: editingId } as Record<string, unknown>) : null;
   const coverKey    = (form["cover_image_r2_key"] as string) || null;
   // หัว detail แบบ compact (บรรทัดเดียว: code + สถานะ) — ไม่เอา hero box ใหญ่
   const renderDetailHero = (_visibleFields: FieldDef[]) => (
@@ -3457,89 +3468,37 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
         ) : undefined}
         title={
           drawerMode === "view"
-            ? (editingId ? (isPhone && detailCode ? `${config.title} · ${detailCode}` : `${config.title}`) : tr(`เพิ่ม ${config.title}`, `Add ${config.title}`))
+            ? (editingId ? (customHead?.title || (isPhone && detailCode ? `${config.title} · ${detailCode}` : `${config.title}`)) : tr(`เพิ่ม ${config.title}`, `Add ${config.title}`))
             : (editingId ? tr(`แก้ไข ${config.title}`, `Edit ${config.title}`) : tr(`เพิ่ม ${config.title}ใหม่`, `Add new ${config.title}`))
         }
+        subtitle={drawerMode === "view" && editingId ? customHead?.subtitle : undefined}
+        badges={drawerMode === "view" && editingId ? customHead?.badges : undefined}
+        expandWidths={config.drawerExpandWidths}
         footer={
           drawerMode === "view" ? (
             <>
-              {/* เลื่อนรายการก่อนหน้า/ถัดไป (ในรายการที่แสดงอยู่) */}
-              {editingId && (() => {
+              {/* แถบล่างกลาง (สเปกการเงิน 0.1) — ◀ ก่อนหน้า / ถัดไป ▶ · ปุ่มของโมดูล · ทำสำเนา · ลบ · ปิด · แก้ไข (ส้ม) · มือถือรวมไว้ใน ⋯ */}
+              {(() => {
                 const list = navRowsRef.current;
-                const idx = list.findIndex((r) => String(r.id) === String(editingId));
+                const idx = editingId ? list.findIndex((r) => String(r.id) === String(editingId)) : -1;
                 const go = (dir: 1 | -1) => { const nxt = list[idx + dir]; if (!nxt) return; if (footerSave.anyDirty) setPendingNav(nxt); else openEdit(nxt); };
+                const extras = editingId ? (config.extraRowActions ?? []).filter((a) => !a.show || a.show({ ...form, id: editingId })) : [];
+                const canDel = !!editingId && canEdit && !config.hideActiveStatus;
                 return (
-                  <div className="mr-auto flex items-center gap-1">
-                    {/* 📱 มือถือ: ปุ่มลูกศรสี่เหลี่ยม 44px กดง่าย (ไม่มีคำ) */}
-                    <button onClick={() => go(-1)} disabled={idx <= 0} aria-label={tr("รายการก่อนหน้า", "Previous record")}
-                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการก่อนหน้า (ปุ่ม ←)", "Previous record (←)")}>{isPhone ? <Icon name="chevron-right" size={18} className="rotate-180" /> : <><Icon name="chevron-right" size={16} className="mr-1 rotate-180" />{tr("ก่อนหน้า", "Previous")}</>}</button>
-                    <button onClick={() => go(1)} disabled={idx < 0 || idx >= list.length - 1} aria-label={tr("รายการถัดไป", "Next record")}
-                      className={`${isPhone ? "h-11 w-11 justify-center" : "h-9 px-3"} inline-flex items-center text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-40`} title={tr("รายการถัดไป (ปุ่ม →)", "Next record (→)")}>{isPhone ? <Icon name="chevron-right" size={18} /> : <>{tr("ถัดไป", "Next")}<Icon name="chevron-right" size={16} className="ml-1" /></>}</button>
-                    {idx >= 0 && <span className="text-xs text-slate-400 ml-1">{idx + 1}/{list.length}</span>}
-                  </div>
+                  <DrawerFooterBar
+                    nav={editingId && idx >= 0 ? { index: idx, total: list.length, onPrev: () => go(-1), onNext: () => go(1) } : undefined}
+                    moreActions={extras.map((a, i) => ({
+                      key: `x${i}`, label: `${a.icon ? `${a.icon} ` : ""}${a.label}`, danger: a.variant === "danger",
+                      onClick: () => { void (async () => { await a.onClick({ ...form, id: editingId }); await refreshData(); })(); },
+                    }))}
+                    onDuplicate={editingId && canDuplicate ? startDuplicate : undefined}
+                    onDelete={canDel ? () => openDelete({ ...form, id: editingId }) : undefined}
+                    onClose={() => (footerSave.anyDirty ? setConfirmDiscard(true) : setModalOpen(false))}
+                    onEdit={canEdit ? switchToEdit : undefined}
+                    editVariant={footerSave.has ? "secondary" : "primary"}
+                  />
                 );
               })()}
-              {/* ปุ่มรายแถวเพิ่มเติม (เช่น คัดลอก) — โชว์ตอนดูรายการที่บันทึกแล้ว · 📱 มือถือ = รวมกับ "ลบ" ไว้ในปุ่ม ⋯ (แถบล่างไม่ล้นเป็นหลายแถว) */}
-              {editingId && isPhone && (() => {
-                const extras = (config.extraRowActions ?? []).filter((a) => !a.show || a.show({ ...form, id: editingId }));
-                const canDel = canEdit && !config.hideActiveStatus;
-                if (extras.length === 0 && !canDel && !canDuplicate) return null;
-                return (
-                  <Popover align="left" panelClassName="w-56 p-1"
-                    trigger={(toggle, open) => (
-                      <button type="button" onClick={toggle} aria-label={tr("คำสั่งเพิ่มเติม", "More actions")} title={tr("คำสั่งเพิ่มเติม", "More actions")}
-                        className={`h-11 w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 text-lg leading-none text-slate-600 ${open ? "bg-slate-100" : "hover:bg-slate-50"}`}><Icon name="dots-vertical" size={18} /></button>
-                    )}>
-                    {(close) => (
-                      <div className="text-sm">
-                        {extras.map((a, i) => (
-                          <button key={i} type="button" onClick={async () => { close(); await a.onClick({ ...form, id: editingId }); await refreshData(); }}
-                            className={`w-full text-left px-3 py-2.5 rounded-md ${a.variant === "danger" ? "text-rose-600 hover:bg-rose-50" : "text-slate-700 hover:bg-slate-50"}`}>
-                            {a.icon ? `${a.icon} ` : ""}{a.label}
-                          </button>
-                        ))}
-                        {canDuplicate && (
-                          <button type="button" onClick={() => { close(); startDuplicate(); }}
-                            className="w-full text-left px-3 py-2.5 rounded-md text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
-                        )}
-                        {canDel && (
-                          <button type="button" onClick={() => { close(); openDelete({ ...form, id: editingId }); }}
-                            className="w-full text-left px-3 py-2.5 rounded-md text-rose-600 hover:bg-rose-50 inline-flex items-center gap-2"><Icon name="trash" size={16} />{tr("ลบ (กู้คืนได้)", "Delete (restorable)")}</button>
-                        )}
-                      </div>
-                    )}
-                  </Popover>
-                );
-              })()}
-              {editingId && !isPhone && (config.extraRowActions ?? [])
-                .filter((a) => !a.show || a.show({ ...form, id: editingId }))
-                .map((a, i) => (
-                  <button key={i} onClick={async () => { await a.onClick({ ...form, id: editingId }); await refreshData(); }}
-                    className={`h-9 px-3 text-sm border rounded-lg inline-flex items-center gap-1 ${a.variant === "danger" ? "border-rose-300 text-rose-600 hover:bg-rose-50" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
-                    {a.icon ? `${a.icon} ` : ""}{a.label}
-                  </button>
-                ))}
-              {editingId && canDuplicate && !isPhone && (
-                <button onClick={startDuplicate} title={tr("สร้างรายการใหม่จากรายการนี้ (รหัสเว้นว่างให้ใส่ใหม่)", "Create a new record from this one (code left blank)")}
-                  className="h-9 px-3 text-sm border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5"><Icon name="copy" size={16} />{tr("ทำสำเนา", "Duplicate")}</button>
-              )}
-              {editingId && canEdit && !config.hideActiveStatus && !isPhone && (
-                <button onClick={() => openDelete({ ...form, id: editingId })} title={tr("ลบ (เก็บในถังขยะ · กู้คืนได้)", "Delete (goes to trash · restorable)")}
-                  className="h-9 px-3 text-sm border border-rose-300 text-rose-600 rounded-lg hover:bg-rose-50 inline-flex items-center gap-1.5"><Icon name="trash" size={16} />{tr("ลบ", "Delete")}</button>
-              )}
-              {/* 📱 มือถือ: ไม่มีปุ่ม "ปิด" (ใช้ ✕ มุมบน) · ปุ่มแก้ไขกว้างเต็มที่เหลือ สูง 44px */}
-              {!isPhone && (
-              <button onClick={() => (footerSave.anyDirty ? setConfirmDiscard(true) : setModalOpen(false))}
-                className="h-9 px-4 text-sm border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">{tr("ปิด", "Close")}</button>
-              )}
-              {canEdit && (
-                <button onClick={switchToEdit}
-                  className={`${isPhone ? "h-11 flex-1 justify-center" : "h-9"} px-4 text-sm rounded-lg inline-flex items-center gap-1.5 ${footerSave.has
-                    ? "border border-slate-200 text-slate-700 hover:bg-slate-50"
-                    : "bg-blue-600 text-white hover:bg-blue-700"}`}>
-                  <Icon name="pencil" size={16} />{tr("แก้ไข", "Edit")}
-                </button>
-              )}
               {/* 💾 บันทึกของแท็บที่เปิดอยู่ (เช่น 🛍 เว็บไซต์) — ปุ่มหลักตัวขวาสุดเมื่อมี */}
               <FooterSaveButton host={footerSave} />
             </>
@@ -3569,6 +3528,14 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
         <FooterSaveRegistrar slot={activeMode && drawerMode === "view" && editingId
           ? { label: tr(`โหมด ${activeMode.label}`, `${activeMode.label} mode`), dirty: modeDirtyKeys.length > 0, saving: modeSaving, onSave: saveModeChanges }
           : null} />
+        {/* 🧩 section บนสุดที่โมดูลกำหนด (เช่น การ์ดยอดหนี้ + ควรตรวจ + ในหน้ากระแสเงินสด) — เฉพาะตอนดูระเบียนที่บันทึกแล้ว */}
+        {drawerMode === "view" && editingId && (config.drawerTopSections?.length ?? 0) > 0 && (
+          <div className="mb-4 space-y-2">
+            {config.drawerTopSections!.map((s) => (
+              <div key={s.key}>{s.render({ recordId: String(editingId), row: form as Record<string, unknown>, readonly: !canEdit, refresh: reloadRecord })}</div>
+            ))}
+          </div>
+        )}
         {/* 🧩 หน้าดูเฉพาะโมดูล (เช่น 🧵 วัสดุ) — แทนแถบภาษา + แท็บฟิลด์ เฉพาะตอนดูระเบียนที่บันทึกแล้ว · key = รีเซ็ตสถานะเมื่อเลื่อนรายการ */}
         {customDetailView && drawerMode === "view" && editingId ? (
           <div key={String(editingId)}>
