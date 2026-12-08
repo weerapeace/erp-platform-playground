@@ -51,6 +51,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  // ต้องล็อกอิน + ดูกระแสเงินสดได้ก่อนอ่านคำสั่งใด ๆ (เปลี่ยนที่มาเช็ก cashflow.manage เพิ่มด้านล่าง)
+  const deniedView = await guardApi(request, "cashflow.view"); if (deniedView) return deniedView;
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
   const action = String(body.action ?? "");
@@ -82,7 +84,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   if (action === "request" || action === "cancelRequest" || action === "restoreRequest") {
-    const denied = await guardApi(request, "cashflow.view"); if (denied) return denied;
     const reqs = cleanSourceRequests(await readKey(admin, SOURCE_REQUESTS_KEY));
     let changed: SourceRequest | undefined;
     let before: SourceRequest | undefined;
