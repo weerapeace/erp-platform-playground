@@ -258,6 +258,9 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "ai.loan_schedule_ocr", th: "อ่านตารางผ่อนจากรูป (AI)", en: "Loan schedule reader", group: "การเงิน",
     usedAt: "หน้าหนี้ / สัญญาเงินกู้ — ปุ่ม นำเข้าตารางผ่อนจากรูป/ไฟล์", provider: "openai", kind: "ai_chat",
     offBehavior: "นำเข้าจาก Excel / วางตารางได้ตามปกติ แต่อ่านรูปไม่ได้", costHint: "GPT ~0.05 บาท/รูป", files: ["app/api/loan-schedule/read-image/route.ts"] },
+  { key: "ai.statement_ocr", th: "อ่านสเตทเมนต์ธนาคารจาก PDF/รูป (AI)", en: "Bank statement reader", group: "การเงิน",
+    usedAt: "กระแสเงินสด → ตรวจตามสเตทเมนต์ — ปุ่ม โหลดสเตทเมนต์ใหม่ (ไฟล์ PDF / รูป)", provider: "openai", kind: "ai_chat",
+    offBehavior: "โหลดไฟล์ Excel / CSV ได้ตามปกติ แต่อ่าน PDF/รูปไม่ได้", costHint: "GPT ~0.05 บาท/หน้า", files: ["app/api/reconcile/read-file/route.ts"] },
   // ── อื่น ๆ
   { key: "ai.change_request", modelTier: "main", th: "เรียบเรียงคำขอแก้แอป", en: "Polish app change requests", group: "อื่น ๆ",
     usedAt: "กล่อง \"ขอเพิ่ม\" ในหน้าจัดการ Discord / LINE — ปุ่ม \"ให้ AI เรียบเรียง\"", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,

@@ -20,6 +20,7 @@ export const RECORD_FILES_MAX = 50 * 1024 * 1024;  // 50MB/ไฟล์ (ตร�
 export const RECORD_FILE_PERMS: Record<string, { view: string[]; edit: string[] }> = {
   "payroll-employees": { view: ["app.payroll", "employees.view"], edit: ["app.payroll", "employees.edit"] },
   payment_matches: { view: ["cashflow.view"], edit: ["cashflow.manage"] },      // สลิปใน PayConfirm (/payconfirm · lib/payconfirm)
+  statement_files: { view: ["cashflow.view"], edit: ["cashflow.manage"] },      // ไฟล์สเตทเมนต์ต้นฉบับ (ตรวจตามสเตทเมนต์ · lib/reconcile)
   payment_batches: { view: ["app.payroll", "employees.view"], edit: ["app.payroll", "employees.edit"] },   // สลิปจ่ายเงินเดือนที่แนบจาก PayConfirm
   erp_playground_quote: { view: ["qt.view"], edit: ["qt.create"] },      // ใบเสนอราคา
   erp_playground_so: { view: ["so.view"], edit: ["so.create"] },          // ใบสั่งขาย
