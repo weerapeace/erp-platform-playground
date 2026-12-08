@@ -7,7 +7,8 @@
  *   <ToggleSwitch on={x} onChange={setX} label="เก็บเงินปลายทาง" />   // มีป้ายข้าง ๆ (กดป้ายก็สลับได้)
  *
  * - กดสวิตช์ไม่ไหลไปถึงแถว/การ์ดที่ครอบ (stopPropagation) → วางบนการ์ดที่กดเพื่อเลือกได้
- * - size "sm" = แถวแน่น/การ์ด · "md" = ค่าเริ่ม
+ * - size "sm" = แถวแน่น/การ์ด · "md" = ค่าเริ่ม · "lg" = สวิตช์ใหญ่ 48×28 (หน้าตั้งค่าทีวี)
+ * - tone "green" = ค่าเริ่ม · "blue" = สีฟ้า (ดีไซน์ทีวีโรงงาน 2026-12-08)
  * หน้าที่ยังเขียนสวิตช์เอง (ย้ายมาใช้ตัวนี้ได้เมื่อแตะ): parent-web-listings · personalize-editor · line-console · belt-builder
  */
 import type { ReactNode } from "react";
@@ -19,6 +20,7 @@ export function ToggleSwitch({
   title,
   disabled,
   size = "md",
+  tone = "green",
   className = "",
 }: {
   on: boolean;
@@ -26,12 +28,15 @@ export function ToggleSwitch({
   label?: ReactNode;
   title?: string;
   disabled?: boolean;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
+  tone?: "green" | "blue";
   className?: string;
 }) {
-  const track = size === "sm" ? "h-4 w-7" : "h-5 w-9";
-  const knob = size === "sm" ? "h-3 w-3" : "h-4 w-4";
-  const shift = size === "sm" ? "translate-x-3.5" : "translate-x-[18px]";
+  const track = size === "sm" ? "h-4 w-7" : size === "lg" ? "h-7 w-12" : "h-5 w-9";
+  const knob = size === "sm" ? "h-3 w-3" : size === "lg" ? "h-[22px] w-[22px]" : "h-4 w-4";
+  const shift = size === "sm" ? "translate-x-3.5" : size === "lg" ? "translate-x-[23px]" : "translate-x-[18px]";
+  const offShift = size === "lg" ? "translate-x-[3px]" : "translate-x-0.5";
+  const onBg = tone === "blue" ? "bg-blue-600" : "bg-emerald-500";
   const btn = (
     <button
       type="button"
@@ -43,9 +48,9 @@ export function ToggleSwitch({
         e.stopPropagation();
         onChange(!on);
       }}
-      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50 ${track} ${on ? "bg-emerald-500" : "bg-slate-300"} ${label ? "" : className}`}
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50 ${track} ${on ? onBg : "bg-slate-300"} ${label ? "" : className}`}
     >
-      <span className={`inline-block rounded-full bg-white shadow transition-transform ${knob} ${on ? shift : "translate-x-0.5"}`} />
+      <span className={`inline-block rounded-full bg-white shadow transition-transform ${knob} ${on ? shift : offShift}`} />
     </button>
   );
   if (!label) return btn;
