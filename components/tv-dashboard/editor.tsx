@@ -139,7 +139,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
 
   // ── โหลด layout + ข้อมูลจริงของแผนก ──
   const load = useCallback(async (d: DeptKey) => {
-    setLoadErr(null); setInfo(null);
+    setLoadErr(null); setInfo(null); setJustPublished(false);
     try {
       const [lr, fr] = await Promise.all([
         apiFetch(`/api/tv/layouts/${d}`, { cache: "no-store" }),
