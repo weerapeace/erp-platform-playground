@@ -9,6 +9,7 @@
  * กติกา: การ์ดใบแรกควรเป็น "ทั้งหมด" · กดใบที่เลือกอยู่ซ้ำ = กลับไปใบแรก · value = null/undefined → ขึ้น "…"
  * กติกากลาง (เจ้าของ 2026-11-10): การ์ดที่เป็น 0 ซ่อนอัตโนมัติ — ยกเว้น ใบแรก · ใบที่เลือกอยู่ · กำลังโหลด (null) · keep: true
  *   หน้าที่อยากโชว์ 0 ทุกใบ (เช่น ตัวเลข 0 มีความหมาย) ส่ง showZero
+ * tinted (2026-12-08 หน้าคลัง): พื้นอ่อนตามสี tone · การ์ดที่เลือกมีขอบดำเข้ม · display = ข้อความแทนตัวเลข (เงิน/ช่วงวันที่)
  */
 
 import type { ReactNode } from "react";
@@ -26,6 +27,8 @@ export type StatFilterCard = {
   keep?: boolean;
   /** เรื่องที่ต้องรีบแก้ — แบบ dropdown (StatFilterDropdown) โชว์จุดแดงบนปุ่มเมื่อตัวเลข > 0 */
   alert?: boolean;
+  /** ข้อความแทนตัวเลข เช่น "฿1,996,496.00" / "เดือนนี้" (ใส่แล้วการ์ดไม่ถูกซ่อนแม้ value = 0) */
+  display?: ReactNode;
 };
 export { StatFilterDropdown } from "./dropdown";
 
@@ -36,10 +39,18 @@ const TONE: Record<StatTone, { label: string; on: string }> = {
   warning: { label: "text-amber-600", on: "border-amber-400 ring-amber-200 bg-amber-50/60" },
   danger: { label: "text-rose-600", on: "border-rose-400 ring-rose-200 bg-rose-50/60" },
 };
+// แบบ tinted: พื้นอ่อนตามสี + ตัวเลขสีเข้ม · เลือกอยู่ = ขอบดำเข้ม (outline) — หน้าคลังสินค้า 2026-12-08
+const TINT: Record<StatTone, { bg: string; value: string }> = {
+  neutral: { bg: "bg-slate-50 border-slate-200", value: "text-slate-900" },
+  success: { bg: "bg-emerald-50 border-emerald-200", value: "text-emerald-800" },
+  info: { bg: "bg-sky-50 border-sky-200", value: "text-sky-800" },
+  warning: { bg: "bg-amber-50 border-amber-200", value: "text-amber-800" },
+  danger: { bg: "bg-rose-50 border-rose-200", value: "text-rose-800" },
+};
 // Tailwind ต้องเห็นชื่อคลาสเต็ม — จำนวนการ์ด → คอลัมน์บนจอกว้าง
 const COLS: Record<number, string> = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-4", 5: "sm:grid-cols-5", 6: "sm:grid-cols-6" };
 
-export function StatFilterCards({ cards, value, onChange, className = "", showZero = false, compact = false, iconTiles = false }: {
+export function StatFilterCards({ cards, value, onChange, className = "", showZero = false, compact = false, iconTiles = false, tinted = false }: {
   cards: StatFilterCard[];
   /** key ของการ์ดที่เลือกอยู่ */
   value: string;
@@ -52,9 +63,33 @@ export function StatFilterCards({ cards, value, onChange, className = "", showZe
   /** การ์ดไอคอนใหญ่: ไอคอนตัวใหญ่ + ตัวเลข + ป้ายตรงกลาง (ใช้กรอง "ชนิดงาน" ที่จำด้วยภาพง่ายกว่าตัวหนังสือ · 2026-12-08 หน้าคำสั่งพิเศษ)
    *  มือถือ 3 ใบต่อแถว · จอกว้างเรียงตามจำนวนการ์ด · การ์ดควรมี icon ทุกใบ */
   iconTiles?: boolean;
+  /** พื้นอ่อนตามสีของแต่ละการ์ด + การ์ดที่เลือกมีขอบดำเข้ม (ไม่มีเงา) · ใช้กับแบบปกติ (ไม่ใช่ compact/iconTiles) */
+  tinted?: boolean;
 }) {
   const first = cards[0]?.key ?? "";
-  const shown = showZero ? cards : cards.filter((c) => c.key === first || c.key === value || c.value == null || c.value !== 0 || c.keep);
+  const shown = showZero ? cards : cards.filter((c) => c.key === first || c.key === value || c.value == null || c.value !== 0 || c.keep || c.display != null);
+  if (tinted) {
+    return (
+      <div className={`grid grid-cols-2 ${COLS[shown.length] ?? "sm:grid-cols-4"} gap-2 ${className}`}>
+        {shown.map((c) => {
+          const t = TINT[c.tone ?? "neutral"];
+          const on = c.key === value;
+          return (
+            <button key={c.key} type="button" aria-pressed={on}
+              onClick={() => onChange(on && c.key !== first ? first : c.key)}
+              className={`min-w-0 rounded-xl border px-3 py-2.5 text-left transition ${t.bg} ${on ? "outline outline-2 -outline-offset-1 outline-slate-900" : "hover:brightness-[0.98]"}`}>
+              <div className="flex items-center gap-1.5 text-xs text-slate-600">{c.icon}<span className="truncate">{c.label}</span></div>
+              <div className={`mt-0.5 truncate text-xl font-semibold leading-tight tabular-nums ${t.value}`}>
+                {c.display != null ? c.display
+                  : c.value == null ? <span className="inline-block h-5 w-10 animate-pulse rounded bg-white/70 align-middle" /> : c.value.toLocaleString()}
+              </div>
+              {c.hint && <div className="truncate text-[11px] text-slate-500">{c.hint}</div>}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   if (iconTiles) {
     return (
       <div className={`grid grid-cols-3 ${COLS[shown.length] ?? "sm:grid-cols-5"} gap-2 ${className}`}>

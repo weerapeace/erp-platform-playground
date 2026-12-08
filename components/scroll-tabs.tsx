@@ -16,6 +16,8 @@
  *     - มือถือ (< 768px) แบบ "รวมเป็นเมนู" = ปุ่มแท็บที่เลือก + กดแล้วกางรายการ
  *     - dirty = จุดส้ม "ยังไม่บันทึก" · จำแท็บล่าสุด + ลิงก์ ?tab= → ใช้คู่กับ useRememberedTab (lib/use-remembered-tab)
  *     - คีย์ ← → สลับแท็บ (ตอนโฟกัสอยู่ที่แท็บ)
+ *     - variant="color" + color ต่อแท็บ = แท็บสีประจำตัว (เช่น หน้าคลัง: ภาพรวมเขียว ประวัติน้ำเงิน ยอดคงเหลือส้ม จุดสั่งซื้อแดง)
+ *       ไม่ตามธีม · มือถือเลื่อนข้าง (ไม่ยุบเป็นเมนู) · ป้ายตัวเลข count ต่อท้ายชื่อในวงเล็บ
  *  2) ห่อปุ่มที่หน้าวาดเอง (แบบเดิม) — ปุ่มแท็บต้องมี data-tab-key = key เดียวกับ activeKey
  *     <ScrollTabs activeKey={active} className="border-b border-slate-200">{tabs.map((t) => <button key={t.key} data-tab-key={t.key} …>…</button>)}</ScrollTabs>
  */
@@ -38,6 +40,8 @@ export type TabItem = {
   title?: string;
   hidden?: boolean;
   disabled?: boolean;
+  /** สีประจำแท็บ (hex) — ใช้กับ variant="color": แท็บที่เปิด = พื้นสีนี้ตัวหนังสือขาว · แท็บอื่น = ปุ่มขาว + สี่เหลี่ยมสีนี้เล็ก ๆ นำหน้า */
+  color?: string;
 };
 
 type BaseProps = { activeKey?: string | null; className?: string };
@@ -52,6 +56,8 @@ type ItemsProps = BaseProps & {
   /** บังคับโหมดมือถือ (พรีวิว) */
   forceMobile?: boolean;
   ariaLabel?: string;
+  /** "color" = แท็บสีประจำตัว (ใส่ color ทุกแท็บ · ไม่ตามธีม · มือถือเลื่อนข้างแทนการยุบเป็นเมนู) — เริ่มที่หน้าคลังสินค้า 2026-12-08 */
+  variant?: "theme" | "color";
   children?: undefined;
 };
 
@@ -147,7 +153,48 @@ function TabInner({ t, k, active }: { t: TabItem; k: TabKit; active: boolean }) 
 }
 
 /** แบบส่งรายการ: วาดปุ่มเองตาม TabKit */
-function TabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile, ariaLabel, className = "" }: ItemsProps) {
+/** แบบสีประจำแท็บ: เปิด = พื้นสีเต็ม ตัวขาว · อื่น = ขาว + สี่เหลี่ยมสีเล็ก (ไม่มีเงา เส้นขอบบางเส้นเดียว) */
+function ColorTabStrip({ items, activeKey, onChange, ariaLabel, className = "" }: ItemsProps) {
+  const shown = items.filter((t) => !t.hidden);
+  const active = shown.find((t) => t.key === activeKey) ?? shown[0];
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, key: string) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const list = shown.filter((t) => !t.disabled);
+    const cur = list.findIndex((t) => t.key === key);
+    const next = list[(cur + (e.key === "ArrowRight" ? 1 : -1) + list.length) % list.length];
+    if (!next) return;
+    e.preventDefault();
+    if (next.key !== activeKey) onChange(next.key);
+    const row = e.currentTarget.closest("[role=tablist]");
+    requestAnimationFrame(() => (row?.querySelector(`[data-tab-key="${CSS.escape(next.key)}"]`) as HTMLElement | null)?.focus());
+  };
+  return (
+    <ScrollRow activeKey={active?.key} className={`gap-2 ${className}`} role="tablist" ariaLabel={ariaLabel}>
+      {shown.map((t) => {
+        const on = t.key === active?.key;
+        const c = t.color ?? "#475569";
+        return (
+          <button key={t.key} type="button" role="tab" aria-selected={on} data-tab-key={t.key} tabIndex={on ? 0 : -1} disabled={t.disabled} title={t.title}
+            onClick={() => { if (t.key !== activeKey) onChange(t.key); }} onKeyDown={(e) => onKey(e, t.key)}
+            className={`inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border px-4 text-sm transition-colors disabled:opacity-40 ${on ? "font-semibold text-white" : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"}`}
+            style={on ? { background: c, borderColor: c } : undefined}>
+            {!on && <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: c, flexShrink: 0 }} />}
+            {t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
+            <span>{t.label}{t.count != null && t.count !== "" && <> ({t.count})</>}</span>
+            {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
+          </button>
+        );
+      })}
+    </ScrollRow>
+  );
+}
+
+function TabStrip(props: ItemsProps) {
+  if (props.variant === "color") return <ColorTabStrip {...props} />;
+  return <ThemeTabStrip {...props} />;
+}
+
+function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile, ariaLabel, className = "" }: ItemsProps) {
   const themeKit = useThemeTabKit();
   const k = forceKit ?? resolveTabKit(themeKit, kit);
   const screenMobile = useMobile();

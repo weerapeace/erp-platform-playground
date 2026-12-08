@@ -10,9 +10,15 @@ import { DataTable } from "@/components/data-table";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import type { ReorderItem, ReorderResponse } from "@/app/api/inventory/reorder/route";
-import { COST_COLS, fmtMoney, fmtQty } from "../_shared/common";
+import { FilterPanel } from "@/components/filter-panel";
+import { COST_COLS, fmtMoney, fmtQty, type WhTab } from "../_shared/common";
+import { WarehouseFilter, warehouseLabel } from "../_shared/warehouse-filter";
 
-export function ReorderTab({ canCost, canAdjust, refreshKey, onCount, onError, openMin }: {
+export function ReorderTab({ filterWh, setFilterWh, whTabs, canCost, canAdjust, refreshKey, onCount, onError, openMin }: {
+  /** ตัวกรองคลัง (ตอนนี้ API จุดสั่งซื้อยังไม่กรองตามคลัง — แสดงไว้ให้หน้าตาเหมือนแท็บอื่น · งาน S3) */
+  filterWh: string | null;
+  setFilterWh: (id: string | null) => void;
+  whTabs: WhTab[];
   canCost: boolean;
   canAdjust: boolean;
   refreshKey: number;
@@ -65,6 +71,10 @@ export function ReorderTab({ canCost, canAdjust, refreshKey, onCount, onError, o
 
   return (
     <>
+      <FilterPanel className="mb-4" rememberKey="inventory-reorder" active={filterWh ? 1 : 0}
+        summary={`คลัง: ${warehouseLabel(whTabs, filterWh)}`}>
+        <WarehouseFilter whTabs={whTabs} value={filterWh} onChange={setFilterWh} />
+      </FilterPanel>
       {!loading && reorder.length === 0 && (
         <div className="px-4 py-12 bg-white border border-dashed border-emerald-300 rounded-xl text-center">
           <div className="text-3xl mb-2">✅</div>

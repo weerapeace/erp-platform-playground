@@ -10,10 +10,14 @@ import { DataTable } from "@/components/data-table";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import type { StockMovement, MovementsResponse } from "@/app/api/inventory/movements/route";
-import { COST_COLS, MOVES_PAGE, MOVE_TYPE, canReverseMove, fmtMoney, fmtQty, reversedIdsOf } from "../_shared/common";
+import { FilterPanel } from "@/components/filter-panel";
+import { COST_COLS, MOVES_PAGE, MOVE_TYPE, canReverseMove, fmtMoney, fmtQty, reversedIdsOf, type WhTab } from "../_shared/common";
+import { WarehouseFilter, warehouseLabel } from "../_shared/warehouse-filter";
 
-export function MovementsTab({ filterWh, canCost, canCreate, refreshKey, onTotal, onReversedIds, onError, openMove, askReverse, peekSku }: {
+export function MovementsTab({ filterWh, setFilterWh, whTabs, canCost, canCreate, refreshKey, onTotal, onReversedIds, onError, openMove, askReverse, peekSku }: {
   filterWh: string | null;
+  setFilterWh: (id: string | null) => void;
+  whTabs: WhTab[];
   canCost: boolean;
   canCreate: boolean;
   refreshKey: number;
@@ -118,6 +122,10 @@ export function MovementsTab({ filterWh, canCost, canCreate, refreshKey, onTotal
 
   return (
     <>
+      <FilterPanel className="mb-4" rememberKey="inventory-movements" active={filterWh ? 1 : 0}
+        summary={`คลัง: ${warehouseLabel(whTabs, filterWh)}`}>
+        <WarehouseFilter whTabs={whTabs} value={filterWh} onChange={setFilterWh} />
+      </FilterPanel>
       {total !== null && total > moves.length && (
         <div className="mb-2 flex items-center gap-2 flex-wrap text-xs text-slate-600">
           <span>โหลดมาแล้ว {fmtQty(moves.length)} จาก {fmtQty(total)} รายการ (ล่าสุดก่อน) · ช่องค้นหาค้นเฉพาะที่โหลดแล้ว</span>

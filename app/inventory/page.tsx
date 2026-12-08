@@ -19,12 +19,25 @@ import type { StockMovement } from "@/app/api/inventory/movements/route";
 import type { StockBalance } from "@/app/api/inventory/balances/route";
 import type { InventoryHealth } from "@/app/api/inventory/health/route";
 import { Icon } from "@/components/icon";
-import { KIND_EMOJI, KIND_ORDER, fmtQty, type MinTarget, type MoveType, type Tab, type WhTab } from "./_shared/common";
+import { Popover } from "@/components/popover";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useRememberedTab } from "@/lib/use-remembered-tab";
+import { KIND_ORDER, fmtQty, type MinTarget, type MoveType, type Tab, type WhTab } from "./_shared/common";
 import { BalanceHistoryModal, CreateMovementModal, LocationModal, MinStockModal, MoveDetailModal, ReverseConfirm } from "./_shared/modals";
 import { OverviewTab } from "./tabs/overview";
 import { MovementsTab } from "./tabs/movements";
 import { BalancesTab } from "./tabs/balances";
 import { ReorderTab } from "./tabs/reorder";
+
+const ACTIONS: { key: MoveType; label: string; icon: string }[] = [
+  { key: "in", label: "รับเข้า", icon: "i:download" },
+  { key: "out", label: "เบิกออก", icon: "i:upload" },
+  { key: "transfer", label: "โอน", icon: "i:arrows-exchange" },
+  { key: "adjust", label: "ปรับ", icon: "i:adjustments" },
+];
+const TAB_KEYS = ["overview", "movements", "stock", "reorder"] as const;
+// สีประจำแท็บ (สเปก "โครงร่วมทุกหน้า"): ภาพรวมเขียว · ประวัติน้ำเงิน · ยอดคงเหลือส้ม · จุดสั่งซื้อแดง
+const TAB_COLOR: Record<Tab, string> = { overview: "#0F766E", movements: "#2563EB", stock: "#D97706", reorder: "#DC2626" };
 
 // drawer ดูรายละเอียดสินค้า (ของกลาง MasterRecordDrawer) — dynamic กัน import วน
 const SkuDrawer = dynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
@@ -35,7 +48,8 @@ export default function InventoryPage() {
   const canAdjust = usePermission("stock.adjust");
   const canCost   = usePermission("products.cost.view");   // ดูราคาทุน (ของกลาง lib/cost-access) — ไม่มี = ซ่อนทุน/มูลค่า (server ตัดเป็น 0 แล้วด้วย)
 
-  const [tab, setTab] = useState<Tab>("overview");
+  // จำแท็บล่าสุด + ลิงก์ ?tab= (เจ้าของเลือก 2026-12-08 ข้อ 3)
+  const [tab, setTab] = useRememberedTab<Tab>("inventory", TAB_KEYS, "overview");
   // ยอดจริงทั้งระบบ (เดิมเลขบนแท็บ = แค่จำนวนที่โหลดมา → แท็บที่ยังไม่เปิดขึ้น 0)
   const [health, setHealth]     = useState<InventoryHealth | null>(null);
   const [movesTotal, setMovesTotal] = useState<number | null>(null);
@@ -96,27 +110,44 @@ export default function InventoryPage() {
   // F14 fix: early return หลัง hooks ทั้งหมด (กัน React #310)
   if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
 
+  // ปุ่มทำรายการ (รับเข้า = ปุ่มหลักสีเขียว · ที่เหลือปุ่มขาว) — มือถือรวมเป็นปุ่ม "ทำรายการ" ปุ่มเดียว (เจ้าของเลือก 2026-12-08 ข้อ 1)
+  const actions = ACTIONS.filter((a) => a.key !== "adjust" || canAdjust);
+
   return (
     <PlaygroundShell>
       <div className="max-w-7xl mx-auto px-3 md:px-6 py-4 md:py-6">
-        <div className="flex items-start md:items-center justify-between gap-3 flex-wrap mb-4">
-          <div>
-            <h1 className="text-xl md:text-2xl font-semibold text-slate-800">📦 คลังสินค้า</h1>
+        <div className="flex items-end justify-between gap-3 flex-wrap mb-4">
+          <div className="min-w-0">
+            <h1 className="text-xl md:text-2xl font-semibold text-slate-800">คลังสินค้า</h1>
             <p className="text-sm text-slate-500 mt-0.5">ยอดคงเหลือต่อคลัง · ประวัติเข้า-ออก · ต้นทุนเฉลี่ย</p>
           </div>
           {canCreate && (
-            <div className="flex gap-2 flex-wrap">
-              <button onClick={() => openCreate("in")}
-                className="h-9 px-3 text-sm font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700">📥 รับเข้า</button>
-              <button onClick={() => openCreate("out")}
-                className="h-9 px-3 text-sm font-medium bg-rose-600 text-white rounded-lg hover:bg-rose-700">📤 เบิกออก</button>
-              <button onClick={() => openCreate("transfer")}
-                className="h-9 px-3 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700">🔄 โอน</button>
-              {canAdjust && (
-                <button onClick={() => openCreate("adjust")}
-                  className="h-9 px-3 text-sm font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700">⚖️ ปรับ</button>
-              )}
-            </div>
+            <>
+              <div className="hidden md:flex gap-2 flex-wrap">
+                {actions.map((a, i) => (
+                  <button key={a.key} type="button" onClick={() => openCreate(a.key)}
+                    className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-4 text-sm font-semibold ${i === 0 ? "border-teal-700 bg-teal-700 text-white hover:bg-teal-800" : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"}`}>
+                    <Icon value={a.icon} /> {a.label}
+                  </button>
+                ))}
+              </div>
+              <div className="md:hidden">
+                <Popover align="right" panelClassName="w-44 p-1"
+                  trigger={(toggle, open) => (
+                    <button type="button" onClick={toggle} aria-expanded={open}
+                      className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-700 px-4 text-sm font-semibold text-white">
+                      <Icon value="i:plus" /> ทำรายการ <Icon name={open ? "chevron-up" : "chevron-down"} />
+                    </button>
+                  )}>
+                  {(close) => actions.map((a) => (
+                    <button key={a.key} type="button" onClick={() => { close(); openCreate(a.key); }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2.5 text-left text-sm text-slate-800 hover:bg-slate-50">
+                      <Icon value={a.icon} /> {a.label}
+                    </button>
+                  ))}
+                </Popover>
+              </div>
+            </>
           )}
         </div>
 
@@ -137,77 +168,35 @@ export default function InventoryPage() {
           </button>
         )}
 
+        {/* แท็บ 4 สี (ของกลาง ScrollTabs variant="color") — มือถือเลื่อนข้าง ไม่ยุบเป็นเมนู (ข้อ 2) */}
+        <ScrollTabs variant="color" className="mb-4" ariaLabel="มุมมองคลังสินค้า" activeKey={tab} onChange={(k) => setTab(k as Tab)}
+          items={[
+            { key: "overview", label: "ภาพรวม", color: TAB_COLOR.overview },
+            { key: "movements", label: "ประวัติเคลื่อนไหว", color: TAB_COLOR.movements, count: fmtQty(movesTotal ?? health?.movements_total ?? 0) },
+            { key: "stock", label: "ยอดคงเหลือ", color: TAB_COLOR.stock, count: fmtQty(balCount ?? (health?.balances_total ?? 0)) },
+            { key: "reorder", label: "จุดสั่งซื้อ", color: TAB_COLOR.reorder, count: reorderCount > 0 ? fmtQty(reorderCount) : null },
+          ]} />
+
         {tab === "overview" && (
           <OverviewTab health={health} canCost={canCost} refreshKey={refreshKey}
             reorderCount={reorderCount} onReorderCount={setReorderCount} onMovesTotal={onMovesTotalFromOverview}
             goStock={goStock} goTab={setTab} openMove={onOpenMove} />
         )}
-
-        {/* Tabs + filter bar */}
-        <div className="mb-4 flex items-center gap-3 flex-wrap">
-          <div className="flex border border-slate-200 rounded-lg overflow-x-auto max-w-full">
-            <button onClick={() => setTab("overview")}
-              className={`h-9 px-4 text-sm font-medium whitespace-nowrap ${tab === "overview" ? "bg-blue-600 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
-              ภาพรวม
-            </button>
-            <button onClick={() => setTab("movements")}
-              className={`h-9 px-4 text-sm font-medium whitespace-nowrap border-l border-slate-200 ${tab === "movements" ? "bg-blue-600 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
-              📜 ประวัติเคลื่อนไหว ({fmtQty(movesTotal ?? health?.movements_total ?? 0)})
-            </button>
-            <button onClick={() => setTab("stock")}
-              className={`h-9 px-4 text-sm font-medium whitespace-nowrap border-l border-slate-200 ${tab === "stock" ? "bg-blue-600 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
-              📊 ยอดคงเหลือ ({fmtQty(balCount ?? (health?.balances_total ?? 0))})
-            </button>
-            <button onClick={() => setTab("reorder")}
-              className={`h-9 px-4 text-sm font-medium whitespace-nowrap border-l border-slate-200 ${tab === "reorder" ? "bg-amber-600 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
-              ⚠️ จุดสั่งซื้อ {reorderCount > 0 && <span className={`ml-1 px-1.5 rounded-full text-[10px] ${tab === "reorder" ? "bg-white/25" : "bg-amber-100 text-amber-700"}`}>{reorderCount}</span>}
-            </button>
-          </div>
-
-          <div className="flex-1" />
-          {tab === "stock" && (
-            <label className="flex items-center gap-2 text-xs text-slate-600">
-              <input type="checkbox" checked={showLowOnly} onChange={e => setShowLowOnly(e.target.checked)} className="rounded border-slate-300" />
-              เฉพาะ Out of Stock
-            </label>
-          )}
-          {tab === "stock" && (
-            <label className="flex items-center gap-2 text-xs text-red-700">
-              <input type="checkbox" checked={negOnly} onChange={e => setNegOnly(e.target.checked)} className="rounded border-slate-300" />
-              เฉพาะยอดติดลบ
-            </label>
-          )}
-        </div>
-
-        {/* แท็บกรองคลัง (โซน) — คลิกง่ายกว่า dropdown */}
-        {tab !== "overview" && <div className="mb-4 flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs text-slate-400 mr-0.5">คลัง:</span>
-          <button onClick={() => setFilterWh(null)}
-            className={`h-8 px-3 text-xs font-medium rounded-lg border transition-colors ${filterWh === null ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
-            ทั้งหมด
-          </button>
-          {whTabs.map((w) => (
-            <button key={w.id} onClick={() => setFilterWh(w.id)} title={w.code}
-              className={`h-8 px-3 text-xs font-medium rounded-lg border transition-colors ${filterWh === w.id ? "bg-blue-600 text-white border-blue-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
-              {KIND_EMOJI[w.kind] ?? "📦"} {w.name}
-            </button>
-          ))}
-        </div>}
-
         {tab === "movements" && (
-          <MovementsTab filterWh={filterWh} canCost={canCost} canCreate={canCreate} refreshKey={refreshKey}
+          <MovementsTab filterWh={filterWh} setFilterWh={setFilterWh} whTabs={whTabs} canCost={canCost} canCreate={canCreate} refreshKey={refreshKey}
             onTotal={setMovesTotal} onReversedIds={setReversedIds} onError={setError}
             openMove={onOpenMove} askReverse={setRevTarget} peekSku={onPeek} />
         )}
         {tab === "stock" && (
-          <BalancesTab filterWh={filterWh} showLowOnly={showLowOnly} negOnly={negOnly} health={health}
+          <BalancesTab filterWh={filterWh} setFilterWh={setFilterWh} whTabs={whTabs}
+            showLowOnly={showLowOnly} setShowLowOnly={setShowLowOnly} negOnly={negOnly} setNegOnly={setNegOnly} health={health}
             canCost={canCost} canAdjust={canAdjust} refreshKey={refreshKey}
             onCount={setBalCount} onError={setError} peekSku={onPeek}
             openHistory={setBalHist} openLocation={setLocTarget}
             openMin={(b) => setMinTarget({ product_id: b.product_id, sku: b.product_sku, name: b.product_name, min_stock: 0, reorder_qty: 0 })} />
         )}
         {tab === "reorder" && (
-          <ReorderTab canCost={canCost} canAdjust={canAdjust} refreshKey={refreshKey}
+          <ReorderTab filterWh={filterWh} setFilterWh={setFilterWh} whTabs={whTabs} canCost={canCost} canAdjust={canAdjust} refreshKey={refreshKey}
             onCount={setReorderCount} onError={setError} openMin={setMinTarget} />
         )}
 

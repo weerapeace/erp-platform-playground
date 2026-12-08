@@ -12,12 +12,18 @@ import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import type { StockBalance, BalancesResponse } from "@/app/api/inventory/balances/route";
 import type { InventoryHealth } from "@/app/api/inventory/health/route";
-import { COST_COLS, fmtMoney, fmtQty } from "../_shared/common";
+import { FilterPanel } from "@/components/filter-panel";
+import { COST_COLS, fmtMoney, fmtQty, type WhTab } from "../_shared/common";
+import { WarehouseFilter, warehouseLabel } from "../_shared/warehouse-filter";
 
-export function BalancesTab({ filterWh, showLowOnly, negOnly, health, canCost, canAdjust, refreshKey, onCount, onError, peekSku, openHistory, openLocation, openMin }: {
+export function BalancesTab({ filterWh, setFilterWh, whTabs, showLowOnly, setShowLowOnly, negOnly, setNegOnly, health, canCost, canAdjust, refreshKey, onCount, onError, peekSku, openHistory, openLocation, openMin }: {
   filterWh: string | null;
+  setFilterWh: (id: string | null) => void;
+  whTabs: WhTab[];
   showLowOnly: boolean;
+  setShowLowOnly: (v: boolean) => void;
   negOnly: boolean;
+  setNegOnly: (v: boolean) => void;
   health: InventoryHealth | null;
   canCost: boolean;
   canAdjust: boolean;
@@ -132,6 +138,20 @@ export function BalancesTab({ filterWh, showLowOnly, negOnly, health, canCost, c
 
   return (
     <>
+      <FilterPanel className="mb-4" rememberKey="inventory-balances" active={(filterWh ? 1 : 0) + (showLowOnly ? 1 : 0) + (negOnly ? 1 : 0)}
+        summary={[`คลัง: ${warehouseLabel(whTabs, filterWh)}`, showLowOnly && "เฉพาะ Out of Stock", negOnly && "เฉพาะยอดติดลบ"].filter(Boolean).join(" · ")}>
+        <WarehouseFilter whTabs={whTabs} value={filterWh} onChange={setFilterWh} />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <label className="flex items-center gap-2 text-xs text-slate-600">
+            <input type="checkbox" checked={showLowOnly} onChange={e => setShowLowOnly(e.target.checked)} className="rounded border-slate-300" />
+            เฉพาะ Out of Stock
+          </label>
+          <label className="flex items-center gap-2 text-xs text-red-700">
+            <input type="checkbox" checked={negOnly} onChange={e => setNegOnly(e.target.checked)} className="rounded border-slate-300" />
+            เฉพาะยอดติดลบ
+          </label>
+        </div>
+      </FilterPanel>
       {/* Summary cards (stock tab) */}
       <div className={`grid ${canCost ? "grid-cols-3" : "grid-cols-2"} gap-2 md:gap-3 mb-4`}>
         <div className="p-3 bg-gradient-to-br from-blue-50 to-white border border-blue-200 rounded-xl">
