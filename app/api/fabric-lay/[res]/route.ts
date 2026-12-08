@@ -25,7 +25,9 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   const sp = new URL(request.url).searchParams;
   const trash = sp.get("trash") === "1";
   const admin = supabaseAdmin();
-  let q = admin.from(r.table).select(r === PATTERNS && sp.get("full") === "1" ? `${r.listCols}, pieces` : r.listCols);
+  // plans?items=1 → แนบตำแหน่งชิ้น (หน้ารายการแผนใช้คิด % ผ้าที่เหลือ)
+  const cols = r === PATTERNS && sp.get("full") === "1" ? `${r.listCols}, pieces` : r === PLANS && sp.get("items") === "1" ? `${r.listCols}, items` : r.listCols;
+  let q = admin.from(r.table).select(cols);
   const ids = (sp.get("ids") ?? "").split(",").filter((x) => UUID.test(x)).slice(0, 50);
   if (ids.length) q = q.in("id", ids);
   else q = q.eq("is_active", !trash);
