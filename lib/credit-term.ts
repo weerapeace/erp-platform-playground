@@ -167,3 +167,21 @@ export function salesCreditTermOf(p: { sales_credit_term?: unknown; payment_term
   const days = Number(p?.payment_terms_days);
   return Number.isFinite(days) && days > 0 ? `days:${Math.round(days)}` : null;
 }
+
+/**
+ * เครดิตขายที่ "ใช้จริง" ของลูกค้า/สาขา (กลุ่มแบรนด์ · สเปกการเงิน ข้อ 4)
+ *   1) ตั้งทับที่สาขา (partners_v2.sales_credit_term)  → source "branch"
+ *   2) ตามกลุ่มแบรนด์ (brands.sales_credit_term)        → source "group"
+ *   3) ค่าเก่าจำนวนวัน (payment_terms_days)              → source "legacy"
+ * ค่าเก่าอยู่หลังกลุ่ม — ไม่งั้นสาขาที่มีค่าเก่าค้างจะดูเหมือน "ตั้งทับ" ทั้งที่ไม่มีใครตั้ง
+ */
+export function resolveSalesCreditTerm(
+  p: { sales_credit_term?: unknown; payment_terms_days?: unknown } | null | undefined,
+  groupTerm?: string | null,
+): { term: string | null; source: "branch" | "group" | "legacy" | null } {
+  const own = String(p?.sales_credit_term ?? "").trim();
+  if (own && parseCreditTerm(own)) return { term: own, source: "branch" };
+  if (groupTerm && parseCreditTerm(groupTerm)) return { term: groupTerm, source: "group" };
+  const legacy = salesCreditTermOf({ payment_terms_days: p?.payment_terms_days });
+  return legacy ? { term: legacy, source: "legacy" } : { term: null, source: null };
+}

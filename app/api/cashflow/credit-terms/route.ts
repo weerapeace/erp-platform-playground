@@ -17,7 +17,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
-import { parseCreditTerm } from "@/lib/credit-term";
+import { parseCreditTerm, resolveSalesCreditTerm } from "@/lib/credit-term";
+import { loadCreditGroups } from "@/lib/credit-groups-server";
 import { dueLeft } from "@/lib/receipts";
 import { SO_ACTIVE_STATUSES } from "@/lib/so-status";
 
@@ -55,6 +56,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     .select("id, display_name, name_th, code, payment_terms_days, sales_credit_term, purchase_credit_term")
     .limit(5000);
   const pMap = new Map((partners ?? []).map((p) => [String(p.id), p]));
+  const creditGroups = side === "customer" ? await loadCreditGroups(db) : null;
 
   const agg = new Map<string, { openDocs: number; openAmount: number }>();
   const bump = (id: string | null, amount: number) => {
@@ -90,9 +92,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const p = pMap.get(id);
     // ลูกค้า: ใช้ช่องใหม่ก่อน · ถ้าว่างค่อยแปลงค่าเก่า (จำนวนวัน) มาเป็นรูปแบบเดียวกัน
     const current = side === "customer"
-      ? (p?.sales_credit_term
-          ? String(p.sales_credit_term)
-          : num(p?.payment_terms_days) > 0 ? `days:${num(p?.payment_terms_days)}` : null)
+      ? resolveSalesCreditTerm(p, creditGroups?.byPartner.get(id)?.term).term   // ตั้งเอง > ตามกลุ่มแบรนด์ > ค่าเก่า
       : (p?.purchase_credit_term ? String(p.purchase_credit_term) : null);
     return {
       id,

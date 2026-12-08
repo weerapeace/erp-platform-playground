@@ -4,7 +4,8 @@
  * รายละเอียดแหล่งข้อมูล + กับดักข้อมูลจริง ดูหัวไฟล์ app/api/cashflow/route.ts และ docs/cashflow.md
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
-import { computeDueDate, formatCreditTerm } from "@/lib/credit-term";
+import { computeDueDate, formatCreditTerm, resolveSalesCreditTerm } from "@/lib/credit-term";
+import { loadCreditGroups } from "@/lib/credit-groups-server";
 import { dueLeft } from "@/lib/receipts";
 import { openLink } from "@/lib/open-link";
 import { SO_ACTIVE_STATUSES } from "@/lib/so-status";
@@ -65,11 +66,12 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
   // ------------------------------------------------------------
   // ข้อมูลตั้งต้นที่ใช้ร่วมกัน — คู่ค้า (เครดิต) + เรตหยวน + ยอดเงินตั้งต้น
   // ------------------------------------------------------------
-  const [partnersRes, chinaRateRes, openingRes, companiesRes] = await Promise.all([
+  const [partnersRes, chinaRateRes, openingRes, companiesRes, creditGroups] = await Promise.all([
     db.from("partners_v2").select("id, display_name, name_th, code, payment_terms_days, sales_credit_term, purchase_credit_term").limit(5000),
     db.from("china_bills").select("rate, bill_date").not("rate", "is", null).order("bill_date", { ascending: false }).limit(1),
     db.from("cashflow_opening_balances").select("id, label, amount, as_of_date, company_id").eq("is_active", true).order("sort_order").limit(200),
     db.from("companies").select("id, company_code, name, is_default, status, sort_order").order("sort_order").limit(100),
+    loadCreditGroups(db),   // เครดิตกลุ่มแบรนด์ (สาขาไม่ได้ตั้งเอง = ใช้ของกลุ่ม)
   ]);
 
   // ทะเบียนบริษัท — เก็บทุกบริษัทไว้ก่อน (รวมที่ปิดใช้งาน) เผื่อเอกสารเก่ายังอ้างถึง · ส่งออกเฉพาะที่ใช้อยู่ + ที่มีรายการจริง
@@ -189,14 +191,14 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
 
       const partner = partners.get(String(s.customer_id ?? ""));
       const base = String(s.order_date || s.expected_ship_date || today).slice(0, 10);
-      // เครดิตลูกค้าใช้รูปแบบเดียวกับร้านค้า (สิ้นเดือน / ทุกวันที่ N ได้) · ค่าเก่าที่เป็นจำนวนวันยังใช้เป็นตัวสำรอง
-      const fromTerm = computeDueDate(base, partner?.sales_credit_term);
-      const legacyDays = num(partner?.payment_terms_days);
+      // เครดิตลูกค้า = ตั้งทับที่สาขา > ตามกลุ่มแบรนด์ > ค่าเก่าจำนวนวัน (ตัวคิดกลาง lib/credit-term)
+      const credit = resolveSalesCreditTerm(partner, creditGroups.byPartner.get(String(s.customer_id ?? ""))?.term);
+      const fromTerm = computeDueDate(base, credit.term);
       // ตั้งวันไว้เองจากกระดานเงินสด → ใช้อันนั้นเลย ไม่ต้องคำนวณ
       const pinned = s.expected_payment_date ? String(s.expected_payment_date).slice(0, 10) : null;
-      const hasTerms = !!pinned || !!fromTerm || legacyDays > 0;
+      const hasTerms = !!pinned || !!fromTerm;
       if (!hasTerms) guessed += 1;
-      const date = pinned ?? fromTerm ?? addDaysISO(base, legacyDays > 0 ? legacyDays : customerDefaultDays);
+      const date = pinned ?? fromTerm ?? addDaysISO(base, customerDefaultDays);
 
       events.push({
         id: `so:${s.id}`,
@@ -211,7 +213,7 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
         dateNote: pinned
           ? "ตั้งวันรับเงินไว้เองจากกระดานเงินสด"
           : hasTerms
-            ? `เครดิตลูกค้า: ${formatCreditTerm(partner?.sales_credit_term) !== "—" ? formatCreditTerm(partner?.sales_credit_term) : `${legacyDays} วัน`}`
+            ? `เครดิตลูกค้า: ${formatCreditTerm(credit.term)}${credit.source === "group" ? " (ตามกลุ่มแบรนด์)" : ""}`
             : `ลูกค้ารายนี้ยังไม่ได้ตั้งเครดิต — ระบบใช้ค่าเริ่มต้น ${customerDefaultDays} วัน`,
         href: openLink("/sales-orders", String(s.id)),
         movable: true, docId: String(s.id),

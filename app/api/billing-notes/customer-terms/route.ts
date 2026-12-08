@@ -3,7 +3,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
-import { parseCreditTerm, salesCreditTermOf } from "@/lib/credit-term";
+import { parseCreditTerm, resolveSalesCreditTerm } from "@/lib/credit-term";
+import { loadCreditGroups } from "@/lib/credit-groups-server";
 
 /**
  * เครดิตลูกค้า สำหรับหน้าใบวางบิล (เจ้าของสั่ง 2026-11-03: "กำหนดชำระดึงจากเครดิตลูกค้า ถ้าไม่มีมีปุ่มให้เพิ่มและบันทึกกลับ")
@@ -18,11 +19,14 @@ export async function GET(request: NextRequest) {
   if (denied) return denied;
   const ids = [...new Set((request.nextUrl.searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter((s) => UUID_RE.test(s)))].slice(0, 500);
   if (!ids.length) return NextResponse.json({ data: [], error: null });
-  const { data, error } = await supabaseAdmin().from("partners_v2")
-    .select("id, sales_credit_term, payment_terms_days").in("id", ids);
+  const db = supabaseAdmin();
+  const [{ data, error }, groups] = await Promise.all([
+    db.from("partners_v2").select("id, sales_credit_term, payment_terms_days").in("id", ids),
+    loadCreditGroups(db),   // สาขาไม่ได้ตั้งเอง = ใช้เครดิตของกลุ่มแบรนด์
+  ]);
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
   return NextResponse.json({
-    data: (data ?? []).map((p) => ({ id: String(p.id), term: salesCreditTermOf(p) })),
+    data: (data ?? []).map((p) => ({ id: String(p.id), term: resolveSalesCreditTerm(p, groups.byPartner.get(String(p.id))?.term).term })),
     error: null,
   });
 }

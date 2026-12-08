@@ -14,7 +14,8 @@ import { buildPartnerMatcher } from "@/lib/partner-match";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { dueLeft } from "@/lib/receipts";
 import { SO_ACTIVE_STATUSES } from "@/lib/so-status";
-import { salesCreditTermOf } from "@/lib/credit-term";
+import { resolveSalesCreditTerm } from "@/lib/credit-term";
+import { loadCreditGroups } from "@/lib/credit-groups-server";
 import { foldOpenDocs, suspectSupplier, todayTH, type OpenDoc, type OpenDocsFold } from "@/lib/partner-insights";
 
 export type PartnerSide = { count: number; last: string | null; open: OpenDocsFold };
@@ -34,7 +35,7 @@ type P = {
 const num = (v: unknown) => { const n = Number(v ?? 0); return Number.isFinite(n) ? n : 0; };
 
 export async function loadPartnerStats(db: SupabaseClient): Promise<Map<string, PartnerStats>> {
-  const [pRes, poRows, soRows, siRows] = await Promise.all([
+  const [pRes, poRows, soRows, siRows, creditGroups] = await Promise.all([
     db.from("partners_v2")
       .select("id, code, display_name, name_th, name_en, is_customer, is_supplier, purchase_credit_term, sales_credit_term, payment_terms_days")
       .limit(5000),
@@ -48,6 +49,7 @@ export async function loadPartnerStats(db: SupabaseClient): Promise<Map<string, 
         .range(from, to)),
     fetchAllPages<{ supplier_partner_id: string | null }>(
       (from, to) => db.from("supplier_items").select("supplier_partner_id").not("supplier_partner_id", "is", null).range(from, to)),
+    loadCreditGroups(db),
   ]);
   const partners = (pRes.data ?? []) as unknown as P[];
   const matcher = buildPartnerMatcher(partners);
@@ -92,7 +94,7 @@ export async function loadPartnerStats(db: SupabaseClient): Promise<Map<string, 
     out.set(id, {
       items: it,
       buy: { count: b.count, last: b.last, open: foldOpenDocs(b.docs, p.purchase_credit_term, today) },
-      sell: { count: s.count, last: s.last, open: foldOpenDocs(s.docs, salesCreditTermOf(p), today) },
+      sell: { count: s.count, last: s.last, open: foldOpenDocs(s.docs, resolveSalesCreditTerm(p, creditGroups.byPartner.get(id)?.term).term, today) },
       suspectSupplier: suspectSupplier(p, { items: it, pos: b.count }),
     });
   }
