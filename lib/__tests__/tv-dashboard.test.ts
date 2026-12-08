@@ -6,7 +6,7 @@ import {
   DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook, boxLook, calendarFit,
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
-  cleanTvUrgent, urgentState, activeUrgent, urgentForFeed, type TvUrgent,
+  cleanTvUrgent, urgentState, activeUrgent, urgentForFeed, type TvUrgent, cleanUrgentAnim, urgentAnimOf, DEFAULT_URGENT_ANIM,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
@@ -367,5 +367,19 @@ describe("ประกาศด่วน", () => {
     expect(activeUrgent(live, now, null).map((u) => u.id)).toEqual(["b", "a"]);
     expect(urgentForFeed(live.urgent, "d2", now).map((u) => u.id)).toEqual(["b", "c"]);
     expect(cleanTvLive({ announce: null, soundTest: null }).urgent).toBeUndefined();
+  });
+});
+
+describe("แอนิเมชันประกาศด่วน", () => {
+  it("ค่าเพี้ยนทิ้ง · เรียงตามลำดับมาตรฐาน · ตั้งเอง > ค่ากลาง > ค่าระบบ", () => {
+    expect(cleanUrgentAnim({ enter: "zzz", loop: ["bar", "x", "ring"], calmAfter: 9999 })).toEqual({ enter: "pop", loop: ["ring", "bar"], calmAfter: 600 });
+    expect(cleanUrgentAnim(null)).toBeNull();
+    const own = { enter: "drop" as const, loop: [], calmAfter: 0 };
+    const mid = { enter: "slide" as const, loop: ["ring" as const], calmAfter: 30 };
+    expect(urgentAnimOf({ anim: own }, { urgentAnim: mid })).toBe(own);
+    expect(urgentAnimOf({}, { urgentAnim: mid })).toBe(mid);
+    expect(urgentAnimOf({}, null)).toBe(DEFAULT_URGENT_ANIM);
+    expect(cleanTvUrgent({ id: "a", title: "t", anim: own })!.anim).toEqual(own);
+    expect(cleanTvLive({ announce: null, soundTest: null, urgentAnim: mid }).urgentAnim).toEqual(mid);
   });
 });

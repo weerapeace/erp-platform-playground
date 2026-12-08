@@ -16,7 +16,7 @@ import { ImageAttachKeys } from "@/components/image-attach";
 import { ERPDateTime24 } from "@/components/form";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { lookFlags, urgentState, type TvLook, type TvUrgent, type TvUrgentItem, type TvUrgentState } from "@/lib/tv-dashboard";
+import { DEFAULT_URGENT_ANIM, TV_URGENT_ENTER, TV_URGENT_LOOP, urgentState, type TvUrgentAnim, type TvLook, type TvUrgent, type TvUrgentItem, type TvUrgentState } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 import { TvUrgentCard } from "./overlays";
 
@@ -32,8 +32,8 @@ const STATE: Record<TvUrgentState, { label: string; cls: string }> = {
   trash: { label: "ถังขยะ", cls: "bg-slate-100 text-slate-500" },
 };
 type ItemRow = Omit<TvUrgentItem, "qty"> & { qty: string };
-type Form = { id: string | null; title: string; detail: string; items: ItemRow[]; images: string[]; when: "now" | "at"; startAt: string; dur: string; untilAt: string; devices: string[] };
-const EMPTY: Form = { id: null, title: "", detail: "", items: [], images: [], when: "now", startAt: "", dur: "", untilAt: "", devices: [] };
+type Form = { id: string | null; title: string; detail: string; items: ItemRow[]; images: string[]; when: "now" | "at"; startAt: string; dur: string; untilAt: string; devices: string[]; anim: TvUrgentAnim | null };
+const EMPTY: Form = { id: null, title: "", detail: "", items: [], images: [], when: "now", startAt: "", dur: "", untilAt: "", devices: [], anim: null };
 /** ISO → "YYYY-MM-DDTHH:mm" เวลาเครื่อง (ช่อง ERPDateTime24) */
 const toLocal = (iso: string | null) => {
   if (!iso) return "";
@@ -49,6 +49,7 @@ function formOf(u: TvUrgent): Form {
   return {
     id: u.id, title: u.title, detail: u.detail, images: u.images, devices: u.devices ?? [],
     items: u.items.map((i) => ({ ...i, qty: i.qty == null ? "" : String(i.qty) })),
+    anim: u.anim ?? null,
     when: "at", startAt: toLocal(u.startAt), dur: u.until ? "at" : "", untilAt: toLocal(u.until),
   };
 }
@@ -58,7 +59,7 @@ function payloadOf(f: Form): Record<string, unknown> {
   const startMs = startAt ? Date.parse(startAt) : Date.now();
   const until = f.dur === "" ? null : f.dur === "at" ? fromLocal(f.untilAt) : new Date(startMs + Number(f.dur) * 60_000).toISOString();
   return {
-    ...(f.id ? { id: f.id } : {}), title: f.title, detail: f.detail, images: f.images, devices: f.devices,
+    ...(f.id ? { id: f.id } : {}), title: f.title, detail: f.detail, images: f.images, devices: f.devices, anim: f.anim,
     items: f.items.map((i) => ({ ...i, qty: i.qty.trim() === "" ? null : Number(i.qty.replace(/,/g, "")) })),
     startAt, until,
   };
@@ -72,7 +73,7 @@ function previewOf(f: Form, by: string | null): TvUrgent {
   };
 }
 
-export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgent[]; devices: TvDevice[]; look: TvLook; onChange: (list: TvUrgent[]) => void }) {
+export function TvUrgentPanel({ list, devices, defAnim, onChange, onDefAnim }: { list: TvUrgent[]; devices: TvDevice[]; look?: TvLook; defAnim: TvUrgentAnim; onChange: (list: TvUrgent[]) => void; onDefAnim: (a: TvUrgentAnim) => void }) {
   const toast = useToast();
   const [form, setForm] = useState<Form | null>(null);
   const [orig, setOrig] = useState<Form | null>(null);
@@ -132,6 +133,16 @@ export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgen
     const j = await post({ action: "urgent_restore", id: u.id });
     if (j) toast.undo(`กู้ "${u.title}" คืนแล้ว`, () => { void post({ action: "urgent_delete", id: u.id }); });
   };
+  const saveDefault = async (a: TvUrgentAnim) => {
+    const prev = defAnim;
+    const send = async (anim: TvUrgentAnim) => {
+      const r = await apiFetch("/api/tv/admin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "urgent_anim_default", item: anim }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return false; }
+      onDefAnim(j.urgentAnim as TvUrgentAnim); return true;
+    };
+    if (await send(a)) toast.undo("บันทึกค่าเริ่มต้นแอนิเมชันแล้ว (ทีวีเปลี่ยนภายในไม่กี่วินาที)", () => { void send(prev); });
+  };
   const purge = async (u: TvUrgent) => {
     if (!(await askConfirm({ title: `ลบ "${u.title}" ถาวร?`, message: "ลบแล้วกู้คืนไม่ได้ (ประวัติการทำรายการยังอยู่)", confirmText: "ลบถาวร", variant: "danger" }))) return;
     const j = await post({ action: "urgent_purge", id: u.id });
@@ -176,7 +187,7 @@ export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgen
     );
   };
 
-  if (form) return <UrgentForm form={form} setForm={setForm} tvs={tvs} look={look} busy={busy} dirty={dirty} onSave={() => void save()} onClose={() => void close()} />;
+  if (form) return <UrgentForm form={form} setForm={setForm} tvs={tvs} defAnim={defAnim} busy={busy} dirty={dirty} onSave={() => void save()} onClose={() => void close()} />;
 
   return (
     <div className="space-y-3">
@@ -188,6 +199,8 @@ export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgen
         </div>
         <button type="button" className={btnRed} onClick={() => open({ ...EMPTY })}><Icon value="i:plus" size={14} />สร้างประกาศด่วน</button>
       </div>
+
+      <DefaultAnimBox value={defAnim} onSave={saveDefault} />
 
       {groups.live.length + groups.scheduled.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">ตอนนี้ไม่มีประกาศด่วนบนจอ และไม่มีอันที่ตั้งเวลาไว้</div>}
       {groups.live.map((u) => row(u, "live"))}
@@ -203,8 +216,8 @@ export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgen
   );
 }
 
-function UrgentForm({ form, setForm, tvs, look, busy, dirty, onSave, onClose }: {
-  form: Form; setForm: (f: Form) => void; tvs: TvDevice[]; look: TvLook; busy: boolean; dirty: boolean; onSave: () => void; onClose: () => void;
+function UrgentForm({ form, setForm, tvs, defAnim, busy, dirty, onSave, onClose }: {
+  form: Form; setForm: (f: Form) => void; tvs: TvDevice[]; defAnim: TvUrgentAnim; busy: boolean; dirty: boolean; onSave: () => void; onClose: () => void;
 }) {
   const set = (p: Partial<Form>) => setForm({ ...form, ...p });
   const setItem = (i: number, p: Partial<ItemRow>) => set({ items: form.items.map((x, k) => (k === i ? { ...x, ...p } : x)) });
@@ -265,6 +278,16 @@ function UrgentForm({ form, setForm, tvs, look, busy, dirty, onSave, onClose }: 
 
         <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
+            <span className="w-16 text-slate-600">แอนิเมชัน</span>
+            <select value={form.anim ? "own" : "def"} onChange={(e) => set({ anim: e.target.value === "own" ? { ...defAnim, loop: [...defAnim.loop] } : null })} className="rounded-lg border border-slate-300 bg-white px-2 py-1">
+              <option value="def">ใช้ค่าเริ่มต้น</option>
+              <option value="own">ตั้งเองสำหรับประกาศนี้</option>
+            </select>
+          </div>
+          {form.anim && <AnimPicker value={form.anim} onChange={(a) => set({ anim: a })} />}
+        </div>
+        <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="w-16 text-slate-600">ขึ้นจอ</span>
             <select value={form.when} onChange={(e) => set({ when: e.target.value as Form["when"], startAt: form.startAt || toLocal(new Date(Date.now() + 30 * 60_000).toISOString()) })} className="rounded-lg border border-slate-300 bg-white px-2 py-1">
               <option value="now">ทันทีที่กดบันทึก</option>
@@ -300,15 +323,16 @@ function UrgentForm({ form, setForm, tvs, look, busy, dirty, onSave, onClose }: 
 
       <div className="space-y-2 lg:sticky lg:top-4 lg:self-start">
         <div className="text-sm font-medium text-slate-600">ตัวอย่างบนทีวี</div>
-        <UrgentPreview item={previewOf(form, null)} look={look} />
-        <div className="text-xs text-slate-400">หน้าตาจริงบนทีวี 1920×1080 · ขอบแดงกะพริบเมื่อเปิดแอนิเมชัน</div>
+        <UrgentPreview item={previewOf(form, null)} anim={form.anim ?? defAnim} />
+        <div className="text-xs text-slate-400">หน้าตาจริงบนทีวี 1920×1080 · ตัวอย่างนี้เล่นแบบแรงตลอด (บนทีวีจริงเบาลงตามที่ตั้ง)</div>
       </div>
     </div>
   );
 }
 
 /** ย่อจอทีวี 1920×1080 ให้พอดีกล่อง */
-function UrgentPreview({ item, look }: { item: TvUrgent; look: TvLook }) {
+function UrgentPreview({ item, anim }: { item: TvUrgent; anim: TvUrgentAnim }) {
+  const [round, setRound] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(480);
   useEffect(() => {
@@ -320,9 +344,67 @@ function UrgentPreview({ item, look }: { item: TvUrgent; look: TvLook }) {
   const s = w / 1920;
   return (
     <div ref={ref} className="relative w-full overflow-hidden rounded-xl bg-slate-800" style={{ height: 1080 * s }}>
-      <div style={{ position: "absolute", left: 0, top: 0, width: 1920, height: 1080, transform: `scale(${s})`, transformOrigin: "0 0" }}>
-        <TvUrgentCard item={item} pos={1} total={1} look={lookFlags(look)} />
+      <button type="button" onClick={() => setRound((r) => r + 1)} className="absolute bottom-2 right-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white hover:bg-black/80"><Icon value="i:player-play" size={12} />เล่นอีกครั้ง</button>
+      <div key={`${round}|${anim.enter}`} style={{ position: "absolute", left: 0, top: 0, width: 1920, height: 1080, transform: `scale(${s})`, transformOrigin: "0 0" }}>
+        <TvUrgentCard item={item} pos={1} total={1} anim={anim} />
       </div>
+    </div>
+  );
+}
+
+const CALM: [number, string][] = [[10, "10 วิแรกแรง แล้วเหลือแค่ขอบกะพริบ"], [30, "30 วิแรกแรง แล้วเบาลง"], [60, "1 นาทีแรกแรง แล้วเบาลง"], [0, "แรงตลอดจนเอาลง"]];
+/** เลือกแอนิเมชัน: ตอนขึ้น 1 แบบ · ระหว่างค้างหลายแบบ · ช่วงแรง */
+function AnimPicker({ value, onChange }: { value: TvUrgentAnim; onChange: (a: TvUrgentAnim) => void }) {
+  const chip = (on: boolean) => `rounded-full border px-3 py-1 text-sm ${on ? "border-red-500 bg-red-50 text-red-700" : "border-slate-300 bg-white hover:bg-slate-50"}`;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-24 shrink-0 text-xs text-slate-500">ตอนขึ้นจอ</span>
+        {TV_URGENT_ENTER.map(([k, l]) => <button key={k} type="button" className={chip(value.enter === k)} onClick={() => onChange({ ...value, enter: k })}>{l}</button>)}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-24 shrink-0 text-xs text-slate-500">ระหว่างค้างจอ</span>
+        {TV_URGENT_LOOP.map(([k, l]) => {
+          const on = value.loop.includes(k);
+          return <button key={k} type="button" className={chip(on)} onClick={() => onChange({ ...value, loop: on ? value.loop.filter((x) => x !== k) : TV_URGENT_LOOP.map(([x]) => x).filter((x) => x === k || value.loop.includes(x)) })}>{on ? "✓ " : ""}{l}</button>;
+        })}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="w-24 shrink-0 text-xs text-slate-500">ความแรง</span>
+        <select value={value.calmAfter} onChange={(e) => onChange({ ...value, calmAfter: Number(e.target.value) })} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm">
+          {CALM.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** ค่าเริ่มต้นแอนิเมชัน (ใช้กับประกาศที่ไม่ได้ตั้งเอง) — บันทึกแล้วย้อนกลับได้ */
+function DefaultAnimBox({ value, onSave }: { value: TvUrgentAnim; onSave: (a: TvUrgentAnim) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(value);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white">
+      <button type="button" className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm" onClick={() => setOpen((v) => !v)}>
+        <Icon value="i:sparkles" size={16} className="text-red-600" />
+        <span className="font-medium text-slate-800">ค่าเริ่มต้นแอนิเมชัน</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{TV_URGENT_ENTER.find(([k]) => k === value.enter)?.[1]} · {value.loop.length ? value.loop.map((k) => TV_URGENT_LOOP.find(([x]) => x === k)?.[1]).join(", ") : "ไม่ขยับระหว่างค้าง"}</span>
+        <Icon value={open ? "i:chevron-up" : "i:chevron-down"} size={16} className="text-slate-400" />
+      </button>
+      {open && (
+        <div className="space-y-3 border-t border-slate-100 p-4">
+          <AnimPicker value={draft} onChange={setDraft} />
+          <div className="max-w-md"><UrgentPreview item={{ id: "def", title: "ด่วน! ตัวอย่างประกาศ", detail: "แอนิเมชันนี้ใช้กับทุกประกาศที่ไม่ได้ตั้งเอง", items: [], images: [], startAt: new Date().toISOString(), until: null, by: null, at: new Date().toISOString() }} anim={draft} /></div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {dirty && <span className="mr-auto text-sm text-amber-700">ยังไม่บันทึก</span>}
+            <button type="button" className={btn} onClick={() => setDraft(DEFAULT_URGENT_ANIM)}>ค่าที่ระบบแนะนำ</button>
+            <button type="button" className={btn} disabled={!dirty} onClick={() => setDraft(value)}>คืนค่าเดิม</button>
+            <button type="button" className={btnRed} disabled={!dirty} onClick={() => void onSave(draft)}>บันทึกค่าเริ่มต้น</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

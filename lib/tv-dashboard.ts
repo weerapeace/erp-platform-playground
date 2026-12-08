@@ -629,7 +629,7 @@ export type TvAnnounce = { id: string; text: string; until: string | null; by: s
 export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
 /** กรอบเล็งขอบจอ (overscan) — ทีวีเครื่องนั้นโชว์กรอบ + ไม้บรรทัด % ทับจอ seconds วินาที (0 = ปิดกรอบ) */
 export type TvGuide = { id: string; device: string | null; seconds: number; at: string };
-export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[] };
+export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[]; urgentAnim?: TvUrgentAnim };
 
 // ── ประกาศด่วน (เจ้าของเลือก 2026-12-08 ข้อ 1-4): ป๊อปค้างกลางจอ · ตั้งเวลา · แนบสินค้า+จำนวน · รูป · เลือกเครื่อง ──
 export type TvUrgentItem = { sku_id: string | null; code: string | null; name: string; image: string | null; qty: number | null; unit: string | null };
@@ -642,8 +642,28 @@ export type TvUrgent = {
   by: string | null; at: string; updatedAt?: string;
   /** กดเอาลงแล้ว (ISO) · deletedAt = อยู่ถังขยะ */
   endedAt?: string | null; deletedAt?: string | null;
+  /** ไม่มี = ใช้ค่าเริ่มต้นกลาง */
+  anim?: TvUrgentAnim;
 };
 export const TV_URGENT_MAX = 60;
+// แอนิเมชันประกาศด่วน (เจ้าของเลือก 2026-12-08): ตอนขึ้น 1 แบบ + ระหว่างค้างหลายแบบ · ต่อประกาศ หรือใช้ค่าเริ่มต้นกลาง (live.urgentAnim)
+export const TV_URGENT_ENTER = [["pop", "เด้งขยาย"], ["drop", "ตกลงจากบน+เด้ง"], ["slide", "สไลด์จากขวา"], ["zoom", "พุ่งเข้าหาจอ"], ["none", "ไม่ขยับ"]] as const;
+export const TV_URGENT_LOOP = [["ring", "ขอบแดงกะพริบ"], ["shake", "ป้าย ประกาศด่วน สั่นทุก 4 วิ"], ["beat", "ตัวเลขจำนวนเต้น"], ["siren", "จอแดงวูบแบบไซเรน"], ["bar", "แถบไฟวิ่งบนสุด"]] as const;
+export type TvUrgentEnter = (typeof TV_URGENT_ENTER)[number][0];
+export type TvUrgentLoop = (typeof TV_URGENT_LOOP)[number][0];
+/** calmAfter = วินาทีแรกที่เล่นแรง แล้วเหลือแค่ขอบกะพริบ (0 = แรงตลอด) */
+export type TvUrgentAnim = { enter: TvUrgentEnter; loop: TvUrgentLoop[]; calmAfter: number };
+export const DEFAULT_URGENT_ANIM: TvUrgentAnim = { enter: "pop", loop: ["ring", "shake", "beat", "siren", "bar"], calmAfter: 10 };
+export function cleanUrgentAnim(v: unknown): TvUrgentAnim | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const enter = TV_URGENT_ENTER.find(([k]) => k === o.enter)?.[0] ?? DEFAULT_URGENT_ANIM.enter;
+  const loop = Array.isArray(o.loop) ? TV_URGENT_LOOP.map(([k]) => k).filter((k) => (o.loop as unknown[]).includes(k)) : DEFAULT_URGENT_ANIM.loop;
+  const c = Number(o.calmAfter);
+  return { enter, loop, calmAfter: Number.isFinite(c) ? Math.min(600, Math.max(0, Math.round(c))) : DEFAULT_URGENT_ANIM.calmAfter };
+}
+/** แอนิเมชันที่ใช้จริงของประกาศนี้ — ตั้งเอง > ค่าเริ่มต้นกลาง > ค่าระบบ */
+export const urgentAnimOf = (u: Pick<TvUrgent, "anim">, live: Pick<TvLive, "urgentAnim"> | null | undefined): TvUrgentAnim => u.anim ?? live?.urgentAnim ?? DEFAULT_URGENT_ANIM;
 const s0 = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 const isoOr = (v: unknown, d: string | null) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : d);
 export function cleanTvUrgent(v: unknown): TvUrgent | null {
@@ -666,6 +686,7 @@ export function cleanTvUrgent(v: unknown): TvUrgent | null {
     ...(devices.length ? { devices } : {}),
     by: s0(o.by, 60) || null, at: isoOr(o.at, startAt)!, ...(o.updatedAt ? { updatedAt: isoOr(o.updatedAt, null)! } : {}),
     endedAt: isoOr(o.endedAt, null), deletedAt: isoOr(o.deletedAt, null),
+    ...(cleanUrgentAnim(o.anim) ? { anim: cleanUrgentAnim(o.anim)! } : {}),
   };
 }
 export type TvUrgentState = "scheduled" | "live" | "ended" | "trash";
@@ -702,6 +723,7 @@ export function cleanTvLive(v: unknown): TvLive {
       ? { guide: { id: g.id.slice(0, 40), device: typeof g.device === "string" ? g.device.slice(0, 60) : null, seconds: clampN(g.seconds, 0, 300, 60), at: typeof g.at === "string" ? g.at : new Date(0).toISOString() } }
       : {}),
     ...(Array.isArray(o.urgent) ? { urgent: o.urgent.map(cleanTvUrgent).filter((u): u is TvUrgent => !!u).slice(0, TV_URGENT_MAX) } : {}),
+    ...(cleanUrgentAnim(o.urgentAnim) ? { urgentAnim: cleanUrgentAnim(o.urgentAnim)! } : {}),
   };
 }
 /** คำสั่งกรอบเล็งที่ยังสด (ส่งมาไม่เกิน 2 นาที) ของเครื่องนี้ — ทางสำรองเมื่อช่องสดหลุด */

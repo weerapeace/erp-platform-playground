@@ -12,7 +12,7 @@ import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { dueText, type DeptKey, type DeptSummary, type StatusRow } from "@/lib/dept-status";
-import type { TvLookFlags, TvPopEvent, TvUrgent } from "@/lib/tv-dashboard";
+import type { TvLookFlags, TvPopEvent, TvUrgent, TvUrgentAnim } from "@/lib/tv-dashboard";
 import { tvPalette, TV_MONO } from "./screen";
 
 export type TvPopKind = TvPopEvent | "goal" | "announce" | "test";
@@ -149,8 +149,12 @@ function UrgentThumb({ src, size }: { src: string | null; size: number }) {
 }
 
 /** ประกาศด่วน — ป๊อปค้างกลางจอทับทุกแผนก (จอแผนกยังหมุนอยู่ข้างหลัง) · หลายอัน = สลับทุก ~10 วิ (pos/total) */
-export function TvUrgentCard({ item, pos, total, look }: { item: TvUrgent; pos: number; total: number; look: TvLookFlags }) {
+/** anim = แอนิเมชันของประกาศนี้ (ไม่ขึ้นกับโหมดแอนิเมชันจอ — ตั้งแยกได้) · calm = พ้นช่วงแรงแล้ว เหลือแค่ขอบกะพริบ · switched = สลับมาจากอันอื่น → สไลด์เข้า */
+export function TvUrgentCard({ item, pos, total, anim, calm = false, switched = false }: { item: TvUrgent; pos: number; total: number; look?: TvLookFlags; anim: TvUrgentAnim; calm?: boolean; switched?: boolean }) {
   const RED = "#dc2626";
+  const L = new Set<string>(calm ? anim.loop.filter((k) => k === "ring") : anim.loop);
+  const enter = switched ? "slide" : anim.enter;
+  const ENTER_CSS: Record<string, string> = { pop: "tvPopIn .45s ease-out", drop: "tvUrgDrop .8s ease-out", slide: "tvUrgSlide .55s ease-out", zoom: "tvUrgZoom .6s ease-out", none: "none" };
   const items = item.items.slice(0, 8);
   const imgs = item.images.slice(0, 6);
   const many = items.length > 4;
@@ -159,10 +163,16 @@ export function TvUrgentCard({ item, pos, total, look }: { item: TvUrgent; pos: 
   const hm = Number.isNaN(t.getTime()) ? "" : t.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
   return (
     <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,0.6)", zIndex: 25 }}>
-      <div className="tv-urg-ring" style={{ position: "absolute", left: 114, right: 114, top: 54, bottom: 54, borderRadius: 50, border: `8px solid ${RED}`, pointerEvents: "none" }} />
+      {L.has("siren") && <div className="tv-urg-siren" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, background: RED, opacity: 0, pointerEvents: "none" }} />}
+      {L.has("bar") && (
+        <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 16, overflow: "hidden", pointerEvents: "none" }}>
+          <div className="tv-urg-bar" style={{ position: "absolute", left: -120, right: 0, top: 0, bottom: 0, background: "repeating-linear-gradient(90deg,#dc2626 0 60px,#fbbf24 60px 120px)" }} />
+        </div>
+      )}
+      <div className="tv-urg-ring" style={{ opacity: L.has("ring") ? undefined : 0,  position: "absolute", left: 114, right: 114, top: 54, bottom: 54, borderRadius: 50, border: `8px solid ${RED}`, pointerEvents: "none" }} />
       <div key={item.id} className="tv-urg flex flex-col overflow-hidden" style={{ position: "absolute", left: 130, right: 130, top: 70, bottom: 70, borderRadius: 36, background: "#ffffff", color: "#0f172a", boxShadow: `0 0 0 8px ${RED}`, padding: "30px 44px" }}>
         <div className="flex shrink-0 items-center" style={{ fontSize: 34, fontWeight: 700 }}>
-          <span className="flex items-center rounded-2xl" style={{ background: RED, color: "#fff", padding: "6px 22px" }}><Icon value="i:alert-triangle" size={40} /><span style={{ marginLeft: 10 }}>ประกาศด่วน</span></span>
+          <span className="tv-urg-badge flex items-center rounded-2xl" style={{ background: RED, color: "#fff", padding: "6px 22px" }}><Icon value="i:alert-triangle" size={40} /><span style={{ marginLeft: 10 }}>ประกาศด่วน</span></span>
           {hm && <span style={{ marginLeft: 20, color: "#64748b", fontSize: 30 }}>เริ่ม {hm} น.</span>}
           {total > 1 && <span style={{ marginLeft: "auto", fontSize: 30, color: "#64748b" }}>{pos}/{total}</span>}
         </div>
@@ -177,7 +187,7 @@ export function TvUrgentCard({ item, pos, total, look }: { item: TvUrgent; pos: 
                   <div className="min-w-0 flex-1" style={{ marginLeft: 18 }}>
                     {it.code && <div className="truncate" style={{ fontSize: many ? 24 : 30, fontWeight: 700, color: "#1d4ed8", fontFamily: TV_MONO }}>{it.code}</div>}
                     <div style={{ fontSize: many ? 24 : 30, lineHeight: 1.25, maxHeight: many ? 60 : 76, overflow: "hidden" }}>{it.name}</div>
-                    {it.qty != null && <div style={{ fontSize: many ? 40 : 56, fontWeight: 800, color: RED, fontFamily: TV_MONO, lineHeight: 1.1, marginTop: 4 }}>{it.qty.toLocaleString("th-TH")}<span style={{ fontSize: many ? 24 : 30, marginLeft: 8, fontFamily: "inherit" }}>{it.unit ?? ""}</span></div>}
+                    {it.qty != null && <div className="tv-urg-qty" style={{ transformOrigin: "left center", fontSize: many ? 40 : 56, fontWeight: 800, color: RED, fontFamily: TV_MONO, lineHeight: 1.1, marginTop: 4 }}>{it.qty.toLocaleString("th-TH")}<span style={{ fontSize: many ? 24 : 30, marginLeft: 8, fontFamily: "inherit" }}>{it.unit ?? ""}</span></div>}
                   </div>
                 </div>
               </div>
@@ -194,7 +204,10 @@ export function TvUrgentCard({ item, pos, total, look }: { item: TvUrgent; pos: 
         )}
         {item.by && <div className="shrink-0" style={{ marginTop: "auto", paddingTop: 12, fontSize: 26, color: "#64748b", textAlign: "right" }}>ประกาศโดย {item.by}</div>}
       </div>
-      <style>{`.tv-urg{animation:${look.motion ? "tvPopIn .45s ease-out" : "none"}}.tv-urg-ring{animation:${look.motion ? "tvUrgPulse 1.6s ease-in-out infinite" : "none"}}@keyframes tvPopIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvUrgPulse{0%,100%{opacity:0}50%{opacity:.9;transform:scale(1.012)}}`}</style>
+      <style>{`.tv-urg{animation:${ENTER_CSS[enter] ?? "none"}}.tv-urg-ring{animation:${L.has("ring") ? "tvUrgPulse 1.6s ease-in-out infinite" : "none"}}.tv-urg-badge{animation:${L.has("shake") ? "tvUrgShake 4s infinite" : "none"}}.tv-urg-qty{animation:${L.has("beat") ? "tvUrgBeat 1.2s ease-in-out infinite" : "none"}}.tv-urg-siren{animation:tvUrgSiren 1.4s ease-in-out infinite}.tv-urg-bar{animation:tvUrgBar .7s linear infinite}`
+        + `@keyframes tvPopIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvUrgPulse{0%,100%{opacity:0}50%{opacity:.9;transform:scale(1.012)}}`
+        + `@keyframes tvUrgDrop{0%{transform:translateY(-120%)}70%{transform:translateY(5%)}85%{transform:translateY(-2%)}100%{transform:translateY(0)}}@keyframes tvUrgSlide{from{transform:translateX(110%)}to{transform:translateX(0)}}@keyframes tvUrgZoom{0%{transform:scale(1.4);opacity:0}60%{transform:scale(.97);opacity:1}100%{transform:scale(1)}}`
+        + `@keyframes tvUrgShake{0%,86%,100%{transform:rotate(0)}88%{transform:rotate(-6deg)}91%{transform:rotate(6deg)}94%{transform:rotate(-4deg)}97%{transform:rotate(3deg)}}@keyframes tvUrgBeat{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}@keyframes tvUrgSiren{0%,100%{opacity:0}50%{opacity:.3}}@keyframes tvUrgBar{from{transform:translateX(0)}to{transform:translateX(120px)}}`}</style>
     </div>
   );
 }

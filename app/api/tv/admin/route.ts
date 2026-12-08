@@ -19,7 +19,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { writeAudit, auditDiff } from "@/lib/audit";
-import { cleanTvOverride, cleanTvSettings, cleanTvUrgent, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
+import { cleanTvOverride, cleanTvSettings, cleanTvUrgent, cleanUrgentAnim, parseTvSoundKey, TV_URGENT_MAX, urgentState, type TvUrgent } from "@/lib/tv-dashboard";
 import { clearTvFeedCache, hashTvToken, loadLayoutRows, loadTvLive, loadTvSettings, newTvToken, saveTvLive, saveTvSettings, sendTvCommand, TV_DEVICE_COLS, type TvDevice } from "@/lib/tv-dashboard-server";
 
 export const dynamic = "force-dynamic";
@@ -73,11 +73,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const actor = await requestActor(supabaseFromRequest(request));
   const now = new Date().toISOString();
 
+  // ── ค่าเริ่มต้นแอนิเมชันประกาศด่วน (ใช้กับประกาศที่ไม่ได้ตั้งเอง) ──
+  if (body.action === "urgent_anim_default") {
+    const live = await loadTvLive(admin);
+    const anim = cleanUrgentAnim(body.item);
+    if (!anim) return bad("ค่าแอนิเมชันไม่ถูกต้อง");
+    const before = live.urgentAnim ?? null;
+    await saveTvLive(admin, { ...live, urgentAnim: anim });
+    await writeAudit(admin, { action: "update", entityType: "tv_urgent", actorId: actor.id, actorName: actor.name, metadata: { label: "ค่าเริ่มต้นแอนิเมชันประกาศด่วน", changes: auditDiff({ anim: before }, { anim }) } });
+    void sendTvCommand({ type: "refresh" });
+    return NextResponse.json({ urgentAnim: anim, previous: before });
+  }
+
   // ── ประกาศด่วน (ป๊อปค้างกลางจอ) · สร้าง/แก้ · เอาลง · ลง/กู้ถังขยะ · ลบถาวร (จากถังขยะเท่านั้น) ──
   if (body.action === "urgent_save" || body.action === "urgent_end" || body.action === "urgent_delete" || body.action === "urgent_restore" || body.action === "urgent_purge") {
     const live = await loadTvLive(admin);
     const list = [...(live.urgent ?? [])];
-    const snap = (u: TvUrgent | null) => u ? { title: u.title, detail: u.detail, items: u.items.map((i) => `${i.code ?? i.name} × ${i.qty ?? "-"}`).join(", "), images: u.images.length, startAt: u.startAt, until: u.until, devices: u.devices ?? null, endedAt: u.endedAt ?? null, deletedAt: u.deletedAt ?? null } : {};
+    const snap = (u: TvUrgent | null) => u ? { title: u.title, detail: u.detail, items: u.items.map((i) => `${i.code ?? i.name} × ${i.qty ?? "-"}`).join(", "), images: u.images.length, startAt: u.startAt, until: u.until, devices: u.devices ?? null, endedAt: u.endedAt ?? null, deletedAt: u.deletedAt ?? null, anim: u.anim ?? null } : {};
     let before: TvUrgent | null = null, next: TvUrgent | null = null;
     if (body.action === "urgent_save") {
       const raw = (body.item && typeof body.item === "object" ? body.item : {}) as Record<string, unknown>;

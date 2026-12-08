@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
-  activeAnnounce, activeScreens, activeUrgent, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
+  activeAnnounce, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
   announceAt, secondsToNext,
 } from "@/lib/tv-dashboard";
@@ -218,6 +218,10 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   // ประกาศด่วน — ป๊อปค้างกลางจอ (ขึ้นแม้กลางคืน) · หลายอันสลับทุก 10 วิ · อันใหม่ดังเสียงเตือน 1 ครั้ง (จำในเครื่อง กันดังซ้ำตอนรีโหลด)
   const urgents = useMemo(() => activeUrgent(feed?.live, now, feed?.device?.id ?? null), [feed?.live, feed?.device?.id, now]);
   const urgentIds = urgents.map((u) => u.id).join(",");
+  // เวลาที่เห็นครั้งแรกของแต่ละอัน (นับช่วงแรงตามที่ตั้ง) · อันก่อนหน้าที่โชว์ (สลับ = สไลด์)
+  const urgentSeenAt = useRef(new Map<string, number>());
+  const urgentPrev = useRef<string | null>(null);
+  const urgentSwitched = useRef(false);
   useEffect(() => {
     if (!urgentIds || preview || !settings) return;
     let seen: string[] = [];
@@ -454,7 +458,17 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
             qrUrl={settings.look.qr && pop.row?.href ? absoluteUrl(pop.row.href) : null}
           />
         )}
-        {urgents.length > 0 && (() => { const k = Math.floor(now.getTime() / 10_000) % urgents.length; return <TvUrgentCard item={urgents[k]} pos={k + 1} total={urgents.length} look={lookForDept(settings, null)} />; })()}
+        {urgents.length > 0 && (() => {
+          const k = Math.floor(now.getTime() / 10_000) % urgents.length;
+          const u = urgents[k];
+          const seen = urgentSeenAt.current;
+          if (!seen.has(u.id)) seen.set(u.id, now.getTime());
+          const a = urgentAnimOf(u, feed.live);
+          const calm = a.calmAfter > 0 && now.getTime() - seen.get(u.id)! > a.calmAfter * 1000;
+          if (urgentPrev.current !== u.id) { urgentSwitched.current = urgentPrev.current != null && urgents.length > 1 && now.getTime() - seen.get(u.id)! > 1500; urgentPrev.current = u.id; }
+          const switched = urgentSwitched.current;
+          return <TvUrgentCard key={u.id} item={u} pos={k + 1} total={urgents.length} anim={a} calm={calm} switched={switched} />;
+        })()}
         {stale && (
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-4 bg-amber-500 text-slate-900" style={{ height: 76, fontSize: 38, fontWeight: 700 }}>
             <Icon value="i:alert-triangle" size={44} />ข้อมูลไม่อัปเดต {staleMin} นาที — กำลังลองใหม่

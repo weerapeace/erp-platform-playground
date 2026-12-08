@@ -26,7 +26,7 @@ import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, DEFAULT_URGENT_ANIM, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
 type Tab = "devices" | "playlist" | "look" | "urgent" | "alerts" | "sound" | "options" | "screen" | "preview";
@@ -466,7 +466,7 @@ export default function TvAdminPage() {
           )}
 
           {/* ── แจ้งเตือน: จอเด้ง · ประกาศ · สรุปเช้า · ทดสอบเสียง (เจ้าของเลือก 2026-12-07 รอบ 2) ── */}
-          {tab === "urgent" && <TvUrgentPanel list={data.live?.urgent ?? []} devices={data.devices} look={data.settings.look} onChange={setUrgent} />}
+          {tab === "urgent" && <TvUrgentPanel list={data.live?.urgent ?? []} devices={data.devices} defAnim={data.live?.urgentAnim ?? DEFAULT_URGENT_ANIM} onChange={setUrgent} onDefAnim={(urgentAnim) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), urgentAnim } } : d))} />}
 
           {tab === "alerts" && (
             <div className="space-y-3">
