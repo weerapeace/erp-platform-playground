@@ -230,30 +230,30 @@ function UrgentForm({ form, setForm, tvs, look, busy, dirty, onSave, onClose }: 
           {form.items.map((it, i) => {
             const src = thumbSrc(it.image);
             return (
-              <div key={i} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 p-2">
+              <div key={i} className="flex items-center gap-2 rounded-lg border border-slate-200 p-2">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-slate-100 text-slate-400">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <Icon value="i:package" size={20} />}
                 </div>
-                <div className="min-w-0 flex-1 basis-40">
+                <div className="min-w-0 flex-1">
                   {it.sku_id ? (
                     <><div className="truncate text-xs font-semibold text-blue-700">{it.code}</div><div className="truncate text-sm">{it.name}</div></>
                   ) : (
                     <input value={it.name} maxLength={160} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="พิมพ์ชื่อของ" className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm" />
                   )}
                 </div>
-                <input value={it.qty} inputMode="decimal" onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^0-9.,]/g, "") })} placeholder="จำนวน" aria-label="จำนวน" className="w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-sm" />
-                <input value={it.unit ?? ""} maxLength={20} onChange={(e) => setItem(i, { unit: e.target.value || null })} placeholder="หน่วย" aria-label="หน่วย" className="w-20 rounded-md border border-slate-300 px-2 py-1 text-sm" />
-                <button type="button" className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-red-600" onClick={() => set({ items: form.items.filter((_, k) => k !== i) })} aria-label="เอาออก"><Icon value="i:x" size={16} /></button>
+                <input value={it.qty} inputMode="decimal" onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^0-9.,]/g, "") })} placeholder="จำนวน" aria-label="จำนวน" className="w-16 shrink-0 rounded-md border border-slate-300 px-2 py-1 text-right text-sm sm:w-24" />
+                <input value={it.unit ?? ""} maxLength={20} onChange={(e) => setItem(i, { unit: e.target.value || null })} placeholder="หน่วย" aria-label="หน่วย" className="w-14 shrink-0 rounded-md border border-slate-300 px-2 py-1 text-sm sm:w-20" />
+                <button type="button" className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-red-600" onClick={() => set({ items: form.items.filter((_, k) => k !== i) })} aria-label="เอาออก"><Icon value="i:x" size={16} /></button>
               </div>
             );
           })}
           {!full && (
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-0 flex-1 basis-56">
-                <SkuPicker value={null} placeholder="ค้นสินค้า (รหัส / ชื่อ) เพื่อแนบ…" onChange={(v) => { if (v) set({ items: [...form.items, { sku_id: v.id, code: v.code, name: v.name, image: v.image_key || v.image_url || null, qty: "", unit: v.uom_name ?? null }] }); }} />
+                <SkuPicker value={null} placeholder="ค้นสินค้า (รหัส / ชื่อ) เพื่อแนบ…" onChange={(v) => { if (v) set({ items: [...form.items, { sku_id: v.id, code: v.code, name: v.name, image: v.image_key || v.image_url || null, qty: "", unit: v.uom_name || "ชิ้น" }] }); }} />
               </div>
-              <button type="button" className={btn} onClick={() => set({ items: [...form.items, { sku_id: null, code: null, name: "", image: null, qty: "", unit: null }] })}><Icon value="i:pencil" size={14} />พิมพ์ชื่อเอง</button>
+              <button type="button" className={btn} onClick={() => set({ items: [...form.items, { sku_id: null, code: null, name: "", image: null, qty: "", unit: "ชิ้น" }] })}><Icon value="i:pencil" size={14} />พิมพ์ชื่อเอง</button>
             </div>
           )}
         </div>
