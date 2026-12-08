@@ -10,6 +10,7 @@
  * เรียกได้ 2 ทาง: Vercel Cron (lib/cron-auth) · คนมีสิทธิ์ cashflow.manage กดทดสอบ ?dry=1 = ดูผลอย่างเดียว ไม่ส่ง (ปุ่มในแท็บตั้งค่า)
  * ⚠️ ถ้ายังไม่ตั้ง env CRON_SECRET ใน Vercel → header x-vercel-cron ใครก็ปลอมได้ — จึง (1) ทาง cron ไม่ส่งตัวเลขเงินกลับ (2) ส่งกระดิ่งวันละครั้งพอ
  * ค่าตั้ง: /api/cashflow/settings (lib/cashflow-settings)
+ * แผน vs จริง (2026-12-08): รอบจริงของ cron จดแผนวันนี้ลง cashflow_forecast_snapshots ทุกเช้าเสมอ (แม้ปิดการแจ้งเตือน) — lib/cashflow-snapshot-server
  * สรุปเงินสดทุกเช้า (dailySummary · ตั้งต้นปิด · 2026-12-08): ส่งกระดิ่ง "cashflow.daily_summary" วันละครั้งแม้เงินไม่ต่ำ — ต้องจ่ายวันนี้/7 วัน (ต้องจ่ายแน่/เลื่อนได้) · ต้องรับ 7 วัน
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -22,6 +23,7 @@ import { CASHFLOW_SETTINGS_KEY, cleanCashflowSettings } from "@/lib/cashflow-set
 import { ruleRecipients } from "@/lib/notify-recipients";
 import { recordWorkerRun } from "@/lib/ai-office-runs";
 import { splitMustMovable } from "@/lib/cashflow-insights";
+import { takeCashflowSnapshot } from "@/lib/cashflow-snapshot-server";
 
 /** เริ่มวันนี้ตามเวลาไทย (ISO) — ใช้กันส่งซ้ำวันละครั้ง */
 const thDayStartISO = () => new Date(Date.parse(`${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}T00:00:00+07:00`)).toISOString();
@@ -42,10 +44,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const admin = supabaseAdmin();
     const { data: st } = await admin.from("china_app_settings").select("sval").eq("skey", CASHFLOW_SETTINGS_KEY).maybeSingle();
     const settings = cleanCashflowSettings((st as { sval?: unknown } | null)?.sval);
+    // จดแผน vs จริง ก่อนเช็กว่าเปิดแจ้งเตือนไหม (จดทุกวันเสมอ) · พลาด = ไม่ล้มทั้งรอบ
+    let snapNote = "";
+    if (cron && !dry) {
+      try { const sn = await takeCashflowSnapshot(admin); snapNote = ` · จดแผนวันนี้แล้ว (${sn.eventCount} รายการ)`; }
+      catch (e) { console.error("[cron/cashflow-alert] snapshot:", e instanceof Error ? e.message : e); snapNote = " · จดแผนไม่สำเร็จ"; }
+    }
     // จดผลรอบให้หน้าออฟฟิศทีม AI เฉพาะรอบจริงของตัวตั้งเวลา (ปุ่มทดสอบ = ดูผลอย่างเดียว ไม่นับ) — ไม่จดตัวเลขเงิน
     const note = (r: { ok: boolean; summary?: string; error?: string; warn?: boolean }) => (cron && !dry ? recordWorkerRun(admin, "cashflow-alert", r) : Promise.resolve());
     if (!settings.alertEnabled && !settings.dailySummary) {
-      await note({ ok: true, summary: "ข้าม: ปิดการแจ้งเตือนไว้ (เปิดได้ที่หน้ากระแสเงินสด)" });
+      await note({ ok: true, summary: `ข้าม: ปิดการแจ้งเตือนไว้ (เปิดได้ที่หน้ากระแสเงินสด)${snapNote}` });
       return NextResponse.json({ ok: true, dry, skipped: "ปิดการแจ้งเตือนไว้", ...(cron ? {} : { settings }), error: null });
     }
 
@@ -79,7 +87,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         }
       }
     }
-    const summaryNote = settings.dailySummary ? (summaryAlready ? " · สรุปเช้า: ส่งไปแล้ววันนี้" : ` · สรุปเช้า: ส่ง ${summarySent} คน`) : "";
+    const summaryNote = (settings.dailySummary ? (summaryAlready ? " · สรุปเช้า: ส่งไปแล้ววันนี้" : ` · สรุปเช้า: ส่ง ${summarySent} คน`) : "") + snapNote;
     if (!settings.alertEnabled) {
       await note({ ok: true, summary: `เตือนเงินต่ำปิดอยู่${summaryNote}` });
       if (cron) return NextResponse.json({ ok: true, summarySent, error: null });

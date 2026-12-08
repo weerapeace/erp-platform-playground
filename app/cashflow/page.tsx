@@ -580,7 +580,7 @@ export default function CashflowPage() {
                 setPicked({ start: day, end: day, label: formatDate(day), in: d?.in ?? 0, out: d?.out ?? 0, balance: d?.balance ?? 0, events: d?.events ?? [] });
                 goTab("all");
               }}
-              onOpenPay={() => goTab("pay")} />
+              onOpenPay={() => goTab("pay")} company={companyFilter} />
 
             {/* ---------- แท็บจัดการ ---------- */}
             <div ref={tabsRef} className="scroll-mt-4 border-b border-slate-200 flex gap-1 overflow-x-auto">

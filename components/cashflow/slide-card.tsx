@@ -1,11 +1,11 @@
 "use client";
 
 /**
- * การ์ดกราฟแบบสไลด์ ของหน้ากระแสเงินสด (/cashflow) — การ์ดใบเดียว เลื่อนดูได้ 7 สไลด์
+ * การ์ดกราฟแบบสไลด์ ของหน้ากระแสเงินสด (/cashflow) — การ์ดใบเดียว เลื่อนดูได้ 8 สไลด์
  *
  * สเปก Patty ข้อ 1.1 (สไลด์ 1-5 ข้อมูลจริงเท่านั้น) + เจ้าของเลือกเพิ่ม 2026-12-08 (สไลด์ 6 ปฏิทิน · 7 สะพานเงิน)
  *  1 เข้า-ออกรายสัปดาห์ + เส้นคงเหลือ (CashflowPeriodChart เดิม)   2 ค้างจ่ายตามอายุ   3 ต้องจ่ายแยกประเภท (ต้องจ่ายแน่/เลื่อนได้)
- *  4 เจ้าหนี้ใหญ่ 5 ราย   5 เงินคงเหลือเทียบวงเงิน OD   6 ปฏิทิน (DocCalendar ของกลาง)   7 สะพานเงิน
+ *  4 เจ้าหนี้ใหญ่ 5 ราย   5 เงินคงเหลือเทียบวงเงิน OD   6 ปฏิทิน (DocCalendar ของกลาง)   7 สะพานเงิน   8 แผน vs จริง (components/cashflow/plan-vs-actual-slide)
  * เลื่อน: กดชื่อสไลด์ / ลูกศร / จุด / ปัดบนมือถือ (useSwipeNav) / ปุ่มลูกศรซ้ายขวาบนคีย์บอร์ด · จำสไลด์ล่าสุดต่อเครื่อง
  * ตัวคิดทั้งหมดอยู่ lib/cashflow-insights (ใช้ events ชุดเดียวกับตาราง → ยอดตรงกัน)
  * ไม่ทำ (ตามสเปก): แยกตามบริษัทในการ์ด (ใช้ตัวกรองบริษัทบนหัวหน้าแทน) · ค้างรับตามอายุ
@@ -15,12 +15,13 @@ import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { DocCalendar, type CalDoc } from "@/components/doc-calendar";
 import { CashflowPeriodChart } from "@/components/cashflow/period-chart";
+import { PlanVsActualSlide } from "@/components/cashflow/plan-vs-actual-slide";
 import { useSwipeNav } from "@/lib/use-swipe-nav";
 import { THB, THBShort, sourceColor, sourceLabel, type CashflowBucket, type CashflowEvent, type CashflowSeries } from "@/lib/cashflow";
 import { bridgeSteps, payableAging, topParties, totalsBySource, type AgingBucket } from "@/lib/cashflow-insights";
 import { formatDate } from "@/lib/date";
 
-export type CashflowSlideKey = "flow" | "aging" | "bytype" | "top" | "od" | "calendar" | "bridge";
+export type CashflowSlideKey = "flow" | "aging" | "bytype" | "top" | "od" | "calendar" | "bridge" | "plan";
 
 const SLIDES: { key: CashflowSlideKey; label: string; icon: string }[] = [
   { key: "flow", label: "เข้า-ออก + คงเหลือ", icon: "i:chart-bar" },
@@ -30,6 +31,7 @@ const SLIDES: { key: CashflowSlideKey; label: string; icon: string }[] = [
   { key: "od", label: "เงินคงเหลือ vs OD", icon: "i:building-bank" },
   { key: "calendar", label: "ปฏิทิน", icon: "i:calendar-event" },
   { key: "bridge", label: "สะพานเงิน", icon: "i:arrows-exchange" },
+  { key: "plan", label: "แผน vs จริง", icon: "i:target" },
 ];
 const SLIDE_KEY = "erp-cashflow-slide";
 
@@ -54,6 +56,8 @@ export function CashflowSlideCard(p: {
   onPickBucket: (b: CashflowBucket | null) => void;
   onPickDay: (day: string) => void;
   onOpenPay: () => void;
+  /** ตัวกรองบริษัทบนหัวหน้า (all / none / id) — ใช้กับสไลด์แผน vs จริง */
+  company: string;
 }) {
   const [idx, setIdx] = useState(0);
   useEffect(() => {
@@ -90,6 +94,7 @@ export function CashflowSlideCard(p: {
         {slide.key === "od" && <OdSlide cashNow={p.cashNow} od={p.od} />}
         {slide.key === "calendar" && <CalendarSlide series={p.series} buffer={p.buffer} onPickDay={p.onPickDay} />}
         {slide.key === "bridge" && <BridgeSlide series={p.series} />}
+        {slide.key === "plan" && <PlanVsActualSlide company={p.company} />}
       </div>
       <div className="flex items-center justify-center gap-3 pb-3">
         <button type="button" onClick={() => go(idx - 1)} aria-label="สไลด์ก่อนหน้า"
