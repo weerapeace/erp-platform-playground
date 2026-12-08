@@ -3,8 +3,11 @@
 /**
  * การ์ดของกระดานเงินสด (/cashflow/board) — ใช้ร่วมกันทุกมุมมอง (รายวัน · รายสัปดาห์ · กราฟ · ปฏิทิน)
  * แก้หน้าตาการ์ดที่นี่ที่เดียว ทุกมุมมองเปลี่ยนตาม
+ * หน้าตา (สไตล์ · สี · ฟอนต์ · ขนาด · แอนิเมชัน) ตามที่ผู้ใช้ตั้งเอง — ของกลาง components/card-prefs (useCardLook · ครอบด้วย CardPrefsProvider ที่หน้า)
  */
 import { CompanyTag } from "@/components/company-filter";
+import { Icon } from "@/components/icon";
+import { useCardLook } from "@/components/card-prefs";
 import { CASHFLOW_SOURCE, THB, formatDayMonthTH, type CashflowEvent, type CashflowSource } from "@/lib/cashflow";
 import type { CompanyRef } from "@/lib/company-filter";
 
@@ -37,7 +40,7 @@ export function Card({ ev, companies, dragging, checked, movedFrom, showDate, on
 }) {
   const meta = CASHFLOW_SOURCE[ev.source as CashflowSource];
   const locked = !ev.movable;
-  const edge = locked ? "border-l-violet-500" : ev.direction === "in" ? "border-l-emerald-500" : "border-l-rose-500";
+  const look = useCardLook(ev.source, meta?.color);
   return (
     <div
       draggable={!locked}
@@ -56,10 +59,11 @@ export function Card({ ev, companies, dragging, checked, movedFrom, showDate, on
       title={locked
         ? `${meta.label} — กดดูรายละเอียด · เลื่อนวันไม่ได้`
         : `กดดูรายละเอียด/เลื่อนวัน · ลากไปวันอื่นได้${movedFrom ? ` · เดิมคือ ${formatDayMonthTH(movedFrom)}` : ""}`}
-      className={`group/card relative rounded-lg border border-l-[3px] border-slate-200 bg-white p-1.5 shadow-sm select-none ${edge}
-        ${locked ? "cursor-pointer bg-slate-50" : "cursor-grab active:cursor-grabbing hover:shadow-md"}
-        ${dragging ? "opacity-40" : ""} ${movedFrom ? "border-dashed" : ""}
-        ${checked ? "ring-2 ring-blue-500" : movedFrom ? "ring-2 ring-blue-200" : ""}`}
+      style={movedFrom ? { ...look.style, borderStyle: "dashed" } : look.style}
+      className={`group/card relative select-none ${look.className}
+        ${locked ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}
+        ${dragging ? "opacity-40" : ""}
+        ${checked ? "outline outline-2 outline-offset-1 outline-blue-500" : movedFrom ? "outline outline-2 outline-offset-1 outline-blue-200" : ""}`}
     >
       {!locked && (
         <input
@@ -71,18 +75,15 @@ export function Card({ ev, companies, dragging, checked, movedFrom, showDate, on
         />
       )}
       <div className="flex items-center justify-between gap-1.5">
-        <span className={`text-[9.5px] px-1.5 py-px rounded-full whitespace-nowrap ${
-          locked ? "bg-violet-100 text-violet-700"
-            : ev.direction === "in" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-          {locked ? "🔒 " : ""}{meta.label}
+        <span className="text-[0.8em] px-2 py-0.5 rounded-full whitespace-nowrap font-medium inline-flex items-center gap-1" style={look.badgeStyle}>
+          {meta.label}{locked && <Icon name="lock" size={10} />}
         </span>
-        <span className={`text-[13px] font-semibold tabular-nums whitespace-nowrap ${
-          ev.direction === "in" ? "text-emerald-600" : "text-rose-600"}`}>
+        <span className="text-[1.3em] font-bold tabular-nums whitespace-nowrap" style={{ color: look.amountColor(ev.direction) }}>
           {ev.direction === "in" ? "+" : "−"}{THB(ev.amount)}
         </span>
       </div>
-      <p className="text-[11.5px] text-slate-700 mt-0.5 line-clamp-2 leading-snug">{ev.party}</p>
-      <p className="text-[10px] text-slate-400 mt-px flex items-center gap-1 flex-wrap">
+      <p className="text-[1em] font-semibold text-slate-800 mt-1 line-clamp-2 leading-snug">{ev.party}</p>
+      <p className="text-[0.8em] text-slate-500 mt-1 flex items-center gap-1 flex-wrap">
         {companies && companies.length > 0 && <CompanyTag companies={companies} companyId={ev.companyId} />}
         <span>
           {showDate && <span className="text-slate-500">{formatDayMonthTH(ev.date)} · </span>}
@@ -105,7 +106,8 @@ export function GroupCard({ card, companies, open, dragging, selected, pending, 
   onToggleSelect: (id: string) => void; onOpenDetail: (id: string) => void;
 }) {
   const ids = card.events.map((e) => e.id);
-  const edge = !card.movable ? "border-l-violet-500" : card.direction === "in" ? "border-l-emerald-500" : "border-l-rose-500";
+  const src = card.events[0]?.source ?? "";
+  const look = useCardLook(src, CASHFLOW_SOURCE[src as CashflowSource]?.color);
   return (
     <div className="space-y-1.5">
       <div
@@ -119,21 +121,21 @@ export function GroupCard({ card, companies, open, dragging, selected, pending, 
         }}
         onDragEnd={onDragEnd}
         title={card.movable ? "ลากทั้งกองไปวันอื่น · กดเพื่อกางดูรายใบ" : "ในกองมีใบที่เลื่อนไม่ได้ปนอยู่"}
-        className={`rounded-lg border border-l-[3px] border-slate-300 bg-slate-50 p-1.5 shadow-sm select-none ${edge}
-          ${card.movable ? "cursor-grab active:cursor-grabbing hover:shadow-md" : "cursor-pointer"}
+        style={look.style}
+        className={`select-none ${look.className}
+          ${card.movable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}
           ${dragging ? "opacity-40" : ""}`}
       >
         <div className="flex items-center justify-between gap-1.5">
-          <span className="text-[9.5px] px-1.5 py-px rounded-full bg-slate-200 text-slate-600 whitespace-nowrap">
-            🗂 {card.events.length} ใบ
+          <span className="text-[0.8em] px-2 py-0.5 rounded-full whitespace-nowrap font-medium inline-flex items-center gap-1" style={look.badgeStyle}>
+            <Icon name="stack-2" size={11} /> {card.events.length} ใบ
           </span>
-          <span className={`text-[13px] font-semibold tabular-nums whitespace-nowrap ${
-            card.direction === "in" ? "text-emerald-600" : "text-rose-600"}`}>
+          <span className="text-[1.3em] font-bold tabular-nums whitespace-nowrap" style={{ color: look.amountColor(card.direction) }}>
             {card.direction === "in" ? "+" : "−"}{THB(card.total)}
           </span>
         </div>
-        <p className="text-[11.5px] text-slate-700 mt-0.5 line-clamp-2 leading-snug">{card.party}</p>
-        <p className="text-[10px] text-slate-400 mt-px flex items-center gap-1">
+        <p className="text-[1em] font-semibold text-slate-800 mt-1 line-clamp-2 leading-snug">{card.party}</p>
+        <p className="text-[0.8em] text-slate-500 mt-1 flex items-center gap-1">
           {companies && companies.length > 0 && <CompanyTag companies={companies} companyId={card.companyId} />}
           <span>{open ? "▲ ซ่อนรายใบ" : "▼ กดดูรายใบ"}</span>
         </p>

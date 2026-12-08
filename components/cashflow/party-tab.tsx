@@ -2,14 +2,16 @@
 
 /**
  * แท็บ "ต้องจ่าย" / "ต้องรับ" ของหน้ากระแสเงินสด (/cashflow) — รวมรายการเป็น 1 แถวต่อคู่ค้า (ร้าน · ลูกค้า · เจ้าหนี้)
- * ใช้ตารางกลาง DataTable: ติ๊กหลายแถว · ปุ่มต่อแถว · กดแถวกางดูเอกสารข้างใน
+ * ใช้ตารางกลาง DataTable: ติ๊กหลายแถว · กดแถว = เปิดลิ้นชักเจ้าหนี้ (Drawer กลาง · 540/860px · สเปกการเงินข้อ 1.4)
+ * หน้าแถว = ไอคอนเส้นตามประเภท · ปุ่มเฟือง = ตั้งสี/ไอคอน/แบบแสดงผลต่อประเภท (ต่อผู้ใช้ · /api/cashflow/type-style · สเปกข้อ 1.3)
  * ทุกปุ่มเรียก API เดิม (ไม่มีตาราง/กติกาใหม่):
  *   เลื่อนวัน   → POST  /api/cashflow/plan            (cashflow.manage · เฉพาะชนิดใน MOVABLE_SOURCES · audit ในตัว)
  *   ตั้งเครดิต  → PATCH /api/cashflow/credit-terms    (cashflow.manage · audit ในตัว)
  *   จ่ายแล้ว   → POST  /api/purchasing/mark-paid     (เฉพาะ PO · products.edit · audit ในตัว) + สลิป = ไฟล์แนบกลาง (uploadRecordFile → copyRecordFile)
  *   จัดรอบจ่าย → planPayRun (lib/cashflow) → นัดจ่าย (/api/cashflow/plan) หรือ จ่ายแล้วตอนนี้ (ป๊อปจ่ายแล้ว)
  *   รับเงินแล้ว → POST  /api/receipts                 (ใบรับชำระ 1 ใบต่อลูกค้า · receipts.create · ยอดค้างคิดใหม่จากใบรับชำระ · audit ในตัว)
- * กางแถวร้าน → เห็นของใน PO แต่ละใบ (รูป · จำนวน · ราคา) — โหลดทีเดียวทั้งร้านตอนกาง: GET /api/cashflow/po-lines (ของกลาง lib/po-lines-server)
+ * ของใน PO (รูป · จำนวน · ราคา) โหลดตอนเปิดลิ้นชัก ทีเดียวทั้งร้าน: GET /api/cashflow/po-lines (ของกลาง lib/po-lines-server)
+ * หนี้ (เงินกู้ / OD / บัตร) — ปุ่มในรายการรายใบยังเปิด MasterRecordDrawer ของทะเบียนหนี้เหมือนเดิม
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -17,7 +19,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
-import { ERPModal } from "@/components/modal";
+import { ERPModal, ConfirmDialog, Drawer, DrawerFooterBar, DrawerSection } from "@/components/modal";
+import { DrawerRelated360, related360Count, type Related360Group } from "@/components/modal/drawer-related-360";
 import { DateInput } from "@/components/date-input";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
@@ -33,6 +36,11 @@ import { formatDate } from "@/lib/date";
 import { formatAmount, normalizeCurrency } from "@/lib/money";
 import { PurchaseCreditTermInput } from "@/components/purchase-credit-term-input";
 import { CASHFLOW_CERTAINTY, THB, addDaysISO, daysBetween, planPayRun, staleReason, type CashflowDetail, type CashflowEvent } from "@/lib/cashflow";
+import {
+  TYPE_STYLE_COLORS, TYPE_STYLE_ICONS, TYPE_STYLE_MODES, cleanTypeStyleMap, resolveTypeStyle,
+  type TypeStyle, type TypeStyleMap, type TypeStyleMode,
+} from "@/lib/cashflow-type-style";
+import { hexAlpha } from "@/lib/card-prefs";
 import type { PoDetailLine } from "@/lib/po-lines-server";
 import type { CashflowPoLines } from "@/app/api/cashflow/po-lines/route";
 
@@ -42,24 +50,28 @@ const DEBT_PERMS = { view: "loan_contracts.view", create: "loan_contracts.create
 type DrawerTarget = { module: string; id: string } | null;
 
 type Side = "out" | "in";
-type Cat = "shop" | "china" | "loan" | "od" | "card" | "payroll" | "manual" | "customer";
+type Cat = "shop" | "china" | "loan" | "od" | "card" | "payroll" | "manual" | "subscription" | "customer";
 
-const CAT: Record<Cat, { label: string; color: string; page: string }> = {
-  shop:     { label: "ร้านค้า (PO)", color: "#EF9F27", page: "/purchasing/po-list" },
-  china:    { label: "บิลจีน",       color: "#DB2777", page: "/app/china-pay" },
-  loan:     { label: "งวดเงินกู้",    color: "#DC2626", page: "/loan-installments" },
-  od:       { label: "ดอกเบี้ย OD",   color: "#B45309", page: "/od-facilities" },
-  card:     { label: "บัตร / หนี้อื่น", color: "#9333EA", page: "/debt-cards" },
-  payroll:  { label: "เงินเดือน",     color: "#7C5CD6", page: "/payroll/payments" },
-  manual:   { label: "รายการประจำ",   color: "#0F766E", page: "/cashflow" },
-  customer: { label: "ลูกค้า",        color: "#1D9E75", page: "/sales-orders" },
+const CAT: Record<Cat, { label: string; page: string }> = {
+  shop:         { label: "ร้านค้า (PO)",    page: "/purchasing/po-list" },
+  china:        { label: "บิลจีน",          page: "/app/china-pay" },
+  loan:         { label: "งวดเงินกู้",       page: "/loan-installments" },
+  od:           { label: "ดอกเบี้ย OD",      page: "/od-facilities" },
+  card:         { label: "บัตร / หนี้อื่น",   page: "/debt-cards" },
+  payroll:      { label: "เงินเดือน",        page: "/payroll/payments" },
+  manual:       { label: "รายการประจำ",      page: "/cashflow" },
+  // ค่าสมัครแอป — เดิมตกไปเป็น "ลูกค้า" (บั๊ก) · ลิงก์ไปแอป App Subscription
+  subscription: { label: "Subscription",    page: "/subscriptions" },
+  customer:     { label: "ลูกค้า",           page: "/sales-orders" },
 };
 const catOf = (e: CashflowEvent): Cat =>
   e.source === "purchase_order" ? "shop" : e.source === "china" ? "china" : e.source === "loan" ? "loan"
     : e.source === "od_interest" ? "od" : e.source === "card" ? "card" : e.source === "payroll" ? "payroll"
-      : e.source === "manual" ? "manual" : "customer";
+      : e.source === "manual" ? "manual" : e.source === "subscription" ? "subscription" : "customer";
 /** ชนิดที่ตั้งเครดิตได้ (มีคู่ค้าใน partners_v2) */
 const CREDIT_CATS = new Set<Cat>(["shop", "china", "customer"]);
+/** ลำดับประเภทในป๊อปตั้งสี */
+const CAT_ORDER: Cat[] = ["payroll", "shop", "loan", "card", "china", "od", "subscription", "manual", "customer"];
 
 type Group = {
   id: string; cat: Cat; party: string; partyId: string | null;
@@ -69,7 +81,7 @@ type Group = {
   overdue: number; overdueDays: number; guessed: number;
 };
 
-/** ช่วงอายุ (นับจากวันที่ควรจ่าย/ควรได้รับ เทียบวันนี้) */
+/** ช่วงอายุ (นับจากวันที่ควรจ่าย/ควรได้รับ เทียบวันนี้) — ฝั่งต้องรับ (ฝั่งต้องจ่ายดูที่สไลด์ "ค้างจ่ายตามอายุ" ด้านบน) */
 const AGING = [
   { key: "due", label: "ยังไม่ถึงกำหนด", color: "#10b981", test: (d: number) => d <= 0 },
   { key: "a", label: "เลย 1–30 วัน", color: "#f59e0b", test: (d: number) => d >= 1 && d <= 30 },
@@ -79,6 +91,37 @@ const AGING = [
 ];
 
 type Modal = { kind: "date" | "credit" | "pay" | "recv"; events: CashflowEvent[]; groups: Group[] } | null;
+
+/** สี/ไอคอนต่อประเภทของฉัน (ต่อผู้ใช้) */
+function useTypeStyles() {
+  const [styles, setStyles] = useState<TypeStyleMap>({});
+  useEffect(() => {
+    apiFetch("/api/cashflow/type-style").then((r) => r.json())
+      .then((j) => { if (j?.data?.styles) setStyles(cleanTypeStyleMap(j.data.styles)); })
+      .catch(() => { /* ใช้ค่าเริ่มต้น */ });
+  }, []);
+  const save = useCallback(async (next: TypeStyleMap): Promise<string | null> => {
+    try {
+      const res = await apiFetch("/api/cashflow/type-style", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ styles: next }) });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || j?.error) return j?.error || "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง";
+      setStyles(cleanTypeStyleMap(j.data?.styles ?? next));
+      return null;
+    } catch { return "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"; }
+  }, []);
+  return { styles, save };
+}
+
+/** ป้ายประเภทตามแบบแสดงผล (ป้ายอ่อน / ป้ายเต็ม / พื้นทั้งแถว = ป้ายอ่อน + พื้นแถว) */
+function TypeChip({ cat, st }: { cat: Cat; st: TypeStyle }) {
+  const solid = st.mode === "solid";
+  return (
+    <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap"
+      style={solid ? { background: st.color, color: "#fff" } : { color: st.color, background: hexAlpha(st.color, 0.12) }}>
+      {CAT[cat].label}
+    </span>
+  );
+}
 
 export function CashflowPartyTab({
   side, events, today, canManage, canPayPo, canReceipt = false, canDebtEdit = false, canPayrollPay = false, canLoanReconcile = false, cashNow = null, buffer = 0, rmbRate = 0, onOpenSettings, onChanged,
@@ -107,16 +150,20 @@ export function CashflowPartyTab({
   onChanged: () => void;
 }) {
   const router = useRouter();
+  const { can } = useAuth();
   const [cat, setCat] = useState<Cat | "all">("all");
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [openId, setOpenId] = useState<string | null>(null);      // ลิ้นชักเจ้าหนี้ที่เปิดอยู่
   const [modal, setModal] = useState<Modal>(null);
   const [runOpen, setRunOpen] = useState(false);
+  const [styleOpen, setStyleOpen] = useState(false);
   const [cardModal, setCardModal] = useState<{ kind: "pay" | "stmt"; e: CashflowEvent } | null>(null);
   const [drawer, setDrawer] = useState<DrawerTarget>(null);
   const [payrollModal, setPayrollModal] = useState<CashflowEvent[] | null>(null);
   const [reconciling, setReconciling] = useState<string | null>(null);   // id สัญญาที่กำลังตัดยอด
   const [marking, setMarking] = useState<string | null>(null);           // id รายการประจำที่กำลังติ๊ก
   const toast = useToast();
+  const typeStyles = useTypeStyles();
+  const styleOf = useCallback((c: Cat) => resolveTypeStyle(typeStyles.styles, c), [typeStyles.styles]);
   /** รายการประจำ: จ่ายแล้ว/รับแล้ว/ข้ามงวดนี้ (หรือย้อนกลับ) — POST /api/cashflow/manual-done (เก็บใน china_app_settings ไม่มีตารางใหม่) */
   const markManual = async (e: CashflowEvent, action: "paid" | "skipped" | "undo"): Promise<boolean> => {
     const itemId = String(e.raw?.itemId ?? ""); const period = String(e.raw?.period ?? "");
@@ -175,77 +222,73 @@ export function CashflowPartyTab({
   }, [groups]);
   const shown = cat === "all" ? groups : groups.filter((g) => g.cat === cat);
   const shownTotal = shown.reduce((s, g) => s + g.total, 0);
+  const openGroup = openId ? groups.find((g) => g.id === openId) ?? null : null;
 
   const aging = useMemo(() => AGING.map((a) => {
     const list = shown.flatMap((g) => g.events).filter((e) => a.test(daysBetween(e.date, today)));
     return { ...a, amount: list.reduce((s, e) => s + e.amount, 0), count: list.length };
   }), [shown, today]);
 
-  const toggle = (g: Group) => setOpen((s) => { const n = new Set(s); if (n.has(g.id)) n.delete(g.id); else n.add(g.id); return n; });
   const movable = (list: CashflowEvent[]) => list.filter((e) => e.movable && e.docId);
   const payable = (list: CashflowEvent[]) => list.filter((e) => e.source === "purchase_order" && e.docId);
   const partyWord = side === "out" ? "ร้าน" : "ลูกค้า";
 
   const columns = useMemo<ColumnDef<Group>[]>(() => [
     {
-      id: "party", accessorKey: "party", header: side === "out" ? "จ่ายให้ใคร" : "รับจากใคร", size: 300,
+      id: "party", accessorKey: "party", header: side === "out" ? "จ่ายให้ใคร" : "รับจากใคร", size: 280,
       cell: ({ row }) => {
-        const g = row.original;
+        const g = row.original; const st = styleOf(g.cat);
         return (
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-400 text-xs w-3">{open.has(g.id) ? "▾" : "▸"}</span>
-              <span className="font-medium text-slate-800 truncate">{g.party}</span>
-            </div>
-            <div className="flex items-center gap-1.5 pl-4 mt-0.5">
-              <span className="text-[11px] px-1.5 py-0.5 rounded" style={{ color: CAT[g.cat].color, background: `${CAT[g.cat].color}18` }}>{CAT[g.cat].label}</span>
-              {g.guessed > 0 && <span className="text-[11px] text-amber-700" title="ยังไม่ได้ตั้งเครดิต/วันครบกำหนด ระบบเดาวันให้">~ ระบบเดาวัน {g.guessed} ใบ</span>}
-            </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <span style={{ color: st.color }} className="shrink-0 inline-flex"><Icon name={st.icon} size={17} /></span>
+            <span className="font-medium text-slate-800 truncate" title={g.party}>{g.party}</span>
           </div>
         );
       },
     },
-    { id: "count", accessorKey: "count", header: "รายการ", size: 80, cell: ({ row }) => <span className="tabular-nums text-slate-600">{row.original.count}</span> },
+    { id: "type", header: "ประเภท", size: 120, accessorFn: (g) => CAT[g.cat].label, cell: ({ row }) => <TypeChip cat={row.original.cat} st={styleOf(row.original.cat)} /> },
+    { id: "count", accessorKey: "count", header: "ใบ", size: 60, cell: ({ row }) => <span className="tabular-nums text-slate-600">{row.original.count}</span> },
     {
-      id: "total", accessorKey: "total", header: side === "out" ? "ยอดต้องจ่าย" : "ยอดต้องรับ", size: 130,
-      cell: ({ row }) => <span className={`tabular-nums font-semibold ${side === "out" ? "text-rose-600" : "text-emerald-600"}`}>{THB(row.original.total)}</span>,
+      id: "total", accessorKey: "total", header: side === "out" ? "ยอดต้องจ่าย" : "ยอดต้องรับ", size: 120,
+      cell: ({ row }) => <span className="tabular-nums font-semibold text-slate-900">{THB(row.original.total)}</span>,
     },
     {
-      id: "next", accessorKey: "next", header: "ครบกำหนดถัดไป", size: 120,
-      cell: ({ row }) => row.original.next ? <span className="text-slate-700">{formatDate(row.original.next)}</span> : <span className="text-slate-300">—</span>,
-    },
-    {
-      id: "overdue", accessorKey: "overdue", header: "เลยกำหนดแล้ว", size: 150,
-      cell: ({ row }) => row.original.overdue > 0
-        ? <span className="tabular-nums text-red-600">{THB(row.original.overdue)} <span className="text-[11px] text-red-400">· นานสุด {row.original.overdueDays} วัน</span></span>
+      id: "next", accessorKey: "next", header: "ครบถัดไป", size: 110,
+      cell: ({ row }) => row.original.next
+        ? <span className="text-slate-600 tabular-nums" title={row.original.guessed ? `ระบบเดาวันให้ ${row.original.guessed} ใบ (ยังไม่ได้ตั้งเครดิต)` : undefined}>{formatDate(row.original.next)}{row.original.guessed > 0 && " ~"}</span>
         : <span className="text-slate-300">—</span>,
     },
-  ], [side, open]);
+    {
+      id: "overdue", accessorKey: "overdue", header: "เลยกำหนดแล้ว", size: 120,
+      // 2 บรรทัด: ยอด / นานสุด X วัน (สเปกการเงินข้อ 1.3)
+      cell: ({ row }) => row.original.overdue > 0
+        ? <span className="block text-right leading-tight"><span className="block tabular-nums font-semibold text-rose-600">{THB(row.original.overdue)}</span><span className="block text-[11px] text-slate-400">นานสุด {row.original.overdueDays} วัน</span></span>
+        : <span className="block text-right text-slate-300 text-xs">ไม่มี</span>,
+    },
+  ], [side, styleOf]);
 
-  // ปุ่มหลักโชว์ "ไอคอน + ชื่อ" (เจ้าของขอ 2026-11-04: ปุ่ม ⋮ หน้าตาเหมือนกันหมด ไม่รู้ว่าอันไหนคืออะไร) · ที่เหลืออยู่ในเมนู "อื่น ๆ"
+  // ปุ่มต่อแถวอยู่ในเมนู "อื่น ๆ" (หน้าตาตามดีไซน์ — ปุ่มจัดการหลักอยู่ในลิ้นชักเจ้าหนี้)
   const rowActions = useMemo<RowAction<Group>[]>(() => ([
     { id: "pay", label: "จ่ายแล้วทั้งร้าน", description: "บันทึกว่าจ่าย PO ทุกใบของร้านนี้แล้ว (แนบสลิปได้)",
-      icon: <Icon value="i:circle-check" size={14} />, variant: "success", showLabel: true, defaultPlacement: "inline",
+      icon: <Icon value="i:circle-check" size={14} />, variant: "success", defaultPlacement: "menu",
       show: (g) => side === "out" && canPayPo && payable(g.events).length > 0,
       onClick: (g) => setModal({ kind: "pay", events: payable(g.events), groups: [g] }) },
     { id: "recv", label: "รับเงินแล้ว", description: "ออกใบรับชำระให้ทุกใบของลูกค้ารายนี้",
-      icon: <Icon value="i:cash" size={14} />, variant: "success", showLabel: true, defaultPlacement: "inline",
+      icon: <Icon value="i:cash" size={14} />, variant: "success", defaultPlacement: "menu",
       show: (g) => side === "in" && canReceipt && receivable(g.events).length > 0,
       onClick: (g) => setModal({ kind: "recv", events: receivable(g.events), groups: [g] }) },
     { id: "move", label: "เลื่อนวัน", description: "เลื่อนวันครบกำหนดของทุกใบในแถวนี้",
-      icon: <Icon value="i:calendar-event" size={14} />, showLabel: true, defaultPlacement: "inline",
+      icon: <Icon value="i:calendar-event" size={14} />, defaultPlacement: "menu",
       show: (g) => canManage && movable(g.events).length > 0,
       onClick: (g) => setModal({ kind: "date", events: movable(g.events), groups: [g] }) },
     { id: "credit", label: `ตั้งเครดิต${partyWord}`, icon: <Icon value="i:credit-card" size={14} />, defaultPlacement: "menu",
       show: (g) => canManage && !!g.partyId && CREDIT_CATS.has(g.cat),
       onClick: (g) => setModal({ kind: "credit", events: [], groups: [g] }) },
-    // อยู่ในเมนู (ไม่วางในแถว) — ปุ่มในแถวที่มีชื่อทำให้คอลัมน์กว้างทุกแถว · ปุ่ม "จ่ายแล้ว" รายรอบอยู่ในแถวที่กางแล้ว
     { id: "payroll-paid", label: "บันทึกเงินเดือนจ่ายแล้ว", icon: <Icon value="i:circle-check" size={14} />, variant: "success", defaultPlacement: "menu",
       show: (g) => side === "out" && canPayrollPay && payrollPayable(g.events).length > 0,
       onClick: (g) => setPayrollModal(payrollPayable(g.events)) },
     { id: "page", label: "ไปหน้าเอกสาร", icon: <Icon value="i:external-link" size={14} />, defaultPlacement: "menu",
       onClick: (g) => router.push(g.events.length === 1 && g.events[0].href ? g.events[0].href : CAT[g.cat].page) },
-  // ตัดปุ่มของอีกฝั่งทิ้ง (จ่ายแล้ว = ต้องจ่าย · รับเงินแล้ว = ต้องรับ) — ไม่งั้นคอลัมน์ปุ่มกว้างเผื่อปุ่มที่ไม่มีวันโผล่
   ] as RowAction<Group>[]).filter((a) => (side === "out" ? a.id !== "recv" : a.id !== "pay")), [side, canManage, canPayPo, canReceipt, canPayrollPay, partyWord, router]);
 
   const bulkActions = useMemo<BulkAction<Group>[]>(() => [
@@ -260,34 +303,65 @@ export function CashflowPartyTab({
 
   const agingTotal = aging.reduce((s, a) => s + a.amount, 0);
 
+  /** Export ผ่านตัวกลาง lib/export (มีบันทึกประวัติการ export ในตัว) — ตามประเภทที่เลือกอยู่ */
+  const [exporting, setExporting] = useState(false);
+  const exportRows = async () => {
+    if (!shown.length) { toast.info("ไม่มีรายการให้ Export"); return; }
+    setExporting(true);
+    try {
+      const { exportTable } = await import("@/lib/export");
+      await exportTable({
+        format: "excel", filename: side === "out" ? "cashflow-payables" : "cashflow-receivables",
+        rows: shown.map((g) => ({ party: g.party, type: CAT[g.cat].label, count: g.count, total: Math.round(g.total * 100) / 100, next: g.next ?? "", overdue: Math.round(g.overdue * 100) / 100, overdueDays: g.overdue > 0 ? g.overdueDays : "" })),
+        columns: [
+          { key: "party", header: side === "out" ? "จ่ายให้ใคร" : "รับจากใคร" }, { key: "type", header: "ประเภท" }, { key: "count", header: "ใบ" },
+          { key: "total", header: side === "out" ? "ยอดต้องจ่าย" : "ยอดต้องรับ" }, { key: "next", header: "ครบถัดไป" },
+          { key: "overdue", header: "เลยกำหนดแล้ว" }, { key: "overdueDays", header: "นานสุด (วัน)" },
+        ],
+        can: (p: string) => can(p as Parameters<typeof can>[0]), context: { entityType: "cashflow", mode: "filtered_all", totalRows: shown.length, filterDesc: cat === "all" ? undefined : `ประเภท: ${CAT[cat].label}` },
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Export ไม่สำเร็จ"); }
+    finally { setExporting(false); }
+  };
+
+  const hdrBtn = "min-h-[36px] px-3 text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5";
+
   return (
-    <div className="space-y-3">
+    <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3">
+      {/* หัวตาราง: ชื่อ + ยอด · จัดรอบจ่ายตามงบ · Export · เฟือง (ดีไซน์หน้ากระแสเงินสด) */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <h2 className="text-lg font-bold text-slate-900">{side === "out" ? "ต้องจ่าย" : "ต้องรับ"} · <span className="tabular-nums">{THB(shownTotal)}</span></h2>
+        <span className="text-xs text-slate-500">· 1 แถว = 1 {side === "out" ? "ร้าน / เจ้าหนี้" : "ลูกค้า"}</span>
+        <span className="ml-auto" />
+        {side === "out" && canManage && (
+          <Link href="/cashflow/payconfirm" className={hdrBtn}><Icon value="i:receipt" size={15} />ยืนยันจากสลิป</Link>
+        )}
+        {side === "out" && (canPayPo || canManage) && (
+          <button type="button" onClick={() => setRunOpen(true)} className={hdrBtn}>จัดรอบจ่ายตามงบ</button>
+        )}
+        <button type="button" onClick={exportRows} disabled={exporting} className={`${hdrBtn} disabled:opacity-50`}>{exporting ? "กำลัง Export…" : "Export"}</button>
+        <button type="button" onClick={() => setStyleOpen(true)} title="ตั้งสี / ไอคอน / แบบแสดงผลต่อประเภท (ของฉัน)" aria-label="ตั้งสีและไอคอนต่อประเภท"
+          className={`${hdrBtn} w-10 justify-center px-0`}><Icon name="settings" size={17} /></button>
+      </div>
+
       {/* ชนิด */}
       <div className="flex items-center gap-1.5 flex-wrap">
         <button type="button" onClick={() => setCat("all")}
-          className={`h-8 px-3 text-xs rounded-full border ${cat === "all" ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
-          ทั้งหมด · {THB(groups.reduce((s, g) => s + g.total, 0))}
+          className={`min-h-[36px] px-3.5 text-sm rounded-lg border ${cat === "all" ? "bg-slate-900 text-white border-slate-900 font-semibold" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}>
+          ทั้งหมด <span className="tabular-nums ml-1">{THB(groups.reduce((s, g) => s + g.total, 0))}</span>
         </button>
-        {side === "out" && (canPayPo || canManage) && (
-          <button type="button" onClick={() => setRunOpen(true)}
-            className="h-8 px-3 text-xs rounded-full bg-blue-600 text-white hover:bg-blue-700 order-first">จัดรอบจ่ายตามงบ</button>
-        )}
-        {side === "out" && canManage && (
-          <Link href="/cashflow/payconfirm" className="h-8 px-3 text-xs rounded-full border border-orange-200 text-orange-700 bg-white hover:bg-orange-50 inline-flex items-center gap-1 order-first"><Icon value="i:receipt" size={14} />ยืนยันจากสลิป</Link>
-        )}
         {cats.map(([c, t]) => (
           <button key={c} type="button" onClick={() => setCat(c)}
-            className={`h-8 px-3 text-xs rounded-full border ${cat === c ? "text-white" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}
-            style={cat === c ? { background: CAT[c].color, borderColor: CAT[c].color } : undefined}>
-            {CAT[c].label} · {THB(t)}
+            className={`min-h-[36px] px-3.5 text-sm rounded-lg border ${cat === c ? "bg-slate-900 text-white border-slate-900 font-semibold" : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}>
+            {CAT[c].label} <span className={`tabular-nums ml-1 ${cat === c ? "" : "text-slate-500"}`}>{THB(t)}</span>
           </button>
         ))}
       </div>
 
-      {/* อายุ */}
-      {agingTotal > 0 && (
+      {/* อายุลูกหนี้ (ฝั่งต้องรับ) */}
+      {side === "in" && agingTotal > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl px-4 py-3">
-          <div className="text-xs text-slate-500 mb-1.5">{side === "out" ? "ค้างจ่ายตามอายุ (นับจากวันครบกำหนด)" : "อายุลูกหนี้ (นับจากวันที่ควรได้รับเงิน)"}</div>
+          <div className="text-xs text-slate-500 mb-1.5">อายุลูกหนี้ (นับจากวันที่ควรได้รับเงิน)</div>
           <div className="flex h-3 rounded-full overflow-hidden bg-slate-100">
             {aging.filter((a) => a.amount > 0).map((a) => <div key={a.key} style={{ width: `${(a.amount / agingTotal) * 100}%`, background: a.color }} title={`${a.label} ${THB(a.amount)}`} />)}
           </div>
@@ -306,8 +380,6 @@ export function CashflowPartyTab({
         tableId={`cashflow-${side}-groups`}
         data={shown}
         columns={columns}
-        title={side === "out" ? `ต้องจ่าย · ${THB(shownTotal)}` : `ต้องรับ · ${THB(shownTotal)}`}
-        description={`1 แถว = 1 ${side === "out" ? "ร้าน / เจ้าหนี้" : "ลูกค้า"} · กดแถวเพื่อดูเอกสารข้างใน · ติ๊กหลายแถวแล้วทำทีเดียว`}
         emptyMessage={side === "out" ? "ไม่มีรายการที่ต้องจ่ายในช่วงนี้" : "ไม่มีรายการที่ต้องรับในช่วงนี้"}
         searchPlaceholder={`ค้นหาชื่อ${partyWord}…`}
         searchableKeys={["party"]}
@@ -316,19 +388,8 @@ export function CashflowPartyTab({
         bulkUnit={partyWord}
         rowActions={rowActions}
         rowMenuLabel="อื่น ๆ"
-        onRowClick={toggle}
-        isRowExpanded={(g) => open.has(g.id)}
-        renderExpandedRow={(g) => (
-          <DocList group={g} side={side} today={today} canManage={canManage} canPayPo={canPayPo} canReceipt={canReceipt} canDebtEdit={canDebtEdit}
-            poLines={poLines} ensurePoLines={ensurePoLines} rmbRate={rmbRate}
-            onCard={(kind, e) => setCardModal({ kind, e })} onDrawer={setDrawer}
-            canPayrollPay={canPayrollPay} onPayroll={(list) => setPayrollModal(list)}
-            canLoanReconcile={canLoanReconcile} reconciling={reconciling} onReconcile={reconcileLoan}
-            marking={marking} onManual={doneManual} onOpenSettings={onOpenSettings}
-            onMove={(e) => setModal({ kind: "date", events: [e], groups: [g] })}
-            onPay={(e) => setModal({ kind: "pay", events: [e], groups: [g] })}
-            onReceive={(e) => setModal({ kind: "recv", events: [e], groups: [g] })} />
-        )}
+        onRowClick={(g) => setOpenId(g.id)}
+        rowStyle={(g) => { const st = styleOf(g.cat); return st.mode === "row" ? { backgroundColor: hexAlpha(st.color, 0.07) } : undefined; }}
         pageSize={25}
         exportFilename={side === "out" ? "cashflow-payables" : "cashflow-receivables"}
       />
@@ -338,6 +399,22 @@ export function CashflowPartyTab({
           (รับบางส่วน / มีค่าธรรมเนียม → ทำที่ <Link href="/receipts" className="text-blue-600 underline">หน้ารับชำระ</Link>)
         </p>
       )}
+
+      {openGroup && (
+        <CreditorDrawer group={openGroup} list={shown} side={side} today={today} styleOf={styleOf}
+          onNavigate={setOpenId} onClose={() => setOpenId(null)}
+          canManage={canManage} canPayPo={canPayPo} canReceipt={canReceipt} canDebtEdit={canDebtEdit} canPayrollPay={canPayrollPay}
+          canLoanReconcile={canLoanReconcile} reconciling={reconciling} onReconcile={reconcileLoan}
+          poLines={poLines} ensurePoLines={ensurePoLines} rmbRate={rmbRate}
+          onCard={(kind, e) => setCardModal({ kind, e })} onDrawer={setDrawer}
+          onPayroll={(list) => setPayrollModal(list)}
+          marking={marking} onManual={doneManual} onOpenSettings={onOpenSettings}
+          onModal={setModal}
+          onGoPage={(href) => router.push(href)} />
+      )}
+
+      <TypeStyleModal open={styleOpen} onClose={() => setStyleOpen(false)} styles={typeStyles.styles} onSave={typeStyles.save}
+        cats={CAT_ORDER.filter((c) => c !== "customer" || side === "in").filter((c) => cats.some(([k]) => k === c) || ["payroll", "shop", "loan", "card", "china"].includes(c))} />
 
       <DateModal modal={modal?.kind === "date" ? modal : null} today={today} onClose={() => setModal(null)} onDone={() => { setModal(null); onChanged(); }} />
       <CreditModal modal={modal?.kind === "credit" ? modal : null} side={side} onClose={() => setModal(null)} onDone={() => { setModal(null); onChanged(); }} />
@@ -353,6 +430,258 @@ export function CashflowPartyTab({
         <MasterRecordDrawer moduleKey={drawer.module} recordId={drawer.id} onClose={() => setDrawer(null)} onChanged={onChanged} permissions={DEBT_PERMS} />
       )}
     </div>
+  );
+}
+
+// ============================================================
+// ลิ้นชักเจ้าหนี้ (Drawer กลาง · สเปกการเงินข้อ 1.4)
+// ============================================================
+
+const DRAWER_PAGE = 20;
+type DrawerTab = "main" | "list" | "related";
+
+function CreditorDrawer({ group: g, list, side, today, styleOf, onNavigate, onClose, onModal, onGoPage, ...doc }: {
+  group: Group; list: Group[]; side: Side; today: string; styleOf: (c: Cat) => TypeStyle;
+  onNavigate: (id: string) => void; onClose: () => void; onModal: (m: Modal) => void; onGoPage: (href: string) => void;
+  canManage: boolean; canPayPo: boolean; canReceipt: boolean; canDebtEdit: boolean; canPayrollPay: boolean;
+  canLoanReconcile: boolean; reconciling: string | null; onReconcile: (contractId: string, code: string) => void;
+  poLines: PoLinesState; ensurePoLines: (ids: string[]) => void; rmbRate: number;
+  onCard: (kind: "pay" | "stmt", e: CashflowEvent) => void; onDrawer: (t: DrawerTarget) => void; onPayroll: (list: CashflowEvent[]) => void;
+  marking: string | null; onManual: (e: CashflowEvent, action: "paid" | "skipped") => void; onOpenSettings?: () => void;
+}) {
+  const [tab, setTab] = useState<DrawerTab>("main");
+  const [limit, setLimit] = useState(DRAWER_PAGE);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => { setLimit(DRAWER_PAGE); setMoreOpen(false); }, [g.id]);
+  const st = styleOf(g.cat);
+  const idx = list.findIndex((x) => x.id === g.id);
+  const go = (d: number) => { const n = list[idx + d]; if (n) onNavigate(n.id); };
+
+  const poIds = useMemo(() => g.events.filter((e) => e.source === "purchase_order" && e.docId).map((e) => String(e.docId)), [g.events]);
+  useEffect(() => { if (tab === "related" && poIds.length) doc.ensurePoLines(poIds); }, [tab, poIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const movable = g.events.filter((e) => e.movable && e.docId);
+  const payPo = g.events.filter((e) => e.source === "purchase_order" && e.docId);
+  const recv = receivable(g.events);
+  const payroll = payrollPayable(g.events);
+  const href = g.events.length === 1 && g.events[0].href ? g.events[0].href : CAT[g.cat].page;
+  const extra: { key: string; label: string; onClick: () => void; show: boolean }[] = [
+    { key: "credit", label: side === "out" ? "ตั้งเครดิตร้าน" : "ตั้งเครดิตลูกค้า", onClick: () => onModal({ kind: "credit", events: [], groups: [g] }), show: doc.canManage && !!g.partyId && CREDIT_CATS.has(g.cat) },
+    { key: "payroll", label: "บันทึกเงินเดือนจ่ายแล้ว", onClick: () => doc.onPayroll(payroll), show: side === "out" && doc.canPayrollPay && payroll.length > 0 },
+    { key: "recv", label: "รับเงินแล้ว (ออกใบรับชำระ)", onClick: () => onModal({ kind: "recv", events: recv, groups: [g] }), show: side === "in" && doc.canReceipt && recv.length > 0 },
+    { key: "page", label: "ไปหน้าเอกสาร", onClick: () => onGoPage(href), show: true },
+  ];
+
+  const related: Related360Group<CashflowEvent>[] = [{
+    key: "docs", label: "เอกสาร", rows: g.events, rowKey: (e) => e.id,
+    columns: [
+      { key: "date", header: "วันที่", width: "6.5rem", cell: (e) => formatDate(e.date) },
+      { key: "ref", header: "เลขที่", cell: (e) => e.href ? <Link href={e.href} className="text-blue-700 hover:underline">{e.ref}</Link> : e.ref },
+      { key: "cert", header: "ความชัวร์", width: "6.5rem", cell: (e) => <span className={`text-[11px] px-2 py-0.5 rounded-full ${CASHFLOW_CERTAINTY[e.certainty].badge}`}>{CASHFLOW_CERTAINTY[e.certainty].label}</span> },
+      { key: "amt", header: "ยอด", align: "right", width: "7rem", cell: (e) => <span className="tabular-nums">{THB(e.amount)}</span> },
+    ],
+  }];
+  type LineRow = PoDetailLine & { poRef: string };
+  const lineRows: LineRow[] = poIds.flatMap((id) => {
+    const s = doc.poLines[id];
+    const ref = g.events.find((e) => String(e.docId) === id)?.ref ?? "";
+    return s && s !== "error" ? s.lines.map((l) => ({ ...l, poRef: ref })) : [];
+  });
+  const relatedAll: Related360Group<any>[] = poIds.length ? [...related, { // eslint-disable-line @typescript-eslint/no-explicit-any
+    key: "po-lines", label: "สินค้าในใบสั่งซื้อ", rows: lineRows, rowKey: (l: LineRow) => `${l.poRef}:${l.id}`,
+    loading: poIds.some((id) => doc.poLines[id] === undefined),
+    imageOf: (l: LineRow) => l.img, titleOf: (l: LineRow) => itemName(l),
+    columns: [
+      { key: "img", header: "", width: "2.25rem", cell: (l: LineRow) => <HoverImage url={l.img} size={28} previewSize={224} alt={l.name} /> },
+      { key: "name", header: "สินค้า", cell: (l: LineRow) => <span className="truncate">{l.sku && <span className="text-slate-400 mr-1">{l.sku}</span>}{itemName(l)}</span> },
+      { key: "po", header: "PO", width: "7rem", cell: (l: LineRow) => <span className="text-slate-500">{l.poRef}</span> },
+      { key: "qty", header: "จำนวน", align: "right", width: "5.5rem", cell: (l: LineRow) => qtyText(l) },
+    ],
+  }] : related;
+
+  return (
+    <Drawer open onClose={onClose} title={g.party} subtitle={`${CAT[g.cat].label} · ${g.count} ใบ`} storageKey="cashflow-creditor-drawer"
+      expandWidths={[540, 860]}
+      nav={{ ids: list.map((x) => x.id), id: g.id, onNavigate }}
+      badges={<>
+        <TypeChip cat={g.cat} st={st} />
+        {g.overdue > 0 && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700">เลยกำหนด {g.overdueDays} วัน</span>}
+        {g.guessed > 0 && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">ระบบเดาวัน {g.guessed} ใบ</span>}
+      </>}
+      tabs={[
+        { key: "main", label: "ข้อมูลหลัก" },
+        { key: "list", label: "รายการ", count: g.count },
+        { key: "related", label: "ข้อมูลที่เกี่ยวข้อง (360)", count: related360Count(relatedAll) },
+      ]}
+      activeTab={tab} onTabChange={(k) => setTab(k as DrawerTab)}
+      footer={<DrawerFooterBar nav={{ index: idx, total: list.length, onPrev: () => go(-1), onNext: () => go(1) }} onClose={onClose} />}>
+      {tab === "main" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <SumBox label={side === "out" ? "ยอดต้องจ่าย" : "ยอดต้องรับ"} value={THB(g.total)} strong />
+            <SumBox label="จำนวนใบ" value={`${g.count} ใบ`} />
+            <SumBox label="ครบถัดไป" value={g.next ? formatDate(g.next) : "—"} />
+            <SumBox label="เลยกำหนด" value={g.overdue > 0 ? THB(g.overdue) : "ไม่มี"} sub={g.overdue > 0 ? `นานสุด ${g.overdueDays} วัน` : undefined} bad={g.overdue > 0} />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {side === "out" && doc.canPayPo && payPo.length > 0 && (
+              <button type="button" onClick={() => onModal({ kind: "pay", events: payPo, groups: [g] })}
+                className="min-h-[40px] px-3.5 text-sm font-medium rounded-lg border border-emerald-200 text-emerald-700 bg-white hover:bg-emerald-50 inline-flex items-center gap-1.5"><Icon value="i:circle-check" size={15} />จ่ายแล้วทั้งร้าน</button>
+            )}
+            {doc.canManage && movable.length > 0 && (
+              <button type="button" onClick={() => onModal({ kind: "date", events: movable, groups: [g] })}
+                className="min-h-[40px] px-3.5 text-sm font-medium rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 inline-flex items-center gap-1.5"><Icon value="i:calendar-event" size={15} />เลื่อนวัน</button>
+            )}
+            <div className="relative">
+              <button type="button" onClick={() => setMoreOpen((v) => !v)}
+                className="min-h-[40px] px-3.5 text-sm font-medium rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 inline-flex items-center gap-1.5">อื่น ๆ <Icon name="chevron-down" size={14} /></button>
+              {moreOpen && (
+                <div className="absolute left-0 top-11 z-20 w-60 bg-white border border-slate-200 rounded-xl shadow-lg p-1">
+                  {extra.filter((x) => x.show).map((x) => (
+                    <button key={x.key} type="button" onClick={() => { setMoreOpen(false); x.onClick(); }} className="w-full text-left px-3 py-2 text-sm rounded-lg hover:bg-slate-50 min-h-[40px]">{x.label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <DrawerSection title="ใบที่ครบก่อน" right={<button type="button" onClick={() => setTab("list")} className="text-xs text-blue-700 hover:underline">ดูทั้งหมด {g.count} ใบ</button>}>
+            <div className="divide-y divide-slate-100">
+              {g.events.slice(0, 3).map((e) => {
+                const late = daysBetween(e.date, today);
+                return (
+                  <div key={e.id} className="py-2 flex items-center gap-2 text-sm">
+                    <span className={`w-24 shrink-0 tabular-nums ${e.dateConfident ? "text-slate-700" : "text-slate-400 italic"}`}>{formatDate(e.date)}{!e.dateConfident && " ~"}</span>
+                    <span className="flex-1 min-w-0 truncate text-slate-700">{e.ref}</span>
+                    <span className={`text-[11px] px-2 py-0.5 rounded-full ${CASHFLOW_CERTAINTY[e.certainty].badge}`}>{CASHFLOW_CERTAINTY[e.certainty].label}</span>
+                    <span className="w-24 text-right tabular-nums font-medium">{THB(e.amount)}</span>
+                    {late > 0 && <span className="sr-only">เลยกำหนด {late} วัน</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </DrawerSection>
+        </div>
+      )}
+      {tab === "list" && (
+        <div className="space-y-3">
+          <DocList group={{ ...g, events: g.events.slice(0, limit) }} side={side} today={today} {...doc}
+            onMove={(e) => onModal({ kind: "date", events: [e], groups: [g] })}
+            onPay={(e) => onModal({ kind: "pay", events: [e], groups: [g] })}
+            onReceive={(e) => onModal({ kind: "recv", events: [e], groups: [g] })} />
+          {g.events.length > limit && (
+            <button type="button" onClick={() => setLimit((n) => n + DRAWER_PAGE)}
+              className="w-full min-h-[40px] text-sm text-blue-700 border border-slate-200 rounded-lg bg-white hover:bg-slate-50">
+              โหลดเพิ่ม ({Math.min(DRAWER_PAGE, g.events.length - limit)} จาก {g.events.length - limit} ใบที่เหลือ)
+            </button>
+          )}
+        </div>
+      )}
+      {tab === "related" && <DrawerRelated360 groups={relatedAll} storageKey="cashflow-creditor" />}
+    </Drawer>
+  );
+}
+
+function SumBox({ label, value, sub, strong, bad }: { label: string; value: string; sub?: string; strong?: boolean; bad?: boolean }) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className={`mt-0.5 tabular-nums ${strong ? "text-lg font-bold text-slate-900" : bad ? "text-base font-semibold text-rose-600" : "text-base font-semibold text-slate-800"}`}>{value}</div>
+      {sub && <div className="text-[11px] text-slate-400">{sub}</div>}
+    </div>
+  );
+}
+
+// ============================================================
+// ป๊อปตั้งสี / ไอคอน / แบบแสดงผลต่อประเภท (ต่อผู้ใช้ · ยืนยันก่อนบันทึก · ย้อนกลับได้)
+// ============================================================
+
+function TypeStyleModal({ open, onClose, styles, onSave, cats }: {
+  open: boolean; onClose: () => void; styles: TypeStyleMap; cats: Cat[];
+  onSave: (next: TypeStyleMap) => Promise<string | null>;
+}) {
+  const toast = useToast();
+  const [draft, setDraft] = useState<TypeStyleMap>(styles);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setDraft(styles); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dirty = JSON.stringify(draft) !== JSON.stringify(styles);
+  const mode = resolveTypeStyle(draft, cats[0] ?? "payroll").mode;
+  const setField = (c: Cat, patch: Partial<TypeStyle>) => setDraft((d) => ({ ...d, [c]: { ...d[c], ...patch } }));
+  const setMode = (m: TypeStyleMode) => setDraft((d) => {
+    const n: TypeStyleMap = { ...d };
+    for (const c of cats) n[c] = { ...n[c], mode: m };
+    return n;
+  });
+  const save = async () => {
+    setBusy(true);
+    const before = styles;
+    const err = await onSave(draft);
+    setBusy(false); setAsk(false);
+    if (err) { toast.error(err); return; }
+    onClose();
+    toast.undo("บันทึกสีและไอคอนประเภทแล้ว", async () => { const e2 = await onSave(before); if (e2) toast.error(e2); });
+  };
+  const changedCats = cats.filter((c) => JSON.stringify(resolveTypeStyle(draft, c)) !== JSON.stringify(resolveTypeStyle(styles, c)));
+
+  return (
+    <>
+      <ERPModal open={open} onClose={onClose} title="สีและไอคอนประเภท" size="lg" storageKey="cashflow-type-style" hasUnsavedChanges={dirty}
+        description="ตั้งของฉันเอง (คนอื่นไม่เปลี่ยนตาม) — ใช้กับตารางต้องจ่าย/ต้องรับ"
+        footer={
+          <div className="flex items-center gap-2 w-full">
+            <button type="button" onClick={() => setDraft({})} className="mr-auto min-h-[40px] px-3 text-sm rounded-lg border border-slate-200 hover:bg-slate-50">คืนค่าเดิม</button>
+            <button type="button" onClick={onClose} className="min-h-[40px] px-4 text-sm rounded-lg border border-slate-200 hover:bg-slate-50">ยกเลิก</button>
+            <button type="button" disabled={!dirty || busy} onClick={() => setAsk(true)} className="min-h-[40px] px-4 text-sm font-semibold rounded-lg text-white bg-[#E8590C] disabled:opacity-50">บันทึก</button>
+          </div>
+        }>
+        <div className="space-y-4">
+          <div>
+            <p className="text-sm font-semibold text-slate-700 mb-1.5">แบบแสดงผล</p>
+            <div className="flex flex-wrap gap-1.5">
+              {TYPE_STYLE_MODES.map((m) => (
+                <button key={m.key} type="button" onClick={() => setMode(m.key)}
+                  className={`min-h-[36px] px-3 text-sm rounded-lg border ${mode === m.key ? "bg-slate-900 border-slate-900 text-white font-semibold" : "bg-white border-slate-200 text-slate-700"}`}>{m.label}</button>
+              ))}
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+            {cats.map((c) => {
+              const st = resolveTypeStyle(draft, c);
+              return (
+                <div key={c} className="p-3 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span style={{ color: st.color }}><Icon name={st.icon} size={18} /></span>
+                    <span className="text-sm font-medium text-slate-800 flex-1">{CAT[c].label}</span>
+                    <TypeChip cat={c} st={st} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {TYPE_STYLE_COLORS.map((col) => (
+                      <button key={col} type="button" onClick={() => setField(c, { color: col })} aria-label={`สี ${col}`}
+                        className={`w-7 h-7 rounded-full border-2 ${st.color.toLowerCase() === col.toLowerCase() ? "border-slate-900" : "border-white shadow"}`} style={{ background: col }} />
+                    ))}
+                    <label className="w-7 h-7 rounded-full border border-slate-300 overflow-hidden cursor-pointer" title="เลือกสีเอง">
+                      <input type="color" value={st.color} onChange={(e) => setField(c, { color: e.target.value.toUpperCase() })} className="w-10 h-10 -m-1.5 cursor-pointer" />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {TYPE_STYLE_ICONS.map((ic) => (
+                      <button key={ic.key} type="button" onClick={() => setField(c, { icon: ic.key })} title={ic.label} aria-label={ic.label}
+                        className={`w-9 h-9 inline-flex items-center justify-center rounded-lg border ${st.icon === ic.key ? "border-slate-900 bg-slate-100" : "border-slate-200 bg-white hover:bg-slate-50"}`}
+                        style={{ color: st.icon === ic.key ? st.color : undefined }}>
+                        <Icon name={ic.key} size={17} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </ERPModal>
+      <ConfirmDialog open={ask} onClose={() => setAsk(false)} onConfirm={save} loading={busy} confirmText="บันทึก"
+        title="บันทึกสีและไอคอนประเภท?"
+        message={changedCats.length ? `เปลี่ยน ${changedCats.map((c) => CAT[c].label).join(", ")} — เห็นเฉพาะคุณ · บันทึกแล้วกด "ย้อนกลับ" ได้` : "กลับเป็นค่าเดิมทั้งหมด — เห็นเฉพาะคุณ"} />
+    </>
   );
 }
 
@@ -410,7 +739,7 @@ function DocList({ group, side, today, canManage, canPayPo, canReceipt, canDebtE
   const [full, setFull] = useState<Set<string>>(new Set());       // PO ที่กดดูครบทุกรายการ
   const flip = (set: Set<string>, id: string) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; };
   const kinds = (["actual", "expected", "estimate"] as const).filter((k) => group.events.some((e) => e.certainty === k));
-  const iconBtn = "h-7 px-2.5 text-xs rounded-md border bg-white inline-flex items-center gap-1";
+  const iconBtn = "h-9 sm:h-7 px-2.5 text-xs rounded-md border bg-white inline-flex items-center gap-1";
 
   return (
     <div className="bg-slate-50/70 rounded-lg border border-slate-100 text-[13px]">
@@ -428,6 +757,7 @@ function DocList({ group, side, today, canManage, canPayPo, canReceipt, canDebtE
         {group.events.map((e) => {
           const c = CASHFLOW_CERTAINTY[e.certainty];
           const poId = e.source === "purchase_order" && e.docId ? String(e.docId) : null;
+          const late = daysBetween(e.date, today);
           return (
             <div key={e.id} className="px-3 py-2">
               <div className="flex items-center gap-3 flex-wrap">
@@ -437,6 +767,7 @@ function DocList({ group, side, today, canManage, canPayPo, canReceipt, canDebtE
                 <span className="flex-1 min-w-[160px]">
                   {e.href ? <Link href={e.href} className="text-blue-700 hover:underline">{e.ref}</Link> : <span className="text-slate-700">{e.ref}</span>}
                   {(e.note || e.dateNote) && <span className="block text-[11px] text-slate-400">{e.note || e.dateNote}</span>}
+                  {late > 0 && <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-rose-700"><Icon name="alert-triangle" size={12} />เลยกำหนดมา {late} วัน</span>}
                 </span>
                 <span className={`text-[11px] px-2 py-0.5 rounded-full ${c.badge}`} title={c.hint}>{c.label}</span>
                 <span className={`w-28 text-right tabular-nums font-medium ${side === "out" ? "text-rose-600" : "text-emerald-600"}`}>{THB(e.amount)}</span>

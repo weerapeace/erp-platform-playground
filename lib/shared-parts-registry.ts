@@ -2420,6 +2420,14 @@ export const SHARED_PARTS: SharedPart[] = [
     source: { path: "components/payroll" },
     what: "เปลือกและแผงต่าง ๆ ของแอปเงินเดือน (ใช้เฉพาะหน้าเงินเดือน)",
   },
+  {
+    key: "card-prefs", label: "ตั้งค่าหน้าตาการ์ด (ของฉัน)", code: "CardPrefsModal · useCardPrefs · CardPrefsProvider · useCardLook", category: "input",
+    source: { path: "components/card-prefs" },
+    what: "ป๊อปให้ผู้ใช้ตั้งหน้าตาการ์ดของตัวเอง (ชุดสำเร็จรูป · สไตล์ · แอนิเมชัน · ฟอนต์ · ขนาด · สี · มุมโค้ง · ความแน่น · เมาส์ชี้) ทั้งหมดหรือรายประเภท พร้อมตัวอย่างสด · เก็บต่อผู้ใช้ในตาราง card_prefs ผ่าน /api/card-prefs (ยืนยันก่อนบันทึก · ย้อนกลับได้ · มีประวัติ)",
+    when: "หน้าที่มีการ์ดเรียงเยอะ ๆ (กระดานเงินสด · หน้าหนี้) แล้วอยากให้แต่ละคนปรับหน้าตาเองได้ — ครอบส่วนการ์ดด้วย CardPrefsProvider แล้วในการ์ดเรียก useCardLook(ประเภท)",
+    notWhen: "ตั้งหน้าตาตัวหนังสือทั่วไป → TextStyleControl · ธีมทั้งระบบ → ธีมกลาง · หน้าใหม่ต้องเพิ่ม scope ใน CARD_PREF_SCOPES (lib/card-prefs) ก่อน ไม่งั้นบันทึกไม่ได้",
+    doc: "card-prefs.md",
+  },
 ];
 
 // ───────── ตัวช่วย (pure) ─────────

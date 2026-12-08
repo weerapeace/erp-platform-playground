@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 🧲 กระดานเงินสด (Cash Board)
+ * กระดานเงินสด (Cash Board)
  * URL: /cashflow/board
  *
  * เส้นเวลาแนวนอน 1 เส้น = ทุกอย่างที่เกี่ยวกับเงิน
@@ -27,6 +27,9 @@ import Link from "next/link";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { InfoHint } from "@/components/info-hint";
+import { Icon } from "@/components/icon";
+import { CardPrefsModal, CardPrefsProvider, useCardPrefs, type CardPrefSample, type CardPrefType } from "@/components/card-prefs";
+import { useViewPref } from "@/lib/use-view-pref";
 import { DateInput } from "@/components/date-input";
 import { usePermission, AccessDenied, useAuth } from "@/components/auth";
 import { CompanyFilterChips, CompanySelect, CompanyTag, useCompanyFilter } from "@/components/company-filter";
@@ -61,6 +64,10 @@ const RANGES = [
   { days: 90,  label: "3 เดือน" },
   { days: 180, label: "6 เดือน" },
 ];
+/** ประเภทการ์ดหลักที่ตั้งหน้าตาได้เสมอ (สีตั้งต้นตามดีไซน์) — ประเภทอื่นโผล่เมื่อมีรายการในช่วง */
+const CARD_TYPE_MAIN = ["purchase_order", "loan", "billing_note", "payroll", "od_interest"];
+const CARD_TYPE_LABEL: Record<string, string> = { purchase_order: "จัดซื้อ", loan: "เงินกู้", billing_note: "ใบวางบิล", payroll: "เงินเดือน", od_interest: "ดอกเบี้ย OD" };
+const CARD_TYPE_COLOR: Record<string, string> = { purchase_order: "#BE123C", loan: "#7C3AED", billing_note: "#0E9F6E", payroll: "#1E40AF", od_interest: "#C2410C" };
 const TH_DOW = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 
 /** สีโน้ต — ชื่อสีเก็บใน DB, คลาสอยู่ที่นี่ที่เดียว */
@@ -102,6 +109,10 @@ export default function CashBoardPage() {
 
   // ---- มุมมอง (จำต่อคน) + ตัวกรองด่วน ----
   const [view, setView] = useBoardView();
+  // หัวกระดานพับได้ (จำต่อผู้ใช้ · /api/user-prefs) + หน้าตาการ์ดของฉัน (ของกลาง card-prefs · ตาราง card_prefs)
+  const { view: headerView, setView: setHeaderView, saveDefault: saveHeaderDefault } = useViewPref("cashflow_board_header", ["open", "closed"] as const, "open");
+  const cardPrefs = useCardPrefs("cashflow_board");
+  const [prefsOpen, setPrefsOpen] = useState(false);
   const [dirFilter, setDirFilter] = useState<DirFilter>("all");
   const [srcFilter, setSrcFilter] = useState<CashflowSource | "all">("all");
 
@@ -297,6 +308,34 @@ export default function CashBoardPage() {
     [detailId, events],
   );
 
+  // ---- หัวกระดาน: กราฟเล็กเงินเหลือน้อยสุด (ต่ำสุดรายสัปดาห์) · แถบเตือน · ประเภทการ์ดให้ตั้งหน้าตา ----
+  const rangeLabel = RANGES.find((r) => r.days === rangeDays)?.label ?? `${rangeDays} วัน`;
+  const lowSpark = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < levelByDay.length; i += 7) out.push(Math.min(...levelByDay.slice(i, i + 7).map((x) => x.bal)));
+    return out;
+  }, [levelByDay]);
+  const noOpening = companyFilter === COMPANY_ALL ? accounts.length === 0
+    : companyFilter !== COMPANY_NONE && !accounts.some((a) => a.company_id === companyFilter);
+  /** บริษัทที่เงินไม่พอ (แย่สุดก่อน) — โชว์เฉพาะตอนดูทั้งกลุ่ม */
+  const shortCompany = companyFilter === COMPANY_ALL
+    ? companySummaries.filter((r) => r.company && r.red > 0).sort((a, b) => a.low - b.low)[0] ?? null
+    : null;
+  const cardTypes = useMemo<CardPrefType[]>(() => {
+    const keys = new Set<string>(CARD_TYPE_MAIN);
+    for (const [src] of sourcesInRange) keys.add(src);
+    return [...keys].map((k) => ({ key: k, label: CARD_TYPE_LABEL[k] ?? CASHFLOW_SOURCE[k as CashflowSource]?.label ?? k, color: CARD_TYPE_COLOR[k] ?? CASHFLOW_SOURCE[k as CashflowSource]?.color ?? "#64748b" }));
+  }, [sourcesInRange]);
+  /** ตัวอย่างสดในป๊อปตั้งค่าการ์ด = การ์ดจริง 1 ใบต่อประเภท (ใบใหญ่สุด) */
+  const cardSamples = useMemo<CardPrefSample[]>(() => {
+    const out: CardPrefSample[] = [];
+    for (const t of cardTypes) {
+      const ev = events.filter((e) => e.source === t.key && e.date >= from && e.date <= to).sort((a, b) => b.amount - a.amount)[0];
+      if (ev) out.push({ typeKey: t.key, title: ev.party, amount: THB(ev.amount), direction: ev.direction, date: formatDayMonthTH(ev.date) });
+    }
+    return out.slice(0, 6);
+  }, [cardTypes, events, from, to]);
+
   // ---- ประวัติการลอง (ย้อนกลับทีละขั้น / Ctrl+Z) — ยังไม่ได้บันทึกอะไรลงเอกสาร ----
   const changePending = (next: Record<string, string>) => {
     setHistory((h) => [...h.slice(-49), pending]);
@@ -456,200 +495,175 @@ export default function CashBoardPage() {
 
   return (
     <PlaygroundShell>
-      <div className="bg-white border-b border-slate-200 px-4 md:px-6 py-4">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">🧲 กระดานเงินสด</h1>
-            <p className="text-slate-500 mt-1 text-sm max-w-2xl">
-              ทุกใบที่ต้องจ่ายและทุกก้อนที่จะได้รับ วางบนเส้นเวลาเดียวกัน —{" "}
-              <b className="text-slate-700">ลากการ์ดไปวันอื่นเพื่อลองดูว่าเงินจะพอไหม</b> แล้วค่อยกดยืนยัน
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Link href="/cashflow"
-                  className="h-9 px-3.5 inline-flex items-center text-sm text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
-              📊 มุมมองตาราง
-            </Link>
-            <button onClick={load} disabled={loading}
-                    className="h-9 px-3.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
-              {loading ? "กำลังโหลด…" : "🔄 โหลดใหม่"}
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 mt-3 flex-wrap">
-          <span className="text-xs text-slate-500">ดูล่วงหน้า</span>
-          {RANGES.map((r) => (
-            <button key={r.days} onClick={() => setRangeDays(r.days)}
-                    className={`h-8 px-3 text-sm rounded-lg border transition-colors ${
-                      rangeDays === r.days ? "bg-blue-600 border-blue-600 text-white"
-                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              {r.label}
-            </button>
-          ))}
-          <span className="text-xs text-slate-400 mr-2">{formatDate(from)} – {formatDate(to)}</span>
-
-          <button onClick={() => setGroupByParty((v) => !v)}
-                  className={`h-8 px-3 text-sm rounded-lg border transition-colors ${view === "ledger" ? "hidden" : ""} ${
-                    groupByParty ? "bg-slate-800 border-slate-800 text-white"
-                      : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-            🗂 รวมการ์ดของร้านเดียวกัน
-          </button>
-
-          {selected.size > 0 && (
-            <span className="flex items-center gap-2 text-sm">
-              <span className="px-2.5 h-8 inline-flex items-center rounded-lg bg-blue-50 border border-blue-300 text-blue-700">
-                เลือกไว้ {selected.size} ใบ — ลากใบไหนก็ได้ ทั้งชุดจะย้ายตาม
-              </span>
-              <button onClick={() => setSelected(new Set())}
-                      className="h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">
-                ล้างที่เลือก
+      <CardPrefsProvider prefs={cardPrefs.prefs} types={cardTypes}>
+      {/* ---------- หัวกระดาน (พับได้ · จำต่อผู้ใช้) ---------- */}
+      <div className="px-3 sm:px-4 md:px-6 pt-4">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-4 sm:px-5 py-4">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-11 h-11 shrink-0 rounded-xl bg-orange-50 text-[#C2410C] inline-flex items-center justify-center"><Icon name="magnet" size={22} /></span>
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold text-slate-900 leading-tight">กระดานเงินสด</h1>
+                <p className="text-slate-500 text-sm">ลากการ์ดไปวันอื่น เพื่อลองดูว่าเงินจะพอไหม แล้วค่อยกดยืนยัน</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button type="button" onClick={() => { const v = headerView === "open" ? "closed" : "open"; setHeaderView(v); void saveHeaderDefault(v); }}
+                      aria-expanded={headerView === "open"} title={headerView === "open" ? "พับหัวให้เหลือแถวเดียว (จำไว้ให้คุณ)" : "กางหัว"}
+                      className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800">
+                {headerView === "open" ? "พับหัว" : "กางหัว"} <Icon name={headerView === "open" ? "chevron-up" : "chevron-down"} size={15} />
               </button>
-            </span>
+              <button type="button" onClick={load} disabled={loading}
+                      className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
+                {loading ? "กำลังโหลด…" : "โหลดใหม่"}
+              </button>
+            </div>
+          </div>
+
+          {headerView === "open" && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mt-4">
+              <BoardTile label="เงินเข้า" value={THB(stats.in)} tone="text-[#15803D]" bg="bg-emerald-50"
+                         sub={`ในช่วง ${rangeLabel}ข้างหน้า`} />
+              <BoardTile label="เงินออก" value={THB(stats.out)} tone="text-[#BE123C]" bg="bg-rose-50"
+                         sub={stats.out > stats.in ? `ออกมากกว่าเข้า ${THB(stats.out - stats.in)}` : `เข้ามากกว่าออก ${THB(stats.in - stats.out)}`} />
+              <BoardTile label="เงินเหลือน้อยสุด" value={THB(stats.low)} tone={stats.low < 0 ? "text-red-600" : "text-slate-900"} bg="bg-[#F3F1EC]"
+                         sub={stats.lowDay ? `วันที่ ${formatDayMonthTH(stats.lowDay)}` : ""}
+                         chart={<Sparkline points={lowSpark} buffer={buffer} />} />
+              <BoardTile label="วันที่เงินติดลบ" value={`${stats.red} วัน`} tone={stats.red ? "text-red-600" : "text-[#15803D]"} bg={stats.red ? "bg-red-50" : "bg-emerald-50"}
+                         sub={`${stats.redFirst ? `เริ่มติดลบ ${formatDayMonthTH(stats.redFirst)}` : "เงินพอตลอดช่วง"} (${filterName})${buffer > 0 && lowDays.count ? ` · ต่ำกว่าเงินกัน ${lowDays.count} วัน` : ""}`} />
+            </div>
           )}
+
+          {/* ช่วง + บริษัท | เงินกันขั้นต่ำ · ตั้งค่า · มุมมองตาราง */}
+          <div className={`flex items-center gap-x-2 gap-y-2 flex-wrap ${headerView === "open" ? "mt-4 pt-4 border-t border-slate-100" : "mt-3"}`}>
+            <span className="text-xs text-slate-500">ดูล่วงหน้า</span>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1">
+              {RANGES.map((r) => (
+                <button key={r.days} type="button" onClick={() => setRangeDays(r.days)}
+                        className={`min-h-[36px] px-3 text-sm rounded-lg transition-colors ${rangeDays === r.days ? "bg-slate-900 text-white font-semibold" : "text-slate-700 hover:bg-white"}`}>
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-slate-500 tabular-nums">{formatDate(from)} – {formatDate(to)}</span>
+            {companies.length > 0 && (<>
+              <span className="text-xs text-slate-500 sm:ml-2">บริษัท</span>
+              <CompanyFilterChips companies={companies} value={companyFilter} onChange={setCompanyFilter} unassignedCount={unassignedCount} />
+            </>)}
+            <span className="flex-1" />
+            <button type="button" onClick={() => canManage ? setBufferEdit(buffer) : undefined}
+                    title={canManage ? "ตั้งเงินที่ต้องเหลือในบัญชีอย่างน้อย (ใช้ร่วมกับการแจ้งเตือนเงินจะขาด)" : "ต้องมีสิทธิ์ตั้งค่ากระแสเงินสดถึงจะแก้ได้"}
+                    className={`min-h-[36px] px-3 text-sm rounded-full bg-amber-100 text-amber-900 inline-flex items-center gap-1 ${canManage ? "hover:bg-amber-200" : "cursor-default"}`}>
+              เงินกันขั้นต่ำ <b className="tabular-nums">{THB(buffer)}</b>{canManage && <Icon name="pencil" size={12} />}
+            </button>
+            <button type="button" onClick={() => setPrefsOpen(true)} title="ตั้งหน้าตาการ์ด (ของฉัน)"
+                    className="min-h-[36px] px-3.5 text-sm font-semibold rounded-full border border-slate-200 text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5">
+              <Icon name="settings" size={14} /> ตั้งค่า
+            </button>
+            <Link href="/cashflow" className="min-h-[36px] px-3.5 text-sm font-semibold rounded-full border border-slate-200 text-slate-800 hover:bg-slate-50 inline-flex items-center">
+              มุมมองตาราง
+            </Link>
+          </div>
+
+          {headerView === "open" && (<>
+            {/* มุมมอง (แท็บขีดเส้นใต้) + วิธีอ่านกระดาน */}
+            <div className="mt-3 flex items-end gap-2">
+              <div className="min-w-0 flex-1"><BoardViewSwitcher value={view} onChange={setView} /></div>
+              <InfoHint>
+                <span className="block font-semibold mb-1">อ่านกระดาน</span>
+                เส้นสีซ้ายการ์ด = ประเภท · ป้ายกุญแจ = เลื่อนวันไม่ได้ (งวดผ่อน / เงินเดือน / รายการประจำ) · ช่องแดง = เงินติดลบวันนั้น · ช่องเหลือง = ต่ำกว่าเงินกันขั้นต่ำ · โน้ตแปะวัน = กด ＋ ที่หัวคอลัมน์
+                <span className="block font-semibold mt-2 mb-1">ใช้ยังไง</span>
+                กดการ์ด = ดูรายละเอียดและเลื่อนวัน · ติ๊กมุมการ์ด (หรือ “เลือกทั้งวัน”) เพื่อเลือกหลายใบแล้วลากทีเดียว · ดูว่าวันติดลบลดลงไหม แล้วค่อยกดยืนยันที่แถบล่าง · เงินตั้งต้น{companyFilter !== COMPANY_ALL && ` (${filterName})`} {THB(opening)}
+              </InfoHint>
+            </div>
+            <span className="text-[11px] text-slate-400 md:hidden block mt-1">บนมือถือ: กดการ์ด → เลือกวันใหม่ (แทนการลาก)</span>
+            {/* ตัวกรองด่วน — กรองแค่การ์ด */}
+            <div className="mt-3 flex items-center gap-1.5 flex-wrap text-sm">
+              {([["all", "ทั้งหมด"], ["in", "เงินเข้า"], ["out", "เงินออก"]] as const).map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setDirFilter(k)}
+                        className={`min-h-[36px] px-3.5 text-sm rounded-full border transition-colors ${
+                          dirFilter === k ? "bg-slate-900 border-slate-900 text-white font-semibold" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                  {label}
+                </button>
+              ))}
+              {sourcesInRange.map(([src, n]) => (
+                <button key={src} type="button" onClick={() => setSrcFilter(srcFilter === src ? "all" : src)}
+                        className={`min-h-[36px] px-3.5 text-sm rounded-full border transition-colors inline-flex items-center gap-1.5 ${
+                          srcFilter === src ? "bg-slate-900 border-slate-900 text-white font-semibold" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                  {CASHFLOW_SOURCE[src].label}
+                  <span className={`text-xs px-1.5 rounded-full tabular-nums ${srcFilter === src ? "bg-white/20" : "bg-slate-100 text-slate-600"}`}>{n}</span>
+                </button>
+              ))}
+              {view !== "ledger" && (
+                <button type="button" onClick={() => setGroupByParty((v) => !v)} aria-pressed={groupByParty}
+                        className={`min-h-[36px] px-3.5 text-sm rounded-full border transition-colors inline-flex items-center gap-1.5 ${
+                          groupByParty ? "bg-slate-900 border-slate-900 text-white" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                  <Icon name="stack-2" size={14} /> รวมการ์ดร้านเดียวกัน
+                </button>
+              )}
+              {filtering && (
+                <button type="button" onClick={() => { setDirFilter("all"); setSrcFilter("all"); }} className="min-h-[36px] px-2 text-xs text-blue-700 underline">ล้างตัวกรอง</button>
+              )}
+              {selected.size > 0 && (
+                <span className="flex items-center gap-2 text-sm">
+                  <span className="px-2.5 min-h-[36px] inline-flex items-center rounded-full bg-blue-50 border border-blue-300 text-blue-700">
+                    เลือกไว้ {selected.size} ใบ — ลากใบไหนก็ได้ ทั้งชุดจะย้ายตาม
+                  </span>
+                  <button type="button" onClick={() => setSelected(new Set())} className="min-h-[36px] px-3 text-sm text-slate-600 border border-slate-200 rounded-full hover:bg-slate-50">ล้างที่เลือก</button>
+                </span>
+              )}
+            </div>
+            {filtering && (
+              <p className="mt-1.5 text-[11px] text-slate-500">กำลังกรองการ์ดอยู่ — ยอดคงเหลือ/กราฟยังคิดจากทุกรายการ (ไม่งั้นตัวเลขจะหลอก)</p>
+            )}
+          </>)}
         </div>
 
-        {companies.length > 0 && (
-          <div className="mt-3">
-            <CompanyFilterChips companies={companies} value={companyFilter} onChange={setCompanyFilter}
-                                unassignedCount={unassignedCount} />
+        {/* แถบเตือน: ยังไม่กรอกเงินในบัญชี · บริษัทที่เงินไม่พอ */}
+        {data && (noOpening || shortCompany) && (
+          <div className={`grid gap-3 mt-3 ${noOpening && shortCompany ? "md:grid-cols-2" : ""}`}>
+            {noOpening && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center gap-3 flex-wrap">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-amber-900 text-sm">ยังไม่ได้กรอกเงินในบัญชี{companyFilter !== COMPANY_ALL ? `ของ ${filterName}` : ""}</p>
+                  <p className="text-xs text-amber-800/90">กราฟเริ่มนับจาก ฿0 ตัวเลขคงเหลือเลยยังเชื่อไม่ได้</p>
+                </div>
+                <Link href="/cashflow" onClick={() => { try { localStorage.setItem("erp-cashflow-tab", "settings"); } catch { /* โหมดส่วนตัว */ } }}
+                      className="min-h-[40px] px-4 inline-flex items-center text-sm font-semibold text-white bg-[#1E3A5F] rounded-lg hover:brightness-110">กรอกยอดเงิน</Link>
+              </div>
+            )}
+            {shortCompany && (
+              <button type="button" onClick={() => setCompanyFilter(shortCompany.key)}
+                      className="text-left rounded-2xl border-2 border-red-200 bg-red-50 px-4 py-3 hover:bg-red-100/60">
+                <p className="font-semibold text-red-700 text-sm">{shortCompany.company?.name} เงินไม่พอ {shortCompany.red} วัน</p>
+                <p className="text-xs text-red-700/90">
+                  เหลือน้อยสุด {THB(shortCompany.low)}
+                  {companySummaries.filter((r) => r.company && r.key !== shortCompany.key && r.red === 0).map((r) => ` (${companyLabel(companies, r.key, "short")} เหลือ ${THB(r.low)} ยังปกติ)`).join("")}
+                </p>
+              </button>
+            )}
           </div>
         )}
-
-        {/* ---- มุมมอง + ตัวกรองด่วน + เงินกันขั้นต่ำ ---- */}
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
-          <BoardViewSwitcher value={view} onChange={setView} />
-          <span className="text-[11px] text-slate-400 md:hidden w-full">บนมือถือ: กดการ์ด → เลือกวันใหม่ (แทนการลาก)</span>
-        </div>
-        <div className="mt-2 flex items-center gap-1.5 flex-wrap text-sm">
-          <span className="text-xs text-slate-500 mr-0.5">แสดง</span>
-          {([["all", "ทั้งหมด"], ["in", "เงินเข้า"], ["out", "เงินออก"]] as const).map(([k, label]) => (
-            <button key={k} type="button" onClick={() => setDirFilter(k)}
-                    className={`h-7 px-2.5 text-xs rounded-full border transition-colors ${
-                      dirFilter === k
-                        ? k === "in" ? "bg-emerald-600 border-emerald-600 text-white" : k === "out" ? "bg-rose-600 border-rose-600 text-white" : "bg-slate-800 border-slate-800 text-white"
-                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              {label}
-            </button>
-          ))}
-          <span className="w-px h-5 bg-slate-200 mx-1" />
-          {sourcesInRange.map(([src, n]) => (
-            <button key={src} type="button" onClick={() => setSrcFilter(srcFilter === src ? "all" : src)}
-                    className={`h-7 px-2.5 text-xs rounded-full border transition-colors ${
-                      srcFilter === src ? "bg-slate-800 border-slate-800 text-white" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              {CASHFLOW_SOURCE[src].label} <span className="opacity-60">{n}</span>
-            </button>
-          ))}
-          {filtering && (
-            <button type="button" onClick={() => { setDirFilter("all"); setSrcFilter("all"); }}
-                    className="h-7 px-2 text-xs text-blue-700 underline">ล้างตัวกรอง</button>
-          )}
-          <span className="ml-auto" />
-          <button type="button" onClick={() => canManage ? setBufferEdit(buffer) : undefined}
-                  title={canManage ? "ตั้งเงินที่ต้องเหลือในบัญชีอย่างน้อย (ใช้ร่วมกับการแจ้งเตือนเงินจะขาด)" : "ต้องมีสิทธิ์ตั้งค่ากระแสเงินสดถึงจะแก้ได้"}
-                  className={`h-7 px-2.5 text-xs rounded-full border border-amber-300 bg-amber-50 text-amber-800 ${canManage ? "hover:bg-amber-100" : "cursor-default"}`}>
-            เงินกันขั้นต่ำ <b className="tabular-nums">{THB(buffer)}</b>{canManage && " ✎"}
-          </button>
-        </div>
-        {filtering && (
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            กำลังกรองการ์ดอยู่ — ยอดคงเหลือ/กราฟยังคิดจากทุกรายการ (ไม่งั้นตัวเลขจะหลอก)
-          </p>
+        {companySummaries.length > 1 && (
+          <details className="mt-2 text-sm">
+            <summary className="cursor-pointer text-xs text-slate-500 hover:text-slate-700 min-h-[32px] inline-flex items-center">ดูแยกบริษัท</summary>
+            <div className="mt-1 max-w-md"><CompanySummaryList rows={companySummaries} companies={companies} value={companyFilter} onPick={setCompanyFilter} /></div>
+          </details>
         )}
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[264px_minmax(0,1fr)] min-h-[70vh]">
-        <aside className="bg-white border-b xl:border-b-0 xl:border-r border-slate-200 p-4 space-y-4">
-          <div className="space-y-2">
-            <p className="text-[11px] tracking-wider uppercase text-slate-400">
-              สรุปช่วงนี้{companies.length > 0 && <span className="normal-case tracking-normal text-slate-600"> · {filterName}</span>}
-            </p>
-            <Stat label="เงินเข้า" value={THB(stats.in)} tone="text-emerald-600" />
-            <Stat label="เงินออก" value={THB(stats.out)} tone="text-rose-600" />
-            <Stat label="เงินเหลือน้อยสุด" value={THB(stats.low)}
-                  sub={stats.lowDay ? `วันที่ ${formatDayMonthTH(stats.lowDay)}` : ""}
-                  tone={stats.low < 0 ? "text-red-600" : "text-slate-900"} box={stats.low < 0 ? "warn" : "good"} />
-            <Stat label="วันที่เงินติดลบ" value={`${stats.red} วัน`}
-                  sub={stats.redFirst ? `เริ่มติดลบ ${formatDayMonthTH(stats.redFirst)}` : "เงินพอตลอดช่วง"}
-                  tone={stats.red ? "text-red-600" : "text-emerald-600"} box={stats.red ? "warn" : "good"} />
-            {buffer > 0 && (
-              <Stat label={`วันที่ต่ำกว่าเงินกันขั้นต่ำ (${shortTHB(buffer)})`} value={`${lowDays.count} วัน`}
-                    sub={lowDays.first ? `เริ่ม ${formatDayMonthTH(lowDays.first)}` : "เหนือเกณฑ์ตลอดช่วง"}
-                    tone={lowDays.count ? "text-amber-700" : "text-emerald-600"} box={lowDays.count ? undefined : "good"} />
-            )}
-          </div>
-
-          {companySummaries.length > 1 && (
-            <CompanySummaryList rows={companySummaries} companies={companies}
-                                value={companyFilter} onPick={setCompanyFilter} />
-          )}
-
-          {movedEvents.length > 0 && (
-            <div className="rounded-lg border border-blue-300 bg-blue-50 p-3">
-              <p className="text-[11px] tracking-wider uppercase text-blue-500">ผลของการเลื่อน</p>
-              <p className="text-xl font-bold tabular-nums text-blue-800 mt-1">{baseStats.red} → {stats.red} วัน</p>
-              <p className="text-xs text-blue-700 mt-0.5">
-                เงินเหลือน้อยสุด {stats.low - baseStats.low >= 0 ? "+" : ""}{THB(stats.low - baseStats.low)}
-              </p>
-              <p className="text-xs text-blue-600 mt-1">
-                {movedEvents.length} ใบถูกเลื่อน ·{" "}
-                {stats.red < baseStats.red ? `ดีขึ้น ${baseStats.red - stats.red} วัน`
-                  : stats.red > baseStats.red ? `แย่ลง ${stats.red - baseStats.red} วัน`
-                  : "ยังไม่ช่วย ลองเลื่อนใบที่ยอดใหญ่กว่านี้"}
-              </p>
-              <p className="text-[11px] text-blue-500 mt-2">ย้อนกลับ / ยืนยัน ที่แถบล่างของกระดาน</p>
-            </div>
-          )}
-
-          <div className="space-y-1.5 text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <p className="text-[11px] tracking-wider uppercase text-slate-400 mb-1.5">อ่านกระดาน</p>
-            <LegendRow color="bg-emerald-500" text="เงินเข้า — ใบวางบิล / ใบขาย" />
-            <LegendRow color="bg-rose-500" text="เงินออก — ใบซื้อ / เงินจีน" />
-            <LegendRow color="bg-violet-500" text="🔒 เลื่อนไม่ได้ — งวดผ่อน / เงินเดือน / รายการประจำ" />
-            <div className="flex items-center gap-2"><span className="w-4 border-t-2 border-blue-600 shrink-0" /> เส้นเงินคงเหลือ</div>
-            <LegendRow color="bg-red-400" text="ช่องแดง = เงินติดลบวันนั้น" />
-            <LegendRow color="bg-amber-200" text="ช่องเหลือง = ต่ำกว่าเงินกันขั้นต่ำ" />
-            <LegendRow color="bg-amber-300" text="โน้ตแปะวัน — กด ＋ ที่หัวคอลัมน์" />
-            {companies.length > 0 && <LegendRow color="bg-sky-300" text="ป้ายเล็กบนการ์ด = เป็นของบริษัทไหน" />}
-          </div>
-
-          <div className="text-xs text-slate-500 border-t border-slate-100 pt-3">
-            <p className="font-semibold text-slate-700 mb-1.5 flex items-center gap-1">
-              ใช้ยังไง
-              <InfoHint>คลิกการ์ดเพื่อเลือก (เลือกได้หลายใบ) แล้วลากใบไหนก็ได้ ทั้งชุดจะย้ายตาม · การลากยังไม่บันทึกจนกว่าจะกดยืนยัน</InfoHint>
-            </p>
-            <ol className="list-decimal pl-4 space-y-1">
-              <li><b>กดที่การ์ด</b> = เปิดดูรายละเอียด + เลื่อนวันจากในนั้นได้เลย</li>
-              <li>หาช่องแดง — วันนั้นเงินจะไม่พอ</li>
-              <li>ติ๊กช่องมุมการ์ด (หรือกด “เลือกทั้งวัน”) เพื่อเลือกหลายใบ แล้วลากทีเดียว</li>
-              <li>ดูว่า “วันที่เงินติดลบ” ลดลงไหม แล้วค่อยกดยืนยัน</li>
-            </ol>
-          </div>
-
-          <p className="text-[11px] text-slate-400 border-t border-slate-100 pt-3">
-            เงินตั้งต้น{companyFilter !== COMPANY_ALL && ` (${filterName})`} <b className="text-slate-600 tabular-nums">{THB(opening)}</b>
-            {" · "}<Link href="/cashflow" className="text-blue-600 underline">ตั้งค่า + รายจ่ายประจำ</Link>
-          </p>
-        </aside>
-
+      <div className="min-h-[70vh] mt-3">
         <div className="min-w-0">
           {error && (
             <div className="m-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-600 flex items-center justify-between gap-3">
-              <span>⚠️ {error}</span>
+              <span className="inline-flex items-center gap-1.5"><Icon name="alert-triangle" size={15} />{error}</span>
               <button onClick={load} className="h-8 px-3 text-white bg-red-600 rounded-lg">ลองใหม่</button>
             </div>
           )}
-          {saveMsg && <div className="m-4 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-sm text-emerald-700">✅ {saveMsg}</div>}
+          {saveMsg && <div className="m-4 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-sm text-emerald-700 flex items-center gap-1.5"><Icon name="circle-check" size={15} />{saveMsg}</div>}
           {data && companyFilter !== COMPANY_ALL && unassignedCount > 0 && (
             <UnassignedNotice rows={unassigned} viewingNone={companyFilter === COMPANY_NONE}
                               onShowNone={() => setCompanyFilter(COMPANY_NONE)} className="mx-4 mt-4" />
-          )}
-          {data && companyFilter !== COMPANY_ALL && companyFilter !== COMPANY_NONE
-            && !accounts.some((a) => a.company_id === companyFilter) && (
-            <div className="mx-4 mt-4 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-sm text-amber-800">
-              ⚠️ ยังไม่ได้กรอกเงินในบัญชีของ <b>{filterName}</b> — เส้นเงินคงเหลือเริ่มจาก ฿0 ตัวเลขยังเชื่อไม่ได้ ·{" "}
-              <Link href="/cashflow" className="underline">ไปกรอกที่ ⚙️ ตั้งค่า</Link>
-            </div>
           )}
           {loading && !data && <div className="text-center text-slate-400 py-24">กำลังจัดของขึ้นกระดาน…</div>}
 
@@ -852,6 +866,10 @@ export default function CashBoardPage() {
           </div>
         )}
       </ERPModal>
+
+      <CardPrefsModal open={prefsOpen} onClose={() => setPrefsOpen(false)} types={cardTypes} prefs={cardPrefs.prefs} onSave={cardPrefs.save}
+        samples={cardSamples} title="ตั้งค่าการ์ด · กระดานเงินสด" />
+      </CardPrefsProvider>
     </PlaygroundShell>
   );
 }
@@ -911,7 +929,7 @@ function CompanySummaryList({ rows, companies, value, onPick }: {
               <span className={`text-right tabular-nums ${r.red ? "text-red-600 font-semibold" : "text-emerald-600"}`}>{r.red} วัน</span>
             </div>
             {r.accountCount === 0 && (
-              <p className="mt-1 text-[10.5px] text-amber-700">⚠️ ยังไม่กรอกเงินในบัญชี — เริ่มจาก ฿0</p>
+              <p className="mt-1 text-[10.5px] text-amber-700 flex items-center gap-1"><Icon name="alert-triangle" size={11} />ยังไม่กรอกเงินในบัญชี — เริ่มจาก ฿0</p>
             )}
           </button>
         );
@@ -920,22 +938,33 @@ function CompanySummaryList({ rows, companies, value, onPick }: {
   );
 }
 
-function Stat({ label, value, sub, tone, box }: {
-  label: string; value: string; sub?: string; tone: string; box?: "warn" | "good";
-}) {
-  const border = box === "warn" ? "border-red-300 bg-red-50" : box === "good" ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white";
+/** ช่องสรุปบนหัวกระดาน (พื้นสีตามความหมาย) */
+function BoardTile({ label, value, sub, tone, bg, chart }: { label: string; value: string; sub?: string; tone: string; bg: string; chart?: React.ReactNode }) {
   return (
-    <div className={`rounded-lg border p-2.5 ${border}`}>
-      <p className="text-[11px] text-slate-500">{label}</p>
-      <p className={`text-xl font-bold tabular-nums ${tone}`}>{value}</p>
-      {sub && <p className="text-[11px] text-slate-400 mt-0.5">{sub}</p>}
+    <div className={`rounded-2xl ${bg} px-3.5 sm:px-4 py-3 min-w-0`}>
+      <p className={`text-xs font-semibold ${tone}`}>{label}</p>
+      <div className="flex items-end justify-between gap-2">
+        <p className={`text-[22px] sm:text-[28px] leading-tight font-bold tabular-nums truncate ${tone}`}>{value}</p>
+        {chart && <span className="hidden sm:block shrink-0">{chart}</span>}
+      </div>
+      {sub && <p className="text-[11px] text-slate-600 mt-0.5">{sub}</p>}
     </div>
   );
 }
 
-const LegendRow = ({ color, text }: { color: string; text: string }) => (
-  <div className="flex items-center gap-2"><span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${color}`} />{text}</div>
-);
+/** กราฟเส้นเล็ก (เงินคงเหลือต่ำสุดรายสัปดาห์) — ไม่มีแกน แค่ให้เห็นทิศทาง · ต่ำกว่าศูนย์ = เส้นแดง */
+function Sparkline({ points, buffer, w = 72, h = 26 }: { points: number[]; buffer: number; w?: number; h?: number }) {
+  if (points.length < 2) return null;
+  const min = Math.min(...points, 0), max = Math.max(...points);
+  const span = max - min || 1;
+  const xy = points.map((v, i) => `${((i / (points.length - 1)) * w).toFixed(1)},${(h - 2 - ((v - min) / span) * (h - 4)).toFixed(1)}`).join(" ");
+  const color = points.some((v) => v < 0) ? "#DC2626" : points.some((v) => v < buffer) ? "#B45309" : "#1E3A5F";
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <polyline points={xy} fill="none" stroke={color} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 /**
  * รายละเอียดการ์ด — กดที่การ์ดแล้วเปิดอันนี้
@@ -1075,9 +1104,9 @@ function CardDetailModal({ ev, originalDate, selected, companies, canManage, sav
             </div>
           ) : (
             <div className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
-              🔒 <b>เลื่อนวันไม่ได้</b> —{" "}
+              <Icon name="lock" size={14} className="inline -mt-0.5 mr-1" /><b>เลื่อนวันไม่ได้</b> —{" "}
               {ev.source === "manual"
-                ? "รายการประจำต้องแก้ที่หน้ากระแสเงินสด → ⚙️ ตั้งค่า (ลากบนกระดานจะกลายเป็นแก้รอบทั้งชุด)"
+                ? "รายการประจำต้องแก้ที่หน้ากระแสเงินสด → แท็บตั้งค่า (ลากบนกระดานจะกลายเป็นแก้รอบทั้งชุด)"
                 : ev.source === "loan" ? "งวดผ่อนตามสัญญากับธนาคาร เลื่อนเองไม่ได้"
                 : ev.source === "payroll" ? "รอบจ่ายเงินเดือน พนักงานรอไม่ได้"
                 : "ดอกเบี้ยธนาคารตัดตามรอบของธนาคาร"}
@@ -1267,7 +1296,7 @@ function Board(p: BoardProps) {
                           className={`text-left text-[11px] leading-snug rounded-md border px-2 py-1.5 whitespace-pre-wrap ${
                             NOTE_COLORS[n.color]?.card ?? NOTE_COLORS.yellow.card} ${p.canManage ? "hover:brightness-95" : "cursor-default"}`}>
                     {p.showCompany && n.company_id && <CompanyTag companies={p.companies} companyId={n.company_id} className="mr-1 align-middle" />}
-                    📝 {n.body}
+                    <Icon name="notebook" size={11} className="inline -mt-0.5 mr-1" />{n.body}
                   </button>
                 ))}
 

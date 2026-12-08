@@ -15,7 +15,7 @@ import {
   type CashflowEvent,
 } from "@/lib/cashflow";
 import type { CompanyRef } from "@/lib/company-filter";
-import { toTHB, type Currency } from "@/lib/subscriptions";
+import { daysUntil, monthlyTHB, nextRenewal, toTHB, yearlyTHB, type Currency, type SubSettings, type Subscription } from "@/lib/subscriptions";
 import {
   BASE_SOURCES, SOURCE_MAP_KEY, SOURCE_REQUESTS_KEY, applySourceMap, buildSourceRows, cleanSourceMap, cleanSourceRequests,
   renewalDatesBetween, shopOrderSources, type SourceRequest, type SourceRow,
@@ -45,7 +45,14 @@ export type CashflowMeta = {
   sources: SourceRow[];
   /** คำขอเพิ่มที่มาของเงินที่ยังรอคนทำระบบ */
   sourceRequests: SourceRequest[];
+  /**
+   * แถบ "รายจ่ายประจำ · App Subscription" (สเปกการเงินข้อ 1.5) — สูตรเดียวกับการ์ดสรุปหน้า /subscriptions
+   * (รายการงานทั้งหมด ไม่รวมส่วนตัว · ต่อเดือน/ต่อปีจากรายการที่เปิดอยู่ · ใกล้ต่ออายุ = ภายใน 30 วัน)
+   */
+  subscriptionSummary: SubscriptionSummary;
 };
+
+export type SubscriptionSummary = { monthly: number; yearly: number; activeCount: number; total: number; renewing: number };
 
 export type CashflowApiData = { from: string; to: string; events: CashflowEvent[]; meta: CashflowMeta };
 
@@ -726,18 +733,36 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
   //    เริ่มนับจากวันนี้ — รอบก่อนหน้าตัดบัตรอัตโนมัติไปแล้ว ไม่ใช่ของค้างจ่าย
   // ------------------------------------------------------------
   const subMonthly = { total: 0 };
+  const subscriptionSummary: SubscriptionSummary = { monthly: 0, yearly: 0, activeCount: 0, total: 0, renewing: 0 };
   {
-    const [subRes, rateRes] = await Promise.all([
+    const [subRes, rateRes, subAllRes] = await Promise.all([
       db.from("subscriptions")
         .select("id, name, category, billing_cycle, cost, currency, billing_date, pending_cancel, card_statement_name, plan_name, updated_at")
         .eq("active", true).eq("want_to_buy", false).neq("type", "personal")
         .in("billing_cycle", ["monthly", "yearly"]).limit(1000),
       db.from("app_settings").select("exchange_rate, eur_rate").eq("id", 1).maybeSingle(),
+      // ทุกรายการงาน (เหมือนหน้า /subscriptions) — ใช้ทำตัวเลขบนแถบ "รายจ่ายประจำ · App Subscription"
+      db.from("subscriptions").select("active, billing_cycle, cost, currency, billing_date").neq("type", "personal").limit(2000),
     ]);
     const rates = {
       exchange_rate: num((rateRes.data as { exchange_rate?: unknown } | null)?.exchange_rate) || 32,
       eur_rate: num((rateRes.data as { eur_rate?: unknown } | null)?.eur_rate) || 39,
     };
+    {
+      const st: SubSettings = { ...rates, display_currency: "THB" };
+      const all = (subAllRes.data ?? []) as Pick<Subscription, "active" | "billing_cycle" | "cost" | "currency" | "billing_date">[];
+      subscriptionSummary.total = all.length;
+      for (const s of all) {
+        if (!s.active) continue;
+        subscriptionSummary.activeCount += 1;
+        subscriptionSummary.monthly += monthlyTHB(s as Subscription, st);
+        subscriptionSummary.yearly += yearlyTHB(s as Subscription, st);
+        const d = daysUntil(nextRenewal(s));
+        if (d !== null && d >= 0 && d <= 30) subscriptionSummary.renewing += 1;
+      }
+      subscriptionSummary.monthly = Math.round(subscriptionSummary.monthly);
+      subscriptionSummary.yearly = Math.round(subscriptionSummary.yearly);
+    }
     const start = from > today ? from : today;
     let noDate = 0;
     for (const s of subRes.data ?? []) {
@@ -815,7 +840,7 @@ export async function loadCashflow(db: Admin, q: CashflowQuery): Promise<Cashflo
     events,
     meta: {
       rmbRate, rmbRateSource, customerDefaultDays, supplierDefaultDays,
-      openingBalance, openingAsOf, openingAccounts, companies, warnings, sources, sourceRequests,
+      openingBalance, openingAsOf, openingAccounts, companies, warnings, sources, sourceRequests, subscriptionSummary,
     },
   };
   return data;

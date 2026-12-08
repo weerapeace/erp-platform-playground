@@ -102,15 +102,15 @@ export const isMovableSource = (s: string): boolean => !!MOVABLE_SOURCES[s as Ca
 
 /** ป้าย / ไอคอน / สี ของแต่ละแหล่ง — ใช้ร่วมกันทุกหน้า */
 export const CASHFLOW_SOURCE: Record<CashflowSource, { label: string; icon: string; color: string; href: string }> = {
-  sales_order:    { label: "คำสั่งขาย",   icon: "🧾", color: "#1D9E75", href: "/sales-orders" },
-  billing_note:   { label: "ใบวางบิล",    icon: "📑", color: "#3FB6A8", href: "/billing-notes" },
-  purchase_order: { label: "จัดซื้อ",     icon: "🛒", color: "#EF9F27", href: "/purchasing/po-list" },
-  payroll:        { label: "เงินเดือน",   icon: "👥", color: "#7C5CD6", href: "/payroll/payments" },
-  loan:           { label: "เงินกู้",     icon: "🏦", color: "#DC2626", href: "/loan-installments" },
-  od_interest:    { label: "ดอกเบี้ย OD", icon: "📈", color: "#B45309", href: "/od-facilities" },
-  card:           { label: "บัตร / หนี้อื่น", icon: "💳", color: "#9333EA", href: "/debt-cards" },
-  china:          { label: "เงินจีน",     icon: "🇨🇳", color: "#DB2777", href: "/app/china-pay" },
-  manual:         { label: "รายการประจำ", icon: "📌", color: "#0F766E", href: "/cashflow" },
+  sales_order:    { label: "คำสั่งขาย",   icon: "i:receipt", color: "#1D9E75", href: "/sales-orders" },
+  billing_note:   { label: "ใบวางบิล",    icon: "i:file-invoice", color: "#3FB6A8", href: "/billing-notes" },
+  purchase_order: { label: "จัดซื้อ",     icon: "i:shopping-cart", color: "#EF9F27", href: "/purchasing/po-list" },
+  payroll:        { label: "เงินเดือน",   icon: "i:users", color: "#7C5CD6", href: "/payroll/payments" },
+  loan:           { label: "เงินกู้",     icon: "i:building-bank", color: "#DC2626", href: "/loan-installments" },
+  od_interest:    { label: "ดอกเบี้ย OD", icon: "i:chart-line", color: "#B45309", href: "/od-facilities" },
+  card:           { label: "บัตร / หนี้อื่น", icon: "i:credit-card", color: "#9333EA", href: "/debt-cards" },
+  china:          { label: "เงินจีน",     icon: "i:currency-yuan", color: "#DB2777", href: "/app/china-pay" },
+  manual:         { label: "รายการประจำ", icon: "i:pin", color: "#0F766E", href: "/cashflow" },
   subscription:   { label: "ค่าสมัครแอป", icon: "i:repeat", color: "#2563EB", href: "/subscriptions" },
 };
 

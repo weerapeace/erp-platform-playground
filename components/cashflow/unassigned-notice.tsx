@@ -5,6 +5,7 @@
  * ดูทีละบริษัทแล้วรายการพวกนี้จะไม่ถูกนับ → ต้องบอกให้รู้เสมอ ไม่งั้นตัวเลขของบริษัทดูดีเกินจริง
  */
 import { CASHFLOW_SOURCE, THB, type unassignedBySource } from "@/lib/cashflow";
+import { Icon } from "@/components/icon";
 
 /** บอกว่ารายการแต่ละแบบไปตั้งบริษัทได้ที่ไหน */
 export const UNASSIGNED_HOW =
@@ -27,7 +28,7 @@ export function UnassignedNotice({ rows, viewingNone, onShowNone, className = ""
         <p>
           {viewingNone
             ? <>รายการ <b>{count}</b> ใบนี้ยังไม่รู้ว่าเป็นของบริษัทไหน — ตอนดูทีละบริษัทจะไม่ถูกนับ</>
-            : <>⚠️ มี <b>{count}</b> รายการที่ยังไม่ระบุบริษัท ไม่ได้นับในมุมมองนี้</>}
+            : <><Icon name="alert-triangle" size={14} className="inline -mt-0.5 mr-1" />มี <b>{count}</b> รายการที่ยังไม่ระบุบริษัท ไม่ได้นับในมุมมองนี้</>}
           {outAmt > 0 && <> · เงินออก <b className="tabular-nums">{THB(outAmt)}</b></>}
           {inAmt > 0 && <> · เงินเข้า <b className="tabular-nums">{THB(inAmt)}</b></>}
         </p>
@@ -38,7 +39,9 @@ export function UnassignedNotice({ rows, viewingNone, onShowNone, className = ""
         )}
       </div>
       <p className="text-xs text-amber-800/80 mt-1">
-        {rows.map((r) => `${CASHFLOW_SOURCE[r.source].icon} ${CASHFLOW_SOURCE[r.source].label} ${r.count}`).join(" · ")}
+        {rows.map((r, i) => (
+          <span key={r.source}>{i > 0 && " · "}<Icon value={CASHFLOW_SOURCE[r.source].icon} size={12} className="inline -mt-0.5 mr-0.5" />{CASHFLOW_SOURCE[r.source].label} {r.count}</span>
+        ))}
         {" — "}{UNASSIGNED_HOW}
       </p>
     </div>

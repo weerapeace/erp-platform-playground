@@ -333,6 +333,8 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   renderExpandedRow?: (row: T) => React.ReactNode;
   /** ของกลาง: บอกว่าแถวนี้กำลังเปิดรายละเอียดอยู่หรือไม่ */
   isRowExpanded?: (row: T) => boolean;
+  /** สีพื้นทั้งแถวที่หน้าที่เรียกคิดเอง (เช่น โหมด "พื้นทั้งแถว" ของสีประเภท หน้ากระแสเงินสด) — แถวที่ติ๊กเลือกยังเป็นสีเลือก */
+  rowStyle?: (row: T) => React.CSSProperties | undefined;
   drawerContent?: (row: T) => React.ReactNode;
   drawerTitle?: string | ((row: T) => string);
   /** ID สำหรับบันทึก saved views ลง localStorage เช่น "products" */
@@ -527,6 +529,7 @@ export function DataTable<T extends Record<string, unknown>>({
   onRowClick,
   renderExpandedRow,
   isRowExpanded,
+  rowStyle,
   drawerContent,
   drawerTitle,
   tableId,
@@ -2398,9 +2401,10 @@ export function DataTable<T extends Record<string, unknown>>({
                 table.getRowModel().rows.map(row => {
                   orderBuf.push(row.id);
                   const rc = evalRowColor(viewRowColorRules ?? layoutSettings?.row_color_rules, row.original as Record<string, unknown>);
+                  const ownStyle = rowStyle?.(row.original);
                   const rcStyle: React.CSSProperties | undefined = rc
                     ? { boxShadow: `inset 3px 0 0 0 ${ROW_COLOR_BORDER[rc] ?? "#94a3b8"}`, ...(row.getIsSelected() ? {} : { backgroundColor: ROW_COLOR_BG[rc] ?? "#f8fafc" }) }
-                    : undefined;
+                    : ownStyle && !row.getIsSelected() ? ownStyle : undefined;
                   return (
                   <React.Fragment key={row.id}>
                   <tr

@@ -2,6 +2,7 @@
  * ที่มาของเงินเข้า-ออก (กระแสเงินสด › ตั้งค่า) — lib/cashflow-sources
  *   GET                                                        → { map, requests } (cashflow.view)
  *   POST { action:"set", sourceId, dir:"in"|"out"|"off"|null, confirmed? } → เลือก/ยืนยัน/ล้างค่า (cashflow.manage · audit cashflow.source_set)
+ *   POST { action:"setMany", items:[{ sourceId, dir, confirmed? }] } → บันทึกหลายแหล่งทีเดียว (ปุ่ม "บันทึก" ของหน้าตั้งค่า · cashflow.manage · audit cashflow.source_set_many ครั้งเดียว)
  *   POST { action:"request", name, dir, note }                 → ขอเพิ่มที่มาของเงิน (cashflow.view · audit cashflow.source_request)
  *   POST { action:"cancelRequest" | "restoreRequest", id }     → ยกเลิก/เอาคืนคำขอ (cashflow.view)
  * เก็บที่ china_app_settings skey cashflow_source_map / cashflow_source_requests — ไม่มีตารางใหม่
@@ -81,6 +82,38 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       },
     });
     return NextResponse.json({ data: { map, previous: before ?? null }, error: null });
+  }
+
+  if (action === "setMany") {
+    const denied = await guardApi(request, "cashflow.manage"); if (denied) return denied;
+    const raw = Array.isArray(body.items) ? body.items as Record<string, unknown>[] : [];
+    if (!raw.length || raw.length > 100) return NextResponse.json({ error: "ไม่มีรายการให้บันทึก" }, { status: 400 });
+    const items: { sourceId: string; dir: SourceChoice | null; confirmed: boolean }[] = [];
+    for (const it of raw) {
+      const sourceId = String(it?.sourceId ?? "");
+      if (!validSourceId(sourceId)) return NextResponse.json({ error: "ไม่รู้จักที่มาของเงินนี้" }, { status: 400 });
+      const dir = it?.dir === null || it?.dir === undefined ? null : it.dir;
+      if (dir !== null && dir !== "in" && dir !== "out" && dir !== "off") return NextResponse.json({ error: "เลือกได้แค่ เข้า / ออก / ไม่นับ" }, { status: 400 });
+      items.push({ sourceId, dir: dir as SourceChoice | null, confirmed: it?.confirmed === true });
+    }
+    const map = cleanSourceMap(await readKey(admin, SOURCE_MAP_KEY));
+    const by = await actorName(request);
+    const at = new Date().toISOString();
+    const beforeText: Record<string, string> = {}; const afterText: Record<string, string> = {};
+    const before: Record<string, SourceMapEntry | null> = {};
+    for (const it of items) {
+      before[it.sourceId] = map[it.sourceId] ?? null;
+      beforeText[it.sourceId] = choiceText(map[it.sourceId]);
+      if (it.dir === null) delete map[it.sourceId];
+      else map[it.sourceId] = { dir: it.dir, confirmed: it.confirmed, by, at };
+      afterText[it.sourceId] = choiceText(map[it.sourceId]);
+    }
+    if (!(await writeKey(admin, SOURCE_MAP_KEY, map))) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+    await writeAuditFor(request, admin, {
+      action: "cashflow.source_set_many", entityType: "cashflow_source_map", entityId: null,
+      metadata: { count: items.length, changes: auditDiff(beforeText, afterText), before },
+    });
+    return NextResponse.json({ data: { map, previous: before }, error: null });
   }
 
   if (action === "request" || action === "cancelRequest" || action === "restoreRequest") {

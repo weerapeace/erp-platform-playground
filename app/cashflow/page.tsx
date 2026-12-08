@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * 💧 กระแสเงินสด (Cashflow) — ดู + จัดการเงินเข้า-ออกทั้งกลุ่มในหน้าเดียว
+ * กระแสเงินสด (Cashflow) — ดู + จัดการเงินเข้า-ออกทั้งกลุ่มในหน้าเดียว
  * URL: /cashflow
  *
  * รวมจาก: ใบขาย · ใบวางบิล · ใบซื้อ · เงินเดือน · เงินกู้/OD/บัตร · บิลจีน · รายการประจำ (สูตรรวมยอดอยู่ที่ lib/cashflow.ts — ห้ามเขียนซ้ำ)
  * โครงหน้า (ออกแบบใหม่ 2026-11-03 เฟส 1 — ไม่แตะฐานข้อมูล):
- *   การ์ดสรุป 5 ใบ (กดแล้วพาไปแท็บ) → ต้องจัดการก่อนเชื่อตัวเลข (components/cashflow/todo-list) → กราฟรายสัปดาห์/เดือน (period-chart)
+ *   หัวพับได้ (useViewPref cashflow_header) → การ์ดสรุป 4 ใบ (กดแล้วพาไปแท็บ) → ต้องจัดการก่อนเชื่อตัวเลข (components/cashflow/todo-list) → กราฟรายสัปดาห์/เดือน (period-chart)
  *   → แท็บ: ต้องจ่าย / ต้องรับ (party-tab: 1 แถวต่อคู่ค้า · จ่ายแล้ว · เลื่อนวัน · ตั้งเครดิต) · หนี้ & วงเงิน (debt-tab: /api/bank-debts + ลงหนี้ใหม่)
  *           · รายการทั้งหมด (ตารางกลาง + ตั้งบริษัทหลายรายการ) · ตั้งค่า (ยอดเงินในบัญชี · ค่าที่ใช้เดา · รายการประจำ · แหล่งที่นับ)
  * ทุกปุ่มแก้ข้อมูลเรียก API เดิมที่มีสิทธิ์ + ประวัติในตัวอยู่แล้ว (ดู docs/cashflow.md)
@@ -38,6 +38,7 @@ import { CashflowAlertSettings } from "@/components/cashflow/alert-settings";
 import { CashSourcesPanel } from "@/components/cashflow/cash-sources-panel";
 import { DEFAULT_CASHFLOW_SETTINGS, type CashflowSettings } from "@/lib/cashflow-settings";
 import { apiFetch } from "@/lib/api";
+import { useViewPref } from "@/lib/use-view-pref";
 import { formatDate } from "@/lib/date";
 import {
   CASHFLOW_CERTAINTY, CASHFLOW_SOURCE, MANUAL_CATEGORIES, THB, manualScheduleLabel,
@@ -107,6 +108,8 @@ export default function CashflowPage() {
   const [installOpen, setInstallOpen] = useState(false);
   const showInstall = !inFrame && !pwa.installed;
   const tabsRef = useRef<HTMLDivElement | null>(null);
+  // หัวหน้าพับได้ — จำต่อผู้ใช้ (ข้ามเครื่อง · /api/user-prefs)
+  const { view: headerView, setView: setHeaderView, saveDefault: saveHeaderDefault } = useViewPref("cashflow_header", ["open", "closed"] as const, "open");
 
   useEffect(() => {
     setPrefs(loadPrefs());
@@ -260,14 +263,14 @@ export default function CashflowPage() {
           body: JSON.stringify({ items, company_id: cid }),
         });
         const j = await res.json();
-        if (j?.error) { failed += items.length; setAssignMsg(`⚠️ ${j.error}`); continue; }
+        if (j?.error) { failed += items.length; setAssignMsg(`ไม่สำเร็จ: ${j.error}`); continue; }
         const r = j.data as AssignResult;
         ok += r.updated + r.unchanged;
         failed += r.failed.length;
       } catch { failed += items.length; }
     }
     setAssignMsg(
-      `✅ ตั้งบริษัทแล้ว ${ok} รายการ` +
+      `ตั้งบริษัทแล้ว ${ok} รายการ` +
       (skipped ? ` · ข้าม ${skipped} รายการที่ต้องแก้ที่หน้าของมันเอง (ใบขาย / ใบวางบิล / เงินเดือน / รายการประจำ)` : "") +
       (failed - skipped > 0 ? ` · ไม่สำเร็จ ${failed - skipped} รายการ` : ""),
     );
@@ -351,6 +354,13 @@ export default function CashflowPage() {
   }
 
   const warnings = data?.meta.warnings ?? [];
+  const subSum = data?.meta.subscriptionSummary ?? null;
+  const subCounted = (data?.meta.sources ?? []).some((x) => x.id === "subscription" && x.state === "counted");
+  /** ไปแผง "ที่มาของเงินเข้า-ออก" ในแท็บตั้งค่า */
+  const openSources = () => {
+    goTab("settings", false);
+    setTimeout(() => document.getElementById("cash-sources")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
   const TABS: { key: CashflowTab; label: string; sub?: string; show: boolean }[] = [
     { key: "pay", label: "ต้องจ่าย", sub: THB(owedOut), show: true },
     { key: "recv", label: "ต้องรับ", sub: THB(owedIn), show: true },
@@ -368,80 +378,95 @@ export default function CashflowPage() {
 
   return (
     <PlaygroundShell>
-      {/* ---------- หัวหน้า ---------- */}
-      <div className="bg-white border-b border-slate-200 px-4 md:px-8 py-5">
-        <div className="flex items-start justify-between flex-wrap gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2"><Icon value="💧" /> กระแสเงินสด</h1>
-            <p className="text-slate-500 mt-1 text-sm">เงินเข้า-ออกทั้งกลุ่ม · ดูและจัดการได้ในหน้านี้ — จ่ายแล้ว · เลื่อนวัน · ตั้งเครดิต · ลงหนี้</p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap relative">
-            {ipad.canPreview && <IpadPreviewSwitch view={ipad.view} onChange={ipad.setView} />}
-            {showInstall && (
-              <button type="button" onClick={() => setInstallOpen(true)} title="ติดตั้งแอป “กระแสเงินสด” บน iPad / มือถือ / คอม — ได้ไอคอนบนหน้าจอ เปิดเหมือนแอป"
-                      className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-indigo-700 border border-indigo-200 bg-indigo-50 rounded-lg hover:bg-indigo-100">
-                <Icon name="download" size={15} /> ดาวน์โหลดแอป
-              </button>
-            )}
-            <Link href="/cashflow/board"
-                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
-              <Icon value="🧲" /> กระดาน (ลากเลื่อนวัน)
-            </Link>
-            <Link href="/cashflow/credit-terms"
-                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">
-              <Icon value="i:calendar-event" size={15} /> ตั้งเครดิตร้านค้า/ลูกค้า
-            </Link>
-            <button onClick={reloadAll} disabled={loading}
-                    className="h-9 px-3.5 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
-              {loading ? "กำลังโหลด…" : "โหลดใหม่"}
-            </button>
-            <button onClick={() => setAddMenu((v) => !v)}
-                    className="h-9 px-3.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700">
-              ＋ เพิ่มรายการ ▾
-            </button>
-            {addMenu && (
-              <div className="absolute right-0 top-11 z-30 w-72 bg-white border border-slate-200 rounded-xl shadow-lg p-1">
-                {addItems.filter((i) => i.show).map((i) => i.href ? (
-                  <Link key={i.label} href={i.href} onClick={() => setAddMenu(false)} className="block px-3 py-2 rounded-lg hover:bg-slate-50">
-                    <span className="block text-sm text-slate-800">{i.label}</span><span className="block text-[11px] text-slate-500">{i.hint}</span>
-                  </Link>
-                ) : (
-                  <button key={i.label} type="button" onClick={() => { setAddMenu(false); i.onClick?.(); }} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50">
-                    <span className="block text-sm text-slate-800">{i.label}</span><span className="block text-[11px] text-slate-500">{i.hint}</span>
-                  </button>
-                ))}
+      {/* ---------- หัวหน้า (พับได้ · จำต่อผู้ใช้) ---------- */}
+      <div className="px-3 sm:px-4 md:px-8 pt-4 sm:pt-5">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-4 sm:px-5 py-4">
+          <div className="flex items-start justify-between flex-wrap gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-11 h-11 shrink-0 rounded-xl bg-[#15803D] text-white inline-flex items-center justify-center"><Icon name="trending-up" size={22} /></span>
+              <div className="min-w-0">
+                <h1 className="text-2xl font-bold text-slate-900 leading-tight">กระแสเงินสด</h1>
+                <p className="text-slate-500 text-sm truncate">เงินเข้า-ออกทั้งกลุ่ม · จ่ายแล้ว · เลื่อนวัน · ตั้งเครดิต · ลงหนี้</p>
               </div>
-            )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap relative">
+              <button type="button" onClick={() => { const v = headerView === "open" ? "closed" : "open"; setHeaderView(v); void saveHeaderDefault(v); }}
+                      aria-expanded={headerView === "open"} title={headerView === "open" ? "พับหัวให้เหลือแถวเดียว (จำไว้ให้คุณ)" : "กางหัว"}
+                      className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                {headerView === "open" ? "พับหัว" : "กางหัว"} <Icon name={headerView === "open" ? "chevron-up" : "chevron-down"} size={15} />
+              </button>
+              <button type="button" onClick={reloadAll} disabled={loading}
+                      className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">
+                <Icon name="refresh" size={15} /> {loading ? "กำลังโหลด…" : "โหลดใหม่"}
+              </button>
+              <button type="button" onClick={() => setAddMenu((v) => !v)}
+                      className="min-h-[40px] px-4 inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[#E8590C] rounded-lg hover:brightness-95">
+                <Icon name="plus" size={15} /> เพิ่มรายการ
+              </button>
+              {addMenu && (
+                <div className="absolute right-0 top-12 z-30 w-72 bg-white border border-slate-200 rounded-xl shadow-lg p-1">
+                  {addItems.filter((i) => i.show).map((i) => i.href ? (
+                    <Link key={i.label} href={i.href} onClick={() => setAddMenu(false)} className="block px-3 py-2 rounded-lg hover:bg-slate-50">
+                      <span className="block text-sm text-slate-800">{i.label}</span><span className="block text-[11px] text-slate-500">{i.hint}</span>
+                    </Link>
+                  ) : (
+                    <button key={i.label} type="button" onClick={() => { setAddMenu(false); i.onClick?.(); }} className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-50">
+                      <span className="block text-sm text-slate-800">{i.label}</span><span className="block text-[11px] text-slate-500">{i.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
 
-        {ipad.view === "pc" && (<>
-        <div className="flex items-center gap-2 mt-4 flex-wrap">
-          <span className="text-xs text-slate-500">ดูล่วงหน้า</span>
-          {RANGES.map((r) => (
-            <button key={r.days} onClick={() => { savePrefs({ ...prefs, rangeDays: r.days }); setPicked(null); }}
-                    className={`h-8 px-3 text-sm rounded-lg border transition-colors ${
-                      prefs.rangeDays === r.days
-                        ? "bg-blue-600 border-blue-600 text-white"
-                        : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-              {r.label}
-            </button>
-          ))}
-          <span className="text-xs text-slate-400 ml-1">{formatDate(from)} – {formatDate(to)}</span>
-          {offSet.size > 0 && (
-            <button type="button" onClick={() => goTab("settings")} className="text-xs text-amber-700 underline ml-2">
-              ปิดไว้ {offSet.size} แหล่ง — ดู / เปิดคืน
-            </button>
+          {headerView === "open" ? (<>
+            {/* ช่วงเวลา + บริษัท */}
+            <div className="flex items-center gap-x-2 gap-y-2 mt-4 flex-wrap">
+              <span className="text-xs text-slate-500">ช่วงเวลา</span>
+              {RANGES.map((r) => (
+                <button key={r.days} type="button" onClick={() => { savePrefs({ ...prefs, rangeDays: r.days }); setPicked(null); }}
+                        className={`min-h-[36px] px-3.5 text-sm rounded-full border transition-colors ${
+                          prefs.rangeDays === r.days ? "bg-slate-900 border-slate-900 text-white font-semibold" : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"}`}>
+                  {r.label}
+                </button>
+              ))}
+              <span className="text-xs text-slate-500 tabular-nums">{formatDate(from)} – {formatDate(to)}</span>
+              {offSet.size > 0 && (
+                <button type="button" onClick={openSources} className="text-xs text-amber-700 underline">ปิดไว้ {offSet.size} แหล่ง — ดู / เปิดคืน</button>
+              )}
+              {companies.length > 0 && (<>
+                <span className="text-xs text-slate-500 sm:ml-3">บริษัท</span>
+                <CompanyFilterChips companies={companies} value={companyFilter} onChange={setCompanyFilter} unassignedCount={unassignedCount} />
+              </>)}
+            </div>
+            {/* ลิงก์ไปหน้าที่เกี่ยวข้อง + มุมมอง */}
+            <div className="flex items-center gap-2 mt-3 flex-wrap">
+              <Link href="/cashflow/board" className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                กระดานเงินสด <Icon name="external-link" size={13} />
+              </Link>
+              <Link href="/cashflow/credit-terms" className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                ตั้งเครดิตร้านค้า/ลูกค้า <Icon name="external-link" size={13} />
+              </Link>
+              <button type="button" onClick={openSources} className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                ที่มาของเงินเข้า-ออก <Icon name="external-link" size={13} />
+              </button>
+              <span className="flex-1" />
+              {ipad.canPreview && (<><span className="text-xs text-slate-500">มุมมอง</span><IpadPreviewSwitch view={ipad.view} onChange={ipad.setView} /></>)}
+              {showInstall && (
+                <button type="button" onClick={() => setInstallOpen(true)} title="ติดตั้งแอป “กระแสเงินสด” บน iPad / มือถือ / คอม — ได้ไอคอนบนหน้าจอ เปิดเหมือนแอป"
+                        className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                  ดาวน์โหลดแอป
+                </button>
+              )}
+            </div>
+          </>) : (
+            // พับแล้ว: เหลือแถวเดียว — ยังเลือกบริษัทได้
+            <div className="flex items-center gap-2 mt-3 flex-wrap text-xs text-slate-500">
+              <span className="tabular-nums">{RANGES.find((r) => r.days === prefs.rangeDays)?.label ?? `${prefs.rangeDays} วัน`} · {formatDate(from)} – {formatDate(to)}</span>
+              {companies.length > 0 && <CompanyFilterChips companies={companies} value={companyFilter} onChange={setCompanyFilter} unassignedCount={unassignedCount} />}
+            </div>
           )}
         </div>
-
-        {companies.length > 0 && (
-          <div className="mt-3">
-            <CompanyFilterChips companies={companies} value={companyFilter} onChange={setCompanyFilter}
-                                unassignedCount={unassignedCount} />
-          </div>
-        )}
-        </>)}
       </div>
 
       {ipad.view !== "pc" ? (
@@ -454,10 +479,10 @@ export default function CashflowPage() {
         </div>
       ) : (
 
-      <div className="px-4 md:px-8 py-6 space-y-5">
+      <div className="px-3 sm:px-4 md:px-8 py-5 space-y-5">
         {error && (
           <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-center">
-            <p className="text-red-600 font-medium">⚠️ {error}</p>
+            <p className="text-red-600 font-medium inline-flex items-center gap-1.5"><Icon name="alert-triangle" size={16} />{error}</p>
             <button onClick={load} className="mt-3 h-9 px-4 text-sm text-white bg-red-600 rounded-lg">ลองใหม่</button>
           </div>
         )}
@@ -466,26 +491,31 @@ export default function CashflowPage() {
 
         {data && (
           <>
-            {/* ---------- การ์ดสรุป (กดแล้วพาไปแท็บ) ---------- */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-              <Card label={companyFilter === COMPANY_ALL ? "เงินในบัญชีตอนนี้" : `เงินในบัญชี · ${filterName}`}
-                    value={accounts.length ? THB(opening) : "ยังไม่กรอก"}
-                    sub={openingAsOf ? `ยอด ณ ${formatDate(openingAsOf)} · ${accounts.length} บัญชี` : "กดเพื่อกรอกยอดทุกบัญชี →"}
-                    tone={accounts.length ? "text-slate-900" : "text-slate-400"} onClick={() => goTab("settings")} />
-              <Card label="ต้องรับ (ค้างทั้งหมดถึงปลายช่วง)" value={THB(owedIn)}
-                    sub={`ในช่วงนี้ ${THB(inTotal)} · ค้างจากก่อนวันนี้ ${THB(series.carriedIn)}`}
+            {/* ---------- การ์ดสรุป 4 ใบ (กดแล้วพาไปแท็บ) ---------- */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {accounts.length ? (
+                <Card label={companyFilter === COMPANY_ALL ? "เงินในบัญชีตอนนี้" : `เงินในบัญชี · ${filterName}`} value={THB(opening)}
+                      sub={openingAsOf ? `ยอด ณ ${formatDate(openingAsOf)} · ${accounts.length} บัญชี` : `${accounts.length} บัญชี`}
+                      tone="text-slate-900" onClick={() => goTab("settings")} />
+              ) : (
+                <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4">
+                  <p className="text-xs text-orange-800">{companyFilter === COMPANY_ALL ? "เงินในบัญชีตอนนี้" : `เงินในบัญชี · ${filterName}`}</p>
+                  <p className="mt-1.5 text-2xl font-bold text-orange-700">ยังไม่กรอก</p>
+                  <button type="button" onClick={() => goTab("settings")}
+                          className="mt-2 min-h-[36px] px-3 inline-flex items-center gap-1 text-sm font-semibold text-white bg-[#E8590C] rounded-lg hover:brightness-95">
+                    กรอกยอดทุกบัญชี <Icon name="chevron-right" size={14} />
+                  </button>
+                </div>
+              )}
+              <Card label="ต้องรับ (ถึงปลายช่วง)" value={THB(owedIn)}
+                    sub={`ในช่วงนี้ ${THB(inTotal)} · ค้างก่อนวันนี้ ${THB(series.carriedIn)}`}
                     tone="text-emerald-600" onClick={() => goTab("recv")} />
-              <Card label="ต้องจ่าย (ค้างทั้งหมดถึงปลายช่วง)" value={THB(owedOut)}
-                    sub={`ต้องจ่ายแน่ ${THB(mustMovable.must)} · เลื่อนได้ ${THB(mustMovable.movable)}`}
+              <Card label="ต้องจ่าย (ถึงปลายช่วง)" value={THB(owedOut)}
+                    sub={`ในช่วงนี้ ${THB(outTotal)} · ค้างก่อนวันนี้ ${THB(series.carriedOut)}`}
                     tone="text-rose-600" onClick={() => goTab("pay")} />
               <Card label="เงินคงเหลือปลายช่วง" value={THB(endBalance)}
-                    sub={summary.lowDay ? `ต่ำสุด ${THB(summary.low)} วันที่ ${formatDate(summary.lowDay)}` : `สุทธิ ${THB(inTotal - outTotal)}`}
+                    sub={`${summary.lowDay ? `ต่ำสุดวันที่ ${formatDate(summary.lowDay)} · ` : ""}${negative ? `ติดลบวันที่ ${formatDate(negative.date)}` : "เงินไม่ติดลบตลอดช่วง"}`}
                     tone={endBalance < 0 ? "text-red-600" : "text-slate-900"} onClick={() => goTab("all")} />
-              {canDebtView
-                ? <Card label="หนี้ธนาคาร (เงินต้นคงเหลือ)" value={THB(debtSum.loanOutstanding)}
-                        sub={`OD เหลือเบิก ${THB(debtSum.odHeadroom)} · บัตร ${THB(debtSum.cardOutstanding)}`}
-                        tone="text-slate-900" onClick={() => goTab("debt")} />
-                : <Card label="สุทธิในช่วงนี้" value={THB(inTotal - outTotal)} sub="เงินเข้า − เงินออก" tone={inTotal - outTotal < 0 ? "text-red-600" : "text-slate-900"} />}
             </div>
 
             {/* ---------- ตัวเลขเชื่อได้แค่ไหน (สัดส่วนยอดตามความแน่นอน + ยอดเงินในบัญชี) ---------- */}
@@ -519,7 +549,7 @@ export default function CashflowPage() {
             {/* ---------- เตือนวันเงินขาด + ต้องหาเงินเพิ่มเท่าไร ---------- */}
             {negative ? (
               <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3.5 flex items-center gap-3 flex-wrap">
-                <span className="text-2xl"><Icon value="🚨" /></span>
+                <span className="text-red-600"><Icon name="alert-triangle" size={26} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-red-700">
                     เงินจะไม่พอวันที่ {formatDate(negative.date)} — ติดลบ {THB(Math.abs(negative.balance))}
@@ -581,6 +611,31 @@ export default function CashflowPage() {
                 goTab("all");
               }}
               onOpenPay={() => goTab("pay")} company={companyFilter} />
+
+            {/* ---------- รายจ่ายประจำ · App Subscription (ตัวเลขจริงจากแอป /subscriptions) ---------- */}
+            {subSum && subSum.total > 0 && (
+              <div className="space-y-1.5">
+                <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center gap-3 flex-wrap">
+                  <span className="w-10 h-10 shrink-0 rounded-xl bg-violet-50 text-violet-600 inline-flex items-center justify-center"><Icon name="credit-card" size={20} /></span>
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="font-semibold text-slate-900">รายจ่ายประจำ · App Subscription</p>
+                    <p className="text-xs text-slate-500">เชื่อมจากแอป App Subscription — ใช้งาน {subSum.activeCount} จาก {subSum.total} รายการ · ใกล้ต่ออายุ {subSum.renewing} รายการ</p>
+                  </div>
+                  <div className="flex items-end gap-5">
+                    <div><p className="text-[11px] text-slate-500">ต่อเดือน</p><p className="text-xl font-bold tabular-nums text-slate-900">{THB(subSum.monthly)}</p></div>
+                    <div><p className="text-[11px] text-slate-500">ต่อปี</p><p className="text-xl font-bold tabular-nums text-slate-900">{THB(subSum.yearly)}</p></div>
+                  </div>
+                  <Link href="/subscriptions" className="min-h-[40px] px-3.5 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50">
+                    เปิดแอป <Icon name="external-link" size={13} />
+                  </Link>
+                </div>
+                <p className="text-[11px] text-slate-500 px-1">
+                  {subCounted
+                    ? <>รายการต่ออายุนับรวมในยอดต้องจ่ายด้านล่างแล้ว — เป็นเจ้าหนี้ประเภท “Subscription” (ตัวเลขต่อเดือน/ต่อปีด้านบนคิดแบบเดียวกับแอป App Subscription) · ปิดได้ที่ <button type="button" onClick={openSources} className="underline">ที่มาของเงินเข้า-ออก</button></>
+                    : <>ตัวเลขนี้ยังไม่รวมในยอดต้องจ่ายด้านล่าง เพราะปิดแหล่ง “Subscription” ไว้ — เปิดได้ที่ <button type="button" onClick={openSources} className="underline">ที่มาของเงินเข้า-ออก</button></>}
+                </p>
+              </div>
+            )}
 
             {/* ---------- แท็บจัดการ ---------- */}
             <div ref={tabsRef} className="scroll-mt-4 border-b border-slate-200 flex gap-1 overflow-x-auto">
@@ -687,13 +742,13 @@ function Card({ label, value, sub, tone, onClick }: { label: string; value: stri
   const body = (
     <>
       <p className="text-xs text-slate-500">{label}</p>
-      <p className={`mt-1.5 text-2xl font-bold tabular-nums ${tone}`}>{value}</p>
-      <p className="text-xs text-slate-400 mt-1 truncate" title={sub}>{sub}</p>
+      <p className={`mt-1.5 text-[26px] leading-tight font-bold tabular-nums ${tone}`}>{value}</p>
+      <p className="text-xs text-slate-500 mt-1">{sub}</p>
     </>
   );
   return onClick
-    ? <button type="button" onClick={onClick} className="text-left bg-white rounded-xl border border-slate-200 shadow-sm p-4 hover:border-blue-300 hover:shadow transition-colors">{body}</button>
-    : <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">{body}</div>;
+    ? <button type="button" onClick={onClick} className="text-left bg-white rounded-2xl border border-slate-200 p-4 hover:border-slate-300 hover:shadow-sm transition-colors">{body}</button>
+    : <div className="bg-white rounded-2xl border border-slate-200 p-4">{body}</div>;
 }
 
 /**
@@ -745,15 +800,15 @@ function LoanReconcilePanel({ onDone }: { onDone: () => void }) {
   return (
     <>
       <div className="bg-violet-50 border border-violet-200 rounded-xl px-4 py-3.5">
-        {result && <p className="text-sm text-emerald-700 font-medium mb-2">✅ {result}</p>}
-        {err && <p className="text-sm text-red-600 mb-2">⚠️ {err}</p>}
+        {result && <p className="text-sm text-emerald-700 font-medium mb-2 inline-flex items-center gap-1.5"><Icon name="circle-check" size={15} />{result}</p>}
+        {err && <p className="text-sm text-red-600 mb-2 inline-flex items-center gap-1.5"><Icon name="alert-triangle" size={15} />{err}</p>}
 
         {rows.length > 0 && (
           <>
             <div className="flex items-start gap-3 flex-wrap justify-between">
               <div className="min-w-0">
                 <p className="font-semibold text-violet-800 text-sm">
-                  🏦 มีบันทึกการจ่ายเงินกู้ที่ยังไม่ได้ตัดเข้างวดผ่อน
+                  <Icon name="building-bank" size={15} className="inline -mt-0.5 mr-1" />มีบันทึกการจ่ายเงินกู้ที่ยังไม่ได้ตัดเข้างวดผ่อน
                 </p>
                 <p className="text-sm text-violet-700/80 mt-0.5">
                   {rows.length} สัญญา · จ่ายไปแล้วรวม {THB(rows.reduce((s, r) => s + r.paid_total, 0))} —
@@ -895,7 +950,7 @@ function SettingsPanel({
           {/* ---- ยอดเงินในบัญชี ---- */}
           <section>
             <div className="flex items-center gap-2 mb-1">
-              <h3 className="font-semibold text-slate-800">💰 เงินในบัญชีตอนนี้</h3>
+              <h3 className="font-semibold text-slate-800 flex items-center gap-1.5"><Icon name="wallet" size={16} />เงินในบัญชีตอนนี้</h3>
               <InfoHint>ระบบยังไม่ได้ต่อกับธนาคาร จึงต้องบอกก่อนว่าตอนนี้มีเงินอยู่เท่าไหร่ กราฟถึงจะบอกได้ว่าเงินจะพอไหม · ใส่ได้หลายบัญชี ระบบจะรวมยอดให้เอง</InfoHint>
             </div>
             <p className="text-xs text-slate-500 mb-3">
@@ -940,7 +995,7 @@ function SettingsPanel({
                     {canManage && (
                       <button onClick={() => setDeleteTarget(a)}
                               className="h-8 w-8 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded" title="เอาบัญชีนี้ออก">
-                        🗑
+                        <Icon name="trash" size={15} className="mx-auto" />
                       </button>
                     )}
                   </div>
@@ -999,7 +1054,7 @@ function SettingsPanel({
           {/* ---- ค่าที่ใช้เดา ---- */}
           <section>
             <div className="flex items-center gap-2 mb-1">
-              <h3 className="font-semibold text-slate-800">🔮 ค่าที่ใช้เดา (เมื่อข้อมูลจริงยังไม่ครบ)</h3>
+              <h3 className="font-semibold text-slate-800 flex items-center gap-1.5"><Icon name="sparkles" size={16} />ค่าที่ใช้เดา (เมื่อข้อมูลจริงยังไม่ครบ)</h3>
               <InfoHint>ใช้เฉพาะกับเอกสารที่ยังไม่ได้ตั้งเครดิต — ถ้าตั้งเครดิตรายลูกค้า/รายร้านไว้แล้ว ระบบจะใช้ของจริงเสมอ · ค่านี้จำไว้เฉพาะเครื่องของคุณ</InfoHint>
             </div>
             <div className="grid sm:grid-cols-3 gap-3 mt-2">
@@ -1030,7 +1085,7 @@ function SettingsPanel({
           <ManualItemsSection canManage={canManage} companies={companies} onChanged={onSaved} />
 
           {/* ---- ที่มาของเงินเข้า-ออก (ชุดเดียวทั้งกลุ่ม · components/cashflow/cash-sources-panel) ---- */}
-          <CashSourcesPanel canManage={canManage} query={prefs} onChanged={onSaved} />
+          <div id="cash-sources" className="scroll-mt-4"><CashSourcesPanel canManage={canManage} query={prefs} onChanged={onSaved} /></div>
         </div>
       </div>
 
@@ -1080,7 +1135,7 @@ function ManualItemsSection({ canManage, companies, onChanged }: { canManage: bo
   useEffect(load, [load]);
 
   const resetForm = () => { setEditId(null); setLabel(""); setAmount(""); };   // บริษัทคงไว้ — กรอกหลายรายการของบริษัทเดียวกันติดกันได้เร็ว
-  // ✏️ แก้ไข = เอาค่าเดิมมาใส่ฟอร์มด้านล่าง แล้วบันทึกทับรายการเดิม (ค่าเช่าขึ้น ไม่ต้องลบแล้วเพิ่มใหม่)
+  // แก้ไข = เอาค่าเดิมมาใส่ฟอร์มด้านล่าง แล้วบันทึกทับรายการเดิม (ค่าเช่าขึ้น ไม่ต้องลบแล้วเพิ่มใหม่)
   const startEdit = (i: ManualItem) => {
     setErr(null); setEditId(i.id);
     setLabel(i.label ?? ""); setAmount(String(Number(i.amount || 0)));
@@ -1134,7 +1189,7 @@ function ManualItemsSection({ canManage, companies, onChanged }: { canManage: bo
   return (
     <section>
       <div className="flex items-center gap-2 mb-1">
-        <h3 className="font-semibold text-slate-800">📌 รายจ่าย/รายรับประจำ</h3>
+        <h3 className="font-semibold text-slate-800 flex items-center gap-1.5"><Icon name="pin" size={16} />รายจ่าย/รายรับประจำ</h3>
         <InfoHint>ค่าใช้จ่ายที่ไม่มีใบเอกสารในระบบ เช่น ค่าเช่า ค่าน้ำไฟ ภาษี ประกันสังคม — ใส่ไว้แล้วจะไปโผล่บนเส้นเวลาและกระดานเงินสดให้ทุกเดือนเอง</InfoHint>
       </div>
       <p className="text-xs text-slate-500 mb-3">
@@ -1174,13 +1229,13 @@ function ManualItemsSection({ canManage, companies, onChanged }: { canManage: bo
               {canManage && (
                 <button onClick={() => startEdit(i)}
                         className="h-7 w-7 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded shrink-0" title="แก้ไข (ชื่อ / จำนวนเงิน / รอบ)">
-                  ✏️
+                  <Icon name="pencil" size={14} className="mx-auto" />
                 </button>
               )}
               {canManage && (
                 <button onClick={() => setRemoveTarget(i)}
                         className="h-7 w-7 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded shrink-0" title="เอาออก">
-                  🗑
+                  <Icon name="trash" size={14} className="mx-auto" />
                 </button>
               )}
             </div>
@@ -1190,7 +1245,7 @@ function ManualItemsSection({ canManage, companies, onChanged }: { canManage: bo
 
       {canManage && (
         <div className={`mt-3 grid sm:grid-cols-2 gap-2 items-end ${editId ? "p-3 rounded-lg border border-blue-200 bg-blue-50/40" : ""}`}>
-          {editId && <div className="sm:col-span-2 text-xs font-medium text-blue-700">✏️ กำลังแก้รายการเดิม — แก้แล้วกด “บันทึกการแก้ไข”</div>}
+          {editId && <div className="sm:col-span-2 text-xs font-medium text-blue-700">กำลังแก้รายการเดิม — แก้แล้วกด “บันทึกการแก้ไข”</div>}
           <div className="sm:col-span-2">
             <label className="block text-xs text-slate-500 mb-1">ชื่อรายการ</label>
             <input value={label} onChange={(e) => setLabel(e.target.value)}

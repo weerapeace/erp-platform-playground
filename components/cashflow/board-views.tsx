@@ -12,6 +12,7 @@
  * สี: แดง = เงินติดลบ · เหลือง = ต่ำกว่าเงินกันขั้นต่ำ (ค่าตั้งกลาง lib/cashflow-settings)
  */
 import { useEffect, useMemo, useState } from "react";
+import { Icon } from "@/components/icon";
 import { CASHFLOW_SOURCE, THB, addDaysISO, formatDayMonthTH, monthLabelTH, parseISO, type CashflowEvent, type CashflowSource } from "@/lib/cashflow";
 import type { CompanyRef } from "@/lib/company-filter";
 import { Card, GroupCard, TONE_BG, TONE_TEXT, balanceTone, shortTHB, type BoardCard } from "@/components/cashflow/board-card";
@@ -19,11 +20,11 @@ import { Card, GroupCard, TONE_BG, TONE_TEXT, balanceTone, shortTHB, type BoardC
 export type BoardViewKey = "day" | "week" | "ledger" | "chart" | "calendar";
 
 export const BOARD_VIEWS: { key: BoardViewKey; label: string; icon: string; hint: string }[] = [
-  { key: "week",     label: "รายสัปดาห์",   icon: "🗓", hint: "คอลัมน์ละ 1 สัปดาห์ ลากการ์ดข้ามสัปดาห์ได้" },
-  { key: "day",      label: "รายวัน",       icon: "🧲", hint: "เส้นเวลาแนวนอน คอลัมน์ละ 1 วัน (แบบเดิม)" },
-  { key: "ledger",   label: "สมุดบัญชี",    icon: "📒", hint: "เรียงวันลงมา มียอดคงเหลือทุกบรรทัด" },
-  { key: "chart",    label: "กราฟ",         icon: "📊", hint: "เห็นทันทีว่าวันไหนเงินต่ำ กดแท่งดูรายการ" },
-  { key: "calendar", label: "ปฏิทิน",       icon: "📅", hint: "ปฏิทินเดือน ลากการ์ดไปวางวันอื่นได้" },
+  { key: "week",     label: "รายสัปดาห์",   icon: "i:calendar", hint: "คอลัมน์ละ 1 สัปดาห์ ลากการ์ดข้ามสัปดาห์ได้" },
+  { key: "day",      label: "รายวัน",       icon: "i:layout-kanban", hint: "เส้นเวลาแนวนอน คอลัมน์ละ 1 วัน (แบบเดิม)" },
+  { key: "ledger",   label: "สมุดบัญชี",    icon: "i:notebook", hint: "เรียงวันลงมา มียอดคงเหลือทุกบรรทัด" },
+  { key: "chart",    label: "กราฟ",         icon: "i:chart-bar", hint: "เห็นทันทีว่าวันไหนเงินต่ำ กดแท่งดูรายการ" },
+  { key: "calendar", label: "ปฏิทิน",       icon: "i:calendar-event", hint: "ปฏิทินเดือน ลากการ์ดไปวางวันอื่นได้" },
 ];
 
 const VIEW_KEY = "erp-cashboard-view";
@@ -46,12 +47,13 @@ export function useBoardView(): [BoardViewKey, (v: BoardViewKey) => void] {
 
 export function BoardViewSwitcher({ value, onChange }: { value: BoardViewKey; onChange: (v: BoardViewKey) => void }) {
   return (
-    <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 overflow-x-auto max-w-full">
+    // แท็บขีดเส้นใต้ (ดีไซน์กระดานเงินสด) — ไอคอนของแต่ละมุมมองอยู่ใน BOARD_VIEWS เผื่อหน้าอื่นใช้
+    <div className="flex gap-1 overflow-x-auto max-w-full border-b border-slate-200" role="tablist">
       {BOARD_VIEWS.map((v) => (
-        <button key={v.key} type="button" onClick={() => onChange(v.key)} title={v.hint}
-                className={`h-8 px-3 text-sm rounded-md whitespace-nowrap transition-colors ${
-                  value === v.key ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
-          <span className="mr-1">{v.icon}</span>{v.label}
+        <button key={v.key} type="button" role="tab" aria-selected={value === v.key} onClick={() => onChange(v.key)} title={v.hint}
+                className={`min-h-[44px] px-3.5 text-[15px] whitespace-nowrap border-b-2 -mb-px transition-colors ${
+                  value === v.key ? "border-[#C2410C] text-[#C2410C] font-semibold" : "border-transparent text-slate-600 hover:text-slate-900"}`}>
+          {v.label}
         </button>
       ))}
     </div>
@@ -208,7 +210,7 @@ export function WeekView(p: BoardViewProps) {
                 </div>
                 {tone !== "ok" && (
                   <div className={`text-[11px] mt-0.5 ${TONE_TEXT[tone]}`}>
-                    {tone === "neg" ? "⚠️ เงินติดลบ" : "⚠️ ต่ำกว่าเงินกันขั้นต่ำ"} — ต่ำสุด {THB(minBal)}
+                    <Icon name="alert-triangle" size={11} className="inline -mt-0.5 mr-0.5" />{tone === "neg" ? "เงินติดลบ" : "ต่ำกว่าเงินกันขั้นต่ำ"} — ต่ำสุด {THB(minBal)}
                   </div>
                 )}
               </button>
@@ -286,7 +288,7 @@ export function LedgerView(p: BoardViewProps) {
                           className="w-full flex items-center gap-2 px-3 py-2 border-t border-slate-100 text-left text-sm hover:bg-slate-50">
                     <span className={`text-[10px] px-1.5 py-px rounded-full whitespace-nowrap ${
                       !e.movable ? "bg-violet-100 text-violet-700" : e.direction === "in" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
-                      {!e.movable ? "🔒 " : ""}{meta.label}
+                      {!e.movable && <Icon name="lock" size={10} className="inline -mt-0.5 mr-0.5" />}{meta.label}
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="block truncate text-slate-800">{e.party}</span>

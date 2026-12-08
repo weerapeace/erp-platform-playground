@@ -19,7 +19,7 @@ import type { DebtItem, DebtKind } from "@/app/api/bank-debts/route";
 const MasterRecordDrawer = dynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), { ssr: false });
 
 const KIND: Record<DebtKind, { label: string; icon: string }> = {
-  loan: { label: "เงินกู้", icon: "🏦" }, od: { label: "วงเงิน OD", icon: "💠" }, card: { label: "บัตร / หนี้อื่น", icon: "💳" },
+  loan: { label: "เงินกู้", icon: "i:building-bank" }, od: { label: "วงเงิน OD", icon: "i:percentage" }, card: { label: "บัตร / หนี้อื่น", icon: "i:credit-card" },
 };
 /** ชนิดหนี้ที่ลงใหม่ได้ — "หนี้อื่น" = แถวในทะเบียนบัตร/วงเงิน (debt_cards) ชนิด other (ไม่มีตารางใหม่) */
 export type NewDebtKey = "loan" | "od" | "card" | "other";

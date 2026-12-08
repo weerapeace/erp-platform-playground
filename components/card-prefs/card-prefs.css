@@ -1,0 +1,24 @@
+/* ตัวตั้งค่าการ์ด (ของกลาง) — ท่าขยับของการ์ด · ความเร็วมาจาก --cp-speed (เท่า) */
+.cp-card { transition: transform .18s ease, box-shadow .18s ease; }
+.cp-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 20px -8px rgba(15, 23, 42, .25); }
+
+.cp-anim-float   { animation: cp-float   calc(3.2s / var(--cp-speed, 1)) ease-in-out infinite; }
+.cp-anim-breathe { animation: cp-breathe calc(2.8s / var(--cp-speed, 1)) ease-in-out infinite; }
+.cp-anim-shake   { animation: cp-shake   calc(2.4s / var(--cp-speed, 1)) ease-in-out infinite; }
+.cp-anim-shine {
+  background-image: linear-gradient(110deg, transparent 38%, rgba(255, 255, 255, .65) 50%, transparent 62%);
+  background-size: 260% 100%;
+  background-repeat: no-repeat;
+  animation: cp-shine calc(2.6s / var(--cp-speed, 1)) linear infinite;
+}
+
+@keyframes cp-float   { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes cp-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.015); } }
+@keyframes cp-shake   { 0%, 86%, 100% { transform: rotate(0); } 89% { transform: rotate(-1deg); } 92% { transform: rotate(1deg); } 95% { transform: rotate(-.6deg); } }
+@keyframes cp-shine   { 0% { background-position: 130% 0; } 100% { background-position: -130% 0; } }
+
+/* ผู้ใช้ตั้ง "ลดการเคลื่อนไหว" ในเครื่อง = ไม่ขยับเลย */
+@media (prefers-reduced-motion: reduce) {
+  .cp-anim-float, .cp-anim-breathe, .cp-anim-shake, .cp-anim-shine { animation: none !important; }
+  .cp-hover:hover { transform: none; }
+}
