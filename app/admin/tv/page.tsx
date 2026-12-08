@@ -486,7 +486,7 @@ export default function TvAdminPage() {
 
           {/* ── ประกาศ: 2 แท็บแยกกัน (แถบข้อความ · ประกาศด่วน) — ตามดีไซน์ 2026-12-08 (components/tv-dashboard/announce-page.tsx) ── */}
           {(tab === "announce" || tab === "urgent") && (
-            <TvAnnouncePage live={data.live} devices={data.devices} look={annLook} at={announceAt(centralDraft?.head ?? draft.head)}
+            <TvAnnouncePage title live={data.live} devices={data.devices} look={annLook} at={announceAt(centralDraft?.head ?? draft.head)}
               kind={tab === "urgent" ? "urgent" : "tv"} onKind={(k) => setTab(k === "urgent" ? "urgent" : "announce")}
               onLive={(patch) => setData((d) => (d ? { ...d, live: { ...(d.live ?? { announce: null, soundTest: null }), ...patch } } : d))} />
           )}

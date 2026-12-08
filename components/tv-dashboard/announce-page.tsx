@@ -80,7 +80,7 @@ function useAutoSave<T>(saved: T, send: (v: T) => Promise<T | null>, label: (v: 
   return { draft, setDraft, saving, dirty: !same(draft, saved) };
 }
 
-export function TvAnnouncePage({ live, devices, look, at, onLive, kind: kindProp, onKind, onBack }: {
+export function TvAnnouncePage({ live, devices, look, at, onLive, kind: kindProp, onKind, onBack, title }: {
   live: TvLive | undefined; devices: TvDevice[];
   /** หน้าตาจอค่ากลาง (ใช้ทำตัวอย่าง + ธีม "ตามธีมจอ") */
   look: TvLookFlags;
@@ -91,15 +91,17 @@ export function TvAnnouncePage({ live, devices, look, at, onLive, kind: kindProp
   kind?: TvAnnounceKind; onKind?: (k: TvAnnounceKind) => void;
   /** มี = โชว์ "‹ กลับหน้าแรก" + หัวเรื่อง (หน้าเต็ม) */
   onBack?: () => void;
+  /** โชว์หัวเรื่อง "ประกาศ" + คำอธิบาย โดยไม่มีปุ่มกลับ (หน้าแม่วางปุ่มกลับเอง เช่น /admin/tv) */
+  title?: boolean;
 }) {
   const [kindOwn, setKindOwn] = useState<TvAnnounceKind>(kindProp ?? "tv");
   const kind = kindProp ?? kindOwn;
   const setKind = (k: TvAnnounceKind) => { setKindOwn(k); onKind?.(k); };
   return (
     <div className="flex flex-col gap-4">
-      {onBack && (
+      {(onBack || title) && (
         <div className="flex flex-col gap-1.5">
-          <button type="button" onClick={onBack} className="self-start py-1 text-sm text-blue-700 hover:underline">‹ กลับหน้าแรก</button>
+          {onBack && <button type="button" onClick={onBack} className="self-start py-1 text-sm text-blue-700 hover:underline">‹ กลับหน้าแรก</button>}
           <h1 className="m-0 text-[26px] font-bold text-gray-900">ประกาศ</h1>
           <p className="m-0 text-sm text-gray-500">ข้อความถึงคนในโรงงานผ่านทีวี · ไม่ผูกกับค่ากลาง/แต่ละเครื่อง</p>
         </div>
