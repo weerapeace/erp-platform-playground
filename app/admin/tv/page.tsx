@@ -35,7 +35,10 @@ type AdminData = { settings: TvSettings; devices: TvDevice[]; layouts: Record<st
 const SOUND_LABEL: Record<TvSoundKind, string> = { new: "งานใหม่เข้า", done: "งานเสร็จ", alert: "เตือนกล่องแดง", stale: "ข้อมูลไม่อัปเดต" };
 const ANNOUNCE_FOR: [number | null, string][] = [[30, "30 นาที"], [60, "1 ชั่วโมง"], [120, "2 ชั่วโมง"], [240, "4 ชั่วโมง"], [480, "ทั้งกะ (8 ชม.)"], [1440, "1 วัน"], [null, "จนกว่าจะเอาลง"]];
 
-const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-40";
+const btnBase = "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40";
+const btn = `${btnBase} border-slate-300 bg-white hover:bg-slate-50`;
+/** ปุ่มหลักสีทึบ — ห้ามต่อท้าย btn (bg-white ชนกับสีทึบ ทำให้ปุ่มขาวตัวหนังสือหาย) */
+const btnBlue = `${btnBase} border-blue-600 bg-blue-600 text-white hover:bg-blue-700`;
 const ago = (s: string | null) => {
   if (!s) return "ยังไม่เคยเปิด";
   const m = Math.round((Date.now() - new Date(s).getTime()) / 60_000);
@@ -489,7 +492,7 @@ export default function TvAdminPage() {
                     {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                   <span className="text-xs text-slate-400">{annText.length}/300</span>
-                  <button type="button" className={`${btn} ml-auto border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} disabled={!annText.trim()} onClick={() => void sendAnnounce()}><Icon value="i:send" size={14} />{curAnnounce ? "ขึ้นแทนประกาศเดิม" : "ขึ้นทีวีเลย"}</button>
+                  <button type="button" className={`${btnBlue} ml-auto`} disabled={!annText.trim()} onClick={() => void sendAnnounce()}><Icon value="i:send" size={14} />{curAnnounce ? "ขึ้นแทนประกาศเดิม" : "ขึ้นทีวีเลย"}</button>
                 </div>
               </Section>
 
@@ -507,7 +510,7 @@ export default function TvAdminPage() {
                     {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                   <button type="button" className={btn} onClick={() => playTvSound(test.kind, (test.dept || null) as Parameters<typeof playTvSound>[1], draft.sound.volume)}><Icon value="i:volume" size={14} />ฟังที่เครื่องนี้</button>
-                  <button type="button" className={`${btn} border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} onClick={() => void testSound()}><Icon value="i:device-tv" size={14} />ส่งเสียงไปทีวี</button>
+                  <button type="button" className={btnBlue} onClick={() => void testSound()}><Icon value="i:device-tv" size={14} />ส่งเสียงไปทีวี</button>
                 </div>
                 {!draft.sound.on && <div className="text-xs text-amber-700">เสียงทีวีปิดอยู่ (แท็บ เสียง) — ปุ่มทดสอบยังดัง แต่เสียงเตือนปกติจะเงียบ</div>}
               </Section>
@@ -634,7 +637,7 @@ export default function TvAdminPage() {
                     <option value="">ทีวีทุกเครื่อง</option>
                     {active.filter((d) => !d.revoked_at).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
-                  <button type="button" className={`${btn} border-blue-500 bg-blue-600 text-white hover:bg-blue-700`} onClick={() => void sendGuide(60)}><Icon value="i:target" size={14} />โชว์กรอบเล็งบนทีวี 1 นาที</button>
+                  <button type="button" className={btnBlue} onClick={() => void sendGuide(60)}><Icon value="i:target" size={14} />โชว์กรอบเล็งบนทีวี 1 นาที</button>
                   <button type="button" className={btn} onClick={() => void sendGuide(0)}>ปิดกรอบเล็ง</button>
                 </div>
                 <p className="text-xs text-slate-500">วิธีปรับ: กดโชว์กรอบ → ดูเลขที่ทีวี → ใส่ค่าด้านที่โดนตัดตามเลขนั้น → กดบันทึก (ทีวีที่โชว์กรอบอยู่เปลี่ยนตามทันที) → ทำซ้ำจนเห็นมุมเขียวครบ</p>

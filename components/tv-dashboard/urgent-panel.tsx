@@ -20,7 +20,10 @@ import { lookFlags, urgentState, type TvLook, type TvUrgent, type TvUrgentItem, 
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 import { TvUrgentCard } from "./overlays";
 
-const btn = "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-40";
+const btnBase = "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40";
+const btn = `${btnBase} border-slate-300 bg-white hover:bg-slate-50`;
+/** ปุ่มหลักสีทึบ — ห้ามต่อท้าย btn (bg-white ชนกับสีทึบ ทำให้ปุ่มขาวตัวหนังสือหาย) */
+const btnRed = `${btnBase} border-red-600 bg-red-600 text-white hover:bg-red-700`;
 const DUR: [string, string][] = [["", "จนกว่าจะกดเอาลง"], ["15", "15 นาที"], ["30", "30 นาที"], ["60", "1 ชั่วโมง"], ["120", "2 ชั่วโมง"], ["240", "4 ชั่วโมง"], ["480", "ทั้งกะ (8 ชม.)"], ["at", "ถึงเวลาที่กำหนด…"]];
 const STATE: Record<TvUrgentState, { label: string; cls: string }> = {
   live: { label: "ขึ้นจออยู่", cls: "bg-red-600 text-white" },
@@ -183,7 +186,7 @@ export function TvUrgentPanel({ list, devices, look, onChange }: { list: TvUrgen
           <div className="font-semibold">ประกาศด่วน — ป๊อปค้างกลางจอทีวี</div>
           <div className="text-xs text-red-800/80">ทับทุกแผนก (จอยังหมุนอยู่ข้างหลัง) · ดังเสียงเตือนตอนขึ้น · ค้างจนกดเอาลงหรือหมดเวลา · หลายอันพร้อมกัน = สลับทุก 10 วิ</div>
         </div>
-        <button type="button" className={`${btn} border-red-600 bg-red-600 text-white hover:bg-red-700`} onClick={() => open({ ...EMPTY })}><Icon value="i:plus" size={14} />สร้างประกาศด่วน</button>
+        <button type="button" className={btnRed} onClick={() => open({ ...EMPTY })}><Icon value="i:plus" size={14} />สร้างประกาศด่วน</button>
       </div>
 
       {groups.live.length + groups.scheduled.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400">ตอนนี้ไม่มีประกาศด่วนบนจอ และไม่มีอันที่ตั้งเวลาไว้</div>}
@@ -289,7 +292,7 @@ function UrgentForm({ form, setForm, tvs, look, busy, dirty, onSave, onClose }: 
         <div className="flex flex-wrap items-center justify-end gap-2">
           {dirty && <span className="mr-auto text-sm text-amber-700">ยังไม่บันทึก</span>}
           <button type="button" className={btn} onClick={onClose}>ยกเลิก</button>
-          <button type="button" className={`${btn} border-red-600 bg-red-600 text-white hover:bg-red-700`} disabled={busy || !form.title.trim()} onClick={onSave}>
+          <button type="button" className={btnRed} disabled={busy || !form.title.trim()} onClick={onSave}>
             <Icon value={form.when === "at" ? "i:clock" : "i:send"} size={14} />{busy ? "กำลังบันทึก…" : form.id ? "บันทึก" : form.when === "at" ? "ตั้งเวลาขึ้นจอ" : "ขึ้นจอเลย"}
           </button>
         </div>
