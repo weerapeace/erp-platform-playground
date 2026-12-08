@@ -105,7 +105,10 @@ export default function InventoryPage() {
   const onPeek = useCallback((id: string) => setPeekSku(id), []);
   const onOpenMove = useCallback((m: StockMovement) => setMoveDetail(m), []);
   const goStock = (whId: string | null, neg = false) => { setTab("stock"); setFilterWh(whId); setNegOnly(neg); };
-  const stalledFlows = health?.flows.filter((f) => f.stalled) ?? [];
+  // S5 (a0526b1f): flow "activity" = หน้างานไม่ได้บันทึกนาน (pending = วัน) — ไม่ใช่ "ระบบยังไม่ลงสต็อกเอง"
+  const idleFlow = health?.flows.find((f) => f.key === "activity" && f.stalled) ?? null;
+  const stalledFlows = health?.flows.filter((f) => f.stalled && f.key !== "activity") ?? [];
+  const showBanner = !!health && (health.negative_total > 0 || stalledFlows.length > 0 || !!idleFlow);
 
   // F14 fix: early return หลัง hooks ทั้งหมด (กัน React #310)
   if (!canView) return <PlaygroundShell><AccessDenied /></PlaygroundShell>;
@@ -154,14 +157,16 @@ export default function InventoryPage() {
         {error && <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">⚠ {error}</div>}
 
         {/* 🩺 ป้ายเตือน: ยอดติดลบ + การไหลอัตโนมัติที่หยุด (อ่านอย่างเดียว) */}
-        {tab !== "overview" && health && (health.negative_total > 0 || stalledFlows.length > 0) && (
+        {tab !== "overview" && health && showBanner && (
           <button onClick={() => setTab("overview")}
             className="mb-3 w-full flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-xs text-amber-900 text-left hover:bg-amber-100">
             <Icon name="warning" size={14} />
             <span className="flex-1">
-              {health.negative_total > 0 && <>ยอดติดลบ {fmtQty(health.negative_total)} รายการ</>}
-              {health.negative_total > 0 && stalledFlows.length > 0 && " · "}
-              {stalledFlows.length > 0 && <>ระบบยังไม่ลงสต็อกเอง {stalledFlows.length} จุด</>}
+              {[
+                health.negative_total > 0 ? `ยอดติดลบ ${fmtQty(health.negative_total)} รายการ` : null,
+                stalledFlows.length > 0 ? `ระบบยังไม่ลงสต็อกเอง ${stalledFlows.length} จุด` : null,
+                idleFlow ? `หน้างานไม่ได้บันทึกในระบบ ${idleFlow.pending} วัน` : null,
+              ].filter(Boolean).join(" · ")}
               {" — ตัวเลขยังไม่ตรงของจริง"}
             </span>
             <span className="text-amber-700 shrink-0">ดูภาพรวม →</span>
